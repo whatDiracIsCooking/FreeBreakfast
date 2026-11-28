@@ -56,12 +56,12 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use fb_atom::{Atom, Element};
 use fb_basis::{BasisSet, Shell};
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 use fb_core::types::Double3;
 use fb_io_basis::resolve_basis;
 use fb_io_npy::write_npy;
+use fb_molecule::atom::{Atom, Element};
 use fb_sad::sad_density;
 
 const ORIGIN: Double3 = Double3 {

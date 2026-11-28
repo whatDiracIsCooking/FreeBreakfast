@@ -5,7 +5,6 @@
 resolver = "3"
 members = [
     "core/host",
-    "atom",
     "molecule",
     "basis",
     "kernel_abi",
@@ -33,7 +32,6 @@ publish = false
 
 [workspace.dependencies]
 fb-core = { path = "core/host" }
-fb-atom = { path = "atom" }
 fb-molecule = { path = "molecule" }
 fb-basis = { path = "basis" }
 fb-kernel-abi = { path = "kernel_abi" }

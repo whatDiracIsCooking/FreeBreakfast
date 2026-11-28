@@ -73,12 +73,12 @@ const HANDLES: &[&str] = &["fb-core-gpu", "wwr-sys"];
 ///
 /// A fraction, so the bar grows with the tree rather than being outgrown by
 /// it. Two thirds sits in the gap between the global crate and the rest:
-/// at 20 members (19 others, a bar of 12) the global crate, `fb-core`, sits
-/// at 17, 89%, and every other member at 10 or fewer (`fb-atom` 10,
-/// `fb-molecule` 9, `fb-basis` 7), 53% at most. The highest ordinary
-/// crate has two members of headroom, and a crate everything above the
-/// core leaves depends on (the C++ tree's `free_breakfast.core`, imported
-/// by 154 of 157 GPU test files) fails.
+/// at 19 members (18 others, a bar of 12) the global crate, `fb-core`, sits
+/// at 16, 89%, and every other member at 9 or fewer (`fb-molecule` 9,
+/// `fb-basis` 7), 50% at most. The highest ordinary crate has three
+/// members of headroom, and a crate everything above the core leaves
+/// depends on (the C++ tree's `free_breakfast.core`, imported by 154 of
+/// 157 GPU test files) fails.
 fn bar(members: usize) -> usize {
     members.saturating_sub(1) * 2 / 3
 }

@@ -247,18 +247,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
-name = "fb-atom"
-version = "0.1.0"
-dependencies = [
- "fb-core",
-]
-
-[[package]]
 name = "fb-basis"
 version = "0.1.0"
 dependencies = [
  "contracts",
- "fb-atom",
  "fb-core",
  "fb-molecule",
  "libc",
@@ -346,7 +338,6 @@ dependencies = [
 name = "fb-io-basis"
 version = "0.1.0"
 dependencies = [
- "fb-atom",
  "fb-basis",
  "fb-core",
  "fb-molecule",
@@ -364,11 +355,11 @@ dependencies = [
 name = "fb-io-sad"
 version = "0.1.0"
 dependencies = [
- "fb-atom",
  "fb-basis",
  "fb-core",
  "fb-io-basis",
  "fb-io-npy",
+ "fb-molecule",
  "fb-sad",
 ]
 
@@ -376,7 +367,6 @@ dependencies = [
 name = "fb-io-xyz"
 version = "0.1.0"
 dependencies = [
- "fb-atom",
  "fb-core",
  "fb-molecule",
 ]
@@ -403,7 +393,6 @@ dependencies = [
 name = "fb-molecule"
 version = "0.1.0"
 dependencies = [
- "fb-atom",
  "fb-core",
  "libc",
 ]
@@ -421,7 +410,6 @@ name = "fb-sad"
 version = "0.1.0"
 dependencies = [
  "contracts",
- "fb-atom",
  "fb-basis",
  "fb-core",
  "fb-io-basis",
@@ -459,11 +447,11 @@ dependencies = [
 name = "fb-tools-sad"
 version = "0.1.0"
 dependencies = [
- "fb-atom",
  "fb-basis",
  "fb-core",
  "fb-io-basis",
  "fb-io-npy",
+ "fb-molecule",
  "fb-sad",
  "serde_json",
 ]
