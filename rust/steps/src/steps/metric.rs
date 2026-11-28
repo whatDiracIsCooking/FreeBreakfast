@@ -49,7 +49,7 @@ impl Step<MainBus> for MetricStep {
     }
 
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<MetricOutput> {
-        let q = shared.dims.n_aux;
+        let q = shared.dims.eri.n_aux;
         budget.scratch(GPU0, Kind::Pinned, staging(q * q).0.bytes());
         Ok(MetricOutput {
             gpus: (0..budget.gpus())
@@ -66,7 +66,7 @@ impl Step<MainBus> for MetricStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
-        let q = shared.dims.n_aux;
+        let q = shared.dims.eri.n_aux;
         let aux = shared
             .aux
             .as_ref()

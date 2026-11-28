@@ -45,7 +45,7 @@ fn the_metric_stages_once_for_every_gpu() {
     let config = fb_steps::Config::parse(text, &dir).unwrap();
     let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
     plan.budget(&Executor::new(2)).unwrap();
-    let q = plan.bus().shared().dims.n_aux;
+    let q = plan.bus().shared().dims.eri.n_aux;
     let ledger = plan.bus().ledger();
     let pinned: Vec<(usize, u64)> = ledger
         .regions()
@@ -68,17 +68,21 @@ fn a_dry_budget_of_gly10_is_exact() {
     let dims = plan.bus().shared().dims.clone();
     // gly10 as measured (`docs/programming_model.md`, "What the chain
     // measured"; `docs/memory.md`, "Batched only").
-    assert_eq!((dims.n_ao, dims.n_aux), (734, 3606));
-    assert_eq!(dims.n_col, 270_497);
-    assert_eq!(dims.n_shell_pair, dims.n_shell * (dims.n_shell + 1) / 2);
+    assert_eq!((dims.n_ao, dims.eri.n_aux), (734, 3606));
+    assert_eq!(dims.n_ao, dims.eri.n_ao, "one count");
+    assert_eq!(dims.eri.n_col, 270_497);
     assert_eq!(
-        dims.classes.iter().map(|c| c.n_pair).sum::<usize>(),
-        dims.n_shell_pair
+        dims.eri.n_shell_pair,
+        dims.eri.n_shell * (dims.eri.n_shell + 1) / 2
+    );
+    assert_eq!(
+        dims.eri.classes.iter().map(|c| c.n_pair).sum::<usize>(),
+        dims.eri.n_shell_pair
     );
     plan.budget(&Executor::new(2)).unwrap();
     let ledger = plan.bus().ledger();
     assert_eq!(ledger.allocations(), 0, "a dry budget allocates nothing");
-    let (n, q) = (dims.n_ao, dims.n_aux);
+    let (n, q) = (dims.n_ao, dims.eri.n_aux);
     let square = |m: usize| aligned(m * m * 8);
     // The orthogonalizer's device scratch at a work buffer of zero.
     let mut l = Layout::new();
@@ -125,7 +129,7 @@ fn a_dry_budget_of_gly10_is_exact() {
         "the ERI buffer: {buffer} bytes"
     );
     // B on the host heap, at the unscreened bound.
-    assert_eq!(ledger.heap_total(), (dims.n_col * q * 8) as u64);
+    assert_eq!(ledger.heap_total(), (dims.eri.n_col * q * 8) as u64);
     assert!(ledger.table().starts_with("memory budget: accepted"));
     // Pinned: the four steps unordered with it. Device: the ERI's.
     assert_eq!(common::orthogonalizer_scratch_is_its_own(ledger), 5);
@@ -221,7 +225,7 @@ fn a_relative_basis_path_is_read_against_the_configs_directory() {
         let config = fb_steps::Config::read(&path).unwrap();
         let bus = MainBus::setup(config, Backing::Dry).unwrap_or_else(|e| panic!("{name}: {e}"));
         let dims = &bus.shared().dims;
-        (dims.n_ao, dims.n_aux)
+        (dims.n_ao, dims.eri.n_aux)
     };
     let carried = dims("carried.toml", "sto-3g", "cc-pvdz-jkfit");
     assert_eq!(carried.0, 7, "water in sto-3g");
@@ -733,7 +737,7 @@ fn host_steps_pass_the_record(xyz: &str) {
     plan.execute(&executor).unwrap();
 
     let shared = plan.bus().shared();
-    let (n, q) = (shared.dims.n_ao, shared.dims.n_aux);
+    let (n, q) = (shared.dims.n_ao, shared.dims.eri.n_aux);
     let aux = shared.aux.as_ref().unwrap();
     let charges = fb_integrals_v_potential_en_host::point_charges(&shared.molecule);
     let mut s = vec![0.0; n * (n + 1) / 2];

@@ -102,7 +102,7 @@ fn waters_s_h_and_metric_match_the_old_paths() {
     let config = common::config("h2o.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
     let run = run(config, Backing::Real).expect("the steps run");
     let dims = &run.plan.bus().shared().dims;
-    let (n, q) = (dims.n_ao, dims.n_aux);
+    let (n, q) = (dims.n_ao, dims.eri.n_aux);
     let new = [
         (n, download(0, run.plan.output(OverlapStep).s())),
         (n, download(0, run.plan.output(CoreHamiltonianStep).h())),

@@ -40,7 +40,7 @@ impl EriStep {
     /// byte under it, the plan is refused.
     #[must_use]
     pub fn least_mem_per_gpu(d: &Dims, ring: usize) -> u64 {
-        EriManager::least_mem_per_gpu(d, densities(d), ring)
+        EriManager::least_mem_per_gpu(&d.eri, densities(d), ring)
     }
 }
 
@@ -86,7 +86,7 @@ impl Step<MainBus> for EriStep {
                  and a J/K pass at one aux row need {needs} bytes"
             )));
         }
-        let manager = EriManager::new(d, densities(d), depth, limit, threshold, budget);
+        let manager = EriManager::new(&d.eri, densities(d), depth, limit, threshold, budget);
         budget.locks(
             std::iter::once(LockId::Manager(ManagerId::Eri))
                 .chain((0..budget.gpus()).map(LockId::Gpu)),
@@ -111,7 +111,7 @@ impl Step<MainBus> for EriStep {
             .ok_or_else(|| Error::config("the eri step runs with [eri]'s fitting set"))?;
         let metric = view.read(MetricStep);
         out.build(
-            &shared.dims,
+            &shared.dims.eri,
             (&shared.basis, aux),
             metric.gpus(),
             held,
@@ -122,7 +122,7 @@ impl Step<MainBus> for EriStep {
             log::info!(
                 "step 'eri': [eri] schwarz_threshold drops {} of {} shell pairs",
                 out.dropped_pairs(),
-                shared.dims.n_shell_pair
+                shared.dims.eri.n_shell_pair
             );
         }
         Ok(())
@@ -245,7 +245,7 @@ pub(crate) mod tests {
             let eri = view.read(EriStep);
             let [jc, kc, jd, kd] = &mut out.jk;
             eri.build_jk(
-                &shared.dims,
+                &shared.dims.eri,
                 &shared.basis,
                 held,
                 &[Density::Occupied(part(&out.c, 0, n * o), o)],
@@ -253,7 +253,7 @@ pub(crate) mod tests {
                 &mut [part_mut(kc, 0, n * n)],
             )?;
             eri.build_jk(
-                &shared.dims,
+                &shared.dims.eri,
                 &shared.basis,
                 held,
                 &[Density::Dense(part(&out.d, 0, n * n))],
