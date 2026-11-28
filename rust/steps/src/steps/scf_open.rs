@@ -135,7 +135,7 @@ pub(crate) struct Open<'l> {
 impl<'l> Open<'l> {
     /// Carve `spans` from gpu0's lease and upload the `n × n` identity,
     /// written on the host into its pinned tenant, on gpu0's stream. The
-    /// copy's token is dropped: its host end is a tenant of the lease,
+    /// copy's `Pending` is dropped: its host end is a tenant of the lease,
     /// whose bytes are the step's until the wrapper's step-end sync
     /// (`docs/gpu_layer.md`, "The v0.0.4 runtime"), and every later read of
     /// the identity is on the same stream.

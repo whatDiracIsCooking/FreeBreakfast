@@ -126,9 +126,9 @@ unsafe impl<T> DeviceSliceMut<T> for DeviceBuf<T> {
 /// filled with `0xFF` when made. Read and written as a slice, and the host
 /// end of a copy ([`HostSlice`]). Empty under a dry or refused budget.
 ///
-/// A copy takes it by value and holds it in its token until a sync of the
-/// stream has covered the copy, so the host cannot touch the bytes while
-/// the copy may still run:
+/// A copy takes it by value and its [`Pending`](crate::device::Pending)
+/// holds it until its wait, so the host cannot touch the bytes while the
+/// copy may still run:
 ///
 /// ```compile_fail,E0382
 /// use fb_core_gpu::budget::{DeviceBuf, PinnedBuf};
@@ -136,12 +136,12 @@ unsafe impl<T> DeviceSliceMut<T> for DeviceBuf<T> {
 ///
 /// fn rewrite(stream: &Stream, dst: &mut DeviceBuf<f64>, mut staged: PinnedBuf<f64>) {
 ///     let upload = stream.upload(dst, staged).unwrap();
-///     staged[0] = 1.0; // the upload's token holds it
+///     staged[0] = 1.0; // the upload's `Pending` holds it
 ///     let _ = upload.sync();
 /// }
 /// ```
 ///
-/// The token's sync hands it back:
+/// The `Pending`'s sync hands it back:
 ///
 /// ```no_run
 /// use fb_core_gpu::budget::{DeviceBuf, PinnedBuf};
@@ -182,8 +182,8 @@ impl<T: Plain> PinnedBuf<T> {
     /// [`Layout`](crate::budget::Layout) over them, as a lease's tenants are, and
     /// handed back by dropping it, or by the sync of the copy it moved
     /// into. Several are live at once, and the same span may be carved
-    /// again once its tenant is dropped; a copy's token dropped unsynced
-    /// leaks the tenant, and its bytes stay carved.
+    /// again once its tenant is dropped; a copy's `Pending` dropped
+    /// unsynced leaks the tenant, and its bytes stay carved.
     ///
     /// The carve takes the buffer by `&mut`, so no slice of the whole is
     /// alive beside a tenant:

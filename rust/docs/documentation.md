@@ -86,6 +86,9 @@ comment, so a `README.md` beside a module would be a second copy of the same
 spec, and the two would drift. The crate has one README, its front page, and
 no other Markdown under `src/`. What the C++ README said about a module goes
 in the module's doc comment, which is also where `missing_docs` can see it.
+The workspace's own `README.md`, "What is here", has one row for each crate
+or module, and that row names every export of it, so a reader finds every
+public name there before opening the reference.
 
 **A contract appears in the reference, and only once.** The testing document
 makes contracts part of the spec ([`testing.md`](testing.md), "Contracts are

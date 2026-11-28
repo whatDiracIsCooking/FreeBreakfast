@@ -8,9 +8,9 @@
 //! **Each carve is recorded in the buffer, always on, and dropping the
 //! tenant clears it.** A carve that meets a live one panics, so two
 //! tenants never share a byte. A pinned tenant is the host end of a copy
-//! and moves into the copy's token; a token dropped unsynced leaks it, so
-//! its record stays: those bytes are never carved again, and the buffer is
-//! never reached whole again, while the copy may still run.
+//! and moves into the copy's `Pending`; a `Pending` dropped unsynced leaks
+//! it, so its record stays: those bytes are never carved again, and the
+//! buffer is never reached whole again, while the copy may still run.
 //!
 //! **A tenant owns a share of the allocation.** It holds the buffer's
 //! allocation alive beside the buffer, so a leaked tenant leaks the
@@ -124,8 +124,8 @@ impl<U> Drop for Carve<U> {
 /// and the host end of a copy, taken by value as the whole buffer is. Made
 /// by [`PinnedBuf::tenant`](crate::budget::PinnedBuf::tenant).
 ///
-/// A token dropped unsynced leaks it, so its bytes stay carved and the
-/// allocation stays alive:
+/// A copy's [`Pending`](crate::device::Pending) dropped unsynced leaks it,
+/// so its bytes stay carved and the allocation stays alive:
 ///
 /// ```no_run
 /// use fb_core_gpu::budget::{DeviceBuf, Layout, PinnedBuf};

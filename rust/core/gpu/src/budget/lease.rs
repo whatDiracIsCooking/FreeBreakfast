@@ -323,8 +323,8 @@ unsafe impl<T> DeviceSliceMut<T> for DeviceScratch<'_, T> {
 
 /// A tenant of a step's pinned scratch, for the length of its `run`: a
 /// host slice, and the host end of a copy, taken by value as a
-/// [`PinnedBuf`](crate::budget::PinnedBuf) is. A copy's token dropped unsynced
-/// leaks it at no cost: its bytes stay carved, so no tenant meets them,
+/// [`PinnedBuf`](crate::budget::PinnedBuf) is. A copy's `Pending` dropped
+/// unsynced leaks it at no cost: its bytes stay carved, so no tenant meets them,
 /// until the lease drops after the step-end sync.
 pub struct PinnedScratch<'a, T> {
     ptr: *mut T,

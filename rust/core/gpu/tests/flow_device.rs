@@ -99,7 +99,7 @@ impl Step<Card> for X {
         let mut device = scratch.device(0, device);
         let host = scratch.pinned(0, staged);
         let stream = streams.gpus()[0].streams()[0].stream();
-        // A test reading back: the token's sync, before the wrapper's.
+        // A test reading back: the `Pending`'s sync, before the wrapper's.
         let host = stream.download(host, &device)?.sync()?;
         out.found.push(host[0]);
         out.found.push(host[N - 1]);
