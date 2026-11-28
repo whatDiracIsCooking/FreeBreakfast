@@ -91,7 +91,7 @@ gly10 (cc-pVDZ), and each stamp's rank against the Madelung fill's count.
 - The device half: the guess publishing L beside D₀, and the SCF's first
   pass taking `Density::Occupied(L, rank)`.
 - Whether `fb-steps`' pass scratch holds a factor wider than `n_occ`
-  (`jk_layout` in `rust/steps/src/steps/eri.rs`): not read.
+  (`jk_layout` in `rust/integrals/df_eri/src/layout.rs`): not read.
 - A stamp that is not positive semidefinite is not refused: its negative
   eigenvalues are dropped with the null space and show in
   `largest_dropped`.

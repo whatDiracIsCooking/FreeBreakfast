@@ -54,7 +54,7 @@ const LANES: u64 = 32_768;
 /// for the classes of water in cc-pVDZ against cc-pVDZ-JKFIT: orbital
 /// shells to d (rows `(0, 0)`, `(0, 1)`, `(0, 2)`, `(1, 1)`, `(1, 2)`,
 /// `(2, 2)`) and aux shells to f (columns `lp` 0 to 3). Copied from the
-/// table of all 70 classes in `steps/src/steps/eri.rs`'s tests (`STACK`,
+/// table of all 70 classes in `integrals/df_eri/src/layout.rs`'s tests (`STACK`,
 /// the code objects' `.private_segment_fixed_size`), which a test binary
 /// cannot reach.
 const WATER_STACK: [[u64; 4]; 6] = [

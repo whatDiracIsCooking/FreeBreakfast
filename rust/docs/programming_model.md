@@ -204,19 +204,21 @@ stays in its module's crate.
 
 The density-fitted ERI is a shared product with state of its own: streams
 and events, and a ring of buffers on every GPU. That state lives in one
-object, `fb_steps::EriManager`, which is `eri`'s `Output`, and its users
-call its methods. `build_jk(shared, held, d, j, k)` is the one that works:
+object, `fb_integrals_df_eri::EriManager` (the method code's crate;
+`fb-steps` holds the step and re-exports it), which is `eri`'s `Output`,
+and its users call its methods. `build_jk(dims, basis, held, d, j, k)` is
+the one that works:
 J and K for each density of `d`, on gpu0, into the caller's `j` and `k`.
 
 This section is the model's contract with it. Its mechanics are specified
 beside the code, on the items' rustdoc pages, each with its figures
 ([`documentation.md`](documentation.md), "Diagrams and animations"):
 
-| Page, under the site's `/api/fb_steps/` | Has |
+| Page, under the site's `/api/fb_integrals_df_eri/` | Has |
 |---|---|
 | `struct.EriManager.html` | What the manager holds and where, B's two cuts (columns in the build, rows in a pass), the ERI buffer's tenants, and what `[eri] mem_per_gpu` gives |
 | `struct.EriManager.html#method.build_jk` | A J/K pass: the densities' crossing, each GPU's share, the pass's ring, the contractions from D and from C, the reduction |
-| `struct.EriStep.html` | B's build: the pair batches, the spherical kernel, the screen's bound, the build's ring and its launch order |
+| `struct.EriManager.html#method.build` | B's build: the pair batches, the spherical kernel, the screen's bound, the build's ring and its launch order |
 
 - **It is `eri`'s `Output`.** `eri`'s `mem_budget` allocates all of it: the
   metric's Cholesky factor L on every GPU, B's slab on the host heap, and

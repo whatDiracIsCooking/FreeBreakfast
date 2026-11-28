@@ -317,8 +317,8 @@ figure carries the same `<style>`, scoped to the figures' class.
 `doc_check/tests/figures.rs` holds each of those for every `.svg` under a
 member's `src/`. Whether a label is true to the code and legible is seen
 only by looking: a figure is rasterized in a light and a dark ink when it
-is drawn or changed. The figures of `fb_steps::EriManager` and
-`fb_steps::EriStep` are the first.
+is drawn or changed. The figures of
+`fb_integrals_df_eri::EriManager` are the first.
 
 **A step DAG's diagram is emitted, not drawn.** The diagram worth having
 shows the DAG the config built, its steps and their declared reads, so its

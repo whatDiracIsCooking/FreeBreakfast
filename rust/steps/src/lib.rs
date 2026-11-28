@@ -1,7 +1,8 @@
 //! `steps`: the v0.0.4 layer's MainBus and every step's `mem_budget` and
 //! `run`, in one crate so the bus names every `Output` with no cycle
 //! (`docs/programming_model.md`, "The MainBus and its steps"). Method code
-//! stays in the per-module crates the steps call.
+//! stays in the per-module crates the steps call: the density-fitted ERI's
+//! is `fb-integrals-df-eri`, whose [`EriManager`] is `eri`'s `Output`.
 //!
 //! Ported from the v0.0.4 prototype's `src/bus.rs` and its steps.
 //!
@@ -83,12 +84,16 @@ use fb_core_error_handling::Result;
 use fb_core_flow::{Bus, Dag, Executor, Plan, StepTime};
 
 pub use bus::{
-    BasisTable, Calculation, ClassDim, Config, Dims, EriTable, GuessTable, GuessType,
-    LocalizationMode, LocalizationTable, MainBus, MoleculeTable, ResourcesTable, ScfTable, Shared,
-    for_each_pair,
+    BasisTable, Calculation, Config, Dims, EriTable, GuessTable, GuessType, LocalizationMode,
+    LocalizationTable, MainBus, MoleculeTable, ResourcesTable, ScfTable, Shared,
+};
+/// The density-fitted ERI's method code, `eri`'s `Output` and what it is
+/// sized from, in its own crate (`docs/design.md`, "A step's design").
+pub use fb_integrals_df_eri::{
+    ClassDim, DEFAULT_MEM_PER_GPU, Density, EriDims, EriManager, for_each_pair,
 };
 pub use steps::core_hamiltonian::{CoreHamiltonianOutput, CoreHamiltonianStep};
-pub use steps::eri::{DEFAULT_MEM_PER_GPU, Density, EriManager, EriStep};
+pub use steps::eri::EriStep;
 pub use steps::guess::{GuessOutput, GuessStep};
 pub use steps::localization::{LocalizationOutput, LocalizationStep};
 pub use steps::metric::{MetricOutput, MetricStep};

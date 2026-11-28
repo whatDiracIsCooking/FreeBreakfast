@@ -31,6 +31,7 @@ members = [
     "core/host_pool",
     "integrals/boys",
     "integrals/df_metric",
+    "integrals/df_eri",
     "integrals/s_overlap_host",
     "integrals/t_kinetic_host",
     "integrals/v_potential_en_host",
@@ -68,6 +69,7 @@ fb-core-flow = { path = "core/flow" }
 fb-core-host-pool = { path = "core/host_pool" }
 fb-integrals-boys = { path = "integrals/boys" }
 fb-integrals-df-metric = { path = "integrals/df_metric" }
+fb-integrals-df-eri = { path = "integrals/df_eri" }
 fb-integrals-s-overlap-host = { path = "integrals/s_overlap_host" }
 fb-integrals-t-kinetic-host = { path = "integrals/t_kinetic_host" }
 fb-integrals-v-potential-en-host = { path = "integrals/v_potential_en_host" }

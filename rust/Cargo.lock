@@ -372,6 +372,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "fb-integrals-df-eri"
+version = "0.1.0"
+dependencies = [
+ "contracts",
+ "fb-basis",
+ "fb-core-budget",
+ "fb-core-device",
+ "fb-core-error-handling",
+ "fb-core-flow",
+ "fb-core-log",
+ "fb-integrals-sys",
+ "fb-io-basis",
+ "fb-io-xyz",
+ "log",
+]
+
+[[package]]
 name = "fb-integrals-df-metric"
 version = "0.1.0"
 dependencies = [
@@ -548,6 +565,7 @@ dependencies = [
  "fb-core-flow",
  "fb-core-host-pool",
  "fb-core-log",
+ "fb-integrals-df-eri",
  "fb-integrals-df-metric",
  "fb-integrals-s-overlap-host",
  "fb-integrals-sys",
