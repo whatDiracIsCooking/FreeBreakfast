@@ -21,7 +21,7 @@ use crate::steps::metric::MetricStep;
 /// least 0 and a `mem_per_gpu` under [`EriStep::least_mem_per_gpu`],
 /// allocates all of the manager ([`EriManager::new`]) and declares the
 /// manager's lock and every GPU's. Its `run` hands the manager the metric
-/// and the fitting set: [`EriManager::build`] factors the metric on every
+/// and the aux basis: [`EriManager::build`] factors the metric on every
 /// GPU and builds the fitted tensor B, and that page is the build's spec.
 /// One stream per buffer of the build's ring.
 #[derive(Clone, Copy)]
@@ -108,7 +108,7 @@ impl Step<MainBus> for EriStep {
         let aux = shared
             .aux
             .as_ref()
-            .ok_or_else(|| Error::config("the eri step runs with [eri]'s fitting set"))?;
+            .ok_or_else(|| Error::config("the eri step runs with [eri]'s aux basis"))?;
         let metric = view.read(MetricStep);
         out.build(
             &shared.dims.eri,

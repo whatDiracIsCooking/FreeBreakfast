@@ -152,9 +152,9 @@ pub struct Run {
     pub setup: Duration,
     /// Budget mode's wall time.
     pub budget: Duration,
-    /// Execute mode's wall time; zero for a dry run.
+    /// Execute mode's wall time; zero for a dry budget.
     pub execute: Duration,
-    /// Each step's time in the last execute mode; empty for a dry run.
+    /// Each step's time in the last execute mode; empty for a dry budget.
     pub steps: Vec<StepTime>,
     executor: Executor,
 }
@@ -165,7 +165,7 @@ impl Run {
     /// keeps (the SCF's orbitals) and nothing in scratch.
     ///
     /// # Errors
-    /// The first failing step's error; a dry run's refusal.
+    /// The first failing step's error; a dry budget's refusal.
     pub fn replay(&mut self) -> Result<()> {
         let start = Instant::now();
         self.steps = self.plan.execute(&self.executor)?;
@@ -179,7 +179,7 @@ impl Run {
 /// of `[resources] host_task_threads` workers, made here and nowhere else in the
 /// layer (`docs/programming_model.md`, "CPU workers").
 ///
-/// A dry run is budgeted and touches no device:
+/// A dry budget touches no device:
 ///
 /// ```
 /// use fb_core_gpu::budget::Backing;

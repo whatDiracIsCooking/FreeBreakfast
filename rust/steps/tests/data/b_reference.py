@@ -1,5 +1,5 @@
 """PySCF's fitted tensor B = L^-1 (P|mn), for fb-steps' chain test:
-`molecule.py`'s `named` over an orbital set and a fitting set, so the
+`molecule.py`'s `named` over an orbital basis and an aux basis, so the
 molecule, both BSE documents, the CODATA 2018 bohr and the contraction
 norms D are the ones free_breakfast reads.
 
@@ -13,8 +13,8 @@ L is the lower Cholesky factor of the metric (P|Q), unique for a positive
 definite metric, as both the tree and PySCF's `df.incore.cholesky_eri` take
 it. In free_breakfast's normalization, which never renormalizes a
 contraction, (mn|P)_fb = D_m D_n D_P (mn|P)_pyscf and (P|Q)_fb = D_P D_Q
-(P|Q)_pyscf, so L_fb = D L_pyscf and B_fb = D_m D_n B_pyscf: the fitting
-set's norms cancel, and they are applied anyway, so the script states the
+(P|Q)_pyscf, so L_fb = D L_pyscf and B_fb = D_m D_n B_pyscf: the aux
+basis's norms cancel, and they are applied anyway, so the script states the
 tree's tensor and nothing is left to the test.
 
 It writes one float64 .npy of shape (naux, nao (nao + 1) / 2), Fortran

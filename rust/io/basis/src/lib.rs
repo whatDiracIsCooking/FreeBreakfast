@@ -1,6 +1,6 @@
 //! `src/io/basis` (module `free_breakfast.io.basis`): a Basis Set Exchange
 //! (BSE) JSON document read into a geometry-free [`BasisStamp`], and the
-//! orbital sets of `data/basis/` and the density-fitting sets of
+//! orbital bases of `data/basis/` and the aux bases of
 //! `data/aux_basis/` compiled in and resolved by name.
 //!
 //! The document's shape:
@@ -65,12 +65,12 @@
 //! against its document's `name` and that every `data/basis/*.json` and
 //! `data/aux_basis/*.json` is in its table.
 //!
-//! **The fitting sets are a table of their own, and compiled in.** Every
-//! orbital set is one the SAD guess carries stamps for (`data/sad/`), and a
-//! SAD density in a fitting basis means nothing, so [`resolve_basis`] never
-//! sees a fitting set and [`resolve_aux_basis`] never sees an orbital one.
+//! **The aux bases are a table of their own, and compiled in.** Every
+//! orbital basis is one the SAD guess carries stamps for (`data/sad/`), and a
+//! SAD density in an aux basis means nothing, so [`resolve_basis`] never
+//! sees an aux basis and [`resolve_aux_basis`] never sees an orbital one.
 //! They are compiled in, about 16 MB of them, for the reason the orbital
-//! sets are and the C++ gives: this tree installs nothing, so a data
+//! bases are and the C++ gives: this tree installs nothing, so a data
 //! directory read at run time would need an install rule and a search path
 //! that can work on one machine and not the next, while a name that resolves
 //! inside the binary cannot be misplaced. The path form keeps a set the
@@ -127,8 +127,8 @@ const BUILTIN: [(&str, &str); 11] = [
     ("STO-3G", include_str!("../../../../data/basis/sto-3g.json")),
 ];
 
-/// The density-fitting (auxiliary) basis sets compiled into this crate,
-/// from `data/aux_basis/`, in [`BUILTIN`]'s shape: `kBuiltinAuxBases`.
+/// The aux bases compiled into this crate, from `data/aux_basis/`, in
+/// [`BUILTIN`]'s shape: `kBuiltinAuxBases`.
 /// Reached through [`resolve_aux_basis`] alone; disjoint from [`BUILTIN`].
 const BUILTIN_AUX: [(&str, &str); 13] = [
     (
@@ -246,8 +246,8 @@ pub fn read_basis(path: &Path) -> Result<BasisStamp> {
     parse_basis(&text)
 }
 
-/// Whether `spec` names an orbital set compiled into this crate, never a
-/// fitting one: `is_builtin_basis`.
+/// Whether `spec` names an orbital basis compiled into this crate, never
+/// an aux one: `is_builtin_basis`.
 ///
 /// The spelling is folded first, lowercased with `-`, `_` and spaces
 /// dropped, so `STO-3G`, `sto3g` and `STO_3G` are one name, and `6-31G*`
@@ -272,8 +272,8 @@ pub fn resolve_basis(spec: &str) -> Result<BasisStamp> {
     resolve_from(&BUILTIN, spec)
 }
 
-/// Whether `spec` names a density-fitting set compiled into this crate:
-/// `is_builtin_aux_basis`. [`is_builtin_basis`] over the fitting sets of
+/// Whether `spec` names an aux basis compiled into this crate:
+/// `is_builtin_aux_basis`. [`is_builtin_basis`] over the aux bases of
 /// `data/aux_basis/` instead of the orbital ones, the spelling folded the
 /// same way; the question a front end asks before it resolves a relative
 /// aux-basis path.
@@ -289,16 +289,16 @@ pub fn is_builtin_aux_basis(spec: &str) -> bool {
     find_builtin(&BUILTIN_AUX, spec).is_some()
 }
 
-/// The density-fitting (auxiliary) basis `spec` asks for, by compiled-in
-/// name or else by path: `resolve_aux_basis`.
+/// The aux basis `spec` asks for, by compiled-in name or else by path:
+/// `resolve_aux_basis`.
 ///
 /// [`resolve_basis`]'s rules exactly (name first, spelling folded, a path
 /// otherwise, only a compiled-in set named, [`ErrorKind::Io`] for neither,
-/// with the fitting sets' names appended) over the sets of
+/// with the aux bases' names appended) over the sets of
 /// `data/aux_basis/`. The caller places the stamp over the orbital basis's
 /// molecule, `stamp.primitive_normalized().place(&molecule)`, where an
 /// element the set lacks is [`ErrorKind::InvalidConfig`] naming its Z.
-/// Fitting sets run past the orbital ceiling (cc-pVTZ-JKFIT has g on O, the
+/// Aux bases run past the orbital ceiling (cc-pVTZ-JKFIT has g on O, the
 /// acCD-6-6 sets reach i); holding those shells is supported, and a kernel
 /// that cannot take one refuses it itself.
 ///

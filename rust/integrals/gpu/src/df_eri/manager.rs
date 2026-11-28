@@ -417,7 +417,7 @@ impl EriManager {
         Ok(())
     }
 
-    /// The fitting functions: B's rows.
+    /// The aux functions: B's rows.
     #[must_use]
     pub fn n_aux(&self) -> usize {
         self.n_aux

@@ -16,10 +16,10 @@ use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{MainBus, ScfTable, plan, run};
 
-/// The dry run on two GPUs is accepted, its table has every step's row and
+/// The dry budget on two GPUs is accepted, its table has every step's row and
 /// the SCF's locks, and the SCF reads exactly the five steps it declares.
 #[test]
-fn a_dry_run_budgets_the_whole_chain() {
+fn a_dry_budget_covers_the_whole_chain() {
     let mut config = common::chain("h2o.xyz");
     config.resources.devices = [0, 1].into();
     let run = run(config, Backing::Dry).expect("the plan is accepted");
@@ -49,7 +49,7 @@ fn a_dry_run_budgets_the_whole_chain() {
             "overlap"
         ]
     );
-    assert!(run.steps.is_empty(), "a dry run executes nothing");
+    assert!(run.steps.is_empty(), "a dry budget executes nothing");
 }
 
 /// `[scf]` without `[eri]` is refused at the plan, naming both steps.
