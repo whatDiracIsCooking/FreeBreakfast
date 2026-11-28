@@ -18,7 +18,7 @@
 // The C++ order is left out: its mmd_order sorts each class's records into
 // descending zeta, for J's screened bra loop (load balance) and to spread a
 // shell pair's records across warps for J's and K's atomics. Nothing in rust/
-// reads the records so: the one-electron kernels and the bounds are one thread
+// reads the records so: the bounds are one thread
 // per record, order-independent, and the three-center integrals want each
 // shell pair's records as one run, which enumeration order already is, its
 // range the pair's record prefix known at planning. A J built here sorts its

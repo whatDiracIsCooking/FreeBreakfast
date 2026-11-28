@@ -12,8 +12,7 @@
 //!
 //! The bar, `1e-12` relative, covers the kernel's Boys evaluation and the
 //! reference's `erf` (libm's), each near an ulp, and the tens of flops on
-//! each side, with two decades of margin, as `core_hamiltonian.rs`'s nuclear
-//! attraction does. Every class of the packed launcher is held to libcint
+//! each side, with two decades of margin. Every class of the packed launcher is held to libcint
 //! by `packed_witness.rs`.
 
 #![allow(

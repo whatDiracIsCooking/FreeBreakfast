@@ -15,10 +15,8 @@
 //! | `mmd_order(stream, n_rec, src, key, key_alt, perm, perm_alt)`, each class sorted into descending ζ | nothing: the records stay in enumeration order, which no reader here needs changed |
 //! | `mmd_records(stream, n_rec, src, perm, out)`, `mmd_bound` | [`fb_mmd_records`]`(stream, n_rec, src, out)`, record r the host's record r; [`fb_mmd_bound`]; the safe call is [`mmd_records`] |
 //! | `ordered_pair_bound` | [`fb_ordered_pair_bound`]; the safe call is [`record_bound`] |
-//! | `overlap_class`, `kinetic_class` | [`fb_overlap_class`], [`fb_kinetic_class`], with no safe call: the v0.0.4 layer forms S and T on the host |
-//! | `NucleiView` (`src/molecule`) | [`fb_nuclei_view`], `#[repr(C)]`, by pointer |
-//! | `potential_en_class(stream, cls, nuclei, n_ao, v)` | [`fb_potential_en_class`]`(stream, cls, nuclei, n_ao, v)`, the nuclei by pointer, with no safe call: the v0.0.4 layer forms V on the host |
-//! | `kPairBoundMaxMomentum`, `kRecordBoundMaxMomentum`, the overlap, kinetic and nuclear-attraction launchers' `kMaxL` | [`FB_PAIR_BOUND_MAX_MOMENTUM`], [`FB_RECORD_BOUND_MAX_MOMENTUM`], [`FB_OVERLAP_MAX_MOMENTUM`], [`FB_KINETIC_MAX_MOMENTUM`], [`FB_POTENTIAL_EN_MAX_MOMENTUM`] |
+//! | `overlap_class`, `kinetic_class`, `potential_en_class` and `NucleiView` (`src/molecule`) | nothing: the v0.0.4 layer forms S, T and V on the host (`fb-integrals-s-overlap-host`, `fb-integrals-t-kinetic-host`, `fb-integrals-v-potential-en-host`), and the forked launchers nothing called are not carried |
+//! | `kPairBoundMaxMomentum`, `kRecordBoundMaxMomentum` | [`FB_PAIR_BOUND_MAX_MOMENTUM`], [`FB_RECORD_BOUND_MAX_MOMENTUM`] |
 //! | `metric_class` (`src/integrals/eri/density_fitting/metric`) | [`fb_metric_class`], the records and pairs as field segments, as there, with no safe call: the v0.0.4 layer forms the metric on the host |
 //! | `three_center_class(stream, la, lb, lp, n_bra_rec, bra, …)`, `three_center_symmetrize` (`.../three_center`) | nothing: the square tensor is not built (#1721), and its kernels and launchers are not carried (#1725) |
 //! | nothing: the C++ (mn\|P) is square | [`fb_three_center_packed_class`], rust/'s own launcher over FelizJueves's packed spherical-aux `speri3<la, lb, lP>` units, each cell's block at its destination column, the aux index already spherical, and [`FB_THREE_CENTER_PACKED_CELL_FIELDS`], with no safe call |
@@ -29,7 +27,7 @@
 //! | `wwrErrorInvalidValue` for a refusal | [`FB_LAUNCH_INVALID_ARGUMENT`] (a count, a null pointer, a short workspace) or [`FB_LAUNCH_UNSUPPORTED`] (no kernel for the class) |
 //! | nothing: the C++ tree compiles its kernels into the binary | [`check_library`], the library's [`fb_integrals_abi_version`] and [`fb_integrals_backend`] against the bindings' |
 //! | nothing: the C++ B is square and resident | [`fb_packed_gather`], rust/'s own gather of packed columns of density fitting's packed shell-pair map back into the square; the safe call is [`packed_gather`] |
-//! | the other one-electron families (the dipole, the mixed overlap, the derivatives), J, K, density fitting past the metric and (mn\|P), and the rest | not forked yet |
+//! | the one-electron families (the overlap, the kinetic energy and the nuclear attraction, formed on the host; the dipole, the mixed overlap, the derivatives), J, K, density fitting past the metric and (mn\|P), and the rest | not forked yet |
 //!
 //! **The safe layer.** What a caller uses (`docs/gpu_layer.md`, "The safe
 //! wrapper"), beside the generated bindings rather than in a crate of its
@@ -55,7 +53,7 @@
 //!
 //! The launchers with no safe call are the old layer's, whose task
 //! builders were deleted with it (#1874). Under `tests/`, through their
-//! bindings, the overlap, kinetic, nuclear-attraction, metric and packed
+//! bindings, the metric and packed
 //! three-center ones are launched on one s class each against its closed
 //! form; [`fb_mmd_bound`] is held only to its refusals, never launched.
 
@@ -100,8 +98,7 @@ pub fn check_library() -> Result<(), String> {
     )
 }
 
-// The structs' layout, which mmd_launch.cu (and potential_en_launch.cu, the
-// nuclei's) static_asserts with the same numbers: both sides follow the C rule over the same fields, and these catch
+// The structs' layout, which mmd_launch.cu static_asserts with the same numbers: both sides follow the C rule over the same fields, and these catch
 // a field added on one side only.
 const _: () = {
     use core::mem::{offset_of, size_of};
@@ -113,9 +110,6 @@ const _: () = {
     assert!(size_of::<fb_primitive_pair_class_view>() == 176);
     assert!(offset_of!(fb_primitive_pair_class_view, zeta) == 16);
     assert!(offset_of!(fb_primitive_pair_class_view, rank_b) == 168);
-    assert!(size_of::<fb_nuclei_view>() == 24);
-    assert!(offset_of!(fb_nuclei_view, z) == 8);
-    assert!(offset_of!(fb_nuclei_view, c) == 16);
 };
 
 /// A launch status as a [`Status`] naming the wrapper and the class by its
