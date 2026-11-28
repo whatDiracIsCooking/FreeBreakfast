@@ -2,9 +2,11 @@
 
 Can free_breakfast's C++ layers be rebuilt in Rust, one at a time, over
 WarpWraps' C ABI (`wwr-sys`), keeping each one's contract? This Cargo
-workspace is that rebuild. Its tree mirrors `src/`, one crate per module:
-`core/log/` is the crate `fb-core-log` (`fb_core_log` in a path), and it is
-`src/core/log`. It stands alone: nothing here uses the crates under
+workspace is that rebuild. Its directories mirror `src/`, and a directory
+is a crate of its own where the boundary has a reason, otherwise a module
+([`testing.md`](docs/testing.md), "Selection: the workspace graph is the
+selection graph"): `core/log/` is the crate `fb-core-log` (`fb_core_log`
+in a path), and it is `src/core/log`. It stands alone: nothing here uses the crates under
 `experimental/rust/`.
 
 ## What it depends on

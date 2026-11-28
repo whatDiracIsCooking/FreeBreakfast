@@ -8,7 +8,8 @@
 //! - `tests/rules.rs`: every lint, type, test file and test the register
 //!   names exists, and every document beside it is cited by a row.
 //! - `tests/unsafe_code.rs`: every crate root forbids `unsafe_code` unless
-//!   `docs/programming_model.md` lists its crate as allowed it.
+//!   `docs/programming_model.md` lists its crate as allowed it, or every
+//!   other top-level module does when it lists a module of the crate.
 //! - `tests/unsafe_contracts.rs`: no `unsafe` block rests on a debug-only
 //!   contract on an extent unless a `// RELEASE:` comment says what holds
 //!   it in release.

@@ -591,8 +591,19 @@ lint, and `forbid` is the level that cannot be allowed back, so it is set
 per crate: a crate on the list below leaves it at its default, and every
 other crate forbids it with `#![forbid(unsafe_code)]` at its root. That is
 an attribute rather than a manifest line because Cargo refuses a member that
-inherits `[workspace.lints]` and adds a `[lints.rust]` table of its own. The
-list is in two tiers:
+inherits `[workspace.lints]` and adds a `[lints.rust]` table of its own.
+
+An entry names a whole crate by its package name, or one top-level module
+of a crate as `package::module`. A crate with a listed module does not
+forbid `unsafe_code` at its root, since a module cannot allow back what
+its root forbids; instead every other top-level module of it
+(`src/<module>.rs` or `src/<module>/mod.rs`) carries
+`#![forbid(unsafe_code)]` on a line of its own, and no source of the crate
+outside its listed modules, the root included, holds `unsafe`. So `unsafe`
+need not keep a crate of its own: a crate holding it may become a module
+of a neighbour ([`testing.md`](testing.md), "Selection: the workspace
+graph is the selection graph"), and the rest of the merged crate still
+forbids it. The list is in two tiers:
 
 - **Core:** `fb-core-log`, `fb-core-device`, `fb-core-budget`.
 - **Bindings:** `fb-integrals-sys`, `fb-localization-sys`, `fb-recipes-sys`.
@@ -617,7 +628,9 @@ into a safe wrapper in the core and binding crates, and a method crate that
 needs a new one adds it there rather than joining the list.
 `fb-doc-check`'s `tests/unsafe_code.rs` reads this list: a crate root that
 neither forbids `unsafe_code` nor is listed fails it, and so does a listed
-crate with no `unsafe` left, so the list only shrinks.
+crate or module with no `unsafe` left, so the list only shrinks. In a
+crate with a listed module it also fails a sibling top-level module that
+lacks the forbid and `unsafe` anywhere outside the listed modules.
 
 Where `unsafe` is
 allowed, clippy's `undocumented_unsafe_blocks` requires a `// SAFETY:`

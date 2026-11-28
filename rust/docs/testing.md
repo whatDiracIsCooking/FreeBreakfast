@@ -452,15 +452,23 @@ The causes were structural, not the tool's:
 Rust removes the first cause and makes the second a design decision, so the
 decision is written down here:
 
-- **One crate per module, mirroring `src/`, and a kernel's GPU tests live
-  in the crate that wraps it.** Cargo's unit of build and test is the crate,
-  so the crate graph is the only graph a selector can read, and "the affected
-  crates' tier-4 tests" is then exactly the set to run. A module declaration
-  lives in a `.rs`, so adding a file touches no build file. Adding a
-  dependency touches one `Cargo.toml`. A `Cargo.lock` change affects
-  everything, which is honest. The tree is that workspace: `core` split as
-  the next rule says, `core/device/` the crate `fb-core-device` and so on, one per
-  module ([`README.md`](../README.md), "What is here").
+- **A crate boundary needs a reason, and a kernel's GPU tests live in the
+  crate that wraps it.** Cargo's unit of build and test is the crate, so
+  the crate graph is the only graph a selector can read, and "the affected
+  crates' tier-4 tests" is then exactly the set to run. A boundary is worth
+  its manifest only when one of three things differs across it: the link
+  footprint (link-free against linking `wwr-sys` or a kernel library, or a
+  `links` key of its own), the `unsafe` status
+  ([`programming_model.md`](programming_model.md), "Capabilities are
+  enforced by lints"), or a clearly different set of dependents, so that a
+  change on one side selects tests the other side would not. Otherwise the
+  code is a module of its neighbour: a boundary none of the three crosses
+  buys no selection, and costs a manifest, an edge and a name. A module
+  declaration lives in a `.rs`, so adding a file touches no build file.
+  Adding a dependency touches one `Cargo.toml`. A `Cargo.lock` change
+  affects everything, which is honest. The tree is that workspace, its
+  directories mirroring `src/` ([`README.md`](../README.md), "What is
+  here").
 - **No umbrella crate.** No prelude, no crate that re-exports the tree. `core`
   is split so that a crate which only logs does not depend on the handle
   types, and no crate that depends on them re-exports the logging macros,
