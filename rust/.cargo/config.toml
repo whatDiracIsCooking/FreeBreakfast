@@ -1,5 +1,5 @@
 # Every member is built with the FMA target feature on x86-64. The host
-# integral crates' hot loops are `f64::mul_add`, one instruction with the
+# integral crates' hot loops, and the Boys function's series under them, are `f64::mul_add`, one instruction with the
 # feature and a software call without it, and each refuses to compile
 # without it (integrals/df_metric/src/lib.rs, the guard below its
 # `forbid`). Workspace-wide rather than per crate, so every dependent of

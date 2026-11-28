@@ -29,6 +29,7 @@
 //! | `:ao`: `cartesian_powers` | [`cartesian_powers`] |
 //! | `:ao`: `AO`, and the basis set's table of them | nothing: no caller reads one AO's powers through the basis |
 //! | `:harmonics`: `solid_harmonic_block` | [`solid_harmonic_block`] |
+//! | nothing: the C++ host modules evaluate no integral | [`SolidHarmonics`], one momentum's scaled block by its nonzeros ([`HarmonicTerm`]), and [`to_spherical`], the dense sandwich: what the host integral crates under `rust/integrals/` read |
 //! | `:basis_set`: `BasisSet()`, `BasisSet(shells)` | [`BasisSet::default`], [`BasisSet::new`] |
 //! | `:basis_set`: `BasisSet(shells, atom_shell_offsets, name = {})` | [`BasisSet::with_atoms`], the name always given |
 //! | `:basis_set`: `natoms`, `atom_shell_offset`, `atom_shell_count`, `name`, `shells`, `nshells`, `nao_cart`, `ao_offset_cart`, `nao_sphe`, `ao_offset_sphe` | the [`BasisSet`] methods of those names |
@@ -69,6 +70,7 @@ mod basis_stamp;
 mod harmonics;
 mod shell;
 mod shell_stamp;
+mod solid_harmonics;
 
 pub use ao::cartesian_powers;
 pub use basis_set::{BasisSet, spherical_transform_matrix};
@@ -76,6 +78,7 @@ pub use basis_stamp::BasisStamp;
 pub use harmonics::solid_harmonic_block;
 pub use shell::{MAX_ANGULAR_MOMENTUM, Primitive, Shell, function_count_cart, function_count_sphe};
 pub use shell_stamp::ShellStamp;
+pub use solid_harmonics::{HarmonicTerm, SolidHarmonics, to_spherical};
 
 /// `test/basis/gaussian_moments.h`: the closed-form Gaussian-moment algebra
 /// the harmonics and basis-set cases check against, written out

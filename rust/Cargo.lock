@@ -364,16 +364,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "fb-integrals-boys"
+version = "0.1.0"
+dependencies = [
+ "contracts",
+ "libm",
+]
+
+[[package]]
 name = "fb-integrals-df-metric"
 version = "0.1.0"
 dependencies = [
  "contracts",
  "fb-basis",
  "fb-core-primitives",
+ "fb-integrals-boys",
  "fb-io-basis",
  "fb-io-npy",
  "fb-io-xyz",
- "libm",
  "rayon",
 ]
 
@@ -424,7 +432,7 @@ dependencies = [
  "contracts",
  "fb-basis",
  "fb-core-primitives",
- "fb-integrals-df-metric",
+ "fb-integrals-boys",
  "fb-io-basis",
  "fb-io-npy",
  "fb-io-xyz",

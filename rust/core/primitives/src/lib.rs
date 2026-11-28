@@ -13,7 +13,7 @@
 //! | `idivup` | nothing: `usize::div_ceil` |
 //! | `sqrt`, `exp`, `log`, `pow`, ..., `isnan`, `fma`, the element-wise rest | nothing: `f64` / `f32` methods |
 //! | `rsqrt` | not ported yet: nothing above calls it |
-//! | nothing: the C++ host modules pack no triangle | [`lower_index`], the host integral crates' packed lower triangle |
+//! | nothing: the C++ host modules pack no triangle | [`lower_index`] and [`split_rows`], the host integral crates' packed lower triangle |
 //!
 //! There is no `math` module: the C++ namespace exists only because
 //! `free_breakfast::log` is the logging facade's and a function cannot share
@@ -96,6 +96,39 @@ pub const fn binomial(n: i32, k: i32) -> f64 {
 #[must_use]
 pub const fn lower_index(p: usize, q: usize) -> usize {
     p * (p + 1) / 2 + q
+}
+
+/// The packed lower triangle `triangle` cut into the rows each of `bounds`
+/// owns, the bounds consecutive from row 0: disjoint `&mut` slices, one per
+/// task, each holding its rows' entries as [`lower_index`] lays them out.
+/// What is past the last bound is left out.
+///
+/// ```
+/// use fb_core_primitives::{lower_index, split_rows};
+///
+/// // Side 4, ten entries: rows 0 and 1 to one task, rows 2 and 3 to another.
+/// let mut triangle: Vec<usize> = (0..lower_index(4, 0)).collect();
+/// let rows = split_rows(&mut triangle, [0..2, 2..4].into_iter());
+/// assert_eq!(rows[0], [0, 1, 2]);
+/// assert_eq!(rows[1], [3, 4, 5, 6, 7, 8, 9]);
+/// ```
+///
+/// # Panics
+///
+/// If the bounds reach past the rows `triangle` holds.
+pub fn split_rows<T>(
+    triangle: &mut [T],
+    bounds: impl Iterator<Item = std::ops::Range<usize>>,
+) -> Vec<&mut [T]> {
+    let mut rows = Vec::new();
+    let mut rest = triangle;
+    for bound in bounds {
+        let (mine, later) =
+            rest.split_at_mut(lower_index(bound.end, 0) - lower_index(bound.start, 0));
+        rows.push(mine);
+        rest = later;
+    }
+    rows
 }
 
 #[cfg(test)]

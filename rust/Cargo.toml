@@ -29,6 +29,7 @@ members = [
     "core/pack",
     "core/flow",
     "core/host_pool",
+    "integrals/boys",
     "integrals/df_metric",
     "integrals/s_overlap_host",
     "integrals/t_kinetic_host",
@@ -65,6 +66,7 @@ fb-core-budget = { path = "core/budget" }
 fb-core-pack = { path = "core/pack" }
 fb-core-flow = { path = "core/flow" }
 fb-core-host-pool = { path = "core/host_pool" }
+fb-integrals-boys = { path = "integrals/boys" }
 fb-integrals-df-metric = { path = "integrals/df_metric" }
 fb-integrals-s-overlap-host = { path = "integrals/s_overlap_host" }
 fb-integrals-t-kinetic-host = { path = "integrals/t_kinetic_host" }
@@ -78,7 +80,7 @@ jiff = "0.2.43"
 # dev-dependency only).
 guppy = "0.19.1"
 libc = "0.2"
-# integrals/df_metric: erf for the host Boys function's far branch, which
+# integrals/boys: erf for the host Boys function's far branch, which
 # std lacks.
 libm = "0.2.16"
 # core/host_pool starts the host integrals' pool, and the four host
