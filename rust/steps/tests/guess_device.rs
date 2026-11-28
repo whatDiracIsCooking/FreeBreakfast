@@ -34,7 +34,7 @@ fn config(extra: &str) -> Config {
         "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
          [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[resources]\nnan_fill = true\n{extra}"
     );
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
     Config::parse(&text, &dir).unwrap()
 }
 

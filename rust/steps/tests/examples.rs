@@ -40,7 +40,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Water's DF-RHF energy in cc-pVDZ over cc-pVDZ-JKFIT, `chain_device.rs`'s
 /// recorded one: the geometry of `rust/examples/water.xyz` is
-/// `tests/data/h2o.xyz`'s.
+/// `rust/tests/data/h2o.xyz`'s.
 const WATER_ENERGY: f64 = -76.026_751_140_543;
 
 /// Every config of `rust/examples/`, by file name: [`the_examples_are_listed`]

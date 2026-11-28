@@ -42,7 +42,7 @@ impl Run {
     /// use fb_core_budget::Backing;
     /// use fb_steps::{Config, run};
     ///
-    /// let data = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data"));
+    /// let data = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/data"));
     /// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
     /// let run = run(Config::parse(text, data).unwrap(), Backing::Dry).unwrap();
     /// let dir = std::env::temp_dir().join(format!("fb-steps-write-doc-{}", std::process::id()));

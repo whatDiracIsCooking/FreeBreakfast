@@ -4,7 +4,7 @@
 # whose table is absent is not in the DAG.
 
 [molecule]
-xyz = "../tests/data/gly10.xyz"
+xyz = "../../tests/data/gly10.xyz"
 
 [basis]
 name = "cc-pvdz"

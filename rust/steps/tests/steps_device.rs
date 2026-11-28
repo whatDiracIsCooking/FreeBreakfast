@@ -177,7 +177,7 @@ fn benzenes_x_matches_the_hosts_inverse_square_root_of_s() {
 /// the host integrals' full matrix, bit for bit (exact: a copy of one
 /// host build).
 fn the_metric_reaches_every_gpu(devices: &str) {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
     let text = format!(
         "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
          [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[resources]\ndevices = {devices}\n"

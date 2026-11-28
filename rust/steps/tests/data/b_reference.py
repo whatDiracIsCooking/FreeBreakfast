@@ -7,7 +7,7 @@ Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
     D=rust/steps/tests/data
     OMP_NUM_THREADS=8 uv run --group tools python $D/b_reference.py \\
-        $D/h2o.xyz cc-pvdz cc-pvdz-jkfit $D/b_h2o_cc-pvdz_cc-pvdz-jkfit.npy
+        rust/tests/data/h2o.xyz cc-pvdz cc-pvdz-jkfit $D/b_h2o_cc-pvdz_cc-pvdz-jkfit.npy
 
 L is the lower Cholesky factor of the metric (P|Q), unique for a positive
 definite metric, as both the tree and PySCF's `df.incore.cholesky_eri` take

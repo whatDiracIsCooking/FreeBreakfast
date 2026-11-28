@@ -21,10 +21,17 @@ fn data(file: &str) -> PathBuf {
         .join(file)
 }
 
+/// A geometry of the workspace's `rust/tests/data/`, shared by the crates' tests.
+fn geometry(file: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/data")
+        .join(file)
+}
+
 /// One fixture: M's lower triangle computed by each route and compared;
 /// its size and largest error printed.
 fn check(stem: &str, xyz: &str, aux_name: &str, l_max: i32) {
-    let molecule = fb_io_xyz::read_xyz(&data(xyz), 0, 1).expect("the XYZ file reads");
+    let molecule = fb_io_xyz::read_xyz(&geometry(xyz), 0, 1).expect("the XYZ file reads");
     let aux = fb_io_basis::resolve_aux_basis(aux_name)
         .expect("a carried fitting set")
         .primitive_normalized()
@@ -93,7 +100,7 @@ fn iron_and_water_in_def2_universal_jkfit_matches_pyscf() {
 /// a shell pair's block depends on nothing another task computes.
 #[test]
 fn the_thread_count_does_not_change_a_bit() {
-    let molecule = fb_io_xyz::read_xyz(&data("feh2o.xyz"), 0, 1).expect("the XYZ file reads");
+    let molecule = fb_io_xyz::read_xyz(&geometry("feh2o.xyz"), 0, 1).expect("the XYZ file reads");
     let aux = fb_io_basis::resolve_aux_basis("def2-universal-jkfit")
         .expect("a carried fitting set")
         .primitive_normalized()

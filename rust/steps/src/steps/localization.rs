@@ -701,7 +701,11 @@ pub(crate) mod tests {
             "[molecule]\nxyz = \"{case}.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
              [localization]\nexponent = {exponent}\nfunctional_tolerance = 1e-13\n"
         );
-        let config = Config::parse(&text, &data("")).unwrap();
+        let config = Config::parse(
+            &text,
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data"),
+        )
+        .unwrap();
         let mut dag = Dag::new();
         dag.add(ProbeStep);
         let plan = dag
