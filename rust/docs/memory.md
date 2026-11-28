@@ -85,14 +85,14 @@ when made, a host-backed plan's zeroed, so nothing the host reads is
 uninitialised.
 
 **The host end of a copy is held by the copy's `Pending`.** `PinnedBuf`,
-`HeapSlab` and a lease's `HostPart` implement `fb_core_gpu::device::HostSlice`
+`HeapSlab` and a lease's `PinnedScratch` implement `fb_core_gpu::device::HostSlice`
 ([`gpu_layer.md`](gpu_layer.md), "The v0.0.4 runtime"), and are slices on
 the host too. A copy takes one by value and returns a `Pending` holding it
 until its wait on the event recorded after the copy, so the host cannot
 touch the bytes meanwhile. Only a host end has one: device buffers are
 borrowed by the calls that use them and kept alive by the step-end sync.
 A `Pending` dropped unsynced leaks its host end: a
-`HostPart`'s bytes stay carved until the lease drops after the step-end
+`PinnedScratch`'s bytes stay carved until the lease drops after the step-end
 sync, and an owned buffer is never freed.
 
 ### Caps and margins
@@ -200,8 +200,8 @@ change to the sync is a change to this rule.
 **One layout per step.** A step's region holds several tenants. A
 `Layout` places them, each `Span` at the next 64-byte boundary;
 `mem_budget` declares `Layout::bytes` and `run` builds the same layout
-and carves its spans from the `Lease`, `device` for a `ScratchBuf` and
-`pinned` for a `HostPart`. A span past what was declared is refused at
+and carves its spans from the `Lease`, `device` for a `DeviceScratch` and
+`pinned` for a `PinnedScratch`. A span past what was declared is refused at
 the carve, always on.
 
 **A lease cannot escape, and its tenants never meet.** A lease borrows
