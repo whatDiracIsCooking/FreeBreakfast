@@ -309,36 +309,54 @@ fn a_join_waits_once_for_every_copy() {
     assert!(back.read().iter().all(|x| x.to_bits() == filled));
 }
 
-/// Needs a GPU. An event recorded after an upload on one stream orders a
-/// second stream's read of it: the second copies and downloads what the
-/// first uploaded, all of it (exact). The upload is 64 MiB from pinned
-/// memory, so without the wait the second stream's copy would start while
-/// it is in flight, over a buffer zeroed first.
+/// Needs a GPU. A side stream forked from a parent runs after the
+/// parent's queued work, and the parent's work after the join runs after
+/// the side's: exact, every value through a pinned upload on the parent,
+/// a device copy on the side and a device copy back on the parent. Each
+/// order is held against a long run of device copies on the other stream
+/// (64 MiB each, tens of ms in all), every buffer NaN-filled first: without
+/// the fork's wait the side copies the parent's buffer while the parent's
+/// 200 copies still run ahead of its upload, and without the join's wait
+/// the parent copies the side's buffer back while the side's 50 copies
+/// still run ahead of its own copy, so either missing wait reads NaN.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn an_event_orders_a_second_streams_read() {
+fn a_fork_and_a_join_order_a_side_stream_against_its_parent() {
     let n = 8 << 20;
     let values: Vec<f64> = (0..n).map(|i| i as f64 + 0.5).collect();
-    let (first, second) = (Stream::new(0), Stream::new(0));
-    let uploaded = Event::new(0);
+    let (parent, side) = (Stream::new(0), ForkStream::new(0));
+    // Made first: a pinned allocation may wait for the device.
     let src = Pinned::from(&values);
+    let back = Pinned::from(&vec![-1.0; n]);
     let mut a = DeviceBuf::<f64>::new(n);
     let mut b = DeviceBuf::<f64>::new(n);
-    let back = Pinned::from(&vec![-1.0; n]);
-    first.zero(&mut a).unwrap();
-    first.sync().unwrap();
+    let mut c = DeviceBuf::<f64>::new(n);
+    let (mut delay, scratch) = (DeviceBuf::<f64>::new(n), DeviceBuf::<f64>::new(n));
+    for buf in [&mut a, &mut b, &mut c, &mut delay] {
+        parent.fill(buf, 0xFF).unwrap();
+    }
+    parent.copy_device(&mut delay, &scratch).unwrap();
+    parent.sync().unwrap();
 
-    let src = first.upload(&mut a, src).unwrap();
-    uploaded.record(&first).unwrap();
-    second.wait(&uploaded).unwrap();
-    second.copy_device(&mut b, &a).unwrap();
-    let back = second.download(back, &b).unwrap().sync().unwrap();
-    uploaded.sync().unwrap();
+    for _ in 0..200 {
+        parent.copy_device(&mut delay, &scratch).unwrap();
+    }
+    let src = parent.upload(&mut a, src).unwrap();
+    side.fork_from(&parent).unwrap();
+    for _ in 0..50 {
+        side.stream().copy_device(&mut b, &scratch).unwrap();
+    }
+    side.stream().copy_device(&mut b, &a).unwrap();
+    side.record_join().unwrap();
+    side.join_into(&parent).unwrap();
+    parent.copy_device(&mut c, &b).unwrap();
+    let back = parent.download(back, &c).unwrap().sync().unwrap();
+    side.stream().sync().unwrap();
     drop(src.sync().unwrap());
 
     assert!(
-        back.read() == values,
-        "the second stream read before the upload ran"
+        bits(&back.read()) == bits(&values),
+        "a stream ran ahead of the other's work it was forked from or joined to"
     );
 }
 
@@ -355,7 +373,8 @@ fn broadcast_in_one_pending(devices: &[i32]) {
     let n = 8 << 20;
     let mut values = awkward(4099);
     values.extend((values.len()..n).map(|i| i as f64 + 0.5));
-    let streams: Vec<Stream> = devices.iter().map(|&d| Stream::new(d)).collect();
+    let forks: Vec<ForkStream> = devices.iter().map(|&d| ForkStream::new(d)).collect();
+    let streams: Vec<&Stream> = forks.iter().map(ForkStream::stream).collect();
     let mut bufs: Vec<DeviceBuf<f64>> = devices.iter().map(|&d| DeviceBuf::on(d, n)).collect();
     let scratch: Vec<DeviceBuf<f64>> = devices.iter().map(|&d| DeviceBuf::on(d, n)).collect();
     // Made first: a pinned allocation may wait for the device.
@@ -372,11 +391,11 @@ fn broadcast_in_one_pending(devices: &[i32]) {
 
     let (first, rest) = bufs.split_first_mut().unwrap();
     let mut copy = streams[0].upload(first, src).unwrap();
-    for ((stream, buf), scratch) in streams[1..].iter().zip(rest).zip(&scratch[1..]) {
+    for ((side, buf), scratch) in forks[1..].iter().zip(rest).zip(&scratch[1..]) {
         for _ in 0..100 {
-            stream.copy_device(buf, scratch).unwrap();
+            side.stream().copy_device(buf, scratch).unwrap();
         }
-        copy = copy.and_upload(stream, buf).unwrap();
+        copy = copy.and_upload(side, buf).unwrap();
     }
     let waits = THREAD_WAITS.with(|w| w.get());
     let mut src = copy.sync().unwrap();

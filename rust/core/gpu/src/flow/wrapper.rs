@@ -8,13 +8,13 @@ use std::time::Instant;
 use fb_core::error_handling::{Error, Result, Status};
 
 use crate::budget::{Lease, LockId};
-use crate::device::{GpuResources, ScopedDevice, Stream};
+use crate::device::{ForkStream, GpuResources, ScopedDevice, Stream};
 use crate::flow::{Bus, Placement, locked, manager_index};
 
 /// A step's streams on one GPU it spans.
 pub struct GpuLane {
     gpu: usize,
-    streams: Vec<Stream>,
+    streams: Vec<ForkStream>,
 }
 
 impl GpuLane {
@@ -24,9 +24,11 @@ impl GpuLane {
         self.gpu
     }
 
-    /// The step's streams there: its kernels and copies go on them.
+    /// The step's streams there: its kernels and copies go on them, each
+    /// forked from and joined into the others, or the GPU's stream, as the
+    /// step's work needs.
     #[must_use]
-    pub fn streams(&self) -> &[Stream] {
+    pub fn streams(&self) -> &[ForkStream] {
         &self.streams
     }
 }
@@ -146,7 +148,9 @@ pub(crate) fn make_lane<B: Bus>(
             .filter(|&gpu| gpu < physical.len())
             .map(|gpu| GpuLane {
                 gpu,
-                streams: (0..streams).map(|_| Stream::new(physical[gpu])).collect(),
+                streams: (0..streams)
+                    .map(|_| ForkStream::new(physical[gpu]))
+                    .collect(),
             })
             .collect(),
     })
@@ -156,15 +160,13 @@ pub(crate) fn make_lane<B: Bus>(
 /// a fan-out's threads make their own current), take the step's declared
 /// locks in rank order, bind a GPU's handle workspace the first time its
 /// lock is taken, and in the ledger's NaN mode fill the lease, its host
-/// regions and, on the step's first stream on each GPU, its device ones.
+/// regions and, on the step's first stream on each GPU, its device ones,
+/// that stream joined into the GPU's when the step holds it and the step's
+/// other streams forked from it: no host wait.
 ///
 /// # Errors
-/// A workspace bind, a fill or its sync failing; `InvalidConfig` for a
-/// declared GPU lock with no device behind it, on a host-backed plan.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "the step wrapper's syncs: the lease's fill before `run`, and every stream after it, the v0.0.4 layer's edge (docs/programming_model.md, \"Steps on rustflow\")"
-)]
+/// A workspace bind, a fill or its fork or join failing; `InvalidConfig`
+/// for a declared GPU lock with no device behind it, on a host-backed plan.
 pub(crate) fn acquire<'a, B: Bus>(
     bus: &'a B,
     step: &'static str,
@@ -217,11 +219,17 @@ pub(crate) fn acquire<'a, B: Bus>(
     if ledger.nan_fill() {
         lease.fill_host();
         for gpu in &lane.gpus {
-            if let Some(stream) = gpu.streams.first() {
-                lease.fill_device(gpu.gpu, stream)?;
-                // The step's other streams, and the GPU's, must find the
-                // fill done.
-                stream.sync()?;
+            if let Some((first, rest)) = gpu.streams.split_first() {
+                lease.fill_device(gpu.gpu, first.stream())?;
+                // The step's other streams, and the GPU's, find the fill
+                // done: a join and forks, no host wait.
+                if let Some(guard) = &held.gpus[gpu.gpu] {
+                    first.record_join()?;
+                    first.join_into(guard.stream())?;
+                }
+                for side in rest {
+                    side.fork_from(first.stream())?;
+                }
             }
         }
     }
@@ -234,13 +242,16 @@ pub(crate) fn acquire<'a, B: Bus>(
     Ok(held)
 }
 
-/// After every `run`, failed or not: synchronize every stream the step has
-/// and each held GPU's stream, so that a finished node is finished device
-/// work, and only then release the locks. The first failure, after every
-/// sync was tried, and the moment the release began.
+/// After every `run`, failed or not: join every stream the step has on a
+/// GPU into that GPU's stream when the step holds it, else into its first
+/// stream there, and synchronize that one stream, one host wait per GPU,
+/// so that a finished node is finished device work; only then release the
+/// locks. A stream whose join fails is synchronized itself. The first
+/// failure, after every join and sync was tried, and the moment the
+/// release began.
 #[allow(
     clippy::disallowed_methods,
-    reason = "the step wrapper's syncs: the lease's fill before `run`, and every stream after it, the v0.0.4 layer's edge (docs/programming_model.md, \"Steps on rustflow\")"
+    reason = "the step wrapper's sync after `run`, one per GPU, the v0.0.4 layer's edge (docs/programming_model.md, \"Steps on rustflow\")"
 )]
 pub(crate) fn release(lane: &Lane, held: Held<'_>) -> (Status, Instant) {
     let mut status = Ok(());
@@ -250,13 +261,39 @@ pub(crate) fn release(lane: &Lane, held: Held<'_>) -> (Status, Instant) {
         }
     };
     if !controls::skipping() {
-        for gpu in &lane.gpus {
-            for stream in &gpu.streams {
-                note(stream.sync());
+        // Each stream joined into `into`; one that cannot be is synced
+        // itself, so nothing of the step is left in flight.
+        let mut join = |sides: &[ForkStream], into: &Stream| {
+            for side in sides {
+                if let Err(e) = side.record_join().and_then(|()| side.join_into(into)) {
+                    note(Err(e));
+                    note(side.stream().sync());
+                }
+            }
+        };
+        let mut ends: Vec<&Stream> = Vec::new();
+        for (g, guard) in held.gpus.iter().enumerate() {
+            let sides = lane
+                .gpus
+                .iter()
+                .find(|l| l.gpu == g)
+                .map_or(&[][..], |l| &l.streams[..]);
+            match (guard, sides.split_first()) {
+                (Some(guard), _) => {
+                    join(sides, guard.stream());
+                    ends.push(guard.stream());
+                }
+                (None, Some((first, rest))) => {
+                    join(rest, first.stream());
+                    ends.push(first.stream());
+                }
+                (None, None) => {}
             }
         }
-        for guard in held.gpus.iter().flatten() {
-            note(guard.stream().sync());
+        // Every lane's GPU is in the held list: `make_lane` keeps a lane
+        // to the plan's devices, which are the locks' GPUs.
+        for end in ends {
+            note(end.sync());
         }
     }
     // Only now the locks: the next holder finds no call in flight.
@@ -356,7 +393,7 @@ pub mod controls {
     pub(crate) fn delay(lane: &Lane) -> Status {
         let mut delay = DELAY.lock().unwrap_or_else(PoisonError::into_inner);
         for gpu in &lane.gpus {
-            let Some(stream) = gpu.streams.first() else {
+            let Some(stream) = gpu.streams.first().map(crate::device::ForkStream::stream) else {
                 continue;
             };
             if let Some(d) = delay.iter_mut().find(|d| d.physical == stream.physical()) {

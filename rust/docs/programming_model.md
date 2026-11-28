@@ -77,11 +77,18 @@ cannot skip:
    derived order: every manager, then the GPUs by index), and bind a
    GPU's handle workspace the first time its lock is taken.
 3. In the ledger's NaN mode, fill the lease: its host regions, and its
-   device regions on the step's first stream on each GPU, synced.
+   device regions on the step's first stream on each GPU, that stream
+   joined into the GPU's stream when the step holds its lock and the
+   step's other streams forked from it, with no host wait.
 4. Call `run` with the held guards.
-5. Synchronize every stream the step has and each held GPU's stream,
-   failed or not.
+5. Join every stream the step has on a GPU into that GPU's stream when
+   the step holds it, else into the step's first stream there, and
+   synchronize that one stream: one host wait per GPU, failed or not.
 6. Release the locks.
+
+A step's streams are `ForkStream`s ([`gpu_layer.md`](gpu_layer.md), "The
+v0.0.4 runtime"), so its `run` orders them against each other and the
+GPU's stream with the same fork and join.
 
 So a finished node is finished device work, and the edges order
 everything between steps with no event between them. Each execute
@@ -207,8 +214,9 @@ stays in its module's crate.
 
 ### The EriManager
 
-The density-fitted ERI is a shared product with state of its own: streams
-and events, and a ring of buffers on every GPU. That state lives in one
+The density-fitted ERI is a shared product with state of its own: a ring
+of buffers on every GPU, each with a `ForkStream` of its own, forked from
+the GPU's stream and joined back into it as a batch goes round. That state lives in one
 object, `fb_integrals::df_eri::EriManager` (the method code's module;
 `fb-steps` holds the step and re-exports it), which is `eri`'s `Output`,
 and its users call its methods. `build_jk(dims, basis, held, d, j, k)` is

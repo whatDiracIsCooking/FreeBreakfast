@@ -1,8 +1,8 @@
 //! The step wrapper on a card (tier 4): a real plan over device 0, where
 //! the wrapper makes the step's stream, takes its declared locks in rank
 //! order, binds gpu0's handle workspace, fills its device scratch with NaN
-//! in the ledger's test mode, and syncs before it releases. The
-//! allocation record is installed, as in the steps' test binaries, so the
+//! in the ledger's test mode, and syncs before it releases, once per GPU
+//! and never before `run`. The allocation record is installed, as in the steps' test binaries, so the
 //! wrapper watches each `run` here too (`docs/memory.md`, "The budget").
 
 #![allow(
@@ -10,13 +10,18 @@
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, Kind, Layout, Lease, Ledger, LockId, ManagerId, Span,
 };
+use fb_core_gpu::device::sync_meter;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Held, Lane, Locks, Placement, Slot, Step, View};
+
+/// Held by each test for its whole length: the host-wait count is the
+/// process's, so no other test may wait while one counts.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 /// The allocation record: every `run` the wrapper calls in this binary is
 /// watched, and each execute's heap growth measured.
@@ -29,6 +34,7 @@ struct Card {
     ledger: Ledger,
     locks: Locks,
     x: Slot<Out>,
+    y: Slot<Out>,
 }
 
 #[derive(Default)]
@@ -90,7 +96,7 @@ impl Step<Card> for X {
         let (_, device, staged) = layout();
         let mut device = scratch.device(0, device);
         let host = scratch.pinned(0, staged);
-        let stream = &lane.gpus()[0].streams()[0];
+        let stream = lane.gpus()[0].streams()[0].stream();
         // A test reading back: the token's sync, before the wrapper's.
         let host = stream.download(host, &device)?.sync()?;
         out.found.push(host[0]);
@@ -102,14 +108,60 @@ impl Step<Card> for X {
     }
 }
 
+/// X on three streams of its own: its scratch read back on its last
+/// stream, which the wrapper forks from the fill on its first, and its
+/// own write left on the second, which the wrapper joins.
+#[derive(Clone, Copy)]
+struct Y;
+impl Step<Card> for Y {
+    const NAME: &'static str = "y";
+    const STREAMS: usize = 3;
+    type Output = Out;
+    type Reads = ();
+    fn slot(bus: &Card) -> &Slot<Out> {
+        &bus.y
+    }
+    fn placement(_: &()) -> Placement {
+        Placement::Gpu0
+    }
+    fn mem_budget(_: &(), budget: &Budget<'_>) -> Result<Out> {
+        let bytes = layout().0.bytes();
+        budget.scratch(0, Kind::Device, bytes);
+        budget.scratch(0, Kind::Pinned, bytes);
+        budget.locks([LockId::Gpu(0)]);
+        Ok(Out::default())
+    }
+    fn run(
+        out: &mut Out,
+        _: &View<'_, Card, Self>,
+        _: &mut Held<'_>,
+        lane: &Lane,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let (_, device, staged) = layout();
+        let mut device = scratch.device(0, device);
+        let host = scratch.pinned(0, staged);
+        let streams = lane.gpus()[0].streams();
+        // The step's one host wait: its read, before the wrapper's.
+        let host = streams[2].stream().download(host, &device)?.sync()?;
+        out.found.push(host[0]);
+        out.found.push(host[N - 1]);
+        // Left in flight on a stream the wrapper must join.
+        streams[1].stream().fill(&mut device, 0)?;
+        Ok(())
+    }
+}
+
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_wrapper_takes_the_locks_by_rank_and_fills_device_scratch_with_nan() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Card {
         ledger: Ledger::new(caps, Backing::Real, vec![0], true),
         locks: Locks::new(&[0]),
         x: Slot::new(),
+        y: Slot::new(),
     });
     let mut dag = Dag::new();
     dag.add(X);
@@ -133,4 +185,42 @@ fn the_wrapper_takes_the_locks_by_rank_and_fills_device_scratch_with_nan() {
         plan.bus().ledger.heap_growth().is_some(),
         "the record is installed"
     );
+}
+
+/// The wrapper's host waits, exactly, over a step on three streams of
+/// gpu0 in the ledger's NaN mode: none before `run` (the fill's stream
+/// joined into gpu0's and the other two forked from it) and one after
+/// (each stream joined into gpu0's, then gpu0's synced), so each execute
+/// counts the step's own read and that one. Its read, on its third
+/// stream, finds the fill made on its first: NaN both runs, though the
+/// first left zeros behind on its second.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_wrapper_waits_once_per_gpu_and_never_before_run() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
+    let bus = Arc::new(Card {
+        ledger: Ledger::new(caps, Backing::Real, vec![0], true),
+        locks: Locks::new(&[0]),
+        x: Slot::new(),
+        y: Slot::new(),
+    });
+    let mut dag = Dag::new();
+    dag.add(Y);
+    let plan = dag.build(bus).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    for _ in 0..2 {
+        let (before, _) = sync_meter();
+        plan.execute(&executor).unwrap();
+        let (after, _) = sync_meter();
+        assert_eq!(
+            after - before,
+            2,
+            "the step's read and the wrapper's one wait for gpu0"
+        );
+    }
+    let y = plan.output(Y);
+    assert_eq!(y.found.len(), 4);
+    assert!(y.found.iter().all(|v| v.is_nan()), "{:?}", y.found);
 }

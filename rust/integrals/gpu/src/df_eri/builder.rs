@@ -14,8 +14,8 @@ use fb_core_gpu::budget::{
     DeviceBuf, DeviceTenant, HostPart, Lease, PinnedBuf, PinnedTenant, ScratchBuf, Span,
 };
 use fb_core_gpu::device::{
-    Event, GpuResources, Pending, Stream, part, part_mut, wwr_blas_diag_type, wwr_blas_fill_mode,
-    wwr_blas_operation, wwr_blas_side_mode,
+    ForkStream, GpuResources, Pending, Stream, part, part_mut, wwr_blas_diag_type,
+    wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
 };
 use fb_core_gpu::flow::GpuLane;
 use fb_integrals_sys::{mmd_records, record_bound, three_center_spherical_class};
@@ -96,27 +96,20 @@ pub(crate) fn gpu_build(
 ) -> Result<usize> {
     let g = lane.gpu();
     let sl = scratch_layout(d);
-    let streams = lane.streams();
-    let s0 = &streams[0];
-    let physical = gpu.physical();
-    if st.events.is_empty() {
-        for _ in 0..2 * depth + 1 + 2 * depth + 2 {
-            st.events.push(Event::new(physical));
-        }
-        for _ in 0..depth {
-            st.streams.push(Stream::new(physical));
-        }
+    let streams = &lane.streams()[..depth];
+    let s0 = streams[0].stream();
+    if st.ring.is_empty() {
+        let physical = gpu.physical();
+        st.ring = (0..depth).map(|_| ForkStream::new(physical)).collect();
     }
 
     // The records the batches read, and the screen's verdict on each
     // shell pair, formed on the first stream.
     let records = Records::form(d, (basis, aux), threshold, s0, scratch, g, sl.records)?;
     let dropped = records.kept.iter().filter(|&&k| !k).count();
-    let ready = &st.events[2 * depth];
-    ready.record(s0)?;
-    for s in streams.iter().take(depth).skip(1) {
+    for s in &streams[1..] {
         // A ring buffer's stream reads the records the first one formed.
-        s.wait(ready)?;
+        s.fork_from(s0)?;
     }
 
     // The metric's factor, on the GPU's stream before the loop: it
@@ -127,7 +120,7 @@ pub(crate) fn gpu_build(
     gpu.cholesky(d.n_aux, l, &mut tile, &mut flag)?;
 
     // The pair batches, through the ring.
-    ring(&records, (gpu, l), streams, st, (width, depth), mine, rows)?;
+    ring(&records, (gpu, l), streams, st, width, mine, rows)?;
 
     // The gather weights a J/K pass reads, written once: 1 on a diagonal
     // pair's column, 2 on any other.
@@ -403,21 +396,21 @@ impl<'a> Records<'a> {
     }
 }
 
-/// The pair batches `mine` through the ring of `depth` buffers, each on
-/// its own stream, into `rows` (each row's slice of this GPU's columns,
+/// The pair batches `mine` through the ring, a buffer per stream of
+/// `streams`, into `rows` (each row's slice of this GPU's columns,
 /// from column `first_col`): per batch its cells and kernels
 /// ([`launch`]), its fit ([`fit`]) and its download, landed in B when its
 /// buffer comes round again or after the last batch.
 fn ring(
     records: &Records<'_>,
     (gpu, l): (&mut GpuResources, &DeviceBuf<f64>),
-    streams: &[Stream],
+    streams: &[ForkStream],
     st: &mut GpuState,
-    (width, depth): (usize, usize),
+    width: usize,
     mine: &[Batch],
     (mut rows, first_col): (Vec<&mut [f64]>, usize),
 ) -> Result<()> {
-    let d = records.d;
+    let (d, depth) = (records.d, streams.len());
     let q = d.n_aux;
     let ring = ring_layout(d, width, depth);
     let mut slot_dev: Vec<_> = ring
@@ -466,7 +459,8 @@ fn ring(
     order.sort_by_key(|b| std::cmp::Reverse(stack_rank(&d.classes[b.class])));
     for (turn, batch) in order.into_iter().enumerate() {
         let s = turn % depth;
-        let stream = &streams[s];
+        let slot = &streams[s];
+        let stream = slot.stream();
         if let Some(flight) = in_flight[s].take() {
             h_batches[s] = Some(land(flight, &mut rows)?);
         }
@@ -481,8 +475,7 @@ fn ring(
             h_cells,
             (cells, tensor),
         )?;
-        let events = (&st.events[2 * s], &st.events[2 * s + 1]);
-        fit((&mut *gpu, l), stream, events, tensor, (q, cols))?;
+        fit((&mut *gpu, l), slot, tensor, (q, cols))?;
         let h_batch = h_batches[s].take().expect("the slot's pinned end is home");
         let down = stream.download(h_batch, &part(tensor, 0, q * cols))?;
         in_flight[s] = Some((*batch, down, uploads));
@@ -568,18 +561,17 @@ fn launch<'s>(
 }
 
 /// One batch's fit, in place, on the GPU's stream: B ← L⁻¹ B over its
-/// `cols` columns of `tensor`, `q` rows each, the tree's own blocked solve, after the
-/// `kernels` event its ring buffer's `stream` records behind its kernels;
-/// then that stream waits on the `done` event recorded behind the fit, so
-/// its download comes after it.
+/// `cols` columns of `tensor`, `q` rows each, the tree's own blocked solve,
+/// after its ring buffer's `slot` is joined into the GPU's stream behind
+/// its kernels; then the slot is forked from the GPU's stream behind the
+/// fit, so its download comes after it.
 fn fit(
     (gpu, l): (&mut GpuResources, &DeviceBuf<f64>),
-    stream: &Stream,
-    (kernels, done): (&Event, &Event),
+    slot: &ForkStream,
     tensor: &mut DeviceTenant<f64>,
     (q, cols): (usize, usize),
 ) -> Result<()> {
-    kernels.record(stream)?;
+    slot.record_join()?;
     // A dependent's negative control alone removes the wait (feature
     // `test-support`).
     #[cfg(feature = "test-support")]
@@ -587,7 +579,7 @@ fn fit(
     #[cfg(not(feature = "test-support"))]
     let keep = true;
     if keep {
-        gpu.stream().wait(kernels)?;
+        slot.join_into(gpu.stream())?;
     }
     let mut fitted = part_mut(tensor, 0, q * cols);
     gpu.trsm(
@@ -603,8 +595,7 @@ fn fit(
         &mut fitted,
         q as i32,
     )?;
-    done.record(gpu.stream())?;
     // The download, on the ring buffer's stream, after the fit.
-    stream.wait(done)?;
+    slot.fork_from(gpu.stream())?;
     Ok(())
 }

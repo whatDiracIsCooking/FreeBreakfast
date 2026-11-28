@@ -11,6 +11,7 @@ use fb_core::error_handling::{Result, Status, check_or_abort};
 use fb_core::{eq, le};
 use wwr_sys::{wwr_event, wwr_memcpy_kind, wwr_stream};
 
+use crate::device::fork::ForkStream;
 use crate::device::slice::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut};
 use crate::device::{ScopedDevice, log_destroy, runtime_status};
 
@@ -72,8 +73,7 @@ pub struct Stream {
 /// `Pending`, and only for that copy. Device buffers never do: a kernel,
 /// [`Stream::copy_device`] and [`Stream::fill`] take them by `&` or
 /// `&mut`, and the step-end sync keeps them alive. Order between streams
-/// is an [`Event`] ([`Event::record`], [`Stream::wait`]), never a
-/// `Pending`.
+/// is a [`ForkStream`]'s fork or join, never a `Pending`.
 ///
 /// **Why the host end moves in.** An asynchronous copy keeps a raw pointer
 /// into host memory after the call returns, so a borrow that ended with
@@ -120,15 +120,15 @@ pub struct Stream {
 ///
 /// One host end goes to several streams in one `Pending`, the same bytes
 /// to each GPU: [`Pending::and_upload`] enqueues a second upload of it and
-/// joins that copy to the `Pending`'s stream through an event, so its one
-/// wait covers both:
+/// joins that copy to the `Pending`'s stream through the second stream's
+/// [`ForkStream`] join, so its one wait covers both:
 ///
 /// ```no_run
-/// use fb_core_gpu::device::{DeviceSliceMut, HostSlice, Stream};
+/// use fb_core_gpu::device::{DeviceSliceMut, ForkStream, HostSlice, Stream};
 /// use fb_core::error_handling::Status;
 ///
 /// fn broadcast(
-///     (gpu0, gpu1): (&Stream, &Stream),
+///     (gpu0, gpu1): (&Stream, &ForkStream),
 ///     (d0, d1): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
 ///     staged: impl HostSlice<f64>,
 /// ) -> Status {
@@ -144,16 +144,19 @@ pub struct Stream {
 /// [`and_upload`](Pending::and_upload):
 ///
 /// ```compile_fail,E0599
-/// use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Stream};
+/// use fb_core_gpu::device::{
+///     DeviceSlice, DeviceSliceMut, ForkStream, HostSlice, HostSliceMut, Stream,
+/// };
 ///
 /// fn read_while_written<H: HostSlice<f64> + HostSliceMut<f64>>(
 ///     stream: &Stream,
+///     side: &ForkStream,
 ///     back: H,
 ///     src: &impl DeviceSlice<f64>,
 ///     dst: &mut impl DeviceSliceMut<f64>,
 /// ) {
 ///     let copy = stream.download(back, src).unwrap();
-///     let _ = copy.and_upload(stream, dst); // the download may be writing it
+///     let _ = copy.and_upload(side, dst); // the download may be writing it
 /// }
 /// ```
 ///
@@ -177,14 +180,15 @@ pub struct Pending<'s, H, const UPLOAD: bool = true> {
 }
 
 impl<'s, H> Pending<'s, H> {
-    /// Enqueue on `stream` the upload of the head of the host end, its
-    /// first `dst.len()` elements, into device `dst`, and join it to the
-    /// `Pending`'s stream: an event recorded on `stream` after the copy,
-    /// which the `Pending`'s stream waits for. The `Pending` returned
-    /// covers both copies, and every copy this one covered, so its wait, or
-    /// a sync of its stream begun after this, waits for them all. `stream`
-    /// may be another device's; the `Pending`'s stream then waits for that
-    /// device's copy before anything enqueued on it after this call.
+    /// Enqueue on `side`'s stream the upload of the head of the host end,
+    /// its first `dst.len()` elements, into device `dst`, and join it to
+    /// the `Pending`'s stream: `side`'s join event recorded after the copy
+    /// ([`ForkStream::record_join`]), which the `Pending`'s stream waits
+    /// for ([`ForkStream::join_into`]). The `Pending` returned covers both
+    /// copies, and every copy this one covered, so its wait, or a sync of
+    /// its stream begun after this, waits for them all. `side` may be on
+    /// another device; the `Pending`'s stream then waits for that device's
+    /// copy before anything enqueued on it after this call.
     ///
     /// # Errors
     /// The failure of the enqueue, an event's record or the wait; the
@@ -193,7 +197,7 @@ impl<'s, H> Pending<'s, H> {
     #[track_caller]
     pub fn and_upload<T: Copy>(
         self,
-        stream: &Stream,
+        side: &ForkStream,
         dst: &mut impl DeviceSliceMut<T>,
     ) -> Result<Pending<'s, H>>
     where
@@ -210,18 +214,15 @@ impl<'s, H> Pending<'s, H> {
         // other user until the work enqueued here finishes
         // (`DeviceSliceMut`'s).
         unsafe {
-            stream.copy(
+            side.stream().copy(
                 dst.as_mut_ptr().cast(),
                 self.host.as_ptr().cast(),
                 bytes,
                 wwr_memcpy_kind::WWR_MEMCPY_HOST_TO_DEVICE,
             )
         }?;
-        // Destroyed at the end of the call: the wait holds the point it
-        // was recorded at, not the event.
-        let joined = Event::new(stream.physical);
-        joined.record(stream)?;
-        self.stream.wait(&joined)?;
+        side.record_join()?;
+        side.join_into(self.stream)?;
         // Recorded after the wait, so after both copies.
         self.stream.pending(self.host)
     }
@@ -305,7 +306,8 @@ unsafe impl Send for Stream {}
 unsafe impl Sync for Stream {}
 
 /// An event on one device, destroyed on drop: a point on a stream that
-/// another stream, or the host, waits for. `Send` and `Sync`, as
+/// the host waits for ([`Event::sync`]), or, inside the module, another
+/// stream (a [`ForkStream`]'s fork and join, a [`Pending`]'s). `Send` and `Sync`, as
 /// [`Stream`] is.
 pub struct Event {
     raw: wwr_event,
@@ -370,12 +372,13 @@ impl Stream {
     }
 
     /// Make everything enqueued after this wait for `event`'s recorded
-    /// point, which may be another device's.
+    /// point, which may be another device's. Crate-private: outside the
+    /// module, order between streams is a [`ForkStream`]'s.
     ///
     /// # Errors
     /// The runtime's failure.
     #[track_caller]
-    pub fn wait(&self, event: &Event) -> Status {
+    pub(crate) fn wait(&self, event: &Event) -> Status {
         let _current = ScopedDevice::new(self.physical);
         // SAFETY: a live stream and a live event.
         runtime_status(unsafe { wwr_sys::wwr_stream_wait_event(self.raw, event.raw, 0) })
