@@ -209,7 +209,7 @@ stays in its module's crate.
 
 The density-fitted ERI is a shared product with state of its own: streams
 and events, and a ring of buffers on every GPU. That state lives in one
-object, `fb_integrals_df_eri::EriManager` (the method code's crate;
+object, `fb_integrals::df_eri::EriManager` (the method code's module;
 `fb-steps` holds the step and re-exports it), which is `eri`'s `Output`,
 and its users call its methods. `build_jk(dims, basis, held, d, j, k)` is
 the one that works:
@@ -219,7 +219,7 @@ This section is the model's contract with it. Its mechanics are specified
 beside the code, on the items' rustdoc pages, each with its figures
 ([`documentation.md`](documentation.md), "Diagrams and animations"):
 
-| Page, under the site's `/api/fb_integrals_df_eri/` | Has |
+| Page, under the site's `/api/fb_integrals/df_eri/` | Has |
 |---|---|
 | `struct.EriManager.html` | What the manager holds and where, B's two cuts (columns in the build, rows in a pass), the ERI buffer's tenants, and what `[eri] mem_per_gpu` gives |
 | `struct.EriManager.html#method.build_jk` | A J/K pass: the densities' crossing, each GPU's share, the pass's ring, the contractions from D and from C, the reduction |
@@ -491,22 +491,20 @@ rayon task per center writing a disjoint run of rows of a packed triangle.
 They run on rayon's threads, called from inside one step, a second pool
 beside the executor with a thread count of its own. Stealing there moves
 no work between steps: the rayon tasks start and finish inside one step's
-`run`, and each crate's
+`run`, and each integral's
 `the_thread_count_does_not_change_a_bit` holds the triangle bitwise the same
-on one thread as on eight. Five crates may name rayon, and they split the
-work in two. `fb-core-host-pool` starts the threads: it holds `HostPool`
-and depends on rayon alone, so it links no library. The four host integral
-crates under `rust/integrals/`, `fb-integrals-s-overlap-host`,
-`fb-integrals-t-kinetic-host`, `fb-integrals-v-potential-en-host` and
-`fb-integrals-df-metric`, only submit tasks, which run on whichever pool
-they are called in, and none of them depends on the pool crate. A crate
-above the five reaches rayon only through them, never by an edge of its
-own, and no member depends on any other pool crate but `fb-core-flow` on
-rustflow (below). Each needs the FMA target feature, and so does
-`fb-integrals-boys`, the Boys function the metric and V call, which names
-no rayon; the workspace's
+on one thread as on eight. One crate may name rayon, `fb-integrals-host`
+under `rust/integrals/`, and it splits the work in two. Its `pool` module
+starts the threads: it holds `HostPool`. Its integral modules, `s_overlap`,
+`t_kinetic`, `v_potential_en` and `df_metric`, only submit tasks, which
+run on whichever pool they are called in, and none of them names the pool.
+The crate links no library. A crate above it reaches rayon only through
+it, never by an edge of its own, and no member depends on any other pool
+crate but `fb-core-flow` on rustflow (below). The integrals need the FMA
+target feature, and so does the Boys function the metric and V call; the
+crate refuses a build without it, and the workspace's
 `.cargo/config.toml` sets it for every member, so a dependent built from
-`rust/` gets it. The pool is one `fb_core_host_pool::HostPool`, its
+`rust/` gets it. The pool is one `fb_integrals_host::pool::HostPool`, its
 threads named `host-integrals-<i>`, which `fb-steps` ("The MainBus and
 its steps") starts in setup with `[resources] host_compute_threads` threads: by
 default the host's `available_parallelism` less the executor's `host_task_threads`,
@@ -515,7 +513,7 @@ from a step runs inside its `install`, so rayon's global pool is never
 built, and the pool's threads are joined when the bus drops. A run's
 threads are then the executor's and the pool's beside the main thread,
 which `steps/tests/steps_threads.rs` counts exactly after a device-free
-run and again after the plan drops. Each crate writes its triangle into a
+run and again after the plan drops. Each integral writes its triangle into a
 caller's slice (`overlap_into` and its kin), so a host step builds it in its
 pinned staging and its `run` allocates nothing of its size
 ([`memory.md`](memory.md), "The budget").
@@ -576,12 +574,12 @@ disallowed-methods = [
 ```
 
 The allow is one module, `core::flow`'s `fan_out`, an all-GPU step's one
-scoped thread per GPU ("CPU workers"), beside `fb-core-host-pool`'s
+scoped thread per GPU ("CPU workers"), beside `fb-integrals-host`'s
 `HostPool::new`, which starts the host integrals' threads once per run, and
 the stamp generator `tools/sad`'s `compute`, which has no executor. rustflow's executor spawns its own
 workers, out of clippy's sight, which is why the manifest holds it. The
-manifest does the rest: rayon is a dependency of `fb-core-host-pool` and
-the four host integral crates alone, rustflow of `fb-core-flow` alone ("CPU workers"), tokio and
+manifest does the rest: rayon is a dependency of `fb-integrals-host`
+alone, rustflow of `fb-core-flow` alone ("CPU workers"), tokio and
 every other pool crate of none, and a pool crate arriving later is a
 `Cargo.toml` diff a review sees.
 

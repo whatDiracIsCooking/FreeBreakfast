@@ -1,0 +1,184 @@
+# The host integrals' reference data
+
+PySCF's references for `fb-integrals-host`'s integration tests, so the tests
+need no PySCF: one directory per integral module, each holding the
+references its test compares against and the `reference.py` that wrote
+them. A file named in a section below lies in that section's directory.
+
+## The overlap's reference data (`s_overlap/`)
+
+PySCF's spherical AO overlap S for the three fixtures `tests/overlap.rs`
+compares against, so the tests need no PySCF. Copied from
+`experimental/rust/s_overlap/data` (byte for byte, but for `reference.py`'s
+paths).
+
+| File | What |
+|---|---|
+| `rust/tests/data/h2o.xyz`, `rust/tests/data/co.xyz` | The molecules, shared by the workspace's tests, in Angstrom: water, and CO with the bond off every axis |
+| `h2o_sto-3g.npy`, `h2o_cc-pvdz.npy`, `co_cc-pvtz.npy` | S, float64, `nao` × `nao` (7, 24, 60), in the spherical AO order the basis's layout follows |
+| `reference.py` | The script that wrote them |
+
+### What the reference pins, and why
+
+The comparison is meant to measure the integrals and nothing else, so
+`reference.py` matches three conventions to what the basis crates read:
+
+- **The same basis digits.** It loads the BSE JSON of `data/basis/` that
+  `fb_io_basis::resolve_basis` compiles in, found by the same folded name,
+  and converts it with `tools/atomic_cd/eri_quartet.py`'s `basis_from_bse`.
+  PySCF's own copy of a named set can differ.
+- **The same coordinates.** It converts Angstrom to bohr itself with CODATA
+  2018's Bohr radius, `fb_core_constants::BOHR_PER_ANGSTROM`'s, and passes
+  bohr. PySCF's own conversion uses CODATA 2010's, about 2e-10 apart, enough
+  to move S past the bar.
+- **The same contraction normalization.** The basis normalizes each
+  primitive (`BasisStamp::primitive_normalized`) but never renormalizes a
+  contraction, so an AO's norm is that of the published coefficients.
+  PySCF rescales every contraction to exactly 1. So S = D S_pyscf D, with
+  D_ii the published contraction's norm, which the script computes from
+  PySCF's own primitives (`gto_norm`, `gaussian_int`) and applies before
+  writing.
+
+diag(S) is therefore not 1: it is off by 7e-11 in STO-3G and by up to
+1.3e-6 in cc-pVDZ and cc-pVTZ.
+
+### A new reference
+
+From the checkout root (PySCF is in the `tools` dependency group; inside the
+devcontainer, set `UV_PROJECT_ENVIRONMENT` to a scratch path first, so the
+group does not install into the image's `/opt/venv`):
+
+```bash
+uv run --group tools python \
+    rust/integrals/host/tests/data/s_overlap/reference.py \
+    mol.xyz cc-pvdz mol_cc-pvdz.npy
+```
+
+## The kinetic energy's reference data (`t_kinetic/`)
+
+PySCF's spherical AO kinetic-energy matrix T for the three fixtures
+`tests/kinetic.rs` compares against, so the tests need no PySCF.
+
+| File | What |
+|---|---|
+| `rust/tests/data/h2o.xyz`, `rust/tests/data/co.xyz` | The molecules, shared by the workspace's tests, in Angstrom: water, and CO with the bond off every axis |
+| `h2o_sto-3g.npy`, `h2o_cc-pvdz.npy`, `co_cc-pvtz.npy` | T, float64, `nao` × `nao` (7, 24, 60), in the spherical AO order the basis's layout follows |
+| `reference.py` | The script that wrote them: the overlap's, with `int1e_kin` for `int1e_ovlp` |
+
+### What the reference pins, and why
+
+The same three conventions the overlap's reference pins, for the same
+reason (its section above has each in full), so the comparison measures the
+integrals and nothing else:
+
+- **The same basis digits**: the BSE JSON of `data/basis/` that
+  `fb_io_basis::resolve_basis` compiles in, converted with
+  `tools/atomic_cd/eri_quartet.py`'s `basis_from_bse`.
+- **The same coordinates**: Angstrom converted to bohr with CODATA 2018's
+  Bohr radius, `fb_core_constants::BOHR_PER_ANGSTROM`'s, and passed in bohr.
+- **The same contraction normalization**: T = D T_pyscf D, D_ii the
+  published contraction's norm, since the basis normalizes each primitive
+  but never a contraction.
+
+The script, run on the overlap's fixture, writes the overlap's committed
+`co_cc-pvtz.npy` byte for byte.
+
+### A new reference
+
+From the checkout root (PySCF is in the `tools` dependency group; inside the
+devcontainer, set `UV_PROJECT_ENVIRONMENT` to a scratch path first, so the
+group does not install into the image's `/opt/venv`):
+
+```bash
+uv run --group tools python \
+    rust/integrals/host/tests/data/t_kinetic/reference.py \
+    mol.xyz cc-pvdz mol_cc-pvdz.npy
+```
+
+## The nuclear attraction's reference data (`v_potential_en/`)
+
+PySCF's spherical AO nuclear-attraction matrix V (`int1e_nuc`, point
+nuclei) for the three fixtures `tests/potential_en.rs` compares against, so
+the tests need no PySCF.
+
+| File | What |
+|---|---|
+| `rust/tests/data/h2o.xyz`, `rust/tests/data/co.xyz` | The molecules, shared by the workspace's tests, in Angstrom: water, and CO with the bond off every axis |
+| `h2o_sto-3g.npy`, `h2o_cc-pvdz.npy`, `co_cc-pvtz.npy` | V, float64, `nao` × `nao` (7, 24, 60), in the spherical AO order the basis's layout follows |
+| `reference.py` | The script that wrote them: the overlap's, with `int1e_nuc` for `int1e_ovlp` |
+
+### What the reference pins, and why
+
+The same three conventions the overlap's reference pins, for the same
+reason (its section above has each in full), so the comparison measures the
+integrals and nothing else:
+
+- **The same basis digits**: the BSE JSON of `data/basis/` that
+  `fb_io_basis::resolve_basis` compiles in, converted with
+  `tools/atomic_cd/eri_quartet.py`'s `basis_from_bse`.
+- **The same coordinates**: Angstrom converted to bohr with CODATA 2018's
+  Bohr radius, `fb_core_constants::BOHR_PER_ANGSTROM`'s, and passed in bohr.
+  The nuclei sit at the atoms, so they move with it.
+- **The same contraction normalization**: V = D V_pyscf D, D_ii the
+  published contraction's norm, since the basis normalizes each primitive
+  but never a contraction.
+
+### A new reference
+
+From the checkout root (PySCF is in the `tools` dependency group; inside the
+devcontainer, set `UV_PROJECT_ENVIRONMENT` to a scratch path first, so the
+group does not install into the image's `/opt/venv`):
+
+```bash
+uv run --group tools python \
+    rust/integrals/host/tests/data/v_potential_en/reference.py \
+    mol.xyz cc-pvdz mol_cc-pvdz.npy
+```
+
+## The metric's reference data (`df_metric/`)
+
+PySCF's spherical Coulomb metric (P|Q), `int2c2e`, for the two fixtures
+`tests/metric.rs` compares against, so the tests need no PySCF.
+
+| File | What |
+|---|---|
+| `rust/tests/data/h2o.xyz` | Water, in Angstrom, the geometry the workspace's tests share |
+| `rust/tests/data/feh2o.xyz` | Iron beside that water, the Fe–O bond off every axis: def2-universal-JKFIT reaches h and i only from Sc on, so water alone would stop at g |
+| `h2o_cc-pvdz-jkfit.npy` | M of water in cc-pVDZ-JKFIT, 116 × 116, aux through f, every shell one primitive of coefficient 1 |
+| `feh2o_def2-universal-jkfit.npy` | M of iron and water in def2-universal-JKFIT, 377 × 377, aux through i (Fe's 3h 1i), contracted shells on every atom |
+| `reference.py` | The script that wrote them |
+
+Both are float64, in the spherical order the basis's layout follows. Each
+was written by PySCF 2.14.0 (`uv.lock`), which reported the smallest
+eigenvalues 6.7e-5 and 1.1e-6, both above the 1e-8 the script asserts.
+
+### What the reference pins, and why
+
+The conventions the one-electron references pin, for the same reason
+(the overlap's section above has each in
+full), so the comparison measures the integrals and nothing else:
+
+- **The same basis digits**: the BSE JSON of `data/aux_basis/` that
+  `fb_io_basis::resolve_aux_basis` compiles in, converted with
+  `tools/atomic_cd/eri_quartet.py`'s `basis_from_bse`.
+- **The same coordinates**: Angstrom converted to bohr with CODATA 2018's
+  Bohr radius, and passed in bohr.
+- **The same contraction normalization**: M = D M_pyscf D, D_ii the
+  published contraction's norm, since the basis normalizes each primitive
+  but never a contraction. D is 1 on every cc-pVDZ-JKFIT function of water;
+  on the def2-universal-JKFIT fixture it is up to 0.80 from 1, so that case
+  is the one that checks the convention.
+
+### A new reference
+
+From the checkout root (PySCF is in the `tools` dependency group; inside the
+devcontainer, set `UV_PROJECT_ENVIRONMENT` to a scratch path first, so the
+group does not install into the image's `/opt/venv`):
+
+```bash
+D=rust/integrals/host/tests/data/df_metric
+OMP_NUM_THREADS=8 uv run --group tools python $D/reference.py \
+    rust/tests/data/h2o.xyz cc-pvdz-jkfit $D/h2o_cc-pvdz-jkfit.npy
+OMP_NUM_THREADS=8 uv run --group tools python $D/reference.py \
+    rust/tests/data/feh2o.xyz def2-universal-jkfit $D/feh2o_def2-universal-jkfit.npy
+```

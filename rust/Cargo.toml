@@ -28,13 +28,8 @@ members = [
     "core/budget",
     "core/pack",
     "core/flow",
-    "core/host_pool",
-    "integrals/boys",
-    "integrals/df_metric",
-    "integrals/df_eri",
-    "integrals/s_overlap_host",
-    "integrals/t_kinetic_host",
-    "integrals/v_potential_en_host",
+    "integrals/host",
+    "integrals/gpu",
     "steps",
 ]
 
@@ -66,13 +61,8 @@ fb-core-device = { path = "core/device" }
 fb-core-budget = { path = "core/budget" }
 fb-core-pack = { path = "core/pack" }
 fb-core-flow = { path = "core/flow" }
-fb-core-host-pool = { path = "core/host_pool" }
-fb-integrals-boys = { path = "integrals/boys" }
-fb-integrals-df-metric = { path = "integrals/df_metric" }
-fb-integrals-df-eri = { path = "integrals/df_eri" }
-fb-integrals-s-overlap-host = { path = "integrals/s_overlap_host" }
-fb-integrals-t-kinetic-host = { path = "integrals/t_kinetic_host" }
-fb-integrals-v-potential-en-host = { path = "integrals/v_potential_en_host" }
+fb-integrals-host = { path = "integrals/host" }
+fb-integrals = { path = "integrals/gpu" }
 fb-steps = { path = "steps" }
 
 contracts = "0.6.11"
@@ -82,12 +72,12 @@ jiff = "0.2.43"
 # dev-dependency only).
 guppy = "0.19.1"
 libc = "0.2"
-# integrals/boys: erf for the host Boys function's far branch, which
+# integrals/host: erf for the host Boys function's far branch, which
 # std lacks.
 libm = "0.2.16"
-# core/host_pool starts the host integrals' pool, and the four host
-# integral crates' shell-pair loops submit their tasks to it
-# (docs/programming_model.md, "CPU workers"); no other member names it.
+# integrals/host starts the host integrals' pool, and its shell-pair loops
+# submit their tasks to it (docs/programming_model.md, "CPU workers"); no
+# other member names it.
 rayon = "1.12"
 # The executor of the v0.0.4 layer (docs/programming_model.md, "Steps on
 # rustflow"). Unpublished, so a git dependency pinned by its full commit,

@@ -2,7 +2,7 @@
 //! `run`, in one crate so the bus names every `Output` with no cycle
 //! (`docs/programming_model.md`, "The MainBus and its steps"). Method code
 //! stays in the per-module crates the steps call: the density-fitted ERI's
-//! is `fb-integrals-df-eri`, whose [`EriManager`] is `eri`'s `Output`.
+//! is `fb-integrals`, whose [`EriManager`] is `eri`'s `Output`.
 //!
 //! Ported from the v0.0.4 prototype's `src/bus.rs` and its steps.
 //!
@@ -43,7 +43,7 @@
 //! | [`ScfStep`] | every GPU, its loop on gpu0 | the [`EriManager`]'s, every GPU's | C, the orbital energies, D and the energy, on gpu0 and the host | on gpu0: J, K, F, the DIIS ring, syevd's work; the turn's pinned reads |
 //! | [`LocalizationStep`] | gpu0 | gpu0 | `C_local` on the host, `L` before and after, the sweeps | on gpu0, sized by the occupied block: its input, `S C`, the population tensor and U with their pongs, the angles, the tables, G and `C U`; their pinned ends |
 //!
-//! The host steps build through the host integral crates inside
+//! The host steps build through `fb-integrals-host` inside
 //! [`Shared::host_pool`], the one pool beside the executor, started in setup
 //! with `[resources] host_compute_threads` threads (by default the host's
 //! parallelism less the executor's `host_task_threads`, floored at one) and joined
@@ -89,7 +89,7 @@ pub use bus::{
 };
 /// The density-fitted ERI's method code, `eri`'s `Output` and what it is
 /// sized from, in its own crate (`docs/design.md`, "A step's design").
-pub use fb_integrals_df_eri::{
+pub use fb_integrals::df_eri::{
     ClassDim, DEFAULT_MEM_PER_GPU, Density, EriDims, EriManager, for_each_pair,
 };
 pub use steps::core_hamiltonian::{CoreHamiltonianOutput, CoreHamiltonianStep};

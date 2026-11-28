@@ -6,7 +6,7 @@
 //! Setup is the unbudgeted host phase: it parses the config, the geometry
 //! and the bases, and **counts** every length a step's arrays need into
 //! [`Dims`] by a walk over the shells that builds no array
-//! ([`fb_integrals_df_eri::for_each_pair`]). Each `mem_budget` is then a
+//! ([`fb_integrals::df_eri::for_each_pair`]). Each `mem_budget` is then a
 //! function of the dimensions, the step's options and the caps.
 
 use std::path::{Path, PathBuf};
@@ -16,8 +16,8 @@ use fb_basis::BasisSet;
 use fb_core_budget::{Backing, Budget, Caps, Ledger};
 use fb_core_error_handling::{Error, Result};
 use fb_core_flow::{Bus, Locks, Slot};
-use fb_core_host_pool::HostPool;
-use fb_integrals_df_eri::{EriDims, EriManager};
+use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals_host::pool::HostPool;
 use fb_molecule::Molecule;
 use serde::Deserialize;
 
@@ -739,7 +739,7 @@ pub struct Shared {
 
 impl Shared {
     /// The host integrals' pool, `[resources] host_compute_threads` threads: a host
-    /// step calls a host integral crate inside its
+    /// step calls a host integral inside its
     /// [`install`](HostPool::install), never outside it, so rayon's global
     /// pool is never built (`docs/programming_model.md`, "CPU workers").
     #[must_use]

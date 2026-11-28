@@ -15,7 +15,7 @@
 //! | `mmd_order(stream, n_rec, src, key, key_alt, perm, perm_alt)`, each class sorted into descending ζ | nothing: the records stay in enumeration order, which no reader here needs changed |
 //! | `mmd_records(stream, n_rec, src, perm, out)`, `mmd_bound` | [`fb_mmd_records`]`(stream, n_rec, src, out)`, record r the host's record r; [`fb_mmd_bound`]; the safe call is [`mmd_records`] |
 //! | `ordered_pair_bound` | [`fb_ordered_pair_bound`]; the safe call is [`record_bound`] |
-//! | `overlap_class`, `kinetic_class`, `potential_en_class` and `NucleiView` (`src/molecule`) | nothing: the v0.0.4 layer forms S, T and V on the host (`fb-integrals-s-overlap-host`, `fb-integrals-t-kinetic-host`, `fb-integrals-v-potential-en-host`), and the forked launchers nothing called are not carried |
+//! | `overlap_class`, `kinetic_class`, `potential_en_class` and `NucleiView` (`src/molecule`) | nothing: the v0.0.4 layer forms S, T and V on the host (`fb-integrals-host`), and the forked launchers nothing called are not carried |
 //! | `kPairBoundMaxMomentum`, `kRecordBoundMaxMomentum` | [`FB_PAIR_BOUND_MAX_MOMENTUM`], [`FB_RECORD_BOUND_MAX_MOMENTUM`] |
 //! | `metric_class` (`src/integrals/eri/density_fitting/metric`) | [`fb_metric_class`], the records and pairs as field segments, as there, with no safe call: the v0.0.4 layer forms the metric on the host |
 //! | `three_center_class(stream, la, lb, lp, n_bra_rec, bra, …)`, `three_center_symmetrize` (`.../three_center`) | nothing: the square tensor is not built (#1721), and its kernels and launchers are not carried (#1725) |

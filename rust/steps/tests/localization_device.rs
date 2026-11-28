@@ -100,7 +100,7 @@ fn water_at(exponent: i32) {
         .iter()
         .map(|e| e.as_f64().unwrap())
         .collect();
-    let s = common::unpack(&fb_integrals_s_overlap_host::overlap(&shared.basis), n);
+    let s = common::unpack(&fb_integrals_host::s_overlap::overlap(&shared.basis), n);
 
     // F = (S C) diag(ε) (S C)ᵀ, then f_i = c_iᵀ F c_i.
     let sc = mul(&s, &c, n, n, n);
