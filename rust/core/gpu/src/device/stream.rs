@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use contracts::requires;
 use fb_core::error_handling::{Result, Status, check_or_abort};
-use fb_core::le;
+use fb_core::{eq, le};
 use wwr_sys::{wwr_event, wwr_memcpy_kind, wwr_stream};
 
 use crate::device::slice::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut};
@@ -18,19 +18,41 @@ use crate::device::{ScopedDevice, log_destroy, runtime_status};
 /// synchronize with the legacy default stream.
 const NON_BLOCKING: u32 = 0x1;
 
-/// The stream syncs of the process so far, and the nanoseconds blocked in
+/// `cudaEventDisableTiming` / `hipEventDisableTiming`: the event records
+/// no time, which nothing here reads, so its record and its wait are the
+/// cheaper kind.
+const DISABLE_TIMING: u32 = 0x2;
+
+/// The host waits of the process so far, and the nanoseconds blocked in
 /// them.
 static SYNCS: AtomicU64 = AtomicU64::new(0);
 static SYNC_NANOS: AtomicU64 = AtomicU64::new(0);
 
-/// How many times [`Stream::sync`] has been called so far, by any thread,
-/// and the time its callers spent blocked there. A measurement, read as a
-/// difference over a span in which one step runs.
+#[cfg(test)]
+thread_local! {
+    /// This thread's host waits, for a test's exact count beside other
+    /// tests' threads.
+    pub(crate) static THREAD_WAITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many host waits there have been so far, by any thread, and the time
+/// their callers spent blocked in them: each [`Stream::sync`] and each
+/// [`Event::sync`], so each [`Pending::sync`], which is its event's. A
+/// measurement, read as a difference over a span in which one step runs.
 pub fn sync_meter() -> (u64, Duration) {
     (
         SYNCS.load(Ordering::Relaxed),
         Duration::from_nanos(SYNC_NANOS.load(Ordering::Relaxed)),
     )
+}
+
+/// Count one host wait begun at `start` in [`sync_meter`].
+fn waited(start: Instant) {
+    SYNCS.fetch_add(1, Ordering::Relaxed);
+    let nanos = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
+    SYNC_NANOS.fetch_add(nanos, Ordering::Relaxed);
+    #[cfg(test)]
+    THREAD_WAITS.with(|w| w.set(w.get() + 1));
 }
 
 /// A non-blocking stream on one device, destroyed on drop.
@@ -40,18 +62,25 @@ pub fn sync_meter() -> (u64, Duration) {
 pub struct Stream {
     raw: wwr_stream,
     physical: i32,
-    /// The syncs begun on the stream, each taking the count before it as
-    /// its ticket; a copy's [`Pending`] takes the count after its enqueue.
-    pub(crate) tickets: AtomicU64,
-    /// One past the largest ticket of a sync that succeeded: a copy whose
-    /// ticket is below it has run.
-    synced: AtomicU64,
 }
 
-/// A copy in flight on a stream, holding its host end until a sync of the
-/// stream has covered the copy: what [`Stream::upload`] and
-/// [`Stream::download`] return. The host end is moved in, so nothing can
-/// read or write it while the copy may still run:
+/// A copy between host and device in flight on a stream, holding its host
+/// end, and an event recorded on the stream after the copy: what
+/// [`Stream::upload`] and [`Stream::download`] return.
+///
+/// **Its scope.** Only the host end of a host↔device copy has a
+/// `Pending`, and only for that copy. Device buffers never do: a kernel,
+/// [`Stream::copy_device`] and [`Stream::fill`] take them by `&` or
+/// `&mut`, and the step-end sync keeps them alive. Order between streams
+/// is an [`Event`] ([`Event::record`], [`Stream::wait`]), never a
+/// `Pending`.
+///
+/// **Why the host end moves in.** An asynchronous copy keeps a raw pointer
+/// into host memory after the call returns, so a borrow that ended with
+/// the call would let safe code rewrite or free memory the copy still
+/// reads or writes. An event cannot help: it orders the GPU, not the host.
+/// So the host end is the `Pending`'s, and nothing can reach it while the
+/// copy may still run:
 ///
 /// ```compile_fail,E0382
 /// use fb_core_gpu::device::{DeviceSliceMut, HostSliceMut, Stream};
@@ -62,16 +91,17 @@ pub struct Stream {
 ///     mut staged: impl HostSliceMut<f64>,
 /// ) {
 ///     let copy = stream.upload(dst, staged).unwrap();
-///     let _ = staged.as_mut_ptr(); // the host end is the token's
+///     let _ = staged.as_mut_ptr(); // the host end is the copy's `Pending`'s
 ///     let _ = copy.sync();
 /// }
 /// ```
 ///
-/// [`Pending::sync`] hands it back. Several copies on one stream share one
-/// sync: a token whose copy an earlier [`Stream::sync`] or
-/// [`Pending::sync`] of the stream already covered returns its host end
-/// without blocking again, so a step's downloads followed by one sync cost
-/// that one sync:
+/// **The wait.** [`Pending::sync`] waits on the event, so for the copy and
+/// what the stream held before it, never for work enqueued after, and
+/// hands the host end back. Several copies on one stream read together
+/// are one wait: [`Pending::join`] makes one `Pending` of two, holding both
+/// host ends, and [`Pending::join_all`] one of a first and any number
+/// more, each with an event recorded after them all:
 ///
 /// ```no_run
 /// use fb_core_gpu::device::{DeviceSlice, HostSliceMut, Stream};
@@ -84,15 +114,14 @@ pub struct Stream {
 /// ) -> Result<(H, H)> {
 ///     let a = stream.download(a, d_a)?;
 ///     let b = stream.download(b, d_b)?;
-///     let b = b.sync()?; // the one sync
-///     Ok((a.sync()?, b)) // covered by it
+///     a.join(b)?.sync() // the one wait
 /// }
 /// ```
 ///
-/// One host end goes to several streams with one token, the same bytes to
-/// each GPU: [`Pending::and_upload`] enqueues a second upload of it and
-/// joins that copy to the token's stream through an event, so the token's
-/// one sync covers both:
+/// One host end goes to several streams in one `Pending`, the same bytes
+/// to each GPU: [`Pending::and_upload`] enqueues a second upload of it and
+/// joins that copy to the `Pending`'s stream through an event, so its one
+/// wait covers both:
 ///
 /// ```no_run
 /// use fb_core_gpu::device::{DeviceSliceMut, HostSlice, Stream};
@@ -109,9 +138,10 @@ pub struct Stream {
 /// }
 /// ```
 ///
-/// Only an upload's token takes a second copy: a download writes its host
-/// end, so nothing may read it until the download has run. Its token is a
-/// `Pending<'_, H, false>`, which has no [`and_upload`](Pending::and_upload):
+/// Only an upload's `Pending` takes a second copy: a download writes its
+/// host end, so nothing may read it until the download has run. A
+/// download's is a `Pending<'_, H, false>`, which has no
+/// [`and_upload`](Pending::and_upload):
 ///
 /// ```compile_fail,E0599
 /// use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Stream};
@@ -128,35 +158,36 @@ pub struct Stream {
 /// ```
 ///
 /// A ring rewrites a buffer's host end once the copy that read it has run:
-/// each buffer goes through a stream of its own, so the token's sync waits
-/// for that buffer's last copy and no other's.
+/// each buffer goes through a stream of its own, so the wait on its
+/// `Pending` is for that buffer's copies and no other's.
 ///
-/// Dropped unsynced, a token leaks its host end, never freeing or handing
-/// back memory a copy may still use. A lease's tenant costs nothing that
-/// way (its bytes are the step's until the step-end sync); an owned buffer
-/// stays allocated, so sync it to have it back.
+/// A `Pending` dropped unsynced leaks its host end, never freeing or
+/// handing back memory a copy may still use. A lease's tenant costs
+/// nothing that way (its bytes are the step's until the step-end sync); an
+/// owned buffer stays allocated, so sync it to have it back.
 ///
-/// `UPLOAD` says the copies only read the host end: true for an upload's
-/// token, false for a download's.
-#[must_use = "dropped unsynced, the token leaks its host end; `sync` hands it back"]
+/// `UPLOAD` says the copies only read the host end: true for an upload's,
+/// false for a download's and for a join's.
+#[must_use = "dropped unsynced, the `Pending` leaks its host end; `sync` hands it back"]
 pub struct Pending<'s, H, const UPLOAD: bool = true> {
     stream: &'s Stream,
-    ticket: u64,
+    /// Recorded on `stream` after every copy of the host end.
+    done: Event,
     host: ManuallyDrop<H>,
 }
 
 impl<'s, H> Pending<'s, H> {
     /// Enqueue on `stream` the upload of the head of the host end, its
     /// first `dst.len()` elements, into device `dst`, and join it to the
-    /// token's stream: an event recorded on `stream` after the copy, which
-    /// the token's stream waits for. The token returned covers both copies,
-    /// and every copy it covered before, so its sync, or a sync of its
-    /// stream begun after this, waits for them all. `stream` may be another
-    /// device's; the token's stream then waits for that device's copy
-    /// before anything enqueued on it after this call.
+    /// `Pending`'s stream: an event recorded on `stream` after the copy,
+    /// which the `Pending`'s stream waits for. The `Pending` returned
+    /// covers both copies, and every copy this one covered, so its wait, or
+    /// a sync of its stream begun after this, waits for them all. `stream`
+    /// may be another device's; the `Pending`'s stream then waits for that
+    /// device's copy before anything enqueued on it after this call.
     ///
     /// # Errors
-    /// The failure of the enqueue, the event's record or the wait; the
+    /// The failure of the enqueue, an event's record or the wait; the
     /// host end is then leaked, since a copy of it may still run.
     #[requires(le!(dst.len(), self.host.len()), "the host end holds the device end")]
     #[track_caller]
@@ -172,11 +203,12 @@ impl<'s, H> Pending<'s, H> {
         let bytes = dst.len() * size_of::<T>();
         // SAFETY: the host end holds at least `bytes` of host memory that
         // only the value reaches (`HostSlice`'s promise); every copy the
-        // token covers only reads it (`UPLOAD`), and the token returned
-        // keeps it, unread and unwritten, until a sync covers this copy too,
-        // or leaks it, as does every error return here (the token has no
-        // drop); `dst` is `bytes` of device memory with no other user until
-        // the work enqueued here finishes (`DeviceSliceMut`'s).
+        // `Pending` covers only reads it (`UPLOAD`), and the `Pending`
+        // returned keeps it, unread and unwritten, until its wait covers
+        // this copy too, or leaks it, as does every error return here (the
+        // `Pending` has no drop); `dst` is `bytes` of device memory with no
+        // other user until the work enqueued here finishes
+        // (`DeviceSliceMut`'s).
         unsafe {
             stream.copy(
                 dst.as_mut_ptr().cast(),
@@ -190,31 +222,73 @@ impl<'s, H> Pending<'s, H> {
         let joined = Event::new(stream.physical);
         joined.record(stream)?;
         self.stream.wait(&joined)?;
-        Ok(self.stream.pending(ManuallyDrop::into_inner(self.host)))
+        // Recorded after the wait, so after both copies.
+        self.stream.pending(self.host)
     }
 }
 
-impl<H, const UPLOAD: bool> Pending<'_, H, UPLOAD> {
-    /// The host end, once its copy has run: no wait when a sync of the
-    /// stream already covered the copy, else a [`Stream::sync`].
+impl<'s, H, const UPLOAD: bool> Pending<'s, H, UPLOAD> {
+    /// One `Pending` of this copy and `other`'s, on one stream, holding
+    /// both host ends: its event is recorded after both copies, so its
+    /// [`sync`](Pending::sync) is one wait for both. The two events are
+    /// destroyed.
     ///
     /// # Errors
-    /// A fault of the enqueued work, surfaced by the sync; the host end is
+    /// The failure of the event's record; both host ends are then leaked,
+    /// since the copies may still run.
+    #[requires(eq!(self.stream.raw(), other.stream.raw()), "both copies are on one stream")]
+    #[track_caller]
+    pub fn join<B, const OTHER: bool>(
+        self,
+        other: Pending<'s, B, OTHER>,
+    ) -> Result<Pending<'s, (H, B), false>> {
+        let host = ManuallyDrop::new((
+            ManuallyDrop::into_inner(self.host),
+            ManuallyDrop::into_inner(other.host),
+        ));
+        self.stream.pending(host)
+    }
+
+    /// One `Pending` of this copy and every copy of `rest`, all on one
+    /// stream, holding every host end, `rest`'s in order: [`join`]'s form
+    /// for a list.
+    ///
+    /// # Errors
+    /// The failure of the event's record; every host end is then leaked,
+    /// since the copies may still run.
+    ///
+    /// [`join`]: Pending::join
+    #[requires(
+        rest.iter().all(|p| std::ptr::eq(p.stream, self.stream)),
+        "every copy is on one stream"
+    )]
+    #[track_caller]
+    pub fn join_all<B, const OTHER: bool>(
+        self,
+        rest: Vec<Pending<'s, B, OTHER>>,
+    ) -> Result<Pending<'s, (H, Vec<B>), false>> {
+        let rest = rest
+            .into_iter()
+            .map(|p| ManuallyDrop::into_inner(p.host))
+            .collect();
+        let host = ManuallyDrop::new((ManuallyDrop::into_inner(self.host), rest));
+        self.stream.pending(host)
+    }
+
+    /// The host end, once its copies have run: a wait on the event
+    /// recorded after them, counted and timed in [`sync_meter`].
+    ///
+    /// # Errors
+    /// A fault of the enqueued work, surfaced by the wait; the host end is
     /// then leaked, since the copy may not have run.
     #[track_caller]
     pub fn sync(self) -> Result<H> {
-        let Pending {
-            stream,
-            ticket,
-            host,
-        } = self;
-        if stream.synced.load(Ordering::SeqCst) <= ticket {
-            #[allow(
-                clippy::disallowed_methods,
-                reason = "the wrapper the lint names: a token's sync is the stream's, and its callers carry the allow"
-            )]
-            stream.sync()?;
-        }
+        let Pending { done, host, .. } = self;
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the wrapper the lint names: a `Pending`'s wait is its event's, and its callers carry the allow"
+        )]
+        done.sync()?;
         Ok(ManuallyDrop::into_inner(host))
     }
 }
@@ -263,12 +337,7 @@ impl Stream {
         // current.
         let status = unsafe { wwr_sys::wwr_stream_create_with_flags(&mut raw, NON_BLOCKING) };
         check_or_abort(runtime_status(status));
-        Stream {
-            raw,
-            physical,
-            tickets: AtomicU64::new(0),
-            synced: AtomicU64::new(0),
-        }
+        Stream { raw, physical }
     }
 
     /// The handle, for a launch wrapper's `extern "C"` call.
@@ -282,19 +351,13 @@ impl Stream {
     }
 
     /// Block until everything enqueued has run, counted and timed in
-    /// [`sync_meter`]. Every [`Pending`] of a copy enqueued before it
-    /// returns its host end after it without blocking again.
+    /// [`sync_meter`].
     ///
     /// # Errors
     /// A fault of the enqueued work, surfaced here.
     #[track_caller]
     pub fn sync(&self) -> Status {
         let _current = ScopedDevice::new(self.physical);
-        // Taken before the runtime's sync: a token whose ticket was read
-        // before this, `ticket` or less, was enqueued before the sync began
-        // (one total order of the two atomics' sequentially consistent
-        // operations).
-        let ticket = self.tickets.fetch_add(1, Ordering::SeqCst);
         let start = Instant::now();
         #[allow(
             clippy::disallowed_methods,
@@ -302,12 +365,8 @@ impl Stream {
         )]
         // SAFETY: a live stream.
         let status = unsafe { wwr_sys::wwr_stream_synchronize(self.raw) };
-        SYNCS.fetch_add(1, Ordering::Relaxed);
-        let nanos = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
-        SYNC_NANOS.fetch_add(nanos, Ordering::Relaxed);
-        runtime_status(status)?;
-        self.synced.fetch_max(ticket + 1, Ordering::SeqCst);
-        Ok(())
+        waited(start);
+        runtime_status(status)
     }
 
     /// Make everything enqueued after this wait for `event`'s recorded
@@ -353,11 +412,13 @@ impl Stream {
     }
 
     /// Enqueue the copy of the head of `src`, its first `dst.len()`
-    /// elements, into device `dst`. The token holds `src` until a sync of
-    /// the stream has covered the copy.
+    /// elements, into device `dst`. The [`Pending`] holds `src` until its
+    /// wait.
     ///
     /// # Errors
-    /// The enqueue's failure; nothing was enqueued, and `src` is dropped.
+    /// The enqueue's failure, when nothing was enqueued and `src` is
+    /// dropped; or the failure of the event's record after the copy, when
+    /// `src` is leaked, since the copy may still run.
     #[requires(le!(dst.len(), src.len()), "the host end holds the device end")]
     #[track_caller]
     pub fn upload<T: Copy, H: HostSlice<T>>(
@@ -368,8 +429,9 @@ impl Stream {
         // No overflow: the device slice promises `len()` elements of memory.
         let bytes = dst.len() * size_of::<T>();
         // SAFETY: `src` holds at least `bytes` of host memory that only the
-        // value reaches, and the token keeps the value, unread and unwritten,
-        // until a sync covers the copy, or leaks it (`HostSlice`'s promise);
+        // value reaches, and the `Pending` keeps the value, unread and
+        // unwritten, until its wait covers the copy, or leaks it, as an
+        // error return does (`HostSlice`'s promise);
         // `dst` is `bytes` of device memory with no other user until the
         // work enqueued here finishes (`DeviceSliceMut`'s).
         unsafe {
@@ -380,16 +442,18 @@ impl Stream {
                 wwr_memcpy_kind::WWR_MEMCPY_HOST_TO_DEVICE,
             )
         }?;
-        Ok(self.pending(src))
+        self.pending(ManuallyDrop::new(src))
     }
 
     /// Enqueue the copy of device `src` into the head of `dst`, its first
-    /// `src.len()` elements; the rest of `dst` is left as it is. The token
-    /// holds `dst` until a sync of the stream has covered the copy, and
-    /// hands it back to be read.
+    /// `src.len()` elements; the rest of `dst` is left as it is. The
+    /// [`Pending`] holds `dst` until its wait, and hands it back to be
+    /// read.
     ///
     /// # Errors
-    /// The enqueue's failure; nothing was enqueued, and `dst` is dropped.
+    /// The enqueue's failure, when nothing was enqueued and `dst` is
+    /// dropped; or the failure of the event's record after the copy, when
+    /// `dst` is leaked, since the copy may still run.
     #[requires(le!(src.len(), dst.len()), "the host end holds the device end")]
     #[track_caller]
     pub fn download<T: Copy, H: HostSliceMut<T>>(
@@ -400,9 +464,9 @@ impl Stream {
         // No overflow: the device slice promises `len()` elements of memory.
         let bytes = src.len() * size_of::<T>();
         // SAFETY: `dst` holds at least `bytes` of host memory that only the
-        // value reaches, and the token keeps the value, unread and unwritten,
-        // until a sync covers the copy, or leaks it (`HostSliceMut`'s
-        // promise); `src` is `bytes` of device memory nothing writes until
+        // value reaches, and the `Pending` keeps the value, unread and
+        // unwritten, until its wait covers the copy, or leaks it, as an
+        // error return does (`HostSliceMut`'s promise); `src` is `bytes` of device memory nothing writes until
         // the work enqueued here finishes (`DeviceSlice`'s).
         unsafe {
             self.copy(
@@ -412,18 +476,24 @@ impl Stream {
                 wwr_memcpy_kind::WWR_MEMCPY_DEVICE_TO_HOST,
             )
         }?;
-        Ok(self.pending(dst))
+        self.pending(ManuallyDrop::new(dst))
     }
 
-    /// The token of a copy just enqueued, holding its host end.
-    fn pending<H, const UPLOAD: bool>(&self, host: H) -> Pending<'_, H, UPLOAD> {
-        Pending {
+    /// The [`Pending`] of the copies of `host` enqueued on the stream so
+    /// far: an event recorded now. On the record's failure `host` is
+    /// leaked, as it is held.
+    #[track_caller]
+    fn pending<H, const UPLOAD: bool>(
+        &self,
+        host: ManuallyDrop<H>,
+    ) -> Result<Pending<'_, H, UPLOAD>> {
+        let done = Event::new(self.physical);
+        done.record(self)?;
+        Ok(Pending {
             stream: self,
-            // Read after the enqueue: a sync whose ticket is this or more
-            // began after the copy was enqueued.
-            ticket: self.tickets.load(Ordering::SeqCst),
-            host: ManuallyDrop::new(host),
-        }
+            done,
+            host,
+        })
     }
 
     /// Enqueue the copy of device `src` into the head of device `dst`, its
@@ -491,15 +561,15 @@ impl Drop for Stream {
 }
 
 impl Event {
-    /// An event on device `physical`, aborting at the caller's line if the
-    /// runtime refuses.
+    /// An event on device `physical`, timing disabled, aborting at the
+    /// caller's line if the runtime refuses.
     #[track_caller]
     pub fn new(physical: i32) -> Event {
         let _current = ScopedDevice::new(physical);
         let mut raw: wwr_event = std::ptr::null_mut();
         // SAFETY: writes one handle through a valid local, with the device
         // current.
-        let status = unsafe { wwr_sys::wwr_event_create(&mut raw) };
+        let status = unsafe { wwr_sys::wwr_event_create_with_flags(&mut raw, DISABLE_TIMING) };
         check_or_abort(runtime_status(status));
         Event { raw, physical }
     }
@@ -516,19 +586,22 @@ impl Event {
         runtime_status(unsafe { wwr_sys::wwr_event_record(self.raw, stream.raw) })
     }
 
-    /// Block the host until the recorded point has run.
+    /// Block the host until the recorded point has run, counted and timed
+    /// in [`sync_meter`].
     ///
     /// # Errors
     /// A fault of the work before it, surfaced here.
     #[track_caller]
     pub fn sync(&self) -> Status {
         let _current = ScopedDevice::new(self.physical);
+        let start = Instant::now();
         #[allow(
             clippy::disallowed_methods,
             reason = "the host's wait on one point of a stream, not all of it (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
         )]
         // SAFETY: a live event.
         let status = unsafe { wwr_sys::wwr_event_synchronize(self.raw) };
+        waited(start);
         runtime_status(status)
     }
 }
@@ -538,7 +611,7 @@ impl Drop for Event {
         let location = Location::caller();
         let current = ScopedDevice::try_new(self.physical);
         log_destroy("event destroy", &current, location);
-        // SAFETY: created by `wwr_event_create` in `new`, and destroyed
+        // SAFETY: created by `wwr_event_create_with_flags` in `new`, and destroyed
         // once, here.
         let status = unsafe { wwr_sys::wwr_event_destroy(self.raw) };
         log_destroy("event destroy", &runtime_status(status), location);

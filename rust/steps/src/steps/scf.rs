@@ -9,7 +9,7 @@
 //! `e = Xᵀ (F D S - S D F) X` and its norm, the DIIS step over a slice of
 //! the step's scratch, and the Roothaan step on the extrapolated F, which
 //! leaves the next D. Then the step reads E, `‖e‖` and the two flags on the
-//! host, through their downloads' token, and goes on or stops: the one
+//! host, through their downloads' joined `Pending`, and goes on or stops: the one
 //! host read of a turn (`docs/gpu_layer.md`, "The v0.0.4 runtime"). On
 //! convergence it solves once more on F as built, so the orbitals are
 //! those of the density the energy belongs to.
@@ -92,13 +92,13 @@ const RIGHT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_RIGHT;
 /// which is the guess's fixed point to the loop's tolerance.
 const GUESS_FLOOR: f64 = 1e-12;
 
-/// The turn's read: the scalars' download token synced, after the turn's
-/// last enqueue.
+/// The turn's read: the scalars' downloads' joined `Pending` synced, after
+/// the turn's last enqueue.
 macro_rules! turn_read {
     ($e:expr) => {{
         #[allow(
             clippy::disallowed_methods,
-            reason = "a loop deciding on the host reads its turn's scalars through their download's token, after the turn's last enqueue (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
+            reason = "a loop deciding on the host reads its turn's scalars through their downloads' joined `Pending`, after the turn's last enqueue (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
         )]
         let host = $e.sync();
         host
@@ -507,7 +507,8 @@ impl Step<MainBus> for ScfStep {
         let mut work = dev(l.work);
         let mut info = scratch.device(GPU0, l.info);
         let mut singular = scratch.device(GPU0, l.singular);
-        // The turn's host ends, carved once and handed from token to token.
+        // The turn's host ends, carved once and handed from `Pending` to
+        // `Pending`.
         let mut h_scalars = scratch.pinned(GPU0, l.h_scalars);
         let mut h_info = scratch.pinned(GPU0, l.h_info);
         let mut h_singular = scratch.pinned(GPU0, l.h_singular);
@@ -544,8 +545,8 @@ impl Step<MainBus> for ScfStep {
                 on.download(scratch.pinned(GPU0, l.h_w), &out.epsilon)?,
                 on.download(h_info, &info)?,
             );
-            let h_w = turn_read!(read_w)?;
-            h_info = turn_read!(read_info)?;
+            let h_w;
+            (h_w, h_info) = turn_read!(read_w.join(read_info)?)?;
             if h_info[0] != 0 {
                 return Err(Error::numerical(format!(
                     "scf: the guess's syevd: info = {}",
@@ -815,16 +816,15 @@ impl Step<MainBus> for ScfStep {
             (cols, pass) = (n_alpha, after_roothaan);
 
             // The turn's read, after its last enqueue: E, ‖e‖² and the two
-            // flags, under one sync (the later tokens are covered by it).
+            // flags, the three copies joined: one wait.
             let on = gpu.stream();
             let (read_scalars, read_singular, read_info) = (
                 on.download(h_scalars, &scalars)?,
                 on.download(h_singular, &singular)?,
                 on.download(h_info, &info)?,
             );
-            h_scalars = turn_read!(read_scalars)?;
-            h_singular = turn_read!(read_singular)?;
-            h_info = turn_read!(read_info)?;
+            ((h_scalars, h_singular), h_info) =
+                turn_read!(read_scalars.join(read_singular)?.join(read_info)?)?;
             if h_info[0] != 0 {
                 return Err(Error::numerical(format!(
                     "scf: syevd at iteration {iteration}: info = {}",
@@ -909,13 +909,17 @@ impl Step<MainBus> for ScfStep {
                     clippy::disallowed_methods,
                     reason = "a step reading a solver's flag after its last enqueue (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
                 )]
-                let (h_info, h_c, h_epsilon, h_d, h_open) = (
-                    read_info.sync()?,
-                    h_c.sync()?,
-                    h_epsilon.sync()?,
-                    h_d.sync()?,
-                    read_open.map(|r| r.sync()).transpose()?,
-                );
+                let ((((h_info, h_c), h_epsilon), h_d), h_open) = {
+                    // Every copy joined: one wait.
+                    let read = read_info.join(h_c)?.join(h_epsilon)?.join(h_d)?;
+                    match read_open {
+                        Some(r) => {
+                            let (read, open) = read.join(r)?.sync()?;
+                            (read, Some(open))
+                        }
+                        None => (read.sync()?, None),
+                    }
+                };
                 if h_info[0] != 0 {
                     return Err(Error::numerical(format!(
                         "scf: the converged F's syevd: info = {}",

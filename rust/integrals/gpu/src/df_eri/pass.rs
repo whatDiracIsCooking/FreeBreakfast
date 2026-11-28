@@ -156,7 +156,7 @@ pub(crate) fn gpu_pass(
         if let Some((packed, tables)) = in_flight[s].take() {
             // The buffer's last upload and gather have run: its pinned ends
             // come home. Its device end waits for the contraction.
-            homes[s] = Some((ring_wait!(tables)?, ring_wait!(packed)?));
+            homes[s] = Some(ring_wait!(tables.join(packed)?)?);
             up.wait(contracted)?;
         }
         let (tables, mut packed) = homes[s].take().expect("the buffer's pinned ends are home");
@@ -274,7 +274,7 @@ pub(crate) fn gpu_pass(
     // pinned ends are home for the next pass.
     for flight in in_flight.into_iter().flatten() {
         let (packed, tables) = flight;
-        drop((ring_wait!(tables)?, ring_wait!(packed)?));
+        drop(ring_wait!(tables.join(packed)?)?);
     }
     drop((homes, slots));
     for ((_, n_occ), (_, kk)) in dms.iter().zip(&mut jk) {

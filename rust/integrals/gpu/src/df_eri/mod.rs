@@ -60,7 +60,7 @@ macro_rules! screen_wait {
     ($e:expr) => {{
         #[allow(
             clippy::disallowed_methods,
-            reason = "the eri build's screen reads its record bounds through their download's token, on the first ring stream, before its first batch (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
+            reason = "the eri build's screen reads its record bounds through their downloads' joined `Pending`, on the first ring stream, before its first batch (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
         )]
         let host = $e.sync();
         host

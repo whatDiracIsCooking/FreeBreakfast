@@ -6,8 +6,7 @@
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
 
-use std::sync::atomic::Ordering;
-
+use super::stream::THREAD_WAITS;
 use super::*;
 
 use crate::device::slice::split_at_mut;
@@ -172,8 +171,8 @@ fn bits(v: &[f64]) -> Vec<u64> {
 /// Needs a GPU. Host to device to device to host is the identity on the
 /// bits (exact: a copy). The upload reads the head of a longer host end;
 /// the download writes the head of a longer one and leaves its tail; the
-/// device copy reads a part; one sync is counted, and it covers every
-/// token of the copies before it.
+/// device copy reads a part; the three copies, joined, are one host wait
+/// of this thread, counted in the meter.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_round_trip_through_each_copy_is_bitwise() {
@@ -192,19 +191,14 @@ fn a_round_trip_through_each_copy_is_bitwise() {
     let whole = stream.download(whole, &a).unwrap();
     stream.copy_device(&mut b, &part(&a, 0, n)).unwrap();
     let back = stream.download(back, &b).unwrap();
-    let (syncs, _) = sync_meter();
-    stream.sync().unwrap();
+    let ((syncs, _), waits) = (sync_meter(), THREAD_WAITS.with(|w| w.get()));
+    let ((src, whole), back) = src.join(whole).unwrap().join(back).unwrap().sync().unwrap();
     assert!(sync_meter().0 > syncs);
-    let (src, whole, back) = (
-        src.sync().unwrap(),
-        whole.sync().unwrap(),
-        back.sync().unwrap(),
-    );
-    // The stream's own count: the meter is the process's.
+    // This thread's count: the meter is the process's.
     assert_eq!(
-        stream.tickets.load(Ordering::SeqCst),
+        THREAD_WAITS.with(|w| w.get()) - waits,
         1,
-        "one sync covers the three tokens"
+        "one wait for the three copies"
     );
 
     let whole = whole.read();
@@ -217,20 +211,20 @@ fn a_round_trip_through_each_copy_is_bitwise() {
         "the host end comes back as it went"
     );
 
-    // Nothing is enqueued for an empty pair, and its token syncs.
+    // Nothing is enqueued for an empty pair, and its `Pending` syncs.
     let mut empty = DeviceBuf::<f64>::new(0);
     let empty = stream.upload(&mut empty, Pinned::<f64>::from(&[])).unwrap();
     assert!(empty.sync().unwrap().read().is_empty());
 }
 
-/// Needs a GPU. A token's sync waits for its copy: a 64 MiB download,
+/// Needs a GPU. A `Pending`'s sync waits for its copy: a 64 MiB download,
 /// queued behind 200 device copies of the same size, synced through its
-/// token alone with no sync of the stream, hands back every element
-/// (exact), its last read first. Without the token's sync the host reads
-/// the `-1.0` the buffer was made with.
+/// `Pending` alone with no sync of the stream, hands back every element
+/// (exact), its last read first. Without the wait the host reads the
+/// `-1.0` the buffer was made with.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn a_tokens_sync_waits_for_its_copy() {
+fn a_pendings_sync_waits_for_its_copy() {
     let n = 8 << 20;
     let stream = Stream::new(0);
     let mut a = DeviceBuf::<f64>::new(n);
@@ -244,6 +238,74 @@ fn a_tokens_sync_waits_for_its_copy() {
     let back = stream.download(back, &b).unwrap().sync().unwrap();
     let filled = 0x3F3F_3F3F_3F3F_3F3F;
     assert_eq!(back.last().to_bits(), filled, "the copy had not run");
+    assert!(back.read().iter().all(|x| x.to_bits() == filled));
+}
+
+/// Needs a GPU. A join waits for every copy it holds, in one host wait of
+/// this thread, whichever it was given first. Twice: a small upload, then
+/// 200 device copies of 64 MiB, then two 64 MiB downloads, the upload
+/// joined to the downloads (`join_all`); and a small download, the copies
+/// again, and a 64 MiB download, the first joined to the second (`join`).
+/// Each 64 MiB download hands back every element (exact), its last read
+/// first. A join that kept its first copy's event would return once that
+/// copy ran, and the host would read the later downloads' `-1.0`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_join_waits_once_for_every_copy() {
+    let n = 8 << 20;
+    let filled = 0x3F3F_3F3F_3F3F_3F3F;
+    let stream = Stream::new(0);
+    let mut a = DeviceBuf::<f64>::new(n);
+    let mut b = DeviceBuf::<f64>::new(n);
+    let mut c = DeviceBuf::<f64>::new(1);
+    // Made first: a pinned allocation may wait for the device.
+    let backs: Vec<Pinned<f64>> = (0..3).map(|_| Pinned::from(&vec![-1.0; n])).collect();
+    let (staged, small) = (Pinned::from(&[0.5]), Pinned::from(&[-1.0]));
+    stream.fill(&mut a, 0x3F).unwrap();
+    stream.fill(&mut c, 0x3F).unwrap();
+    let busy = |stream: &Stream, b: &mut DeviceBuf<f64>| {
+        for _ in 0..200 {
+            stream.copy_device(b, &a).unwrap();
+        }
+    };
+    let mut backs = backs.into_iter();
+
+    let up = stream.upload(&mut c, staged).unwrap();
+    busy(&stream, &mut b);
+    let downs: Vec<_> = backs
+        .by_ref()
+        .take(2)
+        .map(|back| stream.download(back, &b).unwrap())
+        .collect();
+    let waits = THREAD_WAITS.with(|w| w.get());
+    let (staged, downs) = up.join_all(downs).unwrap().sync().unwrap();
+    assert_eq!(
+        THREAD_WAITS.with(|w| w.get()) - waits,
+        1,
+        "join_all: one wait for the three copies"
+    );
+    assert_eq!(staged.read(), [0.5]);
+    for (i, back) in downs.into_iter().enumerate() {
+        assert_eq!(back.last().to_bits(), filled, "download {i} had not run");
+        assert!(back.read().iter().all(|x| x.to_bits() == filled));
+    }
+
+    let first = stream.download(small, &c).unwrap();
+    busy(&stream, &mut b);
+    let second = stream.download(backs.next().unwrap(), &b).unwrap();
+    let waits = THREAD_WAITS.with(|w| w.get());
+    let (small, back) = first.join(second).unwrap().sync().unwrap();
+    assert_eq!(
+        THREAD_WAITS.with(|w| w.get()) - waits,
+        1,
+        "join: one wait for the two copies"
+    );
+    assert_eq!(small.read()[0].to_bits(), 0.5f64.to_bits());
+    assert_eq!(
+        back.last().to_bits(),
+        filled,
+        "the later download had not run"
+    );
     assert!(back.read().iter().all(|x| x.to_bits() == filled));
 }
 
@@ -281,15 +343,15 @@ fn an_event_orders_a_second_streams_read() {
 }
 
 /// One pinned host end uploaded to a buffer on each of `devices`' streams
-/// under one token, synced through the token alone: every later stream
+/// in one `Pending`, synced through it alone: every later stream
 /// has then run all it holds, and once the host end is overwritten every
 /// buffer still holds its first bits (exact: a copy). Each later stream's
 /// upload is queued behind 100 device copies of 64 MiB (tens of ms), so
-/// without the join the token's sync returns with that stream still busy
+/// without the join the `Pending`'s sync returns with that stream still busy
 /// (the query's `NOT_READY`); the overwrite catches a runtime whose copy
 /// reads the pinned bytes in flight (HIP stages them at the enqueue, so
 /// on the gfx1200 only the query sees it).
-fn broadcast_through_one_token(devices: &[i32]) {
+fn broadcast_in_one_pending(devices: &[i32]) {
     let n = 8 << 20;
     let mut values = awkward(4099);
     values.extend((values.len()..n).map(|i| i as f64 + 0.5));
@@ -316,22 +378,23 @@ fn broadcast_through_one_token(devices: &[i32]) {
         }
         copy = copy.and_upload(stream, buf).unwrap();
     }
+    let waits = THREAD_WAITS.with(|w| w.get());
     let mut src = copy.sync().unwrap();
+    assert_eq!(
+        THREAD_WAITS.with(|w| w.get()) - waits,
+        1,
+        "the `Pending`'s one wait"
+    );
     for stream in &streams[1..] {
         // SAFETY: a live stream.
         let idle = unsafe { wwr_sys::wwr_stream_query(stream.raw()) };
         assert_eq!(
             idle,
             wwr_sys::wwr_status::WWR_STATUS_SUCCESS,
-            "device {}: the stream's copies had not run when the token handed the host end back",
+            "device {}: the stream's copies had not run when the `Pending` handed the host end back",
             stream.physical()
         );
     }
-    assert_eq!(
-        streams[0].tickets.load(Ordering::SeqCst),
-        2,
-        "the token's one sync, after the setup's"
-    );
     assert!(
         bits(&src.read()) == bits(&values),
         "the host end comes back as it went"
@@ -342,27 +405,27 @@ fn broadcast_through_one_token(devices: &[i32]) {
         let back = stream.download(back, buf).unwrap().sync().unwrap();
         assert!(
             bits(&back.read()) == bits(&values),
-            "device {}: the copy had not run when the token handed the host end back",
+            "device {}: the copy had not run when the `Pending` handed the host end back",
             stream.physical()
         );
     }
 }
 
-/// Needs a GPU. One host end to two streams of the card under one token
-/// (`broadcast_through_one_token`).
+/// Needs a GPU. One host end to two streams of the card in one `Pending`
+/// (`broadcast_in_one_pending`).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn one_host_end_uploads_to_two_streams_under_one_token() {
-    broadcast_through_one_token(&[0, 0]);
+fn one_host_end_uploads_to_two_streams_in_one_pending() {
+    broadcast_in_one_pending(&[0, 0]);
 }
 
 /// Needs two GPUs. One host end to a stream on each of the first two
-/// devices under one token, gpu0's stream waiting on gpu1's copy
-/// (`broadcast_through_one_token`).
+/// devices in one `Pending`, gpu0's stream waiting on gpu1's copy
+/// (`broadcast_in_one_pending`).
 #[test]
 #[ignore = "tier 5: needs two GPUs"]
-fn tier5_one_host_end_uploads_to_two_gpus_under_one_token() {
-    broadcast_through_one_token(&[0, 1]);
+fn tier5_one_host_end_uploads_to_two_gpus_in_one_pending() {
+    broadcast_in_one_pending(&[0, 1]);
 }
 
 /// Needs a GPU. The runtime sees the card, and its free memory is under

@@ -26,7 +26,7 @@
 //! of `C_b` as given and `U = I`; each later turn is one sweep. Every turn
 //! then enqueues `L`, the turn's orbitals `T = C_b U`, and the sort key,
 //! the diagonal of `G = Uᵀ diag(ε_b) U`, and reads `L`, G and T on the host
-//! through their downloads' tokens: the loop's turn read
+//! through their downloads, joined in one `Pending`: the loop's turn read
 //! (`docs/gpu_layer.md`, "The v0.0.4 runtime"). Converged when a sweep
 //! moves `L` by less than `functional_tolerance`; one orbital has no pair
 //! and stops after turn 0.
@@ -88,12 +88,13 @@ const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
 
-/// The loop's turn read: the token synced, after the turn's last enqueue.
+/// The loop's turn read: the downloads' joined `Pending` synced, after the
+/// turn's last enqueue.
 macro_rules! turn_read {
     ($e:expr) => {{
         #[allow(
             clippy::disallowed_methods,
-            reason = "a loop deciding on the host reads its turn's results through their download's token, after the turn's last enqueue (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
+            reason = "a loop deciding on the host reads its turn's results through their downloads' joined `Pending`, after the turn's last enqueue (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
         )]
         let host = $e.sync();
         host
@@ -337,7 +338,7 @@ where
             n as i32
         };
     }
-    // Each token is dropped: its pinned end is a tenant of the lease,
+    // Each `Pending` is dropped: its pinned end is a tenant of the lease,
     // carved until the lease drops after the wrapper's step-end sync.
     let (schedule, uploaded) = pm_schedule(
         gpu.stream(),
@@ -413,11 +414,11 @@ where
             &mut part_mut(&mut scalars, 1, m * m),
             mi,
         )?;
-        // The turn's read, after its last enqueue: one sync covers both.
+        // The turn's read, after its last enqueue: both copies joined, one
+        // wait.
         let on = gpu.stream();
         let (read_scalars, read_t) = (on.download(h_scalars, &scalars)?, on.download(h_t, &t)?);
-        h_scalars = turn_read!(read_scalars)?;
-        h_t = turn_read!(read_t)?;
+        (h_scalars, h_t) = turn_read!(read_scalars.join(read_t)?)?;
         let l = h_scalars[0];
         if sweeps == 0 {
             (before, last) = (l, l);
@@ -527,7 +528,7 @@ impl Step<MainBus> for LocalizationStep {
                 spans,
             } = block_layout(&mut dev, &mut pin, n, dims.n_atom, m);
             // The block's C and orbital energies, from the SCF's host
-            // copies; the token is dropped, its pinned end a tenant of the
+            // copies; the `Pending` is dropped, its pinned end a tenant of the
             // lease.
             let mut staged = scratch.pinned(GPU0, h_input);
             staged[..n * m].copy_from_slice(&scf.c()[n * b0..n * b1]);

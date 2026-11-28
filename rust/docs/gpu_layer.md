@@ -585,57 +585,74 @@ and fills a stream enqueues, device slices, and each GPU's
   `download` writes the head of a longer one, and `copy_device` writes the
   head of a longer destination.
 - **The host end of a copy is a `HostSlice`, handed over by value, and
-  the copy's token holds it until a sync.** A copy from or into pinned
-  memory runs after the call returns, and a borrow that ends with the call
-  says nothing about a copy that has not run. So `upload` and `download` take
-  the host end by value and return a `Pending`, which holds it until a
-  sync of the stream has covered the copy: `Pending::sync` hands it back,
-  without blocking again when an earlier sync of the stream already
-  covered the copy (a ticket the stream's syncs count), so a step's several
-  copies and its one sync cost that one sync. Safe code cannot touch the
-  bytes mid-copy: the value is the token's (a `compile_fail,E0382` doctest
-  on `PinnedBuf`). A token dropped unsynced leaks its host end, never
-  freeing memory a copy may use, which for a lease's tenant costs nothing,
-  its bytes the step's until the step-end sync; `mem::forget` leaks it the
-  same way. A reference is no host end, since its borrow ends when it is
+  the copy's `Pending` holds it until its wait.** The scope: only the
+  host end of a host↔device copy has a `Pending`, and only for that copy.
+  Device buffers never do: kernels, `copy_device` and `fill` take them by
+  `&` or `&mut`, and the step-end sync keeps them alive. Order from one
+  stream to another is an event (`record`, `wait`), never a `Pending`.
+  The reason: an asynchronous copy keeps a raw pointer into host memory
+  after the call returns, so a borrow that ended with the call would let
+  safe code rewrite or free memory a copy still reads or writes, which is
+  unsound; an event cannot help, since it orders the GPU, not the host.
+  So `upload` and `download` take the host end by value and return a
+  `Pending`, which holds it and an event recorded on the stream after
+  the copy (timing disabled). The wait: `Pending::sync` waits on that
+  event, so for the copy and what the stream held before it, never for
+  work enqueued after, and hands the host end back. Several copies on one
+  stream read together are one wait: `Pending::join` makes one `Pending`
+  of two, holding both host ends (`a.join(b)?.sync()` is `(A, B)`), and
+  `Pending::join_all` one of a first and a list (`(A, Vec<B>)`), each
+  with a fresh event recorded after them all, so it covers every copy
+  whatever order they were given in; an always-on contract refuses a join
+  of copies on two streams. The cost is an event made, recorded and destroyed
+  per `Pending`, a few µs; nothing pools them. Safe code cannot touch the
+  bytes mid-copy: the value is the `Pending`'s (a `compile_fail,E0382`
+  doctest on `PinnedBuf`). A `Pending` dropped unsynced leaks its host
+  end, never freeing memory a copy may use, which for a lease's tenant
+  costs nothing, its bytes the step's until the step-end sync;
+  `mem::forget` leaks it the same way. A reference is no host end, since its borrow ends when it is
   dropped or forgotten: the memory's owner (the budget's pinned and heap
   buffers, a lease's pinned tenant) promises in an `unsafe impl` that only
   the value reaches the bytes, and that a leaked one leaves them valid and
   unreached until the work enqueued while it lived has finished. A ring
   that rewrites a buffer's host end once the copy that read it has run
-  gives each buffer a stream of its own, so the token's sync waits for
-  that buffer's copies and no other's.
-- **One host end goes to every GPU under one token.** A step that uploads
+  gives each buffer a stream of its own, so the wait on its `Pending` is
+  for that buffer's copies and no other's.
+- **One host end goes to every GPU in one `Pending`.** A step that uploads
   the same bytes to each GPU (the metric) stages them once:
   `Pending::and_upload(stream, dst)` enqueues a second upload of the
-  token's host end on another stream, any device's, records an event
-  there after it, and has the token's stream wait for that event, so the
-  token returned covers both copies and its one sync, or the step-end
-  sync of its stream, waits for every copy that reads the bytes. An event
-  is made and destroyed within the call (a create aborts, as above; the
+  `Pending`'s host end on another stream, any device's, records an event
+  there after it, and has the `Pending`'s stream wait for that event; the
+  `Pending` returned waits on an event its own stream records after that
+  wait, so its one wait, or the step-end sync of its stream, is for every
+  copy that reads the bytes. The joining event is made and destroyed
+  within the call (a create aborts, as above; the
   wait keeps the recorded point, not the event). One staging rather than
   one per GPU, because the bytes grow with the GPUs otherwise: the
   metric's is `n_aux² × 8`, 104 MB at gly10's 3606 aux, 312 MB more
-  pinned on four GPUs. Only an upload's token takes it: the token carries
+  pinned on four GPUs. Only an upload's `Pending` takes it: it carries
   whether its copies only read the host end (`Pending<'_, H>`, an
-  upload's) or write it (`Pending<'_, H, false>`, a download's, which has
-  no `and_upload`: a `compile_fail,E0599` doctest), since a second copy
+  upload's) or write it (`Pending<'_, H, false>`, a download's or a
+  join's, which has no `and_upload`: a `compile_fail,E0599` doctest),
+  since a second copy
   may read the bytes only while nothing writes them. The cost is an
   order: gpu0's stream waits for the later GPUs' copies before anything
   enqueued on it after the call, which a host step, whose copies are its
   last work, does not see.
-- **`Stream::sync` counts and times itself.** `sync_meter` reads the syncs
-  made so far and the time blocked in them, a difference over a span
-  being one step's. In this layer a host sync is the step wrapper's, after
-  `run`, a copy token's (`Pending::sync`), and a host's wait on one point
-  of a stream (`Event::sync`); each call into the runtime's sync carries an
+- **A host wait counts and times itself.** `sync_meter` reads the host
+  waits made so far, every `Stream::sync` and every `Event::sync` (so
+  every `Pending::sync`, which is its event's), and the time blocked in
+  them, a difference over a span being one step's. In this layer a host
+  sync is the step wrapper's, after `run`, a copy's `Pending`'s
+  (`Pending::sync`), and a host's wait on one point of a stream
+  (`Event::sync`); each call into the runtime's sync carries an
   `allow` of `disallowed_methods` naming that. Inside a step's `run` a
   host sync is allowed at one site, a step reading a solver's flag after
   its last enqueue (the orthogonalizer's syevd `info`, through its
-  download's token): it waits for no part of the step still to come, and
+  download's `Pending`): it waits for no part of the step still to come, and
   the wrapper's own sync follows at once. The call carries an `allow` of
   `disallowed_methods` naming that site. A manager's ring is the second:
-  it waits on one slot's copy token before it reads or rewrites that
+  it waits on one slot's copies' `Pending` before it reads or rewrites that
   slot's host end, each slot on a stream of its own, so the wait covers
   that slot's copies alone and never a GPU's stream or the device, and it
   joins its streams before `run` (or a method such as `build_jk`, called
@@ -646,14 +663,14 @@ and fills a stream enqueues, device slices, and each GPU's
   the one the GPU's stream recorded after the fit. Each such call carries an `allow` naming it.
   The eri build's screen is another: once per build, before its first
   batch, each GPU reads its records' Schwarz bounds through their
-  download's token on its first ring stream, which waits for the records
+  downloads' joined `Pending` on its first ring stream, which waits for the records
   and their bounds alone, never the GPU's stream, and decides on the host
   which shell pairs get cells (`fb_integrals::df_eri::EriManager`,
   `[eri] schwarz_threshold`); at a threshold of 0 it reads nothing. The call
   carries an `allow` naming it. A loop
   inside `run` that decides on the host is the third: once per turn,
   after the turn's last enqueue, it reads that turn's scalars through
-  their download's token (`Pending::sync`), which waits for the turn it
+  their downloads' joined `Pending` (`Pending::sync`), which waits for the turn it
   reads and for no part of a turn still to come, and enqueues nothing
   more before it has read them (`fb_steps::ScfStep`'s convergence read:
   its energy, residual norm, DIIS flag and syevd flag; and, before its
@@ -705,7 +722,7 @@ and fills a stream enqueues, device slices, and each GPU's
   The cells, the only indices the kernel follows, are handed in on the host
   (a `HostSlice`, by value), each checked inside the slices it indexes, and
   uploaded by the call before it launches, as "The safe wrapper" asks of
-  indices the safe layer forms; the upload's token comes back, so nothing
+  indices the safe layer forms; the upload's `Pending` comes back, so nothing
   rewrites a checked cell before the copy has run.
   `fb_integrals_sys::mmd_records` (one class's primitive-pair records)
   and `fb_integrals_sys::packed_gather` (a packed batch into square

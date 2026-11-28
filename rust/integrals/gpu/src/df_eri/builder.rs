@@ -377,8 +377,16 @@ impl<'a> Records<'a> {
                 )?;
                 downs.push(s0.download(scratch.pinned(g, h_span), &bound)?);
             }
-            for (c, down) in downs.into_iter().enumerate() {
-                let bound = screen_wait!(down)?;
+            // Every class's bounds joined: one wait.
+            let mut downs = downs.into_iter();
+            let bounds: Vec<_> = match downs.next() {
+                Some(first) => {
+                    let (first, rest) = screen_wait!(first.join_all(downs.collect())?)?;
+                    std::iter::once(first).chain(rest).collect()
+                }
+                None => Vec::new(),
+            };
+            for (c, bound) in bounds.into_iter().enumerate() {
                 let base = self.first_pair[c] + c;
                 for k in 0..d.classes[c].n_pair {
                     let (r0, r1) = (
@@ -440,11 +448,10 @@ fn ring(
         .collect();
     let land = |flight: Flight<'_>, rows: &mut [&mut [f64]]| -> Result<PinnedTenant<f64>> {
         let (batch, down, cells) = flight;
-        // The host waits on the buffer's download, its stream alone.
-        let fitted = ring_wait!(down)?;
-        for cell in cells {
-            drop(ring_wait!(cell)?);
-        }
+        // The host waits on the buffer's download and its cells' uploads,
+        // joined, its stream alone.
+        let (fitted, cells) = ring_wait!(down.join_all(cells)?)?;
+        drop(cells);
         let cols = batch.cols(d);
         scatter(rows, batch.first_col - first_col, cols, &fitted[..q * cols]);
         Ok(fitted)

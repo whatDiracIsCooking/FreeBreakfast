@@ -84,12 +84,14 @@ reused region is still valid to hold. Pinned memory is filled with `0xFF`
 when made, a host-backed plan's zeroed, so nothing the host reads is
 uninitialised.
 
-**The host end of a copy is held by the copy's token.** `PinnedBuf`,
+**The host end of a copy is held by the copy's `Pending`.** `PinnedBuf`,
 `HeapSlab` and a lease's `HostPart` implement `fb_core_gpu::device::HostSlice`
 ([`gpu_layer.md`](gpu_layer.md), "The v0.0.4 runtime"), and are slices on
-the host too. A copy takes one by value and returns a token holding it
-until a sync of the stream has covered the copy, so the host cannot touch
-the bytes meanwhile. A token dropped unsynced leaks its host end: a
+the host too. A copy takes one by value and returns a `Pending` holding it
+until its wait on the event recorded after the copy, so the host cannot
+touch the bytes meanwhile. Only a host end has one: device buffers are
+borrowed by the calls that use them and kept alive by the step-end sync.
+A `Pending` dropped unsynced leaks its host end: a
 `HostPart`'s bytes stay carved until the lease drops after the step-end
 sync, and an owned buffer is never freed.
 
@@ -228,8 +230,8 @@ a `DeviceTenant` (a device slice), several live at once.
 **Each carve is recorded in the buffer, always on, and a tenant's drop
 clears it.** A carve that meets a live tenant panics at the caller's
 line, so two tenants never share a byte, and the same span is carved again
-once its tenant is dropped. A pinned tenant moves into its copy's token
-and comes back by the token's sync; a token dropped unsynced leaks it, its
+once its tenant is dropped. A pinned tenant moves into its copy's
+`Pending` and comes back by its sync; a `Pending` dropped unsynced leaks it, its
 record stays, and a carve that meets those bytes panics while the copy
 may still read them.
 
