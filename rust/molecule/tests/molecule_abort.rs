@@ -27,6 +27,11 @@ fn aborts_with_no_atoms() {
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
+    // A name that matches nothing runs no test and exits 0.
+    assert!(
+        stdout.contains("running 1 test"),
+        "the child ran no test:\n{stdout}"
+    );
     assert_eq!(out.status.signal(), Some(libc::SIGABRT), "{:?}", out.status);
     let line = include_str!("molecule_abort.rs")
         .lines()

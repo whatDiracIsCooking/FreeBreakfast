@@ -348,7 +348,9 @@ reason, so no runner, feature or harness is needed to see it:
   planning-time error"), so a by-hand `--include-ignored` on a device-less
   machine is a crash, never a pass.
 - **A case that re-runs its own binary as a child** (an abort case)
-  passes `--include-ignored` to the child, whose case is ignored too.
+  passes `--include-ignored` to the child, whose case is ignored too, and
+  checks the child's stdout says `running 1 test`: a name that matches
+  nothing, after a rename, runs no test and exits 0.
 
 The tier 4 the gates run is every test, device cases included, of the
 crates the diff affects that link the library (a member whose default

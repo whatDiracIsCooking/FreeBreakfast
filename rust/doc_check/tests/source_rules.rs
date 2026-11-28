@@ -1,10 +1,16 @@
-//! Eight rules of the register (`docs/rules.md`) that a scan of the sources
+//! Nine rules of the register (`docs/rules.md`) that a scan of the sources
 //! holds, each failing with the file and line of every departure:
 //!
 //! - **`#[ignore]` is a device case's, and says so**: every `ignore` in an
 //!   attribute is `ignore = "tier 4: needs a GPU"`, or `ignore = "tier 5:
 //!   needs two GPUs"` on a case whose name starts `tier5_`, and a case so
 //!   named carries that reason (`docs/testing.md`, "Selecting GPU tiers in
+//!   cargo").
+//! - **A case that re-runs its own binary checks the child ran one test**:
+//!   from each `current_exe` in the code to the end of the block holding
+//!   it, the text names `"running 1 test"`, what libtest prints when the
+//!   name it was given matched one case; a name that matches nothing runs
+//!   no test and exits 0 (`docs/testing.md`, "Selecting GPU tiers in
 //!   cargo").
 //! - **No Markdown beside a module**: the only `.md` under `rust/` are the
 //!   workspace's `README.md` and `CLAUDE.md`, the design documents under
@@ -44,8 +50,8 @@
 #![forbid(unsafe_code)]
 
 use fb_doc_check::{
-    Attr, attributes, code_only, is_ident, line_of, rust_root, string_literals, word_at, words,
-    workspace_sources,
+    Attr, attributes, code_only, is_ident, line_of, rust_root, string_literals, without_comments,
+    word_at, words, workspace_sources,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -193,6 +199,89 @@ fn an_ignore_needs_the_device_reason() {
     // In a comment or a string it is no attribute.
     let not_attrs = "// #[ignore]\nlet s = \"#[ignore]\";\n";
     assert_eq!(bad_ignores("a.rs", not_attrs), Vec::<String>::new());
+}
+
+// --------------------------------------------------------- child re-runs
+
+/// What libtest prints on stdout when the filter it was given selected one
+/// case. With a name that matches nothing it prints `running 0 tests` and
+/// exits 0, so a re-run that checks only the exit status passes.
+const CHILD_RAN_ONE: &str = "running 1 test";
+
+/// The byte offset of the `}` closing the innermost block of `code` that
+/// holds offset `at`, or `code`'s length if none does.
+fn block_end(code: &str, at: usize) -> usize {
+    let mut depth = 0usize;
+    for (i, c) in code.bytes().enumerate().skip(at) {
+        match c {
+            b'{' => depth += 1,
+            b'}' if depth == 0 => return i,
+            b'}' => depth -= 1,
+            _ => {}
+        }
+    }
+    code.len()
+}
+
+/// Each `current_exe` in the code of `source` whose block, from it to its
+/// end, does not name [`CHILD_RAN_ONE`], as `path:line: …`.
+fn unchecked_reruns(path: &str, source: &str) -> Vec<String> {
+    let code = code_only(source);
+    let text = without_comments(source);
+    code.match_indices("current_exe")
+        .filter(|&(at, _)| !text[at..block_end(&code, at)].contains(CHILD_RAN_ONE))
+        .map(|(at, _)| {
+            format!(
+                "{path}:{}: re-runs this binary without checking the child's stdout says \
+                 {CHILD_RAN_ONE:?}",
+                line_of(source, at)
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_rerun_checks_its_child_ran_one_test() {
+    let sources = workspace_sources();
+    let failures: Vec<String> = sources
+        .iter()
+        .flat_map(|(p, s)| unchecked_reruns(p, s))
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} child re-run(s) that pass when the child runs no test:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    // The scan has something to see: the abort cases re-run themselves.
+    let reruns = sources
+        .iter()
+        .filter(|(_, s)| code_only(s).contains("current_exe"))
+        .count();
+    assert!(reruns >= 5, "only {reruns} source(s) re-run their binary");
+}
+
+#[test]
+fn a_rerun_that_reads_only_the_status_is_found() {
+    let good = "fn run(name: &str) {\n    let out = Command::new(std::env::current_exe().unwrap())\n\
+                .args([\"--exact\", name]).output().unwrap();\n    \
+                let stdout = String::from_utf8_lossy(&out.stdout);\n    \
+                assert!(stdout.contains(\"running 1 test\"), \"{stdout}\");\n}\n";
+    assert_eq!(unchecked_reruns("a.rs", good), Vec::<String>::new());
+    // The check in a comment, or after the block closes, is no check.
+    let bad = "fn run(name: &str) {\n    let out = Command::new(std::env::current_exe().unwrap())\n\
+               .output().unwrap();\n    // running 1 test\n    assert!(out.status.success());\n}\n\
+               fn later() {\n    for c in [1] {\n        let _ = std::env::current_exe();\n    }\n    \
+               let _ = \"running 1 test\";\n}\n";
+    let f = unchecked_reruns("a.rs", bad);
+    assert_eq!(f.len(), 2, "{f:#?}");
+    assert!(
+        f[0].starts_with("a.rs:2:") && f[1].starts_with("a.rs:9:"),
+        "{f:#?}"
+    );
+    // In a string or a comment it is no re-run.
+    let not_calls = "// current_exe()\nlet s = \"current_exe()\";\n";
+    assert_eq!(unchecked_reruns("a.rs", not_calls), Vec::<String>::new());
 }
 
 // -------------------------------------------------------------- markdown

@@ -132,10 +132,13 @@ fn run_child(what: &str) -> (std::process::ExitStatus, String) {
         .env("FB_LOG_CHILD", what)
         .output()
         .unwrap();
-    (
-        out.status,
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-    )
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    // A name that matches nothing runs no test and exits 0.
+    assert!(
+        stdout.contains("running 1 test"),
+        "the child ran no test:\n{stdout}"
+    );
+    (out.status, stdout)
 }
 
 #[test]
