@@ -32,7 +32,7 @@
 //! **The safe layer.** What a caller uses (`docs/gpu_layer.md`, "The safe
 //! wrapper"), beside the generated bindings rather than in a crate of its
 //! own, since this crate is already where the library's `unsafe` lives.
-//! Each call is the v0.0.4 layer's, over `fb-core-device`'s stream and
+//! Each call is the v0.0.4 layer's, over `fb_core_gpu::device`'s stream and
 //! slices, every length a contract, and every index a kernel follows
 //! handed in on the host, checked inside what it indexes and uploaded by
 //! the call itself before the launch, so no device table a caller could
@@ -114,7 +114,7 @@ const _: () = {
 
 /// A launch status as a [`Status`] naming the wrapper and the class by its
 /// momenta, `fb_metric_class (2, 3)`, or the wrapper alone when `momenta`
-/// is empty, as [`fb_core_device::launch_status`] maps it, at the safe
+/// is empty, as [`fb_core_gpu::device::launch_status`] maps it, at the safe
 /// call's caller.
 #[track_caller]
 fn launched(what: &str, momenta: &[i32], status: fb_launch_status) -> Status {
@@ -124,5 +124,5 @@ fn launched(what: &str, momenta: &[i32], status: fb_launch_status) -> Status {
         let momenta: Vec<String> = momenta.iter().map(i32::to_string).collect();
         format!("{what} ({})", momenta.join(", "))
     };
-    fb_core_device::launch_status(&what, status)
+    fb_core_gpu::device::launch_status(&what, status)
 }

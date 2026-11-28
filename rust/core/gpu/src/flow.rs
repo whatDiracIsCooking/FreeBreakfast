@@ -27,7 +27,7 @@
 //!
 //! **The wrapper.** Every `run` is entered and left by one function a step
 //! cannot skip: make the step's device current, take the locks its
-//! `mem_budget` declared in rank order ([`fb_core_budget::LockId`]), bind
+//! `mem_budget` declared in rank order ([`crate::budget::LockId`]), bind
 //! a GPU's handle workspace the first time, fill the lease in the ledger's
 //! NaN mode, call `run` with the held guards, synchronize every stream the
 //! step has and each held GPU's stream, and only then release the locks.
@@ -36,9 +36,9 @@
 //!
 //! ```
 //! use std::sync::Arc;
-//! use fb_core_budget::{Backing, Budget, Cap, Caps, Lease, Ledger};
+//! use fb_core_gpu::budget::{Backing, Budget, Cap, Caps, Lease, Ledger};
 //! use fb_core::error_handling::{Result, Status};
-//! use fb_core_flow::{Bus, Dag, Executor, Held, Lane, Locks, Slot, Step, View};
+//! use fb_core_gpu::flow::{Bus, Dag, Executor, Held, Lane, Locks, Slot, Step, View};
 //!
 //! struct Run { ledger: Ledger, locks: Locks, n: Slot<usize>, twice: Slot<usize> }
 //! impl Bus for Run {
@@ -108,8 +108,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
 use contracts::debug_requires;
 use fb_core::error_handling::{Result, Status};
 use fb_core::lt;
-use fb_core_budget::{Budget, Ledger, ManagerId};
-use fb_core_device::GpuResources;
+
+use crate::budget::{Budget, Ledger, ManagerId};
+use crate::device::GpuResources;
 
 pub use dag::{Dag, Plan, StepTime};
 pub use fan_out::fan_out;
@@ -160,7 +161,7 @@ const fn manager_index(id: ManagerId) -> usize {
 /// the locks where its View can see them:
 ///
 /// ```compile_fail,E0616
-/// fn run_reaching_for_a_lock(locks: &fb_core_flow::Locks) {
+/// fn run_reaching_for_a_lock(locks: &fb_core_gpu::flow::Locks) {
 ///     let _gpu0 = locks.gpus[0].lock();
 /// }
 /// ```
@@ -328,7 +329,7 @@ pub trait Step<B: Bus>: Copy + Send + Sync + 'static {
         view: &View<'_, B, Self>,
         held: &mut Held<'_>,
         lane: &Lane,
-        scratch: &fb_core_budget::Lease<'_>,
+        scratch: &crate::budget::Lease<'_>,
     ) -> Status;
 }
 
@@ -389,9 +390,9 @@ tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5, T6 6, T7 7);
 /// A read of a step its `Reads` does not name does not compile:
 ///
 /// ```compile_fail,E0277
-/// # use fb_core_budget::{Budget, Lease, Ledger};
+/// # use fb_core_gpu::budget::{Budget, Lease, Ledger};
 /// # use fb_core::error_handling::{Result, Status};
-/// # use fb_core_flow::{Bus, Held, Lane, Locks, Slot, Step, View};
+/// # use fb_core_gpu::flow::{Bus, Held, Lane, Locks, Slot, Step, View};
 /// # struct Run { ledger: Ledger, locks: Locks, a: Slot<f64>, b: Slot<f64> }
 /// # impl Bus for Run {
 /// #     type Shared = ();
@@ -428,9 +429,9 @@ tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5, T6 6, T7 7);
 /// a GPU's `Mutex`:
 ///
 /// ```compile_fail,E0616
-/// # use fb_core_budget::{Budget, Lease, Ledger};
+/// # use fb_core_gpu::budget::{Budget, Lease, Ledger};
 /// # use fb_core::error_handling::{Result, Status};
-/// # use fb_core_flow::{Bus, Held, Lane, Locks, Slot, Step, View};
+/// # use fb_core_gpu::flow::{Bus, Held, Lane, Locks, Slot, Step, View};
 /// # struct Run { ledger: Ledger, locks: Locks, b: Slot<f64> }
 /// # impl Bus for Run {
 /// #     type Shared = ();

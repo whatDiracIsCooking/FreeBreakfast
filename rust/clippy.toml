@@ -1,7 +1,7 @@
 # Spawning belongs to rustflow's executor and to an all-GPU step's fan-out:
-# core/flow/src/fan_out.rs is the module with the allow (docs/programming_model.md, "Capabilities are enforced by
+# core/gpu/src/flow/fan_out.rs is the module with the allow (docs/programming_model.md, "Capabilities are enforced by
 # lints"). rustflow's executor spawns its own workers, out of clippy's sight;
-# the workspace graph holds it to fb-core-flow (doc_check's
+# the workspace graph holds it to fb-core-gpu (doc_check's
 # workspace_graph.rs).
 #
 # The wwr-sys entries are the GPU rules (docs/rules.md): a kernel launch goes
@@ -11,12 +11,12 @@
 #
 # The sync entries hold the step rule: a step's run has no internal host
 # sync, so a wait inside a computation is an edge (docs/programming_model.md,
-# "Granularity"). The step wrapper's sync after `run` (fb-core-device), a
+# "Granularity"). The step wrapper's sync after `run` (fb_core_gpu::device), a
 # manager's ring wait and a step reading a solver's flag after its last
 # enqueue are the allowed sites, beside a destroy and a test, each with its
 # reason.
 #
-# The raw allocators are fb-core-budget's alone: device, pinned and budgeted
+# The raw allocators are fb_core_gpu::budget's alone: device, pinned and budgeted
 # heap memory is allocated in `mem_budget`, through a `Budget`
 # (docs/memory.md, "The budget"). The tests' own buffers are the other
 # allowed sites, each with its reason.
@@ -37,15 +37,15 @@ disallowed-methods = [
   { path = "wwr_sys::wwr_stream_synchronize", reason = "a step's run has no internal host sync: a wait inside a computation is an edge, and the computation two steps (docs/programming_model.md, \"Granularity\")" },
   { path = "wwr_sys::wwr_event_synchronize", reason = "a step's run has no internal host sync: a wait inside a computation is an edge, and the computation two steps (docs/programming_model.md, \"Granularity\")" },
   { path = "wwr_sys::wwr_device_synchronize", reason = "a step's run has no internal host sync: a wait inside a computation is an edge, and the computation two steps (docs/programming_model.md, \"Granularity\")" },
-  { path = "wwr_sys::wwr_memcpy", reason = "a blocking copy is a host sync, and a step's run has none: copy on the step's stream (fb_core_device::Stream's upload, download and copy_device) and wait at an edge (docs/programming_model.md, \"Granularity\")" },
-  { path = "fb_core_device::Stream::sync", reason = "a step's run has no internal host sync: a wait inside a computation is an edge, and the computation two steps (docs/programming_model.md, \"Granularity\")" },
-  { path = "fb_core_device::Pending::sync", reason = "a step's run has no internal host sync: a wait inside a computation is an edge, and the computation two steps (docs/programming_model.md, \"Granularity\")" },
-  { path = "fb_core_device::Event::sync", reason = "a step's run has no internal host sync: a wait inside a computation is an edge, and the computation two steps (docs/programming_model.md, \"Granularity\")" },
-  { path = "wwr_sys::wwr_malloc", reason = "device, pinned and budgeted heap memory are allocated only in mem_budget, through fb-core-budget (docs/memory.md, \"The budget\")" },
-  { path = "wwr_sys::wwr_malloc_async", reason = "device, pinned and budgeted heap memory are allocated only in mem_budget, through fb-core-budget (docs/memory.md, \"The budget\")" },
-  { path = "wwr_sys::wwr_malloc_from_pool_async", reason = "device, pinned and budgeted heap memory are allocated only in mem_budget, through fb-core-budget (docs/memory.md, \"The budget\")" },
-  { path = "wwr_sys::wwr_malloc_pitch", reason = "device, pinned and budgeted heap memory are allocated only in mem_budget, through fb-core-budget (docs/memory.md, \"The budget\")" },
-  { path = "wwr_sys::wwr_malloc_array", reason = "device, pinned and budgeted heap memory are allocated only in mem_budget, through fb-core-budget (docs/memory.md, \"The budget\")" },
-  { path = "wwr_sys::wwr_host_alloc", reason = "device, pinned and budgeted heap memory are allocated only in mem_budget, through fb-core-budget (docs/memory.md, \"The budget\")" },
-  { path = "wwr_sys::wwr_host_register", reason = "device, pinned and budgeted heap memory are allocated only in mem_budget, through fb-core-budget (docs/memory.md, \"The budget\")" },
+  { path = "wwr_sys::wwr_memcpy", reason = "a blocking copy is a host sync, and a step's run has none: copy on the step's stream (fb_core_gpu::device::Stream's upload, download and copy_device) and wait at an edge (docs/programming_model.md, \"Granularity\")" },
+  { path = "fb_core_gpu::device::Stream::sync", reason = "a step's run has no internal host sync: a wait inside a computation is an edge, and the computation two steps (docs/programming_model.md, \"Granularity\")" },
+  { path = "fb_core_gpu::device::Pending::sync", reason = "a step's run has no internal host sync: a wait inside a computation is an edge, and the computation two steps (docs/programming_model.md, \"Granularity\")" },
+  { path = "fb_core_gpu::device::Event::sync", reason = "a step's run has no internal host sync: a wait inside a computation is an edge, and the computation two steps (docs/programming_model.md, \"Granularity\")" },
+  { path = "wwr_sys::wwr_malloc", reason = "device, pinned and budgeted heap memory are allocated only in mem_budget, through fb_core_gpu::budget (docs/memory.md, \"The budget\")" },
+  { path = "wwr_sys::wwr_malloc_async", reason = "device, pinned and budgeted heap memory are allocated only in mem_budget, through fb_core_gpu::budget (docs/memory.md, \"The budget\")" },
+  { path = "wwr_sys::wwr_malloc_from_pool_async", reason = "device, pinned and budgeted heap memory are allocated only in mem_budget, through fb_core_gpu::budget (docs/memory.md, \"The budget\")" },
+  { path = "wwr_sys::wwr_malloc_pitch", reason = "device, pinned and budgeted heap memory are allocated only in mem_budget, through fb_core_gpu::budget (docs/memory.md, \"The budget\")" },
+  { path = "wwr_sys::wwr_malloc_array", reason = "device, pinned and budgeted heap memory are allocated only in mem_budget, through fb_core_gpu::budget (docs/memory.md, \"The budget\")" },
+  { path = "wwr_sys::wwr_host_alloc", reason = "device, pinned and budgeted heap memory are allocated only in mem_budget, through fb_core_gpu::budget (docs/memory.md, \"The budget\")" },
+  { path = "wwr_sys::wwr_host_register", reason = "device, pinned and budgeted heap memory are allocated only in mem_budget, through fb_core_gpu::budget (docs/memory.md, \"The budget\")" },
 ]

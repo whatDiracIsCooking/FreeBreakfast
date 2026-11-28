@@ -29,8 +29,8 @@
 
 mod common;
 
-use fb_core_budget::Backing;
-use fb_core_flow::Bus;
+use fb_core_gpu::budget::Backing;
+use fb_core_gpu::flow::Bus;
 use fb_steps::{CoreHamiltonianStep, MetricStep, OverlapStep, ScfStep, run};
 
 use common::{ENERGY_BAR, data, download, fast_tests};

@@ -11,13 +11,13 @@ use fb_core::error_handling::{Error, Status};
 use fb_core::pack::{self, Packed, Region};
 use fb_core::{eq, le, lt};
 
-use crate::buffers::{DeviceBuf, HeapSlab, PinnedBuf, Plain};
-use crate::lease::{Lease, LeaseRegion};
-use crate::raw::{Mem, RawBuf, huge_pages};
-use crate::{ALIGN, Backing, Caps, Kind, LockId, bytes};
+use crate::budget::buffers::{DeviceBuf, HeapSlab, PinnedBuf, Plain};
+use crate::budget::lease::{Lease, LeaseRegion};
+use crate::budget::raw::{Mem, RawBuf, huge_pages};
+use crate::budget::{ALIGN, Backing, Caps, Kind, LockId, bytes};
 
 /// The handle workspace per gpu, in the counters' unit.
-const WORKSPACE: u64 = fb_core_device::HANDLE_WORKSPACE_BYTES as u64;
+const WORKSPACE: u64 = crate::device::HANDLE_WORKSPACE_BYTES as u64;
 
 /// A column of the table: what a counter sums.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,7 +162,7 @@ impl Ledger {
 
     /// Whether [`Ledger::finish`] has run: nothing is budgeted after it.
     #[must_use]
-    pub fn sealed(&self) -> bool {
+    pub(crate) fn sealed(&self) -> bool {
         self.sealed.load(Ordering::Acquire)
     }
 
@@ -198,7 +198,7 @@ impl Ledger {
 
     /// Run `execute`, an execute of the plan over this ledger, and keep
     /// the plain heap's peak growth during it, as the
-    /// [`AllocationRecord`](crate::AllocationRecord) saw it, for the
+    /// [`AllocationRecord`](crate::budget::AllocationRecord) saw it, for the
     /// table's unbudgeted row: nothing when the binary does not install
     /// the record. Process wide, so another plan's execute meanwhile
     /// counts too; but its start does not reset this one's: an execute
@@ -206,10 +206,10 @@ impl Ledger {
     ///
     /// ```
     /// use std::sync::mpsc::channel;
-    /// use fb_core_budget::{Backing, Cap, Caps, Ledger};
+    /// use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger};
     ///
     /// #[global_allocator]
-    /// static RECORD: fb_core_budget::AllocationRecord = fb_core_budget::AllocationRecord;
+    /// static RECORD: fb_core_gpu::budget::AllocationRecord = fb_core_gpu::budget::AllocationRecord;
     ///
     /// let ledger = || {
     ///     let cap = Cap { written: Some(1 << 30), used: 1 << 30 };
@@ -236,7 +236,7 @@ impl Ledger {
     /// assert!(first.heap_growth().unwrap() >= 512 << 10);
     /// ```
     pub fn measure_execute<R>(&self, execute: impl FnOnce() -> R) -> R {
-        let (value, grown) = crate::record::growth(execute);
+        let (value, grown) = crate::budget::record::growth(execute);
         if let Some(grown) = grown {
             self.heap_growth.store(grown, Ordering::Release);
         }
@@ -259,7 +259,7 @@ impl Ledger {
     /// The locks `step` declared, in rank order: every manager first, then
     /// the GPUs by index.
     #[must_use]
-    pub fn locks_of(&self, step: &str) -> Vec<LockId> {
+    pub(crate) fn locks_of(&self, step: &str) -> Vec<LockId> {
         let mut locks: Vec<LockId> = locked(&self.locks)
             .iter()
             .filter(|(s, _)| *s == step)

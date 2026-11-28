@@ -9,16 +9,18 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
-use fb_core_budget::{
+
+use crate::budget::{
     Backing, Budget, Cap, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, Span,
 };
-
-use crate::{Bus, Dag, Executor, Held, Lane, Locks, Placement, Plan, Slot, Step, View, locked};
+use crate::flow::{
+    Bus, Dag, Executor, Held, Lane, Locks, Placement, Plan, Slot, Step, View, locked,
+};
 
 /// The allocation record: every `run` the wrapper calls in this binary is
 /// watched, and each execute's heap growth measured.
 #[global_allocator]
-static RECORD: fb_core_budget::AllocationRecord = fb_core_budget::AllocationRecord;
+static RECORD: crate::budget::AllocationRecord = crate::budget::AllocationRecord;
 
 const MIB: u64 = 1 << 20;
 const N: usize = 5;
@@ -561,9 +563,9 @@ fn a_dry_budget_counts_and_cannot_run() {
 
 #[test]
 fn fan_out_returns_in_gpu_order_and_the_first_error() {
-    let squares = crate::fan_out(vec![1, 2, 3, 4], |x| Ok(x * x)).unwrap();
+    let squares = crate::flow::fan_out(vec![1, 2, 3, 4], |x| Ok(x * x)).unwrap();
     assert_eq!(squares, [1, 4, 9, 16]);
-    let error = crate::fan_out(vec![1, 2, 3], |x| {
+    let error = crate::flow::fan_out(vec![1, 2, 3], |x| {
         if x >= 2 {
             Err(Error::numerical(format!("gpu {x}")))
         } else {

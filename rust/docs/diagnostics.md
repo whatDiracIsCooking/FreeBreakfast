@@ -193,7 +193,7 @@ too, not just its text:
 - **The numeric code and the backend are kept**, so a caller can branch on them.
 - **Codes are mapped to `ErrorKind`.** A runtime code that fails becomes
   `GpuRuntime`, out-of-memory from either vendor included, in
-  fb-core-device's statuses. Memory is counted in budget mode, and the
+  fb_core_gpu::device's statuses. Memory is counted in budget mode, and the
   final node's refusal is the one `Allocation` value ("Allocation is a
   planning-time error", below); a create that fails aborts, and an
   out-of-memory code met after the final node is a runtime fault like any

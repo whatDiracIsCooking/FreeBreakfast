@@ -23,14 +23,14 @@
 
 use std::path::{Path, PathBuf};
 
-use fb_core_budget::{Backing, Caps, DeviceBuf, Kind, Ledger};
-use fb_core_device::{DeviceSlice, Stream};
+use fb_core_gpu::budget::{Backing, Caps, DeviceBuf, Kind, Ledger};
+use fb_core_gpu::device::{DeviceSlice, Stream};
 use fb_steps::{Config, ScfTable};
 
 /// The allocation record: every `run` the wrapper calls in this binary is
 /// watched.
 #[global_allocator]
-static RECORD: fb_core_budget::AllocationRecord = fb_core_budget::AllocationRecord;
+static RECORD: fb_core_gpu::budget::AllocationRecord = fb_core_gpu::budget::AllocationRecord;
 
 /// The bar on an energy, hartree, set by the loop's own convergence:
 /// `[scf] energy_tolerance` is 1e-10 between two builds and the commutator

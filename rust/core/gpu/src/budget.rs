@@ -16,12 +16,12 @@
 //! DAG's last node, packs each gpu and kind's scratch rows into one slab by
 //! the DAG's closure ([`fb_core::pack`]), adds each packed peak and the
 //! fixed handle workspace
-//! (`fb_core_device::HANDLE_WORKSPACE_BYTES`) to its counter, checks again, and either
+//! (`device::HANDLE_WORKSPACE_BYTES`) to its counter, checks again, and either
 //! refuses the whole plan with the table or allocates the slabs and the
 //! workspaces.
 //!
 //! ```
-//! use fb_core_budget::{Backing, Cap, Caps, Kind, Layout, Ledger};
+//! use fb_core_gpu::budget::{Backing, Cap, Caps, Kind, Layout, Ledger};
 //!
 //! let cap = |bytes| Cap { written: Some(bytes), used: bytes };
 //! let caps = Caps { device: vec![cap(1 << 30)], host: cap(1 << 30) };
@@ -44,8 +44,8 @@
 //! ```
 //!
 //! No step holds a `Budget` in execute mode: `run` is never given one, and
-//! the buffers' constructors are private to this crate, the one crate
-//! that may call the raw `wwr-sys` allocators (`clippy.toml`'s ban). What
+//! the buffers' constructors are private to this crate, whose `budget`
+//! module alone calls the raw `wwr-sys` allocators (`clippy.toml`'s ban). What
 //! a `run` takes from the plain heap is outside the budget, small host
 //! scratch by policy: the [`AllocationRecord`] a test binary installs
 //! holds it under [`RECORD_THRESHOLD`] per allocation, and the table
@@ -115,7 +115,7 @@ impl Cap {
     /// as written, or none.
     ///
     /// ```
-    /// use fb_core_budget::Cap;
+    /// use fb_core_gpu::budget::Cap;
     ///
     /// let gib = 1u64 << 30;
     /// // Past the machine: the reading itself, no margin taken.
@@ -181,7 +181,7 @@ impl Caps {
         for (&p, &written) in physical.iter().zip(device) {
             caps.push(if backing == Backing::Real {
                 let sharing = physical.iter().filter(|&&q| q == p).count() as u64;
-                let (free, total) = fb_core_device::memory(p)?;
+                let (free, total) = crate::device::memory(p)?;
                 Cap::resolve(
                     written,
                     Some(free / sharing),
@@ -213,7 +213,7 @@ pub enum ManagerId {
 /// waits for a lower one.
 ///
 /// ```
-/// use fb_core_budget::{LockId, ManagerId};
+/// use fb_core_gpu::budget::{LockId, ManagerId};
 ///
 /// assert!(LockId::Manager(ManagerId::Eri) < LockId::Gpu(0));
 /// assert!(LockId::Gpu(0) < LockId::Gpu(1));
@@ -230,7 +230,7 @@ pub enum LockId {
 /// no cap, is `none`.
 ///
 /// ```
-/// assert_eq!(fb_core_budget::bytes(1536), "1.50 KiB");
+/// assert_eq!(fb_core_gpu::budget::bytes(1536), "1.50 KiB");
 /// ```
 #[must_use]
 pub fn bytes(n: u64) -> String {

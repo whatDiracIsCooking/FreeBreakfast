@@ -29,7 +29,7 @@
 //! - `tests/code_rules.rs`: only the boundary logs an error, no Rust source
 //!   names a warp width or a launch shape, and an `Allocation` error is
 //!   made only at admission.
-//! - `tests/device_calls.rs`: every device call of `fb-core-device`'s
+//! - `tests/device_calls.rs`: every device call of `fb_core_gpu::device`'s
 //!   `Stream`, `Event` and `GpuResources` holds a `ScopedDevice`, and every
 //!   solver call repeats its size query.
 //! - `tests/lint_config.rs`: the clippy bans the rules lean on are

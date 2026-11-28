@@ -17,7 +17,7 @@
 //!   `check_library()` reads the two exports and calls it.
 //! - [`launch_status`], a launch wrapper's [`LaunchStatus`] as a [`Status`]
 //!   (`docs/gpu_layer.md`, "Statuses"), which every safe layer over a `-sys`
-//!   crate calls on each wrapper's return, through `fb_core_device`'s
+//!   crate calls on each wrapper's return, through `fb_core_gpu::device`'s
 //!   bridge.
 //!
 //! Both functions read the header's values by the generated names, never by
@@ -183,7 +183,7 @@ const KERNEL_STACK_HINT: &str = "out of memory at a kernel launch, most likely t
 /// | anything else, or a positive code `runtime` does not know (`None`) | `GpuRuntime`, "`what`: unknown launch status `code`" |
 ///
 /// `runtime` is the caller's bridge from the `wwr_status` of that code
-/// (`fb_core_device`'s), so a launch error carries the same name and
+/// (`fb_core_gpu::device`'s), so a launch error carries the same name and
 /// description as every other wwr call's, at `at`, this function's caller.
 /// `out_of_memory` is the code of that enum's out-of-memory member, which
 /// only the caller can name. A launch allocates the kernel's stack and

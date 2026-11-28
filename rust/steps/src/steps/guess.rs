@@ -7,8 +7,8 @@
 //! shape, and the read checks it again.
 
 use fb_core::error_handling::{Result, Status};
-use fb_core_budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
-use fb_core_flow::{Held, Lane, Placement, Slot, Step, View};
+use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
+use fb_core_gpu::flow::{Held, Lane, Placement, Slot, Step, View};
 use fb_io_sad::builtin_sad_density;
 use fb_sad::SadStampLookup;
 

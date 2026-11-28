@@ -2,7 +2,7 @@
 //! it stays link-free, and depends on no handle crate, so a crate that only
 //! logs reaches no handle type (`docs/testing.md`, "Selection: the workspace
 //! graph is the selection graph"). The core that links the wwr library is
-//! the `fb-core-device`, `fb-core-budget` and `fb-core-flow` crates.
+//! `fb-core-gpu`, at `core/gpu`.
 //!
 //! - [`log`]: the logger behind the `log` facade, its [`critical!`] line, the
 //!   panic hook, and the value checks a contract is written with,

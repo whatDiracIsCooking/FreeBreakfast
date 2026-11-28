@@ -39,8 +39,8 @@ mod common;
 
 use std::path::Path;
 
-use fb_core_budget::Backing;
-use fb_core_flow::Bus;
+use fb_core_gpu::budget::Backing;
+use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, EriStep, ScfStep, ScfTable, run};
 
 use common::{ANGSTROM_PER_BOHR, ENERGY_BAR};

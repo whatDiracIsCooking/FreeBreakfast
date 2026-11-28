@@ -103,7 +103,7 @@ endif()
 add_subdirectory("${_fb_wwr}" deps/WarpWraps EXCLUDE_FROM_ALL)
 
 # `all` is what the crates link, and nothing else of wwr: the runtime, BLAS
-# for fb-core-device's dense products, the SCF's and the fit's among them
+# for fb_core_gpu::device's dense products, the SCF's and the fit's among them
 # (wwr-sys's `blas` feature), and the dense solver for the eigensolver
 # (`solver`).
 add_custom_target(

@@ -49,7 +49,7 @@ pub unsafe trait DeviceSliceMut<T>: DeviceSlice<T> {
 /// memory runs after the call returns, and a borrow that ends with the
 /// call, or with a token dropped early, says nothing about a copy that has
 /// not run. A copy takes its host end by value and keeps it in the
-/// [`Pending`](crate::Pending) it returns until a sync of its stream has
+/// [`Pending`](crate::device::Pending) it returns until a sync of its stream has
 /// covered the copy, so nothing reaches the bytes meanwhile. The memory's
 /// owner (the budget's pinned and heap buffers and a lease's pinned
 /// tenants) makes the promise below.
@@ -131,7 +131,7 @@ unsafe impl<T> DeviceSlice<T> for Part<'_, T> {
 /// nor a second part of it can be used beside the part:
 ///
 /// ```compile_fail,E0499
-/// use fb_core_device::{DeviceSliceMut, part_mut};
+/// use fb_core_gpu::device::{DeviceSliceMut, part_mut};
 ///
 /// fn both(a: &mut impl DeviceSliceMut<f64>) {
 ///     let head = part_mut(a, 0, 1);
@@ -175,7 +175,7 @@ unsafe impl<T> DeviceSliceMut<T> for PartMut<'_, T> {
 /// Elements `[offset, offset + len)` of `of`, to read.
 ///
 /// ```
-/// use fb_core_device::{DeviceSlice, part};
+/// use fb_core_gpu::device::{DeviceSlice, part};
 ///
 /// /// Column `j` of a column-major `n × n` matrix.
 /// fn column(a: &impl DeviceSlice<f64>, n: usize, j: usize) -> usize {
@@ -201,7 +201,7 @@ pub fn part<T>(of: &impl DeviceSlice<T>, offset: usize, len: usize) -> Part<'_, 
 /// Elements `[offset, offset + len)` of `of`, to write.
 ///
 /// ```
-/// use fb_core_device::{DeviceSlice, DeviceSliceMut, part_mut};
+/// use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, part_mut};
 ///
 /// /// The trailing `rest` elements of `a`.
 /// fn tail(a: &mut impl DeviceSliceMut<f64>, rest: usize) -> usize {

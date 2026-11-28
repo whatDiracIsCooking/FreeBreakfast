@@ -8,7 +8,7 @@
 //! No pool a linked C library opened is left either. A HIP build links
 //! ROCm's host OpenBLAS (through hipSOLVER), which starts one thread per
 //! core before `main`; setup sets it to one thread and joins that pool
-//! (`fb_core_device::single_thread_host_blas`), so the count here is
+//! (`fb_core_gpu::device::single_thread_host_blas`), so the count here is
 //! against the main thread alone, and a pool that slips back fails it.
 //!
 //! The count is the `Threads:` line of `/proc/self/status`. `harness =
@@ -18,8 +18,8 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use fb_core_budget::Backing;
-use fb_core_flow::{Bus, Dag, Executor};
+use fb_core_gpu::budget::Backing;
+use fb_core_gpu::flow::{Bus, Dag, Executor};
 use fb_steps::{CoreHamiltonianStep, GuessStep, MainBus, MetricStep, OverlapStep};
 
 fn threads() -> usize {

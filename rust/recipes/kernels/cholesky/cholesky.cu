@@ -8,7 +8,7 @@
 // into l11: the panel's trsm takes L11 as an operand while it writes the
 // panel below it in the same columns, and a safe call cannot hand one
 // allocation out as both, so the caller keeps the copy in a scratch row of
-// its own (GpuResources::cholesky, in rust/core/device/src/gpu.rs, has the
+// its own (GpuResources::cholesky, in rust/core/gpu/src/device/gpu.rs, has the
 // loop). And the launcher is rewritten
 // as cholesky.h's extern "C", enqueue-only launch wrapper
 // (rust/docs/gpu_layer.md, "From bridge to C ABI"): lda is the module's

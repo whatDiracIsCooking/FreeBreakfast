@@ -8,11 +8,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_budget::{AllocationRecord, Backing, LockId, RECORD_THRESHOLD, bytes};
 use rustflow::prelude::{Executor, FlowBuilder, RunError, Task, Taskflow};
 
-use crate::wrapper::{acquire, make_lane, release};
-use crate::{Bus, Read, ReadSet, Step, View, locked};
+use crate::budget::{AllocationRecord, Backing, LockId, RECORD_THRESHOLD, bytes};
+use crate::flow::wrapper::{acquire, make_lane, release};
+use crate::flow::{Bus, Read, ReadSet, Step, View, locked};
 
 type BudgetFn<B> = Arc<dyn Fn(&B) -> Status + Send + Sync>;
 type RunFn<B> = Arc<dyn Fn(&B) -> Result<Ran> + Send + Sync>;
@@ -100,7 +100,7 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
     // scratch refilled at once, as the next holder of those bytes would
     // fill it, while its copies may still be queued behind the delay.
     #[cfg(feature = "test-support")]
-    if crate::controls::skipping() && bus.ledger().nan_fill() {
+    if crate::flow::controls::skipping() && bus.ledger().nan_fill() {
         lease.fill_host();
     }
     ran?;
@@ -356,7 +356,7 @@ impl<B: Bus> Plan<B> {
     }
 
     /// Budget mode: every step's `mem_budget` over the same edges, then
-    /// the final node, [`Ledger::finish`](fb_core_budget::Ledger::finish):
+    /// the final node, [`Ledger::finish`](crate::budget::Ledger::finish):
     /// the closure, the scratch packing and the handle workspace, accept
     /// or refuse. The totals are order-independent, so accept or refuse is
     /// the same every run, and so are the offsets and the table.
@@ -408,7 +408,7 @@ impl<B: Bus> Plan<B> {
     /// binary that installs the [`AllocationRecord`], a step whose `run`
     /// made one allocation past [`RECORD_THRESHOLD`] on the thread running
     /// it fails, and the execute's peak heap growth is kept for the
-    /// ledger's table ([`fb_core_budget::Ledger::measure_execute`]).
+    /// ledger's table ([`crate::budget::Ledger::measure_execute`]).
     ///
     /// # Errors
     /// `InvalidConfig` if the plan was not budgeted and accepted with bytes

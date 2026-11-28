@@ -47,9 +47,9 @@ const HEAP_GROWERS: (&[&str], &[&str]) = (
 
 /// What `rust/clippy.toml` must ban, beside its older entries.
 const WORKSPACE_BANS: &[&str] = &[
-    "fb_core_device::Stream::sync",
-    "fb_core_device::Pending::sync",
-    "fb_core_device::Event::sync",
+    "fb_core_gpu::device::Stream::sync",
+    "fb_core_gpu::device::Pending::sync",
+    "fb_core_gpu::device::Event::sync",
     "wwr_sys::wwr_malloc",
     "wwr_sys::wwr_malloc_async",
     "wwr_sys::wwr_malloc_from_pool_async",

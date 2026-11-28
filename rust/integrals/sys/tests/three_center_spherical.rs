@@ -1,5 +1,5 @@
 //! `three_center_spherical_class`, the fully spherical packed (μν|P) over
-//! `fb-core-device`'s stream and slices (tier 4).
+//! `fb_core_gpu::device`'s stream and slices (tier 4).
 //!
 //! - One class, (p d | d), of water in cc-pVDZ against cc-pVDZ-JKFIT,
 //!   launched on the inputs a since-removed prototype
@@ -20,7 +20,9 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
-use fb_core_device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, ScopedDevice, Stream};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, ScopedDevice, Stream,
+};
 use fb_integrals_sys::{check_library, three_center_spherical_class};
 use wwr_sys::wwr_status::WWR_STATUS_SUCCESS;
 

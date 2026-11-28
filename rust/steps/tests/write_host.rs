@@ -10,7 +10,7 @@
 
 mod common;
 
-use fb_core_budget::Backing;
+use fb_core_gpu::budget::Backing;
 use fb_steps::run;
 
 #[test]

@@ -20,9 +20,7 @@ members = [
     "io/sad",
     "tools/sad",
     "localization/sys",
-    "core/device",
-    "core/budget",
-    "core/flow",
+    "core/gpu",
     "integrals/host",
     "integrals/gpu",
     "steps",
@@ -48,9 +46,7 @@ fb-io-npy = { path = "io/npy" }
 fb-io-sad = { path = "io/sad" }
 fb-tools-sad = { path = "tools/sad" }
 fb-localization-sys = { path = "localization/sys" }
-fb-core-device = { path = "core/device" }
-fb-core-budget = { path = "core/budget" }
-fb-core-flow = { path = "core/flow" }
+fb-core-gpu = { path = "core/gpu" }
 fb-integrals-host = { path = "integrals/host" }
 fb-integrals = { path = "integrals/gpu" }
 fb-steps = { path = "steps" }
@@ -72,7 +68,7 @@ rayon = "1.12"
 # The executor of the v0.0.4 layer (docs/programming_model.md, "Steps on
 # rustflow"). Unpublished, so a git dependency pinned by its full commit,
 # here alone; a prototype under experimental/rust/, a workspace of its own,
-# names the same rev (docs/testing.md, "What runs when"). fb-core-flow is
+# names the same rev (docs/testing.md, "What runs when"). fb-core-gpu is
 # the one member that names it (docs/programming_model.md, "CPU workers").
 rustflow = { git = "https://github.com/whatDiracIsCooking/rustflow", rev = "f184bcabac5ab01dec0def8c3f369d1bbdb3bbaf" }
 log = { version = "0.4.35", features = ["std"] }

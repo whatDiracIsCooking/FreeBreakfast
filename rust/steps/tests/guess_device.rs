@@ -22,8 +22,8 @@ mod common;
 use std::path::Path;
 
 use fb_core::error_handling::ErrorKind;
-use fb_core_budget::Backing;
-use fb_core_flow::{Bus, Executor};
+use fb_core_gpu::budget::Backing;
+use fb_core_gpu::flow::{Bus, Executor};
 use fb_steps::{Config, MainBus, ScfStep, plan, run};
 
 use common::ENERGY_BAR;

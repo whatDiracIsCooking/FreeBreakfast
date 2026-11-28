@@ -12,7 +12,7 @@
 //!
 //! Like the C++ module it does not name WarpWraps: the bridge from a GPU
 //! status, and the log line a failed destroy gets, live in
-//! `fb_core_device`, which builds on this.
+//! `fb_core_gpu::device`, which builds on this.
 //!
 //! **The `err_*` helpers have no counterpart.** They exist because a C++
 //! defaulted `std::source_location` cannot follow a parameter pack, so the
@@ -94,7 +94,7 @@ pub struct Error {
     pub origin: &'static Location<'static>,
     /// What the error crossed on its way out, innermost first: the
     /// executor pushes `step '<name>'` when an error leaves a step
-    /// (`fb_core_flow`). Empty at the detection site.
+    /// (`fb_core_gpu::flow`). Empty at the detection site.
     pub context: Vec<String>,
 }
 

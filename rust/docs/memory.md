@@ -1,6 +1,6 @@
 # Rust rebuild: memory
 
-`fb_core_budget`, over `fb_core::pack` and `fb_core_device`, counts what
+`fb_core_gpu::budget`, over `fb_core::pack` and `fb_core_gpu::device`, counts what
 each step allocates, as it allocates it, against a cap per kind, and packs
 the steps' scratch by the DAG: the design the v0.0.4 prototype was built to
 try. A step's `mem_budget` allocates; its `run` is given no `Budget` and
@@ -26,7 +26,7 @@ allocates nothing. Each call, in order:
 | Pinned | A sum, per gpu | `PinnedBuf<T>`, page-locked, filled with `0xFF` when made | As device |
 | Heap | A sum, one for the host | `HeapSlab<T>`, a `Box<[T]>` | Cannot grow; pages touched in `mem_budget` |
 | Scratch | Packed, per gpu and kind | A `Lease` on the step's region for its `run` | "Step scratch" |
-| Handle workspace | `fb_core_device::HANDLE_WORKSPACE_BYTES`, 128 MiB per gpu | A `DeviceBuf<u8>` the gpu's `GpuResources` takes (`Ledger::take_workspace`) and binds its handle to once | Allocated by the final node |
+| Handle workspace | `fb_core_gpu::device::HANDLE_WORKSPACE_BYTES`, 128 MiB per gpu | A `DeviceBuf<u8>` the gpu's `GpuResources` takes (`Ledger::take_workspace`) and binds its handle to once | Allocated by the final node |
 | ERI buffer | The device and pinned sums, per gpu | A `DeviceBuf<u8>` and a `PinnedBuf<u8>` the `EriManager` owns, carved into tenants ("Tenants of an Output's buffers") | Within `[eri] mem_per_gpu` (2 GiB by default, a constant so a dry budget is exact), charged at what the build's ring or a J/K pass's uses, whichever is larger; the batch widths are the widest that fit, a pinned ring buffer at most 64 MiB (build) or 128 MiB (pass); under the least that holds one batch the plan is refused, naming the key, its value and the bytes needed. B is the manager's `HeapSlab`, at the unscreened bound; the pair batches partition its pair columns, checked when the list is made, and each GPU takes a contiguous run of them, so it writes its own columns of every row through slices `split_at_mut` cut, beside the other GPUs, with no shared pointer |
 
 **The total is a sum and so order-independent.** The steps budget in
@@ -44,7 +44,7 @@ mid-run. The host cap is checked at the call, before the slab exists, so a
 slab past it is counted, sets the flag and is never touched.
 
 **Only a `Budget` allocates device, pinned and budgeted heap memory.**
-The raw `wwr-sys` allocators are called in `fb-core-budget` alone, which
+The raw `wwr-sys` allocators are called in `fb_core_gpu::budget` alone, which
 `clippy.toml` bans everywhere else, a test's own buffers each an `allow`
 with its reason. Each buffer is one plain allocation, not the stream-ordered
 pool; pinned memory takes the default flags, never mapped or
@@ -59,11 +59,11 @@ workspace's list, `vec!`, `Vec::with_capacity`, `reserve`, `reserve_exact`,
 `resize`, `extend_from_slice` and `String::with_capacity` are banned,
 each exception an `allow` with its reason: setup's counts, the config's
 defaults, a test's reference. And the allocation record,
-`fb_core_budget::AllocationRecord`, a `#[global_allocator]` over the
-system's that every test binary of the steps, and `fb-core-flow`'s
+`fb_core_gpu::budget::AllocationRecord`, a `#[global_allocator]` over the
+system's that every test binary of the steps, and `fb-core-gpu`'s
 `tests/flow_device.rs`, installs: the wrapper watches
 each `run`, and a step that made one allocation past
-`fb_core_budget::RECORD_THRESHOLD`, 1 MiB, on the thread running it fails
+`fb_core_gpu::budget::RECORD_THRESHOLD`, 1 MiB, on the thread running it fails
 the execute, named. The record records and never panics, since unwinding
 out of a global allocator is undefined behaviour; it sees Rust's heap
 alone, not a C library's `malloc`, and the thread running `run` alone, not
@@ -85,7 +85,7 @@ when made, a host-backed plan's zeroed, so nothing the host reads is
 uninitialised.
 
 **The host end of a copy is held by the copy's token.** `PinnedBuf`,
-`HeapSlab` and a lease's `HostPart` implement `fb_core_device::HostSlice`
+`HeapSlab` and a lease's `HostPart` implement `fb_core_gpu::device::HostSlice`
 ([`gpu_layer.md`](gpu_layer.md), "The v0.0.4 runtime"), and are slices on
 the host too. A copy takes one by value and returns a token holding it
 until a sync of the stream has covered the copy, so the host cannot touch
@@ -321,7 +321,7 @@ first refused.
 
 ## What the budget measured
 
-The prototype's numbers, of the design `fb-core-budget` and `fb-steps`
+The prototype's numbers, of the design `fb_core_gpu::budget` and `fb-steps`
 port: RTX A6000 (CUDA), 2026-11-26, a release build, one run each, cc-pVDZ
 over cc-pVDZ-JKFIT; the chain's times are
 [`programming_model.md`](programming_model.md)'s, "What the chain

@@ -43,7 +43,7 @@ fn levels_format_counter_and_file_sink() {
     warn!("first warning"); // MARK warn
     critical!("critical through the macro"); // MARK critical
     log::add_file_sink(dir.join("other.log")).unwrap(); // MARK second sink
-    // A failed destroy's line, as `fb_core_device`'s `Drop`s write it.
+    // A failed destroy's line, as `fb_core_gpu::device`'s `Drop`s write it.
     let here = Location::caller(); // MARK destroy
     log::log_at(LogLevel::Error, here, format_args!("destroy failed"));
 

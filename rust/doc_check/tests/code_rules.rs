@@ -31,12 +31,12 @@ const ERROR_LOGS: &[(&str, usize, &str)] = &[
         "the binary's `main`, the one boundary (docs/diagnostics.md, \"The one boundary\")",
     ),
     (
-        "core/budget/src/raw.rs",
+        "core/gpu/src/budget/raw.rs",
         1,
         "a budget buffer's `Drop`, whose free failed (docs/diagnostics.md, \"`Drop` cannot fail\")",
     ),
     (
-        "core/device/src/lib.rs",
+        "core/gpu/src/device.rs",
         1,
         "`log_destroy`, what a stream's or an event's `Drop` does with a failed destroy (docs/diagnostics.md, \"`Drop` cannot fail\")",
     ),
@@ -62,7 +62,7 @@ const ERROR_LOGS: &[(&str, usize, &str)] = &[
 /// `#[cfg(test)]` item) is not read: a test may make one to assert on.
 const ALLOCATIONS: &[(&str, usize, &str)] = &[
     (
-        "core/budget/src/ledger.rs",
+        "core/gpu/src/budget/ledger.rs",
         1,
         "the budget DAG's final node refusing a plan over its caps, the v0.0.4 layer's admission (docs/memory.md, \"The final node\")",
     ),
@@ -112,7 +112,8 @@ fn sources() -> Vec<(String, String)> {
     }
     // At least the budget's ledger, so a walk that found nothing fails.
     assert!(
-        out.iter().any(|(p, _)| p == "core/budget/src/ledger.rs"),
+        out.iter()
+            .any(|(p, _)| p == "core/gpu/src/budget/ledger.rs"),
         "no sources under {}",
         root.display()
     );
@@ -412,7 +413,7 @@ fn error_logs_are_held_to_their_counts() {
             "log::log_at(LogLevel::Error, o, a);".to_owned(),
         ),
         (
-            "core/budget/src/raw.rs".to_owned(),
+            "core/gpu/src/budget/raw.rs".to_owned(),
             "error!(\"a\");\nerror!(\"b\");".to_owned(),
         ),
         (
@@ -429,7 +430,7 @@ fn error_logs_are_held_to_their_counts() {
         "{all}"
     );
     assert!(
-        all.contains("core/budget/src/raw.rs is allowed 1") && all.contains("has 2"),
+        all.contains("core/gpu/src/budget/raw.rs is allowed 1") && all.contains("has 2"),
         "{all}"
     );
     assert!(
@@ -477,22 +478,24 @@ fn allocations_outside_admission_fail() {
                 .to_owned(),
         ),
         (
-            "core/budget/src/ledger.rs".to_owned(),
+            "core/gpu/src/budget/ledger.rs".to_owned(),
             "return Err(Error::allocation(table));".to_owned(),
         ),
         (
-            "core/flow/src/dag.rs".to_owned(),
+            "core/gpu/src/flow/dag.rs".to_owned(),
             "fn f() -> Status {\n    Err(Error::allocation(\"late\"))\n}".to_owned(),
         ),
         (
-            "core/flow/tests/t.rs".to_owned(),
+            "core/gpu/tests/t.rs".to_owned(),
             "Err(Error::allocation(\"a test\"))".to_owned(),
         ),
     ];
     let failures = allocation_failures(&files);
     assert_eq!(failures.len(), 1, "{failures:#?}");
     assert!(
-        failures[0].contains("core/flow/src/dag.rs is not allowed any:\n  core/flow/src/dag.rs:2:"),
+        failures[0].contains(
+            "core/gpu/src/flow/dag.rs is not allowed any:\n  core/gpu/src/flow/dag.rs:2:"
+        ),
         "{failures:#?}"
     );
 }

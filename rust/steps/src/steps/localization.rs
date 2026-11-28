@@ -69,11 +69,11 @@
 use contracts::requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
-use fb_core_budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
-use fb_core_device::{
+use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
+use fb_core_gpu::device::{
     DeviceSlice, GpuResources, part, part_mut, wwr_blas_operation, wwr_blas_side_mode,
 };
-use fb_core_flow::{Held, Lane, Placement, Slot, Step, View};
+use fb_core_gpu::flow::{Held, Lane, Placement, Slot, Step, View};
 use fb_localization_sys::{
     Angles, FB_PM_MAX_OCCUPIED, pm_functional, pm_identity, pm_populations, pm_schedule,
     pm_schedule_len, pm_sweep,
@@ -584,8 +584,8 @@ pub(crate) mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
 
-    use fb_core_budget::{Backing, DeviceBuf};
-    use fb_core_flow::{Dag, Executor};
+    use fb_core_gpu::budget::{Backing, DeviceBuf};
+    use fb_core_gpu::flow::{Dag, Executor};
 
     use crate::bus::Config;
 

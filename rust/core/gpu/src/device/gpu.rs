@@ -16,12 +16,12 @@ use wwr_sys::{
     wwr_solver_handle, wwr_solver_status,
 };
 
-use crate::slice::{DeviceSlice, DeviceSliceMut, part, part_mut, split_at_mut};
-use crate::stream::Stream;
-use crate::{ScopedDevice, launch_status as launched, log_destroy};
+use crate::device::slice::{DeviceSlice, DeviceSliceMut, part, part_mut, split_at_mut};
+use crate::device::stream::Stream;
+use crate::device::{ScopedDevice, launch_status as launched, log_destroy};
 
 /// The handle workspace's size: the device memory every BLAS call on a GPU
-/// draws on, bound once ([`GpuResources::bind_workspace`]).
+/// draws on, bound once (`GpuResources::bind_workspace`).
 pub const HANDLE_WORKSPACE_BYTES: usize = 128 << 20;
 
 /// The order of [`GpuResources::cholesky`]'s tile, whose scratch is its
@@ -149,7 +149,7 @@ fn check_work(routine: &str, n: usize, len: usize, need: usize) {
 ///
 /// - **A handle keeps its stream.** `SetStream` is called once, in
 ///   [`GpuResources::new`], and the workspace is bound once
-///   ([`GpuResources::bind_workspace`]), so no handle manages memory of its
+///   (`GpuResources::bind_workspace`), so no handle manages memory of its
 ///   own.
 /// - **A call takes slices and checks them before it enqueues.** Each BLAS
 ///   and solver method holds its operands against the call's own extents,
@@ -167,7 +167,7 @@ fn check_work(routine: &str, n: usize, len: usize, need: usize) {
 /// [`Stream`]'s do.
 ///
 /// ```no_run
-/// use fb_core_device::GpuResources;
+/// use fb_core_gpu::device::GpuResources;
 ///
 /// let gpu0 = GpuResources::new(0, 0);
 /// let mut held = gpu0.lock().unwrap();
@@ -179,7 +179,7 @@ fn check_work(routine: &str, n: usize, len: usize, need: usize) {
 /// the lock.
 ///
 /// ```compile_fail,E0597
-/// use fb_core_device::{GpuResources, Stream};
+/// use fb_core_gpu::device::{GpuResources, Stream};
 ///
 /// let gpu0 = GpuResources::new(0, 0);
 /// let stream: &Stream = {
@@ -280,7 +280,7 @@ impl GpuResources {
         "the workspace is HANDLE_WORKSPACE_BYTES"
     )]
     #[track_caller]
-    pub fn bind_workspace(
+    pub(crate) fn bind_workspace(
         &mut self,
         mut workspace: impl DeviceSliceMut<u8> + Send + 'static,
     ) -> Status {
@@ -907,7 +907,7 @@ impl GpuResources {
     /// receiver.
     ///
     /// ```compile_fail,E0308
-    /// use fb_core_device::{DeviceSlice, DeviceSliceMut, GpuResources, Stream};
+    /// use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Stream};
     /// use wwr_sys::{
     ///     wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
     /// };

@@ -24,7 +24,7 @@
 //! | `localization/ibo`'s IAO populations and the rest of `src/localization` | not forked yet |
 //!
 //! **The safe layer** is the v0.0.4 layer's, for `fb_steps::LocalizationStep`,
-//! over `fb-core-device`'s stream and slices; the module `sweep`'s doc
+//! over `fb_core_gpu::device`'s stream and slices; the module `sweep`'s doc
 //! comment has why each launch may trust the indices it follows
 //! (`docs/gpu_layer.md`, "The safe wrapper").
 

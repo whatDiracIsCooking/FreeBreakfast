@@ -20,8 +20,8 @@
 
 mod common;
 
-use fb_core_budget::Backing;
-use fb_core_flow::{Bus, Executor};
+use fb_core_gpu::budget::Backing;
+use fb_core_gpu::flow::{Bus, Executor};
 use fb_steps::{EriStep, MainBus, plan};
 
 /// Water's B, through a ring of `ring`, at `mem_per_gpu`, and its batches.

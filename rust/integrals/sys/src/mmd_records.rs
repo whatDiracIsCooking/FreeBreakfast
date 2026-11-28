@@ -1,5 +1,5 @@
 //! The primitive-pair records on the v0.0.4 layer: one class's records
-//! through [`fb_mmd_records`] over `fb-core-device`'s stream and slices
+//! through [`fb_mmd_records`] over `fb_core_gpu::device`'s stream and slices
 //! ([`mmd_records`]), and each record's dressed Schwarz bound through
 //! [`fb_ordered_pair_bound`] ([`record_bound`]).
 //!
@@ -13,7 +13,7 @@
 use contracts::requires;
 use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, fits_i32, le};
-use fb_core_device::{
+use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, HostSlice, Pending, ScopedDevice, Stream, part_mut,
 };
 

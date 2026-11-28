@@ -146,7 +146,7 @@ mainly the DAG, the budget and the packing, not for CPU twins of the GPU steps.
 Tier 3 is also where the expensive tools pay: fuzzing, mutation testing and
 Miri all run thousands of times per case, and only a case that never touches a
 card can afford that. The more of the layer stays device-free, the more
-of it those tools can reach: `fb_core::pack`, `fb-core-flow` and a dry
+of it those tools can reach: `fb_core::pack`, `fb_core_gpu::flow` and a dry
 budget need no card. Miri has not been run on them yet: it needs a
 nightly toolchain the image does not carry.
 
@@ -197,11 +197,11 @@ real GPUs is named `tier5_*` ("Selecting GPU tiers in cargo").
 |---|---|---|
 | A dry budget | Setup and budget mode with `Backing::Dry`: every `mem_budget` runs, nothing is allocated, no device is touched | Tier 3. Every length a step asks for, the table, the packed offsets, the locks declared, and each refusal (a step limit under its least, a step that reads one the config left out), on molecules of any size: gly10's whole budget is exact with no card |
 | The NaN fill | `[resources] nan_fill`: the wrapper fills each lease's host and device regions with `0xFF` before `run` | A step that relies on what its scratch held on entry, or reads a region before the copy or kernel that writes it has run, gives NaN instead of a stale right answer |
-| The allocation record | `fb_core_budget::AllocationRecord`, a `#[global_allocator]` every test binary of the steps installs | A `run` that takes 1 MiB from the plain heap fails the execute, named ([`memory.md`](memory.md), "The budget") |
+| The allocation record | `fb_core_gpu::budget::AllocationRecord`, a `#[global_allocator]` every test binary of the steps installs | A `run` that takes 1 MiB from the plain heap fails the execute, named ([`memory.md`](memory.md), "The budget") |
 | Forced batches | A step limit at its least, or twice it, from the config | Every ring buffer reused many times a pass on a molecule as small as water; the many-batch path against the default run at the energy's bar |
 | A ring of one | `[eri] ring = 1` | The rings' events and waits against the unoverlapped order |
 | Logical GPUs | `[resources] devices = [0, 0]`: two GPU indices on one device | Tier 4. The all-GPU paths without a second card: the device made current in each thread of a fan-out, the lock order across GPUs, the reduction onto gpu0, a ring per GPU. Real GPUs are tier 5 |
-| A negative control | A test-only switch that removes one ordering: the event before the fit (`fb-integrals`' `test-support` feature), the wrapper's step-end sync (`fb-core-flow`'s `test-support` feature) | That the test for the ordering can fail: under the NaN fill the run without it gives a wrong result, and the first run's with it restored. A control whose failure depends on a race is not kept |
+| A negative control | A test-only switch that removes one ordering: the event before the fit (`fb-integrals`' `test-support` feature), the wrapper's step-end sync (`fb-core-gpu`'s `test-support` feature) | That the test for the ordering can fail: under the NaN fill the run without it gives a wrong result, and the first run's with it restored. A control whose failure depends on a race is not kept |
 | Recorded references | The first Rust path's results, run once before its crates were deleted and committed under `steps/tests/data/` with their writer, card and revision (`old_path.json`, `old_path_h2o_*.npy`; `old_path.json` names the writer and its revision) | The steps' energies, S, H and the metric against those recorded values (`recorded_device.rs`) |
 | A replay | `Run::replay` | The same energy from the carried orbitals, and the allocation count unchanged |
 | The executor's width | `[resources] host_task_threads` at 2 and at 8 | The same energy, and no starvation with workers waiting on locks |
@@ -404,7 +404,7 @@ item's case its first name after the crate, which `fb-doc-check`'s
 - `fb-io-sad`'s `baked_matches_computed_through_argon`, every element
   through argon in every compiled-in set against the atomic SCF;
   `baked_matches_computed_for_hco` is its fast representative.
-- `fb-core-device`'s `trsm_matches_a_host_solve`, the guard's triangular
+- `fb_core_gpu::device`'s `trsm_matches_a_host_solve`, the guard's triangular
   solve at order 512 in four side, triangle and operation cases against
   substitution on the host, most of its time the library's first load of
   each gemm; `cholesky_matches_a_host_factor`, whose panels are the right,

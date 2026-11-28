@@ -23,8 +23,8 @@
 
 mod common;
 
-use fb_core_budget::{Backing, LockId};
-use fb_core_flow::Bus;
+use fb_core_gpu::budget::{Backing, LockId};
+use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, EriStep, MainBus, Run, ScfStep, for_each_pair, run};
 
 use common::ENERGY_BAR;
@@ -193,7 +193,7 @@ fn several_gpus_give_benzenes_energy_on_one() {
     let (one, _) = energy(&converged(common::chain(BENZENE.0)));
     assert!((one - BENZENE.1).abs() < ENERGY_BAR);
     let mut lists = vec![vec![0, 0]];
-    let seen = fb_core_device::device_count().unwrap();
+    let seen = fb_core_gpu::device::device_count().unwrap();
     lists.extend((2..=seen.min(4)).map(|n| (0..n).collect::<Vec<i32>>()));
     let forced = least(&common::chain(BENZENE.0), 2) * 3 / 2;
     for devices in lists {

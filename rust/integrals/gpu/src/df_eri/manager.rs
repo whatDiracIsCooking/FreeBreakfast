@@ -9,11 +9,11 @@ use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::Status;
 use fb_core::{eq, le};
-use fb_core_budget::{
+use fb_core_gpu::budget::{
     Budget, DeviceBuf, HeapSlab, Kind, Lease, LockId, ManagerId, PinnedBuf, PinnedTenant,
 };
-use fb_core_device::{DeviceSlice, Event, PartMut, Stream};
-use fb_core_flow::{Held, Lane, fan_out};
+use fb_core_gpu::device::{DeviceSlice, Event, PartMut, Stream};
+use fb_core_gpu::flow::{Held, Lane, fan_out};
 
 use super::builder::gpu_build;
 use super::layout::{batches, jk_layout, ring_layout, scratch_layout, share, widest};

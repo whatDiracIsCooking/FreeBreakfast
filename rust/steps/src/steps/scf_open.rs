@@ -44,8 +44,8 @@
 //! PySCF's, `w = 1/2`, at the densities of the last build.
 
 use fb_core::error_handling::Status;
-use fb_core_budget::{Layout, Lease, ScratchBuf, Span};
-use fb_core_device::{
+use fb_core_gpu::budget::{Layout, Lease, ScratchBuf, Span};
+use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut, wwr_blas_operation,
 };
 
@@ -129,7 +129,7 @@ pub(crate) struct Open<'l> {
     pub(crate) w: ScratchBuf<'l, f64>,
     pub(crate) info: ScratchBuf<'l, i32>,
     /// The flag's pinned end, until the read that takes it.
-    pub(crate) h_info: Option<fb_core_budget::HostPart<'l, i32>>,
+    pub(crate) h_info: Option<fb_core_gpu::budget::HostPart<'l, i32>>,
 }
 
 impl<'l> Open<'l> {

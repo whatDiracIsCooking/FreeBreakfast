@@ -14,8 +14,8 @@
 
 mod common;
 
-use fb_core_budget::Backing;
-use fb_core_flow::Bus;
+use fb_core_gpu::budget::Backing;
+use fb_core_gpu::flow::Bus;
 use fb_steps::{ScfStep, run};
 use serde_json::Value;
 

@@ -52,7 +52,7 @@
 //! assert_eq!(dims.n_col, dims.classes.iter().map(|c| c.n_pair * c.sph()).sum::<usize>());
 //! ```
 
-use fb_core_device::Part;
+use fb_core_gpu::device::Part;
 use fb_integrals_sys::{FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_PACKED_CELL_FIELDS};
 
 /// The reason the screen's one host wait carries.

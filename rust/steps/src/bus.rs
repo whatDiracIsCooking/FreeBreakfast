@@ -14,8 +14,8 @@ use std::sync::Arc;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result};
-use fb_core_budget::{Backing, Budget, Caps, Ledger};
-use fb_core_flow::{Bus, Locks, Slot};
+use fb_core_gpu::budget::{Backing, Budget, Caps, Ledger};
+use fb_core_gpu::flow::{Bus, Locks, Slot};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_integrals_host::pool::HostPool;
 use fb_molecule::Molecule;
@@ -789,7 +789,7 @@ pub struct MainBus {
 
 impl MainBus {
     /// Setup: set a linked host BLAS to one thread
-    /// ([`fb_core_device::single_thread_host_blas`]), parse the geometry
+    /// ([`fb_core_gpu::device::single_thread_host_blas`]), parse the geometry
     /// and the bases on the host, count the dimensions, start the host
     /// integrals' pool, make each GPU's
     /// `GpuResources`, and read and clamp the caps (a GPU's after its
@@ -810,7 +810,7 @@ impl MainBus {
     /// the recipes library's mismatch, and the integrals' and the
     /// localization's with their tables; a cap's reading.
     pub fn setup(config: Config, backing: Backing) -> Result<Arc<MainBus>> {
-        fb_core_device::single_thread_host_blas();
+        fb_core_gpu::device::single_thread_host_blas();
         let spin = &config.molecule;
         let molecule = fb_io_xyz::read_xyz(&spin.xyz, spin.charge, spin.multiplicity)?;
         let occupations = spin.occupations(molecule.electron_count())?;
@@ -860,7 +860,7 @@ impl MainBus {
             if config.localization.is_some() {
                 fb_localization_sys::check_library().map_err(Error::gpu)?;
             }
-            let seen = fb_core_device::device_count()?;
+            let seen = fb_core_gpu::device::device_count()?;
             if let Some(d) = res.devices.iter().find(|&&d| d < 0 || d >= seen) {
                 return Err(Error::config(format!(
                     "[resources] devices names device {d}, but {seen} are visible"

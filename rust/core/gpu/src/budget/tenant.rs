@@ -1,6 +1,6 @@
 //! Tenants of an `Output`'s own buffers: a typed piece of a
-//! [`PinnedBuf`](crate::PinnedBuf) or a [`DeviceBuf`](crate::DeviceBuf),
-//! carved by a [`Span`] of a [`Layout`](crate::Layout) over the buffer's
+//! [`PinnedBuf`](crate::budget::PinnedBuf) or a [`DeviceBuf`](crate::budget::DeviceBuf),
+//! carved by a [`Span`] of a [`Layout`](crate::budget::Layout) over the buffer's
 //! bytes, as a lease's tenants are carved from a step's region, and handed
 //! back by dropping it. A manager's ring carves the same bytes again on
 //! every turn.
@@ -25,12 +25,12 @@
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex};
 
-use fb_core_device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut};
+use crate::device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut};
 
-use crate::buffers::Plain;
-use crate::lease::Span;
-use crate::ledger::locked;
-use crate::raw::RawBuf;
+use crate::budget::buffers::Plain;
+use crate::budget::lease::Span;
+use crate::budget::ledger::locked;
+use crate::budget::raw::RawBuf;
 
 /// One allocation of an `Output`'s buffer and the byte ranges carved from
 /// it, shared by the buffer and its tenants.
@@ -120,16 +120,16 @@ impl<U> Drop for Carve<U> {
     }
 }
 
-/// A tenant of a [`PinnedBuf`](crate::PinnedBuf): a slice for the host,
+/// A tenant of a [`PinnedBuf`](crate::budget::PinnedBuf): a slice for the host,
 /// and the host end of a copy, taken by value as the whole buffer is. Made
-/// by [`PinnedBuf::tenant`](crate::PinnedBuf::tenant).
+/// by [`PinnedBuf::tenant`](crate::budget::PinnedBuf::tenant).
 ///
 /// A token dropped unsynced leaks it, so its bytes stay carved and the
 /// allocation stays alive:
 ///
 /// ```no_run
-/// use fb_core_budget::{DeviceBuf, Layout, PinnedBuf};
-/// use fb_core_device::Stream;
+/// use fb_core_gpu::budget::{DeviceBuf, Layout, PinnedBuf};
+/// use fb_core_gpu::device::Stream;
 ///
 /// fn leak(stream: &Stream, dst: &mut DeviceBuf<f64>, staging: &mut PinnedBuf<u8>) {
 ///     let mut layout = Layout::new();
@@ -141,9 +141,9 @@ impl<U> Drop for Carve<U> {
 /// ```
 pub struct PinnedTenant<U>(Carve<U>);
 
-/// A tenant of a [`DeviceBuf`](crate::DeviceBuf): a typed run of its
+/// A tenant of a [`DeviceBuf`](crate::budget::DeviceBuf): a typed run of its
 /// device memory, apart from every other live tenant. Made by
-/// [`DeviceBuf::tenant`](crate::DeviceBuf::tenant).
+/// [`DeviceBuf::tenant`](crate::budget::DeviceBuf::tenant).
 pub struct DeviceTenant<U>(Carve<U>);
 
 impl<U> PinnedTenant<U> {

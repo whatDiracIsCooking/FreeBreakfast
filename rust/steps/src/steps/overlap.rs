@@ -4,8 +4,8 @@
 //! library, takes no lock, and runs beside the GPU work.
 
 use fb_core::error_handling::{Result, Status};
-use fb_core_budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
-use fb_core_flow::{Held, Lane, Placement, Slot, Step, View};
+use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
+use fb_core_gpu::flow::{Held, Lane, Placement, Slot, Step, View};
 
 use crate::bus::{Calculation, MainBus, Shared};
 use crate::steps::{GPU0, staging, unpack_lower_in_place, upload};

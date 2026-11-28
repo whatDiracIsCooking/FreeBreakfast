@@ -6,14 +6,14 @@
 //!
 //! One staging, in gpu0's pinned scratch, uploaded to every GPU under one
 //! token: each later GPU's copy joins the first
-//! ([`Pending::and_upload`](fb_core_device::Pending::and_upload)), so the
+//! ([`Pending::and_upload`](fb_core_gpu::device::Pending::and_upload)), so the
 //! staging is held until every copy of it has run, and its pinned bytes do
 //! not grow with the GPUs (`n_aux² × 8`, 104 MB at gly10's 3606 aux, once
 //! rather than once per GPU).
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_budget::{Budget, DeviceBuf, Kind, Lease};
-use fb_core_flow::{Held, Lane, Placement, Slot, Step, View};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Lease};
+use fb_core_gpu::flow::{Held, Lane, Placement, Slot, Step, View};
 
 use crate::bus::{MainBus, Shared};
 use crate::steps::{GPU0, staging, unpack_lower_in_place, upload};

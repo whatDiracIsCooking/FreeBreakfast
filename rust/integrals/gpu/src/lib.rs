@@ -1,5 +1,5 @@
 //! `integrals/gpu`: the integrals built on the GPUs, one module each, over
-//! `fb-integrals-sys`' launches and `fb-core-flow`'s rings. The host
+//! `fb-integrals-sys`' launches and `fb_core_gpu::flow`'s rings. The host
 //! integrals are `fb-integrals-host`'s: this crate links the library, and
 //! that one links nothing (`docs/testing.md`, "Selection: the workspace
 //! graph is the selection graph").

@@ -276,18 +276,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "fb-core-budget"
-version = "0.1.0"
-dependencies = [
- "contracts",
- "fb-core",
- "fb-core-device",
- "log",
- "wwr-sys",
-]
-
-[[package]]
-name = "fb-core-device"
+name = "fb-core-gpu"
 version = "0.1.0"
 dependencies = [
  "contracts",
@@ -295,19 +284,9 @@ dependencies = [
  "fb-kernel-abi",
  "fb-recipes-sys",
  "libc",
- "wwr-sys",
-]
-
-[[package]]
-name = "fb-core-flow"
-version = "0.1.0"
-dependencies = [
- "contracts",
- "fb-core",
- "fb-core-budget",
- "fb-core-device",
  "log",
  "rustflow",
+ "wwr-sys",
 ]
 
 [[package]]
@@ -329,9 +308,7 @@ dependencies = [
  "contracts",
  "fb-basis",
  "fb-core",
- "fb-core-budget",
- "fb-core-device",
- "fb-core-flow",
+ "fb-core-gpu",
  "fb-integrals-sys",
  "fb-io-basis",
  "fb-io-xyz",
@@ -359,8 +336,7 @@ version = "0.1.0"
 dependencies = [
  "contracts",
  "fb-core",
- "fb-core-budget",
- "fb-core-device",
+ "fb-core-gpu",
  "fb-io-npy",
  "fb-kernel-abi",
  "wwr-sys",
@@ -418,7 +394,7 @@ version = "0.1.0"
 dependencies = [
  "contracts",
  "fb-core",
- "fb-core-device",
+ "fb-core-gpu",
  "fb-kernel-abi",
  "wwr-sys",
 ]
@@ -461,9 +437,7 @@ dependencies = [
  "contracts",
  "fb-basis",
  "fb-core",
- "fb-core-budget",
- "fb-core-device",
- "fb-core-flow",
+ "fb-core-gpu",
  "fb-integrals",
  "fb-integrals-host",
  "fb-integrals-sys",

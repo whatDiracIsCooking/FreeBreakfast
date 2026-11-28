@@ -5,8 +5,8 @@
 use std::ops::Range;
 
 use contracts::debug_requires;
-use fb_core_budget::{Layout, Span};
-use fb_core_device::CHOLESKY_TILE;
+use fb_core_gpu::budget::{Layout, Span};
+use fb_core_gpu::device::CHOLESKY_TILE;
 use fb_integrals_sys::{RECORD_F64_FIELDS, RECORD_I32_FIELDS};
 
 use super::{AUX_FIELDS, CELL_FIELDS, ClassDim, EriDims};

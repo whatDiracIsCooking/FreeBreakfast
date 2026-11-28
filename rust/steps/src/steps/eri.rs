@@ -8,8 +8,8 @@
 //! the spec is on the items' pages.
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_budget::{Budget, Lease, LockId, ManagerId};
-use fb_core_flow::{Held, Lane, Placement, Slot, Step, View};
+use fb_core_gpu::budget::{Budget, Lease, LockId, ManagerId};
+use fb_core_gpu::flow::{Held, Lane, Placement, Slot, Step, View};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 
 use crate::bus::{Dims, MainBus, Shared};
@@ -150,9 +150,9 @@ pub(crate) mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::Ordering;
 
-    use fb_core_budget::{Backing, Caps, DeviceBuf, Kind, Layout, Ledger};
-    use fb_core_device::{Stream, part, part_mut, wwr_blas_operation};
-    use fb_core_flow::{Bus, Dag, Executor};
+    use fb_core_gpu::budget::{Backing, Caps, DeviceBuf, Kind, Layout, Ledger};
+    use fb_core_gpu::device::{Stream, part, part_mut, wwr_blas_operation};
+    use fb_core_gpu::flow::{Bus, Dag, Executor};
     // The negative control of the event before the fit: set, the fit no
     // longer waits for its batch's kernels on the ring buffer's stream
     // (`fb-integrals`' `test-support` feature, which this crate's

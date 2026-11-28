@@ -1,6 +1,6 @@
 //! The device-free tests: the ledger on the plain heap ([`Backing::Host`]),
 //! from v0.0.4's `tests/core.rs` with the steps' budget calls made
-//! directly, since the step DAG is not in this crate.
+//! directly, since the step DAG is not in this module.
 //!
 //! Five fake steps: `a`; `b` and `c`, which read `a`; `d`, which reads
 //! `b` and `c`; and `e`, which reads nothing and so is ordered against no
@@ -185,7 +185,7 @@ fn the_fake_graph_packs_to_its_lower_bound() {
     // and the fixed BLAS-handle workspace is on top.
     assert_eq!(
         ledger.device_total(0),
-        5 * MIB + 7 * MIB + fb_core_device::HANDLE_WORKSPACE_BYTES as u64
+        5 * MIB + 7 * MIB + crate::device::HANDLE_WORKSPACE_BYTES as u64
     );
     assert_eq!(
         ledger.locks_of("a"),
@@ -256,7 +256,7 @@ fn over_the_cap_is_a_refusal_with_the_table_not_a_panic() {
     let ledger = ledger(MIB / 2, ROOMY);
     let (device, _) = budget_step(&ledger, 0, 0);
     assert!(ledger.over());
-    assert_eq!(fb_core_device::DeviceSlice::len(&device), 0);
+    assert_eq!(crate::device::DeviceSlice::len(&device), 0);
     let error = ledger.finish(&["a"], &[vec![]]).unwrap_err();
     assert_eq!(error.kind, ErrorKind::Allocation);
     assert!(error.message.contains("REFUSED"), "{error}");
@@ -306,7 +306,7 @@ fn a_lease_carves_its_region_and_keeps_tenants_apart() {
     assert_eq!((&f[..], &i[..]), (&[1.5; 3][..], &[-2; 5][..]));
     let mut device = lease.device(0, Layout::new().span::<f64>(1));
     device.host().expect("host-backed")[0] = 4.0;
-    assert_eq!(fb_core_device::DeviceSlice::len(&device), 1);
+    assert_eq!(crate::device::DeviceSlice::len(&device), 1);
 }
 
 #[test]
@@ -398,10 +398,10 @@ fn a_dry_budget_counts_and_allocates_nothing() {
     let (device, _) = budget_step(&ledger, 0, MIB);
     ledger.finish(&["a"], &[vec![]]).unwrap();
     assert_eq!(ledger.allocations(), 0);
-    assert_eq!(fb_core_device::DeviceSlice::len(&device), 0);
+    assert_eq!(crate::device::DeviceSlice::len(&device), 0);
     assert_eq!(
         ledger.device_total(0),
-        MIB + SCRATCH[0] + fb_core_device::HANDLE_WORKSPACE_BYTES as u64,
+        MIB + SCRATCH[0] + crate::device::HANDLE_WORKSPACE_BYTES as u64,
         "counted as if allocated"
     );
     assert!(ledger.table().contains("default"), "{}", ledger.table());
@@ -479,8 +479,8 @@ fn a_tenant_dropped_is_carved_again_and_apart_ones_live_together() {
         let (x, y) = (device.tenant(&f), device.tenant(&i));
         assert_eq!(
             (
-                fb_core_device::DeviceSlice::len(&x),
-                fb_core_device::DeviceSlice::len(&y)
+                crate::device::DeviceSlice::len(&x),
+                crate::device::DeviceSlice::len(&y)
             ),
             (3, 5)
         );
@@ -521,5 +521,5 @@ fn a_device_buffer_with_a_live_tenant_is_not_reached_whole() {
     let ledger = ledger(ROOMY, ROOMY);
     let (_, mut device) = tenanted(&ledger);
     let _tenant = device.tenant(&Layout::new().span::<f64>(1));
-    let _ = fb_core_device::DeviceSlice::as_ptr(&device);
+    let _ = crate::device::DeviceSlice::as_ptr(&device);
 }
