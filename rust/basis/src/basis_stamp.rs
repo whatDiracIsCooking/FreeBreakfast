@@ -109,9 +109,9 @@ impl BasisStamp {
 mod tests {
     use super::*;
     use crate::Primitive;
-    use fb_atom::{Atom, Element};
     use fb_core::error_handling::ErrorKind;
     use fb_core::types::Double3;
+    use fb_molecule::atom::{Atom, Element};
 
     fn stamp(l: i32, exponent: f64) -> ShellStamp {
         ShellStamp::new(

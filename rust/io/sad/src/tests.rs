@@ -12,11 +12,11 @@
 //! case: it returns at once under `FREE_BREAKFAST_FAST_TESTS`, which the
 //! gates set (`docs/testing.md`, "Slow cases").
 
-use fb_atom::{Atom, Element};
 use fb_basis::{BasisSet, BasisStamp, Shell};
 use fb_core::error_handling::ErrorKind;
 use fb_core::types::Double3;
 use fb_io_basis::resolve_basis;
+use fb_molecule::atom::{Atom, Element};
 use fb_sad::{SadStampLookup, sad_density};
 
 use super::*;

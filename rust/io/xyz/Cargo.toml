@@ -9,6 +9,5 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-fb-atom.workspace = true
 fb-core.workspace = true
 fb-molecule.workspace = true

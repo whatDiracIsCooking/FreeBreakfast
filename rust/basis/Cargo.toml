@@ -14,5 +14,4 @@ fb-core.workspace = true
 fb-molecule.workspace = true
 
 [dev-dependencies]
-fb-atom.workspace = true
 libc.workspace = true

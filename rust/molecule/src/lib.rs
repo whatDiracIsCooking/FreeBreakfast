@@ -1,6 +1,7 @@
 //! `src/molecule` (module `free_breakfast.molecule`), its host half: a
 //! geometry as host data, its electron count, and the nuclear repulsion
-//! energy.
+//! energy; and `src/atom`, the element and one positioned atom, as the
+//! module [`atom`].
 //!
 //! Everything is in atomic units: positions in bohr, energies in hartree,
 //! a nucleus named by its element (Z). In Hartree atomic units the Coulomb
@@ -16,7 +17,7 @@
 //! | the nuclear repulsion gradient and Hessian | nothing yet: ported with the first gradient |
 //! | the nuclei on the device (`Molecule`'s `upload`, `view`, `device_stream`), `nuclei_view.h`'s `NucleiView` | nothing: the nuclei stay on the host, below |
 //! | `molecule_footprint` | nothing: there is no device copy to count |
-//! | the re-export of `free_breakfast.atom` and `free_breakfast.core.types` | nothing: a dependent names `fb_atom` and `fb_core::types` itself |
+//! | the re-export of `free_breakfast.atom` and `free_breakfast.core.types` | nothing: a dependent names [`atom`] and `fb_core::types` itself |
 //!
 //! **The nuclei stay on the host.** The C++ `Molecule` uploads Z and the
 //! positions at construction, from buffers it allocates itself, so building
@@ -34,7 +35,9 @@
 
 #![forbid(unsafe_code)]
 
-use fb_atom::Atom;
+pub mod atom;
+
+use crate::atom::Atom;
 use fb_core::error_handling::{Error, check_or_abort};
 use fb_core::types::Double3;
 
@@ -147,7 +150,7 @@ pub fn nuclear_repulsion_energy(molecule: &Molecule) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fb_atom::Element;
+    use crate::atom::Element;
 
     fn at(x: f64, y: f64, z: f64, element: Element) -> Atom {
         Atom {

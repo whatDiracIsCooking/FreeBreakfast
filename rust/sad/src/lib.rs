@@ -93,9 +93,9 @@ mod atomic_scf;
 mod aufbau;
 
 use contracts::debug_requires;
-use fb_atom::Atom;
 use fb_basis::{BasisSet, Shell};
 use fb_core::error_handling::{Error, Result, Status};
+use fb_molecule::atom::Atom;
 use fb_molecule::nuclear_charge;
 
 use crate::atomic_scf::atomic_scf;

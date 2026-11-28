@@ -33,11 +33,11 @@
 
 use std::path::Path;
 
-use fb_atom::{Atom, Element};
 use fb_core::constants::BOHR_PER_ANGSTROM;
 use fb_core::error_handling::{Error, Result};
 use fb_core::types::Double3;
 use fb_molecule::Molecule;
+use fb_molecule::atom::{Atom, Element};
 
 /// Parse the XYZ document `text` into a [`Molecule`] of `charge` and
 /// `multiplicity`, its positions converted from Angstrom to bohr:

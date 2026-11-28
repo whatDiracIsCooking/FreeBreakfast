@@ -7,9 +7,9 @@
 
 use std::path::PathBuf;
 
-use fb_atom::{Atom, Element};
 use fb_core::types::Double3;
 use fb_molecule::Molecule;
+use fb_molecule::atom::{Atom, Element};
 use serde_json::Value;
 
 use super::*;

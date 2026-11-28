@@ -9,13 +9,13 @@
 //! | `element_symbol` | [`Element::symbol`] |
 //! | `element_from_symbol` | [`Element::from_symbol`] |
 //! | `atom.h`: `Atom` | [`Atom`] |
-//! | the `free_breakfast::atom::headers` include path, and the re-export from the global module fragment | nothing: one crate, one definition |
+//! | the `free_breakfast::atom::headers` include path, and the re-export from the global module fragment | nothing: one module, one definition |
 //!
 //! **The header-and-module pair has no counterpart.** The C++ defines
 //! `Element` and `Atom` in headers so device code can `#include` the very
 //! entity a module importer names. Here nothing on the device reads an
 //! `Atom`: a reader's nuclei reach a kernel as arrays a task uploads (the
-//! `fb_molecule` crate's doc says how), so the crate is the one definition.
+//! crate doc says how), so this module is the one definition.
 //!
 //! **`from_z` refuses what `static_cast` does not.** The C++ cast yields an
 //! `Element` for any byte; a Rust enum may hold only its variants, so a Z
@@ -29,8 +29,6 @@
 //! The variants are the symbols, so one list in this file defines the enum,
 //! its discriminants (Z, counted from `Sentinel` = 0), and the symbol table
 //! both lookups read.
-
-#![forbid(unsafe_code)]
 
 use fb_core::types::Double3;
 

@@ -15,10 +15,10 @@ path = "src/main.rs"
 # fb-sad and not fb-io-sad: the generator is never linked against its own
 # output.
 [dependencies]
-fb-atom.workspace = true
 fb-basis.workspace = true
 fb-core.workspace = true
 fb-io-basis.workspace = true
 fb-io-npy.workspace = true
+fb-molecule.workspace = true
 fb-sad.workspace = true
 serde_json.workspace = true

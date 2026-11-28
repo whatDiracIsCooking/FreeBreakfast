@@ -7,10 +7,10 @@
 
 use std::path::PathBuf;
 
-use fb_atom::Element;
 use fb_core::constants::BOHR_PER_ANGSTROM;
 use fb_core::error_handling::ErrorKind;
 use fb_io_xyz::{parse_xyz, read_xyz};
+use fb_molecule::atom::Element;
 
 const WATER: &str = "3\n\
                      water, Angstrom\n\

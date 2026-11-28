@@ -13,7 +13,7 @@ fb-core.workspace = true
 fb-io-npy.workspace = true
 
 [dev-dependencies]
-fb-atom.workspace = true
 fb-basis.workspace = true
 fb-io-basis.workspace = true
+fb-molecule.workspace = true
 fb-sad.workspace = true
