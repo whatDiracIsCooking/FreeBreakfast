@@ -631,7 +631,7 @@ GPU's `GpuResources`.
   already made. `Stream` has no public `wait`: outside the runtime a
   stream waits for another only through a `ForkStream` (a
   `compile_fail,E0624` doctest), and `Event` is left the host's wait on
-  one point. A step's streams are `ForkStream`s (`GpuLane::streams`), and
+  one point. A step's streams are `ForkStream`s (`GpuStreams::streams`), and
   so are a manager's ring streams. The protocol is the one a graph
   capture needs, a side stream joining its parent's capture by waiting on
   the fork event and leaving it when the parent waits on the join; no

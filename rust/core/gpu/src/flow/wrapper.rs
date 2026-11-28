@@ -1,6 +1,6 @@
-//! The step wrapper's halves: the [`Lane`] budget mode makes for a step,
-//! and what is done around every `run` ([`acquire`], [`release`]), with
-//! the guards it hands `run` as a [`Held`].
+//! The step wrapper's halves: the [`StepStreams`] budget mode makes for a
+//! step, and what is done around every `run` ([`acquire`], [`release`]),
+//! with the guards it hands `run` as a [`Held`].
 
 use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::Instant;
@@ -12,12 +12,12 @@ use crate::device::{ForkStream, GpuResources, ScopedDevice, Stream};
 use crate::flow::{Bus, Placement, locked, manager_index};
 
 /// A step's streams on one GPU it spans.
-pub struct GpuLane {
+pub struct GpuStreams {
     gpu: usize,
     streams: Vec<ForkStream>,
 }
 
-impl GpuLane {
+impl GpuStreams {
     /// The GPU.
     #[must_use]
     pub fn gpu(&self) -> usize {
@@ -36,14 +36,14 @@ impl GpuLane {
 /// A step's streams, per GPU it spans, gpu0 first: made by the wrapper in
 /// budget mode and kept in the step's slot. None for a host step, or on a
 /// plan with no device behind it.
-pub struct Lane {
-    gpus: Vec<GpuLane>,
+pub struct StepStreams {
+    gpus: Vec<GpuStreams>,
 }
 
-impl Lane {
+impl StepStreams {
     /// The GPUs the step spans, ascending, each with its streams.
     #[must_use]
-    pub fn gpus(&self) -> &[GpuLane] {
+    pub fn gpus(&self) -> &[GpuStreams] {
         &self.gpus
     }
 }
@@ -121,17 +121,17 @@ fn spans(placement: Placement, n: usize) -> std::ops::Range<usize> {
 
 /// Budget mode's half, after the step's `mem_budget`: check the GPU locks
 /// it declared are GPUs it runs on, of the plan's (the ledger's, so a
-/// device-free plan is checked as a real one), and make its `streams`
+/// device-free plan is checked as a real one), and make its `count`
 /// streams on each of them that has a device behind it.
 ///
 /// # Errors
 /// `InvalidConfig` for a declared GPU lock outside the step's GPUs.
-pub(crate) fn make_lane<B: Bus>(
+pub(crate) fn make_streams<B: Bus>(
     bus: &B,
     step: &'static str,
     placement: Placement,
-    streams: usize,
-) -> Result<Lane> {
+    count: usize,
+) -> Result<StepStreams> {
     let physical = bus.locks().physical();
     let spanned = spans(placement, bus.ledger().gpus());
     for lock in bus.ledger().locks_of(step) {
@@ -143,14 +143,12 @@ pub(crate) fn make_lane<B: Bus>(
             )));
         }
     }
-    Ok(Lane {
+    Ok(StepStreams {
         gpus: spanned
             .filter(|&gpu| gpu < physical.len())
-            .map(|gpu| GpuLane {
+            .map(|gpu| GpuStreams {
                 gpu,
-                streams: (0..streams)
-                    .map(|_| ForkStream::new(physical[gpu]))
-                    .collect(),
+                streams: (0..count).map(|_| ForkStream::new(physical[gpu])).collect(),
             })
             .collect(),
     })
@@ -171,7 +169,7 @@ pub(crate) fn acquire<'a, B: Bus>(
     bus: &'a B,
     step: &'static str,
     placement: Placement,
-    lane: &Lane,
+    streams: &StepStreams,
     lease: &mut Lease<'_>,
 ) -> Result<Held<'a>> {
     let locks = bus.locks();
@@ -198,7 +196,7 @@ pub(crate) fn acquire<'a, B: Bus>(
                 held.waited |= waited;
             }
             LockId::Gpu(g) => {
-                // `make_lane` held every GPU lock to the plan's GPUs; a
+                // `make_streams` held every GPU lock to the plan's GPUs; a
                 // host-backed plan has no device behind them.
                 let Some(gpu) = locks.gpus.get(g) else {
                     return Err(Error::config(format!(
@@ -218,7 +216,7 @@ pub(crate) fn acquire<'a, B: Bus>(
     held.held_at = Instant::now();
     if ledger.nan_fill() {
         lease.fill_host();
-        for gpu in &lane.gpus {
+        for gpu in &streams.gpus {
             if let Some((first, rest)) = gpu.streams.split_first() {
                 lease.fill_device(gpu.gpu, first.stream())?;
                 // The step's other streams, and the GPU's, find the fill
@@ -237,7 +235,7 @@ pub(crate) fn acquire<'a, B: Bus>(
     // copies ahead of its uploads, when a test set it.
     #[cfg(feature = "test-support")]
     if held.taken.is_empty() {
-        controls::delay(lane)?;
+        controls::delay(streams)?;
     }
     Ok(held)
 }
@@ -253,7 +251,7 @@ pub(crate) fn acquire<'a, B: Bus>(
     clippy::disallowed_methods,
     reason = "the step wrapper's sync after `run`, one per GPU, the v0.0.4 layer's edge (docs/programming_model.md, \"Steps on rustflow\")"
 )]
-pub(crate) fn release(lane: &Lane, held: Held<'_>) -> (Status, Instant) {
+pub(crate) fn release(streams: &StepStreams, held: Held<'_>) -> (Status, Instant) {
     let mut status = Ok(());
     let mut note = |synced: Status| {
         if status.is_ok() {
@@ -273,7 +271,7 @@ pub(crate) fn release(lane: &Lane, held: Held<'_>) -> (Status, Instant) {
         };
         let mut ends: Vec<&Stream> = Vec::new();
         for (g, guard) in held.gpus.iter().enumerate() {
-            let sides = lane
+            let sides = streams
                 .gpus
                 .iter()
                 .find(|l| l.gpu == g)
@@ -290,8 +288,9 @@ pub(crate) fn release(lane: &Lane, held: Held<'_>) -> (Status, Instant) {
                 (None, None) => {}
             }
         }
-        // Every lane's GPU is in the held list: `make_lane` keeps a lane
-        // to the plan's devices, which are the locks' GPUs.
+        // Every GPU the step has streams on is in the held list:
+        // `make_streams` makes them on the plan's devices alone, which are
+        // the locks' GPUs.
         for end in ends {
             note(end.sync());
         }
@@ -322,7 +321,7 @@ pub mod controls {
     use crate::budget::{Backing, Cap, Caps, DeviceBuf, Ledger};
     use fb_core::error_handling::Status;
 
-    use crate::flow::Lane;
+    use crate::flow::StepStreams;
 
     static SKIP: AtomicBool = AtomicBool::new(false);
 
@@ -388,11 +387,11 @@ pub mod controls {
         }
     }
 
-    /// The delay on `lane`'s first stream on each GPU whose device has
+    /// The delay on the step's first stream on each GPU whose device has
     /// buffers.
-    pub(crate) fn delay(lane: &Lane) -> Status {
+    pub(crate) fn delay(streams: &StepStreams) -> Status {
         let mut delay = DELAY.lock().unwrap_or_else(PoisonError::into_inner);
-        for gpu in &lane.gpus {
+        for gpu in &streams.gpus {
             let Some(stream) = gpu.streams.first().map(crate::device::ForkStream::stream) else {
                 continue;
             };

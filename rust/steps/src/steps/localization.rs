@@ -73,7 +73,7 @@ use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::device::{
     DeviceSlice, GpuResources, part, part_mut, wwr_blas_operation, wwr_blas_side_mode,
 };
-use fb_core_gpu::flow::{Held, Lane, Placement, Slot, Step, View};
+use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_localization_sys::{
     Angles, FB_PM_MAX_OCCUPIED, pm_functional, pm_identity, pm_populations, pm_schedule,
     pm_schedule_len, pm_sweep,
@@ -504,7 +504,7 @@ impl Step<MainBus> for LocalizationStep {
         out: &mut LocalizationOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
-        _: &Lane,
+        _: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
@@ -650,7 +650,7 @@ pub(crate) mod tests {
             out: &mut ProbeOutput,
             view: &View<'_, MainBus, Self>,
             held: &mut Held<'_>,
-            _: &Lane,
+            _: &StepStreams,
             scratch: &Lease<'_>,
         ) -> Status {
             let shared = view.shared();

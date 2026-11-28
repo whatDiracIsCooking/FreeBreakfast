@@ -21,7 +21,7 @@ fb-basis.workspace = true
 # The Budget the manager is allocated through, its buffers and the lease
 # of the build's scratch (budget); the streams, events and copies of the
 # rings, and each GPU's guarded library calls (device); the guards and the
-# lane a step hands in, and the fan-out across GPUs (flow).
+# streams a step hands in, and the fan-out across GPUs (flow).
 fb-core-gpu.workspace = true
 # The error value, and the value checks of the contracts (eq!, le!).
 fb-core.workspace = true

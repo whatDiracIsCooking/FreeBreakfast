@@ -5,7 +5,7 @@
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
-use fb_core_gpu::flow::{Held, Lane, Placement, Slot, Step, View};
+use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 
 use crate::bus::{Calculation, MainBus, Shared};
 use crate::steps::{GPU0, staging, unpack_lower_in_place, upload};
@@ -62,7 +62,7 @@ impl Step<MainBus> for OverlapStep {
         out: &mut OverlapOutput,
         view: &View<'_, MainBus, Self>,
         _: &mut Held<'_>,
-        lane: &Lane,
+        streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
@@ -76,6 +76,6 @@ impl Step<MainBus> for OverlapStep {
         if let Some(host) = out.s_host.as_mut() {
             host.copy_from_slice(&staged[..n * n]);
         }
-        upload(lane, std::slice::from_mut(&mut out.s), staged)
+        upload(streams, std::slice::from_mut(&mut out.s), staged)
     }
 }

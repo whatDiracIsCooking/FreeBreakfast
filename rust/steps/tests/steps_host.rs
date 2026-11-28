@@ -22,7 +22,7 @@ use fb_core_gpu::budget::{
     Backing, Budget, Cap, Caps, Kind, Layout, Lease, Ledger, RECORD_THRESHOLD,
 };
 use fb_core_gpu::device::HANDLE_WORKSPACE_BYTES;
-use fb_core_gpu::flow::{Bus, Dag, Executor, Held, Lane, Locks, Slot, Step, View};
+use fb_core_gpu::flow::{Bus, Dag, Executor, Held, Locks, Slot, Step, StepStreams, View};
 
 use common::fast_tests;
 use fb_steps::{
@@ -643,7 +643,7 @@ impl<const BYTES: usize> Step<HeapBus> for Heap<BYTES> {
         out: &mut usize,
         _: &View<'_, HeapBus, Self>,
         _: &mut Held<'_>,
-        _: &Lane,
+        _: &StepStreams,
         _: &Lease<'_>,
     ) -> Status {
         *out = std::hint::black_box(vec![1u8; BYTES]).len();

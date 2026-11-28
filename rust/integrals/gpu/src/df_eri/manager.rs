@@ -13,7 +13,7 @@ use fb_core_gpu::budget::{
     Budget, DeviceBuf, HeapSlab, Kind, Lease, LockId, ManagerId, PinnedBuf, PinnedTenant,
 };
 use fb_core_gpu::device::{DeviceSlice, ForkStream, PartMut};
-use fb_core_gpu::flow::{Held, Lane, fan_out};
+use fb_core_gpu::flow::{Held, StepStreams, fan_out};
 
 use super::builder::gpu_build;
 use super::layout::{batches, jk_layout, ring_layout, scratch_layout, share, widest};
@@ -256,7 +256,7 @@ impl EriManager {
     }
 
     /// Build B: factor `metric`, the fitting metric (P|Q) on each GPU of
-    /// `lane`, on every GPU, and build the fitted tensor,
+    /// `streams`, on every GPU, and build the fitted tensor,
     ///
     /// ```text
     /// B[Q][μν] = Σ_P L⁻¹[Q][P] (P|μν)
@@ -340,7 +340,7 @@ impl EriManager {
     ///
     /// It takes no lock: every GPU's guard and the manager's come in
     /// `held`, taken by the wrapper for the step that owns the manager;
-    /// `lane` is that step's, a stream per ring buffer on every GPU, and
+    /// `streams` is that step's, a stream per ring buffer on every GPU, and
     /// `scratch` its lease, declared by [`Self::new`]. Whoever fans out,
     /// joins: every GPU's batches are in B before it returns. No pass has
     /// read the new B, so [`Self::passes`] is zero again.
@@ -350,7 +350,7 @@ impl EriManager {
     /// metric that is not positive definite, naming the GPU and the
     /// leading minor.
     #[debug_requires(
-        le!(1, lane.gpus().len()) && le!(lane.gpus().len(), metric.len()),
+        le!(1, streams.gpus().len()) && le!(streams.gpus().len(), metric.len()),
         "the build runs on a device, the metric on every GPU of it"
     )]
     pub fn build(
@@ -359,12 +359,12 @@ impl EriManager {
         bases: (&BasisSet, &BasisSet),
         metric: &[DeviceBuf<f64>],
         held: &mut Held<'_>,
-        lane: &Lane,
+        streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
         let d = dims;
         let all = batches(d, self.width);
-        let n_gpus = lane.gpus().len();
+        let n_gpus = streams.gpus().len();
         // Each GPU's contiguous run of batches, and so of columns.
         let runs: Vec<Range<usize>> = (0..n_gpus).map(|g| share(all.len(), g, n_gpus)).collect();
         let col_of = |i: usize| all.get(i).map_or(d.n_col, |b| b.first_col);
@@ -386,7 +386,7 @@ impl EriManager {
         let work: Vec<_> = held
             .all_gpus()
             .into_iter()
-            .zip(lane.gpus())
+            .zip(streams.gpus())
             .zip(state.iter_mut())
             .zip(self.l.iter_mut())
             .zip(rows)
@@ -394,16 +394,16 @@ impl EriManager {
             .collect();
         // Whoever fans out, joins: every GPU's batches are in B, and its
         // streams joined, before this returns.
-        let dropped = fan_out(work, |(((((gpu, lane), st), l), rows), run)| {
+        let dropped = fan_out(work, |(((((gpu, streams), st), l), rows), run)| {
             let mine = &all[run.clone()];
             let first = col_of(run.start);
             gpu_build(
                 d,
                 bases,
                 threshold,
-                &metric[lane.gpu()],
+                &metric[streams.gpu()],
                 gpu,
-                lane,
+                streams,
                 st,
                 l,
                 scratch,

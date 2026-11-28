@@ -50,7 +50,7 @@ handles are [`gpu_layer.md`](gpu_layer.md)'s, "The v0.0.4 runtime".
 scratch and the locks its `run` takes, and reads only what setup filled
 ([`memory.md`](memory.md), "The budget"). Its `run` is handed the
 `Output`, a `View`, the guards the wrapper took (`Held`), its streams
-(`Lane`) and its scratch (`Lease`), and no `Budget` and no bus.
+(`StepStreams`) and its scratch (`Lease`), and no `Budget` and no bus.
 
 **The declaration is the edge.** A step names the steps it reads as a
 tuple, `Step::Reads`. The builder makes the DAG's edges from those tuples
@@ -460,7 +460,7 @@ documents.
 | **logical GPU** | One of several GPU indices mapped onto one physical device, a test facility (`[resources] devices = [0, 0]`) |
 | **`GpuResources`** | Per GPU, a `Mutex` around that GPU's stream, the BLAS and solver handles made on it, and the handle workspace |
 | **the GPU's stream** | The stream inside `GpuResources`, used only by the holder of that GPU's lock |
-| **a step's streams** | Streams the wrapper makes for a step, one per GPU it spans by default; the step's kernels and copies go there |
+| **a step's streams** | `StepStreams`: the `ForkStream`s the wrapper makes for a step, `STREAMS` on each GPU it spans (one by default), a `GpuStreams` per GPU; the step's kernels and copies go there |
 | **guard** | A held lock: on a GPU's `GpuResources`, or on a manager |
 | **handle set** | One GPU's BLAS and solver handles |
 | **handle workspace** | The fixed 128 MiB per GPU the BLAS handle draws on, bound once |

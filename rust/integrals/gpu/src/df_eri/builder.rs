@@ -17,7 +17,7 @@ use fb_core_gpu::device::{
     ForkStream, GpuResources, Pending, Stream, part, part_mut, wwr_blas_diag_type,
     wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
 };
-use fb_core_gpu::flow::GpuLane;
+use fb_core_gpu::flow::GpuStreams;
 use fb_integrals_sys::{mmd_records, record_bound, three_center_spherical_class};
 
 use super::layout::{
@@ -86,7 +86,7 @@ pub(crate) fn gpu_build(
     threshold: f64,
     metric: &DeviceBuf<f64>,
     gpu: &mut GpuResources,
-    lane: &GpuLane,
+    streams: &GpuStreams,
     st: &mut GpuState,
     l: &mut DeviceBuf<f64>,
     scratch: &Lease<'_>,
@@ -94,9 +94,9 @@ pub(crate) fn gpu_build(
     mine: &[Batch],
     rows: (Vec<&mut [f64]>, usize),
 ) -> Result<usize> {
-    let g = lane.gpu();
+    let g = streams.gpu();
     let sl = scratch_layout(d);
-    let streams = &lane.streams()[..depth];
+    let streams = &streams.streams()[..depth];
     let s0 = streams[0].stream();
     if st.ring.is_empty() {
         let physical = gpu.physical();

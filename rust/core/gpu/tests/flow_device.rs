@@ -17,7 +17,9 @@ use fb_core_gpu::budget::{
     Backing, Budget, Caps, Kind, Layout, Lease, Ledger, LockId, ManagerId, Span,
 };
 use fb_core_gpu::device::sync_meter;
-use fb_core_gpu::flow::{Bus, Dag, Executor, Held, Lane, Locks, Placement, Slot, Step, View};
+use fb_core_gpu::flow::{
+    Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
+};
 
 /// Held by each test for its whole length: the host-wait count is the
 /// process's, so no other test may wait while one counts.
@@ -89,14 +91,14 @@ impl Step<Card> for X {
         out: &mut Out,
         _: &View<'_, Card, Self>,
         held: &mut Held<'_>,
-        lane: &Lane,
+        streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
         out.taken = held.taken().to_vec();
         let (_, device, staged) = layout();
         let mut device = scratch.device(0, device);
         let host = scratch.pinned(0, staged);
-        let stream = lane.gpus()[0].streams()[0].stream();
+        let stream = streams.gpus()[0].streams()[0].stream();
         // A test reading back: the token's sync, before the wrapper's.
         let host = stream.download(host, &device)?.sync()?;
         out.found.push(host[0]);
@@ -135,13 +137,13 @@ impl Step<Card> for Y {
         out: &mut Out,
         _: &View<'_, Card, Self>,
         _: &mut Held<'_>,
-        lane: &Lane,
+        streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
         let (_, device, staged) = layout();
         let mut device = scratch.device(0, device);
         let host = scratch.pinned(0, staged);
-        let streams = lane.gpus()[0].streams();
+        let streams = streams.gpus()[0].streams();
         // The step's one host wait: its read, before the wrapper's.
         let host = streams[2].stream().download(host, &device)?.sync()?;
         out.found.push(host[0]);
