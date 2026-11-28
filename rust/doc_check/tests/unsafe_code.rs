@@ -21,13 +21,11 @@
 
 #![forbid(unsafe_code)]
 
-use fb_doc_check::{code_only, is_ident, workspace_members};
+use fb_doc_check::{UNSAFE_ANCHOR, holds_unsafe, unsafe_list, workspace_members};
 use std::path::{Path, PathBuf};
 
 /// The document holding the list, relative to the workspace root.
 const DOC: &str = "docs/programming_model.md";
-/// The line the list follows.
-const ANCHOR: &str = "**`unsafe`.**";
 /// The attribute every other crate root carries, on a line of its own.
 const FORBID: &str = "#![forbid(unsafe_code)]";
 
@@ -66,29 +64,6 @@ fn top_module(path: &Path) -> Option<(String, bool)> {
     }
 }
 
-/// The entries the list in `doc` names, in order.
-fn allowlist(doc: &str) -> Vec<String> {
-    let mut lines = doc.lines().skip_while(|l| !l.starts_with(ANCHOR));
-    assert!(
-        lines.next().is_some(),
-        "{DOC} has no line starting {ANCHOR}"
-    );
-    let list: Vec<&str> = lines
-        .skip_while(|l| !l.starts_with("- "))
-        .take_while(|l| l.starts_with("- ") || l.starts_with("  "))
-        .collect();
-    let mut names = Vec::new();
-    for line in list {
-        let mut parts = line.split('`');
-        parts.next();
-        while let Some(name) = parts.next() {
-            names.push(name.to_owned());
-            parts.next();
-        }
-    }
-    names
-}
-
 /// The failures: an unlisted crate with a root that does not forbid
 /// `unsafe_code`, a listed crate or module with no `unsafe`, a listed name
 /// that is no member or no module of one, and in a crate with a listed
@@ -97,7 +72,7 @@ fn allowlist(doc: &str) -> Vec<String> {
 fn check(crates: &[Crate], allowed: &[String]) -> Vec<String> {
     let mut failures = Vec::new();
     if allowed.is_empty() {
-        failures.push(format!("{DOC}: no list of crates after {ANCHOR}"));
+        failures.push(format!("{DOC}: no list of crates after {UNSAFE_ANCHOR}"));
     }
     for entry in allowed {
         let (name, module) = match entry.split_once("::") {
@@ -199,14 +174,6 @@ fn check(crates: &[Crate], allowed: &[String]) -> Vec<String> {
     failures
 }
 
-/// Whether `source` holds the keyword `unsafe` in code: comments, string and
-/// character literals are skipped ([`code_only`]).
-fn holds_unsafe(source: &str) -> bool {
-    code_only(source)
-        .split(|c: char| !is_ident(c as u8) || !c.is_ascii())
-        .any(|word| word == "unsafe")
-}
-
 /// Whether a root carries the attribute on a line of its own.
 fn forbids(source: &str) -> bool {
     source.lines().any(|l| l.trim() == FORBID)
@@ -298,7 +265,7 @@ fn unsafe_is_only_in_the_crates_the_doc_lists() {
         })
         .collect();
     assert!(crates.len() > 1, "no members found");
-    let allowed = allowlist(&std::fs::read_to_string(root.join(DOC)).unwrap());
+    let allowed = unsafe_list(&std::fs::read_to_string(root.join(DOC)).unwrap());
     let failures = check(&crates, &allowed);
     assert!(
         failures.is_empty(),
@@ -339,7 +306,7 @@ fn fake_files(name: &str, files: &[(&str, bool, bool)]) -> Crate {
 fn the_list_is_read_from_the_bullets_after_the_anchor() {
     let doc = "# T\n\nSee `x`.\n\n**`unsafe`.** Prose with `y`.\n\n\
                - **Core:** `a`, `b`,\n  `c`.\n- **More:** `d`.\n\nAfter `e`.\n";
-    assert_eq!(allowlist(doc), ["a", "b", "c", "d"]);
+    assert_eq!(unsafe_list(doc), ["a", "b", "c", "d"]);
 }
 
 #[test]
@@ -361,7 +328,7 @@ fn each_drift_is_reported() {
 #[test]
 fn the_list_reads_a_module_entry() {
     let doc = "**`unsafe`.** Prose.\n\n- **Core:** `a`, `b::log`.\n";
-    assert_eq!(allowlist(doc), ["a", "b::log"]);
+    assert_eq!(unsafe_list(doc), ["a", "b::log"]);
 }
 
 #[test]

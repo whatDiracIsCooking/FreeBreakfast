@@ -53,8 +53,10 @@ module does. Each block holds one operation under a `// SAFETY:` comment
 **A crate boundary needs a reason** (`docs/testing.md`, "Selection: the
 workspace graph is the selection graph"): a different link footprint
 (link-free against linking, or a `links` key), a different `unsafe`
-status, or a clearly different set of dependents. Otherwise the code is a
-module of the crate beside it.
+status, or a clearly different set of dependents; a test-only member with
+no dependents may instead be selected by different paths. Otherwise the
+code is a module of the crate beside it
+(`doc_check/tests/workspace_graph.rs` holds each member's reason).
 
 **Use the safe wrappers, not `wwr-sys`:** copies through
 `fb_core_gpu::device::Stream`'s `upload`, `download` and `copy_device`, a device

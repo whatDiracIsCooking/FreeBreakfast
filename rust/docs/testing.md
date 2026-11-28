@@ -461,8 +461,14 @@ decision is written down here:
   `links` key of its own), the `unsafe` status
   ([`programming_model.md`](programming_model.md), "Capabilities are
   enforced by lints"), or a clearly different set of dependents, so that a
-  change on one side selects tests the other side would not. Otherwise the
-  code is a module of its neighbour: a boundary none of the three crosses
+  change on one side selects tests the other side would not. Dependents
+  are counted as the gate selects, over every edge; where a pair the gate
+  selects together builds apart, because one side's other dependents take
+  it only as a test fixture, they are counted over normal edges. A fourth
+  reason belongs to test-only members alone, which depend on no member and
+  have no dependents: being selected by different paths, the files outside
+  any crate that `devtools/test.py`'s path rules give each. Otherwise the
+  code is a module of its neighbour: a boundary none of these crosses
   buys no selection, and costs a manifest, an edge and a name. A module
   declaration lives in a `.rs`, so adding a file touches no build file.
   Adding a dependency touches one `Cargo.toml`. A `Cargo.lock` change
@@ -481,7 +487,10 @@ decision is written down here:
   crate is `fb-core`
   (`doc_check/tests/workspace_graph.rs` derives the number from the
   distribution). A flattening then shows up in the PR that causes it, not in a
-  replay a year later.
+  replay a year later. The same test holds a table of each member's reason
+  for its boundary, and fails a member without one, a claim the graph or
+  the sources do not bear out, and two members of one directory family
+  alike in link footprint, `unsafe` status and dependents.
 - **The selector is [`determinator`](https://docs.rs/determinator/) over
   `guppy`**, which marks the packages a git diff affects. Two of its rules
   matter here. A changed file that lies in no package marks everything

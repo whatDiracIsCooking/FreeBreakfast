@@ -47,7 +47,8 @@
 //!   the manifests' text) keeps the reverse-dependents bar, holds no
 //!   umbrella, lets no crate that only logs reach a handle crate, names
 //!   every direct dependency in its crate's sources, reaches no thread-pool
-//!   crate, and matches the path rules of `devtools/test.py` to the layout.
+//!   crate, matches the path rules of `devtools/test.py` to the layout, and
+//!   gives every member the reason its crate boundary exists.
 //! - `tests/git_dependencies.rs`: a git dependency is pinned by a full
 //!   commit in `[workspace.dependencies]` alone, and a prototype under
 //!   `experimental/rust/` names the same commit.
@@ -272,6 +273,46 @@ pub fn string_literals(text: &str) -> Vec<String> {
         out.push(s);
     }
     out
+}
+
+/// The line of `docs/programming_model.md` ("Capabilities are enforced by
+/// lints") that the list of what may hold `unsafe` follows.
+pub const UNSAFE_ANCHOR: &str = "**`unsafe`.**";
+
+/// The entries of the list after [`UNSAFE_ANCHOR`] in `doc`, in order:
+/// every backticked name in its bullets, a package name or
+/// `package::module`.
+///
+/// # Panics
+///
+/// If no line of `doc` starts with [`UNSAFE_ANCHOR`].
+#[must_use]
+pub fn unsafe_list(doc: &str) -> Vec<String> {
+    let mut lines = doc.lines().skip_while(|l| !l.starts_with(UNSAFE_ANCHOR));
+    assert!(lines.next().is_some(), "no line starting {UNSAFE_ANCHOR}");
+    let list: Vec<&str> = lines
+        .skip_while(|l| !l.starts_with("- "))
+        .take_while(|l| l.starts_with("- ") || l.starts_with("  "))
+        .collect();
+    let mut names = Vec::new();
+    for line in list {
+        let mut parts = line.split('`');
+        parts.next();
+        while let Some(name) = parts.next() {
+            names.push(name.to_owned());
+            parts.next();
+        }
+    }
+    names
+}
+
+/// Whether `source` holds the keyword `unsafe` in code: comments, string and
+/// character literals are skipped ([`code_only`]).
+#[must_use]
+pub fn holds_unsafe(source: &str) -> bool {
+    code_only(source)
+        .split(|c: char| !is_ident(c as u8) || !c.is_ascii())
+        .any(|word| word == "unsafe")
 }
 
 /// The workspace root, `rust/`.
