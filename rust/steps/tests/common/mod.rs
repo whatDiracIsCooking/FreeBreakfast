@@ -1,5 +1,6 @@
-//! What the steps' tests share: a config over a molecule of `tests/data`,
-//! the chain's config, a file of `tests/data`, the energy bar, the bohr,
+//! What the steps' tests share: a config over a geometry of the
+//! workspace's `rust/tests/data`, the chain's config, a file of
+//! `tests/data` and a geometry, the energy bar, the bohr,
 //! the gates' fast switch, a buffer brought back to the host, a packed
 //! triangle unpacked, the check that the orthogonalizer, gpu0's lock
 //! holder, shares no scratch byte with a step the DAG leaves unordered with
@@ -48,14 +49,22 @@ pub fn data(file: &str) -> PathBuf {
         .join(file)
 }
 
-/// The config of `xyz` (a file of `tests/data`) in `basis`, with `[eri]`
-/// over `aux` when given, on device 0.
+/// `<file>` of the workspace's `rust/tests/data`, the geometries the
+/// crates' tests share.
+pub fn geometry(file: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/data")
+        .join(file)
+}
+
+/// The config of `xyz` (a [`geometry`]) in `basis`, with `[eri]` over
+/// `aux` when given, on device 0.
 pub fn config(xyz: &str, basis: &str, aux: Option<&str>) -> Config {
     let mut text = format!("[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \"{basis}\"\n");
     if let Some(aux) = aux {
         text += &format!("[eri]\naux_basis = \"{aux}\"\n");
     }
-    Config::parse(&text, &data("")).unwrap()
+    Config::parse(&text, &geometry("")).unwrap()
 }
 
 /// The chain's config of `xyz`: cc-pVDZ, `[eri]` over cc-pVDZ-JKFIT, and

@@ -21,9 +21,16 @@ fn data(file: &str) -> PathBuf {
         .join(file)
 }
 
+/// A geometry of the workspace's `rust/tests/data/`, shared by the crates' tests.
+fn geometry(file: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/data")
+        .join(file)
+}
+
 /// `basis_name` placed on `xyz`, primitive-normalized as the pipeline does.
 fn basis(xyz: &str, basis_name: &str) -> fb_basis::BasisSet {
-    let molecule = fb_io_xyz::read_xyz(&data(xyz), 0, 1).expect("the XYZ file reads");
+    let molecule = fb_io_xyz::read_xyz(&geometry(xyz), 0, 1).expect("the XYZ file reads");
     fb_io_basis::resolve_basis(basis_name)
         .expect("a carried basis")
         .primitive_normalized()

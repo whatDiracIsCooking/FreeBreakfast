@@ -6,7 +6,7 @@ Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
     uv run --group tools python \
         rust/integrals/v_potential_en_host/tests/data/reference.py \
-        rust/integrals/v_potential_en_host/tests/data/h2o.xyz cc-pvdz \
+        rust/tests/data/h2o.xyz cc-pvdz \
         h2o_cc-pvdz.npy
 
 Two things are pinned to what free_breakfast itself reads, so the comparison

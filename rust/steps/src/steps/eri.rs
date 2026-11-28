@@ -173,7 +173,7 @@ pub(crate) mod tests {
             "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
              [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{eri}"
         );
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
         Config::parse(&text, &dir).unwrap()
     }
 

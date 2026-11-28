@@ -47,6 +47,7 @@ import pyscf
 from pyscf import lo, scf
 
 HERE = Path(__file__).resolve().parent
+GEOMETRIES = HERE.parents[2] / "tests" / "data"
 MOLECULE = HERE / "molecule.py"
 CASES = ["h2o", "bh3"]
 EXPONENTS = (2, 4)
@@ -100,7 +101,7 @@ def main() -> None:
     ref = molecule_reference()
     print(f"PySCF {pyscf.__version__}")
     for case in CASES:
-        mol, _, _, _ = ref.named(HERE / f"{case}.xyz", "cc-pvdz", "cc-pvdz-jkfit")
+        mol, _, _, _ = ref.named(GEOMETRIES / f"{case}.xyz", "cc-pvdz", "cc-pvdz-jkfit")
         mf = scf.RHF(mol)
         mf.conv_tol = 1e-12
         mf.conv_tol_grad = 1e-9

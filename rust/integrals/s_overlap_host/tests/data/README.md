@@ -7,7 +7,7 @@ paths).
 
 | File | What |
 |---|---|
-| `h2o.xyz`, `co.xyz` | The molecules, in Angstrom: water, and CO with the bond off every axis |
+| `rust/tests/data/h2o.xyz`, `rust/tests/data/co.xyz` | The molecules, shared by the workspace's tests, in Angstrom: water, and CO with the bond off every axis |
 | `h2o_sto-3g.npy`, `h2o_cc-pvdz.npy`, `co_cc-pvtz.npy` | S, float64, `nao` × `nao` (7, 24, 60), in the spherical AO order the basis's layout follows |
 | `reference.py` | The script that wrote them |
 

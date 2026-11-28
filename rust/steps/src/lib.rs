@@ -59,7 +59,7 @@
 //! use fb_core_flow::{Bus, Executor};
 //! use fb_steps::{Config, MainBus, plan};
 //!
-//! let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data"));
+//! let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/data"));
 //! let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
 //! let config = Config::parse(text, dir).unwrap();
 //! let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
@@ -185,7 +185,7 @@ impl Run {
 /// use fb_core_budget::Backing;
 /// use fb_steps::{Config, run};
 ///
-/// let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data"));
+/// let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/data"));
 /// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
 ///             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n";
 /// let run = run(Config::parse(text, dir).unwrap(), Backing::Dry).unwrap();

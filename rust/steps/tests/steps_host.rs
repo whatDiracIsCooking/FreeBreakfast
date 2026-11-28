@@ -39,7 +39,7 @@ fn aligned(bytes: usize) -> u64 {
 /// others; (P|Q) on each GPU's device side.
 #[test]
 fn the_metric_stages_once_for_every_gpu() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
     let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
                 [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[resources]\ndevices = [0, 1, 2, 3]\n";
     let config = fb_steps::Config::parse(text, &dir).unwrap();
@@ -155,7 +155,7 @@ fn a_run_of_no_gpu_or_no_host_thread_and_a_table_of_no_step_here_are_refused() {
 }
 
 /// `text` written to `name` in the target's scratch directory, `@data`
-/// replaced by `tests/data`, and read back as the file it is.
+/// replaced by the workspace's `rust/tests/data`, and read back as the file it is.
 fn read_config(
     name: &str,
     text: &str,
@@ -163,7 +163,7 @@ fn read_config(
     std::path::PathBuf,
     fb_core_error_handling::Result<fb_steps::Config>,
 ) {
-    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     std::fs::write(&path, text.replace("@data", &data.display().to_string())).unwrap();
     let config = fb_steps::Config::read(&path);
@@ -198,7 +198,7 @@ fn a_relative_basis_path_is_read_against_the_configs_directory() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("relative_basis");
     std::fs::create_dir_all(dir.join("sets")).unwrap();
-    std::fs::copy(common::data("h2o.xyz"), dir.join("h2o.xyz")).unwrap();
+    std::fs::copy(common::geometry("h2o.xyz"), dir.join("h2o.xyz")).unwrap();
     std::fs::copy(
         root.join("basis/sto-3g.json"),
         dir.join("sets/orbital.json"),
@@ -276,7 +276,7 @@ fn an_open_shells_dry_budget_is_exact() {
             "[molecule]\nxyz = \"h2o.xyz\"\ncharge = {charge}\nmultiplicity = {multiplicity}\n\
              [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n"
         );
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
         let config = fb_steps::Config::parse(&text, &dir).unwrap();
         let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
         plan.budget(&Executor::new(2)).unwrap();
@@ -452,7 +452,7 @@ fn a_closed_shell_ions_dry_budget_is_the_neutrals() {
             "[molecule]\nxyz = \"h2o.xyz\"\ncharge = {charge}\n[basis]\nname = \"cc-pvdz\"\n\
              [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n"
         );
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
         let config = fb_steps::Config::parse(&text, &dir).unwrap();
         let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
         plan.budget(&Executor::new(2)).unwrap();
@@ -541,7 +541,7 @@ fn a_localizations_dry_budget_is_exact_in_the_occupied_block() {
              [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n\
              [localization]\n"
         );
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
         let config = fb_steps::Config::parse(&text, &dir).unwrap();
         let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
         let budgeted = plan.budget(&Executor::new(2));

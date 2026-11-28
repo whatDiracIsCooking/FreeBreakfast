@@ -1,13 +1,11 @@
 # The kinetic energy's reference data
 
 PySCF's spherical AO kinetic-energy matrix T for the three fixtures
-`tests/kinetic.rs` compares against, so the tests need no PySCF. The
-molecules are the overlap's (`rust/integrals/s_overlap_host/tests/data/`),
-copied byte for byte.
+`tests/kinetic.rs` compares against, so the tests need no PySCF.
 
 | File | What |
 |---|---|
-| `h2o.xyz`, `co.xyz` | The molecules, in Angstrom: water, and CO with the bond off every axis |
+| `rust/tests/data/h2o.xyz`, `rust/tests/data/co.xyz` | The molecules, shared by the workspace's tests, in Angstrom: water, and CO with the bond off every axis |
 | `h2o_sto-3g.npy`, `h2o_cc-pvdz.npy`, `co_cc-pvtz.npy` | T, float64, `nao` × `nao` (7, 24, 60), in the spherical AO order the basis's layout follows |
 | `reference.py` | The script that wrote them: the overlap's, with `int1e_kin` for `int1e_ovlp` |
 

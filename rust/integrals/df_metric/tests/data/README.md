@@ -5,8 +5,8 @@ PySCF's spherical Coulomb metric (P|Q), `int2c2e`, for the two fixtures
 
 | File | What |
 |---|---|
-| `h2o.xyz` | Water, in Angstrom: the overlap's (`rust/integrals/s_overlap_host/tests/data/`), byte for byte |
-| `feh2o.xyz` | Iron beside that water, the Fe–O bond off every axis: def2-universal-JKFIT reaches h and i only from Sc on, so water alone would stop at g |
+| `rust/tests/data/h2o.xyz` | Water, in Angstrom, the geometry the workspace's tests share |
+| `rust/tests/data/feh2o.xyz` | Iron beside that water, the Fe–O bond off every axis: def2-universal-JKFIT reaches h and i only from Sc on, so water alone would stop at g |
 | `h2o_cc-pvdz-jkfit.npy` | M of water in cc-pVDZ-JKFIT, 116 × 116, aux through f, every shell one primitive of coefficient 1 |
 | `feh2o_def2-universal-jkfit.npy` | M of iron and water in def2-universal-JKFIT, 377 × 377, aux through i (Fe's 3h 1i), contracted shells on every atom |
 | `reference.py` | The script that wrote them |
@@ -41,7 +41,7 @@ group does not install into the image's `/opt/venv`):
 ```bash
 D=rust/integrals/df_metric/tests/data
 OMP_NUM_THREADS=8 uv run --group tools python $D/reference.py \
-    $D/h2o.xyz cc-pvdz-jkfit $D/h2o_cc-pvdz-jkfit.npy
+    rust/tests/data/h2o.xyz cc-pvdz-jkfit $D/h2o_cc-pvdz-jkfit.npy
 OMP_NUM_THREADS=8 uv run --group tools python $D/reference.py \
-    $D/feh2o.xyz def2-universal-jkfit $D/feh2o_def2-universal-jkfit.npy
+    rust/tests/data/feh2o.xyz def2-universal-jkfit $D/feh2o_def2-universal-jkfit.npy
 ```

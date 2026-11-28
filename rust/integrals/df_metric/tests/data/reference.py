@@ -5,7 +5,7 @@ Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
     OMP_NUM_THREADS=8 uv run --group tools python \
         rust/integrals/df_metric/tests/data/reference.py \
-        rust/integrals/df_metric/tests/data/h2o.xyz \
+        rust/tests/data/h2o.xyz \
         cc-pvdz-jkfit h2o_cc-pvdz-jkfit.npy
 
 Three things are pinned to what free_breakfast itself reads, so the
