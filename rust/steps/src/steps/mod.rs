@@ -78,7 +78,7 @@ pub(crate) fn upload(
             .find(|g| g.gpu() == gpu)
             .and_then(|g| g.streams().first());
         held = match (stream, held) {
-            (Some(stream), Err(staged)) => Ok(stream.upload(dst, staged)?),
+            (Some(stream), Err(staged)) => Ok(stream.stream().upload(dst, staged)?),
             (Some(stream), Ok(copy)) => Ok(copy.and_upload(stream, dst)?),
             (None, Err(staged)) => match dst.host() {
                 Some(host) => {

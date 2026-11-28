@@ -29,8 +29,10 @@
 //! cannot skip: make the step's device current, take the locks its
 //! `mem_budget` declared in rank order ([`crate::budget::LockId`]), bind
 //! a GPU's handle workspace the first time, fill the lease in the ledger's
-//! NaN mode, call `run` with the held guards, synchronize every stream the
-//! step has and each held GPU's stream, and only then release the locks.
+//! NaN mode (no host wait: the fill's stream joined into the GPU's and the
+//! step's other streams forked from it), call `run` with the held guards,
+//! join every stream the step has into its GPU's stream and synchronize
+//! that one, once per GPU, and only then release the locks.
 //! So a finished node is finished device work, and the DAG's edges order
 //! everything between steps.
 //!

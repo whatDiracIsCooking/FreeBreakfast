@@ -14,8 +14,10 @@
 //!   together are one wait ([`Pending::join`], [`Pending::join_all`]); an
 //!   upload's `Pending` sends the same host end to further streams with
 //!   [`Pending::and_upload`], one `Pending` for every GPU.
-//! - [`Event`]: a point on a stream that another stream, or the host,
-//!   waits for.
+//! - [`ForkStream`]: a stream with a fork and a join event, forked from a
+//!   parent stream and joined back into one: the one way a stream is
+//!   ordered against another.
+//! - [`Event`]: a point on a stream that the host waits for.
 //! - [`DeviceSlice`] and [`DeviceSliceMut`]: device memory with its length,
 //!   which every call here takes in place of a pointer, and [`Part`] and
 //!   [`PartMut`], runs of one ([`part`], [`part_mut`]).
@@ -41,6 +43,7 @@
 //! [`Result`]. A failed destroy is logged at
 //! error (`docs/diagnostics.md`, "`Drop` cannot fail").
 
+mod fork;
 mod gpu;
 #[cfg(test)]
 mod gpu_tests;
@@ -58,6 +61,7 @@ use fb_core::log::{self, LogLevel};
 use fb_kernel_abi::LaunchStatus;
 use wwr_sys::wwr_status;
 
+pub use fork::ForkStream;
 pub use gpu::{CHOLESKY_TILE, GpuResources, HANDLE_WORKSPACE_BYTES};
 pub use slice::{
     DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Part, PartMut, part, part_mut,

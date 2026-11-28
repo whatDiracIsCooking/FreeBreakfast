@@ -171,7 +171,8 @@ impl Lease<'_> {
     /// `stream`, every byte `0xFF`, before any tenant is carved: the device
     /// half of [`Lease::fill_host`], which fills a host-backed plan's
     /// device regions itself, so nothing is enqueued for one. The wrapper
-    /// syncs `stream` before the step's other streams may find the region.
+    /// forks the step's other streams from `stream`, and joins it into the
+    /// GPU's, before they may find the region.
     ///
     /// # Errors
     /// The enqueue's failure.

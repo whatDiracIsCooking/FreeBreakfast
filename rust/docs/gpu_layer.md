@@ -559,9 +559,9 @@ recipes kernels' raw `extern` declarations (`fb-recipes-sys`'s generated
 bindings and its tile constants, whose safe calls are its own), `fb-kernel-abi`'s
 launch status and the device-free core (`fb-core`), and nothing else of `rust/`. It holds the current device (`ScopedDevice`),
 `device_count` and `memory` (a device's free and total bytes, read for the
-budget's default cap before anything runs), `Stream`, `Event`, the copies
-and fills a stream enqueues, device slices, and each GPU's
-`GpuResources`.
+budget's default cap before anything runs), `Stream`, `ForkStream`,
+`Event`, the copies and fills a stream enqueues, device slices, and each
+GPU's `GpuResources`.
 
 - **Each call makes its stream's device current.** A `Stream` and an
   `Event` keep their device, and every method holds a `ScopedDevice` on it
@@ -589,7 +589,7 @@ and fills a stream enqueues, device slices, and each GPU's
   host end of a host↔device copy has a `Pending`, and only for that copy.
   Device buffers never do: kernels, `copy_device` and `fill` take them by
   `&` or `&mut`, and the step-end sync keeps them alive. Order from one
-  stream to another is an event (`record`, `wait`), never a `Pending`.
+  stream to another is a `ForkStream`'s fork or join, never a `Pending`.
   The reason: an asynchronous copy keeps a raw pointer into host memory
   after the call returns, so a borrow that ended with the call would let
   safe code rewrite or free memory a copy still reads or writes, which is
@@ -618,16 +618,34 @@ and fills a stream enqueues, device slices, and each GPU's
   that rewrites a buffer's host end once the copy that read it has run
   gives each buffer a stream of its own, so the wait on its `Pending` is
   for that buffer's copies and no other's.
+- **Order from one stream to another is a `ForkStream`.** A
+  `ForkStream` is a `Stream` and two events on its device, timing
+  disabled, with the fork/join protocol of the C++ tree's
+  (`src/core/wwr/fork_stream.cppm`): `fork_from(parent)` records the fork
+  event on `parent` and makes this stream wait on it, so what is enqueued
+  here afterwards runs after everything `parent` held; `record_join()`
+  records the join event on this stream; `join_into(parent)` makes
+  `parent` wait on it, so what is enqueued on `parent` afterwards runs
+  after everything this stream held at the record. A wait keeps the point
+  recorded when it was enqueued, so the next fork or join moves no wait
+  already made. `Stream` has no public `wait`: outside the runtime a
+  stream waits for another only through a `ForkStream` (a
+  `compile_fail,E0624` doctest), and `Event` is left the host's wait on
+  one point. A step's streams are `ForkStream`s (`GpuLane::streams`), and
+  so are a manager's ring streams. The protocol is the one a graph
+  capture needs, a side stream joining its parent's capture by waiting on
+  the fork event and leaving it when the parent waits on the join; no
+  capture is built, and the C++ type's record of both events again before
+  their destroy, which a captured fork or join needs, is not ported until
+  one is.
 - **One host end goes to every GPU in one `Pending`.** A step that uploads
   the same bytes to each GPU (the metric) stages them once:
-  `Pending::and_upload(stream, dst)` enqueues a second upload of the
-  `Pending`'s host end on another stream, any device's, records an event
-  there after it, and has the `Pending`'s stream wait for that event; the
+  `Pending::and_upload(side, dst)` enqueues a second upload of the
+  `Pending`'s host end on another `ForkStream`, any device's, and joins
+  it into the `Pending`'s stream (`record_join`, `join_into`); the
   `Pending` returned waits on an event its own stream records after that
   wait, so its one wait, or the step-end sync of its stream, is for every
-  copy that reads the bytes. The joining event is made and destroyed
-  within the call (a create aborts, as above; the
-  wait keeps the recorded point, not the event). One staging rather than
+  copy that reads the bytes. One staging rather than
   one per GPU, because the bytes grow with the GPUs otherwise: the
   metric's is `n_aux² × 8`, 104 MB at gly10's 3606 aux, 312 MB more
   pinned on four GPUs. Only an upload's `Pending` takes it: it carries
@@ -657,10 +675,13 @@ and fills a stream enqueues, device slices, and each GPU's
   that slot's copies alone and never a GPU's stream or the device, and it
   joins its streams before `run` (or a method such as `build_jk`, called
   from a reader's `run`) returns (`fb_integrals::df_eri::EriManager`, its build's ring
-  and a J/K pass's). Between a slot's stream and the GPU's the order is an
-  event, never a sync: the build's fit waits on the event its slot's
-  stream recorded after the batch's kernels, and the slot's download on
-  the one the GPU's stream recorded after the fit. Each such call carries an `allow` naming it.
+  and a J/K pass's). Between a slot's stream and the GPU's the order is
+  the slot's `ForkStream`, never a sync and never an event found by
+  index: the build's fit runs after the slot is joined into the GPU's
+  stream behind the batch's kernels, and the slot's download after it is
+  forked from the GPU's behind the fit; a pass's contraction after the
+  slot is joined in behind its gather, and the slot's next upload after
+  it is forked from the GPU's behind that contraction. Each such call carries an `allow` naming it.
   The eri build's screen is another: once per build, before its first
   batch, each GPU reads its records' Schwarz bounds through their
   downloads' joined `Pending` on its first ring stream, which waits for the records
