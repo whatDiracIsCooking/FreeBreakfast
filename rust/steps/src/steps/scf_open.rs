@@ -43,11 +43,11 @@
 //! matrix the step leaves ([`ScfOutput::fock`](crate::ScfOutput::fock)) is
 //! PySCF's, `w = 1/2`, at the densities of the last build.
 
+use fb_core::error_handling::Status;
 use fb_core_budget::{Layout, Lease, ScratchBuf, Span};
 use fb_core_device::{
     DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut, wwr_blas_operation,
 };
-use fb_core_error_handling::Status;
 
 use crate::steps::GPU0;
 
@@ -147,7 +147,7 @@ impl<'l> Open<'l> {
         scratch: &'l Lease<'_>,
         spans: OpenSpans,
         n: usize,
-    ) -> fb_core_error_handling::Result<Open<'l>> {
+    ) -> fb_core::error_handling::Result<Open<'l>> {
         let dev = |span| scratch.device(GPU0, span);
         let mut identity = dev(spans.identity);
         let mut h_identity = scratch.pinned(GPU0, spans.h_identity);

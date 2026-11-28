@@ -12,9 +12,9 @@
 //! | `parse_xyz(res, text, charge = 0, multiplicity = 1)` | [`parse_xyz`]`(text, charge, multiplicity)` |
 //! | `read_xyz(res, path, charge = 0, multiplicity = 1)` | [`read_xyz`]`(path, charge, multiplicity)` |
 //! | the `DeviceResources` both take | nothing: an `fb_molecule::Molecule` is host data |
-//! | `io/base`'s `read_file`, which `read_xyz` reads through | [`std::fs::read_to_string`], its failure an [`ErrorKind::Io`](fb_core_error_handling::ErrorKind::Io) error |
+//! | `io/base`'s `read_file`, which `read_xyz` reads through | [`std::fs::read_to_string`], its failure an [`ErrorKind::Io`](fb_core::error_handling::ErrorKind::Io) error |
 //!
-//! Every refusal is an [`ErrorKind::Io`](fb_core_error_handling::ErrorKind::Io)
+//! Every refusal is an [`ErrorKind::Io`](fb_core::error_handling::ErrorKind::Io)
 //! error, as in the C++: fewer than two lines, a count that is not a
 //! positive integer, an atom line short of four fields, an unknown symbol, a
 //! coordinate that is not a finite number, and a count the atom lines
@@ -34,16 +34,16 @@
 use std::path::Path;
 
 use fb_atom::{Atom, Element};
-use fb_core_constants::BOHR_PER_ANGSTROM;
-use fb_core_error_handling::{Error, Result};
-use fb_core_types::Double3;
+use fb_core::constants::BOHR_PER_ANGSTROM;
+use fb_core::error_handling::{Error, Result};
+use fb_core::types::Double3;
 use fb_molecule::Molecule;
 
 /// Parse the XYZ document `text` into a [`Molecule`] of `charge` and
 /// `multiplicity`, its positions converted from Angstrom to bohr:
 /// `parse_xyz`.
 ///
-/// Every refusal is an [`ErrorKind::Io`](fb_core_error_handling::ErrorKind::Io)
+/// Every refusal is an [`ErrorKind::Io`](fb_core::error_handling::ErrorKind::Io)
 /// error (the crate doc lists them), so a [`Molecule`], which aborts on no
 /// atoms, is built only from a count of at least one that the atom lines
 /// match.
@@ -118,7 +118,7 @@ pub fn parse_xyz(text: &str, charge: i32, multiplicity: i32) -> Result<Molecule>
 
 /// Read the XYZ file at `path` into a [`Molecule`] through [`parse_xyz`]:
 /// `read_xyz`. A file that cannot be read is an
-/// [`ErrorKind::Io`](fb_core_error_handling::ErrorKind::Io) error naming it.
+/// [`ErrorKind::Io`](fb_core::error_handling::ErrorKind::Io) error naming it.
 pub fn read_xyz(path: &Path, charge: i32, multiplicity: i32) -> Result<Molecule> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| Error::io(format!("cannot open '{}': {e}", path.display())))?;

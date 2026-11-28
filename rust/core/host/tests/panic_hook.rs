@@ -15,7 +15,7 @@
 //! "panic in a function that cannot unwind" goes through the hook too, as a
 //! second critical line.)
 //!
-//! A contract written with the check macros (`fb_core_log::check`) ends the
+//! A contract written with the check macros (`fb_core::log::check`) ends the
 //! hook's line with its operands' text and values, at level off on stderr as
 //! at info in the sink, and a check that held leaves nothing for the next
 //! panic: the `values` children, which catch each panic and go on.
@@ -28,8 +28,8 @@ use std::path::PathBuf;
 use std::process::{Command, ExitStatus};
 
 use contracts::requires;
-use fb_core_log as log;
-use fb_core_log::{eq, fits_i32, le, lt};
+use fb_core::log;
+use fb_core::{eq, fits_i32, le, lt};
 
 /// The line `needle` is on in this file, 1-based.
 fn line_of(needle: &str) -> u32 {
@@ -120,10 +120,8 @@ fn child_entry() {
 /// `RUST_BACKTRACE` is set for the child: a test build unwinds, so std's
 /// hook, which follows ours, prints the backtrace when asked.
 fn run_child(name: &str, what: &str) -> (ExitStatus, String, String, String) {
-    let dir = std::env::temp_dir().join(format!(
-        "fb-core-log-panic-hook-{}-{what}",
-        std::process::id()
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("fb-core-panic-hook-{}-{what}", std::process::id()));
     let sink = dir.join("run.log");
     let _ = std::fs::remove_dir_all(&dir);
     let out = Command::new(std::env::current_exe().unwrap())
@@ -177,7 +175,7 @@ fn at_level_off_a_panic_is_still_written_to_stderr() {
     assert!(!sink.contains("[critical]"), "{sink}");
     // One line, unlike std's hook, which puts the message on the next.
     let want = format!(
-        "thread 'child_entry' panicked at core/log/tests/panic_hook.rs:{}:5: the worker lost its device",
+        "thread 'child_entry' panicked at core/host/tests/panic_hook.rs:{}:5: the worker lost its device",
         line_of("MARK abort")
     );
     assert!(stderr.contains(&want), "{stderr}\n  wanted {want}");

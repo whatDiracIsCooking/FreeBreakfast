@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 
-use fb_core_primitives::lower_index;
+use fb_core::primitives::lower_index;
 use fb_integrals_host::df_metric::{metric, metric_via_cartesian};
 
 /// The bar, relative to `max |M_ref|`.

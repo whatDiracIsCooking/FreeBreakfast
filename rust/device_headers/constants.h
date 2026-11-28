@@ -7,7 +7,7 @@
 /// complex specializations, which no wrapper here names). The other
 /// constants, the typed literals and their complex specializations come back
 /// with the first wrapper that names them; the host side's are Rust's own
-/// (fb_core_constants). Nothing here crosses the C ABI, so it stays C++
+/// (fb_core::constants). Nothing here crosses the C ABI, so it stays C++
 /// (rust/docs/gpu_layer.md, "Shared types").
 
 #pragma once

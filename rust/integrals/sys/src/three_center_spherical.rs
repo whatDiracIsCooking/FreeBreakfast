@@ -12,11 +12,11 @@
 //! launch.
 
 use contracts::requires;
+use fb_core::error_handling::Result;
+use fb_core::{eq, fits_i32, le};
 use fb_core_device::{
     DeviceSlice, DeviceSliceMut, HostSlice, Pending, ScopedDevice, Stream, part_mut,
 };
-use fb_core_error_handling::Result;
-use fb_core_log::{eq, fits_i32, le};
 
 use crate::{
     FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_AUX_MAX_MOMENTUM, FB_THREE_CENTER_MAX_MOMENTUM,

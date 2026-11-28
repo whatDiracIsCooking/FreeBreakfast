@@ -1,0 +1,24 @@
+[package]
+name = "fb-core"
+description = "core/host: the link-free core: the logger and its value checks, the error value, Double3, the constants, the combinatorics and the scratch packer"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Link-free: nothing here names wwr-sys or a handle crate, so every
+# link-free crate above it stays link-free
+# (docs/testing.md, "Selection: the workspace graph is the selection graph").
+[dependencies]
+# pack's debug contracts, and the check macros' doc examples.
+contracts.workspace = true
+# log: the line's local time.
+jiff.workspace = true
+# log: the OS thread id and the exit handler, its module's two unsafe calls.
+libc.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

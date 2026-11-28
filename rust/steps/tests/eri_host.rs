@@ -7,13 +7,13 @@
 
 mod common;
 
+use fb_core::error_handling::ErrorKind;
 use fb_core_budget::Backing;
-use fb_core_error_handling::ErrorKind;
 use fb_core_flow::{Bus, Executor};
 use fb_steps::{EriStep, MainBus, plan};
 
 /// Water's plan with `[eri]` given `mem_per_gpu` and `ring`, budgeted dry.
-fn budget(mem_per_gpu: u64, ring: usize) -> fb_core_error_handling::Status {
+fn budget(mem_per_gpu: u64, ring: usize) -> fb_core::error_handling::Status {
     let mut config = common::config("h2o.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
     let eri = config.eri.as_mut().unwrap();
     (eri.mem_per_gpu, eri.ring) = (Some(mem_per_gpu), ring);

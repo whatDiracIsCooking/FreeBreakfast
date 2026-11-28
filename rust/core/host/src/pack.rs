@@ -11,7 +11,7 @@
 //! a poorer packing costs bytes and never a collision.
 //!
 //! ```
-//! use fb_core_pack::{closure, pack, Region};
+//! use fb_core::pack::{closure, pack, Region};
 //!
 //! // a -> b, and c beside both.
 //! let reach = closure(&[vec![], vec![0], vec![]]);

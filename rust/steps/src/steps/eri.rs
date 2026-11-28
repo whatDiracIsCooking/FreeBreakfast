@@ -7,8 +7,8 @@
 //! module is private, so rustdoc publishes no page for this header, and
 //! the spec is on the items' pages.
 
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_budget::{Budget, Lease, LockId, ManagerId};
-use fb_core_error_handling::{Error, Result, Status};
 use fb_core_flow::{Held, Lane, Placement, Slot, Step, View};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 

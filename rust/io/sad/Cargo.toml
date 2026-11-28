@@ -9,12 +9,11 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-fb-core-error-handling.workspace = true
+fb-core.workspace = true
 fb-io-npy.workspace = true
 
 [dev-dependencies]
 fb-atom.workspace = true
 fb-basis.workspace = true
-fb-core-types.workspace = true
 fb-io-basis.workspace = true
 fb-sad.workspace = true

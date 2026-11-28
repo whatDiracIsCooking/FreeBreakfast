@@ -18,12 +18,12 @@
 use std::ops::DerefMut;
 
 use contracts::requires;
+use fb_core::error_handling::{Result, Status};
+use fb_core::{eq, fits_i32, le};
 use fb_core_device::{
     DeviceSlice, DeviceSliceMut, HostSliceMut, Pending, ScopedDevice, Stream, launch_status,
     part_mut,
 };
-use fb_core_error_handling::{Result, Status};
-use fb_core_log::{eq, fits_i32, le};
 
 use crate::{
     FB_PM_MAX_OCCUPIED, fb_pm_functional, fb_pm_identity, fb_pm_pair_angles, fb_pm_populations,

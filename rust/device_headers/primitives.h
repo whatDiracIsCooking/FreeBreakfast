@@ -6,7 +6,7 @@
 /// launch wrappers use: idivup, pow, fma, sqrt, sin, cos and atan2. The other
 /// element-wise functions, the combinatorics and align_up come back with the
 /// first wrapper that names them; the host side's are Rust's own
-/// (fb_core_primitives).
+/// (fb_core::primitives).
 ///
 /// The element-wise functions call the C math library's global names, as src/'s do: both
 /// vendors declare them __host__ __device__, so in a device pass they resolve

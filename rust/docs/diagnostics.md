@@ -4,7 +4,7 @@ Diagnostics is everything a run says about itself besides its results: how
 long each part took, what it logged, how it failed, and what the process did
 when a bug surfaced. Three of the four are ports. The C++ `core` has `log`,
 `error_handling` and the `diagnostics.h` macros over them; the Rust core
-carries the first two (`fb-core-log`, `fb-core-error-handling`), each with
+carries the first two (`fb-core`'s `log` and `error_handling`), each with
 its C++-to-Rust table in its doc comment. The
 fourth, timing, is new: the C++ tree has no timing infrastructure beyond two
 files that pair `steady_clock` reads by hand.
@@ -141,8 +141,8 @@ The record has three readers, each written down elsewhere:
 
 ### Levels
 
-`core::log` already provides the levels. A call site logs through `log`'s
-macros and `fb_core_log::critical!`, imported from those two crates, and no
+`fb_core::log` already provides the levels. A call site logs through `log`'s
+macros and `fb_core::critical!`, imported from those two crates, and no
 other crate re-exports them: a crate that only logs then depends on the
 logging crates alone, not on whatever crate would re-export them
 ([`testing.md`](testing.md), "Selection: the workspace graph is the
@@ -320,7 +320,7 @@ through the same hook, so a tripped contract reads the same in a log as in the
 test's output.
 
 **A tripped contract's line carries its values.** When the contract's
-condition was written with `fb_core_log`'s value checks (`le!`, `lt!`, `eq!`,
+condition was written with `fb_core`'s value checks (`le!`, `lt!`, `eq!`,
 `fits_i32!`), the check that failed stored each operand's source text and
 `Debug` value on its thread, and the hook takes them, clearing the slot, and
 ends its line, critical or stderr, with ` [text = value, ...]`:
@@ -345,15 +345,15 @@ the backtrace. At every level where the critical line is written there is no
 stderr copy of it; the only other copy is std's own hook, which follows ours
 in an unwinding build.
 
-The hook is `fb-core-log`'s, installed with the logger: by `init`, which each
-binary's `main` calls first, and by every other function of the crate, so a
+The hook is `fb_core::log`'s, installed with the logger: by `init`, which each
+binary's `main` calls first, and by every other function of the module, so a
 test binary has it from its first call into the logger. Under abort it always
 prints the backtrace, which is the last chance to; under unwinding, where the
 panic may be caught, std's hook follows it, so a test harness still shows a
 failing test's panic in its report and prints the backtrace when
 `RUST_BACKTRACE` asks. Cargo builds test targets unwinding even under `--release`, so `cargo
 test --release` keeps `#[should_panic]`. `doc_check/tests/panic_profile.rs`
-checks the profile line and `core/log/tests/panic_hook.rs` the hook, at
+checks the profile line and `core/host/tests/panic_hook.rs` the hook, at
 level off as at info.
 
 **A `debug_*` contract is debug-only**, as the crate already has them, so a

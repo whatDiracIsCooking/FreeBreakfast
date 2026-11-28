@@ -10,7 +10,5 @@ workspace = true
 
 [dependencies]
 fb-atom.workspace = true
-fb-core-constants.workspace = true
-fb-core-error-handling.workspace = true
-fb-core-types.workspace = true
+fb-core.workspace = true
 fb-molecule.workspace = true

@@ -14,7 +14,6 @@ contracts.workspace = true
 # The v0.0.4 layer's stream and slices, which the step's launches take
 # (docs/gpu_layer.md, "The v0.0.4 runtime").
 fb-core-device.workspace = true
-fb-core-error-handling.workspace = true
-fb-core-log.workspace = true
+fb-core.workspace = true
 fb-kernel-abi.workspace = true
 wwr-sys.workspace = true

@@ -478,8 +478,8 @@ pub fn error_count() -> u64 {
 #[macro_export]
 macro_rules! critical {
     ($($arg:tt)+) => {
-        $crate::log_at(
-            $crate::LogLevel::Critical,
+        $crate::log::log_at(
+            $crate::log::LogLevel::Critical,
             ::std::panic::Location::caller(),
             ::std::format_args!($($arg)+),
         )

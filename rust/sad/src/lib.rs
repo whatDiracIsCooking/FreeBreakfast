@@ -29,7 +29,7 @@
 //! [`fb_basis::spherical_transform_matrix`]. `(ij|kl)` evaluates only the
 //! canonical shell quartets and writes each to its eight permutations. The
 //! whole n⁴ tensor is held, so an atom past 96 Cartesian AOs (≈680 MB) is
-//! refused as [`ErrorKind::Unsupported`](fb_core_error_handling::ErrorKind).
+//! refused as [`ErrorKind::Unsupported`](fb_core::error_handling::ErrorKind).
 //!
 //! **One SCF per distinct (Z, shells).** A molecule pays for its elements,
 //! not its atoms. The density is a one-center, so geometry-free, block, an
@@ -40,7 +40,7 @@
 //! For a basis that carries a name ([`BasisSet::name`], set only for a
 //! compiled-in set), each distinct stamp asks it first, and an element it has
 //! skips its SCF. The baked block is checked against the shells by size only
-//! ([`ErrorKind::InvalidConfig`](fb_core_error_handling::ErrorKind) if it
+//! ([`ErrorKind::InvalidConfig`](fb_core::error_handling::ErrorKind) if it
 //! differs): the name is what says the shells are the ones it was computed
 //! over. This crate never knows where the blocks come from.
 //!
@@ -95,7 +95,7 @@ mod aufbau;
 use contracts::debug_requires;
 use fb_atom::Atom;
 use fb_basis::{BasisSet, Shell};
-use fb_core_error_handling::{Error, Result, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_molecule::nuclear_charge;
 
 use crate::atomic_scf::atomic_scf;

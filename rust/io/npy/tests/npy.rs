@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use fb_core_error_handling::ErrorKind;
+use fb_core::error_handling::ErrorKind;
 use fb_io_npy::{
     NpyArray, element_count, npy_to_bytes, parse_npy, read_npy, read_npy_into, read_npy_shape,
     write_npy,

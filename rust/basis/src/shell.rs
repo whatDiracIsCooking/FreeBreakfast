@@ -1,8 +1,8 @@
 //! `basis.h`, `angular_momentum.h` and `:shell`: the counts, the primitive,
 //! the ceiling and one centered shell.
 
-use fb_core_error_handling::{Error, check_or_abort};
-use fb_core_types::Double3;
+use fb_core::error_handling::{Error, check_or_abort};
+use fb_core::types::Double3;
 
 /// The largest angular momentum the GPU kernels support, f:
 /// `kMaxAngularMomentum`.

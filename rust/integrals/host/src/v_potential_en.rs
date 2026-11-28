@@ -76,7 +76,7 @@ use std::f64::consts::PI;
 use crate::boys::{MAX_ORDER, boys};
 use contracts::debug_requires;
 use fb_basis::{BasisSet, Shell, SolidHarmonics, cartesian_powers, to_spherical};
-use fb_core_primitives::{lower_index, split_rows};
+use fb_core::primitives::{lower_index, split_rows};
 use rayon::prelude::*;
 
 /// A point charge: a nucleus, at `position` in bohr, of charge `charge`

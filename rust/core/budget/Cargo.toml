@@ -11,11 +11,9 @@ workspace = true
 [dependencies]
 contracts.workspace = true
 fb-core-device.workspace = true
-fb-core-error-handling.workspace = true
-# The value checks of the always-on contracts (le!, lt!).
-fb-core-log.workspace = true
-# Scratch packed by the DAG's closure, at the final node.
-fb-core-pack.workspace = true
+# The error value, the value checks of the always-on contracts (le!, lt!),
+# and scratch packed by the DAG's closure, at the final node.
+fb-core.workspace = true
 log.workspace = true
 # The raw allocations: wwr_malloc, wwr_host_alloc and their frees.
 wwr-sys.workspace = true

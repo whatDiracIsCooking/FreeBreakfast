@@ -16,7 +16,7 @@
 //! | the nuclear repulsion gradient and Hessian | nothing yet: ported with the first gradient |
 //! | the nuclei on the device (`Molecule`'s `upload`, `view`, `device_stream`), `nuclei_view.h`'s `NucleiView` | nothing: the nuclei stay on the host, below |
 //! | `molecule_footprint` | nothing: there is no device copy to count |
-//! | the re-export of `free_breakfast.atom` and `free_breakfast.core.types` | nothing: a dependent names `fb_atom` and `fb_core_types` itself |
+//! | the re-export of `free_breakfast.atom` and `free_breakfast.core.types` | nothing: a dependent names `fb_atom` and `fb_core::types` itself |
 //!
 //! **The nuclei stay on the host.** The C++ `Molecule` uploads Z and the
 //! positions at construction, from buffers it allocates itself, so building
@@ -24,7 +24,7 @@
 //! is host data alone, `Clone`, built on a device-less box, and this crate
 //! links nothing. No step needs the nuclei on the device: the core
 //! Hamiltonian step reads them on the host
-//! (`fb_integrals_v_potential_en_host::point_charges`).
+//! (`fb_integrals_host::v_potential_en::point_charges`).
 //!
 //! **No default arguments.** Rust has none, so [`Molecule::new`] takes the
 //! charge and multiplicity every time; a neutral singlet is `(atoms, 0, 1)`.
@@ -35,8 +35,8 @@
 #![forbid(unsafe_code)]
 
 use fb_atom::Atom;
-use fb_core_error_handling::{Error, check_or_abort};
-use fb_core_types::Double3;
+use fb_core::error_handling::{Error, check_or_abort};
+use fb_core::types::Double3;
 
 /// The Euclidean distance between two points, in bohr: `distance`.
 pub fn distance(a: Double3, b: Double3) -> f64 {

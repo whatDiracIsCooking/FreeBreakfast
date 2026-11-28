@@ -57,7 +57,7 @@ use std::f64::consts::PI;
 
 use contracts::debug_requires;
 use fb_basis::{BasisSet, Shell, SolidHarmonics, to_spherical};
-use fb_core_primitives::{lower_index, split_rows};
+use fb_core::primitives::{lower_index, split_rows};
 use rayon::prelude::*;
 
 /// Whether a primitive pair of total momentum `order`, `r2` apart squared,

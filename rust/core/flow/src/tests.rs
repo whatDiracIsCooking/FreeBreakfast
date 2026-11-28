@@ -8,10 +8,10 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 use fb_core_budget::{
     Backing, Budget, Cap, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, Span,
 };
-use fb_core_error_handling::{Error, ErrorKind, Result, Status};
 
 use crate::{Bus, Dag, Executor, Held, Lane, Locks, Placement, Plan, Slot, Step, View, locked};
 

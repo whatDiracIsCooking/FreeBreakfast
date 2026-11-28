@@ -1,9 +1,9 @@
 //! One momentum's solid harmonics as a host integral loop reads them, and
 //! the sandwich that carries a Cartesian shell block to them: rust/'s own,
-//! shared by the host integral crates under `rust/integrals/`.
+//! shared by the host integrals of `fb-integrals-host`.
 
 use contracts::debug_requires;
-use fb_core_primitives::double_factorial_odd;
+use fb_core::primitives::double_factorial_odd;
 
 use crate::{BasisSet, Shell, cartesian_powers, solid_harmonic_block};
 
@@ -58,8 +58,8 @@ pub struct SolidHarmonics {
     term_offsets: Vec<usize>,
 }
 
-// The accessors are `#[inline]`: the host integral crates call them from
-// their innermost loops across the crate boundary, and without it S and the
+// The accessors are `#[inline]`: `fb-integrals-host` calls them from
+// its innermost loops across the crate boundary, and without it S and the
 // DF metric of gly10 in a triple-zeta set run a tenth slower.
 impl SolidHarmonics {
     /// The harmonics of momentum `l`.

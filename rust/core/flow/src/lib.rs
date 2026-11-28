@@ -37,7 +37,7 @@
 //! ```
 //! use std::sync::Arc;
 //! use fb_core_budget::{Backing, Budget, Cap, Caps, Lease, Ledger};
-//! use fb_core_error_handling::{Result, Status};
+//! use fb_core::error_handling::{Result, Status};
 //! use fb_core_flow::{Bus, Dag, Executor, Held, Lane, Locks, Slot, Step, View};
 //!
 //! struct Run { ledger: Ledger, locks: Locks, n: Slot<usize>, twice: Slot<usize> }
@@ -106,10 +106,10 @@ use std::ops::Deref;
 use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
 
 use contracts::debug_requires;
+use fb_core::error_handling::{Result, Status};
+use fb_core::lt;
 use fb_core_budget::{Budget, Ledger, ManagerId};
 use fb_core_device::GpuResources;
-use fb_core_error_handling::{Result, Status};
-use fb_core_log::lt;
 
 pub use dag::{Dag, Plan, StepTime};
 pub use fan_out::fan_out;
@@ -390,7 +390,7 @@ tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5, T6 6, T7 7);
 ///
 /// ```compile_fail,E0277
 /// # use fb_core_budget::{Budget, Lease, Ledger};
-/// # use fb_core_error_handling::{Result, Status};
+/// # use fb_core::error_handling::{Result, Status};
 /// # use fb_core_flow::{Bus, Held, Lane, Locks, Slot, Step, View};
 /// # struct Run { ledger: Ledger, locks: Locks, a: Slot<f64>, b: Slot<f64> }
 /// # impl Bus for Run {
@@ -429,7 +429,7 @@ tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5, T6 6, T7 7);
 ///
 /// ```compile_fail,E0616
 /// # use fb_core_budget::{Budget, Lease, Ledger};
-/// # use fb_core_error_handling::{Result, Status};
+/// # use fb_core::error_handling::{Result, Status};
 /// # use fb_core_flow::{Bus, Held, Lane, Locks, Slot, Step, View};
 /// # struct Run { ledger: Ledger, locks: Locks, b: Slot<f64> }
 /// # impl Bus for Run {

@@ -2,8 +2,8 @@
 //! and the Cartesian-to-spherical transform built from it.
 
 use contracts::debug_requires;
-use fb_core_error_handling::{Error, check_or_abort};
-use fb_core_primitives::double_factorial_odd;
+use fb_core::error_handling::{Error, check_or_abort};
+use fb_core::primitives::double_factorial_odd;
 
 use crate::{Shell, solid_harmonic_block};
 
@@ -240,7 +240,7 @@ mod tests {
     use super::*;
     use crate::moments::{monomial_gram, row_of};
     use crate::{Primitive, ShellStamp, cartesian_powers};
-    use fb_core_types::Double3;
+    use fb_core::types::Double3;
     use std::f64::consts::PI;
 
     /// U of `basis`, into a `Vec` of its size.

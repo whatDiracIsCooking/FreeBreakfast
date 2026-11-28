@@ -1,7 +1,7 @@
 //! `:angular_block`: one momentum's radial block of the atomic SCF.
 
 use fb_basis::Shell;
-use fb_core_error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result};
 
 use super::eigen::jacobi_eigen;
 use super::gemm::{gemm_nn, gemm_tn};

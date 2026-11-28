@@ -17,9 +17,9 @@ mod common;
 
 use std::sync::Arc;
 
+use fb_core::error_handling::{ErrorKind, Result, Status};
 use fb_core_budget::{Backing, Budget, Cap, Caps, Kind, Layout, Lease, Ledger, RECORD_THRESHOLD};
 use fb_core_device::HANDLE_WORKSPACE_BYTES;
-use fb_core_error_handling::{ErrorKind, Result, Status};
 use fb_core_flow::{Bus, Dag, Executor, Held, Lane, Locks, Slot, Step, View};
 
 use common::fast_tests;
@@ -161,7 +161,7 @@ fn read_config(
     text: &str,
 ) -> (
     std::path::PathBuf,
-    fb_core_error_handling::Result<fb_steps::Config>,
+    fb_core::error_handling::Result<fb_steps::Config>,
 ) {
     let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);

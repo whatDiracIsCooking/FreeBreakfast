@@ -17,9 +17,7 @@ path = "src/main.rs"
 [dependencies]
 fb-atom.workspace = true
 fb-basis.workspace = true
-fb-core-error-handling.workspace = true
-fb-core-log.workspace = true
-fb-core-types.workspace = true
+fb-core.workspace = true
 fb-io-basis.workspace = true
 fb-io-npy.workspace = true
 fb-sad.workspace = true

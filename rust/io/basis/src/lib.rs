@@ -82,7 +82,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use fb_basis::{BasisStamp, ShellStamp};
-use fb_core_error_handling::{Error, ErrorKind, Result, Status};
+use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 use serde_json::Value;
 
 /// The orbital basis sets compiled into this crate, from `data/basis/`:

@@ -6,9 +6,9 @@ use std::ops::{Deref, DerefMut};
 use std::sync::Mutex;
 
 use contracts::requires;
+use fb_core::error_handling::Status;
+use fb_core::{eq, le, lt};
 use fb_core_device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Stream};
-use fb_core_error_handling::Status;
-use fb_core_log::{eq, le, lt};
 
 use crate::Kind;
 use crate::buffers::Plain;
@@ -238,7 +238,7 @@ impl Lease<'_> {
     pub fn device<T: Plain>(&self, gpu: usize, span: Span<T>) -> ScratchBuf<'_, T> {
         let host = self.region(gpu, Kind::Device).is_some_and(|r| r.host);
         // The closure invariant: this region overlaps another step's only
-        // if the DAG orders the two steps (`fb_core_pack::pack`), and a
+        // if the DAG orders the two steps (`fb_core::pack::pack`), and a
         // finished node is finished device work (the wrapper's step-end
         // sync), so while this lease lives no other step touches these
         // bytes. Within the step, `carve` keeps the tenants apart.

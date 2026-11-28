@@ -47,10 +47,10 @@ The rules already in the crate carry over:
   write out of bounds through.
 - **A contract carries its values through the value checks.** A
   contract's message is one string literal, but its condition can be
-  written with `fb_core_log`'s `le!(a, b)`, `lt!(a, b)`, `eq!(a, b)` and
+  written with `fb_core`'s `le!(a, b)`, `lt!(a, b)`, `eq!(a, b)` and
   `fits_i32!(x)` (a `>=` is `le!(b, a)`): each is a `bool`, and when false
   it stores its operands' source text and values for the thread's panic,
-  which `fb-core-log`'s panic hook appends to its one line
+  which `fb_core::log`'s panic hook appends to its one line
   ([`diagnostics.md`](diagnostics.md), "Panics and profiles"):
   `Pre-condition of inverse_sqrt violated: count is within data: le! (count, data.len()) [count = 5, data.len() = 4]`.
   So printing runtime values (`count is 5, but data holds 4`) is no longer
@@ -107,7 +107,7 @@ a `debug_assert!` at the contract's own span. Its `tests/source_rules.rs`
 holds that a test tripping a debug contract is
 `#[cfg(debug_assertions)]` and one tripping an always-on contract is not,
 and its `tests/unsafe_contracts.rs` holds the `// RELEASE:` marker.
-`core/log/tests/panic_hook.rs` holds that the hook's line carries a
+`core/host/tests/panic_hook.rs` holds that the hook's line carries a
 tripped value check's operands, at level off on stderr too, and that a
 check which held leaves nothing for the next panic.
 
@@ -146,7 +146,7 @@ mainly the DAG, the budget and the packing, not for CPU twins of the GPU steps.
 Tier 3 is also where the expensive tools pay: fuzzing, mutation testing and
 Miri all run thousands of times per case, and only a case that never touches a
 card can afford that. The more of the layer stays device-free, the more
-of it those tools can reach: `fb-core-pack`, `fb-core-flow` and a dry
+of it those tools can reach: `fb_core::pack`, `fb-core-flow` and a dry
 budget need no card. Miri has not been run on them yet: it needs a
 nightly toolchain the image does not carry.
 
@@ -478,7 +478,7 @@ decision is written down here:
   [`guppy`](https://crates.io/crates/guppy) and fails when a crate's reverse
   dependents pass a bar, except the few crates the test names as allowed to
   be global. The bar is two thirds of the other members, and the global
-  crates are `fb-core-log` and `fb-core-error-handling`
+  crate is `fb-core`
   (`doc_check/tests/workspace_graph.rs` derives the number from the
   distribution). A flattening then shows up in the PR that causes it, not in a
   replay a year later.
@@ -608,7 +608,7 @@ even where every reduce is ordered. That promise is a test here:
 
 ## Fuzzing
 
-The best fuzz target in the tree is the packing (`fb-core-pack`). It is
+The best fuzz target in the tree is the packing (`fb_core::pack`). It is
 pure, CPU-only, and its invariant is short to state: two steps' scratch
 regions share bytes only if the DAG orders them. Its tests draw random
 DAGs and check every overlapping pair against reachability, a

@@ -11,7 +11,7 @@ mod integrals;
 mod one_electron;
 
 use fb_basis::Shell;
-use fb_core_error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result};
 
 use angular_block::{angular_blocks, angular_density};
 use diis::AtomicDiis;
@@ -162,8 +162,8 @@ fn atomic_scf_to(
 #[cfg(test)]
 mod tests {
     use fb_basis::{Primitive, Shell};
-    use fb_core_error_handling::ErrorKind;
-    use fb_core_types::Double3;
+    use fb_core::error_handling::ErrorKind;
+    use fb_core::types::Double3;
 
     use super::*;
 

@@ -5,9 +5,9 @@
 use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::Instant;
 
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_budget::{Lease, LockId};
 use fb_core_device::{GpuResources, ScopedDevice, Stream};
-use fb_core_error_handling::{Error, Result, Status};
 
 use crate::{Bus, Placement, locked, manager_index};
 
@@ -282,8 +282,8 @@ pub mod controls {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Mutex, PoisonError};
 
+    use fb_core::error_handling::Status;
     use fb_core_budget::{Backing, Cap, Caps, DeviceBuf, Ledger};
-    use fb_core_error_handling::Status;
 
     use crate::Lane;
 

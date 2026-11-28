@@ -70,7 +70,7 @@ pub use mmd_records::{RECORD_F64_FIELDS, RECORD_I32_FIELDS, mmd_records, record_
 pub use packed_gather::packed_gather;
 pub use three_center_spherical::three_center_spherical_class;
 
-use fb_core_error_handling::Status;
+use fb_core::error_handling::Status;
 use fb_kernel_abi::Backend;
 
 /// Checks that the `libfb_integrals_kernels.so` this process loaded is the one

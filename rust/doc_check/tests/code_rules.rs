@@ -41,17 +41,17 @@ const ERROR_LOGS: &[(&str, usize, &str)] = &[
         "`log_destroy`, what a stream's or an event's `Drop` does with a failed destroy (docs/diagnostics.md, \"`Drop` cannot fail\")",
     ),
     (
-        "core/error_handling/src/lib.rs",
+        "core/host/src/error_handling.rs",
         1,
         "`check_or_abort`, the abort tier, where detection and the process boundary are one call (docs/diagnostics.md, \"Levels\")",
     ),
     (
-        "core/log/src/lib.rs",
+        "core/host/src/log.rs",
         2,
         "the logger itself: the `critical!` macro and the panic hook (docs/diagnostics.md, \"Panics and profiles\")",
     ),
     (
-        "core/error_handling/tests/log.rs",
+        "core/host/tests/log.rs",
         4,
         "the logger's own test of each level",
     ),
@@ -67,7 +67,7 @@ const ALLOCATIONS: &[(&str, usize, &str)] = &[
         "the budget DAG's final node refusing a plan over its caps, the v0.0.4 layer's admission (docs/memory.md, \"The final node\")",
     ),
     (
-        "core/error_handling/src/lib.rs",
+        "core/host/src/error_handling.rs",
         1,
         "`Error::allocation`, the constructor admission calls",
     ),
@@ -433,7 +433,7 @@ fn error_logs_are_held_to_their_counts() {
         "{all}"
     );
     assert!(
-        all.contains("core/log/src/lib.rs: allowed 2 but has none"),
+        all.contains("core/host/src/log.rs: allowed 2 but has none"),
         "{all}"
     );
     assert!(!all.contains("main.rs"), "{all}");
@@ -471,7 +471,7 @@ fn the_launch_shape_scan_sees_names_and_strings() {
 fn allocations_outside_admission_fail() {
     let files = vec![
         (
-            "core/error_handling/src/lib.rs".to_owned(),
+            "core/host/src/error_handling.rs".to_owned(),
             "Self::at_caller(ErrorKind::Allocation, m)\n\
              #[cfg(test)]\nmod tests {\n    fn t() { Error::allocation(\"m\"); }\n}"
                 .to_owned(),

@@ -3,8 +3,8 @@
 //! step's pinned staging, summed and uploaded to gpu0. A
 //! host step: no library, no lock.
 
+use fb_core::error_handling::{Result, Status};
 use fb_core_budget::{Budget, DeviceBuf, Kind, Lease};
-use fb_core_error_handling::{Result, Status};
 use fb_core_flow::{Held, Lane, Placement, Slot, Step, View};
 
 use crate::bus::{MainBus, Shared};

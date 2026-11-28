@@ -2,8 +2,8 @@
 
 use std::ffi::c_void;
 
+use fb_core::error_handling::{Error, Status, check_or_abort};
 use fb_core_device::ScopedDevice;
-use fb_core_error_handling::{Error, Status, check_or_abort};
 use wwr_sys::wwr_status;
 
 use crate::ALIGN;

@@ -21,7 +21,7 @@ rule below, fix the counter-example (or file an issue) rather than copy it.
 - A check that memory safety rests on (the length an `unsafe` call trusts,
   an `n²` that must fit a 32-bit index) is always on: a `#[requires]` on
   the arguments, rendered in `§ Contracts` and not repeated under
-  `# Panics`. Write its condition with `fb_core_log`'s value checks,
+  `# Panics`. Write its condition with `fb_core`'s value checks,
   `le!`, `lt!`, `eq!` and `fits_i32!` (`>=` is `le!(b, a)`), so the panic
   hook prints the operands' values:
   `#[requires(le!(count, data.len()), "count is within data")]`. A

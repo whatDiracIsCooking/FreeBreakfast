@@ -9,6 +9,7 @@
 //! buffer comes round); then the gather weights and the factor's flag.
 
 use fb_basis::BasisSet;
+use fb_core::error_handling::{Error, Result};
 use fb_core_budget::{
     DeviceBuf, DeviceTenant, HostPart, Lease, PinnedBuf, PinnedTenant, ScratchBuf, Span,
 };
@@ -16,7 +17,6 @@ use fb_core_device::{
     Event, GpuResources, Pending, Stream, part, part_mut, wwr_blas_diag_type, wwr_blas_fill_mode,
     wwr_blas_operation, wwr_blas_side_mode,
 };
-use fb_core_error_handling::{Error, Result};
 use fb_core_flow::GpuLane;
 use fb_integrals_sys::{mmd_records, record_bound, three_center_spherical_class};
 

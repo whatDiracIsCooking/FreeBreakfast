@@ -13,11 +13,11 @@ pub mod scf;
 mod scf_open;
 
 use contracts::debug_requires;
+use fb_core::error_handling::{Error, Status};
+use fb_core::le;
 use fb_core_budget::{DeviceBuf, HostPart, Layout, Span};
 use fb_core_device::Pending;
-use fb_core_error_handling::{Error, Status};
 use fb_core_flow::Lane;
-use fb_core_log::le;
 
 /// The privileged GPU.
 pub(crate) const GPU0: usize = 0;
