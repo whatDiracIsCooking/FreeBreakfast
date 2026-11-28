@@ -152,10 +152,14 @@ their producers, and the steps that will read its own, which is what
 decides whether a buffer is scratch or an `Output`. A computation that
 must wait on the host for part of itself splits there
 ([`programming_model.md`](programming_model.md), "Granularity"). In
-the workspace: which crates the feature uses and which will use it. Every
-crate edge costs selection on every PR that touches its target, there is no
-umbrella crate, and a crate that only logs must not depend on the handle
-types ([`testing.md`](testing.md), "Selection: the workspace graph is the
+the workspace: which crates the feature uses and which will use it, and
+whether it is a crate at all. A crate boundary needs a reason, one of a
+different link footprint (link-free against linking, or a `links` key), a
+different `unsafe` status, or a clearly different set of dependents;
+otherwise the code is a module of the crate beside it. Every crate edge
+costs selection on every PR that touches its target, there is no umbrella
+crate, and a crate that only logs must not depend on the handle types
+([`testing.md`](testing.md), "Selection: the workspace graph is the
 selection graph"). So every direct dependency is one the crate's sources
 name, in code or an intra-doc link: a normal one in `src/`, a build one in
 `build.rs`, a dev one in `src/` or the test targets. A normal dependency
@@ -164,12 +168,13 @@ inherits a normal edge. An edge no source can show, a `links` crate kept so
 its link line reaches the binary or a feature switched on in another crate,
 is listed with its reason in the check.
 
-**Recorded.** `Step::Reads`; the crate edges in `Cargo.toml`.
+**Recorded.** `Step::Reads`; the crates and their edges in `Cargo.toml`.
 
 **Checks.** `Dag::build` refuses a read of a step the config left out, a
 step added twice and a cycle. The workspace graph is read by a tier-3 test
 that fails when a crate's reverse dependents pass a bar, and when a crate
-declares a dependency its sources do not name.
+declares a dependency its sources do not name. That each boundary has
+its reason is review's until its check is built.
 
 ## What already exists
 

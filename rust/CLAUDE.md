@@ -44,10 +44,17 @@ rule below, fix the counter-example (or file an issue) rather than copy it.
 - `debug_assert!` is only for an invariant no caller can break, with an
   `// INVARIANT:` comment above it saying why.
 
-**`unsafe`** lives only in the crates `docs/programming_model.md`
+**`unsafe`** lives only in the crates and modules `docs/programming_model.md`
 ("Capabilities are enforced by lints") lists; every other crate root
-forbids it. Each block holds one operation under a `// SAFETY:` comment
+forbids it, and in a crate with a listed module every other top-level
+module does. Each block holds one operation under a `// SAFETY:` comment
 (clippy's `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`).
+
+**A crate boundary needs a reason** (`docs/testing.md`, "Selection: the
+workspace graph is the selection graph"): a different link footprint
+(link-free against linking, or a `links` key), a different `unsafe`
+status, or a clearly different set of dependents. Otherwise the code is a
+module of the crate beside it.
 
 **Use the safe wrappers, not `wwr-sys`:** copies through
 `fb_core_device::Stream`'s `upload`, `download` and `copy_device`, a device

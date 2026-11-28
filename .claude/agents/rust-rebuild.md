@@ -82,8 +82,9 @@ full, with its check, in the section cited.
   to the cheapest tier that can express it; a type beats a contract beats
   a test.
 - **`unsafe` stays where the docs list it**
-  (`docs/programming_model.md`, "Capabilities are enforced by lints").
-  Every other crate root forbids it. Above the core crates, reach a
+  (`docs/programming_model.md`, "Capabilities are enforced by lints"),
+  a whole crate or one module of it. Every other crate root forbids it,
+  and in a crate with a listed module every other top-level module does. Above the core crates, reach a
   library or a kernel through its safe wrapper, never through the raw
   bindings; if the wrapper you need does not exist, add it in the crate
   that may hold `unsafe`, with the extents it trusts checked always

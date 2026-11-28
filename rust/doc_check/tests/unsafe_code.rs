@@ -1,15 +1,23 @@
 //! `unsafe` is where `docs/programming_model.md` says it is
 //! (`docs/programming_model.md`, "Capabilities are enforced by lints"). That
-//! section lists the crates allowed `unsafe` as a bulleted list after its
-//! `**`unsafe`.**` paragraph, every crate named in backticks; this test reads
-//! that list, so the document and the enforcement are one list.
+//! section lists what is allowed `unsafe` as a bulleted list after its
+//! `**`unsafe`.**` paragraph, every entry in backticks: a crate by its
+//! package name, or a top-level module of one as `package::module`. This
+//! test reads that list, so the document and the enforcement are one list.
 //!
-//! Every workspace member (the `members` of `rust/Cargo.toml`) is checked:
-//! each of its crate roots (`src/lib.rs`, `src/main.rs`, `src/bin/*.rs` and
-//! every `[[bin]]` path) carries `#![forbid(unsafe_code)]`, or the crate is
-//! listed. A listed crate must still hold `unsafe` somewhere under `src/`,
-//! outside comments and string literals, so the list only shrinks; and every
-//! name on the list must be a member's package name.
+//! Every workspace member (the `members` of `rust/Cargo.toml`) is checked.
+//! A member listed whole may hold `unsafe` anywhere, and must still hold it
+//! somewhere under `src/`, outside comments and string literals, so the
+//! list only shrinks. A member with a listed module may hold it only in the
+//! listed modules' files, each of which must still hold it; every other
+//! top-level module file (`src/<m>.rs`, `src/<m>/mod.rs`) carries
+//! `#![forbid(unsafe_code)]`, and so does every crate root but `src/lib.rs`.
+//! A module declared inline in the root is not seen as a module, but
+//! `unsafe` in it is `unsafe` in the root. Every other member's crate roots
+//! (`src/lib.rs`, `src/main.rs`, `src/bin/*.rs` and every `[[bin]]` path)
+//! carry the forbid. Every listed crate must be a member's package name and
+//! every listed module a top-level module of it, and no crate is listed
+//! both whole and by module.
 
 #![forbid(unsafe_code)]
 
@@ -28,11 +36,37 @@ struct Crate {
     name: String,
     /// Each crate root, with whether it forbids `unsafe_code`.
     roots: Vec<(PathBuf, bool)>,
-    /// Whether any source under `src/` holds `unsafe`.
+    /// Each source under `src/`, relative to it.
+    files: Vec<Source>,
+}
+
+/// One source file of a member.
+struct Source {
+    /// The path under `src/`.
+    path: PathBuf,
+    /// Whether it carries the forbid.
+    forbids: bool,
+    /// Whether it holds `unsafe` in code.
     has_unsafe: bool,
 }
 
-/// The crates the list in `doc` names, in order.
+/// The top-level module `path` (under `src/`) belongs to, and whether it is
+/// that module's own file; `None` for a crate root or a binary's source.
+fn top_module(path: &Path) -> Option<(String, bool)> {
+    let mut parts = path.iter().map(|p| p.to_string_lossy());
+    let first = parts.next()?;
+    let rest: Vec<_> = parts.collect();
+    if rest.is_empty() {
+        let module = first.strip_suffix(".rs")?;
+        (!matches!(module, "lib" | "main")).then(|| (module.to_owned(), true))
+    } else if first == "bin" {
+        None
+    } else {
+        Some((first.into_owned(), rest == ["mod.rs"]))
+    }
+}
+
+/// The entries the list in `doc` names, in order.
 fn allowlist(doc: &str) -> Vec<String> {
     let mut lines = doc.lines().skip_while(|l| !l.starts_with(ANCHOR));
     assert!(
@@ -56,29 +90,62 @@ fn allowlist(doc: &str) -> Vec<String> {
 }
 
 /// The failures: an unlisted crate with a root that does not forbid
-/// `unsafe_code`, a listed crate with no `unsafe`, a listed name that is no
-/// member.
+/// `unsafe_code`, a listed crate or module with no `unsafe`, a listed name
+/// that is no member or no module of one, and in a crate with a listed
+/// module, a sibling module without the forbid or `unsafe` outside the
+/// listed modules.
 fn check(crates: &[Crate], allowed: &[String]) -> Vec<String> {
     let mut failures = Vec::new();
     if allowed.is_empty() {
         failures.push(format!("{DOC}: no list of crates after {ANCHOR}"));
     }
-    for name in allowed {
-        if !crates.iter().any(|c| &c.name == name) {
+    for entry in allowed {
+        let (name, module) = match entry.split_once("::") {
+            Some((n, m)) => (n, Some(m)),
+            None => (entry.as_str(), None),
+        };
+        let Some(c) = crates.iter().find(|c| c.name == name) else {
             failures.push(format!(
-                "{name}: listed in {DOC}, but no member is named so"
+                "{entry}: listed in {DOC}, but no member is named {name}"
             ));
+            continue;
+        };
+        if let Some(m) = module {
+            if allowed.iter().any(|a| a == name) {
+                failures.push(format!(
+                    "{entry}: listed in {DOC}, but {name} is listed whole as well"
+                ));
+            }
+            let files: Vec<&Source> = c
+                .files
+                .iter()
+                .filter(|f| top_module(&f.path).is_some_and(|(t, _)| t == m))
+                .collect();
+            if files.is_empty() {
+                failures.push(format!(
+                    "{entry}: listed in {DOC}, but {name} has no top-level module {m}"
+                ));
+            } else if !files.iter().any(|f| f.has_unsafe) {
+                failures.push(format!(
+                    "{entry}: listed in {DOC} but holds no unsafe; take it off the list and add {FORBID} to it"
+                ));
+            }
         }
     }
     for c in crates {
-        let listed = allowed.contains(&c.name);
-        if listed && !c.has_unsafe {
-            failures.push(format!(
-                "{}: listed in {DOC} but holds no unsafe; take it off the list and add {FORBID} to its root",
-                c.name
-            ));
-        }
-        if !listed {
+        let prefix = format!("{}::", c.name);
+        let modules: Vec<&str> = allowed
+            .iter()
+            .filter_map(|a| a.strip_prefix(&prefix))
+            .collect();
+        if allowed.contains(&c.name) {
+            if !c.files.iter().any(|f| f.has_unsafe) {
+                failures.push(format!(
+                    "{}: listed in {DOC} but holds no unsafe; take it off the list and add {FORBID} to its root",
+                    c.name
+                ));
+            }
+        } else if modules.is_empty() {
             for (root, forbids) in &c.roots {
                 if !forbids {
                     failures.push(format!(
@@ -90,6 +157,42 @@ fn check(crates: &[Crate], allowed: &[String]) -> Vec<String> {
             }
             if c.roots.is_empty() {
                 failures.push(format!("{}: no crate root found", c.name));
+            }
+        } else {
+            for (root, forbids) in &c.roots {
+                if !forbids && !root.ends_with("src/lib.rs") {
+                    failures.push(format!(
+                        "{}: {} lacks {FORBID}; only the library of a crate with a listed module may",
+                        c.name,
+                        root.display()
+                    ));
+                }
+            }
+            for f in &c.files {
+                let top = top_module(&f.path);
+                if top
+                    .as_ref()
+                    .is_some_and(|(t, _)| modules.contains(&t.as_str()))
+                {
+                    continue;
+                }
+                if f.has_unsafe {
+                    failures.push(format!(
+                        "{}: src/{} holds unsafe outside the modules {DOC} lists for it",
+                        c.name,
+                        f.path.display()
+                    ));
+                }
+                if let Some((t, true)) = top
+                    && !f.forbids
+                {
+                    failures.push(format!(
+                        "{}: src/{} lacks {FORBID}, and {}::{t} is not listed in {DOC}",
+                        c.name,
+                        f.path.display(),
+                        c.name
+                    ));
+                }
             }
         }
     }
@@ -179,14 +282,19 @@ fn unsafe_is_only_in_the_crates_the_doc_lists() {
                     )
                 })
                 .collect();
-            let has_unsafe = rust_files(&m.join("src"))
-                .iter()
-                .any(|f| holds_unsafe(&std::fs::read_to_string(f).unwrap()));
-            Crate {
-                name,
-                roots,
-                has_unsafe,
-            }
+            let src = m.join("src");
+            let files = rust_files(&src)
+                .into_iter()
+                .map(|f| {
+                    let text = std::fs::read_to_string(&f).unwrap();
+                    Source {
+                        path: f.strip_prefix(&src).unwrap().to_owned(),
+                        forbids: forbids(&text),
+                        has_unsafe: holds_unsafe(&text),
+                    }
+                })
+                .collect();
+            Crate { name, roots, files }
         })
         .collect();
     assert!(crates.len() > 1, "no members found");
@@ -201,10 +309,29 @@ fn unsafe_is_only_in_the_crates_the_doc_lists() {
 }
 
 fn fake(name: &str, forbids: bool, has_unsafe: bool) -> Crate {
+    fake_files(name, &[("lib.rs", forbids, has_unsafe)])
+}
+
+/// A fake member whose `files` are `(path under src/, forbids,
+/// has_unsafe)`, its root `lib.rs`'s entry among them.
+fn fake_files(name: &str, files: &[(&str, bool, bool)]) -> Crate {
+    let files: Vec<Source> = files
+        .iter()
+        .map(|&(path, forbids, has_unsafe)| Source {
+            path: PathBuf::from(path),
+            forbids,
+            has_unsafe,
+        })
+        .collect();
+    let roots = files
+        .iter()
+        .filter(|f| top_module(&f.path).is_none())
+        .map(|f| (Path::new(name).join("src").join(&f.path), f.forbids))
+        .collect();
     Crate {
         name: name.to_owned(),
-        roots: vec![(PathBuf::from(format!("{name}/src/lib.rs")), forbids)],
-        has_unsafe,
+        roots,
+        files,
     }
 }
 
@@ -229,6 +356,112 @@ fn each_drift_is_reported() {
     assert!(f[0].starts_with("gone: listed"));
     assert!(f[1].starts_with("unlisted: unlisted/src/lib.rs lacks"));
     assert!(f[2].starts_with("listed-clean: listed"));
+}
+
+#[test]
+fn the_list_reads_a_module_entry() {
+    let doc = "**`unsafe`.** Prose.\n\n- **Core:** `a`, `b::log`.\n";
+    assert_eq!(allowlist(doc), ["a", "b::log"]);
+}
+
+#[test]
+fn a_file_belongs_to_its_top_level_module() {
+    let top = |p: &str| top_module(Path::new(p));
+    assert_eq!(top("lib.rs"), None);
+    assert_eq!(top("main.rs"), None);
+    assert_eq!(top("bin/tool.rs"), None);
+    assert_eq!(top("log.rs"), Some(("log".to_owned(), true)));
+    assert_eq!(top("log/mod.rs"), Some(("log".to_owned(), true)));
+    assert_eq!(top("log/sink.rs"), Some(("log".to_owned(), false)));
+}
+
+/// A crate with a listed module passes when its siblings forbid and only
+/// the listed module holds `unsafe`, a submodule of it included.
+#[test]
+fn a_listed_module_passes_when_its_siblings_forbid() {
+    let crates = [fake_files(
+        "core",
+        &[
+            ("lib.rs", false, false),
+            ("log.rs", false, false),
+            ("log/sys.rs", false, true),
+            ("units.rs", true, false),
+            ("ids/mod.rs", true, false),
+            ("ids/raw.rs", false, false),
+        ],
+    )];
+    let f = check(&crates, &["core::log".to_owned()]);
+    assert!(f.is_empty(), "{f:#?}");
+}
+
+#[test]
+fn a_sibling_of_a_listed_module_without_the_forbid_fails() {
+    let crates = [fake_files(
+        "core",
+        &[
+            ("lib.rs", false, false),
+            ("log.rs", false, true),
+            ("units.rs", false, false),
+        ],
+    )];
+    let f = check(&crates, &["core::log".to_owned()]);
+    assert_eq!(f.len(), 1, "{f:#?}");
+    assert!(f[0].starts_with("core: src/units.rs lacks"), "{f:#?}");
+}
+
+#[test]
+fn a_listed_module_with_no_unsafe_left_fails() {
+    let crates = [fake_files(
+        "core",
+        &[("lib.rs", false, false), ("log/mod.rs", false, false)],
+    )];
+    let f = check(&crates, &["core::log".to_owned()]);
+    assert_eq!(f.len(), 1, "{f:#?}");
+    assert!(f[0].starts_with("core::log: listed in"), "{f:#?}");
+    assert!(f[0].contains("holds no unsafe"), "{f:#?}");
+}
+
+#[test]
+fn unsafe_outside_the_listed_module_fails() {
+    let crates = [fake_files(
+        "core",
+        &[
+            ("lib.rs", false, true),
+            ("log.rs", false, true),
+            ("units.rs", true, false),
+            ("units/raw.rs", false, true),
+        ],
+    )];
+    let f = check(&crates, &["core::log".to_owned()]);
+    assert_eq!(f.len(), 2, "{f:#?}");
+    assert!(f[0].starts_with("core: src/lib.rs holds unsafe"), "{f:#?}");
+    assert!(
+        f[1].starts_with("core: src/units/raw.rs holds unsafe"),
+        "{f:#?}"
+    );
+}
+
+#[test]
+fn a_module_entry_that_names_nothing_fails() {
+    let crates = [
+        fake_files("core", &[("lib.rs", false, false), ("log.rs", false, true)]),
+        fake_files("both", &[("lib.rs", false, false), ("log.rs", false, true)]),
+    ];
+    let allowed = [
+        "core::log",
+        "core::gone",
+        "nobody::log",
+        "both",
+        "both::log",
+    ]
+    .map(String::from);
+    let f = check(&crates, &allowed);
+    assert_eq!(f.len(), 3, "{f:#?}");
+    assert!(f[0].starts_with("core::gone: listed in"), "{f:#?}");
+    assert!(f[0].contains("no top-level module gone"), "{f:#?}");
+    assert!(f[1].starts_with("nobody::log: listed in"), "{f:#?}");
+    assert!(f[2].starts_with("both::log: listed in"), "{f:#?}");
+    assert!(f[2].contains("listed whole as well"), "{f:#?}");
 }
 
 #[test]
