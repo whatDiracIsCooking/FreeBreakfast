@@ -1,5 +1,12 @@
 //! The host integrals' pool: a rayon pool of a fixed size, whose threads are
-//! joined when it drops.
+//! joined when it drops (`docs/programming_model.md`, "CPU workers").
+//!
+//! Nothing in the C++ tree is ported here. This crate starts the threads;
+//! the four host integral crates only submit rayon tasks, which run on
+//! whichever pool they are called in. It depends on rayon alone, so it
+//! links no library.
+
+#![forbid(unsafe_code)]
 
 use std::thread::JoinHandle;
 
@@ -9,20 +16,23 @@ use std::thread::JoinHandle;
 /// global pool, which is never built. Dropping the pool joins its threads,
 /// so none outlives it.
 ///
-/// It lives here because only the four host integral crates may name rayon
-/// (`docs/programming_model.md`, "CPU workers"), and this one is already a
-/// dependency of another of them; `fb-steps` makes one in setup, of
-/// `[resources] host_threads` threads.
+/// `fb-steps` makes one in setup, of `[resources] host_threads` threads,
+/// and the bus owns it.
 ///
 /// ```
-/// use fb_basis::BasisSet;
-/// use fb_integrals_df_metric::{HostPool, metric_into};
+/// use fb_core_host_pool::HostPool;
+/// use rayon::prelude::*;
 ///
 /// let pool = HostPool::new(2).unwrap();
 /// assert_eq!(pool.threads(), 2);
-/// let aux = BasisSet::new(Vec::new());
-/// let mut m: [f64; 0] = [];
-/// pool.install(|| metric_into(&aux, &mut m));
+/// // A rayon task started inside `install` runs on the pool's threads.
+/// let names: Vec<String> = pool.install(|| {
+///     (0..8)
+///         .into_par_iter()
+///         .map(|_| std::thread::current().name().unwrap().to_owned())
+///         .collect()
+/// });
+/// assert!(names.iter().all(|n| n.starts_with("host-integrals-")));
 /// ```
 pub struct HostPool {
     /// `None` only while dropping, so the threads can be told to end before

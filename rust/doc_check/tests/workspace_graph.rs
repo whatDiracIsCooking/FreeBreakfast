@@ -1304,7 +1304,7 @@ fn unused_dependencies_fail_and_used_ones_pass() {
 const POOL_CRATES: &[(&str, &str)] = &[
     (
         "rayon",
-        "a work-stealing scheduler, the host integral crates' alone",
+        "a work-stealing scheduler, the host integrals' alone",
     ),
     ("rayon-core", "rayon's pool itself"),
     (
@@ -1347,12 +1347,14 @@ const POOL_CRATES: &[(&str, &str)] = &[
     ),
 ];
 
-/// The members that may name rayon: the host integral crates, which run
-/// on rayon's threads, called from inside one step
+/// The members that may name rayon: the pool crate, which starts the host
+/// integrals' threads, and the host integral crates, which only submit
+/// tasks to them, called from inside one step
 /// (`docs/programming_model.md`, "CPU workers": "The host integrals run on
 /// rayon, and nothing else does"). A crate above them reaches rayon only
 /// through them.
 const RAYON_MEMBERS: &[&str] = &[
+    "fb-core-host-pool",
     "fb-integrals-df-metric",
     "fb-integrals-s-overlap-host",
     "fb-integrals-t-kinetic-host",
@@ -1403,11 +1405,12 @@ fn no_member_depends_on_a_thread_pool_crate() {
 /// rayon itself fails, and so does a pool a listed crate reaches another
 /// way.
 #[test]
-fn rayon_passes_only_through_a_host_integral_crate() {
+fn rayon_passes_only_through_a_listed_crate() {
     let g = graph(
         &[
+            ("fb-core-host-pool", &["rayon"]),
             ("fb-integrals-df-metric", &["rayon", "some-io"]),
-            ("fb-step", &["fb-integrals-df-metric"]),
+            ("fb-step", &["fb-core-host-pool", "fb-integrals-df-metric"]),
             ("fb-other", &["rayon"]),
             ("some-io", &["tokio"]),
             ("rayon", &["rayon-core"]),

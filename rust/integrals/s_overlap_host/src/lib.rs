@@ -22,7 +22,7 @@
 //! values. Only the shell pairs `A >= B` are computed, one rayon task per
 //! center, whose rows are one contiguous slice of the triangle
 //! (the pool it is called in sets the thread count: a step's
-//! `fb_integrals_df_metric::HostPool`, or rayon's global one by `RAYON_NUM_THREADS`).
+//! `fb_core_host_pool::HostPool`, or rayon's global one by `RAYON_NUM_THREADS`).
 //!
 //! **Directly spherical.** [`overlap`] never forms a Cartesian integral. A
 //! column of a shell's harmonic block is a harmonic polynomial `H` of

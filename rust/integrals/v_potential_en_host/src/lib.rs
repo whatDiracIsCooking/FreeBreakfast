@@ -56,7 +56,7 @@
 //! values. Only the shell pairs `A >= B` are computed, one rayon task per
 //! pair of centers, each into a buffer of its own that one pass then copies
 //! into the triangle (the pool it is called in sets the thread count: a
-//! step's `HostPool`, or rayon's global one by `RAYON_NUM_THREADS`).
+//! step's `fb_core_host_pool::HostPool`, or rayon's global one by `RAYON_NUM_THREADS`).
 //!
 //! **Negligible pairs.** The product of two Gaussians carries
 //! `exp(-mu |A - B|²)`, and the Coulomb integral of what is left is at most

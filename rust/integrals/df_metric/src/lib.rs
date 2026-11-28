@@ -32,7 +32,7 @@
 //! values. Only the shell pairs `A >= B` are computed, one rayon task per
 //! center, whose rows are one contiguous slice of the triangle
 //! (the pool it is called in sets the thread count: a step's
-//! [`HostPool`], or rayon's global one by `RAYON_NUM_THREADS`).
+//! `fb_core_host_pool::HostPool`, or rayon's global one by `RAYON_NUM_THREADS`).
 //!
 //! **Directly spherical.** [`metric`] never forms a Cartesian integral. A
 //! column of that block is a harmonic polynomial `H` of degree `l`, and
@@ -84,7 +84,6 @@ compile_error!(
 );
 
 mod boys_series;
-mod pool;
 
 use contracts::debug_requires;
 
@@ -93,8 +92,6 @@ use std::f64::consts::PI;
 use fb_basis::{BasisSet, Shell, cartesian_powers, solid_harmonic_block};
 use fb_core_primitives::{double_factorial_odd, lower_index};
 use rayon::prelude::*;
-
-pub use pool::HostPool;
 
 /// The highest order [`boys`] reaches: two shells of `l = 10`.
 pub const BOYS_MAX_ORDER: usize = boys_series::MAX_ORDER;
