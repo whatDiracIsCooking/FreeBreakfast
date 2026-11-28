@@ -155,7 +155,10 @@ must wait on the host for part of itself splits there
 the workspace: which crates the feature uses and which will use it, and
 whether it is a crate at all. A crate boundary needs a reason, one of a
 different link footprint (link-free against linking, or a `links` key), a
-different `unsafe` status, or a clearly different set of dependents;
+different `unsafe` status, or a clearly different set of dependents (as
+the gate selects them, or over normal edges where one side's other
+dependents take it only as a test fixture), and for a test-only member
+that depends on no member and has none, being selected by different paths;
 otherwise the code is a module of the crate beside it. Every crate edge
 costs selection on every PR that touches its target, there is no umbrella
 crate, and a crate that only logs must not depend on the handle types
@@ -173,8 +176,8 @@ is listed with its reason in the check.
 **Checks.** `Dag::build` refuses a read of a step the config left out, a
 step added twice and a cycle. The workspace graph is read by a tier-3 test
 that fails when a crate's reverse dependents pass a bar, and when a crate
-declares a dependency its sources do not name. That each boundary has
-its reason is review's until its check is built.
+declares a dependency its sources do not name, and holds each member's
+reason for its boundary against the graph and the sources.
 
 ## What already exists
 

@@ -24,13 +24,18 @@
 //!   edge, but rayon and the pool crates below it through
 //!   [`RAYON_MEMBER`]'s own edge to rayon, and rustflow and the pool
 //!   crates below it through [`RUSTFLOW_MEMBER`]'s own edge to rustflow
-//!   (`docs/programming_model.md`, "CPU workers").
+//!   (`docs/programming_model.md`, "CPU workers");
+//! - a member has no entry in [`REASONS`], an entry names no member, or
+//!   an entry's claim ([`Reason`]) is not borne out by the graph, the
+//!   `unsafe` list or the path rules, and two members of one directory
+//!   family are alike in link footprint, `unsafe` status and dependents
+//!   ([`check_reasons`]; `docs/testing.md`, "Selection").
 //!
 //! Tier 3: it reads text and runs `cargo metadata`, and links nothing.
 
 #![forbid(unsafe_code)]
 
-use fb_doc_check::{code_only, is_ident};
+use fb_doc_check::{code_only, holds_unsafe, is_ident, unsafe_list};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -94,16 +99,27 @@ struct Graph {
     /// follows `cargo metadata`'s resolve graph, so the bar measures the
     /// selection the gate runs.
     deps: BTreeMap<String, BTreeSet<String>>,
+    /// [`Graph::deps`]'s normal and build edges alone: what a package's
+    /// own build needs, without the edges only its tests add.
+    normal: BTreeMap<String, BTreeSet<String>>,
+    /// The packages that declare `links` and are not from a registry: each
+    /// `-sys` member and `wwr-sys`, the native libraries of this tree's
+    /// (rayon-core's key guards against two rayons, and links nothing).
+    linking: BTreeSet<String>,
 }
 
 impl Graph {
-    /// The members that depend on `name` through member edges alone,
-    /// transitively.
-    fn reverse_dependents(&self, name: &str) -> BTreeSet<String> {
+    /// The members that depend on `name` through member edges of `edges`
+    /// ([`Graph::deps`] or [`Graph::normal`]) alone, transitively.
+    fn reverse_dependents(
+        &self,
+        edges: &BTreeMap<String, BTreeSet<String>>,
+        name: &str,
+    ) -> BTreeSet<String> {
         let mut seen = BTreeSet::new();
         let mut todo = vec![name.to_owned()];
         while let Some(n) = todo.pop() {
-            for (user, deps) in &self.deps {
+            for (user, deps) in edges {
                 if self.members.contains_key(user) && deps.contains(&n) && seen.insert(user.clone())
                 {
                     todo.push(user.clone());
@@ -162,7 +178,7 @@ fn check_bar(g: &Graph) -> Vec<String> {
         if GLOBAL.contains(&name.as_str()) {
             continue;
         }
-        let users = g.reverse_dependents(name);
+        let users = g.reverse_dependents(&g.deps, name);
         if users.len() > limit {
             let direct: Vec<String> = g
                 .deps
@@ -657,13 +673,27 @@ fn read_graph(root: &Path) -> Graph {
         );
     }
     let mut deps: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut normal: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut linking = BTreeSet::new();
     for p in graph.packages() {
+        if p.links().is_some() && p.source().is_local() {
+            linking.insert(p.name().to_owned());
+        }
         let entry = deps.entry(p.name().to_owned()).or_default();
+        let own = normal.entry(p.name().to_owned()).or_default();
         for link in p.direct_links() {
             entry.insert(link.to().name().to_owned());
+            if link.normal().is_present() || link.build().is_present() {
+                own.insert(link.to().name().to_owned());
+            }
         }
     }
-    Graph { members, deps }
+    Graph {
+        members,
+        deps,
+        normal,
+        linking,
+    }
 }
 
 #[test]
@@ -769,22 +799,29 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// A graph from `(package, its dependencies)` pairs, every package a member
-/// in `rust/<package>/` unless it is in `external`.
+/// in `rust/<package>/` unless it is in `external`, each edge a normal one,
+/// and a package declaring `links` when its name ends in `-sys`.
 fn graph(edges: &[(&str, &[&str])], external: &[&str]) -> Graph {
     let mut g = Graph {
         members: BTreeMap::new(),
         deps: BTreeMap::new(),
+        normal: BTreeMap::new(),
+        linking: BTreeSet::new(),
     };
     for (p, ds) in edges {
         if !external.contains(p) {
             g.members
                 .insert((*p).to_owned(), ((*p).to_owned(), p.ends_with("-sys")));
         }
+        if p.ends_with("-sys") {
+            g.linking.insert((*p).to_owned());
+        }
         g.deps.insert(
             (*p).to_owned(),
             ds.iter().map(|d| (*d).to_owned()).collect(),
         );
     }
+    g.normal = g.deps.clone();
     g
 }
 
@@ -975,6 +1012,8 @@ def other():
         ]
         .into(),
         deps: BTreeMap::new(),
+        normal: BTreeMap::new(),
+        linking: BTreeSet::new(),
     };
     let exists = |p: &str| ["rust/", "rust/docs/", "rust/README.md"].contains(&p);
     let kernels = [
@@ -1494,4 +1533,567 @@ fn a_pool_crate_anywhere_below_a_member_fails() {
         failures[2].contains("fb-b -> some-io -> tokio"),
         "{failures:#?}"
     );
+}
+
+/// Why a member is a crate of its own rather than a module of a neighbour
+/// (`docs/testing.md`, "Selection: the workspace graph is the selection
+/// graph"), as [`REASONS`] gives it; [`check_reasons`] holds each claim
+/// against the graph or the sources. A neighbour is a member with a direct
+/// edge to or from it, of any kind.
+#[derive(Clone, Copy, Debug)]
+enum Reason {
+    /// Its link footprint: it declares `links`, or reaches a package that
+    /// does ([`Graph::linking`]), and a neighbour's footprint differs.
+    Links,
+    /// Its `unsafe` status: it, or a top-level module of it, is on the list
+    /// of `docs/programming_model.md` ("Capabilities are enforced by
+    /// lints"), its sources hold `unsafe`, and a neighbour is not listed.
+    Unsafe,
+    /// Its dependents, over every edge as the gate selects: they differ
+    /// from those of each neighbour with its link footprint, the pair left
+    /// out of both sets. The sentence says how.
+    Dependents(&'static str),
+    /// [`Reason::Dependents`] over normal and build edges alone, neighbours
+    /// included, for a pair the gate selects together whose builds differ:
+    /// one side's dependents take the other as a test fixture only.
+    NormalDependents(&'static str),
+    /// It has no dependents and depends on no member, and a path rule of
+    /// `devtools/test.py` gives it files that lie in no crate: a test-only
+    /// member selected by paths of its own. Allowed for no other member.
+    Paths(&'static str),
+}
+
+/// Every member's [`Reason`]. A member with no entry, an entry for no
+/// member and a claim the graph or the sources do not bear out all fail.
+const REASONS: &[(&str, Reason)] = &[
+    (
+        "fb-core",
+        Reason::Dependents(
+            "the logger and the error value, which every member but the two test crates \
+             reaches, where each link-free neighbour has its own domain's few readers",
+        ),
+    ),
+    ("fb-core-gpu", Reason::Links),
+    (
+        "fb-molecule",
+        Reason::Dependents(
+            "the atoms and the molecule, which `fb-io-xyz` reads without the shells \
+             `fb-basis`'s readers need, and `fb-core`'s other readers without either",
+        ),
+    ),
+    (
+        "fb-basis",
+        Reason::NormalDependents(
+            "its normal dependents, the integrals and the atomic SCF, need the type \
+             without the compiled-in sets of `fb-io-basis`, which they take only as a \
+             test fixture",
+        ),
+    ),
+    (
+        "fb-io-basis",
+        Reason::NormalDependents(
+            "the compiled-in BSE sets, which only the two binaries build in; every other \
+             reader of a basis takes them as a test fixture",
+        ),
+    ),
+    (
+        "fb-kernel-abi",
+        Reason::Dependents(
+            "the launch statuses, read by the crates over a kernel library alone, not by \
+             `fb-core`'s many readers",
+        ),
+    ),
+    ("fb-recipes-sys", Reason::Links),
+    ("fb-integrals-sys", Reason::Links),
+    ("fb-localization-sys", Reason::Links),
+    (
+        "fb-io-xyz",
+        Reason::Dependents(
+            "the XYZ reader, read by the integrals and the binary, not by the SAD crates \
+             that read a molecule",
+        ),
+    ),
+    (
+        "fb-io-npy",
+        Reason::Dependents(
+            "the `.npy` reader and writer, read by the SAD stamps and the integrals, not \
+             by the molecule and basis crates",
+        ),
+    ),
+    (
+        "fb-io-sad",
+        Reason::Dependents(
+            "the compiled-in SAD stamps, which only the binary reads; the stamp generator \
+             computes them with `fb-sad` instead",
+        ),
+    ),
+    (
+        "fb-sad",
+        Reason::Dependents(
+            "the atomic SCF, read by the stamp generator and the stamps' reader, not by \
+             the integrals that read a basis",
+        ),
+    ),
+    (
+        "fb-tools-sad",
+        Reason::Dependents(
+            "the stamp generator, a binary nothing depends on, over crates the run reads \
+             too",
+        ),
+    ),
+    (
+        "fb-integrals-host",
+        Reason::Dependents(
+            "the host integrals and their rayon pool, which only the binary reads, over \
+             the molecule and basis crates that many read",
+        ),
+    ),
+    ("fb-integrals", Reason::Links),
+    ("fb-steps", Reason::Links),
+    (
+        "fb-device-check",
+        Reason::Paths("the bindings' checks, selected by `devtools/rust-bindings.py`"),
+    ),
+    (
+        "fb-doc-check",
+        Reason::Paths("the checks of the text, selected by `rust/docs/` and the READMEs"),
+    ),
+];
+
+/// A member's link footprint: whether it declares `links`, and the
+/// packages declaring it that it reaches through any edge.
+fn footprint(g: &Graph, name: &str) -> (bool, BTreeSet<String>) {
+    let reached = g
+        .linking
+        .iter()
+        .filter(|l| *l != name && g.path(name, l).is_some())
+        .cloned()
+        .collect();
+    (g.linking.contains(name), reached)
+}
+
+/// The members with a direct edge of `edges` to or from `name`.
+fn neighbours(
+    g: &Graph,
+    edges: &BTreeMap<String, BTreeSet<String>>,
+    name: &str,
+) -> BTreeSet<String> {
+    g.members
+        .keys()
+        .filter(|m| {
+            *m != name
+                && (edges.get(name).is_some_and(|d| d.contains(*m))
+                    || edges.get(*m).is_some_and(|d| d.contains(name)))
+        })
+        .cloned()
+        .collect()
+}
+
+/// Whether `a` and `b` have the same reverse dependents over `edges`, each
+/// set without the other.
+fn same_dependents(
+    g: &Graph,
+    edges: &BTreeMap<String, BTreeSet<String>>,
+    a: &str,
+    b: &str,
+) -> bool {
+    let mut ua = g.reverse_dependents(edges, a);
+    let mut ub = g.reverse_dependents(edges, b);
+    ua.remove(b);
+    ub.remove(a);
+    ua == ub
+}
+
+/// The boundary check's failures. `listed` holds the members the `unsafe`
+/// list names, whole or by a module; `holding` the members whose sources
+/// hold `unsafe`; `paths` the members a path rule of `devtools/test.py`
+/// gives files to. Besides each claim of `reasons`, two members of one
+/// directory family (the first component of a directory with more than
+/// one, as `core/host` and `core/gpu`) fail when their link footprints,
+/// `unsafe` statuses and dependents over every edge and over normal edges
+/// all agree, whatever their entries claim.
+fn check_reasons(
+    g: &Graph,
+    reasons: &[(&str, Reason)],
+    listed: &BTreeSet<String>,
+    holding: &BTreeSet<String>,
+    paths: &BTreeSet<String>,
+) -> Vec<String> {
+    let mut failures = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (name, reason) in reasons {
+        if !seen.insert(*name) {
+            failures.push(format!("{name}: two entries in REASONS"));
+        }
+        if !g.members.contains_key(*name) {
+            failures.push(format!("{name}: in REASONS but no member is named so"));
+            continue;
+        }
+        let near = neighbours(g, &g.deps, name);
+        let own = footprint(g, name);
+        let mut dependents = |edges: &BTreeMap<String, BTreeSet<String>>, what: &str, why: &str| {
+            if why.trim().is_empty() {
+                failures.push(format!(
+                    "{name}: claims {what}, with no sentence saying how"
+                ));
+            }
+            let near = neighbours(g, edges, name);
+            for n in near.iter().filter(|n| footprint(g, n) == own) {
+                if same_dependents(g, edges, name, n) {
+                    failures.push(format!(
+                        "{name}: claims {what}, but its dependents and {n}'s are the same, \
+                         each without the other, and so is the link footprint: the boundary \
+                         buys no selection, so one is a module of the other"
+                    ));
+                }
+            }
+        };
+        match reason {
+            Reason::Links => {
+                if !own.0 && own.1.is_empty() {
+                    failures.push(format!(
+                        "{name}: claims Links, but declares no `links` and reaches no \
+                         package that does"
+                    ));
+                } else if near.iter().all(|n| footprint(g, n) == own) {
+                    failures.push(format!(
+                        "{name}: claims Links, but every neighbour has its link footprint"
+                    ));
+                }
+            }
+            Reason::Unsafe => {
+                if !listed.contains(*name) {
+                    failures.push(format!(
+                        "{name}: claims Unsafe, but is not on the list of \
+                         docs/programming_model.md"
+                    ));
+                } else if !holding.contains(*name) {
+                    failures.push(format!(
+                        "{name}: claims Unsafe, but its sources hold no `unsafe`"
+                    ));
+                } else if near.iter().all(|n| listed.contains(n)) {
+                    failures.push(format!(
+                        "{name}: claims Unsafe, but every neighbour is on the list too"
+                    ));
+                }
+            }
+            Reason::Dependents(why) => dependents(&g.deps, "Dependents", why),
+            Reason::NormalDependents(why) => {
+                dependents(&g.normal, "NormalDependents", why);
+            }
+            Reason::Paths(why) => {
+                let users = g.reverse_dependents(&g.deps, name);
+                if !users.is_empty() {
+                    failures.push(format!(
+                        "{name}: claims Paths, allowed only a member nothing depends on, \
+                         but {} depend on it",
+                        users.into_iter().collect::<Vec<_>>().join(", ")
+                    ));
+                }
+                let uses: Vec<&str> = near
+                    .iter()
+                    .filter(|n| g.deps.get(*name).is_some_and(|d| d.contains(*n)))
+                    .map(String::as_str)
+                    .collect();
+                if !uses.is_empty() {
+                    failures.push(format!(
+                        "{name}: claims Paths, allowed only a test-only member that depends on \
+                         no member, but it depends on {}",
+                        uses.join(", ")
+                    ));
+                }
+                if !paths.contains(*name) {
+                    failures.push(format!(
+                        "{name}: claims Paths, but no path rule of devtools/test.py gives \
+                         it files"
+                    ));
+                }
+                if why.trim().is_empty() {
+                    failures.push(format!("{name}: claims Paths, with no sentence saying how"));
+                }
+            }
+        }
+    }
+    for name in g.members.keys() {
+        if !seen.contains(name.as_str()) {
+            failures.push(format!(
+                "{name}: no entry in REASONS; give the reason its crate boundary exists, or \
+                 make it a module of a neighbour"
+            ));
+        }
+    }
+    let family = |name: &str| {
+        let dir = &g.members[name].0;
+        dir.split_once('/').map(|(f, _)| f.to_owned())
+    };
+    let names: Vec<&String> = g.members.keys().collect();
+    for (i, a) in names.iter().enumerate() {
+        for b in &names[i + 1..] {
+            if family(a).is_some()
+                && family(a) == family(b)
+                && footprint(g, a) == footprint(g, b)
+                && listed.contains(*a) == listed.contains(*b)
+                && same_dependents(g, &g.deps, a, b)
+                && same_dependents(g, &g.normal, a, b)
+            {
+                failures.push(format!(
+                    "{a} and {b}: one directory family, with the same link footprint, \
+                     `unsafe` status and dependents: one is a module of the other"
+                ));
+            }
+        }
+    }
+    failures
+}
+
+#[test]
+fn every_member_states_the_reason_for_its_boundary() {
+    let root = rust_root();
+    let repo = root.parent().expect("the repository root").to_owned();
+    let g = read_graph(&root);
+    let doc = std::fs::read_to_string(root.join("docs/programming_model.md"))
+        .expect("docs/programming_model.md");
+    let listed: BTreeSet<String> = unsafe_list(&doc)
+        .iter()
+        .map(|e| e.split("::").next().unwrap_or(e).to_owned())
+        .collect();
+    let holding = read_sources(&root, &g)
+        .into_iter()
+        .filter(|c| c.files.iter().any(|(_, text)| holds_unsafe(text)))
+        .map(|c| c.name)
+        .collect();
+    let test_py = std::fs::read_to_string(repo.join("devtools/test.py")).expect("devtools/test.py");
+    let paths = parse_rules(&test_py)
+        .iter()
+        .filter_map(|r| r.target.as_deref())
+        .filter_map(|dir| {
+            g.members
+                .iter()
+                .find(|(_, (d, _))| format!("rust/{d}/") == dir)
+                .map(|(n, _)| n.clone())
+        })
+        .collect();
+    let failures = check_reasons(&g, REASONS, &listed, &holding, &paths);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A fake tree for the boundary cases, every entry of [`GOOD`] true of it:
+/// `fb-core` under everything, a linking `fb-a-sys` over `wwr-sys`, two
+/// members of the `io` family, and `fb-check`, which nothing depends on.
+fn boundary_graph() -> Graph {
+    let mut g = graph(
+        &[
+            ("fb-core", &[]),
+            ("wwr-sys", &[]),
+            ("fb-a-sys", &["fb-core", "wwr-sys"]),
+            ("fb-gpu", &["fb-a-sys", "fb-core"]),
+            ("fb-x", &["fb-core"]),
+            ("fb-y", &["fb-x", "fb-io-b", "fb-core"]),
+            ("fb-z", &["fb-x", "fb-io-b", "fb-core"]),
+            ("fb-io-a", &["fb-core"]),
+            ("fb-io-b", &["fb-core"]),
+            ("fb-run", &["fb-gpu", "fb-y", "fb-z", "fb-io-a"]),
+            ("fb-check", &[]),
+        ],
+        &["wwr-sys"],
+    );
+    for (name, dir) in [("fb-io-a", "io/a"), ("fb-io-b", "io/b")] {
+        g.members.get_mut(name).unwrap().0 = dir.to_owned();
+    }
+    g
+}
+
+/// The entries [`boundary_graph`] passes with.
+const GOOD: &[(&str, Reason)] = &[
+    ("fb-core", Reason::Unsafe),
+    ("fb-a-sys", Reason::Links),
+    ("fb-gpu", Reason::Links),
+    ("fb-x", Reason::Dependents("read by fb-y and fb-z")),
+    ("fb-y", Reason::Dependents("read by the binary")),
+    ("fb-z", Reason::Dependents("read by the binary")),
+    ("fb-io-a", Reason::Dependents("read by the binary")),
+    ("fb-io-b", Reason::Dependents("read by fb-y and fb-z")),
+    ("fb-run", Reason::Links),
+    ("fb-check", Reason::Paths("selected by its docs")),
+];
+
+/// The failures of `reasons` over [`boundary_graph`] edited by `edit`, with
+/// `fb-core` on the `unsafe` list and holding it, and a path rule giving
+/// files to `fb-check`.
+fn boundary_failures(reasons: &[(&str, Reason)], edit: &dyn Fn(&mut Graph)) -> Vec<String> {
+    let mut g = boundary_graph();
+    edit(&mut g);
+    let set = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect();
+    check_reasons(
+        &g,
+        reasons,
+        &set(&["fb-core"]),
+        &set(&["fb-core"]),
+        &set(&["fb-check"]),
+    )
+}
+
+/// [`GOOD`] with each of `changes`' members' entries replaced, or dropped
+/// for `None`.
+fn with(changes: &[(&str, Option<Reason>)]) -> Vec<(&'static str, Reason)> {
+    GOOD.iter()
+        .filter_map(|&(n, r)| match changes.iter().find(|(c, _)| *c == n) {
+            Some((_, change)) => change.map(|c| (n, c)),
+            None => Some((n, r)),
+        })
+        .collect()
+}
+
+/// Moves an edge of `from`, in both [`Graph::deps`] and [`Graph::normal`],
+/// from `old` to `new`.
+fn move_edge(g: &mut Graph, from: &str, old: &str, new: &str) {
+    for edges in [&mut g.deps, &mut g.normal] {
+        let e = edges.get_mut(from).unwrap();
+        e.remove(old);
+        e.insert(new.to_owned());
+    }
+}
+
+/// Catches the first two shapes: a member with no entry, and an entry
+/// naming no member. The fake tree's own entries pass.
+#[test]
+fn a_member_without_an_entry_or_an_entry_without_a_member_fails() {
+    let good = boundary_failures(GOOD, &|_| {});
+    assert!(good.is_empty(), "{good:#?}");
+    let mut reasons = with(&[("fb-x", None)]);
+    reasons.push(("fb-gone", Reason::Links));
+    let failures = boundary_failures(&reasons, &|_| {});
+    assert_eq!(failures.len(), 2, "{failures:#?}");
+    assert!(
+        failures[0].starts_with("fb-gone: in REASONS but no member"),
+        "{failures:#?}"
+    );
+    assert!(
+        failures[1].starts_with("fb-x: no entry in REASONS"),
+        "{failures:#?}"
+    );
+}
+
+/// Catches the third shape, each claim the graph or the sources do not
+/// bear out: `Links` for a member that reaches no `links` package,
+/// `Unsafe` for one off the list, `Dependents` against a neighbour with
+/// the same dependents (the shape that made the atom crate a module of
+/// `fb-molecule`: every dependent of `fb-x` is `fb-y` or one of `fb-y`'s),
+/// and `Paths` for a member something depends on, one that depends on a
+/// member, or one no path rule names.
+#[test]
+fn a_claim_the_graph_or_the_sources_do_not_bear_out_fails() {
+    let chain = |g: &mut Graph| move_edge(g, "fb-z", "fb-x", "fb-y");
+    /// A member, the claim it makes, the edit to the fake tree, and the
+    /// start of the failure wanted.
+    type Case<'a> = (&'a str, Reason, &'a dyn Fn(&mut Graph), &'a str);
+    let cases: [Case; 6] = [
+        (
+            "fb-io-a",
+            Reason::Links,
+            &|_| {},
+            "fb-io-a: claims Links, but declares no `links`",
+        ),
+        (
+            "fb-x",
+            Reason::Unsafe,
+            &|_| {},
+            "fb-x: claims Unsafe, but is not on the list",
+        ),
+        (
+            "fb-x",
+            Reason::Dependents("read by fb-y"),
+            &chain,
+            "fb-x: claims Dependents, but its dependents and fb-y's are the same",
+        ),
+        (
+            "fb-x",
+            Reason::Paths("x"),
+            &|_| {},
+            "fb-x: claims Paths, allowed only a member nothing depends on, but fb-run, fb-y, \
+             fb-z depend on it",
+        ),
+        (
+            "fb-run",
+            Reason::Paths("x"),
+            &|_| {},
+            "fb-run: claims Paths, allowed only a test-only member that depends on no \
+             member, but it depends on fb-gpu, fb-io-a, fb-y, fb-z",
+        ),
+        (
+            "fb-run",
+            Reason::Paths("x"),
+            &|_| {},
+            "fb-run: claims Paths, but no path rule",
+        ),
+    ];
+    for (name, reason, edit, want) in cases {
+        let failures = boundary_failures(&with(&[(name, Some(reason))]), edit);
+        assert!(
+            failures.iter().any(|f| f.starts_with(want)),
+            "{name}: wanted `{want}` in {failures:#?}"
+        );
+    }
+}
+
+/// Catches the fourth shape: two members of one directory family whose
+/// link footprints, `unsafe` statuses and dependents all agree fail
+/// whatever they claim, and pass outside one family.
+#[test]
+fn two_family_members_alike_in_every_respect_fail() {
+    let alike = |g: &mut Graph| {
+        move_edge(g, "fb-y", "fb-io-b", "fb-core");
+        move_edge(g, "fb-z", "fb-io-b", "fb-core");
+        g.deps
+            .get_mut("fb-run")
+            .unwrap()
+            .insert("fb-io-b".to_owned());
+        g.normal = g.deps.clone();
+    };
+    let failures = boundary_failures(GOOD, &alike);
+    assert_eq!(failures.len(), 1, "{failures:#?}");
+    assert!(
+        failures[0].starts_with("fb-io-a and fb-io-b: one directory family"),
+        "{failures:#?}"
+    );
+    let apart = |g: &mut Graph| {
+        alike(g);
+        g.members.get_mut("fb-io-b").unwrap().0 = "io_b".to_owned();
+    };
+    let failures = boundary_failures(GOOD, &apart);
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// A `NormalDependents` claim reads normal and build edges alone: when
+/// `fb-x`'s other dependents take `fb-io-a` only as a test fixture, the
+/// pair fails `Dependents`, which the gate's selection measures, and
+/// passes `NormalDependents`.
+#[test]
+fn normal_dependents_read_the_normal_edges() {
+    let fixture = |g: &mut Graph| {
+        for edges in [&mut g.deps, &mut g.normal] {
+            edges.get_mut("fb-io-a").unwrap().insert("fb-x".to_owned());
+        }
+        for user in ["fb-y", "fb-z"] {
+            g.deps.get_mut(user).unwrap().insert("fb-io-a".to_owned());
+        }
+    };
+    let failures = boundary_failures(GOOD, &fixture);
+    assert_eq!(failures.len(), 2, "{failures:#?}");
+    assert!(
+        failures[0].starts_with("fb-x: claims Dependents, but its dependents and fb-io-a's"),
+        "{failures:#?}"
+    );
+    let normal = with(&[
+        (
+            "fb-x",
+            Some(Reason::NormalDependents("read by fb-y and fb-z")),
+        ),
+        (
+            "fb-io-a",
+            Some(Reason::NormalDependents("a fixture of fb-y and fb-z")),
+        ),
+    ]);
+    let failures = boundary_failures(&normal, &fixture);
+    assert!(failures.is_empty(), "{failures:#?}");
 }

@@ -559,19 +559,19 @@ def test_link_free_crates_leave_out_a_linking_graph(fake_cargo: Path) -> None:
 
 def test_cargo_counts() -> None:
     lines = [
-        "     Running unittests src/lib.rs (/t/debug/deps/fb_atom-0123abcd)",
+        "     Running unittests src/lib.rs (/t/debug/deps/fb_molecule-0123abcd)",
         "test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out",
         "     Running tests/xyz.rs (/t/debug/deps/xyz-4567)",
         "test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured",
         "     Running tests/threads.rs (/t/debug/deps/threads-89ab)",
         "threads: ok",
-        "   Doc-tests fb_atom",
+        "   Doc-tests fb_molecule",
         "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
         "     Running tests/last.rs (/t/debug/deps/last-cdef)",
     ]
     rows, totals = gates.cargo_counts(lines)
     assert rows == [
-        "fb_atom unittests src/lib.rs: 14 passed, 0 failed, 1 ignored",
+        "fb_molecule unittests src/lib.rs: 14 passed, 0 failed, 1 ignored",
         "xyz tests/xyz.rs: 6 passed, 1 failed, 0 ignored",
         "threads tests/threads.rs: no libtest counts (harness = false, or died)",
         "last tests/last.rs: no libtest counts (harness = false, or died)",
@@ -670,7 +670,7 @@ def _package(name: str, path: str, links: str | None = None) -> dict:
 
 # A workspace shaped like rust/'s: log below wwr; arena and thread_pool on
 # wwr; planner on both; pipeline-config on planner; recipes-sys and
-# integrals-sys on wwr-sys, with wwr a dev-dependency; atom on log alone.
+# integrals-sys on wwr-sys, with wwr a dev-dependency; molecule on log alone.
 _META = {
     "workspace_root": "/ws/rust",
     "workspace_members": [
@@ -683,7 +683,7 @@ _META = {
         "fb-steps",
         "fb-recipes-sys",
         "fb-integrals-sys",
-        "fb-atom",
+        "fb-molecule",
         "fb-doc-check",
         "fb-device-check",
     ],
@@ -697,7 +697,7 @@ _META = {
         _package("fb-steps", "steps"),
         _package("fb-recipes-sys", "recipes/sys", "fb_recipes_kernels"),
         _package("fb-integrals-sys", "integrals/sys", "fb_integrals_kernels"),
-        _package("fb-atom", "atom"),
+        _package("fb-molecule", "molecule"),
         _package("fb-doc-check", "doc_check"),
         _package("fb-device-check", "device_check"),
         _package("wwr-sys", "../deps/wwr-sys", "wwr_capi"),
@@ -715,7 +715,7 @@ _META = {
                 "fb-steps": ["fb-core", "fb-recipes-sys"],
                 "fb-recipes-sys": ["wwr-sys", "fb-core-wwr"],
                 "fb-integrals-sys": ["wwr-sys", "fb-core-wwr"],
-                "fb-atom": ["fb-core"],
+                "fb-molecule": ["fb-core"],
                 "fb-doc-check": [],
                 "fb-device-check": [],
                 "wwr-sys": [],
@@ -756,7 +756,7 @@ _LINKING = {
         (["rust/integrals/sys/src/lib.rs"], {"fb-integrals-sys"}),
         # Through a link-free crate: log has no tier 4 of its own.
         (["rust/core/host/src/log.rs"], _LINKING),
-        (["rust/atom/src/lib.rs"], set()),
+        (["rust/molecule/src/lib.rs"], set()),
         # The path rules: kernels are their module's -sys crate's, and so
         # its reverse dependents' (no library links another); docs and the
         # bindings generator are tier-3 crates'; the examples are the
