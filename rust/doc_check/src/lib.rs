@@ -377,7 +377,11 @@ pub fn workspace_sources() -> Vec<(String, String)> {
 }
 
 /// Every `.rs` under `dir`, `target/` excluded, into `out`.
-fn rust_files(dir: &Path, out: &mut BTreeSet<PathBuf>) {
+///
+/// # Panics
+///
+/// If a directory entry under `dir` cannot be read.
+pub fn rust_files(dir: &Path, out: &mut BTreeSet<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
