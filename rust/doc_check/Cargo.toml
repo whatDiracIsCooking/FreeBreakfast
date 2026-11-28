@@ -8,8 +8,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[dependencies]
+# The manifests, parsed: `items`' crate roots, and tests/git_dependencies.rs.
+toml.workspace = true
+
 [dev-dependencies]
 # tests/workspace_graph.rs: the package graph, read through cargo metadata.
 guppy.workspace = true
-# tests/git_dependencies.rs: the manifests, parsed.
-toml.workspace = true

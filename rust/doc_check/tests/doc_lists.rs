@@ -17,11 +17,22 @@
 //!   declares `links` (`wwr-sys`, a kernel `-sys` crate) never or always; a
 //!   member that links only through its default features fails, since the
 //!   gate tests and lints one feature set.
+//! - **What each module exports**: `README.md`, "What is here", gives a row
+//!   to a crate or a module of one (its first cell's first backticked
+//!   path), and the row backticks every name the module exports
+//!   (`fb_doc_check::items::exports`: its `pub` functions, types, traits,
+//!   constants and statics, and its `pub use`s'), as an identifier of some
+//!   span or a `*` family (`FB_LAUNCH_*`); the row of a module that is not
+//!   found fails. Not held: that a method, field or key a row names still
+//!   exists, since a row lists them in prose (`Stream` with `raw`, …) with
+//!   no shape a scan can tell from an argument or a config key (#1969's
+//!   stale `wait(event)`).
 //!
 //! Tier 3: it reads text and runs `cargo metadata`, and links nothing.
 
 #![forbid(unsafe_code)]
 
+use fb_doc_check::items::{self, Crates};
 use fb_doc_check::{code_only, is_ident, rust_root, without_comments, workspace_sources};
 use guppy::graph::DependencyDirection;
 use guppy::graph::feature::StandardFeatures;
@@ -461,4 +472,121 @@ fn a_member_missing_or_misfiled_fails() {
         "{}",
         failures[2]
     );
+}
+
+/// Each row of `README.md`, "What is here", whose first cell's first
+/// backticked span is a module path (`fb_core_gpu::device`, `fb_steps`):
+/// that path, the first cell and the row's text.
+fn module_rows(section: &str) -> Vec<(&str, &str, &str)> {
+    section
+        .lines()
+        .filter_map(|row| {
+            let first = row.strip_prefix("| ")?.split(" | ").next()?;
+            let path = *backticked(first).first()?;
+            let is_path = path
+                .split("::")
+                .all(|s| !s.is_empty() && s.bytes().all(is_ident));
+            is_path.then_some((path, first, row))
+        })
+        .collect()
+}
+
+/// What the rows of `section` fail against their modules' exports: a row
+/// whose module is not found (a crate's library or a module under it; a
+/// first cell naming a binary is passed over), or an exported name that no backticked span
+/// of its row holds as an identifier (`Pending<'_, H>` holds `Pending`,
+/// `memory(physical)` holds `memory`) or as a family, a `*` standing for
+/// any run of identifier characters (`FB_LAUNCH_*`, `FB_*_MAX_MOMENTUM`).
+fn check_module_rows(section: &str, crates: &Crates) -> Vec<String> {
+    let mut failures = Vec::new();
+    for (path, first, row) in module_rows(section) {
+        let segs: Vec<&str> = path.split("::").collect();
+        // A binary's row (`fb_tools_sad`) has no library to export from.
+        if !crates.contains_key(segs[0]) && first.contains("binary") {
+            continue;
+        }
+        let Some(exported) = items::exports(&segs, crates) else {
+            failures.push(format!("`{path}`: no such module in its crate's sources"));
+            continue;
+        };
+        let named: BTreeSet<&str> = backticked(row)
+            .into_iter()
+            .flat_map(|span| {
+                span.split(|c: char| c != '*' && (!c.is_ascii() || !is_ident(c as u8)))
+            })
+            .filter(|w| !w.is_empty())
+            .collect();
+        let missing: Vec<_> = exported
+            .iter()
+            .filter(|e| !named.iter().any(|w| matches_family(w, e)))
+            .collect();
+        if !missing.is_empty() {
+            failures.push(format!(
+                "`{path}`: exports {missing:?}, which its row does not name"
+            ));
+        }
+    }
+    failures
+}
+
+#[test]
+fn readme_names_every_export_of_each_module_row() {
+    let readme = std::fs::read_to_string(rust_root().join("README.md")).unwrap();
+    let crates = items::crates();
+    let section = raw_section(&readme, "What is here");
+    let rows = module_rows(section);
+    assert!(
+        rows.iter().any(|&(p, _, _)| p == "fb_core_gpu::device"),
+        "README.md, \"What is here\": no `fb_core_gpu::device` row among {:?}",
+        rows.iter().map(|r| r.0).collect::<Vec<_>>()
+    );
+    let failures = check_module_rows(section, &crates);
+    assert!(
+        failures.is_empty(),
+        "README.md, \"What is here\":\n{}",
+        failures.join("\n")
+    );
+}
+
+/// The negative control: the device row as written passes; without
+/// `ForkStream`, the export #1969 found missing, it fails naming it; and
+/// with its module renamed in the first cell it fails as not found, so a
+/// renamed crate cannot pass its row over.
+#[test]
+fn a_row_missing_an_export_fails() {
+    let readme = std::fs::read_to_string(rust_root().join("README.md")).unwrap();
+    let crates = items::crates();
+    let section = raw_section(&readme, "What is here");
+    let (_, _, row) = module_rows(section)
+        .into_iter()
+        .find(|&(p, _, _)| p == "fb_core_gpu::device")
+        .unwrap();
+    assert!(check_module_rows(row, &crates).is_empty());
+    let dropped = row.replace("`ForkStream`", "a fork stream");
+    let failures = check_module_rows(&dropped, &crates);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].contains("\"ForkStream\""), "{failures:?}");
+    let renamed = row.replacen("`fb_core_gpu::device`", "`fb_core_device`", 1);
+    let failures = check_module_rows(&renamed, &crates);
+    assert!(failures[0].contains("no such module"), "{failures:?}");
+}
+
+/// Whether the word `pattern`, each `*` in it any run of identifier
+/// characters, is the whole of `name`.
+fn matches_family(pattern: &str, name: &str) -> bool {
+    match pattern.split_once('*') {
+        None => pattern == name,
+        Some((head, tail)) => name
+            .strip_prefix(head)
+            .is_some_and(|rest| (0..=rest.len()).any(|i| matches_family(tail, &rest[i..]))),
+    }
+}
+
+/// The text of `## heading` in `doc`, up to the next `## `, its lines kept.
+fn raw_section<'a>(doc: &'a str, heading: &str) -> &'a str {
+    let start = doc
+        .find(&format!("\n## {heading}\n"))
+        .unwrap_or_else(|| panic!("no section \"{heading}\""));
+    let body = &doc[start + 1..];
+    &body[..body[3..].find("\n## ").map_or(body.len(), |e| e + 3)]
 }
