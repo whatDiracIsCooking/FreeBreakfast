@@ -11,7 +11,7 @@
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{
-    DeviceBuf, DeviceTenant, HostPart, Lease, PinnedBuf, PinnedTenant, ScratchBuf, Span,
+    DeviceBuf, DeviceScratch, DeviceTenant, Lease, PinnedBuf, PinnedScratch, PinnedTenant, Span,
 };
 use fb_core_gpu::device::{
     ForkStream, GpuResources, Pending, Stream, part, part_mut, wwr_blas_diag_type,
@@ -57,17 +57,17 @@ struct Records<'a> {
     d: &'a EriDims,
     /// The aux records on the device, and each aux shell's record range,
     /// first function, and the shells of each momentum.
-    aux: ScratchBuf<'a, f64>,
+    aux: DeviceScratch<'a, f64>,
     aux_rec: Vec<i32>,
     aux_sph: Vec<i32>,
     aux_of_l: Vec<Vec<usize>>,
     /// Each class's first pair, and the record prefix and diagonal flag of
     /// every pair, the cells' fields.
     first_pair: Vec<usize>,
-    prefix: HostPart<'a, i32>,
-    diagonal: HostPart<'a, i32>,
+    prefix: PinnedScratch<'a, i32>,
+    diagonal: PinnedScratch<'a, i32>,
     /// Each class's records on the device.
-    rec_f: Vec<ScratchBuf<'a, f64>>,
+    rec_f: Vec<DeviceScratch<'a, f64>>,
     /// Whether the screen keeps each shell pair.
     kept: Vec<bool>,
 }
@@ -157,8 +157,8 @@ fn upload_shells<'a>(
     d: &EriDims,
     basis: &BasisSet,
     s0: &Stream,
-    (mut shells, mut h_shells): (ScratchBuf<'a, f64>, HostPart<'_, f64>),
-) -> Result<ScratchBuf<'a, f64>> {
+    (mut shells, mut h_shells): (DeviceScratch<'a, f64>, PinnedScratch<'_, f64>),
+) -> Result<DeviceScratch<'a, f64>> {
     let (n_shell, n_prim) = (d.n_shell, d.n_prim);
     let mut prim = 0;
     for (s, shell) in basis.shells().iter().enumerate() {
@@ -188,8 +188,8 @@ fn upload_aux<'a>(
     d: &EriDims,
     aux: &BasisSet,
     s0: &Stream,
-    (mut aux_dev, mut h_aux): (ScratchBuf<'a, f64>, HostPart<'_, f64>),
-) -> Result<(ScratchBuf<'a, f64>, Vec<i32>, Vec<i32>, Vec<Vec<usize>>)> {
+    (mut aux_dev, mut h_aux): (DeviceScratch<'a, f64>, PinnedScratch<'_, f64>),
+) -> Result<(DeviceScratch<'a, f64>, Vec<i32>, Vec<i32>, Vec<Vec<usize>>)> {
     let n_aux_rec = d.n_aux_prim;
     let mut aux_rec = Vec::new();
     let mut aux_sph = Vec::new();
@@ -219,7 +219,7 @@ fn upload_aux<'a>(
 fn pair_tables(
     d: &EriDims,
     basis: &BasisSet,
-    tables: &mut [HostPart<'_, i32>],
+    tables: &mut [PinnedScratch<'_, i32>],
     (prefix, diagonal): (&mut [i32], &mut [i32]),
 ) -> Vec<usize> {
     let n_shell = d.n_shell;

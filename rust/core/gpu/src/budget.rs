@@ -38,9 +38,9 @@
 //!
 //! // `a`'s run is lent its region, and carves its tenant from it.
 //! let lease = ledger.lease("a");
-//! let mut part = lease.pinned(0, span);
-//! part.fill(1.0);
-//! assert_eq!(part.len(), 1024);
+//! let mut tenant = lease.pinned(0, span);
+//! tenant.fill(1.0);
+//! assert_eq!(tenant.len(), 1024);
 //! ```
 //!
 //! No step holds a `Budget` in execute mode: `run` is never given one, and
@@ -64,7 +64,7 @@ mod tests;
 
 pub use buffers::{DeviceBuf, HeapSlab, PinnedBuf, Plain};
 pub(crate) use host::host_available;
-pub use lease::{HostPart, Layout, Lease, ScratchBuf, Span};
+pub use lease::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 pub use ledger::{Budget, Ledger, RegionInfo};
 pub use record::{AllocationRecord, RECORD_THRESHOLD};
 pub use tenant::{DeviceTenant, PinnedTenant};

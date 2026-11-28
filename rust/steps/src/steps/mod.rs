@@ -15,7 +15,7 @@ mod scf_open;
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Status};
 use fb_core::le;
-use fb_core_gpu::budget::{DeviceBuf, HostPart, Layout, Span};
+use fb_core_gpu::budget::{DeviceBuf, Layout, PinnedScratch, Span};
 use fb_core_gpu::device::Pending;
 use fb_core_gpu::flow::StepStreams;
 
@@ -53,7 +53,7 @@ pub(crate) fn unpack_lower_in_place(n: usize, full: &mut [f64]) {
 /// A host step's copies: its staged bytes into `dsts[gpu]` on each `gpu`
 /// in turn, on the step's stream there, under one token: the first is an
 /// upload, each later one joins it ([`Pending::and_upload`]), so one
-/// staging serves every GPU. The token is dropped: the staged part is a
+/// staging serves every GPU. The token is dropped: the staged bytes are a
 /// tenant of the step's lease, carved until the lease drops after the
 /// wrapper's step-end sync, so its leak costs nothing. On a host-backed
 /// plan, with no device behind the GPUs, the bytes go straight into each
@@ -66,10 +66,10 @@ pub(crate) fn unpack_lower_in_place(n: usize, full: &mut [f64]) {
 pub(crate) fn upload(
     streams: &StepStreams,
     dsts: &mut [DeviceBuf<f64>],
-    staged: HostPart<'_, f64>,
+    staged: PinnedScratch<'_, f64>,
 ) -> Status {
-    // The staged part while no copy holds it, then the copies' token.
-    let mut held: std::result::Result<Pending<'_, HostPart<'_, f64>>, HostPart<'_, f64>> =
+    // The staged tenant while no copy holds it, then the copies' token.
+    let mut held: std::result::Result<Pending<'_, PinnedScratch<'_, f64>>, PinnedScratch<'_, f64>> =
         Err(staged);
     for (gpu, dst) in dsts.iter_mut().enumerate() {
         let stream = streams

@@ -445,6 +445,7 @@ documents.
 | **slab** | One allocation of one kind on one GPU (or the host): a `HeapSlab<T>`, an `Output`'s buffer, or the scratch slab the final node packs |
 | **region** | One step's part of the scratch slab, at an offset fixed by the final node |
 | **layout** | A step's function from `Dims` and its options to the offsets of its **tenants**, the pieces its region holds |
+| **tenant** | One typed piece a region or an `Output`'s buffer holds, carved by a `Span` of a layout. Its type is named by kind, then home: a lease's are `DeviceScratch` and `PinnedScratch`, an `Output` buffer's `DeviceTenant` and `PinnedTenant`. Never called a part: a part is a borrowed run of a device slice (`Part`, `PartMut`) |
 | **lease** | The borrow of its region that `run` receives, for the length of `run` |
 | **closure** | The DAG's transitive closure: which steps a path orders. Two regions may overlap only if the closure orders their steps |
 | **lower bound** | The heaviest set of mutually unordered scratch declarations: no packing does better |
