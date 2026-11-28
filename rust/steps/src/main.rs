@@ -20,7 +20,7 @@
 //! buffer, which needs a live handle to query and is reported as zero.
 //!
 //! `--devices 0,1` overrides `[resources] devices` (a device named twice is
-//! two logical GPUs on it), `--threads N` `[resources] threads`, and
+//! two logical GPUs on it), `--threads N` `[resources] host_task_threads`, and
 //! `--mem-per-gpu-mib N` `[eri] mem_per_gpu`, converted to bytes.
 //! `--stage-sync` sets `[scf] stage_sync`: a sync of gpu0's stream where an
 //! SCF iteration would end a step, were it three.
@@ -85,7 +85,7 @@ fn go() -> Status {
         config.resources.devices.clone_from(devices);
     }
     if let Some(threads) = args.threads {
-        config.resources.threads = threads;
+        config.resources.host_task_threads = threads;
     }
     if let (Some(mib), Some(eri)) = (args.mem_per_gpu_mib, config.eri.as_mut()) {
         // Whole bytes: a fraction of a MiB names the least limit exactly.

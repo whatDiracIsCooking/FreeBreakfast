@@ -19,8 +19,8 @@ stage_sync = false     # a measurement, off by default: sync gpu0 where an itera
 
 [resources]            # every key optional
 devices = [0]          # the run's GPUs by device, the first gpu0; default [0]
-threads = 4            # the executor's width; default 4
-host_threads = 2       # the host integrals' pool; default the host's parallelism less threads, at least 1
+host_task_threads = 4  # the executor's width; default 4
+host_compute_threads = 2  # the host integrals' pool; default the host's parallelism less host_task_threads, at least 1
 device_cap_mib = 4096  # the device cap per GPU, MiB; default the GPU's free memory less its margin
 host_cap_mib = 8192    # the host cap, heap and pinned, MiB; default the available memory less its margin
 nan_fill = false       # test mode: fill each step's scratch with NaN before its run; default false

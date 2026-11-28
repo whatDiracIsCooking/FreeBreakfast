@@ -88,7 +88,7 @@ fn scf_options_out_of_range_are_refused() {
 
 /// The layer's executor is the run's: in `fb-steps`' sources and its
 /// example, `Executor::new` is called once, in `run`, from `[resources]
-/// threads` (`docs/programming_model.md`, "CPU workers"), outside a
+/// host_task_threads` (`docs/programming_model.md`, "CPU workers"), outside a
 /// `#[cfg(test)]` module. A second maker, or one sized otherwise, fails
 /// here.
 #[test]
@@ -127,7 +127,7 @@ fn the_run_makes_the_layers_one_executor() {
         makers,
         [(
             "src/lib.rs".to_owned(),
-            "let executor = Executor::new(config.resources.threads);".to_owned()
+            "let executor = Executor::new(config.resources.host_task_threads);".to_owned()
         )],
         "the executor is made once, in run"
     );

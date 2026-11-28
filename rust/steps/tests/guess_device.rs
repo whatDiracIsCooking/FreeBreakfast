@@ -54,7 +54,7 @@ fn a_restart_from_a_written_density_starts_converged() {
 
     // One build from the loaded D: its energy, then the loop's refusal.
     let first = config(&format!("{from}[scf]\nmax_iterations = 1\n"));
-    let threads = first.resources.threads;
+    let threads = first.resources.host_task_threads;
     let one = plan(MainBus::setup(first, Backing::Real).unwrap()).unwrap();
     let executor = Executor::new(threads);
     one.budget(&executor).unwrap();

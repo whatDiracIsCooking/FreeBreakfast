@@ -120,7 +120,7 @@ fn on_the_gfx1200() -> bool {
 /// after the second, with the device bytes its budget allocated;
 /// `converged` asks the SCF's output to have converged.
 fn readings(config: Config, converged: bool) -> ([Option<u64>; 3], u64) {
-    let executor = Executor::new(config.resources.threads);
+    let executor = Executor::new(config.resources.host_task_threads);
     let plan = plan(MainBus::setup(config, Backing::Real).unwrap()).unwrap();
     plan.budget(&executor).unwrap();
     let budgeted = amdgpu_process_vram();

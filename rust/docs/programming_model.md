@@ -499,8 +499,8 @@ rustflow (below). Each needs the FMA target feature, which the workspace's
 `.cargo/config.toml` sets for every member, so a dependent built from
 `rust/` gets it. The pool is one `fb_core_host_pool::HostPool`, its
 threads named `host-integrals-<i>`, which `fb-steps` ("The MainBus and
-its steps") starts in setup with `[resources] host_threads` threads: by
-default the host's `available_parallelism` less the executor's `threads`,
+its steps") starts in setup with `[resources] host_compute_threads` threads: by
+default the host's `available_parallelism` less the executor's `host_task_threads`,
 floored at one, and 0 refused. Every host integral call
 from a step runs inside its `install`, so rayon's global pool is never
 built, and the pool's threads are joined when the bus drops. A run's

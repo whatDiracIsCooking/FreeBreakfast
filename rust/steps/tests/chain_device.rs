@@ -201,7 +201,10 @@ fn several_gpus_give_benzenes_energy_on_one() {
             let mut config = common::chain(BENZENE.0);
             config.eri.as_mut().unwrap().mem_per_gpu = mem_per_gpu;
             config.resources.devices.clone_from(&devices);
-            (config.resources.nan_fill, config.resources.threads) = (true, threads);
+            (
+                config.resources.nan_fill,
+                config.resources.host_task_threads,
+            ) = (true, threads);
             let run = converged(config);
             let (e, iterations) = energy(&run);
             println!(
@@ -230,7 +233,10 @@ fn several_gpus_give_benzenes_energy_on_one() {
 fn the_worker_count_does_not_move_waters_energy() {
     let at = |threads: usize| {
         let mut config = common::chain(WATER.0);
-        (config.resources.threads, config.resources.nan_fill) = (threads, true);
+        (
+            config.resources.host_task_threads,
+            config.resources.nan_fill,
+        ) = (threads, true);
         converged(config)
     };
     let ((one, n1), eight) = (energy(&at(1)), at(8));

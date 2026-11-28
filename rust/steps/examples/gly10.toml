@@ -23,7 +23,7 @@ aux_basis = "cc-pvdz-jkfit"
 
 [resources]
 devices = [0]
-threads = 4
+host_task_threads = 4
 # device_cap_mib = 512   # absent: the GPU's free memory after its handles, less its margin
 # host_cap_mib = 4096    # absent: the host's available memory, less its margin
 # nan_fill = true        # test mode: every scratch lease NaN before run

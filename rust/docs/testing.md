@@ -204,7 +204,7 @@ real GPUs is named `tier5_*` ("Selecting GPU tiers in cargo").
 | A negative control | A test-only switch that removes one ordering: the event before the fit (`#[cfg(test)]` in the build), the wrapper's step-end sync (`fb-core-flow`'s `test-support` feature) | That the test for the ordering can fail: under the NaN fill the run without it gives a wrong result, and the first run's with it restored. A control whose failure depends on a race is not kept |
 | Recorded references | The first Rust path's results, run once before its crates were deleted and committed under `steps/tests/data/` with their writer, card and revision (`old_path.json`, `old_path_h2o_*.npy`; `old_path.json` names the writer and its revision) | The steps' energies, S, H and the metric against those recorded values (`recorded_device.rs`) |
 | A replay | `Run::replay` | The same energy from the carried orbitals, and the allocation count unchanged |
-| The executor's width | `[resources] threads` at 2 and at 8 | The same energy, and no starvation with workers waiting on locks |
+| The executor's width | `[resources] host_task_threads` at 2 and at 8 | The same energy, and no starvation with workers waiting on locks |
 
 **The bars are fixed by analysis and compared in one run**, as everywhere
 ("Correctness"): 1e-9 Eh between two converged energies
