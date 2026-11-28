@@ -68,12 +68,12 @@ fn refusal(f: impl FnOnce()) -> String {
         .unwrap_or_default()
 }
 
-/// A ring of two buffers over one `Output`'s pinned staging and one device
-/// buffer, as a manager's: each turn carves its slot's pinned and device
-/// tenants, writes the host end, uploads it on the slot's own stream and
-/// downloads it again into a second pinned tenant, and the slot's turn
-/// before is handed back by its tokens' sync. Four turns, every slot used
-/// twice; every byte comes back as it went.
+/// A ring of two ring buffers over one `Output`'s pinned staging and one
+/// device buffer, as a manager's: each turn carves its ring buffer's pinned
+/// and device tenants, writes the host end, uploads it on the ring buffer's
+/// own stream and downloads it again into a second pinned tenant, and the
+/// ring buffer's turn before is handed back by its tokens' sync. Four turns,
+/// every ring buffer used twice; every byte comes back as it went.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_ring_of_two_round_trips_bytes_through_tenants() {
@@ -87,17 +87,17 @@ fn a_ring_of_two_round_trips_bytes_through_tenants() {
     let mut staging = budget.pinned::<u8>(0, pin.bytes());
     let mut buffer = budget.device::<u8>(0, dev.bytes());
     let streams = [Stream::new(0), Stream::new(0)];
-    type Slot<'s> = (
+    type Flight<'s> = (
         Pending<'s, PinnedTenant<f64>>,
         Pending<'s, PinnedTenant<f64>, false>,
         DeviceTenant<f64>,
     );
-    let mut slots: [Option<Slot<'_>>; 2] = [None, None];
+    let mut ring: [Option<Flight<'_>>; 2] = [None, None];
     for turn in 0..4 {
         let s = turn % 2;
-        // The slot's turn before: its tokens' sync hands its tenants back,
+        // The ring buffer's turn before: its tokens' sync hands its tenants back,
         // and dropping them clears their record.
-        if let Some((upload, download, _device)) = slots[s].take() {
+        if let Some((upload, download, _device)) = ring[s].take() {
             let (_up, back) = (upload.sync().unwrap(), download.sync().unwrap());
             let want: Vec<f64> = (0..N).map(|i| (turn - 2) as f64 * 1e3 + i as f64).collect();
             assert!(
@@ -117,10 +117,10 @@ fn a_ring_of_two_round_trips_bytes_through_tenants() {
         let download = streams[s]
             .download(staging.tenant(&down[s]), &device)
             .unwrap();
-        slots[s] = Some((upload, download, device));
+        ring[s] = Some((upload, download, device));
     }
-    for (s, slot) in slots.into_iter().enumerate() {
-        let (upload, download, _device) = slot.unwrap();
+    for (s, flight) in ring.into_iter().enumerate() {
+        let (upload, download, _device) = flight.unwrap();
         drop(upload.sync().unwrap());
         let back = download.sync().unwrap();
         let turn = 2 + s;

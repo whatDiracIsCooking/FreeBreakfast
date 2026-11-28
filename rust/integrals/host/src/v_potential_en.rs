@@ -155,7 +155,7 @@ struct ShellData {
     primitives: Vec<(f64, f64)>,
     /// Each primitive's exponent's place in its [`Center`]'s distinct
     /// exponents; set by [`centers`].
-    slots: Vec<usize>,
+    places: Vec<usize>,
     /// The smallest exponent.
     min_exponent: f64,
     /// The largest `|c|`.
@@ -178,7 +178,7 @@ impl ShellData {
             row0: basis.ao_offset_sphe(index as u32) as usize,
             min_exponent: primitives.iter().fold(f64::INFINITY, |m, p| m.min(p.0)),
             max_coefficient: primitives.iter().fold(0.0, |m, p| m.max(p.1.abs())),
-            slots: Vec::new(),
+            places: Vec::new(),
             primitives,
         }
     }
@@ -215,7 +215,7 @@ struct Center {
 }
 
 /// The shells of `data` grouped into [`Center`]s, in order, each shell's
-/// [`ShellData::slots`] set to its center's exponents.
+/// [`ShellData::places`] set to its center's exponents.
 fn centers(data: &mut [ShellData]) -> Vec<Center> {
     let mut out: Vec<Center> = Vec::new();
     for (index, shell) in data.iter_mut().enumerate() {
@@ -229,7 +229,7 @@ fn centers(data: &mut [ShellData]) -> Vec<Center> {
             }),
         }
         let center = out.last_mut().expect("just pushed");
-        shell.slots = shell
+        shell.places = shell
             .primitives
             .iter()
             .map(|&(a, _)| {
@@ -393,7 +393,7 @@ struct Scratch {
     e: [Vec<f64>; 3],
     /// One nucleus's Hermite Coulomb integrals.
     table: HermiteCoulomb,
-    /// The pair of centers' distinct primitive pairs, `a`'s slot by `b`'s.
+    /// The pair of centers' distinct primitive pairs, `a`'s place by `b`'s.
     pairs: Vec<PrimitivePair>,
     /// Every distinct primitive pair's `W_tuv = -sum_C Z_C R_tuv`,
     /// `t + u + v <= order`, at `offset + (t * d + u) * d + v`,
@@ -470,12 +470,12 @@ fn center_pair(
             continue;
         }
         let order = a.l + b.l;
-        for (&(ax, c_a), &slot_a) in a.primitives.iter().zip(&a.slots) {
-            for (&(bx, c_b), &slot_b) in b.primitives.iter().zip(&b.slots) {
+        for (&(ax, c_a), &place_a) in a.primitives.iter().zip(&a.places) {
+            for (&(bx, c_b), &place_b) in b.primitives.iter().zip(&b.places) {
                 let p = ax + bx;
                 let scale = charge_sum * 2.0 * PI / p * (c_a * c_b).abs();
                 if !is_negligible(ax * bx / p, r2, order, scale) {
-                    let pair = &mut pairs[slot_a * nb + slot_b];
+                    let pair = &mut pairs[place_a * nb + place_b];
                     pair.order = Some(pair.order.map_or(order, |o| o.max(order)));
                 }
             }
@@ -484,9 +484,12 @@ fn center_pair(
 
     // Each one's W, every nucleus summed in.
     w.clear();
-    for (slot, pair) in pairs.iter_mut().enumerate() {
+    for (place, pair) in pairs.iter_mut().enumerate() {
         let Some(order) = pair.order else { continue };
-        let (ax, bx) = (center_a.exponents[slot / nb], center_b.exponents[slot % nb]);
+        let (ax, bx) = (
+            center_a.exponents[place / nb],
+            center_b.exponents[place % nb],
+        );
         let p = ax + bx;
         pair.p = p;
         pair.at = [0, 1, 2].map(|k| (ax * at_a[k] + bx * at_b[k]) / p);
@@ -526,15 +529,15 @@ fn center_pair(
         let (nca, ncb) = (va.ncart(), vb.ncart());
         let cartesian = &mut cartesian[..nca * ncb];
         cartesian.fill(0.0);
-        for (&(ax, c_a), &slot_a) in a.primitives.iter().zip(&a.slots) {
-            for (&(bx, c_b), &slot_b) in b.primitives.iter().zip(&b.slots) {
+        for (&(ax, c_a), &place_a) in a.primitives.iter().zip(&a.places) {
+            for (&(bx, c_b), &place_b) in b.primitives.iter().zip(&b.places) {
                 let p = ax + bx;
                 let coefficient = c_a * c_b;
                 let scale = charge_sum * 2.0 * PI / p * coefficient.abs();
                 if is_negligible(ax * bx / p, r2, order, scale) {
                     continue;
                 }
-                let pair = &pairs[slot_a * nb + slot_b];
+                let pair = &pairs[place_a * nb + place_b];
                 let side = pair.order.expect("asked for above") + 1;
                 let w = &w[pair.offset..pair.offset + side * side * side];
                 let weight = coefficient * pair.prefactor;

@@ -65,7 +65,7 @@ module's crate, and the questions below are asked of that step.
 `run` enqueues and the wrapper syncs, so a step makes no host sync of its
 own but at the three sites [`gpu_layer.md`](gpu_layer.md) ("The v0.0.4
 runtime") names: a solver's flag after its last enqueue, a ring's wait on
-one slot's copy, and a loop's read of its turn's scalars. A step that fans
+one ring buffer's copy, and a loop's read of its turn's scalars. A step that fans
 out across GPUs, or has streams of its own, joins them before `run`
 returns. It relies on nothing its scratch held on entry, which the NaN
 fill tests, and on nothing a replay did not carry in an `Output`.

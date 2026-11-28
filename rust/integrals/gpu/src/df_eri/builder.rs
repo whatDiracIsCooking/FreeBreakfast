@@ -413,8 +413,8 @@ fn ring(
     let (d, depth) = (records.d, streams.len());
     let q = d.n_aux;
     let ring = ring_layout(d, width, depth);
-    let mut slot_dev: Vec<_> = ring
-        .slots
+    let mut buffer_dev: Vec<_> = ring
+        .buffers
         .iter()
         .map(|s| {
             let cells_len = ring.r.0[s.cells] / size_of::<i32>();
@@ -432,7 +432,7 @@ fn ring(
     );
     let mut in_flight: Vec<Option<Flight<'_>>> = (0..depth).map(|_| None).collect();
     let mut h_batches: Vec<Option<PinnedTenant<f64>>> = ring
-        .slots
+        .buffers
         .iter()
         .map(|s| {
             let len = ring.p.0[s.h_batch] / size_of::<f64>();
@@ -459,14 +459,14 @@ fn ring(
     order.sort_by_key(|b| std::cmp::Reverse(stack_rank(&d.classes[b.class])));
     for (turn, batch) in order.into_iter().enumerate() {
         let s = turn % depth;
-        let slot = &streams[s];
-        let stream = slot.stream();
+        let fork = &streams[s];
+        let stream = fork.stream();
         if let Some(flight) = in_flight[s].take() {
             h_batches[s] = Some(land(flight, &mut rows)?);
         }
         let cols = batch.cols(d);
-        let (cells, tensor) = &mut slot_dev[s];
-        let h_cells = (&ring.p, &ring.slots[s].h_cells[..]);
+        let (cells, tensor) = &mut buffer_dev[s];
+        let h_cells = (&ring.p, &ring.buffers[s].h_cells[..]);
         let uploads = launch(
             records,
             batch,
@@ -475,15 +475,17 @@ fn ring(
             h_cells,
             (cells, tensor),
         )?;
-        fit((&mut *gpu, l), slot, tensor, (q, cols))?;
-        let h_batch = h_batches[s].take().expect("the slot's pinned end is home");
+        fit((&mut *gpu, l), fork, tensor, (q, cols))?;
+        let h_batch = h_batches[s]
+            .take()
+            .expect("the ring buffer's pinned end is home");
         let down = stream.download(h_batch, &part(tensor, 0, q * cols))?;
         in_flight[s] = Some((*batch, down, uploads));
     }
     for flight in in_flight.into_iter().flatten() {
         drop(land(flight, &mut rows)?);
     }
-    drop((h_batches, slot_dev));
+    drop((h_batches, buffer_dev));
     Ok(())
 }
 
@@ -562,16 +564,16 @@ fn launch<'s>(
 
 /// One batch's fit, in place, on the GPU's stream: B ← L⁻¹ B over its
 /// `cols` columns of `tensor`, `q` rows each, the tree's own blocked solve,
-/// after its ring buffer's `slot` is joined into the GPU's stream behind
-/// its kernels; then the slot is forked from the GPU's stream behind the
+/// after its ring buffer's `fork` is joined into the GPU's stream behind
+/// its kernels; then the ring buffer is forked from the GPU's stream behind the
 /// fit, so its download comes after it.
 fn fit(
     (gpu, l): (&mut GpuResources, &DeviceBuf<f64>),
-    slot: &ForkStream,
+    fork: &ForkStream,
     tensor: &mut DeviceTenant<f64>,
     (q, cols): (usize, usize),
 ) -> Result<()> {
-    slot.record_join()?;
+    fork.record_join()?;
     // A dependent's negative control alone removes the wait (feature
     // `test-support`).
     #[cfg(feature = "test-support")]
@@ -579,7 +581,7 @@ fn fit(
     #[cfg(not(feature = "test-support"))]
     let keep = true;
     if keep {
-        slot.join_into(gpu.stream())?;
+        fork.join_into(gpu.stream())?;
     }
     let mut fitted = part_mut(tensor, 0, q * cols);
     gpu.trsm(
@@ -596,6 +598,6 @@ fn fit(
         q as i32,
     )?;
     // The download, on the ring buffer's stream, after the fit.
-    slot.fork_from(gpu.stream())?;
+    fork.fork_from(gpu.stream())?;
     Ok(())
 }

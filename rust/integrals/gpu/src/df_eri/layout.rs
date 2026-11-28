@@ -44,7 +44,7 @@ impl Regions {
 }
 
 /// A ring buffer of the build: its regions.
-pub(crate) struct RingSlot {
+pub(crate) struct RingBuffer {
     pub(crate) cells: usize,
     pub(crate) batch: usize,
     pub(crate) h_batch: usize,
@@ -57,7 +57,7 @@ pub(crate) struct RingSlot {
 pub(crate) struct RingLayout {
     pub(crate) r: Regions,
     pub(crate) p: Regions,
-    pub(crate) slots: Vec<RingSlot>,
+    pub(crate) buffers: Vec<RingBuffer>,
 }
 
 /// The pairs of class `c` in one batch of `w` pair columns.
@@ -72,8 +72,8 @@ pub(crate) fn ring_layout(d: &EriDims, w: usize, depth: usize) -> RingLayout {
     let cells_of = |n_shells: usize| classes.clone().map(|c| per(c) * n_shells).max();
     let all_cells = cells_of(d.n_aux_shell).unwrap_or(0);
     let (mut r, mut p) = (Regions::default(), Regions::default());
-    let slots = (0..depth)
-        .map(|_| RingSlot {
+    let buffers = (0..depth)
+        .map(|_| RingBuffer {
             cells: r.add::<i32>(CELL_FIELDS * all_cells),
             batch: r.add::<f64>(d.n_aux * columns.unwrap_or(0)),
             h_batch: p.add::<f64>(d.n_aux * columns.unwrap_or(0)),
@@ -84,7 +84,7 @@ pub(crate) fn ring_layout(d: &EriDims, w: usize, depth: usize) -> RingLayout {
                 .collect(),
         })
         .collect();
-    RingLayout { r, p, slots }
+    RingLayout { r, p, buffers }
 }
 
 /// The ERI buffer and its staging during a J/K pass, at an aux batch width

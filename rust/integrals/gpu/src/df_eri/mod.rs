@@ -72,7 +72,7 @@ macro_rules! ring_wait {
     ($e:expr) => {{
         #[allow(
             clippy::disallowed_methods,
-            reason = "a manager's ring waits on one slot's copy before it reads or rewrites that slot's host end (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
+            reason = "a manager's ring waits on one ring buffer's copy before it reads or rewrites that ring buffer's host end (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
         )]
         let host = $e.sync();
         host
