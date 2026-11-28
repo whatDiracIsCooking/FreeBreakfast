@@ -16,7 +16,7 @@ use std::thread::JoinHandle;
 /// global pool, which is never built. Dropping the pool joins its threads,
 /// so none outlives it.
 ///
-/// `fb-steps` makes one in setup, of `[resources] host_threads` threads,
+/// `fb-steps` makes one in setup, of `[resources] host_compute_threads` threads,
 /// and the bus owns it.
 ///
 /// ```

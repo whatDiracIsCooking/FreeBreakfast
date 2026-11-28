@@ -522,12 +522,13 @@ pub struct ResourcesTable {
     /// gpu0, and the run's GPU count is the list's length. A device named
     /// twice is two logical GPUs on one physical device, a test facility.
     pub devices: Vec<i32>,
-    /// The executor's width.
-    pub threads: usize,
-    /// The host integrals' pool, threads beside the executor's; absent, the
-    /// host's `available_parallelism` less `threads`, floored at one. 0 is
-    /// refused.
-    pub host_threads: Option<usize>,
+    /// The executor's width: the threads that run the step DAG's tasks,
+    /// mostly blocked driving a GPU or waiting on the pool. 0 is refused.
+    pub host_task_threads: usize,
+    /// The host integrals' pool, the threads that do a task's CPU work,
+    /// beside the executor's; absent, the host's `available_parallelism`
+    /// less `host_task_threads`, floored at one. 0 is refused.
+    pub host_compute_threads: Option<usize>,
     /// The device cap per GPU, MiB; absent, the GPU's free memory after
     /// its handles exist, less its margin.
     pub device_cap_mib: Option<u64>,
@@ -547,8 +548,8 @@ impl Default for ResourcesTable {
     fn default() -> Self {
         ResourcesTable {
             devices: vec![0],
-            threads: 4,
-            host_threads: None,
+            host_task_threads: 4,
+            host_compute_threads: None,
             device_cap_mib: None,
             host_cap_mib: None,
             nan_fill: false,
@@ -848,7 +849,7 @@ pub struct Shared {
 }
 
 impl Shared {
-    /// The host integrals' pool, `[resources] host_threads` threads: a host
+    /// The host integrals' pool, `[resources] host_compute_threads` threads: a host
     /// step calls a host integral crate inside its
     /// [`install`](HostPool::install), never outside it, so rayon's global
     /// pool is never built (`docs/programming_model.md`, "CPU workers").
@@ -942,20 +943,23 @@ impl MainBus {
         let e_nuc = fb_molecule::nuclear_repulsion_energy(&molecule);
 
         let res = &config.resources;
-        if res.devices.is_empty() || res.threads == 0 || res.host_threads == Some(0) {
+        if res.devices.is_empty()
+            || res.host_task_threads == 0
+            || res.host_compute_threads == Some(0)
+        {
             return Err(Error::config(
-                "[resources] devices names a GPU, and threads and host_threads are at least 1",
+                "[resources] devices names a GPU, and host_task_threads and host_compute_threads are at least 1",
             ));
         }
-        let host_threads = res.host_threads.unwrap_or_else(|| {
+        let host_compute_threads = res.host_compute_threads.unwrap_or_else(|| {
             std::thread::available_parallelism()
                 .map_or(1, usize::from)
-                .saturating_sub(res.threads)
+                .saturating_sub(res.host_task_threads)
                 .max(1)
         });
-        let host_pool = HostPool::new(host_threads).map_err(|e| {
+        let host_pool = HostPool::new(host_compute_threads).map_err(|e| {
             Error::io(format!(
-                "cannot start the host integrals' {host_threads} threads: {e}"
+                "cannot start the host integrals' {host_compute_threads} threads: {e}"
             ))
         })?;
         let real = backing == Backing::Real;

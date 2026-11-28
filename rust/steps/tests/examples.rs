@@ -322,9 +322,10 @@ fn refused_on_reading(name: &str, config: &str, named: &[&str]) {
     );
 }
 
-/// The old binary's keys are gone, not aliased: `[basis_set]`,
-/// `num_gpus` and `[memory]` are each an unknown key, refused naming it,
-/// the file and its line.
+/// The old keys are gone, not aliased: the old binary's `[basis_set]`,
+/// `num_gpus` and `[memory]`, and `[resources]`' `threads` and
+/// `host_threads` (now `host_task_threads` and `host_compute_threads`),
+/// are each an unknown key, refused naming it, the file and its line.
 #[test]
 fn the_old_keys_are_unknown() {
     let molecule = "[molecule]\nxyz = \"water.xyz\"\n";
@@ -351,6 +352,24 @@ fn the_old_keys_are_unknown() {
             ),
             "memory",
             6,
+        ),
+        (
+            "refused_threads",
+            format!(
+                "calculation = \"overlap\"\n{molecule}[basis]\nname = \"sto-3g\"\n[resources]\n\
+                 threads = 4\n"
+            ),
+            "threads",
+            7,
+        ),
+        (
+            "refused_host_threads",
+            format!(
+                "calculation = \"overlap\"\n{molecule}[basis]\nname = \"sto-3g\"\n[resources]\n\
+                 host_threads = 2\n"
+            ),
+            "host_threads",
+            7,
         ),
     ] {
         refused_on_reading(

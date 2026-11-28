@@ -1,8 +1,8 @@
 //! The steps use exactly the threads their config says (tier 3,
 //! `docs/programming_model.md`, "CPU workers"): water in cc-pVDZ /
 //! cc-pVDZ-JKFIT, its four host steps executed once on a host-backed plan,
-//! leave the main thread, the executor's `threads` and the host integrals'
-//! `host_threads`, and no more, so no host integral ran on rayon's global
+//! leave the main thread, the executor's `host_task_threads` and the host integrals'
+//! `host_compute_threads`, and no more, so no host integral ran on rayon's global
 //! pool; and once the plan and the executor drop, the main thread alone.
 //!
 //! No pool a linked C library opened is left either. A HIP build links
@@ -52,8 +52,8 @@ fn main() {
     let before = threads();
 
     let mut config = common::config("h2o.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
-    config.resources.threads = THREADS;
-    config.resources.host_threads = Some(HOST_THREADS);
+    config.resources.host_task_threads = THREADS;
+    config.resources.host_compute_threads = Some(HOST_THREADS);
     let bus = MainBus::setup(config, Backing::Host).unwrap();
     assert_eq!(bus.shared().host_pool().threads(), HOST_THREADS);
     let mut dag = Dag::new();

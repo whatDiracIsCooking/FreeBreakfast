@@ -140,7 +140,7 @@ fn a_run_of_no_gpu_or_no_host_thread_and_a_table_of_no_step_here_are_refused() {
     };
     assert_eq!(error.kind, ErrorKind::InvalidConfig);
     let mut config = common::config("h2o.xyz", "cc-pvdz", None);
-    config.resources.host_threads = Some(0);
+    config.resources.host_compute_threads = Some(0);
     let Err(error) = MainBus::setup(config, Backing::Dry) else {
         panic!("a host pool of no thread");
     };
@@ -728,7 +728,7 @@ fn host_steps_pass_the_record(xyz: &str) {
     let plan = dag
         .build(MainBus::setup(config, Backing::Host).unwrap())
         .unwrap();
-    let executor = Executor::new(plan.bus().shared().config.resources.threads);
+    let executor = Executor::new(plan.bus().shared().config.resources.host_task_threads);
     plan.budget(&executor).unwrap();
     plan.execute(&executor).unwrap();
 

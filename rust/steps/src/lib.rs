@@ -44,8 +44,8 @@
 //!
 //! The host steps build through the host integral crates inside
 //! [`Shared::host_pool`], the one pool beside the executor, started in setup
-//! with `[resources] host_threads` threads (by default the host's
-//! parallelism less the executor's `threads`, floored at one) and joined
+//! with `[resources] host_compute_threads` threads (by default the host's
+//! parallelism less the executor's `host_task_threads`, floored at one) and joined
 //! when the bus drops; each writes its triangle into the step's pinned
 //! staging, so no `run` allocates one of its own (`docs/programming_model.md`,
 //! "CPU workers"; `docs/memory.md`, "The budget").
@@ -171,7 +171,7 @@ impl Run {
 
 /// The run of `config`: setup on `backing`, budget mode, and, unless the
 /// backing is [`Backing::Dry`], execute mode, over the run's one executor
-/// of `[resources] threads` workers, made here and nowhere else in the
+/// of `[resources] host_task_threads` workers, made here and nowhere else in the
 /// layer (`docs/programming_model.md`, "CPU workers").
 ///
 /// A dry run is budgeted and touches no device:
@@ -192,7 +192,7 @@ impl Run {
 /// Setup's refusals, the plan's, the budget's refusal with its table, or
 /// the first failing step's error.
 pub fn run(config: Config, backing: Backing) -> Result<Run> {
-    let executor = Executor::new(config.resources.threads);
+    let executor = Executor::new(config.resources.host_task_threads);
     let start = Instant::now();
     let plan = plan(MainBus::setup(config, backing)?)?;
     let setup = start.elapsed();
