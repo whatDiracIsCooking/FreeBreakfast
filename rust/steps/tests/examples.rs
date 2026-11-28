@@ -383,6 +383,58 @@ fn the_old_keys_are_unknown() {
     }
 }
 
+/// The usage line, `src/main.rs`'s `USAGE`: the whole command line.
+const USAGE: &str = "usage: free-breakfast <config.toml> [--output DIR] [--budget-only]";
+
+/// The command line is the config, `--output DIR` and `--budget-only`
+/// (`docs/programming_model.md`, "The MainBus and its steps"): the flags
+/// that once overrode a key, an unknown flag and a second path are each
+/// refused with the usage line, `InvalidConfig`, before or after the
+/// config, and nothing is read or written.
+#[test]
+fn the_command_line_is_the_config_the_output_and_budget_only() {
+    let cwd = workdir("refused_arguments");
+    for extra in [
+        &["--devices", "0,1"][..],
+        &["--threads", "4"],
+        &["--mem-per-gpu-mib", "512"],
+        &["--stage-sync"],
+        &["--no-such-flag"],
+        &["second.toml"],
+    ] {
+        for config_first in [true, false] {
+            let config = ["config.toml"];
+            let args = if config_first {
+                [&config[..], extra]
+            } else {
+                [extra, &config[..]]
+            };
+            let out = Command::new(env!("CARGO_BIN_EXE_free-breakfast"))
+                .args(args.concat())
+                .args(["--output", "out"])
+                .current_dir(&cwd)
+                .output()
+                .expect("free-breakfast starts");
+            let log = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            println!("{args:?}: {log}");
+            assert!(!log.contains("panicked"), "{args:?}: a panic: {log}");
+            assert_eq!(
+                out.status.code(),
+                Some(ErrorKind::InvalidConfig.exit_code()),
+                "{args:?}: InvalidConfig's code"
+            );
+            assert!(log.contains(USAGE), "{args:?}: the usage line: {log}");
+            assert!(!log.contains(&format!("{USAGE} ")), "{args:?}: {log}");
+            assert!(log.contains("completed: 1 errors"), "{args:?}: {log}");
+            assert!(!cwd.join("out").exists(), "{args:?}: nothing written");
+        }
+    }
+}
+
 /// A table beside a calculation that does not read it is refused at the
 /// table's line, and `"rhf"` with no `[eri]` at `calculation`'s.
 #[test]
