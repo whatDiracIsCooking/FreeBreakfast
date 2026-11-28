@@ -1,0 +1,47 @@
+//! `integrals/host`: the integrals built on the host, plain Rust on one
+//! rayon pool, with no device and no kernel library
+//! (`docs/programming_model.md`, "CPU workers"). It links nothing, so it
+//! builds and tests on a machine with no GPU library; the integrals built
+//! on the GPUs are `fb-integrals`' (`docs/testing.md`, "Selection: the
+//! workspace graph is the selection graph").
+//!
+//! - [`pool`]: [`HostPool`](pool::HostPool), the one rayon pool the host
+//!   integrals run on, which `fb-steps` starts in setup.
+//! - [`s_overlap`], [`t_kinetic`], [`v_potential_en`]: the spherical AO
+//!   overlap S, kinetic energy T and nuclear attraction V.
+//! - [`df_metric`]: the density-fitting Coulomb metric (P|Q).
+//!
+//! Each integral is a loop over shell pairs, one rayon task per center (V's
+//! per pair of centers) writing a disjoint run of rows of a packed lower
+//! triangle; it submits its tasks to whichever pool it is called in and
+//! never names [`pool`]. The metric and V start from the Boys function,
+//! `boys`, a private module: the C++ tree's `eval_boys` with its
+//! coefficients, which `gen_boys_series.py` beside the crate's manifest
+//! copies from the kernels' `eval_boys_M.h`.
+
+#![forbid(unsafe_code)]
+
+// The hot loops and the Boys series are `f64::mul_add`, which is one
+// instruction with the FMA target feature and a software call, about 50%
+// slower than a multiply and an add, without it. The workspace's
+// `.cargo/config.toml` turns the feature on for every member; this refuses
+// a build that lost it (cargo run from outside `rust/`, or a RUSTFLAGS in
+// the environment, which replaces the file's). rustdoc generates no code and
+// reads RUSTDOCFLAGS instead, so a documentation build is exempt.
+#[cfg(all(
+    target_arch = "x86_64",
+    not(target_feature = "fma"),
+    not(doc),
+    not(doctest)
+))]
+compile_error!(
+    "fb-integrals-host needs the FMA target feature: build from rust/, whose \
+     .cargo/config.toml sets it, or add `-C target-feature=+fma` to RUSTFLAGS"
+);
+
+mod boys;
+pub mod df_metric;
+pub mod pool;
+pub mod s_overlap;
+pub mod t_kinetic;
+pub mod v_potential_en;

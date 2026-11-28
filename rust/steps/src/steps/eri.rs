@@ -1,6 +1,6 @@
 //! The density-fitted integrals' step: [`EriStep`], one all-GPU step
 //! whose `Output` is the [`EriManager`]. The method code is the
-//! manager's, in `fb-integrals-df-eri` (`docs/design.md`, "A step's
+//! manager's, in `fb-integrals` (`docs/design.md`, "A step's
 //! design"): this module holds the step, which reads `[eri]`'s keys and
 //! the metric, declares the locks, and hands the manager its budget
 //! ([`EriManager::new`]) and its build ([`EriManager::build`]). This
@@ -10,7 +10,7 @@
 use fb_core_budget::{Budget, Lease, LockId, ManagerId};
 use fb_core_error_handling::{Error, Result, Status};
 use fb_core_flow::{Held, Lane, Placement, Slot, Step, View};
-use fb_integrals_df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
+use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 
 use crate::bus::{Dims, MainBus, Shared};
 use crate::steps::metric::MetricStep;
@@ -136,7 +136,7 @@ pub(crate) mod tests {
     //! [`EriManager::build_jk`] as a reader does, under the locks the
     //! wrapper takes; and the negative control of the event before the
     //! fit. The layouts' host arithmetic is tested beside it, in
-    //! `fb-integrals-df-eri`.
+    //! `fb-integrals`.
     #![allow(
         clippy::disallowed_methods,
         reason = "a test reads its result back on the host: the harness waits, not a task"
@@ -155,11 +155,11 @@ pub(crate) mod tests {
     use fb_core_flow::{Bus, Dag, Executor};
     // The negative control of the event before the fit: set, the fit no
     // longer waits for its batch's kernels on the ring buffer's stream
-    // (`fb-integrals-df-eri`'s `test-support` feature, which this crate's
+    // (`fb-integrals`' `test-support` feature, which this crate's
     // dev-dependency switches on). Only
     // `removing_the_event_before_the_fit_fails_under_the_nan_fill` sets
     // it, under `CONTROL`.
-    use fb_integrals_df_eri::{DROP_THE_FIT_EVENT, Density};
+    use fb_integrals::df_eri::{DROP_THE_FIT_EVENT, Density};
 
     use crate::bus::Config;
     use crate::steps::GPU0;

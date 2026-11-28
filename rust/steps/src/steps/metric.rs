@@ -75,7 +75,7 @@ impl Step<MainBus> for MetricStep {
         let triangle = &mut staged[..q * (q + 1) / 2];
         shared
             .host_pool()
-            .install(|| fb_integrals_df_metric::metric_into(aux, triangle));
+            .install(|| fb_integrals_host::df_metric::metric_into(aux, triangle));
         unpack_lower_in_place(q, &mut staged);
         upload(lane, &mut out.gpus, staged)
     }

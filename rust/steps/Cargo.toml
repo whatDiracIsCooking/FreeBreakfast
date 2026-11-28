@@ -33,19 +33,15 @@ fb-recipes-sys.workspace = true
 # The integrals' check_library, before the first launch of a real run.
 fb-integrals-sys.workspace = true
 # The ERI step's Output, the EriManager: B's build and a J/K pass.
-fb-integrals-df-eri.workspace = true
+fb-integrals.workspace = true
 # The localization step's launches: the populations, the sweep, L.
 fb-localization-sys.workspace = true
 # The ERI step's count of the shell pairs the screen dropped.
 log.workspace = true
 # The host integrals' pool, started in setup, and the host steps'
-# integrals, whose rayon tasks run on it: the only ways to rayon
+# integrals, whose rayon tasks run on it: the only way to rayon
 # (docs/programming_model.md, "CPU workers").
-fb-core-host-pool.workspace = true
-fb-integrals-s-overlap-host.workspace = true
-fb-integrals-t-kinetic-host.workspace = true
-fb-integrals-v-potential-en-host.workspace = true
-fb-integrals-df-metric.workspace = true
+fb-integrals-host.workspace = true
 # The config file.
 serde.workspace = true
 toml.workspace = true
@@ -72,4 +68,4 @@ serde_json = { workspace = true, features = ["float_roundtrip"] }
 # The step-end sync's negative control (`controls_device.rs`).
 fb-core-flow = { workspace = true, features = ["test-support"] }
 # The negative control of the event before the fit (`src/steps/eri.rs`).
-fb-integrals-df-eri = { workspace = true, features = ["test-support"] }
+fb-integrals = { workspace = true, features = ["test-support"] }

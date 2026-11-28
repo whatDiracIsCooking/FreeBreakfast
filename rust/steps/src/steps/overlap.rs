@@ -71,7 +71,7 @@ impl Step<MainBus> for OverlapStep {
         let triangle = &mut staged[..n * (n + 1) / 2];
         shared
             .host_pool()
-            .install(|| fb_integrals_s_overlap_host::overlap_into(&shared.basis, triangle));
+            .install(|| fb_integrals_host::s_overlap::overlap_into(&shared.basis, triangle));
         unpack_lower_in_place(n, &mut staged);
         if let Some(host) = out.s_host.as_mut() {
             host.copy_from_slice(&staged[..n * n]);

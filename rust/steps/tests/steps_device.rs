@@ -134,7 +134,7 @@ fn x_against_the_host(xyz: &str, aux: Option<&str>, unordered: usize) {
     let n = shared.dims.n_ao;
     let got = common::download(0, plan.output(OrthogonalizerStep).x());
 
-    let (want, kappa) = host_x(&fb_integrals_s_overlap_host::overlap(&shared.basis), n);
+    let (want, kappa) = host_x(&fb_integrals_host::s_overlap::overlap(&shared.basis), n);
     let largest = want.iter().fold(0.0f64, |m, v| m.max(v.abs()));
     let error = got
         .iter()
@@ -191,7 +191,7 @@ fn the_metric_reaches_every_gpu(devices: &str) {
 
     let shared = plan.bus().shared();
     let q = shared.dims.eri.n_aux;
-    let packed = fb_integrals_df_metric::metric(shared.aux.as_ref().unwrap());
+    let packed = fb_integrals_host::df_metric::metric(shared.aux.as_ref().unwrap());
     let mut want = vec![0.0; q * q];
     for p in 0..q {
         for r in 0..=p {

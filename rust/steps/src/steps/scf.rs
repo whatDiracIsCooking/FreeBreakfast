@@ -58,7 +58,7 @@ use fb_core_device::{
 };
 use fb_core_error_handling::{Error, Result, Status};
 use fb_core_flow::{Held, Lane, Placement, Slot, Step, View};
-use fb_integrals_df_eri::Density;
+use fb_integrals::df_eri::Density;
 use fb_recipes_sys::FB_DIIS_SOLVE_MAX_DIM;
 
 use crate::bus::{MainBus, ScfTable, Shared};

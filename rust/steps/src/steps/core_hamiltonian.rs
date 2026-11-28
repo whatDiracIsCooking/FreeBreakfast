@@ -38,10 +38,10 @@ fn staging_len(n: usize) -> usize {
 fn core_hamiltonian_host(shared: &Shared, staged: &mut [f64]) {
     let n = shared.dims.n_ao;
     let (t, v) = staged.split_at_mut(n * (n + 1) / 2);
-    let charges = fb_integrals_v_potential_en_host::point_charges(&shared.molecule);
+    let charges = fb_integrals_host::v_potential_en::point_charges(&shared.molecule);
     shared.host_pool().install(|| {
-        fb_integrals_t_kinetic_host::kinetic_into(&shared.basis, t);
-        fb_integrals_v_potential_en_host::potential_en_into(&shared.basis, &charges, v);
+        fb_integrals_host::t_kinetic::kinetic_into(&shared.basis, t);
+        fb_integrals_host::v_potential_en::potential_en_into(&shared.basis, &charges, v);
     });
     for (t, v) in t.iter_mut().zip(&*v) {
         *t += v;

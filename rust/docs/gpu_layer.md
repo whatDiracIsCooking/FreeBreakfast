@@ -640,7 +640,7 @@ and fills a stream enqueues, device slices, and each GPU's
   slot's host end, each slot on a stream of its own, so the wait covers
   that slot's copies alone and never a GPU's stream or the device, and it
   joins its streams before `run` (or a method such as `build_jk`, called
-  from a reader's `run`) returns (`fb_integrals_df_eri::EriManager`, its build's ring
+  from a reader's `run`) returns (`fb_integrals::df_eri::EriManager`, its build's ring
   and a J/K pass's). Between a slot's stream and the GPU's the order is an
   event, never a sync: the build's fit waits on the event its slot's
   stream recorded after the batch's kernels, and the slot's download on
@@ -649,7 +649,7 @@ and fills a stream enqueues, device slices, and each GPU's
   batch, each GPU reads its records' Schwarz bounds through their
   download's token on its first ring stream, which waits for the records
   and their bounds alone, never the GPU's stream, and decides on the host
-  which shell pairs get cells (`fb_integrals_df_eri::EriManager`,
+  which shell pairs get cells (`fb_integrals::df_eri::EriManager`,
   `[eri] schwarz_threshold`); at a threshold of 0 it reads nothing. The call
   carries an `allow` naming it. A loop
   inside `run` that decides on the host is the third: once per turn,
@@ -718,7 +718,7 @@ and fills a stream enqueues, device slices, and each GPU's
   faster.** K's update in a J/K pass from C is a syrk on CUDA (−13% at
   gly10, RTX 3080) and a gemm on HIP (rocBLAS's dsyrk +15%, gfx1200),
   chosen at compile time from the backend the kernel libraries were built
-  for (`integrals/df_eri/src/lib.rs`, `K_BY_SYRK`).
+  for (`integrals/gpu/src/df_eri/mod.rs`, `K_BY_SYRK`).
 
 ## Build
 

@@ -319,13 +319,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fb-core-host-pool"
-version = "0.1.0"
-dependencies = [
- "rayon",
-]
-
-[[package]]
 name = "fb-core-log"
 version = "0.1.0"
 dependencies = [
@@ -364,15 +357,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "fb-integrals-boys"
-version = "0.1.0"
-dependencies = [
- "contracts",
- "libm",
-]
-
-[[package]]
-name = "fb-integrals-df-eri"
+name = "fb-integrals"
 version = "0.1.0"
 dependencies = [
  "contracts",
@@ -389,21 +374,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "fb-integrals-df-metric"
-version = "0.1.0"
-dependencies = [
- "contracts",
- "fb-basis",
- "fb-core-primitives",
- "fb-integrals-boys",
- "fb-io-basis",
- "fb-io-npy",
- "fb-io-xyz",
- "rayon",
-]
-
-[[package]]
-name = "fb-integrals-s-overlap-host"
+name = "fb-integrals-host"
 version = "0.1.0"
 dependencies = [
  "contracts",
@@ -412,6 +383,8 @@ dependencies = [
  "fb-io-basis",
  "fb-io-npy",
  "fb-io-xyz",
+ "fb-molecule",
+ "libm",
  "rayon",
 ]
 
@@ -427,34 +400,6 @@ dependencies = [
  "fb-io-npy",
  "fb-kernel-abi",
  "wwr-sys",
-]
-
-[[package]]
-name = "fb-integrals-t-kinetic-host"
-version = "0.1.0"
-dependencies = [
- "contracts",
- "fb-basis",
- "fb-core-primitives",
- "fb-io-basis",
- "fb-io-npy",
- "fb-io-xyz",
- "rayon",
-]
-
-[[package]]
-name = "fb-integrals-v-potential-en-host"
-version = "0.1.0"
-dependencies = [
- "contracts",
- "fb-basis",
- "fb-core-primitives",
- "fb-integrals-boys",
- "fb-io-basis",
- "fb-io-npy",
- "fb-io-xyz",
- "fb-molecule",
- "rayon",
 ]
 
 [[package]]
@@ -563,14 +508,10 @@ dependencies = [
  "fb-core-device",
  "fb-core-error-handling",
  "fb-core-flow",
- "fb-core-host-pool",
  "fb-core-log",
- "fb-integrals-df-eri",
- "fb-integrals-df-metric",
- "fb-integrals-s-overlap-host",
+ "fb-integrals",
+ "fb-integrals-host",
  "fb-integrals-sys",
- "fb-integrals-t-kinetic-host",
- "fb-integrals-v-potential-en-host",
  "fb-io-basis",
  "fb-io-npy",
  "fb-io-sad",

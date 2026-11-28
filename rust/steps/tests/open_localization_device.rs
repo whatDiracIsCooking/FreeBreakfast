@@ -218,7 +218,7 @@ fn localizes_like_pyscf(name: &str, exponent: i32) {
     // Each orbital's Mulliken population on each atom, Q^A_ii =
     // Σ_{μ ∈ A} C_μi (S C)_μi, over the basis's atom AO ranges.
     let basis = &shared.basis;
-    let s = common::unpack(&fb_integrals_s_overlap_host::overlap(basis), n);
+    let s = common::unpack(&fb_integrals_host::s_overlap::overlap(basis), n);
     let (n_atoms, n_shells) = (basis.natoms(), basis.nshells());
     let offsets: Vec<usize> = (0..=n_atoms)
         .map(|a| {

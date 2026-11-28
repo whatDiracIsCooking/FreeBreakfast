@@ -739,15 +739,15 @@ fn host_steps_pass_the_record(xyz: &str) {
     let shared = plan.bus().shared();
     let (n, q) = (shared.dims.n_ao, shared.dims.eri.n_aux);
     let aux = shared.aux.as_ref().unwrap();
-    let charges = fb_integrals_v_potential_en_host::point_charges(&shared.molecule);
+    let charges = fb_integrals_host::v_potential_en::point_charges(&shared.molecule);
     let mut s = vec![0.0; n * (n + 1) / 2];
     let mut m = vec![0.0; q * (q + 1) / 2];
     let ((), largest) = shared.host_pool().install(|| {
         fb_core_budget::AllocationRecord::watch(|| {
-            fb_integrals_s_overlap_host::overlap_into(&shared.basis, &mut s);
-            fb_integrals_t_kinetic_host::kinetic_into(&shared.basis, &mut s);
-            fb_integrals_v_potential_en_host::potential_en_into(&shared.basis, &charges, &mut s);
-            fb_integrals_df_metric::metric_into(aux, &mut m);
+            fb_integrals_host::s_overlap::overlap_into(&shared.basis, &mut s);
+            fb_integrals_host::t_kinetic::kinetic_into(&shared.basis, &mut s);
+            fb_integrals_host::v_potential_en::potential_en_into(&shared.basis, &charges, &mut s);
+            fb_integrals_host::df_metric::metric_into(aux, &mut m);
         })
     });
     assert_eq!(largest, None, "{xyz}: a host integral's largest allocation");

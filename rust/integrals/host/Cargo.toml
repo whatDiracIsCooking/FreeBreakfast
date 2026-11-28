@@ -1,0 +1,25 @@
+[package]
+name = "fb-integrals-host"
+description = "integrals/host: the host integrals, S, T, V and the DF metric (P|Q) on one rayon pool, with the Boys function they call"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Device-free: the molecule, the basis and its spherical layout, libm's erf
+# for the Boys function, and rayon, which this crate alone names
+# (docs/programming_model.md, "CPU workers"). None links wwr.
+[dependencies]
+contracts.workspace = true
+fb-basis.workspace = true
+fb-core-primitives.workspace = true
+fb-molecule.workspace = true
+libm.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+fb-io-basis.workspace = true
+fb-io-npy.workspace = true
+fb-io-xyz.workspace = true

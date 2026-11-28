@@ -21,8 +21,8 @@
 //! - a member declares a direct dependency its sources never name
 //!   ([`check_unused`]), unless [`UNNAMED`] gives the reason;
 //! - a member reaches a thread-pool crate ([`POOL_CRATES`]) through any
-//!   edge, but rayon and the pool crates below it through a
-//!   [`RAYON_MEMBERS`] crate's own edge to rayon, and rustflow and the pool
+//!   edge, but rayon and the pool crates below it through
+//!   [`RAYON_MEMBER`]'s own edge to rayon, and rustflow and the pool
 //!   crates below it through [`FLOW_MEMBER`]'s own edge to rustflow
 //!   (`docs/programming_model.md`, "CPU workers").
 //!
@@ -1347,19 +1347,13 @@ const POOL_CRATES: &[(&str, &str)] = &[
     ),
 ];
 
-/// The members that may name rayon: the pool crate, which starts the host
-/// integrals' threads, and the host integral crates, which only submit
-/// tasks to them, called from inside one step
+/// The member that may name rayon: the host integrals' crate, whose `pool`
+/// module starts the host integrals' threads and whose integral modules
+/// only submit tasks to them, called from inside one step
 /// (`docs/programming_model.md`, "CPU workers": "The host integrals run on
-/// rayon, and nothing else does"). A crate above them reaches rayon only
-/// through them.
-const RAYON_MEMBERS: &[&str] = &[
-    "fb-core-host-pool",
-    "fb-integrals-df-metric",
-    "fb-integrals-s-overlap-host",
-    "fb-integrals-t-kinetic-host",
-    "fb-integrals-v-potential-en-host",
-];
+/// rayon, and nothing else does"). A crate above it reaches rayon only
+/// through it.
+const RAYON_MEMBER: &str = "fb-integrals-host";
 
 /// The member that may name rustflow: the v0.0.4 layer's step DAG, whose
 /// executor runs the outer graph (`docs/programming_model.md`, "CPU
@@ -1369,14 +1363,14 @@ const RAYON_MEMBERS: &[&str] = &[
 const FLOW_MEMBER: &str = "fb-core-flow";
 
 /// Each member that reaches a [`POOL_CRATES`] package through any edge,
-/// with the chain. A [`RAYON_MEMBERS`] crate's own edge to rayon is left
+/// with the chain. [`RAYON_MEMBER`]'s own edge to rayon is left
 /// out, and so is [`FLOW_MEMBER`]'s own edge to rustflow, so rayon,
 /// rustflow and what lies below them pass through those and fail by any
 /// other route: a member naming rayon or rustflow itself, or another crate
 /// bringing it.
 fn check_pools(g: &Graph) -> Vec<String> {
     let allowed = |a: &str, b: &str| {
-        (b == "rayon" && RAYON_MEMBERS.contains(&a)) || (b == "rustflow" && a == FLOW_MEMBER)
+        (b == "rayon" && a == RAYON_MEMBER) || (b == "rustflow" && a == FLOW_MEMBER)
     };
     let mut failures = Vec::new();
     for member in g.members.keys() {
@@ -1400,17 +1394,15 @@ fn no_member_depends_on_a_thread_pool_crate() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// rayon, and the pool crates below it, pass through a [`RAYON_MEMBERS`]
-/// crate's own edge, from the crate or a member above it; a member naming
-/// rayon itself fails, and so does a pool a listed crate reaches another
-/// way.
+/// rayon, and the pool crates below it, pass through [`RAYON_MEMBER`]'s
+/// own edge, from it or a member above it; another member naming rayon
+/// fails, and so does a pool fb-integrals-host reaches another way.
 #[test]
-fn rayon_passes_only_through_a_listed_crate() {
+fn rayon_passes_only_through_fb_integrals_host() {
     let g = graph(
         &[
-            ("fb-core-host-pool", &["rayon"]),
-            ("fb-integrals-df-metric", &["rayon", "some-io"]),
-            ("fb-step", &["fb-core-host-pool", "fb-integrals-df-metric"]),
+            ("fb-integrals-host", &["rayon", "some-io"]),
+            ("fb-step", &["fb-integrals-host"]),
             ("fb-other", &["rayon"]),
             ("some-io", &["tokio"]),
             ("rayon", &["rayon-core"]),
@@ -1423,7 +1415,7 @@ fn rayon_passes_only_through_a_listed_crate() {
     let failures = check_pools(&g);
     assert_eq!(failures.len(), 5, "{failures:#?}");
     assert!(
-        failures[0].contains("fb-integrals-df-metric -> some-io -> tokio"),
+        failures[0].contains("fb-integrals-host -> some-io -> tokio"),
         "{failures:#?}"
     );
     for (f, pool) in failures[1..4]
@@ -1436,7 +1428,7 @@ fn rayon_passes_only_through_a_listed_crate() {
         );
     }
     assert!(
-        failures[4].contains("fb-step -> fb-integrals-df-metric -> some-io -> tokio"),
+        failures[4].contains("fb-step -> fb-integrals-host -> some-io -> tokio"),
         "{failures:#?}"
     );
 }
