@@ -13,7 +13,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use wwr_sys::{wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode};
 
 use super::*;
-use crate::tests::{DeviceBuf, Pinned, as_child};
+
+use crate::device::tests::{DeviceBuf, Pinned, as_child};
 
 // SAFETY: a test's buffer is device memory no host thread dereferences;
 // moving it moves the address alone, freed once by its drop.
@@ -173,7 +174,7 @@ fn a_short_syevd_work_buffer_panics() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_short_syevd_work_buffer_panics_at_its_caller() {
-    let name = "gpu_tests::a_short_syevd_work_buffer_panics";
+    let name = "device::gpu_tests::a_short_syevd_work_buffer_panics";
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",

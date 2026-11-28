@@ -111,7 +111,7 @@ pub fn launch_status(what: &str, status: LaunchStatus) -> Status {
 }
 
 /// Log a failed step of a destroy at error, at `location`, and carry on:
-/// what a `Drop` does with one, the crate's one error line.
+/// what a `Drop` does with one, the module's one error line.
 fn log_destroy<T>(what: &str, result: &Result<T>, location: &Location<'_>) {
     if let Err(e) = result {
         log::log_at(LogLevel::Error, location, format_args!("{what}: {e}"));
@@ -194,14 +194,14 @@ fn loaded_symbol(name: &CStr) -> Option<*mut c_void> {
 /// A device made current on this thread, and the one before it restored
 /// when it drops. Launches and library calls run on the calling thread's
 /// current device, and a step runs on whichever worker is free, so every
-/// call of this crate that enqueues holds one on its stream's device.
+/// call of this module that enqueues holds one on its stream's device.
 ///
 /// Not `Send`: restoring on another thread would set that thread's device
 /// and leave this one's switched.
 ///
 /// ```compile_fail,E0277
 /// fn on_another_thread<T: Send>(_: T) {}
-/// on_another_thread(fb_core_device::ScopedDevice::new(0));
+/// on_another_thread(fb_core_gpu::device::ScopedDevice::new(0));
 /// ```
 pub struct ScopedDevice {
     before: i32,

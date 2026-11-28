@@ -8,8 +8,8 @@
 mod common;
 
 use fb_core::error_handling::ErrorKind;
-use fb_core_budget::Backing;
-use fb_core_flow::{Bus, Executor};
+use fb_core_gpu::budget::Backing;
+use fb_core_gpu::flow::{Bus, Executor};
 use fb_steps::{EriStep, MainBus, plan};
 
 /// Water's plan with `[eri]` given `mem_per_gpu` and `ring`, budgeted dry.

@@ -8,11 +8,11 @@ use std::sync::Mutex;
 use contracts::requires;
 use fb_core::error_handling::Status;
 use fb_core::{eq, le, lt};
-use fb_core_device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Stream};
 
-use crate::Kind;
-use crate::buffers::Plain;
-use crate::ledger::{Ledger, locked};
+use crate::budget::Kind;
+use crate::budget::buffers::Plain;
+use crate::budget::ledger::{Ledger, locked};
+use crate::device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Stream};
 
 /// One tenant of a step's scratch region: `len` elements at a byte offset.
 /// Made by a [`Layout`], consumed by the [`Lease`] that carves it; neither
@@ -102,7 +102,7 @@ pub(crate) struct LeaseRegion {
 /// nothing carved can be stored in an `Output`, which is `'static`:
 ///
 /// ```compile_fail,E0521
-/// use fb_core_budget::{HostPart, Layout, Lease};
+/// use fb_core_gpu::budget::{HostPart, Layout, Lease};
 /// fn keep(lease: &Lease<'_>, output: &mut Vec<HostPart<'static, f64>>) {
 ///     let mut layout = Layout::new();
 ///     output.push(lease.pinned(0, layout.span::<f64>(4)));
@@ -112,7 +112,7 @@ pub(crate) struct LeaseRegion {
 /// The same with the borrow's own lifetime is a program:
 ///
 /// ```no_run
-/// use fb_core_budget::{HostPart, Layout, Lease};
+/// use fb_core_gpu::budget::{HostPart, Layout, Lease};
 /// fn carve<'a>(lease: &'a Lease<'_>, local: &mut Vec<HostPart<'a, f64>>) {
 ///     let mut layout = Layout::new();
 ///     local.push(lease.pinned(0, layout.span::<f64>(4)));
@@ -158,7 +158,7 @@ impl Lease<'_> {
     /// `f64`, -1 as an `i32`. The wrapper's test-mode fill, before any
     /// tenant is carved; the device regions of a real plan are filled on
     /// the step's stream.
-    pub fn fill_host(&mut self) {
+    pub(crate) fn fill_host(&mut self) {
         for r in self.regions.iter().filter(|r| r.host) {
             // SAFETY: the region is `bytes` of host memory, this step's for
             // a run that has not started, and `&mut self` means no tenant
@@ -184,7 +184,7 @@ impl Lease<'_> {
         "the stream is on the region's device"
     )]
     #[track_caller]
-    pub fn fill_device(&mut self, gpu: usize, stream: &Stream) -> Status {
+    pub(crate) fn fill_device(&mut self, gpu: usize, stream: &Stream) -> Status {
         let Some(r) = self.region(gpu, Kind::Device).filter(|r| !r.host) else {
             return Ok(());
         };
@@ -283,7 +283,7 @@ pub struct ScratchBuf<'a, T> {
 unsafe impl<T: Send> Send for ScratchBuf<'_, T> {}
 
 impl<T: Plain> ScratchBuf<'_, T> {
-    /// The bytes as host memory, under [`Backing::Host`](crate::Backing)
+    /// The bytes as host memory, under [`Backing::Host`](crate::budget::Backing)
     /// only.
     pub fn host(&mut self) -> Option<&mut [T]> {
         // SAFETY: host memory of a host-backed plan, `len` plain elements
@@ -315,7 +315,7 @@ unsafe impl<T> DeviceSliceMut<T> for ScratchBuf<'_, T> {
 
 /// A tenant of a step's pinned scratch, for the length of its `run`: a
 /// host slice, and the host end of a copy, taken by value as a
-/// [`PinnedBuf`](crate::PinnedBuf) is. A copy's token dropped unsynced
+/// [`PinnedBuf`](crate::budget::PinnedBuf) is. A copy's token dropped unsynced
 /// leaks it at no cost: its bytes stay carved, so no tenant meets them,
 /// until the lease drops after the step-end sync.
 pub struct HostPart<'a, T> {

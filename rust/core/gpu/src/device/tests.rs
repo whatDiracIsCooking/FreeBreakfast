@@ -1,4 +1,4 @@
-//! The crate's tests: the copies and the event on a card (tier 4), and the
+//! The module's tests: the copies and the event on a card (tier 4), and the
 //! cuts' contracts on the host.
 
 #![allow(
@@ -9,10 +9,11 @@
 use std::sync::atomic::Ordering;
 
 use super::*;
-use crate::slice::split_at_mut;
+
+use crate::device::slice::split_at_mut;
 
 /// Device memory from `wwr_malloc`, freed on drop: a test's buffer, since
-/// allocating is the budget's and this crate has none.
+/// allocating is the budget's and this module has none.
 pub(crate) struct DeviceBuf<T> {
     ptr: *mut T,
     len: usize,
@@ -491,7 +492,7 @@ fn each_cut_past_the_end_panics_at_its_caller() {
             "mid is within the slice: le! (mid, of.len()) [mid = 11, of.len() = 10]",
         ),
     ] {
-        let name = format!("tests::{case}");
+        let name = format!("device::tests::{case}");
         let out = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", &name, "--nocapture", "--test-threads=1"])
             .env("FB_CONTRACT_CHILD", "1")

@@ -27,7 +27,7 @@
 //!   `src/bindings.rs` declares functions), every `pub fn` that calls a
 //!   binding links it in its doc comment (`docs/documentation.md`, "The C header").
 //! - **A GPU's handles take their stream once, before the workspace**: in
-//!   `core/device/src/`, each `SetStream` of the C ABI is named once, in
+//!   `core/gpu/src/device/`, each `SetStream` of the C ABI is named once, in
 //!   `GpuResources::new`, and the BLAS `SetWorkspace` once, in
 //!   `bind_workspace` (`docs/gpu_layer.md`, "The v0.0.4 runtime").
 //! - **A test that trips a contract is debug-only exactly when the
@@ -62,7 +62,7 @@ const DEBUG_CONTRACTS: [&str; 3] = ["debug_requires", "debug_ensures", "debug_in
 /// The contract attributes checked in every build.
 const ALWAYS_CONTRACTS: [&str; 3] = ["requires", "ensures", "invariant"];
 /// The types whose associated functions, called in a doc example
-/// (`Stream::new(…)`), mean it reaches a device: `fb-core-device`'s stream,
+/// (`Stream::new(…)`), mean it reaches a device: `fb_core_gpu::device`'s stream,
 /// event and GPU. A binding call (`…_sys::name(`) counts as well.
 const DEVICE_NAMES: [&str; 3] = ["Stream", "Event", "GpuResources"];
 /// The rustdoc attributes a Rust code block's info string may carry,
@@ -275,8 +275,8 @@ fn only_the_allowed_markdown_passes() {
     for bad in [
         "sad/README.md",
         "sad/src/README.md",
-        "core/budget/DESIGN.md",
-        "core/budget/src/lease.md",
+        "core/gpu/DESIGN.md",
+        "core/gpu/src/budget/lease.md",
         "integrals/sys/tests/notes.md",
     ] {
         assert!(!markdown_allowed(bad, false), "{bad}");
@@ -591,7 +591,7 @@ fn a_library_triangular_solve_is_found_by_its_name() {
     assert_eq!(f.len(), 3, "{f:#?}");
     assert!(f[0].starts_with("a.rs:2: wwr_blas_dtrsm"), "{f:#?}");
     // The tree's own, a comment and a literal are not one.
-    let good = "use fb_core_device::GpuResources;\n// wwr_blas_dtrsm\nconst S: &str = \"wwr_blas_dtrsm\";\n\
+    let good = "use fb_core_gpu::device::GpuResources;\n// wwr_blas_dtrsm\nconst S: &str = \"wwr_blas_dtrsm\";\n\
                 fn g() {\n    trsm();\n    wwr_blas_dtrsv();\n}\n";
     assert!(library_triangular_solves("a.rs", good).is_empty());
 }
@@ -609,7 +609,7 @@ const HANDLE_CALLS: [(&str, &str); 3] = [
     ("wwr_blas_set_workspace", "bind_workspace"),
 ];
 
-/// Each departure from [`HANDLE_CALLS`] in `core/device/src/`'s
+/// Each departure from [`HANDLE_CALLS`] in `core/gpu/src/device`'s
 /// `sources`: a call named outside its function, or named other than
 /// once, with the function each is in (the nearest `fn` above it).
 fn misplaced_handle_calls(sources: &[(String, String)]) -> Vec<String> {
@@ -618,7 +618,7 @@ fn misplaced_handle_calls(sources: &[(String, String)]) -> Vec<String> {
         let mut seen = 0;
         for (path, source) in sources
             .iter()
-            .filter(|(p, _)| p.starts_with("core/device/src/"))
+            .filter(|(p, _)| p.starts_with("core/gpu/src/device"))
         {
             let code = code_only(source);
             let ws = words(&code);
@@ -642,7 +642,7 @@ fn misplaced_handle_calls(sources: &[(String, String)]) -> Vec<String> {
         }
         if seen != 1 {
             out.push(format!(
-                "{call} is named {seen} times under core/device/src/, not once"
+                "{call} is named {seen} times under core/gpu/src/device, not once"
             ));
         }
     }
@@ -664,7 +664,7 @@ fn a_gpus_handles_take_their_stream_once_before_the_workspace() {
 fn a_set_stream_outside_new_is_found() {
     let src = |body: &str| {
         vec![(
-            "core/device/src/gpu.rs".to_owned(),
+            "core/gpu/src/device/gpu.rs".to_owned(),
             format!(
                 "fn new() {{ wwr_blas_set_stream(); wwr_solver_dn_set_stream(); }}\n\
                  fn bind_workspace() {{ wwr_blas_set_workspace(); }}\n{body}"
@@ -675,7 +675,7 @@ fn a_set_stream_outside_new_is_found() {
     let f = misplaced_handle_calls(&src("fn rebind() {\n    wwr_blas_set_stream();\n}\n"));
     assert_eq!(f.len(), 2, "{f:#?}");
     assert!(
-        f[0].starts_with("core/device/src/gpu.rs:4: wwr_blas_set_stream is in `rebind`"),
+        f[0].starts_with("core/gpu/src/device/gpu.rs:4: wwr_blas_set_stream is in `rebind`"),
         "{f:#?}"
     );
     assert!(f[1].contains("named 2 times"), "{f:#?}");

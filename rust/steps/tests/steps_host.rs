@@ -18,9 +18,11 @@ mod common;
 use std::sync::Arc;
 
 use fb_core::error_handling::{ErrorKind, Result, Status};
-use fb_core_budget::{Backing, Budget, Cap, Caps, Kind, Layout, Lease, Ledger, RECORD_THRESHOLD};
-use fb_core_device::HANDLE_WORKSPACE_BYTES;
-use fb_core_flow::{Bus, Dag, Executor, Held, Lane, Locks, Slot, Step, View};
+use fb_core_gpu::budget::{
+    Backing, Budget, Cap, Caps, Kind, Layout, Lease, Ledger, RECORD_THRESHOLD,
+};
+use fb_core_gpu::device::HANDLE_WORKSPACE_BYTES;
+use fb_core_gpu::flow::{Bus, Dag, Executor, Held, Lane, Locks, Slot, Step, View};
 
 use common::fast_tests;
 use fb_steps::{
@@ -743,7 +745,7 @@ fn host_steps_pass_the_record(xyz: &str) {
     let mut s = vec![0.0; n * (n + 1) / 2];
     let mut m = vec![0.0; q * (q + 1) / 2];
     let ((), largest) = shared.host_pool().install(|| {
-        fb_core_budget::AllocationRecord::watch(|| {
+        fb_core_gpu::budget::AllocationRecord::watch(|| {
             fb_integrals_host::s_overlap::overlap_into(&shared.basis, &mut s);
             fb_integrals_host::t_kinetic::kinetic_into(&shared.basis, &mut s);
             fb_integrals_host::v_potential_en::potential_en_into(&shared.basis, &charges, &mut s);

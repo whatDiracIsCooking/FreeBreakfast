@@ -19,7 +19,7 @@
 
 mod common;
 
-use fb_core_budget::Backing;
+use fb_core_gpu::budget::Backing;
 use fb_steps::{EriStep, ScfStep, run};
 
 use common::fast_tests;

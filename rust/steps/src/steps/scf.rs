@@ -52,12 +52,14 @@
 use std::time::{Duration, Instant};
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_budget::{Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, LockId, ManagerId, Span};
-use fb_core_device::{
+use fb_core_gpu::budget::{
+    Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, LockId, ManagerId, Span,
+};
+use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut, sync_meter, wwr_blas_operation,
     wwr_blas_side_mode,
 };
-use fb_core_flow::{Held, Lane, Placement, Slot, Step, View};
+use fb_core_gpu::flow::{Held, Lane, Placement, Slot, Step, View};
 use fb_integrals::df_eri::Density;
 use fb_recipes_sys::FB_DIIS_SOLVE_MAX_DIM;
 

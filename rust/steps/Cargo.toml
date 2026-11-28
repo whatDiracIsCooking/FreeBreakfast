@@ -18,15 +18,13 @@ fb-io-xyz.workspace = true
 # The guess's SAD density and its compiled-in stamps.
 fb-io-sad.workspace = true
 fb-sad.workspace = true
-# The ledger, the buffers a step's Output owns, its lease.
-fb-core-budget.workspace = true
-# A step's copies and each GPU's guarded calls.
-fb-core-device.workspace = true
+# The ledger, the buffers a step's Output owns, its lease (budget); a
+# step's copies and each GPU's guarded calls (device); steps, slots, Views
+# and the two-mode DAG, and the executor it runs on (flow).
+fb-core-gpu.workspace = true
 # The error value, the value checks of the always-on contracts (eq!, le!),
 # and the binary's logger and its counts.
 fb-core.workspace = true
-# Steps, slots, Views and the two-mode DAG, and the executor it runs on.
-fb-core-flow.workspace = true
 # check_library, before the first launch of a real run.
 fb-recipes-sys.workspace = true
 # The integrals' check_library, before the first launch of a real run.
@@ -65,6 +63,6 @@ harness = false
 # (`recorded_device.rs`).
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 # The step-end sync's negative control (`controls_device.rs`).
-fb-core-flow = { workspace = true, features = ["test-support"] }
+fb-core-gpu = { workspace = true, features = ["test-support"] }
 # The negative control of the event before the fit (`src/steps/eri.rs`).
 fb-integrals = { workspace = true, features = ["test-support"] }

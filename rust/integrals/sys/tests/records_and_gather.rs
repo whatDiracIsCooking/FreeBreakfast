@@ -18,8 +18,8 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use fb_core_budget::{Backing, Budget, Caps, DeviceBuf, Ledger, PinnedBuf, Plain};
-use fb_core_device::{DeviceSlice, Stream};
+use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger, PinnedBuf, Plain};
+use fb_core_gpu::device::{DeviceSlice, Stream};
 use fb_integrals_sys::{RECORD_F64_FIELDS, RECORD_I32_FIELDS, mmd_records, packed_gather};
 
 /// The byte every writable buffer is filled with.

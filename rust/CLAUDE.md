@@ -57,11 +57,11 @@ status, or a clearly different set of dependents. Otherwise the code is a
 module of the crate beside it.
 
 **Use the safe wrappers, not `wwr-sys`:** copies through
-`fb_core_device::Stream`'s `upload`, `download` and `copy_device`, a device
+`fb_core_gpu::device::Stream`'s `upload`, `download` and `copy_device`, a device
 zero through `Stream::zero`, BLAS, the dense solver and the recipes'
-kernels through `fb_core_device::GpuResources` (`gemm`, `syevd`,
+kernels through `fb_core_gpu::device::GpuResources` (`gemm`, `syevd`,
 `inverse_sqrt`, …), a kernel launch through its binding crate's safe API,
-and device memory through `fb_core_budget`'s buffers.
+and device memory through `fb_core_gpu::budget`'s buffers.
 
 **A new rule joins the register.** `docs/rules.md` lists every rule these
 docs state and what checks it; a rule added to a doc gets a row there with

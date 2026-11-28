@@ -1,6 +1,6 @@
 //! Density fitting's packed gather on the v0.0.4 layer: a packed batch of
 //! aux functions into square matrices through [`fb_packed_gather`], over
-//! `fb-core-device`'s stream and slices ([`packed_gather`]).
+//! `fb_core_gpu::device`'s stream and slices ([`packed_gather`]).
 //!
 //! The kernel stores at the `(m, n)` each column's tables hold, which it
 //! reads from device memory. They come in on the host and are uploaded by
@@ -11,7 +11,7 @@
 use contracts::requires;
 use fb_core::error_handling::Result;
 use fb_core::{eq, fits_i32, le};
-use fb_core_device::{
+use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, HostSlice, Pending, ScopedDevice, Stream, part_mut,
 };
 

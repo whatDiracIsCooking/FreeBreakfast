@@ -1,7 +1,7 @@
 //! The fully spherical packed three-center integrals on the v0.0.4 layer:
 //! one class `(la, lb, lP)` of `(μν|Q)`, all three indices real solid
 //! harmonics, through FelizJueves's `ssperi3<la, lb, lP>` (#745), over
-//! `fb-core-device`'s stream and slices ([`three_center_spherical_class`]).
+//! `fb_core_gpu::device`'s stream and slices ([`three_center_spherical_class`]).
 //!
 //! The kernel follows indices it reads from device memory: each cell's
 //! record ranges and its destination. Those come in on the host and are
@@ -14,7 +14,7 @@
 use contracts::requires;
 use fb_core::error_handling::Result;
 use fb_core::{eq, fits_i32, le};
-use fb_core_device::{
+use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, HostSlice, Pending, ScopedDevice, Stream, part_mut,
 };
 

@@ -20,8 +20,8 @@
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
 
-use fb_core_budget::{Backing, Budget, Caps, DeviceBuf, Ledger, PinnedBuf, Plain};
-use fb_core_device::{DeviceSlice, DeviceSliceMut, Stream};
+use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger, PinnedBuf, Plain};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Stream};
 use fb_integrals_sys::{
     FB_LAUNCH_INVALID_ARGUMENT, FB_LAUNCH_SUCCESS, FB_LAUNCH_UNSUPPORTED, FB_METRIC_MAX_MOMENTUM,
     FB_METRIC_PAIR_FIELDS, FB_METRIC_RECORD_FIELDS, FB_THREE_CENTER_AUX_FIELDS,

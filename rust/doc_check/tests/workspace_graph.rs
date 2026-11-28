@@ -23,7 +23,7 @@
 //! - a member reaches a thread-pool crate ([`POOL_CRATES`]) through any
 //!   edge, but rayon and the pool crates below it through
 //!   [`RAYON_MEMBER`]'s own edge to rayon, and rustflow and the pool
-//!   crates below it through [`FLOW_MEMBER`]'s own edge to rustflow
+//!   crates below it through [`RUSTFLOW_MEMBER`]'s own edge to rustflow
 //!   (`docs/programming_model.md`, "CPU workers").
 //!
 //! Tier 3: it reads text and runs `cargo metadata`, and links nothing.
@@ -66,17 +66,17 @@ const LOG_MACROS: &[&str] = &[
 
 /// The handle types: the safe wrappers over wwr's handles, and the C ABI
 /// they wrap.
-const HANDLES: &[&str] = &["fb-core-device", "wwr-sys"];
+const HANDLES: &[&str] = &["fb-core-gpu", "wwr-sys"];
 
 /// The most reverse dependents a member outside [`GLOBAL`] may have, for a
 /// workspace of `members` members: two thirds of the others, rounded down.
 ///
 /// A fraction, so the bar grows with the tree rather than being outgrown by
 /// it. Two thirds sits in the gap between the global crate and the rest:
-/// at 22 members (21 others, a bar of 14) the global crate, `fb-core`, sits
-/// at 19, 90%, and every other member at 10 or fewer (`fb-atom` 10,
-/// `fb-molecule` 9, `fb-kernel-abi` 8), 48% at most. The highest ordinary
-/// crate has four members of headroom, and a crate everything above the
+/// at 20 members (19 others, a bar of 12) the global crate, `fb-core`, sits
+/// at 17, 89%, and every other member at 10 or fewer (`fb-atom` 10,
+/// `fb-molecule` 9, `fb-basis` 7), 53% at most. The highest ordinary
+/// crate has two members of headroom, and a crate everything above the
 /// core leaves depends on (the C++ tree's `free_breakfast.core`, imported
 /// by 154 of 157 GPU test files) fails.
 fn bar(members: usize) -> usize {
@@ -824,8 +824,8 @@ fn a_logger_reaching_the_handles_fails_with_the_chain() {
     let g = graph(
         &[
             ("fb-core", &["fb-mid"]),
-            ("fb-mid", &["fb-core-device"]),
-            ("fb-core-device", &["wwr-sys"]),
+            ("fb-mid", &["fb-core-gpu"]),
+            ("fb-core-gpu", &["wwr-sys"]),
             ("wwr-sys", &[]),
         ],
         &["wwr-sys"],
@@ -834,15 +834,15 @@ fn a_logger_reaching_the_handles_fails_with_the_chain() {
     assert_eq!(failures.len(), 2, "{failures:?}");
     assert!(
         failures.contains(
-            &"fb-core: only logs, but depends on the handle crate fb-core-device: \
-          fb-core -> fb-mid -> fb-core-device"
+            &"fb-core: only logs, but depends on the handle crate fb-core-gpu: \
+          fb-core -> fb-mid -> fb-core-gpu"
                 .to_owned()
         )
     );
 }
 
 /// Catches a logging facade over the handles: a crate that re-exports the
-/// logging macros while depending on `fb-core-device`. A crate that depends
+/// logging macros while depending on `fb-core-gpu`. A crate that depends
 /// on it without offering them, or whose re-export is commented out, passes,
 /// and so does one that offers them and reaches no handle crate.
 #[test]
@@ -871,12 +871,12 @@ fn a_logging_facade_reaching_the_handles_fails() {
     let g = graph(
         &[
             ("fb-core", &["log"]),
-            ("fb-core-device", &["fb-core", "wwr-sys"]),
+            ("fb-core-gpu", &["fb-core", "wwr-sys"]),
             ("wwr-sys", &[]),
             ("log", &[]),
-            ("fb-facade", &["fb-core", "fb-core-device", "log"]),
-            ("fb-gpu", &["fb-core-device"]),
-            ("fb-quiet", &["fb-core-device"]),
+            ("fb-facade", &["fb-core", "fb-core-gpu", "log"]),
+            ("fb-gpu", &["fb-core-gpu"]),
+            ("fb-quiet", &["fb-core-gpu"]),
             ("fb-logs", &["fb-core"]),
         ],
         &["wwr-sys", "log"],
@@ -887,13 +887,13 @@ fn a_logging_facade_reaching_the_handles_fails() {
         failures[0].starts_with(
             "fb-facade: offers the logging macros (`pub use log::debug`), so a \
              crate that only logs may depend on it, but it depends on the handle crate \
-             fb-core-device: fb-facade -> fb-core-device;"
+             fb-core-gpu: fb-facade -> fb-core-gpu;"
         ),
         "{}",
         failures[0]
     );
     assert!(
-        failures[1].contains("wwr-sys: fb-facade -> fb-core-device -> wwr-sys"),
+        failures[1].contains("wwr-sys: fb-facade -> fb-core-gpu -> wwr-sys"),
         "{}",
         failures[1]
     );
@@ -1034,9 +1034,9 @@ struct Named {
 
 /// One direct dependency edge of a member.
 struct Dep {
-    /// The dependency's package name (`fb-core-device`).
+    /// The dependency's package name (`fb-core-gpu`).
     package: String,
-    /// The name the member's code calls it by (`fb_core_device`): the library
+    /// The name the member's code calls it by (`fb_core_gpu`): the library
     /// name with any rename applied.
     name: String,
     /// Declared under `[dependencies]`.
@@ -1350,22 +1350,22 @@ const POOL_CRATES: &[(&str, &str)] = &[
 /// through it.
 const RAYON_MEMBER: &str = "fb-integrals-host";
 
-/// The member that may name rustflow: the v0.0.4 layer's step DAG, whose
-/// executor runs the outer graph (`docs/programming_model.md`, "CPU
-/// workers": "The v0.0.4 layer's executor"). It re-exports `Executor`, so a
-/// crate above it reaches rustflow, and the crossbeam deque below it, only
-/// through it.
-const FLOW_MEMBER: &str = "fb-core-flow";
+/// The member that may name rustflow: the core that links, whose `flow`
+/// module is the v0.0.4 layer's step DAG, whose executor runs the outer
+/// graph (`docs/programming_model.md`, "CPU workers": "The v0.0.4 layer's
+/// executor"). `flow` re-exports `Executor`, so a crate above it reaches
+/// rustflow, and the crossbeam deque below it, only through it.
+const RUSTFLOW_MEMBER: &str = "fb-core-gpu";
 
 /// Each member that reaches a [`POOL_CRATES`] package through any edge,
 /// with the chain. [`RAYON_MEMBER`]'s own edge to rayon is left
-/// out, and so is [`FLOW_MEMBER`]'s own edge to rustflow, so rayon,
+/// out, and so is [`RUSTFLOW_MEMBER`]'s own edge to rustflow, so rayon,
 /// rustflow and what lies below them pass through those and fail by any
 /// other route: a member naming rayon or rustflow itself, or another crate
 /// bringing it.
 fn check_pools(g: &Graph) -> Vec<String> {
     let allowed = |a: &str, b: &str| {
-        (b == "rayon" && a == RAYON_MEMBER) || (b == "rustflow" && a == FLOW_MEMBER)
+        (b == "rayon" && a == RAYON_MEMBER) || (b == "rustflow" && a == RUSTFLOW_MEMBER)
     };
     let mut failures = Vec::new();
     for member in g.members.keys() {
@@ -1428,15 +1428,15 @@ fn rayon_passes_only_through_fb_integrals_host() {
     );
 }
 
-/// rustflow, and the deque below it, pass through [`FLOW_MEMBER`]'s own
+/// rustflow, and the deque below it, pass through [`RUSTFLOW_MEMBER`]'s own
 /// edge, from it or a member above it; another member naming rustflow
-/// fails, and so does a pool fb-core-flow reaches another way.
+/// fails, and so does a pool fb-core-gpu reaches another way.
 #[test]
-fn rustflow_passes_only_through_fb_core_flow() {
+fn rustflow_passes_only_through_fb_core_gpu() {
     let g = graph(
         &[
-            ("fb-core-flow", &["rustflow", "some-io"]),
-            ("fb-steps", &["fb-core-flow"]),
+            ("fb-core-gpu", &["rustflow", "some-io"]),
+            ("fb-steps", &["fb-core-gpu"]),
             ("fb-other", &["rustflow"]),
             ("some-io", &["tokio"]),
             ("rustflow", &["crossbeam-deque"]),
@@ -1448,7 +1448,7 @@ fn rustflow_passes_only_through_fb_core_flow() {
     let failures = check_pools(&g);
     assert_eq!(failures.len(), 4, "{failures:#?}");
     assert!(
-        failures[0].contains("fb-core-flow -> some-io -> tokio"),
+        failures[0].contains("fb-core-gpu -> some-io -> tokio"),
         "{failures:#?}"
     );
     for (f, pool) in failures[1..3].iter().zip(["crossbeam-deque", "rustflow"]) {
@@ -1458,7 +1458,7 @@ fn rustflow_passes_only_through_fb_core_flow() {
         );
     }
     assert!(
-        failures[3].contains("fb-steps -> fb-core-flow -> some-io -> tokio"),
+        failures[3].contains("fb-steps -> fb-core-gpu -> some-io -> tokio"),
         "{failures:#?}"
     );
 }

@@ -1,11 +1,11 @@
-//! Two rules of the register (`docs/rules.md`) on `fb-core-device`'s
+//! Two rules of the register (`docs/rules.md`) on `fb_core_gpu::device`'s
 //! v0.0.4 runtime (`docs/gpu_layer.md`, "The v0.0.4 runtime") that a scan
 //! of its two sources holds, each failing with the file and line of every
 //! departure:
 //!
 //! - **A device call makes its stream's device current**: in the inherent
-//!   `impl` of `Stream` and `Event` (`core/device/src/stream.rs`) and of
-//!   `GpuResources` (`core/device/src/gpu.rs`), every `unsafe` block, the
+//!   `impl` of `Stream` and `Event` (`core/gpu/src/device/stream.rs`) and of
+//!   `GpuResources` (`core/gpu/src/device/gpu.rs`), every `unsafe` block, the
 //!   crate's one way to the runtime and the kernels, sits in the scope of
 //!   a named `ScopedDevice` guard (`let current = ScopedDevice::new(…)`,
 //!   `ScopedDevice::try_new(…)` or the resources' `self.current()`) bound
@@ -35,12 +35,12 @@ use fb_doc_check::{attributes, code_only, is_ident, line_of, rust_root, word_at,
 
 /// The sources and the types whose inherent `impl` the guard rule reads.
 const GUARDED: [(&str, &[&str]); 2] = [
-    ("core/device/src/stream.rs", &["Stream", "Event"]),
-    ("core/device/src/gpu.rs", &["GpuResources"]),
+    ("core/gpu/src/device/stream.rs", &["Stream", "Event"]),
+    ("core/gpu/src/device/gpu.rs", &["GpuResources"]),
 ];
 
 /// The source and type the solver rule reads.
-const SOLVER: (&str, &str) = ("core/device/src/gpu.rs", "GpuResources");
+const SOLVER: (&str, &str) = ("core/gpu/src/device/gpu.rs", "GpuResources");
 
 /// The solver bindings that are no call on a matrix.
 const SOLVER_HOUSEKEEPING: [&str; 3] = ["create", "set_stream", "destroy"];

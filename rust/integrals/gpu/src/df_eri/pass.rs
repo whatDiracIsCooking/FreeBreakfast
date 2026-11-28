@@ -5,8 +5,8 @@ use std::ops::Range;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::Status;
-use fb_core_budget::PinnedTenant;
-use fb_core_device::{
+use fb_core_gpu::budget::PinnedTenant;
+use fb_core_gpu::device::{
     DeviceSlice, GpuResources, Part, Pending, part, part_mut, wwr_blas_fill_mode,
     wwr_blas_operation,
 };

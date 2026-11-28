@@ -55,8 +55,8 @@
 //! count, syevd's work buffer as zero:
 //!
 //! ```
-//! use fb_core_budget::Backing;
-//! use fb_core_flow::{Bus, Executor};
+//! use fb_core_gpu::budget::Backing;
+//! use fb_core_gpu::flow::{Bus, Executor};
 //! use fb_steps::{Config, MainBus, plan};
 //!
 //! let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/data"));
@@ -80,8 +80,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fb_core::error_handling::Result;
-use fb_core_budget::Backing;
-use fb_core_flow::{Bus, Dag, Executor, Plan, StepTime};
+use fb_core_gpu::budget::Backing;
+use fb_core_gpu::flow::{Bus, Dag, Executor, Plan, StepTime};
 
 pub use bus::{
     BasisTable, Calculation, Config, Dims, EriTable, GuessTable, GuessType, LocalizationMode,
@@ -182,7 +182,7 @@ impl Run {
 /// A dry run is budgeted and touches no device:
 ///
 /// ```
-/// use fb_core_budget::Backing;
+/// use fb_core_gpu::budget::Backing;
 /// use fb_steps::{Config, run};
 ///
 /// let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/data"));

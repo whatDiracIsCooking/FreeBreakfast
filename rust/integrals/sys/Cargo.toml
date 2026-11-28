@@ -11,13 +11,13 @@ workspace = true
 
 [dependencies]
 contracts.workspace = true
-# The v0.0.4 layer's stream and slices, which every safe call takes (docs/gpu_layer.md, "The v0.0.4 runtime").
-fb-core-device.workspace = true
+# The v0.0.4 layer's stream and slices, which every safe call takes
+# (docs/gpu_layer.md, "The v0.0.4 runtime"), and the budget's device and
+# pinned buffers the calls' tests use.
+fb-core-gpu.workspace = true
 fb-core.workspace = true
 fb-kernel-abi.workspace = true
 wwr-sys.workspace = true
 
 [dev-dependencies]
-# The v0.0.4 calls' tests: their device and pinned buffers.
-fb-core-budget.workspace = true
 fb-io-npy.workspace = true

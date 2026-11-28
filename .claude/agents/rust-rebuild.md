@@ -93,7 +93,7 @@ full, with its check, in the section cited.
   its `mem_budget` allocated through a `Budget`, which `run` is not given;
   its scratch is its `Lease` (`docs/memory.md`, "The budget", "Step
   scratch"). Its threads are the executor's, and an all-GPU step's inner
-  work across its GPUs is `fb_core_flow::fan_out`, the one place the layer
+  work across its GPUs is `fb_core_gpu::flow::fan_out`, the one place the layer
   spawns (`docs/programming_model.md`, "CPU workers"). A computation that
   must wait for part of itself waits only as the docs allow
   (`docs/programming_model.md`, "Granularity").

@@ -11,8 +11,8 @@ use fb_core::error_handling::{Result, Status, check_or_abort};
 use fb_core::le;
 use wwr_sys::{wwr_event, wwr_memcpy_kind, wwr_stream};
 
-use crate::slice::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut};
-use crate::{ScopedDevice, log_destroy, runtime_status};
+use crate::device::slice::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut};
+use crate::device::{ScopedDevice, log_destroy, runtime_status};
 
 /// `cudaStreamNonBlocking` / `hipStreamNonBlocking`: the stream does not
 /// synchronize with the legacy default stream.
@@ -54,7 +54,7 @@ pub struct Stream {
 /// read or write it while the copy may still run:
 ///
 /// ```compile_fail,E0382
-/// use fb_core_device::{DeviceSliceMut, HostSliceMut, Stream};
+/// use fb_core_gpu::device::{DeviceSliceMut, HostSliceMut, Stream};
 ///
 /// fn rewrite(
 ///     stream: &Stream,
@@ -74,7 +74,7 @@ pub struct Stream {
 /// that one sync:
 ///
 /// ```no_run
-/// use fb_core_device::{DeviceSlice, HostSliceMut, Stream};
+/// use fb_core_gpu::device::{DeviceSlice, HostSliceMut, Stream};
 /// use fb_core::error_handling::Result;
 ///
 /// fn both<H: HostSliceMut<f64>>(
@@ -95,7 +95,7 @@ pub struct Stream {
 /// one sync covers both:
 ///
 /// ```no_run
-/// use fb_core_device::{DeviceSliceMut, HostSlice, Stream};
+/// use fb_core_gpu::device::{DeviceSliceMut, HostSlice, Stream};
 /// use fb_core::error_handling::Status;
 ///
 /// fn broadcast(
@@ -114,7 +114,7 @@ pub struct Stream {
 /// `Pending<'_, H, false>`, which has no [`and_upload`](Pending::and_upload):
 ///
 /// ```compile_fail,E0599
-/// use fb_core_device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Stream};
+/// use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Stream};
 ///
 /// fn read_while_written<H: HostSlice<f64> + HostSliceMut<f64>>(
 ///     stream: &Stream,

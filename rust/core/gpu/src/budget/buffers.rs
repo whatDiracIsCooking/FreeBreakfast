@@ -1,4 +1,4 @@
-//! What a [`Budget`](crate::Budget) hands back for memory an `Output`
+//! What a [`Budget`](crate::budget::Budget) hands back for memory an `Output`
 //! owns: a device buffer, a pinned buffer, a heap slab. Fixed size, freed
 //! with the `Output`; only a `Budget` makes one.
 
@@ -8,11 +8,11 @@ use std::sync::Arc;
 
 use contracts::requires;
 use fb_core::le;
-use fb_core_device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut};
 
-use crate::lease::Span;
-use crate::raw::RawBuf;
-use crate::tenant::{DeviceTenant, PinnedTenant, Tenancy, carve};
+use crate::budget::lease::Span;
+use crate::budget::raw::RawBuf;
+use crate::budget::tenant::{DeviceTenant, PinnedTenant, Tenancy, carve};
+use crate::device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut};
 
 mod sealed {
     pub trait Sealed {}
@@ -58,7 +58,7 @@ impl<T: Plain> DeviceBuf<T> {
         }
     }
 
-    /// The bytes as host memory, under [`Backing::Host`](crate::Backing)
+    /// The bytes as host memory, under [`Backing::Host`](crate::budget::Backing)
     /// only: how the device-free tests read and write a "device" buffer on
     /// no gpu.
     ///
@@ -75,7 +75,7 @@ impl<T: Plain> DeviceBuf<T> {
     }
 
     /// The tenant `span` of the buffer's bytes, typed `U`: carved from a
-    /// [`Layout`](crate::Layout) over them, as a lease's tenants are, and
+    /// [`Layout`](crate::budget::Layout) over them, as a lease's tenants are, and
     /// handed back by dropping it. Several are live at once, and the same
     /// span may be carved again once its tenant is dropped.
     ///
@@ -131,8 +131,8 @@ unsafe impl<T> DeviceSliceMut<T> for DeviceBuf<T> {
 /// the copy may still run:
 ///
 /// ```compile_fail,E0382
-/// use fb_core_budget::{DeviceBuf, PinnedBuf};
-/// use fb_core_device::Stream;
+/// use fb_core_gpu::budget::{DeviceBuf, PinnedBuf};
+/// use fb_core_gpu::device::Stream;
 ///
 /// fn rewrite(stream: &Stream, dst: &mut DeviceBuf<f64>, mut staged: PinnedBuf<f64>) {
 ///     let upload = stream.upload(dst, staged).unwrap();
@@ -144,8 +144,8 @@ unsafe impl<T> DeviceSliceMut<T> for DeviceBuf<T> {
 /// The token's sync hands it back:
 ///
 /// ```no_run
-/// use fb_core_budget::{DeviceBuf, PinnedBuf};
-/// use fb_core_device::Stream;
+/// use fb_core_gpu::budget::{DeviceBuf, PinnedBuf};
+/// use fb_core_gpu::device::Stream;
 /// use fb_core::error_handling::Result;
 ///
 /// fn rewrite(
@@ -179,7 +179,7 @@ impl<T: Plain> PinnedBuf<T> {
     }
 
     /// The tenant `span` of the buffer's bytes, typed `U`: carved from a
-    /// [`Layout`](crate::Layout) over them, as a lease's tenants are, and
+    /// [`Layout`](crate::budget::Layout) over them, as a lease's tenants are, and
     /// handed back by dropping it, or by the sync of the copy it moved
     /// into. Several are live at once, and the same span may be carved
     /// again once its tenant is dropped; a copy's token dropped unsynced
@@ -189,7 +189,7 @@ impl<T: Plain> PinnedBuf<T> {
     /// alive beside a tenant:
     ///
     /// ```compile_fail,E0502
-    /// use fb_core_budget::{Layout, PinnedBuf};
+    /// use fb_core_gpu::budget::{Layout, PinnedBuf};
     ///
     /// fn alias(staging: &mut PinnedBuf<u8>) {
     ///     let whole: &[u8] = staging;
@@ -276,7 +276,7 @@ unsafe impl<T: Plain> HostSliceMut<T> for PinnedBuf<T> {
 
 /// Budgeted host heap: a boxed slice, so it has no `push`, `reserve` or
 /// `extend`, and every page was touched when it was made. Only a
-/// [`Budget`](crate::Budget) makes one. It is the host end of a copy too,
+/// [`Budget`](crate::budget::Budget) makes one. It is the host end of a copy too,
 /// taken by value as a [`PinnedBuf`] is.
 pub struct HeapSlab<T>(pub(crate) Box<[T]>);
 

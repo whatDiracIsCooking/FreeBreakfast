@@ -32,8 +32,8 @@ use std::process::ExitCode;
 
 use fb_core::error_handling::{Error, Status};
 use fb_core::log::{self, LogLevel};
-use fb_core_budget::Backing;
-use fb_core_flow::Bus;
+use fb_core_gpu::budget::Backing;
+use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, EriStep, LocalizationStep, ScfStep, run};
 
 /// The command line: the config, the output directory and the dry-run flag.

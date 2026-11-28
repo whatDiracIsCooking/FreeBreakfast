@@ -9,8 +9,8 @@
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
 
-use fb_core_budget::{Backing, Caps, DeviceTenant, Kind, Layout, Ledger, PinnedTenant, Span};
-use fb_core_device::{DeviceSlice, HANDLE_WORKSPACE_BYTES, Pending, Stream};
+use fb_core_gpu::budget::{Backing, Caps, DeviceTenant, Kind, Layout, Ledger, PinnedTenant, Span};
+use fb_core_gpu::device::{DeviceSlice, HANDLE_WORKSPACE_BYTES, Pending, Stream};
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]

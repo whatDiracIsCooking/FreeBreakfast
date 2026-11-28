@@ -218,13 +218,13 @@ sticky and a sticky fault stops everything after it anyway.
 **The current device is the stream's, and the caller made it so.** A launch
 on a stream of a device that is not current fails at the runtime. The
 wrapper does not check, because it cannot without a runtime call of its
-own; `fb-core-device`'s `Stream`, `Event` and `GpuResources` make their
+own; `fb_core_gpu::device`'s `Stream`, `Event` and `GpuResources` make their
 device current around every call ("The v0.0.4 runtime"), and a safe launch
 takes that stream.
 
 **Library calls go straight from Rust through `wwr-sys`.** BLAS, the
 solvers, the collectives: WarpWraps' C ABI already covers them, and the
-v0.0.4 layer's `fb_core_device::GpuResources` calls them that way.
+v0.0.4 layer's `fb_core_gpu::device::GpuResources` calls them that way.
 Only this tree's own kernels need a C++ wrapper.
 
 **The library's triangular solves are not called.** rocBLAS's `trsm`
@@ -233,7 +233,7 @@ when the order is not a multiple of 128, so no fixed handle workspace
 covers it and a call past it allocates outside the budget; the
 solvers' `potrs` and `getrs` are that trsm underneath. So
 `GpuResources` binds no library `trsm`, and a triangular solve is
-`fb_core_device::GpuResources::trsm`, the C++ `src/recipes/trsm`: blocked, each
+`fb_core_gpu::device::GpuResources::trsm`, the C++ `src/recipes/trsm`: blocked, each
 diagonal block by a shared-memory kernel of `libfb_recipes_kernels.so`
 and the update between blocks a gemm, with one right-hand side the
 library's `trsv`, which takes no workspace on either backend. It is a
@@ -426,7 +426,7 @@ the remedy is a lower device cap or `[eri] mem_per_gpu`, or
 `GPU_MAX_HW_QUEUES` on HIP. The text is `fb_kernel_abi::launch_status`'s,
 pinned by its tier-3 test, and no other status carries it.
 
-**One bridge names the positive range.** `fb_core_device::launch_status`
+**One bridge names the positive range.** `fb_core_gpu::device::launch_status`
 hands `fb_kernel_abi::launch_status` the runtime's statuses and its
 out-of-memory code, and every safe launch calls it: `GpuResources`'
 recipes and the `-sys` crates' safe calls.
@@ -543,7 +543,7 @@ is one the C++ caller today makes by reading the header.
 The wrapper lives in the `-sys` crate itself, beside the generated
 bindings: that crate is already allowed `unsafe`, and none is published, so
 the usual split of a `-sys` crate from its safe one buys nothing, with one
-exception. The recipes' safe calls are `fb_core_device::GpuResources`'
+exception. The recipes' safe calls are `fb_core_gpu::device::GpuResources`'
 methods, over `fb-recipes-sys`'s bindings, because they take the guard's
 stream and handles ("The v0.0.4 runtime"); `fb-recipes-sys` keeps the
 `links` key, so a change to the kernels still selects both. A type that
@@ -554,7 +554,7 @@ since a type is unforgeable only inside the crate that defines it.
 
 The v0.0.4 layer ([`programming_model.md`](programming_model.md), "Steps
 on rustflow"; [`memory.md`](memory.md), "The budget") runs on the layer
-above. Its runtime is `fb-core-device`, written over `wwr-sys`, the
+above. Its runtime is `fb_core_gpu::device`, written over `wwr-sys`, the
 recipes kernels' raw `extern` declarations (`fb-recipes-sys`'s generated
 bindings and its tile constants, whose safe calls are its own), `fb-kernel-abi`'s
 launch status and the device-free core (`fb-core`), and nothing else of `rust/`. It holds the current device (`ScopedDevice`),
@@ -770,7 +770,7 @@ FelizJueves' runtime header with `FJ_WAVEFRONT` set to `WWR_WARP_SIZE`.
 
 One Rust `-sys` crate per library, `fb-recipes-sys`, `fb-integrals-sys`
 and `fb-localization-sys` (each declaring the library's `links` key, and
-`fb-core-device` linking the recipes' through `fb-recipes-sys`),
+`fb_core_gpu::device` linking the recipes' through `fb-recipes-sys`),
 which is the workspace graph the test selection runs on. Their `build.rs`
 include `rust/kernel_lib.rs` after `capi_dir.rs`: `link_kernel_lib(module)`
 finds the library in the same `<build>` the C ABI library came from, links

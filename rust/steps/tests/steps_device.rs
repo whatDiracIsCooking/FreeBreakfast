@@ -23,8 +23,8 @@
 
 mod common;
 
-use fb_core_budget::{Backing, device_margin};
-use fb_core_flow::{Bus, Executor};
+use fb_core_gpu::budget::{Backing, device_margin};
+use fb_core_gpu::flow::{Bus, Executor};
 use fb_steps::{EIGENVALUE_FLOOR, MainBus, OrthogonalizerStep, plan};
 
 use common::fast_tests;
@@ -242,7 +242,7 @@ const DRIFT: u64 = 2 << 20;
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_device_cap_is_the_free_memory_after_setup_less_the_margin() {
     let bus = MainBus::setup(common::config("h2o.xyz", "cc-pvdz", None), Backing::Real).unwrap();
-    let (free, total) = fb_core_device::memory(0).unwrap();
+    let (free, total) = fb_core_gpu::device::memory(0).unwrap();
     let cap = &bus.ledger().caps().device[0];
     let want = free.saturating_sub(device_margin(total));
     println!(

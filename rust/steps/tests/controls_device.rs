@@ -1,7 +1,7 @@
 //! The step-end sync's negative control (tier 4, device 0): the wrapper
 //! made to release a step's locks with its work still in flight, so that
 //! a finished node is no longer finished device work
-//! (`fb_core_flow::controls`, fb-core-flow's `test-support` feature,
+//! (`fb_core_gpu::flow::controls`, fb-core-gpu's `test-support` feature,
 //! which only this crate's dev-dependency turns on).
 //!
 //! The case: water's DF-RHF, NaN-filled. Every host step (the overlap, the
@@ -25,8 +25,8 @@
 
 mod common;
 
-use fb_core_budget::Backing;
-use fb_core_flow::controls;
+use fb_core_gpu::budget::Backing;
+use fb_core_gpu::flow::controls;
 use fb_steps::{ScfStep, run};
 
 use common::ENERGY_BAR;

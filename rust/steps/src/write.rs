@@ -18,12 +18,12 @@
 //! mode ran.
 //!
 //! [`Run::table`]: crate::Run::table
-//! [`StepTime`]: fb_core_flow::StepTime
+//! [`StepTime`]: fb_core_gpu::flow::StepTime
 
 use std::path::Path;
 
 use fb_core::error_handling::{Error, Status};
-use fb_core_flow::Bus;
+use fb_core_gpu::flow::Bus;
 use serde_json::{Value, json};
 
 use crate::{
@@ -39,7 +39,7 @@ impl Run {
     /// A dry run writes the record alone:
     ///
     /// ```
-    /// use fb_core_budget::Backing;
+    /// use fb_core_gpu::budget::Backing;
     /// use fb_steps::{Config, run};
     ///
     /// let data = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/data"));

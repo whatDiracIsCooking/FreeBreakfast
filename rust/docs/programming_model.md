@@ -39,7 +39,7 @@ whatever room the DAG leaves.
 
 ## Steps on rustflow
 
-The layer is `fb_core_flow`, over `fb_core_budget` and `fb_core_device`,
+The layer is `fb-core-gpu`'s `flow` module, over its `budget` and `device`,
 the design the v0.0.4 prototype was built to try; its streams, locks and
 handles are [`gpu_layer.md`](gpu_layer.md)'s, "The v0.0.4 runtime".
 
@@ -500,7 +500,7 @@ starts the threads: it holds `HostPool`. Its integral modules, `s_overlap`,
 run on whichever pool they are called in, and none of them names the pool.
 The crate links no library. A crate above it reaches rayon only through
 it, never by an edge of its own, and no member depends on any other pool
-crate but `fb-core-flow` on rustflow (below). The integrals need the FMA
+crate but `fb-core-gpu` on rustflow (below). The integrals need the FMA
 target feature, and so does the Boys function the metric and V call; the
 crate refuses a build without it, and the workspace's
 `.cargo/config.toml` sets it for every member, so a dependent built from
@@ -522,11 +522,11 @@ pinned staging and its `run` allocates nothing of its size
 `Executor` ("Steps on rustflow"): one per process, its thread count fixed at init from the config,
 a work-stealing scheduler whose stealing moves which thread runs a step,
 never where it runs, since a step's GPUs are fixed before budget mode.
-rustflow brings `crossbeam-deque`, the second exception to "no pool crate", after rayon: `fb-core-flow` is the one member that names rustflow, and it
-re-exports `Executor`, so a crate above it reaches the executor only
+rustflow brings `crossbeam-deque`, the second exception to "no pool crate", after rayon: `fb-core-gpu` is the one member that names rustflow, and its `flow`
+module re-exports `Executor`, so a crate above it reaches the executor only
 through it. A sync blocks its worker, so the width covers the GPU steps
 that can wait at once plus the CPU work, a handful of threads. An all-GPU
-step's inner work across its GPUs is `fb_core_flow::fan_out`: one scoped
+step's inner work across its GPUs is `fb_core_gpu::flow::fan_out`: one scoped
 thread per GPU for the length of the fan-out, each making its device
 current, joined before it returns, run inline for one GPU. It is the one
 place a step spawns, and the host integrals' rayon pool, called from a
@@ -542,7 +542,7 @@ own at load, as a host BLAS does. A HIP build links one, ROCm's host
 OpenBLAS, through hipSOLVER: its load-time constructor starts one thread per
 core before `main`, and no call of the tree runs on it. So the steps'
 setup, before it starts a thread of its own, sets it to one thread
-and joins that pool (`fb_core_device::single_thread_host_blas`, which finds
+and joins that pool (`fb_core_gpu::device::single_thread_host_blas`, which finds
 OpenBLAS's controls by name in the loaded objects and does nothing on a
 build without one), and `steps/tests/steps_threads.rs`, which reads the `Threads:` line of
 `/proc/self/status` after a device-free run, counts exactly the main
@@ -553,7 +553,7 @@ plan drops, which is what notices when that slips.
 
 Three things a step may not do are each held by named code: allocating is
 a `Budget`'s, in `mem_budget` ([`memory.md`](memory.md), "The budget"),
-spawning is `fb_core_flow`'s, and `unsafe` is a listed few crates'. Each is
+spawning is `fb_core_gpu::flow`'s, and `unsafe` is a listed few crates'. Each is
 a lint, in the manifest's `[lints]` table that
 [`documentation.md`](documentation.md) ("Code: rustdoc") already uses for
 `missing_docs` or at a crate's root, so a violation is a build failure in every invocation, the
@@ -579,7 +579,7 @@ scoped thread per GPU ("CPU workers"), beside `fb-integrals-host`'s
 the stamp generator `tools/sad`'s `compute`, which has no executor. rustflow's executor spawns its own
 workers, out of clippy's sight, which is why the manifest holds it. The
 manifest does the rest: rayon is a dependency of `fb-integrals-host`
-alone, rustflow of `fb-core-flow` alone ("CPU workers"), tokio and
+alone, rustflow of `fb-core-gpu` alone ("CPU workers"), tokio and
 every other pool crate of none, and a pool crate arriving later is a
 `Cargo.toml` diff a review sees.
 
@@ -603,21 +603,21 @@ of a neighbour ([`testing.md`](testing.md), "Selection: the workspace
 graph is the selection graph"), and the rest of the merged crate still
 forbids it. The list is in two tiers:
 
-- **Core:** `fb-core::log`, `fb-core-device`, `fb-core-budget`.
+- **Core:** `fb-core::log`, `fb-core-gpu::device`, `fb-core-gpu::budget`.
 - **Bindings:** `fb-integrals-sys`, `fb-localization-sys`, `fb-recipes-sys`.
 
-The core crates hold the wrappers: `fb-core-device` over the `wwr-sys`
+The core modules hold the wrappers: `fb_core_gpu::device` over the `wwr-sys`
 runtime, BLAS and dense-solver bindings, with the `unsafe impl Send` of the
 handles a step carries between workers (`Stream` and `Event`, `Sync` as
 well, on the runtime's thread safety; `GpuResources`, `Send` but never
 `Sync`, since the libraries allow a handle on any thread one call at a
-time); `fb-core-budget` over the raw allocations, with the slices' and
+time); `fb_core_gpu::budget` over the raw allocations, with the slices' and
 leases' marker impls; and the two `libc` calls in `fb_core::log`. Each impl
 states its argument beside it. The binding crates declare a kernel
 library's `extern "C"` functions, check its version at load, and wrap its
-launches safely beside the bindings, over `fb-core-device`'s stream and
+launches safely beside the bindings, over `fb_core_gpu::device`'s stream and
 slices, each call uploading the indices its kernel trusts itself; the
-recipes' safe calls are `fb-core-device`'s, which calls
+recipes' safe calls are `fb_core_gpu::device`'s, which calls
 `fb-recipes-sys`'s bindings itself ([`gpu_layer.md`](gpu_layer.md), "The
 v0.0.4 runtime"). There
 was a third tier, the method crates, whose `unsafe` was a direct call into
@@ -639,7 +639,7 @@ comment justifies exactly one thing. Miri covers what a lint cannot
 ([`testing.md`](testing.md), "Sanitizers").
 
 A library call reaches the crates above `core` through a safe wrapper, not
-`wwr-sys`: `fb_core_device::GpuResources`' `gemm`, `dgmm` and `syevd`,
+`wwr-sys`: `fb_core_gpu::device::GpuResources`' `gemm`, `dgmm` and `syevd`,
 reached through the GPU's `Mutex` guard, take their operands as
 `DeviceSlice`s (device memory with its length, which the budget's buffers
 and leases implement) and check each extent against them in every build
@@ -647,9 +647,9 @@ and leases implement) and check each extent against them in every build
 one on a stream. A kernel library's launch is wrapped the same way in its
 binding crate, beside the generated bindings: `fb-integrals-sys`'s
 `mmd_records`, `three_center_spherical_class` and `packed_gather` take
-`fb-core-device`'s slices, assert every length, check every index their
+`fb_core_gpu::device`'s slices, assert every length, check every index their
 kernel follows on the host and upload it themselves, and map the launch
-status through `fb_core_device::launch_status`; the recipes' launches are
+status through `fb_core_gpu::device::launch_status`; the recipes' launches are
 `GpuResources`' methods, on the same terms. The handle workspace, which
 the library keeps beyond any borrow, is handed over by value instead: the
 final node allocates it and `GpuResources::bind_workspace` owns it until

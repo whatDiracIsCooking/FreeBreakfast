@@ -6,10 +6,10 @@ use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::Instant;
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_budget::{Lease, LockId};
-use fb_core_device::{GpuResources, ScopedDevice, Stream};
 
-use crate::{Bus, Placement, locked, manager_index};
+use crate::budget::{Lease, LockId};
+use crate::device::{GpuResources, ScopedDevice, Stream};
+use crate::flow::{Bus, Placement, locked, manager_index};
 
 /// A step's streams on one GPU it spans.
 pub struct GpuLane {
@@ -74,7 +74,7 @@ impl Held<'_> {
     }
 
     /// Every GPU's resources, gpu0 first, for a fan-out across them
-    /// ([`crate::fan_out`]).
+    /// ([`crate::flow::fan_out`]).
     ///
     /// # Panics
     /// If the step did not declare every GPU's lock.
@@ -99,7 +99,7 @@ impl Held<'_> {
 }
 
 /// `m`'s guard, and whether another holder had it, so that taking it
-/// waited: the lock acquisition the execute records ([`crate::StepTime`]).
+/// waited: the lock acquisition the execute records ([`crate::flow::StepTime`]).
 fn take<T>(m: &Mutex<T>) -> (MutexGuard<'_, T>, bool) {
     match m.try_lock() {
         Ok(guard) => (guard, false),
@@ -282,10 +282,10 @@ pub mod controls {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Mutex, PoisonError};
 
+    use crate::budget::{Backing, Cap, Caps, DeviceBuf, Ledger};
     use fb_core::error_handling::Status;
-    use fb_core_budget::{Backing, Cap, Caps, DeviceBuf, Ledger};
 
-    use crate::Lane;
+    use crate::flow::Lane;
 
     static SKIP: AtomicBool = AtomicBool::new(false);
 

@@ -37,13 +37,13 @@ thread_local! {
 ///
 /// ```
 /// #[global_allocator]
-/// static RECORD: fb_core_budget::AllocationRecord = fb_core_budget::AllocationRecord;
+/// static RECORD: fb_core_gpu::budget::AllocationRecord = fb_core_gpu::budget::AllocationRecord;
 ///
-/// let ((), largest) = fb_core_budget::AllocationRecord::watch(|| {
+/// let ((), largest) = fb_core_gpu::budget::AllocationRecord::watch(|| {
 ///     drop(std::hint::black_box(vec![0u8; 2 << 20]));
 /// });
 /// assert_eq!(largest, Some(2 << 20));
-/// let ((), largest) = fb_core_budget::AllocationRecord::watch(|| {
+/// let ((), largest) = fb_core_gpu::budget::AllocationRecord::watch(|| {
 ///     drop(std::hint::black_box(vec![0u8; 1024]));
 /// });
 /// assert_eq!(largest, None);

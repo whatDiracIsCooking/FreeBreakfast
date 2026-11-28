@@ -1,0 +1,38 @@
+[package]
+name = "fb-core-gpu"
+description = "core/gpu: the core that links the wwr library: the v0.0.4 layer's runtime (device), its memory budget (budget) and its step DAG on rustflow (flow)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The step-end sync's negative control (`flow::controls::skip_step_end_sync`),
+# for a dependent's tests alone: fb-steps' dev-dependency turns it on.
+test-support = []
+
+[dependencies]
+contracts.workspace = true
+# The error value, the value checks of the always-on contracts (le!, lt!,
+# eq!), the panic hook that prints their operands, log_at for a failed
+# destroy, and scratch packed by the DAG's closure, at the final node.
+fb-core.workspace = true
+# device: dlsym, to find a linked host OpenBLAS's thread controls
+# (single_thread_host_blas).
+libc.workspace = true
+# device: the recipes' launch status as a Status.
+fb-kernel-abi.workspace = true
+# device: the trsm and Cholesky recipes' diagonal kernels, through the
+# library's raw extern declarations alone, wrapped here (docs/gpu_layer.md,
+# "The v0.0.4 runtime").
+fb-recipes-sys.workspace = true
+# flow: a skipped step's debug line.
+log.workspace = true
+# flow: the executor both modes run on: the one member that names it
+# (docs/programming_model.md, "CPU workers").
+rustflow.workspace = true
+# device: the runtime, and the guard's BLAS and dense-solver handles;
+# budget: the raw allocations, wwr_malloc, wwr_host_alloc and their frees.
+wwr-sys = { workspace = true, features = ["blas", "solver"] }

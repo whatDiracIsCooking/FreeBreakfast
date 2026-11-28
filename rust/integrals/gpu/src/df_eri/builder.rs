@@ -10,14 +10,14 @@
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result};
-use fb_core_budget::{
+use fb_core_gpu::budget::{
     DeviceBuf, DeviceTenant, HostPart, Lease, PinnedBuf, PinnedTenant, ScratchBuf, Span,
 };
-use fb_core_device::{
+use fb_core_gpu::device::{
     Event, GpuResources, Pending, Stream, part, part_mut, wwr_blas_diag_type, wwr_blas_fill_mode,
     wwr_blas_operation, wwr_blas_side_mode,
 };
-use fb_core_flow::GpuLane;
+use fb_core_gpu::flow::GpuLane;
 use fb_integrals_sys::{mmd_records, record_bound, three_center_spherical_class};
 
 use super::layout::{

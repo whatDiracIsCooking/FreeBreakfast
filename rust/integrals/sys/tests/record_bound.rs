@@ -18,8 +18,8 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use fb_core_budget::{Backing, Budget, Caps, DeviceBuf, Ledger, PinnedBuf, Plain};
-use fb_core_device::{Stream, part};
+use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger, PinnedBuf, Plain};
+use fb_core_gpu::device::{Stream, part};
 use fb_integrals_sys::{RECORD_F64_FIELDS, RECORD_I32_FIELDS, mmd_records, record_bound};
 
 /// A real ledger on device 0, for the buffers.

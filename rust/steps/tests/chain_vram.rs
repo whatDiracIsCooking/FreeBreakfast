@@ -39,8 +39,8 @@
 mod common;
 
 use common::amdgpu_process_vram;
-use fb_core_budget::{Backing, bytes};
-use fb_core_flow::{Bus, Executor};
+use fb_core_gpu::budget::{Backing, bytes};
+use fb_core_gpu::flow::{Bus, Executor};
 use fb_steps::{Config, MainBus, ScfStep, plan};
 
 /// The lanes the gfx1200 keeps resident (`rocminfo`: 32 compute units of

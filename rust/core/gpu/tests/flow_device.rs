@@ -13,13 +13,15 @@
 use std::sync::Arc;
 
 use fb_core::error_handling::{Result, Status};
-use fb_core_budget::{Backing, Budget, Caps, Kind, Layout, Lease, Ledger, LockId, ManagerId, Span};
-use fb_core_flow::{Bus, Dag, Executor, Held, Lane, Locks, Placement, Slot, Step, View};
+use fb_core_gpu::budget::{
+    Backing, Budget, Caps, Kind, Layout, Lease, Ledger, LockId, ManagerId, Span,
+};
+use fb_core_gpu::flow::{Bus, Dag, Executor, Held, Lane, Locks, Placement, Slot, Step, View};
 
 /// The allocation record: every `run` the wrapper calls in this binary is
 /// watched, and each execute's heap growth measured.
 #[global_allocator]
-static RECORD: fb_core_budget::AllocationRecord = fb_core_budget::AllocationRecord;
+static RECORD: fb_core_gpu::budget::AllocationRecord = fb_core_gpu::budget::AllocationRecord;
 
 const N: usize = 1024;
 
