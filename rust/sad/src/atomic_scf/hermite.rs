@@ -2,7 +2,7 @@
 //! integral families share, the same-center Hermite expansion and the
 //! zero-distance Hermite Coulomb integrals.
 
-use fb_core_primitives::double_factorial_odd;
+use fb_core::primitives::double_factorial_odd;
 
 /// The Hermite expansion coefficients of `x^n exp(−p x²)` about its own
 /// center, for every `n ≤ nmax`: `x^n exp(−p x²) = Σ_t e[n][t] (d/dx)^t

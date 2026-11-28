@@ -67,13 +67,13 @@
 //! | [`LocalizationStep`] | gpu0 | gpu0 | `C_local` (`n_ao × n_alpha`) on the host, `L` before and after and the sweeps, summed over the blocks | each block's: its input, `W`, the population tensor and U with their pongs, the angles, the tables, G and T; their pinned ends |
 
 use contracts::requires;
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core::le;
 use fb_core_budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
 use fb_core_device::{
     DeviceSlice, GpuResources, part, part_mut, wwr_blas_operation, wwr_blas_side_mode,
 };
-use fb_core_error_handling::{Error, Result, Status};
 use fb_core_flow::{Held, Lane, Placement, Slot, Step, View};
-use fb_core_log::le;
 use fb_localization_sys::{
     Angles, FB_PM_MAX_OCCUPIED, pm_functional, pm_identity, pm_populations, pm_schedule,
     pm_schedule_len, pm_sweep,

@@ -8,7 +8,7 @@
 //! 4, 3, 2, 6 and 1 MiB.
 
 use super::*;
-use fb_core_error_handling::{ErrorKind, Status};
+use fb_core::error_handling::{ErrorKind, Status};
 
 const MIB: u64 = 1 << 20;
 const N: usize = 5;

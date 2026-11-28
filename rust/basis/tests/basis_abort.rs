@@ -12,7 +12,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::process::Command;
 
 use fb_basis::{BasisSet, Primitive, Shell, ShellStamp};
-use fb_core_types::Double3;
+use fb_core::types::Double3;
 
 const UNIT: Primitive = Primitive {
     exponent: 1.0,

@@ -2,7 +2,7 @@
 //! shells, [`AtomicIntegrals`] and [`atomic_integrals`].
 
 use fb_basis::{BasisSet, Shell, spherical_transform_matrix};
-use fb_core_error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result};
 
 use super::eri::one_center_eri;
 use super::one_electron::{one_center_kinetic, one_center_nuclear, one_center_overlap};

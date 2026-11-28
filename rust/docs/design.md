@@ -273,7 +273,7 @@ a check lives"):
 |---|---|
 | A dimension, a buffer's memory kind, a shell's angular momentum | A type: a newtype, a distinct buffer type, a `const` generic. Misuse does not build, and the `compile_fail` doctest is the test |
 | What may cross between workers | `Send` and `Sync` |
-| A contract: a precondition (shapes agree, an index is in range, `la <= lb`, a carve is in the declared layout), a postcondition on host-side state the function builds (a staging's cells tile its records), an invariant | `#[debug_requires]`, `#[debug_ensures]`, `#[debug_invariant]`; `#[contract_trait]` on a trait every implementation must honour. One memory safety rests on, a condition on the arguments, is the always-on `#[requires]`, its operands' values printed by `fb_core_log`'s value checks (`le!`, `lt!`, `eq!`, `fits_i32!`) |
+| A contract: a precondition (shapes agree, an index is in range, `la <= lb`, a carve is in the declared layout), a postcondition on host-side state the function builds (a staging's cells tile its records), an invariant | `#[debug_requires]`, `#[debug_ensures]`, `#[debug_invariant]`; `#[contract_trait]` on a trait every implementation must honour. One memory safety rests on, a condition on the arguments, is the always-on `#[requires]`, its operands' values printed by `fb_core`'s value checks (`le!`, `lt!`, `eq!`, `fits_i32!`) |
 | What a step holds | The budget table of a dry run, its lengths pinned by a test |
 | The boundary and the bar | The reference comparison, one run |
 | The batch axis and its reduce | One GPU against many |

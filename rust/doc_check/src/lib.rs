@@ -17,7 +17,7 @@
 //!   already renders, every `debug_assert!` is an internal invariant that
 //!   says so, a leading precondition (an `assert!` whatever its message, an
 //!   `assert_eq!` or `assert_ne!`, or an `if … { panic!() }` guard) is a
-//!   `#[requires]`, and `fb_core_log`'s value checks are written only in a
+//!   `#[requires]`, and `fb_core`'s value checks are written only in a
 //!   contract's condition, each a whole `&&` term of it.
 //! - `tests/source_rules.rs`: scans of the sources for eight rules: every
 //!   `#[ignore]` is a device case's, no Markdown sits beside a module, doc

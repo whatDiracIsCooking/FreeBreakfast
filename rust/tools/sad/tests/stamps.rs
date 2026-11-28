@@ -16,7 +16,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use fb_core_error_handling::ErrorKind;
+use fb_core::error_handling::ErrorKind;
 
 /// The repository's `data/`.
 fn repo_data() -> PathBuf {

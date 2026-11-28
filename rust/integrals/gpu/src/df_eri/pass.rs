@@ -4,12 +4,12 @@
 use std::ops::Range;
 
 use fb_basis::BasisSet;
+use fb_core::error_handling::Status;
 use fb_core_budget::PinnedTenant;
 use fb_core_device::{
     DeviceSlice, GpuResources, Part, Pending, part, part_mut, wwr_blas_fill_mode,
     wwr_blas_operation,
 };
-use fb_core_error_handling::Status;
 use fb_integrals_sys::packed_gather;
 
 use super::layout::{JkLayout, class_of};

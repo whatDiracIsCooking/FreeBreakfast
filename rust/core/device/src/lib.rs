@@ -52,8 +52,8 @@ use std::ffi::{CStr, c_int, c_void};
 use std::marker::PhantomData;
 use std::panic::Location;
 
-use fb_core_error_handling::{Error, Result, Status, check_or_abort};
-use fb_core_log::{self as log, LogLevel};
+use fb_core::error_handling::{Error, Result, Status, check_or_abort};
+use fb_core::log::{self, LogLevel};
 use fb_kernel_abi::LaunchStatus;
 use wwr_sys::wwr_status;
 

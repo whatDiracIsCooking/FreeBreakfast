@@ -14,7 +14,7 @@ workspace = true
 [dependencies]
 contracts.workspace = true
 fb-basis.workspace = true
-fb-core-primitives.workspace = true
+fb-core.workspace = true
 fb-molecule.workspace = true
 libm.workspace = true
 rayon.workspace = true

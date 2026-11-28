@@ -69,7 +69,7 @@ use std::f64::consts::PI;
 
 use crate::boys::boys;
 use fb_basis::{BasisSet, Shell, SolidHarmonics, to_spherical};
-use fb_core_primitives::{lower_index, split_rows};
+use fb_core::primitives::{lower_index, split_rows};
 use rayon::prelude::*;
 
 /// The one-center Hermite expansion coefficients `E^i_t` of

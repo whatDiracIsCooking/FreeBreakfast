@@ -9,11 +9,11 @@
 //! could fill reaches the launch.
 
 use contracts::requires;
+use fb_core::error_handling::Result;
+use fb_core::{eq, fits_i32, le};
 use fb_core_device::{
     DeviceSlice, DeviceSliceMut, HostSlice, Pending, ScopedDevice, Stream, part_mut,
 };
-use fb_core_error_handling::Result;
-use fb_core_log::{eq, fits_i32, le};
 
 use crate::{fb_packed_gather, launched};
 

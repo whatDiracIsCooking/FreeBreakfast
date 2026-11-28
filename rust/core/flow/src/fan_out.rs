@@ -2,7 +2,7 @@
 //! it returns. The one place the v0.0.4 layer spawns
 //! (`docs/programming_model.md`, "CPU workers").
 
-use fb_core_error_handling::Result;
+use fb_core::error_handling::Result;
 
 /// Run `per_gpu` once per item of `gpus` (one per GPU of the step, gpu0
 /// first: its guards from [`Held::all_gpus`](crate::Held::all_gpus), or

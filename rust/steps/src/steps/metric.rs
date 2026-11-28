@@ -11,8 +11,8 @@
 //! not grow with the GPUs (`n_aux² × 8`, 104 MB at gly10's 3606 aux, once
 //! rather than once per GPU).
 
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_budget::{Budget, DeviceBuf, Kind, Lease};
-use fb_core_error_handling::{Error, Result, Status};
 use fb_core_flow::{Held, Lane, Placement, Slot, Step, View};
 
 use crate::bus::{MainBus, Shared};

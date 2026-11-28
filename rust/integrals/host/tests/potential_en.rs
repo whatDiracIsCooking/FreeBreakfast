@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use fb_core_primitives::lower_index;
+use fb_core::primitives::lower_index;
 use fb_integrals_host::v_potential_en::{
     PointCharge, point_charges, potential_en, potential_en_via_cartesian,
 };

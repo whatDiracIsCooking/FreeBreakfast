@@ -22,12 +22,11 @@ fb-sad.workspace = true
 fb-core-budget.workspace = true
 # A step's copies and each GPU's guarded calls.
 fb-core-device.workspace = true
-fb-core-error-handling.workspace = true
+# The error value, the value checks of the always-on contracts (eq!, le!),
+# and the binary's logger and its counts.
+fb-core.workspace = true
 # Steps, slots, Views and the two-mode DAG, and the executor it runs on.
 fb-core-flow.workspace = true
-# The value checks of the always-on contracts (eq!, le!), and the binary's
-# logger and its counts.
-fb-core-log.workspace = true
 # check_library, before the first launch of a real run.
 fb-recipes-sys.workspace = true
 # The integrals' check_library, before the first launch of a real run.

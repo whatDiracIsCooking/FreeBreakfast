@@ -36,7 +36,7 @@ pub use bindings::*;
 use std::fmt;
 use std::panic::Location;
 
-use fb_core_error_handling::{Error, Status};
+use fb_core::error_handling::{Error, Status};
 
 /// What a launch wrapper returns, [`fb_launch_status`] in the C header: an
 /// `int32_t` that is [`FB_LAUNCH_SUCCESS`], a positive `wwr_status` (the
@@ -223,7 +223,7 @@ pub fn launch_status(
 mod tests {
     use std::panic::Location;
 
-    use fb_core_error_handling::{Error, ErrorKind, Status};
+    use fb_core::error_handling::{Error, ErrorKind, Status};
 
     use super::{
         Backend, FB_BACKEND_CUDA, FB_BACKEND_HIP, FB_LAUNCH_INVALID_ARGUMENT, FB_LAUNCH_SUCCESS,

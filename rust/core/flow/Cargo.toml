@@ -20,9 +20,8 @@ fb-core-budget.workspace = true
 # The wrapper's current device, a step's streams, each GPU's guarded
 # resources.
 fb-core-device.workspace = true
-fb-core-error-handling.workspace = true
-# The value checks of the always-on contracts (lt!).
-fb-core-log.workspace = true
+# The error value, and the value checks of the always-on contracts (lt!).
+fb-core.workspace = true
 # A skipped step's debug line.
 log.workspace = true
 # The executor both modes run on: the one member that names it

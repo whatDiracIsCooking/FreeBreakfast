@@ -79,8 +79,8 @@ mod write;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use fb_core::error_handling::Result;
 use fb_core_budget::Backing;
-use fb_core_error_handling::Result;
 use fb_core_flow::{Bus, Dag, Executor, Plan, StepTime};
 
 pub use bus::{

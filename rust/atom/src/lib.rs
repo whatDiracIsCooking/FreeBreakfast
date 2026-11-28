@@ -32,7 +32,7 @@
 
 #![forbid(unsafe_code)]
 
-use fb_core_types::Double3;
+use fb_core::types::Double3;
 
 /// Defines [`Element`] and the two tables indexed by Z from one list of
 /// symbols in order of Z, each with its element's name as the variant's doc.
@@ -169,7 +169,7 @@ const _: () = assert!(Element::from_symbol("") as u8 == Element::Sentinel as u8)
 #[cfg(test)]
 mod tests {
     use super::{Atom, Element};
-    use fb_core_types::Double3;
+    use fb_core::types::Double3;
 
     /// Every element, Z = 1 ..= 118.
     fn every_element() -> impl Iterator<Item = Element> {

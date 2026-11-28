@@ -12,8 +12,8 @@ mod common;
 
 use std::path::Path;
 
+use fb_core::error_handling::ErrorKind;
 use fb_core_budget::Backing;
-use fb_core_error_handling::ErrorKind;
 use fb_steps::{MainBus, ScfTable, plan, run};
 
 /// The dry run on two GPUs is accepted, its table has every step's row and

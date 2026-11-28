@@ -432,7 +432,7 @@ fn the_cuts_land_where_they_say() {
 /// child, so the panic hook writes its line to stderr.
 pub(crate) fn as_child() {
     if std::env::var_os("FB_CONTRACT_CHILD").is_some() {
-        fb_core_log::set_level(fb_core_log::LogLevel::Off);
+        fb_core::log::set_level(fb_core::log::LogLevel::Off);
     }
 }
 
@@ -466,7 +466,7 @@ fn a_split_past_the_end_panics() {
 
 /// Each cut's panic is located at the caller's line, `#[track_caller]`
 /// reaching through `#[requires]`, and carries its operands' values
-/// through `fb_core_log`'s panic hook. The hook's line is not the panic's
+/// through `fb_core::log`'s panic hook. The hook's line is not the panic's
 /// message, which `#[should_panic]` matches, so each case above is re-run
 /// as a child and its stderr read.
 #[test]

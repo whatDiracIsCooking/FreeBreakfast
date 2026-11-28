@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use fb_core_primitives::lower_index;
+use fb_core::primitives::lower_index;
 use fb_integrals_host::t_kinetic::{kinetic, kinetic_via_cartesian};
 
 /// The bar, relative to `max |T_ref|`.

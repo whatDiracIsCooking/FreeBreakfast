@@ -29,7 +29,7 @@
 //! | `:ao`: `cartesian_powers` | [`cartesian_powers`] |
 //! | `:ao`: `AO`, and the basis set's table of them | nothing: no caller reads one AO's powers through the basis |
 //! | `:harmonics`: `solid_harmonic_block` | [`solid_harmonic_block`] |
-//! | nothing: the C++ host modules evaluate no integral | [`SolidHarmonics`], one momentum's scaled block by its nonzeros ([`HarmonicTerm`]), and [`to_spherical`], the dense sandwich: what the host integral crates under `rust/integrals/` read |
+//! | nothing: the C++ host modules evaluate no integral | [`SolidHarmonics`], one momentum's scaled block by its nonzeros ([`HarmonicTerm`]), and [`to_spherical`], the dense sandwich: what `fb-integrals-host` reads |
 //! | `:basis_set`: `BasisSet()`, `BasisSet(shells)` | [`BasisSet::default`], [`BasisSet::new`] |
 //! | `:basis_set`: `BasisSet(shells, atom_shell_offsets, name = {})` | [`BasisSet::with_atoms`], the name always given |
 //! | `:basis_set`: `natoms`, `atom_shell_offset`, `atom_shell_count`, `name`, `shells`, `nshells`, `nao_cart`, `ao_offset_cart`, `nao_sphe`, `ao_offset_sphe` | the [`BasisSet`] methods of those names |
@@ -54,7 +54,7 @@
 //! **The angular-momentum ceiling is the crate's.** In the C++ tree
 //! `kMaxAngularMomentum` lives beside `function_count_cart`, in a header the
 //! basis module and device code share, so it is here too, not in
-//! `fb_core_constants`. Nothing here enforces it: a shell of any `l` is accepted, and an
+//! `fb_core::constants`. Nothing here enforces it: a shell of any `l` is accepted, and an
 //! engine refuses what its kernels do not cover.
 //!
 //! **Placing onto a molecule needs no device.** A C++ `Molecule` owns its

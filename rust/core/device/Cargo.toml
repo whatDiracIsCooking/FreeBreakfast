@@ -10,10 +10,9 @@ workspace = true
 
 [dependencies]
 contracts.workspace = true
-fb-core-error-handling.workspace = true
-# The value checks of the always-on contracts (le!), the panic hook that
-# prints their operands, and log_at for a failed destroy.
-fb-core-log.workspace = true
+# The error value, the value checks of the always-on contracts (le!), the
+# panic hook that prints their operands, and log_at for a failed destroy.
+fb-core.workspace = true
 # dlsym, to find a linked host OpenBLAS's thread controls
 # (single_thread_host_blas).
 libc.workspace = true

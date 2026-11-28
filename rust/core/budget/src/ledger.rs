@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use contracts::{debug_requires, requires};
-use fb_core_error_handling::{Error, Status};
-use fb_core_log::{eq, le, lt};
-use fb_core_pack::{self as pack, Packed, Region};
+use fb_core::error_handling::{Error, Status};
+use fb_core::pack::{self, Packed, Region};
+use fb_core::{eq, le, lt};
 
 use crate::buffers::{DeviceBuf, HeapSlab, PinnedBuf, Plain};
 use crate::lease::{Lease, LeaseRegion};

@@ -7,8 +7,8 @@ use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 use contracts::requires;
+use fb_core::le;
 use fb_core_device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut};
-use fb_core_log::le;
 
 use crate::lease::Span;
 use crate::raw::RawBuf;
@@ -146,7 +146,7 @@ unsafe impl<T> DeviceSliceMut<T> for DeviceBuf<T> {
 /// ```no_run
 /// use fb_core_budget::{DeviceBuf, PinnedBuf};
 /// use fb_core_device::Stream;
-/// use fb_core_error_handling::Result;
+/// use fb_core::error_handling::Result;
 ///
 /// fn rewrite(
 ///     stream: &Stream,

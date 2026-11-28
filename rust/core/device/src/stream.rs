@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use contracts::requires;
-use fb_core_error_handling::{Result, Status, check_or_abort};
-use fb_core_log::le;
+use fb_core::error_handling::{Result, Status, check_or_abort};
+use fb_core::le;
 use wwr_sys::{wwr_event, wwr_memcpy_kind, wwr_stream};
 
 use crate::slice::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut};
@@ -75,7 +75,7 @@ pub struct Stream {
 ///
 /// ```no_run
 /// use fb_core_device::{DeviceSlice, HostSliceMut, Stream};
-/// use fb_core_error_handling::Result;
+/// use fb_core::error_handling::Result;
 ///
 /// fn both<H: HostSliceMut<f64>>(
 ///     stream: &Stream,
@@ -96,7 +96,7 @@ pub struct Stream {
 ///
 /// ```no_run
 /// use fb_core_device::{DeviceSliceMut, HostSlice, Stream};
-/// use fb_core_error_handling::Status;
+/// use fb_core::error_handling::Status;
 ///
 /// fn broadcast(
 ///     (gpu0, gpu1): (&Stream, &Stream),

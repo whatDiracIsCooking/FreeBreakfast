@@ -10,8 +10,9 @@ use std::panic::Location;
 use std::process::Command;
 
 use ::log::{debug, error, info, trace, warn};
-use fb_core_error_handling::{Error, check_or_abort};
-use fb_core_log::{self as log, LogLevel, critical};
+use fb_core::critical;
+use fb_core::error_handling::{Error, check_or_abort};
+use fb_core::log::{self, LogLevel};
 
 /// The line `needle` is on in this file, 1-based.
 fn line_of(needle: &str) -> u32 {
@@ -24,8 +25,7 @@ fn line_of(needle: &str) -> u32 {
 
 #[test]
 fn levels_format_counter_and_file_sink() {
-    let dir =
-        std::env::temp_dir().join(format!("fb-core-error-handling-log-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("fb-core-sinks-{}", std::process::id()));
     let path = dir.join("nested/run.log");
     log::add_file_sink(&path).unwrap();
     log::add_file_sink(&path).unwrap(); // the same path: nothing

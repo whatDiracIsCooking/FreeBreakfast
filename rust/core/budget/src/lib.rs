@@ -14,7 +14,7 @@
 //! flag past it; allocates, unless the flag is set. [`Budget::scratch`] and
 //! [`Budget::locks`] only record a row. [`Ledger::finish`], the budget
 //! DAG's last node, packs each gpu and kind's scratch rows into one slab by
-//! the DAG's closure ([`fb_core_pack`]), adds each packed peak and the
+//! the DAG's closure ([`fb_core::pack`]), adds each packed peak and the
 //! fixed handle workspace
 //! (`fb_core_device::HANDLE_WORKSPACE_BYTES`) to its counter, checks again, and either
 //! refuses the whole plan with the table or allocates the slabs and the
@@ -70,8 +70,8 @@ pub use record::{AllocationRecord, RECORD_THRESHOLD};
 pub use tenant::{DeviceTenant, PinnedTenant};
 
 use contracts::debug_requires;
-use fb_core_error_handling::Result;
-use fb_core_log::eq;
+use fb_core::eq;
+use fb_core::error_handling::Result;
 
 /// What a scratch slab is aligned to, and every region inside it.
 const ALIGN: u64 = 256;

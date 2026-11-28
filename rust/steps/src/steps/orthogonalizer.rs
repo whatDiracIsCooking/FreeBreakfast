@@ -5,9 +5,9 @@
 //! with no event. The eigenvectors, the scaled copy, syevd's work buffer
 //! and its flag are step scratch.
 
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_budget::{Budget, DeviceBuf, Kind, Layout, Lease, LockId, Span};
 use fb_core_device::{wwr_blas_operation, wwr_blas_side_mode};
-use fb_core_error_handling::{Error, Result, Status};
 use fb_core_flow::{Held, Lane, Placement, Slot, Step, View};
 
 use crate::bus::{MainBus, Shared};

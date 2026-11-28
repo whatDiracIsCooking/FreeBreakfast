@@ -1,6 +1,6 @@
 # Rust rebuild: memory
 
-`fb_core_budget`, over `fb_core_pack` and `fb_core_device`, counts what
+`fb_core_budget`, over `fb_core::pack` and `fb_core_device`, counts what
 each step allocates, as it allocates it, against a cap per kind, and packs
 the steps' scratch by the DAG: the design the v0.0.4 prototype was built to
 try. A step's `mem_budget` allocates; its `run` is given no `Budget` and
@@ -179,7 +179,7 @@ records and work lists. A step declares it in `mem_budget`,
 allocates nothing; the final node packs it, and `run` is lent the region.
 
 **Two steps share scratch bytes only if the DAG orders them**, one
-reaching the other (`fb_core_pack`). A finished node is finished device
+reaching the other (`fb_core::pack`). A finished node is finished device
 work, so a path is a happens-before on the device as on the host, under
 any schedule; steps the DAG leaves unordered never share, whatever lock
 serializes them. The packer is first fit, largest first and then by step

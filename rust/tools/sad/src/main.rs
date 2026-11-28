@@ -58,8 +58,8 @@ use std::time::Instant;
 
 use fb_atom::{Atom, Element};
 use fb_basis::{BasisSet, Shell};
-use fb_core_error_handling::{Error, ErrorKind, Result, Status};
-use fb_core_types::Double3;
+use fb_core::error_handling::{Error, ErrorKind, Result, Status};
+use fb_core::types::Double3;
 use fb_io_basis::resolve_basis;
 use fb_io_npy::write_npy;
 use fb_sad::sad_density;
@@ -255,7 +255,7 @@ fn run(args: &[String]) -> Status {
 
 fn main() -> ExitCode {
     // The panic hook: a panic is a critical line before the release abort.
-    fb_core_log::init();
+    fb_core::log::init();
     let args: Vec<String> = std::env::args().collect();
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,

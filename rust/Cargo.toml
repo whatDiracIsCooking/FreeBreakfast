@@ -1,14 +1,10 @@
-# free_breakfast's core rebuilt in Rust over WarpWraps' C ABI (wwr-sys): one
-# crate per module, so the crate graph is the selection graph
-# (docs/testing.md, "Selection: the workspace graph is the selection graph").
+# free_breakfast's core rebuilt in Rust over WarpWraps' C ABI (wwr-sys): a
+# crate where its boundary earns it, so the crate graph is the selection
+# graph (docs/testing.md, "Selection: the workspace graph is the selection graph").
 [workspace]
 resolver = "3"
 members = [
-    "core/log",
-    "core/error_handling",
-    "core/types",
-    "core/primitives",
-    "core/constants",
+    "core/host",
     "atom",
     "molecule",
     "basis",
@@ -26,7 +22,6 @@ members = [
     "localization/sys",
     "core/device",
     "core/budget",
-    "core/pack",
     "core/flow",
     "integrals/host",
     "integrals/gpu",
@@ -39,11 +34,7 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
-fb-core-log = { path = "core/log" }
-fb-core-error-handling = { path = "core/error_handling" }
-fb-core-types = { path = "core/types" }
-fb-core-primitives = { path = "core/primitives" }
-fb-core-constants = { path = "core/constants" }
+fb-core = { path = "core/host" }
 fb-atom = { path = "atom" }
 fb-molecule = { path = "molecule" }
 fb-basis = { path = "basis" }
@@ -59,14 +50,13 @@ fb-tools-sad = { path = "tools/sad" }
 fb-localization-sys = { path = "localization/sys" }
 fb-core-device = { path = "core/device" }
 fb-core-budget = { path = "core/budget" }
-fb-core-pack = { path = "core/pack" }
 fb-core-flow = { path = "core/flow" }
 fb-integrals-host = { path = "integrals/host" }
 fb-integrals = { path = "integrals/gpu" }
 fb-steps = { path = "steps" }
 
 contracts = "0.6.11"
-# core::log: the line's local time, and the OS thread id (std has none).
+# fb_core::log: the line's local time, and the OS thread id (std has none).
 jiff = "0.2.43"
 # doc_check: the workspace graph test reads the package graph (a
 # dev-dependency only).

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use fb_core_error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result};
 use fb_molecule::{Molecule, nuclear_charge};
 
 use crate::{BasisSet, ShellStamp};
@@ -78,7 +78,7 @@ impl BasisStamp {
     ///
     /// The AO layout follows atom order, then the stamp's shell order, and
     /// the basis records that grouping and the stamp's name. An atom whose
-    /// element the stamp lacks is an [`fb_core_error_handling::ErrorKind::InvalidConfig`]
+    /// element the stamp lacks is an [`fb_core::error_handling::ErrorKind::InvalidConfig`]
     /// error naming its Z: a basis that cannot cover the molecule is not a
     /// silently smaller basis.
     pub fn place(&self, molecule: &Molecule) -> Result<BasisSet> {
@@ -110,8 +110,8 @@ mod tests {
     use super::*;
     use crate::Primitive;
     use fb_atom::{Atom, Element};
-    use fb_core_error_handling::ErrorKind;
-    use fb_core_types::Double3;
+    use fb_core::error_handling::ErrorKind;
+    use fb_core::types::Double3;
 
     fn stamp(l: i32, exponent: f64) -> ShellStamp {
         ShellStamp::new(

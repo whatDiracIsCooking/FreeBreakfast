@@ -9,4 +9,4 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-fb-core-types.workspace = true
+fb-core.workspace = true

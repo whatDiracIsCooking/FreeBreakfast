@@ -30,7 +30,7 @@
 //!   A site kept on purpose is listed in `KEPT`, with why.
 //!
 //! - **A value check is a whole `&&` term of a contract's condition.**
-//!   `fb_core_log`'s `le!`, `lt!`, `eq!` and `fits_i32!` store their
+//!   `fb_core`'s `le!`, `lt!`, `eq!` and `fits_i32!` store their
 //!   operands when false, for the panic hook to print, so a false one must
 //!   end in its contract's panic. Each appears only inside a contract
 //!   attribute (any of the six), and there only as the whole condition or a
@@ -66,7 +66,7 @@ const CONTRACTS: [&str; 6] = [
     "ensures",
     "invariant",
 ];
-/// `fb_core_log`'s value checks, which store their operands when false.
+/// `fb_core`'s value checks, which store their operands when false.
 const VALUE_CHECKS: [&str; 4] = ["le", "lt", "eq", "fits_i32"];
 /// The macros only an internal invariant may use.
 const DEBUG_ASSERTS: [&str; 3] = ["debug_assert", "debug_assert_eq", "debug_assert_ne"];
@@ -819,7 +819,7 @@ fn a_value_check_is_only_in_a_contract() {
 fn a_value_check_outside_a_contract_is_found() {
     let src = concat!(
         "#[requires(le!(count, data.len()), \"count is within data\")]\n",
-        "#[debug_ensures(fb_core_log::lt!(ret, n) && eq ! (a, b))]\n",
+        "#[debug_ensures(fb_core::lt!(ret, n) && eq ! (a, b))]\n",
         "fn f(count: usize, data: &[f64]) {\n",
         "    let ok = le!(count, data.len());\n",
         "    assert!(fits_i32![count.checked_mul(count)], \"fits\");\n",
@@ -842,7 +842,7 @@ fn a_value_check_outside_a_contract_is_found() {
 #[test]
 fn a_value_check_is_a_whole_term_of_its_condition() {
     let sources = workspace_sources();
-    // `core/log/tests/panic_hook.rs` trips one of each, so the scan sees some.
+    // `core/host/tests/panic_hook.rs` trips one of each, so the scan sees some.
     let seen: usize = sources
         .iter()
         .map(|(_, s)| value_checks(&code_only(s)).len())

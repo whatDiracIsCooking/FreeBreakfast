@@ -8,7 +8,7 @@
 
 use std::path::{Component, Path};
 
-use fb_core_error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result};
 
 /// The bytes the host can still give this process.
 ///

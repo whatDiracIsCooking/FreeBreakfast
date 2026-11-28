@@ -21,7 +21,7 @@
 //! term of a contract's condition: never negated, never under `||`, never
 //! anywhere else (`doc_check/tests/contracts.rs`).
 //!
-//! The macros are exported at the crate root, `fb_core_log::le`, and
+//! The macros are exported at the crate root, `fb_core::le`, and
 //! imported from there. What they expand to is public only so that they can
 //! reach it, and hidden; it is not for calling.
 
@@ -84,12 +84,12 @@ impl<T: FitsI32> FitsI32 for Option<T> {
 }
 
 /// `a <= b`, its operands stored for the panic hook when false
-/// ([`check`](crate::check)). A `>=` is `le!(b, a)`. Each operand is
+/// ([`check`](crate::log::check)). A `>=` is `le!(b, a)`. Each operand is
 /// evaluated once.
 ///
 /// ```
 /// use contracts::requires;
-/// use fb_core_log::le;
+/// use fb_core::le;
 ///
 /// #[requires(le!(count, data.len()), "count is within data")]
 /// fn head(count: usize, data: &[f64]) -> &[f64] {
@@ -104,7 +104,7 @@ macro_rules! le {
         match (&$a, &$b) {
             (a, b) => {
                 *a <= *b
-                    || $crate::check::failed(&[
+                    || $crate::log::check::failed(&[
                         (::std::stringify!($a), a as &dyn ::std::fmt::Debug),
                         (::std::stringify!($b), b as &dyn ::std::fmt::Debug),
                     ])
@@ -114,19 +114,19 @@ macro_rules! le {
 }
 
 /// `a < b`, its operands stored for the panic hook when false
-/// ([`check`](crate::check)). A `>` is `lt!(b, a)`. Each operand is
+/// ([`check`](crate::log::check)). A `>` is `lt!(b, a)`. Each operand is
 /// evaluated once.
 ///
 /// ```should_panic
 /// use contracts::requires;
-/// use fb_core_log::lt;
+/// use fb_core::lt;
 ///
 /// #[requires(lt!(i, data.len()), "i indexes data")]
 /// fn at(i: usize, data: &[f64]) -> f64 {
 ///     data[i]
 /// }
 ///
-/// fb_core_log::init();
+/// fb_core::log::init();
 /// // The hook's line ends "i indexes data: lt! (i, data.len()) [i = 3, data.len() = 3]".
 /// at(3, &[1.0, 2.0, 3.0]);
 /// ```
@@ -136,7 +136,7 @@ macro_rules! lt {
         match (&$a, &$b) {
             (a, b) => {
                 *a < *b
-                    || $crate::check::failed(&[
+                    || $crate::log::check::failed(&[
                         (::std::stringify!($a), a as &dyn ::std::fmt::Debug),
                         (::std::stringify!($b), b as &dyn ::std::fmt::Debug),
                     ])
@@ -146,11 +146,11 @@ macro_rules! lt {
 }
 
 /// `a == b`, its operands stored for the panic hook when false
-/// ([`check`](crate::check)). Each operand is evaluated once.
+/// ([`check`](crate::log::check)). Each operand is evaluated once.
 ///
 /// ```
 /// use contracts::requires;
-/// use fb_core_log::eq;
+/// use fb_core::eq;
 ///
 /// #[requires(eq!(dst.len(), src.len()), "the two slices are one length")]
 /// fn copy(dst: &mut [f64], src: &[f64]) {
@@ -167,7 +167,7 @@ macro_rules! eq {
         match (&$a, &$b) {
             (a, b) => {
                 *a == *b
-                    || $crate::check::failed(&[
+                    || $crate::log::check::failed(&[
                         (::std::stringify!($a), a as &dyn ::std::fmt::Debug),
                         (::std::stringify!($b), b as &dyn ::std::fmt::Debug),
                     ])
@@ -177,14 +177,14 @@ macro_rules! eq {
 }
 
 /// Whether an integer, or an `Option` of one, fits an `i32`, its operand
-/// stored for the panic hook when it does not ([`check`](crate::check)).
+/// stored for the panic hook when it does not ([`check`](crate::log::check)).
 /// `None` does not fit, so a recomputed extent is written with checked
 /// arithmetic, `fits_i32!(n.checked_mul(n))`, and never wraps to a value
 /// that does. Evaluated once.
 ///
 /// ```
 /// use contracts::requires;
-/// use fb_core_log::fits_i32;
+/// use fb_core::fits_i32;
 ///
 /// #[requires(fits_i32!(n.checked_mul(n)), "an n x n matrix fits a 32-bit index")]
 /// fn square(n: usize) -> usize {
@@ -198,8 +198,8 @@ macro_rules! fits_i32 {
     ($x:expr $(,)?) => {
         match &$x {
             x => {
-                $crate::check::FitsI32::fits_i32(x)
-                    || $crate::check::failed(&[(
+                $crate::log::check::FitsI32::fits_i32(x)
+                    || $crate::log::check::failed(&[(
                         ::std::stringify!($x),
                         x as &dyn ::std::fmt::Debug,
                     )])

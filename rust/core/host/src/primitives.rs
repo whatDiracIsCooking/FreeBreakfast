@@ -13,7 +13,7 @@
 //! | `idivup` | nothing: `usize::div_ceil` |
 //! | `sqrt`, `exp`, `log`, `pow`, ..., `isnan`, `fma`, the element-wise rest | nothing: `f64` / `f32` methods |
 //! | `rsqrt` | not ported yet: nothing above calls it |
-//! | nothing: the C++ host modules pack no triangle | [`lower_index`] and [`split_rows`], the host integral crates' packed lower triangle |
+//! | nothing: the C++ host modules pack no triangle | [`lower_index`] and [`split_rows`], `fb-integrals-host`'s packed lower triangle |
 //!
 //! There is no `math` module: the C++ namespace exists only because
 //! `free_breakfast::log` is the logging facade's and a function cannot share
@@ -88,7 +88,7 @@ pub const fn binomial(n: i32, k: i32) -> f64 {
 /// `n` holds `lower_index(n, 0)` entries.
 ///
 /// ```
-/// use fb_core_primitives::lower_index;
+/// use fb_core::primitives::lower_index;
 ///
 /// assert_eq!([lower_index(0, 0), lower_index(1, 0), lower_index(1, 1)], [0, 1, 2]);
 /// assert_eq!(lower_index(2, 0), 3);
@@ -104,7 +104,7 @@ pub const fn lower_index(p: usize, q: usize) -> usize {
 /// What is past the last bound is left out.
 ///
 /// ```
-/// use fb_core_primitives::{lower_index, split_rows};
+/// use fb_core::primitives::{lower_index, split_rows};
 ///
 /// // Side 4, ten entries: rows 0 and 1 to one task, rows 2 and 3 to another.
 /// let mut triangle: Vec<usize> = (0..lower_index(4, 0)).collect();

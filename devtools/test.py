@@ -1079,7 +1079,7 @@ def link_free_crates() -> list[str]:
 def cargo_binary(running: re.Match[str]) -> str:
     """The test binary a CARGO_RUNNING line starts, as the gate names it."""
     what = running.group(2)
-    # `unittests src/lib.rs (target/.../deps/fb_core_log-0123abcd)`
+    # `unittests src/lib.rs (target/.../deps/fb_core-0123abcd)`
     if b := re.search(r"\(.*/([^/]+?)(-[0-9a-f]+)?\)$", what):
         what = f"{b.group(1)} {what[: b.start()].strip()}"
     return f"doc-tests {what}" if running.group(1) == "Doc-tests" else what

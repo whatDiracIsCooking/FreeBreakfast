@@ -28,7 +28,7 @@
 
 #![forbid(unsafe_code)]
 
-use fb_core_error_handling::{Error, check_or_abort};
+use fb_core::error_handling::{Error, check_or_abort};
 use fb_io_npy::parse_npy;
 
 include!(concat!(env!("OUT_DIR"), "/builtin_sad.rs"));

@@ -603,7 +603,7 @@ of a neighbour ([`testing.md`](testing.md), "Selection: the workspace
 graph is the selection graph"), and the rest of the merged crate still
 forbids it. The list is in two tiers:
 
-- **Core:** `fb-core-log`, `fb-core-device`, `fb-core-budget`.
+- **Core:** `fb-core::log`, `fb-core-device`, `fb-core-budget`.
 - **Bindings:** `fb-integrals-sys`, `fb-localization-sys`, `fb-recipes-sys`.
 
 The core crates hold the wrappers: `fb-core-device` over the `wwr-sys`
@@ -612,7 +612,7 @@ handles a step carries between workers (`Stream` and `Event`, `Sync` as
 well, on the runtime's thread safety; `GpuResources`, `Send` but never
 `Sync`, since the libraries allow a handle on any thread one call at a
 time); `fb-core-budget` over the raw allocations, with the slices' and
-leases' marker impls; and the two `libc` calls in `core::log`. Each impl
+leases' marker impls; and the two `libc` calls in `fb_core::log`. Each impl
 states its argument beside it. The binding crates declare a kernel
 library's `extern "C"` functions, check its version at load, and wrap its
 launches safely beside the bindings, over `fb-core-device`'s stream and
@@ -655,8 +655,8 @@ the library keeps beyond any borrow, is handed over by value instead: the
 final node allocates it and `GpuResources::bind_workspace` owns it until
 the handles are destroyed ([`gpu_layer.md`](gpu_layer.md), "The v0.0.4
 runtime"). Every crate above the core and binding crates has nothing left
-to call raw and forbids `unsafe`: `fb-steps` and the four host integral
-crates among them.
+to call raw and forbids `unsafe`: `fb-steps` and `fb-integrals-host`
+among them.
 
 ```toml
 [workspace.lints.clippy]            # every member: [lints] workspace = true

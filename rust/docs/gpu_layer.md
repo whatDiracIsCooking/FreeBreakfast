@@ -501,7 +501,7 @@ correctness rests on is a contract.
   the length, not a sentence. A release build that skipped it would let the
   kernel read or write past the buffer, so it is always on, as is an extent
   that must fit the kernel's 32-bit index (`n²` for an `n × n` matrix): a
-  `#[requires]` on the arguments, written with `fb_core_log`'s value checks
+  `#[requires]` on the arguments, written with `fb_core`'s value checks
   so a tripped one prints the lengths it compares
   (`#[requires(eq!(dst.len(), src.len()), "the two slices are one length")]`,
   `fits_i32!(n.checked_mul(n))`, checked so it never wraps), and an
@@ -557,8 +557,7 @@ on rustflow"; [`memory.md`](memory.md), "The budget") runs on the layer
 above. Its runtime is `fb-core-device`, written over `wwr-sys`, the
 recipes kernels' raw `extern` declarations (`fb-recipes-sys`'s generated
 bindings and its tile constants, whose safe calls are its own), `fb-kernel-abi`'s
-launch status and the device-free crates (`fb-core-error-handling`,
-`fb-core-log`), and nothing else of `rust/`. It holds the current device (`ScopedDevice`),
+launch status and the device-free core (`fb-core`), and nothing else of `rust/`. It holds the current device (`ScopedDevice`),
 `device_count` and `memory` (a device's free and total bytes, read for the
 budget's default cap before anything runs), `Stream`, `Event`, the copies
 and fills a stream enqueues, device slices, and each GPU's

@@ -33,7 +33,7 @@
 use std::fmt;
 use std::panic::Location;
 
-use fb_core_log::{self as log, LogLevel};
+use crate::log::{self, LogLevel};
 
 /// Classification of errors: `ErrorKind`. Flat and small on purpose, a
 /// dispatch tag for [`ErrorKind::exit_code`] and for callers that branch on
@@ -258,7 +258,7 @@ mod tests {
         assert_eq!(error.message, "count -1 must be positive");
         assert_eq!(error.origin.file(), file!());
         // The factory call in `detect`, not the `?` in `propagate`.
-        let source = include_str!("lib.rs");
+        let source = include_str!("error_handling.rs");
         let detect_line = source
             .lines()
             .position(|l| l.contains("return Err(Error::config(format!(\"count"))

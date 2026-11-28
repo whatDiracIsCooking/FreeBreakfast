@@ -22,7 +22,7 @@
 
 use std::path::Path;
 
-use fb_core_error_handling::{Error, Status};
+use fb_core::error_handling::{Error, Status};
 use fb_core_flow::Bus;
 use serde_json::{Value, json};
 

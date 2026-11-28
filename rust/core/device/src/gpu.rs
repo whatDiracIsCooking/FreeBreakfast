@@ -7,8 +7,8 @@ use std::panic::Location;
 use std::sync::Mutex;
 
 use contracts::requires;
-use fb_core_error_handling::{Error, Result, Status, check_or_abort};
-use fb_core_log::{eq, fits_i32, le};
+use fb_core::error_handling::{Error, Result, Status, check_or_abort};
+use fb_core::{eq, fits_i32, le};
 use fb_recipes_sys::{FB_CHOLESKY_TILE, FB_TRSM_TILE, fb_cholesky_diagonal, fb_trsm_diagonal_f64};
 use wwr_sys::{
     wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_handle, wwr_blas_operation,

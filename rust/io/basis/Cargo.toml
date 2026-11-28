@@ -10,10 +10,9 @@ workspace = true
 
 [dependencies]
 fb-basis.workspace = true
-fb-core-error-handling.workspace = true
+fb-core.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
 fb-atom.workspace = true
-fb-core-types.workspace = true
 fb-molecule.workspace = true

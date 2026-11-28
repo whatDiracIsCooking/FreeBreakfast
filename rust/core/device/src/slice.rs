@@ -4,7 +4,7 @@
 use std::marker::PhantomData;
 
 use contracts::requires;
-use fb_core_log::le;
+use fb_core::le;
 
 /// Device memory to read: `len()` elements of `T` from `as_ptr()`.
 ///

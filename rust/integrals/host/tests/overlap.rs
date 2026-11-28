@@ -9,7 +9,7 @@
 
 use std::path::PathBuf;
 
-use fb_core_primitives::lower_index;
+use fb_core::primitives::lower_index;
 use fb_integrals_host::s_overlap::{overlap, overlap_via_cartesian};
 
 /// The bar, relative to `max |S_ref|`.

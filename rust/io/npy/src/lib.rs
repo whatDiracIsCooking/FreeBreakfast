@@ -60,10 +60,10 @@
 use std::io::{Read, Write};
 use std::path::Path;
 
-use fb_core_error_handling::{Error, Result, Status};
+use fb_core::error_handling::{Error, Result, Status};
 
 #[cfg(doc)]
-use fb_core_error_handling::ErrorKind;
+use fb_core::error_handling::ErrorKind;
 
 /// The 6-byte magic that opens every `.npy` file: `kMagic`.
 const MAGIC: &[u8; 6] = b"\x93NUMPY";

@@ -136,7 +136,7 @@ def test_cargo_lint_takes_nothing() -> None:
         # its own CMake project (never the C++ smoke), its docs and its one
         # .py (never the Python half). What is pushed alongside still fires
         # its own half.
-        (["rust/core/log/src/lib.rs"], (False, False, True)),
+        (["rust/core/host/src/log.rs"], (False, False, True)),
         (["rust/recipes/kernels/merge_sort.cu"], (False, False, True)),
         (["rust/CMakeLists.txt", "rust/CMakePresets.json"], (False, False, True)),
         (["rust/cmake/x.cmake", "rust/device_headers/a.h"], (False, False, True)),
@@ -461,8 +461,8 @@ def artifact(exe, pkg):
 if args[0] == "metadata":
     print(json.dumps({
         "packages": [
-            {"name": "fb-core-log", "id": "log", "links": None,
-             "manifest_path": ws + "/core/log/Cargo.toml"},
+            {"name": "fb-core", "id": "log", "links": None,
+             "manifest_path": ws + "/core/host/Cargo.toml"},
             {"name": "fb-core-wwr", "id": "wwr", "links": None,
              "manifest_path": ws + "/core/wwr/Cargo.toml"},
             {"name": "wwr-sys", "id": "sys", "links": "wwr_capi",
@@ -514,9 +514,9 @@ elif args[0] == "test" and "fb-core-wwr" in args:
         print("test result: ok. 1 passed; 0 failed; 2 ignored; 0 measured")
     sys.exit(int(os.environ.get("FAKE_CARGO_TIER4_RC", "0")))
 elif args[0] == "test":
-    artifact("/t/deps/fb_core_log-0123abcd", "log#fb-core-log@0.1.0")
-    artifact("/t/deps/empty-89abcdef", "log#fb-core-log@0.1.0")
-    print("     Running unittests src/lib.rs (/t/deps/fb_core_log-0123abcd)")
+    artifact("/t/deps/fb_core-0123abcd", "host#fb-core@0.1.0")
+    artifact("/t/deps/empty-89abcdef", "host#fb-core@0.1.0")
+    print("     Running unittests src/lib.rs (/t/deps/fb_core-0123abcd)")
     if record:
         for case in ("a", "b", "c"):
             print(f"test tests::{case} ... ok")
@@ -524,10 +524,10 @@ elif args[0] == "test":
     print("test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out")
     print("     Running tests/empty.rs (/t/deps/empty-89abcdef)")
     print("test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out")
-    print("   Doc-tests fb_core_log")
+    print("   Doc-tests fb_core")
     if record:
-        print("test core/log/src/lib.rs - Log (line 3) ... ok")
-        print("test core/log/src/lib.rs - Log (line 9) ... ok")
+        print("test core/host/src/log.rs - Log (line 3) ... ok")
+        print("test core/host/src/log.rs - Log (line 9) ... ok")
     print("test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out")
     sys.exit(int(os.environ.get("FAKE_CARGO_TEST_RC", "0")))
 """
@@ -549,7 +549,7 @@ def fake_cargo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def test_link_free_crates_leave_out_a_linking_graph(fake_cargo: Path) -> None:
-    assert gates.link_free_crates() == ["fb-core-log"]
+    assert gates.link_free_crates() == ["fb-core"]
     trees = [c for c in fake_cargo.read_text().splitlines() if c.startswith("tree")]
     # One query per member, with its default features.
     assert len(trees) == 2
@@ -608,23 +608,23 @@ def test_push_runs_the_cargo_half_and_prints_its_counts(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    assert _push_cargo(monkeypatch, tmp_path, ["rust/core/log/src/lib.rs"]) == 0
+    assert _push_cargo(monkeypatch, tmp_path, ["rust/core/host/src/log.rs"]) == 0
     out = capsys.readouterr().out
     assert "C++ half: no, Python half: no, cargo half: yes" in out
-    assert "fb_core_log unittests src/lib.rs: 3 passed, 0 failed, 1 ignored" in out
-    assert "doc-tests fb_core_log: 2 passed, 0 failed, 0 ignored" in out
+    assert "fb_core unittests src/lib.rs: 3 passed, 0 failed, 1 ignored" in out
+    assert "doc-tests fb_core: 2 passed, 0 failed, 0 ignored" in out
     assert "empty" not in out
     assert "cargo test: 5 passed, 0 failed, 1 ignored" in out
     assert "test.py push PASS  rev=abc1234  ran=cargo" in out
     calls = fake_cargo.read_text().splitlines()
     test = next(c for c in calls if c.startswith("test"))
-    assert test == "test --locked -j 4 -p fb-core-log"
+    assert test == "test --locked -j 4 -p fb-core"
     # The slow cases return at once, whatever the caller's shell exported.
     assert "slow cases skipped (FREE_BREAKFAST_FAST_TESTS=1)" in out
     assert Path(f"{fake_cargo}.fast").read_text() == "1\n"
     # Documented once, over the same crates, as clippy lints them.
     docs = [c for c in calls if c.startswith("doc")]
-    assert docs == ["doc --locked -j 4 --no-deps -p fb-core-log"]
+    assert docs == ["doc --locked -j 4 --no-deps -p fb-core"]
 
 
 def test_a_failing_cargo_half_fails_the_push_and_is_named(
@@ -674,7 +674,7 @@ def _package(name: str, path: str, links: str | None = None) -> dict:
 _META = {
     "workspace_root": "/ws/rust",
     "workspace_members": [
-        "fb-core-log",
+        "fb-core",
         "fb-core-wwr",
         "fb-core-arena",
         "fb-core-thread-pool",
@@ -688,7 +688,7 @@ _META = {
         "fb-device-check",
     ],
     "packages": [
-        _package("fb-core-log", "core/log"),
+        _package("fb-core", "core/host"),
         _package("fb-core-wwr", "core/wwr"),
         _package("fb-core-arena", "core/arena"),
         _package("fb-core-thread-pool", "core/thread_pool"),
@@ -706,16 +706,16 @@ _META = {
         "nodes": [
             {"id": node, "deps": [{"pkg": d} for d in deps]}
             for node, deps in {
-                "fb-core-log": [],
-                "fb-core-wwr": ["fb-core-log", "wwr-sys"],
+                "fb-core": [],
+                "fb-core-wwr": ["fb-core", "wwr-sys"],
                 "fb-core-arena": ["fb-core-wwr", "wwr-sys"],
-                "fb-core-thread-pool": ["fb-core-wwr", "fb-core-log"],
+                "fb-core-thread-pool": ["fb-core-wwr", "fb-core"],
                 "fb-core-planner": ["fb-core-arena", "fb-core-thread-pool"],
                 "fb-pipeline-config": ["fb-core-planner"],
-                "fb-steps": ["fb-core-log", "fb-recipes-sys"],
+                "fb-steps": ["fb-core", "fb-recipes-sys"],
                 "fb-recipes-sys": ["wwr-sys", "fb-core-wwr"],
                 "fb-integrals-sys": ["wwr-sys", "fb-core-wwr"],
-                "fb-atom": ["fb-core-log"],
+                "fb-atom": ["fb-core"],
                 "fb-doc-check": [],
                 "fb-device-check": [],
                 "wwr-sys": [],
@@ -755,7 +755,7 @@ _LINKING = {
         (["rust/core/wwr/src/runtime.rs"], _LINKING),
         (["rust/integrals/sys/src/lib.rs"], {"fb-integrals-sys"}),
         # Through a link-free crate: log has no tier 4 of its own.
-        (["rust/core/log/src/lib.rs"], _LINKING),
+        (["rust/core/host/src/log.rs"], _LINKING),
         (["rust/atom/src/lib.rs"], set()),
         # The path rules: kernels are their module's -sys crate's, and so
         # its reverse dependents' (no library links another); docs and the
@@ -1013,7 +1013,7 @@ def test_tier4_runs_nothing_for_a_link_free_diff(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setattr(gates, "toolchain_unavailable", lambda: None)
-    monkeypatch.setattr(gates, "affected_crates", lambda *_a: {"fb-core-log"})
+    monkeypatch.setattr(gates, "affected_crates", lambda *_a: {"fb-core"})
     rc = gates.cargo_tier4(
         "push", {"GPU_HIP_PRESETS": "hip"}, "hip", [], "4", tmp_path / "l"
     )
@@ -1045,7 +1045,7 @@ def test_every_cargo_call_of_the_gates_is_locked(
     nothing. Tier 4 first, since _push_cargo stubs it out."""
     assert _tier4(monkeypatch, tmp_path, devices=1)[0] == 0
     assert gates.cmd_cargo_lint() == 0
-    assert _push_cargo(monkeypatch, tmp_path, ["rust/core/log/src/lib.rs"]) == 0
+    assert _push_cargo(monkeypatch, tmp_path, ["rust/core/host/src/log.rs"]) == 0
     calls = [c.split() for c in fake_cargo.read_text().splitlines()]
     assert {c[0] for c in calls} == {"metadata", "tree", "clippy", "test", "doc", "fmt"}
     assert [c for c in calls if c[0] != "fmt" and c[1] != "--locked"] == []
@@ -1097,23 +1097,23 @@ def test_nightly_cargo_runs_the_slow_cases_in_both_tiers(
     tests = [c for c in calls if c.startswith("test")]
     # Each recorded, so its cases reach the night's record.
     assert tests == [
-        "test --locked -j 4 --message-format=json-render-diagnostics -p fb-core-log",
+        "test --locked -j 4 --message-format=json-render-diagnostics -p fb-core",
         # Every crate's tier 4, as `pr --all`.
         "test --locked -j 4 --message-format=json-render-diagnostics"
         " -p fb-core-wwr -- --test-threads=1 --include-ignored",
     ]
     by_name = {c["name"]: (c["binary"], c["status"]) for c in night.cases}
     assert by_name == {
-        "fb-core-log src/lib.rs::tests::a": ("cargo fb-core-log src/lib.rs", "pass"),
-        "fb-core-log src/lib.rs::tests::b": ("cargo fb-core-log src/lib.rs", "pass"),
-        "fb-core-log src/lib.rs::tests::c": ("cargo fb-core-log src/lib.rs", "pass"),
-        "fb-core-log src/lib.rs::tests::slow": ("cargo fb-core-log src/lib.rs", "skip"),
-        "fb_core_log doc-tests::core/log/src/lib.rs - Log (line 3)": (
-            "cargo fb_core_log doc-tests",
+        "fb-core src/lib.rs::tests::a": ("cargo fb-core src/lib.rs", "pass"),
+        "fb-core src/lib.rs::tests::b": ("cargo fb-core src/lib.rs", "pass"),
+        "fb-core src/lib.rs::tests::c": ("cargo fb-core src/lib.rs", "pass"),
+        "fb-core src/lib.rs::tests::slow": ("cargo fb-core src/lib.rs", "skip"),
+        "fb_core doc-tests::core/host/src/log.rs - Log (line 3)": (
+            "cargo fb_core doc-tests",
             "pass",
         ),
-        "fb_core_log doc-tests::core/log/src/lib.rs - Log (line 9)": (
-            "cargo fb_core_log doc-tests",
+        "fb_core doc-tests::core/host/src/log.rs - Log (line 9)": (
+            "cargo fb_core doc-tests",
             "pass",
         ),
         "fb-core-wwr src/lib.rs::status::tests::names": (
@@ -1201,8 +1201,8 @@ def test_a_night_with_every_tier4_case_run_says_none_skipped(
 
 
 def test_cargo_package_reads_every_package_id_spelling() -> None:
-    assert gates.cargo_package("path+file:///ws/rust/core/log#fb-core-log@0.1.0") == (
-        "fb-core-log"
+    assert gates.cargo_package("path+file:///ws/rust/core/host#fb-core@0.1.0") == (
+        "fb-core"
     )
     assert gates.cargo_package("path+file:///ws/rust/fb-sad#0.1.0") == "fb-sad"
     assert gates.cargo_package("fb-sad 0.1.0 (path+file:///ws/rust/sad)") == "fb-sad"

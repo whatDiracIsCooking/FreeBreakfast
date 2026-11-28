@@ -8,8 +8,8 @@
 use std::path::PathBuf;
 
 use fb_atom::Element;
-use fb_core_constants::BOHR_PER_ANGSTROM;
-use fb_core_error_handling::ErrorKind;
+use fb_core::constants::BOHR_PER_ANGSTROM;
+use fb_core::error_handling::ErrorKind;
 use fb_io_xyz::{parse_xyz, read_xyz};
 
 const WATER: &str = "3\n\

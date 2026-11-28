@@ -250,7 +250,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 name = "fb-atom"
 version = "0.1.0"
 dependencies = [
- "fb-core-types",
+ "fb-core",
 ]
 
 [[package]]
@@ -259,11 +259,20 @@ version = "0.1.0"
 dependencies = [
  "contracts",
  "fb-atom",
- "fb-core-error-handling",
- "fb-core-primitives",
- "fb-core-types",
+ "fb-core",
  "fb-molecule",
  "libc",
+]
+
+[[package]]
+name = "fb-core"
+version = "0.1.0"
+dependencies = [
+ "contracts",
+ "jiff",
+ "libc",
+ "log",
+ "proptest",
 ]
 
 [[package]]
@@ -271,25 +280,18 @@ name = "fb-core-budget"
 version = "0.1.0"
 dependencies = [
  "contracts",
+ "fb-core",
  "fb-core-device",
- "fb-core-error-handling",
- "fb-core-log",
- "fb-core-pack",
  "log",
  "wwr-sys",
 ]
-
-[[package]]
-name = "fb-core-constants"
-version = "0.1.0"
 
 [[package]]
 name = "fb-core-device"
 version = "0.1.0"
 dependencies = [
  "contracts",
- "fb-core-error-handling",
- "fb-core-log",
+ "fb-core",
  "fb-kernel-abi",
  "fb-recipes-sys",
  "libc",
@@ -297,52 +299,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "fb-core-error-handling"
-version = "0.1.0"
-dependencies = [
- "fb-core-log",
- "libc",
- "log",
-]
-
-[[package]]
 name = "fb-core-flow"
 version = "0.1.0"
 dependencies = [
  "contracts",
+ "fb-core",
  "fb-core-budget",
  "fb-core-device",
- "fb-core-error-handling",
- "fb-core-log",
  "log",
  "rustflow",
 ]
-
-[[package]]
-name = "fb-core-log"
-version = "0.1.0"
-dependencies = [
- "contracts",
- "jiff",
- "libc",
- "log",
-]
-
-[[package]]
-name = "fb-core-pack"
-version = "0.1.0"
-dependencies = [
- "contracts",
- "proptest",
-]
-
-[[package]]
-name = "fb-core-primitives"
-version = "0.1.0"
-
-[[package]]
-name = "fb-core-types"
-version = "0.1.0"
 
 [[package]]
 name = "fb-device-check"
@@ -362,11 +328,10 @@ version = "0.1.0"
 dependencies = [
  "contracts",
  "fb-basis",
+ "fb-core",
  "fb-core-budget",
  "fb-core-device",
- "fb-core-error-handling",
  "fb-core-flow",
- "fb-core-log",
  "fb-integrals-sys",
  "fb-io-basis",
  "fb-io-xyz",
@@ -379,7 +344,7 @@ version = "0.1.0"
 dependencies = [
  "contracts",
  "fb-basis",
- "fb-core-primitives",
+ "fb-core",
  "fb-io-basis",
  "fb-io-npy",
  "fb-io-xyz",
@@ -393,10 +358,9 @@ name = "fb-integrals-sys"
 version = "0.1.0"
 dependencies = [
  "contracts",
+ "fb-core",
  "fb-core-budget",
  "fb-core-device",
- "fb-core-error-handling",
- "fb-core-log",
  "fb-io-npy",
  "fb-kernel-abi",
  "wwr-sys",
@@ -408,8 +372,7 @@ version = "0.1.0"
 dependencies = [
  "fb-atom",
  "fb-basis",
- "fb-core-error-handling",
- "fb-core-types",
+ "fb-core",
  "fb-molecule",
  "serde_json",
 ]
@@ -418,7 +381,7 @@ dependencies = [
 name = "fb-io-npy"
 version = "0.1.0"
 dependencies = [
- "fb-core-error-handling",
+ "fb-core",
 ]
 
 [[package]]
@@ -427,8 +390,7 @@ version = "0.1.0"
 dependencies = [
  "fb-atom",
  "fb-basis",
- "fb-core-error-handling",
- "fb-core-types",
+ "fb-core",
  "fb-io-basis",
  "fb-io-npy",
  "fb-sad",
@@ -439,9 +401,7 @@ name = "fb-io-xyz"
 version = "0.1.0"
 dependencies = [
  "fb-atom",
- "fb-core-constants",
- "fb-core-error-handling",
- "fb-core-types",
+ "fb-core",
  "fb-molecule",
 ]
 
@@ -449,7 +409,7 @@ dependencies = [
 name = "fb-kernel-abi"
 version = "0.1.0"
 dependencies = [
- "fb-core-error-handling",
+ "fb-core",
 ]
 
 [[package]]
@@ -457,9 +417,8 @@ name = "fb-localization-sys"
 version = "0.1.0"
 dependencies = [
  "contracts",
+ "fb-core",
  "fb-core-device",
- "fb-core-error-handling",
- "fb-core-log",
  "fb-kernel-abi",
  "wwr-sys",
 ]
@@ -469,8 +428,7 @@ name = "fb-molecule"
 version = "0.1.0"
 dependencies = [
  "fb-atom",
- "fb-core-error-handling",
- "fb-core-types",
+ "fb-core",
  "libc",
 ]
 
@@ -489,9 +447,7 @@ dependencies = [
  "contracts",
  "fb-atom",
  "fb-basis",
- "fb-core-error-handling",
- "fb-core-primitives",
- "fb-core-types",
+ "fb-core",
  "fb-io-basis",
  "fb-molecule",
  "log",
@@ -504,11 +460,10 @@ version = "0.1.0"
 dependencies = [
  "contracts",
  "fb-basis",
+ "fb-core",
  "fb-core-budget",
  "fb-core-device",
- "fb-core-error-handling",
  "fb-core-flow",
- "fb-core-log",
  "fb-integrals",
  "fb-integrals-host",
  "fb-integrals-sys",
@@ -532,9 +487,7 @@ version = "0.1.0"
 dependencies = [
  "fb-atom",
  "fb-basis",
- "fb-core-error-handling",
- "fb-core-log",
- "fb-core-types",
+ "fb-core",
  "fb-io-basis",
  "fb-io-npy",
  "fb-sad",

@@ -28,7 +28,7 @@ The comparison is meant to measure the integrals and nothing else, so
   and converts it with `tools/atomic_cd/eri_quartet.py`'s `basis_from_bse`.
   PySCF's own copy of a named set can differ.
 - **The same coordinates.** It converts Angstrom to bohr itself with CODATA
-  2018's Bohr radius, `fb_core_constants::BOHR_PER_ANGSTROM`'s, and passes
+  2018's Bohr radius, `fb_core::constants::BOHR_PER_ANGSTROM`'s, and passes
   bohr. PySCF's own conversion uses CODATA 2010's, about 2e-10 apart, enough
   to move S past the bar.
 - **The same contraction normalization.** The basis normalizes each
@@ -75,7 +75,7 @@ integrals and nothing else:
   `fb_io_basis::resolve_basis` compiles in, converted with
   `tools/atomic_cd/eri_quartet.py`'s `basis_from_bse`.
 - **The same coordinates**: Angstrom converted to bohr with CODATA 2018's
-  Bohr radius, `fb_core_constants::BOHR_PER_ANGSTROM`'s, and passed in bohr.
+  Bohr radius, `fb_core::constants::BOHR_PER_ANGSTROM`'s, and passed in bohr.
 - **The same contraction normalization**: T = D T_pyscf D, D_ii the
   published contraction's norm, since the basis normalizes each primitive
   but never a contraction.
@@ -117,7 +117,7 @@ integrals and nothing else:
   `fb_io_basis::resolve_basis` compiles in, converted with
   `tools/atomic_cd/eri_quartet.py`'s `basis_from_bse`.
 - **The same coordinates**: Angstrom converted to bohr with CODATA 2018's
-  Bohr radius, `fb_core_constants::BOHR_PER_ANGSTROM`'s, and passed in bohr.
+  Bohr radius, `fb_core::constants::BOHR_PER_ANGSTROM`'s, and passed in bohr.
   The nuclei sit at the atoms, so they move with it.
 - **The same contraction normalization**: V = D V_pyscf D, D_ii the
   published contraction's norm, since the basis normalizes each primitive

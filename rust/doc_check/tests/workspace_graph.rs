@@ -34,18 +34,17 @@ use fb_doc_check::{code_only, is_ident};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// The members allowed any number of reverse dependents. Each is depended
-/// on by nearly every crate because nearly every crate logs or returns an
-/// error, which is the C++ tree's `core` split down to its two leaves, and
-/// neither reaches the handle types ([`LOG_ONLY`]).
-const GLOBAL: &[&str] = &["fb-core-log", "fb-core-error-handling"];
+/// The members allowed any number of reverse dependents. `fb-core` is
+/// depended on by nearly every crate because nearly every crate logs or
+/// returns an error, which is the C++ tree's `core` without its handles,
+/// and it reaches no handle type ([`LOG_ONLY`]).
+const GLOBAL: &[&str] = &["fb-core"];
 
 /// The crates that only log, which must not depend on the handle types
 /// (`docs/testing.md`, "Selection": "`core` is split so that a crate which
-/// only logs does not depend on the handle types"). `fb-core-log` is the
-/// logger, and `fb-core-error-handling` is the error value over it, which
-/// its own docs say does not name WarpWraps.
-const LOG_ONLY: &[&str] = &["fb-core-log", "fb-core-error-handling"];
+/// only logs does not depend on the handle types"). `fb-core` holds the
+/// logger and the error value over it, and links nothing.
+const LOG_ONLY: &[&str] = &["fb-core"];
 
 /// The logging macros' paths, as [`reexports`] flattens them. A crate that
 /// re-exports any of them offers itself as a way to log, so a crate that
@@ -61,8 +60,8 @@ const LOG_MACROS: &[&str] = &[
     "log::warn",
     "log::error",
     "log::log",
-    "fb_core_log::*",
-    "fb_core_log::critical",
+    "fb_core::*",
+    "fb_core::critical",
 ];
 
 /// The handle types: the safe wrappers over wwr's handles, and the C ABI
@@ -73,14 +72,13 @@ const HANDLES: &[&str] = &["fb-core-device", "wwr-sys"];
 /// workspace of `members` members: two thirds of the others, rounded down.
 ///
 /// A fraction, so the bar grows with the tree rather than being outgrown by
-/// it. Two thirds sits in the gap between the global crates and the rest:
-/// at 29 members (28 others, a bar of 18) the two global crates sit at 21
-/// (`fb-core-log`) and 20 (`fb-core-error-handling`), 75% and 71%, and
-/// every other member at 13 or fewer (`fb-core-types` 13, `fb-atom` 12,
-/// `fb-molecule` 11), 46% at most. The highest ordinary crate has five
-/// members of headroom, and a crate everything above the core leaves
-/// depends on (the C++ tree's `free_breakfast.core`, imported by 154 of 157
-/// GPU test files) fails.
+/// it. Two thirds sits in the gap between the global crate and the rest:
+/// at 22 members (21 others, a bar of 14) the global crate, `fb-core`, sits
+/// at 19, 90%, and every other member at 10 or fewer (`fb-atom` 10,
+/// `fb-molecule` 9, `fb-kernel-abi` 8), 48% at most. The highest ordinary
+/// crate has four members of headroom, and a crate everything above the
+/// core leaves depends on (the C++ tree's `free_breakfast.core`, imported
+/// by 154 of 157 GPU test files) fails.
 fn bar(members: usize) -> usize {
     members.saturating_sub(1) * 2 / 3
 }
@@ -213,7 +211,7 @@ fn check_log_only(g: &Graph, facades: &BTreeMap<String, String>) -> Vec<String> 
                 failures.push(format!(
                     "{name}: offers the logging macros (`pub use {path}`), so a crate that only \
                      logs may depend on it, but it depends on the handle crate {handle}: {}; \
-                     drop the re-export and log through `log` and `fb-core-log` directly",
+                     drop the re-export and log through `log` and `fb-core` directly",
                     chain.join(" -> ")
                 ));
             }
@@ -341,7 +339,7 @@ struct Sources {
 }
 
 /// The umbrella check's failures. `libs` maps a workspace crate's library
-/// name (`fb_core_log`) to its package name.
+/// name (`fb_core`) to its package name.
 fn check_umbrella(crates: &[Sources], libs: &BTreeMap<String, String>) -> Vec<String> {
     let mut failures = Vec::new();
     for c in crates {
@@ -791,16 +789,15 @@ fn graph(edges: &[(&str, &[&str])], external: &[&str]) -> Graph {
 }
 
 /// Catches a flattening: a new crate that every other member depends on
-/// passes the bar, while the global crates do not count against it.
+/// passes the bar, while the global crate does not count against it.
 #[test]
 fn a_crate_everything_depends_on_fails_the_bar() {
     let mut edges: Vec<(String, Vec<&str>)> = vec![
-        ("fb-core-log".into(), vec![]),
-        ("fb-core-error-handling".into(), vec!["fb-core-log"]),
-        ("fb-prelude".into(), vec!["fb-core-error-handling"]),
+        ("fb-core".into(), vec![]),
+        ("fb-prelude".into(), vec!["fb-core"]),
     ];
     for i in 0..6 {
-        edges.push((format!("fb-m{i}"), vec!["fb-prelude", "fb-core-log"]));
+        edges.push((format!("fb-m{i}"), vec!["fb-prelude", "fb-core"]));
     }
     let edges: Vec<(&str, &[&str])> = edges
         .iter()
@@ -809,7 +806,7 @@ fn a_crate_everything_depends_on_fails_the_bar() {
     let failures = check_bar(&graph(&edges, &[]));
     assert_eq!(failures.len(), 1, "{failures:?}");
     assert!(
-        failures[0].starts_with("fb-prelude: 6 of the 8"),
+        failures[0].starts_with("fb-prelude: 6 of the 7"),
         "{}",
         failures[0]
     );
@@ -826,8 +823,7 @@ fn a_crate_everything_depends_on_fails_the_bar() {
 fn a_logger_reaching_the_handles_fails_with_the_chain() {
     let g = graph(
         &[
-            ("fb-core-log", &["fb-mid"]),
-            ("fb-core-error-handling", &["fb-core-log"]),
+            ("fb-core", &["fb-mid"]),
             ("fb-mid", &["fb-core-device"]),
             ("fb-core-device", &["wwr-sys"]),
             ("wwr-sys", &[]),
@@ -835,11 +831,11 @@ fn a_logger_reaching_the_handles_fails_with_the_chain() {
         &["wwr-sys"],
     );
     let failures = check_log_only(&g, &BTreeMap::new());
-    assert_eq!(failures.len(), 4, "{failures:?}");
+    assert_eq!(failures.len(), 2, "{failures:?}");
     assert!(
         failures.contains(
-            &"fb-core-log: only logs, but depends on the handle crate fb-core-device: \
-          fb-core-log -> fb-mid -> fb-core-device"
+            &"fb-core: only logs, but depends on the handle crate fb-core-device: \
+          fb-core -> fb-mid -> fb-core-device"
                 .to_owned()
         )
     );
@@ -860,11 +856,11 @@ fn a_logging_facade_reaching_the_handles_fails() {
         src(
             "fb-facade",
             "pub use ::log::{debug, error, info, trace, warn};\n\
-             pub use fb_core_log::critical;\npub fn check() {}\n",
+             pub use fb_core::critical;\npub fn check() {}\n",
         ),
         src("fb-gpu", "pub fn check() {}\n"),
         src("fb-quiet", "// pub use log::info;\npub fn f() {}\n"),
-        src("fb-logs", "pub use fb_core_log::critical;\n"),
+        src("fb-logs", "pub use fb_core::critical;\n"),
     ];
     let facades = logging_facades(&crates);
     assert_eq!(
@@ -874,15 +870,14 @@ fn a_logging_facade_reaching_the_handles_fails() {
     assert_eq!(facades["fb-facade"], "log::debug");
     let g = graph(
         &[
-            ("fb-core-log", &["log"]),
-            ("fb-core-error-handling", &["fb-core-log"]),
-            ("fb-core-device", &["fb-core-error-handling", "wwr-sys"]),
+            ("fb-core", &["log"]),
+            ("fb-core-device", &["fb-core", "wwr-sys"]),
             ("wwr-sys", &[]),
             ("log", &[]),
-            ("fb-facade", &["fb-core-log", "fb-core-device", "log"]),
+            ("fb-facade", &["fb-core", "fb-core-device", "log"]),
             ("fb-gpu", &["fb-core-device"]),
             ("fb-quiet", &["fb-core-device"]),
-            ("fb-logs", &["fb-core-log"]),
+            ("fb-logs", &["fb-core"]),
         ],
         &["wwr-sys", "log"],
     );
@@ -1476,8 +1471,8 @@ fn a_pool_crate_anywhere_below_a_member_fails() {
         &[
             ("fb-a", &["rayon"]),
             ("fb-b", &["some-io"]),
-            ("fb-c", &["fb-core-log"]),
-            ("fb-core-log", &[]),
+            ("fb-c", &["fb-core"]),
+            ("fb-core", &[]),
             ("some-io", &["tokio"]),
             ("rayon", &["rayon-core"]),
             ("rayon-core", &[]),

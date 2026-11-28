@@ -2,7 +2,7 @@
 //! [`subshell_occupation`], which the atomic SCF seats on its l blocks'
 //! orbitals.
 
-use fb_core_error_handling::{Error, check_or_abort};
+use fb_core::error_handling::{Error, check_or_abort};
 
 /// One subshell in the aufbau filling order: `SubshellFill`.
 pub(crate) struct SubshellFill {

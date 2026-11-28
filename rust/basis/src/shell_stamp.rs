@@ -3,8 +3,8 @@
 
 use std::f64::consts::PI;
 
-use fb_core_primitives::double_factorial_odd;
-use fb_core_types::Double3;
+use fb_core::primitives::double_factorial_odd;
+use fb_core::types::Double3;
 
 use crate::shell::{checked, zip};
 use crate::{Primitive, Shell, function_count_cart, function_count_sphe};

@@ -17,7 +17,7 @@
 //! Every loop is the C++ one, in the same order, so each entry is the same
 //! double.
 
-use fb_core_primitives::{binomial, double_factorial_odd, factorial};
+use fb_core::primitives::{binomial, double_factorial_odd, factorial};
 
 use crate::{cartesian_powers, function_count_cart, function_count_sphe};
 

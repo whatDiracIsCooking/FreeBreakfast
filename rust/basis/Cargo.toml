@@ -10,9 +10,7 @@ workspace = true
 
 [dependencies]
 contracts.workspace = true
-fb-core-error-handling.workspace = true
-fb-core-primitives.workspace = true
-fb-core-types.workspace = true
+fb-core.workspace = true
 fb-molecule.workspace = true
 
 [dev-dependencies]
