@@ -145,14 +145,24 @@ pub(crate) fn jk_layout(d: &EriDims, densities: usize, w: usize, depth: usize) -
     }
 }
 
-/// The step's scratch on one GPU, laid out: the shell table, the aux
-/// records, each class's records tables, records and record bounds, the
-/// pair prefixes the cells read, the Cholesky tile and flag, and the
-/// gather weights. The bounds are laid out at every threshold, so the
-/// budget does not depend on it.
+/// The step's scratch on one GPU, laid out: the records' and the screen's
+/// (`RecordsLayout`), the Cholesky tile and flag, and the gather weights.
+/// The bounds are laid out at every threshold, so the budget does not
+/// depend on it.
 pub(crate) struct ScratchLayout {
     pub(crate) device: Layout,
     pub(crate) pinned: Layout,
+    pub(crate) records: RecordsLayout,
+    pub(crate) tile: Span<f64>,
+    pub(crate) flag: Span<i32>,
+    pub(crate) h_flag: Span<i32>,
+    pub(crate) h_weights: Span<f64>,
+}
+
+/// The records' part of the scratch: the shell table, the aux records,
+/// each class's records tables, records and record bounds, and the pair
+/// prefixes the cells read.
+pub(crate) struct RecordsLayout {
     pub(crate) shells: Span<f64>,
     pub(crate) h_shells: Span<f64>,
     pub(crate) aux: Span<f64>,
@@ -165,17 +175,13 @@ pub(crate) struct ScratchLayout {
     pub(crate) h_bounds: Vec<Span<f64>>,
     pub(crate) h_prefix: Span<i32>,
     pub(crate) h_diagonal: Span<i32>,
-    pub(crate) tile: Span<f64>,
-    pub(crate) flag: Span<i32>,
-    pub(crate) h_flag: Span<i32>,
-    pub(crate) h_weights: Span<f64>,
 }
 
 pub(crate) fn scratch_layout(d: &EriDims) -> ScratchLayout {
     let (mut dev, mut pin) = (Layout::new(), Layout::new());
     let n_shells = 2 * d.n_prim + 3 * d.n_shell;
     let table = |n_pair: usize| 3 * d.n_shell + 3 * n_pair + 2;
-    ScratchLayout {
+    let records = RecordsLayout {
         shells: dev.span(n_shells),
         h_shells: pin.span(n_shells),
         aux: dev.span(AUX_FIELDS * d.n_aux_prim),
@@ -204,6 +210,9 @@ pub(crate) fn scratch_layout(d: &EriDims) -> ScratchLayout {
         h_bounds: d.classes.iter().map(|c| pin.span(c.n_rec)).collect(),
         h_prefix: pin.span(d.n_shell_pair + d.classes.len()),
         h_diagonal: pin.span(d.n_shell_pair),
+    };
+    ScratchLayout {
+        records,
         tile: dev.span(CHOLESKY_TILE * CHOLESKY_TILE),
         flag: dev.span(1),
         h_flag: pin.span(1),
