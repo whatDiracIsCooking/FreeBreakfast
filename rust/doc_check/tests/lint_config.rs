@@ -8,7 +8,9 @@
 //!   and holds every entry of `rust/clippy.toml` besides, so the
 //!   workspace's bans reach `fb-steps` too; `disallowed_macros` and
 //!   `disallowed_methods` are denied workspace-wide, and `fb-steps` takes
-//!   the workspace's lints.
+//!   the workspace's lints. `integrals/df_eri/clippy.toml` is held the
+//!   same way for `fb-integrals-df-eri`, whose manager a step's `run`
+//!   calls into ([`STEP_CRATES`]).
 //! - **Device, pinned and budgeted heap memory are allocated only in
 //!   `mem_budget`** (`docs/memory.md`, "The budget"), and **a task has no
 //!   internal host sync** (`docs/programming_model.md`, "Granularity"):
@@ -25,8 +27,15 @@ use std::collections::BTreeSet;
 
 use fb_doc_check::rust_root;
 
-/// What `steps/clippy.toml` bans beyond the workspace's: macros, then
-/// methods.
+/// The crates whose code runs inside a step's `run`, each with a
+/// `clippy.toml` of its own: its directory and its package.
+const STEP_CRATES: &[(&str, &str)] = &[
+    ("steps", "fb-steps"),
+    ("integrals/df_eri", "fb-integrals-df-eri"),
+];
+
+/// What a step crate's `clippy.toml` bans beyond the workspace's: macros,
+/// then methods.
 const HEAP_GROWERS: (&[&str], &[&str]) = (
     &["std::vec"],
     &[
@@ -80,20 +89,28 @@ fn banned(config: &toml::Table, key: &str, file: &str) -> BTreeSet<String> {
 #[test]
 fn the_steps_ban_the_plain_heap_and_keep_every_workspace_ban() {
     let workspace = toml_at("clippy.toml");
-    let steps = toml_at("steps/clippy.toml");
-    let methods = banned(&steps, "disallowed-methods", "steps/clippy.toml");
-    let missing: Vec<_> = banned(&workspace, "disallowed-methods", "clippy.toml")
-        .into_iter()
-        .chain(HEAP_GROWERS.1.iter().map(|&m| m.to_owned()))
-        .filter(|m| !methods.contains(m))
-        .collect();
-    assert!(
-        missing.is_empty(),
-        "steps/clippy.toml does not ban {missing:?}: it replaces rust/clippy.toml for fb-steps"
-    );
-    let macros = banned(&steps, "disallowed-macros", "steps/clippy.toml");
-    for &m in HEAP_GROWERS.0 {
-        assert!(macros.contains(m), "steps/clippy.toml does not ban {m}!");
+    for &(dir, package) in STEP_CRATES {
+        let file = format!("{dir}/clippy.toml");
+        let own = toml_at(&file);
+        let methods = banned(&own, "disallowed-methods", &file);
+        let missing: Vec<_> = banned(&workspace, "disallowed-methods", "clippy.toml")
+            .into_iter()
+            .chain(HEAP_GROWERS.1.iter().map(|&m| m.to_owned()))
+            .filter(|m| !methods.contains(m))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "{file} does not ban {missing:?}: it replaces rust/clippy.toml for {package}"
+        );
+        let macros = banned(&own, "disallowed-macros", &file);
+        for &m in HEAP_GROWERS.0 {
+            assert!(macros.contains(m), "{file} does not ban {m}!");
+        }
+        let lints = toml_at(&format!("{dir}/Cargo.toml"))
+            .get("lints")
+            .and_then(|l| l.get("workspace"))
+            .and_then(toml::Value::as_bool);
+        assert_eq!(lints, Some(true), "{package} takes the workspace's lints");
     }
 
     let manifest = toml_at("Cargo.toml");
@@ -106,15 +123,6 @@ fn the_steps_ban_the_plain_heap_and_keep_every_workspace_ban() {
             .and_then(toml::Value::as_str);
         assert_eq!(level, Some("deny"), "the workspace's clippy::{lint}");
     }
-    let steps_lints = toml_at("steps/Cargo.toml")
-        .get("lints")
-        .and_then(|l| l.get("workspace"))
-        .and_then(toml::Value::as_bool);
-    assert_eq!(
-        steps_lints,
-        Some(true),
-        "fb-steps takes the workspace's lints"
-    );
 }
 
 #[test]

@@ -58,12 +58,13 @@ use fb_core_device::{
 };
 use fb_core_error_handling::{Error, Result, Status};
 use fb_core_flow::{Held, Lane, Placement, Slot, Step, View};
+use fb_integrals_df_eri::Density;
 use fb_recipes_sys::FB_DIIS_SOLVE_MAX_DIM;
 
 use crate::bus::{MainBus, ScfTable, Shared};
 use crate::steps::GPU0;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
-use crate::steps::eri::{Density, EriStep};
+use crate::steps::eri::EriStep;
 use crate::steps::guess::GuessStep;
 use crate::steps::orthogonalizer::OrthogonalizerStep;
 use crate::steps::overlap::OverlapStep;
@@ -631,7 +632,8 @@ impl Step<MainBus> for ScfStep {
             match open.as_mut() {
                 // An open shell's alpha and beta factors, in one pass.
                 Some(o) if pass == Pass::Both => eri.build_jk(
-                    shared,
+                    &shared.dims,
+                    &shared.basis,
                     held,
                     &[
                         Density::Occupied(part(&out.c, 0, n * n_alpha), n_alpha),
@@ -641,7 +643,8 @@ impl Step<MainBus> for ScfStep {
                     &mut [part_mut(&mut k, 0, n2), part_mut(&mut o.k2, 0, n2)],
                 )?,
                 _ => eri.build_jk(
-                    shared,
+                    &shared.dims,
+                    &shared.basis,
                     held,
                     &[Density::Occupied(part(&out.c, 0, n * cols), cols)],
                     &mut [part_mut(&mut j, 0, n2)],

@@ -32,7 +32,8 @@
 //!   `Stream`, `Event` and `GpuResources` holds a `ScopedDevice`, and every
 //!   solver call repeats its size query.
 //! - `tests/lint_config.rs`: the clippy bans the rules lean on are
-//!   configured, in `clippy.toml` and `steps/clippy.toml`.
+//!   configured, in `clippy.toml`, `steps/clippy.toml` and
+//!   `integrals/df_eri/clippy.toml`.
 //! - `tests/panic_profile.rs`: the release profile alone aborts on a panic.
 //! - `tests/doc_lists.rs`: the docs' lists of what the tree holds are the
 //!   tree's: the kernel libraries' ABI versions and functions in

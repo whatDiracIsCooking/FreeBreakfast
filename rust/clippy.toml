@@ -22,7 +22,9 @@
 # allowed sites, each with its reason.
 #
 # rust/steps/clippy.toml is fb-steps' own copy of this list, with the heap
-# growers added (doc_check's lint_config.rs keeps it a superset).
+# growers added, and rust/integrals/df_eri/clippy.toml fb-integrals-df-eri's,
+# whose code runs inside a step's run (doc_check's lint_config.rs keeps
+# each a superset).
 disallowed-methods = [
   { path = "std::thread::spawn", reason = "workers belong to rustflow's executor (core::flow), or to an all-GPU step's fan-out (core::flow::fan_out)" },
   { path = "std::thread::scope", reason = "workers belong to rustflow's executor (core::flow), or to an all-GPU step's fan-out (core::flow::fan_out)" },

@@ -1,0 +1,679 @@
+//! The manager: what it holds, its sizing, B's build across the GPUs and a
+//! J/K pass across them.
+
+use std::ops::Range;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use contracts::debug_requires;
+use fb_basis::BasisSet;
+use fb_core_budget::{
+    Budget, DeviceBuf, HeapSlab, Kind, Lease, LockId, ManagerId, PinnedBuf, PinnedTenant,
+};
+use fb_core_device::{DeviceSlice, Event, PartMut, Stream};
+use fb_core_error_handling::Status;
+use fb_core_flow::{Held, Lane, fan_out};
+use fb_core_log::{eq, le};
+
+use crate::builder::gpu_build;
+use crate::layout::{batches, jk_layout, ring_layout, scratch_layout, share, widest};
+use crate::pass::gpu_pass;
+use crate::{BUILD_STAGING_BYTES, Density, EriDims, GPU0, PASS_STAGING_BYTES};
+
+/// One GPU's part of the manager's state.
+pub(crate) struct GpuState {
+    /// The ERI buffer.
+    pub(crate) buf: DeviceBuf<u8>,
+    /// Its pinned staging.
+    pub(crate) pinned: PinnedBuf<u8>,
+    /// The manager's own streams, one per buffer of a pass's ring, and its
+    /// events: per build buffer two (kernels, fit), one after the records,
+    /// per pass buffer two (gathered, contracted), and one for D and one
+    /// after the contractions. Made on the first run.
+    pub(crate) streams: Vec<Stream>,
+    pub(crate) events: Vec<Event>,
+}
+
+/// The density-fitted integrals and what builds J and K from them: the
+/// `eri` step's `Output` (`fb_steps::EriStep`), allocated by [`Self::new`],
+/// built by [`Self::build`] and read through [`Self::build_jk`]
+/// (`docs/programming_model.md`, "The EriManager", has the model's
+/// contract: who declares what, and who owns which result).
+///
+/// # What it holds
+///
+#[doc = include_str!("figures/eri_holds.svg")]
+///
+/// - **B, once, on the host heap** ([`Self::b`]): the fitted tensor
+///   `B[Q][μν] = Σ_P L⁻¹[Q][P] (P|μν)`, `n_aux` rows of the `n_col`
+///   spherical pair columns, each shell pair's block once. No GPU keeps
+///   rows of it between passes.
+/// - **L on every GPU**: the metric's Cholesky factor, `n_aux × n_aux`.
+///   Each GPU fits against its own.
+/// - **The ERI buffer on every GPU**, one device buffer within `[eri]
+///   mem_per_gpu`, and its pinned staging on the host, both carved into
+///   tenants ([`DeviceBuf::tenant`], [`PinnedBuf::tenant`]).
+/// - **Streams and events of its own on every GPU**, made on `eri`'s first
+///   run: one stream per buffer of a pass's ring, and the events that
+///   order a ring buffer's stream against the GPU's.
+///
+/// B and L are immutable after `eri`'s run. The rest sits behind a `Mutex`
+/// that is only ever `try_lock`ed, under the manager's lock, which a
+/// reader that calls [`Self::build_jk`] declares beside every GPU's and
+/// the wrapper takes. The manager itself takes no lock.
+///
+/// # Built over pairs, contracted over aux functions
+///
+#[doc = include_str!("figures/eri_b_layout.svg")]
+///
+/// [`Self::build`] builds B a pair batch at a time: a pair column depends on
+/// every aux function, so columns are what can be fitted alone, and each
+/// GPU writes its own contiguous run of them. [`Self::build_jk`] contracts
+/// B an aux batch at a time: J and K are sums over aux functions, so each
+/// GPU takes a fixed, contiguous share of the rows, the `g`-th of `n`
+/// ranges with the first `n_aux % n` one row longer, and uploads it
+/// through a ring on every pass. With the ring a pass takes the
+/// contraction's time, so nothing is gained by keeping rows of B on a GPU.
+///
+/// # The ERI buffer
+///
+/// `eri`'s build and every later J/K pass run in the same buffer, one
+/// after the other, since the DAG orders `eri` before every reader. Each
+/// carves it by its own layout, from the buffer's first byte:
+///
+#[doc = include_str!("figures/eri_buffer_tenants.svg")]
+///
+/// - **During `eri`'s run**, the build's ring: per ring buffer, its cells
+///   and its pair batch on the device, and in pinned memory the fitted
+///   batch on its way down and the cells of each aux momentum.
+/// - **During a pass**: the gather weights (written once, at the end of
+///   the build), a copy of each density for a GPU that is not gpu0, the J
+///   and K fragments, one aux batch's work (every `B_Q C`, or `B_Q D`) and
+///   its γ, and the pass's ring: per ring buffer, the gather tables, an
+///   aux batch's packed rows and the squares gathered from them. Pinned
+///   memory holds the ring's host ends and, on several GPUs, the host ends
+///   of the densities and of the J and K fragments.
+///
+/// It is held for the whole calculation, so what it takes is not available
+/// to later steps, and the budget table shows it in `eri`'s row.
+///
+/// # Sizing
+///
+/// `[eri] mem_per_gpu` is the limit of one GPU's ERI buffer, 2 GiB by
+/// default ([`DEFAULT_MEM_PER_GPU`](crate::DEFAULT_MEM_PER_GPU)). `eri`'s `mem_budget` picks the two
+/// batch widths from it, and the buffer is charged at what the wider of
+/// its two layouts uses, never at the limit:
+///
+/// - **The pair batch width** ([`Self::width`]), in pair columns: the
+///   widest whose build ring fits the limit and whose fitted batch fits
+///   one pinned buffer of 64 MiB, and never under one pair of the widest
+///   class.
+/// - **The aux batch width** ([`Self::jk_width`]), in rows of B: the
+///   widest whose pass fits the limit, never past a GPU's share nor past
+///   what one pinned buffer of 128 MiB holds.
+///
+/// So pinned staging does not grow with the limit: a batch is one copy,
+/// never wider than its staging buffer. Page-locking costs about 0.9 s per
+/// GiB, and each ring page-locks a buffer for each of its depth, while the
+/// build's time is flat in the width well below 64 MiB (`docs/memory.md`,
+/// "Batched only").
+///
+/// | `mem_per_gpu` | Gives |
+/// |---|---|
+/// | Below [`Self::least_mem_per_gpu`] | A refusal naming `[eri]`'s key, its value and the least it needs |
+/// | About that | Narrow pair batches and narrow aux batches, a width of one logged at `warn`: the tests' many-batch case on water |
+/// | More | Wider batches, up to what a staging buffer holds; past that, nothing |
+/// | Unset | 2 GiB: a fixed constant, not a fraction of the cap, so a dry budget is exact. A placeholder for a measured value |
+pub struct EriManager {
+    n_aux: usize,
+    n_col: usize,
+    width: usize,
+    batches: usize,
+    depth: usize,
+    jk_width: usize,
+    /// The densities a pass's buffers are sized for.
+    densities: usize,
+    /// `[eri] schwarz_threshold`: the screen's.
+    threshold: f64,
+    l: Vec<DeviceBuf<f64>>,
+    b: HeapSlab<f64>,
+    state: Mutex<Vec<GpuState>>,
+    /// The J/K passes made since B was built: zeroed by `eri`'s run,
+    /// counted by [`Self::build_jk`] under the manager's lock.
+    passes: AtomicUsize,
+    /// The shell pairs the screen dropped in the last build.
+    dropped: usize,
+}
+
+impl EriManager {
+    /// The least `[eri] mem_per_gpu` holds a batch at, bytes, at a ring of
+    /// `ring` and passes of at most `densities` densities: the build's
+    /// ring at a width of one pair, or a J/K pass's ring at aux batches of
+    /// one row, whichever is larger.
+    #[must_use]
+    pub fn least_mem_per_gpu(dims: &EriDims, densities: usize, ring: usize) -> u64 {
+        let least = dims.classes.iter().map(|c| c.sph()).max().unwrap_or(1);
+        (ring_layout(dims, least, ring).r.bytes())
+            .max(jk_layout(dims, densities, 1, ring).r.bytes()) as u64
+    }
+
+    /// The manager of `dims`, all of it allocated through `budget`, on
+    /// every GPU of it: L, B's slab on the host heap, each GPU's ERI
+    /// buffer within `mem_per_gpu` bytes and its pinned staging, and the
+    /// build's scratch declared. `ring` is the depth of the build's ring
+    /// and of a pass's, `densities` the most densities a pass takes (an
+    /// open shell's two spin factors, a closed shell's one), and
+    /// `schwarz_threshold` the build's screen. The two batch widths are
+    /// picked here ("Sizing", on [`EriManager`]); a width of one is logged
+    /// at `warn`. It declares no lock: the step that owns it does.
+    #[debug_requires(le!(1, ring) && le!(ring, 2), "a ring of one or two")]
+    #[debug_requires(
+        le!(1, densities) && le!(densities, 2),
+        "one density, or an open shell's two"
+    )]
+    #[debug_requires(
+        le!(Self::least_mem_per_gpu(dims, densities, ring), mem_per_gpu),
+        "the limit holds a batch"
+    )]
+    #[debug_requires(
+        schwarz_threshold >= 0.0 && schwarz_threshold.is_finite(),
+        "the screen's threshold is a finite number at least 0"
+    )]
+    #[must_use]
+    pub fn new(
+        dims: &EriDims,
+        densities: usize,
+        ring: usize,
+        mem_per_gpu: u64,
+        schwarz_threshold: f64,
+        budget: &Budget<'_>,
+    ) -> EriManager {
+        let (d, depth, limit) = (dims, ring, mem_per_gpu);
+        let (q, n2) = (d.n_aux, d.n_ao * d.n_ao);
+        let n_gpus = budget.gpus();
+        // The pair batch width: the widest whose ring fits the limit and
+        // whose fitted batch fits one pinned buffer.
+        let least = d.classes.iter().map(|c| c.sph()).max().unwrap_or(1);
+        let most = d
+            .classes
+            .iter()
+            .map(|c| c.n_pair * c.sph())
+            .max()
+            .unwrap_or(1)
+            .min(i32::MAX as usize / q.max(1))
+            .min(BUILD_STAGING_BYTES / (8 * q.max(1)))
+            .max(least);
+        let width = widest(least, most, &|w| {
+            ring_layout(d, w, depth).r.bytes() as u64 <= limit
+        });
+        // The aux batch width: the widest whose pass fits the limit; never
+        // past a share, nor past what one pinned buffer holds.
+        let longest = (0..n_gpus).map(|g| share(q, g, n_gpus).len()).max();
+        let most_p = longest
+            .unwrap_or(1)
+            .min(i32::MAX as usize / n2.max(1))
+            .min(PASS_STAGING_BYTES / (8 * d.n_col.max(1)))
+            .max(1);
+        let jk_width = widest(1, most_p, &|p| {
+            jk_layout(d, densities, p, depth).r.bytes() as u64 <= limit
+        });
+        if (width == least && most > least) || (jk_width == 1 && most_p > 1) {
+            log::warn!("step 'eri': [eri] mem_per_gpu = {limit} gives a batch width of one");
+        }
+
+        let sl = scratch_layout(d);
+        let (ring, jk) = (
+            ring_layout(d, width, depth),
+            jk_layout(d, densities, jk_width, depth),
+        );
+        let mut l = Vec::new();
+        let mut gpus = Vec::new();
+        for gpu in 0..n_gpus {
+            budget.scratch(gpu, Kind::Device, sl.device.bytes());
+            budget.scratch(gpu, Kind::Pinned, sl.pinned.bytes());
+            l.push(budget.device(gpu, q * q));
+            // What is charged is what is used, never the limit.
+            gpus.push(GpuState {
+                buf: budget.device(gpu, ring.r.bytes().max(jk.r.bytes())),
+                pinned: budget.pinned(gpu, ring.p.bytes().max(jk.p.bytes())),
+                streams: Vec::new(),
+                events: Vec::new(),
+            });
+        }
+        EriManager {
+            n_aux: q,
+            n_col: d.n_col,
+            width,
+            batches: batches(d, width).len(),
+            depth,
+            jk_width,
+            densities,
+            threshold: schwarz_threshold,
+            l,
+            // B's home: one slab on the host heap, at the unscreened bound.
+            b: budget.heap(d.n_col * q),
+            state: Mutex::new(gpus),
+            passes: AtomicUsize::new(0),
+            dropped: 0,
+        }
+    }
+
+    /// Build B: factor `metric`, the fitting metric (P|Q) on each GPU of
+    /// `lane`, on every GPU, and build the fitted tensor,
+    ///
+    /// ```text
+    /// B[Q][μν] = Σ_P L⁻¹[Q][P] (P|μν)
+    /// ```
+    ///
+    /// with L the metric's Cholesky factor, into the manager's slab on the host
+    /// heap. What the manager then holds, and how it is sized, is on
+    /// [`EriManager`]; this section is the build.
+    ///
+    /// # B is built over pairs
+    ///
+    /// A pair column of B depends on every P, so a batch of P cannot be fitted
+    /// alone; a batch of pairs can. A pair batch is a run of one class's shell
+    /// pairs, at most the pair batch width in columns ([`EriManager::width`]),
+    /// and the batches partition B's pair columns, which is checked when the
+    /// list is made. Each GPU takes a contiguous run of batches, the `g`-th of
+    /// `n` equal runs of the list, and so one contiguous range of columns in
+    /// every row of B: the rows are cut at the GPUs' column boundaries by
+    /// `split_at_mut`, and each GPU scatters into its own slices, safe code
+    /// with no shared pointer. No GPU needs anything from another
+    /// ([`EriManager`] draws the cut).
+    ///
+    /// **(μν|P) is spherical from the kernel.** `ssperi3<la, lb, lP>`
+    /// ([`three_center_spherical_class`]) writes all three indices as real
+    /// solid harmonics, each pair's block at its spherical pair column, the
+    /// layout the fit reads. No bra transform runs, and the ring holds no
+    /// Cartesian batch and no transform scratch. It is plain FP64.
+    ///
+    /// # The screen
+    ///
+    /// At a positive `[eri] schwarz_threshold`, each class's records' dressed
+    /// Schwarz bounds are formed on the GPU ([`record_bound`]), read on the
+    /// host once, before the first batch, and summed per shell pair. A pair
+    /// whose sum is under the threshold has no cells: the ring buffer its
+    /// batch is written into is zeroed first, and its columns of B are zero
+    /// ([`EriManager::dropped_pairs`] counts them). The sum is at least
+    /// `sqrt((mn|mn))` for every Cartesian `m`, `n` of the pair, and the fit is
+    /// a projection, `Σ_Q B_Q,mn² <= (mn|mn)`, so a dropped column is that
+    /// small. B and the ring stay at the unscreened bound `dims` gives, so the
+    /// budget does not depend on the threshold, and 0 is the unscreened build.
+    ///
+    /// # The build's ring
+    ///
+    /// `[eri] ring` pair batches are in flight on each GPU, two or one. Each
+    /// ring buffer has one of the step's streams to itself, and a batch goes
+    /// round in four moves:
+    ///
+    /// 1. **Cells, on the host.** The batch's kept pairs crossed with every
+    ///    aux shell of one momentum, written into the ring buffer's pinned
+    ///    cells.
+    /// 2. **Kernels, on the ring buffer's stream.** The cells' upload and the
+    ///    three-centre kernels, one launch per aux momentum, into the buffer's
+    ///    batch of `n_aux ×` its columns.
+    /// 3. **The fit, on the GPU's stream.** `B ← L⁻¹ B` in place, a blocked
+    ///    triangular solve. It waits on the event the ring buffer's stream
+    ///    recorded behind the kernels.
+    /// 4. **The download, on the ring buffer's stream,** after the event the
+    ///    GPU's stream recorded behind the fit. The host waits on the
+    ///    download's token, which syncs that stream alone, then scatters the
+    ///    batch, transposed, into its columns of B and writes the buffer's
+    ///    pinned bytes again.
+    ///
+    #[doc = include_str!("figures/eri_build_ring.svg")]
+    ///
+    /// The metric's factorization goes on the GPU's stream before the loop and
+    /// overlaps the first batch's kernels. Before the first batch each GPU
+    /// also forms its shell table, aux records and each class's records on the
+    /// first ring stream, in the step's scratch, and after the last it writes
+    /// the gather weights a J/K pass reads and checks the factorization's flag
+    /// on the host: a metric that is not positive definite is a numerical
+    /// error naming the GPU and the leading minor.
+    ///
+    /// **Largest kernel stack first.** A GPU launches its batches by their
+    /// class's `(la + lb, la)`, descending, and each batch's aux momenta from
+    /// the highest, so the first launch on each ring stream is the largest it
+    /// makes and every later one fits the stack that launch took
+    /// (`docs/memory.md`, "Caps and margins"). Each batch's columns are its
+    /// own, so the order moves no element of B.
+    ///
+    /// It takes no lock: every GPU's guard and the manager's come in
+    /// `held`, taken by the wrapper for the step that owns the manager;
+    /// `lane` is that step's, a stream per ring buffer on every GPU, and
+    /// `scratch` its lease, declared by [`Self::new`]. Whoever fans out,
+    /// joins: every GPU's batches are in B before it returns. No pass has
+    /// read the new B, so [`Self::passes`] is zero again.
+    ///
+    /// # Errors
+    /// A launch's, a copy's or the library's failure; `Numerical` for a
+    /// metric that is not positive definite, naming the GPU and the
+    /// leading minor.
+    #[debug_requires(
+        le!(1, lane.gpus().len()) && le!(lane.gpus().len(), metric.len()),
+        "the build runs on a device, the metric on every GPU of it"
+    )]
+    pub fn build(
+        &mut self,
+        dims: &EriDims,
+        bases: (&BasisSet, &BasisSet),
+        metric: &[DeviceBuf<f64>],
+        held: &mut Held<'_>,
+        lane: &Lane,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let d = dims;
+        let all = batches(d, self.width);
+        let n_gpus = lane.gpus().len();
+        // Each GPU's contiguous run of batches, and so of columns.
+        let runs: Vec<Range<usize>> = (0..n_gpus).map(|g| share(all.len(), g, n_gpus)).collect();
+        let col_of = |i: usize| all.get(i).map_or(d.n_col, |b| b.first_col);
+        // B's rows cut at the GPUs' column boundaries: each GPU's slices
+        // are its own columns of every row.
+        let mut rows: Vec<Vec<&mut [f64]>> = (0..n_gpus).map(|_| Vec::new()).collect();
+        for row in self.b.chunks_mut(d.n_col.max(1)) {
+            let mut rest = row;
+            for (g, run) in runs.iter().enumerate() {
+                let (mine, after) = rest.split_at_mut(col_of(run.end) - col_of(run.start));
+                rows[g].push(mine);
+                rest = after;
+            }
+        }
+        let (width, depth, threshold) = (self.width, self.depth, self.threshold);
+        // B is built again: no pass has read it yet.
+        *self.passes.get_mut() = 0;
+        let state = self.state.get_mut().unwrap_or_else(|e| e.into_inner());
+        let work: Vec<_> = held
+            .all_gpus()
+            .into_iter()
+            .zip(lane.gpus())
+            .zip(state.iter_mut())
+            .zip(self.l.iter_mut())
+            .zip(rows)
+            .zip(&runs)
+            .collect();
+        // Whoever fans out, joins: every GPU's batches are in B, and its
+        // streams joined, before this returns.
+        let dropped = fan_out(work, |(((((gpu, lane), st), l), rows), run)| {
+            let mine = &all[run.clone()];
+            let first = col_of(run.start);
+            gpu_build(
+                d,
+                bases,
+                threshold,
+                &metric[lane.gpu()],
+                gpu,
+                lane,
+                st,
+                l,
+                scratch,
+                (width, depth),
+                mine,
+                (rows, first),
+            )
+        })?;
+        // Every GPU screens every pair alike; gpu0's count is the build's.
+        self.dropped = dropped[GPU0];
+        Ok(())
+    }
+
+    /// The fitting functions: B's rows.
+    #[must_use]
+    pub fn n_aux(&self) -> usize {
+        self.n_aux
+    }
+
+    /// The spherical pair columns: B's row length.
+    #[must_use]
+    pub fn n_col(&self) -> usize {
+        self.n_col
+    }
+
+    /// B, `n_aux` rows of `n_col`, pair-fastest.
+    #[must_use]
+    pub fn b(&self) -> &[f64] {
+        &self.b
+    }
+
+    /// The pair batch width `[eri] mem_per_gpu` gave, in pair columns.
+    #[must_use]
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    /// The pair batches B was built in.
+    #[must_use]
+    pub fn batches(&self) -> usize {
+        self.batches
+    }
+
+    /// The aux batch width of a J/K pass, in rows of B.
+    #[must_use]
+    pub fn jk_width(&self) -> usize {
+        self.jk_width
+    }
+
+    /// The shell pairs `[eri] schwarz_threshold` dropped from B's build:
+    /// their columns are zero.
+    #[must_use]
+    pub fn dropped_pairs(&self) -> usize {
+        self.dropped
+    }
+
+    /// The J/K passes [`Self::build_jk`] has finished since B was last
+    /// built: an SCF's iterations, when it is the one reader.
+    #[must_use]
+    pub fn passes(&self) -> usize {
+        self.passes.load(Ordering::Relaxed)
+    }
+
+    /// J and K for each density of `d`, on gpu0, into the caller's `j` and
+    /// `k`: one J/K pass,
+    ///
+    /// ```text
+    /// J = Σ_Q B_Q (B_Q · D)        K = Σ_Q B_Q D B_Q
+    /// ```
+    ///
+    /// with `B_Q` row `Q` of B as a square matrix. It takes no lock: the GPU
+    /// guards and the manager's come in `held`, taken by the wrapper;
+    /// `dims` and `basis` are the ones it was made and built for. It reads
+    /// the densities and writes `j` and `k`, and keeps nothing of the
+    /// caller's.
+    ///
+    /// # Across the GPUs
+    ///
+    #[doc = include_str!("figures/eri_pass_gpus.svg")]
+    ///
+    /// 1. **The densities cross through the host**, on several GPUs only.
+    ///    Each matrix given, D or the factor C, is downloaded from gpu0 on
+    ///    the manager's stream, after an event recorded on gpu0's stream
+    ///    behind the caller's work, and its one host end is uploaded to
+    ///    every other GPU under one token.
+    /// 2. **Every GPU contracts its own share of B's rows**
+    ///    ([`fan_out`]) into its fragments of J and K, through the pass's
+    ///    ring, below. gpu0 reads the caller's matrices, every other GPU
+    ///    its copies.
+    /// 3. **The fragments are reduced onto gpu0.** Each GPU's are
+    ///    downloaded on its manager's stream, which waits for its
+    ///    contractions; they are summed on the host in gpu0's pinned
+    ///    staging and uploaded into `j` and `k`. On one GPU its fragments
+    ///    are the result, copied on the GPU's stream.
+    ///
+    /// The pass joins the manager's streams before it returns: the wrapper
+    /// does not know them.
+    ///
+    /// # The pass's ring
+    ///
+    /// A GPU's share goes up in aux batches of [`Self::jk_width`] rows,
+    /// each through one of the pass's ring buffers, `[eri] ring` of them,
+    /// each with a pinned end and a stream of the manager's own:
+    ///
+    /// 1. **The host copy.** The batch's rows of B are copied into the
+    ///    ring buffer's pinned end, once the upload that last read those
+    ///    bytes has run: a wait on that upload's token, its stream alone.
+    /// 2. **The upload and the gather, on the ring buffer's stream.** The
+    ///    packed rows go up and [`packed_gather`] spreads each into a
+    ///    square `n_ao × n_ao` matrix, after the event the GPU's stream
+    ///    recorded behind the contraction that last read the buffer.
+    /// 3. **The contraction, on the GPU's stream,** after the event the
+    ///    ring buffer's stream recorded behind the gather.
+    ///
+    #[doc = include_str!("figures/eri_pass_ring.svg")]
+    ///
+    /// So a batch's host copy and its upload both run while the batch
+    /// before is contracted, and the GPU never waits for the host.
+    ///
+    /// # The contractions
+    ///
+    /// An aux batch is uploaded and gathered once, and contracted with each
+    /// density in turn. From [`Density::Occupied`], the factor C of
+    /// `D = 2 C Cᵀ`:
+    ///
+    /// ```text
+    /// M_Q = B_Q C              one batched gemm; the blocks side by side are M
+    /// γ_Q = 2 M_Q · C          one gemv: γ_Q = B_Q · D
+    /// J  += Σ_Q γ_Q B_Q        one gemv
+    /// K  += 2 M Mᵀ             a syrk on CUDA, a gemm on HIP
+    /// ```
+    ///
+    /// The syrk writes K's lower triangle alone, mirrored on the GPU's
+    /// stream once the pass's batches are done; which of the two is used is
+    /// whichever measured faster on the backend. From [`Density::Dense`]:
+    ///
+    /// ```text
+    /// γ_Q = B_Q · D            one gemv
+    /// J  += Σ_Q γ_Q B_Q        one gemv
+    /// K  += Σ_Q (B_Q D) B_Qᵀ   one batched gemm for every B_Q D, then one gemm
+    /// ```
+    ///
+    /// From D, K costs two `n_aux × n_ao³` products; from C, two
+    /// `n_aux × n_ao² × n_occ` ones, and J comes from the same
+    /// half-transformed B.
+    ///
+    /// # Errors
+    /// A launch's, a copy's or the library's failure.
+    ///
+    /// # Panics
+    /// If the manager's state is held elsewhere: the caller did not declare
+    /// the manager's lock.
+    #[debug_requires(
+        le!(1, d.len()) && le!(d.len(), self.densities),
+        "one density, or an open shell's two: the pass's buffers are sized for them"
+    )]
+    #[debug_requires(
+        eq!(j.len(), d.len()) && eq!(k.len(), d.len()),
+        "one J and one K per density"
+    )]
+    #[debug_requires(
+        held.taken().contains(&LockId::Manager(ManagerId::Eri)),
+        "the caller declared the manager's lock"
+    )]
+    #[track_caller]
+    pub fn build_jk(
+        &self,
+        dims: &EriDims,
+        basis: &BasisSet,
+        held: &mut Held<'_>,
+        d: &[Density<'_>],
+        j: &mut [PartMut<'_, f64>],
+        k: &mut [PartMut<'_, f64>],
+    ) -> Status {
+        let mut state = self
+            .state
+            .try_lock()
+            .expect("the manager's state is reached under the manager's lock alone");
+        let n2 = dims.n_ao * dims.n_ao;
+        let layout = jk_layout(dims, self.densities, self.jk_width, self.depth);
+        let mut gpus = held.all_gpus();
+        let n_gpus = gpus.len();
+        let shares: Vec<Range<usize>> = (0..n_gpus).map(|g| share(self.n_aux, g, n_gpus)).collect();
+
+        // Each density, or its factor, reaches the other GPUs through the
+        // host: a download from gpu0 on the manager's stream after the
+        // caller's work, then one host end uploaded to every other GPU
+        // under one token.
+        if n_gpus > 1 {
+            let ready = &state[GPU0].events[state[GPU0].events.len() - 2];
+            ready.record(gpus[GPU0].stream())?;
+            state[GPU0].streams[0].wait(ready)?;
+            for (i, density) in d.iter().enumerate() {
+                let m = density.matrix();
+                let st0 = &mut state[GPU0];
+                let h_d = st0
+                    .pinned
+                    .tenant(&layout.p.span::<f64>(layout.h_d[i], m.len()));
+                let h_d = ring_wait!(st0.streams[0].download(h_d, &m)?)?;
+                let mut here: Vec<_> = state
+                    .iter_mut()
+                    .skip(1)
+                    .map(|st| st.buf.tenant(&layout.r.span::<f64>(layout.d[i], m.len())))
+                    .collect();
+                let mut copies = state[1].streams[0].upload(&mut here[0], h_d)?;
+                for (st, dst) in state.iter().skip(2).zip(here.iter_mut().skip(1)) {
+                    copies = copies.and_upload(&st.streams[0], dst)?;
+                }
+                drop(ring_wait!(copies)?);
+            }
+        }
+        let b = &self.b[..];
+        let work: Vec<_> = gpus.iter_mut().zip(state.iter_mut()).zip(&shares).collect();
+        let (jk_width, l) = (self.jk_width, &layout);
+        fan_out(work, |((gpu, st), share)| {
+            let source = (gpu.gpu() == GPU0).then_some(d);
+            gpu_pass(
+                dims,
+                basis,
+                b,
+                share.clone(),
+                jk_width,
+                gpu,
+                st,
+                l,
+                source,
+                d,
+            )
+        })?;
+
+        // The reduction onto gpu0. One GPU: its fragments are the result,
+        // copied on its stream. Several: downloaded on each GPU's manager
+        // stream after its contractions, summed on the host in gpu0's
+        // pinned staging, and uploaded.
+        let gpu0 = &mut *gpus[GPU0];
+        for (i, (j, k)) in j.iter_mut().zip(k.iter_mut()).enumerate() {
+            if n_gpus == 1 {
+                let st0 = &mut state[GPU0];
+                let jj = st0.buf.tenant(&layout.r.span::<f64>(layout.j[i], n2));
+                let kk = st0.buf.tenant(&layout.r.span::<f64>(layout.k[i], n2));
+                gpu0.stream().copy_device(j, &jj)?;
+                gpu0.stream().copy_device(k, &kk)?;
+                continue;
+            }
+            let mut sums: Option<(PinnedTenant<f64>, PinnedTenant<f64>)> = None;
+            for st in state.iter_mut() {
+                let s = &st.streams[0];
+                let (jj, kk) = (
+                    st.buf.tenant(&layout.r.span::<f64>(layout.j[i], n2)),
+                    st.buf.tenant(&layout.r.span::<f64>(layout.k[i], n2)),
+                );
+                let h_j = st.pinned.tenant(&layout.p.span::<f64>(layout.h_j[i], n2));
+                let h_k = st.pinned.tenant(&layout.p.span::<f64>(layout.h_k[i], n2));
+                let (h_j, h_k) = (s.download(h_j, &jj)?, s.download(h_k, &kk)?);
+                let (h_j, h_k) = (ring_wait!(h_j)?, ring_wait!(h_k)?);
+                match &mut sums {
+                    None => sums = Some((h_j, h_k)),
+                    Some((sj, sk)) => {
+                        sj.iter_mut().zip(h_j.iter()).for_each(|(s, x)| *s += x);
+                        sk.iter_mut().zip(h_k.iter()).for_each(|(s, x)| *s += x);
+                    }
+                }
+            }
+            let (sj, sk) = sums.expect("at least one GPU");
+            let s0 = &state[GPU0].streams[0];
+            let (sj, sk) = (s0.upload(j, sj)?, s0.upload(k, sk)?);
+            drop((ring_wait!(sj)?, ring_wait!(sk)?));
+        }
+        self.passes.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+}
