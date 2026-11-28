@@ -37,7 +37,7 @@ fn aligned(bytes: usize) -> u64 {
 }
 
 /// The metric on four GPUs, dry: one pinned staging, gpu0's, of `n_aux²`
-/// doubles, uploaded to every GPU under one token, and none on the
+/// doubles, uploaded to every GPU under one `Pending`, and none on the
 /// others; (P|Q) on each GPU's device side.
 #[test]
 fn the_metric_stages_once_for_every_gpu() {

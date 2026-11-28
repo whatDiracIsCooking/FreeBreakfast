@@ -36,8 +36,8 @@ const KERNEL: &str = "fb_three_center_spherical_class";
 
 /// Class `(la, lb, lp)` of the fully spherical packed `(μν|Q)` into `eri3`
 /// on `stream`: `cells` uploaded into the head of `cells_dev`, then one
-/// [`fb_three_center_spherical_class`] launch. The upload's token comes
-/// back, holding `cells` until a sync of `stream` has covered it.
+/// [`fb_three_center_spherical_class`] launch. The upload's [`Pending`]
+/// comes back, holding `cells` until its wait.
 ///
 /// - `records` is the class's records, field-major, field `k` of record `r`
 ///   at `k n_rec + r`, as `fb_mmd_records` writes them; the first eleven
@@ -60,7 +60,7 @@ const KERNEL: &str = "fb_three_center_spherical_class";
 /// # Errors
 /// The upload's failure, or the launch's, as
 /// [`fb_kernel_abi::launch_status`] maps it; after a failed launch the
-/// cells are leaked with the upload's token.
+/// cells are leaked with the upload's `Pending`.
 ///
 /// # Panics
 /// If a cell's bra record range is not inside `[0, n_rec]`, its aux record
@@ -170,8 +170,8 @@ pub fn three_center_spherical_class<'s, H: HostSlice<i32>>(
     // records, the aux records' five of n_aux_rec inside aux, and eri3 holds
     // n_col n_aux doubles (the contracts, each count a positive i32, so the
     // casts are exact); every cell, checked here and then uploaded just
-    // before on this stream from host memory the upload's token holds
-    // unwritten until a sync covers the copy, has its record ranges inside
+    // before on this stream from host memory the upload's `Pending` holds
+    // unwritten until its wait, has its record ranges inside
     // those runs and its whole block inside eri3 (check_cells), the only
     // indices the kernel follows; eri3
     // and cells_dev have no other user until the enqueued work finishes

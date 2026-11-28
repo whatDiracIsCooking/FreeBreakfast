@@ -173,10 +173,11 @@ stays in its module's crate.
   the SAD density are built on rayon's threads ("CPU workers"), or a
   loaded guess read from its file, written
   into the step's pinned scratch and uploaded on the step's own stream,
-  each copy's token dropped, since the staging is a tenant of the lease and
-  the wrapper's step-end sync covers the copy. A copy holds its host end
-  until a sync covers it, so a step that uploads to every GPU stages once
-  per GPU. A host step takes no lock and runs beside the GPU work.
+  each copy's `Pending` dropped, since the staging is a tenant of the
+  lease and the wrapper's step-end sync covers the copy. A copy's
+  `Pending` holds its host end until its wait, and each later GPU's copy
+  of the same host end joins it (`Pending::and_upload`), so a step that
+  uploads to every GPU stages once. A host step takes no lock and runs beside the GPU work.
 - **A library step takes its GPU's lock and enqueues on the guard's
   stream.** The orthogonalizer, X = S^(-1/2), runs syevd, the inverse
   square root, a `dgmm` and a `gemm` on gpu0's guarded stream, with no
@@ -189,7 +190,7 @@ stays in its module's crate.
   guess's eigen-factor above a floor), F, the energy,
   the residual, the DIIS step and the Roothaan step, on gpu0's guarded
   stream in its scratch; the turn's scalars are read on the host through
-  their download's token once, after the turn's last enqueue. An open
+  their downloads' joined `Pending` once, after the turn's last enqueue. An open
   shell's iteration is ROHF's: one J/K pass over its alpha and beta
   factors, the spin Fock matrices, and the Roothaan effective Fock matrix
   in place of F, on which the residual, the DIIS step and the Roothaan
@@ -205,8 +206,8 @@ stays in its module's crate.
   orbital energies, and rotates each block of occupied columns by
   Pipek-Mezey sweeps on the population tensor; each turn reads `L`, the
   turn's orbitals `C U` and the sort key `diag(Uᵀ diag(ε) U)`, each
-  column's `⟨i|F|i⟩`, through their downloads' token, the loop's turn
-  read. The converged turn's columns are stably sorted by the key into
+  column's `⟨i|F|i⟩`, through their downloads' joined `Pending`, the
+  loop's turn read. The converged turn's columns are stably sorted by the key into
   the host copy. An open shell's two blocks, the doubly
   and the singly occupied columns, are each localized among itself and
   sorted by its own key, one after the other in the step's scratch, and
@@ -264,7 +265,7 @@ beside the code, on the items' rustdoc pages, each with its figures
   the guess's eigen-factor.
 - **A pass is whole when `build_jk` returns.** Only the matrix given
   crosses to the other GPUs: downloaded from gpu0 once, and one host end
-  uploaded to each of them under one token. The pass joins the manager's
+  uploaded to each of them under one `Pending`. The pass joins the manager's
   streams before it returns: the wrapper does not know them.
 - **B is built over pairs and contracted over aux functions.** B has one
   copy, on the host heap. `eri` builds it a batch of pair columns at a

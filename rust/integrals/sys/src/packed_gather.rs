@@ -27,8 +27,8 @@ const KERNEL: &str = "fb_packed_gather";
 /// uploaded into the head of `tables_dev`, then one [`fb_packed_gather`]
 /// launch. Every element is written, zero where no column covers it,
 /// `(m, n)` and `(n, m)` the same bits; with `b = 1` it unpacks one packed
-/// vector. The upload's token comes back, holding `tables` until a sync of
-/// `stream` has covered it.
+/// vector. The upload's [`Pending`] comes back, holding `tables` until its
+/// wait.
 ///
 /// `tables` is each column's row `m` (`n_columns` of them), then its column
 /// `n` (as many), as the eri step's `pair_columns` writes them. `weights`
@@ -38,7 +38,7 @@ const KERNEL: &str = "fb_packed_gather";
 /// # Errors
 /// The zero's or the upload's failure, or the launch's, as
 /// [`fb_kernel_abi::launch_status`] maps it; after a failed launch the
-/// tables are leaked with the upload's token.
+/// tables are leaked with the upload's `Pending`.
 ///
 /// # Panics
 /// If a column's `m` or `n` is outside `[0, n_ao)`, naming the kernel and
@@ -95,8 +95,8 @@ pub fn packed_gather<'s, H: HostSlice<i32>>(
     let rows = tables_dev.as_ptr();
     let _current = ScopedDevice::new(stream.physical());
     // SAFETY: rows and cols are the n_columns integers each the upload just
-    // before on this stream filled from host memory its token holds
-    // unwritten until a sync covers the copy, every one checked inside
+    // before on this stream filled from host memory its `Pending` holds
+    // unwritten until its wait, every one checked inside
     // [0, n_ao) (check_indices), so every store at (m, n) and (n, m) of a
     // matrix is inside its n_ao² doubles and every matrix inside slab's b
     // of them, as every read of packed is inside its b × n_columns and of

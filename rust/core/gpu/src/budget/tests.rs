@@ -497,7 +497,7 @@ fn a_leaked_tenant_keeps_its_record_and_the_whole_is_not_reached() {
     let (mut pinned, _) = tenanted(&ledger);
     let mut layout = Layout::new();
     let span = layout.span::<f64>(4);
-    // What a copy's token dropped unsynced does to its host end.
+    // What a copy's `Pending` dropped unsynced does to its host end.
     std::mem::forget(pinned.tenant(&span));
     let (message, _) = panic_at(|| drop(pinned.tenant(&span)));
     assert!(

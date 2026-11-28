@@ -51,9 +51,9 @@ pub(crate) fn unpack_lower_in_place(n: usize, full: &mut [f64]) {
 }
 
 /// A host step's copies: its staged bytes into `dsts[gpu]` on each `gpu`
-/// in turn, on the step's stream there, under one token: the first is an
-/// upload, each later one joins it ([`Pending::and_upload`]), so one
-/// staging serves every GPU. The token is dropped: the staged bytes are a
+/// in turn, on the step's stream there, under one [`Pending`]: the first is
+/// an upload, each later one joins it ([`Pending::and_upload`]), so one
+/// staging serves every GPU. The `Pending` is dropped: the staged bytes are a
 /// tenant of the step's lease, carved until the lease drops after the
 /// wrapper's step-end sync, so its leak costs nothing. On a host-backed
 /// plan, with no device behind the GPUs, the bytes go straight into each
@@ -68,7 +68,7 @@ pub(crate) fn upload(
     dsts: &mut [DeviceBuf<f64>],
     staged: PinnedScratch<'_, f64>,
 ) -> Status {
-    // The staged tenant while no copy holds it, then the copies' token.
+    // The staged tenant while no copy holds it, then the copies' `Pending`.
     let mut held: std::result::Result<Pending<'_, PinnedScratch<'_, f64>>, PinnedScratch<'_, f64>> =
         Err(staged);
     for (gpu, dst) in dsts.iter_mut().enumerate() {

@@ -57,8 +57,8 @@ impl<D> Schedule<D> {
 /// The round-robin tournament over `n_occ` orbitals (`m - 1` rounds of
 /// `m / 2` disjoint pairs, `m` the count padded to even, the padding index
 /// `n_occ` sitting out) written into `host` and uploaded into the head of
-/// `dev` on `stream`; the [`Schedule`] keeps `dev`, and the upload's token
-/// holds `host` until a sync of `stream` has covered the copy.
+/// `dev` on `stream`; the [`Schedule`] keeps `dev`, and the upload's
+/// [`Pending`] holds `host` until its wait.
 ///
 /// # Errors
 /// The upload's failure.
@@ -96,7 +96,7 @@ where
 /// ([`fb_pm_populations`]), on `stream`. Atom `A` owns the AOs from
 /// `offsets[A]` up to `offsets[A + 1]`: `offsets` is checked here, then
 /// uploaded into the head of `offsets_dev` just before the launch; the
-/// upload's token holds it until a sync of `stream` has covered the copy.
+/// upload's [`Pending`] holds it until its wait.
 ///
 /// # Errors
 /// The upload's failure, or the launch's.
@@ -157,8 +157,8 @@ where
     // doubles (the contracts, each product an i32, so the casts are
     // exact); the offsets the kernel follows were checked above to be
     // non-decreasing and within ld, and uploaded just before on this
-    // stream from host memory the upload's token holds unwritten until a
-    // sync covers the copy; pops and offsets_dev have no other user until
+    // stream from host memory the upload's `Pending` holds unwritten until
+    // its wait; pops and offsets_dev have no other user until
     // the enqueued work finishes (DeviceSliceMut's promise); the launch
     // only enqueues.
     let status = unsafe {

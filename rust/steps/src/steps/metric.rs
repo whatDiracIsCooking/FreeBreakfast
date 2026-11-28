@@ -5,7 +5,7 @@
 //! host step: no library, no lock.
 //!
 //! One staging, in gpu0's pinned scratch, uploaded to every GPU under one
-//! token: each later GPU's copy joins the first
+//! `Pending`: each later GPU's copy joins the first
 //! ([`Pending::and_upload`](fb_core_gpu::device::Pending::and_upload)), so the
 //! staging is held until every copy of it has run, and its pinned bytes do
 //! not grow with the GPUs (`n_aux² × 8`, 104 MB at gly10's 3606 aux, once

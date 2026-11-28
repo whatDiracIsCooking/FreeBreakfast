@@ -33,8 +33,7 @@ const KERNEL: &str = "fb_mmd_records";
 
 /// One class's primitive-pair records on `stream`: `tables` uploaded into
 /// the head of `tables_dev`, then one [`fb_mmd_records`] launch. The
-/// upload's token comes back, holding `tables` until a sync of `stream` has
-/// covered it.
+/// upload's [`Pending`] comes back, holding `tables` until its wait.
 ///
 /// - `shells` is the basis's shell table's doubles, field-major: every
 ///   primitive's exponent, then every coefficient (`n_prim` each, shell by
@@ -58,7 +57,7 @@ const KERNEL: &str = "fb_mmd_records";
 /// # Errors
 /// The upload's failure, or the launch's, as
 /// [`fb_kernel_abi::launch_status`] maps it; after a failed launch the
-/// tables are leaked with the upload's token.
+/// tables are leaked with the upload's `Pending`.
 ///
 /// # Panics
 /// If `prim_begin` does not start at 0, decreases, or does not end at
@@ -164,8 +163,8 @@ pub fn mmd_records<'s, H: HostSlice<i32>>(
     let _current = ScopedDevice::new(stream.physical());
     // SAFETY: the source's double arrays are runs of n_prim and n_shell
     // doubles inside shells, and its integer arrays runs of tables_dev the
-    // upload just before on this stream filled from host memory its token
-    // holds unwritten until a sync covers the copy; each record field is a
+    // upload just before on this stream filled from host memory its
+    // `Pending` holds unwritten until its wait; each record field is a
     // run of n_rec inside f64_fields or i32_fields (the contracts, each
     // count a positive i32, so the casts are exact). The kernel follows
     // only prim_begin, bra, ket and rec_begin, checked here: every pair's

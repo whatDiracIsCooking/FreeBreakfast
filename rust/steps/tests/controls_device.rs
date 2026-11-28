@@ -6,8 +6,8 @@
 //!
 //! The case: water's DF-RHF, NaN-filled. Every host step (the overlap, the
 //! core Hamiltonian, the guess, the metric) uploads its pinned staging on
-//! its own stream and drops the copies' token, since the step-end sync
-//! covers the copies. The control's delay puts some 75 ms of device copies
+//! its own stream and drops the copies' `Pending`, since the staging is a
+//! tenant of the step's lease and the step-end sync covers the copies. The control's delay puts some 75 ms of device copies
 //! ahead of those uploads on that stream, so the order is fixed by
 //! construction, not by a race:
 //!

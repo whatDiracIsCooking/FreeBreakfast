@@ -173,7 +173,7 @@ fn benzenes_x_matches_the_hosts_inverse_square_root_of_s() {
 }
 
 /// Water's metric over cc-pVDZ-JKFIT on the `devices` named, run once: the
-/// one staging uploaded to every GPU under one token. Each GPU's (P|Q) is
+/// one staging uploaded to every GPU under one `Pending`. Each GPU's (P|Q) is
 /// the host integrals' full matrix, bit for bit (exact: a copy of one
 /// host build).
 fn the_metric_reaches_every_gpu(devices: &str) {

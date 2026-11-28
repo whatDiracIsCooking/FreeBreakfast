@@ -215,7 +215,7 @@ the largest element for a host-built matrix against the device's.
 
 **A type-level rule's test is its `compile_fail` doctest**, with its
 error code: a `run` that keeps a handle past its guard, a recipe handed a
-step's stream, a download's token asked for a second upload, a whole
+step's stream, a download's `Pending` asked for a second upload, a whole
 buffer reached beside its tenant.
 
 ## What runs when

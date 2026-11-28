@@ -2,7 +2,7 @@
 //! device and pinned buffers, a step's scratch of both kinds and the
 //! handle workspace allocated by the final node, and a round trip through
 //! them on a stream; and tenants of an `Output`'s own buffers in a ring of
-//! two, and one leaked with its copy's token.
+//! two, and one leaked with its copy's `Pending`.
 
 #![allow(
     clippy::disallowed_methods,
@@ -72,8 +72,9 @@ fn refusal(f: impl FnOnce()) -> String {
 /// device buffer, as a manager's: each turn carves its ring buffer's pinned
 /// and device tenants, writes the host end, uploads it on the ring buffer's
 /// own stream and downloads it again into a second pinned tenant, and the
-/// ring buffer's turn before is handed back by its tokens' sync. Four turns,
-/// every ring buffer used twice; every byte comes back as it went.
+/// ring buffer's turn before is handed back by its two `Pending`s' syncs.
+/// Four turns, every ring buffer used twice; every byte comes back as it
+/// went.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_ring_of_two_round_trips_bytes_through_tenants() {
@@ -95,8 +96,8 @@ fn a_ring_of_two_round_trips_bytes_through_tenants() {
     let mut ring: [Option<Flight<'_>>; 2] = [None, None];
     for turn in 0..4 {
         let s = turn % 2;
-        // The ring buffer's turn before: its tokens' sync hands its tenants back,
-        // and dropping them clears their record.
+        // The ring buffer's turn before: its two `Pending`s' syncs hand its
+        // tenants back, and dropping them clears their record.
         if let Some((upload, download, _device)) = ring[s].take() {
             let (_up, back) = (upload.sync().unwrap(), download.sync().unwrap());
             let want: Vec<f64> = (0..N).map(|i| (turn - 2) as f64 * 1e3 + i as f64).collect();
@@ -135,12 +136,12 @@ fn a_ring_of_two_round_trips_bytes_through_tenants() {
     assert_eq!(staging.len(), pin.bytes());
 }
 
-/// A pinned tenant moved into an upload whose token is dropped unsynced is
-/// leaked with it: its bytes stay carved, and a carve that meets them
+/// A pinned tenant moved into an upload whose `Pending` is dropped unsynced
+/// is leaked with it: its bytes stay carved, and a carve that meets them
 /// panics, so the host cannot write bytes the copy may still read.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn a_tenant_leaked_with_its_token_keeps_its_record() {
+fn a_tenant_leaked_with_its_pending_keeps_its_record() {
     let ledger = real();
     let budget = ledger.budget("leak");
     let mut layout = Layout::new();
