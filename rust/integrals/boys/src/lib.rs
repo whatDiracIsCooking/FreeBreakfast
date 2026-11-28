@@ -5,7 +5,7 @@
 //! (`fb-integrals-v-potential-en-host`) call it; it is plain Rust, with no
 //! device, no kernel library and no thread of its own.
 //!
-//! The tables (`series.rs`) are written by `gen_series.py` beside this
+//! The tables (`boys_series.rs`) are written by `gen_boys_series.py` beside this
 //! crate's manifest from the kernels' generated headers,
 //! `rust/integrals/kernels/shared/eval_boys_M.h`; re-run it after those are
 //! regenerated. They reach order [`MAX_ORDER`], so two shells of `l = 10`.
@@ -29,14 +29,14 @@ compile_error!(
      .cargo/config.toml sets it, or add `-C target-feature=+fma` to RUSTFLAGS"
 );
 
-mod series;
+mod boys_series;
 
 use std::f64::consts::PI;
 
 use contracts::debug_requires;
 
 /// The highest order [`boys`] reaches: two shells of `l = 10`.
-pub const MAX_ORDER: usize = series::MAX_ORDER;
+pub const MAX_ORDER: usize = boys_series::MAX_ORDER;
 
 /// From here on `erf(sqrt(x))` rounds to 1, and [`boys`] does not call it.
 const ERF_IS_ONE_FROM: f64 = 36.0;
@@ -50,7 +50,7 @@ const ERF_IS_ONE_FROM: f64 = 36.0;
 /// where it is 1) and the upward recurrence
 /// `F_(n+1) = ((2n+1) F_n - exp(-x)) / (2x)`. Below,
 /// `F_M = exp(-x) S_M(2x)`, `S_M` the Kummer series as a polynomial of
-/// fixed degree by Horner (`series.rs`), and the downward recurrence
+/// fixed degree by Horner (`boys_series.rs`), and the downward recurrence
 /// `F_n = (2x F_(n+1) + exp(-x)) / (2n+1)`.
 ///
 /// Horner is `mul_add`, the header's `fma`, so the series is the
@@ -82,7 +82,7 @@ pub fn boys(x: f64, f: &mut [f64]) {
         return;
     }
     let argument = 2.0 * x;
-    let series = series::SERIES[top]
+    let series = boys_series::SERIES[top]
         .iter()
         .fold(0.0, |s: f64, &c| s.mul_add(argument, c));
     f[top] = e * series;
