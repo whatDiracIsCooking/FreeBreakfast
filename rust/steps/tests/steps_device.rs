@@ -190,7 +190,7 @@ fn the_metric_reaches_every_gpu(devices: &str) {
     plan.execute(&executor).unwrap();
 
     let shared = plan.bus().shared();
-    let q = shared.dims.n_aux;
+    let q = shared.dims.eri.n_aux;
     let packed = fb_integrals_df_metric::metric(shared.aux.as_ref().unwrap());
     let mut want = vec![0.0; q * q];
     for p in 0..q {

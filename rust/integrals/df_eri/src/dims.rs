@@ -30,7 +30,10 @@ fn n_sph_of(l: i32) -> usize {
 }
 
 /// The dimensions of an orbital basis and its fitting set: every length
-/// the manager's arrays need, counted and built by none of it.
+/// the manager's arrays need, counted and built by none of it. The
+/// orbital basis's counts are here too, so the manager is sized from this
+/// alone; a reader that holds it beside other counts reads `n_ao` from it
+/// rather than counting again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EriDims {
     /// Spherical AOs.

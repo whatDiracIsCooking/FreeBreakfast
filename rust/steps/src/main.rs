@@ -83,12 +83,12 @@ fn go() -> Status {
         "{} AOs, {} shells, {} shell pairs, {} pair columns; {} aux functions, {} aux shells, \
          {} aux primitives; {} GPUs",
         dims.n_ao,
-        dims.n_shell,
-        dims.n_shell_pair,
-        dims.n_col,
-        dims.n_aux,
-        dims.n_aux_shell,
-        dims.n_aux_prim,
+        dims.eri.n_shell,
+        dims.eri.n_shell_pair,
+        dims.eri.n_col,
+        dims.eri.n_aux,
+        dims.eri.n_aux_shell,
+        dims.eri.n_aux_prim,
         shared.num_gpus()
     );
     for (step, reads) in run.plan.edges() {

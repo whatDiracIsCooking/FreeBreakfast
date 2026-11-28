@@ -680,10 +680,7 @@ impl Config {
 }
 
 /// The dimensions: every length a step's arrays need, counted by setup and
-/// built by none of it. The basis's and the fitting set's counts (`n_ao`,
-/// `n_aux`, `n_col`, the shell-pair classes, ...) are [`EriDims`]',
-/// counted in the manager's crate and read here through `Deref`:
-/// `dims.n_ao` is `dims.eri.n_ao`.
+/// built by none of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Dims {
     /// Atoms.
@@ -692,17 +689,12 @@ pub struct Dims {
     pub n_alpha: usize,
     /// Occupied beta orbitals, the doubly occupied ones.
     pub n_beta: usize,
-    /// The basis's and the fitting set's counts, the ones the
-    /// `EriManager` is sized from.
+    /// Spherical AOs: `eri.n_ao`, read from the one count.
+    pub n_ao: usize,
+    /// The counts only the density-fitted ERI reads, the `EriManager`'s
+    /// sizing input: the orbital shells and primitives, the shell pairs,
+    /// their classes and columns, and the fitting set's counts.
     pub eri: EriDims,
-}
-
-impl std::ops::Deref for Dims {
-    type Target = EriDims;
-
-    fn deref(&self) -> &EriDims {
-        &self.eri
-    }
 }
 
 impl Dims {
@@ -715,11 +707,13 @@ impl Dims {
         aux: Option<&BasisSet>,
         (n_alpha, n_beta): (usize, usize),
     ) -> Dims {
+        let eri = EriDims::count(basis, aux);
         Dims {
             n_atom: basis.natoms() as usize,
             n_alpha,
             n_beta,
-            eri: EriDims::count(basis, aux),
+            n_ao: eri.n_ao,
+            eri,
         }
     }
 }

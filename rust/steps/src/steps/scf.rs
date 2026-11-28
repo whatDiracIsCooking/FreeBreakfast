@@ -632,7 +632,7 @@ impl Step<MainBus> for ScfStep {
             match open.as_mut() {
                 // An open shell's alpha and beta factors, in one pass.
                 Some(o) if pass == Pass::Both => eri.build_jk(
-                    &shared.dims,
+                    &shared.dims.eri,
                     &shared.basis,
                     held,
                     &[
@@ -643,7 +643,7 @@ impl Step<MainBus> for ScfStep {
                     &mut [part_mut(&mut k, 0, n2), part_mut(&mut o.k2, 0, n2)],
                 )?,
                 _ => eri.build_jk(
-                    &shared.dims,
+                    &shared.dims.eri,
                     &shared.basis,
                     held,
                     &[Density::Occupied(part(&out.c, 0, n * cols), cols)],

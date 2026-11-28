@@ -353,7 +353,7 @@ fn waters_b_matches_pyscf() {
     );
     // Each pair column's AOs, in B's order: the classes ascending, each
     // class's pairs in the walk's order, a pair's columns bra-major.
-    let classes = &shared.dims.classes;
+    let classes = &shared.dims.eri.classes;
     let mut first: Vec<usize> = classes
         .iter()
         .scan(0, |at, c| {
