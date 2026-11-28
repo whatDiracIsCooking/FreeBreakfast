@@ -32,10 +32,10 @@
 
 #![forbid(unsafe_code)]
 
-use fb_atom::Atom;
-use fb_basis::BasisSet;
-use fb_core_error_handling::Result;
-use fb_sad::{SadStampLookup, distinct_stamps, stamp_density};
+use fb_basis::{BasisSet, Shell};
+use fb_core::error_handling::{Error, Result};
+use fb_molecule::atom::Atom;
+use fb_sad::SadStampLookup;
 
 /// An eigenvalue of a stamp is kept when it is past this fraction of the
 /// stamp's largest.
@@ -166,9 +166,63 @@ pub struct SadFactor {
     pub elements: Vec<ElementFactor>,
 }
 
+/// One distinct (Z, shells) of a molecule and the first spherical AO of
+/// each atom that wears it, in atom order.
+struct Site<'a> {
+    /// The atom it was first seen on.
+    atom: Atom,
+    /// That atom's shells.
+    shells: &'a [Shell],
+    /// The first spherical AO of each atom that wears it.
+    offsets: Vec<usize>,
+}
+
+/// The distinct (Z, shells) of `atoms` over `basis`, in order of each one's
+/// first atom, as `fb_sad` groups them (that crate keeps its grouping
+/// private). An atom with no shells wears none.
+fn distinct_sites<'a>(basis: &'a BasisSet, atoms: &[Atom]) -> Result<Vec<Site<'a>>> {
+    if basis.natoms() as usize != atoms.len() {
+        return Err(Error::config(format!(
+            "sad_factor: the basis groups its shells over {} atoms but {} were given",
+            basis.natoms(),
+            atoms.len()
+        )));
+    }
+    let mut sites: Vec<Site<'a>> = Vec::new();
+    for (a, atom) in (0..basis.natoms()).zip(atoms) {
+        let count = basis.atom_shell_count(a) as usize;
+        if count == 0 {
+            continue;
+        }
+        let first = basis.atom_shell_offset(a);
+        let shells = &basis.shells()[first as usize..first as usize + count];
+        let same = |site: &Site<'_>| {
+            site.atom.element == atom.element
+                && site.shells.len() == shells.len()
+                && site.shells.iter().zip(shells).all(|(x, y)| {
+                    x.angular_momentum() == y.angular_momentum() && x.primitives() == y.primitives()
+                })
+        };
+        let k = match sites.iter().position(same) {
+            Some(k) => k,
+            None => {
+                sites.push(Site {
+                    atom: *atom,
+                    shells,
+                    offsets: Vec::new(),
+                });
+                sites.len() - 1
+            }
+        };
+        sites[k].offsets.push(basis.ao_offset_sphe(first) as usize);
+    }
+    Ok(sites)
+}
+
 /// The factor of `fb_sad::sad_density(basis, atoms, baked)`, from one
 /// eigendecomposition per distinct (Z, shells) and never the `n_ao × n_ao`
-/// matrix. `basis`, `atoms` and `baked` are that function's.
+/// matrix. `basis`, `atoms` and `baked` are that function's. Each stamp is
+/// `fb_sad::sad_density` over that one atom, its shells and `basis`'s name.
 ///
 /// # Errors
 /// `fb_sad::sad_density`'s.
@@ -177,16 +231,21 @@ pub fn sad_factor(
     atoms: &[Atom],
     baked: Option<SadStampLookup>,
 ) -> Result<SadFactor> {
-    let sites = distinct_stamps(basis, atoms)?;
+    let sites = distinct_sites(basis, atoms)?;
     let n_ao = basis.nao_sphe() as usize;
     let mut elements = Vec::with_capacity(sites.len());
     // (first AO, element) of each atom that wears a stamp.
     let mut placed: Vec<(usize, usize)> = Vec::new();
     for (e, site) in sites.iter().enumerate() {
-        let density = stamp_density(&site.stamp, basis.name(), baked)?;
-        let side = density.len().isqrt();
+        let one = BasisSet::with_atoms(
+            site.shells.to_vec(),
+            vec![0, site.shells.len() as u32],
+            basis.name(),
+        );
+        let density = fb_sad::sad_density(&one, &[site.atom], baked)?;
+        let side = one.nao_sphe() as usize;
         elements.push(ElementFactor {
-            z: site.stamp.z,
+            z: i32::from(site.atom.element.z()),
             atoms: site.offsets.len(),
             factor: stamp_factor(&density, side),
         });

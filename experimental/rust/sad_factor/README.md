@@ -32,9 +32,10 @@ atom after atom in the basis's order. The molecule's `n_ao × n_ao` matrix
 is never decomposed, or formed.
 
 - **One decomposition per distinct (Z, shells)**, as `fb_sad` runs one SCF
-  per distinct (Z, shells): `fb_sad::distinct_stamps` gives the stamps and
-  where each goes, `fb_sad::stamp_density` each stamp's block, baked
-  (`data/sad/`) or computed. `data/sad/` is read as it is.
+  per distinct (Z, shells): the stamps are grouped here as `fb_sad` groups
+  them (that crate keeps its grouping private), and each stamp's block is
+  `fb_sad::sad_density` over that one atom, its shells and the basis's
+  name, baked (`data/sad/`) or computed. `data/sad/` is read as it is.
 - **Cyclic Jacobi**, `fb_sad`'s solver for its l blocks, copied because
   that crate keeps it private. A stamp is an atom's AOs on a side.
 - **The cut** is `RANK_TOLERANCE = 1e-10` of the stamp's largest
@@ -77,7 +78,7 @@ measurement: no card has run it.
 
 ```bash
 cargo test --release
-cargo run --release -- ../../../rust/steps/tests/data/gly10.xyz cc-pvdz [L.npy]
+cargo run --release -- ../../../rust/tests/data/gly10.xyz cc-pvdz [L.npy]
 ```
 
 `sad-factor XYZ BASIS [OUT.npy]` prints each element's rank and gap, L's
