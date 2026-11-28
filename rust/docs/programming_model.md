@@ -125,7 +125,12 @@ stays in its module's crate.
   `calculation`'s, each naming the file (`InvalidConfig`). The
   `free-breakfast` binary is `fb-steps`' own: a config through `run`, its
   products written by `Run::write`, its `main` the one boundary
-  ([`diagnostics.md`](diagnostics.md), "The one boundary").
+  ([`diagnostics.md`](diagnostics.md), "The one boundary"). Its command
+  line is the config's path, `--output DIR` and `--budget-only`, a mode of
+  invocation (dry-run this config, touch no device), and nothing else:
+  every option of a calculation is a key of the config, with one name and
+  no override, so the config is the full record of a run. Any other
+  argument is refused with the usage line (`InvalidConfig`).
 - **`[guess]` chooses the guess's density, the SAD density when absent.**
   `from` loads a float64 `.npy` (a run's `d.npy`) into the guess's staging
   in place of the SAD stamps, so its budget is the SAD guess's. Setup

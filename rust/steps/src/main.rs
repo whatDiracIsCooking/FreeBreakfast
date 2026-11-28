@@ -19,11 +19,11 @@
 //! Every length is a count, so it is exact but for each solver call's work
 //! buffer, which needs a live handle to query and is reported as zero.
 //!
-//! `--devices 0,1` overrides `[resources] devices` (a device named twice is
-//! two logical GPUs on it), `--threads N` `[resources] host_task_threads`, and
-//! `--mem-per-gpu-mib N` `[eri] mem_per_gpu`, converted to bytes.
-//! `--stage-sync` sets `[scf] stage_sync`: a sync of gpu0's stream where an
-//! SCF iteration would end a step, were it three.
+//! That is the whole command line: every option of a calculation is a key
+//! of the config (`[resources] devices` and `host_task_threads`, `[eri]
+//! mem_per_gpu` in bytes, `[scf] stage_sync`, ...), so the config is the
+//! full record of a run. Any other argument, a second path or an unknown
+//! flag, is refused with the usage line (`InvalidConfig`).
 
 #![forbid(unsafe_code)]
 
@@ -36,16 +36,12 @@ use fb_core_flow::Bus;
 use fb_core_log::{self as log, LogLevel};
 use fb_steps::{Config, EriStep, LocalizationStep, ScfStep, run};
 
-/// The command line.
+/// The command line: the config, the output directory and the dry-run flag.
 #[derive(Default)]
 struct Args {
     path: String,
     output: Option<PathBuf>,
     budget_only: bool,
-    devices: Option<Vec<i32>>,
-    mem_per_gpu_mib: Option<f64>,
-    threads: Option<usize>,
-    stage_sync: bool,
 }
 
 fn args() -> Option<Args> {
@@ -54,18 +50,8 @@ fn args() -> Option<Args> {
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--budget-only" => out.budget_only = true,
-            "--stage-sync" => out.stage_sync = true,
-            "--devices" => {
-                out.devices = Some(
-                    it.next()?
-                        .split(',')
-                        .map(|d| d.trim().parse().ok())
-                        .collect::<Option<_>>()?,
-                );
-            }
-            "--mem-per-gpu-mib" => out.mem_per_gpu_mib = Some(it.next()?.parse().ok()?),
-            "--threads" => out.threads = Some(it.next()?.parse().ok()?),
             "--output" => out.output = Some(it.next()?.into()),
+            _ if arg.starts_with("--") => return None,
             _ if out.path.is_empty() => out.path = arg,
             _ => return None,
         }
@@ -74,26 +60,12 @@ fn args() -> Option<Args> {
 }
 
 /// The usage line, an `InvalidConfig` refusal.
-const USAGE: &str = "usage: free-breakfast <config.toml> [--output DIR] [--budget-only] \
-                     [--devices 0,1] [--threads N] [--mem-per-gpu-mib N] [--stage-sync]";
+const USAGE: &str = "usage: free-breakfast <config.toml> [--output DIR] [--budget-only]";
 
 /// The run of the command line's config, its record and products written.
 fn go() -> Status {
     let args = args().ok_or_else(|| Error::config(USAGE))?;
-    let mut config = Config::read(Path::new(&args.path))?;
-    if let Some(devices) = &args.devices {
-        config.resources.devices.clone_from(devices);
-    }
-    if let Some(threads) = args.threads {
-        config.resources.host_task_threads = threads;
-    }
-    if let (Some(mib), Some(eri)) = (args.mem_per_gpu_mib, config.eri.as_mut()) {
-        // Whole bytes: a fraction of a MiB names the least limit exactly.
-        eri.mem_per_gpu = Some((mib * f64::from(1 << 20)).round() as u64);
-    }
-    if let (true, Some(scf)) = (args.stage_sync, config.scf.as_mut()) {
-        scf.stage_sync = true;
-    }
+    let config = Config::read(Path::new(&args.path))?;
     let backing = if args.budget_only {
         Backing::Dry
     } else {
