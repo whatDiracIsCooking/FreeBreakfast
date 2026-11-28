@@ -486,15 +486,19 @@ beside the executor with a thread count of its own. Stealing there moves
 no work between steps: the rayon tasks start and finish inside one step's
 `run`, and each crate's
 `the_thread_count_does_not_change_a_bit` holds the triangle bitwise the same
-on one thread as on eight. The crates that may name rayon are those
-four, under `rust/integrals/`: `fb-integrals-s-overlap-host`,
+on one thread as on eight. Five crates may name rayon, and they split the
+work in two. `fb-core-host-pool` starts the threads: it holds `HostPool`
+and depends on rayon alone, so it links no library. The four host integral
+crates under `rust/integrals/`, `fb-integrals-s-overlap-host`,
 `fb-integrals-t-kinetic-host`, `fb-integrals-v-potential-en-host` and
-`fb-integrals-df-metric`. A crate above them reaches rayon only through
-them, never by an edge of its own, and no member depends on any other pool
-crate but `fb-core-flow` on rustflow (below). Each needs the FMA target feature, which the workspace's
+`fb-integrals-df-metric`, only submit tasks, which run on whichever pool
+they are called in, and none of them depends on the pool crate. A crate
+above the five reaches rayon only through them, never by an edge of its
+own, and no member depends on any other pool crate but `fb-core-flow` on
+rustflow (below). Each needs the FMA target feature, which the workspace's
 `.cargo/config.toml` sets for every member, so a dependent built from
-`rust/` gets it. The pool is one `HostPool` (in `fb-integrals-df-metric`,
-since only these crates may name rayon), which `fb-steps` ("The MainBus and
+`rust/` gets it. The pool is one `fb_core_host_pool::HostPool`, its
+threads named `host-integrals-<i>`, which `fb-steps` ("The MainBus and
 its steps") starts in setup with `[resources] host_threads` threads: by
 default the host's `available_parallelism` less the executor's `threads`,
 floored at one, and 0 refused. Every host integral call
@@ -563,11 +567,12 @@ disallowed-methods = [
 ```
 
 The allow is one module, `core::flow`'s `fan_out`, an all-GPU step's one
-scoped thread per GPU ("CPU workers"), beside the stamp generator
-`tools/sad`'s `compute`, which has no executor. rustflow's executor spawns its own
+scoped thread per GPU ("CPU workers"), beside `fb-core-host-pool`'s
+`HostPool::new`, which starts the host integrals' threads once per run, and
+the stamp generator `tools/sad`'s `compute`, which has no executor. rustflow's executor spawns its own
 workers, out of clippy's sight, which is why the manifest holds it. The
-manifest does the rest: rayon is a dependency of the four host integral
-crates alone, rustflow of `fb-core-flow` alone ("CPU workers"), tokio and
+manifest does the rest: rayon is a dependency of `fb-core-host-pool` and
+the four host integral crates alone, rustflow of `fb-core-flow` alone ("CPU workers"), tokio and
 every other pool crate of none, and a pool crate arriving later is a
 `Cargo.toml` diff a review sees.
 

@@ -28,6 +28,7 @@ members = [
     "core/budget",
     "core/pack",
     "core/flow",
+    "core/host_pool",
     "integrals/df_metric",
     "integrals/s_overlap_host",
     "integrals/t_kinetic_host",
@@ -63,6 +64,7 @@ fb-core-device = { path = "core/device" }
 fb-core-budget = { path = "core/budget" }
 fb-core-pack = { path = "core/pack" }
 fb-core-flow = { path = "core/flow" }
+fb-core-host-pool = { path = "core/host_pool" }
 fb-integrals-df-metric = { path = "integrals/df_metric" }
 fb-integrals-s-overlap-host = { path = "integrals/s_overlap_host" }
 fb-integrals-t-kinetic-host = { path = "integrals/t_kinetic_host" }
@@ -79,7 +81,8 @@ libc = "0.2"
 # integrals/df_metric: erf for the host Boys function's far branch, which
 # std lacks.
 libm = "0.2.16"
-# The host integral crates' shell-pair loops, on rayon's own pool
+# core/host_pool starts the host integrals' pool, and the four host
+# integral crates' shell-pair loops submit their tasks to it
 # (docs/programming_model.md, "CPU workers"); no other member names it.
 rayon = "1.12"
 # The executor of the v0.0.4 layer (docs/programming_model.md, "Steps on

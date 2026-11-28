@@ -16,7 +16,7 @@ use fb_basis::BasisSet;
 use fb_core_budget::{Backing, Budget, Caps, Ledger};
 use fb_core_error_handling::{Error, Result};
 use fb_core_flow::{Bus, Locks, Slot};
-use fb_integrals_df_metric::HostPool;
+use fb_core_host_pool::HostPool;
 use fb_molecule::Molecule;
 use serde::Deserialize;
 

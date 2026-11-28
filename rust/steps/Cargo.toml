@@ -37,8 +37,10 @@ fb-integrals-sys.workspace = true
 fb-localization-sys.workspace = true
 # The ERI step's warning of a batch width of one.
 log.workspace = true
-# The host steps' integrals, on rayon's threads: the only way to rayon
+# The host integrals' pool, started in setup, and the host steps'
+# integrals, whose rayon tasks run on it: the only ways to rayon
 # (docs/programming_model.md, "CPU workers").
+fb-core-host-pool.workspace = true
 fb-integrals-s-overlap-host.workspace = true
 fb-integrals-t-kinetic-host.workspace = true
 fb-integrals-v-potential-en-host.workspace = true

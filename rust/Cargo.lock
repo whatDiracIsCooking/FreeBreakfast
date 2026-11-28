@@ -319,6 +319,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "fb-core-host-pool"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+]
+
+[[package]]
 name = "fb-core-log"
 version = "0.1.0"
 dependencies = [
@@ -531,6 +538,7 @@ dependencies = [
  "fb-core-device",
  "fb-core-error-handling",
  "fb-core-flow",
+ "fb-core-host-pool",
  "fb-core-log",
  "fb-integrals-df-metric",
  "fb-integrals-s-overlap-host",
