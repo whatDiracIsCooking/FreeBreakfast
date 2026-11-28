@@ -15,8 +15,8 @@
 //!
 //! with `mu = a b / p`, `E` the two-center Hermite expansion per axis and
 //! `R_tuv` the Hermite Coulomb integrals from the Boys function
-//! `F_n(p |P - C|²)` (the host DF metric's [`fb_integrals_df_metric::boys`],
-//! the C++ tree's `eval_boys` ported).
+//! `F_n(p |P - C|²)` ([`fb_integrals_boys::boys`], the C++ tree's
+//! `eval_boys` ported).
 //!
 //! **Every nucleus in one table.** `E` depends on the primitive pair and not
 //! on the nucleus, so the charges are summed into the Hermite table first:
@@ -93,9 +93,9 @@ compile_error!(
 use std::f64::consts::PI;
 
 use contracts::debug_requires;
-use fb_basis::{BasisSet, Shell, cartesian_powers, solid_harmonic_block};
-use fb_core_primitives::{double_factorial_odd, lower_index};
-use fb_integrals_df_metric::{BOYS_MAX_ORDER, boys};
+use fb_basis::{BasisSet, Shell, SolidHarmonics, cartesian_powers, to_spherical};
+use fb_core_primitives::{lower_index, split_rows};
+use fb_integrals_boys::{MAX_ORDER, boys};
 use rayon::prelude::*;
 
 /// A point charge: a nucleus, at `position` in bohr, of charge `charge`
@@ -131,103 +131,20 @@ fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-/// One shell's momentum as the integral loops read it: its Cartesian
-/// powers, and its Cartesian-to-spherical block with the shell's scale
-/// folded in, dense and by its nonzeros.
-struct ShellView {
-    /// The angular momentum.
-    l: usize,
-    /// The Cartesian powers, in the basis's order.
-    powers: Vec<[usize; 3]>,
-    /// `ncart × nsph`, column-major: [`solid_harmonic_block`] times
-    /// `sqrt((2l-1)!!)`.
-    harmonics: Vec<f64>,
-    /// The same block by its nonzeros, the columns one after another: the
-    /// Cartesian function's index and its coefficient.
-    terms: Vec<(usize, f64)>,
-    /// Where each column's terms start in `terms`, and one past the last.
-    term_offsets: Vec<usize>,
-}
-
-impl ShellView {
-    /// The view of momentum `l`.
-    fn new(l: i32) -> ShellView {
-        let scale = double_factorial_odd(2 * l - 1).sqrt();
-        let powers: Vec<[usize; 3]> = cartesian_powers(l)
-            .iter()
-            .map(|p| p.map(|c| c as usize))
-            .collect();
-        let harmonics: Vec<f64> = solid_harmonic_block(l).iter().map(|c| c * scale).collect();
-        let mut terms = Vec::new();
-        let mut term_offsets = vec![0];
-        for column in harmonics.chunks_exact(powers.len()) {
-            for (index, &c) in column.iter().enumerate() {
-                if c != 0.0 {
-                    terms.push((index, c));
-                }
-            }
-            term_offsets.push(terms.len());
-        }
-        ShellView {
-            l: l as usize,
-            powers,
-            harmonics,
-            terms,
-            term_offsets,
-        }
-    }
-
-    /// The nonzero terms of spherical function `m`'s column.
-    fn column(&self, m: usize) -> &[(usize, f64)] {
-        &self.terms[self.term_offsets[m]..self.term_offsets[m + 1]]
-    }
-
-    /// The Cartesian function count.
-    fn ncart(&self) -> usize {
-        self.powers.len()
-    }
-
-    /// The spherical function count.
-    fn nsph(&self) -> usize {
-        2 * self.l + 1
-    }
-}
-
-/// The views of every momentum `basis` holds, by `l`.
+/// The harmonics of every momentum `basis` holds, by `l`.
 ///
 /// # Panics
 ///
 /// If a shell pair would ask the Boys function past
-/// [`BOYS_MAX_ORDER`].
-fn views(basis: &BasisSet) -> Vec<ShellView> {
-    let l_max = basis
-        .shells()
-        .iter()
-        .map(Shell::angular_momentum)
-        .max()
-        .unwrap_or(0);
+/// [`MAX_ORDER`].
+fn views(basis: &BasisSet) -> Vec<SolidHarmonics> {
+    let views = SolidHarmonics::through(basis);
+    let l_max = views.len() - 1;
     assert!(
-        2 * l_max as usize <= BOYS_MAX_ORDER,
-        "l = {l_max} is past the Boys tables' {BOYS_MAX_ORDER} / 2"
+        2 * l_max <= MAX_ORDER,
+        "l = {l_max} is past the Boys tables' {MAX_ORDER} / 2"
     );
-    (0..=l_max).map(ShellView::new).collect()
-}
-
-/// The packed triangle `v` cut into the rows each of `bounds` owns, the
-/// bounds consecutive from row 0: disjoint `&mut` slices, one per task.
-fn split_rows(
-    v: &mut [f64],
-    bounds: impl Iterator<Item = std::ops::Range<usize>>,
-) -> Vec<&mut [f64]> {
-    let mut rows = Vec::new();
-    let mut rest = v;
-    for bound in bounds {
-        let (mine, later) =
-            rest.split_at_mut(lower_index(bound.end, 0) - lower_index(bound.start, 0));
-        rows.push(mine);
-        rest = later;
-    }
-    rows
+    views
 }
 
 /// Whether a pair of Gaussians of total momentum `order`, `r2` apart
@@ -543,7 +460,7 @@ fn shell_pairs(centers: &[Center], ca: usize, cb: usize) -> impl Iterator<Item =
 #[allow(clippy::too_many_arguments)]
 fn center_pair(
     data: &[ShellData],
-    views: &[ShellView],
+    views: &[SolidHarmonics],
     centers: &[Center],
     ca: usize,
     cb: usize,
@@ -649,8 +566,8 @@ fn center_pair(
                     hermite_expansion(a.l, b.l, p, pa, pb, axis);
                 }
                 let [ex, ey, ez] = &*e;
-                for (ia, &[i, j, k]) in va.powers.iter().enumerate() {
-                    for (ib, &[l, m, n]) in vb.powers.iter().enumerate() {
+                for (ia, &[i, j, k]) in va.powers().iter().enumerate() {
+                    for (ib, &[l, m, n]) in vb.powers().iter().enumerate() {
                         let (x, y, z) = ((i * db + l) * de, (j * db + m) * de, (k * db + n) * de);
                         let mut sum = 0.0;
                         for t in 0..=i + l {
@@ -674,12 +591,12 @@ fn center_pair(
             let column_a = va.column(ia);
             for (jb, value) in row.iter_mut().enumerate() {
                 let mut sum = 0.0;
-                for &(pa, c_a) in column_a {
+                for ta in column_a {
                     let mut inner = 0.0;
-                    for &(pb, c_b) in vb.column(jb) {
-                        inner = c_b.mul_add(cartesian[pa * ncb + pb], inner);
+                    for tb in vb.column(jb) {
+                        inner = tb.c.mul_add(cartesian[ta.index * ncb + tb.index], inner);
                     }
-                    sum = c_a.mul_add(inner, sum);
+                    sum = ta.c.mul_add(inner, sum);
                 }
                 *value = sum;
             }
@@ -792,15 +709,15 @@ fn cube(e: [usize; 3], d: usize) -> usize {
 /// exponent, so it runs once on that sum.
 fn cartesian_block(
     a: &Shell,
-    va: &ShellView,
+    va: &SolidHarmonics,
     b: &Shell,
-    vb: &ShellView,
+    vb: &SolidHarmonics,
     charges: &[PointCharge],
 ) -> Vec<f64> {
     let (ca, cb) = (a.center(), b.center());
     let (at_a, at_b) = ([ca.x, ca.y, ca.z], [cb.x, cb.y, cb.z]);
     let ab = sub(at_a, at_b);
-    let order = va.l + vb.l;
+    let order = va.l() + vb.l();
     let d = order + 1;
     let volume = d * d * d;
     // `[e|0]^(m)` at `cube(e) * d + m`, and its sum at `cube(e)`.
@@ -861,10 +778,10 @@ fn cartesian_block(
     }
     // The horizontal recurrence: `hrr[cube(b, db) * volume + cube(a, d)]`
     // for `|a| <= order - |b|`, by increasing `|b|`.
-    let db = vb.l + 1;
+    let db = vb.l() + 1;
     let mut hrr = vec![0.0; db * db * db * volume];
     hrr[..volume].copy_from_slice(&sum);
-    for (lb, powers) in shells_by_order.iter().enumerate().take(vb.l + 1).skip(1) {
+    for (lb, powers) in shells_by_order.iter().enumerate().take(vb.l() + 1).skip(1) {
         for &bb in powers {
             let i = (0..3).find(|&k| bb[k] > 0).expect("l > 0");
             let mut down = bb;
@@ -881,35 +798,12 @@ fn cartesian_block(
         }
     }
     let mut block = vec![0.0; va.ncart() * vb.ncart()];
-    for (ia, &pa) in va.powers.iter().enumerate() {
-        for (ib, &pb) in vb.powers.iter().enumerate() {
+    for (ia, &pa) in va.powers().iter().enumerate() {
+        for (ib, &pb) in vb.powers().iter().enumerate() {
             block[ia * vb.ncart() + ib] = hrr[cube(pb, db) * volume + cube(pa, d)];
         }
     }
     block
-}
-
-/// `Uaᵀ block Ub`: a Cartesian shell block in the spherical functions,
-/// `nsph_a` rows by `nsph_b` columns at `ia * nsph_b + ib`.
-fn to_spherical(block: &[f64], va: &ShellView, vb: &ShellView) -> Vec<f64> {
-    let (nca, ncb, nsa, nsb) = (va.ncart(), vb.ncart(), va.nsph(), vb.nsph());
-    let mut half = vec![0.0; nca * nsb];
-    for p in 0..nca {
-        for jb in 0..nsb {
-            half[p * nsb + jb] = (0..ncb)
-                .map(|q| block[p * ncb + q] * vb.harmonics[q + jb * ncb])
-                .sum();
-        }
-    }
-    let mut out = vec![0.0; nsa * nsb];
-    for ia in 0..nsa {
-        for jb in 0..nsb {
-            out[ia * nsb + jb] = (0..nca)
-                .map(|p| va.harmonics[p + ia * nca] * half[p * nsb + jb])
-                .sum();
-        }
-    }
-    out
 }
 
 /// [`potential_en`] by the textbook route, kept to check and time it

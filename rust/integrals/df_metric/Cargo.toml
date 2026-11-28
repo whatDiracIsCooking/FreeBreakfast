@@ -8,13 +8,13 @@ publish.workspace = true
 [lints]
 workspace = true
 
-# Device-free: the fitting set and its spherical layout, and rayon. None
-# links wwr.
+# Device-free: the fitting set and its spherical layout, the host Boys
+# function, and rayon. None links wwr.
 [dependencies]
 contracts.workspace = true
 fb-basis.workspace = true
 fb-core-primitives.workspace = true
-libm.workspace = true
+fb-integrals-boys.workspace = true
 rayon.workspace = true
 
 [dev-dependencies]

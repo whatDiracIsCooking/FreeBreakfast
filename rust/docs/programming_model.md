@@ -495,8 +495,10 @@ crates under `rust/integrals/`, `fb-integrals-s-overlap-host`,
 they are called in, and none of them depends on the pool crate. A crate
 above the five reaches rayon only through them, never by an edge of its
 own, and no member depends on any other pool crate but `fb-core-flow` on
-rustflow (below). Each needs the FMA target feature, which the workspace's
-`.cargo/config.toml` sets for every member, so a dependent built from
+rustflow (below). Each needs the FMA target feature, and so does
+`fb-integrals-boys`, the Boys function the metric and V call, which names
+no rayon; the workspace's
+`.cargo/config.toml` sets it for every member, so a dependent built from
 `rust/` gets it. The pool is one `fb_core_host_pool::HostPool`, its
 threads named `host-integrals-<i>`, which `fb-steps` ("The MainBus and
 its steps") starts in setup with `[resources] host_compute_threads` threads: by

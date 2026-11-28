@@ -17,7 +17,7 @@
 //!   Hermite derivatives is `(-1)^lb` for the whole shell.
 //! - `R_tuv` are the Hermite Coulomb integrals at `alpha = a b / (a + b)`
 //!   over `A - B`, from the Boys function `F_n(alpha |A - B|²)`
-//!   ([`boys`]) by the usual recurrence.
+//!   ([`fb_integrals_boys::boys`]) by the usual recurrence.
 //!
 //! **The layout.** `M` is over the `2l+1` real solid harmonics of each
 //! shell, through the basis's own Cartesian-to-spherical block
@@ -83,65 +83,14 @@ compile_error!(
      .cargo/config.toml sets it, or add `-C target-feature=+fma` to RUSTFLAGS"
 );
 
-mod boys_series;
-
 use contracts::debug_requires;
 
 use std::f64::consts::PI;
 
-use fb_basis::{BasisSet, Shell, cartesian_powers, solid_harmonic_block};
-use fb_core_primitives::{double_factorial_odd, lower_index};
+use fb_basis::{BasisSet, Shell, SolidHarmonics, to_spherical};
+use fb_core_primitives::{lower_index, split_rows};
+use fb_integrals_boys::boys;
 use rayon::prelude::*;
-
-/// The highest order [`boys`] reaches: two shells of `l = 10`.
-pub const BOYS_MAX_ORDER: usize = boys_series::MAX_ORDER;
-
-/// From here on `erf(sqrt(x))` rounds to 1, and [`boys`] does not call it.
-const ERF_IS_ONE_FROM: f64 = 36.0;
-
-/// The Boys function `F_n(x) = ∫₀¹ t^(2n) exp(-x t²) dt` for every
-/// `n < f.len()`, written into `f`: the C++ tree's `eval_boys`
-/// (`src/integrals/shared/eval_boys.h`), with its coefficients.
-///
-/// With `M` the highest order asked for: from `x = M + 8` on,
-/// `F_0 = sqrt(pi / x) erf(sqrt(x)) / 2` (the `erf` skipped from `x = 36`,
-/// where it is 1) and the upward recurrence
-/// `F_(n+1) = ((2n+1) F_n - exp(-x)) / (2x)`. Below,
-/// `F_M = exp(-x) S_M(2x)`, `S_M` the Kummer series as a polynomial of
-/// fixed degree by Horner (`boys_series.rs`), and the downward recurrence
-/// `F_n = (2x F_(n+1) + exp(-x)) / (2n+1)`.
-///
-/// Horner is `mul_add`, the header's `fma`, so the series is the
-/// header's operation for operation.
-#[debug_requires(!f.is_empty(), "an order is asked for")]
-#[debug_requires(f.len() <= BOYS_MAX_ORDER + 1, "no order is past BOYS_MAX_ORDER")]
-#[debug_requires(x >= 0.0 && x.is_finite(), "x is finite and not negative")]
-pub fn boys(x: f64, f: &mut [f64]) {
-    let top = f.len() - 1;
-    let e = (-x).exp();
-    if x >= (top + 8) as f64 {
-        let h = 0.5 / x;
-        // erfc(6) is 2e-17: from x = 36 on erf(sqrt(x)) is 1 in a double.
-        let erf = if x >= ERF_IS_ONE_FROM {
-            1.0
-        } else {
-            libm::erf(x.sqrt())
-        };
-        f[0] = 0.5 * (PI / x).sqrt() * erf;
-        for n in 1..=top {
-            f[n] = ((2 * n - 1) as f64 * f[n - 1] - e) * h;
-        }
-        return;
-    }
-    let argument = 2.0 * x;
-    let series = boys_series::SERIES[top]
-        .iter()
-        .fold(0.0, |s: f64, &c| s.mul_add(argument, c));
-    f[top] = e * series;
-    for n in (0..top).rev() {
-        f[n] = (argument * f[n + 1] + e) / (2 * n + 1) as f64;
-    }
-}
 
 /// The one-center Hermite expansion coefficients `E^i_t` of
 /// `x^i exp(-a x²) = sum_t E^i_t Λ_t`, `Λ_t` the `t`-th derivative of the
@@ -266,93 +215,31 @@ impl HermiteCoulomb {
     }
 }
 
-/// One shell as the integral loops read it: its momentum, its Cartesian
-/// powers, and its Cartesian-to-spherical block with the shell's scale
-/// folded in.
-struct ShellView {
-    /// The angular momentum.
-    l: usize,
-    /// The Cartesian powers, in the basis's order.
-    powers: Vec<[usize; 3]>,
-    /// `ncart × nsph`, column-major: [`solid_harmonic_block`] times
-    /// `sqrt((2l-1)!!)`.
-    harmonics: Vec<f64>,
-    /// The same block by its nonzeros, the columns one after another: of a
-    /// Cartesian function `x^t y^u z^v`, `t`, `u` and its coefficient.
-    terms: Vec<(usize, usize, f64)>,
-    /// Where each column's terms start in `terms`, and one past the last.
-    term_offsets: Vec<usize>,
-}
-
-impl ShellView {
-    /// The view of momentum `l`.
-    fn new(l: i32) -> ShellView {
-        let scale = double_factorial_odd(2 * l - 1).sqrt();
-        let powers: Vec<[usize; 3]> = cartesian_powers(l)
-            .iter()
-            .map(|p| p.map(|c| c as usize))
-            .collect();
-        let harmonics: Vec<f64> = solid_harmonic_block(l).iter().map(|c| c * scale).collect();
-        let mut terms = Vec::new();
-        let mut term_offsets = vec![0];
-        for column in harmonics.chunks_exact(powers.len()) {
-            for (&[t, u, _], &c) in powers.iter().zip(column) {
-                if c != 0.0 {
-                    terms.push((t, u, c));
-                }
-            }
-            term_offsets.push(terms.len());
-        }
-        ShellView {
-            l: l as usize,
-            powers,
-            harmonics,
-            terms,
-            term_offsets,
-        }
-    }
-
-    /// The nonzero terms of spherical function `m`'s column.
-    fn column(&self, m: usize) -> &[(usize, usize, f64)] {
-        &self.terms[self.term_offsets[m]..self.term_offsets[m + 1]]
-    }
-
-    /// The Cartesian function count.
-    fn ncart(&self) -> usize {
-        self.powers.len()
-    }
-
-    /// The spherical function count.
-    fn nsph(&self) -> usize {
-        2 * self.l + 1
-    }
-}
-
 /// The contracted Cartesian block `(a|b)` of two shells, `ncart_a` rows by
 /// `ncart_b` columns at `ia * ncart_b + ib`, the coefficients as given.
 fn cartesian_block(
     a: &Shell,
-    va: &ShellView,
+    va: &SolidHarmonics,
     b: &Shell,
-    vb: &ShellView,
+    vb: &SolidHarmonics,
     table: &mut HermiteCoulomb,
 ) -> Vec<f64> {
     let (ca, cb) = (a.center(), b.center());
     let r = [ca.x - cb.x, ca.y - cb.y, ca.z - cb.z];
-    let (da, db) = (va.l + 1, vb.l + 1);
-    let sign = if vb.l.is_multiple_of(2) { 1.0 } else { -1.0 };
+    let (da, db) = (va.l() + 1, vb.l() + 1);
+    let sign = if vb.l().is_multiple_of(2) { 1.0 } else { -1.0 };
     let mut block = vec![0.0; va.ncart() * vb.ncart()];
     for pa in a.primitives() {
-        let ea = hermite_expansion(va.l, pa.exponent);
+        let ea = hermite_expansion(va.l(), pa.exponent);
         for pb in b.primitives() {
-            let eb = hermite_expansion(vb.l, pb.exponent);
+            let eb = hermite_expansion(vb.l(), pb.exponent);
             let (ax, bx) = (pa.exponent, pb.exponent);
-            table.fill(va.l + vb.l, ax * bx / (ax + bx), r);
+            table.fill(va.l() + vb.l(), ax * bx / (ax + bx), r);
             let scale = sign * TWO_PI_POW_5_2 / (ax * bx * (ax + bx).sqrt())
                 * pa.coefficient
                 * pb.coefficient;
-            for (ia, &[i, j, k]) in va.powers.iter().enumerate() {
-                for (ib, &[l, m, n]) in vb.powers.iter().enumerate() {
+            for (ia, &[i, j, k]) in va.powers().iter().enumerate() {
+                for (ib, &[l, m, n]) in vb.powers().iter().enumerate() {
                     // E^i_t is zero unless i - t is even: step by two.
                     let mut sum = 0.0;
                     for t in (i % 2..=i).step_by(2) {
@@ -379,30 +266,6 @@ fn cartesian_block(
         }
     }
     block
-}
-
-/// `Uaᵀ block Ub`: a Cartesian shell block in the spherical functions,
-/// `nsph_a` rows by `nsph_b` columns at `ia * nsph_b + ib`.
-fn to_spherical(block: &[f64], va: &ShellView, vb: &ShellView) -> Vec<f64> {
-    let (nca, ncb, nsa, nsb) = (va.ncart(), vb.ncart(), va.nsph(), vb.nsph());
-    // half[p][jb] = sum_q block[p][q] Ub[q][jb]
-    let mut half = vec![0.0; nca * nsb];
-    for p in 0..nca {
-        for jb in 0..nsb {
-            half[p * nsb + jb] = (0..ncb)
-                .map(|q| block[p * ncb + q] * vb.harmonics[q + jb * ncb])
-                .sum();
-        }
-    }
-    let mut out = vec![0.0; nsa * nsb];
-    for ia in 0..nsa {
-        for jb in 0..nsb {
-            out[ia * nsb + jb] = (0..nca)
-                .map(|p| va.harmonics[p + ia * nca] * half[p * nsb + jb])
-                .sum();
-        }
-    }
-    out
 }
 
 /// `2 pi^(5/2)`, the two-center Coulomb integral's constant.
@@ -506,23 +369,6 @@ fn centers(data: &[ShellData], n: usize) -> Vec<Center> {
     out
 }
 
-/// The packed triangle `m` cut into the rows each of `bounds` owns, the
-/// bounds consecutive from row 0: disjoint `&mut` slices, one per task.
-fn split_rows(
-    m: &mut [f64],
-    bounds: impl Iterator<Item = std::ops::Range<usize>>,
-) -> Vec<&mut [f64]> {
-    let mut rows = Vec::new();
-    let mut rest = m;
-    for bound in bounds {
-        let (mine, later) =
-            rest.split_at_mut(lower_index(bound.end, 0) - lower_index(bound.start, 0));
-        rows.push(mine);
-        rest = later;
-    }
-    rows
-}
-
 /// What a near pair's block is built in.
 struct NearScratch {
     /// The Hermite Coulomb integrals of one primitive pair.
@@ -582,8 +428,8 @@ impl Scratch {
 /// every pair of spherical functions of the two momenta, into `out`:
 /// what turns the top-order Hermite integrals into the spherical block.
 fn harmonic_sum(
-    va: &ShellView,
-    vb: &ShellView,
+    va: &SolidHarmonics,
+    vb: &SolidHarmonics,
     scale: f64,
     get: impl Fn(usize, usize) -> f64,
     out: &mut [f64],
@@ -593,12 +439,12 @@ fn harmonic_sum(
         let column_a = va.column(ia);
         for (jb, value) in row.iter_mut().enumerate() {
             let mut sum = 0.0;
-            for &(ta, ua, c_a) in column_a {
+            for ta in column_a {
                 let mut inner = 0.0;
-                for &(tb, ub, c_b) in vb.column(jb) {
-                    inner = c_b.mul_add(get(ta + tb, ua + ub), inner);
+                for tb in vb.column(jb) {
+                    inner = tb.c.mul_add(get(ta.t + tb.t, ta.u + tb.u), inner);
                 }
-                sum += c_a * inner;
+                sum += ta.c * inner;
             }
             *value = scale * sum;
         }
@@ -621,9 +467,9 @@ fn harmonic_sum(
 /// Two s shells are one Boys value per primitive pair, with no table.
 fn near_block(
     a: &ShellData,
-    va: &ShellView,
+    va: &SolidHarmonics,
     b: &ShellData,
-    vb: &ShellView,
+    vb: &SolidHarmonics,
     r: [f64; 3],
     scratch: &mut NearScratch,
 ) {
@@ -660,17 +506,6 @@ fn near_block(
     harmonic_sum(va, vb, sign * TWO_PI_POW_5_2, |t, u| top[t * d + u], out);
 }
 
-/// The views of every momentum `aux` holds, by `l`.
-fn views(aux: &BasisSet) -> Vec<ShellView> {
-    let l_max = aux
-        .shells()
-        .iter()
-        .map(Shell::angular_momentum)
-        .max()
-        .unwrap_or(0);
-    (0..=l_max).map(ShellView::new).collect()
-}
-
 /// The lower triangle of the Coulomb metric `M[P][Q] = (P|Q)` of the
 /// fitting set `aux` over its spherical layout, packed:
 /// `n (n + 1) / 2` values for `n = nao_sphe`, `(P, Q)`, `Q <= P`, at
@@ -705,7 +540,7 @@ pub fn metric(aux: &BasisSet) -> Vec<f64> {
 )]
 pub fn metric_into(aux: &BasisSet, m: &mut [f64]) {
     let n = aux.nao_sphe() as usize;
-    let views = views(aux);
+    let views = SolidHarmonics::through(aux);
     let data: Vec<ShellData> = (0..aux.shells().len())
         .map(|index| ShellData::new(aux, index))
         .collect();
@@ -808,7 +643,7 @@ pub fn metric_into(aux: &BasisSet, m: &mut [f64]) {
 pub fn metric_via_cartesian(aux: &BasisSet) -> Vec<f64> {
     let n = aux.nao_sphe() as usize;
     let shells = aux.shells();
-    let views = views(aux);
+    let views = SolidHarmonics::through(aux);
     let row0 = |shell: usize| {
         if shell == shells.len() {
             n
@@ -866,60 +701,6 @@ mod tests {
             })
             .sum();
         (far, data.len() * (data.len() + 1) / 2)
-    }
-
-    /// `F_n(x)` by composite Simpson over `t` in `[0, 1]`: an independent
-    /// evaluation, good to about 1e-13 here.
-    fn boys_by_quadrature(n: usize, x: f64) -> f64 {
-        let steps = 20_000;
-        let h = 1.0 / steps as f64;
-        let g = |t: f64| t.powi(2 * n as i32) * (-x * t * t).exp();
-        let mut sum = g(0.0) + g(1.0);
-        for i in 1..steps {
-            sum += g(i as f64 * h) * if i % 2 == 1 { 4.0 } else { 2.0 };
-        }
-        sum * h / 3.0
-    }
-
-    /// Both branches against quadrature, for every highest order the
-    /// tables cover: at zero, inside the series, on either side of that
-    /// order's switch at `M + 8`, and far out.
-    #[test]
-    fn boys_matches_quadrature() {
-        for top in 0..=BOYS_MAX_ORDER {
-            let switch = (top + 8) as f64;
-            let mut f = vec![0.0; top + 1];
-            for x in [
-                0.0,
-                1e-9,
-                0.3,
-                2.0,
-                0.5 * switch,
-                switch - 1e-9,
-                switch,
-                60.0,
-                400.0,
-            ] {
-                boys(x, &mut f);
-                for (n, &got) in f.iter().enumerate() {
-                    let want = boys_by_quadrature(n, x);
-                    assert!(
-                        (got - want).abs() <= 1e-11 * want,
-                        "top {top}: F_{n}({x}) = {got:e}, quadrature {want:e}"
-                    );
-                }
-            }
-        }
-    }
-
-    /// `F_n(0) = 1 / (2n + 1)`.
-    #[test]
-    fn boys_at_zero_is_exact() {
-        let mut f = [0.0; 13];
-        boys(0.0, &mut f);
-        for (n, &got) in f.iter().enumerate() {
-            assert!((got - 1.0 / (2 * n + 1) as f64).abs() <= 1e-16);
-        }
     }
 
     /// `x² exp(-a x²) = Λ_0 / (2a) + Λ_2 / (4a²)`, and `x³` has no even
@@ -997,7 +778,7 @@ mod tests {
                 assert_eq!(far_pairs(&aux), (1, 3), "({la}|{lb}) is a far pair");
                 let m = metric(&aux);
 
-                let views = views(&aux);
+                let views = SolidHarmonics::through(&aux);
                 let (b, a) = (ShellData::new(&aux, 0), ShellData::new(&aux, 1));
                 let mut scratch = Scratch::new(views.len() - 1);
                 let r = [center.x, center.y, center.z];

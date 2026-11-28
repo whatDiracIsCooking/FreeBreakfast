@@ -75,99 +75,9 @@ compile_error!(
 use std::f64::consts::PI;
 
 use contracts::debug_requires;
-use fb_basis::{BasisSet, Shell, cartesian_powers, solid_harmonic_block};
-use fb_core_primitives::{double_factorial_odd, lower_index};
+use fb_basis::{BasisSet, Shell, SolidHarmonics, to_spherical};
+use fb_core_primitives::{lower_index, split_rows};
 use rayon::prelude::*;
-
-/// One shell's momentum as the integral loops read it: its Cartesian
-/// powers, and its Cartesian-to-spherical block with the shell's scale
-/// folded in, dense and by its nonzeros.
-struct ShellView {
-    /// The angular momentum.
-    l: usize,
-    /// The Cartesian powers, in the basis's order.
-    powers: Vec<[usize; 3]>,
-    /// `ncart × nsph`, column-major: [`solid_harmonic_block`] times
-    /// `sqrt((2l-1)!!)`.
-    harmonics: Vec<f64>,
-    /// The same block by its nonzeros, the columns one after another: of a
-    /// Cartesian function `x^t y^u z^v`, `t`, `u` and its coefficient.
-    terms: Vec<(usize, usize, f64)>,
-    /// Where each column's terms start in `terms`, and one past the last.
-    term_offsets: Vec<usize>,
-}
-
-impl ShellView {
-    /// The view of momentum `l`.
-    fn new(l: i32) -> ShellView {
-        let scale = double_factorial_odd(2 * l - 1).sqrt();
-        let powers: Vec<[usize; 3]> = cartesian_powers(l)
-            .iter()
-            .map(|p| p.map(|c| c as usize))
-            .collect();
-        let harmonics: Vec<f64> = solid_harmonic_block(l).iter().map(|c| c * scale).collect();
-        let mut terms = Vec::new();
-        let mut term_offsets = vec![0];
-        for column in harmonics.chunks_exact(powers.len()) {
-            for (&[t, u, _], &c) in powers.iter().zip(column) {
-                if c != 0.0 {
-                    terms.push((t, u, c));
-                }
-            }
-            term_offsets.push(terms.len());
-        }
-        ShellView {
-            l: l as usize,
-            powers,
-            harmonics,
-            terms,
-            term_offsets,
-        }
-    }
-
-    /// The nonzero terms of spherical function `m`'s column.
-    fn column(&self, m: usize) -> &[(usize, usize, f64)] {
-        &self.terms[self.term_offsets[m]..self.term_offsets[m + 1]]
-    }
-
-    /// The Cartesian function count.
-    fn ncart(&self) -> usize {
-        self.powers.len()
-    }
-
-    /// The spherical function count.
-    fn nsph(&self) -> usize {
-        2 * self.l + 1
-    }
-}
-
-/// The views of every momentum `basis` holds, by `l`.
-fn views(basis: &BasisSet) -> Vec<ShellView> {
-    let l_max = basis
-        .shells()
-        .iter()
-        .map(Shell::angular_momentum)
-        .max()
-        .unwrap_or(0);
-    (0..=l_max).map(ShellView::new).collect()
-}
-
-/// The packed triangle `s` cut into the rows each of `bounds` owns, the
-/// bounds consecutive from row 0: disjoint `&mut` slices, one per task.
-fn split_rows(
-    s: &mut [f64],
-    bounds: impl Iterator<Item = std::ops::Range<usize>>,
-) -> Vec<&mut [f64]> {
-    let mut rows = Vec::new();
-    let mut rest = s;
-    for bound in bounds {
-        let (mine, later) =
-            rest.split_at_mut(lower_index(bound.end, 0) - lower_index(bound.start, 0));
-        rows.push(mine);
-        rest = later;
-    }
-    rows
-}
 
 /// Whether a primitive pair of total momentum `order`, `r2` apart squared,
 /// is negligible: `mu r²` at least `40 + 4 order`. Given a pair of shells'
@@ -290,9 +200,9 @@ impl Scratch {
 /// not screened here.
 fn block(
     a: &ShellData,
-    va: &ShellView,
+    va: &SolidHarmonics,
     b: &ShellData,
-    vb: &ShellView,
+    vb: &SolidHarmonics,
     r: [f64; 3],
     scratch: &mut Scratch,
 ) {
@@ -349,12 +259,12 @@ fn block(
         let column_a = va.column(ia);
         for (jb, value) in row.iter_mut().enumerate() {
             let mut sum = 0.0;
-            for &(ta, ua, c_a) in column_a {
+            for ta in column_a {
                 let mut inner = 0.0;
-                for &(tb, ub, c_b) in vb.column(jb) {
-                    inner = c_b.mul_add(top[(ta + tb) * d + ua + ub], inner);
+                for tb in vb.column(jb) {
+                    inner = tb.c.mul_add(top[(ta.t + tb.t) * d + ta.u + tb.u], inner);
                 }
-                sum += c_a * inner;
+                sum += ta.c * inner;
             }
             *value = sign * sum;
         }
@@ -392,7 +302,7 @@ pub fn overlap(basis: &BasisSet) -> Vec<f64> {
 )]
 pub fn overlap_into(basis: &BasisSet, s: &mut [f64]) {
     let n = basis.nao_sphe() as usize;
-    let views = views(basis);
+    let views = SolidHarmonics::through(basis);
     let data: Vec<ShellData> = (0..basis.shells().len())
         .map(|index| ShellData::new(basis, index))
         .collect();
@@ -467,19 +377,19 @@ fn obara_saika(la: usize, lb: usize, a: f64, b: f64, xa: f64, xb: f64) -> Vec<f6
 
 /// The contracted Cartesian block `<a|b>` of two shells, `ncart_a` rows by
 /// `ncart_b` columns at `ia * ncart_b + ib`, the coefficients as given.
-fn cartesian_block(a: &Shell, va: &ShellView, b: &Shell, vb: &ShellView) -> Vec<f64> {
+fn cartesian_block(a: &Shell, va: &SolidHarmonics, b: &Shell, vb: &SolidHarmonics) -> Vec<f64> {
     let (ca, cb) = (a.center(), b.center());
     let (ca, cb) = ([ca.x, ca.y, ca.z], [cb.x, cb.y, cb.z]);
-    let d = vb.l + 1;
+    let d = vb.l() + 1;
     let mut block = vec![0.0; va.ncart() * vb.ncart()];
     for pa in a.primitives() {
         for pb in b.primitives() {
             let axes: Vec<Vec<f64>> = (0..3)
-                .map(|k| obara_saika(va.l, vb.l, pa.exponent, pb.exponent, ca[k], cb[k]))
+                .map(|k| obara_saika(va.l(), vb.l(), pa.exponent, pb.exponent, ca[k], cb[k]))
                 .collect();
             let c = pa.coefficient * pb.coefficient;
-            for (ia, &[i, j, k]) in va.powers.iter().enumerate() {
-                for (ib, &[l, m, n]) in vb.powers.iter().enumerate() {
+            for (ia, &[i, j, k]) in va.powers().iter().enumerate() {
+                for (ib, &[l, m, n]) in vb.powers().iter().enumerate() {
                     block[ia * vb.ncart() + ib] +=
                         c * axes[0][i * d + l] * axes[1][j * d + m] * axes[2][k * d + n];
                 }
@@ -487,29 +397,6 @@ fn cartesian_block(a: &Shell, va: &ShellView, b: &Shell, vb: &ShellView) -> Vec<
         }
     }
     block
-}
-
-/// `Uaᵀ block Ub`: a Cartesian shell block in the spherical functions,
-/// `nsph_a` rows by `nsph_b` columns at `ia * nsph_b + ib`.
-fn to_spherical(block: &[f64], va: &ShellView, vb: &ShellView) -> Vec<f64> {
-    let (nca, ncb, nsa, nsb) = (va.ncart(), vb.ncart(), va.nsph(), vb.nsph());
-    let mut half = vec![0.0; nca * nsb];
-    for p in 0..nca {
-        for jb in 0..nsb {
-            half[p * nsb + jb] = (0..ncb)
-                .map(|q| block[p * ncb + q] * vb.harmonics[q + jb * ncb])
-                .sum();
-        }
-    }
-    let mut out = vec![0.0; nsa * nsb];
-    for ia in 0..nsa {
-        for jb in 0..nsb {
-            out[ia * nsb + jb] = (0..nca)
-                .map(|p| va.harmonics[p + ia * nca] * half[p * nsb + jb])
-                .sum();
-        }
-    }
-    out
 }
 
 /// [`overlap`] by the textbook route, kept to check and time it against:
@@ -520,7 +407,7 @@ fn to_spherical(block: &[f64], va: &ShellView, vb: &ShellView) -> Vec<f64> {
 pub fn overlap_via_cartesian(basis: &BasisSet) -> Vec<f64> {
     let n = basis.nao_sphe() as usize;
     let shells = basis.shells();
-    let views = views(basis);
+    let views = SolidHarmonics::through(basis);
     let row0 = |shell: usize| {
         if shell == shells.len() {
             n
