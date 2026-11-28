@@ -38,8 +38,9 @@
 //! - `tests/panic_profile.rs`: the release profile alone aborts on a panic.
 //! - `tests/doc_lists.rs`: the docs' lists of what the tree holds are the
 //!   tree's: the kernel libraries' ABI versions and functions in
-//!   `docs/gpu_layer.md`, the slow cases in `docs/testing.md`, and which
-//!   members link the library in `README.md`.
+//!   `docs/gpu_layer.md`, the slow cases in `docs/testing.md`, which
+//!   members link the library in `README.md`, and that each module row of
+//!   its "What is here" names every export of its module.
 //! - `tests/figures.rs`: every `.svg` under a member's `src/` is a doc
 //!   comment's figure: included on a page, one HTML block with no blank
 //!   line, balanced, labelled, inked by the theme, with ids of its own.
@@ -57,9 +58,12 @@
 //! `cargo test -p fb-doc-check` needs neither card nor library. It finds the
 //! members from the workspace manifest, so a new crate is scanned without
 //! being named here. The checks are its tests; the library holds only what
-//! more than one of them reads.
+//! more than one of them reads: the text scans below, and `items`, the
+//! walk of a crate's modules and exports.
 
 #![forbid(unsafe_code)]
+
+pub mod items;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
