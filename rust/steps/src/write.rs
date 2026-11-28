@@ -5,7 +5,7 @@
 //! | File | Written | What it holds |
 //! |---|---|---|
 //! | `budget.txt` | always | the budget table, [`Run::table`]: `--budget-only`'s text |
-//! | `timing.json` | always | the run's times: `profile` (`debug` or `release`), `setup`, `budget` and `execute`, and per step of the last execute its [`StepTime`], each time integer nanoseconds, each lock its rank's name (`Manager(Eri)`, `Gpu(0)`); `steps` is empty for a dry run |
+//! | `timing.json` | always | the run's times: `profile` (`debug` or `release`), `setup`, `budget` and `execute`, and per step of the last execute its [`StepTime`], each time integer nanoseconds, each lock its rank's name (`Manager(Eri)`, `Gpu(0)`); `steps` is empty for a dry budget |
 //! | `overlap.npy` | for `calculation = "overlap"`, after execute | S, `n_ao × n_ao` float64 |
 //! | `d.npy` | for `calculation = "guess"`, after execute | the guess's density, `n_ao × n_ao` float64 |
 //! | `scf.json` | with `[scf]`, after execute | `energy`, `residual`, `iterations`, `converged`, `n_alpha`, `n_beta` and `epsilon`, ascending, each double in its shortest round-trip form |
@@ -36,7 +36,7 @@ impl Run {
     /// step's products: the files of the module's table. `dir` is made if
     /// absent; a file already there is replaced.
     ///
-    /// A dry run writes the record alone:
+    /// A dry budget writes the record alone:
     ///
     /// ```
     /// use fb_core_gpu::budget::Backing;

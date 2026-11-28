@@ -33,10 +33,10 @@ fn geometry(file: &str) -> PathBuf {
 fn check(stem: &str, xyz: &str, aux_name: &str, l_max: i32) {
     let molecule = fb_io_xyz::read_xyz(&geometry(xyz), 0, 1).expect("the XYZ file reads");
     let aux = fb_io_basis::resolve_aux_basis(aux_name)
-        .expect("a carried fitting set")
+        .expect("a carried aux basis")
         .primitive_normalized()
         .place(&molecule)
-        .expect("the fitting set covers the molecule");
+        .expect("the aux basis covers the molecule");
     let reached = aux
         .shells()
         .iter()
@@ -102,10 +102,10 @@ fn iron_and_water_in_def2_universal_jkfit_matches_pyscf() {
 fn the_thread_count_does_not_change_a_bit() {
     let molecule = fb_io_xyz::read_xyz(&geometry("feh2o.xyz"), 0, 1).expect("the XYZ file reads");
     let aux = fb_io_basis::resolve_aux_basis("def2-universal-jkfit")
-        .expect("a carried fitting set")
+        .expect("a carried aux basis")
         .primitive_normalized()
         .place(&molecule)
-        .expect("the fitting set covers the molecule");
+        .expect("the aux basis covers the molecule");
     let one = rayon::ThreadPoolBuilder::new()
         .num_threads(1)
         .build()

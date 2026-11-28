@@ -767,7 +767,7 @@ fn benzenes_host_steps_pass_the_allocation_record() {
     host_steps_pass_the_record("benzene.xyz");
 }
 
-/// gly10, 734 AOs and 3606 fitting functions: every triangle past the
+/// gly10, 734 AOs and 3606 aux functions: every triangle past the
 /// threshold (S's 2.06 MiB, (P|Q)'s 49.6 MiB), so a step that returned
 /// one from its library would fail. Slow: the metric's host build.
 #[test]

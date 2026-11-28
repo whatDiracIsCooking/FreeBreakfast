@@ -134,7 +134,7 @@ stays in its module's crate.
   products written by `Run::write`, its `main` the one boundary
   ([`diagnostics.md`](diagnostics.md), "The one boundary"). Its command
   line is the config's path, `--output DIR` and `--budget-only`, a mode of
-  invocation (dry-run this config, touch no device), and nothing else:
+  invocation (a dry budget: no device touched), and nothing else:
   every option of a calculation is a key of the config, with one name and
   no override, so the config is the full record of a run. Any other
   argument is refused with the usage line (`InvalidConfig`).
@@ -166,7 +166,7 @@ stays in its module's crate.
   Every `mem_budget` is then a function of `Dims`, the step's options and
   the caps, so a dry budget, with no device behind it, prints exact lengths:
   only a solver's work buffer, which needs a live handle to query, is
-  counted as zero. A GPU's lock is declared and checked in a dry plan too,
+  counted as zero. A GPU's lock is declared and checked in a dry budget too,
   against the plan's GPUs rather than the devices behind them; a
   host-backed plan refuses to run a step that takes one.
 - **A host step builds on the host and uploads.** S, H = T + V, (P|Q) and
@@ -425,6 +425,7 @@ documents.
 | **`Dims`** | Every count setup makes: `n_atom`, `n_ao`, `n_aux`, `n_occ`, and every array length a step needs |
 | **setup** | Before the DAG: parse the config, the geometry and the bases on the host, fill `Dims`, make each GPU's `GpuResources`. Not budgeted |
 | **budget mode** | The DAG run once with each node calling `mem_budget`: count, check, allocate. Then the final node |
+| **dry budget** | Budget mode over `Backing::Dry`: setup and budget mode with no device behind them, exact lengths and the budget table, and no execute mode. What `--budget-only` asks for |
 | **final node** | The last node of budget mode: packs step scratch, checks the totals, prints the budget table, accepts or refuses |
 | **execute mode** | The same DAG with each node calling `run`. Allocates nothing |
 | **replay** | Execute mode again at the same `Dims` (a geometry optimization, AIMD), in the same buffers |
@@ -472,6 +473,7 @@ documents.
 
 | Word | Means |
 |---|---|
+| **aux basis** | The basis density fitting expands in, `[eri] aux_basis`, whose functions P index the metric (P\|Q) and B's rows: the aux functions, shells and primitives. Its partner is the **orbital basis**, `[basis] name`, whose functions are the AOs. "Fitted" is said of B and "the fit" of the solve, never of the basis |
 | **B** | The fitted three-centre tensor B<sub>μν</sub><sup>P</sup>, on the host heap |
 | **pair column** | One orbital shell-pair function index μν of B, in spherical functions. Not used bare |
 | **pair batch** | A run of pair columns, the unit the build of B works in |

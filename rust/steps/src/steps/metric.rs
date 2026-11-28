@@ -70,7 +70,7 @@ impl Step<MainBus> for MetricStep {
         let aux = shared
             .aux
             .as_ref()
-            .ok_or_else(|| Error::config("the metric step runs with [eri]'s fitting set"))?;
+            .ok_or_else(|| Error::config("the metric step runs with [eri]'s aux basis"))?;
         let mut staged = scratch.pinned(GPU0, staging(q * q).1);
         let triangle = &mut staged[..q * (q + 1) / 2];
         shared

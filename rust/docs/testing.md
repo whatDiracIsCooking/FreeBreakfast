@@ -415,7 +415,7 @@ item's case its first name after the crate, which `fb-doc-check`'s
   plan; `waters_x_matches_the_hosts_inverse_square_root_of_s` is its
   family's representative.
 - `fb-steps`' `gly10s_host_steps_pass_the_allocation_record`, the four
-  host steps of gly10 in cc-pVDZ / cc-pVDZ-JKFIT (734 AOs, 3606 fitting
+  host steps of gly10 in cc-pVDZ / cc-pVDZ-JKFIT (734 AOs, 3606 aux
   functions) under the allocation record, most of its time the metric's
   host build, twice; `benzenes_host_steps_pass_the_allocation_record` is
   its family's representative.
@@ -555,7 +555,7 @@ because the graph is flat. Each rule above is one of those habits, refused.
 ### Correctness
 
 Results are compared against references (PySCF, using the same approximation,
-such as density fitting over the same auxiliary set) at fixed tolerances
+such as density fitting over the same aux basis) at fixed tolerances
 derived by analysis. Each comparison is one run, and the tolerance is never
 loosened to make a test pass. A reference value is committed with the
 reference's version and the command that produced it, so it can be regenerated

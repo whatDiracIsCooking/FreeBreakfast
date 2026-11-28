@@ -403,7 +403,7 @@ fn uncovered_element_is_invalid_config() {
     assert!(error.message.contains("Z=6"), "{}", error.message);
 }
 
-// The compiled-in fitting sets (`data/aux_basis/`, their own table) and
+// The compiled-in aux bases (`data/aux_basis/`, their own table) and
 // `resolve_aux_basis`: `test/io/basis_host.cpp`'s `IoBasisAux` cases, then
 // `test/gtest/io_basis_gpu.cpp`'s, which need no device here.
 
@@ -416,7 +416,7 @@ fn the_aux_table_is_data_aux_basis() {
 /// The issue's second acceptance line: every set of `data/aux_basis/`
 /// resolves by its name, parses, and comes back named with it.
 #[test]
-fn every_compiled_in_fitting_set_resolves_by_name_and_parses() {
+fn every_compiled_in_aux_basis_resolves_by_name_and_parses() {
     for (name, _) in BUILTIN_AUX {
         let stamp = resolve_aux_basis(name).unwrap_or_else(|e| panic!("{name}: {}", e.message));
         assert_eq!(stamp.name(), name);
@@ -452,7 +452,7 @@ fn both_jkfit_sets_resolve_by_any_spelling() {
     }
 }
 
-/// Every element of the orbital set `orbital` has shells in `aux`, which
+/// Every element of the orbital basis `orbital` has shells in `aux`, which
 /// covers no more elements, none past momentum `lmax`.
 fn covers(aux: &BasisStamp, orbital: &str, lmax: i32) {
     let orbital = resolve_basis(orbital).unwrap();
@@ -494,8 +494,8 @@ fn every_accd_six_six_set_covers_its_orbital_set_and_stops_at_i() {
 }
 
 /// `IoBasisAux.TheDef2SetIsUniversalJkfitOverHToKr`: PySCF's
-/// def2-universal-jkfit, the one fitting set it pairs with every def2
-/// orbital set.
+/// def2-universal-jkfit, the one aux basis it pairs with every def2
+/// orbital basis.
 #[test]
 fn the_def2_set_is_universal_jkfit_over_h_to_kr() {
     let aux = resolve_aux_basis("def2-universal-jkfit").unwrap();
@@ -505,8 +505,8 @@ fn the_def2_set_is_universal_jkfit_over_h_to_kr() {
     assert!(aux.shells_for(36).is_some());
 }
 
-/// `IoBasisAux.TheFittingAndOrbitalTablesAreDisjoint`: a fitting set is no
-/// orbital set, and an orbital set's name is no fitting set's.
+/// `IoBasisAux.TheFittingAndOrbitalTablesAreDisjoint`: an aux basis is no
+/// orbital basis, and an orbital basis's name is no aux basis's.
 #[test]
 fn the_fitting_and_orbital_tables_are_disjoint() {
     for aux in ["cc-pVDZ-JKFIT", "cc-pvtz-jkfit"] {
@@ -543,7 +543,7 @@ fn aux_names_ignore_case_hyphens_and_underscores() {
 }
 
 /// `IoBasisAux.AnUnknownNameReadsAsAPathAndSaysWhatTheNamesAre`: the
-/// fitting sets' names, not the orbital ones.
+/// aux bases' names, not the orbital ones.
 #[test]
 fn an_unknown_aux_name_reads_as_a_path_and_says_what_the_names_are() {
     let error = resolve_aux_basis("cc-pvqz-jkfit").unwrap_err();
@@ -678,7 +678,7 @@ fn a_jkfit_set_places_over_water() {
 /// `IoBasisAux.AnElementTheSetLacksIsInvalidConfig`, a GPU case in the C++:
 /// the JKFIT sets have H, then B onward, so Li is refused naming its Z.
 #[test]
-fn an_element_the_fitting_set_lacks_is_invalid_config() {
+fn an_element_the_aux_basis_lacks_is_invalid_config() {
     let lih = Molecule::new(
         vec![
             Atom {

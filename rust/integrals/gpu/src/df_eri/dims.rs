@@ -29,7 +29,7 @@ fn n_sph_of(l: i32) -> usize {
     (2 * l + 1).unsigned_abs() as usize
 }
 
-/// The dimensions of an orbital basis and its fitting set: every length
+/// The dimensions of an orbital basis and its aux basis: every length
 /// the manager's arrays need, counted and built by none of it. The
 /// orbital basis's counts are here too, so the manager is sized from this
 /// alone; a reader that holds it beside other counts reads `n_ao` from it
@@ -49,13 +49,13 @@ pub struct EriDims {
     pub n_col: usize,
     /// The shell-pair classes, `(la, lb)` ascending.
     pub classes: Vec<ClassDim>,
-    /// Spherical fitting functions; 0 with no fitting set.
+    /// Spherical aux functions; 0 with no aux basis.
     pub n_aux: usize,
-    /// Fitting shells.
+    /// Aux shells.
     pub n_aux_shell: usize,
-    /// Fitting primitives: the aux records.
+    /// Aux primitives: the aux records.
     pub n_aux_prim: usize,
-    /// The fitting shells of each momentum.
+    /// The aux shells of each momentum.
     pub aux_shells_of_l: Vec<usize>,
 }
 

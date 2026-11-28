@@ -13,7 +13,7 @@ name = "cc-pvdz"       # a compiled-in name, or a BSE JSON path
 type = "sad"           # the default; or from = "d.npy", a run's D read back
 
 [eri]                  # required by "rhf": aux_basis has no default
-aux_basis = "cc-pvdz-jkfit"   # a compiled-in fitting set, or a BSE JSON path
+aux_basis = "cc-pvdz-jkfit"   # a compiled-in aux basis, or a BSE JSON path
 schwarz_threshold = 1e-12     # the default: a shell pair whose bound is under it is dropped; 0 keeps all
 
 [scf]                  # every key optional; these are the defaults

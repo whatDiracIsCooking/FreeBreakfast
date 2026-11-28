@@ -36,7 +36,7 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, EriStep, LocalizationStep, ScfStep, run};
 
-/// The command line: the config, the output directory and the dry-run flag.
+/// The command line: the config, the output directory and `--budget-only`, the dry budget's flag.
 #[derive(Default)]
 struct Args {
     path: String,

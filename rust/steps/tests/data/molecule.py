@@ -5,7 +5,7 @@ the old three-center crate's `tests/data/reference.py`, its integrals left
 behind:
 
 - Both sets are the BSE JSON documents the binary compiles in (data/basis/
-  for the orbital set, data/aux_basis/ for the fitting set), found by the
+  for the orbital basis, data/aux_basis/ for the aux basis), found by the
   same folded name (lowercased, with `-`, `_` and spaces dropped), and
   converted by tools/atomic_cd/eri_quartet.py's basis_from_bse.
 - The coordinates are converted to bohr here, with the tree's CODATA 2018

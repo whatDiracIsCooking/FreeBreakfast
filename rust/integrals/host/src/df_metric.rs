@@ -1,5 +1,5 @@
 //! The density-fitting Coulomb metric `M[P][Q] = (P|Q)`, the two-center
-//! two-electron integral over a fitting set, computed on the host: plain
+//! two-electron integral over an aux basis, computed on the host: plain
 //! Rust on rayon's threads, no device and no kernel library.
 //!
 //! **The integral.** For two primitive Cartesian Gaussians of exponents `a`
@@ -487,7 +487,7 @@ fn near_block(
 }
 
 /// The lower triangle of the Coulomb metric `M[P][Q] = (P|Q)` of the
-/// fitting set `aux` over its spherical layout, packed:
+/// aux basis `aux` over its spherical layout, packed:
 /// `n (n + 1) / 2` values for `n = nao_sphe`, `(P, Q)`, `Q <= P`, at
 /// [`lower_index`]`(P, Q)`. `M` is symmetric, so the upper triangle is
 /// never computed and never stored.

@@ -322,7 +322,7 @@ impl GuessTable {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EriTable {
-    /// The fitting set: a compiled-in name
+    /// The aux basis: a compiled-in name
     /// ([`fb_io_basis::is_builtin_aux_basis`]), passed on unchanged, or else
     /// a BSE JSON path, relative to the config's directory.
     pub aux_basis: String,
@@ -693,7 +693,7 @@ pub struct Dims {
     pub n_ao: usize,
     /// The counts only the density-fitted ERI reads, the `EriManager`'s
     /// sizing input: the orbital shells and primitives, the shell pairs,
-    /// their classes and columns, and the fitting set's counts.
+    /// their classes and columns, and the aux basis's counts.
     pub eri: EriDims,
 }
 
@@ -727,7 +727,7 @@ pub struct Shared {
     pub molecule: Molecule,
     /// The orbital basis, primitive-normalized and placed.
     pub basis: BasisSet,
-    /// The fitting set, likewise; `None` with no `[eri]`.
+    /// The aux basis, likewise; `None` with no `[eri]`.
     pub aux: Option<BasisSet>,
     /// The dimensions.
     pub dims: Dims,

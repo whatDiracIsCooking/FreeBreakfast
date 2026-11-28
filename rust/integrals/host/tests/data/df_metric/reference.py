@@ -1,5 +1,5 @@
 """PySCF's spherical Coulomb metric (P|Q), `int2c2e`, for the Rust metric
-crate's tests: the one-electron crates' reference.py over a fitting set.
+crate's tests: the one-electron crates' reference.py over an aux basis.
 
 Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
@@ -11,7 +11,7 @@ Usage (from the checkout root; PySCF is in the `tools` dependency group):
 Three things are pinned to what free_breakfast itself reads, so the
 comparison measures the integrals and nothing else:
 
-- The fitting set is the same BSE JSON document the binary compiles in
+- The aux basis is the same BSE JSON document the binary compiles in
   (data/aux_basis/), found by the same folded name (lowercased, with `-`,
   `_` and spaces dropped), and converted by tools/atomic_cd/eri_quartet.py's
   basis_from_bse. A path to a BSE JSON file works too.
@@ -60,7 +60,7 @@ def fold(name: str) -> str:
 
 
 def bse_document(spec: str) -> dict:
-    """The carried fitting set `spec` names, or the BSE JSON file it is a
+    """The carried aux basis `spec` names, or the BSE JSON file it is a
     path to."""
     for path in sorted((ROOT / "data" / "aux_basis").glob("*.json")):
         doc = json.loads(path.read_text())
@@ -69,7 +69,7 @@ def bse_document(spec: str) -> dict:
     path = Path(spec)
     if path.is_file():
         return json.loads(path.read_text())
-    raise SystemExit(f"{spec!r} is neither a carried fitting set nor a file")
+    raise SystemExit(f"{spec!r} is neither a carried aux basis nor a file")
 
 
 def read_xyz(path: Path) -> list[tuple[str, tuple[float, float, float]]]:
