@@ -245,7 +245,7 @@ fn every_doc_figure_is_an_inline_svg_a_theme_can_ink() {
     assert!(
         figures
             .iter()
-            .any(|(p, _)| p == "steps/src/steps/figures/eri_holds.svg"),
+            .any(|(p, _)| p == "integrals/df_eri/src/figures/eri_holds.svg"),
         "the EriManager's figures were not found under a member's src/"
     );
 }
