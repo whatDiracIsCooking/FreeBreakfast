@@ -133,8 +133,14 @@ fn run_child(name: &str, what: &str) -> (ExitStatus, String, String, String) {
         .unwrap();
     let text = std::fs::read_to_string(&sink).unwrap_or_default();
     let _ = std::fs::remove_dir_all(dir);
+    let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    let output = format!("{}{stderr}", String::from_utf8_lossy(&out.stdout));
+    // A name that matches nothing runs no test and exits 0.
+    assert!(
+        stdout.contains("running 1 test"),
+        "{name} ran no test:\n{stdout}"
+    );
+    let output = format!("{stdout}{stderr}");
     (out.status, text, output, stderr)
 }
 

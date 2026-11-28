@@ -186,7 +186,15 @@ fn a_short_syevd_work_buffer_panics_at_its_caller() {
         .env("FB_CONTRACT_CHILD", "1")
         .output()
         .unwrap();
-    let stderr = String::from_utf8_lossy(&out.stderr);
+    let (stdout, stderr) = (
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    // A name that matches nothing runs no test and exits 0.
+    assert!(
+        stdout.contains("running 1 test"),
+        "{name} ran no test:\n{stdout}"
+    );
     assert!(out.status.success(), "{:?}\n{stderr}", out.status);
     let line = include_str!("gpu_tests.rs")
         .lines()
