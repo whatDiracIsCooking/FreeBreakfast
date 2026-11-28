@@ -47,9 +47,11 @@ and they say how much a full port forks. Forked so far: the inverse
 square root, the symmetrization, the Cholesky diagonal tile, the DIIS solve
 and the triangular solve's diagonal block (`rust/recipes/kernels/`), the
 launchers and emitted units of the
-primitive-pair records, the overlap, the kinetic energy and the nuclear
-attraction (`rust/integrals/kernels/`, the last with the emitted Boys
-routine, `eval_boys.h` and its `eval_boys_<m>.h`, in `shared/` there), and
+primitive-pair records and density fitting's metric and three-center
+integrals (`rust/integrals/kernels/`, with the emitted Boys
+routine, `eval_boys.h` and its `eval_boys_<m>.h`, in `shared/` there; the
+overlap's, the kinetic energy's and the nuclear attraction's were forked
+too and left once S, T and V were formed on the host), and
 the Pipek-Mezey localizer's kernels (`rust/localization/kernels/`), over a
 trimmed fork of the device headers they include (`rust/device_headers/`,
 the block and warp reductions among them).
@@ -128,7 +130,7 @@ the symmetrization, the Cholesky diagonal tile and the DIIS solve joined the
 merge sort, then as the inverse square root took its floor's factor from the
 device, then as the triangular solve's diagonal block joined, then as the
 merge sort and that block's `float` entry left, which nothing called;
-`FB_INTEGRALS_ABI_VERSION` is 13, bumped as the kinetic and
+`FB_INTEGRALS_ABI_VERSION` is 14, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
 order left (`fb_mmd_order` and its query removed, `fb_mmd_records` taking
@@ -142,7 +144,9 @@ three-center launcher's aux index became spherical, its declaration the
 same but its `n_aux` and `dst` another basis's counts, which an older
 library would overrun, then as the fully spherical
 `fb_three_center_spherical_class` joined, then as the conventional ERI's
-launchers, dense and packed, and density fitting's pack left;
+launchers, dense and packed, and density fitting's pack left, then as the
+overlap, kinetic and nuclear-attraction wrappers and `fb_nuclei_view` left,
+which nothing called;
 `FB_LOCALIZATION_ABI_VERSION` is 1, the Pipek-Mezey launchers; `fb-doc-check`'s
 `doc_lists.rs` holds these numbers to the headers). The bump is held:
 `devtools/rust-bindings.py` records in each module's bindings, beside the
@@ -259,8 +263,8 @@ in `clippy.toml`, and no site allows it.
 ## From bridge to C ABI
 
 What changes when a C++ bridge header is forked into `rust/` as the C header
-the bindings are generated from. The forked `mmd.h`, `overlap.h`,
-`kinetic.h`, `potential_en.h` and `trsm.h` follow this table:
+the bindings are generated from. The forked `mmd.h`, `metric.h`
+and `trsm.h` follow this table:
 
 | The C++ tree's bridge | The forked C header |
 |---|---|
@@ -301,10 +305,10 @@ The instantiation list is the source: the entries are generated from it, so
 none is invented and none dropped.
 
 The views and parameter structs cross as they are, by pointer from host
-memory. `PrimitivePairClassView`, `PrimitivePairSource`,
-`PrimitivePairRecords` and `src/molecule`'s `NucleiView` are forked as
-`fb_primitive_pair_class_view`, `fb_primitive_pair_source`,
-`fb_primitive_pair_records` and `fb_nuclei_view` (`nuclei_view.h`), the same
+memory. `PrimitivePairClassView`, `PrimitivePairSource` and
+`PrimitivePairRecords` are forked as
+`fb_primitive_pair_class_view`, `fb_primitive_pair_source` and
+`fb_primitive_pair_records`, the same
 fields in the same order. The CI `Replacement` and `EinsumPlan` are integers and
 pointers already, and `EinsumPlan` already carries the `static_assert` that
 it is trivially copyable and standard-layout "because it crosses the bridge
@@ -339,8 +343,7 @@ to an integer at the call.
 (`kPairBoundMaxMomentum`, `kRecordBoundMaxMomentum`), because a host module
 unit cannot include the `.cu`'s table. The forked C headers export it
 instead (`FB_PAIR_BOUND_MAX_MOMENTUM`, `FB_RECORD_BOUND_MAX_MOMENTUM`,
-`FB_OVERLAP_MAX_MOMENTUM`, `FB_KINETIC_MAX_MOMENTUM`,
-`FB_POTENTIAL_EN_MAX_MOMENTUM`), each `.cu` asserts it against its table, the
+`FB_METRIC_MAX_MOMENTUM`), each `.cu` asserts it against its table, the
 bindings carry it as a Rust `const`, and the safe wrapper can refuse an
 unsupported momentum before the call, at tier 2, with the same number the
 kernel was built from.
@@ -745,12 +748,10 @@ symmetrization, the Cholesky diagonal tile, the DIIS solve and the
 triangular solve's diagonal block:
 `fb_inverse_sqrt`, `fb_symmetrize`, `fb_mirror_triangle`,
 `fb_cholesky_diagonal`, `fb_diis_solve` and `fb_trsm_diagonal_f64`) and `libfb_integrals_kernels.so` (the
-primitive-pair records, the overlap, the kinetic energy, the nuclear
-attraction, density fitting's metric and packed three-center integrals,
+primitive-pair records, density fitting's metric and packed three-center integrals,
 the bra Cartesian or spherical, and density fitting's gather over the
 packed shell-pair map: `fb_mmd_*`,
-`fb_ordered_pair_bound`, `fb_overlap_class`, `fb_kinetic_class`,
-`fb_potential_en_class`, `fb_metric_class`, `fb_three_center_packed_class`,
+`fb_ordered_pair_bound`, `fb_metric_class`, `fb_three_center_packed_class`,
 `fb_three_center_spherical_class` and `fb_packed_gather`) and
 `libfb_localization_kernels.so` (Pipek-Mezey's populations, pair angles,
 rotations, functional and identity: `fb_pm_*`) today, each beside
@@ -819,7 +820,7 @@ byte. The packed three-center integrals' units,
 block a unit was sized for and emits the dispatch table, and for a
 fixed-block family the launcher is mechanical: index the table, refuse an
 out-of-range pair, `idivup` the count by the block, launch, return
-`wwr_get_last_error()`. The pair-bound, record-bound and one-electron
+`wwr_get_last_error()`. The pair-bound and record-bound
 launchers are this. The launchers that do more stay hand-written: `mmd`'s
 record formation with its own kernels, Coulomb's sort and screen, exchange's
 helper kernels. Emitting the mechanical ones is a FelizJueves change, so it
@@ -834,8 +835,7 @@ changes").
   as a `const` pointer to a plain-C `typedef struct` in host memory, a small
   POD such as `EinsumPlan` included, because one rule is uniform; the wrapper
   reads the fields on the host and launches the kernel with what it needs.
-  The first three crossed that way when `mmd` and the overlap were forked,
-  and `fb_nuclei_view` with the nuclear attraction ("From bridge to C
+  The first three crossed that way when `mmd` was forked ("From bridge to C
   ABI"), each layout asserted on both sides ("Shared types").
 - **The C ABI's own evolution.** This layer leans on three C ABI entries
   beyond the runtime it already used: `wwr_stream`, `wwr_status` and

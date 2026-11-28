@@ -1,16 +1,15 @@
 # libfb_integrals_kernels.so: the integrals launch wrappers rust/ has forked
-# from src/integrals -- mmd's records, bound and dressed bound, the
-# overlap, the kinetic energy, the nuclear attraction, density fitting's
-# metric, rust/'s own packed three-center integrals (the spherical-aux speri3
-# and the fully spherical ssperi3) and the gather over density fitting's
+# from src/integrals -- mmd's records, bound and dressed bound, density
+# fitting's metric, rust/'s own packed three-center integrals (the
+# spherical-aux speri3 and the fully spherical ssperi3) and the gather over
+# density fitting's
 # packed shell-pair map, with no C++ launcher behind them -- with the
 # FelizJueves units they launch, one shared object with its own device link,
 # which fb-integrals-sys (../sys) links (docs/gpu_layer.md, "Build"). Built
 # from these forked sources, rust/device_headers and FelizJueves's include/
 # alone: nothing under src/ is compiled or included.
 #
-# The emitted units (mmd/kernels/, one_electron/{overlap,kinetic,
-# potential_en}/kernels/, eri/density_fitting/metric/kernels/,
+# The emitted units (mmd/kernels/, eri/density_fitting/metric/kernels/,
 # eri/density_fitting/three_center/{packed,spherical}/kernels/, and shared/'s
 # Boys routine) are tools/emit/one_electron_kernels.py's,
 # tools/emit/exchange_kernels.py's, tools/emit/df_kernels.py's and
@@ -29,9 +28,6 @@
 file(GLOB _fb_integrals_units CONFIGURE_DEPENDS
      ${CMAKE_CURRENT_SOURCE_DIR}/mmd/kernels/pair_bound/*.cu
      ${CMAKE_CURRENT_SOURCE_DIR}/mmd/kernels/record_bound/*.cu
-     ${CMAKE_CURRENT_SOURCE_DIR}/one_electron/overlap/kernels/*.cu
-     ${CMAKE_CURRENT_SOURCE_DIR}/one_electron/kinetic/kernels/*.cu
-     ${CMAKE_CURRENT_SOURCE_DIR}/one_electron/potential_en/kernels/*.cu
      ${CMAKE_CURRENT_SOURCE_DIR}/eri/density_fitting/metric/kernels/*.cu
      eri/density_fitting/three_center/packed/kernels/*.cu
      eri/density_fitting/three_center/spherical/kernels/*.cu
@@ -39,9 +35,6 @@ file(GLOB _fb_integrals_units CONFIGURE_DEPENDS
 set(_fb_integrals_sources
     abi.cu
     mmd/mmd_launch.cu
-    one_electron/overlap/overlap_launch.cu
-    one_electron/kinetic/kinetic_launch.cu
-    one_electron/potential_en/potential_en_launch.cu
     eri/density_fitting/metric/metric_launch.cu
     eri/density_fitting/three_center/three_center_launch.cu
     eri/density_fitting/packed/packed_launch.cu
@@ -52,8 +45,7 @@ add_library(fb_integrals_kernels SHARED ${_fb_integrals_sources})
 # FelizJueves's runtime.h, which every emitted unit includes, and the warp
 # width its units static-assert against: wwr's, mirrored as at the root
 # (deps/CMakeLists.txt), never set anywhere else. shared/ is eval_boys.h, the
-# Boys routine the nuclear attraction's and density fitting's units include by
-# bare name.
+# Boys routine density fitting's units include by bare name.
 set(_fb_felizjueves_include
     "${CMAKE_CURRENT_SOURCE_DIR}/../../../deps/FelizJueves/include"
 )
