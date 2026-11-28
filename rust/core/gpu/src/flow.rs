@@ -8,8 +8,8 @@
 //! sat on its `MainBus`, moved here as the one step wrapper.
 //!
 //! - [`Step`]: one config table, one slot, `mem_budget` and `run`;
-//!   [`Slot`], its `Output` behind a lock used plainly, and its [`Lane`],
-//!   the streams the wrapper made for it.
+//!   [`Slot`], its `Output` behind a lock used plainly, and its
+//!   [`StepStreams`], the streams the wrapper made for it.
 //! - [`View`]: what `run` reads, the shared setup and the `Output`s of the
 //!   steps its [`Step::Reads`] names, and nothing else.
 //! - [`Bus`]: the run's shared object, its ledger and its [`Locks`], each
@@ -40,7 +40,7 @@
 //! use std::sync::Arc;
 //! use fb_core_gpu::budget::{Backing, Budget, Cap, Caps, Lease, Ledger};
 //! use fb_core::error_handling::{Result, Status};
-//! use fb_core_gpu::flow::{Bus, Dag, Executor, Held, Lane, Locks, Slot, Step, View};
+//! use fb_core_gpu::flow::{Bus, Dag, Executor, Held, Locks, Slot, Step, StepStreams, View};
 //!
 //! struct Run { ledger: Ledger, locks: Locks, n: Slot<usize>, twice: Slot<usize> }
 //! impl Bus for Run {
@@ -58,7 +58,7 @@
 //!     type Reads = ();
 //!     fn slot(bus: &Run) -> &Slot<usize> { &bus.n }
 //!     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<usize> { Ok(0) }
-//!     fn run(n: &mut usize, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &Lane, _: &Lease<'_>) -> Status {
+//!     fn run(n: &mut usize, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
 //!         *n = 21;
 //!         Ok(())
 //!     }
@@ -72,7 +72,7 @@
 //!     type Reads = (N,);
 //!     fn slot(bus: &Run) -> &Slot<usize> { &bus.twice }
 //!     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<usize> { Ok(0) }
-//!     fn run(out: &mut usize, view: &View<'_, Run, Self>, _: &mut Held<'_>, _: &Lane, _: &Lease<'_>) -> Status {
+//!     fn run(out: &mut usize, view: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
 //!         *out = 2 * *view.read(N);
 //!         Ok(())
 //!     }
@@ -124,7 +124,7 @@ pub use rustflow::Executor;
 /// The step-end sync's negative control, for a dependent's tests alone.
 #[cfg(feature = "test-support")]
 pub use wrapper::controls;
-pub use wrapper::{GpuLane, Held, Lane};
+pub use wrapper::{GpuStreams, Held, StepStreams};
 
 /// `m`'s guard, poisoned or not: a step that panicked fails the run
 /// (`RunError::Panicked`), so what it left behind is never read as a
@@ -232,18 +232,18 @@ pub trait Bus: Send + Sync + Sized + 'static {
 }
 
 /// One step's place in the bus: its `Output` behind a lock used plainly,
-/// and beside it the [`Lane`] the wrapper made for it. Empty until budget
+/// and beside it the [`StepStreams`] the wrapper made for it. Empty until budget
 /// mode fills it.
 pub struct Slot<O> {
     output: RwLock<Option<O>>,
-    lane: Mutex<Option<Lane>>,
+    streams: Mutex<Option<StepStreams>>,
 }
 
 impl<O> Default for Slot<O> {
     fn default() -> Self {
         Slot {
             output: RwLock::new(None),
-            lane: Mutex::new(None),
+            streams: Mutex::new(None),
         }
     }
 }
@@ -255,9 +255,9 @@ impl<O> Slot<O> {
         Self::default()
     }
 
-    fn fill(&self, output: O, lane: Lane) {
+    fn fill(&self, output: O, streams: StepStreams) {
         *self.output.write().unwrap_or_else(PoisonError::into_inner) = Some(output);
-        *locked(&self.lane) = Some(lane);
+        *locked(&self.streams) = Some(streams);
     }
 
     /// # Panics
@@ -319,7 +319,7 @@ pub trait Step<B: Bus>: Copy + Send + Sync + 'static {
     fn mem_budget(shared: &B::Shared, budget: &Budget<'_>) -> Result<Self::Output>;
 
     /// The step's work, into the buffers `mem_budget` made and the scratch
-    /// it declared, on its `lane`'s streams and its held GPUs' streams. It
+    /// it declared, on its `streams`'s streams and its held GPUs' streams. It
     /// has no `Budget`, so it allocates nothing budgeted; `scratch` is a
     /// borrow, so it keeps none of it; and it has no bus, so it takes no
     /// lock.
@@ -330,7 +330,7 @@ pub trait Step<B: Bus>: Copy + Send + Sync + 'static {
         out: &mut Self::Output,
         view: &View<'_, B, Self>,
         held: &mut Held<'_>,
-        lane: &Lane,
+        streams: &StepStreams,
         scratch: &crate::budget::Lease<'_>,
     ) -> Status;
 }
@@ -394,7 +394,7 @@ tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5, T6 6, T7 7);
 /// ```compile_fail,E0277
 /// # use fb_core_gpu::budget::{Budget, Lease, Ledger};
 /// # use fb_core::error_handling::{Result, Status};
-/// # use fb_core_gpu::flow::{Bus, Held, Lane, Locks, Slot, Step, View};
+/// # use fb_core_gpu::flow::{Bus, Held, Locks, Slot, Step, StepStreams, View};
 /// # struct Run { ledger: Ledger, locks: Locks, a: Slot<f64>, b: Slot<f64> }
 /// # impl Bus for Run {
 /// #     type Shared = ();
@@ -410,7 +410,7 @@ tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5, T6 6, T7 7);
 /// #     type Reads = ();
 /// #     fn slot(bus: &Run) -> &Slot<f64> { &bus.a }
 /// #     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
-/// #     fn run(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &Lane, _: &Lease<'_>) -> Status { Ok(()) }
+/// #     fn run(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
 /// # }
 /// #[derive(Clone, Copy)]
 /// struct B;
@@ -420,7 +420,7 @@ tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5, T6 6, T7 7);
 ///     type Reads = (); // A is not named
 ///     fn slot(bus: &Run) -> &Slot<f64> { &bus.b }
 ///     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
-///     fn run(out: &mut f64, view: &View<'_, Run, Self>, _: &mut Held<'_>, _: &Lane, _: &Lease<'_>) -> Status {
+///     fn run(out: &mut f64, view: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
 ///         *out = *view.read(A);
 ///         Ok(())
 ///     }
@@ -433,7 +433,7 @@ tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5, T6 6, T7 7);
 /// ```compile_fail,E0616
 /// # use fb_core_gpu::budget::{Budget, Lease, Ledger};
 /// # use fb_core::error_handling::{Result, Status};
-/// # use fb_core_gpu::flow::{Bus, Held, Lane, Locks, Slot, Step, View};
+/// # use fb_core_gpu::flow::{Bus, Held, Locks, Slot, Step, StepStreams, View};
 /// # struct Run { ledger: Ledger, locks: Locks, b: Slot<f64> }
 /// # impl Bus for Run {
 /// #     type Shared = ();
@@ -449,7 +449,7 @@ tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5, T6 6, T7 7);
 ///     type Reads = ();
 ///     fn slot(bus: &Run) -> &Slot<f64> { &bus.b }
 ///     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
-///     fn run(_: &mut f64, view: &View<'_, Run, Self>, _: &mut Held<'_>, _: &Lane, _: &Lease<'_>) -> Status {
+///     fn run(_: &mut f64, view: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
 ///         let _gpu0 = view.bus.locks().gpus[0].lock();
 ///         Ok(())
 ///     }

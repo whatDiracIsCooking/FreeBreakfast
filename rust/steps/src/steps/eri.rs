@@ -9,7 +9,7 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Lease, LockId, ManagerId};
-use fb_core_gpu::flow::{Held, Lane, Placement, Slot, Step, View};
+use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 
 use crate::bus::{Dims, MainBus, Shared};
@@ -98,11 +98,11 @@ impl Step<MainBus> for EriStep {
         out: &mut EriManager,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
-        lane: &Lane,
+        streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
-        if lane.gpus().is_empty() {
+        if streams.gpus().is_empty() {
             return Err(Error::config("the eri step runs on a device"));
         }
         let aux = shared
@@ -115,7 +115,7 @@ impl Step<MainBus> for EriStep {
             (&shared.basis, aux),
             metric.gpus(),
             held,
-            lane,
+            streams,
             scratch,
         )?;
         if out.dropped_pairs() > 0 {
@@ -227,7 +227,7 @@ pub(crate) mod tests {
             out: &mut ProbeOutput,
             view: &View<'_, MainBus, Self>,
             held: &mut Held<'_>,
-            _: &Lane,
+            _: &StepStreams,
             scratch: &Lease<'_>,
         ) -> Status {
             let shared = view.shared();

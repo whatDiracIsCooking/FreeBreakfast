@@ -8,7 +8,7 @@
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
-use fb_core_gpu::flow::{Held, Lane, Placement, Slot, Step, View};
+use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_io_sad::builtin_sad_density;
 use fb_sad::SadStampLookup;
 
@@ -75,7 +75,7 @@ impl Step<MainBus> for GuessStep {
         out: &mut GuessOutput,
         view: &View<'_, MainBus, Self>,
         _: &mut Held<'_>,
-        lane: &Lane,
+        streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
@@ -88,6 +88,6 @@ impl Step<MainBus> for GuessStep {
         if let Some(host) = out.d_host.as_mut() {
             host.copy_from_slice(&staged[..n * n]);
         }
-        upload(lane, std::slice::from_mut(&mut out.d), staged)
+        upload(streams, std::slice::from_mut(&mut out.d), staged)
     }
 }

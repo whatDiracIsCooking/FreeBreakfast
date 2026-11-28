@@ -13,7 +13,7 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Lease};
-use fb_core_gpu::flow::{Held, Lane, Placement, Slot, Step, View};
+use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 
 use crate::bus::{MainBus, Shared};
 use crate::steps::{GPU0, staging, unpack_lower_in_place, upload};
@@ -62,7 +62,7 @@ impl Step<MainBus> for MetricStep {
         out: &mut MetricOutput,
         view: &View<'_, MainBus, Self>,
         _: &mut Held<'_>,
-        lane: &Lane,
+        streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
@@ -77,6 +77,6 @@ impl Step<MainBus> for MetricStep {
             .host_pool()
             .install(|| fb_integrals_host::df_metric::metric_into(aux, triangle));
         unpack_lower_in_place(q, &mut staged);
-        upload(lane, &mut out.gpus, staged)
+        upload(streams, &mut out.gpus, staged)
     }
 }

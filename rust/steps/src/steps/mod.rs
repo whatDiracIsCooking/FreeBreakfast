@@ -17,7 +17,7 @@ use fb_core::error_handling::{Error, Status};
 use fb_core::le;
 use fb_core_gpu::budget::{DeviceBuf, HostPart, Layout, Span};
 use fb_core_gpu::device::Pending;
-use fb_core_gpu::flow::Lane;
+use fb_core_gpu::flow::StepStreams;
 
 /// The privileged GPU.
 pub(crate) const GPU0: usize = 0;
@@ -64,7 +64,7 @@ pub(crate) fn unpack_lower_in_place(n: usize, full: &mut [f64]) {
 /// on whose buffer is not host-backed, or one with no stream after one
 /// with a stream.
 pub(crate) fn upload(
-    lane: &Lane,
+    streams: &StepStreams,
     dsts: &mut [DeviceBuf<f64>],
     staged: HostPart<'_, f64>,
 ) -> Status {
@@ -72,7 +72,7 @@ pub(crate) fn upload(
     let mut held: std::result::Result<Pending<'_, HostPart<'_, f64>>, HostPart<'_, f64>> =
         Err(staged);
     for (gpu, dst) in dsts.iter_mut().enumerate() {
-        let stream = lane
+        let stream = streams
             .gpus()
             .iter()
             .find(|g| g.gpu() == gpu)

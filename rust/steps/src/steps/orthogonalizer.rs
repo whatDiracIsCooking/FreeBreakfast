@@ -8,7 +8,7 @@
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::device::{wwr_blas_operation, wwr_blas_side_mode};
-use fb_core_gpu::flow::{Held, Lane, Placement, Slot, Step, View};
+use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 
 use crate::bus::{MainBus, Shared};
 use crate::steps::GPU0;
@@ -95,7 +95,7 @@ impl Step<MainBus> for OrthogonalizerStep {
         out: &mut OrthogonalizerOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
-        _: &Lane,
+        _: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
         let n = view.shared().dims.n_ao;

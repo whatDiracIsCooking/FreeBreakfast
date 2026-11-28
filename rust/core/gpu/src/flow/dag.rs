@@ -11,7 +11,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use rustflow::prelude::{Executor, FlowBuilder, RunError, Task, Taskflow};
 
 use crate::budget::{AllocationRecord, Backing, LockId, RECORD_THRESHOLD, bytes};
-use crate::flow::wrapper::{acquire, make_lane, release};
+use crate::flow::wrapper::{acquire, make_streams, release};
 use crate::flow::{Bus, Read, ReadSet, Step, View, locked};
 
 type BudgetFn<B> = Arc<dyn Fn(&B) -> Status + Send + Sync>;
@@ -51,13 +51,13 @@ impl<B: Bus> Default for Dag<B> {
     }
 }
 
-/// Budget mode's body of `S`: its `mem_budget`, then its lane, both into
+/// Budget mode's body of `S`: its `mem_budget`, then its streams, both into
 /// its slot.
 fn budget_body<B: Bus, S: Step<B>>(bus: &B) -> Status {
     let budget = bus.ledger().budget(S::NAME);
     let output = S::mem_budget(bus.shared(), &budget)?;
-    let lane = make_lane(bus, S::NAME, S::placement(bus.shared()), S::STREAMS)?;
-    S::slot(bus).fill(output, lane);
+    let streams = make_streams(bus, S::NAME, S::placement(bus.shared()), S::STREAMS)?;
+    S::slot(bus).fill(output, streams);
     Ok(())
 }
 
@@ -69,14 +69,14 @@ fn budget_body<B: Bus, S: Step<B>>(bus: &B) -> Status {
 /// accepted budget rules out.
 fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
     let slot = S::slot(bus);
-    let lane = locked(&slot.lane);
-    let lane = lane
+    let streams = locked(&slot.streams);
+    let streams = streams
         .as_ref()
         .unwrap_or_else(|| panic!("step '{}' runs before it was budgeted", S::NAME));
     // The lease lives for this call and no longer.
     let mut lease = bus.ledger().lease(S::NAME);
     let placement = S::placement(bus.shared());
-    let mut held = acquire(bus, S::NAME, placement, lane, &mut lease)?;
+    let mut held = acquire(bus, S::NAME, placement, streams, &mut lease)?;
     let mut output = slot.output.write().unwrap_or_else(PoisonError::into_inner);
     let output = output
         .as_mut()
@@ -89,13 +89,14 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
     // Watched by the allocation record, when the binary installs it (the
     // test tiers): one allocation past its threshold on the plain heap is
     // large host data, which belongs in a `HeapSlab`.
-    let (ran, largest) = AllocationRecord::watch(|| S::run(output, &view, &mut held, lane, &lease));
+    let (ran, largest) =
+        AllocationRecord::watch(|| S::run(output, &view, &mut held, streams, &lease));
     let run = start.elapsed();
     // The wrapper's sync, then the locks: a finished node is finished
     // device work, whether `run` failed or not.
     let start = Instant::now();
     let (locks, waited, held_at) = (held.taken().to_vec(), held.waited, held.held_at);
-    let (left, released) = release(lane, held);
+    let (left, released) = release(streams, held);
     // The control with the sync skipped, in NaN mode: the step's host
     // scratch refilled at once, as the next holder of those bytes would
     // fill it, while its copies may still be queued behind the delay.

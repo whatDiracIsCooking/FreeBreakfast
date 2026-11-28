@@ -5,7 +5,7 @@
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Lease};
-use fb_core_gpu::flow::{Held, Lane, Placement, Slot, Step, View};
+use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 
 use crate::bus::{MainBus, Shared};
 use crate::steps::{GPU0, staging, unpack_lower_in_place, upload};
@@ -73,7 +73,7 @@ impl Step<MainBus> for CoreHamiltonianStep {
         out: &mut CoreHamiltonianOutput,
         view: &View<'_, MainBus, Self>,
         _: &mut Held<'_>,
-        lane: &Lane,
+        streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
@@ -81,6 +81,6 @@ impl Step<MainBus> for CoreHamiltonianStep {
         let mut staged = scratch.pinned(GPU0, staging(staging_len(n)).1);
         core_hamiltonian_host(shared, &mut staged);
         unpack_lower_in_place(n, &mut staged);
-        upload(lane, std::slice::from_mut(&mut out.h), staged)
+        upload(streams, std::slice::from_mut(&mut out.h), staged)
     }
 }

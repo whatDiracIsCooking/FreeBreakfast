@@ -59,7 +59,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut, sync_meter, wwr_blas_operation,
     wwr_blas_side_mode,
 };
-use fb_core_gpu::flow::{Held, Lane, Placement, Slot, Step, View};
+use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::Density;
 use fb_recipes_sys::FB_DIIS_SOLVE_MAX_DIM;
 
@@ -460,11 +460,11 @@ impl Step<MainBus> for ScfStep {
         out: &mut ScfOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
-        lane: &Lane,
+        streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
-        if lane.gpus().is_empty() {
+        if streams.gpus().is_empty() {
             return Err(Error::config("the scf step runs on a device"));
         }
         let options: &ScfTable = shared

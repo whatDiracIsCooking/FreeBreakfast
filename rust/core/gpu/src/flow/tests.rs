@@ -14,7 +14,7 @@ use crate::budget::{
     Backing, Budget, Cap, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, Span,
 };
 use crate::flow::{
-    Bus, Dag, Executor, Held, Lane, Locks, Placement, Plan, Slot, Step, View, locked,
+    Bus, Dag, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View, locked,
 };
 
 /// The allocation record: every `run` the wrapper calls in this binary is
@@ -171,7 +171,7 @@ macro_rules! fake {
                 out: &mut Out,
                 view: &View<'_, TestBus, Self>,
                 held: &mut Held<'_>,
-                _: &Lane,
+                _: &StepStreams,
                 scratch: &Lease<'_>,
             ) -> Status {
                 run_of($index, out, view.shared(), held, scratch)
