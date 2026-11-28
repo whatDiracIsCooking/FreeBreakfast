@@ -59,7 +59,7 @@ pub(crate) fn pair_columns(d: &EriDims, basis: &BasisSet, mut f: impl FnMut(usiz
 /// squares: the batch is uploaded and gathered once for all of them. gpu0
 /// reads the caller's matrices (`here`), every other GPU its copies. The
 /// uploads and gathers go on the manager's streams, one per
-/// ring buffer, the contractions on the GPU's stream, each slot joined into
+/// ring buffer, the contractions on the GPU's stream, each ring buffer joined into
 /// it behind its gather and forked from it behind its contraction; everything on the manager's streams has run when it returns.
 #[allow(clippy::too_many_arguments, reason = "a manager's inner task")]
 pub(crate) fn gpu_pass(
@@ -109,7 +109,7 @@ pub(crate) fn gpu_pass(
         gpu.stream().zero(jj)?;
         gpu.stream().zero(kk)?;
     }
-    let mut slots: Vec<_> = (0..depth)
+    let mut buffers: Vec<_> = (0..depth)
         .map(|s| {
             (
                 st.buf.tenant(&l.r.span::<i32>(l.tables[s], 2 * n_col)),
@@ -144,19 +144,19 @@ pub(crate) fn gpu_pass(
     let lower = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
     for (turn, first) in share.clone().step_by(width.max(1)).enumerate() {
         let s = turn % depth;
-        let slot = &st.ring[s];
-        let up = slot.stream();
+        let fork = &st.ring[s];
+        let up = fork.stream();
         let rows = width.min(share.end - first);
         let len = n_col * rows;
         if let Some((packed, tables)) = in_flight[s].take() {
             // The buffer's last upload and gather have run: its pinned ends
             // come home. Its device end waits for the contraction, which
-            // the slot was forked from when it was enqueued.
+            // the ring buffer was forked from when it was enqueued.
             homes[s] = Some(ring_wait!(tables.join(packed)?)?);
         }
         let (tables, mut packed) = homes[s].take().expect("the buffer's pinned ends are home");
         packed[..len].copy_from_slice(&b[n_col * first..][..len]);
-        let (t_dev, staging, squares) = &mut slots[s];
+        let (t_dev, staging, squares) = &mut buffers[s];
         let mut stage = part_mut(staging, 0, len);
         let packed = up.upload(&mut stage, packed)?;
         let mut sq = part_mut(squares, 0, rows * n2);
@@ -169,10 +169,10 @@ pub(crate) fn gpu_pass(
             &part(staging, 0, len),
             &mut sq,
         )?;
-        // The contraction after the gather: the slot joined into the
+        // The contraction after the gather: the ring buffer joined into the
         // GPU's stream.
-        slot.record_join()?;
-        slot.join_into(gpu.stream())?;
+        fork.record_join()?;
+        fork.join_into(gpu.stream())?;
         let sq = part(squares, 0, rows * n2);
         let r = rows as i32;
         for (&(dm, n_occ), (jj, kk)) in dms.iter().zip(&mut jk) {
@@ -264,10 +264,10 @@ pub(crate) fn gpu_pass(
                 )?;
             }
         }
-        // The slot's next upload and gather after this contraction, which
-        // reads its squares: the slot forked from the GPU's stream now,
+        // The ring buffer's next upload and gather after this contraction, which
+        // reads its squares: the ring buffer forked from the GPU's stream now,
         // behind the contraction and nothing later.
-        slot.fork_from(gpu.stream())?;
+        fork.fork_from(gpu.stream())?;
         in_flight[s] = Some((packed, tables));
     }
     // Whoever fans out, joins: the manager's streams have run, and the
@@ -276,7 +276,7 @@ pub(crate) fn gpu_pass(
         let (packed, tables) = flight;
         drop(ring_wait!(tables.join(packed)?)?);
     }
-    drop((homes, slots));
+    drop((homes, buffers));
     for ((_, n_occ), (_, kk)) in dms.iter().zip(&mut jk) {
         if K_BY_SYRK && n_occ.is_some() {
             // K from C holds its lower triangle alone: the upper from it,

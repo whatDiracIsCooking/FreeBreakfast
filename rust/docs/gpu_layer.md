@@ -670,17 +670,17 @@ GPU's `GpuResources`.
   download's `Pending`): it waits for no part of the step still to come, and
   the wrapper's own sync follows at once. The call carries an `allow` of
   `disallowed_methods` naming that site. A manager's ring is the second:
-  it waits on one slot's copies' `Pending` before it reads or rewrites that
-  slot's host end, each slot on a stream of its own, so the wait covers
-  that slot's copies alone and never a GPU's stream or the device, and it
+  it waits on one ring buffer's copies' `Pending` before it reads or
+  rewrites that ring buffer's host end, each ring buffer on a stream of its
+  own, so the wait covers that ring buffer's copies alone and never a GPU's stream or the device, and it
   joins its streams before `run` (or a method such as `build_jk`, called
   from a reader's `run`) returns (`fb_integrals::df_eri::EriManager`, its build's ring
-  and a J/K pass's). Between a slot's stream and the GPU's the order is
-  the slot's `ForkStream`, never a sync and never an event found by
-  index: the build's fit runs after the slot is joined into the GPU's
-  stream behind the batch's kernels, and the slot's download after it is
-  forked from the GPU's behind the fit; a pass's contraction after the
-  slot is joined in behind its gather, and the slot's next upload after
+  and a J/K pass's). Between a ring buffer's stream and the GPU's the order
+  is the ring buffer's `ForkStream`, never a sync and never an event found
+  by index: the build's fit runs after the ring buffer is joined into the
+  GPU's stream behind the batch's kernels, and the ring buffer's download
+  after it is forked from the GPU's behind the fit; a pass's contraction
+  after the ring buffer is joined in behind its gather, and its next upload after
   it is forked from the GPU's behind that contraction. Each such call carries an `allow` naming it.
   The eri build's screen is another: once per build, before its first
   batch, each GPU reads its records' Schwarz bounds through their

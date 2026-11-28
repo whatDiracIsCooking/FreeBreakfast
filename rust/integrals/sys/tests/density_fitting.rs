@@ -358,9 +358,9 @@ fn packed_three_center_refuses_before_launching() {
     ] {
         assert_eq!(peri3(l, ones, d, d, i, d), FB_LAUNCH_UNSUPPORTED, "{l:?}");
     }
-    for slot in 0..5 {
+    for arg in 0..5 {
         let mut counts = ones;
-        counts[slot] = 0;
+        counts[arg] = 0;
         assert_eq!(
             peri3([0; 3], counts, d, d, i, d),
             FB_LAUNCH_INVALID_ARGUMENT,

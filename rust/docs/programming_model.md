@@ -700,7 +700,7 @@ syncs nothing. A computation that must wait for part of itself on the host
 is two steps, the wait the edge between them, which the wrapper's sync after
 `run` provides. The exceptions are named, each an `allow` at its call: a
 step reading a solver's flag after its last enqueue, the `EriManager`'s
-ring waiting on one slot's copy, and a loop deciding on the host reading
+ring waiting on one ring buffer's copy, and a loop deciding on the host reading
 its turn's scalars once per turn ([`rules.md`](rules.md), "Design"). A chain
 of launches on one stream is not a sync, so it stays one step.
 

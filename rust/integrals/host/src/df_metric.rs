@@ -530,13 +530,13 @@ pub fn metric_into(aux: &BasisSet, m: &mut [f64]) {
     let l_max = views.len() - 1;
     rows.into_par_iter().enumerate().for_each(|(ca, rows)| {
         rows.fill(0.0);
-        SCRATCH.with_borrow_mut(|slot| {
+        SCRATCH.with_borrow_mut(|cell| {
             // This thread's scratch, kept from task to task and call to
             // call; replaced only by one for a higher momentum.
-            if slot.as_ref().is_none_or(|s| s.side <= l_max) {
-                *slot = Some(Scratch::new(l_max));
+            if cell.as_ref().is_none_or(|s| s.side <= l_max) {
+                *cell = Some(Scratch::new(l_max));
             }
-            let Some(scratch) = slot else { unreachable!() };
+            let Some(scratch) = cell else { unreachable!() };
             let Scratch {
                 near,
                 far_table,
@@ -572,8 +572,8 @@ pub fn metric_into(aux: &BasisSet, m: &mut [f64]) {
                                 far_table.fill_far(center_a.l_max + center_b.l_max, r);
                                 far_filled = true;
                             }
-                            let slot = a.l * *side + b.l;
-                            if !far_ready[slot] {
+                            let pair = a.l * *side + b.l;
+                            if !far_ready[pair] {
                                 let order = a.l + b.l;
                                 let sign = if b.l.is_multiple_of(2) { 1.0 } else { -1.0 };
                                 harmonic_sum(
@@ -581,12 +581,12 @@ pub fn metric_into(aux: &BasisSet, m: &mut [f64]) {
                                     vb,
                                     sign * PI_CUBED,
                                     |t, u| far_table.get(t, u, order - t - u),
-                                    &mut far_blocks[slot],
+                                    &mut far_blocks[pair],
                                 );
-                                far_ready[slot] = true;
+                                far_ready[pair] = true;
                             }
                             let scale = a.strength * b.strength;
-                            let block = &far_blocks[slot];
+                            let block = &far_blocks[pair];
                             for ia in 0..nsa {
                                 let at = lower_index(a.row0 + ia, b.row0) - start;
                                 for (to, from) in rows[at..at + nsb]
