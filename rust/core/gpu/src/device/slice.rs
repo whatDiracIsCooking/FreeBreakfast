@@ -47,17 +47,17 @@ pub unsafe trait DeviceSliceMut<T>: DeviceSlice<T> {
 ///
 /// Not `[T]`, and never a reference: an asynchronous copy from pinned
 /// memory runs after the call returns, and a borrow that ends with the
-/// call, or with a token dropped early, says nothing about a copy that has
-/// not run. A copy takes its host end by value and keeps it in the
-/// [`Pending`](crate::device::Pending) it returns until a sync of its stream has
-/// covered the copy, so nothing reaches the bytes meanwhile. The memory's
+/// call, or with a `Pending` dropped early, says nothing about a copy that
+/// has not run. A copy takes its host end by value and keeps it in the
+/// [`Pending`](crate::device::Pending) it returns until its wait covers the
+/// copy, so nothing reaches the bytes meanwhile. The memory's
 /// owner (the budget's pinned and heap buffers and a lease's pinned
 /// tenants) makes the promise below.
 ///
 /// # Safety
 /// An implementor promises that `as_ptr()` is valid host memory for
 /// `len()` elements of `T` for as long as the value lives, reached by no
-/// one but through the value; and that a value never dropped (a token
+/// one but through the value; and that a value never dropped (a `Pending`
 /// dropped unsynced leaks it) leaves the memory valid and reached by no one
 /// until the device work enqueued while it lived has finished. A reference
 /// cannot promise it: the borrow ends when the reference is gone, leaked or

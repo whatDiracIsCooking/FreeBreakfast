@@ -318,7 +318,8 @@ impl EriManager {
     ///    recorded behind the kernels.
     /// 4. **The download, on the ring buffer's stream,** after the event the
     ///    GPU's stream recorded behind the fit. The host waits on the
-    ///    download's token, which syncs that stream alone, then scatters the
+    ///    download's `Pending`, joined with the batch's cell uploads, which
+    ///    waits for that stream alone, then scatters the
     ///    batch, transposed, into its columns of B and writes the buffer's
     ///    pinned bytes again.
     ///
@@ -489,7 +490,7 @@ impl EriManager {
     ///    Each matrix given, D or the factor C, is downloaded from gpu0 on
     ///    the manager's stream, after an event recorded on gpu0's stream
     ///    behind the caller's work, and its one host end is uploaded to
-    ///    every other GPU under one token.
+    ///    every other GPU in one `Pending`.
     /// 2. **Every GPU contracts its own share of B's rows**
     ///    ([`fan_out`]) into its fragments of J and K, through the pass's
     ///    ring, below. gpu0 reads the caller's matrices, every other GPU
@@ -511,7 +512,8 @@ impl EriManager {
     ///
     /// 1. **The host copy.** The batch's rows of B are copied into the
     ///    ring buffer's pinned end, once the upload that last read those
-    ///    bytes has run: a wait on that upload's token, its stream alone.
+    ///    bytes has run: a wait on that upload's `Pending`, joined with the
+    ///    gather tables' upload, its stream alone.
     /// 2. **The upload and the gather, on the ring buffer's stream.** The
     ///    packed rows go up and [`packed_gather`] spreads each into a
     ///    square `n_ao × n_ao` matrix, after the event the GPU's stream
@@ -592,7 +594,7 @@ impl EriManager {
         // Each density, or its factor, reaches the other GPUs through the
         // host: a download from gpu0 on the manager's stream after the
         // caller's work, then one host end uploaded to every other GPU
-        // under one token.
+        // in one `Pending`.
         if n_gpus > 1 {
             let ready = &state[GPU0].events[state[GPU0].events.len() - 2];
             ready.record(gpus[GPU0].stream())?;
@@ -659,7 +661,7 @@ impl EriManager {
                 let h_j = st.pinned.tenant(&layout.p.span::<f64>(layout.h_j[i], n2));
                 let h_k = st.pinned.tenant(&layout.p.span::<f64>(layout.h_k[i], n2));
                 let (h_j, h_k) = (s.download(h_j, &jj)?, s.download(h_k, &kk)?);
-                let (h_j, h_k) = (ring_wait!(h_j)?, ring_wait!(h_k)?);
+                let (h_j, h_k) = ring_wait!(h_j.join(h_k)?)?;
                 match &mut sums {
                     None => sums = Some((h_j, h_k)),
                     Some((sj, sk)) => {
@@ -671,7 +673,7 @@ impl EriManager {
             let (sj, sk) = sums.expect("at least one GPU");
             let s0 = &state[GPU0].streams[0];
             let (sj, sk) = (s0.upload(j, sj)?, s0.upload(k, sk)?);
-            drop((ring_wait!(sj)?, ring_wait!(sk)?));
+            drop(ring_wait!(sj.join(sk)?)?);
         }
         self.passes.fetch_add(1, Ordering::Relaxed);
         Ok(())
