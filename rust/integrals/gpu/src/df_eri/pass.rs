@@ -1,5 +1,5 @@
-//! One GPU's part of a J/K pass: its share of B's rows through the pass's
-//! ring, contracted with each density.
+//! One GPU's part of a J/K pass: its share of B's rows, resident or
+//! through the pass's ring, contracted with each density.
 
 use std::ops::Range;
 
@@ -56,7 +56,10 @@ pub(crate) fn pair_columns(d: &EriDims, basis: &BasisSet, mut f: impl FnMut(usiz
 /// One GPU's J/K pass: its share of B's rows contracted with each density
 /// of `d`, D or the `n_occ` occupied orbitals of `D = 2 C Cᵀ`, into its
 /// fragments of J and K, each density's in turn on one aux batch's
-/// squares: the batch is uploaded and gathered once for all of them. gpu0
+/// squares: the batch is uploaded and gathered once for all of them. The
+/// share's first `resident.0` rows are the GPU's resident ones, batched
+/// apart from the rest: gathered where they lie, and uploaded there first when
+/// `resident.1`, the first pass since B was built. gpu0
 /// reads the caller's matrices (`here`), every other GPU its copies. The
 /// uploads and gathers go on the manager's streams, one per
 /// ring buffer, the contractions on the GPU's stream, each ring buffer joined into
@@ -67,6 +70,7 @@ pub(crate) fn gpu_pass(
     basis: &BasisSet,
     b: &[f64],
     share: Range<usize>,
+    resident: (usize, bool),
     width: usize,
     gpu: &mut GpuResources,
     st: &mut GpuState,
@@ -120,7 +124,8 @@ pub(crate) fn gpu_pass(
         .collect();
     // Each buffer's pinned ends: the gather tables, written once a pass,
     // and the rows of B.
-    let mut homes: Vec<Option<(PinnedTenant<i32>, PinnedTenant<f64>)>> = (0..depth)
+    type Home = (Option<PinnedTenant<i32>>, Option<PinnedTenant<f64>>);
+    let mut homes: Vec<Home> = (0..depth)
         .map(|s| {
             let mut t = st.pinned.tenant(&l.p.span::<i32>(l.h_tables[s], 2 * n_col));
             pair_columns(d, basis, |c, m, nn, _| {
@@ -130,35 +135,70 @@ pub(crate) fn gpu_pass(
             let p = st
                 .pinned
                 .tenant(&l.p.span::<f64>(l.h_packed[s], width * n_col));
-            Some((t, p))
+            (Some(t), Some(p))
         })
         .collect();
+    // A resident batch's rows make no upload: its tables' alone is in
+    // flight.
     type Flight<'s> = (
-        Pending<'s, PinnedTenant<f64>>,
+        Option<Pending<'s, PinnedTenant<f64>>>,
         Pending<'s, PinnedTenant<i32>>,
     );
     let mut in_flight: Vec<Option<Flight<'_>>> = (0..depth).map(|_| None).collect();
+    let (resident_rows, fill) = resident;
     let (ni, n2i) = (n as i32, n2 as i32);
     let op_n = wwr_blas_operation::WWR_BLAS_OP_N;
     let op_t = wwr_blas_operation::WWR_BLAS_OP_T;
     let lower = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
-    for (turn, first) in share.clone().step_by(width.max(1)).enumerate() {
+    // The resident rows' batches, then the rest's.
+    let cut = share.start + resident_rows;
+    let batches = (share.start..cut)
+        .step_by(width.max(1))
+        .map(|first| (first, cut))
+        .chain(
+            (cut..share.end)
+                .step_by(width.max(1))
+                .map(|first| (first, share.end)),
+        );
+    for (turn, (first, end)) in batches.enumerate() {
         let s = turn % depth;
         let fork = &st.ring[s];
         let up = fork.stream();
-        let rows = width.min(share.end - first);
+        let rows = width.min(end - first);
         let len = n_col * rows;
-        if let Some((packed, tables)) = in_flight[s].take() {
-            // The buffer's last upload and gather have run: its pinned ends
-            // come home. Its device end waits for the contraction, which
-            // the ring buffer was forked from when it was enqueued.
-            homes[s] = Some(ring_wait!(tables.join(packed)?)?);
+        // The buffer's last upload and gather have run: its pinned ends
+        // come home. Its device end waits for the contraction, which the
+        // ring buffer was forked from when it was enqueued.
+        match in_flight[s].take() {
+            Some((Some(packed), tables)) => {
+                let (t, p) = ring_wait!(tables.join(packed)?)?;
+                homes[s] = (Some(t), Some(p));
+            }
+            Some((None, tables)) => homes[s].0 = Some(ring_wait!(tables)?),
+            None => {}
         }
-        let (tables, mut packed) = homes[s].take().expect("the buffer's pinned ends are home");
-        packed[..len].copy_from_slice(&b[n_col * first..][..len]);
+        let tables = homes[s].0.take().expect("the buffer's tables are home");
+        // The share's first rows are the resident ones: this batch's place
+        // among them.
+        let at = n_col * (first - share.start);
+        let is_resident = first < cut;
         let (t_dev, staging, squares) = &mut buffers[s];
-        let mut stage = part_mut(staging, 0, len);
-        let packed = up.upload(&mut stage, packed)?;
+        let packed = if is_resident && !fill {
+            None
+        } else {
+            let mut packed = homes[s].1.take().expect("the buffer's rows are home");
+            packed[..len].copy_from_slice(&b[n_col * first..][..len]);
+            Some(if is_resident {
+                up.upload(&mut part_mut(&mut st.resident, at, len), packed)?
+            } else {
+                up.upload(&mut part_mut(staging, 0, len), packed)?
+            })
+        };
+        let rows_of_b = if is_resident {
+            part(&st.resident, at, len)
+        } else {
+            part(staging, 0, len)
+        };
         let mut sq = part_mut(squares, 0, rows * n2);
         let tables = packed_gather(
             up,
@@ -166,7 +206,7 @@ pub(crate) fn gpu_pass(
             tables,
             t_dev,
             &weights,
-            &part(staging, 0, len),
+            &rows_of_b,
             &mut sq,
         )?;
         // The contraction after the gather: the ring buffer joined into the
@@ -272,9 +312,11 @@ pub(crate) fn gpu_pass(
     }
     // Whoever fans out, joins: the manager's streams have run, and the
     // pinned ends are home for the next pass.
-    for flight in in_flight.into_iter().flatten() {
-        let (packed, tables) = flight;
-        drop(ring_wait!(tables.join(packed)?)?);
+    for (packed, tables) in in_flight.into_iter().flatten() {
+        match packed {
+            Some(packed) => drop(ring_wait!(tables.join(packed)?)?),
+            None => drop(ring_wait!(tables)?),
+        }
     }
     drop((homes, buffers));
     for ((_, n_occ), (_, kk)) in dms.iter().zip(&mut jk) {

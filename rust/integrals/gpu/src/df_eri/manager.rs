@@ -27,6 +27,9 @@ pub(crate) struct GpuState {
     pub(crate) buf: DeviceBuf<u8>,
     /// Its pinned staging.
     pub(crate) pinned: PinnedBuf<u8>,
+    /// Its resident rows of B: the first of its share, packed as on the
+    /// host.
+    pub(crate) resident: DeviceBuf<f64>,
     /// The manager's own streams, one per buffer of a pass's ring, each
     /// forked from and joined into the GPU's stream. Made on the first
     /// run.
@@ -43,8 +46,8 @@ pub struct PassTimes {
     /// The densities' crossing from gpu0 to the other GPUs through the
     /// host; next to nothing on one GPU, or when every GPU holds its own.
     pub broadcast: Duration,
-    /// Every GPU's share of B through its ring, contracted into its
-    /// fragments: to the slowest GPU's last contraction.
+    /// Every GPU's share of B, resident or through its ring, contracted
+    /// into its fragments: to the slowest GPU's last contraction.
     pub contract: Duration,
     /// The fragments' sum onto gpu0 or onto every GPU, to the last GPU's
     /// part of it; on one GPU the fragments' copy.
@@ -71,8 +74,12 @@ fn lap(clock: &mut Option<Instant>) -> Duration {
 ///
 /// - **B, once, on the host heap** ([`Self::b`]): the fitted tensor
 ///   `B[Q][μν] = Σ_P L⁻¹[Q][P] (P|μν)`, `n_aux` rows of the `n_col`
-///   spherical pair columns, each shell pair's block once. No GPU keeps
-///   rows of it between passes.
+///   spherical pair columns, each shell pair's block once.
+/// - **Resident rows of B on every GPU** ([`Self::resident_rows`]): the
+///   first rows of the GPU's share, as many as `[eri] mem_per_gpu` leaves
+///   room for beside the ERI buffer, in one device buffer of their own,
+///   packed as on the host. The first pass after a build fills them; every
+///   later pass reads them where they are.
 /// - **L on every GPU**: the metric's Cholesky factor, `n_aux × n_aux`.
 ///   Each GPU fits against its own.
 /// - **The ERI buffer on every GPU**, one device buffer within `[eri]
@@ -96,9 +103,12 @@ fn lap(clock: &mut Option<Instant>) -> Duration {
 /// GPU writes its own contiguous run of them. [`Self::build_jk`] contracts
 /// B an aux batch at a time: J and K are sums over aux functions, so each
 /// GPU takes a fixed, contiguous share of the rows, the `g`-th of `n`
-/// ranges with the first `n_aux % n` one row longer, and uploads it
-/// through a ring on every pass. With the ring a pass takes the
-/// contraction's time, so nothing is gained by keeping rows of B on a GPU.
+/// ranges with the first `n_aux % n` one row longer. The share's resident
+/// rows are gathered where they lie; the rest is uploaded through a ring
+/// on every pass, and that host copy and upload are half of a streamed
+/// pass's time (gly20 cc-pVDZ on two A100s, release: 2.28 s a pass
+/// streamed, 1.07 s with every row resident;
+/// `docs/programming_model.md`, "What the chain measured").
 ///
 /// # The ERI buffer
 ///
@@ -121,15 +131,18 @@ fn lap(clock: &mut Option<Instant>) -> Duration {
 ///   used only by logical GPUs sharing a device, whose reduction crosses
 ///   the host).
 ///
-/// It is held for the whole calculation, so what it takes is not available
-/// to later steps, and the budget table shows it in `eri`'s row.
+/// It is held for the whole calculation, and so are the resident rows, so
+/// what they take is not available to later steps, and the budget table
+/// shows both in `eri`'s row.
 ///
 /// # Sizing
 ///
-/// `[eri] mem_per_gpu` is the limit of one GPU's ERI buffer, 2 GiB by
-/// default ([`DEFAULT_MEM_PER_GPU`](super::DEFAULT_MEM_PER_GPU)). `eri`'s `mem_budget` picks the two
-/// batch widths from it, and the buffer is charged at what the wider of
-/// its two layouts uses, never at the limit:
+/// `[eri] mem_per_gpu` is the limit of one GPU's ERI buffer and its
+/// resident rows together, 2 GiB by default
+/// ([`DEFAULT_MEM_PER_GPU`](super::DEFAULT_MEM_PER_GPU)). `eri`'s
+/// `mem_budget` picks the two batch widths from it, then the resident
+/// rows from what the buffer leaves, and each is charged at what it uses,
+/// the buffer at the wider of its two layouts, never at the limit:
 ///
 /// - **The pair batch width** ([`Self::width`]), in pair columns: the
 ///   widest whose build ring fits the limit and whose fitted batch fits
@@ -138,6 +151,8 @@ fn lap(clock: &mut Option<Instant>) -> Duration {
 /// - **The aux batch width** ([`Self::jk_width`]), in rows of B: the
 ///   widest whose pass fits the limit, never past a GPU's share nor past
 ///   what one pinned buffer of 128 MiB holds.
+/// - **The resident rows** ([`Self::resident_rows`]), per GPU: as many
+///   rows of B as the limit less the buffer holds, up to its whole share.
 ///
 /// So pinned staging does not grow with the limit: a batch is one copy,
 /// never wider than its staging buffer. Page-locking costs about 0.9 s per
@@ -149,7 +164,7 @@ fn lap(clock: &mut Option<Instant>) -> Duration {
 /// |---|---|
 /// | Below [`Self::least_mem_per_gpu`] | A refusal naming `[eri]`'s key, its value and the least it needs |
 /// | About that | Narrow pair batches and narrow aux batches, a width of one logged at `warn`: the tests' many-batch case on water |
-/// | More | Wider batches, up to what a staging buffer holds; past that, nothing |
+/// | More | Wider batches, up to what a staging buffer holds; past that, resident rows, up to every GPU's whole share; past that, nothing |
 /// | Unset | 2 GiB: a fixed constant, not a fraction of the cap, so a dry budget is exact. A placeholder for a measured value |
 pub struct EriManager {
     n_aux: usize,
@@ -160,6 +175,8 @@ pub struct EriManager {
     jk_width: usize,
     /// The densities a pass's buffers are sized for.
     densities: usize,
+    /// Each GPU's resident rows of B.
+    resident: Vec<usize>,
     /// `[eri] schwarz_threshold`: the screen's.
     threshold: f64,
     l: Vec<DeviceBuf<f64>>,
@@ -186,8 +203,8 @@ impl EriManager {
 
     /// The manager of `dims`, all of it allocated through `budget`, on
     /// every GPU of it: L, B's slab on the host heap, each GPU's ERI
-    /// buffer within `mem_per_gpu` bytes and its pinned staging, and the
-    /// build's scratch declared. `ring` is the depth of the build's ring
+    /// buffer and resident rows of B within `mem_per_gpu` bytes, its pinned
+    /// staging, and the build's scratch declared. `ring` is the depth of the build's ring
     /// and of a pass's, `densities` the most densities a pass takes (an
     /// open shell's two spin factors, a closed shell's one), and
     /// `schwarz_threshold` the build's screen. The two batch widths are
@@ -253,16 +270,24 @@ impl EriManager {
             ring_layout(d, width, depth),
             jk_layout(d, densities, jk_width, depth),
         );
+        // The resident rows: what the limit less the buffer holds, up to
+        // a GPU's whole share.
+        let buf_bytes = ring.r.bytes().max(jk.r.bytes());
+        let room = (limit as usize).saturating_sub(buf_bytes) / (8 * d.n_col.max(1));
+        let resident: Vec<usize> = (0..n_gpus)
+            .map(|g| room.min(share(q, g, n_gpus).len()))
+            .collect();
         let mut l = Vec::new();
         let mut gpus = Vec::new();
-        for gpu in 0..n_gpus {
+        for (gpu, &rows) in resident.iter().enumerate() {
             budget.scratch(gpu, Kind::Device, sl.device.bytes());
             budget.scratch(gpu, Kind::Pinned, sl.pinned.bytes());
             l.push(budget.device(gpu, q * q));
             // What is charged is what is used, never the limit.
             gpus.push(GpuState {
-                buf: budget.device(gpu, ring.r.bytes().max(jk.r.bytes())),
+                buf: budget.device(gpu, buf_bytes),
                 pinned: budget.pinned(gpu, ring.p.bytes().max(jk.p.bytes())),
+                resident: budget.device(gpu, rows * d.n_col),
                 ring: Vec::new(),
             });
         }
@@ -274,6 +299,7 @@ impl EriManager {
             depth,
             jk_width,
             densities,
+            resident,
             threshold: schwarz_threshold,
             l,
             // B's home: one slab on the host heap, at the unscreened bound.
@@ -372,7 +398,8 @@ impl EriManager {
     /// `streams` is that step's, a stream per ring buffer on every GPU, and
     /// `scratch` its lease, declared by [`Self::new`]. Whoever fans out,
     /// joins: every GPU's batches are in B before it returns. No pass has
-    /// read the new B, so [`Self::passes`] is zero again.
+    /// read the new B, so [`Self::passes`] is zero again, and the next
+    /// pass fills the resident rows from it.
     ///
     /// # Errors
     /// A launch's, a copy's or the library's failure; `Numerical` for a
@@ -482,6 +509,13 @@ impl EriManager {
         self.jk_width
     }
 
+    /// Each GPU's resident rows of B, the first of its share of the rows:
+    /// what `[eri] mem_per_gpu` left room for beside the ERI buffer.
+    #[must_use]
+    pub fn resident_rows(&self) -> &[usize] {
+        &self.resident
+    }
+
     /// The shell pairs `[eri] schwarz_threshold` dropped from B's build:
     /// their columns are zero.
     #[must_use]
@@ -525,8 +559,8 @@ impl EriManager {
     ///    caller's work, and its one host end is uploaded to
     ///    every other GPU in one `Pending`.
     /// 2. **Every GPU contracts its own share of B's rows**
-    ///    ([`fan_out`]) into its fragments of J and K, through the pass's
-    ///    ring, below. gpu0 reads the caller's matrices, every other GPU
+    ///    ([`fan_out`]) into its fragments of J and K, its resident rows
+    ///    where they lie and the rest through the pass's ring, below. gpu0 reads the caller's matrices, every other GPU
     ///    its copies.
     /// 3. **The fragments are reduced onto gpu0** by the collectives
     ///    library ([`reduce`]): each GPU's half of the sum goes on its
@@ -554,9 +588,11 @@ impl EriManager {
     ///
     /// # The pass's ring
     ///
-    /// A GPU's share goes up in aux batches of [`Self::jk_width`] rows,
-    /// each through one of the pass's ring buffers, `[eri] ring` of them,
-    /// each with a pinned end and a stream of the manager's own:
+    /// A GPU's share is contracted in aux batches of [`Self::jk_width`]
+    /// rows, its resident rows' and then the rest's, each through one of
+    /// the pass's ring buffers, `[eri] ring` of them, each with a pinned
+    /// end and a stream of the manager's own. A batch of rows that are not
+    /// resident is streamed:
     ///
     /// 1. **The host copy.** The batch's rows of B are copied into the
     ///    ring buffer's pinned end, once the upload that last read those
@@ -573,6 +609,22 @@ impl EriManager {
     ///
     /// So a batch's host copy and its upload both run while the batch
     /// before is contracted, and the GPU never waits for the host.
+    ///
+    /// **A batch of resident rows** ([`Self::resident_rows`], the first of
+    /// the share) makes neither move 1 nor the upload: its gather reads the rows where they lie on the GPU, into
+    /// the ring buffer's squares, and the host waits only on the gather
+    /// tables' upload. The first pass after a build ([`Self::passes`] at
+    /// zero) fills them: it streams those batches as above, uploading each
+    /// into its place among the resident rows rather than into the ring
+    /// buffer, so making the resident copy costs no pass of its own.
+    ///
+    /// A batch's rows are the same doubles on the GPU however they got
+    /// there, so a pass's J and K depend on the resident rows only through
+    /// where the batches are cut: with every row resident, or none, or
+    /// whole batches of them, the batches are the streamed pass's and so
+    /// are J and K; otherwise the resident rows' last batch is short and
+    /// the aux sum is reassociated, rounding of at most
+    /// `n_batches × ε × Σ_Q |term_Q|` an element.
     ///
     /// # The contractions
     ///
@@ -690,6 +742,9 @@ impl EriManager {
         let b = &self.b[..];
         let work: Vec<_> = gpus.iter_mut().zip(state.iter_mut()).zip(&shares).collect();
         let (jk_width, l) = (self.jk_width, &layout);
+        // The first pass since B was built fills the resident rows.
+        let fill = self.passes() == 0;
+        let resident = &self.resident;
         fan_out(work, |((gpu, st), share)| {
             let source = on_gpu(gpu.gpu());
             gpu_pass(
@@ -697,6 +752,7 @@ impl EriManager {
                 basis,
                 b,
                 share.clone(),
+                (resident[gpu.gpu()], fill),
                 jk_width,
                 gpu,
                 st,

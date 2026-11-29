@@ -681,7 +681,8 @@ across the run's GPUs.
   by index: the build's fit runs after the ring buffer is joined into the
   GPU's stream behind the batch's kernels, and the ring buffer's download
   after it is forked from the GPU's behind the fit; a pass's contraction
-  after the ring buffer is joined in behind its gather, and its next upload after
+  after the ring buffer is joined in behind its gather, and its next upload
+  or, for a batch of resident rows, its next gather after
   it is forked from the GPU's behind that contraction. Each such call carries an `allow` naming it.
   The eri build's screen is another: once per build, before its first
   batch, each GPU reads its records' Schwarz bounds through their
