@@ -1,0 +1,38 @@
+[package]
+name = "fb-rhf-gradient"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The DF-RHF nuclear gradient: S, T, V and (P|Q) derivatives on the host, the fit and (mn|P)'s derivative on the GPU"
+
+[lib]
+name = "fb_rhf_gradient"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rhf-gradient"
+path = "src/main.rs"
+
+# The rebuild's crates. fb-steps runs the DF-RHF the gradient is taken at;
+# fb-core-gpu is the device layer (buffers, stream, BLAS, Cholesky);
+# fb-integrals-sys forms the primitive-pair records on the GPU. contracts
+# and libm are the linked Boys source's (src/boys.rs).
+[dependencies]
+contracts = "0.6.11"
+fb-basis = { path = "../../../rust/basis" }
+fb-core = { path = "../../../rust/core/host" }
+fb-core-gpu = { path = "../../../rust/core/gpu" }
+fb-integrals-host = { path = "../../../rust/integrals/host" }
+fb-integrals-sys = { path = "../../../rust/integrals/sys" }
+fb-io-basis = { path = "../../../rust/io/basis" }
+fb-io-xyz = { path = "../../../rust/io/xyz" }
+fb-molecule = { path = "../../../rust/molecule" }
+fb-steps = { path = "../../../rust/steps" }
+libm = "0.2.16"
+rayon = "1.12"
+
+[dev-dependencies]
+serde_json = "1"
+
+[profile.release]
+debug = 1
