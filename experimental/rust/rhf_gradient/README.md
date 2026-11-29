@@ -54,21 +54,31 @@ runs on rayon.
   Boys function is `fb-integrals-host`'s (`src/boys.rs` is a symlink to
   it, as in `one_electron_combined`).
 - **The device half is `df_rhf.cpp`'s two-electron part, in two passes
-  over the aux batches.**
-  - *Pass one* reads B. Each batch's rows are unpacked on the host into
-    squares B_Q and uploaded through a 256 MiB pinned stage. Then
-    u_Q = B_Q · D (gemv, into d's slice), X_Q = B_Q C_occ (strided-batched
-    gemm) and A_Q = C_occᵀ X_Q (strided-batched gemm, one per occupied
-    column). A comes down into the host's naux × nocc² array, rows at the
-    batch's place.
+  over the aux batches.** Copies go through a **ring** of two fork streams
+  (`fb-core-gpu`'s `ForkStream`), each with its pinned slots. A copy's
+  stream is forked from the compute stream before it and joined into it
+  after, so the copy follows every earlier read of its device room and
+  precedes every later use of its data. The host waits on a slot only
+  when it comes round again. So the host writes batch k+1's data while
+  the GPU runs batch k.
+  - *Pass one* reads B. Each chunk of a batch's packed rows (at most
+    128 MiB) is copied as it is into a slot, uploaded, and spread into the
+    squares B_Q on the ring by `fb-integrals-sys`'s `packed_gather`, the
+    J/K pass's kernel, with its tables and weights. That is half B's dense
+    bytes up, and no host unpack. Then u_Q = B_Q · D (gemv, into d's
+    slice), X_Q = B_Q C_occ (strided-batched gemm) and A_Q = C_occᵀ X_Q
+    (strided-batched gemm, one per occupied column). A comes down on the
+    ring into the host's naux × nocc² array, rows at the batch's place,
+    scattered while the next batch runs.
   - *The fit* is whole-aux but cheap. d = L⁻ᵀ u is one trsm. c = L⁻ᵀ A is
     independent per occupied pair (i, j), so it runs a chunk of columns at
     a time (upload, trsm, download), and Wᴷ = c cᵀ is summed over the
     chunks. Wᴶ = −½ d dᵀ is formed on the host.
-  - *Pass two* builds Γ. Each batch's rows of c go up, then
-    Y = c C_occᵀ, Γᴷ = −2 Y C_occᵀ and Γᴶ = d ⊗ vec D are formed over the
-    batch's rows, spherical as built. The batch's cells (every shell pair
-    against its aux shells) are written on the host on rayon and uploaded.
+  - *Pass two* builds Γ. Each batch's rows of c and its cells (every shell
+    pair against its aux shells, written on the host on rayon) go up on
+    the ring while the batch before runs. Then Y = c C_occᵀ,
+    Γᴷ = −2 Y C_occᵀ and Γᴶ = d ⊗ vec D are formed over the batch's rows,
+    spherical as built.
     Last comes `ssgeri3`, one launch per (la, lb, lP) class. The kernels take
     the batch's row count as their n_aux and each cell's aux offset
     relative to the batch, with atomic adds into one n_atom × 3 G
@@ -98,7 +108,8 @@ runs on rayon.
   most rows what is free on the card holds, less the budget's margin
   (`fb-core-gpu`'s `device_margin`), halved while the buffers are refused.
   It is capped by the kernels' 32-bit index (r nao² < 2³¹) and by one
-  pinned stage of A. `--aux-rows N` (`df_rhf_gradient_batched`) caps it
+  128 MiB pinned slot of A. Besides the batch, the device holds one chunk
+  of packed rows and the gather's tables. `--aux-rows N` (`df_rhf_gradient_batched`) caps it
   further, and a batch is never narrower than the widest aux shell. Each
   device allocation is checked against what is free on the card at that
   moment: a `fb-core-gpu` ledger counts every byte it ever charged, freed
@@ -138,44 +149,47 @@ runs on rayon.
 ## Measured (2026-11-29)
 
 RTX 3080 (sm_86, 10 GB) and 24 host threads (125 GB), release build, both
-CUDA locks held, in cc-pVDZ / cc-pVDZ-JKFIT. gly5 is `rust/tests/data/`'s;
-gly10 to gly20 are the main checkout's `.temp/gly/`. Times are wall clock;
-the gradient's time excludes the SCF. The run is held for its B, so its
-device buffers (about 2.5 GB) are not free to the batches.
+CUDA locks held, in cc-pVDZ / cc-pVDZ-JKFIT, the main checkout's
+`.temp/gly/` geometries. Times are wall clock; the gradient's time
+excludes the SCF. The run is held for its B, so its device buffers (about
+2.5 GB) are not free to the batches. "Before" is the batched code without
+the ring (76e8a55), run alternately with it for gly5 (twice each) and
+gly10; gly15 and gly20's are that commit's own measurements.
 
-| Molecule | nao / naux / nocc | SCF | Gradient | Batches | Peak RSS | Sum over atoms |
+| Molecule | nao / naux / nocc | SCF | Gradient before | Gradient | Batches | Peak RSS |
 |---|---|---|---|---|---|---|
-| gly5 (38 atoms) | 379 / 1861 / 80 | 11.4 s | 3.19 s | 1 | | 2e-14 |
-| gly10 (73 atoms) | 734 / 3606 / 155 | 90 s | 23.4 s | 5 | 10.7 GB | 1.7e-12 |
-| gly15 (108 atoms) | 1089 / 5351 / 230 | 491 s | 87.3 s | 21 | 29.9 GB | 4.7e-11 |
-| gly20 (143 atoms) | 1444 / 7096 / 305 | 1460 s | 250 s | 97 | 66.6 GB | 3.8e-11 |
+| gly5 (38 atoms) | 379 / 1861 / 80 | 11.5 s | 3.20-3.23 s | 2.95-2.96 s | 1 | |
+| gly10 (73 atoms) | 734 / 3606 / 155 | 90 s | 23.4 s | 20.3 s | 6 | 10.7 GB |
+| gly15 (108 atoms) | 1089 / 5351 / 230 | 490 s | 87.3 s | 77.1 s | 22 | 29.9 GB |
+| gly20 (143 atoms) | 1444 / 7096 / 305 | 1460 s | 250 s | 224 s | 110 | 66.6 GB |
 
-The device thread, by stage:
+The device thread, by stage, before → now:
 
 | Stage | gly5 | gly10 | gly15 | gly20 |
 |---|---|---|---|---|
-| pass one: unpack B, u, A | 0.62 s | 7.9 s | 31.3 s | 83.6 s |
-| fit: d, c by column chunks, Wᴷ | 0.28 s | 2.7 s | 11.8 s | 35.0 s |
-| pass two: Γ, cells, `ssgeri3` | 1.68 s | 11.8 s | 42.7 s | 129.0 s |
-| host S/T/V, beside it | 0.63 s | 4.3 s | 14.0 s | 32.7 s |
+| pass one: B, u, A | 0.62 → 0.34 s | 8.0 → 4.9 s | 31.3 → 23.5 s | 83.6 → 64.9 s |
+| fit: d, c by column chunks, Wᴷ | 0.28 → 0.27 s | 2.7 → 2.7 s | 11.8 → 11.9 s | 35.0 → 35.6 s |
+| pass two: Γ, cells, `ssgeri3` | 1.68 → 1.75 s | 11.8 → 11.3 s | 42.7 → 40.1 s | 129.0 → 121.3 s |
+| host S/T/V, beside it | 0.6 s | 4.1 s | 13.3 s | 31.0 s |
 
-- **gly5 is faster batched than whole**: 3.19 s against 3.74 s for
-  a244ee74, run alternately twice each, with every term within the printed
-  1e-12. Unpacking B into squares and forming A per batch replaces the
-  dense naux × nao² upload and the whole-tensor X.
-- **gly10 used to be refused** on this card (its dense B alone is 15.5 GB).
-  gly20 holds 59 GB of B on the host, and the gradient adds little to the
-  run's peak.
-- **The gradient stays well under the SCF**, about a sixth of it at gly20.
-- **Nothing overlaps yet.** Each batch's host unpack, upload, BLAS, cell
-  writing and launches run one after another, each copy waited for. Pass
-  one at gly20 is mostly the host unpack and the uploads. A ring of two
-  batches, as `build_jk` has, is the next step for both passes. The fit's
-  trsm and c cᵀ are each naux² nocc² FP64 operations, about 10 s each at
-  gly20 on the 3080.
+Every term of gly5's and gly10's gradient agrees with the code before the
+ring to the printed 1e-12. The sums over atoms stay below 5e-11.
+
+- **Pass one gains most.** B goes up packed, half its dense bytes, and is
+  spread on the device. The host's per-element unpack is gone, and the
+  host's memcpy into a slot and its scatter of A run beside the GPU.
+- **Pass two barely moves.** Its host work (c's rows and the cells) was
+  already small beside `ssgeri3`, which now runs nearly back to back.
+  `ssgeri3` is the floor of this pass.
+- **The fit is FP64-bound.** The trsm and c cᵀ are each naux² nocc²
+  operations, about 10 s each at gly20 on the 3080.
+- **The GPU's copies do not overlap its compute.** A ring copy is forked
+  from the compute stream, so it runs after the work enqueued before it.
+  What overlaps is the host's work with the GPU's. Overlapping copies with
+  compute would need a second room on the device for each buffer.
 - **Correctness past the references** is checked only by the sum over
-  atoms (translational invariance), which stays below 5e-11. No reference
-  gradient exists for gly10 and up.
+  atoms (translational invariance), and against the code before for gly5
+  and gly10. No reference gradient exists for gly10 and up.
 
 ## Limits
 

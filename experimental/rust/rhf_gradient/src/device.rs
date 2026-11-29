@@ -32,10 +32,10 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Backing, Caps, DeviceBuf, Ledger, PinnedBuf, Plain};
 use fb_core_gpu::device::{
-    CHOLESKY_TILE, DeviceSlice, DeviceSliceMut, GpuResources, Stream, part, part_mut,
+    CHOLESKY_TILE, DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, Stream, part, part_mut,
     wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
 };
-use fb_integrals_sys::{RECORD_F64_FIELDS, RECORD_I32_FIELDS, mmd_records};
+use fb_integrals_sys::{RECORD_F64_FIELDS, RECORD_I32_FIELDS, mmd_records, packed_gather};
 use fb_steps::{EriDims, for_each_pair};
 use rayon::prelude::*;
 
@@ -125,13 +125,14 @@ pub struct Inputs<'a> {
     pub aux_rows: Option<usize>,
 }
 
-/// The column of B each `(m, n)` reads, at `m + nao n`.
-fn b_columns(x: &Inputs<'_>) -> Vec<usize> {
-    let nao = x.basis.nao_sphe() as usize;
+/// The gather's tables over B's pair columns, as `fb-integrals`' J/K pass
+/// writes them (its `pair_columns`): each column's row `m`, then its column
+/// `n`; and its weight, 1 on a diagonal shell pair's column (whose
+/// upper-triangle twin the gather skips) and 2 on any other. Classes in
+/// order, each class's pairs in `for_each_pair`'s order, each pair's
+/// `(a, b)` a-major.
+fn pair_tables(x: &Inputs<'_>) -> (Vec<i32>, Vec<f64>) {
     let n_col = x.dims.n_col;
-    // The column of each (m, n), from the ERI step's pair layout
-    // (fb-integrals' pass.rs, pair_columns): classes in order, each class's
-    // pairs in for_each_pair's order, each pair's (a, b) a-major.
     let mut first_col = Vec::with_capacity(x.dims.classes.len());
     let mut at = 0;
     for c in &x.dims.classes {
@@ -140,7 +141,8 @@ fn b_columns(x: &Inputs<'_>) -> Vec<usize> {
     }
     assert_eq!(at, n_col, "the classes' columns are B's");
     let mut filled = vec![0usize; x.dims.classes.len()];
-    let mut col_of = vec![usize::MAX; nao * nao];
+    let mut tables = vec![0i32; 2 * n_col];
+    let mut weights = vec![0.0; n_col];
     for_each_pair(x.basis, |la, lb, bra, ket| {
         let c = x
             .dims
@@ -148,20 +150,20 @@ fn b_columns(x: &Inputs<'_>) -> Vec<usize> {
             .iter()
             .position(|k| (k.la, k.lb) == (la, lb))
             .expect("every pair's class is counted");
-        let (na, nb) = ((2 * la + 1) as usize, (2 * lb + 1) as usize);
-        let oa = x.basis.ao_offset_sphe(bra) as usize;
-        let ob = x.basis.ao_offset_sphe(ket) as usize;
+        let oa = x.basis.ao_offset_sphe(bra) as i32;
+        let ob = x.basis.ao_offset_sphe(ket) as i32;
         let mut col = first_col[c] + filled[c] * x.dims.classes[c].sph();
-        for ia in 0..na {
-            for ib in 0..nb {
-                col_of[(oa + ia) + nao * (ob + ib)] = col;
-                col_of[(ob + ib) + nao * (oa + ia)] = col;
+        for ia in 0..2 * la + 1 {
+            for ib in 0..2 * lb + 1 {
+                tables[col] = oa + ia;
+                tables[n_col + col] = ob + ib;
+                weights[col] = if bra == ket { 1.0 } else { 2.0 };
                 col += 1;
             }
         }
         filled[c] += 1;
     });
-    col_of
+    (tables, weights)
 }
 
 /// Where the device half allocates: one device, each allocation checked
@@ -250,9 +252,66 @@ fn shell_atoms(basis: &BasisSet) -> Vec<i32> {
 /// cells)`.
 type Launch = (usize, i32, usize, usize);
 
-/// The pinned staging every batched copy goes through, in elements of
-/// 8 bytes (256 MiB).
-const STAGE: usize = 1 << 25;
+/// One pinned slot of the copy ring, at most, in elements (128 MiB of
+/// doubles).
+const SLOT: usize = 1 << 24;
+
+/// A waiter on a copy in flight: it blocks until the copy has run and
+/// hands its host end back.
+type Waiter<'s, H> = Box<dyn FnOnce() -> Result<H> + 's>;
+
+/// The copy ring's two slots of host ends `H`: each either home, free for
+/// the host to fill, or away with a copy in flight on its fork stream.
+/// The host fills one slot while the other's copy, and the compute it
+/// joins, runs.
+struct Slots<'s, H> {
+    home: [Option<H>; 2],
+    away: [Option<Waiter<'s, H>>; 2],
+}
+
+impl<'s, H> Slots<'s, H> {
+    fn new(a: H, b: H) -> Slots<'s, H> {
+        Slots {
+            home: [Some(a), Some(b)],
+            away: [None, None],
+        }
+    }
+
+    /// Slot `s`'s host end, once its copy in flight has run.
+    fn take(&mut self, s: usize) -> Result<H> {
+        if let Some(wait) = self.away[s].take() {
+            self.home[s] = Some(wait()?);
+        }
+        Ok(self.home[s]
+            .take()
+            .expect("a slot's host end is home or away"))
+    }
+
+    /// Slot `s` away, on a copy in flight.
+    fn send(&mut self, s: usize, wait: Waiter<'s, H>) {
+        self.away[s] = Some(wait);
+    }
+
+    /// Slot `s` home again, unused.
+    fn put(&mut self, s: usize, h: H) {
+        self.home[s] = Some(h);
+    }
+}
+
+/// Enqueue on fork stream `f`, ordered after everything on `compute` and
+/// before everything enqueued on `compute` afterwards, the work `copy`
+/// enqueues on `f`'s stream.
+fn on_ring<'s, R>(
+    f: &'s ForkStream,
+    compute: &Stream,
+    copy: impl FnOnce(&'s Stream) -> Result<R>,
+) -> Result<R> {
+    f.fork_from(compute)?;
+    let r = copy(f.stream())?;
+    f.record_join()?;
+    f.join_into(compute)?;
+    Ok(r)
+}
 
 /// One aux batch: a run of whole aux shells, so each of its cells' aux
 /// functions is in it.
@@ -289,24 +348,6 @@ fn aux_batches(aux: &BasisSet, width: usize) -> Vec<Batch> {
         first = last;
     }
     out
-}
-
-/// `src` into the head of `dst` through the pinned `stage`, a chunk at a
-/// time, each waited for; `stage` comes back.
-fn upload_chunked<T: Plain>(
-    stream: &Stream,
-    mut stage: PinnedBuf<T>,
-    dst: &mut impl DeviceSliceMut<T>,
-    src: &[T],
-) -> Result<PinnedBuf<T>> {
-    let chunk = stage.len();
-    for first in (0..src.len()).step_by(chunk) {
-        let count = chunk.min(src.len() - first);
-        stage[..count].copy_from_slice(&src[first..first + count]);
-        let mut to = part_mut(dst, first, count);
-        stage = stream.upload(&mut to, stage)?.sync()?;
-    }
-    Ok(stage)
 }
 
 /// The three-centre derivative's staging: the records, formed once, and
@@ -484,15 +525,9 @@ impl ThreeCenter {
     }
 
     /// Write `batch`'s cells, field-major within each (class, lp) launch,
-    /// into `host`, upload them through `stage`, and return the launches,
-    /// `(class, lp, first cell, cells)`, and `stage`.
-    fn stage_cells(
-        &mut self,
-        stream: &Stream,
-        stage: PinnedBuf<i32>,
-        host: &mut Vec<i32>,
-        batch: &Batch,
-    ) -> Result<(Vec<Launch>, PinnedBuf<i32>)> {
+    /// into `host`, and return the launches, `(class, lp, first cell,
+    /// cells)`.
+    fn write_cells(&self, host: &mut Vec<i32>, batch: &Batch) -> Vec<Launch> {
         let p0 = batch.funcs.start as i32;
         let mut of_l: Vec<Vec<usize>> = vec![Vec::new(); 7];
         for s in batch.shells.clone() {
@@ -545,8 +580,7 @@ impl ThreeCenter {
                         });
                 });
         }
-        let stage = upload_chunked(stream, stage, &mut self.cells, host)?;
-        Ok((launches, stage))
+        launches
     }
 
     /// Add `Σ Γ d(mn|P)/dR` over `batch`'s cells into accumulator `which`,
@@ -573,7 +607,7 @@ impl ThreeCenter {
             // the kernel reads: the class's 13 × n_rec records, the aux's
             // 5 × n_aux_rec, the launch's 10 × count cells (each index in
             // them within the records, the spherical AOs, the batch's rows
-            // and the atoms, as written by `stage_cells`), the batch's
+            // and the atoms, as written by `write_cells`), the batch's
             // spherical Γ of rows nao² (asserted above), and G of
             // 3 n_atom; all on this stream, which orders the launch after
             // their writes.
@@ -707,15 +741,23 @@ pub fn two_electron(
         .unwrap_or(1);
 
     // The batch width: what is free on the card now, less the records,
-    // over what one row of a batch takes; capped by the 32-bit index of
-    // rows nao² and by one pinned stage of the batch's occupied pairs.
+    // and the gather's room, over what one row of a batch takes; capped by
+    // the 32-bit index of rows nao² and by one pinned slot of the batch's
+    // occupied pairs.
     let records: usize = x
         .dims
         .classes
         .iter()
         .map(|k| 8 * RECORD_F64_FIELDS * k.n_rec + 4 * RECORD_I32_FIELDS * k.n_rec)
         .sum();
-    let free = usize::try_from(budget.free()?).unwrap_or(usize::MAX);
+    let n_col = x.dims.n_col;
+    // The gather's packed rows: a slot's worth on the device, and its
+    // tables and weights.
+    let rows_per_chunk = (SLOT / n_col).max(1);
+    let gather_bytes = 8 * rows_per_chunk * n_col + 4 * 2 * n_col + 8 * n_col;
+    let free = usize::try_from(budget.free()?)
+        .unwrap_or(usize::MAX)
+        .saturating_sub(gather_bytes);
     let shells_per_row = x.aux.nshells() as f64 / naux as f64;
     let cell_row =
         (4.0 * CELL_FIELDS as f64 * n_pairs_total as f64 * shells_per_row * 1.25).ceil() as usize;
@@ -723,7 +765,7 @@ pub fn two_electron(
     let mut width = (free.saturating_sub(2 * records) / per_row)
         .min(naux)
         .min(i32::MAX as usize / n2)
-        .min(STAGE / o2.max(1))
+        .min(SLOT / o2.max(1))
         .max(max_shell);
     if let Some(cap) = x.aux_rows {
         width = width.min(cap.max(max_shell));
@@ -759,34 +801,79 @@ pub fn two_electron(
         mut xy,
         mut ab,
     } = bufs;
-    let mut stage = pinned::<f64>(budget, STAGE, "the staging")?;
-    let mut stage_i = pinned::<i32>(budget, 2 * STAGE, "the cells' staging")?;
+    // The copy ring: two fork streams, each forked from the compute stream
+    // before its copies and joined into it after, so a copy follows every
+    // read of its device room and precedes every use of its data. The host
+    // fills one slot while the GPU runs what was enqueued before.
+    let ring = [
+        ForkStream::new(budget.physical),
+        ForkStream::new(budget.physical),
+    ];
+    let (h_tables, h_weights) = pair_tables(x);
+    let weights = upload(budget, gpu.stream(), &h_weights)?;
+    let mut tables_dev = device::<i32>(budget, 2 * n_col, "the gather's tables")?;
+    let mut packed_dev =
+        device::<f64>(budget, rows_per_chunk * n_col, "a chunk of B's packed rows")?;
+    let rows_max = batches.iter().map(|b| b.funcs.len()).max().unwrap_or(1);
+    let slot_len = (rows_per_chunk.min(rows_max) * n_col).max(rows_max * o2);
+    let slot = || -> Result<(PinnedBuf<f64>, PinnedBuf<i32>)> {
+        let f = pinned::<f64>(budget, slot_len, "a ring slot")?;
+        let mut t = pinned::<i32>(budget, 2 * n_col, "the gather's tables")?;
+        t.copy_from_slice(&h_tables);
+        Ok((f, t))
+    };
+    let mut slots = Slots::new(slot()?, slot()?);
+    let a_len = rows_max * o2;
+    let mut a_slots = Slots::new(
+        pinned::<f64>(budget, a_len, "a batch's occupied pairs")?,
+        pinned::<f64>(budget, a_len, "a batch's occupied pairs")?,
+    );
+    let mut a_meta: [Option<(usize, usize)>; 2] = [None, None];
+    let mut cell_slots = Slots::new(
+        pinned::<i32>(budget, SLOT, "a ring slot of cells")?,
+        pinned::<i32>(budget, SLOT, "a ring slot of cells")?,
+    );
     lap("stage records, size the batches", &mut stages);
 
-    // Phase one, a batch of B's rows at a time: u = B vec D into d's
-    // slice, and the batch's occupied pairs A_Q,ij = (C_occᵀ B_Q C_occ)_ij,
-    // scattered into the host's naux × nocc² at P + naux (i + nocc j).
-    let col_of = b_columns(x);
-    let n_col = x.dims.n_col;
+    // Phase one, a batch of B's rows at a time: each chunk of its packed
+    // rows copied into a slot, uploaded and gathered into the squares on
+    // the ring; then u = B vec D into d's slice, and the batch's occupied
+    // pairs A_Q,ij = (C_occᵀ B_Q C_occ)_ij, downloaded on the ring and
+    // scattered into the host's naux × nocc² at P + naux (i + nocc j)
+    // while the next batch runs.
     let mut hc = vec![0.0f64; naux * o2];
-    let rows_per_chunk = (STAGE / n2).max(1);
-    for batch in &batches {
+    let scatter = |hc: &mut [f64], a: &[f64], p0: usize, rows: usize| {
+        hc.par_chunks_mut(naux).enumerate().for_each(|(col, hcol)| {
+            hcol[p0..p0 + rows].copy_from_slice(&a[rows * col..][..rows]);
+        });
+    };
+    let mut turn = 0usize;
+    for (k, batch) in batches.iter().enumerate() {
         let (p0, rows) = (batch.funcs.start, batch.funcs.len());
         let r = rows as i32;
         // B's squares, Q-slowest: B_Q at (Q - p0) nao², (m + nao n).
         for q0 in (p0..p0 + rows).step_by(rows_per_chunk) {
             let count = rows_per_chunk.min(p0 + rows - q0);
-            stage[..count * n2]
-                .par_chunks_mut(n2)
-                .enumerate()
-                .for_each(|(k, out)| {
-                    let row = &x.b_packed[(q0 + k) * n_col..][..n_col];
-                    for (v, &col) in out.iter_mut().zip(&col_of) {
-                        *v = row[col];
-                    }
-                });
-            let mut dst = part_mut(&mut sq, (q0 - p0) * n2, count * n2);
-            stage = gpu.stream().upload(&mut dst, stage)?.sync()?;
+            let s = turn % 2;
+            turn += 1;
+            let (mut packed, tables) = slots.take(s)?;
+            packed[..count * n_col].copy_from_slice(&x.b_packed[q0 * n_col..][..count * n_col]);
+            let wait = on_ring(&ring[s], gpu.stream(), |st| {
+                let mut dst = part_mut(&mut packed_dev, 0, count * n_col);
+                let up = st.upload(&mut dst, packed)?;
+                let mut slab = part_mut(&mut sq, (q0 - p0) * n2, count * n2);
+                let tab = packed_gather(
+                    st,
+                    (nao, n_col, count),
+                    tables,
+                    &mut tables_dev,
+                    &weights,
+                    &part(&packed_dev, 0, count * n_col),
+                    &mut slab,
+                )?;
+                up.join(tab)
+            })?;
+            slots.send(s, Box::new(move || wait.sync()));
         }
         let squares = part(&sq, 0, rows * n2);
         gpu.gemv(
@@ -840,11 +927,27 @@ pub fn two_electron(
             i64::from(r) * i64::from(o),
             o,
         )?;
-        let pairs = part(&ab, 0, rows * o2);
-        stage = gpu.stream().download(stage, &pairs)?.sync()?;
-        hc.par_chunks_mut(naux).enumerate().for_each(|(col, hcol)| {
-            hcol[p0..p0 + rows].copy_from_slice(&stage[rows * col..][..rows]);
-        });
+        // This batch's A down on the ring; the one before it scattered on
+        // the host meanwhile.
+        let s = k % 2;
+        let a_host = a_slots.take(s)?;
+        let wait = on_ring(&ring[s], gpu.stream(), |st| {
+            st.download(a_host, &part(&ab, 0, rows * o2))
+        })?;
+        a_slots.send(s, Box::new(move || wait.sync()));
+        a_meta[s] = Some((p0, rows));
+        if let Some((pp, pr)) = a_meta[1 - s].take() {
+            let a = a_slots.take(1 - s)?;
+            scatter(&mut hc, &a, pp, pr);
+            a_slots.put(1 - s, a);
+        }
+    }
+    for (s, meta) in a_meta.iter_mut().enumerate() {
+        if let Some((pp, pr)) = meta.take() {
+            let a = a_slots.take(s)?;
+            scatter(&mut hc, &a, pp, pr);
+            a_slots.put(s, a);
+        }
     }
     lap("pass one: B, u, the occupied pairs", &mut stages);
 
@@ -863,14 +966,18 @@ pub fn two_electron(
         q,
     )?;
     // c = L⁻ᵀ A, a chunk of (i, j) columns at a time, each independent;
-    // Wᴷ = c cᵀ summed over the chunks.
-    let cols = (sq.len() / naux).min(STAGE / naux).min(o2).max(1);
+    // Wᴷ = c cᵀ summed over the chunks. Through one slot, each copy
+    // waited for.
+    let (mut stage, tables0) = slots.take(0)?;
+    assert!(stage.len() >= naux, "a slot holds a column of c");
+    let cols = (sq.len() / naux).min(stage.len() / naux).min(o2).max(1);
     for (k, c0) in (0..o2).step_by(cols).enumerate() {
         let count = cols.min(o2 - c0);
         let k_i = count as i32;
         let host = &mut hc[naux * c0..naux * (c0 + count)];
         let mut chunk = part_mut(&mut sq, 0, naux * count);
-        stage = upload_chunked(gpu.stream(), stage, &mut chunk, host)?;
+        stage[..naux * count].copy_from_slice(host);
+        stage = gpu.stream().upload(&mut chunk, stage)?.sync()?;
         gpu.trsm(
             LEFT, LOWER, OP_T, NON_UNIT, q, k_i, 1.0, &l, q, &mut chunk, q,
         )?;
@@ -893,6 +1000,7 @@ pub fn two_electron(
         stage = gpu.stream().download(stage, &chunk)?.sync()?;
         host.copy_from_slice(&stage[..naux * count]);
     }
+    slots.put(0, (stage, tables0));
     let w_exchange = download(budget, gpu.stream(), &wk)?;
     drop((wk, l));
     let dv = download(budget, gpu.stream(), &fitted)?;
@@ -904,21 +1012,39 @@ pub fn two_electron(
     }
     lap("fit: d, c, Wᴶ, Wᴷ", &mut stages);
 
-    // Phase two, a batch of Γ's rows at a time: the batch's c up, its Γᴷ
-    // and Γᴶ built, its cells written and up, ssgeri3 over them.
+    // Phase two, a batch of Γ's rows at a time: the batch's c and cells
+    // written on the host and uploaded on the ring while the batch before
+    // runs, then its Γᴷ and Γᴶ built and ssgeri3 over its cells.
     let mut cells_host = Vec::new();
+    let mut cell_turn = 0usize;
     for batch in &batches {
         let (p0, rows) = (batch.funcs.start, batch.funcs.len());
         let r = rows as i32;
         // The batch's c, at Q + rows (i + nocc j).
-        stage[..rows * o2]
+        let s = turn % 2;
+        turn += 1;
+        let (mut c_host, tables) = slots.take(s)?;
+        c_host[..rows * o2]
             .par_chunks_mut(rows)
             .enumerate()
             .for_each(|(col, out)| out.copy_from_slice(&hc[naux * col + p0..][..rows]));
-        let mut dst = part_mut(&mut ab, 0, rows * o2);
-        stage = gpu.stream().upload(&mut dst, stage)?.sync()?;
-        let (launches, back) = tc.stage_cells(gpu.stream(), stage_i, &mut cells_host, batch)?;
-        stage_i = back;
+        let wait = on_ring(&ring[s], gpu.stream(), |st| {
+            st.upload(&mut part_mut(&mut ab, 0, rows * o2), c_host)
+        })?;
+        slots.send(s, Box::new(move || Ok((wait.sync()?, tables))));
+        // Its cells, a slot at a time.
+        let launches = tc.write_cells(&mut cells_host, batch);
+        for f0 in (0..cells_host.len()).step_by(SLOT) {
+            let count = SLOT.min(cells_host.len() - f0);
+            let s = cell_turn % 2;
+            cell_turn += 1;
+            let mut c_cells = cell_slots.take(s)?;
+            c_cells[..count].copy_from_slice(&cells_host[f0..f0 + count]);
+            let wait = on_ring(&ring[s], gpu.stream(), |st| {
+                st.upload(&mut part_mut(&mut tc.cells, f0, count), c_cells)
+            })?;
+            cell_slots.send(s, Box::new(move || wait.sync()));
+        }
         let d_rows = part(&fitted, p0, rows);
         // Y_(Q i),n = Σ_j c_Q,ij C_nj, at Q + rows i + rows nocc n.
         let build_k = |gpu: &mut GpuResources, sq: &mut DeviceBuf<f64>, xy: &mut DeviceBuf<f64>| {
@@ -988,9 +1114,12 @@ pub fn two_electron(
             build_j(gpu, &mut sq, 1.0)?;
             tc.add(gpu, &launches, rows, &part(&sq, 0, rows * n2), 0)?;
         }
-        // The cells' room is rewritten by the next batch: wait for these
-        // launches first.
-        gpu.stream().sync()?;
+    }
+    // Every copy in flight home before the ring's streams go.
+    for s in 0..2 {
+        drop(slots.take(s)?);
+        drop(cell_slots.take(s)?);
+        drop(a_slots.take(s)?);
     }
     let mut g = tc.finish(gpu, budget)?;
     lap("pass two: Γ, cells, ssgeri3", &mut stages);
