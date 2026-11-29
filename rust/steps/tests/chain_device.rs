@@ -251,6 +251,85 @@ fn several_gpus_give_benzenes_energy_on_one() {
     }
 }
 
+/// `[scf] stage_sync` reports the loop by stage: water on one GPU, on two
+/// logical ones, on those with the turn replicated, and its cation's
+/// doublet (ROHF), each run's `StageTimes` present and summing to the
+/// loop's wall time, and written to `timing.json` as `scf_stages`; without
+/// the key there is no report.
+///
+/// **The sum's bar is zero.** The stages are consecutive laps of one
+/// clock from the loop's start to its end (`StageTimes`): the turn's laps
+/// on gpu0's thread start where the pass's ended and the read's lap where
+/// they ended, so nothing of the wall time is outside a stage and nothing
+/// is counted twice; integer nanoseconds, so the sum is exact. The
+/// syncs move no number: each run's energy is the unmeasured run's at the
+/// energy bar. Each stage that enqueues device work every turn took some
+/// time; `broadcast` alone may be zero, on one GPU and when replicated.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn stage_sync_reports_the_turn_by_stage() {
+    let plain = converged(common::chain(WATER.0));
+    assert!(plain.plan.output(ScfStep).meter().stages.is_none());
+    let (closed, _) = energy(&plain);
+    let cation = |config: &mut Config| {
+        (config.molecule.charge, config.molecule.multiplicity) = (1, 2);
+    };
+    let mut open = common::chain(WATER.0);
+    cation(&mut open);
+    let (open, _) = energy(&converged(open));
+    for (devices, replicated, doublet) in [
+        (vec![0], false, false),
+        (vec![0, 0], false, false),
+        (vec![0, 0], true, false),
+        (vec![0, 0], true, true),
+    ] {
+        let mut config = common::chain(WATER.0);
+        config.resources.devices.clone_from(&devices);
+        let scf = config.scf.as_mut().unwrap();
+        (scf.stage_sync, scf.replicated) = (true, replicated);
+        if doublet {
+            cation(&mut config);
+        }
+        let run = converged(config);
+        let scf = run.plan.output(ScfStep);
+        let (e, expected) = (scf.energy(), if doublet { open } else { closed });
+        assert!((e - expected).abs() < ENERGY_BAR, "{e} against {expected}");
+        let meter = scf.meter();
+        let stages = meter.stages.expect("stage_sync reports the stages");
+        let sum: std::time::Duration = stages.each().iter().map(|(_, time)| *time).sum();
+        println!(
+            "devices {devices:?}, replicated {replicated}, doublet {doublet}: the loop took \
+             {:.3?} in {} turns: {:?}",
+            meter.wall,
+            scf.iterations(),
+            stages.each()
+        );
+        assert_eq!(sum, meter.wall, "the stages are the loop's wall time");
+        for (name, time) in stages.each() {
+            assert!(
+                name == "broadcast" || !time.is_zero(),
+                "stage '{name}' was timed"
+            );
+        }
+
+        let dir = std::env::temp_dir().join(format!(
+            "fb-steps-stage-sync-{}-{}{replicated}{doublet}",
+            std::process::id(),
+            devices.len()
+        ));
+        run.write(&dir).unwrap();
+        let timing: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("timing.json")).unwrap())
+                .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let written = &timing["scf_stages"];
+        assert_eq!(written["turns"], scf.iterations());
+        for (name, time) in stages.each() {
+            assert_eq!(written["stages"][name], time.as_nanos() as u64, "{name}");
+        }
+    }
+}
+
 /// Needs two GPUs. Benzene's whole SCF on devices 0 and 1, the turn
 /// replicated on both (`[scf] replicated`): the energy of the recorded one-GPU run, and each
 /// device's converged D gpu0's bit for bit, after every turn's J and K

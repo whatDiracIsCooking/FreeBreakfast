@@ -31,7 +31,11 @@ enqueues, so its `run` time is its enqueueing and whatever host waits it
 makes, and the device's share shows in the wrapper's sync. A step whose
 loop decides on the host carries its own meter in its `Output` (the SCF's
 `LoopMeter`: the loop's wall time, its host syncs and the time blocked in
-them, read from `Stream::sync_meter`). `Run::write` puts them on disk
+them, read from `Stream::sync_meter`; and, with `[scf] stage_sync`, that
+wall time by stage, `StageTimes`, each stage ended by a sync so its time is
+the device's, the J/K pass's stages every GPU's and the rest gpu0's:
+the binary prints each stage's mean over the turns, and `timing.json`
+carries their sums as `scf_stages`). `Run::write` puts them on disk
 after the run as `timing.json`, beside the products: the profile that
 built the binary, setup's, budget mode's and execute mode's times, and
 each step's `StepTime`, every time integer nanoseconds and each lock by

@@ -431,10 +431,20 @@ what a 128 MiB staging buffer holds.
   buffer 881 MiB, at 2 GiB and at any limit above.
 
 **The step-end sync on the SCF iteration.** The loop is one step, so the
-wrapper syncs once after it. `[scf] stage_sync` adds a sync of gpu0's stream
-where the iteration would end a step were it three: after the J/K build, after
-F with its energy and residual, after the DIIS step. Time per iteration, each
-run listed.
+wrapper syncs once after it. `[scf] stage_sync`, a measurement off by
+default, ends each stage of the turn in a sync of the streams it ran on and
+reports the loop's wall time by stage (`fb_steps::StageTimes`: the binary's
+`scf: the turn by stage` line, and `scf_stages` in `timing.json`): the J/K
+pass's broadcast of the densities, its contractions and its reduce, each to
+the slowest GPU's end; then F with its energy and residual, the DIIS step,
+the Roothaan step, the next density and the turn's read, on gpu0, under
+`[scf] replicated` too, where every GPU syncs its own stream and gpu0's
+times are the ones kept. The stages are consecutive laps of one clock, so
+they sum to the loop's wall time exactly. They do not see inside the pass,
+whose host copy, upload, gather and contraction overlap by design. The
+table below was measured when the key added three of these syncs, after the
+J/K build, after F with its energy and residual, and after the DIIS step:
+time per iteration, each run listed.
 
 | Run | Iterations | As built | With the three syncs |
 |---|---|---|---|

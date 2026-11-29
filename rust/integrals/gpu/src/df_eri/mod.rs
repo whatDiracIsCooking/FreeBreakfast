@@ -20,6 +20,7 @@
 //!   within [`EriManager::least_mem_per_gpu`] and the limit it is given
 //!   ([`DEFAULT_MEM_PER_GPU`] is `[eri] mem_per_gpu`'s default).
 //! - [`Density`]: what a pass contracts, D or a factor of it.
+//! - [`PassTimes`]: a timed pass's stages, a measurement.
 //!
 //! It runs inside a step's `run`, so the crate carries `fb-steps`' lint
 //! list (its `clippy.toml`): no host sync but a ring's and the screen's,
@@ -79,6 +80,18 @@ macro_rules! ring_wait {
     }};
 }
 
+/// The reason a timed pass's stage-end syncs carry.
+macro_rules! stage_wait {
+    ($gpu:expr) => {{
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "[scf] stage_sync, a measurement off by default, syncs a GPU's stream where a stage of the turn ends, so the stage's time is the device's (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
+        )]
+        let status = $gpu.stream().sync();
+        status
+    }};
+}
+
 mod builder;
 mod dims;
 mod layout;
@@ -86,7 +99,7 @@ mod manager;
 mod pass;
 
 pub use dims::{ClassDim, EriDims, for_each_pair};
-pub use manager::EriManager;
+pub use manager::{EriManager, PassTimes};
 
 /// The privileged GPU.
 pub(crate) const GPU0: usize = 0;

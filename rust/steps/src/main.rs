@@ -141,6 +141,21 @@ fn go() -> Status {
             meter.syncs,
             meter.blocked
         );
+        if let Some(stages) = meter.stages {
+            // `[scf] stage_sync`: each stage's mean over the turns, and
+            // the converged orbitals', once a loop.
+            let turn: Vec<String> = stages
+                .each()
+                .iter()
+                .filter(|(name, _)| *name != "publish")
+                .map(|(name, time)| format!("{name} {:.3?}", *time / builds))
+                .collect();
+            println!(
+                "scf: the turn by stage, the mean of {builds}: {}; publish {:.3?}, once",
+                turn.join(", "),
+                stages.publish
+            );
+        }
     }
     if has_localization {
         let local = run.plan.output(LocalizationStep);

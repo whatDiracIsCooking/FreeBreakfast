@@ -700,8 +700,12 @@ across the run's GPUs.
   the floor is the first J/K pass's width). With `[scf] replicated` the
   turn runs on every GPU and the read is still one, gpu0's; the other
   GPUs' streams are left to the wrapper's step-end sync. `[scf]
-  stage_sync`, a measurement off by default, syncs the stream of each GPU that runs the turn at the
-  three ends where an iteration would end a step were it three. Each
+  stage_sync`, a measurement off by default, syncs the stream of each GPU
+  a stage of the turn ran on where that stage ends, and times the stages:
+  every GPU's behind the J/K pass's contractions and behind its reduce
+  (`EriManager::build_jk` handed a `PassTimes`), and each GPU that runs
+  the turn behind F and the residual, the DIIS step, the Roothaan step and
+  the next density. Each
   such call carries an `allow` naming it; the SCF's read of its converged
   orbitals after its last enqueue is the solver-flag site.
 - **One handle set per GPU, under its lock.** `GpuResources` is a GPU's
