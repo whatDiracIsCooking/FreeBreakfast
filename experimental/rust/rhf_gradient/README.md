@@ -55,12 +55,16 @@ runs on rayon.
   it, as in `one_electron_combined`).
 - **The device half is `df_rhf.cpp`'s two-electron part, in two passes
   over the aux batches.** Copies go through a **ring** of two fork streams
-  (`fb-core-gpu`'s `ForkStream`), each with its pinned slots. A copy's
-  stream is forked from the compute stream before it and joined into it
-  after, so the copy follows every earlier read of its device room and
-  precedes every later use of its data. The host waits on a slot only
-  when it comes round again. So the host writes batch k+1's data while
-  the GPU runs batch k.
+  (`fb-core-gpu`'s `ForkStream`), one per **buffer parity**: batch k's
+  copies go on stream k mod 2 into room k mod 2 of each buffer the ring
+  writes. Stream b is *released* (forked from the compute stream) right
+  after the compute that last reads room b. It is *acquired* (joined into
+  the compute stream) right before the compute that reads what its copies
+  wrote. So batch k+1's uploads and gathers run on the GPU beside batch
+  k's compute, and still follow every read of their room. The host waits
+  on a pinned slot only when it comes round again, so it writes batch
+  k+1's data while the GPU runs batch k. With one batch, there is one
+  room and nothing to overlap.
   - *Pass one* reads B. Each chunk of a batch's packed rows (at most
     128 MiB) is copied as it is into a slot, uploaded, and spread into the
     squares B_Q on the ring by `fb-integrals-sys`'s `packed_gather`, the
@@ -102,15 +106,20 @@ runs on rayon.
 - **Memory.** Held whole on the device are L, Wᴷ (naux² each), d, D and C.
   On the host, besides the run's B, is the fitted occupied-pair array
   naux × nocc² (5.3 GB at gly20). A batch of r rows takes
-  r (nao² + nao nocc + nocc²) doubles on the device: the squares, which
-  later hold Γ and then c's column chunks; X, which later holds Y; and A,
-  which later holds c's rows. Its cells take more. The batch width is the
-  most rows what is free on the card holds, less the budget's margin
-  (`fb-core-gpu`'s `device_margin`), halved while the buffers are refused.
-  It is capped by the kernels' 32-bit index (r nao² < 2³¹) and by one
-  128 MiB pinned slot of A. Besides the batch, the device holds one chunk
-  of packed rows and the gather's tables. `--aux-rows N` (`df_rhf_gradient_batched`) caps it
-  further, and a batch is never narrower than the widest aux shell. Each
+  r (2 nao² + nao nocc + 2 nocc²) doubles on the device, plus two rooms of
+  its cells. The squares and A take two rooms each, one per parity,
+  because the ring writes them. The squares later hold Γ (room 0) and
+  then c's column chunks. A later holds c's rows. X, which later holds Y,
+  takes one room, since only the compute stream touches it. When every
+  row fits a single room of each buffer, it is one batch in one room
+  instead. The batch width is the most rows what is free on the card
+  holds, less the budget's margin (`fb-core-gpu`'s `device_margin`),
+  halved while the buffers are refused. It is capped by the kernels'
+  32-bit index (r nao² < 2³¹) and by one 128 MiB pinned slot of A.
+  Besides the batch, the device holds a chunk of packed rows and the
+  gather's tables in each room. `--aux-rows N`
+  (`df_rhf_gradient_batched`) caps it further, and a batch is never
+  narrower than the widest aux shell. Each
   device allocation is checked against what is free on the card at that
   moment: a `fb-core-gpu` ledger counts every byte it ever charged, freed
   or not, so each allocation takes a fresh one.
@@ -183,10 +192,19 @@ ring to the printed 1e-12. The sums over atoms stay below 5e-11.
   `ssgeri3` is the floor of this pass.
 - **The fit is FP64-bound.** The trsm and c cᵀ are each naux² nocc²
   operations, about 10 s each at gly20 on the 3080.
-- **The GPU's copies do not overlap its compute.** A ring copy is forked
-  from the compute stream, so it runs after the work enqueued before it.
-  What overlaps is the host's work with the GPU's. Overlapping copies with
-  compute would need a second room on the device for each buffer.
+- **Copies beside compute do not pay, so `--two-rooms` is off.** By
+  default a batch's uploads wait for the compute before them. Only the
+  host's work overlaps the GPU's, and A's downloads have a stream of
+  their own, so they run beside the next uploads. `--two-rooms`
+  (`df_rhf_gradient_batched(.., true)`) gives the ring's buffers a room
+  per batch parity, so batch k+1's uploads and gathers run on the GPU
+  beside batch k's compute. Measured on the same card, gly10 takes 20.6 s
+  in 10 batches with two rooms, against 20.4 s in 6 with one (main
+  20.4 s). The first two-room attempt took gly15 from 77.1 s to 78.7 s, in
+  43 batches against 22. Both passes are bound by the GPU's compute
+  (`ssgeri3`, the BLAS) and the copies are a small part of each, while
+  the second room halves the batch width. Every term agrees across the
+  modes to the printed 1e-12, and the reference tests run both.
 - **Correctness past the references** is checked only by the sum over
   atoms (translational invariance), and against the code before for gly5
   and gly10. No reference gradient exists for gly10 and up.

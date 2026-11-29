@@ -171,11 +171,13 @@ impl Converged {
 /// # Errors
 /// The device half's failures.
 pub fn df_rhf_gradient(x: &Converged, split: bool) -> Result<(Terms, Timing)> {
-    df_rhf_gradient_batched(x, split, None)
+    df_rhf_gradient_batched(x, split, None, false)
 }
 
 /// [`df_rhf_gradient`] with at most `aux_rows` aux functions in each of B's
-/// and Γ's batches, when given.
+/// and Γ's batches, when given; with `two_rooms`, two rooms of each buffer
+/// the copy ring writes, so a batch's copies run beside the batch before's
+/// compute ([`crate::device::Inputs::two_rooms`]).
 ///
 /// # Errors
 /// The device half's failures.
@@ -183,6 +185,7 @@ pub fn df_rhf_gradient_batched(
     x: &Converged,
     split: bool,
     aux_rows: Option<usize>,
+    two_rooms: bool,
 ) -> Result<(Terms, Timing)> {
     let eri = x.run.plan.output(EriStep);
     let b_packed = eri.b();
@@ -223,6 +226,7 @@ pub fn df_rhf_gradient_batched(
                 nocc,
                 d: &d,
                 aux_rows,
+                two_rooms,
             };
             let two = two_electron(&mut gpu, &budget, &inputs, split)?;
             Ok((two, metric, t0.elapsed()))
