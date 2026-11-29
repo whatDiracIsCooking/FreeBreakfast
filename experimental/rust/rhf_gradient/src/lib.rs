@@ -3,7 +3,7 @@
 //! derivatives (S, T, V) and the metric's (P|Q) are built on the host on
 //! rayon ([`host`]); everything that reads the fit, the metric's factor,
 //! `B`, the J and K weights, Γ and `d(mn|P)/dR` through FelizJueves's
-//! `geri3` kernels, on one GPU ([`device`]). [`gradient`] puts them
+//! `ssgeri3` kernels, on one GPU ([`device`]). [`gradient`] puts them
 //! together at a converged `fb-steps` DF-RHF run, and [`config`] writes
 //! that run's config.
 

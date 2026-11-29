@@ -1,5 +1,5 @@
-//! The host half, with no GPU: the Cartesian metric carried to the solid
-//! harmonics against `fb-integrals-host`'s, and each derivative against a
+//! The host half, with no GPU: the metric, its shell blocks carried to the
+//! solid harmonics, against `fb-integrals-host`'s, and each derivative against a
 //! central difference of `fb-integrals-host`'s own integrals, contracted
 //! with a fixed symmetric matrix, on a skew water.
 
@@ -112,11 +112,11 @@ const H: f64 = 1e-4;
 const BAR: f64 = 2e-7;
 
 #[test]
-fn the_cartesian_metric_is_the_host_metric() {
+fn the_metric_is_the_host_metric() {
     let m = water();
     let aux = auxiliary(&m);
     let n = aux.nao_sphe() as usize;
-    let mine = host::to_spherical(&aux, &host::metric_cartesian(&aux));
+    let mine = host::metric(&aux);
     let theirs = df_metric::metric(&aux);
     let mut worst: f64 = 0.0;
     for i in 0..n {
@@ -133,8 +133,7 @@ fn the_overlap_and_kinetic_derivatives_are_their_differences() {
     let basis = orbital(&m);
     let n = basis.nao_sphe() as usize;
     let w = recipe(n);
-    let wc = host::to_cartesian(&basis, &w);
-    let (gs, gt) = host::overlap_kinetic_gradient(&basis, &wc, &wc);
+    let (gs, gt) = host::overlap_kinetic_gradient(&basis, &w, &w);
     let fs = central(&m, H, |x| contract(&w, &s_overlap::overlap(&orbital(x)), n));
     let ft = central(&m, H, |x| contract(&w, &t_kinetic::kinetic(&orbital(x)), n));
     assert_close("dS", &gs, &fs, BAR);
@@ -147,8 +146,7 @@ fn the_potential_derivative_is_its_difference() {
     let basis = orbital(&m);
     let n = basis.nao_sphe() as usize;
     let w = recipe(n);
-    let wc = host::to_cartesian(&basis, &w);
-    let g = host::potential_gradient(&basis, &v_potential_en::point_charges(&m), &wc);
+    let g = host::potential_gradient(&basis, &v_potential_en::point_charges(&m), &w);
     let f = central(&m, H, |x| {
         let v = v_potential_en::potential_en(&orbital(x), &v_potential_en::point_charges(x));
         contract(&w, &v, n)
@@ -162,8 +160,7 @@ fn the_metric_derivative_is_its_difference() {
     let aux = auxiliary(&m);
     let n = aux.nao_sphe() as usize;
     let w = recipe(n);
-    let wc = host::to_cartesian(&aux, &w);
-    let g = host::metric_gradient(&aux, &[&wc]).remove(0);
+    let g = host::metric_gradient(&aux, &[&w]).remove(0);
     let f = central(&m, H, |x| {
         contract(&w, &df_metric::metric(&auxiliary(x)), n)
     });

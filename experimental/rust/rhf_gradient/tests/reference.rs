@@ -76,7 +76,7 @@ fn check(name: &str) {
     };
     let converged = fb_rhf_gradient::gradient::Converged::take(r).unwrap();
     let (g, t) = fb_rhf_gradient::gradient::df_rhf_gradient(&converged, true).unwrap();
-    // The fused pass, one geri3 over Γᴶ + Γᴷ: only the sum and the total.
+    // The fused pass, one ssgeri3 over Γᴶ + Γᴷ: only the sum and the total.
     let (fused, _) = fb_rhf_gradient::gradient::df_rhf_gradient(&converged, false).unwrap();
     let terms = case["terms"].clone();
     let mut report = format!("{name}: E - E_pyscf = {de:.2e}");

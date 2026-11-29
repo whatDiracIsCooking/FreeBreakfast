@@ -10,18 +10,19 @@
 //!   gemm, a strided-batched gemm and a trsm), its back-transform
 //!   `Y_P,in = Σ_j c_P,ij C_nj` (a gemm), `Γᴷ_Pnm = -2 Σ_i Y_P,in C_mi` (a
 //!   strided-batched gemm) and `Wᴷ = c cᵀ` (a gemm).
-//! - **(mn|P)'s derivative.** Γ carried to the Cartesian AOs on all three
-//!   indices (three gemms), then FelizJueves's `geri3<la, lb, lP>`, one
-//!   launch per class, each thread adding atomically into one `n_atom × 3`
-//!   G. The bra records are `fb-integrals-sys`'s `mmd_records`, formed on
-//!   the device from the shell table; the cells are written on the host.
+//! - **(mn|P)'s derivative.** The spherical Γ as it is built, read by
+//!   FelizJueves's `ssgeri3<la, lb, lP>`, one launch per class, each thread
+//!   carrying its cell's Γ block to the Cartesian functions in registers
+//!   and adding atomically into one `n_atom × 3` G. The bra records are
+//!   `fb-integrals-sys`'s `mmd_records`, formed on the device from the
+//!   shell table; the cells are written on the host.
 //!
 //! `Wᴶ` and `Wᴷ` come back to the host, whose `(P|Q)` derivative contracts
 //! them ([`crate::host::metric_gradient`]).
 
 use std::ffi::c_void;
 
-use fb_basis::{BasisSet, spherical_transform_matrix};
+use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Backing, Caps, DeviceBuf, Ledger, PinnedBuf, Plain};
 use fb_core_gpu::device::{
@@ -82,7 +83,7 @@ pub struct TwoElectron {
 /// The three-centre half, `n_atom × 3`.
 pub enum Eri3 {
     /// Coulomb's and exchange's apart, `Σ Γᴶ d(mn|P)/dR` and
-    /// `Σ Γᴷ d(mn|P)/dR`: two `geri3` passes.
+    /// `Σ Γᴷ d(mn|P)/dR`: two `ssgeri3` passes.
     Split {
         /// `Σ Γᴶ d(mn|P)/dR`.
         coulomb: Vec<f64>,
@@ -249,13 +250,11 @@ fn i32_of(n: usize, what: &str) -> Result<i32> {
 }
 
 /// The three-centre derivative's staging, formed once and read by every
-/// contraction: the records, the cells, U and the Cartesian scratch.
+/// contraction: the records, the cells and the spherical Γ.
 struct ThreeCenter {
     n_atom: usize,
-    n_c: usize,
-    n_s: usize,
-    naux_c: usize,
-    naux_s: usize,
+    nao: usize,
+    naux: usize,
     n_aux_rec: usize,
     aux: DeviceBuf<f64>,
     /// Per class: (la, lb, n_rec, its 13-field records).
@@ -263,13 +262,8 @@ struct ThreeCenter {
     /// Every launch, `(class, lp, first cell, cells)`, and the cells.
     launches: Vec<(usize, i32, usize, usize)>,
     cells: DeviceBuf<i32>,
-    u: DeviceBuf<f64>,
-    u_aux: DeviceBuf<f64>,
-    cart: DeviceBuf<f64>,
-    /// The spherical Γ in its head (`naux_s n_s²`), which the aux index's
-    /// gemm consumes; then the Cartesian transform's middle step
-    /// (`naux_c n_c n_s`, never smaller).
-    work: DeviceBuf<f64>,
+    /// The spherical Γ, `naux nao²`, `P + naux (m + nao n)`.
+    gamma: DeviceBuf<f64>,
     g: DeviceBuf<f64>,
 }
 
@@ -291,12 +285,14 @@ impl ThreeCenter {
         let d = x.dims;
         for s in basis.shells() {
             if s.angular_momentum() > 3 {
-                return Err(Error::unsupported("geri3 covers orbital shells through f"));
+                return Err(Error::unsupported(
+                    "ssgeri3 covers orbital shells through f",
+                ));
             }
         }
         for s in aux.shells() {
             if s.angular_momentum() > 6 {
-                return Err(Error::unsupported("geri3 covers aux shells through i"));
+                return Err(Error::unsupported("ssgeri3 covers aux shells through i"));
             }
         }
 
@@ -411,9 +407,9 @@ impl ThreeCenter {
                             rec_begin[k + 1],
                             aux_rec[s],
                             aux_rec[s + 1],
-                            basis.ao_offset_cart(bra) as i32,
-                            basis.ao_offset_cart(ket) as i32,
-                            aux.ao_offset_cart(s as u32) as i32,
+                            basis.ao_offset_sphe(bra) as i32,
+                            basis.ao_offset_sphe(ket) as i32,
+                            aux.ao_offset_sphe(s as u32) as i32,
                             atom_of[bra as usize],
                             atom_of[ket as usize],
                             aux_atom[s],
@@ -436,28 +432,17 @@ impl ThreeCenter {
         }
         let cells = upload(budget, stream, &h_cells)?;
 
-        let (n_c, n_s) = (basis.nao_cart() as usize, basis.nao_sphe() as usize);
-        let (naux_c, naux_s) = (aux.nao_cart() as usize, aux.nao_sphe() as usize);
-        i32_of(naux_c * n_c * n_c, "the Cartesian Γ's naux nao²")?;
-        let mut h_u = vec![0.0; n_c * n_s];
-        spherical_transform_matrix(basis, &mut h_u);
-        let mut h_u_aux = vec![0.0; naux_c * naux_s];
-        spherical_transform_matrix(aux, &mut h_u_aux);
+        let (nao, naux) = (basis.nao_sphe() as usize, aux.nao_sphe() as usize);
         Ok(ThreeCenter {
             n_atom: basis.natoms() as usize,
-            n_c,
-            n_s,
-            naux_c,
-            naux_s,
+            nao,
+            naux,
             n_aux_rec,
             aux: aux_dev,
             classes,
             launches,
             cells,
-            u: upload(budget, stream, &h_u)?,
-            u_aux: upload(budget, stream, &h_u_aux)?,
-            cart: device::<f64>(budget, naux_c * n_c * n_c, "the Cartesian Γ")?,
-            work: device::<f64>(budget, naux_c * n_c * n_s, "the Cartesian transform")?,
+            gamma: device::<f64>(budget, naux * nao * nao, "Γ")?,
             g: device::<f64>(budget, 3 * basis.natoms() as usize, "G")?,
         })
     }
@@ -465,68 +450,13 @@ impl ThreeCenter {
     /// Where the caller writes the spherical Γ, `P + naux (m + nao n)`,
     /// before [`Self::gradient`].
     fn gamma(&mut self) -> PartMut<'_, f64> {
-        part_mut(&mut self.work, 0, self.naux_s * self.n_s * self.n_s)
+        part_mut(&mut self.gamma, 0, self.naux * self.nao * self.nao)
     }
 
     /// `Σ_mnP Γ_mnP d(mn|P)/dR`, `n_atom × 3`, for the spherical Γ the
-    /// caller wrote at [`Self::gamma`], which this consumes.
+    /// caller wrote at [`Self::gamma`]. Γ is symmetric in `m` and `n`, so
+    /// the kernels' `(m n_ao + n) n_aux + P` reads it as written.
     fn gradient(&mut self, gpu: &mut GpuResources, budget: &Mem) -> Result<Vec<f64>> {
-        let (n_c, n_s) = (self.n_c as i32, self.n_s as i32);
-        let (qc, qs) = (self.naux_c as i32, self.naux_s as i32);
-        // The aux index: cart = U_aux Γ, naux_c × n_s².
-        let gamma = part(&self.work, 0, self.naux_s * self.n_s * self.n_s);
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            qc,
-            n_s * n_s,
-            qs,
-            1.0,
-            &self.u_aux,
-            qc,
-            &gamma,
-            qs,
-            0.0,
-            &mut self.cart,
-            qc,
-        )?;
-        // The second AO index, per spherical first: (naux_c × n_s) Uᵀ.
-        gpu.gemm_strided_batched(
-            OP_N,
-            OP_T,
-            qc,
-            n_c,
-            n_s,
-            1.0,
-            &self.cart,
-            qc,
-            i64::from(qc) * i64::from(n_s),
-            &self.u,
-            n_c,
-            0,
-            0.0,
-            &mut self.work,
-            qc,
-            i64::from(qc) * i64::from(n_c),
-            n_s,
-        )?;
-        // The first: the (naux_c n_c) × n_s view times Uᵀ, into the
-        // kernels' (m n_ao + n) n_aux + P.
-        gpu.gemm(
-            OP_N,
-            OP_T,
-            qc * n_c,
-            n_c,
-            n_s,
-            1.0,
-            &self.work,
-            qc * n_c,
-            &self.u,
-            n_c,
-            0.0,
-            &mut self.cart,
-            qc * n_c,
-        )?;
         let stream = gpu.stream();
         stream.zero(&mut self.g)?;
         for &(c, lp, first, count) in &self.launches {
@@ -536,9 +466,10 @@ impl ThreeCenter {
             // SAFETY: every pointer is a live device buffer of the length
             // the kernel reads: the class's 13 × n_rec records, the aux's
             // 5 × n_aux_rec, the launch's 10 × count cells (each index in
-            // them within the records, the AOs and the atoms, as written
-            // above), the Cartesian Γ of naux_c n_c², and G of 3 n_atom; all
-            // on this stream, which orders the launch after their writes.
+            // them within the records, the spherical AOs and the atoms, as
+            // written above), the spherical Γ of naux nao², and G of
+            // 3 n_atom; all on this stream, which orders the launch after
+            // their writes.
             let status = unsafe {
                 fb_rhf_gradient_three_center_class(
                     stream.raw(),
@@ -551,16 +482,16 @@ impl ThreeCenter {
                     self.aux.as_ptr(),
                     count as i32,
                     cells.as_ptr(),
-                    n_c,
-                    qc,
+                    self.nao as i32,
+                    self.naux as i32,
                     self.n_atom as i32,
-                    self.cart.as_ptr(),
+                    self.gamma.as_ptr(),
                     g,
                 )
             };
             if status != 0 {
                 return Err(Error::gpu(format!(
-                    "geri3<{la}, {lb}, {lp}>: launch status {status}"
+                    "ssgeri3<{la}, {lb}, {lp}>: launch status {status}"
                 )));
             }
         }
@@ -596,8 +527,8 @@ pub fn two_electron(
     );
 
     // Phase one, with B on the device: everything B is read for, then B
-    // goes. Phase two, with the Cartesian Γ and its scratch: the two
-    // three-centre contractions.
+    // goes. Phase two, with the spherical Γ: the three-centre
+    // contractions.
     let mut stages = Vec::new();
     let mut clock = std::time::Instant::now();
     let mut lap = |name: &'static str, stages: &mut Vec<_>| {
@@ -786,17 +717,17 @@ pub fn two_electron(
     let eri3 = if split {
         build_j(gpu, &mut stage, 0.0)?;
         let coulomb = stage.gradient(gpu, budget)?;
-        lap("Γᴶ: Cartesian + geri3", &mut stages);
+        lap("Γᴶ: ssgeri3", &mut stages);
         build_k(gpu, &mut stage)?;
         let exchange = stage.gradient(gpu, budget)?;
-        lap("Γᴷ: build, Cartesian + geri3", &mut stages);
+        lap("Γᴷ: build, ssgeri3", &mut stages);
         Eri3::Split { coulomb, exchange }
     } else {
         // The gradient is linear in Γ: one pass over Γᴶ + Γᴷ.
         build_k(gpu, &mut stage)?;
         build_j(gpu, &mut stage, 1.0)?;
         let both = stage.gradient(gpu, budget)?;
-        lap("Γᴶ + Γᴷ: build, Cartesian + geri3", &mut stages);
+        lap("Γᴶ + Γᴷ: build, ssgeri3", &mut stages);
         Eri3::Fused(both)
     };
     Ok(TwoElectron {
