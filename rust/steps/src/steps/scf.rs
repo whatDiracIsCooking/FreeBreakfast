@@ -14,10 +14,24 @@
 //! convergence it solves once more on F as built, so the orbitals are
 //! those of the density the energy belongs to.
 //!
+//! **`[scf] replicated`: every GPU runs the turn.** Off by default, and
+//! then the loop is gpu0's alone. With it each GPU holds its own S, H, X
+//! and guess, its own C, ε and D, and its own scratch, one copy of the
+//! loop (the private `Replica`; without the key there is one, gpu0's):
+//! `build_jk` reads each GPU's factor where it is and leaves J and K on
+//! every GPU, and the rest of the turn is each GPU's own, in its thread
+//! of a [`fan_out`]. The host's one read of a turn is gpu0's, and gpu0's
+//! C, ε and D go to the host at the end. The copies are the same bits:
+//! the same input bytes, the same J and K bits from one all-reduce, cards
+//! and libraries alike. gpu0's solver flags and its guess's rank
+//! therefore speak for every GPU; nothing resynchronizes the copies, and
+//! a test on two devices holds them equal (`tests/chain_device.rs`).
+//!
 //! **What is an `Output` and what is scratch.** C, the orbital energies, D
 //! and the energy outlive the `run`. F, J, K, the DIIS ring and syevd's
-//! work buffer die with it: one region of gpu0's scratch, laid out by
-//! [`layout`], and the host's reads one region of its pinned scratch.
+//! work buffer die with it: one region of the scratch of each GPU that
+//! runs the loop, laid out by [`layout`], and the host's reads one region
+//! of gpu0's pinned scratch.
 //!
 //! **K from a factor, every pass.** Every Roothaan step leaves the
 //! orbitals C of its `D = 2 C Cᵀ`, so every J/K pass is given C's occupied
@@ -52,14 +66,16 @@
 use std::time::{Duration, Instant};
 
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::budget::DeviceScratch;
 use fb_core_gpu::budget::{
     Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, LockId, ManagerId, Span,
 };
+use fb_core_gpu::device::PartMut;
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut, sync_meter, wwr_blas_operation,
     wwr_blas_side_mode,
 };
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out};
 use fb_integrals::df_eri::Density;
 use fb_recipes_sys::FB_DIIS_SOLVE_MAX_DIM;
 
@@ -105,13 +121,13 @@ macro_rules! turn_read {
     }};
 }
 
-/// `[scf] stage_sync`'s sync of gpu0's stream at a stage end.
+/// `[scf] stage_sync`'s sync of a GPU's stream at a stage end.
 macro_rules! stage_sync {
     ($on:expr, $gpu:expr) => {
         if $on {
             #[allow(
                 clippy::disallowed_methods,
-                reason = "[scf] stage_sync, a measurement off by default, syncs gpu0's stream where an iteration would end a step were it three (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
+                reason = "[scf] stage_sync, a measurement off by default, syncs a GPU's stream where an iteration would end a step were it three (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
             )]
             $gpu.stream().sync()?;
         }
@@ -142,9 +158,10 @@ pub struct ScfOutput {
     converged: bool,
     guess_rank: usize,
     meter: LoopMeter,
-    c: DeviceBuf<f64>,
-    epsilon: DeviceBuf<f64>,
-    d: DeviceBuf<f64>,
+    /// C, ε and D on each GPU that runs the loop, gpu0 first.
+    c: Vec<DeviceBuf<f64>>,
+    epsilon: Vec<DeviceBuf<f64>>,
+    d: Vec<DeviceBuf<f64>>,
     fock: Option<DeviceBuf<f64>>,
     c_host: HeapSlab<f64>,
     epsilon_host: HeapSlab<f64>,
@@ -208,9 +225,11 @@ impl ScfOutput {
         &self.d_host
     }
 
-    /// The density on gpu0, for a step that reads it there.
+    /// The density on each GPU, gpu0 first: gpu0's for a step that reads
+    /// it there, and every GPU's own, which the loop keeps the same bits
+    /// as gpu0's.
     #[must_use]
-    pub fn d_device(&self) -> &DeviceBuf<f64> {
+    pub fn d_device(&self) -> &[DeviceBuf<f64>] {
         &self.d
     }
 
@@ -225,11 +244,15 @@ impl ScfOutput {
     }
 }
 
-/// The step's one layout on gpu0 and its pinned reads: `mem_budget`
-/// declares its bytes, `run` carves its spans.
+/// The step's one layout, on each GPU that runs the loop, and its pinned
+/// ends: `mem_budget` declares its bytes, `run` carves its spans. The
+/// pinned layout opens with what every such GPU uploads from, an open
+/// shell's identity; the rest is gpu0's reads.
 struct ScfLayout {
     device_bytes: usize,
     pinned_bytes: usize,
+    /// The pinned bytes of a GPU that is not gpu0: the layout's head.
+    replica_pinned_bytes: usize,
     j: Span<f64>,
     k: Span<f64>,
     f: Span<f64>,
@@ -253,6 +276,7 @@ struct ScfLayout {
     h_epsilon: Span<f64>,
     h_d: Span<f64>,
     h_w: Span<f64>,
+    h_open_info: Span<i32>,
     open: Option<OpenSpans>,
 }
 
@@ -262,6 +286,8 @@ struct ScfLayout {
 fn layout(n: usize, cap: usize, lwork: usize, open: Option<usize>) -> ScfLayout {
     let n2 = n * n;
     let (mut dev, mut pin) = (Layout::new(), Layout::new());
+    let h_identity = open.map(|_| pin.span(n2));
+    let replica_pinned_bytes = pin.bytes();
     ScfLayout {
         j: dev.span(n2),
         k: dev.span(n2),
@@ -286,9 +312,11 @@ fn layout(n: usize, cap: usize, lwork: usize, open: Option<usize>) -> ScfLayout 
         h_epsilon: pin.span(n),
         h_d: pin.span(n2),
         h_w: pin.span(n),
-        open: open.map(|m| OpenSpans::new(&mut dev, &mut pin, n, m)),
+        h_open_info: pin.span(1),
+        open: (open.zip(h_identity)).map(|(m, h)| OpenSpans::new(&mut dev, h, n, m)),
         device_bytes: dev.bytes(),
         pinned_bytes: pin.bytes(),
+        replica_pinned_bytes,
     }
 }
 
@@ -388,6 +416,343 @@ fn closed_density(
     gpu.gemm(OP_N, OP_T, ni, ni, occ, 2.0, c, ni, c, ni, 0.0, d, ni)
 }
 
+/// One GPU's copy of the loop: the matrices it reads, its C, ε and D of
+/// the `Output`, and its tenants of the step's scratch there.
+struct Replica<'a> {
+    s: &'a DeviceBuf<f64>,
+    h: &'a DeviceBuf<f64>,
+    x: &'a DeviceBuf<f64>,
+    c: &'a mut DeviceBuf<f64>,
+    epsilon: &'a mut DeviceBuf<f64>,
+    d: &'a mut DeviceBuf<f64>,
+    /// gpu0's alone: an open shell's published Fock matrix.
+    fock: Option<&'a mut DeviceBuf<f64>>,
+    j: DeviceScratch<'a, f64>,
+    k: DeviceScratch<'a, f64>,
+    f: DeviceScratch<'a, f64>,
+    f_star: DeviceScratch<'a, f64>,
+    f_ortho: DeviceScratch<'a, f64>,
+    error: DeviceScratch<'a, f64>,
+    t1: DeviceScratch<'a, f64>,
+    t2: DeviceScratch<'a, f64>,
+    scalars: DeviceScratch<'a, f64>,
+    iterates: DeviceScratch<'a, f64>,
+    residuals: DeviceScratch<'a, f64>,
+    gram: DeviceScratch<'a, f64>,
+    coefficients: DeviceScratch<'a, f64>,
+    work: DeviceScratch<'a, f64>,
+    info: DeviceScratch<'a, i32>,
+    singular: DeviceScratch<'a, i32>,
+    open: Option<Open<'a>>,
+}
+
+/// What the host decided for one turn, the same on every GPU.
+#[derive(Clone, Copy)]
+struct Turn {
+    n: usize,
+    n_alpha: usize,
+    n_beta: usize,
+    /// What the turn's J/K pass was given.
+    pass: Pass,
+    /// The DIIS ring's column this turn's pair takes, the pairs held
+    /// after it, the ring's size and the residual's scale.
+    slot: usize,
+    held_pairs: usize,
+    cap: usize,
+    scale: f64,
+    stage_sync: bool,
+}
+
+impl Replica<'_> {
+    /// The guess's eigensolve, `D = U diag(w) Uᵀ`: D into the carried
+    /// density, U over t1 and w into the orbital energies, which the first
+    /// Roothaan step overwrites.
+    fn guess_eigen(&mut self, gpu: &mut GpuResources, n: usize, guess: &DeviceBuf<f64>) -> Status {
+        gpu.stream().copy_device(&mut *self.d, guess)?;
+        gpu.stream().copy_device(&mut self.t1, guess)?;
+        gpu.syevd(
+            n,
+            &mut self.t1,
+            &mut *self.epsilon,
+            &mut self.work,
+            &mut self.info,
+        )
+    }
+
+    /// The guess's factor from its eigensolve, over the last `rank`
+    /// eigenvalues, each above `floor`: `Y = U_tail diag((w/2)^(1/2))`
+    /// into C's first `rank` columns.
+    fn guess_factor(
+        &mut self,
+        gpu: &mut GpuResources,
+        n: usize,
+        rank: usize,
+        floor: f64,
+    ) -> Status {
+        let first = n - rank;
+        // In range: rank ≤ n, and n² fits an i32.
+        let (ni, ri) = (n as i32, rank as i32);
+        // (w/2)^(1/2) as (w/2) (w/2)^(-1/2), over the kept tail, in F's
+        // and t2's heads, then into ε's head; Y = U_tail diag of it,
+        // into C's first `rank` columns.
+        let tail = part(&*self.epsilon, first, rank);
+        let (mut half, mut root) = (
+            part_mut(&mut self.t2, 0, rank),
+            part_mut(&mut self.f, 0, rank),
+        );
+        gpu.geam(
+            OP_N, OP_N, ri, 1, 0.5, &tail, ri, 0.0, &tail, ri, &mut half, ri,
+        )?;
+        gpu.stream().copy_device(&mut root, &half)?;
+        gpu.inverse_sqrt(&mut root, 0.5 * floor)?;
+        let mut weights = part_mut(&mut *self.epsilon, 0, rank);
+        gpu.dgmm(LEFT, ri, 1, &half, ri, &root, &mut weights, ri)?;
+        gpu.dgmm(
+            RIGHT,
+            ni,
+            ri,
+            &part(&self.t1, first * n, n * rank),
+            ni,
+            &part(&*self.epsilon, 0, rank),
+            &mut part_mut(&mut *self.c, 0, n * rank),
+            ni,
+        )
+    }
+
+    /// The turn after its J/K pass, on the GPU's stream: F and its energy,
+    /// the residual and its norm, the DIIS step, and the Roothaan step on
+    /// the extrapolation, which leaves the next C and D.
+    fn turn(&mut self, gpu: &mut GpuResources, t: &Turn) -> Status {
+        let Replica {
+            s,
+            h,
+            x,
+            c,
+            epsilon,
+            d,
+            j,
+            k,
+            f,
+            f_star,
+            f_ortho,
+            error,
+            t1,
+            t2,
+            scalars,
+            iterates,
+            residuals,
+            gram,
+            coefficients,
+            work,
+            info,
+            singular,
+            open,
+            ..
+        } = self;
+        let (s, h, x) = (*s, *h, *x);
+        let (c, epsilon, d) = (&mut **c, &mut **epsilon, &mut **d);
+        let n = t.n;
+        // In range: mem_budget refused an n² past i32.
+        let (ni, n2) = (n as i32, n * n);
+        let n2i = n2 as i32;
+        stage_sync!(t.stage_sync, gpu);
+        if let Some(o) = open.as_mut() {
+            // Fa, Fb and their energy, then the Roothaan matrix, its
+            // scratch the pass's J and K and what the residual
+            // overwrites after it.
+            spin_fock(
+                gpu,
+                n,
+                t.pass,
+                h,
+                (&*j, &*k),
+                &*d,
+                o,
+                t2,
+                &mut part_mut(scalars, 0, 1),
+            )?;
+            roothaan_fock(
+                gpu,
+                n,
+                s,
+                [&o.fa, &o.fb, &o.da, &o.db, &o.identity],
+                RoothaanScratch {
+                    fc: j,
+                    fo_half: k,
+                    pc: &mut o.j2,
+                    po: &mut o.k2,
+                    pv: t1,
+                    a: f_ortho,
+                    work: t2,
+                },
+                f,
+            )?;
+        } else {
+            // F = H + J - K/2.
+            gpu.geam(OP_N, OP_N, ni, ni, 1.0, h, ni, 1.0, &*j, ni, t1, ni)?;
+            gpu.geam(OP_N, OP_N, ni, ni, 1.0, &*t1, ni, -0.5, &*k, ni, f, ni)?;
+            // E_electronic = tr(D (H + F)) / 2, a dot of two n² vectors.
+            gpu.geam(OP_N, OP_N, ni, ni, 1.0, h, ni, 1.0, &*f, ni, t1, ni)?;
+            gpu.gemv(
+                OP_T,
+                n2i,
+                1,
+                0.5,
+                &*t1,
+                n2i,
+                &*d,
+                0.0,
+                &mut part_mut(scalars, 0, 1),
+            )?;
+        }
+        // e = Xᵀ (F D S - S D F) X: with M = F D S, M - Mᵀ.
+        gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, &*f, ni, &*d, ni, 0.0, t1, ni)?;
+        gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, &*t1, ni, s, ni, 0.0, t2, ni)?;
+        gpu.geam(OP_N, OP_T, ni, ni, 1.0, &*t2, ni, -1.0, &*t2, ni, t1, ni)?;
+        gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, &*t1, ni, x, ni, 0.0, t2, ni)?;
+        gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, x, ni, &*t2, ni, 0.0, error, ni)?;
+        gpu.gemv(
+            OP_T,
+            n2i,
+            1,
+            1.0,
+            &*error,
+            n2i,
+            &*error,
+            0.0,
+            &mut part_mut(scalars, 1, 1),
+        )?;
+        stage_sync!(t.stage_sync, gpu);
+
+        // The DIIS step: F and the scaled residual into the ring's
+        // column, the Gram of the held residuals, the bordered solve,
+        // and F* = Σ c_i F_i.
+        let (slot, held_pairs) = (t.slot, t.held_pairs);
+        gpu.stream()
+            .copy_device(&mut part_mut(iterates, slot * n2, n2), &*f)?;
+        gpu.geam(
+            OP_N,
+            OP_N,
+            n2i,
+            1,
+            t.scale,
+            &*error,
+            n2i,
+            0.0,
+            &*error,
+            n2i,
+            &mut part_mut(residuals, slot * n2, n2),
+            n2i,
+        )?;
+        if held_pairs >= 2 {
+            // In range: held_pairs and cap are under the solve's 65.
+            let (m, ld) = (held_pairs as i32, t.cap as i32);
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                m,
+                m,
+                n2i,
+                1.0,
+                &part(&*residuals, 0, n2 * held_pairs),
+                n2i,
+                &part(&*residuals, 0, n2 * held_pairs),
+                n2i,
+                0.0,
+                gram,
+                ld,
+            )?;
+            gpu.diis_solve(held_pairs, t.cap, slot, &*gram, coefficients, singular)?;
+            gpu.gemv(
+                OP_N,
+                n2i,
+                m,
+                1.0,
+                &part(&*iterates, 0, n2 * held_pairs),
+                n2i,
+                &part(&*coefficients, 0, held_pairs),
+                0.0,
+                f_star,
+            )?;
+        } else {
+            gpu.stream().copy_device(f_star, &*f)?;
+            gpu.stream().zero(singular)?;
+        }
+        stage_sync!(t.stage_sync, gpu);
+
+        // The Roothaan step on the extrapolation: the next D.
+        roothaan(
+            gpu,
+            n,
+            Roothaan {
+                f: &*f_star,
+                x,
+                t: t1,
+                f_ortho,
+                epsilon,
+                work,
+                info,
+                c,
+            },
+        )?;
+        match open.as_mut() {
+            Some(o) => spin_densities(gpu, n, (t.n_alpha, t.n_beta), &*c, o, d),
+            None => closed_density(gpu, n, t.n_beta, &*c, d),
+        }
+    }
+
+    /// The converged turn's last work, on the GPU's stream: the orbitals
+    /// of F as built, not of the extrapolation, their density, and an open
+    /// shell's published open block and, on gpu0, PySCF's Fock matrix.
+    fn publish(&mut self, gpu: &mut GpuResources, t: &Turn) -> Status {
+        let n = t.n;
+        if let (Some(o), Some(fock)) = (self.open.as_ref(), self.fock.as_mut()) {
+            // PySCF's Roothaan matrix at this build's densities, from F
+            // as built and its Po, before either is overwritten.
+            pyscf_fock(
+                gpu,
+                n,
+                (&self.f, &o.k2),
+                o,
+                (&mut self.t1, &mut self.t2),
+                &mut **fock,
+            )?;
+        }
+        roothaan(
+            gpu,
+            n,
+            Roothaan {
+                f: &self.f,
+                x: self.x,
+                t: &mut self.t1,
+                f_ortho: &mut self.f_ortho,
+                epsilon: &mut *self.epsilon,
+                work: &mut self.work,
+                info: &mut self.info,
+                c: &mut *self.c,
+            },
+        )?;
+        match self.open.as_mut() {
+            Some(o) => {
+                let occ = (t.n_alpha, t.n_beta);
+                spin_densities(gpu, n, occ, &*self.c, o, &mut *self.d)?;
+                // Fc of this build is still in J's tenant.
+                canonical_open(
+                    gpu,
+                    n,
+                    occ,
+                    &self.j,
+                    o,
+                    &mut self.work,
+                    &mut *self.c,
+                    &mut *self.epsilon,
+                )
+            }
+            None => closed_density(gpu, n, t.n_beta, &*self.c, &mut *self.d),
+        }
+    }
+}
+
 impl Step<MainBus> for ScfStep {
     const NAME: &'static str = "scf";
     type Output = ScfOutput;
@@ -404,8 +769,6 @@ impl Step<MainBus> for ScfStep {
     }
 
     fn placement(_: &Shared) -> Placement {
-        // It calls an all-GPU method, so it is an all-GPU step, though its
-        // eigensolve runs on gpu0.
         Placement::AllGpus
     }
 
@@ -432,13 +795,26 @@ impl Step<MainBus> for ScfStep {
             None => shared.syevd_lwork(budget, n)?,
         };
         let l = layout(n, options.diis_history, lwork, m);
-        budget.scratch(GPU0, Kind::Device, l.device_bytes);
-        budget.scratch(GPU0, Kind::Pinned, l.pinned_bytes);
+        let replicas = shared.replicas();
+        for gpu in 0..replicas {
+            budget.scratch(gpu, Kind::Device, l.device_bytes);
+            let pinned = if gpu == GPU0 {
+                l.pinned_bytes
+            } else {
+                l.replica_pinned_bytes
+            };
+            if pinned > 0 {
+                budget.scratch(gpu, Kind::Pinned, pinned);
+            }
+        }
         // The manager and every GPU; the wrapper takes them in rank order.
         budget.locks(
             std::iter::once(LockId::Manager(ManagerId::Eri))
                 .chain((0..budget.gpus()).map(LockId::Gpu)),
         );
+        let on_each = |len: usize| -> Vec<DeviceBuf<f64>> {
+            (0..replicas).map(|gpu| budget.device(gpu, len)).collect()
+        };
         Ok(ScfOutput {
             energy: 0.0,
             residual: 0.0,
@@ -446,9 +822,9 @@ impl Step<MainBus> for ScfStep {
             converged: false,
             guess_rank: 0,
             meter: LoopMeter::default(),
-            c: budget.device(GPU0, n * n),
-            epsilon: budget.device(GPU0, n),
-            d: budget.device(GPU0, n * n),
+            c: on_each(n * n),
+            epsilon: on_each(n),
+            d: on_each(n * n),
             fock: m.map(|_| budget.device(GPU0, n * n)),
             c_host: budget.heap(n * n),
             epsilon_host: budget.heap(n),
@@ -472,12 +848,10 @@ impl Step<MainBus> for ScfStep {
             .scf
             .as_ref()
             .ok_or_else(|| Error::config("the scf step runs with [scf]"))?;
-        let (n, n_occ) = (shared.dims.n_ao, shared.dims.n_beta);
+        let n = shared.dims.n_ao;
         let (n_alpha, n_beta) = (shared.dims.n_alpha, shared.dims.n_beta);
         let m = open_width(&shared.dims);
-        // In range: mem_budget refused an n² past i32.
-        let (ni, n2) = (n as i32, n * n);
-        let n2i = n2 as i32;
+        let n2 = n * n;
         let overlap = view.read(OverlapStep);
         let core = view.read(CoreHamiltonianStep);
         let orthogonalizer = view.read(OrthogonalizerStep);
@@ -485,6 +859,7 @@ impl Step<MainBus> for ScfStep {
         let (s, h, x) = (overlap.s(), core.h(), orthogonalizer.x());
 
         let cap = options.diis_history;
+        // gpu0's query, as mem_budget's: the cards of a run are alike.
         let lwork = match m {
             Some(m) => {
                 let gpu = held.gpu(GPU0);
@@ -492,36 +867,57 @@ impl Step<MainBus> for ScfStep {
             }
             None => held.gpu(GPU0).syevd_lwork(n)?,
         };
-        let mut l = layout(n, cap, lwork, m);
-        let dev = |span| scratch.device(GPU0, span);
-        let (mut j, mut k, mut f, mut f_star) = (dev(l.j), dev(l.k), dev(l.f), dev(l.f_star));
-        let (mut f_ortho, mut error, mut t1, mut t2) =
-            (dev(l.f_ortho), dev(l.error), dev(l.t1), dev(l.t2));
-        let mut scalars = dev(l.scalars);
-        let (mut iterates, mut residuals, mut gram, mut coefficients) = (
-            dev(l.iterates),
-            dev(l.residuals),
-            dev(l.gram),
-            dev(l.coefficients),
-        );
-        let mut work = dev(l.work);
-        let mut info = scratch.device(GPU0, l.info);
-        let mut singular = scratch.device(GPU0, l.singular);
-        // The turn's host ends, carved once and handed from `Pending` to
-        // `Pending`.
+        // Each GPU's copy of the loop, carved from its scratch.
+        let fresh = !out.converged;
+        let mut fock = out.fock.as_mut();
+        let mut replicas: Vec<Replica<'_>> = Vec::new();
+        let outputs = (out.c.iter_mut())
+            .zip(out.epsilon.iter_mut())
+            .zip(out.d.iter_mut());
+        for (g, ((c, epsilon), d)) in outputs.enumerate() {
+            let l = layout(n, cap, lwork, m);
+            let dev = |span| scratch.device(g, span);
+            replicas.push(Replica {
+                s: &s[g],
+                h: &h[g],
+                x: &x[g],
+                c,
+                epsilon,
+                d,
+                fock: fock.take(),
+                j: dev(l.j),
+                k: dev(l.k),
+                f: dev(l.f),
+                f_star: dev(l.f_star),
+                f_ortho: dev(l.f_ortho),
+                error: dev(l.error),
+                t1: dev(l.t1),
+                t2: dev(l.t2),
+                scalars: dev(l.scalars),
+                iterates: dev(l.iterates),
+                residuals: dev(l.residuals),
+                gram: dev(l.gram),
+                coefficients: dev(l.coefficients),
+                work: dev(l.work),
+                info: scratch.device(g, l.info),
+                singular: scratch.device(g, l.singular),
+                open: match l.open {
+                    Some(spans) => Some(Open::carve(held.gpu(g), scratch, spans, n)?),
+                    None => None,
+                },
+            });
+        }
+        // The turn's host ends, gpu0's, carved once and handed from
+        // `Pending` to `Pending`.
+        let l = layout(n, cap, lwork, m);
         let mut h_scalars = scratch.pinned(GPU0, l.h_scalars);
         let mut h_info = scratch.pinned(GPU0, l.h_info);
         let mut h_singular = scratch.pinned(GPU0, l.h_singular);
-        let mut open = match l.open.take() {
-            Some(spans) => Some(Open::carve(held.gpu(GPU0), scratch, spans, n)?),
-            None => None,
-        };
 
         // A fresh loop in the same buffers. The first run starts from the
         // guess and its factor; a replay from the C and D the last run left.
-        let fresh = !out.converged;
-        // The columns of `out.c` the next pass is given: the occupied
-        // orbitals of `out.d` after any Roothaan step, so on a replay from
+        // The columns of C the next pass is given: the occupied
+        // orbitals of D after any Roothaan step, so on a replay from
         // the start, and the guess's factor's rank on a fresh run's first.
         // An open shell's are its alpha factor's, its beta factor their
         // first `n_beta`; a closed shell's `n_alpha` is `n_beta`.
@@ -534,16 +930,16 @@ impl Step<MainBus> for ScfStep {
         };
         if fresh {
             let guess = view.read(GuessStep);
-            let gpu = held.gpu(GPU0);
-            // D = U diag(w) Uᵀ: U over t1, w into the orbital energies,
-            // which the first Roothaan step overwrites.
-            gpu.stream().copy_device(&mut out.d, guess.d())?;
-            gpu.stream().copy_device(&mut t1, guess.d())?;
-            gpu.syevd(n, &mut t1, &mut out.epsilon, &mut work, &mut info)?;
-            let on = gpu.stream();
+            let guess = guess.d();
+            let each: Vec<_> = (held.all_gpus().into_iter())
+                .zip(replicas.iter_mut())
+                .collect();
+            fan_out(each, |(gpu, r)| r.guess_eigen(gpu, n, &guess[gpu.gpu()]))?;
+            // gpu0's eigenvalues and flag decide the rank for every GPU.
+            let on = held.gpu(GPU0).stream();
             let (read_w, read_info) = (
-                on.download(scratch.pinned(GPU0, l.h_w), &out.epsilon)?,
-                on.download(h_info, &info)?,
+                on.download(scratch.pinned(GPU0, l.h_w), &*replicas[GPU0].epsilon)?,
+                on.download(h_info, &replicas[GPU0].info)?,
             );
             let h_w;
             (h_w, h_info) = turn_read!(read_w.join(read_info)?)?;
@@ -561,61 +957,32 @@ impl Step<MainBus> for ScfStep {
                     "scf: the guess density has no positive eigenvalue",
                 ));
             }
-            let first = n - rank;
-            let dropped: f64 = h_w[..first].iter().map(|w| w.abs()).sum();
+            let dropped: f64 = h_w[..n - rank].iter().map(|w| w.abs()).sum();
             log::info!(
                 "scf: the guess's factor: rank {rank} of {n}, the dropped eigenvalues' |w| \
                  summing to {dropped:.1e}"
             );
-            // In range: rank ≤ n, and n² fits an i32.
-            let ri = rank as i32;
-            // (w/2)^(1/2) as (w/2) (w/2)^(-1/2), over the kept tail, in F's
-            // and t2's heads, then into ε's head; Y = U_tail diag of it,
-            // into C's first `rank` columns.
-            let tail = part(&out.epsilon, first, rank);
-            let (mut half, mut root) = (part_mut(&mut t2, 0, rank), part_mut(&mut f, 0, rank));
-            gpu.geam(
-                OP_N, OP_N, ri, 1, 0.5, &tail, ri, 0.0, &tail, ri, &mut half, ri,
-            )?;
-            gpu.stream().copy_device(&mut root, &half)?;
-            gpu.inverse_sqrt(&mut root, 0.5 * floor)?;
-            let mut weights = part_mut(&mut out.epsilon, 0, rank);
-            gpu.dgmm(LEFT, ri, 1, &half, ri, &root, &mut weights, ri)?;
-            gpu.dgmm(
-                RIGHT,
-                ni,
-                ri,
-                &part(&t1, first * n, n * rank),
-                ni,
-                &part(&out.epsilon, 0, rank),
-                &mut part_mut(&mut out.c, 0, n * rank),
-                ni,
-            )?;
+            for (gpu, r) in held.all_gpus().into_iter().zip(replicas.iter_mut()) {
+                r.guess_factor(gpu, n, rank, floor)?;
+            }
             (cols, out.guess_rank) = (rank, rank);
         }
-        if let Some(o) = open.as_mut() {
+        if m.is_some() {
             // The spin densities of the first build: the guess's split
             // evenly, or the carried orbitals'.
-            let gpu = held.gpu(GPU0);
-            if fresh {
-                let guess = view.read(GuessStep);
-                gpu.geam(
-                    OP_N,
-                    OP_N,
-                    ni,
-                    ni,
-                    0.5,
-                    guess.d(),
-                    ni,
-                    0.0,
-                    guess.d(),
-                    ni,
-                    &mut o.da,
-                    ni,
-                )?;
-                gpu.stream().copy_device(&mut o.db, &o.da)?;
-            } else {
-                spin_densities(gpu, n, (n_alpha, n_beta), &out.c, o, &mut out.d)?;
+            // In range: mem_budget refused an n² past i32.
+            let ni = n as i32;
+            for (gpu, r) in held.all_gpus().into_iter().zip(replicas.iter_mut()) {
+                let Some(o) = r.open.as_mut() else { continue };
+                if fresh {
+                    // The guess's D, copied into the carried density.
+                    gpu.geam(
+                        OP_N, OP_N, ni, ni, 0.5, &*r.d, ni, 0.0, &*r.d, ni, &mut o.da, ni,
+                    )?;
+                    gpu.stream().copy_device(&mut o.db, &o.da)?;
+                } else {
+                    spin_densities(gpu, n, (n_alpha, n_beta), &*r.c, o, &mut *r.d)?;
+                }
             }
         }
         out.converged = false;
@@ -631,197 +998,55 @@ impl Step<MainBus> for ScfStep {
         loop {
             let (slot, held_pairs) = diis.advance();
             // J and K of the carried D, from its factor: the manager's, into
-            // this step's scratch.
-            match open.as_mut() {
+            // this step's scratch, on every GPU that runs the loop.
+            {
                 // An open shell's alpha and beta factors, in one pass.
-                Some(o) if pass == Pass::Both => eri.build_jk(
-                    &shared.dims.eri,
-                    &shared.basis,
-                    held,
-                    &[
-                        Density::Occupied(part(&out.c, 0, n * n_alpha), n_alpha),
-                        Density::Occupied(part(&out.c, 0, n * n_beta), n_beta),
-                    ],
-                    &mut [part_mut(&mut j, 0, n2), part_mut(&mut o.j2, 0, n2)],
-                    &mut [part_mut(&mut k, 0, n2), part_mut(&mut o.k2, 0, n2)],
-                )?,
-                _ => eri.build_jk(
-                    &shared.dims.eri,
-                    &shared.basis,
-                    held,
-                    &[Density::Occupied(part(&out.c, 0, n * cols), cols)],
-                    &mut [part_mut(&mut j, 0, n2)],
-                    &mut [part_mut(&mut k, 0, n2)],
-                )?,
+                let both = m.is_some() && pass == Pass::Both;
+                let densities = if both { 2 } else { 1 };
+                let mut d: Vec<Vec<Density<'_>>> = per_density(densities);
+                let mut j: Vec<Vec<PartMut<'_, f64>>> = per_density(densities);
+                let mut k: Vec<Vec<PartMut<'_, f64>>> = per_density(densities);
+                for r in &mut replicas {
+                    let c = &*r.c;
+                    j[0].push(part_mut(&mut r.j, 0, n2));
+                    k[0].push(part_mut(&mut r.k, 0, n2));
+                    match r.open.as_mut() {
+                        Some(o) if both => {
+                            d[0].push(Density::Occupied(part(c, 0, n * n_alpha), n_alpha));
+                            d[1].push(Density::Occupied(part(c, 0, n * n_beta), n_beta));
+                            j[1].push(part_mut(&mut o.j2, 0, n2));
+                            k[1].push(part_mut(&mut o.k2, 0, n2));
+                        }
+                        _ => d[0].push(Density::Occupied(part(c, 0, n * cols), cols)),
+                    }
+                }
+                eri.build_jk(&shared.dims.eri, &shared.basis, held, &d, &mut j, &mut k)?;
             }
-            let gpu = held.gpu(GPU0);
-            stage_sync!(options.stage_sync, gpu);
-            if let Some(o) = open.as_mut() {
-                // Fa, Fb and their energy, then the Roothaan matrix, its
-                // scratch the pass's J and K and what the residual
-                // overwrites after it.
-                spin_fock(
-                    gpu,
-                    n,
-                    pass,
-                    h,
-                    (&j, &k),
-                    &out.d,
-                    o,
-                    &mut t2,
-                    &mut part_mut(&mut scalars, 0, 1),
-                )?;
-                roothaan_fock(
-                    gpu,
-                    n,
-                    s,
-                    [&o.fa, &o.fb, &o.da, &o.db, &o.identity],
-                    RoothaanScratch {
-                        fc: &mut j,
-                        fo_half: &mut k,
-                        pc: &mut o.j2,
-                        po: &mut o.k2,
-                        pv: &mut t1,
-                        a: &mut f_ortho,
-                        work: &mut t2,
-                    },
-                    &mut f,
-                )?;
-            } else {
-                // F = H + J - K/2.
-                gpu.geam(OP_N, OP_N, ni, ni, 1.0, h, ni, 1.0, &j, ni, &mut t1, ni)?;
-                gpu.geam(OP_N, OP_N, ni, ni, 1.0, &t1, ni, -0.5, &k, ni, &mut f, ni)?;
-                // E_electronic = tr(D (H + F)) / 2, a dot of two n² vectors.
-                gpu.geam(OP_N, OP_N, ni, ni, 1.0, h, ni, 1.0, &f, ni, &mut t1, ni)?;
-                gpu.gemv(
-                    OP_T,
-                    n2i,
-                    1,
-                    0.5,
-                    &t1,
-                    n2i,
-                    &out.d,
-                    0.0,
-                    &mut part_mut(&mut scalars, 0, 1),
-                )?;
-            }
-            // e = Xᵀ (F D S - S D F) X: with M = F D S, M - Mᵀ.
-            gpu.gemm(
-                OP_N, OP_N, ni, ni, ni, 1.0, &f, ni, &out.d, ni, 0.0, &mut t1, ni,
-            )?;
-            gpu.gemm(
-                OP_N, OP_N, ni, ni, ni, 1.0, &t1, ni, s, ni, 0.0, &mut t2, ni,
-            )?;
-            gpu.geam(OP_N, OP_T, ni, ni, 1.0, &t2, ni, -1.0, &t2, ni, &mut t1, ni)?;
-            gpu.gemm(
-                OP_N, OP_N, ni, ni, ni, 1.0, &t1, ni, x, ni, 0.0, &mut t2, ni,
-            )?;
-            gpu.gemm(
-                OP_N, OP_N, ni, ni, ni, 1.0, x, ni, &t2, ni, 0.0, &mut error, ni,
-            )?;
-            gpu.gemv(
-                OP_T,
-                n2i,
-                1,
-                1.0,
-                &error,
-                n2i,
-                &error,
-                0.0,
-                &mut part_mut(&mut scalars, 1, 1),
-            )?;
-            stage_sync!(options.stage_sync, gpu);
-
-            // The DIIS step: F and the scaled residual into the ring's
-            // column, the Gram of the held residuals, the bordered solve,
-            // and F* = Σ c_i F_i.
-            gpu.stream()
-                .copy_device(&mut part_mut(&mut iterates, slot * n2, n2), &f)?;
-            gpu.geam(
-                OP_N,
-                OP_N,
-                n2i,
-                1,
-                diis.scale,
-                &error,
-                n2i,
-                0.0,
-                &error,
-                n2i,
-                &mut part_mut(&mut residuals, slot * n2, n2),
-                n2i,
-            )?;
-            if held_pairs >= 2 {
-                // In range: held_pairs and cap are under the solve's 65.
-                let (m, ld) = (held_pairs as i32, cap as i32);
-                gpu.gemm(
-                    OP_T,
-                    OP_N,
-                    m,
-                    m,
-                    n2i,
-                    1.0,
-                    &part(&residuals, 0, n2 * held_pairs),
-                    n2i,
-                    &part(&residuals, 0, n2 * held_pairs),
-                    n2i,
-                    0.0,
-                    &mut gram,
-                    ld,
-                )?;
-                gpu.diis_solve(
-                    held_pairs,
-                    cap,
-                    slot,
-                    &gram,
-                    &mut coefficients,
-                    &mut singular,
-                )?;
-                gpu.gemv(
-                    OP_N,
-                    n2i,
-                    m,
-                    1.0,
-                    &part(&iterates, 0, n2 * held_pairs),
-                    n2i,
-                    &part(&coefficients, 0, held_pairs),
-                    0.0,
-                    &mut f_star,
-                )?;
-            } else {
-                gpu.stream().copy_device(&mut f_star, &f)?;
-                gpu.stream().zero(&mut singular)?;
-            }
-            stage_sync!(options.stage_sync, gpu);
-
-            // The Roothaan step on the extrapolation: the next D.
-            roothaan(
-                gpu,
+            // The rest of the turn, each GPU its own.
+            let turn = Turn {
                 n,
-                Roothaan {
-                    f: &f_star,
-                    x,
-                    t: &mut t1,
-                    f_ortho: &mut f_ortho,
-                    epsilon: &mut out.epsilon,
-                    work: &mut work,
-                    info: &mut info,
-                    c: &mut out.c,
-                },
-            )?;
-            match open.as_mut() {
-                Some(o) => spin_densities(gpu, n, (n_alpha, n_beta), &out.c, o, &mut out.d)?,
-                None => closed_density(gpu, n, n_occ, &out.c, &mut out.d)?,
-            }
+                n_alpha,
+                n_beta,
+                pass,
+                slot,
+                held_pairs,
+                cap,
+                scale: diis.scale,
+                stage_sync: options.stage_sync,
+            };
+            let each: Vec<_> = (held.all_gpus().into_iter())
+                .zip(replicas.iter_mut())
+                .collect();
+            fan_out(each, |(gpu, r)| r.turn(gpu, &turn))?;
             (cols, pass) = (n_alpha, after_roothaan);
 
-            // The turn's read, after its last enqueue: E, ‖e‖² and the two
-            // flags, the three copies joined: one wait.
-            let on = gpu.stream();
+            // The turn's read, after its last enqueue: gpu0's E, ‖e‖² and
+            // two flags, the three copies joined: one wait.
+            let on = held.gpu(GPU0).stream();
             let (read_scalars, read_singular, read_info) = (
-                on.download(h_scalars, &scalars)?,
-                on.download(h_singular, &singular)?,
-                on.download(h_info, &info)?,
+                on.download(h_scalars, &replicas[GPU0].scalars)?,
+                on.download(h_singular, &replicas[GPU0].singular)?,
+                on.download(h_info, &replicas[GPU0].info)?,
             );
             ((h_scalars, h_singular), h_info) =
                 turn_read!(read_scalars.join(read_singular)?.join(read_info)?)?;
@@ -846,60 +1071,20 @@ impl Step<MainBus> for ScfStep {
             out.iterations = iteration;
 
             if converged {
-                if let (Some(o), Some(fock)) = (open.as_ref(), out.fock.as_mut()) {
-                    // PySCF's Roothaan matrix at this build's densities,
-                    // from F as built and its Po, before either is
-                    // overwritten.
-                    pyscf_fock(gpu, n, (&f, &o.k2), o, (&mut t1, &mut t2), fock)?;
-                }
-                // The orbitals of F as built, not of the extrapolation.
-                roothaan(
-                    gpu,
-                    n,
-                    Roothaan {
-                        f: &f,
-                        x,
-                        t: &mut t1,
-                        f_ortho: &mut f_ortho,
-                        epsilon: &mut out.epsilon,
-                        work: &mut work,
-                        info: &mut info,
-                        c: &mut out.c,
-                    },
-                )?;
-                match open.as_mut() {
-                    Some(o) => {
-                        spin_densities(gpu, n, (n_alpha, n_beta), &out.c, o, &mut out.d)?;
-                        // Fc of this build is still in J's tenant.
-                        canonical_open(
-                            gpu,
-                            n,
-                            (n_alpha, n_beta),
-                            &j,
-                            o,
-                            &mut work,
-                            &mut out.c,
-                            &mut out.epsilon,
-                        )?;
-                    }
-                    None => closed_density(gpu, n, n_occ, &out.c, &mut out.d)?,
-                }
-                let on = gpu.stream();
+                let each: Vec<_> = (held.all_gpus().into_iter())
+                    .zip(replicas.iter_mut())
+                    .collect();
+                fan_out(each, |(gpu, r)| r.publish(gpu, &turn))?;
+                let on = held.gpu(GPU0).stream();
+                let r0 = &replicas[GPU0];
                 let (h_c, h_epsilon, h_d) = (
-                    on.download(scratch.pinned(GPU0, l.h_c), &out.c)?,
-                    on.download(scratch.pinned(GPU0, l.h_epsilon), &out.epsilon)?,
-                    on.download(scratch.pinned(GPU0, l.h_d), &out.d)?,
+                    on.download(scratch.pinned(GPU0, l.h_c), &*r0.c)?,
+                    on.download(scratch.pinned(GPU0, l.h_epsilon), &*r0.epsilon)?,
+                    on.download(scratch.pinned(GPU0, l.h_d), &*r0.d)?,
                 );
-                let read_info = on.download(h_info, &info)?;
-                let read_open = match open.as_mut() {
-                    Some(o) => Some(
-                        on.download(
-                            o.h_info
-                                .take()
-                                .expect("the open flag's pinned end, read once"),
-                            &o.info,
-                        )?,
-                    ),
+                let read_info = on.download(h_info, &r0.info)?;
+                let read_open = match r0.open.as_ref() {
+                    Some(o) => Some(on.download(scratch.pinned(GPU0, l.h_open_info), &o.info)?),
                     None => None,
                 };
                 // The solver's flag, with the orbitals it vouches for, read
@@ -963,6 +1148,12 @@ impl Step<MainBus> for ScfStep {
             }
         }
     }
+}
+
+/// An empty list for each of a pass's `densities`: each density's
+/// operands, one per GPU.
+fn per_density<T>(densities: usize) -> Vec<Vec<T>> {
+    (0..densities).map(|_| Vec::new()).collect()
 }
 
 /// An open shell's singly occupied orbitals, `n_alpha - n_beta`; `None`

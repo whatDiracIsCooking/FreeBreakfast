@@ -220,6 +220,28 @@ ledger's `nan_fill`, the wrapper fills each lease's host regions with
 it is written, and its device regions on the step's stream
 (`Lease::fill_device`).
 
+**A replicated step declares its scratch on every GPU.** With `[scf]
+replicated` the SCF's turn runs whole on every GPU
+([`programming_model.md`](programming_model.md), "The MainBus and its
+steps"), so what is gpu0's without the key is every GPU's with it, each
+declared per GPU (`Budget::scratch(gpu, …)`, `Budget::device(gpu, …)`)
+and so a row of every GPU's column of the table:
+
+| Step | On every GPU, at `n` AOs | gpu0 alone |
+|---|---|---|
+| `overlap`, `core_hamiltonian`, `guess` | The `Output`, `n²` doubles each (S, H, the guess's D) | One pinned staging, uploaded to each |
+| `orthogonalizer` | X, `n²`; scratch: the eigenvectors and their scaled copy, `2 n²`, the eigenvalues and syevd's work buffer; one pinned flag | |
+| `scf` | C and D, `n²` each, and ε; scratch: J, K, F, F*, the orthogonal F, the residual and two temporaries, `8 n²`, the DIIS ring, `2 n² × [scf] diis_history`, and syevd's work buffer; an open shell's twelve tenants after them, and its identity's pinned source, `n²` | The pinned reads: the turn's scalars and flags, and C, ε and D on their way to the host; an open shell's published Fock matrix |
+
+At gly10's 734 AOs and a DIIS ring of 8 that is 30 `n²` doubles a GPU for
+the SCF and its inputs (its scratch 24, C and D, and S, H, X and the
+guess), 123 MiB, with the orthogonalizer's 26 MiB of scratch and syevd's
+work buffers, against the ERI buffer's 881 MiB there. A GPU that is not
+gpu0 holds no pinned scratch of a closed-shell SCF. The ERI buffer's
+tenants for a density's copy and its pinned host end go unused on a
+replicated pass; they stay in the one layout, which does not know its
+caller.
+
 ## Tenants of an Output's buffers
 
 A manager reuses its own buffers: its rings carve the same pinned staging

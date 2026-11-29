@@ -49,8 +49,6 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut, wwr_blas_operation,
 };
 
-use crate::steps::GPU0;
-
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
@@ -87,13 +85,12 @@ pub(crate) struct OpenSpans {
     w: Span<f64>,
     info: Span<i32>,
     h_identity: Span<f64>,
-    h_info: Span<i32>,
 }
 
 impl OpenSpans {
     /// The spans at `n` AOs and `m` singly occupied orbitals, placed after
-    /// what `dev` and `pin` already hold.
-    pub(crate) fn new(dev: &mut Layout, pin: &mut Layout, n: usize, m: usize) -> OpenSpans {
+    /// what `dev` already holds, with the identity's pinned source.
+    pub(crate) fn new(dev: &mut Layout, h_identity: Span<f64>, n: usize, m: usize) -> OpenSpans {
         let n2 = n * n;
         OpenSpans {
             fa: dev.span(n2),
@@ -108,8 +105,7 @@ impl OpenSpans {
             block: dev.span(m * m),
             w: dev.span(m),
             info: dev.span(1),
-            h_identity: pin.span(n2),
-            h_info: pin.span(1),
+            h_identity,
         }
     }
 }
@@ -128,13 +124,11 @@ pub(crate) struct Open<'l> {
     pub(crate) block: DeviceScratch<'l, f64>,
     pub(crate) w: DeviceScratch<'l, f64>,
     pub(crate) info: DeviceScratch<'l, i32>,
-    /// The flag's pinned end, until the read that takes it.
-    pub(crate) h_info: Option<fb_core_gpu::budget::PinnedScratch<'l, i32>>,
 }
 
 impl<'l> Open<'l> {
-    /// Carve `spans` from gpu0's lease and upload the `n × n` identity,
-    /// written on the host into its pinned tenant, on gpu0's stream. The
+    /// Carve `spans` from `gpu`'s lease and upload the `n × n` identity,
+    /// written on the host into its pinned tenant, on `gpu`'s stream. The
     /// copy's `Pending` is dropped: its host end is a tenant of the lease,
     /// whose bytes are the step's until the wrapper's step-end sync
     /// (`docs/gpu_layer.md`, "The v0.0.4 runtime"), and every later read of
@@ -148,9 +142,10 @@ impl<'l> Open<'l> {
         spans: OpenSpans,
         n: usize,
     ) -> fb_core::error_handling::Result<Open<'l>> {
-        let dev = |span| scratch.device(GPU0, span);
+        let g = gpu.gpu();
+        let dev = |span| scratch.device(g, span);
         let mut identity = dev(spans.identity);
-        let mut h_identity = scratch.pinned(GPU0, spans.h_identity);
+        let mut h_identity = scratch.pinned(g, spans.h_identity);
         h_identity.fill(0.0);
         h_identity.iter_mut().step_by(n + 1).for_each(|v| *v = 1.0);
         drop(gpu.stream().upload(&mut identity, h_identity)?);
@@ -166,8 +161,7 @@ impl<'l> Open<'l> {
             fc_c_open: dev(spans.fc_c_open),
             block: dev(spans.block),
             w: dev(spans.w),
-            info: scratch.device(GPU0, spans.info),
-            h_info: Some(scratch.pinned(GPU0, spans.h_info)),
+            info: scratch.device(g, spans.info),
         })
     }
 }
@@ -186,7 +180,7 @@ pub(crate) enum Pass {
 
 /// `Fa` and `Fb` into `o.fa` and `o.fb` from the pass's J and K (`j`, `k`,
 /// and `o.j2`, `o.k2` after [`Pass::Both`]), `t` scratch for `H + J`; and
-/// `tr(D H + Da Fa + Db Fb)/2` into `energy[0]`, on gpu0's stream.
+/// `tr(D H + Da Fa + Db Fb)/2` into `energy[0]`, on the GPU's stream.
 #[allow(
     clippy::too_many_arguments,
     reason = "the build's operands, each its own"
