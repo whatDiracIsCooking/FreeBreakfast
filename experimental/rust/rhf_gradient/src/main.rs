@@ -2,7 +2,7 @@
 //! molecule (Angstrom) through `fb-steps`, then its analytic gradient, each
 //! term printed per atom, with the time of each half and of each device
 //! stage. `--terms` splits the two-electron term into Coulomb and exchange,
-//! at the price of a second `geri3` pass.
+//! at the price of a second `ssgeri3` pass.
 
 use std::path::PathBuf;
 use std::time::Instant;

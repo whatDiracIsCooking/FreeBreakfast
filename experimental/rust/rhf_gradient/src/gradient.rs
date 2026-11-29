@@ -51,7 +51,7 @@ pub struct Terms {
 pub struct Timing {
     /// S, T and V's derivatives and the metric itself, on the host.
     pub host_one_electron: Duration,
-    /// The device thread: staging, the fit's algebra and both `geri3` passes.
+    /// The device thread: staging, the fit's algebra and both `ssgeri3` passes.
     pub device: Duration,
     /// The metric's derivative at the device's two weights, on the host.
     pub host_metric: Duration,
@@ -152,7 +152,7 @@ impl Converged {
 }
 
 /// The gradient at `x`, on its device. With `split`, the Coulomb and
-/// exchange terms apart, at the price of a second `geri3` pass (about half
+/// exchange terms apart, at the price of a second `ssgeri3` pass (about half
 /// the device's time); without, only their sum.
 ///
 /// # Errors
@@ -199,11 +199,9 @@ pub fn df_rhf_gradient(x: &Converged, split: bool) -> Result<(Terms, Timing)> {
             Ok((two, metric, t0.elapsed()))
         });
         let t0 = Instant::now();
-        let d_cart = host::to_cartesian(basis, &d);
-        let w_cart = host::to_cartesian(basis, &w);
-        let (gs, kinetic) = host::overlap_kinetic_gradient(basis, &w_cart, &d_cart);
+        let (gs, kinetic) = host::overlap_kinetic_gradient(basis, &w, &d);
         let overlap: Vec<f64> = gs.iter().map(|x| -x).collect();
-        let potential = host::potential_gradient(basis, &charges, &d_cart);
+        let potential = host::potential_gradient(basis, &charges, &d);
         let nuclear_repulsion = host::nuclear_repulsion_gradient(&charges);
         let host_time = t0.elapsed();
         (
@@ -218,9 +216,7 @@ pub fn df_rhf_gradient(x: &Converged, split: bool) -> Result<(Terms, Timing)> {
     timing.device_stages = two.stages.clone();
 
     let t0 = Instant::now();
-    let wj = host::to_cartesian(aux, &two.w_coulomb);
-    let wk = host::to_cartesian(aux, &two.w_exchange);
-    let metric_terms = host::metric_gradient(aux, &[&wj, &wk]);
+    let metric_terms = host::metric_gradient(aux, &[&two.w_coulomb, &two.w_exchange]);
     timing.host_metric = t0.elapsed();
     let metric_both = sum(&metric_terms[0], &metric_terms[1]);
     let (two_electron, coulomb, exchange) = match &two.eri3 {

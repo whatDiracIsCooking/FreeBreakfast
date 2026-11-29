@@ -1,7 +1,7 @@
 // The one C entry point of libfb_rhf_gradient_kernels.so: a launch of the
-// generated geri3<la, lb, lP> over one class's cells, as src/'s
-// gradient_launch.cu launches it (three_center_gradient_class), with the
-// vendor's last error as the status.
+// generated ssgeri3<la, lb, lP> over one class's cells, as src/'s
+// gradient_launch.cu launches its Cartesian geri3 (three_center_gradient_class),
+// with the vendor's last error as the status.
 
 #include "felizjueves/runtime.h"
 
@@ -11,7 +11,7 @@
 #include "block_params.h"
 #include "primitives.h"
 
-#include "geri3.h"
+#include "ssgeri3.h"
 
 namespace {
 
@@ -19,8 +19,8 @@ constexpr int32_t kMaxL = 3;    // the orbital shells' ladder, f
 constexpr int32_t kMaxAuxL = 6; // the aux shells', i
 constexpr int32_t kInvalid = -1;
 
-static_assert(sizeof(geri3_kernels) / sizeof(geri3_kernels[0]) == kMaxL + 1);
-static_assert(sizeof(geri3_kernels[0][0]) / sizeof(geri3_kernels[0][0][0]) == kMaxAuxL + 1);
+static_assert(sizeof(ssgeri3_kernels) / sizeof(ssgeri3_kernels[0]) == kMaxL + 1);
+static_assert(sizeof(ssgeri3_kernels[0][0]) / sizeof(ssgeri3_kernels[0][0][0]) == kMaxAuxL + 1);
 
 #if defined(__HIP__)
 using Stream = hipStream_t;
@@ -43,7 +43,9 @@ int32_t last_error() {
 /// beta: the mmd records); aux: 5 segments of n_aux_rec (the centre, the
 /// exponent, the weight); cells: 10 segments of n_cell int32s (the pair's
 /// record range, the aux shell's, off_a, off_b, off_p, atom_a, atom_b,
-/// atom_p). gamma is Cartesian, (m, n, P) at (m n_ao + n) n_aux + P.
+/// atom_p, each offset a spherical one). gamma is in real solid harmonics on
+/// all three indices, (m, n, P) at (m n_ao + n) n_aux + P, n_ao and n_aux the
+/// spherical counts.
 ///
 /// Returns 0, the vendor's launch error, or -1 for arguments no kernel
 /// takes.
@@ -59,7 +61,7 @@ extern "C" int32_t fb_rhf_gradient_three_center_class(
   const auto b = [&](const int32_t f) { return bra + (static_cast<size_t>(f) * n_bra_rec); };
   const auto a = [&](const int32_t f) { return aux + (static_cast<size_t>(f) * n_aux_rec); };
   const auto c = [&](const int32_t f) { return cells + (static_cast<size_t>(f) * n_cell); };
-  const auto kernel = geri3_kernels[la][lb][lp];
+  const auto kernel = ssgeri3_kernels[la][lb][lp];
   const uint32_t blocks =
       free_breakfast::math::idivup(static_cast<uint32_t>(n_cell), free_breakfast::kFourWarps);
   kernel<<<blocks, free_breakfast::kFourWarps, 0, static_cast<Stream>(stream)>>>(

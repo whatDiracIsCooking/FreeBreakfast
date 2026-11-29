@@ -1,7 +1,7 @@
 # libfb_rhf_gradient_kernels.so: the three-center DF gradient kernels
-# geri3<la, lb, lP> that FelizJueves emits (tools/emit/df_gradient_kernels.py),
-# compiled in place from src/'s committed copy -- src/ is frozen, so nothing
-# is forked here -- behind one C entry point, launch.cu's
+# ssgeri3<la, lb, lP> that FelizJueves emits with Gamma in real solid
+# harmonics on all three indices (emit.py, its units committed in
+# ssgeri3/), behind one C entry point, launch.cu's
 # fb_rhf_gradient_three_center_class. The crate's build.rs links it.
 #
 # A project of its own, as rust/'s is: it needs the vendor runtime,
@@ -18,7 +18,7 @@ endif()
 project(fb-rhf-gradient-kernels LANGUAGES CXX)
 
 set(_root "${CMAKE_CURRENT_SOURCE_DIR}/../../../..")
-set(_units_dir "${_root}/src/integrals/eri/density_fitting/gradient/kernels")
+set(_units_dir "${CMAKE_CURRENT_SOURCE_DIR}/ssgeri3")
 set(_fj_include "${_root}/deps/FelizJueves/include")
 set(_boys "${_root}/rust/integrals/kernels/shared")
 if(NOT EXISTS "${_fj_include}/felizjueves/runtime.h")
@@ -43,7 +43,7 @@ else()
   find_package(hip CONFIG REQUIRED)
 endif()
 
-file(GLOB _units CONFIGURE_DEPENDS "${_units_dir}/geri3_*.cu")
+file(GLOB _units CONFIGURE_DEPENDS "${_units_dir}/ssgeri3_*.cu")
 set(_sources launch.cu ${_units})
 add_library(fb_rhf_gradient_kernels SHARED ${_sources})
 # rust/device_headers for the launcher's kFourWarps and math::idivup, which

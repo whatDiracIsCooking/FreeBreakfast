@@ -2,12 +2,16 @@
 //! the metric (P|Q), each contracted with a caller's matrix, on rayon's
 //! threads. Plain Rust, no device.
 //!
-//! **Cartesian, then contracted.** Every integral here is formed over raw
-//! Cartesian primitives `x^i y^j z^k exp(-a r²)` with the coefficients as
-//! the basis holds them (place it `primitive_normalized()`), and the
-//! caller's spherical matrix is carried to the Cartesian AOs first,
-//! `M_cart = U M Uᵀ` ([`to_cartesian`]), so `Σ M_sph X_sph = Σ M_cart X_cart`
-//! for `X_sph = Uᵀ X_cart U`. The same route as the GPU kernels'.
+//! **Spherical matrices, Cartesian primitives, one shell pair at a time.**
+//! Every integral here is formed over raw Cartesian primitives
+//! `x^i y^j z^k exp(-a r²)` with the coefficients as the basis holds them
+//! (place it `primitive_normalized()`), and every matrix the caller passes
+//! is spherical (`nao_sphe²`). Each shell pair carries its own block of the
+//! matrix to its Cartesian functions, `M_ab,cart = U_a M_ab U_bᵀ` with each
+//! shell's solid-harmonic block (`fb_basis::SolidHarmonics`), before its
+//! primitives: `Σ M_sph X_sph = Σ M_cart X_cart` for `X_sph = Uᵀ X_cart U`,
+//! pair by pair. No basis-wide transform is formed, and no Cartesian
+//! matrix: the route `ssgeri3` takes on the device, cell by cell.
 //!
 //! **The derivatives.** A primitive's derivative by its own centre is
 //! `∂/∂A_x [x_A^i e^(-a x_A²)] = 2a x_A^(i+1) e^(..) - i x_A^(i-1) e^(..)`.
@@ -28,7 +32,7 @@
 
 use std::f64::consts::PI;
 
-use fb_basis::{BasisSet, cartesian_powers, spherical_transform_matrix};
+use fb_basis::{BasisSet, SolidHarmonics};
 use fb_integrals_host::v_potential_en::PointCharge;
 use rayon::prelude::*;
 
@@ -39,14 +43,23 @@ struct CShell {
     l: usize,
     center: [f64; 3],
     atom: usize,
-    off_cart: usize,
+    /// The shell's first spherical AO.
     off_sph: usize,
     prims: Vec<(f64, f64)>,
     powers: Vec<[usize; 3]>,
+    /// Its solid harmonics' scaled block, `ncart × nsph` column-major:
+    /// `u[i + ncart m]`, the coefficient of Cartesian `i` in harmonic `m`.
+    u: Vec<f64>,
+}
+
+impl CShell {
+    fn nsph(&self) -> usize {
+        2 * self.l + 1
+    }
 }
 
 /// The shells of `basis`, each with its atom (from the basis's atom
-/// ranges) and its first Cartesian and spherical AO.
+/// ranges), its first spherical AO and its harmonics' block.
 fn shells(basis: &BasisSet) -> Vec<CShell> {
     let mut atom_of = vec![0usize; basis.nshells() as usize];
     for a in 0..basis.natoms() {
@@ -61,67 +74,54 @@ fn shells(basis: &BasisSet) -> Vec<CShell> {
         .map(|(s, sh)| {
             let c = sh.center();
             let l = sh.angular_momentum();
+            let harmonics = SolidHarmonics::new(l);
+            let nc = harmonics.ncart();
+            let mut u = vec![0.0; nc * harmonics.nsph()];
+            for m in 0..harmonics.nsph() {
+                for term in harmonics.column(m) {
+                    u[term.index + nc * m] = term.c;
+                }
+            }
             CShell {
                 l: l as usize,
                 center: [c.x, c.y, c.z],
                 atom: atom_of[s],
-                off_cart: basis.ao_offset_cart(s as u32) as usize,
                 off_sph: basis.ao_offset_sphe(s as u32) as usize,
                 prims: sh
                     .primitives()
                     .iter()
                     .map(|p| (p.exponent, p.coefficient))
                     .collect(),
-                powers: cartesian_powers(l)
-                    .into_iter()
-                    .map(|p| p.map(|x| x as usize))
-                    .collect(),
+                powers: harmonics.powers().to_vec(),
+                u,
             }
         })
         .collect()
 }
 
-/// `M_cart = U M Uᵀ`: the spherical `nao_sphe²` matrix `m` (column-major)
-/// carried to the `nao_cart²` Cartesian one, shell block by shell block
-/// (U is block-diagonal).
-#[must_use]
-pub fn to_cartesian(basis: &BasisSet, m: &[f64]) -> Vec<f64> {
-    let nc = basis.nao_cart() as usize;
-    let ns = basis.nao_sphe() as usize;
-    assert_eq!(m.len(), ns * ns, "to_cartesian: m is nao_sphe²");
-    let mut u = vec![0.0; nc * ns];
-    spherical_transform_matrix(basis, &mut u);
-    let sh = shells(basis);
-    let mut out = vec![0.0; nc * nc];
-    // Column block b of the output: rows every shell a.
-    out.par_chunks_mut(nc).enumerate().for_each(|(j, col)| {
-        // j is a Cartesian AO of some shell b.
-        let b = sh
-            .iter()
-            .rposition(|s| s.off_cart <= j)
-            .expect("j is an AO of the basis");
-        let sb = &sh[b];
-        let nsb = 2 * sb.l + 1;
-        // t_q = Σ_q' M[p, q'] U[j, q'] for every spherical p: M U_bᵀ's column j.
-        let mut t = vec![0.0; ns];
-        for (p, tp) in t.iter_mut().enumerate() {
-            let mut acc = 0.0;
-            for q in sb.off_sph..sb.off_sph + nsb {
-                acc += m[p + q * ns] * u[j + q * nc];
-            }
-            *tp = acc;
+/// Shell pair `(sa, sb)`'s block of the spherical `ns²` matrix `m`
+/// (column-major), carried to the pair's Cartesian functions,
+/// `U_a m_ab U_bᵀ`: `ncart_a × ncart_b` at `ia * ncart_b + ib`.
+fn cartesian_block(m: &[f64], ns: usize, sa: &CShell, sb: &CShell) -> Vec<f64> {
+    let (nca, ncb) = (sa.powers.len(), sb.powers.len());
+    let (nsa, nsb) = (sa.nsph(), sb.nsph());
+    // half[mu][jb] = Σ_nu m[a + mu, b + nu] U_b[jb, nu]
+    let mut half = vec![0.0; nsa * ncb];
+    for mu in 0..nsa {
+        for jb in 0..ncb {
+            half[mu * ncb + jb] = (0..nsb)
+                .map(|nu| m[(sa.off_sph + mu) + ns * (sb.off_sph + nu)] * sb.u[jb + ncb * nu])
+                .sum();
         }
-        for sa in &sh {
-            let nsa = 2 * sa.l + 1;
-            for i in sa.off_cart..sa.off_cart + sa.powers.len() {
-                let mut acc = 0.0;
-                for p in sa.off_sph..sa.off_sph + nsa {
-                    acc += u[i + p * nc] * t[p];
-                }
-                col[i] = acc;
-            }
+    }
+    let mut out = vec![0.0; nca * ncb];
+    for ia in 0..nca {
+        for jb in 0..ncb {
+            out[ia * ncb + jb] = (0..nsa)
+                .map(|mu| sa.u[ia + nca * mu] * half[mu * ncb + jb])
+                .sum();
         }
-    });
+    }
     out
 }
 
@@ -157,16 +157,13 @@ fn pairs(n: usize, keep: impl Fn(usize, usize) -> bool) -> Vec<(usize, usize)> {
 }
 
 /// `Σ_mn W_mn dS_mn/dR` and `Σ_mn D_mn dT_mn/dR` over `basis`, `n_atom × 3`
-/// each, `[3 A + k]`, for the symmetric Cartesian `w_cart` and `d_cart`
-/// ([`to_cartesian`]).
+/// each, `[3 A + k]`, for the symmetric spherical `w` and `d`, `nao_sphe²`.
 #[must_use]
-pub fn overlap_kinetic_gradient(
-    basis: &BasisSet,
-    w_cart: &[f64],
-    d_cart: &[f64],
-) -> (Vec<f64>, Vec<f64>) {
+pub fn overlap_kinetic_gradient(basis: &BasisSet, w: &[f64], d: &[f64]) -> (Vec<f64>, Vec<f64>) {
     let sh = shells(basis);
-    let nc = basis.nao_cart() as usize;
+    let ns = basis.nao_sphe() as usize;
+    assert_eq!(w.len(), ns * ns, "w is nao_sphe²");
+    assert_eq!(d.len(), ns * ns, "d is nao_sphe²");
     let n_g = 3 * basis.natoms() as usize;
     let work = pairs(sh.len(), |a, b| sh[a].atom != sh[b].atom);
     let zero = || (vec![0.0; n_g], vec![0.0; n_g]);
@@ -174,6 +171,11 @@ pub fn overlap_kinetic_gradient(
         .fold(zero, |(mut gs, mut gt), &(a, b)| {
             let (sa, sb) = (&sh[a], &sh[b]);
             let (la, lb) = (sa.l, sb.l);
+            let ncb = sb.powers.len();
+            let (wb, db) = (
+                cartesian_block(w, ns, sa, sb),
+                cartesian_block(d, ns, sa, sb),
+            );
             // s to (la + 1, lb + 2): T reads j + 2, the derivative i + 1.
             let (im, jm) = (la + 2, lb + 2);
             let w = jm + 1;
@@ -212,8 +214,7 @@ pub fn overlap_kinetic_gradient(
                     let c = 2.0 * ca * cb;
                     for (ma, pa) in sa.powers.iter().enumerate() {
                         for (mb, pb) in sb.powers.iter().enumerate() {
-                            let (m, n) = (sa.off_cart + ma, sb.off_cart + mb);
-                            let (wv, dv) = (w_cart[m + n * nc], d_cart[m + n * nc]);
+                            let (wv, dv) = (wb[ma * ncb + mb], db[ma * ncb + mb]);
                             let sv = [0, 1, 2].map(|k| at(k, pa[k], pb[k]));
                             let tv = [0, 1, 2].map(|k| t1(k, pa[k], pb[k]));
                             for k in 0..3 {
@@ -316,12 +317,13 @@ fn hermite_coulomb(l: usize, p: f64, r: [f64; 3], out: &mut [f64], work: &mut [f
 
 /// `Σ_mn D_mn dV_mn/dR` over `basis` and the nuclei `charges` (molecule
 /// order, one per atom of `basis`), `n_atom × 3`, for the symmetric
-/// Cartesian `d_cart`: the bra's, the ket's and the nucleus's derivative
-/// together, `V = -Σ_C Z_C <m|1/r_C|n>`.
+/// spherical `d`, `nao_sphe²`: the bra's, the ket's and the nucleus's
+/// derivative together, `V = -Σ_C Z_C <m|1/r_C|n>`.
 #[must_use]
-pub fn potential_gradient(basis: &BasisSet, charges: &[PointCharge], d_cart: &[f64]) -> Vec<f64> {
+pub fn potential_gradient(basis: &BasisSet, charges: &[PointCharge], d: &[f64]) -> Vec<f64> {
     let sh = shells(basis);
-    let nc = basis.nao_cart() as usize;
+    let ns = basis.nao_sphe() as usize;
+    assert_eq!(d.len(), ns * ns, "d is nao_sphe²");
     let n_g = 3 * basis.natoms() as usize;
     assert_eq!(
         charges.len(),
@@ -335,6 +337,8 @@ pub fn potential_gradient(basis: &BasisSet, charges: &[PointCharge], d_cart: &[f
             |mut g, &(a, b)| {
                 let (sa, sb) = (&sh[a], &sh[b]);
                 let (la, lb) = (sa.l, sb.l);
+                let ncb = sb.powers.len();
+                let d_block = cartesian_block(d, ns, sa, sb);
                 // E one order up on each side; R to la + lb + 1.
                 let (ea_l, eb_l) = (la + 1, lb + 1);
                 let d = ea_l + eb_l + 1;
@@ -389,7 +393,7 @@ pub fn potential_gradient(basis: &BasisSet, charges: &[PointCharge], d_cart: &[f
                             let (mut ga, mut gb) = ([0.0; 3], [0.0; 3]);
                             for (ma, pa) in sa.powers.iter().enumerate() {
                                 for (mb, pb) in sb.powers.iter().enumerate() {
-                                    let dv = d_cart[(sa.off_cart + ma) + (sb.off_cart + mb) * nc];
+                                    let dv = d_block[ma * ncb + mb];
                                     if dv == 0.0 {
                                         continue;
                                     }
@@ -495,15 +499,17 @@ fn hermite_terms(sh: &CShell, a: f64) -> Vec<Vec<([usize; 3], f64)>> {
         .collect()
 }
 
-/// `Σ_PQ W_PQ d(P|Q)/dR` over `aux` for each symmetric Cartesian matrix of
-/// `w_cart` ([`to_cartesian`] over `aux`), `n_atom × 3` each, in one walk
-/// over the shell pairs.
+/// `Σ_PQ W_PQ d(P|Q)/dR` over `aux` for each symmetric spherical matrix of
+/// `w`, `naux_sphe²`, `n_atom × 3` each, in one walk over the shell pairs.
 #[must_use]
-pub fn metric_gradient(aux: &BasisSet, w_cart: &[&[f64]]) -> Vec<Vec<f64>> {
+pub fn metric_gradient(aux: &BasisSet, w: &[&[f64]]) -> Vec<Vec<f64>> {
     let sh = shells(aux);
-    let nc = aux.nao_cart() as usize;
+    let ns = aux.nao_sphe() as usize;
+    for m in w {
+        assert_eq!(m.len(), ns * ns, "each w is naux_sphe²");
+    }
     let n_g = 3 * aux.natoms() as usize;
-    let nw = w_cart.len();
+    let nw = w.len();
     let work = pairs(sh.len(), |a, b| sh[a].atom != sh[b].atom);
     let zero = || vec![vec![0.0; n_g]; nw];
     work.par_iter()
@@ -514,6 +520,8 @@ pub fn metric_gradient(aux: &BasisSet, w_cart: &[&[f64]]) -> Vec<Vec<f64>> {
             let mut r = vec![0.0; dr * dr * dr];
             let mut rw = vec![0.0; dr * dr * dr * dr];
             let rab = [0, 1, 2].map(|k| sa.center[k] - sb.center[k]);
+            let ncb = sb.powers.len();
+            let blocks: Vec<Vec<f64>> = w.iter().map(|m| cartesian_block(m, ns, sa, sb)).collect();
             let mut dg = vec![[0.0; 3]; nw];
             for &(xa, ca) in &sa.prims {
                 let ha = hermite_terms(sa, xa);
@@ -526,7 +534,6 @@ pub fn metric_gradient(aux: &BasisSet, w_cart: &[&[f64]]) -> Vec<Vec<f64>> {
                     let pref = 2.0 * 2.0 * PI.powf(2.5) / (xa * xb * (xa + xb).sqrt()) * ca * cb;
                     for (ma, ta) in ha.iter().enumerate() {
                         for (mb, tb) in hb.iter().enumerate() {
-                            let (m, n) = (sa.off_cart + ma, sb.off_cart + mb);
                             let mut d = [0.0; 3];
                             for &(ka, ea) in ta {
                                 for &(kb, eb) in tb {
@@ -542,8 +549,8 @@ pub fn metric_gradient(aux: &BasisSet, w_cart: &[&[f64]]) -> Vec<Vec<f64>> {
                                     d[2] += c * rr(s[0], s[1], s[2] + 1);
                                 }
                             }
-                            for (iw, w) in w_cart.iter().enumerate() {
-                                let wv = pref * w[m + n * nc];
+                            for (iw, block) in blocks.iter().enumerate() {
+                                let wv = pref * block[ma * ncb + mb];
                                 for k in 0..3 {
                                     dg[iw][k] += wv * d[k];
                                 }
@@ -568,16 +575,19 @@ pub fn metric_gradient(aux: &BasisSet, w_cart: &[&[f64]]) -> Vec<Vec<f64>> {
         })
 }
 
-/// The Cartesian metric `(P|Q)` over `aux`, `naux_cart²` column-major, by
-/// the same expansion as [`metric_gradient`]: what its tests check the
-/// conventions with, against `fb-integrals-host`'s.
+/// The metric `(P|Q)` over `aux`, `naux_sphe²` column-major, by the same
+/// expansion as [`metric_gradient`], each shell pair's Cartesian block
+/// carried to the solid harmonics, `U_aᵀ M_ab U_b`: what its tests check
+/// the conventions with, against `fb-integrals-host`'s.
 #[must_use]
-pub fn metric_cartesian(aux: &BasisSet) -> Vec<f64> {
+pub fn metric(aux: &BasisSet) -> Vec<f64> {
     let sh = shells(aux);
-    let nc = aux.nao_cart() as usize;
-    let mut m = vec![0.0; nc * nc];
+    let ns = aux.nao_sphe() as usize;
+    let mut m = vec![0.0; ns * ns];
     for sa in &sh {
         for sb in &sh {
+            let (nca, ncb) = (sa.powers.len(), sb.powers.len());
+            let mut block = vec![0.0; nca * ncb];
             let lr = sa.l + sb.l;
             let dr = lr + 1;
             let mut r = vec![0.0; dr * dr * dr];
@@ -603,37 +613,25 @@ pub fn metric_cartesian(aux: &BasisSet) -> Vec<f64> {
                                     v += ea * eb * sign * r[(s[0] * dr + s[1]) * dr + s[2]];
                                 }
                             }
-                            m[(sa.off_cart + ma) + (sb.off_cart + mb) * nc] += pref * v;
+                            block[ma * ncb + mb] += pref * v;
                         }
                     }
+                }
+            }
+            for mu in 0..sa.nsph() {
+                for nu in 0..sb.nsph() {
+                    let mut v = 0.0;
+                    for ia in 0..nca {
+                        for jb in 0..ncb {
+                            v += sa.u[ia + nca * mu] * block[ia * ncb + jb] * sb.u[jb + ncb * nu];
+                        }
+                    }
+                    m[(sa.off_sph + mu) + ns * (sb.off_sph + nu)] = v;
                 }
             }
         }
     }
     m
-}
-
-/// `Uᵀ X U`: a Cartesian `nao_cart²` matrix carried to the spherical
-/// `nao_sphe²` one, for the tests.
-#[must_use]
-pub fn to_spherical(basis: &BasisSet, x: &[f64]) -> Vec<f64> {
-    let nc = basis.nao_cart() as usize;
-    let ns = basis.nao_sphe() as usize;
-    let mut u = vec![0.0; nc * ns];
-    spherical_transform_matrix(basis, &mut u);
-    let mut t = vec![0.0; nc * ns];
-    for q in 0..ns {
-        for i in 0..nc {
-            t[i + q * nc] = (0..nc).map(|j| x[i + j * nc] * u[j + q * nc]).sum();
-        }
-    }
-    let mut out = vec![0.0; ns * ns];
-    for q in 0..ns {
-        for p in 0..ns {
-            out[p + q * ns] = (0..nc).map(|i| u[i + p * nc] * t[i + q * nc]).sum();
-        }
-    }
-    out
 }
 
 /// The nuclear repulsion's gradient, `n_atom × 3`.
