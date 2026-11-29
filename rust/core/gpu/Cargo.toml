@@ -33,6 +33,7 @@ log.workspace = true
 # flow: the executor both modes run on: the one member that names it
 # (docs/programming_model.md, "CPU workers").
 rustflow.workspace = true
-# device: the runtime, and the guard's BLAS and dense-solver handles;
+# device: the runtime, the guard's BLAS and dense-solver handles, and the
+# collectives between the run's GPUs (`ccl`);
 # budget: the raw allocations, wwr_malloc, wwr_host_alloc and their frees.
-wwr-sys = { workspace = true, features = ["blas", "solver"] }
+wwr-sys = { workspace = true, features = ["blas", "solver", "ccl"] }

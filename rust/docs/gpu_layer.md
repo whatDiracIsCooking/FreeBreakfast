@@ -560,8 +560,9 @@ bindings and its tile constants, whose safe calls are its own), `fb-kernel-abi`'
 launch status and the device-free core (`fb-core`), and nothing else of `rust/`. It holds the current device (`ScopedDevice`),
 `device_count` and `memory` (a device's free and total bytes, read for the
 budget's default cap before anything runs), `Stream`, `ForkStream`,
-`Event`, the copies and fills a stream enqueues, device slices, and each
-GPU's `GpuResources`.
+`Event`, the copies and fills a stream enqueues, device slices, each
+GPU's `GpuResources`, and `reduce`, the collectives' sum across the run's
+GPUs.
 
 - **Each call makes its stream's device current.** A `Stream` and an
   `Event` keep their device, and every method holds a `ScopedDevice` on it
@@ -736,6 +737,25 @@ GPU's `GpuResources`.
   so a recipe cannot be handed another (a `compile_fail` doctest hands
   `trsm` a stream). No vendor `trsm`, `potrs` or `getrs` is bound, as
   "Layering" has it.
+- **A collective is one call for every rank.** `reduce(gpus, sends, recv,
+  root)` sums every GPU's `sends[r]` into `recv` on GPU `root` through
+  the C ABI's `wwr_ccl_reduce` (NCCL on CUDA, RCCL on HIP), `f64` and a
+  sum alone. It takes every GPU's guard and issues every rank's half
+  itself, inside one `wwr_ccl_group_start` / `wwr_ccl_group_end`, each on
+  that GPU's stream, so a collective cannot be left half issued, which
+  would leave the other ranks' kernels waiting for good; the group's end
+  enqueues and returns, and nothing waits on the host. The lengths, the
+  root and the clique (whole, in rank order) are always-on contracts; the
+  buffers are borrowed for the call, as a kernel's are. The clique is the
+  run's: `Locks::new` makes it once (`wwr_ccl_comm_init_all`) over two or
+  more distinct devices, aborting if the library refuses as every create
+  does, and each `GpuResources` keeps its rank until its drop
+  (`GpuResources::in_clique`). One GPU, and logical GPUs sharing a
+  device, have none. A failure is a `Status` naming the library's result,
+  and a system error names `/dev/shm`, which a collective between cards
+  with no peer path goes through ([`README.md`](../README.md), "Build and test").
+  An all-reduce is the same loop over `wwr_ccl_all_reduce` with a receive
+  slice per rank; none is built.
 - **A kernel launch on this layer is its library's `-sys` crate's.**
   `fb_integrals_sys::three_center_spherical_class` is the first: one class
   of the fully spherical (μν|P) (`ssperi3<la, lb, lP>`) over a `Stream`

@@ -12,7 +12,7 @@ use fb_core::{eq, le};
 use fb_core_gpu::budget::{
     Budget, DeviceBuf, HeapSlab, Kind, Lease, LockId, ManagerId, PinnedBuf, PinnedTenant,
 };
-use fb_core_gpu::device::{DeviceSlice, ForkStream, PartMut};
+use fb_core_gpu::device::{DeviceSlice, ForkStream, PartMut, reduce};
 use fb_core_gpu::flow::{Held, StepStreams, fan_out};
 
 use super::builder::gpu_build;
@@ -90,7 +90,9 @@ pub(crate) struct GpuState {
 ///   its γ, and the pass's ring: per ring buffer, the gather tables, an
 ///   aux batch's packed rows and the squares gathered from them. Pinned
 ///   memory holds the ring's host ends and, on several GPUs, the host ends
-///   of the densities and of the J and K fragments.
+///   of the densities and of the J and K fragments (the fragments' are
+///   used only by logical GPUs sharing a device, whose reduction crosses
+///   the host).
 ///
 /// It is held for the whole calculation, so what it takes is not available
 /// to later steps, and the budget table shows it in `eri`'s row.
@@ -493,11 +495,17 @@ impl EriManager {
     ///    ([`fan_out`]) into its fragments of J and K, through the pass's
     ///    ring, below. gpu0 reads the caller's matrices, every other GPU
     ///    its copies.
-    /// 3. **The fragments are reduced onto gpu0.** Each GPU's are
-    ///    downloaded on its manager's first stream, forked from the GPU's
-    ///    behind its contractions; they are summed on the host in gpu0's pinned
-    ///    staging and uploaded into `j` and `k`. On one GPU its fragments
-    ///    are the result, copied on the GPU's stream.
+    /// 3. **The fragments are reduced onto gpu0** by the collectives
+    ///    library ([`reduce`]): each GPU's half of the sum goes on its
+    ///    own stream, behind its contractions, gpu0's writing `j` and `k`,
+    ///    and nothing crosses the host or waits on it. The sum's order is
+    ///    the library's, so J and K differ from a sum in GPU order by
+    ///    rounding, at most `n_gpus × ε × Σ_g |fragment_g|` an element. On
+    ///    one GPU its fragments are the result, copied on the GPU's
+    ///    stream. Logical GPUs sharing one device, a test facility, form
+    ///    no clique: their fragments are downloaded on each GPU's
+    ///    manager stream, summed on the host in gpu0's pinned staging in
+    ///    GPU order, and uploaded into `j` and `k`.
     ///
     /// The pass joins the manager's streams before it returns: the wrapper
     /// does not know them.
@@ -634,17 +642,30 @@ impl EriManager {
         })?;
 
         // The reduction onto gpu0. One GPU: its fragments are the result,
-        // copied on its stream. Several: downloaded on each GPU's manager
-        // stream after its contractions, summed on the host in gpu0's
-        // pinned staging, and uploaded.
-        let gpu0 = &mut *gpus[GPU0];
+        // copied on its stream. A clique: the collectives' sum, each
+        // GPU's half on its own stream, behind its contractions. Logical
+        // GPUs on one device: downloaded on each GPU's manager stream
+        // after its contractions, summed on the host in gpu0's pinned
+        // staging, and uploaded.
+        let clique = gpus[GPU0].in_clique();
         for (i, (j, k)) in j.iter_mut().zip(k.iter_mut()).enumerate() {
             if n_gpus == 1 {
                 let st0 = &mut state[GPU0];
                 let jj = st0.buf.tenant(&layout.r.span::<f64>(layout.j[i], n2));
                 let kk = st0.buf.tenant(&layout.r.span::<f64>(layout.k[i], n2));
-                gpu0.stream().copy_device(j, &jj)?;
-                gpu0.stream().copy_device(k, &kk)?;
+                gpus[GPU0].stream().copy_device(j, &jj)?;
+                gpus[GPU0].stream().copy_device(k, &kk)?;
+                continue;
+            }
+            if clique {
+                let mut fragments = |at: usize| -> Vec<_> {
+                    state
+                        .iter_mut()
+                        .map(|st| st.buf.tenant(&layout.r.span::<f64>(at, n2)))
+                        .collect()
+                };
+                reduce(&mut gpus, &fragments(layout.j[i]), j, GPU0)?;
+                reduce(&mut gpus, &fragments(layout.k[i]), k, GPU0)?;
                 continue;
             }
             let mut sums: Option<(PinnedTenant<f64>, PinnedTenant<f64>)> = None;

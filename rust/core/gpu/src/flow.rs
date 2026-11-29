@@ -179,18 +179,23 @@ pub struct Locks {
 impl Locks {
     /// The locks of a run over GPUs on the devices `physical`, GPU `i` on
     /// `physical[i]`, its `GpuResources` made there, which aborts at the
-    /// caller's line if the runtime refuses, as every create does. A run of
-    /// no GPU, a device-free test's, passes none.
+    /// caller's line if the runtime refuses, as every create does. Over
+    /// two or more distinct devices the GPUs are joined in the run's
+    /// clique, a rank of the collectives library each
+    /// ([`GpuResources::in_clique`]). A run of no GPU, a device-free
+    /// test's, passes none.
     #[track_caller]
     #[must_use]
     pub fn new(physical: &[i32]) -> Locks {
+        let mut gpus: Vec<_> = physical
+            .iter()
+            .enumerate()
+            .map(|(gpu, &p)| GpuResources::new(gpu, p))
+            .collect();
+        crate::device::join_clique(&mut gpus);
         Locks {
             physical: physical.to_vec(),
-            gpus: physical
-                .iter()
-                .enumerate()
-                .map(|(gpu, &p)| GpuResources::new(gpu, p))
-                .collect(),
+            gpus,
             managers: std::array::from_fn(|_| Mutex::new(())),
         }
     }
