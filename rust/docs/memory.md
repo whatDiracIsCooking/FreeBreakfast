@@ -114,7 +114,9 @@ sync, and an owned buffer is never freed.
   first, or in the OOM killer.
 - **The margins are judgment, not measurement.** They cover what the
   budget leaves out: the device context, the handles' own memory, loaded
-  modules, the kernels' stack and small host allocations such as the
+  modules, the kernels' stack, the collectives library's own buffers on a
+  run with a clique (made with the handles, before the cap is read, and
+  at its first collective) and small host allocations such as the
   geometry and the basis. An explicit cap leaves those to the user.
 - **The kernel stack is not in the budget; the device margin absorbs
   it.** The runtime gives every kernel a per-thread stack for its locals

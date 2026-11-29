@@ -220,18 +220,15 @@ fn the_triplet_methylenes_energy_matches_pyscfs() {
     converges_to_pyscf("ch2_ccpvdz");
 }
 
-/// The water cation on two logical GPUs of one card (both spins' factors
-/// downloaded from gpu0 and uploaded to gpu1, each density's fragments
-/// reduced onto gpu0), then replayed: each at the energy bar against the
-/// one-GPU run, the replay from the carried orbitals in fewer iterations,
-/// one J/K pass per iteration, and allocating nothing.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_water_cation_on_two_gpus_and_replayed_holds_its_energy() {
+/// The water cation on the two GPUs `devices`, then replayed: each at the
+/// energy bar against the one-GPU run, the replay from the carried
+/// orbitals in fewer iterations, one J/K pass per iteration, and
+/// allocating nothing.
+fn on_two_gpus_and_replayed(devices: &[i32]) {
     let name = "h2o_cation_ccpvdz";
     let case = case(name);
     let mut config = config(name, &case);
-    config.resources.devices = vec![0, 0];
+    config.resources.devices = devices.to_vec();
     let mut run = run(config, Backing::Real).expect("the chain runs");
     let (first, n_first) = {
         let scf = run.plan.output(ScfStep);
@@ -256,4 +253,23 @@ fn the_water_cation_on_two_gpus_and_replayed_holds_its_energy() {
     );
     assert_eq!(run.plan.output(EriStep).passes(), n_again);
     assert_eq!(run.plan.bus().ledger().allocations(), allocations);
+}
+
+/// The water cation on two logical GPUs of one card (both spins' factors
+/// downloaded from gpu0 and uploaded to gpu1, each density's fragments
+/// reduced onto gpu0 through the host), then replayed
+/// (`on_two_gpus_and_replayed`).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_water_cation_on_two_gpus_and_replayed_holds_its_energy() {
+    on_two_gpus_and_replayed(&[0, 0]);
+}
+
+/// Needs two GPUs. The water cation on devices 0 and 1: each density's
+/// fragments reduced onto gpu0 through the run's clique, the collectives
+/// library's sum (`on_two_gpus_and_replayed`).
+#[test]
+#[ignore = "tier 5: needs two GPUs"]
+fn tier5_the_water_cation_on_two_devices_and_replayed_holds_its_energy() {
+    on_two_gpus_and_replayed(&[0, 1]);
 }

@@ -267,6 +267,23 @@ beside the code, on the items' rustdoc pages, each with its figures
   crosses to the other GPUs: downloaded from gpu0 once, and one host end
   uploaded to each of them under one `Pending`. The pass joins the manager's
   streams before it returns: the wrapper does not know them.
+- **The fragments come back through the collectives library, never
+  through the host.** Each GPU's J and K fragments are summed into the
+  caller's `j` and `k` on gpu0 by `fb_core_gpu::device::reduce` (NCCL on
+  CUDA, RCCL on HIP), each GPU's half enqueued on that GPU's stream behind
+  its contractions, with no host wait. It is an unordered reduce: the
+  library fixes the sum's order, so J and K are within
+  `n_gpus × ε × Σ_g |fragment_g|` an element of the sum in GPU order
+  ("Reproducibility across placements"). The run's clique, one rank per
+  GPU, is made once, by the run's `Locks` when the run's devices are two
+  or more and distinct, and each rank lives in its GPU's `GpuResources`,
+  so a collective is reached only under the GPU locks a step's `Held`
+  already carries; `reduce` takes every GPU's guard and issues every
+  rank's half itself, in one group, so no step can issue one rank's and
+  leave the others waiting. A run on one GPU makes no clique and calls
+  nothing of the library. Logical GPUs sharing a device form none either
+  (the library refuses a device listed twice): their fragments are summed
+  on the host in gpu0's pinned staging, the tier 4 stand-in.
 - **B is built over pairs and contracted over aux functions.** B has one
   copy, on the host heap. `eri` builds it a batch of pair columns at a
   time, each GPU its own contiguous columns of every row; a J/K pass
@@ -461,6 +478,7 @@ documents.
 | **gpu0** | The GPU that one-GPU steps run on and all-GPU results are reduced onto |
 | **all-GPU step** | A step that uses every GPU, its data split across them |
 | **logical GPU** | One of several GPU indices mapped onto one physical device, a test facility (`[resources] devices = [0, 0]`) |
+| **the run's clique** | The collectives library's communicator over the run's GPUs, one rank per GPU kept in its `GpuResources`, made once by `Locks` on two or more distinct devices; `GpuResources::in_clique` |
 | **`GpuResources`** | Per GPU, a `Mutex` around that GPU's stream, the BLAS and solver handles made on it, and the handle workspace |
 | **the GPU's stream** | The stream inside `GpuResources`, used only by the holder of that GPU's lock |
 | **a step's streams** | `StepStreams`: the `ForkStream`s the wrapper makes for a step, `STREAMS` on each GPU it spans (one by default), a `GpuStreams` per GPU; the step's kernels and copies go there |
@@ -550,7 +568,11 @@ it.
 
 **What is tested.** A run's threads are counted, which is the one check that
 catches what a lint cannot see: a linked host library opening a pool of its
-own at load, as a host BLAS does. A HIP build links one, ROCm's host
+own at load, as a host BLAS does. One library's threads are known and
+left alone: on a run with a clique ("The EriManager") the collectives
+library keeps service threads of its own per rank, which move a
+collective between cards with no peer path through shared memory; a run
+on one GPU, and a device-free one, has none. A HIP build links one, ROCm's host
 OpenBLAS, through hipSOLVER: its load-time constructor starts one thread per
 core before `main`, and no call of the tree runs on it. So the steps'
 setup, before it starts a thread of its own, sets it to one thread
@@ -619,7 +641,7 @@ forbids it. The list is in two tiers:
 - **Bindings:** `fb-integrals-sys`, `fb-localization-sys`, `fb-recipes-sys`.
 
 The core modules hold the wrappers: `fb_core_gpu::device` over the `wwr-sys`
-runtime, BLAS and dense-solver bindings, with the `unsafe impl Send` of the
+runtime, BLAS, dense-solver and collectives bindings, with the `unsafe impl Send` of the
 handles a step carries between workers (`Stream` and `Event`, `Sync` as
 well, on the runtime's thread safety; `GpuResources`, `Send` but never
 `Sync`, since the libraries allow a handle on any thread one call at a
@@ -655,8 +677,10 @@ A library call reaches the crates above `core` through a safe wrapper, not
 reached through the GPU's `Mutex` guard, take their operands as
 `DeviceSlice`s (device memory with its length, which the budget's buffers
 and leases implement) and check each extent against them in every build
-(syevd's work against the solver's own query), and `Stream::zero` zeroes
-one on a stream. A kernel library's launch is wrapped the same way in its
+(syevd's work against the solver's own query), `Stream::zero` zeroes
+one on a stream, and `fb_core_gpu::device::reduce` sums every GPU's
+slice onto one GPU through the collectives library, each length and the
+clique's wholeness an always-on contract. A kernel library's launch is wrapped the same way in its
 binding crate, beside the generated bindings: `fb-integrals-sys`'s
 `mmd_records`, `three_center_spherical_class` and `packed_gather` take
 `fb_core_gpu::device`'s slices, assert every length, check every index their
@@ -730,7 +754,12 @@ And to measure or verify:
   step whose inner work has independent host-heavy parts, which no step of
   the DF-RHF chain has.
 - **Rebuilding only the records on a replay**, if the full rebuild costs.
-- **Collectives**: whether NCCL and RCCL mind a rank moving between steps'
-  streams.
+- **Collectives on HIP**: whether RCCL minds a rank moving between
+  streams. NCCL does not: on two A100s with no peer path (NCCL 2.32, its
+  shared-memory transport), one clique's ranks issue a reduce on the
+  GPUs' streams, then on streams made for one collective, twice, then on
+  the GPUs' streams again, each sum at its bar
+  (`core/gpu/src/device/ccl.rs`, its tier 5 case). RCCL is NCCL's port
+  and no card here runs it across devices.
 - **Idle workers**: what rustflow's parking costs while a run waits on the
   device.

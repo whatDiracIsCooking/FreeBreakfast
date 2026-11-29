@@ -16,6 +16,7 @@ use wwr_sys::{
     wwr_solver_handle, wwr_solver_status,
 };
 
+use crate::device::ccl::Rank;
 use crate::device::slice::{DeviceSlice, DeviceSliceMut, part, part_mut, split_at_mut};
 use crate::device::stream::Stream;
 use crate::device::{ScopedDevice, launch_status as launched, log_destroy};
@@ -193,13 +194,17 @@ pub struct GpuResources {
     blas: wwr_blas_handle,
     solver: wwr_solver_handle,
     workspace: Option<Box<dyn DeviceSliceMut<u8> + Send>>,
+    /// Its rank of the run's clique, on several devices.
+    rank: Option<Rank>,
     stream: Stream,
 }
 
 // SAFETY: the handles are runtime objects not tied to the thread that made
 // them; every call names its handle and makes the device current first, and
 // `&mut self` on every call that uses one, through the guard, keeps them to
-// one thread at a time. The workspace is `Send` by its bound. Not `Sync`:
+// one thread at a time. The rank's communicator is such a handle too: the
+// collectives library takes it on any thread, one call at a time, and
+// `device::reduce` holds every GPU's guard for its calls. The workspace is `Send` by its bound. Not `Sync`:
 // the raw handles keep it out.
 unsafe impl Send for GpuResources {}
 
@@ -242,8 +247,28 @@ impl GpuResources {
             blas,
             solver,
             workspace: None,
+            rank: None,
             stream,
         })
+    }
+
+    /// Whether the GPU has a rank of the run's clique, so that
+    /// [`reduce`](crate::device::reduce) runs across the run's GPUs: on a
+    /// run over two or more distinct devices. One GPU has no peer, and
+    /// logical GPUs sharing a device, a test facility, form no clique.
+    #[must_use]
+    pub fn in_clique(&self) -> bool {
+        self.rank.is_some()
+    }
+
+    /// Its rank of the run's clique.
+    pub(crate) fn rank(&self) -> Option<&Rank> {
+        self.rank.as_ref()
+    }
+
+    /// Take `rank`, for the GPU's life: `join_clique`'s.
+    pub(crate) fn set_rank(&mut self, rank: Rank) {
+        self.rank = Some(rank);
     }
 
     /// The GPU's index in the run.
@@ -1186,8 +1211,9 @@ impl GpuResources {
 }
 
 impl Drop for GpuResources {
-    /// Drain the stream, destroy the handles, then release the workspace and
-    /// the stream; each failure logged, none stopping the rest.
+    /// Drain the stream, destroy the handles and the clique's rank, then
+    /// release the workspace and the stream; each failure logged, none
+    /// stopping the rest.
     fn drop(&mut self) {
         let location = Location::caller();
         #[allow(
@@ -1209,5 +1235,8 @@ impl Drop for GpuResources {
         // SAFETY: as above.
         let blas = unsafe { wwr_sys::wwr_blas_destroy(self.blas) };
         log_destroy("blas destroy", &blas_status("blas destroy", blas), location);
+        if let Some(rank) = self.rank.take() {
+            rank.destroy(location);
+        }
     }
 }
