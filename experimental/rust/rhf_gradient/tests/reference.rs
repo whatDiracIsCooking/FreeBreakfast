@@ -3,7 +3,9 @@
 //! references the C++ `df_rhf` is held to (`test/gtest/df_rhf_gradient_gpu.cpp`).
 //! Each case's DF-RHF runs through `fb-steps` to 1e-12 Eh and a commutator
 //! of 1e-10, then every term and the total are held to 1e-8 hartree/bohr,
-//! and the total's sum over atoms below 1e-9, the C++ test's bars.
+//! and the total's sum over atoms below 1e-9, the C++ test's bars. The
+//! split terms are checked again at the narrowest batches, each as wide as
+//! the widest aux shell, so B and Γ go through the card in many batches.
 
 use std::path::{Path, PathBuf};
 
@@ -78,6 +80,11 @@ fn check(name: &str) {
     let (g, t) = fb_rhf_gradient::gradient::df_rhf_gradient(&converged, true).unwrap();
     // The fused pass, one ssgeri3 over Γᴶ + Γᴷ: only the sum and the total.
     let (fused, _) = fb_rhf_gradient::gradient::df_rhf_gradient(&converged, false).unwrap();
+    // The narrowest batches, a cap of 1 raised to the widest aux shell's
+    // functions: B and Γ through the card in many batches.
+    let (shells, ts) =
+        fb_rhf_gradient::gradient::df_rhf_gradient_batched(&converged, true, Some(1)).unwrap();
+    assert!(ts.batches > 10, "{} batches", ts.batches);
     let terms = case["terms"].clone();
     let mut report = format!("{name}: E - E_pyscf = {de:.2e}");
     let mut worst_all: f64 = 0.0;
@@ -90,11 +97,14 @@ fn check(name: &str) {
         ("nuclear_repulsion", &g.nuclear_repulsion),
         ("total", &g.total),
         ("total (fused)", &fused.total),
+        ("coulomb (per shell)", shells.coulomb.as_ref().unwrap()),
+        ("exchange (per shell)", shells.exchange.as_ref().unwrap()),
+        ("total (per shell)", &shells.total),
     ] {
         let want = if key.starts_with("total") {
             rows(&case["total"])
         } else {
-            rows(&terms[key])
+            rows(&terms[key.split(' ').next().unwrap()])
         };
         let worst = got
             .iter()
@@ -109,7 +119,8 @@ fn check(name: &str) {
         .map(|k| (0..n_atom).map(|a| g.total[3 * a + k]).sum::<f64>().abs())
         .fold(0.0, f64::max);
     println!(
-        "{report}; sum over atoms {drift:.1e}; host {:.3} s, device {:.3} s, metric {:.3} s",
+        "{report}; sum over atoms {drift:.1e}; {} batches at the narrowest; host {:.3} s, device {:.3} s, metric {:.3} s",
+        ts.batches,
         t.host_one_electron.as_secs_f64(),
         t.device.as_secs_f64(),
         t.host_metric.as_secs_f64()

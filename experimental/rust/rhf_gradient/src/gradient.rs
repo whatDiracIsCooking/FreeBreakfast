@@ -59,6 +59,8 @@ pub struct Timing {
     pub total: Duration,
     /// The device thread's stages ([`TwoElectron::stages`]).
     pub device_stages: Vec<(&'static str, Duration)>,
+    /// The aux batches B and Γ went through.
+    pub batches: usize,
 }
 
 /// `D = 2 C_occ C_occᵀ` and `W = 2 C_occ diag(ε_occ) C_occᵀ`, `n²`
@@ -87,10 +89,13 @@ fn sum(a: &[f64], b: &[f64]) -> Vec<f64> {
     a.iter().zip(b).map(|(x, y)| x + y).collect()
 }
 
-/// What the gradient reads of a converged run, copied out of it so the run
-/// (its device buffers above all, the ERI's among them) can be dropped
-/// first: the card is the gradient's.
+/// What the gradient reads of a converged run. The small things are copied
+/// out; B is read where the run holds it, since a copy would double the
+/// largest host array (59 GB at gly20 in cc-pVDZ-JKFIT). The run's device
+/// buffers stay, and the gradient's batches size to what is left free.
 pub struct Converged {
+    /// The run, which holds B.
+    run: Run,
     /// The molecule, bohr.
     pub molecule: Molecule,
     /// The orbital basis, placed and `primitive_normalized()`.
@@ -99,8 +104,6 @@ pub struct Converged {
     pub aux: BasisSet,
     /// The ERI's dimensions, whose classes lay out `b`.
     pub dims: EriDims,
-    /// B, `naux` rows of `n_col` pair columns.
-    pub b: Vec<f64>,
     /// The orbitals, `nao²` column-major, and their energies, ascending.
     pub c: Vec<f64>,
     /// The orbital energies.
@@ -113,51 +116,76 @@ pub struct Converged {
 
 impl Converged {
     /// The converged state of `run`, whose plan ran `[eri]` and a converged
-    /// closed-shell `[scf]`; `run` is dropped.
+    /// closed-shell `[scf]`; `run` is kept for its B.
     ///
     /// # Errors
     /// A run with no fit, an open shell, or an SCF that did not converge.
     pub fn take(run: Run) -> Result<Converged> {
-        let shared = run.plan.bus().shared();
-        let aux = shared
-            .aux
-            .clone()
-            .ok_or_else(|| Error::config("the gradient reads the fit: give the run an [eri]"))?;
-        if shared.dims.n_alpha != shared.dims.n_beta {
-            return Err(Error::unsupported("the RHF gradient takes a closed shell"));
-        }
-        let scf = run.plan.output(ScfStep);
-        if !scf.converged() {
-            return Err(Error::numerical("the SCF did not converge"));
-        }
-        let eri = run.plan.output(EriStep);
+        let (molecule, basis, aux, dims, nocc, physical, c, epsilon) = {
+            let shared = run.plan.bus().shared();
+            let aux = shared.aux.clone().ok_or_else(|| {
+                Error::config("the gradient reads the fit: give the run an [eri]")
+            })?;
+            if shared.dims.n_alpha != shared.dims.n_beta {
+                return Err(Error::unsupported("the RHF gradient takes a closed shell"));
+            }
+            let scf = run.plan.output(ScfStep);
+            if !scf.converged() {
+                return Err(Error::numerical("the SCF did not converge"));
+            }
+            (
+                shared.molecule.clone(),
+                shared.basis.clone(),
+                aux,
+                shared.dims.eri.clone(),
+                shared.dims.n_beta,
+                shared
+                    .config
+                    .resources
+                    .devices
+                    .first()
+                    .copied()
+                    .unwrap_or(0),
+                scf.c().to_vec(),
+                scf.epsilon().to_vec(),
+            )
+        };
         Ok(Converged {
-            molecule: shared.molecule.clone(),
-            basis: shared.basis.clone(),
+            run,
+            molecule,
+            basis,
             aux,
-            dims: shared.dims.eri.clone(),
-            b: eri.b().to_vec(),
-            c: scf.c().to_vec(),
-            epsilon: scf.epsilon().to_vec(),
-            nocc: shared.dims.n_beta,
-            physical: shared
-                .config
-                .resources
-                .devices
-                .first()
-                .copied()
-                .unwrap_or(0),
+            dims,
+            c,
+            epsilon,
+            nocc,
+            physical,
         })
     }
 }
 
 /// The gradient at `x`, on its device. With `split`, the Coulomb and
-/// exchange terms apart, at the price of a second `ssgeri3` pass (about half
-/// the device's time); without, only their sum.
+/// exchange terms apart, at the price of a second `ssgeri3` launch per
+/// batch; without, only their sum.
 ///
 /// # Errors
 /// The device half's failures.
 pub fn df_rhf_gradient(x: &Converged, split: bool) -> Result<(Terms, Timing)> {
+    df_rhf_gradient_batched(x, split, None)
+}
+
+/// [`df_rhf_gradient`] with at most `aux_rows` aux functions in each of B's
+/// and Γ's batches, when given.
+///
+/// # Errors
+/// The device half's failures.
+pub fn df_rhf_gradient_batched(
+    x: &Converged,
+    split: bool,
+    aux_rows: Option<usize>,
+) -> Result<(Terms, Timing)> {
+    let eri = x.run.plan.output(EriStep);
+    let b_packed = eri.b();
     let start = Instant::now();
     let (basis, aux) = (&x.basis, &x.aux);
     let nao = basis.nao_sphe() as usize;
@@ -189,11 +217,12 @@ pub fn df_rhf_gradient(x: &Converged, split: bool) -> Result<(Terms, Timing)> {
                 basis,
                 aux,
                 dims: &x.dims,
-                b_packed: &x.b,
+                b_packed,
                 metric: &metric,
                 c: &x.c,
                 nocc,
                 d: &d,
+                aux_rows,
             };
             let two = two_electron(&mut gpu, &budget, &inputs, split)?;
             Ok((two, metric, t0.elapsed()))
@@ -214,6 +243,7 @@ pub fn df_rhf_gradient(x: &Converged, split: bool) -> Result<(Terms, Timing)> {
     timing.host_one_electron = host_time;
     timing.device = device_time;
     timing.device_stages = two.stages.clone();
+    timing.batches = two.batches;
 
     let t0 = Instant::now();
     let metric_terms = host::metric_gradient(aux, &[&two.w_coulomb, &two.w_exchange]);
