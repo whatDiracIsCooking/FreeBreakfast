@@ -26,12 +26,19 @@ Cartesian is stored. The Cartesian primitives meet the spherical matrices
 one shell pair (host) or one cell (device) at a time, through each
 shell's own solid-harmonic block.
 
+B and Γ go through the card an **aux batch** at a time, a run of whole aux
+shells, as `fb-integrals`' J/K pass (`EriManager::build_jk`) takes B's
+rows. Neither is ever whole on the device, so the card no longer bounds
+the molecule: the host's copy of B, which the SCF keeps, does.
+
 ## How
 
-`src/gradient.rs` copies the converged state out of the `fb-steps` run
-(`Converged::take`: the bases, C, ε and B) and drops the run, so the card
-is free for the gradient. It then runs the device half on its own thread
-while the host half runs on rayon.
+`src/gradient.rs` copies the small things out of the `fb-steps` run
+(`Converged::take`: the bases, C and ε) and keeps the run, reading B where
+the run holds it: a copy would double the largest host array, 59 GB at
+gly20. The run's device buffers stay too, and the batches size to what is
+left. It then runs the device half on its own thread while the host half
+runs on rayon.
 
 - **The host half takes spherical matrices, pair by pair.** Each integral
   is formed over raw Cartesian primitives. Before its primitives, each
@@ -46,14 +53,29 @@ while the host half runs on rayon.
   per electron, so the derivative is the same sum over `R_(t+1)uv`. The
   Boys function is `fb-integrals-host`'s (`src/boys.rs` is a symlink to
   it, as in `one_electron_combined`).
-- **The device half is `df_rhf.cpp`'s two-electron part.** First,
-  u = B vec D (gemv) and d = L⁻ᵀ u (trsm). Then X = B C_occ, c = L⁻ᵀ X C_occ
-  (gemm, strided-batched gemm, trsm), Y = c C_occᵀ, Wᴷ = c cᵀ and
-  Wᴶ = −½ d dᵀ. Last come Γᴶ = d ⊗ vec D and Γᴷ = −2 Y C_occᵀ, spherical as
-  built. They are launched through `ssgeri3`, one launch per
-  (la, lb, lP) class, with spherical offsets and atomic adds into one
-  n_atom × 3 G. Each thread carries its cell's Γ block to the Cartesian
-  weights the derivative integrals contract with, in registers.
+- **The device half is `df_rhf.cpp`'s two-electron part, in two passes
+  over the aux batches.**
+  - *Pass one* reads B. Each batch's rows are unpacked on the host into
+    squares B_Q and uploaded through a 256 MiB pinned stage. Then
+    u_Q = B_Q · D (gemv, into d's slice), X_Q = B_Q C_occ (strided-batched
+    gemm) and A_Q = C_occᵀ X_Q (strided-batched gemm, one per occupied
+    column). A comes down into the host's naux × nocc² array, rows at the
+    batch's place.
+  - *The fit* is whole-aux but cheap. d = L⁻ᵀ u is one trsm. c = L⁻ᵀ A is
+    independent per occupied pair (i, j), so it runs a chunk of columns at
+    a time (upload, trsm, download), and Wᴷ = c cᵀ is summed over the
+    chunks. Wᴶ = −½ d dᵀ is formed on the host.
+  - *Pass two* builds Γ. Each batch's rows of c go up, then
+    Y = c C_occᵀ, Γᴷ = −2 Y C_occᵀ and Γᴶ = d ⊗ vec D are formed over the
+    batch's rows, spherical as built. The batch's cells (every shell pair
+    against its aux shells) are written on the host on rayon and uploaded.
+    Last comes `ssgeri3`, one launch per (la, lb, lP) class. The kernels take
+    the batch's row count as their n_aux and each cell's aux offset
+    relative to the batch, with atomic adds into one n_atom × 3 G
+    accumulated across the batches. Each thread carries its cell's Γ block
+    to the Cartesian weights the derivative integrals contract with, in
+    registers.
+
   Wᴶ and Wᴷ come back to the host, whose (P|Q) derivative contracts them.
 - **The kernel library.** `kernels/` builds `libfb_rhf_gradient_kernels.so`
   from `kernels/ssgeri3/ssgeri3_*.cu`. These are FelizJueves's
@@ -65,19 +87,27 @@ while the host half runs on rayon.
   them. The bra records the kernels read (13 fields, the exponents
   included) are `fb-integrals-sys`'s `mmd_records`, formed on the device.
   The cells (shell pair × aux shell, with their atoms and spherical
-  offsets) are written on the host.
-- **B arrives packed.** The ERI step keeps B as n_aux rows of pair
-  columns. `upload_b` unpacks each run of columns into one reused 128 MiB
-  pinned buffer and uploads it, giving the dense naux × nao² tensor on the
-  device with no host copy of that size.
-- **Memory.** Each device allocation is checked against what is free on
-  the card at that moment: a `fb-core-gpu` ledger counts every byte it ever
-  charged, freed or not, so each allocation takes a fresh one. B lives only
-  for u and X. Phase two holds only the spherical Γ (naux nao²).
-- **Split or fused.** The gradient is linear in Γ, so one `ssgeri3` pass
-  over Γᴶ + Γᴷ gives dE_J + dE_x (`df_rhf_gradient(x, false)`, the binary's
-  default). `split = true` (`--terms`) gives the two apart, with a second
-  pass.
+  offsets) are written on the host, one batch's at a time: whole, they are
+  n_pair × n_auxshell × 40 bytes, about 24 GB at gly20.
+- **Memory.** Held whole on the device are L, Wᴷ (naux² each), d, D and C.
+  On the host, besides the run's B, is the fitted occupied-pair array
+  naux × nocc² (5.3 GB at gly20). A batch of r rows takes
+  r (nao² + nao nocc + nocc²) doubles on the device: the squares, which
+  later hold Γ and then c's column chunks; X, which later holds Y; and A,
+  which later holds c's rows. Its cells take more. The batch width is the
+  most rows what is free on the card holds, less the budget's margin
+  (`fb-core-gpu`'s `device_margin`), halved while the buffers are refused.
+  It is capped by the kernels' 32-bit index (r nao² < 2³¹) and by one
+  pinned stage of A. `--aux-rows N` (`df_rhf_gradient_batched`) caps it
+  further, and a batch is never narrower than the widest aux shell. Each
+  device allocation is checked against what is free on the card at that
+  moment: a `fb-core-gpu` ledger counts every byte it ever charged, freed
+  or not, so each allocation takes a fresh one.
+- **Split or fused.** The gradient is linear in Γ, so one `ssgeri3` launch
+  per class over Γᴶ + Γᴷ gives dE_J + dE_x (`df_rhf_gradient(x, false)`,
+  the binary's default). `split = true` (`--terms`) gives the two apart
+  into two accumulators, with a second launch per class in each batch over
+  the same cells.
 
 ## Checked
 
@@ -96,52 +126,64 @@ while the host half runs on rayon.
   converges to 1e-12 Eh and a commutator of 1e-10, with no Schwarz
   screening. Every term, the total, and the fused pass's total are held to
   1e-8 hartree/bohr, and the total's sum over atoms to 1e-9 (the C++
-  test's bars). Measured, the worst term is 1.4e-10 (the distorted water's
-  potential), the totals are within 8e-12, and the sums over atoms are
-  below 2e-14. This is the same as with the Cartesian `geri3` and the
-  three gemms it replaced, and gly5's gradient agrees with theirs to the
-  printed 1e-12 on every term.
+  test's bars). Each case also runs the split terms at the narrowest
+  batches (`aux_rows = 1`, so each batch is as wide as the widest aux
+  shell: 15 to 28 batches) against the same references. Measured, the
+  worst term is 1.4e-10 (the distorted water's potential), the totals are
+  within 8e-12 batched or not, and the sums over atoms are below 5e-14.
+  This is the same as with the Cartesian `geri3` and the three gemms it
+  replaced. gly5's gradient agrees with the unbatched code's (a244ee74) to
+  the printed 1e-12 on every term.
 
 ## Measured (2026-11-29)
 
-RTX 3080 (sm_86) and 24 host threads, release build, both CUDA locks
-held. The molecules are `rust/tests/data/`'s, in cc-pVDZ / cc-pVDZ-JKFIT.
-Times are wall clock; the gradient's time excludes the SCF.
+RTX 3080 (sm_86, 10 GB) and 24 host threads (125 GB), release build, both
+CUDA locks held, in cc-pVDZ / cc-pVDZ-JKFIT. gly5 is `rust/tests/data/`'s;
+gly10 to gly20 are the main checkout's `.temp/gly/`. Times are wall clock;
+the gradient's time excludes the SCF. The run is held for its B, so its
+device buffers (about 2.5 GB) are not free to the batches.
 
-| Molecule | SCF | Gradient, fused | Gradient, `--terms` | Host S/T/V | ssgeri3 passes |
-|---|---|---|---|---|---|
-| benzene (12 atoms) | 0.75 s | 0.27 s | 0.34 s | 0.07 s | 0.09 s / 0.17 s |
-| gly5 (38 atoms) | 11.6 s | 3.7 s | 5.0 s | 0.64 s | 1.38 s / 2.62 s |
+| Molecule | nao / naux / nocc | SCF | Gradient | Batches | Peak RSS | Sum over atoms |
+|---|---|---|---|---|---|---|
+| gly5 (38 atoms) | 379 / 1861 / 80 | 11.4 s | 3.19 s | 1 | | 2e-14 |
+| gly10 (73 atoms) | 734 / 3606 / 155 | 90 s | 23.4 s | 5 | 10.7 GB | 1.7e-12 |
+| gly15 (108 atoms) | 1089 / 5351 / 230 | 491 s | 87.3 s | 21 | 29.9 GB | 4.7e-11 |
+| gly20 (143 atoms) | 1444 / 7096 / 305 | 1460 s | 250 s | 97 | 66.6 GB | 3.8e-11 |
 
-gly5's fused device time, 3.7 s, by stage, against the Cartesian `geri3`
-behind three dense gemms it replaced (old and new run alternately, twice
-each, the same build of everything else):
+The device thread, by stage:
 
-| Stage | `ssgeri3` | Cartesian `geri3` + gemms |
-|---|---|---|
-| unpack and upload B | 1.06 s | 1.06 s |
-| Cholesky, fit (d, c, Y, Wᴷ) | 0.38 s | 0.38 s |
-| stage the records and cells | 0.81 s | 0.87 s |
-| Γ build (+ Cartesian transform) + kernels | 1.38 s | 5.18-5.26 s |
-| whole gradient | 3.71-3.79 s | 7.61-7.68 s |
+| Stage | gly5 | gly10 | gly15 | gly20 |
+|---|---|---|---|---|
+| pass one: unpack B, u, A | 0.62 s | 7.9 s | 31.3 s | 83.6 s |
+| fit: d, c by column chunks, Wᴷ | 0.28 s | 2.7 s | 11.8 s | 35.0 s |
+| pass two: Γ, cells, `ssgeri3` | 1.68 s | 11.8 s | 42.7 s | 129.0 s |
+| host S/T/V, beside it | 0.63 s | 4.3 s | 14.0 s | 32.7 s |
 
-- **The transform was most of the old stage.** Γ's three dense gemms
-  multiplied a block-diagonal U as a full matrix, an O(naux nao³) step at
-  the 3080's FP64 rate. `ssgeri3` folds each cell's block transform into
-  the kernel, and reads the smaller spherical Γ.
-- **The host half is hidden.** S, T and V's derivatives take 0.6 s on the
-  host while the device half takes 3.7 s on its own thread. The metric's
-  derivative, 0.02 s, runs after the device's weights come back.
-- Not measured: the C++ `df_rhf` on the same molecules, and anything past
-  gly5.
+- **gly5 is faster batched than whole**: 3.19 s against 3.74 s for
+  a244ee74, run alternately twice each, with every term within the printed
+  1e-12. Unpacking B into squares and forming A per batch replaces the
+  dense naux × nao² upload and the whole-tensor X.
+- **gly10 used to be refused** on this card (its dense B alone is 15.5 GB).
+  gly20 holds 59 GB of B on the host, and the gradient adds little to the
+  run's peak.
+- **The gradient stays well under the SCF**, about a sixth of it at gly20.
+- **Nothing overlaps yet.** Each batch's host unpack, upload, BLAS, cell
+  writing and launches run one after another, each copy waited for. Pass
+  one at gly20 is mostly the host unpack and the uploads. A ring of two
+  batches, as `build_jk` has, is the next step for both passes. The fit's
+  trsm and c cᵀ are each naux² nocc² FP64 operations, about 10 s each at
+  gly20 on the 3080.
+- **Correctness past the references** is checked only by the sum over
+  atoms (translational invariance), which stays below 5e-11. No reference
+  gradient exists for gly10 and up.
 
 ## Limits
 
-- **Dense B and Γ are held in full**, both spherical. At gly10 in cc-pVDZ
-  (734 AOs), the dense B alone is 15.5 GB. On the 10 GB card the call is
-  refused with an Allocation error naming those bytes, after its 90 s
-  SCF (measured before this change, and nothing here moves B). naux nao²
-  must also fit the kernels' 32-bit index.
+- **B is held on the host, by the run.** That is 59 GB at gly20 and
+  115 GB at gly25, so gly25 and up do not fit this 125 GB host. The SCF
+  needs B there anyway.
+- Per batch, r nao² must fit the kernels' 32-bit index (r < 1029 rows at
+  gly20).
 - Orbital shells through f and aux shells through i (the `ssgeri3`
   ladder). Closed shells only. One GPU.
 - **Built and run for CUDA only.** `kernels/CMakeLists.txt` has a HIP
@@ -167,4 +209,5 @@ cargo test --release              # the host half, no GPU
 cargo test --release -- --ignored --test-threads=1   # against PySCF, GPU
 cargo run --release -- ../../../rust/tests/data/gly5.xyz cc-pvdz cc-pvdz-jkfit
 cargo run --release -- --terms ../../../rust/tests/data/h2o.xyz cc-pvdz cc-pvdz-jkfit
+cargo run --release -- --aux-rows 200 ../../../rust/tests/data/gly10.xyz cc-pvdz cc-pvdz-jkfit
 ```

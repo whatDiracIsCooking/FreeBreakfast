@@ -1,6 +1,11 @@
 //! The device half of the gradient: everything that reads the fit, on one
 //! GPU. `src/gradient/df_rhf.cpp`'s two-electron part, step for step:
 //!
+//! B and Γ go through the card an aux batch at a time, a run of whole aux
+//! shells (the J/K pass's shape, `fb-integrals`' `build_jk`): what is held
+//! whole on the device is L, Wᴷ, d and the orbitals, and on the host the
+//! fitted occupied pairs `naux × nocc²`.
+//!
 //! - **The metric's factor.** `M = L Lᵀ` by `GpuResources::cholesky`, from
 //!   the host's `(P|Q)`; `M⁻¹` is only ever applied as two solves by L.
 //! - **Coulomb.** `u = B vec D` (gemv; B the `fb-steps` run's fitted
@@ -21,12 +26,13 @@
 //! them ([`crate::host::metric_gradient`]).
 
 use std::ffi::c_void;
+use std::ops::Range;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Backing, Caps, DeviceBuf, Ledger, PinnedBuf, Plain};
 use fb_core_gpu::device::{
-    CHOLESKY_TILE, DeviceSlice, DeviceSliceMut, GpuResources, PartMut, Stream, part, part_mut,
+    CHOLESKY_TILE, DeviceSlice, DeviceSliceMut, GpuResources, Stream, part, part_mut,
     wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
 };
 use fb_integrals_sys::{RECORD_F64_FIELDS, RECORD_I32_FIELDS, mmd_records};
@@ -78,6 +84,8 @@ pub struct TwoElectron {
     pub w_exchange: Vec<f64>,
     /// Each stage's wall time, in order, each ending at a host wait.
     pub stages: Vec<(&'static str, std::time::Duration)>,
+    /// The aux batches B and Γ went through.
+    pub batches: usize,
 }
 
 /// The three-centre half, `n_atom × 3`.
@@ -112,37 +120,9 @@ pub struct Inputs<'a> {
     pub nocc: usize,
     /// `D = 2 C_occ C_occᵀ`, `nao²`.
     pub d: &'a [f64],
-}
-
-/// B's dense `naux × nao²` tensor on the device, element `(P, m, n)` at
-/// `P + naux (m + nao n)`, both halves of each pair written: each run of
-/// `(m, n)` columns unpacked
-/// on the host straight into one reused pinned buffer, then uploaded, so
-/// no dense host copy and no pinned buffer of B's size is ever made.
-fn upload_b(budget: &Mem, stream: &Stream, x: &Inputs<'_>) -> Result<DeviceBuf<f64>> {
-    /// The pinned chunk, in doubles (128 MiB).
-    const CHUNK: usize = 1 << 24;
-    let nao = x.basis.nao_sphe() as usize;
-    let naux = x.dims.n_aux;
-    let n_col = x.dims.n_col;
-    let col_of = b_columns(x);
-    let mut dev = device::<f64>(budget, naux * nao * nao, "B")?;
-    let per = (CHUNK / naux).max(1);
-    let mut host = pinned::<f64>(budget, per * naux, "B's staging")?;
-    for first in (0..nao * nao).step_by(per) {
-        let count = per.min(nao * nao - first);
-        host[..count * naux]
-            .par_chunks_mut(naux)
-            .zip(col_of[first..first + count].par_iter())
-            .for_each(|(out, &col)| {
-                for (p, v) in out.iter_mut().enumerate() {
-                    *v = x.b_packed[p * n_col + col];
-                }
-            });
-        let mut dst = part_mut(&mut dev, first * naux, count * naux);
-        host = stream.upload(&mut dst, host)?.sync()?;
-    }
-    Ok(dev)
+    /// At most this many aux functions per batch, when given; otherwise as
+    /// many as the card holds.
+    pub aux_rows: Option<usize>,
 }
 
 /// The column of B each `(m, n)` reads, at `m + nao n`.
@@ -195,6 +175,12 @@ pub struct Mem {
 }
 
 impl Mem {
+    /// The device memory free now, less the budget's margin, bytes.
+    fn free(&self) -> Result<u64> {
+        let caps = Caps::read(&[self.physical], &[None], None, Backing::Real)?;
+        Ok(caps.device[0].used)
+    }
+
     /// A ledger over the device's memory as it is now.
     fn ledger(&self) -> Result<Ledger> {
         let caps = Caps::read(&[self.physical], &[None], None, Backing::Real)?;
@@ -249,24 +235,6 @@ fn i32_of(n: usize, what: &str) -> Result<i32> {
     i32::try_from(n).map_err(|_| Error::unsupported(format!("{what} = {n} exceeds i32")))
 }
 
-/// The three-centre derivative's staging, formed once and read by every
-/// contraction: the records, the cells and the spherical Γ.
-struct ThreeCenter {
-    n_atom: usize,
-    nao: usize,
-    naux: usize,
-    n_aux_rec: usize,
-    aux: DeviceBuf<f64>,
-    /// Per class: (la, lb, n_rec, its 13-field records).
-    classes: Vec<(i32, i32, usize, DeviceBuf<f64>)>,
-    /// Every launch, `(class, lp, first cell, cells)`, and the cells.
-    launches: Vec<(usize, i32, usize, usize)>,
-    cells: DeviceBuf<i32>,
-    /// The spherical Γ, `naux nao²`, `P + naux (m + nao n)`.
-    gamma: DeviceBuf<f64>,
-    g: DeviceBuf<f64>,
-}
-
 /// Each shell's atom.
 fn shell_atoms(basis: &BasisSet) -> Vec<i32> {
     let mut atom_of = vec![0i32; basis.nshells() as usize];
@@ -278,23 +246,102 @@ fn shell_atoms(basis: &BasisSet) -> Vec<i32> {
     atom_of
 }
 
+/// One `ssgeri3` launch over a batch's cells: `(class, lp, first cell,
+/// cells)`.
+type Launch = (usize, i32, usize, usize);
+
+/// The pinned staging every batched copy goes through, in elements of
+/// 8 bytes (256 MiB).
+const STAGE: usize = 1 << 25;
+
+/// One aux batch: a run of whole aux shells, so each of its cells' aux
+/// functions is in it.
+struct Batch {
+    /// Its aux functions: rows of B and of Γ.
+    funcs: Range<usize>,
+    /// Its aux shells.
+    shells: Range<usize>,
+}
+
+/// The aux shells in runs of at most `width` functions each, a shell wider
+/// than `width` on its own.
+fn aux_batches(aux: &BasisSet, width: usize) -> Vec<Batch> {
+    let n_shell = aux.nshells() as usize;
+    let naux = aux.nao_sphe() as usize;
+    let off = |s: usize| {
+        if s == n_shell {
+            naux
+        } else {
+            aux.ao_offset_sphe(s as u32) as usize
+        }
+    };
+    let mut out = Vec::new();
+    let mut first = 0;
+    while first < n_shell {
+        let mut last = first + 1;
+        while last < n_shell && off(last + 1) - off(first) <= width {
+            last += 1;
+        }
+        out.push(Batch {
+            funcs: off(first)..off(last),
+            shells: first..last,
+        });
+        first = last;
+    }
+    out
+}
+
+/// `src` into the head of `dst` through the pinned `stage`, a chunk at a
+/// time, each waited for; `stage` comes back.
+fn upload_chunked<T: Plain>(
+    stream: &Stream,
+    mut stage: PinnedBuf<T>,
+    dst: &mut impl DeviceSliceMut<T>,
+    src: &[T],
+) -> Result<PinnedBuf<T>> {
+    let chunk = stage.len();
+    for first in (0..src.len()).step_by(chunk) {
+        let count = chunk.min(src.len() - first);
+        stage[..count].copy_from_slice(&src[first..first + count]);
+        let mut to = part_mut(dst, first, count);
+        stage = stream.upload(&mut to, stage)?.sync()?;
+    }
+    Ok(stage)
+}
+
+/// The three-centre derivative's staging: the records, formed once, and
+/// one aux batch's cells at a time, with G (or Coulomb's and exchange's
+/// apart) accumulated across the batches.
+struct ThreeCenter {
+    n_atom: usize,
+    nao: usize,
+    n_aux_rec: usize,
+    aux: DeviceBuf<f64>,
+    /// Per class: (la, lb, n_rec, its 13-field records).
+    classes: Vec<(i32, i32, usize, DeviceBuf<f64>)>,
+    /// Per class, its pairs: (record range, off_a, off_b, atom_a, atom_b).
+    pairs: Vec<Vec<[i32; 6]>>,
+    /// Per aux shell: (record range, offset, atom, l).
+    aux_shells: Vec<[i32; 5]>,
+    /// One batch's cells, the widest batch's room.
+    cells: DeviceBuf<i32>,
+    /// One accumulator per contraction: one fused, two split.
+    g: Vec<DeviceBuf<f64>>,
+}
+
 impl ThreeCenter {
-    fn new(gpu: &GpuResources, budget: &Mem, x: &Inputs<'_>) -> Result<ThreeCenter> {
+    /// The records on the device and the cells' tables on the host, with
+    /// `n_g` accumulators and room for `max_cells` cells.
+    fn new(
+        gpu: &GpuResources,
+        budget: &Mem,
+        x: &Inputs<'_>,
+        n_g: usize,
+        max_cells: usize,
+    ) -> Result<ThreeCenter> {
         let (basis, aux) = (x.basis, x.aux);
         let stream = gpu.stream();
         let d = x.dims;
-        for s in basis.shells() {
-            if s.angular_momentum() > 3 {
-                return Err(Error::unsupported(
-                    "ssgeri3 covers orbital shells through f",
-                ));
-            }
-        }
-        for s in aux.shells() {
-            if s.angular_momentum() > 6 {
-                return Err(Error::unsupported("ssgeri3 covers aux shells through i"));
-            }
-        }
 
         // The shell table: exponents, coefficients, centres.
         let (n_shell, n_prim) = (d.n_shell, d.n_prim);
@@ -314,14 +361,14 @@ impl ThreeCenter {
         let shells_dev = upload(budget, stream, &h_shells)?;
 
         // Each class's pairs, in for_each_pair's order.
-        let mut pairs: Vec<Vec<(u32, u32)>> = vec![Vec::new(); d.classes.len()];
+        let mut class_pairs: Vec<Vec<(u32, u32)>> = vec![Vec::new(); d.classes.len()];
         for_each_pair(basis, |la, lb, bra, ket| {
             let c = d
                 .classes
                 .iter()
                 .position(|k| (k.la, k.lb) == (la, lb))
                 .expect("every pair's class is counted");
-            pairs[c].push((bra, ket));
+            class_pairs[c].push((bra, ket));
         });
         let mut rank = vec![0i32; n_shell];
         let mut rank_of_l = [0i32; 8];
@@ -336,11 +383,11 @@ impl ThreeCenter {
         // The aux records, and each aux shell's record range.
         let n_aux_rec = d.n_aux_prim;
         let mut h_aux = vec![0.0; AUX_FIELDS * n_aux_rec];
-        let mut aux_rec = vec![0i32];
-        let mut aux_of_l: Vec<Vec<usize>> = vec![Vec::new(); 7];
+        let mut aux_shells = Vec::with_capacity(aux.nshells() as usize);
         let mut r = 0;
         for (s, shell) in aux.shells().iter().enumerate() {
             let c = shell.center();
+            let first = r as i32;
             for p in shell.primitives() {
                 let weight = p.coefficient * (std::f64::consts::PI / p.exponent).powf(1.5);
                 for (f, v) in [c.x, c.y, c.z, p.exponent, weight].into_iter().enumerate() {
@@ -348,17 +395,21 @@ impl ThreeCenter {
                 }
                 r += 1;
             }
-            aux_rec.push(r as i32);
-            aux_of_l[shell.angular_momentum() as usize].push(s);
+            aux_shells.push([
+                first,
+                r as i32,
+                aux.ao_offset_sphe(s as u32) as i32,
+                aux_atom[s],
+                shell.angular_momentum(),
+            ]);
         }
         let aux_dev = upload(budget, stream, &h_aux)?;
 
-        // Each class's records on the device, and its cells on the host.
+        // Each class's records on the device, and its pairs' cell fields.
         let mut classes = Vec::with_capacity(d.classes.len());
-        let mut launches = Vec::new();
-        let mut cell_rows: Vec<[i32; CELL_FIELDS]> = Vec::new();
+        let mut pairs = Vec::with_capacity(d.classes.len());
         for (c, class) in d.classes.iter().enumerate() {
-            let n_pairs = pairs[c].len();
+            let n_pairs = class_pairs[c].len();
             let mut t = vec![0i32; 3 * n_shell + 3 * n_pairs + 2];
             let mut p = 0;
             for (s, shell) in basis.shells().iter().enumerate() {
@@ -369,13 +420,22 @@ impl ThreeCenter {
             }
             let base = 3 * n_shell + 1;
             let mut rec_begin = vec![0i32];
-            for (k, &(bra, ket)) in pairs[c].iter().enumerate() {
+            let mut fields = Vec::with_capacity(n_pairs);
+            for (k, &(bra, ket)) in class_pairs[c].iter().enumerate() {
                 let n = (basis.shells()[bra as usize].nprimitives()
                     * basis.shells()[ket as usize].nprimitives()) as i32;
                 rec_begin.push(rec_begin[k] + n);
                 t[base + k + 1] = rec_begin[k + 1];
                 t[base + n_pairs + 1 + k] = bra as i32;
                 t[base + 2 * n_pairs + 1 + k] = ket as i32;
+                fields.push([
+                    rec_begin[k],
+                    rec_begin[k + 1],
+                    basis.ao_offset_sphe(bra) as i32,
+                    basis.ao_offset_sphe(ket) as i32,
+                    atom_of[bra as usize],
+                    atom_of[ket as usize],
+                ]);
             }
             let n_rec = class.n_rec;
             assert_eq!(rec_begin[n_pairs] as usize, n_rec, "the class's records");
@@ -395,79 +455,126 @@ impl ThreeCenter {
                 &mut i32s,
             )?
             .sync()?;
-            for (lp, of_l) in aux_of_l.iter().enumerate() {
-                if of_l.is_empty() {
-                    continue;
-                }
-                let first = cell_rows.len();
-                for (k, &(bra, ket)) in pairs[c].iter().enumerate() {
-                    for &s in of_l {
-                        cell_rows.push([
-                            rec_begin[k],
-                            rec_begin[k + 1],
-                            aux_rec[s],
-                            aux_rec[s + 1],
-                            basis.ao_offset_sphe(bra) as i32,
-                            basis.ao_offset_sphe(ket) as i32,
-                            aux.ao_offset_sphe(s as u32) as i32,
-                            atom_of[bra as usize],
-                            atom_of[ket as usize],
-                            aux_atom[s],
-                        ]);
-                    }
-                }
-                launches.push((c, lp as i32, first, cell_rows.len() - first));
-            }
             classes.push((class.la, class.lb, n_rec, f64s));
+            pairs.push(fields);
         }
-        // Field-major within each launch's run of cells.
-        let n_cell = cell_rows.len();
-        let mut h_cells = vec![0i32; CELL_FIELDS * n_cell];
-        for &(_, _, first, count) in &launches {
-            for k in 0..count {
-                for f in 0..CELL_FIELDS {
-                    h_cells[CELL_FIELDS * first + f * count + k] = cell_rows[first + k][f];
-                }
-            }
-        }
-        let cells = upload(budget, stream, &h_cells)?;
 
-        let (nao, naux) = (basis.nao_sphe() as usize, aux.nao_sphe() as usize);
+        let mut g = Vec::with_capacity(n_g);
+        for _ in 0..n_g {
+            let mut gi = device::<f64>(budget, 3 * basis.natoms() as usize, "G")?;
+            stream.zero(&mut gi)?;
+            g.push(gi);
+        }
         Ok(ThreeCenter {
             n_atom: basis.natoms() as usize,
-            nao,
-            naux,
+            nao: basis.nao_sphe() as usize,
             n_aux_rec,
             aux: aux_dev,
             classes,
-            launches,
-            cells,
-            gamma: device::<f64>(budget, naux * nao * nao, "Γ")?,
-            g: device::<f64>(budget, 3 * basis.natoms() as usize, "G")?,
+            pairs,
+            aux_shells,
+            cells: device::<i32>(budget, CELL_FIELDS * max_cells.max(1), "a batch's cells")?,
+            g,
         })
     }
 
-    /// Where the caller writes the spherical Γ, `P + naux (m + nao n)`,
-    /// before [`Self::gradient`].
-    fn gamma(&mut self) -> PartMut<'_, f64> {
-        part_mut(&mut self.gamma, 0, self.naux * self.nao * self.nao)
+    /// The cells of `batch`, every pair against each of its aux shells.
+    fn cells_of(n_pairs_total: usize, batch: &Batch) -> usize {
+        n_pairs_total * batch.shells.len()
     }
 
-    /// `Σ_mnP Γ_mnP d(mn|P)/dR`, `n_atom × 3`, for the spherical Γ the
-    /// caller wrote at [`Self::gamma`]. Γ is symmetric in `m` and `n`, so
-    /// the kernels' `(m n_ao + n) n_aux + P` reads it as written.
-    fn gradient(&mut self, gpu: &mut GpuResources, budget: &Mem) -> Result<Vec<f64>> {
+    /// Write `batch`'s cells, field-major within each (class, lp) launch,
+    /// into `host`, upload them through `stage`, and return the launches,
+    /// `(class, lp, first cell, cells)`, and `stage`.
+    fn stage_cells(
+        &mut self,
+        stream: &Stream,
+        stage: PinnedBuf<i32>,
+        host: &mut Vec<i32>,
+        batch: &Batch,
+    ) -> Result<(Vec<Launch>, PinnedBuf<i32>)> {
+        let p0 = batch.funcs.start as i32;
+        let mut of_l: Vec<Vec<usize>> = vec![Vec::new(); 7];
+        for s in batch.shells.clone() {
+            of_l[self.aux_shells[s][4] as usize].push(s);
+        }
+        let mut launches = Vec::new();
+        let mut at = 0;
+        for (c, pairs) in self.pairs.iter().enumerate() {
+            for (lp, shells) in of_l.iter().enumerate() {
+                if shells.is_empty() || pairs.is_empty() {
+                    continue;
+                }
+                let count = pairs.len() * shells.len();
+                launches.push((c, lp as i32, at, count));
+                at += count;
+            }
+        }
+        host.clear();
+        host.resize(CELL_FIELDS * at, 0);
+        let mut rest: &mut [i32] = host;
+        for &(c, lp, _, count) in &launches {
+            let (run, after) = rest.split_at_mut(CELL_FIELDS * count);
+            rest = after;
+            let pairs = &self.pairs[c];
+            let shells = &of_l[lp as usize];
+            let ns = shells.len();
+            let aux_shells = &self.aux_shells;
+            run.par_chunks_mut(count)
+                .enumerate()
+                .for_each(|(f, field)| {
+                    field
+                        .par_chunks_mut(ns)
+                        .zip(pairs.par_iter())
+                        .for_each(|(out, pr)| {
+                            for (v, &s) in out.iter_mut().zip(shells) {
+                                let a = &aux_shells[s];
+                                *v = match f {
+                                    0 => pr[0],
+                                    1 => pr[1],
+                                    2 => a[0],
+                                    3 => a[1],
+                                    4 => pr[2],
+                                    5 => pr[3],
+                                    6 => a[2] - p0,
+                                    7 => pr[4],
+                                    8 => pr[5],
+                                    _ => a[3],
+                                };
+                            }
+                        });
+                });
+        }
+        let stage = upload_chunked(stream, stage, &mut self.cells, host)?;
+        Ok((launches, stage))
+    }
+
+    /// Add `Σ Γ d(mn|P)/dR` over `batch`'s cells into accumulator `which`,
+    /// for the spherical Γ of the batch, `rows nao²` at
+    /// `(P - p0) + rows (m + nao n)`.
+    fn add(
+        &mut self,
+        gpu: &mut GpuResources,
+        launches: &[Launch],
+        rows: usize,
+        gamma: &impl DeviceSlice<f64>,
+        which: usize,
+    ) -> Result<()> {
+        assert!(
+            gamma.len() >= rows * self.nao * self.nao,
+            "the batch's Γ is rows nao²"
+        );
         let stream = gpu.stream();
-        stream.zero(&mut self.g)?;
-        for &(c, lp, first, count) in &self.launches {
+        for &(c, lp, first, count) in launches {
             let (la, lb, n_rec, ref bra) = self.classes[c];
             let cells = part(&self.cells, CELL_FIELDS * first, CELL_FIELDS * count);
-            let g = self.g.as_mut_ptr();
+            let g = self.g[which].as_mut_ptr();
             // SAFETY: every pointer is a live device buffer of the length
             // the kernel reads: the class's 13 × n_rec records, the aux's
             // 5 × n_aux_rec, the launch's 10 × count cells (each index in
-            // them within the records, the spherical AOs and the atoms, as
-            // written above), the spherical Γ of naux nao², and G of
+            // them within the records, the spherical AOs, the batch's rows
+            // and the atoms, as written by `stage_cells`), the batch's
+            // spherical Γ of rows nao² (asserted above), and G of
             // 3 n_atom; all on this stream, which orders the launch after
             // their writes.
             let status = unsafe {
@@ -483,9 +590,9 @@ impl ThreeCenter {
                     count as i32,
                     cells.as_ptr(),
                     self.nao as i32,
-                    self.naux as i32,
+                    rows as i32,
                     self.n_atom as i32,
-                    self.gamma.as_ptr(),
+                    gamma.as_ptr(),
                     g,
                 )
             };
@@ -495,15 +602,36 @@ impl ThreeCenter {
                 )));
             }
         }
-        download(budget, stream, &self.g)
+        Ok(())
+    }
+
+    /// Each accumulator, `n_atom × 3`.
+    fn finish(&self, gpu: &GpuResources, budget: &Mem) -> Result<Vec<Vec<f64>>> {
+        self.g
+            .iter()
+            .map(|g| download(budget, gpu.stream(), g))
+            .collect()
     }
 }
 
-/// The device's share of the DF-RHF gradient (the module's list).
+/// The per-batch device buffers: B's squares (then Γ, then a column chunk
+/// of the fitted occupied pairs), X (then Y), and the batch's occupied
+/// pairs.
+struct BatchBufs {
+    sq: DeviceBuf<f64>,
+    xy: DeviceBuf<f64>,
+    ab: DeviceBuf<f64>,
+}
+
+/// The device's share of the DF-RHF gradient (the module's list), B and Γ
+/// an aux batch at a time: `aux_rows`, when given, caps a batch's rows
+/// (the tests' many-batch case); otherwise the batch is as wide as what is
+/// free on the card holds.
 ///
 /// # Errors
 /// A refused size, a failed copy, BLAS call or launch, or a metric that is
 /// not positive definite.
+#[allow(clippy::too_many_lines, reason = "the device half, step for step")]
 pub fn two_electron(
     gpu: &mut GpuResources,
     budget: &Mem,
@@ -518,47 +646,209 @@ pub fn two_electron(
         i32_of(naux, "naux")?,
         i32_of(nocc, "nocc")?,
     );
-    let nn = i32_of(nao * nao, "nao²")?;
-    i32_of(naux * nao * nao, "naux nao²")?;
+    let n2 = nao * nao;
+    let o2 = nocc * nocc;
+    let nn = i32_of(n2, "nao²")?;
     assert_eq!(x.b_packed.len(), naux * x.dims.n_col, "B is naux × n_col");
     assert!(
         nocc > 0 && nocc <= nao,
         "an occupied orbital, and no more than nao"
     );
+    for s in x.basis.shells() {
+        if s.angular_momentum() > 3 {
+            return Err(Error::unsupported(
+                "ssgeri3 covers orbital shells through f",
+            ));
+        }
+    }
+    for s in x.aux.shells() {
+        if s.angular_momentum() > 6 {
+            return Err(Error::unsupported("ssgeri3 covers aux shells through i"));
+        }
+    }
 
-    // Phase one, with B on the device: everything B is read for, then B
-    // goes. Phase two, with the spherical Γ: the three-centre
-    // contractions.
     let mut stages = Vec::new();
     let mut clock = std::time::Instant::now();
     let mut lap = |name: &'static str, stages: &mut Vec<_>| {
         stages.push((name, clock.elapsed()));
         clock = std::time::Instant::now();
     };
-    let stream = gpu.stream();
-    let b = upload_b(budget, stream, x)?;
-    lap("unpack and upload B", &mut stages);
-    let d = upload(budget, stream, x.d)?;
-    let c = upload(budget, stream, x.c)?;
-    let mut l = upload(budget, stream, x.metric)?;
+    let d = upload(budget, gpu.stream(), x.d)?;
+    let c = upload(budget, gpu.stream(), x.c)?;
+    let mut l = upload(budget, gpu.stream(), x.metric)?;
     lap("upload D, C, (P|Q)", &mut stages);
 
     // L, in place over the metric's copy.
-    let mut tile = device::<f64>(budget, CHOLESKY_TILE * CHOLESKY_TILE, "the Cholesky tile")?;
-    let mut flag = device::<i32>(budget, 1, "the Cholesky flag")?;
-    gpu.cholesky(naux, &mut l, &mut tile, &mut flag)?;
-    let flag = download(budget, gpu.stream(), &flag)?;
-    lap("Cholesky", &mut stages);
-    if flag[0] != 0 {
-        return Err(Error::numerical(format!(
-            "the metric's leading minor {} is not positive",
-            flag[0]
-        )));
+    {
+        let mut tile = device::<f64>(budget, CHOLESKY_TILE * CHOLESKY_TILE, "the Cholesky tile")?;
+        let mut flag = device::<i32>(budget, 1, "the Cholesky flag")?;
+        gpu.cholesky(naux, &mut l, &mut tile, &mut flag)?;
+        let flag = download(budget, gpu.stream(), &flag)?;
+        if flag[0] != 0 {
+            return Err(Error::numerical(format!(
+                "the metric's leading minor {} is not positive",
+                flag[0]
+            )));
+        }
     }
+    lap("Cholesky", &mut stages);
 
-    // Coulomb's fit: d = L⁻ᵀ (B vec D).
+    let occ = part(&c, 0, nao * nocc);
     let mut fitted = device::<f64>(budget, naux, "d")?;
-    gpu.gemv(OP_N, q, nn, 1.0, &b, q, &d, 0.0, &mut fitted)?;
+    let mut wk = device::<f64>(budget, naux * naux, "Wᴷ")?;
+    let n_g = if split { 2 } else { 1 };
+    let n_pairs_total = x.dims.n_shell_pair;
+    let max_shell = x
+        .aux
+        .shells()
+        .iter()
+        .map(|s| 2 * s.angular_momentum() as usize + 1)
+        .max()
+        .unwrap_or(1);
+
+    // The batch width: what is free on the card now, less the records,
+    // over what one row of a batch takes; capped by the 32-bit index of
+    // rows nao² and by one pinned stage of the batch's occupied pairs.
+    let records: usize = x
+        .dims
+        .classes
+        .iter()
+        .map(|k| 8 * RECORD_F64_FIELDS * k.n_rec + 4 * RECORD_I32_FIELDS * k.n_rec)
+        .sum();
+    let free = usize::try_from(budget.free()?).unwrap_or(usize::MAX);
+    let shells_per_row = x.aux.nshells() as f64 / naux as f64;
+    let cell_row =
+        (4.0 * CELL_FIELDS as f64 * n_pairs_total as f64 * shells_per_row * 1.25).ceil() as usize;
+    let per_row = 8 * (n2 + nao * nocc + o2) + cell_row;
+    let mut width = (free.saturating_sub(2 * records) / per_row)
+        .min(naux)
+        .min(i32::MAX as usize / n2)
+        .min(STAGE / o2.max(1))
+        .max(max_shell);
+    if let Some(cap) = x.aux_rows {
+        width = width.min(cap.max(max_shell));
+    }
+    // The buffers at that width, halving it while they do not fit.
+    let (batches, bufs, mut tc) = loop {
+        let batches = aux_batches(x.aux, width);
+        let rows = batches.iter().map(|b| b.funcs.len()).max().unwrap_or(1);
+        let max_cells = batches
+            .iter()
+            .map(|b| ThreeCenter::cells_of(n_pairs_total, b))
+            .max()
+            .unwrap_or(1);
+        let made = (|| -> Result<(BatchBufs, ThreeCenter)> {
+            let tc = ThreeCenter::new(gpu, budget, x, n_g, max_cells)?;
+            let bufs = BatchBufs {
+                sq: device::<f64>(budget, rows * n2, "a batch of B's squares")?,
+                xy: device::<f64>(budget, rows * nao * nocc, "a batch's X")?,
+                ab: device::<f64>(budget, rows * o2, "a batch's occupied pairs")?,
+            };
+            Ok((bufs, tc))
+        })();
+        match made {
+            Ok((bufs, tc)) => break (batches, bufs, tc),
+            Err(e) if width > max_shell && e.to_string().contains("past the card") => {
+                width = (width / 2).max(max_shell);
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    let BatchBufs {
+        mut sq,
+        mut xy,
+        mut ab,
+    } = bufs;
+    let mut stage = pinned::<f64>(budget, STAGE, "the staging")?;
+    let mut stage_i = pinned::<i32>(budget, 2 * STAGE, "the cells' staging")?;
+    lap("stage records, size the batches", &mut stages);
+
+    // Phase one, a batch of B's rows at a time: u = B vec D into d's
+    // slice, and the batch's occupied pairs A_Q,ij = (C_occᵀ B_Q C_occ)_ij,
+    // scattered into the host's naux × nocc² at P + naux (i + nocc j).
+    let col_of = b_columns(x);
+    let n_col = x.dims.n_col;
+    let mut hc = vec![0.0f64; naux * o2];
+    let rows_per_chunk = (STAGE / n2).max(1);
+    for batch in &batches {
+        let (p0, rows) = (batch.funcs.start, batch.funcs.len());
+        let r = rows as i32;
+        // B's squares, Q-slowest: B_Q at (Q - p0) nao², (m + nao n).
+        for q0 in (p0..p0 + rows).step_by(rows_per_chunk) {
+            let count = rows_per_chunk.min(p0 + rows - q0);
+            stage[..count * n2]
+                .par_chunks_mut(n2)
+                .enumerate()
+                .for_each(|(k, out)| {
+                    let row = &x.b_packed[(q0 + k) * n_col..][..n_col];
+                    for (v, &col) in out.iter_mut().zip(&col_of) {
+                        *v = row[col];
+                    }
+                });
+            let mut dst = part_mut(&mut sq, (q0 - p0) * n2, count * n2);
+            stage = gpu.stream().upload(&mut dst, stage)?.sync()?;
+        }
+        let squares = part(&sq, 0, rows * n2);
+        gpu.gemv(
+            OP_T,
+            nn,
+            r,
+            1.0,
+            &squares,
+            nn,
+            &d,
+            0.0,
+            &mut part_mut(&mut fitted, p0, rows),
+        )?;
+        // X_Q = B_Q C_occ, n × nocc per Q.
+        gpu.gemm_strided_batched(
+            OP_N,
+            OP_N,
+            n,
+            o,
+            n,
+            1.0,
+            &squares,
+            n,
+            i64::from(nn),
+            &occ,
+            n,
+            0,
+            0.0,
+            &mut xy,
+            n,
+            i64::from(n) * i64::from(o),
+            r,
+        )?;
+        // A_(Q i),j = Σ_m X_Q(m, j) C_mi, per j, at Q + rows (i + nocc j).
+        gpu.gemm_strided_batched(
+            OP_T,
+            OP_N,
+            r,
+            o,
+            n,
+            1.0,
+            &xy,
+            n * o,
+            i64::from(n),
+            &occ,
+            n,
+            0,
+            0.0,
+            &mut ab,
+            r,
+            i64::from(r) * i64::from(o),
+            o,
+        )?;
+        let pairs = part(&ab, 0, rows * o2);
+        stage = gpu.stream().download(stage, &pairs)?.sync()?;
+        hc.par_chunks_mut(naux).enumerate().for_each(|(col, hcol)| {
+            hcol[p0..p0 + rows].copy_from_slice(&stage[rows * col..][..rows]);
+        });
+    }
+    lap("pass one: B, u, the occupied pairs", &mut stages);
+
+    // d = L⁻ᵀ u.
     gpu.trsm(
         LEFT,
         LOWER,
@@ -572,96 +862,39 @@ pub fn two_electron(
         &mut fitted,
         q,
     )?;
-
-    // Exchange: X_(P m),j = Σ_n B_(P m),n C_nj, then c_P,ij = Σ_m X_(P m),j
-    // C_mi per j, at P + naux (i + nocc j), solved by Lᵀ. B's last read.
-    let occ = part(&c, 0, nao * nocc);
-    let mut xw = device::<f64>(budget, naux * nao * nocc, "X and Y")?;
-    gpu.gemm(
-        OP_N,
-        OP_N,
-        q * n,
-        o,
-        n,
-        1.0,
-        &b,
-        q * n,
-        &occ,
-        n,
-        0.0,
-        &mut xw,
-        q * n,
-    )?;
-    // The free waits for the gemm (the runtime's free synchronizes).
-    drop(b);
-    let mut fit = device::<f64>(budget, naux * nocc * nocc, "the fitted occupied pairs")?;
-    gpu.gemm_strided_batched(
-        OP_N,
-        OP_N,
-        q,
-        o,
-        n,
-        1.0,
-        &xw,
-        q,
-        i64::from(q) * i64::from(n),
-        &occ,
-        n,
-        0,
-        0.0,
-        &mut fit,
-        q,
-        i64::from(q) * i64::from(o),
-        o,
-    )?;
-    gpu.trsm(
-        LEFT,
-        LOWER,
-        OP_T,
-        NON_UNIT,
-        q,
-        o * o,
-        1.0,
-        &l,
-        q,
-        &mut fit,
-        q,
-    )?;
-    // Y_(P i),n = Σ_j c_P,ij C_nj, at P + naux i + naux nocc n: xw's room.
-    gpu.gemm(
-        OP_N,
-        OP_T,
-        q * o,
-        n,
-        o,
-        1.0,
-        &fit,
-        q * o,
-        &occ,
-        n,
-        0.0,
-        &mut xw,
-        q * o,
-    )?;
-    let mut wk = device::<f64>(budget, naux * naux, "Wᴷ")?;
-    gpu.gemm(
-        OP_N,
-        OP_T,
-        q,
-        q,
-        o * o,
-        1.0,
-        &fit,
-        q,
-        &fit,
-        q,
-        0.0,
-        &mut wk,
-        q,
-    )?;
+    // c = L⁻ᵀ A, a chunk of (i, j) columns at a time, each independent;
+    // Wᴷ = c cᵀ summed over the chunks.
+    let cols = (sq.len() / naux).min(STAGE / naux).min(o2).max(1);
+    for (k, c0) in (0..o2).step_by(cols).enumerate() {
+        let count = cols.min(o2 - c0);
+        let k_i = count as i32;
+        let host = &mut hc[naux * c0..naux * (c0 + count)];
+        let mut chunk = part_mut(&mut sq, 0, naux * count);
+        stage = upload_chunked(gpu.stream(), stage, &mut chunk, host)?;
+        gpu.trsm(
+            LEFT, LOWER, OP_T, NON_UNIT, q, k_i, 1.0, &l, q, &mut chunk, q,
+        )?;
+        let chunk = part(&sq, 0, naux * count);
+        gpu.gemm(
+            OP_N,
+            OP_T,
+            q,
+            q,
+            k_i,
+            1.0,
+            &chunk,
+            q,
+            &chunk,
+            q,
+            if k == 0 { 0.0 } else { 1.0 },
+            &mut wk,
+            q,
+        )?;
+        stage = gpu.stream().download(stage, &chunk)?.sync()?;
+        host.copy_from_slice(&stage[..naux * count]);
+    }
     let w_exchange = download(budget, gpu.stream(), &wk)?;
-    lap("fit: d, c, Y, Wᴷ", &mut stages);
-    drop((wk, fit));
+    drop((wk, l));
     let dv = download(budget, gpu.stream(), &fitted)?;
     let mut w_coulomb = vec![0.0; naux * naux];
     for qq in 0..naux {
@@ -669,68 +902,107 @@ pub fn two_electron(
             w_coulomb[p + naux * qq] = -0.5 * dv[p] * dv[qq];
         }
     }
+    lap("fit: d, c, Wᴶ, Wᴷ", &mut stages);
 
-    // Phase two.
-    let mut stage = ThreeCenter::new(gpu, budget, x)?;
-    lap("stage records and cells", &mut stages);
-    // Γᴷ: for each n, the naux × nao block -2 Σ_i Y_(P i),n C_mi at
-    // P + naux (m + nao n) (Γᴷ is symmetric in m and n).
-    let build_k = |gpu: &mut GpuResources, stage: &mut ThreeCenter| {
-        gpu.gemm_strided_batched(
-            OP_N,
-            OP_T,
-            q,
-            n,
-            o,
-            -2.0,
-            &xw,
-            q,
-            i64::from(q) * i64::from(o),
-            &occ,
-            n,
-            0,
-            0.0,
-            &mut stage.gamma(),
-            q,
-            i64::from(q) * i64::from(n),
-            n,
-        )
-    };
-    // Coulomb: Γᴶ = d ⊗ vec D, added to what Γ holds at `beta`.
-    let build_j = |gpu: &mut GpuResources, stage: &mut ThreeCenter, beta: f64| {
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            q,
-            nn,
-            1,
-            1.0,
-            &fitted,
-            q,
-            &d,
-            1,
-            beta,
-            &mut stage.gamma(),
-            q,
-        )
-    };
+    // Phase two, a batch of Γ's rows at a time: the batch's c up, its Γᴷ
+    // and Γᴶ built, its cells written and up, ssgeri3 over them.
+    let mut cells_host = Vec::new();
+    for batch in &batches {
+        let (p0, rows) = (batch.funcs.start, batch.funcs.len());
+        let r = rows as i32;
+        // The batch's c, at Q + rows (i + nocc j).
+        stage[..rows * o2]
+            .par_chunks_mut(rows)
+            .enumerate()
+            .for_each(|(col, out)| out.copy_from_slice(&hc[naux * col + p0..][..rows]));
+        let mut dst = part_mut(&mut ab, 0, rows * o2);
+        stage = gpu.stream().upload(&mut dst, stage)?.sync()?;
+        let (launches, back) = tc.stage_cells(gpu.stream(), stage_i, &mut cells_host, batch)?;
+        stage_i = back;
+        let d_rows = part(&fitted, p0, rows);
+        // Y_(Q i),n = Σ_j c_Q,ij C_nj, at Q + rows i + rows nocc n.
+        let build_k = |gpu: &mut GpuResources, sq: &mut DeviceBuf<f64>, xy: &mut DeviceBuf<f64>| {
+            gpu.gemm(
+                OP_N,
+                OP_T,
+                r * o,
+                n,
+                o,
+                1.0,
+                &part(&ab, 0, rows * o2),
+                r * o,
+                &occ,
+                n,
+                0.0,
+                xy,
+                r * o,
+            )?;
+            // Γᴷ: for each n, the rows × nao block -2 Σ_i Y_(Q i),n C_mi at
+            // Q + rows (m + nao n).
+            gpu.gemm_strided_batched(
+                OP_N,
+                OP_T,
+                r,
+                n,
+                o,
+                -2.0,
+                xy,
+                r,
+                i64::from(r) * i64::from(o),
+                &occ,
+                n,
+                0,
+                0.0,
+                &mut part_mut(sq, 0, rows * n2),
+                r,
+                i64::from(r) * i64::from(n),
+                n,
+            )
+        };
+        // Γᴶ = d ⊗ vec D over the batch's rows, added at `beta`.
+        let build_j = |gpu: &mut GpuResources, sq: &mut DeviceBuf<f64>, beta: f64| {
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                r,
+                nn,
+                1,
+                1.0,
+                &d_rows,
+                r,
+                &d,
+                1,
+                beta,
+                &mut part_mut(sq, 0, rows * n2),
+                r,
+            )
+        };
+        if split {
+            build_j(gpu, &mut sq, 0.0)?;
+            tc.add(gpu, &launches, rows, &part(&sq, 0, rows * n2), 0)?;
+            build_k(gpu, &mut sq, &mut xy)?;
+            tc.add(gpu, &launches, rows, &part(&sq, 0, rows * n2), 1)?;
+        } else {
+            // The gradient is linear in Γ: one pass over Γᴶ + Γᴷ.
+            build_k(gpu, &mut sq, &mut xy)?;
+            build_j(gpu, &mut sq, 1.0)?;
+            tc.add(gpu, &launches, rows, &part(&sq, 0, rows * n2), 0)?;
+        }
+        // The cells' room is rewritten by the next batch: wait for these
+        // launches first.
+        gpu.stream().sync()?;
+    }
+    let mut g = tc.finish(gpu, budget)?;
+    lap("pass two: Γ, cells, ssgeri3", &mut stages);
     let eri3 = if split {
-        build_j(gpu, &mut stage, 0.0)?;
-        let coulomb = stage.gradient(gpu, budget)?;
-        lap("Γᴶ: ssgeri3", &mut stages);
-        build_k(gpu, &mut stage)?;
-        let exchange = stage.gradient(gpu, budget)?;
-        lap("Γᴷ: build, ssgeri3", &mut stages);
+        let exchange = g.pop().expect("two accumulators");
+        let coulomb = g.pop().expect("two accumulators");
         Eri3::Split { coulomb, exchange }
     } else {
-        // The gradient is linear in Γ: one pass over Γᴶ + Γᴷ.
-        build_k(gpu, &mut stage)?;
-        build_j(gpu, &mut stage, 1.0)?;
-        let both = stage.gradient(gpu, budget)?;
-        lap("Γᴶ + Γᴷ: build, ssgeri3", &mut stages);
-        Eri3::Fused(both)
+        Eri3::Fused(g.pop().expect("one accumulator"))
     };
     Ok(TwoElectron {
+        batches: batches.len(),
         stages,
         eri3,
         w_coulomb,

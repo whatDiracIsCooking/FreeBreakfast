@@ -1,24 +1,37 @@
-//! `rhf-gradient [--terms] XYZ BASIS AUX [CHARGE]`: the DF-RHF energy of the
-//! molecule (Angstrom) through `fb-steps`, then its analytic gradient, each
-//! term printed per atom, with the time of each half and of each device
-//! stage. `--terms` splits the two-electron term into Coulomb and exchange,
-//! at the price of a second `ssgeri3` pass.
+//! `rhf-gradient [--terms] [--aux-rows N] XYZ BASIS AUX [CHARGE]`: the
+//! DF-RHF energy of the molecule (Angstrom) through `fb-steps`, then its
+//! analytic gradient, each term printed per atom, with the time of each half
+//! and of each device stage. `--terms` splits the two-electron term into
+//! Coulomb and exchange, at the price of a second `ssgeri3` launch per
+//! batch. `--aux-rows N` caps each of B's and Γ's aux batches at N
+//! functions; otherwise a batch is as wide as the card holds.
 
 use std::path::PathBuf;
 use std::time::Instant;
 
 use fb_core_gpu::budget::Backing;
-use fb_rhf_gradient::gradient::{Converged, df_rhf_gradient};
+use fb_rhf_gradient::gradient::{Converged, df_rhf_gradient_batched};
 use fb_steps::{ScfStep, run};
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let split = args.first().is_some_and(|a| a == "--terms");
-    if split {
+    let mut split = false;
+    let mut aux_rows = None;
+    while let Some(flag) = args.first().filter(|a| a.starts_with("--")).cloned() {
         args.remove(0);
+        match flag.as_str() {
+            "--terms" => split = true,
+            "--aux-rows" => {
+                aux_rows = Some(args.remove(0).parse::<usize>().expect("--aux-rows N"));
+            }
+            _ => {
+                eprintln!("unknown flag {flag}");
+                std::process::exit(2);
+            }
+        }
     }
     if args.len() < 3 {
-        eprintln!("usage: rhf-gradient [--terms] XYZ BASIS AUX [CHARGE]");
+        eprintln!("usage: rhf-gradient [--terms] [--aux-rows N] XYZ BASIS AUX [CHARGE]");
         std::process::exit(2);
     }
     let xyz = PathBuf::from(&args[0]);
@@ -40,7 +53,7 @@ fn main() {
         );
     }
     let converged = Converged::take(run).expect("a converged run");
-    let (g, t) = df_rhf_gradient(&converged, split).expect("the gradient");
+    let (g, t) = df_rhf_gradient_batched(&converged, split, aux_rows).expect("the gradient");
     let n_atom = g.total.len() / 3;
     let mut terms = vec![
         ("kinetic", &g.kinetic),
@@ -79,6 +92,7 @@ fn main() {
         t.host_metric.as_secs_f64(),
         t.total.as_secs_f64()
     );
+    println!("  device: {} aux batches", t.batches);
     for (name, d) in &t.device_stages {
         println!("  device: {name:36} {:.3} s", d.as_secs_f64());
     }
