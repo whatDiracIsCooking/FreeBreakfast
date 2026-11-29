@@ -299,7 +299,11 @@ card OOMed it. So:
   cases run serially, in one process, on one card that the run holds whole.
   That is the C++ gates' model since PR #499: one gtest process per GPU
   binary, because a process per case paid the device's context init on every
-  case, and that was most of the batch's wall clock.
+  case, and that was most of the batch's wall clock. A case may rest on it:
+  the default cap's case reads the card's free memory twice and takes
+  nothing of its own process to have allocated in between. So a by-hand run
+  passes `--test-threads=1` as the gates do; without it a binary's cases
+  share the card and such a case fails (#1988).
 - **Threads within a case are the case's own.** A tier-4 test's plan
   starts its executor and host pool itself, and they are joined when the
   plan drops
@@ -328,7 +332,8 @@ reason, so no runner, feature or harness is needed to see it:
 - **A plain `cargo test` never runs a device case**, and lists each one as
   `ignored, tier 4: needs a GPU`, counted as ignored, never as passed. With
   a card, `cargo test --workspace -- --include-ignored` runs them all, and
-  `cargo test -p <crate> -- --ignored` a crate's device cases alone.
+  `cargo test -p <crate> -- --ignored` a crate's device cases alone, each
+  with `--test-threads=1` ("Running on a card: the process model").
 - **`#[ignore]` means "needs a device" and nothing else** in this
   workspace, so `--include-ignored` runs exactly the device cases beside the
   rest. A case that needs a second device says

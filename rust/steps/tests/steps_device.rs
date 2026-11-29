@@ -231,7 +231,12 @@ fn tier5_the_metric_reaches_two_devices() {
 /// The most the card's free memory may move between setup's reading and
 /// the test's, through other processes alone: the RTX 3080's display
 /// clients move it (#1573, #1589), and nothing of this process allocates
-/// between the two reads.
+/// between the two reads. That holds on one test thread, tier 4's process
+/// model (`docs/testing.md`, "Running on a card: the process model"), and
+/// only there: on libtest's default parallel threads this binary's other
+/// cases set up their own handles and buffers on device 0 between the two
+/// reads, 4 or 8 MiB of them on an A100 (#1988), and no bar covers what a
+/// sibling case allocates.
 const DRIFT: u64 = 2 << 20;
 
 /// The default device cap is read after the handles exist: water set up
