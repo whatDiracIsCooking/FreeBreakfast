@@ -202,8 +202,11 @@ fn forced_batches_and_rings_of_one_give_waters_energy() {
 
 /// Benzene on two GPUs (two logical ones on device 0, then every count of
 /// real ones up to four), each share one aux batch and then forced
-/// batches, NaN-filled, on two workers and on eight: each the energy of
-/// one GPU.
+/// batches, NaN-filled, on two workers and on eight, and at forced
+/// batches with the turn replicated on every GPU (`[scf] replicated`):
+/// each the energy of one GPU, and a replicated run's converged D on
+/// every GPU gpu0's bit for bit
+/// (`common::every_gpu_holds_gpu0s_density`).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn several_gpus_give_benzenes_energy_on_one() {
@@ -214,9 +217,14 @@ fn several_gpus_give_benzenes_energy_on_one() {
     lists.extend((2..=seen.min(4)).map(|n| (0..n).collect::<Vec<i32>>()));
     let forced = least(&common::chain(BENZENE.0), 2) * 3 / 2;
     for devices in lists {
-        for (mem_per_gpu, threads) in [(None, 8), (Some(forced), 2)] {
+        for (mem_per_gpu, threads, replicated) in [
+            (None, 8, false),
+            (Some(forced), 2, false),
+            (Some(forced), 2, true),
+        ] {
             let mut config = common::chain(BENZENE.0);
             config.eri.as_mut().unwrap().mem_per_gpu = mem_per_gpu;
+            config.scf.as_mut().unwrap().replicated = replicated;
             config.resources.devices.clone_from(&devices);
             (
                 config.resources.nan_fill,
@@ -225,7 +233,8 @@ fn several_gpus_give_benzenes_energy_on_one() {
             let run = converged(config);
             let (e, iterations) = energy(&run);
             println!(
-                "devices {devices:?}, mem_per_gpu {mem_per_gpu:?}, {threads} workers: E in \
+                "devices {devices:?}, mem_per_gpu {mem_per_gpu:?}, {threads} workers, \
+                 replicated {replicated}: E in \
                  {iterations} iterations, {} pair batches, |E - one GPU| = {:.1e}",
                 run.plan.output(EriStep).batches(),
                 (e - one).abs()
@@ -234,8 +243,30 @@ fn several_gpus_give_benzenes_energy_on_one() {
                 (e - one).abs() < ENERGY_BAR,
                 "{devices:?}: {e} against {one}"
             );
+            if replicated {
+                let scf = run.plan.output(ScfStep);
+                common::every_gpu_holds_gpu0s_density(scf.d_device(), &devices);
+            }
         }
     }
+}
+
+/// Needs two GPUs. Benzene's whole SCF on devices 0 and 1, the turn
+/// replicated on both (`[scf] replicated`): the energy of the recorded one-GPU run, and each
+/// device's converged D gpu0's bit for bit, after every turn's J and K
+/// came to both through one all-reduce
+/// (`common::every_gpu_holds_gpu0s_density` has why equality is the bar).
+#[test]
+#[ignore = "tier 5: needs two GPUs"]
+fn tier5_every_devices_density_is_gpu0s() {
+    let mut config = common::chain(BENZENE.0);
+    config.resources.devices = vec![0, 1];
+    config.scf.as_mut().unwrap().replicated = true;
+    let run = converged(config);
+    let (e, iterations) = energy(&run);
+    println!("benzene on devices 0 and 1: E = {e:.12} in {iterations} iterations");
+    assert!((e - BENZENE.1).abs() < ENERGY_BAR);
+    common::every_gpu_holds_gpu0s_density(run.plan.output(ScfStep).d_device(), &[0, 1]);
 }
 
 /// The executor's worker count moves no result: water on one worker and on

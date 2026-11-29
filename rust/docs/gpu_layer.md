@@ -561,8 +561,8 @@ launch status and the device-free core (`fb-core`), and nothing else of `rust/`.
 `device_count` and `memory` (a device's free and total bytes, read for the
 budget's default cap before anything runs), `Stream`, `ForkStream`,
 `Event`, the copies and fills a stream enqueues, device slices, each
-GPU's `GpuResources`, and `reduce`, the collectives' sum across the run's
-GPUs.
+GPU's `GpuResources`, and `reduce` and `all_reduce`, the collectives' sum
+across the run's GPUs.
 
 - **Each call makes its stream's device current.** A `Stream` and an
   `Event` keep their device, and every method holds a `ScopedDevice` on it
@@ -697,8 +697,10 @@ GPUs.
   more before it has read them (`fb_steps::ScfStep`'s convergence read:
   its energy, residual norm, DIIS flag and syevd flag; and, before its
   first turn, the guess's eigenvalues and syevd flag, whose count above
-  the floor is the first J/K pass's width). `[scf]
-  stage_sync`, a measurement off by default, syncs gpu0's stream at the
+  the floor is the first J/K pass's width). With `[scf] replicated` the
+  turn runs on every GPU and the read is still one, gpu0's; the other
+  GPUs' streams are left to the wrapper's step-end sync. `[scf]
+  stage_sync`, a measurement off by default, syncs the stream of each GPU that runs the turn at the
   three ends where an iteration would end a step were it three. Each
   such call carries an `allow` naming it; the SCF's read of its converged
   orbitals after its last enqueue is the solver-flag site.
@@ -754,8 +756,11 @@ GPUs.
   device, have none. A failure is a `Status` naming the library's result,
   and a system error names `/dev/shm`, which a collective between cards
   with no peer path goes through ([`README.md`](../README.md), "Build and test").
-  An all-reduce is the same loop over `wwr_ccl_all_reduce` with a receive
-  slice per rank; none is built.
+  `all_reduce(gpus, sends, recvs)` is the same group over
+  `wwr_ccl_all_reduce` with a receive slice per rank: every GPU is left
+  the sum, and every GPU the same bits of it, which a step replicated on
+  every GPU rests on ([`programming_model.md`](programming_model.md), "The
+  EriManager").
 - **A kernel launch on this layer is its library's `-sys` crate's.**
   `fb_integrals_sys::three_center_spherical_class` is the first: one class
   of the fully spherical (μν|P) (`ssperi3<la, lb, lP>`) over a `Stream`

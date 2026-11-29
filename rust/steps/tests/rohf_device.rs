@@ -223,12 +223,14 @@ fn the_triplet_methylenes_energy_matches_pyscfs() {
 /// The water cation on the two GPUs `devices`, then replayed: each at the
 /// energy bar against the one-GPU run, the replay from the carried
 /// orbitals in fewer iterations, one J/K pass per iteration, and
-/// allocating nothing.
-fn on_two_gpus_and_replayed(devices: &[i32]) {
+/// allocating nothing; with the turn `replicated` on both, each GPU's D
+/// after the run and its replay is gpu0's bit for bit.
+fn on_two_gpus_and_replayed(devices: &[i32], replicated: bool) {
     let name = "h2o_cation_ccpvdz";
     let case = case(name);
     let mut config = config(name, &case);
     config.resources.devices = devices.to_vec();
+    config.scf.as_mut().unwrap().replicated = replicated;
     let mut run = run(config, Backing::Real).expect("the chain runs");
     let (first, n_first) = {
         let scf = run.plan.output(ScfStep);
@@ -253,6 +255,9 @@ fn on_two_gpus_and_replayed(devices: &[i32]) {
     );
     assert_eq!(run.plan.output(EriStep).passes(), n_again);
     assert_eq!(run.plan.bus().ledger().allocations(), allocations);
+    if replicated {
+        common::every_gpu_holds_gpu0s_density(scf.d_device(), devices);
+    }
 }
 
 /// The water cation on two logical GPUs of one card (both spins' factors
@@ -262,7 +267,15 @@ fn on_two_gpus_and_replayed(devices: &[i32]) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_water_cation_on_two_gpus_and_replayed_holds_its_energy() {
-    on_two_gpus_and_replayed(&[0, 0]);
+    on_two_gpus_and_replayed(&[0, 0], false);
+}
+
+/// The same with the turn replicated on both logical GPUs: each density's
+/// fragments summed on the host and uploaded to both, no factor crossing.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_water_cation_replicated_on_two_gpus_and_replayed_holds_its_energy() {
+    on_two_gpus_and_replayed(&[0, 0], true);
 }
 
 /// Needs two GPUs. The water cation on devices 0 and 1: each density's
@@ -271,5 +284,13 @@ fn the_water_cation_on_two_gpus_and_replayed_holds_its_energy() {
 #[test]
 #[ignore = "tier 5: needs two GPUs"]
 fn tier5_the_water_cation_on_two_devices_and_replayed_holds_its_energy() {
-    on_two_gpus_and_replayed(&[0, 1]);
+    on_two_gpus_and_replayed(&[0, 1], false);
+}
+
+/// Needs two GPUs. The same with the turn replicated on both devices:
+/// each density's fragments all-reduced through the clique onto both.
+#[test]
+#[ignore = "tier 5: needs two GPUs"]
+fn tier5_the_water_cation_replicated_on_two_devices_and_replayed_holds_its_energy() {
+    on_two_gpus_and_replayed(&[0, 1], true);
 }

@@ -15,7 +15,7 @@ use std::sync::Arc;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Backing, Budget, Caps, Ledger};
-use fb_core_gpu::flow::{Bus, Locks, Slot};
+use fb_core_gpu::flow::{Bus, Locks, Placement, Slot};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_integrals_host::pool::HostPool;
 use fb_molecule::Molecule;
@@ -363,7 +363,7 @@ fn default_schwarz_threshold() -> f64 {
 /// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[scf]\n";
 /// let scf = Config::parse(text, Path::new(".")).unwrap().scf.unwrap();
 /// assert_eq!((scf.max_iterations, scf.diis_history), (100, 8));
-/// assert!(!scf.stage_sync);
+/// assert!(!scf.stage_sync && !scf.replicated);
 /// ```
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -384,6 +384,15 @@ pub struct ScfTable {
     /// after F with its energy and residual, after the DIIS step), as the
     /// wrapper does at a step's end.
     pub stage_sync: bool,
+    /// Run the turn on every GPU rather than on gpu0: each GPU builds F,
+    /// takes the DIIS step, solves and forms the next D itself, from its
+    /// own S, H, X and guess, and a J/K pass's fragments are all-reduced
+    /// onto every GPU, so no density crosses the host. Off by default: on
+    /// two cards with no peer path it measured no faster than the turn
+    /// on gpu0, and 4% a turn slower at gly10
+    /// (`docs/programming_model.md`, "The MainBus and its steps"). On one
+    /// GPU it changes nothing.
+    pub replicated: bool,
 }
 
 impl Default for ScfTable {
@@ -394,6 +403,7 @@ impl Default for ScfTable {
             commutator_tolerance: 1e-7,
             diis_history: 8,
             stage_sync: false,
+            replicated: false,
         }
     }
 }
@@ -751,6 +761,28 @@ impl Shared {
     #[must_use]
     pub fn num_gpus(&self) -> usize {
         self.config.resources.devices.len()
+    }
+
+    /// The GPUs that run the SCF's turn, each from its own S, H, X and
+    /// guess: every GPU of the run with `[scf] replicated`, gpu0 alone
+    /// without.
+    #[must_use]
+    pub(crate) fn replicas(&self) -> usize {
+        if self.config.scf.as_ref().is_some_and(|scf| scf.replicated) {
+            self.num_gpus()
+        } else {
+            self.num_gpus().min(1)
+        }
+    }
+
+    /// Where a step that leaves its product on each of
+    /// [`Self::replicas`] runs.
+    pub(crate) fn replica_placement(&self) -> Placement {
+        if self.replicas() > 1 {
+            Placement::AllGpus
+        } else {
+            Placement::Gpu0
+        }
     }
 
     /// syevd's work buffer at order `n` on gpu0, in doubles: a size query

@@ -8,7 +8,9 @@
 //! gather tables and rows, two copies); on several GPUs the pass also
 //! reads the density back once and joins its broadcast once, reads each
 //! GPU's J and K fragments back in one wait per GPU (two copies), and
-//! waits once on the sums' upload (two copies). The converged orbitals
+//! waits once on the sums' upload (two copies); with `[scf] replicated`
+//! no density is read back or broadcast, each GPU holding its own, and
+//! the turn read is still one, gpu0's. The converged orbitals
 //! are one more read (four copies). Water, closed shell, so one density.
 //! The whole run's count, the eri build's screen and rings and the
 //! localization's turn reads among it, is printed.
@@ -24,7 +26,8 @@ use fb_steps::{EriStep, LocalizationTable, MainBus, ScfStep, run};
 
 /// Each read of several copies is one host wait: water on one GPU with
 /// its J/K passes in several aux batches through a ring of two, then on
-/// two GPUs of the card with one aux batch each.
+/// two GPUs of the card with one aux batch each, and on those two with the
+/// SCF's turn replicated.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn each_read_of_several_copies_is_one_host_wait() {
@@ -96,4 +99,24 @@ fn each_read_of_several_copies_is_one_host_wait() {
             "two GPUs: {per_iteration} waits each iteration, and the orbitals' read"
         );
     }
+
+    // The turn replicated on both: still one turn read, gpu0's; no density
+    // is read back or broadcast, since each GPU holds its own; and the
+    // guess's eigenvalues are read once, on gpu0, before the first turn,
+    // as on any fresh run (outside the loop's meter).
+    let mut config = common::chain("h2o.xyz");
+    config.resources.devices = [0, 0].into();
+    config.scf.as_mut().unwrap().replicated = true;
+    let two = run(config, Backing::Real).expect("the chain runs");
+    let scf = two.plan.output(ScfStep);
+    assert!(scf.converged());
+    let iterations = scf.iterations() as u64;
+    // The turn read, one pass wait per GPU, one fragment read per GPU and
+    // the sums' upload to both.
+    let per_iteration = 1 + 2 + 2 + 1;
+    assert_eq!(
+        scf.meter().syncs,
+        iterations * per_iteration + 1,
+        "two GPUs, replicated: {per_iteration} waits each iteration, and the orbitals' read"
+    );
 }

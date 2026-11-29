@@ -129,7 +129,8 @@ pub(crate) const K_BY_SYRK: bool = matches!(env!("FB_KERNELS_BACKEND").as_bytes(
 pub(crate) const AUX_FIELDS: usize = FB_THREE_CENTER_AUX_FIELDS as usize;
 pub(crate) const CELL_FIELDS: usize = FB_THREE_CENTER_PACKED_CELL_FIELDS as usize;
 
-/// A density a J/K pass contracts, on gpu0.
+/// A density a J/K pass contracts, on one GPU: gpu0's, or one of a
+/// replicated caller's, the same matrix on every GPU.
 #[derive(Clone, Copy)]
 pub enum Density<'a> {
     /// D itself, `n_ao × n_ao`, symmetric.

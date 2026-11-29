@@ -14,15 +14,16 @@ use crate::steps::{GPU0, staging, unpack_lower_in_place, upload};
 #[derive(Clone, Copy)]
 pub struct CoreHamiltonianStep;
 
-/// H on gpu0.
+/// H on gpu0, and on every GPU under `[scf] replicated`, the same
+/// bytes on each.
 pub struct CoreHamiltonianOutput {
-    h: DeviceBuf<f64>,
+    h: Vec<DeviceBuf<f64>>,
 }
 
 impl CoreHamiltonianOutput {
-    /// H, `n_ao × n_ao`, symmetric.
+    /// H on each GPU, gpu0 first, `n_ao × n_ao`, symmetric.
     #[must_use]
-    pub fn h(&self) -> &DeviceBuf<f64> {
+    pub fn h(&self) -> &[DeviceBuf<f64>] {
         &self.h
     }
 }
@@ -57,15 +58,17 @@ impl Step<MainBus> for CoreHamiltonianStep {
         &bus.core_hamiltonian
     }
 
-    fn placement(_: &Shared) -> Placement {
-        Placement::Gpu0
+    fn placement(shared: &Shared) -> Placement {
+        shared.replica_placement()
     }
 
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CoreHamiltonianOutput> {
         let n = shared.dims.n_ao;
         budget.scratch(GPU0, Kind::Pinned, staging(staging_len(n)).0.bytes());
         Ok(CoreHamiltonianOutput {
-            h: budget.device(GPU0, n * n),
+            h: (0..shared.replicas())
+                .map(|gpu| budget.device(gpu, n * n))
+                .collect(),
         })
     }
 
@@ -81,6 +84,6 @@ impl Step<MainBus> for CoreHamiltonianStep {
         let mut staged = scratch.pinned(GPU0, staging(staging_len(n)).1);
         core_hamiltonian_host(shared, &mut staged);
         unpack_lower_in_place(n, &mut staged);
-        upload(streams, std::slice::from_mut(&mut out.h), staged)
+        upload(streams, &mut out.h, staged)
     }
 }

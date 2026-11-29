@@ -201,6 +201,35 @@ stays in its module's crate.
   is setup, budget mode and execute mode over the run's one executor, and
   `Run::replay` execute mode again in the same buffers: the SCF's orbitals
   carry over in its `Output`, nothing in scratch does.
+- **`[scf] replicated` runs the SCF's turn on every GPU.** Off by
+  default. With it every GPU runs the whole turn itself, on its own
+  guarded stream in its own scratch, in its own thread of a fan-out: the
+  host steps leave S, H and the guess on every GPU (one staging, uploaded
+  to each), the orthogonalizer computes X on every GPU from that GPU's S
+  (each its own eigensolve; none is copied), and each GPU carries its own
+  C, ε and D. `build_jk` then reads each GPU's factor where it is and
+  all-reduces the fragments onto every GPU ("The EriManager"), so nothing
+  of a turn crosses the host or moves between GPUs but that one sum. The
+  host's one read of a turn is gpu0's, and gpu0's C, ε and D are the ones
+  that go to the host. **Every GPU's copy is gpu0's bit for bit**: the
+  same S, H and guess bytes, the same J and K bits from the one sum, and
+  cards and libraries alike, so no turn can part them, and gpu0's
+  decision, its solver flags and its guess's rank speak for every GPU.
+  That is an assumption about the run's cards, held by a test on two
+  devices and never engineered: no kernel is written to force it, nothing
+  resynchronizes the copies, and cards that are not alike are not
+  supported with the key. It is an option, off, because it measured no
+  faster and at one size slower: on two A100s with no peer path, where a
+  collective goes through shared memory, gly10 and gly20 in cc-pVDZ took
+  the same 19 iterations to the same energy to the last printed digit
+  either way; at gly10 a turn took a median 0.306 s against 0.295 s on
+  gpu0 alone (five runs each, the `scf` step 6.15 s against 5.91 s over
+  seven), and at gly20 2.34 s against 2.34 s (three each, the step 44.7 s
+  against 44.6 s), the gly20 difference inside what either path's own
+  runs spread over; gly30 (2154 AOs, 20 iterations, one run each) took
+  8.88 s a turn against 8.98 s. The cost is at the small end, where a
+  turn is short. What it buys is symmetry: no density crossing, one
+  collective a turn, every card holding the converged state.
 - **The localization is a gpu0 step under gpu0's lock whose sweep loop
   is plain code in `run`.** It reads the overlap's S and the SCF's C and
   orbital energies, and rotates each block of occupied columns by
@@ -222,7 +251,8 @@ object, `fb_integrals::df_eri::EriManager` (the method code's module;
 `fb-steps` holds the step and re-exports it), which is `eri`'s `Output`,
 and its users call its methods. `build_jk(dims, basis, held, d, j, k)` is
 the one that works:
-J and K for each density of `d`, on gpu0, into the caller's `j` and `k`.
+J and K for each density of `d`, on gpu0, into the caller's `j` and `k`;
+or on every GPU, for a caller that holds the density on each.
 
 This section is the model's contract with it. Its mechanics are specified
 beside the code, on the items' rustdoc pages, each with its figures
@@ -265,7 +295,9 @@ beside the code, on the items' rustdoc pages, each with its figures
   the guess's eigen-factor.
 - **A pass is whole when `build_jk` returns.** Only the matrix given
   crosses to the other GPUs: downloaded from gpu0 once, and one host end
-  uploaded to each of them under one `Pending`. The pass joins the manager's
+  uploaded to each of them under one `Pending`. A caller replicated on
+  every GPU hands the pass each density, `j` and `k` once per GPU
+  instead (`d[i][g]`), and then nothing crosses. The pass joins the manager's
   streams before it returns: the wrapper does not know them.
 - **The fragments come back through the collectives library, never
   through the host.** Each GPU's J and K fragments are summed into the
@@ -274,7 +306,12 @@ beside the code, on the items' rustdoc pages, each with its figures
   its contractions, with no host wait. It is an unordered reduce: the
   library fixes the sum's order, so J and K are within
   `n_gpus × ε × Σ_g |fragment_g|` an element of the sum in GPU order
-  ("Reproducibility across placements"). The run's clique, one rank per
+  ("Reproducibility across placements"). For a replicated caller the
+  same sum goes onto every GPU's `j` and `k` (`all_reduce`), every GPU
+  handed the same bits of it, which the replicated turn rests on. Two
+  ranks cannot differ, a sum of two terms being the same in either
+  order; on three or more it is the library's to hold, and the tier 5
+  cases assert it on every device they see. The run's clique, one rank per
   GPU, is made once, by the run's `Locks` when the run's devices are two
   or more and distinct, and each rank lives in its GPU's `GpuResources`,
   so a collective is reached only under the GPU locks a step's `Held`
@@ -283,7 +320,8 @@ beside the code, on the items' rustdoc pages, each with its figures
   leave the others waiting. A run on one GPU makes no clique and calls
   nothing of the library. Logical GPUs sharing a device form none either
   (the library refuses a device listed twice): their fragments are summed
-  on the host in gpu0's pinned staging, the tier 4 stand-in.
+  on the host in gpu0's pinned staging, and that one host end uploaded to
+  gpu0 or to every GPU, the tier 4 stand-in.
 - **B is built over pairs and contracted over aux functions.** B has one
   copy, on the host heap. `eri` builds it a batch of pair columns at a
   time, each GPU its own contiguous columns of every row; a J/K pass
@@ -477,6 +515,7 @@ documents.
 | **GPU** | One device of the run, `gpu0` on: an index into `[resources] devices` |
 | **gpu0** | The GPU that one-GPU steps run on and all-GPU results are reduced onto |
 | **all-GPU step** | A step that uses every GPU, its data split across them |
+| **replicated** | Of a step's work: run whole on every GPU, each from its own copy of the same inputs, the copies the same bits; the SCF's turn under `[scf] replicated` |
 | **logical GPU** | One of several GPU indices mapped onto one physical device, a test facility (`[resources] devices = [0, 0]`) |
 | **the run's clique** | The collectives library's communicator over the run's GPUs, one rank per GPU kept in its `GpuResources`, made once by `Locks` on two or more distinct devices; `GpuResources::in_clique` |
 | **`GpuResources`** | Per GPU, a `Mutex` around that GPU's stream, the BLAS and solver handles made on it, and the handle workspace |
@@ -678,8 +717,9 @@ reached through the GPU's `Mutex` guard, take their operands as
 `DeviceSlice`s (device memory with its length, which the budget's buffers
 and leases implement) and check each extent against them in every build
 (syevd's work against the solver's own query), `Stream::zero` zeroes
-one on a stream, and `fb_core_gpu::device::reduce` sums every GPU's
-slice onto one GPU through the collectives library, each length and the
+one on a stream, and `fb_core_gpu::device::reduce` and `all_reduce` sum
+every GPU's slice onto one GPU or onto every one through the collectives
+library, each length and the
 clique's wholeness an always-on contract. A kernel library's launch is wrapped the same way in its
 binding crate, beside the generated bindings: `fb-integrals-sys`'s
 `mmd_records`, `three_center_spherical_class` and `packed_gather` take
@@ -754,6 +794,16 @@ And to measure or verify:
   step whose inner work has independent host-heavy parts, which no step of
   the DF-RHF chain has.
 - **Rebuilding only the records on a replay**, if the full rebuild costs.
+- **Replicas on three or more cards**: whether the all-reduce hands
+  every rank the same bits there, and whether the cards' libraries stay
+  bit for bit alike over a whole SCF. Two A100s do
+  (`steps/tests/chain_device.rs`, its tier 5 case); three have not been
+  run. A failure is a finding about the cards, not a tolerance to loosen.
+- **The replicated turn's cost**: where its 11 ms a turn at gly10 go is
+  not measured. The all-reduce moves the sum both ways where the reduce
+  moves it one, and a closed shell's turn reads only `J - K/2`, so one
+  matrix could be summed, not two; either may be what `[scf] replicated`
+  has to lose to become the default.
 - **Collectives on HIP**: whether RCCL minds a rank moving between
   streams. NCCL does not: on two A100s with no peer path (NCCL 2.32, its
   shared-memory transport), one clique's ranks issue a reduce on the

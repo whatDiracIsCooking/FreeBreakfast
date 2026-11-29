@@ -14,16 +14,17 @@ use crate::steps::{GPU0, staging, unpack_lower_in_place, upload};
 #[derive(Clone, Copy)]
 pub struct OverlapStep;
 
-/// S on gpu0.
+/// S on gpu0, and on every GPU under `[scf] replicated`, the same
+/// bytes on each.
 pub struct OverlapOutput {
-    s: DeviceBuf<f64>,
+    s: Vec<DeviceBuf<f64>>,
     s_host: Option<HeapSlab<f64>>,
 }
 
 impl OverlapOutput {
-    /// S, `n_ao × n_ao`, symmetric.
+    /// S on each GPU, gpu0 first, `n_ao × n_ao`, symmetric.
     #[must_use]
-    pub fn s(&self) -> &DeviceBuf<f64> {
+    pub fn s(&self) -> &[DeviceBuf<f64>] {
         &self.s
     }
 
@@ -44,15 +45,17 @@ impl Step<MainBus> for OverlapStep {
         &bus.overlap
     }
 
-    fn placement(_: &Shared) -> Placement {
-        Placement::Gpu0
+    fn placement(shared: &Shared) -> Placement {
+        shared.replica_placement()
     }
 
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<OverlapOutput> {
         let n = shared.dims.n_ao;
         budget.scratch(GPU0, Kind::Pinned, staging(n * n).0.bytes());
         Ok(OverlapOutput {
-            s: budget.device(GPU0, n * n),
+            s: (0..shared.replicas())
+                .map(|gpu| budget.device(gpu, n * n))
+                .collect(),
             s_host: (shared.config.calculation == Some(Calculation::Overlap))
                 .then(|| budget.heap(n * n)),
         })
@@ -76,6 +79,6 @@ impl Step<MainBus> for OverlapStep {
         if let Some(host) = out.s_host.as_mut() {
             host.copy_from_slice(&staged[..n * n]);
         }
-        upload(streams, std::slice::from_mut(&mut out.s), staged)
+        upload(streams, &mut out.s, staged)
     }
 }

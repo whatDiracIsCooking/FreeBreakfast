@@ -132,7 +132,7 @@ fn x_against_the_host(xyz: &str, aux: Option<&str>, unordered: usize) {
 
     let shared = plan.bus().shared();
     let n = shared.dims.n_ao;
-    let got = common::download(0, plan.output(OrthogonalizerStep).x());
+    let got = common::download(0, &plan.output(OrthogonalizerStep).x()[0]);
 
     let (want, kappa) = host_x(&fb_integrals_host::s_overlap::overlap(&shared.basis), n);
     let largest = want.iter().fold(0.0f64, |m, v| m.max(v.abs()));
