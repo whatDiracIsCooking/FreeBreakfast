@@ -15,7 +15,7 @@ mem_per_gpu = 268435456  # each GPU's ERI buffer, bytes; default 2 GiB; under th
 ring = 2                 # pair batches in flight per GPU, and J/K passes' depth: 2 (the default) or 1
 
 [scf]
-stage_sync = false     # a measurement, off by default: sync each GPU that runs the turn where an iteration would end a step were it three
+stage_sync = false     # a measurement, off by default: end each stage of the turn in a sync and report the turn's time by stage (the J/K pass, its reduce, F, DIIS, the eigensolve, the density; gpu0's)
 replicated = false     # run the turn on every GPU, each from its own S, H, X and guess, rather than on gpu0; default false
 
 [resources]            # every key optional

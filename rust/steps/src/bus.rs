@@ -379,10 +379,14 @@ pub struct ScfTable {
     pub commutator_tolerance: f64,
     /// The DIIS subspace's size, 1 to 64 pairs. Default 8.
     pub diis_history: usize,
-    /// A measurement, off by default: synchronize gpu0's stream where an
-    /// iteration would end a step were it three (after the J/K build,
-    /// after F with its energy and residual, after the DIIS step), as the
-    /// wrapper does at a step's end.
+    /// A measurement, off by default: time the turn by stage. Each stage
+    /// (the J/K pass's broadcast, contractions and reduce, F with its
+    /// energy and residual, the DIIS step, the Roothaan step, the next
+    /// density, the turn's read) ends in a sync of the streams it ran on,
+    /// as the wrapper syncs at a step's end, and the run reports the
+    /// loop's wall time by stage (`StageTimes`): a line of the binary's
+    /// and `timing.json`'s `scf_stages`. The pass's stages are every
+    /// GPU's; the rest are gpu0's, under `replicated` too.
     pub stage_sync: bool,
     /// Run the turn on every GPU rather than on gpu0: each GPU builds F,
     /// takes the DIIS step, solves and forms the next D itself, from its

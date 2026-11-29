@@ -27,6 +27,14 @@
 //! therefore speak for every GPU; nothing resynchronizes the copies, and
 //! a test on two devices holds them equal (`tests/chain_device.rs`).
 //!
+//! **`[scf] stage_sync`: the turn, timed by stage.** A measurement, off by
+//! default: each stage of the turn (the pass's broadcast, contractions and
+//! reduce, F with its energy and residual, the DIIS step, the Roothaan
+//! step, the next density, the turn's read) ends in a sync of the streams
+//! it ran on, and the loop's wall time is reported by stage
+//! ([`StageTimes`], in [`LoopMeter::stages`]). Without it the loop adds no
+//! sync and keeps no stage clock.
+//!
 //! **What is an `Output` and what is scratch.** C, the orbital energies, D
 //! and the energy outlive the `run`. F, J, K, the DIIS ring and syevd's
 //! work buffer die with it: one region of the scratch of each GPU that
@@ -76,7 +84,7 @@ use fb_core_gpu::device::{
     wwr_blas_side_mode,
 };
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out};
-use fb_integrals::df_eri::Density;
+use fb_integrals::df_eri::{Density, PassTimes};
 use fb_recipes_sys::FB_DIIS_SOLVE_MAX_DIM;
 
 use crate::bus::{MainBus, ScfTable, Shared};
@@ -121,17 +129,20 @@ macro_rules! turn_read {
     }};
 }
 
-/// `[scf] stage_sync`'s sync of a GPU's stream at a stage end.
-macro_rules! stage_sync {
-    ($on:expr, $gpu:expr) => {
-        if $on {
-            #[allow(
-                clippy::disallowed_methods,
-                reason = "[scf] stage_sync, a measurement off by default, syncs a GPU's stream where an iteration would end a step were it three (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
-            )]
-            $gpu.stream().sync()?;
-        }
+/// `[scf] stage_sync`'s stage end on a GPU: with a clock, its stream
+/// synced, and the time since the clock, which moves to now; with none,
+/// nothing.
+fn stage_end(gpu: &GpuResources, clock: &mut Option<Instant>) -> Result<Duration> {
+    let Some(last) = clock.as_mut() else {
+        return Ok(Duration::ZERO);
     };
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "[scf] stage_sync, a measurement off by default, syncs a GPU's stream where a stage of the turn ends, so the stage's time is the device's (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
+    )]
+    gpu.stream().sync()?;
+    let now = Instant::now();
+    Ok(now.duration_since(std::mem::replace(last, now)))
 }
 
 /// The step.
@@ -148,6 +159,75 @@ pub struct LoopMeter {
     pub syncs: u64,
     /// The time blocked in them, summed over the GPUs' threads.
     pub blocked: Duration,
+    /// With `[scf] stage_sync`, the loop's wall time by stage; `None`
+    /// without it.
+    pub stages: Option<StageTimes>,
+}
+
+/// `[scf] stage_sync`'s report: the loop's wall time by stage, each stage
+/// summed over the loop's turns. The stages are consecutive, each ended by
+/// a sync of the streams it ran on, so they sum to [`LoopMeter::wall`]
+/// exactly and each is the device's time, not its enqueueing's. The syncs
+/// end the overlap a turn otherwise has (the next stage enqueued behind
+/// the last), so the sum is a measured run's, at or above an unmeasured
+/// one's.
+///
+/// The J/K pass's three stages are every GPU's, each to the slowest GPU's
+/// end ([`PassTimes`]). The rest are gpu0's: with `[scf] replicated` every
+/// GPU runs them, each syncing its own stream, and gpu0's times are the
+/// ones kept; a slower GPU's lag shows in `read`, which waits for all.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StageTimes {
+    /// The pass's densities crossing from gpu0 to the other GPUs.
+    pub broadcast: Duration,
+    /// The pass's contractions, B's rows through each GPU's ring, with the
+    /// turn's host bookkeeping before them.
+    pub jk: Duration,
+    /// The fragments' reduce onto gpu0, or all-reduce onto every GPU.
+    pub reduce: Duration,
+    /// F, its energy, the residual and its norm.
+    pub fock: Duration,
+    /// The DIIS step.
+    pub diis: Duration,
+    /// The Roothaan step: `X F X`, its eigensolve and `C = X C'`.
+    pub eigensolve: Duration,
+    /// The next density from C.
+    pub density: Duration,
+    /// The turn's read on the host, with the wait for every other GPU's
+    /// turn.
+    pub read: Duration,
+    /// Once a loop, not a turn: the converged F's orbitals and density and
+    /// their read on the host.
+    pub publish: Duration,
+}
+
+impl StageTimes {
+    /// Each stage by its name, in the turn's order, `publish` last.
+    #[must_use]
+    pub fn each(&self) -> [(&'static str, Duration); 9] {
+        [
+            ("broadcast", self.broadcast),
+            ("jk", self.jk),
+            ("reduce", self.reduce),
+            ("fock", self.fock),
+            ("diis", self.diis),
+            ("eigensolve", self.eigensolve),
+            ("density", self.density),
+            ("read", self.read),
+            ("publish", self.publish),
+        ]
+    }
+}
+
+/// One GPU's turn after the pass, by stage, and where its last stage
+/// ended; zeros and `None` without `[scf] stage_sync`.
+#[derive(Clone, Copy, Default)]
+struct TurnTimes {
+    fock: Duration,
+    diis: Duration,
+    eigensolve: Duration,
+    density: Duration,
+    end: Option<Instant>,
 }
 
 /// The converged run's products.
@@ -460,7 +540,9 @@ struct Turn {
     held_pairs: usize,
     cap: usize,
     scale: f64,
-    stage_sync: bool,
+    /// With `[scf] stage_sync`, where the turn's J/K pass ended: the clock
+    /// its stages are timed from.
+    since: Option<Instant>,
 }
 
 impl Replica<'_> {
@@ -521,8 +603,10 @@ impl Replica<'_> {
 
     /// The turn after its J/K pass, on the GPU's stream: F and its energy,
     /// the residual and its norm, the DIIS step, and the Roothaan step on
-    /// the extrapolation, which leaves the next C and D.
-    fn turn(&mut self, gpu: &mut GpuResources, t: &Turn) -> Status {
+    /// the extrapolation, which leaves the next C and D. With `[scf]
+    /// stage_sync` each stage ends in a sync of the GPU's stream and is
+    /// timed.
+    fn turn(&mut self, gpu: &mut GpuResources, t: &Turn) -> Result<TurnTimes> {
         let Replica {
             s,
             h,
@@ -555,7 +639,7 @@ impl Replica<'_> {
         // In range: mem_budget refused an n² past i32.
         let (ni, n2) = (n as i32, n * n);
         let n2i = n2 as i32;
-        stage_sync!(t.stage_sync, gpu);
+        let mut clock = t.since;
         if let Some(o) = open.as_mut() {
             // Fa, Fb and their energy, then the Roothaan matrix, its
             // scratch the pass's J and K and what the residual
@@ -622,7 +706,7 @@ impl Replica<'_> {
             0.0,
             &mut part_mut(scalars, 1, 1),
         )?;
-        stage_sync!(t.stage_sync, gpu);
+        let fock = stage_end(gpu, &mut clock)?;
 
         // The DIIS step: F and the scaled residual into the ring's
         // column, the Gram of the held residuals, the bordered solve,
@@ -678,7 +762,7 @@ impl Replica<'_> {
             gpu.stream().copy_device(f_star, &*f)?;
             gpu.stream().zero(singular)?;
         }
-        stage_sync!(t.stage_sync, gpu);
+        let diis = stage_end(gpu, &mut clock)?;
 
         // The Roothaan step on the extrapolation: the next D.
         roothaan(
@@ -695,10 +779,19 @@ impl Replica<'_> {
                 c,
             },
         )?;
+        let eigensolve = stage_end(gpu, &mut clock)?;
         match open.as_mut() {
             Some(o) => spin_densities(gpu, n, (t.n_alpha, t.n_beta), &*c, o, d),
             None => closed_density(gpu, n, t.n_beta, &*c, d),
-        }
+        }?;
+        let density = stage_end(gpu, &mut clock)?;
+        Ok(TurnTimes {
+            fock,
+            diis,
+            eigensolve,
+            density,
+            end: clock,
+        })
     }
 
     /// The converged turn's last work, on the GPU's stream: the orbitals
@@ -995,10 +1088,14 @@ impl Step<MainBus> for ScfStep {
         let mut last_energy = 0.0;
         let mut iteration = 0;
         let (start, (syncs, blocked)) = (Instant::now(), sync_meter());
+        // `[scf] stage_sync`: the stages' sums, and where the last ended.
+        let mut stages = options.stage_sync.then(StageTimes::default);
+        let mut stage_clock = start;
         loop {
             let (slot, held_pairs) = diis.advance();
             // J and K of the carried D, from its factor: the manager's, into
             // this step's scratch, on every GPU that runs the loop.
+            let mut pass_times = PassTimes::default();
             {
                 // An open shell's alpha and beta factors, in one pass.
                 let both = m.is_some() && pass == Pass::Both;
@@ -1020,8 +1117,17 @@ impl Step<MainBus> for ScfStep {
                         _ => d[0].push(Density::Occupied(part(c, 0, n * cols), cols)),
                     }
                 }
-                eri.build_jk(&shared.dims.eri, &shared.basis, held, &d, &mut j, &mut k)?;
+                eri.build_jk(
+                    &shared.dims.eri,
+                    &shared.basis,
+                    held,
+                    &d,
+                    &mut j,
+                    &mut k,
+                    stages.is_some().then_some(&mut pass_times),
+                )?;
             }
+            let after_pass = stages.is_some().then(Instant::now);
             // The rest of the turn, each GPU its own.
             let turn = Turn {
                 n,
@@ -1032,12 +1138,12 @@ impl Step<MainBus> for ScfStep {
                 held_pairs,
                 cap,
                 scale: diis.scale,
-                stage_sync: options.stage_sync,
+                since: after_pass,
             };
             let each: Vec<_> = (held.all_gpus().into_iter())
                 .zip(replicas.iter_mut())
                 .collect();
-            fan_out(each, |(gpu, r)| r.turn(gpu, &turn))?;
+            let turn_times = fan_out(each, |(gpu, r)| r.turn(gpu, &turn))?[GPU0];
             (cols, pass) = (n_alpha, after_roothaan);
 
             // The turn's read, after its last enqueue: gpu0's E, ‖e‖² and
@@ -1050,6 +1156,23 @@ impl Step<MainBus> for ScfStep {
             );
             ((h_scalars, h_singular), h_info) =
                 turn_read!(read_scalars.join(read_singular)?.join(read_info)?)?;
+            if let (Some(s), Some(after_pass), Some(end)) =
+                (stages.as_mut(), after_pass, turn_times.end)
+            {
+                // The turn, from the last one's read to this one's, cut
+                // at the pass's end and at gpu0's last stage's.
+                let now = Instant::now();
+                let (broadcast, reduce) = (pass_times.broadcast, pass_times.reduce);
+                s.broadcast += broadcast;
+                s.jk += (after_pass.duration_since(stage_clock)).saturating_sub(broadcast + reduce);
+                s.reduce += reduce;
+                s.fock += turn_times.fock;
+                s.diis += turn_times.diis;
+                s.eigensolve += turn_times.eigensolve;
+                s.density += turn_times.density;
+                s.read += now.duration_since(end);
+                stage_clock = now;
+            }
             if h_info[0] != 0 {
                 return Err(Error::numerical(format!(
                     "scf: syevd at iteration {iteration}: info = {}",
@@ -1122,10 +1245,15 @@ impl Step<MainBus> for ScfStep {
                 out.d_host.copy_from_slice(&h_d);
                 out.converged = true;
                 let (now_syncs, now_blocked) = sync_meter();
+                let end = Instant::now();
+                if let Some(s) = stages.as_mut() {
+                    s.publish = end.duration_since(stage_clock);
+                }
                 out.meter = LoopMeter {
-                    wall: start.elapsed(),
+                    wall: end.duration_since(start),
                     syncs: now_syncs - syncs,
                     blocked: now_blocked.saturating_sub(blocked),
+                    stages,
                 };
                 log::info!("scf: converged in {iteration} iterations, E = {energy:.12}");
                 return Ok(());

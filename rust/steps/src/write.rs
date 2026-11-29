@@ -5,7 +5,7 @@
 //! | File | Written | What it holds |
 //! |---|---|---|
 //! | `budget.txt` | always | the budget table, [`Run::table`]: `--budget-only`'s text |
-//! | `timing.json` | always | the run's times: `profile` (`debug` or `release`), `setup`, `budget` and `execute`, and per step of the last execute its [`StepTime`], each time integer nanoseconds, each lock its rank's name (`Manager(Eri)`, `Gpu(0)`); `steps` is empty for a dry budget |
+//! | `timing.json` | always | the run's times: `profile` (`debug` or `release`), `setup`, `budget` and `execute`, and per step of the last execute its [`StepTime`], each time integer nanoseconds, each lock its rank's name (`Manager(Eri)`, `Gpu(0)`); `steps` is empty for a dry budget; with `[scf] stage_sync`, `scf_stages`: the loop's `turns` and its `stages`, each stage of [`StageTimes`] by name, summed over the turns |
 //! | `overlap.npy` | for `calculation = "overlap"`, after execute | S, `n_ao × n_ao` float64 |
 //! | `d.npy` | for `calculation = "guess"`, after execute | the guess's density, `n_ao × n_ao` float64 |
 //! | `scf.json` | with `[scf]`, after execute | `energy`, `residual`, `iterations`, `converged`, `n_alpha`, `n_beta` and `epsilon`, ascending, each double in its shortest round-trip form |
@@ -19,6 +19,7 @@
 //!
 //! [`Run::table`]: crate::Run::table
 //! [`StepTime`]: fb_core_gpu::flow::StepTime
+//! [`StageTimes`]: crate::StageTimes
 
 use std::path::Path;
 
@@ -115,13 +116,26 @@ impl Run {
                 })
             })
             .collect();
-        json!({
+        let mut timing = json!({
             "profile": if cfg!(debug_assertions) { "debug" } else { "release" },
             "setup": ns(self.setup),
             "budget": ns(self.budget),
             "execute": ns(self.execute),
             "steps": steps,
-        })
+        });
+        let scf = (!self.steps.is_empty())
+            .then(|| self.plan.bus().shared().config.scf.as_ref())
+            .flatten();
+        if scf.is_some_and(|table| table.stage_sync) {
+            let scf = self.plan.output(ScfStep);
+            if let Some(stages) = scf.meter().stages {
+                let each: serde_json::Map<String, Value> = (stages.each().iter())
+                    .map(|(name, time)| ((*name).to_owned(), json!(ns(*time))))
+                    .collect();
+                timing["scf_stages"] = json!({ "turns": scf.iterations(), "stages": each });
+            }
+        }
+        timing
     }
 }
 

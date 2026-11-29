@@ -19,7 +19,7 @@ aux_basis = "cc-pvdz-jkfit"
 # energy_tolerance = 1e-10      # |dE| between builds, hartree
 # commutator_tolerance = 1e-7   # |X^T (F D S - S D F) X|_F
 # diis_history = 8              # the DIIS subspace, 1 to 64 pairs
-# stage_sync = false            # measurement: sync gpu0 at each stage's end
+# stage_sync = false            # measurement: sync at each stage's end and report the turn by stage
 
 [resources]
 devices = [0]

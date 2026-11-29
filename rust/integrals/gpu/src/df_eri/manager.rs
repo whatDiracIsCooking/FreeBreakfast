@@ -4,6 +4,7 @@
 use std::ops::Range;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
@@ -30,6 +31,32 @@ pub(crate) struct GpuState {
     /// forked from and joined into the GPU's stream. Made on the first
     /// run.
     pub(crate) ring: Vec<ForkStream>,
+}
+
+/// What one J/K pass took, stage by stage: a measurement, filled by
+/// [`EriManager::build_jk`] when it is handed one. The pass then syncs
+/// every GPU's stream where a stage ends, so each time is the device's and
+/// no stage overlaps the next. The three are consecutive, from the call's
+/// first statement to its last sync.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PassTimes {
+    /// The densities' crossing from gpu0 to the other GPUs through the
+    /// host; next to nothing on one GPU, or when every GPU holds its own.
+    pub broadcast: Duration,
+    /// Every GPU's share of B through its ring, contracted into its
+    /// fragments: to the slowest GPU's last contraction.
+    pub contract: Duration,
+    /// The fragments' sum onto gpu0 or onto every GPU, to the last GPU's
+    /// part of it; on one GPU the fragments' copy.
+    pub reduce: Duration,
+}
+
+/// The time since `clock`, and `clock` moved to now; zero with no clock.
+fn lap(clock: &mut Option<Instant>) -> Duration {
+    clock.as_mut().map_or(Duration::ZERO, |last| {
+        let now = Instant::now();
+        now.duration_since(std::mem::replace(last, now))
+    })
 }
 
 /// The density-fitted integrals and what builds J and K from them: the
@@ -519,6 +546,12 @@ impl EriManager {
     /// The pass joins the manager's streams before it returns: the wrapper
     /// does not know them.
     ///
+    /// **Timed**, with `times` given (`[scf] stage_sync`, a measurement):
+    /// each GPU's stream is synced behind its last contraction, in its
+    /// thread of the fan-out, and every GPU's again behind the reduction,
+    /// and `times` is left the three stages' wall times. Without it the
+    /// pass adds no sync and reads no clock.
+    ///
     /// # The pass's ring
     ///
     /// A GPU's share goes up in aux batches of [`Self::jk_width`] rows,
@@ -574,6 +607,10 @@ impl EriManager {
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
     /// the manager's lock.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a pass's operands, and the meter a timed one fills"
+    )]
     #[debug_requires(
         le!(1, d.len()) && le!(d.len(), self.densities),
         "one density, or an open shell's two: the pass's buffers are sized for them"
@@ -602,7 +639,10 @@ impl EriManager {
         d: &[Vec<Density<'_>>],
         j: &mut [Vec<PartMut<'_, f64>>],
         k: &mut [Vec<PartMut<'_, f64>>],
+        times: Option<&mut PassTimes>,
     ) -> Status {
+        let timed = times.is_some();
+        let mut clock = timed.then(Instant::now);
         let mut state = self
             .state
             .try_lock()
@@ -641,6 +681,7 @@ impl EriManager {
                 drop(ring_wait!(copies)?);
             }
         }
+        let broadcast = lap(&mut clock);
         // Each GPU's own densities, where it holds them.
         let on_gpu = |g: usize| -> Option<Vec<Density<'_>>> {
             (replicated || g == GPU0).then(|| d.iter().map(|each| each[g]).collect())
@@ -662,8 +703,13 @@ impl EriManager {
                 l,
                 source.as_deref(),
                 &shapes,
-            )
+            )?;
+            if timed {
+                stage_wait!(gpu)?;
+            }
+            Ok(())
         })?;
+        let contract = lap(&mut clock);
 
         // The reduction, onto every GPU that takes J and K. One GPU: its
         // fragments are the result, copied on its stream. A clique: the
@@ -725,6 +771,16 @@ impl EriManager {
                 sk = sk.and_upload(&st.ring[0], k)?;
             }
             drop(ring_wait!(sj.join(sk)?)?);
+        }
+        if let Some(times) = times {
+            for gpu in &gpus {
+                stage_wait!(gpu)?;
+            }
+            *times = PassTimes {
+                broadcast,
+                contract,
+                reduce: lap(&mut clock),
+            };
         }
         self.passes.fetch_add(1, Ordering::Relaxed);
         Ok(())

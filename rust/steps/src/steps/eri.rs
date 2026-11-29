@@ -251,6 +251,7 @@ pub(crate) mod tests {
                 &[vec![Density::Occupied(part(&out.c, 0, n * o), o)]],
                 &mut [vec![part_mut(jc, 0, n * n)]],
                 &mut [vec![part_mut(kc, 0, n * n)]],
+                None,
             )?;
             eri.build_jk(
                 &shared.dims.eri,
@@ -259,6 +260,7 @@ pub(crate) mod tests {
                 &[vec![Density::Dense(part(&out.d, 0, n * n))]],
                 &mut [vec![part_mut(jd, 0, n * n)]],
                 &mut [vec![part_mut(kd, 0, n * n)]],
+                None,
             )
         }
     }

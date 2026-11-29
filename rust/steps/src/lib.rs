@@ -90,7 +90,7 @@ pub use bus::{
 /// The density-fitted ERI's method code, `eri`'s `Output` and what it is
 /// sized from, in its own crate (`docs/design.md`, "A step's design").
 pub use fb_integrals::df_eri::{
-    ClassDim, DEFAULT_MEM_PER_GPU, Density, EriDims, EriManager, for_each_pair,
+    ClassDim, DEFAULT_MEM_PER_GPU, Density, EriDims, EriManager, PassTimes, for_each_pair,
 };
 pub use steps::core_hamiltonian::{CoreHamiltonianOutput, CoreHamiltonianStep};
 pub use steps::eri::EriStep;
@@ -99,7 +99,7 @@ pub use steps::localization::{LocalizationOutput, LocalizationStep};
 pub use steps::metric::{MetricOutput, MetricStep};
 pub use steps::orthogonalizer::{EIGENVALUE_FLOOR, OrthogonalizerOutput, OrthogonalizerStep};
 pub use steps::overlap::{OverlapOutput, OverlapStep};
-pub use steps::scf::{LoopMeter, ScfOutput, ScfStep};
+pub use steps::scf::{LoopMeter, ScfOutput, ScfStep, StageTimes};
 
 /// The DAG `bus`'s config asks for. `calculation = "overlap"` is the
 /// overlap alone and `"guess"` the guess alone; otherwise the one-electron
