@@ -326,8 +326,12 @@ pub struct EriTable {
     /// ([`fb_io_basis::is_builtin_aux_basis`]), passed on unchanged, or else
     /// a BSE JSON path, relative to the config's directory.
     pub aux_basis: String,
-    /// Each GPU's ERI buffer, bytes: the step limit the pair and aux batch
-    /// widths are chosen within. Absent, [`DEFAULT_MEM_PER_GPU`]; under
+    /// Each GPU's ERI buffer and resident rows of B, bytes: the step limit
+    /// the pair and aux batch widths are chosen within, and what it leaves
+    /// beside them keeps that many rows of the GPU's share of B on it, up
+    /// to all of them, which a J/K pass then reads with no host copy and
+    /// no upload. Held for the calculation: later steps on the GPU do not
+    /// get it. Absent, [`DEFAULT_MEM_PER_GPU`]; under
     /// [`EriStep::least_mem_per_gpu`], the plan is refused.
     ///
     /// [`DEFAULT_MEM_PER_GPU`]: crate::DEFAULT_MEM_PER_GPU

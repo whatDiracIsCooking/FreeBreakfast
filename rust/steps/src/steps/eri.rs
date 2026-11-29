@@ -118,6 +118,12 @@ impl Step<MainBus> for EriStep {
             streams,
             scratch,
         )?;
+        log::info!(
+            "step 'eri': {} of B's {} rows resident on the GPUs, {:?}",
+            out.resident_rows().iter().sum::<usize>(),
+            out.n_aux(),
+            out.resident_rows()
+        );
         if out.dropped_pairs() > 0 {
             log::info!(
                 "step 'eri': [eri] schwarz_threshold drops {} of {} shell pairs",
@@ -134,8 +140,9 @@ pub(crate) mod tests {
     //! J and K from C against J and K from `D = 2 C Cᵀ` on water (tier 4),
     //! through a probe step that reads the manager and calls
     //! [`EriManager::build_jk`] as a reader does, under the locks the
-    //! wrapper takes; and the negative control of the event before the
-    //! fit. The layouts' host arithmetic is tested beside it, in
+    //! wrapper takes; a pass over resident rows of B against the streamed
+    //! pass, with none, some and all of the rows resident; and the
+    //! negative control of the event before the fit. The layouts' host arithmetic is tested beside it, in
     //! `fb-integrals`.
     #![allow(
         clippy::disallowed_methods,
@@ -177,11 +184,13 @@ pub(crate) mod tests {
         Config::parse(&text, &dir).unwrap()
     }
 
-    /// The probe: J and K from C and from D, on gpu0.
+    /// The probe: J and K from C, from D and from C again, on gpu0. The
+    /// first pass after the build fills the manager's resident rows of B
+    /// and the later ones read them.
     pub(crate) struct ProbeOutput {
         c: DeviceBuf<f64>,
         d: DeviceBuf<f64>,
-        jk: [DeviceBuf<f64>; 4],
+        jk: [DeviceBuf<f64>; 6],
     }
 
     #[derive(Clone, Copy)]
@@ -243,7 +252,7 @@ pub(crate) mod tests {
                 op_n, op_t, ni, ni, oi, 2.0, &out.c, ni, &out.c, ni, 0.0, &mut out.d, ni,
             )?;
             let eri = view.read(EriStep);
-            let [jc, kc, jd, kd] = &mut out.jk;
+            let [jc, kc, jd, kd, jc2, kc2] = &mut out.jk;
             eri.build_jk(
                 &shared.dims.eri,
                 &shared.basis,
@@ -261,24 +270,47 @@ pub(crate) mod tests {
                 &mut [vec![part_mut(jd, 0, n * n)]],
                 &mut [vec![part_mut(kd, 0, n * n)]],
                 None,
+            )?;
+            eri.build_jk(
+                &shared.dims.eri,
+                &shared.basis,
+                held,
+                &[vec![Density::Occupied(part(&out.c, 0, n * o), o)]],
+                &mut [vec![part_mut(jc2, 0, n * n)]],
+                &mut [vec![part_mut(kc2, 0, n * n)]],
+                None,
             )
         }
     }
 
-    /// Water's J and K from C and from D, `[J_C, K_C, J_D, K_D]`, through
-    /// the probe on `devices`, at forced batches (twice the least that
-    /// holds a batch, so several pair batches and aux batches go through
-    /// each ring).
-    fn jk_on(devices: &str) -> Vec<Vec<f64>> {
-        let _turn = CONTROL
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let dims = MainBus::setup(water(""), Backing::Dry)
+    /// Water's dimensions.
+    fn water_dims() -> Dims {
+        MainBus::setup(water(""), Backing::Dry)
             .unwrap()
             .shared()
             .dims
-            .clone();
-        let mem = 2 * EriStep::least_mem_per_gpu(&dims, 2);
+            .clone()
+    }
+
+    /// Water's J and K from C and from D, `[J_C, K_C, J_D, K_D]`, and from
+    /// C again, through the probe on `devices`, at forced batches (twice
+    /// the least that holds a batch, so several pair batches and aux
+    /// batches go through each ring).
+    fn jk_on(devices: &str) -> Vec<Vec<f64>> {
+        let mem = 2 * EriStep::least_mem_per_gpu(&water_dims(), 2);
+        let (jk, _, width, n_aux, batches) = jk_at(devices, mem);
+        assert!(width < n_aux && batches > 1, "several batches");
+        jk
+    }
+
+    /// Water's J and K through the probe on `devices` at `[eri]
+    /// mem_per_gpu = mem`, `[J_C, K_C, J_D, K_D, J_C, K_C]`, the first
+    /// pass the one that fills the resident rows; with each GPU's
+    /// resident rows, the aux batch width, B's rows and the pair batches.
+    fn jk_at(devices: &str, mem: u64) -> (Vec<Vec<f64>>, Vec<usize>, usize, usize, usize) {
+        let _turn = CONTROL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let config = water(&format!(
             "mem_per_gpu = {mem}\n[resources]\ndevices = {devices}\n"
         ));
@@ -292,28 +324,102 @@ pub(crate) mod tests {
         let n = plan.bus().shared().dims.n_ao;
         let eri = plan.output(EriStep);
         println!(
-            "water on {devices}: {} pair batches, aux batches of {} rows of {}",
+            "water on {devices}: {} pair batches, aux batches of {} rows of {}, resident {:?}",
             eri.batches(),
             eri.jk_width(),
-            eri.n_aux()
+            eri.n_aux(),
+            eri.resident_rows()
         );
-        assert!(
-            eri.jk_width() < eri.n_aux() && eri.batches() > 1,
-            "several batches"
+        let plan_of = (
+            eri.resident_rows().to_vec(),
+            eri.jk_width(),
+            eri.n_aux(),
+            eri.batches(),
         );
         let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
         let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
         let budget = ledger.budget("test");
         let stream = Stream::new(0);
         let probe = plan.output(Probe);
-        probe
+        let jk = probe
             .jk
             .iter()
             .map(|m| {
                 let host = budget.pinned::<f64>(0, n * n);
                 stream.download(host, m).unwrap().sync().unwrap().to_vec()
             })
-            .collect()
+            .collect();
+        (jk, plan_of.0, plan_of.1, plan_of.2, plan_of.3)
+    }
+
+    /// Each GPU's resident rows and the aux batch width water's manager
+    /// plans on `gpus` GPUs at `mem`: a dry budget.
+    fn planned(dims: &Dims, gpus: usize, mem: u64) -> (Vec<usize>, usize) {
+        let caps = Caps::read(&vec![0; gpus], &vec![None; gpus], None, Backing::Dry).unwrap();
+        let ledger = Ledger::new(caps, Backing::Dry, vec![0; gpus], false);
+        let eri = EriManager::new(&dims.eri, 1, 2, mem, 0.0, &ledger.budget("test"));
+        (eri.resident_rows().to_vec(), eri.jk_width())
+    }
+
+    /// Water's J and K on `devices`, `gpus` GPUs, with none of B's rows
+    /// resident, with some of every GPU's share (the
+    /// rest streamed) and with all: the last two against the first, and in
+    /// each run the pass from C that reads the resident rows against the
+    /// pass from C that filled them. The bar is the one J and K from C
+    /// hold against D: the limits differ in their aux batch width, so the
+    /// aux sum is reassociated, and at one width a batch's rows are the
+    /// same doubles on the GPU whether its upload ran in this pass or in
+    /// an earlier one.
+    fn resident_rows_against_streamed(devices: &str, gpus: usize) {
+        let dims = water_dims();
+        let least = EriStep::least_mem_per_gpu(&dims, 2);
+        let row = (dims.eri.n_col * 8) as u64;
+        let q = dims.eri.n_aux;
+        // The first limit, a row of B at a time from the least, whose plan
+        // holds: forcing a small bound.
+        let first = |holds: &dyn Fn(&[usize], usize) -> bool| {
+            (0..100_000)
+                .map(|i| least + i * row)
+                .find(|&mem| {
+                    let (resident, width) = planned(&dims, gpus, mem);
+                    holds(&resident, width)
+                })
+                .expect("a limit whose plan holds")
+        };
+        let none = first(&|r, w| w > 1 && r.iter().all(|&rows| rows == 0));
+        let some = first(&|r, _| r.iter().all(|&rows| rows > 0 && rows < q / gpus));
+        let all = 1 << 30;
+        let (streamed, resident, ..) = jk_at(devices, none);
+        assert!(resident.iter().all(|&rows| rows == 0), "{resident:?}");
+        for (what, mem) in [("some rows resident", some), ("all rows resident", all)] {
+            let (jk, resident, ..) = jk_at(devices, mem);
+            assert_eq!(
+                resident.iter().sum::<usize>() == q,
+                mem == all,
+                "{what}: {resident:?} of {q}"
+            );
+            assert!(
+                resident.iter().all(|&rows| rows > 0),
+                "{what}: {resident:?}"
+            );
+            for (i, name) in ["J from C", "K from C", "J from D", "K from D"]
+                .iter()
+                .enumerate()
+            {
+                within(
+                    &format!("{name}, {what} against streamed, on {devices}"),
+                    &jk[i],
+                    &streamed[i],
+                );
+            }
+            for (i, name) in ["J", "K"].iter().enumerate() {
+                within(
+                    &format!("{name} from C, {what}: read against filled, on {devices}"),
+                    &jk[4 + i],
+                    &jk[i],
+                );
+            }
+        }
     }
 
     /// `got` against `want` at 1e-12 of `want`'s largest element, every
@@ -343,6 +449,28 @@ pub(crate) mod tests {
         let jk = jk_on("[0]");
         within("J from C against D", &jk[0], &jk[2]);
         within("K from C against D", &jk[1], &jk[3]);
+    }
+
+    /// One GPU's pass over resident rows gives the streamed pass's J and K.
+    #[test]
+    #[ignore = "tier 4: needs a GPU"]
+    fn a_pass_over_resident_rows_gives_the_streamed_j_and_k() {
+        resident_rows_against_streamed("[0]", 1);
+    }
+
+    /// So do two logical GPUs' on one card, each with its own resident
+    /// rows of its own share.
+    #[test]
+    #[ignore = "tier 4: needs a GPU"]
+    fn two_gpus_of_one_card_pass_over_resident_rows() {
+        resident_rows_against_streamed("[0, 0]", 2);
+    }
+
+    /// And two devices', a clique.
+    #[test]
+    #[ignore = "tier 5: needs two GPUs"]
+    fn tier5_two_devices_pass_over_resident_rows() {
+        resident_rows_against_streamed("[0, 1]", 2);
     }
 
     /// Two logical GPUs on the card against one: B built in two column
@@ -375,13 +503,7 @@ pub(crate) mod tests {
         let _turn = CONTROL
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let least = EriStep::least_mem_per_gpu(
-            &MainBus::setup(water(""), Backing::Dry)
-                .unwrap()
-                .shared()
-                .dims,
-            2,
-        );
+        let least = EriStep::least_mem_per_gpu(&water_dims(), 2);
         let b = |drop_the_event: bool| {
             let mut config = water(&format!("mem_per_gpu = {least}\n"));
             config.resources.nan_fill = true;

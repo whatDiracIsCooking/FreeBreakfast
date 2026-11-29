@@ -11,7 +11,8 @@ name = "cc-pvdz"
 
 [eri]
 aux_basis = "cc-pvdz-jkfit"
-# mem_per_gpu = 2147483648   # bytes, each GPU's ERI buffer; absent: 2 GiB
+# mem_per_gpu = 2147483648   # bytes, each GPU's ERI buffer and resident rows of B; absent: 2 GiB
+# mem_per_gpu = 6442450944   # 6 GiB keeps all of gly10's B on two GPUs (3.63 GiB each): no upload in a J/K pass
 # ring = 2                   # the build's and a J/K pass's ring depth, 2 or 1
 
 [scf]

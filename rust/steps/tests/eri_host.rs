@@ -3,7 +3,8 @@
 //! value and the bytes needed, and the least itself is accepted; a ring
 //! of neither 1 nor 2 is refused; the budget at the default `[eri]
 //! schwarz_threshold` is the budget at 0, and a threshold under 0 or not a
-//! number is refused.
+//! number is refused; and the resident rows of B are charged to `eri`'s
+//! device column.
 
 mod common;
 
@@ -82,6 +83,60 @@ fn the_dry_budget_is_the_same_at_the_default_threshold_and_at_0() {
         (rows, ledger.device_total(0), ledger.heap_total())
     };
     assert_eq!(table(None), table(Some(0.0)));
+}
+
+/// Water's resident rows of B are in `eri`'s device column of the budget
+/// table: at the least `[eri] mem_per_gpu` that gives the widest batches
+/// the buffer takes all of it and no row is resident, and at 1 GiB, the
+/// same batches, every row is, the column larger by exactly B's bytes.
+#[test]
+fn the_resident_rows_are_charged_to_eris_device_column() {
+    let at = |mem: u64| {
+        let mut config = common::config("h2o.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
+        config.eri.as_mut().unwrap().mem_per_gpu = Some(mem);
+        let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
+        plan.budget(&Executor::new(2)).unwrap();
+        let eri = plan.output(EriStep);
+        let ledger = plan.bus().ledger();
+        let row = ledger
+            .table()
+            .lines()
+            .find(|l| l.starts_with("eri "))
+            .expect("eri's row")
+            .to_owned();
+        (
+            (eri.width(), eri.jk_width()),
+            eri.resident_rows().to_vec(),
+            ledger.device_total(0),
+            row,
+            eri.n_aux() * eri.n_col() * 8,
+        )
+    };
+    let all = at(1 << 30);
+    // The least limit that gives the widest batches, by bisection: the
+    // widths do not fall as the limit rises. A limit that holds no batch
+    // is refused before it is reached, so the search starts a byte under
+    // the least that holds one.
+    let config = common::config("h2o.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
+    let dims = MainBus::setup(config, Backing::Dry)
+        .unwrap()
+        .shared()
+        .dims
+        .clone();
+    let (mut lo, mut hi) = (EriStep::least_mem_per_gpu(&dims, 2) - 1, 1 << 30);
+    while lo + 1 < hi {
+        let mid = lo + (hi - lo) / 2;
+        if at(mid).0 == all.0 {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    let none = at(hi);
+    assert_eq!(none.1, [0], "no room beside the buffer");
+    assert_eq!(all.1, [dims.eri.n_aux], "every row");
+    assert_eq!(all.2 - none.2, all.4 as u64, "B's bytes, in eri's row");
+    assert_ne!(all.3, none.3, "eri's row of the table");
 }
 
 /// A threshold under 0, or not a number, is refused, naming the key.

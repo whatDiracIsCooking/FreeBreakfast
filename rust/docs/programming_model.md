@@ -266,7 +266,8 @@ beside the code, on the items' rustdoc pages, each with its figures
 
 - **It is `eri`'s `Output`.** `eri`'s `mem_budget` allocates all of it: the
   metric's Cholesky factor L on every GPU, B's slab on the host heap, and
-  on every GPU the ERI buffer and its pinned staging
+  on every GPU the ERI buffer, its pinned staging and its resident rows
+  of B
   ([`memory.md`](memory.md), "The budget"). They are summed with every
   other `Output`, for the whole calculation. `eri`'s `run` factors the
   metric, builds B and fills the manager.
@@ -322,12 +323,22 @@ beside the code, on the items' rustdoc pages, each with its figures
   (the library refuses a device listed twice): their fragments are summed
   on the host in gpu0's pinned staging, and that one host end uploaded to
   gpu0 or to every GPU, the tier 4 stand-in.
-- **B is built over pairs and contracted over aux functions.** B has one
-  copy, on the host heap. `eri` builds it a batch of pair columns at a
+- **B is built over pairs and contracted over aux functions.** B is
+  whole on the host heap. `eri` builds it a batch of pair columns at a
   time, each GPU its own contiguous columns of every row; a J/K pass
-  uploads it a batch of rows at a time, each GPU its own fixed share, and
-  no GPU keeps rows of it between passes. No array in the DF-RHF chain
-  has a Cartesian index.
+  contracts it a batch of rows at a time, each GPU its own fixed share.
+  No array in the DF-RHF chain has a Cartesian index.
+- **A GPU keeps rows of B resident, as many as `[eri] mem_per_gpu`
+  leaves.** The first rows of its share, up to all of it, in a device
+  buffer the manager holds for the calculation beside the ERI buffer,
+  both within the one limit and both in `eri`'s row of the budget table:
+  what they take, later steps on that GPU do not get. A pass gathers a
+  resident batch where it lies, with no host copy and no upload, and
+  streams the rest through its ring. The first pass after a build fills
+  the resident rows as it streams them, so a rebuilt B (a replay) is
+  uploaded again and the copy costs no pass of its own. Which rows are
+  resident moves J and K only through where the aux batches are cut,
+  rounding of the aux sum's order.
 - **The build is Schwarz-screened.** `[eri] schwarz_threshold`, 1e-12 by
   default (the old path's) and at least 0, drops a shell pair whose
   summed record bounds are under it: the pair has no cells and its
@@ -414,10 +425,35 @@ what a 128 MiB staging buffer holds.
 - **The pass's ring hides the copies.** A pass uploads its GPU's whole share
   of B: at gly10, 7.27 GiB, about 0.45 s of host copy and 0.27 s of upload
   beside 2.5 s of contraction (timed apart, with a sync after each). Both
-  run under the batch before's contraction, so the pass takes the
-  contraction's time and no GPU needs to keep rows of B. The copies grow as
+  run under the batch before's contraction, so there the pass took the
+  contraction's time. The copies grow as
   n_aux × n_ao² and the contraction as that times n_occ, so they hide
   better as the molecule grows.
+- **Where it does not hide: a contraction faster than the copies.** On two
+  A100s, K from C by syrk, the streamed pass is twice its contraction:
+  each GPU's thread spends most of the pass in the host copy. Resident
+  rows of B take both copies out (`[scf] stage_sync`, release, the `jk`
+  stage a turn, the mean of the run's turns with the pass that fills the
+  resident rows among them; gly30 from six turns' log times):
+
+  | Molecule, GPUs | B per GPU | `mem_per_gpu` | Resident rows | `jk` a turn | `scf` |
+  |---|---|---|---|---|---|
+  | gly10, 2 | 3.63 GiB | 2 GiB, the default | 976 of 3606 | 0.237 s | 4.93 s |
+  | | | 32 GiB | all | 0.126 s | 2.80 s |
+  | | | none resident (before) | 0 | 0.289 s | 5.92 s |
+  | gly10, 1 | 7.27 GiB | 32 GiB | all | 0.242 s | 4.81 s |
+  | | | none resident (before) | 0 | 0.512 s | 9.95 s |
+  | gly20, 2 | 27.62 GiB | 32 GiB | all | 1.071 s | 21.24 s |
+  | | | none resident (before) | 0 | 2.275 s | 44.11 s |
+  | gly30, 2 | 91.6 GiB | 32 GiB | 3566 of 10586 | 7.16 s a turn | |
+  | | | none resident (before) | 0 | 8.75 s a turn | |
+
+  The energies are the streamed runs' to every digit printed at gly10
+  and gly20, and within 1.5e-11 hartree (2e-15 of E) at the sixth turn of gly30, not yet converged, where the
+  resident rows end inside an aux batch. Budget mode and the `eri` step
+  take the same time either way (42.7 s and 13.7 s at gly20, against
+  42.9 s and 13.3 s): the first pass fills the resident rows at a
+  streamed pass's cost.
 - **Where it does not hide: one batch.** A share that fits one aux batch
   has no batch before it to hide under. Benzene's iteration is 13.4 ms, of
   which about 2.7 ms is the copy of its 28 MiB of B up.
@@ -550,6 +586,7 @@ documents.
 | **J/K pass** | One sweep over all of B building J and K for a set of densities |
 | **`EriManager`** | `eri`'s `Output`: B, the metric's factor, and per GPU the ERI buffer, its streams and their events. Reached by its readers under its lock |
 | **ERI buffer** | One device buffer per GPU within `[eri] mem_per_gpu`, owned by the `EriManager`: the build's ring of pair batches, then a pass's gather tables, a copy of the density, the J and K fragments, one aux batch's work and the pass's ring of aux batches |
+| **resident rows** | The rows of B a GPU keeps in device memory between passes: the first of its share, as many as `[eri] mem_per_gpu` leaves beside the ERI buffer, filled by the first pass after a build. The rest are streamed |
 | **ring** | The buffers of the batches in flight: two by default (`[eri] ring`), one filling while the other is used. The build has one, of pair batches; a J/K pass has one, of aux batches |
 | **staging buffer** | One pinned buffer that B passes through between a GPU and the host: a fitted pair batch on its way down, of at most 64 MiB, or an aux batch of B's rows on its way up, of at most 128 MiB. One per ring buffer |
 | **records** | Per-primitive input data a kernel reads: centre, exponent, weighted coefficient |

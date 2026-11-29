@@ -1,6 +1,6 @@
 //! The density-fitted ERI's method code. The
 //! [`EriManager`] holds the fitted tensor B, the metric's Cholesky factor
-//! and each GPU's ERI buffer, builds B ([`EriManager::build`]) and builds J
+//! and each GPU's ERI buffer and resident rows of B, builds B ([`EriManager::build`]) and builds J
 //! and K from it ([`EriManager::build_jk`]); `fb-steps` holds the step, the
 //! `eri` step whose `Output` it is, with the `[eri]` config table and the
 //! lock declarations (`docs/design.md`, "A step's design").
@@ -114,7 +114,8 @@ pub(crate) const GPU0: usize = 0;
 pub static DROP_THE_FIT_EVENT: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// `[eri] mem_per_gpu`'s default, bytes: each GPU's ERI buffer. A fixed
+/// `[eri] mem_per_gpu`'s default, bytes: each GPU's ERI buffer and its
+/// resident rows of B. A fixed
 /// constant, not a fraction of the cap, so a device-free budget is exact.
 /// A placeholder for a measured value.
 pub const DEFAULT_MEM_PER_GPU: u64 = 2 << 30;

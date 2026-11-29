@@ -11,7 +11,7 @@ name = "cc-pvdz"
 
 [eri]
 aux_basis = "cc-pvdz-jkfit"
-mem_per_gpu = 268435456  # each GPU's ERI buffer, bytes; default 2 GiB; under the least the plan needs it is refused
+mem_per_gpu = 268435456  # each GPU's ERI buffer and resident rows of B, bytes; default 2 GiB; under the least the plan needs it is refused
 ring = 2                 # pair batches in flight per GPU, and J/K passes' depth: 2 (the default) or 1
 
 [scf]
