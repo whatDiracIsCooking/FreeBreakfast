@@ -29,7 +29,7 @@ use std::ffi::c_void;
 use std::ops::Range;
 
 use fb_basis::BasisSet;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Backing, Caps, DeviceBuf, Ledger, PinnedBuf, Plain};
 use fb_core_gpu::device::{
     CHOLESKY_TILE, DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, Stream, part, part_mut,
@@ -123,6 +123,13 @@ pub struct Inputs<'a> {
     /// At most this many aux functions per batch, when given; otherwise as
     /// many as the card holds.
     pub aux_rows: Option<usize>,
+    /// Two rooms of each buffer the copy ring writes, one per batch
+    /// parity, so batch k + 1's copies run on the GPU beside batch k's
+    /// compute; otherwise one room, and a batch's copies wait for the
+    /// compute before them. Off by default: the second room halves the
+    /// batch width, which costs more than the overlap gains (README,
+    /// "Measured").
+    pub two_rooms: bool,
 }
 
 /// The gather's tables over B's pair columns, as `fb-integrals`' J/K pass
@@ -298,19 +305,19 @@ impl<'s, H> Slots<'s, H> {
     }
 }
 
-/// Enqueue on fork stream `f`, ordered after everything on `compute` and
-/// before everything enqueued on `compute` afterwards, the work `copy`
-/// enqueues on `f`'s stream.
-fn on_ring<'s, R>(
-    f: &'s ForkStream,
-    compute: &Stream,
-    copy: impl FnOnce(&'s Stream) -> Result<R>,
-) -> Result<R> {
-    f.fork_from(compute)?;
-    let r = copy(f.stream())?;
+/// What ring stream `f` holds from now on runs after what `compute` holds
+/// now: called right after the last compute that reads the device room
+/// `f`'s next copies write, so those copies run beside the compute
+/// enqueued after it.
+fn release(f: &ForkStream, compute: &Stream) -> Status {
+    f.fork_from(compute)
+}
+
+/// What `compute` holds from now on runs after what ring stream `f` holds
+/// now: called after `f`'s copies, before the compute that reads them.
+fn acquire(f: &ForkStream, compute: &Stream) -> Status {
     f.record_join()?;
-    f.join_into(compute)?;
-    Ok(r)
+    f.join_into(compute)
 }
 
 /// One aux batch: a run of whole aux shells, so each of its cells' aux
@@ -364,21 +371,24 @@ struct ThreeCenter {
     pairs: Vec<Vec<[i32; 6]>>,
     /// Per aux shell: (record range, offset, atom, l).
     aux_shells: Vec<[i32; 5]>,
-    /// One batch's cells, the widest batch's room.
-    cells: DeviceBuf<i32>,
+    /// One batch's cells, the widest batch's room: one room per buffer
+    /// parity, so the next batch's cells go up while this one's run.
+    cells: [DeviceBuf<i32>; 2],
     /// One accumulator per contraction: one fused, two split.
     g: Vec<DeviceBuf<f64>>,
 }
 
 impl ThreeCenter {
     /// The records on the device and the cells' tables on the host, with
-    /// `n_g` accumulators and room for `max_cells` cells.
+    /// `n_g` accumulators and room for `max_cells` cells in each of
+    /// `rooms` (one or two) rooms.
     fn new(
         gpu: &GpuResources,
         budget: &Mem,
         x: &Inputs<'_>,
         n_g: usize,
         max_cells: usize,
+        rooms: usize,
     ) -> Result<ThreeCenter> {
         let (basis, aux) = (x.basis, x.aux);
         let stream = gpu.stream();
@@ -514,7 +524,18 @@ impl ThreeCenter {
             classes,
             pairs,
             aux_shells,
-            cells: device::<i32>(budget, CELL_FIELDS * max_cells.max(1), "a batch's cells")?,
+            cells: [
+                device::<i32>(budget, CELL_FIELDS * max_cells.max(1), "a batch's cells")?,
+                device::<i32>(
+                    budget,
+                    if rooms > 1 {
+                        CELL_FIELDS * max_cells.max(1)
+                    } else {
+                        0
+                    },
+                    "a batch's cells",
+                )?,
+            ],
             g,
         })
     }
@@ -583,13 +604,13 @@ impl ThreeCenter {
         launches
     }
 
-    /// Add `Σ Γ d(mn|P)/dR` over `batch`'s cells into accumulator `which`,
-    /// for the spherical Γ of the batch, `rows nao²` at
-    /// `(P - p0) + rows (m + nao n)`.
+    /// Add `Σ Γ d(mn|P)/dR` over `batch`'s cells, in room `room`, into
+    /// accumulator `which`, for the spherical Γ of the batch, `rows nao²`
+    /// at `(P - p0) + rows (m + nao n)`.
     fn add(
         &mut self,
         gpu: &mut GpuResources,
-        launches: &[Launch],
+        (launches, room): (&[Launch], usize),
         rows: usize,
         gamma: &impl DeviceSlice<f64>,
         which: usize,
@@ -601,7 +622,7 @@ impl ThreeCenter {
         let stream = gpu.stream();
         for &(c, lp, first, count) in launches {
             let (la, lb, n_rec, ref bra) = self.classes[c];
-            let cells = part(&self.cells, CELL_FIELDS * first, CELL_FIELDS * count);
+            let cells = part(&self.cells[room], CELL_FIELDS * first, CELL_FIELDS * count);
             let g = self.g[which].as_mut_ptr();
             // SAFETY: every pointer is a live device buffer of the length
             // the kernel reads: the class's 13 × n_rec records, the aux's
@@ -649,12 +670,14 @@ impl ThreeCenter {
 }
 
 /// The per-batch device buffers: B's squares (then Γ, then a column chunk
-/// of the fitted occupied pairs), X (then Y), and the batch's occupied
-/// pairs.
+/// of the fitted occupied pairs) and the batch's occupied pairs (then its
+/// rows of c), one room per buffer parity when there is more than one
+/// batch, since the ring writes them; and X (then Y), which only the
+/// compute stream touches.
 struct BatchBufs {
-    sq: DeviceBuf<f64>,
+    sq: [DeviceBuf<f64>; 2],
     xy: DeviceBuf<f64>,
-    ab: DeviceBuf<f64>,
+    ab: [DeviceBuf<f64>; 2],
 }
 
 /// The device's share of the DF-RHF gradient (the module's list), B and Γ
@@ -754,21 +777,33 @@ pub fn two_electron(
     // The gather's packed rows: a slot's worth on the device, and its
     // tables and weights.
     let rows_per_chunk = (SLOT / n_col).max(1);
-    let gather_bytes = 8 * rows_per_chunk * n_col + 4 * 2 * n_col + 8 * n_col;
+    let gather_bytes = 2 * (8 * rows_per_chunk * n_col + 4 * 2 * n_col) + 8 * n_col;
     let free = usize::try_from(budget.free()?)
         .unwrap_or(usize::MAX)
         .saturating_sub(gather_bytes);
     let shells_per_row = x.aux.nshells() as f64 / naux as f64;
     let cell_row =
         (4.0 * CELL_FIELDS as f64 * n_pairs_total as f64 * shells_per_row * 1.25).ceil() as usize;
-    let per_row = 8 * (n2 + nao * nocc + o2) + cell_row;
-    let mut width = (free.saturating_sub(2 * records) / per_row)
-        .min(naux)
-        .min(i32::MAX as usize / n2)
-        .min(SLOT / o2.max(1))
-        .max(max_shell);
-    if let Some(cap) = x.aux_rows {
-        width = width.min(cap.max(max_shell));
+    // One room of each buffer; with `two_rooms` and more than one batch,
+    // two rooms of the ring's buffers, so batch k + 1's copies run beside
+    // batch k's compute.
+    let one_room = 8 * (n2 + nao * nocc + o2) + cell_row;
+    let two_rooms = 8 * (2 * n2 + nao * nocc + 2 * o2) + 2 * cell_row;
+    let room = free.saturating_sub(2 * records);
+    let caps = |w: usize| {
+        let mut w = w
+            .min(naux)
+            .min(i32::MAX as usize / n2)
+            .min(SLOT / o2.max(1))
+            .max(max_shell);
+        if let Some(cap) = x.aux_rows {
+            w = w.min(cap.max(max_shell));
+        }
+        w
+    };
+    let mut width = caps(room / one_room);
+    if width < naux && x.two_rooms {
+        width = caps(room / two_rooms);
     }
     // The buffers at that width, halving it while they do not fit.
     let (batches, bufs, mut tc) = loop {
@@ -779,12 +814,19 @@ pub fn two_electron(
             .map(|b| ThreeCenter::cells_of(n_pairs_total, b))
             .max()
             .unwrap_or(1);
+        let second = usize::from(x.two_rooms && batches.len() > 1);
         let made = (|| -> Result<(BatchBufs, ThreeCenter)> {
-            let tc = ThreeCenter::new(gpu, budget, x, n_g, max_cells)?;
+            let tc = ThreeCenter::new(gpu, budget, x, n_g, max_cells, 1 + second)?;
             let bufs = BatchBufs {
-                sq: device::<f64>(budget, rows * n2, "a batch of B's squares")?,
+                sq: [
+                    device::<f64>(budget, rows * n2, "a batch of B's squares")?,
+                    device::<f64>(budget, second * rows * n2, "a batch of B's squares")?,
+                ],
                 xy: device::<f64>(budget, rows * nao * nocc, "a batch's X")?,
-                ab: device::<f64>(budget, rows * o2, "a batch's occupied pairs")?,
+                ab: [
+                    device::<f64>(budget, rows * o2, "a batch's occupied pairs")?,
+                    device::<f64>(budget, second * rows * o2, "a batch's occupied pairs")?,
+                ],
             };
             Ok((bufs, tc))
         })();
@@ -801,19 +843,33 @@ pub fn two_electron(
         mut xy,
         mut ab,
     } = bufs;
-    // The copy ring: two fork streams, each forked from the compute stream
-    // before its copies and joined into it after, so a copy follows every
-    // read of its device room and precedes every use of its data. The host
-    // fills one slot while the GPU runs what was enqueued before.
+    // The copy ring: two fork streams, one per buffer parity. Stream b is
+    // released (forked from the compute stream) right after the compute
+    // that last reads room b, and acquired (joined into it) right before
+    // the compute that reads what its copies wrote: so batch k + 1's copies
+    // run beside batch k's compute. Batch k's parity is k mod 2 with two
+    // rooms; with one, every batch is parity 0, and its copies wait for
+    // the batch before's compute. Pass one's downloads of A go on a stream
+    // of their own, released after each batch's compute and acquired
+    // before the next's, so they run beside the uploads. The host fills
+    // one pinned slot while the GPU runs what was enqueued before.
+    let two = x.two_rooms && batches.len() > 1;
+    let parity = |k: usize| if two { k % 2 } else { 0 };
     let ring = [
         ForkStream::new(budget.physical),
         ForkStream::new(budget.physical),
     ];
+    let down = ForkStream::new(budget.physical);
     let (h_tables, h_weights) = pair_tables(x);
     let weights = upload(budget, gpu.stream(), &h_weights)?;
-    let mut tables_dev = device::<i32>(budget, 2 * n_col, "the gather's tables")?;
-    let mut packed_dev =
-        device::<f64>(budget, rows_per_chunk * n_col, "a chunk of B's packed rows")?;
+    let mut tables_dev = [
+        device::<i32>(budget, 2 * n_col, "the gather's tables")?,
+        device::<i32>(budget, 2 * n_col, "the gather's tables")?,
+    ];
+    let mut packed_dev = [
+        device::<f64>(budget, rows_per_chunk * n_col, "a chunk of B's packed rows")?,
+        device::<f64>(budget, rows_per_chunk * n_col, "a chunk of B's packed rows")?,
+    ];
     let rows_max = batches.iter().map(|b| b.funcs.len()).max().unwrap_or(1);
     let slot_len = (rows_per_chunk.min(rows_max) * n_col).max(rows_max * o2);
     let slot = || -> Result<(PinnedBuf<f64>, PinnedBuf<i32>)> {
@@ -848,34 +904,41 @@ pub fn two_electron(
         });
     };
     let mut turn = 0usize;
+    for f in &ring {
+        release(f, gpu.stream())?;
+    }
     for (k, batch) in batches.iter().enumerate() {
         let (p0, rows) = (batch.funcs.start, batch.funcs.len());
         let r = rows as i32;
-        // B's squares, Q-slowest: B_Q at (Q - p0) nao², (m + nao n).
+        let b = parity(k);
+        let st = ring[b].stream();
+        // B's squares in room b, Q-slowest: B_Q at (Q - p0) nao²,
+        // (m + nao n).
         for q0 in (p0..p0 + rows).step_by(rows_per_chunk) {
             let count = rows_per_chunk.min(p0 + rows - q0);
             let s = turn % 2;
             turn += 1;
             let (mut packed, tables) = slots.take(s)?;
             packed[..count * n_col].copy_from_slice(&x.b_packed[q0 * n_col..][..count * n_col]);
-            let wait = on_ring(&ring[s], gpu.stream(), |st| {
-                let mut dst = part_mut(&mut packed_dev, 0, count * n_col);
-                let up = st.upload(&mut dst, packed)?;
-                let mut slab = part_mut(&mut sq, (q0 - p0) * n2, count * n2);
-                let tab = packed_gather(
-                    st,
-                    (nao, n_col, count),
-                    tables,
-                    &mut tables_dev,
-                    &weights,
-                    &part(&packed_dev, 0, count * n_col),
-                    &mut slab,
-                )?;
-                up.join(tab)
-            })?;
+            let mut dst = part_mut(&mut packed_dev[b], 0, count * n_col);
+            let up = st.upload(&mut dst, packed)?;
+            let mut slab = part_mut(&mut sq[b], (q0 - p0) * n2, count * n2);
+            let tab = packed_gather(
+                st,
+                (nao, n_col, count),
+                tables,
+                &mut tables_dev[b],
+                &weights,
+                &part(&packed_dev[b], 0, count * n_col),
+                &mut slab,
+            )?;
+            let wait = up.join(tab)?;
             slots.send(s, Box::new(move || wait.sync()));
         }
-        let squares = part(&sq, 0, rows * n2);
+        acquire(&ring[b], gpu.stream())?;
+        // The A gemm below rewrites a room a download may still read.
+        acquire(&down, gpu.stream())?;
+        let squares = part(&sq[b], 0, rows * n2);
         gpu.gemv(
             OP_T,
             nn,
@@ -922,18 +985,22 @@ pub fn two_electron(
             n,
             0,
             0.0,
-            &mut ab,
+            &mut ab[b],
             r,
             i64::from(r) * i64::from(o),
             o,
         )?;
-        // This batch's A down on the ring; the one before it scattered on
-        // the host meanwhile.
+        // Room b is read for the last time by this batch's compute: ring b
+        // released behind it. This batch's A down on the download stream,
+        // so it runs beside the next batch's uploads; the one before it
+        // scattered on the host meanwhile.
+        release(&ring[b], gpu.stream())?;
+        release(&down, gpu.stream())?;
         let s = k % 2;
         let a_host = a_slots.take(s)?;
-        let wait = on_ring(&ring[s], gpu.stream(), |st| {
-            st.download(a_host, &part(&ab, 0, rows * o2))
-        })?;
+        let wait = down
+            .stream()
+            .download(a_host, &part(&ab[b], 0, rows * o2))?;
         a_slots.send(s, Box::new(move || wait.sync()));
         a_meta[s] = Some((p0, rows));
         if let Some((pp, pr)) = a_meta[1 - s].take() {
@@ -948,6 +1015,9 @@ pub fn two_electron(
             scatter(&mut hc, &a, pp, pr);
             a_slots.put(s, a);
         }
+    }
+    for f in ring.iter().chain([&down]) {
+        acquire(f, gpu.stream())?;
     }
     lap("pass one: B, u, the occupied pairs", &mut stages);
 
@@ -970,18 +1040,18 @@ pub fn two_electron(
     // waited for.
     let (mut stage, tables0) = slots.take(0)?;
     assert!(stage.len() >= naux, "a slot holds a column of c");
-    let cols = (sq.len() / naux).min(stage.len() / naux).min(o2).max(1);
+    let cols = (sq[0].len() / naux).min(stage.len() / naux).min(o2).max(1);
     for (k, c0) in (0..o2).step_by(cols).enumerate() {
         let count = cols.min(o2 - c0);
         let k_i = count as i32;
         let host = &mut hc[naux * c0..naux * (c0 + count)];
-        let mut chunk = part_mut(&mut sq, 0, naux * count);
+        let mut chunk = part_mut(&mut sq[0], 0, naux * count);
         stage[..naux * count].copy_from_slice(host);
         stage = gpu.stream().upload(&mut chunk, stage)?.sync()?;
         gpu.trsm(
             LEFT, LOWER, OP_T, NON_UNIT, q, k_i, 1.0, &l, q, &mut chunk, q,
         )?;
-        let chunk = part(&sq, 0, naux * count);
+        let chunk = part(&sq[0], 0, naux * count);
         gpu.gemm(
             OP_N,
             OP_T,
@@ -1017,10 +1087,15 @@ pub fn two_electron(
     // runs, then its Γᴷ and Γᴶ built and ssgeri3 over its cells.
     let mut cells_host = Vec::new();
     let mut cell_turn = 0usize;
-    for batch in &batches {
+    for f in &ring {
+        release(f, gpu.stream())?;
+    }
+    for (k, batch) in batches.iter().enumerate() {
         let (p0, rows) = (batch.funcs.start, batch.funcs.len());
         let r = rows as i32;
-        // The batch's c, at Q + rows (i + nocc j).
+        let b = parity(k);
+        let st = ring[b].stream();
+        // The batch's c in room b, at Q + rows (i + nocc j).
         let s = turn % 2;
         turn += 1;
         let (mut c_host, tables) = slots.take(s)?;
@@ -1028,9 +1103,7 @@ pub fn two_electron(
             .par_chunks_mut(rows)
             .enumerate()
             .for_each(|(col, out)| out.copy_from_slice(&hc[naux * col + p0..][..rows]));
-        let wait = on_ring(&ring[s], gpu.stream(), |st| {
-            st.upload(&mut part_mut(&mut ab, 0, rows * o2), c_host)
-        })?;
+        let wait = st.upload(&mut part_mut(&mut ab[b], 0, rows * o2), c_host)?;
         slots.send(s, Box::new(move || Ok((wait.sync()?, tables))));
         // Its cells, a slot at a time.
         let launches = tc.write_cells(&mut cells_host, batch);
@@ -1040,11 +1113,10 @@ pub fn two_electron(
             cell_turn += 1;
             let mut c_cells = cell_slots.take(s)?;
             c_cells[..count].copy_from_slice(&cells_host[f0..f0 + count]);
-            let wait = on_ring(&ring[s], gpu.stream(), |st| {
-                st.upload(&mut part_mut(&mut tc.cells, f0, count), c_cells)
-            })?;
+            let wait = st.upload(&mut part_mut(&mut tc.cells[b], f0, count), c_cells)?;
             cell_slots.send(s, Box::new(move || wait.sync()));
         }
+        acquire(&ring[b], gpu.stream())?;
         let d_rows = part(&fitted, p0, rows);
         // Y_(Q i),n = Σ_j c_Q,ij C_nj, at Q + rows i + rows nocc n.
         let build_k = |gpu: &mut GpuResources, sq: &mut DeviceBuf<f64>, xy: &mut DeviceBuf<f64>| {
@@ -1055,7 +1127,7 @@ pub fn two_electron(
                 n,
                 o,
                 1.0,
-                &part(&ab, 0, rows * o2),
+                &part(&ab[b], 0, rows * o2),
                 r * o,
                 &occ,
                 n,
@@ -1103,17 +1175,22 @@ pub fn two_electron(
                 r,
             )
         };
+        // Γ in room 0: only the compute stream touches it in this pass.
+        let gamma = &mut sq[0];
         if split {
-            build_j(gpu, &mut sq, 0.0)?;
-            tc.add(gpu, &launches, rows, &part(&sq, 0, rows * n2), 0)?;
-            build_k(gpu, &mut sq, &mut xy)?;
-            tc.add(gpu, &launches, rows, &part(&sq, 0, rows * n2), 1)?;
+            build_j(gpu, gamma, 0.0)?;
+            tc.add(gpu, (&launches, b), rows, &part(gamma, 0, rows * n2), 0)?;
+            build_k(gpu, gamma, &mut xy)?;
+            tc.add(gpu, (&launches, b), rows, &part(gamma, 0, rows * n2), 1)?;
         } else {
             // The gradient is linear in Γ: one pass over Γᴶ + Γᴷ.
-            build_k(gpu, &mut sq, &mut xy)?;
-            build_j(gpu, &mut sq, 1.0)?;
-            tc.add(gpu, &launches, rows, &part(&sq, 0, rows * n2), 0)?;
+            build_k(gpu, gamma, &mut xy)?;
+            build_j(gpu, gamma, 1.0)?;
+            tc.add(gpu, (&launches, b), rows, &part(gamma, 0, rows * n2), 0)?;
         }
+        // Rooms b of c and the cells are read for the last time: ring b
+        // released behind this batch's launches.
+        release(&ring[b], gpu.stream())?;
     }
     // Every copy in flight home before the ring's streams go.
     for s in 0..2 {
