@@ -1,0 +1,31 @@
+[package]
+name = "fb-one-electron-combined"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "S, T and V of a basis from one pass over V's Hermite expansions, on rayon, timed against fb-integrals-host's three"
+
+[lib]
+name = "fb_one_electron_combined"
+path = "src/lib.rs"
+
+[[bin]]
+name = "one-electron-combined"
+path = "src/main.rs"
+
+# The rebuild's device-free crates: the basis, the molecule, and the host
+# integrals this is checked and timed against. None links wwr. contracts
+# and libm are the linked Boys source's.
+[dependencies]
+contracts = "0.6.11"
+fb-basis = { path = "../../../rust/basis" }
+fb-core = { path = "../../../rust/core/host" }
+fb-integrals-host = { path = "../../../rust/integrals/host" }
+fb-io-basis = { path = "../../../rust/io/basis" }
+fb-io-xyz = { path = "../../../rust/io/xyz" }
+fb-molecule = { path = "../../../rust/molecule" }
+libm = "0.2.16"
+rayon = "1.12"
+
+[profile.release]
+debug = 1
