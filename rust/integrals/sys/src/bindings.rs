@@ -269,9 +269,9 @@ unsafe extern "C" {
     pub fn fb_ordered_pair_bound(stream: wwr_stream, cls: *const fb_primitive_pair_class_view, bound: *mut f64) -> fb_launch_status;
     /// FB_INTEGRALS_ABI_VERSION as this library was compiled. A plain host
     /// function: it calls no runtime and needs no device.
-    pub fn fb_integrals_abi_version() -> u32;
+    pub safe fn fb_integrals_abi_version() -> u32;
     /// The backend this library was built for, FB_BACKEND_CUDA or
     /// FB_BACKEND_HIP. A plain host function: it calls no runtime and needs no
     /// device.
-    pub fn fb_integrals_backend() -> fb_backend;
+    pub safe fn fb_integrals_backend() -> fb_backend;
 }

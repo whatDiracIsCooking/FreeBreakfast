@@ -124,9 +124,9 @@ unsafe extern "C" {
     pub fn fb_trsm_diagonal_f64(stream: wwr_stream, jb: i32, ncols: i32, s: f64, a: *const f64, lda: i32, a_trans: bool, upper: bool, unit: bool, b: *mut f64, ldb: i32, b_trans: bool) -> fb_launch_status;
     /// FB_RECIPES_ABI_VERSION as this library was compiled. A plain host
     /// function: it calls no runtime and needs no device.
-    pub fn fb_recipes_abi_version() -> u32;
+    pub safe fn fb_recipes_abi_version() -> u32;
     /// The backend this library was built for, FB_BACKEND_CUDA or
     /// FB_BACKEND_HIP. A plain host function: it calls no runtime and needs no
     /// device.
-    pub fn fb_recipes_backend() -> fb_backend;
+    pub safe fn fb_recipes_backend() -> fb_backend;
 }

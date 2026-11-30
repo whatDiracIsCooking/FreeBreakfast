@@ -75,7 +75,6 @@ pub use mmd_records::{
 pub use packed_gather::packed_gather;
 pub use three_center_spherical::three_center_spherical_class;
 
-use fb_core::error_handling::Status;
 use fb_kernel_abi::Backend;
 
 /// Checks that the `libfb_integrals_kernels.so` this process loaded is the one
@@ -87,15 +86,13 @@ use fb_kernel_abi::Backend;
 ///
 /// A mismatch, with a message naming the found and the expected values.
 pub fn check_library() -> Result<(), String> {
-    // SAFETY: a host function with no arguments, which calls no runtime.
-    let version = unsafe { fb_integrals_abi_version() };
-    // SAFETY: as above.
-    let backend = unsafe { fb_integrals_backend() };
-    let built_for = const { Backend::named(env!("FB_KERNELS_BACKEND")) };
     fb_kernel_abi::check_library(
         "integrals",
-        (version, backend),
-        (FB_INTEGRALS_ABI_VERSION, built_for),
+        (fb_integrals_abi_version(), fb_integrals_backend()),
+        (
+            FB_INTEGRALS_ABI_VERSION,
+            const { Backend::named(env!("FB_KERNELS_BACKEND")) },
+        ),
     )
 }
 
@@ -112,18 +109,3 @@ const _: () = {
     assert!(offset_of!(fb_primitive_pair_class_view, zeta) == 16);
     assert!(offset_of!(fb_primitive_pair_class_view, rank_b) == 168);
 };
-
-/// A launch status as a [`Status`] naming the wrapper and the class by its
-/// momenta, `fb_ordered_pair_bound (2, 3)`, or the wrapper alone when `momenta`
-/// is empty, as [`fb_core_gpu::device::launch_status`] maps it, at the safe
-/// call's caller.
-#[track_caller]
-fn launched(what: &str, momenta: &[i32], status: fb_launch_status) -> Status {
-    let what = if momenta.is_empty() {
-        what.to_owned()
-    } else {
-        let momenta: Vec<String> = momenta.iter().map(i32::to_string).collect();
-        format!("{what} ({})", momenta.join(", "))
-    };
-    fb_core_gpu::device::launch_status(&what, status)
-}

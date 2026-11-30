@@ -16,12 +16,12 @@ use contracts::requires;
 use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, HostSlice, Pending, ScopedDevice, Stream, part_mut,
+    DeviceSlice, DeviceSliceMut, HostSlice, Pending, ScopedDevice, Stream, launch_status, part_mut,
 };
 
 use crate::{
     FB_RECORD_BOUND_MAX_MOMENTUM, fb_mmd_records, fb_ordered_pair_bound,
-    fb_primitive_pair_class_view, fb_primitive_pair_records, fb_primitive_pair_source, launched,
+    fb_primitive_pair_class_view, fb_primitive_pair_records, fb_primitive_pair_source,
 };
 
 /// The double fields of one record [`mmd_records`] writes, in their order:
@@ -249,7 +249,7 @@ pub fn mmd_records<'s, H: HostSlice<i32>>(
     // finishes (DeviceSliceMut's promise); both structs are host values read
     // before the call returns, which only enqueues.
     let status = unsafe { fb_mmd_records(stream.raw(), n_rec as i32, &src, &out) };
-    launched(KERNEL, &[], status)?;
+    launch_status(KERNEL, status)?;
     Ok(uploaded)
 }
 
@@ -345,7 +345,7 @@ pub fn record_bound(
     // (DeviceSliceMut's promise); the view is a host value read before the
     // call returns, which only enqueues.
     let status = unsafe { fb_ordered_pair_bound(stream.raw(), &view, bound.as_mut_ptr()) };
-    launched("fb_ordered_pair_bound", &[la, lb], status)
+    launch_status(&format!("fb_ordered_pair_bound ({la}, {lb})"), status)
 }
 
 /// Asserts that `tables`, laid out as [`mmd_records`] takes them, holds a

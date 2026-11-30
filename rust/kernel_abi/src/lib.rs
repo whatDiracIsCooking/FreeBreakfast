@@ -14,7 +14,7 @@
 //!   (`docs/gpu_layer.md`, "What the port changes"): what a
 //!   `libfb_<module>_kernels.so` reports, its ABI version and backend,
 //!   against what its `-sys` crate expects. Each `-sys` crate's own
-//!   `check_library()` reads the two exports, which only it can call, and
+//!   `check_library()` reads the two exports, bound as safe functions, and
 //!   hands them here. The C half is one source too, `abi.cu` in this
 //!   crate's directory, which `rust/CMakeLists.txt` compiles into every
 //!   kernel library with the module's names.

@@ -98,9 +98,9 @@ unsafe extern "C" {
     pub fn fb_pm_identity(stream: wwr_stream, n: i32, matrix: *mut f64) -> fb_launch_status;
     /// FB_LOCALIZATION_ABI_VERSION as this library was compiled. A plain host
     /// function: it calls no runtime and needs no device.
-    pub fn fb_localization_abi_version() -> u32;
+    pub safe fn fb_localization_abi_version() -> u32;
     /// The backend this library was built for, FB_BACKEND_CUDA or
     /// FB_BACKEND_HIP. A plain host function: it calls no runtime and needs no
     /// device.
-    pub fn fb_localization_backend() -> fb_backend;
+    pub safe fn fb_localization_backend() -> fb_backend;
 }

@@ -10,7 +10,7 @@ use fb_recipes_sys::{FB_TRSM_TILE, fb_cholesky_diagonal, fb_trsm_diagonal_f64};
 use wwr_sys::{wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode};
 
 use crate::device::gpu::{CHOLESKY_TILE, GpuResources, OP_N, check_matrix, extent, order};
-use crate::device::launch_status as launched;
+use crate::device::launch_status;
 use crate::device::slice::{DeviceSlice, DeviceSliceMut, part, part_mut, split_at_mut};
 
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
@@ -38,7 +38,7 @@ impl GpuResources {
         let status = unsafe {
             fb_recipes_sys::fb_inverse_sqrt(self.stream.raw(), count, data, floor, std::ptr::null())
         };
-        launched("fb_inverse_sqrt", status)
+        launch_status("fb_inverse_sqrt", status)
     }
 
     /// The `m` DIIS extrapolation coefficients into `coeff` on the GPU's
@@ -97,7 +97,7 @@ impl GpuResources {
                 singular,
             )
         };
-        launched("fb_diis_solve", status)
+        launch_status("fb_diis_solve", status)
     }
 
     /// The strict triangle opposite `fill` of the column-major n × n block
@@ -133,7 +133,7 @@ impl GpuResources {
         // finishes (DeviceSliceMut's promise).
         let status =
             unsafe { fb_recipes_sys::fb_mirror_triangle(self.stream.raw(), from_lower, n, a, lda) };
-        launched("fb_mirror_triangle", status)
+        launch_status("fb_mirror_triangle", status)
     }
 
     /// BLAS's triangular solve on the GPU's stream, the tree's own and never
@@ -290,7 +290,7 @@ impl GpuResources {
                         !left,
                     )
                 };
-                launched("fb_trsm_diagonal_f64", status)?;
+                launch_status("fb_trsm_diagonal_f64", status)?;
             }
             // alpha = 0 zeroed this block without reading it, and zeroes the
             // rest block by block the same way: no gemm, which would read A.
@@ -391,7 +391,7 @@ impl GpuResources {
                 let status = unsafe {
                     fb_cholesky_diagonal(self.stream.raw(), jb as i32, j as i32, d, ni, t, f)
                 };
-                launched("fb_cholesky_diagonal", status)?;
+                launch_status("fb_cholesky_diagonal", status)?;
             }
             let rest = n - j - jb;
             if rest == 0 {
