@@ -12,10 +12,10 @@ use contracts::requires;
 use fb_core::error_handling::Result;
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, HostSlice, Pending, ScopedDevice, Stream, part_mut,
+    DeviceSlice, DeviceSliceMut, HostSlice, Pending, ScopedDevice, Stream, launch_status, part_mut,
 };
 
-use crate::{fb_packed_gather, launched};
+use crate::fb_packed_gather;
 
 /// The kernel's name, which every refusal here names.
 const KERNEL: &str = "fb_packed_gather";
@@ -123,7 +123,7 @@ pub fn packed_gather<'s, H: HostSlice<i32>>(
             slab.as_mut_ptr(),
         )
     };
-    launched(KERNEL, &[], status)?;
+    launch_status(KERNEL, status)?;
     Ok(uploaded)
 }
 

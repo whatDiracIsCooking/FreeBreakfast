@@ -15,13 +15,13 @@ use contracts::requires;
 use fb_core::error_handling::Result;
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, HostSlice, Pending, ScopedDevice, Stream, part_mut,
+    DeviceSlice, DeviceSliceMut, HostSlice, Pending, ScopedDevice, Stream, launch_status, part_mut,
 };
 
 use crate::mmd_records::{VIEW_FIELDS, class_view};
 use crate::{
     FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_AUX_MAX_MOMENTUM, FB_THREE_CENTER_MAX_MOMENTUM,
-    FB_THREE_CENTER_PACKED_CELL_FIELDS, fb_three_center_spherical_class, launched,
+    FB_THREE_CENTER_PACKED_CELL_FIELDS, fb_three_center_spherical_class,
 };
 
 /// The fields of one aux record.
@@ -161,7 +161,7 @@ pub fn three_center_spherical_class<'s, H: HostSlice<i32>>(
             eri3.as_mut_ptr(),
         )
     };
-    launched(KERNEL, &[la, lb, lp], status)?;
+    launch_status(&format!("{KERNEL} ({la}, {lb}, {lp})"), status)?;
     Ok(uploaded)
 }
 

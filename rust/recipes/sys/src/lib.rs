@@ -46,14 +46,12 @@ use fb_kernel_abi::Backend;
 ///
 /// A mismatch, with a message naming the found and the expected values.
 pub fn check_library() -> Result<(), String> {
-    // SAFETY: a host function with no arguments, which calls no runtime.
-    let version = unsafe { fb_recipes_abi_version() };
-    // SAFETY: as above.
-    let backend = unsafe { fb_recipes_backend() };
-    let built_for = const { Backend::named(env!("FB_KERNELS_BACKEND")) };
     fb_kernel_abi::check_library(
         "recipes",
-        (version, backend),
-        (FB_RECIPES_ABI_VERSION, built_for),
+        (fb_recipes_abi_version(), fb_recipes_backend()),
+        (
+            FB_RECIPES_ABI_VERSION,
+            const { Backend::named(env!("FB_KERNELS_BACKEND")) },
+        ),
     )
 }
