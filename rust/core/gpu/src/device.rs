@@ -13,7 +13,8 @@
 //!   end and an event recorded after the copy until its wait; copies read
 //!   together are one wait ([`Pending::join`], [`Pending::join_all`]); an
 //!   upload's `Pending` sends the same host end to further streams with
-//!   [`Pending::and_upload`], one `Pending` for every GPU.
+//!   [`Pending::and_upload`], one `Pending` for every GPU, and
+//!   [`upload_each`] is that chain over a list of streams and device ends.
 //! - [`ForkStream`]: a stream with a fork and a join event, forked from a
 //!   parent stream and joined back into one: the one way a stream is
 //!   ordered against another.
@@ -72,7 +73,7 @@ pub use gpu::{CHOLESKY_TILE, GpuResources, HANDLE_WORKSPACE_BYTES};
 pub use slice::{
     DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Part, PartMut, part, part_mut,
 };
-pub use stream::{Event, Pending, Stream, sync_meter};
+pub use stream::{Event, Pending, Stream, sync_meter, upload_each};
 /// The BLAS mode enums [`GpuResources`]' calls take (`gemm`'s operations,
 /// `dgmm`'s and `trsm`'s side, `trsm`'s fill and diagonal), re-exported so
 /// a caller names no `wwr-sys` of its own.

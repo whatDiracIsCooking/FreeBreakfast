@@ -228,6 +228,34 @@ impl<'s, H> Pending<'s, H> {
     }
 }
 
+/// One host end broadcast: `host` uploaded into each device end of
+/// `dsts`, each on its own stream, under one [`Pending`] on the first's: the
+/// first copy a [`Stream::upload`], each later one joined to it
+/// ([`Pending::and_upload`]), so one staging serves every GPU and one wait
+/// covers every copy. `None`, with `host` dropped, when `dsts` is empty.
+///
+/// # Errors
+/// The failure of an enqueue, an event's record or a wait; the host end
+/// is then leaked, since a copy of it may still run.
+///
+/// # Panics
+/// If a device end is longer than the host end (the copies' contract).
+#[track_caller]
+pub fn upload_each<'s, 'd, T: Copy, H: HostSlice<T>, D: DeviceSliceMut<T> + 'd>(
+    host: H,
+    dsts: impl IntoIterator<Item = (&'s ForkStream, &'d mut D)>,
+) -> Result<Option<Pending<'s, H>>> {
+    let mut dsts = dsts.into_iter();
+    let Some((first, dst)) = dsts.next() else {
+        return Ok(None);
+    };
+    let mut copies = first.stream().upload(dst, host)?;
+    for (side, dst) in dsts {
+        copies = copies.and_upload(side, dst)?;
+    }
+    Ok(Some(copies))
+}
+
 impl<'s, H, const UPLOAD: bool> Pending<'s, H, UPLOAD> {
     /// One `Pending` of this copy and `other`'s, on one stream, holding
     /// both host ends: its event is recorded after both copies, so its
