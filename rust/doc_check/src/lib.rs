@@ -44,12 +44,18 @@
 //! - `tests/figures.rs`: every `.svg` under a member's `src/` is a doc
 //!   comment's figure: included on a page, one HTML block with no blank
 //!   line, balanced, labelled, inked by the theme, with ids of its own.
-//! - `tests/workspace_graph.rs`: the package graph (`cargo metadata`, over
-//!   the manifests' text) keeps the reverse-dependents bar, holds no
-//!   umbrella, lets no crate that only logs reach a handle crate, names
-//!   every direct dependency in its crate's sources, reaches no thread-pool
-//!   crate, matches the path rules of `devtools/test.py` to the layout, and
-//!   gives every member the reason its crate boundary exists.
+//! - `tests/umbrella.rs`: the package graph (`cargo metadata`, over the
+//!   manifests' text) keeps the reverse-dependents bar, holds no umbrella,
+//!   and lets no crate that only logs reach a handle crate.
+//! - `tests/path_rules.rs`: the path rules of `devtools/test.py` match
+//!   `rust/`'s layout, and no kernel library reaches another's.
+//! - `tests/unused_dependencies.rs`: every direct dependency is named in
+//!   its crate's sources.
+//! - `tests/thread_pools.rs`: no member reaches a thread-pool crate but
+//!   through its one listed member.
+//! - `tests/workspace_graph.rs`: every member states the reason its crate
+//!   boundary exists, and the graph, the `unsafe` list and the path rules
+//!   bear it out.
 //! - `tests/git_dependencies.rs`: a git dependency is pinned by a full
 //!   commit in `[workspace.dependencies]` alone, and a prototype under
 //!   `experimental/rust/` names the same commit.
@@ -61,10 +67,12 @@
 //! more than one of them reads: the text scans below (comments and
 //! literals blanked, words, attributes, the bracket matcher [`closing`],
 //! the `fn` items, what is test code), the walk of the workspace's files,
-//! and `items`, the walk of a crate's modules and exports.
+//! `items`, the walk of a crate's modules and exports, and `graph`, the
+//! package graph and the path rules the graph checks read.
 
 #![forbid(unsafe_code)]
 
+pub mod graph;
 pub mod items;
 
 use std::collections::BTreeSet;
@@ -369,18 +377,21 @@ pub fn workspace_sources() -> Vec<(String, String)> {
 }
 
 /// Every file at or under `path` whose extension is one of `extensions`,
-/// into `out`: `path` itself when it is such a file, else each one in the
-/// directories below it, `target/` excluded. A `path` that does not exist
-/// adds nothing.
+/// ASCII case ignored, into `out`: `path` itself when it is such a file,
+/// else each one in the directories below it, with `target/`, the CMake
+/// build trees (`build-*/`) and hidden directories excluded. A `path` that
+/// does not exist adds nothing.
 ///
 /// # Panics
 ///
 /// If a directory entry under `path` cannot be read.
 pub fn files_under(path: &Path, extensions: &[&str], out: &mut BTreeSet<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(path) else {
-        let wanted = path
-            .extension()
-            .is_some_and(|x| extensions.iter().any(|e| x == *e));
+        let wanted = path.extension().is_some_and(|x| {
+            extensions
+                .iter()
+                .any(|e| x.to_str().is_some_and(|x| x.eq_ignore_ascii_case(e)))
+        });
         if wanted && path.is_file() {
             out.insert(path.to_owned());
         }
@@ -388,7 +399,9 @@ pub fn files_under(path: &Path, extensions: &[&str], out: &mut BTreeSet<PathBuf>
     };
     for e in entries {
         let p = e.unwrap().path();
-        if !p.is_dir() || p.file_name().is_some_and(|n| n != "target") {
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let skipped = name == "target" || name.starts_with("build-") || name.starts_with('.');
+        if !p.is_dir() || !skipped {
             files_under(&p, extensions, out);
         }
     }
@@ -561,9 +574,31 @@ pub fn fn_items(code: &str) -> Vec<FnItem<'_>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        block_end, closing, code_only, fn_items, is_test_path, string_literals, test_modules,
-        without_comments,
+        block_end, closing, code_only, files_under, fn_items, is_test_path, string_literals,
+        test_modules, without_comments,
     };
+    use std::collections::BTreeSet;
+
+    /// The walk skips `target/`, the CMake build trees and hidden
+    /// directories, and reads an extension whatever its ASCII case.
+    #[test]
+    fn files_under_skips_build_trees_and_hidden_directories() {
+        let dir = std::env::temp_dir().join(format!("fb-doc-check-walk-{}", std::process::id()));
+        for d in ["a", "target", "build-cuda", ".git"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+            std::fs::write(dir.join(d).join("x.md"), "").unwrap();
+        }
+        std::fs::write(dir.join("a/Y.MD"), "").unwrap();
+        std::fs::write(dir.join("a/z.rs"), "").unwrap();
+        let mut found = BTreeSet::new();
+        files_under(&dir, &["md"], &mut found);
+        let names: Vec<String> = found
+            .iter()
+            .map(|p| p.strip_prefix(&dir).unwrap().display().to_string())
+            .collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(names, ["a/Y.MD", "a/x.md"]);
+    }
 
     #[test]
     fn comments_and_literals_are_blanked_and_lines_kept() {

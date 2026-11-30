@@ -32,8 +32,11 @@
 
 #![forbid(unsafe_code)]
 
+use fb_doc_check::graph::package_graph;
 use fb_doc_check::items::{self, Crates};
-use fb_doc_check::{code_only, is_ident, rust_root, without_comments, workspace_sources};
+use fb_doc_check::{
+    FnItem, code_only, fn_items, is_ident, rust_root, without_comments, workspace_sources,
+};
 use guppy::graph::DependencyDirection;
 use guppy::graph::feature::StandardFeatures;
 use std::collections::{BTreeMap, BTreeSet};
@@ -203,26 +206,10 @@ fn a_stale_version_or_an_unnamed_function_fails() {
     assert!(failures[2].contains("fb_packed_gather"), "{}", failures[2]);
 }
 
-/// The name of the function enclosing byte `at` of `code`: the last
-/// `fn name` before it.
-fn enclosing_fn(code: &str, at: usize) -> Option<&str> {
-    let head = &code[..at];
-    let mut from = head.len();
-    while let Some(i) = head[..from].rfind("fn ") {
-        from = i;
-        if i > 0 && is_ident(head.as_bytes()[i - 1]) {
-            continue;
-        }
-        let name = &head[i + 3..];
-        let end = name
-            .bytes()
-            .position(|c| !is_ident(c))
-            .unwrap_or(name.len());
-        if end > 0 {
-            return Some(&name[..end]);
-        }
-    }
-    None
+/// The name of the function enclosing byte `at` of the code `items` were
+/// read from ([`fn_items`]): the last `fn` item before it.
+fn enclosing_fn<'c>(items: &[FnItem<'c>], at: usize) -> Option<&'c str> {
+    items.iter().rev().find(|f| f.at < at).map(|f| f.name)
 }
 
 /// The slow cases of `sources`: each function that calls `fast_tests()`,
@@ -233,17 +220,18 @@ fn slow_cases(sources: &[(String, String)]) -> (BTreeSet<(String, String)>, Vec<
     let mut stray = Vec::new();
     for (path, text) in sources {
         let code = code_only(text);
+        let items = fn_items(&code);
         for (at, _) in code.match_indices("fast_tests()") {
             if at > 0 && is_ident(code.as_bytes()[at - 1]) || code[..at].ends_with("fn ") {
                 continue;
             }
-            if let Some(name) = enclosing_fn(&code, at) {
+            if let Some(name) = enclosing_fn(&items, at) {
                 cases.insert((path.clone(), name.to_owned()));
             }
         }
         let literal = without_comments(text);
         for (at, _) in literal.match_indices("\"FREE_BREAKFAST_FAST_TESTS\"") {
-            if enclosing_fn(&code, at) != Some("fast_tests") {
+            if enclosing_fn(&items, at) != Some("fast_tests") {
                 let line = text[..at].lines().count();
                 stray.push(format!(
                     "{path}:{line}: reads FREE_BREAKFAST_FAST_TESTS outside `fast_tests`"
@@ -345,12 +333,8 @@ enum Links {
 /// with the features each edge enables. Panics on a member that links
 /// only through its default features, which no member may: the gate tests
 /// and lints one feature set, and its two lists would then disagree.
-fn link_classes(root: &Path) -> BTreeMap<String, Links> {
-    let graph = guppy::MetadataCommand::new()
-        .manifest_path(root.join("Cargo.toml"))
-        .other_options(["--locked"])
-        .build_graph()
-        .expect("cargo metadata over rust/Cargo.toml");
+fn link_classes() -> BTreeMap<String, Links> {
+    let graph = package_graph();
     let reaches = |id, features| {
         let query = graph
             .query_forward([id])
@@ -429,7 +413,7 @@ fn check_link_lists(section: &str, members: &BTreeMap<String, Links>) -> Vec<Str
 fn readme_sorts_every_member_by_what_it_links() {
     let root = rust_root();
     let readme = std::fs::read_to_string(root.join("README.md")).unwrap();
-    let failures = check_link_lists(&section(&readme, "Build and test"), &link_classes(&root));
+    let failures = check_link_lists(&section(&readme, "Build and test"), &link_classes());
     assert!(
         failures.is_empty(),
         "README.md, \"Build and test\":\n{}",

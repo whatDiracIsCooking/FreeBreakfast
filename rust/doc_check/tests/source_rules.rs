@@ -50,7 +50,7 @@
 #![forbid(unsafe_code)]
 
 use fb_doc_check::{
-    Attr, attributes, block_end, code_only, fn_items, is_ident, line_of, rust_root,
+    Attr, attributes, block_end, code_only, files_under, fn_items, is_ident, line_of, rust_root,
     string_literals, without_comments, word_at, words, workspace_members, workspace_sources,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -285,32 +285,13 @@ fn markdown_allowed(rel: &str, front_page: bool) -> bool {
     }
 }
 
-/// Every `.md` under `dir`, by its path from `root`, skipping `target/`,
-/// the CMake build trees and hidden directories.
-fn markdown_files(root: &Path, dir: &Path, out: &mut BTreeSet<String>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for e in entries {
-        let p = e.unwrap().path();
-        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if p.is_dir() {
-            if name != "target" && !name.starts_with("build-") && !name.starts_with('.') {
-                markdown_files(root, &p, out);
-            }
-        } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("md")) {
-            let rel = p.strip_prefix(root).unwrap_or(&p);
-            out.insert(rel.display().to_string());
-        }
-    }
-}
-
 /// The Markdown files under `root` the docs do not allow.
 fn stray_markdown(root: &Path) -> Vec<String> {
     let mut files = BTreeSet::new();
-    markdown_files(root, root, &mut files);
+    files_under(root, &["md"], &mut files);
     files
-        .into_iter()
+        .iter()
+        .map(|p| p.strip_prefix(root).unwrap_or(p).display().to_string())
         .filter(|rel| {
             let dir = Path::new(rel).parent().unwrap_or(Path::new(""));
             let lib = std::fs::read_to_string(root.join(dir).join("src/lib.rs"));
