@@ -10,13 +10,12 @@ use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::Status;
 use fb_core::{eq, le};
-use fb_core_gpu::budget::{
-    Budget, DeviceBuf, HeapSlab, Kind, Lease, LockId, ManagerId, PinnedBuf, PinnedTenant,
-};
-use fb_core_gpu::device::{DeviceSlice, ForkStream, PartMut, all_reduce, reduce};
+use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease, LockId, ManagerId, PinnedBuf};
+use fb_core_gpu::device::{DeviceSlice, ForkStream, PartMut};
 use fb_core_gpu::flow::{Held, StepStreams, fan_out};
 
 use super::builder::gpu_build;
+use super::fragments::{Fragment, broadcast, reduce};
 use super::layout::{batches, jk_layout, ring_layout, scratch_layout, share, widest};
 use super::pass::gpu_pass;
 use super::{BUILD_STAGING_BYTES, DEFAULT_MEM_PER_GPU, Density, EriDims, GPU0, PASS_STAGING_BYTES};
@@ -847,21 +846,11 @@ impl EriManager {
             state[GPU0].ring[0].fork_from(gpus[GPU0].stream())?;
             for (i, density) in d.iter().enumerate() {
                 let m = density[GPU0].matrix();
-                let st0 = &mut state[GPU0];
-                let h_d = st0
-                    .pinned
-                    .tenant(&layout.p.span::<f64>(layout.h_d[i], m.len()));
-                let h_d = ring_wait!(st0.ring[0].stream().download(h_d, &m)?)?;
-                let mut here: Vec<_> = state
-                    .iter_mut()
-                    .skip(1)
-                    .map(|st| st.buf.tenant(&layout.r.span::<f64>(layout.d[i], m.len())))
-                    .collect();
-                let mut copies = state[1].ring[0].stream().upload(&mut here[0], h_d)?;
-                for (st, dst) in state.iter().skip(2).zip(here.iter_mut().skip(1)) {
-                    copies = copies.and_upload(&st.ring[0], dst)?;
-                }
-                drop(ring_wait!(copies)?);
+                let (device, host) = (
+                    layout.r.span::<f64>(layout.d[i], m.len()),
+                    layout.p.span::<f64>(layout.h_d[i], m.len()),
+                );
+                broadcast(&mut state, &m, &device, &host)?;
             }
         }
         let broadcast = lap(&mut clock);
@@ -906,66 +895,25 @@ impl EriManager {
         let contract = lap(&mut clock);
         drop(host);
 
-        // The reduction, onto every GPU that takes J and K. One GPU: its
-        // fragments are the result, copied on its stream. A clique: the
-        // collectives' sum, each GPU's half on its own stream, behind its
-        // contractions. Logical GPUs on one device: downloaded on each
-        // GPU's manager stream after its contractions, summed on the host
-        // in gpu0's pinned staging, and uploaded.
-        let clique = gpus[GPU0].in_clique();
+        // The reduction, onto every GPU that takes J and K: each density's
+        // J and K fragments in one call, so the host sum's waits are shared.
         for (i, (j, k)) in j.iter_mut().zip(k.iter_mut()).enumerate() {
-            if n_gpus == 1 {
-                let st0 = &mut state[GPU0];
-                let jj = st0.buf.tenant(&layout.r.span::<f64>(layout.j[i], n2));
-                let kk = st0.buf.tenant(&layout.r.span::<f64>(layout.k[i], n2));
-                gpus[GPU0].stream().copy_device(&mut j[GPU0], &jj)?;
-                gpus[GPU0].stream().copy_device(&mut k[GPU0], &kk)?;
-                continue;
-            }
-            if clique {
-                let mut fragments = |at: usize| -> Vec<_> {
-                    state
-                        .iter_mut()
-                        .map(|st| st.buf.tenant(&layout.r.span::<f64>(at, n2)))
-                        .collect()
-                };
-                if replicated {
-                    all_reduce(&mut gpus, &fragments(layout.j[i]), j)?;
-                    all_reduce(&mut gpus, &fragments(layout.k[i]), k)?;
-                } else {
-                    reduce(&mut gpus, &fragments(layout.j[i]), &mut j[GPU0], GPU0)?;
-                    reduce(&mut gpus, &fragments(layout.k[i]), &mut k[GPU0], GPU0)?;
-                }
-                continue;
-            }
-            let mut sums: Option<(PinnedTenant<f64>, PinnedTenant<f64>)> = None;
-            for st in state.iter_mut() {
-                let s = st.ring[0].stream();
-                let (jj, kk) = (
-                    st.buf.tenant(&layout.r.span::<f64>(layout.j[i], n2)),
-                    st.buf.tenant(&layout.r.span::<f64>(layout.k[i], n2)),
-                );
-                let h_j = st.pinned.tenant(&layout.p.span::<f64>(layout.h_j[i], n2));
-                let h_k = st.pinned.tenant(&layout.p.span::<f64>(layout.h_k[i], n2));
-                let (h_j, h_k) = (s.download(h_j, &jj)?, s.download(h_k, &kk)?);
-                let (h_j, h_k) = ring_wait!(h_j.join(h_k)?)?;
-                match &mut sums {
-                    None => sums = Some((h_j, h_k)),
-                    Some((sj, sk)) => {
-                        sj.iter_mut().zip(h_j.iter()).for_each(|(s, x)| *s += x);
-                        sk.iter_mut().zip(h_k.iter()).for_each(|(s, x)| *s += x);
-                    }
-                }
-            }
-            let (sj, sk) = sums.expect("at least one GPU");
-            // One host end, uploaded to every GPU that takes the sum.
-            let s0 = state[GPU0].ring[0].stream();
-            let (mut sj, mut sk) = (s0.upload(&mut j[GPU0], sj)?, s0.upload(&mut k[GPU0], sk)?);
-            for (st, (j, k)) in (state.iter().zip(j.iter_mut().zip(k.iter_mut()))).skip(1) {
-                sj = sj.and_upload(&st.ring[0], j)?;
-                sk = sk.and_upload(&st.ring[0], k)?;
-            }
-            drop(ring_wait!(sj.join(sk)?)?);
+            reduce(
+                &mut gpus,
+                &mut state,
+                &mut [
+                    Fragment::new(
+                        layout.r.span(layout.j[i], n2),
+                        layout.p.span(layout.h_j[i], n2),
+                        j,
+                    ),
+                    Fragment::new(
+                        layout.r.span(layout.k[i], n2),
+                        layout.p.span(layout.h_k[i], n2),
+                        k,
+                    ),
+                ],
+            )?;
         }
         if let Some(times) = times {
             for gpu in &gpus {

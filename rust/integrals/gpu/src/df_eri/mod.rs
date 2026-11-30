@@ -84,6 +84,7 @@ macro_rules! stage_wait {
 
 mod builder;
 mod dims;
+mod fragments;
 mod layout;
 mod manager;
 mod pass;

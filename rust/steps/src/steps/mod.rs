@@ -51,7 +51,7 @@ use fb_core::le;
 use fb_core_gpu::budget::{
     Budget, DeviceBuf, HeapSlab, Layout, LockId, ManagerId, PinnedScratch, Span,
 };
-use fb_core_gpu::device::{Pending, wwr_blas_operation, wwr_blas_side_mode};
+use fb_core_gpu::device::{upload_each, wwr_blas_operation, wwr_blas_side_mode};
 use fb_core_gpu::flow::{Bus, Plan, Step, StepStreams};
 use serde_json::Value;
 
@@ -241,9 +241,8 @@ pub(crate) fn unpack_lower_in_place(n: usize, full: &mut [f64]) {
 }
 
 /// A host step's copies: its staged bytes into `dsts[gpu]` on each `gpu`
-/// in turn, on the step's stream there, under one [`Pending`]: the first is
-/// an upload, each later one joins it ([`Pending::and_upload`]), so one
-/// staging serves every GPU. The `Pending` is dropped: the staged bytes are a
+/// in turn, on the step's stream there, under one `Pending` ([`upload_each`]),
+/// so one staging serves every GPU. The `Pending` is dropped: the staged bytes are a
 /// tenant of the step's lease, carved until the lease drops after the
 /// wrapper's step-end sync, so its leak costs nothing. On a host-backed
 /// plan, with no device behind the GPUs, the bytes go straight into each
@@ -258,38 +257,40 @@ pub(crate) fn upload(
     dsts: &mut [DeviceBuf<f64>],
     staged: PinnedScratch<'_, f64>,
 ) -> Status {
-    // The staged tenant while no copy holds it, then the copies' `Pending`.
-    let mut held: std::result::Result<Pending<'_, PinnedScratch<'_, f64>>, PinnedScratch<'_, f64>> =
-        Err(staged);
-    for (gpu, dst) in dsts.iter_mut().enumerate() {
-        let stream = streams
+    let stream_of = |gpu: usize| {
+        streams
             .gpus()
             .iter()
             .find(|g| g.gpu() == gpu)
-            .and_then(|g| g.streams().first());
-        held = match (stream, held) {
-            (Some(stream), Err(staged)) => Ok(stream.stream().upload(dst, staged)?),
-            (Some(stream), Ok(copy)) => Ok(copy.and_upload(stream, dst)?),
-            (None, Err(staged)) => match dst.host() {
-                Some(host) => {
-                    let n = host.len().min(staged.len());
-                    host[..n].copy_from_slice(&staged[..n]);
-                    Err(staged)
-                }
-                None => {
-                    return Err(Error::config(format!(
-                        "a host step uploads to gpu {gpu}, which it has no stream on"
-                    )));
-                }
-            },
-            (None, Ok(_)) => {
-                return Err(Error::config(format!(
-                    "a host step uploads to gpu {gpu}, which it has no stream on, after a GPU it has one on"
-                )));
-            }
-        };
+            .and_then(|g| g.streams().first())
+    };
+    // The leading GPUs with no stream, host-backed, then those with one.
+    let lead = (0..dsts.len())
+        .take_while(|&gpu| stream_of(gpu).is_none())
+        .count();
+    let (host_backed, on_streams) = dsts.split_at_mut(lead);
+    for (gpu, dst) in host_backed.iter_mut().enumerate() {
+        let host = dst.host().ok_or_else(|| {
+            Error::config(format!(
+                "a host step uploads to gpu {gpu}, which it has no stream on"
+            ))
+        })?;
+        let n = host.len().min(staged.len());
+        host[..n].copy_from_slice(&staged[..n]);
     }
-    drop(held);
+    let copies = on_streams
+        .iter_mut()
+        .enumerate()
+        .map(|(i, dst)| {
+            let gpu = lead + i;
+            stream_of(gpu).map(|s| (s, dst)).ok_or_else(|| {
+                Error::config(format!(
+                    "a host step uploads to gpu {gpu}, which it has no stream on, after a GPU it has one on"
+                ))
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    drop(upload_each(staged, copies)?);
     Ok(())
 }
 
