@@ -4,6 +4,11 @@ A rented single-GPU VM (a Lambda on-demand 1× A100, 1× H100, 1× A10 or
 1× GH200, or anything like it) runs the same CUDA devcontainer as the workstation. Nothing
 about the build or the tiers changes; `devtools/gpu-vm-setup.sh` does the
 host-side setup a fresh VM is missing, then builds and starts the container.
+Everything is built inside that container, so the VM's host needs no SDK:
+the image carries the toolkit and NCCL (`libnccl-dev`,
+`docker/install-cuda.sh`), which `rust/`'s CMake project needs to configure
+and every linking crate links, although a run on one GPU makes no
+communicator.
 
 This is the **CUDA half only**. There is no AMD card on these VMs, so the HIP
 runtime tier stays on the workstation. `devtools/cross-backend-check.sh` still
@@ -200,4 +205,6 @@ neither, and the devcontainer's `--device=` lines then make `docker run` fail.
   card; see above.
 
 `devtools/cloud-env-setup.sh` is a different thing: it sets up the
-**GPU-less** claude.ai cloud environment, without containers.
+**GPU-less** claude.ai cloud environment, without containers. It installs
+NCCL and RCCL itself, so `rust/`'s libraries and the crates that link them
+build there, and no device case runs.
