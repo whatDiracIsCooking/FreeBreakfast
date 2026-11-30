@@ -1,200 +1,361 @@
-# free-breakfast
+# rust — free_breakfast's core, rebuilt in Rust
 
-A GPU-first quantum-chemistry codebase in Rust, targeting **either CUDA or
-HIP** from one source tree.
+Can free_breakfast's C++ layers be rebuilt in Rust, one at a time, over
+WarpWraps' C ABI (`wwr-sys`), keeping each one's contract? This Cargo
+workspace is that rebuild. Its directories mirror the C++ tree's `cpp-final:src/`,
+and a directory is a crate of its own where the boundary has a reason,
+otherwise a module ([`testing.md`](docs/testing.md), "Selection: the
+workspace graph is the selection graph"): `core/host/` is the crate
+`fb-core` (`fb_core` in a path), and its module `log` is
+`cpp-final:src/core/log`. It stands alone: nothing here uses the crates
+under `experimental/rust/`.
 
-The code is the Cargo workspace under [`rust/`](rust/README.md): a TOML
-config planned into a step DAG and run as a DF-RHF or DF-ROHF SCF with GPU
-integrals, a SAD guess and Pipek-Mezey localization, by the `free-breakfast`
-binary. `rust/README.md` has every crate, what it ports, and how to build and
-test it; `rust/docs/` has the design.
+The C++ tree lives on at the git tag `cpp-final`, and every citation of it
+here and in the crates is spelled as git spells a path at that tag:
+`cpp-final:src/core/log` is `git show cpp-final:src/core/log`.
 
-It is the rebuild of a C++23 tree that is retired: that tree lives on at the
-git tag **`cpp-final`**, and the repository cites its files as
-`cpp-final:<path>` (`git show cpp-final:src/core/log/README.md`). "Building
-the C++ tree" below is how to build it.
+## What it depends on
 
-The GPU API layer is not written here. [WarpWraps](https://github.com/whatDiracIsCooking/WarpWraps)
-is a submodule at `deps/WarpWraps`; `rust/` reaches it through its C ABI crate,
-`wwr-sys`, so the crates are written once and build for both backends.
+Outside `rust/`, the tree reads six things, and nothing of the C++ tree:
 
-## Quick start
+- **`deps/WarpWraps`**: `wwr-sys`, its C ABI crate, and the sources
+  `CMakeLists.txt` here builds `libwwr_capi_runtime_api.so` from.
+- **`deps/FelizJueves`' `include/`**: `felizjueves/runtime.h`, which every
+  emitted kernel unit includes.
+- **`data/basis/`**: the BSE JSON `fb-io-basis` compiles in.
+- **`data/aux_basis/`**: the aux bases, BSE JSON too, that
+  `fb-io-basis` compiles in as a table of their own.
+- **`tools/emit/`**: the FelizJueves generators, run by hand, whose
+  defaults emit the kernel units `integrals/kernels/` carries ("Build and
+  test").
+- **`data/sad/`**: the SAD stamps `fb-io-sad` compiles in, and whose
+  `STO-3G/` files `fb-io-npy`'s tests read and write back byte for byte,
+  and `fb-tools-sad`'s compare its own output with; `fb-tools-sad` writes
+  them.
 
-```sh
-git clone --recurse-submodules git@github.com:whatDiracIsCooking/FreeBreakfast.git
-```
+The device code the crates call is forked into `rust/` (`device_headers/`,
+`recipes/kernels/`, `integrals/kernels/`) and built by `CMakeLists.txt`
+here, which configures nothing of the C++ tree
+([`gpu_layer.md`](docs/gpu_layer.md), "What the port changes", "Build").
+The fork's origin: its hand-written device code, the launchers, the merge
+sort and the shared device headers, was the C++ tree's, which is retired
+(tag `cpp-final`). The emitted units come from the one generator, which
+writes `rust/`'s trees by default and the C++ tree's layout under
+`--out-root`.
+The devtools scripts that drive the gates and the bindings
+(`devtools/test.py`, `devtools/rust-bindings.py`) are tooling around the
+tree, not inputs to its build.
 
-Already cloned without `--recurse-submodules`? `git submodule update --init
---recursive`. Nothing builds without it: `rust/CMakeLists.txt` fails with a
-`FATAL_ERROR` naming the submodule.
+## What is here
 
-Interactive, and the one to develop in:
+| Crate or module | Ports | What |
+|---|---|---|
+| `fb_core_gpu::device` | nothing in the C++ tree: the step layer's runtime (`docs/gpu_layer.md`, "The runtime") | Over `wwr-sys`, `fb-recipes-sys`'s raw kernel bindings and the device-free crates: `ScopedDevice` (a device current on this thread, restored on drop, not `Send`), `device_count()`, `memory(physical)` (free and total bytes, for the budget's cap), `launch_status(what, status)` (a kernel library's launch status as a `Status`, the one bridge from `fb_kernel_abi::launch_status` to the runtime's statuses: a launch error under `wwr_status`'s name at the caller, out of memory naming the kernel stack and what to lower), `single_thread_host_blas()` (a linked host OpenBLAS, ROCm's on a HIP build, set to one thread and its load-time pool joined, once per process, by the steps' setup); `Stream` (non-blocking, on one device, `Send` and `Sync`) with `raw`, `physical`, `sync` (counted and timed, `sync_meter()`, as `Event::sync` is), `zero`, `fill`, and the asynchronous copies `upload`, `download` and `copy_device`, each making its stream's device current and each length, the device end's, an always-on contract; `upload` and `download` take the host end by value and return `Pending`, which holds it and an event recorded after the copy (`Pending::sync` waits on the event, counted in `sync_meter`, and hands it back; `join` and `join_all` make one `Pending` of copies on one stream read together, one wait; an upload's, `Pending<'_, H>`, takes `and_upload(side, dst)`, the same host end to a `ForkStream`'s stream, joined into the `Pending`'s through `side`'s join event, so one `Pending` covers every GPU's copy, and `upload_each(host, dsts)` is that chain over a list of fork streams and device ends, `None` for an empty list; a download's or a join's, `Pending<'_, H, false>`, has none); `ForkStream` (`new(physical)`, `stream()`, `fork_from(parent)`, `record_join()`, `join_into(parent)`: a stream and two timing-disabled events, the C++ tree's fork and join protocol, the one way work on one stream is ordered against another's, a `Stream`'s own wait being crate-private); `Event` (`record(stream)`, `sync`: the host's wait on one point of a stream); `DeviceSlice` / `DeviceSliceMut` and the cuts `part`, `part_mut` into `Part` / `PartMut`, each cut an always-on contract; and `HostSlice` / `HostSliceMut`, the host end of a copy, an `unsafe` promise its owner makes that only the value reaches the bytes and a leaked one leaves them valid; `GpuResources::new(gpu, physical)`, a GPU's stream with a BLAS and a dense-solver handle made on it, inside a `Mutex`, its methods reached through the guard: `bind_workspace` (once, `HANDLE_WORKSPACE_BYTES`, by `flow`'s wrapper alone: crate-private), the checked `gemm`, `gemm_strided_batched`, `gemv`, `geam`, `dgmm`, `syrk`, `syevd_lwork` and `syevd` (its work held to the repeated query at the caller's line), the recipes `trsm` and `cholesky` (`CHOLESKY_TILE`) and the recipes' `inverse_sqrt` (0 at or below a floor), `diis_solve` (the bordered DIIS system, the unit selector at `newest` when singular) and `mirror_triangle` (the strict triangle opposite a `fill` written from it, a `syrk`'s other half) on the guard's one stream, the kernels through `fb-recipes-sys`'s raw bindings; the BLAS mode enums those calls take (`wwr_blas_operation`, `wwr_blas_side_mode`, `wwr_blas_fill_mode`, `wwr_blas_diag_type`), re-exported; `GpuResources::in_clique()` and `reduce(gpus, sends, recv, root)` and `all_reduce(gpus, sends, recvs)`, the collectives' sum (NCCL on CUDA, RCCL on HIP) of every GPU's slice onto GPU `root`, every rank's half issued by the one call in one group on that GPU's stream, no host wait, its lengths and the clique always-on contracts, the run's clique made once by `flow`'s `Locks::new` over two or more distinct devices. A create aborts; every other runtime failure is a `Status` |
+| `fb_core_gpu::budget` | the C++ tree's pre-flight and footprints, which it replaces by counting the allocations themselves (`docs/memory.md`, "The budget") | The step layer's memory budget, over `device`, `fb-core`'s `pack` and `wwr-sys`: `Ledger` (per-kind atomic counters, device and pinned per gpu and the heap for the host, the `over` flag, the per-step table, `finish`, the budget DAG's final node, which packs each gpu and kind's scratch by the closure, adds the packed peaks and the handle workspace (`HANDLE_WORKSPACE_BYTES`) per gpu, and refuses the plan with the whole `table` as an `Allocation` error or allocates the slabs and workspaces, `take_workspace` for a `GpuResources` to bind, and `lease`; `remainder(gpu)`, the bytes the final node granted the step that claimed what the gpu's device cap leaves, whole units, never past the cap; `given_back(step)`, the heap bytes the final node found the step's run gives back), `Budget` (`device`, `pinned`, `heap`, `scratch`, `locks`, `remainder(gpu, unit, most)`, the claim, which charges nothing and refuses no plan, and `give_back(bytes)`: heap a step's run gives back once it is at home elsewhere, kept if a remainder it claimed is short, never out of the sum), the buffers `DeviceBuf`, `PinnedBuf` and `HeapSlab` (a `Box<[T]>`, huge pages asked for and every page touched; `give_back`, its pages returned to the system and the slab kept), `PinnedBuf`, `HeapSlab` and `PinnedScratch` each the host end of a copy (`HostSlice`); `Layout` and `Span`, `Lease` (`remainder`, the step's granted remainder moved out for its `Output` on its first `run`; `given_back`, the final node's decision for the step's run; `fill_host`, and `fill_device` on a stream, the wrapper's NaN fill, crate-private) with its tenants `DeviceScratch` and `PinnedScratch`, each carve recorded so no two meet; `PinnedBuf::tenant` and `DeviceBuf::tenant`, typed tenants of an `Output`'s own buffer by a `Span` (`PinnedTenant`, the host end of a copy; `DeviceTenant`), each carve recorded in the buffer and cleared by the tenant's drop, a leaked one's kept, each tenant holding the allocation alive, the whole buffer refusing to be reached while a carve is recorded (`docs/memory.md`, "Tenants of an Output's buffers"); `Cap` / `Caps` (`resolve`, `read`, every cap clamped to the reading, `device_margin`; the host's reading cgroup-aware), `Backing` (`Real`, `Host`, `Dry`), `Kind`, `Plain` (sealed), `LockId` / `ManagerId` (rank by derived `Ord`), `bytes`; `RegionInfo`, one step's region of a slab for a test or a figure; `AllocationRecord`, the `#[global_allocator]` a test binary installs, `watch` around a `run` and `RECORD_THRESHOLD` (1 MiB), with `Ledger::measure_execute` / `heap_growth`, the table's unbudgeted row |
+| `fb_core_gpu::flow` | nothing in the C++ tree: the step layer's DAG and its step wrapper (`docs/programming_model.md`, "Steps on rustflow") | The step layer's step DAG on rustflow, the one module of the one member that names rustflow, over `budget` and `device`: `Step` (`NAME`, `Output`, `Reads`, `STREAMS`, `slot`, `placement`, `mem_budget`, `run`), `Slot` (the `Output` behind an `RwLock`, the step's `StepStreams` beside it), `View` (`shared`, `read`, which compiles only for a step in `Reads`: `ReadSet`, `Has`, `At`), `Read`, `Placement` (`Host`, `Gpu0`, `AllGpus`), `Bus` (`shared`, `ledger`, `locks`), `Locks` (each GPU's `GpuResources` in its `Mutex` and each manager's lock, no `Mutex` reachable, `query` given a `Budget`), `Held` (the guards the wrapper took in rank order: `gpu`, `all_gpus`, `taken`), `StepStreams` / `GpuStreams` (a step's streams, `STREAMS` `ForkStream`s on each GPU it spans: `gpus`, `gpu`, `streams`), `Dag` (`add`, `build`, refusing a read the config did not ask for, naming both, a step added twice, a cycle), `Plan` (`budget`, every `mem_budget` then `Ledger::finish`; `execute`, every `run` inside the wrapper (no host wait before it, the NaN fill's stream joined and forked; after it, the step's streams on each GPU joined into that GPU's stream, or into the step's first there when it does not hold that GPU, and one host wait per GPU), a failed flag per node, the first error in topological order, replayable; `output`, `edges`), `StepTime` (a step's times and its lock acquisitions: the locks, whether it waited, when it held and released them), `fan_out` (one scoped thread per GPU), rustflow's `Executor` re-exported, and under the `test-support` feature `controls` (`skip_step_end_sync`, `delay_host_steps`), the step-end sync's negative control for a dependent's tests |
+| `fb_steps` | the C++ tree's `cpp-final:src/pipeline` steps of the same names, `overlap`, `core_hamiltonian`, `metric`, `guess`, `orthogonalizer`, `eri` and `scf` among them (`docs/programming_model.md`, "The MainBus and its steps") | The step layer's MainBus and steps, over `fb_core_gpu::flow`: `Config` (`parse`, `read`, a refusal naming the file and the line, an unknown key among them (the old binary's `[basis_set]`, `num_gpus` and `[memory]` too); `calculation` (`Calculation`: `"overlap"`, `"guess"`, `"rhf"`, `"localization"`, one row per calculation of the steps it adds, the tables it reads, filled at their defaults, and its products; a table it does not read refused at the table's line, `"rhf"` and `"localization"` with no `[eri]` at `calculation`'s; absent, the tables present pick the steps); `[molecule]` (`MoleculeTable`: `xyz`, `charge` and `multiplicity`, default 0 and 1, `occupations(electrons) -> (n_alpha, n_beta)`, an impossible multiplicity `InvalidConfig`), `[basis]` (`BasisTable`: `name`, a set the build carries, by name, or a BSE JSON path, a relative one joined to the config's directory; `[eri] aux_basis` the same), `[guess]` (`GuessTable`: `type` (`GuessType`, `"sad"`) or `from`, a float64 `.npy` D joined to the config's directory and loaded in place of the SAD density, its staging and budget the SAD guess's; refused in setup before anything is allocated, naming the file and the line: both keys together and a shape other than `n_ao × n_ao` `InvalidConfig`, an unreadable file `Io`, an open shell `Unsupported`, since `d.npy` is ROHF's spin densities summed; `tests/guess_device.rs` restarts water from the `d.npy` a run wrote, its first build within `energy_tolerance` of the converged energy), `[eri]` (`EriTable`, its keys under `EriStep` below), `[scf]` (`ScfTable`: `max_iterations`, `energy_tolerance`, `commutator_tolerance`, `diis_history`, `stage_sync`, `replicated`, off by default: the SCF's turn on every GPU, each from its own S, H, X and guess, its D gpu0's bit for bit), `[localization]` (`LocalizationTable`: `mode` (`LocalizationMode`, `"ibo"` refused `Unsupported`), `exponent` 2 or 4, `max_sweeps`, `functional_tolerance`, `rotation_gain_threshold`; each optional table's values checked in setup, a refusal naming the file and its table's line), `[resources]` (`ResourcesTable`)), `MainBus::setup(config, backing)` (the geometry and bases on the host, `Dims::count` filling `Dims` (`n_atom`, `n_alpha` and `n_beta`, the latter also the doubly occupied, `n_ao`, and `eri`, `fb-integrals`' `EriDims`, the counts only the ERI reads, `dims.eri.n_aux`, whose `n_ao` is the one `Dims::n_ao` is read from) by a walk that builds no array the host integrals' `HostPool` of `[resources] host_compute_threads`, each GPU's `GpuResources`, the caps), `Shared` (`host_pool`, `syevd_lwork`, 0 with no device), `plan(bus)` (`"overlap"` the overlap alone, `"guess"` the guess alone); the host steps `OverlapStep`, `CoreHamiltonianStep` (`CoreHamiltonianOutput`, H on gpu0, each on every GPU under `[scf] replicated`, `s()` and `h()` a slice, gpu0 first), `MetricStep` (`MetricOutput`, (P\|Q) on every GPU, one staging under one `Pending`) and `GuessStep` (the SAD density, or `[guess] from`'s D read into its staging by `fb_io_npy::read_npy_into`), each built inside the host pool through `fb-integrals-host` into its pinned staging and uploaded, S, H and (P\|Q) as their packed lower triangles, written out square on each GPU by `fb_integrals_sys::unpack_lower`, no lock; `OrthogonalizerStep`, X = S^(-1/2) on gpu0 under its lock, or on every GPU from its own S under `[scf] replicated` (`EIGENVALUE_FLOOR`; `OrthogonalizerOutput`); `EriStep` (every GPU, `[eri] mem_per_gpu` in bytes, unset the batches of `DEFAULT_MEM_PER_GPU` and every row of B the device cap leaves, `ring`, 2 or 1, and `schwarz_threshold`, default 1e-12, a shell pair under it skipped in B's build and its columns zero, `EriManager::dropped_pairs`; `EriStep::least_mem_per_gpu`, under which the plan is refused; its `mem_budget` reads the keys, declares the locks and allocates through `EriManager::new`, its `run` hands the metric and the aux basis to `EriManager::build`) and its `Output`, `fb-integrals`' `EriManager`, re-exported with `Density`, `PassTimes`, `EriDims`, `ClassDim`, `for_each_pair` and `DEFAULT_MEM_PER_GPU`; `ScfStep`, the DF-RHF loop with DIIS, DF-ROHF at a multiplicity above 1 (both spins' factors in one J/K pass, the Roothaan effective Fock matrix, the published open orbitals canonical in `(Fa + Fb)/2`), a plain loop in `run` on gpu0 in its scratch, every J/K pass from a factor, the first from the guess's eigen-factor above 1e-12 of its largest eigenvalue (`ScfOutput`: `energy`, `residual`, `iterations`, `converged`, `guess_rank`, `meter` (a `LoopMeter`, with `[scf] stage_sync` its `stages`, the loop's wall time by stage, `StageTimes`), C, ε and D on the host, D on gpu0 and on each GPU that ran the turn (`d_device`, a slice), and an open shell's effective Fock matrix `fock` on gpu0); `LocalizationStep`, Pipek-Mezey on gpu0 under its lock over each block of the SCF's occupied columns, a closed shell's doubly occupied one, an open shell's doubly then singly occupied ones each among itself, each block's arrays sized by its width after the previous block's (`Dims::n_atom` beside the occupations), a plain sweep loop in `run` whose turn read carries L, `C U` and the sort key `diag(Uᵀ diag(ε) U)`, each block's converged columns stably sorted by `<i|F|i>` (`LocalizationOutput`: `c` on the host, `n_cols`, `functional_before`, `functional_after`, `sweeps`, each summed over the blocks; `tests/open_localization_device.rs` holds H₂O⁺ and triplet CH₂ at exponents 2 and 4 to PySCF's DF-ROHF localization, `tests/data/localization_rohf.json`, at the first-order bars of `tests/data/open_localization_reference.py`); `run(config, backing)`, setup, budget mode and, unless dry, execute mode over the run's one executor, into a `Run` (the plan, the table, the times) whose `replay` executes again in the same buffers, and whose `write(dir)` puts the run on disk on the host after execute mode: the record, `budget.txt` (the table) and `timing.json` (the run's and each step's times), and with `[scf]` `scf.json` (`energy`, `residual`, `iterations`, `converged`, `n_alpha`, `n_beta`, ε, each double shortest round-trip) and `c.npy` and `d.npy` (float64, Fortran order, through `fb-io-npy`), and with `[localization]` `localization.json` (`mode`, `exponent`, L before and after, `sweeps`) and `c_local.npy` (`n_ao × n_alpha`); `overlap.npy` for `"overlap"` and `d.npy` for `"guess"`, from a host copy (`OverlapOutput::s_host`, `GuessOutput::d_host`) budgeted only for that calculation. The `free-breakfast` binary (`src/main.rs`): `free-breakfast <config.toml>` with `--output` (default `fbf_output`) and `--budget-only`, the exact table with no device, and nothing else: every option is a key of the config, and any other argument is refused with the usage line (`tests/examples.rs::the_command_line_is_the_config_the_output_and_budget_only`); its `main` the one place an error is logged, printing `completed: N errors, N warnings` and exiting with `ErrorKind::exit_code`; no old-layer crate in its graph. `rust/examples/` holds `overlap.toml`, `guess.toml`, `rhf.toml`, `rohf.toml`, `localization.toml`, `resources.toml` (the RHF with `[resources]`, `[eri] mem_per_gpu` and `ring` written) and `two_gpus.toml` (the RHF on devices 0 and 1, tier 5), every one run through the binary by `tests/examples.rs`, which also holds that every key of `Config` is set by an example |
+| `fb_core::log` | `cpp-final:src/core/log` | The one backend behind the [`log`](https://crates.io/crates/log) facade: spdlog's line format (local time, OS thread id, `file:line`), `init`, the seven levels (`LogLevel`), `set_level` / `should_log` / `flush`, one file sink (`add_file_sink`), the warning counter (`warning_count`, `reset_warning_count`) and the error counter (`error_count`, a failed destroy or free and the boundary's line, which `main` prints), and `log_at` for a location already held; the value checks `le!`, `lt!`, `eq!` and `fits_i32!` (`check`; they and `critical!` are exported at the crate root, `fb_core::le`), which a contract's condition is written with so the panic hook ends its line with the operands' values |
+| `fb_core::error_handling` | `cpp-final:src/core/error_handling` | `ErrorKind` (with the pinned exit codes as `exit_code`), `Error` and its `#[track_caller]` factories, `Result<T>` / `Status`, `check_or_abort` |
+| `fb_core::types` | `cpp-final:src/core/types`, what the host modules name | `Double3`, `Vec<double, 3>`: `#[repr(C)]` with the backend's `double3` layout. The fixed-width integers and `make_vec` are the language's |
+| `fb_core::primitives` | `cpp-final:src/core/primitives`, what the host modules name | `double_factorial_odd`, `factorial`, `binomial` as `const fn`, bitwise the C++ loops; `lower_index` and `split_rows` (the triangle cut into disjoint `&mut` runs of rows, one per task), the host integrals' packed lower triangle, rust/'s own. `idivup` / `align_up` are `div_ceil` / `next_multiple_of`, and the element-wise functions `f64`'s methods |
+| `fb_core::constants` | `cpp-final:src/core/constants`, what the host modules name | `BOHR_PER_ANGSTROM`, `kBohrPerAngstrom<double>`, asserted against the C++ double's bit pattern |
+| `fb_core::pack` | nothing: the C++ steps allocate as they go | Step scratch packed by the DAG (`docs/memory.md`, "Step scratch"): `closure` (the transitive closure, a `Reach` bitset of successors per step), `ordered`, `pack` (first fit, largest first and then by step name, each `Region` at the lowest offset clear of every unordered region placed) into a `Packed` with its peak, plain sum and `lower_bound`, the heaviest antichain and the regions that make it. Device-free |
+| `fb_molecule` | `cpp-final:src/molecule`, its host half | `Molecule` as host data (atoms, charge, multiplicity; no atoms aborts), `distance`, `nuclear_charge`, `electron_count`, and the nuclear repulsion energy, `nuclear_repulsion_energy`. The nuclei on the device (`view`, `NucleiView`, `molecule_footprint`) are not ported: the step layer forms V on the host |
+| `fb_molecule::atom` | `cpp-final:src/atom` | `Element` (`#[repr(u8)]`, Z as the discriminant, `Sentinel` = 0), `z` / `from_z`, `symbol` / `from_symbol` (case-insensitive, `Sentinel` for none), and `Atom`, a `Double3` position in bohr and an `Element` |
+| `fb_basis` | `cpp-final:src/basis` | `Shell` and `Primitive`, the counts (`function_count_cart` / `function_count_sphe`) and `MAX_ANGULAR_MOMENTUM` (3, the C++ `kMaxAngularMomentum`), `cartesian_powers`, `solid_harmonic_block`, `SolidHarmonics` (one momentum's block scaled by `sqrt((2l-1)!!)`, by its nonzero `HarmonicTerm`s, and `through(basis)` for every momentum a basis holds) and `to_spherical` (the dense sandwich `Uaᵀ block Ub` of a Cartesian shell block), rust/'s own, which the host integrals read, `BasisSet` (its Cartesian and spherical AO layouts, the per-atom shell grouping, the name) and `spherical_transform_matrix(basis, u)`, U written into a slice the caller hands it, `ShellStamp` with `primitive_normalized` and `place`, and `BasisStamp` with `place` onto a `Molecule`. Contractions are not renormalized, as in the C++ |
+| `fb_recipes_sys` | `cpp-final:src/recipes/orthogonalize`'s `inverse_sqrt`, `cpp-final:src/recipes/symmetrize`'s mirror tile kernel, `cpp-final:src/recipes/cholesky`'s diagonal-tile kernel, `cpp-final:src/recipes/diis`'s bordered solve and `cpp-final:src/recipes/trsm`'s diagonal-block kernel, forked, and `cpp-final:src/recipes/trsm`'s blocked solve over it, ported to `recipes/kernels/` (with the device headers it includes, trimmed, in `device_headers/`) | The raw FFI over `libfb_recipes_kernels.so`, built by `CMakeLists.txt` here, each an `extern "C"` launch wrapper that only enqueues: `fb_inverse_sqrt` (the eigenvalue map `λ → λ^(-1/2)`, 0 at or below a floor passed in, optionally scaled by a value on the device), `fb_mirror_triangle` (one strict triangle copied onto the other, in place, refusing a negative order, an `lda` below it or a null matrix), `fb_cholesky_diagonal` (one diagonal tile of a blocked Cholesky in shared memory, the flag naming the first non-positive minor, the tile also written packed for the panel's trsm) and its tile order `FB_CHOLESKY_TILE` (64), `fb_diis_solve` (the bordered DIIS system solved by Gauss-Jordan in one block's shared memory, the unit selector at the newest column and a flag when a pivot falls below `1e-14`, refusing the C++ doc comment's bounds and null pointers) and its order `FB_DIIS_SOLVE_MAX_DIM` (65), `fb_trsm_diagonal_f64` (`M X = s B` in place for one triangular diagonal block of a blocked solve and every right-hand side, the triangle packed and 48 columns of B to a thread block in shared memory, either triangle, M or B read transposed, a unit diagonal unread, `s = 0` zeroing B with neither read; refusing a leading dimension under its column and null pointers beside the C++ launcher's arguments) and the block's order `FB_TRSM_TILE` (64), the ABI entries `fb_recipes_abi_version` and `fb_recipes_backend`, bound as safe functions, with `FB_RECIPES_ABI_VERSION`, `fb-kernel-abi`'s `fb_launch_status` (`FB_LAUNCH_*`), `fb_backend` (`FB_BACKEND_*`) and `FB_DEVICE_ALIGNMENT` (`docs/gpu_layer.md`, "Layering") and `wwr-sys`'s `wwr_stream` re-exported, and `check_library()`, the load check of the library's ABI version and backend, compared by `fb-kernel-abi`. The bindings are generated from `recipes/kernels/fb_recipes.h` by `devtools/rust-bindings.py` and committed. The safe calls over the bindings are `fb_core_gpu::device`'s, which calls them directly (`docs/gpu_layer.md`, "The safe wrapper"). It declares the library's `links` key, so a change under `recipes/kernels/` selects it and every crate above it |
+| `fb_integrals_sys` | `cpp-final:src/integrals/mmd`'s launchers (records, dressed bound; not its order, the records left in enumeration order, nor its undressed bound) and its three-center launcher's shape, forked to `integrals/kernels/`, with the FelizJueves units they launch (`record_bound`, and the Boys routine `eval_boys.h` the density-fitting units include, emitted there by `tools/emit/*.py --out-root`; the packed, fully spherical three-center integrals' 70, `ssperi3<la, lb, lP>` (FelizJueves #745), all three indices in real solid harmonics, `tools/emit/packed_three_center_kernels.py`'s, rust/'s own in `integrals/kernels/eri/density_fitting/three_center/spherical/`) | The raw FFI over `libfb_integrals_kernels.so`: `fb_mmd_records`, `fb_ordered_pair_bound`, `fb_three_center_spherical_class` (the square tensor's kernels, launchers and symmetrization left in #1725, the metric's, the spherical-aux packed one's and the undressed bound's in #2027), `fb_packed_gather` and `fb_unpack_lower`, each an `extern "C"` launch wrapper that only enqueues, a class wrapper refusing a class outside its table as `FB_LAUNCH_UNSUPPORTED`; the tables' limits (`FB_*_MAX_MOMENTUM`, the aux basis's `FB_THREE_CENTER_AUX_MAX_MOMENTUM` among them); the density-fitting record and cell field counts (`FB_THREE_CENTER_AUX_FIELDS` and `FB_THREE_CENTER_PACKED_CELL_FIELDS`), read by its safe layer; and the three structs that cross by pointer, `fb_primitive_pair_class_view` (the dressed bound's, and the three-center one's for its bra records), `fb_primitive_pair_source` and `fb_primitive_pair_records`, `#[repr(C)]` with their layout asserted on both sides; the ABI entries `fb_integrals_abi_version` and `fb_integrals_backend` with `FB_INTEGRALS_ABI_VERSION`, the shared `fb_launch_status` (`FB_LAUNCH_*`), `fb_backend` (`FB_BACKEND_*`), `FB_DEVICE_ALIGNMENT` and `wwr_stream` re-exported, and `check_library()`, as in `fb_recipes_sys`. The bindings are generated from `integrals/kernels/fb_integrals.h` and committed. Beside them, the safe layer, the step layer's, over `fb_core_gpu::device`'s `Stream` and slices: `three_center_spherical_class`, one class of the fully spherical (μν\|P) into a batch of `n_col · naux` doubles (`n_col` spherical bra columns, aux fastest), every slice's length and `n_col · naux` within `i32` a `#[requires]` naming the kernel, and the cells handed in on the host by value, each one's record ranges and block checked inside the slices it indexes and then uploaded by the call itself, which returns the upload's `Pending`, so no device table a caller fills reaches the launch; held to the experiment `df_batched/single_gpu_spherical`'s output on water at 1e-12 of the largest element (`tests/three_center_spherical.rs`). Beside it, on the same terms, `mmd_records` (one class's records through `fb_mmd_records` into `RECORD_F64_FIELDS` and `RECORD_I32_FIELDS` fields of `n_rec`, field-major, the shell and pair tables handed in on the host, each shell's primitive range, each pair's shells and record prefix checked, and uploaded by the call; the tables' lengths and offsets are `shells_len`, `centre_at`, `tables_len`, `ao_offset_at`, `rank_at`, `rec_begin_at`, `bra_at` and `ket_at`, which `fb-integrals`' records writer and scratch sizer use too) and `packed_gather` (`fb_packed_gather`, each column's row and column handed in on the host, checked inside the matrix and uploaded by the call; the slab is not zeroed first, an element no column stands at left as it was, and a map of every shell pair stands on every one), each returning the upload's `Pending` and each refusing a short slice or a stray index before anything is enqueued (`tests/records_and_gather.rs`); `unpack_lower` (a packed lower triangle written out as the full symmetric matrix through `fb_unpack_lower` on the caller's stream, both lengths contracts; bitwise the host's unpack, its refusals raw and a short slice refused, `tests/unpack_lower.rs`), the host steps' device unpack; and `record_bound` (a class's dressed Schwarz bounds through `fb_ordered_pair_bound` from those records, every length a contract; an s pair's against its closed form, `tests/record_bound.rs`), the eri step's screen. Every launcher has a safe call; the old layer's that had none left with their units (#2027). Every launcher here turns its status into a `Status` through `fb_core_gpu::device::launch_status`, the one spelling across the `-sys` crates' safe layers, naming the wrapper and, for a class, its momenta |
+| `fb_device_check` | nothing: a check on the kernel libraries | Tier-3 tests: no launch wrapper under `rust/` allocates, synchronizes, touches an event, copies, sets the device or opens a profiler range (a grep of every `.cu`), every `-sys` crate's committed bindings are what the script generates now, and no header the bindings read names a block, grid or warp |
+| `fb_kernel_abi` | nothing: what the kernel libraries share above their `-sys` crates | The one Rust copy of `device_headers/fb_launch.h`, generated by `devtools/rust-bindings.py` and re-exported by each `-sys` crate's bindings (`docs/gpu_layer.md`, "From bridge to C ABI"): `fb_launch_status` and its values `FB_LAUNCH_*`, `FB_DEVICE_ALIGNMENT`, `fb_backend` and its values `FB_BACKEND_*`. `LaunchStatus`, the newtype a launch wrapper returns, and `Backend`, a library's `fb_backend` read by value (`TryFrom`, `Display`, the build's name through `const fn named`). `check_library`, the load check: a library's ABI version and `fb_backend` against the ABI version and `Backend` its `-sys` crate expects, a mismatch of either refused naming both values. Each `-sys` crate's `check_library()` reads its library's two exports and calls it. Beside the crate, `abi.cu`, the C half: those two exports, the one source every kernel library compiles with its module's names (`docs/gpu_layer.md`, "What the port changes"). And `launch_status`, the one conversion of a launch wrapper's `fb_launch_status` to a `Status` (`docs/gpu_layer.md`, "Statuses"): a refusal as `Unsupported` or `InvalidConfig`, a positive `wwr_status` handed to the caller's bridge, the out-of-memory one (the code the caller names) also saying the kernel stack is the likely cause and what to lower, any other value `GpuRuntime`, each naming the wrapper and the status. Every safe layer calls it through `fb_core_gpu::device::launch_status`, the one bridge to the runtime's statuses. It links nothing, so its tests are tier 3 |
+| `fb_io_xyz` | `cpp-final:src/io/xyz` | `parse_xyz` / `read_xyz`: a standard XYZ geometry into a `Molecule`, Angstrom to bohr by `BOHR_PER_ANGSTROM`, every refusal (too short, a bad count, a malformed line, an unknown symbol, a count the lines disagree with, a file that cannot be read) an `Io` error. A field must parse as a whole token, where the C++'s `operator>>` reads a prefix |
+| `fb_io_basis` | `cpp-final:src/io/basis` | `parse_basis` / `read_basis`: a BSE JSON document into a `BasisStamp` (sp blocks and general contractions split, spherical shells only: one Cartesian or ambiguous shell refuses the document), over [`serde_json`](https://crates.io/crates/serde_json); `is_builtin_basis` and `resolve_basis`, a name (spelling folded) or else a path, over the eleven sets of `data/basis/` compiled in with `include_str!`, only that branch naming the stamp; `is_builtin_aux_basis` and `resolve_aux_basis`, the same over the thirteen aux bases of `data/aux_basis/`, a table of its own disjoint from the orbital one (about 16 MB, compiled in for the reason the orbital bases are: nothing is installed, so a name cannot be misplaced) |
+| `fb_sad` | `cpp-final:src/sad`, its serial form | `sad_density`, and `sad_density_into` into a caller's slice, the SAD guess: one spherically averaged, fractionally occupied atomic RHF per distinct (Z, shells) over closed-form one-center integrals, each density placed on its atoms' diagonal blocks, and `SadStampLookup`, the baked block that skips an element's SCF (checked by size). Every loop in the C++ order, so its stamps compare bitwise with the C++ generator's. |
+| `fb_io_npy` | `cpp-final:src/io/npy` | `NpyArray` (a shape and its float64 elements, column-major) and `element_count`; `parse_npy` / `read_npy`, versions 1.0 to 3.0, `'<f8'` only, a C-order payload reordered, every refusal of a document (a bad magic, version, length or header field, another dtype, a payload the shape disagrees with, a file that cannot be read) an `Io` error and an overflowing shape `InvalidConfig`; `read_npy_shape(path)`, a file's shape from its header alone, for a check before the data is wanted; `read_npy_into(path, shape, out)`, a file of a known shape streamed into a buffer already held (a step's pinned staging), C order placed element by element, another shape `InvalidConfig` naming the path; `npy_header`, `npy_to_bytes` and `write_npy(path, shape, data)`, the data borrowed so a CPU node writes its row in place, version 1.0 with `np.save`'s canonical header, byte for byte the C++ writer's (the `data/sad/STO-3G/` stamps written back are their files) |
+| `fb_io_sad` | `cpp-final:src/io/sad` | `builtin_sad_density`, `fb-sad`'s `SadStampLookup`: every `data/sad/<basis>/<Z>.npy` compiled in with `include_bytes!` (the table written by `build.rs`), found by the directory name compared exactly with `BasisSet::name` and the atomic number, parsed by `fb-io-npy`; bytes that are not a square matrix abort. A directory naming no `data/basis` set fails a unit test, a stem that is not a three-digit Z the build |
+| `fb_tools_sad`, the `free-breakfast-sad-stamps` binary | `tools/sad` | The generator of `data/sad/`: `free-breakfast-sad-stamps <repo>/data (<basis>... \| --all)` resolves each named set through `fb-io-basis`'s compiled-in table (a set the binary does not carry refused `InvalidConfig`; `--all`, every `<data>/basis/*.json` by its document's BSE `name`), runs `fb-sad`'s atomic SCF for each element alone at the origin, each element's serial SCF on the next free one of its own scoped threads (as many as the CPU affinity allows, no more than the elements), with no old-layer crate, and writes `<data>/sad/<basis>/<Z>.npy` through `fb-io-npy` after removing each regenerated set's directory (every one under `--all`); an atom too large for the SCF (`Unsupported`) is skipped, any other failure exits with its kind's code before anything is removed. It links `fb-sad`, never `fb-io-sad`, so it is not linked against its own output. Its STO-3G output is the committed `data/sad/STO-3G/` byte for byte, `tests/stamps.rs` |
+| `fb_localization_sys` | `cpp-final:src/localization/pipek_mezey`'s launchers (`pipek_mezey_bridge.h`, `pipek_mezey_kernels.cu`), forked to `localization/kernels/` (with the block and warp reductions it includes, forked into `device_headers/`) | The raw FFI over `libfb_localization_kernels.so`, built by `CMakeLists.txt` here: `fb_pm_populations`, `fb_pm_pair_angles`, `fb_pm_rotate_populations`, `fb_pm_rotate_columns`, `fb_pm_functional` and `fb_pm_identity`, the C++ launchers as `extern "C"` wrappers that only enqueue and refuse a count below 1, an `n_occ` past `FB_PM_MAX_OCCUPIED` (65535), an exponent other than 2 or 4 and a null pointer; the ABI entries `fb_localization_abi_version` and `fb_localization_backend` with `FB_LOCALIZATION_ABI_VERSION`, the shared `fb_launch_status` (`FB_LAUNCH_*`), `fb_backend` (`FB_BACKEND_*`), `FB_DEVICE_ALIGNMENT` and `wwr_stream` re-exported, and `check_library()`. Three of the launches trust indices in device memory (the atoms' AO offsets, a round's orbital pairs, the partners the pairs give), so each safe call uploads them itself or holds them in a type only it makes. The safe layer is the step layer's, over `fb_core_gpu::device`'s `Stream` and slices, for `fb_steps::LocalizationStep`: `pm_populations` (the offsets checked on the host and uploaded in the call that launches over them), `pm_schedule` (the tournament written into the host end and uploaded into a device slice the returned `Schedule` keeps by value), `pm_sweep` (every round over a `Schedule`, its `Angles` written by the pair kernel in the same call), `pm_functional`, `pm_identity`, `pm_schedule_len`, each length an always-on contract |
+| `fb_integrals_host` | `cpp-final:src/integrals/shared/eval_boys.h`, its host half; otherwise nothing: rust/'s own host builds | The host integrals, one module each, on one rayon pool, the one member that names rayon (`docs/programming_model.md`, "CPU workers"). `pool`: `HostPool`, the host integrals' rayon pool of a fixed size (`new(threads)`, `threads()`, `install(f)`), its threads named `host-integrals-<i>` and joined when it drops, which `fb-steps` starts in setup: this module starts the threads, the integral modules only submit tasks and never name it. `s_overlap`: `overlap(basis)`, and `overlap_into(basis, s)` into a caller's slice: the spherical AO overlap S, directly spherical by Hobson's theorem, negligible primitive pairs skipped, the lower triangle packed; `overlap_via_cartesian` (Obara-Saika and the sandwich). `t_kinetic`: `kinetic(basis)` and `kinetic_into(basis, t)`, the spherical AO kinetic energy T, the lower triangle packed; `kinetic_via_cartesian`. `v_potential_en`: `potential_en(basis, charges)` and `potential_en_into(basis, charges, v)`, the spherical nuclear attraction V over `point_charges(molecule)`, every nucleus summed into one Hermite table per primitive pair; `potential_en_via_cartesian`, `PointCharge`. `df_metric`: `metric(aux)` and `metric_into(aux, m)`, the spherical Coulomb metric (P\|Q) of a placed aux basis, directly in the solid harmonics, far shell pairs from one table of `1/R` derivatives per center pair, the lower triangle packed at `fb_core::primitives::lower_index`; `metric_via_cartesian`, the route through the Cartesian integrals, kept to check and time against. The metric and V start from the crate-private `boys`, the Boys function `F_n(x)` to order 20, the C++ tree's `eval_boys` with its coefficients (`integrals/host/gen_boys_series.py` copies them from the kernels' `eval_boys_M.h`), over `libm`'s `erf`. One FMA guard at the crate root refuses an x86-64 build without the feature. Device-free; S, T and V held to PySCF through f, the metric to PySCF's `int2c2e` through i, the Boys function to quadrature at every order, each triangle bitwise the same on one thread as on eight |
+| `fb_integrals` | nothing as a crate: rust/'s own method code (`docs/programming_model.md`, "The EriManager") | The integrals built on the GPUs, one module each, the next landing as a module of it. `df_eri`, the density-fitted ERI's method code, over `fb-core-gpu` and `fb-integrals-sys`; `fb-steps` holds the step. `EriDims` (`count(basis, aux)`: the counts the manager is sized from, the orbital basis's (`n_ao`, `n_shell`, `n_prim`), its shell pairs' (`n_shell_pair`, `n_col`, the classes) and the aux basis's (`n_aux`, `n_aux_shell`, `n_aux_prim`, `aux_shells_of_l`); `fb-steps`' `Dims` holds it as `eri` and reads its `n_ao` from it; `ClassDim` with `sph()`, by `for_each_pair`, a walk that builds no array); the `EriManager`: `least_mem_per_gpu(dims, densities, ring)`, `new(dims, densities, ring, mem_per_gpu, schwarz_threshold, budget)` (L on every GPU, B's slab on the host heap, each GPU's ERI buffer, staging and resident rows of B within the limit, or with `mem_per_gpu` `None` the buffer within `DEFAULT_MEM_PER_GPU` and the rows the GPU's claimed remainder, taken by the first `build`, the build's scratch declared, the pair and aux batch widths picked, a width of one logged at `warn`), `build(dims, (basis, aux), metric, held, streams, scratch)` (L by the tree's Cholesky, B built over pair batches through each GPU's ring of `ssperi3` launches and blocked triangular fits, each GPU scattering into its own contiguous columns of B, a shell pair under the Schwarz threshold skipped and its columns zero, `dropped_pairs`), and `build_jk(dims, basis, held, &[Density], j, k, times)`, a J/K pass from D or the occupied C (`Density::Dense`, `Density::Occupied`), one density or an open shell's two in one pass, each GPU's resident rows of B gathered where they lie and the rest through its ring of aux batches on the manager's own streams (the first pass after a build fills the resident rows, and gives the host copy of B back when the budget found every GPU holds its whole share), the fragments reduced onto gpu0 by the collectives library (`fb_core_gpu::device::reduce`), or, each density given once per GPU, all-reduced onto every GPU (`all_reduce`; through the host on logical GPUs sharing a device), under the manager's lock and every GPU's, which the reader declares, and, handed a `PassTimes` (`[scf] stage_sync`), each stage ended by a sync and timed (`broadcast`, `contract`, `reduce`); `passes()`, the passes since B was last built; `n_aux`, `n_col`, `b` (the host copy, `None` once given back), `width`, `batches`, `jk_width`, `resident_rows` (each GPU's rows of B kept on it); `DEFAULT_MEM_PER_GPU`. The crate's own `clippy.toml` is `fb-steps`' list, since its code runs inside a step's `run`. Feature `test-support`: `DROP_THE_FIT_EVENT`, the negative control of the event before the fit, for `fb-steps`' tests alone. Its unit tests hold the pair batches' partition and the launch order's stack rank; the device cases are `fb-steps`' |
 
-```sh
-devtools/devcontainer.sh rebuild
-devtools/devcontainer.sh shell -c 'devtools/test.py pr' # the cargo half and the fast pytest tier
-devtools/devcontainer.sh shell                         # or just live in it
-```
+One more crate holds no port:
+`fb-doc-check` (`doc_check/`), the checks of the tree's text and package
+graph, which its crate doc lists. There is no umbrella crate. The crate graph is the selection graph
+([`testing.md`](docs/testing.md), "Selection: the workspace graph is the
+selection graph"): `core/host` at the bottom, linking nothing, and
+`core/gpu` on it and on `kernel_abi` and `recipes/sys`, its `flow` module
+on its `budget` and `device`, and `budget` on `device`; `log`'s macros are
+imported from `log` directly and `critical!` lives in `fb-core`. Above
+`core`, `molecule` (its `atom` module included) stands on `core/host`,
+and `basis` on `molecule` and `core/host`; `io/xyz` on `molecule` and
+`core/host`, and `io/basis` on `basis` and
+`core/host`; `recipes/sys` on `kernel_abi`, and `integrals/sys` and
+`localization/sys` on `kernel_abi`, `core/gpu` and `core/host`, and
+`kernel_abi` on `core/host`; `sad` on `basis`, `molecule` and
+`core/host`; `io/npy` on `core/host`; `io/sad` on `io/npy` and
+`core/host`; `tools/sad` on `sad`, `io/basis`, `io/npy`, `basis`,
+`molecule` and `core/host`; `integrals/host` on `basis`, `molecule`, `core/host`,
+`libm` and rayon; and `integrals/gpu` on `basis`, `core/gpu`,
+`integrals/sys` and `core/host`.
 
-Building and running by hand, inside the container
-([`rust/README.md`](rust/README.md), "Build and test"):
+Each module's doc comment has the full C++-to-Rust table. Some C++ has no
+Rust counterpart, because the language already does what that code exists
+to force:
 
-```sh
+- `NonCopyable`. A Rust type is move-only unless it opts in to `Clone`.
+- The error policies (`error_policy`, `policy_map`, `policy_slot`,
+  `gpu_check`, the C++ tree's `CreatePolicy` / `DestroyPolicy`) and wwr's
+  `kit`. A C++ constructor cannot return a failure, so what it does with
+  one is injected as a type parameter. A Rust constructor returns `Result`,
+  and this tree's answer is fixed: a wrapper's constructor aborts on an
+  `Err` (`check_or_abort`), and a `Drop` logs a failed destroy
+  (`fb_core_gpu::device`'s, at `error`).
+- The move constructors, `release()`, the moved-from state and the
+  null-handle sentinel. A Rust move leaves nothing behind to drop, and a
+  failed create yields an `Err`, not an empty handle.
+- `device_handle_pool` and `kit::DeviceHandle`, the rung a buffer allocates
+  from a stream-ordered pool through. A `Budget` allocates each buffer
+  once, in `mem_budget` ([`memory.md`](docs/memory.md), "The budget").
+- Dangling views. A view borrows the handle it came from.
+
+- The `FBF_LOG_*` macros, and the rule that formatting goes only through
+  them. `log`'s macros check the level before they format.
+- `LocatedFormat` and the `err_*` helpers. A `#[track_caller]` factory
+  captures its caller even with a format string, so
+  `Err(Error::io(format!(...)))` does what `err_io(...)` does.
+- `FBF_TRY`. It is `?`, which moves the error's origin through unchanged.
+
+One thing goes the other way, where Rust asks for more than the C++ does:
+
+- wwr's borrow-safe operations (`sync`, `record`, `launch`, ...) are free
+  functions on a raw handle. A destroyed handle there is a use-after-free in
+  the runtime, so the raw forms are `unsafe fn`, and each owner has methods
+  that call them safely.
+
+## Contracts
+
+Preconditions are checked with the [`contracts`](https://crates.io/crates/contracts)
+crate, and rustdoc shows each as its item's `§ Contracts` section. A
+`#[debug_requires]` runs in debug builds only; a check soundness rests on
+is always on, a `#[requires]` on the arguments, its condition written with
+`fb_core`'s value checks so a tripped one prints its operands
+(`#[requires(le!(count, data.len()), "count is within data")]`), and a
+body `assert!` named in `# Panics` only for state the body produces, a
+recomputation too long for an attribute, or a helper called once per operand,
+naming it ([`testing.md`](docs/testing.md), "Contracts are part of the spec").
+
+Outcomes of GPU calls are deliberately not contracts. A call that can fail
+returns a status or a `Result`, and a failure is an expected result, not a
+broken promise; a contract would turn it into a panic.
+
+## Build and test
+
+```bash
 cd rust
-cmake --preset cuda && cmake --build --preset cuda    # the C ABI and kernel libraries
+cmake --preset cuda                    # or hip; the backend has no default
+cmake --build --preset cuda            # libwwr_capi_{runtime_api,blas,solver,ccl}.so and the kernel libraries
+cargo test --workspace -- --include-ignored --test-threads=1  # debug, device cases (one at a time) and contract tests
+cargo test --workspace --release       # the debug contracts' tests are skipped
+cargo test -p fb-core-gpu              # one crate
+```
+
+`Cargo.lock` is tracked, as the repository's `uv.lock` is: it is the one
+place the crates' versions are written down, and every cargo call of the
+gates and the commit hook passes `--locked`, so a manifest edit that leaves
+the lock behind fails there instead of resolving whatever crates.io serves
+that day ([`testing.md`](docs/testing.md), "What runs when"). After
+changing a requirement in a `Cargo.toml`, run any cargo command without
+`--locked` (`cargo metadata` is the quickest) and commit the lock with it.
+A `[workspace.dependencies]` requirement is a plain caret one; the lock,
+not an `=` pin, holds the exact version. A git dependency (rustflow) is the
+exception: it is pinned there alone by its full commit `rev`, and a
+prototype under `experimental/rust/` names the same one
+([`testing.md`](docs/testing.md), "What runs when").
+
+A device case is `#[ignore = "tier 4: needs a GPU"]`, so a plain `cargo
+test` lists it as ignored, and `-- --include-ignored` runs it; `#[ignore]`
+means nothing else here ([`testing.md`](docs/testing.md), "Selecting GPU
+tiers in cargo"). Run by hand, device cases take `--test-threads=1` as the
+gates pass it: a case may assume it has the card to itself
+([`testing.md`](docs/testing.md), "Running on a card: the process model").
+The gates run it for the crates a diff affects, on the
+card they hold, and print every case that did not run.
+
+Tier 3, everything that needs neither card nor library, builds with no
+CMake step at all. Its crates are not listed by hand: `devtools/test.py pr
+--only cargo`, from the repository root, finds them in the graph and runs
+them (below).
+
+`CMakeLists.txt` here is a CMake project of its own, and the tree's only
+one: it configures `deps/WarpWraps` alone (its
+tests, examples and install rules off, its collectives on) and builds
+`wwr.capi.runtime_api`, `wwr.capi.blas`, `wwr.capi.solver` and
+`wwr.capi.ccl`, which needs NCCL on CUDA and RCCL on HIP to configure,
+so building what the crates link configures nothing of the C++ tree. Its
+presets are `cuda` and `hip`, into `build-cuda/` and `build-hip/` here,
+with WarpWraps' sm_80 floor checked. It also builds the kernel shared
+objects, one per module from sources forked into `rust/` (nothing of the
+C++ tree is compiled or included): `libfb_recipes_kernels.so`, from
+`recipes/kernels/` and the trimmed device headers in `device_headers/`, at
+`<build>/recipes/kernels`, with its own device link and the shared vendor
+runtime, `libfb_integrals_kernels.so`, from `integrals/kernels/`, at
+`<build>/integrals/kernels`, which links the first, and
+`libfb_localization_kernels.so`, from `localization/kernels/`, at
+`<build>/localization/kernels`. Its `-sys` crate's `build.rs` includes `kernel_lib.rs`, which links
+it from the same `<build>` `capi_dir.rs` chose, and hands the crate that
+build's backend from its `CMakeCache.txt` for the load check. After editing a kernel
+library's C header, run `devtools/rust-bindings.py` (stdlib Python, no
+bindgen: it reads the header's small plain-C grammar as text, as WarpWraps'
+C ABI generator does) and commit the bindings; `fb-device-check` fails
+until then. `devtools/cross-backend-check.sh` compiles this project for the
+other backend too. `capi_dir.rs`, which each linking crate's `build.rs`
+includes, finds `libwwr_capi_runtime_api.so` under
+`<build>/deps/WarpWraps/src/capi`, where `<build>` is whichever of the two
+holds it. With both built it refuses to choose: set `FB_RUST_BUILD_DIR` to
+one, which also takes any other CMake build directory, the root's
+`build-experimental` among them. `devtools/doctor.sh` reports which are
+built. Only the `runtime_api`, `blas`, `solver` and `ccl` surfaces of
+`wwr-sys` are linked: `blas`, `solver` and `ccl` are asked for by
+`fb-core-gpu` (each GPU's BLAS and dense-solver handles, and the
+collectives between the run's GPUs), and a workspace build unifies
+features, so every crate linking `wwr-sys` in it links against
+`libwwr_capi_blas.so`, `libwwr_capi_solver.so` and `libwwr_capi_ccl.so`
+(only a binary that calls one keeps it under `NEEDED`).
+
+The GPU tests (the ignored ones) use device 0 and need room on it for a
+context; a tier-5 case (`tier 5: needs two GPUs`, named `tier5_*`) uses
+devices 0 and 1, or every device it sees, and the gates run it only where
+wwr sees two (`docs/testing.md`, "Selecting GPU tiers in cargo"). A run
+over two or more distinct devices makes a clique of the collectives
+library (NCCL on CUDA, RCCL on HIP), which reduces the J and K fragments
+onto gpu0, or all-reduces them onto every GPU under `[scf] replicated`; a
+run on one GPU makes none and calls nothing of it. A
+collective between two cards with no peer path the library will take, as
+PCIe through a host bridge, goes through shared memory, a `/dev/shm`
+segment of tens of MiB per pair; docker's default 64 MiB is too small,
+and the clique's first collective fails with `WWR_CCL_RESULT_SYSTEM_ERROR`,
+which the error names `/dev/shm` beside.
+The devcontainers and `docker/compose.yaml` start the container with
+`--shm-size=1g`, which a container made before that carries only after
+`devtools/devcontainer.sh rebuild` on the host; `devtools/doctor.sh` warns
+when more than one card is visible and `/dev/shm` is under 512 MiB.
+Until the rebuild, `NCCL_P2P_LEVEL=SYS` is the stopgap: it lets NCCL take
+the peer path over the bridge, overriding its own judgment of the
+topology for every run, so it is not the fix. The host-only
+tests (the fake handle kind, error codes and contracts) need no GPU, and
+`fb-core`, `fb-molecule`, `fb-basis`, `fb-io-xyz`,
+`fb-io-basis`, `fb-doc-check`, `fb-kernel-abi`, `fb-device-check`,
+`fb-sad`, `fb-io-npy`, `fb-io-sad`, `fb-tools-sad` and
+`fb-integrals-host` do not link the library at all: they build and pass
+with it missing.
+Only `fb-recipes-sys`, `fb-integrals-sys`, `fb-localization-sys`,
+`fb-core-gpu`, `fb-integrals` and `fb-steps` always
+link (`fb-doc-check`'s `doc_lists.rs` holds these two lists to the package
+graph). Use a separate `CARGO_TARGET_DIR` per backend: each `build.rs`
+bakes the library's path into the rpath.
+
+The chain runs from a config through the `free-breakfast` binary,
+`fb-steps`' own: setup, budget mode and execute mode, the SCF's energy and
+its loop's times printed, and the run's record and products written into
+`--output` (default `fbf_output`; `steps/tests/write_device.rs` reads them
+back, and `steps/tests/examples.rs` runs every `examples/` config through
+the binary):
+
+```bash
 cargo run -p fb-steps --release --bin free-breakfast -- examples/rhf.toml
+cargo run -p fb-steps --release --bin free-breakfast -- steps/examples/gly10.toml
+cargo run -p fb-steps --bin free-breakfast -- steps/examples/gly10.toml --budget-only
 ```
 
-`rust/examples/` holds one config per calculation, each run through the binary
-by `fb-steps`' tests.
+The command line is the config, `--output DIR` and `--budget-only`, and
+nothing else: every option of a run is a key of its config. Two logical GPUs
+on device 0 with 512 MiB each for the ERI buffer and resident rows of B are `[resources] devices = [0, 0]` and
+`[eri] mem_per_gpu = 536870912` (bytes); the executor's width is
+`[resources] host_task_threads`, and the SCF's turn timed by stage `[scf]
+stage_sync = true` (`examples/resources.toml` sets each), which prints
+`scf: the turn by stage` and writes `scf_stages` to `timing.json`.
 
-Host-side, for editing and the Python suite:
+`steps/tests/chain_device.rs` holds the chain to the v0.0.2 prototype's recorded DF-RHF
+energies (water, benzene, ethylene), at forced batches and rings of one, on
+two logical GPUs, on one worker and on eight, through a replay, and water's
+B to PySCF's (`steps/tests/data/b_reference.py`).
+`steps/tests/recorded_device.rs` holds the steps to the old Rust path's
+results, recorded once on an RTX 3080 and committed with their provenance
+(`steps/tests/data/old_path.json`, water's S, H and metric as
+`old_path_h2o_*.npy`), so `fb-steps` names no old-layer crate. Their writer,
+the old `pipeline/scf`'s `tests/steps_reference.rs`, went with that crate
+(#1873): `old_path.json` names it and the revision it ran at, and nothing
+rewrites them now.
 
-```sh
-uv sync && pre-commit install
-pytest -m "not slow" -n auto -rs
-devtools/doctor.sh
+The logger is process-global, so `core/host/tests/log.rs` is a
+binary of its own too,
+and its in-process checks are one test. Its abort and exit cases re-run
+that binary as a child and read the child's stdout: what they check (the
+critical line flushed before `abort`, the buffered tail flushed at exit) is
+what survives the process ending.
+
+The mmd wrappers' refusals and the library's load check are
+`integrals/sys/tests/mmd.rs`. S, T and V have no kernel here: the host
+crates form them, and the forked overlap, kinetic and nuclear-attraction
+launchers left with their tests, as the metric's, the spherical-aux packed
+three-center one's and the undressed bound's did (#2027). The steps' calls
+are
+`integrals/sys/tests/{records_and_gather,record_bound,three_center_spherical}.rs`.
+The FelizJueves units in
+`integrals/kernels/` are emitted, not written: after bumping
+`deps/FelizJueves`, a bare run of each generator with a default writes
+exactly what this library carries there, and nothing else
+([`gpu_layer.md`](docs/gpu_layer.md), "Build"):
+
+```bash
+# from the repository root
+export OMP_NUM_THREADS=8
+tools/emit/one_electron_kernels.py        # shared/, the Boys routine
+tools/emit/coulomb_kernels.py             # shared/ again, the same text
+tools/emit/exchange_kernels.py            # mmd/kernels/record_bound/
+tools/emit/packed_three_center_kernels.py # eri/density_fitting/three_center/spherical/kernels/
 ```
 
-## Requirements
+`test/pytest/test_emit_defaults.py`, a slow case, runs them in a scratch
+tree and compares what they write with every emitted unit here.
 
-Everything is pinned inside the container, which is the supported path:
+`fb-doc-check`'s checks are listed in one place, its crate doc
+(`doc_check/src/lib.rs`), a line per test file, and each rule they hold is
+a row of [`rules.md`](docs/rules.md) naming its test. Its crate links
+nothing, so `cargo test -p fb-doc-check` needs neither card nor library.
 
-- Docker with BuildKit, and the **NVIDIA Container Toolkit** for CUDA device
-  access (or a ROCm-capable host with `/dev/kfd` for the HIP backend)
-- **An Ampere (sm_80) or newer NVIDIA card** for the CUDA backend. WarpWraps
-  wraps bf16 tensor-core WMMA and rejects anything below sm_80 at configure.
-- `uv` on the host — the only assumed host tool, and the only thing the Python
-  half needs.
+Tests run in parallel, so a capture test must not use global capture mode.
+A global capture forbids other threads' unsafe calls, and on the 3080 it
+made a neighbouring pool's create abort or its destroy segfault.
 
-A GPU-less claude.ai cloud environment (Ubuntu 24.04, no Docker) gets the
-toolchain from `devtools/cloud-env-setup.sh`, pasted in as the environment's
-setup script; the crates build and lint there, and no device case runs.
+Nothing in ctest runs cargo. Both gates do, for a diff under `rust/`:
+`devtools/test.py push` and `pr` run tiers 1 to 3, `cargo test` over every
+member whose graph declares no `links` (found from `cargo tree`, so a new
+link-free crate is gated without being named), then `RUSTDOCFLAGS='-D
+warnings' cargo doc --no-deps` over the same members, in `target/link-free`
+([`docs/testing.md`](../docs/testing.md), "Gates", at the root). One
+feature set serves: no member links a library only through a default
+feature. A commit touching `rust/` runs `devtools/test.py cargo-lint`,
+`cargo fmt --check` and clippy with warnings denied, over the link-free
+members, and so does CI's `lint` job. Tier 4 runs in both
+gates for the crates a diff affects that link (above): `cargo clippy
+--all-targets -- -D warnings` over them in `target/<backend>`, the one
+gate of the workspace lints on those crates, then their tests on a card.
 
-A rented single-GPU cloud VM (a Lambda 1× A100, H100 or A10) runs the CUDA
-devcontainer like the workstation. `devtools/gpu-vm-setup.sh` covers what a
-fresh one is missing and starts the container; `docs/gpu-vm.md` has the
-walkthrough, which instances qualify, and what does not carry over.
+## Design
 
-`devtools/doctor.sh` tells you which of these you have. Run it on the host and
-again inside the container — the difference between the two lists is the point.
-
----
-
-## Layout
-
-```
-rust/                 The Cargo workspace, and the CMake project that builds the
-                      C ABI and kernel libraries its crates link (rust/README.md)
-deps/
-  WarpWraps/          SUBMODULE: the CUDA/HIP layer and its C ABI
-  FelizJueves/        SUBMODULE: the integral-kernel generator. Not built -- its
-                      kernels are emitted by hand and committed under rust/
-data/basis/           BSE JSON basis sets, compiled into the binary
-data/aux_basis/       The density-fitting sets, likewise
-data/sad/             Per-element SAD densities for each orbital set, likewise
-tools/                BSE download, the FelizJueves kernel emitters and the
-                      PySCF reference generators (tools/README.md)
-test/pytest/          The Python tests: the tooling and the generators
-experimental/         Prototypes, each built by hand (experimental/README.md)
-docs/                 Testing, resources, style, design notes and studies
-docker/ .devcontainer/  The image and the containers over it
-devtools/             Container, worktree, gate and doctor scripts
-```
-
----
-
-## Tests
-
-`rust/`'s cargo tests, tiered by what they need (no library, the library, a
-card), and the Python suite under `test/pytest/`. The gates are
-`devtools/test.py push` (what `git push` runs) and `devtools/test.py pr` (the
-gate before a PR); [`docs/testing.md`](docs/testing.md) is how they select,
-how to read a run, and what the nightly adds, and
-[`rust/docs/testing.md`](rust/docs/testing.md) is the cargo side.
-
-```sh
-pytest -m "not slow" -n auto -rs   # the iteration loop
-pytest -n auto -rs                 # everything, as the nightly runs it
-```
-
-**Always pass `-rs` and read the skip list** — a green run on a laptop mostly
-means the GPU cases skipped.
-
----
-
-## Containers
-
-The image is built by `docker/build.sh`, and `.devcontainer/`, driven by
-`devtools/devcontainer.sh`, is the container over it: one per worktree. Use
-**`rebuild`**, not `up`, after editing a `Dockerfile` or `devcontainer.json`:
-`up` reuses the running container and applies none of the change. See
-[`docker/README.md`](docker/README.md) and
-[`.devcontainer/README.md`](.devcontainer/README.md).
-
----
-
-## Basis sets and SAD stamps are build input
-
-`data/basis/*.json` is Basis Set Exchange JSON downloaded by
-`tools/basis/bse_download.py` and **compiled into the binary**: `fb-io-basis`
-`include_str!`s each file, and `resolve_basis("sto-3g")` parses it back out.
-`resolve_basis` takes a **name or a path**, name first, so a basis the build
-does not carry is still read from disk with no rebuild.
-
-Only **spherical** sets can be carried: the parser rejects `gto_cartesian` at
-any l, and walks the whole document, so one Cartesian shell makes the whole
-file unreadable. The Pople sets' d shells are Cartesian (6-31G's from K up,
-6-31G* and 6-31G**'s from Li), so all three are carried relabelled spherical
-(5D) by `tools/basis/cartesian_to_spherical.py`: different bases from the 6D
-ones BSE publishes. Check the harmonic types before adding a set;
-[`data/basis/README.md`](data/basis/README.md) has the detail.
-
-`data/sad/<basis>/<Z>.npy` is every element's atomic density in every carried
-set, written by `rust/tools/sad` (`free-breakfast-sad-stamps`) and compiled in
-by `fb-io-sad`. **Changing `data/basis/` or the atomic SCF means regenerating
-`data/sad/`** — `fb-io-sad`'s bitwise check fails until you do, and each 3d
-element costs minutes in cc-pVDZ/TZ. Commands in
-[`data/sad/README.md`](data/sad/README.md).
-
----
-
-## Tooling
-
-Everything project-specific lives in **`devtools/config.sh`**: the project
-name, which devcontainer variant, worker counts, CPU bounds, marker
-expressions, the doctor lists. Edit that file, not the scripts. `doctor.sh`
-reports what is degraded, `devcontainer.sh` and `worktree.sh` drive the
-containers and worktrees, and `test.py` is the gates.
-
-Formatting is checked, never applied, by a hook: `devtools/format.sh --check`
-runs at commit and in CI's `lint` job, and `devtools/format.sh` fixes the
-drift. Rust is `cargo fmt` and `cargo clippy` (`devtools/test.py cargo-lint`);
-`docs/style.md` is the style of the kernel sources and the Python.
-
----
-
-## Building the C++ tree
-
-The C++ tree under `src/` is retired in favour of
-[`rust/`](rust/README.md). Its last state is the tag **`cpp-final`**, which
-carries its own `docker/`, `deps/` pins and presets, so it stays buildable after
-later image bumps. Building and testing it is **manual only**: no gate and no
-nightly runs it.
-
-```sh
-git worktree add ../cpp-final cpp-final
-cd ../cpp-final && git submodule update --init --recursive
-IMAGE_TAG_SUFFIX=-cpp docker/build.sh cuda      # host side; free-breakfast:cuda-cpp, leaves the current images alone
-devtools/test.py pr --cpp --preset default      # in that checkout, inside that image
-```
-
-The image step is **host-only** (it drives docker, which the container does
-not have) and is not run by any gate. `IMAGE_TAG_SUFFIX` suffixes every tag in
-the chain (`base-cpp`, `cuda-cpp`), so the current `free-breakfast:*` images are
-untouched.
-
----
-
-`CLAUDE.md` is the fuller picture: which duplications are load-bearing, what
-verifies what, and how to read a test run.
+`docs/` holds the design. [`design.md`](docs/design.md) is the questions a
+feature's design answers and where each answer lands; the six beside it
+hold the mechanics: the [programming model](docs/programming_model.md),
+[memory](docs/memory.md), the [GPU layer](docs/gpu_layer.md),
+[testing](docs/testing.md), [diagnostics](docs/diagnostics.md) and
+[documentation](docs/documentation.md).
+The programming model and memory are also rendered as pages on the Pages
+site, under `/design/` beside the API at `/api/`
+([`documentation.md`](docs/documentation.md), "Publishing"); the `.md` is
+the source, and nothing rendered is tracked.
+[`rules.md`](docs/rules.md) is the register of the rules they state, each
+with what checks it. **A new rule is added to the register in the PR that
+states it, with its check or an *unenforced* entry.**
+They describe the finished shape. A module is ported bottom-up from `core`,
+one module per crate, its device code forked with it
+([`gpu_layer.md`](docs/gpu_layer.md), "What the port changes").

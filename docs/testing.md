@@ -1,421 +1,713 @@
-# Testing strategy
+# Rust rebuild: testing
 
-This is the test infrastructure around `rust/` and the Python tooling: the
-gates, how to read their runs, the nightly and its records. `rust/`'s own
-test design, its tiers and what each crate's cases may assume, is
-`rust/docs/testing.md`; this page is the machinery that runs it.
+Testing absorbs contracts. A contract is a check the code carries with it, and
+every test that reaches the code runs that check. The rest of this document is
+where a check lives (tiers), how much of the step DAG a test covers (levels), what
+runs when and how a run holds a card, how a PR's run is chosen from the diff,
+what keeps the tests few, and the checks no unit test provides: regression,
+fuzzing, the C++ boundary's parity checks and sanitizers.
 
-**The C++ tree is not tested from here.** It lives on at the `cpp-final` tag
-(README.md, "Building the C++ tree"), and that tag's own `devtools/test.py pr
---cpp`, configs and containers build and test it, as they did on the day it
-was frozen. Main's gates have no C++ half (#2075): `--cpp` and the options
-that acted on the C++ build are argparse errors, not flags that do nothing.
+The design has one goal throughout: **the most defects caught for the least
+test resource**, where the resource is lines of test code, runtime on a card,
+and maintenance. Every rule below is justified by that trade, and most of
+them come from a cost the C++ tree's `test/` pays today ("What the C++ tree
+teaches", below).
 
-## Gates
+## Contracts are part of the spec
 
-A gate is named by **when it runs**, not by what it contains.
+A function's, type's or module's contract is part of its spec. It is written
+with the [`contracts`](https://crates.io/crates/contracts) crate, as the crate
+already does: `#[debug_requires]`, `#[debug_ensures]`, `#[debug_invariant]`, and
+`#[contract_trait]` on a trait, so that every implementation is held to the
+trait's contract. The attributes keep the tedious checks (shapes agree, an index
+is in range, a matrix is square) out of the function body. The body then says
+what the function does, and the attributes say what it assumes and promises.
 
-| Gate | When | Runs | Budget |
-| --- | --- | --- | --- |
-| `push` | `git push`, by pre-commit's pre-push stage | the Python half when the push touches `.py`, the cargo half when it touches `rust/` (and then not the Python half for those paths). Python: the fast set. Cargo: tiers 1 to 3, then tier 4 of the affected crates (clippy and rustdoc, then their tests on the card) | under 5 min on a busy card |
-| `pr` | by hand before opening a PR; `milestone-run` requires it | Cargo: tiers 1 to 3, then tier 4 of the affected crates (`--all`, every crate's), when `origin/main...HEAD` or the uncommitted tree touches `rust/` (`--only cargo`, whatever it touches). Python: the fast set | under 5 min on a busy card |
-| `nightly` | a timer on this box | everything, unskipped: the whole pytest suite, and the cargo half as `pr --only cargo --all` with its slow cases (#1459) | none; it has the night |
+The rules already in the crate carry over:
 
-**The single-backend rule holds for all three.** A gate runs on one card, and
-which one is printed in its result line. No gate runs both backends unless
-asked. The nightly is **CUDA**, because production numbers are CUDA and
-because an unattended HIP run on the gfx1200 can wedge the card (#477).
-`devtools/cross-backend-check.sh` is the by-hand cover for the other backend:
-a compile of rust/'s kernel libraries through clang `-x hip`, which is the
-one portability hole a single-backend run cannot see. Run it whenever a
-change touches a `.cu`.
+- **A contract is debug-only unless memory safety rests on it.** A
+  `debug_*` contract costs a release build nothing, and
+  `cargo test --release` skips the tests that exist only to trip one. Its
+  always-on form, `#[requires]`, `#[ensures]`, `#[invariant]`, is an
+  `assert!` in every build, and its failing test runs in release too.
+- **The outcome of a GPU call is not a contract.** If a GPU call can fail, it
+  returns a status or a `Result`, and failure is an expected result, not a
+  broken promise. Making it a contract would turn it into a panic.
+- **Which form a check takes follows what rests on it:**
 
-**A path under `rust/` fires the cargo half and nothing else**, whatever it
-is: Rust, a `.cu`, its own CMake project, a doc, its one `.py` (a by-hand doc
-tool). The Rust rebuild is not Python the tree tests (`CARGO_FILES` in
-`devtools/test.py`; `devtools/rust-bindings.py` fires it too, beside the
-Python half, since `fb-device-check` runs it). The cargo half is tiers 1 to 3 of `rust/docs/testing.md`, "What
-runs when", and needs no card: `cargo test`, in debug so every contract is
-on, over the workspace members that build without any native library, then
-`cargo doc` with warnings denied over the same members. The list is not
-written down: a member qualifies when no package in its own `cargo tree`
-(normal, dev and build edges) declares `links`, which `wwr-sys` and every
-kernel library's `-sys` crate do. No member links a library only through a
-default feature (`fb-doc-check` holds that), so one feature set serves. It
-builds in `rust/target/link-free`, prints each test binary's counts, and
-skips, exit 0, where cargo is absent.
+  | Check | Form | Where the reader sees it |
+  |---|---|---|
+  | A caller's precondition only correctness rests on (a basis has shells, a matrix has a row, a predecessor is in the plan) | `#[debug_requires]` | `§ Contracts`, as `Pre-condition - debug` |
+  | A caller's precondition memory safety rests on, a condition on the arguments (the length an `unsafe` copy trusts, an `n²` that must fit a kernel's or BLAS's 32-bit index), its values printed through the value checks | `#[requires]` | `§ Contracts`, as `Pre-condition`; not repeated under `# Panics` |
+  | A safety check on state the body produces partway through, one whose recomputation in an attribute would be long, or a private helper's called once per operand whose message names that operand | a body `assert!` | `# Panics` |
+  | An invariant no caller can break | `debug_assert!` under an `// INVARIANT:` comment | the source alone |
+  | The outcome of a GPU call | a status or a `Result` | `# Errors` |
 
-**Tier 4, the tests on a card, follows once tiers 1 to 3 pass.** It builds
-`rust/`'s own CMake project for the backend of the gate's preset
-(`rust/build-<backend>`, configured the first time), then, in
-`rust/target/<backend>` with `FB_RUST_BUILD_DIR` set, over the affected
-crates that link the library: each changed file's crate and its reverse
-dependents, read from `cargo metadata`, less those whose graph declares
-no `links` (their tests ran in tier 3). A module's `kernels/`
-select its own `-sys` crate and that crate's dependents, `rust/docs/` none, and any other file
-under `rust/` outside every crate selects them all, `clippy.toml` and the
-workspace `Cargo.toml` (its `[workspace.lints]`) among them; `pr --all`
-does too. First `cargo clippy --all-targets -- -D warnings` over those
-crates, before the card is taken: `cargo-lint` (below) cannot build a crate
-that links, so this is the one gate of the workspace lints
-(`undocumented_unsafe_blocks`, `missing_panics_doc`, `missing_docs`,
-`clippy.toml`'s `disallowed_methods`, …) on them. It prints `tier 4 clippy:
-ok (Ns)`, or `tier 4 clippy: FAILED` with the lint's tail, and a failure
-runs no test. Next `cargo doc --no-deps` over the same crates with
-`RUSTDOCFLAGS=-D warnings`, still before the card: the tiers-1-to-3
-`cargo doc` documents only the link-free members, so this is the one gate of
-rustdoc's lints (a broken or redundant intra-doc link, #1593) on the crates
-that link. It prints `tier 4 rustdoc: ok (Ns)`, or `tier 4 rustdoc: FAILED`
-with rustdoc's tail, and a failure runs no test either. Then, holding that
-card, `cargo test` over the same crates, one test thread. A device case is
-declared on the case, `#[ignore = "tier 4: needs a GPU"]`, so a plain
-`cargo test` lists it as ignored with that reason. The gate asks wwr
-(`wwr_get_device_count`, in a child, under the lock) whether it sees a
-device, passes `--include-ignored` only if it does; a case that needs a
-second device, `#[ignore = "tier 5: needs two GPUs"]` on a `tier5_` function,
-runs only if it sees two, and with one is skipped by that name
-(`--skip tier5_`) and listed by a second, build-free `--list` call. After the
-counts it prints one list, `tier 4 skipped N case(s) (<why>)`, every case
-that did not run with its binary and reason, or `tier 4 skipped: none`. No
-device visible is a skip, exit 0; a failing case fails the gate. Where cmake
-is absent, tier 4 is skipped whole with a line saying so.
-`rust/docs/testing.md` "Selecting GPU tiers in cargo" has the rule.
+  A safety check is anything a release build that skipped it could read or
+  write out of bounds through.
+- **A contract carries its values through the value checks.** A
+  contract's message is one string literal, but its condition can be
+  written with `fb_core`'s `le!(a, b)`, `lt!(a, b)`, `eq!(a, b)` and
+  `fits_i32!(x)` (a `>=` is `le!(b, a)`): each is a `bool`, and when false
+  it stores its operands' source text and values for the thread's panic,
+  which `fb_core::log`'s panic hook appends to its one line
+  ([`diagnostics.md`](diagnostics.md), "Panics and profiles"):
+  `Pre-condition of inverse_sqrt violated: count is within data: le! (count, data.len()) [count = 5, data.len() = 4]`.
+  So printing runtime values (`count is 5, but data holds 4`) is no longer
+  a reason a precondition stays an `assert!`:
+  `#[requires(le!(count, data.len()), "count is within data")]`. A body
+  `assert!` remains for three things alone:
+  - a check on state the body produces partway through, which no
+    attribute can see: a value only the body's work yields, not one a
+    function of the arguments recomputes, as `syevd`'s work is held to the
+    `syevd_lwork(n)` it asks the solver again;
+  - a check whose recomputation in an attribute would be long: as a guide,
+    a condition over about 70 characters, or one that needs a loop;
+  - a private helper's check, the helper called once per operand, whose
+    message names that operand (A, B or C), as the BLAS wrappers'
+    `check_*` helpers do, which a contract on the helper cannot.
 
-At commit, a change under `rust/` runs `devtools/test.py cargo-lint`: `cargo
-fmt --check`, and `cargo clippy --all-targets -D warnings`, over the
-link-free members only; CI's `lint` job runs it too. A crate that links is
-linted by tier 4. `rust/Cargo.lock` is tracked, and every one of those cargo
-calls but `cargo fmt` passes `--locked`, so a manifest change committed
-without its lock update fails the gate, loudly, as `uv sync --frozen` does
-for `uv.lock`.
+  A public function that hands its work to a private body owns that
+  body's preconditions on its arguments: they are its contracts, rendered
+  in its `§ Contracts`, even when two public functions share the body and
+  so each carries the same ones (`Stream::upload` and
+  `Pending::and_upload` over the private `Stream::copy`). A helper whose message would be the same from every caller is
+  not the third case but this one.
 
-## Acceptance criteria: one run, a bar from analysis
+  Every product or sum a contract recomputes is checked arithmetic,
+  `fits_i32!(n.checked_mul(n))` (`None` never fits): unchecked, it wraps in
+  a release build and passes. A value check is written only as a whole
+  `&&` term of a contract's condition, never negated, under `||`, in a
+  closure or anywhere else, since a false one that ends in no panic leaves
+  its values for the thread's next.
+- **An `unsafe` block never rests on a debug-only contract.** In a function
+  whose body holds an `unsafe` block, a `debug_requires` on an integer
+  parameter or a parameter's `.len()` is the kind of bound the block may
+  trust, and a release build compiles it out. Either it is always on, or a
+  `// RELEASE:` comment directly above it says what holds the bound in a
+  release build: the body clamps it, the launcher refuses it with a status.
+  The marker is the shape of `// SAFETY:` and `// INVARIANT:`.
 
-This applies to every issue's `## Acceptance`, every test's assertion, and
-every flake fix. Comp-chem packages validate the same way.
+The rules are held by checks, not by review. clippy's `missing_panics_doc`
+fails a public function whose body can panic and whose doc has no
+`# Panics`; it sees a body `assert!`, not a contract. rustdoc renders each
+contract as the item's `§ Contracts` section, so a doc comment never restates
+one, `# Panics` included, and a `debug_assert!` in a body is left for an
+invariant of the function's own making, which no caller can break, with an
+`// INVARIANT:` comment above it saying why. `fb-doc-check`'s
+`tests/contracts.rs` holds both, that a public function's leading
+precondition on its arguments is a `#[requires]` whatever its message (an
+`assert!`, interpolated or not, an `assert_eq!` or `assert_ne!`, or an
+`if … { panic!() }` guard; past any `let` of the arguments, and into the
+private function a body that is one call hands its work to), and
+that a value check appears only in a contract's condition, as a whole
+`&&` term of it;
+clippy's `disallowed_macros` cannot, since a `#[debug_requires]` expands to
+a `debug_assert!` at the contract's own span. Its `tests/source_rules.rs`
+holds that a test tripping a debug contract is
+`#[cfg(debug_assertions)]` and one tripping an always-on contract is not,
+and its `tests/unsafe_contracts.rs` holds the `// RELEASE:` marker.
+`core/host/tests/panic_hook.rs` holds that the hook's line carries a
+tripped value check's operands, at level off on stderr too, and that a
+check which held leaves nothing for the next panic.
 
-- **One run against a fixed bar set by analysis.** The algorithms are
-  deterministic. The only run-to-run variation on a GPU is the order of atomic
-  sums, which is bounded, at about √N·ε. So a bar comes from that bound, a
-  solver tolerance, or a conditioning estimate, written down where the bar is
-  set. It never comes from a spread measured over repeats.
-- **No repeat counts, ever, as acceptance.** That rules out "N consecutive
-  passes", "passes 20 times" and "replay 50×". A pass streak is neither
-  necessary nor sufficient: a race that fails 1 run in 30 passes 20 runs in a
-  row about half the time, and a correct fix needs no streak to show it.
-- **Repeated runs are for diagnosis only.** Rerunning a flaky case until it
-  fails, to capture a failing instance or its input, is legitimate. It
-  belongs in the investigation, and its numbers go in the PR as evidence. It
-  never goes in Acceptance.
-- **A flake fix is accepted like any other fix.** Find the cause by analysis,
-  usually of a captured input. Then assert the fix in one run on that input,
-  for example a unit test feeding the captured matrix, plus the suite that
-  flaked, plus unchanged goldens.
-- **Criteria must be necessary and sufficient.** Drop a check that another
-  check implies, and list what was dropped under "Not gated (implied: …)", so
-  nobody re-adds it. Close any gap where every check could pass on a wrong
-  result.
-- **If the bar can't be met, report the numbers. Never move the bar.**
+A contract's reach is every caller, but its strength is only as good as the
+inputs those callers happen to pass. It complements a dedicated test; it does
+not replace one.
 
-## The entry point: `devtools/test.py`
+A postcondition, `#[debug_ensures]`, earns its place where a function
+promises something about host-side state that its callers or the kernels
+rely on, and no test pins the promise in general, only on the inputs it
+happens to build: a staging's runs tile its records, a push keeps every
+per-shell array in step. It is debug-only, since its failure is a bug in the
+function itself, not a caller's mistake, and it costs one pass over what the
+function built. A device result is not one: the host cannot read it without
+a copy, and its check is a test against a reference.
 
-`devtools/test.py push`, `pr` and `nightly` (#981, #985), and `cargo-lint`.
+## Tiers: where a check lives
 
-```bash
-devtools/test.py push       # what the pre-push hook calls
-devtools/test.py pr         # before a PR
-devtools/test.py nightly    # what the timer calls (#985)
-```
+Push each check to the cheapest tier that can express it:
 
-`devtools/test.py --help` lists every flag. The ones worth knowing:
+| Tier | Catches | Examples |
+|---|---|---|
+| **1. Compile time** | Misuse that should not build | A view borrows its handle, so it cannot outlive it. A host buffer and a device buffer are different types. Dimensions are newtypes (`Nbf`, `Naux`), so they cannot be swapped. `Send`/`Sync` decide which data may cross between workers (the programming model's sharing question, enforced). `const` generics fix angular momentum. |
+| **2. Contract** | Preconditions and invariants the type system cannot express | Shapes agree, an index is in range, a carve meets no live tenant |
+| **3. CPU only** | Logic that touches no device | The step DAG's construction, a dry budget and its packed offsets, config parsing, error codes. The executor runs fake steps on several workers. |
+| **4. Single GPU** | One step's numbers on one device | One J build against a reference. Logical GPUs on one card. |
+| **5. Multi GPU** | What only real separate devices show | Peer transfers, broadcast and reduce across cards, per-device placement |
 
-```bash
-devtools/test.py push --dry-run              # which halves this push would run
-devtools/test.py nightly --dry-run           # the night's phases, nothing run
-devtools/test.py pr --preset hip             # pin a card
-devtools/test.py pr --only cargo --all       # the cargo half, every crate's tier 4
-```
+Each tier down costs more and runs less often. A check that can move up a tier
+should.
 
-- **`push` dispatches on the diff.** It reads the pushed range from
-  pre-commit's `PRE_COMMIT_FROM_REF...PRE_COMMIT_TO_REF` (by hand,
-  `origin/main...HEAD` and, when the tree is dirty, its staged, unstaged and
-  untracked non-ignored files, with a line saying so (#1502); a submodule is
-  its own path, never the files in it), runs the Python half when a `.py`
-  changed and the cargo half when a path under `rust/` did, and runs nothing
-  for a docs-only push. The hook in `.pre-commit-config.yaml` is `always_run`
-  with no `files:` filter, so the dispatch is written down once, in
-  `test.py`. A push of a whole history carries no range, and runs both
-  halves; so does a range git cannot read under the hook (a shallow clone),
-  with a line saying so. By hand, a range it cannot read (no `origin/main`)
-  exits 2 and names the fetch that fixes it.
-- **`pr` runs the fast pytest set** (`FAST_TEST_ARGS` over `PREPUSH_PATHS`,
-  the same set `push` runs), after the cargo half when the branch touches
-  `rust/`. It logs to `.slow-tier-reports/pr-<stamp>-<rev>-<preset>.log` and
-  appends its result line, `test.py pr PASS  rev=…  preset=…  stamp=…`, to
-  `summary.log`. `push`'s cargo half logs to `push-<stamp>-<rev>-cargo.log`.
-  `rev` is `+dirty` when tracked files differ from HEAD (lib.sh `tree_rev`).
-- **The preset names the card.** A `GPU_HIP_PRESETS` name (`hip`) is the HIP
-  card, any other (`default`) the CUDA one; tier 4 builds `rust/build-hip` or
-  `rust/build-cuda` for it. **Report the preset the run resolved to**, not
-  `auto`. `auto` picks the least-loaded live card and prints
-  `gpu: auto -> <preset> (<backend>) [ <each card's load> ]`.
-- **Standard library only.** It is the push hook on the host and in the
-  container, so it must run under a bare `python3`, with neither `.venv` nor
-  `/opt/venv` present. It still finds pytest through `VENV_PATHS` to run the
-  Python half, as the shell tools' `find_tool` does.
-- **`devtools/config.sh` stays the one home of its values.** `test.py` reads it
-  by evaluating it in bash and reading back the variables it needs, so a value
-  is never written down twice, and an environment override (`BUILD_JOBS=8`)
-  still wins as it does for every shell tool.
-- **lib.sh's functions are called, not copied:** `gpu_auto_preset`,
-  `tree_rev` and `gpu_card_mem` run in bash.
-- **The card lock is shared with the shell tools.** `with_gpu_card` in
-  `devtools/lib.sh` holds `flock(1)` locks under `GPU_LOCK_DIR`. `test.py`
-  takes the same files with `fcntl.flock`, which is the same kernel lock, so a
-  `test.py` run and a `kernel-compile-watchdog.sh` run still exclude each other.
+Moving down a tier does not mean a host copy of every kernel. The tree is
+GPU-first. Tier 3 is for code that never needed a device in the first place,
+mainly the DAG, the budget and the packing, not for CPU twins of the GPU steps.
 
-## Reading a gate's run
+Tier 3 is also where the expensive tools pay: fuzzing, mutation testing and
+Miri all run thousands of times per case, and only a case that never touches a
+card can afford that. The more of the layer stays device-free, the more
+of it those tools can reach: `fb_core::pack`, `fb_core_gpu::flow` and a dry
+budget need no card. Miri has not been run on them yet: it needs a
+nightly toolchain the image does not carry.
 
-**A green run means nothing until you know what skipped.**
+## Levels: how much of the DAG a test covers
 
-- Cargo: tier 4 prints every case that did not run, with its reason, in one
-  list after its counts (`tier 4 skipped N case(s) (<why>)`). With no device
-  visible, every device case is in it and the gate still passes: read the
-  list, not the PASS.
-- Python: always pass `-rs`. Without it the suite looks identical on a GPU box
-  and a laptop. Both gates pass it.
-- `FREE_BREAKFAST_FAST_TESTS` makes a slow cargo case return at once
-  (`rust/docs/testing.md`, "Slow cases"); libtest counts it passed, and the
-  `slow cases skipped` line beside each count says so. Both gates set it, and
-  no flag turns it off; `test.py nightly` is the un-skipped run, and it
-  unsets it.
-- **A card can be enumerated and still run nothing**, in which case wwr sees
-  no device and tier 4 ignores every device case. The AMD one wedges with
-  `amdgpu` still bound and the KFD node still listing it, while HIP returns
-  `hipErrorNoDevice`; `devtools/doctor.sh`'s `gpu devices` section reads the
-  PCI device's runtime-PM state and warns rather than reporting the card `ok`,
-  on both sides of the host/container split. The cause is host-side (a reboot
-  fixes it), so believe doctor over the enumeration.
-- **A card can also wedge mid-run** (gfx1200, #477): every process on it
-  spins in a HIP sync and prints nothing. When a gate hangs in a device case,
-  suspect the card before the case, and rerun the gate on the other backend.
+| Level | Covers | DAG terms |
+|---|---|---|
+| **Unit** | One function, type or step | One node |
+| **Integration** | Steps wired together | A sub-DAG: the edges, the fork and the sync |
+| **End to end** | A whole calculation from its config | Traversing the whole DAG |
 
-**The card is held for tier 4's tests**, by the lock files under
-`GPU_LOCK_DIR` (`with_gpu_card` in `devtools/lib.sh` for the shell tools,
-`fcntl.flock` on the same files in `test.py`). A relative `GPU_LOCK_DIR` sits
-under the main checkout and an absolute one is used as given, so a worktree
-container can name the shared directory directly (`GPU_LOCK_DIR=/home/...`)
-rather than climbing to it with `../`. A gate waits, saying so, while
-another run holds the card, and then while the card's VRAM is at or above
-`GPU_FOREIGN_VRAM_PCT`, which is memory held by something that takes no lock.
-Compute load never makes it wait. The two cards never block each other.
+A feature is tested in that order: its nodes first, then their wiring, then the
+whole run. The tiers and levels are independent axes. A unit test of the
+packing is tier 3. A unit test of the J kernel is tier 4.
 
-## The nightly
+**The examples are the end-to-end level.** `cargo test` compiles everything
+under `examples/`, and one case runs each example config through the binary,
+as `cpp-final:test/examples/` does for the C++ tree. An example that stops running is
+then a failed test, not a stale document, and the end-to-end level needs no
+configs of its own.
 
-**Today (#985):** `devtools/test.py nightly`, run on this box by a systemd user
-timer, `devtools/systemd/free-breakfast-nightly@.timer`.
+Two rules keep the levels apart. They answer where the C++ tree's tests spend
+most of their card time:
 
-1. **Check out `origin/main` clean** in `NIGHTLY_WORKTREE`
-   (`.claude/worktrees/nightly` under the primary checkout), after a
-   `git fetch origin`. It is a detached worktree, made on the first night. Each
-   later night resets it: tracked changes and untracked files go, in the
-   submodules too, and ignored files stay, so the build directories are still
-   warm. It never runs in the primary checkout, which may be mid-edit.
-   `--rev` tests another commit.
-2. **Run that checkout's own `test.py`**, so what runs is the code under test,
-   not whatever the primary checkout has. Everything below is that run.
-3. **Run the whole pytest suite**, `slow` included, with no
-   `FREE_BREAKFAST_FAST_TESTS`.
-4. **Run the cargo half** (#1459), as `pr --only cargo --all` runs it but with
-   no `FREE_BREAKFAST_FAST_TESTS`, so the slow cases run
-   (`rust/docs/testing.md` "Slow cases"): tiers 1 to 3, then every crate's
-   tier 4 (its clippy and rustdoc, then its tests on `--preset default`'s
-   card, under its lock; a held card is waited for, never shared).
-   Its counts, per test binary and in total, go to the log beside a
-   `slow cases run` line for each `cargo test`; its totals and the count of
-   tier-4 cases that did not run go onto the summary line, those cases each
-   named with its reason just above it; and every case either `cargo test`
-   reported goes into the record (see "Metrics"). Its failure fails the
-   night.
-5. **Record the run** (see "Metrics"), pass or fail.
-6. **File the night's issue** ("Failures open an issue" below): a failure
-   opens or comments on it, a pass closes it.
+- **A unit test of a node takes its inputs from a fixture, never by running
+  the sub-DAG upstream of it.** A test of the Fock build is handed a density,
+  not an SCF. Small inputs are committed goldens; large ones are computed once
+  (below) and checked against a committed hash. Running the upstream nodes is
+  what the integration level is for, and a unit test that does it retests
+  them for free, which is to say for a card's time.
+- **One cache per test process serves the fixtures that must be computed.** A
+  molecule, its basis and its integrals are built once per binary and shared.
+  In the C++ tree every fixture builds its own, and the static caches that
+  patch this hold device memory across suites, which is how a case that
+  passes alone OOMs in the nightly (#1248). The cache here is one, explicit,
+  and its footprint is a number the binary can print.
 
-It logs to `<primary>/.slow-tier-reports/nightly-<stamp>-<rev>-default.log`,
-with pytest's report in `<log>.results/`, and appends
-`test.py nightly PASS  rev=…  preset=default  mode=nightly  stamp=…  cargo=P/F/I  cargo-skipped=N  metrics=…`
-to `summary.log`, with `issue=…` after it when the night filed one. `cargo=`
-is the cargo half's passed, failed and ignored over both its `cargo test`
-runs (libtest counts a slow case as passed either way; the `slow cases run`
-lines say it ran). `cargo-skipped=` is how many tier-4 cases did not run,
-which is 0 unless wwr saw no device; the `cargo tier 4 skipped:` lines
-printed just above the summary name each. `mode=nightly` names the log
-(`nightly_stale.py` rebuilds its path from it). The exit status is the first
-failing phase's. `devtools/test.py nightly --dry-run` prints the phases and
-what each runs, and fetches and runs nothing. A `--rev` run's summary line
-carries `ref=REF`, so it is never mistaken for the timer's night.
+## The steps' tests
 
-### How to tell it ran
+The step layer ([`programming_model.md`](programming_model.md), "Steps
+on rustflow") is tested at the same tiers and levels, with facilities of
+its own. Most of `fb-steps`' test targets say their tier in their name:
+`*_host.rs` touches no device and is tier 3, `*_device.rs` is tier 4,
+each case `#[ignore = "tier 4: needs a GPU"]`, and a case that needs two
+real GPUs is named `tier5_*` ("Selecting GPU tiers in cargo").
 
-A passing night makes no noise, and neither does a night that never ran: the
-box off at 02:30, the combined devcontainer down, a broken unit (#1120's exited
-127 in 6 ms). The signals, cheapest first:
+| Facility | What it is | What it tests |
+|---|---|---|
+| A dry budget | Setup and budget mode with `Backing::Dry`: every `mem_budget` runs, nothing is allocated, no device is touched | Tier 3. Every length a step asks for, the table, the packed offsets, the locks declared, and each refusal (a step limit under its least, a step that reads one the config left out), on molecules of any size: gly10's whole budget is exact with no card |
+| The NaN fill | `[resources] nan_fill`: the wrapper fills each lease's host and device regions with `0xFF` before `run` | A step that relies on what its scratch held on entry, or reads a region before the copy or kernel that writes it has run, gives NaN instead of a stale right answer |
+| The allocation record | `fb_core_gpu::budget::AllocationRecord`, a `#[global_allocator]` every test binary of the steps installs | A `run` that takes 1 MiB from the plain heap fails the execute, named ([`memory.md`](memory.md), "The budget") |
+| Forced batches | A step limit at its least, or twice it, from the config | Every ring buffer reused many times a pass on a molecule as small as water; the many-batch path against the default run at the energy's bar |
+| A ring of one | `[eri] ring = 1` | The rings' events and waits against the unoverlapped order |
+| Logical GPUs | `[resources] devices = [0, 0]`: two GPU indices on one device | Tier 4. The all-GPU paths without a second card: the device made current in each thread of a fan-out, the lock order across GPUs, the reduction onto gpu0, a ring per GPU. Real GPUs are tier 5 |
+| A negative control | A test-only switch that removes one ordering: the event before the fit (`fb-integrals`' `test-support` feature), the wrapper's step-end sync (`fb-core-gpu`'s `test-support` feature) | That the test for the ordering can fail: under the NaN fill the run without it gives a wrong result, and the first run's with it restored. A control whose failure depends on a race is not kept |
+| Recorded references | The first Rust path's results, run once before its crates were deleted and committed under `steps/tests/data/` with their writer, card and revision (`old_path.json`, `old_path_h2o_*.npy`; `old_path.json` names the writer and its revision) | The steps' energies, S, H and the metric against those recorded values (`recorded_device.rs`) |
+| A replay | `Run::replay` | The same energy from the carried orbitals, and the allocation count unchanged |
+| The executor's width | `[resources] host_task_threads` at 2 and at 8 | The same energy, and no starvation with workers waiting on locks |
 
-- **The summary line**, the newest `test.py nightly` line in
-  `<primary>/.slow-tier-reports/summary.log`.
-- **The `metrics` record**, its `metrics=` commit on the box's local `metrics`
-  branch ("Metrics" below).
-- **systemd, on the host:** `systemctl --user list-timers "$unit.timer"` for
-  the last and next fire, and
-  `journalctl --user -u "$unit.service" --since yesterday` for what it did.
-- **The `nightly` issue**, which is opened only by a night that ran and failed.
+**The bars are fixed by analysis and compared in one run**, as everywhere
+("Correctness"): 1e-9 Eh between two converged energies
+(`energy_tolerance` 1e-10 between two builds, and the commutator's 1e-7,
+whose square bounds a converged energy's distance from the stationary
+point), 1e-10 of the largest element for B between two rings, 1e-12 of
+the largest element for a host-built matrix against the device's.
 
-**The staleness check** (#1127, `devtools/nightly_stale.py`) reads the first of
-these for you. `devtools/doctor.sh` reports it under `nightly`, and
-`test.py push` and `pr` print it as one `WARNING nightly:` line at the end, and
-never fail on it. It warns when the newest timer night, any result, is older
-than `NIGHTLY_STALE_HOURS` (36, `devtools/config.sh`), or is a FAIL, and says
-"no nightly has run here" when there is none but the timer is installed. Lines
-with `ref=`, or the C++ tree's old `run=reduced`, do not count. With no line
-and no timer unit, a VM or another box not meant to run the nightly, it is a
-note, not a warning. On the host, doctor also shows the timer's last and next
-trigger, and the service's last result when it is not `success`; in the
-container there is no systemd user manager, and it says so.
+**A type-level rule's test is its `compile_fail` doctest**, with its
+error code: a `run` that keeps a handle past its guard, a recipe handed a
+step's stream, a download's `Pending` asked for a second upload, a whole
+buffer reached beside its tenant.
 
-- **It reads the primary checkout's** `summary.log`, from any worktree, since
-  that is where the nightly writes it. A worktree's own reports directory holds
-  only its `pr` runs.
-- **A night's time is its log's mtime**, the end of the run, where the log is
-  still there, else its `stamp=` as local time. The host and the container keep
-  different time zones, and the mtime means the same in both.
+## What runs when
 
-### Installing the timer (host only)
+| Run | Tiers | Runs |
+|---|---|---|
+| **PR** (`test.py push`, `test.py pr`) | 1, 2, 3 in full; 4 for the affected crates | `cargo test` of every link-free crate in debug, so every contract is on, and `cargo doc`. Then, over the affected crates that link a library, `cargo clippy --all-targets -D warnings`, `cargo doc --no-deps` with `RUSTDOCFLAGS=-D warnings`, and every test, on the gate's card ("Selecting GPU tiers in cargo", below). |
+| **Nightly** | 4 in full; performance | Every GPU case. A release build, so the timings it records are real ("Performance", below). |
+| **Weekly** | sanitizers, fuzz, mutants, 5 | compute-sanitizer over tier 4. Miri and ASan over tier 3. The fuzzers and property tests with their large case counts. `cargo-mutants` over tier 3. Tier 5 on a multi-GPU VM. |
 
-The timer is a systemd **user** unit on the **host**: the container has no
-systemd user session. The service enters this checkout's **combined**
-devcontainer with `devtools/devcontainer.sh --combined shell -c`, because the
-toolchain lives there. It never starts or rebuilds the container: if it is not
-running, `shell` refuses, naming `up`, and the night fails loudly. Both units
-are templates whose instance is the primary checkout's path, so nothing in them
-names a machine or a user. From the primary checkout, on the host:
+The PR row is what the gates run today. The nightly runs the PR row with
+every crate's tier 4 and the slow cases ("Slow cases", below), in debug on
+the nightly's card (#1459; `docs/testing.md` "The nightly"); its release
+build and timings, and the weekly row, are the finished shape. Rules that
+go with the table:
 
-```bash
-systemctl --user link "$PWD/devtools/systemd/free-breakfast-nightly@.service"
-systemctl --user link "$PWD/devtools/systemd/free-breakfast-nightly@.timer"
-unit="free-breakfast-nightly@$(systemd-escape --path "$PWD")"
-systemctl --user enable --now "$unit.timer"
-loginctl enable-linger "$USER"     # run with nobody logged in
-systemctl --user list-timers "$unit.timer"
-```
+- **The PR gates keep the C++ rule: under five minutes on a busy card.**
+  Tiers 1 to 3 are seconds, so the budget is spent on tier 4, and selection
+  decides how much of it a PR spends.
+- **Debug and release are two runs, not one redundant one.** The PR gate
+  wants every contract on, so it builds debug. The timing records want the
+  code that ships, so the nightly builds release. The same case in both
+  profiles answers two different questions.
+- **A skip is visible, never a silent pass.** A case that does not run says
+  so, in a list the gate prints, as `FBF_REQUIRE_GPU()` and the `[gpu]`
+  lines do today ("Selecting GPU tiers in cargo", below).
+- **One case gets a bounded share of the gate.** The C++ rule is a case past
+  about 1.5 s on an idle RTX 3080 runs in the nightly only, unless it is its
+  family's representative (`cpp-final:test/support/slow_test.h`). The same bar holds
+  here, read from the recorded times, and the nightly flags every case that
+  breaks it. A five-minute budget with no per-case bar is spent by the first
+  case that grows.
+- **A run is one backend.** A build is CUDA or HIP, as today, and a gate runs
+  on one card. The HIP cover is the cross-backend compile check on every PR,
+  and a HIP nightly when that card is up. Production numbers come from the
+  CUDA run, since a bare HIP run has no stall watchdog.
+- **Format and lint are the commit hook's, as for C++ and Python.**
+  `devtools/test.py cargo-lint` (`cargo fmt --check`, and `clippy` with
+  warnings denied) runs beside clang-format, cmake-lint
+  and ruff at commit and in CI's `lint` job. It builds no native library,
+  so its clippy reaches only the link-free members; the crates that link
+  are linted by tier 4 of the gates, which builds the library first
+  ("Selecting GPU tiers in cargo", below).
+  rustfmt's defaults are the style; `docs/style.md` gains a Rust section the
+  first time a rule is needed that rustfmt does not hold.
+- **The lock is the build's, and a stale one fails.** `Cargo.lock` is
+  tracked, and every cargo call of the gates and of `cargo-lint` passes
+  `--locked` (`cargo fmt` alone resolves nothing), so a `Cargo.toml` change
+  committed without its lock update fails the gate rather than resolving
+  that day's crates.io. A lock change affects every crate ("Selection: the
+  workspace graph is the selection graph", below).
+- **A git dependency is pinned once, by its commit.** One that is not on
+  crates.io (rustflow) is written in `rust/Cargo.toml`'s
+  `[workspace.dependencies]` alone, with `rev` its full 40-hex commit,
+  never a `branch` or `tag`, which `cargo update` would move; a member
+  inherits it with `workspace = true` and never names `git` itself. A
+  prototype under `experimental/rust/`, a workspace of its own outside
+  these gates, names the same `rev`, so moving the pin moves or retires
+  every prototype on it. Cargo locks a workspace dependency only once a
+  member depends on it, and the full `rev` is what makes that first lock
+  update deterministic.
+- **A diff under `rust/` fires the cargo half of the gates and nothing
+  else.** `test.py push` and `test.py pr` pick it through the diff dispatch
+  they have for `.py` and C++: any path under `rust/`, its `.cu` files and
+  CMake project included, fires the cargo half and neither of the others.
+  Tiers 1 to 3 run first, over the members whose graph declares no `links`,
+  in seconds and with no card; tier 4 runs
+  only once they pass. A failing half is named in the gate's result line
+  (`failed=cargo`). The root [`docs/testing.md`](../../docs/testing.md),
+  "Gates", has the commands.
 
-- **A first run by hand**, to see it work before it runs unattended:
-  `systemctl --user start "$unit.service"`, then
-  `journalctl --user -u "$unit.service" -f`.
-- **It fires at 02:30** local time (`OnCalendar`). A night missed while the box
-  was off is not caught up at boot (`Persistent=false`).
-- **The service runs a login shell** (`bash -l`), for the `PATH` that finds
-  `npx`, the devcontainer CLI. `TimeoutStartSec=16h` is a backstop only.
-- **Stopping the unit stops the CLI, not the run:** `devcontainer exec` is an
-  attach, and the run carries on in the container.
-- **After editing a unit**, `systemctl --user daemon-reload`. To remove it,
-  `systemctl --user disable --now "$unit.timer"`.
+## Running on a card: the process model
 
-### Failures open an issue
+`cargo test` runs a binary's cases on parallel threads by default. That is
+right for tier 3 and wrong for tier 4: several GPU cases in one process would
+share the card, and the C++ tree measured what sharing costs. The CASSCF case
+takes 2.3 s alone and 158 s beside the exchange suite, and two runs on one
+card OOMed it. So:
 
-**Today (#986):** the nightly's last step, `devtools/nightly_issue.py`, run
-through `gh`.
+- **Each crate's tier 4 is one test binary, run with one test thread.** The
+  cases run serially, in one process, on one card that the run holds whole.
+  That is the C++ gates' model since PR #499: one gtest process per GPU
+  binary, because a process per case paid the device's context init on every
+  case, and that was most of the batch's wall clock. A case may rest on it:
+  the default cap's case reads the card's free memory twice and takes
+  nothing of its own process to have allocated in between. So a by-hand run
+  passes `--test-threads=1` as the gates do; without it a binary's cases
+  share the card and such a case fails (#1988).
+- **Threads within a case are the case's own.** A tier-4 test's plan
+  starts its executor and host pool itself, and they are joined when the
+  plan drops
+  ([`programming_model.md`](programming_model.md), "CPU workers"), so a case
+  leaks no thread into the next. The harness never runs two cases
+  concurrently on a device.
+- **`cargo-nextest`, if adopted, is used for its timeouts, not for its
+  process-per-test default.** The skip list needs no nextest
+  ("Selecting GPU tiers in cargo"), and the image does not carry it. Its per-test timeout is the stall
+  watchdog, and a timed-out case is named, as the `[gpu] hung in <case>` line
+  does today. Its retries stay off: a case that passes on the second try is
+  a flaky case, and a flaky case is a blocker with an issue filed at once,
+  which is the tree's rule for every test failure.
+- **A failure reproduces alone, in one command.** Every failure prints what
+  recreates it: the seed, the shapes, the step and the GPU. The output
+  names the one command that runs that case by itself. A failure that needs
+  the whole batch to reproduce is a shared-state bug, and the one cache per
+  process ("Levels") is the only shared state a binary may hold.
 
-- **A failed night opens an issue** labelled `nightly`, titled
-  `Nightly fails on origin/main`, and creates the label first where the
-  repository has none. When an open `nightly` issue already has that exact
-  title, the night **comments on it instead**, so a failure that persists
-  stays one issue. Open issues are *listed*, not searched: GitHub's search
-  index lags, and the next night must find this one's issue.
-- **The body** carries the summary line, the commit, the host, the **metrics
-  commit** (the record's, on the box's local `metrics` branch), the log's path,
-  the phases that failed, the **failing cases** (the record's `fail` cases),
-  and a **log excerpt**, the log's tail, where a phase says why it stopped.
-  GitHub caps a body at 65,536 characters; the excerpt gives way first.
-- **The next green night comments that it recovered, and closes the issue.**
-  The failure after that opens a new one.
-- **Only a night of `origin/main` files**, by default. A run of another rev
-  files nothing unless given `--issue-title`, so a by-hand `--rev` run never
-  writes to the repository by surprise. A checkout that cannot be made (the
-  fetch, a bad rev) files from the outer half, since no inner half runs.
-- **An issue that cannot be filed fails the night**, as `issue=FAILED` on the
-  summary line, like a record that could not be written: `gh` missing,
-  unauthenticated (it reads `GH_TOKEN`), or refused.
+## Selecting GPU tiers in cargo
 
-**A nightly failure is a blocker,** like any other test failure on main. It gets
-fixed on main first, and any work it paused is rebased onto the fix.
+**A device case says so once, on the case:
+`#[ignore = "tier 4: needs a GPU"]`.** That is libtest's own skip with a
+reason, so no runner, feature or harness is needed to see it:
 
-## Metrics
+- **A plain `cargo test` never runs a device case**, and lists each one as
+  `ignored, tier 4: needs a GPU`, counted as ignored, never as passed. With
+  a card, `cargo test --workspace -- --include-ignored` runs them all, and
+  `cargo test -p <crate> -- --ignored` a crate's device cases alone, each
+  with `--test-threads=1` ("Running on a card: the process model").
+- **`#[ignore]` means "needs a device" and nothing else** in this
+  workspace, so `--include-ignored` runs exactly the device cases beside the
+  rest. A case that needs a second device says
+  `#[ignore = "tier 5: needs two GPUs"]` instead, and its name starts
+  `tier5_`, the name the gates skip it by (below). A doc block that is not a test is fenced `text`, not `ignore`, and a
+  slow case uses the switch of "Slow cases", below.
+- **The gate decides whether a device is there, not each case.** Tier 4
+  (`devtools/test.py push` and `pr`) builds the libraries
+  ([`README.md`](../README.md), "Build and test") for the backend of the
+  card it holds, then, under that card's lock, asks wwr
+  itself (`wwr_get_device_count`, in a child process) whether it sees a
+  device. Only then does it pass `--include-ignored`. Either way it prints
+  one list of every case that did not run, each with its binary and
+  reason, after the counts; with the card the list is `none`.
+- **A device case run with no device fails loudly.** Its first create
+  aborts ([`diagnostics.md`](diagnostics.md), "Allocation is a
+  planning-time error"), so a by-hand `--include-ignored` on a device-less
+  machine is a crash, never a pass.
+- **A case that re-runs its own binary as a child** (an abort case)
+  passes `--include-ignored` to the child, whose case is ignored too, and
+  checks the child's stdout says `running 1 test`: a name that matches
+  nothing, after a rename, runs no test and exits 0.
 
-**Today:** `devtools/metrics.py` (#982), the recorder, and
-`devtools/test.py nightly` (#985), which records every night as `nightly`.
+The tier 4 the gates run is every test, device cases included, of the
+crates the diff affects that link the library (a member whose default
+graph declares no `links` has no device case to run, and its tests ran in
+tier 3): each changed file's crate and its reverse dependents through any
+edge, read from `cargo metadata`, in debug and on one test thread. The
+hand-written path rules of "Selection" below are in `devtools/test.py`:
+a module's `kernels/` affect its `-sys` crate (`rust/<module>/sys/`) and
+so that crate's reverse dependents, `docs/` and
+`README.md` only `fb-doc-check`, `examples/` only `fb-steps`
+(whose tests run them through the binary), and any other file outside
+every crate the whole workspace (`clippy.toml` and `Cargo.toml` among
+them, so a lint-config change lints every crate that links). `pr --all`
+runs every crate's tier 4.
 
-Every night appends one JSON record, on one line, to the orphan branch
-`metrics`. The branch shares no history with `main`, never appears in a diff,
-and is never merged. It is written through its own worktree by `test.py`,
-never by hand. Records go into one file per month, `runs/YYYY-MM.jsonl`
-(the month the run started), so no single file grows without bound.
+Before those tests, and before the card is taken, tier 4 runs `cargo
+clippy --all-targets -- -D warnings` over the same crates, in the same
+target directory and environment. It is the only gate of the workspace
+lints on a crate that links, since `cargo-lint` builds no library; a lint
+error is a `tier 4 clippy: FAILED` line and runs no test. Then `cargo doc
+--no-deps` over them with `RUSTDOCFLAGS=-D warnings`, the only gate of
+rustdoc's lints (a broken intra-doc link) on a crate that links, since the
+tiers-1-to-3 `cargo doc` documents only the link-free members; a failure is
+a `tier 4 rustdoc: FAILED` line and runs no test either.
 
-- **The worktree** is `METRICS_WORKTREE` in `devtools/config.sh`,
-  `.claude/worktrees/metrics` under the primary checkout, so every worktree
-  records through the one copy. The first record makes it: on the local
-  `metrics` branch, else one tracking `origin/metrics`, else a new orphan.
-  `git worktree add` writes under the common git directory and into the new
-  worktree, and never into `main`'s tree or index.
-- **The branch is local to this box.** Nothing pushes it yet.
-- **`host` is the machine, not the hostname** (`host_name` in `metrics.py`):
-  `METRICS_HOST` in `devtools/config.sh` when set, else the board's vendor and
-  name from `/sys/class/dmi/id` (`board_vendor`, `board_name`; else
-  `sys_vendor`, `product_name`), else the hostname where there is no DMI. The
-  hostname inside the devcontainer is the container's id, which changes at
-  every `rebuild` (#982's first record carries one), and `/etc/machine-id`
-  there is the image's. DMI is world-readable in the container and reads the
-  same as on the host, so every record from this box carries one name, through
-  rebuilds and from either side, with nothing passed in. Two machines with the
-  same board would share it, which is why `METRICS_HOST` exists; set it on a
-  cloud VM, whose DMI names only its instance type.
-- **A record is committed with `git commit-tree` and `git update-ref`**, not
-  `git commit`: the hooks in the common git directory are `main`'s
-  pre-commit hooks, which have no config on a data branch. Two runs
-  appending at once are serialised by `metrics.lock` in the common git
-  directory.
-- **Where the cases come from:** pytest writes `--junitxml`
-  (`junit_family=xunit1`, which carries each case's file) into
-  `<log>.results/` beside the night's log, and the cargo half reads its cases
-  from each `cargo test`'s own output.
+**Tier 5 needs a second device, and extends the same rule.** Its case
+says `#[ignore = "tier 5: needs two GPUs"]` on a function named
+`tier5_...`, and `fb-doc-check` holds the pair both ways. The probe's count
+decides it: with two devices or more, `--include-ignored` runs it beside
+the device cases; with one, tier 4 adds `--skip tier5_`, and a second,
+build-free `cargo test -- --list --ignored tier5_` names the cases that
+filter left out, each listed in the skip list as `tier 5: needs two GPUs,
+one visible`; with none, it is ignored with its reason like every device
+case. So a one-card machine skips it visibly and never fails it. The
+weekly tier-5 run on a multi-GPU VM is not built ("What runs when").
 
-A record, schema version 1:
+## Slow cases
 
-| Field | Meaning |
-| --- | --- |
-| `schema` | `1` |
-| `kind` | `nightly`. The series also holds the C++ tree's `weekly` (its clean-build night) and `manual` (`test.py pr --record`) records |
-| `started`, `finished` | UTC, ISO 8601 |
-| `host` | the machine (`METRICS_HOST`, else its board from DMI); comparisons only ever use one host's records |
-| `commit` | the full SHA that was tested |
-| `backend`, `preset` | as the gate printed them |
-| `gpu` | `name`, `driver` (version), `vram_mib`; `null` where the vendor tool cannot say |
-| `toolchain` | `clang`, `cmake`, and `nvcc` or `hipcc`: versions, the compilers' read from `rust/build-<backend>`'s own configure |
-| `build` | `null`. The C++ tree's records carried its build here: `mode`, `launcher`, `jobs`, `seconds`, and a clean build's per-file `files` |
-| `cases` | per test case: `name` (the pytest node id, or for a cargo case its binary's package and source and the libtest path, `fb-core-arena tests/plan.rs::case`), `binary` (`pytest`, or `cargo <package> <source>`, a doc-test's `cargo <crate> doc-tests`), `status` (`pass`, `fail`, `skip`; a cargo case reported ignored is `skip`), `seconds` (`null` for a cargo case: libtest's stable output times no case). From pytest's JUnit XML and the nightly's cargo tests (libtest's output, each binary's package from the compiler-artifact messages of `--message-format=json-render-diagnostics`). The C++ tree's records also carry its gtest cases, with their `slow` |
-| `result` | `pass` or `fail` |
+**A slow case reads `FREE_BREAKFAST_FAST_TESTS`, the C++ half's switch,
+and returns at once when it is set** (non-empty and not starting with
+`0`, as `FBF_SKIP_IF_FAST_TESTS()` reads it). The gates set it for both
+cargo test runs, tier 3 and tier 4, whatever the caller's shell exported,
+and say so on a `slow cases skipped` line beside each one's counts. Unset,
+a case runs in full, so what runs the slow cases is any `cargo test` without
+the switch: `cargo test -p <crate>` by hand, and the nightly's cargo half
+("What runs when"), which clears it and says so on a `slow cases run` line. It is the C++ rule's case, past about 1.5 s
+outside its family's representative, and it carries the reason in the
+case. A case reads the switch through a function named `fast_tests`, and
+the list below names every case that calls it and nothing else, each
+item's case its first name after the crate, which `fb-doc-check`'s
+`doc_lists.rs` holds both ways:
 
-**Only this box's records form a timing series.** Times from different
-hardware are not comparable, so every record carries its host, and anything
-that reads the series filters on it.
+- `fb-io-sad`'s `baked_matches_computed_through_argon`, every element
+  through argon in every compiled-in set against the atomic SCF;
+  `baked_matches_computed_for_hco` is its fast representative.
+- `fb_core_gpu::device`'s `trsm_matches_a_host_solve`, the guard's triangular
+  solve at order 512 in four side, triangle and operation cases against
+  substitution on the host, most of its time the library's first load of
+  each gemm; `cholesky_matches_a_host_factor`, whose panels are the right,
+  transposed case, is its family's representative.
+- `fb-steps`' `benzenes_x_matches_the_hosts_inverse_square_root_of_s`,
+  the orthogonalizer's X for benzene in cc-pVDZ against the host's
+  S^(-1/2), most of its time the solver library's first load in a fresh
+  plan; `waters_x_matches_the_hosts_inverse_square_root_of_s` is its
+  family's representative.
+- `fb-steps`' `gly10s_host_steps_pass_the_allocation_record`, the four
+  host steps of gly10 in cc-pVDZ / cc-pVDZ-JKFIT (734 AOs, 3606 aux
+  functions) under the allocation record, most of its time the metric's
+  host build, twice; `benzenes_host_steps_pass_the_allocation_record` is
+  its family's representative.
+- `fb-steps`' `benzenes_and_ethylenes_energies_match_the_old_paths`,
+  benzene's and ethylene's DF-RHF from the steps against the old Rust
+  path's recorded energies, a full SCF run each;
+  `waters_energy_matches_the_old_paths` is its family's representative.
+- `fb-steps`' `the_default_threshold_keeps_benzenes_energy`
+  (`tests/schwarz_device.rs`), benzene's DF-RHF at the default `[eri]
+  schwarz_threshold` against 0 on the step layer, two full SCF runs;
+  `eri_device.rs`'s
+  `the_screen_zeroes_only_columns_under_the_threshold_on_benzene` is its
+  family's representative.
 
-Recording the toolchain and the driver means a step in a series is either a
-code change or a recorded environment change, never a mystery.
+libtest has no skipped state, so a returned case counts as passed; the
+gate's line, not the count, is what says it did not run. `#[ignore]` is
+not used for this: tier 4 passes `--include-ignored`, so it would run
+every slow case beside the device ones.
 
-## What stays out of scope
+## Selection: the workspace graph is the selection graph
 
-- **`.github/workflows/ci.yml`** runs lint, `cargo-lint` and the fast pytest
-  tier. Nothing server-side builds rust/'s CMake project or runs a device
-  test: getting the toolchain image and a card onto a runner is its own
-  project.
-- **A HIP nightly**, and the sanitizers on a schedule (`rust/docs/testing.md`
-  has the planned weekly run).
+The gates run only what the diff can have broken. The C++ tree tried this and
+could not: **#988** replayed 50 merged PRs against a dependency graph built
+from the module scanner's `.ddi` files, the header deps and the CMake File
+API, and the median PR still selected 73% of the fast GPU batch. The one
+representative per family that the gate runs instead costs 53% for every PR.
+The causes were structural, not the tool's:
+
+- **Adding a file touched a `CMakeLists.txt`, which ran everything.** 17 of
+  the 23 run-everything PRs were there only for that.
+- **Umbrella imports flattened the graph.** `free_breakfast.core` is imported
+  by 154 of the 157 GPU test files, and `pipeline.config` by 48.
+
+Rust removes the first cause and makes the second a design decision, so the
+decision is written down here:
+
+- **A crate boundary needs a reason, and a kernel's GPU tests live in the
+  crate that wraps it.** Cargo's unit of build and test is the crate, so
+  the crate graph is the only graph a selector can read, and "the affected
+  crates' tier-4 tests" is then exactly the set to run. A boundary is worth
+  its manifest only when one of three things differs across it: the link
+  footprint (link-free against linking `wwr-sys` or a kernel library, or a
+  `links` key of its own), the `unsafe` status
+  ([`programming_model.md`](programming_model.md), "Capabilities are
+  enforced by lints"), or a clearly different set of dependents, so that a
+  change on one side selects tests the other side would not. Dependents
+  are counted as the gate selects, over every edge; where a pair the gate
+  selects together builds apart, because one side's other dependents take
+  it only as a test fixture, they are counted over normal edges. A fourth
+  reason belongs to test-only members alone, which depend on no member and
+  have no dependents: being selected by different paths, the files outside
+  any crate that `devtools/test.py`'s path rules give each. Otherwise the
+  code is a module of its neighbour: a boundary none of these crosses
+  buys no selection, and costs a manifest, an edge and a name. A module
+  declaration lives in a `.rs`, so adding a file touches no build file.
+  Adding a dependency touches one `Cargo.toml`. A `Cargo.lock` change
+  affects everything, which is honest. The tree is that workspace, its
+  directories mirroring the C++ tree's `cpp-final:src/` ([`README.md`](../README.md), "What is
+  here").
+- **No umbrella crate.** No prelude, no crate that re-exports the tree. `core`
+  is split so that a crate which only logs does not depend on the handle
+  types, and no crate that depends on them re-exports the logging macros,
+  which would offer it as a way to log. An edge that exists for convenience costs every PR that touches its
+  target, forever.
+- **The graph is tested.** A tier-3 test reads the package graph with
+  [`guppy`](https://crates.io/crates/guppy) and fails when a crate's reverse
+  dependents pass a bar, except the few crates the test names as allowed to
+  be global. The bar is two thirds of the other members, and the global
+  crate is `fb-core`
+  (`doc_check/tests/umbrella.rs` derives the number from the
+  distribution). A flattening then shows up in the PR that causes it, not in a
+  replay a year later. `doc_check/tests/workspace_graph.rs` holds a table
+  of each member's reason for its boundary, and fails a member without
+  one, a claim the graph or the sources do not bear out, and two members
+  of one directory family alike in link footprint, `unsafe` status and
+  dependents.
+- **The selector is [`determinator`](https://docs.rs/determinator/) over
+  `guppy`**, which marks the packages a git diff affects. Two of its rules
+  matter here. A changed file that lies in no package marks everything
+  changed unless a path rule covers it, and it does not read a build script's
+  `rerun-if-changed`, so the kernel library that a `-sys` crate's `build.rs`
+  links needs a path rule mapping its sources under `rust/<module>/kernels/`
+  to the crate that wraps them. Those rules are the one hand-written part of
+  the graph, kept in `devtools/test.py` until determinator replaces it, and
+  the graph test above checks them against `rust/`'s layout.
+- **Representatives are the fallback, not the gate.** Where selection cannot
+  place a change (a tool, a shared fixture, the kernel libraries' CMake
+  project), the run is every crate's representatives, as today. Selection runs more, never
+  fewer.
+- **The claim is replayed before it is believed.** Per-case times are recorded
+  from the first commit, to the metrics branch as the C++ gates record theirs,
+  so that #988's replay can be repeated over this tree's merged PRs with the
+  same bar: the median PR's selection costs at most half the fast GPU batch.
+  Until that replay passes, the gate is the representatives.
+
+## Redundancy
+
+A test earns its place by catching a defect no other test catches. The rules:
+
+- **A test's doc comment names the defect it alone catches.** If that sentence
+  cannot be written, the test is folded into the one that already catches it.
+- **Doc examples are tests** (`cargo test` runs them), so a `tests/` case that
+  only shows an API call again is deleted.
+- **No host and GPU twins.** The C++ tree builds a host and a GPU binary per
+  directory and places each case by hand (#1037 is the lint for the ones
+  placed wrong). Here a case's tier is declared once, on the case.
+- **Redundancy is measured, not argued.**
+  [`cargo-mutants`](https://mutants.rs/) mutates the code and records which
+  tests kill each mutant. A test whose killed set is a subset of another's is
+  redundant by construction, and a surviving mutant is either a test to add or
+  code that nothing needs. It runs weekly over tier 3; a mutant round over a
+  GPU tier would take days, which is one more reason the DAG and the
+  budget stay device-free.
+- **Coverage is a guide, never a bar.** `cargo-llvm-cov` says which lines no
+  test reaches, which is where to point the mutants first. A coverage
+  percentage as a gate buys tests that reach lines without checking them.
+
+### What the C++ tree teaches
+
+The numbers at the commit this document was written against (a66eeffc,
+November 2026):
+
+| | Lines | Cases |
+|---|---|---|
+| Hand-written `src/`, generated kernels excluded | 110,725 | |
+| `test/` | 119,459 | 1,594 gtest, 369 pytest |
+| Cases behind `FBF_SKIP_IF_FAST_TESTS()` | | 273, in 82 files |
+| Cost of one representative per family | | 53% of the fast GPU batch |
+
+Test code outnumbers the source it tests. That alone proves nothing, but the
+habits behind it cost card time on every run: fixtures that rebuild their
+inputs, step tests that rerun the steps before them, host and GPU binaries
+that each need their own placement, and a selection that cannot beat 53%
+because the graph is flat. Each rule above is one of those habits, refused.
+
+## Regression
+
+### Correctness
+
+Results are compared against references (PySCF, using the same approximation,
+such as density fitting over the same aux basis) at fixed tolerances
+derived by analysis. Each comparison is one run, and the tolerance is never
+loosened to make a test pass. A reference value is committed with the
+reference's version and the command that produced it, so it can be regenerated
+and the diff reviewed.
+
+#### Reference data
+
+- **Goldens live beside the crate that reads them**, small enough to commit.
+  A large reference is generated by a script under `tools/`, and the test
+  holds its hash and the command, so it is one run away.
+- **The reference's version is pinned.** PySCF comes from `uv.lock`, like
+  every Python dependency, so a golden regenerated on another machine is the
+  same golden.
+- **The reference and the tree compute the same thing.** PySCF's built-in
+  basis sets differ from the tree's BSE JSON in contraction, so a comparison
+  loads the tree's JSON into PySCF rather than naming the set. The
+  contraction norms are not renormalized, so an AO-basis comparison goes
+  through the overlap (D S D, not D). The constants are the tree's
+  (CODATA 2018). Each of those cost the C++ tree a round of debugging a
+  "wrong" result that was a different calculation.
+
+### Determinism and placements
+
+The step DAG promises the same answer on one GPU and on several, within
+a tolerance its analysis fixes; bitwise across GPU counts is not promised,
+even where every reduce is ordered. That promise is a test here:
+
+- **One GPU against many.** At tier 4 the many are logical GPUs on one
+  card; at tier 5 they are cards. The comparison is at the bar the step's
+  analysis fixes, never one loosened to fit.
+- **Seeds are fixed and printed.** A test that draws random shapes or data
+  seeds its generator from a constant, or from a value it prints on failure.
+- **Atomics do not loosen a bar.** A result that varies run to run because a
+  kernel reduces with atomics meets the bar its analysis fixed, or the kernel
+  gets an ordered reduce. The bar is never raised to make the variation fit.
+- **A bitwise bar holds within one process.** A library may choose its
+  kernel once per process, and not the same one in every process: on the
+  gfx1200, hipBLASLt has no tuned kernel for a small `dgemm` shape (the
+  spherical transform's `58 × 58 × 65` with A transposed), falls back to
+  the kernels whose predicates match, two that round differently, and takes
+  one or the other from one process to the next, with nothing but a log
+  setting changed (#1575; the RTX 3080's cuBLASLt picks one kernel every
+  time). So two runs, two GPU counts or two versions of a step are compared
+  bitwise by running both in one process; a result held across processes,
+  as a committed value or another run's, meets a bar fixed by analysis.
+
+### Performance
+
+- **Time.** Each step's host times are recorded per run in `timing.json`
+  with no code in the step ([`diagnostics.md`](diagnostics.md), "Timing
+  and profiling"). The nightly, built in release, is to write them to the
+  metrics branch keyed by host, card, step and molecule, and to flag a step
+  that passes a fixed fraction over its rolling median on that key; a PR
+  run never times anything, since it is a debug build on a shared card.
+- **Memory is a tier-3 number.** A run allocates nothing, so a plan's
+  budget table is what it holds, and a dry budget computes it with no card
+  (`steps/tests/steps_host.rs`'s gly10 case holds it exact). A change that
+  grows it is a diff in the PR, read in review.
+
+## Fuzzing
+
+The best fuzz target in the tree is the packing (`fb_core::pack`). It is
+pure, CPU-only, and its invariant is short to state: two steps' scratch
+regions share bytes only if the DAG orders them. Its tests draw random
+DAGs and check every overlapping pair against reachability, a
+[`proptest`](https://crates.io/crates/proptest)-shaped property: a few
+hundred cases per PR, and many more weekly once a weekly run exists.
+
+[`cargo-fuzz`](https://rust-fuzz.github.io/book/) (libFuzzer, nightly only)
+fits the parsers: the TOML config, the basis JSON, the status `TryFrom`, and
+the compatibility layer's types as they arrive from C. It runs weekly, with
+the corpus committed so a crash reproduces as a plain test.
+
+Kernels do not fuzz. A kernel run is milliseconds on a card, so a campaign of
+thousands is not a fuzz, and the invariants of an integral are its reference
+values. The equivalent at tier 4 is a property test over a handful of random
+shapes against the reference, with the shapes' seed printed on failure.
+
+## The C++ boundary
+
+The layer between Rust and the kernels ([`gpu_layer.md`](gpu_layer.md)) is
+tested at the cheapest tier that can see each of its promises:
+
+- **Shared types match, at tier 1.** Every `#[repr(C)]` mirror of a header
+  type carries `const` assertions of its `size_of`, `align_of` and each
+  field's `offset_of`, and the C++ side has the matching `static_assert`s.
+  A layout that drifts does not build on either side.
+- **The status lists match, at tier 3.** Rust's launch statuses are
+  generated from the C header's, and the test that regenerates the bindings
+  fails on a difference, so neither side can add a code the other lacks. A
+  value Rust does not know is an error, and that path has a test that sends
+  one.
+- **Bindings do not drift.** The bindings are committed
+  ([`gpu_layer.md`](gpu_layer.md), "Build"), so a reviewer sees a changed
+  signature in the diff, and a tier-3 test regenerates them and fails on a
+  difference.
+- **Each wrapper's workspace query is checked against its kernel.** A
+  `*_workspace_bytes(dims)` that under-reports is an out-of-bounds write that
+  compute-sanitizer finds weekly; a tier-4 test that hands a wrapper exactly
+  the bytes it asked for, under `memcheck`, finds it the week it is written.
+- **The wrappers' own refusals are tested from Rust.** An angular momentum the
+  kernels do not cover must come back as `ErrorKind::Unsupported` through the
+  whole stack, not as a launch failure.
+
+## Sanitizers
+
+The C++ tree has both sanitizers in `docker/compose.yaml` and neither on a
+schedule. Here they are weekly from the start.
+
+- **compute-sanitizer is a launcher**, so it wraps a cargo test binary as it
+  wraps a ctest one. `CARGO_TARGET_<triple>_RUNNER` is the counterpart of
+  `CMAKE_TEST_LAUNCHER`, and two of the C++ tree's lessons carry over:
+  `--error-exitcode=1` is load-bearing, since the tool exits 0 by default
+  with errors reported, and a flag the runner silently ignores is a run that
+  checked nothing. `memcheck` is the weekly run over tier 4. `racecheck`
+  sees only shared-memory races and is far slower, so it and `initcheck` and
+  `synccheck` run on demand over a named case. HIP has no counterpart; the
+  cross-backend compile check stays its cover, as today.
+- **ASan on Rust is not yet stable.** `-Zsanitizer=address` is nightly only;
+  a Tier 2 target that lets a stable compiler use it has merged, and the
+  [stabilization](https://github.com/rust-lang/rust/pull/123617) is open.
+  Its reach also shrinks by design: the C++ launch wrappers never allocate
+  ([`gpu_layer.md`](gpu_layer.md)), so host-side memory errors can
+  only be in their argument handling, and device-side errors are
+  compute-sanitizer's. `ASAN_OPTIONS=protect_shadow_gap=0` carries over,
+  because the shadow gap's collision with the driver's address reservation
+  is the driver's, not the language's.
+- **Miri is the sanitizer for unsafe Rust.** It runs tier-3 tests under an
+  interpreter that catches undefined behaviour in `unsafe` code. It cannot
+  cross FFI, so every wwr call is out of its reach, and that is the right
+  division: Miri for the budget's and the device wrappers' host-side unsafe code, ASan for the C++ side,
+  compute-sanitizer for the device.
+
+## Open questions
+
+- **Tier 5 on this box.** The two cards here run different backends, so no
+  single build sees two devices. Can logical GPUs on one card stand in for
+  most of tier 5, with true multi-GPU tested only on a multi-GPU VM?
+- **Determinator's path rules.** The rules that map a kernel library's
+  sources to the crate that wraps them are hand-written. The graph test
+  catches a stale one (a `kernels/` no rule covers or no `-sys` crate wraps,
+  a rule naming a file or crate that is gone); who regenerates them when a
+  module is added?
+- **ASan on stable.** Adopt the Tier 2 target now, or wait for the
+  stabilization and run ASan on nightly Rust until then?
+- **The mutant bar.** What kill rate does a crate need, and is a surviving
+  mutant a test to add or code to delete? The first mutant rounds decide.
