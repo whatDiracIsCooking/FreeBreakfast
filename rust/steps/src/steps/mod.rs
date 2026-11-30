@@ -31,12 +31,14 @@ macro_rules! solver_flag {
 }
 
 pub mod core_hamiltonian;
+mod diis;
 pub mod eri;
 pub mod guess;
 pub mod localization;
 pub mod metric;
 pub mod orthogonalizer;
 pub mod overlap;
+mod roothaan;
 pub mod scf;
 mod scf_open;
 
