@@ -14,90 +14,19 @@
 
 #![allow(
     clippy::disallowed_methods,
-    reason = "a test's own device buffers, outside any plan, and its read back on the host: the harness waits, not a task"
+    reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
+mod common;
+
 use std::path::{Path, PathBuf};
 
-use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, ScopedDevice, Stream,
-};
+use common::{SENTINEL, device, filled, ledger, pinned, read, refusal};
+use fb_core_gpu::device::Stream;
 use fb_integrals_sys::{check_library, three_center_spherical_class};
-use wwr_sys::wwr_status::WWR_STATUS_SUCCESS;
 
 /// The class the reference holds.
 const CLASS: (i32, i32, i32) = (1, 2, 2);
-/// The bytes a buffer is filled with to see whether anything wrote it.
-const SENTINEL: u8 = 0xA5;
-
-/// Device memory from `wwr_malloc`, freed on drop.
-struct Dev<T> {
-    ptr: *mut T,
-    len: usize,
-}
-
-impl<T> Dev<T> {
-    fn new(len: usize) -> Dev<T> {
-        let _current = ScopedDevice::new(0);
-        let mut ptr: *mut std::ffi::c_void = std::ptr::null_mut();
-        // SAFETY: writes one pointer through a valid local.
-        let status = unsafe { wwr_sys::wwr_malloc(&mut ptr, len.max(1) * size_of::<T>()) };
-        assert_eq!(status, WWR_STATUS_SUCCESS, "wwr_malloc");
-        Dev {
-            ptr: ptr.cast(),
-            len,
-        }
-    }
-}
-
-impl<T> Drop for Dev<T> {
-    fn drop(&mut self) {
-        // SAFETY: allocated in `new`, freed once; every test syncs its
-        // stream before its buffers drop.
-        let status = unsafe { wwr_sys::wwr_free(self.ptr.cast()) };
-        assert_eq!(status, WWR_STATUS_SUCCESS, "wwr_free");
-    }
-}
-
-// SAFETY: `len` elements of device memory on device 0, live until the drop,
-// which each test reaches only after syncing the stream that used it.
-unsafe impl<T> DeviceSlice<T> for Dev<T> {
-    fn as_ptr(&self) -> *const T {
-        self.ptr.cast_const()
-    }
-    fn len(&self) -> usize {
-        self.len
-    }
-}
-
-// SAFETY: as above; a test hands it to one call at a time.
-unsafe impl<T> DeviceSliceMut<T> for Dev<T> {
-    fn as_mut_ptr(&mut self) -> *mut T {
-        self.ptr
-    }
-}
-
-/// Host memory a test owns, handed to a copy by value.
-struct Host<T>(Vec<T>);
-
-// SAFETY: the vector's elements, live while the value is and reached only
-// through it; one never dropped is never freed.
-unsafe impl<T> HostSlice<T> for Host<T> {
-    fn as_ptr(&self) -> *const T {
-        self.0.as_ptr()
-    }
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-}
-
-// SAFETY: as above.
-unsafe impl<T> HostSliceMut<T> for Host<T> {
-    fn as_mut_ptr(&mut self) -> *mut T {
-        self.0.as_mut_ptr()
-    }
-}
 
 fn data(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -136,30 +65,19 @@ fn reference() -> Reference {
     }
 }
 
-fn upload<T: Copy>(stream: &Stream, host: Vec<T>) -> Dev<T> {
-    let mut dev = Dev::new(host.len());
-    let uploaded = stream.upload(&mut dev, Host(host)).expect("the upload");
-    drop(uploaded.sync().expect("the sync"));
-    dev
-}
-
-fn download<T: Copy + Default>(stream: &Stream, dev: &Dev<T>) -> Vec<T> {
-    let host = Host(vec![T::default(); dev.len]);
-    let host = stream.download(host, dev).expect("the download");
-    host.sync().expect("the sync").0
-}
-
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn equals_the_experiments_output_on_water() {
     check_library().expect("the library is the bindings'");
     let r = reference();
+    let ledger = ledger();
+    let budget = ledger.budget("test");
     let stream = Stream::new(0);
-    let d_records = upload(&stream, r.records.clone());
-    let d_aux = upload(&stream, r.aux.clone());
-    let cells = Host(r.cells.clone());
-    let mut d_cells = Dev::new(cells.0.len());
-    let mut eri3 = Dev::<f64>::new(r.n_col * r.n_aux);
+    let d_records = device(&budget, &stream, &r.records);
+    let d_aux = device(&budget, &stream, &r.aux);
+    let cells = pinned(&budget, &r.cells);
+    let mut d_cells = budget.device::<i32>(0, r.cells.len());
+    let mut eri3 = budget.device::<f64>(0, r.n_col * r.n_aux);
     stream.zero(&mut eri3).expect("the zero");
     let cells = three_center_spherical_class(
         &stream,
@@ -176,8 +94,8 @@ fn equals_the_experiments_output_on_water() {
     )
     .expect("the launch");
     let cells = cells.sync().expect("the sync");
-    assert_eq!(cells.0, r.cells, "the cells come back as they went");
-    let got = download(&stream, &eri3);
+    assert_eq!(cells[..], r.cells[..], "the cells come back as they went");
+    let got = read(&budget, &stream, &eri3);
     let max = r.eri3.iter().fold(0.0f64, |m, v| m.max(v.abs()));
     let worst = got
         .iter()
@@ -191,42 +109,30 @@ fn equals_the_experiments_output_on_water() {
     );
 }
 
-/// The panic message of `f`, which must panic.
-fn refusal(f: impl FnOnce()) -> String {
-    let payload = catch_unwind(AssertUnwindSafe(f)).expect_err("the call is refused");
-    payload
-        .downcast_ref::<String>()
-        .cloned()
-        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
-        .unwrap_or_default()
-}
-
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_short_slice_or_a_stray_cell_is_refused_before_anything_is_enqueued() {
     let r = reference();
     let (n_rec, n_aux_rec, n_cell) = (r.records.len() / 11, r.aux.len() / 5, r.cells.len() / 6);
     let (n_col, n_aux) = (r.n_col, r.n_aux);
+    let ledger = ledger();
+    let budget = ledger.budget("test");
     let stream = Stream::new(0);
-    let records = upload(&stream, r.records.clone());
-    let short_records = upload(&stream, r.records[1..].to_vec());
-    let aux = upload(&stream, r.aux.clone());
-    let short_aux = upload(&stream, r.aux[1..].to_vec());
-    let cells = || Host(r.cells.clone());
-    let short_cells = Host(r.cells[1..].to_vec());
+    let records = device(&budget, &stream, &r.records);
+    let short_records = device(&budget, &stream, &r.records[1..]);
+    let aux = device(&budget, &stream, &r.aux);
+    let short_aux = device(&budget, &stream, &r.aux[1..]);
+    let cells = || pinned(&budget, &r.cells);
+    let short_cells = pinned(&budget, &r.cells[1..]);
     // The last cell's destination one element further than the batch.
     let mut stray = r.cells.clone();
     let dst = 4 * n_cell + n_cell - 1;
     stray[dst] += i32::try_from(n_col * n_aux).unwrap();
-    let stray = Host(stray);
-    let mut d_cells = Dev::<i32>::new(r.cells.len());
-    let mut short_d_cells = Dev::<i32>::new(r.cells.len() - 1);
-    let mut eri3 = Dev::<f64>::new(n_col * n_aux);
-    let mut short_eri3 = Dev::<f64>::new(n_col * n_aux - 1);
-    stream.fill(&mut eri3, SENTINEL).expect("the fill");
-    stream.fill(&mut short_eri3, SENTINEL).expect("the fill");
-    stream.fill(&mut d_cells, SENTINEL).expect("the fill");
-    stream.fill(&mut short_d_cells, SENTINEL).expect("the fill");
+    let stray = pinned(&budget, &stray);
+    let mut d_cells = filled::<i32>(&budget, &stream, r.cells.len());
+    let mut short_d_cells = filled::<i32>(&budget, &stream, r.cells.len() - 1);
+    let mut eri3 = filled::<f64>(&budget, &stream, n_col * n_aux);
+    let mut short_eri3 = filled::<f64>(&budget, &stream, n_col * n_aux - 1);
     stream.sync().expect("the sync");
 
     let mut messages = Vec::new();
@@ -341,17 +247,17 @@ fn a_short_slice_or_a_stray_cell_is_refused_before_anything_is_enqueued() {
     };
     let as_bytes_f64 = |v: Vec<f64>| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>();
     let as_bytes_i32 = |v: Vec<i32>| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>();
-    untouched(as_bytes_f64(download(&stream, &eri3)), "eri3");
+    untouched(as_bytes_f64(read(&budget, &stream, &eri3)), "eri3");
     untouched(
-        as_bytes_f64(download(&stream, &short_eri3)),
+        as_bytes_f64(read(&budget, &stream, &short_eri3)),
         "the short eri3",
     );
     untouched(
-        as_bytes_i32(download(&stream, &d_cells)),
+        as_bytes_i32(read(&budget, &stream, &d_cells)),
         "the device cells",
     );
     untouched(
-        as_bytes_i32(download(&stream, &short_d_cells)),
+        as_bytes_i32(read(&budget, &stream, &short_d_cells)),
         "the short device cells",
     );
 }

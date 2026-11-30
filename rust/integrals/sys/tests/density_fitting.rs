@@ -20,85 +20,23 @@
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
 
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger, PinnedBuf, Plain};
+mod common;
+
+use common::{class_view, device, ledger, read};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Stream};
 use fb_integrals_sys::{
     FB_LAUNCH_INVALID_ARGUMENT, FB_LAUNCH_SUCCESS, FB_LAUNCH_UNSUPPORTED, FB_METRIC_MAX_MOMENTUM,
     FB_METRIC_PAIR_FIELDS, FB_METRIC_RECORD_FIELDS, FB_THREE_CENTER_AUX_FIELDS,
     FB_THREE_CENTER_AUX_MAX_MOMENTUM, FB_THREE_CENTER_MAX_MOMENTUM,
-    FB_THREE_CENTER_PACKED_CELL_FIELDS, fb_metric_class, fb_primitive_pair_class_view,
-    fb_three_center_packed_class,
+    FB_THREE_CENTER_PACKED_CELL_FIELDS, fb_metric_class, fb_three_center_packed_class,
 };
 use std::f64::consts::PI;
 use std::ptr::{NonNull, null, null_mut};
-
-/// A real ledger on device 0, for the buffers.
-fn ledger() -> Ledger {
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    Ledger::new(caps, Backing::Real, vec![0], false)
-}
-
-/// `data` in pinned memory, the host end of a copy.
-fn pinned<T: Plain>(budget: &Budget<'_>, data: &[T]) -> PinnedBuf<T> {
-    let mut p = budget.pinned::<T>(0, data.len());
-    p.copy_from_slice(data);
-    p
-}
-
-/// `data` uploaded into a device buffer.
-fn device<T: Plain>(budget: &Budget<'_>, stream: &Stream, data: &[T]) -> DeviceBuf<T> {
-    let mut d = budget.device::<T>(0, data.len());
-    drop(
-        stream
-            .upload(&mut d, pinned(budget, data))
-            .unwrap()
-            .sync()
-            .unwrap(),
-    );
-    d
-}
-
-/// A device buffer read back to the host.
-fn read<T: Plain>(budget: &Budget<'_>, stream: &Stream, d: &DeviceBuf<T>) -> Vec<T> {
-    let host = budget.pinned::<T>(0, d.len());
-    stream.download(host, d).unwrap().sync().unwrap().to_vec()
-}
 
 // libm's erf, which std links on every target this tree builds for: f64's
 // own is not stable yet.
 unsafe extern "C" {
     safe fn erf(x: f64) -> f64;
-}
-
-/// A class view of `n_rec` records with the packed three-center launcher's eleven
-/// bra fields, in its order (ζ, P, P − A, P − B, `s`), and every other
-/// pointer null.
-fn bra_view(la: i32, lb: i32, n_rec: i32, f: [*const f64; 11]) -> fb_primitive_pair_class_view {
-    fb_primitive_pair_class_view {
-        la,
-        lb,
-        n_rec,
-        zeta: f[0],
-        p_x: f[1],
-        p_y: f[2],
-        p_z: f[3],
-        pa_x: f[4],
-        pa_y: f[5],
-        pa_z: f[6],
-        pb_x: f[7],
-        pb_y: f[8],
-        pb_z: f[9],
-        s: f[10],
-        ea: null(),
-        eb: null(),
-        bound: null(),
-        bound_ab: null(),
-        bound_ba: null(),
-        off_a: null(),
-        off_b: null(),
-        rank_a: null(),
-        rank_b: null(),
-    }
 }
 
 /// The Boys function of order 0, through libm's `erf`.
@@ -229,7 +167,7 @@ fn one_ss_s_cell_is_the_closed_form_three_center() {
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     let d_bra = bra.map(|v| device(&budget, &stream, &[v]));
-    let view = bra_view(0, 0, 1, std::array::from_fn(|f| d_bra[f].as_ptr()));
+    let view = class_view(0, 0, 1, std::array::from_fn(|f| d_bra[f].as_ptr()));
     let d_aux = device(&budget, &stream, &aux);
     let d_cells = device(&budget, &stream, &cells);
     let (n_col, n_aux) = (1, 1);
@@ -333,7 +271,7 @@ fn packed_three_center_refuses_before_launching() {
     // SAFETY: every call below is refused before it reads a device pointer.
     let peri3 = |l: [i32; 3], counts: [i32; 5], bra: *const f64, aux, cells, out| unsafe {
         let [n_bra, n_aux_rec, n_cell, n_col, n_aux] = counts;
-        let view = bra_view(l[0], l[1], n_bra, [bra; 11]);
+        let view = class_view(l[0], l[1], n_bra, [bra; 11]);
         fb_three_center_packed_class(
             null_mut(),
             &view,
@@ -375,7 +313,7 @@ fn packed_three_center_refuses_before_launching() {
     for f in 0..11 {
         let mut fields = [d.cast_const(); 11];
         fields[f] = null();
-        let view = bra_view(0, 0, 1, fields);
+        let view = class_view(0, 0, 1, fields);
         // SAFETY: as above.
         let status =
             unsafe { fb_three_center_packed_class(null_mut(), &view, 0, 1, d, 1, i, 1, 1, d) };

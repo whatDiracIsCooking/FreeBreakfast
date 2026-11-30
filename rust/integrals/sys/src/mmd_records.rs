@@ -10,6 +10,8 @@
 //! (`docs/gpu_layer.md`, "The safe wrapper"), so no device table a caller
 //! could fill reaches the launch.
 
+use std::ptr::null;
+
 use contracts::requires;
 use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, fits_i32, le};
@@ -56,7 +58,7 @@ const KERNEL: &str = "fb_mmd_records";
 ///
 /// # Errors
 /// The upload's failure, or the launch's, as
-/// [`fb_kernel_abi::launch_status`] maps it; after a failed launch the
+/// [`fb_core_gpu::device::launch_status`] maps it; after a failed launch the
 /// tables are leaked with the upload's `Pending`.
 ///
 /// # Panics
@@ -180,9 +182,50 @@ pub fn mmd_records<'s, H: HostSlice<i32>>(
     Ok(uploaded)
 }
 
-/// The record fields [`fb_ordered_pair_bound`] reads, the first eleven
-/// [`mmd_records`] writes: zeta, P, P - A, P - B and s (P itself unread).
-const BOUND_FIELDS: usize = 11;
+/// The record fields a class view carries, the first eleven [`mmd_records`]
+/// writes: zeta, P, P - A, P - B and s, which [`fb_ordered_pair_bound`] and
+/// [`fb_three_center_spherical_class`](crate::fb_three_center_spherical_class)
+/// read.
+pub(crate) const VIEW_FIELDS: usize = 11;
+
+/// Class `(la, lb)`'s view of `n_rec` records laid out as [`mmd_records`]
+/// writes them, field `k` of record `r` at `k n_rec + r`: its
+/// [`VIEW_FIELDS`] fields pointed into `records`, every other pointer null.
+/// The pointers are formed, never read, here: a caller's contracts put the
+/// fields inside `records`, and `n_rec` inside an `i32`.
+pub(crate) fn class_view(
+    (la, lb): (i32, i32),
+    n_rec: usize,
+    records: &impl DeviceSlice<f64>,
+) -> fb_primitive_pair_class_view {
+    let rec = records.as_ptr();
+    let field = |k: usize| rec.wrapping_add(k * n_rec);
+    fb_primitive_pair_class_view {
+        la,
+        lb,
+        n_rec: n_rec as i32,
+        zeta: field(0),
+        p_x: field(1),
+        p_y: field(2),
+        p_z: field(3),
+        pa_x: field(4),
+        pa_y: field(5),
+        pa_z: field(6),
+        pb_x: field(7),
+        pb_y: field(8),
+        pb_z: field(9),
+        s: field(10),
+        ea: null(),
+        eb: null(),
+        bound: null(),
+        bound_ab: null(),
+        bound_ba: null(),
+        off_a: null(),
+        off_b: null(),
+        rank_a: null(),
+        rank_b: null(),
+    }
+}
 
 /// Each of class `(la, lb)`'s `n_rec` records' dressed Schwarz bound into
 /// `bound` on `stream`, one [`fb_ordered_pair_bound`] launch:
@@ -194,13 +237,13 @@ const BOUND_FIELDS: usize = 11;
 /// them, field `k` of record `r` at `k n_rec + r`.
 ///
 /// # Errors
-/// The launch's failure, as [`fb_kernel_abi::launch_status`] maps it.
+/// The launch's failure, as [`fb_core_gpu::device::launch_status`] maps it.
 #[requires(
     le!(1, n_rec) && fits_i32!(n_rec),
     "fb_ordered_pair_bound: n_rec is a positive i32"
 )]
 #[requires(
-    le!(BOUND_FIELDS * n_rec, records.len()),
+    le!(VIEW_FIELDS * n_rec, records.len()),
     "fb_ordered_pair_bound: records holds 11 fields of n_rec"
 )]
 #[requires(
@@ -221,34 +264,7 @@ pub fn record_bound(
     records: &impl DeviceSlice<f64>,
     bound: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let rec = records.as_ptr();
-    let field = |k: usize| rec.wrapping_add(k * n_rec);
-    let null = std::ptr::null();
-    let view = fb_primitive_pair_class_view {
-        la,
-        lb,
-        n_rec: n_rec as i32,
-        zeta: field(0),
-        p_x: field(1),
-        p_y: field(2),
-        p_z: field(3),
-        pa_x: field(4),
-        pa_y: field(5),
-        pa_z: field(6),
-        pb_x: field(7),
-        pb_y: field(8),
-        pb_z: field(9),
-        s: field(10),
-        ea: null,
-        eb: null,
-        bound: null,
-        bound_ab: null,
-        bound_ba: null,
-        off_a: std::ptr::null(),
-        off_b: std::ptr::null(),
-        rank_a: std::ptr::null(),
-        rank_b: std::ptr::null(),
-    };
+    let view = class_view((la, lb), n_rec, records);
     let _current = ScopedDevice::new(stream.physical());
     // SAFETY: the view's eleven fields are runs of n_rec doubles inside
     // records, of which the kernel reads zeta, P - A, P - B and s, and

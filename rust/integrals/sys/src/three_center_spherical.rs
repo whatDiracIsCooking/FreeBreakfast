@@ -18,15 +18,12 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, HostSlice, Pending, ScopedDevice, Stream, part_mut,
 };
 
+use crate::mmd_records::{VIEW_FIELDS, class_view};
 use crate::{
     FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_AUX_MAX_MOMENTUM, FB_THREE_CENTER_MAX_MOMENTUM,
-    FB_THREE_CENTER_PACKED_CELL_FIELDS, fb_primitive_pair_class_view,
-    fb_three_center_spherical_class, launched,
+    FB_THREE_CENTER_PACKED_CELL_FIELDS, fb_three_center_spherical_class, launched,
 };
 
-/// The record fields the kernel reads, the first eleven `fb_mmd_records`
-/// writes: zeta, P, PA, PB and s.
-const BRA_FIELDS: usize = 11;
 /// The fields of one aux record.
 const AUX_FIELDS: usize = FB_THREE_CENTER_AUX_FIELDS as usize;
 /// The fields of one cell.
@@ -59,7 +56,7 @@ const KERNEL: &str = "fb_three_center_spherical_class";
 ///
 /// # Errors
 /// The upload's failure, or the launch's, as
-/// [`fb_kernel_abi::launch_status`] maps it; after a failed launch the
+/// [`fb_core_gpu::device::launch_status`] maps it; after a failed launch the
 /// cells are leaked with the upload's `Pending`.
 ///
 /// # Panics
@@ -72,7 +69,7 @@ const KERNEL: &str = "fb_three_center_spherical_class";
     "fb_three_center_spherical_class: n_rec is a positive i32"
 )]
 #[requires(
-    le!(BRA_FIELDS * n_rec, records.len()),
+    le!(VIEW_FIELDS * n_rec, records.len()),
     "fb_three_center_spherical_class: records holds 11 fields of n_rec"
 )]
 #[requires(
@@ -137,34 +134,7 @@ pub fn three_center_spherical_class<'s, H: HostSlice<i32>>(
     );
     let len = cells.len();
     let uploaded = stream.upload(&mut part_mut(cells_dev, 0, len), cells)?;
-    let rec = records.as_ptr();
-    let field = |k: usize| rec.wrapping_add(k * n_rec);
-    let null = std::ptr::null();
-    let view = fb_primitive_pair_class_view {
-        la,
-        lb,
-        n_rec: n_rec as i32,
-        zeta: field(0),
-        p_x: field(1),
-        p_y: field(2),
-        p_z: field(3),
-        pa_x: field(4),
-        pa_y: field(5),
-        pa_z: field(6),
-        pb_x: field(7),
-        pb_y: field(8),
-        pb_z: field(9),
-        s: field(10),
-        ea: null,
-        eb: null,
-        bound: null,
-        bound_ab: null,
-        bound_ba: null,
-        off_a: std::ptr::null(),
-        off_b: std::ptr::null(),
-        rank_a: std::ptr::null(),
-        rank_b: std::ptr::null(),
-    };
+    let view = class_view((la, lb), n_rec, records);
     let _current = ScopedDevice::new(stream.physical());
     // SAFETY: the view's eleven fields are runs of n_rec doubles inside
     // records, the aux records' five of n_aux_rec inside aux, and eri3 holds

@@ -1,6 +1,9 @@
 //! The forked mmd wrappers' refusals through `fb-integrals-sys` alone, and
 //! the library's load check: host calls, so no device is touched.
 
+mod common;
+
+use common::class_view;
 use fb_integrals_sys::{
     FB_LAUNCH_INVALID_ARGUMENT, FB_LAUNCH_UNSUPPORTED, FB_PAIR_BOUND_MAX_MOMENTUM,
     FB_RECORD_BOUND_MAX_MOMENTUM, fb_mmd_bound, fb_mmd_records, fb_ordered_pair_bound,
@@ -8,33 +11,9 @@ use fb_integrals_sys::{
 };
 use std::ptr::{null, null_mut};
 
-/// A view of no arrays: every pointer null, for the fields a test sets.
+/// A view of no arrays: every pointer null.
 fn empty_view(la: i32, lb: i32, n_rec: i32) -> fb_primitive_pair_class_view {
-    fb_primitive_pair_class_view {
-        la,
-        lb,
-        n_rec,
-        zeta: null(),
-        p_x: null(),
-        p_y: null(),
-        p_z: null(),
-        pa_x: null(),
-        pa_y: null(),
-        pa_z: null(),
-        pb_x: null(),
-        pb_y: null(),
-        pb_z: null(),
-        s: null(),
-        ea: null(),
-        eb: null(),
-        bound: null(),
-        bound_ab: null(),
-        bound_ba: null(),
-        off_a: null(),
-        off_b: null(),
-        rank_a: null(),
-        rank_b: null(),
-    }
+    class_view(la, lb, n_rec, [null(); 11])
 }
 
 /// The bounds' tables refuse before any launch: the undressed bound

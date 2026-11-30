@@ -16,63 +16,11 @@
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
+mod common;
 
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger, PinnedBuf, Plain};
-use fb_core_gpu::device::{DeviceSlice, Stream};
+use common::{SENTINEL, device, filled, ledger, pinned, read, refusal};
+use fb_core_gpu::device::Stream;
 use fb_integrals_sys::{RECORD_F64_FIELDS, RECORD_I32_FIELDS, mmd_records, packed_gather};
-
-/// The byte every writable buffer is filled with.
-const SENTINEL: u8 = 0xA5;
-
-/// The panic message of `f`, which must panic.
-fn refusal(f: impl FnOnce()) -> String {
-    let payload = catch_unwind(AssertUnwindSafe(f)).expect_err("the call is refused");
-    payload
-        .downcast_ref::<String>()
-        .cloned()
-        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
-        .unwrap_or_default()
-}
-
-/// A real ledger on device 0, for the buffers.
-fn ledger() -> Ledger {
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    Ledger::new(caps, Backing::Real, vec![0], false)
-}
-
-/// `data` in pinned memory, the host end of a call.
-fn pinned<T: Plain>(budget: &Budget<'_>, data: &[T]) -> PinnedBuf<T> {
-    let mut p = budget.pinned::<T>(0, data.len());
-    p.copy_from_slice(data);
-    p
-}
-
-/// `data` uploaded into a device buffer.
-fn device<T: Plain>(budget: &Budget<'_>, stream: &Stream, data: &[T]) -> DeviceBuf<T> {
-    let mut d = budget.device::<T>(0, data.len());
-    drop(
-        stream
-            .upload(&mut d, pinned(budget, data))
-            .unwrap()
-            .sync()
-            .unwrap(),
-    );
-    d
-}
-
-/// A device buffer of `len` elements, every byte [`SENTINEL`].
-fn filled<T: Plain>(budget: &Budget<'_>, stream: &Stream, len: usize) -> DeviceBuf<T> {
-    let mut d = budget.device::<T>(0, len);
-    stream.fill(&mut d, SENTINEL).unwrap();
-    d
-}
-
-/// `d` downloaded.
-fn read<T: Plain>(budget: &Budget<'_>, stream: &Stream, d: &DeviceBuf<T>) -> Vec<T> {
-    let host = budget.pinned::<T>(0, d.len());
-    stream.download(host, d).unwrap().sync().unwrap().to_vec()
-}
 
 /// Every message names `kernel`; every buffer still holds its fill.
 fn nothing_enqueued(
