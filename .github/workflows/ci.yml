@@ -94,8 +94,8 @@ jobs:
       # here: it is its repository's business, and its own CI already does it.
       - name: cmake-lint
         run: |
-          uv run cmake-lint CMakeLists.txt \
-            $(git ls-files '*/CMakeLists.txt' 'cmake/*.cmake' ':!:deps/WarpWraps/**')
+          uv run cmake-lint \
+            $(git ls-files '*CMakeLists.txt' '*.cmake' ':!:deps/**')
       # rust/'s format and lint, as the commit hook runs them: cargo fmt
       # --check, and clippy -D warnings over the workspace members that build
       # without the wwr library (devtools/test.py cargo-lint finds them), so
