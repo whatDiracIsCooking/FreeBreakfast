@@ -124,7 +124,8 @@ pub const fn ket_at(n_shell: usize, n_pairs: usize) -> usize {
 ///   `r` at `k n_rec + r`: [`RECORD_F64_FIELDS`] doubles and
 ///   [`RECORD_I32_FIELDS`] integers of `n_rec`, in enumeration order (shell
 ///   pair, then bra primitive, then ket primitive). The first eleven double
-///   fields are what [`three_center_spherical_class`] reads.
+///   fields are what [`three_center_spherical_class`] reads, and all
+///   thirteen what [`three_center_gradient_class`] reads.
 ///
 /// `ao_offset` and `rank` are copied into the records and followed by no
 /// kernel here, so they are not checked: a launch on this layer that
@@ -143,6 +144,7 @@ pub const fn ket_at(n_shell: usize, n_pairs: usize) -> usize {
 /// is enqueued.
 ///
 /// [`three_center_spherical_class`]: crate::three_center_spherical_class
+/// [`three_center_gradient_class`]: crate::three_center_gradient_class
 #[allow(clippy::too_many_arguments, reason = "the kernel's arguments")]
 #[requires(
     le!(1, n_shell) && fits_i32!(n_shell),
