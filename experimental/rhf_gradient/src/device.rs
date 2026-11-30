@@ -35,7 +35,9 @@ use fb_core_gpu::device::{
     CHOLESKY_TILE, DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, Stream, part, part_mut,
     wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
 };
-use fb_integrals_sys::{RECORD_F64_FIELDS, RECORD_I32_FIELDS, mmd_records, packed_gather};
+use fb_integrals_sys::{
+    RECORD_F64_FIELDS, RECORD_I32_FIELDS, gather_tables, mmd_records, packed_gather,
+};
 use fb_steps::{EriDims, for_each_pair};
 use rayon::prelude::*;
 
@@ -862,10 +864,17 @@ pub fn two_electron(
     let down = ForkStream::new(budget.physical);
     let (h_tables, h_weights) = pair_tables(x);
     let weights = upload(budget, gpu.stream(), &h_weights)?;
-    let mut tables_dev = [
-        device::<i32>(budget, 2 * n_col, "the gather's tables")?,
-        device::<i32>(budget, 2 * n_col, "the gather's tables")?,
-    ];
+    // Each room's gather tables, checked and uploaded once on its ring
+    // stream, which every gather into the room launches on.
+    let mut gathers = Vec::new();
+    for f in &ring {
+        let dev = device::<i32>(budget, 2 * n_col, "the gather's tables")?;
+        let mut t = pinned::<i32>(budget, 2 * n_col, "the gather's tables")?;
+        t.copy_from_slice(&h_tables);
+        let (g, up) = gather_tables(f.stream(), (nao, n_col), t, dev)?;
+        drop(up.sync()?);
+        gathers.push(g);
+    }
     let mut packed_dev = [
         device::<f64>(budget, rows_per_chunk * n_col, "a chunk of B's packed rows")?,
         device::<f64>(budget, rows_per_chunk * n_col, "a chunk of B's packed rows")?,
@@ -923,17 +932,14 @@ pub fn two_electron(
             let mut dst = part_mut(&mut packed_dev[b], 0, count * n_col);
             let up = st.upload(&mut dst, packed)?;
             let mut slab = part_mut(&mut sq[b], (q0 - p0) * n2, count * n2);
-            let tab = packed_gather(
-                st,
-                (nao, n_col, count),
-                tables,
-                &mut tables_dev[b],
+            packed_gather(
+                &gathers[b],
+                count,
                 &weights,
                 &part(&packed_dev[b], 0, count * n_col),
                 &mut slab,
             )?;
-            let wait = up.join(tab)?;
-            slots.send(s, Box::new(move || wait.sync()));
+            slots.send(s, Box::new(move || Ok((up.sync()?, tables))));
         }
         acquire(&ring[b], gpu.stream())?;
         // The A gemm below rewrites a room a download may still read.

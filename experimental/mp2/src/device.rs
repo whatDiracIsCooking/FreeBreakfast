@@ -35,7 +35,7 @@ use fb_core_gpu::budget::{Backing, Caps, DeviceBuf, Ledger, PinnedBuf, Plain};
 use fb_core_gpu::device::{
     DeviceSlice, ForkStream, GpuResources, Pending, Stream, part, part_mut, wwr_blas_operation,
 };
-use fb_integrals_sys::packed_gather;
+use fb_integrals_sys::{gather_tables, packed_gather};
 use fb_steps::{EriDims, for_each_pair};
 use rayon::prelude::*;
 
@@ -257,7 +257,7 @@ pub fn transform(
     let c = upload(mem, gpu.stream(), x.c, "the orbitals")?;
     let (h_tables, h_weights) = pair_tables(x.basis, x.dims)?;
     let weights = upload(mem, gpu.stream(), &h_weights, "the gather's weights")?;
-    let mut tables_dev = device::<i32>(mem, 2 * n_col, "the gather's tables")?;
+    let tables_dev = device::<i32>(mem, 2 * n_col, "the gather's tables")?;
 
     // A batch of r rows: its packed rows, squares, B_Q C_occ and B_ia on
     // the card, within half of what is free.
@@ -273,6 +273,13 @@ pub fn transform(
     let mut stage = pinned::<f64>(mem, rows * n_col.max(o * v), "the batch's staging")?;
     let mut tables = pinned::<i32>(mem, 2 * n_col, "the gather's tables")?;
     tables.copy_from_slice(&h_tables);
+    // The gathers go on a side stream, which holds the tables: forked from
+    // the GPU's behind each batch's upload and the gemms that last read
+    // the squares, and joined back before the next.
+    let side = ForkStream::new(gpu.physical());
+    side.fork_from(gpu.stream())?;
+    let (gather, tables) = gather_tables(side.stream(), (n, n_col), tables, tables_dev)?;
+    drop(tables.sync()?);
 
     let (ni, oi, vi) = (i32_of(n, "nao")?, i32_of(o, "nocc")?, i32_of(v, "nvir")?);
     let occ = part(&c, n * x.frozen, n * o);
@@ -287,16 +294,16 @@ pub fn transform(
             .stream()
             .upload(&mut part_mut(&mut packed_dev, 0, r * n_col), stage)?
             .sync()?;
-        tables = packed_gather(
-            gpu.stream(),
-            (n, n_col, r),
-            tables,
-            &mut tables_dev,
+        side.fork_from(gpu.stream())?;
+        packed_gather(
+            &gather,
+            r,
             &weights,
             &part(&packed_dev, 0, r * n_col),
             &mut part_mut(&mut squares, 0, r * n * n),
-        )?
-        .sync()?;
+        )?;
+        side.record_join()?;
+        side.join_into(gpu.stream())?;
         // X_Q = B_Q C_occ, nao × o per Q.
         gpu.gemm_strided_batched(
             OP_N,

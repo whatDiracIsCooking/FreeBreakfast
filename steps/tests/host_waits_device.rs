@@ -4,8 +4,10 @@
 //!
 //! The SCF loop's count is exact, by its sites: each iteration makes one
 //! turn read (its energy, residual and two flags, three copies) and one
-//! J/K pass, whose ring waits once per aux batch on each GPU (a batch's
-//! gather tables and rows, two copies); on several GPUs the pass also
+//! J/K pass, whose ring waits on each GPU once per aux batch that made a
+//! copy: a streamed batch's rows, every batch's on the pass that fills
+//! the resident rows, and each ring buffer's gather tables at its first
+//! batch, joined with its rows when it has them; on several GPUs the pass also
 //! reads the density back once and joins its broadcast once, reads each
 //! GPU's J and K fragments back in one wait per GPU (two copies), and
 //! waits once on the sums' upload (two copies); with `[scf] replicated`
@@ -47,11 +49,21 @@ fn each_read_of_several_copies_is_one_host_wait() {
         let scf = one.plan.output(ScfStep);
         let eri = one.plan.output(EriStep);
         assert!(scf.converged());
-        let batches = eri.n_aux().div_ceil(eri.jk_width()) as u64;
+        let w = eri.jk_width();
+        let resident = eri.resident_rows()[0];
+        let (on_device, streamed) = (
+            resident.div_ceil(w) as u64,
+            (eri.n_aux() - resident).div_ceil(w) as u64,
+        );
+        let batches = on_device + streamed;
         assert!(
             batches > ring as u64,
             "the ring comes round: {batches} batches"
         );
+        // The first pass fills the resident rows, a copy every batch;
+        // after it a resident batch waits only when it is its ring
+        // buffer's first, on the tables.
+        let later = streamed + on_device.min(ring as u64);
         let iterations = scf.iterations() as u64;
         println!(
             "one GPU: {iterations} iterations, {batches} aux batches a pass, {} pair batches: \
@@ -62,8 +74,9 @@ fn each_read_of_several_copies_is_one_host_wait() {
         );
         assert_eq!(
             scf.meter().syncs,
-            iterations * (1 + batches) + 1,
-            "one GPU: a turn read and a wait per aux batch each iteration, and the orbitals' read"
+            iterations + batches + (iterations - 1) * later + 1,
+            "one GPU: a turn read each iteration, a wait per aux batch that made a copy, and the \
+             orbitals' read"
         );
     }
 

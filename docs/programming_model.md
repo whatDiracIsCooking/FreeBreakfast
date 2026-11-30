@@ -814,7 +814,8 @@ binding crate, beside the generated bindings: `fb-integrals-sys`'s
 `mmd_records`, `three_center_spherical_class`, `packed_gather` and
 `unpack_lower` take
 `fb_core_gpu::device`'s slices, assert every length, check every index their
-kernel follows on the host and upload it themselves, and map the launch
+kernel follows on the host and upload it themselves (`packed_gather`'s
+through the `GatherTables` that `gather_tables` checks and uploads), and map the launch
 status through `fb_core_gpu::device::launch_status`; the recipes' launches are
 `GpuResources`' methods, on the same terms. The handle workspace, which
 the library keeps beyond any borrow, is handed over by value instead: the
