@@ -10,6 +10,10 @@
 //! - [`s_overlap`], [`t_kinetic`], [`v_potential_en`]: the spherical AO
 //!   overlap S, kinetic energy T and nuclear attraction V.
 //! - [`df_metric`]: the density-fitting Coulomb metric (P|Q).
+//! - [`s_overlap_gradient`], [`t_kinetic_gradient`],
+//!   [`v_potential_en_gradient`], [`df_metric_gradient`]: the nuclear
+//!   derivatives of the four, each contracted with a caller's spherical
+//!   matrix into an `n_atom × 3` gradient.
 //!
 //! Each integral is a loop over shell pairs, one rayon task per center
 //! writing a disjoint run of rows of a packed lower
@@ -21,6 +25,9 @@
 //! table of Hermite Coulomb integrals, `hermite`, another private module.
 //! What the four share around their block maths, the shells grouped by
 //! center and the rayon drivers over the triangle, is `shells`, a third.
+//! What the four gradients share, the shells with their atoms, a pair's
+//! block of the matrix carried to its Cartesian functions and the rayon
+//! driver over the pairs one task per atom, is `gradients`, a fourth.
 
 #![forbid(unsafe_code)]
 
@@ -44,9 +51,14 @@ compile_error!(
 
 mod boys;
 pub mod df_metric;
+pub mod df_metric_gradient;
+mod gradients;
 mod hermite;
 pub mod pool;
 pub mod s_overlap;
+pub mod s_overlap_gradient;
 mod shells;
 pub mod t_kinetic;
+pub mod t_kinetic_gradient;
 pub mod v_potential_en;
+pub mod v_potential_en_gradient;
