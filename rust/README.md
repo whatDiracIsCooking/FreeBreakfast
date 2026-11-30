@@ -209,12 +209,13 @@ includes, finds `libwwr_capi_runtime_api.so` under
 holds it. With both built it refuses to choose: set `FB_RUST_BUILD_DIR` to
 one, which also takes any other CMake build directory, the root's
 `build-experimental` among them. `devtools/doctor.sh` reports which are
-built. Only the `runtime_api`, `blas` and `solver` surfaces of `wwr-sys`
-are linked: `blas` and `solver` are asked for by `fb-core-gpu` (each
-GPU's BLAS and dense-solver handles), and a workspace build unifies features, so every crate linking
-`wwr-sys` in it links against `libwwr_capi_blas.so` and
-`libwwr_capi_solver.so` (only a binary that calls one keeps it under
-`NEEDED`).
+built. Only the `runtime_api`, `blas`, `solver` and `ccl` surfaces of
+`wwr-sys` are linked: `blas`, `solver` and `ccl` are asked for by
+`fb-core-gpu` (each GPU's BLAS and dense-solver handles, and the
+collectives between the run's GPUs), and a workspace build unifies
+features, so every crate linking `wwr-sys` in it links against
+`libwwr_capi_blas.so`, `libwwr_capi_solver.so` and `libwwr_capi_ccl.so`
+(only a binary that calls one keeps it under `NEEDED`).
 
 The GPU tests (the ignored ones) use device 0 and need room on it for a
 context; a tier-5 case (`tier 5: needs two GPUs`, named `tier5_*`) uses

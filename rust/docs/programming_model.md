@@ -857,6 +857,14 @@ And to measure or verify:
   GPUs' streams, then on streams made for one collective, twice, then on
   the GPUs' streams again, each sum at its bar
   (`core/gpu/src/device/ccl.rs`, its tier 5 case). RCCL is NCCL's port
-  and no card here runs it across devices.
+  and no card here runs it across devices: the clique, `reduce`,
+  `all_reduce` and a rank moving between streams wait for two AMD cards.
+  What one card answers is checked, on a gfx1200 with ROCm 10.0.0 and its
+  RCCL 2.30.4 (#2002): the `hip` preset configures with the collectives
+  on, `libwwr_capi_ccl.so` builds against `librccl.so.1`, the test
+  binaries link it, and the gate's tier 4 passes over every linking crate
+  on the one device, which makes no communicator
+  (`core/gpu/src/device/ccl.rs::one_device_has_no_clique`); every
+  `tier5_` case is listed as not run.
 - **Idle workers**: what rustflow's parking costs while a run waits on the
   device.
