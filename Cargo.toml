@@ -28,7 +28,9 @@ members = [
 # wwr-sys a path dependency under the root would otherwise make a member,
 # and the prototypes under experimental/, packages of their own built by
 # hand in their own directories (experimental/README.md).
-exclude = ["deps", "experimental"]
+# And .claude/, where an agent's git worktrees live: each is a checkout
+# of this workspace whose own deps/ cargo would otherwise resolve here.
+exclude = ["deps", "experimental", ".claude"]
 
 [workspace.package]
 version = "0.1.0"
