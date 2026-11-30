@@ -91,7 +91,11 @@ The work splits by where each piece is cheap.
   the solid harmonics as `fb-integrals-host`'s `df_metric`: a Hermite
   Gaussian's derivative by its centre is the next one up, so the bra's
   derivative reads `R_tuv` one order higher. The rayon tasks are the
-  unordered shell pairs. The Boys function is `fb-integrals-host`'s.
+  atoms: one task walks its atom's shells against those of every atom up
+  to it and folds into a `3 n_atom` accumulator of its own, and the
+  accumulators are summed in the atoms' order once every task is done,
+  so the result is bitwise the same on any thread count. The Boys
+  function is `fb-integrals-host`'s.
 - **On one GPU**: everything that reads the fit, in two passes over **aux
   batches**, runs of whole aux shells, as the J/K pass takes B's rows
   ([`programming_model.md`](programming_model.md), "The EriManager"). B
