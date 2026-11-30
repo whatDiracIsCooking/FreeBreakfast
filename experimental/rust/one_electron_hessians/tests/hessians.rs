@@ -3,7 +3,8 @@
 //! fixed matrix that is not symmetric, on a skew water in cc-pVDZ and
 //! cc-pVTZ (f on O). Then each Hessian's symmetry, and the translation
 //! sum rules: S, T and V sum to zero over either atom, and the moments to
-//! the gradient of what moving the whole molecule adds to `(r - O)`.
+//! the gradient of what moving the whole molecule adds to `(r - O)`. The
+//! metric's Hessian is checked the same way, over three aux sets.
 
 use fb_basis::BasisSet;
 use fb_core::types::Double3;
@@ -203,6 +204,27 @@ fn the_potential_hessian_is_its_gradients_difference() {
         let gradient =
             |x: &Molecule| grad::potential_gradient(&basis(name, x), &point_charges(x), &w);
         let what = format!("{name} d²V");
+        check(&what, &m, 1, BAR * 10.0, &got, gradient, &[0.0; 27]);
+    }
+}
+
+/// cc-pVTZ-JKFIT reaches g on O, and def2-universal-JKFIT h.
+#[test]
+fn the_metric_hessian_is_its_gradients_difference() {
+    let m = water();
+    for name in ["cc-pvdz-jkfit", "cc-pvtz-jkfit", "def2-universal-jkfit"] {
+        let aux = |x: &Molecule| {
+            fb_io_basis::resolve_aux_basis(name)
+                .unwrap()
+                .primitive_normalized()
+                .place(x)
+                .unwrap()
+        };
+        let b = aux(&m);
+        let w = recipe(b.nao_sphe() as usize);
+        let got = hess::metric_hessian(&b, &w);
+        let gradient = |x: &Molecule| grad::metric_gradient(&aux(x), &w);
+        let what = format!("{name} d²(P|Q)");
         check(&what, &m, 1, BAR * 10.0, &got, gradient, &[0.0; 27]);
     }
 }
