@@ -71,8 +71,7 @@ parent_of() {
 }
 
 # The tags each image gets. `cuda` gets :latest as well, because that is what
-# docker/compose.yaml and README.md name (FREE_BREAKFAST_IMAGE defaults to it) -- the
-# CUDA image is the default backend.
+# README.md names -- the CUDA image is the default backend.
 tags_of() {
   case $1 in
     base)     echo "$PROJECT_NAME:base" ;;
@@ -112,8 +111,7 @@ build_args_of() {
 # dev base someone has since rebuilt.
 #
 # `:latest` is DROPPED when a suffix is set. `free-breakfast:latest-ci` would be a
-# lie -- latest is the alias docker/compose.yaml resolves by default, and it
-# must keep meaning the full CUDA dev image.
+# lie -- latest must keep meaning the full CUDA dev image.
 #
 # Only the FINAL target is pushed, never its parents: a child image is
 # self-contained (FROM copies the layers in), so publishing :base as well would

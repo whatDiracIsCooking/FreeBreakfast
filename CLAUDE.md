@@ -67,8 +67,8 @@ lock fails them (`rust/README.md`, "Build and test").
 `devtools/doctor.sh` reports what is degraded. Run it first when something
 behaves oddly — **and run it on both sides**, because this repo has a host half
 and a container half and doctor is what tells you which one you are on. On a
-bare host, ~11 warnings (the whole C++ toolchain and the three `/opt` trees) is
-the expected healthy state, not a broken machine.
+bare host, a warning per missing toolchain tool (cmake, ninja, clang, nvcc,
+…) is the expected healthy state, not a broken machine.
 
 On the host it also answers a question no test run can: its `gpu kernel
 modules` section asks whether each vendor's **DKMS** module is built for the
@@ -88,15 +88,18 @@ cmakelang pair lives in `.venv/bin` on the host and `/opt/venv/bin` in the
 image, and a bare `command -v` called them missing on the host while passing in
 the container.
 
-## The three dependency worlds
+## The dependency worlds
 
 They are wired differently and the difference matters.
 
 | World | Where | How it arrives |
 | --- | --- | --- |
 | **WarpWraps** | `deps/WarpWraps` | git submodule, built from source as part of this build |
-| **Prebuilt C++** | `/opt/{spdlog,taskflow,tomlplusplus}` | compiled into the image by `docker/Dockerfile.base`; `find_package` |
 | **Python** | `.venv` / `/opt/venv` | `uv sync --frozen` from `uv.lock` |
+
+The C++ tree's third world, the prebuilt `/opt/{spdlog,taskflow,tomlplusplus}`
+its `default` preset finds, is no longer in the image (#2075): the root build
+configures only in the image at the `cpp-final` tag.
 
 Plus `nlohmann_json`, which is FetchContent because it is header-only and small.
 And `deps/FelizJueves`, a submodule that is **not built**: it is the Python
@@ -149,10 +152,6 @@ GoogleTest is **not** behind those switches — wwr's `deps/` is gated only by
 `WWR_COMPILE_TIME_ONLY` — which is what keeps the `GTest::*` targets this
 project's tests link.
 
-Coverage still excludes `/deps/` (`COVERAGE_IGNORE_REGEX` in
-`devtools/config.sh`): wwr's libraries and GoogleTest are still compiled into
-this build.
-
 `enable_testing()` is still called before `add_subdirectory(deps)`. CMake
 writes a `subdirs(...)` line into a directory's `CTestTestfile.cmake` only if
 testing was enabled when that directory was *processed*, so a directory added
@@ -180,31 +179,13 @@ toolkit's.** wwr wraps bf16 tensor-core WMMA (Ampere), so it rejects a sub-80
 (`compute_75`) but never binds. The root CMakeLists checks it too, so the error
 names this project. Keep `CUDA_ARCH` in `docker/Dockerfile.cuda` at 80+.
 
-## Sanitizers: two options that are easy to get silently wrong
+## Sanitizers
 
-**`compute-sanitizer` the preset is only a Debug build.** What wraps the tests
-is `FREE_BREAKFAST_COMPUTE_SANITIZER_TOOL` (empty by default), which sets
-`CMAKE_TEST_LAUNCHER` so it covers every test target in the tree (and would
-cover wwr's too, were `WWR_BUILD_TESTS` ever turned on). It
-must be set before the test targets are created — CMake snapshots it onto each
-target as `TEST_LAUNCHER` at creation time — which is why it lives near the top
-of the root `CMakeLists.txt` and not beside `add_subdirectory(test)`.
-
-`docker/compose.yaml`'s `compute-sanitizer` service passes it, and before the
-option existed that `-D` was accepted and ignored: the service built, ran plain
-ctest, and reported success having checked nothing. If you add another `-D` that compose passes,
-check the option actually exists.
-
-`--error-exitcode=1` is load-bearing: compute-sanitizer exits 0 by default even
-when it reports errors.
-
-**ASan needs `ASAN_OPTIONS=protect_shadow_gap=0`.** Not tuning — ASan's reserved
-shadow gap collides with the GPU driver's virtual-address reservation, and the
-first device allocation then fails as `cudaErrorMemoryAllocation` on a card with
-plenty of free memory. It is set in the `asan`/`hip-asan` *test* presets (so
-`devtools/test.py pr --preset asan` works) and separately in compose's `asan` service,
-because compose runs bare `ctest --test-dir` and never sees a test preset. Both
-copies are deliberate; keep them in step.
+The C++ tree's sanitizer runs (the `asan` and `compute-sanitizer` presets, and
+the compose services that ran them) went with its tooling (#2075); the
+`cpp-final` tag keeps them, with `--error-exitcode=1` and
+`ASAN_OPTIONS=protect_shadow_gap=0` and why. `rust/`'s are planned as a
+weekly run (`rust/docs/testing.md`).
 
 ## Basis sets are build input, not installed data
 
@@ -245,40 +226,27 @@ check in `test/io/sad_host.cpp` fails until you do. The commands are in
 
 ## The two languages, and what verifies which
 
-| | C++ | Python |
+| | Rust (`rust/`) | Python |
 |---|---|---|
-| Source | `src/`, `cmake/`, `deps/` (+ opt-in `bench/`, `experimental/`) | `test/pytest/`, `devtools/hooks/*.py`, `tools/` |
-| Tests | `test/core/` (the `src/core` tests) and `test/gtest/` (the rest), each a host/GPU binary pair, and `test/atom/` (the `src/atom` tests), `test/basis/` (the host-only `src/basis` tests), `test/io/` (the host-only `src/io` tests), `test/sad/` (the `src/sad` tests, a GPU-free module) and `test/pipeline/` (the `src/pipeline` tests that need no device), each a host binary, `test/recipes/` (the `src/recipes` tests), a host/GPU binary pair, `test/compile/` (TUs of `static_assert`s alone, built even under `FREE_BREAKFAST_COMPILE_TIME_ONLY`; no ctest entry), and `test/examples/` (`examples/` configs through the `free-breakfast` binary), run by ctest | `test/pytest/`, run by pytest |
-| Driver | `devtools/test.py push` / `pr` / `nightly` | `devtools/test.py push` / `pr` / `nightly`, `pytest` |
-| Lint | `cmake-lint`, `clang-format --check` (commit hook + CI); `clang-tidy` via `--tidy` | `ruff check`, `ruff format --check` (commit hook + CI) |
-| Gated by | `cmake-lint` + format check at commit; **no gate builds or tests it** (frozen; `test.py push --cpp` / `pr --cpp` / `nightly --cpp` by hand); on the server **format + cmake-lint only** | `test.py push`'s Python half + CI |
+| Source | `rust/` (its crates, kernels and own CMake project) | `test/pytest/`, `devtools/hooks/*.py`, `tools/` |
+| Tests | each crate's `cargo test` cases, device ones `#[ignore = "tier 4: needs a GPU"]` (`rust/docs/testing.md`) | `test/pytest/`, run by pytest |
+| Driver | `devtools/test.py push` / `pr` / `nightly` (the cargo half) | `devtools/test.py push` / `pr` / `nightly`, `pytest` |
+| Lint | `devtools/test.py cargo-lint` (commit hook + CI), tier 4's clippy on the crates that link | `ruff check`, `ruff format --check` (commit hook + CI) |
+| Gated by | `test.py push`'s and `pr`'s cargo half; on the server `cargo-lint` only | `test.py push`'s Python half + CI |
 
-**A change under `src/` is verified by the C++ tier and by nothing else.** A
-green pytest run on it means the Python that would have exercised the *old*
-binary still imports. Say which suite you ran.
-
-`clang-tidy` is configured and runnable (`devtools/test.py pr --tidy`) but is
-**advisory, not a gate**, and off by default: its C++23 named-module support is
-still incomplete enough to emit bogus diagnostics on a `.cppm`. Do not bend the
-module hierarchy to satisfy it.
+**The C++ tree under `src/` is verified by nothing on main** (#2075). It lives
+on at the `cpp-final` tag, and that tag's own `devtools/test.py pr --cpp` is
+how it is built and tested (README.md, "Building the C++ tree"). A diff under
+`src/` fires no half of either gate. A green pytest run on it means only that
+the Python still imports. Say which suite you ran.
 
 ### What is gated, and what is not
 
 There are two gates, both `devtools/test.py` (`docs/testing.md` "Gates").
-**`src/` is frozen** — no longer developed, the work is `rust/` — so
-**neither gate builds or tests the C++ tree unless asked**: `--cpp` adds
-the C++ half to either (on `pr`, so do `--only cpp` and the build-only
-options `--fresh`, `--clean`, `--no-test`, `--tidy`, `--record`), a diff
-touching C++ gets a line saying it went untested, and the nightly leaves
-it out too (`nightly --cpp` puts back its build, cases, cross-backend
-check and slow-test report).
 `git push` runs `test.py push`, by pre-commit's pre-push stage: the fast pytest
-tier when the push touches a `.py`, and with `--cpp` the C++ smoke (an
-incremental build, the host binaries, each GPU binary as one process running
-`pr`'s representatives, or its whole fast set with `--all` or when the lister
-cannot list).
+tier when the push touches a `.py`.
 Any path under `rust/` (the Rust rebuild, `rust/README.md`) fires the
-**cargo half** and neither of the others, even its `.cu`, CMake and `.py`:
+**cargo half** and not the Python one, even its `.cu`, CMake and `.py`:
 tiers 1 to 3, `cargo test` over the workspace members whose graph declares
 no `links` (no `wwr-sys`, no kernel `-sys` crate; found by `cargo tree`,
 never listed), then `cargo doc -D warnings` over the same members; then
@@ -292,11 +260,9 @@ device case is `#[ignore = "tier 4: needs a GPU"]`: it runs only when wwr
 sees a device, and the gate prints every case that did not run, with its
 reason (`rust/docs/testing.md` "Selecting GPU tiers in cargo").
 `test.py pr` is the gate
-before a PR: the cargo half when the branch touches `rust/`, then the fast
-pytest tier; with `--cpp` first configure, build, then each C++ family's
-representative and nothing else (`devtools/test_families.py`'s set; `--all`
-runs the whole fast set), split into ctest and the GPU batches. The
-nightly runs every case the gates leave out (`docs/testing.md` "Test selection").
+before a PR: the cargo half when the branch touches `rust/` (`--only cargo`
+forces it; `--all`, every crate's tier 4), then the fast pytest tier. The
+nightly runs both unskipped (`docs/testing.md` "The nightly").
 CI runs lint (cargo fmt and clippy included, `devtools/test.py cargo-lint`,
 which a commit touching `rust/` also runs) + the fast pytest tier per PR.
 
@@ -304,23 +270,17 @@ which a commit touching `rust/` also runs) + the fast pytest tier per PR.
 `CMakeLists.txt` does not add: it configures `deps/WarpWraps` alone and
 builds the wwr C ABI library and the forked kernel libraries the crates
 link, with presets `cuda` and `hip` into `rust/build-cuda` and
-`rust/build-hip` (`rust/README.md` "Build and test"). The C++ build never
-builds it; the cargo half's tier 4 does, for the gate's card.
+`rust/build-hip` (`rust/README.md` "Build and test"). The cargo half's tier
+4 builds it, for the gate's card.
 
-**The `cpp` job in `.github/workflows/ci.yml` is `if: false`** — both matrix
-legs, cuda and hip. A PR touching only `src/` gets its formatting and CMake lint
-checked on the server and nothing else: nothing builds or runs it.
-`devtools/test.py pr` before opening it is the whole correctness gate, and it
-is a human one. The `ci-cuda` and
-`ci-hip` presets were built for that job and need **no GPU** — the only obstacle
-is getting the toolchain image onto a runner, and that file's comment has the
-two routes.
+Nothing on the server builds rust/'s CMake project or runs a device test:
+`devtools/test.py pr` before opening a PR is the whole correctness gate for
+the crates that link, and it is a human one.
 
 **`docs/testing.md` is the home of the test infrastructure:** the gates, how
-to read their runs, and where it is heading (a `nightly` gate, recorded build
-and test times, and test selection for PRs). It says which parts exist today.
+to read their runs, the nightly and its records.
 
-## Containers: four files, two front ends
+## Containers: four files, one front end
 
 `docker/Dockerfile.{base,cuda,hip,combined}` is a diamond, and the four
 **chain by tag, not by stage**: each child opens `FROM ${PARENT_IMAGE}`, so the
@@ -334,31 +294,18 @@ inheritance, so it takes `cuda` as its parent and **re-runs**
 `docker/install-rocm.sh`. That is why that block is a script rather than an
 inline `RUN`.
 
-Two front ends onto the same image:
-
-- **`docker/compose.yaml`** — the batch path. `build` / `test` / `asan` /
-  `compute-sanitizer`, each one-shot, teeing to `.log/`. Requires
-  `HOST_UID`/`HOST_GID` in the environment (`:?`, not a default, so a forgotten
-  export fails loudly instead of writing root-owned files).
-- **`.devcontainer/{cuda,hip,combined}/`** driven by
-  `devtools/devcontainer.sh` — the interactive path, per worktree, with its own
-  container, volumes and CPU bounds. Pick a variant with `--cuda`/`--hip`/
-  `--combined`, or `DEVCONTAINER_CONFIG`.
-
-**They do not share a build directory, and cannot.** The devcontainer mounts the
-workspace at its *host* path; compose mounts it at `/workspace`. A CMake cache
-records absolute source and binary directories, so a tree configured by one
-front end is rejected by the other with `The current CMakeCache.txt directory
-... is different than the directory ... where CMakeCache.txt was created`.
-Caches are not relocatable, so compose configures with `-B $BUILD_DIR` into its
-own `build-compose*/` rather than the preset's default.
+The front end onto them is **`.devcontainer/{cuda,hip,combined}/`**, driven by
+`devtools/devcontainer.sh`: the interactive path, per worktree, with its own
+container, volumes and CPU bounds. Pick a variant with `--cuda`/`--hip`/
+`--combined`, or `DEVCONTAINER_CONFIG`. The batch front end,
+`docker/compose.yaml`, built and tested the C++ tree and went with it (#2075).
 
 **Use `rebuild`, not `up`, after editing a `Dockerfile` or `devcontainer.json`.**
 `up` reuses the running container, applies none of the change, and reports
 success with the same container id.
 
-**The containers' `/dev/shm` is 1 GiB (`--shm-size=1g`, compose's `shm_size`),
-not docker's 64 MiB.** NCCL/RCCL move a collective between two cards with no
+**The containers' `/dev/shm` is 1 GiB (`--shm-size=1g`), not docker's
+64 MiB.** NCCL/RCCL move a collective between two cards with no
 peer path they will take (NVLink pairs joined by a PCIe host bridge) through
 `/dev/shm`, and 64 MiB fails a clique across the pairs with a bare
 `WWR_CCL_RESULT_SYSTEM_ERROR`. A container made before the flag keeps 64 MiB
@@ -384,28 +331,18 @@ variant. It does not check the container `name` field.
 **A green run means nothing until you know what skipped.** `docs/testing.md`
 "Reading a gate's run" has the whole of it. The short version:
 
-- C++ GPU cases call `FBF_REQUIRE_GPU()` (`test/support/gpu_requirement.h`)
-  and skip with a reason on a device-less host. Read ctest's `***Skipped` and
-  the `[  SKIPPED ]` list in the `[gpu]` lines `devtools/test.py` prints.
-  Python: always pass `-rs`.
-- `FREE_BREAKFAST_FAST_TESTS`, which both gates set, skips the heavy validation
-  cases; `devtools/test.py nightly`, a timer on this box, is the un-skipped
-  run of both languages (`docs/testing.md` "The nightly").
-- **A card can be enumerated and still run nothing**, and then every GPU case
-  skips and ctest prints `100% passed`: believe `devtools/doctor.sh`'s
+- Cargo: tier 4 prints every case that did not run, with its reason
+  (`tier 4 skipped N case(s) (<why>)`); with no device visible every device
+  case is in it, and the gate still passes. Python: always pass `-rs`.
+- `FREE_BREAKFAST_FAST_TESTS`, which both gates set, makes the slow cargo
+  cases return at once; `devtools/test.py nightly`, a timer on this box, is
+  the un-skipped run (`docs/testing.md` "The nightly").
+- **A card can be enumerated and still run nothing**, and then wwr sees no
+  device and every device case is ignored: believe `devtools/doctor.sh`'s
   `gpu devices` section over the enumeration. **A card can also wedge mid-run**
-  (gfx1200, #477): the gates' watchdog kills a silent batch, names it on a
-  `[gpu] hung in <case>` line, and writes `<log>.gpu-wedge.txt` first; attach
-  that to #477.
-- `test.py pr` runs most GPU entries as one gtest process per GPU binary, so
-  its ctest summary counts only the rest. Read the `--- gpu batch` and `[gpu]`
-  lines below it too.
+  (gfx1200, #477): suspect the card before the case, and rerun on the other
+  backend.
 - **Both gates have a budget: under five minutes on a busy card.**
-  `test/support/slow_test.h` has the rule that keeps them inside it: a case
-  past about 1.5 s on an idle RTX 3080 goes under `FBF_SKIP_IF_FAST_TESTS()`
-  unless it is its family's representative. The nightly flags every case that
-  breaks it, and every step in a case's time (`docs/testing.md` "The
-  slow-test rule, enforced").
 
 ### The one portability hole no tier sees
 
@@ -413,8 +350,9 @@ Every tier builds exactly one backend. A `.cu` goes through **nvcc** under CUDA
 and **clang `-x hip`** under HIP, and nvcc is the more permissive of the two — a
 functor holding a `const` member of class type passes the entire CUDA tier and
 only breaks on a ROCm build. `devtools/cross-backend-check.sh` is the
-seconds-long answer; run it whenever a change touches a `.cu`. It exits **2**,
-not 0, when it cannot run, so a skip is never mistaken for a pass.
+answer: it compiles rust/'s kernel libraries for the other backend
+(`CROSS_CHECK_BACKEND`); run it whenever a change touches a `.cu`. It exits
+**2**, not 0, when it cannot run, so a skip is never mistaken for a pass.
 
 ### What a tier cannot tell you about one kernel: how long it took to compile
 
@@ -430,7 +368,7 @@ default), and prints every time with the slowest ten. Run it after `tools/emit/*
 `deps/FelizJueves` bump, narrowed to what you touched:
 
 ```bash
-devtools/kernel-compile-watchdog.sh 'density_fitting/.*kernels/'
+devtools/kernel-compile-watchdog.sh --preset default 'integrals/kernels/'
 ```
 
 It exits 1 when a kernel goes over or breaks and **2** when it could not run

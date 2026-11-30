@@ -6,9 +6,8 @@
 #                                       [--limit SECONDS] [-j N] [--keep]
 #                                       [REGEX ...]
 #
-# WHY THIS EXISTS. The emitted kernels under src/integrals/*/kernels/ (and
-# their forks under rust/*/kernels/, built by rust/'s own CMake project) are one
-# translation unit per angular-momentum class, and their cost is not linear in
+# WHY THIS EXISTS. The emitted kernels under rust/*/kernels/, built by rust/'s
+# own CMake project, are one translation unit per angular-momentum class, and their cost is not linear in
 # the class: an unrolled high class is hundreds of KB of straight-line
 # arithmetic, and the back end's time in it grows faster than its text. One
 # such file can hold the whole build while ninja's other jobs finish and idle,
@@ -42,23 +41,23 @@
 # is then newer than ninja's record of it, so the next build redoes it once,
 # through the caches.
 # WHAT IT DOES NOT DO. It does not link, run, or check a result -- a kernel
-# that compiles here can still be wrong on the card, which is test/gtest/'s
-# job. And it measures ONE backend, the preset's: nvcc and clang `-x hip`
+# that compiles here can still be wrong on the card, which is the crates'
+# tests' job. And it measures ONE backend, the preset's: nvcc and clang `-x hip`
 # differ by more than a constant on these files, so a ladder that fits under
 # CUDA is not thereby known to fit under HIP. Run it again with --preset hip,
 # or see devtools/cross-backend-check.sh for the compile-only cross check.
 #
 # Flags:
-#   --preset P      configure/build preset (default: CMAKE_PRESET from
-#                   devtools/config.sh; `auto` resolves as elsewhere).
+#   --preset P      the backend: a GPU_HIP_PRESETS name (hip) is HIP, any
+#                   other (default) CUDA (default: CMAKE_PRESET from
+#                   devtools/config.sh; `auto` resolves as elsewhere). rust/'s
+#                   CMake project is configured with that backend's preset
+#                   into rust/build-cuda or rust/build-hip.
 #   --build-dir DIR time the kernels of a build directory that is already
-#                   configured, instead of a root preset's: rust/'s CMake
-#                   project, which the root presets do not build, is
-#                   `--build-dir rust/build-cuda` (or rust/build-hip), after
-#                   `cd rust && cmake --preset cuda && cmake --build --preset
-#                   cuda`. Nothing is configured; a directory with no
-#                   build.ninja or compile_commands.json cannot run (2). Not
-#                   with --preset. A relative DIR is from where you run this.
+#                   configured, instead of rust/build-<backend>. Nothing is
+#                   configured; a directory with no build.ninja or
+#                   compile_commands.json cannot run (2). Not with --preset.
+#                   A relative DIR is from where you run this.
 #   --limit N       seconds one kernel may take (default
 #                   KERNEL_COMPILE_LIMIT, 300). A file that goes over is
 #                   killed and reported TIMEOUT, and the run FAILs.
@@ -87,8 +86,8 @@
 # tools/emit/*.py, or after bumping deps/FelizJueves -- narrowed to the
 # family you touched:
 #
-#   devtools/kernel-compile-watchdog.sh 'density_fitting/.*kernels/'
-#   devtools/kernel-compile-watchdog.sh --build-dir rust/build-cuda 'integrals/kernels/'
+#   devtools/kernel-compile-watchdog.sh 'integrals/kernels/'
+#   devtools/kernel-compile-watchdog.sh --build-dir build-cross-check 'kernels/'
 set -euo pipefail
 
 # Where a relative --build-dir is from, before the cd below.
@@ -100,10 +99,18 @@ cd "$REPO_ROOT"
 
 usage() { usage_from_header "${BASH_SOURCE[0]}"; }
 
-# cpp_build_dir and cpp_require_build_tools, so the build directory and the
-# missing-toolchain message are the ones every other entry point uses.
-# shellcheck source=./build.sh
-. "$REPO_ROOT/devtools/build.sh"
+# Fail early, and toward the fix, when the toolchain is not on this machine:
+# the whole clang/CMake/nvcc stack lives in the image, not on a bare host.
+require_build_tools() {
+  local tool
+  for tool in cmake ninja; do
+    command -v "$tool" >/dev/null 2>&1 || {
+      echo "kernel-compile-watchdog: $tool not found -- this needs the GPU" \
+        "container: devtools/devcontainer.sh shell" >&2
+      return 1
+    }
+  done
+}
 
 preset=$CMAKE_PRESET
 preset_given=0
@@ -191,21 +198,22 @@ if [ -n "$build_dir_arg" ]; then
   for f in build.ninja compile_commands.json; do
     [ -f "$build_dir/$f" ] || {
       echo "kernel-compile-watchdog: $build_dir has no $f: configure and" \
-        "build it first (for rust/: cd rust && cmake --preset cuda &&" \
+        "build it first (cd rust && cmake --preset cuda &&" \
         "cmake --build --preset cuda, or hip)" >&2
       exit 2
     }
   done
-  cpp_require_build_tools || exit 2
+  require_build_tools || exit 2
   echo "kernel-compile-watchdog: build-dir limit=${limit}s -j$jobs -> $build_dir"
 else
   [ "$preset" = auto ] && preset=$(gpu_auto_preset)
   built=preset=$preset
-  cpp_require_build_tools || exit 2
+  require_build_tools || exit 2
 
-  build_dir=$(cpp_build_dir "$preset")
+  backend=$(gpu_backend_of_preset "$preset")
+  build_dir=$REPO_ROOT/rust/build-$backend
   echo "kernel-compile-watchdog: preset=$preset limit=${limit}s -j$jobs -> $build_dir"
-  cmake --preset "$preset" >/dev/null || {
+  (cd rust && cmake --preset "$backend" >/dev/null) || {
     echo "kernel-compile-watchdog: configure failed -- rerun it to see why" >&2
     exit 2
   }

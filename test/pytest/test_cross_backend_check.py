@@ -1,15 +1,14 @@
-"""devtools/cross-backend-check.sh: the backend follows CROSS_CHECK_PRESET, so
-rust/'s half is configured for what the root tree builds (#1528).
+"""devtools/cross-backend-check.sh: CROSS_CHECK_BACKEND decides the backend,
+and rust/'s preset of that name builds it (#1528, #2075).
 
 `--plan` prints what a run would use and exits before any cmake, so no
-toolchain, docker or GPU is needed. A pair that disagrees exits 2, with a
-message, rather than one quietly winning.
+toolchain, docker or GPU is needed. A backend that is neither CUDA nor HIP
+exits 2, with a message.
 """
 
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -17,10 +16,6 @@ import pytest
 
 _ROOT = Path(__file__).resolve().parents[2]
 _SCRIPT = _ROOT / "devtools" / "cross-backend-check.sh"
-
-pytestmark = pytest.mark.skipif(
-    shutil.which("python3") is None, reason="the script reads presets with python3"
-)
 
 
 def _plan(**env: str) -> subprocess.CompletedProcess[str]:
@@ -49,33 +44,20 @@ def _fields(proc: subprocess.CompletedProcess[str]) -> dict[str, str]:
 
 
 @pytest.mark.parametrize(
-    ("env", "backend", "preset", "probe"),
+    ("env", "backend", "probe"),
     [
-        # config.sh's defaults: HIP, hip.
-        ({}, "HIP", "hip", "hipconfig"),
-        # The preset alone decides, through `inherits` (ci-cuda -> base: CUDA,
-        # ci-hip -> hip: HIP).
-        ({"CROSS_CHECK_PRESET": "ci-cuda"}, "CUDA", "ci-cuda", "nvcc"),
-        ({"CROSS_CHECK_PRESET": "ci-hip"}, "HIP", "ci-hip", "hipconfig"),
-        ({"CROSS_CHECK_PRESET": "default"}, "CUDA", "default", "nvcc"),
-        # The backend alone picks its preset.
-        ({"CROSS_CHECK_BACKEND": "CUDA"}, "CUDA", "ci-cuda", "nvcc"),
-        ({"CROSS_CHECK_BACKEND": "hip"}, "HIP", "hip", "hipconfig"),
-        # Both, agreeing.
-        (
-            {"CROSS_CHECK_BACKEND": "cuda", "CROSS_CHECK_PRESET": "ci-cuda"},
-            "CUDA",
-            "ci-cuda",
-            "nvcc",
-        ),
+        # config.sh's default: HIP.
+        ({}, "HIP", "hipconfig"),
+        ({"CROSS_CHECK_BACKEND": "CUDA"}, "CUDA", "nvcc"),
+        ({"CROSS_CHECK_BACKEND": "cuda"}, "CUDA", "nvcc"),
+        ({"CROSS_CHECK_BACKEND": "hip"}, "HIP", "hipconfig"),
     ],
 )
-def test_backend_follows_preset(
-    env: dict[str, str], backend: str, preset: str, probe: str
+def test_the_backend_picks_rusts_preset(
+    env: dict[str, str], backend: str, probe: str
 ) -> None:
     plan = _fields(_plan(**env))
     assert plan["backend"] == backend
-    assert plan["preset"] == preset
     assert plan["rust_preset"] == backend.lower()
     assert plan["probe"] == probe
     assert plan["image"].endswith(f":{backend.lower()}")
@@ -83,37 +65,29 @@ def test_backend_follows_preset(
     assert plan["build_dir"].endswith("-cuda") == (backend == "CUDA")
 
 
-@pytest.mark.parametrize(
-    "env",
-    [
-        {"CROSS_CHECK_BACKEND": "HIP", "CROSS_CHECK_PRESET": "ci-cuda"},
-        {"CROSS_CHECK_BACKEND": "CUDA", "CROSS_CHECK_PRESET": "ci-hip"},
-    ],
-)
-def test_contradictory_pair_is_refused(env: dict[str, str]) -> None:
-    proc = _plan(**env)
+def test_an_unknown_backend_is_refused() -> None:
+    proc = _plan(CROSS_CHECK_BACKEND="SYCL")
     assert proc.returncode == 2
     assert proc.stdout == ""
-    assert f"CROSS_CHECK_PRESET={env['CROSS_CHECK_PRESET']}" in proc.stderr
+    assert "neither CUDA nor HIP" in proc.stderr
 
 
-@pytest.mark.parametrize(
-    ("env", "message"),
-    [
-        ({"CROSS_CHECK_PRESET": "no-such-preset"}, "no configure preset"),
-        ({"CROSS_CHECK_BACKEND": "SYCL"}, "neither CUDA nor HIP"),
-    ],
-)
-def test_unresolvable_is_refused(env: dict[str, str], message: str) -> None:
-    proc = _plan(**env)
+def test_the_root_trees_options_are_gone() -> None:
+    proc = subprocess.run(
+        [str(_SCRIPT), "--device-only", "--plan"],
+        cwd=_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     assert proc.returncode == 2
-    assert message in proc.stderr
+    assert "unknown argument '--device-only'" in proc.stderr
 
 
 def test_explicit_overrides_are_kept() -> None:
     plan = _fields(
         _plan(
-            CROSS_CHECK_PRESET="ci-cuda",
+            CROSS_CHECK_BACKEND="CUDA",
             CROSS_CHECK_TOOL="my-nvcc",
             CROSS_CHECK_IMAGE="img:tag",
             CROSS_CHECK_BUILD_DIR="build-mine",

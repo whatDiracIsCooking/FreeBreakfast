@@ -273,10 +273,10 @@ fi
 # read as a broken change:
 #
 #   - CMAKE_CUDA_ARCHITECTURES=native queries a live driver at CONFIGURE time,
-#     so with no NVIDIA card the `default` preset cannot even configure -- for
+#     so with no NVIDIA card rust/'s `cuda` preset cannot even configure -- for
 #     a change that touches no CUDA.
-#   - Nothing in test/ calls GTEST_SKIP, so the runtime suites FAIL on a
-#     device-less box rather than skipping and naming themselves.
+#   - Tier 4 runs a device case only when wwr sees a device, so on a
+#     device-less box every one is reported ignored, and the gate passes.
 #
 # Probed through the kernel (sysfs / procfs) before any vendor tool, so the
 # answer is the same on the host and inside a container, with or without
@@ -447,8 +447,8 @@ if [ -n "${DOCTOR_GPU_VENDORS// /}" ]; then
           # can wedge with amdgpu still bound and this topology node still
           # listing it, while every HIP program gets hipErrorNoDevice and
           # rocminfo gets HSA_STATUS_ERROR_OUT_OF_RESOURCES -- in which state a
-          # HIP ctest run GTEST_SKIPs every GPU case and still prints 100%
-          # passed. A green run nobody could distinguish from a real one is
+          # HIP tier 4 sees no device, ignores every device case, and still
+          # passes. A green run nobody could distinguish from a real one is
           # exactly what this script exists to prevent.
           #
           # The tell is the PCI device's runtime-PM state, readable without
@@ -466,7 +466,7 @@ if [ -n "${DOCTOR_GPU_VENDORS// /}" ]; then
           fi
           if [ "$amd_pm" = error ]; then
             warn "amd:$amd_name $isa [$amd_pci] is enumerated but WEDGED (runtime_status error)"
-            note "every HIP call returns hipErrorNoDevice; a hip ctest run skips every GPU case and still says 100% passed"
+            note "every HIP call returns hipErrorNoDevice; a hip tier 4 ignores every device case and still passes"
             note "host-side and not fixable from a container: sudo reboot (never modprobe -r amdgpu -- it restarts the display manager)"
             amd_wedged=$((amd_wedged+1))
           else
@@ -497,7 +497,7 @@ if [ -n "${DOCTOR_GPU_VENDORS// /}" ]; then
   # they will take (two NVLink pairs joined by a PCIe host bridge) through a
   # /dev/shm segment of tens of MiB per pair. Docker's default is 64 MiB, so a
   # clique across the pairs fails with a bare WWR_CCL_RESULT_SYSTEM_ERROR.
-  # The devcontainers and compose pass --shm-size=1g; a container made before
+  # The devcontainers pass --shm-size=1g; a container made before
   # that still has 64 MiB until it is rebuilt.
   if [ "$gpus_found" -gt 1 ]; then
     shm=$(shm_mib)
@@ -513,9 +513,8 @@ if [ -n "${DOCTOR_GPU_VENDORS// /}" ]; then
   fi
 
   if [ "$gpus_found" -eq 0 ]; then
-    warn "no GPU of any declared vendor found -- runtime tests will FAIL, not skip"
-    note "nothing in test/ calls GTEST_SKIP; read the BUILD as the result instead"
-    note "use --preset compile-time (no device, no GoogleTest), or pin an arch"
+    warn "no GPU of any declared vendor found -- tier 4 runs no device case"
+    note "the gates list every device case as skipped; read that list, not the PASS"
   fi
 fi
 
@@ -626,8 +625,7 @@ if [ "${#CONFIG_LINES[@]}" -gt 0 ]; then
     rpath=${entry%%:*}
     what=${entry#*:}
     # Absolute entries are taken as-is, for a path that lives outside the
-    # checkout -- something baked into the image, say: this project's three
-    # /opt trees (see config.sh for why they are listed). Relative ones stay
+    # checkout -- something baked into the image, say. Relative ones stay
     # repo-relative (submodules, fixtures), so doctor works from any worktree.
     case "$rpath" in /*) abs=$rpath ;; *) abs="$TOP/$rpath" ;; esac
     if [ -e "$abs" ]; then
@@ -782,11 +780,11 @@ fi
 # --- build trees ------------------------------------------------------------
 # A build*/ tree configured by a C++ compiler that has since changed under it
 # -- the image's clang 20 -> 23 -- fails at configure on a missing libc++
-# module source, naming neither the compiler nor the fix (#1333). test.py and
-# build.sh reconfigure such a tree with --fresh on their own; this lists every
-# one in the checkout and its worktrees, so a long-lived worktree is not found
-# out at its next gate. rust/build-*/, the rust/ CMake project's trees, are
-# scanned too (#1377); nothing reconfigures those for you. Judged only where
+# module source, naming neither the compiler nor the fix (#1333).
+# cross-backend-check.sh reconfigures its own tree with --fresh on its own;
+# this lists every one in the checkout and its worktrees, rust/build-*/ (the
+# trees tier 4 links, #1377) included, so a long-lived worktree is not found
+# out at its next gate. Judged only where
 # cmake is, the side that builds: on a bare host the container's compiler is
 # absent and every tree would look stale.
 echo "build trees"
@@ -806,9 +804,8 @@ else
     done
   done < <(git -C "$TOP" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
   if [ "$n_stale" -gt 0 ]; then
-    note "test.py pr/push and build.sh reconfigure each with --fresh on their own;"
-    note "or now: cmake --preset <preset> --fresh, in that worktree"
-    note "(a rust/build-* tree: the same, from rust/; nothing does it for you)"
+    note "a rust/build-* tree: cmake --preset <cuda|hip> --fresh, from rust/ in that worktree"
+    note "a root build*/ tree of the C++ tree (cpp-final): nothing builds it here; delete it"
   else
     ok "$n_trees build tree(s), none configured by a changed compiler"
   fi
@@ -840,8 +837,7 @@ fi
 # --- rust -------------------------------------------------------------------
 # The library the rust/ crates' device tests link, built by rust/'s own CMake
 # project (rust/README.md, "Build and test") and found by rust/capi_dir.rs. Its
-# absence is a note, not a warning: no gate runs cargo, so nothing the gates
-# check is degraded by it.
+# absence is a note, not a warning: tier 4 builds it for its card.
 echo "rust"
 capi_lib=deps/WarpWraps/src/capi/libwwr_capi_runtime_api.so
 capi_dirs=()

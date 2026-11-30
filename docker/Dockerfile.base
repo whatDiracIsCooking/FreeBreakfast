@@ -12,11 +12,9 @@
 #                                (reuses install-rocm.sh, not the hip image)
 #
 # Everything the build needs EXCEPT a GPU SDK: clang-23 with libc++, CMake 4.2,
-# Ninja, sccache, the three prebuilt C++ dependencies in /opt, and a uv-managed
-# venv for the Python tooling -- plus a Rust toolchain in /opt/rust, which the
-# build does not use. Useful on its own to check the toolchain half in
-# isolation, and the shared parent of `cuda` and `hip` so the two cannot drift
-# apart.
+# Ninja, sccache, a Rust toolchain in /opt/rust, and a uv-managed venv for the
+# Python tooling. Useful on its own to check the toolchain half in isolation,
+# and the shared parent of `cuda` and `hip` so the two cannot drift apart.
 #
 #   docker/build.sh base          # the normal way: tags <PROJECT_NAME>:base
 #   DOCKER_BUILDKIT=1 docker build -f docker/Dockerfile.base -t free-breakfast:base .
@@ -241,75 +239,10 @@ RUN cd /tmp && ./cmake-installer.sh --skip-license --prefix=/usr/local && rm cma
     cmake --version | grep -q "${CMAKE_VERSION}" && ninja --version
 
 # ============================================================================
-# Stage 4b: deps -- the C++ dependencies CMake expects to find prebuilt
+# Stage 4b: rust -- a pinned stable toolchain under /opt/rust
 # ============================================================================
-# CMakePresets.json's `default` preset points CMAKE_PREFIX_PATH at these /opt
-# trees, so a configure inside the container does no network I/O for them. The
-# `workstation` preset is the opposite: nothing prebuilt, everything from the
-# system package manager.
-#
-# These three and no more. GoogleTest and the GPU layer are deliberately NOT
-# here: both are built from source as part of the configure step -- WarpWraps
-# from the deps/WarpWraps submodule, and the GoogleTest that wwr's own deps/
-# fetches -- so nothing in /opt has to be kept in step with the tree. (An
-# earlier image prebuilt a *patched* GoogleTest for the same reason spdlog is
-# prebuilt; wwr's unpatched header build made that unnecessary.)
-#
-# spdlog is COMPILED here, so it must use the same clang and the same libc++ as
-# the project -- an ABI mismatch between libstdc++ and libc++ shows up as
-# unresolved std:: symbols at LINK time, not at build time, which is a long way
-# from the cause. taskflow and toml++ are header-only: installed, never
-# compiled, so they have no stdlib agreement to get wrong.
-FROM compilers AS deps
-
-ARG CMAKE_MAJOR_MINOR
-
-COPY --link --from=build-tools /usr/local/bin/cmake /usr/local/bin/cmake
-COPY --link --from=build-tools /usr/local/bin/ninja /usr/local/bin/ninja
-COPY --link --from=build-tools /usr/local/share/cmake-${CMAKE_MAJOR_MINOR} /usr/local/share/cmake-${CMAKE_MAJOR_MINOR}
-
-# `-include cstdlib` is a WORKAROUND FOR A BUG IN THE BUNDLED fmt, not a flag
-# this build wants. fmt's format.h calls `malloc`/`free` without including
-# <cstdlib>, and libc++ 23 stopped providing it transitively, so the compile
-# dies with "use of undeclared identifier 'malloc'" in a header this project
-# does not own. fmt fixed it in 12.0.0 (fmtlib/fmt#4520) -- which spdlog 1.16.0
-# carries, with `std::malloc` -- and then REGRESSED it in 12.1.0, the fmt
-# spdlog 1.17.0 bundles: bare `malloc`, no include, broken again. So bumping
-# spdlog is not the fix, and `v1.17.0` would reintroduce this. Force-include
-# the header instead and leave the version pin alone, so clang is the only
-# thing this image's toolchain bump changes. Drop the flag when a bundled fmt
-# that includes <cstdlib> is pinned above.
-RUN git clone --depth 1 --branch v1.15.3 https://github.com/gabime/spdlog.git /tmp/spdlog && \
-    cmake -G Ninja -S /tmp/spdlog -B /tmp/spdlog/build \
-      -DCMAKE_CXX_COMPILER=clang++ \
-      -DCMAKE_CXX_STANDARD=23 \
-      -DCMAKE_CXX_FLAGS="-stdlib=libc++ -include cstdlib" \
-      -DCMAKE_EXE_LINKER_FLAGS="-lc++abi" \
-      -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_INSTALL_PREFIX=/opt/spdlog \
-      -DSPDLOG_BUILD_EXAMPLE=OFF -DSPDLOG_BUILD_TESTS=OFF && \
-    cmake --build /tmp/spdlog/build && cmake --install /tmp/spdlog/build && \
-    rm -rf /tmp/spdlog && \
-    test -f /opt/spdlog/include/spdlog/spdlog.h
-
-RUN git clone --depth 1 --branch v4.0.0 https://github.com/taskflow/taskflow.git /tmp/taskflow && \
-    cmake -G Ninja -S /tmp/taskflow -B /tmp/taskflow/build \
-      -DCMAKE_INSTALL_PREFIX=/opt/taskflow -DTF_BUILD_TESTS=OFF -DTF_BUILD_EXAMPLES=OFF && \
-    cmake --install /tmp/taskflow/build && rm -rf /tmp/taskflow && \
-    test -f /opt/taskflow/include/taskflow/taskflow.hpp
-
-RUN git clone --depth 1 --branch v3.4.0 https://github.com/marzer/tomlplusplus.git /tmp/tomlplusplus && \
-    cmake -G Ninja -S /tmp/tomlplusplus -B /tmp/tomlplusplus/build \
-      -DCMAKE_INSTALL_PREFIX=/opt/tomlplusplus \
-      -DTOMLPLUSPLUS_BUILD_TESTS=OFF -DTOMLPLUSPLUS_BUILD_EXAMPLES=OFF && \
-    cmake --install /tmp/tomlplusplus/build && rm -rf /tmp/tomlplusplus && \
-    test -f /opt/tomlplusplus/include/toml++/toml.hpp
-
-# ============================================================================
-# Stage 4c: rust -- a pinned stable toolchain under /opt/rust
-# ============================================================================
-# Not used by the build: it is here for tooling written in Rust. Hand-running
-# rustup inside the container put it in ~/.cargo and ~/.rustup, which live in
+# What rust/ builds and tests with (rust/README.md, "Build and test"), and the
+# gates' cargo half. Hand-running rustup inside the container put it in ~/.cargo and ~/.rustup, which live in
 # the writable layer and a `devcontainer.sh rebuild` wipes -- the same reason
 # the TeX tools moved in here (docker/README.md "Rust").
 #
@@ -348,10 +281,10 @@ RUN set -e; \
 # The published stage of this file, and what Dockerfile.{cuda,hip} take as
 # their PARENT_IMAGE.
 #
-# The prebuilt C++ dependencies are the three from stage 4b: spdlog, taskflow
-# and toml++. The two this project BUILDS come from source at configure time --
-# WarpWraps from the deps/WarpWraps submodule, and the GoogleTest that wwr's own
-# deps/ fetches -- so neither has to be kept in step with anything in /opt.
+# Nothing C++ is prebuilt here: WarpWraps, which rust/'s CMake project builds,
+# comes from source at configure time, from the deps/WarpWraps submodule. The
+# C++ tree's prebuilt /opt/{spdlog,taskflow,tomlplusplus} went with it; the
+# image at its `cpp-final` tag still carries them.
 FROM compilers AS base
 
 ARG CMAKE_MAJOR_MINOR
@@ -373,9 +306,6 @@ COPY --link --from=build-tools /usr/local/bin/ninja /usr/local/bin/ninja
 # a preset, so an image or host without it still builds -- it just caches
 # nothing. See the "Compiler cache" section there for why it is sccache.
 COPY --link --from=downloads /downloads/sccache /usr/local/bin/sccache
-COPY --link --from=deps /opt/spdlog /opt/spdlog
-COPY --link --from=deps /opt/taskflow /opt/taskflow
-COPY --link --from=deps /opt/tomlplusplus /opt/tomlplusplus
 COPY --link --from=rust /opt/rust /opt/rust
 # CMake installs to share/cmake-<MAJOR>.<MINOR>, not -<MAJOR>.<MINOR>.<PATCH>.
 COPY --link --from=build-tools /usr/local/share/cmake-${CMAKE_MAJOR_MINOR} /usr/local/share/cmake-${CMAKE_MAJOR_MINOR}
@@ -416,9 +346,9 @@ RUN mkdir -p /opt/uv/python && \
 
 # Ubuntu 24.04 ships an `ubuntu` user at uid 1000, which matches a typical
 # single-user host, so files written into the bind mount stay owned by you.
-# .devcontainer/*.json set `remoteUser: ubuntu`; docker/compose.yaml instead
-# passes HOST_UID:HOST_GID, which is why /opt/venv is group-readable rather
-# than owned by a user this image had to invent.
+# .devcontainer/*.json set `remoteUser: ubuntu`, and cross-backend-check.sh's
+# one-shot `docker run` passes the caller's uid:gid, which is why /opt/venv is
+# group-readable rather than owned by a user this image had to invent.
 RUN install -d -o 1000 -g 1000 \
         /workspace \
         /tmp/pytest-of-ubuntu \
@@ -430,8 +360,8 @@ RUN install -d -o 1000 -g 1000 \
 # relative one: the shared store is bind-mounted onto it, so one value works
 # from every checkout no matter where its workspace lands -- which is the whole
 # point for .claude/worktrees/<name>, whose mount does not contain the primary
-# checkout's store. .devcontainer/*/devcontainer.json and docker/compose.yaml
-# both bind here; devtools/devcontainer.sh creates the host directory first,
+# checkout's store. .devcontainer/*/devcontainer.json binds here;
+# devtools/devcontainer.sh creates the host directory first,
 # because docker would otherwise create it as root and the first compile would
 # die on a permission error that never mentions a mount.
 #
@@ -449,8 +379,7 @@ RUN clang --version | head -1 && \
     cmake --version | head -1 && \
     ninja --version && \
     sccache --version && \
-    test -f /usr/lib/llvm-${LLVM_VERSION}/lib/libc++.modules.json && \
-    test -d /opt/spdlog && test -d /opt/taskflow && test -d /opt/tomlplusplus
+    test -f /usr/lib/llvm-${LLVM_VERSION}/lib/libc++.modules.json
 
 USER ubuntu
 

@@ -290,7 +290,6 @@ require_git_dir() {
 # compile then dies with `failed to create directory /home/ubuntu/.sccache/
 # preprocessor: Permission denied` -- a message that never mentions a mount --
 # while clearing the leftover needs sudo. Making it here is what stops that.
-# (compose says the same thing declaratively, with create_host_path: false.)
 #
 # Note the store is shared but HITS are not, between trees mounted at different
 # absolute paths: a restored BMI keeps the path it was built under. That is

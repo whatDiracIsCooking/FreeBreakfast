@@ -332,7 +332,7 @@ else
   # What IS separable is hipTensor's kernels, because hiptensor is absent from
   # core's Depends -- 45.9MB of 11.3GB. That is 0.4%, kept only so the flag's
   # contract (a compile-only image; hipTensor contractions will not RUN, which
-  # `ctest -LE gpu` does not need) still means something. If a later ROCm makes
+  # a compile does not need) still means something. If a later ROCm makes
   # it smaller still, deleting this branch is defensible -- the 9.4GB that used
   # to justify the prune now comes from GPU_TARGETS.
   if [ "${ROCM_PRUNE:-0}" = "1" ]; then

@@ -4,9 +4,8 @@
 A failed night opens an issue labelled LABEL, creating the label when the
 repository has none, or comments on the open one with the same title, so a
 failure that persists stays one issue. Its body carries the failing cases, a
-log excerpt, the metrics commit and, when the night wrote one, the slow-test
-report (`<log>.results/slow-rule.json`, #987). A green night after a failure
-comments that it recovered, and closes the issue.
+log excerpt and the metrics commit. A green night after a failure comments
+that it recovered, and closes the issue.
 
 The issue is found by its exact title among the open LABEL issues, listed
 (not searched: the search index lags, and a second night must find the
@@ -34,8 +33,7 @@ DEFAULT_TITLE = "Nightly fails on origin/main"
 # GitHub refuses a body over 65,536 characters; the excerpt gives way first.
 MAX_BODY = 60_000
 MAX_CASES = 50
-EXCERPT_LINES = 150  # of the failed cases' output
-TAIL_LINES = 60  # of the log, when no case's output names the failure
+TAIL_LINES = 60  # of the log, where a phase says why it stopped
 # The open issues listed, newest first; more than this many open nightly
 # issues is a backlog no title dedup will help.
 LIST_LIMIT = "200"
@@ -159,12 +157,9 @@ def summary_field(action: str, number: int | None) -> str:
 # --- the body ---------------------------------------------------------------
 
 
-def excerpt(log_text: str, failed: list[str]) -> list[str]:
-    """The log's lines worth reading: the failed cases' output (test.py's
-    failed_output) when it names any, its last EXCERPT_LINES; else the log's
-    last TAIL_LINES, where a build or a phase says why it stopped."""
-    if failed:
-        return failed[-EXCERPT_LINES:]
+def excerpt(log_text: str) -> list[str]:
+    """The log's lines worth reading: its last TAIL_LINES, where a phase
+    says why it stopped."""
     return log_text.splitlines()[-TAIL_LINES:]
 
 
@@ -178,8 +173,7 @@ def _facts(night: dict) -> list[str]:
     return [
         f"- **Result:** `{night['summary']}`",
         f"- **Commit:** `{night['commit']}`",
-        f"- **Host:** {night['host']}, preset `{night['preset']}`,"
-        f" mode `{night['mode']}`",
+        f"- **Host:** {night['host']}, preset `{night['preset']}`",
         "- **Metrics commit:** "
         + (
             f"`{metrics}` on the box's local `metrics` branch"
@@ -195,16 +189,14 @@ def failure_body(
     phases: list[str],
     cases: list[dict],
     log_lines: list[str],
-    slow_rule: list[str] | None = None,
 ) -> str:
     """A failed night's issue or comment, in Markdown.
 
     `night`: `summary` (the summary.log line), `commit`, `host`, `preset`,
-    `mode`, `metrics` (the record's commit, or None) and `log` (its path).
+    `metrics` (the record's commit, or None) and `log` (its path).
     `phases`: the phases that failed, in order. `cases`: the record's cases;
     those with status `fail` are listed. `log_lines`: the excerpt
-    (`excerpt`). `slow_rule`: slow_rule.render's lines of the night's
-    slow-rule.json, or None when it wrote none."""
+    (`excerpt`)."""
     failing = [c for c in cases if c.get("status") == "fail"]
     out = ["The nightly failed (`devtools/test.py nightly`, #986).", ""]
     out += _facts(night)
@@ -217,12 +209,9 @@ def failure_body(
             out.append(f"- ... and {len(failing) - MAX_CASES} more, in the record")
     else:
         out.append(
-            "None recorded: the run failed outside a case (a build, a crash"
-            " or a hung batch, a phase), or wrote no report."
+            "None recorded: the run failed outside a case (a build, a crash,"
+            " a phase), or wrote no report."
         )
-    if slow_rule:
-        out += ["", "### Slow-test rule (`slow-rule.json`)", ""]
-        out += _fence(slow_rule)
     head = "\n".join(out)
     lines = list(log_lines)
     while True:

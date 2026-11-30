@@ -1,6 +1,6 @@
 """A build tree configured by a C++ compiler that is gone or has changed
-(#1333): lib.sh's build_tree_compiler_drift, test.py's fresh reconfigure,
-build.sh's and cross-backend-check.sh's, and doctor's warning. The trees are
+(#1333): lib.sh's build_tree_compiler_drift, cross-backend-check.sh's fresh
+reconfigure, and doctor's warning. The trees are
 faked -- a CMakeCache.txt and a CMakeFiles/<ver>/CMakeCXXCompiler.cmake --
 and the compiler is a script that reports a version, so nothing here needs
 CMake or clang.
@@ -8,7 +8,6 @@ CMake or clang.
 
 from __future__ import annotations
 
-import importlib.util
 import os
 import subprocess
 from pathlib import Path
@@ -17,11 +16,6 @@ import pytest
 
 _ROOT = Path(__file__).resolve().parents[2]
 _LIB = _ROOT / "devtools" / "lib.sh"
-_spec = importlib.util.spec_from_file_location(
-    "devtools_test_py", _ROOT / "devtools" / "test.py"
-)
-gates = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(gates)
 
 
 def _env(**extra: str) -> dict[str, str]:
@@ -89,7 +83,6 @@ def test_a_missing_compiler_is_drift(tmp_path: Path) -> None:
     proc = _drift(_tree(tmp_path, gone, "20.1.8"))
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip() == f"{gone} 20.1.8 -> gone ({gone} no longer exists)"
-    assert gates.compiler_drift(tmp_path / "build") == proc.stdout.strip()
 
 
 def test_the_same_path_at_another_version_is_drift(tmp_path: Path) -> None:
@@ -114,7 +107,6 @@ def test_a_matching_tree_is_not_drift(tmp_path: Path) -> None:
     manifest.write_text("{}")
     proc = _drift(_tree(tmp_path, cxx, "23.1.6", str(manifest)))
     assert proc.returncode == 1 and proc.stdout == ""
-    assert gates.compiler_drift(tmp_path / "build") == ""
 
 
 def test_an_unconfigured_tree_is_not_drift(tmp_path: Path) -> None:
@@ -128,86 +120,15 @@ def test_an_unconfigured_tree_is_not_drift(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("stale", [True, False])
-def test_test_py_reconfigures_a_drifted_tree_fresh(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    stale: bool,
-) -> None:
-    tree = _tree(
-        tmp_path,
-        tmp_path / "gone" / "clang++" if stale else _compiler(tmp_path, "1.0"),
-        "1.0",
-    )
-    monkeypatch.setattr(gates, "build_dir_of", lambda preset: tree)
-    seen = []
-
-    def fake_lib(script: str, *args: str, **kw):
-        if script.startswith("BUILD_LOG"):
-            seen.append(args)
-            return subprocess.CompletedProcess([], 0, "", "")
-        return gates_lib(script, *args, **kw)
-
-    gates_lib = gates.lib
-    monkeypatch.setattr(gates, "lib", fake_lib)
-    log = tmp_path / "gate.log"
-    assert gates.cpp_build("default", False, False, "8", log, quiet=True) == 0
-    _, preset, fresh, *_ = seen[0]
-    assert preset == "default"
-    assert fresh == ("1" if stale else "0")
-    out = capsys.readouterr().out
-    if stale:
-        line = next(
-            ln for ln in out.splitlines() if ln.startswith("build: compiler changed")
-        )
-        assert line.endswith("; reconfiguring with --fresh")
-        assert line in log.read_text()
-    else:
-        assert "compiler changed" not in out and not log.exists()
-
-
-def test_build_sh_reconfigures_a_drifted_tree_fresh(tmp_path: Path) -> None:
-    """build.sh run standalone: a stub cmake on PATH records each call."""
-    tree = _tree(tmp_path, tmp_path / "gone" / "clang++", "20.1.8")
-    bin_dir = tmp_path / "stub"
-    bin_dir.mkdir()
-    calls = tmp_path / "calls"
-    for tool in ("cmake", "ninja"):
-        (bin_dir / tool).write_text(f'#!/bin/sh\necho "$*" >> {calls}\n')
-        (bin_dir / tool).chmod(0o755)
-    proc = subprocess.run(
-        [
-            "bash",
-            "-c",
-            f'. "{_LIB}"; . "{_ROOT}/devtools/build.sh";'
-            f' init_submodules() {{ :; }}; cpp_build_dir() {{ echo "{tree}"; }};'
-            f' build_main --preset default --report "{tmp_path / "reports"}"',
-        ],
-        env=_env(PATH=f"{bin_dir}:{os.environ['PATH']}"),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "build: compiler changed (" in proc.stdout
-    assert calls.read_text().splitlines()[0] == "--preset default --fresh"
-
-
-@pytest.mark.parametrize("stale", [True, False])
 def test_cross_backend_check_reconfigures_a_drifted_tree_fresh(
     tmp_path: Path, stale: bool
 ) -> None:
-    """cross-backend-check.sh over its own tree (#1556): the root tree is
-    drifted or sound, rust/'s under it is sound. A stub cmake records each
-    call."""
+    """cross-backend-check.sh over its own tree of rust/ (#1556), drifted or
+    sound. A stub cmake records each call."""
     cxx = _compiler(tmp_path, "23.1.6")
     tree = _tree(tmp_path, cxx, "20.1.8" if stale else "23.1.6")
-    rust = tmp_path / "rust"
-    rust.mkdir()
-    _tree(rust, cxx, "23.1.6").rename(tree / "rust")
-    for cache in (tree / "CMakeCache.txt", tree / "rust" / "CMakeCache.txt"):
-        with cache.open("a") as f:
-            f.write("FREE_BREAKFAST_GPU_BACKEND:STRING=HIP\n")
+    with (tree / "CMakeCache.txt").open("a") as f:
+        f.write("FREE_BREAKFAST_GPU_BACKEND:STRING=HIP\n")
     bin_dir = tmp_path / "stub"
     bin_dir.mkdir()
     calls = tmp_path / "calls"
@@ -220,7 +141,7 @@ def test_cross_backend_check_reconfigures_a_drifted_tree_fresh(
         env={
             **env,
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
-            "CROSS_CHECK_PRESET": "hip",
+            "CROSS_CHECK_BACKEND": "HIP",
             "CROSS_CHECK_BUILD_DIR": str(tree),
         },
         capture_output=True,
@@ -229,9 +150,9 @@ def test_cross_backend_check_reconfigures_a_drifted_tree_fresh(
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     configures = [c for c in calls.read_text().splitlines() if "--preset" in c]
-    assert len(configures) == 2, configures
+    assert len(configures) == 1, configures
+    assert configures[0].startswith("--preset hip -B ")
     assert configures[0].endswith(" --fresh") == stale
-    assert not configures[1].endswith(" --fresh")
     line = f"cross-backend-check: compiler changed ({cxx} 20.1.8 -> {cxx} 23.1.6)"
     assert (line in proc.stdout) == stale
     assert proc.stdout.count("reconfiguring with --fresh") == stale

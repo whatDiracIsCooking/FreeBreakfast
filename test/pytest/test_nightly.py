@@ -1,7 +1,7 @@
-"""devtools/test.py nightly: the mode of a night, the clean checkout (in
-throwaway repositories under tmp_path), the launcher switch, the record's host
-identity, the card wait, and the systemd units. Nothing here builds, needs a
-GPU, or reads this checkout's history."""
+"""devtools/test.py nightly: its arguments, the clean checkout (in throwaway
+repositories under tmp_path), the record's host identity, the card wait, and
+the systemd units. Nothing here builds, needs a GPU, or reads this checkout's
+history."""
 
 from __future__ import annotations
 
@@ -59,50 +59,19 @@ def _git(repo: Path, *args: str) -> str:
     ).stdout.strip()
 
 
-# --- arguments and the mode of a night --------------------------------------
+# --- arguments --------------------------------------------------------------
 
 
 def test_nightly_defaults() -> None:
-    args, rest = gates.parse(["nightly"])
-    assert args.gate == "nightly" and args.mode == "auto"
+    args = gates.parse(["nightly"])
+    assert args.gate == "nightly"
     assert args.rev == "origin/main" and args.preset is None
-    assert not args.in_checkout and rest == []
-    # src/ is frozen: the C++ tree is the nightly's only when asked for.
-    assert not args.cpp and gates.parse(["nightly", "--cpp"])[0].cpp
-
-
-def test_nightly_passes_ctest_args_through() -> None:
-    # A reduced run (#986's acceptance): they go to ctest.
-    args, rest = gates.parse(["nightly", "--", "-R", "X"])
-    assert args.gate == "nightly" and rest == ["-R", "X"]
-
-
-@pytest.mark.parametrize(
-    ("requested", "day", "today", "mode"),
-    [
-        ("auto", "Sun", 6, "weekly"),
-        ("auto", "Sun", 0, "nightly"),
-        ("auto", "wednesday", 2, "weekly"),
-        ("weekly", "Sun", 0, "weekly"),
-        ("nightly", "Sun", 6, "nightly"),
-    ],
-)
-def test_nightly_mode(requested: str, day: str, today: int, mode: str) -> None:
-    assert gates.nightly_mode(requested, day, today) == mode
-
-
-def test_nightly_mode_refuses_a_bad_day() -> None:
-    with pytest.raises(gates.NightlyError, match="not a weekday"):
-        gates.nightly_mode("auto", "Someday", 0)
+    assert not args.in_checkout
 
 
 def test_config_carries_the_nightly_settings() -> None:
     cfg = gates.read_config(_clean_env())
     assert cfg["NIGHTLY_WORKTREE"] == ".claude/worktrees/nightly"
-    assert cfg["NIGHTLY_WEEKLY_DAY"] in gates.WEEKDAYS
-    assert int(cfg["NIGHTLY_GPU_BATCH_BUDGET_SECONDS"]) > int(
-        cfg["GPU_BATCH_BUDGET_SECONDS"]
-    )
 
 
 def test_full_env_drops_the_fast_switch(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -201,72 +170,6 @@ def test_another_repositorys_worktree_is_refused(repo: Path, tmp_path: Path) -> 
         gates.nightly_checkout(repo, wt, "main")
 
 
-# --- the launcher, on and off ------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("value", "on"),
-    [
-        ("/usr/local/bin/sccache", True),
-        ("OFF", False),
-        ("off", False),
-        ("FREE_BREAKFAST_SCCACHE-NOTFOUND", False),
-        ("", False),
-    ],
-)
-def test_launcher_reads_the_weekly_off(tmp_path: Path, value: str, on: bool) -> None:
-    d = tmp_path / "build"
-    shutil.copytree(_DATA / "build", d)
-    cache = d / "CMakeCache.txt"
-    cache.write_text(
-        cache.read_text().replace(
-            "FREE_BREAKFAST_SCCACHE:FILEPATH=/usr/local/bin/sccache",
-            f"FREE_BREAKFAST_SCCACHE:FILEPATH={value}",
-        )
-    )
-    assert metrics.launcher_on(d) is on
-
-
-def test_the_modes_configure_the_launcher() -> None:
-    assert gates.LAUNCHER_OFF == ("-DFREE_BREAKFAST_SCCACHE=OFF",)
-    assert gates.LAUNCHER_ON == ("-UFREE_BREAKFAST_SCCACHE",)
-
-
-def test_cpp_build_passes_configure_args(tmp_path: Path) -> None:
-    """build.sh's cpp_build hands what follows the jobs to the configure,
-    and nothing to the build. A stub cmake on PATH records each call."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    calls = tmp_path / "calls"
-    (bin_dir / "cmake").write_text(f'#!/bin/sh\necho "$*" >> {calls}\n')
-    (bin_dir / "cmake").chmod(0o755)
-    env = _clean_env(PATH=f"{bin_dir}:{os.environ['PATH']}")
-    proc = subprocess.run(
-        [
-            "bash",
-            "-c",
-            f'. "{_ROOT}/devtools/lib.sh"; . "{_ROOT}/devtools/build.sh";'
-            " init_submodules() { :; }; BUILD_LOG=/dev/null;"
-            ' cpp_build "$@"',
-            "_",
-            "default",
-            "0",
-            "1",
-            "8",
-            "-DFREE_BREAKFAST_SCCACHE=OFF",
-        ],
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert calls.read_text().splitlines() == [
-        "--preset default -DFREE_BREAKFAST_SCCACHE=OFF",
-        "--build --preset default -j 8 --clean-first",
-    ]
-
-
 # --- the record's host -------------------------------------------------------
 
 
@@ -327,7 +230,6 @@ def test_a_record_defaults_to_host_name(monkeypatch: pytest.MonkeyPatch) -> None
         preset="default",
         gpu={"name": None, "driver": None, "vram_mib": None},
         toolchain={},
-        build=None,
         cases=[],
         result="pass",
     )
