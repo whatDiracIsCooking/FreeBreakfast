@@ -68,9 +68,9 @@ use contracts::debug_requires;
 use std::f64::consts::PI;
 
 use crate::boys::boys;
-use fb_basis::{BasisSet, Shell, SolidHarmonics, to_spherical};
-use fb_core::primitives::{lower_index, split_rows};
-use rayon::prelude::*;
+use crate::shells::{ShellData, centers, harmonic_sum, mu_min, norm2, per_center, via_cartesian};
+use fb_basis::{BasisSet, Shell, SolidHarmonics};
+use fb_core::primitives::lower_index;
 
 /// The one-center Hermite expansion coefficients `E^i_t` of
 /// `x^i exp(-a x²) = sum_t E^i_t Λ_t`, `Λ_t` the `t`-th derivative of the
@@ -127,7 +127,7 @@ impl HermiteCoulomb {
     fn fill(&mut self, l: usize, alpha: f64, r: [f64; 3]) {
         let d = l + 1;
         self.d = d;
-        let r2 = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
+        let r2 = norm2(r);
         boys(alpha * r2, &mut self.f[..=l]);
         let mut power = 1.0;
         for n in 0..=l {
@@ -148,7 +148,7 @@ impl HermiteCoulomb {
     fn fill_far(&mut self, l: usize, r: [f64; 3]) {
         let d = l + 1;
         self.d = d;
-        let r2 = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
+        let r2 = norm2(r);
         let inverse = 1.0 / r2;
         let mut value = inverse.sqrt();
         for n in 0..=l {
@@ -267,86 +267,11 @@ fn is_far(alpha_min: f64, r2: f64, order: usize) -> bool {
     alpha_min * r2 >= 40.0 + 4.0 * order as f64
 }
 
-/// One shell as the direct route reads it, the pair-independent factors
-/// computed once.
-struct ShellData {
-    /// The angular momentum.
-    l: usize,
-    /// The center, in bohr.
-    center: [f64; 3],
-    /// The shell's first spherical function.
-    row0: usize,
-    /// Each primitive's exponent `a` and `c / (a (2a)^l)`: its coefficient
-    /// with Hobson's `1 / (2a)^l` and the integral's `1 / a` folded in.
-    primitives: Vec<(f64, f64)>,
-    /// The smallest exponent.
-    min_exponent: f64,
-    /// `sum c / (a^(3/2) (2a)^l)`: the shell's far-field strength, its
-    /// multipole moment up to the harmonic's own factor.
-    strength: f64,
-}
-
-impl ShellData {
-    /// Shell `index` of `aux`.
-    fn new(aux: &BasisSet, index: usize) -> ShellData {
-        let shell = &aux.shells()[index];
-        let l = shell.angular_momentum();
-        let c = shell.center();
-        let primitives: Vec<(f64, f64)> = shell
-            .primitives()
-            .iter()
-            .map(|p| {
-                let a = p.exponent;
-                (a, p.coefficient / (a * (2.0 * a).powi(l)))
-            })
-            .collect();
-        ShellData {
-            l: l as usize,
-            center: [c.x, c.y, c.z],
-            row0: aux.ao_offset_sphe(index as u32) as usize,
-            min_exponent: primitives.iter().fold(f64::INFINITY, |m, p| m.min(p.0)),
-            strength: primitives.iter().map(|(a, w)| w / a.sqrt()).sum(),
-            primitives,
-        }
-    }
-
-    /// The spherical function count.
-    fn nsph(&self) -> usize {
-        2 * self.l + 1
-    }
-}
-
-/// A run of consecutive shells on one center, an atom's: its shells, its
-/// spherical functions and the largest momentum among them.
-struct Center {
-    /// The shells.
-    shells: std::ops::Range<usize>,
-    /// The spherical functions, the rows of `M` the center owns.
-    rows: std::ops::Range<usize>,
-    /// The largest momentum.
-    l_max: usize,
-}
-
-/// The shells of `data` grouped into [`Center`]s, in order.
-fn centers(data: &[ShellData], n: usize) -> Vec<Center> {
-    let mut out: Vec<Center> = Vec::new();
-    for (index, shell) in data.iter().enumerate() {
-        match out.last_mut() {
-            Some(last) if data[last.shells.start].center == shell.center => {
-                last.shells.end = index + 1;
-                last.l_max = last.l_max.max(shell.l);
-            }
-            _ => out.push(Center {
-                shells: index..index + 1,
-                rows: shell.row0..n,
-                l_max: shell.l,
-            }),
-        }
-    }
-    for i in 1..out.len() {
-        out[i - 1].rows.end = out[i].rows.start;
-    }
-    out
+/// A primitive's weight `c / (a (2a)^l)`: its coefficient with Hobson's
+/// `1 / (2a)^l` and the integral's `1 / a` folded in, so that
+/// [`ShellData::strength`] is the shell's far-field strength.
+fn weight(a: f64, c: f64, l: i32) -> f64 {
+    c / (a * (2.0 * a).powi(l))
 }
 
 /// What a near pair's block is built in.
@@ -361,9 +286,8 @@ struct NearScratch {
     out: Vec<f64>,
 }
 
-/// What one thread builds blocks in: allocated once per thread
-/// ([`SCRATCH`]), not per matrix and never per pair. One built for a
-/// momentum serves every lower one.
+/// What one rayon job builds blocks in: one per job, not per task and
+/// never per pair. The tables are a few hundred KiB at i.
 struct Scratch {
     /// A near pair's.
     near: NearScratch,
@@ -374,14 +298,10 @@ struct Scratch {
     far_blocks: Vec<Vec<f64>>,
     /// Which of `far_blocks` are this pair of centers'.
     far_ready: Vec<bool>,
+    /// The pair of centers `far_table` and `far_blocks` were built for.
+    far_for: Option<(usize, usize)>,
     /// `far_blocks`' side, the largest momentum plus one.
     side: usize,
-}
-
-thread_local! {
-    /// Each thread's [`Scratch`]. The tables are a few hundred KiB at i, so
-    /// building them per rayon job cost more than a small matrix did.
-    static SCRATCH: std::cell::RefCell<Option<Scratch>> = const { std::cell::RefCell::new(None) };
 }
 
 impl Scratch {
@@ -399,34 +319,8 @@ impl Scratch {
             far_table: HermiteCoulomb::new(2 * l_max),
             far_blocks: vec![vec![0.0; nsph * nsph]; side * side],
             far_ready: vec![false; side * side],
+            far_for: None,
             side,
-        }
-    }
-}
-
-/// `sum over the two columns' nonzero terms of c_a c_b get(t, u)`, for
-/// every pair of spherical functions of the two momenta, into `out`:
-/// what turns the top-order Hermite integrals into the spherical block.
-fn harmonic_sum(
-    va: &SolidHarmonics,
-    vb: &SolidHarmonics,
-    scale: f64,
-    get: impl Fn(usize, usize) -> f64,
-    out: &mut [f64],
-) {
-    let nsb = vb.nsph();
-    for (ia, row) in out[..va.nsph() * nsb].chunks_exact_mut(nsb).enumerate() {
-        let column_a = va.column(ia);
-        for (jb, value) in row.iter_mut().enumerate() {
-            let mut sum = 0.0;
-            for ta in column_a {
-                let mut inner = 0.0;
-                for tb in vb.column(jb) {
-                    inner = tb.c.mul_add(get(ta.t + tb.t, ta.u + tb.u), inner);
-                }
-                sum += ta.c * inner;
-            }
-            *value = scale * sum;
         }
     }
 }
@@ -456,7 +350,7 @@ fn near_block(
     let NearScratch { table, top, out } = scratch;
     let order = a.l + b.l;
     if order == 0 {
-        let r2 = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
+        let r2 = norm2(r);
         let mut sum = 0.0;
         let mut f = [0.0];
         for &(ax, wa) in &a.primitives {
@@ -512,8 +406,8 @@ pub fn metric(aux: &BasisSet) -> Vec<f64> {
 ///
 /// One rayon task per center. Its functions' rows are one contiguous
 /// slice of the packed triangle, so the tasks write disjoint `&mut`
-/// slices and share only what they read; each thread has its own scratch,
-/// which it keeps between calls.
+/// slices and share only what they read; each rayon job has its own
+/// scratch.
 #[debug_requires(
     m.len() == lower_index(aux.nao_sphe() as usize, 0),
     "m is the n (n + 1) / 2 lower triangle"
@@ -521,98 +415,51 @@ pub fn metric(aux: &BasisSet) -> Vec<f64> {
 pub fn metric_into(aux: &BasisSet, m: &mut [f64]) {
     let n = aux.nao_sphe() as usize;
     let views = SolidHarmonics::through(aux);
-    let data: Vec<ShellData> = (0..aux.shells().len())
-        .map(|index| ShellData::new(aux, index))
-        .collect();
+    let data = ShellData::all(aux, weight);
     let centers = centers(&data, n);
-    let rows = split_rows(m, centers.iter().map(|c| c.rows.clone()));
-
     let l_max = views.len() - 1;
-    rows.into_par_iter().enumerate().for_each(|(ca, rows)| {
-        rows.fill(0.0);
-        SCRATCH.with_borrow_mut(|cell| {
-            // This thread's scratch, kept from task to task and call to
-            // call; replaced only by one for a higher momentum.
-            if cell.as_ref().is_none_or(|s| s.side <= l_max) {
-                *cell = Some(Scratch::new(l_max));
-            }
-            let Some(scratch) = cell else { unreachable!() };
+    per_center(
+        &data,
+        &centers,
+        m,
+        || Scratch::new(l_max),
+        |scratch, (ca, cb), a, b, r| {
             let Scratch {
                 near,
                 far_table,
                 far_blocks,
                 far_ready,
+                far_for,
                 side,
             } = scratch;
-            let center_a = &centers[ca];
-            let start = lower_index(center_a.rows.start, 0);
-            let at_a = data[center_a.shells.start].center;
-            for (cb, center_b) in centers[..=ca].iter().enumerate() {
-                let at_b = data[center_b.shells.start].center;
-                let r = [at_a[0] - at_b[0], at_a[1] - at_b[1], at_a[2] - at_b[2]];
-                let r2 = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
-                let mut far_filled = false;
-                far_ready.fill(false);
-                for sa in center_a.shells.clone() {
-                    let a = &data[sa];
-                    let va = &views[a.l];
-                    // A center with itself: the shell pairs `b <= a`.
-                    let last = if cb == ca {
-                        sa + 1
-                    } else {
-                        center_b.shells.end
-                    };
-                    for (sb, b) in data[..last].iter().enumerate().skip(center_b.shells.start) {
-                        let vb = &views[b.l];
-                        let (nsa, nsb) = (a.nsph(), b.nsph());
-                        let alpha_min =
-                            a.min_exponent * b.min_exponent / (a.min_exponent + b.min_exponent);
-                        if is_far(alpha_min, r2, a.l + b.l) {
-                            if !far_filled {
-                                far_table.fill_far(center_a.l_max + center_b.l_max, r);
-                                far_filled = true;
-                            }
-                            let pair = a.l * *side + b.l;
-                            if !far_ready[pair] {
-                                let order = a.l + b.l;
-                                let sign = if b.l.is_multiple_of(2) { 1.0 } else { -1.0 };
-                                harmonic_sum(
-                                    va,
-                                    vb,
-                                    sign * PI_CUBED,
-                                    |t, u| far_table.get(t, u, order - t - u),
-                                    &mut far_blocks[pair],
-                                );
-                                far_ready[pair] = true;
-                            }
-                            let scale = a.strength * b.strength;
-                            let block = &far_blocks[pair];
-                            for ia in 0..nsa {
-                                let at = lower_index(a.row0 + ia, b.row0) - start;
-                                for (to, from) in rows[at..at + nsb]
-                                    .iter_mut()
-                                    .zip(&block[ia * nsb..(ia + 1) * nsb])
-                                {
-                                    *to = scale * from;
-                                }
-                            }
-                        } else {
-                            near_block(a, va, b, vb, r, near);
-                            for ia in 0..nsa {
-                                // Shells are laid out in order, so an
-                                // earlier shell's columns are all below
-                                // the diagonal.
-                                let cols = if sa == sb { ia + 1 } else { nsb };
-                                let at = lower_index(a.row0 + ia, b.row0) - start;
-                                rows[at..at + cols]
-                                    .copy_from_slice(&near.out[ia * nsb..ia * nsb + cols]);
-                            }
-                        }
-                    }
-                }
+            let (va, vb) = (&views[a.l], &views[b.l]);
+            if !is_far(mu_min(a, b), norm2(r), a.l + b.l) {
+                near_block(a, va, b, vb, r, near);
+                return Some((&near.out[..], 1.0));
             }
-        });
-    });
+            // The first far pair of a pair of centers fills its table and
+            // forgets the blocks of the last.
+            if *far_for != Some((ca, cb)) {
+                far_table.fill_far(centers[ca].l_max + centers[cb].l_max, r);
+                far_ready.fill(false);
+                *far_for = Some((ca, cb));
+            }
+            let pair = a.l * *side + b.l;
+            if !far_ready[pair] {
+                let order = a.l + b.l;
+                let sign = if b.l.is_multiple_of(2) { 1.0 } else { -1.0 };
+                harmonic_sum(
+                    va,
+                    vb,
+                    sign * PI_CUBED,
+                    |t, u| far_table.get(t, u, order - t - u),
+                    &mut far_blocks[pair],
+                );
+                far_ready[pair] = true;
+            }
+            Some((&far_blocks[pair][..], a.strength * b.strength))
+        },
+    );
 }
 
 /// [`metric`] by the textbook route, kept to check and time it against:
@@ -621,66 +468,27 @@ pub fn metric_into(aux: &BasisSet, m: &mut [f64]) {
 /// packed triangle to rounding. One rayon task per shell.
 #[must_use]
 pub fn metric_via_cartesian(aux: &BasisSet) -> Vec<f64> {
-    let n = aux.nao_sphe() as usize;
-    let shells = aux.shells();
     let views = SolidHarmonics::through(aux);
-    let row0 = |shell: usize| {
-        if shell == shells.len() {
-            n
-        } else {
-            aux.ao_offset_sphe(shell as u32) as usize
-        }
-    };
-    let mut m = vec![0.0; lower_index(n, 0)];
-    let rows = split_rows(&mut m, (0..shells.len()).map(|s| row0(s)..row0(s + 1)));
-
-    rows.into_par_iter().enumerate().for_each_init(
-        || HermiteCoulomb::new(2 * (views.len() - 1)),
-        |table, (sa, rows)| {
-            let a = &shells[sa];
-            let va = &views[a.angular_momentum() as usize];
-            let start = lower_index(row0(sa), 0);
-            for (sb, b) in shells[..=sa].iter().enumerate() {
-                let vb = &views[b.angular_momentum() as usize];
-                let block = to_spherical(&cartesian_block(a, va, b, vb, table), va, vb);
-                let nsb = vb.nsph();
-                for ia in 0..va.nsph() {
-                    let cols = if sa == sb { ia + 1 } else { nsb };
-                    let at = lower_index(row0(sa) + ia, row0(sb)) - start;
-                    rows[at..at + cols].copy_from_slice(&block[ia * nsb..ia * nsb + cols]);
-                }
-            }
-        },
-    );
-    m
+    let l_max = views.len() - 1;
+    via_cartesian(
+        aux,
+        &views,
+        || HermiteCoulomb::new(2 * l_max),
+        |table, a, va, b, vb| cartesian_block(a, va, b, vb, table),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shells::count_pairs;
 
     /// How many of `aux`'s shell pairs `A >= B` [`metric`] takes from the far
     /// field, and how many pairs there are.
     fn far_pairs(aux: &BasisSet) -> (usize, usize) {
-        let data: Vec<ShellData> = (0..aux.shells().len())
-            .map(|index| ShellData::new(aux, index))
-            .collect();
-        let far: usize = data
-            .par_iter()
-            .enumerate()
-            .map(|(sa, a)| {
-                data[..sa]
-                    .iter()
-                    .filter(|b| {
-                        let r2: f64 = (0..3).map(|k| (a.center[k] - b.center[k]).powi(2)).sum();
-                        let alpha_min =
-                            a.min_exponent * b.min_exponent / (a.min_exponent + b.min_exponent);
-                        is_far(alpha_min, r2, a.l + b.l)
-                    })
-                    .count()
-            })
-            .sum();
-        (far, data.len() * (data.len() + 1) / 2)
+        count_pairs(&ShellData::all(aux, weight), |a, b, r2| {
+            is_far(mu_min(a, b), r2, a.l + b.l)
+        })
     }
 
     /// `x² exp(-a x²) = Λ_0 / (2a) + Λ_2 / (4a²)`, and `x³` has no even
@@ -759,10 +567,11 @@ mod tests {
                 let m = metric(&aux);
 
                 let views = SolidHarmonics::through(&aux);
-                let (b, a) = (ShellData::new(&aux, 0), ShellData::new(&aux, 1));
+                let data = ShellData::all(&aux, weight);
+                let (b, a) = (&data[0], &data[1]);
                 let mut scratch = Scratch::new(views.len() - 1);
                 let r = [center.x, center.y, center.z];
-                near_block(&a, &views[a.l], &b, &views[b.l], r, &mut scratch.near);
+                near_block(a, &views[a.l], b, &views[b.l], r, &mut scratch.near);
                 let (nsa, nsb) = (a.nsph(), b.nsph());
                 let want = &scratch.near.out[..nsa * nsb];
                 let scale = want.iter().fold(0.0_f64, |m, v| m.max(v.abs()));

@@ -1,0 +1,331 @@
+//! What the four host integrals share around their block maths: a shell
+//! as the direct routes read it ([`ShellData`]), the shells grouped by
+//! center ([`centers`]), the rayon driver over a packed lower triangle one
+//! task per center ([`per_center`]) and the textbook route's one task per
+//! shell ([`via_cartesian`]), the harmonic contraction of a top-order sum
+//! ([`harmonic_sum`]) and the one-axis Obara-Saika overlaps S and T's
+//! textbook routes start from ([`obara_saika`]).
+//!
+//! Each integral keeps its own block, its own screening and its own
+//! scratch; the drivers take the block as a closure and build one scratch
+//! per rayon job (`for_each_init`), never per pair.
+
+use std::f64::consts::PI;
+
+use fb_basis::{BasisSet, Shell, SolidHarmonics, to_spherical};
+use fb_core::primitives::{lower_index, split_rows};
+use rayon::prelude::*;
+
+/// The squared length of `r`.
+pub(crate) fn norm2(r: [f64; 3]) -> f64 {
+    r[0] * r[0] + r[1] * r[1] + r[2] * r[2]
+}
+
+/// `a - b`.
+pub(crate) fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+/// One shell as the direct routes read it, the pair-independent factors
+/// computed once.
+pub(crate) struct ShellData {
+    /// The angular momentum.
+    pub(crate) l: usize,
+    /// The center, in bohr.
+    pub(crate) center: [f64; 3],
+    /// The shell's first spherical function.
+    pub(crate) row0: usize,
+    /// Each primitive's exponent `a` and weight `w`: its coefficient with
+    /// whatever the integral folds in (the `weight` of [`ShellData::all`]).
+    pub(crate) primitives: Vec<(f64, f64)>,
+    /// The smallest exponent.
+    pub(crate) min_exponent: f64,
+    /// The largest `|w|`, V's bound on a pair.
+    pub(crate) max_weight: f64,
+    /// `sum w / sqrt(a)`, the metric's far-field strength: with its
+    /// weights, the shell's multipole moment up to the harmonic's own
+    /// factor.
+    pub(crate) strength: f64,
+    /// Each primitive's exponent's place in its center's distinct
+    /// exponents: V's, empty until V sets it.
+    pub(crate) places: Vec<usize>,
+}
+
+impl ShellData {
+    /// Every shell of `basis`, in order, each primitive's weight
+    /// `weight(a, c, l)` of its exponent `a`, coefficient `c` and the
+    /// shell's momentum `l`.
+    pub(crate) fn all(basis: &BasisSet, weight: impl Fn(f64, f64, i32) -> f64) -> Vec<ShellData> {
+        basis
+            .shells()
+            .iter()
+            .enumerate()
+            .map(|(index, shell)| {
+                let l = shell.angular_momentum();
+                let c = shell.center();
+                let primitives: Vec<(f64, f64)> = shell
+                    .primitives()
+                    .iter()
+                    .map(|p| (p.exponent, weight(p.exponent, p.coefficient, l)))
+                    .collect();
+                ShellData {
+                    l: l as usize,
+                    center: [c.x, c.y, c.z],
+                    row0: basis.ao_offset_sphe(index as u32) as usize,
+                    min_exponent: primitives.iter().fold(f64::INFINITY, |m, p| m.min(p.0)),
+                    max_weight: primitives.iter().fold(0.0, |m, p| m.max(p.1.abs())),
+                    strength: primitives.iter().map(|(a, w)| w / a.sqrt()).sum(),
+                    places: Vec::new(),
+                    primitives,
+                }
+            })
+            .collect()
+    }
+
+    /// The spherical function count.
+    pub(crate) fn nsph(&self) -> usize {
+        2 * self.l + 1
+    }
+}
+
+/// The smallest `mu = a b / (a + b)` of a pair of shells.
+pub(crate) fn mu_min(a: &ShellData, b: &ShellData) -> f64 {
+    a.min_exponent * b.min_exponent / (a.min_exponent + b.min_exponent)
+}
+
+/// A run of consecutive shells on one center, an atom's.
+pub(crate) struct Center {
+    /// The shells.
+    pub(crate) shells: std::ops::Range<usize>,
+    /// The spherical functions, the rows of the triangle the center owns.
+    pub(crate) rows: std::ops::Range<usize>,
+    /// The largest momentum among its shells.
+    pub(crate) l_max: usize,
+    /// The position, in bohr.
+    pub(crate) at: [f64; 3],
+}
+
+/// The shells of `data` grouped into [`Center`]s, in order, of a basis of
+/// `n` spherical functions.
+pub(crate) fn centers(data: &[ShellData], n: usize) -> Vec<Center> {
+    let mut out: Vec<Center> = Vec::new();
+    for (index, shell) in data.iter().enumerate() {
+        match out.last_mut() {
+            Some(last) if last.at == shell.center => {
+                last.shells.end = index + 1;
+                last.l_max = last.l_max.max(shell.l);
+            }
+            _ => out.push(Center {
+                shells: index..index + 1,
+                rows: shell.row0..n,
+                l_max: shell.l,
+                at: shell.center,
+            }),
+        }
+    }
+    for i in 1..out.len() {
+        out[i - 1].rows.end = out[i].rows.start;
+    }
+    out
+}
+
+/// The packed lower triangle `out` of the shells `data` grouped as
+/// `centers`, every value of it, one rayon task per center.
+///
+/// A center's functions' rows are one contiguous slice of the triangle, so
+/// the tasks write disjoint `&mut` slices and share only what they read;
+/// each zeroes its rows first, so a fresh buffer's pages are touched first
+/// by the thread that writes them. A task walks the centers `cb <= ca` and
+/// their shell pairs `A >= B`, of a center with itself only `b <= a`, and
+/// asks `block(scratch, (ca, cb), a, b, r)` for each, `r = A - B` between
+/// the two centers: `None` leaves the pair zero, and `Some((block, scale))`
+/// writes `scale` times the `nsph_a × nsph_b` block at `ia * nsph_b + ib`.
+/// `scratch` is one `init()` per rayon job.
+pub(crate) fn per_center<S, F>(
+    data: &[ShellData],
+    centers: &[Center],
+    out: &mut [f64],
+    init: impl Fn() -> S + Sync + Send,
+    block: F,
+) where
+    S: Send,
+    F: for<'s> Fn(
+            &'s mut S,
+            (usize, usize),
+            &ShellData,
+            &ShellData,
+            [f64; 3],
+        ) -> Option<(&'s [f64], f64)>
+        + Sync
+        + Send,
+{
+    let rows = split_rows(out, centers.iter().map(|c| c.rows.clone()));
+    rows.into_par_iter()
+        .enumerate()
+        .for_each_init(init, |scratch, (ca, rows)| {
+            rows.fill(0.0);
+            let center_a = &centers[ca];
+            let start = lower_index(center_a.rows.start, 0);
+            for (cb, center_b) in centers[..=ca].iter().enumerate() {
+                let r = sub(center_a.at, center_b.at);
+                for sa in center_a.shells.clone() {
+                    let a = &data[sa];
+                    // A center with itself: the shell pairs `b <= a`.
+                    let last = if cb == ca {
+                        sa + 1
+                    } else {
+                        center_b.shells.end
+                    };
+                    for (sb, b) in data[..last].iter().enumerate().skip(center_b.shells.start) {
+                        let Some((values, scale)) = block(scratch, (ca, cb), a, b, r) else {
+                            continue;
+                        };
+                        let nsb = b.nsph();
+                        for ia in 0..a.nsph() {
+                            // Shells are laid out in order, so an earlier
+                            // shell's columns are all below the diagonal.
+                            let cols = if sa == sb { ia + 1 } else { nsb };
+                            let at = lower_index(a.row0 + ia, b.row0) - start;
+                            for (to, from) in
+                                rows[at..at + cols].iter_mut().zip(&values[ia * nsb..])
+                            {
+                                *to = scale * from;
+                            }
+                        }
+                    }
+                }
+            }
+        });
+}
+
+/// An integral's packed lower triangle by its textbook route, kept to
+/// check and time against: `block(scratch, a, va, b, vb)` the contracted
+/// Cartesian block of each shell pair `A >= B`, `ncart_a × ncart_b` at
+/// `ia * ncart_b + ib`, then `Uaᵀ block Ub`. One rayon task per shell, one
+/// `init()` per rayon job; `views` the harmonics of every momentum by `l`.
+pub(crate) fn via_cartesian<S: Send>(
+    basis: &BasisSet,
+    views: &[SolidHarmonics],
+    init: impl Fn() -> S + Sync + Send,
+    block: impl Fn(&mut S, &Shell, &SolidHarmonics, &Shell, &SolidHarmonics) -> Vec<f64> + Sync + Send,
+) -> Vec<f64> {
+    let n = basis.nao_sphe() as usize;
+    let shells = basis.shells();
+    let row0 = |shell: usize| {
+        if shell == shells.len() {
+            n
+        } else {
+            basis.ao_offset_sphe(shell as u32) as usize
+        }
+    };
+    let mut out = vec![0.0; lower_index(n, 0)];
+    let rows = split_rows(&mut out, (0..shells.len()).map(|i| row0(i)..row0(i + 1)));
+
+    rows.into_par_iter()
+        .enumerate()
+        .for_each_init(init, |scratch, (sa, rows)| {
+            let a = &shells[sa];
+            let va = &views[a.angular_momentum() as usize];
+            let start = lower_index(row0(sa), 0);
+            for (sb, b) in shells[..=sa].iter().enumerate() {
+                let vb = &views[b.angular_momentum() as usize];
+                let block = to_spherical(&block(scratch, a, va, b, vb), va, vb);
+                let nsb = vb.nsph();
+                for ia in 0..va.nsph() {
+                    let cols = if sa == sb { ia + 1 } else { nsb };
+                    let at = lower_index(row0(sa) + ia, row0(sb)) - start;
+                    rows[at..at + cols].copy_from_slice(&block[ia * nsb..ia * nsb + cols]);
+                }
+            }
+        });
+    out
+}
+
+/// `scale` times the sum over the two columns' nonzero terms of
+/// `c_a c_b get(t_a + t_b, u_a + u_b)`, for every pair of spherical
+/// functions of the two momenta, into `out`, `nsph_a` rows by `nsph_b`
+/// columns at `ia * nsph_b + ib`: what turns a top-order sum (Hobson's
+/// theorem: `H(r) exp(-a r²) = H(∇) exp(-a r²) / (2a)^l`) into the
+/// spherical block.
+pub(crate) fn harmonic_sum(
+    va: &SolidHarmonics,
+    vb: &SolidHarmonics,
+    scale: f64,
+    get: impl Fn(usize, usize) -> f64,
+    out: &mut [f64],
+) {
+    let nsb = vb.nsph();
+    for (ia, row) in out[..va.nsph() * nsb].chunks_exact_mut(nsb).enumerate() {
+        let column_a = va.column(ia);
+        for (jb, value) in row.iter_mut().enumerate() {
+            let mut sum = 0.0;
+            for ta in column_a {
+                let mut inner = 0.0;
+                for tb in vb.column(jb) {
+                    inner = tb.c.mul_add(get(ta.t + tb.t, ta.u + tb.u), inner);
+                }
+                sum += ta.c * inner;
+            }
+            *value = scale * sum;
+        }
+    }
+}
+
+/// The one-axis Obara-Saika overlaps `s_ij`, `i <= la`, `j <= lb`, of
+/// `x_A^i x_B^j exp(-a x_A² - b x_B²)`, at `i * (lb + 1) + j`:
+/// `s_00 = sqrt(pi / p) exp(-mu X²)`,
+/// `s_(i+1)j = X_PA s_ij + (i s_(i-1)j + j s_i(j-1)) / (2p)` and its `j`
+/// twin.
+pub(crate) fn obara_saika(la: usize, lb: usize, a: f64, b: f64, xa: f64, xb: f64) -> Vec<f64> {
+    let p = a + b;
+    let xp = (a * xa + b * xb) / p;
+    let (pa, pb) = (xp - xa, xp - xb);
+    let half = 0.5 / p;
+    let d = lb + 1;
+    let mut s = vec![0.0; (la + 1) * d];
+    s[0] = (PI / p).sqrt() * (-a * b / p * (xa - xb).powi(2)).exp();
+    for j in 0..lb {
+        let below = if j > 0 { s[j - 1] } else { 0.0 };
+        s[j + 1] = pb * s[j] + half * j as f64 * below;
+    }
+    for i in 0..la {
+        for j in 0..=lb {
+            let down_i = if i > 0 { s[(i - 1) * d + j] } else { 0.0 };
+            let down_j = if j > 0 { s[i * d + j - 1] } else { 0.0 };
+            s[(i + 1) * d + j] = pa * s[i * d + j] + half * (i as f64 * down_i + j as f64 * down_j);
+        }
+    }
+    s
+}
+
+/// A primitive-normalized shell placed at `at`.
+#[cfg(test)]
+pub(crate) fn place(l: i32, exponents: &[f64], coefficients: &[f64], at: [f64; 3]) -> Shell {
+    let mut center = Shell::zipped(0, &[1.0], &[1.0], Default::default()).center();
+    center.x = at[0];
+    center.y = at[1];
+    center.z = at[2];
+    fb_basis::ShellStamp::zipped(l, exponents, coefficients)
+        .primitive_normalized()
+        .place(center)
+}
+
+/// How many of the shell pairs `A > B` of `data` pass `test(a, b, r²)`,
+/// `r = A - B`, and how many pairs `A >= B` there are.
+#[cfg(test)]
+pub(crate) fn count_pairs(
+    data: &[ShellData],
+    test: impl Fn(&ShellData, &ShellData, f64) -> bool + Sync,
+) -> (usize, usize) {
+    let count: usize = data
+        .par_iter()
+        .enumerate()
+        .map(|(sa, a)| {
+            data[..sa]
+                .iter()
+                .filter(|b| test(a, b, norm2(sub(a.center, b.center))))
+                .count()
+        })
+        .sum();
+    (count, data.len() * (data.len() + 1) / 2)
+}
