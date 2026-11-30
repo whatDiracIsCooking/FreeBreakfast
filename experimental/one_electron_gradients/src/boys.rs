@@ -1,1 +1,1 @@
-../../../../rust/integrals/host/src/boys.rs
+../../../integrals/host/src/boys.rs

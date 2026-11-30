@@ -188,7 +188,15 @@ pub fn df_rhf_gradient_batched(
     two_rooms: bool,
 ) -> Result<(Terms, Timing)> {
     let eri = x.run.plan.output(EriStep);
-    let b_packed = eri.b();
+    // B's host copy, which the SCF gives back once every row is resident on
+    // the GPUs: a run whose [eri] mem_per_gpu holds B whole leaves none.
+    let b_host = eri.b().ok_or_else(|| {
+        Error::unsupported(
+            "B's host copy was given back, every row resident: set [eri] mem_per_gpu \
+             below B's size so the gradient can read it",
+        )
+    })?;
+    let b_packed: &[f64] = &b_host;
     let start = Instant::now();
     let (basis, aux) = (&x.basis, &x.aux);
     let nao = basis.nao_sphe() as usize;
