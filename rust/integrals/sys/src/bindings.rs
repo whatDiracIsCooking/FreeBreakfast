@@ -234,9 +234,11 @@ unsafe extern "C" {
     /// weight 1 (a diagonal block's) with m < n, which is not read: a diagonal
     /// block is read from its lower triangle, so (m, n) and (n, m) are the same
     /// bits. With b = 1 it unpacks one packed vector. The elements no column
-    /// covers are untouched: zero the slab first for the map's unpack. rows,
-    /// cols and weights are the map's tables (above). Every array is device
-    /// memory.
+    /// covers are untouched. A map of every shell pair covers every element
+    /// (an off-diagonal pair's block and its mirror, a diagonal pair's block
+    /// from its lower triangle), so its unpack needs no zero of the slab first;
+    /// a map that leaves elements out does. rows, cols and weights are the
+    /// map's tables (above). Every array is device memory.
     ///
     /// Returns FB_LAUNCH_INVALID_ARGUMENT for a null array or an n_ao,
     /// n_columns or b not positive, enqueueing nothing; otherwise the launch

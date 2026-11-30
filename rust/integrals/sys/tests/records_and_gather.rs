@@ -352,7 +352,8 @@ fn the_gather_refuses_a_short_slice_or_a_stray_index_before_anything_is_enqueued
     );
 
     // The same call on good inputs runs: (0, 1) and (1, 0) hold column 0,
-    // (2, 2) column 1, and the rest is zero.
+    // (2, 2) column 1, and the rest, which no column stands at, still
+    // holds the fill: the call zeroes nothing.
     let tables = packed_gather(
         &stream,
         sizes,
@@ -365,5 +366,6 @@ fn the_gather_refuses_a_short_slice_or_a_stray_index_before_anything_is_enqueued
     .unwrap();
     drop(tables.sync().unwrap());
     let got = read(&budget, &stream, &slab);
-    assert_eq!(got, [0.0, 0.5, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, -1.5]);
+    let x = f64::from_ne_bytes([SENTINEL; 8]);
+    assert_eq!(got, [x, 0.5, x, 0.5, x, x, x, x, -1.5]);
 }

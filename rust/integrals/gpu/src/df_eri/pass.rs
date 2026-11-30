@@ -199,6 +199,13 @@ pub(crate) fn gpu_pass(
         } else {
             part(staging, 0, len)
         };
+        // No zero of the squares before the gather (#1998): `pair_columns`
+        // walks every shell pair i <= j, screened or not (a dropped pair's
+        // columns are zeros in B), so the gather stores every element of
+        // each of the batch's `rows` squares, and everything below reads
+        // those `rows` alone (`sq`, `r`); what a short batch leaves in the
+        // buffer past them is never read
+        // (`tests::the_gather_writes_every_element_of_a_full_and_a_short_batch`).
         let mut sq = part_mut(squares, 0, rows * n2);
         let tables = packed_gather(
             up,
@@ -331,4 +338,128 @@ pub(crate) fn gpu_pass(
     // from the GPU's behind the contractions.
     st.ring[0].fork_from(gpu.stream())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    //! A pass's gather over squares full of NaN (tier 4): its tables stand
+    //! on every element, so no zero goes before it.
+
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test reads its result back on the host: the harness waits, not a task"
+    )]
+    #![allow(
+        clippy::disallowed_macros,
+        reason = "a test's small host tables, outside any step's run"
+    )]
+
+    use fb_core_gpu::budget::{Backing, Caps, Ledger};
+    use fb_core_gpu::device::Stream;
+
+    use super::*;
+
+    /// The squares of a full batch and of a short last one, gathered into
+    /// a buffer every byte of which is `0xFF` (a NaN in every double), are
+    /// the host's unpack of the same rows on every element, both triangles
+    /// and the diagonal, with no NaN left: water in cc-pVDZ, s, p and d
+    /// shells, so diagonal and off-diagonal pairs of every class.
+    #[test]
+    #[ignore = "tier 4: needs a GPU"]
+    fn the_gather_writes_every_element_of_a_full_and_a_short_batch() {
+        let xyz = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/h2o.xyz");
+        let molecule = fb_io_xyz::read_xyz(&xyz, 0, 1).unwrap();
+        let basis = fb_io_basis::resolve_basis("cc-pvdz")
+            .unwrap()
+            .primitive_normalized()
+            .place(&molecule)
+            .unwrap();
+        let d = EriDims::count(&basis, None);
+        let (n, n_col) = (d.n_ao, d.n_col);
+        let n2 = n * n;
+        // The ring buffer's width, and the two batches of five rows.
+        let width = 3;
+
+        let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
+        let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+        let budget = ledger.budget("test");
+        let stream = Stream::new(0);
+
+        let mut h_tables = vec![0; 2 * n_col];
+        let mut h_weights = budget.pinned::<f64>(0, n_col);
+        pair_columns(&d, &basis, |c, m, nn, w| {
+            h_tables[c] = m;
+            h_tables[n_col + c] = nn;
+            h_weights[c] = w;
+        });
+        let mut weights = budget.device::<f64>(0, n_col);
+        let h_weights = stream.upload(&mut weights, h_weights).unwrap();
+        let h_weights = h_weights.sync().unwrap();
+        let mut t_dev = budget.device::<i32>(0, 2 * n_col);
+        let mut staging = budget.device::<f64>(0, width * n_col);
+        let mut squares = budget.device::<f64>(0, width * n2);
+
+        for (first, rows) in [(0, width), (width, width - 1)] {
+            // Every column its own value, a diagonal block's upper twin
+            // too: one the gather must not read.
+            let mut packed = budget.pinned::<f64>(0, rows * n_col);
+            for (i, v) in packed.iter_mut().enumerate() {
+                *v = 1.0 + (n_col * first + i) as f64;
+            }
+            // The host's unpack, over NaN: the same rule as the kernel's.
+            let mut want = vec![f64::NAN; rows * n2];
+            for (q, square) in want.chunks_mut(n2).enumerate() {
+                for c in 0..n_col {
+                    let (m, nn) = (h_tables[c] as usize, h_tables[n_col + c] as usize);
+                    if h_weights[c] == 2.0 || m >= nn {
+                        square[nn + n * m] = packed[c + n_col * q];
+                        square[m + n * nn] = packed[c + n_col * q];
+                    }
+                }
+            }
+            assert!(
+                want.iter().all(|v| v.is_finite()),
+                "the tables stand on every element"
+            );
+
+            // The whole buffer is NaN, the short batch's too: nothing of
+            // the batch before is left to pass for a store.
+            stream.fill(&mut squares, 0xFF).unwrap();
+            let mut tables = budget.pinned::<i32>(0, 2 * n_col);
+            tables.copy_from_slice(&h_tables);
+            let up = stream
+                .upload(&mut part_mut(&mut staging, 0, rows * n_col), packed)
+                .unwrap();
+            let gathered = packed_gather(
+                &stream,
+                (n, n_col, rows),
+                tables,
+                &mut t_dev,
+                &weights,
+                &part(&staging, 0, rows * n_col),
+                &mut part_mut(&mut squares, 0, rows * n2),
+            )
+            .unwrap();
+            let host = budget.pinned::<f64>(0, width * n2);
+            let got = stream.download(host, &squares).unwrap().sync().unwrap();
+            drop((up.sync().unwrap(), gathered.sync().unwrap()));
+
+            for (i, (g, w)) in got.iter().zip(&want).enumerate() {
+                assert_eq!(
+                    g.to_bits(),
+                    w.to_bits(),
+                    "rows {first}..{}: element {} of square {} is {g}, not {w}",
+                    first + rows,
+                    i % n2,
+                    i / n2
+                );
+            }
+            // Past a short batch's rows the gather stores nothing: a
+            // consumer reads the batch's rows alone.
+            assert!(
+                got[rows * n2..].iter().all(|v| v.is_nan()),
+                "nothing is stored past the batch's rows"
+            );
+        }
+    }
 }
