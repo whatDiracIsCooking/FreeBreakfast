@@ -28,6 +28,7 @@
 //! accumulator.
 
 mod boys;
+mod hermite;
 mod kinetic;
 mod multipole;
 mod overlap;
