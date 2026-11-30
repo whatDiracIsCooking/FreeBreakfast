@@ -1,0 +1,4 @@
+# rust/.cargo/config.toml's flag: fb-integrals-host refuses to compile
+# without FMA, and cargo reads that file only from rust/ or below.
+[target.'cfg(target_arch = "x86_64")']
+rustflags = ["-C", "target-feature=+fma"]
