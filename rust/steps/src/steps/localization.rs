@@ -66,6 +66,8 @@
 //! |---|---|---|---|---|
 //! | [`LocalizationStep`] | gpu0 | gpu0 | `C_local` (`n_ao × n_alpha`) on the host, `L` before and after and the sweeps, summed over the blocks | each block's: its input, `W`, the population tensor and U with their pongs, the angles, the tables, G and T; their pinned ends |
 
+use std::path::Path;
+
 use contracts::requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
@@ -76,11 +78,13 @@ use fb_localization_sys::{
     Angles, FB_PM_MAX_OCCUPIED, pm_functional, pm_identity, pm_populations, pm_schedule,
     pm_schedule_len, pm_sweep,
 };
+use serde_json::json;
 
 use crate::bus::{Dims, LocalizationTable, MainBus, Shared};
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{GPU0, LEFT, OP_N, OP_T, table};
+use crate::steps::{GPU0, LEFT, OP_N, OP_T, Report, table};
+use crate::write::write_json;
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -526,6 +530,41 @@ impl Step<MainBus> for LocalizationStep {
             out.sweeps += info.sweeps;
         }
         Ok(())
+    }
+}
+
+/// One line, L after and before and the sweeps; `localization.json` and
+/// `c_local.npy`.
+impl Report for LocalizationStep {
+    const STEP: Self = LocalizationStep;
+
+    fn lines(out: &LocalizationOutput, _: &Shared) -> Vec<String> {
+        let line = format!(
+            "localization: L = {:.12} from {:.12} in {} sweeps",
+            out.functional_after(),
+            out.functional_before(),
+            out.sweeps()
+        );
+        Vec::from([line])
+    }
+
+    fn write(out: &LocalizationOutput, shared: &Shared, dir: &Path) -> Status {
+        let table = table::<Self, _>(shared.config.localization.as_ref())?;
+        write_json(
+            &dir.join("localization.json"),
+            &json!({
+                "mode": "pipek_mezey",
+                "exponent": table.exponent,
+                "functional_before": out.functional_before(),
+                "functional_after": out.functional_after(),
+                "sweeps": out.sweeps(),
+            }),
+        )?;
+        fb_io_npy::write_npy(
+            &dir.join("c_local.npy"),
+            &[shared.dims.n_ao, out.n_cols()],
+            out.c(),
+        )
     }
 }
 

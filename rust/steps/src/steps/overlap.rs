@@ -3,12 +3,14 @@
 //! to gpu0. A host step: it calls no
 //! library, takes no lock, and runs beside the GPU work.
 
+use std::path::Path;
+
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 
-use crate::bus::{Calculation, MainBus, Shared};
-use crate::steps::{GPU0, staging, unpack_lower_in_place, upload};
+use crate::bus::{MainBus, Shared};
+use crate::steps::{GPU0, Report, host_copy, staging, unpack_lower_in_place, upload};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -54,8 +56,7 @@ impl Step<MainBus> for OverlapStep {
         budget.scratch(GPU0, Kind::Pinned, staging(n * n).0.bytes());
         Ok(OverlapOutput {
             s: shared.on_each_replica(budget, n * n),
-            s_host: (shared.config.calculation == Some(Calculation::Overlap))
-                .then(|| budget.heap(n * n)),
+            s_host: host_copy::<Self>(shared, budget, n * n),
         })
     }
 
@@ -78,5 +79,18 @@ impl Step<MainBus> for OverlapStep {
             host.copy_from_slice(&staged[..n * n]);
         }
         upload(streams, &mut out.s, staged)
+    }
+}
+
+/// `overlap.npy`, S's host copy, `n_ao × n_ao` float64, when it has one.
+impl Report for OverlapStep {
+    const STEP: Self = OverlapStep;
+
+    fn write(out: &OverlapOutput, shared: &Shared, dir: &Path) -> Status {
+        let n = shared.dims.n_ao;
+        match out.s_host() {
+            Some(s) => fb_io_npy::write_npy(&dir.join("overlap.npy"), &[n, n], s),
+            None => Ok(()),
+        }
     }
 }

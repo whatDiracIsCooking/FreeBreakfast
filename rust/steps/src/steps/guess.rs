@@ -6,14 +6,16 @@
 //! so `from` leaves the budget as it was; setup has checked the file's
 //! shape, and the read checks it again.
 
+use std::path::Path;
+
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_io_sad::builtin_sad_density;
 use fb_sad::SadStampLookup;
 
-use crate::bus::{Calculation, MainBus, Shared};
-use crate::steps::{GPU0, staging, upload};
+use crate::bus::{MainBus, Shared};
+use crate::steps::{GPU0, Report, host_copy, staging, upload};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -67,8 +69,7 @@ impl Step<MainBus> for GuessStep {
         budget.scratch(GPU0, Kind::Pinned, staging(n * n).0.bytes());
         Ok(GuessOutput {
             d: shared.on_each_replica(budget, n * n),
-            d_host: (shared.config.calculation == Some(Calculation::Guess))
-                .then(|| budget.heap(n * n)),
+            d_host: host_copy::<Self>(shared, budget, n * n),
         })
     }
 
@@ -90,5 +91,18 @@ impl Step<MainBus> for GuessStep {
             host.copy_from_slice(&staged[..n * n]);
         }
         upload(streams, &mut out.d, staged)
+    }
+}
+
+/// `d.npy`, the density's host copy, `n_ao × n_ao` float64, when it has one.
+impl Report for GuessStep {
+    const STEP: Self = GuessStep;
+
+    fn write(out: &GuessOutput, shared: &Shared, dir: &Path) -> Status {
+        let n = shared.dims.n_ao;
+        match out.d_host() {
+            Some(d) => fb_io_npy::write_npy(&dir.join("d.npy"), &[n, n], d),
+            None => Ok(()),
+        }
     }
 }
