@@ -10,7 +10,7 @@ name = "handle-ring"
 path = "src/main.rs"
 
 [dependencies]
-wwr-sys = { path = "../../../deps/WarpWraps/src/capi/wwr-sys", default-features = false, features = [
+wwr-sys = { path = "../../deps/WarpWraps/src/capi/wwr-sys", default-features = false, features = [
     "runtime_api",
     "blas",
     "solver",

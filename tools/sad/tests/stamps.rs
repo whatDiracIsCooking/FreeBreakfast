@@ -20,7 +20,7 @@ use fb_core::error_handling::ErrorKind;
 
 /// The repository's `data/`.
 fn repo_data() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../data")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data")
 }
 
 /// A fresh, empty directory named `name`.

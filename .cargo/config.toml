@@ -8,8 +8,8 @@
 # add on its own, so the feature reaches only an explicit `mul_add`, which
 # is correctly rounded either way.
 #
-# Cargo reads this file when run from rust/ or below, as the gates and the
-# hooks run it; a RUSTFLAGS in the environment replaces it, so pass the flag
-# there too.
+# Cargo reads this file when run from the repository root or below, as the
+# gates and the hooks run it, the prototypes under experimental/ among them;
+# a RUSTFLAGS in the environment replaces it, so pass the flag there too.
 [target.'cfg(target_arch = "x86_64")']
 rustflags = ["-C", "target-feature=+fma"]

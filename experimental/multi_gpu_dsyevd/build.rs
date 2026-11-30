@@ -1,5 +1,5 @@
-//! Point the link at WarpWraps' C ABI libraries, which `rust/`'s CMake project
-//! builds (`rust/build-cuda` or `rust/build-hip`, or `FB_RUST_BUILD_DIR`);
+//! Point the link at WarpWraps' C ABI libraries, which the CMake project
+//! builds (`build-cuda` or `build-hip`, or `FB_RUST_BUILD_DIR`);
 //! wwr-sys's own build.rs names which ones to link. Its rpath reaches only
 //! its own targets, so this crate's binaries and tests carry theirs.
 
@@ -12,11 +12,11 @@ fn main() {
         Some(d) => PathBuf::from(d),
         None => ["build-cuda", "build-hip"]
             .iter()
-            .map(|b| manifest.join("../../../rust").join(b))
+            .map(|b| manifest.join("../..").join(b))
             .find(|d| d.join("CMakeCache.txt").exists())
             .expect(
-                "rust/build-cuda or rust/build-hip: build the C ABI libraries first, \
-                 `cd rust && cmake --preset cuda && ninja -C build-cuda \
+                "build-cuda or build-hip: build the C ABI libraries first, \
+                 `cmake --preset cuda && ninja -C build-cuda \
                  libwwr_capi_runtime_api.so libwwr_capi_blas.so libwwr_capi_solver.so`",
             ),
     };

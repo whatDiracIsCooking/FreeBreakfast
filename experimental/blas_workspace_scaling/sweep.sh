@@ -2,10 +2,10 @@
 # Build routine-sweep for one backend and run "routine n" cases on that
 # backend's card, one process per case, holding the card (with_gpu_card).
 #
-#   experimental/rust/blas_workspace_scaling/sweep.sh hip "dtrmm 4096" "dtrmm 4100"
+#   experimental/blas_workspace_scaling/sweep.sh hip "dtrmm 4096" "dtrmm 4100"
 set -uo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-root=$(cd "$here/../../.." && pwd)
+root=$(cd "$here/../.." && pwd)
 cd "$root"
 source devtools/lib.sh
 
@@ -16,7 +16,7 @@ case $backend in
   *) echo "sweep.sh: backend must be cuda or hip" >&2; exit 2 ;;
 esac
 cases=("$@")
-export FB_RUST_BUILD_DIR=$root/rust/build-$backend
+export FB_RUST_BUILD_DIR=$root/build-$backend
 export CARGO_TARGET_DIR=$here/target-$backend
 cargo build --release --manifest-path "$here/Cargo.toml" || exit 2
 bin=$CARGO_TARGET_DIR/release/routine-sweep

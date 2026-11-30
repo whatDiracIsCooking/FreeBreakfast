@@ -2,7 +2,7 @@
 
 Does packing each step's scratch region from the transitive closure of the
 step DAG behave as the Rust redesign says
-([`rust/docs/memory.md`](../../rust/docs/memory.md#step-scratch), "Step
+([`docs/memory.md`](../../docs/memory.md#step-scratch), "Step
 scratch")? Two regions may overlap only when the DAG orders their steps, so no
 edge is added for memory.
 

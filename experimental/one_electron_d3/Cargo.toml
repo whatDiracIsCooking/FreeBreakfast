@@ -18,17 +18,17 @@ path = "src/main.rs"
 # are the linked Boys source's (src/boys.rs).
 [dependencies]
 contracts = "0.6.11"
-fb-basis = { path = "../../../rust/basis" }
-fb-integrals-host = { path = "../../../rust/integrals/host" }
-fb-io-basis = { path = "../../../rust/io/basis" }
-fb-io-xyz = { path = "../../../rust/io/xyz" }
+fb-basis = { path = "../../basis" }
+fb-integrals-host = { path = "../../integrals/host" }
+fb-io-basis = { path = "../../io/basis" }
+fb-io-xyz = { path = "../../io/xyz" }
 libm = "0.2.16"
 rayon = "1.12"
 
 # The tests difference one_electron_hessians' analytic derivatives.
 [dev-dependencies]
-fb-core = { path = "../../../rust/core/host" }
-fb-molecule = { path = "../../../rust/molecule" }
+fb-core = { path = "../../core/host" }
+fb-molecule = { path = "../../molecule" }
 fb-one-electron-hessians = { path = "../one_electron_hessians" }
 
 [profile.release]

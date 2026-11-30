@@ -14,7 +14,7 @@ name = "routine-sweep"
 path = "src/sweep.rs"
 
 [dependencies]
-wwr-sys = { path = "../../../deps/WarpWraps/src/capi/wwr-sys", default-features = false, features = [
+wwr-sys = { path = "../../deps/WarpWraps/src/capi/wwr-sys", default-features = false, features = [
     "runtime_api",
     "blas",
     "solver",

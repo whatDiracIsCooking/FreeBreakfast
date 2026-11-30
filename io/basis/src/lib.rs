@@ -90,41 +90,32 @@ use serde_json::Value;
 /// `kBuiltinBases`. Reached through [`resolve_basis`] alone, which takes a
 /// path too.
 const BUILTIN: [(&str, &str); 11] = [
-    ("6-31G", include_str!("../../../../data/basis/6-31g.json")),
-    (
-        "6-31G*",
-        include_str!("../../../../data/basis/6-31gstar.json"),
-    ),
+    ("6-31G", include_str!("../../../data/basis/6-31g.json")),
+    ("6-31G*", include_str!("../../../data/basis/6-31gstar.json")),
     (
         "6-31G**",
-        include_str!("../../../../data/basis/6-31gstarstar.json"),
+        include_str!("../../../data/basis/6-31gstarstar.json"),
     ),
     (
         "aug-cc-pVDZ",
-        include_str!("../../../../data/basis/aug-cc-pVDZ.json"),
+        include_str!("../../../data/basis/aug-cc-pVDZ.json"),
     ),
     (
         "aug-cc-pVTZ",
-        include_str!("../../../../data/basis/aug-cc-pVTZ.json"),
+        include_str!("../../../data/basis/aug-cc-pVTZ.json"),
     ),
-    (
-        "cc-pVDZ",
-        include_str!("../../../../data/basis/cc-pVDZ.json"),
-    ),
-    (
-        "cc-pVTZ",
-        include_str!("../../../../data/basis/cc-pVTZ.json"),
-    ),
+    ("cc-pVDZ", include_str!("../../../data/basis/cc-pVDZ.json")),
+    ("cc-pVTZ", include_str!("../../../data/basis/cc-pVTZ.json")),
     (
         "def2-SVP",
-        include_str!("../../../../data/basis/def2-SVP.json"),
+        include_str!("../../../data/basis/def2-SVP.json"),
     ),
     (
         "def2-TZVP",
-        include_str!("../../../../data/basis/def2-TZVP.json"),
+        include_str!("../../../data/basis/def2-TZVP.json"),
     ),
-    ("MINAO", include_str!("../../../../data/basis/minao.json")),
-    ("STO-3G", include_str!("../../../../data/basis/sto-3g.json")),
+    ("MINAO", include_str!("../../../data/basis/minao.json")),
+    ("STO-3G", include_str!("../../../data/basis/sto-3g.json")),
 ];
 
 /// The aux bases compiled into this crate, from `data/aux_basis/`, in
@@ -133,55 +124,55 @@ const BUILTIN: [(&str, &str); 11] = [
 const BUILTIN_AUX: [(&str, &str); 13] = [
     (
         "6-31G**-acCD-6-6",
-        include_str!("../../../../data/aux_basis/6-31gstarstar-acCD-6-6.json"),
+        include_str!("../../../data/aux_basis/6-31gstarstar-acCD-6-6.json"),
     ),
     (
         "aug-cc-pVDZ-JKFIT",
-        include_str!("../../../../data/aux_basis/aug-cc-pVDZ-JKFIT.json"),
+        include_str!("../../../data/aux_basis/aug-cc-pVDZ-JKFIT.json"),
     ),
     (
         "aug-cc-pVDZ-acCD-6-6",
-        include_str!("../../../../data/aux_basis/aug-cc-pVDZ-acCD-6-6.json"),
+        include_str!("../../../data/aux_basis/aug-cc-pVDZ-acCD-6-6.json"),
     ),
     (
         "aug-cc-pVTZ-JKFIT",
-        include_str!("../../../../data/aux_basis/aug-cc-pVTZ-JKFIT.json"),
+        include_str!("../../../data/aux_basis/aug-cc-pVTZ-JKFIT.json"),
     ),
     (
         "aug-cc-pVTZ-acCD-6-6",
-        include_str!("../../../../data/aux_basis/aug-cc-pVTZ-acCD-6-6.json"),
+        include_str!("../../../data/aux_basis/aug-cc-pVTZ-acCD-6-6.json"),
     ),
     (
         "cc-pVDZ-JKFIT",
-        include_str!("../../../../data/aux_basis/cc-pVDZ-JKFIT.json"),
+        include_str!("../../../data/aux_basis/cc-pVDZ-JKFIT.json"),
     ),
     (
         "cc-pVDZ-acCD",
-        include_str!("../../../../data/aux_basis/cc-pVDZ-acCD.json"),
+        include_str!("../../../data/aux_basis/cc-pVDZ-acCD.json"),
     ),
     (
         "cc-pVDZ-acCD-6-6",
-        include_str!("../../../../data/aux_basis/cc-pVDZ-acCD-6-6.json"),
+        include_str!("../../../data/aux_basis/cc-pVDZ-acCD-6-6.json"),
     ),
     (
         "cc-pVTZ-JKFIT",
-        include_str!("../../../../data/aux_basis/cc-pVTZ-JKFIT.json"),
+        include_str!("../../../data/aux_basis/cc-pVTZ-JKFIT.json"),
     ),
     (
         "cc-pVTZ-acCD-6-6",
-        include_str!("../../../../data/aux_basis/cc-pVTZ-acCD-6-6.json"),
+        include_str!("../../../data/aux_basis/cc-pVTZ-acCD-6-6.json"),
     ),
     (
         "def2-SVP-acCD-6-6",
-        include_str!("../../../../data/aux_basis/def2-SVP-acCD-6-6.json"),
+        include_str!("../../../data/aux_basis/def2-SVP-acCD-6-6.json"),
     ),
     (
         "def2-TZVP-acCD-6-6",
-        include_str!("../../../../data/aux_basis/def2-TZVP-acCD-6-6.json"),
+        include_str!("../../../data/aux_basis/def2-TZVP-acCD-6-6.json"),
     ),
     (
         "def2-universal-JKFIT",
-        include_str!("../../../../data/aux_basis/def2-universal-JKFIT.json"),
+        include_str!("../../../data/aux_basis/def2-universal-JKFIT.json"),
     ),
 ];
 

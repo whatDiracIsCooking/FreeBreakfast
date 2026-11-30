@@ -4,11 +4,11 @@
 # devtools/lib.sh) so no other run moves the free-memory readings. A case that
 # dies prints its exit code and the rest go on.
 #
-#   experimental/rust/handle_ring/run_all.sh cuda   # links rust/build-cuda
-#   experimental/rust/handle_ring/run_all.sh hip    # links rust/build-hip
+#   experimental/handle_ring/run_all.sh cuda   # links build-cuda
+#   experimental/handle_ring/run_all.sh hip    # links build-hip
 set -uo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-root=$(cd "$here/../../.." && pwd)
+root=$(cd "$here/../.." && pwd)
 cd "$root"
 source devtools/lib.sh
 
@@ -17,7 +17,7 @@ case $backend in
   cuda | hip) ;;
   *) echo "run_all.sh: backend must be cuda or hip" >&2; exit 2 ;;
 esac
-export FB_RUST_BUILD_DIR=$root/rust/build-$backend
+export FB_RUST_BUILD_DIR=$root/build-$backend
 export CARGO_TARGET_DIR=$here/target-$backend
 cargo build --release --manifest-path "$here/Cargo.toml" || exit 2
 bin=$CARGO_TARGET_DIR/release/handle-ring

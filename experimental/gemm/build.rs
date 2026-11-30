@@ -3,7 +3,7 @@
 //! names which ones to link.
 //!
 //! The directory is looked for under FB_RUST_BUILD_DIR, the CMake build
-//! directory, if set, else under rust/build-cuda.
+//! directory, if set, else under build-cuda.
 //! wwr-sys also reads WWR_CAPI_LIB_DIR, but the rpath it emits applies to its
 //! own targets only, so this crate's binaries and tests carry their own.
 //! A crate depending on this one gets the search path but not the rpath, and

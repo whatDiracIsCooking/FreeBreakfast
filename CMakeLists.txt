@@ -7,10 +7,10 @@ cmake_minimum_required(VERSION 4.2)
 # libfb_localization_kernels.so so far ("The kernel shared objects" below). It
 # is the tree's one CMake project.
 #
-#   cmake --preset cuda        # or hip; from rust/
+#   cmake --preset cuda        # or hip; from the repository root
 #   cmake --build --preset cuda
 #
-# rust/capi_dir.rs finds the library under <build>/deps/WarpWraps/src/capi.
+# capi_dir.rs finds the library under <build>/deps/WarpWraps/src/capi.
 
 # ========================================================================
 # GPU backend
@@ -22,7 +22,7 @@ if(NOT DEFINED FREE_BREAKFAST_GPU_BACKEND)
   message(
     FATAL_ERROR
       "FREE_BREAKFAST_GPU_BACKEND must be set explicitly to CUDA or HIP (e.g. "
-      "`cmake --preset cuda` or `--preset hip`, from rust/). It is not "
+      "`cmake --preset cuda` or `--preset hip`). It is not "
       "defaulted: it decides whether the CUDA language is enabled at all."
   )
 endif()
@@ -97,7 +97,7 @@ set(WWR_WITH_CCL
     CACHE BOOL "" FORCE
 )
 
-set(_fb_wwr "${CMAKE_CURRENT_SOURCE_DIR}/../deps/WarpWraps")
+set(_fb_wwr "${CMAKE_CURRENT_SOURCE_DIR}/deps/WarpWraps")
 if(NOT EXISTS "${_fb_wwr}/CMakeLists.txt")
   message(
     FATAL_ERROR
@@ -114,7 +114,7 @@ add_subdirectory("${_fb_wwr}" deps/WarpWraps EXCLUDE_FROM_ALL)
 # (wwr-sys's `blas` feature), the dense solver for the eigensolver
 # (`solver`), and the collectives between the run's devices (`ccl`).
 add_custom_target(
-  rust_native_libs ALL COMMENT "The libraries the rust/ crates link"
+  rust_native_libs ALL COMMENT "The libraries the crates link"
 )
 add_dependencies(
   rust_native_libs wwr.capi.runtime_api wwr.capi.blas wwr.capi.solver
@@ -151,10 +151,10 @@ set(FB_RUST_CAPI_GEN "${_fb_wwr}/src/capi/gen")
 # kernel_abi/abi.cu, the two ABI entries every library exports, compiled with
 # the module's names: FB_ABI_MODULE, FB_ABI_HEADER (fb_<module>.h, in the
 # calling directory) and FB_ABI_VERSION (FB_<MODULE>_ABI_VERSION). Called
-# from each rust/<module>/kernels/CMakeLists.txt, which adds what is its own
+# from each <module>/kernels/CMakeLists.txt, which adds what is its own
 # after it (integrals' FelizJueves include, say).
 #
-# Included: the calling directory, rust/device_headers and the C ABI's
+# Included: the calling directory, device_headers and the C ABI's
 # generated headers. Linked: wwr::device PRIVATE for runtime.h,
 # device_guard.h, cooperative_groups.h and WWR_WARP_SIZE; the C ABI's
 # runtime_api library PRIVATE for wwr_get_last_error(), so a status is mapped

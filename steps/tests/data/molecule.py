@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 from pyscf import gto
 
-ROOT = Path(__file__).resolve().parents[4]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
 from tools.atomic_cd.eri_quartet import basis_from_bse  # noqa: E402

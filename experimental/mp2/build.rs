@@ -1,4 +1,4 @@
-//! rust/'s libraries, which the rebuild's crates link: a dependency's
+//! The workspace's libraries, which the rebuild's crates link: a dependency's
 //! `-rpath` link-arg reaches only its own targets, so this crate's binaries
 //! carry the directories themselves.
 
@@ -11,9 +11,9 @@ fn main() {
         Some(d) => PathBuf::from(d),
         None => ["build-cuda", "build-hip"]
             .iter()
-            .map(|b| manifest.join("../../../rust").join(b))
+            .map(|b| manifest.join("../..").join(b))
             .find(|d| d.join("CMakeCache.txt").exists())
-            .expect("rust/build-cuda or rust/build-hip: build rust/'s libraries first"),
+            .expect("build-cuda or build-hip: build the workspace's libraries first"),
     };
     for sub in [
         "recipes/kernels",

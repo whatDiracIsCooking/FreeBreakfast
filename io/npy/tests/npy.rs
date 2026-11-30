@@ -585,7 +585,7 @@ fn read_npy_into_refusals_name_the_path() {
 /// byte for byte as well as the reader reading what the tree holds.
 #[test]
 fn sad_stamps_parse_square_and_write_back_byte_for_byte() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../data/sad/STO-3G");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/sad/STO-3G");
     let mut paths: Vec<PathBuf> = std::fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
         .map(|entry| entry.unwrap().path())

@@ -18,12 +18,12 @@ path = "src/main.rs"
 # and libm are the linked Boys source's (src/boys.rs).
 [dependencies]
 contracts = "0.6.11"
-fb-basis = { path = "../../../rust/basis" }
-fb-core = { path = "../../../rust/core/host" }
-fb-integrals-host = { path = "../../../rust/integrals/host" }
-fb-io-basis = { path = "../../../rust/io/basis" }
-fb-io-xyz = { path = "../../../rust/io/xyz" }
-fb-molecule = { path = "../../../rust/molecule" }
+fb-basis = { path = "../../basis" }
+fb-core = { path = "../../core/host" }
+fb-integrals-host = { path = "../../integrals/host" }
+fb-io-basis = { path = "../../io/basis" }
+fb-io-xyz = { path = "../../io/xyz" }
+fb-molecule = { path = "../../molecule" }
 libm = "0.2.16"
 rayon = "1.12"
 
