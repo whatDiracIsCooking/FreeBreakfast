@@ -1,9 +1,10 @@
-# rust/one_electron_gradients — dS, dT, dV, dμ and dQ on the host
+# rust/one_electron_gradients — dS, dT, dV, dμ, dQ and d(P|Q) on the host
 
 The analytic nuclear derivatives of the five one-electron tensors: the
 overlap, the kinetic energy, the nuclear attraction, the dipole and the
-quadrupole. Each one is contracted with a caller's matrix, on rayon's
-threads. Plain Rust, no GPU, no CMake.
+quadrupole, and of the density-fitting Coulomb metric `(P|Q)`. Each one
+is contracted with a caller's matrix, on rayon's threads. Plain Rust, no
+GPU, no CMake.
 
 | Function | Returns |
 |---|---|
@@ -12,6 +13,7 @@ threads. Plain Rust, no GPU, no CMake.
 | `potential_gradient(basis, charges, m)` | `Σ M dV/dR`, `n_atom × 3`, the nuclei's own motion included |
 | `dipole_gradient(basis, origin, m)` | `Σ M dμ_c/dR`, `n_atom × 3 × 3` at `[(3A + k) 3 + c]` |
 | `quadrupole_gradient(basis, origin, m)` | `Σ M dQ_cd/dR`, `n_atom × 3 × 6` at `[(3A + k) 6 + q]`, `q` = xx, xy, xz, yy, yz, zz |
+| `metric_gradient(aux, m)` | `Σ M d(P\|Q)/dR` over an aux basis, `n_atom × 3` |
 
 `m` is spherical, `nao_sphe²` column-major. It need not be symmetric:
 each tensor is, so only `(M + Mᵀ) / 2` reaches it. The basis is placed
@@ -21,7 +23,8 @@ electronic dipole is `−Σ D μ`). The quadrupole is the plain second moment,
 not traceless. `dipole`, `quadrupole` and `moments(basis, origin, powers)`
 form the moment matrices themselves. `moments_gradient` takes any list of
 Cartesian powers, and the two multipole gradients are it with `DIPOLE`
-and `QUADRUPOLE`.
+and `QUADRUPOLE`. `metric_gradient`'s `m` is `naux_sphe²` over the aux
+basis, placed the same way.
 
 ## How
 
@@ -51,6 +54,17 @@ thread's own accumulator.
   invariant. The bra's and the ket's derivatives are each taken by the
   Gaussian rule, `∂/∂A_x [x_A^i e^(−a x_A²)] = 2a x_A^(i+1) e^(..) −
   i x_A^(i−1) e^(..)`, and one-atom pairs count.
+- **The metric** is McMurchie-Davidson with one function per electron,
+  directly in the solid harmonics as `fb-integrals-host`'s `df_metric`. By
+  Hobson's theorem a spherical Gaussian is the Hermite Gaussians of its
+  top order alone, over `(2a)^l`, so there is no Hermite expansion. A
+  Hermite Gaussian's derivative by its centre is the next one up, so the
+  bra's derivative reads `R_tuv` of order `la + lb + 1`. The exponents
+  stay in a scalar: a contracted shell pair sums its primitives' `R` once,
+  and the pair's block of the matrix meets that sum. The metric is
+  translationally invariant, so pairs on one atom are skipped. Each pair
+  reads its two blocks of `m`, so no symmetrized copy of an `naux²` matrix
+  is made (the serial copy held 8 threads to 2.8× at gly20).
 
 The Boys function is `fb-integrals-host`'s: `src/boys.rs` is a symlink to
 it, as in `one_electron_combined` and `rhf_gradient`.
@@ -67,10 +81,14 @@ non-symmetric one.
   own moments, origin fixed. The worst errors are dS 4.0e-9, dT 1.2e-8,
   dV 6.7e-8, dμ 8.2e-9 and dQ 6.0e-9, all in cc-pVTZ and all at the
   difference's own error.
+- The metric's derivative is checked against the same central difference
+  of `fb-integrals-host`'s `(P|Q)`, over cc-pVDZ-JKFIT, cc-pVTZ-JKFIT (g
+  on O) and def2-universal-JKFIT (h on O): 1.8e-8, 2.7e-8 and 1.6e-8.
 - The moments themselves: the zeroth moment is `fb-integrals-host`'s S to
   9e-16. The one-dimensional moments `M^e_ij` (e ≤ 2, i, j ≤ 3) match a
   trapezoid quadrature to 1e-12 (a unit test in `src/multipole.rs`).
-- Translation sum rules: S, T and V sum over the atoms to below 2e-15.
+- Translation sum rules: S, T and V sum over the atoms to below 2e-15
+  (the metric's sum is zero by construction).
   The dipole sums to `δ_kc Σ M S`, and the quadrupole to
   `δ_kc Σ M μ_d + δ_kd Σ M μ_c`, both to 1e-14.
 
@@ -78,20 +96,21 @@ non-symmetric one.
 
 Ryzen 9 5900X (12 cores, 24 threads, shared), release build with `+fma`,
 best of three runs, cc-pVDZ unless stated, the main checkout's
-`.temp/gly/` geometries, contracted with a dense symmetric matrix.
+`.temp/gly/` geometries, contracted with a dense symmetric matrix. d(P|Q) is over the orbital
+set's JKFIT set, with a matrix of its size.
 
-| Molecule | nao | threads | dS | dT | dV | dμ | dQ |
-|---|---|---|---|---|---|---|---|
-| gly5 | 379 | 1 | 21 ms | 44 ms | 1.72 s | 96 ms | 180 ms |
-| gly5 | 379 | 8 | 3.2 ms | 6.4 ms | 0.23 s | 13 ms | 25 ms |
-| gly10 | 734 | 1 | 90 ms | 186 ms | 12.0 s | 386 ms | 722 ms |
-| gly10 | 734 | 8 | 12.5 ms | 25 ms | 1.57 s | 51 ms | 95 ms |
-| gly5, cc-pVTZ | 868 | 8 | 12.4 ms | 25 ms | 1.06 s | 50 ms | 94 ms |
-| gly20 | 1444 | 8 | 54 ms | 104 ms | 11.5 s | 208 ms | 383 ms |
+| Molecule | nao | naux | threads | dS | dT | dV | dμ | dQ | d(P\|Q) |
+|---|---|---|---|---|---|---|---|---|---|
+| gly5 | 379 | 1861 | 1 | 21 ms | 44 ms | 1.72 s | 96 ms | 180 ms | 118 ms |
+| gly5 | 379 | 1861 | 8 | 3.2 ms | 6.4 ms | 0.23 s | 13 ms | 25 ms | 23 ms |
+| gly10 | 734 | 3606 | 1 | 90 ms | 186 ms | 12.0 s | 386 ms | 722 ms | 417 ms |
+| gly10 | 734 | 3606 | 8 | 12.5 ms | 25 ms | 1.57 s | 51 ms | 95 ms | 59 ms |
+| gly5, cc-pVTZ | 868 | 2169 | 8 | 12.4 ms | 25 ms | 1.06 s | 50 ms | 94 ms | 20 ms |
+| gly20 | 1444 | 7096 | 8 | 54 ms | 104 ms | 11.5 s | 208 ms | 383 ms | 246 ms |
 
 dV is the whole cost: one Boys evaluation and one `R_tuv` per primitive
 pair and nucleus, which grows as `n_atom³`. Every function scales
-6.5–7.7× on 8 threads.
+5.2–7.7× on 8 threads.
 
 ## Build and run
 

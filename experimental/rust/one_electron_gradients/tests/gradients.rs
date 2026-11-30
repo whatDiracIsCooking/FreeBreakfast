@@ -6,12 +6,13 @@
 //! (`e = 0` is S) and the one-dimensional moments' quadrature (the unit
 //! test in `src/multipole.rs`). Then the translation sum rules: S, T and V
 //! sum to zero over the atoms, and the moments to what moving the whole
-//! molecule adds to `(r - O)`.
+//! molecule adds to `(r - O)`. The metric's derivative is checked the same
+//! way against `fb-integrals-host`'s `(P|Q)`, over three aux sets.
 
 use fb_basis::BasisSet;
 use fb_core::primitives::lower_index;
 use fb_core::types::Double3;
-use fb_integrals_host::{s_overlap, t_kinetic, v_potential_en};
+use fb_integrals_host::{df_metric, s_overlap, t_kinetic, v_potential_en};
 use fb_molecule::Molecule;
 use fb_one_electron_gradients as grad;
 
@@ -204,6 +205,34 @@ fn the_potential_derivative_is_its_difference() {
         assert_close(&format!("{name} dV"), &g, &f, BAR * 10.0);
         assert_close(
             &format!("{name} Σ_A dV"),
+            &over_atoms(&g, 1),
+            &[0.0; 3],
+            1e-10,
+        );
+    }
+}
+
+/// cc-pVTZ-JKFIT reaches g on O, and def2-universal-JKFIT h.
+#[test]
+fn the_metric_derivative_is_its_difference() {
+    let m = water();
+    for name in ["cc-pvdz-jkfit", "cc-pvtz-jkfit", "def2-universal-jkfit"] {
+        let aux = |x: &Molecule| {
+            fb_io_basis::resolve_aux_basis(name)
+                .unwrap()
+                .primitive_normalized()
+                .place(x)
+                .unwrap()
+        };
+        let n = aux(&m).nao_sphe() as usize;
+        let w = recipe(n);
+        let g = grad::metric_gradient(&aux(&m), &w);
+        let f = central(&m, H, |x| {
+            vec![contract_packed(&w, &df_metric::metric(&aux(x)), n)]
+        });
+        assert_close(&format!("{name} d(P|Q)"), &g, &f, BAR * 10.0);
+        assert_close(
+            &format!("{name} Σ_A d(P|Q)"),
             &over_atoms(&g, 1),
             &[0.0; 3],
             1e-10,

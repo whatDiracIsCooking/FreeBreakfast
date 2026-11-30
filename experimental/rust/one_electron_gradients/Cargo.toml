@@ -3,7 +3,7 @@ name = "fb-one-electron-gradients"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "The nuclear derivatives of S, T, V, the dipole and the quadrupole, each contracted with a matrix, on rayon"
+description = "The nuclear derivatives of S, T, V, the dipole, the quadrupole and the DF metric, each contracted with a matrix, on rayon"
 
 [lib]
 name = "fb_one_electron_gradients"
