@@ -11,8 +11,8 @@
 //!   overlap S, kinetic energy T and nuclear attraction V.
 //! - [`df_metric`]: the density-fitting Coulomb metric (P|Q).
 //!
-//! Each integral is a loop over shell pairs, one rayon task per center (V's
-//! per pair of centers) writing a disjoint run of rows of a packed lower
+//! Each integral is a loop over shell pairs, one rayon task per center
+//! writing a disjoint run of rows of a packed lower
 //! triangle; it submits its tasks to whichever pool it is called in and
 //! never names [`pool`]. The metric and V start from the Boys function,
 //! `boys`, a private module: the C++ tree's `eval_boys` with its

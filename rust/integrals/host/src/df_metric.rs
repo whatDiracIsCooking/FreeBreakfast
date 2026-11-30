@@ -68,7 +68,7 @@ use contracts::debug_requires;
 use std::f64::consts::PI;
 
 use crate::boys::{MAX_ORDER, boys};
-use crate::hermite::HermiteCoulomb;
+use crate::hermite::{HermiteCoulomb, is_far};
 use crate::shells::{
     ShellData, centers, harmonic_sum, l_max, mu_min, norm2, per_center, via_cartesian,
 };
@@ -157,19 +157,6 @@ const TWO_PI_POW_5_2: f64 = 2.0 * 17.493_418_327_624_862;
 
 /// `pi³`, the far field's: `2 pi^(5/2)` times `sqrt(pi) / 2`.
 const PI_CUBED: f64 = PI * PI * PI;
-
-/// Whether a pair of shells of total momentum `order`, `r2` apart
-/// squared, is in the far field: `x = alpha r²` at least `40 + 4 order`
-/// for its smallest `alpha`, so for every pair of its primitives.
-///
-/// What the far field drops is `exp(-x)` beside the Boys values. `F_n`
-/// falls with `n` as `(2n-1)!! / (2x)^n`, so the term's relative size is
-/// about `exp(-x) (2x)^(n-1) / (2n-1)!!`; at this bound that is under
-/// 1e-17 for every order to 20 (4e-18 at 0, 6e-22 at 6, 1e-25 at 12), and
-/// `erf(sqrt(x))` is 1 from 36.
-fn is_far(alpha_min: f64, r2: f64, order: usize) -> bool {
-    alpha_min * r2 >= 40.0 + 4.0 * order as f64
-}
 
 /// A primitive's weight `c / (a (2a)^l)`: its coefficient with Hobson's
 /// `1 / (2a)^l` and the integral's `1 / a` folded in, so that
@@ -339,7 +326,8 @@ pub fn metric_into(aux: &BasisSet, m: &mut [f64]) {
                 side,
             } = scratch;
             let (va, vb) = (&views[a.l], &views[b.l]);
-            if !is_far(mu_min(a, b), norm2(r), a.l + b.l) {
+            // At the pair's smallest `alpha`, so for every pair of its primitives.
+            if !is_far(mu_min(a, b) * norm2(r), a.l + b.l) {
                 near_block(a, va, b, vb, r, near);
                 return Some((&near.out[..], 1.0));
             }
@@ -388,13 +376,13 @@ pub fn metric_via_cartesian(aux: &BasisSet) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shells::count_pairs;
+    use crate::shells::{count_pairs, place};
 
     /// How many of `aux`'s shell pairs `A >= B` [`metric`] takes from the far
     /// field, and how many pairs there are.
     fn far_pairs(aux: &BasisSet) -> (usize, usize) {
         count_pairs(&ShellData::all(aux, weight), |a, b, r2| {
-            is_far(mu_min(a, b), r2, a.l + b.l)
+            is_far(mu_min(a, b) * r2, a.l + b.l)
         })
     }
 
@@ -416,19 +404,13 @@ mod tests {
     /// (a b sqrt(a + b)) F_0(alpha R²)`, on one center and apart.
     #[test]
     fn two_s_primitives_have_the_closed_form() {
-        use fb_basis::ShellStamp;
-
         let (a, b) = (0.9, 2.3);
-        let place = |exponent: f64, z: f64| {
-            let mut center = Shell::zipped(0, &[1.0], &[1.0], Default::default()).center();
-            center.z = z;
-            ShellStamp::zipped(0, &[exponent], &[1.0])
-                .primitive_normalized()
-                .place(center)
-        };
         let norm = |x: f64| (2.0 * x / PI).powf(0.75);
         for z in [0.0, 1.4] {
-            let aux = BasisSet::new(vec![place(a, 0.0), place(b, z)]);
+            let aux = BasisSet::new(vec![
+                place(0, &[a], &[1.0], [0.0; 3]),
+                place(0, &[b], &[1.0], [0.0, 0.0, z]),
+            ]);
             let m = metric(&aux);
             let via = metric_via_cartesian(&aux);
             assert!((m[1] - via[1]).abs() <= 1e-15 * via[1]);
@@ -448,27 +430,16 @@ mod tests {
     /// 1e-13 of the block's largest element.
     #[test]
     fn far_field_matches_the_full_integral_at_its_bound() {
-        use fb_basis::ShellStamp;
-
         let (ea, eb) = ([0.8, 2.1], [1.3, 0.5]);
         let alpha_min = 0.8 * 0.5 / 1.3;
         for la in 0..=6 {
             for lb in 0..=6 {
                 let order = (la + lb) as usize;
                 let distance = ((40.0 + 4.0 * order as f64) / alpha_min).sqrt() * 1.0001;
-                let direction = [0.48, -0.6, 0.64];
-                let mut center = Shell::zipped(0, &[1.0], &[1.0], Default::default()).center();
-                let origin = center;
-                center.x = distance * direction[0];
-                center.y = distance * direction[1];
-                center.z = distance * direction[2];
+                let r = [0.48, -0.6, 0.64].map(|x| distance * x);
                 let aux = BasisSet::new(vec![
-                    ShellStamp::zipped(lb, &eb, &[0.7, 0.4])
-                        .primitive_normalized()
-                        .place(origin),
-                    ShellStamp::zipped(la, &ea, &[0.3, 0.9])
-                        .primitive_normalized()
-                        .place(center),
+                    place(lb, &eb, &[0.7, 0.4], [0.0; 3]),
+                    place(la, &ea, &[0.3, 0.9], r),
                 ]);
                 assert_eq!(far_pairs(&aux), (1, 3), "({la}|{lb}) is a far pair");
                 let m = metric(&aux);
@@ -477,7 +448,6 @@ mod tests {
                 let data = ShellData::all(&aux, weight);
                 let (b, a) = (&data[0], &data[1]);
                 let mut scratch = Scratch::new(views.len() - 1);
-                let r = [center.x, center.y, center.z];
                 near_block(a, &views[a.l], b, &views[b.l], r, &mut scratch.near);
                 let (nsa, nsb) = (a.nsph(), b.nsph());
                 let want = &scratch.near.out[..nsa * nsb];
