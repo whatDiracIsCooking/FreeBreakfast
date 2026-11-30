@@ -9,14 +9,15 @@
 # of the C++ tree is compiled or included.
 #
 # The emitted units (mmd/kernels/record_bound/,
-# eri/density_fitting/three_center/spherical/kernels/, and shared/'s Boys
-# routine) are tools/emit/exchange_kernels.py's,
-# tools/emit/packed_three_center_kernels.py's and
-# tools/emit/one_electron_kernels.py's, copied here byte for byte (README.md,
-# "Build and test").
+# eri/density_fitting/three_center/spherical/kernels/,
+# eri/density_fitting/gradient/kernels/, and shared/'s Boys routine) are
+# tools/emit/exchange_kernels.py's, tools/emit/packed_three_center_kernels.py's,
+# tools/emit/df_gradient_kernels.py's and tools/emit/one_electron_kernels.py's,
+# copied here byte for byte (README.md, "Build and test"). The gradient's
+# ssgeri3 units are built with no launcher yet.
 #
-# The three-center pattern is relative, to fit 80 columns: GLOB reads it from
-# this directory and returns absolute paths, as for the rest.
+# The density-fitting patterns are relative, to fit 80 columns: GLOB reads
+# them from this directory and returns absolute paths, as for the rest.
 #
 # What every kernel library shares (its ABI entries, includes, links and
 # per-backend properties) is ../../CMakeLists.txt's fb_add_kernel_library;
@@ -26,6 +27,7 @@
 file(GLOB _fb_integrals_units CONFIGURE_DEPENDS
      ${CMAKE_CURRENT_SOURCE_DIR}/mmd/kernels/record_bound/*.cu
      eri/density_fitting/three_center/spherical/kernels/*.cu
+     eri/density_fitting/gradient/kernels/*.cu
 )
 fb_add_kernel_library(
   integrals mmd/mmd_launch.cu

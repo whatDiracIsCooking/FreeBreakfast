@@ -415,6 +415,7 @@ tools/emit/one_electron_kernels.py        # shared/, the Boys routine
 tools/emit/coulomb_kernels.py             # shared/ again, the same text
 tools/emit/exchange_kernels.py            # mmd/kernels/record_bound/
 tools/emit/packed_three_center_kernels.py # eri/density_fitting/three_center/spherical/kernels/
+tools/emit/df_gradient_kernels.py         # eri/density_fitting/gradient/kernels/
 ```
 
 `test/pytest/test_emit_defaults.py`, a slow case, runs them in a scratch
