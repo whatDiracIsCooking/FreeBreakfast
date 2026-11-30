@@ -122,8 +122,9 @@ tiers.
 **Each shared object says what it is, and the crate checks at load.**
 Committed bindings and a separately built `.so` can drift at run time, not
 only in review. Each library exports two entries,
-`fb_<module>_abi_version()` and `fb_<module>_backend()`, defined in its
-`kernels/abi.cu`: the first returns the `FB_<MODULE>_ABI_VERSION` its C
+`fb_<module>_abi_version()` and `fb_<module>_backend()`, defined in
+`rust/kernel_abi/abi.cu`, the one source every library compiles with its
+module's names as definitions: the first returns the `FB_<MODULE>_ABI_VERSION` its C
 header defines, bumped by hand with any change to a declaration the header
 reaches (`FB_RECIPES_ABI_VERSION` is 9, bumped as the inverse square root,
 the symmetrization, the Cholesky diagonal tile and the DIIS solve joined the
@@ -179,7 +180,7 @@ layer runs it at setup: `fb-steps`' bus calls each library's
 `check_library()` that the run's steps launch from before the plan is
 made, so a mismatch is setup's `GpuRuntime` error and nothing launches. Each `-sys` crate's tier 4 also runs it against the
 library built for its card. The comparison itself is
-`fb_kernel_abi::check`, a function of values passed in, in `fb-kernel-abi`,
+`fb_kernel_abi::check_library`, a function of values passed in, in `fb-kernel-abi`,
 a crate that links nothing, so its tests of a mismatched version and
 backend run in tier 3.
 
@@ -836,7 +837,11 @@ to the library. A library links no other, and includes none of another's
 sources (`libfb_integrals_kernels.so` linked the recipes library for the
 records' sort until the fork left that order out), so a file under a
 module's `kernels/` reaches that module's `-sys` crate and its dependents
-alone. The generated units find
+alone. What every library shares, its ABI entries, include path, links
+and these per-backend properties, is one CMake function,
+`fb_add_kernel_library(<module> <source>...)` in `rust/CMakeLists.txt`,
+which each `kernels/CMakeLists.txt` calls before adding what is its own.
+The generated units find
 FelizJueves' runtime header with `FJ_WAVEFRONT` set to `WWR_WARP_SIZE`.
 
 One Rust `-sys` crate per library, `fb-recipes-sys`, `fb-integrals-sys`

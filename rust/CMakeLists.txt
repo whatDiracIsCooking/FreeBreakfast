@@ -144,6 +144,71 @@ set(FB_RUST_DEVICE_HEADERS "${CMAKE_CURRENT_SOURCE_DIR}/device_headers")
 # The C ABI's generated headers: common.h (wwr_stream) and runtime_api's.
 set(FB_RUST_CAPI_GEN "${_fb_wwr}/src/capi/gen")
 
+# fb_add_kernel_library(<module> <source>...)
+#
+# libfb_<module>_kernels.so, target fb_<module>_kernels, from the sources
+# given (relative to the calling kernels/ directory, or absolute) and
+# kernel_abi/abi.cu, the two ABI entries every library exports, compiled with
+# the module's names: FB_ABI_MODULE, FB_ABI_HEADER (fb_<module>.h, in the
+# calling directory) and FB_ABI_VERSION (FB_<MODULE>_ABI_VERSION). Called
+# from each rust/<module>/kernels/CMakeLists.txt, which adds what is its own
+# after it (integrals' FelizJueves include, say).
+#
+# Included: the calling directory, rust/device_headers and the C ABI's
+# generated headers. Linked: wwr::device PRIVATE for runtime.h,
+# device_guard.h, cooperative_groups.h and WWR_WARP_SIZE; the C ABI's
+# runtime_api library PRIVATE for wwr_get_last_error(), so a status is mapped
+# by the very library the crates already load. The vendor runtime is the
+# shared one, so the launches here and that query read the same per-thread
+# error. A library links no other (docs/gpu_layer.md, "Build").
+function(fb_add_kernel_library module)
+  set(name fb_${module}_kernels)
+  set(sources ${ARGN} "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/kernel_abi/abi.cu")
+  add_library(${name} SHARED ${sources})
+  string(TOUPPER "${module}" module_upper)
+  target_compile_definitions(
+    ${name} PRIVATE FB_ABI_MODULE=${module} FB_ABI_HEADER="fb_${module}.h"
+                    FB_ABI_VERSION=FB_${module_upper}_ABI_VERSION
+  )
+  target_include_directories(
+    ${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${FB_RUST_DEVICE_HEADERS}
+                    ${FB_RUST_CAPI_GEN}
+  )
+  target_link_libraries(${name} PRIVATE wwr::device wwr::capi::runtime_api)
+  set_target_properties(${name} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+  if(FREE_BREAKFAST_GPU_BACKEND STREQUAL "CUDA")
+    # Separable compilation with the device link resolved inside the .so, so
+    # nothing relocatable crosses the ABI and a launcher may launch
+    # specializations another unit defines (docs/gpu_layer.md, "Build"). The
+    # shared cudart, not CMake's static default: a static copy here would keep
+    # its own last error, which wwr_get_last_error() could never read.
+    set_target_properties(
+      ${name}
+      PROPERTIES CUDA_STANDARD 20
+                 CUDA_STANDARD_REQUIRED ON
+                 CUDA_SEPARABLE_COMPILATION ON
+                 CUDA_RESOLVE_DEVICE_SYMBOLS ON
+                 CUDA_RUNTIME_LIBRARY Shared
+    )
+  else()
+    # A HIP build enables no CUDA language: every .cu is CXX, and
+    # hip::device's -x hip reaches this target's own sources only (PRIVATE,
+    # never PUBLIC). No -fgpu-rdc, as src/'s device libraries have none: a HIP
+    # launch names the kernel's host stub, and the unit defining it registers
+    # its own code. A source property is the calling directory's, which is
+    # the target's, as a function opens no directory scope.
+    set_source_files_properties(${sources} PROPERTIES LANGUAGE CXX)
+    target_link_libraries(${name} PRIVATE hip::device)
+    # A .cu imports nothing, so there is nothing to scan for modules.
+    set_target_properties(
+      ${name} PROPERTIES CXX_STANDARD 20 CXX_SCAN_FOR_MODULES OFF
+    )
+  endif()
+
+  add_dependencies(rust_native_libs ${name})
+endfunction()
+
 add_subdirectory(recipes/kernels)
 add_subdirectory(integrals/kernels)
 add_subdirectory(localization/kernels)

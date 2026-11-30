@@ -42,13 +42,10 @@ pub use sweep::{
 
 use fb_kernel_abi::Backend;
 
-/// Checks that the `libfb_localization_kernels.so` this process loaded is
-/// the one these bindings describe: its [`fb_localization_abi_version`]
-/// against [`FB_LOCALIZATION_ABI_VERSION`], and its
-/// [`fb_localization_backend`] against the backend of the CMake build this
-/// crate linked (`docs/gpu_layer.md`, "What the port changes"). Call it
-/// once, before the first launch. Needs no device. The comparison is
-/// [`fb_kernel_abi::check`], tested where no library is built.
+/// Checks that the `libfb_localization_kernels.so` this process loaded is the one
+/// these bindings describe, [`fb_kernel_abi::check_library`] over its
+/// [`fb_localization_abi_version`] and [`fb_localization_backend`]: call it once, before the
+/// first launch. Needs no device.
 ///
 /// # Errors
 ///
@@ -59,7 +56,7 @@ pub fn check_library() -> Result<(), String> {
     // SAFETY: as above.
     let backend = unsafe { fb_localization_backend() };
     let built_for = const { Backend::named(env!("FB_KERNELS_BACKEND")) };
-    fb_kernel_abi::check(
+    fb_kernel_abi::check_library(
         "localization",
         (version, backend),
         (FB_LOCALIZATION_ABI_VERSION, built_for),

@@ -10,11 +10,14 @@
 //!   `fb_recipes_sys::FB_LAUNCH_SUCCESS`.
 //! - [`LaunchStatus`], the type a launch wrapper returns, and [`Backend`],
 //!   a library's `fb_backend` read by value.
-//! - [`check`], the kernel libraries' load check, the comparison half
+//! - [`check_library`], the kernel libraries' load check
 //!   (`docs/gpu_layer.md`, "What the port changes"): what a
 //!   `libfb_<module>_kernels.so` reports, its ABI version and backend,
-//!   against what its `-sys` crate expects. Each `-sys` crate's
-//!   `check_library()` reads the two exports and calls it.
+//!   against what its `-sys` crate expects. Each `-sys` crate's own
+//!   `check_library()` reads the two exports, which only it can call, and
+//!   hands them here. The C half is one source too, `abi.cu` in this
+//!   crate's directory, which `rust/CMakeLists.txt` compiles into every
+//!   kernel library with the module's names.
 //! - [`launch_status`], a launch wrapper's [`LaunchStatus`] as a [`Status`]
 //!   (`docs/gpu_layer.md`, "Statuses"), which every safe layer over a `-sys`
 //!   crate calls on each wrapper's return, through `fb_core_gpu::device`'s
@@ -133,16 +136,34 @@ impl fmt::Display for Backend {
     }
 }
 
-/// Checks a kernel library's `(ABI version, fb_backend)`, `found`, as its
-/// two exports return them, against the `(ABI version, backend)` its `-sys`
-/// crate expects, `expected`; `module` names both, `recipes` for
-/// `libfb_recipes_kernels.so` and `fb-recipes-sys`.
+/// The load check of `libfb_<module>_kernels.so`, `module` naming it and
+/// its crate (`recipes` for `libfb_recipes_kernels.so` and
+/// `fb-recipes-sys`): `found`, the library's `(ABI version, fb_backend)` as
+/// its two exports `fb_<module>_abi_version()` and `fb_<module>_backend()`
+/// return them, against `expected`, the `(ABI version, backend)` of the
+/// crate's committed bindings and of the CMake build it linked
+/// (`docs/gpu_layer.md`, "What the port changes").
+///
+/// Each `-sys` crate's `check_library()` reads the two exports and calls
+/// this, its backend read at compile time from the name
+/// `rust/kernel_lib.rs` hands it, `FB_KERNELS_BACKEND`; the caller runs that
+/// once, before the first launch, since a library built for the other
+/// backend, or from another header, otherwise fails at a launch or deep
+/// inside wwr with nothing naming the cause. A function of values passed
+/// in, so a mismatch is tested here, where no library is built:
+///
+/// ```
+/// use fb_kernel_abi::{Backend, FB_BACKEND_CUDA, check_library};
+///
+/// assert!(check_library("recipes", (9, FB_BACKEND_CUDA), (9, Backend::Cuda)).is_ok());
+/// assert!(check_library("recipes", (8, FB_BACKEND_CUDA), (9, Backend::Cuda)).is_err());
+/// ```
 ///
 /// # Errors
 ///
 /// A mismatch of either, or a backend value [`Backend`] does not know,
 /// with a message naming the found and the expected values.
-pub fn check(
+pub fn check_library(
     module: &str,
     found: (u32, fb_backend),
     expected: (u32, Backend),
@@ -227,24 +248,24 @@ mod tests {
 
     use super::{
         Backend, FB_BACKEND_CUDA, FB_BACKEND_HIP, FB_LAUNCH_INVALID_ARGUMENT, FB_LAUNCH_SUCCESS,
-        FB_LAUNCH_UNSUPPORTED, LaunchStatus, check, launch_status,
+        FB_LAUNCH_UNSUPPORTED, LaunchStatus, check_library, launch_status,
     };
 
     #[test]
     fn equal_values_pass() {
         assert_eq!(
-            check("recipes", (3, FB_BACKEND_HIP), (3, Backend::Hip)),
+            check_library("recipes", (3, FB_BACKEND_HIP), (3, Backend::Hip)),
             Ok(())
         );
         assert_eq!(
-            check("integrals", (1, FB_BACKEND_CUDA), (1, Backend::Cuda)),
+            check_library("integrals", (1, FB_BACKEND_CUDA), (1, Backend::Cuda)),
             Ok(())
         );
     }
 
     #[test]
     fn another_version_is_refused_naming_both() {
-        let e = check("recipes", (2, FB_BACKEND_CUDA), (3, Backend::Cuda)).unwrap_err();
+        let e = check_library("recipes", (2, FB_BACKEND_CUDA), (3, Backend::Cuda)).unwrap_err();
         assert!(
             e.starts_with("libfb_recipes_kernels.so is ABI version 2 built for CUDA,"),
             "{e}"
@@ -257,7 +278,7 @@ mod tests {
 
     #[test]
     fn another_backend_is_refused_naming_both() {
-        let e = check("integrals", (3, FB_BACKEND_CUDA), (3, Backend::Hip)).unwrap_err();
+        let e = check_library("integrals", (3, FB_BACKEND_CUDA), (3, Backend::Hip)).unwrap_err();
         assert!(
             e.starts_with("libfb_integrals_kernels.so is ABI version 3 built for CUDA,"),
             "{e}"
@@ -266,7 +287,7 @@ mod tests {
             e.contains("fb-integrals-sys expects ABI version 3 built for HIP:"),
             "{e}"
         );
-        let e = check("integrals", (3, 7), (3, Backend::Hip)).unwrap_err();
+        let e = check_library("integrals", (3, 7), (3, Backend::Hip)).unwrap_err();
         assert!(e.contains("built for unknown backend 7,"), "{e}");
     }
 

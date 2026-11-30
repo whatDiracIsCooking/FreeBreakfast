@@ -18,24 +18,20 @@
 # The three-center pattern is relative, to fit 80 columns: GLOB reads it from
 # this directory and returns absolute paths, as for the rest.
 #
-# Linked: wwr::device PRIVATE for runtime.h and WWR_WARP_SIZE; the C ABI's
-# runtime_api library PRIVATE for wwr_get_last_error(). No other kernel
+# What every kernel library shares (its ABI entries, includes, links and
+# per-backend properties) is ../../CMakeLists.txt's fb_add_kernel_library;
+# what is added after it here is this library's own. It links no other kernel
 # library: the C++ records' order is not forked (mmd/mmd_launch.cu has why),
-# nor the recipes' merge sort it called. The vendor runtime is the shared
-# one, as in ../../recipes/kernels, so the launches here and that query read
-# the same per-thread error.
+# nor the recipes' merge sort it called.
 file(GLOB _fb_integrals_units CONFIGURE_DEPENDS
      ${CMAKE_CURRENT_SOURCE_DIR}/mmd/kernels/record_bound/*.cu
      eri/density_fitting/three_center/spherical/kernels/*.cu
 )
-set(_fb_integrals_sources
-    abi.cu
-    mmd/mmd_launch.cu
-    eri/density_fitting/three_center/three_center_launch.cu
-    eri/density_fitting/packed/packed_launch.cu
-    ${_fb_integrals_units}
+fb_add_kernel_library(
+  integrals mmd/mmd_launch.cu
+  eri/density_fitting/three_center/three_center_launch.cu
+  eri/density_fitting/packed/packed_launch.cu ${_fb_integrals_units}
 )
-add_library(fb_integrals_kernels SHARED ${_fb_integrals_sources})
 
 # FelizJueves's runtime.h, which every emitted unit includes, and the warp
 # width its units static-assert against: wwr's, mirrored as at the root
@@ -52,46 +48,9 @@ if(NOT EXISTS "${_fb_felizjueves_include}/felizjueves/runtime.h")
   )
 endif()
 target_include_directories(
-  fb_integrals_kernels
-  PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${FB_RUST_DEVICE_HEADERS}
-          ${FB_RUST_CAPI_GEN} ${_fb_felizjueves_include}
-          ${CMAKE_CURRENT_SOURCE_DIR}/shared
+  fb_integrals_kernels PRIVATE ${_fb_felizjueves_include}
+                               ${CMAKE_CURRENT_SOURCE_DIR}/shared
 )
 target_compile_definitions(
   fb_integrals_kernels PRIVATE FJ_WAVEFRONT=${WWR_WARP_SIZE}
 )
-target_link_libraries(
-  fb_integrals_kernels PRIVATE wwr::device wwr::capi::runtime_api
-)
-set_target_properties(
-  fb_integrals_kernels PROPERTIES POSITION_INDEPENDENT_CODE ON
-)
-
-if(FREE_BREAKFAST_GPU_BACKEND STREQUAL "CUDA")
-  # Separable compilation with the device link resolved inside the .so, as in
-  # ../../recipes/kernels: the launchers launch specializations other units
-  # define. The shared cudart, so wwr_get_last_error() reads these launches.
-  set_target_properties(
-    fb_integrals_kernels
-    PROPERTIES CUDA_STANDARD 20
-               CUDA_STANDARD_REQUIRED ON
-               CUDA_SEPARABLE_COMPILATION ON
-               CUDA_RESOLVE_DEVICE_SYMBOLS ON
-               CUDA_RUNTIME_LIBRARY Shared
-  )
-else()
-  # A HIP build enables no CUDA language: every .cu is CXX, and hip::device's
-  # -x hip reaches this target's own sources only (PRIVATE, never PUBLIC).
-  # No -fgpu-rdc, as src/'s device libraries have none: a HIP launch names
-  # the kernel's host stub, and the unit defining it registers its own code.
-  set_source_files_properties(
-    ${_fb_integrals_sources} PROPERTIES LANGUAGE CXX
-  )
-  target_link_libraries(fb_integrals_kernels PRIVATE hip::device)
-  # A .cu imports nothing, so there is nothing to scan for modules.
-  set_target_properties(
-    fb_integrals_kernels PROPERTIES CXX_STANDARD 20 CXX_SCAN_FOR_MODULES OFF
-  )
-endif()
-
-add_dependencies(rust_native_libs fb_integrals_kernels)
