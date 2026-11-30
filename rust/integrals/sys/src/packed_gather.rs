@@ -23,12 +23,18 @@ const KERNEL: &str = "fb_packed_gather";
 /// Gathers the packed batch `packed`, `b` aux functions of `n_columns`
 /// each, pair-fastest (element `(c, q)` at `c + n_columns q`), into
 /// `slab`, `b` matrices of `n_ao × n_ao` (element `(m, n)` of function `q`
-/// at `n + n_ao (m + n_ao q)`), on `stream`: the slab zeroed, `tables`
-/// uploaded into the head of `tables_dev`, then one [`fb_packed_gather`]
-/// launch. Every element is written, zero where no column covers it,
-/// `(m, n)` and `(n, m)` the same bits; with `b = 1` it unpacks one packed
-/// vector. The upload's [`Pending`] comes back, holding `tables` until its
-/// wait.
+/// at `n + n_ao (m + n_ao q)`), on `stream`: `tables` uploaded into the
+/// head of `tables_dev`, then one [`fb_packed_gather`] launch. `(m, n)` and
+/// `(n, m)` are the same bits; with `b = 1` it unpacks one packed vector.
+/// The upload's [`Pending`] comes back, holding `tables` until its wait.
+///
+/// **An element no column stands at is left as it was:** the slab is not
+/// zeroed first (a zero of the squares was 2.7% of a J/K pass, #1998). A
+/// map of every shell pair `i <= j`, as `pair_columns` writes, stands on
+/// every element, so its gather writes the whole slab: an off-diagonal
+/// pair's block and its mirror from its columns, a diagonal pair's block
+/// from its lower-triangle columns and their mirrors. A caller whose map
+/// leaves an element out zeroes the slab itself.
 ///
 /// `tables` is each column's row `m` (`n_columns` of them), then its column
 /// `n` (as many), as the eri step's `pair_columns` writes them. `weights`
@@ -36,7 +42,7 @@ const KERNEL: &str = "fb_packed_gather";
 /// upper-triangle twin is then not read, and 2 on any other.
 ///
 /// # Errors
-/// The zero's or the upload's failure, or the launch's, as
+/// The upload's failure, or the launch's, as
 /// [`fb_kernel_abi::launch_status`] maps it; after a failed launch the
 /// tables are leaked with the upload's `Pending`.
 ///
@@ -89,7 +95,6 @@ pub fn packed_gather<'s, H: HostSlice<i32>>(
         let (rows, cols) = t.split_at(n_columns);
         check_indices(KERNEL, n_ao, rows, cols);
     }
-    stream.zero(slab)?;
     let len = tables.len();
     let uploaded = stream.upload(&mut part_mut(tables_dev, 0, len), tables)?;
     let rows = tables_dev.as_ptr();
@@ -103,8 +108,8 @@ pub fn packed_gather<'s, H: HostSlice<i32>>(
     // weights inside its n_columns (the contracts, each count a positive
     // i32, so the casts are exact); slab and tables_dev have no other user
     // until the enqueued work finishes (DeviceSliceMut's promise), so apart
-    // from packed and weights; the call only enqueues, after the zero on the
-    // same stream.
+    // from packed and weights; the call only enqueues, after the upload on
+    // the same stream.
     let status = unsafe {
         fb_packed_gather(
             stream.raw(),
