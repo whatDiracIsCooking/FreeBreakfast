@@ -522,7 +522,7 @@ pub(crate) mod tests {
             let run = run.unwrap();
             let eri = run.plan.output(EriStep);
             assert!(eri.batches() > 6, "the build is batched");
-            eri.b().to_vec()
+            eri.b().expect("no pass ran: B is on the host").to_vec()
         };
         let first = b(false);
         let largest = first.iter().fold(0.0f64, |m, v| m.max(v.abs()));

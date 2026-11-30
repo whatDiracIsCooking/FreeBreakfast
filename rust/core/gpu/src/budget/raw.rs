@@ -147,3 +147,40 @@ pub(crate) fn huge_pages(ptr: *mut u8, bytes: usize) {
     #[cfg(not(target_os = "linux"))]
     let _ = (ptr, bytes);
 }
+
+/// Give the whole pages inside `bytes` at `ptr` back to the system, the
+/// allocation and its addresses kept: the bytes given back, which read as
+/// zeros until they are written again, each page taken anew at its first
+/// touch. Pages the range only partly covers stay, so a range under two
+/// pages may give nothing; so does a system that refuses the advice.
+///
+/// # Safety
+/// `ptr` is the start of `bytes` of live anonymous memory the caller alone
+/// reaches, of a type whose every bit pattern is a value.
+pub(crate) unsafe fn give_back(ptr: *mut u8, bytes: usize) -> usize {
+    #[cfg(target_os = "linux")]
+    {
+        const PAGE: usize = 4096;
+        const MADV_DONTNEED: i32 = 4;
+        unsafe extern "C" {
+            fn madvise(addr: *mut c_void, len: usize, advice: i32) -> i32;
+        }
+        let first = (ptr as usize).next_multiple_of(PAGE);
+        let end = (ptr as usize + bytes) / PAGE * PAGE;
+        if end > first {
+            // SAFETY: the range is whole pages inside the caller's
+            // allocation, which nothing else reaches; zeros are values of
+            // its type.
+            let code = unsafe { madvise(first as *mut c_void, end - first, MADV_DONTNEED) };
+            if code == 0 {
+                return end - first;
+            }
+        }
+        0
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (ptr, bytes);
+        0
+    }
+}

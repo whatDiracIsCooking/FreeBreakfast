@@ -7,7 +7,10 @@
 //! device column; and with the key unset the rows are the remainder of
 //! each GPU's device cap: gly10 and gly20 fully resident and gly30 partly
 //! on two 40 GiB cards, by dry budgets, and no plan the 2 GiB default
-//! accepted refused or left fewer rows.
+//! accepted refused or left fewer rows; and B's host bytes are given back
+//! by the plan exactly when every GPU holds its whole share of the rows,
+//! on one GPU and on two, the heap's sum and accept or refuse the same
+//! either way.
 
 #![allow(
     clippy::disallowed_macros,
@@ -336,4 +339,208 @@ fn a_plan_the_default_limit_accepted_still_fits_and_keeps_no_fewer_rows() {
         parted >= 2,
         "caps the default refused and the unset key holds"
     );
+}
+
+/// `xyz`'s whole chain on one GPU, dry, at `mem_per_gpu` under a device
+/// cap of `cap_mib`: the heap bytes `eri`'s run gives back, B's bytes,
+/// the GPU's resident rows of B's, the budgeted heap and the table.
+fn host_b(
+    xyz: &str,
+    mem_per_gpu: Option<u64>,
+    cap_mib: Option<u64>,
+) -> (u64, u64, (usize, usize), u64, String) {
+    let mut config = common::chain(xyz);
+    config.eri.as_mut().unwrap().mem_per_gpu = mem_per_gpu;
+    config.resources.device_cap_mib = cap_mib;
+    let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
+    plan.budget(&Executor::new(2)).unwrap();
+    let (ledger, eri) = (plan.bus().ledger(), plan.output(EriStep));
+    let row = (eri.n_col() * 8) as u64;
+    let rows = match mem_per_gpu {
+        Some(_) => eri.resident_rows()[0],
+        None => (ledger.remainder(0) / row) as usize,
+    };
+    (
+        ledger.given_back("eri"),
+        eri.n_aux() as u64 * row,
+        (rows, eri.n_aux()),
+        ledger.heap_total(),
+        ledger.table(),
+    )
+}
+
+/// The plan gives B's host bytes back exactly when the one GPU holds every
+/// row: with a limit that holds them, or no key and a cap that leaves
+/// them. A limit that leaves a row out declares nothing; no key under a
+/// cap a row short keeps B and the table says which remainder is short.
+/// The budgeted heap is the same in all four, the build's peak, and the
+/// table's total once given back is under it by B's bytes or equal to it.
+#[test]
+fn bs_host_bytes_are_given_back_exactly_when_every_row_is_resident() {
+    let dims = dims_of("h2o.xyz");
+    let least = EriStep::least_mem_per_gpu(&dims, 2);
+    // No key and no cap: every row. The cap that holds the plan a row
+    // short of all of B, from that plan's device total.
+    let (given, b, (rows, q), heap, table) = host_b("h2o.xyz", None, None);
+    assert_eq!((given, rows), (b, q), "no cap: every row, B given back");
+    assert!(
+        table.contains(&format!("heap of eri: {b} bytes")) && table.contains("given back by its"),
+        "{table}"
+    );
+    // The heap cell, the last, of a row of the table.
+    let heap_cell = |table: &str, row: &str| {
+        let line = table.lines().find(|l| l.starts_with(row));
+        line.map(|l| l.rsplitn(3, ' ').take(2).collect::<Vec<_>>().join(" "))
+    };
+    let steady = |table: &str| heap_cell(table, "total, given back");
+    let total = |table: &str| heap_cell(table, "total ").unwrap();
+    assert_ne!(steady(&table).unwrap(), total(&table), "{table}");
+
+    let (given, _, (rows, _), heap_set, table) = host_b("h2o.xyz", Some(1 << 30), None);
+    assert_eq!((given, rows, heap_set), (b, q, heap), "a limit holding B");
+    assert_ne!(steady(&table).unwrap(), total(&table), "{table}");
+
+    let (given, _, (rows, _), heap_part, table) = host_b("h2o.xyz", Some(least), None);
+    assert!(rows < q, "the least limit leaves rows out: {rows}");
+    assert_eq!((given, heap_part), (0, heap), "a row streamed: B kept");
+    assert!(!table.contains("heap of eri"), "nothing declared:\n{table}");
+
+    // No key, under the device cap of benzene's plan without a row, to
+    // the MiB above: under a MiB is left, and a part of benzene's B.
+    let (given, b, (rows, q), heap, _) = host_b("benzene.xyz", None, None);
+    assert_eq!((given, rows), (b, q), "benzene, no cap: every row");
+    let row = b / q as u64;
+    let all_plan =
+        plan(MainBus::setup(common::chain("benzene.xyz"), Backing::Dry).unwrap()).unwrap();
+    all_plan.budget(&Executor::new(2)).unwrap();
+    let base = all_plan.bus().ledger().device_total(0) - b;
+    let cap_mib = base.div_ceil(1 << 20) + 1;
+    let want = ((cap_mib << 20) - base) / row;
+    assert!(0 < want && want < q as u64, "part of B: {want} of {q}");
+    let (given, _, (rows, _), heap_cap, table) = host_b("benzene.xyz", None, Some(cap_mib));
+    assert_eq!(rows as u64, want);
+    assert_eq!((given, heap_cap), (0, heap), "rows short: B kept");
+    assert!(
+        table.contains(&format!(
+            "kept: device 0's remainder holds {want} of {q} units"
+        )),
+        "{table}"
+    );
+    assert_eq!(steady(&table).unwrap(), total(&table), "{table}");
+}
+
+/// `dims`'s `eri` budget on two GPUs with no key, each held to its own
+/// device cap, on a host held to `host` bytes: accepted or not, the bytes given back, each GPU's granted
+/// rows, and the table.
+fn on_two_caps(dims: &Dims, device: [u64; 2], host: u64) -> (bool, u64, Vec<u64>, String) {
+    let cap = |bytes: u64| Cap {
+        written: Some(bytes),
+        used: bytes,
+    };
+    let caps = Caps {
+        device: device.iter().map(|&bytes| cap(bytes)).collect(),
+        host: cap(host),
+    };
+    let ledger = Ledger::new(caps, Backing::Dry, vec![0, 1], false);
+    let _eri = EriManager::new(&dims.eri, 1, 2, None, 0.0, &ledger.budget("eri"));
+    let accepted = ledger.finish(&["eri"], &[vec![]]).is_ok();
+    let row = (dims.eri.n_col * 8) as u64;
+    (
+        accepted,
+        ledger.given_back("eri"),
+        (0..2).map(|gpu| ledger.remainder(gpu) / row).collect(),
+        ledger.table(),
+    )
+}
+
+/// On two GPUs each holds its own share of the rows, so B's host bytes are
+/// given back only when both hold theirs whole: one GPU a single row
+/// short keeps all of B, whichever GPU it is. And the host's
+/// accept or refuse is the build's peak either way: a host cap a byte
+/// under the plan refuses it, given back or not. Dry budgets of benzene's
+/// dimensions: no two-card run.
+#[test]
+fn two_gpus_give_b_back_only_when_each_holds_its_whole_share() {
+    let dims = dims_of("benzene.xyz");
+    let (q, row) = (dims.eri.n_aux as u64, (dims.eri.n_col * 8) as u64);
+    let shares = [q / 2 + q % 2, q / 2];
+    let roomy = 1 << 40;
+    // What each GPU holds beside its rows, from a plan with room for all.
+    let (ok, given, rows, table) = on_two_caps(&dims, [roomy; 2], roomy);
+    assert!(ok && rows == shares, "{rows:?} of {shares:?}");
+    assert_eq!(given, q * row, "both whole: all of B\n{table}");
+    let host_line = table.lines().find(|l| l.starts_with("host: ")).unwrap();
+    println!("{table}");
+
+    // The caps that hold each share exactly: the plan's device totals.
+    let whole: Vec<u64> = {
+        let caps = Caps {
+            device: vec![
+                Cap {
+                    written: Some(roomy),
+                    used: roomy
+                };
+                2
+            ],
+            host: Cap {
+                written: Some(roomy),
+                used: roomy,
+            },
+        };
+        let ledger = Ledger::new(caps, Backing::Dry, vec![0, 1], false);
+        let _eri = EriManager::new(&dims.eri, 1, 2, None, 0.0, &ledger.budget("eri"));
+        ledger.finish(&["eri"], &[vec![]]).unwrap();
+        (0..2).map(|gpu| ledger.device_total(gpu)).collect()
+    };
+    let (ok, given, rows, _) = on_two_caps(&dims, [whole[0], whole[1]], roomy);
+    assert!(ok && rows == shares && given == q * row, "exactly whole");
+    for short in 0..2 {
+        let mut device = [whole[0], whole[1]];
+        device[short] -= 1;
+        let (ok, given, rows, table) = on_two_caps(&dims, device, roomy);
+        assert!(ok, "a row short refuses nothing");
+        assert_eq!(rows[short], shares[short] - 1, "gpu {short} a row short");
+        assert_eq!(rows[1 - short], shares[1 - short], "the other whole");
+        assert_eq!(given, 0, "gpu {short} a row short: all of B kept");
+        assert!(
+            table.contains(&format!(
+                "kept: device {short}'s remainder holds {} of {} units",
+                shares[short] - 1,
+                shares[short]
+            )),
+            "{table}"
+        );
+        assert_eq!(
+            table.lines().find(|l| l.starts_with("host: ")).unwrap(),
+            host_line,
+            "the host's sum is the build's"
+        );
+    }
+
+    // The host cap that holds the plan, to the byte, and one under: the
+    // table rounds, so the sum of B and the pinned staging is found by
+    // bisection on accept or refuse.
+    let host: u64 = {
+        let (mut lo, mut hi) = (0u64, roomy);
+        while lo + 1 < hi {
+            let mid = lo + (hi - lo) / 2;
+            if on_two_caps(&dims, [roomy; 2], mid).0 {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        hi
+    };
+    assert!(host >= q * row, "the host holds all of B at the build");
+    // Both whole, so B is given back, and still refused a byte under.
+    assert!(on_two_caps(&dims, [roomy; 2], host).0);
+    assert!(
+        !on_two_caps(&dims, [roomy; 2], host - 1).0,
+        "a byte under the build's peak is refused, B given back or not"
+    );
+    // And a GPU a row short, B kept: the same host cap, to the byte.
+    let short = [whole[0] - 1, whole[1]];
+    assert!(on_two_caps(&dims, short, host).0);
+    assert!(!on_two_caps(&dims, short, host - 1).0);
 }

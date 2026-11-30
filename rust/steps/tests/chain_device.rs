@@ -432,14 +432,29 @@ fn the_worker_count_does_not_move_waters_energy() {
 /// A replay of water at the same dimensions starts from the orbitals the
 /// run left, converges to its energy again, and allocates nothing: the
 /// ledger's count is unchanged, exactly. B is built again, so the passes
-/// are counted again: the replay's equal its iterations, exactly.
+/// are counted again: the replay's equal its iterations, exactly. With no
+/// key every row of water's B is resident, so the first pass gave the
+/// host copy back; the replay builds B into the same slab, and its first
+/// pass gives it back again.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_replay_gives_waters_energy_and_allocates_nothing() {
     let mut run = converged(common::chain(WATER.0));
     let (first, n_first) = energy(&run);
     let allocations = run.plan.bus().ledger().allocations();
+    {
+        let eri = run.plan.output(EriStep);
+        assert_eq!(eri.resident_rows(), [eri.n_aux()], "every row resident");
+        assert!(
+            run.plan.bus().ledger().given_back("eri") > 0 && eri.b().is_none(),
+            "the host copy is given back"
+        );
+    }
     run.replay().expect("the replay runs");
+    assert!(
+        run.plan.output(EriStep).b().is_none(),
+        "and again after the replay's build"
+    );
     let (again, n_again) = energy(&run);
     println!(
         "first: {n_first} iterations; replay: {n_again}, |E - first| = {:.1e}; {allocations} \
@@ -508,7 +523,8 @@ fn waters_b_matches_pyscf() {
         }
         first[c] = col;
     });
-    let (b, mut largest, mut worst) = (eri.b(), 0.0f64, 0.0f64);
+    let b = eri.b().expect("no pass ran: B is on the host");
+    let (mut largest, mut worst) = (0.0f64, 0.0f64);
     for (col, &(m, n)) in aos.iter().enumerate() {
         let p = m.max(n) * (m.max(n) + 1) / 2 + m.min(n);
         for q in 0..n_aux {

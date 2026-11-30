@@ -2,8 +2,8 @@
 //! J/K pass across them.
 
 use std::ops::Range;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant};
 
 use contracts::debug_requires;
@@ -74,7 +74,10 @@ fn lap(clock: &mut Option<Instant>) -> Duration {
 ///
 /// - **B, once, on the host heap** ([`Self::b`]): the fitted tensor
 ///   `B[Q][μν] = Σ_P L⁻¹[Q][P] (P|μν)`, `n_aux` rows of the `n_col`
-///   spherical pair columns, each shell pair's block once.
+///   spherical pair columns, each shell pair's block once. When every row
+///   is resident on the GPUs the host copy is the build's alone: the
+///   first pass, having filled the rows, gives its pages back ("The host
+///   copy", below).
 /// - **Resident rows of B on every GPU** ([`Self::resident_rows`]): the
 ///   first rows of the GPU's share, as many as the GPU's device cap leaves
 ///   once every step is budgeted, or with `[eri] mem_per_gpu` set as many
@@ -90,10 +93,40 @@ fn lap(clock: &mut Option<Instant>) -> Duration {
 ///   [`ForkStream`] per buffer of a pass's ring, whose fork and join
 ///   events order the ring buffer's stream against the GPU's.
 ///
-/// B and L are immutable after `eri`'s run. The rest sits behind a `Mutex`
+/// B and L are immutable after `eri`'s run, but for the host copy's pages
+/// going back. The rest sits behind a `Mutex`
 /// that is only ever `try_lock`ed, under the manager's lock, which a
 /// reader that calls [`Self::build_jk`] declares beside every GPU's and
 /// the wrapper takes. The manager itself takes no lock.
+///
+/// # The host copy
+///
+/// A plan in which **every GPU holds its whole share of B's rows** reads
+/// the host copy once, in the pass that fills them, so that pass ends by
+/// giving the slab's pages back to the system
+/// ([`HeapSlab::give_back`]): the host holds B for the build and the
+/// first pass, and the calculation's B is the GPUs'. The slab itself
+/// stays, so a rebuild (a replay) writes B into the same addresses,
+/// taking the pages again as it touches them and allocating nothing, and
+/// the pass after it gives them back again.
+///
+/// - **It is the budget's decision, not the run's.** `mem_budget`
+///   declares B's bytes as given back ([`Budget::give_back`]): with
+///   `[eri] mem_per_gpu` set, when the limit holds every GPU's share;
+///   unset, always, and the final node keeps them unless every GPU's
+///   remainder was granted its whole share. The table prints the
+///   decision and [`Self::build`] reads it from its lease, so a dry
+///   budget held to the run's caps says what the run does.
+/// - **The plan's peak is unchanged.** The build needs all of B on the
+///   host, so the bytes stay in `eri`'s heap column and against the host
+///   cap; what changes is the table's total once given back, and the
+///   host's memory from the first pass on.
+/// - **A GPU short of its share keeps the host copy whole**, on every
+///   GPU count: each GPU's rows are its own share's, so the rows one
+///   card lacks are streamed from the host on every pass, and the slab
+///   is not cut down to them.
+/// - **Nothing reads [`Self::b`] after the first pass** of such a plan:
+///   it is `None` there. A reader before any pass has it.
 ///
 /// # Built over pairs, contracted over aux functions
 ///
@@ -194,7 +227,17 @@ pub struct EriManager {
     /// `[eri] schwarz_threshold`: the screen's.
     threshold: f64,
     l: Vec<DeviceBuf<f64>>,
-    b: HeapSlab<f64>,
+    /// B's slab. Written by the build; read by a pass under the manager's
+    /// lock; its pages given back under the write half by the pass that
+    /// filled every row.
+    b: RwLock<HeapSlab<f64>>,
+    /// Whether the slab holds B: from a build until its pages are given
+    /// back.
+    on_host: AtomicBool,
+    /// The budget's decision, read from the lease by the first build:
+    /// whether the pass that fills the resident rows gives the host copy's
+    /// pages back.
+    gives_back: bool,
     state: Mutex<Vec<GpuState>>,
     /// The J/K passes made since B was built: zeroed by `eri`'s run,
     /// counted by [`Self::build_jk`] under the manager's lock.
@@ -322,6 +365,16 @@ impl EriManager {
                 budget.remainder(gpu, 8 * d.n_col, most);
             }
         }
+        // B's home: one slab on the host heap, at the unscreened bound.
+        let b = budget.heap(d.n_col * q);
+        // With every row resident on its GPU the slab is the build's
+        // alone. A limit says so here; with none the final node does, by
+        // each GPU's grant.
+        let whole =
+            (resident.iter().enumerate()).all(|(g, &rows)| rows == share(q, g, n_gpus).len());
+        if d.n_col * q > 0 && (mem_per_gpu.is_none() || whole) {
+            budget.give_back(8 * d.n_col * q);
+        }
         EriManager {
             n_aux: q,
             n_col: d.n_col,
@@ -333,8 +386,9 @@ impl EriManager {
             resident,
             threshold: schwarz_threshold,
             l,
-            // B's home: one slab on the host heap, at the unscreened bound.
-            b: budget.heap(d.n_col * q),
+            b: RwLock::new(b),
+            on_host: AtomicBool::new(true),
+            gives_back: false,
             state: Mutex::new(gpus),
             passes: AtomicUsize::new(0),
             dropped: 0,
@@ -432,12 +486,21 @@ impl EriManager {
     /// read the new B, so [`Self::passes`] is zero again, and the next
     /// pass fills the resident rows from it. The first build takes each
     /// GPU's granted remainder ([`Lease::remainder`]) as its resident
-    /// rows, when `[eri] mem_per_gpu` is unset.
+    /// rows, when `[eri] mem_per_gpu` is unset. Every build reads from the
+    /// lease whether the budget gives B's host bytes back
+    /// ([`Lease::given_back`]); where it does, the slab's pages are taken
+    /// again here as the batches are written ("The host copy", on
+    /// [`EriManager`]).
     ///
     /// # Errors
     /// A launch's, a copy's or the library's failure; `Numerical` for a
     /// metric that is not positive definite, naming the GPU and the
     /// leading minor.
+    ///
+    /// # Panics
+    /// If the budget gives B's host bytes back while a GPU is short of
+    /// its share of the rows: the ledger and the manager disagree on what
+    /// is resident, and a pass would read rows nothing holds.
     #[debug_requires(
         le!(1, streams.gpus().len()) && le!(streams.gpus().len(), metric.len()),
         "the build runs on a device, the metric on every GPU of it"
@@ -460,7 +523,11 @@ impl EriManager {
         // B's rows cut at the GPUs' column boundaries: each GPU's slices
         // are its own columns of every row.
         let mut rows: Vec<Vec<&mut [f64]>> = (0..n_gpus).map(|_| Vec::new()).collect();
-        for row in self.b.chunks_mut(d.n_col.max(1)) {
+        // The slab is B's again from here; pages a pass gave back are
+        // taken as they are written.
+        *self.on_host.get_mut() = true;
+        let b = self.b.get_mut().unwrap_or_else(PoisonError::into_inner);
+        for row in b.chunks_mut(d.n_col.max(1)) {
             let mut rest = row;
             for (g, run) in runs.iter().enumerate() {
                 let (mine, after) = rest.split_at_mut(col_of(run.end) - col_of(run.start));
@@ -480,6 +547,15 @@ impl EriManager {
                 st.resident = rows;
             }
         }
+        self.gives_back = scratch.given_back() > 0;
+        let whole = (self.resident.iter().enumerate())
+            .all(|(g, &rows)| rows == share(self.n_aux, g, n_gpus).len());
+        assert!(
+            whole || !self.gives_back,
+            "the budget gives B's host copy back with resident rows {:?} of {}",
+            self.resident,
+            self.n_aux
+        );
         let work: Vec<_> = held
             .all_gpus()
             .into_iter()
@@ -526,10 +602,15 @@ impl EriManager {
         self.n_col
     }
 
-    /// B, `n_aux` rows of `n_col`, pair-fastest.
+    /// B on the host, `n_aux` rows of `n_col`, pair-fastest, behind the
+    /// read half of its lock; `None` once a pass has given the host
+    /// copy's pages back, every row being resident on the GPUs ("The
+    /// host copy", on [`EriManager`]), until the next build. The guard is
+    /// not held across [`Self::build_jk`].
     #[must_use]
-    pub fn b(&self) -> &[f64] {
-        &self.b
+    pub fn b(&self) -> Option<RwLockReadGuard<'_, HeapSlab<f64>>> {
+        let b = self.b.read().unwrap_or_else(PoisonError::into_inner);
+        self.on_host.load(Ordering::Acquire).then_some(b)
     }
 
     /// The pair batch width `[eri] mem_per_gpu` gave, in pair columns.
@@ -662,6 +743,10 @@ impl EriManager {
     /// zero) fills them: it streams those batches as above, uploading each
     /// into its place among the resident rows rather than into the ring
     /// buffer, so making the resident copy costs no pass of its own.
+    /// Where the budget gives B's host bytes back, every row resident,
+    /// that pass ends by giving the slab's pages back, its uploads done
+    /// ("The host copy", on [`EriManager`]); a later pass reads no host
+    /// row.
     ///
     /// A batch's rows are the same doubles on the GPU however they got
     /// there, so a pass's J and K depend on the resident rows only through
@@ -703,7 +788,8 @@ impl EriManager {
     ///
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
-    /// the manager's lock.
+    /// the manager's lock. If a guard of [`Self::b`] is held across the
+    /// pass that gives the host copy back.
     #[allow(
         clippy::too_many_arguments,
         reason = "a pass's operands, and the meter a timed one fills"
@@ -784,7 +870,14 @@ impl EriManager {
             (replicated || g == GPU0).then(|| d.iter().map(|each| each[g]).collect())
         };
         let shapes = on_gpu(GPU0).unwrap_or_default();
-        let b = &self.b[..];
+        // The host copy while it is B; given back, every row is resident
+        // and filled, and no batch reads the host.
+        let host = self.b.read().unwrap_or_else(PoisonError::into_inner);
+        let b = if self.on_host.load(Ordering::Acquire) {
+            &host[..]
+        } else {
+            &[]
+        };
         let work: Vec<_> = gpus.iter_mut().zip(state.iter_mut()).zip(&shares).collect();
         let (jk_width, l) = (self.jk_width, &layout);
         // The first pass since B was built fills the resident rows.
@@ -811,6 +904,7 @@ impl EriManager {
             Ok(())
         })?;
         let contract = lap(&mut clock);
+        drop(host);
 
         // The reduction, onto every GPU that takes J and K. One GPU: its
         // fragments are the result, copied on its stream. A clique: the
@@ -882,6 +976,19 @@ impl EriManager {
                 contract,
                 reduce: lap(&mut clock),
             };
+        }
+        if fill && self.gives_back {
+            // Every row is on its GPU, each upload run from its pinned
+            // end: nothing reads the host copy until the next build.
+            let mut host = self
+                .b
+                .try_write()
+                .expect("no guard of B's host copy is held across a pass");
+            self.on_host.store(false, Ordering::Release);
+            let given = host.give_back();
+            log::info!(
+                "step 'eri': every row of B is resident; {given} bytes of its host copy given back"
+            );
         }
         self.passes.fetch_add(1, Ordering::Relaxed);
         Ok(())
