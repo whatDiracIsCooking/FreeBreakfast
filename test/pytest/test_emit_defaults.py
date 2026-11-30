@@ -61,6 +61,8 @@ def _carried(rust: Path) -> dict[Path, bytes]:
     not (_FJ / "src/felizjueves").is_dir(),
     reason="needs the deps/FelizJueves submodule checked out",
 )
+# FelizJueves's generics (PEP 695) do not parse below 3.12.
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="FelizJueves needs Python 3.12")
 def test_a_bare_run_writes_what_rust_carries(tmp_path: Path) -> None:
     shutil.copytree(_ROOT / "tools/emit", tmp_path / "tools/emit")
     (tmp_path / "deps").mkdir()
