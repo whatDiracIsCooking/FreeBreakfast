@@ -102,7 +102,9 @@ that from `devtools/cloud-env-setup.sh`, pasted in as the environment's setup
 script: the image's toolchain and `/opt` trees, plus both backends' SDKs cut
 down to the libraries WarpWraps links, so it fits the session's disk. There
 the pinned presets build and run the host tests, every GPU case skipping:
-`devtools/test.py pr --preset ci-cuda` (or `ci-hip`).
+`devtools/test.py pr --preset ci-cuda` (or `ci-hip`). It installs NCCL and
+RCCL for `rust/`'s CMake project, which does not configure without them, so
+the crates that link build and lint there too; no device case runs.
 
 A rented single-GPU cloud VM (a Lambda 1× A100, H100 or A10) runs the CUDA
 devcontainer like the workstation. `devtools/gpu-vm-setup.sh` covers what a

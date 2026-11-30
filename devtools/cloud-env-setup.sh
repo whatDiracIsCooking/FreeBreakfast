@@ -12,9 +12,33 @@
 # composablekernel, Nsight and the per-arch kernel libraries they overflow the
 # session's disk allowance before the build has started. This installs the
 # -dev package of each library WarpWraps finds (deps/WarpWraps/src/{cuda,hip}/
-# CMakeLists.txt) and nothing else. NCCL/RCCL, cuTENSOR/hipTensor and
-# nvCOMP/hipcomp are left out because deps/CMakeLists.txt forces
-# WWR_WITH_{CCL,TENSOR,COMP} OFF; turning one on means adding it here too.
+# CMakeLists.txt) and nothing else. cuTENSOR/hipTensor and nvCOMP/hipcomp are
+# left out because deps/CMakeLists.txt forces WWR_WITH_{TENSOR,COMP} OFF and
+# rust/CMakeLists.txt leaves them at wwr's OFF; turning one on means adding it
+# here too.
+#
+# NCCL AND RCCL ARE INSTALLED, FOR rust/ ALONE. The C++ tree does not want
+# them (deps/CMakeLists.txt forces WWR_WITH_CCL OFF), but rust/CMakeLists.txt,
+# a CMake project of its own, forces it ON: it builds wwr.capi.ccl, which
+# fb-core-gpu links, so without the library that project does not configure
+# (a REQUIRED find_library(nccl) on CUDA, find_package(rccl) on HIP) and no
+# crate that links can be built or linted. They are the images' packages:
+# libnccl-dev, unversioned, from the NVIDIA repo (docker/install-cuda.sh), and
+# rccl-dev from the ROCm repo, which rocm-hip-sdk carries in the image
+# (docker/install-rocm.sh). About 0.5 GB and 1.1 GB installed, by the apt
+# indexes. With no card nothing ever makes a communicator; the library is
+# there to be found and linked.
+#
+# What that buys, for the Rust rebuild (rust/README.md, "Build and test"):
+# tiers 1 to 3 need none of this, only cargo, which this script does NOT
+# install -- the cargo half of the gates skips itself where the session has
+# none. Tier 4 builds rust/'s libraries, then runs clippy, rustdoc and the
+# host-only tests of the crates that link; every device case stays ignored
+# and is listed. `devtools/test.py pr --only cargo --preset ci-hip` is the
+# gate for it. rust/'s `cuda` preset compiles for `native` and has no pinned
+# twin, so on CUDA configure it by hand first:
+#
+#   (cd rust && cmake --preset cuda -DCMAKE_CUDA_ARCHITECTURES="$CUDA_ARCH")
 #
 # Paste it into the environment's setup script field. It runs as root, before
 # the repos are cloned; the per-repo steps at the bottom run only for a
@@ -117,6 +141,8 @@ printf 'Package: *\nPin: release o=repo.radeon.com\nPin-Priority: 600\n' \
 apt-get update
 
 # --- CUDA: nvcc + the libraries wwr's src/cuda links (~3.5 GB) --------------
+# libnccl-dev is docker/install-cuda.sh's line, unversioned as it is there:
+# NCCL is in the same NVIDIA repo but in no toolkit package.
 cv=${CUDA_VERSION}
 apt-get install -y --no-install-recommends \
   "cuda-nvcc-$cv" "cuda-cudart-dev-$cv" "cuda-driver-dev-$cv" "cuda-cccl-$cv" \
@@ -124,7 +150,8 @@ apt-get install -y --no-install-recommends \
   "cuda-profiler-api-$cv" \
   "libcublas-dev-$cv" "libcufft-dev-$cv" "libcurand-dev-$cv" \
   "libcusolver-dev-$cv" "libcusparse-dev-$cv" "libnvjitlink-dev-$cv" \
-  "libnvfatbin-dev-$cv" "libcufile-dev-$cv" "libnvjpeg-dev-$cv"
+  "libnvfatbin-dev-$cv" "libcufile-dev-$cv" "libnvjpeg-dev-$cv" \
+  libnccl-dev
 apt-get clean
 
 # --- ROCm: hipcc + the libraries wwr's src/hip links (~10 GB unpacked) ------
@@ -132,7 +159,7 @@ apt-get install -y --no-install-recommends \
   hipcc hip-dev hip-runtime-amd rocm-llvm rocm-device-libs rocminfo \
   amd-smi-lib roctracer-dev rocprim-dev rocthrust-dev \
   hipblas-dev hipblaslt-dev hipsolver-dev hipsparse-dev hipfft-dev hiprand-dev \
-  rocrand-dev
+  rocrand-dev rccl-dev
 apt-get clean
 # No AMD card, so the per-arch kernel libraries (GBs, loaded only at run
 # time on a device) are dead weight: Dockerfile.hip's ROCM_PRUNE=1. The .so
@@ -142,6 +169,13 @@ rm -rf /opt/rocm/lib/hipblaslt/library /opt/rocm/lib/rocblas/library \
 
 printf '%s\n' /usr/local/cuda/lib64 /opt/rocm/lib > /etc/ld.so.conf.d/gpu-sdks.conf
 ldconfig
+# What rust/CMakeLists.txt's configure looks for, checked here so a renamed
+# package fails the setup rather than a later `cmake --preset`.
+# Found by name, not at a spelled path, as docker/install-cuda.sh does.
+for found in nccl.h libnccl.so rccl.h rccl-config.cmake; do
+  find -L /usr/include /usr/lib /opt/rocm -name "$found" -print -quit \
+    | grep . || { echo "setup: $found not found after install" >&2; exit 1; }
+done
 
 # --- the three prebuilt C++ deps, in /opt, built against libc++ -------------
 export PATH=/usr/local/bin:$PATH
