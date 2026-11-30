@@ -1,8 +1,8 @@
 # Coding style
 
 This is the C++ tree's style guide (tag `cpp-final`), kept for the device code
-`rust/` forked from it: its integer types, launch shape and shared-memory rules
-are checked over `rust/`'s kernel sources. `rust/docs/rules.md` is the Rust
+the workspace forked from it: its integer types, launch shape and shared-memory rules
+are checked over the workspace's kernel sources. `docs/rules.md` is the Rust
 side.
 
 This page covers what a tool cannot check. Where a tool does check something,

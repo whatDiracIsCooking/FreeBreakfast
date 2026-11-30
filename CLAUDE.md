@@ -3,12 +3,13 @@
 ## What this is
 
 free-breakfast is a GPU-first quantum-chemistry codebase in Rust, targeting
-**either CUDA or HIP** from one source tree. The code is the Cargo workspace
-under `rust/` (`rust/README.md` has every crate and what it ports,
-`rust/CLAUDE.md` how it is worked on, `rust/docs/` the design); `test/pytest/`,
-`tools/` and `devtools/` are a Python tooling layer around it, not a shippable
-package. `rust/examples/` holds one config per calculation for the
-`free-breakfast` binary, each run through it by `fb-steps`' tests.
+**either CUDA or HIP** from one source tree. The repository root is the Cargo
+workspace (`README.md` has every crate and what it ports, "Working on the
+crates" below how it is worked on, `docs/` the design; `docs/design.md`
+indexes the design docs); `test/pytest/`, `tools/` and `devtools/` are a
+Python tooling layer around it, not a shippable package. `examples/` holds
+one config per calculation for the `free-breakfast` binary, each run through
+it by `fb-steps`' tests.
 
 It is the rebuild of a C++23 named-module tree, which is retired: that tree
 lives on at the git tag `cpp-final` (cut at 0284a648), and every citation of
@@ -16,13 +17,88 @@ it is spelled as git spells a path at that tag, `cpp-final:src/core/log`. The
 root README's "Building the C++ tree" is how to build it; no gate does.
 `experimental/` holds prototypes, each built by hand.
 
+## Working on the crates
+
+**The `rust-rebuild` agent** (`.claude/agents/rust-rebuild.md`) is this
+section at length: what to read for which task, the design questions, the
+checks to run and what to report. Delegate work on the crates to it.
+`doc_check/tests/section_citations.rs` checks its section citations, and
+this file's, so a renamed heading breaks them.
+
+**Follow the docs over the surrounding code.** Where a neighbour breaks a
+rule below, fix the counter-example (or file an issue) rather than copy it.
+
+**Which check is which** (`docs/testing.md`, "Contracts are part of the spec"):
+
+- A caller's precondition that only correctness rests on (a basis has shells,
+  `la <= lb`) is a `#[debug_requires]`. rustdoc
+  renders it as the item's `§ Contracts` section, so never restate it in the
+  doc comment; `fb-doc-check` fails a restatement.
+- A check that memory safety rests on (the length an `unsafe` call trusts,
+  an `n²` that must fit a 32-bit index) is always on: a `#[requires]` on
+  the arguments, rendered in `§ Contracts` and not repeated under
+  `# Panics`. Write its condition with `fb_core`'s value checks,
+  `le!`, `lt!`, `eq!` and `fits_i32!` (`>=` is `le!(b, a)`), so the panic
+  hook prints the operands' values:
+  `#[requires(le!(count, data.len()), "count is within data")]`. A
+  recomputed product is checked, `fits_i32!(n.checked_mul(n))`. A check is
+  a whole `&&` term of the condition, never negated, under `||` or used
+  anywhere else. An `assert!` named in `# Panics` is left only for state
+  the body produces partway through, a recomputation over about 70
+  characters or needing a loop, and a private helper called once per
+  operand whose message names it (the BLAS `check_*` helpers); a private
+  body a public function hands its work to is no helper, and its checks
+  on the arguments are that function's contracts. clippy's
+  `missing_panics_doc` is on, and
+  `fb-doc-check` fails a leading precondition that should be a
+  `#[requires]`, whatever its message: an `assert!`, an `assert_eq!` or
+  `assert_ne!`, or an `if … { panic!() }` guard. Beside an `unsafe` block, a `#[debug_requires]` on an
+  integer or a `.len()` is always on or carries a `// RELEASE:` comment
+  saying what holds it in release (`doc_check/tests/unsafe_contracts.rs`).
+- The outcome of a GPU call that can fail is a status or a `Result`, never
+  a contract or a panic.
+- `debug_assert!` is only for an invariant no caller can break, with an
+  `// INVARIANT:` comment above it saying why.
+
+**`unsafe`** lives only in the crates and modules `docs/programming_model.md`
+("Capabilities are enforced by lints") lists; every other crate root
+forbids it, and in a crate with a listed module every other top-level
+module does. Each block holds one operation under a `// SAFETY:` comment
+(clippy's `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`).
+
+**A crate boundary needs a reason** (`docs/testing.md`, "Selection: the
+workspace graph is the selection graph"): a different link footprint
+(link-free against linking, or a `links` key), a different `unsafe`
+status, or a clearly different set of dependents; a test-only member with
+no dependents may instead be selected by different paths. Otherwise the
+code is a module of the crate beside it
+(`doc_check/tests/workspace_graph.rs` holds each member's reason).
+
+**Use the safe wrappers, not `wwr-sys`:** copies through
+`fb_core_gpu::device::Stream`'s `upload`, `download` and `copy_device`, a device
+zero through `Stream::zero`, BLAS, the dense solver and the recipes'
+kernels through `fb_core_gpu::device::GpuResources` (`gemm`, `syevd`,
+`inverse_sqrt`, …), a kernel launch through its binding crate's safe API,
+and device memory through `fb_core_gpu::budget`'s buffers.
+
+**A new rule joins the register.** `docs/rules.md` lists every rule these
+docs state and what checks it; a rule added to a doc gets a row there with
+its check, or `**unenforced**` if nothing can yet. `fb-doc-check` fails a
+row that names a check that does not exist. A PR that builds a feature whose
+row is `**unenforced** (not built: ...)` ships that row's check and flips it
+(`docs/rules.md`, "Enforced at birth").
+
+**Gates:** `devtools/test.py pr --only cargo`, and the commit hook's `cargo fmt --check` and clippy `-D warnings`. The hook's
+clippy reaches only the link-free crates; tier 4 of the gates lints the
+crates that link, after building the library.
+
 ## Setup
 
 ```bash
 git submodule update --init --recursive   # REQUIRED -- nothing configures without it
 uv sync                                   # creates .venv from uv.lock
 pre-commit install                        # commit-time lint + pre-push gate
-devtools/devcontainer.sh rebuild          # the C++ toolchain lives in here
+devtools/devcontainer.sh rebuild          # the Rust and GPU toolchains live in here
 ```
 
 A fresh single-GPU cloud VM (1× A100/H100/A10) is set up by
@@ -35,9 +111,9 @@ is wanted, the lock says which exact versions satisfy it, and
 `Dockerfile.base`'s `uv sync --frozen` installs that same lock — so the
 container and the host cannot drift. After editing `pyproject.toml`, run
 `uv lock` and commit the result. Do not hand-install with `uv pip install`.
-`rust/Cargo.lock` is tracked the same way: every cargo call of the gates and
+`Cargo.lock` is tracked the same way: every cargo call of the gates and
 `cargo-lint` passes `--locked`, so a `Cargo.toml` edit committed without its
-lock fails them (`rust/README.md`, "Build and test").
+lock fails them (`README.md`, "Build and test").
 
 `devtools/doctor.sh` reports what is degraded. Run it first when something
 behaves oddly — **and run it on both sides**, because this repo has a host half
@@ -69,22 +145,22 @@ They are wired differently and the difference matters.
 
 | World | Where | How it arrives |
 | --- | --- | --- |
-| **WarpWraps** | `deps/WarpWraps` | git submodule; `rust/CMakeLists.txt` builds its C ABI libraries, and `wwr-sys` is its crate |
-| **Crates** | `rust/Cargo.lock` | crates.io, and rustflow by git `rev` |
+| **WarpWraps** | `deps/WarpWraps` | git submodule; `CMakeLists.txt` builds its C ABI libraries, and `wwr-sys` is its crate |
+| **Crates** | `Cargo.lock` | crates.io, and rustflow by git `rev` |
 | **Python** | `.venv` / `/opt/venv` | `uv sync --frozen` from `uv.lock` |
 
 And `deps/FelizJueves`, a submodule that is **not built**: it is the Python
 generator the `tools/emit/*_kernels.py` scripts run by hand, their kernels
-committed under `rust/`'s kernel trees (`rust/README.md`, "Build and test");
+committed under the kernel libraries' trees (`README.md`, "Build and test");
 re-run them after bumping it. The build takes only its `include/`: the
 vendor-neutral `felizjueves/runtime.h` every generated kernel includes, with
 `FJ_WAVEFRONT` mirrored from `WWR_WARP_SIZE`.
 
 **WarpWraps is the GPU API layer, and this project does not duplicate it.**
 The crates reach the GPU through `wwr-sys`, its C ABI, and the kernel
-libraries `rust/`'s CMake project builds; `rust/docs/gpu_layer.md` is how.
+libraries the CMake project builds; `docs/gpu_layer.md` is how.
 
-`rust/CMakeLists.txt` adds wwr with `add_subdirectory` and sets
+`CMakeLists.txt` adds wwr with `add_subdirectory` and sets
 `WWR_BUILD_TESTS`, `WWR_BUILD_EXAMPLES` and `WWR_INSTALL` **OFF** explicitly,
 so this does not depend on a nested-build default staying put. wwr's suites are
 wwr's CI's job, not this tree's.
@@ -92,19 +168,19 @@ wwr's CI's job, not this tree's.
 ## The backend switch
 
 `FREE_BREAKFAST_GPU_BACKEND` is `CUDA` or `HIP`, and a build of
-`rust/CMakeLists.txt` is exactly one of them. It has **no default**: it decides
+`CMakeLists.txt` is exactly one of them. It has **no default**: it decides
 whether the CUDA language is enabled at all, so a silent one would quietly
 require a CUDA toolkit on a HIP-only host, or ROCm on a CUDA-only one. The
-presets `cuda` and `hip` carry it, into `rust/build-cuda` and `rust/build-hip`.
+presets `cuda` and `hip` carry it, into `build-cuda` and `build-hip`.
 
-`rust/CMakeLists.txt` mirrors it onto `WWR_GPU_BACKEND` before wwr is added.
+`CMakeLists.txt` mirrors it onto `WWR_GPU_BACKEND` before wwr is added.
 **Do not set any `WWR_*` variable anywhere else.** A tree built CUDA against a
 HIP wwr fails deep inside wwr's own sources with nothing naming the mismatch.
 
 **The architecture floor is sm_80, and it is WarpWraps' floor, not the
 toolkit's.** wwr wraps bf16 tensor-core WMMA (Ampere), so it rejects a sub-80
 `CMAKE_CUDA_ARCHITECTURES` at configure. CUDA 13's own nvcc floor is lower
-(`compute_75`) but never binds. `rust/CMakeLists.txt` checks it too, so the
+(`compute_75`) but never binds. `CMakeLists.txt` checks it too, so the
 error names this project. Keep `CUDA_ARCH` in `docker/Dockerfile.cuda` at 80+.
 
 ## Sanitizers
@@ -112,8 +188,8 @@ error names this project. Keep `CUDA_ARCH` in `docker/Dockerfile.cuda` at 80+.
 The C++ tree's sanitizer runs (the `asan` and `compute-sanitizer` presets, and
 the compose services that ran them) went with its tooling (#2075); the
 `cpp-final` tag keeps them, with `--error-exitcode=1` and
-`ASAN_OPTIONS=protect_shadow_gap=0` and why. `rust/`'s are planned as a
-weekly run (`rust/docs/testing.md`).
+`ASAN_OPTIONS=protect_shadow_gap=0` and why. The crates' are planned as a
+weekly run (`docs/testing.md`).
 
 ## Basis sets are build input, not installed data
 
@@ -141,7 +217,7 @@ by decision. Check the harmonic types before adding a set; `data/basis/README.md
 has the detail and the regeneration commands.
 
 **So are the SAD stamps.** `data/sad/<basis>/<Z>.npy` is every element's atomic
-density in every carried set, written by `rust/tools/sad`
+density in every carried set, written by `tools/sad`
 (`free-breakfast-sad-stamps`) and compiled in by `fb-io-sad` the same way.
 Each 3d element's SCF takes minutes in cc-pVDZ/TZ. The guess takes a stamp
 only for a basis resolved by name from the compiled-in table; a path-read
@@ -152,10 +228,10 @@ commands are in `data/sad/README.md`.
 
 ## The two languages, and what verifies which
 
-| | Rust (`rust/`) | Python |
+| | Rust | Python |
 |---|---|---|
-| Source | `rust/` (its crates, kernels and own CMake project) | `test/pytest/`, `devtools/hooks/*.py`, `tools/` |
-| Tests | each crate's `cargo test` cases, device ones `#[ignore = "tier 4: needs a GPU"]` (`rust/docs/testing.md`) | `test/pytest/`, run by pytest |
+| Source | the workspace (its crates, kernels and CMake project, `devtools/test.py`'s `WORKSPACE_PATHS`) | `test/pytest/`, `devtools/hooks/*.py`, `tools/` |
+| Tests | each crate's `cargo test` cases, device ones `#[ignore = "tier 4: needs a GPU"]` (`docs/testing.md`) | `test/pytest/`, run by pytest |
 | Driver | `devtools/test.py push` / `pr` / `nightly` (the cargo half) | `devtools/test.py push` / `pr` / `nightly`, `pytest` |
 | Lint | `devtools/test.py cargo-lint` (commit hook + CI), tier 4's clippy on the crates that link | `ruff check`, `ruff format --check` (commit hook + CI) |
 | Gated by | `test.py push`'s and `pr`'s cargo half; on the server `cargo-lint` only | `test.py push`'s Python half + CI |
@@ -169,12 +245,15 @@ and that tag's own `devtools/test.py pr --cpp` is how it is built and tested
 There are two gates, both `devtools/test.py` (`docs/testing.md` "Gates").
 `git push` runs `test.py push`, by pre-commit's pre-push stage: the fast pytest
 tier when the push touches a `.py`.
-Any path under `rust/` (the Rust rebuild, `rust/README.md`) fires the
-**cargo half** and not the Python one, even its `.cu`, CMake and `.py`:
+Any workspace path (`devtools/test.py`'s `WORKSPACE_PATHS`: each member's
+module directory, `Cargo.*`, `.cargo/`, the CMake project, the kernel
+sources, `docs/`, `examples/`, `tests/`, `data/`, `README.md` and this
+file) fires the **cargo half** and not the Python one, even its `.cu`,
+CMake and `.py`, and the gate's line names the first such path:
 tiers 1 to 3, `cargo test` over the workspace members whose graph declares
 no `links` (no `wwr-sys`, no kernel `-sys` crate; found by `cargo tree`,
 never listed), then `cargo doc -D warnings` over the same members; then
-tier 4: `rust/`'s CMake project built
+tier 4: the CMake project built
 for the gate's card, `cargo clippy --all-targets -D warnings` over the
 affected crates that link the library (each changed crate and its reverse
 dependents; the only gate of the workspace lints on them, since
@@ -182,22 +261,22 @@ dependents; the only gate of the workspace lints on them, since
 every test of those crates. A
 device case is `#[ignore = "tier 4: needs a GPU"]`: it runs only when wwr
 sees a device, and the gate prints every case that did not run, with its
-reason (`rust/docs/testing.md` "Selecting GPU tiers in cargo").
+reason (`docs/testing.md` "Selecting GPU tiers in cargo").
 `test.py pr` is the gate
-before a PR: the cargo half when the branch touches `rust/` (`--only cargo`
+before a PR: the cargo half when the branch touches the workspace (`--only cargo`
 forces it; `--all`, every crate's tier 4), then the fast pytest tier. The
 nightly runs both unskipped (`docs/testing.md` "The nightly").
 CI runs lint (cargo fmt and clippy included, `devtools/test.py cargo-lint`,
-which a commit touching `rust/` also runs) + the fast pytest tier per PR.
+which a commit touching the workspace also runs) + the fast pytest tier per PR.
 
-`rust/CMakeLists.txt` is a **CMake project of its own**, which the root
-`CMakeLists.txt` does not add: it configures `deps/WarpWraps` alone and
+`CMakeLists.txt` is the tree's **one CMake project**: it configures
+`deps/WarpWraps` alone and
 builds the wwr C ABI library and the forked kernel libraries the crates
-link, with presets `cuda` and `hip` into `rust/build-cuda` and
-`rust/build-hip` (`rust/README.md` "Build and test"). The cargo half's tier
+link, with presets `cuda` and `hip` into `build-cuda` and
+`build-hip` (`README.md` "Build and test"). The cargo half's tier
 4 builds it, for the gate's card.
 
-Nothing on the server builds rust/'s CMake project or runs a device test:
+Nothing on the server builds the CMake project or runs a device test:
 `devtools/test.py pr` before opening a PR is the whole correctness gate for
 the crates that link, and it is a human one.
 
@@ -235,16 +314,17 @@ peer path they will take (NVLink pairs joined by a PCIe host bridge) through
 `WWR_CCL_RESULT_SYSTEM_ERROR`. A container made before the flag keeps 64 MiB
 until `devtools/devcontainer.sh rebuild` on the host; `devtools/doctor.sh`
 warns about it, and `NCCL_P2P_LEVEL=SYS` is the stopgap until then, not the
-fix (`rust/README.md`, "Build and test"). `rust/` builds `wwr.capi.ccl` and
-reduces a J/K pass's fragments onto gpu0 through it on a run over two or
-more devices; a run on one GPU makes no communicator.
+fix (`README.md`, "Build and test"). The CMake project builds
+`wwr.capi.ccl`, and `fb-core-gpu` reduces a J/K pass's fragments onto gpu0
+through it on a run over two or more devices; a run on one GPU makes no
+communicator.
 
 ### The duplication that is load-bearing
 
 `PROJECT_NAME` in `devtools/config.sh` and the volume/container names in the
 three `.devcontainer/*/devcontainer.json` files **must agree**, because JSON
 cannot source shell. It is `free-breakfast` — the hyphenated spelling — in both
-places, while the C++ namespace and CMake targets use `free_breakfast`. Get this
+places, while the crate and CMake target names use `fb`/`free_breakfast`. Get this
 wrong and `worktree.sh rm`/`gc` stop recognising this project's volumes as its
 own. `doctor.sh` checks that each file's volume `source=` names carry
 `PROJECT_NAME` and warns when they have drifted; it prints one `ok` line per
@@ -274,7 +354,7 @@ Every tier builds exactly one backend. A `.cu` goes through **nvcc** under CUDA
 and **clang `-x hip`** under HIP, and nvcc is the more permissive of the two — a
 functor holding a `const` member of class type passes the entire CUDA tier and
 only breaks on a ROCm build. `devtools/cross-backend-check.sh` is the
-answer: it compiles rust/'s kernel libraries for the other backend
+answer: it compiles the kernel libraries for the other backend
 (`CROSS_CHECK_BACKEND`); run it whenever a change touches a `.cu`. It exits
 **2**, not 0, when it cannot run, so a skip is never mistaken for a pass.
 
@@ -301,14 +381,15 @@ hook: a full ladder is minutes of compiler time, the slow tier's budget.
 
 ## Conventions worth not rediscovering
 
-- **`rust/CLAUDE.md` and `rust/docs/rules.md` are the conventions of the
+- **`CLAUDE.md` and `docs/rules.md` are the conventions of the
   code.** Each rule there ships with the check that holds it.
 - **Formatting is checked, never applied, by a hook.** `devtools/format.sh
   --check` (ruff format and, for the kernel sources, clang-format, pinned by
   `uv.lock`) runs at commit and in CI's `lint` job, and `cargo fmt --check`
   with it; `devtools/format.sh` fixes. `cmake-lint` holds CMake to 80 columns.
-- **The C++ tree's conventions are its own.** `docs/style.md` is that tree's
-  style guide; the parts about kernel sources still apply to `rust/`'s `.cu`.
+- **`docs/style.md` is the kernel sources' style**, kept from the C++ tree:
+  its integer types, launch shape and shared-memory rules are checked over
+  the `.cu` and headers of the kernel libraries.
 - **The auxiliary basis's angular-momentum limit is its own, and higher than
   the orbital one.** The orbital ceiling is f; density fitting's aux shells run
   to i (`tools/emit/df_kernels.py`'s `AUX_MAX_L` against its `MAX_L`, and
@@ -367,12 +448,12 @@ creates: one subagent per ready issue, each in a `.claude/worktrees/` checkout,
 PRs merged serially by the orchestrator.
 
 `.claude/agents/rust-rebuild.md` is the one subagent definition: it works on
-`rust/` by the design docs in `rust/docs/`, and `rust/CLAUDE.md` says how it
-is kept in step with them.
+the crates by the design docs in `docs/`, and "Working on the crates" above
+says how it is kept in step with them.
 
 Three more came across in the hoist and were **removed**: `constants`,
 `error-handling` and `memory-buffer` documented the *ancestor* project's
 versions of those modules, and described its module tree in detail — which has
 no place in a public repo. If you want skills for these, write them against
-`rust/`'s crates (`fb_core::constants`, `fb_core::error_handling`) rather than
+the crates (`fb_core::constants`, `fb_core::error_handling`) rather than
 restoring the old ones.
