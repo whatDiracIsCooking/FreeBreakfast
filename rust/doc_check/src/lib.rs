@@ -58,8 +58,10 @@
 //! `cargo test -p fb-doc-check` needs neither card nor library. It finds the
 //! members from the workspace manifest, so a new crate is scanned without
 //! being named here. The checks are its tests; the library holds only what
-//! more than one of them reads: the text scans below, and `items`, the
-//! walk of a crate's modules and exports.
+//! more than one of them reads: the text scans below (comments and
+//! literals blanked, words, attributes, the bracket matcher [`closing`],
+//! the `fn` items, what is test code), the walk of the workspace's files,
+//! and `items`, the walk of a crate's modules and exports.
 
 #![forbid(unsafe_code)]
 
@@ -225,22 +227,7 @@ pub fn attributes(code: &str) -> Vec<Attr> {
             i += 1;
             continue;
         }
-        let mut depth = 0i32;
-        let mut k = open;
-        while k < b.len() {
-            match b[k] {
-                b'[' | b'(' | b'{' => depth += 1,
-                b']' | b')' | b'}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        break;
-                    }
-                }
-                _ => {}
-            }
-            k += 1;
-        }
-        let end = (k + 1).min(b.len());
+        let end = closing(code, open + 1).map_or(b.len(), |k| k + 1);
         let first = (open + 1..end).find(|&j| !b[j].is_ascii_whitespace());
         let name = first.map_or("", |j| word_at(b, j)).to_string();
         out.push(Attr {
@@ -332,21 +319,22 @@ pub fn rust_root() -> PathBuf {
 ///
 /// # Panics
 ///
-/// If the manifest cannot be read, has no `members` list, or names a
-/// member with no `Cargo.toml`.
+/// If the manifest cannot be read or parsed, has no `members` list, or
+/// names a member with no `Cargo.toml`.
 #[must_use]
 pub fn workspace_members() -> Vec<PathBuf> {
     let root = rust_root();
-    let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
-    let list = manifest
-        .split_once("members = [")
-        .and_then(|(_, rest)| rest.split_once(']'))
+    let manifest: toml::Table = std::fs::read_to_string(root.join("Cargo.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let members: Vec<PathBuf> = manifest
+        .get("workspace")
+        .and_then(|w| w.get("members"))
+        .and_then(toml::Value::as_array)
         .expect("the workspace manifest's members list")
-        .0;
-    let members: Vec<PathBuf> = list
-        .split(',')
-        .map(|m| m.trim().trim_matches('"'))
-        .filter(|m| !m.is_empty())
+        .iter()
+        .filter_map(toml::Value::as_str)
         .map(|m| root.join(m))
         .collect();
     assert!(
@@ -368,7 +356,7 @@ pub fn workspace_sources() -> Vec<(String, String)> {
     let root = rust_root();
     let mut files = BTreeSet::new();
     for m in workspace_members() {
-        rust_files(&m, &mut files);
+        files_under(&m, &["rs"], &mut files);
     }
     files
         .into_iter()
@@ -380,30 +368,202 @@ pub fn workspace_sources() -> Vec<(String, String)> {
         .collect()
 }
 
-/// Every `.rs` under `dir`, `target/` excluded, into `out`.
+/// Every file at or under `path` whose extension is one of `extensions`,
+/// into `out`: `path` itself when it is such a file, else each one in the
+/// directories below it, `target/` excluded. A `path` that does not exist
+/// adds nothing.
 ///
 /// # Panics
 ///
-/// If a directory entry under `dir` cannot be read.
-pub fn rust_files(dir: &Path, out: &mut BTreeSet<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+/// If a directory entry under `path` cannot be read.
+pub fn files_under(path: &Path, extensions: &[&str], out: &mut BTreeSet<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        let wanted = path
+            .extension()
+            .is_some_and(|x| extensions.iter().any(|e| x == *e));
+        if wanted && path.is_file() {
+            out.insert(path.to_owned());
+        }
         return;
     };
     for e in entries {
         let p = e.unwrap().path();
-        if p.is_dir() {
-            if p.file_name().is_some_and(|n| n != "target") {
-                rust_files(&p, out);
-            }
-        } else if p.extension().is_some_and(|x| x == "rs") {
-            out.insert(p);
+        if !p.is_dir() || p.file_name().is_some_and(|n| n != "target") {
+            files_under(&p, extensions, out);
         }
     }
 }
 
+/// The offset in `code` of the bracket that closes one opened before
+/// `from`: the first `)`, `]` or `}` at or after `from` that no bracket
+/// opened at or after `from` closes, the three kinds counted alike. With
+/// `from` just past an opening bracket, it is that bracket's match; with
+/// `from` inside a block, the end of the innermost bracket around it.
+/// `None` when nothing closes.
+///
+/// Read `code` with its comments and literals blanked ([`code_only`]), so
+/// a bracket in a string is not counted.
+#[must_use]
+pub fn closing(code: &str, from: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, &c) in code.as_bytes().iter().enumerate().skip(from) {
+        match c {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' if depth == 0 => return Some(i),
+            b')' | b']' | b'}' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The offset in `code` of the `}` closing the innermost `{…}` block
+/// around `at`: [`closing`] from `at`, past each `)` or `]` that closes
+/// first. `None` when no block holds `at`.
+#[must_use]
+pub fn block_end(code: &str, at: usize) -> Option<usize> {
+    let mut from = at;
+    while let Some(c) = closing(code, from) {
+        if code.as_bytes()[c] == b'}' {
+            return Some(c);
+        }
+        from = c + 1;
+    }
+    None
+}
+
+/// Whether `path`, `/`-separated, is test code as a whole, by the tree's
+/// layout: under a `tests/`, `benches/` or `examples/` directory, or a
+/// `tests.rs` or `*_tests.rs` module.
+#[must_use]
+pub fn is_test_path(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    path.split('/')
+        .any(|d| matches!(d, "tests" | "benches" | "examples"))
+        || name == "tests.rs"
+        || name.ends_with("_tests.rs")
+}
+
+/// The byte spans of the test modules of one source's code
+/// ([`code_only`]): each `mod` with a body under a `cfg` that names `test`
+/// and does not negate it, from that attribute's `#` to one past the
+/// module's `}`; or the whole of `code` under an inner `#![cfg(test)]`.
+#[must_use]
+pub fn test_modules(code: &str) -> Vec<(usize, usize)> {
+    let b = code.as_bytes();
+    let attrs = attributes(code);
+    let mut out = Vec::new();
+    for (k, a) in attrs.iter().enumerate() {
+        let names = words(&code[a.start..a.end]);
+        let names_test = names.iter().any(|(_, w)| *w == "test");
+        if a.name != "cfg" || !names_test || names.iter().any(|(_, w)| *w == "not") {
+            continue;
+        }
+        if a.inner {
+            return vec![(0, b.len())];
+        }
+        // The item after this attribute and any that follow it.
+        let mut rest = a.end;
+        for next in &attrs[k + 1..] {
+            if code[rest..next.start].trim().is_empty() {
+                rest = next.end;
+            } else {
+                break;
+            }
+        }
+        let is_mod = words(&code[rest..])
+            .iter()
+            .take(3)
+            .any(|(_, w)| *w == "mod");
+        let Some(brace) = code[rest..].find(['{', ';']).map(|j| rest + j) else {
+            continue;
+        };
+        if is_mod && b[brace] == b'{' {
+            let close = closing(code, brace + 1).map_or(b.len(), |c| c + 1);
+            out.push((a.start, close));
+        }
+    }
+    out
+}
+
+/// One `fn` item of a source's code ([`code_only`]), by byte offsets into
+/// it.
+pub struct FnItem<'c> {
+    /// The byte of its `fn`.
+    pub at: usize,
+    /// Its name, the identifier after `fn`.
+    pub name: &'c str,
+    /// Its parameter list, from just past its `(` to its `)`.
+    pub params: (usize, usize),
+    /// Its body, from its `{` to its `}`, or `None` when a `;` comes first
+    /// after the parameters: a declaration.
+    pub body: Option<(usize, usize)>,
+}
+
+/// Every `fn` item of `code` ([`code_only`]) in order, nested ones
+/// included: a `fn` followed by a name and, past its generics if it has
+/// any, a parameter list. A `fn` pointer type has no name and is none.
+#[must_use]
+pub fn fn_items(code: &str) -> Vec<FnItem<'_>> {
+    let b = code.as_bytes();
+    let mut out = Vec::new();
+    for (at, w) in words(code) {
+        if w != "fn" {
+            continue;
+        }
+        let name_at = at + 2 + (code[at + 2..].len() - code[at + 2..].trim_start().len());
+        let name = word_at(b, name_at);
+        if name.is_empty() || name.as_bytes()[0].is_ascii_digit() {
+            continue;
+        }
+        // The parameter list, past any generics.
+        let skip_space = |mut j: usize| {
+            while j < b.len() && b[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            j
+        };
+        let mut paren = skip_space(name_at + name.len());
+        if b.get(paren) == Some(&b'<') {
+            let mut depth = 0i32;
+            while paren < b.len() {
+                match b[paren] {
+                    b'<' => depth += 1,
+                    b'>' if b[paren - 1] != b'-' => depth -= 1,
+                    _ => {}
+                }
+                paren += 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            paren = skip_space(paren);
+        }
+        if b.get(paren) != Some(&b'(') {
+            continue;
+        }
+        let close = closing(code, paren + 1).unwrap_or(b.len());
+        let body = code[close..]
+            .find(['{', ';'])
+            .map(|j| close + j)
+            .filter(|&open| b[open] == b'{')
+            .map(|open| (open, closing(code, open + 1).unwrap_or(b.len())));
+        out.push(FnItem {
+            at,
+            name,
+            params: (paren + 1, close),
+            body,
+        });
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{code_only, string_literals, without_comments};
+    use super::{
+        block_end, closing, code_only, fn_items, is_test_path, string_literals, test_modules,
+        without_comments,
+    };
 
     #[test]
     fn comments_and_literals_are_blanked_and_lines_kept() {
@@ -434,5 +594,66 @@ mod tests {
             got.split_whitespace().collect::<Vec<_>>(),
             ["a", "b", "\"s", "//", "t\"", "r#\"q\"#", "'c'"]
         );
+    }
+
+    #[test]
+    fn closing_matches_any_bracket_and_ends_a_block() {
+        let code = "f(a[1], { b }) { g(c); x }";
+        assert_eq!(closing(code, 2), Some(13));
+        assert_eq!(closing(code, 4), Some(5));
+        assert_eq!(closing(code, 9), Some(12));
+        assert_eq!(closing(code, 0), None);
+        let at = code.find('c').unwrap();
+        assert_eq!(closing(code, at), Some(at + 1));
+        assert_eq!(block_end(code, at), Some(code.len() - 1));
+        assert_eq!(block_end(code, 0), None);
+    }
+
+    #[test]
+    fn test_code_is_read_from_the_path_and_the_cfg() {
+        for path in [
+            "a/tests/b.rs",
+            "a/benches/b.rs",
+            "a/examples/b.rs",
+            "a/src/tests.rs",
+            "a/src/x_tests.rs",
+        ] {
+            assert!(is_test_path(path), "{path}");
+        }
+        for path in ["a/src/lib.rs", "a/src/testsuite.rs", "a/src/contests.rs"] {
+            assert!(!is_test_path(path), "{path}");
+        }
+        let code = "fn a() {}\n#[cfg(test)]\n#[allow(x)]\nmod t { fn b() {} }\n\
+                    #[cfg(not(test))]\nmod u {}\n#[cfg(test)]\nfn c() {}\n#[cfg(test)]\nmod v;\n";
+        let start = code.find("#[cfg(test)]").unwrap();
+        let end = code.find("}\n#[cfg(not").unwrap() + 1;
+        assert_eq!(test_modules(code), [(start, end)]);
+        assert_eq!(test_modules("#![cfg(test)]\nfn a() {}"), [(0, 23)]);
+    }
+
+    #[test]
+    fn fn_items_read_names_parameters_and_bodies() {
+        let code = "pub fn a<F: Fn(u8)>(x: u8, f: F) -> u8 { f(x) }\n\
+                    fn b(y: [u8; 2]);\n\
+                    struct S { f: fn(u8) -> u8 }\n";
+        let items = fn_items(code);
+        let got: Vec<_> = items
+            .iter()
+            .map(|f| {
+                (
+                    f.name,
+                    &code[f.params.0..f.params.1],
+                    f.body.map(|(o, c)| &code[o..=c]),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("a", "x: u8, f: F", Some("{ f(x) }")),
+                ("b", "y: [u8; 2]", None)
+            ]
+        );
+        assert_eq!(items[0].at, 4);
     }
 }

@@ -50,8 +50,8 @@
 #![forbid(unsafe_code)]
 
 use fb_doc_check::{
-    Attr, attributes, code_only, is_ident, line_of, rust_root, string_literals, without_comments,
-    word_at, words, workspace_sources,
+    Attr, attributes, block_end, code_only, fn_items, is_ident, line_of, rust_root,
+    string_literals, without_comments, word_at, words, workspace_members, workspace_sources,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -208,28 +208,15 @@ fn an_ignore_needs_the_device_reason() {
 /// exits 0, so a re-run that checks only the exit status passes.
 const CHILD_RAN_ONE: &str = "running 1 test";
 
-/// The byte offset of the `}` closing the innermost block of `code` that
-/// holds offset `at`, or `code`'s length if none does.
-fn block_end(code: &str, at: usize) -> usize {
-    let mut depth = 0usize;
-    for (i, c) in code.bytes().enumerate().skip(at) {
-        match c {
-            b'{' => depth += 1,
-            b'}' if depth == 0 => return i,
-            b'}' => depth -= 1,
-            _ => {}
-        }
-    }
-    code.len()
-}
-
 /// Each `current_exe` in the code of `source` whose block, from it to its
 /// end, does not name [`CHILD_RAN_ONE`], as `path:line: …`.
 fn unchecked_reruns(path: &str, source: &str) -> Vec<String> {
     let code = code_only(source);
     let text = without_comments(source);
     code.match_indices("current_exe")
-        .filter(|&(at, _)| !text[at..block_end(&code, at)].contains(CHILD_RAN_ONE))
+        .filter(|&(at, _)| {
+            !text[at..block_end(&code, at).unwrap_or(code.len())].contains(CHILD_RAN_ONE)
+        })
         .map(|(at, _)| {
             format!(
                 "{path}:{}: re-runs this binary without checking the child's stdout says \
@@ -598,16 +585,9 @@ fn nothing_is_exported_to_c() {
         let text = std::fs::read_to_string(root.join(&manifest)).unwrap_or_default();
         failures.extend(c_library(&manifest.display().to_string(), &text));
     }
-    let members = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
-    for m in members
-        .split_once("members = [")
-        .and_then(|(_, r)| r.split_once(']'))
-        .map_or("", |(l, _)| l)
-        .split(',')
-        .map(|m| m.trim().trim_matches('"'))
-        .filter(|m| !m.is_empty())
-    {
-        let path = format!("{m}/Cargo.toml");
+    for m in workspace_members() {
+        let rel = m.strip_prefix(&root).unwrap_or(&m).display().to_string();
+        let path = format!("{rel}/Cargo.toml");
         let text = std::fs::read_to_string(root.join(&path)).unwrap();
         failures.extend(c_library(&path, &text));
     }
@@ -788,34 +768,12 @@ fn functions(path: &str, source: &str) -> Vec<Func> {
     let code = code_only(source);
     let lines: Vec<&str> = source.lines().collect();
     let attrs = attributes(&code);
-    let b = code.as_bytes();
-    let ws = words(&code);
     let mut out = Vec::new();
-    for (k, (i, w)) in ws.iter().enumerate() {
-        if *w != "fn" {
-            continue;
-        }
-        let Some((name_at, name)) = ws.get(k + 1).copied() else {
+    for f in fn_items(&code) {
+        let Some((open, close)) = f.body else {
             continue;
         };
-        // A `fn` type or a declaration has no body before its `;`.
-        let Some(open) = (name_at..b.len()).find(|&j| b[j] == b'{' || b[j] == b';') else {
-            continue;
-        };
-        if b[open] == b';' {
-            continue;
-        }
-        let mut depth = 0i32;
-        let close = (open..b.len())
-            .find(|&j| {
-                depth += match b[j] {
-                    b'{' => 1,
-                    b'}' => -1,
-                    _ => 0,
-                };
-                depth == 0
-            })
-            .unwrap_or(b.len());
+        let (i, name) = (f.at, f.name);
         let body = &code[open..close];
         let bw = words(body);
         let calls = bw
@@ -825,13 +783,13 @@ fn functions(path: &str, source: &str) -> Vec<Func> {
             })
             .map(|(_, w)| (*w).to_string())
             .collect();
-        let head = code[..*i].rfind('\n').map_or(0, |p| p + 1);
-        let vis = code[head..*i].trim();
+        let head = code[..i].rfind('\n').map_or(0, |p| p + 1);
+        let vis = code[head..i].trim();
         let public = vis.split_whitespace().next() == Some("pub");
         // The doc comment: up the lines over attributes, doc lines, and the
         // plain comments between attributes (a `// RELEASE:`).
         let mut doc = Vec::new();
-        let mut n = line_of(&code, *i) - 1;
+        let mut n = line_of(&code, i) - 1;
         while n > 0 {
             let above = lines[n - 1].trim_start();
             if let Some(d) = above.strip_prefix("///") {
@@ -848,7 +806,7 @@ fn functions(path: &str, source: &str) -> Vec<Func> {
         doc.reverse();
         out.push(Func {
             path: path.to_string(),
-            line: line_of(&code, *i),
+            line: line_of(&code, i),
             name: name.to_string(),
             public,
             doc: doc.join("\n"),

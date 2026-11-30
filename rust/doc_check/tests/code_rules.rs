@@ -18,7 +18,10 @@
 
 #![forbid(unsafe_code)]
 
-use fb_doc_check::{code_only, is_ident, rust_root, without_comments, workspace_sources};
+use fb_doc_check::{
+    code_only, is_ident, is_test_path, line_of, rust_root, test_modules, without_comments, words,
+    workspace_sources,
+};
 
 /// The places a line is logged at error or critical, as `(file, how many,
 /// why)`. A file not listed may log none, and a listed one exactly its
@@ -58,8 +61,8 @@ const ERROR_LOGS: &[(&str, usize, &str)] = &[
 ];
 
 /// Where an `Allocation` error may be made, as `(file, how many, why)`,
-/// counted as [`ERROR_LOGS`] is. Test code (`tests/`, a `tests.rs`, a
-/// `#[cfg(test)]` item) is not read: a test may make one to assert on.
+/// counted as [`ERROR_LOGS`] is. Test code ([`is_test_path`]'s files and
+/// [`test_modules`]) is not read: a test may make one to assert on.
 const ALLOCATIONS: &[(&str, usize, &str)] = &[
     (
         "core/gpu/src/budget/ledger.rs",
@@ -120,30 +123,6 @@ fn sources() -> Vec<(String, String)> {
     out
 }
 
-/// The line of byte `offset` in `text`, from 1.
-fn line_of(text: &str, offset: usize) -> usize {
-    text[..offset].bytes().filter(|&c| c == b'\n').count() + 1
-}
-
-/// Each identifier in `text`, with its byte offset.
-fn idents(text: &str) -> impl Iterator<Item = (usize, &str)> {
-    let b = text.as_bytes();
-    let mut i = 0;
-    std::iter::from_fn(move || {
-        while i < b.len() && !(is_ident(b[i]) && (i == 0 || !is_ident(b[i - 1]))) {
-            i += 1;
-        }
-        if i >= b.len() {
-            return None;
-        }
-        let start = i;
-        while i < b.len() && is_ident(b[i]) {
-            i += 1;
-        }
-        Some((start, &text[start..i]))
-    })
-}
-
 /// The first byte after `offset` that is not whitespace.
 fn next_char(text: &str, offset: usize) -> Option<(usize, u8)> {
     text.bytes()
@@ -162,7 +141,7 @@ fn preceded_by(text: &str, offset: usize, word: &str) -> bool {
 /// level, `log_at` at either level, or `gpu_log_error_at`.
 fn error_logs(code: &str) -> Vec<(usize, String)> {
     let mut found = Vec::new();
-    for (at, word) in idents(code) {
+    for (at, word) in words(code) {
         let end = at + word.len();
         let Some((q, next)) = next_char(code, end) else {
             continue;
@@ -172,7 +151,10 @@ fn error_logs(code: &str) -> Vec<(usize, String)> {
         let rest = &code[q..code[q..].find(';').map_or(code.len(), |e| q + e)];
         let first_arg = rest.split(',').next().unwrap_or("");
         let at_level = |text: &str| {
-            idents(text).any(|(_, w)| w == "Error" || w == "Critical") && text.contains("Level")
+            words(text)
+                .iter()
+                .any(|&(_, w)| w == "Error" || w == "Critical")
+                && text.contains("Level")
         };
         let form = match word {
             "error" | "critical" if next == b'!' => Some(format!("{word}!")),
@@ -191,7 +173,8 @@ fn error_logs(code: &str) -> Vec<(usize, String)> {
 /// Each name of a warp width or a launch shape in `text` (from
 /// [`without_comments`]), with its line.
 fn launch_shape_names(text: &str) -> Vec<(usize, String)> {
-    idents(text)
+    words(text)
+        .into_iter()
         .filter(|(_, w)| {
             let key = w.to_ascii_lowercase().replace('_', "");
             LAUNCH_SHAPE.iter().any(|n| key.contains(n))
@@ -200,50 +183,20 @@ fn launch_shape_names(text: &str) -> Vec<(usize, String)> {
         .collect()
 }
 
-/// `code` with every `#[cfg(test)]` item blanked, newlines kept.
-fn without_test_items(code: &str) -> String {
+/// `code` with every test module ([`test_modules`]) blanked, newlines kept.
+fn without_test_modules(code: &str) -> String {
     let mut out = code.to_owned().into_bytes();
-    let mut from = 0;
-    while let Some(at) = code[from..].find("#[cfg(test)]").map(|e| from + e) {
-        from = at + 1;
-        let Some(open) = code[at..].find(['{', ';']).map(|e| at + e) else {
-            break;
-        };
-        if code.as_bytes()[open] == b';' {
-            continue;
-        }
-        let mut depth = 0;
-        let mut close = code.len();
-        for (i, c) in code.bytes().enumerate().skip(open) {
-            match c {
-                b'{' => depth += 1,
-                b'}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        close = i + 1;
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
-        for c in &mut out[at..close] {
+    for (from, to) in test_modules(code) {
+        for c in &mut out[from..to] {
             if *c != b'\n' {
                 *c = b' ';
             }
         }
-        from = close;
     }
     String::from_utf8(out).unwrap_or_default()
 }
 
-/// Whether `path` is test code as a whole: under a `tests/` directory, or a
-/// `tests.rs` module.
-fn is_test_file(path: &str) -> bool {
-    path.starts_with("tests/") || path.contains("/tests/") || path.ends_with("/tests.rs")
-}
-
-/// Each `Allocation` error `code` (from [`code_only`], test items removed)
+/// Each `Allocation` error `code` (from [`code_only`], test modules removed)
 /// makes, as `(offset, line)`: `Error::allocation` or `ErrorKind::Allocation`.
 fn allocations(code: &str) -> Vec<(usize, usize)> {
     let mut found = Vec::new();
@@ -336,9 +289,9 @@ fn allocation_failures(files: &[(String, String)]) -> Vec<String> {
     let mut hits = Vec::new();
     for (path, src) in files
         .iter()
-        .filter(|(p, _)| !is_test_file(p) && !CHECKS.contains(&p.as_str()))
+        .filter(|(p, _)| !is_test_path(p) && !CHECKS.contains(&p.as_str()))
     {
-        let code = without_test_items(&code_only(src));
+        let code = without_test_modules(&code_only(src));
         for (_, line) in allocations(&code) {
             hits.push((path.clone(), line, "an `Allocation` error".to_owned()));
         }

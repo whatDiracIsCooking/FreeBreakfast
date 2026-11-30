@@ -17,9 +17,8 @@
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
 
-use fb_doc_check::workspace_members;
+use fb_doc_check::{files_under, is_ident, rust_root, workspace_members};
 
 /// The register, relative to the workspace root.
 const REGISTER: &str = "docs/rules.md";
@@ -148,15 +147,11 @@ fn defines_fn(text: &str, name: &str) -> bool {
     ["fn ", "def "].iter().any(|kw| {
         let pat = format!("{kw}{name}");
         text.match_indices(&pat).any(|(i, _)| {
-            let before = text[..i].chars().next_back();
+            let before = text.as_bytes()[..i].last();
             let after = text[i + pat.len()..].chars().next();
-            !before.is_some_and(is_ident) && matches!(after, Some('(' | '<'))
+            !before.is_some_and(|&c| is_ident(c)) && matches!(after, Some('(' | '<'))
         })
     })
-}
-
-fn is_ident(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
 }
 
 /// The failures of the register `text` against `tree`, and the counts.
@@ -241,7 +236,7 @@ fn configured_lints(manifest: &str, clippy_toml: &str) -> BTreeSet<String> {
         let t = line.trim();
         (!t.starts_with('#') && !t.starts_with('[') && t.contains('='))
             .then(|| t.split('=').next().unwrap().trim().replace('-', "_"))
-            .filter(|k| !k.is_empty() && k.chars().all(|c| is_ident(c) || c == ':'))
+            .filter(|k| !k.is_empty() && k.bytes().all(|c| is_ident(c) || c == b':'))
     };
     let mut lints = BTreeSet::new();
     let mut in_lints = false;
@@ -268,35 +263,28 @@ fn defines_type(text: &str, name: &str) -> bool {
         ["struct ", "enum ", "trait ", "type "].iter().any(|kw| {
             t.strip_prefix(kw)
                 .and_then(|rest| rest.strip_prefix(name))
-                .is_some_and(|rest| !rest.starts_with(is_ident))
+                .is_some_and(|rest| !rest.bytes().next().is_some_and(is_ident))
         })
     })
 }
 
 /// Every `.rs` under the workspace's members' `src/` and `tests/`.
 fn workspace_rust() -> Vec<String> {
-    fn walk(p: &Path, out: &mut Vec<String>) {
-        if p.is_dir() {
-            for e in std::fs::read_dir(p).unwrap() {
-                walk(&e.unwrap().path(), out);
-            }
-        } else if p.extension().is_some_and(|e| e == "rs") {
-            out.push(std::fs::read_to_string(p).unwrap());
-        }
-    }
-    let mut out = Vec::new();
+    let mut paths = BTreeSet::new();
     for m in workspace_members() {
         for top in ["src", "tests"] {
-            walk(&m.join(top), &mut out);
+            files_under(&m.join(top), &["rs"], &mut paths);
         }
     }
-    out
+    paths
+        .iter()
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .collect()
 }
 
 #[test]
 fn every_check_the_register_names_exists() {
-    let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
-    let root = root.canonicalize().unwrap_or(root);
+    let root = rust_root();
     let repo = root.join("..");
     let text = std::fs::read_to_string(root.join(REGISTER)).unwrap();
     let read_root = |p: &str| std::fs::read_to_string(root.join(p)).unwrap_or_default();

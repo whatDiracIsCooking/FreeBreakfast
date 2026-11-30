@@ -8,7 +8,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use crate::{code_only, is_ident, rust_files, rust_root, word_at, words, workspace_members};
+use crate::{
+    closing, code_only, files_under, is_ident, rust_root, word_at, words, workspace_members,
+};
 
 /// The crates a path may start with, by name: each workspace member's
 /// library and each path dependency of `[workspace.dependencies]`
@@ -184,7 +186,7 @@ fn child(module: &Module, name: &str) -> Option<Module> {
         code_only(&std::fs::read_to_string(file).unwrap())
     } else {
         let open = module.code.len() - rest.len();
-        module.code[open + 1..matching(&module.code, open)?].to_owned()
+        module.code[open + 1..closing(&module.code, open + 1)?].to_owned()
     };
     Some(Module {
         krate: module.krate.clone(),
@@ -334,7 +336,7 @@ fn use_tree(prefix: &[String], tree: &str, out: &mut Vec<(Vec<String>, Option<St
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned),
         );
-        let Some(close) = matching(tree, open) else {
+        let Some(close) = closing(tree, open + 1) else {
             return;
         };
         let inner = &tree[open + 1..close];
@@ -402,29 +404,11 @@ fn top_level(code: &str) -> Vec<(usize, &str)> {
     out
 }
 
-/// The offset of the `}` closing the `{` at `open` in `code`.
-fn matching(code: &str, open: usize) -> Option<usize> {
-    let mut level = 0usize;
-    for (i, c) in code.char_indices().skip_while(|&(i, _)| i < open) {
-        match c {
-            '{' => level += 1,
-            '}' => {
-                level -= 1;
-                if level == 0 {
-                    return Some(i);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
 /// Whether some `impl` of a type named `ty` in `krate`'s sources holds a
 /// `fn method`.
 fn has_method(krate: &str, ty: &str, method: &str, crates: &Crates) -> bool {
     let mut files = BTreeSet::new();
-    rust_files(crates[krate].parent().unwrap(), &mut files);
+    files_under(crates[krate].parent().unwrap(), &["rs"], &mut files);
     files.iter().any(|file| {
         let code = code_only(&std::fs::read_to_string(file).unwrap());
         words(&code)
@@ -437,7 +421,7 @@ fn has_method(krate: &str, ty: &str, method: &str, crates: &Crates) -> bool {
                 if self_type(&code[at + 4..open]) != Some(ty) {
                     return false;
                 }
-                matching(&code, open).is_some_and(|close| {
+                closing(&code, open + 1).is_some_and(|close| {
                     words(&code[open..close])
                         .windows(2)
                         .any(|w| w[0].1 == "fn" && w[1].1 == method)

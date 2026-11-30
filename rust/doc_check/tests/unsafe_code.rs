@@ -21,7 +21,10 @@
 
 #![forbid(unsafe_code)]
 
-use fb_doc_check::{UNSAFE_ANCHOR, holds_unsafe, unsafe_list, workspace_members};
+use fb_doc_check::{
+    UNSAFE_ANCHOR, files_under, holds_unsafe, rust_root, unsafe_list, workspace_members,
+};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// The document holding the list, relative to the workspace root.
@@ -179,61 +182,55 @@ fn forbids(source: &str) -> bool {
     source.lines().any(|l| l.trim() == FORBID)
 }
 
-/// Every `.rs` under `dir`, sorted.
-fn rust_files(dir: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        let mut entries: Vec<_> = entries.map(|e| e.unwrap().path()).collect();
-        entries.sort();
-        for e in entries {
-            if e.is_dir() {
-                out.extend(rust_files(&e));
-            } else if e.extension().is_some_and(|x| x == "rs") {
-                out.push(e);
-            }
-        }
-    }
-    out
-}
-
-/// A member's package name and its crate roots, read from its manifest.
+/// A member's package name and its crate roots, read from its manifest:
+/// `src/lib.rs`, `src/main.rs`, each `.rs` of `src/bin/` and each
+/// `src/bin/*/main.rs` that exists, and the `path` of its `[lib]` and of
+/// each `[[bin]]`.
 fn manifest(member: &Path) -> (String, Vec<PathBuf>) {
     let text = std::fs::read_to_string(member.join("Cargo.toml")).unwrap();
-    let mut section = "";
-    let mut name = None;
+    let manifest: toml::Table = text
+        .parse()
+        .unwrap_or_else(|e| panic!("{}: {e}", member.display()));
     let mut roots: Vec<PathBuf> = ["src/lib.rs", "src/main.rs"]
         .iter()
         .map(|r| member.join(r))
         .filter(|r| r.is_file())
         .collect();
+    let bin = member.join("src/bin");
+    let mut bins = BTreeSet::new();
+    files_under(&bin, &["rs"], &mut bins);
     roots.extend(
-        rust_files(&member.join("src/bin"))
-            .into_iter()
-            .filter(|p| p.parent() == Some(&member.join("src/bin")) || p.ends_with("main.rs")),
+        bins.into_iter()
+            .filter(|p| p.parent() == Some(&bin) || p.ends_with("main.rs")),
     );
-    for line in text.lines() {
-        let line = line.trim();
-        if line.starts_with('[') {
-            section = line;
-        } else if let Some((key, value)) = line.split_once('=') {
-            let value = value.trim().trim_matches('"');
-            match (section, key.trim()) {
-                ("[package]", "name") => name = Some(value.to_owned()),
-                ("[[bin]]" | "[lib]", "path") => roots.push(member.join(value)),
-                _ => {}
-            }
-        }
-    }
+    let path = |t: &toml::Value| {
+        t.get("path")
+            .and_then(toml::Value::as_str)
+            .map(str::to_owned)
+    };
+    roots.extend(manifest.get("lib").and_then(path).map(|p| member.join(p)));
+    let bin_tables = manifest.get("bin").and_then(toml::Value::as_array);
+    roots.extend(
+        bin_tables
+            .into_iter()
+            .flatten()
+            .filter_map(path)
+            .map(|p| member.join(p)),
+    );
     roots.sort();
     roots.dedup();
-    let name = name.unwrap_or_else(|| panic!("{}: no package name", member.display()));
+    let name = manifest
+        .get("package")
+        .and_then(|p| p.get("name"))
+        .and_then(toml::Value::as_str)
+        .unwrap_or_else(|| panic!("{}: no package name", member.display()))
+        .to_owned();
     (name, roots)
 }
 
 #[test]
 fn unsafe_is_only_in_the_crates_the_doc_lists() {
-    let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
-    let root = root.canonicalize().unwrap_or(root);
+    let root = rust_root();
     let crates: Vec<Crate> = workspace_members()
         .iter()
         .map(|m| {
@@ -250,7 +247,9 @@ fn unsafe_is_only_in_the_crates_the_doc_lists() {
                 })
                 .collect();
             let src = m.join("src");
-            let files = rust_files(&src)
+            let mut paths = BTreeSet::new();
+            files_under(&src, &["rs"], &mut paths);
+            let files = paths
                 .into_iter()
                 .map(|f| {
                     let text = std::fs::read_to_string(&f).unwrap();

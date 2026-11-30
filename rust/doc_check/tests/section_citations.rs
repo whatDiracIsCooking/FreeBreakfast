@@ -18,10 +18,10 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 
-use fb_doc_check::workspace_members;
+use fb_doc_check::{files_under, rust_root, workspace_members};
 
 /// Which shape a name was cited in; the real tree must use all three, so a
 /// scanner that matched nothing fails rather than passes.
@@ -303,20 +303,11 @@ fn normalize(p: &Path) -> PathBuf {
 /// written from the documents (`.claude/agents/rust-rebuild.md` at the
 /// repository root, which cites them as a file under `rust/` does).
 fn workspace_sources(root: &Path) -> Vec<(PathBuf, String)> {
-    fn walk(p: &Path, out: &mut Vec<PathBuf>) {
-        if p.is_dir() {
-            let mut entries: Vec<_> = std::fs::read_dir(p)
-                .unwrap()
-                .map(|e| e.unwrap().path())
-                .collect();
-            entries.sort();
-            for e in entries {
-                walk(&e, out);
-            }
-        } else if p.is_file() && p.extension().is_some_and(|e| e == "md" || e == "rs") {
-            out.push(p.to_owned());
-        }
-    }
+    let walk = |p: &Path, out: &mut Vec<PathBuf>| {
+        let mut found = BTreeSet::new();
+        files_under(p, &["md", "rs"], &mut found);
+        out.extend(found);
+    };
     let mut paths = Vec::new();
     for top in ["README.md", "CLAUDE.md", "capi_dir.rs", "docs"] {
         walk(&root.join(top), &mut paths);
@@ -340,8 +331,7 @@ fn workspace_sources(root: &Path) -> Vec<(PathBuf, String)> {
 
 #[test]
 fn every_section_citation_names_a_heading() {
-    let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
-    let root = root.canonicalize().unwrap_or(root);
+    let root = rust_root();
     let sources = workspace_sources(&root);
     let report = check(&sources, &root, &|p| std::fs::read_to_string(p).ok());
     assert!(
