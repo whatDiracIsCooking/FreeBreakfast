@@ -346,6 +346,69 @@ mod tests {
         }
     }
 
+    /// Needs two GPUs, and runs on every device visible. The device memory
+    /// the clique takes on each rank, at its init and through its first
+    /// `reduce` and `all_reduce` of J and K at gly30's 2154 AOs, is under a
+    /// quarter of the device margin's 2 GiB floor
+    /// (`docs/memory.md`, "Caps and margins"): the margin is what holds the
+    /// library's buffers past the free reading, beside the context and the
+    /// kernels' stack. Each reading is the device's used memory, every
+    /// other process's included, so the case's own buffers are made before
+    /// the reading the collectives are measured from.
+    #[test]
+    #[ignore = "tier 5: needs two GPUs"]
+    fn tier5_the_cliques_device_memory_is_a_small_part_of_the_margin() {
+        let n = usize::try_from(device_count().unwrap()).unwrap();
+        assert!(n >= 2, "{n} devices");
+        let used = || -> Vec<u64> {
+            (0..n)
+                .map(|d| {
+                    let (free, total) = crate::device::memory(d as i32).unwrap();
+                    total - free
+                })
+                .collect()
+        };
+        let len = 2154 * 2154;
+        let mut gpus: Vec<_> = (0..n).map(|g| GpuResources::new(g, g as i32)).collect();
+        let before = used();
+        join_clique(&mut gpus);
+        let init = used();
+        let mut held: Vec<_> = gpus.iter().map(|g| g.lock().unwrap()).collect();
+        let mut held: Vec<&mut GpuResources> = held.iter_mut().map(|g| &mut **g).collect();
+        let sends: Vec<Vec<_>> = (0..2)
+            .map(|_| (0..n).map(|r| DeviceBuf::on(r as i32, len)).collect())
+            .collect();
+        let mut recv: Vec<_> = (0..2).map(|_| DeviceBuf::on(0, len)).collect();
+        let mut recvs: Vec<Vec<_>> = (0..2)
+            .map(|_| (0..n).map(|r| DeviceBuf::on(r as i32, len)).collect())
+            .collect();
+        let buffers = used();
+        for (s, r) in sends.iter().zip(&mut recv) {
+            reduce(&mut held, s, r, 0).unwrap();
+        }
+        for (s, r) in sends.iter().zip(&mut recvs) {
+            all_reduce(&mut held, s, r).unwrap();
+        }
+        for g in &held {
+            g.stream().sync().unwrap();
+        }
+        let after = used();
+        let bar = (2u64 << 30) / 4;
+        for r in 0..n {
+            let at_init = init[r].saturating_sub(before[r]);
+            let first = after[r].saturating_sub(buffers[r]);
+            println!(
+                "rank {r} of {n}: {} MiB at init, {} MiB more at the first reduce and all_reduce",
+                at_init >> 20,
+                first >> 20
+            );
+            assert!(
+                at_init + first <= bar,
+                "rank {r}: {at_init} + {first} bytes against {bar}"
+            );
+        }
+    }
+
     /// Needs two GPUs, and runs on every device visible. Each rank's piece
     /// summed onto GPU 0 and then onto the last GPU, on the GPUs' streams;
     /// then the same ranks on streams made for the one collective, two

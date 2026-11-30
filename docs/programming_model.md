@@ -682,9 +682,14 @@ it.
 catches what a lint cannot see: a linked host library opening a pool of its
 own at load, as a host BLAS does. One library's threads are known and
 left alone: on a run with a clique ("The EriManager") the collectives
-library keeps service threads of its own per rank, which move a
-collective between cards with no peer path through shared memory; a run
-on one GPU, and a device-free one, has none. A HIP build links one, ROCm's host
+library keeps two service threads of its own per rank while the clique
+lives, and one more that outlives it, kept for the process however many
+cliques it makes (NCCL 2.32.6, on two ranks and on four); a run on one
+GPU, and a device-free one, has none. `steps/tests/clique_threads.rs`
+counts them exactly, a tier 5 case: water's run over every visible
+device holds the executor's threads, the pool's and two per rank beside
+the baseline and the kept one, twice, and after each run the kept one
+alone. A HIP build links one, ROCm's host
 OpenBLAS, through hipSOLVER: its load-time constructor starts one thread per
 core before `main`, and no call of the tree runs on it. So the steps'
 setup, before it starts a thread of its own, sets it to one thread
