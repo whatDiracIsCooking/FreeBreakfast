@@ -1,0 +1,37 @@
+[package]
+name = "fb-multi-gpu-dsyevd"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "A symmetric eigensolver over several GPUs with dsyevd's output, through WarpWraps' C ABI (wwr-sys)"
+
+[lib]
+name = "fb_multi_gpu_dsyevd"
+path = "src/lib.rs"
+
+[[bin]]
+name = "multi-gpu-dsyevd"
+path = "src/main.rs"
+
+[[bin]]
+name = "dsyevd-limit"
+path = "src/bin/limit.rs"
+
+[[bin]]
+name = "dsyevd-phases"
+path = "src/bin/phases.rs"
+
+[[bin]]
+name = "dsyevd-blocks"
+path = "src/bin/blocks.rs"
+
+[dependencies]
+# The three surfaces used: the runtime, BLAS and the dense solver.
+wwr-sys = { path = "../../../deps/WarpWraps/src/capi/wwr-sys", default-features = false, features = [
+    "runtime_api",
+    "blas",
+    "solver",
+] }
+
+[profile.release]
+debug = 1
