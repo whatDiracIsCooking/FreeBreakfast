@@ -7,66 +7,21 @@
 //! triangle is compared with the reference's, at the bar,
 //! `1e-12 max |S_ref|`.
 
-use std::path::PathBuf;
+mod common;
 
-use fb_core::primitives::lower_index;
+use common::{basis, compare, data};
 use fb_integrals_host::s_overlap::{overlap, overlap_via_cartesian};
 
-/// The bar, relative to `max |S_ref|`.
-const BAR: f64 = 1e-12;
-
-/// A file of `tests/data/s_overlap/`.
-fn data(file: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data/s_overlap")
-        .join(file)
-}
-
-/// A geometry of the workspace's `rust/tests/data/`, shared by the crates' tests.
-fn geometry(file: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/data")
-        .join(file)
-}
-
-/// `basis_name` placed on `xyz`, primitive-normalized as the pipeline does.
-fn basis(xyz: &str, basis_name: &str) -> fb_basis::BasisSet {
-    let molecule = fb_io_xyz::read_xyz(&geometry(xyz), 0, 1).expect("the XYZ file reads");
-    fb_io_basis::resolve_basis(basis_name)
-        .expect("a carried basis")
-        .primitive_normalized()
-        .place(&molecule)
-        .expect("the basis covers the molecule")
-}
-
-/// One fixture: S's lower triangle computed by each route and compared;
-/// its size and largest error printed.
+/// One fixture: S's lower triangle computed by each route and compared.
 fn check(stem: &str, xyz: &str, basis_name: &str) {
     let basis = basis(xyz, basis_name);
     let n = basis.nao_sphe() as usize;
-    let want = fb_io_npy::read_npy(&data(&format!("{stem}.npy"))).expect("the reference reads");
-    assert_eq!(want.shape, [n, n], "{stem}: the AO count");
-    let scale = want.data.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let reference = data("s_overlap", &format!("{stem}.npy"));
     for (route, got) in [
         ("spherical", overlap(&basis)),
         ("via cartesian", overlap_via_cartesian(&basis)),
     ] {
-        assert_eq!(got.len(), lower_index(n, 0), "{stem}, {route}");
-        let mut worst = 0.0_f64;
-        for p in 0..n {
-            for q in 0..=p {
-                worst = worst.max((got[lower_index(p, q)] - want.data[p + q * n]).abs());
-            }
-        }
-        println!(
-            "{stem}, {route}: nao {n}, max |S - S_ref| / max |S_ref| = {:e}, bar {BAR:e}",
-            worst / scale
-        );
-        assert!(
-            worst <= BAR * scale,
-            "{stem}, {route}: max |S - S_ref| = {worst:e} > {:e}",
-            BAR * scale
-        );
+        compare(&format!("{stem}, S {route}"), &got, &reference, n);
     }
 }
 
