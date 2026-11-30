@@ -10,7 +10,8 @@
 //! ion's budget the neutral's, `[guess] from` budgeted as the SAD guess
 //! and its refusals naming the file and the line, a localization's budget exact in the
 //! occupied block, the allocation record failing a step that allocates on the plain heap in its
-//! `run`, and the four host steps passing it: each builds its triangle in
+//! `run`, the `one_electron_gradient` step a host step with W's scratch
+//! alone, refusing an open shell, and the four host steps passing it: each builds its triangle in
 //! its pinned staging, so no `run` allocates one of its own
 //! (`docs/memory.md`, "The budget"), past 1 MiB from about 360 AOs; and
 //! the parse of amdgpu's fdinfo behind `chain_vram.rs`'s readings.
@@ -24,12 +25,14 @@ use fb_core_gpu::budget::{
     Backing, Budget, Cap, Caps, Kind, Layout, Lease, Ledger, RECORD_THRESHOLD,
 };
 use fb_core_gpu::device::HANDLE_WORKSPACE_BYTES;
-use fb_core_gpu::flow::{Bus, Dag, Executor, Held, Locks, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{
+    Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
+};
 
 use common::fast_tests;
 use fb_steps::{
-    CoreHamiltonianStep, DEFAULT_MEM_PER_GPU, EriStep, GuessStep, MainBus, MetricStep, OverlapStep,
-    ScfStep, plan,
+    CoreHamiltonianStep, DEFAULT_MEM_PER_GPU, EriStep, GuessStep, MainBus, MetricStep,
+    OneElectronGradientStep, OrthogonalizerStep, OverlapStep, ScfStep, plan,
 };
 
 const ALIGN: u64 = 256;
@@ -551,6 +554,66 @@ fn a_closed_shell_ions_dry_budget_is_the_neutrals() {
     };
     assert_eq!(occupied_as_the_neutral, neutral);
     assert_eq!(ion_table, neutral_table);
+}
+
+/// The chain to the SCF and the `one_electron_gradient` step after it,
+/// the DAG no calculation builds yet, over water at `charge` and
+/// `multiplicity`, set up dry.
+fn one_electron_gradient_plan(charge: i32, multiplicity: i32) -> fb_core_gpu::flow::Plan<MainBus> {
+    let text = format!(
+        "[molecule]\nxyz = \"h2o.xyz\"\ncharge = {charge}\nmultiplicity = {multiplicity}\n\
+         [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n"
+    );
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
+    let config = fb_steps::Config::parse(&text, &dir).unwrap();
+    let mut dag = Dag::new();
+    dag.add(OverlapStep)
+        .add(CoreHamiltonianStep)
+        .add(GuessStep)
+        .add(OrthogonalizerStep)
+        .add(MetricStep)
+        .add(EriStep)
+        .add(ScfStep)
+        .add(OneElectronGradientStep);
+    dag.build(MainBus::setup(config, Backing::Dry).unwrap())
+        .unwrap()
+}
+
+/// The `one_electron_gradient` step, dry: a host step, its one scratch
+/// region W's `n_ao²` doubles pinned beside gpu0 and none on the device;
+/// an open shell refused `Unsupported` in its `mem_budget`, naming the
+/// step.
+#[test]
+fn the_one_electron_gradient_is_a_host_step_with_ws_scratch() {
+    let plan = one_electron_gradient_plan(0, 1);
+    let shared = plan.bus().shared();
+    assert_eq!(
+        <OneElectronGradientStep as Step<MainBus>>::placement(shared),
+        Placement::Host
+    );
+    plan.budget(&Executor::new(2)).unwrap();
+    let n = plan.bus().shared().dims.n_ao;
+    let mut w = Layout::new();
+    w.span::<f64>(n * n);
+    let regions: Vec<_> = plan
+        .bus()
+        .ledger()
+        .regions()
+        .into_iter()
+        .filter(|r| r.step == "one_electron_gradient")
+        .map(|r| (r.gpu, r.kind, r.bytes))
+        .collect();
+    assert_eq!(regions, [(0, Kind::Pinned, aligned(w.bytes()))]);
+
+    let error = one_electron_gradient_plan(1, 2)
+        .budget(&Executor::new(2))
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
+    assert!(
+        error.message.contains("one_electron_gradient"),
+        "{}",
+        error.message
+    );
 }
 
 /// The localization's scratch at `n` AOs, `n_atom` atoms and blocks of

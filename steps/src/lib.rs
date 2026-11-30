@@ -28,7 +28,8 @@
 //! ```
 //!
 //! `scf` reads `overlap` too, and `localization` (with `[localization]`)
-//! reads `overlap` and `scf`.
+//! reads `overlap` and `scf`. `one_electron_gradient` reads `scf`; no
+//! calculation adds it yet.
 //!
 //! | Step | Runs on | Locks | `Output` | Scratch |
 //! |---|---|---|---|---|
@@ -40,6 +41,7 @@
 //! | [`EriStep`] | every GPU, two ring streams each | the [`EriManager`]'s, every GPU's | the [`EriManager`]: L on every GPU, B on the host heap, each GPU's ERI buffer and staging | the shell and pair tables, the aux records, each class's records, the Cholesky tile and flag |
 //! | [`ScfStep`] | every GPU, its loop on gpu0 | the [`EriManager`]'s, every GPU's | C, the orbital energies, D and the energy, on gpu0 and the host | on gpu0: J, K, F, the DIIS ring, syevd's work; the turn's pinned reads |
 //! | [`LocalizationStep`] | gpu0 | gpu0 | `C_local` on the host, `L` before and after, the sweeps | on gpu0, sized by the occupied block: its input, `S C`, the population tensor and U with their pongs, the angles, the tables, G and `C U`; their pinned ends |
+//! | [`OneElectronGradientStep`] | host | none | `Σ D dT`, `Σ D dV`, `−Σ W dS` and the nuclear repulsion's derivative on the host, `n_atom × 3` each | W, `n_ao²`, pinned |
 //!
 //! The host steps build through `fb-integrals-host` inside
 //! [`Shared::host_pool`], the one pool beside the executor, started in setup
@@ -95,6 +97,7 @@ pub use steps::eri::EriStep;
 pub use steps::guess::{GuessOutput, GuessStep};
 pub use steps::localization::{LocalizationOutput, LocalizationStep};
 pub use steps::metric::{MetricOutput, MetricStep};
+pub use steps::one_electron_gradient::{OneElectronGradientOutput, OneElectronGradientStep};
 pub use steps::orthogonalizer::{EIGENVALUE_FLOOR, OrthogonalizerOutput, OrthogonalizerStep};
 pub use steps::overlap::{OverlapOutput, OverlapStep};
 pub use steps::scf::{LoopMeter, ScfOutput, ScfStep, StageTimes};

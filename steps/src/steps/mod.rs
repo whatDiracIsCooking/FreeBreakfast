@@ -36,6 +36,7 @@ pub mod eri;
 pub mod guess;
 pub mod localization;
 pub mod metric;
+pub mod one_electron_gradient;
 pub mod orthogonalizer;
 pub mod overlap;
 mod roothaan;
