@@ -17,9 +17,10 @@
 //! never names [`pool`]. The metric and V start from the Boys function,
 //! `boys`, a private module: the C++ tree's `eval_boys` with its
 //! coefficients, which `gen_boys_series.py` beside the crate's manifest
-//! copies from the kernels' `eval_boys_M.h`. What the four share around
-//! their block maths, the shells grouped by center and the rayon drivers
-//! over the triangle, is `shells`, another private module.
+//! copies from the kernels' `eval_boys_M.h`; both read it through one
+//! table of Hermite Coulomb integrals, `hermite`, another private module.
+//! What the four share around their block maths, the shells grouped by
+//! center and the rayon drivers over the triangle, is `shells`, a third.
 
 #![forbid(unsafe_code)]
 
@@ -43,6 +44,7 @@ compile_error!(
 
 mod boys;
 pub mod df_metric;
+mod hermite;
 pub mod pool;
 pub mod s_overlap;
 mod shells;

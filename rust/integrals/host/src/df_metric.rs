@@ -67,9 +67,13 @@ use contracts::debug_requires;
 
 use std::f64::consts::PI;
 
-use crate::boys::boys;
-use crate::shells::{ShellData, centers, harmonic_sum, mu_min, norm2, per_center, via_cartesian};
+use crate::boys::{MAX_ORDER, boys};
+use crate::hermite::HermiteCoulomb;
+use crate::shells::{
+    ShellData, centers, harmonic_sum, l_max, mu_min, norm2, per_center, via_cartesian,
+};
 use fb_basis::{BasisSet, Shell, SolidHarmonics};
+use fb_core::le;
 use fb_core::primitives::lower_index;
 
 /// The one-center Hermite expansion coefficients `E^i_t` of
@@ -93,106 +97,6 @@ pub(crate) fn hermite_expansion(l: usize, a: f64) -> Vec<f64> {
         }
     }
     e
-}
-
-/// The Hermite Coulomb integrals `R^n_tuv` of total order up to `l` at
-/// `alpha` over the separation `r`, built from
-/// `R^n_000 = (-2 alpha)^n F_n(alpha r²)` by
-/// `R^n_(t+1)uv = t R^(n+1)_(t-1)uv + x R^(n+1)_tuv` and its `y` and `z`
-/// twins.
-///
-/// The table's side is the last fill's `l + 1`, not the largest it can
-/// hold, so a low-order pair stays in a few cache lines.
-struct HermiteCoulomb {
-    /// The side of the last fill, its `l + 1`.
-    d: usize,
-    /// `R^n_tuv` at `((n * d + t) * d + u) * d + v`.
-    r: Vec<f64>,
-    /// The Boys values of one separation.
-    f: Vec<f64>,
-}
-
-impl HermiteCoulomb {
-    /// A table that holds every order up to `l`.
-    fn new(l: usize) -> HermiteCoulomb {
-        let d = l + 1;
-        HermiteCoulomb {
-            d,
-            r: vec![0.0; d * d * d * d],
-            f: vec![0.0; d],
-        }
-    }
-
-    /// Fill `R^n_tuv` for `n + t + u + v <= l`, `l` at most the table's.
-    fn fill(&mut self, l: usize, alpha: f64, r: [f64; 3]) {
-        let d = l + 1;
-        self.d = d;
-        let r2 = norm2(r);
-        boys(alpha * r2, &mut self.f[..=l]);
-        let mut power = 1.0;
-        for n in 0..=l {
-            self.r[n * d * d * d] = power * self.f[n];
-            power *= -2.0 * alpha;
-        }
-        self.recur(l, r);
-    }
-
-    /// Fill the table with the derivatives of `1 / |r|`, the far field
-    /// every pair of exponents shares: `T^n_000 = (-1)^n (2n-1)!! /
-    /// |r|^(2n+1)` and the same recurrence, so `T^0_tuv` is the `tuv`
-    /// derivative of `1 / |r|` in `r`.
-    ///
-    /// It is what [`HermiteCoulomb::fill`] tends to, over
-    /// `sqrt(pi / alpha) / 2`, once `exp(-alpha r²)` is nothing: there
-    /// `F_n(x) = (2n-1)!! / (2x)^n * sqrt(pi / x) / 2`.
-    fn fill_far(&mut self, l: usize, r: [f64; 3]) {
-        let d = l + 1;
-        self.d = d;
-        let r2 = norm2(r);
-        let inverse = 1.0 / r2;
-        let mut value = inverse.sqrt();
-        for n in 0..=l {
-            self.r[n * d * d * d] = value;
-            value *= -((2 * n + 1) as f64) * inverse;
-        }
-        self.recur(l, r);
-    }
-
-    /// The recurrence up from the seeds `R^n_000`, `n <= l`, at side
-    /// `l + 1`.
-    fn recur(&mut self, l: usize, r: [f64; 3]) {
-        let d = l + 1;
-        let at = |n: usize, t: usize, u: usize, v: usize| ((n * d + t) * d + u) * d + v;
-        let stride = d * d * d;
-        for order in 1..=l {
-            for t in 0..=order {
-                for u in 0..=order - t {
-                    let v = order - t - u;
-                    // Lower the first index that is not zero: `one` below
-                    // it, and `two` below it when there is one.
-                    let (x, count, one, two) = if t > 0 {
-                        (r[0], t - 1, at(1, t - 1, u, v), at(1, t.max(2) - 2, u, v))
-                    } else if u > 0 {
-                        (r[1], u - 1, at(1, t, u - 1, v), at(1, t, u.max(2) - 2, v))
-                    } else {
-                        (r[2], v - 1, at(1, t, u, v - 1), at(1, t, u, v.max(2) - 2))
-                    };
-                    let here = at(0, t, u, v);
-                    let factor = count as f64;
-                    for n in 0..=l - order {
-                        let offset = n * stride;
-                        self.r[here + offset] =
-                            factor.mul_add(self.r[two + offset], x * self.r[one + offset]);
-                    }
-                }
-            }
-        }
-    }
-
-    /// `R^0_tuv`.
-    fn get(&self, t: usize, u: usize, v: usize) -> f64 {
-        self.r[(t * self.d + u) * self.d + v]
-    }
 }
 
 /// The contracted Cartesian block `(a|b)` of two shells, `ncart_a` rows by
@@ -394,6 +298,7 @@ fn near_block(
 ///
 /// A fresh triangle: [`metric_into`] into a `Vec` of its own, for a caller
 /// with no buffer to hand, a test or a reference.
+#[debug_requires(le!(l_max(aux), MAX_ORDER / 2), "no shell is past the Boys tables' l")]
 #[must_use]
 pub fn metric(aux: &BasisSet) -> Vec<f64> {
     let mut m = vec![0.0; lower_index(aux.nao_sphe() as usize, 0)];
@@ -408,6 +313,7 @@ pub fn metric(aux: &BasisSet) -> Vec<f64> {
 /// slice of the packed triangle, so the tasks write disjoint `&mut`
 /// slices and share only what they read; each rayon job has its own
 /// scratch.
+#[debug_requires(le!(l_max(aux), MAX_ORDER / 2), "no shell is past the Boys tables' l")]
 #[debug_requires(
     m.len() == lower_index(aux.nao_sphe() as usize, 0),
     "m is the n (n + 1) / 2 lower triangle"
@@ -440,7 +346,7 @@ pub fn metric_into(aux: &BasisSet, m: &mut [f64]) {
             // The first far pair of a pair of centers fills its table and
             // forgets the blocks of the last.
             if *far_for != Some((ca, cb)) {
-                far_table.fill_far(centers[ca].l_max + centers[cb].l_max, r);
+                far_table.fill_far(centers[ca].l_max + centers[cb].l_max, 1.0, r);
                 far_ready.fill(false);
                 *far_for = Some((ca, cb));
             }
@@ -466,6 +372,7 @@ pub fn metric_into(aux: &BasisSet, m: &mut [f64]) {
 /// every Cartesian integral `(a|b)` of a shell pair through the full
 /// Hermite expansion, then `Uaᵀ (a|b) Ub`, with no far field. The same
 /// packed triangle to rounding. One rayon task per shell.
+#[debug_requires(le!(l_max(aux), MAX_ORDER / 2), "no shell is past the Boys tables' l")]
 #[must_use]
 pub fn metric_via_cartesian(aux: &BasisSet) -> Vec<f64> {
     let views = SolidHarmonics::through(aux);

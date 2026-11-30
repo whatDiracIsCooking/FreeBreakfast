@@ -38,7 +38,7 @@
 //! **Far nuclei skip the Boys function.** Once `x = p |P - C|²` is past
 //! `df_metric`'s far-field bound, `exp(-x)` is nothing beside the Boys
 //! values and the seeds of `R` have a closed form (see
-//! `HermiteCoulomb::fill`): no `exp`, no `erf`, no series. On gly10 that is
+//! `HermiteCoulomb::fill_far`): no `exp`, no `erf`, no series. On gly10 that is
 //! 92% of the (primitive pair, nucleus) evaluations.
 //!
 //! **The layout.** `V` is over the `2l+1` real solid harmonics of each
@@ -74,9 +74,11 @@
 use std::f64::consts::PI;
 
 use crate::boys::{MAX_ORDER, boys};
-use crate::shells::{Center, ShellData, centers, mu_min, norm2, sub, via_cartesian};
+use crate::hermite::HermiteCoulomb;
+use crate::shells::{Center, ShellData, centers, l_max, mu_min, norm2, sub, via_cartesian};
 use contracts::debug_requires;
 use fb_basis::{BasisSet, Shell, SolidHarmonics, cartesian_powers};
+use fb_core::le;
 use fb_core::primitives::lower_index;
 use rayon::prelude::*;
 
@@ -101,22 +103,6 @@ pub fn point_charges(molecule: &fb_molecule::Molecule) -> Vec<PointCharge> {
             charge: f64::from(fb_molecule::nuclear_charge(atom)),
         })
         .collect()
-}
-
-/// The harmonics of every momentum `basis` holds, by `l`.
-///
-/// # Panics
-///
-/// If a shell pair would ask the Boys function past
-/// [`MAX_ORDER`].
-fn views(basis: &BasisSet) -> Vec<SolidHarmonics> {
-    let views = SolidHarmonics::through(basis);
-    let l_max = views.len() - 1;
-    assert!(
-        2 * l_max <= MAX_ORDER,
-        "l = {l_max} is past the Boys tables' {MAX_ORDER} / 2"
-    );
-    views
 }
 
 /// Whether a pair of Gaussians of total momentum `order`, `r2` apart
@@ -184,91 +170,6 @@ fn distinct_exponents(data: &mut [ShellData], centers: &[Center]) -> Vec<Vec<f64
 /// where the dropped term is under 1e-17 of `F_n` for every order to 20.
 fn is_far(x: f64, l: usize) -> bool {
     x >= 40.0 + 4.0 * l as f64
-}
-
-/// The Hermite Coulomb integrals `R^n_tuv` of total order up to `l` at
-/// exponent `p` over the separation `r = P - C`, built from
-/// `R^n_000 = (-2p)^n F_n(p r²)` by
-/// `R^n_(t+1)uv = t R^(n+1)_(t-1)uv + x R^(n+1)_tuv` and its `y` and `z`
-/// twins.
-///
-/// The table's side is the last fill's `l + 1`, not the largest it can
-/// hold, so a low-order pair stays in a few cache lines.
-struct HermiteCoulomb {
-    /// The side of the last fill, its `l + 1`.
-    d: usize,
-    /// `R^n_tuv` at `((n * d + t) * d + u) * d + v`.
-    r: Vec<f64>,
-    /// The Boys values of one separation.
-    f: Vec<f64>,
-}
-
-impl HermiteCoulomb {
-    /// A table that holds every order up to `l`.
-    fn new(l: usize) -> HermiteCoulomb {
-        let d = l + 1;
-        HermiteCoulomb {
-            d,
-            r: vec![0.0; d * d * d * d],
-            f: vec![0.0; d],
-        }
-    }
-
-    /// Fill `R^n_tuv` for `n + t + u + v <= l`, `l` at most the table's.
-    ///
-    /// A far separation ([`is_far`]) takes the seeds in closed form, with
-    /// no Boys function: there `F_n(x) = (2n-1)!! / (2x)^n sqrt(pi / x) / 2`,
-    /// so `R^n_000 = sqrt(pi / p) / 2 * (-1)^n (2n-1)!! / r^(2n+1)`.
-    fn fill(&mut self, l: usize, p: f64, r: [f64; 3]) {
-        let d = l + 1;
-        self.d = d;
-        let r2 = norm2(r);
-        if is_far(p * r2, l) {
-            let inverse = 1.0 / r2;
-            let mut value = 0.5 * (PI / p).sqrt() * inverse.sqrt();
-            for n in 0..=l {
-                self.r[n * d * d * d] = value;
-                value *= -((2 * n + 1) as f64) * inverse;
-            }
-        } else {
-            boys(p * r2, &mut self.f[..=l]);
-            let mut power = 1.0;
-            for n in 0..=l {
-                self.r[n * d * d * d] = power * self.f[n];
-                power *= -2.0 * p;
-            }
-        }
-        let at = |n: usize, t: usize, u: usize, v: usize| ((n * d + t) * d + u) * d + v;
-        let stride = d * d * d;
-        for order in 1..=l {
-            for t in 0..=order {
-                for u in 0..=order - t {
-                    let v = order - t - u;
-                    // Lower the first index that is not zero: `one` below
-                    // it, and `two` below it when there is one.
-                    let (x, count, one, two) = if t > 0 {
-                        (r[0], t - 1, at(1, t - 1, u, v), at(1, t.max(2) - 2, u, v))
-                    } else if u > 0 {
-                        (r[1], u - 1, at(1, t, u - 1, v), at(1, t, u.max(2) - 2, v))
-                    } else {
-                        (r[2], v - 1, at(1, t, u, v - 1), at(1, t, u, v.max(2) - 2))
-                    };
-                    let here = at(0, t, u, v);
-                    let factor = count as f64;
-                    for n in 0..=l - order {
-                        let offset = n * stride;
-                        self.r[here + offset] =
-                            factor.mul_add(self.r[two + offset], x * self.r[one + offset]);
-                    }
-                }
-            }
-        }
-    }
-
-    /// `R^0_tuv`.
-    fn get(&self, t: usize, u: usize, v: usize) -> f64 {
-        self.r[(t * self.d + u) * self.d + v]
-    }
 }
 
 /// The two-center Hermite expansion of one axis, `E^(ij)_t` of
@@ -429,7 +330,12 @@ fn center_pair(
         w.resize(w.len() + d * d * d, 0.0);
         let w = &mut w[pair.offset..];
         for charge in charges {
-            table.fill(order, p, sub(pair.at, charge.position));
+            let r = sub(pair.at, charge.position);
+            if is_far(p * norm2(r), order) {
+                table.fill_far(order, 0.5 * (PI / p).sqrt(), r);
+            } else {
+                table.fill(order, p, r);
+            }
             let z = -charge.charge;
             for t in 0..=order {
                 for u in 0..=order - t {
@@ -533,10 +439,7 @@ fn center_pair(
 ///
 /// A fresh triangle: [`potential_en_into`] into a `Vec` of its own, for a
 /// caller with no buffer to hand, a test or a reference.
-///
-/// # Panics
-///
-/// If the basis reaches past `l = 10`, where the Boys tables stop.
+#[debug_requires(le!(l_max(basis), MAX_ORDER / 2), "no shell is past the Boys tables' l")]
 #[must_use]
 pub fn potential_en(basis: &BasisSet, charges: &[PointCharge]) -> Vec<f64> {
     let mut v = vec![0.0; lower_index(basis.nao_sphe() as usize, 0)];
@@ -551,16 +454,13 @@ pub fn potential_en(basis: &BasisSet, charges: &[PointCharge]) -> Vec<f64> {
 /// One rayon task per pair of centers, since the shells sharing a
 /// primitive pair are those of the two centers. Each writes its blocks to
 /// a buffer of its own; one pass then zeroes `v` and copies them in.
-///
-/// # Panics
-///
-/// If the basis reaches past `l = 10`, where the Boys tables stop.
+#[debug_requires(le!(l_max(basis), MAX_ORDER / 2), "no shell is past the Boys tables' l")]
 #[debug_requires(
     v.len() == lower_index(basis.nao_sphe() as usize, 0),
     "v is the n (n + 1) / 2 lower triangle"
 )]
 pub fn potential_en_into(basis: &BasisSet, charges: &[PointCharge], v: &mut [f64]) {
-    let views = views(basis);
+    let views = SolidHarmonics::through(basis);
     let mut data = ShellData::all(basis, weight);
     let centers = centers(&data, basis.nao_sphe() as usize);
     let exponents = distinct_exponents(&mut data, &centers);
@@ -724,13 +624,10 @@ fn cartesian_block(
 /// nucleus and the horizontal recurrence, then `Uaᵀ <a|V|b> Ub`, with no
 /// pair screened. The same packed triangle to rounding. One rayon task per
 /// shell.
-///
-/// # Panics
-///
-/// If the basis reaches past `l = 10`, where the Boys tables stop.
+#[debug_requires(le!(l_max(basis), MAX_ORDER / 2), "no shell is past the Boys tables' l")]
 #[must_use]
 pub fn potential_en_via_cartesian(basis: &BasisSet, charges: &[PointCharge]) -> Vec<f64> {
-    let views = views(basis);
+    let views = SolidHarmonics::through(basis);
     via_cartesian(
         basis,
         &views,

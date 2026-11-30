@@ -26,6 +26,17 @@ pub(crate) fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
+/// The highest momentum `basis` holds, 0 for a basis with no shells: the
+/// last index of [`SolidHarmonics::through`].
+pub(crate) fn l_max(basis: &BasisSet) -> usize {
+    basis
+        .shells()
+        .iter()
+        .map(|shell| shell.angular_momentum() as usize)
+        .max()
+        .unwrap_or(0)
+}
+
 /// One shell as the direct routes read it, the pair-independent factors
 /// computed once.
 pub(crate) struct ShellData {
