@@ -1,9 +1,9 @@
 //! One GPU's part of B's build: its records, its screen, its factor and
 //! its pair batches through the build's ring.
 //!
-//! `gpu_build` reads as those steps: `Records::form` the shell table, the
-//! aux records and each class's records on the first stream, and the
-//! screen; the metric's factor on the GPU's stream; `ring` the batches,
+//! `gpu_build` reads as those steps: `Records::form` the aux records on
+//! the first stream, then the shell table, each class's records and the
+//! screen there (`crate::records`); the metric's factor on the GPU's stream; `ring` the batches,
 //! each round its buffer in `EriManager::build`'s four moves (`launch` the
 //! cells and kernels, `fit` the fit, then the download, landed when the
 //! buffer comes round); then the gather weights and the factor's flag.
@@ -18,14 +18,13 @@ use fb_core_gpu::device::{
     wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
 };
 use fb_core_gpu::flow::GpuStreams;
-use fb_integrals_sys::{mmd_records, record_bound, three_center_spherical_class};
+use fb_integrals_sys::three_center_spherical_class;
 
-use super::layout::{
-    Batch, RecordsLayout, Regions, class_of, jk_layout, ring_layout, scratch_layout, stack_rank,
-};
+use super::layout::{Batch, Regions, jk_layout, ring_layout, scratch_layout, stack_rank};
 use super::manager::GpuState;
 use super::pass::pair_columns;
-use super::{CELL_FIELDS, EriDims, for_each_pair};
+use super::{CELL_FIELDS, EriDims};
+use crate::records::{BraRecords, RecordsLayout};
 
 /// Scatter a fitted batch, `n_aux × cols` aux fastest, into `rows` (each
 /// row's slice of this GPU's columns, from column `first`) at the batch's
@@ -105,7 +104,15 @@ pub(crate) fn gpu_build(
 
     // The records the batches read, and the screen's verdict on each
     // shell pair, formed on the first stream.
-    let records = Records::form(d, (basis, aux), threshold, s0, scratch, g, sl.records)?;
+    let records = Records::form(
+        d,
+        (basis, aux),
+        threshold,
+        s0,
+        scratch,
+        g,
+        ((sl.aux, sl.h_aux), sl.records),
+    )?;
     let dropped = records.kept.iter().filter(|&&k| !k).count();
     for s in &streams[1..] {
         // A ring buffer's stream reads the records the first one formed.
@@ -150,32 +157,6 @@ pub(crate) fn gpu_build(
     Ok(dropped)
 }
 
-/// The shell table, `shells`' host end: each primitive's exponent and
-/// coefficient, then each shell's centre, uploaded on `s0` into its
-/// device end, which is returned.
-fn upload_shells<'a>(
-    d: &EriDims,
-    basis: &BasisSet,
-    s0: &Stream,
-    (mut shells, mut h_shells): (DeviceScratch<'a, f64>, PinnedScratch<'_, f64>),
-) -> Result<DeviceScratch<'a, f64>> {
-    let (n_shell, n_prim) = (d.n_shell, d.n_prim);
-    let mut prim = 0;
-    for (s, shell) in basis.shells().iter().enumerate() {
-        let c = shell.center();
-        for p in shell.primitives() {
-            h_shells[prim] = p.exponent;
-            h_shells[n_prim + prim] = p.coefficient;
-            prim += 1;
-        }
-        h_shells[2 * n_prim + s] = c.x;
-        h_shells[2 * n_prim + n_shell + s] = c.y;
-        h_shells[2 * n_prim + 2 * n_shell + s] = c.z;
-    }
-    drop(s0.upload(&mut shells, h_shells)?);
-    Ok(shells)
-}
-
 /// The aux records, `aux_dev`'s host end: each primitive's centre,
 /// exponent and weight, uploaded on `s0`. Returns the device end, and
 /// each aux shell's record range and first function, and the shells of
@@ -213,73 +194,9 @@ fn upload_aux<'a>(
     Ok((aux_dev, aux_rec, aux_sph, aux_of_l))
 }
 
-/// Each class's records tables, written in `tables`, and every pair's
-/// record prefix and diagonal flag, in one walk over the pairs. Returns
-/// each class's first pair.
-fn pair_tables(
-    d: &EriDims,
-    basis: &BasisSet,
-    tables: &mut [PinnedScratch<'_, i32>],
-    (prefix, diagonal): (&mut [i32], &mut [i32]),
-) -> Vec<usize> {
-    let n_shell = d.n_shell;
-    let first_pair: Vec<usize> = d
-        .classes
-        .iter()
-        .scan(0, |at, c| {
-            let first = *at;
-            *at += c.n_pair;
-            Some(first)
-        })
-        .collect();
-    let mut rank_of_l = [0i32; 8];
-    for (c, t) in tables.iter_mut().enumerate() {
-        let mut p = 0i32;
-        t[0] = 0;
-        for (s, shell) in basis.shells().iter().enumerate() {
-            p += shell.nprimitives() as i32;
-            t[s + 1] = p;
-            t[n_shell + 1 + s] = basis.ao_offset_cart(s as u32) as i32;
-            if c == 0 {
-                let l = shell.angular_momentum().unsigned_abs() as usize;
-                t[2 * n_shell + 1 + s] = rank_of_l[l];
-                rank_of_l[l] += 1;
-            }
-        }
-    }
-    for c in 1..tables.len() {
-        let (head, tail) = tables.split_at_mut(c);
-        tail[0][2 * n_shell + 1..3 * n_shell + 1]
-            .copy_from_slice(&head[0][2 * n_shell + 1..3 * n_shell + 1]);
-    }
-    let mut filled: Vec<usize> = d.classes.iter().map(|_| 0).collect();
-    let mut records: Vec<i32> = d.classes.iter().map(|_| 0).collect();
-    for c in 0..d.classes.len() {
-        prefix[first_pair[c] + c] = 0;
-    }
-    for_each_pair(basis, |la, lb, bra, ket| {
-        let c = class_of(d, la, lb);
-        let (k, n) = (filled[c], d.classes[c].n_pair);
-        let t = &mut tables[c];
-        let base = 3 * n_shell + 1;
-        t[base + k] = records[c];
-        records[c] += (basis.shells()[bra as usize].nprimitives()
-            * basis.shells()[ket as usize].nprimitives()) as i32;
-        t[base + k + 1] = records[c];
-        t[base + n + 1 + k] = bra as i32;
-        t[base + 2 * n + 1 + k] = ket as i32;
-        prefix[first_pair[c] + c + k + 1] = records[c];
-        diagonal[first_pair[c] + k] = i32::from(bra == ket);
-        filled[c] += 1;
-    });
-    first_pair
-}
-
 impl<'a> Records<'a> {
-    /// The shell table and the aux records, built in pinned scratch and
-    /// uploaded on `s0`; each class's records tables and pair prefixes, by
-    /// one walk; each class's records, formed on the device from its
-    /// tables, on `s0`; then the screen.
+    /// The aux records, built in pinned scratch and uploaded on `s0`;
+    /// then the bra records and their screen, `BraRecords::form`.
     fn form(
         d: &'a EriDims,
         (basis, aux): (&BasisSet, &BasisSet),
@@ -287,42 +204,27 @@ impl<'a> Records<'a> {
         s0: &Stream,
         scratch: &'a Lease<'_>,
         g: usize,
-        sl: RecordsLayout,
+        ((aux_span, h_aux_span), sl): ((Span<f64>, Span<f64>), RecordsLayout),
     ) -> Result<Records<'a>> {
-        let shells = (scratch.device(g, sl.shells), scratch.pinned(g, sl.h_shells));
-        let shells = upload_shells(d, basis, s0, shells)?;
-        let (aux_dev, h_aux) = (scratch.device(g, sl.aux), scratch.pinned(g, sl.h_aux));
+        let (aux_dev, h_aux) = (scratch.device(g, aux_span), scratch.pinned(g, h_aux_span));
         let (aux_dev, aux_rec, aux_sph, aux_of_l) = upload_aux(d, aux, s0, (aux_dev, h_aux))?;
-        let mut prefix = scratch.pinned(g, sl.h_prefix);
-        let mut diagonal = scratch.pinned(g, sl.h_diagonal);
-        let mut tables: Vec<_> = sl
-            .h_tables
-            .into_iter()
-            .map(|span| scratch.pinned(g, span))
-            .collect();
-        let first_pair = pair_tables(d, basis, &mut tables, (&mut prefix, &mut diagonal));
-        let mut rec_f: Vec<_> = sl.rec_f.into_iter().map(|s| scratch.device(g, s)).collect();
-        let mut rec_i: Vec<_> = sl.rec_i.into_iter().map(|s| scratch.device(g, s)).collect();
-        for (c, ((t, span), (f, i))) in tables
-            .into_iter()
-            .zip(sl.tables)
-            .zip(rec_f.iter_mut().zip(rec_i.iter_mut()))
-            .enumerate()
-        {
-            let class = &d.classes[c];
-            let mut t_dev = scratch.device(g, span);
-            drop(mmd_records(
-                s0,
-                (d.n_shell, d.n_prim),
-                &shells,
-                (class.n_pair, class.n_rec),
-                t,
-                &mut t_dev,
-                f,
-                i,
-            )?);
-        }
-        let mut records = Records {
+        let BraRecords {
+            first_pair,
+            prefix,
+            diagonal,
+            rec_f,
+            kept,
+        } = BraRecords::form(
+            basis,
+            (d.n_shell, d.n_prim),
+            &d.classes,
+            threshold,
+            s0,
+            scratch,
+            g,
+            sl,
+        )?;
+        Ok(Records {
             d,
             aux: aux_dev,
             aux_rec,
@@ -332,67 +234,8 @@ impl<'a> Records<'a> {
             prefix,
             diagonal,
             rec_f,
-            kept: Vec::new(),
-        };
-        records.kept = records.screen(threshold, s0, scratch, g, (sl.bounds, sl.h_bounds))?;
-        Ok(records)
-    }
-
-    /// The screen: each record's bound on the first stream, after its
-    /// records, read on the host and summed per shell pair, before any
-    /// batch's cells are written. At 0 nothing is formed or read. Returns
-    /// whether each shell pair is kept.
-    fn screen(
-        &self,
-        threshold: f64,
-        s0: &Stream,
-        scratch: &Lease<'_>,
-        g: usize,
-        (bounds, h_bounds): (Vec<Span<f64>>, Vec<Span<f64>>),
-    ) -> Result<Vec<bool>> {
-        let d = self.d;
-        #[allow(
-            clippy::disallowed_macros,
-            reason = "small scratch: one flag per shell pair, a byte each, the size of the records' tables beside it"
-        )]
-        let mut kept = vec![true; d.n_shell_pair];
-        if threshold > 0.0 {
-            let mut downs = Vec::new();
-            for (c, (span, h_span)) in bounds.into_iter().zip(h_bounds).enumerate() {
-                let class = &d.classes[c];
-                let mut bound = scratch.device(g, span);
-                record_bound(
-                    s0,
-                    (class.la, class.lb),
-                    class.n_rec,
-                    &self.rec_f[c],
-                    &mut bound,
-                )?;
-                downs.push(s0.download(scratch.pinned(g, h_span), &bound)?);
-            }
-            // Every class's bounds joined: one wait.
-            let mut downs = downs.into_iter();
-            let bounds: Vec<_> = match downs.next() {
-                Some(first) => {
-                    let (first, rest) = screen_wait!(first.join_all(downs.collect())?)?;
-                    std::iter::once(first).chain(rest).collect()
-                }
-                None => Vec::new(),
-            };
-            for (c, bound) in bounds.into_iter().enumerate() {
-                let base = self.first_pair[c] + c;
-                for k in 0..d.classes[c].n_pair {
-                    let (r0, r1) = (
-                        self.prefix[base + k] as usize,
-                        self.prefix[base + k + 1] as usize,
-                    );
-                    let sum: f64 = bound[r0..r1].iter().sum();
-                    // A NaN bound keeps its pair.
-                    kept[self.first_pair[c] + k] = sum.is_nan() || sum >= threshold;
-                }
-            }
-        }
-        Ok(kept)
+            kept,
+        })
     }
 }
 

@@ -39,7 +39,10 @@
 //! fill reaches a kernel:
 //!
 //! - [`mmd_records`], one class's primitive-pair records through
-//!   [`fb_mmd_records`], its shell and pair tables in one table.
+//!   [`fb_mmd_records`], its shell and pair tables in one table, laid out
+//!   by [`shells_len`], [`centre_at`], [`tables_len`], [`ao_offset_at`],
+//!   [`rank_at`], [`rec_begin_at`], [`bra_at`] and [`ket_at`], which the
+//!   writers of those tables and the sizers of their scratch share.
 //! - [`record_bound`], each record's dressed Schwarz bound through
 //!   [`fb_ordered_pair_bound`] from the records [`mmd_records`] wrote,
 //!   which the eri step's screen sums per shell pair.
@@ -66,7 +69,10 @@ mod packed_gather;
 mod three_center_spherical;
 
 pub use bindings::*;
-pub use mmd_records::{RECORD_F64_FIELDS, RECORD_I32_FIELDS, mmd_records, record_bound};
+pub use mmd_records::{
+    RECORD_F64_FIELDS, RECORD_I32_FIELDS, ao_offset_at, bra_at, centre_at, ket_at, mmd_records,
+    rank_at, rec_begin_at, record_bound, shells_len, tables_len,
+};
 pub use packed_gather::packed_gather;
 pub use three_center_spherical::three_center_spherical_class;
 
