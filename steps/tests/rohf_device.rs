@@ -194,17 +194,15 @@ fn the_triplet_hydrogen_molecule_with_no_beta_electron_matches_pyscfs() {
     converges_to_pyscf("df_rohf_no_beta.json", "h2_triplet_ccpvdz");
 }
 
-/// The water cation on the two GPUs `devices`, then replayed: each at the
+/// The water cation on the GPUs `devices`, then replayed: each at the
 /// energy bar against the one-GPU run, the replay from the carried
 /// orbitals in fewer iterations, one J/K pass per iteration, and
-/// allocating nothing; with the turn `replicated` on both, each GPU's D
-/// after the run and its replay is gpu0's bit for bit.
-fn on_two_gpus_and_replayed(devices: &[i32], replicated: bool) {
+/// allocating nothing.
+fn on_gpus_and_replayed(devices: &[i32]) {
     let name = "h2o_cation_ccpvdz";
     let case = case("df_rohf.json", name);
     let mut config = common::reference_config(&case.json, "");
     config.resources.devices = devices.to_vec();
-    config.scf.as_mut().unwrap().replicated = replicated;
     let mut run = run(config, Backing::Real).expect("the chain runs");
     let (first, n_first) = {
         let scf = run.plan.output(ScfStep);
@@ -215,7 +213,7 @@ fn on_two_gpus_and_replayed(devices: &[i32], replicated: bool) {
     let scf = run.plan.output(ScfStep);
     let (again, n_again) = (scf.energy(), scf.iterations());
     println!(
-        "{name} on two GPUs: E = {first:.12} in {n_first} iterations, |ΔE| = {:.1e}; replay \
+        "{name} on {devices:?}: E = {first:.12} in {n_first} iterations, |ΔE| = {:.1e}; replay \
          {n_again}, |E - first| = {:.1e}",
         (first - case.energy).abs(),
         (again - first).abs()
@@ -229,33 +227,22 @@ fn on_two_gpus_and_replayed(devices: &[i32], replicated: bool) {
     );
     assert_eq!(run.plan.output(EriStep).passes(), n_again);
     assert_eq!(run.plan.bus().ledger().allocations(), allocations);
-    if replicated {
-        common::every_gpu_holds_gpu0s_density(scf.d_device(), devices);
-    }
 }
 
 /// The water cation on two logical GPUs of one card (both spins' factors
 /// downloaded from gpu0 and uploaded to gpu1, each density's fragments
 /// reduced onto gpu0 through the host), then replayed
-/// (`on_two_gpus_and_replayed`).
+/// (`on_gpus_and_replayed`).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_water_cation_on_two_gpus_and_replayed_holds_its_energy() {
-    on_two_gpus_and_replayed(&[0, 0], false);
-}
-
-/// The same with the turn replicated on both logical GPUs: each density's
-/// fragments summed on the host and uploaded to both, no factor crossing.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_water_cation_replicated_on_two_gpus_and_replayed_holds_its_energy() {
-    on_two_gpus_and_replayed(&[0, 0], true);
+    on_gpus_and_replayed(&[0, 0]);
 }
 
 /// Needs two GPUs, and runs on every device visible. The water cation on
 /// them: each GPU's two spin sums reduced onto gpu0 through the run's
 /// clique, the collectives library's sum, whose order on three or more
-/// ranks two cannot show (`on_two_gpus_and_replayed`).
+/// ranks two cannot show (`on_gpus_and_replayed`).
 #[test]
 #[ignore = "tier 5: needs two GPUs"]
 fn tier5_the_water_cation_on_every_device_and_replayed_holds_its_energy() {
@@ -263,13 +250,5 @@ fn tier5_the_water_cation_on_every_device_and_replayed_holds_its_energy() {
     assert!(n >= 2, "{n} devices");
     let devices: Vec<i32> = (0..n).collect();
     println!("the water cation on devices {devices:?}");
-    on_two_gpus_and_replayed(&devices, false);
-}
-
-/// Needs two GPUs. The same with the turn replicated on both devices:
-/// each density's fragments all-reduced through the clique onto both.
-#[test]
-#[ignore = "tier 5: needs two GPUs"]
-fn tier5_the_water_cation_replicated_on_two_devices_and_replayed_holds_its_energy() {
-    on_two_gpus_and_replayed(&[0, 1], true);
+    on_gpus_and_replayed(&devices);
 }

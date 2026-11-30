@@ -3,13 +3,11 @@
 //! eigenvalue at or below [`EIGENVALUE_FLOOR`] dropped. The simple library
 //! user: everything goes on the GPU's stream, in the order it is enqueued,
 //! with no event. The eigenvectors, the scaled copy, syevd's work buffer
-//! and its flag are step scratch. Under `[scf] replicated` every GPU does
-//! the same from its own S, in its thread of a fan-out under every GPU's
-//! lock: each computes its own X, none is copied.
+//! and its flag are step scratch.
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, LockId, Span};
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out};
+use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 
 use crate::bus::{MainBus, Shared};
 use crate::steps::overlap::OverlapStep;
@@ -23,16 +21,15 @@ pub const EIGENVALUE_FLOOR: f64 = 1e-10;
 #[derive(Clone, Copy)]
 pub struct OrthogonalizerStep;
 
-/// X on gpu0, and on every GPU under `[scf] replicated`.
+/// X on gpu0.
 pub struct OrthogonalizerOutput {
-    x: Vec<DeviceBuf<f64>>,
+    x: DeviceBuf<f64>,
 }
 
 impl OrthogonalizerOutput {
-    /// X on each GPU, gpu0 first, `n_ao × n_ao`, symmetric: each GPU's
-    /// own, from its own eigensolve of its S.
+    /// X, `n_ao × n_ao`, symmetric.
     #[must_use]
-    pub fn x(&self) -> &[DeviceBuf<f64>] {
+    pub fn x(&self) -> &DeviceBuf<f64> {
         &self.x
     }
 }
@@ -76,8 +73,8 @@ impl Step<MainBus> for OrthogonalizerStep {
         &bus.orthogonalizer
     }
 
-    fn placement(shared: &Shared) -> Placement {
-        shared.replica_placement()
+    fn placement(_: &Shared) -> Placement {
+        Placement::Gpu0
     }
 
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<OrthogonalizerOutput> {
@@ -85,14 +82,11 @@ impl Step<MainBus> for OrthogonalizerStep {
         // The work buffer is the step's, sized by the query at the call's
         // arguments.
         let l = device_layout(n, syevd_lwork([n], |n| shared.syevd_lwork(budget, n))?);
-        let replicas = shared.replicas();
-        for gpu in 0..replicas {
-            budget.scratch(gpu, Kind::Device, l.bytes);
-            budget.scratch(gpu, Kind::Pinned, pinned_layout().0.bytes());
-        }
-        budget.locks((0..replicas).map(LockId::Gpu));
+        budget.scratch(GPU0, Kind::Device, l.bytes);
+        budget.scratch(GPU0, Kind::Pinned, pinned_layout().0.bytes());
+        budget.locks([LockId::Gpu(GPU0)]);
         Ok(OrthogonalizerOutput {
-            x: shared.on_each_replica(budget, n * n),
+            x: budget.device(GPU0, n * n),
         })
     }
 
@@ -107,43 +101,29 @@ impl Step<MainBus> for OrthogonalizerStep {
         let ni = i32::try_from(n)
             .map_err(|_| Error::unsupported(format!("{n} AOs is past the solver's i32")))?;
         let overlap = view.read(OverlapStep);
-        let s = overlap.s();
-        let lwork = syevd_lwork([n], |n| held.gpu(GPU0).syevd_lwork(n))?;
-        // gpu0's guard alone, or every GPU's: the locks mem_budget declared.
-        let gpus = if out.x.len() == 1 {
-            std::iter::once(held.gpu(GPU0)).collect()
-        } else {
-            held.all_gpus()
-        };
-        let each: Vec<_> = gpus.into_iter().zip(out.x.iter_mut()).collect();
-        fan_out(each, |(gpu, x)| {
-            let g = gpu.gpu();
-            let l = device_layout(n, lwork);
-            let mut vectors = scratch.device(g, l.vectors);
-            let mut values = scratch.device(g, l.values);
-            let mut scaled = scratch.device(g, l.scaled);
-            let mut work = scratch.device(g, l.work);
-            let mut info = scratch.device(g, l.info);
+        let gpu = held.gpu(GPU0);
+        let l = device_layout(n, syevd_lwork([n], |n| gpu.syevd_lwork(n))?);
+        let mut vectors = scratch.device(GPU0, l.vectors);
+        let mut values = scratch.device(GPU0, l.values);
+        let mut scaled = scratch.device(GPU0, l.scaled);
+        let mut work = scratch.device(GPU0, l.work);
+        let mut info = scratch.device(GPU0, l.info);
 
-            gpu.stream().copy_device(&mut vectors, &s[g])?;
-            gpu.syevd(n, &mut vectors, &mut values, &mut work, &mut info)?;
-            gpu.inverse_sqrt(&mut values, EIGENVALUE_FLOOR)?;
-            // scaled = V diag(w^(-1/2)); X = scaled Vᵀ.
-            gpu.dgmm(RIGHT, ni, ni, &vectors, ni, &values, &mut scaled, ni)?;
-            gpu.gemm(
-                OP_N, OP_T, ni, ni, ni, 1.0, &scaled, ni, &vectors, ni, 0.0, x, ni,
-            )?;
-            let flag = scratch.pinned(g, pinned_layout().1);
-            // The solver's flag, read on the host after the GPU's last
-            // enqueue.
-            let flag = solver_flag!(gpu.stream().download(flag, &info)?)?;
-            match flag[0] {
-                0 => Ok(()),
-                info => Err(Error::numerical(format!(
-                    "syevd of S on gpu {g}: info = {info}"
-                ))),
-            }
-        })?;
-        Ok(())
+        gpu.stream().copy_device(&mut vectors, overlap.s())?;
+        gpu.syevd(n, &mut vectors, &mut values, &mut work, &mut info)?;
+        gpu.inverse_sqrt(&mut values, EIGENVALUE_FLOOR)?;
+        // scaled = V diag(w^(-1/2)); X = scaled Vᵀ.
+        gpu.dgmm(RIGHT, ni, ni, &vectors, ni, &values, &mut scaled, ni)?;
+        gpu.gemm(
+            OP_N, OP_T, ni, ni, ni, 1.0, &scaled, ni, &vectors, ni, 0.0, &mut out.x, ni,
+        )?;
+        let flag = scratch.pinned(GPU0, pinned_layout().1);
+        // The solver's flag, read on the host after the step's last
+        // enqueue.
+        let flag = solver_flag!(gpu.stream().download(flag, &info)?)?;
+        match flag[0] {
+            0 => Ok(()),
+            info => Err(Error::numerical(format!("syevd of S: info = {info}"))),
+        }
     }
 }

@@ -31,5 +31,5 @@
 <text class="sm mt" x="350" y="280">One GPU: its fragments are the result, copied on the GPU's</text>
 <text class="sm mt" x="350" y="294">stream. Logical GPUs on one device sum on the host instead.</text>
 </svg>
-<figcaption>A pass on several GPUs, top to bottom. The density goes out through one host end; the fragments come back device to device, summed onto gpu0 by the collectives library (NCCL on CUDA, RCCL on HIP). Logical GPUs sharing one device, a test facility, sum their fragments on the host in gpu0's pinned staging instead. A caller replicated on every GPU skips the first row, each GPU reading its own copy of the density, and the sum is left on every GPU, not gpu0 alone.</figcaption>
+<figcaption>A pass on several GPUs, top to bottom. The density goes out through one host end; the fragments come back device to device, summed onto gpu0 by the collectives library (NCCL on CUDA, RCCL on HIP). Logical GPUs sharing one device, a test facility, sum their fragments on the host in gpu0's pinned staging instead.</figcaption>
 </figure>

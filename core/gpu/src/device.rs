@@ -30,8 +30,8 @@
 //!   the tree's [`GpuResources::trsm`] and [`GpuResources::cholesky`]
 //!   recipes and the recipes' [`GpuResources::inverse_sqrt`] over them, on
 //!   the guard's one stream.
-//! - [`reduce`] and [`all_reduce`]: the sum of every GPU's buffer onto one
-//!   GPU, or onto every one, through the collectives library, each rank's half on its GPU's stream, on a run
+//! - [`reduce`]: the sum of every GPU's buffer onto one GPU, through the
+//!   collectives library, each rank's half on its GPU's stream, on a run
 //!   over several devices ([`GpuResources::in_clique`]).
 //!
 //! **Each call makes its stream's device current.** A stream and an event
@@ -67,7 +67,7 @@ use fb_kernel_abi::LaunchStatus;
 use wwr_sys::wwr_status;
 
 pub(crate) use ccl::join_clique;
-pub use ccl::{all_reduce, reduce};
+pub use ccl::reduce;
 pub use fork::ForkStream;
 pub use gpu::{CHOLESKY_TILE, GpuResources, HANDLE_WORKSPACE_BYTES};
 pub use slice::{

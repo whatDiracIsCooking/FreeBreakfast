@@ -26,7 +26,7 @@ pub(crate) struct Diis {
     scale: f64,
 }
 
-/// What the cursor decided for one turn's step, the same on every GPU.
+/// What the cursor decided for one turn's step.
 #[derive(Clone, Copy)]
 pub(crate) struct DiisTurn {
     /// The ring's column this turn's pair takes.

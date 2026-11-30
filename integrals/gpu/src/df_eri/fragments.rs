@@ -1,12 +1,12 @@
 //! A fragment across the GPUs: gpu0's broadcast to the others through the
 //! host, a weighted sum of a GPU's fragments formed on it, and every
-//! GPU's summed onto the GPUs that take the sum.
+//! GPU's summed onto gpu0.
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{PinnedTenant, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, GpuResources, Part, PartMut, all_reduce, part_mut, reduce as ccl_reduce,
-    upload_each, wwr_blas_operation,
+    DeviceSlice, GpuResources, Part, PartMut, part_mut, reduce as ccl_reduce, upload_each,
+    wwr_blas_operation,
 };
 
 use super::GPU0;
@@ -45,26 +45,21 @@ pub(crate) fn broadcast(
 }
 
 /// One fragment every GPU holds, to be summed: its span of each GPU's ERI
-/// buffer, its span of each GPU's pinned staging, and the matrices the sum
-/// goes into, gpu0's alone or one per GPU.
+/// buffer, its span of each GPU's pinned staging, and the matrix on gpu0
+/// the sum goes into.
 pub(crate) struct Fragment<'a> {
     device: Span<f64>,
     host: Span<f64>,
-    out: Vec<PartMut<'a, f64>>,
+    out: PartMut<'a, f64>,
 }
 
 impl<'a> Fragment<'a> {
-    /// The fragment at `device` and `host`, summed into `out`, each
-    /// matrix reborrowed, so fragments with outputs of different
-    /// lifetimes are one type.
-    pub(crate) fn new(device: Span<f64>, host: Span<f64>, out: &'a mut [PartMut<'_, f64>]) -> Self {
-        let out = out
-            .iter_mut()
-            .map(|m| {
-                let len = m.len();
-                part_mut(m, 0, len)
-            })
-            .collect();
+    /// The fragment at `device` and `host`, summed into `out`,
+    /// reborrowed, so fragments with outputs of different lifetimes are
+    /// one type.
+    pub(crate) fn new(device: Span<f64>, host: Span<f64>, out: &'a mut PartMut<'_, f64>) -> Self {
+        let len = out.len();
+        let out = part_mut(out, 0, len);
         Fragment { device, host, out }
     }
 }
@@ -119,16 +114,15 @@ pub(crate) fn form(
     Ok(())
 }
 
-/// Each of `fragments` summed over the GPUs into its `out`, onto gpu0
-/// when `out` is gpu0's alone and onto every GPU when it has one matrix
-/// per GPU. One GPU: its fragment is the sum, copied on its stream. A
-/// clique: the collectives' sum ([`ccl_reduce`] or [`all_reduce`]), each
-/// GPU's half on its own stream, behind its contractions. Logical GPUs on
-/// one device: each GPU's fragments downloaded on its first ring stream
-/// after its contractions, one wait a GPU for all of them, summed on the
-/// host in gpu0's pinned staging in GPU order, and each sum uploaded to
-/// every GPU that takes it, one wait for every upload. The fragments of a
-/// call share their waits, so a pass hands every sum to one call.
+/// Each of `fragments` summed over the GPUs into its `out` on gpu0. One
+/// GPU: its fragment is the sum, copied on its stream. A clique: the
+/// collectives' sum ([`ccl_reduce`]), each GPU's half on its own stream,
+/// behind its contractions. Logical GPUs on one device: each GPU's
+/// fragments downloaded on its first ring stream after its contractions,
+/// one wait a GPU for all of them, summed on the host in gpu0's pinned
+/// staging in GPU order, and each sum uploaded to gpu0, one wait for every
+/// upload. The fragments of a call share their waits, so a pass hands
+/// every sum to one call.
 pub(crate) fn reduce(
     gpus: &mut [&mut GpuResources],
     state: &mut [GpuState],
@@ -141,7 +135,7 @@ pub(crate) fn reduce(
         let st0 = &mut state[GPU0];
         for f in fragments.iter_mut() {
             let part = st0.buf.tenant(&f.device);
-            gpus[GPU0].stream().copy_device(&mut f.out[GPU0], &part)?;
+            gpus[GPU0].stream().copy_device(&mut f.out, &part)?;
         }
         return Ok(());
     }
@@ -151,11 +145,7 @@ pub(crate) fn reduce(
                 .iter_mut()
                 .map(|st| st.buf.tenant(&f.device))
                 .collect();
-            if f.out.len() == gpus.len() {
-                all_reduce(gpus, &sends, &mut f.out)?;
-            } else {
-                ccl_reduce(gpus, &sends, &mut f.out[GPU0], GPU0)?;
-            }
+            ccl_reduce(gpus, &sends, &mut f.out, GPU0)?;
         }
         return Ok(());
     }
@@ -179,12 +169,10 @@ pub(crate) fn reduce(
         }
     }
     let sums = sums.expect("at least one GPU");
-    // Each sum's one host end, uploaded to every GPU that takes it, all on
-    // gpu0's first ring stream.
-    let mut uploads = sums.into_iter().zip(fragments.iter_mut()).map(|(sum, f)| {
-        let dsts = state.iter().map(|st| &st.ring[0]).zip(f.out.iter_mut());
-        upload_each(sum, dsts).map(|p| p.expect("gpu0 takes every sum"))
-    });
+    // Each sum's one host end, uploaded to gpu0 on its first ring stream.
+    let ring0 = &state[GPU0].ring[0];
+    let mut uploads = (sums.into_iter().zip(fragments.iter_mut()))
+        .map(|(sum, f)| ring0.stream().upload(&mut f.out, sum));
     let first = uploads.next().expect("at least one fragment")?;
     let rest = uploads.collect::<Result<Vec<_>>>()?;
     drop(ring_wait!(first.join_all(rest)?)?);

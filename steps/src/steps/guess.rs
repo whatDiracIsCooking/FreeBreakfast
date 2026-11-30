@@ -21,17 +21,16 @@ use crate::steps::{GPU0, Report, host_copy, staging, upload};
 #[derive(Clone, Copy)]
 pub struct GuessStep;
 
-/// The guess density D on gpu0, and on every GPU under `[scf] replicated`, the same
-/// bytes on each.
+/// The guess density D on gpu0.
 pub struct GuessOutput {
-    d: Vec<DeviceBuf<f64>>,
+    d: DeviceBuf<f64>,
     d_host: Option<HeapSlab<f64>>,
 }
 
 impl GuessOutput {
-    /// D on each GPU, gpu0 first, `n_ao × n_ao`.
+    /// D, `n_ao × n_ao`.
     #[must_use]
-    pub fn d(&self) -> &[DeviceBuf<f64>] {
+    pub fn d(&self) -> &DeviceBuf<f64> {
         &self.d
     }
 
@@ -60,15 +59,15 @@ impl Step<MainBus> for GuessStep {
         &bus.guess
     }
 
-    fn placement(shared: &Shared) -> Placement {
-        shared.replica_placement()
+    fn placement(_: &Shared) -> Placement {
+        Placement::Gpu0
     }
 
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<GuessOutput> {
         let n = shared.dims.n_ao;
         budget.scratch(GPU0, Kind::Pinned, staging(n * n).0.bytes());
         Ok(GuessOutput {
-            d: shared.on_each_replica(budget, n * n),
+            d: budget.device(GPU0, n * n),
             d_host: host_copy::<Self>(shared, budget, n * n),
         })
     }
@@ -90,7 +89,7 @@ impl Step<MainBus> for GuessStep {
         if let Some(host) = out.d_host.as_mut() {
             host.copy_from_slice(&staged[..n * n]);
         }
-        upload(streams, &mut out.d, staged)
+        upload(streams, std::slice::from_mut(&mut out.d), staged)
     }
 }
 

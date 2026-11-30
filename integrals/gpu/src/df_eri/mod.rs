@@ -137,8 +137,7 @@ pub(crate) const K_BY_SYRK: bool = matches!(env!("FB_KERNELS_BACKEND").as_bytes(
 pub(crate) const AUX_FIELDS: usize = FB_THREE_CENTER_AUX_FIELDS as usize;
 pub(crate) const CELL_FIELDS: usize = FB_THREE_CENTER_PACKED_CELL_FIELDS as usize;
 
-/// A density a J/K pass contracts, on one GPU: gpu0's, or one of a
-/// replicated caller's, the same matrix on every GPU.
+/// A density a J/K pass contracts, on gpu0.
 #[derive(Clone, Copy)]
 pub enum Density<'a> {
     /// D itself, `n_ao × n_ao`, symmetric.
@@ -156,8 +155,7 @@ pub enum Density<'a> {
 /// into = Σ_i j[i] J_i + k[i] K_i
 /// ```
 ///
-/// `into` one matrix on gpu0, or one per GPU, gpu0 first, for a caller
-/// replicated on every GPU. Each GPU forms the sum from its own fragments
+/// `into` one matrix on gpu0. Each GPU forms the sum from its own fragments
 /// before they cross, so a pass reduces one matrix a sum: a closed
 /// shell's `J - K/2` (`j = [1.0]`, `k = [-0.5]`) is one, where J and K
 /// were two. A sum that is one fragment as it lies (one weight of 1, the
@@ -167,8 +165,8 @@ pub struct JkSum<'a, 'w> {
     pub j: &'w [f64],
     /// Each density's weight on its K.
     pub k: &'w [f64],
-    /// The matrices the sum goes into.
-    pub into: Vec<PartMut<'a, f64>>,
+    /// The matrix on gpu0 the sum goes into.
+    pub into: PartMut<'a, f64>,
 }
 
 impl JkSum<'_, '_> {

@@ -45,12 +45,12 @@ pub(crate) struct GpuState {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PassTimes {
     /// The densities' crossing from gpu0 to the other GPUs through the
-    /// host; next to nothing on one GPU, or when every GPU holds its own.
+    /// host; next to nothing on one GPU.
     pub broadcast: Duration,
     /// Every GPU's share of B, resident or through its ring, contracted
     /// into its fragments: to the slowest GPU's last contraction.
     pub contract: Duration,
-    /// The fragments' sum onto gpu0 or onto every GPU, to the last GPU's
+    /// The fragments' sum onto gpu0, to the last GPU's
     /// part of it; on one GPU the fragments' copy.
     pub reduce: Duration,
 }
@@ -669,9 +669,7 @@ impl EriManager {
     /// ```
     ///
     /// with `B_Q` row `Q` of B as a square matrix. `d[i]` is density `i`,
-    /// one element, on gpu0, or one per GPU, gpu0 first, for a caller
-    /// replicated on every GPU, which holds the same matrix on each and is
-    /// left each sum on each ([`JkSum`]). It takes
+    /// on gpu0, and each sum is left on gpu0 ([`JkSum`]). It takes
     /// no lock: the GPU
     /// guards and the manager's come in `held`, taken by the wrapper;
     /// `dims` and `basis` are the ones it was made and built for. It reads
@@ -682,9 +680,7 @@ impl EriManager {
     ///
     #[doc = include_str!("figures/eri_pass_gpus.svg")]
     ///
-    /// 1. **The densities cross through the host**, on several GPUs, when
-    ///    they are given on gpu0 alone; given on every GPU, nothing
-    ///    crosses and each GPU reads its own.
+    /// 1. **The densities cross through the host**, on several GPUs.
     ///    Each matrix given, D or the factor C, is downloaded from gpu0 on
     ///    the manager's first stream, forked from gpu0's stream behind the
     ///    caller's work, and its one host end is uploaded to
@@ -708,10 +704,7 @@ impl EriManager {
     ///    stream. Logical GPUs sharing one device, a test facility, form
     ///    no clique: their fragments are downloaded on each GPU's
     ///    manager stream, summed on the host in gpu0's pinned staging in
-    ///    GPU order, and uploaded into the sums' matrices. Given a sum's
-    ///    matrix on every GPU, the sum goes onto each instead: the
-    ///    collectives' all-reduce ([`all_reduce`]), every GPU handed the
-    ///    same bits, or the logical GPUs' one host end uploaded to each.
+    ///    GPU order, and uploaded into the sums' matrices.
     ///
     /// The pass joins the manager's streams before it returns: the wrapper
     /// does not know them.
@@ -820,13 +813,6 @@ impl EriManager {
         "a sum formed of several fragments is formed in a density's span of the ERI buffer"
     )]
     #[debug_requires(
-        d.iter().map(Vec::len).chain(sums.iter().map(|s| s.into.len())).all(|len| {
-            let gpus = held.taken().iter().filter(|l| matches!(l, LockId::Gpu(_))).count();
-            len == d[0].len() && (len == 1 || len == gpus)
-        }),
-        "each density and each sum on gpu0 alone, or each on every GPU"
-    )]
-    #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
     )]
@@ -836,7 +822,7 @@ impl EriManager {
         dims: &EriDims,
         basis: &BasisSet,
         held: &mut Held<'_>,
-        d: &[Vec<Density<'_>>],
+        d: &[Density<'_>],
         sums: &mut [JkSum<'_, '_>],
         times: Option<&mut PassTimes>,
     ) -> Status {
@@ -852,17 +838,14 @@ impl EriManager {
         let n_gpus = gpus.len();
         let shares: Vec<Range<usize>> = (0..n_gpus).map(|g| share(self.n_aux, g, n_gpus)).collect();
 
-        // Whether every GPU holds the densities, and so takes J and K:
-        // the caller's turn is replicated. On one GPU both are true.
-        let replicated = d[0].len() == n_gpus;
-        // Each density, or its factor, on gpu0 alone reaches the other
-        // GPUs through the host: a download from gpu0 on the manager's
-        // stream after the caller's work, then one host end uploaded to
-        // every other GPU in one `Pending`.
-        if !replicated {
+        // Each density, or its factor, reaches the other GPUs through the
+        // host: a download from gpu0 on the manager's stream after the
+        // caller's work, then one host end uploaded to every other GPU in
+        // one `Pending`.
+        if n_gpus > 1 {
             state[GPU0].ring[0].fork_from(gpus[GPU0].stream())?;
             for (i, density) in d.iter().enumerate() {
-                let m = density[GPU0].matrix();
+                let m = density.matrix();
                 let (device, host) = (
                     layout.r.span::<f64>(layout.d[i], m.len()),
                     layout.p.span::<f64>(layout.h_d[i], m.len()),
@@ -871,11 +854,6 @@ impl EriManager {
             }
         }
         let broadcast = lap(&mut clock);
-        // Each GPU's own densities, where it holds them.
-        let on_gpu = |g: usize| -> Option<Vec<Density<'_>>> {
-            (replicated || g == GPU0).then(|| d.iter().map(|each| each[g]).collect())
-        };
-        let shapes = on_gpu(GPU0).unwrap_or_default();
         // The host copy while it holds a row a batch reads: all of B, or
         // the streamed rows once the resident rows' pages are given back.
         // With every row resident and given back no batch reads the host.
@@ -913,7 +891,8 @@ impl EriManager {
         let fill = self.passes() == 0;
         let resident = &self.resident;
         fan_out(work, |((gpu, st), share)| {
-            let source = on_gpu(gpu.gpu());
+            // gpu0 reads the caller's densities, every other GPU its copies.
+            let source = (gpu.gpu() == GPU0).then_some(d);
             gpu_pass(
                 dims,
                 basis,
@@ -924,8 +903,8 @@ impl EriManager {
                 gpu,
                 st,
                 l,
-                source.as_deref(),
-                &shapes,
+                source,
+                d,
             )?;
             // The sums of several fragments, formed on the GPU's stream
             // behind its contractions, and the manager's first stream,
@@ -946,8 +925,8 @@ impl EriManager {
         let contract = lap(&mut clock);
         drop(host);
 
-        // The reduction, onto every GPU that takes the sums: every sum in
-        // one call, so the host sum's waits are shared.
+        // The reduction onto gpu0: every sum in one call, so the host
+        // sum's waits are shared.
         let mut fragments: Vec<_> = sums
             .iter_mut()
             .zip(&plans)

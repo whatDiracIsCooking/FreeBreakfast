@@ -134,7 +134,7 @@ pub enum Placement {
     /// On gpu0, the privileged GPU.
     Gpu0,
     /// On every GPU of the run: its data split across them and its result
-    /// reduced onto gpu0, or its work replicated on each.
+    /// reduced onto gpu0.
     AllGpus,
 }
 
