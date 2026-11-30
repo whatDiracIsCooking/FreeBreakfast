@@ -298,6 +298,19 @@ or one only review can.
 | The safe wrapper's doc comment links down to the `-sys` item and adds only what is new | [`documentation.md`](documentation.md), "The C header" | `doc_check/tests/source_rules.rs::every_safe_wrapper_links_down_to_its_binding` (in a crate with a `src/bindings.rs`, a `pub fn` links each binding it calls, or, calling none itself, one of those its private functions reach by name; "adds only what is new" is review's) |
 | The book builds, its links checked, and the site needs no GPU | [`documentation.md`](documentation.md), "Narrative", "Publishing" | **unenforced** (not built: no book yet) |
 
+## The gradient
+
+| Rule | Stated | Checked by |
+|---|---|---|
+| What a kernel writes to global memory is spherical, and no basis-wide Cartesian-to-spherical matrix is formed: a Cartesian block lives only in a host shell pair's transform or a device thread's registers | [`gradient.md`](gradient.md), "Spherical throughout" | **unenforced** (review's: nothing reads which basis an array is in) |
+| No derivative integral is stored: each is contracted with its weight where it is formed, and only the result and the weights are arrays | [`gradient.md`](gradient.md), "Spherical throughout" | **unenforced** (review's: a budget shows no array the size of a derivative tensor, but nothing asserts it) |
+| No centre of a three-center integral is inferred from the others in its derivative, so the three-center term's sum over atoms is a check | [`gradient.md`](gradient.md), "Which centre is derived" | **unenforced** (not built: no `ssgeri3` in the workspace; #2099's device case holds the sum over atoms) |
+| The gradient pass skips the shell pairs B's build dropped and reads B in its kept packed columns; the gradient at the default screen and `[scf]` tolerances is held to the unscreened, tightly converged one at bars derived where they are set | [`gradient.md`](gradient.md), "The screen" | **unenforced** (not built: no gradient pass; #2101 and #2106) |
+| `calculation = "gradient"` is the chain to the SCF then the gradient; a multiplicity above 1 and an unknown `[gradient]` key are refused; `[scf]` and `[eri]` keep their defaults | [`gradient.md`](gradient.md), "Config" | **unenforced** (not built: no gradient calculation; #2103's host cases) |
+| `one_electron_gradient` is a host step and takes no lock | [`gradient.md`](gradient.md), "Steps" | **unenforced** (not built: no such step; #2100) |
+| The gradient pass reads resident rows where they lie, streams the rest, and spans every GPU, its accumulators and Wᴷ reduced onto gpu0 | [`gradient.md`](gradient.md), "The manager's call" | **unenforced** (not built: no gradient pass; #2102 and #2104) |
+| A gradient run writes `gradient.npy`, `n_atom × 3` float64 in hartree/bohr in the xyz file's atom order, and `gradient.json` | [`gradient.md`](gradient.md), "What a run writes" | **unenforced** (not built: no gradient calculation; #2103's `steps/tests/examples.rs` case) |
+
 ## What is not here
 
 Left out as not normative: the documents' history and measurements (the
