@@ -7,10 +7,10 @@
 //! device column; and with the key unset the rows are the remainder of
 //! each GPU's device cap: gly10 and gly20 fully resident and gly30 partly
 //! on two 40 GiB cards, by dry budgets, and no plan the 2 GiB default
-//! accepted refused or left fewer rows; and B's host bytes are given back
-//! by the plan exactly when every GPU holds its whole share of the rows,
-//! on one GPU and on two, the heap's sum and accept or refuse the same
-//! either way.
+//! accepted refused or left fewer rows; and the resident rows' host bytes
+//! of B are given back by the plan, all of B when every GPU holds its
+//! whole share of the rows, on one GPU and on two, the heap's sum and
+//! accept or refuse the same either way.
 
 #![allow(
     clippy::disallowed_macros,
@@ -20,7 +20,7 @@
 mod common;
 
 use fb_core::error_handling::ErrorKind;
-use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger, device_margin};
+use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger, bytes, device_margin};
 use fb_core_gpu::flow::{Bus, Executor};
 use fb_steps::{DEFAULT_MEM_PER_GPU, Dims, EriManager, EriStep, MainBus, plan};
 
@@ -368,14 +368,15 @@ fn host_b(
     )
 }
 
-/// The plan gives B's host bytes back exactly when the one GPU holds every
-/// row: with a limit that holds them, or no key and a cap that leaves
-/// them. A limit that leaves a row out declares nothing; no key under a
-/// cap a row short keeps B and the table says which remainder is short.
-/// The budgeted heap is the same in all four, the build's peak, and the
-/// table's total once given back is under it by B's bytes or equal to it.
+/// The plan gives back the host bytes of the rows the one GPU holds: all
+/// of B with a limit that holds every row, or no key and a cap that
+/// leaves them. The least limit holds no row and declares nothing; no key
+/// under a cap that leaves part of B gives back that part's rows, and the
+/// table says which remainder is short. The budgeted heap is the same in
+/// all four, the build's peak, and the table's total once given back is
+/// under it by the bytes given back.
 #[test]
-fn bs_host_bytes_are_given_back_exactly_when_every_row_is_resident() {
+fn bs_host_bytes_are_given_back_for_the_rows_resident() {
     let dims = dims_of("h2o.xyz");
     let least = EriStep::least_mem_per_gpu(&dims, 2);
     // No key and no cap: every row. The cap that holds the plan a row
@@ -400,8 +401,8 @@ fn bs_host_bytes_are_given_back_exactly_when_every_row_is_resident() {
     assert_ne!(steady(&table).unwrap(), total(&table), "{table}");
 
     let (given, _, (rows, _), heap_part, table) = host_b("h2o.xyz", Some(least), None);
-    assert!(rows < q, "the least limit leaves rows out: {rows}");
-    assert_eq!((given, heap_part), (0, heap), "a row streamed: B kept");
+    assert_eq!(rows, 0, "the least limit holds no row");
+    assert_eq!((given, heap_part), (0, heap), "every row streamed: B kept");
     assert!(!table.contains("heap of eri"), "nothing declared:\n{table}");
 
     // No key, under the device cap of benzene's plan without a row, to
@@ -418,14 +419,21 @@ fn bs_host_bytes_are_given_back_exactly_when_every_row_is_resident() {
     assert!(0 < want && want < q as u64, "part of B: {want} of {q}");
     let (given, _, (rows, _), heap_cap, table) = host_b("benzene.xyz", None, Some(cap_mib));
     assert_eq!(rows as u64, want);
-    assert_eq!((given, heap_cap), (0, heap), "rows short: B kept");
+    assert_eq!(
+        (given, heap_cap),
+        (want * row, heap),
+        "rows short: theirs given back, the rest kept"
+    );
     assert!(
         table.contains(&format!(
-            "kept: device 0's remainder holds {want} of {q} units"
+            "heap of eri: {b} bytes, {}, {given} bytes, {}, given back by its run, the rest \
+             kept: device 0's remainder holds {want} of {q} units",
+            bytes(b),
+            bytes(given)
         )),
         "{table}"
     );
-    assert_eq!(steady(&table).unwrap(), total(&table), "{table}");
+    assert_ne!(steady(&table).unwrap(), total(&table), "{table}");
 }
 
 /// `dims`'s `eri` budget on two GPUs with no key, each held to its own
@@ -452,14 +460,14 @@ fn on_two_caps(dims: &Dims, device: [u64; 2], host: u64) -> (bool, u64, Vec<u64>
     )
 }
 
-/// On two GPUs each holds its own share of the rows, so B's host bytes are
-/// given back only when both hold theirs whole: one GPU a single row
-/// short keeps all of B, whichever GPU it is. And the host's
+/// On two GPUs each holds its own share of the rows, so all of B's host
+/// bytes are given back only when both hold theirs whole: one GPU a single
+/// row short keeps that row's bytes alone, whichever GPU it is. And the host's
 /// accept or refuse is the build's peak either way: a host cap a byte
 /// under the plan refuses it, given back or not. Dry budgets of benzene's
 /// dimensions: no two-card run.
 #[test]
-fn two_gpus_give_b_back_only_when_each_holds_its_whole_share() {
+fn two_gpus_give_back_the_rows_each_holds() {
     let dims = dims_of("benzene.xyz");
     let (q, row) = (dims.eri.n_aux as u64, (dims.eri.n_col * 8) as u64);
     let shares = [q / 2 + q % 2, q / 2];
@@ -500,10 +508,15 @@ fn two_gpus_give_b_back_only_when_each_holds_its_whole_share() {
         assert!(ok, "a row short refuses nothing");
         assert_eq!(rows[short], shares[short] - 1, "gpu {short} a row short");
         assert_eq!(rows[1 - short], shares[1 - short], "the other whole");
-        assert_eq!(given, 0, "gpu {short} a row short: all of B kept");
+        assert_eq!(
+            given,
+            (q - 1) * row,
+            "gpu {short} a row short: that row kept"
+        );
         assert!(
             table.contains(&format!(
-                "kept: device {short}'s remainder holds {} of {} units",
+                "given back by its run, the rest kept: device {short}'s remainder holds {} of {} \
+                 units",
                 shares[short] - 1,
                 shares[short]
             )),
@@ -538,7 +551,7 @@ fn two_gpus_give_b_back_only_when_each_holds_its_whole_share() {
         !on_two_caps(&dims, [roomy; 2], host - 1).0,
         "a byte under the build's peak is refused, B given back or not"
     );
-    // And a GPU a row short, B kept: the same host cap, to the byte.
+    // And a GPU a row short, a row kept: the same host cap, to the byte.
     let short = [whole[0] - 1, whole[1]];
     assert!(on_two_caps(&dims, short, host).0);
     assert!(!on_two_caps(&dims, short, host - 1).0);

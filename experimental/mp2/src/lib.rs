@@ -32,12 +32,12 @@ fn text(name: &str, basis: &str, aux: &str, charge: i32, mem: Option<u64>) -> St
 /// A DF-RHF config over `basis` and the fitting set `aux` whose run keeps
 /// B on the host, where [`df_mp2`] reads it.
 ///
-/// `fb-steps` gives the host copy of B back once every row of it is
-/// resident on the GPU, and the resident rows have no public reader. So
-/// `[eri] mem_per_gpu` is set to `mem_per_gpu`, or by default to four
-/// times the least that holds a batch (read from a dry setup of the same
-/// molecule), which leaves room for only a few rows beside the ERI
-/// buffer. [`df_mp2`] refuses a run whose host copy went anyway.
+/// `fb-steps` gives back the host copy's pages of every row of B resident
+/// on the GPU, and the resident rows have no public reader. So
+/// `[eri] mem_per_gpu` is set to `mem_per_gpu`, or by default to the
+/// least that holds a batch (read from a dry setup of the same molecule),
+/// which leaves room for no row beside the ERI buffer. [`df_mp2`] refuses
+/// a run whose host copy went anyway.
 ///
 /// # Errors
 /// The config's refusals, or the dry setup's.
@@ -59,7 +59,7 @@ pub fn config(
                 Config::parse(&text(&name, basis, aux, charge, None), dir)?,
                 Backing::Dry,
             )?;
-            4 * EriStep::least_mem_per_gpu(&dry.shared().dims, 2)
+            EriStep::least_mem_per_gpu(&dry.shared().dims, 2)
         }
     };
     Config::parse(&text(&name, basis, aux, charge, Some(mem)), dir)
@@ -146,8 +146,8 @@ pub fn df_mp2(run: Run, frozen: usize, shape: &Shape) -> Result<Mp2> {
         let eri = run.plan.output(EriStep);
         let b = eri.b().ok_or_else(|| {
             Error::unsupported(
-                "the run gave B's host copy back, every row resident on the GPU: \
-                 set a smaller [eri] mem_per_gpu",
+                "the run gave back B's host copy of its resident rows: set [eri] mem_per_gpu \
+                 to the least that holds a batch, which holds no row",
             )
         })?;
         transform(&mut gpu, &mem, &x, &b, shape)?

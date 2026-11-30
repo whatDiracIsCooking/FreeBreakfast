@@ -18,14 +18,15 @@ are left out of the correlation.
 `src/lib.rs` writes the run's config and drives the two phases;
 `src/device.rs` holds the phases.
 
-- **B stays on the host.** `fb-steps` gives B's host copy back once every
-  row of it is resident on the GPU, and nothing outside it can read the
+- **B stays on the host.** `fb-steps` gives back the host copy of every
+  row of B resident on the GPU, and nothing outside it can read the
   resident rows. So `config` runs a dry setup of the molecule and sets
-  `[eri] mem_per_gpu` to four times `EriStep::least_mem_per_gpu`. That
-  leaves room for only a few rows beside the ERI buffer, so the host copy
-  stays. `df_mp2` refuses a run whose copy went anyway, naming the key.
-  On gly5 in cc-pVDZ the SCF takes the same time either way (11.5 s and
-  11.6 s).
+  `[eri] mem_per_gpu` to `EriStep::least_mem_per_gpu`. That leaves room
+  for no row beside the ERI buffer, so the host copy stays whole.
+  `df_mp2` refuses a run whose copy went anyway, naming the key. On gly5
+  in cc-pVDZ the SCF took the same time at four times the least, a few
+  rows resident, as with every row (11.5 s and 11.6 s); at the least
+  itself it was not timed.
 - **The transform**, one aux batch at a time. A batch's packed rows of B
   go up and are unpacked into the squares B_Q by `fb-integrals-sys`'s
   `packed_gather`, the J/K pass's kernel, with the same tables. Two

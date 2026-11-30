@@ -197,9 +197,10 @@ impl Budget<'_> {
     /// ([`HeapSlab::give_back`]): a build's transient, whose home for the
     /// calculation is elsewhere. Nothing is charged less: the bytes stay
     /// in the heap's sum and against the host cap, since the build holds
-    /// them, so no plan is accepted for it. The final node decides
-    /// whether the run does: only if every remainder the step claimed
-    /// ([`Budget::remainder`]) was granted its most. [`Ledger::given_back`] is the
+    /// them, so no plan is accepted for it. The final node decides how
+    /// many the run gives back: all of them, or, where the step claimed
+    /// remainders ([`Budget::remainder`]), whose units are their home, at
+    /// most the bytes those were granted, the rest kept. [`Ledger::given_back`] is the
     /// decision, the same under any budget order and on a dry budget held
     /// to the run's caps, and the step's `run` reads it from its lease
     /// ([`Lease::given_back`]). Calls add up.
@@ -221,8 +222,8 @@ impl Budget<'_> {
     /// };
     /// // The cap holds the workspace's 128 MiB and all eight units.
     /// assert_eq!(plan(208 << 20), (80 << 20, 80 << 20));
-    /// // One unit short: nothing is given back.
-    /// assert_eq!(plan(207 << 20), (0, 80 << 20));
+    /// // Seven units: the eighth's bytes are kept.
+    /// assert_eq!(plan(207 << 20), (70 << 20, 80 << 20));
     /// ```
     ///
     /// # Panics
@@ -236,7 +237,7 @@ impl Budget<'_> {
         locked(&self.ledger.gives).push(Give {
             step: self.step,
             bytes: bytes as u64,
-            given: false,
+            given: 0,
         });
     }
 
