@@ -360,11 +360,14 @@ beside the code, on the items' rustdoc pages, each with its figures
   B and the ring stay at the unscreened bound `Dims` gives
   ([`memory.md`](memory.md), "Batched only"), so the budget does not
   depend on the threshold, and 0 is the unscreened build.
-- **Derivatives of B are scratch.** A gradient or a Hessian step builds
-  the derivative of B a batch at a time and contracts it at once, inside
-  the step that needs it. It reads the metric and L, which is why the
-  metric is an `Output` of its own and L is the manager's. No such step
-  is built yet.
+- **No derivative of B is stored.** The gradient, planned as a call of
+  the manager beside `build_jk` ([`gradient.md`](gradient.md), "The
+  manager's call"), reads B's rows an aux batch at a time as a J/K pass
+  does and solves its fit against the manager's L. It contracts each
+  derivative integral with its weight where it is formed, so only the
+  `n_atom × 3` result and the weights are arrays
+  ([`gradient.md`](gradient.md), "Spherical throughout"). A Hessian is
+  planned, not decided.
 
 ### What the model covers
 
