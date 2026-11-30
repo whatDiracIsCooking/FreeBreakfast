@@ -122,3 +122,14 @@ fn the_thread_count_does_not_change_a_bit() {
             .all(|(a, b)| a.to_bits() == b.to_bits())
     );
 }
+
+/// An aux shell past `l = 10` asks the Boys function past its tables'
+/// order 20: the metric refuses it at its contract, by name, not at an
+/// index deep in the Boys series.
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "no shell is past the Boys tables' l")]
+fn an_aux_shell_past_the_boys_order_trips_the_contract() {
+    let shell = fb_basis::Shell::zipped(11, &[1.3], &[1.0], Default::default());
+    let _ = metric(&fb_basis::BasisSet::new(vec![shell]));
+}
