@@ -42,14 +42,19 @@ mod roothaan;
 pub mod scf;
 mod scf_open;
 
+use std::path::Path;
+
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
-use fb_core_gpu::budget::{Budget, DeviceBuf, Layout, LockId, ManagerId, PinnedScratch, Span};
+use fb_core_gpu::budget::{
+    Budget, DeviceBuf, HeapSlab, Layout, LockId, ManagerId, PinnedScratch, Span,
+};
 use fb_core_gpu::device::{Pending, wwr_blas_operation, wwr_blas_side_mode};
-use fb_core_gpu::flow::{Step, StepStreams};
+use fb_core_gpu::flow::{Bus, Plan, Step, StepStreams};
+use serde_json::Value;
 
-use crate::bus::MainBus;
+use crate::bus::{Calculation, MainBus, Shared};
 
 /// The privileged GPU.
 pub(crate) const GPU0: usize = 0;
@@ -69,6 +74,105 @@ pub(crate) const RIGHT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_R
 /// `InvalidConfig` when the config has no such table.
 pub(crate) fn table<S: Step<MainBus>, T>(table: Option<&T>) -> Result<&T> {
     table.ok_or_else(|| Error::config(format!("the {} step runs with [{}]", S::NAME, S::NAME)))
+}
+
+/// What a step says about itself after execute mode and the products it
+/// writes, beside its `Output`: each a function of the `Output` and
+/// [`Shared`], reached through the step's row of [`REPORTS`]. The default
+/// says nothing and writes nothing.
+pub(crate) trait Report: Step<MainBus> {
+    /// The step, for [`Plan::output`].
+    const STEP: Self;
+
+    /// Its lines, which the binary prints after the run's times.
+    fn lines(_out: &Self::Output, _shared: &Shared) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Its products, into `dir`.
+    ///
+    /// # Errors
+    /// `Io`, naming the file that cannot be written.
+    fn write(_out: &Self::Output, _shared: &Shared, _dir: &Path) -> Status {
+        Ok(())
+    }
+
+    /// Its entries in `timing.json`'s object.
+    fn timing(_out: &Self::Output, _shared: &Shared, _timing: &mut Value) {}
+}
+
+/// A row of [`REPORTS`]: a step's name and its [`Report`] over the plan.
+pub(crate) struct Reporter {
+    name: &'static str,
+    /// [`Report::lines`].
+    pub(crate) lines: fn(&Plan<MainBus>) -> Vec<String>,
+    /// [`Report::write`].
+    pub(crate) write: fn(&Plan<MainBus>, &Path) -> Status,
+    /// [`Report::timing`].
+    pub(crate) timing: fn(&Plan<MainBus>, &mut Value),
+}
+
+impl Reporter {
+    /// The row of step `S`.
+    const fn of<S: Report>() -> Reporter {
+        Reporter {
+            name: S::NAME,
+            lines: lines_of::<S>,
+            write: write_of::<S>,
+            timing: timing_of::<S>,
+        }
+    }
+}
+
+/// [`Report::lines`] of `S`'s `Output` in `plan`.
+fn lines_of<S: Report>(plan: &Plan<MainBus>) -> Vec<String> {
+    S::lines(&plan.output(S::STEP), plan.bus().shared())
+}
+
+/// [`Report::write`] of `S`'s `Output` in `plan`.
+fn write_of<S: Report>(plan: &Plan<MainBus>, dir: &Path) -> Status {
+    S::write(&plan.output(S::STEP), plan.bus().shared(), dir)
+}
+
+/// [`Report::timing`] of `S`'s `Output` in `plan`.
+fn timing_of<S: Report>(plan: &Plan<MainBus>, timing: &mut Value) {
+    S::timing(&plan.output(S::STEP), plan.bus().shared(), timing);
+}
+
+/// The steps that say something or write something: a step's row here
+/// is all [`Run::report`](crate::Run::report) and
+/// [`Run::write`](crate::Run::write) know of it.
+static REPORTS: [Reporter; 5] = [
+    Reporter::of::<overlap::OverlapStep>(),
+    Reporter::of::<guess::GuessStep>(),
+    Reporter::of::<eri::EriStep>(),
+    Reporter::of::<scf::ScfStep>(),
+    Reporter::of::<localization::LocalizationStep>(),
+];
+
+/// The rows of [`REPORTS`] of the steps in `plan`, in the DAG's order.
+pub(crate) fn reporters(plan: &Plan<MainBus>) -> impl Iterator<Item = &'static Reporter> {
+    plan.edges()
+        .into_iter()
+        .filter_map(|(name, _)| REPORTS.iter().find(|r| r.name == name))
+}
+
+/// The host copy of a host step's product, `len` doubles on the heap, for
+/// the calculation that is step `S` alone and writes that product
+/// (`calculation = "overlap"` S, `"guess"` its density); `None` for any
+/// other. The one place a host copy is decided: the step's
+/// [`Report::write`] writes the copy when there is one.
+pub(crate) fn host_copy<S: Step<MainBus>>(
+    shared: &Shared,
+    budget: &Budget<'_>,
+    len: usize,
+) -> Option<HeapSlab<f64>> {
+    let alone = match shared.config.calculation {
+        Some(Calculation::Overlap) => overlap::OverlapStep::NAME,
+        Some(Calculation::Guess) => guess::GuessStep::NAME,
+        _ => return None,
+    };
+    (alone == S::NAME).then(|| budget.heap(len))
 }
 
 /// The locks of a step that reaches the ERI manager on every GPU: the

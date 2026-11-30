@@ -14,7 +14,7 @@ use fb_integrals::df_eri::EriManager;
 
 use crate::bus::{Dims, MainBus, Shared};
 use crate::steps::metric::MetricStep;
-use crate::steps::{lock_eri_and_every_gpu, table};
+use crate::steps::{Report, lock_eri_and_every_gpu, table};
 
 /// The `eri` step: all-GPU, reading the metric, with the [`EriManager`] as
 /// its `Output`. Its `mem_budget` reads `[eri]`'s keys, which setup has
@@ -114,6 +114,25 @@ impl Step<MainBus> for EriStep {
             );
         }
         Ok(())
+    }
+}
+
+/// One line: B's shape and where it is, and the batches it was built and
+/// is read in.
+impl Report for EriStep {
+    const STEP: Self = EriStep;
+
+    fn lines(eri: &EriManager, _: &Shared) -> Vec<String> {
+        let line = format!(
+            "eri: B is {} aux x {} pair columns on the host, built in {} pair batches of at \
+             most {} columns; J/K passes in aux batches of {}",
+            eri.n_aux(),
+            eri.n_col(),
+            eri.batches(),
+            eri.width(),
+            eri.jk_width()
+        );
+        Vec::from([line])
     }
 }
 

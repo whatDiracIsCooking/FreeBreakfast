@@ -13,24 +13,24 @@
 //! | `localization.json` | with `[localization]`, after execute | `mode`, `exponent`, `functional_before`, `functional_after` (`L` of the SCF's orbitals and of the localized ones) and `sweeps`, each summed over the blocks |
 //! | `c_local.npy` | with `[localization]`, after execute | `C_local`, `n_ao × n_alpha` float64 in Fortran order, each block's columns ascending in `⟨i\|F\|i⟩` |
 //!
-//! A step's products are one private function of its `Output` here, called
-//! from [`Run::write`] when the config has the step's table and execute
-//! mode ran.
+//! A step's products are its [`Report::write`], beside its `Output` in
+//! its module, called from [`Run::write`] for each step of the plan after
+//! an execute mode; a host copy a step writes exists only for the
+//! calculation that writes it ([`host_copy`]).
 //!
 //! [`Run::table`]: crate::Run::table
 //! [`StepTime`]: fb_core_gpu::flow::StepTime
 //! [`StageTimes`]: crate::StageTimes
+//! [`Report::write`]: crate::steps::Report::write
+//! [`host_copy`]: crate::steps::host_copy
 
 use std::path::Path;
 
 use fb_core::error_handling::{Error, Status};
-use fb_core_gpu::flow::Bus;
 use serde_json::{Value, json};
 
-use crate::{
-    Calculation, Dims, GuessStep, LocalizationOutput, LocalizationStep, LocalizationTable,
-    OverlapStep, Run, ScfOutput, ScfStep,
-};
+use crate::Run;
+use crate::steps::reporters;
 
 impl Run {
     /// Write the run's record into `dir`, and, after an execute mode, each
@@ -67,31 +67,8 @@ impl Run {
         if self.steps.is_empty() {
             return Ok(());
         }
-        let shared = self.plan.bus().shared();
-        let n = shared.dims.n_ao;
-        match shared.config.calculation {
-            Some(Calculation::Overlap) => {
-                if let Some(s) = self.plan.output(OverlapStep).s_host() {
-                    fb_io_npy::write_npy(&dir.join("overlap.npy"), &[n, n], s)?;
-                }
-            }
-            Some(Calculation::Guess) => {
-                if let Some(d) = self.plan.output(GuessStep).d_host() {
-                    fb_io_npy::write_npy(&dir.join("d.npy"), &[n, n], d)?;
-                }
-            }
-            _ => {}
-        }
-        if shared.config.scf.is_some() {
-            write_scf(&self.plan.output(ScfStep), &shared.dims, dir)?;
-        }
-        if let Some(table) = &shared.config.localization {
-            write_localization(
-                &self.plan.output(LocalizationStep),
-                table,
-                &shared.dims,
-                dir,
-            )?;
+        for step in reporters(&self.plan) {
+            (step.write)(&self.plan, dir)?;
         }
         Ok(())
     }
@@ -123,68 +100,18 @@ impl Run {
             "execute": ns(self.execute),
             "steps": steps,
         });
-        let scf = (!self.steps.is_empty())
-            .then(|| self.plan.bus().shared().config.scf.as_ref())
-            .flatten();
-        if scf.is_some_and(|table| table.stage_sync) {
-            let scf = self.plan.output(ScfStep);
-            if let Some(stages) = scf.meter().stages {
-                let each: serde_json::Map<String, Value> = (stages.each().iter())
-                    .map(|(name, time)| ((*name).to_owned(), json!(ns(*time))))
-                    .collect();
-                timing["scf_stages"] = json!({ "turns": scf.iterations(), "stages": each });
+        if !self.steps.is_empty() {
+            for step in reporters(&self.plan) {
+                (step.timing)(&self.plan, &mut timing);
             }
         }
         timing
     }
 }
 
-/// The SCF's products: `scf.json`, `c.npy` and `d.npy`.
-fn write_scf(scf: &ScfOutput, dims: &Dims, dir: &Path) -> Status {
-    let n = dims.n_ao;
-    write_json(
-        &dir.join("scf.json"),
-        &json!({
-            "energy": scf.energy(),
-            "residual": scf.residual(),
-            "iterations": scf.iterations(),
-            "converged": scf.converged(),
-            "n_alpha": dims.n_alpha,
-            "n_beta": dims.n_beta,
-            "epsilon": scf.epsilon(),
-        }),
-    )?;
-    fb_io_npy::write_npy(&dir.join("c.npy"), &[n, n], scf.c())?;
-    fb_io_npy::write_npy(&dir.join("d.npy"), &[n, n], scf.d())
-}
-
-/// The localization's products: `localization.json` and `c_local.npy`.
-fn write_localization(
-    out: &LocalizationOutput,
-    table: &LocalizationTable,
-    dims: &Dims,
-    dir: &Path,
-) -> Status {
-    write_json(
-        &dir.join("localization.json"),
-        &json!({
-            "mode": "pipek_mezey",
-            "exponent": table.exponent,
-            "functional_before": out.functional_before(),
-            "functional_after": out.functional_after(),
-            "sweeps": out.sweeps(),
-        }),
-    )?;
-    fb_io_npy::write_npy(
-        &dir.join("c_local.npy"),
-        &[dims.n_ao, out.n_cols()],
-        out.c(),
-    )
-}
-
 /// `value`, pretty-printed, to `path`; serde_json writes each double in its
 /// shortest round-trip form.
-fn write_json(path: &Path, value: &Value) -> Status {
+pub(crate) fn write_json(path: &Path, value: &Value) -> Status {
     write_text(path, &format!("{value:#}\n"))
 }
 

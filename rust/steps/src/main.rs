@@ -1,6 +1,7 @@
 //! `free-breakfast <config.toml>`: read the config, run it through the
 //! steps ([`fb_steps::run`]: setup, budget mode, execute mode), and write
-//! the run's record and products ([`fb_steps::Run::write`]). `calculation`
+//! the run's record and products ([`fb_steps::Run::write`]), then print what
+//! each step says ([`fb_steps::Run::report`]). `calculation`
 //! picks the steps and the products ([`fb_steps::Calculation`]). `main` is
 //! the one place an error is logged, and the process exits with its kind's
 //! code (`docs/diagnostics.md`, "The one boundary").
@@ -34,7 +35,7 @@ use fb_core::error_handling::{Error, Status};
 use fb_core::log::{self, LogLevel};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
-use fb_steps::{Config, EriStep, LocalizationStep, ScfStep, run};
+use fb_steps::{Config, run};
 
 /// The command line: the config, the output directory and `--budget-only`, the dry budget's flag.
 #[derive(Default)]
@@ -71,8 +72,6 @@ fn go() -> Status {
     } else {
         Backing::Real
     };
-    let (has_eri, has_scf) = (config.eri.is_some(), config.scf.is_some());
-    let has_localization = config.localization.is_some();
     let run = run(config, backing)?;
     let output = args.output.unwrap_or_else(|| PathBuf::from("fbf_output"));
     run.write(&output)?;
@@ -108,63 +107,8 @@ fn go() -> Status {
             step.name, step.began, step.ended, step.run, step.sync
         );
     }
-    if has_eri {
-        let eri = run.plan.output(EriStep);
-        println!(
-            "eri: B is {} aux x {} pair columns on the host, built in {} pair batches of at \
-             most {} columns; J/K passes in aux batches of {}",
-            eri.n_aux(),
-            eri.n_col(),
-            eri.batches(),
-            eri.width(),
-            eri.jk_width()
-        );
-    }
-    if has_scf {
-        let scf = run.plan.output(ScfStep);
-        println!(
-            "scf: E = {:.12} Eh in {} iterations, |e| = {:.3e}; the guess's factor of rank {} \
-             of {} AOs",
-            scf.energy(),
-            scf.iterations(),
-            scf.residual(),
-            scf.guess_rank(),
-            run.plan.bus().shared().dims.n_ao
-        );
-        let meter = scf.meter();
-        let builds = u32::try_from(scf.iterations().max(1)).unwrap_or(u32::MAX);
-        println!(
-            "scf: the loop took {:.3?}, {:.3?} per iteration; {} stream syncs, {:.3?} blocked \
-             in them",
-            meter.wall,
-            meter.wall / builds,
-            meter.syncs,
-            meter.blocked
-        );
-        if let Some(stages) = meter.stages {
-            // `[scf] stage_sync`: each stage's mean over the turns, and
-            // the converged orbitals', once a loop.
-            let turn: Vec<String> = stages
-                .each()
-                .iter()
-                .filter(|(name, _)| *name != "publish")
-                .map(|(name, time)| format!("{name} {:.3?}", *time / builds))
-                .collect();
-            println!(
-                "scf: the turn by stage, the mean of {builds}: {}; publish {:.3?}, once",
-                turn.join(", "),
-                stages.publish
-            );
-        }
-    }
-    if has_localization {
-        let local = run.plan.output(LocalizationStep);
-        println!(
-            "localization: L = {:.12} from {:.12} in {} sweeps",
-            local.functional_after(),
-            local.functional_before(),
-            local.sweeps()
-        );
+    for line in run.report() {
+        println!("{line}");
     }
     Ok(())
 }

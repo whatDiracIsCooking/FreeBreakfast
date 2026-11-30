@@ -71,6 +71,7 @@
 //!
 //! [`EriManager::build_jk`]: crate::EriManager::build_jk
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use fb_core::error_handling::{Error, Result, Status};
@@ -81,6 +82,7 @@ use fb_core_gpu::device::{GpuResources, part, part_mut, sync_meter};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out};
 use fb_integrals::df_eri::{Density, EriManager, PassTimes};
 use fb_recipes_sys::FB_DIIS_SOLVE_MAX_DIM;
+use serde_json::{Value, json};
 
 use crate::bus::{MainBus, ScfTable, Shared};
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
@@ -94,7 +96,10 @@ use crate::steps::scf_open::{
     Open, OpenSpans, Pass, RoothaanScratch, canonical_open, pyscf_fock, roothaan_fock,
     spin_densities, spin_fock,
 };
-use crate::steps::{GPU0, LEFT, OP_N, OP_T, RIGHT, lock_eri_and_every_gpu, syevd_lwork, table};
+use crate::steps::{
+    GPU0, LEFT, OP_N, OP_T, RIGHT, Report, lock_eri_and_every_gpu, syevd_lwork, table,
+};
+use crate::write::write_json;
 
 /// The guess's factor keeps the eigenvalues of D above this fraction of
 /// the largest: the old path's and the C++ floor. The SAD density's
@@ -661,6 +666,81 @@ impl Replica<'_> {
                 )
             }
             None => closed_density(gpu, n, t.n_beta, &*self.c, &mut *self.d),
+        }
+    }
+}
+
+/// The energy, the loop's meter and, with `[scf] stage_sync`, its stages'
+/// means; `scf.json`, `c.npy` and `d.npy`; with `[scf] stage_sync`,
+/// `timing.json`'s `scf_stages`.
+impl Report for ScfStep {
+    const STEP: Self = ScfStep;
+
+    fn lines(scf: &ScfOutput, shared: &Shared) -> Vec<String> {
+        let mut lines = Vec::new();
+        lines.push(format!(
+            "scf: E = {:.12} Eh in {} iterations, |e| = {:.3e}; the guess's factor of rank {} \
+             of {} AOs",
+            scf.energy(),
+            scf.iterations(),
+            scf.residual(),
+            scf.guess_rank(),
+            shared.dims.n_ao
+        ));
+        let meter = scf.meter();
+        let builds = u32::try_from(scf.iterations().max(1)).unwrap_or(u32::MAX);
+        lines.push(format!(
+            "scf: the loop took {:.3?}, {:.3?} per iteration; {} stream syncs, {:.3?} blocked \
+             in them",
+            meter.wall,
+            meter.wall / builds,
+            meter.syncs,
+            meter.blocked
+        ));
+        if let Some(stages) = meter.stages {
+            // `[scf] stage_sync`: each stage's mean over the turns, and
+            // the converged orbitals', once a loop.
+            let turn: Vec<String> = stages
+                .each()
+                .iter()
+                .filter(|(name, _)| *name != "publish")
+                .map(|(name, time)| format!("{name} {:.3?}", *time / builds))
+                .collect();
+            lines.push(format!(
+                "scf: the turn by stage, the mean of {builds}: {}; publish {:.3?}, once",
+                turn.join(", "),
+                stages.publish
+            ));
+        }
+        lines
+    }
+
+    fn write(scf: &ScfOutput, shared: &Shared, dir: &Path) -> Status {
+        let dims = &shared.dims;
+        let n = dims.n_ao;
+        write_json(
+            &dir.join("scf.json"),
+            &json!({
+                "energy": scf.energy(),
+                "residual": scf.residual(),
+                "iterations": scf.iterations(),
+                "converged": scf.converged(),
+                "n_alpha": dims.n_alpha,
+                "n_beta": dims.n_beta,
+                "epsilon": scf.epsilon(),
+            }),
+        )?;
+        fb_io_npy::write_npy(&dir.join("c.npy"), &[n, n], scf.c())?;
+        fb_io_npy::write_npy(&dir.join("d.npy"), &[n, n], scf.d())
+    }
+
+    fn timing(scf: &ScfOutput, shared: &Shared, timing: &mut Value) {
+        let stage_sync = shared.config.scf.as_ref().is_some_and(|t| t.stage_sync);
+        if let (true, Some(stages)) = (stage_sync, scf.meter().stages) {
+            let each: serde_json::Map<String, Value> = (stages.each().iter())
+                .map(|(name, time)| ((*name).to_owned(), json!(time.as_nanos())))
+                .collect();
+            timing["scf_stages"] = json!({ "turns": scf.iterations(), "stages": each });
         }
     }
 }

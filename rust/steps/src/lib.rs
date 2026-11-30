@@ -172,6 +172,31 @@ impl Run {
         self.execute = start.elapsed();
         Ok(())
     }
+
+    /// What the steps of the last execute mode say about themselves, a
+    /// line each, in the DAG's order, for the binary to print after the
+    /// run's times: the ERI's batches, the SCF's energy and its loop's
+    /// times, the localization's functional. Each step's lines are kept
+    /// beside its `Output`. A dry budget has none:
+    ///
+    /// ```
+    /// use fb_core_gpu::budget::Backing;
+    /// use fb_steps::{Config, run};
+    ///
+    /// let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/data"));
+    /// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
+    /// let run = run(Config::parse(text, dir).unwrap(), Backing::Dry).unwrap();
+    /// assert!(run.report().is_empty());
+    /// ```
+    #[must_use]
+    pub fn report(&self) -> Vec<String> {
+        if self.steps.is_empty() {
+            return Vec::new();
+        }
+        steps::reporters(&self.plan)
+            .flat_map(|step| (step.lines)(&self.plan))
+            .collect()
+    }
 }
 
 /// The run of `config`: setup on `backing`, budget mode, and, unless the
