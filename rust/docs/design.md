@@ -12,7 +12,7 @@ answer live in six documents of their own, cited rather than restated:
 |---|---|
 | [`programming_model.md`](programming_model.md) | Steps, the MainBus and the step DAG on rustflow, the `EriManager`, the vocabulary, threads and capabilities |
 | [`memory.md`](memory.md) | The budget, caps and margins, step scratch, the final node, batching |
-| [`gpu_layer.md`](gpu_layer.md) | The C ABI between Rust and the kernels: the launch wrapper, the workspace query, statuses, shared types, the build; the v0.0.4 runtime: streams, events, copies and their `Pending`s, a GPU's handles under its lock |
+| [`gpu_layer.md`](gpu_layer.md) | The C ABI between Rust and the kernels: the launch wrapper, the workspace query, statuses, shared types, the build; the runtime: streams, events, copies and their `Pending`s, a GPU's handles under its lock |
 | [`testing.md`](testing.md) | Contracts, tiers and levels, what runs when, selection, redundancy, regression, fuzzing, sanitizers |
 | [`diagnostics.md`](diagnostics.md) | Timing, logging, errors, panics |
 | [`documentation.md`](documentation.md) | rustdoc, the C header's comments, equations, references, the config reference, the book, diagrams, publishing |
@@ -63,7 +63,7 @@ module's crate, and the questions below are asked of that step.
 
 **A step's contract with the wrapper** is the part no table row holds.
 `run` enqueues and the wrapper syncs, so a step makes no host sync of its
-own but at the three sites [`gpu_layer.md`](gpu_layer.md) ("The v0.0.4
+own but at the three sites [`gpu_layer.md`](gpu_layer.md) ("The
 runtime") names: a solver's flag after its last enqueue, a ring's wait on
 one ring buffer's copy, and a loop's read of its turn's scalars. A step that fans
 out across GPUs, or has streams of its own, joins them before `run`
@@ -93,7 +93,7 @@ how much of the DAG a test covers"). The comparison is one run at the bar
 **Answers.** The host, gpu0 alone, or every GPU, and which library
 surfaces it reaches (BLAS, a solver) and which of the tree's own kernels it
 launches, since that fixes the `-sys` crates it links
-([`gpu_layer.md`](gpu_layer.md), "Layering", "The v0.0.4 runtime").
+([`gpu_layer.md`](gpu_layer.md), "Layering", "The runtime").
 
 **Recorded.** `Step::placement` and the locks `mem_budget` declares; the
 `-sys` dependencies in `Cargo.toml`.

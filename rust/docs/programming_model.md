@@ -39,9 +39,8 @@ whatever room the DAG leaves.
 
 ## Steps on rustflow
 
-The layer is `fb-core-gpu`'s `flow` module, over its `budget` and `device`,
-the design the v0.0.4 prototype was built to try; its streams, locks and
-handles are [`gpu_layer.md`](gpu_layer.md)'s, "The v0.0.4 runtime".
+The layer is `fb-core-gpu`'s `flow` module, over its `budget` and `device`;
+its streams, locks and handles are [`gpu_layer.md`](gpu_layer.md)'s, "The runtime".
 
 **A step is one config table, one slot, `mem_budget` and `run`.** A
 `Step` is a unit struct named by value. Its `Output` is what outlives its
@@ -87,7 +86,7 @@ cannot skip:
 6. Release the locks.
 
 A step's streams are `ForkStream`s ([`gpu_layer.md`](gpu_layer.md), "The
-v0.0.4 runtime"), so its `run` orders them against each other and the
+runtime"), so its `run` orders them against each other and the
 GPU's stream with the same fork and join.
 
 So a finished node is finished device work, and the edges order
@@ -187,7 +186,7 @@ stays in its module's crate.
   square root, a `dgmm` and a `gemm` on gpu0's guarded stream, with no
   event, its eigenvectors and work buffer in its device scratch; it reads
   the solver's flag on the host after its last enqueue
-  ([`gpu_layer.md`](gpu_layer.md), "The v0.0.4 runtime").
+  ([`gpu_layer.md`](gpu_layer.md), "The runtime").
 - **The SCF is one all-GPU step whose loop is plain code in `run`.** Each
   iteration is the `EriManager`'s `build_jk` over a factor of the carried
   density (its occupied orbitals, or on a fresh run's first pass the
@@ -354,7 +353,7 @@ beside the code, on the items' rustdoc pages, each with its figures
   resident moves J and K only through where the aux batches are cut,
   rounding of the aux sum's order.
 - **The build is Schwarz-screened.** `[eri] schwarz_threshold`, 1e-12 by
-  default (the old path's) and at least 0, drops a shell pair whose
+  default and at least 0, drops a shell pair whose
   summed record bounds are under it: the pair has no cells and its
   columns of B are zero, and every other column is the unscreened one.
   B and the ring stay at the unscreened bound `Dims` gives
@@ -410,7 +409,7 @@ The prototype's numbers, of the design `fb-steps` ports: 4× RTX A6000
 cc-pVDZ-JKFIT. They are measurements, not bars; the steps' tests hold the
 energies ([`testing.md`](testing.md), "The steps' tests"). Since then the
 SCF's first pass is from the guess's factor, not from D, and on CUDA K's
-update is a syrk ([`gpu_layer.md`](gpu_layer.md), "The v0.0.4 runtime"),
+update is a syrk ([`gpu_layer.md`](gpu_layer.md), "The runtime"),
 so the `scf` column is an upper bound on today's.
 
 **The glycine chains on 1, 2 and 4 GPUs.** 19 iterations every time, at
@@ -523,7 +522,7 @@ time per iteration, each run listed.
 
 ### Vocabulary
 
-Each word below means one thing in the v0.0.4 layer's sections of these
+Each word below means one thing in the step layer's sections of these
 documents.
 
 **The calculation**
@@ -753,7 +752,7 @@ launches safely beside the bindings, over `fb_core_gpu::device`'s stream and
 slices, each call uploading the indices its kernel trusts itself; the
 recipes' safe calls are `fb_core_gpu::device`'s, which calls
 `fb-recipes-sys`'s bindings itself ([`gpu_layer.md`](gpu_layer.md), "The
-v0.0.4 runtime"). There
+runtime"). There
 was a third tier, the method crates, whose `unsafe` was a direct call into
 their kernels' launchers, the BLAS or the solver; each such call has moved
 into a safe wrapper in the core and binding crates, and a method crate that
@@ -790,7 +789,7 @@ status through `fb_core_gpu::device::launch_status`; the recipes' launches are
 `GpuResources`' methods, on the same terms. The handle workspace, which
 the library keeps beyond any borrow, is handed over by value instead: the
 final node allocates it and `GpuResources::bind_workspace` owns it until
-the handles are destroyed ([`gpu_layer.md`](gpu_layer.md), "The v0.0.4
+the handles are destroyed ([`gpu_layer.md`](gpu_layer.md), "The
 runtime"). Every crate above the core and binding crates has nothing left
 to call raw and forbids `unsafe`: `fb-steps` and `fb-integrals-host`
 among them.

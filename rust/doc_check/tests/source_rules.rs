@@ -35,7 +35,7 @@
 //! - **A GPU's handles take their stream once, before the workspace**: in
 //!   `core/gpu/src/device/`, each `SetStream` of the C ABI is named once, in
 //!   `GpuResources::new`, and the BLAS `SetWorkspace` once, in
-//!   `bind_workspace` (`docs/gpu_layer.md`, "The v0.0.4 runtime").
+//!   `bind_workspace` (`docs/gpu_layer.md`, "The runtime").
 //! - **A test that trips a contract is debug-only exactly when the
 //!   contract is**: a `#[should_panic(expected = …)]` whose text is a
 //!   `#[debug_requires]`, `#[debug_ensures]` or `#[debug_invariant]`
@@ -646,13 +646,13 @@ fn a_library_triangular_solve_is_found_by_its_name() {
     assert!(library_triangular_solves("a.rs", good).is_empty());
 }
 
-// ------------------------------------- a v0.0.4 handle's stream, set once
+// ----------------------------------- a runtime handle's stream, set once
 
-/// The v0.0.4 layer's handle calls that must each sit in one function of
+/// The step layer's handle calls that must each sit in one function of
 /// `GpuResources`: the two `SetStream`s in `new`, before any workspace can
 /// be bound, and the BLAS `SetWorkspace` in `bind_workspace`, which runs
 /// once. A `SetStream` after the bind resets cuBLAS's handle to its own
-/// workspace (`docs/gpu_layer.md`, "The v0.0.4 runtime").
+/// workspace (`docs/gpu_layer.md`, "The runtime").
 const HANDLE_CALLS: [(&str, &str); 3] = [
     ("wwr_blas_set_stream", "new"),
     ("wwr_solver_dn_set_stream", "new"),
@@ -704,7 +704,7 @@ fn a_gpus_handles_take_their_stream_once_before_the_workspace() {
     let failures = misplaced_handle_calls(&workspace_sources());
     assert!(
         failures.is_empty(),
-        "{} handle call(s) out of place (docs/gpu_layer.md, \"The v0.0.4 runtime\"):\n{}",
+        "{} handle call(s) out of place (docs/gpu_layer.md, \"The runtime\"):\n{}",
         failures.len(),
         failures.join("\n")
     );

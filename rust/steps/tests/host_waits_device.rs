@@ -1,6 +1,6 @@
 //! The host waits of the chain on a card (tier 4): each read of several
 //! copies at once is one host wait, counted by `sync_meter`
-//! (`docs/gpu_layer.md`, "The v0.0.4 runtime").
+//! (`docs/gpu_layer.md`, "The runtime").
 //!
 //! The SCF loop's count is exact, by its sites: each iteration makes one
 //! turn read (its energy, residual and two flags, three copies) and one

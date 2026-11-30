@@ -67,7 +67,7 @@ const ALLOCATIONS: &[(&str, usize, &str)] = &[
     (
         "core/gpu/src/budget/ledger.rs",
         1,
-        "the budget DAG's final node refusing a plan over its caps, the v0.0.4 layer's admission (docs/memory.md, \"The final node\")",
+        "the budget DAG's final node refusing a plan over its caps, the step layer's admission (docs/memory.md, \"The final node\")",
     ),
     (
         "core/host/src/error_handling.rs",

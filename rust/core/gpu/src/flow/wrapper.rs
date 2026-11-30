@@ -249,7 +249,7 @@ pub(crate) fn acquire<'a, B: Bus>(
 /// release began.
 #[allow(
     clippy::disallowed_methods,
-    reason = "the step wrapper's sync after `run`, one per GPU, the v0.0.4 layer's edge (docs/programming_model.md, \"Steps on rustflow\")"
+    reason = "the step wrapper's sync after `run`, one per GPU, the step layer's edge (docs/programming_model.md, \"Steps on rustflow\")"
 )]
 pub(crate) fn release(streams: &StepStreams, held: Held<'_>) -> (Status, Instant) {
     let mut status = Ok(());

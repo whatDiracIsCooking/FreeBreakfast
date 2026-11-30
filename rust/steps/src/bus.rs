@@ -413,7 +413,7 @@ pub struct EriTable {
     /// The Schwarz screen's threshold: a shell pair whose bound, the sum of
     /// its records' dressed Schwarz bounds, is under it is skipped in B's
     /// build, its columns left zero. At least 0, and 0 screens nothing.
-    /// Default 1e-12, the old path's.
+    /// Default 1e-12.
     #[serde(default = "default_schwarz_threshold")]
     pub schwarz_threshold: f64,
     /// Where the table was set, `<file>:<line>`: its own line.

@@ -1,4 +1,4 @@
-//! The flow, device-free: v0.0.4's `tests/core.rs` cases that run a DAG.
+//! The flow, device-free: the cases that run a DAG.
 //! Five fake steps over a small bus on the plain heap ([`Backing::Host`])
 //! and no GPU: `a`; `b` and `c`, which read `a`; `d`, which reads `b` and
 //! `c`; and `e`, which reads nothing. What each does comes from the bus,

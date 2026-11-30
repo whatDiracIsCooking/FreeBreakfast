@@ -27,7 +27,7 @@
 //! then enqueues `L`, the turn's orbitals `T = C_b U`, and the sort key,
 //! the diagonal of `G = Uᵀ diag(ε_b) U`, and reads `L`, G and T on the host
 //! through their downloads, joined in one `Pending`: the loop's turn read
-//! (`docs/gpu_layer.md`, "The v0.0.4 runtime"). Converged when a sweep
+//! (`docs/gpu_layer.md`, "The runtime"). Converged when a sweep
 //! moves `L` by less than `functional_tolerance`; one orbital has no pair
 //! and stops after turn 0.
 //!
@@ -45,8 +45,8 @@
 //! Roothaan matrix ([`ScfOutput::fock`](crate::ScfOutput::fock)) is `Fc`
 //! in both occupied diagonal blocks, so within each block `Uᵀ diag(ε_b) U`
 //! is that matrix's `⟨i|F|i⟩`, to the residual's order, with no product
-//! over F. It is also the order the C++ step and the old path's test held
-//! the open shell to, `Σ_k (C_bᵀ S C_local)_ki² ε_k`;
+//! over F. It is also the order the C++ step holds the open shell to,
+//! `Σ_k (C_bᵀ S C_local)_ki² ε_k`;
 //! `open_localization_reference.py` sorts by nothing, its test matching
 //! orbitals one to one.
 //!
@@ -570,7 +570,7 @@ impl Report for LocalizationStep {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    //! The sweep body at the old crate's fixtures' bar (tier 4): PySCF's
+    //! The sweep body at its fixtures' bar (tier 4): PySCF's
     //! RHF S and occupied C of water (five orbitals, the schedule's
     //! padding) and borane (four) in cc-pVDZ, and PySCF's Pipek-Mezey of
     //! them over Mulliken populations at both exponents, `tests/data/pm_*.npy`,
@@ -578,7 +578,7 @@ pub(crate) mod tests {
     //! A probe step on the MainBus uploads them and calls
     //! [`localize_block`], as [`LocalizationStep`] does with the SCF's.
     //!
-    //! **The bars, by analysis, one run** (the old crate's): L before
+    //! **The bars, by analysis, one run**: L before
     //! `1e-12` relative, `n_ao ε` on each population through a power of at
     //! most 4 and a sum of at most 15 terms, two decades over; L after
     //! `2e-12` absolute, both codes within their own last change of the

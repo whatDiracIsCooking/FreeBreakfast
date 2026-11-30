@@ -1,6 +1,6 @@
 //! The device-free tests: the ledger on the plain heap ([`Backing::Host`]),
-//! from v0.0.4's `tests/core.rs` with the steps' budget calls made
-//! directly, since the step DAG is not in this module.
+//! with the steps' budget calls made directly, since the step DAG is not in
+//! this module.
 //!
 //! Five fake steps: `a`; `b` and `c`, which read `a`; `d`, which reads
 //! `b` and `c`; and `e`, which reads nothing and so is ordered against no

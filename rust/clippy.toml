@@ -2,7 +2,7 @@
 # core/gpu/src/flow/fan_out.rs is the module with the allow (docs/programming_model.md, "Capabilities are enforced by
 # lints"). rustflow's executor spawns its own workers, out of clippy's sight;
 # the workspace graph holds it to fb-core-gpu (doc_check's
-# workspace_graph.rs).
+# thread_pools.rs).
 #
 # The wwr-sys entries are the GPU rules (docs/rules.md): a kernel launch goes
 # through its kernel library's C wrapper, managed memory is not used, and

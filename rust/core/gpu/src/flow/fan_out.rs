@@ -1,5 +1,5 @@
 //! An all-GPU step's inner work: one scoped thread per GPU, joined before
-//! it returns. The one place the v0.0.4 layer spawns
+//! it returns. The one place the step layer spawns
 //! (`docs/programming_model.md`, "CPU workers").
 
 use fb_core::error_handling::Result;

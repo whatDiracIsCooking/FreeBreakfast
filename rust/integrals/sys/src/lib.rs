@@ -16,9 +16,9 @@
 //! | `mmd_records(stream, n_rec, src, perm, out)` | [`fb_mmd_records`]`(stream, n_rec, src, out)`, record r the host's record r; the safe call is [`mmd_records`] |
 //! | `mmd_bound`, the undressed Schwarz bound | nothing: no reader here wanted it, and its launcher and `pair_bound` units are not carried |
 //! | `ordered_pair_bound` | [`fb_ordered_pair_bound`]; the safe call is [`record_bound`] |
-//! | `overlap_class`, `kinetic_class`, `potential_en_class` and `NucleiView` (`src/molecule`) | nothing: the v0.0.4 layer forms S, T and V on the host (`fb-integrals-host`), and the forked launchers nothing called are not carried |
+//! | `overlap_class`, `kinetic_class`, `potential_en_class` and `NucleiView` (`src/molecule`) | nothing: the step layer forms S, T and V on the host (`fb-integrals-host`), and the forked launchers nothing called are not carried |
 //! | `kRecordBoundMaxMomentum` | [`FB_RECORD_BOUND_MAX_MOMENTUM`] |
-//! | `metric_class` (`src/integrals/eri/density_fitting/metric`), `kMetricMaxMomentum`, `kMetricRecordFields`, `kMetricPairFields` | nothing: the v0.0.4 layer forms the metric on the host (`fb-integrals-host`), and its launcher and units are not carried |
+//! | `metric_class` (`src/integrals/eri/density_fitting/metric`), `kMetricMaxMomentum`, `kMetricRecordFields`, `kMetricPairFields` | nothing: the step layer forms the metric on the host (`fb-integrals-host`), and its launcher and units are not carried |
 //! | `three_center_class(stream, la, lb, lp, n_bra_rec, bra, …)`, `three_center_symmetrize` (`.../three_center`) | nothing: the square tensor is not built (#1721), and its kernels and launchers are not carried (#1725) |
 //! | nothing: the C++ (mn\|P) is square and Cartesian in the bra | [`fb_three_center_spherical_class`], rust/'s own launcher over FelizJueves's packed, fully spherical `ssperi3<la, lb, lP>` (#745), each cell's (μν\|Q) block at its destination column, spherical in all three indices, and [`FB_THREE_CENTER_PACKED_CELL_FIELDS`]; the safe call is [`three_center_spherical_class`] |
 //! | `kThreeCenterMaxMomentum`, `kThreeCenterAuxMaxMomentum` | [`FB_THREE_CENTER_MAX_MOMENTUM`], [`FB_THREE_CENTER_AUX_MAX_MOMENTUM`] |
@@ -32,7 +32,7 @@
 //! **The safe layer.** What a caller uses (`docs/gpu_layer.md`, "The safe
 //! wrapper"), beside the generated bindings rather than in a crate of its
 //! own, since this crate is already where the library's `unsafe` lives.
-//! Each call is the v0.0.4 layer's, over `fb_core_gpu::device`'s stream and
+//! Each call is the step layer's, over `fb_core_gpu::device`'s stream and
 //! slices, every length a contract, and every index a kernel follows
 //! handed in on the host, checked inside what it indexes and uploaded by
 //! the call itself before the launch, so no device table a caller could

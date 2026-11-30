@@ -1,6 +1,6 @@
 [package]
 name = "fb-steps"
-description = "steps: the v0.0.4 layer's MainBus (the config, setup, the dimensions counted without building an array) and every step's mem_budget and run, in one crate so the bus names every Output; and the free-breakfast binary"
+description = "steps: the step layer's MainBus (the config, setup, the dimensions counted without building an array) and every step's mem_budget and run, in one crate so the bus names every Output; and the free-breakfast binary"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -59,7 +59,7 @@ harness = false
 
 [dev-dependencies]
 # The written scf.json read back exactly, as a correctly rounding reader
-# (Python's json, NumPy) reads it; and the old path's recorded energies
+# (Python's json, NumPy) reads it; and the recorded energies
 # (`recorded_device.rs`).
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 # The step-end sync's negative control (`controls_device.rs`).

@@ -1,5 +1,5 @@
-//! Two rules of the register (`docs/rules.md`) on `fb_core_gpu::device`'s
-//! v0.0.4 runtime (`docs/gpu_layer.md`, "The v0.0.4 runtime") that a scan
+//! Two rules of the register (`docs/rules.md`) on `fb_core_gpu::device`,
+//! the runtime (`docs/gpu_layer.md`, "The runtime") that a scan
 //! of its two sources holds, each failing with the file and line of every
 //! departure:
 //!
@@ -377,7 +377,7 @@ fn every_device_call_makes_its_streams_device_current() {
     }
     assert!(
         failures.is_empty(),
-        "{} device call(s) with no ScopedDevice guard (docs/gpu_layer.md, \"The v0.0.4 \
+        "{} device call(s) with no ScopedDevice guard (docs/gpu_layer.md, \"The \
          runtime\"):\n{}",
         failures.len(),
         failures.join("\n")
@@ -392,7 +392,7 @@ fn every_solver_call_repeats_its_size_query() {
     assert!(
         failures.is_empty(),
         "{} solver call(s) departing from the size-query rule (docs/gpu_layer.md, \"The \
-         v0.0.4 runtime\"):\n{}",
+         runtime\"):\n{}",
         failures.len(),
         failures.join("\n")
     );

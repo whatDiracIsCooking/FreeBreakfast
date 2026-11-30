@@ -2,10 +2,9 @@
 
 `fb_core_gpu::budget`, over `fb_core::pack` and `fb_core_gpu::device`, counts what
 each step allocates, as it allocates it, against a cap per kind, and packs
-the steps' scratch by the DAG: the design the v0.0.4 prototype was built to
-try. A step's `mem_budget` allocates; its `run` is given no `Budget` and
-allocates nothing ([`programming_model.md`](programming_model.md), "Steps
-on rustflow").
+the steps' scratch by the DAG. A step's `mem_budget` allocates; its `run`
+is given no `Budget` and allocates nothing
+([`programming_model.md`](programming_model.md), "Steps on rustflow").
 
 ## The budget
 
@@ -122,7 +121,7 @@ uninitialised.
 
 **The host end of a copy is held by the copy's `Pending`.** `PinnedBuf`,
 `HeapSlab` and a lease's `PinnedScratch` implement `fb_core_gpu::device::HostSlice`
-([`gpu_layer.md`](gpu_layer.md), "The v0.0.4 runtime"), and are slices on
+([`gpu_layer.md`](gpu_layer.md), "The runtime"), and are slices on
 the host too. A copy takes one by value and returns a `Pending` holding it
 until its wait on the event recorded after the copy, so the host cannot
 touch the bytes meanwhile. Only a host end has one: device buffers are

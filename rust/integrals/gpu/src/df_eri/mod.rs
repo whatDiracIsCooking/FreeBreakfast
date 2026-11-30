@@ -10,8 +10,7 @@
 //! [`EriManager`], B's build on [`EriManager::build`], a J/K pass on
 //! [`EriManager::build_jk`]. The model's contract is
 //! `docs/programming_model.md`, "The EriManager"; the streams' and events'
-//! rules are `docs/gpu_layer.md`, "The v0.0.4 runtime". Ported from the
-//! prototype's `src/steps/eri.rs`.
+//! rules are `docs/gpu_layer.md`, "The runtime".
 //!
 //! - [`EriDims`]: the dimensions the manager is sized from, counted by
 //!   [`EriDims::count`] over [`for_each_pair`], a walk that builds no
@@ -63,7 +62,7 @@ macro_rules! ring_wait {
     ($e:expr) => {{
         #[allow(
             clippy::disallowed_methods,
-            reason = "a manager's ring waits on one ring buffer's copy before it reads or rewrites that ring buffer's host end (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
+            reason = "a manager's ring waits on one ring buffer's copy before it reads or rewrites that ring buffer's host end (docs/gpu_layer.md, \"The runtime\")"
         )]
         let host = $e.sync();
         host
@@ -75,7 +74,7 @@ macro_rules! stage_wait {
     ($gpu:expr) => {{
         #[allow(
             clippy::disallowed_methods,
-            reason = "[scf] stage_sync, a measurement off by default, syncs a GPU's stream where a stage of the turn ends, so the stage's time is the device's (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
+            reason = "[scf] stage_sync, a measurement off by default, syncs a GPU's stream where a stage of the turn ends, so the stage's time is the device's (docs/gpu_layer.md, \"The runtime\")"
         )]
         let status = $gpu.stream().sync();
         status

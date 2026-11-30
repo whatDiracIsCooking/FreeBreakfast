@@ -61,7 +61,7 @@ const POOL_CRATES: &[(&str, &str)] = &[
     ),
     (
         "rustflow",
-        "an executor with work-stealing threads of its own: the v0.0.4 layer's",
+        "an executor with work-stealing threads of its own: the step layer's",
     ),
 ];
 
@@ -74,8 +74,8 @@ const POOL_CRATES: &[(&str, &str)] = &[
 const RAYON_MEMBER: &str = "fb-integrals-host";
 
 /// The member that may name rustflow: the core that links, whose `flow`
-/// module is the v0.0.4 layer's step DAG, whose executor runs the outer
-/// graph (`docs/programming_model.md`, "CPU workers": "The v0.0.4 layer's
+/// module is the step layer's step DAG, whose executor runs the outer
+/// graph (`docs/programming_model.md`, "CPU workers": "The step layer's
 /// executor"). `flow` re-exports `Executor`, so a crate above it reaches
 /// rustflow, and the crossbeam deque below it, only through it.
 const RUSTFLOW_MEMBER: &str = "fb-core-gpu";

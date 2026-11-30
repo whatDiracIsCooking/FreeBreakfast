@@ -8,7 +8,7 @@ macro_rules! turn_read {
     ($e:expr) => {{
         #[allow(
             clippy::disallowed_methods,
-            reason = "a loop deciding on the host reads its turn's results through their downloads' joined `Pending`, after the turn's last enqueue (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
+            reason = "a loop deciding on the host reads its turn's results through their downloads' joined `Pending`, after the turn's last enqueue (docs/gpu_layer.md, \"The runtime\")"
         )]
         let host = $e.sync();
         host
@@ -23,7 +23,7 @@ macro_rules! solver_flag {
     ($e:expr) => {{
         #[allow(
             clippy::disallowed_methods,
-            reason = "a step reading a solver's flag after its last enqueue (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
+            reason = "a step reading a solver's flag after its last enqueue (docs/gpu_layer.md, \"The runtime\")"
         )]
         let host = $e.sync();
         host

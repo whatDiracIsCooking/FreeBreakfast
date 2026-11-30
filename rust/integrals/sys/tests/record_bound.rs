@@ -1,4 +1,4 @@
-//! The v0.0.4 layer's record bound, `record_bound` (tier 4): on one s
+//! The step layer's record bound, `record_bound` (tier 4): on one s
 //! shell pair of one primitive each, on two centres, the dressed bound is
 //! `sqrt((ab|ab))` of the primitive product, in closed form; a records
 //! slice one field short is refused before anything is enqueued.

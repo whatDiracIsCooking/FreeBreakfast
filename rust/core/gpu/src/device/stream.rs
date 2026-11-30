@@ -391,7 +391,7 @@ impl Stream {
         let start = Instant::now();
         #[allow(
             clippy::disallowed_methods,
-            reason = "the step wrapper's sync after `run`, the v0.0.4 layer's edge (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
+            reason = "the step wrapper's sync after `run`, the step layer's edge (docs/gpu_layer.md, \"The runtime\")"
         )]
         // SAFETY: a live stream.
         let status = unsafe { wwr_sys::wwr_stream_synchronize(self.raw) };
@@ -628,7 +628,7 @@ impl Event {
         let start = Instant::now();
         #[allow(
             clippy::disallowed_methods,
-            reason = "the host's wait on one point of a stream, not all of it (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
+            reason = "the host's wait on one point of a stream, not all of it (docs/gpu_layer.md, \"The runtime\")"
         )]
         // SAFETY: a live event.
         let status = unsafe { wwr_sys::wwr_event_synchronize(self.raw) };

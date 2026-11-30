@@ -135,12 +135,12 @@ pub(crate) fn gpu_build(
     drop(gpu.stream().upload(&mut weights, h_weights)?);
 
     // The factorization's flag, read on the host after the GPU's last
-    // enqueue: the solver-flag site (docs/gpu_layer.md, "The v0.0.4
+    // enqueue: the solver-flag site (docs/gpu_layer.md, "The
     // runtime").
     let h_flag = scratch.pinned(g, sl.h_flag);
     #[allow(
         clippy::disallowed_methods,
-        reason = "a step reading a solver's flag after its last enqueue (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
+        reason = "a step reading a solver's flag after its last enqueue (docs/gpu_layer.md, \"The runtime\")"
     )]
     let h_flag = gpu.stream().download(h_flag, &flag)?.sync()?;
     if h_flag[0] != 0 {

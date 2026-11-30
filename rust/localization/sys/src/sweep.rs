@@ -1,7 +1,7 @@
-//! The Pipek-Mezey launches on the v0.0.4 layer, over `fb_core_gpu::device`'s
+//! The Pipek-Mezey launches on the step layer, over `fb_core_gpu::device`'s
 //! stream and slices: [`pm_populations`], [`pm_schedule`] and
 //! [`pm_sweep`], [`pm_functional`] and [`pm_identity`]
-//! (`docs/gpu_layer.md`, "The v0.0.4 runtime", "The safe wrapper").
+//! (`docs/gpu_layer.md`, "The runtime", "The safe wrapper").
 //!
 //! **Why a launch may trust its indices.** Three launches follow indices
 //! held in device memory. The atoms' AO offsets come in on the host and

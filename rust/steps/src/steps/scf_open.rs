@@ -36,11 +36,10 @@
 //! occupation classes to the residual, and PySCF's own Roothaan matrix
 //! differs from it in the open-open block alone, so the energies are
 //! PySCF's ROHF `mo_energy` class by class, to first order in the
-//! residual; the rotation leaves `D`. The old path computed PySCF's own
-//! matrix's orbitals beside them and kept those when the energies ascend,
-//! a choice the step's one host read after its last enqueue cannot make;
-//! the two sets differ by the convergence error alone. The effective Fock
-//! matrix the step leaves ([`ScfOutput::fock`](crate::ScfOutput::fock)) is
+//! residual; the rotation leaves `D`. Keeping PySCF's own matrix's orbitals
+//! instead when their energies ascend would be a choice the step's one
+//! host read after its last enqueue cannot make; the two sets differ by the
+//! convergence error alone. The effective Fock matrix the step leaves ([`ScfOutput::fock`](crate::ScfOutput::fock)) is
 //! PySCF's, `w = 1/2`, at the densities of the last build.
 //!
 //! [`EriManager::build_jk`]: crate::EriManager::build_jk
@@ -133,7 +132,7 @@ impl<'l> Open<'l> {
     /// written on the host into its pinned tenant, on `gpu`'s stream. The
     /// copy's `Pending` is dropped: its host end is a tenant of the lease,
     /// whose bytes are the step's until the wrapper's step-end sync
-    /// (`docs/gpu_layer.md`, "The v0.0.4 runtime"), and every later read of
+    /// (`docs/gpu_layer.md`, "The runtime"), and every later read of
     /// the identity is on the same stream.
     ///
     /// # Errors
@@ -243,8 +242,7 @@ pub(crate) struct RoothaanScratch<'a, M> {
 /// The Roothaan effective Fock matrix of `Fa` and `Fb` at the densities
 /// `Da` and `Db` (`spin`, with the identity), its open block at
 /// [`OPEN_BLOCK_BETA_WEIGHT`], into `f`, symmetric bit for bit (`A + Aᵀ`),
-/// which the residual's one product needs: the old path's `roothaan fock`,
-/// the same calls in the same order.
+/// which the residual's one product needs.
 pub(crate) fn roothaan_fock<'a, M: DeviceSliceMut<f64> + 'a, S: DeviceSlice<f64>>(
     gpu: &mut GpuResources,
     n: usize,

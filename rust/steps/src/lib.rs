@@ -1,10 +1,8 @@
-//! `steps`: the v0.0.4 layer's MainBus and every step's `mem_budget` and
+//! `steps`: the step layer's MainBus and every step's `mem_budget` and
 //! `run`, in one crate so the bus names every `Output` with no cycle
 //! (`docs/programming_model.md`, "The MainBus and its steps"). Method code
 //! stays in the per-module crates the steps call: the density-fitted ERI's
 //! is `fb-integrals`, whose [`EriManager`] is `eri`'s `Output`.
-//!
-//! Ported from the v0.0.4 prototype's `src/bus.rs` and its steps.
 //!
 //! - [`Config`]: the config file, one table per step family.
 //! - [`MainBus`]: setup ([`MainBus::setup`]), the unbudgeted host phase:
