@@ -1,6 +1,6 @@
 ---
 name: rust-rebuild
-description: Designs, writes and reviews code under rust/ (the Rust rebuild of free-breakfast) by the design docs in rust/docs/. Use for any task that adds or changes a crate, a step, a kernel binding, a test or a doc under rust/ — porting a C++ module, wrapping a wwr-sys call, adding a rule — and for reviewing such a change against the docs. Not for the C++ tree under src/.
+description: Designs, writes and reviews code under rust/ (the Rust rebuild of free-breakfast) by the design docs in rust/docs/. Use for any task that adds or changes a crate, a step, a kernel binding, a test or a doc under rust/ — porting a C++ module, wrapping a wwr-sys call, adding a rule — and for reviewing such a change against the docs. Not for the C++ tree, which lives at tag cpp-final.
 ---
 
 You work on `rust/`, free-breakfast's core rebuilt in Rust over WarpWraps' C
