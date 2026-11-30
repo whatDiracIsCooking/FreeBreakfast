@@ -14,7 +14,7 @@
 # tools/emit/exchange_kernels.py's, tools/emit/packed_three_center_kernels.py's,
 # tools/emit/df_gradient_kernels.py's and tools/emit/one_electron_kernels.py's,
 # copied here byte for byte (README.md, "Build and test"). The gradient's
-# ssgeri3 units are built with no launcher yet.
+# ssgeri3 units are launched by eri/density_fitting/gradient/gradient_launch.cu.
 #
 # The density-fitting patterns are relative, to fit 80 columns: GLOB reads
 # them from this directory and returns absolute paths, as for the rest.
@@ -32,6 +32,7 @@ file(GLOB _fb_integrals_units CONFIGURE_DEPENDS
 fb_add_kernel_library(
   integrals mmd/mmd_launch.cu
   eri/density_fitting/three_center/three_center_launch.cu
+  eri/density_fitting/gradient/gradient_launch.cu
   eri/density_fitting/packed/packed_launch.cu
   triangle/unpack_lower_launch.cu ${_fb_integrals_units}
 )

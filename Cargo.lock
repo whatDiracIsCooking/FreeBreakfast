@@ -304,6 +304,7 @@ dependencies = [
  "fb-integrals-sys",
  "fb-io-basis",
  "fb-io-xyz",
+ "fb-molecule",
  "log",
 ]
 

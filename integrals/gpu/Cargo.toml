@@ -35,3 +35,6 @@ log.workspace = true
 # Water's dimensions, for the layouts' tests and the doctest.
 fb-io-basis.workspace = true
 fb-io-xyz.workspace = true
+# The skew water the three-center gradient's device case moves, atom by
+# atom, for its central difference.
+fb-molecule.workspace = true

@@ -1,0 +1,74 @@
+/* The DF three-center integrals' gradient: the launch wrapper over the fully
+ * spherical ssgeri3<la, lb, lP> kernels, the workspace's own
+ * (tools/emit/df_gradient_kernels.py), its shape that of
+ * cpp-final:src/integrals/eri/density_fitting/gradient/gradient_launch.cu's
+ * Cartesian three_center_gradient_class as three_center.h forks its energy
+ * launcher. gradient_launch.cu defines it; fb_integrals.h includes this, and
+ * devtools/rust-bindings.py reads it into fb-integrals-sys. Plain C: no
+ * templates, no vendor types. */
+#pragma once
+
+#include <stdint.h>
+
+/* wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen). */
+#include "common.h"
+
+#include "fb_launch.h"
+#include "primitive_pair_class_view.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/// The fields of one gradient cell (an AO shell pair crossed with an aux
+/// shell), each a segment of n_cell int32s, in this order: the pair's bra
+/// record range [ab_rec0, ab_rec1) among its class's records, the aux shell's
+/// record range [p_rec0, p_rec1), the bra shell's, the ket shell's and the
+/// aux shell's first spherical function (off_a and off_b among the n_ao,
+/// off_p among the n_aux), and the atoms of the bra, the ket and the aux
+/// shell.
+#define FB_THREE_CENTER_GRADIENT_CELL_FIELDS ((int32_t)10)
+
+/// Adds class (cls->la, cls->lb, lp)'s share of
+/// sum_mnP gamma_mnP d(mn|P)/dR into g, n_atom x 3 at 3 A + k, on stream:
+/// the generated ssgeri3<la, lb, lp>, one thread per cell, each adding its
+/// nine sums (the bra's, the ket's and the aux shell's atom, per axis)
+/// atomically. Each of the three centres is differentiated by its own rule
+/// and none is inferred from the others, so g summed over the atoms is zero
+/// only to the rounding of the adds.
+///
+/// gamma is in real solid harmonics on all three indices, element (m, n, P)
+/// at (m n_ao + n) n_aux + P, n_ao the orbital basis's spherical functions
+/// and n_aux the rows of the aux batch gamma holds, each cell's off_p
+/// relative to that batch. A cell of two distinct shells reads both
+/// gamma_mnP and gamma_nmP, and stands for both orders; a shell's pair with
+/// itself reads its square block once.
+///
+/// The bra records are cls's, read in place: its zeta, p_*, pa_*, pb_*, s,
+/// ea and eb, each cls->n_rec long. aux is FB_THREE_CENTER_AUX_FIELDS
+/// segments of n_aux_rec doubles, and cells
+/// FB_THREE_CENTER_GRADIENT_CELL_FIELDS segments of n_cell int32s, each cell
+/// a shell pair of cls's class with an aux shell of lp, its record ranges
+/// inside [0, cls->n_rec) and [0, n_aux_rec), its spherical blocks inside
+/// gamma and its atoms inside [0, n_atom). g is only added to: it is zeroed
+/// by the caller before the first launch of a sum. Every array is device
+/// memory.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT for a null cls, a null array (one of
+/// cls's thirteen it reads among them), a count not positive (cls->n_rec
+/// among them) or an n_ao and n_aux whose n_ao * n_ao * n_aux does not fit
+/// the kernels' 32-bit index, and FB_LAUNCH_UNSUPPORTED for a class with no
+/// kernel (0 <= la <= lb <= FB_THREE_CENTER_MAX_MOMENTUM with
+/// 0 <= lp <= FB_THREE_CENTER_AUX_MAX_MOMENTUM has one), each enqueueing
+/// nothing; otherwise the launch status. Launch errors only: the kernel's
+/// own faults surface at the next synchronization.
+fb_launch_status fb_three_center_gradient_class(wwr_stream stream,
+                                                const fb_primitive_pair_class_view *cls, int32_t lp,
+                                                int32_t n_aux_rec, const double *aux,
+                                                int32_t n_cell, const int32_t *cells, int32_t n_ao,
+                                                int32_t n_aux, int32_t n_atom, const double *gamma,
+                                                double *g);
+
+#ifdef __cplusplus
+}
+#endif
