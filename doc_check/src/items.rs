@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use crate::{
-    closing, code_only, files_under, is_ident, rust_root, word_at, words, workspace_members,
+    closing, code_only, files_under, is_ident, word_at, words, workspace_members, workspace_root,
 };
 
 /// The crates a path may start with, by name: each workspace member's
@@ -25,7 +25,7 @@ pub type Crates = BTreeMap<String, PathBuf>;
 /// [`workspace_members`] does.
 #[must_use]
 pub fn crates() -> Crates {
-    let root = rust_root();
+    let root = workspace_root();
     let deps: toml::Table = std::fs::read_to_string(root.join("Cargo.toml"))
         .unwrap()
         .parse()

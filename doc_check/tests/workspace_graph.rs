@@ -19,7 +19,7 @@
 #![forbid(unsafe_code)]
 
 use fb_doc_check::graph::{Graph, parse_rules, read_graph, read_sources};
-use fb_doc_check::{holds_unsafe, rust_root, unsafe_list};
+use fb_doc_check::{holds_unsafe, unsafe_list, workspace_root};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Why a member is a crate of its own rather than a module of a neighbour
@@ -143,7 +143,7 @@ const REASONS: &[(&str, Reason)] = &[
     ),
     (
         "fb-doc-check",
-        Reason::Paths("the checks of the text, selected by `rust/docs/` and the READMEs"),
+        Reason::Paths("the checks of the text, selected by `docs/` and the READMEs"),
     ),
 ];
 
@@ -335,8 +335,7 @@ fn check_reasons(
 
 #[test]
 fn every_member_states_the_reason_for_its_boundary() {
-    let root = rust_root();
-    let repo = root.parent().expect("the repository root").to_owned();
+    let root = workspace_root();
     let g = read_graph();
     let doc = std::fs::read_to_string(root.join("docs/programming_model.md"))
         .expect("docs/programming_model.md");
@@ -349,14 +348,14 @@ fn every_member_states_the_reason_for_its_boundary() {
         .filter(|c| c.files.iter().any(|(_, text)| holds_unsafe(text)))
         .map(|c| c.name)
         .collect();
-    let test_py = std::fs::read_to_string(repo.join("devtools/test.py")).expect("devtools/test.py");
+    let test_py = std::fs::read_to_string(root.join("devtools/test.py")).expect("devtools/test.py");
     let paths = parse_rules(&test_py)
         .iter()
         .filter_map(|r| r.target.as_deref())
         .filter_map(|dir| {
             g.members
                 .iter()
-                .find(|(_, (d, _))| format!("rust/{d}/") == dir)
+                .find(|(_, (d, _))| format!("{d}/") == dir)
                 .map(|(n, _)| n.clone())
         })
         .collect();

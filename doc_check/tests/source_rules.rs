@@ -12,7 +12,7 @@
 //!   name it was given matched one case; a name that matches nothing runs
 //!   no test and exits 0 (`docs/testing.md`, "Selecting GPU tiers in
 //!   cargo").
-//! - **No Markdown beside a module**: the only `.md` under `rust/` are the
+//! - **No Markdown beside a module**: the only `.md` in the workspace are the
 //!   workspace's `README.md` and `CLAUDE.md`, the design documents under
 //!   `docs/`, a crate's front page that its `src/lib.rs` includes, and a
 //!   golden's provenance, a `README.md` in a `tests/data/` directory
@@ -26,7 +26,7 @@
 //!   `export_name`, no `pub` `extern` function, and no `cdylib` or
 //!   `staticlib` crate (`docs/gpu_layer.md`, "What the port changes").
 //! - **The library's triangular solves are not called**: no identifier
-//!   under `rust/` starts `wwr_` and holds `trsm`, `potrs` or `getrs`; a
+//!   in the workspace starts `wwr_` and holds `trsm`, `potrs` or `getrs`; a
 //!   triangular solve is `GpuResources::trsm` (`docs/gpu_layer.md`,
 //!   "Layering").
 //! - **The safe wrapper links down**: in a binding crate (a member whose
@@ -50,8 +50,9 @@
 #![forbid(unsafe_code)]
 
 use fb_doc_check::{
-    Attr, attributes, block_end, code_only, files_under, fn_items, is_ident, line_of, rust_root,
-    string_literals, without_comments, word_at, words, workspace_members, workspace_sources,
+    Attr, attributes, block_end, code_only, files_under, fn_items, is_ident, line_of,
+    string_literals, without_comments, word_at, words, workspace_dirs, workspace_members,
+    workspace_root, workspace_sources,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -273,7 +274,7 @@ fn a_rerun_that_reads_only_the_status_is_found() {
 
 // -------------------------------------------------------------- markdown
 
-/// Whether a Markdown file, by its path from `rust/`, is one the docs
+/// Whether a Markdown file, by its path from the workspace root, is one the docs
 /// allow; `front_page` says whether its crate's `src/lib.rs` includes it.
 fn markdown_allowed(rel: &str, front_page: bool) -> bool {
     let parts: Vec<&str> = rel.split('/').collect();
@@ -285,10 +286,16 @@ fn markdown_allowed(rel: &str, front_page: bool) -> bool {
     }
 }
 
-/// The Markdown files under `root` the docs do not allow.
+/// The Markdown files of the workspace under `root` the docs do not allow:
+/// its own directories', and the shared test data's and examples'.
 fn stray_markdown(root: &Path) -> Vec<String> {
     let mut files = BTreeSet::new();
-    files_under(root, &["md"], &mut files);
+    for dir in workspace_dirs()
+        .into_iter()
+        .chain(["tests", "examples", "device_headers"].map(|d| root.join(d)))
+    {
+        files_under(&dir, &["md"], &mut files);
+    }
     files
         .iter()
         .map(|p| p.strip_prefix(root).unwrap_or(p).display().to_string())
@@ -309,7 +316,7 @@ fn stray_markdown(root: &Path) -> Vec<String> {
 
 #[test]
 fn no_markdown_sits_beside_a_module() {
-    let failures = stray_markdown(&rust_root());
+    let failures = stray_markdown(&workspace_root());
     assert!(
         failures.is_empty(),
         "{} Markdown file(s) beside a module:\n{}",
@@ -553,7 +560,7 @@ fn c_library(path: &str, manifest: &str) -> Option<String> {
 
 #[test]
 fn nothing_is_exported_to_c() {
-    let root = rust_root();
+    let root = workspace_root();
     let mut failures: Vec<String> = workspace_sources()
         .iter()
         .flat_map(|(p, s)| exports(p, s))
@@ -627,7 +634,7 @@ fn the_librarys_triangular_solves_are_not_called() {
         .collect();
     assert!(
         failures.is_empty(),
-        "{} library triangular solve(s) named under rust/ (docs/gpu_layer.md, \"Layering\"):\n{}",
+        "{} library triangular solve(s) named in the workspace (docs/gpu_layer.md, \"Layering\"):\n{}",
         failures.len(),
         failures.join("\n")
     );

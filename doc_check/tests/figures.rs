@@ -26,7 +26,7 @@
 
 #![forbid(unsafe_code)]
 
-use fb_doc_check::{rust_root, workspace_members, workspace_sources};
+use fb_doc_check::{workspace_members, workspace_root, workspace_sources};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
@@ -208,7 +208,7 @@ fn shared_failures(figures: &[(String, String)]) -> Vec<String> {
 
 #[test]
 fn every_doc_figure_is_an_inline_svg_a_theme_can_ink() {
-    let root = rust_root();
+    let root = workspace_root();
     let mut files = BTreeSet::new();
     for m in workspace_members() {
         svg_files(&m.join("src"), &mut files);
