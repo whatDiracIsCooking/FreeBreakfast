@@ -35,7 +35,7 @@
 
 #![forbid(unsafe_code)]
 
-use fb_doc_check::{code_only, holds_unsafe, is_ident, unsafe_list};
+use fb_doc_check::{code_only, files_under, holds_unsafe, is_ident, rust_root, unsafe_list};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -645,12 +645,6 @@ fn cross_links(module: &str, cmake: &str) -> Vec<String> {
     failures
 }
 
-/// The workspace root, `rust/`.
-fn rust_root() -> PathBuf {
-    let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
-    root.canonicalize().unwrap_or(root)
-}
-
 /// The workspace's package graph, read with `guppy`, under `--locked` as
 /// every cargo call of the gates is, so the test never rewrites
 /// `Cargo.lock`.
@@ -707,8 +701,8 @@ fn read_sources(root: &Path, g: &Graph) -> Vec<Sources> {
     g.members
         .iter()
         .map(|(name, (dir, _))| {
-            let mut paths = Vec::new();
-            rust_files(&root.join(dir).join("src"), &mut paths);
+            let mut paths = BTreeSet::new();
+            files_under(&root.join(dir).join("src"), &["rs"], &mut paths);
             let files = paths
                 .iter()
                 .map(|p| {
@@ -780,22 +774,6 @@ fn the_path_rules_match_the_layout() {
         failures.extend(cross_links(module, &cmake));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-/// Every `.rs` under `dir`.
-fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut entries: Vec<PathBuf> = entries.map(|e| e.unwrap().path()).collect();
-    entries.sort();
-    for e in entries {
-        if e.is_dir() {
-            rust_files(&e, out);
-        } else if e.extension().is_some_and(|x| x == "rs") {
-            out.push(e);
-        }
-    }
 }
 
 /// A graph from `(package, its dependencies)` pairs, every package a member
@@ -1219,13 +1197,9 @@ fn named_in(source: &str) -> String {
 /// [`named_in`] of every `.rs` under each of `dirs`, or of `dirs`
 /// themselves when they are files.
 fn code_under(dirs: &[PathBuf]) -> String {
-    let mut paths = Vec::new();
+    let mut paths = BTreeSet::new();
     for d in dirs {
-        if d.is_file() {
-            paths.push(d.clone());
-        } else {
-            rust_files(d, &mut paths);
-        }
+        files_under(d, &["rs"], &mut paths);
     }
     paths
         .iter()

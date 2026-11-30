@@ -49,7 +49,8 @@
 #![forbid(unsafe_code)]
 
 use fb_doc_check::{
-    attributes, code_only, is_ident, line_of, string_literals, words, workspace_sources,
+    attributes, closing, code_only, fn_items, is_ident, is_test_path, line_of, string_literals,
+    test_modules, words, workspace_sources,
 };
 
 /// The phrase every hand-written restatement used, matched
@@ -89,8 +90,12 @@ fn normal(text: &str) -> String {
 /// item whose doc comment holds one of its own contracts' messages.
 fn restated(path: &str, source: &str) -> Vec<String> {
     let lines: Vec<&str> = source.lines().collect();
-    let code = code_only(source);
-    let code: Vec<&str> = code.lines().collect();
+    let blanked = code_only(source);
+    let code: Vec<&str> = blanked.lines().collect();
+    // Where each line starts in `blanked`.
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(blanked.match_indices('\n').map(|(j, _)| j + 1))
+        .collect();
     let mut failures = Vec::new();
     // The current item's doc text, and its contracts' messages.
     let mut doc = String::new();
@@ -114,20 +119,8 @@ fn restated(path: &str, source: &str) -> Vec<String> {
         if let Some(after) = t.strip_prefix("#[") {
             // One attribute, to its closing bracket, which may be lines on.
             let start = i;
-            let mut depth = 0i32;
-            loop {
-                for c in code.get(i).copied().unwrap_or("").chars() {
-                    match c {
-                        '[' | '(' | '{' => depth += 1,
-                        ']' | ')' | '}' => depth -= 1,
-                        _ => {}
-                    }
-                }
-                i += 1;
-                if depth <= 0 || i >= lines.len() {
-                    break;
-                }
-            }
+            let open = starts[i] + code[i].find('[').unwrap_or(0);
+            i = closing(&blanked, open + 1).map_or(lines.len(), |close| line_of(&blanked, close));
             let attr = lines[start..i].join("\n");
             let name: String = after
                 .bytes()
@@ -205,36 +198,6 @@ fn unmarked(path: &str, source: &str) -> Vec<String> {
     failures
 }
 
-/// Whether `path` is a test target's or a test module's file, by the
-/// tree's layout: under a `tests/`, `benches/` or `examples/` directory,
-/// or a `tests.rs` or `*_tests.rs` module.
-fn test_file(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    path.split('/')
-        .any(|d| matches!(d, "tests" | "benches" | "examples"))
-        || name == "tests.rs"
-        || name.ends_with("_tests.rs")
-}
-
-/// The byte index of the bracket closing the one opening at `open` in
-/// `b`, counting `(`, `[` and `{` alike, or `b.len()`.
-fn closing(b: &[u8], open: usize) -> usize {
-    let mut depth = 0i32;
-    for (j, &c) in b.iter().enumerate().skip(open) {
-        match c {
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' | b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return j;
-                }
-            }
-            _ => {}
-        }
-    }
-    b.len()
-}
-
 /// The byte spans of `code`'s top-level comma-separated parts, each
 /// trimmed as `text` reads, an empty part (a trailing comma) dropped. The
 /// commas are read from `code` (`code_only`), so one in a string splits
@@ -269,53 +232,6 @@ fn top_level_args(code: &str, text: &str) -> Vec<(usize, usize)> {
     out
 }
 
-/// The identifiers of `code` with their byte offsets, numbers left out.
-fn idents(code: &str) -> Vec<(usize, &str)> {
-    words(code)
-        .into_iter()
-        .filter(|(_, w)| !w.as_bytes()[0].is_ascii_digit())
-        .collect()
-}
-
-/// The byte spans of the `#[cfg(test)]` modules of one file (any `cfg`
-/// naming `test` and not negating it, on a `mod` with a body), or the whole
-/// file under an inner `#![cfg(test)]`.
-fn test_modules(code: &str) -> Vec<(usize, usize)> {
-    let b = code.as_bytes();
-    let attrs = attributes(code);
-    let mut out = Vec::new();
-    for (k, a) in attrs.iter().enumerate() {
-        let names = idents(&code[a.start..a.end]);
-        let names_test = names.iter().any(|(_, w)| *w == "test");
-        if a.name != "cfg" || !names_test || names.iter().any(|(_, w)| *w == "not") {
-            continue;
-        }
-        if a.inner {
-            return vec![(0, b.len())];
-        }
-        // The item after this attribute and any that follow it.
-        let mut rest = a.end;
-        for next in &attrs[k + 1..] {
-            if code[rest..next.start].trim().is_empty() {
-                rest = next.end;
-            } else {
-                break;
-            }
-        }
-        let is_mod = idents(&code[rest..])
-            .iter()
-            .take(3)
-            .any(|(_, w)| *w == "mod");
-        let Some(brace) = code[rest..].find(['{', ';']).map(|j| rest + j) else {
-            continue;
-        };
-        if is_mod && b[brace] == b'{' {
-            out.push((rest, closing(b, brace)));
-        }
-    }
-    out
-}
-
 /// The words a condition may hold that are no parameter: keywords and
 /// literals.
 const CONDITION_WORDS: [&str; 6] = ["as", "true", "false", "self", "Self", "crate"];
@@ -337,7 +253,7 @@ struct Leading {
 /// aside.
 fn only_params(cond: &str, params: &[&str]) -> bool {
     let cb = cond.as_bytes();
-    idents(cond).iter().all(|&(j, w)| {
+    words(cond).iter().all(|&(j, w)| {
         let before = cond[..j].trim_end();
         let after = cond[j + w.len()..].trim_start();
         params.contains(&w)
@@ -349,6 +265,7 @@ fn only_params(cond: &str, params: &[&str]) -> bool {
             || after.starts_with("::")
             || after.starts_with('!')
             || is_primitive(w)
+            || cb[j].is_ascii_digit()
     })
 }
 
@@ -367,14 +284,14 @@ fn only_a_panic(body: &str) -> bool {
         return false;
     }
     let open = t.len() - after.len();
-    let close = closing(t.as_bytes(), open);
+    let close = closing(t, open + 1).unwrap_or(t.len());
     matches!(t[close + 1..].trim(), "" | ";")
 }
 
 /// One function of a file: its name, whether it is checked as a public
 /// function (`pub`, not `pub(crate)`, not `const`), its parameters, and its
 /// body's braces, or `None` when it has none.
-struct FnItem<'a> {
+struct Function<'a> {
     name: &'a str,
     public: bool,
     params: Vec<&'a str>,
@@ -382,53 +299,35 @@ struct FnItem<'a> {
 }
 
 /// The functions of one file (`code_only`) outside `skipped`.
-fn functions<'a>(code: &'a str, skipped: &[(usize, usize)]) -> Vec<FnItem<'a>> {
-    let b = code.as_bytes();
-    let words = idents(code);
-    let mut out = Vec::new();
-    for (k, &(at, w)) in words.iter().enumerate() {
-        if w != "fn" || skipped.iter().any(|&(s, e)| s <= at && at < e) {
-            continue;
-        }
-        // `pub fn`, `pub unsafe fn`, …, not `pub(crate)` nor `const`.
-        let head = code[..at]
-            .rfind(['\n', ';', '{', '}', ']'])
-            .map_or(0, |p| p + 1);
-        let vis: Vec<&str> = code[head..at].split_whitespace().collect();
-        let public = vis.first() == Some(&"pub") && !vis.contains(&"const");
-        let Some(&(name_at, name)) = words.get(k + 1) else {
-            continue;
-        };
-        // The parameter list, past any generics.
-        let after_name = name_at + name.len();
-        let Some(paren) = code[after_name..].find('(').map(|j| after_name + j) else {
-            continue;
-        };
-        let close = closing(b, paren);
-        let list = &code[paren + 1..close];
-        let params: Vec<&str> = top_level_args(list, list)
-            .iter()
-            .filter_map(|&(s, e)| {
-                let pat = list[s..e].split(':').next().unwrap_or("");
-                idents(pat)
-                    .into_iter()
-                    .map(|(_, w)| w)
-                    .rfind(|w| *w != "mut")
-            })
-            .collect();
-        let body = code[close..]
-            .find(['{', ';'])
-            .map(|j| close + j)
-            .filter(|&open| b[open] == b'{')
-            .map(|open| (open, closing(b, open)));
-        out.push(FnItem {
-            name,
-            public,
-            params,
-            body,
-        });
-    }
-    out
+fn functions<'a>(code: &'a str, skipped: &[(usize, usize)]) -> Vec<Function<'a>> {
+    fn_items(code)
+        .into_iter()
+        .filter(|f| !skipped.iter().any(|&(s, e)| s <= f.at && f.at < e))
+        .map(|f| {
+            // `pub fn`, `pub unsafe fn`, …, not `pub(crate)` nor `const`.
+            let head = code[..f.at]
+                .rfind(['\n', ';', '{', '}', ']'])
+                .map_or(0, |p| p + 1);
+            let vis: Vec<&str> = code[head..f.at].split_whitespace().collect();
+            let list = &code[f.params.0..f.params.1];
+            let params = top_level_args(list, list)
+                .iter()
+                .filter_map(|&(s, e)| {
+                    let pat = list[s..e].split(':').next().unwrap_or("");
+                    words(pat)
+                        .into_iter()
+                        .map(|(_, w)| w)
+                        .rfind(|w| *w != "mut")
+                })
+                .collect();
+            Function {
+                name: f.name,
+                public: vis.first() == Some(&"pub") && !vis.contains(&"const"),
+                params,
+                body: f.body,
+            }
+        })
+        .collect()
 }
 
 /// The function a body (`code_only`, inside its braces) delegates to when
@@ -442,7 +341,7 @@ fn sole_call(body: &str) -> Option<&str> {
     if name.is_empty() || !rest.starts_with('(') {
         return None;
     }
-    let close = closing(rest.as_bytes(), 0);
+    let close = closing(rest, 1).unwrap_or(rest.len());
     matches!(rest[close + 1..].trim(), "" | ";").then_some(name)
 }
 
@@ -479,7 +378,7 @@ fn leading_let<'a>(rest: &'a str, params: &[&str]) -> Option<(&'a str, usize)> {
         return None;
     };
     let expr = &rest[eq + 1..semi];
-    let has_else = idents(expr).iter().any(|(_, w)| *w == "else");
+    let has_else = words(expr).iter().any(|(_, w)| *w == "else");
     let mut names = params.to_vec();
     names.push("unsafe");
     let ok = name.bytes().all(is_ident) && !has_else && only_params(expr, &names);
@@ -500,7 +399,7 @@ fn leading_let<'a>(rest: &'a str, params: &[&str]) -> Option<(&'a str, usize)> {
 /// less. Test files and `#[cfg(test)]` modules are skipped, and so is a
 /// `const fn`, which `#[requires]` cannot carry.
 fn leading_preconditions(path: &str, source: &str) -> Vec<Leading> {
-    if test_file(path) {
+    if is_test_path(path) {
         return Vec::new();
     }
     let code = code_only(source);
@@ -571,7 +470,7 @@ fn leading_preconditions(path: &str, source: &str) -> Vec<Leading> {
                     break;
                 };
                 let cond = &code[i + 2..brace];
-                let shut = closing(b, brace);
+                let shut = closing(&code, brace + 1).unwrap_or(b.len());
                 let tail = code[shut + 1..end].trim_start();
                 let guard = !cond.trim_start().starts_with("let ")
                     && only_a_panic(&code[brace + 1..shut])
@@ -599,7 +498,7 @@ fn leading_preconditions(path: &str, source: &str) -> Vec<Leading> {
             let Some(p) = code[bang..end].find(['(', '[', '{']).map(|j| bang + j) else {
                 break;
             };
-            let q = closing(b, p);
+            let q = closing(&code, p + 1).unwrap_or(b.len());
             let n_cond = if mac == "assert" { 1 } else { 2 };
             let inside = &code[p + 1..q];
             let cond = top_level_args(inside, inside)
@@ -675,7 +574,7 @@ fn leading_failures(found: &[Leading], kept: &[(&str, &str)]) -> Vec<String> {
 fn value_checks(code: &str) -> Vec<(usize, usize)> {
     let b = code.as_bytes();
     let mut out = Vec::new();
-    for (at, w) in idents(code) {
+    for (at, w) in words(code) {
         if !VALUE_CHECKS.contains(&w) || code[..at].trim_end().ends_with('.') {
             continue;
         }
@@ -687,7 +586,7 @@ fn value_checks(code: &str) -> Vec<(usize, usize)> {
             continue;
         }
         let open = code.len() - after.trim_start().len();
-        out.push((at, closing(b, open) + 1));
+        out.push((at, closing(code, open + 1).unwrap_or(b.len()) + 1));
     }
     out
 }
@@ -701,7 +600,7 @@ fn contract_args(code: &str) -> Vec<(usize, usize)> {
         .filter(|a| CONTRACTS.contains(&a.name.as_str()))
         .filter_map(|a| {
             let open = a.start + code[a.start..a.end].find('(')?;
-            Some((open + 1, closing(b, open)))
+            Some((open + 1, closing(code, open + 1).unwrap_or(b.len())))
         })
         .collect()
 }
@@ -731,7 +630,7 @@ fn bare(code: &str, (mut from, mut to): (usize, usize)) -> (usize, usize) {
         let part = &code[from..to];
         from += part.len() - part.trim_start().len();
         to = from + part.trim().len();
-        if to > from && code.as_bytes()[from] == b'(' && closing(code.as_bytes(), from) == to - 1 {
+        if to > from && code.as_bytes()[from] == b'(' && closing(code, from + 1) == Some(to - 1) {
             from += 1;
             to -= 1;
         } else {

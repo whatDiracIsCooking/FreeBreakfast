@@ -22,7 +22,7 @@
 
 #![forbid(unsafe_code)]
 
-use fb_doc_check::{attributes, code_only, is_ident, line_of, words, workspace_sources};
+use fb_doc_check::{attributes, code_only, fn_items, is_ident, line_of, words, workspace_sources};
 
 /// The comment that says what holds a debug contract's bound in release.
 const RELEASE: &str = "// RELEASE:";
@@ -30,23 +30,6 @@ const RELEASE: &str = "// RELEASE:";
 const INTEGERS: [&str; 12] = [
     "usize", "isize", "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64", "i128",
 ];
-
-/// The index one past the bracket that closes the one at `open` in `b`,
-/// counting `open_c` and `close_c` alone, or `b.len()`.
-fn closing(b: &[u8], open: usize, open_c: u8, close_c: u8) -> usize {
-    let mut depth = 0i32;
-    for (j, &c) in b.iter().enumerate().skip(open) {
-        if c == open_c {
-            depth += 1;
-        } else if c == close_c {
-            depth -= 1;
-            if depth == 0 {
-                return j + 1;
-            }
-        }
-    }
-    b.len()
-}
 
 /// The parameters of a parameter list's inside, as each one's name and
 /// type, `self` left out.
@@ -89,50 +72,14 @@ fn unmarked(path: &str, source: &str) -> Vec<String> {
     let code = code_only(source);
     let b = code.as_bytes();
     let attrs = attributes(&code);
-    let ws = words(&code);
     let mut failures = Vec::new();
-    for (k, &(at, w)) in ws.iter().enumerate() {
-        if w != "fn" {
-            continue;
-        }
-        let Some(&(name_at, name)) = ws.get(k + 1) else {
+    for f in fn_items(&code) {
+        let Some((open, close)) = f.body else {
             continue;
         };
-        // The parameter list, past any generics.
-        let mut j = name_at + name.len();
-        while j < b.len() && b[j].is_ascii_whitespace() {
-            j += 1;
-        }
-        if b.get(j) == Some(&b'<') {
-            let mut depth = 0i32;
-            while j < b.len() {
-                match b[j] {
-                    b'<' => depth += 1,
-                    b'>' if b[j - 1] != b'-' => depth -= 1,
-                    _ => {}
-                }
-                j += 1;
-                if depth == 0 {
-                    break;
-                }
-            }
-        }
-        while j < b.len() && b[j].is_ascii_whitespace() {
-            j += 1;
-        }
-        if b.get(j) != Some(&b'(') {
-            continue;
-        }
-        let close = closing(b, j, b'(', b')');
-        let params = parameters(&code[j + 1..close.saturating_sub(1)]);
-        // A declaration or a `fn` type has no body before its `;`.
-        let Some(open) = (close..b.len()).find(|&i| b[i] == b'{' || b[i] == b';') else {
-            continue;
-        };
-        if b[open] == b';' {
-            continue;
-        }
-        let body = &code[open..closing(b, open, b'{', b'}')];
+        let (at, name) = (f.at, f.name);
+        let params = parameters(&code[f.params.0..f.params.1]);
+        let body = &code[open..(close + 1).min(b.len())];
         let bw = words(body);
         let holds_unsafe = bw
             .iter()

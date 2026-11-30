@@ -34,7 +34,9 @@
 
 #![forbid(unsafe_code)]
 
-use fb_doc_check::{attributes, code_only, is_ident, line_of, rust_root, word_at, words};
+use fb_doc_check::{
+    attributes, block_end, closing, code_only, fn_items, line_of, rust_root, word_at, words,
+};
 
 /// The types whose inherent `impl`s the guard rule reads, and the sources
 /// that hold them.
@@ -71,39 +73,6 @@ struct Method<'c> {
     track_caller: bool,
 }
 
-/// The byte just past the `}` closing the `{` at `open`.
-fn closing(b: &[u8], open: usize) -> usize {
-    let mut depth = 0i32;
-    for (j, &c) in b.iter().enumerate().skip(open) {
-        match c {
-            b'{' => depth += 1,
-            b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return j + 1;
-                }
-            }
-            _ => {}
-        }
-    }
-    b.len()
-}
-
-/// The byte of the `)` closing the call or list whose contents start at
-/// `from`, just past its `(`.
-fn args_end(code: &str, from: usize) -> usize {
-    let mut depth = 0i32;
-    for (j, c) in code.bytes().enumerate().skip(from) {
-        match c {
-            b'(' => depth += 1,
-            b')' if depth == 0 => return j,
-            b')' => depth -= 1,
-            _ => {}
-        }
-    }
-    code.len()
-}
-
 /// The methods of every `impl <ty> {` block of `code`, a trait's `impl …
 /// for <ty>` not among them.
 fn methods<'c>(code: &'c str, ty: &str) -> Vec<Method<'c>> {
@@ -120,56 +89,33 @@ fn methods<'c>(code: &'c str, ty: &str) -> Vec<Method<'c>> {
             continue;
         }
         let open = after + code[after..].find('{').unwrap_or(0);
-        let close = closing(b, open);
+        let Some(close) = closing(code, open + 1) else {
+            continue;
+        };
         // The `fn`s at the block's own depth, not a closure's or a nested
         // item's.
-        let mut depth = 0i32;
         let mut prev_end = open + 1;
-        let mut j = open;
-        while j < close {
-            match b[j] {
-                b'{' => depth += 1,
-                b'}' => depth -= 1,
-                c if is_ident(c) && (j == 0 || !is_ident(b[j - 1])) => {
-                    let word = word_at(b, j);
-                    if word == "fn" && depth == 1 {
-                        let name_at =
-                            j + 2 + (code[j + 2..].len() - code[j + 2..].trim_start().len());
-                        let name = word_at(b, name_at);
-                        let paren = name_at + code[name_at..].find('(').unwrap_or(0);
-                        let params_end = args_end(code, paren + 1);
-                        let Some(body) =
-                            (params_end..close).find(|&i| b[i] == b'{' || b[i] == b';')
-                        else {
-                            break;
-                        };
-                        if b[body] == b';' {
-                            j = body + 1;
-                            continue;
-                        }
-                        let end = closing(b, body);
-                        let head = code[..j].rfind('\n').map_or(0, |p| p + 1);
-                        out.push(Method {
-                            name,
-                            at: j,
-                            open: body,
-                            close: end,
-                            params: &code[paren + 1..params_end],
-                            unsafe_fn: code[head..j].split_whitespace().any(|t| t == "unsafe"),
-                            track_caller: attrs.iter().any(|a| {
-                                a.name == "track_caller" && a.start >= prev_end && a.end <= j
-                            }),
-                        });
-                        prev_end = end;
-                        j = end;
-                        continue;
-                    }
-                    j += word.len();
-                    continue;
-                }
-                _ => {}
+        for f in fn_items(code) {
+            let Some((body, end)) = f.body else {
+                continue;
+            };
+            if f.at < open || f.at > close || closing(code, f.at) != Some(close) {
+                continue;
             }
-            j += 1;
+            let end = (end + 1).min(b.len());
+            let head = code[..f.at].rfind('\n').map_or(0, |p| p + 1);
+            out.push(Method {
+                name: f.name,
+                at: f.at,
+                open: body,
+                close: end,
+                params: &code[f.params.0..f.params.1],
+                unsafe_fn: code[head..f.at].split_whitespace().any(|t| t == "unsafe"),
+                track_caller: attrs
+                    .iter()
+                    .any(|a| a.name == "track_caller" && a.start >= prev_end && a.end <= f.at),
+            });
+            prev_end = end;
         }
     }
     out
@@ -178,7 +124,6 @@ fn methods<'c>(code: &'c str, ty: &str) -> Vec<Method<'c>> {
 /// Each `unsafe {` block of `code[from..to]`: the byte of its `unsafe`,
 /// and its contents, trimmed.
 fn unsafe_blocks(code: &str, from: usize, to: usize) -> Vec<(usize, &str)> {
-    let b = code.as_bytes();
     words(&code[from..to])
         .into_iter()
         .filter(|&(_, w)| w == "unsafe")
@@ -187,33 +132,16 @@ fn unsafe_blocks(code: &str, from: usize, to: usize) -> Vec<(usize, &str)> {
             let rest = &code[at + 6..to];
             rest.trim_start().starts_with('{').then(|| {
                 let open = at + 6 + rest.find('{').unwrap_or(0);
-                let close = closing(b, open);
-                (at, code[open + 1..close - 1].trim())
+                let close = closing(code, open + 1).unwrap_or(code.len());
+                (at, code[open + 1..close].trim())
             })
         })
         .collect()
 }
 
-/// The `{` of the innermost block of `code` around byte `at`, searching
-/// back no further than `floor`.
-fn enclosing(code: &str, at: usize, floor: usize) -> usize {
-    let b = code.as_bytes();
-    let mut depth = 0i32;
-    for j in (floor..at).rev() {
-        match b[j] {
-            b'}' => depth += 1,
-            b'{' if depth == 0 => return j,
-            b'{' => depth -= 1,
-            _ => {}
-        }
-    }
-    floor
-}
-
 /// Each named `ScopedDevice` guard bound in `m`'s body: where its `let`
 /// is, and the byte past the block it lives to.
 fn guards(code: &str, m: &Method<'_>) -> Vec<(usize, usize)> {
-    let b = code.as_bytes();
     words(&code[m.open..m.close])
         .into_iter()
         .filter(|&(_, w)| w == "let")
@@ -236,7 +164,7 @@ fn guards(code: &str, m: &Method<'_>) -> Vec<(usize, usize)> {
             ]
             .iter()
             .any(|g| value.starts_with(g));
-            guard.then(|| (at, closing(b, enclosing(code, at, m.open))))
+            guard.then(|| (at, block_end(code, at).map_or(m.close, |c| c + 1)))
         })
         .collect()
 }
@@ -370,7 +298,7 @@ fn solver_departures(path: &str, source: &str, ty: &str) -> (Vec<String>, usize)
                 continue;
             };
             let args_at = asked + ask.len();
-            let args = &code[args_at..args_end(&code, args_at)];
+            let args = &code[args_at..closing(&code, args_at).unwrap_or(code.len())];
             let own = param_names(m.params);
             if let Some(stray) = args.split(',').map(str::trim).find(|a| !own.contains(a)) {
                 fail(
@@ -394,7 +322,7 @@ fn solver_departures(path: &str, source: &str, ty: &str) -> (Vec<String>, usize)
                 .map_or(m.close, |&(u, _)| u);
             let checked = body.find("check_work(").map(|c| m.open + c).filter(|&c| {
                 let from = c + "check_work(".len();
-                let args = &code[from..args_end(&code, from)];
+                let args = &code[from..closing(&code, from).unwrap_or(code.len())];
                 c > asked && !need.is_empty() && args.split(',').any(|a| a.trim() == need)
             });
             match checked {
@@ -409,7 +337,7 @@ fn solver_departures(path: &str, source: &str, ty: &str) -> (Vec<String>, usize)
                     "checks its work buffer after an `unsafe` block: check before anything is enqueued".into(),
                 ),
                 Some(c) => {
-                    let after = &code[args_end(&code, c + "check_work(".len())..m.close];
+                    let after = &code[closing(&code, c + "check_work(".len()).unwrap_or(code.len())..m.close];
                     if !words(after).iter().any(|&(_, x)| x == need) {
                         fail(c, m.name, format!("never uses the query's answer `{need}` after the check"));
                     }
