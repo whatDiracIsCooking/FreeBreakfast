@@ -1,0 +1,31 @@
+[package]
+name = "fb-one-electron-gradients"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The nuclear derivatives of S, T, V, the dipole and the quadrupole, each contracted with a matrix, on rayon"
+
+[lib]
+name = "fb_one_electron_gradients"
+path = "src/lib.rs"
+
+[[bin]]
+name = "one-electron-gradients"
+path = "src/main.rs"
+
+# The rebuild's device-free crates: the basis, the molecule, and the host
+# integrals the derivatives are checked against. None links wwr. contracts
+# and libm are the linked Boys source's (src/boys.rs).
+[dependencies]
+contracts = "0.6.11"
+fb-basis = { path = "../../../rust/basis" }
+fb-core = { path = "../../../rust/core/host" }
+fb-integrals-host = { path = "../../../rust/integrals/host" }
+fb-io-basis = { path = "../../../rust/io/basis" }
+fb-io-xyz = { path = "../../../rust/io/xyz" }
+fb-molecule = { path = "../../../rust/molecule" }
+libm = "0.2.16"
+rayon = "1.12"
+
+[profile.release]
+debug = 1
