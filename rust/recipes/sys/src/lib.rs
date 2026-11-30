@@ -38,13 +38,9 @@ pub use bindings::*;
 use fb_kernel_abi::Backend;
 
 /// Checks that the `libfb_recipes_kernels.so` this process loaded is the one
-/// these bindings describe: its [`fb_recipes_abi_version`] against
-/// [`FB_RECIPES_ABI_VERSION`], and its [`fb_recipes_backend`] against the backend
-/// of the CMake build this crate linked (`docs/gpu_layer.md`, "What the port
-/// changes"). Call it once, before the first launch: a library built for the
-/// other backend, or from another header, otherwise fails at a launch or deep
-/// inside wwr with nothing naming the cause. Needs no device. The comparison
-/// is [`fb_kernel_abi::check`], tested where no library is built.
+/// these bindings describe, [`fb_kernel_abi::check_library`] over its
+/// [`fb_recipes_abi_version`] and [`fb_recipes_backend`]: call it once, before the
+/// first launch. Needs no device.
 ///
 /// # Errors
 ///
@@ -55,7 +51,7 @@ pub fn check_library() -> Result<(), String> {
     // SAFETY: as above.
     let backend = unsafe { fb_recipes_backend() };
     let built_for = const { Backend::named(env!("FB_KERNELS_BACKEND")) };
-    fb_kernel_abi::check(
+    fb_kernel_abi::check_library(
         "recipes",
         (version, backend),
         (FB_RECIPES_ABI_VERSION, built_for),

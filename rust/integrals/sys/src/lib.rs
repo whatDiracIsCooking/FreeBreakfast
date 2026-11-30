@@ -79,13 +79,9 @@ use fb_core::error_handling::Status;
 use fb_kernel_abi::Backend;
 
 /// Checks that the `libfb_integrals_kernels.so` this process loaded is the one
-/// these bindings describe: its [`fb_integrals_abi_version`] against
-/// [`FB_INTEGRALS_ABI_VERSION`], and its [`fb_integrals_backend`] against the backend
-/// of the CMake build this crate linked (`docs/gpu_layer.md`, "What the port
-/// changes"). Call it once, before the first launch: a library built for the
-/// other backend, or from another header, otherwise fails at a launch or deep
-/// inside wwr with nothing naming the cause. Needs no device. The comparison
-/// is [`fb_kernel_abi::check`], tested where no library is built.
+/// these bindings describe, [`fb_kernel_abi::check_library`] over its
+/// [`fb_integrals_abi_version`] and [`fb_integrals_backend`]: call it once, before the
+/// first launch. Needs no device.
 ///
 /// # Errors
 ///
@@ -96,7 +92,7 @@ pub fn check_library() -> Result<(), String> {
     // SAFETY: as above.
     let backend = unsafe { fb_integrals_backend() };
     let built_for = const { Backend::named(env!("FB_KERNELS_BACKEND")) };
-    fb_kernel_abi::check(
+    fb_kernel_abi::check_library(
         "integrals",
         (version, backend),
         (FB_INTEGRALS_ABI_VERSION, built_for),
