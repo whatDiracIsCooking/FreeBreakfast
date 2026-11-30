@@ -241,7 +241,7 @@ RUN cd /tmp && ./cmake-installer.sh --skip-license --prefix=/usr/local && rm cma
 # ============================================================================
 # Stage 4b: rust -- a pinned stable toolchain under /opt/rust
 # ============================================================================
-# What rust/ builds and tests with (rust/README.md, "Build and test"), and the
+# What the workspace builds and tests with (README.md, "Build and test"), and the
 # gates' cargo half. Hand-running rustup inside the container put it in ~/.cargo and ~/.rustup, which live in
 # the writable layer and a `devcontainer.sh rebuild` wipes -- the same reason
 # the TeX tools moved in here (docker/README.md "Rust").
@@ -281,7 +281,7 @@ RUN set -e; \
 # The published stage of this file, and what Dockerfile.{cuda,hip} take as
 # their PARENT_IMAGE.
 #
-# Nothing C++ is prebuilt here: WarpWraps, which rust/'s CMake project builds,
+# Nothing C++ is prebuilt here: WarpWraps, which the CMake project builds,
 # comes from source at configure time, from the deps/WarpWraps submodule. The
 # C++ tree's prebuilt /opt/{spdlog,taskflow,tomlplusplus} went with it; the
 # image at its `cpp-final` tag still carries them.

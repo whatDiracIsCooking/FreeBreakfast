@@ -2,7 +2,7 @@
 
 There are two suites in this repo and they answer different questions:
 
-  rust/         the cargo tests of each workspace member, run by `cargo test`
+  the crates    the cargo tests of each workspace member, run by `cargo test`
                 and the gates' cargo half.
   test/pytest/  this suite -- Python-level checks over the tooling and the
                 generators: validation against a reference implementation,

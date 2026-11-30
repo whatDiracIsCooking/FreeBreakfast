@@ -1,5 +1,5 @@
 # The Python side of a Rust/GPU project: the test runner, the linters and the
-# formatters. There is no Python package here -- the code is rust/'s -- so this
+# formatters. There is no Python package here -- the code is the Rust workspace's -- so this
 # file declares no [build-system] and nothing is installable. Its two halves
 # must stay in sync with devtools/config.sh: `testpaths` and the `slow` marker
 # are what FAST_TEST_ARGS, PREPUSH_PATHS and `test.py nightly` assume exist.
@@ -22,7 +22,7 @@ dev = [
     "pytest-xdist>=3.6",
     "ruff>=0.6",
     "pre-commit>=3.7",
-    # cmake-format / cmake-lint, for rust/'s CMakeLists.txt files, which
+    # cmake-format / cmake-lint, for the CMakeLists.txt files, which
     # define every native target in the tree. Configured by .cmake-format.yaml. Only
     # cmake-lint is used (a commit hook and CI); cmake-format is not part of
     # devtools/format.sh -- cmake-lint covers CMake.
@@ -76,7 +76,7 @@ tools = [
 # commit the result -- never hand-install with `uv pip install`.
 
 [tool.pytest.ini_options]
-# One pytest root: test/pytest/, beside rust/'s cargo tests. The
+# One pytest root: test/pytest/, beside the crates' cargo tests. The
 # hazard the template warns of is a second *config* under test/ -- a stray
 # pytest.ini/conftest.py next to the tests wins over this file for anything run
 # from that directory -- so the config stays here in pyproject and test/pytest/

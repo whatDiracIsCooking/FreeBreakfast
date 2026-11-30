@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate the device Boys routine rust/integrals/kernels/shared/ carries,
+"""Regenerate the device Boys routine integrals/kernels/shared/ carries,
 and, under `--out-root`, the one-electron kernels and the mmd pair bound.
 
 The kernels are FelizJueves's (deps/FelizJueves), emitted here and committed,
@@ -7,11 +7,11 @@ so a build never runs Python. Run this after bumping that submodule:
 
     tools/emit/one_electron_kernels.py
 
-A bare run writes what rust/ carries from this tool and nothing else: the
-Boys routine, under rust/integrals/kernels/shared/, byte for byte the
+A bare run writes what the workspace carries from this tool and nothing else: the
+Boys routine, under integrals/kernels/shared/, byte for byte the
 committed copy (test/pytest/test_emit_defaults.py). `--out-root DIR` writes
 the whole tree under DIR instead, each file at its path relative to the C++
-tree's cpp-final:src/integrals/: the families below that rust/ does
+tree's cpp-final:src/integrals/: the families below that the workspace does
 not carry yet are emitted there, for the C++ tree or for a port to start
 from.
 
@@ -102,8 +102,9 @@ MU_MAX_L = 2
 # shuffle, so their text names neither: any wave32 arch writes the same files.
 ARCH = "sm_86"
 
-# What a bare run writes into: rust/'s copy of the C++ tree's cpp-final:src/integrals/.
-RUST = ROOT / "rust/integrals/kernels"
+# What a bare run writes into: the workspace's copy of the C++ tree's
+# cpp-final:src/integrals/.
+KERNELS = ROOT / "integrals/kernels"
 
 # One directory per family: the overlap S, the kinetic energy T and the
 # electron-nuclear potential V (potential_en). T + V is the core Hamiltonian.
@@ -135,11 +136,11 @@ def main() -> int:
         type=Path,
         help="write the whole tree under this directory, laid out as the C++ "
         "tree's cpp-final:src/integrals/ (default: only the Boys routine, under "
-        "rust/integrals/kernels/)",
+        "integrals/kernels/)",
     )
     out_root = parser.parse_args().out_root
     if out_root is None:
-        write_boys(RUST)
+        write_boys(KERNELS)
         return 0
     root = out_root.resolve()
     arch = by_name(ARCH)

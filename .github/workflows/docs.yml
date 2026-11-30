@@ -1,32 +1,77 @@
-# The rust/ workspace's rustdoc, published to GitHub Pages
-# (rust/docs/documentation.md, "Publishing"). The API lands under /api/ and
+# The workspace's rustdoc, published to GitHub Pages
+# (docs/documentation.md, "Publishing"). The API lands under /api/ and
 # the site root redirects there, which leaves the root to the book once it
 # exists. Two design documents, memory.md and programming_model.md, are
-# rendered by rust/docs/md2html.py into /design/ beside it and linked from the
+# rendered by docs/md2html.py into /design/ beside it and linked from the
 # API index; the .md is the source and no rendered page is tracked.
 #
 # The runner has no CUDA or HIP toolchain, so it has no
 # libwwr_capi_runtime_api.so and no kernel library: FB_RUST_DOC_ONLY=1 tells
-# every build.rs under rust/ to link nothing (rust/capi_dir.rs). rustdoc never
+# every build.rs of the workspace to link nothing (capi_dir.rs). rustdoc never
 # links, so every member documents. Doctests do link, so they stay on the card
 # hosts with the gates' tiers; this job runs none.
 #
-# A PR that touches rust/ builds the pages, under RUSTDOCFLAGS=-D warnings, and
-# deploys nothing: the one server-side check of the rustdoc of the members that
-# link the library, which `lint`'s cargo-lint never documents. A push to main
-# builds and deploys. Not a required check (ci.yml's header names those).
+# A PR that touches the workspace builds the pages, under RUSTDOCFLAGS=-D
+# warnings, and deploys nothing: the one server-side check of the rustdoc of
+# the members that link the library, which `lint`'s cargo-lint never
+# documents. A push to main builds and deploys. Not a required check (ci.yml's
+# header names those). The paths are the workspace's that rustdoc or the
+# design pages read (devtools/test.py's WORKSPACE_PATHS, less the CMake
+# project, the shared device headers, the examples, the tests' data and the
+# Markdown at the root); test/pytest/test_test_py.py holds every member's
+# directory among them.
 name: docs
 
 on:
   push:
     branches: [main]
     paths:
-      - "rust/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/**"
+      - "clippy.toml"
+      - "capi_dir.rs"
+      - "kernel_lib.rs"
+      - "basis/**"
+      - "core/**"
+      - "device_check/**"
+      - "doc_check/**"
+      - "integrals/**"
+      - "io/**"
+      - "kernel_abi/**"
+      - "localization/**"
+      - "molecule/**"
+      - "recipes/**"
+      - "sad/**"
+      - "steps/**"
+      - "tools/sad/**"
+      - "data/**"
+      - "docs/**"
       - "deps/WarpWraps"
       - ".github/workflows/docs.yml"
   pull_request:
     paths:
-      - "rust/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/**"
+      - "clippy.toml"
+      - "capi_dir.rs"
+      - "kernel_lib.rs"
+      - "basis/**"
+      - "core/**"
+      - "device_check/**"
+      - "doc_check/**"
+      - "integrals/**"
+      - "io/**"
+      - "kernel_abi/**"
+      - "localization/**"
+      - "molecule/**"
+      - "recipes/**"
+      - "sad/**"
+      - "steps/**"
+      - "tools/sad/**"
+      - "data/**"
+      - "docs/**"
       - "deps/WarpWraps"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
@@ -48,19 +93,18 @@ jobs:
         with:
           toolchain: "1.99.1"
       - name: cargo doc
-        working-directory: rust
         env:
           FB_RUST_DOC_ONLY: "1"
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --locked --workspace --no-deps
       # The commands are md2html.py's own usage lines, run as written.
       # --blob points a link to a file the site does not publish (another
-      # rust/docs page, a README) at its source on main.
+      # docs page, a README) at its source on main.
       - uses: astral-sh/setup-uv@v5
       - name: design pages
-        working-directory: rust/docs
+        working-directory: docs
         run: |
-          B=https://github.com/whatDiracIsCooking/FreeBreakfast/blob/main/rust/docs/
+          B=https://github.com/whatDiracIsCooking/FreeBreakfast/blob/main/docs/
           uv run --no-project --with markdown-it-py python md2html.py --blob "$B" \
             programming_model.md programming_model.html memory.md \
             figures/programming_model.figs
@@ -71,14 +115,14 @@ jobs:
       - name: assemble site
         run: |
           mkdir -p site/api site/design
-          cp -r rust/target/doc/. site/api/
-          cp rust/docs/memory.html rust/docs/programming_model.html site/design/
+          cp -r target/doc/. site/api/
+          cp docs/memory.html docs/programming_model.html site/design/
           {
             echo '<!doctype html><meta charset="utf-8">'
             echo '<meta name="viewport" content="width=device-width">'
             echo '<title>free-breakfast rust API</title>'
             echo '<h1>free-breakfast: the Rust rebuild</h1>'
-            echo '<p>The API of the <code>rust/</code> workspace, the'
+            echo '<p>The API of the workspace, the'
             echo 'rebuild of the C++ tree (tag <code>cpp-final</code>), built from'
             echo "<code>main</code> at <code>${GITHUB_SHA::8}</code>.</p>"
             echo '<p>Design: the <a href="../design/programming_model.html">'

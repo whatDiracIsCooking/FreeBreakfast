@@ -117,7 +117,7 @@ def test_only_is_checked() -> None:
 def test_cargo_lint_takes_nothing() -> None:
     assert gates.parse(["cargo-lint"]).gate == "cargo-lint"
     with pytest.raises(SystemExit):
-        gates.parse(["cargo-lint", "rust/Cargo.toml"])
+        gates.parse(["cargo-lint", "Cargo.toml"])
 
 
 # --- push dispatch -----------------------------------------------------------
@@ -128,33 +128,61 @@ def test_cargo_lint_takes_nothing() -> None:
     [
         (["test/pytest/test_x.py"], (True, False)),
         # The C++ tree fires nothing: the gates no longer test it.
-        (["src/core/a.cppm", "src/x/k.cu", "CMakeLists.txt"], (False, False)),
+        (["src/core/a.cppm", "src/x/k.cu", "cmake/x.cmake"], (False, False)),
         (["devtools/test.py", "src/a.cpp"], (True, False)),
-        (["docs/testing.md", ".pre-commit-config.yaml"], (False, False)),
+        ([".pre-commit-config.yaml", "docker/README.md"], (False, False)),
+        (["docs/testing.md"], (False, True)),
         # A submodule bump is its gitlink path, which matches nothing; files
         # inside a submodule are its own repository's business.
         (["deps/WarpWraps"], (False, False)),
         (["deps/FelizJueves/tools/emit/x.py"], (False, False)),
         (["experimental/cope_rearrangement/scan.py"], (True, False)),
-        # Anything under rust/ fires the cargo half alone: Rust, its .cu and
-        # its own CMake project, its docs and its one .py (never the Python
+        # A workspace path fires the cargo half alone: Rust, its .cu and
+        # the CMake project, its docs, data and its .py (never the Python
         # half). What is pushed alongside still fires its own half.
-        (["rust/core/host/src/log.rs"], (False, True)),
-        (["rust/recipes/kernels/merge_sort.cu"], (False, True)),
-        (["rust/CMakeLists.txt", "rust/CMakePresets.json"], (False, True)),
-        (["rust/cmake/x.cmake", "rust/device_headers/a.h"], (False, True)),
-        (["rust/README.md", "rust/Cargo.toml"], (False, True)),
-        (["rust/docs/md2html.py"], (False, True)),
+        (["core/host/src/log.rs"], (False, True)),
+        (["recipes/kernels/merge_sort.cu"], (False, True)),
+        (["CMakeLists.txt", "CMakePresets.json"], (False, True)),
+        (["device_headers/a.h", ".cargo/config.toml"], (False, True)),
+        (["README.md", "Cargo.toml"], (False, True)),
+        (["docs/md2html.py"], (False, True)),
+        (["tools/sad/src/main.rs", "data/sad/STO-3G/1.npy"], (False, True)),
+        # tools/ beside tools/sad is the Python tools'.
+        (["tools/emit/coulomb_kernels.py"], (True, False)),
         # fb-device-check runs the bindings generator.
         (["devtools/rust-bindings.py"], (True, True)),
         (["src/rust.cpp", "devtools/rust.py"], (True, False)),
-        (["experimental/rust/s_overlap/src/lib.rs"], (False, False)),
+        (["experimental/s_overlap/src/lib.rs"], (False, False)),
         ([], (False, False)),
         (None, (True, True)),
     ],
 )
 def test_halves(files: list[str] | None, expected: tuple[bool, bool]) -> None:
     assert gates.halves(files) == expected
+
+
+def test_the_gate_names_what_fired_the_cargo_half() -> None:
+    assert gates.cargo_why(["tool.py", "steps/src/lib.rs", "Cargo.lock"]) == (
+        "steps/src/lib.rs and 1 more"
+    )
+    assert gates.cargo_why(["tool.py"]) == "no workspace path changed"
+    assert gates.cargo_why(None) == "the diff cannot be read"
+
+
+def test_the_docs_workflow_runs_for_every_member_directory() -> None:
+    # docs.yml lists the workspace's paths; a member it missed would leave
+    # that crate's rustdoc unchecked on the server.
+    text = (_ROOT / ".github" / "workflows" / "docs.yml").read_text()
+    for d in gates.workspace_dirs(gates.REPO_ROOT / "Cargo.toml"):
+        assert text.count(f'- "{d}**"') == 2, d
+
+
+def test_every_member_directory_fires_the_cargo_half() -> None:
+    # The rule is read from the real manifest, so a new member is covered
+    # without being named; tools/ itself stays the Python tools'.
+    dirs = gates.workspace_dirs(gates.REPO_ROOT / "Cargo.toml")
+    assert "steps/" in dirs and "tools/sad/" in dirs and "tools/" not in dirs
+    assert all(gates.CARGO_FILES.match(d + "x") for d in dirs)
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -255,26 +283,26 @@ def test_shallow_clone(repo: Path, tmp_path: Path) -> None:
 
 
 def _with_origin_main(repo: Path) -> Path:
-    """`repo` with origin/main at its HEAD and a committed rust/ crate file."""
-    (repo / "rust" / "core" / "wwr" / "src").mkdir(parents=True)
-    (repo / "rust" / "core" / "wwr" / "src" / "runtime.rs").write_text("//\n")
+    """`repo` with origin/main at its HEAD and a committed crate file."""
+    (repo / "core" / "wwr" / "src").mkdir(parents=True)
+    (repo / "core" / "wwr" / "src" / "runtime.rs").write_text("//\n")
     (repo / ".gitignore").write_text("target/\n")
     _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "-m", "rust")
+    _git(repo, "commit", "-q", "-m", "crate")
     _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     return repo
 
 
-def test_by_hand_a_dirty_edit_under_rust_is_selected(
+def test_by_hand_a_dirty_edit_in_a_crate_is_selected(
     repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # #1502: an uncommitted edit selected nothing, and tier 4 said PASS.
     repo = _with_origin_main(repo)
     assert gates.changed_files(_clean_env(), repo) == []
     assert "uncommitted" not in capsys.readouterr().out
-    (repo / "rust" / "core" / "wwr" / "src" / "runtime.rs").write_text("// x\n")
+    (repo / "core" / "wwr" / "src" / "runtime.rs").write_text("// x\n")
     files = gates.changed_files(_clean_env(), repo)
-    assert files == ["rust/core/wwr/src/runtime.rs"]
+    assert files == ["core/wwr/src/runtime.rs"]
     assert "1 uncommitted file(s) in the tree -- included" in capsys.readouterr().out
     assert gates.halves(files) == (False, True)
     assert gates.affected_crates(files, _META) & _LINKING == _LINKING
@@ -283,7 +311,7 @@ def test_by_hand_a_dirty_edit_under_rust_is_selected(
     (repo / "tool.py").write_text("x = 2\n")
     _git(repo, "commit", "-q", "-m", "py", "--", "tool.py")
     assert gates.changed_files(_clean_env(), repo) == [
-        "rust/core/wwr/src/runtime.rs",
+        "core/wwr/src/runtime.rs",
         "tool.py",
     ]
 
@@ -292,10 +320,10 @@ def test_by_hand_an_untracked_file_is_selected_and_an_ignored_one_not(
     repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     repo = _with_origin_main(repo)
-    (repo / "rust" / "core" / "wwr" / "src" / "new.rs").write_text("//\n")
+    (repo / "core" / "wwr" / "src" / "new.rs").write_text("//\n")
     (repo / "target").mkdir()
     (repo / "target" / "junk.rs").write_text("//\n")
-    assert gates.changed_files(_clean_env(), repo) == ["rust/core/wwr/src/new.rs"]
+    assert gates.changed_files(_clean_env(), repo) == ["core/wwr/src/new.rs"]
     assert "1 uncommitted file(s)" in capsys.readouterr().out
 
 
@@ -361,9 +389,7 @@ def test_dry_run_dispatch(
 def test_dry_run_names_tier4_crates(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(
-        gates, "changed_files", lambda _env: ["rust/examples/overlap.toml"]
-    )
+    monkeypatch.setattr(gates, "changed_files", lambda _env: ["examples/overlap.toml"])
     monkeypatch.setattr(
         gates, "tier4_crates", lambda files: sorted(gates.affected_crates(files, _META))
     )
@@ -388,10 +414,10 @@ def test_push_by_hand_without_a_base_exits_2(
     ("files", "flags", "cargo"),
     [
         (["src/a.cppm", "x.py"], [], False),
-        (["rust/Cargo.toml"], [], True),
+        (["Cargo.toml"], [], True),
         # --only cargo runs it whatever the diff touches.
         (["x.py"], ["--only", "cargo"], True),
-        (["rust/Cargo.toml"], ["--only", "python"], False),
+        (["Cargo.toml"], ["--only", "python"], False),
     ],
 )
 def test_pr_dispatch(
@@ -440,7 +466,7 @@ with open(os.environ["FAKE_CARGO_LOG"], "a") as f:
     f.write(" ".join(args) + "\\n")
 if os.environ.get("FAKE_CARGO_STALE_LOCK") and "--locked" in args:
     print("    Updating crates.io index", file=sys.stderr)
-    print("error: cannot update the lock file /ws/rust/Cargo.lock because"
+    print("error: cannot update the lock file /ws/Cargo.lock because"
           " --locked was passed to prevent this", file=sys.stderr)
     print("help: to generate the lock file without accessing the network,"
           " remove the --locked flag and use --offline instead.", file=sys.stderr)
@@ -448,7 +474,7 @@ if os.environ.get("FAKE_CARGO_STALE_LOCK") and "--locked" in args:
 if args[0] == "test":
     with open(os.environ["FAKE_CARGO_LOG"] + ".fast", "a") as f:
         f.write(os.environ.get("FREE_BREAKFAST_FAST_TESTS", "unset") + "\\n")
-ws = "/ws/rust"
+ws = "/ws"
 record = "--message-format=json-render-diagnostics" in args
 def artifact(exe, pkg):
     if record:
@@ -603,7 +629,7 @@ def test_push_runs_the_cargo_half_and_prints_its_counts(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    assert _push_cargo(monkeypatch, tmp_path, ["rust/core/host/src/log.rs"]) == 0
+    assert _push_cargo(monkeypatch, tmp_path, ["core/host/src/log.rs"]) == 0
     out = capsys.readouterr().out
     assert "-> Python half: no, cargo half: yes" in out
     assert "fb_core unittests src/lib.rs: 3 passed, 0 failed, 1 ignored" in out
@@ -629,7 +655,7 @@ def test_a_failing_cargo_half_fails_the_push_and_is_named(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("FAKE_CARGO_TEST_RC", "101")
-    assert _push_cargo(monkeypatch, tmp_path, ["rust/Cargo.toml"]) == 101
+    assert _push_cargo(monkeypatch, tmp_path, ["Cargo.toml"]) == 101
     err = capsys.readouterr().err
     assert "cargo half FAILED: cargo test exited 101" in err
     assert "test.py push FAIL(rc=101)  failed=cargo" in err
@@ -647,7 +673,7 @@ def test_the_cargo_half_skips_without_cargo(
         gates.shutil, "which", lambda n, *a, **k: None if n == "cargo" else real(n)
     )
     monkeypatch.setattr(gates, "tree_rev", lambda: ("abc1234", ""))
-    assert _push_cargo(monkeypatch, tmp_path, ["rust/README.md"]) == 0
+    assert _push_cargo(monkeypatch, tmp_path, ["README.md"]) == 0
     assert "skipping the cargo half" in capsys.readouterr().out
 
 
@@ -659,15 +685,15 @@ def _package(name: str, path: str, links: str | None = None) -> dict:
         "name": name,
         "id": name,
         "links": links,
-        "manifest_path": f"/ws/rust/{path}/Cargo.toml",
+        "manifest_path": f"/ws/{path}/Cargo.toml",
     }
 
 
-# A workspace shaped like rust/'s: log below wwr; arena and thread_pool on
+# A workspace shaped like the tree's: log below wwr; arena and thread_pool on
 # wwr; planner on both; pipeline-config on planner; recipes-sys and
 # integrals-sys on wwr-sys, with wwr a dev-dependency; molecule on log alone.
 _META = {
-    "workspace_root": "/ws/rust",
+    "workspace_root": "/ws",
     "workspace_members": [
         "fb-core",
         "fb-core-wwr",
@@ -695,7 +721,7 @@ _META = {
         _package("fb-molecule", "molecule"),
         _package("fb-doc-check", "doc_check"),
         _package("fb-device-check", "device_check"),
-        _package("wwr-sys", "../deps/wwr-sys", "wwr_capi"),
+        _package("wwr-sys", "deps/wwr-sys", "wwr_capi"),
     ],
     "resolve": {
         "nodes": [
@@ -735,41 +761,41 @@ _LINKING = {
     [
         # One crate's diff: that crate and its reverse dependents, no others.
         (
-            ["rust/core/arena/src/block.rs"],
+            ["core/arena/src/block.rs"],
             {"fb-core-arena", "fb-core-planner", "fb-pipeline-config"},
         ),
         (
-            ["rust/core/planner/tests/planner_device.rs"],
+            ["core/planner/tests/planner_device.rs"],
             {"fb-core-planner", "fb-pipeline-config"},
         ),
         (
-            ["rust/core/thread_pool/Cargo.toml"],
+            ["core/thread_pool/Cargo.toml"],
             {"fb-core-thread-pool", "fb-core-planner", "fb-pipeline-config"},
         ),
         # A dev-dependent counts: the -sys crates' tests use wwr.
-        (["rust/core/wwr/src/runtime.rs"], _LINKING),
-        (["rust/integrals/sys/src/lib.rs"], {"fb-integrals-sys"}),
+        (["core/wwr/src/runtime.rs"], _LINKING),
+        (["integrals/sys/src/lib.rs"], {"fb-integrals-sys"}),
         # Through a link-free crate: log has no tier 4 of its own.
-        (["rust/core/host/src/log.rs"], _LINKING),
-        (["rust/molecule/src/lib.rs"], set()),
+        (["core/host/src/log.rs"], _LINKING),
+        (["molecule/src/lib.rs"], set()),
         # The path rules: kernels are their module's -sys crate's, and so
         # its reverse dependents' (no library links another); docs and the
         # bindings generator are tier-3 crates'; the examples are the
         # crate's that runs them.
-        (["rust/recipes/kernels/merge_sort.cu"], {"fb-recipes-sys", "fb-steps"}),
-        (["rust/integrals/kernels/mmd/mmd.h"], {"fb-integrals-sys"}),
-        (["rust/docs/testing.md", "rust/README.md"], set()),
+        (["recipes/kernels/merge_sort.cu"], {"fb-recipes-sys", "fb-steps"}),
+        (["integrals/kernels/mmd/mmd.h"], {"fb-integrals-sys"}),
+        (["docs/testing.md", "README.md"], set()),
         (["devtools/rust-bindings.py"], set()),
-        (["rust/examples/overlap.toml"], {"fb-steps"}),
+        (["examples/overlap.toml"], {"fb-steps"}),
         # A file in no crate and no rule, or no diff at all: everything.
-        (["rust/Cargo.lock"], _LINKING),
-        (["rust/capi_dir.rs"], _LINKING),
+        (["Cargo.lock"], _LINKING),
+        (["capi_dir.rs"], _LINKING),
         # The lint configuration is every crate's: tier 4's clippy then
         # lints every one that links.
-        (["rust/clippy.toml"], _LINKING),
-        (["rust/Cargo.toml"], _LINKING),
+        (["clippy.toml"], _LINKING),
+        (["Cargo.toml"], _LINKING),
         (None, _LINKING),
-        # Nothing under rust/.
+        # No workspace path.
         (["src/core/log/log.cppm", "devtools/test.py"], set()),
     ],
 )
@@ -825,7 +851,7 @@ def _tier4(
     monkeypatch.setattr(gates, "device_probe", lambda _build: (devices, seen))
     cfg = {"GPU_HIP_PRESETS": "hip"}
     rc = gates.cargo_tier4(
-        "push", cfg, "hip", ["rust/core/wwr/src/lib.rs"], "4", tmp_path / "t4.log"
+        "push", cfg, "hip", ["core/wwr/src/lib.rs"], "4", tmp_path / "t4.log"
     )
     assert _HeldCard.backend == "hip"
     return rc, [c for c in Path(os.environ["FAKE_CARGO_LOG"]).read_text().splitlines()]
@@ -935,7 +961,7 @@ def test_a_lint_error_fails_tier4_before_the_card_and_the_tests(
         "push",
         {"GPU_HIP_PRESETS": "hip"},
         "hip",
-        ["rust/core/wwr/src/lib.rs"],
+        ["core/wwr/src/lib.rs"],
         "4",
         log,
     )
@@ -984,7 +1010,7 @@ def test_a_rustdoc_error_fails_tier4_before_the_card_and_the_tests(
         "push",
         {"GPU_HIP_PRESETS": "hip"},
         "hip",
-        ["rust/core/wwr/src/lib.rs"],
+        ["core/wwr/src/lib.rs"],
         "4",
         log,
     )
@@ -1034,13 +1060,13 @@ def test_tier4_skips_without_cmake(
 def test_every_cargo_call_of_the_gates_is_locked(
     fake_cargo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """rust/Cargo.lock is tracked, and a manifest change that did not update
+    """Cargo.lock is tracked, and a manifest change that did not update
     it fails the gates: every cargo call tier 4, cargo-lint and the push's
     cargo half make passes --locked, but `cargo fmt`, which resolves
     nothing. Tier 4 first, since _push_cargo stubs it out."""
     assert _tier4(monkeypatch, tmp_path, devices=1)[0] == 0
     assert gates.cmd_cargo_lint() == 0
-    assert _push_cargo(monkeypatch, tmp_path, ["rust/core/host/src/log.rs"]) == 0
+    assert _push_cargo(monkeypatch, tmp_path, ["core/host/src/log.rs"]) == 0
     calls = [c.split() for c in fake_cargo.read_text().splitlines()]
     assert {c[0] for c in calls} == {"metadata", "tree", "clippy", "test", "doc", "fmt"}
     assert [c for c in calls if c[0] != "fmt" and c[1] != "--locked"] == []
@@ -1055,7 +1081,7 @@ def test_a_stale_lock_fails_the_cargo_half_and_says_so(
     """A Cargo.toml change committed without its lock: the first cargo call
     fails, and the gate names cargo's error line, not the help after it."""
     monkeypatch.setenv("FAKE_CARGO_STALE_LOCK", "1")
-    assert _push_cargo(monkeypatch, tmp_path, ["rust/Cargo.toml"]) == 1
+    assert _push_cargo(monkeypatch, tmp_path, ["Cargo.toml"]) == 1
     err = capsys.readouterr().err
     assert (
         "cannot list the link-free crates: cargo metadata exited 101: error:"
@@ -1196,11 +1222,9 @@ def test_a_night_with_every_tier4_case_run_says_none_skipped(
 
 
 def test_cargo_package_reads_every_package_id_spelling() -> None:
-    assert gates.cargo_package("path+file:///ws/rust/core/host#fb-core@0.1.0") == (
-        "fb-core"
-    )
-    assert gates.cargo_package("path+file:///ws/rust/fb-sad#0.1.0") == "fb-sad"
-    assert gates.cargo_package("fb-sad 0.1.0 (path+file:///ws/rust/sad)") == "fb-sad"
+    assert gates.cargo_package("path+file:///ws/core/host#fb-core@0.1.0") == ("fb-core")
+    assert gates.cargo_package("path+file:///ws/fb-sad#0.1.0") == "fb-sad"
+    assert gates.cargo_package("fb-sad 0.1.0 (path+file:///ws/sad)") == "fb-sad"
 
 
 def test_nightly_dry_run_lists_a_cargo_half_without_the_fast_switch(

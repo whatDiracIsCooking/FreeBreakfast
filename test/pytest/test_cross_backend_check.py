@@ -1,5 +1,5 @@
 """devtools/cross-backend-check.sh: CROSS_CHECK_BACKEND decides the backend,
-and rust/'s preset of that name builds it (#1528, #2075).
+and the preset of that name builds it (#1528, #2075).
 
 `--plan` prints what a run would use and exits before any cmake, so no
 toolchain, docker or GPU is needed. A backend that is neither CUDA nor HIP

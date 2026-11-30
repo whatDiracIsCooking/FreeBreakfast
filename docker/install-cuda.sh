@@ -118,8 +118,8 @@ test -x /usr/local/cuda/bin/nvcc
 #
 # NO VERSION PIN HERE, where WarpWraps' copy of this script has one. wwr holds
 # nvCOMP at 5.3 because 6.0 deletes API its `src/cuda/nvcomp.cppm` uses;
-# deps/CMakeLists.txt sets WWR_WITH_COMP OFF, so that translation unit is never
-# compiled in this tree and the source break cannot reach it. Turning that
+# CMakeLists.txt leaves WWR_WITH_COMP at wwr's OFF, so that translation unit
+# is never compiled in this tree and the source break cannot reach it. Turning that
 # option ON means pinning nvCOMP here as well -- see WarpWraps'
 # docker/README.md, which carries the list of removed entry points.
 #

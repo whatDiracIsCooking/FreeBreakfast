@@ -4,23 +4,20 @@
 #
 #   FelizJueves    nvcc 13.0 + hipcc (ROCm 7.2.4)
 #   FreeBreakfast  all of the above, plus what docker/Dockerfile.base bakes in
-#                  (clang-20 + libc++, CMake 4.2, Ninja 1.13, /opt/{spdlog,
-#                  taskflow,tomlplusplus}) and the SDK libraries WarpWraps
-#                  links on each backend.
+#                  (clang-20 + libc++, CMake 4.2, Ninja 1.13) and the SDK
+#                  libraries WarpWraps links on each backend.
 #
 # Not the images' cuda-toolkit / rocm-hip-sdk metapackages: with
 # composablekernel, Nsight and the per-arch kernel libraries they overflow the
 # session's disk allowance before the build has started. This installs the
 # -dev package of each library WarpWraps finds (deps/WarpWraps/src/{cuda,hip}/
 # CMakeLists.txt) and nothing else. cuTENSOR/hipTensor and nvCOMP/hipcomp are
-# left out because deps/CMakeLists.txt forces WWR_WITH_{TENSOR,COMP} OFF and
-# rust/CMakeLists.txt leaves them at wwr's OFF; turning one on means adding it
-# here too.
+# left out because CMakeLists.txt leaves WWR_WITH_{TENSOR,COMP} at wwr's OFF;
+# turning one on means adding it here too.
 #
-# NCCL AND RCCL ARE INSTALLED, FOR rust/ ALONE. The C++ tree does not want
-# them (deps/CMakeLists.txt forces WWR_WITH_CCL OFF), but rust/CMakeLists.txt,
-# a CMake project of its own, forces it ON: it builds wwr.capi.ccl, which
-# fb-core-gpu links, so without the library that project does not configure
+# NCCL AND RCCL ARE INSTALLED. CMakeLists.txt forces WWR_WITH_CCL ON: it
+# builds wwr.capi.ccl, which fb-core-gpu links, so without the library that
+# project does not configure
 # (a REQUIRED find_library(nccl) on CUDA, find_package(rccl) on HIP) and no
 # crate that links can be built or linted. They are the images' packages:
 # libnccl-dev, unversioned, from the NVIDIA repo (docker/install-cuda.sh), and
@@ -29,16 +26,16 @@
 # indexes. With no card nothing ever makes a communicator; the library is
 # there to be found and linked.
 #
-# What that buys, for the Rust rebuild (rust/README.md, "Build and test"):
+# What that buys, for the Rust rebuild (README.md, "Build and test"):
 # tiers 1 to 3 need none of this, only cargo, which this script does NOT
 # install -- the cargo half of the gates skips itself where the session has
-# none. Tier 4 builds rust/'s libraries, then runs clippy, rustdoc and the
+# none. Tier 4 builds the workspace's libraries, then runs clippy, rustdoc and the
 # host-only tests of the crates that link; every device case stays ignored
 # and is listed. `devtools/test.py pr --only cargo --preset ci-hip` is the
-# gate for it. rust/'s `cuda` preset compiles for `native` and has no pinned
+# gate for it. The `cuda` preset compiles for `native` and has no pinned
 # twin, so on CUDA configure it by hand first:
 #
-#   (cd rust && cmake --preset cuda -DCMAKE_CUDA_ARCHITECTURES="$CUDA_ARCH")
+#   cmake --preset cuda -DCMAKE_CUDA_ARCHITECTURES="$CUDA_ARCH"
 #
 # Paste it into the environment's setup script field. It runs as root, before
 # the repos are cloned; the per-repo steps at the bottom run only for a
@@ -71,9 +68,6 @@ CMAKE_VERSION=4.2.3
 NINJA_VERSION=1.13.1
 CUDA_VERSION=13-0
 ROCM_VERSION=7.2.4
-SPDLOG_TAG=v1.15.3
-TASKFLOW_TAG=v4.0.0
-TOMLPLUSPLUS_TAG=v3.4.0
 # Pinned so configure never asks a driver (there is none). Both are the
 # image's defaults; any sm_80+ / any gfx target compiles the same sources.
 CUDA_ARCH=86
@@ -169,7 +163,7 @@ rm -rf /opt/rocm/lib/hipblaslt/library /opt/rocm/lib/rocblas/library \
 
 printf '%s\n' /usr/local/cuda/lib64 /opt/rocm/lib > /etc/ld.so.conf.d/gpu-sdks.conf
 ldconfig
-# What rust/CMakeLists.txt's configure looks for, checked here so a renamed
+# What CMakeLists.txt's configure looks for, checked here so a renamed
 # package fails the setup rather than a later `cmake --preset`.
 # Found by name, not at a spelled path, as docker/install-cuda.sh does.
 for found in nccl.h libnccl.so rccl.h rccl-config.cmake; do
@@ -177,37 +171,9 @@ for found in nccl.h libnccl.so rccl.h rccl-config.cmake; do
     | grep . || { echo "setup: $found not found after install" >&2; exit 1; }
 done
 
-# --- the three prebuilt C++ deps, in /opt, built against libc++ -------------
-export PATH=/usr/local/bin:$PATH
-build_dep() { # name tag url header -- cmake args...
-  local name=$1 tag=$2 url=$3 header=$4
-  shift 5
-  [ -f "/opt/$name/include/$header" ] && return 0
-  rm -rf "/tmp/$name"
-  git clone -q --depth 1 --branch "$tag" "$url" "/tmp/$name"
-  cmake -G Ninja -S "/tmp/$name" -B "/tmp/$name/build" \
-    -DCMAKE_INSTALL_PREFIX="/opt/$name" "$@"
-  cmake --build "/tmp/$name/build"
-  cmake --install "/tmp/$name/build"
-  rm -rf "/tmp/$name"
-  test -f "/opt/$name/include/$header"
-}
-build_dep spdlog "$SPDLOG_TAG" https://github.com/gabime/spdlog.git \
-  spdlog/spdlog.h -- \
-  -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_STANDARD=23 \
-  -DCMAKE_CXX_FLAGS=-stdlib=libc++ -DCMAKE_EXE_LINKER_FLAGS=-lc++abi \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DSPDLOG_BUILD_EXAMPLE=OFF -DSPDLOG_BUILD_TESTS=OFF
-build_dep taskflow "$TASKFLOW_TAG" https://github.com/taskflow/taskflow.git \
-  taskflow/taskflow.hpp -- -DTF_BUILD_TESTS=OFF -DTF_BUILD_EXAMPLES=OFF
-build_dep tomlplusplus "$TOMLPLUSPLUS_TAG" https://github.com/marzer/tomlplusplus.git \
-  toml++/toml.hpp -- \
-  -DTOMLPLUSPLUS_BUILD_TESTS=OFF -DTOMLPLUSPLUS_BUILD_EXAMPLES=OFF
-
 # --- the environment every later shell sees ---------------------------------
-# CMAKE_PREFIX_PATH carries /opt for the ci-* presets, which (unlike
-# `default`) do not name it themselves. BUILD_JOBS overrides config.sh's 12,
-# sized for a workstation, with this machine's core count.
+# BUILD_JOBS overrides config.sh's 12, sized for a workstation, with this
+# machine's core count.
 cat > /etc/profile.d/fj-toolchains.sh <<EOF
 export CUDAToolkit_ROOT=/usr/local/cuda
 export CUDACXX=/usr/local/cuda/bin/nvcc
@@ -217,7 +183,6 @@ export ROCM_PATH=/opt/rocm
 export GPU_TARGETS=${GPU_TARGETS}
 export AMDGPU_TARGETS=${GPU_TARGETS}
 export BUILD_JOBS=\$(nproc)
-export CMAKE_PREFIX_PATH=/opt/spdlog:/opt/taskflow:/opt/tomlplusplus
 export PATH=/root/.local/bin:/usr/local/bin:/usr/local/cuda/bin:/opt/rocm/bin:\$PATH
 EOF
 grep -q fj-toolchains /etc/bash.bashrc \

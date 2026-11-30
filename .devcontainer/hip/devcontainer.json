@@ -152,7 +152,7 @@
     "AMDGPU_TARGETS": "gfx1200",
     // devtools/config.sh reads ${CMAKE_PRESET:-auto}, so pinning it here makes
     // a bare `devtools/test.py pr` inside this container run the cargo half's
-    // tier 4 on the HIP card, into rust/build-hip/, with no flag. `auto` would
+    // tier 4 on the HIP card, into build-hip/, with no flag. `auto` would
     // land there too -- there is no NVIDIA device or nvcc here -- but when no
     // card is live it falls back to `default`, the CUDA build this container
     // cannot make. The pin keeps that from depending on a probe. An explicit

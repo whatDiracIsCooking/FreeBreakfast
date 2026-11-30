@@ -63,9 +63,9 @@ ENV CUDAToolkit_ROOT=/usr/local/cuda \
 # makes find_package see them. /opt/nvidia/* are the fixed-name prefixes
 # install-cuda.sh builds by discovery.
 #
-# They are installed but NOT required: deps/CMakeLists.txt sets
-# WWR_WITH_TENSOR/WWR_WITH_COMP OFF, so nothing in a default build looks for
-# either. The paths are here so that flipping one of those options ON is a
+# They are installed but NOT required: CMakeLists.txt leaves
+# WWR_WITH_TENSOR/WWR_WITH_COMP at wwr's OFF, so nothing in a default build
+# looks for either. The paths are here so that flipping one of those options ON is a
 # one-line change rather than an image rebuild.
 #
 # NOTE for anything that configures with an explicit -DCMAKE_PREFIX_PATH: a -D

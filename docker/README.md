@@ -168,12 +168,14 @@ Tensile/rocFFT kernel objects, composable-kernel archives and rocalution, none
 of which a *compile* links. `docker/install-rocm.sh` carries the measured list
 and the reason each entry is safe.
 
-Note this project sets `WWR_WITH_CCL`/`WWR_WITH_COMP`/`WWR_WITH_TENSOR` **OFF**
-in `deps/CMakeLists.txt`, so RCCL, hipCOMP and hipTENSOR are not required at
-configure time and are not installed here. Turn one of those options on and the
-matching library has to be added to this image in the same change — and
-re-checked against the prune list, since pruning a library `find_package` now
-needs would fail at configure.
+Note `CMakeLists.txt` leaves `WWR_WITH_COMP`/`WWR_WITH_TENSOR` at wwr's
+**OFF**, so hipCOMP and hipTENSOR are not required at configure time and are
+not installed here. Turn one of those options on and the matching library has
+to be added to this image in the same change — and re-checked against the
+prune list, since pruning a library `find_package` now needs would fail at
+configure. `WWR_WITH_CCL` it forces **ON** (`fb-core-gpu` links the
+collectives), so RCCL is required, and `docker/install-rocm.sh` keeps it off
+the prune list.
 
 It is an **optimisation**, worth ~13GB less to pull on every CI run and a
 3-minute push instead of many. It is not what makes a HIP job possible: a
@@ -210,8 +212,8 @@ host, and that is not an error.
 ## Rust
 
 `Dockerfile.base` installs a stable Rust toolchain, pinned by `RUST_VERSION`,
-with `rustfmt`, `clippy`, `rust-src` and `rust-analyzer`: what `rust/`
-builds and tests with, and the gates' cargo half. A rustup run by hand inside a container installs into `~/.cargo`
+with `rustfmt`, `clippy`, `rust-src` and `rust-analyzer`: what the
+workspace builds and tests with, and the gates' cargo half. A rustup run by hand inside a container installs into `~/.cargo`
 and `~/.rustup`, which sit in the writable layer, so the next
 `devcontainer.sh rebuild` deletes them.
 

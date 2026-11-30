@@ -1,8 +1,8 @@
 """tools/emit/df_kernels.py: `--out-root` is required, the tree it writes is
 laid out as the C++ tree's cpp-final:src/integrals/, and the limits are read from the
 bridge headers under that root, which it refuses to write without or against.
-rust/ carries neither family (the square eri3 left it in #1725, the metric
-in #2027), so there is no default to compare with rust/'s copy.
+The workspace carries neither family (the square eri3 left it in #1725, the metric
+in #2027), so there is no default to compare with the workspace's copy.
 
 Slow: the emit is ~12 s of FelizJueves on one core. It needs only the
 FelizJueves submodule, which imports with the standard library alone.
@@ -86,8 +86,8 @@ def test_out_root_writes_both_families(tmp_path: Path) -> None:
         ("eri", "density_fitting", "metric", "kernels"),
         ("eri", "density_fitting", "three_center", "kernels"),
     }
-    # rust/ carries neither, so a bare run has nothing to regenerate.
-    rust = _ROOT / "rust/integrals/kernels" / _DF
+    # the workspace carries neither, so a bare run has nothing to regenerate.
+    rust = _ROOT / "integrals/kernels" / _DF
     for family in ("metric", "three_center"):
         assert not (rust / family / "kernels").exists()
 

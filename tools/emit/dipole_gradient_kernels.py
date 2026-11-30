@@ -7,10 +7,10 @@ so a build never runs Python. Run this after bumping that submodule:
 
     tools/emit/dipole_gradient_kernels.py --out-root <the C++ tree>/src/integrals
 
-`--out-root DIR` is required: rust/ carries none of these families yet, so
-a bare run has nothing of rust/'s to regenerate. DIR is laid out as the C++
-tree's cpp-final:src/integrals/, whose families rust/ ports from;
-a port that carries one into rust/integrals/kernels/ gives this tool a
+`--out-root DIR` is required: the workspace carries none of these families yet, so
+a bare run has nothing of the workspace's to regenerate. DIR is laid out as the C++
+tree's cpp-final:src/integrals/, whose families the crates port from;
+a port that carries one into integrals/kernels/ gives this tool a
 default there, writing that family alone, as tools/emit/exchange_kernels.py
 does for the record bound.
 

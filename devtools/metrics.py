@@ -11,7 +11,7 @@ The record is read from what the run already wrote:
 
   junit_cases   pytest's --junitxml (junit_family=xunit1, which carries
                 each case's file)
-  probe         the card, and the toolchain rust/'s build directory was
+  probe         the card, and the toolchain the CMake build directory was
                 configured with
 
 and make_record puts them together, with the cargo cases test.py reads from
