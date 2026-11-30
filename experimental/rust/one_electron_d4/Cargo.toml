@@ -1,0 +1,35 @@
+[package]
+name = "fb-one-electron-d4"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The fourth nuclear derivatives of S, T, V, the dipole and the quadrupole, each contracted with a matrix, on rayon"
+
+[lib]
+name = "fb_one_electron_d4"
+path = "src/lib.rs"
+
+[[bin]]
+name = "one-electron-d4"
+path = "src/main.rs"
+
+# The rebuild's device-free crates: the basis, the molecule's reader, and
+# the host integrals' point charges. None links wwr. contracts and libm
+# are the linked Boys source's (src/boys.rs).
+[dependencies]
+contracts = "0.6.11"
+fb-basis = { path = "../../../rust/basis" }
+fb-integrals-host = { path = "../../../rust/integrals/host" }
+fb-io-basis = { path = "../../../rust/io/basis" }
+fb-io-xyz = { path = "../../../rust/io/xyz" }
+libm = "0.2.16"
+rayon = "1.12"
+
+# The tests difference one_electron_d3's analytic derivatives.
+[dev-dependencies]
+fb-core = { path = "../../../rust/core/host" }
+fb-molecule = { path = "../../../rust/molecule" }
+fb-one-electron-d3 = { path = "../one_electron_d3" }
+
+[profile.release]
+debug = 1
