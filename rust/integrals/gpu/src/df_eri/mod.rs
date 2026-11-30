@@ -18,7 +18,9 @@
 //!   array; its shell-pair classes are [`ClassDim`]s.
 //! - [`EriManager::new`] allocates all of the manager through a `Budget`,
 //!   within [`EriManager::least_mem_per_gpu`] and the limit it is given
-//!   ([`DEFAULT_MEM_PER_GPU`] is `[eri] mem_per_gpu`'s default).
+//!   (with `[eri] mem_per_gpu` unset, [`DEFAULT_MEM_PER_GPU`] for the ERI
+//!   buffer, and the remainder of each GPU's device cap for its resident
+//!   rows).
 //! - [`Density`]: what a pass contracts, D or a factor of it.
 //! - [`PassTimes`]: a timed pass's stages, a measurement.
 //!
@@ -114,10 +116,12 @@ pub(crate) const GPU0: usize = 0;
 pub static DROP_THE_FIT_EVENT: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// `[eri] mem_per_gpu`'s default, bytes: each GPU's ERI buffer and its
-/// resident rows of B. A fixed
-/// constant, not a fraction of the cap, so a device-free budget is exact.
-/// A placeholder for a measured value.
+/// The limit of each GPU's ERI buffer with `[eri] mem_per_gpu` unset,
+/// bytes: what its batch widths are picked within. A fixed constant, not
+/// a fraction of the cap, so the plan is accepted or refused the same
+/// with no device. The resident rows of B are not inside it: unset, they
+/// are what the device cap leaves ("Sizing", on [`EriManager`]). A
+/// placeholder for a measured value.
 pub const DEFAULT_MEM_PER_GPU: u64 = 2 << 30;
 
 /// The most one pinned buffer of a J/K pass's ring holds: an aux batch of

@@ -19,7 +19,7 @@ use fb_core_gpu::flow::{Held, StepStreams, fan_out};
 use super::builder::gpu_build;
 use super::layout::{batches, jk_layout, ring_layout, scratch_layout, share, widest};
 use super::pass::gpu_pass;
-use super::{BUILD_STAGING_BYTES, Density, EriDims, GPU0, PASS_STAGING_BYTES};
+use super::{BUILD_STAGING_BYTES, DEFAULT_MEM_PER_GPU, Density, EriDims, GPU0, PASS_STAGING_BYTES};
 
 /// One GPU's part of the manager's state.
 pub(crate) struct GpuState {
@@ -76,9 +76,10 @@ fn lap(clock: &mut Option<Instant>) -> Duration {
 ///   `B[Q][μν] = Σ_P L⁻¹[Q][P] (P|μν)`, `n_aux` rows of the `n_col`
 ///   spherical pair columns, each shell pair's block once.
 /// - **Resident rows of B on every GPU** ([`Self::resident_rows`]): the
-///   first rows of the GPU's share, as many as `[eri] mem_per_gpu` leaves
-///   room for beside the ERI buffer, in one device buffer of their own,
-///   packed as on the host. The first pass after a build fills them; every
+///   first rows of the GPU's share, as many as the GPU's device cap leaves
+///   once every step is budgeted, or with `[eri] mem_per_gpu` set as many
+///   as it leaves room for beside the ERI buffer, in one device buffer of
+///   their own, packed as on the host. The first pass after a build fills them; every
 ///   later pass reads them where they are.
 /// - **L on every GPU**: the metric's Cholesky factor, `n_aux × n_aux`.
 ///   Each GPU fits against its own.
@@ -137,12 +138,15 @@ fn lap(clock: &mut Option<Instant>) -> Duration {
 ///
 /// # Sizing
 ///
-/// `[eri] mem_per_gpu` is the limit of one GPU's ERI buffer and its
-/// resident rows together, 2 GiB by default
-/// ([`DEFAULT_MEM_PER_GPU`](super::DEFAULT_MEM_PER_GPU)). `eri`'s
-/// `mem_budget` picks the two batch widths from it, then the resident
-/// rows from what the buffer leaves, and each is charged at what it uses,
-/// the buffer at the wider of its two layouts, never at the limit:
+/// `[eri] mem_per_gpu`, set, is the limit of one GPU's ERI buffer and its
+/// resident rows together. `eri`'s `mem_budget` picks the two batch widths
+/// from it, then the resident rows from what the buffer leaves, and each
+/// is charged at what it uses, the buffer at the wider of its two layouts,
+/// never at the limit. Unset, the buffer's limit is
+/// [`DEFAULT_MEM_PER_GPU`](super::DEFAULT_MEM_PER_GPU), 2 GiB, and the
+/// resident rows are not inside it: the step claims the remainder of each
+/// GPU's device cap ([`Budget::remainder`]), and the budget's final node
+/// grants it the whole rows the cap leaves once every step is budgeted.
 ///
 /// - **The pair batch width** ([`Self::width`]), in pair columns: the
 ///   widest whose build ring fits the limit and whose fitted batch fits
@@ -152,7 +156,8 @@ fn lap(clock: &mut Option<Instant>) -> Duration {
 ///   widest whose pass fits the limit, never past a GPU's share nor past
 ///   what one pinned buffer of 128 MiB holds.
 /// - **The resident rows** ([`Self::resident_rows`]), per GPU: as many
-///   rows of B as the limit less the buffer holds, up to its whole share.
+///   rows of B as the limit less the buffer holds, or, the key unset, as
+///   the device cap less every step's budget holds; up to its whole share.
 ///
 /// So pinned staging does not grow with the limit: a batch is one copy,
 /// never wider than its staging buffer. Page-locking costs about 0.9 s per
@@ -165,7 +170,16 @@ fn lap(clock: &mut Option<Instant>) -> Duration {
 /// | Below [`Self::least_mem_per_gpu`] | A refusal naming `[eri]`'s key, its value and the least it needs |
 /// | About that | Narrow pair batches and narrow aux batches, a width of one logged at `warn`: the tests' many-batch case on water |
 /// | More | Wider batches, up to what a staging buffer holds; past that, resident rows, up to every GPU's whole share; past that, nothing |
-/// | Unset | 2 GiB: a fixed constant, not a fraction of the cap, so a dry budget is exact. A placeholder for a measured value |
+/// | Unset | The batches of 2 GiB, a fixed constant, and every row of B the device cap then leaves: at least the rows 2 GiB would have held whenever that plan fits, and a plan is refused only if it is without a resident row |
+///
+/// **The unset key never costs a plan.** The claim charges nothing, so the
+/// plan is accepted or refused on the buffer at 2 GiB's widths and no
+/// resident row; and whenever the plan with 2 GiB's rows charged fits its
+/// cap, the cap leaves those rows' bytes at least, so no fewer are
+/// resident. The grant is a function of the cap and the plan, the same on
+/// a dry budget held to the run's cap and in the budget table, its
+/// `remainder` row; a dry budget with a defaulted cap has no card to read
+/// and reports every row.
 pub struct EriManager {
     n_aux: usize,
     n_col: usize,
@@ -204,7 +218,12 @@ impl EriManager {
     /// The manager of `dims`, all of it allocated through `budget`, on
     /// every GPU of it: L, B's slab on the host heap, each GPU's ERI
     /// buffer and resident rows of B within `mem_per_gpu` bytes, its pinned
-    /// staging, and the build's scratch declared. `ring` is the depth of the build's ring
+    /// staging, and the build's scratch declared. With no `mem_per_gpu`
+    /// (`[eri]`'s key unset) the buffer is within
+    /// [`DEFAULT_MEM_PER_GPU`] and the resident rows are each GPU's claim
+    /// on what its device cap leaves ([`Budget::remainder`]), up to its
+    /// share, known at the budget's final node and taken by the first
+    /// [`Self::build`]. `ring` is the depth of the build's ring
     /// and of a pass's, `densities` the most densities a pass takes (an
     /// open shell's two spin factors, a closed shell's one), and
     /// `schwarz_threshold` the build's screen. The two batch widths are
@@ -216,7 +235,10 @@ impl EriManager {
         "one density, or an open shell's two"
     )]
     #[debug_requires(
-        le!(Self::least_mem_per_gpu(dims, densities, ring), mem_per_gpu),
+        le!(
+            Self::least_mem_per_gpu(dims, densities, ring),
+            mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU)
+        ),
         "the limit holds a batch"
     )]
     #[debug_requires(
@@ -228,11 +250,12 @@ impl EriManager {
         dims: &EriDims,
         densities: usize,
         ring: usize,
-        mem_per_gpu: u64,
+        mem_per_gpu: Option<u64>,
         schwarz_threshold: f64,
         budget: &Budget<'_>,
     ) -> EriManager {
-        let (d, depth, limit) = (dims, ring, mem_per_gpu);
+        let (d, depth) = (dims, ring);
+        let limit = mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU);
         let (q, n2) = (d.n_aux, d.n_ao * d.n_ao);
         let n_gpus = budget.gpus();
         // The pair batch width: the widest whose ring fits the limit and
@@ -271,9 +294,13 @@ impl EriManager {
             jk_layout(d, densities, jk_width, depth),
         );
         // The resident rows: what the limit less the buffer holds, up to
-        // a GPU's whole share.
+        // a GPU's whole share; with no limit set, none here, and the
+        // GPU's remainder claimed for them below.
         let buf_bytes = ring.r.bytes().max(jk.r.bytes());
-        let room = (limit as usize).saturating_sub(buf_bytes) / (8 * d.n_col.max(1));
+        let room = match mem_per_gpu {
+            Some(limit) => (limit as usize).saturating_sub(buf_bytes) / (8 * d.n_col.max(1)),
+            None => 0,
+        };
         let resident: Vec<usize> = (0..n_gpus)
             .map(|g| room.min(share(q, g, n_gpus).len()))
             .collect();
@@ -290,6 +317,10 @@ impl EriManager {
                 resident: budget.device(gpu, rows * d.n_col),
                 ring: Vec::new(),
             });
+            let most = share(q, gpu, n_gpus).len();
+            if mem_per_gpu.is_none() && most > 0 && d.n_col > 0 {
+                budget.remainder(gpu, 8 * d.n_col, most);
+            }
         }
         EriManager {
             n_aux: q,
@@ -399,7 +430,9 @@ impl EriManager {
     /// `scratch` its lease, declared by [`Self::new`]. Whoever fans out,
     /// joins: every GPU's batches are in B before it returns. No pass has
     /// read the new B, so [`Self::passes`] is zero again, and the next
-    /// pass fills the resident rows from it.
+    /// pass fills the resident rows from it. The first build takes each
+    /// GPU's granted remainder ([`Lease::remainder`]) as its resident
+    /// rows, when `[eri] mem_per_gpu` is unset.
     ///
     /// # Errors
     /// A launch's, a copy's or the library's failure; `Numerical` for a
@@ -439,6 +472,14 @@ impl EriManager {
         // B is built again: no pass has read it yet.
         *self.passes.get_mut() = 0;
         let state = self.state.get_mut().unwrap_or_else(|e| e.into_inner());
+        // The rows the final node granted from each GPU's remainder: this
+        // manager's from its first build on.
+        for (gpu, st) in state.iter_mut().enumerate() {
+            if let Some(rows) = scratch.remainder::<f64>(gpu) {
+                self.resident[gpu] = rows.len() / d.n_col;
+                st.resident = rows;
+            }
+        }
         let work: Vec<_> = held
             .all_gpus()
             .into_iter()
@@ -510,7 +551,11 @@ impl EriManager {
     }
 
     /// Each GPU's resident rows of B, the first of its share of the rows:
-    /// what `[eri] mem_per_gpu` left room for beside the ERI buffer.
+    /// what `[eri] mem_per_gpu` left room for beside the ERI buffer. With
+    /// the key unset they are the GPU's granted remainder, zero here until
+    /// the first [`Self::build`] takes it; before a run, or on a dry
+    /// budget, the ledger has the grant's bytes
+    /// ([`Ledger::remainder`](fb_core_gpu::budget::Ledger::remainder)).
     #[must_use]
     pub fn resident_rows(&self) -> &[usize] {
         &self.resident

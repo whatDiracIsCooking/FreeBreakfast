@@ -78,6 +78,8 @@ impl Step<MainBus> for EriStep {
                 "[eri] schwarz_threshold = {threshold}, which is not a finite number at least 0"
             )));
         }
+        // Unset: the buffer's batches within the default limit, and the
+        // resident rows from what each GPU's cap leaves.
         let limit = table.mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU);
         let needs = EriStep::least_mem_per_gpu(d, depth);
         if needs > limit {
@@ -86,7 +88,14 @@ impl Step<MainBus> for EriStep {
                  and a J/K pass at one aux row need {needs} bytes"
             )));
         }
-        let manager = EriManager::new(&d.eri, densities(d), depth, limit, threshold, budget);
+        let manager = EriManager::new(
+            &d.eri,
+            densities(d),
+            depth,
+            table.mem_per_gpu,
+            threshold,
+            budget,
+        );
         budget.locks(
             std::iter::once(LockId::Manager(ManagerId::Eri))
                 .chain((0..budget.gpus()).map(LockId::Gpu)),
@@ -357,7 +366,7 @@ pub(crate) mod tests {
     fn planned(dims: &Dims, gpus: usize, mem: u64) -> (Vec<usize>, usize) {
         let caps = Caps::read(&vec![0; gpus], &vec![None; gpus], None, Backing::Dry).unwrap();
         let ledger = Ledger::new(caps, Backing::Dry, vec![0; gpus], false);
-        let eri = EriManager::new(&dims.eri, 1, 2, mem, 0.0, &ledger.budget("test"));
+        let eri = EriManager::new(&dims.eri, 1, 2, Some(mem), 0.0, &ledger.budget("test"));
         (eri.resident_rows().to_vec(), eri.jk_width())
     }
 

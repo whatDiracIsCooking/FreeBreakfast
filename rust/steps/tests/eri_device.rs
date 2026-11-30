@@ -17,12 +17,17 @@
 //! the fit a projection, and a pair's bound at least its largest
 //! `sqrt((mn|mn))`); every other column is the unscreened one within the
 //! bar above. At 0 nothing is dropped.
+//!
+//! With `[eri] mem_per_gpu` unset the resident rows are the remainder of
+//! the card's device cap: water's chain keeps every row, and benzene's
+//! `eri` held to a written cap keeps part, each the bytes the dry budget
+//! of the same config reports, exactly.
 
 mod common;
 
 use fb_core_gpu::budget::Backing;
-use fb_core_gpu::flow::{Bus, Executor};
-use fb_steps::{EriStep, MainBus, plan};
+use fb_core_gpu::flow::{Bus, Dag, Executor};
+use fb_steps::{EriStep, MainBus, MetricStep, plan};
 
 /// Water's B, through a ring of `ring`, at `mem_per_gpu`, and its batches.
 fn b_of(ring: usize, mem_per_gpu: u64) -> (Vec<f64>, usize) {
@@ -122,4 +127,82 @@ fn the_screen_zeroes_only_columns_under_the_threshold_on_benzene() {
         !worst_kept.is_nan() && worst_kept <= 1e-10 * largest,
         "{worst_kept:e} > 1e-10 × {largest:e}"
     );
+}
+
+/// With no key set, water's chain on the card keeps every row of B
+/// resident, the remainder the final node granted, and the dry budget of
+/// the same config reports the same bytes.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn with_no_key_water_is_fully_resident_and_the_dry_budget_says_so() {
+    let budgeted = |backing: Backing| {
+        let config = common::chain("h2o.xyz");
+        assert_eq!(config.eri.as_ref().unwrap().mem_per_gpu, None, "no key");
+        let plan = plan(MainBus::setup(config, backing).unwrap()).unwrap();
+        let executor = Executor::new(4);
+        plan.budget(&executor).unwrap();
+        if backing == Backing::Real {
+            plan.execute(&executor).unwrap();
+        }
+        let granted = plan.bus().ledger().remainder(0);
+        let eri = plan.output(EriStep);
+        (
+            granted,
+            eri.resident_rows().to_vec(),
+            eri.n_aux(),
+            eri.n_col(),
+        )
+    };
+    let (dry, _, q, n_col) = budgeted(Backing::Dry);
+    let (run, rows, ..) = budgeted(Backing::Real);
+    println!("water, no key: {rows:?} of {q} rows resident, {run} bytes; dry {dry}");
+    assert_eq!(rows, [q], "every row");
+    assert_eq!(run, (q * n_col * 8) as u64, "B's bytes");
+    assert_eq!(dry, run, "the dry budget's resident bytes are the run's");
+}
+
+/// Benzene's metric and `eri` with no key set, held to a written device
+/// cap that leaves part of B: the run keeps exactly the rows the dry
+/// budget of the same config granted, the whole rows the cap leaves, and
+/// the two budgets' device totals are one number. The plan has no solver
+/// work buffer, which a dry budget counts as zero.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn under_a_written_cap_the_run_keeps_the_rows_the_dry_budget_granted() {
+    let budgeted = |backing: Backing, cap_mib: Option<u64>| {
+        let mut config = common::config("benzene.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
+        config.resources.device_cap_mib = cap_mib;
+        let mut dag = Dag::new();
+        dag.add(MetricStep).add(EriStep);
+        let plan = dag.build(MainBus::setup(config, backing).unwrap()).unwrap();
+        let executor = Executor::new(4);
+        plan.budget(&executor).unwrap();
+        if backing == Backing::Real {
+            plan.execute(&executor).unwrap();
+        }
+        let ledger = plan.bus().ledger();
+        let eri = plan.output(EriStep);
+        (
+            ledger.remainder(0),
+            ledger.device_total(0),
+            eri.resident_rows()[0],
+            (eri.n_aux(), (eri.n_col() * 8) as u64),
+        )
+    };
+    // With no cap, every row; the plan without one is what is left.
+    let (all, total, _, (q, row)) = budgeted(Backing::Dry, None);
+    assert_eq!(all, q as u64 * row);
+    let base = total - all;
+    let cap_mib = base.div_ceil(1 << 20) + 8;
+    let want = ((cap_mib << 20) - base) / row;
+    assert!(0 < want && want < q as u64, "the cap leaves part: {want}");
+    let (dry, dry_total, ..) = budgeted(Backing::Dry, Some(cap_mib));
+    let (run, run_total, rows, _) = budgeted(Backing::Real, Some(cap_mib));
+    println!(
+        "benzene, no key, cap {cap_mib} MiB: {rows} of {q} rows resident, {run} bytes; dry {dry}"
+    );
+    assert_eq!(dry, want * row, "every whole row the cap leaves");
+    assert_eq!(run, dry, "the dry budget's resident bytes are the run's");
+    assert_eq!(run_total, dry_total, "and its device total");
+    assert_eq!(rows as u64 * row, run, "the manager holds them");
 }

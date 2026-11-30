@@ -10,7 +10,7 @@ use fb_core::error_handling::Status;
 use fb_core::{eq, le, lt};
 
 use crate::budget::Kind;
-use crate::budget::buffers::Plain;
+use crate::budget::buffers::{DeviceBuf, Plain};
 use crate::budget::ledger::{Ledger, locked};
 use crate::device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Stream};
 
@@ -156,6 +156,21 @@ impl Lease<'_> {
     #[must_use]
     pub fn bytes(&self, gpu: usize, kind: Kind) -> usize {
         self.region(gpu, kind).map_or(0, |r| r.bytes)
+    }
+
+    /// The step's remainder on `gpu`, as elements of `T`: the memory the
+    /// final node granted its claim
+    /// ([`Budget::remainder`](crate::budget::Budget::remainder)), moved
+    /// out for the step's `Output` to own from its first `run`, as a GPU's
+    /// handles take their workspace. `None` on every later call, with no
+    /// claim, or when the cap left no unit; a `run` allocates nothing by
+    /// it, the final node did.
+    ///
+    /// # Panics
+    /// If the claim's unit is not a whole number of `T`.
+    #[must_use]
+    pub fn remainder<T: Plain>(&self, gpu: usize) -> Option<DeviceBuf<T>> {
+        self.ledger.take_remainder(&self.step, gpu)
     }
 
     /// Set every byte of every host-addressable region to `0xFF`: NaN as an

@@ -27,7 +27,8 @@ allocates nothing. Each call, in order:
 | Heap | A sum, one for the host | `HeapSlab<T>`, a `Box<[T]>` | Cannot grow; pages touched in `mem_budget` |
 | Scratch | Packed, per gpu and kind | A `Lease` on the step's region for its `run` | "Step scratch" |
 | Handle workspace | `fb_core_gpu::device::HANDLE_WORKSPACE_BYTES`, 128 MiB per gpu | A `DeviceBuf<u8>` the gpu's `GpuResources` takes (`Ledger::take_workspace`) and binds its handle to once | Allocated by the final node |
-| ERI buffer | The device and pinned sums, per gpu | A `DeviceBuf<u8>` and a `PinnedBuf<u8>` the `EriManager` owns, carved into tenants ("Tenants of an Output's buffers") | Within `[eri] mem_per_gpu` (2 GiB by default, a constant so a dry budget is exact), charged at what the build's ring or a J/K pass's uses, whichever is larger; the batch widths are the widest that fit, a pinned ring buffer at most 64 MiB (build) or 128 MiB (pass); under the least that holds one batch the plan is refused, naming the key, its value and the bytes needed. What the limit leaves beside the buffer holds the GPU's resident rows of B, a second `DeviceBuf` of the manager's: whole rows, up to the GPU's share of them, charged at their bytes to `eri`'s device column and held for the calculation, so a limit raised to keep B on the GPUs is memory later steps on them do not get. B is the manager's `HeapSlab`, at the unscreened bound; the pair batches partition its pair columns, checked when the list is made, and each GPU takes a contiguous run of them, so it writes its own columns of every row through slices `split_at_mut` cut, beside the other GPUs, with no shared pointer |
+| Remainder | What a gpu's device cap leaves once every step is budgeted, in whole units of the claim | A `DeviceBuf<T>` the claiming step's first `run` takes (`Lease::remainder`) and its `Output` then owns | Claimed in `mem_budget` (`Budget::remainder`), one step a gpu; granted and allocated by the final node ("The final node") |
+| ERI buffer | The device and pinned sums, per gpu | A `DeviceBuf<u8>` and a `PinnedBuf<u8>` the `EriManager` owns, carved into tenants ("Tenants of an Output's buffers") | Within `[eri] mem_per_gpu` (unset, within 2 GiB, a constant, so the batch widths and accept or refuse need no device), charged at what the build's ring or a J/K pass's uses, whichever is larger; the batch widths are the widest that fit, a pinned ring buffer at most 64 MiB (build) or 128 MiB (pass); under the least that holds one batch the plan is refused, naming the key, its value and the bytes needed. What the limit leaves beside the buffer holds the GPU's resident rows of B, a second `DeviceBuf` of the manager's: whole rows, up to the GPU's share of them, charged at their bytes to `eri`'s device column and held for the calculation, so a limit raised to keep B on the GPUs is memory later steps on them do not get. With the key unset the rows are not inside a limit: `eri` claims each gpu's remainder in rows of B, up to its share, and the final node grants what the cap leaves, the table's `remainder` row. B is the manager's `HeapSlab`, at the unscreened bound; the pair batches partition its pair columns, checked when the list is made, and each GPU takes a contiguous run of them, so it writes its own columns of every row through slices `split_at_mut` cut, beside the other GPUs, with no shared pointer |
 
 **The total is a sum and so order-independent.** The steps budget in
 parallel, in whatever order the executor runs them; the counters are
@@ -283,13 +284,54 @@ each reads:
    whose message is the whole table and allocates nothing more: the one
    place in the layer that error is a value
    ([`diagnostics.md`](diagnostics.md), "Allocation is a planning-time
-   error"). Otherwise it allocates the slabs and each gpu's workspace,
-   aborting as every create does if the machine refuses bytes the budget
-   accepted, and logs the table at `info`.
+   error"). Otherwise it allocates the slabs, each gpu's workspace and
+   each remainder granted, aborting as every create does if the machine
+   refuses bytes the budget accepted, and logs the table at `info`.
+
+**The remainder is granted last, and refuses nothing.** A step whose
+`Output` can use any amount of device memory and needs none of it (the
+`eri` step's resident rows of B, with `[eri] mem_per_gpu` unset) claims a
+gpu's remainder in `mem_budget`: a unit's bytes and the most units it can
+use (`Budget::remainder`). The claim charges nothing, so it is outside the
+sum and the plan is accepted or refused without it. In step 2, with every
+other charge of the gpu counted (the `Output`s, the packed scratch, the
+handle workspace), the final node grants the whole units the cap still
+holds, at most the claim's, and adds them to the counter, which so never
+passes the cap. One step claims a gpu's remainder; a second claim panics,
+naming both. The memory is allocated with the slabs and moved out by the
+claimant's first `run` (`Lease::remainder`), as a GPU's handles take
+their workspace; `Ledger::remainder` is the grant.
+
+- **It is exact at plan time.** The grant is a function of the cap used
+  and the other charges, so it is the same under any budget order, and a
+  dry budget held to the cap the run uses grants the same bytes, row for
+  row of the table. A dry budget has no card to read: with `[resources]
+  device_cap_mib` written (and within the card) its cap is the run's, and
+  with the cap defaulted it has none and grants the claim's most, which
+  the table shows beside a cap used of `none`. A solver's work buffer,
+  which a dry budget counts as zero, is the one charge a run adds, so a
+  run of a plan that holds one can grant fewer units than its dry budget,
+  by at most the buffer's bytes; a claim granted its most is the same in
+  both.
+- **What a later step can count on** is what it declared, all of it:
+  every step's `Output`s and scratch are charged before the remainder is
+  granted, whichever step budgets first, so the claim takes nothing a
+  step asked for. What it does take is the room under the cap nobody
+  asked for, which is then gone for the calculation: on a card where the
+  claim is not granted its most, the device total is within one unit of
+  the cap. A step that needs device memory it does not declare has none,
+  as before; the margin is outside the cap and untouched.
+- **An explicit cap is filled to the cap.** A defaulted cap keeps its
+  margin under the claim as under any charge. An explicit one takes no
+  margin, so on a card it does not fit whole, the claim leaves the
+  kernels' stack only what the cap's writer left ("Caps and margins");
+  `[eri] mem_per_gpu`, set, bounds the rows as before.
 
 **The table** is one row per step and column (device and pinned per gpu,
 the heap) for what the `Output`s hold, their sum, each slab's packed peak
-beside its plain sum and lower bound, the handle workspace, the totals,
+beside its plain sum and lower bound, the handle workspace, the remainder
+granted where a step claimed one (and below the slabs' regions, per gpu,
+the claimant, its units granted of its most, and a unit's bytes), the totals,
 each device cap used beside as written, the host's total against its cap
 used and as written, each slab's regions with their offsets, and the locks
 each step declared. Rows are in step-name order, so the text is the same
@@ -308,9 +350,9 @@ unbatched case is the batched one with a single batch on a single GPU.
 | What a step holds | Rule |
 |---|---|
 | Everything O(N²): the n_ao² matrices, the metric and its factor, the records | Resident whole on the GPUs it needs. It fits or the plan is refused: a dense eigensolve at n_ao cannot be batched |
-| The O(N³) tensors: (μν\|P), B, a derivative of B | Built and contracted a batch at a time, and never required resident: every size runs with B on the host heap alone. A GPU keeps rows of B resident only inside the step limit, as many as it leaves beside the batches, and a pass streams the rest |
+| The O(N³) tensors: (μν\|P), B, a derivative of B | Built and contracted a batch at a time, and never required resident: every size runs with B on the host heap alone. A GPU keeps rows of B resident only inside the step limit, as many as it leaves beside the batches, or, the limit unset, in the remainder of its device cap; a pass streams the rest |
 | The batch width | The widest whose bytes fit the step limit, and no wider than its staging buffer holds; none fits: refuse, naming the step's key, its value and its least bytes |
-| The step limit | Covers the batches and their rings and the resident rows of B, not the O(N²) residents, which the cap admits or refuses. A fixed constant by default; the config overrides it, which is also how a test forces many batches on a small molecule. For `eri`, `[eri] mem_per_gpu` |
+| The step limit | Covers the batches and their rings and the resident rows of B, not the O(N²) residents, which the cap admits or refuses. A fixed constant by default, for the batches alone; the config overrides it, which is also how a test forces many batches on a small molecule. For `eri`, `[eri] mem_per_gpu`: unset, the batch widths are 2 GiB's and the resident rows are the remainder's ("The final node") |
 | What is charged | What is used, never the limit. Limits need not sum to the cap |
 
 - **Every GPU step is built batched and for every GPU, or not built.** A
@@ -319,8 +361,17 @@ unbatched case is the batched one with a single batch on a single GPU.
 - **Width stops mattering early.** In the prototype's single-GPU build
   (`experimental/rust/df_batched`, removed after `b0935805`) the time is flat past about 20
   batches, and a width of one costs 5.6× to 11.6×.
-- **No "what is left".** A width is a function of the step's own limit,
-  so `mem_budget` stays local and order-free.
+- **No "what is left" in a width.** A width is a function of the step's
+  own limit, so `mem_budget` stays local and order-free. What is left goes
+  only to a claim on the remainder, which the final node grants after
+  every step has budgeted: it changes no width and refuses no plan ("The
+  final node").
+- **The unset `[eri] mem_per_gpu` never costs a plan.** The plan is
+  accepted or refused on the ERI buffer at 2 GiB's widths with no resident
+  row. Whenever the plan with the rows 2 GiB would have held fits its cap,
+  the cap leaves at least those rows' bytes, so no fewer are resident; a
+  cap the 2 GiB plan did not fit is accepted with the rows it does leave,
+  down to none.
 - **A width of one is logged at `warn`**; the user raises the limit.
 - **A size fixed only by an earlier step's run is allocated at the bound
   `Dims` gives**: a screened pair count, the orbital count after dropping
@@ -413,7 +464,10 @@ is 7.27 GiB:
   ([`programming_model.md`](programming_model.md), "What the model
   covers").
 - **The default step limit for `eri`**: the measured value in place of the
-  2 GiB placeholder.
+  2 GiB placeholder, now the batches' alone.
+- **A dry budget's device cap**: with the cap defaulted a dry budget reads
+  no card, so its remainder is the claim's most and not the run's.
+  Whether `--budget-only` should read the cards it names is undecided.
 - **Packing quality** on real configs: the table's lower-bound row answers
   it on each.
 - **First touch on a VM**: whether the 1.4 GiB/s of B's touch ("What the
