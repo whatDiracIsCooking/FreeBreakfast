@@ -1,7 +1,6 @@
 //! The overlap S: built on the host directly in the solid harmonics, in
 //! the host integrals' pool, as its packed lower triangle into the step's
-//! pinned staging, uploaded to each GPU of its `Output` and written out
-//! square there. A host step: it calls no library, takes no lock, and runs
+//! pinned staging, uploaded to gpu0 and written out square there. A host step: it calls no library, takes no lock, and runs
 //! beside the GPU work.
 
 use std::path::Path;
@@ -20,17 +19,16 @@ use crate::steps::{
 #[derive(Clone, Copy)]
 pub struct OverlapStep;
 
-/// S on gpu0, and on every GPU under `[scf] replicated`, the same
-/// bytes on each.
+/// S on gpu0.
 pub struct OverlapOutput {
-    s: Vec<DeviceBuf<f64>>,
+    s: DeviceBuf<f64>,
     s_host: Option<HeapSlab<f64>>,
 }
 
 impl OverlapOutput {
-    /// S on each GPU, gpu0 first, `n_ao × n_ao`, symmetric.
+    /// S, `n_ao × n_ao`, symmetric.
     #[must_use]
-    pub fn s(&self) -> &[DeviceBuf<f64>] {
+    pub fn s(&self) -> &DeviceBuf<f64> {
         &self.s
     }
 
@@ -51,17 +49,16 @@ impl Step<MainBus> for OverlapStep {
         &bus.overlap
     }
 
-    fn placement(shared: &Shared) -> Placement {
-        shared.replica_placement()
+    fn placement(_: &Shared) -> Placement {
+        Placement::Gpu0
     }
 
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<OverlapOutput> {
         let n = shared.dims.n_ao;
         budget.scratch(GPU0, Kind::Pinned, staging(triangle_len(n)).0.bytes());
-        let s = shared.on_each_replica(budget, n * n);
-        declare_triangles(budget, n, s.len());
+        declare_triangles(budget, n, 1);
         Ok(OverlapOutput {
-            s,
+            s: budget.device(GPU0, n * n),
             s_host: host_copy::<Self>(shared, budget, n * n),
         })
     }
@@ -83,7 +80,13 @@ impl Step<MainBus> for OverlapStep {
             host[..triangle_len(n)].copy_from_slice(&staged);
             unpack_lower_in_place(n, host);
         }
-        upload_triangle(streams, scratch, n, &mut out.s, staged)
+        upload_triangle(
+            streams,
+            scratch,
+            n,
+            std::slice::from_mut(&mut out.s),
+            staged,
+        )
     }
 }
 

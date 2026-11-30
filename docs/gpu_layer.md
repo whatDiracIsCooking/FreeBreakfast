@@ -569,8 +569,8 @@ launch status and the device-free core (`fb-core`), and nothing else of the work
 `device_count` and `memory` (a device's free and total bytes, read for the
 budget's default cap before anything runs), `Stream`, `ForkStream`,
 `Event`, the copies and fills a stream enqueues, device slices, each
-GPU's `GpuResources`, and `reduce` and `all_reduce`, the collectives' sum
-across the run's GPUs.
+GPU's `GpuResources`, and `reduce`, the collectives' sum across the run's
+GPUs onto one of them.
 
 - **Each call makes its stream's device current.** A `Stream` and an
   `Event` keep their device, and every method holds a `ScopedDevice` on it
@@ -706,15 +706,13 @@ across the run's GPUs.
   more before it has read them (`fb_steps::ScfStep`'s convergence read:
   its energy, residual norm, DIIS flag and syevd flag; and, before its
   first turn, the guess's eigenvalues and syevd flag, whose count above
-  the floor is the first J/K pass's width). With `[scf] replicated` the
-  turn runs on every GPU and the read is still one, gpu0's; the other
-  GPUs' streams are left to the wrapper's step-end sync. `[scf]
+  the floor is the first J/K pass's width). `[scf]
   stage_sync`, a measurement off by default, syncs the stream of each GPU
   a stage of the turn ran on where that stage ends, and times the stages:
   every GPU's behind the J/K pass's contractions and behind its reduce
-  (`EriManager::build_jk` handed a `PassTimes`), and each GPU that runs
-  the turn behind F and the residual, the DIIS step, the Roothaan step and
-  the next density. Each
+  (`EriManager::build_jk` handed a `PassTimes`), and gpu0's behind F and
+  the residual, the DIIS step, the Roothaan step and the next density.
+  Each
   such call carries an `allow` naming it; the SCF's read of its converged
   orbitals after its last enqueue is the solver-flag site.
 - **One handle set per GPU, under its lock.** `GpuResources` is a GPU's
@@ -769,11 +767,6 @@ across the run's GPUs.
   device, have none. A failure is a `Status` naming the library's result,
   and a system error names `/dev/shm`, which a collective between cards
   with no peer path goes through ([`README.md`](../README.md), "Build and test").
-  `all_reduce(gpus, sends, recvs)` is the same group over
-  `wwr_ccl_all_reduce` with a receive slice per rank: every GPU is left
-  the sum, and every GPU the same bits of it, which a step replicated on
-  every GPU rests on ([`programming_model.md`](programming_model.md), "The
-  EriManager").
 - **A kernel launch on this layer is its library's `-sys` crate's.**
   `fb_integrals_sys::three_center_spherical_class` is the first: one class
   of the fully spherical (μν|P) (`ssperi3<la, lb, lP>`) over a `Stream`

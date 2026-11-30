@@ -251,17 +251,17 @@ pub(crate) mod tests {
                 &shared.dims.eri,
                 &shared.basis,
                 held,
-                &[vec![Density::Occupied(part(&out.c, 0, n * o), o)]],
+                &[Density::Occupied(part(&out.c, 0, n * o), o)],
                 &mut [
                     JkSum {
                         j: &[1.0],
                         k: &[0.0],
-                        into: vec![part_mut(jc, 0, n * n)],
+                        into: part_mut(jc, 0, n * n),
                     },
                     JkSum {
                         j: &[0.0],
                         k: &[1.0],
-                        into: vec![part_mut(kc, 0, n * n)],
+                        into: part_mut(kc, 0, n * n),
                     },
                 ],
                 None,
@@ -270,17 +270,17 @@ pub(crate) mod tests {
                 &shared.dims.eri,
                 &shared.basis,
                 held,
-                &[vec![Density::Dense(part(&out.d, 0, n * n))]],
+                &[Density::Dense(part(&out.d, 0, n * n))],
                 &mut [
                     JkSum {
                         j: &[1.0],
                         k: &[0.0],
-                        into: vec![part_mut(jd, 0, n * n)],
+                        into: part_mut(jd, 0, n * n),
                     },
                     JkSum {
                         j: &[0.0],
                         k: &[1.0],
-                        into: vec![part_mut(kd, 0, n * n)],
+                        into: part_mut(kd, 0, n * n),
                     },
                 ],
                 None,
@@ -289,22 +289,22 @@ pub(crate) mod tests {
                 &shared.dims.eri,
                 &shared.basis,
                 held,
-                &[vec![Density::Occupied(part(&out.c, 0, n * o), o)]],
+                &[Density::Occupied(part(&out.c, 0, n * o), o)],
                 &mut [
                     JkSum {
                         j: &[1.0],
                         k: &[0.0],
-                        into: vec![part_mut(jc2, 0, n * n)],
+                        into: part_mut(jc2, 0, n * n),
                     },
                     JkSum {
                         j: &[0.0],
                         k: &[1.0],
-                        into: vec![part_mut(kc2, 0, n * n)],
+                        into: part_mut(kc2, 0, n * n),
                     },
                     JkSum {
                         j: &[1.0],
                         k: &[-0.5],
-                        into: vec![part_mut(g, 0, n * n)],
+                        into: part_mut(g, 0, n * n),
                     },
                 ],
                 None,

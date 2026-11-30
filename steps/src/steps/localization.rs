@@ -518,7 +518,7 @@ impl Step<MainBus> for LocalizationStep {
                 spans,
                 &Block {
                     options,
-                    s: &overlap.s()[GPU0],
+                    s: overlap.s(),
                     input: &input,
                     n,
                     m,

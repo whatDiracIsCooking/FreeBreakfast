@@ -1,7 +1,6 @@
 //! The collectives between the run's GPUs, over the C ABI's `wwr_ccl_*`:
 //! NCCL on CUDA, RCCL on HIP. The run's clique, a [`Rank`] on each GPU,
-//! [`reduce`], a sum of every GPU's buffer onto one of them, and
-//! [`all_reduce`], the same sum onto every one of them.
+//! and [`reduce`], a sum of every GPU's buffer onto one of them.
 //!
 //! **One process, every rank, one thread.** A run is one process holding
 //! all its devices, so its clique is made at once over them
@@ -196,65 +195,6 @@ fn reduce_on(
     })
 }
 
-/// Sum every GPU's `sends[r]` into every GPU's `recvs[r]`, each rank's
-/// half enqueued on its GPU's stream as [`reduce`]'s is:
-/// `recvs[r] = Σ_q sends[q]` on every GPU `r`. Each GPU comes under its
-/// lock; `sends[r]` and `recvs[r]` are on GPU `r`.
-///
-/// The sum's order is the library's, as [`reduce`]'s, and every rank is
-/// handed the same bits (asserted on every element by this module's
-/// tier 5 test): what a step replicated on every GPU rests on
-/// (`docs/programming_model.md`, "The EriManager").
-///
-/// # Errors
-/// The library's refusal, naming the status; a system error names
-/// `/dev/shm`.
-#[requires(
-    eq!(sends.len(), gpus.len()) && eq!(recvs.len(), gpus.len()),
-    "one send and one receive per GPU"
-)]
-#[requires(
-    sends.iter().zip(recvs.iter()).all(|(s, r)| s.len() == recvs[0].len() && r.len() == recvs[0].len()),
-    "every send and every receive is one length"
-)]
-#[requires(
-    gpus.iter().enumerate().all(|(r, g)| g.rank().is_some_and(|k| k.rank == r && k.ranks == gpus.len())),
-    "the GPUs are the run's clique, whole and in rank order"
-)]
-#[track_caller]
-pub fn all_reduce(
-    gpus: &mut [&mut GpuResources],
-    sends: &[impl DeviceSlice<f64>],
-    recvs: &mut [impl DeviceSliceMut<f64>],
-) -> Status {
-    let ranks: Vec<(&Rank, &Stream)> = gpus
-        .iter()
-        .filter_map(|g| g.rank().map(|k| (k, g.stream())))
-        .collect();
-    let count = recvs[0].len();
-    let recvs: Vec<*mut f64> = recvs.iter_mut().map(|r| r.as_mut_ptr()).collect();
-    in_group(&ranks, |r, rank, stream| {
-        // SAFETY: `sends[r]` is `count` elements of device memory nothing
-        // writes and `recvs[r]` `count` elements with no other user, both
-        // on this rank's device, checked one length above and distinct
-        // (one borrowed shared, one exclusively), until the enqueued work
-        // finishes (the traits' promises); the communicator and the
-        // stream are live, on one device.
-        let status = unsafe {
-            wwr_sys::wwr_ccl_all_reduce(
-                sends[r].as_ptr().cast(),
-                recvs[r].cast(),
-                count,
-                wwr_ccl_data_type::WWR_CCL_FLOAT64,
-                wwr_ccl_red_op::WWR_CCL_SUM,
-                rank.raw,
-                stream.raw(),
-            )
-        };
-        ccl_status("ccl all_reduce", status)
-    })
-}
-
 /// One collective: `issue(r, rank, stream)` once per rank, its device
 /// current, inside one group, ended whatever a rank's call returns.
 #[track_caller]
@@ -348,7 +288,7 @@ mod tests {
 
     /// Needs two GPUs, and runs on every device visible. The device memory
     /// the clique takes on each rank, at its init and through its first
-    /// `reduce` and `all_reduce` of J and K at gly30's 2154 AOs, is under a
+    /// `reduce` of J and K at gly30's 2154 AOs, is under a
     /// quarter of the device margin's 2 GiB floor
     /// (`docs/memory.md`, "Caps and margins"): the margin is what holds the
     /// library's buffers past the free reading, beside the context and the
@@ -379,15 +319,9 @@ mod tests {
             .map(|_| (0..n).map(|r| DeviceBuf::on(r as i32, len)).collect())
             .collect();
         let mut recv: Vec<_> = (0..2).map(|_| DeviceBuf::on(0, len)).collect();
-        let mut recvs: Vec<Vec<_>> = (0..2)
-            .map(|_| (0..n).map(|r| DeviceBuf::on(r as i32, len)).collect())
-            .collect();
         let buffers = used();
         for (s, r) in sends.iter().zip(&mut recv) {
             reduce(&mut held, s, r, 0).unwrap();
-        }
-        for (s, r) in sends.iter().zip(&mut recvs) {
-            all_reduce(&mut held, s, r).unwrap();
         }
         for g in &held {
             g.stream().sync().unwrap();
@@ -398,7 +332,7 @@ mod tests {
             let at_init = init[r].saturating_sub(before[r]);
             let first = after[r].saturating_sub(buffers[r]);
             println!(
-                "rank {r} of {n}: {} MiB at init, {} MiB more at the first reduce and all_reduce",
+                "rank {r} of {n}: {} MiB at init, {} MiB more at the first reduce",
                 at_init >> 20,
                 first >> 20
             );
@@ -458,41 +392,6 @@ mod tests {
         check_sum(&got, n, "back on the GPUs' streams");
         for g in &held {
             g.stream().sync().unwrap();
-        }
-    }
-
-    /// Needs two GPUs, and runs on every device visible. Every rank's
-    /// receive holds the pieces' sum, to [`reduce`]'s bar, and every rank
-    /// holds the same bits as rank 0, element for element. Equality is
-    /// what a replicated step assumes (`docs/programming_model.md`, "The
-    /// EriManager"); were it to fail, the GPUs' J and K would differ by
-    /// rounding and their densities would drift apart turn after turn.
-    #[test]
-    #[ignore = "tier 5: needs two GPUs"]
-    fn tier5_an_all_reduce_hands_every_rank_the_same_bits() {
-        let n = usize::try_from(device_count().unwrap()).unwrap();
-        assert!(n >= 2, "{n} devices");
-        let len = 1 << 16;
-        let mut gpus: Vec<_> = (0..n).map(|g| GpuResources::new(g, g as i32)).collect();
-        join_clique(&mut gpus);
-        let mut held: Vec<_> = gpus.iter().map(|g| g.lock().unwrap()).collect();
-        let mut held: Vec<&mut GpuResources> = held.iter_mut().map(|g| &mut **g).collect();
-        let sends: Vec<_> = (held.iter().enumerate())
-            .map(|(r, g)| device(g.stream(), &piece(r, len)))
-            .collect();
-        for round in 0..2 {
-            let mut recvs: Vec<_> = (held.iter())
-                .map(|g| DeviceBuf::on(g.physical(), len))
-                .collect();
-            all_reduce(&mut held, &sends, &mut recvs).unwrap();
-            let got: Vec<Vec<f64>> = (held.iter().zip(&recvs))
-                .map(|(g, recv)| host(g.stream(), recv, len))
-                .collect();
-            check_sum(&got[0], n, &format!("rank 0, round {round}"));
-            for (r, other) in got.iter().enumerate().skip(1) {
-                let same = (other.iter().zip(&got[0])).all(|(a, b)| a.to_bits() == b.to_bits());
-                assert!(same, "rank {r} against rank 0, round {round}");
-            }
         }
     }
 }

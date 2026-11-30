@@ -185,25 +185,6 @@ pub fn download(device: i32, buf: &DeviceBuf<f64>) -> Vec<f64> {
     host.to_vec()
 }
 
-/// Every GPU's density of a converged SCF on `devices` is gpu0's, bit for
-/// bit: the loop is replicated on every GPU from the same S, H and guess,
-/// its J and K the same bits on each (one sum, handed to every GPU), and
-/// the cards of a run and their libraries are alike, so nothing can part
-/// the copies. Equality is the design's assumption, not a tolerance
-/// (`docs/programming_model.md`, "The EriManager"): a pair of cards that
-/// broke it would drift apart a turn at a time, and gpu0's decision would
-/// no longer speak for the others.
-pub fn every_gpu_holds_gpu0s_density(d: &[DeviceBuf<f64>], devices: &[i32]) {
-    assert_eq!(d.len(), devices.len(), "a density on every GPU");
-    let first = download(devices[0], &d[0]);
-    for (gpu, (d, &device)) in d.iter().zip(devices).enumerate().skip(1) {
-        let other = download(device, d);
-        let apart = max_abs_difference(&other, &first);
-        let same = (other.iter().zip(&first)).all(|(a, b)| a.to_bits() == b.to_bits());
-        assert!(same, "gpu {gpu}'s D against gpu0's: max |ΔD| = {apart:.3e}");
-    }
-}
-
 /// The full symmetric matrix of the packed lower triangle `packed`.
 pub fn unpack(packed: &[f64], n: usize) -> Vec<f64> {
     let mut full = vec![0.0; n * n];

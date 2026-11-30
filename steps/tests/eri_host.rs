@@ -186,9 +186,9 @@ fn dims_of(xyz: &str) -> Dims {
 /// mem_per_gpu` unset, beside a stand-in for every other step's device
 /// memory on each card, and the final node, dry: each GPU's granted rows,
 /// its share of the rows, and the bytes of the card's cap the plan leaves.
-/// The stand-in is what a replicated SCF and its inputs hold at `n` AOs,
-/// 30 `n²` doubles (`docs/memory.md`, "Step scratch"), and the metric,
-/// `n_aux²`. The host has no cap here: gly30's B, 183 GiB, is no question
+/// The stand-in is what the SCF and its inputs hold on gpu0 at `n` AOs,
+/// 30 `n²` doubles (`docs/memory.md`, "Step scratch"), charged on each
+/// card as a bound, and the metric, `n_aux²`. The host has no cap here: gly30's B, 183 GiB, is no question
 /// of the cards'.
 fn on_two_40_gib_cards(dims: &Dims) -> Vec<(usize, usize, u64)> {
     let cap = Cap::resolve(None, Some(CARD_40), device_margin(CARD_40));

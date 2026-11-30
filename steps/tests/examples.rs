@@ -316,7 +316,9 @@ fn refused_on_reading(name: &str, config: &str, named: &[&str]) {
 /// The old keys are gone, not aliased: the old binary's `[basis_set]`,
 /// `num_gpus` and `[memory]`, and `[resources]`' `threads` and
 /// `host_threads` (now `host_task_threads` and `host_compute_threads`),
-/// are each an unknown key, refused naming it, the file and its line.
+/// and `[scf]`'s `replicated` (removed, the turn is gpu0's:
+/// `docs/programming_model.md`, "The MainBus and its steps"), are each an
+/// unknown key, refused naming it, the file and its line.
 #[test]
 fn the_old_keys_are_unknown() {
     let molecule = "[molecule]\nxyz = \"water.xyz\"\n";
@@ -360,6 +362,15 @@ fn the_old_keys_are_unknown() {
                  host_threads = 2\n"
             ),
             "host_threads",
+            7,
+        ),
+        (
+            "refused_replicated",
+            format!(
+                "calculation = \"rhf\"\n{molecule}[basis]\nname = \"sto-3g\"\n[scf]\n\
+                 replicated = true\n"
+            ),
+            "replicated",
             7,
         ),
     ] {
