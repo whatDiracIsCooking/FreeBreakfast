@@ -23,6 +23,7 @@ use fb_integrals_sys::three_center_spherical_class;
 use super::layout::{Batch, Regions, jk_layout, ring_layout, scratch_layout, stack_rank};
 use super::manager::GpuState;
 use super::pass::pair_columns;
+use super::rotation::rotate;
 use super::{CELL_FIELDS, EriDims};
 use crate::records::{BraRecords, RecordsLayout};
 
@@ -273,7 +274,6 @@ fn ring(
         Pending<'s, PinnedTenant<f64>, false>,
         Vec<Pending<'s, PinnedTenant<i32>>>,
     );
-    let mut in_flight: Vec<Option<Flight<'_>>> = (0..depth).map(|_| None).collect();
     let mut h_batches: Vec<Option<PinnedTenant<f64>>> = ring
         .buffers
         .iter()
@@ -300,34 +300,36 @@ fn ring(
     // its own, so the order moves no element of B.
     let mut order: Vec<&Batch> = mine.iter().collect();
     order.sort_by_key(|b| std::cmp::Reverse(stack_rank(&d.classes[b.class])));
-    for (turn, batch) in order.into_iter().enumerate() {
-        let s = turn % depth;
-        let fork = &streams[s];
-        let stream = fork.stream();
-        if let Some(flight) = in_flight[s].take() {
+    rotate(
+        depth,
+        order,
+        &mut h_batches,
+        |h_batches, s, batch| {
+            let fork = &streams[s];
+            let stream = fork.stream();
+            let cols = batch.cols(d);
+            let (cells, tensor) = &mut buffer_dev[s];
+            let h_cells = (&ring.p, &ring.buffers[s].h_cells[..]);
+            let uploads = launch(
+                records,
+                batch,
+                stream,
+                &mut st.pinned,
+                h_cells,
+                (cells, tensor),
+            )?;
+            fit((&mut *gpu, l), fork, tensor, (q, cols))?;
+            let h_batch = h_batches[s]
+                .take()
+                .expect("the ring buffer's pinned end is home");
+            let down = stream.download(h_batch, &part(tensor, 0, q * cols))?;
+            Ok((*batch, down, uploads))
+        },
+        |h_batches, s, flight| {
             h_batches[s] = Some(land(flight, &mut rows)?);
-        }
-        let cols = batch.cols(d);
-        let (cells, tensor) = &mut buffer_dev[s];
-        let h_cells = (&ring.p, &ring.buffers[s].h_cells[..]);
-        let uploads = launch(
-            records,
-            batch,
-            stream,
-            &mut st.pinned,
-            h_cells,
-            (cells, tensor),
-        )?;
-        fit((&mut *gpu, l), fork, tensor, (q, cols))?;
-        let h_batch = h_batches[s]
-            .take()
-            .expect("the ring buffer's pinned end is home");
-        let down = stream.download(h_batch, &part(tensor, 0, q * cols))?;
-        in_flight[s] = Some((*batch, down, uploads));
-    }
-    for flight in in_flight.into_iter().flatten() {
-        drop(land(flight, &mut rows)?);
-    }
+            Ok(())
+        },
+    )?;
     drop((h_batches, buffer_dev));
     Ok(())
 }

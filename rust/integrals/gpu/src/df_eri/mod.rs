@@ -88,6 +88,7 @@ mod fragments;
 mod layout;
 mod manager;
 mod pass;
+mod rotation;
 
 pub use dims::{ClassDim, EriDims, for_each_pair};
 pub use manager::{EriManager, PassTimes};
