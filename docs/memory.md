@@ -160,19 +160,23 @@ sync, and an owned buffer is never freed.
   run with a clique and small host allocations such as the geometry and
   the basis. An explicit cap leaves those to the user.
 - **The clique's device memory is measured, and a tenth of the margin.**
-  The collectives library takes 126 MiB a rank when the clique is made,
-  with the handles and before the cap is read, so in the reading, and
-  84 MiB more at its first collectives, a `reduce` and an all-reduce
-  since removed (#2092; the first `reduce` alone took 48 MiB a rank on
-  two ranks and on four), which the margin holds: 210 MiB a rank on two ranks, 234 MiB (150 and 84) on four, the
-  same at J and K of 2154 AOs (gly30) and of 6000, so set by the clique
-  and not by the message (NCCL 2.32.6 on A6000s: two ranks on an NVLink
-  pair and on a pair across the host bridge, both by direct pointer; four
-  with shared memory between the pairs). Nothing
-  grows after the first collectives. The tier 5 case
+  A run makes one clique, in a fresh process, and pays 126 MiB a rank
+  when the clique is made, with the handles and before the cap is read,
+  so in the reading, and 76 MiB more at its first `reduce`, which the
+  margin holds: 202 MiB a rank on two ranks, 226 MiB (150 and 76) on
+  four. Of that the library's allocation report names only its transport
+  buffers, eight of 48 MiB in all at the first `reduce`, fixed by the
+  clique and not by the message, and a few KiB at init; about 98 MiB at
+  init, while its init timings show it loading its kernels, and 28 MiB
+  at the first `reduce` are paid once per process. A later clique in the
+  same process reads 28 MiB at init on two ranks, 52 on four, and 48 MiB
+  at its first `reduce` (NCCL 2.32.6 on A6000s: two ranks on an NVLink
+  pair, by direct pointer; four with shared memory between the pairs;
+  #2108). Nothing grows after the first collectives. The tier 5 case
   `core/gpu/src/device/ccl.rs::tier5_the_cliques_device_memory_is_a_small_part_of_the_margin`
-  holds the two together under a quarter of the 2 GiB floor on every
-  visible device.
+  reproduces the fresh-process figures, measuring in a child process of
+  its own whatever ran before it, and holds the two together under a
+  quarter of the 2 GiB floor on every visible device.
 - **The kernel stack is not in the budget; the device margin absorbs
   it.** The runtime gives every kernel a per-thread stack for its locals
   (ROCm calls it scratch, CUDA local memory), sized at the kernel's bytes

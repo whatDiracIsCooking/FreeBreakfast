@@ -287,17 +287,52 @@ mod tests {
     }
 
     /// Needs two GPUs, and runs on every device visible. The device memory
-    /// the clique takes on each rank, at its init and through its first
+    /// a run's clique takes on each rank, at its init and through its first
     /// `reduce` of J and K at gly30's 2154 AOs, is under a
     /// quarter of the device margin's 2 GiB floor
     /// (`docs/memory.md`, "Caps and margins"): the margin is what holds the
     /// library's buffers past the free reading, beside the context and the
-    /// kernels' stack. Each reading is the device's used memory, every
-    /// other process's included, so the case's own buffers are made before
-    /// the reading the collectives are measured from.
+    /// kernels' stack.
+    ///
+    /// A run makes one clique, in a fresh process, and the library loads
+    /// its kernels into each device at the first clique of a process and
+    /// keeps them, so a later clique's init and first `reduce` read less
+    /// (`docs/memory.md`, "Caps and margins"). The case therefore measures
+    /// in a child process of its own, this case run alone (`--exact`),
+    /// where its clique is the first, whatever ran before it in the test
+    /// process. Each reading is the device's used memory, every other
+    /// process's included, so the case's own buffers are made before the
+    /// reading the collectives are measured from.
     #[test]
     #[ignore = "tier 5: needs two GPUs"]
     fn tier5_the_cliques_device_memory_is_a_small_part_of_the_margin() {
+        if std::env::var_os("FB_CLIQUE_CHILD").is_none() {
+            let name =
+                "device::ccl::tests::tier5_the_cliques_device_memory_is_a_small_part_of_the_margin";
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    name,
+                    "--nocapture",
+                    "--test-threads=1",
+                    "--include-ignored",
+                ])
+                .env("FB_CLIQUE_CHILD", "1")
+                .output()
+                .unwrap();
+            let (stdout, stderr) = (
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr),
+            );
+            print!("{stdout}");
+            // A name that matches nothing runs no test and exits 0.
+            assert!(
+                stdout.contains("running 1 test"),
+                "{name} ran no test:\n{stdout}"
+            );
+            assert!(out.status.success(), "{:?}\n{stderr}", out.status);
+            return;
+        }
         let n = usize::try_from(device_count().unwrap()).unwrap();
         assert!(n >= 2, "{n} devices");
         let used = || -> Vec<u64> {
