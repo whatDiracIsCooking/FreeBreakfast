@@ -150,9 +150,21 @@ sync, and an owned buffer is never freed.
 - **The margins are judgment, not measurement.** They cover what the
   budget leaves out: the device context, the handles' own memory, loaded
   modules, the kernels' stack, the collectives library's own buffers on a
-  run with a clique (made with the handles, before the cap is read, and
-  at its first collective) and small host allocations such as the
-  geometry and the basis. An explicit cap leaves those to the user.
+  run with a clique and small host allocations such as the geometry and
+  the basis. An explicit cap leaves those to the user.
+- **The clique's device memory is measured, and a tenth of the margin.**
+  The collectives library takes 126 MiB a rank when the clique is made,
+  with the handles and before the cap is read, so in the reading, and
+  84 MiB more at its first `reduce` and `all_reduce`, which the margin
+  holds: 210 MiB a rank on two ranks, 234 MiB (150 and 84) on four, the
+  same at J and K of 2154 AOs (gly30) and of 6000, so set by the clique
+  and not by the message (NCCL 2.32.6 on A6000s: two ranks on an NVLink
+  pair and on a pair across the host bridge, both by direct pointer; four
+  with shared memory between the pairs). Nothing
+  grows after the first collectives. The tier 5 case
+  `core/gpu/src/device/ccl.rs::tier5_the_cliques_device_memory_is_a_small_part_of_the_margin`
+  holds the two together under a quarter of the 2 GiB floor on every
+  visible device.
 - **The kernel stack is not in the budget; the device margin absorbs
   it.** The runtime gives every kernel a per-thread stack for its locals
   (ROCm calls it scratch, CUDA local memory), sized at the kernel's bytes
