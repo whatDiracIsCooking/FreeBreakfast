@@ -136,7 +136,7 @@ not exist — so create the missing ones first. Two kinds:
   the stock `bug` / `enhancement` / `documentation` where they fit). Reuse
   what exists — `gh label list --limit 200` — before inventing a near
   duplicate. A new subsystem gets a new label with a one-line description
-  naming its module, e.g. `--description "The SAD crate (rust/sad)"`.
+  naming its module, e.g. `--description "The SAD crate (sad)"`.
 
 Create only the labels the approved draft listed.
 

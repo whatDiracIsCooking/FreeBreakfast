@@ -1,4 +1,4 @@
-# rust/one_electron_d4 — d⁴S, d⁴T, d⁴V, d⁴μ and d⁴Q on the host
+# one_electron_d4 — d⁴S, d⁴T, d⁴V, d⁴μ and d⁴Q on the host
 
 The analytic fourth nuclear derivatives of the five one-electron tensors:
 the overlap, the kinetic energy, the nuclear attraction, the dipole and
@@ -113,9 +113,9 @@ per primitive pair.
 ## Build and run
 
 ```sh
-cd experimental/rust/one_electron_d4
+cd experimental/one_electron_d4
 RAYON_NUM_THREADS=8 cargo test --release
-cargo run --release -- ../../../.temp/gly/gly5.xyz cc-pvdz 1 8
+cargo run --release -- ../../.temp/gly/gly5.xyz cc-pvdz 1 8
 ```
 
 `.cargo/config.toml` sets `+fma`, which `fb-integrals-host` requires.

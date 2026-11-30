@@ -1,4 +1,4 @@
-# experimental/rust/handle_ring — the handle ring's two measurements
+# experimental/handle_ring — the handle ring's two measurements
 
 The v0.0.4 prototype's page (removed; at `b0935805`), "A ring of library handles, and no library
 stream", proposed that every library call run on the calling step's own
@@ -20,12 +20,12 @@ drafted for `experimental/library_handle_workspace`; that probe's README has
 the single-handle results this one builds on.
 
 ```bash
-# from rust/: the C ABI libraries, per backend
+# from the repository root: the C ABI libraries, per backend
 cmake --preset cuda && cmake --build build-cuda --target wwr.capi.runtime_api wwr.capi.blas wwr.capi.solver
 cmake --preset hip  && cmake --build build-hip  --target wwr.capi.runtime_api wwr.capi.blas wwr.capi.solver
 # from the checkout root: build, then every case under the card's lock
-experimental/rust/handle_ring/run_all.sh cuda
-experimental/rust/handle_ring/run_all.sh hip
+experimental/handle_ring/run_all.sh cuda
+experimental/handle_ring/run_all.sh hip
 ```
 
 `main.rs`'s header says what each case does and prints. The card's free memory
@@ -120,7 +120,7 @@ during a call was 0.
 
 **Outcome, 2026-11-24:** neither the ring nor a handle per step. The decision
 is one handle set per card under one lock, held for a step's whole run, with a
-fixed 128 MiB BLAS workspace (`rust/docs/gpu_layer.md`, "The runtime", "One handle set per
+fixed 128 MiB BLAS workspace (`docs/gpu_layer.md`, "The runtime", "One handle set per
 GPU, under its lock"). The overlap the ring would buy, between library-using
 steps the DAG leaves unordered on one card, is worth little when heavy steps
 fill the card on their own. The points below still apply to that design: the
@@ -142,7 +142,7 @@ cost per set, the binding order, and HIP's growth past a small workspace.
    is open: rocBLAS has a size query (`rocblas_start_device_memory_size_query`),
    but it may not be reachable through hipBLAS and `wwr-sys` (to check). The
    alternative is a measured allowance per routine and shape. The allocator
-   record (`rust/steps/tests/chain_vram.rs`) would catch a miss only
+   record (`steps/tests/chain_vram.rs`) would catch a miss only
    after the fact.
 4. **The handles row of the budget table** should carry per-backend numbers:
    20 MiB per set on CUDA and 52 on HIP (after the pool is given back), plus a

@@ -1,7 +1,7 @@
 # `tools/`
 
 Standalone Python utilities: the basis and auxiliary-basis converters that
-write `data/`, the FelizJueves kernel emitters that write `rust/`'s kernel
+write `data/`, the FelizJueves kernel emitters that write the workspace's kernel
 trees, and PySCF reference generators. Not tests, not a package, not on the
 push gate.
 
@@ -9,11 +9,11 @@ Most `emit/*_reference.py` and `*_golden.py` scripts, `extract_integral_golden.p
 and `nevpt2_hessian/` wrote the C++ tree's gtest fixtures, which stayed with it
 at tag `cpp-final` (`cpp-final:test/gtest/data/`). Each writes its fixture at
 that path under the checkout it runs in, so regenerate one in a `cpp-final`
-checkout (the root README's "Building the C++ tree"). The ones `rust/` reads
-(`sad_reference.py` among them) write under `rust/`, and say so. The C++
+checkout (the root README's "Building the C++ tree"). The ones the
+workspace reads (`sad_reference.py` among them) write into it, and say so. The C++
 generators that sat here (`sad`, `mmd_records`, `qd_nevpt2_gradient`,
 `qd_nevpt2_hessian`) are at `cpp-final:tools/`; `data/sad/`'s generator is now
-`rust/tools/sad`.
+`tools/sad`.
 
 ```
 basis/bse_download.py
@@ -44,16 +44,16 @@ atomic_cd/        Generate an auxiliary basis for any orbital basis: aCD /
                   atomic_cd/README.md has the method, measured accuracy
                   and references.
 emit/one_electron_kernels.py, emit/coulomb_kernels.py, emit/exchange_kernels.py
-                  Regenerate what rust/integrals/kernels/ carries of each
+                  Regenerate what integrals/kernels/ carries of each
                   (the Boys routine, the dressed record bound) from the
                   FelizJueves submodule; with --out-root DIR, the whole
                   family laid out as cpp-final:src/integrals/. Each
                   docstring says which. Standard library only.
 emit/packed_three_center_kernels.py
-                  Regenerate rust/'s packed three-center kernels, ssperi3,
-                  under rust/integrals/kernels/. Standard library only.
+                  Regenerate the workspace's packed three-center kernels, ssperi3,
+                  under integrals/kernels/. Standard library only.
 emit/df_kernels.py and the *_gradient_kernels.py, *_hessian_kernels.py
-                  Regenerate families rust/ does not carry, laid out as
+                  Regenerate families the workspace does not carry, laid out as
                   cpp-final:src/integrals/ under the required --out-root.
                   Standard library only.
 extract_integral_golden.py
@@ -72,7 +72,7 @@ emit/record_bound_golden.py
                   exchange goldens' bases. Needs numpy (FelizJueves's
                   reference Boys).
 emit/sad_reference.py
-                  Write rust/sad/tests/data/atomic_scf.json: PySCF's
+                  Write sad/tests/data/atomic_scf.json: PySCF's
                   spherically averaged atomic RHF densities, the reference
                   fb-sad's guess is tested against. Needs PySCF.
 emit/scf_reference.py
@@ -213,7 +213,7 @@ emit/ci_bench_integrals.py
                   over. Needs PySCF.
 ```
 
-Re-run the `emit/*_kernels.py` that write `rust/`'s trees by default after
+Re-run the `emit/*_kernels.py` that write the workspace's trees by default after
 bumping `deps/FelizJueves`; `test/pytest/test_emit_defaults.py` holds each bare
 run to the committed copy. `extract_integral_golden.py`,
 `emit/record_bound_golden.py` and `emit/nonsymmetric_jk_golden.py` (both read

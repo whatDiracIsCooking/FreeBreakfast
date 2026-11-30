@@ -1,4 +1,4 @@
-# rust/multi_gpu_dsyevd — `dsyevd` over two GPUs
+# multi_gpu_dsyevd — `dsyevd` over two GPUs
 
 Can two GPUs return what one card's `dsyevd` returns, all eigenvalues
 ascending and all eigenvectors, sooner? On two A100s, modestly: from an order
@@ -180,10 +180,9 @@ The residual also depends on the spectrum: `4.8e-14` on the skewed matrix and
 ## Build and run
 
 ```bash
-cd rust
-cmake --preset cuda
+cmake --preset cuda                 # from the repository root
 ninja -C build-cuda libwwr_capi_runtime_api.so libwwr_capi_blas.so libwwr_capi_solver.so
-cd ../experimental/rust/multi_gpu_dsyevd
+cd experimental/multi_gpu_dsyevd
 cargo test --release                                             # host cases
 cargo test --release -- --include-ignored --test-threads=1       # and the two-GPU ones
 cargo run --release --bin multi-gpu-dsyevd -- 16384 23000        # split against vendor
@@ -193,7 +192,7 @@ cargo run --release --bin dsyevd-blocks -- 16384                 # the building 
 cargo run --release --bin dsyevd-limit                           # the vendor's largest order
 ```
 
-`build.rs` looks for the libraries under `rust/build-cuda` or `rust/build-hip`,
+`build.rs` looks for the libraries under `build-cuda` or `build-hip`,
 or `FB_RUST_BUILD_DIR`. `--spectrum random|clustered|skewed` picks the test
 matrix, and `FB_DSYEVD_TRACE=1` prints the sign iteration's progress.
 

@@ -134,7 +134,7 @@ python3 experimental/faer_blas_lapack/compare.py
   `p (p + 1) / 2 + q`. It is unpacked to a full column-major n × n. Both
   libraries read the lower triangle, and the residual product reads all of
   it. `src/npy.rs` reads and writes 1-D `<f8` itself, so neither image needs
-  the `rust/` workspace in its build context.
+  the workspace in its build context.
 - **The accuracy products use each image's own GEMM** (faer's `matmul`, or
   OpenBLAS's `dgemm`). This runs after timing, on the last run's output.
 - **Outputs.** Each row goes to `results/run/<backend>.jsonl`, and each

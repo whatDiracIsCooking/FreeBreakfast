@@ -1,4 +1,4 @@
-# rust/one_electron_d3 — d³S, d³T, d³V, d³μ and d³Q on the host
+# one_electron_d3 — d³S, d³T, d³V, d³μ and d³Q on the host
 
 The analytic third nuclear derivatives of the five one-electron tensors:
 the overlap, the kinetic energy, the nuclear attraction, the dipole and
@@ -108,9 +108,9 @@ of each axis factor are rebuilt by recursion per primitive pair, and V's
 ## Build and run
 
 ```sh
-cd experimental/rust/one_electron_d3
+cd experimental/one_electron_d3
 RAYON_NUM_THREADS=8 cargo test --release
-cargo run --release -- ../../../.temp/gly/gly10.xyz cc-pvdz 1 8
+cargo run --release -- ../../.temp/gly/gly10.xyz cc-pvdz 1 8
 ```
 
 `.cargo/config.toml` sets `+fma`, which `fb-integrals-host` requires.

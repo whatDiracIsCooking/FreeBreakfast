@@ -7,7 +7,7 @@ exponents.
 Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
     OMP_NUM_THREADS=8 uv run --group tools python \\
-        rust/steps/tests/data/pm_reference.py
+        steps/tests/data/pm_reference.py
 
 The cases are water (`h2o.xyz`, five occupied orbitals, an odd count, so
 the schedule's padding runs) and borane (`bh3.xyz`, four, an even count),

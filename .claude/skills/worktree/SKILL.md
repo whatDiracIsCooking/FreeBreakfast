@@ -75,8 +75,8 @@ Notes on the tool half:
 
 `git worktree add` checks out the tree but **not** its submodules, so
 `deps/WarpWraps` (and `deps/FelizJueves`) start empty, and tier 4 of the
-gates configures rust/'s CMake project, which needs them. Initialise them
-before a gate that touches `rust/`; a docs-only or Python-only worktree never
+gates configures the CMake project, which needs them. Initialise them
+before a gate that touches the workspace; a docs-only or Python-only worktree never
 needs them.
 
 ```bash

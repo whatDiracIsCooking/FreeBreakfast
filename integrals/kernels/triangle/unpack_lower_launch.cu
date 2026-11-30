@@ -2,8 +2,8 @@
 // its launch wrapper. One source for both backends -- nvcc under CUDA,
 // clang -x hip under HIP.
 //
-// rust/'s own, with no C++ launcher to fork (unpack_lower.h has why), in the
-// shape of the forked ones (rust/docs/gpu_layer.md, "Layering", "Statuses"):
+// The workspace's own, with no C++ launcher to fork (unpack_lower.h has why), in the
+// shape of the forked ones (docs/gpu_layer.md, "Layering", "Statuses"):
 // extern "C", enqueue-only, a refusal FB_LAUNCH_INVALID_ARGUMENT. One thread
 // per element of the square, grid-strided; every index is 64 bits wide.
 

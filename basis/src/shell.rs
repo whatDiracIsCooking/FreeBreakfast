@@ -12,7 +12,7 @@ use fb_core::types::Double3;
 /// is the kernels' limit, not a basis-wide invariant.
 ///
 /// It mirrors the C++ `kMaxAngularMomentum = 3` (`angular_momentum.h`), whose
-/// fork in `rust/device_headers/` the kernels include; a test reads that fork
+/// fork in `device_headers/` the kernels include; a test reads that fork
 /// and asserts the two equal.
 pub const MAX_ANGULAR_MOMENTUM: i32 = 3;
 
@@ -180,7 +180,7 @@ mod tests {
     }
 
     /// The ceiling is the forked device header's `kMaxAngularMomentum`: the
-    /// test reads `rust/device_headers/angular_momentum.h`, never the C++
+    /// test reads `device_headers/angular_momentum.h`, never the C++
     /// tree's.
     #[test]
     fn ceiling_matches_device_header() {

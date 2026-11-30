@@ -28,7 +28,7 @@
 // instruction with the FMA target feature and a software call, about 50%
 // slower than a multiply and an add, without it. The workspace's
 // `.cargo/config.toml` turns the feature on for every member; this refuses
-// a build that lost it (cargo run from outside `rust/`, or a RUSTFLAGS in
+// a build that lost it (cargo run from outside the repository, or a RUSTFLAGS in
 // the environment, which replaces the file's). rustdoc generates no code and
 // reads RUSTDOCFLAGS instead, so a documentation build is exempt.
 #[cfg(all(
@@ -38,7 +38,7 @@
     not(doctest)
 ))]
 compile_error!(
-    "fb-integrals-host needs the FMA target feature: build from rust/, whose \
+    "fb-integrals-host needs the FMA target feature: build from the repository root, whose \
      .cargo/config.toml sets it, or add `-C target-feature=+fma` to RUSTFLAGS"
 );
 

@@ -14,7 +14,7 @@ paths).
 
 | File | What |
 |---|---|
-| `rust/tests/data/h2o.xyz`, `rust/tests/data/co.xyz` | The molecules, shared by the workspace's tests, in Angstrom: water, and CO with the bond off every axis |
+| `tests/data/h2o.xyz`, `tests/data/co.xyz` | The molecules, shared by the workspace's tests, in Angstrom: water, and CO with the bond off every axis |
 | `h2o_sto-3g.npy`, `h2o_cc-pvdz.npy`, `co_cc-pvtz.npy` | S, float64, `nao` × `nao` (7, 24, 60), in the spherical AO order the basis's layout follows |
 | `reference.py` | The script that wrote them |
 
@@ -50,7 +50,7 @@ group does not install into the image's `/opt/venv`):
 
 ```bash
 uv run --group tools python \
-    rust/integrals/host/tests/data/s_overlap/reference.py \
+    integrals/host/tests/data/s_overlap/reference.py \
     mol.xyz cc-pvdz mol_cc-pvdz.npy
 ```
 
@@ -61,7 +61,7 @@ PySCF's spherical AO kinetic-energy matrix T for the three fixtures
 
 | File | What |
 |---|---|
-| `rust/tests/data/h2o.xyz`, `rust/tests/data/co.xyz` | The molecules, shared by the workspace's tests, in Angstrom: water, and CO with the bond off every axis |
+| `tests/data/h2o.xyz`, `tests/data/co.xyz` | The molecules, shared by the workspace's tests, in Angstrom: water, and CO with the bond off every axis |
 | `h2o_sto-3g.npy`, `h2o_cc-pvdz.npy`, `co_cc-pvtz.npy` | T, float64, `nao` × `nao` (7, 24, 60), in the spherical AO order the basis's layout follows |
 | `reference.py` | The script that wrote them: the overlap's, with `int1e_kin` for `int1e_ovlp` |
 
@@ -91,7 +91,7 @@ group does not install into the image's `/opt/venv`):
 
 ```bash
 uv run --group tools python \
-    rust/integrals/host/tests/data/t_kinetic/reference.py \
+    integrals/host/tests/data/t_kinetic/reference.py \
     mol.xyz cc-pvdz mol_cc-pvdz.npy
 ```
 
@@ -103,7 +103,7 @@ the tests need no PySCF.
 
 | File | What |
 |---|---|
-| `rust/tests/data/h2o.xyz`, `rust/tests/data/co.xyz` | The molecules, shared by the workspace's tests, in Angstrom: water, and CO with the bond off every axis |
+| `tests/data/h2o.xyz`, `tests/data/co.xyz` | The molecules, shared by the workspace's tests, in Angstrom: water, and CO with the bond off every axis |
 | `h2o_sto-3g.npy`, `h2o_cc-pvdz.npy`, `co_cc-pvtz.npy` | V, float64, `nao` × `nao` (7, 24, 60), in the spherical AO order the basis's layout follows |
 | `reference.py` | The script that wrote them: the overlap's, with `int1e_nuc` for `int1e_ovlp` |
 
@@ -131,7 +131,7 @@ group does not install into the image's `/opt/venv`):
 
 ```bash
 uv run --group tools python \
-    rust/integrals/host/tests/data/v_potential_en/reference.py \
+    integrals/host/tests/data/v_potential_en/reference.py \
     mol.xyz cc-pvdz mol_cc-pvdz.npy
 ```
 
@@ -142,8 +142,8 @@ PySCF's spherical Coulomb metric (P|Q), `int2c2e`, for the two fixtures
 
 | File | What |
 |---|---|
-| `rust/tests/data/h2o.xyz` | Water, in Angstrom, the geometry the workspace's tests share |
-| `rust/tests/data/feh2o.xyz` | Iron beside that water, the Fe–O bond off every axis: def2-universal-JKFIT reaches h and i only from Sc on, so water alone would stop at g |
+| `tests/data/h2o.xyz` | Water, in Angstrom, the geometry the workspace's tests share |
+| `tests/data/feh2o.xyz` | Iron beside that water, the Fe–O bond off every axis: def2-universal-JKFIT reaches h and i only from Sc on, so water alone would stop at g |
 | `h2o_cc-pvdz-jkfit.npy` | M of water in cc-pVDZ-JKFIT, 116 × 116, aux through f, every shell one primitive of coefficient 1 |
 | `feh2o_def2-universal-jkfit.npy` | M of iron and water in def2-universal-JKFIT, 377 × 377, aux through i (Fe's 3h 1i), contracted shells on every atom |
 | `reference.py` | The script that wrote them |
@@ -176,9 +176,9 @@ devcontainer, set `UV_PROJECT_ENVIRONMENT` to a scratch path first, so the
 group does not install into the image's `/opt/venv`):
 
 ```bash
-D=rust/integrals/host/tests/data/df_metric
+D=integrals/host/tests/data/df_metric
 OMP_NUM_THREADS=8 uv run --group tools python $D/reference.py \
-    rust/tests/data/h2o.xyz cc-pvdz-jkfit $D/h2o_cc-pvdz-jkfit.npy
+    tests/data/h2o.xyz cc-pvdz-jkfit $D/h2o_cc-pvdz-jkfit.npy
 OMP_NUM_THREADS=8 uv run --group tools python $D/reference.py \
-    rust/tests/data/feh2o.xyz def2-universal-jkfit $D/feh2o_def2-universal-jkfit.npy
+    tests/data/feh2o.xyz def2-universal-jkfit $D/feh2o_def2-universal-jkfit.npy
 ```

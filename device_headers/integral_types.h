@@ -2,8 +2,8 @@
 /// @brief Fixed-width integer types and size_t for host and device code,
 /// declared into namespace free_breakfast.
 ///
-/// Forked from cpp-final:src/core/types/integral_types.h, unchanged: rust/'s
-/// launch wrappers include this copy and never the C++ tree's (rust/README.md,
+/// Forked from cpp-final:src/core/types/integral_types.h, unchanged: the workspace's
+/// launch wrappers include this copy and never the C++ tree's (README.md,
 /// "What is here").
 #pragma once
 

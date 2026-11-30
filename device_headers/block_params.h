@@ -4,9 +4,9 @@
 /// device code.
 ///
 /// Forked from cpp-final:src/core/kernel/block_params.h and trimmed to what
-/// rust/'s launch wrappers use: kWarpSize, kFourWarps, kMaxThreads and
+/// the workspace's launch wrappers use: kWarpSize, kFourWarps, kMaxThreads and
 /// NumWarps, their definitions unchanged. Rust never sees any of it: the launch
-/// shape stays with the kernel (rust/docs/gpu_layer.md, "Launch shape and
+/// shape stays with the kernel (docs/gpu_layer.md, "Launch shape and
 /// dispatch").
 ///
 /// WWR_WARP_SIZE is the configure-time constant wwr::device puts on the

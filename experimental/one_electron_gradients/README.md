@@ -1,4 +1,4 @@
-# rust/one_electron_gradients — dS, dT, dV, dμ, dQ and d(P|Q) on the host
+# one_electron_gradients — dS, dT, dV, dμ, dQ and d(P|Q) on the host
 
 The analytic nuclear derivatives of the five one-electron tensors: the
 overlap, the kinetic energy, the nuclear attraction, the dipole and the
@@ -115,9 +115,9 @@ pair and nucleus, which grows as `n_atom³`. Every function scales
 ## Build and run
 
 ```sh
-cd experimental/rust/one_electron_gradients
+cd experimental/one_electron_gradients
 RAYON_NUM_THREADS=8 cargo test --release
-cargo run --release -- ../../../.temp/gly/gly10.xyz cc-pvdz 1 8
+cargo run --release -- ../../.temp/gly/gly10.xyz cc-pvdz 1 8
 ```
 
 `.cargo/config.toml` sets `+fma`, which `fb-integrals-host` requires.

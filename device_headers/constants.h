@@ -1,5 +1,5 @@
 /// @file
-/// @brief The mathematical constants rust/'s launch wrappers use, for device
+/// @brief The mathematical constants the workspace's launch wrappers use, for device
 /// code.
 ///
 /// Forked from cpp-final:src/core/constants/constants.h and trimmed to what
@@ -8,7 +8,7 @@
 /// constants, the typed literals and their complex specializations come back
 /// with the first wrapper that names them; the host side's are Rust's own
 /// (fb_core::constants). Nothing here crosses the C ABI, so it stays C++
-/// (rust/docs/gpu_layer.md, "Shared types").
+/// (docs/gpu_layer.md, "Shared types").
 
 #pragma once
 

@@ -11,7 +11,7 @@ so a fitting set this build does not carry needs no rebuild.
 
 **They are kept apart from `data/basis/` on purpose.** They go into a table of
 their own, which only `resolve_aux_basis` looks in. Every set in `data/basis/`
-is one the SAD guess carries baked densities for (`rust/tools/sad`, `data/sad/`,
+is one the SAD guess carries baked densities for (`tools/sad`, `data/sad/`,
 checked by `fb-io-sad`'s `baked_matches_computed_for_hco`), and a SAD density in a fitting basis
 means nothing. `is_builtin_basis` and `resolve_basis` never see these names.
 
@@ -253,4 +253,4 @@ Fitting sets BSE does carry (`cc-pvqz-jkfit`, ...)
 can come from `tools/basis/bse_download.py <name> -o data/aux_basis`. Check the
 harmonic types first, as `data/basis/README.md` describes: one
 `gto_cartesian` shell makes the whole file unreadable. Then extend `fb-io-basis`'s
-table `BUILTIN_AUX` and its unit tests (`rust/io/basis/src/tests.rs`).
+table `BUILTIN_AUX` and its unit tests (`io/basis/src/tests.rs`).

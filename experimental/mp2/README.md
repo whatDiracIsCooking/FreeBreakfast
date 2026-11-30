@@ -1,4 +1,4 @@
-# rust/mp2 — the closed-shell DF-MP2 energy on one GPU
+# mp2 — the closed-shell DF-MP2 energy on one GPU
 
 The MP2 correlation energy of a closed-shell DF-RHF that `fb-steps`
 converges. It fits over the SCF's own B = L⁻¹ (P|mn), so the aux set is
@@ -88,19 +88,19 @@ next lever is fp64 throughput, not data movement.
 ## Build and run
 
 Run on CUDA only, though nothing in it names a backend. Cargo by hand,
-after `rust/`'s CMake project
-(`rust/README.md`, "Build and test"):
+after the CMake project
+(`README.md`, "Build and test"):
 
 ```bash
-cd rust && cmake --preset cuda && cmake --build --preset cuda && cd -
-cd experimental/rust/mp2
-cargo run --release -- --frozen 21 ../../../rust/tests/data/gly5.xyz cc-pvdz cc-pvdz-jkfit
+cmake --preset cuda && cmake --build --preset cuda   # from the repository root
+cd experimental/mp2
+cargo run --release -- --frozen 21 ../../tests/data/gly5.xyz cc-pvdz cc-pvdz-jkfit
 cargo test --release -- --include-ignored --test-threads=1
 ```
 
 `mp2 [--frozen N] [--aux-rows N] [--occ-block N] [--streamed]
 [--mem-per-gpu BYTES] XYZ BASIS AUX [CHARGE]` takes the geometry in
-Angstrom. `build.rs` puts `rust/build-cuda` (or `build-hip`, or
+Angstrom. `build.rs` puts `build-cuda` (or `build-hip`, or
 `FB_RUST_BUILD_DIR`) on the binaries' rpath.
 
 ## Not done
@@ -111,4 +111,4 @@ Angstrom. `build.rs` puts `rust/build-cuda` (or `build-hip`, or
 - A device reduction of V, for cards with a full fp64 rate.
 - More than one GPU.
 - Reading the resident rows of B instead of keeping its host copy. That
-  needs a reader in `fb-integrals`, a change under `rust/`.
+  needs a reader in `fb-integrals`, a change in the workspace.

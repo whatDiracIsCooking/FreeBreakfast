@@ -1,6 +1,6 @@
 //! The host nuclear attraction, by both routes, against PySCF's
 //! `int1e_nuc`, on its fixtures and references
-//! (`rust/integrals/host/tests/data/v_potential_en/`, whose section of the README
+//! (`integrals/host/tests/data/v_potential_en/`, whose section of the README
 //! says what they pin): water in STO-3G and cc-pVDZ, and CO in cc-pVTZ, f
 //! on both atoms and the bond off every axis. The packed lower triangle is
 //! compared with the reference's, at the bar, `1e-12 max |V_ref|`.

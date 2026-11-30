@@ -14,7 +14,7 @@
 /// be reduced here.
 ///
 /// Forked from cpp-final:src/core/kernel/block_reduce.cuh, unchanged but for
-/// this paragraph: rust/'s launch wrappers include this copy and never the C++
+/// this paragraph: the workspace's launch wrappers include this copy and never the C++
 /// tree's. Device-only: #include it into a .cu, linking wwr::device.
 ///
 /// Usage:

@@ -1,5 +1,5 @@
-# fb-steps' own clippy.toml, which clippy reads in place of rust/clippy.toml
-# for this package: rust/clippy.toml's whole list (doc_check's
+# fb-steps' own clippy.toml, which clippy reads in place of clippy.toml
+# for this package: clippy.toml's whole list (doc_check's
 # lint_config.rs keeps this a superset of it), and the plain heap's growers
 # after it. A step's `run` allocates nothing large on the plain heap
 # (docs/memory.md, "The budget"): large host data is a `HeapSlab` its

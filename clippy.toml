@@ -21,8 +21,8 @@
 # (docs/memory.md, "The budget"). The tests' own buffers are the other
 # allowed sites, each with its reason.
 #
-# rust/steps/clippy.toml is fb-steps' own copy of this list, with the heap
-# growers added, and rust/integrals/gpu/clippy.toml fb-integrals',
+# steps/clippy.toml is fb-steps' own copy of this list, with the heap
+# growers added, and integrals/gpu/clippy.toml fb-integrals',
 # whose code runs inside a step's run (doc_check's lint_config.rs keeps
 # each a superset).
 disallowed-methods = [

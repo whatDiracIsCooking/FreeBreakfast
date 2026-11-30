@@ -3,7 +3,7 @@
 ## The fully spherical class
 
 One class, (p d | d), of the fully spherical packed (μν|P) of water
-(`rust/examples/water.xyz`) in cc-pVDZ against cc-pVDZ-JKFIT, with the
+(`examples/water.xyz`) in cc-pVDZ against cc-pVDZ-JKFIT, with the
 inputs it was computed from, for `tests/three_center_spherical.rs`: the
 output of the prototype `experimental/rust/df_batched/single_gpu_spherical`'s own
 `ssperi3` library (`fbx_ssperi3_packed_class`), the same kernel text as
@@ -29,7 +29,7 @@ E=experimental/rust/df_batched/single_gpu_spherical
 cmake -S $E/kernels -B $E/kernels/build -G Ninja && cmake --build $E/kernels/build
 cargo run --release --manifest-path $E/Cargo.toml --bin ssperi3-class-golden -- out
 for f in records aux cells eri3; do
-  cp out/$f.npy rust/integrals/sys/tests/data/spherical_$f.npy
+  cp out/$f.npy integrals/sys/tests/data/spherical_$f.npy
 done
 ```
 

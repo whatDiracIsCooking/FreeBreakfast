@@ -1,7 +1,7 @@
 /* Density fitting's packed-map kernel: the columns of the packed shell-pair
  * map gathered back into the square, for one vector or a batch of aux
  * functions. No C++ bridge to fork: the C++ B is square and resident, so
- * this header and packed_launch.cu are rust/'s own. fb_integrals.h includes
+ * this header and packed_launch.cu are the workspace's own. fb_integrals.h includes
  * this, and devtools/rust-bindings.py reads it into fb-integrals-sys. Plain
  * C: no templates, no vendor types.
  *

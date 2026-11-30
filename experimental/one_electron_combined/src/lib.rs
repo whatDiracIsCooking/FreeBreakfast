@@ -18,7 +18,7 @@
 //! own; a primitive pair either keeps is expanded once.
 //!
 //! Everything down to `shell_pairs` is copied from
-//! `rust/integrals/host/src/v_potential_en.rs`; the Boys function is that
+//! `integrals/host/src/v_potential_en.rs`; the Boys function is that
 //! crate's source, linked into `src/`.
 
 #![forbid(unsafe_code)]

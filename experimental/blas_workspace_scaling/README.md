@@ -1,8 +1,8 @@
-# experimental/rust/blas_workspace_scaling — what a `dtrsm` needs from its handle
+# experimental/blas_workspace_scaling — what a `dtrsm` needs from its handle
 
-`rust/docs/gpu_layer.md`, "The runtime", "One handle set per GPU, under its lock", gives
+`docs/gpu_layer.md`, "The runtime", "One handle set per GPU, under its lock", gives
 each card's BLAS handle a fixed 128 MiB workspace.
-`experimental/rust/handle_ring` had one reading behind that number: a
+`experimental/handle_ring` had one reading behind that number: a
 4096 × 4096 `dtrsm` on hipBLAS writes 8 MiB of its workspace, and takes 8 MiB
 of its own when the workspace is too small. This probe asks how that need
 grows with the shape, on both backends: nine readings up to 128 MiB of B,
@@ -11,16 +11,16 @@ then nine more at 2, 4 and 8 GiB.
 It goes through `wwr-sys` (on HIP, hipBLAS over rocBLAS).
 
 ```bash
-# from rust/: the C ABI libraries, per backend
+# from the repository root: the C ABI libraries, per backend
 cmake --preset cuda && cmake --build build-cuda --target wwr.capi.runtime_api wwr.capi.blas
 cmake --preset hip  && cmake --build build-hip  --target wwr.capi.runtime_api wwr.capi.blas
 # from the checkout root: build, then every shape under the card's lock
-experimental/rust/blas_workspace_scaling/run_all.sh cuda
-experimental/rust/blas_workspace_scaling/run_all.sh hip
-experimental/rust/blas_workspace_scaling/run_all.sh hip "right 4096 4100"
+experimental/blas_workspace_scaling/run_all.sh cuda
+experimental/blas_workspace_scaling/run_all.sh hip
+experimental/blas_workspace_scaling/run_all.sh hip "right 4096 4100"
 # a fourth word sets the large workspace in MiB, for a B three copies of
 # which do not fit the card
-experimental/rust/blas_workspace_scaling/run_all.sh hip "right 262144 4096 1024"
+experimental/blas_workspace_scaling/run_all.sh hip "right 262144 4096 1024"
 ```
 
 One process per shape. B is m × n, and L is lower, of order k = m (`left`,

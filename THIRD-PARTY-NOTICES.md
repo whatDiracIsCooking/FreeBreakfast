@@ -9,7 +9,7 @@ during development are not here at all, because nothing was taken from them.
 Everything below is one of three kinds:
 
 - **Data compiled into the binary** — `data/basis/*.json`, which
-  `fb-io-basis` (`rust/io/basis`) `include_str!`s verbatim into its tables.
+  `fb-io-basis` (`io/basis`) `include_str!`s verbatim into its tables.
   A built binary therefore *contains* these documents, which is why the binary-form clauses matter to anyone
   redistributing one.
 - **Code derived from a third-party implementation** — one module, which
@@ -151,7 +151,7 @@ are reproduced in [Appendix C](#appendix-c-pyscf-notice).
 
 ### 4. Reference data for the test suite (no obligation)
 
-The C++ tree's `cpp-final:test/gtest/data/`, and the fixtures under `rust/`'s
+The C++ tree's `cpp-final:test/gtest/data/`, and the fixtures in the workspace's
 `tests/data/`, hold numerical reference values produced by **running**
 PySCF — the `tools/emit/*_reference.py` scripts import it and record its
 output. Those scripts vendor no PySCF code, and the output of running a program
@@ -201,7 +201,7 @@ These are the C++ tree's, at tag `cpp-final`. None of them is vendored in
 this repository — they were fetched or compiled by that build and the container
 image — so this repository redistributes none of them. Their notices are listed
 for anyone redistributing a **binary built from `cpp-final`**, which links
-them. `rust/`'s crates are pinned by `rust/Cargo.lock`.
+them. The workspace's crates are pinned by `Cargo.lock`.
 
 | Component | Version | Licence | How it arrives |
 | --- | --- | --- | --- |

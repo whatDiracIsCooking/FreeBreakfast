@@ -7,7 +7,7 @@
 //!
 //! The tables (`boys/boys_series.rs`) are written by `gen_boys_series.py`
 //! beside the crate's manifest from the kernels' generated headers,
-//! `rust/integrals/kernels/shared/eval_boys_M.h`; re-run it after those are
+//! `integrals/kernels/shared/eval_boys_M.h`; re-run it after those are
 //! regenerated. They reach order [`MAX_ORDER`], so two shells of `l = 10`.
 
 mod boys_series;

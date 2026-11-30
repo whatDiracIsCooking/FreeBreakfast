@@ -1,12 +1,12 @@
 // The DF three-center integrals' launch wrapper over the fully spherical
-// ssperi3<la, lb, lP> kernels (FelizJueves#745): rust/'s own, which the C++
+// ssperi3<la, lb, lP> kernels (FelizJueves#745): the workspace's own, which the C++
 // tree does not have (tools/emit/packed_three_center_kernels.py). One source
 // for both backends -- nvcc under CUDA, clang -x hip under HIP.
 //
 // Its shape is forked from
 // cpp-final:src/integrals/eri/density_fitting/three_center/three_center_launch.cu's
 // square launcher, rewritten as three_center.h's extern "C", enqueue-only
-// launch wrapper (rust/docs/gpu_layer.md, "Layering"), its refusals split into
+// launch wrapper (docs/gpu_layer.md, "Layering"), its refusals split into
 // FB_LAUNCH_INVALID_ARGUMENT and FB_LAUNCH_UNSUPPORTED ("Statuses"), and the
 // 32-bit extent the kernels index by refused rather than assumed. The bra
 // records are read in place, from the class's own record rows

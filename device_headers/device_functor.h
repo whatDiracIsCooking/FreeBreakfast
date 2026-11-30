@@ -3,7 +3,7 @@
 /// fold ops with.
 ///
 /// Forked from cpp-final:src/core/kernel/device_functor.h and trimmed to what
-/// rust/'s launch wrappers use: DeviceFunctor, its definition unchanged.
+/// the workspace's launch wrappers use: DeviceFunctor, its definition unchanged.
 /// IdentityFunctor comes back with the first wrapper that names it.
 ///
 /// DeviceFunctor names the host-checkable half of a device functor's contract:

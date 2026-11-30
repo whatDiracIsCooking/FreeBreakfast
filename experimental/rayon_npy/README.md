@@ -1,4 +1,4 @@
-# rust/rayon_npy — one `.npy`, many writing threads
+# rayon_npy — one `.npy`, many writing threads
 
 A column-major (`fortran_order: True`) float64 matrix written to a single `.npy`
 file by rayon threads at once, each writing its own columns. Pure Rust, no
@@ -36,7 +36,7 @@ The toolchain is the image's `/opt/rust` (`docker/Dockerfile.base`), or
 crates.io. `Cargo.lock` is not tracked, as in `../gemm`.
 
 ```bash
-cd experimental/rust/rayon_npy
+cd experimental/rayon_npy
 cargo test --release          # round trips at every chunking, a 16-thread
                               # one-column-per-task run, empty shapes, refusals
 cargo run --release -- 4096 8192 16 target/demo.npy

@@ -1,4 +1,4 @@
-//! What every kernel library under `rust/` shares above its `-sys` crate,
+//! What every kernel library in the workspace shares above its `-sys` crate,
 //! as types and functions of values passed in, so this crate links nothing
 //! and its tests are tier 3, where no library is built:
 //!
@@ -16,7 +16,7 @@
 //!   against what its `-sys` crate expects. Each `-sys` crate's own
 //!   `check_library()` reads the two exports, bound as safe functions, and
 //!   hands them here. The C half is one source too, `abi.cu` in this
-//!   crate's directory, which `rust/CMakeLists.txt` compiles into every
+//!   crate's directory, which `CMakeLists.txt` compiles into every
 //!   kernel library with the module's names.
 //! - [`launch_status`], a launch wrapper's [`LaunchStatus`] as a [`Status`]
 //!   (`docs/gpu_layer.md`, "Statuses"), which every safe layer over a `-sys`
@@ -92,7 +92,7 @@ pub enum Backend {
 impl Backend {
     /// The backend `name`s, as its [`fmt::Display`] and the CMake build's
     /// `FREE_BREAKFAST_GPU_BACKEND` spell it. `const`, so a `-sys` crate
-    /// reads the name `rust/kernel_lib.rs` hands it at compile time:
+    /// reads the name `kernel_lib.rs` hands it at compile time:
     ///
     /// ```
     /// use fb_kernel_abi::Backend;
@@ -146,7 +146,7 @@ impl fmt::Display for Backend {
 ///
 /// Each `-sys` crate's `check_library()` reads the two exports and calls
 /// this, its backend read at compile time from the name
-/// `rust/kernel_lib.rs` hands it, `FB_KERNELS_BACKEND`; the caller runs that
+/// `kernel_lib.rs` hands it, `FB_KERNELS_BACKEND`; the caller runs that
 /// once, before the first launch, since a library built for the other
 /// backend, or from another header, otherwise fails at a launch or deep
 /// inside wwr with nothing naming the cause. A function of values passed
@@ -293,7 +293,7 @@ mod tests {
 
     /// The header's two values read back as the two variants and no other
     /// value as any, and each variant's name is the one `named` reads: what
-    /// the load check's message and `rust/kernel_lib.rs`'s name rest on.
+    /// the load check's message and `kernel_lib.rs`'s name rest on.
     #[test]
     fn every_backend_reads_back_from_its_value_and_its_name() {
         for (value, backend) in [

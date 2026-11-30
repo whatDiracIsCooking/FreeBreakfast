@@ -1,4 +1,4 @@
-//! `libfb_recipes_kernels.so`'s C ABI: the launch wrappers rust/ has forked
+//! `libfb_recipes_kernels.so`'s C ABI: the launch wrappers the workspace has forked
 //! from `cpp-final:src/recipes`, as raw FFI (`docs/gpu_layer.md`, "Layering"),
 //! and the library's load check.
 //!
@@ -12,7 +12,7 @@
 //! `fb_core_gpu::device`'s `GpuResources` methods, which call the bindings here
 //! directly, over its own slices (`docs/gpu_layer.md`, "The
 //! runtime"). This crate is the one that declares the library's
-//! `links` key, so a change under `rust/recipes/kernels/` selects it and
+//! `links` key, so a change under `recipes/kernels/` selects it and
 //! every crate above it.
 //!
 //! | C++ (`cpp-final:src/recipes`) | Here |

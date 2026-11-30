@@ -1,5 +1,5 @@
 //! The end-to-end level (`docs/testing.md`, "Levels"): every config of
-//! `rust/examples/` run through the `free-breakfast` binary, its products
+//! `examples/` run through the `free-breakfast` binary, its products
 //! read back; and the binary's refusals and a failed run, each its kind's
 //! exit code and `completed: 1 errors`, with no panic.
 //!
@@ -38,7 +38,7 @@ const MATRIX_BAR: f64 = 1e-12;
 /// The bar on an ROHF orbital energy, hartree (`rohf_device.rs`).
 const EPSILON_BAR: f64 = 1e-6;
 
-/// Every config of `rust/examples/`, by file name: [`the_examples_are_listed`]
+/// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
 const EXAMPLES: [&str; 7] = [
     "overlap.toml",
@@ -50,7 +50,7 @@ const EXAMPLES: [&str; 7] = [
     "two_gpus.toml",
 ];
 
-/// `rust/examples/<file>`.
+/// `examples/<file>`.
 fn example(file: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../examples")
@@ -467,7 +467,7 @@ fn too_few_iterations_exits_max_iterations_exceeded() {
     );
 }
 
-/// `rust/examples/` holds exactly [`EXAMPLES`]' configs, so a new example
+/// `examples/` holds exactly [`EXAMPLES`]' configs, so a new example
 /// is run here or this fails.
 #[test]
 fn the_examples_are_listed() {

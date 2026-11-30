@@ -1,4 +1,4 @@
-# rust/rayon_npy_mmap — the same `.npy`, filled in place through a mapping
+# rayon_npy_mmap — the same `.npy`, filled in place through a mapping
 
 The sibling of [`../rayon_npy`](../rayon_npy/README.md). It writes the same file,
 a column-major float64 `.npy`, byte for byte, with many rayon threads. The
@@ -45,7 +45,7 @@ moves the common case, a full disk, into `create`'s `Err`. A filesystem without
 As `../rayon_npy` (cargo by hand; `rayon`, `memmap2` and `libc` from crates.io):
 
 ```bash
-cd experimental/rust/rayon_npy_mmap
+cd experimental/rayon_npy_mmap
 cargo test --release      # byte-identical to ../rayon_npy's file, round trips at
                           # every chunking, 16 threads on 3-row columns (tasks
                           # sharing a page), empty shapes, refusals

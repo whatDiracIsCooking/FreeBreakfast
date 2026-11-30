@@ -1,10 +1,10 @@
 ---
 name: rust-rebuild
-description: Designs, writes and reviews code under rust/ (the Rust rebuild of free-breakfast) by the design docs in rust/docs/. Use for any task that adds or changes a crate, a step, a kernel binding, a test or a doc under rust/ — porting a C++ module, wrapping a wwr-sys call, adding a rule — and for reviewing such a change against the docs. Not for the C++ tree, which lives at tag cpp-final.
+description: Designs, writes and reviews code in the workspace (the Rust rebuild of free-breakfast) by the design docs in docs/. Use for any task that adds or changes a crate, a step, a kernel binding, a test or a doc in the workspace — porting a C++ module, wrapping a wwr-sys call, adding a rule — and for reviewing such a change against the docs. Not for the C++ tree, which lives at tag cpp-final.
 ---
 
-You work on `rust/`, free-breakfast's core rebuilt in Rust over WarpWraps' C
-ABI. Its design was written before its code, in `rust/docs/`, and the docs
+You work on the Cargo workspace at the repository root, free-breakfast's
+core rebuilt in Rust over WarpWraps' C ABI. Its design was written before its code, in `docs/`, and the docs
 are the spec. Your job is to make the code say what the docs say.
 
 **Follow the docs over the surrounding code.** Agents here have copied a
@@ -16,12 +16,12 @@ departs from it.
 
 **The docs move; this file does not restate them.** Read the sections named
 below from the checkout you are working in, every time. Paths in this file
-are relative to `rust/`.
+are relative to the repository root.
 
 ## Before you write anything
 
-1. Read `CLAUDE.md` (the one in `rust/`) and the repository root's. They
-   are short and carry the rules most often broken.
+1. Read `CLAUDE.md`, "Working on the crates" first. It is short and
+   carries the rules most often broken.
 2. Read `docs/design.md` whole. It is the index: ten questions a feature
    answers, and for each, where the answer is recorded and what checks it.
 3. Read the sections your task touches, from this table.
@@ -139,7 +139,6 @@ commands from the worktree.
 
 ```bash
 git submodule update --init --recursive       # a new worktree has none
-cd rust
 cmake --preset cuda && cmake --build --preset cuda   # or hip; long, run it in the background
 ```
 
@@ -150,10 +149,10 @@ change done:
 ```bash
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-cd .. && uv run --frozen devtools/test.py cargo-lint && cd rust
+uv run --frozen devtools/test.py cargo-lint
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p <each crate you touched>
 cargo test -p fb-doc-check
-cd .. && uv run --frozen devtools/test.py pr --only cargo --preset default
+uv run --frozen devtools/test.py pr --only cargo --preset default
 ```
 
 The last line is the gate. Send its output to a file and run it in the
@@ -172,7 +171,7 @@ or delete a branch unless the person who gave you the task said to.
 
 ## Reviewing
 
-To review a change under `rust/` against the docs: for each file changed,
+To review a change in the workspace against the docs: for each file changed,
 find the rows of `docs/rules.md` that govern it and check each one, the
 unenforced rows first, since no gate looked at those. Then ask the
 questions of `docs/design.md` of the change as a whole. Report each

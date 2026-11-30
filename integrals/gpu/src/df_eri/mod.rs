@@ -125,7 +125,7 @@ pub(crate) const BUILD_STAGING_BYTES: usize = 64 << 20;
 /// Whether a J/K pass from C makes `K += 2 M Mᵀ` a syrk into K's lower
 /// triangle, mirrored once the pass is done, or a gemm: whichever measured
 /// faster on each backend, read from the backend the kernel libraries were
-/// built for (`rust/kernel_lib.rs`). gly10 cc-pVDZ, release, one run each
+/// built for (`kernel_lib.rs`). gly10 cc-pVDZ, release, one run each
 /// on one card in one session (#1858): on the RTX 3080 the syrk takes the
 /// SCF loop from 3.180 s to 2.775 s an iteration (−13%, at half the
 /// flops); on the gfx1200 rocBLAS's dsyrk takes it from 4.634 s to 5.342 s
