@@ -1,9 +1,11 @@
-//! ROHF in the SCF step on a card (tier 4): the water cation's doublet and
-//! triplet CH₂, cc-pVDZ over cc-pVDZ-JKFIT, from the SAD guess through
-//! [`fb_steps::run`], against PySCF's DF-ROHF over the same documents and
-//! geometries: `tests/data/df_rohf.json`, the C++ tree's reference, copied,
-//! its provenance inside, written by `tools/emit/df_reference.py` at
-//! `conv_tol = 1e-12`, `conv_tol_grad = 1e-9`. Its geometries are in bohr
+//! ROHF in the SCF step on a card (tier 4): the water cation's doublet,
+//! triplet CH₂ and triplet H₂, cc-pVDZ over cc-pVDZ-JKFIT, from the SAD
+//! guess through [`fb_steps::run`], against PySCF's DF-ROHF over the same
+//! documents and geometries: `tests/data/df_rohf.json`, the
+//! C++ tree's reference, copied, its provenance inside, written by
+//! `tools/emit/df_reference.py`, and `tests/data/df_rohf_no_beta.json`, the
+//! same keys, written by `tests/data/df_rohf_reference.py`, each at
+//! `conv_tol = 1e-12`, `conv_tol_grad = 1e-9`. Their geometries are in bohr
 //! and written out here as an XYZ file in Angstrom, at CODATA 2018's bohr,
 //! the reader's, so the run's coordinates are the reference's to a few
 //! ulp.
@@ -16,7 +18,7 @@
 //! Every orbital energy: `|ε - ε_ref| <= 1e-6` hartree. An eigenvalue
 //! moves at first order in F, whose error is first order in the orbitals':
 //! a rotation of about `‖e‖ / 2Δ` between classes, `Δ` the smallest gap
-//! across them (above 0.3 hartree in both cases), through a response of F
+//! across them (above 0.3 hartree in every case), through a response of F
 //! of a few hartree, so a few 1e-7. The published energies are PySCF's
 //! class by class (`ScfOutput`'s module doc), each class ascending.
 //! Beside them, on the same run: the residual under the tolerance, one
@@ -49,7 +51,7 @@ const EPSILON_BAR: f64 = 1e-6;
 /// The density's bar, relative to its largest element.
 const DENSITY_BAR: f64 = 1e-12;
 
-/// One case of `df_rohf.json`.
+/// One case of a `df_rohf` reference.
 struct Case {
     n_alpha: usize,
     n_beta: usize,
@@ -59,11 +61,10 @@ struct Case {
     json: serde_json::Value,
 }
 
-/// The case `name` of `tests/data/df_rohf.json`.
-fn case(name: &str) -> Case {
+/// The case `name` of `tests/data/<file>`.
+fn case(file: &str, name: &str) -> Case {
     let json: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(common::data("df_rohf.json")).unwrap())
-            .unwrap();
+        serde_json::from_str(&std::fs::read_to_string(common::data(file)).unwrap()).unwrap();
     let case = json["df_rohf"]
         .as_array()
         .unwrap()
@@ -87,9 +88,10 @@ fn case(name: &str) -> Case {
     }
 }
 
-/// The case `name` run on the card and held to the bars.
-fn converges_to_pyscf(name: &str) {
-    let case = case(name);
+/// The case `name` of `tests/data/<file>` run on the card and held to the
+/// bars.
+fn converges_to_pyscf(file: &str, name: &str) {
+    let case = case(file, name);
     let config = common::reference_config(&case.json, "");
     let run = run(config, Backing::Real).expect("the chain runs");
     let dims = &run.plan.bus().shared().dims;
@@ -169,7 +171,7 @@ fn converges_to_pyscf(name: &str) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_water_cations_doublet_matches_pyscfs() {
-    converges_to_pyscf("h2o_cation_ccpvdz");
+    converges_to_pyscf("df_rohf.json", "h2o_cation_ccpvdz");
 }
 
 /// CH₂, a triplet, off every axis: two open orbitals, so the open block is
@@ -178,7 +180,18 @@ fn the_water_cations_doublet_matches_pyscfs() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_triplet_methylenes_energy_matches_pyscfs() {
-    converges_to_pyscf("ch2_ccpvdz");
+    converges_to_pyscf("df_rohf.json", "ch2_ccpvdz");
+}
+
+/// H₂, a triplet off every axis, both electrons alpha: no doubly occupied
+/// class, so after the guess's pass every pass is the alpha density's
+/// alone (`Pass::Alpha`), its two sums `Fa - H = (J - K)/2` and
+/// `Fb - H = J/2` of that factor's `D = 2 C Cᵀ`, and the beta density zero
+/// in every energy, residual and published density.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_triplet_hydrogen_molecule_with_no_beta_electron_matches_pyscfs() {
+    converges_to_pyscf("df_rohf_no_beta.json", "h2_triplet_ccpvdz");
 }
 
 /// The water cation on the two GPUs `devices`, then replayed: each at the
@@ -188,7 +201,7 @@ fn the_triplet_methylenes_energy_matches_pyscfs() {
 /// after the run and its replay is gpu0's bit for bit.
 fn on_two_gpus_and_replayed(devices: &[i32], replicated: bool) {
     let name = "h2o_cation_ccpvdz";
-    let case = case(name);
+    let case = case("df_rohf.json", name);
     let mut config = common::reference_config(&case.json, "");
     config.resources.devices = devices.to_vec();
     config.scf.as_mut().unwrap().replicated = replicated;
@@ -239,13 +252,18 @@ fn the_water_cation_replicated_on_two_gpus_and_replayed_holds_its_energy() {
     on_two_gpus_and_replayed(&[0, 0], true);
 }
 
-/// Needs two GPUs. The water cation on devices 0 and 1: each density's
-/// fragments reduced onto gpu0 through the run's clique, the collectives
-/// library's sum (`on_two_gpus_and_replayed`).
+/// Needs two GPUs, and runs on every device visible. The water cation on
+/// them: each GPU's two spin sums reduced onto gpu0 through the run's
+/// clique, the collectives library's sum, whose order on three or more
+/// ranks two cannot show (`on_two_gpus_and_replayed`).
 #[test]
 #[ignore = "tier 5: needs two GPUs"]
-fn tier5_the_water_cation_on_two_devices_and_replayed_holds_its_energy() {
-    on_two_gpus_and_replayed(&[0, 1], false);
+fn tier5_the_water_cation_on_every_device_and_replayed_holds_its_energy() {
+    let n = fb_core_gpu::device::device_count().unwrap();
+    assert!(n >= 2, "{n} devices");
+    let devices: Vec<i32> = (0..n).collect();
+    println!("the water cation on devices {devices:?}");
+    on_two_gpus_and_replayed(&devices, false);
 }
 
 /// Needs two GPUs. The same with the turn replicated on both devices:
