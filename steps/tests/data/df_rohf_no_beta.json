@@ -1,0 +1,58 @@
+{
+ "description": "PySCF DF-ROHF (spherical, conv_tol 1e-12, conv_tol_grad 1e-9, internally stable) over this tree's data/basis and data/aux_basis files, of open shells with no beta electron, keyed as df_rohf.json: total energy, nuclear repulsion and orbital energies, the eigenvalues of PySCF's default Roothaan effective Fock (hartree); coordinates in bohr",
+ "provenance": {
+  "pyscf": "2.14.0",
+  "numpy": "2.5.4",
+  "threads": 12,
+  "command": "OMP_NUM_THREADS=12 uv run --frozen --group tools python steps/tests/data/df_rohf_reference.py"
+ },
+ "df_rohf": [
+  {
+   "name": "h2_triplet_ccpvdz",
+   "basis": "cc-pvdz",
+   "aux_basis": "cc-pvdz-jkfit",
+   "charge": 0,
+   "spin": 2,
+   "multiplicity": 3,
+   "atoms": [
+    {
+     "symbol": "H",
+     "z": 1,
+     "coord": [
+      0.13,
+      -0.21,
+      0.17
+     ]
+    },
+    {
+     "symbol": "H",
+     "z": 1,
+     "coord": [
+      0.97,
+      0.462,
+      -0.726
+     ]
+    }
+   ],
+   "nao": 10,
+   "naux": 46,
+   "electrons": 2,
+   "n_alpha": 2,
+   "n_beta": 0,
+   "energy": -0.766795767839764,
+   "nuclear_repulsion": 0.7142857142857143,
+   "mo_energies": [
+    -0.4876117451296207,
+    0.035968694796202405,
+    0.40780747767204634,
+    0.808648820383838,
+    1.1666353509578198,
+    1.1666353509578231,
+    1.829737612308913,
+    1.9214957968334485,
+    1.9214957968334556,
+    3.469213177377233
+   ]
+  }
+ ]
+}
