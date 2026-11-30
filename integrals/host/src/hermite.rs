@@ -158,6 +158,13 @@ impl HermiteCoulomb {
     pub(crate) fn get(&self, t: usize, u: usize, v: usize) -> f64 {
         self.r[(t * self.d + u) * self.d + v]
     }
+
+    /// Every `R^0_tuv` of the last fill as one cube of side `d = l + 1`,
+    /// `R^0_tuv` at `(t * d + u) * d + v`; past order `l` it holds what
+    /// earlier fills left, so a reader reads `t + u + v <= l` alone.
+    pub(crate) fn cube(&self) -> &[f64] {
+        &self.r[..self.d * self.d * self.d]
+    }
 }
 
 #[cfg(test)]

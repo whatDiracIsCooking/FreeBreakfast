@@ -229,7 +229,7 @@ pub fn kinetic_into(basis: &BasisSet, t: &mut [f64]) {
 /// `j <= lb`, at `i * (lb + 1) + j`, from the overlaps `s` of
 /// [`obara_saika`]`(la, lb + 2, ..)`: the ket differentiated twice,
 /// `t_ij = b (2j + 1) s_ij - 2 b² s_i(j+2) - j (j - 1) s_i(j-2) / 2`.
-fn kinetic_axis(la: usize, lb: usize, b: f64, s: &[f64]) -> Vec<f64> {
+pub(crate) fn kinetic_axis(la: usize, lb: usize, b: f64, s: &[f64]) -> Vec<f64> {
     let (d, ds) = (lb + 1, lb + 3);
     let mut t = vec![0.0; (la + 1) * d];
     for i in 0..=la {
