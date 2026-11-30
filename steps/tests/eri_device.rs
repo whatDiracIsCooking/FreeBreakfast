@@ -21,17 +21,20 @@
 //! With `[eri] mem_per_gpu` unset the resident rows are the remainder of
 //! the card's device cap: water's chain keeps every row, and benzene's
 //! `eri` held to a written cap keeps part, each the bytes the dry budget
-//! of the same config reports, exactly. Water's chain, every row resident,
-//! has given B's host bytes back by the end of its SCF, the bytes its dry
-//! budget names; at a limit that streams rows B stays on the host.
+//! of the same config reports, exactly, and the host bytes of those rows
+//! its dry budget gives back. Water's chain, every row resident, has given
+//! B's host bytes back by the end of its SCF, the bytes its dry budget
+//! names; at a limit that holds about half the rows it has given back
+//! theirs and streamed the rest from the host at the recorded energy; at
+//! the least limit, no row resident, B stays on the host.
 
 mod common;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor};
-use fb_steps::{EriStep, MainBus, MetricStep, plan};
+use fb_steps::{EriStep, MainBus, MetricStep, ScfStep, plan, run};
 
-use common::{max_abs, max_abs_difference};
+use common::{ENERGY_BAR, WATER_ENERGY, converged, max_abs, max_abs_difference};
 
 /// Water's B, through a ring of `ring`, at `mem_per_gpu`, and its batches.
 fn b_of(ring: usize, mem_per_gpu: u64) -> (Vec<f64>, usize) {
@@ -171,9 +174,9 @@ fn with_no_key_water_is_fully_resident_and_the_dry_budget_says_so() {
     assert!(!run_host.2, "the run's first pass gave the host copy back");
 }
 
-/// Water's chain at a limit that leaves rows to stream keeps B on the
-/// host through its SCF, as its dry budget says: nothing given back, the
-/// same heap.
+/// Water's chain at the least limit, which holds no resident row, keeps B
+/// on the host through its SCF, as its dry budget says: nothing given
+/// back, the same heap.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn with_rows_streamed_the_host_copy_stays_and_the_dry_budget_says_so() {
@@ -193,7 +196,7 @@ fn with_rows_streamed_the_host_copy_stays_and_the_dry_budget_says_so() {
         }
         let ledger = plan.bus().ledger();
         let eri = plan.output(EriStep);
-        assert!(eri.resident_rows()[0] < eri.n_aux(), "rows are streamed");
+        assert_eq!(eri.resident_rows()[0], 0, "every row is streamed");
         (
             ledger.given_back("eri"),
             ledger.heap_total(),
@@ -237,17 +240,18 @@ fn under_a_written_cap_the_run_keeps_the_rows_the_dry_budget_granted() {
             ledger.device_total(0),
             eri.resident_rows()[0],
             (eri.n_aux(), (eri.n_col() * 8) as u64),
+            ledger.given_back("eri"),
         )
     };
     // With no cap, every row; the plan without one is what is left.
-    let (all, total, _, (q, row)) = budgeted(Backing::Dry, None);
+    let (all, total, _, (q, row), _) = budgeted(Backing::Dry, None);
     assert_eq!(all, q as u64 * row);
     let base = total - all;
     let cap_mib = base.div_ceil(1 << 20) + 8;
     let want = ((cap_mib << 20) - base) / row;
     assert!(0 < want && want < q as u64, "the cap leaves part: {want}");
-    let (dry, dry_total, ..) = budgeted(Backing::Dry, Some(cap_mib));
-    let (run, run_total, rows, _) = budgeted(Backing::Real, Some(cap_mib));
+    let (dry, dry_total, .., dry_given) = budgeted(Backing::Dry, Some(cap_mib));
+    let (run, run_total, rows, _, run_given) = budgeted(Backing::Real, Some(cap_mib));
     println!(
         "benzene, no key, cap {cap_mib} MiB: {rows} of {q} rows resident, {run} bytes; dry {dry}"
     );
@@ -255,4 +259,85 @@ fn under_a_written_cap_the_run_keeps_the_rows_the_dry_budget_granted() {
     assert_eq!(run, dry, "the dry budget's resident bytes are the run's");
     assert_eq!(run_total, dry_total, "and its device total");
     assert_eq!(rows as u64 * row, run, "the manager holds them");
+    assert_eq!(
+        (dry_given, run_given),
+        (run, run),
+        "the rows' host bytes given back, dry and run"
+    );
+}
+
+/// Water's chain at a limit that holds about half of B's rows: the run's
+/// first pass gives back those rows' host bytes, the bytes its dry budget
+/// names, and every later pass streams the rest from the host, at the
+/// recorded energy. A streamed row's page given back would read zeros,
+/// and the energy would move far past the bar.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn with_part_of_b_resident_its_rows_host_bytes_are_given_back_and_the_dry_budget_says_so() {
+    let at = |mem_per_gpu: u64| {
+        let mut config = common::chain("h2o.xyz");
+        config.eri.as_mut().unwrap().mem_per_gpu = Some(mem_per_gpu);
+        config
+    };
+    let rows_at = |mem_per_gpu: u64| {
+        let plan = plan(MainBus::setup(at(mem_per_gpu), Backing::Dry).unwrap()).unwrap();
+        plan.budget(&Executor::new(2)).unwrap();
+        let eri = plan.output(EriStep);
+        (eri.resident_rows()[0], eri.n_aux())
+    };
+    // The limit at which half the rows are first resident, by bisection
+    // between the least, no row, and a GiB, every row.
+    let dims = MainBus::setup(at(1 << 30), Backing::Dry)
+        .unwrap()
+        .shared()
+        .dims
+        .clone();
+    let (mut lo, mut hi) = (EriStep::least_mem_per_gpu(&dims, 2), 1u64 << 30);
+    let half = rows_at(hi).1 / 2;
+    while lo + 1 < hi {
+        let mid = lo + (hi - lo) / 2;
+        if rows_at(mid).0 >= half {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    let dry = run(at(hi), Backing::Dry).unwrap();
+    let real = converged(at(hi));
+    let (ledger, eri) = (real.plan.bus().ledger(), real.plan.output(EriStep));
+    let (rows, q, row) = (
+        eri.resident_rows()[0],
+        eri.n_aux(),
+        (eri.n_col() * 8) as u64,
+    );
+    let (e, passes) = (real.plan.output(ScfStep).energy(), eri.passes());
+    println!(
+        "water at {hi} B: {rows} of {q} rows resident, {} bytes given back (dry {}), heap {} \
+         (dry {}); {passes} passes, |E - recorded| = {:.1e}",
+        ledger.given_back("eri"),
+        dry.plan.bus().ledger().given_back("eri"),
+        ledger.heap_total(),
+        dry.plan.bus().ledger().heap_total(),
+        (e - WATER_ENERGY).abs()
+    );
+    assert!(0 < rows && rows < q, "part of B is resident: {rows} of {q}");
+    assert_eq!(
+        ledger.given_back("eri"),
+        rows as u64 * row,
+        "the rows' bytes"
+    );
+    assert_eq!(
+        (
+            dry.plan.bus().ledger().given_back("eri"),
+            dry.plan.bus().ledger().heap_total()
+        ),
+        (ledger.given_back("eri"), ledger.heap_total()),
+        "the dry budget's decision and heap are the run's"
+    );
+    assert!(eri.b().is_none(), "the host copy is no longer all of B");
+    assert!(passes > 1, "passes streamed rows after the give-back");
+    assert!(
+        (e - WATER_ENERGY).abs() < ENERGY_BAR,
+        "{e} against {WATER_ENERGY}"
+    );
 }

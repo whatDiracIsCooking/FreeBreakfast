@@ -13,8 +13,8 @@ impl Ledger {
     /// sum and the lower bound, the handle workspace, the remainder
     /// granted where a step claimed one, the totals against
     /// the caps, the totals once the runs have given back what they
-    /// declared (and below, per declaring step, the bytes and whether they
-    /// are given back or kept, and why), each cap as written beside the value used. Rows in
+    /// declared (and below, per declaring step, the bytes and how many of
+    /// them are given back, and why the rest are kept), each cap as written beside the value used. Rows in
     /// step-name order, so the text is the same every run.
     #[must_use]
     pub fn table(&self) -> String {
@@ -113,7 +113,7 @@ impl Ledger {
         });
         let gives = locked(&self.gives);
         if sealed && !gives.is_empty() {
-            let given: u64 = gives.iter().filter(|g| g.given).map(|g| g.bytes).sum();
+            let given: u64 = gives.iter().map(|g| g.given).sum();
             line(&mut out, "total, given back", &|c| {
                 bytes(match c {
                     Column::Device(gpu) => self.device_total(gpu),
@@ -214,10 +214,17 @@ impl Ledger {
                     give.step,
                     give.bytes,
                     bytes(give.bytes),
-                    if give.given {
+                    if give.given == give.bytes {
                         "given back by its run".to_owned()
-                    } else {
+                    } else if give.given == 0 {
                         format!("kept: {}", why.join(", "))
+                    } else {
+                        format!(
+                            "{} bytes, {}, given back by its run, the rest kept: {}",
+                            give.given,
+                            bytes(give.given),
+                            why.join(", ")
+                        )
                     }
                 );
             }

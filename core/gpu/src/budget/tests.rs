@@ -659,11 +659,11 @@ fn a_remainder_is_taken_in_its_units_element() {
     let _ = ledger.lease("b").remainder::<f64>(0);
 }
 
-/// A step's heap bytes are given back when it says so and every remainder
-/// it claimed is whole, whether it declares before or after it claims;
-/// the heap's sum, held against the host, is the same, and the table has
-/// the total once given back. A slab given back keeps its length and
-/// reads zero.
+/// A step's heap bytes are given back when it says so, at most the bytes
+/// its claimed remainder was granted, whether it declares before or after
+/// it claims; the heap's sum, held against the host, is the same, and the
+/// table has the total once given back. A slab given back, whole or a
+/// range of it, keeps its length and reads zero there.
 #[test]
 fn heap_given_back_stays_in_the_sum_and_is_decided_by_the_final_node() {
     // Eight units of a MiB claimed: a cap that holds them beside the
@@ -685,12 +685,15 @@ fn heap_given_back_stays_in_the_sum_and_is_decided_by_the_final_node() {
         assert_eq!(ledger.given_back("a"), 0, "undecided before the final node");
         ledger.finish(&["a"], &[vec![]]).unwrap();
         slab.fill(1.0);
-        let given = slab.give_back();
+        // The granted units' share of the slab, as a run gives it back.
+        let home = (ledger.given_back("a") / 8) as usize;
+        let given = slab.give_back(0..home);
         assert_eq!(slab.len(), MIB as usize);
-        if cfg!(target_os = "linux") {
-            assert!(given as u64 >= 8 * MIB - 2 * 4096, "{given}");
-            assert_eq!(slab[MIB as usize / 2], 0.0);
+        if cfg!(target_os = "linux") && home > 0 {
+            assert!(given + 2 * 4096 >= 8 * home, "{given}");
+            assert_eq!(slab[home / 2], 0.0);
         }
+        assert!(slab[home..].iter().all(|&v| v == 1.0), "the rest is kept");
         (ledger.given_back("a"), ledger.heap_total(), ledger.table())
     };
     for claim_first in [false, true] {
@@ -698,10 +701,19 @@ fn heap_given_back_stays_in_the_sum_and_is_decided_by_the_final_node() {
         assert_eq!((given, heap), (8 * MIB, 8 * MIB));
         assert!(table.contains("heap of a: 8388608 bytes, 8.00 MiB, given back by its run"));
         let (given, heap, kept) = plan(claim_first, 7);
+        assert_eq!((given, heap), (7 * MIB, 8 * MIB));
+        assert!(
+            kept.contains(
+                "heap of a: 8388608 bytes, 8.00 MiB, 7340032 bytes, 7.00 MiB, given back by its \
+                 run, the rest kept: device 0's remainder holds 7 of 8 units"
+            ),
+            "{kept}"
+        );
+        let (given, heap, kept) = plan(claim_first, 0);
         assert_eq!((given, heap), (0, 8 * MIB));
         assert!(
             kept.contains(
-                "heap of a: 8388608 bytes, 8.00 MiB, kept: device 0's remainder holds 7 of 8 units"
+                "heap of a: 8388608 bytes, 8.00 MiB, kept: device 0's remainder holds 0 of 8 units"
             ),
             "{kept}"
         );

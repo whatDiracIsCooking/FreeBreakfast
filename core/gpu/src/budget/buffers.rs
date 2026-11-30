@@ -3,7 +3,7 @@
 //! with the `Output`; only a `Budget` makes one.
 
 use std::marker::PhantomData;
-use std::ops::{Deref, DerefMut};
+use std::ops::{Deref, DerefMut, Range};
 use std::sync::Arc;
 
 use contracts::requires;
@@ -294,15 +294,15 @@ impl<T> DerefMut for HeapSlab<T> {
 }
 
 impl<T: Plain> HeapSlab<T> {
-    /// Give the slab's pages back to the system and keep the slab: its
-    /// length and addresses hold, every element in a page given back reads
-    /// zero, and a page is the host's again at its next write. What a
-    /// step's `run` calls on bytes its `mem_budget` declared
-    /// ([`Budget::give_back`](crate::budget::Budget::give_back)) once
-    /// nothing reads them, so a replay that writes them again allocates
-    /// nothing. The bytes given back: the whole pages inside the slab, so
-    /// up to a page less at each end, and none where the system has no
-    /// such call.
+    /// Give the pages of the slab's elements `range` back to the system
+    /// and keep the slab: its length and addresses hold, every element in
+    /// a page given back reads zero, and a page is the host's again at its
+    /// next write. What a step's `run` calls on bytes its `mem_budget`
+    /// declared ([`Budget::give_back`](crate::budget::Budget::give_back))
+    /// once nothing reads them, so a replay that writes them again
+    /// allocates nothing. The bytes given back: the whole pages inside the
+    /// range, so up to a page less at each end, and none where the system
+    /// has no such call.
     ///
     /// ```
     /// use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger};
@@ -312,22 +312,31 @@ impl<T: Plain> HeapSlab<T> {
     /// let ledger = Ledger::new(caps, Backing::Host, vec![0], false);
     /// let mut slab = ledger.budget("a").heap::<f64>(1 << 20);
     /// slab.fill(1.0);
-    /// let given = slab.give_back();
-    /// assert!(given <= 8 << 20);
+    /// // The second half's pages; the first half is untouched.
+    /// let given = slab.give_back(1 << 19..1 << 20);
+    /// assert!(given <= 4 << 20);
+    /// assert_eq!(slab[(1 << 19) - 1], 1.0);
     /// // On Linux all but the ends' pages went, and read zero; the slab
     /// // is written again where it was.
     /// if cfg!(target_os = "linux") {
-    ///     assert!(given >= (8 << 20) - 2 * 4096);
-    ///     assert_eq!(slab[1 << 19], 0.0);
+    ///     assert!(given >= (4 << 20) - 2 * 4096);
+    ///     assert_eq!(slab[3 << 18], 0.0);
     /// }
+    /// let all = slab.len();
+    /// slab.give_back(0..all);
     /// slab.fill(2.0);
     /// assert_eq!(slab.len(), 1 << 20);
     /// ```
-    pub fn give_back(&mut self) -> usize {
-        let bytes = size_of_val::<[T]>(&self.0);
+    #[requires(
+        le!(range.start, range.end) && le!(range.end, self.len()),
+        "the range is inside the slab"
+    )]
+    pub fn give_back(&mut self, range: Range<usize>) -> usize {
+        let part = &mut self.0[range];
+        let bytes = size_of_val::<[T]>(part);
         // SAFETY: the slab's own bytes, live, anonymous heap memory
         // reached through `&mut self` alone, and `T: Plain` holds zeros.
-        unsafe { crate::budget::raw::give_back(self.0.as_mut_ptr().cast(), bytes) }
+        unsafe { crate::budget::raw::give_back(part.as_mut_ptr().cast(), bytes) }
     }
 }
 

@@ -175,7 +175,7 @@ impl Lease<'_> {
 
     /// The heap bytes the final node found the step's `run` gives back
     /// ([`Budget::give_back`](crate::budget::Budget::give_back)): what the
-    /// step declared, or zero where the plan keeps them. The run acts on
+    /// step declared, or the part of it the plan's remainders hold. The run acts on
     /// this and decides nothing itself, so it does what the budget table
     /// printed.
     #[must_use]

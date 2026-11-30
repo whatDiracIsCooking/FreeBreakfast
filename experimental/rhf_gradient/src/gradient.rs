@@ -188,12 +188,12 @@ pub fn df_rhf_gradient_batched(
     two_rooms: bool,
 ) -> Result<(Terms, Timing)> {
     let eri = x.run.plan.output(EriStep);
-    // B's host copy, which the SCF gives back once every row is resident on
-    // the GPUs: a run whose [eri] mem_per_gpu holds B whole leaves none.
+    // B's host copy, whose resident rows' pages the SCF gives back: a run
+    // whose [eri] mem_per_gpu holds a row of B leaves no whole copy.
     let b_host = eri.b().ok_or_else(|| {
         Error::unsupported(
-            "B's host copy was given back, every row resident: set [eri] mem_per_gpu \
-             below B's size so the gradient can read it",
+            "B's host copy of its resident rows was given back: set [eri] mem_per_gpu to the \
+             least that holds a batch, which holds no row, so the gradient can read it",
         )
     })?;
     let b_packed: &[f64] = &b_host;

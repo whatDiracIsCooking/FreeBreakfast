@@ -61,12 +61,12 @@ struct Remainder {
     buf: Option<RawBuf>,
 }
 
-/// Heap bytes a step declared its `run` gives back, and whether the final
-/// node found the plan lets it.
+/// Heap bytes a step declared its `run` gives back, and how many of them
+/// the final node found the plan lets it.
 struct Give {
     step: &'static str,
     bytes: u64,
-    given: bool,
+    given: u64,
 }
 
 /// One packed slab: a gpu and kind's scratch.
@@ -228,15 +228,16 @@ impl Ledger {
     }
 
     /// The heap bytes the final node found `step`'s `run` gives back
-    /// ([`Budget::give_back`]): what it declared, or zero when a remainder
-    /// it claimed was granted short of its most. The same on a dry budget as on the run
-    /// held to the same caps; zero before the final node.
+    /// ([`Budget::give_back`]): what it declared, or, where it claimed
+    /// remainders ([`Budget::remainder`]), at most the bytes they were
+    /// granted. The same on a dry budget as on the run held to the same
+    /// caps; zero before the final node.
     #[must_use]
     pub fn given_back(&self, step: &str) -> u64 {
         locked(&self.gives)
             .iter()
-            .filter(|g| g.step == step && g.given)
-            .map(|g| g.bytes)
+            .filter(|g| g.step == step)
+            .map(|g| g.given)
             .sum()
     }
 
@@ -522,11 +523,23 @@ impl Ledger {
         // grants just made.
         {
             let claims = locked(&self.remainders);
-            for give in locked(&self.gives).iter_mut() {
-                give.given = claims
-                    .iter()
-                    .filter(|r| r.step == give.step)
-                    .all(|r| r.granted == r.most);
+            // A step's declared bytes are at home in what its claims were
+            // granted: so many of them go, in the order declared, and the
+            // rest stay. A step that claimed nothing gives back all.
+            let mut gives = locked(&self.gives);
+            for i in 0..gives.len() {
+                let step = gives[i].step;
+                let mut home = if claims.iter().any(|r| r.step == step) {
+                    (claims.iter().filter(|r| r.step == step))
+                        .map(|r| r.granted * r.unit)
+                        .sum()
+                } else {
+                    u64::MAX
+                };
+                home -= (gives[..i].iter().filter(|g| g.step == step))
+                    .map(|g| g.given)
+                    .sum::<u64>();
+                gives[i].given = gives[i].bytes.min(home);
             }
         }
         self.sealed.store(true, Ordering::Release);
