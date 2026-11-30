@@ -797,8 +797,8 @@ one on a stream, and `fb_core_gpu::device::reduce` sums every GPU's slice
 onto one GPU through the collectives library, each length and the
 clique's wholeness an always-on contract. A kernel library's launch is wrapped the same way in its
 binding crate, beside the generated bindings: `fb-integrals-sys`'s
-`mmd_records`, `three_center_spherical_class`, `packed_gather` and
-`unpack_lower` take
+`mmd_records`, `three_center_spherical_class`,
+`three_center_gradient_class`, `packed_gather` and `unpack_lower` take
 `fb_core_gpu::device`'s slices, assert every length, check every index their
 kernel follows on the host and upload it themselves (`packed_gather`'s
 through the `GatherTables` that `gather_tables` checks and uploads), and map the launch
