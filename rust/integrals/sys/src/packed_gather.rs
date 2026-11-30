@@ -43,7 +43,7 @@ const KERNEL: &str = "fb_packed_gather";
 ///
 /// # Errors
 /// The upload's failure, or the launch's, as
-/// [`fb_kernel_abi::launch_status`] maps it; after a failed launch the
+/// [`fb_core_gpu::device::launch_status`] maps it; after a failed launch the
 /// tables are leaked with the upload's `Pending`.
 ///
 /// # Panics
