@@ -27,7 +27,7 @@ path = "src/bin/blocks.rs"
 
 [dependencies]
 # The three surfaces used: the runtime, BLAS and the dense solver.
-wwr-sys = { path = "../../../deps/WarpWraps/src/capi/wwr-sys", default-features = false, features = [
+wwr-sys = { path = "../../deps/WarpWraps/src/capi/wwr-sys", default-features = false, features = [
     "runtime_api",
     "blas",
     "solver",

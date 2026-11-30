@@ -1,7 +1,10 @@
-# --- CMake build output ----------------------------------------------------
-# rust/'s CMake project builds into rust/build-cuda/ and rust/build-hip/
-# (rust/.gitignore). At the root, every build-* directory: those of a
-# cpp-final checkout built here, and any ad-hoc one.
+# --- Build output ----------------------------------------------------------
+# cargo's target directory: the gates' target/link-free and
+# target/<backend>, and a plain cargo run's.
+/target/
+# The CMake project builds into build-cuda/ and build-hip/, and
+# devtools/cross-backend-check.sh into build-cross-check*/: every build*
+# directory at the root, those of a cpp-final checkout built here among them.
 /build*/
 /cmake-build-*/
 

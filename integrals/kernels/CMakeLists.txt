@@ -1,13 +1,12 @@
-# libfb_integrals_kernels.so: the integrals launch wrappers rust/ has forked
-# from cpp-final:src/integrals -- mmd's records and dressed bound, rust/'s own
-# packed three-center integrals (the fully spherical ssperi3), the gather
-# over density fitting's packed shell-pair map and the unpack of a host-built
-# packed lower triangle, with no C++ launcher behind them
-# -- with the FelizJueves units they launch, one shared object with its own
-# device link, which fb-integrals-sys (../sys) links (docs/gpu_layer.md,
-# "Build"). Built from these forked sources, rust/device_headers and
-# FelizJueves's include/ alone: nothing of the C++ tree is compiled or
-# included.
+# libfb_integrals_kernels.so: the integrals launch wrappers the workspace has
+# forked from cpp-final:src/integrals -- mmd's records and dressed bound, the
+# workspace's own packed three-center integrals (the fully spherical ssperi3),
+# the gather over density fitting's packed shell-pair map and the unpack of a
+# host-built packed lower triangle, with no C++ launcher behind them -- with the
+# FelizJueves units they launch, one shared object with its own device link,
+# which fb-integrals-sys (../sys) links (docs/gpu_layer.md, "Build"). Built from
+# these forked sources, device_headers and FelizJueves's include/ alone: nothing
+# of the C++ tree is compiled or included.
 #
 # The emitted units (mmd/kernels/record_bound/,
 # eri/density_fitting/three_center/spherical/kernels/, and shared/'s Boys
@@ -40,7 +39,7 @@ fb_add_kernel_library(
 # anywhere else. shared/ is eval_boys.h, the
 # Boys routine density fitting's units include by bare name.
 set(_fb_felizjueves_include
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../../deps/FelizJueves/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../deps/FelizJueves/include"
 )
 if(NOT EXISTS "${_fb_felizjueves_include}/felizjueves/runtime.h")
   message(

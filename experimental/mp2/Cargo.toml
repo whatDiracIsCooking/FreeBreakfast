@@ -17,11 +17,11 @@ path = "src/main.rs"
 # the device layer (buffers, streams, BLAS); fb-integrals-sys unpacks B's
 # packed rows into squares on the GPU (packed_gather).
 [dependencies]
-fb-basis = { path = "../../../rust/basis" }
-fb-core = { path = "../../../rust/core/host" }
-fb-core-gpu = { path = "../../../rust/core/gpu" }
-fb-integrals-sys = { path = "../../../rust/integrals/sys" }
-fb-steps = { path = "../../../rust/steps" }
+fb-basis = { path = "../../basis" }
+fb-core = { path = "../../core/host" }
+fb-core-gpu = { path = "../../core/gpu" }
+fb-integrals-sys = { path = "../../integrals/sys" }
+fb-steps = { path = "../../steps" }
 rayon = "1.12"
 
 [dev-dependencies]

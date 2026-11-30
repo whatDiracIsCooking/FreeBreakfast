@@ -24,6 +24,11 @@ members = [
     "integrals/gpu",
     "steps",
 ]
+# Outside the workspace although under its root: the submodules, whose
+# wwr-sys a path dependency under the root would otherwise make a member,
+# and the prototypes under experimental/, packages of their own built by
+# hand in their own directories (experimental/README.md).
+exclude = ["deps", "experimental"]
 
 [workspace.package]
 version = "0.1.0"
@@ -65,7 +70,7 @@ libm = "0.2.16"
 rayon = "1.12"
 # The executor of the step layer (docs/programming_model.md, "Steps on
 # rustflow"). Unpublished, so a git dependency pinned by its full commit,
-# here alone; a prototype under experimental/rust/, a workspace of its own,
+# here alone; a prototype under experimental/, a package of its own,
 # names the same rev (docs/testing.md, "What runs when"). fb-core-gpu is
 # the one member that names it (docs/programming_model.md, "CPU workers").
 rustflow = { git = "https://github.com/whatDiracIsCooking/rustflow", rev = "f184bcabac5ab01dec0def8c3f369d1bbdb3bbaf" }
@@ -79,7 +84,7 @@ serde = { version = "1", features = ["derive"] }
 toml = "1"
 # runtime_api alone: a binary NEEDs libwwr_capi_runtime_api.so and nothing
 # else of wwr's.
-wwr-sys = { path = "../deps/WarpWraps/src/capi/wwr-sys", default-features = false, features = [
+wwr-sys = { path = "deps/WarpWraps/src/capi/wwr-sys", default-features = false, features = [
     "runtime_api",
 ] }
 

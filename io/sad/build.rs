@@ -29,7 +29,7 @@ fn sorted_entries(dir: &Path) -> Vec<PathBuf> {
 
 fn main() {
     let sad_dir = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap())
-        .join("../../../data/sad")
+        .join("../../data/sad")
         .canonicalize()
         .expect("data/sad");
     println!("cargo:rerun-if-changed={}", sad_dir.display());

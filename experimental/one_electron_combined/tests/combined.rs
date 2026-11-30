@@ -12,10 +12,10 @@ use fb_one_electron_combined::{one_electron, point_charges};
 /// The bar on S and T, relative to the matrix's largest element.
 const BAR: f64 = 1e-13;
 
-/// One molecule of `rust/tests/data/` in one basis.
+/// One molecule of `tests/data/` in one basis.
 fn check(xyz: &str, basis_name: &str) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../rust/tests/data")
+        .join("../../tests/data")
         .join(xyz);
     let molecule = fb_io_xyz::read_xyz(&path, 0, 1).expect("the XYZ file reads");
     let basis = fb_io_basis::resolve_basis(basis_name)

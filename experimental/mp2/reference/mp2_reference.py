@@ -1,4 +1,4 @@
-"""PySCF's DF-MP2 references for experimental/rust/mp2, written to mp2.json.
+"""PySCF's DF-MP2 references for experimental/mp2, written to mp2.json.
 
 Each case is a DF-RHF (`scf.RHF(mol).density_fit(auxbasis=...)`, converged
 to 1e-12 Eh) followed by `mp.dfmp2.DFMP2` over the SCF's own fit, as the
@@ -7,7 +7,7 @@ crate's MP2 is. The orbital and fitting sets are this tree's BSE JSON
 `pyscf_basis`, so both codes see the same contractions. Geometries are
 bohr. Run with the repository's venv from anywhere:
 
-    .venv/bin/python experimental/rust/mp2/reference/mp2_reference.py
+    .venv/bin/python experimental/mp2/reference/mp2_reference.py
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import json
 import pathlib
 import sys
 
-ROOT = pathlib.Path(__file__).resolve().parents[4]
+ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools" / "emit"))
 
 import pyscf  # noqa: E402

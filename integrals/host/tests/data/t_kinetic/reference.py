@@ -4,8 +4,8 @@ tests: the overlap's reference.py with int1e_kin for int1e_ovlp.
 Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
     uv run --group tools python \
-        rust/integrals/host/tests/data/t_kinetic/reference.py \
-        rust/tests/data/h2o.xyz cc-pvdz \
+        integrals/host/tests/data/t_kinetic/reference.py \
+        tests/data/h2o.xyz cc-pvdz \
         h2o_cc-pvdz.npy
 
 Two things are pinned to what free_breakfast itself reads, so the comparison
@@ -43,7 +43,7 @@ from pathlib import Path
 import numpy as np
 from pyscf import gto
 
-ROOT = Path(__file__).resolve().parents[6]
+ROOT = Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(ROOT))
 
 from tools.atomic_cd.eri_quartet import basis_from_bse  # noqa: E402

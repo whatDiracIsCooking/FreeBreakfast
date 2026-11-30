@@ -4,13 +4,13 @@
 # (with_gpu_card, devtools/lib.sh) so no other run moves the free-memory
 # readings. A shape that dies prints its exit code and the rest go on.
 #
-#   experimental/rust/blas_workspace_scaling/run_all.sh cuda   # rust/build-cuda
-#   experimental/rust/blas_workspace_scaling/run_all.sh hip    # rust/build-hip
+#   experimental/blas_workspace_scaling/run_all.sh cuda   # build-cuda
+#   experimental/blas_workspace_scaling/run_all.sh hip    # build-hip
 #   ... run_all.sh hip "right 262144 4096 1024"                # other shapes,
 #                                    a fourth word: the large workspace, MiB
 set -uo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-root=$(cd "$here/../../.." && pwd)
+root=$(cd "$here/../.." && pwd)
 cd "$root"
 source devtools/lib.sh
 
@@ -25,7 +25,7 @@ case $backend in
   *) echo "run_all.sh: backend must be cuda or hip" >&2; exit 2 ;;
 esac
 [ $# -gt 0 ] && shapes=("$@")
-export FB_RUST_BUILD_DIR=$root/rust/build-$backend
+export FB_RUST_BUILD_DIR=$root/build-$backend
 export CARGO_TARGET_DIR=$here/target-$backend
 cargo build --release --manifest-path "$here/Cargo.toml" || exit 2
 bin=$CARGO_TARGET_DIR/release/blas-workspace-scaling

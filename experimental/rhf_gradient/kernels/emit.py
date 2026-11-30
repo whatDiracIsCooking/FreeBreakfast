@@ -3,7 +3,7 @@
 kernels with Gamma read in real solid harmonics on all three indices,
 `build_geri3_kernel(cls, spherical=True)` (`ssgeri3_`).
 
-    python3 experimental/rust/rhf_gradient/kernels/emit.py
+    python3 experimental/rhf_gradient/kernels/emit.py
 
 Run it after bumping deps/FelizJueves. The units are committed, so a build
 never runs Python. The ladder is tools/emit/df_gradient_kernels.py's geri3
@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[3]
+ROOT = HERE.parents[2]
 sys.path.insert(0, str(ROOT / "deps/FelizJueves/src"))
 sys.path.insert(0, str(ROOT / "tools/emit"))
 

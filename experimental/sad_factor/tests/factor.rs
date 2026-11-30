@@ -13,7 +13,7 @@ const BAR: f64 = 1e-12;
 /// A molecule of the tree's fixtures.
 fn data(file: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../rust/tests/data")
+        .join("../../tests/data")
         .join(file)
 }
 

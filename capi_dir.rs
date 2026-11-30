@@ -1,7 +1,7 @@
 // Where CMake put WarpWraps' runtime_api C ABI library
 // (libwwr_capi_runtime_api.so): shared by the build.rs of each crate here
 // whose tests load it, by `include!`. <build> is FB_RUST_BUILD_DIR if set,
-// else whichever of rust/'s own CMake project's build-cuda and build-hip
+// else whichever of the CMake project's build-cuda and build-hip
 // holds the library; with both built, the backend has no default here either,
 // and FB_RUST_BUILD_DIR must name one. Only the library chosen is watched: a
 // second backend built later is not noticed until FB_RUST_BUILD_DIR changes or
@@ -11,7 +11,7 @@
 // no CMake build (the Pages workflow, `.github/workflows/docs.yml`), every
 // build.rs here asks `doc_only()` first and links nothing. rustdoc never
 // links, so the docs build; a test or binary built so fails at the link.
-// The crates' env!() backends are set to CUDA then (`rust/kernel_lib.rs`),
+// The crates' env!() backends are set to CUDA then (`kernel_lib.rs`),
 // which no rendered page shows.
 
 /// Whether `FB_RUST_DOC_ONLY` is `1`: document, and link nothing.
@@ -27,30 +27,30 @@ fn capi_dir() -> std::path::PathBuf {
     let build = match std::env::var_os("FB_RUST_BUILD_DIR") {
         Some(dir) => std::path::PathBuf::from(dir),
         None => {
-            // rust/ is the nearest ancestor holding this file: a crate sits
-            // one level below it (steps) or two (core/gpu).
+            // The workspace root is the nearest ancestor holding this file:
+            // a crate sits one level below it (steps) or two (core/gpu).
             let manifest = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
-            let rust = manifest
+            let root = manifest
                 .ancestors()
                 .find(|d| d.join("capi_dir.rs").exists())
-                .expect("a crate under rust/")
+                .expect("a crate of the workspace")
                 .to_owned();
             let built: Vec<_> = ["build-cuda", "build-hip"]
                 .iter()
-                .map(|b| rust.join(b))
+                .map(|b| root.join(b))
                 .filter(|b| b.join(LIB).exists())
                 .collect();
             match built.as_slice() {
                 [one] => one.clone(),
                 [] => panic!(
-                    "libwwr_capi_runtime_api.so is built in neither rust/build-cuda \
-                     nor rust/build-hip: build it first, from rust/, `cmake --preset \
+                    "libwwr_capi_runtime_api.so is built in neither build-cuda \
+                     nor build-hip: build it first, from the repository root, `cmake --preset \
                      cuda && cmake --build --preset cuda` (or hip), or point \
                      FB_RUST_BUILD_DIR at the CMake build directory holding it"
                 ),
                 _ => panic!(
-                    "libwwr_capi_runtime_api.so is built in both rust/build-cuda and \
-                     rust/build-hip: set FB_RUST_BUILD_DIR to the one to link, with a \
+                    "libwwr_capi_runtime_api.so is built in both build-cuda and \
+                     build-hip: set FB_RUST_BUILD_DIR to the one to link, with a \
                      CARGO_TARGET_DIR of its own"
                 ),
             }
@@ -59,7 +59,7 @@ fn capi_dir() -> std::path::PathBuf {
     let lib = build.join(LIB);
     if !lib.exists() {
         panic!(
-            "{} is missing: build it first, from rust/, `cmake --preset cuda && \
+            "{} is missing: build it first, from the repository root, `cmake --preset cuda && \
              cmake --build --preset cuda` (or hip), or point FB_RUST_BUILD_DIR at \
              the CMake build directory holding it",
             lib.display()

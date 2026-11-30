@@ -248,7 +248,7 @@ fn check_table(table: &[(&str, &str)], dir: &str) {
         assert_eq!(document["name"], *name);
     }
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../data")
+        .join("../../data")
         .join(dir);
     let mut files = 0;
     for entry in std::fs::read_dir(&dir).unwrap() {

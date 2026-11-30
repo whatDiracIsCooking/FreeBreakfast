@@ -179,7 +179,7 @@ fn a_run_of_no_gpu_or_no_host_thread_and_a_table_of_no_step_here_are_refused() {
 }
 
 /// `text` written to `name` in the target's scratch directory, `@data`
-/// replaced by the workspace's `rust/tests/data`, and read back as the file it is.
+/// replaced by the workspace's `tests/data`, and read back as the file it is.
 fn read_config(
     name: &str,
     text: &str,
@@ -219,7 +219,7 @@ fn the_water_cations_doublet_is_five_alpha_and_four_beta() {
 /// binary.
 #[test]
 fn a_relative_basis_path_is_read_against_the_configs_directory() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data");
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("relative_basis");
     std::fs::create_dir_all(dir.join("sets")).unwrap();
     std::fs::copy(common::geometry("h2o.xyz"), dir.join("h2o.xyz")).unwrap();
