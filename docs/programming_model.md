@@ -137,7 +137,8 @@ stays in its module's crate.
   products written by `Run::write`, its `main` the one boundary
   ([`diagnostics.md`](diagnostics.md), "The one boundary"). Its command
   line is the config's path, `--output DIR` and `--budget-only`, a mode of
-  invocation (a dry budget: no device touched), and nothing else:
+  invocation (a dry budget: no buffer allocated and nothing run, on the
+  cards the config names where a card is visible), and nothing else:
   every option of a calculation is a key of the config, with one name and
   no override, so the config is the full record of a run. Any other
   argument is refused with the usage line (`InvalidConfig`).
@@ -564,7 +565,7 @@ documents.
 | **`Dims`** | Every count setup makes: `n_atom`, `n_ao`, `n_aux`, `n_occ`, and every array length a step needs |
 | **setup** | Before the DAG: parse the config, the geometry and the bases on the host, fill `Dims`, make each GPU's `GpuResources`. Not budgeted |
 | **budget mode** | The DAG run once with each node calling `mem_budget`: count, check, allocate. Then the final node |
-| **dry budget** | Budget mode over `Backing::Dry`: setup and budget mode with no device behind them, exact lengths and the budget table, and no execute mode. What `--budget-only` asks for |
+| **dry budget** | Budget mode with no buffer allocated: setup and budget mode, exact lengths and the budget table, and no execute mode. Over `Backing::Cards` the configured cards' handles are made and their caps and solvers' work buffers read, so the table is the run's; over `Backing::Dry` no device is behind it. What `--budget-only` asks for, on the cards where one is visible ([`memory.md`](memory.md), "The final node") |
 | **final node** | The last node of budget mode: packs step scratch, checks the totals, prints the budget table, accepts or refuses |
 | **execute mode** | The same DAG with each node calling `run`. Allocates nothing |
 | **replay** | Execute mode again at the same `Dims` (a geometry optimization, AIMD), in the same buffers |

@@ -911,7 +911,7 @@ impl Shared {
 
     /// syevd's work buffer at order `n` on gpu0, in doubles: a size query
     /// under gpu0's lock, which needs the live handle, so a plan with no
-    /// device behind it reports 0 (`--budget-only`).
+    /// device behind it reports 0 (`--budget-only` with no card).
     ///
     /// # Errors
     /// The query's failure.
@@ -952,10 +952,12 @@ impl MainBus {
     /// handles exist). Not budgeted.
     ///
     /// [`Backing::Real`] runs on the devices `[resources] devices` names.
-    /// [`Backing::Host`] and [`Backing::Dry`] touch no device: a
-    /// host-backed plan runs its host steps into heap "device" buffers, and
-    /// a dry one can be budgeted and refused or accepted, not run, each
-    /// solver work buffer counted as zero.
+    /// [`Backing::Cards`] makes their handles and reads their caps as a
+    /// run does, and its plan, a dry one, can be budgeted to the run's
+    /// table, not run. [`Backing::Host`] and [`Backing::Dry`] touch no
+    /// device: a host-backed plan runs its host steps into heap "device"
+    /// buffers, and a dry one can be budgeted, not run, each solver work
+    /// buffer counted as zero and a defaulted device cap none.
     ///
     /// # Errors
     /// The readers' refusals; [`MoleculeTable::occupations`]'s; an
@@ -1009,7 +1011,7 @@ impl MainBus {
                 "cannot start the host integrals' {host_compute_threads} threads: {e}"
             ))
         })?;
-        let real = backing == Backing::Real;
+        let real = backing.reads_cards();
         if real {
             fb_recipes_sys::check_library().map_err(Error::gpu)?;
             if config.eri.is_some() {

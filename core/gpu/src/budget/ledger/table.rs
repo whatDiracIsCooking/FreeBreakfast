@@ -14,7 +14,9 @@ impl Ledger {
     /// granted where a step claimed one, the totals against
     /// the caps, the totals once the runs have given back what they
     /// declared (and below, per declaring step, the bytes and how many of
-    /// them are given back, and why the rest are kept), each cap as written beside the value used. Rows in
+    /// them are given back, and why the rest are kept), each cap as written beside the value used; below the state, whether
+    /// the caps and the solvers' work buffers were read from the cards
+    /// ([`Backing::reads_cards`](crate::budget::Backing::reads_cards)). Rows in
     /// step-name order, so the text is the same every run.
     #[must_use]
     pub fn table(&self) -> String {
@@ -37,6 +39,11 @@ impl Ledger {
             (true, true) => "REFUSED",
         };
         let mut out = format!("memory budget: {state}\n");
+        out.push_str(if self.backing.reads_cards() {
+            "cards: read, each defaulted device cap and solver work buffer from its card\n"
+        } else {
+            "cards: none read, a defaulted device cap none and a solver work buffer 0\n"
+        });
         let line = |out: &mut String, name: &str, cell: &dyn Fn(Column) -> String| {
             let _ = write!(out, "{name:<22}");
             for (_, column) in &columns {

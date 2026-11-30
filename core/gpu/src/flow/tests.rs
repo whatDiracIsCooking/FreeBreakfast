@@ -551,14 +551,18 @@ fn a_replay_allocates_nothing_and_keeps_its_addresses_and_nan_fill_shows_stale_r
     assert_eq!(plain.output(E).found, [0.0, 5.0]);
 }
 
+/// A dry budget, with no card or on cards (whose caps the ledger is given
+/// here), allocates nothing and refuses to execute.
 #[test]
 fn a_dry_budget_counts_and_cannot_run() {
-    let plan = plan(bus_with(Spec::default(), Backing::Dry, false));
-    let executor = Executor::new(2);
-    plan.budget(&executor).unwrap();
-    assert_eq!(plan.bus().ledger.allocations(), 0);
-    let error = plan.execute(&executor).expect_err("nothing behind it");
-    assert_eq!(error.kind, ErrorKind::InvalidConfig);
+    for backing in [Backing::Dry, Backing::Cards] {
+        let plan = plan(bus_with(Spec::default(), backing, false));
+        let executor = Executor::new(2);
+        plan.budget(&executor).unwrap();
+        assert_eq!(plan.bus().ledger.allocations(), 0, "{backing:?}");
+        let error = plan.execute(&executor).expect_err("nothing behind it");
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{backing:?}");
+    }
 }
 
 #[test]

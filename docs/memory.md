@@ -361,15 +361,9 @@ their workspace; `Ledger::remainder` is the grant.
 
 - **It is exact at plan time.** The grant is a function of the cap used
   and the other charges, so it is the same under any budget order, and a
-  dry budget held to the cap the run uses grants the same bytes, row for
-  row of the table. A dry budget has no card to read: with `[resources]
-  device_cap_mib` written (and within the card) its cap is the run's, and
-  with the cap defaulted it has none and grants the claim's most, which
-  the table shows beside a cap used of `none`. A solver's work buffer,
-  which a dry budget counts as zero, is the one charge a run adds, so a
-  run of a plan that holds one can grant fewer units than its dry budget,
-  by at most the buffer's bytes; a claim granted its most is the same in
-  both.
+  dry budget held to the cap the run uses, with the run's charges, grants
+  the same bytes, row for row of the table (a dry budget on the cards,
+  below).
 - **What a later step can count on** is what it declared, all of it:
   every step's `Output`s and scratch are charged before the remainder is
   granted, whichever step budgets first, so the claim takes nothing a
@@ -384,8 +378,8 @@ their workspace; `Ledger::remainder` is the grant.
   kernels' stack only what the cap's writer left ("Caps and margins");
   `[eri] mem_per_gpu`, set, bounds the rows as before.
 
-**The table** is one row per step and column (device and pinned per gpu,
-the heap) for what the `Output`s hold, their sum, each slab's packed peak
+**The table**, below its state and its `cards:` line, is one row per
+step and column (device and pinned per gpu, the heap) for what the `Output`s hold, their sum, each slab's packed peak
 beside its plain sum and lower bound, the handle workspace, the remainder
 granted where a step claimed one (and below the slabs' regions, per gpu,
 the claimant, its units granted of its most, and a unit's bytes), the totals,
@@ -395,6 +389,22 @@ given back, with the remainder that is short where some are kept), each device c
 used and as written, each slab's regions with their offsets, and the locks
 each step declared. Rows are in step-name order, so the text is the same
 under any budget order.
+
+**A dry budget reads the cards it names.** `--budget-only` budgets
+with no buffer allocated and nothing run, and where the runtime sees a
+card it does so on the cards `[resources] devices` names
+(`Backing::Cards`): their handles and the clique are made as a run makes
+them, each defaulted device cap is read after them ("Caps and margins")
+and each solver's work buffer is asked of its handle, so its table is the
+run's, the remainder, the resident rows and the heap given back with it.
+With no card visible it reads none (`Backing::Dry`): a defaulted device
+cap is `none`, so the claim is granted its most, and a solver's work
+buffer counts as zero, so a run of a plan that holds one can grant fewer
+units, by at most the buffer's bytes. The table's `cards:` line says
+which, and its `cap used` row is the reading less the margin when cards
+were read and the cap defaulted, `none` when none were, and the written
+cap (clamped to the reading where there is one) when written. The
+device-free tests budget over `Backing::Dry` with written caps.
 
 **A lock's rank is its type's.** A step declares the locks its `run` takes
 (`Budget::locks`), each a `LockId`: every manager first, then the gpus by
@@ -526,9 +536,6 @@ is 7.27 GiB:
   covers").
 - **The default step limit for `eri`**: the measured value in place of the
   2 GiB placeholder, now the batches' alone.
-- **A dry budget's device cap**: with the cap defaulted a dry budget reads
-  no card, so its remainder is the claim's most and not the run's.
-  Whether `--budget-only` should read the cards it names is undecided.
 - **Packing quality** on real configs: the table's lower-bound row answers
   it on each.
 - **First touch on a VM**: whether the 1.4 GiB/s of B's touch ("What the

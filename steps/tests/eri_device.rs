@@ -26,7 +26,9 @@
 //! B's host bytes back by the end of its SCF, the bytes its dry budget
 //! names; at a limit that holds about half the rows it has given back
 //! theirs and streamed the rest from the host at the recorded energy; at
-//! the least limit, no row resident, B stays on the host.
+//! the least limit, no row resident, B stays on the host. `--budget-only`'s
+//! budget on the card (`Backing::Cards`) is the run's table, text for
+//! text, at a written cap that leaves part of B, and allocates nothing.
 
 mod common;
 
@@ -339,5 +341,72 @@ fn with_part_of_b_resident_its_rows_host_bytes_are_given_back_and_the_dry_budget
     assert!(
         (e - WATER_ENERGY).abs() < ENERGY_BAR,
         "{e} against {WATER_ENERGY}"
+    );
+}
+
+/// `--budget-only` on a card ([`Backing::Cards`]): benzene's chain with
+/// `[eri] mem_per_gpu` unset, at a written device cap that leaves part of
+/// B, budgets to the run's table, text for text, and so to its resident
+/// rows and the host bytes it gives back; the dry budget with no card
+/// does not, since it counts the SCF's and the orthogonalizer's syevd
+/// work buffers as zero. The budget on the card allocates nothing: no
+/// allocation by its ledger, and the card's free memory the same after
+/// budget mode as before it. The host cap is written, so the host line
+/// does not move with the machine between the two setups.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_dry_budget_on_the_card_is_the_runs_table_and_allocates_nothing() {
+    let budgeted = |backing: Backing, cap_mib: Option<u64>| {
+        let mut config = common::chain("benzene.xyz");
+        config.resources.device_cap_mib = cap_mib;
+        config.resources.host_cap_mib = Some(8 << 10);
+        let plan = plan(MainBus::setup(config, backing).unwrap()).unwrap();
+        let free = |p| fb_core_gpu::device::memory(p).unwrap().0;
+        let before = (backing == Backing::Cards).then(|| free(0));
+        plan.budget(&Executor::new(4)).unwrap();
+        if let Some(before) = before {
+            assert_eq!(free(0), before, "budget mode on the card allocates nothing");
+        }
+        let ledger = plan.bus().ledger();
+        let eri = plan.output(EriStep);
+        (
+            ledger.table(),
+            ledger.allocations(),
+            (ledger.remainder(0), ledger.device_total(0)),
+            (eri.n_aux() as u64, (eri.n_col() * 8) as u64),
+            (ledger.given_back("eri"), ledger.heap_total()),
+        )
+    };
+    // The cap: what the plan holds beside B's rows, and 8 MiB more.
+    let (_, _, (all, total), _, _) = budgeted(Backing::Cards, None);
+    let cap_mib = (total - all).div_ceil(1 << 20) + 8;
+    let cards = budgeted(Backing::Cards, Some(cap_mib));
+    let run = budgeted(Backing::Real, Some(cap_mib));
+    let dry = budgeted(Backing::Dry, Some(cap_mib));
+    let (q, row) = cards.3;
+    let rows_of = |granted: (u64, u64)| granted.0 / row;
+    let rows = rows_of(cards.2);
+    println!(
+        "benzene, no key, cap {cap_mib} MiB: on the card {rows} of {q} rows granted, run {}, \
+         dry with no card {}; given back {:?} on the card, {:?} run\n{}",
+        rows_of(run.2),
+        rows_of(dry.2),
+        cards.4,
+        run.4,
+        cards.0
+    );
+    assert!(0 < rows && rows < q, "part of B is resident: {rows} of {q}");
+    assert_eq!(cards.1, 0, "the budget on the card allocates nothing");
+    assert!(run.1 > 0, "the run's does");
+    assert!(cards.0.contains("cards: read"), "{}", cards.0);
+    assert_eq!(cards.0, run.0, "the run's table, text for text");
+    assert_eq!((cards.2, cards.3, cards.4), (run.2, run.3, run.4));
+    assert_eq!(cards.2.0, rows * row, "whole rows");
+    assert_eq!(cards.4.0, rows * row, "the rows' host bytes given back");
+    assert!(dry.0.contains("cards: none read"), "{}", dry.0);
+    assert!(
+        rows_of(dry.2) > rows,
+        "with no card the work buffers count zero and more rows fit: {} against {rows}",
+        rows_of(dry.2)
     );
 }
