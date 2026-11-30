@@ -536,6 +536,28 @@ what OOM-kills a 16-core box. An OOM-killed compiler surfaces as a bare
 
 ---
 
+## Building the C++ tree
+
+The C++ tree under `src/` is frozen and is being retired in favour of
+[`rust/`](rust/README.md). Its last state is the tag **`cpp-final`**, which
+carries its own `docker/`, `deps/` pins and presets, so it stays buildable after
+later image bumps. Building and testing it is **manual only**: no gate and no
+nightly runs it.
+
+```sh
+git worktree add ../cpp-final cpp-final
+cd ../cpp-final && git submodule update --init --recursive
+IMAGE_TAG_SUFFIX=-cpp docker/build.sh cuda      # host side; free-breakfast:cuda-cpp, leaves the current images alone
+devtools/test.py pr --cpp --preset default      # in that checkout, inside that image
+```
+
+The image step is **host-only** (it drives docker, which the container does
+not have) and is not run by any gate. `IMAGE_TAG_SUFFIX` suffixes every tag in
+the chain (`base-cpp`, `cuda-cpp`), so the current `free-breakfast:*` images are
+untouched.
+
+---
+
 ## Notes on the toolchain
 
 - **`import std` is experimental, and its gate UUID is tied to the CMake
