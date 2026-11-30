@@ -190,6 +190,52 @@ impl Calculation {
     }
 }
 
+/// The optional tables, each one's row: adding one is a row here, beside
+/// its fields in [`Config`] and [`Spans`]. Parsing refuses a table that is
+/// set and that `calculation` does not read, then meets each one it reads
+/// and is absent as `absent` says.
+const OPTIONAL_TABLES: [OptionalTable; 4] = [
+    OptionalTable {
+        name: "guess",
+        span: |s| s.guess.as_ref().map(toml::Spanned::span),
+        absent: Absent::Allowed,
+    },
+    OptionalTable {
+        name: "eri",
+        span: |s| s.eri.as_ref().map(toml::Spanned::span),
+        absent: Absent::Refused("whose aux_basis has no default"),
+    },
+    OptionalTable {
+        name: "scf",
+        span: |s| s.scf.as_ref().map(toml::Spanned::span),
+        absent: Absent::Default(|c| c.scf = Some(ScfTable::default())),
+    },
+    OptionalTable {
+        name: "localization",
+        span: |s| s.localization.as_ref().map(toml::Spanned::span),
+        absent: Absent::Default(|c| c.localization = Some(LocalizationTable::default())),
+    },
+];
+
+/// An optional table: its name in the config, its span in the text (none
+/// when it is absent), and what an absent one means to a calculation
+/// that reads it.
+struct OptionalTable {
+    name: &'static str,
+    span: fn(&Spans) -> Option<std::ops::Range<usize>>,
+    absent: Absent,
+}
+
+/// What an absent optional table means to a calculation that reads it.
+enum Absent {
+    /// Nothing: the step reading it has its own meaning for none.
+    Allowed,
+    /// The table at its defaults, filled in.
+    Default(fn(&mut Config)),
+    /// A refusal, at `calculation`'s line, saying why.
+    Refused(&'static str),
+}
+
 /// The lines of `calculation`, of `[molecule]`'s spin keys and of the
 /// optional tables, read again with their spans.
 #[derive(Deserialize)]
@@ -650,39 +696,32 @@ impl Config {
         }
         if let Some(calculation) = config.calculation {
             let (name, reads) = calculation.row();
-            let set = [
-                ("guess", spans.guess.as_ref().map(toml::Spanned::span)),
-                ("eri", spans.eri.as_ref().map(toml::Spanned::span)),
-                ("scf", spans.scf.as_ref().map(toml::Spanned::span)),
-                (
-                    "localization",
-                    spans.localization.as_ref().map(toml::Spanned::span),
-                ),
-            ];
-            for (table, span) in set {
-                if let Some(span) = span.filter(|_| !reads.contains(&table)) {
+            for table in &OPTIONAL_TABLES {
+                if let Some(span) = (table.span)(&spans).filter(|_| !reads.contains(&table.name)) {
                     return Err(Error::config(format!(
-                        "{file}:{}: [{table}] is set, but calculation = \"{name}\" does not \
+                        "{file}:{}: [{}] is set, but calculation = \"{name}\" does not \
                          read it",
-                        line(span.start)
+                        line(span.start),
+                        table.name
                     )));
                 }
             }
-            if reads.contains(&"eri") && config.eri.is_none() {
-                let offset = spans.calculation.as_ref().map_or(0, |c| c.span().start);
-                return Err(Error::config(format!(
-                    "{file}:{}: calculation = \"{name}\" needs [eri], whose aux_basis has no \
-                     default",
-                    line(offset)
-                )));
-            }
-            if reads.contains(&"scf") {
-                config.scf.get_or_insert_with(ScfTable::default);
-            }
-            if reads.contains(&"localization") {
-                config
-                    .localization
-                    .get_or_insert_with(LocalizationTable::default);
+            for table in OPTIONAL_TABLES.iter().filter(|t| reads.contains(&t.name)) {
+                if (table.span)(&spans).is_some() {
+                    continue;
+                }
+                match table.absent {
+                    Absent::Allowed => {}
+                    Absent::Default(fill) => fill(&mut config),
+                    Absent::Refused(why) => {
+                        let offset = spans.calculation.as_ref().map_or(0, |c| c.span().start);
+                        return Err(Error::config(format!(
+                            "{file}:{}: calculation = \"{name}\" needs [{}], {why}",
+                            line(offset),
+                            table.name
+                        )));
+                    }
+                }
             }
         }
         if let (Some(guess), Some(table)) = (config.guess.as_mut(), spans.guess.as_ref()) {
