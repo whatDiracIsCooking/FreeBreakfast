@@ -1,22 +1,38 @@
 #!/usr/bin/env python3
 """Regenerate the density-fitting gradient kernels under
-<out-root>/eri/density_fitting/gradient/kernels/.
+integrals/kernels/eri/density_fitting/gradient/kernels/, and, under
+`--out-root`, the C++ tree's.
 
 The kernels are FelizJueves's (deps/FelizJueves), emitted here and committed,
 so a build never runs Python. Run this after bumping that submodule:
 
-    tools/emit/df_gradient_kernels.py --out-root <the C++ tree>/src/integrals
+    tools/emit/df_gradient_kernels.py
 
-`--out-root DIR` is required: the workspace carries none of these families yet, so
-a bare run has nothing of the workspace's to regenerate. DIR is laid out as the C++
-tree's cpp-final:src/integrals/, whose families the crates port from;
-a port that carries one into integrals/kernels/ gives this tool a
-default there, writing that family alone, as tools/emit/exchange_kernels.py
-does for the record bound.
+A bare run writes what the workspace carries from this tool and nothing else,
+byte for byte the committed copy (test/pytest/test_emit_defaults.py): the
+fully spherical `ssgeri3<la, lb, lP>`, FelizJueves's
+`build_geri3_kernel(cls, spherical=True)`, `geri3` below with Gamma read in
+real solid harmonics on all three indices, so the gradient contracts the
+spherical Gamma the fit leaves and no Cartesian one is formed. It is the
+workspace's own, as tools/emit/packed_three_center_kernels.py's `ssperi3`
+is: the C++ tree has no such kernels. Its classes and forms are `geri3`'s
+below, every one, in the forms tools/emit/lowstack.py forces for `geri3`;
+the spherical form adds the cell's spherical weights to the unrolled
+kernels and one (2la+1)(2lb+1) block to the low-stack ones. Its limits are
+the packed three-center integrals' (`FB_THREE_CENTER_MAX_MOMENTUM` and
+`FB_THREE_CENTER_AUX_MAX_MOMENTUM`, three_center/three_center.h), which the
+unit that launches it is to check its table against at compile time, as
+three_center_launch.cu does `ssperi3`'s. No `gmetric` is written by default:
+the metric's derivative is not the workspace's yet.
 
-It writes the ladder FelizJueves's `--grad-df-l 3 --grad-df-aux-l 6` does
-(`emit.__main__.grad_df_classes`, called here, so the two cannot disagree), as
-specializations of two templates rather than as free kernels:
+`--out-root DIR` writes the C++ tree's four families below under DIR instead,
+laid out as cpp-final:src/integrals/, whose families the crates port from;
+the workspace carries none of them.
+
+Under `--out-root` it writes the ladder FelizJueves's `--grad-df-l 3
+--grad-df-aux-l 6` does (`emit.__main__.grad_df_classes`, called here, so
+the two cannot disagree), as specializations of templates rather than as
+free kernels:
 
 - `gmetric<lP, lQ>`, FelizJueves's `Target.METRIC` at derivative order 1
   (`gradient/kernel_gmetric.py`): SUM_PQ W_PQ d(P|Q)/dR, one thread per aux
@@ -41,18 +57,19 @@ Every [n, 3] record vector is split into three flat arrays
 (`ir.passes.split_axes`), named as tools/emit/df_kernels.py names the energy
 kernels': the bra's `p_*`, `pa_*`, `pb_*`, the aux record's centre `a_*`.
 
-The limits are the energy kernels': MAX_L must equal `kThreeCenterMaxMomentum`
-(three_center/three_center_bridge.h), AUX_MAX_L `kThreeCenterAuxMaxMomentum`
-there and `kMetricMaxMomentum` (metric/metric_bridge.h). This tool reads the
-three from those headers and refuses to write a ladder that disagrees with
-them; gradient/gradient_launch.cu checks the emitted tables against them at
+Under `--out-root` the limits are the energy kernels': MAX_L must equal
+`kThreeCenterMaxMomentum` (three_center/three_center_bridge.h), AUX_MAX_L
+`kThreeCenterAuxMaxMomentum` there and `kMetricMaxMomentum`
+(metric/metric_bridge.h). This tool reads the three from those headers and
+refuses to write a ladder that disagrees with them;
+gradient/gradient_launch.cu checks the emitted tables against them at
 compile time.
 
 The kernels are FelizJueves's `gpu` spelling, compiled as emitted by both
-backends. Neither family has a shuffle or a shared array (each ends in plain
+backends. No family has a shuffle or a shared array (each ends in plain
 `atomicAdd`s into G), so they are emitted with the default options. One header
-per family, `gmetric.h` and `geri3.h`, declares the primary, each class's
-specialization and the table a launcher indexes, as df_kernels.py's do. The
+per family, `ssgeri3.h`, `gmetric.h` and so on, declares the primary, each
+class's specialization and the table a launcher indexes, as df_kernels.py's do. The
 device Boys routine the units include is shared/eval_boys.h,
 written by the one-electron and Coulomb tools; this one writes nothing there.
 
@@ -99,6 +116,9 @@ DF = Path("eri/density_fitting")
 OUT = DF / "gradient/kernels"
 METRIC_BRIDGE = DF / "metric/metric_bridge.h"
 THREE_CENTER_BRIDGE = DF / "three_center/three_center_bridge.h"
+# What a bare run writes into: the workspace's copy of the C++ tree's
+# cpp-final:src/integrals/.
+KERNELS = ROOT / "integrals/kernels"
 
 # The record vectors (module docstring).
 AUX_AXES = {"A": ("a_x", "a_y", "a_z")}
@@ -119,6 +139,13 @@ def geri3(cls: tuple[int, int, int]):
     )
 
 
+def ssgeri3(cls: tuple[int, int, int]):
+    return split_axes(
+        build_geri3_kernel(cls, spherical=True, **forced("geri3", cls)),
+        {**BRA_AXES, **AUX_AXES},
+    )
+
+
 def ipmetric(cls: tuple[int, int]):
     return split_axes(build_ipmetric_kernel(cls), AUX_AXES)
 
@@ -134,28 +161,36 @@ def main() -> int:
     parser.add_argument(
         "--out-root",
         type=Path,
-        required=True,
-        help="the directory to write, laid out as cpp-final:src/integrals/",
+        help="write the C++ tree's families under this directory, laid out as "
+        "cpp-final:src/integrals/ (default: only ssgeri3, under "
+        "integrals/kernels/)",
     )
-    root = parser.parse_args().out_root.resolve()
-    out = root / OUT
-    check_limits(root)
+    out_root = parser.parse_args().out_root
     arch = by_name(ARCH)
     metric_classes, eri3_classes = grad_df_classes(MAX_L, AUX_MAX_L)
-    out.mkdir(parents=True, exist_ok=True)
+    if out_root is None:
+        emit_family(arch, KERNELS / OUT, "ssgeri3", eri3_classes, ssgeri3)
+        return 0
+    root = out_root.resolve()
+    check_limits(root)
     for family, classes, build in (
         ("gmetric", metric_classes, gmetric),
         ("geri3", eri3_classes, geri3),
         ("ipmetric", metric_classes, ipmetric),
         ("xeri3", eri3_classes, xeri3),
     ):
-        for cls in classes:
-            kernel = build(cls)
-            spec = Specialization(family, cls)
-            write(out / f"{kernel.name}.cu", gpu.emit(kernel, arch, spec))
-        # Any class's kernel spells the primary: one family, one parameter block.
-        write(out / spec.header, gpu.emit_template(kernel, arch, spec, classes))
+        emit_family(arch, root / OUT, family, classes, build)
     return 0
+
+
+def emit_family(arch, out: Path, family: str, classes, build) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    for cls in classes:
+        kernel = build(cls)
+        spec = Specialization(family, cls)
+        write(out / f"{kernel.name}.cu", gpu.emit(kernel, arch, spec))
+    # Any class's kernel spells the primary: one family, one parameter block.
+    write(out / spec.header, gpu.emit_template(kernel, arch, spec, classes))
 
 
 def check_limits(root: Path) -> None:

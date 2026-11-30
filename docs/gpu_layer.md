@@ -887,17 +887,19 @@ in the diff.
 a `tools/emit` generator writes exactly the families the workspace carries from
 it, and nothing else, each under `integrals/kernels/` at the path it
 has under `cpp-final:src/integrals`: the device Boys routine (`one_electron_kernels.py` and `coulomb_kernels.py`, one text), the
-dressed record bound (`exchange_kernels.py`) and the packed three-center
+dressed record bound (`exchange_kernels.py`), the packed three-center
 integrals (`packed_three_center_kernels.py`, FelizJueves #745's fully
-spherical `ssperi3`, which the C++ tree does not have). After a
+spherical `ssperi3`, which the C++ tree does not have) and the gradient's
+`ssgeri3` (`df_gradient_kernels.py`, its three-center derivative read in
+spherical Γ, the C++ tree's `geri3` directory). After a
 `deps/FelizJueves` bump a bare run of each regenerates the workspace's copy
 ([`README.md`](../README.md), "Build and test", has the commands), and
 `test/pytest/test_emit_defaults.py` runs them in a scratch tree and
 compares what they write with every emitted unit of the workspace, byte for
 byte, both ways. `--out-root DIR` writes a generator's whole tree under
 `DIR` in that layout, the families the workspace does not carry yet among them;
-the generators that write only such families (the DF, gradient and Hessian
-ones) have no default and require it. A port that carries a family into
+the generators that write only such families (the DF and Hessian ones)
+have no default and require it. A port that carries a family into
 the workspace gives its generator a default that writes it.
 
 **FelizJueves can emit part of the wrappers.** Its header already names the
