@@ -492,12 +492,13 @@ decision is written down here:
   dependents pass a bar, except the few crates the test names as allowed to
   be global. The bar is two thirds of the other members, and the global
   crate is `fb-core`
-  (`doc_check/tests/workspace_graph.rs` derives the number from the
+  (`doc_check/tests/umbrella.rs` derives the number from the
   distribution). A flattening then shows up in the PR that causes it, not in a
-  replay a year later. The same test holds a table of each member's reason
-  for its boundary, and fails a member without one, a claim the graph or
-  the sources do not bear out, and two members of one directory family
-  alike in link footprint, `unsafe` status and dependents.
+  replay a year later. `doc_check/tests/workspace_graph.rs` holds a table
+  of each member's reason for its boundary, and fails a member without
+  one, a claim the graph or the sources do not bear out, and two members
+  of one directory family alike in link footprint, `unsafe` status and
+  dependents.
 - **The selector is [`determinator`](https://docs.rs/determinator/) over
   `guppy`**, which marks the packages a git diff affects. Two of its rules
   matter here. A changed file that lies in no package marks everything

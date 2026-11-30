@@ -1233,7 +1233,7 @@ CARGO_RECORD_FLAG = "--message-format=json-render-diagnostics"
 # (rust/docs/testing.md, "Selection"): a module's forked kernels belong to
 # its -sys crate (rust/<module>/sys/, which declares `links`), and so to
 # every crate that depends on it; no kernel library links another, which
-# fb-doc-check's workspace graph test holds; rust/docs/ is read
+# fb-doc-check's path_rules.rs holds; rust/docs/ is read
 # by fb-doc-check alone, rust/examples/ by fb-steps (whose tests run them
 # through the binary), and devtools/rust-bindings.py by
 # fb-device-check. Any other file outside every crate affects the whole
