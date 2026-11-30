@@ -70,9 +70,7 @@ use contracts::requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
-use fb_core_gpu::device::{
-    DeviceSlice, GpuResources, part, part_mut, wwr_blas_operation, wwr_blas_side_mode,
-};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_localization_sys::{
     Angles, FB_PM_MAX_OCCUPIED, pm_functional, pm_identity, pm_populations, pm_schedule,
@@ -80,26 +78,9 @@ use fb_localization_sys::{
 };
 
 use crate::bus::{Dims, LocalizationTable, MainBus, Shared};
-use crate::steps::GPU0;
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
-const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
-
-/// The loop's turn read: the downloads' joined `Pending` synced, after the
-/// turn's last enqueue.
-macro_rules! turn_read {
-    ($e:expr) => {{
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "a loop deciding on the host reads its turn's results through their downloads' joined `Pending`, after the turn's last enqueue (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
-        )]
-        let host = $e.sync();
-        host
-    }};
-}
+use crate::steps::{GPU0, LEFT, OP_N, OP_T, table};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -475,11 +456,7 @@ impl Step<MainBus> for LocalizationStep {
     }
 
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<LocalizationOutput> {
-        let options = shared
-            .config
-            .localization
-            .as_ref()
-            .ok_or_else(|| Error::config("the localization step runs with [localization]"))?;
+        let options = table::<Self, _>(shared.config.localization.as_ref())?;
         options.check()?;
         let dims = &shared.dims;
         check_dims(dims)?;
@@ -508,11 +485,7 @@ impl Step<MainBus> for LocalizationStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
-        let options = shared
-            .config
-            .localization
-            .as_ref()
-            .ok_or_else(|| Error::config("the localization step runs with [localization]"))?;
+        let options = table::<Self, _>(shared.config.localization.as_ref())?;
         let dims = &shared.dims;
         let n = dims.n_ao;
         let overlap = view.read(OverlapStep);

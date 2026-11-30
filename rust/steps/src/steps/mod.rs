@@ -2,6 +2,34 @@
 //! the bus names every `Output` and a step's writes are private to its
 //! module.
 
+/// A loop's turn read: the downloads' joined `Pending` synced, after the
+/// turn's last enqueue; the host copies, or the sync's failure.
+macro_rules! turn_read {
+    ($e:expr) => {{
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a loop deciding on the host reads its turn's results through their downloads' joined `Pending`, after the turn's last enqueue (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
+        )]
+        let host = $e.sync();
+        host
+    }};
+}
+
+/// A solver's flag read: its download's `Pending` (joined with the
+/// results the flag vouches for) synced, after the step's last enqueue,
+/// which waits for no part of the step still to come; the host copies, or
+/// the sync's failure.
+macro_rules! solver_flag {
+    ($e:expr) => {{
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a step reading a solver's flag after its last enqueue (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
+        )]
+        let host = $e.sync();
+        host
+    }};
+}
+
 pub mod core_hamiltonian;
 pub mod eri;
 pub mod guess;
@@ -13,14 +41,58 @@ pub mod scf;
 mod scf_open;
 
 use contracts::debug_requires;
-use fb_core::error_handling::{Error, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
-use fb_core_gpu::budget::{DeviceBuf, Layout, PinnedScratch, Span};
-use fb_core_gpu::device::Pending;
-use fb_core_gpu::flow::StepStreams;
+use fb_core_gpu::budget::{Budget, DeviceBuf, Layout, LockId, ManagerId, PinnedScratch, Span};
+use fb_core_gpu::device::{Pending, wwr_blas_operation, wwr_blas_side_mode};
+use fb_core_gpu::flow::{Step, StepStreams};
+
+use crate::bus::MainBus;
 
 /// The privileged GPU.
 pub(crate) const GPU0: usize = 0;
+
+/// BLAS's untransposed operand.
+pub(crate) const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
+/// BLAS's transposed operand.
+pub(crate) const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+/// `dgmm`'s diagonal on the left: `diag(x) A`.
+pub(crate) const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
+/// `dgmm`'s diagonal on the right: `A diag(x)`.
+pub(crate) const RIGHT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_RIGHT;
+
+/// Step `S`'s table of the config, named as the step is.
+///
+/// # Errors
+/// `InvalidConfig` when the config has no such table.
+pub(crate) fn table<S: Step<MainBus>, T>(table: Option<&T>) -> Result<&T> {
+    table.ok_or_else(|| Error::config(format!("the {} step runs with [{}]", S::NAME, S::NAME)))
+}
+
+/// The locks of a step that reaches the ERI manager on every GPU: the
+/// manager's and every GPU's; the wrapper takes them in rank order.
+pub(crate) fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
+    budget.locks(
+        std::iter::once(LockId::Manager(ManagerId::Eri)).chain((0..budget.gpus()).map(LockId::Gpu)),
+    );
+}
+
+/// syevd's work buffer for a step's eigensolves at `orders`, in doubles:
+/// the largest of `query` at each, asked in turn, so one work buffer
+/// serves them all. `mem_budget` asks through
+/// [`Shared::syevd_lwork`](crate::bus::Shared::syevd_lwork) and `run`
+/// through gpu0's handle, at the same orders: the cards of a run are alike.
+///
+/// # Errors
+/// A query's failure.
+pub(crate) fn syevd_lwork(
+    orders: impl IntoIterator<Item = usize>,
+    mut query: impl FnMut(usize) -> Result<usize>,
+) -> Result<usize> {
+    orders
+        .into_iter()
+        .try_fold(0, |lwork, n| Ok(lwork.max(query(n)?)))
+}
 
 /// A host step's staging, one layout for `mem_budget`'s declaration and
 /// `run`'s carving: `len` doubles, at least the `n × n` matrix it uploads,

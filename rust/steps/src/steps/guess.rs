@@ -66,9 +66,7 @@ impl Step<MainBus> for GuessStep {
         let n = shared.dims.n_ao;
         budget.scratch(GPU0, Kind::Pinned, staging(n * n).0.bytes());
         Ok(GuessOutput {
-            d: (0..shared.replicas())
-                .map(|gpu| budget.device(gpu, n * n))
-                .collect(),
+            d: shared.on_each_replica(budget, n * n),
             d_host: (shared.config.calculation == Some(Calculation::Guess))
                 .then(|| budget.heap(n * n)),
         })

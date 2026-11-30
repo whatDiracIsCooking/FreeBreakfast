@@ -8,12 +8,13 @@
 //! the spec is on the items' pages.
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, Lease, LockId, ManagerId};
+use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 
 use crate::bus::{Dims, MainBus, Shared};
 use crate::steps::metric::MetricStep;
+use crate::steps::{lock_eri_and_every_gpu, table};
 
 /// The `eri` step: all-GPU, reading the metric, with the [`EriManager`] as
 /// its `Output`. Its `mem_budget` reads `[eri]`'s keys, refuses a ring
@@ -61,11 +62,7 @@ impl Step<MainBus> for EriStep {
 
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<EriManager> {
         let d = &shared.dims;
-        let table = shared
-            .config
-            .eri
-            .as_ref()
-            .ok_or_else(|| Error::config("the eri step runs with [eri]"))?;
+        let table = table::<Self, _>(shared.config.eri.as_ref())?;
         let depth = table.ring;
         if !(1..=2).contains(&depth) {
             return Err(Error::config(format!(
@@ -96,10 +93,7 @@ impl Step<MainBus> for EriStep {
             threshold,
             budget,
         );
-        budget.locks(
-            std::iter::once(LockId::Manager(ManagerId::Eri))
-                .chain((0..budget.gpus()).map(LockId::Gpu)),
-        );
+        lock_eri_and_every_gpu(budget);
         Ok(manager)
     }
 
@@ -167,7 +161,7 @@ pub(crate) mod tests {
     use std::sync::atomic::Ordering;
 
     use fb_core_gpu::budget::{Backing, Caps, DeviceBuf, Kind, Layout, Ledger};
-    use fb_core_gpu::device::{Stream, part, part_mut, wwr_blas_operation};
+    use fb_core_gpu::device::{Stream, part, part_mut};
     use fb_core_gpu::flow::{Bus, Dag, Executor};
     // The negative control of the event before the fit: set, the fit no
     // longer waits for its batch's kernels on the ring buffer's stream
@@ -178,7 +172,7 @@ pub(crate) mod tests {
     use fb_integrals::df_eri::{DROP_THE_FIT_EVENT, Density};
 
     use crate::bus::Config;
-    use crate::steps::GPU0;
+    use crate::steps::{GPU0, OP_N, OP_T};
 
     /// Held by every device case of this module, so the control's switch
     /// is never set while another builds B.
@@ -230,10 +224,7 @@ pub(crate) mod tests {
             let mut l = Layout::new();
             let _ = l.span::<f64>(n * o);
             budget.scratch(GPU0, Kind::Pinned, l.bytes());
-            budget.locks(
-                std::iter::once(LockId::Manager(ManagerId::Eri))
-                    .chain((0..budget.gpus()).map(LockId::Gpu)),
-            );
+            lock_eri_and_every_gpu(budget);
             Ok(ProbeOutput {
                 c: budget.device(GPU0, n * o),
                 d: budget.device(GPU0, n * n),
@@ -255,10 +246,8 @@ pub(crate) mod tests {
             let gpu = held.gpu(GPU0);
             drop(gpu.stream().upload(&mut out.c, staged)?);
             let (ni, oi) = (n as i32, o as i32);
-            let op_n = wwr_blas_operation::WWR_BLAS_OP_N;
-            let op_t = wwr_blas_operation::WWR_BLAS_OP_T;
             gpu.gemm(
-                op_n, op_t, ni, ni, oi, 2.0, &out.c, ni, &out.c, ni, 0.0, &mut out.d, ni,
+                OP_N, OP_T, ni, ni, oi, 2.0, &out.c, ni, &out.c, ni, 0.0, &mut out.d, ni,
             )?;
             let eri = view.read(EriStep);
             let [jc, kc, jd, kd, jc2, kc2] = &mut out.jk;

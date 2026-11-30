@@ -75,20 +75,14 @@ use std::time::{Duration, Instant};
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::DeviceScratch;
-use fb_core_gpu::budget::{
-    Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, LockId, ManagerId, Span,
-};
+use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::PartMut;
-use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut, sync_meter, wwr_blas_operation,
-    wwr_blas_side_mode,
-};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut, sync_meter};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out};
 use fb_integrals::df_eri::{Density, PassTimes};
 use fb_recipes_sys::FB_DIIS_SOLVE_MAX_DIM;
 
 use crate::bus::{MainBus, ScfTable, Shared};
-use crate::steps::GPU0;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
 use crate::steps::guess::GuessStep;
@@ -98,11 +92,7 @@ use crate::steps::scf_open::{
     Open, OpenSpans, Pass, RoothaanScratch, canonical_open, pyscf_fock, roothaan_fock,
     spin_densities, spin_fock,
 };
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
-const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
-const RIGHT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_RIGHT;
+use crate::steps::{GPU0, LEFT, OP_N, OP_T, RIGHT, lock_eri_and_every_gpu, syevd_lwork, table};
 
 /// The guess's factor keeps the eigenvalues of D above this fraction of
 /// the largest: the old path's and the C++ floor. The SAD density's
@@ -115,19 +105,6 @@ const RIGHT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_RIGHT;
 /// a change in the first build's F and never in the converged energy,
 /// which is the guess's fixed point to the loop's tolerance.
 const GUESS_FLOOR: f64 = 1e-12;
-
-/// The turn's read: the scalars' downloads' joined `Pending` synced, after
-/// the turn's last enqueue.
-macro_rules! turn_read {
-    ($e:expr) => {{
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "a loop deciding on the host reads its turn's scalars through their downloads' joined `Pending`, after the turn's last enqueue (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
-        )]
-        let host = $e.sync();
-        host
-    }};
-}
 
 /// `[scf] stage_sync`'s stage end on a GPU: with a clock, its stream
 /// synced, and the time since the clock, which moves to now; with none,
@@ -867,26 +844,17 @@ impl Step<MainBus> for ScfStep {
 
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<ScfOutput> {
         let n = shared.dims.n_ao;
-        let options = shared
-            .config
-            .scf
-            .clone()
-            .ok_or_else(|| Error::config("the scf step runs with [scf]"))?;
+        let options = table::<Self, _>(shared.config.scf.as_ref())?;
         options.check()?;
         if n.checked_mul(n).is_none_or(|n2| i32::try_from(n2).is_err()) {
             return Err(Error::unsupported(format!(
                 "scf: {n} AOs, whose n² is past the BLAS's i32"
             )));
         }
-        // Every eigensolve of the loop is at n, and an open shell's
-        // published orbitals add one at m: one work buffer for both.
         let m = open_width(&shared.dims);
-        let lwork = match m {
-            Some(m) => shared
-                .syevd_lwork(budget, n)?
-                .max(shared.syevd_lwork(budget, m)?),
-            None => shared.syevd_lwork(budget, n)?,
-        };
+        let lwork = syevd_lwork(eigensolve_orders(&shared.dims), |n| {
+            shared.syevd_lwork(budget, n)
+        })?;
         let l = layout(n, options.diis_history, lwork, m);
         let replicas = shared.replicas();
         for gpu in 0..replicas {
@@ -900,14 +868,8 @@ impl Step<MainBus> for ScfStep {
                 budget.scratch(gpu, Kind::Pinned, pinned);
             }
         }
-        // The manager and every GPU; the wrapper takes them in rank order.
-        budget.locks(
-            std::iter::once(LockId::Manager(ManagerId::Eri))
-                .chain((0..budget.gpus()).map(LockId::Gpu)),
-        );
-        let on_each = |len: usize| -> Vec<DeviceBuf<f64>> {
-            (0..replicas).map(|gpu| budget.device(gpu, len)).collect()
-        };
+        lock_eri_and_every_gpu(budget);
+        let on_each = |len: usize| shared.on_each_replica(budget, len);
         Ok(ScfOutput {
             energy: 0.0,
             residual: 0.0,
@@ -936,11 +898,7 @@ impl Step<MainBus> for ScfStep {
         if streams.gpus().is_empty() {
             return Err(Error::config("the scf step runs on a device"));
         }
-        let options: &ScfTable = shared
-            .config
-            .scf
-            .as_ref()
-            .ok_or_else(|| Error::config("the scf step runs with [scf]"))?;
+        let options: &ScfTable = table::<Self, _>(shared.config.scf.as_ref())?;
         let n = shared.dims.n_ao;
         let (n_alpha, n_beta) = (shared.dims.n_alpha, shared.dims.n_beta);
         let m = open_width(&shared.dims);
@@ -952,14 +910,9 @@ impl Step<MainBus> for ScfStep {
         let (s, h, x) = (overlap.s(), core.h(), orthogonalizer.x());
 
         let cap = options.diis_history;
-        // gpu0's query, as mem_budget's: the cards of a run are alike.
-        let lwork = match m {
-            Some(m) => {
-                let gpu = held.gpu(GPU0);
-                gpu.syevd_lwork(n)?.max(gpu.syevd_lwork(m)?)
-            }
-            None => held.gpu(GPU0).syevd_lwork(n)?,
-        };
+        let lwork = syevd_lwork(eigensolve_orders(&shared.dims), |n| {
+            held.gpu(GPU0).syevd_lwork(n)
+        })?;
         // Each GPU's copy of the loop, carved from its scratch.
         let fresh = !out.converged;
         let mut fock = out.fock.as_mut();
@@ -1211,22 +1164,15 @@ impl Step<MainBus> for ScfStep {
                     None => None,
                 };
                 // The solver's flag, with the orbitals it vouches for, read
-                // on the host after the step's last enqueue: the solver-flag
-                // site, which waits for no part of the step still to come.
-                #[allow(
-                    clippy::disallowed_methods,
-                    reason = "a step reading a solver's flag after its last enqueue (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
-                )]
-                let ((((h_info, h_c), h_epsilon), h_d), h_open) = {
-                    // Every copy joined: one wait.
-                    let read = read_info.join(h_c)?.join(h_epsilon)?.join(h_d)?;
-                    match read_open {
-                        Some(r) => {
-                            let (read, open) = read.join(r)?.sync()?;
-                            (read, Some(open))
-                        }
-                        None => (read.sync()?, None),
+                // on the host after the step's last enqueue. Every copy
+                // joined: one wait.
+                let read = read_info.join(h_c)?.join(h_epsilon)?.join(h_d)?;
+                let ((((h_info, h_c), h_epsilon), h_d), h_open) = match read_open {
+                    Some(r) => {
+                        let (read, open) = solver_flag!(read.join(r)?)?;
+                        (read, Some(open))
                     }
+                    None => (solver_flag!(read)?, None),
                 };
                 if h_info[0] != 0 {
                     return Err(Error::numerical(format!(
@@ -1288,6 +1234,13 @@ fn per_density<T>(densities: usize) -> Vec<Vec<T>> {
 /// for a closed shell.
 fn open_width(dims: &crate::bus::Dims) -> Option<usize> {
     (dims.n_alpha > dims.n_beta).then(|| dims.n_alpha - dims.n_beta)
+}
+
+/// The orders of the step's eigensolves, whose work buffer is one: every
+/// eigensolve of the loop is at `n_ao`, and an open shell's published
+/// orbitals add one at [`open_width`].
+fn eigensolve_orders(dims: &crate::bus::Dims) -> impl Iterator<Item = usize> {
+    std::iter::once(dims.n_ao).chain(open_width(dims))
 }
 
 /// `[scf] diis_history`'s ceiling: the bordered solve's largest order less
