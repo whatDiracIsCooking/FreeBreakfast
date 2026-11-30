@@ -317,22 +317,27 @@ fn stage_sync_reports_the_turn_by_stage() {
     }
 }
 
-/// Needs two GPUs. Benzene's whole SCF on devices 0 and 1, the turn
-/// replicated on both (`[scf] replicated`): the energy of the recorded one-GPU run, and each
-/// device's converged D gpu0's bit for bit, after every turn's J and K
-/// came to both through one all-reduce
-/// (`common::every_gpu_holds_gpu0s_density` has why equality is the bar).
+/// Needs two GPUs, and runs on every device visible. Benzene's whole SCF
+/// on them, the turn replicated on each (`[scf] replicated`): the energy
+/// of the recorded one-GPU run, and each device's converged D gpu0's bit
+/// for bit, after every turn's J and K came to all of them through one
+/// all-reduce (`common::every_gpu_holds_gpu0s_density` has why equality is
+/// the bar). On three or more the library fixes the sum's order, which
+/// two ranks cannot show.
 #[test]
 #[ignore = "tier 5: needs two GPUs"]
 fn tier5_every_devices_density_is_gpu0s() {
+    let n = fb_core_gpu::device::device_count().unwrap();
+    assert!(n >= 2, "{n} devices");
+    let devices: Vec<i32> = (0..n).collect();
     let mut config = common::chain(BENZENE.0);
-    config.resources.devices = vec![0, 1];
+    config.resources.devices.clone_from(&devices);
     config.scf.as_mut().unwrap().replicated = true;
     let run = converged(config);
     let (e, iterations) = energy(&run);
-    println!("benzene on devices 0 and 1: E = {e:.12} in {iterations} iterations");
+    println!("benzene on devices {devices:?}: E = {e:.12} in {iterations} iterations");
     assert!((e - BENZENE.1).abs() < ENERGY_BAR);
-    common::every_gpu_holds_gpu0s_density(run.plan.output(ScfStep).d_device(), &[0, 1]);
+    common::every_gpu_holds_gpu0s_density(run.plan.output(ScfStep).d_device(), &devices);
 }
 
 /// The executor's worker count moves no result: water on one worker and on

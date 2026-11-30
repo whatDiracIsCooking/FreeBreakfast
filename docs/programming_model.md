@@ -318,7 +318,13 @@ beside the code, on the items' rustdoc pages, each with its figures
   handed the same bits of it, which the replicated turn rests on. Two
   ranks cannot differ, a sum of two terms being the same in either
   order; on three or more it is the library's to hold, and the tier 5
-  cases assert it on every device they see. The run's clique, one rank per
+  cases assert it on every device they see. It holds on three and on four
+  RTX A6000s (NCCL 2.32.6), NVLink pairs (0, 1) and (2, 3) joined across a
+  PCIe host bridge, so each ring mixes the pairs' peer path with shared
+  memory between them: every rank's all-reduce the same bits, the reduce
+  within its `ranks × ε × Σ|x|` bar onto the first GPU and the last, and
+  benzene's whole SCF under `[scf] replicated` leaving every device's D
+  gpu0's bit for bit (#2001). The run's clique, one rank per
   GPU, is made once, by the run's `Locks` when the run's devices are two
   or more and distinct, and each rank lives in its GPU's `GpuResources`,
   so a collective is reached only under the GPU locks a step's `Held`
@@ -873,11 +879,6 @@ And to measure or verify:
   step whose inner work has independent host-heavy parts, which no step of
   the DF-RHF chain has.
 - **Rebuilding only the records on a replay**, if the full rebuild costs.
-- **Replicas on three or more cards**: whether the all-reduce hands
-  every rank the same bits there, and whether the cards' libraries stay
-  bit for bit alike over a whole SCF. Two A100s do
-  (`steps/tests/chain_device.rs`, its tier 5 case); three have not been
-  run. A failure is a finding about the cards, not a tolerance to loosen.
 - **The replicated turn's cost**: where its 11 ms a turn at gly10 go is
   not measured. The all-reduce moves the sum both ways where the reduce
   moves it one, and a closed shell's turn reads only `J - K/2`, so one
