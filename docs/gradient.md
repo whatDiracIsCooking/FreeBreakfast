@@ -75,10 +75,7 @@ where it is formed: a host shell pair's derivative blocks with that pair's
 block of D, W or the metric weight, and a cell's d(mn|P)/dR with its block
 of Γ, in the thread that forms it, which adds its share of the
 `n_atom × 3` result atomically. Only the result and the weights are ever
-arrays. ([`programming_model.md`](programming_model.md), "The EriManager"
-says a gradient step builds the derivative of B a batch at a time as
-scratch; that predates the prototype, and this rule supersedes it for the
-gradient.)
+arrays.
 
 ### The passes
 
