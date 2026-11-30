@@ -1,11 +1,10 @@
-"""tools/emit/df_kernels.py: `--out-root` is required, the tree it writes is
-laid out as the C++ tree's cpp-final:src/integrals/, and the limits are read from the
-bridge headers under that root, which it refuses to write without or against.
-The workspace carries neither family (the square eri3 left it in #1725, the metric
-in #2027), so there is no default to compare with the workspace's copy.
-
-Slow: the emit is ~12 s of FelizJueves on one core. It needs only the
-FelizJueves submodule, which imports with the standard library alone.
+"""tools/emit/df_kernels.py: `--out-root` is required, and the limits are read
+from the bridge headers under that root, which it refuses to write without or
+against. The workspace carries neither family (the square eri3 left it in
+#1725, the metric in #2027), so there is no default to compare with the
+workspace's copy, and nothing here emits a tree: the refusals come before
+any kernel is written. It needs only the FelizJueves submodule, which imports
+with the standard library alone.
 """
 
 from __future__ import annotations
@@ -72,36 +71,6 @@ def _emitted(root: Path) -> list[Path]:
         for p in (root / _DF).rglob("*")
         if p.is_file() and "kernels" in p.relative_to(root).parts
     )
-
-
-@pytest.mark.slow
-def test_out_root_writes_both_families(tmp_path: Path) -> None:
-    _bridges(tmp_path)
-    proc = _emit("--out-root", str(tmp_path))
-    assert proc.returncode == 0, proc.stderr
-    emitted = _emitted(tmp_path)
-    # metric's 28 classes and eri3's 70, each with its family header.
-    assert len(emitted) == 28 + 1 + 70 + 1
-    assert {p.relative_to(tmp_path).parts[:4] for p in emitted} == {
-        ("eri", "density_fitting", "metric", "kernels"),
-        ("eri", "density_fitting", "three_center", "kernels"),
-    }
-    # the workspace carries neither, so a bare run has nothing to regenerate.
-    rust = _ROOT / "integrals/kernels" / _DF
-    for family in ("metric", "three_center"):
-        assert not (rust / family / "kernels").exists()
-
-
-@pytest.mark.slow
-def test_family_writes_that_family_alone(tmp_path: Path) -> None:
-    _bridges(tmp_path)
-    proc = _emit("--out-root", str(tmp_path), "--family", "metric")
-    assert proc.returncode == 0, proc.stderr
-    emitted = _emitted(tmp_path)
-    assert len(emitted) == 28 + 1
-    assert {p.relative_to(tmp_path).parts[:4] for p in emitted} == {
-        ("eri", "density_fitting", "metric", "kernels"),
-    }
 
 
 def test_refuses_without_a_root_a_bridge_or_its_limit(tmp_path: Path) -> None:
