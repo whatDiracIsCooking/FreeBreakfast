@@ -9,16 +9,18 @@ use std::time::{Duration, Instant};
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::Status;
-use fb_core::{eq, le};
+use fb_core::le;
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease, LockId, ManagerId, PinnedBuf};
-use fb_core_gpu::device::{DeviceSlice, ForkStream, PartMut};
+use fb_core_gpu::device::{DeviceSlice, ForkStream};
 use fb_core_gpu::flow::{Held, StepStreams, fan_out};
 
 use super::builder::gpu_build;
-use super::fragments::{Fragment, broadcast, reduce};
+use super::fragments::{Fragment, broadcast, form, reduce};
 use super::layout::{batches, jk_layout, ring_layout, scratch_layout, share, widest};
 use super::pass::gpu_pass;
-use super::{BUILD_STAGING_BYTES, DEFAULT_MEM_PER_GPU, Density, EriDims, GPU0, PASS_STAGING_BYTES};
+use super::{
+    BUILD_STAGING_BYTES, DEFAULT_MEM_PER_GPU, Density, EriDims, GPU0, JkSum, PASS_STAGING_BYTES,
+};
 
 /// One GPU's part of the manager's state.
 pub(crate) struct GpuState {
@@ -659,21 +661,21 @@ impl EriManager {
         self.passes.load(Ordering::Relaxed)
     }
 
-    /// J and K for each density of `d`, on gpu0, into the caller's `j` and
-    /// `k`: one J/K pass,
+    /// J and K for each density of `d`, summed as each of `sums` weighs
+    /// them into its matrices: one J/K pass,
     ///
     /// ```text
     /// J = Σ_Q B_Q (B_Q · D)        K = Σ_Q B_Q D B_Q
     /// ```
     ///
     /// with `B_Q` row `Q` of B as a square matrix. `d[i]` is density `i`,
-    /// `j[i]` and `k[i]` its J and K: each one element, on gpu0, or one
-    /// per GPU, gpu0 first, for a caller replicated on every GPU, which
-    /// holds the same matrix on each and is left J and K on each. It takes
+    /// one element, on gpu0, or one per GPU, gpu0 first, for a caller
+    /// replicated on every GPU, which holds the same matrix on each and is
+    /// left each sum on each ([`JkSum`]). It takes
     /// no lock: the GPU
     /// guards and the manager's come in `held`, taken by the wrapper;
     /// `dims` and `basis` are the ones it was made and built for. It reads
-    /// the densities and writes `j` and `k`, and keeps nothing of the
+    /// the densities and writes the sums' matrices, and keeps nothing of the
     /// caller's.
     ///
     /// # Across the GPUs
@@ -691,20 +693,25 @@ impl EriManager {
     ///    ([`fan_out`]) into its fragments of J and K, its resident rows
     ///    where they lie and the rest through the pass's ring, below. gpu0 reads the caller's matrices, every other GPU
     ///    its copies.
-    /// 3. **The fragments are reduced onto gpu0** by the collectives
+    /// 3. **Each GPU forms the sums of its fragments**, on its stream
+    ///    behind its contractions: a sum of several J and K fragments in a
+    ///    density's region of the ERI buffer (a geam a fragment past the
+    ///    first), a sum that is one fragment as it lies. So a closed
+    ///    shell's `J - K/2` crosses as one matrix, not two.
+    /// 4. **The sums are reduced onto gpu0** by the collectives
     ///    library ([`reduce`]): each GPU's half of the sum goes on its
-    ///    own stream, behind its contractions, gpu0's writing `j` and `k`,
-    ///    and nothing crosses the host or waits on it. The sum's order is
-    ///    the library's, so J and K differ from a sum in GPU order by
+    ///    own stream, behind its contractions, gpu0's writing each sum's
+    ///    matrix, and nothing crosses the host or waits on it. The sum's
+    ///    order is the library's, so a sum differs from one in GPU order by
     ///    rounding, at most `n_gpus × ε × Σ_g |fragment_g|` an element. On
     ///    one GPU its fragments are the result, copied on the GPU's
     ///    stream. Logical GPUs sharing one device, a test facility, form
     ///    no clique: their fragments are downloaded on each GPU's
     ///    manager stream, summed on the host in gpu0's pinned staging in
-    ///    GPU order, and uploaded into `j` and `k`. Given `j` and `k` on
-    ///    every GPU, the sum goes onto each instead: the collectives'
-    ///    all-reduce ([`all_reduce`]), every GPU handed the same bits, or
-    ///    the logical GPUs' one host end uploaded to each.
+    ///    GPU order, and uploaded into the sums' matrices. Given a sum's
+    ///    matrix on every GPU, the sum goes onto each instead: the
+    ///    collectives' all-reduce ([`all_reduce`]), every GPU handed the
+    ///    same bits, or the logical GPUs' one host end uploaded to each.
     ///
     /// The pass joins the manager's streams before it returns: the wrapper
     /// does not know them.
@@ -793,24 +800,28 @@ impl EriManager {
     /// If the manager's state is held elsewhere: the caller did not declare
     /// the manager's lock. If a guard of [`Self::b`] is held across the
     /// pass that gives the host copy back.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "a pass's operands, and the meter a timed one fills"
-    )]
     #[debug_requires(
         le!(1, d.len()) && le!(d.len(), self.densities),
         "one density, or an open shell's two: the pass's buffers are sized for them"
     )]
     #[debug_requires(
-        eq!(j.len(), d.len()) && eq!(k.len(), d.len()),
-        "one J and one K per density"
+        sums.iter().all(|s| s.j.len() == d.len() && s.k.len() == d.len()),
+        "a weight on each density's J and K"
     )]
     #[debug_requires(
-        d.iter().zip(j.iter().zip(k.iter())).all(|(d, (j, k))| {
+        sums.iter().all(|s| s.j.iter().chain(s.k).any(|&w| w != 0.0)),
+        "every sum weighs a J or a K"
+    )]
+    #[debug_requires(
+        le!(sums.iter().filter(|s| s.lone().is_none()).count(), self.densities),
+        "a sum formed of several fragments is formed in a density's span of the ERI buffer"
+    )]
+    #[debug_requires(
+        d.iter().map(Vec::len).chain(sums.iter().map(|s| s.into.len())).all(|len| {
             let gpus = held.taken().iter().filter(|l| matches!(l, LockId::Gpu(_))).count();
-            (d.len() == 1 || d.len() == gpus) && j.len() == d.len() && k.len() == d.len()
+            len == d[0].len() && (len == 1 || len == gpus)
         }),
-        "each density, its J and its K on gpu0 alone or on every GPU"
+        "each density and each sum on gpu0 alone, or each on every GPU"
     )]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
@@ -823,8 +834,7 @@ impl EriManager {
         basis: &BasisSet,
         held: &mut Held<'_>,
         d: &[Vec<Density<'_>>],
-        j: &mut [Vec<PartMut<'_, f64>>],
-        k: &mut [Vec<PartMut<'_, f64>>],
+        sums: &mut [JkSum<'_, '_>],
         times: Option<&mut PassTimes>,
     ) -> Status {
         let timed = times.is_some();
@@ -873,6 +883,27 @@ impl EriManager {
         } else {
             &[]
         };
+        // Where each sum lies on every GPU once formed: its device and
+        // host regions, and the fragments it is formed of, `None` for one
+        // fragment as it lies. A sum of several goes into a density's
+        // region, free once the contractions are done.
+        let mut formed = 0;
+        let plans: Vec<_> = sums
+            .iter()
+            .map(|s| match s.lone() {
+                Some((false, i)) => (layout.j[i], layout.h_j[i], None),
+                Some((true, i)) => (layout.k[i], layout.h_k[i], None),
+                None => {
+                    let terms: Vec<(f64, usize)> = (s.j.iter().zip(&layout.j))
+                        .chain(s.k.iter().zip(&layout.k))
+                        .filter(|(w, _)| **w != 0.0)
+                        .map(|(&w, &at)| (w, at))
+                        .collect();
+                    formed += 1;
+                    (layout.d[formed - 1], layout.h_d[formed - 1], Some(terms))
+                }
+            })
+            .collect();
         let work: Vec<_> = gpus.iter_mut().zip(state.iter_mut()).zip(&shares).collect();
         let (jk_width, l) = (self.jk_width, &layout);
         // The first pass since B was built fills the resident rows.
@@ -893,6 +924,17 @@ impl EriManager {
                 source.as_deref(),
                 &shapes,
             )?;
+            // The sums of several fragments, formed on the GPU's stream
+            // behind its contractions, and the manager's first stream,
+            // which reads them, forked again behind them.
+            for (at, _, terms) in &plans {
+                if let Some(terms) = terms {
+                    form(gpu, st, &l.r, dims.n_ao, *at, l.bd, terms)?;
+                }
+            }
+            if formed > 0 {
+                st.ring[0].fork_from(gpu.stream())?;
+            }
             if timed {
                 stage_wait!(gpu)?;
             }
@@ -901,26 +943,17 @@ impl EriManager {
         let contract = lap(&mut clock);
         drop(host);
 
-        // The reduction, onto every GPU that takes J and K: each density's
-        // J and K fragments in one call, so the host sum's waits are shared.
-        for (i, (j, k)) in j.iter_mut().zip(k.iter_mut()).enumerate() {
-            reduce(
-                &mut gpus,
-                &mut state,
-                &mut [
-                    Fragment::new(
-                        layout.r.span(layout.j[i], n2),
-                        layout.p.span(layout.h_j[i], n2),
-                        j,
-                    ),
-                    Fragment::new(
-                        layout.r.span(layout.k[i], n2),
-                        layout.p.span(layout.h_k[i], n2),
-                        k,
-                    ),
-                ],
-            )?;
-        }
+        // The reduction, onto every GPU that takes the sums: every sum in
+        // one call, so the host sum's waits are shared.
+        let mut fragments: Vec<_> = sums
+            .iter_mut()
+            .zip(&plans)
+            .map(|(s, &(at, h_at, _))| {
+                Fragment::new(layout.r.span(at, n2), layout.p.span(h_at, n2), &mut s.into)
+            })
+            .collect();
+        reduce(&mut gpus, &mut state, &mut fragments)?;
+        drop(fragments);
         if let Some(times) = times {
             for gpu in &gpus {
                 stage_wait!(gpu)?;

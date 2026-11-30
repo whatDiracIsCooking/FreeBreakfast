@@ -80,7 +80,7 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, Pinn
 use fb_core_gpu::device::PartMut;
 use fb_core_gpu::device::{GpuResources, part, part_mut, sync_meter};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out};
-use fb_integrals::df_eri::{Density, EriManager, PassTimes};
+use fb_integrals::df_eri::{Density, EriManager, JkSum, PassTimes};
 use fb_recipes_sys::FB_DIIS_SOLVE_MAX_DIM;
 use serde_json::{Value, json};
 
@@ -528,7 +528,6 @@ impl Replica<'_> {
                 (&*j, &*k),
                 &*d,
                 o,
-                t2,
                 &mut part_mut(scalars, 0, 1),
             )?;
             roothaan_fock(
@@ -548,9 +547,8 @@ impl Replica<'_> {
                 f,
             )?;
         } else {
-            // F = H + J - K/2.
-            gpu.geam(OP_N, OP_N, ni, ni, 1.0, h, ni, 1.0, &*j, ni, t1, ni)?;
-            gpu.geam(OP_N, OP_N, ni, ni, 1.0, &*t1, ni, -0.5, &*k, ni, f, ni)?;
+            // F = H + (J - K/2), the pass's one sum in J's tenant.
+            gpu.geam(OP_N, OP_N, ni, ni, 1.0, h, ni, 1.0, &*j, ni, f, ni)?;
             // E_electronic = tr(D (H + F)) / 2, a dot of two n² vectors.
             gpu.geam(OP_N, OP_N, ni, ni, 1.0, h, ni, 1.0, &*f, ni, t1, ni)?;
             gpu.gemv(
@@ -1151,10 +1149,13 @@ fn first_spin_densities(
     Ok(())
 }
 
-/// A turn's J/K pass by the manager, into each GPU's J and K tenants: of
-/// C's first `cols` columns, or with `pass` [`Pass::Both`] an open
-/// shell's alpha and beta factors at once, its second J and K into the
-/// open shell's; timed into `times` with `[scf] stage_sync`.
+/// A turn's J/K pass by the manager, into each GPU's J and K tenants the
+/// two-electron part of each Fock matrix, each formed on every GPU before
+/// the fragments cross, so one matrix is reduced a Fock matrix: a closed
+/// shell's `J - K/2` of C's first `cols` columns into J's tenant; an open
+/// shell's `Fa - H` into J's tenant and `Fb - H` into K's, but after
+/// [`Pass::Spinless`], whose two are one, in J's alone ([`Pass`] has
+/// each). Timed into `times` with `[scf] stage_sync`.
 ///
 /// # Errors
 /// The manager's failure.
@@ -1169,35 +1170,38 @@ fn jk_pass(
 ) -> Status {
     let (n, n_alpha, n_beta) = (shared.dims.n_ao, shared.dims.n_alpha, shared.dims.n_beta);
     let n2 = n * n;
-    // An open shell's alpha and beta factors, in one pass.
-    let both = open_width(&shared.dims).is_some() && pass == Pass::Both;
-    let densities = if both { 2 } else { 1 };
+    let open = open_width(&shared.dims).is_some();
+    // Each sum's weights on each density's J and K: an open shell's spin
+    // Fock matrices, each density a factor of `D = 2 C Cᵀ` and so twice
+    // its spin's.
+    let weights: &[(&[f64], &[f64])] = match pass {
+        _ if !open => &[(&[1.0], &[-0.5])],
+        Pass::Spinless => &[(&[1.0], &[-0.5])],
+        Pass::Alpha => &[(&[0.5], &[-0.5]), (&[0.5], &[0.0])],
+        Pass::Both => &[(&[0.5, 0.5], &[-0.5, 0.0]), (&[0.5, 0.5], &[0.0, -0.5])],
+    };
+    let densities = if open && pass == Pass::Both { 2 } else { 1 };
     let mut d: Vec<Vec<Density<'_>>> = per_density(densities);
-    let mut j: Vec<Vec<PartMut<'_, f64>>> = per_density(densities);
-    let mut k: Vec<Vec<PartMut<'_, f64>>> = per_density(densities);
+    let mut into: Vec<Vec<PartMut<'_, f64>>> = per_density(weights.len());
     for r in replicas {
         let c = &*r.c;
-        j[0].push(part_mut(&mut r.j, 0, n2));
-        k[0].push(part_mut(&mut r.k, 0, n2));
-        match r.open.as_mut() {
-            Some(o) if both => {
-                d[0].push(Density::Occupied(part(c, 0, n * n_alpha), n_alpha));
-                d[1].push(Density::Occupied(part(c, 0, n * n_beta), n_beta));
-                j[1].push(part_mut(&mut o.j2, 0, n2));
-                k[1].push(part_mut(&mut o.k2, 0, n2));
-            }
-            _ => d[0].push(Density::Occupied(part(c, 0, n * cols), cols)),
+        if densities == 2 {
+            d[0].push(Density::Occupied(part(c, 0, n * n_alpha), n_alpha));
+            d[1].push(Density::Occupied(part(c, 0, n * n_beta), n_beta));
+        } else {
+            d[0].push(Density::Occupied(part(c, 0, n * cols), cols));
+        }
+        into[0].push(part_mut(&mut r.j, 0, n2));
+        if let Some(gb) = into.get_mut(1) {
+            gb.push(part_mut(&mut r.k, 0, n2));
         }
     }
-    eri.build_jk(
-        &shared.dims.eri,
-        &shared.basis,
-        held,
-        &d,
-        &mut j,
-        &mut k,
-        times,
-    )
+    let mut sums: Vec<JkSum<'_, '_>> = weights
+        .iter()
+        .zip(into)
+        .map(|(&(j, k), into)| JkSum { j, k, into })
+        .collect();
+    eri.build_jk(&shared.dims.eri, &shared.basis, held, &d, &mut sums, times)
 }
 
 /// The turn's read, after its last enqueue: gpu0's E and `‖e‖²`, the
