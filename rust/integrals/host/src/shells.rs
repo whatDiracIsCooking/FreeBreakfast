@@ -4,7 +4,11 @@
 //! task per center ([`per_center`]) and the textbook route's one task per
 //! shell ([`via_cartesian`]), the harmonic contraction of a top-order sum
 //! ([`harmonic_sum`]) and the one-axis Obara-Saika overlaps S and T's
-//! textbook routes start from ([`obara_saika`]).
+//! textbook routes start from ([`obara_saika`]); and the Gaussian
+//! factors S and T's direct routes share: Hobson's weight ([`hobson`]),
+//! the primitive pair's s overlap ([`ss_overlap`]) and its derivatives per
+//! axis ([`gaussian_derivatives`]), with the bound past which a Gaussian
+//! tail is dropped, every integral's ([`tail_bound`]).
 //!
 //! Each integral keeps its own block, its own screening and its own
 //! scratch; the drivers take the block as a closure and build one scratch
@@ -24,6 +28,43 @@ pub(crate) fn norm2(r: [f64; 3]) -> f64 {
 /// `a - b`.
 pub(crate) fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+/// `40 + 4 order`: the `x` past which a Gaussian tail `exp(-x)`, times
+/// the polynomial of degree `order` the momenta put in front of it, is
+/// dropped. S, T and V's negligible pairs and the Boys function's far field
+/// ([`crate::hermite::is_far`]) are each this bound at their own `order`
+/// (V's raised by its Coulomb factor); each module says why it holds there.
+pub(crate) fn tail_bound(order: usize) -> f64 {
+    40.0 + 4.0 * order as f64
+}
+
+/// A primitive's weight `c / (2a)^l`: its coefficient with Hobson's
+/// `1 / (2a)^l` folded in, S and T's [`ShellData::all`] weight.
+pub(crate) fn hobson(a: f64, c: f64, l: i32) -> f64 {
+    c / (2.0 * a).powi(l)
+}
+
+/// `w (pi / p)^(3/2) exp(-mu r²)`: the overlap of two s primitives of
+/// exponent sum `p`, `r2` apart squared, under the weight `w`.
+pub(crate) fn ss_overlap(w: f64, p: f64, mu: f64, r2: f64) -> f64 {
+    w * (PI / p) * (PI / p).sqrt() * (-mu * r2).exp()
+}
+
+/// The derivatives of a Gaussian per axis,
+/// `∂^t_X exp(-mu X²) = h_t(X) exp(-mu X²)`, `h_0 = 1`,
+/// `h_(t+1) = -2 mu (X h_t + t h_(t-1))`, for each axis of `r` and
+/// `t <= top`, into `h` at `axis * (top + 1) + t`. `top` is at least 1.
+pub(crate) fn gaussian_derivatives(mu: f64, r: [f64; 3], top: usize, h: &mut [f64]) {
+    let d = top + 1;
+    for (axis, &x) in r.iter().enumerate() {
+        let h = &mut h[axis * d..(axis + 1) * d];
+        h[0] = 1.0;
+        h[1] = -2.0 * mu * x;
+        for t in 1..top {
+            h[t + 1] = -2.0 * mu * (t as f64).mul_add(h[t - 1], x * h[t]);
+        }
+    }
 }
 
 /// The highest momentum `basis` holds, 0 for a basis with no shells: the
@@ -339,4 +380,53 @@ pub(crate) fn count_pairs(
         })
         .sum();
     (count, data.len() * (data.len() + 1) / 2)
+}
+
+/// Every pair of momenta `(la, lb)` through i.
+#[cfg(test)]
+pub(crate) fn through_i() -> impl Iterator<Item = (i32, i32)> {
+    (0..=6).flat_map(|la| (0..=6).map(move |lb| (la, lb)))
+}
+
+/// A basis of two shells, each `(l, exponents, coefficients)`: `b` at the
+/// origin, then `a` at `r`, both primitive-normalized.
+#[cfg(test)]
+pub(crate) fn two_shells(
+    b: (i32, &[f64], &[f64]),
+    a: (i32, &[f64], &[f64]),
+    r: [f64; 3],
+) -> BasisSet {
+    BasisSet::new(vec![
+        place(b.0, b.1, b.2, [0.0; 3]),
+        place(a.0, a.1, a.2, r),
+    ])
+}
+
+/// The `a`-by-`b` block of a [`two_shells`] triangle, the pair between the
+/// two centers, row by row.
+#[cfg(test)]
+pub(crate) fn cross_block(v: &[f64], la: i32, lb: i32) -> Vec<f64> {
+    let (na, nb) = ((2 * la + 1) as usize, (2 * lb + 1) as usize);
+    (nb..nb + na)
+        .flat_map(|row| {
+            v[lower_index(row, 0)..lower_index(row, 0) + nb]
+                .iter()
+                .copied()
+        })
+        .collect()
+}
+
+/// The largest `|x|` of `v`, 0 for none.
+#[cfg(test)]
+pub(crate) fn max_abs(v: &[f64]) -> f64 {
+    v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
+}
+
+/// `got` against `want`, element by element, within `bar`.
+#[cfg(test)]
+pub(crate) fn assert_within(got: &[f64], want: &[f64], bar: f64, label: &str) {
+    assert_eq!(got.len(), want.len(), "{label}: the length");
+    for (k, (g, w)) in got.iter().zip(want).enumerate() {
+        assert!((g - w).abs() <= bar, "{label} [{k}]: {g:e} vs {w:e}");
+    }
 }

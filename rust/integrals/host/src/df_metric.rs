@@ -12,7 +12,7 @@
 //! ```
 //!
 //! - `E` is the one-center Hermite expansion of a monomial,
-//!   `x^i exp(-a x²) = sum_t E^i_t Λ_t` (`hermite_expansion`). It is zero
+//!   `x^i exp(-a x²) = sum_t E^i_t Λ_t` (`one_center`). It is zero
 //!   unless `i - t` is even, which is why the sign of the second function's
 //!   Hermite derivatives is `(-1)^lb` for the whole shell.
 //! - `R_tuv` are the Hermite Coulomb integrals at `alpha = a b / (a + b)`
@@ -68,7 +68,7 @@ use contracts::debug_requires;
 use std::f64::consts::PI;
 
 use crate::boys::{MAX_ORDER, boys};
-use crate::hermite::{HermiteCoulomb, is_far};
+use crate::hermite::{HermiteCoulomb, hermite_expansion, is_far};
 use crate::shells::{
     ShellData, centers, harmonic_sum, l_max, mu_min, norm2, per_center, via_cartesian,
 };
@@ -76,26 +76,13 @@ use fb_basis::{BasisSet, Shell, SolidHarmonics};
 use fb_core::le;
 use fb_core::primitives::lower_index;
 
-/// The one-center Hermite expansion coefficients `E^i_t` of
+/// The one-center Hermite expansion `E^i_t` of
 /// `x^i exp(-a x²) = sum_t E^i_t Λ_t`, `Λ_t` the `t`-th derivative of the
-/// Gaussian in its center, for `i, t <= l`: `(l+1)²` values, `E^i_t` at
-/// `i * (l + 1) + t`.
-///
-/// `E^0_0 = 1` and `E^(i+1)_t = E^i_(t-1) / (2a) + (t + 1) E^i_(t+1)`; an
-/// entry with `i - t` odd, or `t > i`, is zero.
-#[must_use]
-pub(crate) fn hermite_expansion(l: usize, a: f64) -> Vec<f64> {
-    let d = l + 1;
-    let half = 0.5 / a;
-    let mut e = vec![0.0; d * d];
-    e[0] = 1.0;
-    for i in 0..l {
-        for t in 0..=i + 1 {
-            let below = if t > 0 { e[i * d + t - 1] } else { 0.0 };
-            let above = if t < i { e[i * d + t + 1] } else { 0.0 };
-            e[(i + 1) * d + t] = half * below + (t + 1) as f64 * above;
-        }
-    }
+/// Gaussian in its center, `i, t <= l`, at `i * (l + 1) + t`:
+/// [`hermite_expansion`] with no second center.
+fn one_center(l: usize, a: f64) -> Vec<f64> {
+    let mut e = vec![0.0; (l + 1) * (l + 1)];
+    hermite_expansion(l, 0, a, 0.0, 0.0, &mut e);
     e
 }
 
@@ -114,9 +101,9 @@ fn cartesian_block(
     let sign = if vb.l().is_multiple_of(2) { 1.0 } else { -1.0 };
     let mut block = vec![0.0; va.ncart() * vb.ncart()];
     for pa in a.primitives() {
-        let ea = hermite_expansion(va.l(), pa.exponent);
+        let ea = one_center(va.l(), pa.exponent);
         for pb in b.primitives() {
-            let eb = hermite_expansion(vb.l(), pb.exponent);
+            let eb = one_center(vb.l(), pb.exponent);
             let (ax, bx) = (pa.exponent, pb.exponent);
             table.fill(va.l() + vb.l(), ax * bx / (ax + bx), r);
             let scale = sign * TWO_PI_POW_5_2 / (ax * bx * (ax + bx).sqrt())
@@ -376,7 +363,7 @@ pub fn metric_via_cartesian(aux: &BasisSet) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shells::{count_pairs, place};
+    use crate::shells::{count_pairs, place, tail_bound};
 
     /// How many of `aux`'s shell pairs `A >= B` [`metric`] takes from the far
     /// field, and how many pairs there are.
@@ -384,20 +371,6 @@ mod tests {
         count_pairs(&ShellData::all(aux, weight), |a, b, r2| {
             is_far(mu_min(a, b) * r2, a.l + b.l)
         })
-    }
-
-    /// `x² exp(-a x²) = Λ_0 / (2a) + Λ_2 / (4a²)`, and `x³` has no even
-    /// term.
-    #[test]
-    fn hermite_expansion_of_low_powers() {
-        let a = 1.7;
-        let e = hermite_expansion(3, a);
-        assert_eq!(e[0], 1.0);
-        assert_eq!(e[4 + 1], 0.5 / a);
-        assert!((e[2 * 4] - 0.5 / a).abs() <= 1e-16);
-        assert!((e[2 * 4 + 2] - 0.25 / (a * a)).abs() <= 1e-16);
-        assert_eq!(e[3 * 4], 0.0);
-        assert_eq!(e[3 * 4 + 2], 0.0);
     }
 
     /// Two normalized s primitives: `(a|b) = N_a N_b 2 pi^(5/2) /
@@ -435,7 +408,7 @@ mod tests {
         for la in 0..=6 {
             for lb in 0..=6 {
                 let order = (la + lb) as usize;
-                let distance = ((40.0 + 4.0 * order as f64) / alpha_min).sqrt() * 1.0001;
+                let distance = (tail_bound(order) / alpha_min).sqrt() * 1.0001;
                 let r = [0.48, -0.6, 0.64].map(|x| distance * x);
                 let aux = BasisSet::new(vec![
                     place(lb, &eb, &[0.7, 0.4], [0.0; 3]),

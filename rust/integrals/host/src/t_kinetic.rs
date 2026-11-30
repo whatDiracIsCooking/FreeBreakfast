@@ -57,10 +57,9 @@
 //! first test is the one that pays: between atoms, the tight primitives of
 //! a shell pair that is kept are mostly past it.
 
-use std::f64::consts::PI;
-
 use crate::shells::{
-    ShellData, centers, harmonic_sum, mu_min, norm2, obara_saika, per_center, via_cartesian,
+    ShellData, centers, gaussian_derivatives, harmonic_sum, hobson, mu_min, norm2, obara_saika,
+    per_center, ss_overlap, tail_bound, via_cartesian,
 };
 use contracts::debug_requires;
 use fb_basis::{BasisSet, Shell, SolidHarmonics};
@@ -78,19 +77,13 @@ use fb_core::primitives::lower_index;
 /// tight; `skipped_primitive_pairs_change_nothing` checks a kept pair
 /// whose tight primitives are skipped).
 fn is_negligible(mu: f64, r2: f64, order: usize) -> bool {
-    mu * r2 >= 40.0 + 4.0 * (order + 2) as f64
+    mu * r2 >= tail_bound(order + 2)
 }
 
 /// Whether every primitive pair of two shells `r2` apart squared is
 /// negligible: [`is_negligible`] at their smallest `mu`.
 fn pair_is_negligible(a: &ShellData, b: &ShellData, r2: f64) -> bool {
     is_negligible(mu_min(a, b), r2, a.l + b.l)
-}
-
-/// A primitive's weight `c / (2a)^l`: its coefficient with Hobson's
-/// `1 / (2a)^l` folded in.
-fn hobson(a: f64, c: f64, l: i32) -> f64 {
-    c / (2.0 * a).powi(l)
 }
 
 /// What a block is built in: a few hundred doubles at i, one per rayon job.
@@ -144,7 +137,7 @@ fn block(
                 if is_negligible(mu, r2, 0) {
                     continue;
                 }
-                let overlap = wa * wb * (PI / p) * (PI / p).sqrt() * (-mu * r2).exp();
+                let overlap = ss_overlap(wa * wb, p, mu, r2);
                 t = (overlap * mu).mul_add((2.0 * mu).mul_add(-r2, 3.0), t);
             }
         }
@@ -160,15 +153,8 @@ fn block(
             if is_negligible(mu, r2, order) {
                 continue;
             }
-            for (axis, &x) in r.iter().enumerate() {
-                let h = &mut h[axis * dh..(axis + 1) * dh];
-                h[0] = 1.0;
-                h[1] = -2.0 * mu * x;
-                for t in 1..order + 2 {
-                    h[t + 1] = -2.0 * mu * (t as f64).mul_add(h[t - 1], x * h[t]);
-                }
-            }
-            let weight = wa * wb * (PI / p) * (PI / p).sqrt() * (-mu * r2).exp();
+            gaussian_derivatives(mu, r, order + 2, h);
+            let weight = ss_overlap(wa * wb, p, mu, r2);
             // `-∇²/2`'s half folded into T's weight.
             let weight_t = -0.5 * weight;
             let (hx, rest) = h.split_at(dh);
@@ -306,7 +292,9 @@ pub fn kinetic_via_cartesian(basis: &BasisSet) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shells::{count_pairs, place};
+    use crate::shells::{
+        assert_within, count_pairs, cross_block, max_abs, place, through_i, two_shells,
+    };
 
     /// How many of `basis`'s shell pairs `A >= B` [`kinetic`] leaves zero as
     /// negligible, and how many pairs there are.
@@ -377,21 +365,15 @@ mod tests {
     /// large, to 1e-14 of the block's largest element.
     #[test]
     fn the_routes_agree_through_i() {
-        for la in 0..=6 {
-            for lb in 0..=6 {
-                let basis = BasisSet::new(vec![
-                    place(lb, &[1.3, 0.5], &[0.7, 0.4], [0.0; 3]),
-                    place(la, &[0.8, 2.1], &[0.3, 0.9], [0.48, -0.6, 0.64]),
-                ]);
-                let (t, via) = (kinetic(&basis), kinetic_via_cartesian(&basis));
-                let scale = via.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
-                for (k, (got, want)) in t.iter().zip(&via).enumerate() {
-                    assert!(
-                        (got - want).abs() <= 1e-14 * scale,
-                        "<{la}|T|{lb}> [{k}]: {got:e} vs {want:e}"
-                    );
-                }
-            }
+        for (la, lb) in through_i() {
+            let basis = two_shells(
+                (lb, &[1.3, 0.5], &[0.7, 0.4]),
+                (la, &[0.8, 2.1], &[0.3, 0.9]),
+                [0.48, -0.6, 0.64],
+            );
+            let (t, via) = (kinetic(&basis), kinetic_via_cartesian(&basis));
+            let bar = 1e-14 * max_abs(&via);
+            assert_within(&t, &via, bar, &format!("<{la}|T|{lb}>"));
         }
     }
 
@@ -405,22 +387,16 @@ mod tests {
         let r = [0.96, -1.2, 1.28];
         let r2: f64 = r.iter().map(|x| x * x).sum();
         assert!(is_negligible(450.0, r2, 12) && !is_negligible(0.15, r2, 0));
-        for la in 0..=6 {
-            for lb in 0..=6 {
-                let basis = BasisSet::new(vec![
-                    place(lb, &[900.0, 0.3], &[0.2, 0.8], [0.0; 3]),
-                    place(la, &[0.3, 900.0], &[0.8, 0.2], r),
-                ]);
-                assert_eq!(negligible_pairs(&basis), (0, 3), "<{la}|T|{lb}>");
-                let (t, via) = (kinetic(&basis), kinetic_via_cartesian(&basis));
-                let scale = via.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
-                for (k, (got, want)) in t.iter().zip(&via).enumerate() {
-                    assert!(
-                        (got - want).abs() <= 1e-14 * scale,
-                        "<{la}|T|{lb}> [{k}]: {got:e} vs {want:e}"
-                    );
-                }
-            }
+        for (la, lb) in through_i() {
+            let basis = two_shells(
+                (lb, &[900.0, 0.3], &[0.2, 0.8]),
+                (la, &[0.3, 900.0], &[0.8, 0.2]),
+                r,
+            );
+            assert_eq!(negligible_pairs(&basis), (0, 3), "<{la}|T|{lb}>");
+            let (t, via) = (kinetic(&basis), kinetic_via_cartesian(&basis));
+            let bar = 1e-14 * max_abs(&via);
+            assert_within(&t, &via, bar, &format!("<{la}|T|{lb}>"));
         }
     }
 
@@ -434,26 +410,15 @@ mod tests {
         for (ea, eb) in [([0.8, 2.1], [1.3, 0.5]), ([800.0, 2100.0], [1300.0, 500.0])] {
             let (a_min, b_min) = (ea[0], eb[1]);
             let mu = a_min * b_min / (a_min + b_min);
-            for la in 0..=6 {
-                for lb in 0..=6 {
-                    let order = (la + lb) as usize;
-                    let distance = ((40.0 + 4.0 * (order + 2) as f64) / mu).sqrt() * 1.0001;
-                    let r = [0.48, -0.6, 0.64].map(|c| c * distance);
-                    let basis = BasisSet::new(vec![
-                        place(lb, &eb, &[0.7, 0.4], [0.0; 3]),
-                        place(la, &ea, &[0.3, 0.9], r),
-                    ]);
-                    assert_eq!(negligible_pairs(&basis), (1, 3), "<{la}|T|{lb}>");
-                    let (t, via) = (kinetic(&basis), kinetic_via_cartesian(&basis));
-                    let (na, nb) = ((2 * la + 1) as usize, (2 * lb + 1) as usize);
-                    let mut largest = 0.0_f64;
-                    for row in nb..nb + na {
-                        let cols = lower_index(row, 0)..lower_index(row, 0) + nb;
-                        assert!(t[cols.clone()].iter().all(|&v| v == 0.0));
-                        largest = via[cols].iter().fold(largest, |m, v| m.max(v.abs()));
-                    }
-                    assert!(largest <= 1e-15, "<{la}|T|{lb}>, mu {mu}: {largest:e}");
-                }
+            for (la, lb) in through_i() {
+                let distance = (tail_bound((la + lb) as usize + 2) / mu).sqrt() * 1.0001;
+                let r = [0.48, -0.6, 0.64].map(|c| c * distance);
+                let basis = two_shells((lb, &eb, &[0.7, 0.4]), (la, &ea, &[0.3, 0.9]), r);
+                assert_eq!(negligible_pairs(&basis), (1, 3), "<{la}|T|{lb}>");
+                let (t, via) = (kinetic(&basis), kinetic_via_cartesian(&basis));
+                assert!(cross_block(&t, la, lb).iter().all(|&v| v == 0.0));
+                let largest = max_abs(&cross_block(&via, la, lb));
+                assert!(largest <= 1e-15, "<{la}|T|{lb}>, mu {mu}: {largest:e}");
             }
         }
     }
