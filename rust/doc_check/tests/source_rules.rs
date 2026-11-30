@@ -809,14 +809,26 @@ fn links(doc: &str, name: &str) -> bool {
     .any(|l| doc.contains(l.as_str()))
 }
 
-/// The bindings' function names, from a `bindings.rs`.
+/// The bindings' function names, from a `bindings.rs`: each `pub fn`, and
+/// each `pub safe fn` or `pub unsafe fn` of an `unsafe extern` block (the
+/// ABI entries are bound safe).
 fn binding_names(bindings: &str) -> BTreeSet<String> {
     let code = code_only(bindings);
-    let ws = words(&code);
-    ws.windows(3)
-        .filter(|w| w[0].1 == "pub" && w[1].1 == "fn")
-        .map(|w| w[2].1.to_string())
-        .collect()
+    let ws: Vec<&str> = words(&code).into_iter().map(|w| w.1).collect();
+    let mut names = BTreeSet::new();
+    for (i, w) in ws.iter().enumerate() {
+        if *w != "pub" {
+            continue;
+        }
+        let at = match ws.get(i + 1) {
+            Some(&"safe" | &"unsafe") => i + 2,
+            _ => i + 1,
+        };
+        if let (Some(&"fn"), Some(name)) = (ws.get(at), ws.get(at + 1)) {
+            names.insert((*name).to_string());
+        }
+    }
+    names
 }
 
 /// Every public function of a safe layer that reaches a binding and does
@@ -938,9 +950,14 @@ fn every_safe_wrapper_links_down_to_its_binding() {
 
 #[test]
 fn a_wrapper_links_what_it_calls_or_what_its_helper_does() {
-    let bindings =
-        binding_names("unsafe extern \"C\" {\n    pub fn fb_a(n: u32);\n    pub fn fb_b();\n}\n");
-    assert_eq!(bindings.len(), 2);
+    let bindings = binding_names(
+        "unsafe extern \"C\" {\n    pub fn fb_a(n: u32);\n    pub fn fb_b();\n    \
+         pub safe fn fb_c_abi_version() -> u32;\n    pub unsafe fn fb_d();\n}\n",
+    );
+    assert_eq!(
+        bindings.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["fb_a", "fb_b", "fb_c_abi_version", "fb_d"]
+    );
     let src = concat!(
         "/// [`fb_a`], checked.\n// RELEASE: x.\n#[track_caller]\npub fn a() { unsafe { fb_a(1) } }\n",
         "/// Calls it.\n#[debug_requires(\n    x,\n    \"m\"\n)]\npub fn b() { unsafe { fb_b() } }\n",
