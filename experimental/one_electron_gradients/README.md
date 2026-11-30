@@ -15,6 +15,14 @@ GPU, no CMake.
 | `quadrupole_gradient(basis, origin, m)` | `Σ M dQ_cd/dR`, `n_atom × 3 × 6` at `[(3A + k) 6 + q]`, `q` = xx, xy, xz, yy, yz, zz |
 | `metric_gradient(aux, m)` | `Σ M d(P\|Q)/dR` over an aux basis, `n_atom × 3` |
 
+S, T, V and the metric's derivatives are ported to `fb-integrals-host`
+(#2097), as `s_overlap_gradient::overlap_gradient`,
+`t_kinetic_gradient::kinetic_gradient`,
+`v_potential_en_gradient::potential_en_gradient` and
+`df_metric_gradient::metric_gradient`: the same routes, with one rayon task
+per atom so the result is bitwise the same on any thread count. The
+multipoles stay here.
+
 `m` is spherical, `nao_sphe²` column-major. It need not be symmetric:
 each tensor is, so only `(M + Mᵀ) / 2` reaches it. The basis is placed
 `primitive_normalized()`, as `fb-integrals-host`'s. The moments are
