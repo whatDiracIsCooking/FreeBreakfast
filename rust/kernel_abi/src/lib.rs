@@ -171,7 +171,7 @@ const KERNEL_STACK_HINT: &str = "out of memory at a kernel launch, most likely t
      set GPU_MAX_HW_QUEUES (docs/memory.md, \"Caps and margins\")";
 
 /// A launch wrapper's [`LaunchStatus`] as a [`Status`], naming `what`, the
-/// wrapper and whatever the caller adds (`fb_metric_class (1, 2)`):
+/// wrapper and whatever the caller adds (`fb_ordered_pair_bound (1, 2)`):
 ///
 /// | `status` | Here |
 /// |---|---|
@@ -303,7 +303,7 @@ mod tests {
 
     fn kind(status: i32) -> Option<ErrorKind> {
         launch_status(
-            "fb_metric_class (1, 2)",
+            "fb_ordered_pair_bound (1, 2)",
             LaunchStatus(status),
             OUT_OF_MEMORY,
             runtime,
@@ -331,7 +331,7 @@ mod tests {
 
     #[test]
     fn the_message_names_the_wrapper_and_the_status() {
-        let what = "fb_metric_class (3, 3)";
+        let what = "fb_ordered_pair_bound (3, 3)";
         let msg = |status| {
             launch_status(what, LaunchStatus(status), OUT_OF_MEMORY, runtime)
                 .unwrap_err()
@@ -339,14 +339,20 @@ mod tests {
         };
         assert_eq!(
             msg(FB_LAUNCH_UNSUPPORTED.0),
-            "fb_metric_class (3, 3): no kernel"
+            "fb_ordered_pair_bound (3, 3): no kernel"
         );
         assert_eq!(
             msg(FB_LAUNCH_INVALID_ARGUMENT.0),
-            "fb_metric_class (3, 3): refused its arguments"
+            "fb_ordered_pair_bound (3, 3): refused its arguments"
         );
-        assert_eq!(msg(-3), "fb_metric_class (3, 3): unknown launch status -3");
-        assert_eq!(msg(8), "fb_metric_class (3, 3): unknown launch status 8");
+        assert_eq!(
+            msg(-3),
+            "fb_ordered_pair_bound (3, 3): unknown launch status -3"
+        );
+        assert_eq!(
+            msg(8),
+            "fb_ordered_pair_bound (3, 3): unknown launch status 8"
+        );
         let e = launch_status(what, LaunchStatus(3), OUT_OF_MEMORY, runtime).unwrap_err();
         assert_eq!(e.message, "WWR_STATUS_3");
         assert_eq!(e.context, [what]);

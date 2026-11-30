@@ -1,8 +1,8 @@
 """tools/emit/packed_three_center_kernels.py: the packed three-center units,
-speri3 and ssperi3, which the C++ tree does not have, emitted again under
-another root and byte for byte what
-rust/integrals/kernels/eri/density_fitting/three_center/packed/kernels/ and
-.../three_center/spherical/kernels/ carry. With no C++ twin for rust/'s
+ssperi3, which the C++ tree does not have, emitted again under another root
+and byte for byte what
+rust/integrals/kernels/eri/density_fitting/three_center/spherical/kernels/
+carries. With no C++ twin for rust/'s
 device_check to compare against, this is the check that they are the
 generator's (rust/docs/rules.md).
 
@@ -23,10 +23,7 @@ _ROOT = Path(__file__).resolve().parents[2]
 _TOOL = _ROOT / "tools" / "emit" / "packed_three_center_kernels.py"
 # The directories, and the units the tool writes in each: the 70 classes
 # through (ff|i) and their header.
-_DIRS = (
-    Path("eri/density_fitting/three_center/packed/kernels"),
-    Path("eri/density_fitting/three_center/spherical/kernels"),
-)
+_DIRS = (Path("eri/density_fitting/three_center/spherical/kernels"),)
 _COUNT = 70 + 1
 
 

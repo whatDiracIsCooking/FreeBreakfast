@@ -10,14 +10,10 @@ so a build never runs Python. Run this after bumping that submodule:
 `--out-root DIR` writes the same tree under DIR instead of src/integrals/,
 each file at its path relative to src/integrals/. `--family NAME`, which
 may be repeated, writes only the families named; the default writes both.
-rust/ carries `metric` alone (its (mn|P) is the packed `speri3`,
-tools/emit/packed_three_center_kernels.py's, and the square `eri3` left it
-in #1725), so
-
-    tools/emit/df_kernels.py --out-root rust/integrals/kernels --family metric
-
-writes rust/'s copies in place (rust/README.md, "Build and test"). The
-default writes src/integrals/ exactly as before. The limits are read from
+rust/ carries neither (its (mu nu|P) is the packed `ssperi3`,
+tools/emit/packed_three_center_kernels.py's; the square `eri3` left it in
+#1725 and the metric, formed on the host, in #2027). The default writes
+src/integrals/ exactly as before. The limits are read from
 src/'s bridge headers whatever the root: they are the tree's, and the rust/
 copy carries none.
 

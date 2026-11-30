@@ -1,5 +1,5 @@
-/* The primitive-pair records' launch wrappers -- the records, the bound and
- * the dressed bound -- and the structs they read and write: the C header
+/* The primitive-pair records' launch wrappers -- the records and the
+ * dressed bound -- and the structs they read and write: the C header
  * forked from src/integrals/mmd/mmd_bridge.h, without its order (mmd_order):
  * the records stay in the order the host enumerates them, each shell pair's
  * one contiguous run (mmd_launch.cu has why). mmd_launch.cu defines them;
@@ -20,10 +20,6 @@
 extern "C" {
 #endif
 
-/// The largest momentum fb_mmd_bound has a kernel for, f: the extent of the
-/// pair_bound table tools/emit/one_electron_kernels.py writes, which
-/// mmd_launch.cu static_asserts against it.
-#define FB_PAIR_BOUND_MAX_MOMENTUM ((int32_t)3)
 /// The largest momentum, of either shell, fb_ordered_pair_bound has a kernel
 /// for, f: the extent of the record_bound table
 /// tools/emit/exchange_kernels.py writes, which mmd_launch.cu static_asserts
@@ -68,8 +64,8 @@ typedef struct fb_primitive_pair_source {
 } fb_primitive_pair_source;
 
 /// A class's record fields on the device, writable: what fb_mmd_records
-/// fills. The bounds are not among them; fb_mmd_bound and
-/// fb_ordered_pair_bound write those. The struct is host memory, handed to
+/// fills. The dressed bounds are not among them; fb_ordered_pair_bound
+/// writes those. The struct is host memory, handed to
 /// fb_mmd_records by address; every array is device memory.
 typedef struct fb_primitive_pair_records {
   /// zeta = alpha + beta.
@@ -124,20 +120,6 @@ typedef struct fb_primitive_pair_records {
 fb_launch_status fb_mmd_records(wwr_stream stream, int32_t n_rec,
                                 const fb_primitive_pair_source *src,
                                 const fb_primitive_pair_records *out);
-
-/// Each record's Schwarz bound I = pair_bound(zeta, la + lb) into bound, on
-/// stream: the generated `pair_bound<la, lb>` (kernels/pair_bound/), one thread
-/// per record.
-///
-/// zeta and bound are device arrays n_rec long, bound written whole; they
-/// must not overlap.
-///
-/// Returns FB_LAUNCH_INVALID_ARGUMENT for n_rec not positive or a null zeta
-/// or bound, and FB_LAUNCH_UNSUPPORTED for a class with no kernel (la <= lb
-/// <= FB_PAIR_BOUND_MAX_MOMENTUM has one), each enqueueing nothing; otherwise
-/// the launch status. Launch errors only.
-fb_launch_status fb_mmd_bound(wwr_stream stream, int32_t la, int32_t lb, int32_t n_rec,
-                              const double *zeta, double *bound);
 
 /// Each record's DRESSED Schwarz bound into bound, on stream: the generated
 /// `record_bound<cls->la, cls->lb>` (kernels/record_bound/), one thread per
