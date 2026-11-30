@@ -9,16 +9,14 @@ worktree are created on first use.
 
 The record is read from what the run already wrote:
 
-  gtest_cases   a GPU batch's --gtest_output=json
-  junit_cases   ctest's --output-junit, and pytest's --junitxml
-                (junit_family=xunit1, which carries each case's file)
-  gtest_xml_slow  each ctest entry's gtest XML, for its `slow` (with_slow)
-  ninja_files   the build's .ninja_log, for a clean build's per-file times
-  probe         the card and the toolchain the build directory was made with
+  junit_cases   pytest's --junitxml (junit_family=xunit1, which carries
+                each case's file)
+  probe         the card, and the toolchain rust/'s build directory was
+                configured with
 
-and make_record puts them together under the documented field names;
-append writes it. `devtools/test.py pr --record` is one caller; the nightly
-(#985) is the other.
+and make_record puts them together, with the cargo cases test.py reads from
+cargo test's own output, under the documented field names; append writes it.
+The nightly (#985) is its caller.
 
 Standard library only, like test.py: it runs under a bare python3.
 """
@@ -37,7 +35,9 @@ from pathlib import Path
 
 SCHEMA = 1
 BRANCH = "metrics"
-KINDS = ("nightly", "weekly", "manual")
+# The series also holds the C++ tree's `weekly` and `manual` records; only a
+# nightly writes one now.
+KINDS = ("nightly",)
 STATUSES = ("pass", "fail", "skip")
 
 # The record's fields, in docs/testing.md's order. A test holds the table
@@ -67,48 +67,12 @@ class MetricsError(Exception):
 
 
 def _seconds(value: object) -> float:
-    """gtest writes "0.012s"; JUnit writes "0.012"."""
+    """JUnit's "0.012", as a number."""
     text = str(value or "0").strip().removesuffix("s")
     try:
         return round(float(text), 6)
     except ValueError:
         return 0.0
-
-
-def gtest_cases(path: Path, binary: str) -> list[dict]:
-    """Every case of one gtest process's --gtest_output=json report.
-
-    A case GTEST_SKIP'd (result SKIPPED) or never run (status NOTRUN, a
-    disabled case the filter left out) is `skip`; one with any failure is
-    `fail`. A process that crashed wrote no report, and its cases are absent:
-    the record's `result` carries that run's failure.
-
-    `slow` is whether the case reached FBF_SKIP_IF_FAST_TESTS (its gtest
-    property `fbf_slow`, recorded in every mode): a fast run skips it. Only a
-    gtest report can say, so only these cases carry the field."""
-    doc = json.loads(Path(path).read_text())
-    cases = []
-    for suite in doc.get("testsuites", []):
-        for case in suite.get("testsuite", []):
-            if case.get("failures"):
-                status = "fail"
-            elif case.get("status") == "NOTRUN" or case.get("result") in (
-                "SKIPPED",
-                "SUPPRESSED",
-            ):
-                status = "skip"
-            else:
-                status = "pass"
-            cases.append(
-                {
-                    "name": f"{suite['name']}.{case['name']}",
-                    "binary": binary,
-                    "status": status,
-                    "seconds": _seconds(case.get("time")),
-                    "slow": case.get("fbf_slow") == "1",
-                }
-            )
-    return cases
 
 
 def _pytest_node(file: str, classname: str, name: str) -> str:
@@ -119,135 +83,32 @@ def _pytest_node(file: str, classname: str, name: str) -> str:
     return "::".join([file, *([rest.replace(".", "::")] if rest else []), name])
 
 
-def junit_cases(path: Path, binaries: dict[str, str] | None = None) -> list[dict]:
-    """Every case of a JUnit XML report: ctest's --output-junit or pytest's
-    --junitxml.
-
-    A ctest case's binary is looked up by its name in `binaries` (from
-    ctest's --show-only=json-v1 listing), `ctest` when absent. A pytest case,
-    known by its `file` attribute (junit_family=xunit1), is named by its node
-    id, with binary `pytest`. <failure> or <error> is `fail`; <skipped>, and
-    ctest's notrun or disabled, is `skip`."""
+def junit_cases(path: Path) -> list[dict]:
+    """Every case of pytest's --junitxml report, named by its node id (from
+    the `file` attribute junit_family=xunit1 writes), with binary `pytest`.
+    <failure> or <error> is `fail`; <skipped> is `skip`."""
     root = ET.parse(path).getroot()
     cases = []
     for case in root.iter("testcase"):
-        name = case.get("name", "")
-        file = case.get("file")
-        if file:
-            name = _pytest_node(file, case.get("classname", ""), name)
-            binary = "pytest"
-        else:
-            binary = (binaries or {}).get(name, "ctest")
+        name = _pytest_node(
+            case.get("file", ""), case.get("classname", ""), case.get("name", "")
+        )
         tags = {child.tag for child in case}
-        if tags & {"failure", "error"} or case.get("status") == "fail":
+        if tags & {"failure", "error"}:
             status = "fail"
-        elif "skipped" in tags or case.get("status") in ("notrun", "disabled"):
+        elif "skipped" in tags:
             status = "skip"
         else:
             status = "pass"
         cases.append(
             {
                 "name": name,
-                "binary": binary,
+                "binary": "pytest",
                 "status": status,
                 "seconds": _seconds(case.get("time")),
             }
         )
     return cases
-
-
-def gtest_xml_slow(directory: Path) -> dict[str, bool]:
-    """{case: whether it reached FBF_SKIP_IF_FAST_TESTS} from the gtest XML
-    reports under `directory`, one per entry ctest ran (test/CMakeLists.txt's
-    _fb_gtest_xml_dir; a param's `/` makes subdirectories). ctest's JUnit
-    carries no gtest property, so this is what gives a host or RUN_SERIAL
-    case its `slow` (#1016). A report that cannot be parsed adds nothing."""
-    out: dict[str, bool] = {}
-    for path in sorted(Path(directory).rglob("*.xml")):
-        try:
-            root = ET.parse(path).getroot()
-        except (ET.ParseError, OSError):
-            continue
-        for suite in root.iter("testsuite"):
-            for case in suite.iter("testcase"):
-                slow = any(
-                    p.get("name") == "fbf_slow" and p.get("value") == "1"
-                    for p in case.iter("property")
-                )
-                out[f"{suite.get('name')}.{case.get('name')}"] = slow
-    return out
-
-
-def with_slow(cases: list[dict], slow: dict[str, bool]) -> list[dict]:
-    """`cases` (junit_cases' ctest ones), each named in `slow` given that
-    `slow` field, as gtest_cases gives a batch's."""
-    return [dict(c, slow=slow[c["name"]]) if c["name"] in slow else c for c in cases]
-
-
-def ctest_binaries(listing_text: str) -> dict[str, str]:
-    """ctest's --show-only=json-v1 listing as {test name: binary name}."""
-    listing = json.loads(listing_text[listing_text.index("{") :])
-    out = {}
-    for test in listing.get("tests", []):
-        command = test.get("command") or []
-        if command:
-            out[test["name"]] = Path(command[0]).name
-    return out
-
-
-def ninja_offset(path: Path) -> tuple[int, int] | None:
-    """Where a .ninja_log ends now, as (inode, size): what ninja_files reads
-    from once the build has appended to it. None when there is no log yet."""
-    try:
-        st = Path(path).stat()
-    except OSError:
-        return None
-    return st.st_ino, st.st_size
-
-
-def ninja_files(path: Path, since: tuple[int, int] | None = None) -> list[dict]:
-    """Each output's build time, from a .ninja_log (v5 to v7: start, end, mtime,
-    output, hash; milliseconds from the start of that ninja run).
-
-    With `since` (ninja_offset before the build), the entries appended after
-    it: everything this build ran, a restart after CMake regenerated included.
-    Without it, or when ninja rewrote the log meanwhile (a recompaction is a
-    new file, so a new inode), the log's last run, which starts where an
-    entry's end time goes backwards. An output built twice keeps its last
-    time."""
-    path = Path(path)
-    data = path.read_bytes()
-    offset = 0
-    if since is not None:
-        ino, size = since
-        st = path.stat()
-        if st.st_ino == ino and st.st_size >= size:
-            offset = size
-        else:
-            since = None
-    entries = []
-    for line in data[offset:].decode(errors="replace").splitlines():
-        if line.startswith("#"):
-            continue
-        fields = line.split("\t")
-        if len(fields) < 4:
-            continue
-        try:
-            start, end = int(fields[0]), int(fields[1])
-        except ValueError:
-            continue
-        entries.append((start, end, fields[3]))
-    if since is None:
-        last = 0
-        for i in range(1, len(entries)):
-            if entries[i][1] < entries[i - 1][1]:
-                last = i
-        entries = entries[last:]
-    times: dict[str, float] = {}
-    for start, end, output in entries:
-        times.pop(output, None)
-        times[output] = round((end - start) / 1000, 3)
-    return [{"file": f, "seconds": s} for f, s in times.items()]
 
 
 # --- the machine ------------------------------------------------------------
@@ -365,20 +226,6 @@ def toolchain(build_dir: Path, backend: str) -> dict:
     return out
 
 
-# CMake's false constants, as if() reads them: what the root CMakeLists.txt's
-# `if(FREE_BREAKFAST_SCCACHE)` sees. The weekly nightly configures with
-# -DFREE_BREAKFAST_SCCACHE=OFF, which find_program then leaves alone.
-_CMAKE_FALSE = ("", "0", "OFF", "NO", "FALSE", "N", "IGNORE", "NOTFOUND")
-
-
-def launcher_on(build_dir: Path) -> bool:
-    """Whether the build compiled through sccache: the root CMakeLists.txt's
-    find_program(FREE_BREAKFAST_SCCACHE), which is what installs the
-    launchers. A false constant or a *-NOTFOUND is off."""
-    value = _cache(build_dir).get("FREE_BREAKFAST_SCCACHE", "")
-    return value.upper() not in _CMAKE_FALSE and not value.endswith("-NOTFOUND")
-
-
 DMI = Path("/sys/class/dmi/id")
 
 
@@ -418,29 +265,6 @@ def probe(build_dir: Path, backend: str) -> tuple[dict, dict]:
 # --- the record -------------------------------------------------------------
 
 
-def build_info(
-    *,
-    mode: str,
-    launcher: bool,
-    jobs: int,
-    seconds: float,
-    files: list[dict] | None = None,
-) -> dict:
-    """The record's `build`. Per-file times only for a clean build: a warm
-    build's are cache hits, and its own times are not a trend."""
-    if mode not in ("warm", "clean"):
-        raise MetricsError(f"build mode {mode!r} is neither warm nor clean")
-    out = {
-        "mode": mode,
-        "launcher": "on" if launcher else "off",
-        "jobs": int(jobs),
-        "seconds": round(seconds, 3),
-    }
-    if mode == "clean":
-        out["files"] = files or []
-    return out
-
-
 def make_record(
     *,
     kind: str,
@@ -451,14 +275,13 @@ def make_record(
     preset: str,
     gpu: dict,
     toolchain: dict,
-    build: dict | None,
     cases: list[dict],
     result: str,
     host: str | None = None,
 ) -> dict:
     """One record, schema 1, with docs/testing.md's fields in its order.
-    `build` is None for a run that built nothing; `host` defaults to
-    host_name()."""
+    `build` is null: the C++ tree's records carried its build, and no run
+    now builds one. `host` defaults to host_name()."""
     if kind not in KINDS:
         raise MetricsError(f"kind {kind!r} is not one of {', '.join(KINDS)}")
     if result not in ("pass", "fail"):
@@ -479,7 +302,7 @@ def make_record(
         "preset": preset,
         "gpu": gpu,
         "toolchain": toolchain,
-        "build": build,
+        "build": None,
         "cases": cases,
         "result": result,
     }

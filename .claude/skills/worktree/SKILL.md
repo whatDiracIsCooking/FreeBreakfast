@@ -74,20 +74,16 @@ Notes on the tool half:
 ### Initialise the submodule before building
 
 `git worktree add` checks out the tree but **not** its submodules, so
-`deps/WarpWraps` starts empty. You normally do nothing about it: the C++ entry
-points (`devtools/build.sh`, `devtools/test.py push`, `pr` and `nightly`)
-all configure through `cpp_build`, which calls
-`init_submodules` (`devtools/lib.sh`) first and initialises any submodule that
-never has been. It is lazy on purpose, so a docs-only or Python-only worktree
-never clones it. It never touches an *initialised* submodule, so commits or a
-branch you have inside `deps/WarpWraps` survive a build.
+`deps/WarpWraps` (and `deps/FelizJueves`) start empty, and tier 4 of the
+gates configures rust/'s CMake project, which needs them. Initialise them
+before a gate that touches `rust/`; a docs-only or Python-only worktree never
+needs them.
 
-A bare `cmake --preset …` skips that step and stops with
-`deps/WarpWraps is empty -- the submodule has not been initialised`; run
-`git submodule update --init --recursive` from inside the worktree, or go
-through one of the scripts.
+```bash
+git -C <wt> submodule update --init --recursive
+```
 
-Either way, once the submodule is initialised, removing the worktree needs
+Once the submodule is initialised, removing the worktree needs
 `--force`; see "Clean up" below.
 
 ## List

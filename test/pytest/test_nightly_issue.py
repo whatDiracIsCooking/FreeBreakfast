@@ -23,7 +23,6 @@ def _load(name: str, path: Path):
 
 ni = _load("devtools_nightly_issue", _ROOT / "devtools" / "nightly_issue.py")
 gates = _load("devtools_test_py_for_issue", _ROOT / "devtools" / "test.py")
-slow_rule = _load("devtools_slow_rule_for_issue", _ROOT / "devtools" / "slow_rule.py")
 
 TITLE = "Nightly fails on origin/main"
 
@@ -199,64 +198,28 @@ NIGHT = {
     "commit": "abc1234" + "0" * 33,
     "host": "ASUSTeK PRIME X570",
     "preset": "default",
-    "mode": "nightly",
     "metrics": "0123456789ab",
     "log": "/box/.slow-tier-reports/nightly-20261106-023000-abc1234-default.log",
 }
 CASES = [
-    {"name": "Good.Case", "binary": "free_breakfast_tests_gpu", "status": "pass"},
-    {"name": "Bad.Case", "binary": "free_breakfast_tests_gpu", "status": "fail"},
-    {"name": "Host.Bad", "binary": "free_breakfast_io_tests_host", "status": "fail"},
-    {"name": "Skip.Case", "binary": "free_breakfast_tests_gpu", "status": "skip"},
+    {"name": "fb-core src/lib.rs::good", "binary": "cargo fb-core", "status": "pass"},
+    {"name": "fb-core src/lib.rs::bad", "binary": "cargo fb-core", "status": "fail"},
+    {"name": "tests/test_x.py::bad", "binary": "pytest", "status": "fail"},
+    {"name": "fb-core src/lib.rs::skip", "binary": "cargo fb-core", "status": "skip"},
 ]
-FINDINGS = {
-    "commit": NIGHT["commit"],
-    "kind": "nightly",
-    "started": "2026-11-06T02:30:00Z",
-    "host": NIGHT["host"],
-    "line_seconds": 1.5,
-    "over_line": [{"name": "Over.Line", "seconds": 2.25, "family": "OverFam"}],
-    "over_line_unrecorded": [],
-    "steps": [
-        {
-            "name": "Step.Case",
-            "seconds": 3.0,
-            "median": 1.0,
-            "nights": 14,
-            "bar": 1.2,
-        }
-    ],
-    "k": 5.0,
-    "window": 14,
-    "pooled_relative_sigma": 0.02,
-    "judged": 900,
-    "too_short": 3,
-    "min_history": 7,
-}
 
 
 def test_the_body_carries_the_failing_cases_and_the_metrics_commit() -> None:
-    body = ni.failure_body(NIGHT, ["C++ tests (rc=1)"], CASES, ["line a", "line b"])
+    body = ni.failure_body(NIGHT, ["cargo half (rc=1)"], CASES, ["line a", "line b"])
     assert NIGHT["summary"] in body and NIGHT["commit"] in body
     assert "`0123456789ab` on the box's local `metrics` branch" in body
     assert "### Failing cases (2)" in body
-    assert "- `Bad.Case` (free_breakfast_tests_gpu)" in body
-    assert "- `Host.Bad` (free_breakfast_io_tests_host)" in body
-    assert "Good.Case" not in body and "Skip.Case" not in body
-    assert "- C++ tests (rc=1)" in body
+    assert "- `fb-core src/lib.rs::bad` (cargo fb-core)" in body
+    assert "- `tests/test_x.py::bad` (pytest)" in body
+    assert "::good" not in body and "::skip" not in body
+    assert "- cargo half (rc=1)" in body
     assert "````text\nline a\nline b\n````" in body
     assert NIGHT["log"] in body
-    assert "Slow-test rule" not in body
-
-
-def test_the_body_carries_the_slow_rule_findings_when_present() -> None:
-    lines = slow_rule.render(FINDINGS)
-    body = ni.failure_body(NIGHT, [], CASES, [], lines)
-    assert "### Slow-test rule (`slow-rule.json`)" in body
-    assert "Over.Line" in body and "(family OverFam)" in body
-    assert "Step.Case" in body and "bar 1.200 s" in body
-    # Before the excerpt, which is what gives way to the size cap.
-    assert body.index("Slow-test rule") < body.index("Log excerpt")
 
 
 def test_a_night_with_no_record_says_so() -> None:
@@ -279,7 +242,7 @@ def test_the_excerpt_gives_way_to_the_size_cap() -> None:
     lines = [f"{i:06d} " + "x" * 200 for i in range(2000)]
     body = ni.failure_body(NIGHT, [], CASES, lines)
     assert len(body) <= ni.MAX_BODY
-    assert "Bad.Case" in body and lines[-1] in body and lines[0] not in body
+    assert "::bad" in body and lines[-1] in body and lines[0] not in body
 
 
 def test_a_fence_in_the_log_cannot_close_the_excerpt() -> None:
@@ -287,11 +250,9 @@ def test_a_fence_in_the_log_cannot_close_the_excerpt() -> None:
     assert "````text\n```\nafter\n````" in body
 
 
-def test_the_excerpt_is_the_failed_output_else_the_tail() -> None:
+def test_the_excerpt_is_the_tail() -> None:
     log = "\n".join(f"l{i}" for i in range(500))
-    assert ni.excerpt(log, []) == [f"l{i}" for i in range(440, 500)]
-    failed = [f"f{i}" for i in range(400)]
-    assert ni.excerpt(log, failed) == failed[-ni.EXCERPT_LINES :]
+    assert ni.excerpt(log) == [f"l{i}" for i in range(440, 500)]
 
 
 def test_the_recovery_body() -> None:
@@ -312,11 +273,11 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakeGh:
 
 
 def test_only_origin_main_files_by_default() -> None:
-    args, _ = gates.parse(["nightly"])
+    args = gates.parse(["nightly"])
     assert gates.issue_title(args) == ni.DEFAULT_TITLE
-    args, _ = gates.parse(["nightly", "--rev", "some-branch"])
+    args = gates.parse(["nightly", "--rev", "some-branch"])
     assert gates.issue_title(args) is None
-    args, _ = gates.parse(["nightly", "--rev", "b", "--issue-title", "[t] x"])
+    args = gates.parse(["nightly", "--rev", "b", "--issue-title", "[t] x"])
     assert gates.issue_title(args) == "[t] x"
 
 
@@ -361,30 +322,12 @@ def test_a_missing_gh_is_an_issue_error(monkeypatch: pytest.MonkeyPatch) -> None
         ni.gh_runner(Path("/"))(["issue", "list"], None)
 
 
-def test_the_body_reads_the_log_and_slow_rule_json(tmp_path: Path) -> None:
+def test_the_body_reads_the_log(tmp_path: Path) -> None:
     log = tmp_path / "nightly-x.log"
-    log.write_text(
-        "--- build ---\n"
-        "[ RUN      ] Pass.Case\n[       OK ] Pass.Case (1 ms)\n"
-        "[ RUN      ] Bad.Case\nexpected 1, got 2\n"
-        "[  FAILED  ] Bad.Case (3 ms)\n"
-        "nightly: done\n"
-    )
-    results = log.with_suffix(".results")
-    results.mkdir()
-    (results / "slow-rule.json").write_text(json.dumps(FINDINGS))
-    body = gates.nightly_issue_body(NIGHT, ["C++"], {"cases": CASES}, log)
+    log.write_text("\n".join(f"l{i}" for i in range(100)) + "\nnightly: done\n")
+    body = gates.nightly_issue_body(NIGHT, ["cargo half"], {"cases": CASES}, log)
     excerpt = body[body.index("### Log excerpt") :]
-    assert "expected 1, got 2" in excerpt and "Pass.Case" not in excerpt
-    assert "Step.Case" in body
-
-    (results / "slow-rule.json").unlink()
-    body = gates.nightly_issue_body(NIGHT, ["build"], None, log)
-    assert "Slow-test rule" not in body and "None recorded" in body
-
-
-def test_nightly_takes_ctest_args_and_push_does_not() -> None:
-    args, rest = gates.parse(["nightly", "--rev", "b", "--", "-R", "X"])
-    assert args.gate == "nightly" and rest == ["-R", "X"]
-    with pytest.raises(SystemExit):
-        gates.parse(["push", "--", "-R", "X"])
+    assert "nightly: done" in excerpt and "l40\n" not in excerpt
+    assert "::bad" in body
+    body = gates.nightly_issue_body(NIGHT, ["pytest"], None, log)
+    assert "None recorded" in body

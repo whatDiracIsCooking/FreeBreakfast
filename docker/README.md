@@ -1,56 +1,15 @@
-# Docker — the batch path
+# Docker — the images
 
-This directory is **one of two front ends onto the same image**
-(`./Dockerfile.cuda`). Which one you want depends on what you are doing:
+This directory holds the images and the script that builds them. The one
+front end onto them is the devcontainer (`.devcontainer/<variant>/`, driven by
+`devtools/devcontainer.sh`): a long-lived container per worktree, with its own
+volumes and CPU bounds, in which `devtools/test.py` runs the gates.
+`devtools/cross-backend-check.sh` also runs one of them one-shot, by
+`docker run`, when this machine lacks the other backend's toolchain.
 
-| | `docker/compose.yaml` (here) | `.devcontainer/cuda/` + `devtools/` |
-|---|---|---|
-| Shape | one-shot: configure, build, test, exit | long-lived container you stay in |
-| Logs | tees everything to `.log/` | on your terminal; `test.py pr` also logs |
-| Good for | CI, nightlies, sanitizer sweeps, a clean reproducible run | iterating, agents, debugging |
-| Per worktree? | no — services are global | yes, container + volumes keyed on the workspace path |
-| CPU bounds | none | `CPUSET`/`CPUS` in `devtools/config.sh` |
-| Entry point | `dc test` | `devtools/devcontainer.sh shell -c 'devtools/test.py pr'` |
-
-They are not layered on each other and neither is deprecated. The rule of
-thumb: if you want to read the result and throw the container away, use
-compose; if you want to stay inside, use the devcontainer.
-
-Every workflow here runs through `docker/compose.yaml`. All services mount the
-repo root at `/workspace` and run as your host UID/GID, so nothing lands
-root-owned.
-
-Because the `user:` field is required, always export these two first:
-
-```bash
-export HOST_UID=$(id -u) HOST_GID=$(id -g)
-```
-
-A shell alias keeps the rest short:
-
-```bash
-alias dc='docker compose -f docker/compose.yaml run --rm'
-```
-
-## Configuration
-
-Compose reads variables from your shell and, if the file exists, from
-`docker/.env` — auto-loaded because it sits beside `compose.yaml`. That file is
-gitignored and there is deliberately **no committed template** for it: every
-variable except `HOST_UID`/`HOST_GID` already carries a default in
-`compose.yaml` (`${VAR:-default}`), and those two are written `${VAR:?...}`
-*without* one so a forgotten export fails loudly. A committed `.env` pinning
-`HOST_UID=1000` would satisfy that check and then quietly write build output
-owned by uid 1000 on any host where you are not uid 1000 — precisely the failure
-the `:?` exists to prevent.
-
-If you want one anyway, write only the part that is machine-specific:
-
-```bash
-printf 'HOST_UID=%s\nHOST_GID=%s\n' "$(id -u)" "$(id -g)" > docker/.env
-```
-
-The tables below list every variable the services read.
+The batch front end that sat here, `docker/compose.yaml`, built and tested the
+C++ tree; it went with that tree's tooling, and lives on at the `cpp-final`
+tag.
 
 ## Build the Image
 
@@ -64,9 +23,7 @@ Four files beside this one, in a diamond:
   Dockerfile.combined ..............:  (reuses the HIP install scripts, not the image)
 ```
 
-`Dockerfile.cuda` is what these services and
-`.devcontainer/cuda/devcontainer.json` both build, so the devcontainer and
-compose cannot drift onto two different toolchains.
+`Dockerfile.cuda` is what `.devcontainer/cuda/devcontainer.json` builds.
 
 **They chain by tag, not by stage.** A child opens with
 `FROM ${PARENT_IMAGE}`, so its parent has to be built and tagged first —
@@ -80,8 +37,7 @@ docker/build.sh base        # just the toolchain -> free-breakfast:base
 ```
 
 It takes the tag prefix from `PROJECT_NAME` in `devtools/config.sh`, so
-`free-breakfast:latest` — what `FREE_BREAKFAST_IMAGE` below defaults to — is always one of the
-two tags the CUDA image gets. Run it from anywhere; the context is always the
+`free-breakfast:latest` is always one of the two tags the CUDA image gets. Run it from anywhere; the context is always the
 repo root, because the files read `pyproject.toml`, `uv.lock` and the
 `docker/install-*.sh` scripts relative to it.
 
@@ -204,8 +160,7 @@ IMAGE_TAG_SUFFIX=-ci IMAGE_REGISTRY=ghcr.io/<owner> BUILD_PUSH=1 \
 | `BUILD_PUSH=1` | pushes the **final target's** registry tags, not its parents' |
 
 `:latest` is dropped when a suffix is set — `free-breakfast:latest-ci` would be a lie,
-since `latest` is what `FREE_BREAKFAST_IMAGE` resolves to and must keep meaning the
-full CUDA dev image. Parents are not pushed because a child image is
+since `latest` must keep meaning the full CUDA dev image. Parents are not pushed because a child image is
 self-contained; publishing `:base` too would upload 1.45GB nothing pulls.
 
 **`ROCM_PRUNE=1` drops the bulk of ROCm that only a running kernel needs** —
@@ -229,156 +184,6 @@ estimate the first real run disproved.)
 It has to happen inside that script's own `RUN`. Layers are additive, so an
 `rm` in a later layer hides the files and frees nothing; `:hip` and `:hip-ci`
 are therefore two full installs rather than a shared layer plus a delta.
-
-## Build the Project
-
-```bash
-dc build
-```
-
-### Build Options
-
-Pass environment variables before the command:
-
-```bash
-# Debug build
-BUILD_PRESET=debug dc build
-
-# Clean rebuild (recompile everything)
-CLEAN=1 dc build
-
-# Reconfigure only (e.g. after changing CMake options)
-RECONFIGURE=1 dc build
-
-# Full rebuild from scratch
-REBUILD=1 dc build
-
-# Skip configure, just recompile after code edits
-BUILD_ONLY=1 dc build
-```
-
-| Env Var | Effect |
-|---------|--------|
-| `FREE_BREAKFAST_IMAGE` | Docker image to use (default: `free-breakfast:latest`) |
-| `BUILD_PRESET` | Select cmake preset: `default` (Release), `debug`, `asan`, `compute-sanitizer` (default: `default`) |
-| `CLEAN=1` | Remove compiled objects before building |
-| `RECONFIGURE=1` | Wipe cmake cache and reconfigure from scratch |
-| `REBUILD=1` | Both clean and reconfigure (nuclear) |
-| `BUILD_ONLY=1` | Skip configure, just build |
-| `FREE_BREAKFAST_SCCACHE_HOST_DIR` | Host path of the shared sccache store, bound to `/sccache` in every service (default: this checkout's own `../.sccache`). From a worktree, point it at main's to share **hits** as well as the store — every service mounts the tree at `/workspace`, so the keys match whichever worktree you ran from. Must already exist; `create_host_path: false` makes compose say so rather than let docker create it as root. See `docs/architecture.md` §7. |
-
-## Run Tests
-
-The `test` service configures, builds, then runs gtest followed by pytest.
-
-The pytest half runs the whole suite — today one file,
-`.claude/hooks/test_protect_main.py` — the same thing the push gate and
-`devcontainer.sh test` run. There is no fast/slow split: the Python side is
-checker scripts, not numerics. The `compute-sanitizer` service still deselects
-`no_sanitizer`, because instrumented runs turn a merely-slow case into an
-hours-long one.
-
-The gtest half builds the whole tree, **WarpWraps included** — it is a submodule
-built from source, so a first run in a cold container pays for the dependency's
-module surface as well as this project's. `dc build` once before `dc test` if
-you want those two costs reported separately.
-
-```bash
-# All tests (gtest + pytest)
-dc test
-
-# Gtest only
-SKIP_PYTEST=1 dc test
-
-# Gtest with filter (a ctest -R regex over gtest SUITE names)
-SKIP_PYTEST=1 TEST_FILTER='Getrf' dc test
-
-# Pytest only
-SKIP_GTEST=1 dc test
-
-# Pytest with filter
-SKIP_GTEST=1 PYTEST_ARGS='-k smoke' dc test
-```
-
-| Env Var | Effect |
-|---------|--------|
-| `TEST_FILTER` | Regex passed to `ctest -R` (NOT `--gtest_filter`: compose drives ctest, which registers one entry per suite) |
-| `PYTEST_ARGS` | Extra arguments appended to the pytest invocation |
-| `SKIP_GTEST=1` | Skip the C++ suite |
-| `SKIP_PYTEST=1` | Skip the Python suite |
-| `TIMEOUT_MULTIPLIER` | Integer scale on test timeouts, forwarded as `-DFREE_BREAKFAST_TEST_TIMEOUT_MULTIPLIER` (unset: the preset's value — `1`, or `10` for `compute-sanitizer`) |
-| `CUDA_VISIBLE_DEVICES` | Which GPU to run on. Passed through from your shell with no default — unset means every visible device. |
-
-### pytest cannot run from a `.claude/worktrees/` checkout
-
-Every service mounts `..:/workspace` and nothing else. In one of the
-lightweight worktrees the repo's `.git` is a *file* pointing at
-`<repo-root>/main/.git/worktrees/<name>`, which is outside that mount, so
-`git rev-parse --git-common-dir` fails inside the container and
-`.claude/hooks/test_protect_main.py` raises during collection — which takes
-the whole pytest run with it, every other Python test included. The gtest half
-is unaffected, and `dc test` exits 1.
-
-Run the C++ half here and the Python half on the host, where git resolves:
-
-```bash
-SKIP_PYTEST=1 dc test     # in the worktree
-uv run pytest -n auto -rs # on the host
-```
-
-No volume in `compose.yaml` fixes this: the path that would have to be mounted
-is absolute and host-specific, so it cannot be committed. The
-`.devcontainer/*.json` files do carry exactly such a path, hand-written per
-machine, which is why the devcontainer has no such problem. Running compose
-from the primary checkout also has none — there `.git` is a real directory
-inside the mount.
-
-## Run Tests under AddressSanitizer
-
-```bash
-dc asan
-```
-
-Uses the `asan` preset, built into `build-compose-asan/`. Accepts the same `TEST_FILTER`,
-`SKIP_GTEST`, and `SKIP_PYTEST` variables.
-
-## Run Tests under Compute Sanitizer
-
-```bash
-dc compute-sanitizer
-
-# Select a tool other than memcheck
-COMPUTE_SANITIZER_TOOL=racecheck dc compute-sanitizer
-```
-
-Uses the `compute-sanitizer` preset, built into `build-compose-compute-sanitizer/`.
-The preset itself wraps each ctest entry in the tool (`CMAKE_TEST_LAUNCHER`), so
-the service passes `COMPUTE_SANITIZER_TOOL` through at configure time and runs
-plain ctest; only the pytest half is wrapped by the service. CUDA only.
-`racecheck` and `synccheck` check only free_breakfast's own kernels (`--kernel-name
-kns=free_breakfast`); `memcheck` and `initcheck` check every kernel, vendor ones included.
-
-Every suppression, narrowed scope and known coverage gap of both sanitizer
-services — that kernel filter, `ASAN_OPTIONS=protect_shadow_gap=0`, the timeout
-multiplier, the `no_sanitizer` exclusion — is registered in
-[`docs/sanitizers.md`](../docs/sanitizers.md).
-
-## Interactive Shell
-
-```bash
-dc build bash
-```
-
-## Logs
-
-All output is logged to `.log/` with timestamps:
-
-```
-.log/configure.{ts}.out.txt / .log/configure.{ts}.err.txt
-.log/build.{ts}.out.txt     / .log/build.{ts}.err.txt
-.log/gtest.{ts}.out.txt     / .log/gtest.{ts}.err.txt
-.log/pytest.{ts}.out.txt    / .log/pytest.{ts}.err.txt
-```
 
 ## Documents
 
@@ -405,8 +210,8 @@ host, and that is not an error.
 ## Rust
 
 `Dockerfile.base` installs a stable Rust toolchain, pinned by `RUST_VERSION`,
-with `rustfmt`, `clippy`, `rust-src` and `rust-analyzer`. The C++ build does
-not use it. A rustup run by hand inside a container installs into `~/.cargo`
+with `rustfmt`, `clippy`, `rust-src` and `rust-analyzer`: what `rust/`
+builds and tests with, and the gates' cargo half. A rustup run by hand inside a container installs into `~/.cargo`
 and `~/.rustup`, which sit in the writable layer, so the next
 `devcontainer.sh rebuild` deletes them.
 

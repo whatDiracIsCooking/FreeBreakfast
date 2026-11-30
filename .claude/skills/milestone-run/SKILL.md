@@ -25,7 +25,7 @@ are green. It does not cover any other PR, `--admin`, or merging red. If the
 auto-mode classifier still blocks a merge, stop merging and report the green PR
 links; do not work around the block.
 
-Run it **inside the devcontainer** — the C++ toolchain only exists there — and
+Run it **inside the devcontainer** — the toolchain only exists there — and
 from the `combined` variant if you want both cards (`cuda` and `hip` see one
 each). Everything below runs from the main checkout root.
 
@@ -34,19 +34,19 @@ each). Everything below runs from the main checkout root.
 - **Milestone** — a URL (`…/milestone/<N>`), `#N`, or a bare number. The
   number is all you need.
 - **`max=N`** — the most subagents in flight at once. Default **3**. Every
-  agent builds the whole module tree (plus WarpWraps) in its own worktree, and
+  agent builds rust/'s CMake project (WarpWraps' modules and the kernel
+  libraries) and its crates in its own worktree, and
   a module build is memory-hungry per job, so the box, not GitHub, is the
   limit: past ~4, warn the user that builds will thrash and GPU runs will
   queue, then honour the number they gave.
-- **`both`** — require every PR that touches C++ to pass `devtools/test.py pr` on
-  **both** cards (`--preset default` = CUDA, `--preset hip` = HIP). Without
-  it, **one backend suffices**: each agent runs the tier with the default
-  `auto` preset, which takes the least-loaded live card, and the other backend
-  gets only `cross-backend-check.sh`'s
-  compile check (when a `.cu` is touched) — CI's `cpp` job is `if: false`, so
-  **nothing on the server builds or runs C++ at all**. Prefer `both` for
-  anything touching a `.cu`, a kernel under `src/integrals/`, or `src/recipes`;
-  one backend is for work whose device code is unchanged.
+- **`both`** — require every PR that touches `rust/` to pass `devtools/test.py
+  pr` on **both** cards (`--preset default` = CUDA, `--preset hip` = HIP).
+  Without it, **one backend suffices**: each agent runs the gate with the
+  default `auto` preset, which takes the least-loaded live card, and the other
+  backend gets only `cross-backend-check.sh`'s compile check (when a `.cu` is
+  touched) — **nothing on the server builds rust/'s CMake project or runs a
+  device test**. Prefer `both` for anything touching a `.cu` or a kernel under
+  `rust/*/kernels/`; one backend is for work whose device code is unchanged.
 - **`dry-run`** — do steps 1–2, print the schedule, and stop. No worktree, no
   agent, no `gh` write.
 
@@ -112,18 +112,19 @@ while the KFD node still lists the card means it is wedged in runtime-PM error
 — `doctor.sh` warns on that one by name. None is fixable from here; all three
 mean that backend's acceptance line cannot run.
 
-Then warm the shared `.sccache` from the main checkout, one build per backend
-you will use, so `max` cold module builds do not all start from nothing:
+Then warm the shared `.sccache` from the main checkout, one build of rust/'s
+CMake project per backend you will use, so `max` cold module builds do not all
+start from nothing:
 
 ```bash
-devtools/test.py pr --preset default --no-test   # CUDA (build/)
-devtools/test.py pr --preset hip --no-test       # HIP  (build-hip/)
+(cd rust && cmake --preset cuda && cmake --build --preset cuda)   # rust/build-cuda
+(cd rust && cmake --preset hip && cmake --build --preset hip)     # rust/build-hip
 ```
 
 The live cards decide what can run: `auto` already skips a card with no
 device node (or no compiler), so one dead card needs nothing from you beyond
-saying so; both dead, or one dead under `both` → no C++ agent can pass its
-gate, so don't launch one. Report it and stop (a milestone of pure
+saying so; both dead, or one dead under `both` → no agent touching `rust/` can
+pass its tier 4, so don't launch one. Report it and stop (a milestone of pure
 Python/tooling issues can still run).
 
 ## 4. Dispatch loop
@@ -157,7 +158,7 @@ While any issue is ready or in flight:
      is what guarantees it. When the user assigns **one card per agent**
      instead, give each its own `--preset default` or `--preset hip`.
    - **the files it owns.** Two agents editing the same module, or both
-     touching the generated kernels under `src/integrals/`, conflict on every
+     touching the generated kernels under `rust/*/kernels/`, conflict on every
      merge — and an emitted kernel file is a whole-file diff with no clean
      3-way resolution. Partition the work so each in-flight agent owns
      disjoint files — different modules, different kernel classes — and say
@@ -167,7 +168,7 @@ While any issue is ready or in flight:
      Not `nproc / max`: `BUILD_JOBS` is already capped below the core count
      because module builds OOM, and an OOM-killed compiler surfaces as a bare
      `ninja: build stopped`. When the user gives each agent its own thread
-     count instead (say 8), pass it whole: `BUILD_JOBS=8 CTEST_JOBS=8` and
+     count instead (say 8), pass it whole: `BUILD_JOBS=8` and
      `-j 8`.
 
    Then spawn a background `general-purpose` subagent with the prompt in
@@ -184,7 +185,7 @@ While any issue is ready or in flight:
 
 3. **Watch for stragglers.** If an agent runs long, check `gh pr checks <M>`
    yourself. A PR whose checks are done but whose agent is still waiting is
-   usually waiting on the lock behind a sibling's ctest, or on a check that
+   usually waiting on the lock behind a sibling's tier 4, or on a check that
    never runs on that PR — nudge it with `SendMessage`. Use `TaskStop` on one
    that has already handed back.
 
@@ -204,41 +205,37 @@ gh pr checks <M> --required --watch          # lint, test (3.11), test (3.13)
 ```
 
 - `mergeable` is `MERGEABLE` and the required checks are green. Those are
-  `ci.yml`'s lint + fast pytest jobs only — they say nothing about C++
-  beyond formatting and `cmake-lint`;
+  `ci.yml`'s lint (with `cargo-lint`) + fast pytest jobs only — they say
+  nothing about the crates that link, or any device case;
 - the body has `Closes #<n>` and, under *What was run*, the preset(s), card,
-  and ctest pass **and skip** counts — at least one card, or **both** under
-  `both`. A `--no-test` build is not a test; a run whose gpu cases all
-  `GTEST_SKIP`ped ("no GPU device visible") is not a GPU test, however green;
+  cargo (tiers 1 to 3 and tier 4) and pytest pass **and skip** counts — at
+  least one card, or **both** under `both`. A tier 4 whose device cases were
+  all ignored ("no device visible") is not a GPU test, however green;
   `cross-backend-check.sh` exit 2 is not a pass;
 - a `.cu` in `files` comes with a `cross-backend-check.sh` result (or both
   presets run);
 - no tolerance was loosened and no ratchet moved to get green.
 
-**Rebuild on the fresh main before merging any PR that touches C++.** Text
-mergeability is not enough: a symbol another PR moved or renamed does not show
-up as a conflict, and with the `cpp` CI job off GitHub will merge a PR that no
-longer builds. So if `origin/main` has moved past the PR's base (it
-will have, after any earlier merge in this run), rebase and push:
+**Rebuild on the fresh main before merging any PR that touches `rust/`.**
+Text mergeability is not enough: a symbol another PR moved or renamed does not
+show up as a conflict, and nothing on the server builds the crates that link.
+So if `origin/main` has moved past the PR's base (it will have, after any
+earlier merge in this run), rebase and push:
 
 ```bash
 git -C <wt> fetch origin main && git -C <wt> rebase origin/main
 git -C <wt> push --force-with-lease
 ```
 
-**The push smoke is the check.** `src/` is frozen, so a C++ PR is rare and
-its push needs `--cpp` by hand (`git push` alone no longer builds the tree):
-run `devtools/test.py push --cpp` in the worktree before pushing. Its C++
-half (about ten minutes on the 3080, more on the gfx1200)
-rebuilds the whole tree on the rebased branch and runs the GPU batch, so a
-second full `test.py pr` after a rebase repeats it — on the gfx1200 that
-wasted about twenty minutes a PR. Never rerun the full tier solely because of
-a rebase. The one exception: when the commits the rebase brought in change C++
-the PR builds against or its tests exercise (`git log <old base>..origin/main
---stat`), rerun **just the affected suites** before pushing:
+**The push gate is the check.** A push touching `rust/` runs the cargo half
+(tiers 1 to 3, then tier 4 of the affected crates on the card), so a second
+full `test.py pr` after a rebase repeats it. Never rerun the full gate solely
+because of a rebase. The one exception: when the commits the rebase brought in
+change a crate the PR builds against or its tests exercise (`git log <old
+base>..origin/main --stat`), push with the gate covering them:
 
 ```bash
-devtools/test.py pr --all --only cpp --preset <the preset its run used> -j <J> -- -R '<suites>'   # inside <wt>
+devtools/test.py pr --only cargo --preset <the preset its run used> -j <J>   # inside <wt>
 ```
 
 A Python- or docs-only PR skips the rebuild; the required checks cover it.
@@ -246,7 +243,7 @@ A Python- or docs-only PR skips the rebuild; the required checks cover it.
 **The other card, for cross-call or bitwise assertions.** A PR run on one
 backend only that adds an assertion of repeatability (bitwise, or across two
 calls) gets an orchestrator-side run of just those cases on the other card
-before merging: `devtools/test.py pr --all --only cpp --preset hip -- -R '<cases>'` (or
+before merging: `devtools/test.py pr --only cargo --preset hip` (or
 `--preset default`). An agent once assumed rocBLAS was bitwise-repeatable
 without checking.
 
@@ -275,8 +272,8 @@ despite the partition. Two cases:
   `CMakeLists.txt` source list, a README table) → resolve it yourself in the
   PR's worktree during the rebase above, keeping both sides, then
   `devtools/format.sh --check` and the push.
-- **Anything else** — module code, a test, or any **generated kernel** under
-  `src/integrals/` → send it back to the agent that wrote the PR
+- **Anything else** — crate code, a test, or any **generated kernel** under
+  `rust/*/kernels/` → send it back to the agent that wrote the PR
   (`SendMessage` resumes it with its context): rebase, resolve, **regenerate**
   kernels with the FelizJueves emitters rather than hand-merging emitted text,
   rerun the suites the resolution touched, push (the smoke covers the rest),
@@ -319,7 +316,7 @@ Fill in `<…>`. Keep it self-contained — the agent has none of your context.
 the agent's own card when the user assigns one per agent. Under `both`, give
 the two runs `--preset default` (CUDA) and `--preset hip` (HIP) and drop the
 fallback line. `<J>` is the job count from step 4.1 (with a per-agent thread
-count, prefix the tier with `BUILD_JOBS=<J> CTEST_JOBS=<J>`). `<email>` is
+count, prefix the gate with `BUILD_JOBS=<J>`). `<email>` is
 `git log -1 --format=%ae origin/main`, the GitHub noreply address.
 
 ```
@@ -329,43 +326,37 @@ spec. Your worktree already exists at <abs path to .claude/worktrees/<wt>>, on
 branch <wt>, forked from origin/main — EnterWorktree {"path": …} into it and
 do not create another.
 
-Read CLAUDE.md, and docs/style.md before writing C++. Keep the public surface
-small: no helper type, alias or template just to remove repetition. Before
-writing a helper or a constant, check src/core/ (src/core/README.md) for one
-that already exists, and use it under its own name: a block is kFourWarps, a
-block count is math::idivup, never a local alias or a hand-written
-(n + b - 1) / b.
+Read CLAUDE.md, and rust/CLAUDE.md and rust/docs/ before writing under
+rust/. Keep the public surface small: no helper type, alias or template just
+to remove repetition. Before writing a helper or a constant, check the crates
+for one that already exists, and use it under its own name.
 
 Rules:
 - Do NOT merge and do NOT tear down the worktree. Your job ends at an open PR
   with your own run reported in it. Then reply exactly: "PR #<M> ready" + one
-  line naming the preset, card, and ctest pass/skip counts.
-- CI runs only lint + the fast pytest tier; nothing on the server builds C++.
-  Your reported run is the only evidence the PR's C++ works. Never claim a
-  check passed that you did not see.
-- C++ changes (src/ is frozen; the gates skip C++ without --cpp): run the
-  PR gate on your assigned card, from the worktree:
-    devtools/test.py pr --cpp --preset <preset> -j <J>
-  (each C++ family's representative, then the fast pytest set; its last
-  line is "test.py pr PASS  rev=… preset=…"). Quote its "representatives
-  only: N of M ctest entries selected" line, and any "skipped
-  representative:" line: that family ran nothing. Rerun suites with
-  `--all -- -R '<suites>'`, their whole fast set.
+  line naming the preset, card, and cargo and pytest pass/skip counts.
+- CI runs only lint (with cargo-lint) + the fast pytest tier; nothing on the
+  server builds the crates that link or runs a device case. Your reported run
+  is the only evidence the PR works. Never claim a check passed that you did
+  not see.
+- Changes under rust/: run the PR gate on your assigned card, from the
+  worktree:
+    devtools/test.py pr --preset <preset> -j <J>
+  (the cargo half: tiers 1 to 3, then tier 4 of the affected crates; then the
+  fast pytest set; its last line is "test.py pr PASS  rev=… preset=…"). A
+  branch that touches no rust/ path still runs the cargo half with
+  `--only cargo`. Quote the cargo counts and tier 4's "tier 4 skipped …"
+  list.
   Bash needs dangerouslyDisableSandbox to see the GPU. With --preset auto the
   run prints "gpu: auto -> <preset> (<backend>)" with each card's load and
-  whether another run holds it; quote that preset in the PR. The test phase
-  takes the whole card (the GPU_LOCK_DIR locks) and says it is waiting
-  while another run holds it or its VRAM is taken — that is expected, not a
-  hang. A batch the watchdog kills prints "[gpu] hung in <case>" and
-  writes <log>.gpu-wedge.txt. Read the
-  ***Skipped list and the [gpu] SKIPPED list (most gpu cases run in the
-  batch): if the gpu cases skip with "no GPU device visible", your
-  card is down (nvidia-smi -L / rocminfo) — rerun on the other preset and say
-  so in the PR. If the issue touches code the FBF_SKIP_IF_FAST_TESTS cases
-  validate, also run those cases unskipped: devtools/test.py pr --preset
-  <the same preset> does not, so run the affected suites by hand from the
-  build directory without FREE_BREAKFAST_FAST_TESTS, e.g.
-  `ctest --preset <preset> -R <Suite>` (`test.py nightly --cpp` runs all of them; the timer's nightly no longer does).
+  whether another run holds it; quote that preset in the PR. Tier 4's tests
+  take the whole card (the GPU_LOCK_DIR locks) and say it is waiting while
+  another run holds it or its VRAM is taken — that is expected, not a hang.
+  If tier 4 reports "no device visible", your card is down (nvidia-smi -L /
+  rocminfo) — rerun on the other preset and say so in the PR. If the issue
+  touches code the slow cases validate, also run them unskipped: run the
+  affected crates' cargo test by hand without FREE_BREAKFAST_FAST_TESTS
+  (`test.py nightly` runs all of them).
   Say in the PR which backend you did NOT run. If you touched a .cu, also run
   devtools/cross-backend-check.sh (exit 2 means it could not run — not a
   pass).
@@ -387,23 +378,19 @@ Rules:
   --no-verify, never CLAUDE_ALLOW_MAIN_EDITS. End the commit message with the
   Co-Authored-By line from your system reminder.
 - Open the PR with `gh pr create --body-file <file in your scratchpad>`, with
-  `Closes #<n>`, and under "What was run" the preset(s), card, and ctest
-  pass/skip counts (plus pytest counts if you ran it).
+  `Closes #<n>`, and under "What was run" the preset(s), card, and cargo
+  and pytest pass/skip counts.
 - You own these files and ONLY these: <the agent's partition>. Siblings are
   working in parallel, and a generated kernel has no clean 3-way merge — if
   you need to change a file outside your partition, reply "STUCK: <what>"
   instead. A golden-data row in test/gtest/data/README.md belongs to the agent
-  that adds the data. If asked to rebase, REGENERATE emitted kernels (the
-  FelizJueves tools/emit/*_kernels.py scripts) rather than hand-merging their
-  text.
+  that adds the data. If asked to rebase, REGENERATE emitted kernels rather
+  than hand-merging their text.
 - Rebase onto origin/main right before you push, and do NOT rerun the full
-  tier after that rebase: for a C++ change, run devtools/test.py push --cpp
-  (the hook's own push no longer builds C++), which rebuilds the tree and
-  runs the GPU batch. Rerun only the suites a new main commit changes underneath you
-  (C++ your code builds against or your tests exercise), with
-  `devtools/test.py pr --all --only cpp --preset <preset> -j <J> -- -R '<suites>'`.
+  gate after that rebase: the push gate's cargo half covers the rebased
+  branch for a push touching rust/.
 - When you were given a card, push with its preset:
-  `CMAKE_PRESET=<preset> git -C <wt> push …`. The push gate's C++ half
+  `CMAKE_PRESET=<preset> git -C <wt> push …`. The push gate's tier 4
   otherwise takes `auto`, the least-loaded card, which may be your sibling's.
 - If the issue is ambiguous in a way the code can't answer, reply
   "STUCK: <question>" rather than guessing.

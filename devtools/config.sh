@@ -19,10 +19,10 @@
 # `worktree.sh gc` will not recognise this project's volumes as its own.
 # doctor.sh checks that the two agree and warns when they have drifted.
 #
-# The C++ side has a second config file with the same job: CMakePresets.json
-# holds the build settings (compiler, build type, CUDA architecture, where the
-# prebuilt dependencies are). What lives HERE is only which preset the scripts
-# should drive -- see CMAKE_PRESET / CTEST_PRESET below.
+# The CMake side has a second config file with the same job: CMakePresets.json
+# holds the build settings (compiler, build type, CUDA architecture). What
+# lives HERE is only which preset the scripts should drive -- see CMAKE_PRESET
+# below.
 
 # --- identity -------------------------------------------------------------
 
@@ -42,9 +42,9 @@ PROJECT_NAME=${PROJECT_NAME:-free-breakfast}
 #   .devcontainer/hip/devcontainer.json      the same toolchain with ROCm and
 #                                            no CUDA at all. Needs an AMD card
 #                                            and the amdgpu kernel driver. It
-#                                            pins CMAKE_PRESET/CTEST_PRESET to
-#                                            `hip` in containerEnv, so
-#                                            test.py needs no flag in there.
+#                                            pins CMAKE_PRESET to `hip` in
+#                                            containerEnv, so test.py needs no
+#                                            flag in there.
 #   .devcontainer/combined/devcontainer.json both SDKs, ~40GB. For working on
 #                                            both backends in one shell; `auto`
 #                                            (below) picks the less-loaded
@@ -65,59 +65,26 @@ PROJECT_NAME=${PROJECT_NAME:-free-breakfast}
 # that worktree's volumes, so run the suite in one at a time.
 DEVCONTAINER_CONFIG=${DEVCONTAINER_CONFIG:-.devcontainer/cuda/devcontainer.json}
 
-# --- C++ build (CMake) ------------------------------------------------------
+# --- the preset, and the card ----------------------------------------------
 
-# Which CMakePresets.json presets devtools/test.py drives. The presets
-# themselves -- compiler, build type, CUDA arch, dependency prefixes -- live in
-# CMakePresets.json; only the CHOICE lives here.
-#
-#   default     Release, CUDA backend, in-container /opt paths,
-#               CUDA_ARCHITECTURES=native
-#   workstation the same on a bare host (build-workstation/, nothing prebuilt)
-#   debug / asan / compute-sanitizer / coverage / experimental
-#   hip         the ROCm backend (build-hip/); hip-asan is its asan twin
-#   ci-cuda     what .github/workflows/ci.yml builds: the full CUDA tree with
-#               the architecture PINNED, and a test preset that excludes the
-#               `gpu` label. Runnable here too, and worth it to reproduce a CI
-#               failure exactly.
-#   ci-hip      the HIP half, deliberately the SAME SHAPE: the whole tree
-#               through clang's -x hip front end, then the same -LE gpu.
-#               Compiling the sources is the point -- clang is the stricter
-#               front end. Neither CI preset needs a device.
-#
-# Read either CI preset as compile-and-link plus whatever CPU-only tests exist,
-# NOT as a test of GPU behaviour: `-LE gpu` is what holds the device cases back.
-#
-# THERE ARE NO PER-ARCHITECTURE PRESETS. `base` uses native and ci-cuda pins 86.
-# Target something else with a -D and a build dir of its own:
-#
-#   cmake --preset default -B build-h100 -DCMAKE_CUDA_ARCHITECTURES="90"
-#
-# It has to be -D. That overrides a preset's cacheVariables, where an
-# environment variable does not: CUDAARCHS is consulted only when the cache
-# variable is unset, and `base` always sets it.
+# Which preset the scripts drive. For devtools/test.py it names the card the
+# cargo half's tier 4 runs on: a GPU_HIP_PRESETS name is the HIP card, any
+# other (`default`) the CUDA one, and tier 4 builds rust/'s own CMake project
+# for that backend (rust/build-cuda or rust/build-hip). build.sh and
+# kernel-compile-watchdog.sh configure the root CMakePresets.json preset of
+# that name.
 #
 # NOTHING MAY GO BELOW sm_80. The WarpWraps dependency wraps bf16 tensor-core
 # WMMA, an Ampere feature, and rejects a sub-80 CMAKE_CUDA_ARCHITECTURES at
-# CONFIGURE time; the root CMakeLists checks it too, so the message names this
-# project. CUDA 13's own nvcc floor is lower (compute_75) but is not the binding
-# one.
-#
-# Override for one run rather than editing:
-#   CMAKE_PRESET=asan CTEST_PRESET=asan devtools/test.py pr
-#
-# CTEST_PRESET is separate because not every configure preset has a matching
-# test preset -- only default, workstation, debug and asan do. Set it empty to
-# configure and build without running ctest.
+# CONFIGURE time. CUDA 13's own nvcc floor is lower (compute_75) but is not
+# the binding one.
 #
 # THE DEFAULT IS `auto`: one backend passing is usually enough, and several
 # sessions run at once, so the scripts pick whichever live card is least
-# loaded (gpu_auto_preset in lib.sh) and print the choice. CTEST_PRESET=auto
-# follows whatever CMAKE_PRESET resolved to. Name a preset -- `--preset
-# default` (CUDA), `--preset hip` -- when the backend matters, as it does for
-# a change touching a .cu: then run BOTH.
+# loaded (gpu_auto_preset in lib.sh) and print the choice. Name a preset --
+# `--preset default` (CUDA), `--preset hip` -- when the backend matters, as it
+# does for a change touching a .cu: then run BOTH.
 CMAKE_PRESET=${CMAKE_PRESET:-auto}
-CTEST_PRESET=${CTEST_PRESET:-auto}
 
 # What `auto` chooses between, `backend:preset`, in tie-break order. A backend
 # counts only where its device nodes and compiler both exist, so in the
@@ -129,49 +96,29 @@ GPU_AUTO_FALLBACK=${GPU_AUTO_FALLBACK:-default}
 # which card a test run takes.
 GPU_HIP_PRESETS=${GPU_HIP_PRESETS:-"hip hip-asan ci-hip"}
 
-# Parallel compile jobs for `cmake --build`. Distinct from JOBS below, which is
-# the pytest worker count: a C++23 module build is memory-hungry per job (the
-# scanner plus a BMI cache), so the right number is usually LOWER than the core
-# count, and lower still than what you would give pytest. Empty lets Ninja pick
-# (cores + 2), which is what OOM-kills a 16-core box on a module-heavy tree.
+# Parallel compile jobs for `cmake --build` and cargo's -j. Distinct from JOBS
+# below, which is the pytest worker count: a C++23 module build (rust/'s CMake
+# project builds WarpWraps' modules) is memory-hungry per job (the scanner plus
+# a BMI cache), so the right number is usually LOWER than the core count, and
+# lower still than what you would give pytest. Empty lets Ninja pick (cores +
+# 2), which is what OOM-kills a 16-core box on a module-heavy tree.
 BUILD_JOBS=${BUILD_JOBS:-12}
-
-# Which preset devtools/coverage.sh configures, builds and runs ctest under to
-# collect clang source-based coverage. Its own build directory (build-coverage/)
-# and FREE_BREAKFAST_COVERAGE=ON live in CMakePresets.json; only the CHOICE
-# lives here. The report and merged .profdata are written under that build dir,
-# so they are covered by the build*/ line in .gitignore and need no cleanup of
-# their own.
-COVERAGE_PRESET=${COVERAGE_PRESET:-coverage}
-
-# Source files devtools/coverage.sh drops from its llvm-cov summary, as an
-# -ignore-filename-regex over the full path.
-#
-# deps/ is everything this project did not write: the WarpWraps submodule's
-# src/ (covered by ITS repository's own suites) and GoogleTest. Without this the
-# report is dominated by a dependency larger than src/, and the number stops
-# meaning anything about this project.
-#
-# Set empty to report over everything the build compiled. Add a src/ pattern
-# here only for code that is verified at COMPILE time and cannot execute -- and
-# say which check covers it instead.
-COVERAGE_IGNORE_REGEX=${COVERAGE_IGNORE_REGEX:-'/deps/'}
 
 # --- cross-backend check --------------------------------------------------
 
-# devtools/cross-backend-check.sh compiles the tree for the backend this build
-# is NOT targeting. It exists because the two backends go through DIFFERENT
-# FRONT ENDS -- a .cu is nvcc's problem under CUDA and clang's under HIP -- and
-# nvcc is the more permissive of the two, so a whole class of error is invisible
-# until someone builds the other side: a functor with a `const` member of class
-# type, say, which clang rejects for a device-functor concept while nvcc waves
-# it through.
+# devtools/cross-backend-check.sh compiles rust/'s kernel libraries for the
+# backend this build is NOT targeting. It exists because the two backends go
+# through DIFFERENT FRONT ENDS -- a .cu is nvcc's problem under CUDA and
+# clang's under HIP -- and nvcc is the more permissive of the two, so a whole
+# class of error is invisible until someone builds the other side: a functor
+# with a `const` member of class type, say, which clang rejects for a
+# device-functor concept while nvcc waves it through.
 #
-# A build targets exactly one backend and CMAKE_PRESET above picks it, so these
-# describe the OTHER one. Flip them together if this project's default backend
-# ever becomes HIP.
+# A build targets exactly one backend and CMAKE_PRESET above picks it, so
+# these describe the OTHER one. The backend decides rust/'s preset (hip or
+# cuda); flip them together if this project's default backend ever becomes
+# HIP.
 CROSS_CHECK_BACKEND=${CROSS_CHECK_BACKEND:-HIP}
-CROSS_CHECK_PRESET=${CROSS_CHECK_PRESET:-hip}
 CROSS_CHECK_TOOL=${CROSS_CHECK_TOOL:-hipconfig}
 
 # The image carrying that toolchain, used when this machine has no hipconfig.
@@ -180,33 +127,24 @@ CROSS_CHECK_TOOL=${CROSS_CHECK_TOOL:-hipconfig}
 # rather than by convention.
 CROSS_CHECK_IMAGE=${CROSS_CHECK_IMAGE:-${PROJECT_NAME}:hip}
 
-# Its own build directory, separate from every preset's, because two presets
-# sharing one directory silently reconfigure it back and forth -- a full rebuild
-# each way. Matches the build*/ line in .gitignore.
+# Its own build directory, separate from rust/build-<backend>, which cargo
+# links. Matches the build*/ line in .gitignore.
 CROSS_CHECK_BUILD_DIR=${CROSS_CHECK_BUILD_DIR:-build-cross-check}
-
-# The device-kernel libraries, one per line -- what --device-only builds when
-# you want the narrow check instead of the whole tree. The umbrella target
-# collects every free_breakfast_add_gpu_device_library() target (the macro adds
-# each one), so a new .cu needs no edit here. Overridden to empty,
-# --device-only refuses rather than building nothing and reporting PASS.
-CROSS_CHECK_DEVICE_TARGETS=${CROSS_CHECK_DEVICE_TARGETS-free_breakfast_device_libraries}
 
 # --- the ROCm runtime tier -------------------------------------------------
 #
 # cross-backend-check.sh above proves the other backend COMPILES. On a machine
-# with a real AMD card, running that backend's ctest against the hardware is
+# with a real AMD card, running that backend's tests against the hardware is
 # the stronger statement: `devtools/test.py pr --preset hip` inside ROCM_IMAGE
 # (the hip or combined devcontainer), with the device nodes and group ids below.
 #
 # It exists because getting that passthrough right is fiddly and its failure
 # mode is indistinguishable from having no card at all -- see ROCM_GROUPS.
 
-# The image with the ROCm toolchain, and the preset to run in it. Same image
-# cross-backend-check.sh uses; named separately so a machine can point the two
-# at different builds without one silently following the other.
+# The image with the ROCm toolchain. Same image cross-backend-check.sh uses;
+# named separately so a machine can point the two at different builds without
+# one silently following the other.
 ROCM_IMAGE=${ROCM_IMAGE:-${PROJECT_NAME}:hip}
-ROCM_PRESET=${ROCM_PRESET:-hip}
 
 # The device nodes ROCm needs, one per line. /dev/kfd is the compute driver
 # interface and /dev/dri carries the render nodes; both are required, and
@@ -345,28 +283,26 @@ HOST_MOUNTS=${HOST_MOUNTS:-"~/.gemini:/home/ubuntu/.gemini"}
 HOST_ENV_PASSTHROUGH=${HOST_ENV_PASSTHROUGH:-"GEMINI_API_KEY GOOGLE_GEMINI_BASE_URL ANTHROPIC_API_KEY_FREE_BREAKFAST"}
 
 # Cross-session GPU admission (see with_gpu_card() and gpu_auto_preset() in
-# lib.sh). One run's own GPU batch is one process (CTEST_JOBS below), but
-# nothing in that run coordinates with a second worktree's gate
-# running its own GPU binary against the same physical card at the same time.
+# lib.sh, and Card in devtools/test.py). Nothing in one gate's run coordinates
+# with a second worktree's gate running its own tests against the same
+# physical card at the same time.
 #
 # ONE RUN PER CARD. Two runs sharing the 10 GB RTX 3080 ran it out of memory
 # (2026-10-28), even at 3 jobs each and admitted at 29% VRAM: the first run
 # grew after the second joined, and each process keeps the stack of the
-# largest kernel it has launched, up to about 1.4 GB ((dd|g),
-# src/integrals/eri/density_fitting/three_center/README.md). A failed
-# allocation ABORTS here, it does not queue. And sharing
-# bought no speed: one run's GPU batch already keeps the card busy, so two runs
-# sharing it each got about half of it. So a run takes the whole card, and the
-# next one waits for it.
+# largest kernel it has launched, up to about 1.4 GB. A failed allocation
+# ABORTS, it does not queue. And sharing bought no speed: one run already
+# keeps the card busy, so two runs sharing it each got about half of it. So a
+# run takes the whole card, and the next one waits for it.
 #
 # GPU_LOCK_DIR holds each card's lock files. Resolved the same way
 # HOST_BIND_DIRS is: a relative path sits under the MAIN checkout, not the
 # calling worktree, which is the point -- every worktree needs to see the same
 # files. An absolute path is used as given (gpu_lock_dir in lib.sh, Card in
 # test.py); before #1332 it was joined under the checkout too, and a run
-# quietly locked a stray main/home/... directory nobody else held. Defaults inside .sccache because that directory is already a bind
-# mount shared by every compose service and every worktree's devcontainer
-# (see docker/compose.yaml and .devcontainer/<variant>/devcontainer.json);
+# quietly locked a stray main/home/... directory nobody else held. Defaults
+# inside .sccache because that directory is already a bind mount shared by
+# every worktree's devcontainer (.devcontainer/<variant>/devcontainer.json);
 # reusing it costs no new mount.
 GPU_LOCK_DIR=${GPU_LOCK_DIR:-.sccache/gpu-locks}
 # VRAM use, in percent, at or above which a card is taken by something that
@@ -378,31 +314,6 @@ GPU_LOCK_DIR=${GPU_LOCK_DIR:-.sccache/gpu-locks}
 # (an idle card reads about 8%); raise it on a card with more memory.
 GPU_FOREIGN_VRAM_PCT=${GPU_FOREIGN_VRAM_PCT:-20}
 GPU_POLL_SECONDS=${GPU_POLL_SECONDS:-5}
-# `test.py pr`'s ctest -j: the host entries, and those it cannot batch (the
-# RUN_SERIAL ones run alone regardless). The GPU batch, in both gates, is ONE
-# gtest process (run_gpu_batch in devtools/test.py), not shards. Measured
-# 2026-10-29, the GPU batch at 1/2/3 shards, slowest shard: cuda 145/141/144s,
-# hip 179/-/168s. The card was already busy, so shards only spread its time and
-# time-sliced it: PipelineNevpt2.PcRefusalKeepsSc is 2.3s alone and 158s beside
-# two F/ExchangeGolden processes, so a sharded log's per-case times mislead, and
-# each extra process holds another kernel stack in VRAM. ctest's entries do gain
-# from -j (cuda 31s -> 13s at 3).
-CTEST_JOBS=${CTEST_JOBS:-3}
-# The watchdog on the GPU batch (run_gpu_batch in devtools/test.py). A batch
-# that prints nothing for GPU_BATCH_STALL_SECONDS, or is still running
-# GPU_BATCH_BUDGET_SECONDS after it started, is killed and the case it was in is
-# named, so a wedged card (issue #477: gfx1200, every process spinning in a HIP
-# sync, nothing printed) fails the gate instead of holding it -- and the card
-# lock -- for hours. Both are generous on purpose: every case also has ctest's
-# 120s backstop TIMEOUT (test/CMakeLists.txt), and a whole batch is about 3
-# minutes, so a trip means a hang, not a slow card. 0 turns either off.
-GPU_BATCH_STALL_SECONDS=${GPU_BATCH_STALL_SECONDS:-600}
-GPU_BATCH_BUDGET_SECONDS=${GPU_BATCH_BUDGET_SECONDS:-2700}
-# Before it kills a hung batch the watchdog writes down the batch's state
-# (wedge_snapshot in devtools/test.py): the vendor tools, every thread's
-# backtrace. A wedged card can hang those as well, so each is cut off after this
-# long.
-GPU_WEDGE_TOOL_SECONDS=${GPU_WEDGE_TOOL_SECONDS:-120}
 # Readings averaged into one load figure (0.3s apart); one is too noisy. Load
 # only ranks the cards for `auto`.
 GPU_LOAD_SAMPLES=${GPU_LOAD_SAMPLES:-4}
@@ -427,14 +338,10 @@ PREPUSH_PATHS=${PREPUSH_PATHS:-}
 # Where devtools/test.py writes its run logs. Relative paths are resolved
 # against the repo root (the nightly's, against the primary checkout's).
 # Gitignored by default.
-#
-# NB docker/compose.yaml writes its own logs to .log/ instead -- it tees
-# configure/build/test output there, and is not driven by this file at all.
 SLOW_TIER_REPORTS=${SLOW_TIER_REPORTS:-.slow-tier-reports}
 
 # The worktree of the orphan `metrics` branch, which devtools/metrics.py
-# appends each recorded run to (`test.py pr --record`; docs/testing.md
-# "Metrics"). Resolved under the MAIN checkout, like GPU_LOCK_DIR, so every
+# appends each night's record to (docs/testing.md "Metrics"). Resolved under the MAIN checkout, like GPU_LOCK_DIR, so every
 # worktree records through the one copy. Made on first use.
 METRICS_WORKTREE=${METRICS_WORKTREE:-.claude/worktrees/metrics}
 
@@ -449,14 +356,7 @@ METRICS_HOST=${METRICS_HOST:-}
 # The nightly (devtools/test.py nightly; docs/testing.md "The nightly").
 # NIGHTLY_WORKTREE is its clean checkout of origin/main, under the MAIN
 # checkout like METRICS_WORKTREE, and never the primary checkout itself.
-# NIGHTLY_WEEKLY_DAY (Mon..Sun) is the night its build is clean, with the
-# compiler launcher off, so the record's build times are real.
-# NIGHTLY_GPU_BATCH_BUDGET_SECONDS replaces GPU_BATCH_BUDGET_SECONDS for its
-# GPU batches, which run every case unskipped; the stall watchdog is the
-# same, since no single case prints nothing for ten minutes.
 NIGHTLY_WORKTREE=${NIGHTLY_WORKTREE:-.claude/worktrees/nightly}
-NIGHTLY_WEEKLY_DAY=${NIGHTLY_WEEKLY_DAY:-Sun}
-NIGHTLY_GPU_BATCH_BUDGET_SECONDS=${NIGHTLY_GPU_BATCH_BUDGET_SECONDS:-14400}
 
 # The nightly's dead man's switch (devtools/nightly_stale.py): doctor.sh and
 # test.py push/pr warn when the newest timer night in summary.log is older
@@ -494,22 +394,21 @@ VENV_PATHS=${VENV_PATHS:-.venv /opt/venv}
 #
 # Most of this list is absent on the HOST and present in the CUDA container,
 # which is the point: run doctor.sh on both sides and the warnings tell you
-# which half of the workflow you are on. A host with none of the C++ toolchain
-# is a perfectly good place to edit, lint and run the Python suite.
-DOCTOR_OPTIONAL_TOOLS=${DOCTOR_OPTIONAL_TOOLS:-"docker:devcontainer, compose services and worktree containers
+# which half of the workflow you are on. A host with none of the toolchain is
+# a perfectly good place to edit, lint and run the Python suite.
+DOCTOR_OPTIONAL_TOOLS=${DOCTOR_OPTIONAL_TOOLS:-"docker:devcontainers and worktree containers
 gh:the PR flow (also needs GH_TOKEN)
-cmake:configuring and building the C++ tree at all
+cmake:configuring and building rust/'s CMake project (the gates' tier 4)
 ninja:the generator every preset uses
-clang++:the C++23 module build (must be clang -- CMakeLists.txt refuses gcc)
+clang++:the C++23 module build of WarpWraps and the kernel libraries (must be clang)
 clang-scan-deps:module dependency scanning; a FATAL_ERROR at configure without it
 nvcc:compiling .cu translation units under the CUDA backend
 hipconfig:the HIP backend, and devtools/cross-backend-check.sh; present only in the \`hip\`/\`combined\` image
-compute-sanitizer:the GPU memcheck/racecheck run (docker compose run --rm compute-sanitizer)
+compute-sanitizer:the GPU memcheck/racecheck tools, run by hand
 nsys:Nsight Systems profiling from inside the container
-sccache:warm rebuilds (the compiler cache the default preset wires in as CMAKE_*_COMPILER_LAUNCHER); without it every configure recompiles from scratch
+sccache:the compiler cache; without it every configure recompiles from scratch
 flock:cross-session GPU admission for the shell tools (one run per card, with_gpu_card in lib.sh); without it they run unlocked. devtools/test.py takes the same locks with fcntl and needs no flock(1)
-clang-tidy:the advisory lint pass (test.py pr --tidy, and CI's cuda leg)
-clang-format:the C++ formatting pass (see CLAUDE.md -- it is not a git hook)
+clang-format:the C++ and kernel formatting pass (devtools/format.sh)
 cmake-format:the CMake formatting pass; run by hand, not by any hook
 cmake-lint:the CMake lint pass CI runs on every PR
 pdflatex:building the LaTeX design notes into PDFs (docker/README.md \"Documents\")
@@ -537,17 +436,7 @@ DOCTOR_GPU_VENDORS=${DOCTOR_GPU_VENDORS:-"nvidia amd"}
 # Paths that must exist for some slice of the suite to run, one
 # `path:what skips without it` per line -- typically submodules or fixture
 # trees.
-#
-# The three /opt trees are what CMakePresets.json's `default` preset points
-# CMAKE_PREFIX_PATH at. They exist only inside the CUDA image, so on the host
-# they warn -- and the answer to that warning is the `workstation` preset,
-# which fetches everything instead. A `default` configure on a host without
-# them fails at `find_package(spdlog)` with a message that does not mention
-# containers at all, which is why they are listed.
-DOCTOR_REQUIRED_PATHS=${DOCTOR_REQUIRED_PATHS:-"/opt/spdlog:the \`default\` CMake preset's prebuilt spdlog (use --preset workstation on a bare host)
-/opt/taskflow:the \`default\` preset's prebuilt taskflow
-/opt/tomlplusplus:the \`default\` preset's prebuilt toml++
-deps/WarpWraps/CMakeLists.txt:the WarpWraps submodule -- the GPU layer everything under src/ imports; nothing configures without it"}
+DOCTOR_REQUIRED_PATHS=${DOCTOR_REQUIRED_PATHS:-"deps/WarpWraps/CMakeLists.txt:the WarpWraps submodule -- the GPU layer rust/'s CMake project builds; nothing configures without it"}
 
 # --- the agent in the images -----------------------------------------------
 

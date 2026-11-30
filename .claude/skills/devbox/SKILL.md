@@ -54,8 +54,8 @@ There are **three** configs, one per backend, each on its own Dockerfile:
 
 | Variant | Config | Image | What it has |
 | --- | --- | --- | --- |
-| `cuda` | `.devcontainer/cuda/` | `docker/Dockerfile.cuda` | clang-23 + libc++, CMake 4.2, Ninja, CUDA 13, sccache, the `/opt` deps. **The default.** |
-| `hip` | `.devcontainer/hip/` | `docker/Dockerfile.hip` | The same toolchain with ROCm and no CUDA. Pins `CMAKE_PRESET`/`CTEST_PRESET` to `hip` in `containerEnv`, so `devtools/test.py pr` needs no flag inside. |
+| `cuda` | `.devcontainer/cuda/` | `docker/Dockerfile.cuda` | clang-23 + libc++, CMake 4.2, Ninja, CUDA 13, sccache, Rust. **The default.** |
+| `hip` | `.devcontainer/hip/` | `docker/Dockerfile.hip` | The same toolchain with ROCm and no CUDA. Pins `CMAKE_PRESET` to `hip` in `containerEnv`, so `devtools/test.py pr` needs no flag inside. |
 | `combined` | `.devcontainer/combined/` | `docker/Dockerfile.combined` | Both SDKs, ~40GB. Stays on the `default` (CUDA) preset; `--preset hip` for the other. |
 
 The variant flag goes **before** the command:
@@ -199,23 +199,10 @@ image with no label is never touched.
 `doctor.sh` runs `gc --dry-run` for its "docker hygiene" line, which is how
 leaked state surfaces without anyone going looking.
 
-## The other front end: docker compose
+## The images
 
-`docker/compose.yaml` runs **the same `Dockerfile.cuda` image** as one-shot
-batch jobs — configure, build, test, exit — teeing everything to `.log/`. It is
-not layered on the devcontainer and neither is deprecated:
-
-```bash
-export HOST_UID=$(id -u) HOST_GID=$(id -g)     # required; compose.yaml uses :? not a default
-alias dc='docker compose -f docker/compose.yaml run --rm'
-dc build ; dc test ; dc asan ; dc compute-sanitizer
-```
-
-Use compose when you want to read a result and throw the container away — CI,
-nightlies, a sanitizer sweep, a clean reproducible run. Use the devcontainer
-when you want to *stay inside*: iterating, agents, debugging. Compose services
-are global (not per worktree) and honour no `CPUSET`/`CPUS`, so two concurrent
-compose runs will contend. `docker/README.md` has the full variable list.
+The batch front end, `docker/compose.yaml`, built and tested the C++ tree and
+went with it (#2075); the devcontainer is the one front end.
 
 The images are built from the **repo root**, not from `docker/` — their `COPY`
 and bind-mount paths are spelled relative to it — and `docker/build.sh` is what

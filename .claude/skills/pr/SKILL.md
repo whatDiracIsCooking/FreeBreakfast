@@ -51,11 +51,11 @@ git push -u origin <branch>
 ```
 
 - Every push runs the push gate, `devtools/test.py push`: the fast pytest set
-  when the push touches a `.py`, the cargo half when it touches `rust/`.
-  `src/` is frozen, so the C++ smoke runs only with `--cpp`; a push touching
-  C++ says it went untested. A successful push therefore *implies* the gate passed (read its
-  `test.py push PASS` line: a C++ half that skipped itself says so). Do not
-  bypass with `--no-verify`.
+  when the push touches a `.py`, the cargo half when it touches `rust/`. The
+  C++ tree under `src/` is tested by nothing on main (its gates live at the
+  `cpp-final` tag). A successful push therefore *implies* the gate passed
+  (read its `test.py push PASS` line, and tier 4's skip list: a cargo half
+  that skipped itself says so). Do not bypass with `--no-verify`.
 - If the worktree's git dir has gone missing (`fatal: not a git repository:
   …/worktrees/<name>`), push from the main checkout instead:
   `git -C <repo-root>/main push origin <branch>`.

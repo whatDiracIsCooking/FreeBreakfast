@@ -6,12 +6,12 @@ script's pipefail a list longer than a pipe buffer killed sort with SIGPIPE:
 a 397-kernel run exited 141 with no table. The first cases drive `--summarize`
 with synthetic results files, so no toolchain and no compile is needed.
 
-`--build-dir` is how rust/'s CMake project, which no root preset builds, is
-timed. Its cases run the whole script against a fake build directory: a
-`compile_commands.json` whose "compiles" are shell commands that succeed, fail
-or overrun, and stub `ninja` and `cmake` first on PATH, the ninja one listing
-the objects, the cmake one recording that it was called, which it never may
-be: a build directory is taken as configured.
+`--build-dir` times a build directory that is already configured, rust/'s
+CMake project or another. Its cases run the whole script against a fake
+build directory: a `compile_commands.json` whose "compiles" are shell
+commands that succeed, fail or overrun, and stub `ninja` and `cmake` first
+on PATH, the ninja one listing the objects, the cmake one recording that it
+was called, which it never may be: a build directory is taken as configured.
 """
 
 from __future__ import annotations

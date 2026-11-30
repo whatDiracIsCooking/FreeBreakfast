@@ -2,8 +2,8 @@
 # ============================================================================
 # cuda -- base + the CUDA toolkit. THE DEFAULT BACKEND.
 # ============================================================================
-# What .devcontainer/cuda/devcontainer.json and docker/compose.yaml build, and
-# the only image the repo's normal workflow needs.
+# What .devcontainer/cuda/devcontainer.json builds, and the only image the
+# repo's normal workflow needs.
 #
 #   docker/build.sh cuda      # builds base first, then this; tags :cuda, :latest
 #

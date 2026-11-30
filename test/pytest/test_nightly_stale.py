@@ -156,20 +156,20 @@ def test_the_unit_is_the_shipped_one() -> None:
 
 
 @pytest.mark.parametrize(
-    ("rev", "passthrough", "fields"),
-    [
-        ("origin/main", [], ""),
-        ("HEAD~1", [], "  ref=HEAD~1"),
-        ("origin/main", ["-R", "Foo"], "  run=reduced"),
-        ("abc", ["-R", "Foo"], "  ref=abc  run=reduced"),
-    ],
+    ("rev", "fields"),
+    [("origin/main", ""), ("HEAD~1", "  ref=HEAD~1")],
 )
-def test_run_fields_mark_what_the_timer_did_not_start(
-    rev: str, passthrough: list[str], fields: str
-) -> None:
-    assert gates.run_fields(argparse.Namespace(rev=rev), passthrough) == fields
+def test_run_fields_mark_what_the_timer_did_not_start(rev: str, fields: str) -> None:
+    assert gates.run_fields(argparse.Namespace(rev=rev)) == fields
     night = stale.parse(_night("PASS", FRESH, fields))
     assert night is not None and night.timer == (not fields)
+
+
+def test_an_old_reduced_night_is_not_the_timers() -> None:
+    # summary.log keeps the C++ tree's reduced runs (`run=reduced`).
+    for fields in ("  run=reduced", "  ref=abc  run=reduced"):
+        night = stale.parse(_night("PASS", FRESH, fields))
+        assert night is not None and not night.timer
 
 
 # --- test.py's warning line ----------------------------------------------------

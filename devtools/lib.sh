@@ -72,34 +72,6 @@ usage_from_header() {
   }' "$1"
 }
 
-# The binary directory a configure preset names in CMakePresets.json, following
-# `inherits`, with ${sourceDir} and ${presetName} expanded; empty when it
-# cannot say. Read from the file because CMake will not tell: `cmake --preset X
-# -N` lists the cache variables but, in 4.x, no "Binary directory" line --
-# scraping for one came back empty for every preset, and the build/ fallback
-# then sent the push gate under `hip` looking for build/'s test binaries.
-preset_binary_dir() {
-  python3 -I - "$REPO_ROOT" "$1" 2>/dev/null <<'EOF' || true
-import json, sys
-root, name = sys.argv[1], sys.argv[2]
-presets = {p["name"]: p for p in
-           json.load(open(f"{root}/CMakePresets.json"))["configurePresets"]}
-def find(n):
-    p = presets[n]
-    if "binaryDir" in p:
-        return p["binaryDir"]
-    inh = p.get("inherits", [])
-    for parent in [inh] if isinstance(inh, str) else inh:
-        d = find(parent)
-        if d:
-            return d
-    return None
-d = find(name)
-if d:
-    print(d.replace("${sourceDir}", root).replace("${presetName}", name))
-EOF
-}
-
 # Whether the build tree $1 was configured by a C++ compiler that is no longer
 # the one it would get (#1333). The devcontainer's clang went from 20 to 23
 # behind every existing build*/: /usr/bin/clang++ still exists, but the cache
@@ -145,11 +117,10 @@ build_tree_compiler_drift() {
 # --- GPU cards: one run per card, load, and the `auto` preset --------------
 #
 # Admission of GPU-bound commands across every worktree/session on this host.
-# One run is one GPU process at a time (devtools/test.py's run_gpu_batch) plus
-# `test.py pr`'s ctest -j CTEST_JOBS for the rest, but nothing in that run
-# coordinates with a second session's gate running its own ctest/gtest
-# binary against the same physical GPU at the same time, which is what
-# actually timed out a full-tier run under cross-worktree contention.
+# A gate's tier 4 (devtools/test.py's cargo_tier4) runs its device tests as
+# one cargo test, but nothing in that run coordinates with a second session's
+# gate running its own against the same physical GPU at the same time, which
+# is what timed out full-tier runs under cross-worktree contention.
 #
 # A run holds its card for the whole GPU phase, and no other run shares it
 # (config.sh says why); the two cards never block each other. A card's lock is
@@ -159,8 +130,8 @@ build_tree_compiler_drift() {
 # this one. Drop the second once no worktree carries the old lib.sh.
 # A relative GPU_LOCK_DIR resolves under the MAIN checkout (see config.sh), an
 # absolute one is used as given (#1332). The default sits inside the
-# .sccache directory that is already bind-mounted into every compose service
-# and every worktree's devcontainer -- so this needs no new mount, and the
+# .sccache directory that is already bind-mounted into every worktree's
+# devcontainer -- so this needs no new mount, and the
 # kernel enforces the locks across containers. flock's lock is held against
 # the open file descriptor, so it releases on process exit, including SIGKILL:
 # no stale-lock file to detect or clean up.
@@ -387,8 +358,8 @@ gpu_card_held() {
 # go to stderr, so a log says which card a run used and why.
 #
 # The choice is made BEFORE the build, because the build is per backend; it
-# can be minutes stale by the time ctest starts, which is why with_gpu_card
-# re-checks and waits.
+# can be minutes stale by the time the tests start, which is why
+# with_gpu_card (and test.py's Card) re-checks and waits.
 #
 #   [ "$preset" = auto ] && preset=$(gpu_auto_preset)
 gpu_auto_preset() {
@@ -452,7 +423,7 @@ gpu_drop_card() {
 
 # Run a GPU-bound command holding a whole card:
 #
-#   with_gpu_card "$(gpu_backend_of_preset "$test_preset")" ctest --preset ...
+#   with_gpu_card "$(gpu_backend_of_preset "$preset")" <command> ...
 #
 # Waits, polling every GPU_POLL_SECONDS, while another run holds the card.
 # Then, holding it, waits while the card's VRAM is at or above
@@ -558,7 +529,7 @@ find_venv() {
 #   init_submodules <checkout>
 #
 # `git worktree add` gives a new checkout the gitlink and an EMPTY directory,
-# and a .claude/worktrees/ checkout gets no setup step -- so the C++ entry
+# and a .claude/worktrees/ checkout gets no setup step -- so the build entry
 # points call this before configuring instead of relying on whoever made the
 # worktree to remember. Lazy on purpose: initialising in every worktree would
 # clone into docs- and Python-only checkouts too, and a worktree with an
