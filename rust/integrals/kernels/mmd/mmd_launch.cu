@@ -1,9 +1,8 @@
 // The device half of mmd: each class's records formed on the device from the
 // basis's shells and the class's shell pairs, in the order the host enumerates
 // them (shell pair, then bra primitive, then ket primitive), every field
-// written once, then each record's Schwarz bound through the generated
-// pair_bound<la, lb> (kernels/pair_bound/) and its dressed bound, as stored
-// and swapped, through the generated record_bound<la, lb>
+// written once, then each record's dressed Schwarz bound, as stored and
+// swapped, through the generated record_bound<la, lb>
 // (kernels/record_bound/). Each class is its own unit of this library:
 // launching a specialization another TU defines wants relocatable device code
 // under nvcc. One source for both backends -- nvcc under CUDA, clang -x hip
@@ -41,7 +40,6 @@
 
 #include <runtime.h>
 
-#include "mmd/kernels/pair_bound/pair_bound.h"
 #include "mmd/kernels/record_bound/record_bound.h"
 
 // The C structs' layout, which fb-integrals-sys asserts with the same numbers:
@@ -147,19 +145,11 @@ __global__ void mmd_records_kernel(const int32_t n_rec, const fb_primitive_pair_
   out.rank_b[k] = src.rank[b];
 }
 
-// The largest momentum each emitted table covers, its own limit rather than the
-// tree's kMaxAngularMomentum: the two come from different emitters, so each
+// The largest momentum the emitted table covers, its own limit rather than the
+// tree's kMaxAngularMomentum: the two come from different emitters, so the
 // launcher reads its own, and the header exports it.
-constexpr int32_t kPairBoundMaxL =
-    static_cast<int32_t>(std::extent_v<decltype(pair_bound_kernels), 0>) - 1;
 constexpr int32_t kRecordBoundMaxL =
     static_cast<int32_t>(std::extent_v<decltype(record_bound_kernels), 0>) - 1;
-
-static_assert(std::extent_v<decltype(pair_bound_kernels), 1> == kPairBoundMaxL + 1,
-              "kernels/pair_bound's [la][lb] table is not square: rerun "
-              "tools/emit/one_electron_kernels.py --out-root");
-static_assert(kPairBoundMaxL == FB_PAIR_BOUND_MAX_MOMENTUM,
-              "kernels/pair_bound's table and FB_PAIR_BOUND_MAX_MOMENTUM disagree");
 
 static_assert(std::extent_v<decltype(record_bound_kernels), 1> == kRecordBoundMaxL + 1,
               "kernels/record_bound's [la][lb] table is not square: rerun "
@@ -188,20 +178,6 @@ extern "C" fb_launch_status fb_mmd_records(const wwr_stream stream, const int32_
   // The C ABI's stream is the runtime's, behind a void *.
   mmd_records_kernel<<<mmd_record_blocks(n_rec), free_breakfast::kFourWarps, 0,
                        static_cast<wwr::wwrStream_t>(stream)>>>(n_rec, *src, *out);
-  return last_launch_status();
-}
-
-extern "C" fb_launch_status fb_mmd_bound(const wwr_stream stream, const int32_t la,
-                                         const int32_t lb, const int32_t n_rec, const double *zeta,
-                                         double *bound) {
-  if (n_rec < 1 || zeta == nullptr || bound == nullptr) {
-    return FB_LAUNCH_INVALID_ARGUMENT;
-  }
-  if (la < 0 || lb < la || lb > kPairBoundMaxL) {
-    return FB_LAUNCH_UNSUPPORTED;
-  }
-  pair_bound_kernels[la][lb]<<<mmd_record_blocks(n_rec), free_breakfast::kFourWarps, 0,
-                               static_cast<wwr::wwrStream_t>(stream)>>>(n_rec, zeta, bound);
   return last_launch_status();
 }
 

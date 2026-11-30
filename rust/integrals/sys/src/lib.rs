@@ -13,16 +13,16 @@
 //! |---|---|
 //! | `PrimitivePairClassView`, `PrimitivePairSource`, `PrimitivePairRecords` | [`fb_primitive_pair_class_view`], [`fb_primitive_pair_source`], [`fb_primitive_pair_records`], `#[repr(C)]`, by pointer |
 //! | `mmd_order(stream, n_rec, src, key, key_alt, perm, perm_alt)`, each class sorted into descending ζ | nothing: the records stay in enumeration order, which no reader here needs changed |
-//! | `mmd_records(stream, n_rec, src, perm, out)`, `mmd_bound` | [`fb_mmd_records`]`(stream, n_rec, src, out)`, record r the host's record r; [`fb_mmd_bound`]; the safe call is [`mmd_records`] |
+//! | `mmd_records(stream, n_rec, src, perm, out)` | [`fb_mmd_records`]`(stream, n_rec, src, out)`, record r the host's record r; the safe call is [`mmd_records`] |
+//! | `mmd_bound`, the undressed Schwarz bound | nothing: no reader here wanted it, and its launcher and `pair_bound` units are not carried |
 //! | `ordered_pair_bound` | [`fb_ordered_pair_bound`]; the safe call is [`record_bound`] |
 //! | `overlap_class`, `kinetic_class`, `potential_en_class` and `NucleiView` (`src/molecule`) | nothing: the v0.0.4 layer forms S, T and V on the host (`fb-integrals-host`), and the forked launchers nothing called are not carried |
-//! | `kPairBoundMaxMomentum`, `kRecordBoundMaxMomentum` | [`FB_PAIR_BOUND_MAX_MOMENTUM`], [`FB_RECORD_BOUND_MAX_MOMENTUM`] |
-//! | `metric_class` (`src/integrals/eri/density_fitting/metric`) | [`fb_metric_class`], the records and pairs as field segments, as there, with no safe call: the v0.0.4 layer forms the metric on the host |
+//! | `kRecordBoundMaxMomentum` | [`FB_RECORD_BOUND_MAX_MOMENTUM`] |
+//! | `metric_class` (`src/integrals/eri/density_fitting/metric`), `kMetricMaxMomentum`, `kMetricRecordFields`, `kMetricPairFields` | nothing: the v0.0.4 layer forms the metric on the host (`fb-integrals-host`), and its launcher and units are not carried |
 //! | `three_center_class(stream, la, lb, lp, n_bra_rec, bra, …)`, `three_center_symmetrize` (`.../three_center`) | nothing: the square tensor is not built (#1721), and its kernels and launchers are not carried (#1725) |
-//! | nothing: the C++ (mn\|P) is square | [`fb_three_center_packed_class`], rust/'s own launcher over FelizJueves's packed spherical-aux `speri3<la, lb, lP>` units, each cell's block at its destination column, the aux index already spherical, and [`FB_THREE_CENTER_PACKED_CELL_FIELDS`], with no safe call |
-//! | nothing: the C++ (mn\|P) is Cartesian in the bra | [`fb_three_center_spherical_class`], the same launcher over FelizJueves's fully spherical `ssperi3<la, lb, lP>` (#745), each cell's (μν\|Q) block spherical in all three indices; the safe call is [`three_center_spherical_class`] |
-//! | `kMetricMaxMomentum`, `kThreeCenterMaxMomentum`, `kThreeCenterAuxMaxMomentum` | [`FB_METRIC_MAX_MOMENTUM`], [`FB_THREE_CENTER_MAX_MOMENTUM`], [`FB_THREE_CENTER_AUX_MAX_MOMENTUM`] |
-//! | `kMetricRecordFields`, `kMetricPairFields`, `kThreeCenterAuxFields` | [`FB_METRIC_RECORD_FIELDS`], [`FB_METRIC_PAIR_FIELDS`], [`FB_THREE_CENTER_AUX_FIELDS`], for a safe layer to size its segments by; `kThreeCenterCellFields`, the square cell's, has nothing (#1725) |
+//! | nothing: the C++ (mn\|P) is square and Cartesian in the bra | [`fb_three_center_spherical_class`], rust/'s own launcher over FelizJueves's packed, fully spherical `ssperi3<la, lb, lP>` (#745), each cell's (μν\|Q) block at its destination column, spherical in all three indices, and [`FB_THREE_CENTER_PACKED_CELL_FIELDS`]; the safe call is [`three_center_spherical_class`] |
+//! | `kThreeCenterMaxMomentum`, `kThreeCenterAuxMaxMomentum` | [`FB_THREE_CENTER_MAX_MOMENTUM`], [`FB_THREE_CENTER_AUX_MAX_MOMENTUM`] |
+//! | `kThreeCenterAuxFields` | [`FB_THREE_CENTER_AUX_FIELDS`], for the safe layer to size its segments by; `kThreeCenterCellFields`, the square cell's, has nothing (#1725) |
 //! | `kThreeCenterBraFields`, the packed bra records' segment count | nothing: the bra records cross as a class view, a field per pointer |
 //! | `wwrErrorInvalidValue` for a refusal | [`FB_LAUNCH_INVALID_ARGUMENT`] (a count, a null pointer, a short workspace) or [`FB_LAUNCH_UNSUPPORTED`] (no kernel for the class) |
 //! | nothing: the C++ tree compiles its kernels into the binary | [`check_library`], the library's [`fb_integrals_abi_version`] and [`fb_integrals_backend`] against the bindings' |
@@ -54,11 +54,10 @@
 //!   through [`fb_packed_gather`], each column's row and column checked
 //!   inside the matrix.
 //!
-//! The launchers with no safe call are the old layer's, whose task
-//! builders were deleted with it (#1874). Under `tests/`, through their
-//! bindings, the metric and packed
-//! three-center ones are launched on one s class each against its closed
-//! form; [`fb_mmd_bound`] is held only to its refusals, never launched.
+//! Every launcher here has a safe call; `tests/mmd.rs` also holds the mmd
+//! launchers' refusals raw. The old layer's launchers that had none (the
+//! metric's, the packed spherical-aux three-center one's and the undressed
+//! bound's) were removed with their units (#2027).
 
 #![allow(non_camel_case_types, reason = "the C header's names, kept as written")]
 
@@ -119,7 +118,7 @@ const _: () = {
 };
 
 /// A launch status as a [`Status`] naming the wrapper and the class by its
-/// momenta, `fb_metric_class (2, 3)`, or the wrapper alone when `momenta`
+/// momenta, `fb_ordered_pair_bound (2, 3)`, or the wrapper alone when `momenta`
 /// is empty, as [`fb_core_gpu::device::launch_status`] maps it, at the safe
 /// call's caller.
 #[track_caller]

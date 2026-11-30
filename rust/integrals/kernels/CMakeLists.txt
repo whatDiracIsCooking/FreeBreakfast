@@ -1,23 +1,22 @@
 # libfb_integrals_kernels.so: the integrals launch wrappers rust/ has forked
-# from src/integrals -- mmd's records, bound and dressed bound, density
-# fitting's metric, rust/'s own packed three-center integrals (the
-# spherical-aux speri3 and the fully spherical ssperi3) and the gather over
-# density fitting's
-# packed shell-pair map, with no C++ launcher behind them -- with the
-# FelizJueves units they launch, one shared object with its own device link,
-# which fb-integrals-sys (../sys) links (docs/gpu_layer.md, "Build"). Built
+# from src/integrals -- mmd's records and dressed bound, rust/'s own packed
+# three-center integrals (the fully spherical ssperi3) and the gather over
+# density fitting's packed shell-pair map, with no C++ launcher behind them
+# -- with the FelizJueves units they launch, one shared object with its own
+# device link, which fb-integrals-sys (../sys) links (docs/gpu_layer.md,
+# "Build"). Built
 # from these forked sources, rust/device_headers and FelizJueves's include/
 # alone: nothing under src/ is compiled or included.
 #
-# The emitted units (mmd/kernels/, eri/density_fitting/metric/kernels/,
-# eri/density_fitting/three_center/{packed,spherical}/kernels/, and shared/'s
-# Boys routine) are tools/emit/one_electron_kernels.py's,
-# tools/emit/exchange_kernels.py's, tools/emit/df_kernels.py's and
-# tools/emit/packed_three_center_kernels.py's, copied here byte for byte
-# (README.md, "Build and test").
+# The emitted units (mmd/kernels/record_bound/,
+# eri/density_fitting/three_center/spherical/kernels/, and shared/'s Boys
+# routine) are tools/emit/exchange_kernels.py's,
+# tools/emit/packed_three_center_kernels.py's and
+# tools/emit/one_electron_kernels.py's, copied here byte for byte (README.md,
+# "Build and test").
 #
-# The packed three-center patterns are relative, to fit 80 columns: GLOB reads
-# it from this directory and returns absolute paths, as for the rest.
+# The three-center pattern is relative, to fit 80 columns: GLOB reads it from
+# this directory and returns absolute paths, as for the rest.
 #
 # Linked: wwr::device PRIVATE for runtime.h and WWR_WARP_SIZE; the C ABI's
 # runtime_api library PRIVATE for wwr_get_last_error(). No other kernel
@@ -26,16 +25,12 @@
 # one, as in ../../recipes/kernels, so the launches here and that query read
 # the same per-thread error.
 file(GLOB _fb_integrals_units CONFIGURE_DEPENDS
-     ${CMAKE_CURRENT_SOURCE_DIR}/mmd/kernels/pair_bound/*.cu
      ${CMAKE_CURRENT_SOURCE_DIR}/mmd/kernels/record_bound/*.cu
-     ${CMAKE_CURRENT_SOURCE_DIR}/eri/density_fitting/metric/kernels/*.cu
-     eri/density_fitting/three_center/packed/kernels/*.cu
      eri/density_fitting/three_center/spherical/kernels/*.cu
 )
 set(_fb_integrals_sources
     abi.cu
     mmd/mmd_launch.cu
-    eri/density_fitting/metric/metric_launch.cu
     eri/density_fitting/three_center/three_center_launch.cu
     eri/density_fitting/packed/packed_launch.cu
     ${_fb_integrals_units}

@@ -170,15 +170,16 @@ fn a_stale_version_or_an_unnamed_function_fails() {
         module: "integrals".to_owned(),
         functions: [
             "fb_mmd_records",
-            "fb_mmd_bound",
-            "fb_metric_class",
+            "fb_ordered_pair_bound",
+            "fb_packed_gather",
             "fb_integrals_backend",
         ]
         .map(str::to_owned)
         .to_vec(),
         abi_version: Some("5".to_owned()),
     };
-    let build = "`libfb_integrals_kernels.so` (`fb_mmd_*` and `fb_metric_class`)";
+    let build =
+        "`libfb_integrals_kernels.so` (`fb_mmd_*`, `fb_ordered_pair_bound` and `fb_packed_gather`)";
     assert!(
         check_libraries(
             std::slice::from_ref(&lib),
@@ -194,8 +195,12 @@ fn a_stale_version_or_an_unnamed_function_fails() {
     );
     assert_eq!(failures.len(), 3, "{failures:#?}");
     assert!(failures[0].contains("is 5"), "{}", failures[0]);
-    assert!(failures[1].contains("fb_mmd_bound"), "{}", failures[1]);
-    assert!(failures[2].contains("fb_metric_class"), "{}", failures[2]);
+    assert!(
+        failures[1].contains("fb_ordered_pair_bound"),
+        "{}",
+        failures[1]
+    );
+    assert!(failures[2].contains("fb_packed_gather"), "{}", failures[2]);
 }
 
 /// The name of the function enclosing byte `at` of `code`: the last

@@ -125,12 +125,13 @@ only in review. Each library exports two entries,
 `fb_<module>_abi_version()` and `fb_<module>_backend()`, defined in its
 `kernels/abi.cu`: the first returns the `FB_<MODULE>_ABI_VERSION` its C
 header defines, bumped by hand with any change to a declaration the header
-reaches (`FB_RECIPES_ABI_VERSION` is 8, bumped as the inverse square root,
+reaches (`FB_RECIPES_ABI_VERSION` is 9, bumped as the inverse square root,
 the symmetrization, the Cholesky diagonal tile and the DIIS solve joined the
 merge sort, then as the inverse square root took its floor's factor from the
 device, then as the triangular solve's diagonal block joined, then as the
-merge sort and that block's `float` entry left, which nothing called;
-`FB_INTEGRALS_ABI_VERSION` is 14, bumped as the kinetic and
+merge sort and that block's `float` entry left, which nothing called, then
+as the average `(A + Aᵀ)/2`'s launcher left, which nothing called;
+`FB_INTEGRALS_ABI_VERSION` is 15, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
 order left (`fb_mmd_order` and its query removed, `fb_mmd_records` taking
@@ -146,7 +147,9 @@ library would overrun, then as the fully spherical
 `fb_three_center_spherical_class` joined, then as the conventional ERI's
 launchers, dense and packed, and density fitting's pack left, then as the
 overlap, kinetic and nuclear-attraction wrappers and `fb_nuclei_view` left,
-which nothing called;
+which nothing called, then as the metric's launcher, the packed
+spherical-aux three-center one (`speri3`'s) and the undressed Schwarz
+bound's left, which nothing called;
 `FB_LOCALIZATION_ABI_VERSION` is 1, the Pipek-Mezey launchers; `fb-doc-check`'s
 `doc_lists.rs` holds these numbers to the headers). The bump is held:
 `devtools/rust-bindings.py` records in each module's bindings, beside the
@@ -263,12 +266,12 @@ in `clippy.toml`, and no site allows it.
 ## From bridge to C ABI
 
 What changes when a C++ bridge header is forked into `rust/` as the C header
-the bindings are generated from. The forked `mmd.h`, `metric.h`
+the bindings are generated from. The forked `mmd.h`
 and `trsm.h` follow this table:
 
 | The C++ tree's bridge | The forked C header |
 |---|---|
-| `namespace free_breakfast::device { wwrError_t mmd_bound(...) }` | `extern "C" fb_launch_status fb_mmd_bound(...)`, the module's name as the prefix |
+| `namespace free_breakfast::device { wwrError_t mmd_records(...) }` | `extern "C" fb_launch_status fb_mmd_records(...)`, the module's name as the prefix |
 | `wwr::wwrStream_t`, a vendor type behind a wwr alias | `wwr_stream`, the C ABI's `void *`, which Rust already holds for every stream |
 | `wwr::wwrError_t`, the vendor's error enum | `fb_launch_status`, "Statuses" below |
 | `const PrimitivePairClassView &` | `const fb_primitive_pair_class_view *` |
@@ -342,8 +345,8 @@ to an integer at the call.
 `static_assert` their table's extent against a constant in the bridge
 (`kPairBoundMaxMomentum`, `kRecordBoundMaxMomentum`), because a host module
 unit cannot include the `.cu`'s table. The forked C headers export it
-instead (`FB_PAIR_BOUND_MAX_MOMENTUM`, `FB_RECORD_BOUND_MAX_MOMENTUM`,
-`FB_METRIC_MAX_MOMENTUM`), each `.cu` asserts it against its table, the
+instead (`FB_RECORD_BOUND_MAX_MOMENTUM`, `FB_THREE_CENTER_MAX_MOMENTUM`,
+`FB_THREE_CENTER_AUX_MAX_MOMENTUM`), each `.cu` asserts it against its table, the
 bindings carry it as a Rust `const`, and the safe wrapper can refuse an
 unsupported momentum before the call, at tier 2, with the same number the
 kernel was built from.
@@ -811,15 +814,15 @@ because nvcc accepts code that `clang -x hip` rejects.
 **One shared object per module.** `rust/<module>/kernels/` builds
 `libfb_<module>_kernels.so` at `<build>/<module>/kernels`:
 `libfb_recipes_kernels.so` (the inverse square root, the
-symmetrization, the Cholesky diagonal tile, the DIIS solve and the
+triangle mirror, the Cholesky diagonal tile, the DIIS solve and the
 triangular solve's diagonal block:
-`fb_inverse_sqrt`, `fb_symmetrize`, `fb_mirror_triangle`,
+`fb_inverse_sqrt`, `fb_mirror_triangle`,
 `fb_cholesky_diagonal`, `fb_diis_solve` and `fb_trsm_diagonal_f64`) and `libfb_integrals_kernels.so` (the
-primitive-pair records, density fitting's metric and packed three-center integrals,
-the bra Cartesian or spherical, and density fitting's gather over the
-packed shell-pair map: `fb_mmd_*`,
-`fb_ordered_pair_bound`, `fb_metric_class`, `fb_three_center_packed_class`,
-`fb_three_center_spherical_class` and `fb_packed_gather`) and
+primitive-pair records and their dressed bound, density fitting's fully
+spherical packed three-center integrals, and density fitting's gather over
+the packed shell-pair map: `fb_mmd_records`,
+`fb_ordered_pair_bound`, `fb_three_center_spherical_class` and
+`fb_packed_gather`) and
 `libfb_localization_kernels.so` (Pipek-Mezey's populations, pair angles,
 rotations, functional and identity: `fb_pm_*`) today, each beside
 its two ABI entries; `fb-doc-check`'s `doc_lists.rs` fails a function a
@@ -880,8 +883,8 @@ exists": a kernel the C++ tree lacks too is added to `rust/` alone) has no
 C++ twin to agree with: its generator writes `rust/` alone, by default,
 and its own test emits it again under another root and compares byte for
 byte. The packed three-center integrals' units,
-`tools/emit/packed_three_center_kernels.py`'s (`speri3`, and FelizJueves
-#745's fully spherical `ssperi3`), are the one such family.
+`tools/emit/packed_three_center_kernels.py`'s (FelizJueves #745's fully
+spherical `ssperi3`), are the one such family.
 
 **FelizJueves can emit part of the wrappers.** Its header already names the
 block a unit was sized for and emits the dispatch table, and for a
