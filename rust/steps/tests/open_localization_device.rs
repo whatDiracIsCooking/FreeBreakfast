@@ -130,10 +130,9 @@ fn config(case: &Value, exponent: i32) -> Config {
     );
     let mut config = Config::parse(&text, dir).unwrap();
     config.scf = Some(ScfTable::default());
-    config.localization = Some(LocalizationTable {
-        exponent,
-        ..LocalizationTable::default()
-    });
+    let mut localization = LocalizationTable::default();
+    localization.exponent = exponent;
+    config.localization = Some(localization);
     config.resources.nan_fill = true;
     config
 }

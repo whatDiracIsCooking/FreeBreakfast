@@ -2,7 +2,8 @@
 //! counts on gly10 in cc-pVDZ / cc-pVDZ-JKFIT against the prototype's,
 //! the dry budget's exact bytes from them, the orthogonalizer's scratch
 //! apart from every step unordered with it, the config's refusals (an
-//! unknown key and an impossible multiplicity naming the file and the
+//! unknown key, an impossible multiplicity and a value of an optional
+//! table out of range naming the file and the
 //! line), a relative basis path read against the config's directory, an
 //! open shell set up and its SCF's budget exact, a closed-shell
 //! ion's budget the neutral's, `[guess] from` budgeted as the SAD guess
@@ -443,6 +444,53 @@ fn a_guess_from_refusals_name_the_key_the_file_and_the_line() {
         let at = format!("{}:{line}: [guess] ", path.display());
         assert!(error.message.starts_with(&at), "{name}: {}", error.message);
         assert!(error.message.contains(needle), "{name}: {}", error.message);
+    }
+}
+
+/// Setup refuses a value of `[eri]`, `[scf]` or `[localization]` out of
+/// range, each refusal naming the file and its table's line, whatever line
+/// the key is on.
+#[test]
+fn an_optional_tables_refusal_names_the_file_and_the_tables_line() {
+    let water = "[molecule]\nxyz = \"@data/h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
+    let eri = "[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+    for (name, tables, line, kind, needle) in [
+        (
+            "eri_ring.toml",
+            format!("{eri}ring = 3\n"),
+            5,
+            ErrorKind::InvalidConfig,
+            "[eri] ring = 3",
+        ),
+        (
+            "scf_iterations.toml",
+            format!("{eri}[scf]\n\nmax_iterations = 0\n"),
+            7,
+            ErrorKind::InvalidConfig,
+            "[scf] max_iterations is at least 1",
+        ),
+        (
+            "localization_exponent.toml",
+            format!("{eri}[scf]\n[localization]\nmax_sweeps = 9\nexponent = 3\n"),
+            8,
+            ErrorKind::InvalidConfig,
+            "[localization] exponent is 3",
+        ),
+        (
+            "localization_ibo.toml",
+            format!("{eri}[scf]\n[localization]\nmode = \"ibo\"\n"),
+            8,
+            ErrorKind::Unsupported,
+            "[localization] mode = \"ibo\"",
+        ),
+    ] {
+        let (path, config) = read_config(name, &format!("{water}{tables}"));
+        let Err(error) = MainBus::setup(config.unwrap(), Backing::Dry) else {
+            panic!("{name}: refused");
+        };
+        assert_eq!(error.kind, kind, "{name}: {}", error.message);
+        let at = format!("{}:{line}: {needle}", path.display());
+        assert!(error.message.starts_with(&at), "{name}: {}", error.message);
     }
 }
 

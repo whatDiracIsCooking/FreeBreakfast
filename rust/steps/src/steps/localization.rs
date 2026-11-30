@@ -456,8 +456,7 @@ impl Step<MainBus> for LocalizationStep {
     }
 
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<LocalizationOutput> {
-        let options = table::<Self, _>(shared.config.localization.as_ref())?;
-        options.check()?;
+        table::<Self, _>(shared.config.localization.as_ref())?;
         let dims = &shared.dims;
         check_dims(dims)?;
         let n = dims.n_ao;

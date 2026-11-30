@@ -10,18 +10,17 @@
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
-use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
+use fb_integrals::df_eri::EriManager;
 
 use crate::bus::{Dims, MainBus, Shared};
 use crate::steps::metric::MetricStep;
 use crate::steps::{lock_eri_and_every_gpu, table};
 
 /// The `eri` step: all-GPU, reading the metric, with the [`EriManager`] as
-/// its `Output`. Its `mem_budget` reads `[eri]`'s keys, refuses a ring
-/// that is neither 1 nor 2, a threshold that is not a finite number at
-/// least 0 and a `mem_per_gpu` under [`EriStep::least_mem_per_gpu`],
-/// allocates all of the manager ([`EriManager::new`]) and declares the
-/// manager's lock and every GPU's. Its `run` hands the manager the metric
+/// its `Output`. Its `mem_budget` reads `[eri]`'s keys, which setup has
+/// checked ([`EriTable`](crate::EriTable)), allocates all of the manager
+/// ([`EriManager::new`]) and declares the manager's lock and every
+/// GPU's. Its `run` hands the manager the metric
 /// and the aux basis: [`EriManager::build`] factors the metric on every
 /// GPU and builds the fitted tensor B, and that page is the build's spec.
 /// One stream per buffer of the build's ring.
@@ -38,7 +37,7 @@ impl EriStep {
     /// The least `[eri] mem_per_gpu` holds a batch at, bytes: the build's
     /// ring at a width of one pair, or a J/K pass's ring at aux batches of
     /// one row, whichever is larger ([`EriManager::least_mem_per_gpu`]). A
-    /// byte under it, the plan is refused.
+    /// byte under it, setup refuses the config.
     #[must_use]
     pub fn least_mem_per_gpu(d: &Dims, ring: usize) -> u64 {
         EriManager::least_mem_per_gpu(&d.eri, densities(d), ring)
@@ -63,34 +62,14 @@ impl Step<MainBus> for EriStep {
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<EriManager> {
         let d = &shared.dims;
         let table = table::<Self, _>(shared.config.eri.as_ref())?;
-        let depth = table.ring;
-        if !(1..=2).contains(&depth) {
-            return Err(Error::config(format!(
-                "[eri] ring = {depth}, which is neither 1 nor 2"
-            )));
-        }
-        let threshold = table.schwarz_threshold;
-        if !(threshold >= 0.0 && threshold.is_finite()) {
-            return Err(Error::config(format!(
-                "[eri] schwarz_threshold = {threshold}, which is not a finite number at least 0"
-            )));
-        }
         // Unset: the buffer's batches within the default limit, and the
         // resident rows from what each GPU's cap leaves.
-        let limit = table.mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU);
-        let needs = EriStep::least_mem_per_gpu(d, depth);
-        if needs > limit {
-            return Err(Error::config(format!(
-                "[eri] mem_per_gpu = {limit} holds no batch: the ring at a width of one pair \
-                 and a J/K pass at one aux row need {needs} bytes"
-            )));
-        }
         let manager = EriManager::new(
             &d.eri,
             densities(d),
-            depth,
+            table.ring,
             table.mem_per_gpu,
-            threshold,
+            table.schwarz_threshold,
             budget,
         );
         lock_eri_and_every_gpu(budget);

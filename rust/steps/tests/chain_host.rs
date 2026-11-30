@@ -67,7 +67,7 @@ fn the_scf_without_the_eri_is_refused() {
     );
 }
 
-/// Each `[scf]` key out of range is refused in budget mode, naming it.
+/// Each `[scf]` key out of range is refused at setup, naming it.
 #[test]
 fn scf_options_out_of_range_are_refused() {
     type Set = fn(&mut ScfTable);
