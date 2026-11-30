@@ -17,7 +17,9 @@
 //! never names [`pool`]. The metric and V start from the Boys function,
 //! `boys`, a private module: the C++ tree's `eval_boys` with its
 //! coefficients, which `gen_boys_series.py` beside the crate's manifest
-//! copies from the kernels' `eval_boys_M.h`.
+//! copies from the kernels' `eval_boys_M.h`. What the four share around
+//! their block maths, the shells grouped by center and the rayon drivers
+//! over the triangle, is `shells`, another private module.
 
 #![forbid(unsafe_code)]
 
@@ -43,5 +45,6 @@ mod boys;
 pub mod df_metric;
 pub mod pool;
 pub mod s_overlap;
+mod shells;
 pub mod t_kinetic;
 pub mod v_potential_en;

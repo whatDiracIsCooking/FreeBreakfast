@@ -59,10 +59,12 @@
 
 use std::f64::consts::PI;
 
+use crate::shells::{
+    ShellData, centers, harmonic_sum, mu_min, norm2, obara_saika, per_center, via_cartesian,
+};
 use contracts::debug_requires;
-use fb_basis::{BasisSet, Shell, SolidHarmonics, to_spherical};
-use fb_core::primitives::{lower_index, split_rows};
-use rayon::prelude::*;
+use fb_basis::{BasisSet, Shell, SolidHarmonics};
+use fb_core::primitives::lower_index;
 
 /// Whether a primitive pair of total momentum `order`, `r2` apart squared,
 /// is negligible: `mu r²` at least `40 + 4 (order + 2)`. Given a pair of
@@ -79,83 +81,19 @@ fn is_negligible(mu: f64, r2: f64, order: usize) -> bool {
     mu * r2 >= 40.0 + 4.0 * (order + 2) as f64
 }
 
-/// One shell as the direct route reads it, the pair-independent factors
-/// computed once.
-struct ShellData {
-    /// The angular momentum.
-    l: usize,
-    /// The center, in bohr.
-    center: [f64; 3],
-    /// The shell's first spherical function.
-    row0: usize,
-    /// Each primitive's exponent `a` and `c / (2a)^l`: its coefficient
-    /// with Hobson's `1 / (2a)^l` folded in.
-    primitives: Vec<(f64, f64)>,
-    /// The smallest exponent.
-    min_exponent: f64,
+/// Whether every primitive pair of two shells `r2` apart squared is
+/// negligible: [`is_negligible`] at their smallest `mu`.
+fn pair_is_negligible(a: &ShellData, b: &ShellData, r2: f64) -> bool {
+    is_negligible(mu_min(a, b), r2, a.l + b.l)
 }
 
-impl ShellData {
-    /// Shell `index` of `basis`.
-    fn new(basis: &BasisSet, index: usize) -> ShellData {
-        let shell = &basis.shells()[index];
-        let l = shell.angular_momentum();
-        let c = shell.center();
-        let primitives: Vec<(f64, f64)> = shell
-            .primitives()
-            .iter()
-            .map(|p| (p.exponent, p.coefficient / (2.0 * p.exponent).powi(l)))
-            .collect();
-        ShellData {
-            l: l as usize,
-            center: [c.x, c.y, c.z],
-            row0: basis.ao_offset_sphe(index as u32) as usize,
-            min_exponent: primitives.iter().fold(f64::INFINITY, |m, p| m.min(p.0)),
-            primitives,
-        }
-    }
-
-    /// The spherical function count.
-    fn nsph(&self) -> usize {
-        2 * self.l + 1
-    }
+/// A primitive's weight `c / (2a)^l`: its coefficient with Hobson's
+/// `1 / (2a)^l` folded in.
+fn hobson(a: f64, c: f64, l: i32) -> f64 {
+    c / (2.0 * a).powi(l)
 }
 
-/// The smallest `mu` of a pair of shells.
-fn mu_min(a: &ShellData, b: &ShellData) -> f64 {
-    a.min_exponent * b.min_exponent / (a.min_exponent + b.min_exponent)
-}
-
-/// A run of consecutive shells on one center, an atom's: its shells and
-/// its spherical functions.
-struct Center {
-    /// The shells.
-    shells: std::ops::Range<usize>,
-    /// The spherical functions, the rows of `T` the center owns.
-    rows: std::ops::Range<usize>,
-}
-
-/// The shells of `data` grouped into [`Center`]s, in order.
-fn centers(data: &[ShellData], n: usize) -> Vec<Center> {
-    let mut out: Vec<Center> = Vec::new();
-    for (index, shell) in data.iter().enumerate() {
-        match out.last_mut() {
-            Some(last) if data[last.shells.start].center == shell.center => {
-                last.shells.end = index + 1;
-            }
-            _ => out.push(Center {
-                shells: index..index + 1,
-                rows: shell.row0..n,
-            }),
-        }
-    }
-    for i in 1..out.len() {
-        out[i - 1].rows.end = out[i].rows.start;
-    }
-    out
-}
-
-/// What a block is built in: a few hundred doubles at i, one per task.
+/// What a block is built in: a few hundred doubles at i, one per rayon job.
 struct Scratch {
     /// `h_t` of the three axes, `t <= la + lb + 2`, at `axis * (d + 2) + t`.
     h: Vec<f64>,
@@ -180,28 +118,6 @@ impl Scratch {
     }
 }
 
-/// `top`, the sum of a shell pair of total momentum `d - 1`, contracted
-/// with the two harmonics into the spherical block `out`, `nsph_a` rows by
-/// `nsph_b` columns at `ia * nsph_b + ib`.
-fn contract(top: &[f64], d: usize, va: &SolidHarmonics, vb: &SolidHarmonics, out: &mut [f64]) {
-    let sign = if vb.l().is_multiple_of(2) { 1.0 } else { -1.0 };
-    let nsb = vb.nsph();
-    for (ia, row) in out[..va.nsph() * nsb].chunks_exact_mut(nsb).enumerate() {
-        let column_a = va.column(ia);
-        for (jb, value) in row.iter_mut().enumerate() {
-            let mut sum = 0.0;
-            for ta in column_a {
-                let mut inner = 0.0;
-                for tb in vb.column(jb) {
-                    inner = tb.c.mul_add(top[(ta.t + tb.t) * d + ta.u + tb.u], inner);
-                }
-                sum += ta.c * inner;
-            }
-            *value = sign * sum;
-        }
-    }
-}
-
 /// The spherical block `<a|T|b>` of two shells `r = A - B` apart with no
 /// Cartesian integral formed, into `scratch.out`: the module's "Directly
 /// spherical". Negligible primitive pairs are skipped; the shell pair is
@@ -218,7 +134,7 @@ fn block(
     let order = a.l + b.l;
     let d = order + 1;
     let dh = d + 2;
-    let r2 = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
+    let r2 = norm2(r);
     if order == 0 {
         let mut t = 0.0;
         for &(ax, wa) in &a.primitives {
@@ -269,7 +185,8 @@ fn block(
             }
         }
     }
-    contract(top, d, va, vb, out);
+    let sign = if b.l.is_multiple_of(2) { 1.0 } else { -1.0 };
+    harmonic_sum(va, vb, sign, |t, u| top[t * d + u], out);
 }
 
 /// The lower triangle of the kinetic energy `T[μ][ν] = <μ| -∇²/2 |ν>` of
@@ -304,78 +221,22 @@ pub fn kinetic(basis: &BasisSet) -> Vec<f64> {
 pub fn kinetic_into(basis: &BasisSet, t: &mut [f64]) {
     let n = basis.nao_sphe() as usize;
     let views = SolidHarmonics::through(basis);
-    let data: Vec<ShellData> = (0..basis.shells().len())
-        .map(|index| ShellData::new(basis, index))
-        .collect();
+    let data = ShellData::all(basis, hobson);
     let centers = centers(&data, n);
-    let rows_t = split_rows(t, centers.iter().map(|c| c.rows.clone()));
-
     let l_max = views.len() - 1;
-    rows_t.into_par_iter().enumerate().for_each(|(ca, rows_t)| {
-        // Each task zeroes its own rows, so a fresh buffer's pages are
-        // touched first by the thread that writes them.
-        rows_t.fill(0.0);
-        let mut scratch = Scratch::new(l_max);
-        let center_a = &centers[ca];
-        let start = lower_index(center_a.rows.start, 0);
-        let at_a = data[center_a.shells.start].center;
-        for (cb, center_b) in centers[..=ca].iter().enumerate() {
-            let at_b = data[center_b.shells.start].center;
-            let r = [at_a[0] - at_b[0], at_a[1] - at_b[1], at_a[2] - at_b[2]];
-            let r2 = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
-            for sa in center_a.shells.clone() {
-                let a = &data[sa];
-                // A center with itself: the shell pairs `b <= a`.
-                let last = if cb == ca {
-                    sa + 1
-                } else {
-                    center_b.shells.end
-                };
-                for (sb, b) in data[..last].iter().enumerate().skip(center_b.shells.start) {
-                    if is_negligible(mu_min(a, b), r2, a.l + b.l) {
-                        continue;
-                    }
-                    block(a, &views[a.l], b, &views[b.l], r, &mut scratch);
-                    let nsb = b.nsph();
-                    for ia in 0..a.nsph() {
-                        // Shells are laid out in order, so an earlier
-                        // shell's columns are all below the diagonal.
-                        let cols = if sa == sb { ia + 1 } else { nsb };
-                        let at = lower_index(a.row0 + ia, b.row0) - start;
-                        rows_t[at..at + cols]
-                            .copy_from_slice(&scratch.out[ia * nsb..ia * nsb + cols]);
-                    }
-                }
+    per_center(
+        &data,
+        &centers,
+        t,
+        || Scratch::new(l_max),
+        |scratch, _, a, b, r| {
+            if pair_is_negligible(a, b, norm2(r)) {
+                return None;
             }
-        }
-    });
-}
-
-/// The one-axis Obara-Saika overlaps `s_ij`, `i <= la`, `j <= lb`, of
-/// `x_A^i x_B^j exp(-a x_A² - b x_B²)`, at `i * (lb + 1) + j`:
-/// `s_00 = sqrt(pi / p) exp(-mu X²)`,
-/// `s_(i+1)j = X_PA s_ij + (i s_(i-1)j + j s_i(j-1)) / (2p)` and its `j`
-/// twin.
-fn obara_saika(la: usize, lb: usize, a: f64, b: f64, xa: f64, xb: f64) -> Vec<f64> {
-    let p = a + b;
-    let xp = (a * xa + b * xb) / p;
-    let (pa, pb) = (xp - xa, xp - xb);
-    let half = 0.5 / p;
-    let d = lb + 1;
-    let mut s = vec![0.0; (la + 1) * d];
-    s[0] = (PI / p).sqrt() * (-a * b / p * (xa - xb).powi(2)).exp();
-    for j in 0..lb {
-        let below = if j > 0 { s[j - 1] } else { 0.0 };
-        s[j + 1] = pb * s[j] + half * j as f64 * below;
-    }
-    for i in 0..la {
-        for j in 0..=lb {
-            let down_i = if i > 0 { s[(i - 1) * d + j] } else { 0.0 };
-            let down_j = if j > 0 { s[i * d + j - 1] } else { 0.0 };
-            s[(i + 1) * d + j] = pa * s[i * d + j] + half * (i as f64 * down_i + j as f64 * down_j);
-        }
-    }
-    s
+            block(a, &views[a.l], b, &views[b.l], r, scratch);
+            Some((&scratch.out[..], 1.0))
+        },
+    );
 }
 
 /// The one-axis kinetic integrals `t_ij = <i| -d²/dx² / 2 |j>`, `i <= la`,
@@ -433,73 +294,24 @@ fn cartesian_block(a: &Shell, va: &SolidHarmonics, b: &Shell, vb: &SolidHarmonic
 /// rounding. One rayon task per shell.
 #[must_use]
 pub fn kinetic_via_cartesian(basis: &BasisSet) -> Vec<f64> {
-    let n = basis.nao_sphe() as usize;
-    let shells = basis.shells();
     let views = SolidHarmonics::through(basis);
-    let row0 = |shell: usize| {
-        if shell == shells.len() {
-            n
-        } else {
-            basis.ao_offset_sphe(shell as u32) as usize
-        }
-    };
-    let mut t = vec![0.0; lower_index(n, 0)];
-    let rows = split_rows(&mut t, (0..shells.len()).map(|i| row0(i)..row0(i + 1)));
-
-    rows.into_par_iter().enumerate().for_each(|(sa, rows)| {
-        let a = &shells[sa];
-        let va = &views[a.angular_momentum() as usize];
-        let start = lower_index(row0(sa), 0);
-        for (sb, b) in shells[..=sa].iter().enumerate() {
-            let vb = &views[b.angular_momentum() as usize];
-            let block = to_spherical(&cartesian_block(a, va, b, vb), va, vb);
-            let nsb = vb.nsph();
-            for ia in 0..va.nsph() {
-                let cols = if sa == sb { ia + 1 } else { nsb };
-                let at = lower_index(row0(sa) + ia, row0(sb)) - start;
-                rows[at..at + cols].copy_from_slice(&block[ia * nsb..ia * nsb + cols]);
-            }
-        }
-    });
-    t
+    via_cartesian(
+        basis,
+        &views,
+        || (),
+        |(), a, va, b, vb| cartesian_block(a, va, b, vb),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fb_basis::ShellStamp;
+    use crate::shells::{count_pairs, place};
 
     /// How many of `basis`'s shell pairs `A >= B` [`kinetic`] leaves zero as
     /// negligible, and how many pairs there are.
     fn negligible_pairs(basis: &BasisSet) -> (usize, usize) {
-        let data: Vec<ShellData> = (0..basis.shells().len())
-            .map(|index| ShellData::new(basis, index))
-            .collect();
-        let negligible: usize = data
-            .par_iter()
-            .enumerate()
-            .map(|(sa, a)| {
-                data[..sa]
-                    .iter()
-                    .filter(|b| {
-                        let r2: f64 = (0..3).map(|k| (a.center[k] - b.center[k]).powi(2)).sum();
-                        is_negligible(mu_min(a, b), r2, a.l + b.l)
-                    })
-                    .count()
-            })
-            .sum();
-        (negligible, data.len() * (data.len() + 1) / 2)
-    }
-
-    /// A primitive-normalized shell placed at `at`.
-    fn place(l: i32, exponents: &[f64], coefficients: &[f64], at: [f64; 3]) -> Shell {
-        let mut center = Shell::zipped(0, &[1.0], &[1.0], Default::default()).center();
-        center.x = at[0];
-        center.y = at[1];
-        center.z = at[2];
-        ShellStamp::zipped(l, exponents, coefficients)
-            .primitive_normalized()
-            .place(center)
+        count_pairs(&ShellData::all(basis, hobson), pair_is_negligible)
     }
 
     /// Two normalized s primitives: `<a|T|b> = mu (3 - 2 mu R²) (4 a b /

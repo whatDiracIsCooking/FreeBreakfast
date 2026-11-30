@@ -74,9 +74,10 @@
 use std::f64::consts::PI;
 
 use crate::boys::{MAX_ORDER, boys};
+use crate::shells::{Center, ShellData, centers, mu_min, norm2, sub, via_cartesian};
 use contracts::debug_requires;
-use fb_basis::{BasisSet, Shell, SolidHarmonics, cartesian_powers, to_spherical};
-use fb_core::primitives::{lower_index, split_rows};
+use fb_basis::{BasisSet, Shell, SolidHarmonics, cartesian_powers};
+use fb_core::primitives::lower_index;
 use rayon::prelude::*;
 
 /// A point charge: a nucleus, at `position` in bohr, of charge `charge`
@@ -100,16 +101,6 @@ pub fn point_charges(molecule: &fb_molecule::Molecule) -> Vec<PointCharge> {
             charge: f64::from(fb_molecule::nuclear_charge(atom)),
         })
         .collect()
-}
-
-/// The squared length of `r`.
-fn norm2(r: [f64; 3]) -> f64 {
-    r[0] * r[0] + r[1] * r[1] + r[2] * r[2]
-}
-
-/// `a - b`.
-fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
 /// The harmonics of every momentum `basis` holds, by `l`.
@@ -142,60 +133,18 @@ fn is_negligible(mu: f64, r2: f64, order: usize, scale: f64) -> bool {
     mu * r2 >= 40.0 + 4.0 * order as f64 + scale.max(1.0).ln()
 }
 
-/// One shell as the integral loops read it, the pair-independent factors
-/// computed once.
-struct ShellData {
-    /// The angular momentum.
-    l: usize,
-    /// The center, in bohr.
-    center: [f64; 3],
-    /// The shell's first spherical function.
-    row0: usize,
-    /// Each primitive's exponent and coefficient.
-    primitives: Vec<(f64, f64)>,
-    /// Each primitive's exponent's place in its [`Center`]'s distinct
-    /// exponents; set by [`centers`].
-    places: Vec<usize>,
-    /// The smallest exponent.
-    min_exponent: f64,
-    /// The largest `|c|`.
-    max_coefficient: f64,
-}
-
-impl ShellData {
-    /// Shell `index` of `basis`.
-    fn new(basis: &BasisSet, index: usize) -> ShellData {
-        let shell = &basis.shells()[index];
-        let c = shell.center();
-        let primitives: Vec<(f64, f64)> = shell
-            .primitives()
-            .iter()
-            .map(|p| (p.exponent, p.coefficient))
-            .collect();
-        ShellData {
-            l: shell.angular_momentum() as usize,
-            center: [c.x, c.y, c.z],
-            row0: basis.ao_offset_sphe(index as u32) as usize,
-            min_exponent: primitives.iter().fold(f64::INFINITY, |m, p| m.min(p.0)),
-            max_coefficient: primitives.iter().fold(0.0, |m, p| m.max(p.1.abs())),
-            places: Vec::new(),
-            primitives,
-        }
-    }
-
-    /// The spherical function count.
-    fn nsph(&self) -> usize {
-        2 * self.l + 1
-    }
+/// A primitive's weight: its coefficient as given, so that
+/// [`ShellData::max_weight`] is the largest `|c|`.
+fn weight(_: f64, c: f64, _: i32) -> f64 {
+    c
 }
 
 /// Whether a pair of shells is negligible: `is_negligible` at their
 /// smallest exponents and largest coefficients.
 fn pair_is_negligible(a: &ShellData, b: &ShellData, r2: f64, charge_sum: f64) -> bool {
     let p = a.min_exponent + b.min_exponent;
-    let mu = a.min_exponent * b.min_exponent / p;
-    let scale = charge_sum * 2.0 * PI / p * a.max_coefficient * b.max_coefficient;
-    is_negligible(mu, r2, a.l + b.l, scale)
+    let scale = charge_sum * 2.0 * PI / p * a.max_weight * b.max_weight;
+    is_negligible(mu_min(a, b), r2, a.l + b.l, scale)
 }
 
 /// `sum |Z|` over `charges`.
@@ -203,48 +152,31 @@ fn charge_sum(charges: &[PointCharge]) -> f64 {
     charges.iter().map(|c| c.charge.abs()).sum()
 }
 
-/// A run of consecutive shells on one center, an atom's: its shells, its
-/// distinct exponents and where it sits.
-struct Center {
-    /// The shells.
-    shells: std::ops::Range<usize>,
-    /// The exponents its shells hold, each once (equal to the bit).
-    exponents: Vec<f64>,
-    /// The position, in bohr.
-    at: [f64; 3],
-}
-
-/// The shells of `data` grouped into [`Center`]s, in order, each shell's
-/// [`ShellData::places`] set to its center's exponents.
-fn centers(data: &mut [ShellData]) -> Vec<Center> {
-    let mut out: Vec<Center> = Vec::new();
-    for (index, shell) in data.iter_mut().enumerate() {
-        let at = shell.center;
-        match out.last_mut() {
-            Some(last) if last.at == at => last.shells.end = index + 1,
-            _ => out.push(Center {
-                shells: index..index + 1,
-                exponents: Vec::new(),
-                at,
-            }),
-        }
-        let center = out.last_mut().expect("just pushed");
-        shell.places = shell
-            .primitives
-            .iter()
-            .map(|&(a, _)| {
-                center
-                    .exponents
+/// The distinct exponents of each of `centers`, in order (equal to the
+/// bit), each shell's [`ShellData::places`] set to its center's.
+fn distinct_exponents(data: &mut [ShellData], centers: &[Center]) -> Vec<Vec<f64>> {
+    centers
+        .iter()
+        .map(|center| {
+            let mut exponents: Vec<f64> = Vec::new();
+            for shell in &mut data[center.shells.clone()] {
+                shell.places = shell
+                    .primitives
                     .iter()
-                    .position(|&e| e.to_bits() == a.to_bits())
-                    .unwrap_or_else(|| {
-                        center.exponents.push(a);
-                        center.exponents.len() - 1
+                    .map(|&(a, _)| {
+                        exponents
+                            .iter()
+                            .position(|&e| e.to_bits() == a.to_bits())
+                            .unwrap_or_else(|| {
+                                exponents.push(a);
+                                exponents.len() - 1
+                            })
                     })
-            })
-            .collect();
-    }
-    out
+                    .collect();
+            }
+            exponents
+        })
+        .collect()
 }
 
 /// Whether the Boys function's `exp(-x)` is nothing beside what is kept, at
@@ -443,6 +375,7 @@ fn center_pair(
     data: &[ShellData],
     views: &[SolidHarmonics],
     centers: &[Center],
+    exponents: &[Vec<f64>],
     ca: usize,
     cb: usize,
     charges: &[PointCharge],
@@ -459,9 +392,9 @@ fn center_pair(
     let (center_a, center_b) = (&centers[ca], &centers[cb]);
     let (at_a, at_b) = (center_a.at, center_b.at);
     let r2 = norm2(sub(at_a, at_b));
-    let nb = center_b.exponents.len();
+    let nb = exponents[cb].len();
     pairs.clear();
-    pairs.resize(center_a.exponents.len() * nb, PrimitivePair::default());
+    pairs.resize(exponents[ca].len() * nb, PrimitivePair::default());
 
     // Which primitive pairs the kept shell pairs ask for, and to what order.
     for (sa, sb) in shell_pairs(centers, ca, cb) {
@@ -486,10 +419,7 @@ fn center_pair(
     w.clear();
     for (place, pair) in pairs.iter_mut().enumerate() {
         let Some(order) = pair.order else { continue };
-        let (ax, bx) = (
-            center_a.exponents[place / nb],
-            center_b.exponents[place % nb],
-        );
+        let (ax, bx) = (exponents[ca][place / nb], exponents[cb][place % nb]);
         let p = ax + bx;
         pair.p = p;
         pair.at = [0, 1, 2].map(|k| (ax * at_a[k] + bx * at_b[k]) / p);
@@ -631,10 +561,9 @@ pub fn potential_en(basis: &BasisSet, charges: &[PointCharge]) -> Vec<f64> {
 )]
 pub fn potential_en_into(basis: &BasisSet, charges: &[PointCharge], v: &mut [f64]) {
     let views = views(basis);
-    let mut data: Vec<ShellData> = (0..basis.shells().len())
-        .map(|index| ShellData::new(basis, index))
-        .collect();
-    let centers = centers(&mut data);
+    let mut data = ShellData::all(basis, weight);
+    let centers = centers(&data, basis.nao_sphe() as usize);
+    let exponents = distinct_exponents(&mut data, &centers);
     let charge_sum = charge_sum(charges);
     let l_max = views.len() - 1;
     let center_pairs: Vec<(usize, usize)> = (0..centers.len())
@@ -646,7 +575,7 @@ pub fn potential_en_into(basis: &BasisSet, charges: &[PointCharge], v: &mut [f64
             || Scratch::new(l_max),
             |scratch, &(ca, cb)| {
                 center_pair(
-                    &data, &views, &centers, ca, cb, charges, charge_sum, scratch,
+                    &data, &views, &centers, &exponents, ca, cb, charges, charge_sum, scratch,
                 )
             },
         )
@@ -801,73 +730,27 @@ fn cartesian_block(
 /// If the basis reaches past `l = 10`, where the Boys tables stop.
 #[must_use]
 pub fn potential_en_via_cartesian(basis: &BasisSet, charges: &[PointCharge]) -> Vec<f64> {
-    let n = basis.nao_sphe() as usize;
-    let shells = basis.shells();
     let views = views(basis);
-    let row0 = |shell: usize| {
-        if shell == shells.len() {
-            n
-        } else {
-            basis.ao_offset_sphe(shell as u32) as usize
-        }
-    };
-    let mut v = vec![0.0; lower_index(n, 0)];
-    let rows = split_rows(&mut v, (0..shells.len()).map(|i| row0(i)..row0(i + 1)));
-
-    rows.into_par_iter().enumerate().for_each(|(sa, rows)| {
-        let a = &shells[sa];
-        let va = &views[a.angular_momentum() as usize];
-        let start = lower_index(row0(sa), 0);
-        for (sb, b) in shells[..=sa].iter().enumerate() {
-            let vb = &views[b.angular_momentum() as usize];
-            let block = to_spherical(&cartesian_block(a, va, b, vb, charges), va, vb);
-            let nsb = vb.nsph();
-            for ia in 0..va.nsph() {
-                let cols = if sa == sb { ia + 1 } else { nsb };
-                let at = lower_index(row0(sa) + ia, row0(sb)) - start;
-                rows[at..at + cols].copy_from_slice(&block[ia * nsb..ia * nsb + cols]);
-            }
-        }
-    });
-    v
+    via_cartesian(
+        basis,
+        &views,
+        || (),
+        |(), a, va, b, vb| cartesian_block(a, va, b, vb, charges),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fb_basis::ShellStamp;
+    use crate::shells::{count_pairs, place};
 
     /// How many of `basis`'s shell pairs `A >= B` [`potential_en`] leaves zero
     /// as negligible in the field of `charges`, and how many pairs there are.
     fn negligible_pairs(basis: &BasisSet, charges: &[PointCharge]) -> (usize, usize) {
-        let data: Vec<ShellData> = (0..basis.shells().len())
-            .map(|index| ShellData::new(basis, index))
-            .collect();
         let charge_sum = charge_sum(charges);
-        let negligible: usize = data
-            .par_iter()
-            .enumerate()
-            .map(|(sa, a)| {
-                data[..sa]
-                    .iter()
-                    .filter(|b| {
-                        pair_is_negligible(a, b, norm2(sub(a.center, b.center)), charge_sum)
-                    })
-                    .count()
-            })
-            .sum();
-        (negligible, data.len() * (data.len() + 1) / 2)
-    }
-
-    /// A primitive-normalized shell placed at `at`.
-    fn place(l: i32, exponents: &[f64], coefficients: &[f64], at: [f64; 3]) -> Shell {
-        let mut center = Shell::zipped(0, &[1.0], &[1.0], Default::default()).center();
-        center.x = at[0];
-        center.y = at[1];
-        center.z = at[2];
-        ShellStamp::zipped(l, exponents, coefficients)
-            .primitive_normalized()
-            .place(center)
+        count_pairs(&ShellData::all(basis, weight), |a, b, r2| {
+            pair_is_negligible(a, b, r2, charge_sum)
+        })
     }
 
     /// Three nuclei off every axis: on neither shell, between them, and on
@@ -1002,13 +885,14 @@ mod tests {
                     place(lb, &eb, &cb, [0.0; 3]),
                     place(la, &ea, &ca, unit),
                 ]);
-                let (b, a) = (ShellData::new(&probe, 0), ShellData::new(&probe, 1));
+                let data = ShellData::all(&probe, weight);
+                let (b, a) = (&data[0], &data[1]);
                 let charge_sum = 8.0 + 1.0 + 6.0;
                 // The distance where the bound is met, by bisection.
                 let (mut near, mut far) = (0.0, 1e3);
                 for _ in 0..200 {
                     let mid = 0.5 * (near + far);
-                    if pair_is_negligible(&a, &b, mid * mid, charge_sum) {
+                    if pair_is_negligible(a, b, mid * mid, charge_sum) {
                         far = mid;
                     } else {
                         near = mid;
