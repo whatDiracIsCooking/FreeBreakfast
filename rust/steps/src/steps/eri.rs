@@ -14,7 +14,7 @@ use fb_integrals::df_eri::EriManager;
 
 use crate::bus::{Dims, MainBus, Shared};
 use crate::steps::metric::MetricStep;
-use crate::steps::{Report, lock_eri_and_every_gpu, table};
+use crate::steps::{Report, aux_basis, lock_eri_and_every_gpu, table};
 
 /// The `eri` step: all-GPU, reading the metric, with the [`EriManager`] as
 /// its `Output`. Its `mem_budget` reads `[eri]`'s keys, which setup has
@@ -87,10 +87,7 @@ impl Step<MainBus> for EriStep {
         if streams.gpus().is_empty() {
             return Err(Error::config("the eri step runs on a device"));
         }
-        let aux = shared
-            .aux
-            .as_ref()
-            .ok_or_else(|| Error::config("the eri step runs with [eri]'s aux basis"))?;
+        let aux = aux_basis::<Self>(shared)?;
         let metric = view.read(MetricStep);
         out.build(
             &shared.dims.eri,

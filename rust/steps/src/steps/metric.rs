@@ -11,12 +11,12 @@
 //! not grow with the GPUs (`n_aux² × 8`, 104 MB at gly10's 3606 aux, once
 //! rather than once per GPU).
 
-use fb_core::error_handling::{Error, Result, Status};
+use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 
 use crate::bus::{MainBus, Shared};
-use crate::steps::{GPU0, staging, unpack_lower_in_place, upload};
+use crate::steps::{GPU0, aux_basis, staging, unpack_lower_in_place, upload};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -67,10 +67,7 @@ impl Step<MainBus> for MetricStep {
     ) -> Status {
         let shared = view.shared();
         let q = shared.dims.eri.n_aux;
-        let aux = shared
-            .aux
-            .as_ref()
-            .ok_or_else(|| Error::config("the metric step runs with [eri]'s aux basis"))?;
+        let aux = aux_basis::<Self>(shared)?;
         let mut staged = scratch.pinned(GPU0, staging(q * q).1);
         let triangle = &mut staged[..q * (q + 1) / 2];
         shared

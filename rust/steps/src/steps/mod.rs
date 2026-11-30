@@ -45,6 +45,7 @@ mod scf_open;
 use std::path::Path;
 
 use contracts::debug_requires;
+use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::budget::{
@@ -74,6 +75,17 @@ pub(crate) const RIGHT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_R
 /// `InvalidConfig` when the config has no such table.
 pub(crate) fn table<S: Step<MainBus>, T>(table: Option<&T>) -> Result<&T> {
     table.ok_or_else(|| Error::config(format!("the {} step runs with [{}]", S::NAME, S::NAME)))
+}
+
+/// `[eri]`'s aux basis, which step `S` reads.
+///
+/// # Errors
+/// `InvalidConfig` when the config has no `[eri]`.
+pub(crate) fn aux_basis<S: Step<MainBus>>(shared: &Shared) -> Result<&BasisSet> {
+    shared
+        .aux
+        .as_ref()
+        .ok_or_else(|| Error::config(format!("the {} step runs with [eri]'s aux basis", S::NAME)))
 }
 
 /// What a step says about itself after execute mode and the products it
@@ -283,7 +295,36 @@ pub(crate) fn upload(
 
 #[cfg(test)]
 mod tests {
-    use super::unpack_lower_in_place;
+    use super::{REPORTS, unpack_lower_in_place};
+
+    /// Every step that implements [`Report`](super::Report) has its row in
+    /// [`REPORTS`], read off the sources: a step without one says nothing
+    /// and writes nothing, and nothing else would notice.
+    #[test]
+    fn every_report_has_a_row() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/steps");
+        let module = std::fs::read_to_string(dir.join("mod.rs")).expect("mod.rs reads");
+        let rows = &module[module.find("static REPORTS").expect("REPORTS is in mod.rs")..];
+        let rows = &rows[..rows.find("];").expect("REPORTS ends")];
+        let mut impls = 0;
+        for file in std::fs::read_dir(&dir).expect("the steps' directory reads") {
+            let path = file.expect("an entry reads").path();
+            let source = std::fs::read_to_string(&path).expect("a step's source reads");
+            for step in source
+                .lines()
+                .filter_map(|l| l.strip_prefix("impl Report for "))
+            {
+                let step = step.trim_end_matches(" {");
+                assert!(
+                    rows.contains(&format!("::{step}>()")),
+                    "{step} implements Report in {} but has no row in REPORTS",
+                    path.display()
+                );
+                impls += 1;
+            }
+        }
+        assert_eq!(impls, REPORTS.len(), "one row per Report");
+    }
 
     /// The triangle at the front, written out in place, is the symmetric
     /// matrix element for element, for every order through 9, and with a

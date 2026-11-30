@@ -42,6 +42,9 @@
 //! the two sets differ by the convergence error alone. The effective Fock
 //! matrix the step leaves ([`ScfOutput::fock`](crate::ScfOutput::fock)) is
 //! PySCF's, `w = 1/2`, at the densities of the last build.
+//!
+//! [`EriManager::build_jk`]: crate::EriManager::build_jk
+//! [`Density::Occupied`]: crate::Density::Occupied
 
 use fb_core::error_handling::Status;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
