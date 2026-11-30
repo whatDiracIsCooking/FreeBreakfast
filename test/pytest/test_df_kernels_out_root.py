@@ -29,10 +29,17 @@ _LIMITS = {
     },
 }
 
-needs_felizjueves = pytest.mark.skipif(
-    not (_ROOT / "deps/FelizJueves/src/felizjueves").is_dir(),
-    reason="needs the deps/FelizJueves submodule checked out",
-)
+pytestmark = [
+    pytest.mark.skipif(
+        not (_ROOT / "deps/FelizJueves/src/felizjueves").is_dir(),
+        reason="needs the deps/FelizJueves submodule checked out",
+    ),
+    # The tool imports FelizJueves before it parses its arguments, and
+    # FelizJueves's generics (PEP 695) do not parse below 3.12.
+    pytest.mark.skipif(
+        sys.version_info < (3, 12), reason="FelizJueves needs Python 3.12"
+    ),
+]
 
 
 def _bridges(root: Path, **override: int) -> None:
@@ -68,7 +75,6 @@ def _emitted(root: Path) -> list[Path]:
 
 
 @pytest.mark.slow
-@needs_felizjueves
 def test_out_root_writes_both_families(tmp_path: Path) -> None:
     _bridges(tmp_path)
     proc = _emit("--out-root", str(tmp_path))
@@ -87,7 +93,6 @@ def test_out_root_writes_both_families(tmp_path: Path) -> None:
 
 
 @pytest.mark.slow
-@needs_felizjueves
 def test_family_writes_that_family_alone(tmp_path: Path) -> None:
     _bridges(tmp_path)
     proc = _emit("--out-root", str(tmp_path), "--family", "metric")
@@ -99,7 +104,6 @@ def test_family_writes_that_family_alone(tmp_path: Path) -> None:
     }
 
 
-@needs_felizjueves
 def test_refuses_without_a_root_a_bridge_or_its_limit(tmp_path: Path) -> None:
     bare = _emit()
     assert bare.returncode != 0
