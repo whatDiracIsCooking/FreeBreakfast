@@ -1,0 +1,165 @@
+{
+ "pyscf": "2.14.0",
+ "cases": [
+  {
+   "name": "h2o_ccpvdz",
+   "atoms": [
+    {
+     "symbol": "O",
+     "coord": [
+      0.0,
+      0.0,
+      0.2216
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      0.0,
+      1.4309,
+      -0.8867
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      0.0,
+      -1.4309,
+      -0.8867
+     ]
+    }
+   ],
+   "basis": "cc-pvdz",
+   "aux_basis": "cc-pvdz-jkfit",
+   "charge": 0,
+   "frozen": 0,
+   "naux": 116,
+   "scf_energy": -76.02675151852942,
+   "e_os": -0.15237501260509287,
+   "e_ss": -0.05158497546422809,
+   "e_corr": -0.20395998806932097
+  },
+  {
+   "name": "h2o_ccpvdz_fc",
+   "atoms": [
+    {
+     "symbol": "O",
+     "coord": [
+      0.0,
+      0.0,
+      0.2216
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      0.0,
+      1.4309,
+      -0.8867
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      0.0,
+      -1.4309,
+      -0.8867
+     ]
+    }
+   ],
+   "basis": "cc-pvdz",
+   "aux_basis": "cc-pvdz-jkfit",
+   "charge": 0,
+   "frozen": 1,
+   "naux": 116,
+   "scf_energy": -76.02675151852942,
+   "e_os": -0.15084815063848,
+   "e_ss": -0.050774320233735765,
+   "e_corr": -0.20162247087221577
+  },
+  {
+   "name": "nh4_ccpvdz",
+   "atoms": [
+    {
+     "symbol": "N",
+     "coord": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      1.1,
+      1.1,
+      1.1
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      -1.1,
+      -1.1,
+      1.1
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      -1.1,
+      1.1,
+      -1.1
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      1.1,
+      -1.1,
+      -1.1
+     ]
+    }
+   ],
+   "basis": "cc-pvdz",
+   "aux_basis": "cc-pvdz-jkfit",
+   "charge": 1,
+   "frozen": 0,
+   "naux": 162,
+   "scf_energy": -56.54503770856177,
+   "e_os": -0.146088178666274,
+   "e_ss": -0.0408788606870632,
+   "e_corr": -0.1869670393533372
+  },
+  {
+   "name": "co_ccpvtz",
+   "atoms": [
+    {
+     "symbol": "C",
+     "coord": [
+      0.13,
+      -0.21,
+      0.17
+     ]
+    },
+    {
+     "symbol": "O",
+     "coord": [
+      0.77,
+      0.86,
+      1.86
+     ]
+    }
+   ],
+   "basis": "cc-pvtz",
+   "aux_basis": "cc-pvtz-jkfit",
+   "charge": 0,
+   "frozen": 2,
+   "naux": 158,
+   "scf_energy": -112.78154594952039,
+   "e_os": -0.26250001426677827,
+   "e_ss": -0.09002102301501072,
+   "e_corr": -0.35252103728178896
+  }
+ ]
+}
