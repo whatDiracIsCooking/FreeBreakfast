@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate the dressed record bound rust/integrals/kernels/mmd/kernels/
+"""Regenerate the dressed record bound integrals/kernels/mmd/kernels/
 carries, and, under `--out-root`, the exchange-build kernels.
 
 The kernels are FelizJueves's (deps/FelizJueves), emitted here and committed,
@@ -7,12 +7,12 @@ so a build never runs Python. Run this after bumping that submodule:
 
     tools/emit/exchange_kernels.py
 
-A bare run writes what rust/ carries from this tool and nothing else: the
-record bound, under rust/integrals/kernels/mmd/kernels/record_bound/, byte
+A bare run writes what the workspace carries from this tool and nothing else: the
+record bound, under integrals/kernels/mmd/kernels/record_bound/, byte
 for byte the committed copy (test/pytest/test_emit_defaults.py).
 `--out-root DIR` writes the whole tree under DIR instead, each file at its
 path relative to the C++ tree's cpp-final:src/integrals/, the K
-kernels under eri/integral_direct/exchange/kernels/: rust/ carries none of
+kernels under eri/integral_direct/exchange/kernels/: the workspace carries none of
 them yet.
 
 The K build's family is `kb<la, lc, lb, ld>`: FelizJueves's `Target.K` on
@@ -163,8 +163,9 @@ OPTIONS = {"block_dim": (1, WAVEFRONT), "any_wavefront": True}
 # The record bound: its own directory under mmd/kernels/ (whose
 # .clang-format is the same DisableFormat), its two record vectors split.
 PAIRS_OUT = Path("mmd/kernels")
-# What a bare run writes into: rust/'s copy of the C++ tree's cpp-final:src/integrals/.
-RUST = ROOT / "rust/integrals/kernels"
+# What a bare run writes into: the workspace's copy of the C++ tree's
+# cpp-final:src/integrals/.
+KERNELS = ROOT / "integrals/kernels"
 BOUND_FAMILY = "record_bound"
 BOUND_AXES = {"XPA": ("pa_x", "pa_y", "pa_z"), "XPB": ("pb_x", "pb_y", "pb_z")}
 
@@ -210,10 +211,10 @@ def main() -> int:
         type=Path,
         help="write the whole tree under this directory, laid out as the C++ "
         "tree's cpp-final:src/integrals/ (default: only the record bound, under "
-        "rust/integrals/kernels/)",
+        "integrals/kernels/)",
     )
     out_root = parser.parse_args().out_root
-    root = RUST if out_root is None else out_root.resolve()
+    root = KERNELS if out_root is None else out_root.resolve()
     out, pairs_out = root / OUT, root / PAIRS_OUT
     arch = by_name(ARCH)
     if out_root is not None:

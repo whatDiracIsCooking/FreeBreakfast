@@ -69,8 +69,8 @@ DEVCONTAINER_CONFIG=${DEVCONTAINER_CONFIG:-.devcontainer/cuda/devcontainer.json}
 
 # Which preset the scripts drive. For devtools/test.py it names the card the
 # cargo half's tier 4 runs on: a GPU_HIP_PRESETS name is the HIP card, any
-# other (`default`) the CUDA one, and tier 4 builds rust/'s own CMake project
-# for that backend (rust/build-cuda or rust/build-hip). build.sh and
+# other (`default`) the CUDA one, and tier 4 builds the CMake project
+# for that backend (build-cuda or build-hip). build.sh and
 # kernel-compile-watchdog.sh configure the root CMakePresets.json preset of
 # that name.
 #
@@ -97,7 +97,7 @@ GPU_AUTO_FALLBACK=${GPU_AUTO_FALLBACK:-default}
 GPU_HIP_PRESETS=${GPU_HIP_PRESETS:-"hip hip-asan ci-hip"}
 
 # Parallel compile jobs for `cmake --build` and cargo's -j. Distinct from JOBS
-# below, which is the pytest worker count: a C++23 module build (rust/'s CMake
+# below, which is the pytest worker count: a C++23 module build (the CMake
 # project builds WarpWraps' modules) is memory-hungry per job (the scanner plus
 # a BMI cache), so the right number is usually LOWER than the core count, and
 # lower still than what you would give pytest. Empty lets Ninja pick (cores +
@@ -106,7 +106,7 @@ BUILD_JOBS=${BUILD_JOBS:-12}
 
 # --- cross-backend check --------------------------------------------------
 
-# devtools/cross-backend-check.sh compiles rust/'s kernel libraries for the
+# devtools/cross-backend-check.sh compiles the kernel libraries for the
 # backend this build is NOT targeting. It exists because the two backends go
 # through DIFFERENT FRONT ENDS -- a .cu is nvcc's problem under CUDA and
 # clang's under HIP -- and nvcc is the more permissive of the two, so a whole
@@ -115,7 +115,7 @@ BUILD_JOBS=${BUILD_JOBS:-12}
 # device-functor concept while nvcc waves it through.
 #
 # A build targets exactly one backend and CMAKE_PRESET above picks it, so
-# these describe the OTHER one. The backend decides rust/'s preset (hip or
+# these describe the OTHER one. The backend decides the preset (hip or
 # cuda); flip them together if this project's default backend ever becomes
 # HIP.
 CROSS_CHECK_BACKEND=${CROSS_CHECK_BACKEND:-HIP}
@@ -127,7 +127,7 @@ CROSS_CHECK_TOOL=${CROSS_CHECK_TOOL:-hipconfig}
 # rather than by convention.
 CROSS_CHECK_IMAGE=${CROSS_CHECK_IMAGE:-${PROJECT_NAME}:hip}
 
-# Its own build directory, separate from rust/build-<backend>, which cargo
+# Its own build directory, separate from build-<backend>, which cargo
 # links. Matches the build*/ line in .gitignore.
 CROSS_CHECK_BUILD_DIR=${CROSS_CHECK_BUILD_DIR:-build-cross-check}
 
@@ -398,7 +398,7 @@ VENV_PATHS=${VENV_PATHS:-.venv /opt/venv}
 # a perfectly good place to edit, lint and run the Python suite.
 DOCTOR_OPTIONAL_TOOLS=${DOCTOR_OPTIONAL_TOOLS:-"docker:devcontainers and worktree containers
 gh:the PR flow (also needs GH_TOKEN)
-cmake:configuring and building rust/'s CMake project (the gates' tier 4)
+cmake:configuring and building the CMake project (the gates' tier 4)
 ninja:the generator every preset uses
 clang++:the C++23 module build of WarpWraps and the kernel libraries (must be clang)
 clang-scan-deps:module dependency scanning; a FATAL_ERROR at configure without it
@@ -436,7 +436,7 @@ DOCTOR_GPU_VENDORS=${DOCTOR_GPU_VENDORS:-"nvidia amd"}
 # Paths that must exist for some slice of the suite to run, one
 # `path:what skips without it` per line -- typically submodules or fixture
 # trees.
-DOCTOR_REQUIRED_PATHS=${DOCTOR_REQUIRED_PATHS:-"deps/WarpWraps/CMakeLists.txt:the WarpWraps submodule -- the GPU layer rust/'s CMake project builds; nothing configures without it"}
+DOCTOR_REQUIRED_PATHS=${DOCTOR_REQUIRED_PATHS:-"deps/WarpWraps/CMakeLists.txt:the WarpWraps submodule -- the GPU layer the CMake project builds; nothing configures without it"}
 
 # --- the agent in the images -----------------------------------------------
 

@@ -5,7 +5,7 @@ One per GPU file of `../docker/`.
 | File | What it is |
 |---|---|
 | `cuda/devcontainer.json` | **The development container.** `../../docker/Dockerfile.cuda` plus `--gpus all`: clang-23 + libc++, CMake 4.2, Ninja, CUDA 13, sccache. The default. Nothing is prebuilt in `/opt`. |
-| `hip/devcontainer.json` | The AMD variant: `Dockerfile.hip` — the same toolchain with ROCm and **no CUDA at all**. Pins `CMAKE_PRESET` to `hip`, so a bare `devtools/test.py pr` inside it runs the cargo half's tier 4 on the HIP card, into `rust/build-hip/`. |
+| `hip/devcontainer.json` | The AMD variant: `Dockerfile.hip` — the same toolchain with ROCm and **no CUDA at all**. Pins `CMAKE_PRESET` to `hip`, so a bare `devtools/test.py pr` inside it runs the cargo half's tier 4 on the HIP card, into `build-hip/`. |
 | `combined/devcontainer.json` | `Dockerfile.combined`: both SDKs, ~40GB. For working on both backends in one shell. No preset pin — `auto` takes the least-loaded card; `--preset default` (CUDA) or `--preset hip` pins one. |
 
 **Each one carries an `initializeCommand` that builds its parent image first.**
@@ -259,7 +259,7 @@ rebuilds hit the layer cache unless you changed something early in the file,
 and the `base` stage is shared, so the second GPU variant you build skips the
 whole toolchain half.
 
-No library of the project's is baked into any of them: `rust/`'s CMake project
+No library of the project's is baked into any of them: the CMake project
 builds WarpWraps' C ABI and the kernel libraries from the submodules, and cargo
 fetches the crates.
 

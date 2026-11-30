@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compile rust/'s kernel libraries for the backend you are NOT building, to
+# Compile the kernel libraries for the backend you are NOT building, to
 # catch the class of bug that a green build on one backend cannot see.
 #
 #   devtools/cross-backend-check.sh [--fresh] [-j N] [--native] [--plan]
@@ -16,10 +16,10 @@
 # Such code compiles clean, stays green across the whole CUDA tier, and only
 # fails when someone builds ROCm. See WarpWraps's docs/architecture.md for the rule.
 #
-# WHAT IT BUILDS. rust/'s own CMake project (rust/CMakeLists.txt): the forked
-# kernel libraries and the C ABI library they link, configured with rust/'s
-# preset for the backend (hip or cuda) into its own build directory.
-# rust/build-hip and rust/build-cuda, which cargo links, are not touched.
+# WHAT IT BUILDS. The CMake project (CMakeLists.txt): the forked kernel
+# libraries and the C ABI library they link, configured with its preset for
+# the backend (hip or cuda) into its own build directory.
+# build-hip and build-cuda, which cargo links, are not touched.
 #
 # WHAT IT COSTS. This is a COMPILE-ONLY check -- no tests, no device -- which
 # is why it is worth running every time a change touches a .cu. NO TIMINGS
@@ -41,12 +41,12 @@
 #                   devtools/config.sh, or Ninja's own choice when empty).
 #   --native        skip the container and run cmake here. Implied when this
 #                   host already has the target backend's toolchain.
-#   --plan          print the backend, the rust/ preset, the build directory,
+#   --plan          print the backend, the preset, the build directory,
 #                   the probe and the image this run would use, and exit
 #                   without building.
 #
 # WHICH BACKEND. CROSS_CHECK_BACKEND (CUDA or HIP; devtools/config.sh's
-# default is HIP) decides it, and rust/'s preset of that name (hip or cuda)
+# default is HIP) decides it, and the preset of that name (hip or cuda)
 # builds it. Unless set, the probe (hipconfig or nvcc) and the image
 # (<PROJECT_NAME>:hip or :cuda) follow the backend, and a CUDA run builds into
 # CROSS_CHECK_BUILD_DIR with -cuda appended, so the two backends never
@@ -133,7 +133,7 @@ fi
 # Phase 1: run the check, here, with cmake
 # ---------------------------------------------------------------------------
 run_here() {
-  # rust/'s own project, from its own directory, where its presets are.
+  # The root's CMake project, configured from the root, where its presets are.
   local tree=$build_dir drift cached
   case "$tree" in /*) ;; *) tree=$REPO_ROOT/$tree ;; esac
   local -a cfg=(cmake --preset "$rust_preset" -B "$tree")
@@ -147,18 +147,18 @@ run_here() {
       "reconfiguring with --fresh"
     cfg+=(--fresh)
   fi
-  echo "cross-backend-check: configuring rust/ for $backend (preset=$rust_preset) -> $tree"
-  (cd rust && "${cfg[@]}")
+  echo "cross-backend-check: configuring for $backend (preset=$rust_preset) -> $tree"
+  "${cfg[@]}"
 
   # A PASS line naming a backend that was not compiled is what this replaced
   # (#1528).
   cached=$(sed -n 's/^FREE_BREAKFAST_GPU_BACKEND:[A-Z]*=//p' "$tree/CMakeCache.txt")
   [ "$cached" = "$backend" ] ||
-    refuse "rust/ in $tree is configured for '${cached:-nothing}', not $backend"
+    refuse "$tree is configured for '${cached:-nothing}', not $backend"
 
   local -a bld=(cmake --build "$tree")
   [ -n "$jobs" ] && bld+=(-j "$jobs")
-  echo "cross-backend-check: building rust/'s kernel libraries"
+  echo "cross-backend-check: building the kernel libraries"
   "${bld[@]}"
 }
 
@@ -171,7 +171,7 @@ run_here() {
 # from wherever you are, with no devcontainer involved.
 if [ "$native" = 1 ] || command -v "$probe" >/dev/null 2>&1; then
   run_here
-  echo "cross-backend-check: PASS ($backend compiles: rust/'s kernel" \
+  echo "cross-backend-check: PASS ($backend compiles: the kernel" \
     "libraries with preset $rust_preset)"
   exit 0
 fi

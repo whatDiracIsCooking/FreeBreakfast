@@ -1,27 +1,27 @@
 #!/usr/bin/env python3
-"""Generate each rust/ kernel library's -sys bindings from its C header.
+"""Generate each kernel library's -sys bindings from its C header.
 
     devtools/rust-bindings.py           # rewrite every bindings file
     devtools/rust-bindings.py --check   # exit 1, with a diff, if any is stale
-    devtools/rust-bindings.py --root D  # the same over D/rust, not this tree's
+    devtools/rust-bindings.py --root D  # the same over the tree at D, not this one
 
-A kernel library's one C header is rust/<module>/kernels/fb_<module>.h, and
-its bindings are rust/<module>/sys/src/bindings.rs, committed
-(rust/docs/gpu_layer.md, "Build"). The tier-3 test in rust/device_check runs
+A kernel library's one C header is <module>/kernels/fb_<module>.h, and
+its bindings are <module>/sys/src/bindings.rs, committed
+(docs/gpu_layer.md, "Build"). The tier-3 test in device_check runs
 this with --check, so a header changed without its bindings fails there.
 
-A header every library shares (SHARED below: rust/device_headers/fb_launch.h)
+A header every library shares (SHARED below: device_headers/fb_launch.h)
 is not inlined into each module's bindings. It has one Rust home, a crate
 every -sys crate already depends on, and is generated as a bindings file of
-its own there (rust/kernel_abi/src/bindings.rs), checked the same way; a
+its own there (kernel_abi/src/bindings.rs), checked the same way; a
 module header that includes it opens its bindings with a `pub use` of every
 name it defines, so the names stay in each -sys crate's API
-(rust/docs/gpu_layer.md, "From bridge to C ABI"). In that home, a typedef in
+(docs/gpu_layer.md, "From bridge to C ABI"). In that home, a typedef in
 PROMOTED is a Rust newtype rather than an alias, and the header's constants
 of it are values of the newtype.
 
 THE ABI VERSION IS HELD. A module header defines FB_<MODULE>_ABI_VERSION,
-bumped with any change to a declaration it reaches (rust/docs/gpu_layer.md,
+bumped with any change to a declaration it reaches (docs/gpu_layer.md,
 "What the port changes"). Its bindings record, beside the version, a digest
 of those declarations: its own, its inlined includes' and its shared
 headers', each as parsed, every comment and the version's own #define left
@@ -38,7 +38,7 @@ headers it reads are held to a small, plain-C grammar, and anything outside it
 is an error rather than a guess:
 
 - `#include "x.h"`, followed when x.h is beside the including file, under
-  the library's kernels/ directory or in rust/device_headers; any other
+  the library's kernels/ directory or in device_headers; any other
   include (the C ABI's own common.h, the standard headers) is not read, and
   the types it supplies are EXTERNAL below.
 - `#define NAME ((type)literal)`: a typed integer constant.
@@ -48,7 +48,7 @@ is an error rather than a guess:
   same fields in the same order, so the two layouts follow one rule.
 - `<type> name(<type> arg, ...);`: a function, on one or more lines. The
   two ABI entries every module header declares, `fb_<module>_abi_version`
-  and `fb_<module>_backend` (rust/docs/gpu_layer.md, "What the port
+  and `fb_<module>_backend` (docs/gpu_layer.md, "What the port
   changes"), take no arguments and call no runtime, so they are bound as
   `safe fn` and a crate's load check calls them with no `unsafe`; every
   other function stays unsafe to call.
@@ -68,8 +68,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-RUST = REPO / "rust"
-DEVICE_HEADERS = RUST / "device_headers"
+DEVICE_HEADERS = REPO / "device_headers"
 
 # The C types the grammar allows, as Rust spells them.
 SCALARS = {
@@ -98,7 +97,7 @@ EXTERNAL = {"wwr_stream": "wwr_sys::wwr_stream"}
 SHARED = {
     DEVICE_HEADERS / "fb_launch.h": (
         "fb_kernel_abi",
-        RUST / "kernel_abi" / "src" / "bindings.rs",
+        REPO / "kernel_abi" / "src" / "bindings.rs",
     ),
 }
 
@@ -133,14 +132,13 @@ class HeaderError(Exception):
 def set_root(root: Path) -> None:
     """Reads and writes the tree under `root` instead of this one: for the
     tier-3 test, which edits a copy."""
-    global REPO, RUST, DEVICE_HEADERS, SHARED
+    global REPO, DEVICE_HEADERS, SHARED
     REPO = root.resolve()
-    RUST = REPO / "rust"
-    DEVICE_HEADERS = RUST / "device_headers"
+    DEVICE_HEADERS = REPO / "device_headers"
     SHARED = {
         DEVICE_HEADERS / "fb_launch.h": (
             "fb_kernel_abi",
-            RUST / "kernel_abi" / "src" / "bindings.rs",
+            REPO / "kernel_abi" / "src" / "bindings.rs",
         ),
     }
 
@@ -397,7 +395,7 @@ class Abi:
         return (
             f"{header.relative_to(REPO)}: its declarations changed since "
             f"{self.name} {m.group(2)}, but it is still {self.version}: bump it "
-            '(rust/docs/gpu_layer.md, "What the port changes")'
+            '(docs/gpu_layer.md, "What the port changes")'
         )
 
 
@@ -421,7 +419,7 @@ def render(header: Path) -> tuple[str, Abi | None]:
             raise HeaderError(f"{rel}: declares no {', '.join(missing)} after {want}")
     lines = [
         f"// GENERATED by devtools/rust-bindings.py from {rel} -- do not edit.",
-        "// Regenerate with `devtools/rust-bindings.py`; rust/device_check's",
+        "// Regenerate with `devtools/rust-bindings.py`; device_check's",
         "// tier-3 test fails while this file and the header disagree.",
     ]
     lines += (abi.stamp() if abi else []) + [""]
@@ -440,7 +438,7 @@ def modules() -> list[tuple[Path, Path]]:
     """Each shared header and each kernel library's, and the bindings
     generated from it."""
     found = [(header, out) for header, (_, out) in SHARED.items()]
-    for kernels in sorted(RUST.glob("*/kernels")):
+    for kernels in sorted(REPO.glob("*/kernels")):
         name = kernels.parent.name
         header = kernels / f"fb_{name}.h"
         if header.is_file():
@@ -458,7 +456,7 @@ def main() -> int:
         set_root(args.root)
     pairs = modules()
     if len(pairs) == len(SHARED):
-        print("rust-bindings: no rust/*/kernels/fb_*.h found", file=sys.stderr)
+        print("rust-bindings: no */kernels/fb_*.h found", file=sys.stderr)
         return 2
     rendered = []
     refused = []

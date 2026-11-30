@@ -6,8 +6,8 @@
 #                                       [--limit SECONDS] [-j N] [--keep]
 #                                       [REGEX ...]
 #
-# WHY THIS EXISTS. The emitted kernels under rust/*/kernels/, built by rust/'s
-# own CMake project, are one translation unit per angular-momentum class, and their cost is not linear in
+# WHY THIS EXISTS. The emitted kernels under */kernels/, built by the CMake
+# project, are one translation unit per angular-momentum class, and their cost is not linear in
 # the class: an unrolled high class is hundreds of KB of straight-line
 # arithmetic, and the back end's time in it grows faster than its text. One
 # such file can hold the whole build while ninja's other jobs finish and idle,
@@ -50,11 +50,11 @@
 # Flags:
 #   --preset P      the backend: a GPU_HIP_PRESETS name (hip) is HIP, any
 #                   other (default) CUDA (default: CMAKE_PRESET from
-#                   devtools/config.sh; `auto` resolves as elsewhere). rust/'s
+#                   devtools/config.sh; `auto` resolves as elsewhere). The
 #                   CMake project is configured with that backend's preset
-#                   into rust/build-cuda or rust/build-hip.
+#                   into build-cuda or build-hip.
 #   --build-dir DIR time the kernels of a build directory that is already
-#                   configured, instead of rust/build-<backend>. Nothing is
+#                   configured, instead of build-<backend>. Nothing is
 #                   configured; a directory with no build.ninja or
 #                   compile_commands.json cannot run (2). Not with --preset.
 #                   A relative DIR is from where you run this.
@@ -198,7 +198,7 @@ if [ -n "$build_dir_arg" ]; then
   for f in build.ninja compile_commands.json; do
     [ -f "$build_dir/$f" ] || {
       echo "kernel-compile-watchdog: $build_dir has no $f: configure and" \
-        "build it first (cd rust && cmake --preset cuda &&" \
+        "build it first (cmake --preset cuda &&" \
         "cmake --build --preset cuda, or hip)" >&2
       exit 2
     }
@@ -211,9 +211,9 @@ else
   require_build_tools || exit 2
 
   backend=$(gpu_backend_of_preset "$preset")
-  build_dir=$REPO_ROOT/rust/build-$backend
+  build_dir=$REPO_ROOT/build-$backend
   echo "kernel-compile-watchdog: preset=$preset limit=${limit}s -j$jobs -> $build_dir"
-  (cd rust && cmake --preset "$backend" >/dev/null) || {
+  cmake --preset "$backend" >/dev/null || {
     echo "kernel-compile-watchdog: configure failed -- rerun it to see why" >&2
     exit 2
   }

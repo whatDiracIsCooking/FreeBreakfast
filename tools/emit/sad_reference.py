@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the reference data fb-sad's tests read (rust/sad).
+"""Write the reference data fb-sad's tests read (sad).
 
 For each (basis, element) below, PySCF's spherically averaged atomic RHF
 (`pyscf.scf.atom_hf.AtomSphAverageRHF`, the atomic SCF behind PySCF's own SAD
@@ -18,7 +18,7 @@ comparison would test the configuration table rather than the SCF.
 
     uv run --group tools tools/emit/sad_reference.py
 
-writes rust/sad/tests/data/atomic_scf.json. Re-run it to regenerate; the file
+writes sad/tests/data/atomic_scf.json. Re-run it to regenerate; the file
 is never hand-edited.
 """
 
@@ -42,7 +42,6 @@ CASES: dict[str, list[str]] = {
 
 OUT = (
     pathlib.Path(__file__).resolve().parents[2]
-    / "rust"
     / "sad"
     / "tests"
     / "data"

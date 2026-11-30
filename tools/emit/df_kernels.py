@@ -7,10 +7,10 @@ so a build never runs Python. Run this after bumping that submodule:
 
     tools/emit/df_kernels.py --out-root <the C++ tree>/src/integrals
 
-`--out-root DIR` is required: rust/ carries neither family (its (mu nu|P)
+`--out-root DIR` is required: the workspace carries neither family (its (mu nu|P)
 is the packed `ssperi3`, tools/emit/packed_three_center_kernels.py's; the
 square `eri3` left it in #1725 and the metric, formed on the host, in
-#2027), so a bare run has nothing of rust/'s to regenerate. DIR is laid out
+#2027), so a bare run has nothing of the workspace's to regenerate. DIR is laid out
 as the C++ tree's cpp-final:src/integrals/, and the limits are read
 from the bridge headers under it, which the tool refuses to write without.
 `--family NAME`, which may be repeated, writes only the families named; the

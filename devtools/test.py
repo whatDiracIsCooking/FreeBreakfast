@@ -8,29 +8,31 @@
                         [--issue-title TITLE] [--dry-run]
   devtools/test.py cargo-lint
 
-The gates test rust/ and the Python tooling. The C++ tree is no longer
+The gates test the Rust workspace and the Python tooling. The C++ tree is no longer
 tested from here: it lives on at the `cpp-final` tag, whose own test.py
 builds and tests it (README.md, "Building the C++ tree").
 
 push: what `git push` runs, by pre-commit's pre-push stage. It reads the
   pushed range (PRE_COMMIT_FROM_REF...PRE_COMMIT_TO_REF, which pre-commit
   exports; by hand, origin/main...HEAD) and runs the Python half when a .py
-  changed, and the cargo half when a path under rust/ did (and then not the
-  Python half for it). Python: the fast pytest set (FAST_TEST_ARGS over
-  PREPUSH_PATHS).
+  changed, and the cargo half when a workspace path did (WORKSPACE_PATHS:
+  a member's module directory, Cargo.*, the CMake project, the kernel
+  sources, docs/, data/ and the rest; and then not the Python half for
+  it). It names the first path that fired the cargo half. Python: the
+  fast pytest set (FAST_TEST_ARGS over PREPUSH_PATHS).
   --dry-run prints the changed files, which halves would run, and the
   crates the cargo half's tier 4 would test.
   Cargo: tiers 1 to 3 of the Rust rebuild, `cargo test` in debug over the
   workspace members that build without any native library (found from
   `cargo tree`, not named), then `cargo doc` with warnings denied over the
-  same members, in rust/target/link-free; it prints each test binary's
+  same members, in target/link-free; it prints each test binary's
   counts.
   It needs no card and skips itself, exit 0, where cargo is absent. Then
-  tier 4, once those pass: rust/'s CMake project built for the preset's
-  backend (rust/build-<backend>), then over the crates the diff affects
+  tier 4, once those pass: the root CMake project built for the preset's
+  backend (build-<backend>), then over the crates the diff affects
   that link the library (each changed file's crate and its reverse
   dependents, from `cargo metadata`; a lint-config change affects them all),
-  in rust/target/<backend>: `cargo clippy --all-targets -D warnings`, the
+  in target/<backend>: `cargo clippy --all-targets -D warnings`, the
   one gate of the workspace lints on those crates, then `cargo doc
   --no-deps` with warnings denied, the one gate of their rustdoc, and, once
   both pass, under that card's lock every test, one test thread. A device case is
@@ -39,10 +41,10 @@ push: what `git push` runs, by pre-commit's pre-push stage. It reads the
   needs two GPUs"]` on a `tier5_` function, and runs only when wwr sees
   two. Every case that did not run is printed in one list with its reason.
   Every cargo call but `cargo fmt` passes --locked: a manifest change that
-  did not update rust/Cargo.lock fails the gate.
+  did not update Cargo.lock fails the gate.
 
 pr: the gate before opening a PR (milestone-run requires it). The cargo
-  half when origin/main...HEAD touches rust/ (or cannot be read), its tier 4
+  half when origin/main...HEAD touches a workspace path (or cannot be read), its tier 4
   on the preset's card; then the fast pytest set. Logged to
   <report>/pr-<stamp>-<rev>-<preset>.log, and its result line appended to
   <report>/summary.log.
@@ -70,9 +72,9 @@ nightly: what the timer runs (docs/testing.md "The nightly"). Fetch origin,
     --dry-run      print the night's phases and what each runs; nothing
                    is fetched or run
 
-cargo-lint: what the commit hook runs for a commit touching rust/, and CI's
-  lint job: `cargo fmt --check`, and `cargo clippy --all-targets -D warnings`
-  over the link-free members. Reads no config.sh.
+cargo-lint: what the commit hook runs for a commit touching the workspace,
+  and CI's lint job: `cargo fmt --check`, and `cargo clippy --all-targets
+  -D warnings` over the link-free members. Reads no config.sh.
   The members that link are linted by tier 4 of push and pr instead.
   Its clippy passes --locked, as the gates' cargo calls do.
 
@@ -98,6 +100,7 @@ import signal
 import subprocess
 import sys
 import time
+import tomllib
 from pathlib import Path
 from typing import NamedTuple
 
@@ -130,18 +133,66 @@ CONFIG_VARS = (
 # exclude is .pre-commit-config.yaml's.
 PY_FILES = re.compile(r"\.py$")
 EXCLUDED = re.compile(r"^(vendor/|third_party/|deps/WarpWraps/|deps/FelizJueves/)")
-# The Rust rebuild fires the cargo half and nothing else: whatever the path --
-# Rust, a .cu, its own CMake project, docs, docs/md2html.py (docs.yml runs it) --
-# nothing under rust/ is Python the tree tests.
+# The workspace and its CMake project are the repository root's, so what
+# fires the cargo half is a list of the root's paths: each member's module
+# directory (its first path component, which holds its kernels and its -sys
+# crate too; a member under tools/, beside the Python tools, its own
+# directory), and the workspace's files beside them, its docs, examples,
+# shared test data and the compiled-in data/ among them. Such a path fires
+# the cargo half and nothing else, whatever it is -- Rust, a .cu, the CMake
+# project, docs, docs/md2html.py (docs.yml runs it): none of it is Python
+# the tree tests.
+WORKSPACE_FILES = (
+    "Cargo.toml",
+    "Cargo.lock",
+    ".cargo/",
+    "clippy.toml",
+    "CMakeLists.txt",
+    "CMakePresets.json",
+    "capi_dir.rs",
+    "kernel_lib.rs",
+    "device_headers/",
+    "docs/",
+    "examples/",
+    "tests/",
+    "data/",
+    "README.md",
+    "CLAUDE.md",
+)
+
+
+def workspace_dirs(manifest: Path) -> tuple[str, ...]:
+    """The members' directories the cargo half owns, from the workspace
+    manifest's `members`: each one's first path component, or the member's
+    own directory under tools/. Empty when the manifest cannot be read."""
+    try:
+        members = tomllib.loads(manifest.read_text())["workspace"]["members"]
+    except (OSError, KeyError, tomllib.TOMLDecodeError):
+        return ()
+    return tuple(
+        sorted(
+            {
+                f"{m}/" if m.startswith("tools/") else f"{m.split('/')[0]}/"
+                for m in members
+            }
+        )
+    )
+
+
+WORKSPACE_PATHS = re.compile(
+    "|".join(
+        "^" + re.escape(p) + ("" if p.endswith("/") else "$")
+        for p in WORKSPACE_FILES + workspace_dirs(REPO_ROOT / "Cargo.toml")
+    )
+)
 # devtools/rust-bindings.py fires it too, beside the Python half: fb-device-check
 # runs it and compares the committed bindings.
-CARGO_FILES = re.compile(r"^rust/|^devtools/rust-bindings\.py$")
-RUST_DIR = REPO_ROOT / "rust"
+CARGO_FILES = re.compile(WORKSPACE_PATHS.pattern + r"|^devtools/rust-bindings\.py$")
 # The cargo half's and cargo-lint's target directory. Only link-free crates
 # are built in it, so no build.rs bakes a library's path into an rpath, and a
-# backend's own target directory (rust/README.md "Build and test") is left
+# backend's own target directory (README.md "Build and test") is left
 # alone.
-CARGO_TARGET_DIR = RUST_DIR / "target" / "link-free"
+CARGO_TARGET_DIR = REPO_ROOT / "target" / "link-free"
 CARGO_RUNNING = re.compile(r"^\s*(Running|Doc-tests) (.*)$")
 CARGO_RESULT = re.compile(
     r"^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored"
@@ -352,7 +403,7 @@ def run_phase(name: str, cmd: list[str], log: Path) -> int:
 
 
 def fast_env() -> dict[str, str]:
-    # The slow cases return at once (rust/docs/testing.md, "Slow cases").
+    # The slow cases return at once (docs/testing.md, "Slow cases").
     return dict(os.environ, FREE_BREAKFAST_FAST_TESTS="1")
 
 
@@ -412,8 +463,8 @@ def cargo_env() -> dict[str, str]:
 
 def cargo_cmd(sub: str, *args: str) -> list[str]:
     """`cargo <sub>` as every gate runs it: --locked, so a manifest whose
-    rust/Cargo.lock was not updated with it fails here, loudly, instead of
-    resolving whatever crates.io serves today (rust/README.md, "Build and
+    Cargo.lock was not updated with it fails here, loudly, instead of
+    resolving whatever crates.io serves today (README.md, "Build and
     test"). `cargo fmt` alone is run bare: it resolves nothing and takes no
     --locked."""
     return ["cargo", sub, "--locked", *args]
@@ -422,7 +473,7 @@ def cargo_cmd(sub: str, *args: str) -> list[str]:
 def cargo_query(*args: str) -> str:
     proc = subprocess.run(
         cargo_cmd(*args),
-        cwd=RUST_DIR,
+        cwd=REPO_ROOT,
         env=cargo_env(),
         capture_output=True,
         text=True,
@@ -446,7 +497,7 @@ def link_free_crates() -> list[str]:
     wwr-sys does, and so does every kernel library's -sys crate. Each member
     is resolved alone, as `cargo test -p` resolves it, so another member's
     features do not leak in. One feature set is enough: no member links a
-    library only through a default feature (rust/doc_check's
+    library only through a default feature (doc_check's
     readme_sorts_every_member_by_what_it_links holds that)."""
     meta = json.loads(cargo_query("metadata", "--format-version", "1"))
     # Path packages alone: a registry crate's `links` key names no native
@@ -519,7 +570,7 @@ def cargo_half(
     counts: list[int] | None = None,
     cases: list[dict] | None = None,
 ) -> int:
-    """The cargo half of the gates, tiers 1 to 3 (rust/docs/testing.md, "What
+    """The cargo half of the gates, tiers 1 to 3 (docs/testing.md, "What
     runs when"): `cargo test` over link_free_crates, in debug so every
     contract is on, then `cargo doc` with warnings denied over the same
     crates, as cargo-lint's clippy lints them. Needs neither
@@ -527,7 +578,7 @@ def cargo_half(
     cargo is absent. Every line
     goes to `log`; the test counts, one line per binary that ran a case, to
     stdout too. `fast` sets FREE_BREAKFAST_FAST_TESTS, so the slow cases
-    return at once (rust/docs/testing.md, "Slow cases"); the nightly clears
+    return at once (docs/testing.md, "Slow cases"); the nightly clears
     it. With `counts`, the [passed, failed, ignored] totals are added to it;
     with `cases`, the cargo test passes CARGO_RECORD_FLAG and every case it
     ran is appended to it (cargo_cases), for the nightly's record."""
@@ -549,7 +600,7 @@ def cargo_half(
             cargo_cmd("test", *jflag)
             + ([CARGO_RECORD_FLAG] if cases is not None else [])
             + [a for c in tested for a in ("-p", c)],
-            # The slow cases return at once (rust/docs/testing.md, "Slow
+            # The slow cases return at once (docs/testing.md, "Slow
             # cases").
             {"FREE_BREAKFAST_FAST_TESTS": "1"} if fast else {},
         ),
@@ -569,7 +620,7 @@ def cargo_half(
             f.write(f"--- {name}: {' '.join(cmd)} ---\n")
             proc = subprocess.run(
                 cmd,
-                cwd=RUST_DIR,
+                cwd=REPO_ROOT,
                 env=env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
@@ -605,7 +656,7 @@ def cargo_half(
 # --- the cargo half's tier 4 -------------------------------------------------
 
 # A device case is declared once, on the case: `#[ignore = "tier 4: needs a
-# GPU"]` (rust/docs/testing.md, "Selecting GPU tiers in cargo"). A plain
+# GPU"]` (docs/testing.md, "Selecting GPU tiers in cargo"). A plain
 # `cargo test` lists it as ignored, with that reason; tier 4 runs it with
 # --include-ignored, and only once wwr itself has seen a device. A case that
 # needs a second device is `#[ignore = "tier 5: needs two GPUs"]` on a
@@ -623,18 +674,18 @@ TEST_OUTCOME = re.compile(r"^test (.+?) \.\.\. (ok|FAILED|ignored)(?:, .*)?$")
 # and the diagnostics rendered as cargo prints them anyway.
 CARGO_RECORD_FLAG = "--message-format=json-render-diagnostics"
 # Files that lie in no crate but belong to one, determinator's path rules
-# (rust/docs/testing.md, "Selection"): a module's forked kernels belong to
-# its -sys crate (rust/<module>/sys/, which declares `links`), and so to
+# (docs/testing.md, "Selection"): a module's forked kernels belong to
+# its -sys crate (<module>/sys/, which declares `links`), and so to
 # every crate that depends on it; no kernel library links another, which
-# fb-doc-check's path_rules.rs holds; rust/docs/ is read
-# by fb-doc-check alone, rust/examples/ by fb-steps (whose tests run them
+# fb-doc-check's path_rules.rs holds; docs/ is read
+# by fb-doc-check alone, examples/ by fb-steps (whose tests run them
 # through the binary), and devtools/rust-bindings.py by
 # fb-device-check. Any other file outside every crate affects the whole
 # workspace.
-KERNELS_PATH = re.compile(r"^rust/[^/]+/kernels/")
-DOC_PATHS = re.compile(r"^rust/docs/|^rust/README\.md$")
-EXAMPLES_PATH = re.compile(r"^rust/examples/")
-# The C ABI library, relative to rust/'s CMake build directory (capi_dir.rs).
+KERNELS_PATH = re.compile(r"^[^/]+/kernels/")
+DOC_PATHS = re.compile(r"^docs/|^README\.md$|^CLAUDE\.md$")
+EXAMPLES_PATH = re.compile(r"^examples/")
+# The C ABI library, relative to the CMake project's build directory (capi_dir.rs).
 CAPI_LIB = "deps/WarpWraps/src/capi/libwwr_capi_runtime_api.so"
 # Run in a child, so the gate itself never opens the runtime: the status and
 # the count wwr_get_device_count gives, the call every device case starts by.
@@ -648,15 +699,15 @@ DEVICE_PROBE = (
 
 def kernels_sys_dir(f: str) -> str:
     """The -sys crate's directory of the module whose kernels/ holds `f`:
-    rust/<module>/kernels/... gives rust/<module>/sys/."""
-    return f"rust/{f.split('/')[1]}/sys/"
+    <module>/kernels/... gives <module>/sys/."""
+    return f"{f.split('/')[0]}/sys/"
 
 
 def affected_crates(files: list[str] | None, meta: dict) -> set[str]:
     """The workspace members a diff can have broken: the crate each changed
     file lies in, and every member that depends on one of them, through any
     edge (a dev-dependent's tests use it too), transitively. `files` are
-    repo-relative; None, or a file under rust/ that lies in no crate and no
+    repo-relative; None, or a workspace file that lies in no crate and no
     path rule covers, affects every member. Read from `cargo metadata`'s
     packages and resolve graph."""
     ids = set(meta["workspace_members"])
@@ -665,7 +716,7 @@ def affected_crates(files: list[str] | None, meta: dict) -> set[str]:
     for p in meta["packages"]:
         if p["id"] in ids:
             rel = Path(p["manifest_path"]).parent.relative_to(root)
-            dirs[f"rust/{rel.as_posix()}/"] = p["name"]
+            dirs[f"{rel.as_posix()}/"] = p["name"]
     every = set(dirs.values())
     if files is None:
         return every
@@ -676,11 +727,11 @@ def affected_crates(files: list[str] | None, meta: dict) -> set[str]:
         if KERNELS_PATH.match(f):
             f = kernels_sys_dir(f)
         elif f == "devtools/rust-bindings.py":
-            f = "rust/device_check/"
+            f = "device_check/"
         elif DOC_PATHS.match(f):
-            f = "rust/doc_check/"
+            f = "doc_check/"
         elif EXAMPLES_PATH.match(f):
-            f = "rust/steps/"
+            f = "steps/"
         owner = max((d for d in dirs if f.startswith(d)), key=len, default=None)
         if owner is None:
             return every
@@ -828,12 +879,12 @@ def cargo_tier4(
     cases: list[dict] | None = None,
     skips: list[str] | None = None,
 ) -> int:
-    """Tier 4 of the cargo half (rust/docs/testing.md, "What runs when"):
+    """Tier 4 of the cargo half (docs/testing.md, "What runs when"):
     every test of the affected crates (affected_crates) that link the
     library, device cases included, in debug, one test thread, on the card
-    `preset`'s backend names, held whole. Builds rust/'s own CMake project
-    for that backend first (rust/build-<backend>), and builds the crates in
-    rust/target/<backend>. Before the tests, and before the card is taken,
+    `preset`'s backend names, held whole. Builds the root CMake project
+    for that backend first (build-<backend>), and builds the crates in
+    target/<backend>. Before the tests, and before the card is taken,
     `cargo clippy --all-targets -D warnings` and then `cargo doc --no-deps`
     under RUSTDOCFLAGS=-D warnings over the same crates in the same target
     directory: cargo-lint and the tiers-1-to-3 `cargo doc` reach only the
@@ -862,7 +913,7 @@ def cargo_tier4(
         return 0
     say(f"{tag}: tier 4 on the {backend} card: {len(crates)} crate(s), log -> {log}")
     say(f"{tag}:   {' '.join(crates)}")
-    build = RUST_DIR / f"build-{backend}"
+    build = REPO_ROOT / f"build-{backend}"
     steps = [["cmake", "--build", "--preset", backend] + (["-j", jobs] if jobs else [])]
     if not (build / "CMakeCache.txt").is_file():
         steps.insert(0, ["cmake", "--preset", backend])
@@ -871,7 +922,7 @@ def cargo_tier4(
             f.write(f"--- tier 4: {' '.join(cmd)} ---\n")
             f.flush()
             rc = subprocess.run(
-                cmd, cwd=RUST_DIR, stdout=f, stderr=subprocess.STDOUT, check=False
+                cmd, cwd=REPO_ROOT, stdout=f, stderr=subprocess.STDOUT, check=False
             ).returncode
         if rc:
             say(
@@ -881,7 +932,7 @@ def cargo_tier4(
             return rc
     env = dict(
         fast_env() if fast else full_env(),
-        CARGO_TARGET_DIR=str(RUST_DIR / "target" / backend),
+        CARGO_TARGET_DIR=str(REPO_ROOT / "target" / backend),
         FB_RUST_BUILD_DIR=str(build),
     )
     selected = [a for c in crates for a in ("-p", c)]
@@ -903,7 +954,7 @@ def cargo_tier4(
             f.write(f"--- tier 4 {name}: {' '.join(lint)} ---\n")
             proc = subprocess.run(
                 lint,
-                cwd=RUST_DIR,
+                cwd=REPO_ROOT,
                 env=env | extra,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
@@ -935,7 +986,7 @@ def cargo_tier4(
             f.write(f"--- tier 4: {' '.join(cmd)} ---\n")
             proc = subprocess.run(
                 cmd,
-                cwd=RUST_DIR,
+                cwd=REPO_ROOT,
                 env=env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
@@ -968,7 +1019,7 @@ def cargo_tier4(
             f.write(f"--- tier 4: {' '.join(listing)} ---\n")
             listed = subprocess.run(
                 listing,
-                cwd=RUST_DIR,
+                cwd=REPO_ROOT,
                 env=env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
@@ -1020,7 +1071,7 @@ def cmd_cargo_lint() -> int:
         [*clippy, *(a for c in free for a in ("-p", c))] + lint,
     ):
         say(f"--- {' '.join(cmd)} ---")
-        proc = subprocess.run(cmd, cwd=RUST_DIR, env=cargo_env(), check=False)
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, env=cargo_env(), check=False)
         rc = rc or proc.returncode
     return rc
 
@@ -1113,18 +1164,30 @@ def _dirty_files(root: Path, git_env: dict[str, str]) -> list[str]:
 
 
 def halves(files: list[str] | None) -> tuple[bool, bool]:
-    """(Python, cargo): which halves of the push gate a change fires. A path
-    under rust/ fires the cargo half alone."""
+    """(Python, cargo): which halves of the push gate a change fires. A
+    workspace path (WORKSPACE_PATHS) fires the cargo half alone."""
     if files is None:
         return True, True
     files = [f for f in files if not EXCLUDED.match(f)]
     cargo = any(CARGO_FILES.match(f) for f in files)
-    files = [f for f in files if not f.startswith("rust/")]
+    files = [f for f in files if not WORKSPACE_PATHS.match(f)]
     return any(PY_FILES.search(f) for f in files), cargo
 
 
+def cargo_why(files: list[str] | None) -> str:
+    """Why the cargo half runs for `files`, for the gate's line: the first
+    path that fires it, or the diff git could not read."""
+    if files is None:
+        return "the diff cannot be read"
+    fired = [f for f in files if not EXCLUDED.match(f) and CARGO_FILES.match(f)]
+    if not fired:
+        return "no workspace path changed"
+    more = f" and {len(fired) - 1} more" if len(fired) > 1 else ""
+    return f"{fired[0]}{more}"
+
+
 def cmake_floor() -> str | None:
-    text = (RUST_DIR / "CMakeLists.txt").read_text()
+    text = (REPO_ROOT / "CMakeLists.txt").read_text()
     m = re.search(r"^cmake_minimum_required\(VERSION ([0-9.]+)\)", text, re.M)
     return m.group(1) if m else None
 
@@ -1134,7 +1197,7 @@ def version_tuple(v: str) -> tuple[int, ...]:
 
 
 def toolchain_unavailable() -> str | None:
-    """Why this machine cannot configure rust/'s CMake project, or None:
+    """Why this machine cannot configure the root CMake project, or None:
     cmake and ninja, at its floor."""
     for tool in ("cmake", "ninja"):
         if shutil.which(tool) is None:
@@ -1148,7 +1211,7 @@ def toolchain_unavailable() -> str | None:
     m = re.search(r"([0-9][0-9.]*)", out.splitlines()[0] if out else "")
     if floor and m and version_tuple(m.group(1)) < version_tuple(floor):
         return (
-            f"cmake {m.group(1)} is below rust/'s {floor} floor"
+            f"cmake {m.group(1)} is below the CMake project's {floor} floor"
             " -- the toolchain lives in the GPU container"
         )
     return None
@@ -1164,7 +1227,7 @@ def cmd_push(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     what = "the whole history" if files is None else f"{len(files)} changed file(s)"
     say(
         f"push: {what} -> Python half: {'yes' if py else 'no'},"
-        f" cargo half: {'yes' if cargo else 'no'}"
+        f" cargo half: {'yes' if cargo else 'no'} ({cargo_why(files)})"
     )
     if args.dry_run:
         for f in files or []:
@@ -1300,6 +1363,12 @@ def cmd_pr(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     log = report / f"pr-{stamp}-{rev}-{preset}.log"
     say(f"{tag}: {REPO_ROOT} @ {rev}  preset={preset} -> {log}")
     tree_rev_header(tag, log)
+    if args.only is None:
+        say(
+            f"{tag}: cargo half: {'yes' if do_cargo else 'no'}"
+            f" ({cargo_why(pr_files())})",
+            log=log,
+        )
 
     rc = 0
     if do_cargo:
@@ -1614,7 +1683,7 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     )
     summary += cargo_summary(cargo, tag, log)
     try:
-        gpu, tools = metrics.probe(RUST_DIR / f"build-{backend}", backend)
+        gpu, tools = metrics.probe(REPO_ROOT / f"build-{backend}", backend)
         record = metrics.make_record(
             kind="nightly",
             host=metrics.host_name(cfg["METRICS_HOST"]),

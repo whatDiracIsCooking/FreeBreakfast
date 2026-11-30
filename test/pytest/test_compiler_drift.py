@@ -123,7 +123,7 @@ def test_an_unconfigured_tree_is_not_drift(tmp_path: Path) -> None:
 def test_cross_backend_check_reconfigures_a_drifted_tree_fresh(
     tmp_path: Path, stale: bool
 ) -> None:
-    """cross-backend-check.sh over its own tree of rust/ (#1556), drifted or
+    """cross-backend-check.sh over its own tree (#1556), drifted or
     sound. A stub cmake records each call."""
     cxx = _compiler(tmp_path, "23.1.6")
     tree = _tree(tmp_path, cxx, "20.1.8" if stale else "23.1.6")
@@ -223,23 +223,23 @@ def test_doctor_names_a_drifted_tree(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("stale", [True, False])
-def test_doctor_scans_rust_build_trees(tmp_path: Path, stale: bool) -> None:
-    """rust/build-cuda, the rust/ CMake project's tree (#1377): a compiler
+def test_doctor_scans_the_workspace_build_trees(tmp_path: Path, stale: bool) -> None:
+    """build-cuda, the CMake project's tree (#1377): a compiler
     that has moved from 20.1.8 to 23.1.6 under it warns, one still at
     its recorded version does not."""
     recorded = "20.1.8" if stale else "23.1.6"
 
     def place(repo: Path) -> None:
-        _move_tree(tmp_path, "rust", "23.1.6", recorded, repo / "rust" / "build-cuda")
+        _move_tree(tmp_path, "ws", "23.1.6", recorded, repo / "build-cuda")
 
     section = _doctor_build_trees(tmp_path, place)
     warns = [ln for ln in section.splitlines() if "[warn]" in ln]
     if stale:
         assert len(warns) == 1, section
-        cxx = tmp_path / "rust" / "bin" / "clang++"
-        assert (
-            f"rust/build-cuda: configured by {cxx} 20.1.8 -> {cxx} 23.1.6" in warns[0]
-        ), section
+        cxx = tmp_path / "ws" / "bin" / "clang++"
+        assert f"build-cuda: configured by {cxx} 20.1.8 -> {cxx} 23.1.6" in warns[0], (
+            section
+        )
     else:
         assert warns == [], section
         assert "1 build tree(s), none configured by a changed compiler" in section

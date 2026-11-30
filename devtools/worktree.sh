@@ -188,7 +188,8 @@ cmd_add() {
 
   # Submodules, which `git worktree add` does NOT populate: a new worktree gets
   # the gitlink and an EMPTY directory. This project cannot configure without
-  # deps/WarpWraps -- deps/CMakeLists.txt stops with a FATAL_ERROR naming it --
+  # deps/WarpWraps -- CMakeLists.txt stops with a FATAL_ERROR naming it, and
+  # cargo cannot load wwr-sys --
   # so without this the `next:` hint below leads straight to a failed configure
   # in a worktree that looks fully set up.
   #

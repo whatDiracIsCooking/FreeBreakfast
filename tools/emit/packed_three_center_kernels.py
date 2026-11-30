@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Regenerate rust/'s packed three-center kernels under
-rust/integrals/kernels/eri/density_fitting/three_center/spherical/kernels/.
+"""Regenerate the workspace's packed three-center kernels under
+integrals/kernels/eri/density_fitting/three_center/spherical/kernels/.
 
 The kernels are FelizJueves's (deps/FelizJueves), emitted here and committed,
 so a build never runs Python. Run this after bumping that submodule:
@@ -8,9 +8,9 @@ so a build never runs Python. Run this after bumping that submodule:
     tools/emit/packed_three_center_kernels.py
 
 `--out-root DIR` writes the same tree under DIR instead of
-rust/integrals/kernels/, each file at its path relative to it. The C++ tree
-has no such kernels: this tool writes rust/'s alone, and its default root is
-rust/'s (rust/README.md, "Build and test").
+integrals/kernels/, each file at its path relative to it. The C++ tree
+has no such kernels: this tool writes the workspace's alone, and its default
+root is the workspace's (README.md, "Build and test").
 
 One family: FelizJueves's `Target.ERI3` built `packed=True,
 spherical_aux=True, spherical_bra=True` (`eri/density_fit/kernel_eri3.py`,
@@ -35,7 +35,7 @@ class and `ssperi3_kernels`, the [la][lb][lP] table a launcher indexes. Every
 [n, 3] record vector is split into three flat arrays
 (`ir.passes.split_axes`), spelled as there, so a launcher hands the bra a
 class's record rows as they are. The units include the device Boys routine
-by bare name, the `eval_boys.h` rust/integrals/kernels/shared/ carries;
+by bare name, the `eval_boys.h` integrals/kernels/shared/ carries;
 this tool writes nothing there.
 
 FelizJueves needs only the standard library to import, so this needs no
@@ -83,8 +83,8 @@ def main() -> int:
     parser.add_argument(
         "--out-root",
         type=Path,
-        default=ROOT / "rust/integrals/kernels",
-        help="the directory written in place of rust/integrals/kernels/ (default: it)",
+        default=ROOT / "integrals/kernels",
+        help="the directory written in place of integrals/kernels/ (default: it)",
     )
     root = parser.parse_args().out_root.resolve()
     arch = by_name(ARCH)

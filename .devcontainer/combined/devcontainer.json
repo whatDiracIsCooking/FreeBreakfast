@@ -154,8 +154,8 @@
     // backend is one flag away.
     //
     //   devtools/test.py pr                  auto: either of the two below
-    //   devtools/test.py pr --preset default CUDA, into rust/build-cuda/
-    //   devtools/test.py pr --preset hip     HIP,  into rust/build-hip/
+    //   devtools/test.py pr --preset default CUDA, into build-cuda/
+    //   devtools/test.py pr --preset hip     HIP,  into build-hip/
     //
     // Separate binaryDirs, so the two coexist and neither reconfigures the
     // other -- which is the point of having both in one container.

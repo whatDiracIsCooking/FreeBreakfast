@@ -9,7 +9,7 @@
 # ---------------------------------------------------------------------------
 # WHAT THIS FILE DOES NOT COVER, AND WHY
 # ---------------------------------------------------------------------------
-# Nothing here builds rust/'s CMake project or runs a device test: that needs
+# Nothing here builds the CMake project or runs a device test: that needs
 # clang-23 with libc++'s module manifest, CMake 4.2, Ninja, the CUDA toolkit
 # or ROCm, and a card, which is what docker/Dockerfile.* and a GPU box
 # provide. `cargo-lint` below covers the link-free crates' fmt and clippy;
@@ -50,7 +50,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        # cargo resolves the rust/ workspace whole, and wwr-sys is a path
+        # cargo resolves the workspace whole, and wwr-sys is a path
         # dependency inside deps/WarpWraps.
         with:
           submodules: recursive
@@ -96,7 +96,7 @@ jobs:
         run: |
           uv run cmake-lint \
             $(git ls-files '*CMakeLists.txt' '*.cmake' ':!:deps/**')
-      # rust/'s format and lint, as the commit hook runs them: cargo fmt
+      # The workspace's format and lint, as the commit hook runs them: cargo fmt
       # --check, and clippy -D warnings over the workspace members that build
       # without the wwr library (devtools/test.py cargo-lint finds them), so
       # it needs no CMake step (the members that link are linted by the

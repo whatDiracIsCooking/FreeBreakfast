@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate the device Boys routine rust/integrals/kernels/shared/ carries,
+"""Regenerate the device Boys routine integrals/kernels/shared/ carries,
 and, under `--out-root`, the Coulomb-build kernels.
 
 The kernels are FelizJueves's (deps/FelizJueves), emitted here and committed,
@@ -7,12 +7,12 @@ so a build never runs Python. Run this after bumping that submodule:
 
     tools/emit/coulomb_kernels.py
 
-A bare run writes what rust/ carries from this tool and nothing else: the
-Boys routine, under rust/integrals/kernels/shared/, byte for byte the
+A bare run writes what the workspace carries from this tool and nothing else: the
+Boys routine, under integrals/kernels/shared/, byte for byte the
 committed copy (test/pytest/test_emit_defaults.py). `--out-root DIR` writes
 the whole tree under DIR instead, each file at its path relative to the C++
 tree's cpp-final:src/integrals/, the J kernels under
-eri/integral_direct/coulomb/: rust/ carries none of them yet.
+eri/integral_direct/coulomb/: the workspace carries none of them yet.
 
 They are the three generated steps of FelizJueves's McMurchie-Davidson J
 build (its docs/implementation/j_engine.md, "The J chain as device code"),
@@ -115,8 +115,9 @@ ARCH = "sm_86"
 # Relative to the output root.
 OUT = Path("eri/integral_direct/coulomb")
 SHARED = Path("shared")
-# What a bare run writes into: rust/'s copy of the C++ tree's cpp-final:src/integrals/.
-RUST = ROOT / "rust/integrals/kernels"
+# What a bare run writes into: the workspace's copy of the C++ tree's
+# cpp-final:src/integrals/.
+KERNELS = ROOT / "integrals/kernels"
 
 # The record vectors, as mmd names them.
 PAIR_AXES = {"XPA": ("pa_x", "pa_y", "pa_z"), "XPB": ("pb_x", "pb_y", "pb_z")}
@@ -186,11 +187,11 @@ def main() -> int:
         type=Path,
         help="write the whole tree under this directory, laid out as the C++ "
         "tree's cpp-final:src/integrals/ (default: only the Boys routine, under "
-        "rust/integrals/kernels/)",
+        "integrals/kernels/)",
     )
     out_root = parser.parse_args().out_root
     if out_root is None:
-        write_boys(RUST)
+        write_boys(KERNELS)
         return 0
     root = out_root.resolve()
     arch = by_name(ARCH)

@@ -12,7 +12,7 @@ splices in the hand-drawn SVG figures it holds (see `insert_figures`). The
 .github/workflows/docs.yml renders them for the Pages site with the two
 commands below, which also render them locally, from this directory.
 
-    B=https://github.com/whatDiracIsCooking/FreeBreakfast/blob/main/rust/docs/
+    B=https://github.com/whatDiracIsCooking/FreeBreakfast/blob/main/docs/
     uv run --no-project --with markdown-it-py python md2html.py --blob "$B" \
       programming_model.md programming_model.html memory.md \
       figures/programming_model.figs

@@ -273,7 +273,7 @@ fi
 # read as a broken change:
 #
 #   - CMAKE_CUDA_ARCHITECTURES=native queries a live driver at CONFIGURE time,
-#     so with no NVIDIA card rust/'s `cuda` preset cannot even configure -- for
+#     so with no NVIDIA card the `cuda` preset cannot even configure -- for
 #     a change that touches no CUDA.
 #   - Tier 4 runs a device case only when wwr sees a device, so on a
 #     device-less box every one is reported ignored, and the gate passes.
@@ -782,8 +782,8 @@ fi
 # -- the image's clang 20 -> 23 -- fails at configure on a missing libc++
 # module source, naming neither the compiler nor the fix (#1333).
 # cross-backend-check.sh reconfigures its own tree with --fresh on its own;
-# this lists every one in the checkout and its worktrees, rust/build-*/ (the
-# trees tier 4 links, #1377) included, so a long-lived worktree is not found
+# this lists every one in the checkout and its worktrees, build-cuda/ and
+# build-hip/ (the trees tier 4 links, #1377) included, so a long-lived worktree is not found
 # out at its next gate. Judged only where
 # cmake is, the side that builds: on a bare host the container's compiler is
 # absent and every tree would look stale.
@@ -793,7 +793,7 @@ if ! command -v cmake >/dev/null 2>&1; then
 else
   n_trees=0 n_stale=0
   while read -r wt_path; do
-    for cache in "$wt_path"/build*/CMakeCache.txt "$wt_path"/rust/build-*/CMakeCache.txt; do
+    for cache in "$wt_path"/build*/CMakeCache.txt; do
       [ -f "$cache" ] || continue
       tree=$(dirname "$cache")
       n_trees=$((n_trees + 1))
@@ -804,8 +804,8 @@ else
     done
   done < <(git -C "$TOP" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
   if [ "$n_stale" -gt 0 ]; then
-    note "a rust/build-* tree: cmake --preset <cuda|hip> --fresh, from rust/ in that worktree"
-    note "a root build*/ tree of the C++ tree (cpp-final): nothing builds it here; delete it"
+    note "a tree of the CMake project: cmake --preset <cuda|hip> --fresh, in that worktree"
+    note "any other build*/ tree is the C++ tree's (cpp-final): nothing builds it here; delete it"
   else
     ok "$n_trees build tree(s), none configured by a changed compiler"
   fi
@@ -835,8 +835,8 @@ else
 fi
 
 # --- rust -------------------------------------------------------------------
-# The library the rust/ crates' device tests link, built by rust/'s own CMake
-# project (rust/README.md, "Build and test") and found by rust/capi_dir.rs. Its
+# The library the crates' device tests link, built by the CMake project
+# (README.md, "Build and test") and found by capi_dir.rs. Its
 # absence is a note, not a warning: tier 4 builds it for its card.
 echo "rust"
 capi_lib=deps/WarpWraps/src/capi/libwwr_capi_runtime_api.so
@@ -844,7 +844,7 @@ capi_dirs=()
 if [ -n "${FB_RUST_BUILD_DIR:-}" ]; then
   capi_dirs=("$FB_RUST_BUILD_DIR")
 else
-  capi_dirs=("$TOP/rust/build-cuda" "$TOP/rust/build-hip")
+  capi_dirs=("$TOP/build-cuda" "$TOP/build-hip")
 fi
 capi_built=0
 for dir in "${capi_dirs[@]}"; do
@@ -855,7 +855,7 @@ for dir in "${capi_dirs[@]}"; do
 done
 if [ "$capi_built" -eq 0 ]; then
   note "libwwr_capi_runtime_api.so built in none of: ${capi_dirs[*]#"$TOP"/}"
-  note "the crates' device tests need it: from rust/, cmake --preset cuda && cmake --build --preset cuda (or hip)"
+  note "the crates' device tests need it: cmake --preset cuda && cmake --build --preset cuda (or hip)"
 elif [ "$capi_built" -eq 2 ]; then
   note "both backends built: cargo needs FB_RUST_BUILD_DIR to pick one"
 fi

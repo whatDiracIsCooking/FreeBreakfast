@@ -1,7 +1,7 @@
 {
   // The GPU variant, and THE DEVELOPMENT CONTAINER FOR THIS REPO: clang-23
   // with libc++, CMake 4.2, Ninja, nvcc, and a uv venv for the Python tooling.
-  // Nothing is prebuilt in /opt: rust/'s CMake project builds WarpWraps' C ABI
+  // Nothing is prebuilt in /opt: the CMake project builds WarpWraps' C ABI
   // and the kernel libraries from the submodules, and cargo fetches the crates.
   //
   // This is what DEVCONTAINER_CONFIG in devtools/config.sh points at, so
