@@ -5,16 +5,19 @@
 //!
 //! - **A device call makes its stream's device current**: in the inherent
 //!   `impl` of `Stream` and `Event` (`core/gpu/src/device/stream.rs`) and of
-//!   `GpuResources` (`core/gpu/src/device/gpu.rs`), every `unsafe` block, the
+//!   `GpuResources` (`core/gpu/src/device/gpu.rs` and its `gpu/` sources),
+//!   every `unsafe` block, the
 //!   crate's one way to the runtime and the kernels, sits in the scope of
 //!   a named `ScopedDevice` guard (`let current = ScopedDevice::new(…)`,
 //!   `ScopedDevice::try_new(…)` or the resources' `self.current()`) bound
 //!   earlier in its function, unless the block only calls an `unsafe fn` of
-//!   the same `impl`, which is held to the same rule. So every public
+//!   the type's inherent `impl`s, in any of its sources, which is held to
+//!   the same rule. So every public
 //!   method either holds a guard over its device call or reaches the device
 //!   only through a method that does. `let _ = ScopedDevice::new(…)` drops
 //!   the guard at once and is no guard.
-//! - **A solver call repeats its size query**: in `impl GpuResources`,
+//! - **A solver call repeats its size query**: in `impl GpuResources`
+//!   (`core/gpu/src/device/gpu/solver.rs`),
 //!   every method that calls a dense-solver binding
 //!   (`wwr_solver_dn_<routine>`, not a create, a set-stream, a destroy or a
 //!   `_buffer_size` query) asks the method that makes that routine's
@@ -33,14 +36,23 @@
 
 use fb_doc_check::{attributes, code_only, is_ident, line_of, rust_root, word_at, words};
 
-/// The sources and the types whose inherent `impl` the guard rule reads.
-const GUARDED: [(&str, &[&str]); 2] = [
-    ("core/gpu/src/device/stream.rs", &["Stream", "Event"]),
-    ("core/gpu/src/device/gpu.rs", &["GpuResources"]),
+/// The types whose inherent `impl`s the guard rule reads, and the sources
+/// that hold them.
+const GUARDED: [(&[&str], &[&str]); 2] = [
+    (&["Stream", "Event"], &["core/gpu/src/device/stream.rs"]),
+    (
+        &["GpuResources"],
+        &[
+            "core/gpu/src/device/gpu.rs",
+            "core/gpu/src/device/gpu/blas.rs",
+            "core/gpu/src/device/gpu/recipes.rs",
+            "core/gpu/src/device/gpu/solver.rs",
+        ],
+    ),
 ];
 
 /// The source and type the solver rule reads.
-const SOLVER: (&str, &str) = ("core/gpu/src/device/gpu.rs", "GpuResources");
+const SOLVER: (&str, &str) = ("core/gpu/src/device/gpu/solver.rs", "GpuResources");
 
 /// The solver bindings that are no call on a matrix.
 const SOLVER_HOUSEKEEPING: [&str; 3] = ["create", "set_stream", "destroy"];
@@ -231,8 +243,10 @@ fn guards(code: &str, m: &Method<'_>) -> Vec<(usize, usize)> {
 
 /// Every `unsafe` block of `source`'s inherent `impl`s of `types` that no
 /// named `ScopedDevice` guard covers, each a message with its line; and
-/// how many blocks were read.
-fn unguarded(path: &str, source: &str, types: &[&str]) -> (Vec<String>, usize) {
+/// how many blocks were read. `elsewhere` names the `unsafe fn`s of those
+/// `impl`s in the types' other sources, which a block may call as it may
+/// one of `source`'s.
+fn unguarded(path: &str, source: &str, types: &[&str], elsewhere: &[&str]) -> (Vec<String>, usize) {
     let code = code_only(source);
     let mut out = Vec::new();
     let mut read = 0;
@@ -246,7 +260,9 @@ fn unguarded(path: &str, source: &str, types: &[&str]) -> (Vec<String>, usize) {
                     .strip_prefix("self.")
                     .map(|r| word_at(r.as_bytes(), 0))
                     .filter(|c| inner[5 + c.len()..].trim_start().starts_with('('));
-                if callee.is_some_and(|c| ms.iter().any(|o| o.name == c && o.unsafe_fn)) {
+                if callee.is_some_and(|c| {
+                    ms.iter().any(|o| o.name == c && o.unsafe_fn) || elsewhere.contains(&c)
+                }) {
                     continue;
                 }
                 if !gs.iter().any(|&(g, end)| g < at && at < end) {
@@ -411,13 +427,25 @@ fn source(path: &str) -> String {
 #[test]
 fn every_device_call_makes_its_streams_device_current() {
     let mut failures = Vec::new();
-    for (path, types) in GUARDED {
-        let (bad, read) = unguarded(path, &source(path), types);
-        assert!(
-            read > 0,
-            "{path}: no `unsafe` block found in the impls of {types:?}"
-        );
-        failures.extend(bad);
+    for (types, paths) in GUARDED {
+        let sources: Vec<(&str, String)> = paths.iter().map(|&p| (p, source(p))).collect();
+        let codes: Vec<String> = sources.iter().map(|(_, s)| code_only(s)).collect();
+        for (k, (path, src)) in sources.iter().enumerate() {
+            let elsewhere: Vec<&str> = codes
+                .iter()
+                .enumerate()
+                .filter(|&(j, _)| j != k)
+                .flat_map(|(_, code)| types.iter().flat_map(move |ty| methods(code, ty)))
+                .filter(|m| m.unsafe_fn)
+                .map(|m| m.name)
+                .collect();
+            let (bad, read) = unguarded(path, src, types, &elsewhere);
+            assert!(
+                read > 0,
+                "{path}: no `unsafe` block found in the impls of {types:?}"
+            );
+            failures.extend(bad);
+        }
     }
     assert!(
         failures.is_empty(),
@@ -511,7 +539,7 @@ impl Event {
 
 #[test]
 fn a_device_call_without_a_guard_in_scope_is_found() {
-    let (bad, read) = unguarded("f.rs", GUARD_FIXTURE, &["Stream", "Event"]);
+    let (bad, read) = unguarded("f.rs", GUARD_FIXTURE, &["Stream", "Event"], &[]);
     let named: Vec<&str> = bad
         .iter()
         .map(|m| {
@@ -537,6 +565,19 @@ fn a_device_call_without_a_guard_in_scope_is_found() {
     // inherent impls is.
     assert_eq!(read, 11);
     assert!(bad[0].starts_with("f.rs:16:"), "{bad:#?}");
+}
+
+#[test]
+fn a_call_to_an_unsafe_fn_of_another_source_is_held_to_it() {
+    // A recipe's block calling the BLAS source's `gemm_raw`: a delegation
+    // when the other source declares it, an unguarded call when not.
+    let recipe = "impl GpuResources {\n    pub fn trsm(&mut self) -> Status {\n        \
+                  unsafe { self.gemm_raw(1) }\n    }\n}\n";
+    let (bad, read) = unguarded("r.rs", recipe, &["GpuResources"], &["gemm_raw"]);
+    assert_eq!((bad.len(), read), (0, 1), "{bad:#?}");
+    let (bad, _) = unguarded("r.rs", recipe, &["GpuResources"], &[]);
+    assert_eq!(bad.len(), 1, "{bad:#?}");
+    assert!(bad[0].starts_with("r.rs:3: GpuResources::trsm"), "{bad:#?}");
 }
 
 /// A `GpuResources` with one solver call that keeps the rule, `syevd`,

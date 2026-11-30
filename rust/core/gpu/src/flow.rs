@@ -105,13 +105,13 @@ mod wrapper;
 
 use std::marker::PhantomData;
 use std::ops::Deref;
-use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
+use std::sync::{Mutex, PoisonError, RwLock, RwLockReadGuard};
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Result, Status};
 use fb_core::lt;
 
-use crate::budget::{Budget, Ledger, ManagerId};
+use crate::budget::{Budget, Ledger, ManagerId, locked};
 use crate::device::GpuResources;
 
 pub use dag::{Dag, Plan, StepTime};
@@ -125,13 +125,6 @@ pub use rustflow::Executor;
 #[cfg(feature = "test-support")]
 pub use wrapper::controls;
 pub use wrapper::{GpuStreams, Held, StepStreams};
-
-/// `m`'s guard, poisoned or not: a step that panicked fails the run
-/// (`RunError::Panicked`), so what it left behind is never read as a
-/// result.
-fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// Where a step runs, fixed before budget mode: stealing moves which thread
 /// runs a step, never this.
