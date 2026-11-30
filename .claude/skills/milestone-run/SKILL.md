@@ -34,19 +34,19 @@ each). Everything below runs from the main checkout root.
 - **Milestone** — a URL (`…/milestone/<N>`), `#N`, or a bare number. The
   number is all you need.
 - **`max=N`** — the most subagents in flight at once. Default **3**. Every
-  agent builds rust/'s CMake project (WarpWraps' modules and the kernel
+  agent builds the CMake project (WarpWraps' modules and the kernel
   libraries) and its crates in its own worktree, and
   a module build is memory-hungry per job, so the box, not GitHub, is the
   limit: past ~4, warn the user that builds will thrash and GPU runs will
   queue, then honour the number they gave.
-- **`both`** — require every PR that touches `rust/` to pass `devtools/test.py
+- **`both`** — require every PR that touches the workspace to pass `devtools/test.py
   pr` on **both** cards (`--preset default` = CUDA, `--preset hip` = HIP).
   Without it, **one backend suffices**: each agent runs the gate with the
   default `auto` preset, which takes the least-loaded live card, and the other
   backend gets only `cross-backend-check.sh`'s compile check (when a `.cu` is
-  touched) — **nothing on the server builds rust/'s CMake project or runs a
+  touched) — **nothing on the server builds the CMake project or runs a
   device test**. Prefer `both` for anything touching a `.cu` or a kernel under
-  `rust/*/kernels/`; one backend is for work whose device code is unchanged.
+  `*/kernels/`; one backend is for work whose device code is unchanged.
 - **`dry-run`** — do steps 1–2, print the schedule, and stop. No worktree, no
   agent, no `gh` write.
 
@@ -112,18 +112,18 @@ while the KFD node still lists the card means it is wedged in runtime-PM error
 — `doctor.sh` warns on that one by name. None is fixable from here; all three
 mean that backend's acceptance line cannot run.
 
-Then warm the shared `.sccache` from the main checkout, one build of rust/'s
+Then warm the shared `.sccache` from the main checkout, one build of the
 CMake project per backend you will use, so `max` cold module builds do not all
 start from nothing:
 
 ```bash
-(cd rust && cmake --preset cuda && cmake --build --preset cuda)   # rust/build-cuda
-(cd rust && cmake --preset hip && cmake --build --preset hip)     # rust/build-hip
+cmake --preset cuda && cmake --build --preset cuda   # build-cuda
+cmake --preset hip && cmake --build --preset hip     # build-hip
 ```
 
 The live cards decide what can run: `auto` already skips a card with no
 device node (or no compiler), so one dead card needs nothing from you beyond
-saying so; both dead, or one dead under `both` → no agent touching `rust/` can
+saying so; both dead, or one dead under `both` → no agent touching the workspace can
 pass its tier 4, so don't launch one. Report it and stop (a milestone of pure
 Python/tooling issues can still run).
 
@@ -158,7 +158,7 @@ While any issue is ready or in flight:
      is what guarantees it. When the user assigns **one card per agent**
      instead, give each its own `--preset default` or `--preset hip`.
    - **the files it owns.** Two agents editing the same module, or both
-     touching the generated kernels under `rust/*/kernels/`, conflict on every
+     touching the generated kernels under `*/kernels/`, conflict on every
      merge — and an emitted kernel file is a whole-file diff with no clean
      3-way resolution. Partition the work so each in-flight agent owns
      disjoint files — different modules, different kernel classes — and say
@@ -216,7 +216,7 @@ gh pr checks <M> --required --watch          # lint, test (3.11), test (3.13)
   presets run);
 - no tolerance was loosened and no ratchet moved to get green.
 
-**Rebuild on the fresh main before merging any PR that touches `rust/`.**
+**Rebuild on the fresh main before merging any PR that touches the workspace.**
 Text mergeability is not enough: a symbol another PR moved or renamed does not
 show up as a conflict, and nothing on the server builds the crates that link.
 So if `origin/main` has moved past the PR's base (it will have, after any
@@ -227,7 +227,7 @@ git -C <wt> fetch origin main && git -C <wt> rebase origin/main
 git -C <wt> push --force-with-lease
 ```
 
-**The push gate is the check.** A push touching `rust/` runs the cargo half
+**The push gate is the check.** A push touching the workspace runs the cargo half
 (tiers 1 to 3, then tier 4 of the affected crates on the card), so a second
 full `test.py pr` after a rebase repeats it. Never rerun the full gate solely
 because of a rebase. The one exception: when the commits the rebase brought in
@@ -273,7 +273,7 @@ despite the partition. Two cases:
   PR's worktree during the rebase above, keeping both sides, then
   `devtools/format.sh --check` and the push.
 - **Anything else** — crate code, a test, or any **generated kernel** under
-  `rust/*/kernels/` → send it back to the agent that wrote the PR
+  `*/kernels/` → send it back to the agent that wrote the PR
   (`SendMessage` resumes it with its context): rebase, resolve, **regenerate**
   kernels with the FelizJueves emitters rather than hand-merging emitted text,
   rerun the suites the resolution touched, push (the smoke covers the rest),
@@ -326,8 +326,8 @@ spec. Your worktree already exists at <abs path to .claude/worktrees/<wt>>, on
 branch <wt>, forked from origin/main — EnterWorktree {"path": …} into it and
 do not create another.
 
-Read CLAUDE.md, and rust/CLAUDE.md and rust/docs/ before writing under
-rust/. Keep the public surface small: no helper type, alias or template just
+Read CLAUDE.md (its "Working on the crates") and docs/ before writing a
+crate. Keep the public surface small: no helper type, alias or template just
 to remove repetition. Before writing a helper or a constant, check the crates
 for one that already exists, and use it under its own name.
 
@@ -339,12 +339,12 @@ Rules:
   server builds the crates that link or runs a device case. Your reported run
   is the only evidence the PR works. Never claim a check passed that you did
   not see.
-- Changes under rust/: run the PR gate on your assigned card, from the
+- Changes in the workspace: run the PR gate on your assigned card, from the
   worktree:
     devtools/test.py pr --preset <preset> -j <J>
   (the cargo half: tiers 1 to 3, then tier 4 of the affected crates; then the
   fast pytest set; its last line is "test.py pr PASS  rev=… preset=…"). A
-  branch that touches no rust/ path still runs the cargo half with
+  branch that touches no workspace path still runs the cargo half with
   `--only cargo`. Quote the cargo counts and tier 4's "tier 4 skipped …"
   list.
   Bash needs dangerouslyDisableSandbox to see the GPU. With --preset auto the
@@ -388,7 +388,7 @@ Rules:
   than hand-merging their text.
 - Rebase onto origin/main right before you push, and do NOT rerun the full
   gate after that rebase: the push gate's cargo half covers the rebased
-  branch for a push touching rust/.
+  branch for a push touching the workspace.
 - When you were given a card, push with its preset:
   `CMAKE_PRESET=<preset> git -C <wt> push …`. The push gate's tier 4
   otherwise takes `auto`, the least-loaded card, which may be your sibling's.

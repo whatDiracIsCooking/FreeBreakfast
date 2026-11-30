@@ -1,5 +1,5 @@
 //! One momentum's solid harmonics as a host integral loop reads them, and
-//! the sandwich that carries a Cartesian shell block to them: rust/'s own,
+//! the sandwich that carries a Cartesian shell block to them: the workspace's own,
 //! shared by the host integrals of `fb-integrals-host`.
 
 use contracts::debug_requires;

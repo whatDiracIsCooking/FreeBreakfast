@@ -1,5 +1,5 @@
 //! `core::device`: the runtime half of the step layer, written over the
-//! C ABI (`wwr-sys`) and nothing else of `rust/`'s wrapper layer
+//! C ABI (`wwr-sys`) and nothing else of the workspace's wrapper layer
 //! (`docs/gpu_layer.md`, "The runtime").
 //!
 //! - [`ScopedDevice`]: a device made current on this thread, the one

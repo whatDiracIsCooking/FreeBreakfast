@@ -1,9 +1,9 @@
-# rust/one_electron_combined — S, T and V from one pass, on the host
+# one_electron_combined — S, T and V from one pass, on the host
 
 The overlap S, the kinetic energy T and the nuclear attraction V of a
 basis from one function call, `one_electron_into(basis, charges, s, t, v)`,
 on rayon's threads: plain Rust, no GPU. It asks whether the three host
-integrals of `rust/integrals/host` should be one, since a primitive pair's
+integrals of `integrals/host` should be one, since a primitive pair's
 data feeds all three. **It works and it is not faster**: within a few
 percent of the three calls in turn, either way.
 
@@ -28,7 +28,7 @@ V is screened by its own bound and S and T by the host T's,
 expanded.
 
 `src/lib.rs` down to `shell_pairs` is copied from
-`rust/integrals/host/src/v_potential_en.rs`. `src/boys.rs` and
+`integrals/host/src/v_potential_en.rs`. `src/boys.rs` and
 `src/boys/boys_series.rs` are symlinks to that crate's Boys function,
 which it does not export.
 
@@ -46,7 +46,7 @@ largest element of 29.2, V bit for bit.
 
 Ryzen 9 5900X (12 cores, 24 threads, shared), release build with `+fma`,
 best of 5 runs on one thread and 20 on more. gly10 is
-`rust/tests/data/gly10.xyz`, 73 atoms.
+`tests/data/gly10.xyz`, 73 atoms.
 
 | Basis | Threads | S | T | V | S, T, V in turn | Combined | Combined / in turn |
 |---|---|---|---|---|---|---|---|
@@ -84,5 +84,5 @@ whose `.cargo/config.toml` sets `+fma`.
 
 ```bash
 cargo test --release
-cargo run --release -- ../../../rust/tests/data/gly10.xyz cc-pvtz 1 8 24
+cargo run --release -- ../../tests/data/gly10.xyz cc-pvtz 1 8 24
 ```

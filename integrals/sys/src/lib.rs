@@ -1,4 +1,4 @@
-//! `libfb_integrals_kernels.so`'s C ABI: the launch wrappers rust/ has forked
+//! `libfb_integrals_kernels.so`'s C ABI: the launch wrappers the workspace has forked
 //! from `cpp-final:src/integrals`, as raw FFI (`docs/gpu_layer.md`, "Layering").
 //!
 //! The bindings are generated from `integrals/kernels/fb_integrals.h` by
@@ -20,14 +20,14 @@
 //! | `kRecordBoundMaxMomentum` | [`FB_RECORD_BOUND_MAX_MOMENTUM`] |
 //! | `metric_class` (`cpp-final:src/integrals/eri/density_fitting/metric`), `kMetricMaxMomentum`, `kMetricRecordFields`, `kMetricPairFields` | nothing: the step layer forms the metric on the host (`fb-integrals-host`), and its launcher and units are not carried |
 //! | `three_center_class(stream, la, lb, lp, n_bra_rec, bra, …)`, `three_center_symmetrize` (`.../three_center`) | nothing: the square tensor is not built (#1721), and its kernels and launchers are not carried (#1725) |
-//! | nothing: the C++ (mn\|P) is square and Cartesian in the bra | [`fb_three_center_spherical_class`], rust/'s own launcher over FelizJueves's packed, fully spherical `ssperi3<la, lb, lP>` (#745), each cell's (μν\|Q) block at its destination column, spherical in all three indices, and [`FB_THREE_CENTER_PACKED_CELL_FIELDS`]; the safe call is [`three_center_spherical_class`] |
+//! | nothing: the C++ (mn\|P) is square and Cartesian in the bra | [`fb_three_center_spherical_class`], the workspace's own launcher over FelizJueves's packed, fully spherical `ssperi3<la, lb, lP>` (#745), each cell's (μν\|Q) block at its destination column, spherical in all three indices, and [`FB_THREE_CENTER_PACKED_CELL_FIELDS`]; the safe call is [`three_center_spherical_class`] |
 //! | `kThreeCenterMaxMomentum`, `kThreeCenterAuxMaxMomentum` | [`FB_THREE_CENTER_MAX_MOMENTUM`], [`FB_THREE_CENTER_AUX_MAX_MOMENTUM`] |
 //! | `kThreeCenterAuxFields` | [`FB_THREE_CENTER_AUX_FIELDS`], for the safe layer to size its segments by; `kThreeCenterCellFields`, the square cell's, has nothing (#1725) |
 //! | `kThreeCenterBraFields`, the packed bra records' segment count | nothing: the bra records cross as a class view, a field per pointer |
 //! | `wwrErrorInvalidValue` for a refusal | [`FB_LAUNCH_INVALID_ARGUMENT`] (a count, a null pointer, a short workspace) or [`FB_LAUNCH_UNSUPPORTED`] (no kernel for the class) |
 //! | nothing: the C++ tree compiles its kernels into the binary | [`check_library`], the library's [`fb_integrals_abi_version`] and [`fb_integrals_backend`] against the bindings' |
-//! | nothing: the C++ B is square and resident | [`fb_packed_gather`], rust/'s own gather of packed columns of density fitting's packed shell-pair map back into the square; the safe call is [`packed_gather`] |
-//! | nothing: the C++ tree builds S, T, V and the metric square on the device | [`fb_unpack_lower`], rust/'s own unpack of the host integrals' packed lower triangle into the full symmetric matrix; the safe call is [`unpack_lower`] |
+//! | nothing: the C++ B is square and resident | [`fb_packed_gather`], the workspace's own gather of packed columns of density fitting's packed shell-pair map back into the square; the safe call is [`packed_gather`] |
+//! | nothing: the C++ tree builds S, T, V and the metric square on the device | [`fb_unpack_lower`], the workspace's own unpack of the host integrals' packed lower triangle into the full symmetric matrix; the safe call is [`unpack_lower`] |
 //! | the one-electron families (the overlap, the kinetic energy and the nuclear attraction, formed on the host; the dipole, the mixed overlap, the derivatives), J, K, density fitting past the metric and (mn\|P), and the rest | not forked yet |
 //!
 //! **The safe layer.** What a caller uses (`docs/gpu_layer.md`, "The safe

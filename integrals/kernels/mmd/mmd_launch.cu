@@ -10,13 +10,13 @@
 //
 // Forked from cpp-final:src/integrals/mmd/mmd_launch.cu: the kernels are
 // unchanged, and the launchers are rewritten as mmd.h's extern "C",
-// enqueue-only launch wrappers (rust/docs/gpu_layer.md, "Layering"); the status
+// enqueue-only launch wrappers (docs/gpu_layer.md, "Layering"); the status
 // is the C ABI's wwr_get_last_error(), so no vendor code crosses; a class
 // outside a table is FB_LAUNCH_UNSUPPORTED, split from the invalid arguments.
 //
 // The C++ order is left out: its mmd_order sorts each class's records into
 // descending zeta, for J's screened bra loop (load balance) and to spread a
-// shell pair's records across warps for J's and K's atomics. Nothing in rust/
+// shell pair's records across warps for J's and K's atomics. Nothing in the workspace
 // reads the records so: the bounds are one thread
 // per record, order-independent, and the three-center integrals want each
 // shell pair's records as one run, which enumeration order already is, its

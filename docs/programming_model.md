@@ -627,7 +627,7 @@ no work between steps: the rayon tasks start and finish inside one step's
 `run`, and each integral's
 `the_thread_count_does_not_change_a_bit` holds the triangle bitwise the same
 on one thread as on eight. One crate may name rayon, `fb-integrals-host`
-under `rust/integrals/`, and it splits the work in two. Its `pool` module
+under `integrals/`, and it splits the work in two. Its `pool` module
 starts the threads: it holds `HostPool`. Its integral modules, `s_overlap`,
 `t_kinetic`, `v_potential_en` and `df_metric`, only submit tasks, which
 run on whichever pool they are called in, and none of them names the pool.
@@ -637,7 +637,7 @@ crate but `fb-core-gpu` on rustflow (below). The integrals need the FMA
 target feature, and so does the Boys function the metric and V call; the
 crate refuses a build without it, and the workspace's
 `.cargo/config.toml` sets it for every member, so a dependent built from
-`rust/` gets it. The pool is one `fb_integrals_host::pool::HostPool`, its
+the repository root gets it. The pool is one `fb_integrals_host::pool::HostPool`, its
 threads named `host-integrals-<i>`, which `fb-steps` ("The MainBus and
 its steps") starts in setup with `[resources] host_compute_threads` threads: by
 default the host's `available_parallelism` less the executor's `host_task_threads`,

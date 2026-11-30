@@ -2,7 +2,7 @@
  * device: what the host integrals write (S, T + V, the fitting metric) is
  * that triangle, so a host step uploads half the bytes and the device
  * writes the square. No C++ bridge to fork: the C++ tree builds these on
- * the device square, so this header and unpack_lower_launch.cu are rust/'s
+ * the device square, so this header and unpack_lower_launch.cu are the workspace's
  * own. fb_integrals.h includes this, and devtools/rust-bindings.py reads it
  * into fb-integrals-sys. Plain C: no templates, no vendor types.
  *

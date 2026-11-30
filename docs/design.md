@@ -188,10 +188,10 @@ the design is settled:
   the solvers, the collectives ([`gpu_layer.md`](gpu_layer.md), "Layering").
 - **A ported crate**, and the tree's rule of looking in `core` before writing
   a helper or a constant.
-- **A forked kernel library** under `rust/<module>/kernels/`, whose
+- **A forked kernel library** under `<module>/kernels/`, whose
   wrapper may already be there, behind its C header and `-sys` crate.
 - **A C++ bridge and its kernels to fork**, hand-written or
-  FelizJueves-emitted: copied into `rust/`, the launcher rewritten as an
+  FelizJueves-emitted: copied into the workspace, the launcher rewritten as an
   `extern "C"` wrapper and the emitted units emitted again
   ([`gpu_layer.md`](gpu_layer.md), "The layer already exists", "What the
   port changes"). Forking hand-written device code adds to what is kept in
@@ -199,13 +199,13 @@ the design is settled:
 - **The C++ implementation**, as the reference design of the algorithm and
   the source of its footprint formula, which becomes `mem_budget`.
 
-A new kernel is a FelizJueves emit or a `.cu` under `rust/`, never Rust
+A new kernel is a FelizJueves emit or a `.cu` in the workspace, never Rust
 ([`gpu_layer.md`](gpu_layer.md), "Launch shape and dispatch"); a kernel the
-C++ tree lacks too is added to `rust/` alone.
+C++ tree lacks too is added to the workspace alone.
 
 **Recorded.** The dependencies the answer leaves: `Cargo.toml`, the
-`-sys` crate's header, the forked files under `rust/<module>/kernels/` and
-`rust/device_headers/`.
+`-sys` crate's header, the forked files under `<module>/kernels/` and
+`device_headers/`.
 
 **Checks.** Nothing beyond the dependencies' own. A duplicate is caught in
 review, which is why the issue names what it reuses.
@@ -315,11 +315,11 @@ formula that becomes `mem_budget`. What differs:
 - **The port line is the bridge header.** Everything above it, the host
   preparation, the copies, the allocation, the `.cppm` and `.cpp`, is
   rewritten as the Rust crate of the same name; the launchers and kernels
-  below it are forked into `rust/<module>/kernels/`, the bridge as a C
-  header, and built into the module's shared object by `rust/`'s own CMake
+  below it are forked into `<module>/kernels/`, the bridge as a C
+  header, and built into the module's shared object by the workspace's own CMake
   project ([`gpu_layer.md`](gpu_layer.md), "What the port changes", "From
   bridge to C ABI", "Build"). The fork and the crate can be one PR or two,
-  both under `rust/`; the cargo half of the gates builds the library and
+  both in the workspace; the cargo half of the gates builds the library and
   runs its tier 4, which is where a broken device link shows.
 - **The doc comment carries a C++-to-Rust table** while the port lasts, with
   three kinds of row: ported, under the Rust name; not ported, because the

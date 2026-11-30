@@ -20,7 +20,7 @@
     {
       "name": "cuda",
       "displayName": "CUDA",
-      "description": "The libraries the crates link, for CUDA, into rust/build-cuda/.",
+      "description": "The libraries the crates link, for CUDA, into build-cuda/.",
       "inherits": "base",
       "binaryDir": "${sourceDir}/build-cuda",
       "cacheVariables": {
@@ -31,7 +31,7 @@
     {
       "name": "hip",
       "displayName": "HIP (ROCm)",
-      "description": "The libraries the crates link, for HIP, into rust/build-hip/.",
+      "description": "The libraries the crates link, for HIP, into build-hip/.",
       "inherits": "base",
       "binaryDir": "${sourceDir}/build-hip",
       "cacheVariables": {

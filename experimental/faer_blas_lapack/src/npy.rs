@@ -1,7 +1,7 @@
 //! The two `.npy` shapes this bench moves: a 1-D little-endian float64
 //! array, read (the generators' packed lower triangles) and written (the
-//! eigenvalues). Kept here rather than taken from `rust/io/npy` so each
-//! image builds this crate alone, with no `rust/` workspace in its context.
+//! eigenvalues). Kept here rather than taken from `io/npy` so each
+//! image builds this crate alone, with no workspace in its context.
 
 use std::fs;
 use std::path::Path;

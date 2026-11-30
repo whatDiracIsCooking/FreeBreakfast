@@ -2,7 +2,7 @@
 
 The SAD initial guess's atomic densities, computed ahead of time. Like
 `data/basis/`, this is **build input, not installed data**: `fb-io-sad`
-(`rust/io/sad`) compiles every file into the binary, and the Guess step takes an element's
+(`io/sad`) compiles every file into the binary, and the Guess step takes an element's
 density from there instead of running its atomic SCF.
 
 ## Layout
@@ -23,7 +23,7 @@ density from there instead of running its atomic SCF.
 
 Every element of every `data/basis` set is here, but one row: 379 files,
 about 3.8 MB. The exception is aug-cc-pVTZ's Sc–Zn, at 119 Cartesian AOs
-each, past the 96 the atomic SCF holds its n⁴ tensor for (`fb-sad`, `rust/sad`).
+each, past the 96 the atomic SCF holds its n⁴ tensor for (`fb-sad`, `sad`).
 The generator skips them because the runtime refuses them the same way, so a
 molecule with one of them fails its Guess step in aug-cc-pVTZ, stamp or no
 stamp.
@@ -48,18 +48,18 @@ no file here is computed too.
 ## Regenerating
 
 After a change to a `data/basis/` set, regenerate that set; after a change to
-the atomic SCF in `fb-sad` (`rust/sad`), regenerate them all. The generator is
-`rust/tools/sad` (`fb-tools-sad`, the `free-breakfast-sad-stamps` binary). It
+the atomic SCF in `fb-sad` (`sad`), regenerate them all. The generator is
+`tools/sad` (`fb-tools-sad`, the `free-breakfast-sad-stamps` binary). It
 resolves each set through the sets `fb-io-basis` compiles in, and `fb-io-sad`
 picks the new files up at the next `cargo build` with no other step:
 
 ```sh
-cargo run --release --manifest-path rust/Cargo.toml --bin free-breakfast-sad-stamps -- data cc-pVDZ
-cargo run --release --manifest-path rust/Cargo.toml --bin free-breakfast-sad-stamps -- data --all
+cargo run --release --manifest-path Cargo.toml --bin free-breakfast-sad-stamps -- data cc-pVDZ
+cargo run --release --manifest-path Cargo.toml --bin free-breakfast-sad-stamps -- data --all
 ```
 
 Its STO-3G output is compared with `STO-3G/` here, byte for byte, by its own
-test (`rust/tools/sad/tests/stamps.rs`). The C++ tree's generator
+test (`tools/sad/tests/stamps.rs`). The C++ tree's generator
 (`cpp-final:tools/sad/main.cpp`) wrote the same files, and these stamps are
 both trees' output.
 

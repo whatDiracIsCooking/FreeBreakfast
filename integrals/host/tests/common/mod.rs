@@ -1,5 +1,5 @@
 //! What the host integrals' tests share: a file of a fixture directory of
-//! `tests/data`, a geometry of the workspace's `rust/tests/data`, a basis
+//! `tests/data`, a geometry of the workspace's `tests/data`, a basis
 //! or an aux basis placed on it, and the comparison of a packed lower
 //! triangle with a PySCF reference at the bar.
 
@@ -23,7 +23,7 @@ pub fn data(dir: &str, file: &str) -> PathBuf {
         .join(file)
 }
 
-/// A geometry of the workspace's `rust/tests/data/`, shared by the crates' tests.
+/// A geometry of the workspace's `tests/data/`, shared by the crates' tests.
 pub fn geometry(file: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/data")

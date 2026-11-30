@@ -1,7 +1,7 @@
 # fb-integrals' own clippy.toml, which clippy reads in place of
-# rust/clippy.toml for this package: fb-steps' list (steps/clippy.toml),
+# clippy.toml for this package: fb-steps' list (steps/clippy.toml),
 # entry for entry, since its code (the ERI manager's build and its J/K
-# pass) runs inside a step's `run`: rust/clippy.toml's whole list, and the
+# pass) runs inside a step's `run`: clippy.toml's whole list, and the
 # plain heap's growers after it (docs/memory.md, "The budget").
 # doc_check's lint_config.rs keeps it a superset of both.
 disallowed-macros = [

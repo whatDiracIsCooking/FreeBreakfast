@@ -2,8 +2,8 @@
 
 The kernels stay in C++ and CUDA, hand-written and FelizJueves-generated, and
 Rust owns everything above a launch. The device code a crate needs is forked
-into `rust/`, beside the crate that calls it, and built by `rust/`'s own
-CMake project: `rust/` shares no source file and no build with the C++ tree
+into the workspace, beside the crate that calls it, and built by its CMake
+project: the workspace shares no source file and no build with the C++ tree
 ("What the port changes"). This document is the contract between
 the two: what a launch wrapper may do, what crosses the C ABI and in which
 shape, where the launch shape and the angular-momentum dispatch live, how
@@ -40,20 +40,20 @@ launches, and returns the launch status, documented everywhere as "launch
 errors only: the kernel's own faults surface at the next synchronization".
 The port changes the ABI the bridge is spoken in, not what it says.
 
-The C++ tree is where the layer's shape comes from, not what `rust/` builds
-on. A port copies the bridges and kernels it needs into `rust/`, and the
+The C++ tree is where the layer's shape comes from, not what the workspace
+builds on. A port copies the bridges and kernels it needs into the workspace, and the
 copy is what the Rust tree compiles; the counts above are the C++ tree's,
 and they say how much a full port forks. Forked so far: the inverse
 square root, the symmetrization, the Cholesky diagonal tile, the DIIS solve
-and the triangular solve's diagonal block (`rust/recipes/kernels/`), the
+and the triangular solve's diagonal block (`recipes/kernels/`), the
 launchers and emitted units of the
 primitive-pair records and density fitting's metric and three-center
-integrals (`rust/integrals/kernels/`, with the emitted Boys
+integrals (`integrals/kernels/`, with the emitted Boys
 routine, `eval_boys.h` and its `eval_boys_<m>.h`, in `shared/` there; the
 overlap's, the kinetic energy's and the nuclear attraction's were forked
 too and left once S, T and V were formed on the host), and
-the Pipek-Mezey localizer's kernels (`rust/localization/kernels/`), over a
-trimmed fork of the device headers they include (`rust/device_headers/`,
+the Pipek-Mezey localizer's kernels (`localization/kernels/`), over a
+trimmed fork of the device headers they include (`device_headers/`,
 the block and warp reductions among them).
 
 ## What the port changes
@@ -65,15 +65,15 @@ into device arrays, computes `rec_begin`, and then launches. Under this
 design all of that is Rust: the wrapper receives device pointers only, and
 the host preparation, the copies that fill them and the budget they come
 from belong to the step that calls it. "Porting a module" therefore has a
-definition in files, all of them under `rust/`:
+definition in files, all of them in the workspace:
 
-- its bridge header is copied to `rust/<module>/kernels/` and rewritten as a
+- its bridge header is copied to `<module>/kernels/` and rewritten as a
   C header ("From bridge to C ABI");
 - its launcher `.cu` files are copied beside it, the kernels unchanged and
   the launcher rewritten as an `extern "C"` wrapper;
-- its FelizJueves units are emitted again into `rust/` ("Build");
+- its FelizJueves units are emitted again into the workspace ("Build");
 - the device headers they include are forked, trimmed to what is used, into
-  `rust/device_headers/`;
+  `device_headers/`;
 - its `.cppm` and `.cpp` are rewritten as the Rust crate of the same name.
 
 Nothing in the C++ tree changes. The C++ module is not deleted then; the
@@ -87,9 +87,9 @@ wrapper goes into that same unit. There is no `.cpp` that launches, and no
 attempt to build one.
 
 **The port is incremental, and neither tree can break the other.** A Rust
-PR touches only `rust/`, and the C++ tree's sources are nothing `rust/`
-compiles, so each tree is built and tested by its own gate half and is
-green on its own. Only what the two share reaches both: the submodules, and
+PR touches only the workspace, and the C++ tree's sources, now at the
+`cpp-final` tag, are nothing the workspace compiles, so each tree is built
+and tested by its own gates and is green on its own. Only what the two share reaches both: the submodules, and
 the emitters, whose output each tree commits. The order of the port is therefore free: one module at a time, its
 device code forked with it. Nothing is cut over all at once.
 
@@ -97,7 +97,7 @@ device code forked with it. Nothing is cut over all at once.
 code a port forks, the launchers and the shared device headers, exists twice, once in each tree, and nothing keeps the two copies
 in step but review: a fix to one is a fix owed to the other, and the PR that
 makes it says so. The emitted units carry no such cost: one generator writes
-both trees, `rust/`'s by default and the C++ tree's under `--out-root`, so
+both trees, the workspace's by default and the C++ tree's under `--out-root`, so
 after a `deps/FelizJueves` bump both are emitted again from it ("Build").
 The forked headers are trimmed to
 what their users include, and a fork's launcher may differ from the C++ one
@@ -123,7 +123,7 @@ tiers.
 Committed bindings and a separately built `.so` can drift at run time, not
 only in review. Each library exports two entries,
 `fb_<module>_abi_version()` and `fb_<module>_backend()`, defined in
-`rust/kernel_abi/abi.cu`, the one source every library compiles with its
+`kernel_abi/abi.cu`, the one source every library compiles with its
 module's names as definitions: the first returns the `FB_<MODULE>_ABI_VERSION` its C
 header defines, bumped by hand with any change to a declaration the header
 reaches (`FB_RECIPES_ABI_VERSION` is 9, bumped as the inverse square root,
@@ -165,7 +165,7 @@ The second entry returns `FB_BACKEND_CUDA` or `FB_BACKEND_HIP`
 rather than a definition the build passes. The `-sys` crate's
 `check_library()` checks the version against the constant in its committed
 bindings and the backend against the CMake build whose C ABI library
-`wwr-sys` links. `rust/kernel_lib.rs`, which every kernel `-sys` crate's
+`wwr-sys` links. `kernel_lib.rs`, which every kernel `-sys` crate's
 `build.rs` includes, reads that backend once from the build's
 `CMakeCache.txt`, since wwr's C ABI has no query naming its backend, and
 hands it to the crate as `FB_KERNELS_BACKEND`, which the crate reads as a
@@ -195,7 +195,7 @@ backend run in tier 3.
  Rust      -sys: FFI bindings, generated from the C header
    │  C ABI
  C++ .cu   launch wrapper: extern "C", picks the launch shape, launches, returns a status
-   │       (forked: rust/<module>/kernels/)
+   │       (forked: <module>/kernels/)
  C++ .cu   kernels: hand-written and FelizJueves-generated
 ```
 
@@ -207,7 +207,7 @@ holds state between calls. Fork, join, wait and sync belong to the Rust
 layer above, and every allocation to its `Budget`. A wrapper is therefore safe to
 call from any thread, and its whole cost is on the stream it was given. The
 rule is cheap to keep: a tier-3 test, `fb-device-check`'s
-`launch_wrappers.rs`, greps every forked `.cu` and `.cuh` under `rust/` for
+`launch_wrappers.rs`, greps every forked `.cu` and `.cuh` of the workspace for
 the runtime's allocation, synchronization, event, copy and device calls, the
 grep that produced the zero above.
 
@@ -245,7 +245,7 @@ library's `trsv`, which takes no workspace on either backend. It is a
 plain call on the handle's stream that enqueues, takes no workspace of
 its own, and has the library call's signature. One code path on both
 backends, so CUDA runs it too. `fb-doc-check` holds it
-(`tests/source_rules.rs`): no source under `rust/` names a `wwr-sys`
+(`tests/source_rules.rs`): no source of the workspace names a `wwr-sys`
 `trsm`, `potrs` or `getrs`.
 
 **A GPU's library handles are its `GpuResources`, made in setup.** One
@@ -267,7 +267,7 @@ in `clippy.toml`, and no site allows it.
 
 ## From bridge to C ABI
 
-What changes when a C++ bridge header is forked into `rust/` as the C header
+What changes when a C++ bridge header is forked into the workspace as the C header
 the bindings are generated from. The forked `mmd.h`
 and `trsm.h` follow this table:
 
@@ -284,12 +284,12 @@ and `trsm.h` follow this table:
 | Scratch arrays whose lengths the doc comment states | One scratch pointer, sized by a workspace query, "Scratch" below |
 
 **One C header per module.** Each module has one header,
-`rust/<module>/kernels/fb_<module>.h` (`fb_recipes.h`, `fb_integrals.h`),
+`<module>/kernels/fb_<module>.h` (`fb_recipes.h`, `fb_integrals.h`),
 that includes its wrappers' C headers, and that is the file
 `devtools/rust-bindings.py` reads, so there is one bindings file per shared
 object and the two are versioned together. The plain-C vocabulary every
 library shares, `fb_launch_status`, its values, `FB_DEVICE_ALIGNMENT` and
-`fb_backend`, is `rust/device_headers/fb_launch.h`, and it has one Rust
+`fb_backend`, is `device_headers/fb_launch.h`, and it has one Rust
 home: the script binds it once, into `fb-kernel-abi`'s generated
 `bindings.rs`, and does not inline it into a module's bindings, which open
 with a `pub use fb_kernel_abi::{…}` of its names instead, so each `-sys`
@@ -465,7 +465,7 @@ a type has one source, a C header:
 - **The C++ bridge's view headers are already this,** in C++ spelling.
   `primitive_pair_class_view.h` is included by the `.cu` and by the module's
   global module fragment as "the single definition"; its fork in
-  `rust/integrals/kernels/` is the same fields in the same order, as a C
+  `integrals/kernels/` is the same fields in the same order, as a C
   `typedef struct`, and loses nothing.
 - **Rust's `#[repr(C)]` mirror is generated** by `devtools/rust-bindings.py`,
   never written by hand.
@@ -479,7 +479,7 @@ a type has one source, a C header:
 tree's `constants.h` is included by eleven launchers, and it is templates
 over the element type with explicit specializations for the two complex
 types, so it cannot be mirrored as it stands. Its fork in
-`rust/device_headers/` holds only `kPi<T>` today, which no wrapper passes
+`device_headers/` holds only `kPi<T>` today, which no wrapper passes
 across, so nothing is mirrored yet. When a number must cross, the split is: a plain-C `fb_constants.h` of object-like
 macros holds the numbers that both sides need (the physical constants, the
 unit conversions, `π`), `constants.h` defines its templates from those
@@ -562,7 +562,7 @@ on rustflow"; [`memory.md`](memory.md), "The budget") runs on the layer
 above. Its runtime is `fb_core_gpu::device`, written over `wwr-sys`, the
 recipes kernels' raw `extern` declarations (`fb-recipes-sys`'s generated
 bindings and its tile constants, whose safe calls are its own), `fb-kernel-abi`'s
-launch status and the device-free core (`fb-core`), and nothing else of `rust/`. It holds the current device (`ScopedDevice`),
+launch status and the device-free core (`fb-core`), and nothing else of the workspace. It holds the current device (`ScopedDevice`),
 `device_count` and `memory` (a device's free and total bytes, read for the
 budget's default cap before anything runs), `Stream`, `ForkStream`,
 `Event`, the copies and fills a stream enqueues, device slices, each
@@ -724,7 +724,7 @@ across the run's GPUs.
   keeps its pointer; no handle manages memory of its own. The order is
   cuBLAS's: a `SetStream` resets its handle to a workspace of its own,
   while hipBLAS keeps the caller's, and binding gives back rocBLAS's own
-  pool (`experimental/rust/handle_ring`), so `SetStream` then the bind is
+  pool (`experimental/handle_ring`), so `SetStream` then the bind is
   right on both. Nothing the guard
   lends outlives it, a `compile_fail` doctest on the type.
 - **A call takes slices and checks them before it enqueues.** The BLAS
@@ -801,26 +801,25 @@ across the run's GPUs.
 
 ## Build
 
-**`rust/` builds its own native libraries.** `rust/CMakeLists.txt` is a
-CMake project of its own, which the root `CMakeLists.txt` does not add. It
-configures `deps/WarpWraps` alone and builds what the crates link: WarpWraps'
+**The workspace builds its own native libraries.** `CMakeLists.txt` is
+the tree's one CMake project. It configures `deps/WarpWraps` alone and builds what the crates link: WarpWraps'
 C ABI library, `libwwr_capi_runtime_api.so`, and the kernel shared objects,
-from the launchers and kernels forked under `rust/` and the device headers
-in `rust/device_headers/`. It configures nothing of the C++ tree, and no
+from the launchers and kernels forked into the workspace and the device headers
+in `device_headers/`. It configures nothing of the C++ tree, and no
 change to the C++ tree's CMake precedes a port. Its only inputs from outside
-`rust/` are `deps/WarpWraps` and FelizJueves' `include/` from
+the workspace are `deps/WarpWraps` and FelizJueves' `include/` from
 `deps/FelizJueves` ([`README.md`](../README.md), "What it depends on").
 
 **The backend is chosen once.** The project's two presets, `cuda` and `hip`,
-build into `rust/build-cuda/` and `rust/build-hip/`, and
+build into `build-cuda/` and `build-hip/`, and
 `FREE_BREAKFAST_GPU_BACKEND` has no default, for the C++ tree's reason. The
-crates' `build.rs` include `rust/capi_dir.rs`, which links whichever of the
+crates' `build.rs` include `capi_dir.rs`, which links whichever of the
 two holds the C ABI library and refuses to choose when both do, rather than
 defaulting to one: `FB_RUST_BUILD_DIR` names the build then.
 `devtools/cross-backend-check.sh` builds this project for its backend too,
 because nvcc accepts code that `clang -x hip` rejects.
 
-**One shared object per module.** `rust/<module>/kernels/` builds
+**One shared object per module.** `<module>/kernels/` builds
 `libfb_<module>_kernels.so` at `<build>/<module>/kernels`:
 `libfb_recipes_kernels.so` (the inverse square root, the
 triangle mirror, the Cholesky diagonal tile, the DIIS solve and the
@@ -848,7 +847,7 @@ records' sort until the fork left that order out), so a file under a
 module's `kernels/` reaches that module's `-sys` crate and its dependents
 alone. What every library shares, its ABI entries, include path, links
 and these per-backend properties, is one CMake function,
-`fb_add_kernel_library(<module> <source>...)` in `rust/CMakeLists.txt`,
+`fb_add_kernel_library(<module> <source>...)` in `CMakeLists.txt`,
 which each `kernels/CMakeLists.txt` calls before adding what is its own.
 The generated units find
 FelizJueves' runtime header with `FJ_WAVEFRONT` set to `WWR_WARP_SIZE`.
@@ -857,7 +856,7 @@ One Rust `-sys` crate per library, `fb-recipes-sys`, `fb-integrals-sys`
 and `fb-localization-sys` (each declaring the library's `links` key, and
 `fb_core_gpu::device` linking the recipes' through `fb-recipes-sys`),
 which is the workspace graph the test selection runs on. Their `build.rs`
-include `rust/kernel_lib.rs` after `capi_dir.rs`: `link_kernel_lib(module)`
+include `kernel_lib.rs` after `capi_dir.rs`: `link_kernel_lib(module)`
 finds the library in the same `<build>` the C ABI library came from, links
 it and sets the rpaths. A file under a module's `kernels/` re-runs the tier
 4 of that module's `-sys` crate and of every crate that depends on it
@@ -886,21 +885,21 @@ FelizJueves' kernels are committed. A reviewer then sees a changed signature
 in the diff.
 
 **The emitted units are emitted again, not copied by hand.** A bare run of
-a `tools/emit` generator writes exactly the families `rust/` carries from
-it, and nothing else, each under `rust/integrals/kernels/` at the path it
+a `tools/emit` generator writes exactly the families the workspace carries from
+it, and nothing else, each under `integrals/kernels/` at the path it
 has under `cpp-final:src/integrals`: the device Boys routine (`one_electron_kernels.py` and `coulomb_kernels.py`, one text), the
 dressed record bound (`exchange_kernels.py`) and the packed three-center
 integrals (`packed_three_center_kernels.py`, FelizJueves #745's fully
 spherical `ssperi3`, which the C++ tree does not have). After a
-`deps/FelizJueves` bump a bare run of each regenerates `rust/`'s copy
+`deps/FelizJueves` bump a bare run of each regenerates the workspace's copy
 ([`README.md`](../README.md), "Build and test", has the commands), and
 `test/pytest/test_emit_defaults.py` runs them in a scratch tree and
-compares what they write with every emitted unit under `rust/`, byte for
+compares what they write with every emitted unit of the workspace, byte for
 byte, both ways. `--out-root DIR` writes a generator's whole tree under
-`DIR` in that layout, the families `rust/` does not carry yet among them;
+`DIR` in that layout, the families the workspace does not carry yet among them;
 the generators that write only such families (the DF, gradient and Hessian
 ones) have no default and require it. A port that carries a family into
-`rust/` gives its generator a default that writes it.
+the workspace gives its generator a default that writes it.
 
 **FelizJueves can emit part of the wrappers.** Its header already names the
 block a unit was sized for and emits the dispatch table, and for a

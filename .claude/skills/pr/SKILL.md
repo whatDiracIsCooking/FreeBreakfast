@@ -36,7 +36,7 @@ Before pushing, look at what the diff touches and whether this repo guards it:
 - the **reference chain** (whatever independently checks correctness here) is
   not something to adjust to make a test pass.
 - **The kernel sources' shared vocabulary is not re-derived.** In device
-  code, a constant that only renames one in `rust/device_headers/` uses that
+  code, a constant that only renames one in `device_headers/` uses that
   name instead; see `docs/style.md` "Launch shape and integer rounding". The
   commit hook `ceil-div` already catches a hand-written `(n + b - 1) / b`.
 
@@ -49,7 +49,7 @@ git push -u origin <branch>
 ```
 
 - Every push runs the push gate, `devtools/test.py push`: the fast pytest set
-  when the push touches a `.py`, the cargo half when it touches `rust/`. The
+  when the push touches a `.py`, the cargo half when it touches the workspace. The
   C++ tree is not on main (its gates live at the `cpp-final` tag). A successful push therefore *implies* the gate passed
   (read its `test.py push PASS` line, and tier 4's skip list: a cargo half
   that skipped itself says so). Do not bypass with `--no-verify`.

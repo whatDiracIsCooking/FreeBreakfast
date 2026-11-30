@@ -1,6 +1,6 @@
 //! The host overlap, by both routes, against PySCF's `int1e_ovlp`, on its
 //! fixtures and references
-//! (`rust/integrals/host/tests/data/s_overlap/`, whose
+//! (`integrals/host/tests/data/s_overlap/`, whose
 //! `reference.py` pins the basis digits, the CODATA 2018 bohr and the
 //! unrenormalized contractions): water in STO-3G and cc-pVDZ, and CO in
 //! cc-pVTZ, f on both atoms and the bond off every axis. The packed lower

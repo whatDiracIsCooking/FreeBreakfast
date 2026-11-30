@@ -2,7 +2,7 @@
 name: test
 description: >-
   Run this repo's two suites the right way and interpret the result honestly —
-  the PR gate (devtools/test.py pr: the cargo half when rust/ changed — tiers 1
+  the PR gate (devtools/test.py pr: the cargo half when the workspace changed — tiers 1
   to 3, then tier 4 on a card — then the fast pytest set) and the Python tier
   (pytest, fast/slow split) — pick the tier, use the right worker count for
   host vs container, and ALWAYS audit what skipped before calling a run green.
@@ -20,15 +20,15 @@ lives in the GPU image.
 
 ## Two suites, and neither covers the other
 
-| | `rust/` (cargo) | `test/pytest/` |
+| | the workspace (cargo) | `test/pytest/` |
 |---|---|---|
 | Runner | `cargo test` via `devtools/test.py` (the cargo half) | `pytest` |
 | Tests | each crate's cases; device cases `#[ignore = "tier 4: needs a GPU"]` | the Python-side suite: tooling, references, the live BSE download test |
 | Needs | cargo; tier 4 also cmake, the GPU toolkit and a card | a venv |
-| Gated by | the push gate (a push touching `rust/`) and `pr` | the push gate and CI |
+| Gated by | the push gate (a push touching the workspace) and `pr` | the push gate and CI |
 
-**Which one a change needs is not negotiable by convenience.** A change under
-`rust/` is verified by the cargo half and by nothing else. **The C++ tree is
+**Which one a change needs is not negotiable by convenience.** A change to
+the workspace is verified by the cargo half and by nothing else. **The C++ tree is
 not on main** (#2074): it lives on at the `cpp-final` tag, whose own `devtools/test.py pr --cpp` builds and tests it.
 Say which suite you ran.
 
@@ -36,11 +36,11 @@ Say which suite you ran.
 
 `devtools/test.py` is the one entry point, a subcommand per gate
 (`docs/testing.md` "Gates"): `push` is what `git push` runs, `pr` is the gate
-before a PR. `pr` is the cargo half, when the branch touches `rust/`,
+before a PR. `pr` is the cargo half, when the branch touches the workspace,
 followed by the fast pytest set.
 
 ```bash
-devtools/test.py pr                        # cargo half (if rust/ changed) + pytest, `auto` preset
+devtools/test.py pr                        # cargo half (if the workspace changed) + pytest, `auto` preset
 devtools/test.py pr --preset default       # pin the CUDA card for tier 4
 devtools/test.py pr --preset hip           # pin the HIP card
 devtools/test.py pr --only cargo           # the cargo half alone, whatever the diff touches
@@ -52,7 +52,7 @@ devtools/test.py cargo-lint                # cargo fmt --check + clippy on the l
 ```
 
 **`test.py` always makes the slow cases return at once** (it exports
-`FREE_BREAKFAST_FAST_TESTS=1`; `rust/docs/testing.md` "Slow cases"), and
+`FREE_BREAKFAST_FAST_TESTS=1`; `docs/testing.md` "Slow cases"), and
 libtest counts such a case passed: the `slow cases skipped` line beside each
 count says so. There is no flag on `test.py` that turns them back on.
 
@@ -78,8 +78,8 @@ gpu: auto -> hip (hip) [ cuda=load:97%,vram:31%,held hip=load:0%,vram:2%,free ]
 
 A card counts as live only if its device nodes and compiler both exist, so in
 the single-backend `cuda`/`hip` containers `auto` is just that backend. Tier
-4 builds rust/'s CMake project for that backend (`rust/build-cuda` or
-`rust/build-hip`), and its tests then hold the WHOLE card (the `GPU_LOCK_DIR`
+4 builds the CMake project for that backend (`build-cuda` or
+`build-hip`), and its tests then hold the WHOLE card (the `GPU_LOCK_DIR`
 locks `with_gpu_card` in lib.sh takes; `test.py` takes the same files with
 `fcntl.flock`): **one run per card**, because two runs sharing the 10 GB 3080
 ran it out of memory and bought no speed. It waits, printing why, while
@@ -104,7 +104,7 @@ devtools/devcontainer.sh shell -c 'devtools/test.py pr'
 Things that will bite:
 
 - `CMAKE_CUDA_ARCHITECTURES=native` queries a live device **at configure time**.
-  No GPU, no `rust/build-cuda`.
+  No GPU, no `build-cuda`.
 - With no device visible, tier 4 lists every device case as skipped and the
   gate still passes. Read `tier 4 skipped N case(s) (<why>)` before calling
   it verified, exactly as with `pytest -rs`.
@@ -199,8 +199,8 @@ why. "N passed, M skipped — all M because <tool> is absent, so <what that
 covers> was not verified here" is an honest result; "all green" on the same run
 is not.
 
-And say what did *not* run at all. A pytest-only result on a change under
-`rust/` should be reported as exactly that: "the Python tier passes; the
+And say what did *not* run at all. A pytest-only result on a change to
+the workspace should be reported as exactly that: "the Python tier passes; the
 cargo half did not run here (no cargo on this host), so the change is
 unverified." That sentence is the difference between a useful report and a
 misleading one.

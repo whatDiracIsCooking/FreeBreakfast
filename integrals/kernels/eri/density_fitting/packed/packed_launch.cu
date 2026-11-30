@@ -2,8 +2,8 @@
 // packed columns back into the square. One source for both backends -- nvcc
 // under CUDA, clang -x hip under HIP.
 //
-// rust/'s own, with no C++ launcher to fork (packed.h has why), in the shape
-// of the forked ones (rust/docs/gpu_layer.md, "Layering", "Statuses"):
+// The workspace's own, with no C++ launcher to fork (packed.h has why), in the shape
+// of the forked ones (docs/gpu_layer.md, "Layering", "Statuses"):
 // extern "C", enqueue-only, a refusal FB_LAUNCH_INVALID_ARGUMENT. One thread
 // per column, the column count an int32 by the ABI; every element index is
 // 64 bits wide, so no extent past the column count is held to an int32.

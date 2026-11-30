@@ -4,7 +4,7 @@
 //
 // Forked from cpp-final:src/recipes/diis/diis_solve.cu. The kernel is
 // unchanged. The launcher is rewritten as diis_solve.h's extern "C",
-// enqueue-only launch wrapper (rust/docs/gpu_layer.md, "From bridge to C ABI"):
+// enqueue-only launch wrapper (docs/gpu_layer.md, "From bridge to C ABI"):
 // the bounds the C++ doc comment stated (m in 1..ld, ld below the shared
 // array's order, newest in 0..m-1) and null pointers are refused before
 // anything is enqueued, since an ld past the array would write past the

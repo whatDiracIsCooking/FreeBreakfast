@@ -2,7 +2,7 @@
 
 The basis sets compiled into the `free-breakfast` binary, as
 [Basis Set Exchange](https://www.basissetexchange.org/) (BSE) JSON — the one
-on-disk basis format this tree reads (`rust/io/basis`, `fb-io-basis`).
+on-disk basis format this tree reads (`io/basis`, `fb-io-basis`).
 
 These files are **input to the build**, not data installed beside the
 executable: `fb-io-basis` `include_str!`s each one verbatim into its table
@@ -149,7 +149,7 @@ After a PySCF bump, re-run the tool. If the diff is not empty, regenerate
    it to get a file to parse. `fb-io-basis`'s
    `every_compiled_in_set_parses_and_covers_its_elements` catches it, which
    is the point of that case.
-3. Add it to `fb-io-basis`'s table `BUILTIN` (`rust/io/basis/src/lib.rs`), an
+3. Add it to `fb-io-basis`'s table `BUILTIN` (`io/basis/src/lib.rs`), an
    `include_str!` of the file; `the_table_is_data_basis` fails until the
    table and the directory agree.
 4. **Regenerate `data/sad/`** (its README has the commands), so the new set's

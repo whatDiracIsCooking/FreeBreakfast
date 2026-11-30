@@ -1,7 +1,7 @@
 /* fb_primitive_pair_class_view: one primitive-pair class's records on the
  * device, by pointer, for the launch wrappers. Forked from
  * cpp-final:src/integrals/mmd/primitive_pair_class_view.h, the same fields in
- * the same order, as plain C (rust/docs/gpu_layer.md, "Shared types"):
+ * the same order, as plain C (docs/gpu_layer.md, "Shared types"):
  * mmd/mmd.h and eri/density_fitting/three_center/three_center.h include it, and
  * devtools/rust-bindings.py reads it into fb-integrals-sys's #[repr(C)]
  * mirror. */

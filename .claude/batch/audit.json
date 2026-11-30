@@ -4,7 +4,7 @@
   "properties": {
     "doc": {
       "type": "string",
-      "description": "Repo-relative path of the document audited, e.g. rust/README.md"
+      "description": "Repo-relative path of the document audited, e.g. README.md"
     },
     "doc_kind": {
       "type": "string",

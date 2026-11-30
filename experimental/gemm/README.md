@@ -1,4 +1,4 @@
-# rust/gemm — fp64 GEMM from Rust
+# gemm — fp64 GEMM from Rust
 
 Can the GPU be driven from Rust without writing any C++ of our own? Yes. This
 crate depends on WarpWraps' `wwr-sys` crate, the Rust bindings over WarpWraps'
@@ -38,15 +38,15 @@ The Rust toolchain is in the image at `/opt/rust` (`docker/Dockerfile.base`),
 or in `~/.cargo` from rustup in a container built before that.
 
 ```bash
-(cd rust && cmake --preset cuda && cmake --build build-cuda)
-cd experimental/rust/gemm
+cmake --preset cuda && cmake --build build-cuda   # from the repository root
+cd experimental/gemm
 cargo test --release          # needs a GPU: 2x2 every op, beta, empty, shape and copy errors, round trip
 cargo run --release           # gemm-demo 512 512 512 20
 ```
 
 `build.rs` looks for the libraries in
-`rust/build-cuda/deps/WarpWraps/src/capi`. To use another CMake build
-directory, set `FB_RUST_BUILD_DIR` to it, for example `rust/build-hip`
+`build-cuda/deps/WarpWraps/src/capi`. To use another CMake build
+directory, set `FB_RUST_BUILD_DIR` to it, for example `build-hip`
 (not tried).
 
 `gemm-demo` NEEDs `libwwr_capi_runtime_api.so.1`, `libwwr_capi_blas.so.1` and

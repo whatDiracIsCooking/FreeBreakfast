@@ -171,9 +171,9 @@ Five failures that look like something else entirely:
    missing — the `test` skill covers reading the skip list itself.
 
 4. **A stale CMake cache.** Doctor never configures, so it cannot see that
-   `rust/build-cuda` holds a toolchain variable you changed an hour ago. A
-   change that "does nothing" wants `cmake --preset <cuda|hip> --fresh` from
-   `rust/`; a plain reconfigure keeps the old value.
+   `build-cuda` holds a toolchain variable you changed an hour ago. A
+   change that "does nothing" wants `cmake --preset <cuda|hip> --fresh`; a
+   plain reconfigure keeps the old value.
 
 5. **A change with no gate behind it.** The push hook's cargo half
    (`devtools/test.py push`) skips its tier 4 on a host without cmake, and

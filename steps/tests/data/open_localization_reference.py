@@ -9,7 +9,7 @@ that reference, to first order, per unit of the SCF residual it stopped at.
 Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
     uv run --frozen --group tools python \\
-        rust/steps/tests/data/open_localization_reference.py
+        steps/tests/data/open_localization_reference.py
 
 It writes `localization_rohf_bars.json` beside itself: its provenance, and
 per case and exponent `functional` (L summed over the two spaces, as the
@@ -75,7 +75,7 @@ REFERENCE = HERE / "localization_rohf.json"
 OUT = HERE / "localization_rohf_bars.json"
 COMMAND = (
     "uv run --frozen --group tools python "
-    "rust/steps/tests/data/open_localization_reference.py"
+    "steps/tests/data/open_localization_reference.py"
 )
 STEP = 1e-4
 TAU = 2 * (1e-10 + 1e-12)

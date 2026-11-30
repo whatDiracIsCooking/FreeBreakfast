@@ -20,7 +20,7 @@
 // Forked from cpp-final:src/localization/pipek_mezey/pipek_mezey_kernels.cu: the
 // arithmetic and the kernels are unchanged. The launchers are rewritten as
 // pipek_mezey.h's extern "C", enqueue-only launch wrappers
-// (rust/docs/gpu_layer.md, "From bridge to C ABI"): each refuses a count
+// (docs/gpu_layer.md, "From bridge to C ABI"): each refuses a count
 // below 1, an n_occ past the launch axes, an exponent other than 2 or 4 (the
 // C++ took any other as 2) and a null pointer, and the status is the C ABI's
 // wwr_get_last_error(), so no vendor code crosses.

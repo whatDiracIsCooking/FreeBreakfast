@@ -3,7 +3,7 @@
 //
 // Forked from cpp-final:src/recipes/trsm/trsm.cu. The kernel is unchanged. The
 // launcher is rewritten as trsm.h's extern "C", enqueue-only launch wrapper
-// (rust/docs/gpu_layer.md, "From bridge to C ABI"): doubles alone, the one
+// (docs/gpu_layer.md, "From bridge to C ABI"): doubles alone, the one
 // element type a caller solves in, the leading dimensions the module's int32_t,
 // widened here, the null pointers and the short leading dimensions refused as
 // well as the C++ launcher's arguments, and the status the C ABI's

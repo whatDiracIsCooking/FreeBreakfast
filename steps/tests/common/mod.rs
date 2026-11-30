@@ -1,5 +1,5 @@
 //! What the steps' tests share: a config over a geometry of the
-//! workspace's `rust/tests/data`, the chain's config, the config of a
+//! workspace's `tests/data`, the chain's config, the config of a
 //! PySCF reference case, a file of `tests/data` and a geometry, the chain
 //! run to convergence and its energy, the recorded energies and their bar,
 //! the bohr, the largest element and the largest difference,
@@ -42,7 +42,7 @@ static RECORD: fb_core_gpu::budget::AllocationRecord = fb_core_gpu::budget::Allo
 pub const ENERGY_BAR: f64 = 1e-9;
 
 /// v0.0.2's recorded DF-RHF energies in cc-pVDZ over cc-pVDZ-JKFIT,
-/// hartree, of `rust/tests/data`'s `h2o.xyz`, `benzene.xyz` and
+/// hartree, of `tests/data`'s `h2o.xyz`, `benzene.xyz` and
 /// `ethylene_meci856.xyz`: `experimental/rust/v0.0.2/README.md` (the
 /// prototype is removed; `git show b0935805:<path>` has it), each within
 /// 1.2e-12 of PySCF's DF-RHF over the same documents and held to
@@ -63,7 +63,7 @@ pub fn data(file: &str) -> PathBuf {
         .join(file)
 }
 
-/// `<file>` of the workspace's `rust/tests/data`, the geometries the
+/// `<file>` of the workspace's `tests/data`, the geometries the
 /// crates' tests share.
 pub fn geometry(file: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

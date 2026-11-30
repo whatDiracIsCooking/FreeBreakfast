@@ -1,4 +1,4 @@
-# rust/rhf_gradient — the DF-RHF nuclear gradient, host and GPU
+# rhf_gradient — the DF-RHF nuclear gradient, host and GPU
 
 The analytic nuclear gradient of a closed-shell density-fitted RHF, ported
 from the C++ tree's `cpp-final:src/gradient` (`df_rhf`) onto the Rust rebuild, at a
@@ -220,7 +220,7 @@ ring to the printed 1e-12. The sums over atoms stay below 5e-11.
 - Orbital shells through f and aux shells through i (the `ssgeri3`
   ladder). Closed shells only. One GPU.
 - **Built and run for CUDA only.** `kernels/CMakeLists.txt` has a HIP
-  branch, as in `rust/integrals/kernels`, but it has not been built here.
+  branch, as in `integrals/kernels`, but it has not been built here.
 
 ## Build and run
 
@@ -228,19 +228,19 @@ ring to the printed 1e-12. The sums over atoms stay below 5e-11.
 `python3 kernels/emit.py` (standard library only) and commit what it
 writes.
 
-The toolchain is the image's. Build `rust/`'s libraries first, then this
+The toolchain is the image's. Build the workspace's libraries first, then this
 crate's kernel library. Cargo is run by hand from this directory, whose
 `.cargo/config.toml` sets `+fma`. `Cargo.lock` is not tracked, as in the
 sibling directories.
 
 ```bash
-(cd ../../../rust && cmake --preset cuda && cmake --build --preset cuda)
+(cd ../.. && cmake --preset cuda && cmake --build --preset cuda)
 cmake -S kernels -B build-cuda -G Ninja -DFREE_BREAKFAST_GPU_BACKEND=CUDA \
       -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release
 cmake --build build-cuda          # 70 ssgeri3 units, about 20 s
 cargo test --release              # the host half, no GPU
 cargo test --release -- --ignored --test-threads=1   # against PySCF, GPU
-cargo run --release -- ../../../rust/tests/data/gly5.xyz cc-pvdz cc-pvdz-jkfit
-cargo run --release -- --terms ../../../rust/tests/data/h2o.xyz cc-pvdz cc-pvdz-jkfit
-cargo run --release -- --aux-rows 200 ../../../rust/tests/data/gly10.xyz cc-pvdz cc-pvdz-jkfit
+cargo run --release -- ../../tests/data/gly5.xyz cc-pvdz cc-pvdz-jkfit
+cargo run --release -- --terms ../../tests/data/h2o.xyz cc-pvdz cc-pvdz-jkfit
+cargo run --release -- --aux-rows 200 ../../tests/data/gly10.xyz cc-pvdz cc-pvdz-jkfit
 ```

@@ -1,6 +1,6 @@
 /* libfb_localization_kernels.so's one C header: every localization launch
- * wrapper rust/ has forked, and the header devtools/rust_bindings.py reads
- * into fb-localization-sys's committed bindings (rust/docs/gpu_layer.md,
+ * wrapper the workspace has forked, and the header devtools/rust_bindings.py reads
+ * into fb-localization-sys's committed bindings (docs/gpu_layer.md,
  * "From bridge to C ABI"). */
 #pragma once
 

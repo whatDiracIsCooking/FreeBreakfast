@@ -1,4 +1,4 @@
-# rust/rayon_npy_direct — the same `.npy`, written with `O_DIRECT`
+# rayon_npy_direct — the same `.npy`, written with `O_DIRECT`
 
 The third sibling, after [`../rayon_npy`](../rayon_npy/README.md) (`pwrite`) and
 [`../rayon_npy_mmap`](../rayon_npy_mmap/README.md) (a shared mapping). It writes
@@ -50,7 +50,7 @@ As the siblings (cargo by hand; `rayon` and `libc` from crates.io, the two
 sibling crates by path, the mapping one only for the demo's comparison):
 
 ```bash
-cd experimental/rust/rayon_npy_direct
+cd experimental/rayon_npy_direct
 cargo test --release      # byte-identical to ../rayon_npy's file over 6 shapes x 3
                           # stripe sizes (data ending in stripe 0, on a page,
                           # mid-page), 16 threads on one-page stripes, empty

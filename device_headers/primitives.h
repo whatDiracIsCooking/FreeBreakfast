@@ -3,7 +3,7 @@
 /// free_breakfast::math, written once for host and device code.
 ///
 /// Forked from cpp-final:src/core/primitives/primitives.h and trimmed to what
-/// rust/'s launch wrappers use: idivup, pow, fma, sqrt, sin, cos and atan2. The
+/// the workspace's launch wrappers use: idivup, pow, fma, sqrt, sin, cos and atan2. The
 /// other element-wise functions, the combinatorics and align_up come back with
 /// the first wrapper that names them; the host side's are Rust's own
 /// (fb_core::primitives).

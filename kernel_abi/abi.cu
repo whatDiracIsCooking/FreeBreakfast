@@ -1,7 +1,7 @@
 // Every kernel library's two ABI entries, fb_<module>_abi_version() and
 // fb_<module>_backend(), which its -sys crate's check_library() reads at load
-// (rust/docs/gpu_layer.md, "What the port changes"). One source, compiled into
-// each libfb_<module>_kernels.so by rust/CMakeLists.txt's
+// (docs/gpu_layer.md, "What the port changes"). One source, compiled into
+// each libfb_<module>_kernels.so by CMakeLists.txt's
 // fb_add_kernel_library, which passes the module's names as definitions:
 // FB_ABI_MODULE (recipes), FB_ABI_HEADER ("fb_recipes.h", found on the
 // library's own include path) and FB_ABI_VERSION (FB_RECIPES_ABI_VERSION,

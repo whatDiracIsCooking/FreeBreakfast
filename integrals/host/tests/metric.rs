@@ -1,6 +1,6 @@
 //! The host metric, by both routes, against PySCF's `int2c2e`, on its
 //! fixtures and references
-//! (`rust/integrals/host/tests/data/df_metric/`, whose section of the README
+//! (`integrals/host/tests/data/df_metric/`, whose section of the README
 //! says what they pin): water in cc-pVDZ-JKFIT, aux through f, and iron
 //! beside water in def2-universal-JKFIT, aux through i with contracted
 //! shells. The packed lower triangle is compared with the reference's, at
