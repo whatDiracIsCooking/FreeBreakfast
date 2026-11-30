@@ -66,6 +66,7 @@ mod tests;
 pub use buffers::{DeviceBuf, HeapSlab, PinnedBuf, Plain};
 pub(crate) use host::host_available;
 pub use lease::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
+pub(crate) use ledger::locked;
 pub use ledger::{Budget, Ledger, RegionInfo};
 pub use record::{AllocationRecord, RECORD_THRESHOLD};
 pub use tenant::{DeviceTenant, PinnedTenant};
