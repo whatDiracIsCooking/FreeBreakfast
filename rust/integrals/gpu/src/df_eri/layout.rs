@@ -7,9 +7,10 @@ use std::ops::Range;
 use contracts::debug_requires;
 use fb_core_gpu::budget::{Layout, Span};
 use fb_core_gpu::device::CHOLESKY_TILE;
-use fb_integrals_sys::{RECORD_F64_FIELDS, RECORD_I32_FIELDS};
+use fb_integrals_sys::{RECORD_F64_FIELDS, RECORD_I32_FIELDS, shells_len, tables_len};
 
 use super::{AUX_FIELDS, CELL_FIELDS, ClassDim, EriDims};
+use crate::records::{self, RecordsLayout};
 
 /// One buffer's regions in order: a manager buffer's layout, whose tenants
 /// are carved at a region's start with an exact length.
@@ -145,47 +146,35 @@ pub(crate) fn jk_layout(d: &EriDims, densities: usize, w: usize, depth: usize) -
     }
 }
 
-/// The step's scratch on one GPU, laid out: the records' and the screen's
-/// (`RecordsLayout`), the Cholesky tile and flag, and the gather weights.
+/// The step's scratch on one GPU, laid out: the bra records' and the
+/// screen's (`RecordsLayout`), the aux records, the Cholesky tile and
+/// flag, and the gather weights.
 /// The bounds are laid out at every threshold, so the budget does not
 /// depend on it.
 pub(crate) struct ScratchLayout {
     pub(crate) device: Layout,
     pub(crate) pinned: Layout,
     pub(crate) records: RecordsLayout,
+    pub(crate) aux: Span<f64>,
+    pub(crate) h_aux: Span<f64>,
     pub(crate) tile: Span<f64>,
     pub(crate) flag: Span<i32>,
     pub(crate) h_flag: Span<i32>,
     pub(crate) h_weights: Span<f64>,
 }
 
-/// The records' part of the scratch: the shell table, the aux records,
-/// each class's records tables, records and record bounds, and the pair
-/// prefixes the cells read.
-pub(crate) struct RecordsLayout {
-    pub(crate) shells: Span<f64>,
-    pub(crate) h_shells: Span<f64>,
-    pub(crate) aux: Span<f64>,
-    pub(crate) h_aux: Span<f64>,
-    pub(crate) tables: Vec<Span<i32>>,
-    pub(crate) h_tables: Vec<Span<i32>>,
-    pub(crate) rec_f: Vec<Span<f64>>,
-    pub(crate) rec_i: Vec<Span<i32>>,
-    pub(crate) bounds: Vec<Span<f64>>,
-    pub(crate) h_bounds: Vec<Span<f64>>,
-    pub(crate) h_prefix: Span<i32>,
-    pub(crate) h_diagonal: Span<i32>,
-}
-
 pub(crate) fn scratch_layout(d: &EriDims) -> ScratchLayout {
     let (mut dev, mut pin) = (Layout::new(), Layout::new());
-    let n_shells = 2 * d.n_prim + 3 * d.n_shell;
-    let table = |n_pair: usize| 3 * d.n_shell + 3 * n_pair + 2;
+    let n_shells = shells_len(d.n_shell, d.n_prim);
+    let table = |n_pair: usize| tables_len(d.n_shell, n_pair);
+    // In the order the spans were always carved: the aux records after
+    // the shell table.
+    let (shells, h_shells) = (dev.span(n_shells), pin.span(n_shells));
+    let aux = dev.span(AUX_FIELDS * d.n_aux_prim);
+    let h_aux = pin.span(AUX_FIELDS * d.n_aux_prim);
     let records = RecordsLayout {
-        shells: dev.span(n_shells),
-        h_shells: pin.span(n_shells),
-        aux: dev.span(AUX_FIELDS * d.n_aux_prim),
-        h_aux: pin.span(AUX_FIELDS * d.n_aux_prim),
+        shells,
+        h_shells,
         tables: d
             .classes
             .iter()
@@ -213,6 +202,8 @@ pub(crate) fn scratch_layout(d: &EriDims) -> ScratchLayout {
     };
     ScratchLayout {
         records,
+        aux,
+        h_aux,
         tile: dev.span(CHOLESKY_TILE * CHOLESKY_TILE),
         flag: dev.span(1),
         h_flag: pin.span(1),
@@ -300,10 +291,7 @@ pub(crate) fn share(q: usize, g: usize, n: usize) -> Range<usize> {
 
 /// The class index of `(la, lb)` in the dimensions' ascending list.
 pub(crate) fn class_of(d: &EriDims, la: i32, lb: i32) -> usize {
-    d.classes
-        .iter()
-        .position(|c| (c.la, c.lb) == (la, lb))
-        .expect("every pair's class was counted")
+    records::class_of(&d.classes, la, lb)
 }
 
 /// The widest of `lo..=hi` that `fits`, `lo` when none past it does.

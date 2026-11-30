@@ -58,18 +58,6 @@
 use fb_core_gpu::device::Part;
 use fb_integrals_sys::{FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_PACKED_CELL_FIELDS};
 
-/// The reason the screen's one host wait carries.
-macro_rules! screen_wait {
-    ($e:expr) => {{
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "the eri build's screen reads its record bounds through their downloads' joined `Pending`, on the first ring stream, before its first batch (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
-        )]
-        let host = $e.sync();
-        host
-    }};
-}
-
 /// The reason every host wait in the rings carries.
 macro_rules! ring_wait {
     ($e:expr) => {{

@@ -33,19 +33,93 @@ pub const RECORD_I32_FIELDS: usize = 4;
 /// The kernel's name, which every refusal here names.
 const KERNEL: &str = "fb_mmd_records";
 
+/// The length of [`mmd_records`]' `shells` for `n_shell` shells of
+/// `n_prim` primitives: every primitive's exponent, from 0, then its
+/// coefficient, from `n_prim`, then each shell's centre ([`centre_at`]).
+#[must_use]
+pub const fn shells_len(n_shell: usize, n_prim: usize) -> usize {
+    2 * n_prim + 3 * n_shell
+}
+
+/// Where coordinate `axis` (x, y, z as 0, 1, 2) of every shell's centre
+/// starts in [`mmd_records`]' `shells`, `n_shell` long.
+#[must_use]
+pub const fn centre_at(n_shell: usize, n_prim: usize, axis: usize) -> usize {
+    2 * n_prim + axis * n_shell
+}
+
+/// The length of [`mmd_records`]' `tables` for `n_shell` shells and
+/// `n_pairs` pairs: `prim_begin` from 0 (`n_shell + 1`), then
+/// [`ao_offset_at`], [`rank_at`], [`rec_begin_at`], [`bra_at`] and
+/// [`ket_at`].
+///
+/// The tables tile it, each starting where the one before it ends:
+///
+/// ```
+/// use fb_integrals_sys::{ao_offset_at, bra_at, ket_at, rank_at, rec_begin_at, tables_len};
+///
+/// let (n_shell, n_pairs) = (5, 7);
+/// assert_eq!(ao_offset_at(n_shell), n_shell + 1);
+/// assert_eq!(rank_at(n_shell), ao_offset_at(n_shell) + n_shell);
+/// assert_eq!(rec_begin_at(n_shell), rank_at(n_shell) + n_shell);
+/// assert_eq!(bra_at(n_shell, n_pairs), rec_begin_at(n_shell) + n_pairs + 1);
+/// assert_eq!(ket_at(n_shell, n_pairs), bra_at(n_shell, n_pairs) + n_pairs);
+/// assert_eq!(tables_len(n_shell, n_pairs), ket_at(n_shell, n_pairs) + n_pairs);
+/// ```
+#[must_use]
+pub const fn tables_len(n_shell: usize, n_pairs: usize) -> usize {
+    3 * n_shell + 3 * n_pairs + 2
+}
+
+/// Where `ao_offset` starts in [`mmd_records`]' `tables`, `n_shell` long.
+#[must_use]
+pub const fn ao_offset_at(n_shell: usize) -> usize {
+    n_shell + 1
+}
+
+/// Where `rank` starts in [`mmd_records`]' `tables`, `n_shell` long.
+#[must_use]
+pub const fn rank_at(n_shell: usize) -> usize {
+    2 * n_shell + 1
+}
+
+/// Where `rec_begin` starts in [`mmd_records`]' `tables`, `n_pairs + 1`
+/// long; the rank ends there.
+#[must_use]
+pub const fn rec_begin_at(n_shell: usize) -> usize {
+    3 * n_shell + 1
+}
+
+/// Where the pairs' `bra` shells start in [`mmd_records`]' `tables`,
+/// `n_pairs` long.
+#[must_use]
+pub const fn bra_at(n_shell: usize, n_pairs: usize) -> usize {
+    rec_begin_at(n_shell) + n_pairs + 1
+}
+
+/// Where the pairs' `ket` shells start in [`mmd_records`]' `tables`,
+/// `n_pairs` long, to the end.
+#[must_use]
+pub const fn ket_at(n_shell: usize, n_pairs: usize) -> usize {
+    bra_at(n_shell, n_pairs) + n_pairs
+}
+
 /// One class's primitive-pair records on `stream`: `tables` uploaded into
 /// the head of `tables_dev`, then one [`fb_mmd_records`] launch. The
 /// upload's [`Pending`] comes back, holding `tables` until its wait.
 ///
 /// - `shells` is the basis's shell table's doubles, field-major: every
 ///   primitive's exponent, then every coefficient (`n_prim` each, shell by
-///   shell), then each shell's centre x, y and z (`n_shell` each).
+///   shell), then each shell's centre x, y and z (`n_shell` each, from
+///   [`centre_at`]), [`shells_len`] in all.
 /// - `tables` is its integers and the class's pairs, one after the other:
 ///   `prim_begin` (`n_shell + 1`, each shell's first primitive), `ao_offset`
 ///   and `rank` (`n_shell` each, each shell's first Cartesian AO and its
-///   rank among the shells of its momentum), `rec_begin` (`n_pairs + 1`,
-///   each pair's first record), and the pairs' `bra` and `ket` shells
-///   (`n_pairs` each), `3 n_shell + 3 n_pairs + 2` in all.
+///   rank among the shells of its momentum, from [`ao_offset_at`] and
+///   [`rank_at`]), `rec_begin` (`n_pairs + 1`, each pair's first record,
+///   from [`rec_begin_at`]), and the pairs' `bra` and `ket` shells
+///   (`n_pairs` each, from [`bra_at`] and [`ket_at`]), [`tables_len`] in
+///   all.
 /// - `f64_fields` and `i32_fields` receive the records, field `k` of record
 ///   `r` at `k n_rec + r`: [`RECORD_F64_FIELDS`] doubles and
 ///   [`RECORD_I32_FIELDS`] integers of `n_rec`, in enumeration order (shell
@@ -79,7 +153,7 @@ const KERNEL: &str = "fb_mmd_records";
     "fb_mmd_records: n_prim is a positive i32"
 )]
 #[requires(
-    le!(2 * n_prim + 3 * n_shell, shells.len()),
+    le!(shells_len(n_shell, n_prim), shells.len()),
     "fb_mmd_records: shells holds the exponents, coefficients and centres"
 )]
 #[requires(
@@ -91,7 +165,7 @@ const KERNEL: &str = "fb_mmd_records";
     "fb_mmd_records: n_rec is a positive i32"
 )]
 #[requires(
-    eq!(3 * n_shell + 3 * n_pairs + 2, tables.len()),
+    eq!(tables_len(n_shell, n_pairs), tables.len()),
     "fb_mmd_records: tables is the shell and pair tables"
 )]
 #[requires(
@@ -120,24 +194,21 @@ pub fn mmd_records<'s, H: HostSlice<i32>>(
     check_tables(&tables, (n_shell, n_prim), (n_pairs, n_rec));
     let len = tables.len();
     let uploaded = stream.upload(&mut part_mut(tables_dev, 0, len), tables)?;
-    // Where each table starts in the upload, as the doc comment lists them.
-    let (ao_at, rank_at, rec_at) = (n_shell + 1, 2 * n_shell + 1, 3 * n_shell + 1);
-    let (bra_at, ket_at) = (rec_at + n_pairs + 1, rec_at + 2 * n_pairs + 1);
     let int = tables_dev.as_ptr();
     let shell = shells.as_ptr();
     let src = fb_primitive_pair_source {
         n_pairs: n_pairs as i32,
-        bra: int.wrapping_add(bra_at).cast(),
-        ket: int.wrapping_add(ket_at).cast(),
-        rec_begin: int.wrapping_add(rec_at),
+        bra: int.wrapping_add(bra_at(n_shell, n_pairs)).cast(),
+        ket: int.wrapping_add(ket_at(n_shell, n_pairs)).cast(),
+        rec_begin: int.wrapping_add(rec_begin_at(n_shell)),
         prim_begin: int,
         exponent: shell,
         coefficient: shell.wrapping_add(n_prim),
-        c_x: shell.wrapping_add(2 * n_prim),
-        c_y: shell.wrapping_add(2 * n_prim + n_shell),
-        c_z: shell.wrapping_add(2 * n_prim + 2 * n_shell),
-        ao_offset: int.wrapping_add(ao_at),
-        rank: int.wrapping_add(rank_at),
+        c_x: shell.wrapping_add(centre_at(n_shell, n_prim, 0)),
+        c_y: shell.wrapping_add(centre_at(n_shell, n_prim, 1)),
+        c_z: shell.wrapping_add(centre_at(n_shell, n_prim, 2)),
+        ao_offset: int.wrapping_add(ao_offset_at(n_shell)),
+        rank: int.wrapping_add(rank_at(n_shell)),
     };
     let f = f64_fields.as_mut_ptr();
     let fd = |k: usize| f.wrapping_add(k * n_rec);
@@ -290,9 +361,10 @@ fn check_tables(
     // SAFETY: `len()` elements of host memory reached only through `tables`
     // (HostSlice's promise), borrowed shared here.
     let t = unsafe { std::slice::from_raw_parts(tables.as_ptr(), tables.len()) };
-    let (prim_begin, rest) = t.split_at(n_shell + 1);
-    let (rec_begin, pairs) = rest[2 * n_shell..].split_at(n_pairs + 1);
-    let (bra, ket) = pairs.split_at(n_pairs);
+    let prim_begin = &t[..ao_offset_at(n_shell)];
+    let rec_begin = &t[rec_begin_at(n_shell)..bra_at(n_shell, n_pairs)];
+    let bra = &t[bra_at(n_shell, n_pairs)..ket_at(n_shell, n_pairs)];
+    let ket = &t[ket_at(n_shell, n_pairs)..];
     assert!(
         prim_begin[0] == 0 && prim_begin.is_sorted() && prim_begin[n_shell] as usize == n_prim,
         "{KERNEL}: prim_begin is not a prefix of the {n_prim} primitives"

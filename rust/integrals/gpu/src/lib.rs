@@ -7,9 +7,15 @@
 //! - [`df_eri`]: the density-fitted ERI's method code, the `EriManager`
 //!   that `fb-steps`' `eri` step outputs.
 //!
+//! Beside it, crate-private, `records`: the shell-pair records an
+//! integral family over bra records reads first (the shell and pair
+//! tables, each class's records and the screen), laid out by
+//! `fb-integrals-sys`' table sizes and offsets.
+//!
 //! Its code runs inside a step's `run`, so the crate's `clippy.toml` is
 //! `fb-steps`' lint list (`docs/memory.md`, "The budget").
 
 #![forbid(unsafe_code)]
 
 pub mod df_eri;
+mod records;
