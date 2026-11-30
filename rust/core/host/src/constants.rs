@@ -1,5 +1,5 @@
-//! `src/core/constants` (module `free_breakfast.core.constants`): the
-//! physical constants the host modules convert with.
+//! `cpp-final:src/core/constants` (module `free_breakfast.core.constants`):
+//! the physical constants the host modules convert with.
 //!
 //! Only what `atom`, `molecule`, `basis`, `io/xyz` and `io/basis` name is
 //! ported; the rest waits for the module that first needs it. Each ported

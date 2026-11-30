@@ -1,12 +1,12 @@
 // The diagonal block of the blocked triangular solve, in shared memory.
 // One source for both backends -- nvcc under CUDA, clang -x hip under HIP.
 //
-// Forked from src/recipes/trsm/trsm.cu. The kernel is unchanged. The launcher
-// is rewritten as trsm.h's extern "C", enqueue-only launch wrapper
+// Forked from cpp-final:src/recipes/trsm/trsm.cu. The kernel is unchanged. The
+// launcher is rewritten as trsm.h's extern "C", enqueue-only launch wrapper
 // (rust/docs/gpu_layer.md, "From bridge to C ABI"): doubles alone, the one
-// element type a caller solves in, the leading dimensions the module's
-// int32_t, widened here, the null pointers and the short leading dimensions
-// refused as well as the C++ launcher's arguments, and the status the C ABI's
+// element type a caller solves in, the leading dimensions the module's int32_t,
+// widened here, the null pointers and the short leading dimensions refused as
+// well as the C++ launcher's arguments, and the status the C ABI's
 // wwr_get_last_error(), so no vendor code crosses.
 
 // Standard headers, and ours (which include only standard headers), before the

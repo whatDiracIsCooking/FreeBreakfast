@@ -1,5 +1,5 @@
 //! `libfb_localization_kernels.so`'s C ABI: the launch wrappers rust/ has
-//! forked from `src/localization`, as raw FFI (`docs/gpu_layer.md`,
+//! forked from `cpp-final:src/localization`, as raw FFI (`docs/gpu_layer.md`,
 //! "Layering"), and the Pipek-Mezey launches that are their safe calls.
 //!
 //! The bindings are generated from `localization/kernels/fb_localization.h`
@@ -9,7 +9,7 @@
 //! held in device memory (the atoms' AO offsets, a round's orbital pairs and
 //! the partners the pairs give), which no host check can read.
 //!
-//! | C++ (`src/localization/pipek_mezey`) | Here |
+//! | C++ (`cpp-final:src/localization/pipek_mezey`) | Here |
 //! |---|---|
 //! | `device::populations(stream, n_atoms, n_occ, ld, c, w, atom_ao_offsets, pops)` | [`fb_pm_populations`], counts below 1 and null pointers refused; the safe call is [`pm_populations`] |
 //! | `device::pair_angles(stream, exponent, …)`, any exponent but 4 taken as 2 | [`fb_pm_pair_angles`], an exponent other than 2 or 4 refused |
@@ -21,7 +21,7 @@
 //! | `pm_atom_ao_offsets(basis)` | the caller's: [`pm_populations`] takes the offsets and checks them |
 //! | `wwrError_t` | [`fb_launch_status`]: 0, a positive `wwr_status`, or a negative refusal ([`FB_LAUNCH_INVALID_ARGUMENT`]) |
 //! | nothing: the C++ tree compiles its kernels into the binary | [`check_library`], the library's [`fb_localization_abi_version`] and [`fb_localization_backend`] against the bindings' |
-//! | `localization/ibo`'s IAO populations and the rest of `src/localization` | not forked yet |
+//! | `localization/ibo`'s IAO populations and the rest of `cpp-final:src/localization` | not forked yet |
 //!
 //! **The safe layer** is the step layer's, for `fb_steps::LocalizationStep`,
 //! over `fb_core_gpu::device`'s stream and slices; the module `sweep`'s doc

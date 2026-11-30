@@ -1,9 +1,9 @@
-//! `test/io/basis_host.cpp`'s cases, orbital and fitting (`IoBasisAux`),
-//! and `test/gtest/io_basis_gpu.cpp`'s, which need no device here, one test
-//! per case, each named after it; and the checks the C++ build makes by
-//! construction: each table's names against the documents, and every
-//! `data/basis/*.json` and `data/aux_basis/*.json` in its table. Unit tests,
-//! so the tables stay private.
+//! `cpp-final:test/io/basis_host.cpp`'s cases, orbital and fitting
+//! (`IoBasisAux`), and `cpp-final:test/gtest/io_basis_gpu.cpp`'s, which need no
+//! device here, one test per case, each named after it; and the checks the C++
+//! build makes by construction: each table's names against the documents, and
+//! every `data/basis/*.json` and `data/aux_basis/*.json` in its table. Unit
+//! tests, so the tables stay private.
 
 use std::path::PathBuf;
 
@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use super::*;
 
-/// `test/io/io_basis_json.h`'s `kBasis`: STO-3G hydrogen; oxygen with a
+/// `cpp-final:test/io/io_basis_json.h`'s `kBasis`: STO-3G hydrogen; oxygen with a
 /// plain s, an sp block (one column per momentum), a two-column general
 /// contraction, and a tagged spherical d.
 const BASIS: &str = r#"{
@@ -326,8 +326,8 @@ fn only_a_compiled_in_set_is_named() {
     assert_eq!(read_basis(&path).unwrap().name(), "");
 }
 
-/// The issue's fourth refusal, `test/gtest/io_basis_gpu.cpp`'s shape with
-/// no device: a compiled-in set placed onto a molecule with an element it
+/// The issue's fourth refusal, `cpp-final:test/gtest/io_basis_gpu.cpp`'s shape
+/// with no device: a compiled-in set placed onto a molecule with an element it
 /// lacks (potassium in cc-pVDZ) is `InvalidConfig`, naming the Z.
 #[test]
 fn an_element_the_set_lacks_is_invalid_config() {
@@ -345,7 +345,7 @@ fn an_element_the_set_lacks_is_invalid_config() {
     assert!(resolve_basis("sto-3g").unwrap().place(&k).is_ok());
 }
 
-/// `test/gtest/io_basis_gpu.cpp`'s `water`, positions in bohr.
+/// `cpp-final:test/gtest/io_basis_gpu.cpp`'s `water`, positions in bohr.
 fn water() -> Molecule {
     let at = |y: f64, z: f64, element: Element| Atom {
         position: Double3 { x: 0.0, y, z },
@@ -404,8 +404,8 @@ fn uncovered_element_is_invalid_config() {
 }
 
 // The compiled-in aux bases (`data/aux_basis/`, their own table) and
-// `resolve_aux_basis`: `test/io/basis_host.cpp`'s `IoBasisAux` cases, then
-// `test/gtest/io_basis_gpu.cpp`'s, which need no device here.
+// `resolve_aux_basis`: `cpp-final:test/io/basis_host.cpp`'s `IoBasisAux` cases,
+// then `cpp-final:test/gtest/io_basis_gpu.cpp`'s, which need no device here.
 
 /// [`check_table`] over `data/aux_basis/`.
 #[test]

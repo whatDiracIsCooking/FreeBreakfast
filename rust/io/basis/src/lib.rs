@@ -1,7 +1,7 @@
-//! `src/io/basis` (module `free_breakfast.io.basis`): a Basis Set Exchange
-//! (BSE) JSON document read into a geometry-free [`BasisStamp`], and the
-//! orbital bases of `data/basis/` and the aux bases of
-//! `data/aux_basis/` compiled in and resolved by name.
+//! `cpp-final:src/io/basis` (module `free_breakfast.io.basis`): a Basis Set
+//! Exchange (BSE) JSON document read into a geometry-free [`BasisStamp`], and
+//! the orbital bases of `data/basis/` and the aux bases of `data/aux_basis/`
+//! compiled in and resolved by name.
 //!
 //! The document's shape:
 //!

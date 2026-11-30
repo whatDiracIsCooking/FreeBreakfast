@@ -1,5 +1,5 @@
-//! `src/core/log` (module `free_breakfast.core.log`): the logger behind the
-//! [`log`](https://crates.io/crates/log) facade.
+//! `cpp-final:src/core/log` (module `free_breakfast.core.log`): the logger
+//! behind the [`log`](https://crates.io/crates/log) facade.
 //!
 //! Call sites use `log`'s macros (`log::info!`, `log::warn!`, ...) and this
 //! crate's [`critical!`](crate::critical), each imported from where it is

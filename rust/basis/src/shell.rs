@@ -151,8 +151,8 @@ pub(crate) fn zip(what: &str, exponents: &[f64], coefficients: &[f64]) -> Vec<Pr
         .collect()
 }
 
-/// `test/basis/shell_host.cpp` and `ao_host.cpp`'s counts, each named after
-/// its C++ case. The abort case is `tests/basis_abort.rs`.
+/// `cpp-final:test/basis/shell_host.cpp` and `ao_host.cpp`'s counts, each named
+/// after its C++ case. The abort case is `tests/basis_abort.rs`.
 #[cfg(test)]
 mod tests {
     use super::*;

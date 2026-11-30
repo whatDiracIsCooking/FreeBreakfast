@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""Regenerate the exchange-build kernels under
-src/integrals/eri/integral_direct/exchange/kernels/, and the dressed record
-bound under src/integrals/mmd/kernels/.
+"""Regenerate the dressed record bound rust/integrals/kernels/mmd/kernels/
+carries, and, under `--out-root`, the exchange-build kernels.
 
 The kernels are FelizJueves's (deps/FelizJueves), emitted here and committed,
 so a build never runs Python. Run this after bumping that submodule:
 
     tools/emit/exchange_kernels.py
 
-`--out-root DIR` writes the same tree under DIR instead of src/integrals/,
-each file at its path relative to src/integrals/ (rust/README.md, "Build and
-test", copies the directory rust/integrals/kernels/ carries from one). The
-default writes src/integrals/ exactly as before.
+A bare run writes what rust/ carries from this tool and nothing else: the
+record bound, under rust/integrals/kernels/mmd/kernels/record_bound/, byte
+for byte the committed copy (test/pytest/test_emit_defaults.py).
+`--out-root DIR` writes the whole tree under DIR instead, each file at its
+path relative to the C++ tree's src/integrals/ (tag `cpp-final`), the K
+kernels under eri/integral_direct/exchange/kernels/: rust/ carries none of
+them yet.
 
 The K build's family is `kb<la, lc, lb, ld>`: FelizJueves's `Target.K` on
 opt-UM's mapping (`eri/k_exchange/kernel_kblock.py`), K_ab += SUM_cd D_cd
@@ -66,7 +68,7 @@ specialization of its family's template, and each directory gets one header,
 `kb.h` or `kbr.h`, every unit includes: the primary, each class's declaration
 and `kb_kernels` / `kbr_kernels`, the table a launcher indexes (`nullptr`
 where the other family has the class). The device Boys routine the units include is
-src/integrals/shared/eval_boys.h, written by the other two tools; this one
+shared/eval_boys.h, written by the other two tools; this one
 writes nothing there.
 
 The K gradient's family rides in the same directory: `gk<la, lc, lb, ld>`,
@@ -89,8 +91,8 @@ One more family rides along because K's screen is its first reader:
 (FelizJueves's host `eri.k_exchange.k.record_bounds`), one thread per
 record, the max over the FIRST shell's Cartesians. mmd forms
 it once per basis over its own records, as stored and swapped (its
-bound_ab and bound_ba), so it is written to src/integrals/mmd/kernels/
-record_bound/, beside mmd's `pair_bound`. The class is an ORDERED pair, so
+bound_ab and bound_ba), so it is written to mmd/kernels/record_bound/,
+beside mmd's `pair_bound`. The class is an ORDERED pair, so
 unlike `pair_bound` every `(la, lb)` with each l at most 3 is written: 16
 classes. FelizJueves picks a low-stack text at f itself (#586), so nothing here
 chooses. Its two record vectors are split as mmd names them, `pa_*` = P - A
@@ -137,8 +139,7 @@ KB_MAX_L = 2
 # still takes one.
 ARCH = "sm_86"
 
-# Both relative to the output root, src/integrals/ unless --out-root says
-# otherwise.
+# Both relative to the output root.
 OUT = Path("eri/integral_direct/exchange/kernels")
 FAMILY = "kb"
 ROLLED_FAMILY = "kbr"
@@ -162,6 +163,8 @@ OPTIONS = {"block_dim": (1, WAVEFRONT), "any_wavefront": True}
 # The record bound: its own directory under mmd/kernels/ (whose
 # .clang-format is the same DisableFormat), its two record vectors split.
 PAIRS_OUT = Path("mmd/kernels")
+# What a bare run writes into: rust/'s copy of the C++ tree's src/integrals/.
+RUST = ROOT / "rust/integrals/kernels"
 BOUND_FAMILY = "record_bound"
 BOUND_AXES = {"XPA": ("pa_x", "pa_y", "pa_z"), "XPB": ("pb_x", "pb_y", "pb_z")}
 
@@ -205,16 +208,23 @@ def main() -> int:
     parser.add_argument(
         "--out-root",
         type=Path,
-        default=ROOT / "src/integrals",
-        help="the directory written in place of src/integrals/ (default: it)",
+        help="write the whole tree under this directory, laid out as the C++ "
+        "tree's src/integrals/ (default: only the record bound, under "
+        "rust/integrals/kernels/)",
     )
-    root = parser.parse_args().out_root.resolve()
+    out_root = parser.parse_args().out_root
+    root = RUST if out_root is None else out_root.resolve()
     out, pairs_out = root / OUT, root / PAIRS_OUT
     arch = by_name(ARCH)
-    emit_family(arch, out / FAMILY, FAMILY, kb_classes(), kb, OPTIONS)
-    emit_family(arch, out / ROLLED_FAMILY, ROLLED_FAMILY, kbr_classes(), kbr, OPTIONS)
-    write(out / ROLLED_FAMILY / TABLES_HEADER, kbr_tables(kbr_classes()))
-    emit_family(arch, out / GRADIENT_FAMILY, GRADIENT_FAMILY, classes(), gk, OPTIONS)
+    if out_root is not None:
+        emit_family(arch, out / FAMILY, FAMILY, kb_classes(), kb, OPTIONS)
+        emit_family(
+            arch, out / ROLLED_FAMILY, ROLLED_FAMILY, kbr_classes(), kbr, OPTIONS
+        )
+        write(out / ROLLED_FAMILY / TABLES_HEADER, kbr_tables(kbr_classes()))
+        emit_family(
+            arch, out / GRADIENT_FAMILY, GRADIENT_FAMILY, classes(), gk, OPTIONS
+        )
     emit_family(
         arch, pairs_out / BOUND_FAMILY, BOUND_FAMILY, bound_classes(), record_bound, {}
     )

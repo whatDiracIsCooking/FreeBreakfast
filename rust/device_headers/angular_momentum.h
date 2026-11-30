@@ -2,10 +2,10 @@
 /// @brief The angular-momentum limit of the Gaussian basis description:
 /// @ref free_breakfast::kMaxAngularMomentum.
 ///
-/// Forked from src/basis/angular_momentum.h, its definition unchanged; the
-/// module re-export it documents has no counterpart here. fb_basis's
-/// MAX_ANGULAR_MOMENTUM is asserted equal to it by a test that reads this
-/// file, so the two cannot drift apart.
+/// Forked from cpp-final:src/basis/angular_momentum.h, its definition
+/// unchanged; the module re-export it documents has no counterpart here.
+/// fb_basis's MAX_ANGULAR_MOMENTUM is asserted equal to it by a test that reads
+/// this file, so the two cannot drift apart.
 
 #pragma once
 

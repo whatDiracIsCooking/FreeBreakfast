@@ -164,7 +164,7 @@ packing is tier 3. A unit test of the J kernel is tier 4.
 
 **The examples are the end-to-end level.** `cargo test` compiles everything
 under `examples/`, and one case runs each example config through the binary,
-as `test/examples/` does for the C++ tree. An example that stops running is
+as `cpp-final:test/examples/` does for the C++ tree. An example that stops running is
 then a failed test, not a stale document, and the end-to-end level needs no
 configs of its own.
 
@@ -244,7 +244,7 @@ go with the table:
   lines do today ("Selecting GPU tiers in cargo", below).
 - **One case gets a bounded share of the gate.** The C++ rule is a case past
   about 1.5 s on an idle RTX 3080 runs in the nightly only, unless it is its
-  family's representative (`test/support/slow_test.h`). The same bar holds
+  family's representative (`cpp-final:test/support/slow_test.h`). The same bar holds
   here, read from the recorded times, and the nightly flags every case that
   breaks it. A five-minute budget with no per-case bar is spent by the first
   case that grows.
@@ -480,7 +480,7 @@ decision is written down here:
   declaration lives in a `.rs`, so adding a file touches no build file.
   Adding a dependency touches one `Cargo.toml`. A `Cargo.lock` change
   affects everything, which is honest. The tree is that workspace, its
-  directories mirroring `src/` ([`README.md`](../README.md), "What is
+  directories mirroring the C++ tree's `src/` ([`README.md`](../README.md), "What is
   here").
 - **No umbrella crate.** No prelude, no crate that re-exports the tree. `core`
   is split so that a crate which only logs does not depend on the handle

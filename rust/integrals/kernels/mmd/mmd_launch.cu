@@ -8,11 +8,11 @@
 // under nvcc. One source for both backends -- nvcc under CUDA, clang -x hip
 // under HIP.
 //
-// Forked from src/integrals/mmd/mmd_launch.cu: the kernels are unchanged, and
-// the launchers are rewritten as mmd.h's extern "C", enqueue-only launch
-// wrappers (rust/docs/gpu_layer.md, "Layering"); the status is the C ABI's
-// wwr_get_last_error(), so no vendor code crosses; a class outside a table is
-// FB_LAUNCH_UNSUPPORTED, split from the invalid arguments.
+// Forked from cpp-final:src/integrals/mmd/mmd_launch.cu: the kernels are
+// unchanged, and the launchers are rewritten as mmd.h's extern "C",
+// enqueue-only launch wrappers (rust/docs/gpu_layer.md, "Layering"); the status
+// is the C ABI's wwr_get_last_error(), so no vendor code crosses; a class
+// outside a table is FB_LAUNCH_UNSUPPORTED, split from the invalid arguments.
 //
 // The C++ order is left out: its mmd_order sorts each class's records into
 // descending zeta, for J's screened bra loop (load balance) and to spread a
@@ -153,7 +153,7 @@ constexpr int32_t kRecordBoundMaxL =
 
 static_assert(std::extent_v<decltype(record_bound_kernels), 1> == kRecordBoundMaxL + 1,
               "kernels/record_bound's [la][lb] table is not square: rerun "
-              "tools/emit/exchange_kernels.py --out-root");
+              "tools/emit/exchange_kernels.py");
 static_assert(kRecordBoundMaxL == FB_RECORD_BOUND_MAX_MOMENTUM,
               "kernels/record_bound's table and FB_RECORD_BOUND_MAX_MOMENTUM disagree");
 

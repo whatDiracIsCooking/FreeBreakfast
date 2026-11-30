@@ -1,18 +1,25 @@
 #!/usr/bin/env python3
-"""Regenerate the Coulomb-build kernels under
-src/integrals/eri/integral_direct/coulomb/.
+"""Regenerate the device Boys routine rust/integrals/kernels/shared/ carries,
+and, under `--out-root`, the Coulomb-build kernels.
 
 The kernels are FelizJueves's (deps/FelizJueves), emitted here and committed,
 so a build never runs Python. Run this after bumping that submodule:
 
     tools/emit/coulomb_kernels.py
 
+A bare run writes what rust/ carries from this tool and nothing else: the
+Boys routine, under rust/integrals/kernels/shared/, byte for byte the
+committed copy (test/pytest/test_emit_defaults.py). `--out-root DIR` writes
+the whole tree under DIR instead, each file at its path relative to the C++
+tree's src/integrals/ (tag `cpp-final`), the J kernels under
+eri/integral_direct/coulomb/: rust/ carries none of them yet.
+
 They are the three generated steps of FelizJueves's McMurchie-Davidson J
 build (its docs/implementation/j_engine.md, "The J chain as device code"),
 one kernel template per family. The record bound its screen reads,
 `pair_bound<la, lb>`, is not here: it is a field of every mmd record, computed
 once per basis, so tools/emit/one_electron_kernels.py writes it, to
-src/integrals/mmd/kernels/pair_bound/.
+mmd/kernels/pair_bound/.
 
 - `dq<lc, ld>`, the ket pre-contraction D_q = w SUM_cd D_cd s E^cd_q and
   Dmax, reading the AO density in place (`density="ao"`: Dao[off_c + i,
@@ -67,7 +74,7 @@ the table is [2 MAX_L + 2][2 MAX_L + 1].
 
 The device Boys routine the units with a fundamental include, `eval_boys.h`,
 and the per-order `eval_boys_{M}.h` it includes for M in 0..20 (all of
-`gpu.emit_boys()`), are written once, to src/integrals/shared/, by this tool
+`gpu.emit_boys()`), are written once, to shared/, by this tool
 and tools/emit/one_electron_kernels.py alike: they are one text, so either leaves
 them as the other would.
 
@@ -77,6 +84,7 @@ virtualenv.
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -104,8 +112,11 @@ MAX_L = 3
 # text; the gpu backend still takes one.
 ARCH = "sm_86"
 
-OUT = ROOT / "src/integrals/eri/integral_direct/coulomb"
-SHARED = ROOT / "src/integrals/shared"
+# Relative to the output root.
+OUT = Path("eri/integral_direct/coulomb")
+SHARED = Path("shared")
+# What a bare run writes into: rust/'s copy of the C++ tree's src/integrals/.
+RUST = ROOT / "rust/integrals/kernels"
 
 # The record vectors, as mmd names them.
 PAIR_AXES = {"XPA": ("pa_x", "pa_y", "pa_z"), "XPB": ("pb_x", "pb_y", "pb_z")}
@@ -169,9 +180,22 @@ FAMILIES = {
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--out-root",
+        type=Path,
+        help="write the whole tree under this directory, laid out as the C++ "
+        "tree's src/integrals/ (default: only the Boys routine, under "
+        "rust/integrals/kernels/)",
+    )
+    out_root = parser.parse_args().out_root
+    if out_root is None:
+        write_boys(RUST)
+        return 0
+    root = out_root.resolve()
     arch = by_name(ARCH)
     for family, (directory, classes_of, build, options) in FAMILIES.items():
-        out = OUT / directory / "kernels"
+        out = root / OUT / directory / "kernels"
         out.mkdir(parents=True, exist_ok=True)
         classes = classes_of()
         for cls in classes:
@@ -181,14 +205,19 @@ def main() -> int:
         # Any class's kernel spells the primary: one family, one parameter block.
         header = gpu.emit_template(kernel, arch, spec, classes, **options)
         write(out / spec.header, header)
-    for name, text in gpu.emit_boys().items():
-        write(SHARED / name, text)
+    write_boys(root)
     return 0
 
 
+def write_boys(root: Path) -> None:
+    for name, text in gpu.emit_boys().items():
+        write(root / SHARED / name, text)
+
+
 def write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
-    print(path.relative_to(ROOT))
+    print(path.relative_to(ROOT) if path.is_relative_to(ROOT) else path)
 
 
 if __name__ == "__main__":

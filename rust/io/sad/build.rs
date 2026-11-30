@@ -1,6 +1,7 @@
-//! Generate the table of compiled-in SAD stamps, `$OUT_DIR/builtin_sad.rs`:
-//! one `include_bytes!` per `data/sad/<basis>/<Z>.npy`, as
-//! `src/io/sad/CMakeLists.txt` generates `builtin_sad.cpp` at configure time.
+//! Generate the table of compiled-in SAD stamps, `$OUT_DIR/builtin_sad.rs`: one
+//! `include_bytes!` per `data/sad/<basis>/<Z>.npy`, as
+//! `cpp-final:src/io/sad/CMakeLists.txt` generates `builtin_sad.cpp` at
+//! configure time.
 //!
 //! The same files, in a fixed order: every `*.npy` one directory below
 //! `data/sad/`, the directories and the files each sorted by name. A stem that

@@ -1,7 +1,7 @@
-//! `src/molecule` (module `free_breakfast.molecule`), its host half: a
-//! geometry as host data, its electron count, and the nuclear repulsion
-//! energy; and `src/atom`, the element and one positioned atom, as the
-//! module [`atom`].
+//! `cpp-final:src/molecule` (module `free_breakfast.molecule`), its host
+//! half: a geometry as host data, its electron count, and the nuclear
+//! repulsion energy; and `cpp-final:src/atom`, the element and one positioned
+//! atom, as the module [`atom`].
 //!
 //! Everything is in atomic units: positions in bohr, energies in hartree,
 //! a nucleus named by its element (Z). In Hartree atomic units the Coulomb
@@ -144,8 +144,8 @@ pub fn nuclear_repulsion_energy(molecule: &Molecule) -> f64 {
     energy
 }
 
-/// `test/gtest/molecule_host.cpp`, and the cases of
-/// `test/gtest/molecule_gpu.cpp` that need no device here, each named
+/// `cpp-final:test/gtest/molecule_host.cpp`, and the cases of
+/// `cpp-final:test/gtest/molecule_gpu.cpp` that need no device here, each named
 /// after its C++ case. The abort case is `tests/molecule_abort.rs`.
 #[cfg(test)]
 mod tests {

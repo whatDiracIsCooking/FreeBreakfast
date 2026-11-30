@@ -1,5 +1,5 @@
 //! `libfb_integrals_kernels.so`'s C ABI: the launch wrappers rust/ has forked
-//! from `src/integrals`, as raw FFI (`docs/gpu_layer.md`, "Layering").
+//! from `cpp-final:src/integrals`, as raw FFI (`docs/gpu_layer.md`, "Layering").
 //!
 //! The bindings are generated from `integrals/kernels/fb_integrals.h` by
 //! `devtools/rust-bindings.py` and committed; `fb-device-check` regenerates
@@ -9,16 +9,16 @@
 //! device. A struct crosses by address, from host memory; the arrays it
 //! points at are device memory.
 //!
-//! | C++ (`src/integrals`) | Here |
+//! | C++ (`cpp-final:src/integrals`) | Here |
 //! |---|---|
 //! | `PrimitivePairClassView`, `PrimitivePairSource`, `PrimitivePairRecords` | [`fb_primitive_pair_class_view`], [`fb_primitive_pair_source`], [`fb_primitive_pair_records`], `#[repr(C)]`, by pointer |
 //! | `mmd_order(stream, n_rec, src, key, key_alt, perm, perm_alt)`, each class sorted into descending ζ | nothing: the records stay in enumeration order, which no reader here needs changed |
 //! | `mmd_records(stream, n_rec, src, perm, out)` | [`fb_mmd_records`]`(stream, n_rec, src, out)`, record r the host's record r; the safe call is [`mmd_records`] |
 //! | `mmd_bound`, the undressed Schwarz bound | nothing: no reader here wanted it, and its launcher and `pair_bound` units are not carried |
 //! | `ordered_pair_bound` | [`fb_ordered_pair_bound`]; the safe call is [`record_bound`] |
-//! | `overlap_class`, `kinetic_class`, `potential_en_class` and `NucleiView` (`src/molecule`) | nothing: the step layer forms S, T and V on the host (`fb-integrals-host`), and the forked launchers nothing called are not carried |
+//! | `overlap_class`, `kinetic_class`, `potential_en_class` and `NucleiView` (`cpp-final:src/molecule`) | nothing: the step layer forms S, T and V on the host (`fb-integrals-host`), and the forked launchers nothing called are not carried |
 //! | `kRecordBoundMaxMomentum` | [`FB_RECORD_BOUND_MAX_MOMENTUM`] |
-//! | `metric_class` (`src/integrals/eri/density_fitting/metric`), `kMetricMaxMomentum`, `kMetricRecordFields`, `kMetricPairFields` | nothing: the step layer forms the metric on the host (`fb-integrals-host`), and its launcher and units are not carried |
+//! | `metric_class` (`cpp-final:src/integrals/eri/density_fitting/metric`), `kMetricMaxMomentum`, `kMetricRecordFields`, `kMetricPairFields` | nothing: the step layer forms the metric on the host (`fb-integrals-host`), and its launcher and units are not carried |
 //! | `three_center_class(stream, la, lb, lp, n_bra_rec, bra, …)`, `three_center_symmetrize` (`.../three_center`) | nothing: the square tensor is not built (#1721), and its kernels and launchers are not carried (#1725) |
 //! | nothing: the C++ (mn\|P) is square and Cartesian in the bra | [`fb_three_center_spherical_class`], rust/'s own launcher over FelizJueves's packed, fully spherical `ssperi3<la, lb, lP>` (#745), each cell's (μν\|Q) block at its destination column, spherical in all three indices, and [`FB_THREE_CENTER_PACKED_CELL_FIELDS`]; the safe call is [`three_center_spherical_class`] |
 //! | `kThreeCenterMaxMomentum`, `kThreeCenterAuxMaxMomentum` | [`FB_THREE_CENTER_MAX_MOMENTUM`], [`FB_THREE_CENTER_AUX_MAX_MOMENTUM`] |

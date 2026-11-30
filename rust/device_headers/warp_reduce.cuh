@@ -15,9 +15,9 @@
 /// scalar types, so a class type (a complex, an argmax pair) cannot ride a
 /// shuffle portably.
 ///
-/// Forked from src/core/kernel/warp_reduce.cuh, unchanged but for this
-/// paragraph: rust/'s launch wrappers include this copy and never src/'s.
-/// Device-only: #include it into a .cu, linking wwr::device.
+/// Forked from cpp-final:src/core/kernel/warp_reduce.cuh, unchanged but for
+/// this paragraph: rust/'s launch wrappers include this copy and never the C++
+/// tree's. Device-only: #include it into a .cu, linking wwr::device.
 ///
 /// Usage:
 ///   #include "warp_reduce.cuh"

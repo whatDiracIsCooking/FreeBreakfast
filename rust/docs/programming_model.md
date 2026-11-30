@@ -19,7 +19,7 @@ dimensions, `footprint(dims)`. The plan fold, `then` over the steps in plan
 order with `drop` for what each one frees, finds the peak and the step that
 reaches it, and `check_plan` refuses the plan against the `[memory]` caps
 before the first step runs
-([`src/pipeline/footprint`](../../src/pipeline/footprint/README.md)).
+(`cpp-final:src/pipeline/footprint/README.md`).
 Steps run one at a time, on one device.
 
 Two things are fixed there that the model leaves free:
@@ -369,12 +369,13 @@ beside the code, on the items' rustdoc pages, each with its figures
 
 The layer runs the DF-RHF chain batched on one to four GPUs, with B on
 the host. What follows is the argument that the same model carries the
-rest of the C++ tree: each of its constraints, against what `src/` needs.
+rest of the C++ tree: each of its constraints, against what
+`cpp-final:src` needs.
 None of it past the chain is built.
 
-| The model holds | What `src/` needs |
+| The model holds | What `cpp-final:src` needs |
 |---|---|
-| Every length is counted before anything runs | Already so: `src/pipeline/shape` and `footprint` size every step from its dimensions at plan time, AVAS included. A size known only at run time is allocated at its bound ([`memory.md`](memory.md), "Batched only") |
+| Every length is counted before anything runs | Already so: `cpp-final:src/pipeline/shape` and `footprint` size every step from its dimensions at plan time, AVAS included. A size known only at run time is allocated at its bound ([`memory.md`](memory.md), "Batched only") |
 | One config table, one slot, one instance per step | The C++ step contract (`kTable`, `kKeys`). Two states' gradients for an MECI, or a QD pair's, live inside one step |
 | Nothing is allocated in `run` | Steps sized from footprints already allocate up front |
 | A library-using step holds its GPUs for its whole run | Two heavy steps on one GPU time-slice anyway |

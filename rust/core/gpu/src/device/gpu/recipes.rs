@@ -152,7 +152,7 @@ impl GpuResources {
     /// out of the rows still to come, `alpha` applied once, by the first of
     /// each. Kernels and gemms land on the one stream the guard has, and
     /// take no memory beyond the handle workspace. The C++
-    /// `src/recipes/trsm` is the reference design.
+    /// `cpp-final:src/recipes/trsm` is the reference design.
     ///
     /// The guard is the only way in: a stream of a step's own is no
     /// receiver.
@@ -343,7 +343,7 @@ impl GpuResources {
         Ok(())
     }
 
-    /// The C++ tree's blocked right-looking Cholesky (`src/recipes`) on
+    /// The C++ tree's blocked right-looking Cholesky (`cpp-final:src/recipes`) on
     /// the GPU's stream, in place of a vendor `potrf`: `A = L Lᵀ` in the
     /// lower triangle of the n × n `a` at leading dimension n, its strict
     /// upper triangle neither read nor written. Each diagonal tile by the

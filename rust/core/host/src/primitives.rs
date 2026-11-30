@@ -1,5 +1,6 @@
-//! `src/core/primitives` (module `free_breakfast.core.primitives`): the small
-//! exact-in-double combinatorics a Gaussian basis is normalized with.
+//! `cpp-final:src/core/primitives` (module `free_breakfast.core.primitives`):
+//! the small exact-in-double combinatorics a Gaussian basis is normalized
+//! with.
 //!
 //! Only what `atom`, `molecule`, `basis`, `io/xyz` and `io/basis` name is
 //! ported; the rest waits for the module that first needs it.

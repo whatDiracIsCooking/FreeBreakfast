@@ -1,5 +1,5 @@
-//! `src/io/xyz` (module `free_breakfast.io.xyz`): a standard XYZ geometry
-//! read into a [`Molecule`].
+//! `cpp-final:src/io/xyz` (module `free_breakfast.io.xyz`): a standard XYZ
+//! geometry read into a [`Molecule`].
 //!
 //! Line 1 is the atom count, line 2 a free-form comment, and each line after
 //! them `symbol x y z`, the coordinates in Angstrom. A [`Molecule`] holds

@@ -1,8 +1,8 @@
 /* The primitive-pair records' launch wrappers -- the records and the
- * dressed bound -- and the structs they read and write: the C header
- * forked from src/integrals/mmd/mmd_bridge.h, without its order (mmd_order):
- * the records stay in the order the host enumerates them, each shell pair's
- * one contiguous run (mmd_launch.cu has why). mmd_launch.cu defines them;
+ * dressed bound -- and the structs they read and write: the C header forked
+ * from cpp-final:src/integrals/mmd/mmd_bridge.h, without its order (mmd_order):
+ * the records stay in the order the host enumerates them, each shell pair's one
+ * contiguous run (mmd_launch.cu has why). mmd_launch.cu defines them;
  * fb_integrals.h includes this, and devtools/rust-bindings.py reads it into
  * fb-integrals-sys. Plain C: no templates, no vendor types. */
 #pragma once

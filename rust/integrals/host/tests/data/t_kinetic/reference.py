@@ -13,11 +13,11 @@ measures the integrals and nothing else:
 
 - The basis is the same BSE JSON document the binary compiles in
   (data/basis/), found by the same folded name (lowercased, with `-`, `_` and
-  spaces dropped; src/io/basis/builtin_basis.cpp.in), and converted by
+  spaces dropped; cpp-final:src/io/basis/builtin_basis.cpp.in), and converted by
   tools/atomic_cd/eri_quartet.py's basis_from_bse. PySCF's own copy of a
   named basis can differ in its digits. A path to a BSE JSON file works too.
 - The coordinates are converted to bohr here, with the tree's CODATA 2018
-  Bohr radius (src/core/constants), and handed to PySCF in bohr. PySCF's own
+  Bohr radius (cpp-final:src/core/constants), and handed to PySCF in bohr. PySCF's own
   Angstrom conversion uses CODATA 2010's, about 2e-10 apart, which would move
   T by more than the bar.
 
@@ -48,7 +48,7 @@ sys.path.insert(0, str(ROOT))
 
 from tools.atomic_cd.eri_quartet import basis_from_bse  # noqa: E402
 
-# kAngstromPerBohr, src/core/constants/constants.h (CODATA 2018).
+# kAngstromPerBohr, cpp-final:src/core/constants/constants.h (CODATA 2018).
 ANGSTROM_PER_BOHR = 0.529177210903
 
 

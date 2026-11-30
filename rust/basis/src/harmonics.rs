@@ -123,7 +123,8 @@ fn add_solid_harmonic(l: i32, m: i32, powers: &[[i32; 3]], column: &mut [f64]) {
     }
 }
 
-/// `test/basis/harmonics_host.cpp`, one test per case, each named after it.
+/// `cpp-final:test/basis/harmonics_host.cpp`, one test per case, each named
+/// after it.
 #[cfg(test)]
 mod tests {
     use super::*;

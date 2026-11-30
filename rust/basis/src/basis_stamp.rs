@@ -103,8 +103,9 @@ impl BasisStamp {
     }
 }
 
-/// `test/basis/basis_stamp_host.cpp`, and `test/gtest/basis_gpu.cpp`, which
-/// needs no device here, one test per case, each named after it.
+/// `cpp-final:test/basis/basis_stamp_host.cpp`, and
+/// `cpp-final:test/gtest/basis_gpu.cpp`, which needs no device here, one test
+/// per case, each named after it.
 #[cfg(test)]
 mod tests {
     use super::*;

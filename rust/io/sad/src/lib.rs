@@ -1,5 +1,5 @@
-//! `src/io/sad` (module `free_breakfast.io.sad`): the compiled-in SAD
-//! atomic densities, every `data/sad/<basis>/<Z>.npy`, found by basis-set
+//! `cpp-final:src/io/sad` (module `free_breakfast.io.sad`): the compiled-in
+//! SAD atomic densities, every `data/sad/<basis>/<Z>.npy`, found by basis-set
 //! name and atomic number. Host code that links nothing.
 //!
 //! A domain crate over the format crate `fb-io-npy`, as `fb-io-basis` is

@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
 """Regenerate the dipole gradient kernels under
-src/integrals/one_electron/dipole_gradient/kernels/.
+<out-root>/one_electron/dipole_gradient/kernels/.
 
 The kernels are FelizJueves's (deps/FelizJueves), emitted here and committed,
 so a build never runs Python. Run this after bumping that submodule:
 
-    tools/emit/dipole_gradient_kernels.py
+    tools/emit/dipole_gradient_kernels.py --out-root <the C++ tree>/src/integrals
+
+`--out-root DIR` is required: rust/ carries none of these families yet, so
+a bare run has nothing of rust/'s to regenerate. DIR is laid out as the C++
+tree's src/integrals/ (tag `cpp-final`), whose families rust/ ports from;
+a port that carries one into rust/integrals/kernels/ gives this tool a
+default there, writing that family alone, as tools/emit/exchange_kernels.py
+does for the record bound.
 
 They are the dipole half of FelizJueves's `--grad-mu-l 3` ladder
 (`felizjueves.emit`'s `grad_mu_classes(3)`, every pair class la <= lb <= 3),
@@ -33,6 +40,7 @@ virtualenv.
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -62,25 +70,35 @@ assert MAX_L == GRAD_MU_L_MAX, (
 ARCH = "sm_86"
 FAMILY = "dipole_gradient"
 
-OUT = ROOT / "src/integrals/one_electron/dipole_gradient/kernels"
+# Relative to the output root.
+OUT = Path("one_electron/dipole_gradient/kernels")
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--out-root",
+        type=Path,
+        required=True,
+        help="the directory to write, laid out as the C++ tree's src/integrals/",
+    )
+    root = parser.parse_args().out_root.resolve()
+    out = root / OUT
     arch = by_name(ARCH)
-    OUT.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     classes = grad_mu_classes(MAX_L)
     for cls in classes:
         kernel = build_gmu_kernel((Target.DIPOLE, *cls))
         spec = Specialization(FAMILY, cls)
-        write(OUT / f"{kernel.name}.cu", gpu.emit(kernel, arch, spec))
+        write(out / f"{kernel.name}.cu", gpu.emit(kernel, arch, spec))
     # Any class's kernel spells the primary: one family, one parameter block.
-    write(OUT / spec.header, gpu.emit_template(kernel, arch, spec, classes))
+    write(out / spec.header, gpu.emit_template(kernel, arch, spec, classes))
     return 0
 
 
 def write(path: Path, text: str) -> None:
     path.write_text(text)
-    print(path.relative_to(ROOT))
+    print(path.relative_to(ROOT) if path.is_relative_to(ROOT) else path)
 
 
 if __name__ == "__main__":

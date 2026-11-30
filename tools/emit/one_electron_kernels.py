@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""Regenerate the one-electron kernels under src/integrals/one_electron/,
-and the mmd record bound under src/integrals/mmd/kernels/.
+"""Regenerate the device Boys routine rust/integrals/kernels/shared/ carries,
+and, under `--out-root`, the one-electron kernels and the mmd pair bound.
 
 The kernels are FelizJueves's (deps/FelizJueves), emitted here and committed,
 so a build never runs Python. Run this after bumping that submodule:
 
     tools/emit/one_electron_kernels.py
 
-`--out-root DIR` writes the same tree under DIR instead of src/integrals/,
-each file at its path relative to src/integrals/ (rust/README.md, "Build and
-test", copies the directories rust/integrals/kernels/ carries from one).
-The default writes src/integrals/ exactly as before.
+A bare run writes what rust/ carries from this tool and nothing else: the
+Boys routine, under rust/integrals/kernels/shared/, byte for byte the
+committed copy (test/pytest/test_emit_defaults.py). `--out-root DIR` writes
+the whole tree under DIR instead, each file at its path relative to the C++
+tree's src/integrals/ (tag `cpp-final`): the families below that rust/ does
+not carry yet are emitted there, for the C++ tree or for a port to start
+from.
 
 They are FelizJueves's `gpu` spelling, written as a `.cu` that both backends
 compile as emitted: nvcc under CUDA and clang `-x hip` under HIP. Each file
@@ -50,12 +53,12 @@ is per pair class, keyed and laid out the same way: `pair_bound<la, lb>`
 (FelizJueves's Target.PAIR_BOUND), each record's pair-factor-free Schwarz
 bound I = ao.pairs.pair_bound(zeta, la + lb). It is a field of every
 free_breakfast.integrals.mmd record, computed once per basis after the zeta
-sort, so it is written to src/integrals/mmd/kernels/pair_bound/; the J and K
+sort, so it is written to mmd/kernels/pair_bound/; the J and K
 screens read it as Ip (a bra) and Iq (a ket).
 
 The device Boys routine the units with a fundamental include, `eval_boys.h`,
 and the per-order `eval_boys_{M}.h` it includes for M in 0..20 (all of
-`gpu.emit_boys()`), are written once, to src/integrals/shared/, by this tool
+`gpu.emit_boys()`), are written once, to shared/, by this tool
 and tools/emit/coulomb_kernels.py alike: they are one text, so either leaves
 them as the other would.
 
@@ -98,6 +101,9 @@ MU_MAX_L = 2
 # shuffle, so their text names neither: any wave32 arch writes the same files.
 ARCH = "sm_86"
 
+# What a bare run writes into: rust/'s copy of the C++ tree's src/integrals/.
+RUST = ROOT / "rust/integrals/kernels"
+
 # One directory per family: the overlap S, the kinetic energy T and the
 # electron-nuclear potential V (potential_en). T + V is the core Hamiltonian.
 # The kernels go in the family's kernels/ subdirectory, whose .clang-format
@@ -126,10 +132,15 @@ def main() -> int:
     parser.add_argument(
         "--out-root",
         type=Path,
-        default=ROOT / "src/integrals",
-        help="the directory written in place of src/integrals/ (default: it)",
+        help="write the whole tree under this directory, laid out as the C++ "
+        "tree's src/integrals/ (default: only the Boys routine, under "
+        "rust/integrals/kernels/)",
     )
-    root = parser.parse_args().out_root.resolve()
+    out_root = parser.parse_args().out_root
+    if out_root is None:
+        write_boys(RUST)
+        return 0
+    root = out_root.resolve()
     arch = by_name(ARCH)
     for family, build in FAMILIES.items():
         out = root / "one_electron" / family / "kernels"
@@ -142,9 +153,13 @@ def main() -> int:
         emit_family(arch, family, build, out, ordered=True)
     for family, build in MMD_FAMILIES.items():
         emit_family(arch, family, build, root / "mmd/kernels" / family)
+    write_boys(root)
+    return 0
+
+
+def write_boys(root: Path) -> None:
     for name, text in gpu.emit_boys().items():
         write(root / "shared" / name, text)
-    return 0
 
 
 def emit_family(

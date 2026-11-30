@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
 """Regenerate the density-fitting gradient kernels under
-src/integrals/eri/density_fitting/gradient/kernels/.
+<out-root>/eri/density_fitting/gradient/kernels/.
 
 The kernels are FelizJueves's (deps/FelizJueves), emitted here and committed,
 so a build never runs Python. Run this after bumping that submodule:
 
-    tools/emit/df_gradient_kernels.py
+    tools/emit/df_gradient_kernels.py --out-root <the C++ tree>/src/integrals
+
+`--out-root DIR` is required: rust/ carries none of these families yet, so
+a bare run has nothing of rust/'s to regenerate. DIR is laid out as the C++
+tree's src/integrals/ (tag `cpp-final`), whose families rust/ ports from;
+a port that carries one into rust/integrals/kernels/ gives this tool a
+default there, writing that family alone, as tools/emit/exchange_kernels.py
+does for the record bound.
 
 It writes the ladder FelizJueves's `--grad-df-l 3 --grad-df-aux-l 6` does
 (`emit.__main__.grad_df_classes`, called here, so the two cannot disagree), as
@@ -46,7 +53,7 @@ backends. Neither family has a shuffle or a shared array (each ends in plain
 `atomicAdd`s into G), so they are emitted with the default options. One header
 per family, `gmetric.h` and `geri3.h`, declares the primary, each class's
 specialization and the table a launcher indexes, as df_kernels.py's do. The
-device Boys routine the units include is src/integrals/shared/eval_boys.h,
+device Boys routine the units include is shared/eval_boys.h,
 written by the one-electron and Coulomb tools; this one writes nothing there.
 
 FelizJueves needs only the standard library to import, so this needs no
@@ -55,6 +62,7 @@ virtualenv.
 
 from __future__ import annotations
 
+import argparse
 import re
 import sys
 from pathlib import Path
@@ -86,7 +94,8 @@ AUX_MAX_L = 6
 # takes one.
 ARCH = "sm_86"
 
-DF = ROOT / "src/integrals/eri/density_fitting"
+# Relative to the output root, as is everything below.
+DF = Path("eri/density_fitting")
 OUT = DF / "gradient/kernels"
 METRIC_BRIDGE = DF / "metric/metric_bridge.h"
 THREE_CENTER_BRIDGE = DF / "three_center/three_center_bridge.h"
@@ -121,10 +130,19 @@ def xeri3(cls: tuple[int, int, int]):
 
 
 def main() -> int:
-    check_limits()
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--out-root",
+        type=Path,
+        required=True,
+        help="the directory to write, laid out as the C++ tree's src/integrals/",
+    )
+    root = parser.parse_args().out_root.resolve()
+    out = root / OUT
+    check_limits(root)
     arch = by_name(ARCH)
     metric_classes, eri3_classes = grad_df_classes(MAX_L, AUX_MAX_L)
-    OUT.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     for family, classes, build in (
         ("gmetric", metric_classes, gmetric),
         ("geri3", eri3_classes, geri3),
@@ -134,35 +152,38 @@ def main() -> int:
         for cls in classes:
             kernel = build(cls)
             spec = Specialization(family, cls)
-            write(OUT / f"{kernel.name}.cu", gpu.emit(kernel, arch, spec))
+            write(out / f"{kernel.name}.cu", gpu.emit(kernel, arch, spec))
         # Any class's kernel spells the primary: one family, one parameter block.
-        write(OUT / spec.header, gpu.emit_template(kernel, arch, spec, classes))
+        write(out / spec.header, gpu.emit_template(kernel, arch, spec, classes))
     return 0
 
 
-def check_limits() -> None:
-    """Refuse a ladder the bridge headers' limits disagree with."""
+def check_limits(root: Path) -> None:
+    """Refuse a ladder the bridge headers under `root` disagree with."""
     wanted = {
         (METRIC_BRIDGE, "kMetricMaxMomentum"): AUX_MAX_L,
         (THREE_CENTER_BRIDGE, "kThreeCenterMaxMomentum"): MAX_L,
         (THREE_CENTER_BRIDGE, "kThreeCenterAuxMaxMomentum"): AUX_MAX_L,
     }
-    for (path, name), value in wanted.items():
+    for (rel, name), value in wanted.items():
+        path = root / rel
+        if not path.is_file():
+            sys.exit(f"{path}: no bridge header to read {name} from")
         match = re.search(
             rf"inline constexpr int32_t {name} = (\d+);", path.read_text()
         )
         if match is None:
-            sys.exit(f"{path.relative_to(ROOT)}: no {name}")
+            sys.exit(f"{path}: no {name}")
         if int(match.group(1)) != value:
             sys.exit(
-                f"{path.relative_to(ROOT)}: {name} = {match.group(1)}, but this "
+                f"{path}: {name} = {match.group(1)}, but this "
                 f"tool writes its ladder through {value}"
             )
 
 
 def write(path: Path, text: str) -> None:
     path.write_text(text)
-    print(path.relative_to(ROOT))
+    print(path.relative_to(ROOT) if path.is_relative_to(ROOT) else path)
 
 
 if __name__ == "__main__":

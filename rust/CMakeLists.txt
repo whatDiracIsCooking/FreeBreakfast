@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 4.2)
 # shared objects, libfb_recipes_kernels.so, libfb_integrals_kernels.so and
 # libfb_localization_kernels.so so far ("The kernel shared objects" below). The
 # root CMakeLists.txt does not add this directory, and this one adds nothing
-# under src/.
+# of the C++ tree.
 #
 #   cmake --preset cuda        # or hip; from rust/
 #   cmake --build --preset cuda
@@ -125,12 +125,13 @@ add_dependencies(
 # ========================================================================
 # The kernel shared objects
 # ========================================================================
-# One per module, each forked from src/ with the device headers it needs
-# (device_headers/), never including or compiling anything under src/
-# (docs/gpu_layer.md, "Build"). The languages are enabled here, after wwr's
-# project() ran its toolchain prelude and cached the compilers, because the
-# targets below compile .cu in this directory's tree; the backend's package is
-# found again for the same reason, its imported targets being directory-scoped.
+# One per module, each forked from the C++ tree (cpp-final:src) with the
+# device headers it needs (device_headers/), never including or compiling
+# anything of it (docs/gpu_layer.md, "Build"). The languages are enabled
+# here, after wwr's project() ran its toolchain prelude and cached the
+# compilers, because the targets below compile .cu in this directory's tree;
+# the backend's package is found again for the same reason, its imported
+# targets being directory-scoped.
 if(FREE_BREAKFAST_GPU_BACKEND STREQUAL "CUDA")
   enable_language(CXX)
   enable_language(CUDA)
@@ -194,10 +195,11 @@ function(fb_add_kernel_library module)
   else()
     # A HIP build enables no CUDA language: every .cu is CXX, and
     # hip::device's -x hip reaches this target's own sources only (PRIVATE,
-    # never PUBLIC). No -fgpu-rdc, as src/'s device libraries have none: a HIP
-    # launch names the kernel's host stub, and the unit defining it registers
-    # its own code. A source property is the calling directory's, which is
-    # the target's, as a function opens no directory scope.
+    # never PUBLIC). No -fgpu-rdc, as the C++ tree's device libraries had
+    # none: a HIP launch names the kernel's host stub, and the unit defining
+    # it registers its own code. A source property is the calling
+    # directory's, which is the target's, as a function opens no directory
+    # scope.
     set_source_files_properties(${sources} PROPERTIES LANGUAGE CXX)
     target_link_libraries(${name} PRIVATE hip::device)
     # A .cu imports nothing, so there is nothing to scan for modules.

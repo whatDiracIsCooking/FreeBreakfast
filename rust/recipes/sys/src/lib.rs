@@ -1,6 +1,6 @@
 //! `libfb_recipes_kernels.so`'s C ABI: the launch wrappers rust/ has forked
-//! from `src/recipes`, as raw FFI (`docs/gpu_layer.md`, "Layering"), and
-//! the library's load check.
+//! from `cpp-final:src/recipes`, as raw FFI (`docs/gpu_layer.md`, "Layering"),
+//! and the library's load check.
 //!
 //! The bindings are generated from `recipes/kernels/fb_recipes.h` by
 //! `devtools/rust-bindings.py` and committed; `fb-device-check` regenerates
@@ -15,14 +15,14 @@
 //! `links` key, so a change under `rust/recipes/kernels/` selects it and
 //! every crate above it.
 //!
-//! | C++ (`src/recipes`) | Here |
+//! | C++ (`cpp-final:src/recipes`) | Here |
 //! |---|---|
-//! | `inverse_sqrt<T>(stream, count, data, floor)` (`src/recipes/orthogonalize`), through wwr's `parallel_for` | [`fb_inverse_sqrt`]`(stream, count, data, floor, floor_scale)`, `f64` only, its index-per-thread launch written out, and the floor optionally scaled by a value on the device |
-//! | `mirror_triangle(stream, from_lower, n, a, lda)` (`src/recipes/symmetrize`), `lda` an `int64_t` | [`fb_mirror_triangle`], `lda` the module's `int32_t`, the module's argument checks moved in as refusals |
+//! | `inverse_sqrt<T>(stream, count, data, floor)` (`cpp-final:src/recipes/orthogonalize`), through wwr's `parallel_for` | [`fb_inverse_sqrt`]`(stream, count, data, floor, floor_scale)`, `f64` only, its index-per-thread launch written out, and the floor optionally scaled by a value on the device |
+//! | `mirror_triangle(stream, from_lower, n, a, lda)` (`cpp-final:src/recipes/symmetrize`), `lda` an `int64_t` | [`fb_mirror_triangle`], `lda` the module's `int32_t`, the module's argument checks moved in as refusals |
 //! | `symmetrize(stream, n, a, lda)`, the average `(A + Aᵀ)/2` | nothing: no Rust caller wanted it, and its launcher and kernel are not carried |
-//! | `cholesky_diagonal_block(stream, jb, first, a, lda, info)` (the C++ `src/recipes`), `lda` an `int64_t`, `kCholeskyBlock` | [`fb_cholesky_diagonal`]`(stream, jb, first, a, lda, l11, info)`, `lda` the module's `int32_t`, the factored tile also written packed into `l11` for the panel's trsm, null pointers refused too; [`FB_CHOLESKY_TILE`] |
-//! | `diis_solve(stream, m, ld, newest, gram, coeff, singular_out)` (`src/recipes/diis`), `kDiisSolveMaxDim` | [`fb_diis_solve`], the C++ doc comment's bounds and null pointers refused; [`FB_DIIS_SOLVE_MAX_DIM`] |
-//! | `trsm_diagonal_block(stream, jb, ncols, s, a, lda, a_trans, upper, unit, b, ldb, b_trans)` (`src/recipes/trsm`), overloaded on `float` and `double`, `lda` and `ldb` `int64_t`s, `kTrsmBlock` | [`fb_trsm_diagonal_f64`], `double` alone, the one element type a caller solves in, `lda` and `ldb` the module's `int32_t`, a leading dimension under its column and null pointers refused too; [`FB_TRSM_TILE`] |
+//! | `cholesky_diagonal_block(stream, jb, first, a, lda, info)` (the C++ `cpp-final:src/recipes`), `lda` an `int64_t`, `kCholeskyBlock` | [`fb_cholesky_diagonal`]`(stream, jb, first, a, lda, l11, info)`, `lda` the module's `int32_t`, the factored tile also written packed into `l11` for the panel's trsm, null pointers refused too; [`FB_CHOLESKY_TILE`] |
+//! | `diis_solve(stream, m, ld, newest, gram, coeff, singular_out)` (`cpp-final:src/recipes/diis`), `kDiisSolveMaxDim` | [`fb_diis_solve`], the C++ doc comment's bounds and null pointers refused; [`FB_DIIS_SOLVE_MAX_DIM`] |
+//! | `trsm_diagonal_block(stream, jb, ncols, s, a, lda, a_trans, upper, unit, b, ldb, b_trans)` (`cpp-final:src/recipes/trsm`), overloaded on `float` and `double`, `lda` and `ldb` `int64_t`s, `kTrsmBlock` | [`fb_trsm_diagonal_f64`], `double` alone, the one element type a caller solves in, `lda` and `ldb` the module's `int32_t`, a leading dimension under its column and null pointers refused too; [`FB_TRSM_TILE`] |
 //! | `wwrError_t` | [`fb_launch_status`]: 0, a positive `wwr_status`, or a negative refusal ([`FB_LAUNCH_INVALID_ARGUMENT`]) |
 //! | nothing: the C++ tree compiles its kernels into the binary | [`check_library`], the library's [`fb_recipes_abi_version`] and [`fb_recipes_backend`] against the bindings' |
 //! | `gather_columns` and every other recipe | not forked yet |

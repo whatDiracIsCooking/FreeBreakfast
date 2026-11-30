@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
 """Regenerate the one-electron gradient kernels under
-src/integrals/one_electron/gradient/kernels/.
+<out-root>/one_electron/gradient/kernels/.
 
 The kernels are FelizJueves's (deps/FelizJueves), emitted here and committed,
 so a build never runs Python. Run this after bumping that submodule:
 
-    tools/emit/one_electron_gradient_kernels.py
+    tools/emit/one_electron_gradient_kernels.py --out-root <the C++ tree>/src/integrals
+
+`--out-root DIR` is required: rust/ carries none of these families yet, so
+a bare run has nothing of rust/'s to regenerate. DIR is laid out as the C++
+tree's src/integrals/ (tag `cpp-final`), whose families rust/ ports from;
+a port that carries one into rust/integrals/kernels/ gives this tool a
+default there, writing that family alone, as tools/emit/exchange_kernels.py
+does for the record bound.
 
 They are FelizJueves's `--grad-l 3` ladder (`felizjueves.emit`'s
 `grad_classes(3)`, every pair class la <= lb <= 3), less its `gjab_` units:
@@ -50,6 +57,7 @@ virtualenv.
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -96,32 +104,42 @@ MATRIX_FAMILIES = {
     "potential_rinv": (Target.V, "rinv"),
 }
 
-OUT = ROOT / "src/integrals/one_electron/gradient/kernels"
+# Relative to the output root.
+OUT = Path("one_electron/gradient/kernels")
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--out-root",
+        type=Path,
+        required=True,
+        help="the directory to write, laid out as the C++ tree's src/integrals/",
+    )
+    root = parser.parse_args().out_root.resolve()
+    out = root / OUT
     arch = by_name(ARCH)
-    OUT.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     classes = grad_classes(MAX_L)
     for family, target in FAMILIES.items():
         for cls in classes:
             kernel = build_g1e_kernel((target, *cls), **forced(family, cls))
             spec = Specialization(family, cls)
-            write(OUT / f"{kernel.name}.cu", gpu.emit(kernel, arch, spec))
+            write(out / f"{kernel.name}.cu", gpu.emit(kernel, arch, spec))
         # Any class's kernel spells the primary: one family, one parameter block.
-        write(OUT / spec.header, gpu.emit_template(kernel, arch, spec, classes))
+        write(out / spec.header, gpu.emit_template(kernel, arch, spec, classes))
     for family, (target, form) in MATRIX_FAMILIES.items():
         for cls in classes:
             kernel = build_ip1e_kernel((target, *cls, form))
             spec = Specialization(family, cls)
-            write(OUT / f"{kernel.name}.cu", gpu.emit(kernel, arch, spec))
-        write(OUT / spec.header, gpu.emit_template(kernel, arch, spec, classes))
+            write(out / f"{kernel.name}.cu", gpu.emit(kernel, arch, spec))
+        write(out / spec.header, gpu.emit_template(kernel, arch, spec, classes))
     return 0
 
 
 def write(path: Path, text: str) -> None:
     path.write_text(text)
-    print(path.relative_to(ROOT))
+    print(path.relative_to(ROOT) if path.is_relative_to(ROOT) else path)
 
 
 if __name__ == "__main__":
