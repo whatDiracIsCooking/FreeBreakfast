@@ -19,7 +19,7 @@ reproduce, since both span the same fitting space.
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/df_lindep_reference.py
 
-writes test/gtest/data/df_lindep/. BLAS and OpenMP are pinned to one thread
+writes cpp-final:test/gtest/data/df_lindep/. BLAS and OpenMP are pinned to one thread
 and nothing run-dependent is written, so a rerun regenerates every file byte
 for byte. Re-run it to regenerate; the files are never hand-edited.
 """

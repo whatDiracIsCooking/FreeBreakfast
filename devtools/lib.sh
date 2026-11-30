@@ -139,7 +139,7 @@ build_tree_compiler_drift() {
 # Load is the larger of the card's compute utilization and its VRAM use, in
 # percent; it only ranks the cards for `auto`. What makes a run wait is VRAM
 # alone (GPU_FOREIGN_VRAM_PCT), because a failed device allocation ABORTS in
-# this tree (CreatePolicy, src/core/wwr/policy.cppm): a run beside a busy
+# this tree (CreatePolicy, cpp-final:src/core/wwr/policy.cppm): a run beside a busy
 # foreign job slows down, a run beside a full card crashes. A figure the
 # driver tool cannot report is `?`, and the lock alone then decides.
 

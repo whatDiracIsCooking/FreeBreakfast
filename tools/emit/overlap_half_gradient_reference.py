@@ -33,7 +33,7 @@ rerun is byte-identical.
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/overlap_half_gradient_reference.py
 
-writes test/gtest/data/overlap_half_gradient/overlap_half_gradient.json.
+writes cpp-final:test/gtest/data/overlap_half_gradient/overlap_half_gradient.json.
 Re-run it to regenerate; the file is never hand-edited.
 """
 

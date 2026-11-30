@@ -178,8 +178,8 @@ Five failures that look like something else entirely:
 5. **A change with no gate behind it.** The push hook's cargo half
    (`devtools/test.py push`) skips its tier 4 on a host without cmake, and
    nothing server-side builds the crates that link or runs a device case —
-   doctor reports tools, not that absence. A `src/`-only PR is checked by
-   nothing on main at all: the C++ tree's gates live at the `cpp-final` tag.
+   doctor reports tools, not that absence. The C++ tree's gates live at the
+   `cpp-final` tag, not on main.
 
 ## Reporting
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The PySCF reference point of each qd_nevpt2_hessian.py case that names
-one (`"pyscf": True`, #1243): test/gtest/data/qd_nevpt2_hessian/
+one (`"pyscf": True`, #1243): cpp-final:test/gtest/data/qd_nevpt2_hessian/
 <case>.pyscf.json, which that case's `reference.agreement` is held to.
 
 A case with its own `system` and no qd_nevpt2.json golden still needs its

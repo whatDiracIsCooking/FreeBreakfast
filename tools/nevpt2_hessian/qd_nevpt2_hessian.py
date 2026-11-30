@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Write the SC- and PC-QD-NEVPT2 nuclear Hessian references the analytic QD
-Hessian (#959, #965-#967) is gated on: test/gtest/data/qd_nevpt2_hessian/.
+Hessian (#959, #965-#967) is gated on: cpp-final:test/gtest/data/qd_nevpt2_hessian/.
 
 No program has a QD-NEVPT2 Hessian, so the oracle is docs/nevpt2/nevpt2.tex's
 semi-numerical one (Table qdhesschecks): a fourth-order central stencil over
 the analytic QD gradient, here this tree's own `nevpt2::qd_sc_gradient` and
-`qd_pc_gradient` (milestone 20), which test/gtest/data/qd_nevpt2_gradient/
+`qd_pc_gradient` (milestone 20), which cpp-final:test/gtest/data/qd_nevpt2_gradient/
 ladder-validates against the tree's own energy. No other program has a QD
 gradient either, and Python cannot call it, so the C++ driver
-`free-breakfast-qd-nevpt2-hessian` (tools/qd_nevpt2_hessian/main.cpp) runs
+`free-breakfast-qd-nevpt2-hessian` (cpp-final:tools/qd_nevpt2_hessian/main.cpp) runs
 the points: at every displaced geometry the chain and continuity guard of
-tools/qd_nevpt2_gradient (`ChainSampler`, every point polished; the CASSCF
+cpp-final:tools/qd_nevpt2_gradient (`ChainSampler`, every point polished; the CASSCF
 roots matched by their overlaps, H_eff's eigenstates by u_K's, never by
 rank), then the analytic G(W) at each W this tool asks for, in the
 reference's root basis:
@@ -25,7 +25,7 @@ DF-SA3-CASSCF(2,2) at the MECI of QD states 0 and 1, one per scheme, each at
 its own scheme's MECI, which qd_meci.py converges with the tree's
 `[optimize]` MECI mode and records first. At a cone E_0 and E_1 have no
 Hessian, and u_0, u_1 are not defined one by one, so the driver tracks the
-pair by its two-state eigenspace (its `crossing`; src/pipeline/hessian's
+pair by its two-state eigenspace (its `crossing`; cpp-final:src/pipeline/hessian's
 `tracked_qd_pair`, a principal-angle match) and differences only what is
 smooth there, while the third state stays gapped:
 
@@ -117,7 +117,7 @@ and nothing is written. Its worst values are recorded.
         [--binary build/tools/qd_nevpt2_hessian/free-breakfast-qd-nevpt2-hessian]
 
 on a GPU, from a build of the tree, writes
-test/gtest/data/qd_nevpt2_hessian/<case>.json. Never hand-edited. The tree's
+cpp-final:test/gtest/data/qd_nevpt2_hessian/<case>.json. Never hand-edited. The tree's
 GPU sums reassociate run to run, so a rerun reproduces every number to its
 noise, not byte for byte.
 """
@@ -150,7 +150,7 @@ SEARCH = OUT / "qd_weight_search.json"
 # qd_meci.py's MECIs: the geometry of each crossing case, and the [optimize]
 # end point it is held to.
 MECI = OUT / "ethylene_meci.json"
-# mcscf::kRootGapFloor (src/mcscf/root_rotation): the third state's gap from
+# mcscf::kRootGapFloor (cpp-final:src/mcscf/root_rotation): the third state's gap from
 # a crossing pair must stay above it.
 ROOT_GAP_FLOOR = 1e-8
 BINARY = (

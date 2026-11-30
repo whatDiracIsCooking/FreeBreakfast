@@ -22,7 +22,7 @@ each sum over atoms against zero.
 Each matrix set is (nao, nao, 3 n_atom) in Fortran order, element (m, n, x)
 at m + nao (n + nao x): matrix x at x nao^2, the layout
 `overlap_derivative` and its two siblings return. Arrays are '<f8'
-Fortran-order .npy, the layout `src/io/npy` reads; the manifest
+Fortran-order .npy, the layout `cpp-final:src/io/npy` reads; the manifest
 `one_electron_derivative.json` names them. Functions are PySCF's
 unit-normalised ones. BLAS and OpenMP are pinned to one thread and nothing
 run-dependent is written, so a rerun is byte-identical.
@@ -30,7 +30,7 @@ run-dependent is written, so a rerun is byte-identical.
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/one_electron_derivative_reference.py
 
-writes test/gtest/data/one_electron_derivative/. Re-run it to regenerate; the
+writes cpp-final:test/gtest/data/one_electron_derivative/. Re-run it to regenerate; the
 files are never hand-edited.
 """
 

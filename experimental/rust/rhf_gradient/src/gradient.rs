@@ -1,5 +1,5 @@
 //! The DF-RHF nuclear gradient at a converged `fb-steps` run, term by
-//! term, `src/gradient`'s `df_rhf`:
+//! term, `cpp-final:src/gradient`'s `df_rhf`:
 //!
 //! ```text
 //! dE/dR = Σ D dT + Σ D dV − Σ W dS + dE_J + dE_x + dV_nn

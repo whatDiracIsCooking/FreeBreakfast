@@ -23,7 +23,7 @@ for byte.
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/frequencies_reference.py
 
-writes test/gtest/data/frequencies/frequencies.json. Re-run it to regenerate;
+writes cpp-final:test/gtest/data/frequencies/frequencies.json. Re-run it to regenerate;
 the file is never hand-edited.
 """
 

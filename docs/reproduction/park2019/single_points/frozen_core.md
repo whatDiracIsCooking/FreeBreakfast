@@ -21,7 +21,7 @@ for one state, is 0.014 meV. In phase 1, all-electron, the mean was
 Δ is PC-QD − his PC-QD at all 17 points. That includes ethylene's S0 minimum,
 which is PC since #874. The all-electron columns are phase 1's
 ([README.md](README.md)): its floor rows (PC MECIs only, no S0), and for
-ethylene's S0 the PC-QD Δ that `src/nevpt2/energy/README.md` "Poles, not
+ethylene's S0 the PC-QD Δ that `cpp-final:src/nevpt2/energy/README.md` "Poles, not
 signs" measured after #874.
 
 | molecule, basis | points | mean Δ, states 0 / 1 / 2 (µEh) | spread of Δ (meV) | all-electron mean Δ (mEh) | all-electron spread (meV) |

@@ -69,18 +69,18 @@ variant = "pc"`, or `[nevpt2] quasi_degenerate = true` for an energy:
 - **Shared orbitals.** QD is built on the CASSCF's own orbitals, core and
   virtuals canonical over the **state-averaged** Fock: "Not the per-root
   Fock the state-specific results use"
-  ([`src/pipeline/nevpt2/README.md`](../../../src/pipeline/nevpt2/README.md),
+  (`cpp-final:src/pipeline/nevpt2/README.md`,
   step 1 of the QD section).
 - **Symmetrization.** **H_IJ = E_I δ_IJ + ½ (C_IJ + C_JI)** (the same
   README, step 4).
 - **The gradient.** `nevpt2::qd_pc_gradient`'s W form takes any symmetric
-  W ([`src/nevpt2/gradient/README.md`](../../../src/nevpt2/gradient/README.md),
+  W (`cpp-final:src/nevpt2/gradient/README.md`,
   "PC at any symmetric W"). A state is W = u_K u_Kᵀ, and the interstate
   W^PQ = ½ (u_P u_Qᵀ + u_Q u_Pᵀ) is his R_PQMN of eq. 20
   ([`docs/nevpt2/nevpt2.tex`](../../nevpt2/nevpt2.tex)).
 - **The branching space.** `nevpt2::qd_pc_intersection` builds g_P, g_Q and
   h_PQ from one set of H_eff eigenvectors
-  ([`src/nevpt2/intersection/README.md`](../../../src/nevpt2/intersection/README.md)).
+  (`cpp-final:src/nevpt2/intersection/README.md`).
 - **Frozen core**, since #859: `[nevpt2] frozen_core = "auto"`, the 1s of
   each C and N, for energies only.
 
@@ -341,7 +341,7 @@ Rerun, or rerun after a fix:
 - **Ethylene S0's single points, after #874.** Phase 1 had them refused.
   After #874, the all-electron PC-QD Δ was measured as −5.515 / −5.505 /
   −5.497 mEh (aug-cc-pVDZ), inside the MECIs' band
-  ([`src/nevpt2/energy/README.md`](../../../src/nevpt2/energy/README.md),
+  (`cpp-final:src/nevpt2/energy/README.md`,
   "Poles, not signs"). Phase 2 then ran them frozen-core.
 - **C3v at aug-cc-pVDZ, after #865.** This single point was run by #847
   once #865 had landed.
@@ -378,7 +378,7 @@ Not rerun, and why the results stand:
 
 | item | why | where |
 |---|---|---|
-| Table 2's cc-pVQZ and cc-pV5Z columns, and his headline cc-pV5Z PSB3 numbers | Neither set is in `data/basis/`. cc-pVQZ needs g and cc-pV5Z needs g and h, above the orbital ceiling `kMaxAngularMomentum = 3` (f). Both need g/h orbital kernels in FelizJueves first. His trend continues past cc-pVTZ (+0.07 → +0.17 → +0.21 eV); only its DZ → TZ sign change is reproduced. | [`src/basis/angular_momentum.h`](../../../src/basis/angular_momentum.h); [tier3.md](tier3.md), "cc-pVQZ and cc-pV5Z" |
+| Table 2's cc-pVQZ and cc-pV5Z columns, and his headline cc-pV5Z PSB3 numbers | Neither set is in `data/basis/`. cc-pVQZ needs g and cc-pV5Z needs g and h, above the orbital ceiling `kMaxAngularMomentum = 3` (f). Both need g/h orbital kernels in FelizJueves first. His trend continues past cc-pVTZ (+0.07 → +0.17 → +0.21 eV); only its DZ → TZ sign change is reproduced. | `cpp-final:src/basis/angular_momentum.h`; [tier3.md](tier3.md), "cc-pVQZ and cc-pV5Z" |
 | Figure 6's comparators (SS-QD-NEVPT2 with state-specific Dyall, uniform-FOIS QD-NEVPT2, MS-CASPT2, XMS-CASPT2) | None of these methods exists in this tree. Only his own scheme's panel is reachable. | the milestone description, "Out of scope" |
 | Table 5's timings | His are 18 Xeon cores with MPI, and ours are one GPU, so they are not comparable. A per-stage breakdown of our own would be the meaningful version; it was not made. | the same |
 | pHBI (Tier 4) | 518 basis functions, (12e,11o) = 213,444 determinants, at three geometries. Reachable on paper, multi-day on a 10 GB card; it wants a single-point timing first, and none was made. [Below](#where-the-tree-is-ahead) is why it is a question of time, not of a storage wall. Since done for single points (#904, [single_points/phbi.md](single_points/phbi.md)): (4e,3o), (12e,11o) and (12e,12o)/cc-pVTZ, and (12e,11o)/aug-cc-pVTZ (805 basis functions, 136 s on a 40 GB A100 after #905's fix), match his to ≤ 0.14 µEh; the cc-pVTZ (12e,11o) one takes 141 s. Not reproduced: (14e,12o), whose space six tries did not find (so its aug-cc-pVTZ point was not run), and (12e,11o) at the twisted MECIs, where RHF starts reach other CASSCF solutions (#939). | the same; SI pp. S24–S38 have his geometries |
@@ -441,8 +441,8 @@ of CI Derivative Contraction", pp. 16–18):
 
 - **f3ca and f3ac** are integral-contracted **4-RDMs of one CI vector**,
   not derivatives
-  ([`src/nevpt2/README.md`](../../../src/nevpt2/README.md),
-  [`src/nevpt2/rdm/README.md`](../../../src/nevpt2/rdm/README.md)). They
+  (`cpp-final:src/nevpt2/README.md`,
+  `cpp-final:src/nevpt2/rdm/README.md`). They
   keep the explicit 4-RDM out of the energy, where it "never exists here".
   That is the energy-side analogue of his eq. 56, and of PySCF's
   `_contract4pdm`. It is not the part he was still stuck on.
@@ -450,13 +450,13 @@ of CI Derivative Contraction", pp. 16–18):
   bottleneck.** This was checked against the source, as follows.
   - **What reaches ȳ.** The class energies' reverse pass ends in bars on
     dm3, f3ca and f3ac (n⁶ each).
-    [`src/nevpt2/gradient/README.md`](../../../src/nevpt2/gradient/README.md)
+    `cpp-final:src/nevpt2/gradient/README.md`
     ("dm1 and dm2 are traces of dm3", "The reverse pass"): dm1̄ and dm2̄
     fold into dm3̄ by the adjoint of the trace. `rdms_adjoint` takes dm3̄,
     f3cā and f3ac̄ onto ȳ and (tu|vw)'s bar. "No sigma vector is needed".
   - **How the adjoint runs.** It runs the RDM build backwards over the
     build's own tiles of determinants
-    ([`src/nevpt2/rdm/README.md`](../../../src/nevpt2/rdm/README.md),
+    (`cpp-final:src/nevpt2/rdm/README.md`,
     "The adjoint"). Per tile it rebuilds R = ⟨K|E_tu|c⟩ and
     L2 = ⟨c|E_pq E_rs|K⟩ as the forward build does, transposes each GEMM,
     and gathers onto the CI bar over each determinant's replacement lists.
@@ -478,7 +478,7 @@ multipass". The source does not quite say that:
 
 - **The tiles are passes too.** The forward build's CAS(12,12) case took
   9 tiles on a 16 GiB card (`Cas1212TilesAtTheDefaultBudget`,
-  [`src/nevpt2/rdm/README.md`](../../../src/nevpt2/rdm/README.md)).
+  `cpp-final:src/nevpt2/rdm/README.md`).
 - **Each pass costs something.** In the adjoint, every tile walks every
   determinant's replacement lists to gather onto the CI bar.
 - **What differs is what a pass repeats.** Each tile's L2 is built once per
@@ -503,7 +503,7 @@ reported gap sits from the exact surface's:
 
     |δgap| ≤ s_o ‖g‖ + s_c √n ρ
 
-([`src/nevpt2/intersection/README.md`](../../../src/nevpt2/intersection/README.md),
+(`cpp-final:src/nevpt2/intersection/README.md`,
 "The gap sensitivities"; in `optimize.json` since #844).
 
 | MECI | gap (Eh) | s_o | s_c | bound (Eh) | source |
@@ -548,7 +548,7 @@ two-point finite difference to within 5.0×10⁻⁶ a.u. (J. W. Park, arXiv
 re-converged central differences with Richardson extrapolation, to a
 measured noise floor. FC passes 42 of 42 components, the largest miss
 8.7e-9. The 90° twist passes 42 of 42 too
-([`src/nevpt2/energy/README.md`](../../../src/nevpt2/energy/README.md),
+(`cpp-final:src/nevpt2/energy/README.md`,
 "The derivative across a continuum"). One component, atom 4 x at the
 twist, misses by 6.3e-9 on average, inside its bar; #862 found it analytic, not
 stopping bias. Since #853 the cut drops small real modes, and the reverse
@@ -583,7 +583,7 @@ Still open (none in this milestone):
 | #878 | `Nevpt2QdIntersection.Psb3TrueResidual` times out (120 s) in the HIP slow tier. |
 | #939 | CASSCF can start only from the same run's RHF orbitals, so pHBI's twisted (12e,11o) points cannot be started from a converged planar solution. |
 
-Closed since the first write-up: #902 (the QD-PC MECI walk through a degenerate CASSCF pair on ḡ, the plane carried; tier 1's C3v walk converges), #866 (convergence knobs as options, PR #899), #870 (the McscfTransitionGradient flake, fixed by #867; the batch log keeps assertion text, PR #903), #905 (DF-CASSCF out of device memory at pHBI aug-cc-pVTZ's 805 basis functions; the three-center build's scratch is freed, PR #935), #894 (the SC-QD miss at ethylene Py, localized and measured in `src/nevpt2/gradient/README.md`) and #949, its fix: a class whose perturbers span one function each (CAS(2,2)'s Srs and Sij) keeps every perturber at that function's Dyall energy read from its blocks, so no perturber is dropped near an accidental zero, and every SC-QD check at Py passes (`src/nevpt2/energy/README.md`, "One-function classes").
+Closed since the first write-up: #902 (the QD-PC MECI walk through a degenerate CASSCF pair on ḡ, the plane carried; tier 1's C3v walk converges), #866 (convergence knobs as options, PR #899), #870 (the McscfTransitionGradient flake, fixed by #867; the batch log keeps assertion text, PR #903), #905 (DF-CASSCF out of device memory at pHBI aug-cc-pVTZ's 805 basis functions; the three-center build's scratch is freed, PR #935), #894 (the SC-QD miss at ethylene Py, localized and measured in `cpp-final:src/nevpt2/gradient/README.md`) and #949, its fix: a class whose perturbers span one function each (CAS(2,2)'s Srs and Sij) keeps every perturber at that function's Dyall energy read from its blocks, so no perturber is dropped near an accidental zero, and every SC-QD check at Py passes (`cpp-final:src/nevpt2/energy/README.md`, "One-function classes").
 
 ## Where the record disagrees with itself
 

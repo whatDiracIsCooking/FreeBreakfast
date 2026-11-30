@@ -28,7 +28,7 @@ is the one a calculation started there finds.
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/casscf_optimize_reference.py
 
-writes test/gtest/data/casscf_gradient/casscf_optimize.json. Re-run it to
+writes cpp-final:test/gtest/data/casscf_gradient/casscf_optimize.json. Re-run it to
 regenerate; the file is never hand-edited. BLAS and OpenMP run at one thread
 and nothing run-dependent is written.
 """

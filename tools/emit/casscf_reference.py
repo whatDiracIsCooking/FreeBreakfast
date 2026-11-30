@@ -102,7 +102,7 @@ step runs an integral-direct ROHF.
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/casscf_reference.py [--only exact|df] [--append]
 
-writes test/gtest/data/casscf/casscf.json (the exact cases) and
+writes cpp-final:test/gtest/data/casscf/casscf.json (the exact cases) and
 casscf_df.json (the density-fitted ones), or the one `--only` names. Re-run
 it to regenerate; the files are never hand-edited. `--append` keeps every
 case a file already has byte for byte and computes only the ones CASES adds

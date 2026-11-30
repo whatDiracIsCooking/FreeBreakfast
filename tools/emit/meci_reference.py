@@ -66,7 +66,7 @@ by casscf_nac/'s rule (each vector's first coefficient, row-major, within
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/meci_reference.py
 
-writes test/gtest/data/casscf_meci/casscf_meci.json (`--out` writes
+writes cpp-final:test/gtest/data/casscf_meci/casscf_meci.json (`--out` writes
 elsewhere, for comparing a rerun). Re-run it to regenerate; the file is never
 hand-edited. PySCF's OpenMP is pinned to THREADS and BLAS to one thread, so
 a run does not depend on the machine's core count; threaded reductions make

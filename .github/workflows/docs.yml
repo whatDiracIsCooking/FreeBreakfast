@@ -78,8 +78,8 @@ jobs:
             echo '<meta name="viewport" content="width=device-width">'
             echo '<title>free-breakfast rust API</title>'
             echo '<h1>free-breakfast: the Rust rebuild</h1>'
-            echo '<p>The API of the <code>rust/</code> workspace, an'
-            echo 'experimental rebuild of the C++ tree, built from'
+            echo '<p>The API of the <code>rust/</code> workspace, the'
+            echo 'rebuild of the C++ tree (tag <code>cpp-final</code>), built from'
             echo "<code>main</code> at <code>${GITHUB_SHA::8}</code>.</p>"
             echo '<p>Design: the <a href="../design/programming_model.html">'
             echo 'programming model</a> and <a href="../design/memory.html">'

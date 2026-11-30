@@ -2,11 +2,11 @@
 """Copy the integral golden data the gtests read out of FelizJueves.
 
 FelizJueves tracks PySCF / libcint fixtures (deps/FelizJueves/test/oracle/
-fixtures/, provenance in each file). This takes what test/gtest needs of a few
+fixtures/, provenance in each file). This takes what cpp-final:test/gtest needs of a few
 of them -- the basis as Cartesian shells over unnormalised primitives (the
 fixture's `converted` block, which is the convention free_breakfast's Shell and
 the generated kernels use), the nuclei, and per integral family its arrays --
-and writes one file per molecule and family under test/gtest/data/, so the
+and writes one file per molecule and family under cpp-final:test/gtest/data/, so the
 tests read a small file of their own and PySCF is needed by neither:
 
 - one_electron/: libcint's `int1e_ovlp`, `int1e_kin` and `int1e_nuc`, and

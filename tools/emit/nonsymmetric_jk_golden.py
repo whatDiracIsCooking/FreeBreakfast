@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Write libcint's J and K of a random NON-SYMMETRIC density as gtest golden
-data: test/gtest/data/exchange/<molecule>_nonsymmetric.json.
+data: cpp-final:test/gtest/data/exchange/<molecule>_nonsymmetric.json.
 
 free_breakfast.integrals.eri.integral_direct.nonsymmetric_jk builds J[D] and
 K[D] of a D that is neither symmetric nor antisymmetric (a CIS transition
@@ -14,7 +14,7 @@ symmetric part, since (kl|ij) is symmetric in i and j. Both are checked
 against an explicit einsum over libcint's `int2e` before anything is written.
 
 Each molecule is the exchange golden of the same stem
-(test/gtest/data/exchange/<molecule>.json, written by
+(cpp-final:test/gtest/data/exchange/<molecule>.json, written by
 tools/extract_integral_golden.py from FelizJueves's fixture): its molecule,
 basis name and Cartesian flag rebuild the PySCF Mole, which must match the
 golden's AO count and shells' momenta and exponents, and reproduce its

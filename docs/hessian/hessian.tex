@@ -1,8 +1,8 @@
 % hessian.tex -- the RHF and CASSCF analytic nuclear Hessians: their design
 % derivations, the parts the module READMEs, sources, tests and reference
-% generators under src/, test/ and tools/ cite.
+% generators under cpp-final:src/, test/ and tools/ cite.
 %
-% These are the design notes of 31 October 2026, written before src/hessian
+% These are the design notes of 31 October 2026, written before cpp-final:src/hessian
 % and the modules beneath it, and they keep that note's voice: "the tree
 % lacks" means it lacked it then. Each section ends with what has landed
 % since, and the module READMEs are the record of the code as it stands;
@@ -153,7 +153,7 @@ familiar
   \label{eq:rhf-gradient}
 \end{equation}
 which is exactly \code{gradient::rhf}'s term list
-(\code{src/gradient/README.md}): \code{kinetic\_gradient} and
+(\code{cpp-final:src/gradient/README.md}): \code{kinetic\_gradient} and
 \code{potential\_gradient} at $D$, \code{overlap\_gradient} at $-W$,
 \code{coulomb\_gradient} on $D$ and $-\frac12$\,\code{exchange\_gradient}
 on $D$, and the nuclear repulsion. The orbital response is absent because
@@ -277,7 +277,7 @@ solves when there is one functional to differentiate, and a Hessian has
 $3N$ gradient components.
 
 \paragraph{Since written.} The CPHF is \code{response::cphf}
-(\code{src/response/cphf}), every right-hand side in one block.
+(\code{cpp-final:src/response/cphf}), every right-hand side in one block.
 
 %======================================================================
 \section{The Hessian}
@@ -343,7 +343,7 @@ and each diagonal block is minus the sum of its row's off-diagonal blocks.
 
 \paragraph{Since written.} The response part, in the symmetric form
 \eqref{eq:hess-sym}, is \code{hessian::df\_rhf\_response}
-(\code{src/hessian}), and its tests build the AO form \eqref{eq:hess-ao}
+(\code{cpp-final:src/hessian}), and its tests build the AO form \eqref{eq:hess-ao}
 from the same $U^x$ as the check this section recommends.
 
 %======================================================================
@@ -376,7 +376,7 @@ centre: a quartet's derivatives need only three centres' worth of distinct
 integrals (45 unique second-derivative entries), and an overlap or kinetic
 pair's only one. The tree's first-derivative kernels do not use
 translational invariance
-(\code{src/integrals/one\_electron/gradient/README.md}); for second
+(\code{cpp-final:src/integrals/one\_electron/gradient/README.md}); for second
 derivatives the saving is large enough that they should.
 
 \paragraph{The nuclear-attraction operator.} $V^{xy}$ has three kinds of
@@ -399,11 +399,11 @@ is assumed.
 
 \paragraph{Since written.} The one-electron contractions are
 \code{overlap\_hessian}, \code{kinetic\_hessian} and
-\code{potential\_hessian} (\code{src/integrals/one\_electron/hessian}),
+\code{potential\_hessian} (\code{cpp-final:src/integrals/one\_electron/hessian}),
 their diagonal blocks from translational invariance; the fitted
 two-electron ones are \code{metric\_hessian} and
 \code{three\_center\_hessian}
-(\code{src/integrals/eri/density\_fitting/hessian}).
+(\code{cpp-final:src/integrals/eri/density\_fitting/hessian}).
 
 %======================================================================
 \section{The skeleton Fock derivatives}
@@ -436,9 +436,9 @@ them.
 \paragraph{Since written.} The one-electron part is
 \code{overlap\_derivative}, \code{kinetic\_derivative} and
 \code{potential\_derivative}, the $[n_{\mathrm{atom}}, 3, n_{\mathrm{AO}},
-n_{\mathrm{AO}}]$ tensors of \code{src/integrals/one\_electron/gradient};
+n_{\mathrm{AO}}]$ tensors of \code{cpp-final:src/integrals/one\_electron/gradient};
 the two-electron part, over density fitting, is \code{df\_jk\_derivative}
-(\code{src/integrals/eri/density\_fitting/gradient}). \code{src/hessian}
+(\code{cpp-final:src/integrals/eri/density\_fitting/gradient}). \code{cpp-final:src/hessian}
 assembles $\Fsk{x}$ from them.
 
 %======================================================================
@@ -512,7 +512,7 @@ derivatives off the aux centre wherever possible.
 
 \paragraph{Since written.} The two-electron explicit part, \eqref{eq:dfj}
 and \eqref{eq:dfk} with their cross terms built one atom block at a time,
-is \code{hessian::df\_rhf\_two\_electron} (\code{src/hessian}).
+is \code{hessian::df\_rhf\_two\_electron} (\code{cpp-final:src/hessian}).
 
 %======================================================================
 \section{The algorithm}
@@ -567,7 +567,7 @@ a response product and is the model for its interface and stopping rules.
 
 \paragraph{Since written.} \code{hessian::df\_rhf} is
 Algorithm~\ref{alg:hessian} end to end over density fitting
-(\code{src/hessian/README.md}, ``The whole Hessian'').
+(\code{cpp-final:src/hessian/README.md}, ``The whole Hessian'').
 
 %======================================================================
 \section{Checks}
@@ -659,7 +659,7 @@ Steps 2--4 also serve any other second-order RHF property with a nuclear
 perturbation, and the batched CPHF serves electric ones (polarizabilities)
 with $B$ replaced by the dipole integrals.
 
-\paragraph{Since written.} Step 1 is \code{src/pipeline/hessian}'s
+\paragraph{Since written.} Step 1 is \code{cpp-final:src/pipeline/hessian}'s
 numerical method; step 6's dipole derivative and IR intensities are
 \code{hessian::rhf\_dipole\_derivative} and
 \code{hessian::infrared\_intensities}, and its harmonic analysis is
@@ -718,7 +718,7 @@ derivative MO integrals $(h^x_{pq}, (pq|rs)^x)$ in place of $(h_{pq},
 \section{The gradient, as the tree computes it}
 \label{sec:gradient}
 
-\code{mcscf::df\_gradient} (\code{src/mcscf/gradient/README.md}) computes
+\code{mcscf::df\_gradient} (\code{cpp-final:src/mcscf/gradient/README.md}) computes
 \begin{equation}
   E^x = \sum D^{\mathrm{AO}}_{\mu\nu} h^x_{\mu\nu}
   + \tfrac12\sum \Gamma^{\mathrm{AO}}_{\mu\nu\lambda\sigma}
@@ -864,7 +864,7 @@ coordinate, not the scalars the tree's derivative kernels return.
 
 $E_{\lambda\lambda}\lambda^y = -E_{\lambda y}$ is the $Z$-vector equation
 with a different right-hand side. \code{response::zvector}
-(\code{src/response/zvector/README.md}) already solves it with a nonzero CI
+(\code{cpp-final:src/response/zvector/README.md}) already solves it with a nonzero CI
 part, by the Schur complement on the CI-relaxed orbital Hessian $\tilde H$
 of \code{response::RelaxedHessian}:
 \begin{equation}
@@ -932,7 +932,7 @@ SVD factors is the J/K the Hessian wants.
 \paragraph{Since written.} \code{response::zvectors} takes the $3N$
 right-hand sides as a block, and solves them column by column, by the
 batched Schur complement, or by the coupled system unreduced
-(\code{src/response/zvector/README.md}, ``Many right-hand sides'').
+(\code{cpp-final:src/response/zvector/README.md}, ``Many right-hand sides'').
 
 %======================================================================
 \section{State-averaged CASSCF}
@@ -991,7 +991,7 @@ builds at doubly rotated densities, plus the CI legs as transition
 densities.
 
 \paragraph{Since written.} The third-derivative action is
-\code{mcscf::third\_derivative} (\code{src/mcscf/third\_derivative}), the
+\code{mcscf::third\_derivative} (\code{cpp-final:src/mcscf/third\_derivative}), the
 covector $a \mapsto T(a, v, z)$ for each vector $v$ of a block.
 
 \subsection{The rotations among the averaged roots}
@@ -1015,7 +1015,7 @@ enter it, because $H_0 c_s = E_s c_s$ is orthogonal to that response.
 \paragraph{In the gradient.} At equal weights the rotations are redundant in
 $E_{\mathrm{SA}}$, and $E_I$ is stationary in them because the roots are
 eigenvectors. Their multipliers vanish, and the tree projects them away
-(\code{src/response/zvector/README.md}). \textbf{At unequal weights
+(\code{cpp-final:src/response/zvector/README.md}). \textbf{At unequal weights
 they are not redundant.} $\partial^2E_{\mathrm{SA}}/\partial\theta_{rs}^2 =
 2(w_r - w_s)(E_s - E_r)$, and they couple to the orbitals through
 $(w_r - w_s)$ times the $r$--$s$ transition orbital gradient, so they
@@ -1068,10 +1068,10 @@ are recovered from a solution and need not be equal, so both paths are
 needed.
 
 \paragraph{Since written.} Every pair of unequal weight is a parameter of
-$A$ with a multiplier of its own (\code{src/response/zvector/README.md},
+$A$ with a multiplier of its own (\code{cpp-final:src/response/zvector/README.md},
 ``The rotations among the roots''), and the equal-weight term
 \eqref{eq:rot}, with the rotations \eqref{eq:theta}, is
-\code{mcscf::root\_rotation} (\code{src/mcscf/root\_rotation}).
+\code{mcscf::root\_rotation} (\code{cpp-final:src/mcscf/root\_rotation}).
 
 %======================================================================
 \section{The explicit part over density fitting}
@@ -1097,7 +1097,7 @@ Part~I's DF Coulomb second derivative \eqref{eq:dfj}. The first two terms
 are the gradient's contractions with second-derivative integrals. The third
 is new, and it is affordable only because $\Gamma$ factorizes. The tree's
 gradient already splits $E_2$ into the pieces that make it so
-(\code{src/mcscf/gradient/README.md}):
+(\code{cpp-final:src/mcscf/gradient/README.md}):
 \begin{itemize}
   \item \textbf{J}, core--core and core--active: $\Gamma = D\otimes D -
         D_a\otimes D_a$. The cross term is two Gram matrices of vectors
@@ -1132,7 +1132,7 @@ already contracts for antisymmetric generators.
 \code{hessian::df\_casscf\_two\_electron}, and \eqref{eq:exy} built on it
 is \code{hessian::df\_casscf\_exy}; $F^{[x]}$ and the right-hand sides
 \eqref{eq:rhs-orb}--\eqref{eq:rhs-ci} are \code{mcscf::df\_derivatives}
-(\code{src/mcscf/derivative}).
+(\code{cpp-final:src/mcscf/derivative}).
 
 %======================================================================
 \section{The algorithm}
@@ -1185,7 +1185,7 @@ operation counts, not a measurement.
 Algorithm~\ref{alg:ss}, with its CP-CASSCF step on its own as
 \code{hessian::df\_casscf\_cp}; the state average is
 \code{hessian::df\_sacasscf}, its $z$ terms \code{hessian::df\_sacasscf\_z}
-(\code{src/hessian/README.md}).
+(\code{cpp-final:src/hessian/README.md}).
 
 %======================================================================
 \section{Differentiability}
@@ -1369,7 +1369,7 @@ energy and is not affected.
 
 \paragraph{Since written.} \code{tools/emit/casscf\_hessian\_reference.py}
 ports these checks onto density fitting throughout, and its data under
-\code{test/gtest/data/casscf\_hessian/} reproduce the tables above.
+\code{cpp-final:test/gtest/data/casscf\_hessian/} reproduce the tables above.
 
 %======================================================================
 \section{What to build, in order}
@@ -1413,10 +1413,10 @@ ports these checks onto density fitting throughout, and its data under
         (section~\ref{sec:roots}).
 \end{enumerate}
 
-\paragraph{Since written.} Item 1 is \code{src/pipeline/hessian}'s
+\paragraph{Since written.} Item 1 is \code{cpp-final:src/pipeline/hessian}'s
 numerical method over the CASSCF chain, which orthonormalizes its guess in the
 displaced metric and refuses a displaced solve that left the reference's
-solution (\code{src/pipeline/hessian/README.md});
+solution (\code{cpp-final:src/pipeline/hessian/README.md});
 items 6 and 7 are the modules of section~\ref{sec:algorithm}'s ``Since
 written''; and \code{mcscf::df\_gradient} carries the unequal-weight
 rotations.

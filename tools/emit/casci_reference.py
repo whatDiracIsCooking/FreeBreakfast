@@ -51,7 +51,7 @@ tool refuses one that splits a set.
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/casci_reference.py [--append]
 
-writes test/gtest/data/casci/casci.json. Re-run it to regenerate; the file is
+writes cpp-final:test/gtest/data/casci/casci.json. Re-run it to regenerate; the file is
 never hand-edited. A rerun moves the recorded cases in their last digits
 (threaded BLAS), so `--append` keeps every case the file already has byte for
 byte and computes only the ones CASES adds; the description and provenance

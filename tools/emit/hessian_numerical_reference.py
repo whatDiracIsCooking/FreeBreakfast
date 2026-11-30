@@ -2,7 +2,7 @@
 """Write the reference the `[hessian]` step's numerical Hessian is tested
 against.
 
-The step (`src/pipeline/hessian/`) differentiates the DF-RHF analytic
+The step (`cpp-final:src/pipeline/hessian/`) differentiates the DF-RHF analytic
 gradient by central differences; its oracle is PySCF's analytic DF-RHF
 nuclear Hessian, `pyscf.df.hessian.rhf` (auxbasis response 2), over the same
 aux set. The CPHF is solved one column at a time to 1e-12, as
@@ -29,7 +29,7 @@ file byte for byte.
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/hessian_numerical_reference.py
 
-writes test/gtest/data/hessian_numerical/hessian_numerical.json. Re-run it to
+writes cpp-final:test/gtest/data/hessian_numerical/hessian_numerical.json. Re-run it to
 regenerate; the file is never hand-edited.
 """
 

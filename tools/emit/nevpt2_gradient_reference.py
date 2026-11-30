@@ -22,7 +22,7 @@ At each geometry, for a single-state closed-shell DF-CASSCF:
   energies within DEGENERATE.
 - **PC-NEVPT2.** block2's `WickICNEVPT2` on that same state over PySCF's own
   fitted integrals, through nevpt2_reference.py's `block2` (no gap gate since
-  #853: the C++ cut needs no gap, src/nevpt2/energy/README.md "PC-NEVPT2").
+  #853: the C++ cut needs no gap, cpp-final:src/nevpt2/energy/README.md "PC-NEVPT2").
 
 At the reference geometry alone, every one of nevpt2_reference.py's checks
 runs as well: the SC active-rotation invariance (cas_natorb=True against
@@ -65,7 +65,7 @@ written, so a rerun on the same PySCF, block2 and numpy is byte-identical:
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/nevpt2_gradient_reference.py
 
-writes test/gtest/data/nevpt2_gradient/nevpt2_gradient.json. Never
+writes cpp-final:test/gtest/data/nevpt2_gradient/nevpt2_gradient.json. Never
 hand-edited.
 """
 

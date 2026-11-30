@@ -9,7 +9,7 @@ so a build never runs Python. Run this after bumping that submodule:
 
 `--out-root DIR` is required: rust/ carries none of these families yet, so
 a bare run has nothing of rust/'s to regenerate. DIR is laid out as the C++
-tree's src/integrals/ (tag `cpp-final`), whose families rust/ ports from;
+tree's cpp-final:src/integrals/, whose families rust/ ports from;
 a port that carries one into rust/integrals/kernels/ gives this tool a
 default there, writing that family alone, as tools/emit/exchange_kernels.py
 does for the record bound.
@@ -39,7 +39,7 @@ M[a, b] + M[b, a] is the same either way round.
 The three families share one kernels/ directory, whose .clang-format turns
 formatting off. `gv`'s units include the shared `eval_boys.h`, which
 tools/emit/one_electron_kernels.py and tools/emit/coulomb_kernels.py write
-to src/integrals/shared/; this tool does not write it.
+to cpp-final:src/integrals/shared/; this tool does not write it.
 
 Beside them, the derivative MATRICES of FelizJueves's
 `hessian/kernel_ip1e.py` (its `--ip-one-e-l 3` ladder), the inputs an
@@ -114,7 +114,7 @@ def main() -> int:
         "--out-root",
         type=Path,
         required=True,
-        help="the directory to write, laid out as the C++ tree's src/integrals/",
+        help="the directory to write, laid out as cpp-final:src/integrals/",
     )
     root = parser.parse_args().out_root.resolve()
     out = root / OUT

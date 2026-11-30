@@ -31,7 +31,7 @@ file byte for byte.
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/df_hessian_reference.py
 
-writes test/gtest/data/hessian/df_hessian.json. Re-run it to regenerate; the
+writes cpp-final:test/gtest/data/hessian/df_hessian.json. Re-run it to regenerate; the
 file is never hand-edited.
 """
 

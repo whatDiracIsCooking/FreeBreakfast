@@ -4,6 +4,11 @@
 passed, and frozen-core single points match his SI energies to ≤ 0.52 µEh;
 what could not be reproduced, and why, is there too.
 
+Every run here was the C++ tree's `free-breakfast` binary, which lives on at
+tag `cpp-final` with the examples and modules cited as `cpp-final:<path>`. The
+commands run in a `cpp-final` checkout, built as the root README's "Building
+the C++ tree" says.
+
 The reproducible part of J. W. Park, *Analytical Gradient Theory for
 Quasidegenerate N-Electron Valence State Perturbation Theory (QD-NEVPT2)*,
 *J. Chem. Theory Comput.*,
@@ -21,14 +26,14 @@ manifold, `H_eff = diag(E_M) + ½ (C + Cᵀ)`, and the analytic gradient by a
 Lagrangian with a Z-vector, density-fitted throughout. That is what this tree
 computes: QD is built on the CASSCF's own orbitals, core and virtuals
 canonical over the state-averaged Fock
-([`src/pipeline/nevpt2/README.md`](../../../src/pipeline/nevpt2/README.md)),
+(`cpp-final:src/pipeline/nevpt2/README.md`),
 with `H_IJ = E_I δ_IJ + ½ (C_IJ + C_JI)`; `qd_pc_gradient`'s W form is his
 eq. 20, and `nevpt2::qd_pc_intersection` builds his g_P, g_Q and h_PQ from
 one set of H_eff eigenvectors
-([`src/nevpt2/intersection/README.md`](../../../src/nevpt2/intersection/README.md)).
+(`cpp-final:src/nevpt2/intersection/README.md`).
 A config asks for it with `[nevpt2_gradient] quasi_degenerate = true,
 variant = "pc"` beside `[optimize] meci = [P, Q]`
-([`src/pipeline/optimize/README.md`](../../../src/pipeline/optimize/README.md),
+(`cpp-final:src/pipeline/optimize/README.md`,
 "The QD-NEVPT2 MECI").
 
 ## What cannot match, and so what is compared
@@ -46,7 +51,7 @@ variant = "pc"` beside `[optimize] meci = [P, Q]`
   gated shift is taken from frozen-core single points at the all-electron
   structures ([tier1.md](tier1.md)).
 - **The f ceiling.** The orbital basis stops at f (`kMaxAngularMomentum = 3`,
-  `src/basis/angular_momentum.h`), and `data/basis/` carries nothing past
+  `cpp-final:src/basis/angular_momentum.h`), and `data/basis/` carries nothing past
   cc-pVTZ: Table 2's cc-pVQZ and cc-pV5Z columns, and his cc-pV5Z PSB3
   result, are out of reach.
 - **His geometries are a reference, not a target.** His Supporting
@@ -75,16 +80,16 @@ lands in `-o`.
 ## Tier 0: does PC-QD survive a MECI walk at (2e,2o)?
 
 [`tier0_ethylene_pc.toml`](tier0_ethylene_pc.toml) is
-[`examples/qd_meci.toml`](../../../examples/qd_meci.toml) with
+`cpp-final:examples/qd_meci.toml` with
 `variant = "pc"`: the MECI of QD states 0 and 1 over ethylene's
 DF-SA3-CASSCF(2,2)/cc-pVDZ (cc-pVDZ-JKFIT), from the twisted (80°) and
-pyramidalized start of [`examples/ethylene.xyz`](../../../examples/ethylene.xyz),
+pyramidalized start of `cpp-final:examples/ethylene.xyz`,
 converged on `max_gap = 1e-7` Eh and Opt=Tight's four criteria, with
 `[casscf] conv_tol_grad = 1e-10`.
 
 The question it answers gates the rest of this directory. PC refuses a class
 whose metric has no gap at its cut, or a non-positive denominator
-([`src/nevpt2/energy/README.md`](../../../src/nevpt2/energy/README.md), "The
+(`cpp-final:src/nevpt2/energy/README.md`, "The
 cut, and refusals"), and at (2e,2o) the class bases are tiny, so whether that
 rule bites along a walk is an empirical question. In the `[optimize]` path a
 refusal is loud: `qd_pc_intersection` has no SC to fall back on, and the
@@ -119,12 +124,12 @@ branching space was two-dimensional at every evaluation. The gap fell to
 
 The last evaluation's `gradient_norm` and `ci_residual_norm` are recorded so
 the reported gap's distance from the exact surface's, `s_o ‖g‖ + s_c √n ρ`
-([`src/nevpt2/intersection/README.md`](../../../src/nevpt2/intersection/README.md)),
+(`cpp-final:src/nevpt2/intersection/README.md`),
 could be stated once the sensitivities s_o and s_c reached the output
 (#844). This walk predates #844 and was not rerun, so its bound is not
 stated ([REPRODUCTION.md](REPRODUCTION.md), "What had to be rerun").
 
-Beside it, the same walk over SC (`examples/qd_meci.toml` unchanged, same
+Beside it, the same walk over SC (`cpp-final:examples/qd_meci.toml` unchanged, same
 card and build) converged in 97 evaluations to a mean of −78.1572756343 Eh,
 gap 7.80e-8: the PC MECI lies 2.89e-5 Eh (0.79 meV) below the SC one, and
 the two start 6.4e-5 Eh apart, which also shows the `variant` took effect.

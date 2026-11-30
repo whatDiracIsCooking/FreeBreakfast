@@ -150,17 +150,14 @@
     "GH_TOKEN": "${localEnv:GH_TOKEN}",
     "GPU_TARGETS": "gfx1200",
     "AMDGPU_TARGETS": "gfx1200",
-    // devtools/config.sh reads ${CMAKE_PRESET:-auto} and ${CTEST_PRESET:-auto},
-    // so pinning them here makes a bare `devtools/test.py pr` inside this
-    // container drive the `hip` preset and build-hip/ with no flag. `auto`
-    // would land there too -- there is no NVIDIA device or nvcc here -- but
-    // when no card is live it falls back to `default`, whose
-    // CMAKE_CUDA_ARCHITECTURES=native queries an NVIDIA driver that is not
-    // here: a configure failure on a machine able to build the HIP backend.
-    // The pin keeps that from depending on a probe. An explicit `--preset` on
-    // the command line still wins over both.
-    "CMAKE_PRESET": "hip",
-    "CTEST_PRESET": "hip"
+    // devtools/config.sh reads ${CMAKE_PRESET:-auto}, so pinning it here makes
+    // a bare `devtools/test.py pr` inside this container run the cargo half's
+    // tier 4 on the HIP card, into rust/build-hip/, with no flag. `auto` would
+    // land there too -- there is no NVIDIA device or nvcc here -- but when no
+    // card is live it falls back to `default`, the CUDA build this container
+    // cannot make. The pin keeps that from depending on a probe. An explicit
+    // `--preset` on the command line still wins.
+    "CMAKE_PRESET": "hip"
   },
 
   "postCreateCommand": "bash ${localWorkspaceFolder}/.devcontainer/post-create.sh",

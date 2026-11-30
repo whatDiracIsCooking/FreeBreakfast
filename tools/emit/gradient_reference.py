@@ -42,7 +42,7 @@ regenerates the file byte for byte.
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/gradient_reference.py
 
-writes test/gtest/data/gradient/gradient.json. Re-run it to regenerate; the
+writes cpp-final:test/gtest/data/gradient/gradient.json. Re-run it to regenerate; the
 file is never hand-edited.
 """
 

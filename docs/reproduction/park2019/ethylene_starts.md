@@ -171,7 +171,7 @@ run from Park's Hm geometry. The config is
   at least 0.020 Eh apart.
 
 Its geometry is tier 0's PC-QD MECI ([README.md](README.md), "Tier 0",
-reached from `examples/ethylene.xyz`) to 0.0000 Å RMSD and 1.7e-8 Eh. It is
+reached from `cpp-final:examples/ethylene.xyz`) to 0.0000 Å RMSD and 1.7e-8 Eh. It is
 0.020 Å from Park's QD-NEVPT2/aug-cc-pVDZ Py and 0.310 Å from his Hm.
 
 | | Park's Hm | Park's Py | CASSCF Py | CASSCF Et | tier 0 PC MECI |

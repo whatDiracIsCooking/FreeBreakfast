@@ -9,7 +9,7 @@ them. A file named in a section below lies in that section's directory.
 
 PySCF's spherical AO overlap S for the three fixtures `tests/overlap.rs`
 compares against, so the tests need no PySCF. Copied from
-`experimental/rust/s_overlap/data` (byte for byte, but for `reference.py`'s
+`cpp-final:experimental/rust/s_overlap/data` (byte for byte, but for `reference.py`'s
 paths).
 
 | File | What |

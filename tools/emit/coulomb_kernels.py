@@ -11,7 +11,7 @@ A bare run writes what rust/ carries from this tool and nothing else: the
 Boys routine, under rust/integrals/kernels/shared/, byte for byte the
 committed copy (test/pytest/test_emit_defaults.py). `--out-root DIR` writes
 the whole tree under DIR instead, each file at its path relative to the C++
-tree's src/integrals/ (tag `cpp-final`), the J kernels under
+tree's cpp-final:src/integrals/, the J kernels under
 eri/integral_direct/coulomb/: rust/ carries none of them yet.
 
 They are the three generated steps of FelizJueves's McMurchie-Davidson J
@@ -56,7 +56,7 @@ contiguous.
 They are FelizJueves's `gpu` spelling, compiled as emitted by both backends:
 nvcc under CUDA and clang `-x hip` under HIP. `e_hermite` is emitted
 `any_wavefront`: its shuffles and its block-sized shared J_p accumulator read
-FJ_WAVEFRONT, which deps/CMakeLists.txt sets from WWR_WARP_SIZE, so one text
+FJ_WAVEFRONT, which the compiling CMake sets from WWR_WARP_SIZE, so one text
 serves a 32- and a 64-lane build; its header's `e_hermite_block_dim` is the
 block to launch it with, {1, FJ_WAVEFRONT}. `dq` and `jab`
 have no shuffle, so their text has no width at all. Nothing is added to the text here.
@@ -115,7 +115,7 @@ ARCH = "sm_86"
 # Relative to the output root.
 OUT = Path("eri/integral_direct/coulomb")
 SHARED = Path("shared")
-# What a bare run writes into: rust/'s copy of the C++ tree's src/integrals/.
+# What a bare run writes into: rust/'s copy of the C++ tree's cpp-final:src/integrals/.
 RUST = ROOT / "rust/integrals/kernels"
 
 # The record vectors, as mmd names them.
@@ -185,7 +185,7 @@ def main() -> int:
         "--out-root",
         type=Path,
         help="write the whole tree under this directory, laid out as the C++ "
-        "tree's src/integrals/ (default: only the Boys routine, under "
+        "tree's cpp-final:src/integrals/ (default: only the Boys routine, under "
         "rust/integrals/kernels/)",
     )
     out_root = parser.parse_args().out_root

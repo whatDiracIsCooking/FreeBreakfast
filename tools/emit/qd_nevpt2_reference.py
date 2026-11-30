@@ -93,8 +93,9 @@ BRUTE_FORCE. Both run ungated on a refused case, so its formula is
 checked too.
 
 Every array is written as a '<f8' Fortran-order .npy (the layout
-`src/io/npy` reads), test/gtest/data/qd_nevpt2/<case>/<array>.npy, and the
-scalars, provenance and achieved validation errors to qd_nevpt2.json.
+`cpp-final:src/io/npy` reads),
+cpp-final:test/gtest/data/qd_nevpt2/<case>/<array>.npy, and the scalars,
+provenance and achieved validation errors to qd_nevpt2.json.
 qd_nevpt2/README.md has the layouts and conventions. BLAS and OpenMP run on
 one thread, and nothing run-dependent is written, so a rerun is
 byte-identical:
@@ -102,7 +103,7 @@ byte-identical:
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/qd_nevpt2_reference.py
 
-writes test/gtest/data/qd_nevpt2/. Never hand-edited.
+writes cpp-final:test/gtest/data/qd_nevpt2/. Never hand-edited.
 
 The case setup (`State`), the transition RDMs and the integral blocks are
 method-independent: the PC part reads them as the SC part does.
@@ -344,7 +345,7 @@ CASES = [
     # frontier orbitals, two roots. Skewed formaldehyde at CAS(6,6) and
     # (8,6), two or three roots, has PC refused in every variant (Sr's and
     # Si's metrics meet the cut with gaps 1.3-264, under the gap rule
-    # src/nevpt2/energy/README.md had before #853); the stretched ring's
+    # cpp-final:src/nevpt2/energy/README.md had before #853); the stretched ring's
     # smallest PC gap is 8e4.
     {
         "from": None,
@@ -370,7 +371,7 @@ CASES = [
     },
     # The two near-degenerate brute-force cases again, polished to |g| <
     # 1e-10 as the formaldehyde cases are (#688), for the pipeline's QD test
-    # (test/gtest/pipeline_nevpt2_gpu.cpp), whose bar the unpolished
+    # (cpp-final:test/gtest/pipeline_nevpt2_gpu.cpp), whose bar the unpolished
     # originals (mc1step's |g| < 1e-7, H_eff first order in it) cannot
     # support. Copies, not the originals polished in place: those feed
     # qd_nevpt2_nac_reference.py's brute-force densities, which assert the
@@ -626,7 +627,7 @@ def sa_canonical(
 
 def integral_blocks(name: str, casci, mo: numpy.ndarray, eris: dict) -> dict:
     """The shared inputs `nevpt2::EnergyInputs` and the slabs read, as
-    test/gtest/data/nevpt2/ names them, from dfnevpt2's integrals; and the
+    cpp-final:test/gtest/data/nevpt2/ names them, from dfnevpt2's integrals; and the
     fitted B blocks, checked against those integrals."""
     ncore, ncas = casci.ncore, casci.ncas
     nocc = ncore + ncas
@@ -1229,7 +1230,7 @@ def pc_intruder(y_ket, lam, gap, d: int) -> str | None:
     of the class's largest |lambda + Delta| is round-off; a mode whose
     first-order amplitude |y_tk / (lambda_k + Delta_t)| exceeds 1 is an
     intruder. No sign is checked: an excited root's perturber may lie below
-    it (src/nevpt2/energy/README.md, "The cut, and refusals", #874)."""
+    it (cpp-final:src/nevpt2/energy/README.md, "The cut, and refusals", #874)."""
     den = lam[None, :] + gap[:, None]
     if den.size == 0:
         return None

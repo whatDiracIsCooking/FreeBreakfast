@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Download basis sets from the Basis Set Exchange (https://www.basissetexchange.org/).
 
-The C++ side (``src/io/basis``, ``free_breakfast.io.basis``) reads exactly one
+The C++ side (``cpp-final:src/io/basis``, ``free_breakfast.io.basis``) reads exactly one
 on-disk format: the BSE JSON document, an object whose ``elements`` map each
 atomic number to its ``electron_shells``. That is the only format this script fetches,
 because it is the only one the reader understands -- there is deliberately no

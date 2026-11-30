@@ -1,8 +1,10 @@
 # `tools/nevpt2_hessian/`
 
 The SC- and PC-NEVPT2 nuclear Hessian references (#803):
-`test/gtest/data/nevpt2_hessian/`, whose README has the cases, the numbers
-and the keys.
+`cpp-final:test/gtest/data/nevpt2_hessian/`, whose README has the cases, the
+numbers and the keys. The fixtures stayed with the C++ tree, so every script
+here writes its fixture under the checkout it runs in: regenerate one in a
+`cpp-final` checkout.
 
 - `nevpt2_hessian.py` writes them: a fourth-order central stencil at h, h/2
   and h/4 over the fourth-order central gradient of re-converged PySCF
@@ -12,8 +14,9 @@ and the keys.
   `casscf_reference`, `nevpt2_reference`, `nevpt2_gradient_reference` and
   `qd_nevpt2_reference` (PC by the C++ step's cut).
 - `stencil.py` is its arithmetic, standard library only:
-  `test/pytest/test_nevpt2_hessian.py` checks it and recomputes every
-  fixture from its recorded gradients on the push gate.
+  `test/pytest/test_nevpt2_hessian.py` checks it, and the QD driver's pure
+  helpers, on the push gate. The checks that recomputed every fixture from its
+  recorded gradients went with the fixtures (`cpp-final:test/pytest/`).
 
 ```sh
 UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \
@@ -25,7 +28,7 @@ the box's per-agent budget. About 15 minutes for all four cases.
 
 ## The degenerate-pair references (#1268, #1277)
 
-`test/gtest/data/pc_nevpt2_degenerate/`, whose README has the cases.
+`cpp-final:test/gtest/data/pc_nevpt2_degenerate/`, whose README has the cases.
 `degenerate_pair_ladder.py` runs this tree's numerical `[hessian]` ladder of
 the analytic PC gradient (or, for the `qd_` cases, of the PC-QD-NEVPT2
 state's) through the `free-breakfast` binary and copies the Hessian and its
@@ -47,7 +50,7 @@ below): the `qd_` ammonia's pair sum G(W^0 + W^1) and seam W at its
 
 ## The QD Hessian references (#953)
 
-`test/gtest/data/qd_nevpt2_hessian/`, whose README has the cases, the
+`cpp-final:test/gtest/data/qd_nevpt2_hessian/`, whose README has the cases, the
 numbers and the keys.
 
 - `qd_nevpt2_hessian.py` writes them: the same stencil, ladder, floor and
@@ -56,8 +59,8 @@ numbers and the keys.
   Its docstring is the method. Standard library only: it writes a request,
   runs the C++ driver over it, and judges the points.
 - The driver is `free-breakfast-qd-nevpt2-hessian`
-  (`tools/qd_nevpt2_hessian/main.cpp`, built with the tree): at every
-  requested point the chain and guard of `tools/qd_nevpt2_gradient`'s
+  (`cpp-final:tools/qd_nevpt2_hessian/main.cpp`, built with the tree): at every
+  requested point the chain and guard of `cpp-final:tools/qd_nevpt2_gradient`'s
   `ChainSampler`, then `nevpt2::qd_sc_gradient` / `qd_pc_gradient` at
   every W. Needs a GPU.
 
@@ -80,7 +83,7 @@ points) on the RTX 3080, two ladders per case.
 their reference points alone, over `tools/emit/qd_nevpt2_reference.py`'s
 SC-QD-NEVPT2: the inactive gaps, the smallest kept tuple norms per root and
 class, the root gaps and SC's spectrum. It writes
-`test/gtest/data/qd_nevpt2_hessian/qd_weight_search.json`, which also holds
+`cpp-final:test/gtest/data/qd_nevpt2_hessian/qd_weight_search.json`, which also holds
 the reference point that the laddered case
 (`h2co_skew_ccpvdz_sa3_w424`, 0.4/0.2/0.4) is held to, and so runs first.
 Needs the `tools` group (PySCF). A few minutes, no GPU.
@@ -93,7 +96,7 @@ tools/nevpt2_hessian/qd_nevpt2_hessian.py --only h2co_skew_ccpvdz_sa3_w424
 
 ## The C2v A1/B2 coupling case (#1058)
 
-`test/gtest/data/qd_nevpt2_hessian/h2nb_sto3g_sa2.json` and its
+`cpp-final:test/gtest/data/qd_nevpt2_hessian/h2nb_sto3g_sa2.json` and its
 `.analysis.json`, whose README section has the numbers.
 
 - `qd_coupling_analysis.py` writes the analysis first. Over
@@ -115,7 +118,7 @@ tools/nevpt2_hessian/qd_nevpt2_hessian.py --only h2nb_sto3g_sa2
 
 ## The C2v A1/B2 whole Hessians (#1093)
 
-`test/gtest/data/qd_nevpt2_hessian/h2nb_sto3g_sa2_hessian.json`, whose
+`cpp-final:test/gtest/data/qd_nevpt2_hessian/h2nb_sto3g_sa2_hessian.json`, whose
 README section has the numbers. `qd_nevpt2_hessian.py` (`SYMMETRIC_CASES`)
 ladders the coupling case's state Hessians in its C2v-adapted coordinates,
 each scheme skipping the coordinates, states and pairs its `not_laddered`
@@ -130,7 +133,7 @@ tools/nevpt2_hessian/qd_nevpt2_hessian.py --only h2nb_sto3g_sa2_hessian
 
 ## The SA3 crossing (#1059)
 
-`test/gtest/data/qd_nevpt2_hessian/ethylene_ccpvdz_sa3_{sc,pc}_meci.json`
+`cpp-final:test/gtest/data/qd_nevpt2_hessian/ethylene_ccpvdz_sa3_{sc,pc}_meci.json`
 and `ethylene_meci.json`, whose README section has the numbers.
 
 - `qd_meci.py` writes the MECIs first: ethylene's SC- and PC-QD-NEVPT2
@@ -142,7 +145,7 @@ and `ethylene_meci.json`, whose README section has the numbers.
 - `qd_nevpt2_hessian.py` (`CROSSING_CASES`) then ladders, at each MECI, the
   pair sum G(W^0 + W^1), the fixed seam W and the third state. The driver's
   `crossing` request tracks the pair by its two-state eigenspace
-  (`src/pipeline/hessian`'s `tracked_qd_pair`, which the driver calls)
+  (`cpp-final:src/pipeline/hessian`'s `tracked_qd_pair`, which the driver calls)
   rather than by u_K, and takes no W^0 or W^1. The seam's W is the
   eigenspace's own, not the eigensolver's R_0, R_1 (which a rerun returns
   turned by ~1e-7 rad and signed differently, #1098): ½ s (V_0 V_1ᵀ + V_1
@@ -161,7 +164,7 @@ tools/nevpt2_hessian/qd_nevpt2_hessian.py \
 
 `qd_pyscf_point.py` writes the PySCF reference point of each `CASES` entry
 marked `"pyscf"` (`h4_631g_sa2`):
-`test/gtest/data/qd_nevpt2_hessian/<case>.pyscf.json`, which that case's
+`cpp-final:test/gtest/data/qd_nevpt2_hessian/<case>.pyscf.json`, which that case's
 `reference.agreement` is held to, so it runs first. Needs the `tools` group
 (PySCF); seconds, no GPU.
 

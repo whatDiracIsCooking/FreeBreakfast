@@ -25,7 +25,7 @@ explicit shells (not its library's copies), spherical throughout:
   and n_alpha / n_beta for every `scf/rohf.json` case whose orbital basis
   has a JKFIT pairing here (all but STO-3G), at its geometry.
 
-Arrays are .npy, '<f8' in Fortran order, the layout `src/io/npy` reads; the
+Arrays are .npy, '<f8' in Fortran order, the layout `cpp-final:src/io/npy` reads; the
 manifest `density_fitting.json` says which file holds what. A file over the
 512 KiB limit is split along the aux index into balanced pieces. BLAS and
 OpenMP are pinned to one thread, and nothing run-dependent (date, host) is
@@ -34,7 +34,7 @@ written, so a rerun regenerates every file byte for byte.
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/df_reference.py
 
-writes test/gtest/data/density_fitting/. Re-run it to regenerate; the files
+writes cpp-final:test/gtest/data/density_fitting/. Re-run it to regenerate; the files
 are never hand-edited.
 """
 

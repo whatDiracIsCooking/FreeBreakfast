@@ -1,5 +1,5 @@
 //! `rhf_gradient`: the DF-RHF analytic nuclear gradient, ported from the C++
-//! tree's `src/gradient` (`df_rhf`) onto the Rust rebuild. The one-electron
+//! tree's `cpp-final:src/gradient` (`df_rhf`) onto the Rust rebuild. The one-electron
 //! derivatives (S, T, V) and the metric's (P|Q) are built on the host on
 //! rayon ([`host`]); everything that reads the fit, the metric's factor,
 //! `B`, the J and K weights, Γ and `d(mn|P)/dR` through FelizJueves's

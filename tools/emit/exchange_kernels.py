@@ -11,7 +11,7 @@ A bare run writes what rust/ carries from this tool and nothing else: the
 record bound, under rust/integrals/kernels/mmd/kernels/record_bound/, byte
 for byte the committed copy (test/pytest/test_emit_defaults.py).
 `--out-root DIR` writes the whole tree under DIR instead, each file at its
-path relative to the C++ tree's src/integrals/ (tag `cpp-final`), the K
+path relative to the C++ tree's cpp-final:src/integrals/, the K
 kernels under eri/integral_direct/exchange/kernels/: rust/ carries none of
 them yet.
 
@@ -45,8 +45,8 @@ They are FelizJueves's `gpu` spelling, compiled as emitted by both backends:
 nvcc under CUDA and clang `-x hip` under HIP. Each `kb` and `kbr` unit is
 emitted `any_wavefront`
 with `block_dim=(1, WAVEFRONT)`: its shuffles and its shared `Ksh[n_p +
-n_a n_b, FJ_WAVEFRONT]` read FJ_WAVEFRONT, which deps/CMakeLists.txt sets
-from WWR_WARP_SIZE, so one text serves a 32- and a 64-lane build; the
+n_a n_b, FJ_WAVEFRONT]` read FJ_WAVEFRONT, which the CMake that compiles
+the units sets from WWR_WARP_SIZE, so one text serves a 32- and a 64-lane build; the
 header's `kb_block_dim` is the block to launch with, {1, FJ_WAVEFRONT}.
 Nothing is added to the text here.
 
@@ -163,7 +163,7 @@ OPTIONS = {"block_dim": (1, WAVEFRONT), "any_wavefront": True}
 # The record bound: its own directory under mmd/kernels/ (whose
 # .clang-format is the same DisableFormat), its two record vectors split.
 PAIRS_OUT = Path("mmd/kernels")
-# What a bare run writes into: rust/'s copy of the C++ tree's src/integrals/.
+# What a bare run writes into: rust/'s copy of the C++ tree's cpp-final:src/integrals/.
 RUST = ROOT / "rust/integrals/kernels"
 BOUND_FAMILY = "record_bound"
 BOUND_AXES = {"XPA": ("pa_x", "pa_y", "pa_z"), "XPB": ("pb_x", "pb_y", "pb_z")}
@@ -209,7 +209,7 @@ def main() -> int:
         "--out-root",
         type=Path,
         help="write the whole tree under this directory, laid out as the C++ "
-        "tree's src/integrals/ (default: only the record bound, under "
+        "tree's cpp-final:src/integrals/ (default: only the record bound, under "
         "rust/integrals/kernels/)",
     )
     out_root = parser.parse_args().out_root

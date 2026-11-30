@@ -332,7 +332,7 @@ and his headline PSB3 numbers are cc-pV5Z. Both are out of reach:
 
 - **The f ceiling.** The orbital basis stops at f:
   `kMaxAngularMomentum = 3` in
-  [`src/basis/angular_momentum.h`](../../../src/basis/angular_momentum.h).
+  `cpp-final:src/basis/angular_momentum.h`.
   cc-pVQZ carries g functions and cc-pV5Z carries g and h, so both need
   g/h orbital kernels in FelizJueves first.
 - **Not carried.** Neither set is in `data/basis/`.

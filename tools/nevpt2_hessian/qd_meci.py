@@ -2,7 +2,7 @@
 """Converge the SA3 crossing cases' geometries (#1059): the minimum-energy
 conical intersection of ethylene's QD-NEVPT2 states 0 and 1 over its
 DF-SA3-CASSCF(2,2) in cc-pVDZ / cc-pVDZ-JKFIT, once per scheme, by the
-tree's own `[optimize]` MECI mode (src/pipeline/optimize/README.md, "The
+tree's own `[optimize]` MECI mode (cpp-final:src/pipeline/optimize/README.md, "The
 QD-NEVPT2 MECI") through the `free-breakfast` binary.
 
 The config is examples/qd_meci.toml's, one per `variant`: the start
@@ -13,7 +13,7 @@ checks them again on the last evaluation of `optimize.json`, and that the
 third state stays more than mcscf::kRootGapFloor above the pair, and refuses
 (STUCK, nothing written) otherwise.
 
-It writes test/gtest/data/qd_nevpt2_hessian/ethylene_meci.json: per variant
+It writes cpp-final:test/gtest/data/qd_nevpt2_hessian/ethylene_meci.json: per variant
 the config, the step count, the criteria and the last evaluation's values,
 the final geometry (bohr, from `final.xyz`'s twelve decimals in Angstrom by
 the tree's kBohrPerAngstrom) and the request `system` qd_nevpt2_hessian.py's
@@ -40,9 +40,9 @@ ROOT = HERE.parents[1]
 OUT = ROOT / "test" / "gtest" / "data" / "qd_nevpt2_hessian" / "ethylene_meci.json"
 BINARY = ROOT / "build" / "src" / "free-breakfast"
 START = ROOT / "examples" / "ethylene.xyz"
-# src/core/constants/constants.h's kBohrPerAngstrom.
+# cpp-final:src/core/constants/constants.h's kBohrPerAngstrom.
 BOHR_PER_ANGSTROM = 1.0 / 0.529177210903
-# mcscf::kRootGapFloor (src/mcscf/root_rotation).
+# mcscf::kRootGapFloor (cpp-final:src/mcscf/root_rotation).
 ROOT_GAP_FLOOR = 1e-8
 
 VARIANTS = ("sc", "pc")

@@ -4,9 +4,8 @@ cmake_minimum_required(VERSION 4.2)
 # libraries libwwr_capi_runtime_api.so, libwwr_capi_blas.so,
 # libwwr_capi_solver.so and libwwr_capi_ccl.so, and the per-module kernel
 # shared objects, libfb_recipes_kernels.so, libfb_integrals_kernels.so and
-# libfb_localization_kernels.so so far ("The kernel shared objects" below). The
-# root CMakeLists.txt does not add this directory, and this one adds nothing
-# of the C++ tree.
+# libfb_localization_kernels.so so far ("The kernel shared objects" below). It
+# is the tree's one CMake project.
 #
 #   cmake --preset cuda        # or hip; from rust/
 #   cmake --build --preset cuda
@@ -16,9 +15,9 @@ cmake_minimum_required(VERSION 4.2)
 # ========================================================================
 # GPU backend
 # ========================================================================
-# No default, for the root's reason: it decides whether the CUDA language is
-# enabled at all, so a silent default would require a CUDA toolkit on a
-# HIP-only host, or ROCm on a CUDA-only one. Each preset carries it.
+# No default: it decides whether the CUDA language is enabled at all, so a
+# silent default would require a CUDA toolkit on a HIP-only host, or ROCm on
+# a CUDA-only one. Each preset carries it.
 if(NOT DEFINED FREE_BREAKFAST_GPU_BACKEND)
   message(
     FATAL_ERROR
@@ -39,8 +38,8 @@ if(NOT FREE_BREAKFAST_GPU_BACKEND MATCHES "^(CUDA|HIP)$")
   )
 endif()
 
-# Mirrored onto wwr's own switch before it is added, as at the root, so the
-# two can never disagree.
+# Mirrored onto wwr's own switch before it is added, so the two can never
+# disagree. Set nowhere else.
 set(WWR_GPU_BACKEND
     "${FREE_BREAKFAST_GPU_BACKEND}"
     CACHE STRING "WarpWraps GPU backend (follows FREE_BREAKFAST_GPU_BACKEND)"
@@ -57,8 +56,8 @@ project(
 )
 message(STATUS "GPU backend: ${FREE_BREAKFAST_GPU_BACKEND}")
 
-# The architecture floor is wwr's sm_80 (bf16 WMMA), checked here as at the
-# root so the message names this project. `native` and the `all*` keywords
+# The architecture floor is wwr's sm_80 (bf16 WMMA), checked here too,
+# so the message names this project. `native` and the `all*` keywords
 # pass through; an `NN-real`/`NN-virtual` suffix keeps its leading digits.
 if(FREE_BREAKFAST_GPU_BACKEND STREQUAL "CUDA")
   foreach(_fb_arch IN LISTS CMAKE_CUDA_ARCHITECTURES)

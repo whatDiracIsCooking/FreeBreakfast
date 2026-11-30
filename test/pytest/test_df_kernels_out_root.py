@@ -1,5 +1,5 @@
 """tools/emit/df_kernels.py: `--out-root` is required, the tree it writes is
-laid out as the C++ tree's src/integrals/, and the limits are read from the
+laid out as the C++ tree's cpp-final:src/integrals/, and the limits are read from the
 bridge headers under that root, which it refuses to write without or against.
 rust/ carries neither family (the square eri3 left it in #1725, the metric
 in #2027), so there is no default to compare with rust/'s copy.

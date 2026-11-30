@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Write K's dressed record bounds, FelizJueves's ao.k.record_bounds, as gtest
-golden data: test/gtest/data/record_bound/<molecule>.json.
+golden data: cpp-final:test/gtest/data/record_bound/<molecule>.json.
 
 free_breakfast.integrals.eri.integral_direct.exchange.pairs computes each
 ordered record's bound
@@ -18,7 +18,7 @@ FelizJueves has since moved both: `ao.k` is `eri.k_exchange.k`, and `epair` is
 the new pin rewrites them unchanged but for the commit.
 
 The shells are read from the exchange golden the K test reads,
-test/gtest/data/exchange/<molecule>.json (written by
+cpp-final:test/gtest/data/exchange/<molecule>.json (written by
 tools/extract_integral_golden.py from FelizJueves's fixture), so the bounds
 are of exactly the basis the test builds. Run that tool first after bumping
 deps/FelizJueves, then this.

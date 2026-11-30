@@ -2,12 +2,11 @@
 
 There are two suites in this repo and they answer different questions:
 
-  test/gtest/   C++ unit tests, linked against the whole module graph, run by
-                ctest. They fail at BUILD time when the graph breaks, which is
-                most of their value.
-  test/pytest/  this suite -- Python-level checks over the built binaries:
-                validation against a reference implementation, parameter
-                sweeps, anything easier to express in numpy than in C++.
+  rust/         the cargo tests of each workspace member, run by `cargo test`
+                and the gates' cargo half.
+  test/pytest/  this suite -- Python-level checks over the tooling and the
+                generators: validation against a reference implementation,
+                anything easier to express in numpy than in Rust.
 
 Only this one is on the push gate, because it is the one that costs seconds.
 Delete this file once the project has real tests -- but keep one case in each

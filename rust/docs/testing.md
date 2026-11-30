@@ -480,7 +480,7 @@ decision is written down here:
   declaration lives in a `.rs`, so adding a file touches no build file.
   Adding a dependency touches one `Cargo.toml`. A `Cargo.lock` change
   affects everything, which is honest. The tree is that workspace, its
-  directories mirroring the C++ tree's `src/` ([`README.md`](../README.md), "What is
+  directories mirroring the C++ tree's `cpp-final:src/` ([`README.md`](../README.md), "What is
   here").
 - **No umbrella crate.** No prelude, no crate that re-exports the tree. `core`
   is split so that a crate which only logs does not depend on the handle

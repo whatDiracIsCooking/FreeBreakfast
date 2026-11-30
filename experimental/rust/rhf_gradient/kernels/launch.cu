@@ -1,7 +1,8 @@
 // The one C entry point of libfb_rhf_gradient_kernels.so: a launch of the
-// generated ssgeri3<la, lb, lP> over one class's cells, as src/'s
-// gradient_launch.cu launches its Cartesian geri3 (three_center_gradient_class),
-// with the vendor's last error as the status.
+// generated ssgeri3<la, lb, lP> over one class's cells, as the C++ tree's
+// cpp-final:src/integrals/eri/density_fitting/gradient/gradient_launch.cu
+// launches its Cartesian geri3 (three_center_gradient_class), with the
+// vendor's last error as the status.
 
 #include "felizjueves/runtime.h"
 

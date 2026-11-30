@@ -24,7 +24,7 @@ vectors and never depends on a solver's sign or rotation.
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/fci_reference.py
 
-writes test/gtest/data/ci/direct_spin1.json. Re-run it to regenerate; the file
+writes cpp-final:test/gtest/data/ci/direct_spin1.json. Re-run it to regenerate; the file
 is never hand-edited.
 """
 

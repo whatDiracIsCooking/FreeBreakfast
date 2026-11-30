@@ -36,8 +36,8 @@ fb_add_kernel_library(
 )
 
 # FelizJueves's runtime.h, which every emitted unit includes, and the warp
-# width its units static-assert against: wwr's, mirrored as at the root
-# (deps/CMakeLists.txt), never set anywhere else. shared/ is eval_boys.h, the
+# width its units static-assert against: wwr's, mirrored here, never set
+# anywhere else. shared/ is eval_boys.h, the
 # Boys routine density fitting's units include by bare name.
 set(_fb_felizjueves_include
     "${CMAKE_CURRENT_SOURCE_DIR}/../../../deps/FelizJueves/include"

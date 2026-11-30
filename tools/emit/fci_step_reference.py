@@ -24,7 +24,7 @@ flagged: its 1-RDM depends on the solver's rotation within the level.
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/fci_step_reference.py
 
-writes test/gtest/data/fci/fci.json. Re-run it to regenerate; the file is
+writes cpp-final:test/gtest/data/fci/fci.json. Re-run it to regenerate; the file is
 never hand-edited. H2O 6-31G (1.66M determinants) takes some minutes.
 """
 

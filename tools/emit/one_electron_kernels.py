@@ -11,7 +11,7 @@ A bare run writes what rust/ carries from this tool and nothing else: the
 Boys routine, under rust/integrals/kernels/shared/, byte for byte the
 committed copy (test/pytest/test_emit_defaults.py). `--out-root DIR` writes
 the whole tree under DIR instead, each file at its path relative to the C++
-tree's src/integrals/ (tag `cpp-final`): the families below that rust/ does
+tree's cpp-final:src/integrals/: the families below that rust/ does
 not carry yet are emitted there, for the C++ tree or for a port to start
 from.
 
@@ -87,21 +87,22 @@ from felizjueves.performance.device import by_name  # noqa: E402
 
 # The kernels' L limit: f, for every family here, mmd's pair_bound included.
 # Each launcher reads its limit from its own table, so this may sit above the
-# tree-wide kMaxAngularMomentum (src/basis/angular_momentum.h). Two host limits
-# must equal it: kOneElectronMaxL (src/integrals/one_electron/launch/launch.cppm,
-# the one-electron checks) and device::kPairBoundMaxMomentum
-# (src/integrals/mmd/mmd_bridge.h, static_asserted against the table).
+# tree-wide kMaxAngularMomentum (cpp-final:src/basis/angular_momentum.h). Two
+# host limits must equal it: kOneElectronMaxL
+# (cpp-final:src/integrals/one_electron/launch/launch.cppm, the one-electron
+# checks) and device::kPairBoundMaxMomentum
+# (cpp-final:src/integrals/mmd/mmd_bridge.h, static_asserted against the table).
 MAX_L = 3
 # The dipole's L limit: d, FelizJueves's own (its emit CLI's MU_L_MAX), the
 # highest class it validates kernel_mu against libcint. f is an FelizJueves
-# follow-up. kDipoleMaxL (src/integrals/one_electron/dipole/dipole.cppm) must
+# follow-up. kDipoleMaxL (cpp-final:src/integrals/one_electron/dipole/dipole.cppm) must
 # equal it.
 MU_MAX_L = 2
 # The gpu backend reads only the arch's wavefront, and these kernels have no
 # shuffle, so their text names neither: any wave32 arch writes the same files.
 ARCH = "sm_86"
 
-# What a bare run writes into: rust/'s copy of the C++ tree's src/integrals/.
+# What a bare run writes into: rust/'s copy of the C++ tree's cpp-final:src/integrals/.
 RUST = ROOT / "rust/integrals/kernels"
 
 # One directory per family: the overlap S, the kinetic energy T and the
@@ -133,7 +134,7 @@ def main() -> int:
         "--out-root",
         type=Path,
         help="write the whole tree under this directory, laid out as the C++ "
-        "tree's src/integrals/ (default: only the Boys routine, under "
+        "tree's cpp-final:src/integrals/ (default: only the Boys routine, under "
         "rust/integrals/kernels/)",
     )
     out_root = parser.parse_args().out_root

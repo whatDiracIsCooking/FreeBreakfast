@@ -1,7 +1,7 @@
 # The SAD reference data
 
 Golden reference data `tests/sad.rs` reads. A copy of the C++ tree's
-`test/sad/data/atomic_scf.json` (tag `cpp-final`), byte for byte, never
+`cpp-final:test/sad/data/atomic_scf.json`, byte for byte, never
 hand-edited: the file names the tool that wrote it and the source it came
 from.
 
