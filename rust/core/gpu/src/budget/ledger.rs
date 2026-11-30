@@ -57,6 +57,14 @@ struct Remainder {
     buf: Option<RawBuf>,
 }
 
+/// Heap bytes a step declared its `run` gives back, and whether the final
+/// node found the plan lets it.
+struct Give {
+    step: &'static str,
+    bytes: u64,
+    given: bool,
+}
+
 /// One packed slab: a gpu and kind's scratch.
 struct Slab {
     gpu: usize,
@@ -103,6 +111,7 @@ pub struct Ledger {
     slabs: OnceLock<Vec<Slab>>,
     workspaces: Mutex<Vec<Option<DeviceBuf<u8>>>>,
     remainders: Mutex<Vec<Remainder>>,
+    gives: Mutex<Vec<Give>>,
     /// The steps holding a lease now.
     pub(crate) leased: Mutex<Vec<String>>,
     /// The last execute's peak heap growth, `u64::MAX` before one was
@@ -142,6 +151,7 @@ impl Ledger {
             slabs: OnceLock::new(),
             workspaces: Mutex::new(Vec::new()),
             remainders: Mutex::new(Vec::new()),
+            gives: Mutex::new(Vec::new()),
             leased: Mutex::new(Vec::new()),
             heap_growth: AtomicU64::new(u64::MAX),
         }
@@ -204,10 +214,24 @@ impl Ledger {
         self.pinned[gpu].load(Ordering::Acquire)
     }
 
-    /// The budgeted heap so far.
+    /// The budgeted heap so far: the plan's peak, what is held against the
+    /// host cap, whatever a run gives back ([`Ledger::given_back`]).
     #[must_use]
     pub fn heap_total(&self) -> u64 {
         self.heap.load(Ordering::Acquire)
+    }
+
+    /// The heap bytes the final node found `step`'s `run` gives back
+    /// ([`Budget::give_back`]): what it declared, or zero when a remainder
+    /// it claimed was granted short of its most. The same on a dry budget as on the run
+    /// held to the same caps; zero before the final node.
+    #[must_use]
+    pub fn given_back(&self, step: &str) -> u64 {
+        locked(&self.gives)
+            .iter()
+            .filter(|g| g.step == step && g.given)
+            .map(|g| g.bytes)
+            .sum()
     }
 
     fn host_total(&self) -> u64 {
@@ -329,6 +353,21 @@ impl Ledger {
         Some(DeviceBuf::new(Some(raw), len))
     }
 
+    /// What `step`'s heap row holds less what it already declared it gives
+    /// back: the most a further [`Budget::give_back`] may declare.
+    fn heap_kept(&self, step: &str) -> u64 {
+        let charged = locked(&self.rows)
+            .iter()
+            .find(|r| r.step == step && r.column == Column::Heap)
+            .map_or(0, |r| r.bytes);
+        let declared: u64 = locked(&self.gives)
+            .iter()
+            .filter(|g| g.step == step)
+            .map(|g| g.bytes)
+            .sum();
+        charged.saturating_sub(declared)
+    }
+
     /// # Panics
     /// After the final node.
     fn assert_open(&self, step: &str) {
@@ -396,7 +435,8 @@ impl Ledger {
     /// and the handle workspace to its counter and makes the same check,
     /// grants each gpu's claimed remainder ([`Budget::remainder`]) from
     /// what its device cap then leaves, in whole units and never past the
-    /// cap, holds the host total with the packed pinned scratch against
+    /// cap, decides which declared heap bytes a run gives back
+    /// ([`Budget::give_back`]), holds the host total with the packed pinned scratch against
     /// the host cap, and then either refuses the plan or allocates the
     /// slabs, each gpu's workspace and each remainder granted, and logs
     /// the table at `info`.
@@ -477,6 +517,17 @@ impl Ledger {
         }
         if self.host_total() > self.caps.host.used {
             self.over.store(true, Ordering::Release);
+        }
+        // What a run gives back, decided here and nowhere later, by the
+        // grants just made.
+        {
+            let claims = locked(&self.remainders);
+            for give in locked(&self.gives).iter_mut() {
+                give.given = claims
+                    .iter()
+                    .filter(|r| r.step == give.step)
+                    .all(|r| r.granted == r.most);
+            }
         }
         self.sealed.store(true, Ordering::Release);
         let refused = self.over();
@@ -588,7 +639,9 @@ impl Ledger {
     /// each slab's scratch regions with the packed peak beside the plain
     /// sum and the lower bound, the handle workspace, the remainder
     /// granted where a step claimed one, the totals against
-    /// the caps, each cap as written beside the value used. Rows in
+    /// the caps, the totals once the runs have given back what they
+    /// declared (and below, per declaring step, the bytes and whether they
+    /// are given back or kept, and why), each cap as written beside the value used. Rows in
     /// step-name order, so the text is the same every run.
     #[must_use]
     pub fn table(&self) -> String {
@@ -685,6 +738,17 @@ impl Ledger {
                 Column::Heap => self.heap_total(),
             })
         });
+        let gives = locked(&self.gives);
+        if sealed && !gives.is_empty() {
+            let given: u64 = gives.iter().filter(|g| g.given).map(|g| g.bytes).sum();
+            line(&mut out, "total, given back", &|c| {
+                bytes(match c {
+                    Column::Device(gpu) => self.device_total(gpu),
+                    Column::Pinned(gpu) => self.pinned_total(gpu),
+                    Column::Heap => self.heap_total() - given,
+                })
+            });
+        }
         line(&mut out, "cap used", &|c| match c {
             Column::Device(gpu) => bytes(self.caps.device[gpu].used),
             _ => "-".to_owned(),
@@ -757,6 +821,32 @@ impl Ledger {
                         bytes(r.granted * r.unit)
                     );
                 }
+            }
+        }
+        if sealed {
+            for give in gives.iter() {
+                let why: Vec<String> = claims
+                    .iter()
+                    .filter(|r| r.step == give.step && r.granted < r.most)
+                    .map(|r| {
+                        format!(
+                            "device {}'s remainder holds {} of {} units",
+                            r.gpu, r.granted, r.most
+                        )
+                    })
+                    .collect();
+                let _ = writeln!(
+                    out,
+                    "heap of {}: {} bytes, {}, {}",
+                    give.step,
+                    give.bytes,
+                    bytes(give.bytes),
+                    if give.given {
+                        "given back by its run".to_owned()
+                    } else {
+                        format!("kept: {}", why.join(", "))
+                    }
+                );
             }
         }
         let locks = locked(&self.locks);
@@ -948,6 +1038,54 @@ impl Budget<'_> {
             most: most as u64,
             granted: 0,
             buf: None,
+        });
+    }
+
+    /// Declare that the step's `run` gives `bytes` of the heap it charged
+    /// back to the system once nothing reads them
+    /// ([`HeapSlab::give_back`]): a build's transient, whose home for the
+    /// calculation is elsewhere. Nothing is charged less: the bytes stay
+    /// in the heap's sum and against the host cap, since the build holds
+    /// them, so no plan is accepted for it. The final node decides
+    /// whether the run does: only if every remainder the step claimed
+    /// ([`Budget::remainder`]) was granted its most. [`Ledger::given_back`] is the
+    /// decision, the same under any budget order and on a dry budget held
+    /// to the run's caps, and the step's `run` reads it from its lease
+    /// ([`Lease::given_back`]). Calls add up.
+    ///
+    /// ```
+    /// use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger};
+    ///
+    /// let cap = |bytes| Cap { written: Some(bytes), used: bytes };
+    /// let plan = |device: u64| {
+    ///     let caps = Caps { device: vec![cap(device)], host: cap(1 << 30) };
+    ///     let ledger = Ledger::new(caps, Backing::Dry, vec![0], false);
+    ///     let a = ledger.budget("a");
+    ///     // 80 MiB on the heap, at home in eight units of the remainder.
+    ///     let _built = a.heap::<u8>(80 << 20);
+    ///     a.remainder(0, 10 << 20, 8);
+    ///     a.give_back(80 << 20);
+    ///     ledger.finish(&["a"], &[vec![]]).unwrap();
+    ///     (ledger.given_back("a"), ledger.heap_total())
+    /// };
+    /// // The cap holds the workspace's 128 MiB and all eight units.
+    /// assert_eq!(plan(208 << 20), (80 << 20, 80 << 20));
+    /// // One unit short: nothing is given back.
+    /// assert_eq!(plan(207 << 20), (0, 80 << 20));
+    /// ```
+    ///
+    /// # Panics
+    /// After the final node.
+    #[debug_requires(
+        le!(bytes as u64, self.ledger.heap_kept(self.step)),
+        "the step charged the heap bytes it gives back"
+    )]
+    pub fn give_back(&self, bytes: usize) {
+        self.ledger.assert_open(self.step);
+        locked(&self.ledger.gives).push(Give {
+            step: self.step,
+            bytes: bytes as u64,
+            given: false,
         });
     }
 

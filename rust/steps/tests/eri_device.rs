@@ -21,7 +21,9 @@
 //! With `[eri] mem_per_gpu` unset the resident rows are the remainder of
 //! the card's device cap: water's chain keeps every row, and benzene's
 //! `eri` held to a written cap keeps part, each the bytes the dry budget
-//! of the same config reports, exactly.
+//! of the same config reports, exactly. Water's chain, every row resident,
+//! has given B's host bytes back by the end of its SCF, the bytes its dry
+//! budget names; at a limit that streams rows B stays on the host.
 
 mod common;
 
@@ -53,7 +55,7 @@ fn screened(
     plan.execute(&executor).unwrap();
     let eri = plan.output(EriStep);
     (
-        eri.b().to_vec(),
+        eri.b().expect("no pass ran: B is on the host").to_vec(),
         eri.batches(),
         eri.dropped_pairs(),
         eri.n_col(),
@@ -144,21 +146,74 @@ fn with_no_key_water_is_fully_resident_and_the_dry_budget_says_so() {
         if backing == Backing::Real {
             plan.execute(&executor).unwrap();
         }
-        let granted = plan.bus().ledger().remainder(0);
+        let ledger = plan.bus().ledger();
+        let granted = ledger.remainder(0);
         let eri = plan.output(EriStep);
         (
             granted,
             eri.resident_rows().to_vec(),
             eri.n_aux(),
             eri.n_col(),
+            (
+                ledger.given_back("eri"),
+                ledger.heap_total(),
+                eri.b().is_some(),
+            ),
         )
     };
-    let (dry, _, q, n_col) = budgeted(Backing::Dry);
-    let (run, rows, ..) = budgeted(Backing::Real);
+    let (dry, _, q, n_col, dry_host) = budgeted(Backing::Dry);
+    let (run, rows, .., run_host) = budgeted(Backing::Real);
     println!("water, no key: {rows:?} of {q} rows resident, {run} bytes; dry {dry}");
     assert_eq!(rows, [q], "every row");
     assert_eq!(run, (q * n_col * 8) as u64, "B's bytes");
     assert_eq!(dry, run, "the dry budget's resident bytes are the run's");
+    // The host copy: the dry budget names B's bytes as given back and the
+    // same heap, and the run, its SCF's first pass made, holds no host B.
+    println!("water, no key: host B (given back, heap, held) dry {dry_host:?}, run {run_host:?}");
+    assert_eq!(run_host.0, run, "the run gives back B's bytes");
+    assert_eq!((dry_host.0, dry_host.1), (run_host.0, run_host.1));
+    assert!(dry_host.2, "a dry budget ran no pass");
+    assert!(!run_host.2, "the run's first pass gave the host copy back");
+}
+
+/// Water's chain at a limit that leaves rows to stream keeps B on the
+/// host through its SCF, as its dry budget says: nothing given back, the
+/// same heap.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn with_rows_streamed_the_host_copy_stays_and_the_dry_budget_says_so() {
+    let budgeted = |backing: Backing| {
+        let mut config = common::chain("h2o.xyz");
+        let dims = MainBus::setup(config.clone(), Backing::Dry)
+            .unwrap()
+            .shared()
+            .dims
+            .clone();
+        config.eri.as_mut().unwrap().mem_per_gpu = Some(EriStep::least_mem_per_gpu(&dims, 2));
+        let plan = plan(MainBus::setup(config, backing).unwrap()).unwrap();
+        let executor = Executor::new(4);
+        plan.budget(&executor).unwrap();
+        if backing == Backing::Real {
+            plan.execute(&executor).unwrap();
+        }
+        let ledger = plan.bus().ledger();
+        let eri = plan.output(EriStep);
+        assert!(eri.resident_rows()[0] < eri.n_aux(), "rows are streamed");
+        (
+            ledger.given_back("eri"),
+            ledger.heap_total(),
+            eri.passes(),
+            eri.b().is_some_and(|b| b.iter().any(|&v| v != 0.0)),
+        )
+    };
+    let (dry, run) = (budgeted(Backing::Dry), budgeted(Backing::Real));
+    println!("water, rows streamed: (given back, heap, passes, B held) dry {dry:?}, run {run:?}");
+    assert_eq!((dry.0, dry.1), (0, run.1), "nothing given back, dry");
+    assert_eq!(run.0, 0, "nor by the run");
+    assert!(
+        run.2 > 1 && run.3,
+        "B is on the host after the SCF's passes"
+    );
 }
 
 /// Benzene's metric and `eri` with no key set, held to a written device

@@ -658,3 +658,52 @@ fn a_remainder_is_taken_in_its_units_element() {
     status.unwrap();
     let _ = ledger.lease("b").remainder::<f64>(0);
 }
+
+/// A step's heap bytes are given back when it says so and every remainder
+/// it claimed is whole, whether it declares before or after it claims;
+/// the heap's sum, held against the host, is the same, and the table has
+/// the total once given back. A slab given back keeps its length and
+/// reads zero.
+#[test]
+fn heap_given_back_stays_in_the_sum_and_is_decided_by_the_final_node() {
+    // Eight units of a MiB claimed: a cap that holds them beside the
+    // workspace, or one short.
+    let plan = |claim_first: bool, units: u64| {
+        let ledger = ledger(
+            crate::device::HANDLE_WORKSPACE_BYTES as u64 + units * MIB,
+            ROOMY,
+        );
+        let a = ledger.budget("a");
+        if claim_first {
+            a.remainder(0, MIB as usize, 8);
+        }
+        let mut slab = a.heap::<f64>(MIB as usize);
+        a.give_back(8 * MIB as usize);
+        if !claim_first {
+            a.remainder(0, MIB as usize, 8);
+        }
+        assert_eq!(ledger.given_back("a"), 0, "undecided before the final node");
+        ledger.finish(&["a"], &[vec![]]).unwrap();
+        slab.fill(1.0);
+        let given = slab.give_back();
+        assert_eq!(slab.len(), MIB as usize);
+        if cfg!(target_os = "linux") {
+            assert!(given as u64 >= 8 * MIB - 2 * 4096, "{given}");
+            assert_eq!(slab[MIB as usize / 2], 0.0);
+        }
+        (ledger.given_back("a"), ledger.heap_total(), ledger.table())
+    };
+    for claim_first in [false, true] {
+        let (given, heap, table) = plan(claim_first, 8);
+        assert_eq!((given, heap), (8 * MIB, 8 * MIB));
+        assert!(table.contains("heap of a: 8388608 bytes, 8.00 MiB, given back by its run"));
+        let (given, heap, kept) = plan(claim_first, 7);
+        assert_eq!((given, heap), (0, 8 * MIB));
+        assert!(
+            kept.contains(
+                "heap of a: 8388608 bytes, 8.00 MiB, kept: device 0's remainder holds 7 of 8 units"
+            ),
+            "{kept}"
+        );
+    }
+}

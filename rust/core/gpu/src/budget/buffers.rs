@@ -293,6 +293,44 @@ impl<T> DerefMut for HeapSlab<T> {
     }
 }
 
+impl<T: Plain> HeapSlab<T> {
+    /// Give the slab's pages back to the system and keep the slab: its
+    /// length and addresses hold, every element in a page given back reads
+    /// zero, and a page is the host's again at its next write. What a
+    /// step's `run` calls on bytes its `mem_budget` declared
+    /// ([`Budget::give_back`](crate::budget::Budget::give_back)) once
+    /// nothing reads them, so a replay that writes them again allocates
+    /// nothing. The bytes given back: the whole pages inside the slab, so
+    /// up to a page less at each end, and none where the system has no
+    /// such call.
+    ///
+    /// ```
+    /// use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger};
+    ///
+    /// let cap = Cap { written: Some(1 << 30), used: 1 << 30 };
+    /// let caps = Caps { device: vec![cap], host: cap };
+    /// let ledger = Ledger::new(caps, Backing::Host, vec![0], false);
+    /// let mut slab = ledger.budget("a").heap::<f64>(1 << 20);
+    /// slab.fill(1.0);
+    /// let given = slab.give_back();
+    /// assert!(given <= 8 << 20);
+    /// // On Linux all but the ends' pages went, and read zero; the slab
+    /// // is written again where it was.
+    /// if cfg!(target_os = "linux") {
+    ///     assert!(given >= (8 << 20) - 2 * 4096);
+    ///     assert_eq!(slab[1 << 19], 0.0);
+    /// }
+    /// slab.fill(2.0);
+    /// assert_eq!(slab.len(), 1 << 20);
+    /// ```
+    pub fn give_back(&mut self) -> usize {
+        let bytes = size_of_val::<[T]>(&self.0);
+        // SAFETY: the slab's own bytes, live, anonymous heap memory
+        // reached through `&mut self` alone, and `T: Plain` holds zeros.
+        unsafe { crate::budget::raw::give_back(self.0.as_mut_ptr().cast(), bytes) }
+    }
+}
+
 // SAFETY: the slice's elements, pageable memory, live while `self` is and
 // reached only through it; one never dropped is never freed.
 unsafe impl<T> HostSlice<T> for HeapSlab<T> {

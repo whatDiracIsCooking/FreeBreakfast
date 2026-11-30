@@ -173,6 +173,16 @@ impl Lease<'_> {
         self.ledger.take_remainder(&self.step, gpu)
     }
 
+    /// The heap bytes the final node found the step's `run` gives back
+    /// ([`Budget::give_back`](crate::budget::Budget::give_back)): what the
+    /// step declared, or zero where the plan keeps them. The run acts on
+    /// this and decides nothing itself, so it does what the budget table
+    /// printed.
+    #[must_use]
+    pub fn given_back(&self) -> u64 {
+        self.ledger.given_back(&self.step)
+    }
+
     /// Set every byte of every host-addressable region to `0xFF`: NaN as an
     /// `f64`, -1 as an `i32`. The wrapper's test-mode fill, before any
     /// tenant is carved; the device regions of a real plan are filled on
