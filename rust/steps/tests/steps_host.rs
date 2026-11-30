@@ -38,9 +38,10 @@ fn aligned(bytes: usize) -> u64 {
     (bytes as u64).div_ceil(ALIGN) * ALIGN
 }
 
-/// The metric on four GPUs, dry: one pinned staging, gpu0's, of `n_aux²`
-/// doubles, uploaded to every GPU under one `Pending`, and none on the
-/// others; (P|Q) on each GPU's device side.
+/// The metric on four GPUs, dry: one pinned staging, gpu0's, of the
+/// packed triangle's `n_aux (n_aux + 1) / 2` doubles, uploaded to every GPU
+/// under one `Pending`, and none on the others; the triangle's device end
+/// in each GPU's scratch, and (P|Q) on each GPU's device side.
 #[test]
 fn the_metric_stages_once_for_every_gpu() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
@@ -57,7 +58,18 @@ fn the_metric_stages_once_for_every_gpu() {
         .filter(|r| r.step == "metric" && r.kind == Kind::Pinned)
         .map(|r| (r.gpu, r.bytes))
         .collect();
-    assert_eq!(pinned, [(0, aligned(q * q * 8))]);
+    let triangle = aligned(q * (q + 1) / 2 * 8);
+    assert_eq!(pinned, [(0, triangle)]);
+    let device: Vec<(usize, u64)> = ledger
+        .regions()
+        .iter()
+        .filter(|r| r.step == "metric" && r.kind == Kind::Device)
+        .map(|r| (r.gpu, r.bytes))
+        .collect();
+    assert_eq!(
+        device,
+        (0..4).map(|gpu| (gpu, triangle)).collect::<Vec<_>>()
+    );
     for gpu in 1..4 {
         assert!(ledger.device_total(gpu) >= (q * q * 8) as u64, "gpu {gpu}");
     }
@@ -109,15 +121,19 @@ fn a_dry_budget_of_gly10_is_exact() {
         Some(aligned(l.bytes()))
     );
     assert_eq!(region("orthogonalizer", Kind::Pinned), Some(ALIGN));
-    for step in ["overlap", "guess"] {
-        assert_eq!(region(step, Kind::Pinned), Some(square(n)), "{step}");
-    }
-    // T's packed triangle and V's side by side, n past H's square.
+    let triangle = |m: usize| aligned(m * (m + 1) / 2 * 8);
+    assert_eq!(region("guess", Kind::Pinned), Some(square(n)));
+    // The packed triangle, staged on the host and its device end in each
+    // GPU's scratch; T's and V's side by side in the core Hamiltonian's.
+    assert_eq!(region("overlap", Kind::Pinned), Some(triangle(n)));
     assert_eq!(
         region("core_hamiltonian", Kind::Pinned),
         Some(aligned((n * n + n) * 8))
     );
-    assert_eq!(region("metric", Kind::Pinned), Some(square(q)));
+    assert_eq!(region("metric", Kind::Pinned), Some(triangle(q)));
+    for (step, m) in [("overlap", n), ("core_hamiltonian", n), ("metric", q)] {
+        assert_eq!(region(step, Kind::Device), Some(triangle(m)), "{step}");
+    }
     // Four n × n outputs, the metric's q × q and L's, the orthogonalizer's
     // and the ERI's device scratch (unordered, so side by side), the
     // handle workspace, the remainder (with no key and no cap, every row
@@ -138,8 +154,9 @@ fn a_dry_budget_of_gly10_is_exact() {
     // B on the host heap, at the unscreened bound.
     assert_eq!(ledger.heap_total(), (dims.eri.n_col * q * 8) as u64);
     assert!(ledger.table().starts_with("memory budget: accepted"));
-    // Pinned: the four steps unordered with it. Device: the ERI's.
-    assert_eq!(common::orthogonalizer_scratch_is_its_own(ledger), 5);
+    // Pinned: the four steps unordered with it. Device: the ERI's, and the
+    // core Hamiltonian's and the metric's triangles.
+    assert_eq!(common::orthogonalizer_scratch_is_its_own(ledger), 7);
 }
 
 #[test]

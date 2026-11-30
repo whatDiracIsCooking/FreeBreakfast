@@ -27,6 +27,7 @@
 //! | `wwrErrorInvalidValue` for a refusal | [`FB_LAUNCH_INVALID_ARGUMENT`] (a count, a null pointer, a short workspace) or [`FB_LAUNCH_UNSUPPORTED`] (no kernel for the class) |
 //! | nothing: the C++ tree compiles its kernels into the binary | [`check_library`], the library's [`fb_integrals_abi_version`] and [`fb_integrals_backend`] against the bindings' |
 //! | nothing: the C++ B is square and resident | [`fb_packed_gather`], rust/'s own gather of packed columns of density fitting's packed shell-pair map back into the square; the safe call is [`packed_gather`] |
+//! | nothing: the C++ tree builds S, T, V and the metric square on the device | [`fb_unpack_lower`], rust/'s own unpack of the host integrals' packed lower triangle into the full symmetric matrix; the safe call is [`unpack_lower`] |
 //! | the one-electron families (the overlap, the kinetic energy and the nuclear attraction, formed on the host; the dipole, the mixed overlap, the derivatives), J, K, density fitting past the metric and (mn\|P), and the rest | not forked yet |
 //!
 //! **The safe layer.** What a caller uses (`docs/gpu_layer.md`, "The safe
@@ -53,6 +54,9 @@
 //! - [`packed_gather`], a packed batch gathered into square matrices
 //!   through [`fb_packed_gather`], each column's row and column checked
 //!   inside the matrix.
+//! - [`unpack_lower`], a packed lower triangle written out as the full
+//!   symmetric matrix through [`fb_unpack_lower`], which follows no index
+//!   from device memory.
 //!
 //! Every launcher here has a safe call; `tests/mmd.rs` also holds the mmd
 //! launchers' refusals raw. The old layer's launchers that had none (the
@@ -66,6 +70,7 @@ mod bindings;
 mod mmd_records;
 mod packed_gather;
 mod three_center_spherical;
+mod unpack_lower;
 
 pub use bindings::*;
 pub use mmd_records::{
@@ -74,6 +79,7 @@ pub use mmd_records::{
 };
 pub use packed_gather::packed_gather;
 pub use three_center_spherical::three_center_spherical_class;
+pub use unpack_lower::unpack_lower;
 
 use fb_kernel_abi::Backend;
 

@@ -1,7 +1,8 @@
 //! The overlap S: built on the host directly in the solid harmonics, in
-//! the host integrals' pool, into the step's pinned staging, and uploaded
-//! to gpu0. A host step: it calls no
-//! library, takes no lock, and runs beside the GPU work.
+//! the host integrals' pool, as its packed lower triangle into the step's
+//! pinned staging, uploaded to each GPU of its `Output` and written out
+//! square there. A host step: it calls no library, takes no lock, and runs
+//! beside the GPU work.
 
 use std::path::Path;
 
@@ -10,7 +11,10 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 
 use crate::bus::{MainBus, Shared};
-use crate::steps::{GPU0, Report, host_copy, staging, unpack_lower_in_place, upload};
+use crate::steps::{
+    GPU0, Report, declare_triangles, host_copy, staging, triangle_len, unpack_lower_in_place,
+    upload_triangle,
+};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -53,9 +57,11 @@ impl Step<MainBus> for OverlapStep {
 
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<OverlapOutput> {
         let n = shared.dims.n_ao;
-        budget.scratch(GPU0, Kind::Pinned, staging(n * n).0.bytes());
+        budget.scratch(GPU0, Kind::Pinned, staging(triangle_len(n)).0.bytes());
+        let s = shared.on_each_replica(budget, n * n);
+        declare_triangles(budget, n, s.len());
         Ok(OverlapOutput {
-            s: shared.on_each_replica(budget, n * n),
+            s,
             s_host: host_copy::<Self>(shared, budget, n * n),
         })
     }
@@ -69,16 +75,15 @@ impl Step<MainBus> for OverlapStep {
     ) -> Status {
         let shared = view.shared();
         let n = shared.dims.n_ao;
-        let mut staged = scratch.pinned(GPU0, staging(n * n).1);
-        let triangle = &mut staged[..n * (n + 1) / 2];
+        let mut staged = scratch.pinned(GPU0, staging(triangle_len(n)).1);
         shared
             .host_pool()
-            .install(|| fb_integrals_host::s_overlap::overlap_into(&shared.basis, triangle));
-        unpack_lower_in_place(n, &mut staged);
+            .install(|| fb_integrals_host::s_overlap::overlap_into(&shared.basis, &mut staged));
         if let Some(host) = out.s_host.as_mut() {
-            host.copy_from_slice(&staged[..n * n]);
+            host[..triangle_len(n)].copy_from_slice(&staged);
+            unpack_lower_in_place(n, host);
         }
-        upload(streams, &mut out.s, staged)
+        upload_triangle(streams, scratch, n, &mut out.s, staged)
     }
 }
 
