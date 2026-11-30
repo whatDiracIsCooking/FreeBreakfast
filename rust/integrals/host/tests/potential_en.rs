@@ -5,50 +5,24 @@
 //! on both atoms and the bond off every axis. The packed lower triangle is
 //! compared with the reference's, at the bar, `1e-12 max |V_ref|`.
 
-use std::path::PathBuf;
+mod common;
 
-use fb_core::primitives::lower_index;
+use common::{basis, compare, data, molecule};
 use fb_integrals_host::v_potential_en::{
     PointCharge, point_charges, potential_en, potential_en_via_cartesian,
 };
 
-/// The bar, relative to `max |V_ref|`.
-const BAR: f64 = 1e-12;
-
-/// A file of `tests/data/v_potential_en/`.
-fn data(file: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data/v_potential_en")
-        .join(file)
-}
-
-/// A geometry of the workspace's `rust/tests/data/`, shared by the crates' tests.
-fn geometry(file: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/data")
-        .join(file)
-}
-
 /// `basis_name` placed on `xyz`, primitive-normalized as the pipeline does,
 /// and the molecule's nuclei.
 fn setup(xyz: &str, basis_name: &str) -> (fb_basis::BasisSet, Vec<PointCharge>) {
-    let molecule = fb_io_xyz::read_xyz(&geometry(xyz), 0, 1).expect("the XYZ file reads");
-    let basis = fb_io_basis::resolve_basis(basis_name)
-        .expect("a carried basis")
-        .primitive_normalized()
-        .place(&molecule)
-        .expect("the basis covers the molecule");
-    (basis, point_charges(&molecule))
+    (basis(xyz, basis_name), point_charges(&molecule(xyz)))
 }
 
-/// One fixture: V's lower triangle computed by each route and compared;
-/// its size and largest error printed.
+/// One fixture: V's lower triangle computed by each route and compared.
 fn check(stem: &str, xyz: &str, basis_name: &str) {
     let (basis, charges) = setup(xyz, basis_name);
     let n = basis.nao_sphe() as usize;
-    let want = fb_io_npy::read_npy(&data(&format!("{stem}.npy"))).expect("the reference reads");
-    assert_eq!(want.shape, [n, n], "{stem}: the AO count");
-    let scale = want.data.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let reference = data("v_potential_en", &format!("{stem}.npy"));
     for (route, got) in [
         ("one table", potential_en(&basis, &charges)),
         (
@@ -56,23 +30,7 @@ fn check(stem: &str, xyz: &str, basis_name: &str) {
             potential_en_via_cartesian(&basis, &charges),
         ),
     ] {
-        assert_eq!(got.len(), lower_index(n, 0), "{stem}, {route}");
-        let mut worst = 0.0_f64;
-        for p in 0..n {
-            for q in 0..=p {
-                worst = worst.max((got[lower_index(p, q)] - want.data[p + q * n]).abs());
-            }
-        }
-        println!(
-            "{stem}, {route}: nao {n}, max |V_ref| {scale:.6}, \
-             max |V - V_ref| / max |V_ref| = {:e}, bar {BAR:e}",
-            worst / scale
-        );
-        assert!(
-            worst <= BAR * scale,
-            "{stem}, {route}: max |V - V_ref| = {worst:e} > {:e}",
-            BAR * scale
-        );
+        compare(&format!("{stem}, V {route}"), &got, &reference, n);
     }
 }
 
