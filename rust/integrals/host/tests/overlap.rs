@@ -9,7 +9,7 @@
 
 mod common;
 
-use common::{basis, compare, data};
+use common::{basis, compare, data, same_bits_on_one_and_eight_threads};
 use fb_integrals_host::s_overlap::{overlap, overlap_via_cartesian};
 
 /// One fixture: S's lower triangle computed by each route and compared.
@@ -45,17 +45,5 @@ fn carbon_monoxide_in_cc_pvtz_matches_pyscf() {
 #[test]
 fn the_thread_count_does_not_change_a_bit() {
     let basis = basis("co.xyz", "cc-pvtz");
-    let on = |threads| {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .expect("a thread pool")
-            .install(|| overlap(&basis))
-    };
-    let (one, many) = (on(1), on(8));
-    assert!(
-        one.iter()
-            .zip(&many)
-            .all(|(a, b)| a.to_bits() == b.to_bits())
-    );
+    assert!(same_bits_on_one_and_eight_threads(|| overlap(&basis)));
 }

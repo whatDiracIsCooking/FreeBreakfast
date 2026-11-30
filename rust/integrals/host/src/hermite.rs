@@ -2,10 +2,12 @@
 //! Electronic-Structure Theory", 9.9.2), the table the metric's two-center
 //! integral and V's three-center one both read: [`HermiteCoulomb`], and
 //! the bound past which its seeds drop the Boys function's `exp(-x)`:
-//! [`is_far`].
+//! [`is_far`]; and the Hermite expansion of a product of two Cartesian
+//! Gaussians on one axis, [`hermite_expansion`], which V's direct route and
+//! the metric's textbook one contract it with.
 
 use crate::boys::boys;
-use crate::shells::norm2;
+use crate::shells::{norm2, tail_bound};
 
 /// Whether the Boys function's `exp(-x)` is nothing beside what is kept,
 /// at `x = alpha r²` and highest order `order`: `x >= 40 + 4 order`, where
@@ -19,7 +21,40 @@ use crate::shells::norm2;
 /// that is under 1e-17 for every order to 20 (4e-18 at 0, 6e-22 at 6,
 /// 1e-25 at 12), and `erf(sqrt(x))` is 1 from 36.
 pub(crate) fn is_far(x: f64, order: usize) -> bool {
-    x >= 40.0 + 4.0 * order as f64
+    x >= tail_bound(order)
+}
+
+/// The two-center Hermite expansion of one axis, `E^(ij)_t` of
+/// `x_A^i x_B^j exp(-a x_A² - b x_B²) = exp(-mu X²) sum_t E^(ij)_t Λ_t`,
+/// `i <= la`, `j <= lb`, `t <= i + j`, into `e` at
+/// `(i * (lb + 1) + j) * d + t`, `d = la + lb + 1`: `E^(00)_0 = 1`, and
+/// `E^(i+1,j)_t = E^(ij)_(t-1) / (2p) + X_PA E^(ij)_t + (t+1) E^(ij)_(t+1)`
+/// and its `j` twin with `X_PB`.
+///
+/// At `lb = 0` and `X_PA = 0`, `p` the one exponent, it is the one-center
+/// expansion of `x^i exp(-p x²)`, `E^i_t` at `i * (la + 1) + t`.
+pub(crate) fn hermite_expansion(la: usize, lb: usize, p: f64, pa: f64, pb: f64, e: &mut [f64]) {
+    let d = la + lb + 1;
+    let db = lb + 1;
+    let half = 0.5 / p;
+    let e = &mut e[..(la + 1) * db * d];
+    e.fill(0.0);
+    e[0] = 1.0;
+    let step = |e: &mut [f64], from: usize, to: usize, top: usize, x: f64| {
+        for t in 0..=top + 1 {
+            let below = if t > 0 { e[from + t - 1] } else { 0.0 };
+            let above = if t < top { e[from + t + 1] } else { 0.0 };
+            e[to + t] = half.mul_add(below, x.mul_add(e[from + t], (t + 1) as f64 * above));
+        }
+    };
+    for i in 0..la {
+        step(e, i * db * d, (i + 1) * db * d, i, pa);
+    }
+    for i in 0..=la {
+        for j in 0..lb {
+            step(e, (i * db + j) * d, (i * db + j + 1) * d, i + j, pb);
+        }
+    }
 }
 
 /// The Hermite Coulomb integrals `R^n_tuv` of total order up to `l` at
@@ -122,5 +157,25 @@ impl HermiteCoulomb {
     /// `R^0_tuv`.
     pub(crate) fn get(&self, t: usize, u: usize, v: usize) -> f64 {
         self.r[(t * self.d + u) * self.d + v]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The one-center expansion: `x² exp(-a x²) = Λ_0 / (2a) + Λ_2 / (4a²)`,
+    /// and `x³` has no even term.
+    #[test]
+    fn hermite_expansion_of_low_powers() {
+        let a = 1.7;
+        let mut e = vec![0.0; 16];
+        hermite_expansion(3, 0, a, 0.0, 0.0, &mut e);
+        assert_eq!(e[0], 1.0);
+        assert_eq!(e[4 + 1], 0.5 / a);
+        assert!((e[2 * 4] - 0.5 / a).abs() <= 1e-16);
+        assert!((e[2 * 4 + 2] - 0.25 / (a * a)).abs() <= 1e-16);
+        assert_eq!(e[3 * 4], 0.0);
+        assert_eq!(e[3 * 4 + 2], 0.0);
     }
 }

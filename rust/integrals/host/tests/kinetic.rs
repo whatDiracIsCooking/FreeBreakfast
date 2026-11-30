@@ -8,7 +8,7 @@
 
 mod common;
 
-use common::{basis, compare, data};
+use common::{basis, compare, data, same_bits_on_one_and_eight_threads};
 use fb_integrals_host::t_kinetic::{kinetic, kinetic_via_cartesian};
 
 /// One fixture: T's lower triangle computed by each route, each compared
@@ -43,13 +43,5 @@ fn carbon_monoxide_in_cc_pvtz_matches_pyscf() {
 #[test]
 fn the_thread_count_does_not_change_a_bit() {
     let basis = basis("co.xyz", "cc-pvtz");
-    let on = |threads| {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .expect("a thread pool")
-            .install(|| kinetic(&basis))
-    };
-    let (t1, t8) = (on(1), on(8));
-    assert!(t1.iter().zip(&t8).all(|(x, y)| x.to_bits() == y.to_bits()));
+    assert!(same_bits_on_one_and_eight_threads(|| kinetic(&basis)));
 }

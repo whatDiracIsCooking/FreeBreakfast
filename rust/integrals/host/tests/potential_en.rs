@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::{basis, compare, data, molecule};
+use common::{basis, compare, data, molecule, same_bits_on_one_and_eight_threads};
 use fb_integrals_host::v_potential_en::{
     PointCharge, point_charges, potential_en, potential_en_via_cartesian,
 };
@@ -54,17 +54,7 @@ fn carbon_monoxide_in_cc_pvtz_matches_pyscf() {
 #[test]
 fn the_thread_count_does_not_change_a_bit() {
     let (basis, charges) = setup("co.xyz", "cc-pvtz");
-    let on = |threads| {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .expect("a thread pool")
-            .install(|| potential_en(&basis, &charges))
-    };
-    let (one, many) = (on(1), on(8));
-    assert!(
-        one.iter()
-            .zip(&many)
-            .all(|(a, b)| a.to_bits() == b.to_bits())
-    );
+    assert!(same_bits_on_one_and_eight_threads(|| {
+        potential_en(&basis, &charges)
+    }));
 }

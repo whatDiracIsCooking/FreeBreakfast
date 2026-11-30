@@ -8,7 +8,7 @@
 
 mod common;
 
-use common::{aux_basis, compare, data, geometry};
+use common::{aux_basis, compare, data, same_bits_on_one_and_eight_threads};
 use fb_integrals_host::df_metric::{metric, metric_via_cartesian};
 
 /// One fixture: M's lower triangle computed by each route and compared,
@@ -55,31 +55,12 @@ fn iron_and_water_in_def2_universal_jkfit_matches_pyscf() {
     );
 }
 
-/// The triangle carries the same bits on one thread as on rayon's default:
-/// a shell pair's block depends on nothing another task computes.
+/// The triangle carries the same bits on one thread as on eight: a shell
+/// pair's block depends on nothing another task computes.
 #[test]
 fn the_thread_count_does_not_change_a_bit() {
-    let molecule = fb_io_xyz::read_xyz(&geometry("feh2o.xyz"), 0, 1).expect("the XYZ file reads");
-    let aux = fb_io_basis::resolve_aux_basis("def2-universal-jkfit")
-        .expect("a carried aux basis")
-        .primitive_normalized()
-        .place(&molecule)
-        .expect("the aux basis covers the molecule");
-    let one = rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .expect("a pool of one thread")
-        .install(|| metric(&aux));
-    let many = rayon::ThreadPoolBuilder::new()
-        .num_threads(8)
-        .build()
-        .expect("a pool of eight threads")
-        .install(|| metric(&aux));
-    assert!(
-        one.iter()
-            .zip(&many)
-            .all(|(a, b)| a.to_bits() == b.to_bits())
-    );
+    let aux = aux_basis("feh2o.xyz", "def2-universal-jkfit");
+    assert!(same_bits_on_one_and_eight_threads(|| metric(&aux)));
 }
 
 /// An aux shell past `l = 10` asks the Boys function past its tables'

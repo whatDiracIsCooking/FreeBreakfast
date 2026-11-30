@@ -74,9 +74,9 @@
 use std::f64::consts::PI;
 
 use crate::boys::{MAX_ORDER, boys};
-use crate::hermite::{HermiteCoulomb, is_far};
+use crate::hermite::{HermiteCoulomb, hermite_expansion, is_far};
 use crate::shells::{
-    Center, ShellData, centers, l_max, mu_min, norm2, per_center, sub, via_cartesian,
+    Center, ShellData, centers, l_max, mu_min, norm2, per_center, sub, tail_bound, via_cartesian,
 };
 use contracts::debug_requires;
 use fb_basis::{BasisSet, Shell, SolidHarmonics, cartesian_powers};
@@ -117,7 +117,7 @@ pub fn point_charges(molecule: &fb_molecule::Molecule) -> Vec<PointCharge> {
 /// `4 order` is the overlap's, for the polynomial the momenta put in front
 /// of `exp(-mu r²)`; `negligible_pairs_are_below_1e_15` checks through i.
 fn is_negligible(mu: f64, r2: f64, order: usize, scale: f64) -> bool {
-    mu * r2 >= 40.0 + 4.0 * order as f64 + scale.max(1.0).ln()
+    mu * r2 >= tail_bound(order) + scale.max(1.0).ln()
 }
 
 /// A primitive's weight: its coefficient as given, so that
@@ -164,36 +164,6 @@ fn distinct_exponents(data: &mut [ShellData], centers: &[Center]) -> Vec<Vec<f64
             exponents
         })
         .collect()
-}
-
-/// The two-center Hermite expansion of one axis, `E^(ij)_t` of
-/// `x_A^i x_B^j exp(-a x_A² - b x_B²) = exp(-mu X²) sum_t E^(ij)_t Λ_t`,
-/// `i <= la`, `j <= lb`, `t <= i + j`, into `e` at
-/// `(i * (lb + 1) + j) * d + t`, `d = la + lb + 1`: `E^(00)_0 = 1`, and
-/// `E^(i+1,j)_t = E^(ij)_(t-1) / (2p) + X_PA E^(ij)_t + (t+1) E^(ij)_(t+1)`
-/// and its `j` twin with `X_PB`.
-fn hermite_expansion(la: usize, lb: usize, p: f64, pa: f64, pb: f64, e: &mut [f64]) {
-    let d = la + lb + 1;
-    let db = lb + 1;
-    let half = 0.5 / p;
-    let e = &mut e[..(la + 1) * db * d];
-    e.fill(0.0);
-    e[0] = 1.0;
-    let step = |e: &mut [f64], from: usize, to: usize, top: usize, x: f64| {
-        for t in 0..=top + 1 {
-            let below = if t > 0 { e[from + t - 1] } else { 0.0 };
-            let above = if t < top { e[from + t + 1] } else { 0.0 };
-            e[to + t] = half.mul_add(below, x.mul_add(e[from + t], (t + 1) as f64 * above));
-        }
-    };
-    for i in 0..la {
-        step(e, i * db * d, (i + 1) * db * d, i, pa);
-    }
-    for i in 0..=la {
-        for j in 0..lb {
-            step(e, (i * db + j) * d, (i * db + j + 1) * d, i + j, pb);
-        }
-    }
 }
 
 /// One distinct primitive pair of a pair of centers, its exponent pair
@@ -643,7 +613,9 @@ pub fn potential_en_via_cartesian(basis: &BasisSet, charges: &[PointCharge]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shells::{count_pairs, place};
+    use crate::shells::{
+        assert_within, count_pairs, cross_block, max_abs, place, through_i, two_shells,
+    };
 
     /// How many of `basis`'s shell pairs `A >= B` [`potential_en`] leaves zero
     /// as negligible in the field of `charges`, and how many pairs there are.
@@ -750,24 +722,18 @@ mod tests {
     #[test]
     fn the_routes_agree_through_i() {
         let charges = three_nuclei();
-        for la in 0..=6 {
-            for lb in 0..=6 {
-                let basis = BasisSet::new(vec![
-                    place(lb, &[1.3, 0.5], &[0.7, 0.4], [0.0; 3]),
-                    place(la, &[0.8, 2.1], &[0.3, 0.9], [0.48, -0.6, 0.64]),
-                ]);
-                let (v, via) = (
-                    potential_en(&basis, &charges),
-                    potential_en_via_cartesian(&basis, &charges),
-                );
-                let scale = via.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-                for (k, (got, want)) in v.iter().zip(&via).enumerate() {
-                    assert!(
-                        (got - want).abs() <= 1e-13 * scale,
-                        "<{la}|V|{lb}> [{k}]: {got:e} vs {want:e}"
-                    );
-                }
-            }
+        for (la, lb) in through_i() {
+            let basis = two_shells(
+                (lb, &[1.3, 0.5], &[0.7, 0.4]),
+                (la, &[0.8, 2.1], &[0.3, 0.9]),
+                [0.48, -0.6, 0.64],
+            );
+            let (v, via) = (
+                potential_en(&basis, &charges),
+                potential_en_via_cartesian(&basis, &charges),
+            );
+            let bar = 1e-13 * max_abs(&via);
+            assert_within(&v, &via, bar, &format!("<{la}|V|{lb}>"));
         }
     }
 
@@ -778,60 +744,46 @@ mod tests {
     #[test]
     fn negligible_pairs_are_below_1e_15() {
         let (ea, eb) = ([0.8, 2.1], [1.3, 0.5]);
-        let (ca, cb) = ([0.3, 0.9], [0.7, 0.4]);
-        for la in 0..=6 {
-            for lb in 0..=6 {
-                let unit = [0.48, -0.6, 0.64];
-                let probe = BasisSet::new(vec![
-                    place(lb, &eb, &cb, [0.0; 3]),
-                    place(la, &ea, &ca, unit),
-                ]);
-                let data = ShellData::all(&probe, weight);
-                let (b, a) = (&data[0], &data[1]);
-                let charge_sum = 8.0 + 1.0 + 6.0;
-                // The distance where the bound is met, by bisection.
-                let (mut near, mut far) = (0.0, 1e3);
-                for _ in 0..200 {
-                    let mid = 0.5 * (near + far);
-                    if pair_is_negligible(a, b, mid * mid, charge_sum) {
-                        far = mid;
-                    } else {
-                        near = mid;
-                    }
+        let (ca, cb): ([f64; 2], [f64; 2]) = ([0.3, 0.9], [0.7, 0.4]);
+        for (la, lb) in through_i() {
+            let unit = [0.48, -0.6, 0.64];
+            let probe = two_shells((lb, &eb, &cb), (la, &ea, &ca), unit);
+            let data = ShellData::all(&probe, weight);
+            let (b, a) = (&data[0], &data[1]);
+            let charge_sum = 8.0 + 1.0 + 6.0;
+            // The distance where the bound is met, by bisection.
+            let (mut near, mut far) = (0.0, 1e3);
+            for _ in 0..200 {
+                let mid = 0.5 * (near + far);
+                if pair_is_negligible(a, b, mid * mid, charge_sum) {
+                    far = mid;
+                } else {
+                    near = mid;
                 }
-                let distance = far * 1.0001;
-                let r = unit.map(|c| c * distance);
-                let charges = vec![
-                    PointCharge {
-                        position: r,
-                        charge: 8.0,
-                    },
-                    PointCharge {
-                        position: r.map(|c| 0.5 * c),
-                        charge: 1.0,
-                    },
-                    PointCharge {
-                        position: [0.0; 3],
-                        charge: 6.0,
-                    },
-                ];
-                let basis =
-                    BasisSet::new(vec![place(lb, &eb, &cb, [0.0; 3]), place(la, &ea, &ca, r)]);
-                assert_eq!(negligible_pairs(&basis, &charges), (1, 3), "<{la}|{lb}>");
-                let v = potential_en(&basis, &charges);
-                let nb = (2 * lb + 1) as usize;
-                assert!(
-                    v[lower_index(nb, 0)..lower_index(nb, 0) + nb]
-                        .iter()
-                        .all(|&x| x == 0.0)
-                );
-                let full = potential_en_via_cartesian(&basis, &charges);
-                let largest = (0..(2 * la + 1) as usize)
-                    .flat_map(|ia| (0..nb).map(move |jb| (ia, jb)))
-                    .map(|(ia, jb)| full[lower_index(nb + ia, jb)].abs())
-                    .fold(0.0_f64, f64::max);
-                assert!(largest <= 1e-15, "<{la}|V|{lb}>: {largest:e}");
             }
+            let distance = far * 1.0001;
+            let r = unit.map(|c| c * distance);
+            let charges = vec![
+                PointCharge {
+                    position: r,
+                    charge: 8.0,
+                },
+                PointCharge {
+                    position: r.map(|c| 0.5 * c),
+                    charge: 1.0,
+                },
+                PointCharge {
+                    position: [0.0; 3],
+                    charge: 6.0,
+                },
+            ];
+            let basis = two_shells((lb, &eb, &cb), (la, &ea, &ca), r);
+            assert_eq!(negligible_pairs(&basis, &charges), (1, 3), "<{la}|{lb}>");
+            let v = potential_en(&basis, &charges);
+            assert!(cross_block(&v, la, lb).iter().all(|&x| x == 0.0));
+            let full = potential_en_via_cartesian(&basis, &charges);
+            let largest = max_abs(&cross_block(&full, la, lb));
+            assert!(largest <= 1e-15, "<{la}|V|{lb}>: {largest:e}");
         }
     }
 }

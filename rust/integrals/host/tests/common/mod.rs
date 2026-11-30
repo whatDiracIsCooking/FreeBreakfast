@@ -54,6 +54,26 @@ pub fn aux_basis(xyz: &str, aux_name: &str) -> fb_basis::BasisSet {
         .expect("the aux basis covers the molecule")
 }
 
+/// Whether `build` returns the same bits on a pool of one thread as on a
+/// pool of eight: what each integral's `the_thread_count_does_not_change_a_bit`
+/// asserts, since a shell pair's block depends on nothing another task
+/// computes.
+pub fn same_bits_on_one_and_eight_threads(build: impl Fn() -> Vec<f64> + Sync) -> bool {
+    let on = |threads| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .expect("a thread pool")
+            .install(&build)
+    };
+    let (one, many) = (on(1), on(8));
+    one.len() == many.len()
+        && one
+            .iter()
+            .zip(&many)
+            .all(|(a, b)| a.to_bits() == b.to_bits())
+}
+
 /// `got`, a packed lower triangle, against the lower triangle of the full
 /// `n × n` `reference`, at [`BAR`] relative to `max |reference|`; the size
 /// and the largest error printed.
