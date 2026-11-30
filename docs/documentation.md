@@ -125,7 +125,7 @@ the single source for their documentation too.
 - **The header's comment is the wrapper's contract.** What a launch wrapper
   requires of its pointers and sizes, which stream it enqueues on, and which
   refusals it returns are written once, as a `///` comment in the header, the
-  C++ style ([`docs/style.md`](../../docs/style.md), "Comments").
+  C++ style ([`docs/style.md`](style.md), "Comments").
 - **The bindings script carries it across.** `devtools/rust-bindings.py`,
   which generates the `-sys` bindings with no bindgen, copies each `///`
   comment onto the item it generates, so the header's text is the `-sys`
@@ -241,7 +241,7 @@ rustdoc is for the API. The design pages (this one and its siblings), the
 theory and the reproduction notes are Markdown, and they stay Markdown in the
 repo, where they are written, reviewed in a diff and read on GitHub without a
 build. The tree's design docs are already read that way: `docs/style.md`,
-`docs/testing.md`, `docs/resources.md`, and a pytest pins one of them. Moving
+`docs/testing.md`, `docs/gpu-vm.md`, and a pytest pins one of them. Moving
 them into a format only a site can show would lose the readers they have.
 
 mdBook renders that Markdown as a site, and is the choice because it changes
@@ -349,14 +349,14 @@ the CUDA or HIP toolchain, which is the one thing a GitHub-hosted runner
 cannot have: it is why `.github/workflows/ci.yml`'s `cpp` job is `if: false`.
 A Pages workflow that builds the rustdoc therefore has the `cpp` job's
 problem, unless `build.rs` is told it is documenting. `FB_RUST_DOC_ONLY=1`
-does that: every `build.rs` that links asks `rust/capi_dir.rs`'s
+does that: every `build.rs` that links asks `capi_dir.rs`'s
 `doc_only()` first, emits no link line and returns, naming CUDA for the
 crates whose `env!()` reads a backend, and rustdoc, which never links,
 succeeds. A test or binary built so fails at the link. Doctests do link, so
 they stay on the card hosts with the PR's tiers; the runner builds the pages
 and nothing else.
 
-**The workflow is `.github/workflows/docs.yml`.** A PR touching `rust/`
+**The workflow is `.github/workflows/docs.yml`.** A PR touching the workspace
 runs `cargo doc --workspace --no-deps` there under `RUSTDOCFLAGS=-D warnings`
 and deploys nothing, which makes it the one server-side check of the rustdoc
 of the members that link; a push to `main` builds and deploys. The API is

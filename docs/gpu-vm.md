@@ -6,7 +6,7 @@ about the build or the tiers changes; `devtools/gpu-vm-setup.sh` does the
 host-side setup a fresh VM is missing, then builds and starts the container.
 Everything is built inside that container, so the VM's host needs no SDK:
 the image carries the toolkit and NCCL (`libnccl-dev`,
-`docker/install-cuda.sh`), which `rust/`'s CMake project needs to configure
+`docker/install-cuda.sh`), which the CMake project needs to configure
 and every linking crate links, although a run on one GPU makes no
 communicator.
 
@@ -27,12 +27,12 @@ Do not use these:
 
 - **V100 and RTX 6000 (Turing).** They are below the sm_80 floor, so the tree
   does not configure. `gpu-vm-setup.sh` and `doctor.sh` both refuse them.
-- **Multi-GPU instances, for the C++ gates.** The devcontainer pins every
+- **Multi-GPU instances, for the gates.** The devcontainer pins every
   card (`devtools/devcontainer.sh` adds a `--device=` per card the host has),
   and the Rust rebuild's `num_gpus` runs use them all. But the GPU lock in
   `devtools/lib.sh` (`with_gpu_card`, and `devtools/test.py`'s `Card`) holds
   one whole card per run and admits device 0 of each backend alone, so the
-  C++ gates run a 2×/4×/8× box as a 1× box. The collectives between cards
+  gates run a 2×/4×/8× box as a 1× box. The collectives between cards
   need a `/dev/shm` larger than docker's 64 MiB, which the devcontainer's
   `--shm-size=1g` gives (`.devcontainer/cuda/devcontainer.json`).
 
@@ -206,5 +206,5 @@ neither, and the devcontainer's `--device=` lines then make `docker run` fail.
 
 `devtools/cloud-env-setup.sh` is a different thing: it sets up the
 **GPU-less** claude.ai cloud environment, without containers. It installs
-NCCL and RCCL itself, so `rust/`'s libraries and the crates that link them
+NCCL and RCCL itself, so the workspace's libraries and the crates that link them
 build there, and no device case runs.
