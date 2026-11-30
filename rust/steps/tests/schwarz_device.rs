@@ -19,19 +19,15 @@
 
 mod common;
 
-use fb_core_gpu::budget::Backing;
-use fb_steps::{EriStep, ScfStep, run};
+use fb_steps::{EriStep, ScfStep};
 
-use common::fast_tests;
+use common::{BENZENE_ENERGY as RECORDED, converged, fast_tests};
 
 /// The energy bar between the two thresholds, hartree.
 const BAR: f64 = 1e-10;
 
 /// The chain's bar on an energy against its recorded one, hartree.
 const CHAIN_BAR: f64 = 1e-9;
-
-/// Benzene's recorded DF-RHF energy (`tests/chain_device.rs`).
-const RECORDED: f64 = -230.721_729_270_921;
 
 /// Benzene's converged energy at `threshold`, the default when `None`, and
 /// the pairs the screen dropped.
@@ -40,10 +36,11 @@ fn energy(threshold: Option<f64>) -> (f64, usize) {
     if let Some(t) = threshold {
         config.eri.as_mut().unwrap().schwarz_threshold = t;
     }
-    let run = run(config, Backing::Real).expect("the chain runs");
-    let scf = run.plan.output(ScfStep);
-    assert!(scf.converged());
-    (scf.energy(), run.plan.output(EriStep).dropped_pairs())
+    let run = converged(config);
+    (
+        run.plan.output(ScfStep).energy(),
+        run.plan.output(EriStep).dropped_pairs(),
+    )
 }
 
 /// Benzene's energy at the default threshold against 0, within [`BAR`],

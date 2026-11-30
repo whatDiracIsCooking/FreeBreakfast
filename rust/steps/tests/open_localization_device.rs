@@ -49,14 +49,12 @@
 
 mod common;
 
-use std::path::Path;
-
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
-use fb_steps::{Config, LocalizationStep, LocalizationTable, ScfStep, ScfTable, run};
+use fb_steps::{Config, LocalizationStep, LocalizationTable, ScfStep, run};
 use serde_json::Value;
 
-use common::ANGSTROM_PER_BOHR;
+use common::{max_abs, max_abs_difference};
 
 /// The SCF's residual tolerance, `ScfTable`'s default.
 const COMMUTATOR_TOLERANCE: f64 = 1e-7;
@@ -95,45 +93,14 @@ fn at_exponent(list: &Value, exponent: i32) -> &Value {
         .unwrap_or_else(|| panic!("exponent {exponent} is in the reference"))
 }
 
-/// The chain's config of `case` at `exponent`: its geometry written to an
-/// XYZ file in the target's scratch directory, its bases, `[scf]` and
-/// `[localization]` at their defaults but the exponent, NaN-filled.
+/// The chain's config of `case` at `exponent`: [`common::reference_config`]'s,
+/// its XYZ file `open_localization_<name>.xyz`, with `[localization]` at
+/// its defaults but the exponent.
 fn config(case: &Value, exponent: i32) -> Config {
-    let name = case["name"].as_str().unwrap();
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    let atoms = case["atoms"].as_array().unwrap();
-    let mut xyz = format!("{}\n{name}, Angstrom\n", atoms.len());
-    for a in atoms {
-        let r: Vec<f64> = a["coord"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|x| x.as_f64().unwrap() * ANGSTROM_PER_BOHR)
-            .collect();
-        xyz += &format!(
-            "{} {:.17e} {:.17e} {:.17e}\n",
-            a["symbol"].as_str().unwrap(),
-            r[0],
-            r[1],
-            r[2]
-        );
-    }
-    let file = format!("open_localization_{name}.xyz");
-    std::fs::write(dir.join(&file), xyz).unwrap();
-    let text = format!(
-        "[molecule]\nxyz = \"{file}\"\ncharge = {}\nmultiplicity = {}\n\
-         [basis]\nname = \"{}\"\n[eri]\naux_basis = \"{}\"\n",
-        case["charge"],
-        case["multiplicity"],
-        case["basis"].as_str().unwrap(),
-        case["aux_basis"].as_str().unwrap()
-    );
-    let mut config = Config::parse(&text, dir).unwrap();
-    config.scf = Some(ScfTable::default());
+    let mut config = common::reference_config(case, "open_localization_");
     let mut localization = LocalizationTable::default();
     localization.exponent = exponent;
     config.localization = Some(localization);
-    config.resources.nan_fill = true;
     config
 }
 
@@ -274,12 +241,7 @@ fn localizes_like_pyscf(name: &str, exponent: i32) {
         );
         let mut free: Vec<usize> = range.collect();
         for (k, want) in theirs.iter().enumerate() {
-            let gap = |i: usize| {
-                populations[i]
-                    .iter()
-                    .zip(want)
-                    .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()))
-            };
+            let gap = |i: usize| max_abs_difference(&populations[i], want);
             let (at, best) = free
                 .iter()
                 .enumerate()
@@ -299,7 +261,7 @@ fn localizes_like_pyscf(name: &str, exponent: i32) {
 
     // The blocks unmixed: 2 C_d C_dᵀ + C_s C_sᵀ is the SCF's D.
     let d = scf.d();
-    let scale = d.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let scale = max_abs(d);
     let mut d_miss = 0.0_f64;
     for nu in 0..n {
         for mu in 0..n {

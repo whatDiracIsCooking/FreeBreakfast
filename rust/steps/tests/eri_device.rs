@@ -31,6 +31,8 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor};
 use fb_steps::{EriStep, MainBus, MetricStep, plan};
 
+use common::{max_abs, max_abs_difference};
+
 /// Water's B, through a ring of `ring`, at `mem_per_gpu`, and its batches.
 fn b_of(ring: usize, mem_per_gpu: u64) -> (Vec<f64>, usize) {
     let (b, batches, _, _) = screened("h2o.xyz", ring, Some(mem_per_gpu), 0.0);
@@ -76,11 +78,8 @@ fn b_from_the_ring_of_two_equals_the_ring_of_one_on_water() {
     let (one, batches_one) = b_of(1, mem);
     println!("water: {batches_two} pair batches through two, {batches_one} through one");
     assert!(batches_two > 2 && batches_one > 1, "several batches each");
-    let largest = two.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-    let worst = two
-        .iter()
-        .zip(&one)
-        .fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+    let largest = max_abs(&two);
+    let worst = max_abs_difference(&two, &one);
     println!("max |B₂ - B₁| = {worst:e}, max |B| = {largest:e}");
     assert!(largest > 0.1, "B is not empty");
     assert!(
@@ -100,7 +99,7 @@ fn the_screen_zeroes_only_columns_under_the_threshold_on_benzene() {
     let (all, _, none, n_col) = screened(XYZ, 2, None, 0.0);
     assert_eq!(none, 0, "threshold 0 drops nothing");
     let (some, _, dropped, _) = screened(XYZ, 2, None, THRESHOLD);
-    let largest = all.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let largest = max_abs(&all);
     let column = |b: &[f64], c: usize| b.iter().skip(c).step_by(n_col).copied().collect::<Vec<_>>();
     let (mut zero, mut worst_dropped, mut worst_kept) = (0, 0.0f64, 0.0f64);
     for c in 0..n_col {
@@ -109,11 +108,7 @@ fn the_screen_zeroes_only_columns_under_the_threshold_on_benzene() {
             zero += 1;
             worst_dropped = worst_dropped.max(a.iter().map(|v| v * v).sum::<f64>().sqrt());
         } else {
-            let diff = a
-                .iter()
-                .zip(&s)
-                .fold(0.0f64, |m, (x, y)| m.max((x - y).abs()));
-            worst_kept = worst_kept.max(diff);
+            worst_kept = worst_kept.max(max_abs_difference(&a, &s));
         }
     }
     println!(

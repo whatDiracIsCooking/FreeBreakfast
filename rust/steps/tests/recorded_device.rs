@@ -31,9 +31,11 @@ mod common;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
-use fb_steps::{CoreHamiltonianStep, MetricStep, OverlapStep, ScfStep, run};
+use fb_steps::{CoreHamiltonianStep, MetricStep, OverlapStep, run};
 
-use common::{ENERGY_BAR, data, download, fast_tests};
+use common::{
+    ENERGY_BAR, converged, data, download, energy, fast_tests, max_abs, max_abs_difference,
+};
 
 /// The bar on S, H and the metric, relative to the largest element.
 const MATRIX_BAR: f64 = 1e-12;
@@ -58,10 +60,7 @@ fn recorded_energy(xyz: &str) -> (f64, u64) {
 fn new_energy(xyz: &str) -> (f64, usize) {
     let mut config = common::chain(xyz);
     config.eri.as_mut().unwrap().schwarz_threshold = 0.0;
-    let run = run(config, Backing::Real).expect("the chain runs");
-    let scf = run.plan.output(ScfStep);
-    assert!(scf.converged());
-    (scf.energy(), scf.iterations())
+    energy(&converged(config))
 }
 
 /// `xyz`'s energy against the recording, within the bar.
@@ -118,11 +117,8 @@ fn waters_s_h_and_metric_match_the_old_paths() {
         assert_eq!(old.shape, [*dim, *dim], "{what}: the shape");
         let old = old.data;
         assert_eq!(new.len(), old.len(), "{what}: the length");
-        let largest = old.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-        let worst = new
-            .iter()
-            .zip(&old)
-            .fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+        let largest = max_abs(&old);
+        let worst = max_abs_difference(new, &old);
         println!(
             "{what}: {} elements, max |old| = {largest:.6}, max |new - old| = {worst:.1e} \
              (bar {:.1e})",
