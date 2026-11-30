@@ -80,7 +80,7 @@ are tier 3 and run on every PR with the other device-free tiers
 to be worth running is an integration test, not an example.
 
 **No README beside a module.** The C++ tree has a README in every directory
-under its `src/`, 152 of them, beside the Doxygen comments, because Doxygen is not
+under its `cpp-final:src/`, 152 of them, beside the Doxygen comments, because Doxygen is not
 built and the README is what a reader finds. rustdoc renders the module doc
 comment, so a `README.md` beside a module would be a second copy of the same
 spec, and the two would drift. The crate has one README, its front page, and
