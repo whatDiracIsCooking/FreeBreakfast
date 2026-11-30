@@ -61,15 +61,9 @@ struct Records<'a> {
     aux_rec: Vec<i32>,
     aux_sph: Vec<i32>,
     aux_of_l: Vec<Vec<usize>>,
-    /// Each class's first pair, and the record prefix and diagonal flag of
-    /// every pair, the cells' fields.
-    first_pair: Vec<usize>,
-    prefix: PinnedScratch<'a, i32>,
-    diagonal: PinnedScratch<'a, i32>,
-    /// Each class's records on the device.
-    rec_f: Vec<DeviceScratch<'a, f64>>,
-    /// Whether the screen keeps each shell pair.
-    kept: Vec<bool>,
+    /// The bra records: each class's pair prefixes and records, the
+    /// cells' fields, and the shell pairs the screen keeps.
+    bra: BraRecords<'a>,
 }
 
 /// One GPU's part of the build: its records, its screen, its factor, its
@@ -114,7 +108,7 @@ pub(crate) fn gpu_build(
         g,
         ((sl.aux, sl.h_aux), sl.records),
     )?;
-    let dropped = records.kept.iter().filter(|&&k| !k).count();
+    let dropped = records.bra.kept.iter().filter(|&&k| !k).count();
     for s in &streams[1..] {
         // A ring buffer's stream reads the records the first one formed.
         s.fork_from(s0)?;
@@ -209,13 +203,7 @@ impl<'a> Records<'a> {
     ) -> Result<Records<'a>> {
         let (aux_dev, h_aux) = (scratch.device(g, aux_span), scratch.pinned(g, h_aux_span));
         let (aux_dev, aux_rec, aux_sph, aux_of_l) = upload_aux(d, aux, s0, (aux_dev, h_aux))?;
-        let BraRecords {
-            first_pair,
-            prefix,
-            diagonal,
-            rec_f,
-            kept,
-        } = BraRecords::form(
+        let bra = BraRecords::form(
             basis,
             (d.n_shell, d.n_prim),
             &d.classes,
@@ -231,11 +219,7 @@ impl<'a> Records<'a> {
             aux_rec,
             aux_sph,
             aux_of_l,
-            first_pair,
-            prefix,
-            diagonal,
-            rec_f,
-            kept,
+            bra,
         })
     }
 }
@@ -353,13 +337,14 @@ fn launch<'s>(
     let class = &d.classes[batch.class];
     let ns = class.sph();
     let cols = batch.cols(d);
-    let first = records.first_pair[batch.class];
-    let pairs = &records.prefix[first + batch.class..first + batch.class + class.n_pair + 1];
-    let diag = &records.diagonal[first..first + class.n_pair];
+    let bra = &records.bra;
+    let first = bra.first_pair[batch.class];
+    let pairs = &bra.prefix[first + batch.class..first + batch.class + class.n_pair + 1];
+    let diag = &bra.diagonal[first..first + class.n_pair];
     // A dropped pair has no cells, so its block is not written: the batch
     // is zeroed first, on the buffer's stream after its last download.
     let mine: Vec<usize> = (0..batch.n_pair)
-        .filter(|&i| records.kept[first + batch.first_pair + i])
+        .filter(|&i| bra.kept[first + batch.first_pair + i])
         .collect();
     if mine.len() < batch.n_pair {
         stream.zero(&mut part_mut(tensor, 0, q * cols))?;
@@ -394,7 +379,7 @@ fn launch<'s>(
             stream,
             (class.la, class.lb, lp as i32),
             class.n_rec,
-            &records.rec_f[batch.class],
+            &bra.rec_f[batch.class],
             d.n_aux_prim,
             &records.aux,
             n_cell,
