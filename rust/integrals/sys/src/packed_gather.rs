@@ -1,4 +1,4 @@
-//! Density fitting's packed gather on the v0.0.4 layer: a packed batch of
+//! Density fitting's packed gather on the step layer: a packed batch of
 //! aux functions into square matrices through [`fb_packed_gather`], over
 //! `fb_core_gpu::device`'s stream and slices ([`packed_gather`]).
 //!

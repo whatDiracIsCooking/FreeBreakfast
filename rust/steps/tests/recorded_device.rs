@@ -16,7 +16,7 @@
 //!   pass over B against a resident one, different batches) agree within a
 //!   few 1e-11.
 //! - S, H and the metric of water from the host steps (rayon's integrals,
-//!   uploaded) against the old path's from its GPU tasks
+//!   uploaded) against the first Rust path's, recorded from its GPU tasks
 //!   (`old_path_h2o_{s,h,metric}.npy`, each buffer flat in row-major
 //!   order), each within 1e-12 of its largest element: two builds of the
 //!   same integrals in double precision, whose sums are reordered between
@@ -40,7 +40,7 @@ use common::{
 /// The bar on S, H and the metric, relative to the largest element.
 const MATRIX_BAR: f64 = 1e-12;
 
-/// The old path's recorded DF-RHF energy of `xyz` and its iterations.
+/// The first Rust path's recorded DF-RHF energy of `xyz` and its iterations.
 fn recorded_energy(xyz: &str) -> (f64, u64) {
     let text = std::fs::read_to_string(data("old_path.json")).unwrap();
     let record: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -93,8 +93,8 @@ fn benzenes_and_ethylenes_energies_match_the_old_paths() {
     energy_agrees("ethylene_meci856.xyz");
 }
 
-/// Water's S, H and metric from the host steps against the old path's
-/// recorded from the GPU, each symmetric and full, element for element.
+/// Water's S, H and metric from the host steps against the first Rust
+/// path's, recorded from the GPU, each symmetric and full, element for element.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_s_h_and_metric_match_the_old_paths() {

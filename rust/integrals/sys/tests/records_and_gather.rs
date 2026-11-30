@@ -1,4 +1,4 @@
-//! The v0.0.4 layer's records and gather calls, `mmd_records` and
+//! The step layer's records and gather calls, `mmd_records` and
 //! `packed_gather`, refusing what their kernels' memory safety rests on
 //! (tier 4): a slice one element short, and a table index outside what it
 //! indexes, each refused before anything is enqueued, naming the kernel.

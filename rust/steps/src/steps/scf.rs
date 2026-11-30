@@ -2,7 +2,7 @@
 //! 1, with Pulay DIIS on the Fock matrix: an all-GPU step through [`EriManager::build_jk`], its
 //! eigensolve and everything else on gpu0's stream, under the manager's
 //! lock and every GPU's (`docs/programming_model.md`, "The MainBus and its
-//! steps", "The EriManager"; the prototype's `src/steps/scf.rs`).
+//! steps", "The EriManager").
 //!
 //! One iteration, a plain loop inside `run`: J and K of the carried D by
 //! the manager, `F = H + J - K/2`, `E = tr(D (H + F))/2`, the residual
@@ -10,7 +10,7 @@
 //! the step's scratch, and the Roothaan step on the extrapolated F, which
 //! leaves the next D. Then the step reads E, `‖e‖` and the two flags on the
 //! host, through their downloads' joined `Pending`, and goes on or stops: the one
-//! host read of a turn (`docs/gpu_layer.md`, "The v0.0.4 runtime"). On
+//! host read of a turn (`docs/gpu_layer.md`, "The runtime"). On
 //! convergence it solves once more on F as built, so the orbitals are
 //! those of the density the energy belongs to.
 //!
@@ -50,7 +50,7 @@
 //! costs `rank / n_ao` of one from D. The rank, the width of that pass's
 //! GEMMs, is read on the host once, before the loop's first turn, through
 //! the eigenvalues' download: the loop's turn read, its turn the factor's
-//! (`docs/gpu_layer.md`, "The v0.0.4 runtime"). The SAD guess is a sum of
+//! (`docs/gpu_layer.md`, "The runtime"). The SAD guess is a sum of
 //! atomic densities, so its rank is about its molecule's minimal basis:
 //! gly10's is 237 of 734 AOs, beside 155 occupied orbitals. The energy is
 //! still `tr(D (H + F))/2` of the guess's D.
@@ -102,7 +102,7 @@ use crate::steps::{
 use crate::write::write_json;
 
 /// The guess's factor keeps the eigenvalues of D above this fraction of
-/// the largest: the old path's and the C++ floor. The SAD density's
+/// the largest: the C++ floor. The SAD density's
 /// eigenvalues are its atoms' natural occupations, of order 1e-2 and up,
 /// and round-off, under 1e-14 of the largest; the floor parts the two by
 /// orders on either side, so the dropped eigenvalues are round-off and the
@@ -122,7 +122,7 @@ fn stage_end(gpu: &GpuResources, clock: &mut Option<Instant>) -> Result<Duration
     };
     #[allow(
         clippy::disallowed_methods,
-        reason = "[scf] stage_sync, a measurement off by default, syncs a GPU's stream where a stage of the turn ends, so the stage's time is the device's (docs/gpu_layer.md, \"The v0.0.4 runtime\")"
+        reason = "[scf] stage_sync, a measurement off by default, syncs a GPU's stream where a stage of the turn ends, so the stage's time is the device's (docs/gpu_layer.md, \"The runtime\")"
     )]
     gpu.stream().sync()?;
     let now = Instant::now();

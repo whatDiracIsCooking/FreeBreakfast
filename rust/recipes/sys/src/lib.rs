@@ -10,7 +10,7 @@
 //!
 //! **The raw half alone.** The safe calls over these bindings are
 //! `fb_core_gpu::device`'s `GpuResources` methods, which call the bindings here
-//! directly, over its own slices (`docs/gpu_layer.md`, "The v0.0.4
+//! directly, over its own slices (`docs/gpu_layer.md`, "The
 //! runtime"). This crate is the one that declares the library's
 //! `links` key, so a change under `rust/recipes/kernels/` selects it and
 //! every crate above it.

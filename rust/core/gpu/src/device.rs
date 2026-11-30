@@ -1,6 +1,6 @@
-//! `core::device`: the runtime half of the v0.0.4 layer, written over the
+//! `core::device`: the runtime half of the step layer, written over the
 //! C ABI (`wwr-sys`) and nothing else of `rust/`'s wrapper layer
-//! (`docs/gpu_layer.md`, "The v0.0.4 runtime").
+//! (`docs/gpu_layer.md`, "The runtime").
 //!
 //! - [`ScopedDevice`]: a device made current on this thread, the one
 //!   before restored on drop; [`device_count`] and [`memory`], the devices

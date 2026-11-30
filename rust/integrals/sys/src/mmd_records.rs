@@ -1,4 +1,4 @@
-//! The primitive-pair records on the v0.0.4 layer: one class's records
+//! The primitive-pair records on the step layer: one class's records
 //! through [`fb_mmd_records`] over `fb_core_gpu::device`'s stream and slices
 //! ([`mmd_records`]), and each record's dressed Schwarz bound through
 //! [`fb_ordered_pair_bound`] ([`record_bound`]).

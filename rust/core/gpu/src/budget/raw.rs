@@ -126,7 +126,7 @@ impl Drop for RawBuf {
 /// Ask for huge pages under a fresh heap slab, before its pages are
 /// touched. On the VM the glycine runs used, touching gly10's 7.3 GiB B
 /// took 7.6 s at 4 KiB a page and 5.3 s with huge pages; on bare metal 2.7
-/// s and 0.5 s (the prototype's `examples/touch_probe.rs`). Advice only:
+/// s and 0.5 s, by a one-off touch probe. Advice only:
 /// where the kernel gives none the slab is touched a small page at a time.
 pub(crate) fn huge_pages(ptr: *mut u8, bytes: usize) {
     #[cfg(target_os = "linux")]

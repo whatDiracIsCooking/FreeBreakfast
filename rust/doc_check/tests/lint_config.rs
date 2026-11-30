@@ -14,8 +14,8 @@
 //! - **Device, pinned and budgeted heap memory are allocated only in
 //!   `mem_budget`** (`docs/memory.md`, "The budget"), and **a task has no
 //!   internal host sync** (`docs/programming_model.md`, "Granularity"):
-//!   `rust/clippy.toml` bans the raw `wwr-sys` allocators and the v0.0.4
-//!   layer's syncs ([`WORKSPACE_BANS`]), each allowed site an `allow` with
+//!   `rust/clippy.toml` bans the raw `wwr-sys` allocators and the
+//!   step layer's syncs ([`WORKSPACE_BANS`]), each allowed site an `allow` with
 //!   its reason.
 //! - **Every banned path names an item**, since clippy drops an entry
 //!   whose path resolves to nothing without a word, so a crate renamed

@@ -7,8 +7,8 @@
 //! `CARGO_TARGET_TMPDIR`, its products in `--output out` there.
 //!
 //! **The bars, by analysis, one run, each the steps' own test's.** S:
-//! `max |S - S_ref| <= 1e-12 max |S_ref|` against the old path's recorded
-//! S of the same water (`tests/data/old_path_h2o_s.npy`, `recorded_device.rs`'s
+//! `max |S - S_ref| <= 1e-12 max |S_ref|` against the first Rust path's
+//! recorded S of the same water (`tests/data/old_path_h2o_s.npy`, `recorded_device.rs`'s
 //! bar: the same integrals, a few ulps of the largest). The guess:
 //! bitwise, its `d.npy` against `fb-sad`'s serial density (the same stamps
 //! placed in the same order), and a run loading that file writing the same

@@ -120,7 +120,7 @@ during a call was 0.
 
 **Outcome, 2026-11-24:** neither the ring nor a handle per step. The decision
 is one handle set per card under one lock, held for a step's whole run, with a
-fixed 128 MiB BLAS workspace (`rust/docs/gpu_layer.md`, "The v0.0.4 runtime", "One handle set per
+fixed 128 MiB BLAS workspace (`rust/docs/gpu_layer.md`, "The runtime", "One handle set per
 GPU, under its lock"). The overlap the ring would buy, between library-using
 steps the DAG leaves unordered on one card, is worth little when heavy steps
 fill the card on their own. The points below still apply to that design: the

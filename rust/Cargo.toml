@@ -63,7 +63,7 @@ libm = "0.2.16"
 # submit their tasks to it (docs/programming_model.md, "CPU workers"); no
 # other member names it.
 rayon = "1.12"
-# The executor of the v0.0.4 layer (docs/programming_model.md, "Steps on
+# The executor of the step layer (docs/programming_model.md, "Steps on
 # rustflow"). Unpublished, so a git dependency pinned by its full commit,
 # here alone; a prototype under experimental/rust/, a workspace of its own,
 # names the same rev (docs/testing.md, "What runs when"). fb-core-gpu is

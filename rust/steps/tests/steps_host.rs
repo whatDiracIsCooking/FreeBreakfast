@@ -1,6 +1,7 @@
 //! The MainBus and the steps' budget with no device (tier 3): setup's
-//! counts on gly10 in cc-pVDZ / cc-pVDZ-JKFIT against the prototype's,
-//! the dry budget's exact bytes from them, the orthogonalizer's scratch
+//! counts on gly10 in cc-pVDZ / cc-pVDZ-JKFIT as measured
+//! (`docs/programming_model.md`, "What the chain measured"), the dry
+//! budget's exact bytes from them, the orthogonalizer's scratch
 //! apart from every step unordered with it, the config's refusals (an
 //! unknown key, an impossible multiplicity and a value of an optional
 //! table out of range naming the file and the

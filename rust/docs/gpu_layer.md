@@ -223,12 +223,12 @@ sticky and a sticky fault stops everything after it anyway.
 on a stream of a device that is not current fails at the runtime. The
 wrapper does not check, because it cannot without a runtime call of its
 own; `fb_core_gpu::device`'s `Stream`, `Event` and `GpuResources` make their
-device current around every call ("The v0.0.4 runtime"), and a safe launch
+device current around every call ("The runtime"), and a safe launch
 takes that stream.
 
 **Library calls go straight from Rust through `wwr-sys`.** BLAS, the
 solvers, the collectives: WarpWraps' C ABI already covers them, and the
-v0.0.4 layer's `fb_core_gpu::device::GpuResources` calls them that way.
+step layer's `fb_core_gpu::device::GpuResources` calls them that way.
 Only this tree's own kernels need a C++ wrapper.
 
 **The library's triangular solves are not called.** rocBLAS's `trsm`
@@ -253,7 +253,7 @@ inside a `run`; its stream is set once, at creation, and its BLAS workspace,
 which cuBLAS and hipBLAS would otherwise allocate for themselves, is a
 `DeviceBuf` the final node allocates and binds once, kept until the handles
 are destroyed, so a run allocates nothing through a library either
-([`memory.md`](memory.md), "The budget"; "The v0.0.4 runtime" below). A
+([`memory.md`](memory.md), "The budget"; "The runtime" below). A
 step that changes a handle's state (its pointer mode) sets it back before
 it releases the guard.
 
@@ -549,14 +549,14 @@ bindings: that crate is already allowed `unsafe`, and none is published, so
 the usual split of a `-sys` crate from its safe one buys nothing, with one
 exception. The recipes' safe calls are `fb_core_gpu::device::GpuResources`'
 methods, over `fb-recipes-sys`'s bindings, because they take the guard's
-stream and handles ("The v0.0.4 runtime"); `fb-recipes-sys` keeps the
+stream and handles ("The runtime"); `fb-recipes-sys` keeps the
 `links` key, so a change to the kernels still selects both. A type that
 carries what a kernel trusts lives in the crate whose call makes it,
 since a type is unforgeable only inside the crate that defines it.
 
-## The v0.0.4 runtime
+## The runtime
 
-The v0.0.4 layer ([`programming_model.md`](programming_model.md), "Steps
+The step layer ([`programming_model.md`](programming_model.md), "Steps
 on rustflow"; [`memory.md`](memory.md), "The budget") runs on the layer
 above. Its runtime is `fb_core_gpu::device`, written over `wwr-sys`, the
 recipes kernels' raw `extern` declarations (`fb-recipes-sys`'s generated

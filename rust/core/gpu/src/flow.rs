@@ -1,11 +1,10 @@
-//! `core::flow`: the v0.0.4 layer's steps, the slots that hold their
+//! `core::flow`: the step layer's steps, the slots that hold their
 //! `Output`s, the View a step's `run` reads through, and the one step DAG
 //! built twice on rustflow, once calling each step's `mem_budget` and once
 //! its `run` (`docs/programming_model.md`, "Steps on rustflow").
 //!
-//! Ported from the v0.0.4 prototype's `src/flow.rs` and `flow_tuples.rs`,
-//! with the prototype's acquire and release, which
-//! sat on its `MainBus`, moved here as the one step wrapper.
+//! A step's acquire and release are the one step wrapper, here rather than
+//! on the `MainBus`.
 //!
 //! - [`Step`]: one config table, one slot, `mem_budget` and `run`;
 //!   [`Slot`], its `Output` behind a lock used plainly, and its

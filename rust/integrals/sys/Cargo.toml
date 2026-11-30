@@ -1,6 +1,6 @@
 [package]
 name = "fb-integrals-sys"
-description = "integrals' launch wrappers: FFI bindings over libfb_integrals_kernels.so, and the v0.0.4 safe calls over them"
+description = "integrals' launch wrappers: FFI bindings over libfb_integrals_kernels.so, and the step layer's safe calls over them"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -11,8 +11,8 @@ workspace = true
 
 [dependencies]
 contracts.workspace = true
-# The v0.0.4 layer's stream and slices, which every safe call takes
-# (docs/gpu_layer.md, "The v0.0.4 runtime"), and the budget's device and
+# The step layer's stream and slices, which every safe call takes
+# (docs/gpu_layer.md, "The runtime"), and the budget's device and
 # pinned buffers the calls' tests use.
 fb-core-gpu.workspace = true
 fb-core.workspace = true

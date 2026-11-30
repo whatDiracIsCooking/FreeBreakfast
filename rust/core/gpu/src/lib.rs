@@ -1,4 +1,4 @@
-//! `core/gpu`: the core that links the wwr library, the v0.0.4 layer's
+//! `core/gpu`: the core that links the wwr library, the step layer's
 //! three parts, each a module, each on the one before it. `fb-core` is the
 //! core that links nothing, and depends on no part of this crate
 //! (`docs/testing.md`, "Selection: the workspace graph is the selection

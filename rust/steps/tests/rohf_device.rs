@@ -8,7 +8,7 @@
 //! the reader's, so the run's coordinates are the reference's to a few
 //! ulp.
 //!
-//! **The bars, by analysis, one run, the old path's.** The energy:
+//! **The bars, by analysis, one run.** The energy:
 //! `|E - E_ref| <= 1e-9` hartree. The ROHF energy is stationary in the
 //! rotations between occupation classes, which the residual measures, so
 //! the convergence error is second order in `‖e‖ < 1e-7`; what is left is
