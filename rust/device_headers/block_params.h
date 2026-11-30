@@ -3,11 +3,11 @@
 /// the block limit kMaxThreads and the warps-per-block concept NumWarps, for
 /// device code.
 ///
-/// Forked from src/core/kernel/block_params.h and trimmed to what rust/'s
-/// launch wrappers use: kWarpSize, kFourWarps, kMaxThreads and NumWarps,
-/// their definitions unchanged. Rust never sees any of it:
-/// the launch shape stays with the kernel (rust/docs/gpu_layer.md, "Launch
-/// shape and dispatch").
+/// Forked from cpp-final:src/core/kernel/block_params.h and trimmed to what
+/// rust/'s launch wrappers use: kWarpSize, kFourWarps, kMaxThreads and
+/// NumWarps, their definitions unchanged. Rust never sees any of it: the launch
+/// shape stays with the kernel (rust/docs/gpu_layer.md, "Launch shape and
+/// dispatch").
 ///
 /// WWR_WARP_SIZE is the configure-time constant wwr::device puts on the
 /// command line (-DWWR_WARP_SIZE=32, or 64 for a CDNA build).

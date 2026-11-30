@@ -17,7 +17,7 @@
 // S-orthonormal orbital sum to one over the atoms, so raising them to a power
 // and summing rewards putting each orbital's weight on few atoms.
 //
-// Forked from src/localization/pipek_mezey/pipek_mezey_kernels.cu: the
+// Forked from cpp-final:src/localization/pipek_mezey/pipek_mezey_kernels.cu: the
 // arithmetic and the kernels are unchanged. The launchers are rewritten as
 // pipek_mezey.h's extern "C", enqueue-only launch wrappers
 // (rust/docs/gpu_layer.md, "From bridge to C ABI"): each refuses a count

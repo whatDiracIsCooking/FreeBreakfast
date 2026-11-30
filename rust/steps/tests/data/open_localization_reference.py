@@ -1,6 +1,7 @@
 """The bars of `tests/open_localization_device.rs`: for each case of
-`localization_rohf.json` (the C++ tree's `test/gtest/data/localization/rohf.json`,
-copied byte for byte: PySCF's DF-ROHF, its doubly and singly occupied
+`localization_rohf.json` (the C++ tree's
+`cpp-final:test/gtest/data/localization/rohf.json`, copied byte for byte:
+PySCF's DF-ROHF, its doubly and singly occupied
 spaces each localized by Pipek-Mezey over Mulliken populations) and each
 exponent, how far the tree's localization of its own DF-ROHF may sit from
 that reference, to first order, per unit of the SCF residual it stopped at.

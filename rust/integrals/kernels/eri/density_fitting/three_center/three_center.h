@@ -1,6 +1,6 @@
 /* The DF three-center integrals' fully spherical launch wrapper, its shape
  * the C header forked from
- * src/integrals/eri/density_fitting/three_center/three_center_bridge.h.
+ * cpp-final:src/integrals/eri/density_fitting/three_center/three_center_bridge.h.
  * three_center_launch.cu defines it; fb_integrals.h includes this, and
  * devtools/rust-bindings.py reads it into fb-integrals-sys. Plain C: no
  * templates, no vendor types. */

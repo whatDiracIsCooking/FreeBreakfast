@@ -20,8 +20,8 @@ pub fn cartesian_powers(l: i32) -> Vec<[i32; 3]> {
     out
 }
 
-/// `test/basis/ao_host.cpp`'s ordering case; its counts case is the shell
-/// module's.
+/// `cpp-final:test/basis/ao_host.cpp`'s ordering case; its counts case is the
+/// shell module's.
 #[cfg(test)]
 mod tests {
     use super::*;

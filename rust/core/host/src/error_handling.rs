@@ -1,5 +1,6 @@
-//! `src/core/error_handling` (module `free_breakfast.core.error_handling`):
-//! the error value, the `Result` aliases over it, and the abort tier.
+//! `cpp-final:src/core/error_handling` (module
+//! `free_breakfast.core.error_handling`): the error value, the `Result`
+//! aliases over it, and the abort tier.
 //!
 //! | C++ (`free_breakfast`) | Here |
 //! |---|---|

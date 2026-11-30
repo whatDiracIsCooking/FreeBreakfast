@@ -96,10 +96,10 @@ device code forked with it. Nothing is cut over all at once.
 **The fork has a cost, and it is paid by hand.** The hand-written device
 code a port forks, the launchers and the shared device headers, exists twice, once in each tree, and nothing keeps the two copies
 in step but review: a fix to one is a fix owed to the other, and the PR that
-makes it says so. The emitted units carry no such cost. `tools/emit`'s
-`--out-root` writes the same tree under `rust/` that its default writes for
-the C++ tree, byte for byte, so after a `deps/FelizJueves` bump both are
-emitted again from the one generator. The forked headers are trimmed to
+makes it says so. The emitted units carry no such cost: one generator writes
+both trees, `rust/`'s by default and the C++ tree's under `--out-root`, so
+after a `deps/FelizJueves` bump both are emitted again from it ("Build").
+The forked headers are trimmed to
 what their users include, and a fork's launcher may differ from the C++ one
 on purpose (one workspace for two scratch arrays, refusals of its own); the
 kernels it launches do not. The cost ends with the C++ tree's copy.
@@ -237,7 +237,7 @@ when the order is not a multiple of 128, so no fixed handle workspace
 covers it and a call past it allocates outside the budget; the
 solvers' `potrs` and `getrs` are that trsm underneath. So
 `GpuResources` binds no library `trsm`, and a triangular solve is
-`fb_core_gpu::device::GpuResources::trsm`, the C++ `src/recipes/trsm`: blocked, each
+`fb_core_gpu::device::GpuResources::trsm`, the C++ `cpp-final:src/recipes/trsm`: blocked, each
 diagonal block by a shared-memory kernel of `libfb_recipes_kernels.so`
 and the update between blocks a gemm, with one right-hand side the
 library's `trsv`, which takes no workspace on either backend. It is a
@@ -626,7 +626,7 @@ across the run's GPUs.
 - **Order from one stream to another is a `ForkStream`.** A
   `ForkStream` is a `Stream` and two events on its device, timing
   disabled, with the fork/join protocol of the C++ tree's
-  (`src/core/wwr/fork_stream.cppm`): `fork_from(parent)` records the fork
+  (`cpp-final:src/core/wwr/fork_stream.cppm`): `fork_from(parent)` records the fork
   event on `parent` and makes this stream wait on it, so what is enqueued
   here afterwards runs after everything `parent` held; `record_join()`
   records the join event on this stream; `join_into(parent)` makes
@@ -876,20 +876,22 @@ its `gen/` snapshot "so the PR is reviewable without running anything", and
 FelizJueves' kernels are committed. A reviewer then sees a changed signature
 in the diff.
 
-**The emitted units are emitted again, not copied by hand.** The
-`tools/emit` generators take `--out-root DIR`, which writes the same tree
-under `DIR` that their default writes for the C++ tree, and `rust/` carries
-the families it has forked from such a run, each directory at the same
-relative path. From one generator at one `deps/FelizJueves` they are byte
-for byte the C++ tree's units, so after a bump both trees are emitted again
-([`README.md`](../README.md), "Build and test", has the commands). A
-family the C++ tree does not have ([`design.md`](design.md), "What already
-exists": a kernel the C++ tree lacks too is added to `rust/` alone) has no
-C++ twin to agree with: its generator writes `rust/` alone, by default,
-and its own test emits it again under another root and compares byte for
-byte. The packed three-center integrals' units,
-`tools/emit/packed_three_center_kernels.py`'s (FelizJueves #745's fully
-spherical `ssperi3`), are the one such family.
+**The emitted units are emitted again, not copied by hand.** A bare run of
+a `tools/emit` generator writes exactly the families `rust/` carries from
+it, and nothing else, each under `rust/integrals/kernels/` at the path it
+has under `cpp-final:src/integrals`: the device Boys routine (`one_electron_kernels.py` and `coulomb_kernels.py`, one text), the
+dressed record bound (`exchange_kernels.py`) and the packed three-center
+integrals (`packed_three_center_kernels.py`, FelizJueves #745's fully
+spherical `ssperi3`, which the C++ tree does not have). After a
+`deps/FelizJueves` bump a bare run of each regenerates `rust/`'s copy
+([`README.md`](../README.md), "Build and test", has the commands), and
+`test/pytest/test_emit_defaults.py` runs them in a scratch tree and
+compares what they write with every emitted unit under `rust/`, byte for
+byte, both ways. `--out-root DIR` writes a generator's whole tree under
+`DIR` in that layout, the families `rust/` does not carry yet among them;
+the generators that write only such families (the DF, gradient and Hessian
+ones) have no default and require it. A port that carries a family into
+`rust/` gives its generator a default that writes it.
 
 **FelizJueves can emit part of the wrappers.** Its header already names the
 block a unit was sized for and emits the dispatch table, and for a

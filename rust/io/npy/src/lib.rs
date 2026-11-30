@@ -1,6 +1,6 @@
-//! `src/io/npy` (module `free_breakfast.io.npy`): NumPy's `.npy` binary
-//! array format, both directions, for the slice the tree holds: float64
-//! (`'<f8'`), column-major.
+//! `cpp-final:src/io/npy` (module `free_breakfast.io.npy`): NumPy's `.npy`
+//! binary array format, both directions, for the slice the tree holds:
+//! float64 (`'<f8'`), column-major.
 //!
 //! The format
 //! (<https://numpy.org/doc/stable/reference/generated/numpy.lib.format.html>):

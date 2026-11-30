@@ -1,21 +1,20 @@
 #!/usr/bin/env python3
 """Regenerate the density-fitting kernels under
-src/integrals/eri/density_fitting/{metric,three_center}/kernels/.
+<out-root>/eri/density_fitting/{metric,three_center}/kernels/.
 
 The kernels are FelizJueves's (deps/FelizJueves), emitted here and committed,
 so a build never runs Python. Run this after bumping that submodule:
 
-    tools/emit/df_kernels.py
+    tools/emit/df_kernels.py --out-root <the C++ tree>/src/integrals
 
-`--out-root DIR` writes the same tree under DIR instead of src/integrals/,
-each file at its path relative to src/integrals/. `--family NAME`, which
-may be repeated, writes only the families named; the default writes both.
-rust/ carries neither (its (mu nu|P) is the packed `ssperi3`,
-tools/emit/packed_three_center_kernels.py's; the square `eri3` left it in
-#1725 and the metric, formed on the host, in #2027). The default writes
-src/integrals/ exactly as before. The limits are read from
-src/'s bridge headers whatever the root: they are the tree's, and the rust/
-copy carries none.
+`--out-root DIR` is required: rust/ carries neither family (its (mu nu|P)
+is the packed `ssperi3`, tools/emit/packed_three_center_kernels.py's; the
+square `eri3` left it in #1725 and the metric, formed on the host, in
+#2027), so a bare run has nothing of rust/'s to regenerate. DIR is laid out
+as the C++ tree's src/integrals/ (tag `cpp-final`), and the limits are read
+from the bridge headers under it, which the tool refuses to write without.
+`--family NAME`, which may be repeated, writes only the families named; the
+default writes both.
 
 Two families, one per FelizJueves target, each its module's own directory:
 
@@ -62,7 +61,7 @@ specialization of its family's template, and each directory gets one header,
 `metric.h` or `eri3.h`, every unit includes: the primary, each class's
 declaration and `metric_kernels` / `eri3_kernels`, the table a launcher
 indexes. The device Boys routine the units include is
-src/integrals/shared/eval_boys.h, written by the one-electron and Coulomb
+shared/eval_boys.h, written by the one-electron and Coulomb
 tools; this one writes nothing there.
 
 FelizJueves needs only the standard library to import, so this needs no
@@ -99,13 +98,10 @@ AUX_MAX_L = 6
 # takes one.
 ARCH = "sm_86"
 
-# Relative to the output root, src/integrals/ unless --out-root says
-# otherwise.
+# Relative to the output root, as are the bridge headers.
 OUT = Path("eri/density_fitting")
-# Always src/'s (module docstring).
-BRIDGES = ROOT / "src/integrals" / OUT
-METRIC_BRIDGE = BRIDGES / "metric/metric_bridge.h"
-THREE_CENTER_BRIDGE = BRIDGES / "three_center/three_center_bridge.h"
+METRIC_BRIDGE = OUT / "metric/metric_bridge.h"
+THREE_CENTER_BRIDGE = OUT / "three_center/three_center_bridge.h"
 
 # The record vectors (module docstring).
 AUX_AXES = {"A": ("a_x", "a_y", "a_z")}
@@ -155,20 +151,19 @@ def main() -> int:
     parser.add_argument(
         "--out-root",
         type=Path,
-        default=ROOT / "src/integrals",
-        help="the directory written in place of src/integrals/ (default: it)",
+        required=True,
+        help="the directory to write, laid out as the C++ tree's src/integrals/",
     )
     parser.add_argument(
         "--family",
         action="append",
         choices=list(FAMILIES),
-        help="write only this family, repeatable (default: every family); "
-        "rust/integrals/kernels carries metric alone",
+        help="write only this family, repeatable (default: every family)",
     )
     args = parser.parse_args()
     root = args.out_root.resolve()
     wanted = args.family or list(FAMILIES)
-    check_limits()
+    check_limits(root)
     arch = by_name(ARCH)
     for family, (directory, classes_of, build) in FAMILIES.items():
         if family not in wanted:
@@ -185,22 +180,25 @@ def main() -> int:
     return 0
 
 
-def check_limits() -> None:
-    """Refuse a ladder the bridge headers' limits disagree with."""
+def check_limits(root: Path) -> None:
+    """Refuse a ladder the bridge headers under `root` disagree with."""
     wanted = {
         (METRIC_BRIDGE, "kMetricMaxMomentum"): AUX_MAX_L,
         (THREE_CENTER_BRIDGE, "kThreeCenterMaxMomentum"): MAX_L,
         (THREE_CENTER_BRIDGE, "kThreeCenterAuxMaxMomentum"): AUX_MAX_L,
     }
-    for (path, name), value in wanted.items():
+    for (rel, name), value in wanted.items():
+        path = root / rel
+        if not path.is_file():
+            sys.exit(f"{path}: no bridge header to read {name} from")
         match = re.search(
             rf"inline constexpr int32_t {name} = (\d+);", path.read_text()
         )
         if match is None:
-            sys.exit(f"{path.relative_to(ROOT)}: no {name}")
+            sys.exit(f"{path}: no {name}")
         if int(match.group(1)) != value:
             sys.exit(
-                f"{path.relative_to(ROOT)}: {name} = {match.group(1)}, but this "
+                f"{path}: {name} = {match.group(1)}, but this "
                 f"tool writes its ladder through {value}"
             )
 

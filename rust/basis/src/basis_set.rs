@@ -232,8 +232,8 @@ pub fn spherical_transform_matrix(basis: &BasisSet, u: &mut [f64]) {
     }
 }
 
-/// `test/basis/basis_set_host.cpp`, one test per case, each named after it,
-/// and the acceptance check on a basis through f. The abort cases are
+/// `cpp-final:test/basis/basis_set_host.cpp`, one test per case, each named
+/// after it, and the acceptance check on a basis through f. The abort cases are
 /// `tests/basis_abort.rs`.
 #[cfg(test)]
 mod tests {

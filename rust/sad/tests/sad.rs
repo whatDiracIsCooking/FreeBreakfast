@@ -1,11 +1,9 @@
-//! `test/sad/sad_host.cpp`, tier 3, one test per case of its serial form,
-//! each named after it, plus the refusals the C++ leaves
-//! untested and a lookup standing in for an SCF that would fail.
+//! `cpp-final:test/sad/sad_host.cpp`, tier 3, one test per case of its serial
+//! form, each named after it, plus the refusals the C++ leaves untested and a
+//! lookup standing in for an SCF that would fail.
 //!
-//! The PySCF reference is read from where the C++ test reads it,
-//! `test/sad/data/atomic_scf.json` (its README there has the format and the
-//! command that writes it), not copied: one file, so the two trees cannot
-//! hold different references.
+//! The PySCF reference is `tests/data/atomic_scf.json` (its README there has
+//! the format and the command that writes it).
 //!
 //! The bar against PySCF is the C++ test's, fixed by analysis: 1e-7 per
 //! density element, the density's error at an SCF converged to 1e-9 in the
@@ -35,8 +33,7 @@ const fn at(x: f64, y: f64, z: f64) -> Double3 {
 /// The reference file, read once per binary: every case that wants a basis
 /// shares it.
 static REFERENCE: LazyLock<Value> = LazyLock::new(|| {
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test/sad/data/atomic_scf.json");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/atomic_scf.json");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     serde_json::from_str(&text).unwrap()
 });

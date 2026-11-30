@@ -2,10 +2,11 @@
 // map of the eigenvalues to Λ^(-1/2). One source for both backends -- nvcc
 // under CUDA, clang -x hip under HIP.
 //
-// Forked from src/recipes/orthogonalize/inverse_sqrt.cu: the element map is
-// unchanged but for an optional device factor on the floor, and the launcher is
-// rewritten as fb_inverse_sqrt, inverse_sqrt.h's extern "C", enqueue-only launch
-// wrapper, double only (rust/docs/gpu_layer.md, "Layering"). The C++ runs the map through wwr's parallel_for, which returns
+// Forked from cpp-final:src/recipes/orthogonalize/inverse_sqrt.cu: the element
+// map is unchanged but for an optional device factor on the floor, and the
+// launcher is rewritten as fb_inverse_sqrt, inverse_sqrt.h's extern "C",
+// enqueue-only launch wrapper, double only (rust/docs/gpu_layer.md,
+// "Layering"). The C++ runs the map through wwr's parallel_for, which returns
 // the vendor's wwrError_t and consumes the launch error itself; here the same
 // index-per-thread launch, four warps a block, is written out, so the status is
 // the C ABI's wwr_get_last_error() and no vendor code crosses.

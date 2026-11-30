@@ -1,5 +1,5 @@
-//! `src/core/types` (module `free_breakfast.core.types`): the point in space
-//! that `atom`, `molecule` and `basis` share.
+//! `cpp-final:src/core/types` (module `free_breakfast.core.types`): the point
+//! in space that `atom`, `molecule` and `basis` share.
 //!
 //! Only what those modules, `io/xyz` and `io/basis` name is ported; the rest
 //! waits for the module that first needs it.

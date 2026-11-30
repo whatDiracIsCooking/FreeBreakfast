@@ -1,5 +1,5 @@
-//! `src/basis` (module `free_breakfast.basis`): the description of a
-//! Gaussian basis, the data an integral engine consumes. It evaluates no
+//! `cpp-final:src/basis` (module `free_breakfast.basis`): the description of
+//! a Gaussian basis, the data an integral engine consumes. It evaluates no
 //! integrals.
 //!
 //! Everything is in atomic units: shell centers in bohr, primitive exponents
@@ -80,8 +80,8 @@ pub use shell::{MAX_ANGULAR_MOMENTUM, Primitive, Shell, function_count_cart, fun
 pub use shell_stamp::ShellStamp;
 pub use solid_harmonics::{HarmonicTerm, SolidHarmonics, to_spherical};
 
-/// `test/basis/gaussian_moments.h`: the closed-form Gaussian-moment algebra
-/// the harmonics and basis-set cases check against, written out
+/// `cpp-final:test/basis/gaussian_moments.h`: the closed-form Gaussian-moment
+/// algebra the harmonics and basis-set cases check against, written out
 /// independently of the crate's own.
 #[cfg(test)]
 mod moments {

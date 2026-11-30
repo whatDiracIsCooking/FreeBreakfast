@@ -1,5 +1,5 @@
-//! `test/io/npy_host.cpp`, one test per case, each named after it, and the
-//! SAD stamps of `data/sad/STO-3G/` read and written back.
+//! `cpp-final:test/io/npy_host.cpp`, one test per case, each named after it,
+//! and the SAD stamps of `data/sad/STO-3G/` read and written back.
 //!
 //! An integration test rather than unit tests, for `CARGO_TARGET_TMPDIR`,
 //! the scratch directory the disk cases write into.

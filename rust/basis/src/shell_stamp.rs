@@ -102,8 +102,8 @@ impl ShellStamp {
     }
 }
 
-/// `test/basis/shell_stamp_host.cpp`, one test per case, each named after
-/// it. The abort case is `tests/basis_abort.rs`.
+/// `cpp-final:test/basis/shell_stamp_host.cpp`, one test per case, each named
+/// after it. The abort case is `tests/basis_abort.rs`.
 #[cfg(test)]
 mod tests {
     use super::*;

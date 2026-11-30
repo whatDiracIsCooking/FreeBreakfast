@@ -2,8 +2,8 @@
 /// @brief The trivially-copyable functor concept device code constrains its
 /// fold ops with.
 ///
-/// Forked from src/core/kernel/device_functor.h and trimmed to what rust/'s
-/// launch wrappers use: DeviceFunctor, its definition unchanged.
+/// Forked from cpp-final:src/core/kernel/device_functor.h and trimmed to what
+/// rust/'s launch wrappers use: DeviceFunctor, its definition unchanged.
 /// IdentityFunctor comes back with the first wrapper that names it.
 ///
 /// DeviceFunctor names the host-checkable half of a device functor's contract:

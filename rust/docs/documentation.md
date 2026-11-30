@@ -9,8 +9,8 @@ doc example compiles, a diagram is emitted from the structure it draws, an
 equation names the line of the paper it transcribes, and a reference is one
 entry that every citation keys into.
 
-The C++ tree already has most of the habits. Every directory under `src/`
-carries a README and the root README links them; the theory lives in two
+The C++ tree already has most of the habits. Every directory under its
+`src/` (`cpp-final:src`) carries a README and the root README links them; the theory lives in two
 LaTeX documents (`docs/nevpt2/nevpt2.tex`, `docs/hessian/hessian.tex`) whose
 labelled equations the READMEs cite by label; the NEVPT2 code cites Park 2019
 by equation number; two Python checkers hold `docs/style.md`'s rules, and a
@@ -80,7 +80,7 @@ are tier 3 and run on every PR with the other device-free tiers
 to be worth running is an integration test, not an example.
 
 **No README beside a module.** The C++ tree has a README in every directory
-under `src/`, 152 of them, beside the Doxygen comments, because Doxygen is not
+under its `src/`, 152 of them, beside the Doxygen comments, because Doxygen is not
 built and the README is what a reader finds. rustdoc renders the module doc
 comment, so a `README.md` beside a module would be a second copy of the same
 spec, and the two would drift. The crate has one README, its front page, and
@@ -213,9 +213,9 @@ reference that nothing cites is as stale as a comment that nothing matches.
 
 The reader who runs the binary reads none of the above. They read the
 configuration reference and the examples. In the C++ tree the reference is
-`src/pipeline/config/README.md`, 772 lines kept by hand against the TOML the
+`cpp-final:src/pipeline/config/README.md`, 772 lines kept by hand against the TOML the
 parser accepts, and `examples/` holds one config per step family, three of
-which `test/examples/` runs through the binary.
+which `cpp-final:test/examples/` runs through the binary.
 
 **The reference is emitted from the config type.** The rebuild's config is a
 serde type, so each key's documentation is the field's doc comment, with its

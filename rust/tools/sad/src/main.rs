@@ -6,10 +6,10 @@
 //! free-breakfast-sad-stamps <repo>/data (<basis>... | --all)
 //! ```
 //!
-//! The generator behind the baked stamps `fb-io-sad` compiles in, and the
-//! C++ tree's `src/io/sad` too: while both trees exist the committed stamps
-//! are one set, and either generator reproduces them byte for byte. It runs
-//! exactly the computation the guess would run at runtime: the compiled-in
+//! The generator behind the baked stamps `fb-io-sad` compiles in, and the C++
+//! tree's `cpp-final:src/io/sad` too: while both trees exist the committed
+//! stamps are one set, and either generator reproduces them byte for byte. It
+//! runs exactly the computation the guess would run at runtime: the compiled-in
 //! basis through `resolve_basis`, its primitives normalized as the BasisSet
 //! step normalizes them, the atom's shells alone at the origin, and
 //! `fb_sad::sad_density` over them with no lookup. It links `fb-sad` and not

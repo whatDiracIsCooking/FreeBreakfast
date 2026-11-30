@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the reference data free_breakfast.sad's tests read.
+"""Write the reference data fb-sad's tests read (rust/sad).
 
 For each (basis, element) below, PySCF's spherically averaged atomic RHF
 (`pyscf.scf.atom_hf.AtomSphAverageRHF`, the atomic SCF behind PySCF's own SAD
@@ -9,16 +9,16 @@ density is the same for every m and zero between different m), over PySCF's
 unit-normalised spherical AOs. The energy is recorded too, for a reader; no
 test compares it. The basis is written in Basis Set Exchange JSON form, raw
 coefficients over primitive-normalised Gaussians, so the tests read it with
-free_breakfast.io.basis exactly as a production run would.
+fb-io-basis exactly as a production run would.
 
 Every element is one whose per-l electron counts in PySCF's
-NRSRHF_CONFIGURATION equal the plain Madelung fill free_breakfast.sad uses; the
+NRSRHF_CONFIGURATION equal the plain Madelung fill fb_sad uses; the
 two differ from Sc onwards for some transition metals and lanthanides, where a
 comparison would test the configuration table rather than the SCF.
 
     uv run --group tools tools/emit/sad_reference.py
 
-writes test/sad/data/atomic_scf.json. Re-run it to regenerate; the file
+writes rust/sad/tests/data/atomic_scf.json. Re-run it to regenerate; the file
 is never hand-edited.
 """
 
@@ -42,8 +42,9 @@ CASES: dict[str, list[str]] = {
 
 OUT = (
     pathlib.Path(__file__).resolve().parents[2]
-    / "test"
+    / "rust"
     / "sad"
+    / "tests"
     / "data"
     / "atomic_scf.json"
 )

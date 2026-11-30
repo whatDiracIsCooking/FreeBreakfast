@@ -1,5 +1,5 @@
-//! `test/io/sad_host.cpp`'s fast cases, one test per case, each named after
-//! it, and the configure check the C++ build makes by construction: every
+//! `cpp-final:test/io/sad_host.cpp`'s fast cases, one test per case, each named
+//! after it, and the configure check the C++ build makes by construction: every
 //! `data/sad/` directory names a compiled-in basis set. Unit tests, so the
 //! table stays private.
 //!

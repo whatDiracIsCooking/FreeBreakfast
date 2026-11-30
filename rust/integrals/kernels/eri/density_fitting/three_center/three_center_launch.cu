@@ -4,23 +4,23 @@
 // for both backends -- nvcc under CUDA, clang -x hip under HIP.
 //
 // Its shape is forked from
-// src/integrals/eri/density_fitting/three_center/three_center_launch.cu's
+// cpp-final:src/integrals/eri/density_fitting/three_center/three_center_launch.cu's
 // square launcher, rewritten as three_center.h's extern "C", enqueue-only
-// launch wrapper (rust/docs/gpu_layer.md, "Layering"), its refusals split
-// into FB_LAUNCH_INVALID_ARGUMENT and FB_LAUNCH_UNSUPPORTED ("Statuses"), and
-// the 32-bit extent the kernels index by refused rather than assumed. The
-// bra records are read in place, from the class's own record rows
-// (fb_primitive_pair_class_view), where the C++ launcher takes them packed
-// into one staging buffer. The square kernels, eri3<la, lb, lP>, their
-// launcher and the symmetrization are not carried (#1725), nor the packed
-// spherical-aux speri3<la, lb, lP>, which nothing called. The generated
-// kernels are sources of this library of their own (spherical/kernels/),
-// each one explicit specialization of the kernel template `ssperi3`.
-// spherical/kernels/ssperi3.h declares the template, every specialization
-// and ssperi3_kernels, their [la][lb][lP] table, nullptr where la > lb (only
-// la <= lb is emitted), so nothing here names a class: a class the table
-// names but no unit defines fails to link. Launching a specialization another
-// TU defines wants relocatable device code under nvcc (CMakeLists.txt).
+// launch wrapper (rust/docs/gpu_layer.md, "Layering"), its refusals split into
+// FB_LAUNCH_INVALID_ARGUMENT and FB_LAUNCH_UNSUPPORTED ("Statuses"), and the
+// 32-bit extent the kernels index by refused rather than assumed. The bra
+// records are read in place, from the class's own record rows
+// (fb_primitive_pair_class_view), where the C++ launcher takes them packed into
+// one staging buffer. The square kernels, eri3<la, lb, lP>, their launcher and
+// the symmetrization are not carried (#1725), nor the packed spherical-aux
+// speri3<la, lb, lP>, which nothing called. The generated kernels are sources
+// of this library of their own (spherical/kernels/), each one explicit
+// specialization of the kernel template `ssperi3`. spherical/kernels/ssperi3.h
+// declares the template, every specialization and ssperi3_kernels, their
+// [la][lb][lP] table, nullptr where la > lb (only la <= lb is emitted), so
+// nothing here names a class: a class the table names but no unit defines fails
+// to link. Launching a specialization another TU defines wants relocatable
+// device code under nvcc (CMakeLists.txt).
 
 // Standard headers, and ours (which include only standard headers), before the
 // wwr headers below: under HIP the vendor runtime header they pull in must not

@@ -1,5 +1,5 @@
-//! `src/atom` (module `free_breakfast.atom`): the chemical element and one
-//! atom positioned in space.
+//! `cpp-final:src/atom` (module `free_breakfast.atom`): the chemical element
+//! and one atom positioned in space.
 //!
 //! | C++ (`free_breakfast`) | Here |
 //! |---|---|
@@ -163,7 +163,7 @@ const _: () = assert!(Element::from_symbol("Og") as u8 == Element::Og as u8);
 const _: () = assert!(Element::Sentinel.symbol().is_empty());
 const _: () = assert!(Element::from_symbol("") as u8 == Element::Sentinel as u8);
 
-/// `test/atom/atom_host.cpp`, one test per case, each named after it.
+/// `cpp-final:test/atom/atom_host.cpp`, one test per case, each named after it.
 #[cfg(test)]
 mod tests {
     use super::{Atom, Element};

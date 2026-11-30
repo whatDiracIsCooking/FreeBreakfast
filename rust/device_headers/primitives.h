@@ -2,17 +2,17 @@
 /// @brief Integer rounding and a few element-wise functions in
 /// free_breakfast::math, written once for host and device code.
 ///
-/// Forked from src/core/primitives/primitives.h and trimmed to what rust/'s
-/// launch wrappers use: idivup, pow, fma, sqrt, sin, cos and atan2. The other
-/// element-wise functions, the combinatorics and align_up come back with the
-/// first wrapper that names them; the host side's are Rust's own
+/// Forked from cpp-final:src/core/primitives/primitives.h and trimmed to what
+/// rust/'s launch wrappers use: idivup, pow, fma, sqrt, sin, cos and atan2. The
+/// other element-wise functions, the combinatorics and align_up come back with
+/// the first wrapper that names them; the host side's are Rust's own
 /// (fb_core::primitives).
 ///
-/// The element-wise functions call the C math library's global names, as src/'s do: both
-/// vendors declare them __host__ __device__, so in a device pass they resolve
-/// to the vendor's device implementation. Each accepts exactly float or
-/// double, dispatching to the f-suffixed name for float, so an int argument
-/// is rejected rather than promoted.
+/// The element-wise functions call the C math library's global names, as the
+/// C++ tree's do: both vendors declare them __host__ __device__, so in a device
+/// pass they resolve to the vendor's device implementation. Each accepts
+/// exactly float or double, dispatching to the f-suffixed name for float, so an
+/// int argument is rejected rather than promoted.
 
 #pragma once
 
@@ -43,10 +43,10 @@ namespace free_breakfast::math {
 /// cover @p a
 ///
 /// Assumes non-negative operands; undefined for @p b == 0. The quotient plus
-/// one for a remainder, rather than src/'s (a + b - 1) / b: the same value
-/// wherever that one does not overflow, and none near the top of T's range.
-/// It also keeps devtools/check-ceil-div.py, which exempts src/'s copy alone,
-/// meaning what it says here.
+/// one for a remainder, rather than the C++ tree's (a + b - 1) / b: the same
+/// value wherever that one does not overflow, and none near the top of T's
+/// range. It also keeps devtools/check-ceil-div.py, which exempts the C++
+/// tree's copy alone, meaning what it says here.
 template <std::integral T>
 [[nodiscard]] FBF_HOST_DEVICE constexpr T idivup(const T a, const T b) {
   return static_cast<T>(a / b + (a % b != 0 ? 1 : 0));

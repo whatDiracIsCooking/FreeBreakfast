@@ -1,5 +1,5 @@
 //! The Boys function `F_n(x) = ∫₀¹ t^(2n) exp(-x t²) dt` on the host: the
-//! C++ tree's `eval_boys` (`src/integrals/shared/eval_boys.h`) with its
+//! C++ tree's `eval_boys` (`cpp-final:src/integrals/shared/eval_boys.h`) with its
 //! coefficients, which every host Coulomb integral starts from. The host DF
 //! metric (`df_metric`) and the host nuclear attraction (`v_potential_en`)
 //! call it, and nothing outside this crate does; it is plain Rust, with no
@@ -24,7 +24,7 @@ const ERF_IS_ONE_FROM: f64 = 36.0;
 
 /// The Boys function `F_n(x) = ∫₀¹ t^(2n) exp(-x t²) dt` for every
 /// `n < f.len()`, written into `f`: the C++ tree's `eval_boys`
-/// (`src/integrals/shared/eval_boys.h`), with its coefficients.
+/// (`cpp-final:src/integrals/shared/eval_boys.h`), with its coefficients.
 ///
 /// With `M` the highest order asked for: from `x = M + 8` on,
 /// `F_0 = sqrt(pi / x) erf(sqrt(x)) / 2` (the `erf` skipped from `x = 36`,

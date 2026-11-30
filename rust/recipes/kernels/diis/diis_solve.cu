@@ -2,13 +2,14 @@
 // block's shared memory. One source for both backends -- nvcc under CUDA,
 // clang -x hip under HIP.
 //
-// Forked from src/recipes/diis/diis_solve.cu. The kernel is unchanged. The
-// launcher is rewritten as diis_solve.h's extern "C", enqueue-only launch
-// wrapper (rust/docs/gpu_layer.md, "From bridge to C ABI"): the bounds the C++
-// doc comment stated (m in 1..ld, ld below the shared array's order, newest
-// in 0..m-1) and null pointers are refused before anything is enqueued, since
-// an ld past the array would write past the kernel's shared memory, and the
-// status is the C ABI's wwr_get_last_error(), so no vendor code crosses.
+// Forked from cpp-final:src/recipes/diis/diis_solve.cu. The kernel is
+// unchanged. The launcher is rewritten as diis_solve.h's extern "C",
+// enqueue-only launch wrapper (rust/docs/gpu_layer.md, "From bridge to C ABI"):
+// the bounds the C++ doc comment stated (m in 1..ld, ld below the shared
+// array's order, newest in 0..m-1) and null pointers are refused before
+// anything is enqueued, since an ld past the array would write past the
+// kernel's shared memory, and the status is the C ABI's wwr_get_last_error(),
+// so no vendor code crosses.
 
 // Standard headers, and ours (which include only standard headers), before the
 // wwr headers below: under HIP the vendor runtime header they pull in must not

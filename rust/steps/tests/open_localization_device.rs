@@ -4,7 +4,7 @@
 //! from the SAD guess, against PySCF's localization of the same spaces of
 //! its DF-ROHF over the same documents and geometry:
 //! `tests/data/localization_rohf.json`, the C++ tree's
-//! `test/gtest/data/localization/rohf.json` copied byte for byte, its
+//! `cpp-final:test/gtest/data/localization/rohf.json` copied byte for byte, its
 //! provenance inside (PySCF 2.14.0, `tools/emit/localization_reference.py`:
 //! the SCF at `conv_tol` 1e-12 and `conv_tol_grad` 1e-9, internally
 //! stable; each space's Pipek-Mezey at `conv_tol` 1e-12, alternated with

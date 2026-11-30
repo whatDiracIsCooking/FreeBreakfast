@@ -423,7 +423,7 @@ unbatched case is the batched one with a single batch on a single GPU.
   setup.** No such step is built; the rule is for the first. AVAS's
   active space is bounded by its labels: at most twice the MINAO
   functions they name, capped by `avas_max_ncas`, as
-  `src/pipeline/shape`'s `largest_active_space` does, and the CI is sized
+  `cpp-final:src/pipeline/shape`'s `largest_active_space` does, and the CI is sized
   at the largest determinant count at or under that bound. A run that
   selects past the bound fails, as a `Result` naming the count it wanted;
   it never truncates, which would change the chemistry unannounced. A

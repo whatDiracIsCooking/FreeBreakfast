@@ -1,7 +1,7 @@
-//! `:diis`: Pulay DIIS on the host, over flat vectors. `src/recipes/diis`
-//! is the device-resident one; this one holds a few hundred doubles per
-//! iterate. The elimination, the B matrix and the extrapolation run in the
-//! C++ order.
+//! `:diis`: Pulay DIIS on the host, over flat vectors.
+//! `cpp-final:src/recipes/diis` is the device-resident one; this one holds a
+//! few hundred doubles per iterate. The elimination, the B matrix and the
+//! extrapolation run in the C++ order.
 
 use std::collections::VecDeque;
 

@@ -1,4 +1,4 @@
-//! The death tests of `test/basis/`: `BasisShellDeathTest`,
+//! The death tests of `cpp-final:test/basis/`: `BasisShellDeathTest`,
 //! `BasisShellStampDeathTest` and the two `BasisSetDeathTest` cases. Each
 //! abort lands at the caller with a critical line.
 //!

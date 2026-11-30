@@ -2,14 +2,13 @@
 // the other. One source for both backends -- nvcc under CUDA, clang -x hip
 // under HIP.
 //
-// Forked from src/recipes/symmetrize/symmetrize.cu: the mirror's tile kernel
-// is unchanged, and the average's, which had no Rust caller, is not carried.
-// The launcher is rewritten as symmetrize.h's extern "C", enqueue-only launch
-// wrapper
-// (rust/docs/gpu_layer.md, "From bridge to C ABI"): the C++ module's argument
-// checks move into them as refusals, lda is the module's int32_t, widened
-// here, and the status is the C ABI's wwr_get_last_error(), so no vendor code
-// crosses.
+// Forked from cpp-final:src/recipes/symmetrize/symmetrize.cu: the mirror's tile
+// kernel is unchanged, and the average's, which had no Rust caller, is not
+// carried. The launcher is rewritten as symmetrize.h's extern "C", enqueue-only
+// launch wrapper (rust/docs/gpu_layer.md, "From bridge to C ABI"): the C++
+// module's argument checks move into them as refusals, lda is the module's
+// int32_t, widened here, and the status is the C ABI's wwr_get_last_error(), so
+// no vendor code crosses.
 
 // Standard headers, and ours (which include only standard headers), before the
 // wwr headers below: under HIP the vendor runtime header they pull in must not

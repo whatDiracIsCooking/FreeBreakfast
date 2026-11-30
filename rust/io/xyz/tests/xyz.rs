@@ -1,4 +1,4 @@
-//! `test/gtest/io_xyz_gpu.cpp`, with no device, one test per case, each
+//! `cpp-final:test/gtest/io_xyz_gpu.cpp`, with no device, one test per case, each
 //! named after it. A C++ `Molecule` owns its nuclei on the device, so even
 //! a refusal there needs a GPU; an `fb_molecule::Molecule` is host data.
 //!

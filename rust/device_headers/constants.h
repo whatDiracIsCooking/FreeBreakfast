@@ -2,9 +2,9 @@
 /// @brief The mathematical constants rust/'s launch wrappers use, for device
 /// code.
 ///
-/// Forked from src/core/constants/constants.h and trimmed to what they use:
-/// kPi and the typed kHalf, their literals unchanged (kHalf without its
-/// complex specializations, which no wrapper here names). The other
+/// Forked from cpp-final:src/core/constants/constants.h and trimmed to what
+/// they use: kPi and the typed kHalf, their literals unchanged (kHalf without
+/// its complex specializations, which no wrapper here names). The other
 /// constants, the typed literals and their complex specializations come back
 /// with the first wrapper that names them; the host side's are Rust's own
 /// (fb_core::constants). Nothing here crosses the C ABI, so it stays C++

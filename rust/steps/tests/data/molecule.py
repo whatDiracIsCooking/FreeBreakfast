@@ -30,7 +30,7 @@ sys.path.insert(0, str(ROOT))
 
 from tools.atomic_cd.eri_quartet import basis_from_bse  # noqa: E402
 
-# kAngstromPerBohr, src/core/constants/constants.h (CODATA 2018).
+# kAngstromPerBohr, cpp-final:src/core/constants/constants.h (CODATA 2018).
 ANGSTROM_PER_BOHR = 0.529177210903
 
 

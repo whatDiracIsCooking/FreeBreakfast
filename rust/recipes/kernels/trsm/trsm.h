@@ -1,7 +1,7 @@
 /* The triangular solve's diagonal-block launch wrapper: the C header forked
- * from src/recipes/trsm/trsm_bridge.h. trsm.cu defines them; fb_recipes.h
- * includes this, and devtools/rust-bindings.py reads it into fb-recipes-sys.
- * Plain C: no templates, no vendor types. */
+ * from cpp-final:src/recipes/trsm/trsm_bridge.h. trsm.cu defines them;
+ * fb_recipes.h includes this, and devtools/rust-bindings.py reads it into
+ * fb-recipes-sys. Plain C: no templates, no vendor types. */
 #pragma once
 
 #include <stdbool.h>

@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
 """Regenerate the density-fitting Hessian kernels under
-src/integrals/eri/density_fitting/hessian/kernels/.
+<out-root>/eri/density_fitting/hessian/kernels/.
 
 The kernels are FelizJueves's (deps/FelizJueves), emitted here and committed,
 so a build never runs Python. Run this after bumping that submodule:
 
-    tools/emit/df_hessian_kernels.py
+    tools/emit/df_hessian_kernels.py --out-root <the C++ tree>/src/integrals
+
+`--out-root DIR` is required: rust/ carries none of these families yet, so
+a bare run has nothing of rust/'s to regenerate. DIR is laid out as the C++
+tree's src/integrals/ (tag `cpp-final`), whose families rust/ ports from;
+a port that carries one into rust/integrals/kernels/ gives this tool a
+default there, writing that family alone, as tools/emit/exchange_kernels.py
+does for the record bound.
 
 It writes the ladders FelizJueves's `--hess-metric-l 6` and `--hess-eri3-l 3
 --hess-eri3-aux-l 6` do (`emit.__main__.hess_metric_classes` and
@@ -44,7 +51,7 @@ Every [n, 3] record vector is split into three flat arrays
 limits are the energy kernels', read from the bridge headers as that tool
 reads them; hessian/hessian_launch.cu checks the emitted tables against them
 at compile time. The device Boys routine the units include is
-src/integrals/shared/eval_boys.h, written by the one-electron and Coulomb
+shared/eval_boys.h, written by the one-electron and Coulomb
 tools; this one writes nothing there.
 
 FelizJueves needs only the standard library to import, so this needs no
@@ -53,6 +60,7 @@ virtualenv.
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -98,9 +106,18 @@ def d2eri3(cls: tuple[int, int, int]):
 
 
 def main() -> int:
-    check_limits()
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--out-root",
+        type=Path,
+        required=True,
+        help="the directory to write, laid out as the C++ tree's src/integrals/",
+    )
+    root = parser.parse_args().out_root.resolve()
+    out = root / OUT
+    check_limits(root)
     arch = by_name(ARCH)
-    OUT.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     for family, classes, build, options in (
         ("d2metric", hess_metric_classes(AUX_MAX_L), d2metric, {}),
         (
@@ -113,10 +130,10 @@ def main() -> int:
         for cls in classes:
             kernel = build(cls)
             spec = Specialization(family, cls)
-            write(OUT / f"{kernel.name}.cu", gpu.emit(kernel, arch, spec, **options))
+            write(out / f"{kernel.name}.cu", gpu.emit(kernel, arch, spec, **options))
         # Any class's kernel spells the primary: one family, one parameter block.
         write(
-            OUT / spec.header, gpu.emit_template(kernel, arch, spec, classes, **options)
+            out / spec.header, gpu.emit_template(kernel, arch, spec, classes, **options)
         )
     return 0
 
