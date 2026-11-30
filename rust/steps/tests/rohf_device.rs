@@ -37,13 +37,11 @@
 
 mod common;
 
-use std::path::Path;
-
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
-use fb_steps::{Config, EriStep, ScfStep, ScfTable, run};
+use fb_steps::{EriStep, ScfStep, ScfTable, run};
 
-use common::{ANGSTROM_PER_BOHR, ENERGY_BAR};
+use common::{ENERGY_BAR, max_abs, max_abs_difference};
 
 /// The orbital energy bar, hartree.
 const EPSILON_BAR: f64 = 1e-6;
@@ -53,14 +51,12 @@ const DENSITY_BAR: f64 = 1e-12;
 
 /// One case of `df_rohf.json`.
 struct Case {
-    charge: i32,
-    multiplicity: i32,
     n_alpha: usize,
     n_beta: usize,
     energy: f64,
     mo_energies: Vec<f64>,
-    /// Each atom's symbol and position, bohr.
-    atoms: Vec<(String, [f64; 3])>,
+    /// The case as written, for [`common::reference_config`].
+    json: serde_json::Value,
 }
 
 /// The case `name` of `tests/data/df_rohf.json`.
@@ -83,50 +79,19 @@ fn case(name: &str) -> Case {
     };
     let int = |key: &str| case[key].as_i64().unwrap();
     Case {
-        charge: int("charge") as i32,
-        multiplicity: int("multiplicity") as i32,
         n_alpha: int("n_alpha") as usize,
         n_beta: int("n_beta") as usize,
         energy: case["energy"].as_f64().unwrap(),
         mo_energies: numbers(&case["mo_energies"]),
-        atoms: case["atoms"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|a| {
-                let r = numbers(&a["coord"]);
-                (a["symbol"].as_str().unwrap().to_owned(), [r[0], r[1], r[2]])
-            })
-            .collect(),
+        json: case.clone(),
     }
-}
-
-/// The chain's config of `case`: its geometry written to `name.xyz` in
-/// the target's scratch directory, cc-pVDZ over cc-pVDZ-JKFIT, `[scf]` at
-/// its defaults, NaN-filled.
-fn config(name: &str, case: &Case) -> Config {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    let mut xyz = format!("{}\n{name}, Angstrom\n", case.atoms.len());
-    for (symbol, r) in &case.atoms {
-        let [x, y, z] = r.map(|v| v * ANGSTROM_PER_BOHR);
-        xyz += &format!("{symbol} {x:.17e} {y:.17e} {z:.17e}\n");
-    }
-    std::fs::write(dir.join(format!("{name}.xyz")), xyz).unwrap();
-    let text = format!(
-        "[molecule]\nxyz = \"{name}.xyz\"\ncharge = {}\nmultiplicity = {}\n\
-         [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n",
-        case.charge, case.multiplicity
-    );
-    let mut config = Config::parse(&text, dir).unwrap();
-    config.scf = Some(ScfTable::default());
-    config.resources.nan_fill = true;
-    config
 }
 
 /// The case `name` run on the card and held to the bars.
 fn converges_to_pyscf(name: &str) {
     let case = case(name);
-    let run = run(config(name, &case), Backing::Real).expect("the chain runs");
+    let config = common::reference_config(&case.json, "");
+    let run = run(config, Backing::Real).expect("the chain runs");
     let dims = &run.plan.bus().shared().dims;
     assert_eq!(
         (dims.n_alpha, dims.n_beta),
@@ -137,11 +102,7 @@ fn converges_to_pyscf(name: &str) {
     let scf = run.plan.output(ScfStep);
     assert!(scf.converged(), "{name}: converged");
     let miss = (scf.energy() - case.energy).abs();
-    let eps_miss = scf
-        .epsilon()
-        .iter()
-        .zip(&case.mo_energies)
-        .fold(0.0_f64, |m, (g, w)| m.max((g - w).abs()));
+    let eps_miss = max_abs_difference(scf.epsilon(), &case.mo_energies);
     println!(
         "{name}: E = {:.12} against {:.12}, |ΔE| = {miss:.1e}, max |Δε| = {eps_miss:.1e}, \
          {} iterations, ‖e‖ = {:.1e}",
@@ -167,7 +128,7 @@ fn converges_to_pyscf(name: &str) {
 
     // D from the published C's columns, on the host.
     let (c, d) = (scf.c(), scf.d());
-    let scale = d.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let scale = max_abs(d);
     let mut worst = 0.0_f64;
     for nu in 0..n {
         for mu in 0..n {
@@ -185,15 +146,15 @@ fn converges_to_pyscf(name: &str) {
     // The effective Fock matrix, brought back, in the published orbitals.
     let fock = scf.fock().expect("an open shell's effective Fock matrix");
     let f = common::download(0, fock);
-    let diagonal_miss = (0..n)
+    let diagonal: Vec<f64> = (0..n)
         .map(|i| {
             let col = &c[i * n..(i + 1) * n];
-            let fc: f64 = (0..n)
+            (0..n)
                 .map(|mu| col[mu] * (0..n).map(|nu| f[nu * n + mu] * col[nu]).sum::<f64>())
-                .sum();
-            (fc - scf.epsilon()[i]).abs()
+                .sum()
         })
-        .fold(0.0_f64, f64::max);
+        .collect();
+    let diagonal_miss = max_abs_difference(&diagonal, scf.epsilon());
     println!("{name}: max |(Cᵀ F C)_ii - ε_i| = {diagonal_miss:.1e}");
     assert!(
         diagonal_miss <= EPSILON_BAR,
@@ -228,7 +189,7 @@ fn the_triplet_methylenes_energy_matches_pyscfs() {
 fn on_two_gpus_and_replayed(devices: &[i32], replicated: bool) {
     let name = "h2o_cation_ccpvdz";
     let case = case(name);
-    let mut config = config(name, &case);
+    let mut config = common::reference_config(&case.json, "");
     config.resources.devices = devices.to_vec();
     config.scf.as_mut().unwrap().replicated = replicated;
     let mut run = run(config, Backing::Real).expect("the chain runs");

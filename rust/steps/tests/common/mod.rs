@@ -1,6 +1,8 @@
 //! What the steps' tests share: a config over a geometry of the
-//! workspace's `rust/tests/data`, the chain's config, a file of
-//! `tests/data` and a geometry, the energy bar, the bohr,
+//! workspace's `rust/tests/data`, the chain's config, the config of a
+//! PySCF reference case, a file of `tests/data` and a geometry, the chain
+//! run to convergence and its energy, the recorded energies and their bar,
+//! the bohr, the largest element and the largest difference,
 //! the gates' fast switch, a buffer brought back to the host, a packed
 //! triangle unpacked, the check that the orthogonalizer, gpu0's lock
 //! holder, shares no scratch byte with a step the DAG leaves unordered with
@@ -25,7 +27,7 @@ use std::path::{Path, PathBuf};
 
 use fb_core_gpu::budget::{Backing, Caps, DeviceBuf, Kind, Ledger};
 use fb_core_gpu::device::{DeviceSlice, Stream};
-use fb_steps::{Config, ScfTable};
+use fb_steps::{Config, Run, ScfStep, ScfTable, run};
 
 /// The allocation record: every `run` the wrapper calls in this binary is
 /// watched.
@@ -38,6 +40,18 @@ static RECORD: fb_core_gpu::budget::AllocationRecord = fb_core_gpu::budget::Allo
 /// stationary point, so two runs that converge along different paths agree
 /// within a few 1e-11 (`chain_device.rs`).
 pub const ENERGY_BAR: f64 = 1e-9;
+
+/// v0.0.2's recorded DF-RHF energies in cc-pVDZ over cc-pVDZ-JKFIT,
+/// hartree, of `rust/tests/data`'s `h2o.xyz`, `benzene.xyz` and
+/// `ethylene_meci856.xyz`: `experimental/rust/v0.0.2/README.md` (the
+/// prototype is removed; `git show b0935805:<path>` has it), each within
+/// 1.2e-12 of PySCF's DF-RHF over the same documents and held to
+/// [`ENERGY_BAR`] by `chain_device.rs`.
+pub const WATER_ENERGY: f64 = -76.026_751_140_543;
+/// Benzene's, as [`WATER_ENERGY`].
+pub const BENZENE_ENERGY: f64 = -230.721_729_270_921;
+/// Ethylene's, at its MECI geometry, as [`WATER_ENERGY`].
+pub const ETHYLENE_ENERGY: f64 = -77.867_545_824_336;
 
 /// Angstrom per bohr, CODATA 2018: the XYZ reader's.
 pub const ANGSTROM_PER_BOHR: f64 = 0.529_177_210_903;
@@ -70,9 +84,85 @@ pub fn config(xyz: &str, basis: &str, aux: Option<&str>) -> Config {
 /// The chain's config of `xyz`: cc-pVDZ, `[eri]` over cc-pVDZ-JKFIT, and
 /// `[scf]` at its defaults.
 pub fn chain(xyz: &str) -> Config {
-    let mut config = config(xyz, "cc-pvdz", Some("cc-pvdz-jkfit"));
-    config.scf = Some(ScfTable::default());
+    chain_with(xyz, "")
+}
+
+/// The chain's config of `xyz` with the TOML tables `extra` appended, and
+/// `[scf]` at its defaults when `extra` has none.
+pub fn chain_with(xyz: &str, extra: &str) -> Config {
+    let text = format!(
+        "[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \"cc-pvdz\"\n\
+         [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{extra}"
+    );
+    let mut config = Config::parse(&text, &geometry("")).unwrap();
+    config.scf.get_or_insert_with(ScfTable::default);
     config
+}
+
+/// The chain's config of the PySCF reference case `case`: its `atoms`
+/// (each a `symbol` and a `coord` in bohr) written in Angstrom, at
+/// [`ANGSTROM_PER_BOHR`], to `<prefix><name>.xyz` in the target's scratch
+/// directory; its `charge`, `multiplicity`, `basis` and `aux_basis`;
+/// `[scf]` at its defaults; NaN-filled.
+pub fn reference_config(case: &serde_json::Value, prefix: &str) -> Config {
+    let name = case["name"].as_str().unwrap();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let atoms = case["atoms"].as_array().unwrap();
+    let mut xyz = format!("{}\n{name}, Angstrom\n", atoms.len());
+    for a in atoms {
+        let r: Vec<f64> = a["coord"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_f64().unwrap() * ANGSTROM_PER_BOHR)
+            .collect();
+        xyz += &format!(
+            "{} {:.17e} {:.17e} {:.17e}\n",
+            a["symbol"].as_str().unwrap(),
+            r[0],
+            r[1],
+            r[2]
+        );
+    }
+    let file = format!("{prefix}{name}.xyz");
+    std::fs::write(dir.join(&file), xyz).unwrap();
+    let text = format!(
+        "[molecule]\nxyz = \"{file}\"\ncharge = {}\nmultiplicity = {}\n\
+         [basis]\nname = \"{}\"\n[eri]\naux_basis = \"{}\"\n",
+        case["charge"],
+        case["multiplicity"],
+        case["basis"].as_str().unwrap(),
+        case["aux_basis"].as_str().unwrap()
+    );
+    let mut config = Config::parse(&text, dir).unwrap();
+    config.scf = Some(ScfTable::default());
+    config.resources.nan_fill = true;
+    config
+}
+
+/// `config` run on the card, its SCF converged.
+pub fn converged(config: Config) -> Run {
+    let run = run(config, Backing::Real).expect("the chain runs");
+    assert!(run.plan.output(ScfStep).converged());
+    run
+}
+
+/// The SCF's energy and iterations of `run`.
+pub fn energy(run: &Run) -> (f64, usize) {
+    let scf = run.plan.output(ScfStep);
+    (scf.energy(), scf.iterations())
+}
+
+/// The largest `|a_i|`, 0 for none; a NaN is passed over, as by
+/// [`f64::max`].
+pub fn max_abs(a: &[f64]) -> f64 {
+    a.iter().fold(0.0, |m, v| m.max(v.abs()))
+}
+
+/// The largest `|a_i - b_i|` over the pairs of `a` and `b` (the shorter's
+/// length), 0 for none; a NaN is passed over, as by [`f64::max`].
+pub fn max_abs_difference(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).fold(0.0, |m, (x, y)| m.max((x - y).abs()))
 }
 
 /// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
@@ -108,9 +198,7 @@ pub fn every_gpu_holds_gpu0s_density(d: &[DeviceBuf<f64>], devices: &[i32]) {
     let first = download(devices[0], &d[0]);
     for (gpu, (d, &device)) in d.iter().zip(devices).enumerate().skip(1) {
         let other = download(device, d);
-        let apart = (other.iter().zip(&first))
-            .map(|(a, b)| (a - b).abs())
-            .fold(0.0, f64::max);
+        let apart = max_abs_difference(&other, &first);
         let same = (other.iter().zip(&first)).all(|(a, b)| a.to_bits() == b.to_bits());
         assert!(same, "gpu {gpu}'s D against gpu0's: max |ΔD| = {apart:.3e}");
     }

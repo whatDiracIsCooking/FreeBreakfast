@@ -29,10 +29,7 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::controls;
 use fb_steps::{ScfStep, run};
 
-use common::ENERGY_BAR;
-
-/// Water's recorded DF-RHF energy (`chain_device.rs`).
-const WATER: f64 = -76.026_751_140_543;
+use common::{ENERGY_BAR, WATER_ENERGY as WATER};
 
 /// Water in cc-pVDZ over cc-pVDZ-JKFIT, `[scf]` at its defaults,
 /// NaN-filled.

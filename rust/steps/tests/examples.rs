@@ -30,18 +30,13 @@ use std::process::{Command, Output};
 
 use fb_core::error_handling::ErrorKind;
 
-use common::{ENERGY_BAR, data};
+use common::{ENERGY_BAR, WATER_ENERGY, data, max_abs, max_abs_difference};
 
 /// The bar on S, relative to its largest element (`recorded_device.rs`).
 const MATRIX_BAR: f64 = 1e-12;
 
 /// The bar on an ROHF orbital energy, hartree (`rohf_device.rs`).
 const EPSILON_BAR: f64 = 1e-6;
-
-/// Water's DF-RHF energy in cc-pVDZ over cc-pVDZ-JKFIT, `chain_device.rs`'s
-/// recorded one: the geometry of `rust/examples/water.xyz` is
-/// `rust/tests/data/h2o.xyz`'s.
-const WATER_ENERGY: f64 = -76.026_751_140_543;
 
 /// Every config of `rust/examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
@@ -107,12 +102,8 @@ fn overlap_example() {
     let s = fb_io_npy::read_npy(&dir.join("overlap.npy")).unwrap();
     let want = fb_io_npy::read_npy(&data("old_path_h2o_s.npy")).unwrap();
     assert_eq!(s.shape, want.shape, "the AO count");
-    let largest = want.data.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
-    let worst = s
-        .data
-        .iter()
-        .zip(&want.data)
-        .fold(0.0_f64, |m, (g, w)| m.max((g - w).abs()));
+    let largest = max_abs(&want.data);
+    let worst = max_abs_difference(&s.data, &want.data);
     println!(
         "max |S - S_ref| = {worst:e}, bar {:e}",
         MATRIX_BAR * largest
@@ -244,14 +235,14 @@ fn rohf_example() {
         (Some(5), Some(4)),
         "the doublet's occupations"
     );
-    let worst = json["epsilon"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .zip(case["mo_energies"].as_array().unwrap())
-        .fold(0.0_f64, |m, (g, w)| {
-            m.max((g.as_f64().unwrap() - w.as_f64().unwrap()).abs())
-        });
+    let numbers = |v: &serde_json::Value| -> Vec<f64> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_f64().unwrap())
+            .collect()
+    };
+    let worst = max_abs_difference(&numbers(&json["epsilon"]), &numbers(&case["mo_energies"]));
     println!("max |d epsilon| = {worst:e}");
     assert!(worst <= EPSILON_BAR, "max |d epsilon| = {worst:e}");
 }

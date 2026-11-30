@@ -25,16 +25,16 @@ mod common;
 
 use fb_core_gpu::budget::{Backing, LockId};
 use fb_core_gpu::flow::Bus;
-use fb_steps::{Config, EriStep, MainBus, Run, ScfStep, for_each_pair, run};
+use fb_steps::{Config, EriStep, MainBus, ScfStep, for_each_pair, run};
 
-use common::ENERGY_BAR;
+use common::{BENZENE_ENERGY, ENERGY_BAR, ETHYLENE_ENERGY, WATER_ENERGY, converged, energy};
 
 /// `(file, recorded, PySCF)`: v0.0.2's recorded energy and PySCF's DF-RHF.
-const WATER: (&str, f64, f64) = ("h2o.xyz", -76.026_751_140_543, -76.026_751_140_542_9);
-const BENZENE: (&str, f64, f64) = ("benzene.xyz", -230.721_729_270_921, -230.721_729_270_919_78);
+const WATER: (&str, f64, f64) = ("h2o.xyz", WATER_ENERGY, -76.026_751_140_542_9);
+const BENZENE: (&str, f64, f64) = ("benzene.xyz", BENZENE_ENERGY, -230.721_729_270_919_78);
 const ETHYLENE: (&str, f64, f64) = (
     "ethylene_meci856.xyz",
-    -77.867_545_824_336,
+    ETHYLENE_ENERGY,
     -77.867_545_824_336_02,
 );
 
@@ -42,19 +42,6 @@ const ETHYLENE: (&str, f64, f64) = (
 fn least(config: &Config, ring: usize) -> u64 {
     let bus = MainBus::setup(config.clone(), Backing::Dry).unwrap();
     EriStep::least_mem_per_gpu(&bus.shared().dims, ring)
-}
-
-/// `config` run on the card, converged.
-fn converged(config: Config) -> Run {
-    let run = run(config, Backing::Real).expect("the chain runs");
-    assert!(run.plan.output(ScfStep).converged());
-    run
-}
-
-/// The SCF's energy and iterations of `run`.
-fn energy(run: &Run) -> (f64, usize) {
-    let scf = run.plan.output(ScfStep);
-    (scf.energy(), scf.iterations())
 }
 
 /// `case` on one GPU against its recorded energy, its J/K passes one per

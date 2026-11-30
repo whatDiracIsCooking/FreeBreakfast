@@ -27,7 +27,7 @@ use fb_core_gpu::budget::{Backing, device_margin};
 use fb_core_gpu::flow::{Bus, Executor};
 use fb_steps::{EIGENVALUE_FLOOR, MainBus, OrthogonalizerStep, plan};
 
-use common::fast_tests;
+use common::{fast_tests, max_abs, max_abs_difference};
 
 /// The bar: X's error relative to its largest element.
 const BAR: f64 = 1e-10;
@@ -135,12 +135,8 @@ fn x_against_the_host(xyz: &str, aux: Option<&str>, unordered: usize) {
     let got = common::download(0, &plan.output(OrthogonalizerStep).x()[0]);
 
     let (want, kappa) = host_x(&fb_integrals_host::s_overlap::overlap(&shared.basis), n);
-    let largest = want.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-    let error = got
-        .iter()
-        .zip(&want)
-        .fold(0.0f64, |m, (g, w)| m.max((g - w).abs()))
-        / largest;
+    let largest = max_abs(&want);
+    let error = max_abs_difference(&got, &want) / largest;
     println!(
         "{xyz}: n {n}, κ₂(S) {kappa:.3e}, ε κ₂ / 2 = {:.1e}, max |X - X_host| / max |X_host| = {error:.2e} (bar {BAR:e})",
         f64::EPSILON * kappa / 2.0

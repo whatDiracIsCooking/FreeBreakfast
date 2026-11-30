@@ -30,12 +30,9 @@ use common::ENERGY_BAR;
 
 /// Water's chain under the NaN fill, with `extra` appended to the config.
 fn config(extra: &str) -> Config {
-    let text = format!(
-        "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-         [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[resources]\nnan_fill = true\n{extra}"
-    );
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
-    Config::parse(&text, &dir).unwrap()
+    let mut config = common::chain_with("h2o.xyz", extra);
+    config.resources.nan_fill = true;
+    config
 }
 
 #[test]
