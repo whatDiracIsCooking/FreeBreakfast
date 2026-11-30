@@ -3,7 +3,7 @@
 //! header is `| Rule | Stated | Checked by |`; each row's last cell is a
 //! list joined by `;` of: ``lint `name` ``, configured in
 //! `[workspace.lints]` of `Cargo.toml` or in `clippy.toml`; ``type `Name` ``,
-//! defined by a workspace source; a path in backticks, a file under `rust/`
+//! defined by a workspace source; a path in backticks, a file in the workspace
 //! or else the repository root, with `::name` for a test or function the
 //! file must define; or `**unenforced**`, alone. An item may end in a
 //! parenthesised note. The `Stated` cell must cite a document beside the
@@ -18,7 +18,7 @@
 
 use std::collections::BTreeSet;
 
-use fb_doc_check::{files_under, is_ident, rust_root, workspace_members};
+use fb_doc_check::{files_under, is_ident, workspace_members, workspace_root};
 
 /// The register, relative to the workspace root.
 const REGISTER: &str = "docs/rules.md";
@@ -284,8 +284,7 @@ fn workspace_rust() -> Vec<String> {
 
 #[test]
 fn every_check_the_register_names_exists() {
-    let root = rust_root();
-    let repo = root.join("..");
+    let root = workspace_root();
     let text = std::fs::read_to_string(root.join(REGISTER)).unwrap();
     let read_root = |p: &str| std::fs::read_to_string(root.join(p)).unwrap_or_default();
     let sources = workspace_rust();
@@ -297,11 +296,7 @@ fn every_check_the_register_names_exists() {
     let tree = Tree {
         lints: configured_lints(&read_root("Cargo.toml"), &read_root("clippy.toml")),
         has_type: &|name| sources.iter().any(|s| defines_type(s, name)),
-        read: &|p| {
-            std::fs::read_to_string(root.join(p))
-                .or_else(|_| std::fs::read_to_string(repo.join(p)))
-                .ok()
-        },
+        read: &|p| std::fs::read_to_string(root.join(p)).ok(),
         docs,
     };
     let (failures, counts) = check(&text, &tree);

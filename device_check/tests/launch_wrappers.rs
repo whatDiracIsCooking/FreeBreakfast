@@ -1,11 +1,13 @@
-//! No launch wrapper under rust/ allocates, synchronizes, records or waits on
+//! No launch wrapper of the workspace allocates, synchronizes, records or waits on
 //! an event, copies, sets or reads the current device, or opens a profiler
 //! range: a wrapper only enqueues (`docs/gpu_layer.md`, "Layering"). The
-//! grep the design promises, over every `.cu` and `.cuh` under rust/, with
+//! grep the design promises, over every `.cu` and `.cuh` of the workspace's
+//! directories ([`workspace_dirs`]), with
 //! comments removed, in every spelling a call can take: the vendors'
 //! (`cudaMalloc`, `hipMalloc`), wwr's C++ (`wwrMalloc`) and its C ABI's
 //! (`wwr_malloc`). Tier 3: it reads files and nothing else.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// The forbidden calls, after a `cuda`, `hip` or `wwr` prefix (camel case).
@@ -105,6 +107,27 @@ fn violations(source: &str) -> Vec<(usize, String)> {
     found
 }
 
+/// The workspace's own directories under the repository root `root`: each
+/// member's first path component (the workspace manifest's `members`), and
+/// the shared device headers. The root also holds the submodules and the
+/// experiments, whose device code is not the workspace's.
+fn workspace_dirs(root: &Path) -> Vec<PathBuf> {
+    let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let list = manifest
+        .split_once("members = [")
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .map(|(list, _)| list)
+        .expect("the workspace manifest's members list");
+    let mut dirs: BTreeSet<PathBuf> = list
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .map(|m| root.join(m.split('/').next().unwrap()))
+        .collect();
+    dirs.insert(root.join("device_headers"));
+    dirs.into_iter().collect()
+}
+
 /// Every `.cu` and `.cuh` under `dir`, skipping build and target trees.
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {
@@ -122,9 +145,11 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 
 #[test]
 fn launch_wrappers_only_enqueue() {
-    let rust = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut files = Vec::new();
-    sources(&rust, &mut files);
+    for dir in workspace_dirs(&root) {
+        sources(&dir, &mut files);
+    }
     files.sort();
     // At least the triangular solve, so a walk that found nothing fails.
     assert!(

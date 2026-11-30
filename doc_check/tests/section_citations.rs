@@ -6,7 +6,7 @@
 //! A citation is a run of files and quoted section names joined by commas,
 //! starting at a file: a Markdown link to a `.md` (resolved against the
 //! citing file's directory) or a `.md` path in single backticks (resolved
-//! against the workspace root, `rust/`). Each name resolves against the nearest file
+//! against the workspace root). Each name resolves against the nearest file
 //! before it in the run. In a Markdown document, a name followed by
 //! `, below` or `, above` cites that document itself.
 //!
@@ -21,7 +21,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 
-use fb_doc_check::{files_under, rust_root, workspace_members};
+use fb_doc_check::{files_under, workspace_members, workspace_root};
 
 /// Which shape a name was cited in; the real tree must use all three, so a
 /// scanner that matched nothing fails rather than passes.
@@ -298,10 +298,15 @@ fn normalize(p: &Path) -> PathBuf {
     out
 }
 
+/// The C++ tree's study notes under `docs/`, kept beside the design: they
+/// cite that tree's READMEs at the `cpp-final` tag, which no checkout of
+/// main holds, so their citations are not checked.
+const CPP_STUDIES: &str = "docs/reproduction";
+
 /// The workspace's documents and Rust sources: its own files, every
 /// member's `build.rs`, `src/` and `tests/`, and the agent definition
-/// written from the documents (`.claude/agents/rust-rebuild.md` at the
-/// repository root, which cites them as a file under `rust/` does).
+/// written from the documents (`.claude/agents/rust-rebuild.md`), but
+/// [`CPP_STUDIES`].
 fn workspace_sources(root: &Path) -> Vec<(PathBuf, String)> {
     let walk = |p: &Path, out: &mut Vec<PathBuf>| {
         let mut found = BTreeSet::new();
@@ -312,7 +317,7 @@ fn workspace_sources(root: &Path) -> Vec<(PathBuf, String)> {
     for top in ["README.md", "CLAUDE.md", "capi_dir.rs", "docs"] {
         walk(&root.join(top), &mut paths);
     }
-    let agent = root.join("../.claude/agents/rust-rebuild.md");
+    let agent = root.join(".claude/agents/rust-rebuild.md");
     assert!(agent.is_file(), "the agent definition is gone: {agent:?}");
     paths.push(agent);
     for member in workspace_members() {
@@ -322,6 +327,7 @@ fn workspace_sources(root: &Path) -> Vec<(PathBuf, String)> {
     }
     paths
         .into_iter()
+        .filter(|p| !p.starts_with(root.join(CPP_STUDIES)))
         .map(|p| {
             let text = std::fs::read_to_string(&p).unwrap();
             (p, text)
@@ -331,7 +337,7 @@ fn workspace_sources(root: &Path) -> Vec<(PathBuf, String)> {
 
 #[test]
 fn every_section_citation_names_a_heading() {
-    let root = rust_root();
+    let root = workspace_root();
     let sources = workspace_sources(&root);
     let report = check(&sources, &root, &|p| std::fs::read_to_string(p).ok());
     assert!(

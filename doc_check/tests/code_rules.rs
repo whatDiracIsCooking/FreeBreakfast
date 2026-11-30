@@ -13,14 +13,14 @@
 //!   "Allocation is a planning-time error"): an `Allocation` error is made
 //!   only where [`ALLOCATIONS`] says.
 //!
-//! Every member's `.rs` is read, and the two at `rust/`'s top that the
+//! Every member's `.rs` is read, and the two at the workspace's top that the
 //! `build.rs` files include. Tier 3: it reads files and nothing else.
 
 #![forbid(unsafe_code)]
 
 use fb_doc_check::{
-    code_only, is_ident, is_test_path, line_of, rust_root, test_modules, without_comments, words,
-    workspace_sources,
+    code_only, is_ident, is_test_path, line_of, test_modules, without_comments, words,
+    workspace_root, workspace_sources,
 };
 
 /// The places a line is logged at error or critical, as `(file, how many,
@@ -101,11 +101,11 @@ const CHECKS: &[&str] = &[
     "device_check/tests/kernel_sources.rs",
 ];
 
-/// Every member's `.rs`, and the ones at `rust/`'s top that every
+/// Every member's `.rs`, and the ones at the workspace's top that every
 /// `build.rs` includes (`capi_dir.rs`, `kernel_lib.rs`).
 fn sources() -> Vec<(String, String)> {
     let mut out = workspace_sources();
-    let root = rust_root();
+    let root = workspace_root();
     for entry in std::fs::read_dir(&root).unwrap() {
         let path = entry.unwrap().path();
         if path.is_file() && path.extension().is_some_and(|x| x == "rs") {

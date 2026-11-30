@@ -35,7 +35,7 @@
 use fb_doc_check::graph::package_graph;
 use fb_doc_check::items::{self, Crates};
 use fb_doc_check::{
-    FnItem, code_only, fn_items, is_ident, rust_root, without_comments, workspace_sources,
+    FnItem, code_only, fn_items, is_ident, without_comments, workspace_root, workspace_sources,
 };
 use guppy::graph::DependencyDirection;
 use guppy::graph::feature::StandardFeatures;
@@ -151,7 +151,7 @@ fn check_libraries(libs: &[Library], port: &str, build: &str) -> Vec<String> {
 
 #[test]
 fn gpu_layer_states_each_library_version_and_function() {
-    let root = rust_root();
+    let root = workspace_root();
     let doc = std::fs::read_to_string(root.join("docs/gpu_layer.md")).unwrap();
     let libs = libraries(&root);
     assert!(
@@ -279,7 +279,7 @@ fn check_slow_cases(cases: &BTreeSet<(String, String)>, slow: &str) -> Vec<Strin
 
 #[test]
 fn testing_names_every_slow_case() {
-    let root = rust_root();
+    let root = workspace_root();
     let doc = std::fs::read_to_string(root.join("docs/testing.md")).unwrap();
     let (cases, mut failures) = slow_cases(&workspace_sources());
     assert!(!cases.is_empty(), "the scan found no slow case");
@@ -411,7 +411,7 @@ fn check_link_lists(section: &str, members: &BTreeMap<String, Links>) -> Vec<Str
 
 #[test]
 fn readme_sorts_every_member_by_what_it_links() {
-    let root = rust_root();
+    let root = workspace_root();
     let readme = std::fs::read_to_string(root.join("README.md")).unwrap();
     let failures = check_link_lists(&section(&readme, "Build and test"), &link_classes());
     assert!(
@@ -520,7 +520,7 @@ fn check_module_rows(section: &str, crates: &Crates) -> Vec<String> {
 
 #[test]
 fn readme_names_every_export_of_each_module_row() {
-    let readme = std::fs::read_to_string(rust_root().join("README.md")).unwrap();
+    let readme = std::fs::read_to_string(workspace_root().join("README.md")).unwrap();
     let crates = items::crates();
     let section = raw_section(&readme, "What is here");
     let rows = module_rows(section);
@@ -543,7 +543,7 @@ fn readme_names_every_export_of_each_module_row() {
 /// renamed crate cannot pass its row over.
 #[test]
 fn a_row_missing_an_export_fails() {
-    let readme = std::fs::read_to_string(rust_root().join("README.md")).unwrap();
+    let readme = std::fs::read_to_string(workspace_root().join("README.md")).unwrap();
     let crates = items::crates();
     let section = raw_section(&readme, "What is here");
     let (_, _, row) = module_rows(section)

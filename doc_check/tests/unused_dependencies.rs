@@ -11,7 +11,7 @@
 #![forbid(unsafe_code)]
 
 use fb_doc_check::graph::package_graph;
-use fb_doc_check::{code_only, files_under, is_ident, rust_root};
+use fb_doc_check::{code_only, files_under, is_ident, workspace_root};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -113,7 +113,7 @@ fn check_unused(member: &str, deps: &[Dep], code: &Named) -> Vec<String> {
     failures
 }
 
-/// Every member's directory relative to `rust/` and its direct
+/// Every member's directory relative to the workspace root and its direct
 /// dependencies, by member, from [`package_graph`].
 fn read_deps(root: &Path) -> BTreeMap<String, (String, Vec<Dep>)> {
     let mut out = BTreeMap::new();
@@ -192,7 +192,7 @@ fn code_under(dirs: &[PathBuf]) -> String {
 
 #[test]
 fn every_direct_dependency_is_named_in_its_crates_sources() {
-    let root = rust_root();
+    let root = workspace_root();
     let members = read_deps(&root);
     let mut failures = Vec::new();
     for (member, dep, _) in UNNAMED {

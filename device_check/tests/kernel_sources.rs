@@ -1,16 +1,16 @@
-//! A rule on the device sources under `rust/` that only their text holds.
+//! A rule on the device sources in the workspace that only their text holds.
 //! Tier 3: it reads files and nothing else.
 //!
 //! **No launch shape crosses the C ABI** (`docs/gpu_layer.md`, "Launch
 //! shape and dispatch"): every header a kernel library's
-//! `rust/<module>/kernels/fb_<module>.h` reaches through `#include "..."`,
+//! `<module>/kernels/fb_<module>.h` reaches through `#include "..."`,
 //! the ones its `-sys` bindings are generated from, names no block, grid,
 //! warp or wavefront, so no wrapper takes a block size and no Rust caller
 //! can learn the warp width from a declaration.
 //!
 //! That the emitted units are the generator's is not checked here: a bare
 //! run of each `tools/emit` generator with a default writes exactly what
-//! `rust/` carries, and `test/pytest/test_emit_defaults.py` runs them and
+//! the workspace carries, and `test/pytest/test_emit_defaults.py` runs them and
 //! compares byte for byte (`docs/gpu_layer.md`, "Build").
 
 use std::path::{Path, PathBuf};
@@ -26,7 +26,7 @@ const SHAPE_WORDS: &[&str] = &[
     "dim3",
 ];
 
-fn rust_root() -> PathBuf {
+fn workspace_root() -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     root.canonicalize().unwrap_or(root)
 }
@@ -93,7 +93,7 @@ fn shape_names(source: &str) -> Vec<(usize, String)> {
 }
 
 /// `header` and every header it reaches through `#include "x.h"`, resolved
-/// beside the includer or else in `rust/device_headers/`, as
+/// beside the includer or else in `device_headers/`, as
 /// `devtools/rust-bindings.py` resolves them. An include found in neither
 /// (the C ABI's own) is not read.
 fn reached(header: &Path, device_headers: &Path, out: &mut Vec<PathBuf>) {
@@ -123,7 +123,7 @@ fn reached(header: &Path, device_headers: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every `rust/<module>/kernels/fb_<module>.h`.
+/// Every `<module>/kernels/fb_<module>.h`.
 fn library_headers(root: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for entry in std::fs::read_dir(root).unwrap() {
@@ -140,7 +140,7 @@ fn library_headers(root: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn no_header_the_bindings_read_names_a_launch_shape() {
-    let root = rust_root();
+    let root = workspace_root();
     let headers = library_headers(&root);
     assert!(
         headers

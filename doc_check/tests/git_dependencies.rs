@@ -1,19 +1,19 @@
 //! A git dependency is pinned once, by its commit (`docs/testing.md`, "What
 //! runs when"). It fails when:
 //!
-//! - a git dependency of `rust/Cargo.toml`'s `[workspace.dependencies]`
+//! - a git dependency of `Cargo.toml`'s `[workspace.dependencies]`
 //!   has no `rev`, a `rev` that is not a full 40-hex commit, or a `branch`
 //!   or `tag`, any of which `cargo update` could move;
 //! - a member's manifest names `git` itself, in any dependency table,
 //!   rather than inheriting the pin with `workspace = true`;
-//! - a manifest under `experimental/rust/` (a prototype, a workspace of
+//! - a manifest under `experimental/` (a prototype, a workspace of
 //!   its own) names a repository the workspace pins at another `rev`.
 //!
 //! Tier 3: it reads manifests and links nothing.
 
 #![forbid(unsafe_code)]
 
-use fb_doc_check::{rust_root, workspace_members};
+use fb_doc_check::{workspace_members, workspace_root};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use toml::{Table, Value};
@@ -137,7 +137,7 @@ fn check_prototype(manifest: &Table, name: &str, pins: &BTreeMap<String, String>
         let rev = field(dep, "rev");
         if rev != Some(pin.as_str()) {
             failures.push(format!(
-                "{name}: [{path}] {dep_name} is at rev {rev:?}, rust/Cargo.toml pins {pin}; \
+                "{name}: [{path}] {dep_name} is at rev {rev:?}, Cargo.toml pins {pin}; \
                  move it or retire the prototype"
             ));
         }
@@ -164,8 +164,8 @@ fn manifests(dir: &Path, out: &mut Vec<PathBuf>) {
 
 #[test]
 fn every_git_dependency_is_pinned_once_by_its_commit() {
-    let root = rust_root();
-    let (pins, mut failures) = check_workspace(&read(&root.join("Cargo.toml")), "rust/Cargo.toml");
+    let root = workspace_root();
+    let (pins, mut failures) = check_workspace(&read(&root.join("Cargo.toml")), "Cargo.toml");
     for member in workspace_members() {
         let path = member.join("Cargo.toml");
         let name = path
@@ -175,13 +175,12 @@ fn every_git_dependency_is_pinned_once_by_its_commit() {
             .to_string();
         failures.extend(check_member(&read(&path), &name));
     }
-    let repo = root.parent().expect("rust/ has a parent");
     let mut prototypes = Vec::new();
-    manifests(&repo.join("experimental/rust"), &mut prototypes);
+    manifests(&root.join("experimental"), &mut prototypes);
     prototypes.sort();
     for path in &prototypes {
         let name = path
-            .strip_prefix(repo)
+            .strip_prefix(&root)
             .unwrap_or(path)
             .display()
             .to_string();

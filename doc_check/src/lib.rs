@@ -48,7 +48,7 @@
 //!   manifests' text) keeps the reverse-dependents bar, holds no umbrella,
 //!   and lets no crate that only logs reach a handle crate.
 //! - `tests/path_rules.rs`: the path rules of `devtools/test.py` match
-//!   `rust/`'s layout, and no kernel library reaches another's.
+//!   the workspace's layout, and no kernel library reaches another's.
 //! - `tests/unused_dependencies.rs`: every direct dependency is named in
 //!   its crate's sources.
 //! - `tests/thread_pools.rs`: no member reaches a thread-pool crate but
@@ -58,7 +58,7 @@
 //!   bear it out.
 //! - `tests/git_dependencies.rs`: a git dependency is pinned by a full
 //!   commit in `[workspace.dependencies]` alone, and a prototype under
-//!   `experimental/rust/` names the same commit.
+//!   `experimental/` names the same commit.
 //!
 //! A crate of its own so that it builds and runs without the wwr library:
 //! `cargo test -p fb-doc-check` needs neither card nor library. It finds the
@@ -314,15 +314,15 @@ pub fn holds_unsafe(source: &str) -> bool {
         .any(|word| word == "unsafe")
 }
 
-/// The workspace root, `rust/`.
+/// The workspace root: the repository's, where the workspace manifest is.
 #[must_use]
-pub fn rust_root() -> PathBuf {
+pub fn workspace_root() -> PathBuf {
     let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
     root.canonicalize().unwrap_or(root)
 }
 
-/// The workspace's members (the `members` of `rust/Cargo.toml`), each a
-/// directory under [`rust_root`], in the manifest's order, so a new crate
+/// The workspace's members (the `members` of `Cargo.toml`), each a
+/// directory under [`workspace_root`], in the manifest's order, so a new crate
 /// is checked without being named in a check.
 ///
 /// # Panics
@@ -331,7 +331,7 @@ pub fn rust_root() -> PathBuf {
 /// names a member with no `Cargo.toml`.
 #[must_use]
 pub fn workspace_members() -> Vec<PathBuf> {
-    let root = rust_root();
+    let root = workspace_root();
     let manifest: toml::Table = std::fs::read_to_string(root.join("Cargo.toml"))
         .unwrap()
         .parse()
@@ -352,6 +352,38 @@ pub fn workspace_members() -> Vec<PathBuf> {
     members
 }
 
+/// The top-level directories the workspace shares with the Python tooling:
+/// a member under one owns its own directory alone, not the whole of it.
+/// `devtools/test.py`'s `workspace_dirs` reads the members the same way.
+pub const SHARED_TOP_DIRS: [&str; 1] = ["tools"];
+
+/// The workspace's own directories under [`workspace_root`], sorted: each
+/// member's module directory, the first component of its path (a module's
+/// kernels and its `-sys` crate sit side by side under it), or the member's
+/// own directory under one of [`SHARED_TOP_DIRS`]. The root also holds the
+/// submodules, the experiments and the Python tooling, which are not the
+/// workspace's.
+///
+/// # Panics
+///
+/// As [`workspace_members`] does.
+#[must_use]
+pub fn workspace_dirs() -> Vec<PathBuf> {
+    let root = workspace_root();
+    let dirs: BTreeSet<PathBuf> = workspace_members()
+        .iter()
+        .map(|m| {
+            let rel = m.strip_prefix(&root).unwrap_or(m);
+            let top = rel.components().next().map(|c| c.as_os_str().to_owned());
+            match top {
+                Some(t) if !SHARED_TOP_DIRS.iter().any(|s| t == *s) => root.join(t),
+                _ => m.clone(),
+            }
+        })
+        .collect();
+    dirs.into_iter().collect()
+}
+
 /// Every `.rs` of every workspace member ([`workspace_members`]),
 /// `target/` excluded, as its path from the root and its text, in path
 /// order.
@@ -361,7 +393,7 @@ pub fn workspace_members() -> Vec<PathBuf> {
 /// If a source cannot be read, or as [`workspace_members`] does.
 #[must_use]
 pub fn workspace_sources() -> Vec<(String, String)> {
-    let root = rust_root();
+    let root = workspace_root();
     let mut files = BTreeSet::new();
     for m in workspace_members() {
         files_under(&m, &["rs"], &mut files);

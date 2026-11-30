@@ -7,13 +7,13 @@
 //! `tests/thread_pools.rs`, `tests/workspace_graph.rs` and
 //! `tests/doc_lists.rs`.
 
-use crate::{files_under, rust_root};
+use crate::{files_under, workspace_root};
 use guppy::graph::PackageGraph;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::OnceLock;
 
 /// The workspace's package graph, read with `guppy` through `cargo
-/// metadata` over `rust/Cargo.toml` (so the manifests' own text) under
+/// metadata` over `Cargo.toml` (so the manifests' own text) under
 /// `--locked`, as every cargo call of the gates is, so a check never
 /// rewrites `Cargo.lock`. Read once per process and kept.
 ///
@@ -26,16 +26,16 @@ pub fn package_graph() -> &'static PackageGraph {
     static GRAPH: OnceLock<PackageGraph> = OnceLock::new();
     GRAPH.get_or_init(|| {
         guppy::MetadataCommand::new()
-            .manifest_path(rust_root().join("Cargo.toml"))
+            .manifest_path(workspace_root().join("Cargo.toml"))
             .other_options(["--locked"])
             .build_graph()
-            .expect("cargo metadata over rust/Cargo.toml")
+            .expect("cargo metadata over Cargo.toml")
     })
 }
 
 /// The graph as the checks see it, every package by name.
 pub struct Graph {
-    /// Each member's package name, with its directory relative to `rust/`
+    /// Each member's package name, with its directory relative to the workspace root
     /// and whether it declares `links`.
     pub members: BTreeMap<String, (String, bool)>,
     /// Every package's direct dependencies through any edge (normal, build
@@ -152,7 +152,7 @@ impl Graph {
 pub fn read_graph() -> &'static Graph {
     static GRAPH: OnceLock<Graph> = OnceLock::new();
     GRAPH.get_or_init(|| {
-        let root = rust_root();
+        let root = workspace_root();
         let graph = package_graph();
         let mut members = BTreeMap::new();
         for p in graph.workspace().iter() {
@@ -195,7 +195,7 @@ pub fn read_graph() -> &'static Graph {
 pub struct Sources {
     /// The member's package name.
     pub name: String,
-    /// Each `.rs` under `src/`, by its path from `rust/`, with its text.
+    /// Each `.rs` under `src/`, by its path from the workspace root, with its text.
     pub files: Vec<(String, String)>,
     /// Its library root's text, if it has one.
     pub lib: Option<String>,
@@ -208,7 +208,7 @@ pub struct Sources {
 /// If a source under a member's `src/` cannot be read.
 #[must_use]
 pub fn read_sources(g: &Graph) -> Vec<Sources> {
-    let root = rust_root();
+    let root = workspace_root();
     g.members
         .iter()
         .map(|(name, (dir, _))| {
@@ -243,17 +243,17 @@ pub struct Rule {
     pub source: String,
     /// The pattern, for a regex constant; empty for a file.
     pub pattern: String,
-    /// A member's directory relative to the repo root (`rust/doc_check/`),
+    /// A member's directory relative to the repo root (`doc_check/`),
     /// or `None` for the kernels rule ([`KERNELS_ACTION`]): each module's
-    /// `-sys` crate, `rust/<module>/sys/`.
+    /// `-sys` crate, `<module>/sys/`.
     pub target: Option<String>,
 }
 
 /// The function of `devtools/test.py` that holds the path rules.
 pub const RULES_FN: &str = "def affected_crates(";
 
-/// The kernels rule's action: a file under `rust/<module>/kernels/` is
-/// given to `rust/<module>/sys/`.
+/// The kernels rule's action: a file under `<module>/kernels/` is
+/// given to `<module>/sys/`.
 pub const KERNELS_ACTION: &str = "f = kernels_sys_dir(f)";
 
 /// The body of [`RULES_FN`] in `test_py`, up to the next top-level `def`;

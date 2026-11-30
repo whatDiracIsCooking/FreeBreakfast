@@ -1,4 +1,4 @@
-//! The checks on rust/'s kernel libraries that need neither card nor
+//! The checks on the kernel libraries that need neither card nor
 //! library, only the tree's text (tier 3): `tests/launch_wrappers.rs`, that
 //! no launch wrapper calls the runtime for anything but a launch, and
 //! `tests/bindings.rs`, that every `-sys` crate's committed bindings are

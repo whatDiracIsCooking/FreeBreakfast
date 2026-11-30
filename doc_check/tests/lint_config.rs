@@ -3,9 +3,9 @@
 //!
 //! - **Nothing large is allocated on the plain heap in a step's `run`**
 //!   (`docs/memory.md`, "The budget"): `steps/clippy.toml`, which clippy
-//!   reads for `fb-steps` in place of `rust/clippy.toml`, bans `vec!` and
+//!   reads for `fb-steps` in place of `clippy.toml`, bans `vec!` and
 //!   the presized and growing `Vec` and `String` calls ([`HEAP_GROWERS`]),
-//!   and holds every entry of `rust/clippy.toml` besides, so the
+//!   and holds every entry of `clippy.toml` besides, so the
 //!   workspace's bans reach `fb-steps` too; `disallowed_macros` and
 //!   `disallowed_methods` are denied workspace-wide, and `fb-steps` takes
 //!   the workspace's lints. `integrals/gpu/clippy.toml` is held the
@@ -14,7 +14,7 @@
 //! - **Device, pinned and budgeted heap memory are allocated only in
 //!   `mem_budget`** (`docs/memory.md`, "The budget"), and **a task has no
 //!   internal host sync** (`docs/programming_model.md`, "Granularity"):
-//!   `rust/clippy.toml` bans the raw `wwr-sys` allocators and the
+//!   `clippy.toml` bans the raw `wwr-sys` allocators and the
 //!   step layer's syncs ([`WORKSPACE_BANS`]), each allowed site an `allow` with
 //!   its reason.
 //! - **Every banned path names an item**, since clippy drops an entry
@@ -33,7 +33,7 @@
 use std::collections::BTreeSet;
 
 use fb_doc_check::items::{self, Crates, crates};
-use fb_doc_check::{rust_root, workspace_members};
+use fb_doc_check::{workspace_members, workspace_root};
 
 /// The crates whose code runs inside a step's `run`, each with a
 /// `clippy.toml` of its own: its directory and its package.
@@ -53,7 +53,7 @@ const HEAP_GROWERS: (&[&str], &[&str]) = (
     ],
 );
 
-/// What `rust/clippy.toml` must ban, beside its older entries.
+/// What `clippy.toml` must ban, beside its older entries.
 const WORKSPACE_BANS: &[&str] = &[
     "fb_core_gpu::device::Stream::sync",
     "fb_core_gpu::device::Pending::sync",
@@ -68,8 +68,8 @@ const WORKSPACE_BANS: &[&str] = &[
 ];
 
 fn toml_at(path: &str) -> toml::Table {
-    let text =
-        std::fs::read_to_string(rust_root().join(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let text = std::fs::read_to_string(workspace_root().join(path))
+        .unwrap_or_else(|e| panic!("{path}: {e}"));
     text.parse().unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
@@ -105,7 +105,7 @@ fn the_steps_ban_the_plain_heap_and_keep_every_workspace_ban() {
             .collect();
         assert!(
             missing.is_empty(),
-            "{file} does not ban {missing:?}: it replaces rust/clippy.toml for {package}"
+            "{file} does not ban {missing:?}: it replaces clippy.toml for {package}"
         );
         let macros = banned(&own, "disallowed-macros", &file);
         for &m in HEAP_GROWERS.0 {
@@ -137,10 +137,7 @@ fn the_workspace_bans_the_raw_allocators_and_the_v004_syncs() {
         .iter()
         .filter(|m| !methods.contains(**m))
         .collect();
-    assert!(
-        missing.is_empty(),
-        "rust/clippy.toml does not ban {missing:?}"
-    );
+    assert!(missing.is_empty(), "clippy.toml does not ban {missing:?}");
 }
 
 /// The `disallowed-*` lists whose entries are paths.
@@ -151,9 +148,9 @@ const PATH_LISTS: &[&str] = &[
 ];
 
 /// Every `clippy.toml` (or `.clippy.toml`) of the workspace: its root's and
-/// its members', as a path from `rust/`.
+/// its members', as a path from the workspace root.
 fn clippy_tomls() -> Vec<String> {
-    let root = rust_root();
+    let root = workspace_root();
     std::iter::once(root.clone())
         .chain(workspace_members())
         .flat_map(|dir| ["clippy.toml", ".clippy.toml"].map(|f| dir.join(f)))

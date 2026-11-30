@@ -1,9 +1,9 @@
-//! The path rules of `devtools/test.py` match `rust/`'s layout
+//! The path rules of `devtools/test.py` match the workspace's layout
 //! (`docs/testing.md`, "Selection: the workspace graph is the selection
 //! graph", "Selecting GPU tiers in cargo"). A path rule gives a crate the
 //! files that lie in none ([`fb_doc_check::graph::parse_rules`]), and this
 //! fails when a rule names a source that does not exist or a crate that is
-//! not a member, or a `kernels/` directory under `rust/` is one the rule
+//! not a member, or a `kernels/` directory of the workspace is one the rule
 //! does not cover or has no `-sys` crate wrapping it, or a kernel library
 //! links or includes another ([`cross_links`]), which the rule's mapping
 //! of a module's kernels to its own `-sys` crate alone would then miss.
@@ -15,7 +15,7 @@
 use fb_doc_check::graph::{
     Graph, KERNELS_ACTION, RULES_FN, Rule, parse_rules, read_graph, rule_actions,
 };
-use fb_doc_check::rust_root;
+use fb_doc_check::{workspace_dirs, workspace_root};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -56,7 +56,7 @@ fn kernels_dirs(dir: &Path, base: &Path, out: &mut Vec<String>) {
 }
 
 /// The path rules' failures. `exists` says whether a repo-relative path
-/// exists; `kernels` is every `kernels/` directory under `rust/`,
+/// exists; `kernels` is every `kernels/` directory of the workspace,
 /// repo-relative.
 fn check_rules(
     rules: &[Rule],
@@ -73,7 +73,7 @@ fn check_rules(
     let member_dirs: BTreeMap<String, &str> = g
         .members
         .iter()
-        .map(|(name, (dir, _))| (format!("rust/{dir}/"), name.as_str()))
+        .map(|(name, (dir, _))| (format!("{dir}/"), name.as_str()))
         .collect();
     for r in rules {
         let edge = format!(
@@ -145,7 +145,7 @@ fn check_rules(
 }
 
 /// A kernel library's links to or includes of another, from the
-/// `CMakeLists.txt` of `rust/<module>/kernels/`: outside comments, a
+/// `CMakeLists.txt` of `<module>/kernels/`: outside comments, a
 /// `fb_<other>_kernels` target or a `../<other>/kernels` path. The kernels
 /// rule gives a module's kernels to its own `-sys` crate only, so a library
 /// that reached another's would leave that one's crates unselected.
@@ -157,14 +157,14 @@ fn cross_links(module: &str, cmake: &str) -> Vec<String> {
         for word in code.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
             if word.starts_with("fb_") && word.ends_with("_kernels") && word != own {
                 failures.push(format!(
-                    "rust/{module}/kernels/CMakeLists.txt: names {word}: a kernel library \
+                    "{module}/kernels/CMakeLists.txt: names {word}: a kernel library \
                      that links another breaks devtools/test.py's kernels rule"
                 ));
             }
         }
         if code.contains("../") && code.contains("/kernels") {
             failures.push(format!(
-                "rust/{module}/kernels/CMakeLists.txt: `{}` reaches another module's \
+                "{module}/kernels/CMakeLists.txt: `{}` reaches another module's \
                  kernels, which devtools/test.py's kernels rule does not follow",
                 code.trim()
             ));
@@ -175,9 +175,8 @@ fn cross_links(module: &str, cmake: &str) -> Vec<String> {
 
 #[test]
 fn the_path_rules_match_the_layout() {
-    let root = rust_root();
-    let repo = root.parent().expect("the repository root").to_owned();
-    let test_py = std::fs::read_to_string(repo.join("devtools/test.py")).expect("devtools/test.py");
+    let root = workspace_root();
+    let test_py = std::fs::read_to_string(root.join("devtools/test.py")).expect("devtools/test.py");
     let rules = parse_rules(&test_py);
     assert_eq!(
         rules.len(),
@@ -185,15 +184,14 @@ fn the_path_rules_match_the_layout() {
         "devtools/test.py: {RULES_FN} gives files to crates in a form this test does not read: {rules:?}"
     );
     let mut kernels = Vec::new();
-    kernels_dirs(&root, &repo, &mut kernels);
-    let mut failures = check_rules(&rules, read_graph(), &|p| repo.join(p).exists(), &kernels);
+    for dir in workspace_dirs() {
+        kernels_dirs(&dir, &root, &mut kernels);
+    }
+    let mut failures = check_rules(&rules, read_graph(), &|p| root.join(p).exists(), &kernels);
     for dir in &kernels {
-        let module = dir
-            .strip_prefix("rust/")
-            .and_then(|d| d.strip_suffix("/kernels/"))
-            .unwrap_or(dir);
+        let module = dir.strip_suffix("/kernels/").unwrap_or(dir);
         let cmake =
-            std::fs::read_to_string(repo.join(dir).join("CMakeLists.txt")).unwrap_or_default();
+            std::fs::read_to_string(root.join(dir).join("CMakeLists.txt")).unwrap_or_default();
         failures.extend(cross_links(module, &cmake));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -205,8 +203,8 @@ fn the_path_rules_match_the_layout() {
 #[test]
 fn path_rules_parse_and_fail_on_drift() {
     let test_py = "\
-KERNELS_PATH = re.compile(r\"^rust/[^/]+/kernels/\")
-DOC_PATHS = re.compile(r\"^rust/docs/|^rust/README\\.md$\")
+KERNELS_PATH = re.compile(r\"^[^/]+/kernels/\")
+DOC_PATHS = re.compile(r\"^docs/|^README\\.md$\")
 
 
 def affected_crates(files):
@@ -214,9 +212,9 @@ def affected_crates(files):
         if KERNELS_PATH.match(f):
             f = kernels_sys_dir(f)
         elif f == \"devtools/gone.py\":
-            f = \"rust/doc_check/\"
+            f = \"doc_check/\"
         elif DOC_PATHS.match(f):
-            f = \"rust/doc_chek/\"
+            f = \"doc_chek/\"
 
 
 def other():
@@ -226,7 +224,7 @@ def other():
     let rules = parse_rules(test_py);
     assert_eq!(rules.len(), 3, "{rules:?}");
     assert_eq!(rule_actions(test_py), 3);
-    assert_eq!(rules[2].pattern, "^rust/docs/|^rust/README\\.md$");
+    assert_eq!(rules[2].pattern, "^docs/|^README\\.md$");
     let g = Graph {
         members: [
             ("fb-doc-check".to_owned(), ("doc_check".to_owned(), false)),
@@ -240,16 +238,13 @@ def other():
         normal: BTreeMap::new(),
         linking: BTreeSet::new(),
     };
-    let exists = |p: &str| ["rust/", "rust/docs/", "rust/README.md"].contains(&p);
-    let kernels = [
-        "rust/recipes/kernels/".to_owned(),
-        "rust/fft/kernels/".to_owned(),
-    ];
+    let exists = |p: &str| ["", "docs/", "README.md"].contains(&p);
+    let kernels = ["recipes/kernels/".to_owned(), "fft/kernels/".to_owned()];
     let failures = check_rules(&rules, &g, &exists, &kernels);
     assert_eq!(failures.len(), 3, "{failures:#?}");
-    assert!(failures[0].contains("rust/fft/kernels/ has no -sys crate at rust/fft/sys/"));
+    assert!(failures[0].contains("fft/kernels/ has no -sys crate at fft/sys/"));
     assert!(failures[1].contains("devtools/gone.py does not exist"));
-    assert!(failures[2].contains("DOC_PATHS -> rust/doc_chek/: rust/doc_chek/ is no member"));
+    assert!(failures[2].contains("DOC_PATHS -> doc_chek/: doc_chek/ is no member"));
 }
 
 /// Catches a kernel library that reaches another's, which the kernels rule

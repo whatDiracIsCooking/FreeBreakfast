@@ -13,7 +13,7 @@ use std::process::Command;
 
 #[test]
 fn committed_bindings_match_their_headers() {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let out = Command::new("python3")
         .arg(repo.join("devtools/rust-bindings.py"))
         .arg("--check")
@@ -24,10 +24,7 @@ fn committed_bindings_match_their_headers() {
     assert!(out.status.success(), "{stdout}{stderr}");
     // The shared header's home and at least the recipes library, so a glob
     // that found nothing, or a shared header dropped from the script, fails.
-    for file in [
-        "rust/kernel_abi/src/bindings.rs",
-        "rust/recipes/sys/src/bindings.rs",
-    ] {
+    for file in ["kernel_abi/src/bindings.rs", "recipes/sys/src/bindings.rs"] {
         assert!(stdout.contains(&format!("{file} is current")), "{stdout}");
     }
 }
@@ -52,12 +49,12 @@ fn defined(bindings: &str) -> Vec<&str> {
 /// lost one of the names its tests write, fails.
 #[test]
 fn the_shared_vocabulary_is_bound_once() {
-    let rust = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let shared = std::fs::read_to_string(rust.join("kernel_abi/src/bindings.rs")).unwrap();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let shared = std::fs::read_to_string(repo.join("kernel_abi/src/bindings.rs")).unwrap();
     let names = defined(&shared);
     assert!(names.contains(&"FB_LAUNCH_SUCCESS"), "{names:?}");
     let mut libraries = 0;
-    for entry in std::fs::read_dir(&rust).unwrap() {
+    for entry in std::fs::read_dir(&repo).unwrap() {
         let file = entry.unwrap().path().join("sys/src/bindings.rs");
         let Ok(text) = std::fs::read_to_string(&file) else {
             continue;
@@ -90,26 +87,26 @@ fn the_shared_vocabulary_is_bound_once() {
 /// recipes library, under a fresh directory named for `case`: the device
 /// headers, the library's headers, and the two committed bindings files.
 fn recipes_copy(case: &str) -> std::path::PathBuf {
-    let rust = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let root = std::env::temp_dir().join(format!("fb-abi-bump-{}-{case}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let mut dirs = vec![rust.join("device_headers"), rust.join("recipes/kernels")];
+    let mut dirs = vec![repo.join("device_headers"), repo.join("recipes/kernels")];
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
                 dirs.push(path);
             } else if path.extension().is_some_and(|e| e == "h") {
-                let to = root.join("rust").join(path.strip_prefix(&rust).unwrap());
+                let to = root.join(path.strip_prefix(&repo).unwrap());
                 std::fs::create_dir_all(to.parent().unwrap()).unwrap();
                 std::fs::copy(&path, to).unwrap();
             }
         }
     }
     for file in ["recipes/sys/src/bindings.rs", "kernel_abi/src/bindings.rs"] {
-        let to = root.join("rust").join(file);
+        let to = root.join(file);
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-        std::fs::copy(rust.join(file), to).unwrap();
+        std::fs::copy(repo.join(file), to).unwrap();
     }
     root
 }
@@ -117,7 +114,7 @@ fn recipes_copy(case: &str) -> std::path::PathBuf {
 /// `devtools/rust-bindings.py --root root`, checking or writing: its exit
 /// code and everything it printed.
 fn bindings_script(root: &Path, check: bool) -> (i32, String) {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut cmd = Command::new("python3");
     cmd.arg(repo.join("devtools/rust-bindings.py"))
         .arg("--root")
@@ -138,7 +135,7 @@ fn bindings_script(root: &Path, check: bool) -> (i32, String) {
 
 /// Append `line` to the copy's `file`.
 fn append(root: &Path, file: &str, line: &str) {
-    let path = root.join("rust").join(file);
+    let path = root.join(file);
     let text = std::fs::read_to_string(&path).unwrap();
     std::fs::write(&path, format!("{text}\n{line}\n")).unwrap();
 }
@@ -149,7 +146,7 @@ const VERSION: &str = "#define FB_RECIPES_ABI_VERSION ((uint32_t)";
 
 /// The copy's `FB_RECIPES_ABI_VERSION`.
 fn version(root: &Path) -> u32 {
-    let text = std::fs::read_to_string(root.join("rust").join(RECIPES_H)).unwrap();
+    let text = std::fs::read_to_string(root.join(RECIPES_H)).unwrap();
     let rest = text
         .split_once(VERSION)
         .expect("the header defines its version")
@@ -159,7 +156,7 @@ fn version(root: &Path) -> u32 {
 
 /// Bump the copy's `FB_RECIPES_ABI_VERSION` by one.
 fn bump(root: &Path) {
-    let path = root.join("rust").join(RECIPES_H);
+    let path = root.join(RECIPES_H);
     let v = version(root);
     let text = std::fs::read_to_string(&path).unwrap();
     let from = format!("{VERSION}{v})");
@@ -190,7 +187,7 @@ fn a_declaration_changed_without_a_bump_is_refused() {
         );
         let v = version(&root);
         append(&root, file, "#define FB_ABI_BUMP_TEST ((int32_t)1)");
-        let before = std::fs::read_to_string(root.join("rust").join(RECIPES_BINDINGS)).unwrap();
+        let before = std::fs::read_to_string(root.join(RECIPES_BINDINGS)).unwrap();
         for check in [true, false] {
             let (code, text) = bindings_script(&root, check);
             assert_eq!(code, 2, "{case}, check {check}: {text}");
@@ -201,7 +198,7 @@ fn a_declaration_changed_without_a_bump_is_refused() {
                 "{case}, check {check}: {text}"
             );
         }
-        let after = std::fs::read_to_string(root.join("rust").join(RECIPES_BINDINGS)).unwrap();
+        let after = std::fs::read_to_string(root.join(RECIPES_BINDINGS)).unwrap();
         assert_eq!(before, after, "{case}: the refused write wrote");
         let _ = std::fs::remove_dir_all(root);
     }
@@ -226,14 +223,14 @@ fn a_bump_or_a_comment_only_change_regenerates() {
     let (code, text) = bindings_script(&root, true);
     assert_eq!(code, 0, "{text}");
     assert!(
-        text.contains("rust/recipes/sys/src/bindings.rs is current"),
+        text.contains("recipes/sys/src/bindings.rs is current"),
         "{text}"
     );
     let _ = std::fs::remove_dir_all(root);
 
     let root = recipes_copy("comment");
     // A doc comment, which the bindings carry and the digest does not.
-    let path = root.join("rust").join(RECIPES_H);
+    let path = root.join(RECIPES_H);
     let text = std::fs::read_to_string(&path).unwrap();
     let text = text.replacen(
         VERSION,
@@ -244,10 +241,10 @@ fn a_bump_or_a_comment_only_change_regenerates() {
         1,
     );
     std::fs::write(&path, text).unwrap();
-    let before = std::fs::read_to_string(root.join("rust").join(RECIPES_BINDINGS)).unwrap();
+    let before = std::fs::read_to_string(root.join(RECIPES_BINDINGS)).unwrap();
     let (code, text) = bindings_script(&root, false);
     assert_eq!(code, 0, "{text}");
-    let after = std::fs::read_to_string(root.join("rust").join(RECIPES_BINDINGS)).unwrap();
+    let after = std::fs::read_to_string(root.join(RECIPES_BINDINGS)).unwrap();
     assert!(
         after.contains("/// One more line of doc."),
         "the doc did not reach the bindings"

@@ -5,7 +5,7 @@
 //! package name, or a top-level module of one as `package::module`. This
 //! test reads that list, so the document and the enforcement are one list.
 //!
-//! Every workspace member (the `members` of `rust/Cargo.toml`) is checked.
+//! Every workspace member (the `members` of `Cargo.toml`) is checked.
 //! A member listed whole may hold `unsafe` anywhere, and must still hold it
 //! somewhere under `src/`, outside comments and string literals, so the
 //! list only shrinks. A member with a listed module may hold it only in the
@@ -22,7 +22,7 @@
 #![forbid(unsafe_code)]
 
 use fb_doc_check::{
-    UNSAFE_ANCHOR, files_under, holds_unsafe, rust_root, unsafe_list, workspace_members,
+    UNSAFE_ANCHOR, files_under, holds_unsafe, unsafe_list, workspace_members, workspace_root,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -230,7 +230,7 @@ fn manifest(member: &Path) -> (String, Vec<PathBuf>) {
 
 #[test]
 fn unsafe_is_only_in_the_crates_the_doc_lists() {
-    let root = rust_root();
+    let root = workspace_root();
     let crates: Vec<Crate> = workspace_members()
         .iter()
         .map(|m| {

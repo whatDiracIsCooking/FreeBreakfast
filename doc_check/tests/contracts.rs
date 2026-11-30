@@ -44,7 +44,7 @@
 //! contract, so the lint flags every contract in the tree.
 //!
 //! Every `.rs` under every workspace member (the `members` of
-//! `rust/Cargo.toml`) is read, `target/` excluded.
+//! `Cargo.toml`) is read, `target/` excluded.
 
 #![forbid(unsafe_code)]
 

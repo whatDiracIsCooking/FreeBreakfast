@@ -35,7 +35,7 @@
 #![forbid(unsafe_code)]
 
 use fb_doc_check::{
-    attributes, block_end, closing, code_only, fn_items, line_of, rust_root, word_at, words,
+    attributes, block_end, closing, code_only, fn_items, line_of, word_at, words, workspace_root,
 };
 
 /// The types whose inherent `impl`s the guard rule reads, and the sources
@@ -349,7 +349,7 @@ fn solver_departures(path: &str, source: &str, ty: &str) -> (Vec<String>, usize)
 }
 
 fn source(path: &str) -> String {
-    std::fs::read_to_string(rust_root().join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+    std::fs::read_to_string(workspace_root().join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
 #[test]
