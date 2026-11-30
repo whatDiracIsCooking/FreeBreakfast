@@ -455,7 +455,7 @@ what a 128 MiB staging buffer holds.
 
   | Molecule, GPUs | B per GPU | `mem_per_gpu` | Resident rows | `jk` a turn | `scf` |
   |---|---|---|---|---|---|
-  | gly10, 2 | 3.63 GiB | 2 GiB, the default | 976 of 3606 | 0.237 s | 4.93 s |
+  | gly10, 2 | 3.63 GiB | 2 GiB | 976 of 3606 | 0.237 s | 4.93 s |
   | | | 32 GiB | all | 0.126 s | 2.80 s |
   | | | none resident (before) | 0 | 0.289 s | 5.92 s |
   | gly10, 1 | 7.27 GiB | 32 GiB | all | 0.242 s | 4.81 s |
@@ -471,6 +471,15 @@ what a 128 MiB staging buffer holds.
   take the same time either way (42.7 s and 13.7 s at gly20, against
   42.9 s and 13.3 s): the first pass fills the resident rows at a
   streamed pass's cost.
+- **The key unset keeps B on two cards up to gly20.** With `[eri]
+  mem_per_gpu` unset, two RTX A6000s (48 GB, release, 2026-11-30) keep
+  every row of gly10 and gly20 resident, the device cap defaulted or
+  written at 38 GiB (a 40 GB card's less its margin), and gly30 in part:
+  2291 and 2316 of 5293 rows a card at the defaulted cap of 44.62 GiB,
+  1908 and 1933 at 38 GiB. A dry budget at the written cap grants the
+  run's rows wherever every row is resident; at gly30 it grants gpu0 1916,
+  eight rows more, the solver's work buffer it counts as zero
+  ([`memory.md`](memory.md), "The final node").
 - **Where it does not hide: one batch.** A share that fits one aux batch
   has no batch before it to hide under. Benzene's iteration is 13.4 ms, of
   which about 2.7 ms is the copy of its 28 MiB of B up.
