@@ -521,12 +521,15 @@ correctness rests on is a contract.
   there by the host. So the safe call takes them on the host, checks each
   against what it indexes, and uploads them itself before the launch
   (`fb_integrals_sys::mmd_records`, `three_center_spherical_class`,
-  `packed_gather`, `fb_localization_sys::pm_populations`), or a type only
+  `fb_localization_sys::pm_populations`), or a type only
   the call that wrote the device bytes makes holds them, in private fields,
   for the launch that trusts them (`fb_localization_sys::Schedule`, from
   `pm_schedule`, which `pm_sweep`'s pair kernel reads; that kernel then
   writes the partners the rotations read, in the caller's slice, on the
-  same stream). A raw `fb_primitive_pair_class_view`, which anyone can fill
+  same stream; `fb_integrals_sys::GatherTables`, from `gather_tables`,
+  which holds the stream it uploaded on too, so every `packed_gather`
+  through it launches behind the upload, and a J/K pass checks and
+  uploads its tables once a ring buffer rather than once a batch). A raw `fb_primitive_pair_class_view`, which anyone can fill
   with any pointers, never reaches a safe call. A call's view carries the
   record fields its kernel reads and null for the rest.
 - **Non-overlap is checked from offsets.** "No array may overlap another" is
@@ -781,11 +784,14 @@ across the run's GPUs.
   indices the safe layer forms; the upload's `Pending` comes back, so nothing
   rewrites a checked cell before the copy has run.
   `fb_integrals_sys::mmd_records` (one class's primitive-pair records)
-  and `fb_integrals_sys::packed_gather` (a packed batch into square
-  matrices) follow on the same terms: the records' shell and pair tables
-  (each shell's primitive range, each pair's shells and record range) and
-  the gather's per-column row and column come in on the host by value,
-  are checked against what they index and are uploaded by the call.
+  follows on the same terms: the records' shell and pair tables
+  (each shell's primitive range, each pair's shells and record range)
+  come in on the host by value, are checked against what they index and
+  are uploaded by the call. `fb_integrals_sys::packed_gather` (a packed
+  batch into square matrices) reads the gather's per-column row and
+  column through a `GatherTables`, which `gather_tables` alone makes:
+  the tables come in on the host by value, are checked inside the matrix
+  and are uploaded on the stream every gather through them launches on.
   `fb_integrals_sys::unpack_lower` (a packed lower triangle into the full
   symmetric matrix) follows no index from device memory, so its two
   lengths are its contracts. It is a host step's, which takes no lock

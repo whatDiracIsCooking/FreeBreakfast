@@ -1,5 +1,5 @@
-//! The step layer's records and gather calls, `mmd_records` and
-//! `packed_gather`, refusing what their kernels' memory safety rests on
+//! The step layer's records and gather calls, `mmd_records`, and
+//! `gather_tables` and `packed_gather`, refusing what their kernels' memory safety rests on
 //! (tier 4): a slice one element short, and a table index outside what it
 //! indexes, each refused before anything is enqueued, naming the kernel.
 //! Every device buffer a call could write is filled first, and still holds
@@ -19,8 +19,11 @@
 mod common;
 
 use common::{SENTINEL, device, filled, ledger, pinned, read, refusal};
-use fb_core_gpu::device::Stream;
-use fb_integrals_sys::{RECORD_F64_FIELDS, RECORD_I32_FIELDS, mmd_records, packed_gather};
+use fb_core_gpu::budget::DeviceBuf;
+use fb_core_gpu::device::{DeviceSlice, PartMut, Stream, part_mut};
+use fb_integrals_sys::{
+    RECORD_F64_FIELDS, RECORD_I32_FIELDS, gather_tables, mmd_records, packed_gather,
+};
 
 /// Every message names `kernel`; every buffer still holds its fill.
 fn nothing_enqueued(
@@ -211,81 +214,55 @@ fn the_gather_refuses_a_short_slice_or_a_stray_index_before_anything_is_enqueued
     let mut short_slab = filled::<f64>(&budget, &stream, n_ao * n_ao - 1);
     stream.sync().unwrap();
 
-    let sizes = (n_ao, n_columns, b);
+    let sizes = (n_ao, n_columns);
+    /// All of `d`, borrowed for the tables to hold.
+    fn whole(d: &mut DeviceBuf<i32>) -> PartMut<'_, i32> {
+        let len = d.len();
+        part_mut(d, 0, len)
+    }
+    // The tables' refusals, before their upload.
     let mut messages = Vec::new();
     messages.push(refusal(|| {
         let short = pinned(&budget, &good[1..]);
-        let _ = packed_gather(
-            &stream,
-            sizes,
-            short,
-            &mut tables_dev,
-            &weights,
-            &packed,
-            &mut slab,
-        );
+        let _ = gather_tables(&stream, sizes, short, whole(&mut tables_dev));
     }));
     messages.push(refusal(|| {
-        let _ = packed_gather(
-            &stream,
-            sizes,
-            tables(),
-            &mut short_dev,
-            &weights,
-            &packed,
-            &mut slab,
-        );
-    }));
-    messages.push(refusal(|| {
-        let _ = packed_gather(
-            &stream,
-            sizes,
-            tables(),
-            &mut tables_dev,
-            &short_weights,
-            &packed,
-            &mut slab,
-        );
-    }));
-    messages.push(refusal(|| {
-        let _ = packed_gather(
-            &stream,
-            sizes,
-            tables(),
-            &mut tables_dev,
-            &weights,
-            &short_packed,
-            &mut slab,
-        );
-    }));
-    messages.push(refusal(|| {
-        let _ = packed_gather(
-            &stream,
-            sizes,
-            tables(),
-            &mut tables_dev,
-            &weights,
-            &packed,
-            &mut short_slab,
-        );
+        let _ = gather_tables(&stream, sizes, tables(), whole(&mut short_dev));
     }));
     messages.push(refusal(|| {
         let stray = pinned(&budget, &stray);
-        let _ = packed_gather(
-            &stream,
-            sizes,
-            stray,
-            &mut tables_dev,
-            &weights,
-            &packed,
-            &mut slab,
-        );
+        let _ = gather_tables(&stream, sizes, stray, whole(&mut tables_dev));
     }));
     assert!(
-        messages[5].contains("column 1 stands at (3, 2), outside a 3 × 3 matrix"),
+        messages[2].contains("column 1 stands at (3, 2), outside a 3 × 3 matrix"),
         "the stray column is named: {}",
-        messages[5]
+        messages[2]
     );
+    nothing_enqueued(
+        "fb_packed_gather",
+        &messages,
+        &[],
+        &[
+            ("tables_dev", read(&budget, &stream, &tables_dev)),
+            ("the short tables_dev", read(&budget, &stream, &short_dev)),
+        ],
+    );
+
+    // The gather's refusals, over good tables: before its launch.
+    let (gather, uploaded) =
+        gather_tables(&stream, sizes, tables(), whole(&mut tables_dev)).unwrap();
+    drop(uploaded.sync().unwrap());
+    let messages = vec![
+        refusal(|| {
+            let _ = packed_gather(&gather, b, &short_weights, &packed, &mut slab);
+        }),
+        refusal(|| {
+            let _ = packed_gather(&gather, b, &weights, &short_packed, &mut slab);
+        }),
+        refusal(|| {
+            let _ = packed_gather(&gather, b, &weights, &packed, &mut short_slab);
+        }),
+    ];
     nothing_enqueued(
         "fb_packed_gather",
         &messages,
@@ -293,26 +270,13 @@ fn the_gather_refuses_a_short_slice_or_a_stray_index_before_anything_is_enqueued
             ("slab", read(&budget, &stream, &slab)),
             ("the short slab", read(&budget, &stream, &short_slab)),
         ],
-        &[
-            ("tables_dev", read(&budget, &stream, &tables_dev)),
-            ("the short tables_dev", read(&budget, &stream, &short_dev)),
-        ],
+        &[],
     );
 
     // The same call on good inputs runs: (0, 1) and (1, 0) hold column 0,
     // (2, 2) column 1, and the rest, which no column stands at, still
     // holds the fill: the call zeroes nothing.
-    let tables = packed_gather(
-        &stream,
-        sizes,
-        tables(),
-        &mut tables_dev,
-        &weights,
-        &packed,
-        &mut slab,
-    )
-    .unwrap();
-    drop(tables.sync().unwrap());
+    packed_gather(&gather, b, &weights, &packed, &mut slab).unwrap();
     let got = read(&budget, &stream, &slab);
     let x = f64::from_ne_bytes([SENTINEL; 8]);
     assert_eq!(got, [x, 0.5, x, 0.5, x, x, x, x, -1.5]);

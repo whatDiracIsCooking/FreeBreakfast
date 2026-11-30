@@ -732,8 +732,11 @@ impl EriManager {
     ///
     /// 1. **The host copy.** The batch's rows of B are copied into the
     ///    ring buffer's pinned end, once the upload that last read those
-    ///    bytes has run: a wait on that upload's `Pending`, joined with the
-    ///    gather tables' upload, its stream alone.
+    ///    bytes has run: a wait on that upload's `Pending`, its stream
+    ///    alone, joined at the ring buffer's first batch of the pass with
+    ///    the upload of its gather tables, which [`gather_tables`](fb_integrals_sys::gather_tables) checks
+    ///    and uploads once a pass on the ring buffer's stream, for every
+    ///    gather on it to read.
     /// 2. **The upload and the gather, on the ring buffer's stream.** The
     ///    packed rows go up and [`packed_gather`] spreads each into a
     ///    square `n_ao × n_ao` matrix, the stream forked from the GPU's
@@ -748,8 +751,8 @@ impl EriManager {
     ///
     /// **A batch of resident rows** ([`Self::resident_rows`], the first of
     /// the share) makes neither move 1 nor the upload: its gather reads the rows where they lie on the GPU, into
-    /// the ring buffer's squares, and the host waits only on the gather
-    /// tables' upload. The first pass after a build ([`Self::passes`] at
+    /// the ring buffer's squares, and the host waits for nothing, but at
+    /// the ring buffer's first batch on its gather tables' upload. The first pass after a build ([`Self::passes`] at
     /// zero) fills them: it streams those batches as above, uploading each
     /// into its place among the resident rows rather than into the ring
     /// buffer, so making the resident copy costs no pass of its own.

@@ -26,7 +26,7 @@
 //! | `kThreeCenterBraFields`, the packed bra records' segment count | nothing: the bra records cross as a class view, a field per pointer |
 //! | `wwrErrorInvalidValue` for a refusal | [`FB_LAUNCH_INVALID_ARGUMENT`] (a count, a null pointer, a short workspace) or [`FB_LAUNCH_UNSUPPORTED`] (no kernel for the class) |
 //! | nothing: the C++ tree compiles its kernels into the binary | [`check_library`], the library's [`fb_integrals_abi_version`] and [`fb_integrals_backend`] against the bindings' |
-//! | nothing: the C++ B is square and resident | [`fb_packed_gather`], the workspace's own gather of packed columns of density fitting's packed shell-pair map back into the square; the safe call is [`packed_gather`] |
+//! | nothing: the C++ B is square and resident | [`fb_packed_gather`], the workspace's own gather of packed columns of density fitting's packed shell-pair map back into the square; the safe call is [`packed_gather`], over [`gather_tables`]' [`GatherTables`] |
 //! | nothing: the C++ tree builds S, T, V and the metric square on the device | [`fb_unpack_lower`], the workspace's own unpack of the host integrals' packed lower triangle into the full symmetric matrix; the safe call is [`unpack_lower`] |
 //! | the one-electron families (the overlap, the kinetic energy and the nuclear attraction, formed on the host; the dipole, the mixed overlap, the derivatives), J, K, density fitting past the metric and (mn\|P), and the rest | not forked yet |
 //!
@@ -36,8 +36,9 @@
 //! Each call is the step layer's, over `fb_core_gpu::device`'s stream and
 //! slices, every length a contract, and every index a kernel follows
 //! handed in on the host, checked inside what it indexes and uploaded by
-//! the call itself before the launch, so no device table a caller could
-//! fill reaches a kernel:
+//! the call itself before the launch, or by the call that makes the one
+//! type a launch reads it through, so no device table a caller could fill
+//! reaches a kernel:
 //!
 //! - [`mmd_records`], one class's primitive-pair records through
 //!   [`fb_mmd_records`], its shell and pair tables in one table, laid out
@@ -52,8 +53,9 @@
 //!   (`ssperi3<la, lb, lP>`), every cell checked inside the slices it
 //!   indexes.
 //! - [`packed_gather`], a packed batch gathered into square matrices
-//!   through [`fb_packed_gather`], each column's row and column checked
-//!   inside the matrix.
+//!   through [`fb_packed_gather`], over the [`GatherTables`] that
+//!   [`gather_tables`] made: each column's row and column checked inside
+//!   the matrix and uploaded once, for every batch gathered through them.
 //! - [`unpack_lower`], a packed lower triangle written out as the full
 //!   symmetric matrix through [`fb_unpack_lower`], which follows no index
 //!   from device memory.
@@ -77,7 +79,7 @@ pub use mmd_records::{
     RECORD_F64_FIELDS, RECORD_I32_FIELDS, ao_offset_at, bra_at, centre_at, ket_at, mmd_records,
     rank_at, rec_begin_at, record_bound, shells_len, tables_len,
 };
-pub use packed_gather::packed_gather;
+pub use packed_gather::{GatherTables, gather_tables, packed_gather};
 pub use three_center_spherical::three_center_spherical_class;
 pub use unpack_lower::unpack_lower;
 

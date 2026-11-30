@@ -9,7 +9,7 @@ use fb_core_gpu::budget::{DeviceTenant, PinnedTenant};
 use fb_core_gpu::device::{
     DeviceSlice, GpuResources, Part, part, part_mut, wwr_blas_fill_mode, wwr_blas_operation,
 };
-use fb_integrals_sys::packed_gather;
+use fb_integrals_sys::{GatherTables, gather_tables, packed_gather};
 
 use super::layout::{JkLayout, class_of};
 use super::manager::GpuState;
@@ -63,7 +63,11 @@ pub(crate) fn pair_columns(d: &EriDims, basis: &BasisSet, mut f: impl FnMut(usiz
 /// reads the caller's matrices (`here`), every other GPU its copies. The
 /// uploads and gathers go on the manager's streams, one per
 /// ring buffer, the contractions on the GPU's stream, each ring buffer joined into
-/// it behind its gather and forked from it behind its contraction; everything on the manager's streams has run when it returns.
+/// it behind its gather and forked from it behind its contraction; every
+/// copy on the manager's streams has run when it returns. Each ring
+/// buffer's gather tables are checked and uploaded once, at its first
+/// batch, on its stream, and every gather on it reads them
+/// ([`GatherTables`]).
 #[allow(clippy::too_many_arguments, reason = "a manager's inner task")]
 pub(crate) fn gpu_pass(
     d: &EriDims,
@@ -116,22 +120,24 @@ pub(crate) fn gpu_pass(
     let mut buffers: Vec<_> = (0..depth)
         .map(|s| {
             (
-                st.buf.tenant(&l.r.span::<i32>(l.tables[s], 2 * n_col)),
                 st.buf.tenant(&l.r.span::<f64>(l.staging[s], width * n_col)),
                 st.buf.tenant(&l.r.span::<f64>(l.squares[s], width * n2)),
             )
         })
         .collect();
-    // Each buffer's pinned ends: the gather tables, written once a pass,
-    // and the rows of B.
+    // Each buffer's gather tables on the device, until its first batch
+    // hands them to its `GatherTables`.
+    let mut t_devs: Vec<Option<DeviceTenant<i32>>> = (0..depth)
+        .map(|s| Some(st.buf.tenant(&l.r.span::<i32>(l.tables[s], 2 * n_col))))
+        .collect();
+    let mut gathers: Vec<Option<GatherTables<'_, DeviceTenant<i32>>>> =
+        (0..depth).map(|_| None).collect();
+    // Each buffer's pinned ends: the gather tables, written at its first
+    // batch, and the rows of B.
     type Home = (Option<PinnedTenant<i32>>, Option<PinnedTenant<f64>>);
     let mut homes: Vec<Home> = (0..depth)
         .map(|s| {
-            let mut t = st.pinned.tenant(&l.p.span::<i32>(l.h_tables[s], 2 * n_col));
-            pair_columns(d, basis, |c, m, nn, _| {
-                t[c] = m;
-                t[n_col + c] = nn;
-            });
+            let t = st.pinned.tenant(&l.p.span::<i32>(l.h_tables[s], 2 * n_col));
             let p = st
                 .pinned
                 .tenant(&l.p.span::<f64>(l.h_packed[s], width * n_col));
@@ -160,14 +166,31 @@ pub(crate) fn gpu_pass(
             let up = fork.stream();
             let rows = width.min(end - first);
             let len = n_col * rows;
-            let tables = homes[s].0.take().expect("the buffer's tables are home");
+            // The buffer's first batch of the pass: its gather tables,
+            // checked and uploaded on its stream ahead of every gather
+            // through them, their copy in flight with the batch's.
+            let tables = match gathers[s] {
+                Some(_) => None,
+                None => {
+                    let mut t = homes[s].0.take().expect("the buffer's tables are home");
+                    pair_columns(d, basis, |c, m, nn, _| {
+                        t[c] = m;
+                        t[n_col + c] = nn;
+                    });
+                    let dev = t_devs[s]
+                        .take()
+                        .expect("the buffer's device tables are unused");
+                    let (g, uploaded) = gather_tables(up, (n, n_col), t, dev)?;
+                    gathers[s] = Some(g);
+                    Some(uploaded)
+                }
+            };
             // The share's first rows are the resident ones: this batch's
             // place among them.
             let at = n_col * (first - share.start);
             let is_resident = first < cut;
-            let (t_dev, staging, squares) = &mut buffers[s];
-            // A resident batch's rows make no upload: its tables' alone is
-            // in flight.
+            let (staging, squares) = &mut buffers[s];
+            // A resident batch's rows make no upload.
             let packed = if is_resident && !fill {
                 None
             } else {
@@ -192,15 +215,10 @@ pub(crate) fn gpu_pass(
             // in the buffer past them is never read
             // (`tests::the_gather_writes_every_element_of_a_full_and_a_short_batch`).
             let mut sq = part_mut(squares, 0, rows * n2);
-            let tables = packed_gather(
-                up,
-                (n, n_col, rows),
-                tables,
-                t_dev,
-                &weights,
-                &rows_of_b,
-                &mut sq,
-            )?;
+            let gather = gathers[s]
+                .as_ref()
+                .expect("made at the buffer's first batch");
+            packed_gather(gather, rows, &weights, &rows_of_b, &mut sq)?;
             // The contraction after the gather: the ring buffer joined into
             // the GPU's stream.
             fork.record_join()?;
@@ -214,23 +232,26 @@ pub(crate) fn gpu_pass(
             fork.fork_from(gpu.stream())?;
             Ok((packed, tables))
         },
-        // The buffer's last upload and gather have run: its pinned ends
-        // come home. Its device end waits for the contraction, which the
-        // ring buffer was forked from when it was enqueued. After the last
+        // The buffer's last copies have run: its pinned ends come home (a
+        // resident batch past the buffer's first made none, so there is
+        // nothing to wait for). Its device end waits for the contraction,
+        // which the ring buffer was forked from when it was enqueued. After the last
         // batch, whoever fans out, joins: the manager's streams have run,
         // and the pinned ends are home for the next pass.
         |homes, s, (packed, tables)| {
-            match packed {
-                Some(packed) => {
+            match (tables, packed) {
+                (Some(tables), Some(packed)) => {
                     let (t, p) = ring_wait!(tables.join(packed)?)?;
                     homes[s] = (Some(t), Some(p));
                 }
-                None => homes[s].0 = Some(ring_wait!(tables)?),
+                (Some(tables), None) => homes[s].0 = Some(ring_wait!(tables)?),
+                (None, Some(packed)) => homes[s].1 = Some(ring_wait!(packed)?),
+                (None, None) => {}
             }
             Ok(())
         },
     )?;
-    drop((homes, buffers));
+    drop((homes, gathers, t_devs, buffers));
     for ((_, n_occ), (_, kk)) in dms.iter().zip(&mut jk) {
         if K_BY_SYRK && n_occ.is_some() {
             // K from C holds its lower triangle alone: the upper from it,
@@ -383,7 +404,11 @@ mod tests {
         let mut weights = budget.device::<f64>(0, n_col);
         let h_weights = stream.upload(&mut weights, h_weights).unwrap();
         let h_weights = h_weights.sync().unwrap();
-        let mut t_dev = budget.device::<i32>(0, 2 * n_col);
+        let mut tables = budget.pinned::<i32>(0, 2 * n_col);
+        tables.copy_from_slice(&h_tables);
+        let t_dev = budget.device::<i32>(0, 2 * n_col);
+        let (gather, tables) = gather_tables(&stream, (n, n_col), tables, t_dev).unwrap();
+        drop(tables.sync().unwrap());
         let mut staging = budget.device::<f64>(0, width * n_col);
         let mut squares = budget.device::<f64>(0, width * n2);
 
@@ -413,16 +438,12 @@ mod tests {
             // The whole buffer is NaN, the short batch's too: nothing of
             // the batch before is left to pass for a store.
             stream.fill(&mut squares, 0xFF).unwrap();
-            let mut tables = budget.pinned::<i32>(0, 2 * n_col);
-            tables.copy_from_slice(&h_tables);
             let up = stream
                 .upload(&mut part_mut(&mut staging, 0, rows * n_col), packed)
                 .unwrap();
-            let gathered = packed_gather(
-                &stream,
-                (n, n_col, rows),
-                tables,
-                &mut t_dev,
+            packed_gather(
+                &gather,
+                rows,
                 &weights,
                 &part(&staging, 0, rows * n_col),
                 &mut part_mut(&mut squares, 0, rows * n2),
@@ -430,7 +451,7 @@ mod tests {
             .unwrap();
             let host = budget.pinned::<f64>(0, width * n2);
             let got = stream.download(host, &squares).unwrap().sync().unwrap();
-            drop((up.sync().unwrap(), gathered.sync().unwrap()));
+            drop(up.sync().unwrap());
 
             for (i, (g, w)) in got.iter().zip(&want).enumerate() {
                 assert_eq!(
