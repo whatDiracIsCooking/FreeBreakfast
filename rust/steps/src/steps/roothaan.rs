@@ -1,0 +1,77 @@
+//! The Roothaan step of [`ScfStep`](crate::ScfStep)'s loop, and the closed
+//! shell's density from its orbitals: `F' = X F X`, its eigensolve,
+//! `C = X C'`, and `D = 2 C_occ C_occᵀ`, each on the GPU's stream.
+
+use fb_core::error_handling::Status;
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources};
+
+use crate::steps::{OP_N, OP_T};
+
+/// The Roothaan step's matrices: the operator and X it reads, the scratch
+/// it writes through, and the orbitals it leaves.
+pub(crate) struct Roothaan<'a, F, X, T, O, E, W, I, C> {
+    pub(crate) f: &'a F,
+    pub(crate) x: &'a X,
+    pub(crate) t: &'a mut T,
+    pub(crate) f_ortho: &'a mut O,
+    pub(crate) epsilon: &'a mut E,
+    pub(crate) work: &'a mut W,
+    pub(crate) info: &'a mut I,
+    pub(crate) c: &'a mut C,
+}
+
+/// The Roothaan step at the operator `r.f`: `F' = X F X`, its eigensolve
+/// and the orbitals `C = X C'`, on the GPU's stream.
+pub(crate) fn roothaan<F, X, T, O, E, W, I, C>(
+    gpu: &mut GpuResources,
+    n: usize,
+    r: Roothaan<'_, F, X, T, O, E, W, I, C>,
+) -> Status
+where
+    F: DeviceSlice<f64>,
+    X: DeviceSlice<f64>,
+    T: DeviceSliceMut<f64>,
+    O: DeviceSliceMut<f64>,
+    E: DeviceSliceMut<f64>,
+    W: DeviceSliceMut<f64>,
+    I: DeviceSliceMut<i32>,
+    C: DeviceSliceMut<f64>,
+{
+    // In range: mem_budget refused an n² past i32.
+    let ni = n as i32;
+    // X is symmetric, so Xᵀ F X is X (F X).
+    gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, r.f, ni, r.x, ni, 0.0, r.t, ni)?;
+    gpu.gemm(
+        OP_N, OP_N, ni, ni, ni, 1.0, r.x, ni, &*r.t, ni, 0.0, r.f_ortho, ni,
+    )?;
+    gpu.syevd(n, r.f_ortho, r.epsilon, r.work, r.info)?;
+    gpu.gemm(
+        OP_N,
+        OP_N,
+        ni,
+        ni,
+        ni,
+        1.0,
+        r.x,
+        ni,
+        &*r.f_ortho,
+        ni,
+        0.0,
+        r.c,
+        ni,
+    )
+}
+
+/// A closed shell's density from its orbitals, `D = 2 C_occ C_occᵀ`, on
+/// the GPU's stream.
+pub(crate) fn closed_density(
+    gpu: &mut GpuResources,
+    n: usize,
+    n_occ: usize,
+    c: &impl DeviceSlice<f64>,
+    d: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    // In range: mem_budget refused an n² past i32.
+    let (ni, occ) = (n as i32, n_occ as i32);
+    gpu.gemm(OP_N, OP_T, ni, ni, occ, 2.0, c, ni, c, ni, 0.0, d, ni)
+}
