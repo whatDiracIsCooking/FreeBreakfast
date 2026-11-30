@@ -1,6 +1,7 @@
 //! McMurchie-Davidson's two tables: one axis's Hermite expansion of a
 //! primitive pair, and the Hermite Coulomb integrals `R_tuv` it meets.
-//! `one_electron_hessians` reads this file too, by symlink.
+//! `one_electron_hessians` and `one_electron_d3` read this file too, by
+//! symlink.
 
 use crate::boys::{MAX_ORDER, boys};
 
