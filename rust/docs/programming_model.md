@@ -129,7 +129,11 @@ stays in its module's crate.
   are filled at their defaults as the config is parsed, so the rule above
   still places each step. A table it does not read is refused at the
   table's line, and `"rhf"` or `"localization"` with no `[eri]` at
-  `calculation`'s, each naming the file (`InvalidConfig`). The
+  `calculation`'s, each naming the file (`InvalidConfig`). Setup checks
+  each optional table set, at one point, before anything is allocated: a
+  value of `[guess]`, `[eri]`, `[scf]` or `[localization]` out of range is
+  refused naming the key, the file and the table's line (`[guess] from`'s,
+  at `from`'s). The
   `free-breakfast` binary is `fb-steps`' own: a config through `run`, its
   products written by `Run::write`, its `main` the one boundary
   ([`diagnostics.md`](diagnostics.md), "The one boundary"). Its command

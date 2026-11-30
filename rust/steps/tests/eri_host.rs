@@ -1,7 +1,7 @@
 //! The ERI step's budget with no device (tier 3): `[eri] mem_per_gpu` one
-//! byte under the least that holds a batch is refused, naming the key, its
-//! value and the bytes needed, and the least itself is accepted; a ring
-//! of neither 1 nor 2 is refused; the budget at the default `[eri]
+//! byte under the least that holds a batch is refused at setup, naming the
+//! key, its value and the bytes needed, and the least itself is accepted; a
+//! ring of neither 1 nor 2 is refused; the budget at the default `[eri]
 //! schwarz_threshold` is the budget at 0, and a threshold under 0 or not a
 //! number is refused; the resident rows of B are charged to `eri`'s
 //! device column; and with the key unset the rows are the remainder of
@@ -24,14 +24,13 @@ use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger, device_margin};
 use fb_core_gpu::flow::{Bus, Executor};
 use fb_steps::{DEFAULT_MEM_PER_GPU, Dims, EriManager, EriStep, MainBus, plan};
 
-/// Water's plan with `[eri]` given `mem_per_gpu` and `ring`, budgeted dry.
+/// Water's plan with `[eri]` given `mem_per_gpu` and `ring`, set up and
+/// budgeted dry.
 fn budget(mem_per_gpu: u64, ring: usize) -> fb_core::error_handling::Status {
     let mut config = common::config("h2o.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
     let eri = config.eri.as_mut().unwrap();
     (eri.mem_per_gpu, eri.ring) = (Some(mem_per_gpu), ring);
-    plan(MainBus::setup(config, Backing::Dry).unwrap())
-        .unwrap()
-        .budget(&Executor::new(2))
+    plan(MainBus::setup(config, Backing::Dry)?)?.budget(&Executor::new(2))
 }
 
 #[test]
@@ -150,16 +149,16 @@ fn the_resident_rows_are_charged_to_eris_device_column() {
     assert_ne!(all.3, none.3, "eri's row of the table");
 }
 
-/// A threshold under 0, or not a number, is refused, naming the key.
+/// A threshold under 0, or not a number, is refused at setup, naming the
+/// key.
 #[test]
 fn a_negative_or_nan_threshold_is_refused() {
     for t in [-1e-12, f64::NAN] {
         let mut config = common::config("h2o.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
         config.eri.as_mut().unwrap().schwarz_threshold = t;
-        let error = plan(MainBus::setup(config, Backing::Dry).unwrap())
-            .unwrap()
-            .budget(&Executor::new(2))
-            .unwrap_err();
+        let Err(error) = MainBus::setup(config, Backing::Dry) else {
+            panic!("a threshold of {t} is refused");
+        };
         assert_eq!(error.kind, ErrorKind::InvalidConfig, "{}", error.message);
         assert!(
             error.message.contains("[eri] schwarz_threshold"),

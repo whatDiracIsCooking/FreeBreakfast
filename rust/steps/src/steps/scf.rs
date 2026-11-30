@@ -845,7 +845,6 @@ impl Step<MainBus> for ScfStep {
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<ScfOutput> {
         let n = shared.dims.n_ao;
         let options = table::<Self, _>(shared.config.scf.as_ref())?;
-        options.check()?;
         if n.checked_mul(n).is_none_or(|n2| i32::try_from(n2).is_err()) {
             return Err(Error::unsupported(format!(
                 "scf: {n} AOs, whose n² is past the BLAS's i32"

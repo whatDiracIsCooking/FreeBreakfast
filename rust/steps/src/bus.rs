@@ -191,39 +191,60 @@ impl Calculation {
 }
 
 /// The optional tables, each one's row: adding one is a row here, beside
-/// its fields in [`Config`] and [`Spans`]. Parsing refuses a table that is
-/// set and that `calculation` does not read, then meets each one it reads
-/// and is absent as `absent` says.
+/// its fields in [`Config`] and [`Spans`]. Parsing locates each one set at
+/// its line, refuses a table that is set and that `calculation` does not
+/// read, then meets each one it reads and is absent as `absent` says;
+/// setup calls each one's `check`, the one place a table's values are
+/// refused.
 const OPTIONAL_TABLES: [OptionalTable; 4] = [
     OptionalTable {
         name: "guess",
         span: |s| s.guess.as_ref().map(toml::Spanned::span),
+        at: |c| c.guess.as_mut().map(|t| &mut t.at),
         absent: Absent::Allowed,
+        check: |c, d| {
+            c.guess
+                .as_ref()
+                .map_or(Ok(()), |t| t.check(d, c.molecule.multiplicity))
+        },
     },
     OptionalTable {
         name: "eri",
         span: |s| s.eri.as_ref().map(toml::Spanned::span),
+        at: |c| c.eri.as_mut().map(|t| &mut t.at),
         absent: Absent::Refused("whose aux_basis has no default"),
+        check: |c, d| c.eri.as_ref().map_or(Ok(()), |t| t.check(d)),
     },
     OptionalTable {
         name: "scf",
         span: |s| s.scf.as_ref().map(toml::Spanned::span),
+        at: |c| c.scf.as_mut().map(|t| &mut t.at),
         absent: Absent::Default(|c| c.scf = Some(ScfTable::default())),
+        check: |c, _| c.scf.as_ref().map_or(Ok(()), ScfTable::check),
     },
     OptionalTable {
         name: "localization",
         span: |s| s.localization.as_ref().map(toml::Spanned::span),
+        at: |c| c.localization.as_mut().map(|t| &mut t.at),
         absent: Absent::Default(|c| c.localization = Some(LocalizationTable::default())),
+        check: |c, _| {
+            c.localization
+                .as_ref()
+                .map_or(Ok(()), LocalizationTable::check)
+        },
     },
 ];
 
 /// An optional table: its name in the config, its span in the text (none
-/// when it is absent), and what an absent one means to a calculation
-/// that reads it.
+/// when it is absent), where its parsed table keeps its `<file>:<line>`,
+/// what an absent one means to a calculation that reads it, and its
+/// check, which refuses a value out of range at that line.
 struct OptionalTable {
     name: &'static str,
     span: fn(&Spans) -> Option<std::ops::Range<usize>>,
+    at: fn(&mut Config) -> Option<&mut String>,
     absent: Absent,
+    check: fn(&Config, &Dims) -> Result<()>,
 }
 
 /// What an absent optional table means to a calculation that reads it.
@@ -395,6 +416,42 @@ pub struct EriTable {
     /// Default 1e-12, the old path's.
     #[serde(default = "default_schwarz_threshold")]
     pub schwarz_threshold: f64,
+    /// Where the table was set, `<file>:<line>`: its own line.
+    #[serde(skip)]
+    at: String,
+}
+
+impl EriTable {
+    /// Refuse a ring of neither 1 nor 2, a threshold that is not a finite
+    /// number at least 0, and a `mem_per_gpu`, or unset its default, under
+    /// [`EriStep::least_mem_per_gpu`] at `dims`.
+    ///
+    /// [`EriStep::least_mem_per_gpu`]: crate::EriStep::least_mem_per_gpu
+    fn check(&self, dims: &Dims) -> Result<()> {
+        let at = &self.at;
+        let depth = self.ring;
+        if !(1..=2).contains(&depth) {
+            return Err(Error::config(format!(
+                "{at}: [eri] ring = {depth}, which is neither 1 nor 2"
+            )));
+        }
+        let threshold = self.schwarz_threshold;
+        if !(threshold >= 0.0 && threshold.is_finite()) {
+            return Err(Error::config(format!(
+                "{at}: [eri] schwarz_threshold = {threshold}, which is not a finite number at \
+                 least 0"
+            )));
+        }
+        let limit = self.mem_per_gpu.unwrap_or(crate::DEFAULT_MEM_PER_GPU);
+        let needs = crate::EriStep::least_mem_per_gpu(dims, depth);
+        if needs > limit {
+            return Err(Error::config(format!(
+                "{at}: [eri] mem_per_gpu = {limit} holds no batch: the ring at a width of one \
+                 pair and a J/K pass at one aux row need {needs} bytes"
+            )));
+        }
+        Ok(())
+    }
 }
 
 /// `[eri] ring`'s default.
@@ -450,6 +507,9 @@ pub struct ScfTable {
     /// (`docs/programming_model.md`, "The MainBus and its steps"). On one
     /// GPU it changes nothing.
     pub replicated: bool,
+    /// Where the table was set, `<file>:<line>`: its own line.
+    #[serde(skip)]
+    at: String,
 }
 
 impl Default for ScfTable {
@@ -461,27 +521,28 @@ impl Default for ScfTable {
             diis_history: 8,
             stage_sync: false,
             replicated: false,
+            at: String::new(),
         }
     }
 }
 
 impl ScfTable {
-    /// Refuse a value out of range.
-    ///
-    /// # Errors
-    /// `InvalidConfig`, naming the key.
-    pub fn check(&self) -> Result<()> {
+    /// Refuse a value out of range, `InvalidConfig` naming the key.
+    fn check(&self) -> Result<()> {
+        let at = &self.at;
         if self.max_iterations == 0 {
-            return Err(Error::config("[scf] max_iterations is at least 1"));
+            return Err(Error::config(format!(
+                "{at}: [scf] max_iterations is at least 1"
+            )));
         }
         if !(self.energy_tolerance > 0.0 && self.commutator_tolerance > 0.0) {
-            return Err(Error::config(
-                "[scf] energy_tolerance and commutator_tolerance are positive",
-            ));
+            return Err(Error::config(format!(
+                "{at}: [scf] energy_tolerance and commutator_tolerance are positive"
+            )));
         }
         if !(1..=DIIS_HISTORY_MAX).contains(&self.diis_history) {
             return Err(Error::config(format!(
-                "[scf] diis_history is {}, outside 1..={DIIS_HISTORY_MAX}",
+                "{at}: [scf] diis_history is {}, outside 1..={DIIS_HISTORY_MAX}",
                 self.diis_history
             )));
         }
@@ -500,14 +561,12 @@ impl ScfTable {
 ///             [localization]\nexponent = 4\n";
 /// let table = Config::parse(text, Path::new(".")).unwrap().localization.unwrap();
 /// assert_eq!((table.mode, table.exponent, table.max_sweeps), (LocalizationMode::PipekMezey, 4, 64));
-/// assert!(table.check().is_ok());
 /// ```
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct LocalizationTable {
     /// The localization: `"pipek_mezey"`, the default, over Mulliken
-    /// populations; `"ibo"` is read and refused `Unsupported` by
-    /// [`LocalizationTable::check`].
+    /// populations; `"ibo"` is read and refused `Unsupported` at setup.
     pub mode: LocalizationMode,
     /// The power `p` of `L_p = Σ_i Σ_A (Q^A_ii)^p`: 2, Pipek and Mezey's,
     /// or 4, Knizia's IBO exponent. Default 2.
@@ -522,6 +581,9 @@ pub struct LocalizationTable {
     /// A pair whose gain in `L` does not exceed this is left alone, in
     /// units of `L`; non-negative. Default 1e-14.
     pub rotation_gain_threshold: f64,
+    /// Where the table was set, `<file>:<line>`: its own line.
+    #[serde(skip)]
+    at: String,
 }
 
 impl Default for LocalizationTable {
@@ -532,39 +594,40 @@ impl Default for LocalizationTable {
             max_sweeps: 64,
             functional_tolerance: 1e-10,
             rotation_gain_threshold: 1e-14,
+            at: String::new(),
         }
     }
 }
 
 impl LocalizationTable {
-    /// Refuse a value out of range.
-    ///
-    /// # Errors
-    /// `Unsupported` for `mode = "ibo"`; `InvalidConfig`, naming the key,
-    /// for an exponent other than 2 or 4, a `max_sweeps` of 0, or a
-    /// tolerance that is negative or NaN.
-    pub fn check(&self) -> Result<()> {
+    /// Refuse a value out of range: `Unsupported` for `mode = "ibo"`;
+    /// `InvalidConfig`, naming the key, for an exponent other than 2 or 4,
+    /// a `max_sweeps` of 0, or a tolerance that is negative or NaN.
+    fn check(&self) -> Result<()> {
+        let at = &self.at;
         if self.mode == LocalizationMode::Ibo {
-            return Err(Error::unsupported(
-                "[localization] mode = \"ibo\": IBO needs the intrinsic atomic orbitals, not \
-                 ported; \"pipek_mezey\" is the mode there is",
-            ));
+            return Err(Error::unsupported(format!(
+                "{at}: [localization] mode = \"ibo\": IBO needs the intrinsic atomic orbitals, \
+                 not ported; \"pipek_mezey\" is the mode there is"
+            )));
         }
         if self.exponent != 2 && self.exponent != 4 {
             return Err(Error::config(format!(
-                "[localization] exponent is {}, not 2 or 4",
+                "{at}: [localization] exponent is {}, not 2 or 4",
                 self.exponent
             )));
         }
         if self.max_sweeps == 0 {
-            return Err(Error::config("[localization] max_sweeps is at least 1"));
+            return Err(Error::config(format!(
+                "{at}: [localization] max_sweeps is at least 1"
+            )));
         }
         let refused = |t: f64| t.is_nan() || t < 0.0;
         if refused(self.functional_tolerance) || refused(self.rotation_gain_threshold) {
-            return Err(Error::config(
-                "[localization] functional_tolerance and rotation_gain_threshold are \
-                 non-negative",
-            ));
+            return Err(Error::config(format!(
+                "{at}: [localization] functional_tolerance and rotation_gain_threshold are \
+                 non-negative"
+            )));
         }
         Ok(())
     }
@@ -628,7 +691,7 @@ impl Config {
     /// Parse `text`, resolving a relative `[molecule] xyz` and `[guess]
     /// from` against `dir`, and fill the optional tables `calculation`
     /// reads at their defaults. A refusal, and a later one of
-    /// `[molecule]`'s spin or of `[guess]`, names the line as
+    /// `[molecule]`'s spin or of an optional table, names the line as
     /// `config:<line>`.
     ///
     /// # Errors
@@ -654,8 +717,8 @@ impl Config {
         )
     }
 
-    /// [`Config::parse`], its refusals, `[molecule]`'s spin and `[guess]`
-    /// located in `file`.
+    /// [`Config::parse`], its refusals, `[molecule]`'s spin and the
+    /// optional tables located in `file`.
     fn parse_in(text: &str, dir: &Path, file: &str) -> Result<Config> {
         let line = |offset: usize| text[..offset].matches('\n').count() + 1;
         let mut config: Config = toml::from_str(text).map_err(|e| {
@@ -694,6 +757,11 @@ impl Config {
         {
             join(&mut eri.aux_basis);
         }
+        for table in &OPTIONAL_TABLES {
+            if let (Some(span), Some(at)) = ((table.span)(&spans), (table.at)(&mut config)) {
+                *at = format!("{file}:{}", line(span.start));
+            }
+        }
         if let Some(calculation) = config.calculation {
             let (name, reads) = calculation.row();
             for table in &OPTIONAL_TABLES {
@@ -724,13 +792,11 @@ impl Config {
                 }
             }
         }
-        if let (Some(guess), Some(table)) = (config.guess.as_mut(), spans.guess.as_ref()) {
-            let offset = table
-                .get_ref()
-                .from
-                .as_ref()
-                .map_or(table.span().start, |k| k.span().start);
-            guess.at = format!("{file}:{}", line(offset));
+        if let Some(guess) = config.guess.as_mut() {
+            // A refusal of `from` is at `from`'s line.
+            if let Some(key) = spans.guess.as_ref().and_then(|t| t.get_ref().from.as_ref()) {
+                guess.at = format!("{file}:{}", line(key.span().start));
+            }
             if let Some(from) = guess.from.as_mut().filter(|f| f.is_relative()) {
                 *from = dir.join(&*from);
             }
@@ -892,8 +958,10 @@ impl MainBus {
     /// solver work buffer counted as zero.
     ///
     /// # Errors
-    /// The readers' refusals; [`MoleculeTable::occupations`]'s;
-    /// [`GuessTable`]'s, before anything is allocated; a config
+    /// The readers' refusals; [`MoleculeTable::occupations`]'s; an
+    /// optional table's, [`GuessTable`]'s and a value of `[eri]`, `[scf]`
+    /// or `[localization]` out of range, each at its table's line, before
+    /// anything is allocated; a config
     /// with no GPU, no thread or no
     /// host thread, or a device the runtime does not see
     /// (`InvalidConfig`); the host integrals' threads not starting (`Io`);
@@ -916,8 +984,8 @@ impl MainBus {
             None => None,
         };
         let dims = Dims::count(&basis, aux.as_ref(), occupations);
-        if let Some(guess) = &config.guess {
-            guess.check(&dims, spin.multiplicity)?;
+        for table in &OPTIONAL_TABLES {
+            (table.check)(&config, &dims)?;
         }
         let e_nuc = fb_molecule::nuclear_repulsion_energy(&molecule);
 
@@ -1012,5 +1080,27 @@ impl Bus for MainBus {
 
     fn locks(&self) -> &Locks {
         &self.shared.locks
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Calculation, OPTIONAL_TABLES};
+
+    /// Every table a calculation reads is a row of [`OPTIONAL_TABLES`],
+    /// so parsing locates it, fills or refuses it when absent, and setup
+    /// checks it.
+    #[test]
+    fn every_table_a_calculation_reads_is_an_optional_table() {
+        use Calculation::{Guess, Localization, Overlap, Rhf};
+        for calculation in [Overlap, Guess, Rhf, Localization] {
+            let (name, reads) = calculation.row();
+            for read in reads {
+                assert!(
+                    OPTIONAL_TABLES.iter().any(|t| t.name == *read),
+                    "calculation = \"{name}\" reads [{read}], no row of OPTIONAL_TABLES"
+                );
+            }
+        }
     }
 }

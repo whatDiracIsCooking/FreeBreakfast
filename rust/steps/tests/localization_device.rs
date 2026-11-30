@@ -65,10 +65,9 @@ fn transpose(a: &[f64], r: usize, c: usize) -> Vec<f64> {
 /// and its products checked against the module's bars.
 fn water_at(exponent: i32) {
     let mut config = common::chain("h2o.xyz");
-    config.localization = Some(LocalizationTable {
-        exponent,
-        ..LocalizationTable::default()
-    });
+    let mut localization = LocalizationTable::default();
+    localization.exponent = exponent;
+    config.localization = Some(localization);
     config.resources.nan_fill = true;
     let run = run(config, Backing::Real).expect("the chain runs");
     let dir = std::env::temp_dir().join(format!(
