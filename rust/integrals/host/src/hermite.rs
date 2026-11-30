@@ -1,9 +1,26 @@
 //! The Hermite Coulomb integrals `R^n_tuv` (Helgaker, "Molecular
 //! Electronic-Structure Theory", 9.9.2), the table the metric's two-center
-//! integral and V's three-center one both read: [`HermiteCoulomb`].
+//! integral and V's three-center one both read: [`HermiteCoulomb`], and
+//! the bound past which its seeds drop the Boys function's `exp(-x)`:
+//! [`is_far`].
 
 use crate::boys::boys;
 use crate::shells::norm2;
+
+/// Whether the Boys function's `exp(-x)` is nothing beside what is kept,
+/// at `x = alpha r²` and highest order `order`: `x >= 40 + 4 order`, where
+/// [`HermiteCoulomb::fill_far`] may stand in for
+/// [`HermiteCoulomb::fill`]. The metric's `x` is a shell pair's smallest
+/// `a b / (a + b)` over `|A - B|²`, so the bound holds for every pair of its
+/// primitives; V's is `p |P - C|²`.
+///
+/// `F_n` falls with `n` as `(2n-1)!! / (2x)^n`, so the dropped term's
+/// relative size is about `exp(-x) (2x)^(n-1) / (2n-1)!!`; at this bound
+/// that is under 1e-17 for every order to 20 (4e-18 at 0, 6e-22 at 6,
+/// 1e-25 at 12), and `erf(sqrt(x))` is 1 from 36.
+pub(crate) fn is_far(x: f64, order: usize) -> bool {
+    x >= 40.0 + 4.0 * order as f64
+}
 
 /// The Hermite Coulomb integrals `R^n_tuv` of total order up to `l` at
 /// exponent `alpha` over the separation `r`, built from

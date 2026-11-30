@@ -54,8 +54,8 @@
 //! **The lower triangle alone.** `V` is symmetric, and [`potential_en`]
 //! returns it packed: `(μ, ν)`, `ν <= μ`, at [`lower_index`], `n (n + 1) / 2`
 //! values. Only the shell pairs `A >= B` are computed, one rayon task per
-//! pair of centers, each into a buffer of its own that one pass then copies
-//! into the triangle (the pool it is called in sets the thread count: a
+//! center, whose rows are one contiguous slice of the triangle (the pool
+//! it is called in sets the thread count: a
 //! step's [`HostPool`](crate::pool::HostPool), or rayon's global one by `RAYON_NUM_THREADS`).
 //!
 //! **Negligible pairs.** The product of two Gaussians carries
@@ -74,13 +74,14 @@
 use std::f64::consts::PI;
 
 use crate::boys::{MAX_ORDER, boys};
-use crate::hermite::HermiteCoulomb;
-use crate::shells::{Center, ShellData, centers, l_max, mu_min, norm2, sub, via_cartesian};
+use crate::hermite::{HermiteCoulomb, is_far};
+use crate::shells::{
+    Center, ShellData, centers, l_max, mu_min, norm2, per_center, sub, via_cartesian,
+};
 use contracts::debug_requires;
 use fb_basis::{BasisSet, Shell, SolidHarmonics, cartesian_powers};
 use fb_core::le;
 use fb_core::primitives::lower_index;
-use rayon::prelude::*;
 
 /// A point charge: a nucleus, at `position` in bohr, of charge `charge`
 /// (its Z).
@@ -165,13 +166,6 @@ fn distinct_exponents(data: &mut [ShellData], centers: &[Center]) -> Vec<Vec<f64
         .collect()
 }
 
-/// Whether the Boys function's `exp(-x)` is nothing beside what is kept, at
-/// `x = p |P - C|²` and highest order `l`: `df_metric`'s far-field bound,
-/// where the dropped term is under 1e-17 of `F_n` for every order to 20.
-fn is_far(x: f64, l: usize) -> bool {
-    x >= 40.0 + 4.0 * l as f64
-}
-
 /// The two-center Hermite expansion of one axis, `E^(ij)_t` of
 /// `x_A^i x_B^j exp(-a x_A² - b x_B²) = exp(-mu X²) sum_t E^(ij)_t Λ_t`,
 /// `i <= la`, `j <= lb`, `t <= i + j`, into `e` at
@@ -219,21 +213,29 @@ struct PrimitivePair {
     offset: usize,
 }
 
-/// What one pair of centers is built in, one per rayon job, sized for the
+/// What a pair of centers is built in, one per rayon job, sized for the
 /// basis's largest momentum except the shared tables, which grow.
 struct Scratch {
     /// The three axes' Hermite expansions, each `(l_max + 1)² (2 l_max + 1)`.
     e: [Vec<f64>; 3],
     /// One nucleus's Hermite Coulomb integrals.
     table: HermiteCoulomb,
-    /// The pair of centers' distinct primitive pairs, `a`'s place by `b`'s.
+    /// The pair of centers' distinct primitive pairs, `a`'s place by `b`'s,
+    /// at `place_a * nb + place_b`.
     pairs: Vec<PrimitivePair>,
+    /// `b`'s center's distinct exponent count.
+    nb: usize,
     /// Every distinct primitive pair's `W_tuv = -sum_C Z_C R_tuv`,
     /// `t + u + v <= order`, at `offset + (t * d + u) * d + v`,
     /// `d = order + 1`.
     w: Vec<f64>,
     /// The contracted Cartesian block, `ncart_a` rows by `ncart_b` columns.
     cartesian: Vec<f64>,
+    /// The spherical block, `nsph_a` rows by `nsph_b` columns at
+    /// `ia * nsph_b + ib`.
+    out: Vec<f64>,
+    /// The pair of centers `pairs` and `w` were built for.
+    built_for: Option<(usize, usize)>,
 }
 
 impl Scratch {
@@ -242,20 +244,23 @@ impl Scratch {
         let d = 2 * l_max + 1;
         let side = l_max + 1;
         let ncart = side * (side + 1) / 2;
+        let nsph = 2 * l_max + 1;
         let axis = || vec![0.0; side * side * d];
         Scratch {
             e: [axis(), axis(), axis()],
             table: HermiteCoulomb::new(2 * l_max),
             pairs: Vec::new(),
+            nb: 0,
             w: Vec::new(),
             cartesian: vec![0.0; ncart * ncart],
+            out: vec![0.0; nsph * nsph],
+            built_for: None,
         }
     }
 }
 
-/// The shell pairs of centers `ca >= cb` in the order [`potential_en`]
-/// lays out their blocks: `a` over `ca`'s shells, `b` over `cb`'s, and of a
-/// center with itself only `b <= a`.
+/// The shell pairs of centers `ca >= cb`: `a` over `ca`'s shells, `b` over
+/// `cb`'s, and of a center with itself only `b <= a`.
 fn shell_pairs(centers: &[Center], ca: usize, cb: usize) -> impl Iterator<Item = (usize, usize)> {
     let (a_shells, b_shells) = (centers[ca].shells.clone(), centers[cb].shells.clone());
     a_shells.flat_map(move |sa| {
@@ -264,17 +269,13 @@ fn shell_pairs(centers: &[Center], ca: usize, cb: usize) -> impl Iterator<Item =
     })
 }
 
-/// Every spherical block of the shell pairs of centers `ca >= cb`, one
-/// after another in [`shell_pairs`]' order, `nsph_a × nsph_b` each at
-/// `ia * nsph_b + ib`; a negligible pair's block is zero.
-///
-/// First the distinct primitive pairs the kept shell pairs ask for, each
-/// to the highest order one asks, then each one's `W` (the module's "Every
-/// primitive pair once"), then the blocks from them.
+/// What every shell pair of centers `ca >= cb` reads, into `scratch`: the
+/// distinct primitive pairs the kept shell pairs ask for, each to the
+/// highest order one asks, and each one's `W` (the module's "Every
+/// primitive pair once").
 #[allow(clippy::too_many_arguments)]
 fn center_pair(
     data: &[ShellData],
-    views: &[SolidHarmonics],
     centers: &[Center],
     exponents: &[Vec<f64>],
     ca: usize,
@@ -282,18 +283,19 @@ fn center_pair(
     charges: &[PointCharge],
     charge_sum: f64,
     scratch: &mut Scratch,
-) -> Vec<f64> {
+) {
     let Scratch {
-        e,
         table,
         pairs,
+        nb,
         w,
-        cartesian,
+        ..
     } = scratch;
     let (center_a, center_b) = (&centers[ca], &centers[cb]);
     let (at_a, at_b) = (center_a.at, center_b.at);
     let r2 = norm2(sub(at_a, at_b));
-    let nb = exponents[cb].len();
+    *nb = exponents[cb].len();
+    let nb = *nb;
     pairs.clear();
     pairs.resize(exponents[ca].len() * nb, PrimitivePair::default());
 
@@ -347,82 +349,92 @@ fn center_pair(
             }
         }
     }
+}
 
-    // The blocks.
-    let mut out = Vec::new();
-    for (sa, sb) in shell_pairs(centers, ca, cb) {
-        let (a, b) = (&data[sa], &data[sb]);
-        let (va, vb) = (&views[a.l], &views[b.l]);
-        let (nsa, nsb) = (va.nsph(), vb.nsph());
-        let start = out.len();
-        out.resize(start + nsa * nsb, 0.0);
-        if pair_is_negligible(a, b, r2, charge_sum) {
-            continue;
-        }
-        let order = a.l + b.l;
-        let db = b.l + 1;
-        let de = order + 1;
-        let (nca, ncb) = (va.ncart(), vb.ncart());
-        let cartesian = &mut cartesian[..nca * ncb];
-        cartesian.fill(0.0);
-        for (&(ax, c_a), &place_a) in a.primitives.iter().zip(&a.places) {
-            for (&(bx, c_b), &place_b) in b.primitives.iter().zip(&b.places) {
-                let p = ax + bx;
-                let coefficient = c_a * c_b;
-                let scale = charge_sum * 2.0 * PI / p * coefficient.abs();
-                if is_negligible(ax * bx / p, r2, order, scale) {
-                    continue;
-                }
-                let pair = &pairs[place_a * nb + place_b];
-                let side = pair.order.expect("asked for above") + 1;
-                let w = &w[pair.offset..pair.offset + side * side * side];
-                let weight = coefficient * pair.prefactor;
-                if order == 0 {
-                    cartesian[0] = weight.mul_add(w[0], cartesian[0]);
-                    continue;
-                }
-                for (k, axis) in e.iter_mut().enumerate() {
-                    let (pa, pb) = (pair.at[k] - at_a[k], pair.at[k] - at_b[k]);
-                    hermite_expansion(a.l, b.l, p, pa, pb, axis);
-                }
-                let [ex, ey, ez] = &*e;
-                for (ia, &[i, j, k]) in va.powers().iter().enumerate() {
-                    for (ib, &[l, m, n]) in vb.powers().iter().enumerate() {
-                        let (x, y, z) = ((i * db + l) * de, (j * db + m) * de, (k * db + n) * de);
-                        let mut sum = 0.0;
-                        for t in 0..=i + l {
-                            let wx = ex[x + t];
-                            for u in 0..=j + m {
-                                let wxy = wx * ey[y + u];
-                                let row = (t * side + u) * side;
-                                for v in 0..=k + n {
-                                    sum = (wxy * ez[z + v]).mul_add(w[row + v], sum);
-                                }
+/// The spherical block of the kept shell pair `a`, `b` of centers
+/// `ca >= cb`, into `scratch.out`, from the `W` [`center_pair`] built in
+/// `scratch` for them.
+fn shell_pair(
+    a: &ShellData,
+    b: &ShellData,
+    views: &[SolidHarmonics],
+    (at_a, at_b): ([f64; 3], [f64; 3]),
+    r2: f64,
+    charge_sum: f64,
+    scratch: &mut Scratch,
+) {
+    let Scratch {
+        e,
+        pairs,
+        nb,
+        w,
+        cartesian,
+        out,
+        ..
+    } = scratch;
+    let (va, vb) = (&views[a.l], &views[b.l]);
+    let nsb = vb.nsph();
+    let order = a.l + b.l;
+    let db = b.l + 1;
+    let de = order + 1;
+    let (nca, ncb) = (va.ncart(), vb.ncart());
+    let cartesian = &mut cartesian[..nca * ncb];
+    cartesian.fill(0.0);
+    for (&(ax, c_a), &place_a) in a.primitives.iter().zip(&a.places) {
+        for (&(bx, c_b), &place_b) in b.primitives.iter().zip(&b.places) {
+            let p = ax + bx;
+            let coefficient = c_a * c_b;
+            let scale = charge_sum * 2.0 * PI / p * coefficient.abs();
+            if is_negligible(ax * bx / p, r2, order, scale) {
+                continue;
+            }
+            let pair = &pairs[place_a * *nb + place_b];
+            let side = pair.order.expect("asked for above") + 1;
+            let w = &w[pair.offset..pair.offset + side * side * side];
+            let weight = coefficient * pair.prefactor;
+            if order == 0 {
+                cartesian[0] = weight.mul_add(w[0], cartesian[0]);
+                continue;
+            }
+            for (k, axis) in e.iter_mut().enumerate() {
+                let (pa, pb) = (pair.at[k] - at_a[k], pair.at[k] - at_b[k]);
+                hermite_expansion(a.l, b.l, p, pa, pb, axis);
+            }
+            let [ex, ey, ez] = &*e;
+            for (ia, &[i, j, k]) in va.powers().iter().enumerate() {
+                for (ib, &[l, m, n]) in vb.powers().iter().enumerate() {
+                    let (x, y, z) = ((i * db + l) * de, (j * db + m) * de, (k * db + n) * de);
+                    let mut sum = 0.0;
+                    for t in 0..=i + l {
+                        let wx = ex[x + t];
+                        for u in 0..=j + m {
+                            let wxy = wx * ey[y + u];
+                            let row = (t * side + u) * side;
+                            for v in 0..=k + n {
+                                sum = (wxy * ez[z + v]).mul_add(w[row + v], sum);
                             }
                         }
-                        let to = &mut cartesian[ia * ncb + ib];
-                        *to = weight.mul_add(sum, *to);
                     }
+                    let to = &mut cartesian[ia * ncb + ib];
+                    *to = weight.mul_add(sum, *to);
                 }
-            }
-        }
-        let block = &mut out[start..];
-        for (ia, row) in block.chunks_exact_mut(nsb).enumerate() {
-            let column_a = va.column(ia);
-            for (jb, value) in row.iter_mut().enumerate() {
-                let mut sum = 0.0;
-                for ta in column_a {
-                    let mut inner = 0.0;
-                    for tb in vb.column(jb) {
-                        inner = tb.c.mul_add(cartesian[ta.index * ncb + tb.index], inner);
-                    }
-                    sum = ta.c.mul_add(inner, sum);
-                }
-                *value = sum;
             }
         }
     }
-    out
+    for (ia, row) in out[..va.nsph() * nsb].chunks_exact_mut(nsb).enumerate() {
+        let column_a = va.column(ia);
+        for (jb, value) in row.iter_mut().enumerate() {
+            let mut sum = 0.0;
+            for ta in column_a {
+                let mut inner = 0.0;
+                for tb in vb.column(jb) {
+                    inner = tb.c.mul_add(cartesian[ta.index * ncb + tb.index], inner);
+                }
+                sum = ta.c.mul_add(inner, sum);
+            }
+            *value = sum;
+        }
+    }
 }
 
 /// The lower triangle of the nuclear attraction
@@ -451,9 +463,11 @@ pub fn potential_en(basis: &BasisSet, charges: &[PointCharge]) -> Vec<f64> {
 /// step builds the triangle in its staging and allocates nothing of its
 /// size.
 ///
-/// One rayon task per pair of centers, since the shells sharing a
-/// primitive pair are those of the two centers. Each writes its blocks to
-/// a buffer of its own; one pass then zeroes `v` and copies them in.
+/// One rayon task per center, as the metric's: its functions' rows are one
+/// contiguous slice of the packed triangle, so the tasks write disjoint
+/// `&mut` slices. A task builds the distinct primitive pairs' `W` of each
+/// pair of centers it walks once, at its first kept shell pair, since the
+/// shells sharing a primitive pair are those of the two centers.
 #[debug_requires(le!(l_max(basis), MAX_ORDER / 2), "no shell is past the Boys tables' l")]
 #[debug_requires(
     v.len() == lower_index(basis.nao_sphe() as usize, 0),
@@ -466,37 +480,27 @@ pub fn potential_en_into(basis: &BasisSet, charges: &[PointCharge], v: &mut [f64
     let exponents = distinct_exponents(&mut data, &centers);
     let charge_sum = charge_sum(charges);
     let l_max = views.len() - 1;
-    let center_pairs: Vec<(usize, usize)> = (0..centers.len())
-        .flat_map(|ca| (0..=ca).map(move |cb| (ca, cb)))
-        .collect();
-    let blocks: Vec<Vec<f64>> = center_pairs
-        .par_iter()
-        .map_init(
-            || Scratch::new(l_max),
-            |scratch, &(ca, cb)| {
-                center_pair(
-                    &data, &views, &centers, &exponents, ca, cb, charges, charge_sum, scratch,
-                )
-            },
-        )
-        .collect();
-
-    v.fill(0.0);
-    for (&(ca, cb), blocks) in center_pairs.iter().zip(&blocks) {
-        let mut from = 0;
-        for (sa, sb) in shell_pairs(&centers, ca, cb) {
-            let (a, b) = (&data[sa], &data[sb]);
-            let nsb = b.nsph();
-            for ia in 0..a.nsph() {
-                // Shells are laid out in order, so an earlier shell's
-                // columns are all below the diagonal.
-                let cols = if sa == sb { ia + 1 } else { nsb };
-                let at = lower_index(a.row0 + ia, b.row0);
-                v[at..at + cols].copy_from_slice(&blocks[from + ia * nsb..from + ia * nsb + cols]);
+    per_center(
+        &data,
+        &centers,
+        v,
+        || Scratch::new(l_max),
+        |scratch, (ca, cb), a, b, r| {
+            let r2 = norm2(r);
+            if pair_is_negligible(a, b, r2, charge_sum) {
+                return None;
             }
-            from += a.nsph() * nsb;
-        }
-    }
+            if scratch.built_for != Some((ca, cb)) {
+                center_pair(
+                    &data, &centers, &exponents, ca, cb, charges, charge_sum, scratch,
+                );
+                scratch.built_for = Some((ca, cb));
+            }
+            let at = (centers[ca].at, centers[cb].at);
+            shell_pair(a, b, &views, at, r2, charge_sum, scratch);
+            Some((&scratch.out[..], 1.0))
+        },
+    );
 }
 
 /// The index of `x^i y^j z^k` in a dense cube of side `d`.
