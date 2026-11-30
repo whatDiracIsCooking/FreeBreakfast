@@ -49,8 +49,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut, wwr_blas_operation,
 };
 
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+use crate::steps::{OP_N, OP_T};
 
 /// The C++ `kOpenBlockBetaWeight`: the open-open block of the Roothaan
 /// matrix the loop iterates on is `Fo = (1 - w) Fa + w Fb` at this `w`,

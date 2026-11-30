@@ -53,9 +53,7 @@ impl Step<MainBus> for OverlapStep {
         let n = shared.dims.n_ao;
         budget.scratch(GPU0, Kind::Pinned, staging(n * n).0.bytes());
         Ok(OverlapOutput {
-            s: (0..shared.replicas())
-                .map(|gpu| budget.device(gpu, n * n))
-                .collect(),
+            s: shared.on_each_replica(budget, n * n),
             s_host: (shared.config.calculation == Some(Calculation::Overlap))
                 .then(|| budget.heap(n * n)),
         })

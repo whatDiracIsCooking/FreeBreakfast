@@ -66,9 +66,7 @@ impl Step<MainBus> for CoreHamiltonianStep {
         let n = shared.dims.n_ao;
         budget.scratch(GPU0, Kind::Pinned, staging(staging_len(n)).0.bytes());
         Ok(CoreHamiltonianOutput {
-            h: (0..shared.replicas())
-                .map(|gpu| budget.device(gpu, n * n))
-                .collect(),
+            h: shared.on_each_replica(budget, n * n),
         })
     }
 

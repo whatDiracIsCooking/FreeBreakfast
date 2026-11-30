@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result};
-use fb_core_gpu::budget::{Backing, Budget, Caps, Ledger};
+use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
 use fb_core_gpu::flow::{Bus, Locks, Placement, Slot};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_integrals_host::pool::HostPool;
@@ -794,6 +794,14 @@ impl Shared {
         } else {
             Placement::Gpu0
         }
+    }
+
+    /// A buffer of `len` doubles on each of [`Self::replicas`], gpu0's
+    /// first: the product of a step [`Self::replica_placement`] places.
+    pub(crate) fn on_each_replica(&self, budget: &Budget<'_>, len: usize) -> Vec<DeviceBuf<f64>> {
+        (0..self.replicas())
+            .map(|gpu| budget.device(gpu, len))
+            .collect()
     }
 
     /// syevd's work buffer at order `n` on gpu0, in doubles: a size query
