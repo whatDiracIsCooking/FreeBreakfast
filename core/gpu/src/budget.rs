@@ -95,8 +95,37 @@ pub enum Backing {
     /// the device-free tests run their steps with it, on no gpu.
     Host,
     /// Nothing is allocated: counted and checked only, every buffer empty.
-    /// A plan budgeted so cannot be executed.
+    /// A plan budgeted so cannot be executed. No device is read: a
+    /// defaulted device cap is none, and a solver's work buffer 0.
     Dry,
+    /// A dry budget on the cards the run names: their handles made and
+    /// their caps and solvers' work buffers read as [`Backing::Real`]
+    /// reads them, so the table is the run's; no buffer allocated and
+    /// nothing run, as [`Backing::Dry`].
+    Cards,
+}
+
+impl Backing {
+    /// Whether a budget accepted over it allocates its buffers: not on a
+    /// dry budget, with cards or without.
+    #[must_use]
+    pub fn allocates(self) -> bool {
+        matches!(self, Backing::Real | Backing::Host)
+    }
+
+    /// Whether setup makes the devices' handles and reads their caps and
+    /// solvers' sizes.
+    ///
+    /// ```
+    /// use fb_core_gpu::budget::Backing;
+    ///
+    /// // `--budget-only` on a card: read like a run, allocated like `Dry`.
+    /// assert!(Backing::Cards.reads_cards() && !Backing::Cards.allocates());
+    /// ```
+    #[must_use]
+    pub fn reads_cards(self) -> bool {
+        matches!(self, Backing::Real | Backing::Cards)
+    }
 }
 
 /// A cap as the config wrote it and as the plan is held to it.
@@ -162,8 +191,8 @@ pub struct Caps {
 impl Caps {
     /// The caps of a run over the gpus `physical` (the device each is on),
     /// each resolved against the machine ([`Cap::resolve`]): `device[i]`
-    /// and `host` as the config wrote them. Under [`Backing::Real`] a
-    /// gpu's reading is its device's free memory and its margin
+    /// and `host` as the config wrote them. Where the backing reads the
+    /// cards ([`Backing::reads_cards`]) a gpu's reading is its device's free memory and its margin
     /// [`device_margin`] of the total, each split evenly between the gpus
     /// on one device; read it after the handles exist, so the reading sees
     /// them. Otherwise a device cap is as written. The host's reading is
@@ -180,7 +209,7 @@ impl Caps {
     ) -> Result<Caps> {
         let mut caps = Vec::with_capacity(physical.len());
         for (&p, &written) in physical.iter().zip(device) {
-            caps.push(if backing == Backing::Real {
+            caps.push(if backing.reads_cards() {
                 let sharing = physical.iter().filter(|&&q| q == p).count() as u64;
                 let (free, total) = crate::device::memory(p)?;
                 Cap::resolve(

@@ -413,7 +413,7 @@ impl Ledger {
         if over {
             self.over.store(true, Ordering::Release);
         }
-        !self.over() && self.backing != Backing::Dry && bytes > 0
+        !self.over() && self.backing.allocates() && bytes > 0
     }
 
     fn mem(&self, gpu: usize, kind: Kind) -> Mem {
@@ -545,7 +545,7 @@ impl Ledger {
         self.sealed.store(true, Ordering::Release);
         let refused = self.over();
         let mut workspaces = Vec::new();
-        if !refused && self.backing != Backing::Dry {
+        if !refused && self.backing.allocates() {
             for slab in &mut slabs {
                 if slab.packed.peak > 0 {
                     let peak = usize::try_from(slab.packed.peak).expect("a slab fits the host");

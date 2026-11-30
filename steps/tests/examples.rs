@@ -426,6 +426,33 @@ fn the_command_line_is_the_config_the_output_and_budget_only() {
     }
 }
 
+/// `--budget-only` with no card visible (each runtime's visible devices
+/// set to none) still budgets the RHF example and writes its table, which
+/// says it read no card: a defaulted device cap `none`
+/// (`docs/memory.md`, "The final node").
+#[test]
+fn budget_only_with_no_card_visible_reads_none() {
+    let cwd = workdir("budget_only_no_card");
+    let out = Command::new(env!("CARGO_BIN_EXE_free-breakfast"))
+        .arg(example("rhf.toml"))
+        .args(["--output", "out", "--budget-only"])
+        .env("CUDA_VISIBLE_DEVICES", "-1")
+        .env("HIP_VISIBLE_DEVICES", "-1")
+        .current_dir(&cwd)
+        .output()
+        .expect("free-breakfast starts");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    println!("{stdout}");
+    eprintln!("{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(out.status.code(), Some(0), "exits 0");
+    assert!(stdout.contains("completed: 0 errors"), "{stdout}");
+    let table = std::fs::read_to_string(cwd.join("out/budget.txt")).unwrap();
+    assert!(table.starts_with("memory budget: accepted\n"), "{table}");
+    assert!(table.contains("\ncards: none read,"), "{table}");
+    let cap_used = table.lines().find(|l| l.starts_with("cap used")).unwrap();
+    assert!(cap_used.contains("none"), "{cap_used}");
+}
+
 /// A table beside a calculation that does not read it is refused at the
 /// table's line, and `"rhf"` with no `[eri]` at `calculation`'s.
 #[test]

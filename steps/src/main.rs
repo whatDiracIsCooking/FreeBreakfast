@@ -15,10 +15,14 @@
 //! directory) is where the run's record, `budget.txt` (the table printed
 //! here) and `timing.json`, and, unless `--budget-only`, its products go.
 //!
-//! `--budget-only` stops after budget mode with no device touched: the
-//! dimensions setup counted and the table of what the plan would allocate.
-//! Every length is a count, so it is exact but for each solver call's work
-//! buffer, which needs a live handle to query and is reported as zero.
+//! `--budget-only` stops after budget mode, with no buffer allocated and
+//! nothing run: the dimensions setup counted and the table of what the plan
+//! would allocate. Every length is a count. Where the runtime sees a card it
+//! reads the cards `[resources] devices` names as a run does
+//! ([`Backing::Cards`]): their handles made, each defaulted device cap and
+//! each solver call's work buffer read, so the table is the run's. With no
+//! card visible it reads none ([`Backing::Dry`]): a defaulted device cap is
+//! `none` and a work buffer zero. The table's `cards:` line says which.
 //!
 //! That is the whole command line: every option of a calculation is a key
 //! of the config (`[resources] devices` and `host_task_threads`, `[eri]
@@ -68,7 +72,12 @@ fn go() -> Status {
     let args = args().ok_or_else(|| Error::config(USAGE))?;
     let config = Config::read(Path::new(&args.path))?;
     let backing = if args.budget_only {
-        Backing::Dry
+        // A dry budget: on the cards where the runtime sees one.
+        if fb_core_gpu::device::device_count().is_ok_and(|n| n > 0) {
+            Backing::Cards
+        } else {
+            Backing::Dry
+        }
     } else {
         Backing::Real
     };

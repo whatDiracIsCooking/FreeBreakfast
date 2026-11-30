@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use fb_core::error_handling::{Error, Result, Status};
 use rustflow::prelude::{Executor, FlowBuilder, RunError, Task, Taskflow};
 
-use crate::budget::{AllocationRecord, Backing, LockId, RECORD_THRESHOLD, bytes};
+use crate::budget::{AllocationRecord, LockId, RECORD_THRESHOLD, bytes};
 use crate::flow::wrapper::{acquire, make_streams, release};
 use crate::flow::{Bus, Read, ReadSet, Step, View, locked};
 
@@ -422,7 +422,7 @@ impl<B: Bus> Plan<B> {
     /// past the allocation record's threshold, naming it.
     pub fn execute(&self, executor: &Executor) -> Result<Vec<StepTime>> {
         let ledger = self.bus.ledger();
-        if !ledger.sealed() || ledger.over() || ledger.backing() == Backing::Dry {
+        if !ledger.sealed() || ledger.over() || !ledger.backing().allocates() {
             return Err(Error::config(
                 "execute: the plan was not budgeted and accepted with real allocations",
             ));

@@ -198,11 +198,11 @@ impl Run {
 }
 
 /// The run of `config`: setup on `backing`, budget mode, and, unless the
-/// backing is [`Backing::Dry`], execute mode, over the run's one executor
+/// budget is dry ([`Backing::Dry`] or [`Backing::Cards`]), execute mode, over the run's one executor
 /// of `[resources] host_task_threads` workers, made here and nowhere else in the
 /// layer (`docs/programming_model.md`, "CPU workers").
 ///
-/// A dry budget touches no device:
+/// A dry budget over [`Backing::Dry`] touches no device:
 ///
 /// ```
 /// use fb_core_gpu::budget::Backing;
@@ -213,6 +213,7 @@ impl Run {
 ///             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n";
 /// let run = run(Config::parse(text, dir).unwrap(), Backing::Dry).unwrap();
 /// assert!(run.table.contains("scf"));
+/// assert!(run.table.contains("cards: none read"));
 /// assert!(run.steps.is_empty());
 /// ```
 ///
@@ -237,7 +238,7 @@ pub fn run(config: Config, backing: Backing) -> Result<Run> {
         steps: Vec::new(),
         executor,
     };
-    if backing != Backing::Dry {
+    if backing.allocates() {
         run.replay()?;
     }
     Ok(run)

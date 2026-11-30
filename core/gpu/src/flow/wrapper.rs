@@ -122,7 +122,8 @@ fn spans(placement: Placement, n: usize) -> std::ops::Range<usize> {
 /// Budget mode's half, after the step's `mem_budget`: check the GPU locks
 /// it declared are GPUs it runs on, of the plan's (the ledger's, so a
 /// device-free plan is checked as a real one), and make its `count`
-/// streams on each of them that has a device behind it.
+/// streams on each of them that has a device behind it, on a plan that
+/// allocates: a dry budget, with cards or without, makes none.
 ///
 /// # Errors
 /// `InvalidConfig` for a declared GPU lock outside the step's GPUs.
@@ -132,7 +133,11 @@ pub(crate) fn make_streams<B: Bus>(
     placement: Placement,
     count: usize,
 ) -> Result<StepStreams> {
-    let physical = bus.locks().physical();
+    let physical = if bus.ledger().backing().allocates() {
+        bus.locks().physical()
+    } else {
+        &[]
+    };
     let spanned = spans(placement, bus.ledger().gpus());
     for lock in bus.ledger().locks_of(step) {
         if let LockId::Gpu(g) = lock
