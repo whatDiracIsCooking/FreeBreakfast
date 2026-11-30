@@ -118,13 +118,16 @@ fn a_dry_budget_of_gly10_is_exact() {
     assert_eq!(region("metric", Kind::Pinned), Some(square(q)));
     // Four n × n outputs, the metric's q × q and L's, the orthogonalizer's
     // and the ERI's device scratch (unordered, so side by side), the
-    // handle workspace, and the ERI buffer: within its default limit and
-    // at least the least that holds a batch.
+    // handle workspace, the remainder (with no key and no cap, every row
+    // of B), and the ERI buffer: within its default limit and at least
+    // the least that holds a batch.
     let eri_scratch = region("eri", Kind::Device).expect("the ERI's scratch");
+    assert_eq!(ledger.remainder(0), (dims.eri.n_col * q * 8) as u64);
     let rest = (4 * n * n * 8 + 2 * q * q * 8) as u64
         + aligned(l.bytes())
         + eri_scratch
-        + HANDLE_WORKSPACE_BYTES as u64;
+        + HANDLE_WORKSPACE_BYTES as u64
+        + ledger.remainder(0);
     let buffer = ledger.device_total(0) - rest;
     assert!(
         EriStep::least_mem_per_gpu(&dims, 2) <= buffer && buffer <= DEFAULT_MEM_PER_GPU,

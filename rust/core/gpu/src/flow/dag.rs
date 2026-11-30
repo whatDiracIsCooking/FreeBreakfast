@@ -281,8 +281,12 @@ impl RunState {
         })
     }
 
+    /// Node `i` failed with `error`; `i` one past the steps is the budget
+    /// DAG's final node, which has no flag: nothing reads it.
     fn fail(&self, i: usize, error: Error) {
-        self.failed[i].store(true, Ordering::Release);
+        if let Some(failed) = self.failed.get(i) {
+            failed.store(true, Ordering::Release);
+        }
         locked(&self.errors).push((i, error));
     }
 

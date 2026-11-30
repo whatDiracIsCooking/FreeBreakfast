@@ -16,9 +16,10 @@
 //! DAG's last node, packs each gpu and kind's scratch rows into one slab by
 //! the DAG's closure ([`fb_core::pack`]), adds each packed peak and the
 //! fixed handle workspace
-//! (`device::HANDLE_WORKSPACE_BYTES`) to its counter, checks again, and either
-//! refuses the whole plan with the table or allocates the slabs and the
-//! workspaces.
+//! (`device::HANDLE_WORKSPACE_BYTES`) to its counter, checks again, grants
+//! the step that claimed it what a gpu's cap then leaves
+//! ([`Budget::remainder`]), and either refuses the whole plan with the
+//! table or allocates the slabs, the workspaces and the remainders.
 //!
 //! ```
 //! use fb_core_gpu::budget::{Backing, Cap, Caps, Kind, Layout, Ledger};

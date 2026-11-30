@@ -331,8 +331,11 @@ pub struct EriTable {
     /// beside them keeps that many rows of the GPU's share of B on it, up
     /// to all of them, which a J/K pass then reads with no host copy and
     /// no upload. Held for the calculation: later steps on the GPU do not
-    /// get it. Absent, [`DEFAULT_MEM_PER_GPU`]; under
-    /// [`EriStep::least_mem_per_gpu`], the plan is refused.
+    /// get it. Under [`EriStep::least_mem_per_gpu`], the plan is refused.
+    /// Absent, the batch widths are chosen within [`DEFAULT_MEM_PER_GPU`]
+    /// and the GPU keeps every row of its share its device cap leaves once
+    /// every step is budgeted (the budget table's `remainder` row), which
+    /// refuses no plan.
     ///
     /// [`DEFAULT_MEM_PER_GPU`]: crate::DEFAULT_MEM_PER_GPU
     /// [`EriStep::least_mem_per_gpu`]: crate::EriStep::least_mem_per_gpu

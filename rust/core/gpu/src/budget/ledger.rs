@@ -42,6 +42,21 @@ struct ScratchRow {
     bytes: u64,
 }
 
+/// A step's claim on what a gpu's device cap leaves, and what the final
+/// node granted it.
+struct Remainder {
+    step: &'static str,
+    gpu: usize,
+    /// The bytes of one unit, and the most units the step can use.
+    unit: u64,
+    most: u64,
+    /// The units granted: none before the final node.
+    granted: u64,
+    /// Their memory, on an accepted plan that is not dry, until the step's
+    /// lease takes it.
+    buf: Option<RawBuf>,
+}
+
 /// One packed slab: a gpu and kind's scratch.
 struct Slab {
     gpu: usize,
@@ -87,6 +102,7 @@ pub struct Ledger {
     locks: Mutex<Vec<(&'static str, LockId)>>,
     slabs: OnceLock<Vec<Slab>>,
     workspaces: Mutex<Vec<Option<DeviceBuf<u8>>>>,
+    remainders: Mutex<Vec<Remainder>>,
     /// The steps holding a lease now.
     pub(crate) leased: Mutex<Vec<String>>,
     /// The last execute's peak heap growth, `u64::MAX` before one was
@@ -125,6 +141,7 @@ impl Ledger {
             locks: Mutex::new(Vec::new()),
             slabs: OnceLock::new(),
             workspaces: Mutex::new(Vec::new()),
+            remainders: Mutex::new(Vec::new()),
             leased: Mutex::new(Vec::new()),
             heap_growth: AtomicU64::new(u64::MAX),
         }
@@ -174,7 +191,8 @@ impl Ledger {
     }
 
     /// The device bytes charged to `gpu` so far; after the final node, the
-    /// packed scratch and the handle workspace are in it.
+    /// packed scratch, the handle workspace and the remainder granted
+    /// ([`Ledger::remainder`]) are in it.
     #[must_use]
     pub fn device_total(&self, gpu: usize) -> u64 {
         self.device[gpu].load(Ordering::Acquire)
@@ -279,6 +297,38 @@ impl Ledger {
         locked(&self.workspaces).get_mut(gpu)?.take()
     }
 
+    /// The bytes of `gpu`'s device cap the final node granted the step
+    /// that claimed its remainder ([`Budget::remainder`]): whole units,
+    /// the same on a dry budget as on the run held to the same cap. Zero
+    /// before the final node, or with no claim.
+    #[must_use]
+    pub fn remainder(&self, gpu: usize) -> u64 {
+        locked(&self.remainders)
+            .iter()
+            .find(|r| r.gpu == gpu)
+            .map_or(0, |r| r.granted * r.unit)
+    }
+
+    /// `step`'s remainder on `gpu`, moved out for its `Output` to own:
+    /// [`Lease::remainder`]'s body.
+    ///
+    /// # Panics
+    /// If the claim's unit is not a whole number of `T`.
+    pub(crate) fn take_remainder<T: Plain>(&self, step: &str, gpu: usize) -> Option<DeviceBuf<T>> {
+        let mut claims = locked(&self.remainders);
+        let claim = claims.iter_mut().find(|r| r.step == step && r.gpu == gpu)?;
+        assert!(
+            claim.unit % size_of::<T>() as u64 == 0,
+            "step '{step}' takes its remainder on gpu {gpu}, units of {} bytes, as elements of \
+             {} bytes",
+            claim.unit,
+            size_of::<T>()
+        );
+        let raw = claim.buf.take()?;
+        let len = raw.bytes / size_of::<T>();
+        Some(DeviceBuf::new(Some(raw), len))
+    }
+
     /// # Panics
     /// After the final node.
     fn assert_open(&self, step: &str) {
@@ -344,9 +394,12 @@ impl Ledger {
     /// the steps it reads (`preds[i]`, indices into `names`). Packs each
     /// gpu and kind's scratch rows by the closure, adds each packed peak
     /// and the handle workspace to its counter and makes the same check,
-    /// holds the host total with the packed pinned scratch against the
-    /// host cap, and then either refuses the plan or allocates the slabs
-    /// and each gpu's workspace and logs the table at `info`.
+    /// grants each gpu's claimed remainder ([`Budget::remainder`]) from
+    /// what its device cap then leaves, in whole units and never past the
+    /// cap, holds the host total with the packed pinned scratch against
+    /// the host cap, and then either refuses the plan or allocates the
+    /// slabs, each gpu's workspace and each remainder granted, and logs
+    /// the table at `info`.
     ///
     /// # Errors
     /// The refusal, an `Allocation` error carrying the whole table, the
@@ -409,9 +462,17 @@ impl Ledger {
                     buf: None,
                 });
             }
-            let total = self.device[gpu].fetch_add(WORKSPACE, Ordering::AcqRel);
-            if total + WORKSPACE > self.caps.device[gpu].used {
+            let total = self.device[gpu].fetch_add(WORKSPACE, Ordering::AcqRel) + WORKSPACE;
+            if total > self.caps.device[gpu].used {
                 self.over.store(true, Ordering::Release);
+            }
+            // The remainder, last: every other charge of the gpu is in
+            // `total`, so the grant is what the cap leaves and cannot
+            // take the gpu over it.
+            if let Some(claim) = locked(&self.remainders).iter_mut().find(|r| r.gpu == gpu) {
+                let left = self.caps.device[gpu].used.saturating_sub(total);
+                claim.granted = (left / claim.unit).min(claim.most);
+                self.device[gpu].fetch_add(claim.granted * claim.unit, Ordering::AcqRel);
             }
         }
         if self.host_total() > self.caps.host.used {
@@ -433,6 +494,14 @@ impl Ledger {
                     let raw = self.take(self.mem(gpu, Kind::Device), WORKSPACE as usize);
                     DeviceBuf::new(Some(raw), WORKSPACE as usize)
                 }));
+            }
+            for claim in locked(&self.remainders).iter_mut() {
+                // Fits: `Budget::remainder` held `most` units to an
+                // allocation's bytes.
+                let granted = (claim.granted * claim.unit) as usize;
+                if granted > 0 {
+                    claim.buf = Some(self.take(self.mem(claim.gpu, Kind::Device), granted));
+                }
             }
         }
         assert!(
@@ -517,7 +586,8 @@ impl Ledger {
 
     /// The table: one row per step and column for what the `Output`s hold,
     /// each slab's scratch regions with the packed peak beside the plain
-    /// sum and the lower bound, the handle workspace, the totals against
+    /// sum and the lower bound, the handle workspace, the remainder
+    /// granted where a step claimed one, the totals against
     /// the caps, each cap as written beside the value used. Rows in
     /// step-name order, so the text is the same every run.
     #[must_use]
@@ -530,6 +600,7 @@ impl Ledger {
         }
         columns.push(("heap".to_owned(), Column::Heap));
         let rows = locked(&self.rows);
+        let claims = locked(&self.remainders);
         let mut steps: Vec<&'static str> = rows.iter().map(|r| r.step).collect();
         steps.sort_unstable();
         steps.dedup();
@@ -597,6 +668,15 @@ impl Ledger {
                 Column::Device(_) => bytes(WORKSPACE),
                 _ => "-".to_owned(),
             });
+            if !claims.is_empty() {
+                line(&mut out, "remainder", &|c| match c {
+                    Column::Device(gpu) => claims
+                        .iter()
+                        .find(|r| r.gpu == gpu)
+                        .map_or_else(|| "-".to_owned(), |r| bytes(r.granted * r.unit)),
+                    _ => "-".to_owned(),
+                });
+            }
         }
         line(&mut out, "total", &|c| {
             bytes(match c {
@@ -660,6 +740,21 @@ impl Ledger {
                         "  {step:<20}{:>13} at offset {}",
                         bytes(size),
                         bytes(offset)
+                    );
+                }
+            }
+        }
+        if sealed {
+            for gpu in 0..n {
+                if let Some(r) = claims.iter().find(|r| r.gpu == gpu) {
+                    let _ = writeln!(
+                        out,
+                        "remainder device {gpu}: {} takes {} of {} units of {} bytes, {}",
+                        r.step,
+                        r.granted,
+                        r.most,
+                        r.unit,
+                        bytes(r.granted * r.unit)
                     );
                 }
             }
@@ -796,6 +891,64 @@ impl Budget<'_> {
                 bytes,
             }),
         }
+    }
+
+    /// Claim what `gpu`'s device cap leaves once every step is budgeted,
+    /// in units of `unit` bytes, at most `most` of them: memory the step's
+    /// `Output` can use any amount of and needs none of. It charges and
+    /// allocates nothing here, so no plan is refused for it. The final
+    /// node, with every other charge of the gpu counted (the `Output`s,
+    /// the packed scratch, the handle workspace), grants the whole units
+    /// the cap still holds; [`Ledger::remainder`] is the grant, and the
+    /// step's first `run` takes the memory ([`Lease::remainder`]). The
+    /// grant is a function of the cap and the other charges alone, so it
+    /// is the same under any budget order, and on a dry budget held to
+    /// the run's cap.
+    ///
+    /// One step claims a gpu's remainder: two claims would have to split
+    /// it by a rule of the ledger's, and no second claimant exists.
+    ///
+    /// ```
+    /// use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger};
+    ///
+    /// let cap = |bytes| Cap { written: Some(bytes), used: bytes };
+    /// // 200 MiB of device cap, of which the handle workspace takes 128.
+    /// let caps = Caps { device: vec![cap(200 << 20)], host: cap(1 << 30) };
+    /// let ledger = Ledger::new(caps, Backing::Dry, vec![0], false);
+    /// let a = ledger.budget("a");
+    /// let _output = a.device::<u8>(0, 8 << 20);
+    /// // Rows of 10 MiB, as many as 100: the cap leaves 64 MiB, six rows.
+    /// a.remainder(0, 10 << 20, 100);
+    /// ledger.finish(&["a"], &[vec![]]).unwrap();
+    /// assert_eq!(ledger.remainder(0), 60 << 20);
+    /// assert_eq!(ledger.device_total(0), 196 << 20);
+    /// ```
+    ///
+    /// # Panics
+    /// After the final node, or if `gpu`'s remainder is already claimed.
+    #[requires(lt!(0, unit), "a unit holds a byte")]
+    #[requires(
+        le!(most, isize::MAX as usize / unit.max(1)),
+        "the most units' bytes fit an allocation"
+    )]
+    #[debug_requires(lt!(gpu, self.gpus()), "the gpu is in the run")]
+    pub fn remainder(&self, gpu: usize, unit: usize, most: usize) {
+        self.ledger.assert_open(self.step);
+        let mut claims = locked(&self.ledger.remainders);
+        if let Some(first) = claims.iter().find(|r| r.gpu == gpu) {
+            panic!(
+                "step '{}' claims the remainder of gpu {gpu}, which step '{}' claimed",
+                self.step, first.step
+            );
+        }
+        claims.push(Remainder {
+            step: self.step,
+            gpu,
+            unit: unit as u64,
+            most: most as u64,
+            granted: 0,
+            buf: None,
+        });
     }
 
     /// Declare the locks the step takes: the wrapper takes them in rank

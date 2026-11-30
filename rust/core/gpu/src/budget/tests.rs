@@ -523,3 +523,138 @@ fn a_device_buffer_with_a_live_tenant_is_not_reached_whole() {
     let _tenant = device.tenant(&Layout::new().span::<f64>(1));
     let _ = crate::device::DeviceSlice::as_ptr(&device);
 }
+
+/// A ledger over `caps`, one gpu each, and the plan of the remainder's
+/// tests on it: on every gpu step `a` owns 8 MiB of device `Output` and
+/// declares 4 MiB of device scratch, and step `b`, which reads it, claims
+/// the remainder in units of `unit` bytes, at most `most`, before or after
+/// `a` budgets. With the handle workspace that is 140 MiB a gpu before
+/// the remainder.
+fn remainder_plan(
+    caps: &[u64],
+    backing: Backing,
+    (unit, most): (usize, usize),
+    claim_first: bool,
+) -> (Ledger, Status) {
+    let ledger = Ledger::new(
+        Caps {
+            device: caps.iter().map(|&c| cap(c)).collect(),
+            host: cap(ROOMY),
+        },
+        backing,
+        vec![0; caps.len()],
+        false,
+    );
+    let claim = || {
+        for gpu in 0..caps.len() {
+            ledger.budget("b").remainder(gpu, unit, most);
+        }
+    };
+    if claim_first {
+        claim();
+    }
+    let outputs: Vec<DeviceBuf<u8>> = (0..caps.len())
+        .map(|gpu| {
+            let a = ledger.budget("a");
+            a.scratch(gpu, Kind::Device, 4 << 20);
+            a.device(gpu, 8 << 20)
+        })
+        .collect();
+    if !claim_first {
+        claim();
+    }
+    let status = ledger.finish(&["a", "b"], &[vec![], vec![0]]);
+    drop(outputs);
+    (ledger, status)
+}
+
+/// What the remainder's plan charges a gpu before the remainder.
+const BEFORE_REMAINDER: u64 = 140 * MIB;
+
+#[test]
+fn the_remainder_is_the_whole_units_the_cap_leaves_after_every_other_charge() {
+    let unit = 3 * MIB as usize;
+    for (cap, most, units) in [
+        // Nothing left, a byte short of a unit, one unit, a unit and a
+        // half, the claim's most, and no cap at all.
+        (BEFORE_REMAINDER, 100, 0),
+        (BEFORE_REMAINDER + 3 * MIB - 1, 100, 0),
+        (BEFORE_REMAINDER + 3 * MIB, 100, 1),
+        (BEFORE_REMAINDER + 9 * MIB / 2, 100, 1),
+        (BEFORE_REMAINDER + 400 * MIB, 100, 100),
+        (u64::MAX, 7, 7),
+    ] {
+        let mut tables = Vec::new();
+        for backing in [Backing::Dry, Backing::Host] {
+            for claim_first in [false, true] {
+                let (ledger, status) = remainder_plan(&[cap], backing, (unit, most), claim_first);
+                status.expect("a claim refuses no plan");
+                let granted = units * unit as u64;
+                assert_eq!(ledger.remainder(0), granted, "cap {cap}, {backing:?}");
+                assert_eq!(ledger.device_total(0), BEFORE_REMAINDER + granted);
+                assert!(ledger.device_total(0) <= cap, "never past the cap");
+                tables.push(ledger.table());
+                // The memory is the claimant's, once, and only on a plan
+                // with bytes behind it.
+                if backing == Backing::Host {
+                    let lease = ledger.lease("b");
+                    let len = lease
+                        .remainder::<f64>(0)
+                        .map_or(0, |b| crate::device::DeviceSlice::len(&b));
+                    assert_eq!(len as u64 * 8, granted);
+                    assert!(lease.remainder::<f64>(0).is_none(), "taken once");
+                    drop(lease);
+                    assert!(ledger.lease("a").remainder::<f64>(0).is_none(), "b's alone");
+                } else {
+                    assert_eq!(ledger.allocations(), 0, "a dry budget allocates nothing");
+                }
+            }
+        }
+        // A dry budget's table is the run's, under either budget order.
+        assert!(tables.iter().all(|t| *t == tables[0]), "cap {cap}");
+        let row = format!("b takes {units} of {most} units of {unit} bytes");
+        assert!(tables[0].contains(&row), "{}", tables[0]);
+        assert!(
+            tables[0].lines().any(|l| l.starts_with("remainder ")),
+            "{}",
+            tables[0]
+        );
+    }
+}
+
+#[test]
+fn a_claim_on_the_remainder_refuses_no_plan_and_rescues_none() {
+    // A byte under what the plan charges without the claim: refused, with
+    // the claim or without, and nothing granted.
+    let (ledger, status) = remainder_plan(&[BEFORE_REMAINDER - 1], Backing::Host, (1, 1), false);
+    assert_eq!(status.unwrap_err().kind, ErrorKind::Allocation);
+    assert_eq!(ledger.remainder(0), 0);
+    assert_eq!(ledger.device_total(0), BEFORE_REMAINDER);
+    assert!(ledger.lease("b").remainder::<u8>(0).is_none());
+}
+
+#[test]
+fn each_gpu_grants_its_own_remainder() {
+    let unit = MIB as usize;
+    let caps = [BEFORE_REMAINDER + 5 * MIB, BEFORE_REMAINDER + 50 * MIB];
+    let (ledger, status) = remainder_plan(&caps, Backing::Dry, (unit, 20), false);
+    status.unwrap();
+    assert_eq!(ledger.remainder(0), 5 * MIB);
+    assert_eq!(ledger.remainder(1), 20 * MIB, "the claim's most");
+}
+
+#[test]
+#[should_panic(expected = "claims the remainder of gpu 0, which step 'a' claimed")]
+fn one_step_claims_a_gpus_remainder() {
+    let ledger = ledger(ROOMY, ROOMY);
+    ledger.budget("a").remainder(0, 8, 1);
+    ledger.budget("b").remainder(0, 8, 1);
+}
+
+#[test]
+#[should_panic(expected = "as elements of 8 bytes")]
+fn a_remainder_is_taken_in_its_units_element() {
+    let (ledger, status) = remainder_plan(&[ROOMY], Backing::Host, (12, 1), false);
+    status.unwrap();
+    let _ = ledger.lease("b").remainder::<f64>(0);
+}
