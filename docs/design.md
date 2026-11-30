@@ -18,6 +18,12 @@ answer live in six documents of their own, cited rather than restated:
 | [`documentation.md`](documentation.md) | rustdoc, the C header's comments, equations, references, the config reference, the book, diagrams, publishing |
 | [`rules.md`](rules.md) | The register: every rule these documents state, where it is stated, and what checks it, or that nothing does |
 
+One feature's design spans a milestone of issues and has a page of its
+own while it lands: [`gradient.md`](gradient.md), the DF-RHF gradient,
+its equations and passes as the prototype builds them, the screen, which
+centre of (mn|P) is derived, and "The gradient's landing", what each
+issue builds.
+
 A new feature is a step, or part of one
 ([`programming_model.md`](programming_model.md), "Steps on rustflow"), and
 "A step's design" below is each question as a step answers it. The

@@ -1,0 +1,257 @@
+# Rust rebuild: the DF-RHF gradient
+
+The analytic nuclear gradient of a closed-shell density-fitted RHF. It is
+built as a prototype, `experimental/rhf_gradient` over the host
+derivatives of `experimental/one_electron_gradients`, a port of
+`cpp-final:src/gradient`'s `df_rhf` held to the same PySCF references.
+It lands in the workspace as the milestone "DF-RHF analytic gradient"
+(#2097 to #2107). This page is its design: the gradient as the prototype
+builds it, the screen, which centre of (mn|P) is derived, and "The
+gradient's landing", the plan the milestone's issues commit to. What is
+marked **(planned)** describes code the workspace does not have yet; the
+issue that builds each piece is named beside it, and its row in the
+register waits for it ([`rules.md`](rules.md), "Enforced at birth").
+As each piece lands, its answer moves into the artefact it belongs in,
+its doc comment, its contract or its test ([`design.md`](design.md), "Where a
+design lives"), and this page keeps only what spans the pieces.
+
+## The gradient as built
+
+### The equations
+
+The gradient is the sum of six terms, each `n_atom × 3` in
+hartree/bohr:
+
+```text
+dE/dR = Σ D dT + Σ D dV − Σ W dS + dE_J + dE_x + dV_nn
+```
+
+D = 2 C_occ C_occᵀ is the density and W = 2 C_occ diag(ε_occ) C_occᵀ the
+energy-weighted density, both formed on the host from the converged
+orbitals and their energies. `Σ D dV` includes the nuclei's own motion,
+and dV_nn is the nuclear repulsion's derivative. dE_x is the exchange
+term of the energy ½ tr(D J) − ¼ tr(D K), so PySCF's −½ dE_K.
+
+The two-electron terms go through the fit. With the metric
+M = (P|Q) = L Lᵀ, its Cholesky factor L, and B = L⁻¹ (P|mn) the
+fitted tensor the SCF already holds, M⁻¹ is only ever applied as two
+triangular solves by L:
+
+- **Coulomb.** u = B vec D, the fitted density d = L⁻ᵀ u = M⁻¹ (P|mn)
+  D_mn, then Γᴶ = d ⊗ vec D and Wᴶ = −½ d dᵀ.
+- **Exchange.** The fitted occupied pairs c_P,ij = (L⁻ᵀ A)_P,ij with
+  A_Q = C_occᵀ B_Q C_occ, their back-transform
+  Y_P,in = Σ_j c_P,ij C_nj, then Γᴷ_Pnm = −2 Σ_i Y_P,in C_mi and
+  Wᴷ = c cᵀ.
+- **The derivatives.** dE_J + dE_x = Σ Γ d(mn|P)/dR + Σ W d(P|Q)/dR,
+  with Γ = Γᴶ + Γᴷ and W = Wᴶ + Wᴷ. The three-center sum is the device's
+  (`ssgeri3`, below), the metric's the host's.
+
+The gradient is linear in Γ, so one `ssgeri3` launch per class over
+Γᴶ + Γᴷ gives dE_J + dE_x, the fused form and the default. Split, a second
+launch per class over the same cells gives the two apart, into two
+accumulators.
+
+### Spherical throughout
+
+Every matrix and tensor is spherical end to end: D, W, B, Γ, Wᴶ and Wᴷ are
+in real solid harmonics on every index, and no array has a Cartesian
+index. **What a kernel writes to global memory is spherical**, and no
+basis-wide Cartesian-to-spherical matrix is formed anywhere. The Cartesian
+primitives meet the spherical matrices one shell pair at a time on the
+host and one cell at a time on the device, through each shell's own
+solid-harmonic block (`fb_basis::SolidHarmonics`):
+
+- **On the host**, each shell pair carries its block of the spherical
+  matrix to its Cartesian functions, U_a M_ab U_bᵀ, before its
+  primitives. That is one small transform per pair, cheaper than
+  transforming the 6 to 9 derivative blocks a pair makes.
+- **On the device**, each `ssgeri3` thread carries its cell's block of Γ
+  to the Cartesian weights the derivative integrals contract with, in
+  registers.
+
+**No derivative integral is stored.** Each is contracted with its weight
+where it is formed: a host shell pair's derivative blocks with that pair's
+block of D, W or the metric weight, and a cell's d(mn|P)/dR with its block
+of Γ, in the thread that forms it, which adds its share of the
+`n_atom × 3` result atomically. Only the result and the weights are ever
+arrays. ([`programming_model.md`](programming_model.md), "The EriManager"
+says a gradient step builds the derivative of B a batch at a time as
+scratch; that predates the prototype, and this rule supersedes it for the
+gradient.)
+
+### The passes
+
+The work splits by where each piece is cheap.
+
+- **On the host, on rayon**: the derivatives of S, T, V and the metric
+  (P|Q), each contracted with its matrix, and the nuclear repulsion's.
+  S and T use Obara-Saika per axis, differentiated on the bra's centre. V
+  uses McMurchie-Davidson with the Hermite expansion one order up on each
+  side, the matrix contracted into Hermite space once per primitive pair,
+  so each nucleus needs only its `R_tuv` and a dot product. The metric is
+  McMurchie-Davidson with one Hermite Gaussian per electron, directly in
+  the solid harmonics as `fb-integrals-host`'s `df_metric`: a Hermite
+  Gaussian's derivative by its centre is the next one up, so the bra's
+  derivative reads `R_tuv` one order higher. The rayon tasks are the
+  unordered shell pairs. The Boys function is `fb-integrals-host`'s.
+- **On one GPU**: everything that reads the fit, in two passes over **aux
+  batches**, runs of whole aux shells, as the J/K pass takes B's rows
+  ([`programming_model.md`](programming_model.md), "The EriManager"). B
+  and Γ are never whole on the device.
+  - *Pass one* reads B. A batch's packed rows go up as they are and are
+    spread into squares B_Q by the J/K pass's `packed_gather`. Then
+    u_Q = B_Q · D (gemv), X_Q = B_Q C_occ and A_Q = C_occᵀ X_Q
+    (strided-batched gemms). A comes down into the host's
+    `naux × nocc²` array, rows at the batch's place.
+  - *The fit* is whole-aux but cheap: d = L⁻ᵀ u is one trsm, and
+    c = L⁻ᵀ A, independent per occupied pair, runs a chunk of columns at
+    a time (upload, trsm, download), Wᴷ = c cᵀ summed over the chunks.
+    Wᴶ is formed on the host.
+  - *Pass two* builds Γ. A batch's rows of c and its cells (every shell
+    pair against its aux shells, written on the host) go up; Y, Γᴷ and Γᴶ
+    are formed over the batch's rows by gemms, spherical as built; then
+    `ssgeri3`, one launch per (la, lb, lP) class, takes the batch's row
+    count as its n_aux and each cell's aux offset relative to the batch,
+    adding into one `n_atom × 3` accumulator across the batches.
+
+  Wᴶ and Wᴷ come back to the host, whose (P|Q) derivative contracts them.
+
+The device holds L and Wᴷ (naux² each), d, D and C whole; a batch of r
+rows takes r (2 nao² + nao nocc + 2 nocc²) doubles, plus its cells. The
+host holds, besides the SCF's B, the fitted occupied pairs,
+`naux × nocc²`. The `ssgeri3` ladder is orbital shells through f and aux
+shells through i, and a batch's r nao² must fit the kernels' 32-bit
+index.
+
+### Which centre is derived
+
+Each of a cell's three centres is differentiated by its own rule, and
+**no centre of (mn|P) is inferred from the others**:
+
+- the orbital pair's centres A and B by the Cartesian rule on the
+  per-axis Hermite expansion coefficients one index above the class,
+  ∂E^{ij}_t/∂A = 2α E^{i+1,j}_t − i E^{i−1,j}_t, and B likewise;
+- the aux centre C by the Hermite shift: the aux function's one-centre
+  expansion does not depend on C, and the Hermite integral reads P − C,
+  so ∂[t + τ]/∂C_k = −[t + τ + 1_k].
+
+So the sum of the three-center term over the atoms is zero only by the
+arithmetic, and translational invariance is a check of the kernel, not a
+property built into it. On the host the one-electron terms do use it: S
+and T are invariant, so a pair's ket derivative is its bra's negated and
+pairs on one atom are skipped; V's nucleus derivative is minus the bra's
+and the ket's together; the metric skips pairs on one atom. The checks of
+those terms are central differences.
+
+### What the prototype checked
+
+Each host derivative against a central difference (h = 1e-4 bohr) of
+`fb-integrals-host`'s own S, T, V and (P|Q), at the difference's own
+error. The whole gradient against the `df_rhf` references of the C++ tree
+(PySCF `df.grad.rhf`): H₂O, NH₄⁺ and a distorted H₂O in cc-pVDZ /
+cc-pVDZ-JKFIT, H₂O in cc-pVDZ / cc-pVDZ-acCD and in cc-pVTZ /
+cc-pVTZ-JKFIT, the SCF at 1e-12 Eh and a commutator of 1e-10, with no
+Schwarz screening: every term and the total within 1e-8 hartree/bohr, the
+total's sum over atoms within 1e-9, at the widest and the narrowest
+batches, fused and split. The prototype's README has the numbers and its
+timings, gly5 to gly20.
+
+## The screen
+
+B's build is Schwarz-screened at `[eri] schwarz_threshold`: a dropped
+shell pair has no cells and zero columns of B
+([`programming_model.md`](programming_model.md), "The EriManager"). The
+prototype's references run unscreened. **(planned, #2101, #2106)** The
+gradient pass follows the build's screen: its cells skip the shell pairs
+the build dropped, and it reads B in its kept packed columns, so the
+gradient is that of the screened energy. The gradient at the default
+threshold is held to the one at 0, and the gradient at the default `[scf]`
+tolerances to the one at 1e-12 Eh and a commutator of 1e-10, each at a bar
+derived where it is set: the screen's from the threshold and the count of
+dropped pairs, the SCF's from the commutator and a conditioning estimate
+of the orbital response, since the analytic formula omits a term first
+order in the orbital residual. The two measured differences are recorded
+here when #2106 lands.
+
+## The gradient's landing
+
+**(planned)** What the milestone's issues build, piece by piece. Each
+answer below is the issue's; the PR that builds it may change it and says
+why ([`design.md`](design.md), "Where a design lives").
+
+### Config
+
+`calculation = "gradient"` (#2103) is the chain to the SCF, then the
+gradient. A multiplicity above 1 is refused: the gradient is closed-shell.
+An optional `[gradient]` table has one key, `terms`, false by default,
+which asks for the terms apart. `[scf]` and `[eri]` keep their defaults:
+nothing in them depends on `calculation`. Each refusal, a multiplicity
+above 1 and an unknown `[gradient]` key, has a host case.
+`examples/gradient.toml` runs it on water.
+
+### Steps
+
+Three steps of `fb-steps`, after the SCF:
+
+- **`one_electron_gradient`** (#2100), a host step: at the converged
+  closed-shell SCF, `Σ D dT`, `Σ D dV`, `−Σ W dS` and the nuclear
+  repulsion's derivative, each `n_atom × 3`, on the host pool. It takes no
+  lock, so the executor runs it beside the device work.
+- **`df_gradient`** (#2103): the manager's gradient pass at D and C_occ.
+- **`gradient`** (#2103): `Σ W d(P|Q)` on the host at the pass's W, the
+  sum of the terms, and the product.
+
+### The manager's call
+
+A call of the `EriManager` beside `build_jk` (#2101). It takes a Coulomb
+density and a list of exchange factors, each an `n_ao × k` device buffer
+with a scale, and returns the three-center term `Σ Γ d(mn|P)/dR`, fused
+or Coulomb and exchange apart, and W_PQ: pass one, the fit and pass two
+as above, the port of the prototype's device half with one room. The
+batch width comes from the budget. Its caller reads the manager as any
+reader of it does ([`programming_model.md`](programming_model.md), "The
+EriManager"). The pass grows in three issues:
+
+- **On one card over streamed rows** (#2101): every row of B from its host
+  copy through the ring, on gpu0.
+- **Over resident rows** (#2102): the rows resident on the card are read
+  where they lie, and only the rest stream, so a run whose every row is
+  resident, B's host copy given back, runs too.
+- **Across every GPU** (#2104): the aux batches of both passes spread over
+  the cards, each reading its own resident rows, the fit's column chunks
+  spread too, and the accumulators and Wᴷ reduced onto gpu0 as the J/K
+  pass's fragments are ([`memory.md`](memory.md), "Batched only"). A run
+  on one GPU is unchanged.
+
+The bars: the pass's three-center term plus the host's metric term
+against a central difference (h = 1e-4 bohr) of ½ tr(D J) − ¼ tr(D K)
+from `build_jk`, within 1e-7 hartree/bohr, the difference's truncation
+error; narrowest batches, split terms, resident rows and two GPUs each
+against the plain run within 1e-11, √N ε of the atomic adds and the
+reduction. The whole gradient is held to the prototype's PySCF references
+at its bars, 1e-8 a term and 1e-9 the sum over atoms
+(`steps/tests/gradient_device.rs`).
+
+### What a run writes
+
+`Run::write` writes `gradient.npy`, `n_atom × 3` float64 in hartree/bohr
+in the xyz file's atom order, and `gradient.json`: the per-axis sum over
+atoms, the largest and RMS components, the SCF's final commutator, and
+each term under `terms = true` (#2103). `steps/tests/examples.rs` runs
+`examples/gradient.toml` and finds both.
+
+### Where the code goes
+
+| Piece | Where | Issue |
+|---|---|---|
+| `Σ M dS/dR`, `Σ M dT/dR`, `Σ M dV/dR`, `Σ M d(P\|Q)/dR`, each from a spherical M, on the crate's pool | `fb-integrals-host`, a module each (`integrals/host/src/`) | #2097 |
+| The `ssgeri3<la, lb, lP>` units, `la <= lb <= 3`, `lP <= 6`, 70 classes in the low-stack forms `tools/emit/lowstack.py` picks, emitted by `tools/emit/df_gradient_kernels.py` and committed | `integrals/kernels/`, built into the kernel library for CUDA and HIP | #2098 |
+| One C entry point launching a class over its cells, its declaration, and the safe binding with the lengths the call trusts as `#[requires]`; the bra records are `mmd_records`' | `integrals/kernels/`, `fb-integrals-sys`, `fb-integrals` | #2099 |
+| The gradient pass | `fb-integrals`, `integrals/gpu/src/df_eri/` | #2101, #2102, #2104 |
+| The three steps, the config, the products, the example | `fb-steps` (`steps/src/steps/`, `bus.rs`, `write.rs`), `examples/gradient.toml` | #2100, #2103 |
+
+The dipole and quadrupole gradients of `experimental/one_electron_gradients`
+are not ported, and that crate stays. `experimental/rhf_gradient` is
+deleted once the calculation lands, its measured table moving here beside
+one gly10 timing of `calculation = "gradient"` (#2107).
