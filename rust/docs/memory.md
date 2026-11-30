@@ -264,7 +264,7 @@ and so a row of every GPU's column of the table:
 
 | Step | On every GPU, at `n` AOs | gpu0 alone |
 |---|---|---|
-| `overlap`, `core_hamiltonian`, `guess` | The `Output`, `n²` doubles each (S, H, the guess's D) | One pinned staging, uploaded to each |
+| `overlap`, `core_hamiltonian`, `guess` | The `Output`, `n²` doubles each (S, H, the guess's D); scratch: S's and H's packed triangles, `n (n + 1) / 2` each, unpacked into them | One pinned staging, uploaded to each: S's packed triangle, T's and V's side by side, and the guess's `n²` |
 | `orthogonalizer` | X, `n²`; scratch: the eigenvectors and their scaled copy, `2 n²`, the eigenvalues and syevd's work buffer; one pinned flag | |
 | `scf` | C and D, `n²` each, and ε; scratch: J, K, F, F*, the orthogonal F, the residual and two temporaries, `8 n²`, the DIIS ring, `2 n² × [scf] diis_history`, and syevd's work buffer; an open shell's twelve tenants after them, and its identity's pinned source, `n²` | The pinned reads: the turn's scalars and flags, and C, ε and D on their way to the host; an open shell's published Fock matrix |
 

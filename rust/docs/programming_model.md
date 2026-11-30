@@ -176,6 +176,9 @@ stays in its module's crate.
   the SAD density are built on rayon's threads ("CPU workers"), or a
   loaded guess read from its file, written
   into the step's pinned scratch and uploaded on the step's own stream,
+  S, H and (P|Q) as their packed lower triangles, half the bytes, into
+  each GPU's device scratch, from which `fb_integrals_sys::unpack_lower`
+  writes the square on the same stream, so no host unpack is on the path;
   each copy's `Pending` dropped, since the staging is a tenant of the
   lease and the wrapper's step-end sync covers the copy. A copy's
   `Pending` holds its host end until its wait, and each later GPU's copy
@@ -783,7 +786,8 @@ every GPU's slice onto one GPU or onto every one through the collectives
 library, each length and the
 clique's wholeness an always-on contract. A kernel library's launch is wrapped the same way in its
 binding crate, beside the generated bindings: `fb-integrals-sys`'s
-`mmd_records`, `three_center_spherical_class` and `packed_gather` take
+`mmd_records`, `three_center_spherical_class`, `packed_gather` and
+`unpack_lower` take
 `fb_core_gpu::device`'s slices, assert every length, check every index their
 kernel follows on the host and upload it themselves, and map the launch
 status through `fb_core_gpu::device::launch_status`; the recipes' launches are

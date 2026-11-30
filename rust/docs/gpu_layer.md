@@ -132,7 +132,7 @@ merge sort, then as the inverse square root took its floor's factor from the
 device, then as the triangular solve's diagonal block joined, then as the
 merge sort and that block's `float` entry left, which nothing called, then
 as the average `(A + Aᵀ)/2`'s launcher left, which nothing called;
-`FB_INTEGRALS_ABI_VERSION` is 15, bumped as the kinetic and
+`FB_INTEGRALS_ABI_VERSION` is 16, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
 order left (`fb_mmd_order` and its query removed, `fb_mmd_records` taking
@@ -150,7 +150,8 @@ launchers, dense and packed, and density fitting's pack left, then as the
 overlap, kinetic and nuclear-attraction wrappers and `fb_nuclei_view` left,
 which nothing called, then as the metric's launcher, the packed
 spherical-aux three-center one (`speri3`'s) and the undressed Schwarz
-bound's left, which nothing called;
+bound's left, which nothing called, then as `fb_unpack_lower`, the host
+steps' unpack of a packed lower triangle, joined;
 `FB_LOCALIZATION_ABI_VERSION` is 1, the Pipek-Mezey launchers; `fb-doc-check`'s
 `doc_lists.rs` holds these numbers to the headers). The bump is held:
 `devtools/rust-bindings.py` records in each module's bindings, beside the
@@ -652,8 +653,8 @@ across the run's GPUs.
   wait, so its one wait, or the step-end sync of its stream, is for every
   copy that reads the bytes. One staging rather than
   one per GPU, because the bytes grow with the GPUs otherwise: the
-  metric's is `n_aux² × 8`, 104 MB at gly10's 3606 aux, 312 MB more
-  pinned on four GPUs. Only an upload's `Pending` takes it: it carries
+  metric's packed triangle is `n_aux (n_aux + 1) / 2 × 8`, 52 MB at
+  gly10's 3606 aux, 156 MB more pinned on four GPUs. Only an upload's `Pending` takes it: it carries
   whether its copies only read the host end (`Pending<'_, H>`, an
   upload's) or write it (`Pending<'_, H, false>`, a download's or a
   join's, which has no `and_upload`: a `compile_fail,E0599` doctest),
@@ -785,6 +786,13 @@ across the run's GPUs.
   (each shell's primitive range, each pair's shells and record range) and
   the gather's per-column row and column come in on the host by value,
   are checked against what they index and are uploaded by the call.
+  `fb_integrals_sys::unpack_lower` (a packed lower triangle into the full
+  symmetric matrix) follows no index from device memory, so its two
+  lengths are its contracts. It is a host step's, which takes no lock
+  ([`programming_model.md`](programming_model.md), "The MainBus and its
+  steps"), so it takes the step's own stream, and lives with the host
+  integrals' layout it reads rather than among the recipes, which take the
+  guard.
 - **A library call may differ by backend where one was measured
   faster.** K's update in a J/K pass from C is a syrk on CUDA (−13% at
   gly10, RTX 3080) and a gemm on HIP (rocBLAS's dsyrk +15%, gfx1200),
@@ -820,10 +828,11 @@ triangular solve's diagonal block:
 `fb_inverse_sqrt`, `fb_mirror_triangle`,
 `fb_cholesky_diagonal`, `fb_diis_solve` and `fb_trsm_diagonal_f64`) and `libfb_integrals_kernels.so` (the
 primitive-pair records and their dressed bound, density fitting's fully
-spherical packed three-center integrals, and density fitting's gather over
-the packed shell-pair map: `fb_mmd_records`,
-`fb_ordered_pair_bound`, `fb_three_center_spherical_class` and
-`fb_packed_gather`) and
+spherical packed three-center integrals, density fitting's gather over
+the packed shell-pair map, and the unpack of a host-built packed lower
+triangle: `fb_mmd_records`,
+`fb_ordered_pair_bound`, `fb_three_center_spherical_class`,
+`fb_packed_gather` and `fb_unpack_lower`) and
 `libfb_localization_kernels.so` (Pipek-Mezey's populations, pair angles,
 rotations, functional and identity: `fb_pm_*`) today, each beside
 its two ABI entries; `fb-doc-check`'s `doc_lists.rs` fails a function a

@@ -1,7 +1,8 @@
 # libfb_integrals_kernels.so: the integrals launch wrappers rust/ has forked
 # from cpp-final:src/integrals -- mmd's records and dressed bound, rust/'s own
-# packed three-center integrals (the fully spherical ssperi3) and the gather
-# over density fitting's packed shell-pair map, with no C++ launcher behind them
+# packed three-center integrals (the fully spherical ssperi3), the gather
+# over density fitting's packed shell-pair map and the unpack of a host-built
+# packed lower triangle, with no C++ launcher behind them
 # -- with the FelizJueves units they launch, one shared object with its own
 # device link, which fb-integrals-sys (../sys) links (docs/gpu_layer.md,
 # "Build"). Built from these forked sources, rust/device_headers and
@@ -30,7 +31,8 @@ file(GLOB _fb_integrals_units CONFIGURE_DEPENDS
 fb_add_kernel_library(
   integrals mmd/mmd_launch.cu
   eri/density_fitting/three_center/three_center_launch.cu
-  eri/density_fitting/packed/packed_launch.cu ${_fb_integrals_units}
+  eri/density_fitting/packed/packed_launch.cu
+  triangle/unpack_lower_launch.cu ${_fb_integrals_units}
 )
 
 # FelizJueves's runtime.h, which every emitted unit includes, and the warp
