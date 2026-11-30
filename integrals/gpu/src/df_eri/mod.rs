@@ -20,7 +20,8 @@
 //!   (with `[eri] mem_per_gpu` unset, [`DEFAULT_MEM_PER_GPU`] for the ERI
 //!   buffer, and the remainder of each GPU's device cap for its resident
 //!   rows).
-//! - [`Density`]: what a pass contracts, D or a factor of it.
+//! - [`Density`]: what a pass contracts, D or a factor of it; [`JkSum`]:
+//!   what it leaves, a weighted sum of J and K.
 //! - [`PassTimes`]: a timed pass's stages, a measurement.
 //!
 //! It runs inside a step's `run`, so the crate carries `fb-steps`' lint
@@ -54,7 +55,7 @@
 //! assert_eq!(dims.n_col, dims.classes.iter().map(|c| c.n_pair * c.sph()).sum::<usize>());
 //! ```
 
-use fb_core_gpu::device::Part;
+use fb_core_gpu::device::{Part, PartMut};
 use fb_integrals_sys::{FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_PACKED_CELL_FIELDS};
 
 /// The reason every host wait in the rings carries.
@@ -146,6 +147,46 @@ pub enum Density<'a> {
     /// column-major, and `n_occ`. K then costs `n_occ / n_ao` of what it
     /// does from D.
     Occupied(Part<'a, f64>, usize),
+}
+
+/// One matrix a J/K pass leaves, a weighted sum of the J and K of its
+/// densities,
+///
+/// ```text
+/// into = Σ_i j[i] J_i + k[i] K_i
+/// ```
+///
+/// `into` one matrix on gpu0, or one per GPU, gpu0 first, for a caller
+/// replicated on every GPU. Each GPU forms the sum from its own fragments
+/// before they cross, so a pass reduces one matrix a sum: a closed
+/// shell's `J - K/2` (`j = [1.0]`, `k = [-0.5]`) is one, where J and K
+/// were two. A sum that is one fragment as it lies (one weight of 1, the
+/// rest 0) is reduced from where it lies.
+pub struct JkSum<'a, 'w> {
+    /// Each density's weight on its J.
+    pub j: &'w [f64],
+    /// Each density's weight on its K.
+    pub k: &'w [f64],
+    /// The matrices the sum goes into.
+    pub into: Vec<PartMut<'a, f64>>,
+}
+
+impl JkSum<'_, '_> {
+    /// The one fragment the sum is as it lies, `(is_k, density)`, if it is
+    /// one.
+    pub(crate) fn lone(&self) -> Option<(bool, usize)> {
+        let mut weighed = self
+            .j
+            .iter()
+            .map(|&w| (false, w))
+            .enumerate()
+            .chain(self.k.iter().map(|&w| (true, w)).enumerate())
+            .filter(|(_, (_, w))| *w != 0.0);
+        match (weighed.next(), weighed.next()) {
+            (Some((i, (is_k, 1.0))), None) => Some((is_k, i)),
+            _ => None,
+        }
+    }
 }
 
 impl<'a> Density<'a> {

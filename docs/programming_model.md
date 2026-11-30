@@ -218,7 +218,7 @@ stays in its module's crate.
   of a turn crosses the host or moves between GPUs but that one sum. The
   host's one read of a turn is gpu0's, and gpu0's C, ε and D are the ones
   that go to the host. **Every GPU's copy is gpu0's bit for bit**: the
-  same S, H and guess bytes, the same J and K bits from the one sum, and
+  same S, H and guess bytes, the same bits of each J/K sum from the one reduce, and
   cards and libraries alike, so no turn can part them, and gpu0's
   decision, its solver flags and its guess's rank speak for every GPU.
   That is an assumption about the run's cards, held by a test on two
@@ -255,9 +255,10 @@ of buffers on every GPU, each with a `ForkStream` of its own, forked from
 the GPU's stream and joined back into it as a batch goes round. That state lives in one
 object, `fb_integrals::df_eri::EriManager` (the method code's module;
 `fb-steps` holds the step and re-exports it), which is `eri`'s `Output`,
-and its users call its methods. `build_jk(dims, basis, held, d, j, k)` is
+and its users call its methods. `build_jk(dims, basis, held, d, sums)` is
 the one that works:
-J and K for each density of `d`, on gpu0, into the caller's `j` and `k`;
+J and K for each density of `d`, summed as each of `sums` (`JkSum`)
+weighs them, on gpu0, into the caller's matrices;
 or on every GPU, for a caller that holds the density on each.
 
 This section is the model's contract with it. Its mechanics are specified
@@ -287,7 +288,7 @@ beside the code, on the items' rustdoc pages, each with its figures
   behind a `Mutex` that is only ever `try_lock`ed, under the manager's
   lock: a caller that did not declare that lock panics there, and fails
   the method's contract first in a debug build.
-- **The caller owns its results.** `build_jk` writes the J and K it is
+- **The caller owns its results.** `build_jk` writes the matrices it is
   passed, reads the densities it is passed, and keeps nothing of the
   caller's. A caller's own state (its DIIS, its Fock matrix) stays in the
   caller's scratch.
@@ -307,14 +308,18 @@ beside the code, on the items' rustdoc pages, each with its figures
   instead (`d[i][g]`), and then nothing crosses. The pass joins the manager's
   streams before it returns: the wrapper does not know them.
 - **The fragments come back through the collectives library, never
-  through the host.** Each GPU's J and K fragments are summed into the
-  caller's `j` and `k` on gpu0 by `fb_core_gpu::device::reduce` (NCCL on
+  through the host.** Each GPU first forms each sum the caller asked for
+  from its own J and K fragments, on its stream, so a closed shell's
+  `J - K/2` crosses as one matrix and an open shell's `Fa - H` and
+  `Fb - H` as two, where J and K were two and four; a sum that is one
+  fragment as it lies is not formed. The sums are reduced into the
+  caller's matrices on gpu0 by `fb_core_gpu::device::reduce` (NCCL on
   CUDA, RCCL on HIP), each GPU's half enqueued on that GPU's stream behind
   its contractions, with no host wait. It is an unordered reduce: the
-  library fixes the sum's order, so J and K are within
+  library fixes the sum's order, so each sum is within
   `n_gpus × ε × Σ_g |fragment_g|` an element of the sum in GPU order
   ("Reproducibility across placements"). For a replicated caller the
-  same sum goes onto every GPU's `j` and `k` (`all_reduce`), every GPU
+  same sum goes onto every GPU's matrix (`all_reduce`), every GPU
   handed the same bits of it, which the replicated turn rests on. Two
   ranks cannot differ, a sum of two terms being the same in either
   order; on three or more it is the library's to hold, and the tier 5
@@ -617,7 +622,7 @@ documents.
 | **aux batch** | A run of aux functions P, the unit a J/K pass works in |
 | **J/K pass** | One sweep over all of B building J and K for a set of densities |
 | **`EriManager`** | `eri`'s `Output`: B, the metric's factor, and per GPU the ERI buffer, its streams and their events. Reached by its readers under its lock |
-| **ERI buffer** | One device buffer per GPU within `[eri] mem_per_gpu`, owned by the `EriManager`: the build's ring of pair batches, then a pass's gather tables, a copy of the density, the J and K fragments, one aux batch's work and the pass's ring of aux batches |
+| **ERI buffer** | One device buffer per GPU within `[eri] mem_per_gpu`, owned by the `EriManager`: the build's ring of pair batches, then a pass's gather tables, a copy of the density (then the sums formed of the fragments), the J and K fragments, one aux batch's work and the pass's ring of aux batches |
 | **resident rows** | The rows of B a GPU keeps in device memory between passes: the first of its share, filled by the first pass after a build. With `[eri] mem_per_gpu` set, as many as it leaves beside the ERI buffer; unset, the ledger's remainder, as many as the GPU's device cap leaves once every step is budgeted ([`memory.md`](memory.md), "The final node"). The rest are streamed |
 | **ring** | The buffers of the batches in flight: two by default (`[eri] ring`), one filling while the other is used. The build has one, of pair batches; a J/K pass has one, of aux batches |
 | **staging buffer** | One pinned buffer that B passes through between a GPU and the host: a fitted pair batch on its way down, of at most 64 MiB, or an aux batch of B's rows on its way up, of at most 128 MiB. One per ring buffer |
@@ -879,11 +884,16 @@ And to measure or verify:
   step whose inner work has independent host-heavy parts, which no step of
   the DF-RHF chain has.
 - **Rebuilding only the records on a replay**, if the full rebuild costs.
-- **The replicated turn's cost**: where its 11 ms a turn at gly10 go is
-  not measured. The all-reduce moves the sum both ways where the reduce
-  moves it one, and a closed shell's turn reads only `J - K/2`, so one
-  matrix could be summed, not two; either may be what `[scf] replicated`
-  has to lose to become the default.
+- **The replicated turn's cost**: where its 11 ms a turn at gly10 on two
+  A100s with no peer path went is not settled. On two RTX A6000s joined
+  by NVLink, with every row of B resident, the reduce is 2 to 3 ms a turn
+  on either path at gly10 and gly20, before and after a pass reduced one
+  `J - K/2` in place of J and K, and the paths' turns differ by less
+  than the J/K pass's own spread from run to run (#2003). On two of
+  them with no peer path (PHB), where a collective goes through shared
+  memory, the reduce is 9 to 12 ms a turn at gly10 on either path, one
+  matrix or two alike: a fixed cost of the transport, not of the bytes,
+  and the paths' turns again inside the pass's spread.
 - **Collectives on HIP**: whether RCCL minds a rank moving between
   streams. NCCL does not: on two A100s with no peer path (NCCL 2.32, its
   shared-memory transport), one clique's ranks issue a reduce on the

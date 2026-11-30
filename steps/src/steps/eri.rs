@@ -164,7 +164,7 @@ pub(crate) mod tests {
     // dev-dependency switches on). Only
     // `removing_the_event_before_the_fit_fails_under_the_nan_fill` sets
     // it, under `CONTROL`.
-    use fb_integrals::df_eri::{DROP_THE_FIT_EVENT, Density};
+    use fb_integrals::df_eri::{DROP_THE_FIT_EVENT, Density, JkSum};
 
     use crate::bus::Config;
     use crate::steps::{GPU0, OP_N, OP_T};
@@ -182,13 +182,14 @@ pub(crate) mod tests {
         Config::parse(&text, &dir).unwrap()
     }
 
-    /// The probe: J and K from C, from D and from C again, on gpu0. The
+    /// The probe: J and K from C, from D and from C again, on gpu0, the
+    /// last pass also leaving `J - K/2`, a sum formed on each GPU. The
     /// first pass after the build fills the manager's resident rows of B
     /// and the later ones read them.
     pub(crate) struct ProbeOutput {
         c: DeviceBuf<f64>,
         d: DeviceBuf<f64>,
-        jk: [DeviceBuf<f64>; 6],
+        jk: [DeviceBuf<f64>; 7],
     }
 
     #[derive(Clone, Copy)]
@@ -245,14 +246,24 @@ pub(crate) mod tests {
                 OP_N, OP_T, ni, ni, oi, 2.0, &out.c, ni, &out.c, ni, 0.0, &mut out.d, ni,
             )?;
             let eri = view.read(EriStep);
-            let [jc, kc, jd, kd, jc2, kc2] = &mut out.jk;
+            let [jc, kc, jd, kd, jc2, kc2, g] = &mut out.jk;
             eri.build_jk(
                 &shared.dims.eri,
                 &shared.basis,
                 held,
                 &[vec![Density::Occupied(part(&out.c, 0, n * o), o)]],
-                &mut [vec![part_mut(jc, 0, n * n)]],
-                &mut [vec![part_mut(kc, 0, n * n)]],
+                &mut [
+                    JkSum {
+                        j: &[1.0],
+                        k: &[0.0],
+                        into: vec![part_mut(jc, 0, n * n)],
+                    },
+                    JkSum {
+                        j: &[0.0],
+                        k: &[1.0],
+                        into: vec![part_mut(kc, 0, n * n)],
+                    },
+                ],
                 None,
             )?;
             eri.build_jk(
@@ -260,8 +271,18 @@ pub(crate) mod tests {
                 &shared.basis,
                 held,
                 &[vec![Density::Dense(part(&out.d, 0, n * n))]],
-                &mut [vec![part_mut(jd, 0, n * n)]],
-                &mut [vec![part_mut(kd, 0, n * n)]],
+                &mut [
+                    JkSum {
+                        j: &[1.0],
+                        k: &[0.0],
+                        into: vec![part_mut(jd, 0, n * n)],
+                    },
+                    JkSum {
+                        j: &[0.0],
+                        k: &[1.0],
+                        into: vec![part_mut(kd, 0, n * n)],
+                    },
+                ],
                 None,
             )?;
             eri.build_jk(
@@ -269,8 +290,23 @@ pub(crate) mod tests {
                 &shared.basis,
                 held,
                 &[vec![Density::Occupied(part(&out.c, 0, n * o), o)]],
-                &mut [vec![part_mut(jc2, 0, n * n)]],
-                &mut [vec![part_mut(kc2, 0, n * n)]],
+                &mut [
+                    JkSum {
+                        j: &[1.0],
+                        k: &[0.0],
+                        into: vec![part_mut(jc2, 0, n * n)],
+                    },
+                    JkSum {
+                        j: &[0.0],
+                        k: &[1.0],
+                        into: vec![part_mut(kc2, 0, n * n)],
+                    },
+                    JkSum {
+                        j: &[1.0],
+                        k: &[-0.5],
+                        into: vec![part_mut(g, 0, n * n)],
+                    },
+                ],
                 None,
             )
         }
@@ -297,9 +333,13 @@ pub(crate) mod tests {
     }
 
     /// Water's J and K through the probe on `devices` at `[eri]
-    /// mem_per_gpu = mem`, `[J_C, K_C, J_D, K_D, J_C, K_C]`, the first
-    /// pass the one that fills the resident rows; with each GPU's
-    /// resident rows, the aux batch width, B's rows and the pair batches.
+    /// mem_per_gpu = mem`, `[J_C, K_C, J_D, K_D, J_C, K_C, J_C - K_C/2]`,
+    /// the first pass the one that fills the resident rows; with each
+    /// GPU's resident rows, the aux batch width, B's rows and the pair
+    /// batches. The formed `J - K/2` is checked against the same pass's J
+    /// and K summed on the host, to the bar of [`within`]: the one sum,
+    /// formed on each GPU before the reduce, against J and K reduced apart,
+    /// reassociates two terms an element.
     fn jk_at(devices: &str, mem: u64) -> (Vec<Vec<f64>>, Vec<usize>, usize, usize, usize) {
         let _turn = CONTROL
             .lock()
@@ -334,7 +374,7 @@ pub(crate) mod tests {
         let budget = ledger.budget("test");
         let stream = Stream::new(0);
         let probe = plan.output(Probe);
-        let jk = probe
+        let jk: Vec<Vec<f64>> = probe
             .jk
             .iter()
             .map(|m| {
@@ -342,6 +382,8 @@ pub(crate) mod tests {
                 stream.download(host, m).unwrap().sync().unwrap().to_vec()
             })
             .collect();
+        let g: Vec<f64> = jk[4].iter().zip(&jk[5]).map(|(j, k)| j - 0.5 * k).collect();
+        within(&format!("J - K/2 formed, on {devices}"), &jk[6], &g);
         (jk, plan_of.0, plan_of.1, plan_of.2, plan_of.3)
     }
 

@@ -167,21 +167,24 @@ impl<'l> Open<'l> {
     }
 }
 
-/// What a J/K pass was given, and so what its J and K are.
+/// What a J/K pass was given, and so what its sums are.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Pass {
-    /// One factor of the spinless D, both spins': `J = J₀`, `K(Da) = K(Db)
-    /// = K₀/2`.
+    /// One factor of the spinless D, both spins': `Fa - H = Fb - H = J₀ -
+    /// K₀/2`, one sum.
     Spinless,
-    /// `Ca` alone, no beta electron: `J = J₀/2`, `K(Da) = K₀/2`, `K(Db) = 0`.
+    /// `Ca` alone, no beta electron: `Fa - H = (J₀ - K₀)/2`, `Fb - H =
+    /// J₀/2`.
     Alpha,
-    /// `Ca` and `Cb`: `J = (J₀ + J₁)/2`, `K(Da) = K₀/2`, `K(Db) = K₁/2`.
+    /// `Ca` and `Cb`: `Fa - H = (J₀ + J₁ - K₀)/2`, `Fb - H = (J₀ + J₁ -
+    /// K₁)/2`.
     Both,
 }
 
-/// `Fa` and `Fb` into `o.fa` and `o.fb` from the pass's J and K (`j`, `k`,
-/// and `o.j2`, `o.k2` after [`Pass::Both`]), `t` scratch for `H + J`; and
-/// `tr(D H + Da Fa + Db Fb)/2` into `energy[0]`, on the GPU's stream.
+/// `Fa` and `Fb` into `o.fa` and `o.fb` from the pass's sums, `ga` and
+/// `gb` their two-electron parts (after [`Pass::Spinless`] `ga` alone,
+/// the two being one); and `tr(D H + Da Fa + Db Fb)/2` into `energy[0]`,
+/// on the GPU's stream.
 #[allow(
     clippy::too_many_arguments,
     reason = "the build's operands, each its own"
@@ -191,33 +194,19 @@ pub(crate) fn spin_fock(
     n: usize,
     pass: Pass,
     h: &impl DeviceSlice<f64>,
-    (j, k): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    (ga, gb): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
     d: &impl DeviceSlice<f64>,
     o: &mut Open<'_>,
-    t: &mut impl DeviceSliceMut<f64>,
     energy: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     // In range: mem_budget refused an n² past i32.
     let (ni, n2i) = (n as i32, (n * n) as i32);
-    // H + J into t; Fa = (H + J) - K₀/2.
+    gpu.geam(OP_N, OP_N, ni, ni, 1.0, h, ni, 1.0, ga, ni, &mut o.fa, ni)?;
     match pass {
-        Pass::Spinless => gpu.geam(OP_N, OP_N, ni, ni, 1.0, h, ni, 1.0, j, ni, t, ni)?,
-        Pass::Alpha => gpu.geam(OP_N, OP_N, ni, ni, 1.0, h, ni, 0.5, j, ni, t, ni)?,
-        Pass::Both => {
-            // H + J₀/2 through Fa, then + J₁/2.
-            gpu.geam(OP_N, OP_N, ni, ni, 1.0, h, ni, 0.5, j, ni, &mut o.fa, ni)?;
-            gpu.geam(OP_N, OP_N, ni, ni, 1.0, &o.fa, ni, 0.5, &o.j2, ni, t, ni)?;
+        Pass::Spinless => gpu.geam(OP_N, OP_N, ni, ni, 1.0, h, ni, 1.0, ga, ni, &mut o.fb, ni)?,
+        Pass::Alpha | Pass::Both => {
+            gpu.geam(OP_N, OP_N, ni, ni, 1.0, h, ni, 1.0, gb, ni, &mut o.fb, ni)?;
         }
-    }
-    gpu.geam(OP_N, OP_N, ni, ni, 1.0, &*t, ni, -0.5, k, ni, &mut o.fa, ni)?;
-    match pass {
-        Pass::Spinless => gpu.geam(OP_N, OP_N, ni, ni, 1.0, &*t, ni, -0.5, k, ni, &mut o.fb, ni)?,
-        Pass::Alpha => gpu.geam(
-            OP_N, OP_N, ni, ni, 1.0, &*t, ni, 0.0, &*t, ni, &mut o.fb, ni,
-        )?,
-        Pass::Both => gpu.geam(
-            OP_N, OP_N, ni, ni, 1.0, &*t, ni, -0.5, &o.k2, ni, &mut o.fb, ni,
-        )?,
     }
     // vec(M)ᵀ vec(D) for each of the three, accumulated.
     gpu.gemv(OP_T, n2i, 1, 0.5, h, n2i, d, 0.0, energy)?;

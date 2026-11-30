@@ -1,14 +1,16 @@
 //! A fragment across the GPUs: gpu0's broadcast to the others through the
-//! host, and every GPU's summed onto the GPUs that take the sum.
+//! host, a weighted sum of a GPU's fragments formed on it, and every
+//! GPU's summed onto the GPUs that take the sum.
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{PinnedTenant, Span};
 use fb_core_gpu::device::{
     DeviceSlice, GpuResources, Part, PartMut, all_reduce, part_mut, reduce as ccl_reduce,
-    upload_each,
+    upload_each, wwr_blas_operation,
 };
 
 use super::GPU0;
+use super::layout::Regions;
 use super::manager::GpuState;
 
 /// gpu0's `src` copied to every other GPU, into `device` of its ERI
@@ -67,6 +69,56 @@ impl<'a> Fragment<'a> {
     }
 }
 
+/// A weighted sum of a GPU's fragments, formed into region `at` of its ERI
+/// buffer, `n × n`, on the GPU's stream: one geam over the first two of
+/// `terms`, each a weight and the region of its fragment, then one for
+/// each further term, alternating between `at` and region `tmp` so the
+/// last lands in `at`.
+pub(crate) fn form(
+    gpu: &mut GpuResources,
+    st: &mut GpuState,
+    r: &Regions,
+    n: usize,
+    at: usize,
+    tmp: usize,
+    terms: &[(f64, usize)],
+) -> Status {
+    // In range: the manager's dims refused an n² past i32.
+    let ni = n as i32;
+    let op = wwr_blas_operation::WWR_BLAS_OP_N;
+    let n2 = n * n;
+    let geams = terms.len().saturating_sub(1).max(1);
+    // The region the sum after `g` geams lies in.
+    let after = |g: usize| {
+        if (geams - g).is_multiple_of(2) {
+            at
+        } else {
+            tmp
+        }
+    };
+    let Some(&(w0, f0)) = terms.first() else {
+        return Ok(());
+    };
+    {
+        let a = st.buf.tenant(&r.span::<f64>(f0, n2));
+        let mut c = st.buf.tenant(&r.span::<f64>(after(1), n2));
+        match terms.get(1) {
+            Some(&(w1, f1)) => {
+                let b = st.buf.tenant(&r.span::<f64>(f1, n2));
+                gpu.geam(op, op, ni, ni, w0, &a, ni, w1, &b, ni, &mut c, ni)?;
+            }
+            None => gpu.geam(op, op, ni, ni, w0, &a, ni, 0.0, &a, ni, &mut c, ni)?,
+        }
+    }
+    for (g, &(w, f)) in terms.iter().enumerate().skip(2) {
+        let a = st.buf.tenant(&r.span::<f64>(after(g - 1), n2));
+        let b = st.buf.tenant(&r.span::<f64>(f, n2));
+        let mut c = st.buf.tenant(&r.span::<f64>(after(g), n2));
+        gpu.geam(op, op, ni, ni, 1.0, &a, ni, w, &b, ni, &mut c, ni)?;
+    }
+    Ok(())
+}
+
 /// Each of `fragments` summed over the GPUs into its `out`, onto gpu0
 /// when `out` is gpu0's alone and onto every GPU when it has one matrix
 /// per GPU. One GPU: its fragment is the sum, copied on its stream. A
@@ -76,7 +128,7 @@ impl<'a> Fragment<'a> {
 /// after its contractions, one wait a GPU for all of them, summed on the
 /// host in gpu0's pinned staging in GPU order, and each sum uploaded to
 /// every GPU that takes it, one wait for every upload. The fragments of a
-/// call share their waits, so a pass hands J and K to one call.
+/// call share their waits, so a pass hands every sum to one call.
 pub(crate) fn reduce(
     gpus: &mut [&mut GpuResources],
     state: &mut [GpuState],
