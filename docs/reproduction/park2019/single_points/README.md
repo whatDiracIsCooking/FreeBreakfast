@@ -7,7 +7,7 @@ pHBI, the system milestone 26 left out, is [phbi.md](phbi.md) (#904).
 4f84cfc. Two of its blockers have since been resolved:
 - **#874 (PR #883).** PC-QD now refuses only poles, and ethylene's S0
   minimum is PC in both bases. Its all-electron Δ is in
-  `src/nevpt2/energy/README.md`, "Poles, not signs", and its frozen-core Δ
+  `cpp-final:src/nevpt2/energy/README.md`, "Poles, not signs", and its frozen-core Δ
   in [frozen_core.md](frozen_core.md).
 - **#865.** The C3v aug-cc-pVDZ point has run.
 
@@ -139,7 +139,7 @@ denominator λ + Δ = -1.223e-01 that is not positive)` at aug-cc-pVDZ, and
 refused the same way: Sr, −1.265e-01 and −1.421e-01. Each run ends
 `completed: 0 errors, 2 warnings`. This is not #853's metric cut. It is the
 other refusal rule, a non-positive denominator
-([`src/nevpt2/energy/README.md`](../../../../src/nevpt2/energy/README.md),
+(`cpp-final:src/nevpt2/energy/README.md`,
 "The cut, and refusals"). It fires on root 2, the π*² (Z) state, which is
 about 13–14 eV up at the planar minimum. His SI does report PC-QD energies
 there. The CASSCF is the right one: the two active natural orbitals are π

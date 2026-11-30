@@ -2,7 +2,7 @@
   // Both SDKs in one container: ../../docker/Dockerfile.combined, which is the
   // `cuda` image with ROCm installed on top. ~40GB. For switching
   // backends without switching containers -- checking that a change compiles
-  // under both in one shell, or diffing src/cuda against src/hip behaviour
+  // under both in one shell, or diffing CUDA against HIP behaviour
   // side by side.
   //
   // NOT the default, and not what you want day to day: prefer ../cuda/ or
@@ -146,7 +146,7 @@
     "CUDA_ARCH": "86",
     "GPU_TARGETS": "gfx1200",
     "AMDGPU_TARGETS": "gfx1200"
-    // Deliberately NO CMAKE_PRESET/CTEST_PRESET pin, unlike ../hip/. Both
+    // Deliberately NO CMAKE_PRESET pin, unlike ../hip/. Both
     // backends are available here, so which one a bare `devtools/test.py pr`
     // should build is a choice rather than a property of the container: it
     // falls through to config.sh's `auto`, which builds for whichever card is
@@ -154,8 +154,8 @@
     // backend is one flag away.
     //
     //   devtools/test.py pr                  auto: either of the two below
-    //   devtools/test.py pr --preset default CUDA, into build/
-    //   devtools/test.py pr --preset hip     HIP,  into build-hip/
+    //   devtools/test.py pr --preset default CUDA, into rust/build-cuda/
+    //   devtools/test.py pr --preset hip     HIP,  into rust/build-hip/
     //
     // Separate binaryDirs, so the two coexist and neither reconfigures the
     // other -- which is the point of having both in one container.

@@ -28,9 +28,8 @@ lives in the GPU image.
 | Gated by | the push gate (a push touching `rust/`) and `pr` | the push gate and CI |
 
 **Which one a change needs is not negotiable by convenience.** A change under
-`rust/` is verified by the cargo half and by nothing else. **The C++ tree
-under `src/` is tested by nothing on main** (#2075): it lives on at the
-`cpp-final` tag, whose own `devtools/test.py pr --cpp` builds and tests it.
+`rust/` is verified by the cargo half and by nothing else. **The C++ tree is
+not on main** (#2074): it lives on at the `cpp-final` tag, whose own `devtools/test.py pr --cpp` builds and tests it.
 Say which suite you ran.
 
 ## The gates: `devtools/test.py`

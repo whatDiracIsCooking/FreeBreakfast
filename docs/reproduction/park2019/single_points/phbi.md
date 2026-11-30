@@ -279,7 +279,7 @@ his solutions.
 #939 added that start: `[casscf] write_npy = true` writes a converged run's
 orbitals and CI as `.npy`, and `orbitals` and `ci` start a later run from
 them, orthonormalized in the new geometry's overlap
-([`src/pipeline/casscf/README.md`](../../../../src/pipeline/casscf/README.md),
+(`cpp-final:src/pipeline/casscf/README.md`,
 "Starting from another run's orbitals"). The S0 minimum's run is
 `phbi_tz1211_s0.toml` with `write_npy = true`: its CASSCF converges as
 before (8 macro), and its QD-NEVPT2 is the µEh-confirmed one above to
@@ -370,11 +370,11 @@ NEVPT2 times are not comparable with the others.
 
 - **The peak is a budget, not a need.** The NEVPT2 step gives the RDM
   build half the device's free memory (`rdm_budget = free_bytes / 2`,
-  `src/pipeline/nevpt2/nevpt2.cpp`). The tile count is what fits in that
+  `cpp-final:src/pipeline/nevpt2/nevpt2.cpp`). The tile count is what fits in that
   budget, and the peak falls at the start of the RDM build in every
   cc-pVTZ run.
   A smaller card takes more tiles of the same build
-  ([`src/nevpt2/rdm/README.md`](../../../../src/nevpt2/rdm/README.md),
+  (`cpp-final:src/nevpt2/rdm/README.md`,
   "The tile width is planned from bytes").
 - **aug-cc-pVTZ peaks elsewhere.** Its 38.8 GiB peak lasts about a
   second, inside the DF three-center build before SCF iteration 1, and

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Relabel a BSE JSON basis set's Cartesian shells as spherical, in place.
 
-``src/io/basis`` reads spherical shells only, and rejects ``gto_cartesian`` at
+``cpp-final:src/io/basis`` reads spherical shells only, and rejects ``gto_cartesian`` at
 any l. Some sets the Basis Set Exchange serves are Cartesian from d up -- 6-31G
 from potassium on, every Pople starred set from lithium -- and this is the
 step that lets the tree carry them: each ``gto_cartesian`` shell becomes

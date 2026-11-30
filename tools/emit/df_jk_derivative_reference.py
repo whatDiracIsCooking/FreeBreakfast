@@ -38,7 +38,7 @@ to PySCF), spherical throughout, at PySCF's converged DF-RHF orbitals
 - `h2o_ccpvtz_accd66`: the same water in cc-pVTZ / cc-pVTZ-acCD-6-6 (aux to
   i, so (ff|i) and (i|i)).
 
-Arrays are .npy, '<f8' in Fortran order (the layout `src/io/npy` reads, first
+Arrays are .npy, '<f8' in Fortran order (the layout `cpp-final:src/io/npy` reads, first
 axis fastest): `c` (nao x nao, the orbitals, columns ascending in energy), `jx`
 and `kx` (nao x nao x 3 n_atom, slab x the coordinate's matrix). The manifest
 `df_jk_derivative.json` names the files and carries the atoms, `nocc`, the
@@ -51,7 +51,7 @@ a rerun regenerates every file byte for byte.
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/df_jk_derivative_reference.py
 
-writes test/gtest/data/df_jk_derivative/. Re-run it to regenerate; the files
+writes cpp-final:test/gtest/data/df_jk_derivative/. Re-run it to regenerate; the files
 are never hand-edited.
 """
 

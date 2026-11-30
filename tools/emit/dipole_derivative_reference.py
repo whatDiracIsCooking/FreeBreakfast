@@ -28,7 +28,7 @@ hands them to PySCF), spherical throughout:
   molecule's dipole does not change under a translation). The cases are
   `rhf_hessian_reference.py`'s cc-pVDZ / cc-pVDZ-JKFIT skew water and skew
   formaldehyde, and its water at PySCF's DF-RHF minimum (its atoms read from
-  `test/gtest/data/rhf_hessian/rhf_hessian.json`, so the two fixtures share
+  `cpp-final:test/gtest/data/rhf_hessian/rhf_hessian.json`, so the two fixtures share
   one geometry), for which the harmonic frequencies of PySCF's Hessian
   (`thermo.harmonic_analysis`) and the IR intensities are written too:
 
@@ -37,19 +37,19 @@ hands them to PySCF), spherical throughout:
   L the normal modes as `harmonic_analysis`'s `norm_mode` (each unit
   mass-weighted eigenvector over sqrt(m_A / amu)), so dmu/dQ is in e / amu^1/2
   and K = 974.88 km/mol per e^2 / amu (CODATA 2018 / 2022 values, as
-  `src/hessian/infrared.cpp` takes them).
+  `cpp-final:src/hessian/infrared.cpp` takes them).
 
 Everything is written into one JSON manifest: matrices as rows, a 3 n_atom x 3
 dipole derivative row x = 3 A + k, columns x, y, z; G as [c][A] rows of three.
 The C and U the tree's unit test feeds its call are
-`test/gtest/data/rhf_hessian/`'s, PySCF's same orbitals. BLAS and OpenMP are
+`cpp-final:test/gtest/data/rhf_hessian/`'s, PySCF's same orbitals. BLAS and OpenMP are
 pinned to one thread and nothing run-dependent is written, so a rerun
 regenerates the file byte for byte.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/dipole_derivative_reference.py
 
-writes test/gtest/data/dipole_derivative/dipole_derivative.json. Re-run it to
+writes cpp-final:test/gtest/data/dipole_derivative/dipole_derivative.json. Re-run it to
 regenerate; the file is never hand-edited.
 """
 

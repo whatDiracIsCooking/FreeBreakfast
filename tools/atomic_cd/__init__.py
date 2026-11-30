@@ -11,7 +11,7 @@ two-electron integrals come from PySCF (``mol.intor``) rather than a
 hand-rolled GPU kernel, which lets this package work at arbitrary angular
 momentum -- past the f ceiling (``kMaxAngularMomentum``) of the GPU engines.
 There is no C++ counterpart to aCD/acCD in this tree. The C++ density fitting
-(``src/integrals/eri/density_fitting``) fits over a ready-made auxiliary
+(``cpp-final:src/integrals/eri/density_fitting``) fits over a ready-made auxiliary
 basis (``data/aux_basis/``) and does not generate one.
 
 Modules, in dependency order:

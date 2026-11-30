@@ -1,26 +1,7 @@
 # --- CMake build output ----------------------------------------------------
-# One directory per preset (see CMakePresets.json).
-/build/
-/build-workstation/
-/build-asan/
-# The compose front end builds into its own directories -- it mounts the repo
-# at /workspace while the devcontainer mounts it at the host path, and a CMake
-# cache cannot be shared across the two. See CLAUDE.md.
-/build-compose/
-/build-compose-asan/
-/build-compose-compute-sanitizer/
-/build-compute-sanitizer/
-/build-debug/
-/build-hip/
-/build-hip-asan/
-/build-coverage/
-/build-experimental/
-/build-ci-cuda/
-/build-ci-hip/
-# devtools/cross-backend-check.sh gets its own, so it never reconfigures a
-# preset's directory back and forth.
-/build-cross-check/
-# Safety net for ad-hoc build dirs.
+# rust/'s CMake project builds into rust/build-cuda/ and rust/build-hip/
+# (rust/.gitignore). At the root, every build-* directory: those of a
+# cpp-final checkout built here, and any ad-hoc one.
 /build*/
 /cmake-build-*/
 
@@ -38,8 +19,6 @@ compile_commands.json
 /.build-object-cache/
 
 # --- Run artifacts ---------------------------------------------------------
-# docker/compose.yaml tees all configure/build/test output here.
-/.log/
 # devtools/test.py writes timestamped run logs here.
 .slow-tier-reports/
 # free-breakfast's default output directory (-o), for a run from the repo.
@@ -81,7 +60,7 @@ scratch/
 *.sqlite
 
 # --- Vendored source being folded in (kept locally, never tracked) ---------
-# Contains its own nested .git; source is copied out into deps/ and src/.
+# Contains its own nested .git; never tracked.
 cuda_module.tmp/
 
 # Scratch space for material hoisted in from other checkouts. Never committed.

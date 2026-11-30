@@ -73,14 +73,6 @@ def test_main_reports_and_fails(tmp_path: Path, capsys) -> None:
     assert "k.cu:1:13: hand-written ceiling division" in capsys.readouterr().out
 
 
-def test_primitives_h_is_exempt(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.chdir(tmp_path)
-    defn = Path("src/core/primitives/primitives.h")
-    defn.parent.mkdir(parents=True)
-    defn.write_text("  return (a + b - 1) / b;\n")
-    assert check.main([defn.as_posix()]) == 0
-
-
 def test_generated_kernel_is_skipped(tmp_path: Path) -> None:
     generated = tmp_path / "s_00.cu"
     generated.write_text(

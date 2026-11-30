@@ -1,5 +1,10 @@
 # Coding style
 
+This is the C++ tree's style guide (tag `cpp-final`), kept for the device code
+`rust/` forked from it: its integer types, launch shape and shared-memory rules
+are checked over `rust/`'s kernel sources. `rust/docs/rules.md` is the Rust
+side.
+
 This page covers what a tool cannot check. Where a tool does check something,
 this page links to its config instead of repeating it. If the two ever
 disagree, the config is what gets enforced.
@@ -15,9 +20,6 @@ disagree, the config is what gets enforced.
 | Fixed-width integer types only (see [Integer types](#integer-types)) | `devtools/check-int-types.py` | the script's `EXEMPT_FILES` | commit hook, CI `lint` |
 | Statically sized shared memory (see [Shared memory](#shared-memory)) | `devtools/check-shared-mem.py` | the `dynamic-smem-ok:` marker | commit hook, CI `lint` |
 | No hand-written ceiling division (see [Launch shape and integer rounding](#launch-shape-and-integer-rounding)) | `devtools/check-ceil-div.py` | the script's `EXEMPT_FILES` | commit hook, CI `lint` |
-| No blocking `wwrMemcpy` (see [Host-device copies](#host-device-copies)) | `devtools/check-blocking-memcpy.py` | none | commit hook, CI `lint` |
-| Allocations go through the pool (see [Allocations go through the pool](#allocations-go-through-the-pool)) | `devtools/alloc-sites.py check` | the `pool-bypass-ok:` marker, `devtools/alloc-sites-memgetinfo.txt` | commit hook |
-| C++ naming, bug-prone patterns | clang-tidy | [`.clang-tidy`](../.clang-tidy) | **advisory** — `devtools/test.py pr --tidy` |
 | Whitespace, line endings, final newline | editor + pre-commit | [`.editorconfig`](../.editorconfig) | commit hook |
 
 The two formatters only ever run in check mode from a hook or in CI, and fail
@@ -46,7 +48,7 @@ naming rules (see below). Don't restructure modules just to silence it.
 
 `// clang-format off` / `// clang-format on` is allowed in one case only: a
 table whose column alignment carries meaning, such as the specializations in
-`src/core/types/vec.h`. Don't use it to protect a hand-wrapped line you happen
+`cpp-final:src/core/types/vec.h`. Don't use it to protect a hand-wrapped line you happen
 to prefer.
 
 ## Naming
@@ -61,7 +63,7 @@ to prefer.
 | Enum | `enum class`, `CamelCase` | `ErrorKind`, `LogLevel` |
 | Enumerator | `CamelCase`, no `k` | `ErrorKind::InvalidConfig`, `LogLevel::Warn`, `Element::Fe` |
 | Macro | `FBF_UPPER_CASE` | `FBF_TRY`, `FBF_REQUIRE_GPU` |
-| Module | dotted, mirroring `src/` | `free_breakfast.io.npy` |
+| Module | dotted, mirroring `cpp-final:src/` | `free_breakfast.io.npy` |
 | Module partition | `:lower_case` | `:basis_set`, `:format` |
 
 **Constants** means every `constexpr` variable (at namespace scope, as a class
@@ -74,8 +76,8 @@ the enum's name already qualifies each enumerator and a prefix would add
 nothing. Without the prefix, element symbols read as they should
 (`Element::Fe`, not `Element::kFe`).
 
-**Macros** all start with `FBF_`, wherever they are defined: `src/`
-(`FBF_TRY`, `FBF_HOST_DEVICE`), `test/support/` (`FBF_REQUIRE_GPU`) or anywhere
+**Macros** all start with `FBF_`, wherever they are defined: `cpp-final:src/`
+(`FBF_TRY`, `FBF_HOST_DEVICE`), `cpp-final:test/support/` (`FBF_REQUIRE_GPU`) or anywhere
 else. The prefix keeps a macro clear of any name that an including file, or a
 third-party header it pulls in, might also define, such as `TRY` or `MUST`.
 A bare `UPPER_CASE` macro gets no such protection.
@@ -108,7 +110,7 @@ once per method. So `ci`, `response`, `mcscf`, `localization` and whatever follo
 a namespace and spell their contents bare inside it.
 
 **The namespace is the layer, not the method** — the directory directly under
-`src/`, so that the namespace path and the module path stay one hierarchy
+`cpp-final:src/`, so that the namespace path and the module path stay one hierarchy
 (`free_breakfast.response.fock` exports into `free_breakfast::response`). Where
 a layer holds exactly one method the two coincide, and the method prefix simply
 goes: `ci` is CI, `mcscf` is the CASSCF optimizer, so `CasscfSolve` is
@@ -208,7 +210,7 @@ on Windows), which is why it is banned too.
 
 **Inside `namespace free_breakfast`, write them unqualified**: `int32_t`,
 `uint64_t`, `size_t`. They are `free_breakfast::int32_t` and so on, declared by
-`src/core/types/integral_types.h` as the very same types as `std::int32_t`. To
+`cpp-final:src/core/types/integral_types.h` as the very same types as `std::int32_t`. To
 make them visible:
 
 - A module unit adds `import free_breakfast.core.types;`, and its library
@@ -218,7 +220,7 @@ make them visible:
   `free_breakfast::core::types_headers`, as `atom::headers` and
   `basis::headers` do.
 
-Outside the namespace, as in `test/gtest/` where code goes through an `fb`
+Outside the namespace, as in `cpp-final:test/gtest/` where code goes through an `fb`
 alias, write `std::int32_t`.
 
 Allowed:
@@ -227,7 +229,7 @@ Allowed:
   `<cctype>` requires its argument to be cast to.
 - `long double`, which is a floating-point type.
 - `int main(`.
-- `src/core/types/vec.h`, whose job is to map every fundamental scalar type,
+- `cpp-final:src/core/types/vec.h`, whose job is to map every fundamental scalar type,
   including `int`, `long` and `long long` as three distinct types.
 - A line marked `// int-type-ok: <reason>`, or the line after a comment-only
   line carrying that marker, where code must name a distinct fundamental type
@@ -239,7 +241,7 @@ literals, so prose and test data can still say "int".
 
 ## Vector types
 
-**Spell a GPU vector type `Vec<T, N>`**, from `src/core/types/vec.h`: a
+**Spell a GPU vector type `Vec<T, N>`**, from `cpp-final:src/core/types/vec.h`: a
 point in space is `Vec<double, 3>`, not `wwr::double3`, `double3` or
 `make_double3`. Build one by brace initialisation or with `make_vec<T>(…)`.
 Both are in `free_breakfast`, so code inside the namespace writes them
@@ -255,28 +257,28 @@ unqualified. To make them visible:
 ABI change. The reasons for the rule are that the scalar and width are
 parameters, so generic code can write `Vec<T, 3>`, and that `Vec` covers the
 64-bit 4-vectors (`double4`, `long4`, …) that wwr leaves out. The one place
-wwr's aliases appear on purpose is `test/core/core_vocabulary_host.cpp`,
+wwr's aliases appear on purpose is `cpp-final:test/core/core_vocabulary_host.cpp`,
 which checks that `Vec` maps onto them.
 
 ## Launch shape and integer rounding
 
-**Size a launch with `src/core/`'s names, written as they are.** Before writing
-a small helper or a constant, look in `src/core/`; `src/core/README.md` gives
+**Size a launch with `cpp-final:src/core/`'s names, written as they are.** Before writing
+a small helper or a constant, look in `cpp-final:src/core/`; `cpp-final:src/core/README.md` gives
 each directory's names in one line. If a second file needs something that is
 not there, add it there rather than writing a second copy.
 
 - **A one-thread-per-item block is `kFourWarps`**, from
-  `src/core/kernel/block_params.h`. Use it directly at the launch and in a
+  `cpp-final:src/core/kernel/block_params.h`. Use it directly at the launch and in a
   `__shared__` extent. Don't rename it per file
   (`constexpr uint32_t kCiBlock = kFourWarps;`). The alias says nothing that
   `kFourWarps` doesn't, a reader has to look it up to learn the block is four
-  warps, and three `.cu` files in `src/ci/` each used to carry their own copy. A
+  warps, and three `.cu` files in `cpp-final:src/ci/` each used to carry their own copy. A
   constant that has a meaning of its own and is only derived from the launch
   shape keeps its name. Examples are `kTile = kThreads * kItems` in
-  `src/recipes/sort/merge_sort.cu`, or a warps-per-block count that a
+  `cpp-final:src/recipes/sort/merge_sort.cu`, or a warps-per-block count that a
   template takes.
 - **Ceiling division is `math::idivup`, and rounding up to a multiple is
-  `math::align_up`**, from `src/core/primitives/primitives.h` (the module
+  `math::align_up`**, from `cpp-final:src/core/primitives/primitives.h` (the module
   `free_breakfast.core.primitives` on the host). Never write
   `(n + b - 1) / b` by hand. Both are templates over a single integral type, so
   give both operands the same type: `math::idivup(items, int64_t{kFourWarps})`.
@@ -289,10 +291,10 @@ A `.cu` includes `"block_params.h"` and `"primitives.h"`, and its target links
 
 ## Numeric constants
 
-**A typed literal or a mathematical constant is `src/core/constants/`'s
+**A typed literal or a mathematical constant is `cpp-final:src/core/constants/`'s
 variable template**, written at the use: `&kNegOne<double>`, not a local
 `constexpr double kMinusOne = -1.0;`. Eight files used to carry their own
-`kMinusOne`, six their own `kMinusHalf`, and `src/ci/` its own `kSqrt2`. What
+`kMinusOne`, six their own `kMinusHalf`, and `cpp-final:src/ci/` its own `kSqrt2`. What
 is there:
 
 | Kind | Names |
@@ -308,7 +310,7 @@ is there:
 - **Add one when a second file would define it, not before.** There is no
   `kTwoPi` or `kSqrtPi` because nothing reads them; a name with no reader is
   one more for every reader to skip. Add it in `constants.h`, export it from
-  `constants.cppm`, and list it in `src/core/constants/README.md`. A scalar
+  `constants.cppm`, and list it in `cpp-final:src/core/constants/README.md`. A scalar
   that a BLAS call takes by address also gets the two complex specializations
   (the README says why `static_cast` cannot build them).
 - **Write a new one as a literal**, not `std::sqrt(2.0)`, which is not
@@ -351,7 +353,7 @@ calls whose leading dimensions are given is not one: `response::Hessian::apply`'
 them are `gemm`. Don't name such a lambda `gemm`, which hides this one.) The ops are template arguments, as
 everywhere in `recipes/blas`, so an op outside `N`, `T` and `C` fails to
 compile. The link is `free_breakfast::recipes::blas`. The rest of the
-convention is in [`src/recipes/blas/README.md`](../src/recipes/blas/README.md).
+convention is in `cpp-final:src/recipes/blas/README.md`.
 
 ## Stamps
 
@@ -368,7 +370,7 @@ file's per-element table of them. Putting one somewhere follows one pattern:
   Placing a shell or a basis makes a new object, so it is returned (wrapped in
   `Result` when placement can fail). Placing into a target that several stamps
   share writes into it instead: `place(atomic_density_stamp, offset, n, density)`
-  in `src/sad/sad.cpp` writes one atom's block of the molecular density. The
+  in `cpp-final:src/sad/sad.cpp` writes one atom's block of the molecular density. The
   target comes last and is a `std::span`, so `place` cannot resize it.
 - **`place` never computes.** It copies a stamp to where it goes. Work that
   solves or allocates for real, such as computing the stamps in the first
@@ -381,7 +383,7 @@ A step is a struct named `…Step`, and the product it writes is its own struct
 named `…Output`: `ScfStep` returns `Result<ScfOutput>`. That holds even when the
 product is just one domain object: `BasisSetStep` writes `BasisSetOutput{basis}`,
 never a bare `BasisSet`. The reason is in
-[`src/pipeline/step/README.md`](../src/pipeline/step/README.md) "Products and
+`cpp-final:src/pipeline/step/README.md` "Products and
 `View`": a `View` finds a product by its type, so a bare domain type would claim
 that type for the whole pipeline.
 
@@ -389,7 +391,7 @@ that type for the whole pipeline.
 
 **There are no anonymous namespaces and no `detail` namespaces**, with eleven
 exceptions where an anonymous namespace is allowed: `.cu` files,
-`test/gtest/*.cpp`, `test/core/*.cpp`, `test/atom/*.cpp`, `test/io/*.cpp`, `test/sad/*.cpp`, `test/pipeline/*.cpp`, `test/recipes/*.cpp`, `test/compile/*.cpp`, `src/main.cpp` and `tools/*/main.cpp`. None of those is a module unit, so the alternatives
+`cpp-final:test/gtest/*.cpp`, `cpp-final:test/core/*.cpp`, `cpp-final:test/atom/*.cpp`, `cpp-final:test/io/*.cpp`, `cpp-final:test/sad/*.cpp`, `cpp-final:test/pipeline/*.cpp`, `cpp-final:test/recipes/*.cpp`, `cpp-final:test/compile/*.cpp`, `cpp-final:src/main.cpp` and `tools/*/main.cpp`. None of those is a module unit, so the alternatives
 below are not available there.
 
 In a named module, `export` already decides what is visible. Anything not
@@ -405,9 +407,9 @@ on who needs it:
 
 | Who uses it | Put it in | Example |
 | --- | --- | --- |
-| One implementation unit (`.cpp`) | An unexported declaration at namespace scope in that file | `step_table` in `src/pipeline/config/config.cpp` |
-| Several implementation units of one module | An **internal partition**, `module M:name;`, imported by those units | `src/io/npy/npy_format.cppm` (`kMagic`, used by both the reader and the writer) |
-| An exported `inline` function or template — the job `detail` used to do | Unexported in the interface partition that uses it, or, when several partitions share it, a **private interface partition** `export module M:name;` that exports nothing | `src/recipes/blas/shared.cppm` (`raw_blas_handle` and the op concepts, used by every BLAS partition's templates) |
+| One implementation unit (`.cpp`) | An unexported declaration at namespace scope in that file | `step_table` in `cpp-final:src/pipeline/config/config.cpp` |
+| Several implementation units of one module | An **internal partition**, `module M:name;`, imported by those units | `cpp-final:src/io/npy/npy_format.cppm` (`kMagic`, used by both the reader and the writer) |
+| An exported `inline` function or template — the job `detail` used to do | Unexported in the interface partition that uses it, or, when several partitions share it, a **private interface partition** `export module M:name;` that exports nothing | `cpp-final:src/recipes/blas/shared.cppm` (`raw_blas_handle` and the op concepts, used by every BLAS partition's templates) |
 
 All partitions, of either kind, go under `PARTITIONS` in
 `free_breakfast_add_cxx_module_library`.
@@ -458,7 +460,7 @@ never bind to the `.cu`'s definition.
 **A launcher returns `wwr::wwrError_t`, not the status as an `int32_t`.** The
 bridge takes the type from a different wwr header in each pass: `runtime.h` in
 a device pass, `wwr/runtime_api.h` on the host. Copy the `#if` block from
-`src/integrals/one_electron/overlap/overlap_bridge.h`, whose header comment
+`cpp-final:src/integrals/one_electron/overlap/overlap_bridge.h`, whose header comment
 explains it. Both headers alias the vendor's own type, so the caller hands the
 status straight to `gpu_status` with no cast. An `int32_t` round trip gives up
 the type for nothing, and a cast back from an integer accepts any value.
@@ -501,7 +503,7 @@ what many steps use at similar sizes (a library `lwork`, solver work); an
 intermediate only one step needs is that step's named scratch.
 
 The rules for using it are in
-[`src/core/resources/README.md`](../src/core/resources/README.md) "The
+`cpp-final:src/core/resources/README.md` "The
 workspaces": hold no region of it across a call to another routine that uses
 it, and treat a callback as such a call. Those rules define the exceptions,
 which get their own buffers:
@@ -509,7 +511,7 @@ which get their own buffers:
 - **State that lives across calls.** The SCF's density, Fock matrix and DIIS
   history are read from one iteration to the next, with other routines called
   in between. They are owned by the step, and `syevd`'s work, which is dead
-  once `syevd` returns, is the workspace's (`src/recipes/diagonalize/`).
+  once `syevd` returns, is the workspace's (`cpp-final:src/recipes/diagonalize/`).
 - **Outputs and products.** What a routine returns or a step publishes outlives
   the call by definition.
 - **Scratch held across a call to another workspace user.** Nothing nests, so
@@ -517,7 +519,7 @@ which get their own buffers:
   workspace, that scratch is its own. Say so in a comment there.
   `orthogonalize` holds U and the eigenvalues across `diagonalize` this way,
   and takes M from the workspace once `diagonalize` has returned
-  (`src/recipes/orthogonalize/orthogonalize.cpp`).
+  (`cpp-final:src/recipes/orthogonalize/orthogonalize.cpp`).
 
 ## Allocations go through the pool
 
@@ -526,21 +528,15 @@ which get their own buffers:
 the pool's, so it sees only what the pool hands out. A raw `wwrMalloc*`,
 `wwrHostAlloc`, `cudaMalloc*` or `hipMalloc*` is invisible to it. So is free
 memory read with `wwrMemGetInfo`, which counts neither what the pool holds
-reserved but unused nor the cap. Only `src/core/wwr/` calls the runtime
+reserved but unused nor the cap. Only `cpp-final:src/core/wwr/` calls the runtime
 directly.
 
-**Pinned memory belongs to `src/core/`.** Outside it, pinned memory comes from
+**Pinned memory belongs to `cpp-final:src/core/`.** Outside it, pinned memory comes from
 `DeviceResources`: `pinned_workspace` / `pinned_regions` for fixed-size staging,
 `counted_pinned` for a product kept in pinned memory. A `Buffers::pinned` or
 `StreamBuffers::pinned` anywhere else is outside the pinned cap.
 
-`devtools/alloc-sites.py check` flags each of these at commit. A line that must
-bypass the pool says why, as `// pool-bypass-ok: <reason>` on the line itself
-or on a comment-only line above it. Today's `wwrMemGetInfo` calls are counted
-per file in `devtools/alloc-sites-memgetinfo.txt`, each with the issue that
-migrates it, and a new call gets no entry. `devtools/alloc-sites.py inventory
-<dirs>` lists every allocation site with its kind, type, size and function, and
-`changed <base>` lists the sites a branch adds or resizes.
+The C++ tree checked these at commit (`cpp-final:devtools/alloc-sites.py`).
 
 ## Host-device copies
 
@@ -571,9 +567,9 @@ the copy on the stream and let the ordering be the stream's.
 Where a helper has no `DeviceResources` in reach, pass it the stream it should
 order against (`out.device_stream()->stream()`, or a `DeviceResources` for a
 finished calculation's outputs) rather than falling back to the null stream.
-Code that launches on the legacy default stream, as `test/core/gpu_kernels/` does,
-names that stream explicitly. `devtools/check-blocking-memcpy.py` flags a
-bare call at commit and in CI.
+Code that launches on the legacy default stream, as `cpp-final:test/core/gpu_kernels/` does,
+names that stream explicitly. The C++ tree flagged a bare call at commit
+(`cpp-final:devtools/check-blocking-memcpy.py`).
 
 ## Shared memory
 
@@ -581,7 +577,7 @@ bare call at commit and in CI.
 whose extent is a `constexpr` or a template parameter, never
 `extern __shared__` with the size passed at launch. When the size depends on the
 problem, bound it and size for the bound, as `diis_solve` in
-`src/recipes/diis/diis_solve.cu` does for the largest DIIS history.
+`cpp-final:src/recipes/diis/diis_solve.cu` does for the largest DIIS history.
 
 The size is then something the compiler knows. The resource report and the
 occupancy calculation include it, an oversized array fails the build instead of
@@ -616,7 +612,7 @@ contended fp64 `atomicAdd` is a native atomic resolved in L2, and is cheap.
 On gfx12 (this tree's gfx1200) there is no global fp64 atomic add, so
 `atomicAdd(double *, double)` compiles to a `global_atomic_cmpswap_b64` retry
 loop, and lanes contending for one address each retry until they succeed, one
-success at a time. `einsum_contract_kernel` (`src/recipes/einsum/einsum.cu`)
+success at a time. `einsum_contract_kernel` (`cpp-final:src/recipes/einsum/einsum.cu`)
 added one term per thread into SC-NEVPT2's 17-element Sr output, 262,144 terms
 per address. #811's K6 Hessian-vector test ran there for over ten minutes
 without finishing, and took 11 s on CUDA (#916). The same kernel with a warp
@@ -628,14 +624,14 @@ of a contended call shows it, and it looks like a hang: the card is 100% busy,
 there is no memory activity and nothing prints. Under rocgdb, every resident
 wave is parked just after the `cmpswap`. Atomics into a large output with few
 terms per address, like the diagonal scatters in
-`src/nevpt2/energy/nevpt2_energy.cu`, are fine as they are.
+`cpp-final:src/nevpt2/energy/nevpt2_energy.cu`, are fine as they are.
 
 ## Errors
 
 A failure is handled in one of three ways. Pick the tier by what a caller can
 do about the failure, not by where it was detected. The mechanics are in
-[`src/core/error_handling/README.md`](../src/core/error_handling/README.md) and
-[`src/core/diagnostics/README.md`](../src/core/diagnostics/README.md).
+`cpp-final:src/core/error_handling/README.md` and
+`cpp-final:src/core/diagnostics/README.md`.
 
 | Tier | Use it when | Spelling |
 | --- | --- | --- |
@@ -658,18 +654,18 @@ do about the failure, not by where it was detected. The mechanics are in
 
 This code does not throw. An exception from a third-party library (toml++,
 nlohmann_json) is caught where that library is called and turned into a
-`Result`, as `src/io/toml/toml_reader.cpp` does. A `noexcept` function that
+`Result`, as `cpp-final:src/io/toml/toml_reader.cpp` does. A `noexcept` function that
 calls something that can throw catches with `catch (...)` and gives up the
 lesser thing, such as a log line, rather than letting `std::terminate` run.
 Say why in a comment there (see `LogPolicy` in
-`src/core/wwr/policy.cppm`).
+`cpp-final:src/core/wwr/policy.cppm`).
 
 ## Comments
 
 - Use `///` Doxygen comments with `@brief` on everything exported, and `//` for
   everything else. Don't use `/** … */`. "Exported" includes the public members
   of an exported type: data members, member functions, member aliases and
-  constructors (see `MoleculeStep` in `src/pipeline/molecule/molecule.cppm`). It also
+  constructors (see `MoleculeStep` in `cpp-final:src/pipeline/molecule/molecule.cppm`). It also
   includes enumerators, which take a trailing `///<` (see `LogLevel`). The one
   exception is special members that are only `= default` or `= delete`.
 - Explain *why*: the constraint, the failure the code avoids, or the

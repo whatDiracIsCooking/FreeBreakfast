@@ -226,7 +226,7 @@ table above. Referenced to his S0 geometry instead, they are his to
   evaluation where it stopped. Inside the degenerate CASSCF pair PC's
   intersection returns the mean gradient ḡ alone (the pair's ζ at its
   limit 0, its τ gated), and the walk carries the last branching plane
-  (`src/nevpt2/intersection/README.md`, "A MECI inside a degenerate
+  (`cpp-final:src/nevpt2/intersection/README.md`, "A MECI inside a degenerate
   CASSCF pair"). On the RTX 3080 (`--preset default`): 11 evaluations,
   11.7 s; evaluation 10 is the one carried (CASSCF gap 7.87e-9, τ 5.6e-18)
   and meets Opt=Tight: gap 4.8e-11 Eh, max / rms force 5.4e-6 / 1.9e-6

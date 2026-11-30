@@ -21,7 +21,7 @@ host) is written, so a rerun regenerates every file byte for byte.
 
     uv run --group tools tools/emit/scf_reference.py
 
-writes test/gtest/data/scf/rhf.json, rohf.json and rohf_localized_hole.json.
+writes cpp-final:test/gtest/data/scf/rhf.json, rohf.json and rohf_localized_hole.json.
 Re-run it to regenerate; the files are never hand-edited.
 """
 
@@ -72,7 +72,7 @@ AMMONIUM = [
     ("H", (1.1, -1.1, -1.1)),
 ]
 # CO, 2.10 bohr apart along no axis, so every f component of cc-pVTZ's f
-# shells is reached; the geometry of test/gtest/data/coulomb/co_ccpvtz.json.
+# shells is reached; the geometry of cpp-final:test/gtest/data/coulomb/co_ccpvtz.json.
 CARBON_MONOXIDE = [
     ("C", (0.13, -0.21, 0.17)),
     ("O", (0.77, 0.86, 1.86)),

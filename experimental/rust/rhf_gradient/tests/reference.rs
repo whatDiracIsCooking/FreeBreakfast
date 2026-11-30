@@ -1,6 +1,7 @@
 //! The whole gradient against PySCF's `df.grad.rhf`, term by term: the
-//! `df_rhf` section of `test/gtest/data/gradient/gradient.json`, the
-//! references the C++ `df_rhf` is held to (`test/gtest/df_rhf_gradient_gpu.cpp`).
+//! `df_rhf` section of `tests/data/gradient.json`, the references the C++
+//! `df_rhf` was held to, copied from `cpp-final:test/gtest/data/gradient/gradient.json`
+//! (`cpp-final:test/gtest/df_rhf_gradient_gpu.cpp`).
 //! Each case's DF-RHF runs through `fb-steps` to 1e-12 Eh and a commutator
 //! of 1e-10, then every term and the total are held to 1e-8 hartree/bohr,
 //! and the total's sum over atoms below 1e-9, the C++ test's bars. The
@@ -16,8 +17,7 @@ use fb_steps::{ScfStep, run};
 use serde_json::Value;
 
 fn references() -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../test/gtest/data/gradient/gradient.json");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/gradient.json");
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 

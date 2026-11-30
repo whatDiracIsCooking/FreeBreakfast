@@ -47,7 +47,7 @@ energy (to FRESH_AGREEMENT).
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/sa_casscf_optimize_reference.py
 
-writes test/gtest/data/casscf_gradient/sa_casscf_optimize.json. Re-run it to
+writes cpp-final:test/gtest/data/casscf_gradient/sa_casscf_optimize.json. Re-run it to
 regenerate; the file is never hand-edited. OpenMP and MKL run at THREADS
 threads and OpenBLAS at one (its own pool otherwise oversubscribes OpenMP's),
 so a rerun agrees to threaded rounding, not bit for bit; nothing
@@ -103,7 +103,7 @@ MAX_STEP = 0.2
 LAGRANGE_RTOL = 1e-12
 LAGRANGE_ATOL = 1e-14
 # Root 1 must match root 1 across each Newton step at least this well:
-# src/pipeline/optimize's kStateOverlapFloor.
+# cpp-final:src/pipeline/optimize's kStateOverlapFloor.
 ROOT_FOLLOW_FLOOR = 0.9
 # The SA-CASSCF rerun from a fresh start at the minimum must reach the
 # carried one's root-1 energy to this (hartree).
@@ -203,7 +203,7 @@ def projected_force(coords: numpy.ndarray, gradient: numpy.ndarray) -> float:
 def followed_overlap(last: dict, now: dict) -> float:
     """|<STATE(last)|STATE(now)>| over the norm of <STATE(last)|J(now)>
     over every root J, refused unless STATE matches STATE: the matched share
-    of the root within the averaged space, as src/pipeline/optimize's
+    of the root within the averaged space, as cpp-final:src/pipeline/optimize's
     match_roots takes it."""
     s = ci_overlap(
         last["mol"],

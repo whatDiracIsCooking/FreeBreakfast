@@ -33,7 +33,7 @@ orbitals' signs are PySCF's, as in casscf_gradient/.
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/casscf_nac_reference.py
 
-writes test/gtest/data/casscf_nac/casscf_nac.json. Re-run it to regenerate;
+writes cpp-final:test/gtest/data/casscf_nac/casscf_nac.json. Re-run it to regenerate;
 the file is never hand-edited. BLAS and OpenMP are pinned to one thread and
 nothing run-dependent (date, host) is written, so a rerun on the same PySCF
 and numpy regenerates the file byte for byte.

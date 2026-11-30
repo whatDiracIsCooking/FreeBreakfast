@@ -36,7 +36,7 @@ IAO population on A and once the singly occupied ones'.
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/localization_reference.py
 
-writes test/gtest/data/localization/pipek_mezey.json, ibo.json and rohf.json.
+writes cpp-final:test/gtest/data/localization/pipek_mezey.json, ibo.json and rohf.json.
 Re-run it to regenerate; the files are never hand-edited.
 """
 

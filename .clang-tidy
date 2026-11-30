@@ -30,7 +30,7 @@ HeaderFilterRegex: '.*/src/.*'
 FormatStyle: file
 
 CheckOptions:
-  # Match the naming already used in src/: snake_case functions and variables,
+  # Match the naming the C++ tree used (cpp-final:src/): snake_case functions and variables,
   # trailing-underscore private members, CamelCase types.
   - key: readability-identifier-naming.NamespaceCase
     value: lower_case

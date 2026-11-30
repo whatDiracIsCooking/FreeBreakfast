@@ -42,7 +42,7 @@ coefficients, and are kept only for ``reconstruction_error``.
 
 WHAT THIS DOES NOT DO. This module does not evaluate density-fitting
 integrals from these shells back onto an orbital basis; that is
-``src/integrals/eri/density_fitting``'s job, over an aux basis it is handed
+``cpp-final:src/integrals/eri/density_fitting``'s job, over an aux basis it is handed
 (``df_check`` measures it with PySCF). There is no l ceiling here, so a
 target l can exceed the g limit of the C++ fitting kernels; cli.py adds the
 file I/O.

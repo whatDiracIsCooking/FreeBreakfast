@@ -10,7 +10,7 @@ design (`docs/hessian/hessian.tex` eq. hess-sym) writes it
 
     -4 B^x . U^y - 2 (Sigma + Sigma^T) + 2 Omega + Theta,
 
-over the CPHF right-hand sides B^x and solutions U^x; `src/hessian/README.md`
+over the CPHF right-hand sides B^x and solutions U^x; `cpp-final:src/hessian/README.md`
 has each term.
 
 PySCF's own `hess_elec` is used with `mo1` and `mo_e1` handed to it: its
@@ -46,7 +46,7 @@ to PySCF), spherical throughout, at PySCF's converged DF-RHF orbitals
   (`atom_mass_list(isotope_avg=True)`, harmonic_analysis's) and
   `thermo.harmonic_analysis`'s frequencies of the total.
 
-Arrays are .npy, '<f8' in Fortran order (the layout `src/io/npy` reads, first
+Arrays are .npy, '<f8' in Fortran order (the layout `cpp-final:src/io/npy` reads, first
 axis fastest): `c` (nao x nao, the orbitals, columns ascending in energy),
 `response` (3 n_atom x 3 n_atom, element (x, y) the response part's
 d^2E/dx dy, x = 3 A + k), `u` ((n_vir n_occ) x 3 n_atom, U^x_ai at
@@ -68,7 +68,7 @@ byte.
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/rhf_hessian_reference.py
 
-writes test/gtest/data/rhf_hessian/. Re-run it to regenerate; the files are
+writes cpp-final:test/gtest/data/rhf_hessian/. Re-run it to regenerate; the files are
 never hand-edited.
 """
 

@@ -33,10 +33,10 @@ import re
 import sys
 from pathlib import Path
 
-# vec.h maps every scalar family (`signed char` ... `unsigned long long`) onto
-# its builtin vector type. `int`, `long` and `long long` are three distinct
-# types there, and a fixed-width alias names only one of them.
-EXEMPT_FILES = frozenset({"src/core/types/vec.h"})
+# None today. The C++ tree's one was cpp-final:src/core/types/vec.h, which
+# mapped every scalar family onto its builtin vector type, where `int`,
+# `long` and `long long` are three distinct types.
+EXEMPT_FILES: frozenset[str] = frozenset()
 
 SUPPRESS_MARKER = "int-type-ok:"
 

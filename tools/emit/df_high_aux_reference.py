@@ -25,14 +25,14 @@ Each coefficient written is the primitive's own normaliser N(alpha, l), the
 `ShellStamp::primitive_normalized` would have produced: so the functions on
 both sides are unit-normalised, every block of the two arrays is O(1), and
 the test compares against libcint with no norm factor of its own (unlike
-test/gtest/df_three_center_gpu.cpp, whose bases are the carried ones).
+cpp-final:test/gtest/df_three_center_gpu.cpp, whose bases are the carried ones).
 
 - libcint's `int2c2e_sph`, the metric (P|Q), 98 x 98.
 - libcint's `int3c2e_sph`, the three-centre (mn|P), 32 x 32 x 98, split
   along the aux index into pieces under the 512 KiB hook, as
   df_reference.py's are.
 
-Arrays are .npy, '<f8' in Fortran order, the layout `src/io/npy` reads; the
+Arrays are .npy, '<f8' in Fortran order, the layout `cpp-final:src/io/npy` reads; the
 manifest `df_high_aux.json` carries the two bases shell by shell, so the
 test builds exactly these shells rather than restating them. BLAS and OpenMP
 are pinned to one thread and nothing run-dependent is written, so a rerun
@@ -41,7 +41,7 @@ regenerates every file byte for byte.
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/df_high_aux_reference.py
 
-writes test/gtest/data/df_high_aux/. Re-run it after changing the shells
+writes cpp-final:test/gtest/data/df_high_aux/. Re-run it after changing the shells
 here, or AUX_MAX_L in tools/emit/df_kernels.py; the files are never
 hand-edited.
 """
@@ -114,7 +114,7 @@ def primitive_norm(alpha: float, am: int) -> float:
     """N(alpha, am), the (l, 0, 0) Cartesian primitive's normaliser.
 
     (2 alpha / pi)^(3/4) (4 alpha)^(l/2) / sqrt((2l-1)!!) -- the one
-    `ShellStamp::primitive_normalized` applies (src/basis), so a shell built
+    `ShellStamp::primitive_normalized` applies (cpp-final:src/basis), so a shell built
     with this coefficient has unit self-overlap and needs no further factor.
     """
     double_factorial = math.prod(range(2 * am - 1, 1, -2)) or 1

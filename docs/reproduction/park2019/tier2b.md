@@ -22,7 +22,7 @@ our MECI, not his.
 
 g_P, g_Q and h_PQ come from the head of that walk's `optimize.json`, which
 holds the last evaluation's vectors
-([`../../../src/pipeline/optimize/README.md`](../../../src/pipeline/optimize/README.md),
+(`../../../src/pipeline/optimize/README.md` (`cpp-final:src/pipeline/optimize/README.md`),
 "The QD-NEVPT2 MECI"). That run's `final.xyz` is identical, digit for digit,
 to the checked-in geometry, so the vectors belong to x₀. They are copied,
 unchanged, into [`tier2b/branching_space.json`](tier2b/branching_space.json).
@@ -51,7 +51,7 @@ x(θ) = x₀ + r (cos θ ĝ + sin θ ĥ), with r = 0.002 Å and θ = 0°, 15°, 
   The two vectors are 74° apart, so the projection removes 28% of h_PQ's
   length along ĝ. At the crossing, u_P and u_Q are any orthonormal pair of
   the two-state space, so g_P, g_Q and h_PQ are each one choice of it. The
-  plane they span is not (`src/nevpt2/intersection/README.md`), and the loop
+  plane they span is not (`cpp-final:src/nevpt2/intersection/README.md`), and the loop
   depends only on that plane, its orientation and r.
 - **Signs.** ĝ points from P to Q: moving along +ĝ raises E_Q − E_P to first
   order. h_PQ is taken as the intersection signs it. Its sign follows the
@@ -172,7 +172,7 @@ harder to pass.
 ## The gates
 
 **The bound.** The reported gap's distance from the exact surface's is at
-most s_o ‖g‖ + s_c √n ρ (`src/nevpt2/intersection/README.md`, "The gap
+most s_o ‖g‖ + s_c √n ρ (`cpp-final:src/nevpt2/intersection/README.md`, "The gap
 sensitivities"), with n = 3 roots.
 
 - It is formed from the MECI's s_o = 0.4264 and s_c = 5.951, and the worst

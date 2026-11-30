@@ -4,7 +4,7 @@ FelizJueves's default (#1263).
 CUDA reserves a kernel's per-thread stack for every resident thread from
 its first launch on (104,448 threads on the RTX 3080), outside the pool,
 and `DeviceResources::kKernelStackBytes` keeps room for the binary's
-largest stack in every run (src/core/wwr/README.md, "Kernel stacks outside
+largest stack in every run (cpp-final:src/core/wwr/README.md, "Kernel stacks outside
 the pool"). The target is STACK_TARGET bytes a thread. Every class listed
 here needed more than that in FelizJueves's default form, read off the
 built binary (`cuobjdump --dump-resource-usage`, sm_86) at FelizJueves

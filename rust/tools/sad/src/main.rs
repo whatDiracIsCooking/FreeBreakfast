@@ -40,7 +40,7 @@
 //! independent of the others, so neither the thread count nor the order
 //! changes a bit of a stamp.
 //!
-//! | C++ (`tools/sad/main.cpp`) | Here |
+//! | C++ (`cpp-final:tools/sad/main.cpp`) | Here |
 //! |---|---|
 //! | `main`, `run` | `main`, `run`; the error printed as `error: <message>`, the exit code [`ErrorKind::exit_code`]'s |
 //! | `Job` | `Job`, its density and time in a `OnceLock` its thread sets |

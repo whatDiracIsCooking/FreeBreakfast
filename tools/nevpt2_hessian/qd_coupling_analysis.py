@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The analysis half of the C2v A1/B2 coupling references
-(test/gtest/data/qd_nevpt2_hessian/<case>.analysis.json, #1058): what
+(cpp-final:test/gtest/data/qd_nevpt2_hessian/<case>.analysis.json, #1058): what
 docs/nevpt2/nevpt2.tex's symmetric-geometries section says about a model
 space whose two roots have different irreps that a vibration couples, read
 off the case's own states.
@@ -39,7 +39,7 @@ Needs the `tools` dependency group (PySCF):
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/nevpt2_hessian/qd_coupling_analysis.py [--only CASE ...]
 
-writes test/gtest/data/qd_nevpt2_hessian/<case>.analysis.json, then
+writes cpp-final:test/gtest/data/qd_nevpt2_hessian/<case>.analysis.json, then
 qd_nevpt2_hessian.py (on a GPU) writes <case>.json from it. One BLAS
 thread, so a rerun is byte-identical. Never hand-edited.
 """
@@ -107,7 +107,7 @@ OVERLAP_FLOOR = 1e-8
 
 def one_function(case: dict, key: str) -> bool:
     """A class whose perturbers span one function each: Srs at two active
-    electrons, Sij at two active holes (src/nevpt2/energy/README.md,
+    electrons, Sij at two active holes (cpp-final:src/nevpt2/energy/README.md,
     "One-function classes"). Its tuples keep the one function's Dyall energy
     whatever their norm, so the guard drops none of them (the tree's
     ScEffectiveHamiltonianTangent::empty lists none) and their coupling is

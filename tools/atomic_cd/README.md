@@ -7,7 +7,7 @@ set, no fitted exponents. It is the atomic Cholesky family of methods
 automatic, including his 2023 contraction step.
 
 Everything here is Python over PySCF's integrals. There is no C++
-counterpart: `src/integrals/eri/density_fitting` fits over a ready-made set
+counterpart: `cpp-final:src/integrals/eri/density_fitting` fits over a ready-made set
 (`data/aux_basis/`) and does not generate one. `data/aux_basis/cc-pVDZ-acCD.json`
 and the seven `*-acCD-6-6.json` sets are ones this tool generated.
 
@@ -39,7 +39,7 @@ uv run --group tools python -m tools.atomic_cd.cli C label --bse-in orbital.json
 ```
 
 `--bse-out` writes Basis Set Exchange JSON, spherical, general-contracted,
-coefficients over normalized primitives -- the format `src/io/basis` reads.
+coefficients over normalized primitives -- the format `cpp-final:src/io/basis` reads.
 
 A whole set, every element of an orbital document at the defaults, as one
 named document `resolve_aux_basis` finds:
@@ -138,7 +138,7 @@ uncapped against +6.0e-5 capped.
 
 ## Checked against the C++ side
 
-`cc-pVDZ-acCD` is read by `src/io/basis` (`IoBasisAux.TheAccdSetCoversCcPvdzAndStopsAtG`)
+`cc-pVDZ-acCD` is read by `cpp-final:src/io/basis` (`IoBasisAux.TheAccdSetCoversCcPvdzAndStopsAtG`)
 and fit by the GPU DF-RHF (`DfRhf/PipelineDfScf.MatchesPyscf/h2o_ccpvdz_accd`,
 against PySCF over the same file, `tools/emit/df_reference.py`). The reader
 splits each general contraction into one shell per contracted function,

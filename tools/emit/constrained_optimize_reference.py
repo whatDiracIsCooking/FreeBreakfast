@@ -27,7 +27,7 @@ coordinates (the orthonormal complement of the rigid motions and the
 constraint gradients), d2E/dR2 a central difference of the analytic gradient
 (HESSIAN_STEP bohr) and d2c/dR2 analytic. It is refused unless positive: a
 constrained minimum, not a saddle. Those are what the test derives its bars
-from (test/gtest/pipeline_optimize_gpu.cpp).
+from (cpp-final:test/gtest/pipeline_optimize_gpu.cpp).
 
 **Contraction norms (#1220).** PySCF reads this tree's own data/basis and
 data/aux_basis files, and renormalizes each contraction, which the tree does
@@ -38,7 +38,7 @@ nothing in the AO basis is written here, so nothing needs reconciling.
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/constrained_optimize_reference.py
 
-writes test/gtest/data/gradient/constrained_optimize.json. Re-run it to
+writes cpp-final:test/gtest/data/gradient/constrained_optimize.json. Re-run it to
 regenerate; the file is never hand-edited. BLAS and OpenMP run at one thread;
 nothing run-dependent (date, host) is written.
 """

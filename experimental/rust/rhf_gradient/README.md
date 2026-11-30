@@ -1,7 +1,7 @@
 # rust/rhf_gradient — the DF-RHF nuclear gradient, host and GPU
 
 The analytic nuclear gradient of a closed-shell density-fitted RHF, ported
-from the C++ tree's `src/gradient` (`df_rhf`) onto the Rust rebuild, at a
+from the C++ tree's `cpp-final:src/gradient` (`df_rhf`) onto the Rust rebuild, at a
 DF-RHF that `fb-steps` converges:
 
 ```text
@@ -139,7 +139,8 @@ runs on rayon.
   metric over the same expansion, each shell block carried to the solid
   harmonics, matches the host's to 1e-11.
 - `cargo test --release -- --ignored` (GPU), `tests/reference.rs`: the
-  `df_rhf` section of `test/gtest/data/gradient/gradient.json` (PySCF
+  `df_rhf` section of `tests/data/gradient.json` (copied from
+  `cpp-final:test/gtest/data/gradient/gradient.json`) (PySCF
   `df.grad.rhf`), the references the C++ `df_rhf` is held to. That is H₂O,
   NH₄⁺ and the distorted H₂O in cc-pVDZ / cc-pVDZ-JKFIT, H₂O in cc-pVDZ /
   cc-pVDZ-acCD, and H₂O in cc-pVTZ / cc-pVTZ-JKFIT (f orbitals). The SCF

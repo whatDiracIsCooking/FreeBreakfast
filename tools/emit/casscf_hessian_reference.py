@@ -79,7 +79,7 @@ CAS(4,4) from PySCF's default active space, with cc-pVDZ-JKFIT:
   (1/3, 1/3, 1/3) and (0.5, 0.3, 0.2);
 - `h2o_ccpvdz`: cc-pVDZ (d shells on O), state-specific.
 
-`test/gtest/data/README.md` has every array's shape, index order and sign
+`cpp-final:test/gtest/data/README.md` has every array's shape, index order and sign
 convention. Arrays are '<f8' Fortran-order .npy files (first axis fastest);
 the manifest is casscf_hessian.json. BLAS and OpenMP are pinned to one
 thread and nothing run-dependent is written, so a rerun regenerates every
@@ -88,7 +88,7 @@ file byte for byte.
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/casscf_hessian_reference.py
 
-writes test/gtest/data/casscf_hessian/. Re-run it to regenerate; the files
+writes cpp-final:test/gtest/data/casscf_hessian/. Re-run it to regenerate; the files
 are never hand-edited.
 """
 
@@ -1544,7 +1544,7 @@ def main() -> None:
         "terms, the third-derivative action and the root-rotation term, the "
         "analytic Hessian and the relaxed-gradient difference it is checked "
         "against. Coordinates in bohr, energies in hartree; arrays are '<f8' "
-        "Fortran-order .npy files beside this one, test/gtest/data/README.md "
+        "Fortran-order .npy files beside this one, cpp-final:test/gtest/data/README.md "
         "has every layout",
         "provenance": {
             "pyscf": pyscf.__version__,

@@ -38,7 +38,7 @@ pub enum Error {
     /// The shapes passed to [`gemm`] do not line up.
     Shape(String),
     /// A free_breakfast routine refused or failed, with its message (for a
-    /// C ABI built beside this crate, such as rust/s_overlap's).
+    /// C ABI built beside this crate).
     Failed(String),
 }
 

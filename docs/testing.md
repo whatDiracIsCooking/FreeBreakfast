@@ -34,8 +34,7 @@ change touches a `.cu`.
 is: Rust, a `.cu`, its own CMake project, a doc, its one `.py` (a by-hand doc
 tool). The Rust rebuild is not Python the tree tests (`CARGO_FILES` in
 `devtools/test.py`; `devtools/rust-bindings.py` fires it too, beside the
-Python half, since `fb-device-check` runs it). A path under `src/` fires
-nothing. The cargo half is tiers 1 to 3 of `rust/docs/testing.md`, "What
+Python half, since `fb-device-check` runs it). The cargo half is tiers 1 to 3 of `rust/docs/testing.md`, "What
 runs when", and needs no card: `cargo test`, in debug so every contract is
 on, over the workspace members that build without any native library, then
 `cargo doc` with warnings denied over the same members. The list is not

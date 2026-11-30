@@ -8,9 +8,7 @@ whichever one the linked `libwwr_capi_*.so` was built for.
 
 Until 2026-11-11 this crate carried its own C shim over free_breakfast's
 `DeviceResources`. It was a static archive whose link line CMake recorded for
-`build.rs` to replay, and WarpWraps' C ABI has replaced it. `../s_overlap` still
-has to go through a shim of that kind, because what it calls is
-free_breakfast's own pipeline, not wwr.
+`build.rs` to replay, and WarpWraps' C ABI has replaced it.
 
 ## Layers
 
@@ -18,7 +16,7 @@ free_breakfast's own pipeline, not wwr.
 |---|---|---|
 | C ABI | `deps/WarpWraps/src/capi` | WarpWraps' generated `extern "C"` thunks, one shared library per surface. This crate links two of them: `libwwr_capi_runtime_api.so` and `libwwr_capi_blas.so` |
 | Raw Rust | `wwr-sys` (in that directory) | Generated `extern "C"` declarations, one Cargo feature per surface; here `default-features = false, features = ["runtime_api", "blas"]` |
-| Safe Rust | `src/lib.rs` | `Gpu` (a stream on one device and a BLAS handle bound to it; `!Send`, `!Sync`), `DeviceBuffer<'g>` (borrows its `Gpu`; allocated and freed in stream order), column-major `Matrix<'g>`, and `gemm(gpu, alpha, op_a, a, op_b, b, beta, c)` with shapes checked in Rust. A failure is an `Error` that names the call and its `wwr_status` / `wwr_blas_status`; nothing aborts. For a C ABI built beside it (`../s_overlap`): `Gpu::device`, `Gpu::stream`, `DeviceBuffer::as_ptr` / `as_mut_ptr` and `Matrix::from_buffer` |
+| Safe Rust | `src/lib.rs` | `Gpu` (a stream on one device and a BLAS handle bound to it; `!Send`, `!Sync`), `DeviceBuffer<'g>` (borrows its `Gpu`; allocated and freed in stream order), column-major `Matrix<'g>`, and `gemm(gpu, alpha, op_a, a, op_b, b, beta, c)` with shapes checked in Rust. A failure is an `Error` that names the call and its `wwr_status` / `wwr_blas_status`; nothing aborts. For a C ABI built beside it: `Gpu::device`, `Gpu::stream`, `DeviceBuffer::as_ptr` / `as_mut_ptr` and `Matrix::from_buffer` |
 | Link | `build.rs`, `capi_dir.rs` | Find the capi libraries in the CMake build directory; add the search path and an rpath |
 | Demo | `src/main.rs` | `gemm-demo [M [N [K [REPS]]]]`: C = A B^T, checked against a host loop (bar 1e-12 relative to max \|C\|), then timed |
 
@@ -40,23 +38,22 @@ The Rust toolchain is in the image at `/opt/rust` (`docker/Dockerfile.base`),
 or in `~/.cargo` from rustup in a container built before that.
 
 ```bash
-cmake --preset experimental
-cmake --build build-experimental --target wwr.capi.runtime_api wwr.capi.blas
+(cd rust && cmake --preset cuda && cmake --build build-cuda)
 cd experimental/rust/gemm
 cargo test --release          # needs a GPU: 2x2 every op, beta, empty, shape and copy errors, round trip
 cargo run --release           # gemm-demo 512 512 512 20
 ```
 
 `build.rs` looks for the libraries in
-`build-experimental/deps/WarpWraps/src/capi`. To use another CMake build
-directory, set `FB_RUST_BUILD_DIR` to it, for example `build-hip-experimental`
-(not tried). Any preset builds the capi, since WarpWraps adds it unconditionally.
+`rust/build-cuda/deps/WarpWraps/src/capi`. To use another CMake build
+directory, set `FB_RUST_BUILD_DIR` to it, for example `rust/build-hip`
+(not tried).
 
 `gemm-demo` NEEDs `libwwr_capi_runtime_api.so.1`, `libwwr_capi_blas.so.1` and
 libc, nothing else (`readelf -d`). cuBLAS / hipBLAS comes in behind the blas
 unit.
 
-Nothing in ctest or either gate runs cargo. This directory is checked by hand only.
+Neither gate runs this crate's cargo. It is checked by hand only.
 
 ## Measured (RTX 3080, CUDA)
 

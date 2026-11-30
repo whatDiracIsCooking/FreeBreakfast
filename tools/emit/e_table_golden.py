@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Write the rolled K kernel's E tables, FelizJueves's launch_kblock.e_table, as
-gtest golden data: test/gtest/data/e_table/<molecule>.json.
+gtest golden data: cpp-final:test/gtest/data/e_table/<molecule>.json.
 
 The exchange helpers' exchange_e_table
-(src/integrals/eri/integral_direct/exchange/helpers/) writes each record's
+(cpp-final:src/integrals/eri/integral_direct/exchange/helpers/) writes each record's
 undressed Hermite expansion E^{la lb}, its nonzero entries, on the device: the
 `Eac` / `Ebd` that FelizJueves's rolled block kernel (`kbr`,
 eri/k_exchange/kernel_kblock_rolled.py) reads from global memory. This writes
@@ -15,7 +15,7 @@ The E table is an intermediate with no libcint counterpart, so this is
 FelizJueves checking itself; K's libcint `vk` check covers it end to end.
 
 The shells are read from the exchange golden the K test reads,
-test/gtest/data/exchange/<molecule>.json (written by
+cpp-final:test/gtest/data/exchange/<molecule>.json (written by
 tools/extract_integral_golden.py from FelizJueves's fixture), so the tables
 are of exactly the basis the test builds. Run that tool first after bumping
 deps/FelizJueves, then this.

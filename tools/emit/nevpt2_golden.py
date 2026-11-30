@@ -30,18 +30,18 @@ read dm3, f3ca and f3ac, through `make_a16` and `make_a22` -- rebuilt from
 these tensors and the golden's own integrals match the golden's to
 `CHECK_TOL`. On any miss it writes nothing.
 
-Every array is a '<f8' Fortran-order .npy (the layout `src/io/npy` reads;
+Every array is a '<f8' Fortran-order .npy (the layout `cpp-final:src/io/npy` reads;
 `np.load` gives back the same logical, C-indexed tensor), one file per
-array: test/gtest/data/nevpt2/<case>/<array>.npy. BLAS and OpenMP are pinned
+array: cpp-final:test/gtest/data/nevpt2/<case>/<array>.npy. BLAS and OpenMP are pinned
 to one thread and nothing run-dependent is written, so a rerun regenerates
 every file byte for byte. The data README has the conventions.
 
     git clone https://github.com/whatDiracIsCooking/nevpt2-gpu-demo /tmp/demo
-    git -C /tmp/demo checkout <commit in test/gtest/data/nevpt2/README.md>
+    git -C /tmp/demo checkout <commit in cpp-final:test/gtest/data/nevpt2/README.md>
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/nevpt2_golden.py /tmp/demo
 
-writes test/gtest/data/nevpt2/. Re-run it to regenerate; the files are never
+writes cpp-final:test/gtest/data/nevpt2/. Re-run it to regenerate; the files are never
 hand-edited.
 """
 

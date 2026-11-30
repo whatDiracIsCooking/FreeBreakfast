@@ -2,17 +2,17 @@
 
 The density-fitting (auxiliary) basis sets compiled into the `free-breakfast`
 binary, as [Basis Set Exchange](https://www.basissetexchange.org/) (BSE) JSON,
-the same format as `data/basis/` and read by the same reader (`src/io/basis`).
+the same format as `data/basis/` and read by the same reader (`fb-io-basis`).
 
-They are **build input** in the same way: `src/io/basis/CMakeLists.txt` wraps
-each file verbatim in a raw string literal, and `resolve_aux_basis("cc-pvdz-jkfit")`
+They are **build input** in the same way: `fb-io-basis` `include_str!`s each
+file verbatim into its table `BUILTIN_AUX`, and `resolve_aux_basis("cc-pvdz-jkfit")`
 parses it out of the binary. `resolve_aux_basis` also takes a plain file path,
 so a fitting set this build does not carry needs no rebuild.
 
 **They are kept apart from `data/basis/` on purpose.** They go into a table of
 their own, which only `resolve_aux_basis` looks in. Every set in `data/basis/`
-is one the SAD guess carries baked densities for (`tools/sad`, `data/sad/`,
-checked by `test/io/sad_host.cpp`), and a SAD density in a fitting basis
+is one the SAD guess carries baked densities for (`rust/tools/sad`, `data/sad/`,
+checked by `fb-io-sad`'s `baked_matches_computed_for_hco`), and a SAD density in a fitting basis
 means nothing. `is_builtin_basis` and `resolve_basis` never see these names.
 
 ## What is here
@@ -64,7 +64,7 @@ carry aux shells through **i** (`kMetricMaxMomentum`,
 the orbital `kMaxAngularMomentum`, because a fitting set is expected to run
 past the set it fits). The JKFIT cc sets and `cc-pVDZ-acCD` stop at g;
 `def2-universal-JKFIT` and the acCD-6-6 sets reach h and i by name, beside
-the hand-built `test/gtest/data/df_high_aux/`.
+the C++ tree's hand-built `cpp-final:test/gtest/data/df_high_aux/`.
 
 ## Where the JKFIT sets come from: PySCF, not BSE
 
@@ -136,7 +136,7 @@ For H and C they are what the libmol note says Molpro built.
 ### The metric's conditioning
 
 The fit is Cholesky with no regularization
-(`src/integrals/eri/density_fitting/fit/README.md`). The `lindep` route is
+(`cpp-final:src/integrals/eri/density_fitting/fit/README.md`). The `lindep` route is
 refused by every consumer that solves against L, gradients and MECI walks
 included, so how close (P|Q) is to singular matters. Its eigenvalues over
 Park's SI ethylene geometries, from libcint's `int2c2e` over these files
@@ -252,5 +252,5 @@ on a rerun. Nothing in `data/` is derived from these files, so unlike
 Fitting sets BSE does carry (`cc-pvqz-jkfit`, ...)
 can come from `tools/basis/bse_download.py <name> -o data/aux_basis`. Check the
 harmonic types first, as `data/basis/README.md` describes: one
-`gto_cartesian` shell makes the whole file unreadable. Then extend the host
-tests in `test/io/basis_host.cpp`, and reconfigure.
+`gto_cartesian` shell makes the whole file unreadable. Then extend `fb-io-basis`'s
+table `BUILTIN_AUX` and its unit tests (`rust/io/basis/src/tests.rs`).

@@ -73,7 +73,7 @@ writes the same bytes.
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/qd_nevpt2_nac_reference.py [case ...]
 
-writes test/gtest/data/qd_nevpt2_nac/brute_force/ (every case, or those
+writes cpp-final:test/gtest/data/qd_nevpt2_nac/brute_force/ (every case, or those
 named). Never hand-edited; qd_nevpt2_nac/README.md has the layouts.
 """
 
@@ -670,7 +670,7 @@ def visibility(families: list, pairs: list, densities: dict) -> dict:
 
 
 def save(path: pathlib.Path, array) -> None:
-    """One '<f8' Fortran-order .npy (the layout `src/io/npy` reads)."""
+    """One '<f8' Fortran-order .npy (the layout `cpp-final:src/io/npy` reads)."""
     numpy.save(path, numpy.asfortranarray(array, dtype="<f8"), allow_pickle=False)
 
 

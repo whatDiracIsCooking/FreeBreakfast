@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Write the SC- and PC-NEVPT2 nuclear Hessian references the analytic
-Hessian (milestone 24) is gated on: test/gtest/data/nevpt2_hessian/.
+Hessian (milestone 24) is gated on: cpp-final:test/gtest/data/nevpt2_hessian/.
 
 No program has an SC- or PC-NEVPT2 Hessian, so the oracle is a stencil over
 the reference gradient: `docs/nevpt2/nevpt2.tex`, "The semi-numerical
@@ -25,7 +25,7 @@ tree's DF uses):
 - **SC-NEVPT2.** nevpt2_reference.py's: PySCF's `mrpt.NEVPT` over a
   DFCASCI on those orbitals, core and virtuals canonicalized over the root's
   Fock, the active orbitals unrotated, DF branch asserted.
-- **PC-NEVPT2.** The C++ step's rule (src/nevpt2/energy/README.md,
+- **PC-NEVPT2.** The C++ step's rule (cpp-final:src/nevpt2/energy/README.md,
   "PC-NEVPT2"), as qd_nevpt2_reference.py's one-root PC computes it: each
   class's metric S cut at nevpt2_reference.pc_cut(d) of its largest (no gap
   test, #853), K' = X^T K X over the kept modes, refused when S has no
@@ -106,7 +106,7 @@ byte-identical.
         tools/nevpt2_hessian/nevpt2_hessian.py [--jobs N]
 
 (N worker processes of one thread each, at most and by default JOBS, 8)
-writes test/gtest/data/nevpt2_hessian/<case>.json. Never hand-edited.
+writes cpp-final:test/gtest/data/nevpt2_hessian/<case>.json. Never hand-edited.
 """
 
 from __future__ import annotations
@@ -244,7 +244,7 @@ CASES = [
     {
         # PC's Sir metric has two null modes by symmetry, which a singlet
         # that breaks the axial symmetry lifts at second order
-        # (src/nevpt2/gradient/README.md, "The Schur lift"). No nuclear
+        # (cpp-final:src/nevpt2/gradient/README.md, "The Schur lift"). No nuclear
         # displacement does: three atoms always keep their plane, which
         # protects them, and every point drops the reference's modes.
         # Symmetric, but nothing is expected to fail.

@@ -1,11 +1,11 @@
 % nevpt2.tex -- SC- and PC-NEVPT2, their quasidegenerate (QD) extensions,
 % analytic nuclear gradients, analytic nuclear Hessians (single-state and
-% QD) and nonadiabatic couplings, as implemented in free-breakfast's src/nevpt2 layer
-% and the src/hessian calls built on it.
+% QD) and nonadiabatic couplings, as implemented in free-breakfast's cpp-final:src/nevpt2 layer
+% and the cpp-final:src/hessian calls built on it.
 %
 % This is a description of the code as it stands (8 November 2026, main at
 % b7a5a266), with the equations it evaluates and the algorithms it runs. The
-% module READMEs under src/nevpt2/ and src/hessian/ are the finer-grained
+% module READMEs under cpp-final:src/nevpt2/ and cpp-final:src/hessian/ are the finer-grained
 % record (layouts, memory, every measured number); where the two disagree,
 % the code and its READMEs win.
 %
@@ -74,7 +74,7 @@ couplings, density-fitted, on the GPU}
 \maketitle
 
 \begin{abstract}
-This document describes the \code{src/nevpt2} layer of free-breakfast: the
+This document describes the \code{cpp-final:src/nevpt2} layer of free-breakfast: the
 strongly contracted (SC) and partially contracted (PC) $n$-electron valence
 state perturbation theory (NEVPT2) energies of a CASSCF reference, their
 quasidegenerate (QD) effective Hamiltonians over a state-averaged CASSCF,
@@ -139,7 +139,7 @@ differences recover their derivative with no truncation error.
   degenerate CASSCF pair, where the branching plane has no limit.
 \end{itemize}
 
-\paragraph{Layering.} \code{src/nevpt2} sits over \code{core},
+\paragraph{Layering.} \code{cpp-final:src/nevpt2} sits over \code{core},
 \code{integrals} (the density-fitted MO transform), \code{ci} (the strings,
 sigma vectors and RDMs) and, for derivatives, \code{response} and
 \code{mcscf} (the CASSCF Fock, CI-relaxed Hessian and Z-vector in
@@ -489,7 +489,7 @@ The cut sits at least 13 times above every mode round-off or the RDMs
 decide, measured; above it the real modes may run through the cut with no
 gap, and carry no energy there (PSB3, HF with its F~1s active: the energy
 moves by under $3\times10^{-9}\,E_h$ with the cut anywhere in
-$10^{-15}\ldots10^{-12}$; \code{src/nevpt2/energy/README.md}, \#853), so
+$10^{-15}\ldots10^{-12}$; \code{cpp-final:src/nevpt2/energy/README.md}, \#853), so
 there is no gap test. A refused class (no positive $\sigma$, or a
 non-positive denominator) fails the call (naming the class,
 and for QD the state); it is never summed in as zero.
@@ -667,7 +667,7 @@ QD diagonal reads its RDMs, though not its orbitals.
   \draw[side] ([yshift=-2.5mm]rdms.east) -- (7.95, -5.65) |- node[edgelabel, pos=0.25, align=center]
     {own\\ RDMs} (diag.west);
 \end{tikzpicture}
-\caption{\code{Nevpt2Step::run} (\code{src/pipeline/nevpt2/nevpt2.cpp}).
+\caption{\code{Nevpt2Step::run} (\code{cpp-final:src/pipeline/nevpt2/nevpt2.cpp}).
 Left, every root's own orbitals and RDMs, for SC- and PC-NEVPT2. Right, the
 shared state-averaged orbitals for QD: the diagonal is walked once and hands
 its first-order wave functions (the kets) and its inputs to the pair calls, which build only
@@ -848,7 +848,7 @@ kept rank is locally constant and $K$ annihilates $S$'s dropped modes, which
 holds at an eigenstate for its null modes. With real modes dropped at the
 cut (\#853) it is validated at PSB3 against re-converged central differences
 to $\max(2\times$ the Richardson bar$,\ 3\sigma_E/h_{\min})$, and keeping
-those modes does not move it (\code{src/nevpt2/energy/README.md}). In the eigenbasis, with
+those modes does not move it (\code{cpp-final:src/nevpt2/energy/README.md}). In the eigenbasis, with
 $g_t = y_t/(\lambda + \Delta_t)$, each tuple gives $\bar y_t = -2c\,g_t$, a
 weight $w_t = c\,g_t$ and $\partial E/\partial\Delta_t = c\,g_t\cdot g_t$;
 accumulating $M = \sum_t g_t w_t^\T$ and $M_\Delta = \sum_t\Delta_t g_t w_t^\T$
@@ -987,7 +987,7 @@ $A_{pq} = (\eps_p - \eps_q) K_{pq}$ with $K_{pq}$ finite, so PC's $z^c$ has
 the limit $-K_{pq}/2$ where SC's grows as the inverse gap and is refused:
 this is Park's reason for preferring PC \cite{park2019}. Dropping PC's $z^c$
 there would be a step of $O(z)$ in the gradient, not $O(\text{gap})$
-(\#974; \code{src/nevpt2/gradient/README.md}, ``Degenerate pairs'').
+(\#974; \code{cpp-final:src/nevpt2/gradient/README.md}, ``Degenerate pairs'').
 
 \paragraph{The term $z^c$ adds.} $\Phi = \langle z^c, f\rangle$ with $D = 2$ on
 the core diagonal and $\gamma$ (or $\gamma^{\mathrm{SA}}$) on the active
@@ -1408,7 +1408,7 @@ Lagrangian). Each is read by the Hessian-vector product in a basis turned
 within the pair, where $\delta$ is a split of the diagonal: by $\pi/4$ it
 is $\delta$, by $\pi/8$ $(d + \delta)/\sqrt2$ with $d$ the pair's own split.
 No term divides by the gap; the turned basis is exact at a degenerate pair
-and $O(\mathrm{gap})$ off one (\code{src/hessian/README.md}, ``A
+and $O(\mathrm{gap})$ off one (\code{cpp-final:src/hessian/README.md}, ``A
 degenerate inactive pair''). A cluster of three or more such orbitals is
 not taken (Unsupported).
 
@@ -2332,7 +2332,7 @@ $\max|\theta|$, $\max|\kappa_{oo}|$, $\max|\zeta|$.}
 The near-intruder row is not hypothetical. At ethylene S$_0$, state~2's
 Sr class has its smallest $|\lambda + \Delta|$ at $9.6\times10^{-3}$ in
 aug-cc-pVDZ and at $1.9\times10^{-3}$ in aug-cc-pVTZ
-(\code{src/nevpt2/energy/README.md}, the negative-denominator table). At
+(\code{cpp-final:src/nevpt2/energy/README.md}, the negative-denominator table). At
 $1/d^3$ the second of those amplifies the finish's error by about
 $10^8$, against $10^5$ for the gradient. Higher roots in diffuse bases are
 the first place a QD Hessian stops being tractable even where it exists.
@@ -2602,7 +2602,7 @@ orbital energies meet, and the single-state construction carries over
 element by element. Term~(i) is $\partial^2 E[W]$ at fixed $W$, linear in
 the elements, so its pair terms are the single-state ones of $E[W]$: each
 read by \code{qd\_pc\_hessian\_product} at $W$ and $z = 0$ in the turned
-bases (\code{src/hessian/README.md}, ``At a degenerate inactive pair'':
+bases (\code{cpp-final:src/hessian/README.md}, ``At a degenerate inactive pair'':
 on the ammonia's state~1 every element within $0.15$ of the ladder's bar,
 the pairs' part $3\times10^3$ bars). Term~(ii) needs nothing new: it reads only the first derivatives
 $h_{PS} = \mathrm{d}\mathcal{H}^{\mathrm{eff}}_{PS}$, from the analytic
@@ -2737,7 +2737,7 @@ same chain (\#968) is Eq.~\eqref{eq:qd-hess} itself,
 eigenvalues, term~(ii)'s share, every gap of
 Table~\ref{tab:qd-divisions}), and a refusal is the step's error, naming
 the blocks. The references in
-\code{test/gtest/data/qd\_nevpt2\_hessian/} are this algorithm's over the
+\code{cpp-final:test/gtest/data/qd\_nevpt2\_hessian/} are this algorithm's over the
 same gradient (a fourth-order stencil at $h$, $h/2$, $h/4$; SC at
 $3.125\times10^{-4}$\,bohr and PC at $2.5\times10^{-3}$ on the skew H$_2$CO,
 since SC reaches its asymptotic range only at the smaller step), written by

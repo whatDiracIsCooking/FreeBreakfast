@@ -11,7 +11,7 @@ so a build never runs Python. Run this after bumping that submodule:
 is the packed `ssperi3`, tools/emit/packed_three_center_kernels.py's; the
 square `eri3` left it in #1725 and the metric, formed on the host, in
 #2027), so a bare run has nothing of rust/'s to regenerate. DIR is laid out
-as the C++ tree's src/integrals/ (tag `cpp-final`), and the limits are read
+as the C++ tree's cpp-final:src/integrals/, and the limits are read
 from the bridge headers under it, which the tool refuses to write without.
 `--family NAME`, which may be repeated, writes only the families named; the
 default writes both.
@@ -152,7 +152,7 @@ def main() -> int:
         "--out-root",
         type=Path,
         required=True,
-        help="the directory to write, laid out as the C++ tree's src/integrals/",
+        help="the directory to write, laid out as cpp-final:src/integrals/",
     )
     parser.add_argument(
         "--family",

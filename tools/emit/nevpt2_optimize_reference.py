@@ -11,7 +11,7 @@ nuclear gradient, so PySCF cannot find the minimum itself; and a minimum
 found by differencing re-converged energies would cost a numerical gradient
 per optimizer step. Instead OPTIMUM is the stationary point
 `[optimize]` over `[nevpt2_gradient]` converges to (bohr, as
-test/gtest/pipeline_optimize_gpu.cpp's
+cpp-final:test/gtest/pipeline_optimize_gpu.cpp's
 `WaterNevpt2ReachesAStationaryPointAtPyscfsEnergy` prints it), and this tool
 checks it independently, in PySCF:
 
@@ -38,7 +38,7 @@ rerun on the same PySCF and numpy is byte-identical:
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/nevpt2_optimize_reference.py
 
-writes test/gtest/data/nevpt2_gradient/nevpt2_optimize.json. Never
+writes cpp-final:test/gtest/data/nevpt2_gradient/nevpt2_optimize.json. Never
 hand-edited: a change to the optimizer that moves the optimum past the
 test's tolerance re-runs this with the new OPTIMUM.
 """

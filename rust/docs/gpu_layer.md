@@ -866,7 +866,7 @@ of the gates builds this project for its card's backend before it runs, so a
 broken device link fails there.
 
 Shared rather than static, because the static route is the harder one and
-the reason for it does not apply. `experimental/rust/s_overlap` links a static
+the reason for it does not apply. `cpp-final:experimental/rust/s_overlap` linked a static
 archive, and had to record CMake's whole link line with a probe executable
 and replay it from `build.rs`, because `/opt/spdlog`'s archive is not
 position-independent and nothing shared can carry it. A kernel library pulls

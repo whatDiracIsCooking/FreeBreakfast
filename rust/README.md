@@ -2,7 +2,7 @@
 
 Can free_breakfast's C++ layers be rebuilt in Rust, one at a time, over
 WarpWraps' C ABI (`wwr-sys`), keeping each one's contract? This Cargo
-workspace is that rebuild. Its directories mirror the C++ tree's `src/`,
+workspace is that rebuild. Its directories mirror the C++ tree's `cpp-final:src/`,
 and a directory is a crate of its own where the boundary has a reason,
 otherwise a module ([`testing.md`](docs/testing.md), "Selection: the
 workspace graph is the selection graph"): `core/host/` is the crate
@@ -16,8 +16,7 @@ here and in the crates is spelled as git spells a path at that tag:
 
 ## What it depends on
 
-Outside `rust/`, the tree reads six things, and nothing of the C++ tree's
-`src/` or `test/`:
+Outside `rust/`, the tree reads six things, and nothing of the C++ tree:
 
 - **`deps/WarpWraps`**: `wwr-sys`, its C ABI crate, and the sources
   `CMakeLists.txt` here builds `libwwr_capi_runtime_api.so` from.
@@ -38,11 +37,11 @@ The device code the crates call is forked into `rust/` (`device_headers/`,
 `recipes/kernels/`, `integrals/kernels/`) and built by `CMakeLists.txt`
 here, which configures nothing of the C++ tree
 ([`gpu_layer.md`](docs/gpu_layer.md), "What the port changes", "Build").
-The fork's cost: its hand-written device code, the launchers, the merge
-sort and the shared device headers, exists twice, once here and once in the
-C++ tree, and is kept in step by hand until the C++ side is retired. The
-emitted units are not a cost, since the one generator writes both trees:
-`rust/`'s by default, the C++ tree's under `--out-root`.
+The fork's origin: its hand-written device code, the launchers, the merge
+sort and the shared device headers, was the C++ tree's, which is retired
+(tag `cpp-final`). The emitted units come from the one generator, which
+writes `rust/`'s trees by default and the C++ tree's layout under
+`--out-root`.
 The devtools scripts that drive the gates and the bindings
 (`devtools/test.py`, `devtools/rust-bindings.py`) are tooling around the
 tree, not inputs to its build.
@@ -186,14 +185,14 @@ CMake step at all. Its crates are not listed by hand: `devtools/test.py pr
 --only cargo`, from the repository root, finds them in the graph and runs
 them (below).
 
-`CMakeLists.txt` here is a CMake project of its own, which the root
-`CMakeLists.txt` does not add: it configures `deps/WarpWraps` alone (its
+`CMakeLists.txt` here is a CMake project of its own, and the tree's only
+one: it configures `deps/WarpWraps` alone (its
 tests, examples and install rules off, its collectives on) and builds
 `wwr.capi.runtime_api`, `wwr.capi.blas`, `wwr.capi.solver` and
 `wwr.capi.ccl`, which needs NCCL on CUDA and RCCL on HIP to configure,
 so building what the crates link configures nothing of the C++ tree. Its
 presets are `cuda` and `hip`, into `build-cuda/` and `build-hip/` here,
-with the root's sm_80 floor checked. It also builds the kernel shared
+with WarpWraps' sm_80 floor checked. It also builds the kernel shared
 objects, one per module from sources forked into `rust/` (nothing of the
 C++ tree is compiled or included): `libfb_recipes_kernels.so`, from
 `recipes/kernels/` and the trimmed device headers in `device_headers/`, at

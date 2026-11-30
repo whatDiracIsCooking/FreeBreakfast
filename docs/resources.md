@@ -6,12 +6,12 @@ mechanisms that hold the tree to it. Each section says what exists **today**
 and what is still **aspiration**, so a design can tell which of its answers
 the tree will enforce and which stay prose for now. The mechanisms
 themselves are documented where they live:
-[`core/resources`](../src/core/resources/README.md) (the node, its devices
-and the executor), [`core/footprint`](../src/core/footprint/README.md) (the
-vocabulary of memory), [`pipeline/footprint`](../src/pipeline/footprint/README.md)
-(the plan fold), [`pipeline/step`](../src/pipeline/step/README.md) (where a
-step runs) and [`pipeline/pipeline`](../src/pipeline/pipeline/README.md) (the
-scheduling). `src/pipeline/README.md` "Memory caps" is pre-flight end to end.
+`core/resources` (`cpp-final:src/core/resources/README.md`) (the node, its devices
+and the executor), `core/footprint` (`cpp-final:src/core/footprint/README.md`) (the
+vocabulary of memory), `pipeline/footprint` (`cpp-final:src/pipeline/footprint/README.md`)
+(the plan fold), `pipeline/step` (`cpp-final:src/pipeline/step/README.md`) (where a
+step runs) and `pipeline/pipeline` (`cpp-final:src/pipeline/pipeline/README.md`) (the
+scheduling). `cpp-final:src/pipeline/README.md` "Memory caps" is pre-flight end to end.
 
 ## The five questions
 
@@ -124,7 +124,7 @@ Both caps live in a config's `[memory]` table and are optional. Without
 either, pre-flight still sizes the workspaces and refuses a plan whose
 workspace alone passes the device; with either, the fold runs, and a step
 whose footprint is empty where it should not be is refused rather than
-counted as zero (`src/pipeline/README.md` "Memory caps" says which steps a
+counted as zero (`cpp-final:src/pipeline/README.md` "Memory caps" says which steps a
 cap still refuses).
 
 An **adaptive routine**, one that picks a tile, batch or width from free
@@ -218,7 +218,7 @@ Shared:    res.stream(), the BLAS handle; the executor for the subflow.
 Fork/join: the subflow, joined before the first launch; no streams of its own.
 ```
 
-The test that holds it is the one `test/gtest/pipeline_step_footprint_gpu.cpp`
+The test that holds it is the one `cpp-final:test/gtest/pipeline_step_footprint_gpu.cpp`
 sets the pattern for: the step run once on a fresh `DeviceResources` whose
 workspaces are the footprint's, its `workspace_high_water()` then exactly the
 footprint's workspace, and its pool's high-water against the rest. A design
@@ -227,7 +227,7 @@ whose figures cannot be tested that way says why, and what it tests instead.
 ## What this document is not
 
 It is not the memory model, which is `core/footprint`'s README, and not the
-pre-flight, which is `src/pipeline/README.md` "Memory caps". It is the list
+pre-flight, which is `cpp-final:src/pipeline/README.md` "Memory caps". It is the list
 of questions those answer, and the honest record of which they do not yet.
 When an aspiration above lands, move it to the **Today** half of its section
 and point at the README that now holds it.

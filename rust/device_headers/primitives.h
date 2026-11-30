@@ -45,8 +45,8 @@ namespace free_breakfast::math {
 /// Assumes non-negative operands; undefined for @p b == 0. The quotient plus
 /// one for a remainder, rather than the C++ tree's (a + b - 1) / b: the same
 /// value wherever that one does not overflow, and none near the top of T's
-/// range. It also keeps devtools/check-ceil-div.py, which exempts the C++
-/// tree's copy alone, meaning what it says here.
+/// range. It also keeps devtools/check-ceil-div.py, which exempts no file,
+/// meaning what it says here.
 template <std::integral T>
 [[nodiscard]] FBF_HOST_DEVICE constexpr T idivup(const T a, const T b) {
   return static_cast<T>(a / b + (a % b != 0 ? 1 : 0));

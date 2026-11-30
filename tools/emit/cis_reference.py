@@ -42,14 +42,14 @@ degenerate to 1e-6 hartree, each with its energies and its summed oscillator
 strength, which is invariant. A recorded list of roots always ends at a group
 boundary, so "the lowest five" can carry six.
 
-Arrays are .npy, '<f8' in Fortran order, the layout `src/io/npy` reads. BLAS
+Arrays are .npy, '<f8' in Fortran order, the layout `cpp-final:src/io/npy` reads. BLAS
 and OpenMP are pinned to one thread, and nothing run-dependent (date, host,
 timing) is written, so a rerun regenerates every file byte for byte.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/cis_reference.py
 
-writes test/gtest/data/cis/. Re-run it to regenerate; the files are never
+writes cpp-final:test/gtest/data/cis/. Re-run it to regenerate; the files are never
 hand-edited.
 """
 
@@ -163,7 +163,7 @@ RIS_THETA = 0.2
 RIS_J_MAX_L = 1
 RIS_K_MAX_L = 0
 # The Ghosh (GB) radii in Angstrom of the elements the RIS cases carry:
-# src/cis/ris_basis's kGhoshRadii (gpu4pyscf's parameter.py `radii`), and its
+# cpp-final:src/cis/ris_basis's kGhoshRadii (gpu4pyscf's parameter.py `radii`), and its
 # kBohrPerAngstrom (CODATA 2018).
 GHOSH_RADII = {"H": 0.5292, "C": 0.6513, "O": 0.4652}
 BOHR_PER_ANGSTROM = 1.0 / 0.529177210903

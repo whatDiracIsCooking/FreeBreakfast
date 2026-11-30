@@ -46,8 +46,9 @@ block2's SC on the same state must equal PySCF's per class to BLOCK2_SC, so
 block2 sees the state the SC classes were recorded on; PC Sijrs, which has no
 active index, must equal SC Sijrs to BLOCK2_SC. There is no gap gate: the
 C++ step cuts its metric at pc_cut(d) and needs no gap there, since the real
-modes that may run through the cut carry no energy (src/nevpt2/energy/README.md,
-"PC-NEVPT2", #853); block2's own solves are its lstsq.
+modes that may run through the cut carry no energy
+(cpp-final:src/nevpt2/energy/README.md, "PC-NEVPT2", #853); block2's own
+solves are its lstsq.
 PC is invariant to the active rotation as SC is (each class's metric and
 Dyall matrix move by one congruence), and the tool checks that too: block2's
 PC again on the root's natural orbitals, to INVARIANCE.
@@ -63,7 +64,7 @@ byte-identical:
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/nevpt2_reference.py
 
-writes test/gtest/data/nevpt2/nevpt2_df.json. Never hand-edited.
+writes cpp-final:test/gtest/data/nevpt2/nevpt2_df.json. Never hand-edited.
 
 **Frozen core** (#859), with `--frozen-core`: the cases of FROZEN_CASES
 polished and gated exactly as above, then each root's SC- and PC-NEVPT2
@@ -86,7 +87,7 @@ invariance to INVARIANCE as above:
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/nevpt2_reference.py --frozen-core
 
-writes test/gtest/data/nevpt2/nevpt2_df_frozen_core.json, and leaves
+writes cpp-final:test/gtest/data/nevpt2/nevpt2_df_frozen_core.json, and leaves
 nevpt2_df.json alone.
 """
 
@@ -175,7 +176,7 @@ BLOCK2_SC = 1e-10
 # below pc_cut(d) of its largest are null, the larger of PC_TAU and PC_NOISE
 # eps sqrt(d). Every mode round-off or the RDMs decide has measured at or
 # below 7.4 eps sqrt(d), so the cut sits at least 13 times above it; there is
-# no gap rule (src/nevpt2/energy/README.md, "PC-NEVPT2", #853).
+# no gap rule (cpp-final:src/nevpt2/energy/README.md, "PC-NEVPT2", #853).
 PC_TAU = 1e-13
 PC_NOISE = 100.0
 

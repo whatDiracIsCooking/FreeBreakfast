@@ -3,11 +3,11 @@
 //! names which ones to link.
 //!
 //! The directory is looked for under FB_RUST_BUILD_DIR, the CMake build
-//! directory, if set, else under build-experimental at the checkout's root.
+//! directory, if set, else under rust/build-cuda.
 //! wwr-sys also reads WWR_CAPI_LIB_DIR, but the rpath it emits applies to its
 //! own targets only, so this crate's binaries and tests carry their own.
-//! A crate depending on this one (rust/s_overlap) gets the search path but not
-//! the rpath, and emits its own from the same capi_dir.rs.
+//! A crate depending on this one gets the search path but not the rpath, and
+//! would emit its own from the same capi_dir.rs.
 
 include!("capi_dir.rs");
 

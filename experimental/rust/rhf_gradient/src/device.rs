@@ -1,5 +1,5 @@
 //! The device half of the gradient: everything that reads the fit, on one
-//! GPU. `src/gradient/df_rhf.cpp`'s two-electron part, step for step:
+//! GPU. `cpp-final:src/gradient/df_rhf.cpp`'s two-electron part, step for step:
 //!
 //! B and Γ go through the card an aux batch at a time, a run of whole aux
 //! shells (the J/K pass's shape, `fb-integrals`' `build_jk`): what is held

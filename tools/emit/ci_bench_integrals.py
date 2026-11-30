@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Write the active-space Hamiltonians bench/ci_sigma_precision times ci_solve over.
+"""Write the active-space Hamiltonians the C++ tree's bench times ci_solve over
+(cpp-final:bench/ci_sigma_precision).
 
 N2 in cc-pVDZ at its equilibrium bond (1.0977 A) and stretched to 2.0 A, the
 second strongly multireference, each with a CAS(10,10) and a CAS(12,12) over
 PySCF's closed-shell RHF orbitals, the lowest-energy ones above the frozen
 core. As in fci_reference.py: E_core and h_eff from `get_h1eff`, (tu|vw)
 from `get_h2eff` restored to n^4, chemists' order, row-major, in that file's
-`cases` schema, so the bench reads either file. Nothing is solved here; the
+`cases` schema, so the C++ bench reads either file. Nothing is solved here; the
 bench compares its solves with each other, not with PySCF.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\

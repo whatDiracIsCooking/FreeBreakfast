@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write the degenerate-inactive-pair references of the analytic PC-NEVPT2
 Hessian (#1268) and of the PC-QD-NEVPT2 state Hessian (#1277):
-test/gtest/data/pc_nevpt2_degenerate/<case>.json.
+cpp-final:test/gtest/data/pc_nevpt2_degenerate/<case>.json.
 
 Each case is this tree's own numerical `[hessian]` (method "numerical", the
 h, h/2, h/4 ladder of central differences of the analytic PC gradient, the
@@ -63,7 +63,7 @@ import tempfile
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 OUT = ROOT / "test" / "gtest" / "data" / "pc_nevpt2_degenerate"
-# The tree's kAngstromPerBohr (src/core/constants/constants.h).
+# The tree's kAngstromPerBohr (cpp-final:src/core/constants/constants.h).
 ANGSTROM_PER_BOHR = 0.529177210903
 
 

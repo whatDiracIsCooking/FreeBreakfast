@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Write the transition goldens `nevpt2::rdms`' bra/ket overload is tested
 against: PySCF's dm1, dm2, dm3, f3ca and f3ac between two different CI
-vectors, test/gtest/data/nevpt2_transition/<case>/<array>.npy.
+vectors, cpp-final:test/gtest/data/nevpt2_transition/<case>/<array>.npy.
 
 Each case takes its active (tu|vw) from a committed SC-NEVPT2 golden
-(test/gtest/data/nevpt2/<source>/h2e.npy, written by nevpt2_golden.py),
+(cpp-final:test/gtest/data/nevpt2/<source>/h2e.npy, written by nevpt2_golden.py),
 optionally a block of its orbitals, and two different CI vectors: the
 source's own CI vector where the electron count is the source's, otherwise
 seeded uniform random ones, each normalised. Random vectors carry no spin
@@ -35,14 +35,14 @@ Before writing a case it checks, and on any miss writes nothing:
   `cistring.gen_linkstr_index`), to CHECK_TOL of each max;
 - that make_dm123(bra, ket)'s dm1, dm2 and dm3 are make_dm1234's.
 
-Every array is a '<f8' Fortran-order .npy (the layout `src/io/npy` reads;
+Every array is a '<f8' Fortran-order .npy (the layout `cpp-final:src/io/npy` reads;
 `np.load` gives back the same logical, C-indexed tensor). BLAS and OpenMP
 are pinned to one thread, so a rerun regenerates every file byte for byte.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/nevpt2_transition_golden.py
 
-writes test/gtest/data/nevpt2_transition/. Re-run it to regenerate; the
+writes cpp-final:test/gtest/data/nevpt2_transition/. Re-run it to regenerate; the
 files are never hand-edited.
 """
 

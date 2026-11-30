@@ -70,18 +70,6 @@ def test_reports_line_and_column() -> None:
     assert check.find_violations("// header\n  long n;\n") == [(2, 3, "long")]
 
 
-def test_exempt_file_is_skipped(tmp_path: Path, monkeypatch, capsys) -> None:
-    monkeypatch.chdir(tmp_path)
-    exempt = Path("src/core/types/vec.h")
-    exempt.parent.mkdir(parents=True)
-    exempt.write_text("template <> struct vector_type<int, 2> {};\n")
-    other = Path("other.h")
-    other.write_text("int x;\n")
-    assert check.main([str(exempt)]) == 0
-    assert check.main([str(other)]) == 1
-    assert "other.h:1:1: `int`" in capsys.readouterr().out
-
-
 def test_generated_kernel_is_skipped(tmp_path: Path) -> None:
     generated = tmp_path / "s_00.cu"
     generated.write_text(

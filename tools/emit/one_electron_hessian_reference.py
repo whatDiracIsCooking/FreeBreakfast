@@ -33,7 +33,7 @@ rule. BLAS and OpenMP are pinned to one thread, and nothing run-dependent
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/one_electron_hessian_reference.py
 
-writes test/gtest/data/hessian/one_electron.json. Re-run it to regenerate; the
+writes cpp-final:test/gtest/data/hessian/one_electron.json. Re-run it to regenerate; the
 file is never hand-edited.
 """
 

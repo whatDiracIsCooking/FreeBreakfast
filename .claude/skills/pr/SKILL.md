@@ -35,12 +35,10 @@ Before pushing, look at what the diff touches and whether this repo guards it:
   threshold produces a green run — that is exactly why it needs a human.
 - the **reference chain** (whatever independently checks correctness here) is
   not something to adjust to make a test pass.
-- **`src/core/`'s vocabulary is not re-derived.** Grep the diff's added lines
-  for a constant that only renames a core one (`= kFourWarps;`,
-  `= kWarpSize;`), and use the core name instead; see `docs/style.md` "Launch
-  shape and integer rounding". The commit hook `ceil-div` already catches a
-  hand-written `(n + b - 1) / b`. It does not catch an alias, because some
-  derived constants have a meaning of their own, so that call is yours.
+- **The kernel sources' shared vocabulary is not re-derived.** In device
+  code, a constant that only renames one in `rust/device_headers/` uses that
+  name instead; see `docs/style.md` "Launch shape and integer rounding". The
+  commit hook `ceil-div` already catches a hand-written `(n + b - 1) / b`.
 
 A repo with none of these has nothing to do in this step.
 
@@ -52,8 +50,7 @@ git push -u origin <branch>
 
 - Every push runs the push gate, `devtools/test.py push`: the fast pytest set
   when the push touches a `.py`, the cargo half when it touches `rust/`. The
-  C++ tree under `src/` is tested by nothing on main (its gates live at the
-  `cpp-final` tag). A successful push therefore *implies* the gate passed
+  C++ tree is not on main (its gates live at the `cpp-final` tag). A successful push therefore *implies* the gate passed
   (read its `test.py push PASS` line, and tier 4's skip list: a cargo half
   that skipped itself says so). Do not bypass with `--no-verify`.
 - If the worktree's git dir has gone missing (`fatal: not a git repository:

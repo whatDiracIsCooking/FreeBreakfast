@@ -2,14 +2,13 @@
 
 The basis sets compiled into the `free-breakfast` binary, as
 [Basis Set Exchange](https://www.basissetexchange.org/) (BSE) JSON — the one
-on-disk basis format this tree reads (`src/io/basis`).
+on-disk basis format this tree reads (`rust/io/basis`, `fb-io-basis`).
 
 These files are **input to the build**, not data installed beside the
-executable: `src/io/basis/CMakeLists.txt` wraps each one verbatim in a raw
-string literal in a generated module implementation unit, and
-`resolve_basis("sto-3g")` parses it out of the binary. The reasoning is in
-`src/io/basis/builtin_basis.cpp.in`; the short version is that this project
-installs nothing of its own, so a runtime data directory would mean inventing
+executable: `fb-io-basis` `include_str!`s each one verbatim into its table
+`BUILTIN`, and `resolve_basis("sto-3g")` parses it out of the binary. The
+reasoning was the C++ tree's (`cpp-final:src/io/basis/builtin_basis.cpp.in`);
+the short version is that this project installs nothing of its own, so a runtime data directory would mean inventing
 an install rule and a search path, and a name that resolves inside the binary
 cannot be misplaced. Adding a set is a rebuild — and `resolve_basis` also
 takes a plain file path, so a basis this build does not carry needs no rebuild
@@ -74,7 +73,7 @@ else through Kr is present.
 
 BSE defines 6-31G through Kr, but from K (Z = 19) up its two d shells are
 tagged `gto_cartesian`, and this tree is spherical-only: every `ShellStamp`
-means `2l+1` real solid harmonics, and `src/io/basis` rejects
+means `2l+1` real solid harmonics, and `fb-io-basis` rejects
 `gto_cartesian` at any l by design. `parse_basis` walks the whole document,
 so one Cartesian shell anywhere makes the entire file unreadable — not just
 the element that carries it.
@@ -147,12 +146,14 @@ After a PySCF bump, re-run the tool. If the diff is not empty, regenerate
    at l ≤ 1. A Cartesian set can be relabelled with
    `tools/basis/cartesian_to_spherical.py`, but that makes it a different
    basis (see 6-31G above): decide that, and say so here, rather than doing
-   it to get a file to parse. `test/io/basis_host.cpp`'s
-   `IoBasisBuiltins.EveryCompiledInSetParsesAndCoversItsElements` catches it,
-   which is the point of that case.
-3. Reconfigure. The glob is `CONFIGURE_DEPENDS`, so a new file is picked up on
-   the next build without a manual `cmake` invocation.
+   it to get a file to parse. `fb-io-basis`'s
+   `every_compiled_in_set_parses_and_covers_its_elements` catches it, which
+   is the point of that case.
+3. Add it to `fb-io-basis`'s table `BUILTIN` (`rust/io/basis/src/lib.rs`), an
+   `include_str!` of the file; `the_table_is_data_basis` fails until the
+   table and the directory agree.
 4. **Regenerate `data/sad/`** (its README has the commands), so the new set's
    SAD guess is baked rather than computed on every run. The same goes for
    re-downloading a set: the stamps were computed over the old shells, and
-   `test/io/sad_host.cpp` fails until they are regenerated.
+   `fb-io-sad`'s `baked_matches_computed_for_hco` fails until they are
+   regenerated.

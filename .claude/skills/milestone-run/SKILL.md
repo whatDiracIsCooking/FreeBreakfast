@@ -383,8 +383,8 @@ Rules:
 - You own these files and ONLY these: <the agent's partition>. Siblings are
   working in parallel, and a generated kernel has no clean 3-way merge — if
   you need to change a file outside your partition, reply "STUCK: <what>"
-  instead. A golden-data row in test/gtest/data/README.md belongs to the agent
-  that adds the data. If asked to rebase, REGENERATE emitted kernels rather
+  instead. A golden-data row in a crate's tests/data/README.md belongs to the
+  agent that adds the data. If asked to rebase, REGENERATE emitted kernels rather
   than hand-merging their text.
 - Rebase onto origin/main right before you push, and do NOT rerun the full
   gate after that rebase: the push gate's cargo half covers the rebased

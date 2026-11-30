@@ -26,8 +26,8 @@ u's), and is the element itself where both sets are single orbitals.
 
     uv run --group tools tools/emit/active_integrals_reference.py
 
-writes test/gtest/data/active_space/active_space.json. Re-run it to regenerate;
-the file is never hand-edited.
+writes cpp-final:test/gtest/data/active_space/active_space.json. Re-run it
+to regenerate; the file is never hand-edited.
 """
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The search for SC-QD-NEVPT2's unequal-weight C1 SA3 Hessian reference
-(#1060): test/gtest/data/qd_nevpt2_hessian/qd_weight_search.json.
+(#1060): cpp-final:test/gtest/data/qd_nevpt2_hessian/qd_weight_search.json.
 
 `h2co_skew_ccpvdz_sa3_weighted` (0.4/0.4/0.2) has no SC Hessian reference:
 its SC ladder does not settle at any step the floor resolves (the data
@@ -30,7 +30,7 @@ Needs the `tools` dependency group (PySCF):
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/nevpt2_hessian/qd_weight_search.py
 
-writes test/gtest/data/qd_nevpt2_hessian/qd_weight_search.json. One BLAS
+writes cpp-final:test/gtest/data/qd_nevpt2_hessian/qd_weight_search.json. One BLAS
 thread, so a rerun is byte-identical. Never hand-edited.
 """
 

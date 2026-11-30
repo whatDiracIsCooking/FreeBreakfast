@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write the references the `[irc]` tests read (#1269).
 
-Two files under test/gtest/data/irc/, both over this tree's own data/basis
+Two files under cpp-final:test/gtest/data/irc/, both over this tree's own data/basis
 (and data/aux_basis) files handed to PySCF as explicit shells:
 
 **hcn_rhf.json: an independent IRC.** HCN <-> HNC at RHF/STO-3G, exact

@@ -4,7 +4,7 @@
 The case is `df_reference.py`'s `h2o_ccpvdz` integrals case, skew H2O in
 cc-pVDZ / cc-pVDZ-JKFIT over this tree's own `data/basis` and
 `data/aux_basis` files: its (P|Q) and (mn|P) are already in
-`test/gtest/data/density_fitting/`, so a test fits B from those, and this tool
+`cpp-final:test/gtest/data/density_fitting/`, so a test fits B from those, and this tool
 refuses to write unless it recomputes them exactly. Over that molecule:
 
 - PySCF's DF-RHF (`conv_tol` 1e-12) orbitals C and orbital energies.
@@ -27,14 +27,14 @@ refuses to write unless it recomputes them exactly. Over that molecule:
 Every right-hand side and solution is (n_vir, n_occ, ncol) in Fortran order,
 element (a, i, x) at a + n_vir (i + n_occ x): the [n_vir n_occ] x ncol
 column-major block `response::cphf` takes. Arrays are '<f8' Fortran-order
-.npy, the layout `src/io/npy` reads; the manifest `cphf.json` names them. BLAS
+.npy, the layout `cpp-final:src/io/npy` reads; the manifest `cphf.json` names them. BLAS
 and OpenMP are pinned to one thread and nothing run-dependent is written, so a
 rerun is byte-identical.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/cphf_reference.py
 
-writes test/gtest/data/cphf/. Re-run it to regenerate (after
+writes cpp-final:test/gtest/data/cphf/. Re-run it to regenerate (after
 `df_reference.py`, whose integrals it reads); the files are never hand-edited.
 """
 
