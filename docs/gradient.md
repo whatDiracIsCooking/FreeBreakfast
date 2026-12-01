@@ -187,12 +187,15 @@ beside the one before's compute, did not pay: gly10 took 20.6 s in 10
 batches with two rooms against 20.4 s in 6 with one, since both passes are
 bound by the GPU's compute and the second room halves the batch width.
 
-The landed calculation, `calculation = "gradient"` at its defaults, for
-comparison:
+The landed calculation, `calculation = "gradient"` with `[eri]` and
+`[scf]` at their defaults, on one RTX A6000 (`devices = [0]`), one run,
+for comparison. The gradient is `df_gradient` and `gradient` together;
+`one_electron_gradient` runs beside `df_gradient` on the host. The SCF
+took 19 iterations, the screen at its default 1e-12.
 
 | Molecule | Card | SCF | Gradient | Batches |
 |---|---|---|---|---|
-| gly10 (73 atoms) | RTX A6000 | **PLACEHOLDER** | **PLACEHOLDER: the landed gly10 timing, not yet measured** | **PLACEHOLDER** |
+| gly10 (73 atoms) | RTX A6000 | 41.9 s | 11.3 s, the one-electron 1.6 s beside it | ≤ 62 rows (~59) |
 
 ## The screen
 
