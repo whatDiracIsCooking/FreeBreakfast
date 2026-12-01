@@ -1,0 +1,502 @@
+//! `EriManager::build_jk` over as many densities as its ERI buffer holds
+//! (tier 4), on a skew water (no symmetry to hide a sign) in cc-pVDZ /
+//! cc-pVDZ-JKFIT, unscreened, at six fixed symmetric densities of mixed
+//! sign. Each run is a plan of two steps, as the steps run them: one that
+//! builds the manager's B from the host's metric, for a pass of one
+//! density as a closed shell's SCF makes it, and a probe that reads the
+//! manager and makes the passes.
+//!
+//! - **One pass of six against six passes of one.** Every density's J and
+//!   K from one pass over all six against the pass of that density alone,
+//!   within 1e-11 of the largest element: the same rows of B contracted
+//!   with the same density, but the six-density pass runs at the
+//!   narrower aux batch that fits beside them, so its aux sum is cut and
+//!   reassociated in another order, `√N ε` of it.
+//! - **At the least `[eri] mem_per_gpu` that holds the pass** (forced
+//!   narrow aux batches), by bisection over
+//!   [`EriManager::jk_densities`]: the six-density pass there against the
+//!   six single passes at the default limit, within 1e-11; and a pass of
+//!   one density more than the plan's question allows is refused
+//!   `Unsupported`, naming the key, before anything is enqueued.
+//! - **On two logical GPUs of one card**: the six-density pass at the
+//!   default limit against the same on one GPU, within 1e-11: each GPU's
+//!   share of the rows, the fragments summed on the host.
+
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
+)]
+
+use std::sync::Arc;
+
+use fb_basis::BasisSet;
+use fb_basis::molecule::Molecule;
+use fb_basis::molecule::atom::{Atom, Element};
+use fb_core::error_handling::{Error, ErrorKind, Result, Status};
+use fb_core::types::Double3;
+use fb_core_gpu::budget::{
+    Backing, Budget, Caps, DeviceBuf, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+};
+use fb_core_gpu::device::{part, part_mut};
+use fb_core_gpu::flow::{
+    Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
+};
+use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum};
+
+/// The densities of the many-density pass.
+const K: usize = 6;
+/// The bar of every comparison, relative to the largest element.
+const BAR: f64 = 1e-11;
+
+/// What a plan's probe makes.
+#[derive(Clone, Copy, PartialEq)]
+enum Job {
+    /// One pass over all `K` densities.
+    Many,
+    /// One pass of each density alone.
+    Singles,
+}
+
+/// What every step of a plan reads.
+struct Shared {
+    basis: BasisSet,
+    aux: BasisSet,
+    dims: EriDims,
+    /// The metric (P|Q), square, column-major.
+    metric: Vec<f64>,
+    /// `[eri] mem_per_gpu`, unset the default.
+    mem_per_gpu: Option<u64>,
+    job: Job,
+    /// Whether the probe also makes a pass of one density more than the
+    /// plan's question allows, which is refused.
+    refuse: bool,
+}
+
+struct Run {
+    ledger: Ledger,
+    locks: Locks,
+    shared: Shared,
+    eri: Slot<Eri>,
+    probe: Slot<ProbeOutput>,
+}
+
+impl Bus for Run {
+    type Shared = Shared;
+    fn shared(&self) -> &Shared {
+        &self.shared
+    }
+    fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+    fn locks(&self) -> &Locks {
+        &self.locks
+    }
+}
+
+/// The manager and the metric it is built from, on every GPU.
+struct Eri {
+    manager: EriManager,
+    metric: Vec<DeviceBuf<f64>>,
+    staging: Option<PinnedBuf<f64>>,
+}
+
+/// The manager's lock and every GPU's, which a builder and a reader of it
+/// declare.
+fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
+    budget.locks(
+        std::iter::once(LockId::Manager(ManagerId::Eri)).chain((0..budget.gpus()).map(LockId::Gpu)),
+    );
+}
+
+#[derive(Clone, Copy)]
+struct EriS;
+
+impl Step<Run> for EriS {
+    const NAME: &'static str = "eri";
+    const STREAMS: usize = 2;
+    type Output = Eri;
+    type Reads = ();
+
+    fn slot(bus: &Run) -> &Slot<Eri> {
+        &bus.eri
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Eri> {
+        let q = s.dims.n_aux;
+        let manager = EriManager::new(&s.dims, 1, 2, s.mem_per_gpu, 0.0, (0, 0), budget);
+        lock_eri_and_every_gpu(budget);
+        Ok(Eri {
+            manager,
+            metric: (0..budget.gpus())
+                .map(|g| budget.device(g, q * q))
+                .collect(),
+            staging: Some(budget.pinned(0, q * q)),
+        })
+    }
+
+    fn run(
+        out: &mut Eri,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let mut staging = out.staging.take().expect("the staging is home");
+        staging.copy_from_slice(&s.metric);
+        for (g, metric) in out.metric.iter_mut().enumerate() {
+            staging = held.gpu(g).stream().upload(metric, staging)?.sync()?;
+        }
+        out.staging = Some(staging);
+        out.manager.build(
+            &s.dims,
+            (&s.basis, &s.aux),
+            &out.metric,
+            held,
+            streams,
+            scratch,
+        )
+    }
+}
+
+/// The probe's buffers on gpu0 and what it leaves on the host.
+struct ProbeOutput {
+    /// The densities: `K`, or one more than the plan's question allows
+    /// when the probe makes the refused pass.
+    d: Vec<DeviceBuf<f64>>,
+    /// Each density's J and K, in turn.
+    jk: Vec<DeviceBuf<f64>>,
+    h_n2: Option<PinnedBuf<f64>>,
+    /// Each density's J and K on the host.
+    found: Vec<Vec<f64>>,
+    /// The manager's J/K width, and the aux width of a pass of `K`.
+    jk_width: usize,
+    pass_width: Option<usize>,
+    /// The refused pass's error.
+    refused: Option<Error>,
+}
+
+/// Density `i`, `n × n`, symmetric, of mixed sign.
+fn density(n: usize, i: usize) -> Vec<f64> {
+    (0..n * n)
+        .map(|at| {
+            let (m, nn) = (at % n, at / n);
+            let (lo, hi) = (m.min(nn), m.max(nn));
+            let h = (i * 104_729 + lo * 7919 + hi * 6151) % 1013;
+            (h as f64 / 1013.0 - 0.5) * 0.4
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy)]
+struct Probe;
+
+impl Step<Run> for Probe {
+    const NAME: &'static str = "probe";
+    type Output = ProbeOutput;
+    type Reads = (EriS,);
+
+    fn slot(bus: &Run) -> &Slot<ProbeOutput> {
+        &bus.probe
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<ProbeOutput> {
+        let n2 = s.dims.n_ao * s.dims.n_ao;
+        let count = if s.refuse {
+            1 + EriManager::jk_densities(&s.dims, (1, 2), s.mem_per_gpu, (0, 0), budget.gpus())
+        } else {
+            K
+        };
+        lock_eri_and_every_gpu(budget);
+        Ok(ProbeOutput {
+            d: (0..count.max(K)).map(|_| budget.device(0, n2)).collect(),
+            jk: (0..2 * K).map(|_| budget.device(0, n2)).collect(),
+            h_n2: Some(budget.pinned(0, n2)),
+            found: Vec::new(),
+            jk_width: 0,
+            pass_width: None,
+            refused: None,
+        })
+    }
+
+    fn run(
+        out: &mut ProbeOutput,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let n = s.dims.n_ao;
+        let n2 = n * n;
+        for (i, d) in out.d.iter_mut().enumerate() {
+            let mut h = out.h_n2.take().expect("the staging is home");
+            h.copy_from_slice(&density(n, i));
+            out.h_n2 = Some(held.gpu(0).stream().upload(d, h)?.sync()?);
+        }
+        let eri = &view.read(EriS).manager;
+        out.jk_width = eri.jk_width();
+        out.pass_width = eri.pass_width(&s.dims, K);
+        if s.refuse {
+            let all: Vec<_> = out
+                .d
+                .iter()
+                .map(|d| Density::Dense(part(d, 0, n2)))
+                .collect();
+            let w = vec![0.0; all.len()];
+            let mut j = w.clone();
+            j[0] = 1.0;
+            let refused = eri.build_jk(
+                &s.dims,
+                &s.basis,
+                held,
+                &all,
+                &mut [JkSum {
+                    j: &j,
+                    k: &w,
+                    into: part_mut(&mut out.jk[0], 0, n2),
+                }],
+                None,
+            );
+            out.refused = refused.err();
+        }
+        // Each sum one density's J or K alone, weights of the whole pass.
+        let ones = |of: &[usize], at: usize| -> Vec<f64> {
+            of.iter()
+                .map(|&i| if i == at { 1.0 } else { 0.0 })
+                .collect()
+        };
+        let passes: Vec<Vec<usize>> = match s.job {
+            Job::Many => vec![(0..K).collect()],
+            Job::Singles => (0..K).map(|i| vec![i]).collect(),
+        };
+        for of in &passes {
+            let d: Vec<_> = of
+                .iter()
+                .map(|&i| Density::Dense(part(&out.d[i], 0, n2)))
+                .collect();
+            let weights: Vec<(Vec<f64>, Vec<f64>)> = of
+                .iter()
+                .flat_map(|&i| {
+                    let (one, zero) = (ones(of, i), vec![0.0; of.len()]);
+                    [(one.clone(), zero.clone()), (zero, one)]
+                })
+                .collect();
+            let mut targets: Vec<_> = out
+                .jk
+                .iter_mut()
+                .enumerate()
+                .filter(|(t, _)| of.contains(&(t / 2)))
+                .map(|(_, b)| b)
+                .collect();
+            let mut sums: Vec<_> = (targets.iter_mut())
+                .zip(&weights)
+                .map(|(b, (j, k))| JkSum {
+                    j,
+                    k,
+                    into: part_mut(&mut **b, 0, n2),
+                })
+                .collect();
+            eri.build_jk(&s.dims, &s.basis, held, &d, &mut sums, None)?;
+        }
+        for b in &out.jk {
+            let h = out.h_n2.take().expect("the staging is home");
+            let h = held.gpu(0).stream().download(h, b)?.sync()?;
+            out.found.push(h.to_vec());
+            out.h_n2 = Some(h);
+        }
+        Ok(())
+    }
+}
+
+/// A water with no symmetry, bohr: `fb-integrals-host`'s gradients' own.
+fn water() -> Molecule {
+    let at = |element, [x, y, z]: [f64; 3]| Atom {
+        position: Double3 { x, y, z },
+        element,
+    };
+    Molecule::new(
+        Vec::from([
+            at(Element::O, [0.0, 0.0, 0.0]),
+            at(Element::H, [1.43, 0.21, -1.07]),
+            at(Element::H, [-1.38, 0.35, -1.12]),
+        ]),
+        0,
+        1,
+    )
+}
+
+/// The orbital and fitting bases of the water.
+fn bases() -> (BasisSet, BasisSet) {
+    let m = water();
+    let basis = fb_io::basis::resolve_basis("cc-pvdz")
+        .unwrap()
+        .primitive_normalized()
+        .place(&m)
+        .unwrap();
+    let aux = fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
+        .unwrap()
+        .primitive_normalized()
+        .place(&m)
+        .unwrap();
+    (basis, aux)
+}
+
+/// What a plan left.
+struct Found {
+    /// Each density's J and K, in turn.
+    jk: Vec<Vec<f64>>,
+    jk_width: usize,
+    pass_width: Option<usize>,
+    refused: Option<Error>,
+}
+
+/// The plan of `job` at `mem_per_gpu` on a GPU on each of `devices`.
+fn run_on(devices: &[i32], mem_per_gpu: Option<u64>, job: Job, refuse: bool) -> Found {
+    let (basis, aux) = bases();
+    let dims = EriDims::count(&basis, Some(&aux));
+    let q = dims.n_aux;
+    let packed = fb_integrals_host::df_metric::metric(&aux);
+    let mut metric = vec![0.0; q * q];
+    for p in 0..q {
+        for r in 0..=p {
+            let v = packed[p * (p + 1) / 2 + r];
+            metric[p + q * r] = v;
+            metric[r + q * p] = v;
+        }
+    }
+    let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
+    let bus = Arc::new(Run {
+        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        locks: Locks::new(devices),
+        shared: Shared {
+            basis,
+            aux,
+            dims,
+            metric,
+            mem_per_gpu,
+            job,
+            refuse,
+        },
+        eri: Slot::new(),
+        probe: Slot::new(),
+    });
+    let mut dag = Dag::new();
+    dag.add(EriS).add(Probe);
+    let plan = dag.build(bus).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).unwrap();
+    let probe = plan.output(Probe);
+    Found {
+        jk: probe.found.clone(),
+        jk_width: probe.jk_width,
+        pass_width: probe.pass_width,
+        refused: probe.refused.clone(),
+    }
+}
+
+/// Every density's J and K of `got` against `want`, each within `BAR` of
+/// its largest element.
+fn agree(what: &str, got: &Found, want: &Found) {
+    for (t, (g, w)) in got.jk.iter().zip(&want.jk).enumerate() {
+        assert!(g.iter().all(|v| v.is_finite()), "{what}: not finite");
+        let largest = w.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        let off = g
+            .iter()
+            .zip(w)
+            .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
+        let name = if t % 2 == 0 { "J" } else { "K" };
+        println!(
+            "{what}: density {}'s {name}: max |{name}| {largest:.3e}, off {:.2e} of it",
+            t / 2,
+            off / largest
+        );
+        assert!(largest > 1e-1, "{what}: {name} {} is not empty", t / 2);
+        assert!(
+            off <= BAR * largest,
+            "{what}: {name} {}: {off:e} of {largest:e}",
+            t / 2
+        );
+    }
+}
+
+/// One pass over six densities against six passes of one, at the default
+/// limit, within 1e-11 of each J's and K's largest element.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn one_pass_of_six_densities_matches_six_passes_of_one() {
+    let singles = run_on(&[0], None, Job::Singles, false);
+    let many = run_on(&[0], None, Job::Many, false);
+    println!(
+        "aux batches of {} rows for one density, {:?} for {K}",
+        many.jk_width, many.pass_width
+    );
+    assert!(many.pass_width.is_some(), "the default limit holds {K}");
+    agree("one pass of six", &many, &singles);
+}
+
+/// At the least `[eri] mem_per_gpu` whose buffer holds a pass of six
+/// densities, that pass, at narrow aux batches, against six passes of one
+/// at the default limit, within 1e-11; and a pass of one density more than
+/// the plan's question allows there is refused `Unsupported`, naming the
+/// key.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_least_mem_per_gpu_holding_six_densities_gives_their_j_and_k() {
+    let (basis, aux) = bases();
+    let dims = EriDims::count(&basis, Some(&aux));
+    let holds = |mem: u64| EriManager::jk_densities(&dims, (1, 2), Some(mem), (0, 0), 1) >= K;
+    // The least limit that holds the pass, by bisection: the buffer grows
+    // with the limit.
+    let (mut lo, mut hi) = (EriManager::least_mem_per_gpu(&dims, 1, 2), 1 << 30);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if holds(mid) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    assert!(holds(lo) && !holds(lo - 1), "{lo} is the least");
+    let singles = run_on(&[0], None, Job::Singles, false);
+    let least = run_on(&[0], Some(lo), Job::Many, true);
+    println!(
+        "mem_per_gpu {lo}: aux batches of {} rows for one density, {:?} for {K}, of {}",
+        least.jk_width, least.pass_width, dims.n_aux
+    );
+    let width = least.pass_width.expect("the least limit holds the pass");
+    assert!(
+        width < least.jk_width,
+        "the pass of {K} is narrower than one of one"
+    );
+    agree("at the least mem_per_gpu", &least, &singles);
+    let refused = least.refused.expect("one density more is refused");
+    println!("one density more: {}", refused.message);
+    assert_eq!(refused.kind, ErrorKind::Unsupported, "{}", refused.message);
+    assert!(
+        refused.message.contains("[eri] mem_per_gpu"),
+        "{}",
+        refused.message
+    );
+}
+
+/// The pass of six over two logical GPUs of one card against the same on
+/// one GPU, within 1e-11: each GPU's share of the rows, the fragments
+/// summed on the host.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn two_gpus_of_one_card_give_one_gpus_six_densities() {
+    let one = run_on(&[0], None, Job::Many, false);
+    let two = run_on(&[0, 0], None, Job::Many, false);
+    agree("two logical GPUs", &two, &one);
+}

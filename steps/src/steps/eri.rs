@@ -27,8 +27,9 @@ use crate::steps::{Report, aux_basis, lock_eri_and_every_gpu, table};
 #[derive(Clone, Copy)]
 pub struct EriStep;
 
-/// The densities a J/K pass takes at most, and the pass's buffers are
-/// sized for: an open shell's two spin factors, a closed shell's one.
+/// The densities the SCF's J/K pass takes, which the pass's buffers are
+/// sized for at the manager's J/K width: an open shell's two spin factors,
+/// a closed shell's one.
 pub(crate) fn densities(d: &Dims) -> usize {
     if d.n_alpha > d.n_beta { 2 } else { 1 }
 }
