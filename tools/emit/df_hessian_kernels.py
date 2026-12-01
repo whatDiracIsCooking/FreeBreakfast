@@ -1,21 +1,34 @@
 #!/usr/bin/env python3
 """Regenerate the density-fitting Hessian kernels under
-<out-root>/eri/density_fitting/hessian/kernels/.
+integrals/kernels/eri/density_fitting/hessian/kernels/, and, under
+`--out-root`, the C++ tree's.
 
 The kernels are FelizJueves's (deps/FelizJueves), emitted here and committed,
 so a build never runs Python. Run this after bumping that submodule:
 
-    tools/emit/df_hessian_kernels.py --out-root <the C++ tree>/src/integrals
+    tools/emit/df_hessian_kernels.py
 
-`--out-root DIR` is required: the workspace carries none of these families yet, so
-a bare run has nothing of the workspace's to regenerate. DIR is laid out as the C++
-tree's cpp-final:src/integrals/, whose families the crates port from;
-a port that carries one into integrals/kernels/ gives this tool a
-default there, writing that family alone, as tools/emit/exchange_kernels.py
-does for the record bound.
+A bare run writes what the workspace carries from this tool and nothing else,
+byte for byte the committed copy (test/pytest/test_emit_defaults.py): the
+fully spherical `ssd2eri3<la, lb, lP>`, FelizJueves's
+`build_d2eri3_kernel(cls, spherical=True)`, `d2eri3` below with Gamma read
+in real solid harmonics on all three indices, as
+tools/emit/df_gradient_kernels.py's `ssgeri3` is `geri3`'s. Its classes are
+`d2eri3`'s below, every one, in the low-stack form (the spherical input has
+no other) with the levers tools/emit/lowstack.py forces for `d2eri3`
+(compact tables, the warp-shared tower, the spanning windows), launched
+with the same `block_dim`, one cell a warp. Its limits are the packed
+three-center integrals', which hessian/hessian_launch.cu checks its table
+against at compile time, as gradient/gradient_launch.cu does `ssgeri3`'s.
+No `d2metric` is written by default: the metric's second derivative is the
+host's (docs/hessian.md, "The kernels").
 
-It writes the ladders FelizJueves's `--hess-metric-l 6` and `--hess-eri3-l 3
---hess-eri3-aux-l 6` do (`emit.__main__.hess_metric_classes` and
+`--out-root DIR` writes the C++ tree's two families below under DIR instead,
+laid out as cpp-final:src/integrals/, whose families the crates port from;
+the workspace carries neither of them.
+
+Under `--out-root` it writes the ladders FelizJueves's `--hess-metric-l 6`
+and `--hess-eri3-l 3 --hess-eri3-aux-l 6` do (`emit.__main__.hess_metric_classes` and
 `hess_eri3_classes`, called here, so the two cannot disagree), as
 specializations of two templates rather than as free kernels:
 
@@ -74,6 +87,7 @@ from df_gradient_kernels import (  # noqa: E402
     AUX_MAX_L,
     BRA_AXES,
     DF,
+    KERNELS,
     MAX_L,
     check_limits,
     write,
@@ -105,28 +119,42 @@ def d2eri3(cls: tuple[int, int, int]):
     )
 
 
+def ssd2eri3(cls: tuple[int, int, int]):
+    return split_axes(
+        build_d2eri3_kernel(cls, spherical=True, **forced("d2eri3", cls)),
+        {**BRA_AXES, **AUX_AXES},
+    )
+
+
+# One warp a cell: the block d2eri3 and ssd2eri3 are launched with.
+WARP_CELL = {"block_dim": (1, WAVEFRONT), "any_wavefront": True}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--out-root",
         type=Path,
-        required=True,
-        help="the directory to write, laid out as cpp-final:src/integrals/",
+        help="write the C++ tree's families under this directory, laid out as "
+        "cpp-final:src/integrals/ (default: only ssd2eri3, under "
+        "integrals/kernels/)",
     )
-    root = parser.parse_args().out_root.resolve()
-    out = root / OUT
-    check_limits(root)
+    out_root = parser.parse_args().out_root
     arch = by_name(ARCH)
+    eri3_classes = hess_eri3_classes(MAX_L, AUX_MAX_L)
+    if out_root is None:
+        out = KERNELS / OUT
+        families = (("ssd2eri3", eri3_classes, ssd2eri3, WARP_CELL),)
+    else:
+        root = out_root.resolve()
+        check_limits(root)
+        out = root / OUT
+        families = (
+            ("d2metric", hess_metric_classes(AUX_MAX_L), d2metric, {}),
+            ("d2eri3", eri3_classes, d2eri3, WARP_CELL),
+        )
     out.mkdir(parents=True, exist_ok=True)
-    for family, classes, build, options in (
-        ("d2metric", hess_metric_classes(AUX_MAX_L), d2metric, {}),
-        (
-            "d2eri3",
-            hess_eri3_classes(MAX_L, AUX_MAX_L),
-            d2eri3,
-            {"block_dim": (1, WAVEFRONT), "any_wavefront": True},
-        ),
-    ):
+    for family, classes, build, options in families:
         for cls in classes:
             kernel = build(cls)
             spec = Specialization(family, cls)

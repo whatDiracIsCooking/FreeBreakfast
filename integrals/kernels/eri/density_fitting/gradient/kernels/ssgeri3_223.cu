@@ -5,30 +5,30 @@
 #include "eval_boys.h"
 
 // ssgeri3_223_sc3_off: a read-only table (#748)
-__constant__ int32_t ssgeri3_223_sc3_off[11] = {
+__device__ const int32_t ssgeri3_223_sc3_off[11] = {
     0, 2, 4, 6, 8, 9, 10, 12,
     14, 15, 16,
 };
 // ssgeri3_223_sc3_val: a read-only table (#748)
-__constant__ double ssgeri3_223_sc3_val[16] = {
+__device__ const double ssgeri3_223_sc3_val[16] = {
     (-0.6123724356957946), 0.7905694150420948, 2.3717082451262845, (-0.6123724356957946), (-1.5), 1.9364916731037083, (-0.6123724356957946), (-2.3717082451262845),
     3.8729833462074166, 2.4494897427831783, (-0.7905694150420948), (-0.6123724356957946), (-1.5), (-1.9364916731037083), 2.4494897427831783, 0.9999999999999999,
 };
 // ssgeri3_223_sc3_idx: a read-only table (#748)
-__constant__ int32_t ssgeri3_223_sc3_idx[16] = {
+__device__ const int32_t ssgeri3_223_sc3_idx[16] = {
     4, 6, 0, 2, 3, 5, 4, 6,
     1, 4, 0, 2, 3, 5, 2, 3,
 };
 // ssgeri3_223_sc2_off: a read-only table (#748)
-__constant__ int32_t ssgeri3_223_sc2_off[7] = {
+__device__ const int32_t ssgeri3_223_sc2_off[7] = {
     0, 2, 3, 4, 6, 7, 8,
 };
 // ssgeri3_223_sc2_idx: a read-only table (#748)
-__constant__ int32_t ssgeri3_223_sc2_idx[8] = {
+__device__ const int32_t ssgeri3_223_sc2_idx[8] = {
     2, 4, 0, 3, 2, 4, 1, 2,
 };
 // ssgeri3_223_sc2_val: a read-only table (#748)
-__constant__ double ssgeri3_223_sc2_val[8] = {
+__device__ const double ssgeri3_223_sc2_val[8] = {
     (-0.5), 0.8660254037844386, 1.7320508075688772, 1.7320508075688772, (-0.5), (-0.8660254037844386), 1.7320508075688772, 1.0,
 };
 
