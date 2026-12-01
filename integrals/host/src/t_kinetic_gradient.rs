@@ -70,10 +70,12 @@ pub fn kinetic_gradient(basis: &BasisSet, m: &[f64]) -> Vec<f64> {
     let views = SolidHarmonics::through(basis);
     let (shells, atoms) = gradient_shells(basis);
     let ncart = views[views.len() - 1].ncart();
+    let mut out = vec![0.0; 3 * atoms.len()];
     per_atom(
         &shells,
         &atoms,
         false,
+        out.len(),
         || vec![0.0; ncart * ncart],
         |block, g, a, b| {
             let (va, vb) = (&views[a.l], &views[b.l]);
@@ -120,5 +122,11 @@ pub fn kinetic_gradient(basis: &BasisSet, m: &[f64]) -> Vec<f64> {
                 g[3 * b.atom + k] -= dtk;
             }
         },
-    )
+        |_, g| {
+            for (to, from) in out.iter_mut().zip(g) {
+                *to += from;
+            }
+        },
+    );
+    out
 }

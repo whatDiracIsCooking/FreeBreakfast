@@ -1,9 +1,11 @@
-//! What the four gradients share around their pair maths: a shell as they
-//! read it, with its atom ([`GradientShell`]), the rayon driver over the
-//! shell pairs one task per atom ([`per_atom`]), a pair's block of the
-//! caller's spherical matrix carried to its Cartesian functions
-//! ([`cartesian_block`]), and the derivative of a Cartesian Gaussian by its
-//! own center ([`by_center`]).
+//! What the gradients and the Hessians share around their pair maths: a
+//! shell as they read it, with its atom ([`GradientShell`]), the rayon
+//! driver over the shell pairs one task per atom ([`per_atom`]), a pair's
+//! block of the caller's spherical matrix carried to its Cartesian
+//! functions ([`cartesian_block`]), the derivative of a Cartesian Gaussian
+//! by its own center ([`by_center`]), and what the translationally
+//! invariant Hessians add on top: the driver over the pairs of atoms
+//! ([`invariant_hessian`]) and a pair's bra-bra block ([`bra_bra`]).
 //!
 //! **Each pair carries its own block of M.** The caller's matrix is over
 //! the solid harmonics, and the integrals' primitives are Cartesian. A
@@ -14,12 +16,15 @@
 //! symmetrized copy of M, since the pair reads both of its blocks.
 //!
 //! **Bitwise on any thread count.** Each rayon task is one atom's shells
-//! against those of the atoms up to it, folding into a `3 n_atom`
-//! accumulator of its own; the accumulators are summed in the atoms'
-//! order once every task is done. So what a pair adds, and the order every
+//! against those of the atoms up to it, folding into an accumulator of its
+//! own, `3 n_atom` for a gradient; the accumulators are folded into the
+//! result in the atoms' order. So what a pair adds, and the order every
 //! sum is taken in, depends on nothing a thread count changes, as the
-//! integrals' triangles do not: `3 n_atom²` doubles of scratch, a few
-//! hundred KiB for three hundred atoms.
+//! integrals' triangles do not. The tasks run in waves of as many atoms as
+//! [`PARTIALS`] doubles hold, and never fewer than the pool's threads; a
+//! wave's accumulators are folded before the next starts, so a Hessian
+//! whose task needs a `(3 n_atom)²` accumulator holds a wave's, not every
+//! atom's. The wave's size changes when the folds run, not their order.
 
 use std::ops::Range;
 
@@ -69,45 +74,57 @@ pub(crate) fn gradient_shells(basis: &BasisSet) -> (Vec<GradientShell>, Vec<Rang
     (shells, atoms)
 }
 
+/// How many doubles a wave of [`per_atom`]'s accumulators holds at most,
+/// unless the pool's threads need more: 32 MiB.
+const PARTIALS: usize = 1 << 22;
+
 /// `Σ` over the shell pairs `A >= B` of `shells` of what `pair` adds into
-/// a `3 n_atom` gradient, `n_atom = atoms.len()`, one rayon task per atom
-/// (the module's "Bitwise on any thread count"). A task walks its atom's
-/// shells against those of every atom up to it, of the atom with itself
-/// only `b <= a`, and skips the atom with itself unless `same_atom`: a
-/// translationally invariant integral's one-atom pairs add nothing.
-/// `scratch` is one `init()` per rayon job.
+/// an accumulator of `width` doubles, one rayon task per atom of `atoms`
+/// (the module's "Bitwise on any thread count"), each task's accumulator
+/// handed to `fold` with its atom, in the atoms' order. A task walks its
+/// atom's shells against those of every atom up to it, of the atom with
+/// itself only `b <= a`, and skips the atom with itself unless
+/// `same_atom`: a translationally invariant integral's one-atom pairs add
+/// nothing. `scratch` is one `init()` per rayon job.
 pub(crate) fn per_atom<S: Send>(
     shells: &[GradientShell],
     atoms: &[Range<usize>],
     same_atom: bool,
+    width: usize,
     init: impl Fn() -> S + Sync + Send,
     pair: impl Fn(&mut S, &mut [f64], &GradientShell, &GradientShell) + Sync + Send,
-) -> Vec<f64> {
-    let width = 3 * atoms.len();
-    let mut partials = vec![0.0; width * atoms.len()];
-    partials
-        .par_chunks_mut(width.max(1))
-        .enumerate()
-        .for_each_init(init, |scratch, (ca, g)| {
-            for sa in atoms[ca].clone() {
-                for (cb, range) in atoms[..=ca].iter().enumerate() {
-                    if cb == ca && !same_atom {
-                        continue;
-                    }
-                    let last = if cb == ca { sa + 1 } else { range.end };
-                    for sb in range.start..last {
-                        pair(scratch, g, &shells[sa], &shells[sb]);
+    mut fold: impl FnMut(usize, &[f64]),
+) {
+    let width = width.max(1);
+    let wave = (PARTIALS / width)
+        .max(rayon::current_num_threads())
+        .clamp(1, atoms.len().max(1));
+    let mut partials = vec![0.0; width * wave];
+    for first in (0..atoms.len()).step_by(wave) {
+        let count = wave.min(atoms.len() - first);
+        let partials = &mut partials[..width * count];
+        partials.fill(0.0);
+        partials
+            .par_chunks_mut(width)
+            .enumerate()
+            .for_each_init(&init, |scratch, (i, g)| {
+                let ca = first + i;
+                for sa in atoms[ca].clone() {
+                    for (cb, range) in atoms[..=ca].iter().enumerate() {
+                        if cb == ca && !same_atom {
+                            continue;
+                        }
+                        let last = if cb == ca { sa + 1 } else { range.end };
+                        for sb in range.start..last {
+                            pair(scratch, g, &shells[sa], &shells[sb]);
+                        }
                     }
                 }
-            }
-        });
-    let mut out = vec![0.0; width];
-    for g in partials.chunks_exact(width.max(1)) {
-        for (to, from) in out.iter_mut().zip(g) {
-            *to += from;
+            });
+        for (i, g) in partials.chunks_exact(width).enumerate() {
+            fold(first + i, g);
         }
     }
-    out
 }
 
 /// The pair's block of `(M + Mᵀ) / 2`, `M` the `n × n` column-major `m`,
@@ -150,4 +167,61 @@ pub(crate) fn cartesian_block(
 pub(crate) fn by_center(a: f64, i: usize, f: impl Fn(usize) -> f64) -> f64 {
     let up = 2.0 * a * f(i + 1);
     if i == 0 { up } else { up - i as f64 * f(i - 1) }
+}
+
+/// `Σ` over the shell pairs of `shells` on two atoms of a translationally
+/// invariant integral's second derivative, the `3 n_atom × 3 n_atom`
+/// Hessian at `(3 A + k) 3 n_atom + 3 B + l`. `pair` adds a pair's bra-bra
+/// block, its six values xx, xy, xz, yy, yz, zz, both orders of the pair
+/// included, into the slice it is handed; the integral depends on `A - B`
+/// alone, so that block `X_AB` is also the ket-ket one and minus both
+/// mixed ones, and a pair on one atom adds nothing. Each task of
+/// [`per_atom`] gathers its atom's `X_AB` for every `B < A`, `6 n_atom`
+/// doubles, and the fold writes `-X_AB` on the `(A, B)` and `(B, A)`
+/// blocks and adds it to both diagonal ones, in the atoms' order.
+pub(crate) fn invariant_hessian<S: Send>(
+    shells: &[GradientShell],
+    atoms: &[Range<usize>],
+    init: impl Fn() -> S + Sync + Send,
+    pair: impl Fn(&mut S, &mut [f64], &GradientShell, &GradientShell) + Sync + Send,
+) -> Vec<f64> {
+    let natom = atoms.len();
+    let n3 = 3 * natom;
+    let mut h = vec![0.0; n3 * n3];
+    per_atom(
+        shells,
+        atoms,
+        false,
+        6 * natom,
+        init,
+        |scratch, x, a, b| pair(scratch, &mut x[6 * b.atom..6 * b.atom + 6], a, b),
+        |a, x| {
+            for (b, x) in x.as_chunks::<6>().0.iter().enumerate().take(a) {
+                let full = [[x[0], x[1], x[2]], [x[1], x[3], x[4]], [x[2], x[4], x[5]]];
+                for (k, row) in full.iter().enumerate() {
+                    for (l, &v) in row.iter().enumerate() {
+                        h[(3 * a + k) * n3 + 3 * a + l] += v;
+                        h[(3 * b + k) * n3 + 3 * b + l] += v;
+                        h[(3 * a + k) * n3 + 3 * b + l] = -v;
+                        h[(3 * b + k) * n3 + 3 * a + l] = -v;
+                    }
+                }
+            }
+        },
+    );
+    h
+}
+
+/// The six second derivatives by the bra's center, xx, xy, xz, yy, yz, zz,
+/// of a product of three axis factors, from each factor's value `v`, its
+/// first derivative `d` and its second `dd` by that center.
+pub(crate) fn bra_bra(v: [f64; 3], d: [f64; 3], dd: [f64; 3]) -> [f64; 6] {
+    [
+        dd[0] * v[1] * v[2],
+        d[0] * d[1] * v[2],
+        d[0] * v[1] * d[2],
+        v[0] * dd[1] * v[2],
+        v[0] * d[1] * d[2],
+        v[0] * v[1] * dd[2],
+    ]
 }

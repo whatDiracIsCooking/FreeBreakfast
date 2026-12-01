@@ -14,7 +14,7 @@
 //! | `Molecule(res, atoms, charge = 0, multiplicity = 1)` | [`Molecule::new`]`(atoms, charge, multiplicity)`, aborting on the same inputs |
 //! | `atoms`, `natoms`, `charge`, `multiplicity`, `total_nuclear_charge`, `electron_count` | the [`Molecule`] methods of those names |
 //! | `nuclear_repulsion_energy` | [`nuclear_repulsion_energy`] |
-//! | the nuclear repulsion gradient and Hessian | nothing yet: ported with the first gradient |
+//! | the nuclear repulsion gradient and Hessian | [`nuclear_repulsion_gradient`] and [`nuclear_repulsion_hessian`] |
 //! | the nuclei on the device (`Molecule`'s `upload`, `view`, `device_stream`), `nuclei_view.h`'s `NucleiView` | nothing: the nuclei stay on the host, below |
 //! | `molecule_footprint` | nothing: there is no device copy to count |
 //! | the re-export of `free_breakfast.atom` and `free_breakfast.core.types` | nothing: a dependent names [`atom`] and `fb_core::types` itself |
@@ -30,8 +30,10 @@
 //! **No default arguments.** Rust has none, so [`Molecule::new`] takes the
 //! charge and multiplicity every time; a neutral singlet is `(atoms, 0, 1)`.
 //!
-//! The three repulsion functions run the C++ loops in the same order, so
-//! each result is the same double.
+//! The distance and the repulsion energy run the C++ loops in the same
+//! order, so each result is the same double; the repulsion's gradient and
+//! Hessian sum over the atoms in their order, so each is the same double on
+//! any machine.
 
 pub mod atom;
 
@@ -142,6 +144,97 @@ pub fn nuclear_repulsion_energy(molecule: &Molecule) -> f64 {
     energy
 }
 
+/// `∂E_nn/∂R_Ak`, the nuclear repulsion's gradient, `n_atom × 3` at
+/// `3 A + k` in hartree/bohr:
+/// `−Σ_{B ≠ A} Z_A Z_B (R_A − R_B)_k / |R_A − R_B|³`, each atom's row
+/// summed over the other atoms in their order.
+///
+/// ```
+/// use fb_basis::molecule::{Molecule, nuclear_repulsion_gradient};
+/// use fb_basis::molecule::atom::{Atom, Element};
+/// use fb_core::types::Double3;
+///
+/// let at = |z| Atom { position: Double3 { x: 0.0, y: 0.0, z }, element: Element::H };
+/// let h2 = Molecule::new(vec![at(0.0), at(1.4)], 0, 1);
+/// // The repulsion pushes the atoms apart: down the gradient.
+/// let g = nuclear_repulsion_gradient(&h2);
+/// assert_eq!(g, [0.0, 0.0, 1.0 / (1.4 * 1.4), 0.0, 0.0, -1.0 / (1.4 * 1.4)]);
+/// ```
+pub fn nuclear_repulsion_gradient(molecule: &Molecule) -> Vec<f64> {
+    let atoms = molecule.atoms();
+    let mut g = vec![0.0; 3 * atoms.len()];
+    for (a, atom_a) in atoms.iter().enumerate() {
+        let mut row = [0.0; 3];
+        for (b, atom_b) in atoms.iter().enumerate() {
+            if a == b {
+                continue;
+            }
+            let r = separation(atom_a, atom_b);
+            let d2 = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
+            let scale = charge_product(atom_a, atom_b) / (d2 * d2.sqrt());
+            for k in 0..3 {
+                row[k] -= scale * r[k];
+            }
+        }
+        g[3 * a..3 * a + 3].copy_from_slice(&row);
+    }
+    g
+}
+
+/// `∂²E_nn/∂R_Ak ∂R_Bl`, the nuclear repulsion's Hessian,
+/// `3 n_atom × 3 n_atom` at `(3 A + k) 3 n_atom + 3 B + l` in
+/// hartree/bohr²: for `A ≠ B` the block
+/// `Z_A Z_B (δ_kl / r³ − 3 r_k r_l / r⁵)`, `r = R_A − R_B`, and on the
+/// diagonal minus the sum of its row's other blocks, summed in the atoms'
+/// order. Exactly symmetric, and each row sums to zero, to rounding.
+///
+/// ```
+/// use fb_basis::molecule::{Molecule, nuclear_repulsion_hessian};
+/// use fb_basis::molecule::atom::{Atom, Element};
+/// use fb_core::types::Double3;
+///
+/// let at = |z| Atom { position: Double3 { x: 0.0, y: 0.0, z }, element: Element::H };
+/// let h2 = Molecule::new(vec![at(0.0), at(2.0)], 0, 1);
+/// let h = nuclear_repulsion_hessian(&h2);
+/// // Along the bond, d²(1/r)/dr² = 2 / r³; across it, -1 / r³.
+/// assert_eq!(h[2 * 6 + 2], 0.25);
+/// assert_eq!(h[0], -0.125);
+/// assert_eq!(h[2 * 6 + 5], -0.25);
+/// ```
+pub fn nuclear_repulsion_hessian(molecule: &Molecule) -> Vec<f64> {
+    let atoms = molecule.atoms();
+    let n3 = 3 * atoms.len();
+    let mut h = vec![0.0; n3 * n3];
+    for (a, atom_a) in atoms.iter().enumerate() {
+        for (b, atom_b) in atoms.iter().enumerate().take(a) {
+            let r = separation(atom_a, atom_b);
+            let d2 = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
+            let inverse3 = charge_product(atom_a, atom_b) / (d2 * d2.sqrt());
+            for k in 0..3 {
+                for l in 0..3 {
+                    let delta = if k == l { inverse3 } else { 0.0 };
+                    // r_k r_l first, so the block is symmetric to the bit.
+                    let v = delta - 3.0 * inverse3 * (r[k] * r[l]) / d2;
+                    h[(3 * a + k) * n3 + 3 * b + l] = v;
+                    h[(3 * b + k) * n3 + 3 * a + l] = v;
+                    h[(3 * a + k) * n3 + 3 * a + l] -= v;
+                    h[(3 * b + k) * n3 + 3 * b + l] -= v;
+                }
+            }
+        }
+    }
+    h
+}
+
+/// `R_A − R_B` of two atoms, bohr.
+fn separation(a: &Atom, b: &Atom) -> [f64; 3] {
+    [
+        a.position.x - b.position.x,
+        a.position.y - b.position.y,
+        a.position.z - b.position.z,
+    ]
+}
+
 /// `cpp-final:test/gtest/molecule_host.cpp`, and the cases of
 /// `cpp-final:test/gtest/molecule_gpu.cpp` that need no device here, each named
 /// after its C++ case. The abort case is `tests/molecule_abort.rs`.
@@ -246,5 +339,73 @@ mod tests {
             nuclear_repulsion_energy(&water(1, 2)),
             nuclear_repulsion_energy(&water(0, 1))
         );
+    }
+
+    /// A water with no symmetry, bohr.
+    fn skew_water(at_: &[[f64; 3]]) -> Molecule {
+        let elements = [Element::O, Element::H, Element::H];
+        Molecule::new(
+            at_.iter()
+                .zip(elements)
+                .map(|(p, e)| at(p[0], p[1], p[2], e))
+                .collect(),
+            0,
+            1,
+        )
+    }
+
+    /// The Hessian against a five-point difference of the gradient at
+    /// h = 1e-4 bohr, `(8 (g(+h) - g(-h)) - (g(+2h) - g(-2h))) / 12h`. Its
+    /// truncation, `h⁴ g⁽⁵⁾ / 30`, is under 1e-15 here: the gradient's
+    /// fourth derivative is about `6! Z_A Z_B / r⁶`, a few hundred at
+    /// `r = 1.8` bohr. What is left is rounding: a gradient entry is a sum
+    /// over the other atoms of terms of at most `S = max_A Σ_B Z_A Z_B / r²`
+    /// together, each rounded about eight times, so its error is at most
+    /// `ε = (8 + n_atom) u S`, which reaches the difference as `18 ε / 12h`.
+    /// Then the Hessian is symmetric to the bit, and each row sums to zero
+    /// to `1e-14` of its largest element.
+    #[test]
+    fn the_repulsion_hessian_is_its_gradients_central_difference() {
+        let base = [[0.0, 0.0, 0.0], [1.43, 0.21, -1.07], [-1.38, 0.35, -1.12]];
+        let m = skew_water(&base);
+        let n3 = 9;
+        let got = nuclear_repulsion_hessian(&m);
+        let gradient_at = |c: usize, step: f64| {
+            let mut p = base;
+            p[c / 3][c % 3] += step;
+            nuclear_repulsion_gradient(&skew_water(&p))
+        };
+        let atoms = m.atoms();
+        let s = atoms
+            .iter()
+            .map(|a| {
+                atoms
+                    .iter()
+                    .filter(|b| b.position != a.position)
+                    .map(|b| charge_product(a, b) / distance(a.position, b.position).powi(2))
+                    .sum::<f64>()
+            })
+            .fold(0.0_f64, f64::max);
+        const H: f64 = 1e-4;
+        let bar = 1.5 * (8.0 + 3.0) * f64::EPSILON / 2.0 * s / H;
+        let mut worst = 0.0_f64;
+        for c in 0..n3 {
+            let (plus, minus) = (gradient_at(c, H), gradient_at(c, -H));
+            let (plus2, minus2) = (gradient_at(c, 2.0 * H), gradient_at(c, -2.0 * H));
+            for r in 0..n3 {
+                let five = (8.0 * (plus[r] - minus[r]) - (plus2[r] - minus2[r])) / (12.0 * H);
+                worst = worst.max((got[r * n3 + c] - five).abs());
+            }
+        }
+        println!("V_nn: max |analytic - five-point| = {worst:.2e}, bar {bar:.2e}");
+        assert!(worst <= bar, "{worst:e} > {bar:e}");
+        let largest = got.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        for r in 0..n3 {
+            for c in 0..n3 {
+                assert_eq!(got[r * n3 + c].to_bits(), got[c * n3 + r].to_bits());
+            }
+            let sum: f64 = got[r * n3..(r + 1) * n3].iter().sum();
+            assert!(sum.abs() <= 1e-14 * largest, "row {r} sums to {sum:e}");
+        }
     }
 }
