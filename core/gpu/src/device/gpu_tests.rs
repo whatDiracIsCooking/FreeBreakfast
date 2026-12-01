@@ -693,3 +693,39 @@ fn cast_f16_to_f64_is_exact_for_every_half() {
         );
     }
 }
+
+/// `axpy` gives every element the host's `alpha.mul_add(f64::from(x), y)`
+/// bit for bit: the widening is exact and an fma rounds once, so the bar
+/// is equality. `alpha` is `1/√2`, so `alpha x` is rarely exact, and the
+/// unfused `alpha * x + y` must differ on some element, or the case could
+/// not tell one rounding from two.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn axpy_is_the_hosts_fma_for_every_element() {
+    let gpu = gpu0();
+    let mut held = gpu.lock().unwrap();
+    let mut state = 17;
+    let len = 1 << 16;
+    let x: Vec<f32> = (0..len)
+        .map(|_| (uniform(&mut state) * 10f64.powf(4.0 * uniform(&mut state))) as f32)
+        .collect();
+    let y: Vec<f64> = (0..len)
+        .map(|_| uniform(&mut state) * 10f64.powf(4.0 * uniform(&mut state)))
+        .collect();
+    let alpha = std::f64::consts::FRAC_1_SQRT_2;
+    let src = device(held.stream(), &x);
+    let mut dst = device(held.stream(), &y);
+    held.axpy(alpha, &src, &mut dst).unwrap();
+    let got = host(held.stream(), &dst, len);
+    let mut unfused = 0;
+    for ((&xi, &yi), &g) in x.iter().zip(&y).zip(&got) {
+        let want = alpha.mul_add(f64::from(xi), yi);
+        assert_eq!(
+            g.to_bits(),
+            want.to_bits(),
+            "{alpha} * {xi:e} + {yi:e}: {g:e} against {want:e}"
+        );
+        unfused += usize::from((alpha * f64::from(xi) + yi).to_bits() != want.to_bits());
+    }
+    assert!(unfused > 0, "no element tells the fma from the unfused sum");
+}
