@@ -1,0 +1,19 @@
+[package]
+name = "fb-mixed-precision-gemm"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "fp16-input, fp32-accumulate GEMM on the GPU through WarpWraps' wwr_blas_gemm_ex"
+
+[[bin]]
+name = "mixed-precision-gemm"
+path = "src/main.rs"
+
+[dependencies]
+# runtime_api for the stream, memory and copies; blas for gemm_ex; fp16 for
+# wwr_float2half / wwr_half2float on the host.
+wwr-sys = { path = "../../deps/WarpWraps/src/capi/wwr-sys", default-features = false, features = [
+    "runtime_api",
+    "blas",
+    "fp16",
+] }
