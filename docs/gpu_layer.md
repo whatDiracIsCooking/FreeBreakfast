@@ -132,7 +132,7 @@ merge sort, then as the inverse square root took its floor's factor from the
 device, then as the triangular solve's diagonal block joined, then as the
 merge sort and that block's `float` entry left, which nothing called, then
 as the average `(A + Aᵀ)/2`'s launcher left, which nothing called;
-`FB_INTEGRALS_ABI_VERSION` is 17, bumped as the kinetic and
+`FB_INTEGRALS_ABI_VERSION` is 18, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
 order left (`fb_mmd_order` and its query removed, `fb_mmd_records` taking
@@ -152,7 +152,9 @@ which nothing called, then as the metric's launcher, the packed
 spherical-aux three-center one (`speri3`'s) and the undressed Schwarz
 bound's left, which nothing called, then as `fb_unpack_lower`, the host
 steps' unpack of a packed lower triangle, joined, then as the
-three-center gradient's `fb_three_center_gradient_class` joined;
+three-center gradient's `fb_three_center_gradient_class` joined, then as
+its uncontracted first derivative's `fb_three_center_derivative_class`
+joined;
 `FB_LOCALIZATION_ABI_VERSION` is 1, the Pipek-Mezey launchers; `fb-doc-check`'s
 `doc_lists.rs` holds these numbers to the headers). The bump is held:
 `devtools/rust-bindings.py` records in each module's bindings, beside the
@@ -827,11 +829,13 @@ triangular solve's diagonal block:
 `fb_inverse_sqrt`, `fb_mirror_triangle`,
 `fb_cholesky_diagonal`, `fb_diis_solve` and `fb_trsm_diagonal_f64`) and `libfb_integrals_kernels.so` (the
 primitive-pair records and their dressed bound, density fitting's fully
-spherical packed three-center integrals and their gradient, density
+spherical packed three-center integrals, their gradient and their
+uncontracted first derivative, density
 fitting's gather over the packed shell-pair map, and the unpack of a
 host-built packed lower triangle: `fb_mmd_records`,
 `fb_ordered_pair_bound`, `fb_three_center_spherical_class`,
-`fb_three_center_gradient_class`, `fb_packed_gather` and
+`fb_three_center_gradient_class`,
+`fb_three_center_derivative_class`, `fb_packed_gather` and
 `fb_unpack_lower`) and
 `libfb_localization_kernels.so` (Pipek-Mezey's populations, pair angles,
 rotations, functional and identity: `fb_pm_*`) today, each beside
