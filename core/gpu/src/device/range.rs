@@ -2,8 +2,18 @@
 //! HIP), pushed when made and popped when dropped, behind the crate's `tx`
 //! feature (`docs/diagnostics.md`, "Scopes").
 
+#[cfg(test)]
+use std::cell::Cell;
 use std::ffi::CStr;
 use std::marker::PhantomData;
+
+#[cfg(test)]
+thread_local! {
+    /// The ranges open on this thread, in fb-core-gpu's own unit tests
+    /// alone, with the `tx` feature or without it: what a test reads to see
+    /// that a range pushed ([`Range::depth`]). A release build has none.
+    static DEPTH: Cell<usize> = const { Cell::new(0) };
+}
 
 /// A profiler range on this thread, open from [`Range::push`] to its drop:
 /// with the crate's `tx` feature, a `wwr_tx_range_push` of its name and
@@ -39,9 +49,18 @@ impl Range {
         }
         #[cfg(not(feature = "tx"))]
         let _ = name;
+        #[cfg(test)]
+        DEPTH.with(|d| d.set(d.get() + 1));
         Range {
             thread: PhantomData,
         }
+    }
+
+    /// The ranges open on this thread, pushed and not yet dropped; in
+    /// fb-core-gpu's own unit tests alone.
+    #[cfg(test)]
+    pub(crate) fn depth() -> usize {
+        DEPTH.with(Cell::get)
     }
 }
 
@@ -53,5 +72,7 @@ impl Drop for Range {
             // !Send), and the guards drop innermost first, as they nest.
             let _depth = unsafe { wwr_sys::wwr_tx_range_pop() };
         }
+        #[cfg(test)]
+        DEPTH.with(|d| d.set(d.get() - 1));
     }
 }

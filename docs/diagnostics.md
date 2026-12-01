@@ -142,7 +142,12 @@ The macro exists for two reasons:
 
 - **The binding pitfall.** `let _ = scope!(…)` drops the guard at once and
   times nothing. The guard is `#[must_use]`, which catches a bare
-  `scope!(…);`, and `fb-doc-check` fails the wildcard binding.
+  `scope!(…);`, and `fb-doc-check` fails the wildcard binding. Only the
+  macro opens a scope or a range: `Scope::new` and `Range::push` are public
+  so that it can reach them, and they are named nowhere but
+  `core/gpu/src/flow/scope.rs` and `core/gpu/src/device/range.rs`, the
+  macro's body included, so a direct `let _ = Scope::new(…)` cannot get
+  past the wildcard check.
 - **Thread safety.** NVTX and rocTX ranges are per-thread, so the range
   guard and the scope that holds it are `!Send`. A range opened on one
   thread then cannot be popped on another, and that rule is enforced at

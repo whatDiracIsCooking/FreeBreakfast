@@ -1,4 +1,4 @@
-//! Five rules of the design docs that a scan of the Rust sources holds,
+//! Six rules of the design docs that a scan of the Rust sources holds,
 //! each failing with the file and line of what breaks it:
 //!
 //! - **Nothing between the detection site and `main` logs an error**
@@ -16,6 +16,10 @@
 //!   no `let _ = scope!(…)`, which drops the guard at once and times
 //!   nothing; the guard's `#[must_use]` sees a bare `scope!(…);` but not
 //!   this ([`wildcard_scopes`]).
+//! - **Only `scope!` opens a scope or a range** (`docs/diagnostics.md`,
+//!   "Scopes"): `Scope::new` and `Range::push` are named only in the two
+//!   files that define them ([`GUARD_FILES`]), the macro's body included;
+//!   a direct call gets past the wildcard scan ([`guard_constructors`]).
 //! - **Ranges are push/pop only** (`docs/diagnostics.md`, "Scopes"): no
 //!   source names the id form, `wwr_tx_range_start` or `wwr_tx_range_stop`.
 //!
@@ -99,6 +103,11 @@ const LAUNCH_SHAPE: &[&str] = &[
     "threadsperblock",
     "launchbounds",
 ];
+
+/// The files that may name `Scope::new` and `Range::push`: the scope,
+/// whose `scope!` expands to the one and whose `Scope::new` calls the
+/// other, and the range.
+const GUARD_FILES: &[&str] = &["core/gpu/src/flow/scope.rs", "core/gpu/src/device/range.rs"];
 
 /// The checks that name what they forbid: this file, and
 /// `fb-device-check`'s scan of the C headers for a launch shape.
@@ -294,6 +303,47 @@ fn wildcard_scopes(code: &str) -> Vec<usize> {
     found
 }
 
+/// Each `Scope::new` and `Range::push` in `code` (from [`code_only`]), as
+/// its line and the name, by any path and spacing around the `::`, called
+/// or not.
+fn guard_constructors(code: &str) -> Vec<(usize, &'static str)> {
+    let mut found = Vec::new();
+    for (at, word) in words(code) {
+        let name = match word {
+            "Scope" => "Scope::new",
+            "Range" => "Range::push",
+            _ => continue,
+        };
+        let rest = code[at + word.len()..].trim_start();
+        let Some(rest) = rest.strip_prefix("::") else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let method = rest.bytes().take_while(|&c| is_ident(c)).count();
+        if name.ends_with(&format!("::{}", &rest[..method])) {
+            found.push((line_of(code, at), name));
+        }
+    }
+    found
+}
+
+fn guard_constructor_failures(files: &[(String, String)]) -> Vec<String> {
+    let mut failures = Vec::new();
+    for (path, src) in files
+        .iter()
+        .filter(|(p, _)| !CHECKS.contains(&p.as_str()) && !GUARD_FILES.contains(&p.as_str()))
+    {
+        for (line, name) in guard_constructors(&code_only(src)) {
+            failures.push(format!(
+                "{path}:{line}: `{name}`: only `scope!` opens a scope or a range, so its \
+                 binding is the one the wildcard scan reads; open one with \
+                 `let _scope = scope!(…)` (docs/diagnostics.md, \"Scopes\")"
+            ));
+        }
+    }
+    failures
+}
+
 fn wildcard_scope_failures(files: &[(String, String)]) -> Vec<String> {
     let mut failures = Vec::new();
     for (path, src) in files.iter().filter(|(p, _)| !CHECKS.contains(&p.as_str())) {
@@ -419,6 +469,55 @@ fn the_wildcard_scope_scan_sees_each_form() {
         let _ = $crate::scope!(\"h\");\n\
         let _ = telescope!(\"i\");\n";
     assert_eq!(wildcard_scopes(&code_only(src)), [1, 3, 4, 8]);
+}
+
+#[test]
+fn only_scope_opens_a_scope_or_a_range() {
+    let failures = guard_constructor_failures(&sources());
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// `Scope::new` and `Range::push` are seen by any path and spacing, called
+/// or named; another type's `new` or `push`, another method of theirs, a
+/// longer name, a comment and a string are not.
+#[test]
+fn the_guard_constructor_scan_sees_each_form() {
+    let src = "\
+        let _ = Scope::new(Level::Debug, \"a\", c\"a\");\n\
+        let _ = fb_core_gpu::flow::Scope :: new(level, name, range);\n\
+        let _r = fb_core_gpu::device::Range::push(c\"b\");\n\
+        let open = Range::push;\n\
+        let v = Vec::new();\n\
+        stack.push(1);\n\
+        let _ = MyScope::new();\n\
+        let _ = Scope::newer();\n\
+        let d = Range::depth();\n\
+        // let _ = Range::push(c\"c\");\n\
+        let s = \"Scope::new\";\n\
+        $crate::flow::Scope::new(::log::Level::Trace, $name, range)\n";
+    assert_eq!(
+        guard_constructors(&code_only(src)),
+        [
+            (1, "Scope::new"),
+            (2, "Scope::new"),
+            (3, "Range::push"),
+            (4, "Range::push"),
+            (12, "Scope::new"),
+        ]
+    );
+}
+
+/// The files the guard scan allows exist, so a moved one fails rather
+/// than letting every name through.
+#[test]
+fn the_guard_files_exist() {
+    let files = sources();
+    for file in GUARD_FILES {
+        assert!(
+            files.iter().any(|(p, _)| p == file),
+            "{file}: not a source; GUARD_FILES names it"
+        );
+    }
 }
 
 /// The scan sees every form of an error line, and not a `use`, a comment,
