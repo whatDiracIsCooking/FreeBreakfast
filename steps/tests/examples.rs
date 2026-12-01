@@ -48,10 +48,11 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 9] = [
+const EXAMPLES: [&str; 10] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
+    "mixed.toml",
     "rohf.toml",
     "localization.toml",
     "gradient.toml",
@@ -214,6 +215,20 @@ fn energy_at_bar(dir: &Path, want: f64) -> serde_json::Value {
 fn rhf_example() {
     let dir = ran("example_rhf", &example("rhf.toml"));
     energy_at_bar(&dir, WATER_ENERGY);
+}
+
+/// The mixed-precision example: the recorded energy at the same bar, its
+/// first iterations by fp32 passes and its last by fp64.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn mixed_example() {
+    let dir = ran("example_mixed", &example("mixed.toml"));
+    let json = energy_at_bar(&dir, WATER_ENERGY);
+    let (fp32, all) = (
+        json["fp32_iterations"].as_u64().unwrap(),
+        json["iterations"].as_u64().unwrap(),
+    );
+    assert!(0 < fp32 && fp32 < all, "{fp32} fp32 of {all} iterations");
 }
 
 /// The resources example, the DF-RHF under written caps and a 256 MiB ERI

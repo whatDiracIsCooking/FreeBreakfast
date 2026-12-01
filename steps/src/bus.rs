@@ -527,8 +527,9 @@ pub struct EriTable {
     /// GPU in the build, once. Its rows are resident where B's are, so a
     /// resident row costs 12 bytes an element of the device instead of 8,
     /// and B's host copy is 1.5 times as large; `mem_per_gpu` and the
-    /// device cap hold fewer rows. Default false: no copy, and the plan as
-    /// without the key.
+    /// device cap hold fewer rows. With it the SCF's first turns build J
+    /// and K by the fp32 pass, until `[scf] fp32_until`. Default false: no
+    /// copy, the plan as without the key, and an fp64 SCF.
     #[serde(default)]
     pub fp32_copy: bool,
     /// Where the table was set, `<file>:<line>`: its own line.
@@ -589,6 +590,7 @@ fn default_schwarz_threshold() -> f64 {
 /// let scf = Config::parse(text, Path::new(".")).unwrap().scf.unwrap();
 /// assert_eq!((scf.max_iterations, scf.diis_history), (100, 8));
 /// assert!(!scf.stage_sync);
+/// assert_eq!(scf.fp32_until, 1e-3);
 /// ```
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -613,6 +615,17 @@ pub struct ScfTable {
     /// and `timing.json`'s `scf_stages`. The pass's stages are every
     /// GPU's; the rest are gpu0's.
     pub stage_sync: bool,
+    /// With `[eri] fp32_copy`, the DIIS error `‖e‖` under which the loop
+    /// leaves its fp32 J/K passes: the turns before it build J and K by
+    /// the fp32 pass, and the first turn whose residual is under the bar,
+    /// or that ends three fp32 turns with no new least residual (the stall
+    /// rule), resets the DIIS subspace and runs fp64 passes to
+    /// convergence, so the converged orbitals, density and energy are the
+    /// fp64 loop's. Without `[eri] fp32_copy` the key is read and moves
+    /// nothing. Positive. Default 1e-3, three to five times the fp32
+    /// pass's floor in the residual (`docs/programming_model.md`, "The MainBus and
+    /// its steps").
+    pub fp32_until: f64,
     /// Where the table was set, `<file>:<line>`: its own line.
     #[serde(skip)]
     at: String,
@@ -626,6 +639,7 @@ impl Default for ScfTable {
             commutator_tolerance: 1e-7,
             diis_history: 8,
             stage_sync: false,
+            fp32_until: 1e-3,
             at: String::new(),
         }
     }
@@ -643,6 +657,12 @@ impl ScfTable {
         if !(self.energy_tolerance > 0.0 && self.commutator_tolerance > 0.0) {
             return Err(Error::config(format!(
                 "{at}: [scf] energy_tolerance and commutator_tolerance are positive"
+            )));
+        }
+        if !(self.fp32_until > 0.0 && self.fp32_until.is_finite()) {
+            return Err(Error::config(format!(
+                "{at}: [scf] fp32_until = {}, which is not a positive number",
+                self.fp32_until
             )));
         }
         if !(1..=DIIS_HISTORY_MAX).contains(&self.diis_history) {
