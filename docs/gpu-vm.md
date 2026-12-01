@@ -91,34 +91,30 @@ container exists, `devtools/devcontainer.sh up` is enough.
 Claude Code is in the image. Run `claude` inside the container and log in
 once; the login lives in the VM's `~/.claude`, which is bind-mounted.
 
-## Seeding the compiler caches
+## Seeding the kernel object cache
 
-A fresh VM builds cold. To warm it from the workstation's caches, run this on
-the workstation host (it needs `rsync`, which the image does not carry):
+A fresh VM builds cold. To warm the kernel libraries' build from the
+workstation's object cache, run this on the workstation host (it needs
+`rsync`, which the image does not carry):
 
 ```bash
 devtools/vm-cache-push.sh <vm> [<vm checkout>]   # default ~/fb/main
 ```
 
-Run it after `gpu-vm-setup.sh --no-container` and before the container
-starts. Once sccache's server is running, stop it inside the container with
-`sccache --stop-server` so the next server picks up the pushed entries.
-It sends the two stores separately, and they hit under different conditions:
+Run it after the VM has its clone, at any time before the build. It sends
+`.build-object-cache`, the kernel libraries' `.cu` objects: the slow half of a
+cold build, and a few hundred MB. Every `.cu` of a kernel library is compiled
+through `devtools/gpu-object-cache.sh` ([`gpu_layer.md`](gpu_layer.md),
+"Build"), which keys an object on content, the nvcc version, the host
+processor and, under the `native` preset, the card's resolved arch (the salt
+in the root `CMakeLists.txt`), never on a path. So it hits when the VM's card
+has the workstation's arch, wherever the checkout sits. A 3080 store serves an
+A10 (both sm_86); an A100 or H100 misses every entry and compiles its own.
 
-- **`.build-object-cache`** holds the device `.cu` objects: the slow half of a
-  cold build, and a few hundred MB. It is keyed on content, the nvcc version,
-  the host processor and, under the `native` preset, the card's resolved arch
-  (the salt in the root `CMakeLists.txt`). So it is always sent, and it hits
-  when the VM's card has the workstation's arch. A 3080 store serves an A10
-  (both sm_86); an A100 or H100 misses every entry and compiles its own.
-- **`.sccache`** was the C++ tree's store for host C++ and module units, tens
-  of GB keyed on the absolute paths CMake passes. Nothing in the workspace's
-  build goes through sccache (no preset and no cargo config names it as a
-  launcher), so on main pass `--no-sccache` and send only the object cache.
-  The script still sends it when the VM's checkout is at the workstation's
-  absolute path, which only a `cpp-final` build can use.
+Nothing else is sent. The crates' `target/` is rebuilt on the VM, and sccache
+is in no part of this tree's build.
 
-A GH200 is refused: the stores are x86-64 and nothing in them can hit there.
+A GH200 is refused: the store is x86-64 and nothing in it can hit there.
 
 ## What the script handles
 
@@ -158,7 +154,7 @@ neither, and the devcontainer's `--device=` lines then make `docker run` fail.
   cores, so `BUILD_JOBS=24 devtools/test.py pr` is safe there.
 - **Nothing survives termination.** These VMs are terminated, not stopped,
   and the root volume goes with them: the images, the build directories,
-  `.sccache` and the `~/.claude` login. Push branches before you terminate.
+  the object cache and the `~/.claude` login. Push branches before you terminate.
   A first try needs no persistent filesystem. If you keep coming back, one
   saves a rebuild per VM, but **decide at launch**: Lambda attaches a
   filesystem only when the instance is created, and only in its own region.

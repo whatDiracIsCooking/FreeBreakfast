@@ -825,6 +825,22 @@ defaulting to one: `FB_RUST_BUILD_DIR` names the build then.
 `devtools/cross-backend-check.sh` builds this project for its backend too,
 because nvcc accepts code that `clang -x hip` rejects.
 
+**A kernel is compiled once per content, not once per checkout.**
+`fb_add_kernel_library` sets `devtools/gpu-object-cache.sh` as the compiler
+launcher of every kernel library's `.cu`, under either backend. It keys an
+object on the content of the source and of every header of the checkout it
+includes, the compiler's version, the flags and a salt (the host processor
+and the card's resolved arch under CUDA, ROCm's version under HIP), never on
+a path, and keeps it in `.build-object-cache` beside the primary checkout.
+So a fresh worktree, a second build directory or a seeded VM
+([`gpu-vm.md`](gpu-vm.md), "Seeding the kernel object cache") copies a
+kernel another build has compiled; a miss runs the compiler as CMake wrote
+it, and a failure of the cache itself falls through to that compile. The
+launcher fronts those targets alone: wwr's module units write a BMI beside
+the object, which a copied object would lack. sccache is in no part of the
+build. `devtools/kernel-compile-watchdog.sh` times a kernel past the cache,
+from the bare line in `compile_commands.json`.
+
 **One shared object per module.** `<module>/kernels/` builds
 `libfb_<module>_kernels.so` at `<build>/<module>/kernels`:
 `libfb_recipes_kernels.so` (the inverse square root, the

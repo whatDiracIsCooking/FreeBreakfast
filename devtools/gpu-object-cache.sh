@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# Compiler launcher for the device-pass `.cu` sources of either backend: a
-# stateless, content-addressed object cache that sits IN FRONT of sccache.
-# Under CUDA it is CMAKE_CUDA_COMPILER_LAUNCHER (nvcc); under HIP, where a
-# `.cu` is compiled as CXX by clang's `-x hip`, it is the CXX_COMPILER_LAUNCHER
-# of each free_breakfast_add_gpu_device_library target only. It must never
-# front a module unit: those write a BMI beside the .o, and a hit here restores
-# only the .o.
+# Compiler launcher for the `.cu` sources of the kernel libraries, on either
+# backend: a stateless, content-addressed object cache. fb_add_kernel_library
+# (CMakeLists.txt) sets it on each kernel library's target: the
+# CUDA_COMPILER_LAUNCHER under CUDA (nvcc), and under HIP, where a `.cu` is
+# compiled as CXX by clang's `-x hip`, the CXX_COMPILER_LAUNCHER. It must
+# never front a C++ module unit, as wwr's are: those write a BMI beside the
+# .o, and a hit here restores only the .o.
 #
-# sccache already caches these object compiles, but CMake bakes each worktree's
-# absolute path into the -I flags it hands the compiler, and that path ends up
-# in sccache's cache key -- so identical source in a different worktree/checkout
-# is a guaranteed miss (measured: eri_K_2222.cu.o, 597s in a fresh worktree
-# despite an identical compile already cached elsewhere). SCCACHE_BASEDIRS
-# looks like the fix but is not: it is read once when the sccache daemon
-# spawns and is sticky for that daemon's whole life, so whichever worktree
-# does not spawn it silently gets no benefit -- see CMakePresets.json history.
+# Why not sccache: CMake bakes each worktree's absolute path into the -I flags
+# it hands the compiler, and that path ends up in sccache's cache key -- so
+# identical source in a different worktree/checkout is a guaranteed miss
+# (measured in the C++ tree: eri_K_2222.cu.o, 597s in a fresh worktree despite
+# an identical compile already cached elsewhere). SCCACHE_BASEDIRS looks like
+# the fix but is not: it is read once when the sccache daemon spawns and is
+# sticky for that daemon's whole life. So a miss here runs the compiler
+# itself, and sccache is in no part of this tree's build.
 #
 # This script computes its OWN key from file CONTENT instead of paths: the
 # source file, every LOCAL header it #includes (resolved recursively, hashed
@@ -105,19 +105,10 @@ for a in "${args[@]}"; do
   prev=$a
 done
 
-# sccache fronts the real compile when it is installed. It is not always: this
-# launcher is wired into the bare-host `workstation` preset too (CMakePresets),
-# where sccache may be absent -- so fall back to the compiler directly rather
-# than let a missing OPTIONAL tool fail the build. A cache HIT below is a plain
-# cp and needs neither; only a genuine miss pays the compile, sccache or not.
-if command -v sccache >/dev/null 2>&1; then
-  launcher=(sccache)
-else
-  launcher=()
-fi
-
+# A hit below is a plain cp; a miss, or anything this script cannot key,
+# runs the compiler as CMake wrote it.
 real_compile() {
-  exec "${launcher[@]}" "$compiler" "${args[@]}"
+  exec "$compiler" "${args[@]}"
 }
 
 # Nothing to key on -- an argv shape this script does not understand. Compile
@@ -197,7 +188,7 @@ mkdir -p "$(dirname "$output")"
 if [ -f "$cached" ] && cp "$cached" "$output"; then
   :
 else
-  "${launcher[@]}" "$compiler" "${args[@]}"
+  "$compiler" "${args[@]}"
   # Storing is best-effort. CACHE_ROOT can be unwritable -- a worktree's
   # container that does not mount the main checkout sees it as a root-owned
   # mount point -- and the compile above has already succeeded by now.
