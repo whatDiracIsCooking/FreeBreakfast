@@ -10,7 +10,8 @@ analysis (`steps/src/steps/harmonic.rs`, `docs/hessian.md`, "Frequencies"):
   analysis's input; four internal modes, the bend doubly degenerate.
 
 Each case's Hessian is PySCF's `df.hessian.rhf` (`auxbasis_response` 2) at
-PySCF's converged DF-RHF orbitals (`conv_tol` 1e-12), symmetrized, as the
+PySCF's converged DF-RHF orbitals (`conv_tol` 1e-12,
+`conv_tol_grad` 1e-10), symmetrized, as the
 3 n_atom x 3 n_atom matrix H[3 A + k][3 B + l] in hartree/bohr^2, over the
 BSE documents the binary compiles in (`molecule.py`); a Hessian element is
 an energy's derivative, so the functions' normalization does not enter.
@@ -109,6 +110,10 @@ def evaluate(ref, symbols: list, coords: np.ndarray):
     mol = gto.M(atom=atoms, basis=bases[0], unit="Bohr", cart=False, verbose=0)
     mf = scf.RHF(mol).density_fit(auxbasis=bases[1])
     mf.conv_tol = 1e-12
+    # PySCF's default conv_tol_grad, 1e-6, leaves the orbitals off by about
+    # 3e-8 (#2153).
+    mf.conv_tol_grad = 1e-10
+    mf.max_cycle = 200
     mf.kernel()
     assert mf.converged
     gradient = mf.nuc_grad_method().kernel()

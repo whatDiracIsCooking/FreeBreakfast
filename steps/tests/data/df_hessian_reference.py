@@ -15,8 +15,9 @@ and that each term, the cross terms among them, is symmetric within 1e-11
 of its largest element and sums to zero over the first atom
 (translational invariance) within 1e-9 of it, the fit's conditioning.
 
-Cases, at PySCF's converged DF-RHF orbitals (`conv_tol` 1e-12), over the
-BSE documents the binary compiles in (`molecule.py`):
+Cases, at PySCF's converged DF-RHF orbitals (`conv_tol` 1e-12,
+`conv_tol_grad` 1e-10), over the BSE documents the binary compiles in
+(`molecule.py`):
 
 - `h2o`: `tools/emit/df_reference.py`'s skew water in cc-pVDZ /
   cc-pVDZ-JKFIT;
@@ -179,6 +180,10 @@ def case(ref, atoms: list, name: str) -> dict:
     d = norms[0]
     mf = scf.RHF(mol).density_fit(auxbasis=auxmol._basis)
     mf.conv_tol = 1e-12
+    # PySCF's default conv_tol_grad, 1e-6, leaves the orbitals off by about
+    # 3e-8 (#2153).
+    mf.conv_tol_grad = 1e-10
+    mf.max_cycle = 200
     mf.kernel()
     assert mf.converged
     nocc = int((mf.mo_occ > 0).sum())
