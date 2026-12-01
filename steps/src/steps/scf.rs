@@ -55,10 +55,10 @@
 //! **Mixed precision: fp32 passes, then fp64 to convergence.** With
 //! `[eri] fp32_copy`, and only with it, the loop's first turns build J and
 //! K by the manager's fp32 pass (`EriManager`, "The fp32 pass"), and the
-//! first turn whose DIIS error `‖e‖` is under `[scf] fp32_until`, or that
-//! ends `FP32_STALL_TURNS` (3) consecutive fp32 turns with no new least
-//! `‖e‖`, switches: the DIIS subspace is reset at the residual's scale and
-//! every later pass is fp64. The loop is never declared converged on an
+//! first turn whose DIIS error `‖e‖` is under `[scf] fp32_until`, or the
+//! `[scf] max_fp32_iterations`-th fp32 turn if it comes first (the cap),
+//! switches: the DIIS subspace is reset at the residual's scale and every
+//! later pass is fp64. The loop is never declared converged on an
 //! fp32 turn, so its converged orbitals, density and energy are the fp64
 //! loop's, to its `[scf]` tolerances; the log names the switch's iteration
 //! and its rule, and [`ScfOutput::fp32_iterations`] counts the fp32
@@ -68,10 +68,13 @@
 //! in `‖e‖`: with fp32 passes alone the residual stops falling at a few
 //! 1e-4 from benzene to gly10, a floor that does not grow with the
 //! molecule (`docs/programming_model.md`, "The MainBus and its steps", has
-//! the table). A bar under the floor is never reached, and the stall rule
-//! switches instead: the floor wanders by a factor of about 1.5 turn to
-//! turn, so three turns with no new least residual are the floor reached.
-//! An early switch costs speed, never the converged result.
+//! the table). A bar under the floor is never reached, and the cap
+//! switches instead. Its default, 20, is twice the turns gly10 takes to
+//! reach the default bar, a count that grows with the molecule: an fp32
+//! turn costs about an eighth of an fp64 one, so ten turns at the floor
+//! cost about one fp64 turn, while an early switch forgoes cheap turns.
+//! A switch early or late costs speed, never the converged result: only
+//! fp64 turns converge.
 //!
 //! **A replay** starts from the orbitals the last run left: C and D carry
 //! over in the `Output`, and nothing in scratch does (v0.0.2's reset mode).
@@ -118,14 +121,6 @@ use crate::write::write_json;
 /// a change in the first build's F and never in the converged energy,
 /// which is the guess's fixed point to the loop's tolerance.
 const GUESS_FLOOR: f64 = 1e-12;
-
-/// The stall rule of the mixed loop ("Mixed precision"): it leaves its
-/// fp32 passes once its DIIS error has set no new minimum for this many
-/// consecutive fp32 turns, whatever `[scf] fp32_until`. The fp32 pass's
-/// floor wanders by a factor of about 1.5 turn to turn (the floor table),
-/// so three turns without a new least residual mean the floor is reached;
-/// switching early costs speed only, since only fp64 turns converge.
-const FP32_STALL_TURNS: usize = 3;
 
 /// `[scf] stage_sync`'s stage end on a GPU: with a clock, its stream
 /// synced, and the time since the clock, which moves to now; with none,
@@ -892,8 +887,6 @@ impl Step<MainBus> for ScfStep {
         // bar, then fp64 to convergence.
         let mut fp32 = shared.config.eri.as_ref().is_some_and(|e| e.fp32_copy);
         out.fp32_iterations = 0;
-        // The fp32 turns' least residual and the turns since it fell.
-        let (mut least, mut stalled) = (f64::INFINITY, 0);
         let mut diis = Diis::new(cap);
         let mut last_energy = 0.0;
         let mut iteration = 0;
@@ -965,16 +958,11 @@ impl Step<MainBus> for ScfStep {
             if iteration >= options.max_iterations {
                 return Err(not_converged(options, iteration, change, norm));
             }
-            if fp32 {
-                (least, stalled) = if norm < least {
-                    (norm, 0)
-                } else {
-                    (least, stalled + 1)
-                };
-            }
             let rule = match fp32 {
                 true if norm < options.fp32_until => Some("the bar, [scf] fp32_until"),
-                true if stalled >= FP32_STALL_TURNS => Some("the stall rule"),
+                true if out.fp32_iterations >= options.max_fp32_iterations => {
+                    Some("the cap, [scf] max_fp32_iterations")
+                }
                 _ => None,
             };
             if let Some(rule) = rule {
@@ -982,10 +970,12 @@ impl Step<MainBus> for ScfStep {
                 // residual's scale as a singular restart is.
                 log::info!(
                     "scf: fp32 passes end after iteration {} by {rule}: |e| = {norm:.3e} against \
-                     {:.1e}, its least {least:.3e}, {stalled} turns since; DIIS reset, fp64 \
-                     passes from iteration {iteration}",
+                     {:.1e}, {} fp32 turns of at most {}; DIIS reset, fp64 passes from \
+                     iteration {iteration}",
                     iteration - 1,
-                    options.fp32_until
+                    options.fp32_until,
+                    out.fp32_iterations,
+                    options.max_fp32_iterations
                 );
                 fp32 = false;
                 diis.reset(1.0 / norm);

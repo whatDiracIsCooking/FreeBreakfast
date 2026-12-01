@@ -14,4 +14,5 @@ aux_basis = "cc-pvdz-jkfit"
 fp32_copy = true       # keep an fp32 copy of B; with it the SCF's first passes are fp32
 
 [scf]
-fp32_until = 1e-3      # the default: fp32 passes until |e| is under it, or stalls three iterations; then DIIS restarts and the passes are fp64
+fp32_until = 1e-3      # the default: fp32 passes until |e| is under it; then DIIS restarts and the passes are fp64
+max_fp32_iterations = 20   # the default: at most this many fp32 iterations, whatever |e|

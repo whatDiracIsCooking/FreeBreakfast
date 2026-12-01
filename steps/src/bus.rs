@@ -528,7 +528,8 @@ pub struct EriTable {
     /// resident row costs 12 bytes an element of the device instead of 8,
     /// and B's host copy is 1.5 times as large; `mem_per_gpu` and the
     /// device cap hold fewer rows. With it the SCF's first turns build J
-    /// and K by the fp32 pass, until `[scf] fp32_until`. Default false: no
+    /// and K by the fp32 pass, until `[scf] fp32_until` or `[scf]
+    /// max_fp32_iterations`. Default false: no
     /// copy, the plan as without the key, and an fp64 SCF.
     #[serde(default)]
     pub fp32_copy: bool,
@@ -590,7 +591,7 @@ fn default_schwarz_threshold() -> f64 {
 /// let scf = Config::parse(text, Path::new(".")).unwrap().scf.unwrap();
 /// assert_eq!((scf.max_iterations, scf.diis_history), (100, 8));
 /// assert!(!scf.stage_sync);
-/// assert_eq!(scf.fp32_until, 1e-3);
+/// assert_eq!((scf.fp32_until, scf.max_fp32_iterations), (1e-3, 20));
 /// ```
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -618,14 +619,23 @@ pub struct ScfTable {
     /// With `[eri] fp32_copy`, the DIIS error `‖e‖` under which the loop
     /// leaves its fp32 J/K passes: the turns before it build J and K by
     /// the fp32 pass, and the first turn whose residual is under the bar,
-    /// or that ends three fp32 turns with no new least residual (the stall
-    /// rule), resets the DIIS subspace and runs fp64 passes to
-    /// convergence, so the converged orbitals, density and energy are the
-    /// fp64 loop's. Without `[eri] fp32_copy` the key is read and moves
-    /// nothing. Positive. Default 1e-3, three to five times the fp32
-    /// pass's floor in the residual (`docs/programming_model.md`, "The MainBus and
-    /// its steps").
+    /// or the `max_fp32_iterations`-th fp32 turn if it comes first, resets
+    /// the DIIS subspace and runs fp64 passes to convergence, so the
+    /// converged orbitals, density and energy are the fp64 loop's. Without
+    /// `[eri] fp32_copy` the key is read and moves nothing. Positive.
+    /// Default 1e-3, three to five times the fp32 pass's floor in the
+    /// residual (`docs/programming_model.md`, "The MainBus and its steps").
     pub fp32_until: f64,
+    /// With `[eri] fp32_copy`, the most fp32 turns: the loop leaves its
+    /// fp32 J/K passes after this many though its residual is not under
+    /// `fp32_until`, as it never is with the bar under the fp32 pass's
+    /// floor. Without `[eri] fp32_copy` the key is read and moves nothing.
+    /// At least 1, and may exceed `max_iterations`. Default 20, twice the
+    /// turns gly10 takes to reach the default bar: an fp32 turn costs
+    /// about an eighth of an fp64 one, so a late switch costs little and
+    /// an early one forgoes cheap turns (`docs/programming_model.md`, "The
+    /// MainBus and its steps").
+    pub max_fp32_iterations: usize,
     /// Where the table was set, `<file>:<line>`: its own line.
     #[serde(skip)]
     at: String,
@@ -640,6 +650,7 @@ impl Default for ScfTable {
             diis_history: 8,
             stage_sync: false,
             fp32_until: 1e-3,
+            max_fp32_iterations: 20,
             at: String::new(),
         }
     }
@@ -663,6 +674,11 @@ impl ScfTable {
             return Err(Error::config(format!(
                 "{at}: [scf] fp32_until = {}, which is not a positive number",
                 self.fp32_until
+            )));
+        }
+        if self.max_fp32_iterations == 0 {
+            return Err(Error::config(format!(
+                "{at}: [scf] max_fp32_iterations is at least 1"
             )));
         }
         if !(1..=DIIS_HISTORY_MAX).contains(&self.diis_history) {
