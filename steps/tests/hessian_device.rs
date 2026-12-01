@@ -284,16 +284,16 @@ fn the_skew_water_in_cc_pvtz_matches_pyscf() {
 
 /// The least `[eri] mem_per_gpu` the skew water's calculation runs at on a
 /// ring of `ring`: the SCF's, a derivative J/K run of one atom's and the
-/// cross terms' two atom blocks', whichever is largest, so the response's
-/// batches are one atom each, the cross terms walk once per pair of atoms
-/// and the passes' aux batches are narrow.
+/// cross terms' batch of one occupied column, whichever is largest, so the
+/// response's batches are one atom each, the cross terms walk once per
+/// column at most and the passes' aux batches are narrow.
 fn forced(case: &Value, ring: usize) -> u64 {
     let config = common::reference_config(case, "hessian_dims_");
     let bus = MainBus::setup(config, Backing::Dry).unwrap();
     let shared = bus.shared();
     let (dims, aux) = (&shared.dims, shared.aux.as_ref().unwrap());
     let run = EriManager::jk_derivative_least(&dims.eri, aux, dims.n_beta, 1);
-    let cross = EriManager::hessian_least(&dims.eri, aux, dims.n_beta, 2);
+    let cross = EriManager::hessian_least(&dims.eri, aux, dims.n_beta, 1);
     EriStep::least_mem_per_gpu(dims, ring)
         .max(run.0 as u64)
         .max(cross.0 as u64)

@@ -50,23 +50,24 @@
 //!   (about 1e5 to 1e6 here) carries from ε to about 1e-10 of elements of
 //!   a few units to tens. Each term's asymmetry is within 1e-12 of its
 //!   largest element: every piece is symmetric but for rounding.
-//! - **One atom a batch against one walk.** The cross terms with the ERI
-//!   buffer sized for two slots (`EriManager::hessian_least` at two, the
-//!   limit no wider), so each atom is a batch of its own and each pair of
-//!   atoms walks again, against every atom's block in one walk, within
-//!   1e-10 of each term's largest element: the same arithmetic but for the
-//!   order of the sums (the trsm's columns and the Gram products' blocks).
+//! - **One occupied column a batch against one walk.** The cross terms
+//!   with the ERI buffer sized for one column (`EriManager::hessian_least`
+//!   at one, the limit no wider), so each column j is a batch of its own
+//!   and walks the aux atoms again, against every column in one walk,
+//!   within 1e-10 of each term's largest element: the same arithmetic but
+//!   for the order of the sums (the trsm's and the Gram product's columns,
+//!   exchange's Gram matrix and t summed over the batches).
 //! - **Every GPU against one.** The explicit pass and the cross terms at
 //!   PySCF's C on the water over two and three logical GPUs of one card
-//!   (tier 4) and two devices (tier 5), split with one walk and fused at
-//!   two slots, against the same plan on one GPU, within 1e-10 of each
-//!   term's largest element. The explicit pass is the two-GPU case above;
-//!   each cross-term element is one pair of batches' Gram block, built on
-//!   one GPU against its own L, C and `M¹` (copies, bitwise gpu0's), so it
-//!   differs from one GPU's only by the kernel's atomic adds into X and
-//!   by how a batch is rebuilt beside another (its trsm and Gram products
-//!   at the same shapes): `√N ε` relative, far under the bar the page's
-//!   "The bars" sets for the order of the sums.
+//!   (tier 4) and two devices (tier 5), split at the widest batches (at
+//!   least one a GPU) and fused at one column a batch, against the same
+//!   plan on one GPU, within 1e-10 of each term's largest element. The
+//!   explicit pass is the two-GPU case above; each GPU builds its batches
+//!   against its own L, C and `M¹` (copies, bitwise gpu0's), and their
+//!   Gram matrix and t are summed onto gpu0, so a term differs from one
+//!   GPU's only by the kernel's atomic adds into X and the order of the
+//!   sums: `√N ε` relative, far under the bar the page's "The bars" sets
+//!   for the order of the sums.
 
 #![allow(
     clippy::disallowed_macros,
@@ -105,7 +106,7 @@ const N_OCC: usize = 5;
 const PYSCF_BAR: f64 = 1e-9;
 /// The bar of each term's asymmetry, relative to its largest element.
 const ASYMMETRY_BAR: f64 = 1e-12;
-/// The bar of one atom a batch against one walk, relative.
+/// The bar of one occupied column a batch against one walk, relative.
 const BATCH_BAR: f64 = 1e-10;
 /// The bar of several GPUs against one, explicit and cross terms,
 /// relative to each term's largest element.
@@ -118,7 +119,8 @@ enum Job {
     Gradient,
     /// The explicit pass at the shared pairs, fused or split, and the
     /// gradient's term at the same Γ beside it; with `cross`, the cross
-    /// terms too, the ERI buffer sized for that many slots.
+    /// terms too, the ERI buffer sized for that many occupied columns a
+    /// batch.
     Hessian { split: bool, cross: Option<usize> },
 }
 
@@ -195,8 +197,9 @@ impl Step<Run> for EriS {
         let q = s.dims.n_aux;
         let least = match s.job {
             Job::Hessian {
-                cross: Some(slots), ..
-            } => EriManager::hessian_least(&s.dims, &s.aux, s.n_occ, slots),
+                cross: Some(columns),
+                ..
+            } => EriManager::hessian_least(&s.dims, &s.aux, s.n_occ, columns),
             _ => (0, 0),
         };
         let manager = EriManager::new(&s.dims, 1, 2, s.mem_per_gpu, 0.0, least, budget);
@@ -746,12 +749,14 @@ fn explicit_terms_match_pyscf_on_a_skew_water_and_formaldehyde() {
         let n_atom = m.atoms().len();
         let n3 = 3 * n_atom;
         let fit = run_on(&[0], m, Some(&case.c), None, Job::Gradient, &[]);
+        let aux = aux_of(m);
+        // Every occupied column in one walk.
+        let o = (fit.pairs.len() / aux.nao_sphe() as usize).isqrt();
         let job = Job::Hessian {
             split: true,
-            cross: Some(n_atom),
+            cross: Some(o),
         };
         let out = run_on(&[0], m, Some(&case.c), None, job, &fit.pairs);
-        let aux = aux_of(m);
         for (k, what, want, cross_want) in [
             (0, "coulomb", &case.coulomb, &case.cross_coulomb),
             (1, "exchange", &case.exchange, &case.cross_exchange),
@@ -787,16 +792,15 @@ fn explicit_terms_match_pyscf_on_a_skew_water_and_formaldehyde() {
     }
 }
 
-/// The cross terms with the ERI buffer sized for two slots, one atom a
-/// batch, against every atom's block in one walk, within 1e-10 of each
+/// The cross terms with the ERI buffer sized for one occupied column, one
+/// column a batch, against every column in one walk, within 1e-10 of each
 /// term's largest element.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn one_atom_a_batch_matches_one_walk() {
+fn one_occupied_column_a_batch_matches_one_walk() {
     for name in ["h2o", "h2co"] {
         let case = case(name);
         let m = &case.molecule;
-        let n_atom = m.atoms().len();
         let basis = fb_io::basis::resolve_basis("cc-pvdz")
             .unwrap()
             .primitive_normalized()
@@ -805,14 +809,14 @@ fn one_atom_a_batch_matches_one_walk() {
         let aux = aux_of(m);
         let dims = EriDims::count(&basis, Some(&aux));
         let o = case.c.len() / dims.n_ao;
-        // A limit that holds two slots and no third: the buffer is no
-        // wider than the limit or the least, so each batch is one atom.
+        // A limit that holds one column and no second: the buffer is no
+        // wider than the limit or the least, so each batch is one column.
+        let one = EriManager::hessian_least(&dims, &aux, o, 1).0 as u64;
         let two = EriManager::hessian_least(&dims, &aux, o, 2).0 as u64;
-        let three = EriManager::hessian_least(&dims, &aux, o, 3).0 as u64;
-        let mem = EriManager::least_mem_per_gpu(&dims, 1, 2).max(two);
+        let mem = EriManager::least_mem_per_gpu(&dims, 1, 2).max(one);
         assert!(
-            three > mem,
-            "{name}: a third slot fits {mem} bytes ({three})"
+            two > mem,
+            "{name}: a second column fits {mem} bytes ({two})"
         );
         let pairs = run_on(&[0], m, Some(&case.c), None, Job::Gradient, &[]).pairs;
         let walk = run_on(
@@ -822,7 +826,7 @@ fn one_atom_a_batch_matches_one_walk() {
             None,
             Job::Hessian {
                 split: false,
-                cross: Some(n_atom),
+                cross: Some(o),
             },
             &pairs,
         );
@@ -833,14 +837,14 @@ fn one_atom_a_batch_matches_one_walk() {
             Some(mem),
             Job::Hessian {
                 split: false,
-                cross: Some(2),
+                cross: Some(1),
             },
             &pairs,
         );
         for (k, what) in [(0, "coulomb"), (1, "exchange")] {
             let (off, largest) = worst(&batched.cross[k], &walk.cross[k]);
             println!(
-                "{name} {what}'s cross term, one atom a batch ({mem} bytes): {off:.2e} of \
+                "{name} {what}'s cross term, one column a batch ({mem} bytes): {off:.2e} of \
                  {largest:.3e}, {:.2e}",
                 off / largest
             );
@@ -857,13 +861,13 @@ fn one_atom_a_batch_matches_one_walk() {
 
 /// The explicit pass and the cross terms on a GPU on each of `devices`
 /// against the same plan on one GPU, at PySCF's C on the skew water, within
-/// 1e-10 of each term's largest element: split with every atom's block in
-/// one walk, and fused with the ERI buffer sized for two slots (one atom a
-/// batch, so six pairs of batches dealt to the GPUs).
+/// 1e-10 of each term's largest element: split at the widest batches (one
+/// walk on one GPU, at least one batch a GPU on several), and fused with
+/// the ERI buffer sized for one occupied column (one column a batch, so
+/// the water's five batches dealt to the GPUs).
 fn across_gpus_against_one(devices: &[i32]) {
     let case = case("h2o");
     let m = &case.molecule;
-    let n_atom = m.atoms().len();
     let basis = fb_io::basis::resolve_basis("cc-pvdz")
         .unwrap()
         .primitive_normalized()
@@ -872,16 +876,16 @@ fn across_gpus_against_one(devices: &[i32]) {
     let aux = aux_of(m);
     let dims = EriDims::count(&basis, Some(&aux));
     let o = case.c.len() / dims.n_ao;
-    let two = EriManager::hessian_least(&dims, &aux, o, 2).0 as u64;
-    let narrow = EriManager::least_mem_per_gpu(&dims, 1, 2).max(two);
+    let one = EriManager::hessian_least(&dims, &aux, o, 1).0 as u64;
+    let narrow = EriManager::least_mem_per_gpu(&dims, 1, 2).max(one);
     let pairs = run_on(&[0], m, Some(&case.c), None, Job::Gradient, &[]).pairs;
-    for (what, mem, split, slots) in [
-        ("one walk, split", None, true, n_atom),
-        ("two slots, fused", Some(narrow), false, 2),
+    for (what, mem, split, columns) in [
+        ("widest batches, split", None, true, o),
+        ("one column a batch, fused", Some(narrow), false, 1),
     ] {
         let job = Job::Hessian {
             split,
-            cross: Some(slots),
+            cross: Some(columns),
         };
         let one = run_on(&[0], m, Some(&case.c), mem, job, &pairs);
         let many = run_on(devices, m, Some(&case.c), mem, job, &pairs);
@@ -907,9 +911,9 @@ fn across_gpus_against_one(devices: &[i32]) {
 }
 
 /// Two and three logical GPUs of one card against one GPU: the explicit
-/// pass's batches and the cross terms' pairs of batches dealt to the GPUs
-/// (on three, a GPU's share opens on a pair whose first batch another GPU
-/// built), the terms summed on the host.
+/// pass's batches and the cross terms' batches of occupied columns dealt
+/// to the GPUs, the explicit terms summed on the host and the cross
+/// terms' Gram matrix and t onto gpu0.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn gpus_of_one_card_give_one_gpus_explicit_and_cross_terms() {

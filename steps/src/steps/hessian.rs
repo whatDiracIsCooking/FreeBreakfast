@@ -37,8 +37,8 @@ use crate::write::write_json;
 /// first derivative, built on the host pool into pinned scratch and
 /// uploaded to gpu0 for the cross terms. Under `[hessian] terms` the pass
 /// is split into its Coulomb and exchange parts. The ERI buffer holds the
-/// cross terms' atom blocks: the `eri` step makes the manager at the most
-/// slots `[eri] mem_per_gpu` holds. The pass and the cross terms span
+/// cross terms' batch of occupied columns: the `eri` step makes the
+/// manager at the most columns `[eri] mem_per_gpu` holds. The pass and the cross terms span
 /// every GPU of the run (`docs/hessian.md`, "Every GPU").
 ///
 /// [`EriManager`]: crate::EriManager
@@ -56,21 +56,20 @@ pub struct DfHessianOutput {
     cross: [HeapSlab<f64>; 2],
 }
 
-/// The cross terms' atom blocks the ERI buffer holds: the most slots, from
-/// two (one for a molecule of one atom) to one per atom, whose
-/// [`EriManager::hessian_least`] is within `[eri] mem_per_gpu` (unset,
-/// [`DEFAULT_MEM_PER_GPU`]); 0 when not even the fewest are, which
-/// `df_hessian` refuses. The `eri` step makes the manager at this many, so
-/// the two agree.
+/// The occupied columns of the cross terms' batch the ERI buffer holds:
+/// the most, from one to `n_occ`, whose [`EriManager::hessian_least`] is
+/// within `[eri] mem_per_gpu` (unset, [`DEFAULT_MEM_PER_GPU`]); 0 when not
+/// even one is, which `df_hessian` refuses. The `eri` step makes the
+/// manager at this many, so the two agree.
 ///
 /// [`EriManager::hessian_least`]: crate::EriManager::hessian_least
-pub(crate) fn cross_slots(shared: &Shared) -> usize {
+pub(crate) fn cross_columns(shared: &Shared) -> usize {
     let (Some(aux), Some(eri)) = (shared.aux.as_ref(), shared.config.eri.as_ref()) else {
         return 0;
     };
     let dims = &shared.dims;
     let limit = eri.mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU);
-    (dims.n_atom.min(2)..=dims.n_atom)
+    (1..=dims.n_beta)
         .take_while(|&s| {
             EriManager::hessian_least(&dims.eri, aux, dims.n_beta, s).0 as u64 <= limit
         })
@@ -112,20 +111,19 @@ impl Step<MainBus> for DfHessianStep {
     ///
     /// # Errors
     /// `InvalidConfig` with no `[hessian]` or no `[eri]`. `Unsupported`,
-    /// naming `[eri] mem_per_gpu` and its value, when it holds no two atom
-    /// blocks of the
-    /// cross terms (from two, one for one atom), so `--budget-only` and the plan
-    /// refuse what the pass would refuse after the gradient.
+    /// naming `[eri] mem_per_gpu` and its value, when it holds no batch of
+    /// one occupied column of the cross terms, so `--budget-only` and the
+    /// plan refuse what the pass would refuse after the gradient.
     ///
     /// [`EriManager::hessian_scratch`]: crate::EriManager::hessian_scratch
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfHessianOutput> {
         let options = table::<HessianStep, _>(shared.config.hessian.as_ref())?;
         aux_basis::<Self>(shared)?;
         let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
-        if cross_slots(shared) == 0 {
+        if cross_columns(shared) == 0 {
             return Err(Error::unsupported(format!(
-                "[eri] mem_per_gpu = {}: the ERI buffer it gives holds no two atom blocks of the \
-                 {} cross terms; raise it",
+                "[eri] mem_per_gpu = {}: the ERI buffer it gives holds no batch of one occupied \
+                 column of the {} cross terms; raise it",
                 eri.mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU),
                 Self::NAME
             )));
