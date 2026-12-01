@@ -21,7 +21,7 @@ use fb_core_gpu::flow::GpuStreams;
 use fb_integrals_sys::three_center_spherical_class;
 
 use super::layout::{Batch, Regions, jk_layout, ring_layout, scratch_layout, stack_rank};
-use super::manager::GpuState;
+use super::manager::{GpuState, sized};
 use super::pass::pair_columns;
 use super::rotation::rotate;
 use super::{CELL_FIELDS, EriDims};
@@ -128,7 +128,7 @@ pub(crate) fn gpu_build(
     // pair's column, 2 on any other.
     // The weights are the pass layout's first region, at any density
     // count and width.
-    let jk = jk_layout(d, 1, 1, depth);
+    let jk = jk_layout(d, &sized(d, 1), 1, depth);
     let mut h_weights = scratch.pinned(g, sl.h_weights);
     pair_columns(d, basis, |col, _, _, w| h_weights[col] = w);
     let mut weights = st.buf.tenant(&jk.r.span::<f64>(jk.weights, d.n_col));

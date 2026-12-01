@@ -295,20 +295,23 @@ beside the code, on the items' rustdoc pages, each with its figures
   or a state average would pass many. The buffers are sized for an open
   shell's two, a closed shell's one, from `Dims`, a contract of
   `build_jk`.
-- **A density is D, or a factor C of D = 2 C Cᵀ** (`Density::Dense`,
-  `Density::Occupied`). K is cheaper from a factor, by `n_occ / n_ao`, so
-  a caller that has one passes it: the SCF does on every pass, its first
-  the guess's eigen-factor.
+- **A density is D, a factor C of D = 2 C Cᵀ, or a left factor L
+  against a right factor R of D = L Rᵀ + R Lᵀ** (`Density::Dense`,
+  `Density::Occupied`, `Density::Shared`, every left factor of a pass
+  against the same R, which B is half-transformed by once). K is cheaper
+  from a factor, by `n_occ / n_ao`, so a caller that has one passes it:
+  the SCF does on every pass, its first the guess's eigen-factor, and the
+  Hessian's response passes its indefinite densities against C_o.
 - **A pass is whole when `build_jk` returns.** Only the matrix given
   crosses to the other GPUs: downloaded from gpu0 once, and one host end
   uploaded to each of them under one `Pending`. The pass joins the manager's
   streams before it returns: the wrapper does not know them.
 - **The fragments come back through the collectives library, never
-  through the host.** Each GPU first forms each sum the caller asked for
-  from its own J and K fragments, on its stream, so a closed shell's
+  through the host.** Each GPU contracts each density's J and K straight
+  into each sum the caller asked for, at its weights, on its stream, so
+  it holds one matrix a sum and none a J or a K, and a closed shell's
   `J - K/2` crosses as one matrix and an open shell's `Fa - H` and
-  `Fb - H` as two, where J and K were two and four; a sum that is one
-  fragment as it lies is not formed. The sums are reduced into the
+  `Fb - H` as two, where J and K were two and four. The sums are reduced into the
   caller's matrices on gpu0 by `fb_core_gpu::device::reduce` (NCCL on
   CUDA, RCCL on HIP), each GPU's half enqueued on that GPU's stream behind
   its contractions, with no host wait. It is an unordered reduce: the
@@ -611,7 +614,7 @@ documents.
 | **aux batch** | A run of aux functions P, the unit a J/K pass works in |
 | **J/K pass** | One sweep over all of B building J and K for a set of densities |
 | **`EriManager`** | `eri`'s `Output`: B, the metric's factor, and per GPU the ERI buffer, its streams and their events. Reached by its readers under its lock |
-| **ERI buffer** | One device buffer per GPU within `[eri] mem_per_gpu`, owned by the `EriManager`: the build's ring of pair batches, then a pass's gather tables, a copy of the density (then the sums formed of the fragments), the J and K fragments, one aux batch's work and the pass's ring of aux batches |
+| **ERI buffer** | One device buffer per GPU within `[eri] mem_per_gpu`, owned by the `EriManager`: the build's ring of pair batches, then a pass's gather tables, a copy of each density's matrix, one matrix a sum, one aux batch's work and the pass's ring of aux batches |
 | **resident rows** | The rows of B a GPU keeps in device memory between passes: the first of its share, filled by the first pass after a build. With `[eri] mem_per_gpu` set, as many as it leaves beside the ERI buffer; unset, the ledger's remainder, as many as the GPU's device cap leaves once every step is budgeted ([`memory.md`](memory.md), "The final node"). The rest are streamed |
 | **ring** | The buffers of the batches in flight: two by default (`[eri] ring`), one filling while the other is used. The build has one, of pair batches; a J/K pass has one, of aux batches |
 | **staging buffer** | One pinned buffer that B passes through between a GPU and the host: a fitted pair batch on its way down, of at most 64 MiB, or an aux batch of B's rows on its way up, of at most 128 MiB. One per ring buffer |

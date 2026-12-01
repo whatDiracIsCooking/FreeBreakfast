@@ -1,10 +1,13 @@
 //! `EriManager::build_jk` over as many densities as its ERI buffer holds
 //! (tier 4), on a skew water (no symmetry to hide a sign) in cc-pVDZ /
-//! cc-pVDZ-JKFIT, unscreened, at six fixed symmetric densities of mixed
-//! sign. Each run is a plan of two steps, as the steps run them: one that
-//! builds the manager's B from the host's metric, for a pass of one
-//! density as a closed shell's SCF makes it, and a probe that reads the
-//! manager and makes the passes.
+//! cc-pVDZ-JKFIT, unscreened, at six fixed symmetric indefinite densities
+//! `D_i = L_i Rᵀ + R L_iᵀ`, each L_i and R `n_ao × 5` (water's occupied
+//! count) of fixed pseudo-random entries of mixed sign, R standing for
+//! C_o: the pass's arithmetic does not ask R to be orthonormal. Each run
+//! is a plan of two steps, as the steps run them: one that builds the
+//! manager's B from the host's metric, for a pass of one density as a
+//! closed shell's SCF makes it, and a probe that reads the manager and
+//! makes the passes.
 //!
 //! - **One pass of six against six passes of one.** Every density's J and
 //!   K from one pass over all six against the pass of that density alone,
@@ -21,6 +24,16 @@
 //! - **On two logical GPUs of one card**: the six-density pass at the
 //!   default limit against the same on one GPU, within 1e-11: each GPU's
 //!   share of the rows, the fragments summed on the host.
+//! - **A left factor against a shared right factor**
+//!   ([`Density::Shared`]): the six as `(L_i, R)` in one pass against the
+//!   same densities formed on the host and passed [`Density::Dense`],
+//!   within 1e-11 of the largest element: the same sums over the same
+//!   rows, from `B_Q R` and `B_Q L_i` rather than `B_Q D_i`, `√N ε` of
+//!   them. Then at the least `[eri] mem_per_gpu` that holds six such
+//!   densities (forced narrow aux batches), and over two logical GPUs,
+//!   each against the plain run at the default limit, within 1e-11; and at
+//!   that least limit a pass of one factor more than the plan's question
+//!   allows is refused.
 
 #![allow(
     clippy::disallowed_macros,
@@ -46,6 +59,8 @@ use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum};
 
 /// The densities of the many-density pass.
 const K: usize = 6;
+/// The columns of each factor.
+const O: usize = 5;
 /// The bar of every comparison, relative to the largest element.
 const BAR: f64 = 1e-11;
 
@@ -56,6 +71,9 @@ enum Job {
     Many,
     /// One pass of each density alone.
     Singles,
+    /// One pass over all `K` densities as left factors against the shared
+    /// right one.
+    Shared,
 }
 
 /// What every step of a plan reads.
@@ -169,7 +187,11 @@ struct ProbeOutput {
     /// The densities: `K`, or one more than the plan's question allows
     /// when the probe makes the refused pass.
     d: Vec<DeviceBuf<f64>>,
-    /// Each density's J and K, in turn.
+    /// Each density's left factor, as many, and the shared right factor.
+    l: Vec<DeviceBuf<f64>>,
+    r: DeviceBuf<f64>,
+    /// Each density's J and K, in turn: `2 K`, or those of the refused
+    /// pass.
     jk: Vec<DeviceBuf<f64>>,
     h_n2: Option<PinnedBuf<f64>>,
     /// Each density's J and K on the host.
@@ -181,16 +203,39 @@ struct ProbeOutput {
     refused: Option<Error>,
 }
 
-/// Density `i`, `n × n`, symmetric, of mixed sign.
+/// Factor `i`, `n × O` column-major, of mixed sign: `L_i`, and `R` at
+/// `i = R`.
+fn factor(n: usize, i: usize) -> Vec<f64> {
+    (0..n * O)
+        .map(|at| {
+            let h = (i * 104_729 + at * 7919) % 1013;
+            h as f64 / 1013.0 - 0.5
+        })
+        .collect()
+}
+
+/// The shared right factor's index, past every left factor's.
+const R: usize = 1000;
+
+/// Density `i`, `D_i = L_i Rᵀ + R L_iᵀ`, `n × n`, formed on the host.
 fn density(n: usize, i: usize) -> Vec<f64> {
+    let (l, r) = (factor(n, i), factor(n, R));
     (0..n * n)
         .map(|at| {
             let (m, nn) = (at % n, at / n);
-            let (lo, hi) = (m.min(nn), m.max(nn));
-            let h = (i * 104_729 + lo * 7919 + hi * 6151) % 1013;
-            (h as f64 / 1013.0 - 0.5) * 0.4
+            (0..O)
+                .map(|c| l[m + n * c] * r[nn + n * c] + r[m + n * c] * l[nn + n * c])
+                .sum()
         })
         .collect()
+}
+
+/// The plan's question for `job`'s densities, each with its J and K.
+fn question(job: Job) -> (Option<usize>, usize) {
+    match job {
+        Job::Shared => (Some(O), 2),
+        _ => (None, 2),
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -211,15 +256,28 @@ impl Step<Run> for Probe {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<ProbeOutput> {
         let n2 = s.dims.n_ao * s.dims.n_ao;
+        let n = s.dims.n_ao;
         let count = if s.refuse {
-            1 + EriManager::jk_densities(&s.dims, (1, 2), s.mem_per_gpu, (0, 0), budget.gpus())
+            let plan = (1, 2);
+            1 + EriManager::jk_densities(
+                &s.dims,
+                question(s.job),
+                plan,
+                s.mem_per_gpu,
+                (0, 0),
+                budget.gpus(),
+            )
         } else {
             K
         };
         lock_eri_and_every_gpu(budget);
         Ok(ProbeOutput {
             d: (0..count.max(K)).map(|_| budget.device(0, n2)).collect(),
-            jk: (0..2 * K).map(|_| budget.device(0, n2)).collect(),
+            l: (0..count.max(K)).map(|_| budget.device(0, n * O)).collect(),
+            r: budget.device(0, n * O),
+            jk: (0..2 * count.max(K))
+                .map(|_| budget.device(0, n2))
+                .collect(),
             h_n2: Some(budget.pinned(0, n2)),
             found: Vec::new(),
             jk_width: 0,
@@ -238,35 +296,47 @@ impl Step<Run> for Probe {
         let s = view.shared();
         let n = s.dims.n_ao;
         let n2 = n * n;
-        for (i, d) in out.d.iter_mut().enumerate() {
+        let mut up = |dst: &mut DeviceBuf<f64>, v: &[f64]| -> Status {
             let mut h = out.h_n2.take().expect("the staging is home");
-            h.copy_from_slice(&density(n, i));
-            out.h_n2 = Some(held.gpu(0).stream().upload(d, h)?.sync()?);
+            h[..v.len()].copy_from_slice(v);
+            out.h_n2 = Some(held.gpu(0).stream().upload(dst, h)?.sync()?);
+            Ok(())
+        };
+        for (i, d) in out.d.iter_mut().enumerate() {
+            up(d, &density(n, i))?;
         }
+        for (i, l) in out.l.iter_mut().enumerate() {
+            up(l, &factor(n, i))?;
+        }
+        up(&mut out.r, &factor(n, R))?;
         let eri = &view.read(EriS).manager;
+        let (d_of, r) = (&out.d, &out.r);
+        let all: Vec<_> = (out.l.iter().enumerate())
+            .map(|(i, l)| match s.job {
+                Job::Shared => Density::Shared(part(l, 0, n * O), part(r, 0, n * O), O),
+                _ => Density::Dense(part(&d_of[i], 0, n2)),
+            })
+            .collect();
         out.jk_width = eri.jk_width();
-        out.pass_width = eri.pass_width(&s.dims, K);
+        out.pass_width = eri.pass_width(&s.dims, &all[..K], 2 * K);
         if s.refuse {
-            let all: Vec<_> = out
-                .d
-                .iter()
-                .map(|d| Density::Dense(part(d, 0, n2)))
+            // Every density's J and K, as the plan's question counts them.
+            let weights: Vec<(Vec<f64>, Vec<f64>)> = (0..all.len())
+                .flat_map(|i| {
+                    let mut one = vec![0.0; all.len()];
+                    one[i] = 1.0;
+                    let zero = vec![0.0; all.len()];
+                    [(one.clone(), zero.clone()), (zero, one)]
+                })
                 .collect();
-            let w = vec![0.0; all.len()];
-            let mut j = w.clone();
-            j[0] = 1.0;
-            let refused = eri.build_jk(
-                &s.dims,
-                &s.basis,
-                held,
-                &all,
-                &mut [JkSum {
-                    j: &j,
-                    k: &w,
-                    into: part_mut(&mut out.jk[0], 0, n2),
-                }],
-                None,
-            );
+            let mut sums: Vec<_> = (out.jk.iter_mut().zip(&weights))
+                .map(|(b, (j, k))| JkSum {
+                    j,
+                    k,
+                    into: part_mut(b, 0, n2),
+                })
+                .collect();
+            let refused = eri.build_jk(&s.dims, &s.basis, held, &all, &mut sums, None);
             out.refused = refused.err();
         }
         // Each sum one density's J or K alone, weights of the whole pass.
@@ -276,14 +346,11 @@ impl Step<Run> for Probe {
                 .collect()
         };
         let passes: Vec<Vec<usize>> = match s.job {
-            Job::Many => vec![(0..K).collect()],
+            Job::Many | Job::Shared => vec![(0..K).collect()],
             Job::Singles => (0..K).map(|i| vec![i]).collect(),
         };
         for of in &passes {
-            let d: Vec<_> = of
-                .iter()
-                .map(|&i| Density::Dense(part(&out.d[i], 0, n2)))
-                .collect();
+            let d: Vec<_> = of.iter().map(|&i| all[i]).collect();
             let weights: Vec<(Vec<f64>, Vec<f64>)> = of
                 .iter()
                 .flat_map(|&i| {
@@ -308,7 +375,8 @@ impl Step<Run> for Probe {
                 .collect();
             eri.build_jk(&s.dims, &s.basis, held, &d, &mut sums, None)?;
         }
-        for b in &out.jk {
+        drop(all);
+        for b in &out.jk[..2 * K] {
             let h = out.h_n2.take().expect("the staging is home");
             let h = held.gpu(0).stream().download(h, b)?.sync()?;
             out.found.push(h.to_vec());
@@ -453,12 +521,26 @@ fn one_pass_of_six_densities_matches_six_passes_of_one() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_least_mem_per_gpu_holding_six_densities_gives_their_j_and_k() {
+    let singles = run_on(&[0], None, Job::Singles, false);
+    at_the_least_mem_per_gpu(Job::Many, &singles);
+}
+
+/// The least `[eri] mem_per_gpu` whose buffer holds a pass of six of
+/// `job`'s densities, by bisection over [`EriManager::jk_densities`]: that
+/// pass there, at narrow aux batches, against `want`, within 1e-11; and a
+/// pass of one density more than the plan's question allows refused
+/// `Unsupported`, naming the key.
+fn at_the_least_mem_per_gpu(job: Job, want: &Found) {
     let (basis, aux) = bases();
     let dims = EriDims::count(&basis, Some(&aux));
-    let holds = |mem: u64| EriManager::jk_densities(&dims, (1, 2), Some(mem), (0, 0), 1) >= K;
+    let holds = |mem: u64| {
+        EriManager::jk_densities(&dims, question(job), (1, 2), Some(mem), (0, 0), 1) >= K
+    };
     // The least limit that holds the pass, by bisection: the buffer grows
-    // with the limit.
-    let (mut lo, mut hi) = (EriManager::least_mem_per_gpu(&dims, 1, 2), 1 << 30);
+    // with the limit, and never under the manager's own least, which may
+    // already hold the six.
+    let floor = EriManager::least_mem_per_gpu(&dims, 1, 2);
+    let (mut lo, mut hi) = (floor, 1 << 30);
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
         if holds(mid) {
@@ -467,19 +549,21 @@ fn the_least_mem_per_gpu_holding_six_densities_gives_their_j_and_k() {
             lo = mid + 1;
         }
     }
-    assert!(holds(lo) && !holds(lo - 1), "{lo} is the least");
-    let singles = run_on(&[0], None, Job::Singles, false);
-    let least = run_on(&[0], Some(lo), Job::Many, true);
+    assert!(
+        holds(lo) && (lo == floor || !holds(lo - 1)),
+        "{lo} is the least"
+    );
+    let least = run_on(&[0], Some(lo), job, true);
     println!(
         "mem_per_gpu {lo}: aux batches of {} rows for one density, {:?} for {K}, of {}",
         least.jk_width, least.pass_width, dims.n_aux
     );
     let width = least.pass_width.expect("the least limit holds the pass");
     assert!(
-        width < least.jk_width,
-        "the pass of {K} is narrower than one of one"
+        width < least.jk_width || width == 1,
+        "the pass of {K} is at narrow aux batches"
     );
-    agree("at the least mem_per_gpu", &least, &singles);
+    agree("at the least mem_per_gpu", &least, want);
     let refused = least.refused.expect("one density more is refused");
     println!("one density more: {}", refused.message);
     assert_eq!(refused.kind, ErrorKind::Unsupported, "{}", refused.message);
@@ -499,4 +583,19 @@ fn two_gpus_of_one_card_give_one_gpus_six_densities() {
     let one = run_on(&[0], None, Job::Many, false);
     let two = run_on(&[0, 0], None, Job::Many, false);
     agree("two logical GPUs", &two, &one);
+}
+
+/// Six left factors against a shared right one in one pass against the
+/// same densities formed on the host and passed whole, within 1e-11; then
+/// at the least `[eri] mem_per_gpu` that holds the six, and over two
+/// logical GPUs of one card, each against the plain run, within 1e-11.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn six_left_factors_against_a_shared_one_give_their_densities_j_and_k() {
+    let dense = run_on(&[0], None, Job::Many, false);
+    let shared = run_on(&[0], None, Job::Shared, false);
+    agree("left factors against the dense pass", &shared, &dense);
+    at_the_least_mem_per_gpu(Job::Shared, &shared);
+    let two = run_on(&[0, 0], None, Job::Shared, false);
+    agree("left factors on two logical GPUs", &two, &shared);
 }

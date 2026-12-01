@@ -30,11 +30,9 @@
 <rect class="box" x="100" y="194" width="62" height="30"/>
 <text class="sm" x="131" y="213" text-anchor="middle">weights</text>
 <rect class="box" x="162" y="194" width="52" height="30"/>
-<text class="sm" x="188" y="213" text-anchor="middle">D or C</text>
-<rect class="box" x="214" y="194" width="36" height="30"/>
-<text class="sm" x="232" y="213" text-anchor="middle">J</text>
-<rect class="box" x="250" y="194" width="36" height="30"/>
-<text class="sm" x="268" y="213" text-anchor="middle">K</text>
+<text class="sm" x="188" y="213" text-anchor="middle">copies</text>
+<rect class="box" x="214" y="194" width="72" height="30"/>
+<text class="sm" x="250" y="213" text-anchor="middle">sums</text>
 <rect class="box" x="286" y="194" width="108" height="30"/>
 <text class="sm" x="340" y="213" text-anchor="middle">a batch's work</text>
 <rect class="box" x="394" y="194" width="34" height="30"/>
@@ -52,7 +50,7 @@
 <rect class="ab" x="644" y="194" width="56" height="30"/>
 <text class="sm" x="672" y="213" text-anchor="middle">1</text>
 <path class="ln" d="M162,232 v6 h124 v-6"/>
-<text class="sm" x="224" y="254" text-anchor="middle">one per density</text>
+<text class="sm" x="224" y="254" text-anchor="middle">a copy a density, a matrix a sum</text>
 <path class="ln" d="M428,232 v6 h72 v-6"/>
 <text class="sm" x="464" y="254" text-anchor="middle">tables</text>
 <path class="ln" d="M500,232 v6 h88 v-6"/>
@@ -61,11 +59,9 @@
 <text class="sm" x="644" y="254" text-anchor="middle">squares</text>
 <text class="sm mt" x="10" y="296">pinned</text>
 <rect class="box" x="100" y="278" width="60" height="30"/>
-<text class="sm" x="130" y="297" text-anchor="middle">D or C</text>
-<rect class="box" x="160" y="278" width="60" height="30"/>
-<text class="sm" x="190" y="297" text-anchor="middle">J</text>
-<rect class="box" x="220" y="278" width="60" height="30"/>
-<text class="sm" x="250" y="297" text-anchor="middle">K</text>
+<text class="sm" x="130" y="297" text-anchor="middle">copies</text>
+<rect class="box" x="160" y="278" width="120" height="30"/>
+<text class="sm" x="220" y="297" text-anchor="middle">sums</text>
 <rect class="ab" x="280" y="278" width="50" height="30"/>
 <text class="sm" x="305" y="297" text-anchor="middle">0</text>
 <rect class="ab" x="330" y="278" width="50" height="30"/>
@@ -75,7 +71,7 @@
 <rect class="ab" x="540" y="278" width="160" height="30"/>
 <text class="sm" x="620" y="297" text-anchor="middle">1</text>
 <path class="ln" d="M100,316 v6 h180 v-6"/>
-<text class="sm" x="190" y="338" text-anchor="middle">host ends, one per density</text>
+<text class="sm" x="190" y="338" text-anchor="middle">host ends: copies, sums</text>
 <path class="ln" d="M280,316 v6 h100 v-6"/>
 <text class="sm" x="330" y="338" text-anchor="middle">tables</text>
 <path class="ln" d="M380,316 v6 h320 v-6"/>

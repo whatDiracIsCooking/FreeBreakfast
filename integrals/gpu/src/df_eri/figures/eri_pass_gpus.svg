@@ -7,18 +7,18 @@
 <text class="t" x="120" y="18" text-anchor="middle">gpu0</text>
 <text class="t" x="360" y="18" text-anchor="middle">host</text>
 <text class="t" x="600" y="18" text-anchor="middle">every other GPU</text>
-<rect class="box" x="20" y="34" width="200" height="32" rx="4"/><text x="120" y="54" text-anchor="middle">D or C, the caller's</text>
+<rect class="box" x="20" y="34" width="200" height="32" rx="4"/><text x="120" y="54" text-anchor="middle">D or a factor, the caller's</text>
 <rect class="ab" x="260" y="34" width="200" height="32" rx="4"/><text x="360" y="54" text-anchor="middle">one pinned host end</text>
-<rect class="box" x="500" y="34" width="200" height="32" rx="4"/><text x="600" y="54" text-anchor="middle">its copy of D or C</text>
+<rect class="box" x="500" y="34" width="200" height="32" rx="4"/><text x="600" y="54" text-anchor="middle">its copy of D or a factor</text>
 <line class="ln" x1="220" y1="50" x2="258" y2="50" marker-end="url(#eripg1)"/>
 <line class="ln" x1="460" y1="50" x2="498" y2="50" marker-end="url(#eripg1)"/>
 <text class="sm mt" x="240" y="82" text-anchor="middle">download</text>
 <text class="sm mt" x="480" y="82" text-anchor="middle">uploads, one token</text>
 <line class="ln" x1="120" y1="66" x2="120" y2="108" marker-end="url(#eripg1)"/>
 <line class="ln" x1="600" y1="66" x2="600" y2="108" marker-end="url(#eripg1)"/>
-<rect class="box" x="20" y="110" width="200" height="32" rx="4"/><text x="120" y="130" text-anchor="middle">its ring: J and K fragments</text>
+<rect class="box" x="20" y="110" width="200" height="32" rx="4"/><text x="120" y="130" text-anchor="middle">its ring: the sums' fragments</text>
 <rect class="box" x="260" y="110" width="200" height="32" rx="4"/><text x="360" y="130" text-anchor="middle">B: each GPU's share of rows</text>
-<rect class="box" x="500" y="110" width="200" height="32" rx="4"/><text x="600" y="130" text-anchor="middle">its ring: J and K fragments</text>
+<rect class="box" x="500" y="110" width="200" height="32" rx="4"/><text x="600" y="130" text-anchor="middle">its ring: the sums' fragments</text>
 <line class="ln" x1="260" y1="126" x2="222" y2="126" marker-end="url(#eripg1)"/>
 <line class="ln" x1="460" y1="126" x2="498" y2="126" marker-end="url(#eripg1)"/>
 <text class="sm mt" x="240" y="158" text-anchor="middle">aux batches</text>
@@ -27,7 +27,7 @@
 <line class="al" x1="600" y1="142" x2="222" y2="272" marker-end="url(#eripg1)"/>
 <text class="sm at" x="430" y="196">reduce: the collectives' sum,</text>
 <text class="sm at" x="430" y="210">each GPU's half on its own stream</text>
-<rect class="box" x="20" y="262" width="200" height="32" rx="4"/><text x="120" y="282" text-anchor="middle">J and K, the caller's j and k</text>
+<rect class="box" x="20" y="262" width="200" height="32" rx="4"/><text x="120" y="282" text-anchor="middle">each sum, the caller's j and k</text>
 <text class="sm mt" x="350" y="280">One GPU: its fragments are the result, copied on the GPU's</text>
 <text class="sm mt" x="350" y="294">stream. Logical GPUs on one device sum on the host instead.</text>
 </svg>
