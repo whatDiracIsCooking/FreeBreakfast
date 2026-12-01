@@ -1103,8 +1103,9 @@ tested at the cheapest tier that can see each of its promises:
 
 ## Sanitizers
 
-The C++ tree has both sanitizers in `docker/compose.yaml` and neither on a
-schedule. Here they are weekly from the start.
+The C++ tree had both sanitizers in `cpp-final:docker/compose.yaml` and
+neither on a schedule. Here they are to be weekly; no weekly run exists yet
+("What runs when", above).
 
 - **compute-sanitizer is a launcher**, so it wraps a cargo test binary as it
   wraps a ctest one. `CARGO_TARGET_<triple>_RUNNER` is the counterpart of

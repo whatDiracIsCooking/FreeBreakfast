@@ -925,12 +925,6 @@ changes").
 
 ## Open questions
 
-- **Structs by pointer or by value: settled, by pointer.** A struct crosses
-  as a `const` pointer to a plain-C `typedef struct` in host memory, a small
-  POD such as `EinsumPlan` included, because one rule is uniform; the wrapper
-  reads the fields on the host and launches the kernel with what it needs.
-  The first three crossed that way when `mmd` was forked ("From bridge to C
-  ABI"), each layout asserted on both sides ("Shared types").
 - **The C ABI's own evolution.** This layer leans on three C ABI entries
   beyond the runtime it already used: `wwr_stream`, `wwr_status` and
   `wwr_get_last_error()`. If WarpWraps' C ABI ever grows a launch-wrapper

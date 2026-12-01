@@ -9,44 +9,53 @@ doc example compiles, a diagram is emitted from the structure it draws, an
 equation names the line of the paper it transcribes, and a reference is one
 entry that every citation keys into.
 
-The C++ tree already has most of the habits. Every directory under its
-`src/` (`cpp-final:src`) carries a README and the root README links them; the theory lives in two
-LaTeX documents (`docs/nevpt2/nevpt2.tex`, `docs/hessian/hessian.tex`) whose
-labelled equations the READMEs cite by label; the NEVPT2 code cites Park 2019
-by equation number; two Python checkers hold `docs/style.md`'s rules, and a
-pytest pins `docs/testing.md`'s record table. What the tree lacks is a
-published rendering of any of it, a bibliography (its citations are inline
-prose in a dozen formats), any rule about pictures, and a configuration
-reference that cannot drift from the parser. The rebuild adds those four and
-keeps the habits, and drops one: the README beside every module, which
-rustdoc makes a second copy.
+The C++ tree (tag `cpp-final`) had most of the habits: a README in every
+directory under its `src/`, two LaTeX documents whose labelled equations
+those READMEs cited, Park 2019 cited by equation number in the NEVPT2 code,
+and Python checkers holding `docs/style.md`'s rules. It lacked a published
+rendering, a bibliography, any rule about pictures, and a configuration
+reference that could not drift from the parser. The rebuild keeps the habits
+but one, the README beside every module, which rustdoc makes a second copy.
 
 The design leans on the other documents' terms: the *tiers* of
 [`testing.md`](testing.md), a *step* and its *`Output`*
 ([`programming_model.md`](programming_model.md)), and the *timing record*
 ([`diagnostics.md`](diagnostics.md)).
 
+## What is built
+
+Part of this page is built and part is the design of what is not. Each
+section below says which it is; this is the list in one place.
+
+| Piece | State |
+|---|---|
+| rustdoc of every member, `missing_docs` denied, warnings denied in the gates and in `docs.yml` | built |
+| Contracts rendered in the reference and never restated | built (`doc_check/tests/contracts.rs`) |
+| The C header's comments carried into the `-sys` rustdoc | built (`devtools/rust-bindings.py`) |
+| Section citations checked | built (`doc_check/tests/section_citations.rs`) |
+| Figures on a rustdoc page | built (`doc_check/tests/figures.rs`) |
+| The Pages site: the API at `/api/`, two design pages at `/design/` | built (`.github/workflows/docs.yml`, `docs/md2html.py`) |
+| KaTeX on the rustdoc pages | not built |
+| The bibliography and its key check | not built |
+| The configuration reference emitted from the type | not built |
+| The book (mdBook, `mdbook-katex`, `mdbook-mermaid`, `mdbook-linkcheck`) | not built: `md2html.py` renders the design pages until it is |
+| A step DAG's emitted diagram and its golden | not built |
+| Animations from the nightly's runs | not built |
+
 ## Code: rustdoc
 
 **The API reference is rustdoc**, built with `cargo doc --no-deps`. A module's
 doc comment carries its spec: what it does, its contracts, and, while the port
-lasts, its C++-to-Rust table, as the crate's seven modules already do. The
-crate's front page is the README, included with
-`#![doc = include_str!("../README.md")]`, so the module list exists once and
-the README stays readable on GitHub.
+lasts, its C++-to-Rust table.
 
-**Warnings are errors, and the manifest says so.** The crate has been checked
-with `RUSTDOCFLAGS=-D warnings` by hand (its README records the runs), which
-means a plain `cargo doc` still passes with a broken link. The lints move into
-`Cargo.toml`, where every invocation sees them:
+**Warnings are errors, and the manifest says so.** The gates and `docs.yml`
+run `cargo doc` under `RUSTDOCFLAGS=-D warnings`, which fails a broken
+intra-doc link, and the workspace's `Cargo.toml` denies the one lint that
+flag never reaches:
 
 ```toml
-[lints.rust]
+[workspace.lints.rust]
 missing_docs = "deny"
-
-[lints.rustdoc]
-broken_intra_doc_links = "deny"
-private_intra_doc_links = "deny"
 ```
 
 `missing_docs` is the half `-D warnings` never covered: a public item with no
@@ -83,8 +92,7 @@ to be worth running is an integration test, not an example.
 under its `cpp-final:src/`, 152 of them, beside the Doxygen comments, because Doxygen is not
 built and the README is what a reader finds. rustdoc renders the module doc
 comment, so a `README.md` beside a module would be a second copy of the same
-spec, and the two would drift. The crate has one README, its front page, and
-no other Markdown under `src/`. What the C++ README said about a module goes
+spec, and the two would drift. No member has Markdown under `src/`. What the C++ README said about a module goes
 in the module's doc comment, which is also where `missing_docs` can see it.
 The workspace's own `README.md`, "What is here", has one row for each crate
 or module, and that row names every export of it, so a reader finds every
@@ -142,8 +150,8 @@ the single source for their documentation too.
 ## Equations
 
 rustdoc does not render math. KaTeX, loaded through `--html-in-header`
-(`RUSTDOCFLAGS`), renders `$...$` and `$$...$$` in doc comments. It is one HTML
-file in the repo and adds no build dependency.
+(`RUSTDOCFLAGS`), is to render `$...$` and `$$...$$` in doc comments. It is one HTML
+file in the repo and adds no build dependency; it is not built yet.
 
 **Markdown reads the equation first.** KaTeX runs in the browser over the HTML
 rustdoc produced, so every equation has already been through Markdown, which
@@ -153,7 +161,7 @@ the equations that fit one line, and a derivation goes to the narrative pages,
 where the KaTeX preprocessor runs before Markdown (below).
 
 **Unicode for a name, KaTeX for a displayed equation.** A doc comment is read
-in an editor more often than on the site, and the C++ READMEs are written for
+in an editor more often than on the site, and the C++ READMEs were written for
 that: `⟨Ψ_P|∇Ψ_Q⟩`, `Σ_k N_k / (Δ_k + H_k / N_k)`. An inline quantity keeps
 that spelling, which also makes it greppable. `$$` is for an equation set
 off on its own lines, where the source's readability matters less than the
@@ -162,14 +170,14 @@ rendering's.
 **Cite a published equation by number, our own by label.** Park 2019's
 equation numbers are fixed, so `Park 2019 Eq. 47` is a stable address, and the
 NEVPT2 code uses it. The tree's own documents are edited, so their numbers
-move, and the C++ READMEs already cite them by label (`hessian.tex` eq.
-`(df2)`, `nevpt2.tex` eq. `koo`). The rebuild keeps both conventions, and a
+move, and they are cited by label (`hessian.tex` eq. `(df2)`, `nevpt2.tex`
+eq. `koo`). The rebuild keeps both conventions, and a
 label in a doc comment is a link to the equation on the site.
 
 ## References
 
-References are tracked in one bibliography file (BibTeX) in the repo, with one
-entry per source and a stable key. Docs cite by key, and the key links to a
+None of this section is built. References are to be tracked in one
+bibliography file (BibTeX) in the repo, with one entry per source and a stable key. Docs cite by key, and the key links to a
 generated references page. There are five kinds of entry:
 
 | Kind | What the entry records |
@@ -189,22 +197,17 @@ Two rules come with the bibliography:
 - **Metadata only.** The bibliography is public, so it holds no PDFs (they are
   copyrighted) and no references to private material.
 
-**The tree already has one derived entry, kept in prose.** `data/basis/minao.json`
+**The tree already has derived entries, kept in prose.** `data/basis/minao.json`
 is PySCF's MINAO table, converted by `tools/minao_from_pyscf.py`, whose
-docstring records PySCF's license and the version it was taken from. That is
+docstring records PySCF's license and the version it was taken from, and
+`THIRD-PARTY-NOTICES.md` carries the notices such entries require. That is
 exactly a License-obligation entry, written where one script could hold it.
-The bibliography is that bookkeeping generalised, and MINAO is its first
-entry of the kind. The tree's own license is MIT in one file, with no notice
-file beside it; the first entry that requires a notice is what creates one.
+The bibliography is that bookkeeping generalised.
 
-**One file for the whole tree.** `docs/references.bib`, not a file under the
-rebuild. The C++ tree has no bibliography at all, so the rebuild's would be the
-tree's first, and a second one would follow the day the rebuild leaves
-`experimental/`. The C++ READMEs adopt keys as they are touched, which turns
-their dozen citation formats into one over time, with no sweep.
+**One file for the whole tree**: `docs/references.bib`.
 
-**A key is checked.** A tier-3 test reads every `[@key]` in the docs and every
-key in the bibliography, and fails on a citation with no entry or an entry
+**A key is checked.** A tier-3 test is to read every `[@key]` in the docs and every
+key in the bibliography, and fail on a citation with no entry or an entry
 with no citation, the way the C and Rust launch-status lists are checked
 against each other ([`testing.md`](testing.md), "The C++ boundary"). A
 reference that nothing cites is as stale as a comment that nothing matches.
@@ -219,13 +222,14 @@ which `cpp-final:test/examples/` runs through the binary.
 
 **The reference is emitted from the config type.** The rebuild's config is a
 serde type, so each key's documentation is the field's doc comment, with its
-default and its unit, and the reference page is generated from the type by
-the docs build. A key the parser accepts and the reference lacks, or the
+default and its unit, and the reference page is to be generated from the
+type by the docs build; no generator is built yet, and the type's rustdoc is
+the reference until one is. A key the parser accepts and the reference lacks, or the
 reverse, cannot exist. The page is also the rustdoc of the type, so the two
 readers see one text.
 
-**Examples are checked, then linked.** `examples/` carries over as it is: one
-small config per step family, each run through the binary by a test, so an
+**Examples are checked, then linked.** `examples/` holds one
+small config per calculation, each run through the binary by a test, so an
 example that stops parsing fails a PR. The reference links each key to the
 example that sets it, and the examples page is the generated list of them
 with their first-line comments, not a hand-kept table.
@@ -237,15 +241,14 @@ searching the error text lands on the key.
 
 ## Narrative: mdBook beside the rustdoc
 
-rustdoc is for the API. The design pages (this one and its siblings), the
-theory and the reproduction notes are Markdown, and they stay Markdown in the
-repo, where they are written, reviewed in a diff and read on GitHub without a
-build. The tree's design docs are already read that way: `docs/style.md`,
-`docs/testing.md`, `docs/gpu-vm.md`, and a pytest pins one of them. Moving
-them into a format only a site can show would lose the readers they have.
+rustdoc is for the API. The design pages (this one and its siblings) and the
+theory are Markdown, and they stay Markdown in the repo, where they are
+written, reviewed in a diff and read on GitHub without a build. Moving them
+into a format only a site can show would lose the readers they have.
 
-mdBook renders that Markdown as a site, and is the choice because it changes
-nothing about the source:
+The book is not built. Today `docs/md2html.py` renders two of the pages for
+the site ("Publishing", below). mdBook is the choice for the rest because it
+changes nothing about the source:
 
 - **The source stays readable raw.** mdBook's input is CommonMark with a
   `SUMMARY.md` table of contents. The design documents under `docs/` are its
@@ -261,14 +264,6 @@ nothing about the source:
   (`docker/Dockerfile.base`), so `mdbook`, `mdbook-katex` and `mdbook-mermaid`
   are three more pinned installs in the same stage, not a new toolchain.
 
-**Reproduction notes are a fourth kind of page.** `docs/reproduction/park2019/`
-is one: a paper's result reoptimised here, with the configs, the geometries,
-the numbers and what could not be reproduced. The rule for such a page is
-that its numbers come from a committed run product (a `hessian.json`, an
-energy file), read by the docs build or quoted with the product's path beside
-them, never retyped from a terminal. A page whose numbers can be regenerated
-by a command names the command; one whose numbers cannot says so.
-
 **A section citation is checked.** These documents cite each other as a file
 and a quoted section name, and a renamed heading breaks the citation
 silently: two such references pointed at sections of `design.md` that had
@@ -283,8 +278,8 @@ first `": "`, and it must match one heading only, so a short name two
 headings share fails rather than picks one. Only headings count: a bold
 paragraph lead has no anchor on GitHub or in mdBook, so cite the heading it
 sits under. Examples in code fences or inline code are skipped. Links
-between pages and into the API get `mdbook-linkcheck` the same way, so a page
-that moves is a failed build, not a dead link.
+between pages and into the API get `mdbook-linkcheck` the same way once the
+book is built, so a page that moves is a failed build, not a dead link.
 
 **The two LaTeX documents stay LaTeX.** `nevpt2.tex` and `hessian.tex` are
 long derivations with TikZ figures and algorithm floats, and a conversion
@@ -294,15 +289,15 @@ carries (1.3 MB between them), and they move out: the site build renders the
 the picture. Until the site exists they stay where they are.
 
 **One site, two generators.** `cargo doc` writes the API under `/api/` and
-mdBook writes the book at the root, with a link each way, published to GitHub
-Pages by one workflow.
+mdBook is to write the book at the root, with a link each way, published to
+GitHub Pages by one workflow.
 
 ## Diagrams and animations
 
 **Diagrams are source, not pictures.** They are checked in as text, Mermaid or
 hand-written SVG, and rendered when the docs build. The tree already does the
-second half: `experimental/cope_rearrangement`'s surfaces and scans are SVG
-written by stdlib Python, committed as text, and shown by its READMEs.
+second half: `docs/figures/programming_model.figs` holds that page's figures
+as hand-written SVG, which `md2html.py` splices into the rendered page.
 
 **A figure on a rustdoc page is an SVG beside its module, included
 inline.** The file sits in a `figures/` directory beside the module whose
@@ -330,7 +325,8 @@ reader's own tools), and a committed one is a tier-3 golden compared as
 text, so a change that adds or moves a read is a diagram diff in the PR. No
 emitter is built yet.
 
-**Animations are generated from real runs, never drawn by hand.** A step
+**Animations are generated from real runs, never drawn by hand**; none is
+yet. A step
 timeline from a run's timing record, SCF convergence, an IRC path, orbitals
 along a reaction coordinate. A run needs a card, and the docs build has none
 (below), so the nightly makes them: it already runs on a card and already
@@ -346,9 +342,9 @@ runs each crate's `build.rs`, and every crate that links the wwr library
 panics in its `build.rs` when
 `libwwr_capi_runtime_api.so` is missing. That library is CMake's, built with
 the CUDA or HIP toolchain, which is the one thing a GitHub-hosted runner
-cannot have: it is why `.github/workflows/ci.yml`'s `cpp` job is `if: false`.
-A Pages workflow that builds the rustdoc therefore has the `cpp` job's
-problem, unless `build.rs` is told it is documenting. `FB_RUST_DOC_ONLY=1`
+cannot have, and why nothing on the server builds the CMake project. A Pages
+workflow that builds the rustdoc therefore cannot link, unless `build.rs` is
+told it is documenting. `FB_RUST_DOC_ONLY=1`
 does that: every `build.rs` that links asks `capi_dir.rs`'s
 `doc_only()` first, emits no link line and returns, naming CUDA for the
 crates whose `env!()` reads a backend, and rustdoc, which never links,
@@ -382,12 +378,12 @@ and run where the testing document puts those tiers:
 |---|---|---|
 | `cargo doc` with the lints above | 1 | Every PR, on the runner |
 | Doctests, including `compile_fail` | 1 and 3 | Every PR, on a card host (they link) |
-| Bibliography keys match citations | 3 | Every PR, on the runner |
-| Section citations name a heading that exists; `mdbook-linkcheck` | 3 | Every PR, on the runner |
+| Bibliography keys match citations | 3 | Every PR, on the runner (not built) |
+| Section citations name a heading that exists | 3 | Every PR, on the runner; `mdbook-linkcheck` joins it with the book (not built) |
 | No doc comment restates a contract, debug or always-on | 3 | Every PR, on the runner |
-| The config reference matches the config type | 3 | Every PR, on the runner; it is generated, so the check is that the committed page is the generated one |
+| The config reference matches the config type | 3 | Every PR, on the runner; it is generated, so the check is that the committed page is the generated one (not built) |
 | Step DAG diagrams match their goldens | 3 | Every PR, on the runner (not built) |
-| The book builds, with every equation and diagram rendered | 3 | Every PR, on the runner; `mdbook-katex` and `mdbook-mermaid` fail on a construct they cannot render |
+| The book builds, with every equation and diagram rendered | 3 | Every PR, on the runner; `mdbook-katex` and `mdbook-mermaid` fail on a construct they cannot render (not built) |
 
 ## Open questions
 
@@ -404,5 +400,5 @@ and run where the testing document puts those tiers:
   none. Whether one labelling convention can span all three, or the doc
   comments only cite and never define, is open.
 - **The site's version.** One site for `main`, or one per tag as well? The
-  tree has no tags today, so one site, rebuilt on merge, is the answer until
-  it has.
+  tree's one tag is `cpp-final`, which the site does not document, so one
+  site, rebuilt on merge, is the answer until a release is tagged.
