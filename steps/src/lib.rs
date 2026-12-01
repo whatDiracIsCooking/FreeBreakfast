@@ -17,7 +17,8 @@
 //!   `calculation = "overlap"`, `d.npy` for `"guess"`; with `[scf]`
 //!   `scf.json`, `c.npy` and `d.npy`; with `[localization]`
 //!   `localization.json` and `c_local.npy`; with `[gradient]`
-//!   `gradient.npy` and `gradient.json`).
+//!   `gradient.npy` and `gradient.json`; with `[hessian]` `hessian.npy`
+//!   and `hessian.json`).
 //! - The `free-breakfast` binary (`src/main.rs`): `free-breakfast
 //!   <config.toml>`, a config through [`run`] and [`Run::write`].
 //!
@@ -31,9 +32,10 @@
 //! `scf` reads `overlap` too, and `localization` (with `[localization]`)
 //! reads `overlap` and `scf`. With `[gradient]`, `one_electron_gradient`
 //! reads `scf`, `df_gradient` reads `eri` and `scf`, and `gradient` reads
-//! the two and `scf`. `one_electron_hessian`, which no calculation adds
-//! yet, reads `scf`. With `[hessian]`,
-//! `hessian_response` reads `eri` and `scf`.
+//! the two and `scf`. With `[hessian]`, `one_electron_hessian` reads
+//! `scf`, `df_hessian` reads `eri`, `scf` and `df_gradient`,
+//! `hessian_response` reads `eri` and `scf`, and `hessian` reads the
+//! three, `gradient` and `df_gradient`.
 //!
 //! | Step | Runs on | Locks | `Output` | Scratch |
 //! |---|---|---|---|---|
@@ -49,7 +51,9 @@
 //! | [`DfGradientStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the pass's three-center term and the metric's weight W on the host, Coulomb's and exchange's apart under `[gradient] terms`; the fitted occupied pairs' store, `n_aux × n_occ²` | on every GPU, [`EriManager::gradient_scratch`]'s: the records, `Wᴷ`, d and the accumulators, each with its host end |
 //! | [`GradientStep`] | host | none | the gradient, `n_atom × 3`, and under `[gradient] terms` its six terms | none |
 //! | [`OneElectronHessianStep`] | host | none | `Σ D d²T`, `Σ D d²V`, `−Σ W d²S` and the nuclear repulsion's second derivative on the host, `3 n_atom × 3 n_atom` each | W, `n_ao²`, pinned |
+//! | [`DfHessianStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the explicit pass's three-center term, Coulomb's and exchange's apart under `[hessian] terms`, and the two cross terms, `3 n_atom × 3 n_atom` each, on the host | on every GPU, [`EriManager::hessian_scratch`]'s: the records, D, d, the accumulators and the Gram blocks, each with its host end; on gpu0 M¹, `3 n_aux²`, and its host end |
 //! | [`HessianResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the Hessian's response part `H_resp`, `3 n_atom × 3 n_atom`, the CPHF's U and residuals, and the MO stacks over every coordinate, on the host | on gpu0: [`EriManager::gradient_scratch`]'s, then M¹, a batch of atoms' AO stacks, MO blocks, B and U, the CPHF's vectors and the closing products; their pinned staging |
+//! | [`HessianStep`] | gpu0 | gpu0 | the Hessian, `3 n_atom × 3 n_atom`, symmetrized, and under `[hessian] terms` its five terms; its asymmetry and sum rule, the CPHF's record, the gradient's largest component and the frequencies, on the host | on gpu0, the harmonic analysis's: the mass-weighted Hessian, the rigid motions' basis and products, the eigenvalues and syevd's work and flag; their pinned ends |
 //!
 //! The host steps build through `fb-integrals-host` inside
 //! [`Shared::host_pool`], the one pool beside the executor, started in setup
@@ -105,6 +109,7 @@ pub use steps::core_hamiltonian::{CoreHamiltonianOutput, CoreHamiltonianStep};
 pub use steps::eri::EriStep;
 pub use steps::gradient::{DfGradientOutput, DfGradientStep, GradientOutput, GradientStep};
 pub use steps::guess::{GuessOutput, GuessStep};
+pub use steps::hessian::{DfHessianOutput, DfHessianStep, HessianOutput, HessianStep};
 pub use steps::hessian_response::{HessianResponseOutput, HessianResponseStep};
 pub use steps::localization::{LocalizationOutput, LocalizationStep};
 pub use steps::metric::{MetricOutput, MetricStep};
@@ -118,10 +123,10 @@ pub use steps::scf::{LoopMeter, ScfOutput, ScfStep, StageTimes};
 /// overlap alone and `"guess"` the guess alone; otherwise the one-electron
 /// steps, the guess and the orthogonalizer with `[basis]`, the metric and
 /// the ERI with `[eri]`, the SCF with `[scf]`, the localization with
-/// `[localization]`, the three gradient steps with `[gradient]`,
-/// `hessian_response` with `[hessian]`, the tables
-/// `"rhf"`, `"localization"` and `"gradient"` read filled in as the config
-/// was parsed ([`Calculation`]). A step that reads one
+/// `[localization]`, the three gradient steps with `[gradient]`, the four
+/// Hessian steps with `[hessian]`, the tables `"rhf"`, `"localization"`,
+/// `"gradient"` and `"hessian"` read filled in as the config was parsed
+/// ([`Calculation`]). A step that reads one
 /// the config leaves out is refused, naming both.
 ///
 /// # Errors
@@ -156,7 +161,10 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
                     .add(GradientStep);
             }
             if config.hessian.is_some() {
-                dag.add(HessianResponseStep);
+                dag.add(OneElectronHessianStep)
+                    .add(DfHessianStep)
+                    .add(HessianResponseStep)
+                    .add(HessianStep);
             }
         }
     }

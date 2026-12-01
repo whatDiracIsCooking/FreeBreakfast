@@ -38,11 +38,6 @@
 //! the eigenvectors), Q, T (then U), S, the eigenvalues, W, syevd's work
 //! and its flag; pinned, H_m's and Q's host ends and the read's.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "its caller, the hessian step, is #2158")
-)]
-
 use contracts::{debug_requires, requires};
 use fb_basis::molecule::atom::Atom;
 use fb_core::constants::{ELECTRON_MASSES_PER_DALTON, ISOTOPE_MASSES, WAVENUMBERS_PER_HARTREE};

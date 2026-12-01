@@ -36,6 +36,7 @@ pub mod eri;
 pub mod gradient;
 pub mod guess;
 mod harmonic;
+pub mod hessian;
 pub mod hessian_response;
 pub mod localization;
 pub mod metric;
@@ -160,7 +161,7 @@ fn timing_of<S: Report>(plan: &Plan<MainBus>, timing: &mut Value) {
 /// The steps that say something or write something: a step's row here
 /// is all [`Run::report`](crate::Run::report) and
 /// [`Run::write`](crate::Run::write) know of it.
-static REPORTS: [Reporter; 8] = [
+static REPORTS: [Reporter; 9] = [
     Reporter::of::<overlap::OverlapStep>(),
     Reporter::of::<guess::GuessStep>(),
     Reporter::of::<eri::EriStep>(),
@@ -169,6 +170,7 @@ static REPORTS: [Reporter; 8] = [
     Reporter::of::<gradient::DfGradientStep>(),
     Reporter::of::<gradient::GradientStep>(),
     Reporter::of::<hessian_response::HessianResponseStep>(),
+    Reporter::of::<hessian::HessianStep>(),
 ];
 
 /// The rows of [`REPORTS`] of the steps in `plan`, in the DAG's order.
