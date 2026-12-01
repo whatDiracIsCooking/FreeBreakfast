@@ -28,15 +28,12 @@
 # object compiles in no time and would report a pass having compiled nothing.
 #
 # The command is run DIRECTLY, not through ninja, because ninja would go
-# through the compiler launchers -- sccache, and devtools/gpu-object-cache.sh
-# in front of it for a `.cu` -- and with either one warm a deleted object comes
-# back as a ~0.3s cache hit, which is the opposite of a measurement (#838).
-# compile_commands.json carries the bare compiler line, no launcher, so no
-# cache is read, none is written, and the shared ones are left exactly as they
-# were. (SCCACHE_RECACHE plus an empty BUILD_OBJECT_CACHE_DIR would also miss,
-# but it depends on the sccache daemon honouring a client variable, still
-# times the object cache's include scan, and rewrites the shared sccache
-# entry.) Each object's prerequisites -- ninja's implicit and order-only
+# through the compiler launcher, devtools/gpu-object-cache.sh, and with it
+# warm a deleted object comes back as a ~0.3s cache hit, which is the opposite
+# of a measurement (#838). compile_commands.json carries the bare compiler
+# line, no launcher, so the cache is not read, not written, and left exactly
+# as it was. (An empty BUILD_OBJECT_CACHE_DIR would also miss, but still times
+# the object cache's include scan.) Each object's prerequisites -- ninja's implicit and order-only
 # inputs -- are built once through ninja before the loop, untimed. The object
 # is then newer than ninja's record of it, so the next build redoes it once,
 # through the caches.
@@ -268,7 +265,7 @@ for e in json.load(open(os.path.join(build, "compile_commands.json"))):
     exit 2
   fi
   echo "kernel-compile-watchdog: cold: each command run from" \
-    "compile_commands.json, bypassing sccache and the object cache" \
+    "compile_commands.json, bypassing the object cache" \
     "(${BUILD_OBJECT_CACHE_DIR:-${PRIMARY_ROOT:-$REPO_ROOT}/.build-object-cache})"
 
   # What ninja would build first for each object: its implicit (`|`) and

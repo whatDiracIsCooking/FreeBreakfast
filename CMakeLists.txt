@@ -142,6 +142,36 @@ else()
   find_package(hip CONFIG REQUIRED)
 endif()
 
+# The kernel object cache: every .cu of the kernel libraries is compiled
+# through devtools/gpu-object-cache.sh, which keys an object on the content
+# of its source and of each header of this checkout it includes, the
+# compiler's version, its flags and the salt below, never on a path. A
+# kernel another worktree or build directory has compiled is a copy. It
+# fronts the kernel libraries' targets alone (fb_add_kernel_library), never
+# wwr's.
+#
+# The salt is what makes the store safe to copy to another machine
+# (devtools/vm-cache-push.sh). Under CUDA an object carries host code, so
+# the processor goes in; and `native` reaches nvcc as a literal
+# `-arch=native`, the same on a 3080 and an H100, so the arch CMake resolved
+# goes in too. Under HIP the compiler is clang and the headers are ROCm's,
+# which clang's version does not name, so ROCm's goes in.
+set(FB_KERNEL_OBJECT_CACHE
+    "${CMAKE_CURRENT_SOURCE_DIR}/devtools/gpu-object-cache.sh"
+)
+if(FREE_BREAKFAST_GPU_BACKEND STREQUAL "CUDA")
+  set(_fb_salt "cuda-${CMAKE_SYSTEM_PROCESSOR}")
+  if("native" IN_LIST CMAKE_CUDA_ARCHITECTURES)
+    string(REPLACE ";" "," _fb_native "${CMAKE_CUDA_ARCHITECTURES_NATIVE}")
+    string(APPEND _fb_salt "-${_fb_native}")
+    unset(_fb_native)
+  endif()
+else()
+  set(_fb_salt "hip-${hip_VERSION}")
+endif()
+list(APPEND FB_KERNEL_OBJECT_CACHE "--salt=${_fb_salt}")
+unset(_fb_salt)
+
 set(FB_RUST_DEVICE_HEADERS "${CMAKE_CURRENT_SOURCE_DIR}/device_headers")
 # The C ABI's generated headers: common.h (wwr_stream) and runtime_api's.
 set(FB_RUST_CAPI_GEN "${_fb_wwr}/src/capi/gen")
@@ -192,6 +222,7 @@ function(fb_add_kernel_library module)
                  CUDA_SEPARABLE_COMPILATION ON
                  CUDA_RESOLVE_DEVICE_SYMBOLS ON
                  CUDA_RUNTIME_LIBRARY Shared
+                 CUDA_COMPILER_LAUNCHER "${FB_KERNEL_OBJECT_CACHE}"
     )
   else()
     # A HIP build enables no CUDA language: every .cu is CXX, and
@@ -205,7 +236,10 @@ function(fb_add_kernel_library module)
     target_link_libraries(${name} PRIVATE hip::device)
     # A .cu imports nothing, so there is nothing to scan for modules.
     set_target_properties(
-      ${name} PROPERTIES CXX_STANDARD 20 CXX_SCAN_FOR_MODULES OFF
+      ${name}
+      PROPERTIES CXX_STANDARD 20
+                 CXX_SCAN_FOR_MODULES OFF
+                 CXX_COMPILER_LAUNCHER "${FB_KERNEL_OBJECT_CACHE}"
     )
   endif()
 

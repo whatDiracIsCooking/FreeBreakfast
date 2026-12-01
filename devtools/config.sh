@@ -406,7 +406,6 @@ nvcc:compiling .cu translation units under the CUDA backend
 hipconfig:the HIP backend, and devtools/cross-backend-check.sh; present only in the \`hip\`/\`combined\` image
 compute-sanitizer:the GPU memcheck/racecheck tools, run by hand
 nsys:Nsight Systems profiling from inside the container
-sccache:the compiler cache; without it every configure recompiles from scratch
 flock:cross-session GPU admission for the shell tools (one run per card, with_gpu_card in lib.sh); without it they run unlocked. devtools/test.py takes the same locks with fcntl and needs no flock(1)
 clang-format:the C++ and kernel formatting pass (devtools/format.sh)
 cmake-format:the CMake formatting pass; run by hand, not by any hook
