@@ -11,8 +11,9 @@ use fb_core::error_handling::{Error, Result, Status};
 use rustflow::prelude::{Executor, FlowBuilder, RunError, Task, Taskflow};
 
 use crate::budget::{AllocationRecord, LockId, RECORD_THRESHOLD, bytes};
+use crate::flow::scope::collect;
 use crate::flow::wrapper::{acquire, make_streams, release};
-use crate::flow::{Bus, Read, ReadSet, Step, View, locked};
+use crate::flow::{Bus, Read, ReadSet, ScopeTime, Step, View, locked};
 
 type BudgetFn<B> = Arc<dyn Fn(&B) -> Status + Send + Sync>;
 type RunFn<B> = Arc<dyn Fn(&B) -> Result<Ran> + Send + Sync>;
@@ -31,6 +32,8 @@ struct Ran {
     held: Instant,
     /// When their release began.
     released: Instant,
+    /// The scopes `run` closed.
+    scopes: Vec<ScopeTime>,
 }
 
 struct Node<B> {
@@ -89,8 +92,10 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
     // Watched by the allocation record, when the binary installs it (the
     // test tiers): one allocation past its threshold on the plain heap is
     // large host data, which belongs in a `HeapSlab`.
-    let (ran, largest) =
-        AllocationRecord::watch(|| S::run(output, &view, &mut held, streams, &lease));
+    // Inside a step context, so its scopes record into its rows.
+    let ((ran, largest), scopes) = collect(S::NAME, || {
+        AllocationRecord::watch(|| S::run(output, &view, &mut held, streams, &lease))
+    });
     let run = start.elapsed();
     // The wrapper's sync, then the locks: a finished node is finished
     // device work, whether `run` failed or not.
@@ -123,6 +128,7 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
         waited,
         held: held_at,
         released,
+        scopes,
     })
 }
 
@@ -247,6 +253,10 @@ pub struct StepTime {
     /// When it began to release them, after the step-end sync: two holders
     /// of one lock hold it over disjoint `held..released` spans.
     pub released: Duration,
+    /// The scopes `run` closed ([`scope!`](crate::scope)), a parent before
+    /// its children; host times inside [`Self::run`], so the top-level
+    /// rows of one thread sum to no more than it.
+    pub scopes: Vec<ScopeTime>,
 }
 
 /// What one mode's run of the graph leaves behind: a failed flag per node,
@@ -271,6 +281,7 @@ impl RunState {
                 waited: false,
                 held: Duration::ZERO,
                 released: Duration::ZERO,
+                scopes: Vec::new(),
             })
             .collect();
         Arc::new(RunState {
@@ -461,6 +472,7 @@ impl<B: Bus> Plan<B> {
                             released: since(ran.released),
                             locks: ran.locks,
                             waited: ran.waited,
+                            scopes: ran.scopes,
                         };
                     }
                     Err(e) => state.fail(i, e.with_context(format!("step '{name}'"))),

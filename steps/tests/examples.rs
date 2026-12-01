@@ -318,6 +318,54 @@ fn gradient_example() {
     assert_eq!(json["residual"], scf["residual"]);
 }
 
+/// `timing.json`'s scopes of the Hessian example: each Hessian step's
+/// rows, each step's top-level rows summing to no more than its `run`, and
+/// the response's nested to the CPHF of each batch
+/// (`docs/diagnostics.md`, "Scopes").
+fn hessian_scopes(dir: &Path) {
+    let text = std::fs::read_to_string(dir.join("timing.json")).unwrap();
+    let timing: serde_json::Value = serde_json::from_str(&text).expect("timing.json parses");
+    let steps = timing["steps"].as_array().expect("steps");
+    let step = |name: &str| {
+        steps
+            .iter()
+            .find(|s| s["name"] == name)
+            .unwrap_or_else(|| panic!("no step '{name}': {text}"))
+    };
+    for name in [
+        "one_electron_hessian",
+        "df_hessian",
+        "hessian_response",
+        "hessian",
+    ] {
+        let s = step(name);
+        let top = s["scopes"].as_array().expect("scopes");
+        assert!(!top.is_empty(), "step '{name}' has scopes: {text}");
+        let sum: u64 = top.iter().map(|r| r["total"].as_u64().unwrap()).sum();
+        assert!(sum <= s["run"].as_u64().unwrap(), "step '{name}': {text}");
+    }
+    let response = step("hessian_response")["scopes"].as_array().unwrap();
+    let phase = response
+        .iter()
+        .find(|r| r["name"] == "response" && r["level"] == "info")
+        .expect("the response phase");
+    let batch = phase["scopes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "batch" && r["level"] == "trace")
+        .expect("a batch under it");
+    let batches = batch["count"].as_u64().unwrap();
+    assert!(batches > 0, "{text}");
+    let cphf = batch["scopes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "cphf")
+        .expect("a CPHF under each batch");
+    assert_eq!(cphf["count"].as_u64().unwrap(), batches, "{text}");
+}
+
 /// The Hessian example: the SCF's products at the DF-RHF's bar and the
 /// gradient's written beside it; then `hessian.npy`, water's nine
 /// coordinates square, symmetric bitwise, `hessian.json`'s five terms
@@ -381,6 +429,7 @@ fn hessian_example() {
     let worst = (0..81).fold(0.0_f64, |m, i| m.max((summed[i] - at(i / 9, i % 9)).abs()));
     println!("hessian.json: {text}; max |Σ terms - hessian.npy| = {worst:e}");
     assert!(worst <= 0.5 * asymmetry + 1e-12, "{worst:e}");
+    hessian_scopes(&dir);
     let sum_rule = (0..3)
         .flat_map(|k| (0..9).map(move |c| (k, c)))
         .map(|(k, c)| (0..3).map(|a| at(3 * a + k, c)).sum::<f64>().abs())

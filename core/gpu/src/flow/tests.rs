@@ -38,6 +38,8 @@ struct Spec {
     gpu0: Vec<usize>,
     /// The steps placed on gpu0; the rest are host steps.
     on_gpu0: Vec<usize>,
+    /// The steps whose `run` opens scopes ([`scoped_work`]).
+    scoped: Vec<usize>,
 }
 
 struct Out {
@@ -119,6 +121,9 @@ fn run_of(i: usize, out: &mut Out, bus: &TestBus, held: &Held<'_>, scratch: &Lea
         bump(&bus.holding, &bus.most_holding);
     }
     out.taken = held.taken().to_vec();
+    if bus.spec.scoped.contains(&i) {
+        scoped_work()?;
+    }
     let mut mine = scratch.device(0, span(i).1);
     let bytes = mine.host().expect("a host-backed plan");
     out.address.push(bytes.as_ptr() as usize);
@@ -143,6 +148,38 @@ fn run_of(i: usize, out: &mut Out, bus: &TestBus, held: &Held<'_>, scratch: &Lea
     if bus.spec.fails.contains(&i) {
         return Err(Error::numerical("told to fail"));
     }
+    Ok(())
+}
+
+/// A scoped step's scopes: `phase` at `info`, holding three `batch`es at
+/// `trace` and a fan-out over two GPUs, each GPU's `per gpu` holding an
+/// `inner`; then a one-GPU fan-out's `alone`; then a scope on a thread the
+/// step layer did not make, with no step context.
+fn scoped_work() -> Status {
+    {
+        let _phase = crate::scope!(info, "phase");
+        for _ in 0..3 {
+            let _batch = crate::scope!(trace, "batch");
+        }
+        crate::flow::fan_out(vec![0, 1], |_| {
+            let _gpu = crate::scope!("per gpu");
+            let _inner = crate::scope!(trace, "inner");
+            Ok(())
+        })?;
+    }
+    crate::flow::fan_out(vec![0], |_| {
+        let _alone = crate::scope!("alone");
+        Ok(())
+    })?;
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a thread the step layer does not own, as the host integrals' pool's are"
+    )]
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let _elsewhere = crate::scope!("elsewhere");
+        });
+    });
     Ok(())
 }
 
@@ -578,4 +615,77 @@ fn fan_out_returns_in_gpu_order_and_the_first_error() {
     })
     .expect_err("two fail");
     assert_eq!(error.message, "gpu 2");
+}
+
+#[test]
+fn a_steps_scopes_nest_accumulate_and_carry_across_a_fan_out() {
+    // b opens scoped_work's scopes; a scope of the test's own thread, with
+    // no step context, records nothing and does not fail.
+    let _outside = crate::scope!("outside");
+    let bus = bus(Spec {
+        scoped: vec![1],
+        ..Spec::default()
+    });
+    let plan = plan(bus);
+    let executor = Executor::new(4);
+    plan.budget(&executor).unwrap();
+    for _ in 0..2 {
+        let times = plan.execute(&executor).unwrap();
+        for t in times.iter().filter(|t| t.name != "b") {
+            assert!(t.scopes.is_empty(), "step '{}': {:?}", t.name, t.scopes);
+        }
+        let b = times.iter().find(|t| t.name == "b").unwrap();
+        let rows = &b.scopes;
+        let find = |name: &str, gpu: Option<usize>| {
+            rows.iter()
+                .position(|r| r.name == name && r.gpu == gpu)
+                .unwrap_or_else(|| panic!("no row '{name}' on {gpu:?}: {rows:?}"))
+        };
+        let phase = find("phase", None);
+        assert_eq!(
+            (rows[phase].parent, rows[phase].level, rows[phase].count),
+            (None, log::Level::Info, 1)
+        );
+        let batch = find("batch", None);
+        assert_eq!(
+            (rows[batch].parent, rows[batch].level, rows[batch].count),
+            (Some(phase), log::Level::Trace, 3),
+            "a loop's scope is one row, its count and its total"
+        );
+        for gpu in [0, 1] {
+            let per = find("per gpu", Some(gpu));
+            assert_eq!(
+                (rows[per].parent, rows[per].level, rows[per].count),
+                (Some(phase), log::Level::Debug, 1),
+                "a fan-out's scope under the scope open at the call, per GPU"
+            );
+            let inner = find("inner", Some(gpu));
+            assert_eq!((rows[inner].parent, rows[inner].count), (Some(per), 1));
+        }
+        let alone = find("alone", Some(0));
+        assert_eq!(
+            rows[alone].parent, None,
+            "a one-GPU fan-out is tagged gpu 0"
+        );
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.name == "elsewhere" || r.name == "outside")
+        );
+        assert_eq!(rows.len(), 7, "{rows:?}");
+        for (i, row) in rows.iter().enumerate() {
+            assert!(
+                row.parent.is_none_or(|p| p < i),
+                "a parent before its children"
+            );
+        }
+        // The top-level rows of the step's own thread sum to no more than
+        // its run.
+        let top: std::time::Duration = rows
+            .iter()
+            .filter(|r| r.parent.is_none() && r.gpu.is_none())
+            .map(|r| r.total)
+            .sum();
+        assert!(top <= b.run, "{top:?} > {:?}", b.run);
+    }
 }

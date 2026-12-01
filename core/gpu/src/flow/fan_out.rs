@@ -4,6 +4,8 @@
 
 use fb_core::error_handling::Result;
 
+use crate::flow::scope::{current, on_gpu};
+
 /// Run `per_gpu` once per item of `gpus` (one per GPU of the step, gpu0
 /// first: its guards from [`Held::all_gpus`](crate::flow::Held::all_gpus), or
 /// what the step pairs with them), each on a scoped thread of its own when
@@ -11,6 +13,11 @@ use fb_core::error_handling::Result;
 /// makes its own device current, as every `GpuResources` and `Stream`
 /// call does for itself. The results in GPU order, or the first error in
 /// GPU order; a thread's panic is resumed on the caller's.
+///
+/// Each call of `per_gpu` runs under the caller's step context, its scopes
+/// children of the scope open at the call, each tagged with its item's
+/// index in `gpus` ([`ScopeTime::gpu`](crate::flow::ScopeTime::gpu)), on
+/// one GPU as on several.
 ///
 /// ```
 /// let squares = fb_core_gpu::flow::fan_out(vec![1, 2, 3], |x| Ok(x * x)).unwrap();
@@ -23,8 +30,14 @@ pub fn fan_out<C: Send, R: Send>(
     gpus: Vec<C>,
     per_gpu: impl Fn(C) -> Result<R> + Sync,
 ) -> Result<Vec<R>> {
+    let context = current();
+    let context = context.as_ref();
     if gpus.len() <= 1 {
-        return gpus.into_iter().map(per_gpu).collect();
+        return gpus
+            .into_iter()
+            .enumerate()
+            .map(|(i, gpu)| on_gpu(context, i, || per_gpu(gpu)))
+            .collect();
     }
     #[allow(
         clippy::disallowed_methods,
@@ -34,7 +47,8 @@ pub fn fan_out<C: Send, R: Send>(
         let per_gpu = &per_gpu;
         let threads: Vec<_> = gpus
             .into_iter()
-            .map(|gpu| scope.spawn(move || per_gpu(gpu)))
+            .enumerate()
+            .map(|(i, gpu)| scope.spawn(move || on_gpu(context, i, || per_gpu(gpu))))
             .collect();
         let joined: Vec<Result<R>> = threads
             .into_iter()

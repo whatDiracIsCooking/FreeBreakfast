@@ -15,6 +15,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::scope;
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager, HessianInto};
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 use serde_json::{Value, json};
@@ -170,10 +171,13 @@ impl Step<MainBus> for DfHessianStep {
         let [m1, h_m1] = m1.ok_or_else(|| Error::config("df_hessian's M¹ is gpu0's"))?;
         let mut m1 = scratch.device(GPU0, m1);
         let mut h_m1 = scratch.pinned(GPU0, h_m1);
+        let metric = scope!("metric derivative");
         shared
             .host_pool()
             .install(|| metric_derivative_into(aux, &mut h_m1));
         drop(held.gpu(GPU0).stream().upload(&mut m1, h_m1)?);
+        drop(metric);
+        let _terms = scope!(info, "three-center and cross terms");
         let [cross_j, cross_k] = &mut out.cross;
         manager.hessian(
             &dims.eri,
@@ -366,12 +370,15 @@ impl Step<MainBus> for HessianStep {
         let pass = view.read(DfGradientStep);
         let explicit = view.read(DfHessianStep);
         let response = view.read(HessianResponseStep);
+        let metric_scope = scope!("metric terms");
         let (metric, metric_k) = shared.host_pool().install(|| {
             (
                 metric_hessian(aux, pass.w()),
                 pass.exchange().map(|(_, w)| metric_hessian(aux, w)),
             )
         });
+        drop(metric_scope);
+        let sum = scope!("sum and symmetrize");
         let [cross_j, cross_k] = &explicit.cross;
         let coulomb = |i: usize| explicit.three_center[i] + cross_j[i] + metric[i];
         let exchange = |i: usize| {
@@ -426,7 +433,9 @@ impl Step<MainBus> for HessianStep {
         out.sweeps = response.sweeps();
         out.passes = response.passes();
         out.residual = response.residuals().iter().fold(0.0_f64, |m, r| m.max(*r));
+        drop(sum);
 
+        let _harmonic = scope!(info, "harmonic analysis");
         let gpu = held.gpu(GPU0);
         let (_, _, harmonic) = harmonic_layout(shared.dims.n_atom, gpu.syevd_lwork(x)?);
         let vibrations = harmonic.analyse(

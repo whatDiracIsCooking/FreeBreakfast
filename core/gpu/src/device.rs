@@ -33,6 +33,8 @@
 //! - [`reduce`]: the sum of every GPU's buffer onto one GPU, through the
 //!   collectives library, each rank's half on its GPU's stream, on a run
 //!   over several devices ([`GpuResources::in_clique`]).
+//! - [`Range`]: a profiler range on this thread, behind the crate's `tx`
+//!   feature, the device view of a [`scope!`](crate::scope).
 //!
 //! **Each call makes its stream's device current.** A stream and an event
 //! remember their device, and every method holds a [`ScopedDevice`] on it
@@ -52,6 +54,7 @@ mod fork;
 mod gpu;
 #[cfg(test)]
 mod gpu_tests;
+mod range;
 mod slice;
 mod stream;
 #[cfg(test)]
@@ -70,6 +73,7 @@ pub(crate) use ccl::join_clique;
 pub use ccl::reduce;
 pub use fork::ForkStream;
 pub use gpu::{CHOLESKY_TILE, GpuResources, HANDLE_WORKSPACE_BYTES};
+pub use range::Range;
 pub use slice::{
     DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Part, PartMut, part, part_mut,
 };

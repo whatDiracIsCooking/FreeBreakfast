@@ -5,7 +5,7 @@
 //! | File | Written | What it holds |
 //! |---|---|---|
 //! | `budget.txt` | always | the budget table, [`Run::table`]: `--budget-only`'s text |
-//! | `timing.json` | always | the run's times: `profile` (`debug` or `release`), `setup`, `budget` and `execute`, and per step of the last execute its [`StepTime`], each time integer nanoseconds, each lock its rank's name (`Manager(Eri)`, `Gpu(0)`); `steps` is empty for a dry budget; with `[scf] stage_sync`, `scf_stages`: the loop's `turns` and its `stages`, each stage of [`StageTimes`] by name, summed over the turns |
+//! | `timing.json` | always | the run's times: `profile` (`debug` or `release`), `setup`, `budget` and `execute`, and per step of the last execute its [`StepTime`], each time integer nanoseconds, each lock its rank's name (`Manager(Eri)`, `Gpu(0)`), and its `scopes`, the step's [`ScopeTime`] rows as a tree: each `name`, `level` (`info`, `debug` or `trace`), `gpu` on a fan-out's thread alone, `count`, `total` and its own `scopes`; `steps` is empty for a dry budget; with `[scf] stage_sync`, `scf_stages`: the loop's `turns` and its `stages`, each stage of [`StageTimes`] by name, summed over the turns |
 //! | `overlap.npy` | for `calculation = "overlap"`, after execute | S, `n_ao × n_ao` float64 |
 //! | `d.npy` | for `calculation = "guess"`, after execute | the guess's density, `n_ao × n_ao` float64 |
 //! | `scf.json` | with `[scf]`, after execute | `energy`, `residual`, `iterations`, `converged`, `n_alpha`, `n_beta` and `epsilon`, ascending, each double in its shortest round-trip form |
@@ -24,6 +24,7 @@
 //!
 //! [`Run::table`]: crate::Run::table
 //! [`StepTime`]: fb_core_gpu::flow::StepTime
+//! [`ScopeTime`]: fb_core_gpu::flow::ScopeTime
 //! [`StageTimes`]: crate::StageTimes
 //! [`Report::write`]: crate::steps::Report::write
 //! [`host_copy`]: crate::steps::host_copy
@@ -31,6 +32,7 @@
 use std::path::Path;
 
 use fb_core::error_handling::{Error, Status};
+use fb_core_gpu::flow::ScopeTime;
 use serde_json::{Value, json};
 
 use crate::Run;
@@ -94,6 +96,7 @@ impl Run {
                     "waited": s.waited,
                     "held": ns(s.held),
                     "released": ns(s.released),
+                    "scopes": scopes(&s.scopes, None),
                 })
             })
             .collect();
@@ -111,6 +114,28 @@ impl Run {
         }
         timing
     }
+}
+
+/// The rows of `rows` under `parent`, each with its own beneath it:
+/// `timing.json`'s `scopes`.
+fn scopes(rows: &[ScopeTime], parent: Option<usize>) -> Vec<Value> {
+    rows.iter()
+        .enumerate()
+        .filter(|(_, r)| r.parent == parent)
+        .map(|(i, r)| {
+            let mut row = json!({
+                "name": r.name,
+                "level": r.level.as_str().to_ascii_lowercase(),
+                "count": r.count,
+                "total": r.total.as_nanos(),
+                "scopes": scopes(rows, Some(i)),
+            });
+            if let Some(gpu) = r.gpu {
+                row["gpu"] = json!(gpu);
+            }
+            row
+        })
+        .collect()
 }
 
 /// `value`, pretty-printed, to `path`; serde_json writes each double in its
