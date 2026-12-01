@@ -2,7 +2,9 @@
 //! `df_gradient`'s `mem_budget` declares the pass's scratch on every GPU
 //! (`EriManager::gradient_scratch`), and the whole calculation on two
 //! logical GPUs of one card (tier 4) and on two devices (tier 5) gives the
-//! one-GPU run's gradient. Water in cc-pVDZ / cc-pVDZ-JKFIT, the `df_rhf`
+//! one-GPU run's gradient, as does the run on every visible device up to
+//! four (tier 5), whose shares of pass one's rows, the fit's column chunks
+//! and pass two's aux batches part with uneven remainders. Water in cc-pVDZ / cc-pVDZ-JKFIT, the `df_rhf`
 //! case `h2o_ccpvdz` of `tests/data/gradient.json`, the SCF converged to
 //! 1e-12 Eh and a commutator of 1e-10, `[eri]` otherwise at its defaults.
 //!
@@ -86,32 +88,40 @@ fn gradient_on(devices: &[i32]) -> (Vec<f64>, usize) {
     (run.plan.output(GradientStep).total().to_vec(), iterations)
 }
 
-/// The calculation on `devices` against the one-GPU run, within
+/// The calculation on each of `runs` against the one-GPU run, within
 /// [`SAME_BAR`], at the same SCF iterations.
-fn against_one_gpu(devices: &[i32]) {
+fn against_one_gpu(runs: &[&[i32]]) {
     let (one, n_one) = gradient_on(&[0]);
-    let (many, n_many) = gradient_on(devices);
-    let off = max_abs_difference(&many, &one);
-    println!(
-        "water's gradient on {devices:?}: max |against one GPU| = {off:.2e}, SCF iterations \
-         {n_many} against {n_one}"
-    );
-    assert_eq!(n_many, n_one, "the SCF's iterations on {devices:?}");
-    assert!(off <= SAME_BAR, "{many:?} against {one:?}");
+    for &devices in runs {
+        let (many, n_many) = gradient_on(devices);
+        let off = max_abs_difference(&many, &one);
+        println!(
+            "water's gradient on {devices:?}: max |against one GPU| = {off:.2e}, SCF iterations \
+             {n_many} against {n_one}"
+        );
+        assert_eq!(n_many, n_one, "the SCF's iterations on {devices:?}");
+        assert!(off <= SAME_BAR, "{devices:?}: {many:?} against {one:?}");
+    }
 }
 
 /// The calculation on two logical GPUs of one card against one.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn two_logical_gpus_give_one_gpus_gradient() {
-    against_one_gpu(&[0, 0]);
+    against_one_gpu(&[&[0, 0]]);
 }
 
-/// Needs two GPUs. The calculation on devices 0 and 1 against one.
+/// Needs two GPUs. The calculation on devices 0 and 1, and on every
+/// visible device up to four when there are more than two, against one.
 #[test]
 #[ignore = "tier 5: needs two GPUs"]
-fn tier5_two_devices_give_one_gpus_gradient() {
+fn tier5_every_device_gives_one_gpus_gradient() {
     let n = fb_core_gpu::device::device_count().unwrap();
     assert!(n >= 2, "{n} devices");
-    against_one_gpu(&[0, 1]);
+    let every: Vec<i32> = (0..n.min(4)).collect();
+    if every.len() > 2 {
+        against_one_gpu(&[&[0, 1], &every]);
+    } else {
+        against_one_gpu(&[&[0, 1]]);
+    }
 }
