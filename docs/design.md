@@ -22,7 +22,9 @@ One feature's design spans a milestone of issues and has a page of its
 own while it lands: [`gradient.md`](gradient.md), the DF-RHF gradient,
 its equations and passes, the screen, which centre of (mn|P) is
 derived, the prototype's measurements, and "The gradient's landing",
-where each piece is built.
+where each piece is built; and [`hessian.md`](hessian.md), the DF-RHF
+Hessian and its harmonic frequencies, its equations, passes and solver,
+what it holds, and "The Hessian's landing".
 
 A new feature is a step, or part of one
 ([`programming_model.md`](programming_model.md), "Steps on rustflow"), and
