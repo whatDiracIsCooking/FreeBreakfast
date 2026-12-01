@@ -26,6 +26,10 @@
 //! - [`EriManager::gradient`]: the gradient pass at a Coulomb density and
 //!   exchange factors ([`ExchangeFactor`]), its terms left in a
 //!   [`GradientInto`] (`docs/gradient.md`, "The manager's call").
+//! - [`EriManager::hessian`]: the Hessian's explicit pass, the gradient
+//!   pass's second pass at the second-derivative kernel over the pairs the
+//!   gradient pass left, its terms left in a [`HessianInto`]
+//!   (`docs/hessian.md`, "The manager's calls").
 //!
 //! It runs inside a step's `run`, so the crate carries `fb-steps`' lint
 //! list (its `clippy.toml`): no host sync but a ring's and the screen's,
@@ -89,6 +93,7 @@ mod builder;
 mod dims;
 mod fragments;
 mod gradient;
+mod hessian;
 mod jk_derivative;
 mod layout;
 mod manager;
@@ -97,6 +102,7 @@ mod rotation;
 
 pub use dims::{ClassDim, EriDims, for_each_pair};
 pub use gradient::{ExchangeFactor, GradientInto};
+pub use hessian::HessianInto;
 pub use manager::{EriManager, PassTimes};
 
 /// The privileged GPU.

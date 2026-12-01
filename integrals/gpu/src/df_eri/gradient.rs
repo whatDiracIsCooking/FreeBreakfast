@@ -2,7 +2,9 @@
 //! cells, and [`EriManager::gradient`], the port of
 //! the DF-RHF gradient prototype's device half, one room on each GPU,
 //! every GPU's resident rows of B read where they lie and the rest
-//! streamed from its host copy.
+//! streamed from its host copy. Its second pass ([`three_center`]) feeds
+//! a batch's Γ to either kernel ([`Kernel`]): the gradient's here, the
+//! Hessian's explicit pass in `hessian.rs`.
 
 use std::ops::Range;
 use std::sync::atomic::Ordering;
@@ -23,7 +25,8 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_integrals_sys::{
-    FB_THREE_CENTER_GRADIENT_CELL_FIELDS, gather_tables, packed_gather, three_center_gradient_class,
+    FB_THREE_CENTER_GRADIENT_CELL_FIELDS, gather_tables, packed_gather,
+    three_center_gradient_class, three_center_hessian_class,
 };
 
 use super::builder::upload_aux;
@@ -167,7 +170,7 @@ pub(super) fn launches(
 /// factor; pinned, the tables, the packed rows (then a column chunk), the
 /// occupied pairs, every launch's cells of a batch, and on several GPUs
 /// gpu0's host end of the copies.
-struct GradientLayout {
+pub(super) struct GradientLayout {
     r: Regions,
     p: Regions,
     weights: usize,
@@ -252,25 +255,30 @@ fn shell_atoms(basis: &BasisSet) -> Vec<i32> {
     atom_of
 }
 
-/// What every GPU of a gradient pass reads: the cut made once, from
-/// gpu0's records.
-struct Plan<'p> {
-    d: &'p EriDims,
-    bases: (&'p BasisSet, &'p BasisSet),
-    gl: GradientLayout,
-    /// The aux batches, whole aux shells, and each batch's launches.
-    batches: Vec<Range<usize>>,
+/// What every GPU of a three-center pass reads (a gradient pass's, or the
+/// Hessian's explicit pass, [`EriManager::hessian`]): the cut made once,
+/// from gpu0's records.
+pub(super) struct Plan<'p> {
+    pub(super) d: &'p EriDims,
+    pub(super) bases: (&'p BasisSet, &'p BasisSet),
+    pub(super) gl: GradientLayout,
+    /// The aux batch width, in rows of B, and the aux batches, whole aux
+    /// shells, and each batch's launches.
+    pub(super) width: usize,
+    pub(super) batches: Vec<Range<usize>>,
     launches: Vec<Vec<(usize, i32, usize)>>,
     /// Each class's kept pairs: record range, spherical offsets, atoms.
     kept: Vec<Vec<[i32; 6]>>,
-    aux_atom: Vec<i32>,
+    pub(super) aux_atom: Vec<i32>,
     /// Each factor's columns k, and its first occupied pair of `Σ k²`.
     ks: Vec<usize>,
     at_pair: Vec<usize>,
     all_pairs: usize,
     kmax: usize,
     rows_max: usize,
-    split: bool,
+    /// Whether Coulomb's and exchange's terms go apart, into the two halves
+    /// of the accumulator.
+    pub(super) split: bool,
 }
 
 /// One GPU's part of a gradient pass: its records, formed again on its
@@ -301,25 +309,8 @@ impl<'s> OnGpu<'s> {
     ) -> Result<Self> {
         let g = gpu.gpu();
         let sl = gradient_scratch(d, basis.natoms() as usize);
-        let (aux_dev, aux_rec, aux_sph, _) = upload_aux(
-            d,
-            aux,
-            gpu.stream(),
-            (
-                scratch.device(g, sl.base.aux),
-                scratch.pinned(g, sl.base.h_aux),
-            ),
-        )?;
-        let bra = BraRecords::form(
-            basis,
-            (d.n_shell, d.n_prim),
-            &d.classes,
-            threshold,
-            gpu.stream(),
-            scratch,
-            g,
-            sl.base.records,
-        )?;
+        let (bra, (aux_dev, aux_rec, aux_sph)) =
+            records(d, (basis, aux), threshold, gpu, scratch, sl.base)?;
         let mut on = OnGpu {
             bra,
             aux_dev,
@@ -339,9 +330,42 @@ impl<'s> OnGpu<'s> {
     }
 }
 
+/// GPU `gpu`'s bra and aux records, formed again on its stream in `base`'s
+/// spans of the caller's `scratch`, the screen at `threshold` with them:
+/// the bra records, then the aux records with each aux shell's record
+/// prefix and first function.
+#[allow(clippy::type_complexity, reason = "the records and the aux's three")]
+pub(super) fn records<'s>(
+    d: &EriDims,
+    (basis, aux): (&BasisSet, &BasisSet),
+    threshold: f64,
+    gpu: &GpuResources,
+    scratch: &'s Lease<'_>,
+    base: ScratchLayout,
+) -> Result<(BraRecords<'s>, (DeviceScratch<'s, f64>, Vec<i32>, Vec<i32>))> {
+    let g = gpu.gpu();
+    let (aux_dev, aux_rec, aux_sph, _) = upload_aux(
+        d,
+        aux,
+        gpu.stream(),
+        (scratch.device(g, base.aux), scratch.pinned(g, base.h_aux)),
+    )?;
+    let bra = BraRecords::form(
+        basis,
+        (d.n_shell, d.n_prim),
+        &d.classes,
+        threshold,
+        gpu.stream(),
+        scratch,
+        g,
+        base.records,
+    )?;
+    Ok((bra, (aux_dev, aux_rec, aux_sph)))
+}
+
 /// A GPU's D and factors: gpu0's the caller's, every other GPU's its
 /// copies in `copies`, D's then each factor's.
-fn inputs<'a>(
+pub(super) fn inputs<'a>(
     copies: &'a [DeviceTenant<f64>],
     coulomb: Part<'a, f64>,
     exchange: &[ExchangeFactor<'a>],
@@ -357,9 +381,34 @@ fn inputs<'a>(
     }
 }
 
+/// On several GPUs, gpu0's D and each factor to every other GPU through
+/// the host, into the copies of `gl`, behind the work on `gpu0`'s stream
+/// so far; nothing on one GPU.
+pub(super) fn copy_out(
+    state: &mut [GpuState],
+    gpu0: &GpuResources,
+    gl: &GradientLayout,
+    coulomb: Part<'_, f64>,
+    exchange: &[ExchangeFactor<'_>],
+) -> Status {
+    let Some(h_copy) = gl.h_copy else {
+        return Ok(());
+    };
+    state[GPU0].ring[0].fork_from(gpu0.stream())?;
+    let srcs = std::iter::once(coulomb).chain(exchange.iter().map(|f| f.0));
+    for (src, &(at, len)) in srcs.zip(&gl.copies) {
+        broadcast(state, &src, &gl.r.span(at, len), &gl.p.span(h_copy, len))?;
+    }
+    Ok(())
+}
+
 /// GPU `st`'s copies of D and the factors, tenants of its ERI buffer:
 /// none on gpu0.
-fn copies_of(gpu: usize, st: &mut GpuState, gl: &GradientLayout) -> Vec<DeviceTenant<f64>> {
+pub(super) fn copies_of(
+    gpu: usize,
+    st: &mut GpuState,
+    gl: &GradientLayout,
+) -> Vec<DeviceTenant<f64>> {
     if gpu == GPU0 {
         return Vec::new();
     }
@@ -477,6 +526,96 @@ impl EriManager {
             .max(1);
         let w = widest(1, most, &fits);
         fits(w).then_some(w)
+    }
+
+    /// The cut of a three-center pass on `n_gpus` GPUs, from gpu0's
+    /// records `bra`, with exchange factors of `ks` columns: each class's
+    /// kept pairs, the aux batch width (the widest whose batch fits the ERI
+    /// buffer and pinned staging of `room` bytes, never past
+    /// [`Self::jk_width`]), the batches, their launches and the layout;
+    /// `None` when no batch of one aux shell fits. `split` puts Coulomb's
+    /// and exchange's terms apart.
+    pub(super) fn plan<'p>(
+        &self,
+        d: &'p EriDims,
+        bases: (&'p BasisSet, &'p BasisSet),
+        bra: &BraRecords<'_>,
+        (ks, n_gpus): (&[usize], usize),
+        room: (usize, usize),
+        split: bool,
+    ) -> Option<Plan<'p>> {
+        let (basis, aux) = bases;
+        // Each class's kept pairs, from gpu0's records: record range,
+        // spherical offsets, atoms. Every GPU screens every pair alike.
+        let atom_of = shell_atoms(basis);
+        let mut kept: Vec<Vec<[i32; 6]>> = d.classes.iter().map(|_| Vec::new()).collect();
+        let mut filled_c: Vec<usize> = d.classes.iter().map(|_| 0).collect();
+        for_each_pair(basis, |la, lb, bra_s, ket_s| {
+            let c = class_of(&d.classes, la, lb);
+            let (k, first) = (filled_c[c], bra.first_pair[c]);
+            filled_c[c] += 1;
+            if bra.kept[first + k] {
+                kept[c].push([
+                    bra.prefix[first + c + k],
+                    bra.prefix[first + c + k + 1],
+                    basis.ao_offset_sphe(bra_s) as i32,
+                    basis.ao_offset_sphe(ket_s) as i32,
+                    atom_of[bra_s as usize],
+                    atom_of[ket_s as usize],
+                ]);
+            }
+        });
+
+        // On several GPUs, D's and each factor's copy on the others.
+        let copies = copy_lens(d.n_ao, ks, n_gpus);
+        let n_kept: Vec<usize> = kept.iter().map(Vec::len).collect();
+        let width = self.gradient_batch_width(d, aux, &n_kept, (ks, &copies), room)?;
+        let batches = aux_batches(aux, width);
+        let rows_max = (batches.iter())
+            .map(|s| aux_funcs(aux, s).len())
+            .max()
+            .unwrap_or(1);
+        let all_launches: Vec<_> = batches.iter().map(|s| launches(aux, &n_kept, s)).collect();
+        let cells_max = (all_launches.iter().flatten())
+            .map(|l| l.2)
+            .max()
+            .unwrap_or(0);
+        let h_cells_max = (all_launches.iter())
+            .map(|ls| cell_bytes(ls))
+            .max()
+            .unwrap_or(0);
+        let kmax = ks.iter().copied().max().unwrap_or(0);
+        let all_pairs: usize = ks.iter().map(|k| k * k).sum();
+        let gl = gradient_layout(
+            d,
+            rows_max,
+            (all_pairs, kmax),
+            (cells_max, h_cells_max),
+            &copies,
+        );
+        Some(Plan {
+            d,
+            bases,
+            width,
+            batches,
+            launches: all_launches,
+            kept,
+            aux_atom: shell_atoms(aux),
+            at_pair: ks
+                .iter()
+                .scan(0, |at, k| {
+                    let first = *at;
+                    *at += k * k;
+                    Some(first)
+                })
+                .collect(),
+            ks: ks.to_vec(),
+            all_pairs,
+            kmax,
+            rows_max,
+            split,
+            gl,
+        })
     }
 
     /// The gradient's three-center term and the metric's weight at a
@@ -603,9 +742,8 @@ impl EriManager {
         into: GradientInto<'_>,
     ) -> Status {
         let d = dims;
-        let (basis, aux) = bases;
-        let (n, q) = (d.n_ao, d.n_aux);
-        let n_atom = basis.natoms() as usize;
+        let q = d.n_aux;
+        let n_atom = bases.0.natoms() as usize;
         let mut state = self
             .state
             .try_lock()
@@ -627,106 +765,26 @@ impl EriManager {
         let mut ons = fan_out(gpus.iter_mut().collect(), |gpu: &mut &mut GpuResources| {
             OnGpu::form(d, bases, threshold, gpu, scratch)
         })?;
-        // Each class's kept pairs, from gpu0's records: record range,
-        // spherical offsets, atoms. Every GPU screens every pair alike.
-        let atom_of = shell_atoms(basis);
-        let bra = &ons[GPU0].bra;
-        let mut kept: Vec<Vec<[i32; 6]>> = d.classes.iter().map(|_| Vec::new()).collect();
-        let mut filled_c: Vec<usize> = d.classes.iter().map(|_| 0).collect();
-        for_each_pair(basis, |la, lb, bra_s, ket_s| {
-            let c = class_of(&d.classes, la, lb);
-            let (k, first) = (filled_c[c], bra.first_pair[c]);
-            filled_c[c] += 1;
-            if bra.kept[first + k] {
-                kept[c].push([
-                    bra.prefix[first + c + k],
-                    bra.prefix[first + c + k + 1],
-                    basis.ao_offset_sphe(bra_s) as i32,
-                    basis.ao_offset_sphe(ket_s) as i32,
-                    atom_of[bra_s as usize],
-                    atom_of[ket_s as usize],
-                ]);
-            }
-        });
-
         let ks: Vec<usize> = exchange.iter().map(|f| f.1).collect();
-        // On several GPUs, D's and each factor's copy on the others.
-        let copies = copy_lens(n, &ks, n_gpus);
-        let n_kept: Vec<usize> = kept.iter().map(Vec::len).collect();
         let st0 = &state[GPU0];
-        let Some(width) = self.gradient_batch_width(
+        let Some(p) = self.plan(
             d,
-            aux,
-            &n_kept,
-            (&ks, &copies),
+            bases,
+            &ons[GPU0].bra,
+            (&ks, n_gpus),
             (st0.buf.len(), st0.pinned.len()),
+            into.exchange.is_some(),
         ) else {
             return Err(Error::unsupported(
                 "[eri] mem_per_gpu: no gradient batch of one aux shell fits the ERI buffer; \
                  raise it",
             ));
         };
-        self.gradient_width.store(width, Ordering::Relaxed);
-        let batches = aux_batches(aux, width);
-        let rows_max = (batches.iter())
-            .map(|s| aux_funcs(aux, s).len())
-            .max()
-            .unwrap_or(1);
-        let all_launches: Vec<_> = batches.iter().map(|s| launches(aux, &n_kept, s)).collect();
-        let cells_max = (all_launches.iter().flatten())
-            .map(|l| l.2)
-            .max()
-            .unwrap_or(0);
-        let h_cells_max = (all_launches.iter())
-            .map(|ls| cell_bytes(ls))
-            .max()
-            .unwrap_or(0);
-        let kmax = ks.iter().copied().max().unwrap_or(0);
-        let all_pairs: usize = ks.iter().map(|k| k * k).sum();
-        let gl = gradient_layout(
-            d,
-            rows_max,
-            (all_pairs, kmax),
-            (cells_max, h_cells_max),
-            &copies,
-        );
-        let p = Plan {
-            d,
-            bases,
-            batches,
-            launches: all_launches,
-            kept,
-            aux_atom: shell_atoms(aux),
-            at_pair: ks
-                .iter()
-                .scan(0, |at, k| {
-                    let first = *at;
-                    *at += k * k;
-                    Some(first)
-                })
-                .collect(),
-            ks,
-            all_pairs,
-            kmax,
-            rows_max,
-            split: into.exchange.is_some(),
-            gl,
-        };
+        self.gradient_width.store(p.width, Ordering::Relaxed);
 
         // D and each factor to the other GPUs through the host, behind the
         // caller's work and the records.
-        if let Some(h_copy) = p.gl.h_copy {
-            state[GPU0].ring[0].fork_from(gpus[GPU0].stream())?;
-            let srcs = std::iter::once(coulomb).chain(exchange.iter().map(|f| f.0));
-            for (src, &(at, len)) in srcs.zip(&p.gl.copies) {
-                broadcast(
-                    &mut state,
-                    &src,
-                    &p.gl.r.span(at, len),
-                    &p.gl.p.span(h_copy, len),
-                )?;
-            }
-        }
+        copy_out(&mut state, gpus[GPU0], &p.gl, coulomb, exchange)?;
 
         // Pass one, every GPU over its share of B's rows; A into `pairs`.
         let store = Mutex::new(&mut *pairs);
@@ -1085,36 +1143,18 @@ fn fit(
     Ok(())
 }
 
-/// Pass two on one GPU, over its `run` of the aux batches: a batch's rows
-/// of each c up from `pairs`, Γ by gemms, then `ssgeri3` over its cells
-/// on the ring stream into `on.g`; at the end `Wᴷ`, d and the
-/// accumulators down into their host ends.
-#[allow(clippy::too_many_lines, reason = "the pass, step for step")]
+/// Pass two on one GPU, over its `run` of the aux batches: the gradient's
+/// [`three_center`] into `on.g`; at the end `Wᴷ`, d and the accumulators
+/// down into their host ends.
 fn pass_two(
     p: &Plan<'_>,
     run: Range<usize>,
     gpu: &mut GpuResources,
     st: &mut GpuState,
     on: &mut OnGpu<'_>,
-    (coulomb, exchange): (Part<'_, f64>, Vec<ExchangeFactor<'_>>),
+    inputs: (Part<'_, f64>, Vec<ExchangeFactor<'_>>),
     pairs: &[f64],
 ) -> Status {
-    let (d, gl, rows_max, all_pairs) = (p.d, &p.gl, p.rows_max, p.all_pairs);
-    let (n, q) = (d.n_ao, d.n_aux);
-    let n2 = n * n;
-    let n_atom = p.bases.0.natoms() as usize;
-    let ring: &ForkStream = &st.ring[0];
-    let up = ring.stream();
-    let (buf, pinned) = (&mut st.buf, &mut st.pinned);
-    let mut squares = buf.tenant(&gl.r.span::<f64>(gl.squares, (rows_max * n2).max(q)));
-    let mut xy = buf.tenant(&gl.r.span::<f64>(gl.xy, rows_max * n * p.kmax));
-    let mut ab = buf.tenant(&gl.r.span::<f64>(gl.ab, rows_max * all_pairs));
-    let cells_max = (p.launches.iter().flatten())
-        .map(|l| l.2)
-        .max()
-        .unwrap_or(0);
-    let mut cells_dev = buf.tenant(&gl.r.span::<i32>(gl.cells, GRADIENT_CELL_FIELDS * cells_max));
-    let mut h_ab = Some(pinned.tenant(&gl.p.span::<f64>(gl.h_ab, rows_max * all_pairs)));
     let OnGpu {
         bra,
         aux_dev,
@@ -1127,13 +1167,97 @@ fn pass_two(
         h_d,
         h_g,
     } = on;
+    three_center(
+        p,
+        run,
+        gpu,
+        st,
+        (&*bra, (&*aux_dev, &aux_rec[..], &aux_sph[..])),
+        (&*fitted, inputs, pairs),
+        (Kernel::Gradient, g),
+    )?;
+    // The results down on the ring stream behind every launch, one wait.
+    let ring: &ForkStream = &st.ring[0];
+    let up = ring.stream();
+    ring.fork_from(gpu.stream())?;
+    let downs = up
+        .download(h_wk.take().expect("Wᴷ's host end is home"), &*wk)?
+        .join(up.download(h_d.take().expect("d's host end is home"), &*fitted)?)?
+        .join(up.download(h_g.take().expect("the accumulators' host end is home"), &*g)?)?;
+    let ((wk_home, d_home), g_home) = ring_wait!(downs)?;
+    (*h_wk, *h_d, *h_g) = (Some(wk_home), Some(d_home), Some(g_home));
+    ring.record_join()?;
+    ring.join_into(gpu.stream())
+}
+
+/// The kernel a three-center pass launches over its cells: the gradient's
+/// `ssgeri3`, `Σ Γ d(mn|P)/dR` into `n_atom × 3`, or the Hessian's
+/// `ssd2eri3`, `Σ Γ d²(mn|P)/dR_x dR_y` into `3 n_atom × 3 n_atom`. Both
+/// read the same cells and the same Γ.
+#[derive(Clone, Copy)]
+pub(super) enum Kernel {
+    Gradient,
+    Hessian,
+}
+
+impl Kernel {
+    /// The length of one term's accumulator at `n_atom` atoms.
+    pub(super) fn len(self, n_atom: usize) -> usize {
+        match self {
+            Kernel::Gradient => 3 * n_atom,
+            Kernel::Hessian => 9 * n_atom * n_atom,
+        }
+    }
+}
+
+/// A three-center pass's second pass on one GPU, over its `run` of the aux
+/// batches: a batch's rows of each fitted c up from `pairs`, then `Y = c
+/// Cᵀ` and `Γᴷ += 2 s Y C`, and `Γᴶ = d ⊗ vec D` at d's rows of `fitted`,
+/// by gemms, spherical as built; then `kernel`, one launch per class and
+/// aux momentum on the ring stream, the batch's row count its `n_aux`,
+/// adding into `acc`: its first term over Γᴶ + Γᴷ, or with `p.split` Γᴶ's
+/// into its first term and Γᴷ's into its second, each
+/// [`Kernel::len`] long. The bra and aux records are `records`.
+#[allow(clippy::too_many_lines, reason = "the pass, step for step")]
+#[allow(clippy::type_complexity, reason = "a private pass's inputs, grouped")]
+pub(super) fn three_center(
+    p: &Plan<'_>,
+    run: Range<usize>,
+    gpu: &mut GpuResources,
+    st: &mut GpuState,
+    (bra, (aux_dev, aux_rec, aux_sph)): (
+        &BraRecords<'_>,
+        (&DeviceScratch<'_, f64>, &[i32], &[i32]),
+    ),
+    (fitted, (coulomb, exchange), pairs): (
+        &DeviceScratch<'_, f64>,
+        (Part<'_, f64>, Vec<ExchangeFactor<'_>>),
+        &[f64],
+    ),
+    (kernel, acc): (Kernel, &mut DeviceScratch<'_, f64>),
+) -> Status {
+    let (d, gl, rows_max, all_pairs) = (p.d, &p.gl, p.rows_max, p.all_pairs);
+    let (n, q) = (d.n_ao, d.n_aux);
+    let n2 = n * n;
+    let len = kernel.len(p.bases.0.natoms() as usize);
+    let ring: &ForkStream = &st.ring[0];
+    let up = ring.stream();
+    let (buf, pinned) = (&mut st.buf, &mut st.pinned);
+    let mut squares = buf.tenant(&gl.r.span::<f64>(gl.squares, (rows_max * n2).max(q)));
+    let mut xy = buf.tenant(&gl.r.span::<f64>(gl.xy, rows_max * n * p.kmax));
+    let mut ab = buf.tenant(&gl.r.span::<f64>(gl.ab, rows_max * all_pairs));
+    let cells_max = (p.launches.iter().flatten())
+        .map(|l| l.2)
+        .max()
+        .unwrap_or(0);
+    let mut cells_dev = buf.tenant(&gl.r.span::<i32>(gl.cells, GRADIENT_CELL_FIELDS * cells_max));
+    let mut h_ab = Some(pinned.tenant(&gl.p.span::<f64>(gl.h_ab, rows_max * all_pairs)));
     let records = (
         d,
         p.bases,
-        &*bra,
-        (&*aux_dev, &aux_rec[..], &aux_sph[..], &p.aux_atom[..]),
+        bra,
+        (aux_dev, aux_rec, aux_sph, &p.aux_atom[..]),
     );
-    let (gj, gk) = (0..3 * n_atom, 3 * n_atom..6 * n_atom);
     for (s, ls) in p.batches[run.clone()].iter().zip(&p.launches[run]) {
         let rows_of = aux_funcs(p.bases.1, s);
         let (p0, rows) = (rows_of.start, rows_of.len());
@@ -1150,7 +1274,7 @@ fn pass_two(
         let c_up = up.upload(&mut part_mut(&mut ab, 0, rows * all_pairs), c_host)?;
         ring.record_join()?;
         ring.join_into(gpu.stream())?;
-        let d_rows = part(&*fitted, p0, rows);
+        let d_rows = part(fitted, p0, rows);
         let mut gamma = part_mut(&mut squares, 0, rows * n2);
         // Γᴷ: per factor Y_(Q i),n = Σ_j c_Q,ij C_nj, then for each n the
         // rows × n_ao block 2 s Σ_i Y_(Q i),n C_mi, at Q + rows (m + n_ao n).
@@ -1208,14 +1332,15 @@ fn pass_two(
             coulomb_term(gpu, &mut gamma, 0.0)?;
             // The launches read Γ: the ring stream forked behind it.
             ring.fork_from(gpu.stream())?;
-            uploads.extend(ssgeri3(
+            uploads.extend(launch_batch(
+                kernel,
                 records,
                 (ring, pinned, gl, ls, s, &p.kept),
                 (
                     &mut cells_dev,
                     &part(&squares, 0, rows * n2),
                     rows,
-                    &mut part_mut(g, gj.start, gj.len()),
+                    &mut part_mut(acc, 0, len),
                 ),
             )?);
             // Γᴷ overwrites the squares the launches read: the GPU's stream
@@ -1229,30 +1354,32 @@ fn pass_two(
             exchange_terms(gpu, &mut gamma, 0.0)?;
             // The launches read Γ: the ring stream forked behind it.
             ring.fork_from(gpu.stream())?;
-            uploads.extend(ssgeri3(
+            uploads.extend(launch_batch(
+                kernel,
                 records,
                 (ring, pinned, gl, ls, s, &p.kept),
                 (
                     &mut cells_dev,
                     &part(&squares, 0, rows * n2),
                     rows,
-                    &mut part_mut(g, gk.start, gk.len()),
+                    &mut part_mut(acc, len, len),
                 ),
             )?);
         } else {
-            // The gradient is linear in Γ: one pass over Γᴶ + Γᴷ.
+            // Both kernels are linear in Γ: one pass over Γᴶ + Γᴷ.
             exchange_terms(gpu, &mut gamma, 0.0)?;
             coulomb_term(gpu, &mut gamma, if exchange.is_empty() { 0.0 } else { 1.0 })?;
             // The launches read Γ: the ring stream forked behind it.
             ring.fork_from(gpu.stream())?;
-            uploads.extend(ssgeri3(
+            uploads.extend(launch_batch(
+                kernel,
                 records,
                 (ring, pinned, gl, ls, s, &p.kept),
                 (
                     &mut cells_dev,
                     &part(&squares, 0, rows * n2),
                     rows,
-                    &mut part_mut(g, gj.start, gj.len()),
+                    &mut part_mut(acc, 0, len),
                 ),
             )?);
         }
@@ -1266,22 +1393,12 @@ fn pass_two(
         ring.join_into(gpu.stream())?;
         h_ab = Some(c_host);
     }
-
-    // The results down on the ring stream behind every launch, one wait.
-    ring.fork_from(gpu.stream())?;
-    let downs = up
-        .download(h_wk.take().expect("Wᴷ's host end is home"), &*wk)?
-        .join(up.download(h_d.take().expect("d's host end is home"), &*fitted)?)?
-        .join(up.download(h_g.take().expect("the accumulators' host end is home"), &*g)?)?;
-    let ((wk_home, d_home), g_home) = ring_wait!(downs)?;
-    (*h_wk, *h_d, *h_g) = (Some(wk_home), Some(d_home), Some(g_home));
-    ring.record_join()?;
-    ring.join_into(gpu.stream())
+    Ok(())
 }
 
-/// What every batch's `ssgeri3` launches read: the dimensions, the
-/// orbital and aux bases, the bra records, and the aux records with each
-/// aux shell's record prefix, first function and atom.
+/// What every batch's launches read: the dimensions, the orbital and aux
+/// bases, the bra records, and the aux records with each aux shell's
+/// record prefix, first function and atom.
 type Records<'r, 'a> = (
     &'r EriDims,
     (&'r BasisSet, &'r BasisSet),
@@ -1289,14 +1406,15 @@ type Records<'r, 'a> = (
     (&'r DeviceScratch<'a, f64>, &'r [i32], &'r [i32], &'r [i32]),
 );
 
-/// One batch's `ssgeri3` launches on `ring`'s stream: each launch of `ls`,
-/// a class's kept pairs against the batch's aux shells `shells` of one
-/// momentum, adding `Σ Γ d(mn|P)/dR` over the batch's `rows` of `gamma`
-/// into `g`. Each launch's cells are written into a tenant of its own of
-/// the pinned staging (`gl`'s `h_cells`) and uploaded by the binding into
+/// One batch's launches of `kernel` on `ring`'s stream: each launch of
+/// `ls`, a class's kept pairs against the batch's aux shells `shells` of
+/// one momentum, adding its sum over the batch's `rows` of `gamma` into
+/// `acc`. Each launch's cells are written into a tenant of its own of the
+/// pinned staging (`gl`'s `h_cells`) and uploaded by the binding into
 /// `cells`, one after the other on the stream. Returns the uploads.
 #[allow(clippy::type_complexity, reason = "a private helper's inputs, grouped")]
-fn ssgeri3<'s>(
+fn launch_batch<'s>(
+    kernel: Kernel,
     (d, (basis, aux), bra, (aux_dev, aux_rec, aux_sph, aux_atom)): Records<'_, '_>,
     (ring, pinned, gl, ls, shells, kept): (
         &'s ForkStream,
@@ -1306,7 +1424,7 @@ fn ssgeri3<'s>(
         &Range<usize>,
         &[Vec<[i32; 6]>],
     ),
-    (cells, gamma, rows, g): (
+    (cells, gamma, rows, acc): (
         &mut DeviceTenant<i32>,
         &Part<'_, f64>,
         usize,
@@ -1345,20 +1463,18 @@ fn ssgeri3<'s>(
                 k += 1;
             }
         }
-        flights.push(three_center_gradient_class(
-            ring.stream(),
-            (class.la, class.lb, lp),
-            class.n_rec,
-            &bra.rec_f[c],
-            d.n_aux_prim,
-            aux_dev,
-            n_cell,
-            h,
-            cells,
-            (d.n_ao, rows, n_atom),
-            gamma,
-            g,
-        )?);
+        let class_l = (class.la, class.lb, lp);
+        let dims = (d.n_ao, rows, n_atom);
+        let (n_rec, rec, n_aux_rec) = (class.n_rec, &bra.rec_f[c], d.n_aux_prim);
+        let stream = ring.stream();
+        flights.push(match kernel {
+            Kernel::Gradient => three_center_gradient_class(
+                stream, class_l, n_rec, rec, n_aux_rec, aux_dev, n_cell, h, cells, dims, gamma, acc,
+            )?,
+            Kernel::Hessian => three_center_hessian_class(
+                stream, class_l, n_rec, rec, n_aux_rec, aux_dev, n_cell, h, cells, dims, gamma, acc,
+            )?,
+        });
     }
     Ok(flights)
 }
