@@ -10,10 +10,12 @@ use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Status};
 use fb_core::{eq, le};
-use fb_core_gpu::budget::{DeviceBuf, Layout, Lease, LockId, ManagerId, PinnedBuf, Span};
+use fb_core_gpu::budget::{
+    DeviceBuf, DeviceScratch, Layout, Lease, LockId, ManagerId, PinnedBuf, Span,
+};
 use fb_core_gpu::device::{
-    DeviceSlice, ForkStream, GpuResources, Part, part, part_mut, wwr_blas_diag_type,
-    wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, Part, part, part_mut,
+    wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
 };
 use fb_core_gpu::flow::Held;
 use fb_integrals_sys::{
@@ -29,7 +31,7 @@ use super::{DEFAULT_MEM_PER_GPU, EriDims, EriManager, GPU0, for_each_pair};
 use crate::records::{BraRecords, class_of};
 
 /// The fields of one cell of `ssxeri3`.
-const CELL_FIELDS: usize = FB_THREE_CENTER_DERIVATIVE_CELL_FIELDS as usize;
+pub(super) const CELL_FIELDS: usize = FB_THREE_CENTER_DERIVATIVE_CELL_FIELDS as usize;
 
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
@@ -131,7 +133,7 @@ fn cell_spans(p: &Regions, at: usize, launches: &[(usize, i32, usize)]) -> Vec<S
 }
 
 /// A block's cells' pinned bytes, laid out as [`cell_spans`] lays them.
-fn cell_bytes(launches: &[(usize, i32, usize)]) -> usize {
+pub(super) fn cell_bytes(launches: &[(usize, i32, usize)]) -> usize {
     let mut l = Layout::new();
     for &(_, _, n) in launches {
         let _ = l.span::<i32>(CELL_FIELDS * n);
@@ -140,7 +142,7 @@ fn cell_bytes(launches: &[(usize, i32, usize)]) -> usize {
 }
 
 /// Each atom's shells and spherical functions in `basis`.
-fn atom_blocks(basis: &BasisSet) -> Vec<(Range<usize>, Range<usize>)> {
+pub(super) fn atom_blocks(basis: &BasisSet) -> Vec<(Range<usize>, Range<usize>)> {
     (0..basis.natoms())
         .map(|a| {
             let first = basis.atom_shell_offset(a) as usize;
@@ -227,10 +229,112 @@ fn walk_b(
     ring.join_into(gpu.stream())
 }
 
+/// Each class's kept shell pairs as `ssxeri3`'s cells read them: the
+/// pair's record range and its two shells' first spherical functions.
+pub(super) fn kept_pairs(
+    d: &EriDims,
+    basis: &BasisSet,
+    bra: &BraRecords<'_>,
+) -> Vec<Vec<[i32; 4]>> {
+    let mut kept: Vec<Vec<[i32; 4]>> = d.classes.iter().map(|_| Vec::new()).collect();
+    let mut seen: Vec<usize> = d.classes.iter().map(|_| 0).collect();
+    for_each_pair(basis, |la, lb, bra_s, ket_s| {
+        let cl = class_of(&d.classes, la, lb);
+        let (k, first) = (seen[cl], bra.first_pair[cl]);
+        seen[cl] += 1;
+        if bra.kept[first + k] {
+            kept[cl].push([
+                bra.prefix[first + cl + k],
+                bra.prefix[first + cl + k + 1],
+                basis.ao_offset_sphe(bra_s) as i32,
+                basis.ao_offset_sphe(ket_s) as i32,
+            ]);
+        }
+    });
+    kept
+}
+
+/// One aux atom's block of `ssxeri3`, `X = (∇_k m n|P)` for its `shells`
+/// and functions `funcs` (`nb` of them), `3 n_ao² nb` at
+/// `P + nb (n + n_ao (m + n_ao k))`, the derivative on m's centre, into
+/// the head of `x`: on `ring`'s stream behind the GPU's work so far,
+/// zeroed first so a dropped pair is zero, one launch per class and aux
+/// momentum over `kept`'s pairs (`n_kept` of each class), each launch's
+/// cells staged in `pinned` from region `at` of `p` on ([`cell_spans`])
+/// and through `cells_dev`; then joined into the GPU's stream, every
+/// cell's host end free.
+#[allow(clippy::too_many_arguments, reason = "the block's inputs spelled out")]
+#[allow(clippy::type_complexity, reason = "the records and the aux's three")]
+pub(super) fn derivative_block(
+    gpu: &GpuResources,
+    ring: &ForkStream,
+    (d, aux, kept, n_kept): (&EriDims, &BasisSet, &[Vec<[i32; 4]>], &[usize]),
+    (bra, aux_dev, aux_rec, aux_sph): (&BraRecords<'_>, &DeviceScratch<'_, f64>, &[i32], &[i32]),
+    (shells, funcs): (&Range<usize>, &Range<usize>),
+    (pinned, p, at): (&mut PinnedBuf<u8>, &Regions, usize),
+    cells_dev: &mut impl DeviceSliceMut<i32>,
+    x: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (n, nb, p0) = (d.n_ao, funcs.len(), funcs.start);
+    let ls = launches(aux, n_kept, shells);
+    ring.fork_from(gpu.stream())?;
+    let up = ring.stream();
+    let mut xb = part_mut(x, 0, 3 * n * n * nb);
+    up.zero(&mut xb)?;
+    let spans = cell_spans(p, at, &ls);
+    let mut flights = Vec::new();
+    for (&(cl, lp, n_cell), span) in ls.iter().zip(spans) {
+        let class = &d.classes[cl];
+        let mut h = pinned.tenant(&span);
+        let of_l: Vec<usize> = shells
+            .clone()
+            .filter(|&sh| aux.shells()[sh].angular_momentum() == lp)
+            .collect();
+        let mut at = 0;
+        for pair in &kept[cl] {
+            for &sh in &of_l {
+                let fields = [
+                    pair[0],
+                    pair[1],
+                    aux_rec[sh],
+                    aux_rec[sh + 1],
+                    pair[2],
+                    pair[3],
+                    aux_sph[sh] - p0 as i32,
+                ];
+                for (f, v) in fields.into_iter().enumerate() {
+                    h[f * n_cell + at] = v;
+                }
+                at += 1;
+            }
+        }
+        flights.push(three_center_derivative_class(
+            up,
+            (class.la, class.lb, lp),
+            class.n_rec,
+            &bra.rec_f[cl],
+            d.n_aux_prim,
+            aux_dev,
+            n_cell,
+            h,
+            cells_dev,
+            (n, nb),
+            &mut xb,
+        )?);
+    }
+    ring.record_join()?;
+    ring.join_into(gpu.stream())?;
+    // The cells' host ends are free once their uploads ran.
+    for flight in flights {
+        drop(ring_wait!(flight)?);
+    }
+    Ok(())
+}
+
 /// What sizes a derivative J/K besides its widths: the largest aux atom's
 /// functions, and the largest launch's cells and block's cell bytes at
 /// `kept` pairs of each class.
-fn block_sizes(aux: &BasisSet, kept: &[usize]) -> (usize, usize, usize) {
+pub(super) fn block_sizes(aux: &BasisSet, kept: &[usize]) -> (usize, usize, usize) {
     let (mut nb, mut cells, mut h_cells) = (0, 0, 0);
     for (shells, funcs) in atom_blocks(aux) {
         nb = nb.max(funcs.len());
@@ -455,22 +559,7 @@ impl EriManager {
             GPU0,
             sl.records,
         )?;
-        // Each class's kept pairs: record range and spherical offsets.
-        let mut kept: Vec<Vec<[i32; 4]>> = d.classes.iter().map(|_| Vec::new()).collect();
-        let mut seen: Vec<usize> = d.classes.iter().map(|_| 0).collect();
-        for_each_pair(basis, |la, lb, bra_s, ket_s| {
-            let cl = class_of(&d.classes, la, lb);
-            let (k, first) = (seen[cl], bra.first_pair[cl]);
-            seen[cl] += 1;
-            if bra.kept[first + k] {
-                kept[cl].push([
-                    bra.prefix[first + cl + k],
-                    bra.prefix[first + cl + k + 1],
-                    basis.ao_offset_sphe(bra_s) as i32,
-                    basis.ao_offset_sphe(ket_s) as i32,
-                ]);
-            }
-        });
+        let kept = kept_pairs(d, basis, &bra);
         let n_kept: Vec<usize> = kept.iter().map(Vec::len).collect();
 
         // The widths: the widest run, then the widest batch beside it.
@@ -667,60 +756,16 @@ impl EriManager {
                     continue;
                 }
                 let (p0, nbi) = (funcs.start, nb as i32);
-                let ls = launches(aux, &n_kept, shells);
-                // X on the ring stream, behind the GPU's reads of the last
-                // block, zeroed first so a dropped pair is zero.
-                ring.fork_from(gpu.stream())?;
-                let up = ring.stream();
-                let mut xb = part_mut(&mut x, 0, 3 * n2 * nb);
-                up.zero(&mut xb)?;
-                let spans = cell_spans(&l.p, l.h_cells, &ls);
-                let mut flights = Vec::new();
-                for (&(cl, lp, n_cell), span) in ls.iter().zip(spans) {
-                    let class = &d.classes[cl];
-                    let mut h = pinned.tenant(&span);
-                    let of_l: Vec<usize> = shells
-                        .clone()
-                        .filter(|&sh| aux.shells()[sh].angular_momentum() == lp)
-                        .collect();
-                    let mut at = 0;
-                    for pair in &kept[cl] {
-                        for &sh in &of_l {
-                            let fields = [
-                                pair[0],
-                                pair[1],
-                                aux_rec[sh],
-                                aux_rec[sh + 1],
-                                pair[2],
-                                pair[3],
-                                aux_sph[sh] - p0 as i32,
-                            ];
-                            for (f, v) in fields.into_iter().enumerate() {
-                                h[f * n_cell + at] = v;
-                            }
-                            at += 1;
-                        }
-                    }
-                    flights.push(three_center_derivative_class(
-                        up,
-                        (class.la, class.lb, lp),
-                        class.n_rec,
-                        &bra.rec_f[cl],
-                        d.n_aux_prim,
-                        &aux_dev,
-                        n_cell,
-                        h,
-                        &mut cells_dev,
-                        (n, nb),
-                        &mut xb,
-                    )?);
-                }
-                ring.record_join()?;
-                ring.join_into(gpu.stream())?;
-                // The cells' host ends are free once their uploads ran.
-                for flight in flights {
-                    drop(ring_wait!(flight)?);
-                }
+                derivative_block(
+                    gpu,
+                    ring,
+                    (d, aux, &kept, &n_kept),
+                    (&bra, &aux_dev, &aux_rec, &aux_sph),
+                    (shells, funcs),
+                    (pinned, &l.p, l.h_cells),
+                    &mut cells_dev,
+                    &mut x,
+                )?;
                 let cb = part(&cf, p0, q * no - p0);
                 // Zb_P,ln = Σ_i c_P,in C_li at p + nb (l + n n'), and Zv
                 // the same at l + n (p + nb n').
