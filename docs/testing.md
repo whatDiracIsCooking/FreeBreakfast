@@ -863,6 +863,12 @@ item's case its first name after the crate, which `fb-doc-check`'s
   in cc-pVTZ / cc-pVTZ-JKFIT against PySCF's `df.hessian.rhf`, the whole
   chain over the larger sets; `the_skew_water_in_cc_pvdz_matches_pyscf` is
   its family's representative.
+- `fb-steps`' `the_skew_water_matches_a_central_difference_of_the_gradient`
+  (`tests/hessian_device.rs`), the skew water's Hessian against a central
+  difference of `calculation = "gradient"`, eighteen displaced gradient
+  calculations beside the Hessian's;
+  `the_skew_water_in_cc_pvdz_matches_pyscf` is its family's
+  representative.
 
 libtest has no skipped state, so a returned case counts as passed; the
 gate's line, not the count, is what says it did not run. `#[ignore]` is
