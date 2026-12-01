@@ -33,6 +33,17 @@
 //!   the CPHF tolerance, 1e-10, through the response part's sums over the
 //!   atoms of B, a few hartree/bohr, over the gap.
 //!
+//! **Every GPU and forced batches**, the skew water in cc-pVDZ: two logical
+//! GPUs of one card (and two devices, tier 5), plain and at the least
+//! `[eri] mem_per_gpu` on a ring of one (one atom a response batch, the
+//! cross terms a walk per pair of atoms, narrow aux batches), and one GPU
+//! at that limit, each against the plain one-GPU run within 1e-10 of its
+//! largest element (`docs/hessian.md`, "The bars"): the same arithmetic but
+//! for the order of the sums across GPUs and batches, about `√N ε` of the
+//! largest element, and the CPHF's path, which stops within its tolerance
+//! of 1e-10, a change in H of the tolerance through B over the gap, about
+//! 1e-11 of the largest element.
+//!
 //! Beside them, what the run writes holds the frequencies of every
 //! internal mode, `3 n_atom − 6`, whatever the gradient (here not
 //! stationary).
@@ -45,7 +56,11 @@
 mod common;
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{Calculation, GradientTable, HessianStep, HessianTable, ScfStep, run};
+use fb_core_gpu::flow::Bus;
+use fb_steps::{
+    Calculation, EriManager, EriStep, GradientTable, HessianResponseStep, HessianStep,
+    HessianTable, MainBus, ScfStep, run,
+};
 use serde_json::Value;
 
 use common::{fast_tests, max_abs, max_abs_difference};
@@ -56,6 +71,9 @@ const TERM_BAR: f64 = 1e-7;
 const ASYMMETRY_BAR: f64 = 1e-10;
 /// The bar on the translational sum rule, hartree/bohr².
 const SUM_RULE_BAR: f64 = 1e-8;
+/// The bar of two GPUs and forced batches against the plain one-GPU run, of
+/// its largest element.
+const SAME_BAR: f64 = 1e-10;
 
 /// The case `name` of `data/hessian.json`.
 fn case(name: &str) -> Value {
@@ -90,7 +108,23 @@ struct Found {
 
 /// The Hessian calculation of `case`, its terms apart when `terms`, run.
 fn hessian(case: &Value, terms: bool) -> Found {
+    hessian_on(case, terms, &[0], None, 2).0
+}
+
+/// [`hessian`] on `devices`, at `[eri] mem_per_gpu` `mem` (unset for
+/// `None`) and `ring`; and the atoms a batch of `hessian_response`.
+fn hessian_on(
+    case: &Value,
+    terms: bool,
+    devices: &[i32],
+    mem: Option<u64>,
+    ring: usize,
+) -> (Found, usize) {
     let mut config = common::reference_config(case, "hessian_");
+    config.resources.devices = devices.to_vec();
+    let eri = config.eri.as_mut().unwrap();
+    eri.mem_per_gpu = mem;
+    eri.ring = ring;
     config.calculation = Some(Calculation::Hessian);
     let mut table = HessianTable::default();
     table.terms = terms;
@@ -110,15 +144,17 @@ fn hessian(case: &Value, terms: bool) -> Found {
     let scf = run.plan.output(ScfStep);
     assert!(scf.converged());
     let de = scf.energy() - case["energy"].as_f64().unwrap();
+    let atoms = run.plan.output(HessianResponseStep).atoms();
     let out = run.plan.output(HessianStep);
-    Found {
+    let found = Found {
         total: out.total().to_vec(),
         terms: out.terms().map(|(name, t)| (name, t.to_vec())).collect(),
         asymmetry: out.asymmetry(),
         sum_rule: out.sum_rule(),
         frequencies: out.frequencies().len(),
         de,
-    }
+    };
+    (found, atoms)
 }
 
 /// `name`'s total and five terms against PySCF's within [`TERM_BAR`], its
@@ -194,4 +230,61 @@ fn the_skew_water_in_cc_pvtz_matches_pyscf() {
         return;
     }
     check("h2o_tz", false);
+}
+
+/// The least `[eri] mem_per_gpu` the skew water's calculation runs at on a
+/// ring of `ring`: the SCF's, a derivative J/K run of one atom's and the
+/// cross terms' two atom blocks', whichever is largest, so the response's
+/// batches are one atom each, the cross terms walk once per pair of atoms
+/// and the passes' aux batches are narrow.
+fn forced(case: &Value, ring: usize) -> u64 {
+    let config = common::reference_config(case, "hessian_dims_");
+    let bus = MainBus::setup(config, Backing::Dry).unwrap();
+    let shared = bus.shared();
+    let (dims, aux) = (&shared.dims, shared.aux.as_ref().unwrap());
+    let run = EriManager::jk_derivative_least(&dims.eri, aux, dims.n_beta, 1);
+    let cross = EriManager::hessian_least(&dims.eri, aux, dims.n_beta, 2);
+    EriStep::least_mem_per_gpu(dims, ring)
+        .max(run.0 as u64)
+        .max(cross.0 as u64)
+}
+
+/// The skew water's Hessian on `devices`, plain and at forced batches on a
+/// ring of one, each against the plain run on one GPU within 1e-10 of its
+/// largest element; the forced runs one atom a batch.
+fn across(devices: &[i32]) {
+    let case = case("h2o");
+    let (plain, _) = hessian_on(&case, false, &[0], None, 2);
+    let largest = max_abs(&plain.total);
+    let mem = forced(&case, 1);
+    let mut report = format!("h2o on {devices:?}, against one GPU of max |H| {largest:.4}:");
+    for (what, on, mem, ring) in [
+        ("plain", devices, None, 2),
+        ("forced, ring 1", devices, Some(mem), 1),
+        ("forced on one GPU, ring 1", &[0][..], Some(mem), 1),
+    ] {
+        let (found, atoms) = hessian_on(&case, false, on, mem, ring);
+        let off = max_abs_difference(&found.total, &plain.total);
+        report += &format!(" {what} ({atoms} atoms a batch) {:.1e};", off / largest);
+        assert!(off <= SAME_BAR * largest, "{report}");
+        if mem.is_some() {
+            assert_eq!(atoms, 1, "{report}");
+        }
+    }
+    println!("{report}");
+}
+
+/// Two logical GPUs of one card, plain and at forced batches on a ring of
+/// one, and one GPU at forced batches, each against the plain one-GPU run.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn two_gpus_of_one_card_and_forced_batches_give_one_gpus_hessian() {
+    across(&[0, 0]);
+}
+
+/// The same on two devices.
+#[test]
+#[ignore = "tier 5: needs two GPUs"]
+fn tier5_two_devices_give_one_gpus_hessian() {
+    across(&[0, 1]);
 }

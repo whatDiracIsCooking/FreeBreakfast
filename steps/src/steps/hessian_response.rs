@@ -73,7 +73,8 @@ use crate::steps::{
 /// from gpu0's behind the work they follow and joined back ahead of the
 /// work that reads them. The whole stacks, B and U are on the host heap;
 /// a batch of them is on the device (`docs/memory.md`, "Batched only").
-/// One GPU: the derivative J/K refuses more (#2159).
+/// Every GPU of the run takes its share of B's rows in the derivative J/K
+/// and each J/K pass (`docs/hessian.md`, "Every GPU"); the rest is gpu0's.
 ///
 /// [`EriManager::jk_derivative`]: crate::EriManager::jk_derivative
 /// [`EriManager::build_jk`]: crate::EriManager::build_jk
@@ -315,8 +316,7 @@ impl Step<MainBus> for HessianResponseStep {
     ///
     /// # Errors
     /// `InvalidConfig` with no `[hessian]` or no `[eri]`. `Unsupported`
-    /// on more than one GPU (the derivative J/K's, #2159), with no virtual
-    /// orbital, and, naming `[eri] mem_per_gpu` and its value, when the
+    /// with no virtual orbital, and, naming `[eri] mem_per_gpu` and its value, when the
     /// ERI buffer it gives holds no batch of one atom, so
     /// `--budget-only` and the plan refuse what the run would refuse after
     /// the SCF.
@@ -326,14 +326,6 @@ impl Step<MainBus> for HessianResponseStep {
         let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
         let dims = &shared.dims;
         let (n, o, x) = (dims.n_ao, dims.n_beta, 3 * dims.n_atom);
-        if budget.gpus() > 1 {
-            return Err(Error::unsupported(format!(
-                "{}: the derivative J/K runs on one GPU, and [resources] devices names {} \
-                 (#2159)",
-                Self::NAME,
-                budget.gpus()
-            )));
-        }
         if o >= n {
             return Err(Error::unsupported(format!(
                 "{}: {o} occupied orbitals of {n} leave no virtual one to respond",
