@@ -9,7 +9,7 @@ density is the same for every m and zero between different m), over PySCF's
 unit-normalised spherical AOs. The energy is recorded too, for a reader; no
 test compares it. The basis is written in Basis Set Exchange JSON form, raw
 coefficients over primitive-normalised Gaussians, so the tests read it with
-fb-io-basis exactly as a production run would.
+fb_io::basis exactly as a production run would.
 
 Every element is one whose per-l electron counts in PySCF's
 NRSRHF_CONFIGURATION equal the plain Madelung fill fb_sad uses; the

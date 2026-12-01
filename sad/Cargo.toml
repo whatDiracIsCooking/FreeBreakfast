@@ -12,9 +12,8 @@ workspace = true
 contracts.workspace = true
 fb-basis.workspace = true
 fb-core.workspace = true
-fb-molecule.workspace = true
 log.workspace = true
 
 [dev-dependencies]
-fb-io-basis.workspace = true
+fb-io.workspace = true
 serde_json.workspace = true

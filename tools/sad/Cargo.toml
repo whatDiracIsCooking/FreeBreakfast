@@ -12,13 +12,11 @@ workspace = true
 name = "free-breakfast-sad-stamps"
 path = "src/main.rs"
 
-# fb-sad and not fb-io-sad: the generator is never linked against its own
-# output.
+# fb-io links the stamps in, but the generator never reads them: it calls
+# fb-sad's SCF directly, so its output is not its input.
 [dependencies]
 fb-basis.workspace = true
 fb-core.workspace = true
-fb-io-basis.workspace = true
-fb-io-npy.workspace = true
-fb-molecule.workspace = true
+fb-io.workspace = true
 fb-sad.workspace = true
 serde_json.workspace = true

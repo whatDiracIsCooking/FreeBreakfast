@@ -34,8 +34,8 @@ fn data(name: &str) -> PathBuf {
         .join(name)
 }
 
-fn npy(name: &str) -> fb_io_npy::NpyArray {
-    fb_io_npy::read_npy(&data(name)).expect("the reference reads")
+fn npy(name: &str) -> fb_io::npy::NpyArray {
+    fb_io::npy::read_npy(&data(name)).expect("the reference reads")
 }
 
 /// The reference's inputs and its output.

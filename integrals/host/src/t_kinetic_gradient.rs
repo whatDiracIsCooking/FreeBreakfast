@@ -48,8 +48,8 @@ use crate::t_kinetic::kinetic_axis;
 /// ```
 /// use fb_integrals_host::t_kinetic_gradient::kinetic_gradient;
 ///
-/// let h2 = fb_io_xyz::parse_xyz("2\n\nH 0 0 0\nH 0 0 0.74\n", 0, 1).unwrap();
-/// let basis = fb_io_basis::resolve_basis("sto-3g")
+/// let h2 = fb_io::xyz::parse_xyz("2\n\nH 0 0 0\nH 0 0 0.74\n", 0, 1).unwrap();
+/// let basis = fb_io::basis::resolve_basis("sto-3g")
 ///     .unwrap()
 ///     .primitive_normalized()
 ///     .place(&h2)

@@ -5,18 +5,14 @@
 resolver = "3"
 members = [
     "core/host",
-    "molecule",
     "basis",
     "kernel_abi",
     "recipes/sys",
     "integrals/sys",
     "device_check",
-    "io/xyz",
-    "io/basis",
+    "io",
     "doc_check",
     "sad",
-    "io/npy",
-    "io/sad",
     "tools/sad",
     "localization/sys",
     "core/gpu",
@@ -39,16 +35,12 @@ publish = false
 
 [workspace.dependencies]
 fb-core = { path = "core/host" }
-fb-molecule = { path = "molecule" }
 fb-basis = { path = "basis" }
 fb-kernel-abi = { path = "kernel_abi" }
 fb-recipes-sys = { path = "recipes/sys" }
-fb-io-xyz = { path = "io/xyz" }
-fb-io-basis = { path = "io/basis" }
+fb-io = { path = "io" }
 fb-integrals-sys = { path = "integrals/sys" }
 fb-sad = { path = "sad" }
-fb-io-npy = { path = "io/npy" }
-fb-io-sad = { path = "io/sad" }
 fb-tools-sad = { path = "tools/sad" }
 fb-localization-sys = { path = "localization/sys" }
 fb-core-gpu = { path = "core/gpu" }
@@ -78,7 +70,7 @@ rayon = "1.12"
 rustflow = { git = "https://github.com/whatDiracIsCooking/rustflow", rev = "f184bcabac5ab01dec0def8c3f369d1bbdb3bbaf" }
 log = { version = "0.4.35", features = ["std"] }
 proptest = "1"
-# io/basis: the BSE JSON documents.
+# io: the BSE JSON documents.
 serde_json = "1"
 # steps: the config file's tables, deserialized.
 serde = { version = "1", features = ["derive"] }
@@ -121,8 +113,8 @@ disallowed_macros = "deny"
 panic = "abort"
 
 # fb-sad's atomic SCF optimized in the debug build too, contracts still on:
-# fb-io-sad's bitwise check of the stamps runs it for H, C and O of every
-# compiled-in set, 29 s unoptimized. Rust neither contracts nor reassociates
+# fb-sad's bitwise check of the stamps (tests/baked_stamps.rs) runs it for
+# H, C and O of every compiled-in set, 29 s unoptimized. Rust neither contracts nor reassociates
 # at any opt-level, so the bits are the same.
 [profile.dev.package.fb-sad]
 opt-level = 3

@@ -1,6 +1,6 @@
 [package]
-name = "fb-io-basis"
-description = "io/basis: the BSE JSON reader, and the compiled-in sets of data/basis/ by name"
+name = "fb-io"
+description = "io: the file formats and compiled-in data of the tree: XYZ geometries, .npy arrays, BSE basis sets and the SAD stamps"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -12,6 +12,3 @@ workspace = true
 fb-basis.workspace = true
 fb-core.workspace = true
 serde_json.workspace = true
-
-[dev-dependencies]
-fb-molecule.workspace = true

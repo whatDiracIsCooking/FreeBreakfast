@@ -33,11 +33,9 @@
 //! The three repulsion functions run the C++ loops in the same order, so
 //! each result is the same double.
 
-#![forbid(unsafe_code)]
-
 pub mod atom;
 
-use crate::atom::Atom;
+use crate::molecule::atom::Atom;
 use fb_core::error_handling::{Error, check_or_abort};
 use fb_core::types::Double3;
 
@@ -55,7 +53,7 @@ pub fn nuclear_charge(atom: &Atom) -> i32 {
 }
 
 /// Atoms with a net charge and a spin multiplicity, fixed at construction:
-/// `Molecule`, without its nuclei on the device (the crate doc says where
+/// `Molecule`, without its nuclei on the device (the module doc says where
 /// they go).
 ///
 /// `charge` is in units of the elementary charge, positive for a cation;
@@ -150,7 +148,7 @@ pub fn nuclear_repulsion_energy(molecule: &Molecule) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::atom::Element;
+    use crate::molecule::atom::Element;
 
     fn at(x: f64, y: f64, z: f64, element: Element) -> Atom {
         Atom {

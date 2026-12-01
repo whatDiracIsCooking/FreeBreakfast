@@ -36,8 +36,8 @@ fn main() {
         args.len() >= 3,
         "usage: one-electron-combined XYZ BASIS [THREADS...]"
     );
-    let molecule = fb_io_xyz::read_xyz(Path::new(&args[1]), 0, 1).expect("the XYZ file reads");
-    let basis = fb_io_basis::resolve_basis(&args[2])
+    let molecule = fb_io::xyz::read_xyz(Path::new(&args[1]), 0, 1).expect("the XYZ file reads");
+    let basis = fb_io::basis::resolve_basis(&args[2])
         .expect("a carried basis")
         .primitive_normalized()
         .place(&molecule)

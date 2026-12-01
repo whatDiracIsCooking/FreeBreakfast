@@ -560,7 +560,7 @@ impl Report for LocalizationStep {
                 "sweeps": out.sweeps(),
             }),
         )?;
-        fb_io_npy::write_npy(
+        fb_io::npy::write_npy(
             &dir.join("c_local.npy"),
             &[shared.dims.n_ao, out.n_cols()],
             out.c(),
@@ -625,7 +625,7 @@ pub(crate) mod tests {
     }
 
     fn fixture(file: &str) -> (Vec<f64>, Vec<usize>) {
-        let a = fb_io_npy::read_npy(&data(&format!("{file}.npy"))).unwrap();
+        let a = fb_io::npy::read_npy(&data(&format!("{file}.npy"))).unwrap();
         (a.data, a.shape)
     }
 

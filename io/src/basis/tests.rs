@@ -7,9 +7,9 @@
 
 use std::path::PathBuf;
 
+use fb_basis::molecule::Molecule;
+use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::types::Double3;
-use fb_molecule::Molecule;
-use fb_molecule::atom::{Atom, Element};
 use serde_json::Value;
 
 use super::*;
@@ -42,7 +42,7 @@ const BASIS: &str = r#"{
 /// A fresh scratch directory, `ScratchDir`: under the system's temporary
 /// directory, by process so two runs never share one.
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("fb-io-basis-{}-{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("fb_io_basis-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -104,7 +104,7 @@ fn malformed_json_is_io_error() {
 }
 
 /// `IoBasis.WrongContentIsInvalidConfig`, its ten documents, then the
-/// three the crate doc adds: a negative momentum (an abort in the C++), and
+/// three the module doc adds: a negative momentum (an abort in the C++), and
 /// a leading `+` on an exponent and on an element key.
 #[test]
 fn wrong_content_is_invalid_config() {
@@ -248,7 +248,7 @@ fn check_table(table: &[(&str, &str)], dir: &str) {
         assert_eq!(document["name"], *name);
     }
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../data")
+        .join("../data")
         .join(dir);
     let mut files = 0;
     for entry in std::fs::read_dir(&dir).unwrap() {

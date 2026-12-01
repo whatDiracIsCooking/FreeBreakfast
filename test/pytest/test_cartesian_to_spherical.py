@@ -1,7 +1,7 @@
 """tools/basis/cartesian_to_spherical.py: what it relabels, and what it must not.
 
 It is the step between a Cartesian BSE download and a file this tree's basis
-reader (fb-io-basis) will parse, so these cases pin that it changes only
+reader (fb_io::basis) will parse, so these cases pin that it changes only
 harmonic tags -- never an exponent or coefficient -- and that a second run is
 a no-op, which is what keeps data/basis/ reproducible byte for byte.
 """

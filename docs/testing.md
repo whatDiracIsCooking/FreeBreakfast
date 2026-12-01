@@ -823,8 +823,9 @@ the list below names every case that calls it and nothing else, each
 item's case its first name after the crate, which `fb-doc-check`'s
 `doc_lists.rs` holds both ways:
 
-- `fb-io-sad`'s `baked_matches_computed_through_argon`, every element
-  through argon in every compiled-in set against the atomic SCF;
+- `fb-sad`'s `baked_matches_computed_through_argon` (`tests/baked_stamps.rs`),
+  every element through argon of every set `fb_io::sad` compiles in
+  against the atomic SCF;
   `baked_matches_computed_for_hco` is its fast representative.
 - `fb_core_gpu::device`'s `trsm_matches_a_host_solve`, the guard's triangular
   solve at order 512 in four side, triangle and operation cases against

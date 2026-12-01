@@ -2,10 +2,10 @@
 
 The basis sets compiled into the `free-breakfast` binary, as
 [Basis Set Exchange](https://www.basissetexchange.org/) (BSE) JSON — the one
-on-disk basis format this tree reads (`io/basis`, `fb-io-basis`).
+on-disk basis format this tree reads (`io/src/basis/`, `fb_io::basis`).
 
 These files are **input to the build**, not data installed beside the
-executable: `fb-io-basis` `include_str!`s each one verbatim into its table
+executable: `fb_io::basis` `include_str!`s each one verbatim into its table
 `BUILTIN`, and `resolve_basis("sto-3g")` parses it out of the binary. The
 reasoning was the C++ tree's (`cpp-final:src/io/basis/builtin_basis.cpp.in`);
 the short version is that this project installs nothing of its own, so a runtime data directory would mean inventing
@@ -73,7 +73,7 @@ else through Kr is present.
 
 BSE defines 6-31G through Kr, but from K (Z = 19) up its two d shells are
 tagged `gto_cartesian`, and this tree is spherical-only: every `ShellStamp`
-means `2l+1` real solid harmonics, and `fb-io-basis` rejects
+means `2l+1` real solid harmonics, and `fb_io::basis` rejects
 `gto_cartesian` at any l by design. `parse_basis` walks the whole document,
 so one Cartesian shell anywhere makes the entire file unreadable — not just
 the element that carries it.
@@ -146,14 +146,14 @@ After a PySCF bump, re-run the tool. If the diff is not empty, regenerate
    at l ≤ 1. A Cartesian set can be relabelled with
    `tools/basis/cartesian_to_spherical.py`, but that makes it a different
    basis (see 6-31G above): decide that, and say so here, rather than doing
-   it to get a file to parse. `fb-io-basis`'s
+   it to get a file to parse. `fb_io::basis`'s
    `every_compiled_in_set_parses_and_covers_its_elements` catches it, which
    is the point of that case.
-3. Add it to `fb-io-basis`'s table `BUILTIN` (`io/basis/src/lib.rs`), an
+3. Add it to `fb_io::basis`'s table `BUILTIN` (`io/src/basis/mod.rs`), an
    `include_str!` of the file; `the_table_is_data_basis` fails until the
    table and the directory agree.
 4. **Regenerate `data/sad/`** (its README has the commands), so the new set's
    SAD guess is baked rather than computed on every run. The same goes for
    re-downloading a set: the stamps were computed over the old shells, and
-   `fb-io-sad`'s `baked_matches_computed_for_hco` fails until they are
+   `fb-sad`'s `baked_matches_computed_for_hco` fails until they are
    regenerated.

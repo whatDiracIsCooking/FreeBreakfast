@@ -11,7 +11,7 @@ use std::path::Path;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
-use fb_io_sad::builtin_sad_density;
+use fb_io::sad::builtin_sad_density;
 use fb_sad::SadStampLookup;
 
 use crate::bus::{MainBus, Shared};
@@ -83,7 +83,7 @@ impl Step<MainBus> for GuessStep {
         let n = shared.dims.n_ao;
         let mut staged = scratch.pinned(GPU0, staging(n * n).1);
         match shared.config.guess.as_ref().and_then(|g| g.from.as_deref()) {
-            Some(from) => fb_io_npy::read_npy_into(from, &[n, n], &mut staged)?,
+            Some(from) => fb_io::npy::read_npy_into(from, &[n, n], &mut staged)?,
             None => sad_density(shared, &mut staged)?,
         }
         if let Some(host) = out.d_host.as_mut() {
@@ -100,7 +100,7 @@ impl Report for GuessStep {
     fn write(out: &GuessOutput, shared: &Shared, dir: &Path) -> Status {
         let n = shared.dims.n_ao;
         match out.d_host() {
-            Some(d) => fb_io_npy::write_npy(&dir.join("d.npy"), &[n, n], d),
+            Some(d) => fb_io::npy::write_npy(&dir.join("d.npy"), &[n, n], d),
             None => Ok(()),
         }
     }

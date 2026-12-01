@@ -18,7 +18,7 @@ use fb_core::primitives::lower_index;
 use fb_core_gpu::device::GpuResources;
 use fb_core_gpu::flow::Bus;
 use fb_integrals_host::v_potential_en::point_charges;
-use fb_molecule::Molecule;
+use fb_basis::molecule::Molecule;
 use fb_steps::{EriDims, EriStep, Run, ScfStep};
 use rayon::prelude::*;
 

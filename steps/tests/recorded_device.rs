@@ -113,7 +113,7 @@ fn waters_s_h_and_metric_match_the_old_paths() {
         "old_path_h2o_metric.npy",
     ];
     for ((what, (dim, new)), file) in ["S", "H", "the metric"].iter().zip(&new).zip(files) {
-        let old = fb_io_npy::read_npy(&data(file)).unwrap();
+        let old = fb_io::npy::read_npy(&data(file)).unwrap();
         assert_eq!(old.shape, [*dim, *dim], "{what}: the shape");
         let old = old.data;
         assert_eq!(new.len(), old.len(), "{what}: the length");

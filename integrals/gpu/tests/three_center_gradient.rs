@@ -27,6 +27,7 @@
 )]
 
 use fb_basis::BasisSet;
+use fb_basis::molecule::Molecule;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger, Plain};
 use fb_core_gpu::device::{DeviceSlice, Stream};
@@ -37,7 +38,6 @@ use fb_integrals_sys::{
     centre_at, check_library, ket_at, mmd_records, rank_at, rec_begin_at, shells_len, tables_len,
     three_center_gradient_class, three_center_spherical_class,
 };
-use fb_molecule::Molecule;
 
 /// The step of the central difference, bohr.
 const H: f64 = 1e-4;
@@ -54,7 +54,7 @@ const GRADIENT_CELL_FIELDS: usize = FB_THREE_CENTER_GRADIENT_CELL_FIELDS as usiz
 
 /// A water with no symmetry, bohr: `fb-integrals-host`'s gradients' own.
 fn water() -> Molecule {
-    let m = fb_io_xyz::parse_xyz("3\n\nO 0 0 0\nH 0 0 1\nH 0 1 0\n", 0, 1).expect("an XYZ");
+    let m = fb_io::xyz::parse_xyz("3\n\nO 0 0 0\nH 0 0 1\nH 0 1 0\n", 0, 1).expect("an XYZ");
     moved(
         &m,
         &[[0.0, 0.0, 0.0], [1.43, 0.21, -1.07], [-1.38, 0.35, -1.12]],
@@ -83,12 +83,12 @@ fn moved(m: &Molecule, at: &[[f64; 3]]) -> Molecule {
 /// The orbital and aux sets `names` on `m`, primitive-normalized as the
 /// steps place them.
 fn bases(m: &Molecule, (orbital, aux): (&str, &str)) -> (BasisSet, BasisSet) {
-    let orbital = fb_io_basis::resolve_basis(orbital)
+    let orbital = fb_io::basis::resolve_basis(orbital)
         .expect("a carried basis")
         .primitive_normalized()
         .place(m)
         .expect("the basis covers the molecule");
-    let aux = fb_io_basis::resolve_aux_basis(aux)
+    let aux = fb_io::basis::resolve_aux_basis(aux)
         .expect("a carried aux basis")
         .primitive_normalized()
         .place(m)

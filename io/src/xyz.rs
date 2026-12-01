@@ -11,7 +11,7 @@
 //! |---|---|
 //! | `parse_xyz(res, text, charge = 0, multiplicity = 1)` | [`parse_xyz`]`(text, charge, multiplicity)` |
 //! | `read_xyz(res, path, charge = 0, multiplicity = 1)` | [`read_xyz`]`(path, charge, multiplicity)` |
-//! | the `DeviceResources` both take | nothing: an `fb_molecule::Molecule` is host data |
+//! | the `DeviceResources` both take | nothing: an `fb_basis::molecule::Molecule` is host data |
 //! | `io/base`'s `read_file`, which `read_xyz` reads through | [`std::fs::read_to_string`], its failure an [`ErrorKind::Io`](fb_core::error_handling::ErrorKind::Io) error |
 //!
 //! Every refusal is an [`ErrorKind::Io`](fb_core::error_handling::ErrorKind::Io)
@@ -29,22 +29,20 @@
 //! refused. A coordinate must also be finite: `nan`, `inf` and a literal
 //! past `f64`'s range, which `operator>>` fails on, are refused too.
 
-#![forbid(unsafe_code)]
-
 use std::path::Path;
 
+use fb_basis::molecule::Molecule;
+use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::constants::BOHR_PER_ANGSTROM;
 use fb_core::error_handling::{Error, Result};
 use fb_core::types::Double3;
-use fb_molecule::Molecule;
-use fb_molecule::atom::{Atom, Element};
 
 /// Parse the XYZ document `text` into a [`Molecule`] of `charge` and
 /// `multiplicity`, its positions converted from Angstrom to bohr:
 /// `parse_xyz`.
 ///
 /// Every refusal is an [`ErrorKind::Io`](fb_core::error_handling::ErrorKind::Io)
-/// error (the crate doc lists them), so a [`Molecule`], which aborts on no
+/// error (the module doc lists them), so a [`Molecule`], which aborts on no
 /// atoms, is built only from a count of at least one that the atom lines
 /// match.
 pub fn parse_xyz(text: &str, charge: i32, multiplicity: i32) -> Result<Molecule> {

@@ -1,8 +1,8 @@
 # `data/sad/`
 
 The SAD initial guess's atomic densities, computed ahead of time. Like
-`data/basis/`, this is **build input, not installed data**: `fb-io-sad`
-(`io/sad`) compiles every file into the binary, and the Guess step takes an element's
+`data/basis/`, this is **build input, not installed data**: `fb_io::sad`
+(`io/src/sad/`) compiles every file into the binary, and the Guess step takes an element's
 density from there instead of running its atomic SCF.
 
 ## Layout
@@ -50,7 +50,7 @@ no file here is computed too.
 After a change to a `data/basis/` set, regenerate that set; after a change to
 the atomic SCF in `fb-sad` (`sad`), regenerate them all. The generator is
 `tools/sad` (`fb-tools-sad`, the `free-breakfast-sad-stamps` binary). It
-resolves each set through the sets `fb-io-basis` compiles in, and `fb-io-sad`
+resolves each set through the sets `fb_io::basis` compiles in, and `fb_io::sad`
 picks the new files up at the next `cargo build` with no other step:
 
 ```sh
@@ -84,8 +84,8 @@ six sets added after that, run on their own, were dominated by aug-cc-pVTZ's
 Ga–Kr at about three minutes each.
 
 The files are binary, so `git diff` shows only that they changed. The review
-is `fb-io-sad`'s `baked_matches_computed_for_hco`: it recomputes H, C and O of
-every set, and `baked_matches_computed_through_argon` every element through
+is `fb-sad`'s `baked_matches_computed_for_hco` (`sad/tests/baked_stamps.rs`):
+it recomputes H, C and O of every set, and `baked_matches_computed_through_argon` every element through
 argon, both **bitwise**, and on this toolchain they match. A build with
 different floating-point flags would converge to the same density only to
 within roundoff, and those tests would say so.

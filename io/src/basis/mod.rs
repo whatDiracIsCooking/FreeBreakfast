@@ -76,8 +76,6 @@
 //! inside the binary cannot be misplaced. The path form keeps a set the
 //! build does not carry a file away, with no rebuild.
 
-#![forbid(unsafe_code)]
-
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -181,7 +179,7 @@ const BUILTIN_AUX: [(&str, &str); 13] = [
 ///
 /// JSON that does not parse is an [`ErrorKind::Io`] error; a document that
 /// parses but cannot be read as a spherical basis is
-/// [`ErrorKind::InvalidConfig`] (the crate doc has both lists).
+/// [`ErrorKind::InvalidConfig`] (the module doc has both lists).
 pub fn parse_basis(text: &str) -> Result<BasisStamp> {
     let document: Value =
         serde_json::from_str(text).map_err(|e| Error::io(format!("malformed JSON: {e}")))?;
@@ -270,7 +268,7 @@ pub fn resolve_basis(spec: &str) -> Result<BasisStamp> {
 /// aux-basis path.
 ///
 /// ```
-/// use fb_io_basis::{is_builtin_aux_basis, is_builtin_basis};
+/// use fb_io::basis::{is_builtin_aux_basis, is_builtin_basis};
 ///
 /// assert!(is_builtin_aux_basis("cc_pvdz_jkfit"));
 /// assert!(!is_builtin_aux_basis("cc-pvdz"));
@@ -294,7 +292,7 @@ pub fn is_builtin_aux_basis(spec: &str) -> bool {
 /// that cannot take one refuses it itself.
 ///
 /// ```
-/// let stamp = fb_io_basis::resolve_aux_basis("ccpvdzjkfit").unwrap();
+/// let stamp = fb_io::basis::resolve_aux_basis("ccpvdzjkfit").unwrap();
 /// assert_eq!(stamp.name(), "cc-pVDZ-JKFIT");
 /// assert!(stamp.shells_for(8).is_some());
 /// ```
@@ -353,7 +351,7 @@ fn parse_decimal(node: &Value, field: &str) -> Result<f64> {
 }
 
 /// Admit a shell of momentum `l` from `block` only if its `function_type`
-/// says it is spherical (the crate doc has the table): `check_spherical`.
+/// says it is spherical (the module doc has the table): `check_spherical`.
 fn check_spherical(block: &serde_json::Map<String, Value>, l: i32) -> Status {
     let ambiguous = || {
         Err(Error::config(format!(

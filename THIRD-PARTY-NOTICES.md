@@ -9,7 +9,7 @@ during development are not here at all, because nothing was taken from them.
 Everything below is one of three kinds:
 
 - **Data compiled into the binary** — `data/basis/*.json`, which
-  `fb-io-basis` (`io/basis`) `include_str!`s verbatim into its tables.
+  `fb_io::basis` (`io/src/basis/`) `include_str!`s verbatim into its tables.
   A built binary therefore *contains* these documents, which is why the binary-form clauses matter to anyone
   redistributing one.
 - **Code derived from a third-party implementation** — one module, which

@@ -15,11 +15,8 @@ workspace = true
 contracts.workspace = true
 fb-basis.workspace = true
 fb-core.workspace = true
-fb-molecule.workspace = true
 libm.workspace = true
 rayon.workspace = true
 
 [dev-dependencies]
-fb-io-basis.workspace = true
-fb-io-npy.workspace = true
-fb-io-xyz.workspace = true
+fb-io.workspace = true

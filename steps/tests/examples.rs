@@ -104,8 +104,8 @@ fn ran(name: &str, config: &Path) -> PathBuf {
 #[ignore = "tier 4: needs a GPU"]
 fn overlap_example() {
     let dir = ran("example_overlap", &example("overlap.toml"));
-    let s = fb_io_npy::read_npy(&dir.join("overlap.npy")).unwrap();
-    let want = fb_io_npy::read_npy(&data("old_path_h2o_s.npy")).unwrap();
+    let s = fb_io::npy::read_npy(&dir.join("overlap.npy")).unwrap();
+    let want = fb_io::npy::read_npy(&data("old_path_h2o_s.npy")).unwrap();
     assert_eq!(s.shape, want.shape, "the AO count");
     let largest = max_abs(&want.data);
     let worst = max_abs_difference(&s.data, &want.data);
@@ -124,9 +124,9 @@ fn overlap_example() {
 fn guess_example() {
     let dir = ran("example_guess", &example("guess.toml"));
     let written = dir.join("d.npy");
-    let d = fb_io_npy::read_npy(&written).unwrap();
-    let molecule = fb_io_xyz::read_xyz(&example("water.xyz"), 0, 1).unwrap();
-    let basis = fb_io_basis::resolve_basis("cc-pvdz")
+    let d = fb_io::npy::read_npy(&written).unwrap();
+    let molecule = fb_io::xyz::read_xyz(&example("water.xyz"), 0, 1).unwrap();
+    let basis = fb_io::basis::resolve_basis("cc-pvdz")
         .unwrap()
         .primitive_normalized()
         .place(&molecule)
@@ -134,7 +134,7 @@ fn guess_example() {
     let want = fb_sad::sad_density(
         &basis,
         molecule.atoms(),
-        Some(fb_io_sad::builtin_sad_density),
+        Some(fb_io::sad::builtin_sad_density),
     )
     .unwrap();
     let n = basis.nao_sphe() as usize;
@@ -184,7 +184,7 @@ fn scf_json(dir: &Path) -> serde_json::Value {
     assert_eq!(epsilon.len(), 24, "one orbital energy per AO");
     assert!(epsilon.is_sorted(), "ascending: {epsilon:?}");
     for m in ["c.npy", "d.npy"] {
-        let a = fb_io_npy::read_npy(&dir.join(m)).unwrap();
+        let a = fb_io::npy::read_npy(&dir.join(m)).unwrap();
         assert_eq!(a.shape, [24, 24], "{m}: water's cc-pVDZ AOs");
     }
     json
@@ -267,7 +267,7 @@ fn localization_example() {
     let sweeps = json["sweeps"].as_u64().unwrap();
     assert!(before < after, "{text}");
     assert!((1..=64).contains(&sweeps), "{text}");
-    let c_local = fb_io_npy::read_npy(&dir.join("c_local.npy")).unwrap();
+    let c_local = fb_io::npy::read_npy(&dir.join("c_local.npy")).unwrap();
     assert_eq!(c_local.shape, [24, 5], "water's AOs by its occupied");
 }
 
@@ -280,7 +280,7 @@ fn localization_example() {
 fn gradient_example() {
     let dir = ran("example_gradient", &example("gradient.toml"));
     let scf = energy_at_bar(&dir, WATER_ENERGY);
-    let g = fb_io_npy::read_npy(&dir.join("gradient.npy")).unwrap();
+    let g = fb_io::npy::read_npy(&dir.join("gradient.npy")).unwrap();
     assert_eq!(g.shape, [3, 3], "water's atoms by the axes");
     let text = std::fs::read_to_string(dir.join("gradient.json")).unwrap();
     let json: serde_json::Value = serde_json::from_str(&text).expect("gradient.json parses");

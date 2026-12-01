@@ -36,7 +36,7 @@ fn waters_products_read_back_bitwise() {
     let dims = &run.plan.bus().shared().dims;
     let n = dims.n_ao;
     for (file, host) in [("c.npy", scf.c()), ("d.npy", scf.d())] {
-        let array = fb_io_npy::read_npy(&dir.join(file)).unwrap();
+        let array = fb_io::npy::read_npy(&dir.join(file)).unwrap();
         assert_eq!(array.shape, [n, n], "{file}");
         assert!(bitwise(&array.data, host), "{file} is not the host copy");
     }

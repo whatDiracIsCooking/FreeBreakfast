@@ -43,9 +43,9 @@ use crate::shells::obara_saika;
 /// ```
 /// use fb_integrals_host::s_overlap_gradient::overlap_gradient;
 ///
-/// let water = fb_io_xyz::parse_xyz("3\n\nO 0 0 0\nH 0 0.76 0.59\nH 0 -0.76 0.59\n", 0, 1)
+/// let water = fb_io::xyz::parse_xyz("3\n\nO 0 0 0\nH 0 0.76 0.59\nH 0 -0.76 0.59\n", 0, 1)
 ///     .unwrap();
-/// let basis = fb_io_basis::resolve_basis("sto-3g")
+/// let basis = fb_io::basis::resolve_basis("sto-3g")
 ///     .unwrap()
 ///     .primitive_normalized()
 ///     .place(&water)

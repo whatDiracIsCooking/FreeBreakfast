@@ -3,8 +3,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::molecule::{Molecule, nuclear_charge};
 use fb_core::error_handling::{Error, Result};
-use fb_molecule::{Molecule, nuclear_charge};
 
 use crate::{BasisSet, ShellStamp};
 
@@ -110,9 +110,9 @@ impl BasisStamp {
 mod tests {
     use super::*;
     use crate::Primitive;
+    use crate::molecule::atom::{Atom, Element};
     use fb_core::error_handling::ErrorKind;
     use fb_core::types::Double3;
-    use fb_molecule::atom::{Atom, Element};
 
     fn stamp(l: i32, exponent: f64) -> ShellStamp {
         ShellStamp::new(

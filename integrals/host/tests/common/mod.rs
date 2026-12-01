@@ -31,13 +31,13 @@ pub fn geometry(file: &str) -> PathBuf {
 }
 
 /// The molecule of the geometry `xyz`, neutral and a singlet.
-pub fn molecule(xyz: &str) -> fb_molecule::Molecule {
-    fb_io_xyz::read_xyz(&geometry(xyz), 0, 1).expect("the XYZ file reads")
+pub fn molecule(xyz: &str) -> fb_basis::molecule::Molecule {
+    fb_io::xyz::read_xyz(&geometry(xyz), 0, 1).expect("the XYZ file reads")
 }
 
 /// `basis_name` placed on `xyz`, primitive-normalized as the pipeline does.
 pub fn basis(xyz: &str, basis_name: &str) -> fb_basis::BasisSet {
-    fb_io_basis::resolve_basis(basis_name)
+    fb_io::basis::resolve_basis(basis_name)
         .expect("a carried basis")
         .primitive_normalized()
         .place(&molecule(xyz))
@@ -47,7 +47,7 @@ pub fn basis(xyz: &str, basis_name: &str) -> fb_basis::BasisSet {
 /// The aux basis `aux_name` placed on `xyz`, primitive-normalized as the
 /// pipeline does.
 pub fn aux_basis(xyz: &str, aux_name: &str) -> fb_basis::BasisSet {
-    fb_io_basis::resolve_aux_basis(aux_name)
+    fb_io::basis::resolve_aux_basis(aux_name)
         .expect("a carried aux basis")
         .primitive_normalized()
         .place(&molecule(xyz))
@@ -78,7 +78,7 @@ pub fn same_bits_on_one_and_eight_threads(build: impl Fn() -> Vec<f64> + Sync) -
 /// `n × n` `reference`, at [`BAR`] relative to `max |reference|`; the size
 /// and the largest error printed.
 pub fn compare(label: &str, got: &[f64], reference: &Path, n: usize) {
-    let want = fb_io_npy::read_npy(reference).expect("the reference reads");
+    let want = fb_io::npy::read_npy(reference).expect("the reference reads");
     assert_eq!(want.shape, [n, n], "{label}: the function count");
     assert_eq!(got.len(), lower_index(n, 0), "{label}: the packed length");
     let scale = want.data.iter().fold(0.0_f64, |m, v| m.max(v.abs()));

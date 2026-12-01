@@ -37,13 +37,13 @@
 //! ```
 //! use fb_integrals::df_eri::{EriDims, for_each_pair};
 //!
-//! let molecule = fb_io_xyz::parse_xyz("1\n\nO 0 0 0\n", 0, 1).unwrap();
-//! let basis = fb_io_basis::resolve_basis("cc-pvdz")
+//! let molecule = fb_io::xyz::parse_xyz("1\n\nO 0 0 0\n", 0, 1).unwrap();
+//! let basis = fb_io::basis::resolve_basis("cc-pvdz")
 //!     .unwrap()
 //!     .primitive_normalized()
 //!     .place(&molecule)
 //!     .unwrap();
-//! let aux = fb_io_basis::resolve_aux_basis("cc-pvdz-jkfit")
+//! let aux = fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
 //!     .unwrap()
 //!     .primitive_normalized()
 //!     .place(&molecule)

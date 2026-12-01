@@ -17,8 +17,8 @@ fn check(xyz: &str, basis_name: &str) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/data")
         .join(xyz);
-    let molecule = fb_io_xyz::read_xyz(&path, 0, 1).expect("the XYZ file reads");
-    let basis = fb_io_basis::resolve_basis(basis_name)
+    let molecule = fb_io::xyz::read_xyz(&path, 0, 1).expect("the XYZ file reads");
+    let basis = fb_io::basis::resolve_basis(basis_name)
         .expect("a carried basis")
         .primitive_normalized()
         .place(&molecule)

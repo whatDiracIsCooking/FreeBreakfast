@@ -3,7 +3,7 @@
 //! abort lands at the caller with a critical line.
 //!
 //! A binary of its own, because each case re-runs it as a child (selected by
-//! `FB_BASIS_CHILD`), as `molecule/tests/molecule_abort.rs` does: what it
+//! `FB_BASIS_CHILD`), as `molecule_abort.rs` does: what it
 //! checks, the line flushed and the abort, is what survives the process
 //! ending. The C++ partition case is under `FBF_SKIP_IF_FAST_TESTS()`; six
 //! child processes here take milliseconds, so it always runs.

@@ -9,7 +9,7 @@
 use std::os::unix::process::ExitStatusExt;
 use std::process::Command;
 
-use fb_molecule::Molecule;
+use fb_basis::molecule::Molecule;
 
 /// What the child does, by `FB_MOLECULE_CHILD`; nothing when unset.
 #[test]

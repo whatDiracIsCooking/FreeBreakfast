@@ -377,8 +377,8 @@ mod tests {
     #[ignore = "tier 4: needs a GPU"]
     fn the_gather_writes_every_element_of_a_full_and_a_short_batch() {
         let xyz = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/h2o.xyz");
-        let molecule = fb_io_xyz::read_xyz(&xyz, 0, 1).unwrap();
-        let basis = fb_io_basis::resolve_basis("cc-pvdz")
+        let molecule = fb_io::xyz::read_xyz(&xyz, 0, 1).unwrap();
+        let basis = fb_io::basis::resolve_basis("cc-pvdz")
             .unwrap()
             .primitive_normalized()
             .place(&molecule)

@@ -62,25 +62,19 @@ const REASONS: &[(&str, Reason)] = &[
     ),
     ("fb-core-gpu", Reason::Links),
     (
-        "fb-molecule",
-        Reason::Dependents(
-            "the atoms and the molecule, which `fb-io-xyz` reads without the shells \
-             `fb-basis`'s readers need, and `fb-core`'s other readers without either",
-        ),
-    ),
-    (
         "fb-basis",
         Reason::NormalDependents(
-            "its normal dependents, the integrals and the atomic SCF, need the type \
-             without the compiled-in sets of `fb-io-basis`, which they take only as a \
-             test fixture",
+            "the molecule and the shells; its normal dependents, the integrals and the \
+             atomic SCF, need them without the compiled-in sets of `fb-io`, which they \
+             take only as a test fixture",
         ),
     ),
     (
-        "fb-io-basis",
+        "fb-io",
         Reason::NormalDependents(
-            "the compiled-in BSE sets, which only the two binaries build in; every other \
-             reader of a basis takes them as a test fixture",
+            "the file formats and the compiled-in BSE sets and SAD stamps, which only the \
+             two binaries build in; every other reader of a basis or a `.npy` takes them as \
+             a test fixture",
         ),
     ),
     (
@@ -94,31 +88,10 @@ const REASONS: &[(&str, Reason)] = &[
     ("fb-integrals-sys", Reason::Links),
     ("fb-localization-sys", Reason::Links),
     (
-        "fb-io-xyz",
-        Reason::Dependents(
-            "the XYZ reader, read by the integrals and the binary, not by the SAD crates \
-             that read a molecule",
-        ),
-    ),
-    (
-        "fb-io-npy",
-        Reason::Dependents(
-            "the `.npy` reader and writer, read by the SAD stamps and the integrals, not \
-             by the molecule and basis crates",
-        ),
-    ),
-    (
-        "fb-io-sad",
-        Reason::Dependents(
-            "the compiled-in SAD stamps, which only the binary reads; the stamp generator \
-             computes them with `fb-sad` instead",
-        ),
-    ),
-    (
         "fb-sad",
         Reason::Dependents(
-            "the atomic SCF, read by the stamp generator and the stamps' reader, not by \
-             the integrals that read a basis",
+            "the atomic SCF, read by the stamp generator and the binary, not by the \
+             integrals or the formats that read a basis",
         ),
     ),
     (
@@ -132,7 +105,7 @@ const REASONS: &[(&str, Reason)] = &[
         "fb-integrals-host",
         Reason::Dependents(
             "the host integrals and their rayon pool, which only the binary reads, over \
-             the molecule and basis crates that many read",
+             the basis crate that many read",
         ),
     ),
     ("fb-integrals", Reason::Links),
@@ -463,8 +436,9 @@ fn a_member_without_an_entry_or_an_entry_without_a_member_fails() {
 /// Catches the third shape, each claim the graph or the sources do not
 /// bear out: `Links` for a member that reaches no `links` package,
 /// `Unsafe` for one off the list, `Dependents` against a neighbour with
-/// the same dependents (the shape that made the atom crate a module of
-/// `fb-molecule`: every dependent of `fb-x` is `fb-y` or one of `fb-y`'s),
+/// the same dependents (the shape that made the atom crate a module of the
+/// molecule crate, and the molecule crate one of `fb-basis`: every
+/// dependent of `fb-x` is `fb-y` or one of `fb-y`'s),
 /// and `Paths` for a member something depends on, one that depends on a
 /// member, or one no path rule names.
 #[test]

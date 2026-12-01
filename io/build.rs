@@ -7,7 +7,7 @@
 //! `data/sad/`, the directories and the files each sorted by name. A stem that
 //! is not a three-digit Z fails the build, as it fails the C++ configure. The
 //! other configure check, that each directory names a `data/basis` set, needs
-//! the documents' JSON, so it is the crate's unit test
+//! the documents' JSON, so it is the `sad` module's unit test
 //! `every_directory_names_a_compiled_in_basis` instead. An empty `data/sad/`
 //! is allowed: a binary that computes every density.
 //!
@@ -29,7 +29,7 @@ fn sorted_entries(dir: &Path) -> Vec<PathBuf> {
 
 fn main() {
     let sad_dir = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap())
-        .join("../../data/sad")
+        .join("../data/sad")
         .canonicalize()
         .expect("data/sad");
     println!("cargo:rerun-if-changed={}", sad_dir.display());
