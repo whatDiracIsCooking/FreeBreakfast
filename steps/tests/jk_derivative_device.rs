@@ -2,9 +2,10 @@
 //! a skew water and a skew formaldehyde (no symmetry to hide a sign) in
 //! cc-pVDZ / cc-pVDZ-JKFIT, unscreened, at PySCF's converged DF-RHF
 //! occupied orbitals (`data/jk_derivative_reference.py`). Each run is a
-//! plan of two steps on GPU 0, as the steps run them: one that builds the
-//! manager's B from the host's metric, and a probe that reads the manager
-//! and calls the derivative J/K, twice, and the gradient pass.
+//! plan of two steps on GPU 0, or on every GPU of a list, as the steps run
+//! them: one that builds the manager's B from the host's metric, and a
+//! probe that reads the manager and calls the derivative J/K, twice, and
+//! the gradient pass.
 //!
 //! - **Against PySCF.** Every coordinate's J^(x) and K^(x) against PySCF's
 //!   `df.hessian.rhf._gen_jk` (auxbasis response 2), in the tree's
@@ -25,6 +26,17 @@
 //!   The manager is made with room for a run of every atom
 //!   (`jk_derivative_least`), and each plan's runs, as `carry` saw them,
 //!   are held to one run and to one atom a run.
+//!
+//! - **Every GPU against one.** Over two logical GPUs of one card (tier
+//!   4) and two devices (tier 5), each GPU over its share of B's rows,
+//!   against the same plan on one GPU, within 1e-10 of each stack's
+//!   largest element: streamed (every row from the host copy), every row
+//!   resident after a J/K pass (each GPU's share on it, B's host copy
+//!   given back, the case the one-GPU call refused), and at the least
+//!   `[eri] mem_per_gpu`, a run of one atom and batches of a few rows.
+//!   Each GPU's rows are its own, so the partial sums over B's rows are
+//!   the one GPU's sums cut in two and added on the host, `√N ε` of the
+//!   largest element apart; the rest of the call is gpu0's, the same.
 //!
 //! A lease's records are carved once a run, so each plan's probe makes one
 //! manager's call: the wide run, the narrow one, or the gradient pass.
@@ -47,11 +59,11 @@ use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
-use fb_core_gpu::device::{part, wwr_blas_operation};
+use fb_core_gpu::device::{part, part_mut, wwr_blas_operation};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{EriDims, EriManager, GradientInto};
+use fb_integrals::df_eri::{Density, EriDims, EriManager, GradientInto, JkSum};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 
@@ -61,6 +73,9 @@ const PYSCF_BAR: f64 = 1e-9;
 const GRADIENT_BAR: f64 = 1e-10;
 /// The bar of one atom a run against every atom in one, relative.
 const RUN_BAR: f64 = 1e-11;
+/// The bar of several GPUs against one, relative to each stack's largest
+/// element.
+const GPUS_BAR: f64 = 1e-10;
 
 /// One case of the reference.
 struct Case {
@@ -134,6 +149,10 @@ struct Shared {
     n_occ: usize,
     c: Vec<f64>,
     job: Job,
+    /// `[eri] mem_per_gpu`, unset the default, and the atoms of the run
+    /// the manager is made with room for (`jk_derivative_least`).
+    mem_per_gpu: Option<u64>,
+    least_atoms: usize,
 }
 
 /// What a plan's probe calls: a lease's records are carved once a run, so
@@ -142,6 +161,9 @@ struct Shared {
 enum Job {
     /// The derivative J/K, at most this many atoms a run.
     Derivative(usize),
+    /// A J/K pass, which fills the resident rows, then the derivative J/K
+    /// over them, at most this many atoms a run.
+    Resident(usize),
     /// The gradient pass.
     Gradient,
 }
@@ -200,10 +222,10 @@ impl Step<Run> for EriS {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Eri> {
         let q = s.dims.n_aux;
-        // Room for a run of every atom, so the wide plan is one run.
-        let n_atom = s.basis.natoms() as usize;
-        let least = EriManager::jk_derivative_least(&s.dims, &s.aux, s.n_occ, n_atom);
-        let manager = EriManager::new(&s.dims, 1, 2, None, 0.0, least, budget);
+        // Room for a run of every atom, so the wide plan is one run, or of
+        // as many as the plan asks.
+        let least = EriManager::jk_derivative_least(&s.dims, &s.aux, s.n_occ, s.least_atoms);
+        let manager = EriManager::new(&s.dims, 1, 2, s.mem_per_gpu, 0.0, least, budget);
         lock_eri_and_every_gpu(budget);
         Ok(Eri {
             manager,
@@ -247,6 +269,10 @@ struct ProbeOutput {
     h_c: Option<PinnedBuf<f64>>,
     h_m1: Option<PinnedBuf<f64>>,
     h_stack: Option<PinnedBuf<f64>>,
+    /// The J/K pass's sum, which fills the resident rows.
+    jk: DeviceBuf<f64>,
+    /// Whether B's host copy was given back before the derivative J/K.
+    given_back: bool,
     pairs: Vec<f64>,
     /// The runs `carry` was handed, in order.
     runs: Vec<Range<usize>>,
@@ -293,6 +319,8 @@ impl Step<Run> for Probe {
             h_c: Some(budget.pinned(0, n * o)),
             h_m1: Some(budget.pinned(0, 3 * q * q)),
             h_stack: Some(budget.pinned(0, stack)),
+            jk: budget.device(0, n * n),
+            given_back: false,
             pairs: vec![0.0; q * o * o],
             runs: Vec::new(),
             jx: vec![0.0; stack],
@@ -330,6 +358,22 @@ impl Step<Run> for Probe {
         let eri = view.read(EriS);
         let most = match s.job {
             Job::Derivative(most) => most,
+            Job::Resident(most) => {
+                eri.manager.build_jk(
+                    &s.dims,
+                    &s.basis,
+                    held,
+                    &[Density::Dense(part(&out.d, 0, n2))],
+                    &mut [JkSum {
+                        j: &[1.0],
+                        k: &[-0.5],
+                        into: part_mut(&mut out.jk, 0, n2),
+                    }],
+                    None,
+                )?;
+                out.given_back = eri.manager.b().is_none();
+                most
+            }
             Job::Gradient => {
                 return eri.manager.gradient(
                     &s.dims,
@@ -375,14 +419,28 @@ impl Step<Run> for Probe {
 /// What a plan left: J^(x) and K^(x), or the gradient pass's two-electron
 /// term.
 struct Found {
+    given_back: bool,
     runs: Vec<Range<usize>>,
     jx: Vec<f64>,
     kx: Vec<f64>,
     gradient: Vec<f64>,
 }
 
-/// The plan of `job` on GPU 0 at `case`.
+/// The plan of `job` on GPU 0 at `case`, the manager with room for a run
+/// of every atom.
 fn run(case: &Case, job: Job) -> Found {
+    let n_atom = case.molecule.atoms().len();
+    run_on(&[0], case, job, (None, n_atom))
+}
+
+/// The plan of `job` on a GPU on each device of `devices` at `case`, at
+/// `[eri] mem_per_gpu` with room for a run of `least_atoms` atoms.
+fn run_on(
+    devices: &[i32],
+    case: &Case,
+    job: Job,
+    (mem_per_gpu, least_atoms): (Option<u64>, usize),
+) -> Found {
     let basis = fb_io::basis::resolve_basis("cc-pvdz")
         .unwrap()
         .primitive_normalized()
@@ -404,10 +462,10 @@ fn run(case: &Case, job: Job) -> Found {
             metric[r + q * p] = v;
         }
     }
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
+    let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, vec![0], false),
-        locks: Locks::new(&[0]),
+        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        locks: Locks::new(devices),
         shared: Shared {
             basis,
             aux: aux.clone(),
@@ -416,6 +474,8 @@ fn run(case: &Case, job: Job) -> Found {
             n_occ: case.n_occ,
             c: case.c.clone(),
             job,
+            mem_per_gpu,
+            least_atoms,
         },
         eri: Slot::new(),
         probe: Slot::new(),
@@ -429,6 +489,7 @@ fn run(case: &Case, job: Job) -> Found {
     let probe = plan.output(Probe);
     let metric = metric_gradient(&aux, &probe.w);
     Found {
+        given_back: probe.given_back,
         runs: probe.runs.clone(),
         jx: probe.jx.clone(),
         kx: probe.kx.clone(),
@@ -516,4 +577,67 @@ fn derivative_jk_matches_pyscf_the_gradient_and_itself_on_a_skew_water() {
 #[ignore = "tier 4: needs a GPU"]
 fn derivative_jk_matches_pyscf_the_gradient_and_itself_on_a_skew_formaldehyde() {
     check("h2co");
+}
+
+/// The derivative J/K on a GPU on each of `devices` against the same plan
+/// on one GPU, on the skew water, within 1e-10 of each stack's largest
+/// element: streamed, every row resident, and at the narrowest.
+fn across_gpus_against_one(devices: &[i32]) {
+    let case = case("h2o");
+    let n_atom = case.molecule.atoms().len();
+    let basis = fb_io::basis::resolve_basis("cc-pvdz")
+        .unwrap()
+        .primitive_normalized()
+        .place(&case.molecule)
+        .unwrap();
+    let aux = fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
+        .unwrap()
+        .primitive_normalized()
+        .place(&case.molecule)
+        .unwrap();
+    // The least limit that holds a run of one atom: a J/K width of a few
+    // rows, and the run's own least.
+    let dims = EriDims::count(&basis, Some(&aux));
+    let one_atom = EriManager::jk_derivative_least(&dims, &aux, case.n_occ, 1).0 as u64;
+    let least = EriManager::least_mem_per_gpu(&dims, 1, 2).max(one_atom);
+    for (what, job, plan) in [
+        ("streamed", Job::Derivative(n_atom), (None, n_atom)),
+        ("every row resident", Job::Resident(n_atom), (None, n_atom)),
+        ("narrowest", Job::Derivative(n_atom), (Some(least), 1)),
+    ] {
+        let one = run_on(&[0], &case, job, plan);
+        let many = run_on(devices, &case, job, plan);
+        assert_eq!(many.runs, one.runs, "{what}: the runs cut alike");
+        if matches!(job, Job::Resident(_)) {
+            assert!(many.given_back, "{what}: B's host copy is given back");
+        }
+        for (got, want, stack) in [(&many.jx, &one.jx, "J"), (&many.kx, &one.kx, "K")] {
+            let (off, largest) = worst(got, want);
+            println!(
+                "{what}, {stack}^(x) on {devices:?} ({} runs): max |against one GPU| = {off:.2e} \
+                 of {largest:.3e}, {:.2e}",
+                many.runs.len(),
+                off / largest
+            );
+            assert!(largest > 1e-1, "{what}: {stack}^(x) is not empty");
+            assert!(
+                off <= GPUS_BAR * largest,
+                "{what}: {stack}^(x) {off:e} of {largest:e}"
+            );
+        }
+    }
+}
+
+/// Two logical GPUs of one card against one GPU.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn two_gpus_of_one_card_give_one_gpus_derivative_jk() {
+    across_gpus_against_one(&[0, 0]);
+}
+
+/// And two devices.
+#[test]
+#[ignore = "tier 5: needs two GPUs"]
+fn tier5_two_devices_give_one_gpus_derivative_jk() {
+    across_gpus_against_one(&[0, 1]);
 }

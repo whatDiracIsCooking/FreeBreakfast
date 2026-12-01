@@ -229,8 +229,15 @@ when the step is budgeted, `Unsupported` naming the key and its value.
   batches in equal runs, the accumulators summed on the host in GPU
   order.
 - The cross terms' pairs of atom batches are independent, so they are
-  dealt to the GPUs, each building its own blocks against its own L.
-- The derivative J/K's atom batches are dealt the same way.
+  dealt to the GPUs, each building its own blocks against its own L, C
+  and M¹ crossing from gpu0 through the host.
+- The derivative J/K's sums over B's rows (the fit's γ and `Cᵀ B_Q`, and
+  `T M⁻¹ (u^x − M^x d)`) span the GPUs as a J/K pass does: every GPU
+  contracts its share of the rows, its resident ones where they lie, and
+  the partial sums are added onto gpu0 on the host in GPU order. Its walk
+  over the aux atoms and the solves stay on gpu0, where the caller's
+  scratch holds the records: dealing the atom batches would put the
+  records on every GPU and still send every batch's G and stacks across.
 - A response pass is a J/K pass: every GPU contracts its share of B's
   rows, and the sums are reduced onto gpu0, where the solver's vectors
   live.

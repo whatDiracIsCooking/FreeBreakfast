@@ -56,6 +56,17 @@
 //!   atoms walks again, against every atom's block in one walk, within
 //!   1e-10 of each term's largest element: the same arithmetic but for the
 //!   order of the sums (the trsm's columns and the Gram products' blocks).
+//! - **Every GPU against one.** The explicit pass and the cross terms at
+//!   PySCF's C on the water over two and three logical GPUs of one card
+//!   (tier 4) and two devices (tier 5), split with one walk and fused at
+//!   two slots, against the same plan on one GPU, within 1e-10 of each
+//!   term's largest element. The explicit pass is the two-GPU case above;
+//!   each cross-term element is one pair of batches' Gram block, built on
+//!   one GPU against its own L, C and `M¹` (copies, bitwise gpu0's), so it
+//!   differs from one GPU's only by the kernel's atomic adds into X and
+//!   by how a batch is rebuilt beside another (its trsm and Gram products
+//!   at the same shapes): `√N ε` relative, far under the bar the page's
+//!   "The bars" sets for the order of the sums.
 
 #![allow(
     clippy::disallowed_macros,
@@ -96,6 +107,9 @@ const PYSCF_BAR: f64 = 1e-9;
 const ASYMMETRY_BAR: f64 = 1e-12;
 /// The bar of one atom a batch against one walk, relative.
 const BATCH_BAR: f64 = 1e-10;
+/// The bar of several GPUs against one, explicit and cross terms,
+/// relative to each term's largest element.
+const GPUS_BAR: f64 = 1e-10;
 
 /// What a plan's probe calls.
 #[derive(Clone, Copy, PartialEq)]
@@ -839,4 +853,73 @@ fn one_atom_a_batch_matches_one_walk() {
             );
         }
     }
+}
+
+/// The explicit pass and the cross terms on a GPU on each of `devices`
+/// against the same plan on one GPU, at PySCF's C on the skew water, within
+/// 1e-10 of each term's largest element: split with every atom's block in
+/// one walk, and fused with the ERI buffer sized for two slots (one atom a
+/// batch, so six pairs of batches dealt to the GPUs).
+fn across_gpus_against_one(devices: &[i32]) {
+    let case = case("h2o");
+    let m = &case.molecule;
+    let n_atom = m.atoms().len();
+    let basis = fb_io::basis::resolve_basis("cc-pvdz")
+        .unwrap()
+        .primitive_normalized()
+        .place(m)
+        .unwrap();
+    let aux = aux_of(m);
+    let dims = EriDims::count(&basis, Some(&aux));
+    let o = case.c.len() / dims.n_ao;
+    let two = EriManager::hessian_least(&dims, &aux, o, 2).0 as u64;
+    let narrow = EriManager::least_mem_per_gpu(&dims, 1, 2).max(two);
+    let pairs = run_on(&[0], m, Some(&case.c), None, Job::Gradient, &[]).pairs;
+    for (what, mem, split, slots) in [
+        ("one walk, split", None, true, n_atom),
+        ("two slots, fused", Some(narrow), false, 2),
+    ] {
+        let job = Job::Hessian {
+            split,
+            cross: Some(slots),
+        };
+        let one = run_on(&[0], m, Some(&case.c), mem, job, &pairs);
+        let many = run_on(devices, m, Some(&case.c), mem, job, &pairs);
+        let terms = [
+            ("three-center", &many.hessian, &one.hessian),
+            ("cross coulomb", &many.cross[0], &one.cross[0]),
+            ("cross exchange", &many.cross[1], &one.cross[1]),
+        ];
+        for (term, got, want) in terms {
+            let (off, largest) = worst(got, want);
+            println!(
+                "{what}, {term} on {devices:?}: max |against one GPU| = {off:.2e} of \
+                 {largest:.3e}, {:.2e}",
+                off / largest
+            );
+            assert!(largest > 1e-2, "{what} {term}: not empty");
+            assert!(
+                off <= GPUS_BAR * largest,
+                "{what} {term}: {got:?} against {want:?}"
+            );
+        }
+    }
+}
+
+/// Two and three logical GPUs of one card against one GPU: the explicit
+/// pass's batches and the cross terms' pairs of batches dealt to the GPUs
+/// (on three, a GPU's share opens on a pair whose first batch another GPU
+/// built), the terms summed on the host.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn gpus_of_one_card_give_one_gpus_explicit_and_cross_terms() {
+    across_gpus_against_one(&[0, 0]);
+    across_gpus_against_one(&[0, 0, 0]);
+}
+
+/// And two devices.
+#[test]
+#[ignore = "tier 5: needs two GPUs"]
+fn tier5_two_devices_give_one_gpus_explicit_and_cross_terms() {
+    across_gpus_against_one(&[0, 1]);
 }
