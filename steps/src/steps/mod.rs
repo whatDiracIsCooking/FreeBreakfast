@@ -35,6 +35,7 @@ mod diis;
 pub mod eri;
 pub mod gradient;
 pub mod guess;
+mod harmonic;
 pub mod localization;
 pub mod metric;
 pub mod one_electron_gradient;
