@@ -2,6 +2,7 @@
 # run's resources and the ERI's buffer written out. Writes what rhf.toml
 # writes.
 calculation = "rhf"
+log_level = "info"     # the default: trace, debug, info, warn, error, critical or off
 
 [molecule]
 xyz = "water.xyz"
