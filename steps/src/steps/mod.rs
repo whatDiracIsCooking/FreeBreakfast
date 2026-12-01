@@ -39,6 +39,7 @@ mod harmonic;
 pub mod localization;
 pub mod metric;
 pub mod one_electron_gradient;
+pub mod one_electron_hessian;
 pub mod orthogonalizer;
 pub mod overlap;
 mod pcg;

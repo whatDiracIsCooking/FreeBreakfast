@@ -59,7 +59,13 @@ impl OneElectronGradientOutput {
 /// `c`, `n × n` column-major, its first `n_occ` columns the occupied
 /// orbitals, and their energies `epsilon`: the lower triangle summed, the
 /// upper its mirror.
-fn energy_weighted_density(n: usize, n_occ: usize, c: &[f64], epsilon: &[f64], w: &mut [f64]) {
+pub(crate) fn energy_weighted_density(
+    n: usize,
+    n_occ: usize,
+    c: &[f64],
+    epsilon: &[f64],
+    w: &mut [f64],
+) {
     for q in 0..n {
         for p in q..n {
             let v = (0..n_occ)

@@ -27,6 +27,7 @@ use crate::steps::guess::GuessOutput;
 use crate::steps::localization::LocalizationOutput;
 use crate::steps::metric::MetricOutput;
 use crate::steps::one_electron_gradient::OneElectronGradientOutput;
+use crate::steps::one_electron_hessian::OneElectronHessianOutput;
 use crate::steps::orthogonalizer::OrthogonalizerOutput;
 use crate::steps::overlap::OverlapOutput;
 use crate::steps::scf::{DIIS_HISTORY_MAX, ScfOutput};
@@ -968,6 +969,7 @@ pub struct MainBus {
     pub(crate) one_electron_gradient: Slot<OneElectronGradientOutput>,
     pub(crate) df_gradient: Slot<DfGradientOutput>,
     pub(crate) gradient: Slot<GradientOutput>,
+    pub(crate) one_electron_hessian: Slot<OneElectronHessianOutput>,
     /// The localization's tests' probe of its sweep body.
     #[cfg(test)]
     pub(crate) localization_probe: Slot<crate::steps::localization::tests::ProbeOutput>,
@@ -1097,6 +1099,7 @@ impl MainBus {
             one_electron_gradient: Slot::new(),
             df_gradient: Slot::new(),
             gradient: Slot::new(),
+            one_electron_hessian: Slot::new(),
             #[cfg(test)]
             localization_probe: Slot::new(),
         }))
