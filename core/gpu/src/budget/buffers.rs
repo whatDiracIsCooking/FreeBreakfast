@@ -29,7 +29,7 @@ macro_rules! plain {
         impl Plain for $t {}
     )*};
 }
-plain!(f64, f32, i64, u64, i32, u32, u8);
+plain!(f64, f32, wwr_sys::wwr_half, i64, u64, i32, u32, u8);
 
 /// `raw`'s first `len` elements, the length a buffer reports: none when
 /// nothing was allocated, so an empty buffer's slice promises nothing.

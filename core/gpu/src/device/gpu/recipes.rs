@@ -1,19 +1,63 @@
 //! [`GpuResources`]' recipes, on the guard's one stream: the recipes
 //! library's kernel launches (`inverse_sqrt`, `diis_solve`,
-//! `mirror_triangle`) and the tree's blocked `trsm` and Cholesky drivers
-//! over its diagonal kernels and the BLAS. A new recipe lands here.
+//! `mirror_triangle`, `cast`) and the tree's blocked `trsm` and Cholesky
+//! drivers over its diagonal kernels and the BLAS. A new recipe lands here.
 
 use contracts::requires;
 use fb_core::error_handling::Status;
-use fb_core::{fits_i32, le};
+use fb_core::{eq, fits_i32, le};
 use fb_recipes_sys::{FB_TRSM_TILE, fb_cholesky_diagonal, fb_trsm_diagonal_f64};
-use wwr_sys::{wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode};
+use wwr_sys::{
+    wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode, wwr_half,
+};
 
 use crate::device::gpu::{CHOLESKY_TILE, GpuResources, OP_N, check_matrix, extent, order};
 use crate::device::launch_status;
 use crate::device::slice::{DeviceSlice, DeviceSliceMut, part, part_mut, split_at_mut};
 
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+
+/// The precisions [`GpuResources::cast`] converts `Self` to: `f64` to and
+/// from `f32` and [`wwr_half`], an IEEE half as its bits. Sealed: each
+/// pair is a launch wrapper of the recipes library, and no other pair has
+/// one.
+pub trait Cast<To>: sealed::Launch<To> {}
+
+mod sealed {
+    use fb_recipes_sys::{fb_launch_status, wwr_stream};
+
+    /// The wrapper that casts `Self` to `To`, and its name for a status.
+    pub trait Launch<To>: Sized {
+        const NAME: &'static str;
+        const LAUNCH: unsafe extern "C" fn(
+            wwr_stream,
+            u32,
+            *const Self,
+            *mut To,
+        ) -> fb_launch_status;
+    }
+}
+
+macro_rules! cast {
+    ($($from:ty => $to:ty: $launch:ident),* $(,)?) => {$(
+        impl sealed::Launch<$to> for $from {
+            const NAME: &'static str = stringify!($launch);
+            const LAUNCH: unsafe extern "C" fn(
+                fb_recipes_sys::wwr_stream,
+                u32,
+                *const $from,
+                *mut $to,
+            ) -> fb_recipes_sys::fb_launch_status = fb_recipes_sys::$launch;
+        }
+        impl Cast<$to> for $from {}
+    )*};
+}
+cast!(
+    f64 => f32: fb_cast_f64_f32,
+    f32 => f64: fb_cast_f32_f64,
+    f64 => wwr_half: fb_cast_f64_f16,
+    wwr_half => f64: fb_cast_f16_f64,
+);
 
 impl GpuResources {
     /// Each element of `data` replaced by `1 / sqrt(x)` in place on the
@@ -39,6 +83,51 @@ impl GpuResources {
             fb_recipes_sys::fb_inverse_sqrt(self.stream.raw(), count, data, floor, std::ptr::null())
         };
         launch_status("fb_inverse_sqrt", status)
+    }
+
+    /// Each element of `src` converted to `D` into the same place of `dst`
+    /// on the GPU's stream: the recipes' `fb_cast_*` kernels, one thread an
+    /// element. A widening is exact. A narrowing rounds once to nearest
+    /// even, from the double itself for a half (rounding through `f32` to
+    /// nearest twice would not), and a magnitude past the narrow type's
+    /// range becomes an infinity; a NaN stays a NaN. An empty `src`
+    /// enqueues nothing.
+    ///
+    /// Only the pairs [`Cast`] lists build:
+    ///
+    /// ```compile_fail,E0277
+    /// use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, wwr_half};
+    ///
+    /// fn narrow(
+    ///     gpu: &mut GpuResources,
+    ///     src: &impl DeviceSlice<f32>,
+    ///     dst: &mut impl DeviceSliceMut<wwr_half>,
+    /// ) {
+    ///     gpu.cast(src, dst).unwrap();
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    /// The launch's failure; a fault inside the kernel surfaces at the next
+    /// sync.
+    #[requires(eq!(src.len(), dst.len()), "src and dst are one length")]
+    #[requires(le!(src.len(), u32::MAX as usize), "src's length fits the launch's u32")]
+    #[track_caller]
+    pub fn cast<S: Cast<D>, D>(
+        &mut self,
+        src: &impl DeviceSlice<S>,
+        dst: &mut impl DeviceSliceMut<D>,
+    ) -> Status {
+        let _current = self.current();
+        let count = src.len() as u32;
+        let dst = dst.as_mut_ptr();
+        // SAFETY: `src` and `dst` are `count` elements of device memory
+        // each, by the contracts, `dst` with no other user, so apart from
+        // `src`, until the work enqueued here finishes (DeviceSliceMut's
+        // promise), on the guard's live stream; the wrapper is the one
+        // `S::LAUNCH` names for these two element types.
+        let status = unsafe { S::LAUNCH(self.stream.raw(), count, src.as_ptr(), dst) };
+        launch_status(S::NAME, status)
     }
 
     /// The `m` DIIS extrapolation coefficients into `coeff` on the GPU's

@@ -1,7 +1,7 @@
 //! [`GpuResources`]'s tests, all on a card (tier 4): the workspace bound
 //! once, the solver's work held to its query at the caller's line with
-//! nothing enqueued, and the trsm and Cholesky recipes against host
-//! references.
+//! nothing enqueued, the trsm and Cholesky recipes against host
+//! references, and the casts against the host's rounding.
 
 #![allow(
     clippy::disallowed_methods,
@@ -10,7 +10,9 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use wwr_sys::{wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode};
+use wwr_sys::{
+    wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode, wwr_half,
+};
 
 use super::*;
 
@@ -39,7 +41,7 @@ const ORDER: usize = 512;
 const BAR: f64 = 1e-12;
 
 /// `values` on the device, through `stream`, synced.
-fn device(stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
+fn device<E: Copy>(stream: &Stream, values: &[E]) -> DeviceBuf<E> {
     let mut buf = DeviceBuf::new(values.len());
     let staged = stream.upload(&mut buf, Pinned::from(values)).unwrap();
     drop(staged.sync().unwrap());
@@ -525,4 +527,169 @@ fn a_syrk_mirrored_is_the_symmetric_product() {
         error <= 1e-12 * largest,
         "max error {error:e} of largest {largest:e}"
     );
+}
+
+/// The halves of `buf`, as their bits, read after `stream` drains.
+fn halves(stream: &Stream, buf: &DeviceBuf<wwr_half>) -> Vec<u16> {
+    let out = Pinned::from(&vec![wwr_half { bits: 0 }; buf.len()]);
+    let out = stream.download(out, buf).unwrap();
+    out.sync().unwrap().read().iter().map(|h| h.bits).collect()
+}
+
+/// The IEEE half nearest `x`, ties to even, as its bits: `x`'s binade, or
+/// the subnormals' for one under 2^-14, sets the quantum `q`, a power of
+/// two, so `x / q` is exact and its rounding the one rounding; a half's
+/// bits then count its quanta from zero across the binades, a carry into
+/// the next binade included. A NaN's bits are the quiet NaN.
+fn half_bits(x: f64) -> u16 {
+    let sign = if x.is_sign_negative() { 0x8000 } else { 0 };
+    let a = x.abs();
+    if a.is_nan() {
+        return 0x7E00;
+    }
+    if a >= 65520.0 {
+        return sign | 0x7C00;
+    }
+    let binade = (((a.to_bits() >> 52) as i32) - 1023).max(-14);
+    let quanta = (a / 2f64.powi(binade - 10)).round_ties_even();
+    sign | (((binade + 14) * 1024) as u16 + quanta as u16)
+}
+
+/// The value of the half `bits`, exactly.
+fn half_value(bits: u16) -> f64 {
+    let sign = if bits & 0x8000 == 0 { 1.0 } else { -1.0 };
+    let (exponent, fraction) = (i32::from((bits >> 10) & 0x1F), f64::from(bits & 0x3FF));
+    sign * match exponent {
+        0 => fraction * 2f64.powi(-24),
+        31 if fraction == 0.0 => f64::INFINITY,
+        31 => f64::NAN,
+        _ => (1024.0 + fraction) * 2f64.powi(exponent - 25),
+    }
+}
+
+/// `cast` from `f64` to `f32` against the host's `as f32`, which rounds to
+/// nearest even, bit for bit: values spread over the float's range, the
+/// two kinds of tie, a subnormal, both zeros and both overflows; a NaN
+/// stays one.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn cast_f64_to_f32_rounds_to_nearest_even() {
+    let gpu = gpu0();
+    let mut held = gpu.lock().unwrap();
+    let mut state = 11;
+    let mut values: Vec<f64> = (0..1000)
+        .map(|_| uniform(&mut state) * 10f64.powf(30.0 * uniform(&mut state)))
+        .collect();
+    let ulp = 2f64.powi(-23);
+    values.extend([
+        1.0 + 0.5 * ulp,
+        1.0 + 1.5 * ulp,
+        1e-40,
+        0.0,
+        -0.0,
+        1e39,
+        -1e39,
+        f64::NAN,
+    ]);
+    let src = device(held.stream(), &values);
+    let mut dst = DeviceBuf::<f32>::new(values.len());
+    held.cast(&src, &mut dst).unwrap();
+    let got = host(held.stream(), &dst, values.len());
+    for (&x, &y) in values.iter().zip(&got) {
+        let want = x as f32;
+        assert!(
+            y.to_bits() == want.to_bits() || (x.is_nan() && y.is_nan()),
+            "{x:e} as f32: {y:e} against {want:e}"
+        );
+    }
+}
+
+/// `cast` from `f32` to `f64` is exact: each value, a subnormal, both zeros
+/// and both infinities among them, comes back as the host's `f64::from`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn cast_f32_to_f64_is_exact() {
+    let gpu = gpu0();
+    let mut held = gpu.lock().unwrap();
+    let mut state = 13;
+    let mut values: Vec<f32> = (0..1000)
+        .map(|_| (uniform(&mut state) * 10f64.powf(30.0 * uniform(&mut state))) as f32)
+        .collect();
+    values.extend([1e-40, 0.0, -0.0, f32::INFINITY, f32::NEG_INFINITY, f32::MAX]);
+    let src = device(held.stream(), &values);
+    let mut dst = DeviceBuf::<f64>::new(values.len());
+    held.cast(&src, &mut dst).unwrap();
+    let got = host(held.stream(), &dst, values.len());
+    for (&x, &y) in values.iter().zip(&got) {
+        assert_eq!(y.to_bits(), f64::from(x).to_bits(), "{x:e}: {y:e}");
+    }
+}
+
+/// `cast` from `f64` to a half rounds once, to nearest even, against the
+/// host's [`half_bits`], itself checked on known bits first: values over
+/// the half's range and its subnormals, a tie, one that rounding twice
+/// through `f32` gets wrong (1 + 2^-11 + 2^-40 is 1 + 2^-10, not 1), the
+/// largest half, the overflows to an infinity at and past 65520, the
+/// underflow to zero at 2^-25 and both zeros; a NaN stays one.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn cast_f64_to_f16_rounds_once_to_nearest_even() {
+    let known: [(f64, u16); 12] = [
+        (1.0, 0x3C00),
+        (-2.0, 0xC000),
+        (1.0 + 2f64.powi(-11), 0x3C00),
+        (1.0 + 2f64.powi(-11) + 2f64.powi(-40), 0x3C01),
+        (1.0 + 3.0 * 2f64.powi(-11), 0x3C02),
+        (65504.0, 0x7BFF),
+        (65520.0, 0x7C00),
+        (-1e5, 0xFC00),
+        (2f64.powi(-24), 0x0001),
+        (2f64.powi(-25), 0x0000),
+        (2f64.powi(-25) * (1.0 + 2f64.powi(-30)), 0x0001),
+        (-0.0, 0x8000),
+    ];
+    for (x, bits) in known {
+        assert_eq!(half_bits(x), bits, "the reference's half of {x:e}");
+    }
+    let gpu = gpu0();
+    let mut held = gpu.lock().unwrap();
+    let mut state = 17;
+    let mut values: Vec<f64> = (0..1000)
+        .map(|_| uniform(&mut state) * 2f64.powf(30.0 * uniform(&mut state) - 10.0))
+        .collect();
+    values.extend(known.map(|(x, _)| x));
+    values.push(f64::NAN);
+    let src = device(held.stream(), &values);
+    let mut dst = DeviceBuf::<wwr_half>::new(values.len());
+    held.cast(&src, &mut dst).unwrap();
+    let got = halves(held.stream(), &dst);
+    for (&x, &y) in values.iter().zip(&got) {
+        if x.is_nan() {
+            assert!(half_value(y).is_nan(), "NaN as a half: {y:#06x}");
+        } else {
+            assert_eq!(y, half_bits(x), "{x:e} as a half: {y:#06x}");
+        }
+    }
+}
+
+/// `cast` from a half to `f64` is exact, over every one of the 65,536
+/// halves against the host's [`half_value`], each NaN a NaN.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn cast_f16_to_f64_is_exact_for_every_half() {
+    let gpu = gpu0();
+    let mut held = gpu.lock().unwrap();
+    let values: Vec<wwr_half> = (0..=u16::MAX).map(|bits| wwr_half { bits }).collect();
+    let src = device(held.stream(), &values);
+    let mut dst = DeviceBuf::<f64>::new(values.len());
+    held.cast(&src, &mut dst).unwrap();
+    let got = host(held.stream(), &dst, values.len());
+    for (h, &y) in values.iter().zip(&got) {
+        let want = half_value(h.bits);
+        assert!(
+            y.to_bits() == want.to_bits() || (want.is_nan() && y.is_nan()),
+            "half {:#06x}: {y:e} against {want:e}",
+            h.bits
+        );
+    }
 }
