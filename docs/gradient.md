@@ -197,6 +197,34 @@ took 19 iterations, the screen at its default 1e-12.
 |---|---|---|---|---|
 | gly10 (73 atoms) | RTX A6000 | 41.9 s | 11.3 s, the one-electron 1.6 s beside it | ≤ 62 rows (~59) |
 
+Across cards: gly20 (143 atoms; nao 1444, naux 7096, nocc 305) in
+cc-pVDZ / cc-pVDZ-JKFIT, `calculation = "gradient"`, the release binary
+on `devices = [0]`, `[0, 1]` and `[0, 1, 2, 3]` of RTX A6000s (48 GB,
+sm_86, PCIe) and 56 host threads, one run each, on 2026-12-01; not held
+to a bar. `[eri]` at its defaults; `[scf]` loosened to `energy_tolerance
+= 1.0` and `commutator_tolerance = 10.0`, so the SCF stops after 4
+iterations: the gradient pass's cost depends on the sizes and on B, not
+on how far the SCF converged, so the loose SCF times the same pass. Times
+are the steps' runs from `timing.json`; the steady turn is the interval
+between the log's iteration lines 1 to 3, the loop's mean including the
+first build; the process wall clock includes budget mode's 45-47 s.
+
+| Devices | `eri` | SCF turn (steady / loop mean) | `df_gradient` | `one_electron_gradient`, beside it | Process wall |
+|---|---|---|---|---|---|
+| 1 | 120.7 s | 29.4 s / 34.0 s | 124.8 s | 8.8 s | 431 s |
+| 2 | 61.6 s | 14.9 s / 18.2 s | 62.0 s | 9.7 s | 246 s |
+| 4 | 31.7 s | 7.5 s / 10.1 s | 31.5 s | 9.0 s | 156 s |
+
+`df_gradient` ran fused, in aux batches of at most 16 rows (the J/K
+pass's width) in every run, and scales with the cards: 3.96× on four. On
+one card 5345 of B's 7096 rows were resident and the rest streamed from
+the host copy; on two and four every row was resident. The pass's
+accumulators and Wᴷ are summed on the host in GPU order, while the SCF's
+J/K fragments reduce onto gpu0 through NCCL ("The manager's call"). The
+step does not report its three phases. The three gradients agree within
+6.6e-12 hartree/bohr. `steps/tests/gradient_gpus.rs` holds water's on two
+devices and on every visible device up to four against one GPU at 1e-11.
+
 ## The screen
 
 B's build is Schwarz-screened at `[eri] schwarz_threshold`: a dropped
