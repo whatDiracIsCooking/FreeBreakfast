@@ -5,11 +5,11 @@ use std::ops::Range;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::Status;
-use fb_core_gpu::budget::{DeviceTenant, PinnedTenant};
+use fb_core_gpu::budget::{DeviceBuf, DeviceTenant, PinnedTenant, Plain};
 use fb_core_gpu::device::{
-    DeviceSlice, GpuResources, Part, part, part_mut, wwr_blas_fill_mode, wwr_blas_operation,
+    Blas, DeviceSlice, GpuResources, Part, part, part_mut, wwr_blas_fill_mode, wwr_blas_operation,
 };
-use fb_integrals_sys::{GatherTables, gather_tables, packed_gather};
+use fb_integrals_sys::{GatherTables, Gathered, gather_tables, packed_gather};
 
 use super::layout::{JkLayout, class_of};
 use super::manager::GpuState;
@@ -53,17 +53,124 @@ pub(crate) fn pair_columns(d: &EriDims, basis: &BasisSet, mut f: impl FnMut(usiz
     });
 }
 
-/// One GPU's J/K pass: its share of B's rows contracted with each density
+/// A pass's precision, its batch tenants' element: `f64`, the fp64 pass,
+/// or `f32`, the fp32 pass, which reads B's fp32 copy and folds each
+/// batch's J and K into the fp64 sums ("The fp32 pass", on
+/// [`EriManager`](super::EriManager)).
+pub(crate) trait Element: Blas + Gathered + Plain {
+    /// The rows of B in this precision: `b`, or its fp32 copy `b32`.
+    fn host<'a>(b: &'a [f64], b32: Option<&'a [f32]>) -> &'a [Self];
+    /// A GPU's resident rows in this precision.
+    fn resident<'a>(
+        r: &'a mut DeviceBuf<f64>,
+        r32: &'a mut DeviceBuf<f32>,
+    ) -> &'a mut DeviceBuf<Self>;
+    /// One aux batch's contraction into the sums ([`contract`] or
+    /// [`contract32`]); `cast` the densities cast to `f32` and the batch's
+    /// J or K, for the fp32 pass alone.
+    #[allow(clippy::too_many_arguments, reason = "a pass's inner task")]
+    fn contract(
+        gpu: &mut GpuResources,
+        n: usize,
+        sq: (&Part<'_, Self>, usize),
+        dms: &[Density<'_>],
+        weights: &[(&[f64], &[f64])],
+        sums: &mut [DeviceTenant<f64>],
+        scratch: (
+            &mut DeviceTenant<Self>,
+            &mut DeviceTenant<Self>,
+            &mut DeviceTenant<Self>,
+        ),
+        cast: Option<&mut Cast32>,
+    ) -> Status;
+}
+
+/// An fp32 pass's densities on one GPU, each cast to `f32` once a pass,
+/// the shared right factor's cast, and the batch's J or K in `f32`.
+pub(crate) struct Cast32 {
+    d: Vec<DeviceTenant<f32>>,
+    right: Option<DeviceTenant<f32>>,
+    jk: DeviceTenant<f32>,
+}
+
+impl Element for f64 {
+    fn host<'a>(b: &'a [f64], _: Option<&'a [f32]>) -> &'a [f64] {
+        b
+    }
+
+    fn resident<'a>(
+        r: &'a mut DeviceBuf<f64>,
+        _: &'a mut DeviceBuf<f32>,
+    ) -> &'a mut DeviceBuf<f64> {
+        r
+    }
+
+    fn contract(
+        gpu: &mut GpuResources,
+        n: usize,
+        sq: (&Part<'_, f64>, usize),
+        dms: &[Density<'_>],
+        weights: &[(&[f64], &[f64])],
+        sums: &mut [DeviceTenant<f64>],
+        scratch: (
+            &mut DeviceTenant<f64>,
+            &mut DeviceTenant<f64>,
+            &mut DeviceTenant<f64>,
+        ),
+        _: Option<&mut Cast32>,
+    ) -> Status {
+        contract(gpu, n, sq, dms, weights, sums, scratch)
+    }
+}
+
+impl Element for f32 {
+    fn host<'a>(_: &'a [f64], b32: Option<&'a [f32]>) -> &'a [f32] {
+        // INVARIANT: `build_jk` refuses an fp32 pass without the copy.
+        b32.expect("an fp32 pass reads B's fp32 copy")
+    }
+
+    fn resident<'a>(
+        _: &'a mut DeviceBuf<f64>,
+        r32: &'a mut DeviceBuf<f32>,
+    ) -> &'a mut DeviceBuf<f32> {
+        r32
+    }
+
+    fn contract(
+        gpu: &mut GpuResources,
+        n: usize,
+        sq: (&Part<'_, f32>, usize),
+        dms: &[Density<'_>],
+        weights: &[(&[f64], &[f64])],
+        sums: &mut [DeviceTenant<f64>],
+        scratch: (
+            &mut DeviceTenant<f32>,
+            &mut DeviceTenant<f32>,
+            &mut DeviceTenant<f32>,
+        ),
+        cast: Option<&mut Cast32>,
+    ) -> Status {
+        // INVARIANT: an fp32 pass's layout has its cast regions, carved
+        // by `gpu_pass` at its start.
+        let cast = cast.expect("an fp32 pass casts its densities");
+        contract32(gpu, n, sq, dms, weights, sums, scratch, cast)
+    }
+}
+
+/// One GPU's J/K pass in precision `T`: its share of B's rows contracted
+/// with each density
 /// of `d` (D, the occupied orbitals of `D = 2 C Cᵀ`, or a left factor
 /// against the shared right one) into its fragment of each sum, weighed
 /// by `weights`, each sum's `(j, k)`: each density in turn on one aux
 /// batch's squares, which are uploaded and gathered once for all of them.
 /// The share's first `resident.0` rows are the GPU's resident ones,
 /// batched apart from the rest: gathered where they lie, and uploaded
-/// there first when `resident.1`, the first pass since B was built, with
-/// B's fp32 copy's rows beside them from `b`'s second when it is given
-/// (`[eri] fp32_copy`). gpu0
-/// reads the caller's matrices (`here`), every other GPU its copies. The
+/// there first when `resident.1`, the first pass since B was built, in
+/// both precisions when `b`'s second, B's fp32 copy, is given
+/// (`[eri] fp32_copy`), whichever `T` reads. The streamed rows are `T`'s:
+/// B's, or its fp32 copy's. gpu0
+/// reads the caller's matrices (`here`), every other GPU its copies; an
+/// fp32 pass casts them to `f32` on the GPU's stream first. The
 /// uploads and gathers go on the manager's streams, one per
 /// ring buffer, the contractions on the GPU's stream, each ring buffer joined into
 /// it behind its gather and forked from it behind its contraction; every
@@ -72,7 +179,7 @@ pub(crate) fn pair_columns(d: &EriDims, basis: &BasisSet, mut f: impl FnMut(usiz
 /// batch, on its stream, and every gather on it reads them
 /// ([`GatherTables`]).
 #[allow(clippy::too_many_arguments, reason = "a manager's inner task")]
-pub(crate) fn gpu_pass(
+pub(crate) fn gpu_pass<T: Element>(
     d: &EriDims,
     basis: &BasisSet,
     (b, b32): (&[f64], Option<&[f32]>),
@@ -106,9 +213,9 @@ pub(crate) fn gpu_pass(
         .max()
         .unwrap_or(0);
     let shared = right.map_or(0, |r| r.len() / n.max(1));
-    let mut bd = st.buf.tenant(&l.r.span::<f64>(l.bd, width * n * cols));
-    let mut x = st.buf.tenant(&l.r.span::<f64>(l.x, width * n * shared));
-    let mut gamma = st.buf.tenant(&l.r.span::<f64>(l.gamma, width));
+    let mut bd = st.buf.tenant(&l.r.span::<T>(l.bd, width * n * cols));
+    let mut x = st.buf.tenant(&l.r.span::<T>(l.x, width * n * shared));
+    let mut gamma = st.buf.tenant(&l.r.span::<T>(l.gamma, width));
     // Each density as this GPU reads it: the caller's on gpu0, its copies
     // on every other.
     let dms: Vec<Density<'_>> = match here {
@@ -134,14 +241,38 @@ pub(crate) fn gpu_pass(
             })
             .collect(),
     };
+    // An fp32 pass's densities, each cast once a pass on the GPU's stream,
+    // behind the caller's work or the copy's.
+    let mut cast = match &l.cast {
+        Some((d32, right32, jk32)) => {
+            let mut c = Cast32 {
+                d: Vec::new(),
+                right: None,
+                jk: st.buf.tenant(&l.r.span::<f32>(*jk32, n2)),
+            };
+            for (m, &at) in dms.iter().zip(d32) {
+                let src = m.matrix();
+                let mut dst = st.buf.tenant(&l.r.span::<f32>(at, src.len()));
+                gpu.cast(&src, &mut dst)?;
+                c.d.push(dst);
+            }
+            if let Some(r) = dms.iter().find_map(|m| m.right()) {
+                let mut dst = st.buf.tenant(&l.r.span::<f32>(*right32, r.len()));
+                gpu.cast(&r, &mut dst)?;
+                c.right = Some(dst);
+            }
+            Some(c)
+        }
+        None => None,
+    };
     for s in &mut sums {
         gpu.stream().zero(s)?;
     }
     let mut buffers: Vec<_> = (0..depth)
         .map(|s| {
             (
-                st.buf.tenant(&l.r.span::<f64>(l.staging[s], width * n_col)),
-                st.buf.tenant(&l.r.span::<f64>(l.squares[s], width * n2)),
+                st.buf.tenant(&l.r.span::<T>(l.staging[s], width * n_col)),
+                st.buf.tenant(&l.r.span::<T>(l.squares[s], width * n2)),
             )
         })
         .collect();
@@ -154,13 +285,13 @@ pub(crate) fn gpu_pass(
         (0..depth).map(|_| None).collect();
     // Each buffer's pinned ends: the gather tables, written at its first
     // batch, and the rows of B.
-    type Home = (Option<PinnedTenant<i32>>, Option<PinnedTenant<f64>>);
-    let mut homes: Vec<Home> = (0..depth)
+    type Home<T> = (Option<PinnedTenant<i32>>, Option<PinnedTenant<T>>);
+    let mut homes: Vec<Home<T>> = (0..depth)
         .map(|s| {
             let t = st.pinned.tenant(&l.p.span::<i32>(l.h_tables[s], 2 * n_col));
             let p = st
                 .pinned
-                .tenant(&l.p.span::<f64>(l.h_packed[s], width * n_col));
+                .tenant(&l.p.span::<T>(l.h_packed[s], width * n_col));
             (Some(t), Some(p))
         })
         .collect();
@@ -179,6 +310,10 @@ pub(crate) fn gpu_pass(
     let on_device = &mut st.resident;
     let on_device32 = &mut st.resident32;
     let pinned = &mut st.pinned;
+    let mine = T::host(b, b32);
+    // The bytes of a buffer's pinned rows: what one upload of a fill
+    // carries, in either precision.
+    let home_bytes = width * n_col * size_of::<T>();
     rotate(
         depth,
         batches,
@@ -212,34 +347,49 @@ pub(crate) fn gpu_pass(
             let at = n_col * (first - share.start);
             let is_resident = first < cut;
             let (staging, squares) = &mut buffers[s];
-            // A resident batch's rows make no upload.
+            // A resident batch's rows make no upload but in the pass that
+            // fills them.
             let packed = if is_resident && !fill {
                 None
+            } else if let (true, Some(b32)) = (is_resident, b32) {
+                // Filling the resident rows in both precisions, f64 then
+                // f32, whichever this pass reads: the buffer's pinned
+                // bytes carry the rows up a run at a time (an fp32 pass's
+                // hold half its batch's f64 rows), each upload run before
+                // the bytes are written again, and come home.
+                drop(homes[s].1.take().expect("the buffer's rows are home"));
+                let h = l.h_packed[s];
+                for run in (0..len).step_by(home_bytes / 8) {
+                    let run = run..len.min(run + home_bytes / 8);
+                    let mut rows = pinned.tenant(&l.p.span::<f64>(h, run.len()));
+                    rows.copy_from_slice(&b[n_col * first + run.start..][..run.len()]);
+                    let dst = &mut part_mut(on_device, at + run.start, run.len());
+                    drop(ring_wait!(up.upload(dst, rows)?)?);
+                }
+                for run in (0..len).step_by(home_bytes / 4) {
+                    let run = run..len.min(run + home_bytes / 4);
+                    let mut rows = pinned.tenant(&l.p.span::<f32>(h, run.len()));
+                    rows.copy_from_slice(&b32[n_col * first + run.start..][..run.len()]);
+                    let dst = &mut part_mut(on_device32, at + run.start, run.len());
+                    drop(ring_wait!(up.upload(dst, rows)?)?);
+                }
+                homes[s].1 = Some(pinned.tenant(&l.p.span::<T>(h, width * n_col)));
+                None
+            } else if is_resident {
+                // Filling B's resident rows, with no copy beside them: the
+                // upload goes into their place, in flight as a streamed
+                // batch's does.
+                let mut packed = homes[s].1.take().expect("the buffer's rows are home");
+                packed[..len].copy_from_slice(&mine[n_col * first..][..len]);
+                let dst = T::resident(on_device, on_device32);
+                Some(up.upload(&mut part_mut(dst, at, len), packed)?)
             } else {
                 let mut packed = homes[s].1.take().expect("the buffer's rows are home");
-                packed[..len].copy_from_slice(&b[n_col * first..][..len]);
-                match (is_resident, b32) {
-                    // Filling the fp32 copy's resident rows too: the
-                    // buffer's pinned rows carry the f64 rows up, then,
-                    // that upload run, the f32 ones, and come home.
-                    (true, Some(b32)) => {
-                        let up64 = up.upload(&mut part_mut(on_device, at, len), packed)?;
-                        drop(ring_wait!(up64)?);
-                        let rows = l.p.span::<f32>(l.h_packed[s], len);
-                        let mut narrow = pinned.tenant(&rows);
-                        narrow.copy_from_slice(&b32[n_col * first..][..len]);
-                        let up32 = up.upload(&mut part_mut(on_device32, at, len), narrow)?;
-                        drop(ring_wait!(up32)?);
-                        let home = l.p.span::<f64>(l.h_packed[s], width * n_col);
-                        homes[s].1 = Some(pinned.tenant(&home));
-                        None
-                    }
-                    (true, None) => Some(up.upload(&mut part_mut(on_device, at, len), packed)?),
-                    (false, _) => Some(up.upload(&mut part_mut(staging, 0, len), packed)?),
-                }
+                packed[..len].copy_from_slice(&mine[n_col * first..][..len]);
+                Some(up.upload(&mut part_mut(staging, 0, len), packed)?)
             };
             let rows_of_b = if is_resident {
-                part(on_device, at, len)
+                part(T::resident(on_device, on_device32), at, len)
             } else {
                 part(staging, 0, len)
             };
@@ -260,7 +410,7 @@ pub(crate) fn gpu_pass(
             fork.record_join()?;
             fork.join_into(gpu.stream())?;
             let sq = part(squares, 0, rows * n2);
-            contract(
+            T::contract(
                 gpu,
                 n,
                 (&sq, rows),
@@ -268,6 +418,7 @@ pub(crate) fn gpu_pass(
                 weights,
                 &mut sums,
                 (&mut bd, &mut x, &mut gamma),
+                cast.as_mut(),
             )?;
             // The ring buffer's next upload and gather after this
             // contraction, which reads its squares: the ring buffer forked
@@ -295,7 +446,7 @@ pub(crate) fn gpu_pass(
             Ok(())
         },
     )?;
-    drop((homes, gathers, t_devs, buffers));
+    drop((homes, gathers, t_devs, buffers, cast));
     for (s, (_, k)) in sums.iter_mut().zip(weights) {
         let by_syrk = (dms.iter().zip(k.iter()))
             .any(|(m, &w)| matches!(m, Density::Occupied(..)) && w != 0.0);
@@ -420,6 +571,133 @@ fn contract(
                     gpu.gemm(op_n, op_t, ni, ni, kr, wk, bd, ni, x, ni, 1.0, s, ni)?;
                     gpu.gemm(op_n, op_t, ni, ni, kr, wk, x, ni, bd, ni, 1.0, s, ni)?;
                 }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One aux batch's contraction in fp32, on the GPU's stream: as
+/// [`contract`], over the batch's `f32` squares `sq` and the densities
+/// cast to `f32` (`cast`), each density's J and K of the batch formed
+/// once at unit weight into `cast`'s J or K and folded from there into
+/// each sum that weighs it by the mixed-precision axpy
+/// ([`GpuResources::axpy`]), so a sum is fp64 and an fp32 sum spans one
+/// batch at most. `dms` gives each density's kind and columns.
+#[allow(clippy::too_many_arguments, reason = "a pass's inner task")]
+fn contract32(
+    gpu: &mut GpuResources,
+    n: usize,
+    (sq, rows): (&Part<'_, f32>, usize),
+    dms: &[Density<'_>],
+    weights: &[(&[f64], &[f64])],
+    sums: &mut [DeviceTenant<f64>],
+    (bd, x, gamma): (
+        &mut DeviceTenant<f32>,
+        &mut DeviceTenant<f32>,
+        &mut DeviceTenant<f32>,
+    ),
+    cast: &mut Cast32,
+) -> Status {
+    let (ni, n2i) = (n as i32, (n * n) as i32);
+    let op_n = wwr_blas_operation::WWR_BLAS_OP_N;
+    let op_t = wwr_blas_operation::WWR_BLAS_OP_T;
+    let lower = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
+    let r = rows as i32;
+    let Cast32 { d: mats, right, jk } = cast;
+    // Every B_Q times a factor of `k` columns, `m`, into `out`, as
+    // `contract`'s.
+    let half =
+        |gpu: &mut GpuResources, m: &Part<'_, f32>, k: usize, out: &mut DeviceTenant<f32>| {
+            let (ki, nk) = (k as i32, i64::from((n * k) as i32));
+            gpu.gemm_strided_batched(
+                op_n,
+                op_n,
+                ni,
+                ki,
+                ni,
+                1.0,
+                sq,
+                ni,
+                i64::from(n2i),
+                m,
+                ni,
+                0,
+                0.0,
+                out,
+                ni,
+                nk,
+                r,
+            )
+        };
+    // With a shared right factor R: X_Q = B_Q R once for every density.
+    if let (Some(r_m), Some(k)) = (
+        right.as_ref(),
+        dms.iter().find_map(|m| m.right().and(m.cols())),
+    ) {
+        half(gpu, &part(r_m, 0, r_m.len()), k, x)?;
+    }
+    for (i, (&dm, m)) in dms.iter().zip(mats.iter()).enumerate() {
+        let m = part(m, 0, m.len());
+        let on_j = || weights.iter().map(|(j, _)| j[i]);
+        let on_k = || weights.iter().map(|(_, k)| k[i]);
+        let wants_k = on_k().any(|w| w != 0.0);
+        match dm {
+            Density::Dense(_) => {
+                gpu.gemv(op_t, n2i, r, 1.0, sq, n2i, &m, 0.0, gamma)?;
+                if wants_k {
+                    half(gpu, &m, n, bd)?;
+                }
+            }
+            Density::Occupied(_, k) => {
+                half(gpu, &m, k, bd)?;
+                let no = (n * k) as i32;
+                gpu.gemv(op_t, no, r, 2.0, bd, no, &m, 0.0, gamma)?;
+            }
+            Density::Shared(_, _, k) => {
+                let no = (n * k) as i32;
+                gpu.gemv(op_t, no, r, 2.0, x, no, &m, 0.0, gamma)?;
+                if wants_k {
+                    half(gpu, &m, k, bd)?;
+                }
+            }
+        }
+        // The batch's J = Σ_Q γ_Q B_Q, once, then into each sum.
+        if on_j().any(|w| w != 0.0) {
+            gpu.gemv(op_n, n2i, r, 1.0, sq, n2i, gamma, 0.0, jk)?;
+            for (s, wj) in sums.iter_mut().zip(on_j()) {
+                if wj != 0.0 {
+                    gpu.axpy(wj, jk, s)?;
+                }
+            }
+        }
+        if !wants_k {
+            continue;
+        }
+        // The batch's K, once, then into each sum. From C by a syrk its
+        // lower triangle alone: the upper is mirrored in each sum once
+        // the pass's batches are done, as `contract`'s.
+        match dm {
+            Density::Dense(_) => {
+                gpu.gemm(op_n, op_t, ni, ni, ni * r, 1.0, bd, ni, sq, ni, 0.0, jk, ni)?;
+            }
+            Density::Occupied(_, k) => {
+                let kr = k as i32 * r;
+                if K_BY_SYRK {
+                    gpu.syrk(lower, op_n, ni, kr, 2.0, bd, ni, 0.0, jk, ni)?;
+                } else {
+                    gpu.gemm(op_n, op_t, ni, ni, kr, 2.0, bd, ni, bd, ni, 0.0, jk, ni)?;
+                }
+            }
+            Density::Shared(_, _, k) => {
+                let kr = k as i32 * r;
+                gpu.gemm(op_n, op_t, ni, ni, kr, 1.0, bd, ni, x, ni, 0.0, jk, ni)?;
+                gpu.gemm(op_n, op_t, ni, ni, kr, 1.0, x, ni, bd, ni, 1.0, jk, ni)?;
+            }
+        }
+        for (s, wk) in sums.iter_mut().zip(on_k()) {
+            if wk != 0.0 {
+                gpu.axpy(wk, jk, s)?;
             }
         }
     }

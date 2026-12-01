@@ -8,6 +8,116 @@ use wwr_sys::{wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode};
 use crate::device::gpu::{GpuResources, OP_N, blas_status, check_matrix, extent, order};
 use crate::device::slice::{DeviceSlice, DeviceSliceMut};
 
+/// The elements [`GpuResources::gemm`], [`GpuResources::gemm_strided_batched`],
+/// [`GpuResources::gemv`] and [`GpuResources::syrk`] take: `f64`, the
+/// library's `d` routines, and `f32`, its `s` ones. Sealed: each is a
+/// routine family of the library, and no other element has one.
+pub trait Blas: sealed::Routines {}
+
+mod sealed {
+    use wwr_sys::{wwr_blas_fill_mode, wwr_blas_handle, wwr_blas_operation, wwr_blas_status};
+
+    type Op = wwr_blas_operation;
+
+    /// The library's routines over `Self`.
+    pub trait Routines: Sized + Copy {
+        const GEMM: unsafe extern "C" fn(
+            wwr_blas_handle,
+            Op,
+            Op,
+            i32,
+            i32,
+            i32,
+            *const Self,
+            *const Self,
+            i32,
+            *const Self,
+            i32,
+            *const Self,
+            *mut Self,
+            i32,
+        ) -> wwr_blas_status;
+        const GEMM_STRIDED_BATCHED: unsafe extern "C" fn(
+            wwr_blas_handle,
+            Op,
+            Op,
+            i32,
+            i32,
+            i32,
+            *const Self,
+            *const Self,
+            i32,
+            core::ffi::c_longlong,
+            *const Self,
+            i32,
+            core::ffi::c_longlong,
+            *const Self,
+            *mut Self,
+            i32,
+            core::ffi::c_longlong,
+            i32,
+        ) -> wwr_blas_status;
+        const GEMV: unsafe extern "C" fn(
+            wwr_blas_handle,
+            Op,
+            i32,
+            i32,
+            *const Self,
+            *const Self,
+            i32,
+            *const Self,
+            i32,
+            *const Self,
+            *mut Self,
+            i32,
+        ) -> wwr_blas_status;
+        const SYRK: unsafe extern "C" fn(
+            wwr_blas_handle,
+            wwr_blas_fill_mode,
+            Op,
+            i32,
+            i32,
+            *const Self,
+            *const Self,
+            i32,
+            *const Self,
+            *mut Self,
+            i32,
+        ) -> wwr_blas_status;
+    }
+
+    macro_rules! routines {
+        ($($t:ty: $gemm:ident, $batched:ident, $gemv:ident, $syrk:ident);* $(;)?) => {$(
+            impl Routines for $t {
+                const GEMM: unsafe extern "C" fn(
+                    wwr_blas_handle, Op, Op, i32, i32, i32, *const $t, *const $t, i32,
+                    *const $t, i32, *const $t, *mut $t, i32,
+                ) -> wwr_blas_status = wwr_sys::$gemm;
+                const GEMM_STRIDED_BATCHED: unsafe extern "C" fn(
+                    wwr_blas_handle, Op, Op, i32, i32, i32, *const $t, *const $t, i32,
+                    core::ffi::c_longlong, *const $t, i32, core::ffi::c_longlong, *const $t,
+                    *mut $t, i32, core::ffi::c_longlong, i32,
+                ) -> wwr_blas_status = wwr_sys::$batched;
+                const GEMV: unsafe extern "C" fn(
+                    wwr_blas_handle, Op, i32, i32, *const $t, *const $t, i32, *const $t, i32,
+                    *const $t, *mut $t, i32,
+                ) -> wwr_blas_status = wwr_sys::$gemv;
+                const SYRK: unsafe extern "C" fn(
+                    wwr_blas_handle, wwr_blas_fill_mode, Op, i32, i32, *const $t, *const $t,
+                    i32, *const $t, *mut $t, i32,
+                ) -> wwr_blas_status = wwr_sys::$syrk;
+            }
+        )*};
+    }
+    routines!(
+        f64: wwr_blas_dgemm, wwr_blas_dgemm_strided_batched, wwr_blas_dgemv, wwr_blas_dsyrk;
+        f32: wwr_blas_sgemm, wwr_blas_sgemm_strided_batched, wwr_blas_sgemv, wwr_blas_ssyrk;
+    );
+}
+
+impl Blas for f64 {}
+impl Blas for f32 {}
+
 /// The rows and columns an operand of `op` is stored as, `op(X)` being
 /// `rows × cols`: as they are under `WWR_BLAS_OP_N`, swapped under a transpose.
 fn stored(op: wwr_blas_operation, rows: i32, cols: i32) -> (i32, i32) {
@@ -66,7 +176,9 @@ impl GpuResources {
     /// `C = alpha op_a(A) op_b(B) + beta C`, column-major, `op_a(A)` m × k,
     /// `op_b(B)` k × n, C m × n, each at its leading dimension; A is stored
     /// m × k under `WWR_BLAS_OP_N` and k × m transposed, B likewise. With
-    /// `beta` zero, C need not be initialised.
+    /// `beta` zero, C need not be initialised. Every operand and scalar is
+    /// one element type, `f64` or `f32` ([`Blas`]), as for the other
+    /// generic calls here.
     ///
     /// # Errors
     /// The library's refusal.
@@ -77,20 +189,20 @@ impl GpuResources {
     /// extent, naming it; before anything is enqueued.
     #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
-    pub fn gemm(
+    pub fn gemm<T: Blas>(
         &mut self,
         op_a: wwr_blas_operation,
         op_b: wwr_blas_operation,
         m: i32,
         n: i32,
         k: i32,
-        alpha: f64,
-        a: &impl DeviceSlice<f64>,
+        alpha: T,
+        a: &impl DeviceSlice<T>,
         lda: i32,
-        b: &impl DeviceSlice<f64>,
+        b: &impl DeviceSlice<T>,
         ldb: i32,
-        beta: f64,
-        c: &mut impl DeviceSliceMut<f64>,
+        beta: T,
+        c: &mut impl DeviceSliceMut<T>,
         ldc: i32,
     ) -> Status {
         let (ra, ca) = stored(op_a, m, k);
@@ -98,27 +210,31 @@ impl GpuResources {
         check_matrix("gemm", "A", a.len(), ra, ca, lda);
         check_matrix("gemm", "B", b.len(), rb, cb, ldb);
         check_matrix("gemm", "C", c.len(), m, n, ldc);
+        let _current = self.current();
         let c = c.as_mut_ptr();
         // SAFETY: each operand covers its extent, checked above, and stays
         // so until the enqueued work finishes (the slices' promise); C is
-        // its memory's only user, so apart from A and B.
-        unsafe {
-            self.gemm_raw(
+        // its memory's only user, so apart from A and B. The handle is
+        // live and on the stream, the scalars host values in its default
+        // pointer mode.
+        blas_status("gemm", unsafe {
+            T::GEMM(
+                self.blas,
                 op_a,
                 op_b,
                 m,
                 n,
                 k,
-                alpha,
+                &alpha,
                 a.as_ptr(),
                 lda,
                 b.as_ptr(),
                 ldb,
-                beta,
+                &beta,
                 c,
                 ldc,
             )
-        }
+        })
     }
 
     /// [`Self::gemm`] over pointers, for the recipes' blocks of one matrix.
@@ -169,22 +285,22 @@ impl GpuResources {
     /// enqueued.
     #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
-    pub fn gemm_strided_batched(
+    pub fn gemm_strided_batched<T: Blas>(
         &mut self,
         op_a: wwr_blas_operation,
         op_b: wwr_blas_operation,
         m: i32,
         n: i32,
         k: i32,
-        alpha: f64,
-        a: &impl DeviceSlice<f64>,
+        alpha: T,
+        a: &impl DeviceSlice<T>,
         lda: i32,
         stride_a: i64,
-        b: &impl DeviceSlice<f64>,
+        b: &impl DeviceSlice<T>,
         ldb: i32,
         stride_b: i64,
-        beta: f64,
-        c: &mut impl DeviceSliceMut<f64>,
+        beta: T,
+        c: &mut impl DeviceSliceMut<T>,
         ldc: i32,
         stride_c: i64,
         batch: i32,
@@ -201,7 +317,7 @@ impl GpuResources {
         // operands apart from one another by their stride, and stays so
         // until the enqueued work finishes; C is its memory's only user.
         blas_status(routine, unsafe {
-            wwr_sys::wwr_blas_dgemm_strided_batched(
+            T::GEMM_STRIDED_BATCHED(
                 self.blas,
                 op_a,
                 op_b,
@@ -235,17 +351,17 @@ impl GpuResources {
     /// naming it; before anything is enqueued.
     #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
-    pub fn gemv(
+    pub fn gemv<T: Blas>(
         &mut self,
         op: wwr_blas_operation,
         m: i32,
         n: i32,
-        alpha: f64,
-        a: &impl DeviceSlice<f64>,
+        alpha: T,
+        a: &impl DeviceSlice<T>,
         lda: i32,
-        x: &impl DeviceSlice<f64>,
-        beta: f64,
-        y: &mut impl DeviceSliceMut<f64>,
+        x: &impl DeviceSlice<T>,
+        beta: T,
+        y: &mut impl DeviceSliceMut<T>,
     ) -> Status {
         let (nx, ny) = if op == OP_N { (n, m) } else { (m, n) };
         check_matrix("gemv", "A", a.len(), m, n, lda);
@@ -255,7 +371,7 @@ impl GpuResources {
         let y = y.as_mut_ptr();
         // SAFETY: as `gemm`'s, the vectors at stride 1.
         blas_status("gemv", unsafe {
-            wwr_sys::wwr_blas_dgemv(
+            T::GEMV(
                 self.blas,
                 op,
                 m,
@@ -383,17 +499,17 @@ impl GpuResources {
     /// naming it; before anything is enqueued.
     #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
-    pub fn syrk(
+    pub fn syrk<T: Blas>(
         &mut self,
         fill: wwr_blas_fill_mode,
         op: wwr_blas_operation,
         n: i32,
         k: i32,
-        alpha: f64,
-        a: &impl DeviceSlice<f64>,
+        alpha: T,
+        a: &impl DeviceSlice<T>,
         lda: i32,
-        beta: f64,
-        c: &mut impl DeviceSliceMut<f64>,
+        beta: T,
+        c: &mut impl DeviceSliceMut<T>,
         ldc: i32,
     ) -> Status {
         let (ra, ca) = if op == OP_N { (n, k) } else { (k, n) };
@@ -403,7 +519,7 @@ impl GpuResources {
         let c = c.as_mut_ptr();
         // SAFETY: as `gemm`'s.
         blas_status("syrk", unsafe {
-            wwr_sys::wwr_blas_dsyrk(
+            T::SYRK(
                 self.blas,
                 fill,
                 op,

@@ -165,15 +165,38 @@ pub(crate) struct JkLayout {
     pub(crate) h_sums: Vec<usize>,
     pub(crate) h_tables: Vec<usize>,
     pub(crate) h_packed: Vec<usize>,
+    /// An fp32 pass's own regions, `None` in an fp64 pass's layout: each
+    /// density cast to `f32`, the shared right factor cast, and one aux
+    /// batch's J or K in `f32`, folded from there into the sums.
+    pub(crate) cast: Option<(Vec<usize>, usize, usize)>,
 }
 
 /// The layout of a pass of `shape`: a copy of each density and of the
 /// shared right factor, one matrix a sum, an aux batch's half-transforms
-/// (a density's, and the right factor's), its γ, and the ring.
-pub(crate) fn jk_layout(d: &EriDims, shape: &PassShape, w: usize, depth: usize) -> JkLayout {
+/// (a density's, and the right factor's), its γ, and the ring. An fp32
+/// pass (`fp32`) holds the batch's tenants, its half-transforms, γ,
+/// packed rows and squares, in `f32`, so its batches of `2w` rows take the
+/// bytes an fp64 pass's of `w` do, and adds its [`JkLayout::cast`]
+/// regions; the copies, the sums, the gather weights and tables stay as
+/// they are.
+pub(crate) fn jk_layout(
+    d: &EriDims,
+    shape: &PassShape,
+    w: usize,
+    depth: usize,
+    fp32: bool,
+) -> JkLayout {
     let (n, n_col) = (d.n_ao, d.n_col);
     let n2 = n * n;
     let (mut r, mut p) = (Regions::default(), Regions::default());
+    // A batch tenant's region of `len` elements of the pass's precision.
+    let batch = |r: &mut Regions, len: usize| -> usize {
+        if fp32 {
+            r.add::<f32>(len)
+        } else {
+            r.add::<f64>(len)
+        }
+    };
     let copies = |r: &mut Regions| -> Vec<usize> {
         shape.copies.iter().map(|&len| r.add::<f64>(len)).collect()
     };
@@ -185,19 +208,19 @@ pub(crate) fn jk_layout(d: &EriDims, shape: &PassShape, w: usize, depth: usize) 
                 if of_i32 {
                     r.add::<i32>(len)
                 } else {
-                    r.add::<f64>(len)
+                    batch(r, len)
                 }
             })
             .collect()
     };
-    JkLayout {
+    let mut l = JkLayout {
         weights: r.add::<f64>(n_col),
         d: copies(&mut r),
         right: r.add::<f64>(n * shape.shared),
         sums: sums(&mut r),
-        bd: r.add::<f64>(w * n * shape.cols),
-        x: r.add::<f64>(w * n * shape.shared),
-        gamma: r.add::<f64>(w),
+        bd: batch(&mut r, w * n * shape.cols),
+        x: batch(&mut r, w * n * shape.shared),
+        gamma: batch(&mut r, w),
         tables: ring(&mut r, 2 * n_col, true),
         staging: ring(&mut r, w * n_col, false),
         squares: ring(&mut r, w * n2, false),
@@ -206,9 +229,20 @@ pub(crate) fn jk_layout(d: &EriDims, shape: &PassShape, w: usize, depth: usize) 
         h_sums: sums(&mut p),
         h_tables: ring(&mut p, 2 * n_col, true),
         h_packed: ring(&mut p, w * n_col, false),
+        cast: None,
         r,
         p,
+    };
+    if fp32 {
+        let d32 = shape
+            .copies
+            .iter()
+            .map(|&len| l.r.add::<f32>(len))
+            .collect();
+        let right32 = l.r.add::<f32>(n * shape.shared);
+        l.cast = Some((d32, right32, l.r.add::<f32>(n2)));
     }
+    l
 }
 
 /// The step's scratch on one GPU, laid out: the bra records' and the

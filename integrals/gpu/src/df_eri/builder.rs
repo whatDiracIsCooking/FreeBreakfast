@@ -141,7 +141,7 @@ pub(crate) fn gpu_build(
     // pair's column, 2 on any other.
     // The weights are the pass layout's first region, at any density
     // count and width.
-    let jk = jk_layout(d, &sized(d, 1), 1, depth);
+    let jk = jk_layout(d, &sized(d, 1), 1, depth, false);
     let mut h_weights = scratch.pinned(g, sl.h_weights);
     pair_columns(d, basis, |col, _, _, w| h_weights[col] = w);
     let mut weights = st.buf.tenant(&jk.r.span::<f64>(jk.weights, d.n_col));

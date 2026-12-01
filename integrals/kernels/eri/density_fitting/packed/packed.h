@@ -47,6 +47,13 @@ fb_launch_status fb_packed_gather(wwr_stream stream, int32_t n_ao, int32_t n_col
                                   const int32_t *rows, const int32_t *cols, const double *weights,
                                   const double *packed, double *slab);
 
+/// fb_packed_gather over floats: packed, b x n_columns floats, into the
+/// square slab, b x n_ao x n_ao floats, by the same tables and weights (the
+/// weights are doubles still), each element moved as it is.
+fb_launch_status fb_packed_gather_f32(wwr_stream stream, int32_t n_ao, int32_t n_columns, int32_t b,
+                                      const int32_t *rows, const int32_t *cols,
+                                      const double *weights, const float *packed, float *slab);
+
 #ifdef __cplusplus
 }
 #endif

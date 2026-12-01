@@ -318,7 +318,7 @@ impl Step<Run> for Probe {
             })
             .collect();
         out.jk_width = eri.jk_width();
-        out.pass_width = eri.pass_width(&s.dims, &all[..K], 2 * K);
+        out.pass_width = eri.pass_width(&s.dims, &all[..K], 2 * K, false);
         if s.refuse {
             // Every density's J and K, as the plan's question counts them.
             let weights: Vec<(Vec<f64>, Vec<f64>)> = (0..all.len())
@@ -336,7 +336,7 @@ impl Step<Run> for Probe {
                     into: part_mut(b, 0, n2),
                 })
                 .collect();
-            let refused = eri.build_jk(&s.dims, &s.basis, held, &all, &mut sums, None);
+            let refused = eri.build_jk(&s.dims, &s.basis, held, (&all, false), &mut sums, None);
             out.refused = refused.err();
         }
         // Each sum one density's J or K alone, weights of the whole pass.
@@ -373,7 +373,7 @@ impl Step<Run> for Probe {
                     into: part_mut(&mut **b, 0, n2),
                 })
                 .collect();
-            eri.build_jk(&s.dims, &s.basis, held, &d, &mut sums, None)?;
+            eri.build_jk(&s.dims, &s.basis, held, (&d, false), &mut sums, None)?;
         }
         drop(all);
         for b in &out.jk[..2 * K] {

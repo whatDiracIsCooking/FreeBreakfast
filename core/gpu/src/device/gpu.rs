@@ -8,6 +8,7 @@ mod blas;
 mod recipes;
 mod solver;
 
+pub use blas::Blas;
 pub use recipes::Cast;
 
 use std::ffi::c_void;

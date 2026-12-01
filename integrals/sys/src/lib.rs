@@ -29,7 +29,7 @@
 //! | `kThreeCenterBraFields`, the packed bra records' segment count | nothing: the bra records cross as a class view, a field per pointer |
 //! | `wwrErrorInvalidValue` for a refusal | [`FB_LAUNCH_INVALID_ARGUMENT`] (a count, a null pointer, a short workspace) or [`FB_LAUNCH_UNSUPPORTED`] (no kernel for the class) |
 //! | nothing: the C++ tree compiles its kernels into the binary | [`check_library`], the library's [`fb_integrals_abi_version`] and [`fb_integrals_backend`] against the bindings' |
-//! | nothing: the C++ B is square and resident | [`fb_packed_gather`], the workspace's own gather of packed columns of density fitting's packed shell-pair map back into the square; the safe call is [`packed_gather`], over [`gather_tables`]' [`GatherTables`] |
+//! | nothing: the C++ B is square and resident | [`fb_packed_gather`], the workspace's own gather of packed columns of density fitting's packed shell-pair map back into the square, and [`fb_packed_gather_f32`], the same over floats; the safe call is [`packed_gather`], either element ([`Gathered`]), over [`gather_tables`]' [`GatherTables`] |
 //! | nothing: the C++ tree builds S, T, V and the metric square on the device | [`fb_unpack_lower`], the workspace's own unpack of the host integrals' packed lower triangle into the full symmetric matrix; the safe call is [`unpack_lower`] |
 //! | the one-electron families (the overlap, the kinetic energy and the nuclear attraction, formed on the host; the dipole, the mixed overlap, the derivatives), J, K, density fitting past the metric and (mn\|P), and the rest | not forked yet |
 //!
@@ -96,7 +96,7 @@ pub use mmd_records::{
     RECORD_F64_FIELDS, RECORD_I32_FIELDS, ao_offset_at, bra_at, centre_at, ket_at, mmd_records,
     rank_at, rec_begin_at, record_bound, shells_len, tables_len,
 };
-pub use packed_gather::{GatherTables, gather_tables, packed_gather};
+pub use packed_gather::{GatherTables, Gathered, gather_tables, packed_gather};
 pub use three_center_derivative::three_center_derivative_class;
 pub use three_center_gradient::three_center_gradient_class;
 pub use three_center_hessian::three_center_hessian_class;

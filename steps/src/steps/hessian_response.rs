@@ -1022,7 +1022,7 @@ fn g_of(
             into: part_mut(sum, 0, n * n),
         })
         .collect();
-    manager.build_jk(&dims.eri, basis, held, &densities, &mut into, None)
+    manager.build_jk(&dims.eri, basis, held, (&densities, false), &mut into, None)
 }
 
 /// The occupied blocks of coordinates `range` of `stack` (each `n_ao ×
