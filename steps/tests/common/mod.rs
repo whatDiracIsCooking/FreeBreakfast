@@ -102,7 +102,7 @@ pub fn chain_with(xyz: &str, extra: &str) -> Config {
 /// The chain's config of the PySCF reference case `case`: its `atoms`
 /// (each a `symbol` and a `coord` in bohr) written in Angstrom, at
 /// [`ANGSTROM_PER_BOHR`], to `<prefix><name>.xyz` in the target's scratch
-/// directory; its `charge`, `multiplicity`, `basis` and `aux_basis`;
+/// directory, replaced whole; its `charge`, `multiplicity`, `basis` and `aux_basis`;
 /// `[scf]` at its defaults; NaN-filled.
 pub fn reference_config(case: &serde_json::Value, prefix: &str) -> Config {
     let name = case["name"].as_str().unwrap();
@@ -125,7 +125,14 @@ pub fn reference_config(case: &serde_json::Value, prefix: &str) -> Config {
         );
     }
     let file = format!("{prefix}{name}.xyz");
-    std::fs::write(dir.join(&file), xyz).unwrap();
+    // Parallel tests of one binary write this file with the same bytes; a
+    // write in place truncates it under a reader, so each writes its own
+    // file, named by its process and thread, and renames it over the target,
+    // which is atomic (#2210).
+    let writer = (std::process::id(), std::thread::current().id());
+    let own = dir.join(format!("{file}.{writer:?}.tmp"));
+    std::fs::write(&own, xyz).unwrap();
+    std::fs::rename(own, dir.join(&file)).unwrap();
     let text = format!(
         "[molecule]\nxyz = \"{file}\"\ncharge = {}\nmultiplicity = {}\n\
          [basis]\nname = \"{}\"\n[eri]\naux_basis = \"{}\"\n",
