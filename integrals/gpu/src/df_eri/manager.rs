@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Error, Status};
 use fb_core::le;
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease, LockId, ManagerId, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, ForkStream};
@@ -60,6 +60,44 @@ pub(super) fn batch_widths(
     });
     let narrow = (width == least && most > least) || (jk_width == 1 && most_p > 1);
     (width, jk_width, narrow)
+}
+
+/// The bytes of one GPU's ERI buffer and of its pinned staging,
+/// `(device, pinned)`, that [`EriManager::new`] allocates at a pass of
+/// `densities` densities, a ring of `depth`, `limit` bytes a GPU over
+/// `n_gpus` GPUs and a later call's `least`: the wider of the build's
+/// ring and a pass's at their widths, never under `least`.
+fn buffer_bytes(
+    d: &EriDims,
+    densities: usize,
+    depth: usize,
+    limit: u64,
+    n_gpus: usize,
+    least: (usize, usize),
+) -> (usize, usize) {
+    let (width, jk_width, _) = batch_widths(d, densities, depth, limit, n_gpus);
+    let (ring, jk) = (
+        ring_layout(d, width, depth),
+        jk_layout(d, densities, jk_width, depth),
+    );
+    (
+        ring.r.bytes().max(jk.r.bytes()).max(least.0),
+        ring.p.bytes().max(jk.p.bytes()).max(least.1),
+    )
+}
+
+/// Whether a J/K pass of `densities` densities at aux batches of `w` rows
+/// and a ring of `depth` fits `buffer`, an ERI buffer's and its pinned
+/// staging's bytes.
+fn pass_fits(
+    d: &EriDims,
+    densities: usize,
+    w: usize,
+    depth: usize,
+    buffer: (usize, usize),
+) -> bool {
+    let l = jk_layout(d, densities, w, depth);
+    l.r.bytes() <= buffer.0 && l.p.bytes() <= buffer.1
 }
 
 /// One GPU's part of the manager's state.
@@ -228,8 +266,11 @@ fn lap(clock: &mut Option<Instant>) -> Duration {
 ///   one pinned buffer of 64 MiB, and never under one pair of the widest
 ///   class.
 /// - **The aux batch width** ([`Self::jk_width`]), in rows of B: the
-///   widest whose pass fits the limit, never past a GPU's share nor past
-///   what one pinned buffer of 128 MiB holds.
+///   widest whose pass of the densities [`Self::new`] is given fits the
+///   limit, never past a GPU's share nor past what one pinned buffer of
+///   128 MiB holds. A pass of more densities runs at the widest that fits
+///   the buffer beside them, never past it ([`Self::pass_width`]), and
+///   [`Self::jk_densities`] is how many fit at one row.
 /// - **The resident rows** ([`Self::resident_rows`]), per GPU: as many
 ///   rows of B as the limit less the buffer holds, or, the key unset, as
 ///   the device cap less every step's budget holds; up to its whole share.
@@ -262,8 +303,9 @@ pub struct EriManager {
     batches: usize,
     depth: usize,
     pub(super) jk_width: usize,
-    /// The densities a pass's buffers are sized for.
-    densities: usize,
+    /// The bytes of each GPU's ERI buffer and of its pinned staging,
+    /// `(device, pinned)`: what a pass's layout must fit.
+    buffer: (usize, usize),
     /// Each GPU's resident rows of B.
     pub(super) resident: Vec<usize>,
     /// `[eri] schwarz_threshold`: the screen's.
@@ -302,6 +344,30 @@ impl EriManager {
             .max(jk_layout(dims, densities, 1, ring).r.bytes()) as u64
     }
 
+    /// The most densities a J/K pass holds at aux batches of one row, its
+    /// sums of several fragments at most as many, in the ERI buffer and
+    /// pinned staging that [`Self::new`] sizes at `densities`, `ring`,
+    /// `mem_per_gpu`, `least` and `n_gpus` GPUs: the plan's question, as
+    /// [`Self::gradient_fits`] is the gradient's. [`Self::build_jk`] given
+    /// more refuses `Unsupported`, and [`Self::pass_width`] answers the
+    /// same of a made manager. At least `densities`, since `new` sizes the
+    /// buffer for them.
+    #[must_use]
+    pub fn jk_densities(
+        dims: &EriDims,
+        (densities, ring): (usize, usize),
+        mem_per_gpu: Option<u64>,
+        least: (usize, usize),
+        n_gpus: usize,
+    ) -> usize {
+        let limit = mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU);
+        let buffer = buffer_bytes(dims, densities, ring, limit, n_gpus, least);
+        // Each density takes three squares of the buffer, so no more
+        // than it holds of them fit.
+        let most = buffer.0 / (24 * (dims.n_ao * dims.n_ao).max(1));
+        widest(densities, most, &|k| pass_fits(dims, k, 1, ring, buffer))
+    }
+
     /// The manager of `dims`, all of it allocated through `budget`, on
     /// every GPU of it: L, B's slab on the host heap, each GPU's ERI
     /// buffer and resident rows of B within `mem_per_gpu` bytes, its pinned
@@ -311,9 +377,10 @@ impl EriManager {
     /// on what its device cap leaves ([`Budget::remainder`]), up to its
     /// share, known at the budget's final node and taken by the first
     /// [`Self::build`]. `ring` is the depth of the build's ring
-    /// and of a pass's, `densities` the most densities a pass takes (an
-    /// open shell's two spin factors, a closed shell's one), and
-    /// `schwarz_threshold` the build's screen. `least` is the
+    /// and of a pass's, `densities` the densities a pass is sized for at
+    /// [`Self::jk_width`] (a closed shell's one, an open shell's two spin
+    /// factors; a pass of more runs at a narrower width,
+    /// [`Self::pass_width`]), and `schwarz_threshold` the build's screen. `least` is the
     /// `(device, pinned)` bytes a later call of the plan needs at its least
     /// (a derivative J/K run of one atom, [`Self::jk_derivative_least`]),
     /// `(0, 0)` for none: the buffer and its staging are never smaller. The
@@ -321,10 +388,7 @@ impl EriManager {
     /// width of one is logged at `warn`. It declares no lock: the step
     /// that owns it does.
     #[debug_requires(le!(1, ring) && le!(ring, 2), "a ring of one or two")]
-    #[debug_requires(
-        le!(1, densities) && le!(densities, 2),
-        "one density, or an open shell's two"
-    )]
+    #[debug_requires(le!(1, densities), "a pass of a density at least")]
     #[debug_requires(
         le!(
             Self::least_mem_per_gpu(dims, densities, ring).max(least.0 as u64),
@@ -356,14 +420,11 @@ impl EriManager {
         }
 
         let sl = scratch_layout(d);
-        let (ring, jk) = (
-            ring_layout(d, width, depth),
-            jk_layout(d, densities, jk_width, depth),
-        );
+        let buffer = buffer_bytes(d, densities, depth, limit, n_gpus, least);
         // The resident rows: what the limit less the buffer holds, up to
         // a GPU's whole share; with no limit set, none here, and the
         // GPU's remainder claimed for them below.
-        let buf_bytes = ring.r.bytes().max(jk.r.bytes()).max(least.0);
+        let buf_bytes = buffer.0;
         let room = match mem_per_gpu {
             Some(limit) => (limit as usize).saturating_sub(buf_bytes) / (8 * d.n_col.max(1)),
             None => 0,
@@ -380,7 +441,7 @@ impl EriManager {
             // What is charged is what is used, never the limit.
             gpus.push(GpuState {
                 buf: budget.device(gpu, buf_bytes),
-                pinned: budget.pinned(gpu, ring.p.bytes().max(jk.p.bytes()).max(least.1)),
+                pinned: budget.pinned(gpu, buffer.1),
                 resident: budget.device(gpu, rows * d.n_col),
                 ring: Vec::new(),
             });
@@ -408,7 +469,7 @@ impl EriManager {
             batches: batches(d, width).len(),
             depth,
             jk_width,
-            densities,
+            buffer,
             resident,
             threshold: schwarz_threshold,
             l,
@@ -659,6 +720,20 @@ impl EriManager {
         self.jk_width
     }
 
+    /// The aux batch width of a J/K pass of `densities` densities, its sums
+    /// of several fragments at most as many, in rows of B: the widest
+    /// whose layout fits the ERI buffer and its pinned staging beside
+    /// them, never past [`Self::jk_width`], so a pass of at most the
+    /// densities the manager was made for runs at that; `None` when a
+    /// batch of one row does not fit ([`Self::jk_densities`]). `dims` is
+    /// the one the manager was made for.
+    #[must_use]
+    pub fn pass_width(&self, dims: &EriDims, densities: usize) -> Option<usize> {
+        let fits = |w| pass_fits(dims, densities, w, self.depth, self.buffer);
+        let w = widest(1, self.jk_width, &fits);
+        fits(w).then_some(w)
+    }
+
     /// The aux batch width the last [`Self::gradient`] pass ran at, in
     /// rows of B: a measurement, 0 before the first.
     #[must_use]
@@ -747,8 +822,9 @@ impl EriManager {
     ///
     /// # The pass's ring
     ///
-    /// A GPU's share is contracted in aux batches of [`Self::jk_width`]
-    /// rows, its resident rows' and then the rest's, each through one of
+    /// A GPU's share is contracted in aux batches of [`Self::pass_width`]
+    /// rows, [`Self::jk_width`] for the densities the manager was made
+    /// for, narrower for more, so their squares fit beside the batch, its resident rows' and then the rest's, each through one of
     /// the pass's ring buffers, `[eri] ring` of them, each with a pinned
     /// end and a stream of the manager's own. A batch of rows that are not
     /// resident is streamed:
@@ -820,16 +896,17 @@ impl EriManager {
     /// half-transformed B.
     ///
     /// # Errors
-    /// A launch's, a copy's or the library's failure.
+    /// A launch's, a copy's or the library's failure. `Unsupported`, naming
+    /// `[eri] mem_per_gpu`, for more densities, or sums of several
+    /// fragments, than a pass holds at one row ([`Self::pass_width`]),
+    /// before anything is enqueued: [`Self::jk_densities`] asks the same of
+    /// a plan.
     ///
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
     /// the manager's lock. If a guard of [`Self::b`] is held across the
     /// pass that gives the host copy back.
-    #[debug_requires(
-        le!(1, d.len()) && le!(d.len(), self.densities),
-        "one density, or an open shell's two: the pass's buffers are sized for them"
-    )]
+    #[debug_requires(le!(1, d.len()), "a density at least")]
     #[debug_requires(
         sums.iter().all(|s| s.j.len() == d.len() && s.k.len() == d.len()),
         "a weight on each density's J and K"
@@ -837,10 +914,6 @@ impl EriManager {
     #[debug_requires(
         sums.iter().all(|s| s.j.iter().chain(s.k).any(|&w| w != 0.0)),
         "every sum weighs a J or a K"
-    )]
-    #[debug_requires(
-        le!(sums.iter().filter(|s| s.lone().is_none()).count(), self.densities),
-        "a sum formed of several fragments is formed in a density's span of the ERI buffer"
     )]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
@@ -863,7 +936,18 @@ impl EriManager {
             .try_lock()
             .expect("the manager's state is reached under the manager's lock alone");
         let n2 = dims.n_ao * dims.n_ao;
-        let layout = jk_layout(dims, self.densities, self.jk_width, self.depth);
+        // A sum of several fragments is formed in a density's region, so
+        // the layout has a region for each density and each such sum.
+        let regions = d
+            .len()
+            .max(sums.iter().filter(|s| s.lone().is_none()).count());
+        let Some(jk_width) = self.pass_width(dims, regions) else {
+            return Err(Error::unsupported(format!(
+                "[eri] mem_per_gpu: a J/K pass of {regions} densities holds no aux batch of one \
+                 row in the ERI buffer; raise it"
+            )));
+        };
+        let layout = jk_layout(dims, regions, jk_width, self.depth);
         let mut gpus = held.all_gpus();
         let n_gpus = gpus.len();
         let shares: Vec<Range<usize>> = (0..n_gpus).map(|g| share(self.n_aux, g, n_gpus)).collect();
@@ -916,7 +1000,7 @@ impl EriManager {
             })
             .collect();
         let work: Vec<_> = gpus.iter_mut().zip(state.iter_mut()).zip(&shares).collect();
-        let (jk_width, l) = (self.jk_width, &layout);
+        let l = &layout;
         // The first pass since B was built fills the resident rows.
         let fill = self.passes() == 0;
         let resident = &self.resident;
@@ -1004,5 +1088,65 @@ impl EriManager {
         }
         self.passes.fetch_add(1, Ordering::Relaxed);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! A J/K pass's densities against its ERI buffer (host arithmetic, a
+    //! dry budget: no device).
+
+    use fb_core_gpu::budget::{Backing, Caps, Ledger};
+
+    use super::*;
+
+    /// Water's dimensions in cc-pVDZ with cc-pVDZ-JKFIT.
+    fn water() -> EriDims {
+        let xyz = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/h2o.xyz");
+        let molecule = fb_io::xyz::read_xyz(&xyz, 0, 1).unwrap();
+        let basis = fb_io::basis::resolve_basis("cc-pvdz")
+            .unwrap()
+            .primitive_normalized()
+            .place(&molecule)
+            .unwrap();
+        let aux = fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
+            .unwrap()
+            .primitive_normalized()
+            .place(&molecule)
+            .unwrap();
+        EriDims::count(&basis, Some(&aux))
+    }
+
+    /// The plan's question and a made manager's answer agree, and a pass
+    /// of one density more than the buffer holds is refused: for a manager
+    /// made for one density and for two, at the default limit, at the
+    /// least, and with a later call's `least` past the pass's own buffer,
+    /// a pass of the densities it was made for runs at its J/K width (the
+    /// SCF's passes keep theirs), one of [`EriManager::jk_densities`] runs
+    /// at some width, and one more has none, which [`EriManager::build_jk`]
+    /// refuses `Unsupported`.
+    #[test]
+    fn a_pass_holds_what_its_buffer_holds_and_refuses_one_density_more() {
+        let d = &water();
+        for densities in [1, 2] {
+            let least = EriManager::least_mem_per_gpu(d, densities, 2);
+            for (mem, later) in [
+                (None, (0, 0)),
+                (Some(least), (0, 0)),
+                (None, (4 << 20, 1 << 20)),
+            ] {
+                let caps = Caps::read(&[0], &[None], None, Backing::Dry).unwrap();
+                let ledger = Ledger::new(caps, Backing::Dry, Vec::from([0]), false);
+                let eri = EriManager::new(d, densities, 2, mem, 0.0, later, &ledger.budget("eri"));
+                let most = EriManager::jk_densities(d, (densities, 2), mem, later, 1);
+                let what = format!("{densities} densities, mem_per_gpu {mem:?}, least {later:?}");
+                assert!(most >= densities, "{what}: {most}");
+                for k in 1..=densities {
+                    assert_eq!(eri.pass_width(d, k), Some(eri.jk_width()), "{what}: {k}");
+                }
+                assert!(eri.pass_width(d, most).is_some(), "{what}: {most}");
+                assert_eq!(eri.pass_width(d, most + 1), None, "{what}: {most} + 1");
+            }
+        }
     }
 }
