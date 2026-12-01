@@ -167,14 +167,27 @@ prototype's references run unscreened. The gradient pass follows the
 build's screen (#2101): its cells skip the shell pairs the build dropped,
 the records' screen formed again at the same threshold, and it reads B in
 its packed columns, a dropped pair's zero, so the gradient is that of the
-screened energy. **(planned, #2106)** The gradient at the default
-threshold is held to the one at 0, and the gradient at the default `[scf]`
-tolerances to the one at 1e-12 Eh and a commutator of 1e-10, each at a bar
-derived where it is set: the screen's from the threshold and the count of
-dropped pairs, the SCF's from the commutator and a conditioning estimate
-of the orbital response, since the analytic formula omits a term first
-order in the orbital residual. The two measured differences are recorded
-here when #2106 lands.
+screened energy.
+
+Two cases of `steps/tests/gradient_device.rs` hold the gradient where
+`[eri]` and `[scf]` keep their defaults, on a stretched water dimer in
+cc-pVDZ / cc-pVDZ-JKFIT (the PySCF water beside the distorted one, 9.3
+bohr apart) whose default screen, 1e-12, drops 8 shell pairs. Each bar is
+derived at its constant, from what the analytic formula leaves out: it
+omits the orbital response, so a gradient moves at first order in the
+orbitals' distance from the stationary point, about the commutator over
+`2√2` times the HOMO-LUMO gap (the conditioning estimate), through
+derivative integrals of a few hartree/bohr.
+
+| Held | Measured, max \|Δg\| | Bar | Derived from |
+|---|---|---|---|
+| The default screen against none, the SCF at 1e-12 Eh and a commutator of 1e-10 in both | 1.4e-14 | 1.4e-6 | 25 spherical columns a dropped pair, each of 2-norm under the threshold, through their explicit derivative and the orbitals' response; the two runs' convergence |
+| The default `[scf]` tolerances against the tight ones, the screen at its default in both | 4.7e-9 | 2.2e-6 | a commutator of 1e-7 and of 1e-10, over the gap, 0.638 Eh |
+
+Both in hartree/bohr, one run on an RTX A6000. The screen moves the
+gradient by less than the two runs' rounding: they take the same path, and
+the dropped columns lie far under the threshold. The default `[scf]`
+moves it by 5e-9, well inside the first-order estimate.
 
 ## The gradient's landing
 
