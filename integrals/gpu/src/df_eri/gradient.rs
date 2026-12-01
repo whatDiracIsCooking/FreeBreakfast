@@ -1,6 +1,6 @@
 //! The gradient pass across every GPU: its layouts, its aux batches, its
 //! cells, and [`EriManager::gradient`], the port of
-//! `experimental/rhf_gradient`'s device half with one room on each GPU,
+//! the DF-RHF gradient prototype's device half, one room on each GPU,
 //! every GPU's resident rows of B read where they lie and the rest
 //! streamed from its host copy.
 

@@ -1,18 +1,14 @@
 # Rust rebuild: the DF-RHF gradient
 
-The analytic nuclear gradient of a closed-shell density-fitted RHF. It is
-built as a prototype, `experimental/rhf_gradient` over the host
-derivatives of `experimental/one_electron_gradients`, a port of
-`cpp-final:src/gradient`'s `df_rhf` held to the same PySCF references.
-It lands in the workspace as the milestone "DF-RHF analytic gradient"
-(#2097 to #2107). This page is its design: the gradient as the prototype
-builds it, the screen, which centre of (mn|P) is derived, and "The
-gradient's landing", the plan the milestone's issues commit to. What is
-marked **(planned)** describes code the workspace does not have yet; the
-issue that builds each piece is named beside it, and its row in the
-register waits for it ([`rules.md`](rules.md), "Enforced at birth").
-As each piece lands, its answer moves into the artefact it belongs in,
-its doc comment, its contract or its test ([`design.md`](design.md), "Where a
+The analytic nuclear gradient of a closed-shell density-fitted RHF,
+`calculation = "gradient"`. It was built first as a prototype over the
+host derivatives of `experimental/one_electron_gradients`, a port of
+`cpp-final:src/gradient`'s `df_rhf` held to the same PySCF references;
+the prototype is deleted, and what it measured is kept here. This page is
+the gradient's design: its equations and passes, the screen, which centre
+of (mn|P) is derived, and "The gradient's landing", where each piece is
+built. Each piece's own answers live in the artefact they belong in, its
+doc comment, its contract or its test ([`design.md`](design.md), "Where a
 design lives"), and this page keeps only what spans the pieces.
 
 ## The gradient as built
@@ -155,8 +151,48 @@ cc-pVDZ-JKFIT, H₂O in cc-pVDZ / cc-pVDZ-acCD and in cc-pVTZ /
 cc-pVTZ-JKFIT, the SCF at 1e-12 Eh and a commutator of 1e-10, with no
 Schwarz screening: every term and the total within 1e-8 hartree/bohr, the
 total's sum over atoms within 1e-9, at the widest and the narrowest
-batches, fused and split. The prototype's README has the numbers and its
-timings, gly5 to gly20.
+batches, fused and split. Measured, the worst term was 1.4e-10 (the
+distorted water's potential), the totals within 8e-12 batched or not, and
+the sums over atoms below 5e-14.
+
+### What the prototype measured
+
+The prototype on an RTX 3080 (sm_86, 10 GB) and 24 host threads (125 GB),
+a release build, in cc-pVDZ / cc-pVDZ-JKFIT on the glycine chains, on
+2026-11-29. Times are wall clock, the gradient's excluding the SCF. The
+prototype held its `fb-steps` run for B, so the run's device buffers
+(about 2.5 GB) were not free to its batches, and it ran the device half
+in one room.
+
+| Molecule | nao / naux / nocc | SCF | Gradient | Batches | Peak RSS |
+|---|---|---|---|---|---|
+| gly5 (38 atoms) | 379 / 1861 / 80 | 11.5 s | 2.95-2.96 s | 1 | |
+| gly10 (73 atoms) | 734 / 3606 / 155 | 90 s | 20.3 s | 6 | 10.7 GB |
+| gly15 (108 atoms) | 1089 / 5351 / 230 | 490 s | 77.1 s | 22 | 29.9 GB |
+| gly20 (143 atoms) | 1444 / 7096 / 305 | 1460 s | 224 s | 110 | 66.6 GB |
+
+Its device thread, by stage:
+
+| Stage | gly5 | gly10 | gly15 | gly20 |
+|---|---|---|---|---|
+| pass one: B, u, A | 0.34 s | 4.9 s | 23.5 s | 64.9 s |
+| fit: d, c by column chunks, Wᴷ | 0.27 s | 2.7 s | 11.9 s | 35.6 s |
+| pass two: Γ, cells, `ssgeri3` | 1.75 s | 11.3 s | 40.1 s | 121.3 s |
+| host S/T/V, beside it | 0.6 s | 4.1 s | 13.3 s | 31.0 s |
+
+`ssgeri3` is the floor of pass two, and the fit is FP64-bound: its trsm
+and c cᵀ are each naux² nocc² operations, about 10 s each at gly20 on the
+3080. A second room per batch parity, so that a batch's uploads ran
+beside the one before's compute, did not pay: gly10 took 20.6 s in 10
+batches with two rooms against 20.4 s in 6 with one, since both passes are
+bound by the GPU's compute and the second room halves the batch width.
+
+The landed calculation, `calculation = "gradient"` at its defaults, for
+comparison:
+
+| Molecule | Card | SCF | Gradient | Batches |
+|---|---|---|---|---|
+| gly10 (73 atoms) | RTX A6000 | **PLACEHOLDER** | **PLACEHOLDER: the landed gly10 timing, not yet measured** | **PLACEHOLDER** |
 
 ## The screen
 
@@ -164,7 +200,7 @@ B's build is Schwarz-screened at `[eri] schwarz_threshold`: a dropped
 shell pair has no cells and zero columns of B
 ([`programming_model.md`](programming_model.md), "The EriManager"). The
 prototype's references run unscreened. The gradient pass follows the
-build's screen (#2101): its cells skip the shell pairs the build dropped,
+build's screen: its cells skip the shell pairs the build dropped,
 the records' screen formed again at the same threshold, and it reads B in
 its packed columns, a dropped pair's zero, so the gradient is that of the
 screened energy.
@@ -191,13 +227,11 @@ moves it by 5e-9, well inside the first-order estimate.
 
 ## The gradient's landing
 
-**(planned)** What the milestone's issues build, piece by piece. Each
-answer below is the issue's; the PR that builds it may change it and says
-why ([`design.md`](design.md), "Where a design lives").
+What the workspace builds, piece by piece, and where.
 
 ### Config
 
-`calculation = "gradient"` (#2103, built) is the chain to the SCF, then
+`calculation = "gradient"` is the chain to the SCF, then
 the gradient. A multiplicity above 1 is refused in setup, `Unsupported`
 at `[molecule]`'s spin line: the gradient is closed-shell. An optional
 `[gradient]` table has one key, `terms`, false by default, which asks for
@@ -230,7 +264,7 @@ Three steps of `fb-steps`, after the SCF:
 
 ### The manager's call
 
-`EriManager::gradient`, beside `build_jk` (#2101). It takes a Coulomb
+`EriManager::gradient`, beside `build_jk`. It takes a Coulomb
 density D and a list of exchange factors, each an `n_ao × k` device buffer
 C with a scale s, for the energy ½ tr(D J(D)) + Σ s tr(P K(P)), P = C Cᵀ (a
 closed shell's is one factor, s = −1), and leaves on the host the
@@ -245,16 +279,16 @@ whose bytes `EriManager::gradient_scratch` gives its `mem_budget`, and the host'
 `naux × nocc²` store of the fitted pairs is a slice the caller hands in.
 Its caller reads the manager as any reader of it does
 ([`programming_model.md`](programming_model.md), "The EriManager"). The
-pass grows in three issues:
+pass reads B's rows as follows:
 
-- **On one card over streamed rows** (#2101, built): every row of B from
-  its host copy through the manager's first ring stream, on gpu0.
-- **Over resident rows** (#2102, built): gpu0's resident rows, once a J/K
+- **Streamed rows**: a row of B its GPU does not hold comes from its
+  host copy through that GPU's first ring stream.
+- **Resident rows**: a GPU's resident rows, once a J/K
   pass has filled them, are read where they lie, and only the rest
   stream, so a run whose every row is resident, B's host copy given back,
   runs too; a batch's rows are gathered into its squares from both, the
   batches cut as when every row streams.
-- **Across every GPU** (#2104, built): pass one over each GPU's share of
+- **Across every GPU**: pass one over each GPU's share of
   B's rows, the J/K pass's, so each reads its own resident rows where they
   lie and streams the rest, u's rows summed on the host and solved on
   every GPU against its own L; the fit's columns of the occupied pairs
@@ -290,20 +324,20 @@ in the xyz file's atom order, and `gradient.json`: the per-axis sum over
 atoms (`sum_over_atoms`), the largest and RMS components (`max_abs`,
 `rms`), the SCF's final commutator (`residual`), and each term under
 `terms = true` (`terms`, by PySCF's names: `kinetic`, `potential`,
-`overlap`, `coulomb`, `exchange`, `nuclear_repulsion`) (#2103, built).
+`overlap`, `coulomb`, `exchange`, `nuclear_repulsion`).
 `steps/tests/examples.rs` runs `examples/gradient.toml` and finds both.
 
 ### Where the code goes
 
-| Piece | Where | Issue |
-|---|---|---|
-| `Σ M dS/dR`, `Σ M dT/dR`, `Σ M dV/dR`, `Σ M d(P\|Q)/dR`, each from a spherical M, on the crate's pool | `fb-integrals-host`, a module each (`integrals/host/src/`) | #2097 |
-| The `ssgeri3<la, lb, lP>` units, `la <= lb <= 3`, `lP <= 6`, 70 classes in the low-stack forms `tools/emit/lowstack.py` picks, emitted by `tools/emit/df_gradient_kernels.py` and committed | `integrals/kernels/`, built into the kernel library for CUDA and HIP | #2098 |
-| One C entry point launching a class over its cells, its declaration, and the safe binding with the lengths the call trusts as `#[requires]`; the bra records are `mmd_records`' | `integrals/kernels/` and `fb-integrals-sys` (its device cases in `fb-integrals`' `tests/three_center_gradient.rs`) | #2099 |
-| The gradient pass | `fb-integrals`, `integrals/gpu/src/df_eri/gradient.rs`; its device cases `steps/tests/df_gradient_device.rs` | #2101, #2102, #2104 |
-| The three steps, the config, the products, the example | `fb-steps` (`steps/src/steps/one_electron_gradient.rs` and `gradient.rs`, `bus.rs`), `examples/gradient.toml`; its device cases `steps/tests/one_electron_gradient_device.rs` and `gradient_device.rs` | #2100, #2103 |
+| Piece | Where |
+|---|---|
+| `Σ M dS/dR`, `Σ M dT/dR`, `Σ M dV/dR`, `Σ M d(P\|Q)/dR`, each from a spherical M, on the crate's pool | `fb-integrals-host`, a module each (`integrals/host/src/`) |
+| The `ssgeri3<la, lb, lP>` units, `la <= lb <= 3`, `lP <= 6`, 70 classes in the low-stack forms `tools/emit/lowstack.py` picks, emitted by `tools/emit/df_gradient_kernels.py` and committed | `integrals/kernels/`, built into the kernel library for CUDA and HIP |
+| One C entry point launching a class over its cells, its declaration, and the safe binding with the lengths the call trusts as `#[requires]`; the bra records are `mmd_records`' | `integrals/kernels/` and `fb-integrals-sys` (its device cases in `fb-integrals`' `tests/three_center_gradient.rs`) |
+| The gradient pass | `fb-integrals`, `integrals/gpu/src/df_eri/gradient.rs`; its device cases `steps/tests/df_gradient_device.rs` |
+| The three steps, the config, the products, the example | `fb-steps` (`steps/src/steps/one_electron_gradient.rs` and `gradient.rs`, `bus.rs`), `examples/gradient.toml`; its device cases `steps/tests/one_electron_gradient_device.rs` and `gradient_device.rs` |
 
 The dipole and quadrupole gradients of `experimental/one_electron_gradients`
-are not ported, and that crate stays. `experimental/rhf_gradient` is
-deleted once the calculation lands, its measured table moving here beside
-one gly10 timing of `calculation = "gradient"` (#2107).
+are not ported, and that crate stays. The prototype is deleted: its
+checks are the workspace's device cases above, and its measurements are
+"What the prototype measured".
