@@ -6,6 +6,6 @@
 # links and per-backend properties) is ../../CMakeLists.txt's
 # fb_add_kernel_library.
 fb_add_kernel_library(
-  recipes cast/cast.cu cholesky/cholesky.cu diis/diis_solve.cu
+  recipes axpy/axpy.cu cast/cast.cu cholesky/cholesky.cu diis/diis_solve.cu
   orthogonalize/inverse_sqrt.cu symmetrize/symmetrize.cu trsm/trsm.cu
 )

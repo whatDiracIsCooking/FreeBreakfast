@@ -1,6 +1,6 @@
 //! [`GpuResources`]' recipes, on the guard's one stream: the recipes
 //! library's kernel launches (`inverse_sqrt`, `diis_solve`,
-//! `mirror_triangle`, `cast`) and the tree's blocked `trsm` and Cholesky
+//! `mirror_triangle`, `cast`, `axpy`) and the tree's blocked `trsm` and Cholesky
 //! drivers over its diagonal kernels and the BLAS. A new recipe lands here.
 
 use contracts::requires;
@@ -128,6 +128,38 @@ impl GpuResources {
         // `S::LAUNCH` names for these two element types.
         let status = unsafe { S::LAUNCH(self.stream.raw(), count, src.as_ptr(), dst) };
         launch_status(S::NAME, status)
+    }
+
+    /// `y ← alpha x + y` on the GPU's stream, `x` an `f32`: the recipes'
+    /// `fb_axpy_f32_f64`, one thread an element, each `x[i]` widened to
+    /// `f64`, which is exact, and folded in by one fused multiply-add, so
+    /// each element is rounded once, the host's
+    /// `alpha.mul_add(f64::from(x[i]), y[i])` bit for bit. An empty `x`
+    /// enqueues nothing.
+    ///
+    /// # Errors
+    /// The launch's failure; a fault inside the kernel surfaces at the next
+    /// sync.
+    #[requires(eq!(x.len(), y.len()), "x and y are one length")]
+    #[requires(le!(x.len(), u32::MAX as usize), "x's length fits the launch's u32")]
+    #[track_caller]
+    pub fn axpy(
+        &mut self,
+        alpha: f64,
+        x: &impl DeviceSlice<f32>,
+        y: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let _current = self.current();
+        let count = x.len() as u32;
+        let y = y.as_mut_ptr();
+        // SAFETY: `x` and `y` are `count` elements of device memory each, by
+        // the contracts, `y` with no other user, so apart from `x`, until
+        // the work enqueued here finishes (DeviceSliceMut's promise), on the
+        // guard's live stream.
+        let status = unsafe {
+            fb_recipes_sys::fb_axpy_f32_f64(self.stream.raw(), count, alpha, x.as_ptr(), y)
+        };
+        launch_status("fb_axpy_f32_f64", status)
     }
 
     /// The `m` DIIS extrapolation coefficients into `coeff` on the GPU's

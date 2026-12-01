@@ -28,8 +28,9 @@
 //!   handle made on it and the handle workspace, made inside a `Mutex` and
 //!   reached only through its guard; its checked BLAS and solver calls, and
 //!   the tree's [`GpuResources::trsm`] and [`GpuResources::cholesky`]
-//!   recipes and the recipes' [`GpuResources::inverse_sqrt`] and
-//!   [`GpuResources::cast`] over them, on the guard's one stream.
+//!   recipes and the recipes' [`GpuResources::inverse_sqrt`],
+//!   [`GpuResources::cast`] and [`GpuResources::axpy`] over them, on the
+//!   guard's one stream.
 //! - [`reduce`]: the sum of every GPU's buffer onto one GPU, through the
 //!   collectives library, each rank's half on its GPU's stream, on a run
 //!   over several devices ([`GpuResources::in_clique`]).
