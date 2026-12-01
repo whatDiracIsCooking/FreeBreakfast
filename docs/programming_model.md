@@ -236,10 +236,10 @@ stays in its module's crate.
   each its own issue.
 - **With `[eri] fp32_copy` the SCF's first passes are fp32, its last
   fp64.** The loop builds J and K by the manager's fp32 pass until the
-  DIIS error `‖e‖` is under `[scf] fp32_until` (default 1e-3), or has set
-  no new minimum for three consecutive fp32 turns (the stall rule, the
-  constant `FP32_STALL_TURNS`); then it resets DIIS at the residual's
-  scale and every later pass is fp64. No fp32 turn is declared
+  DIIS error `‖e‖` is under `[scf] fp32_until` (default 1e-3), or for
+  `[scf] max_fp32_iterations` turns (the cap, default 20), whichever
+  comes first; then it resets DIIS at the residual's scale and every
+  later pass is fp64. No fp32 turn is declared
   converged, so the converged orbitals, density and energy are the fp64
   loop's to its own tolerances; the log names the switch's iteration and
   rule, and `ScfOutput::fp32_iterations` and `scf.json` count the fp32
@@ -248,7 +248,7 @@ stays in its module's crate.
   (the bar out of reach; cc-pVDZ over cc-pVDZ-JKFIT, SAD start, an RTX
   3080, release, one run each):
 
-  | Molecule | AOs | Rows of B resident | `‖e‖` once stalled | First `‖e‖` < 1e-3 | Largest \|ΔE\| a turn, stalled |
+  | Molecule | AOs | Rows of B resident | `‖e‖` at the floor | First `‖e‖` < 1e-3 | Largest \|ΔE\| a turn, at the floor |
   |---|---|---|---|---|---|
   | water | 24 | 116 of 116 | 4e-6 to 1.5e-5 | iteration 5 | 5e-6 Eh |
   | benzene | 114 | 558 of 558 | 2.6e-4 to 3.8e-4 | 6 | 1.4e-5 Eh |
@@ -257,10 +257,14 @@ stays in its module's crate.
 
   The floor is a few 1e-4 from benzene up and does not grow with the
   molecule, so 1e-3 is three to five times it, and a bar of 1e-4 or less
-  is never reached past water. There the stall rule switches: the floor
-  wanders by about 1.5 times turn to turn, so three turns with no new
-  least residual are the floor reached. A switch early or late costs
-  speed, never the converged result.
+  is never reached past water. There the cap switches. The turns to
+  reach the default bar grow with the molecule, 5, 6, 9 and 10 above, so
+  a cap of 10 would already bind at gly10; 20 is twice that. A late
+  switch is cheap and an early one forgoes cheap turns: an fp32 turn
+  costs about an eighth of an fp64 one (gly10's 0.33 s against 2.71 s
+  below), so ten more fp32 turns at the floor cost about 1.2 fp64 turns.
+  A switch early or late costs speed, never the converged result: only
+  fp64 turns converge.
 
   What it bought on the RTX 3080 (release, one run each, the default
   bar, the fp64 run without the key; a turn is the mean time between two

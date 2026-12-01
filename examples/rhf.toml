@@ -23,3 +23,4 @@ energy_tolerance = 1e-10      # |dE| between builds, hartree
 commutator_tolerance = 1e-7   # |X^T (F D S - S D F) X|_F
 diis_history = 8              # (F, e) pairs extrapolated over, 1 to 64
 fp32_until = 1e-3             # with [eri] fp32_copy, the DIIS error |e| under which J/K passes go from fp32 to fp64
+max_fp32_iterations = 20      # with [eri] fp32_copy, the most fp32 iterations before fp64, whatever |e|

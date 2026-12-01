@@ -71,13 +71,14 @@ fn the_scf_without_the_eri_is_refused() {
 #[test]
 fn scf_options_out_of_range_are_refused() {
     type Set = fn(&mut ScfTable);
-    let cases: [(Set, &str); 6] = [
+    let cases: [(Set, &str); 7] = [
         (|t| t.max_iterations = 0, "max_iterations"),
         (|t| t.energy_tolerance = 0.0, "energy_tolerance"),
         (|t| t.diis_history = 0, "diis_history"),
         (|t| t.diis_history = 65, "diis_history is 65"),
         (|t| t.fp32_until = 0.0, "fp32_until = 0"),
         (|t| t.fp32_until = f64::NAN, "fp32_until = NaN"),
+        (|t| t.max_fp32_iterations = 0, "max_fp32_iterations"),
     ];
     for (set, key) in cases {
         let mut config = common::chain("h2o.xyz");

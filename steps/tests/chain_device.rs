@@ -493,8 +493,9 @@ fn waters_b_matches_pyscf() {
 /// mixed run's first `0 < k < iterations` turns are fp32, so the switch
 /// comes before convergence, and its energy is the fp64 run's within the
 /// run's own `[scf] energy_tolerance`, both converged on fp64 passes to it.
-/// The fp32 and fp64 iteration counts are printed.
-fn mixed_against_fp64(xyz: &str, bar: f64) {
+/// The fp32 and fp64 iteration counts are printed, and the fp32 count and
+/// `[scf] max_fp32_iterations` returned.
+fn mixed_against_fp64(xyz: &str, bar: f64) -> (usize, usize) {
     let plain = converged(common::chain(xyz));
     let (e64, n64) = energy(&plain);
     let fp32_alone = plain.plan.output(ScfStep).fp32_iterations();
@@ -509,7 +510,7 @@ fn mixed_against_fp64(xyz: &str, bar: f64) {
     config.eri.as_mut().unwrap().fp32_copy = true;
     let scf_table = config.scf.as_mut().unwrap();
     scf_table.fp32_until = bar;
-    let tolerance = scf_table.energy_tolerance;
+    let (tolerance, cap) = (scf_table.energy_tolerance, scf_table.max_fp32_iterations);
     let mixed = converged(config);
     let (e, n) = energy(&mixed);
     let fp32 = mixed.plan.output(ScfStep).fp32_iterations();
@@ -524,23 +525,27 @@ fn mixed_against_fp64(xyz: &str, bar: f64) {
         (e - e64).abs() < tolerance,
         "{xyz}: {e} against the fp64 run's {e64}"
     );
+    (fp32, cap)
 }
 
 /// The mixed loop on water at the default bar, 1e-3, which its fp32
 /// residual crosses (`docs/programming_model.md`, "The MainBus and its
-/// steps"): [`mixed_against_fp64`].
+/// steps"), so the bar switches before `[scf] max_fp32_iterations`:
+/// [`mixed_against_fp64`].
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_mixed_loop_gives_the_fp64_loops_energy() {
-    mixed_against_fp64(WATER.0, 1e-3);
+    let (fp32, cap) = mixed_against_fp64(WATER.0, 1e-3);
+    assert!(fp32 < cap, "{fp32} fp32 turns, the cap {cap}");
 }
 
-/// The stall rule: benzene's fp32 residual stops falling at a few 1e-4,
-/// so a bar of 1e-8 is never reached and the loop switches when its
-/// residual sets no new minimum for three fp32 turns, then converges to
-/// the fp64 loop's energy: [`mixed_against_fp64`].
+/// The cap: benzene's fp32 residual stops falling at a few 1e-4, so a
+/// bar of 1e-8 is never reached and the loop switches after its `[scf]
+/// max_fp32_iterations`-th fp32 turn, the default, then converges to the
+/// fp64 loop's energy: [`mixed_against_fp64`].
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn a_bar_under_the_floor_switches_by_the_stall_rule() {
-    mixed_against_fp64(BENZENE.0, 1e-8);
+fn a_bar_under_the_floor_switches_at_the_cap() {
+    let (fp32, cap) = mixed_against_fp64(BENZENE.0, 1e-8);
+    assert_eq!(fp32, cap, "the switch after the cap's fp32 turn");
 }
