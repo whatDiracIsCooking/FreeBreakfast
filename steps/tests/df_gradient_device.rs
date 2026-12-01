@@ -1,8 +1,9 @@
-//! `EriManager::gradient`, the gradient pass on one card over streamed rows
-//! (tier 4), on a skew water (no symmetry to hide a sign) in cc-pVDZ /
+//! `EriManager::gradient`, the gradient pass (tier 4, and tier 5 on two
+//! devices), on a skew water (no symmetry to hide a sign) in cc-pVDZ /
 //! cc-pVDZ-JKFIT, unscreened (`schwarz_threshold = 0`), at a fixed
 //! `D = 2 C Cᵀ`, `C` a fixed `n_ao × 5` of mixed sign. Each run is a plan
-//! of two steps on one GPU, as the steps run them: one that builds the
+//! of two steps on one GPU, or on every GPU of a list, as the steps run
+//! them: one that builds the
 //! manager's B from the host's metric, and a probe that reads the manager
 //! and calls the pass, or a J/K pass, as a reader does.
 //!
@@ -38,6 +39,15 @@
 //!   rows, its one batch half resident and half streamed), within 1e-11.
 //!   The batches are cut alike, so it is the same arithmetic but for the
 //!   order of the atomic adds, `√N ε` of them.
+//! - **Across GPUs against one** (#2104). The pass over two logical GPUs
+//!   of one card (tier 4), and over two devices, the clique (tier 5),
+//!   against the same plan on one GPU, within 1e-11: streamed (every row
+//!   from the host copy), resident (every row resident, each GPU's share
+//!   on it, B's host copy given back, the case the one-card pass refused),
+//!   and split at the narrowest batches (many batches and fit chunks
+//!   shared out). Each GPU's rows are its own, so it is the same
+//!   arithmetic but for the order of the atomic adds and of the host's
+//!   sums over the GPUs, `√N ε`.
 
 #![allow(
     clippy::disallowed_macros,
@@ -117,7 +127,7 @@ impl Bus for Run {
     }
 }
 
-/// The manager and the metric it is built from, on the card.
+/// The manager and the metric it is built from, on every GPU.
 struct Eri {
     manager: EriManager,
     metric: Vec<DeviceBuf<f64>>,
@@ -155,7 +165,9 @@ impl Step<Run> for EriS {
         lock_eri_and_every_gpu(budget);
         Ok(Eri {
             manager,
-            metric: vec![budget.device(0, q * q)],
+            metric: (0..budget.gpus())
+                .map(|g| budget.device(g, q * q))
+                .collect(),
             staging: Some(budget.pinned(0, q * q)),
         })
     }
@@ -170,8 +182,10 @@ impl Step<Run> for EriS {
         let s = view.shared();
         let mut staging = out.staging.take().expect("the staging is home");
         staging.copy_from_slice(&s.metric);
-        let up = held.gpu(0).stream().upload(&mut out.metric[0], staging)?;
-        out.staging = Some(up.sync()?);
+        for (g, metric) in out.metric.iter_mut().enumerate() {
+            staging = held.gpu(g).stream().upload(metric, staging)?.sync()?;
+        }
+        out.staging = Some(staging);
         out.manager.build(
             &s.dims,
             (&s.basis, &s.aux),
@@ -199,8 +213,8 @@ struct ProbeOutput {
     w: [Vec<f64>; 2],
     jk_width: usize,
     gradient_width: usize,
-    /// gpu0's resident rows, and whether B's host copy was given back
-    /// before the gradient pass.
+    /// Every GPU's resident rows, summed, and whether B's host copy was
+    /// given back before the gradient pass.
     resident: usize,
     given_back: bool,
 }
@@ -231,8 +245,10 @@ impl Step<Run> for Probe {
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<ProbeOutput> {
         let (n, q, n_atom) = (s.dims.n_ao, s.dims.n_aux, s.basis.natoms() as usize);
         let (device, pinned) = EriManager::gradient_scratch(&s.dims, n_atom);
-        budget.scratch(0, Kind::Device, device);
-        budget.scratch(0, Kind::Pinned, pinned);
+        for gpu in 0..budget.gpus() {
+            budget.scratch(gpu, Kind::Device, device);
+            budget.scratch(gpu, Kind::Pinned, pinned);
+        }
         lock_eri_and_every_gpu(budget);
         Ok(ProbeOutput {
             c: budget.device(0, n * N_OCC),
@@ -334,7 +350,7 @@ fn fused_or_split(
 ) -> Status {
     let n = s.dims.n_ao;
     out.given_back = manager.b().is_none();
-    out.resident = manager.resident_rows()[0];
+    out.resident = manager.resident_rows().iter().sum();
     let [three_center, g_k] = &mut out.three_center;
     let [w, w_k] = &mut out.w;
     let exchange = split.then_some((g_k.as_mut_slice(), w_k.as_mut_slice()));
@@ -392,9 +408,19 @@ fn moved(m: &Molecule, at: &[[f64; 3]]) -> Molecule {
     Molecule::new(atoms, m.charge(), m.multiplicity())
 }
 
-/// The plan of `job` on `m` at `mem_per_gpu`, run: the probe's output and
-/// the aux basis.
+/// The plan of `job` on `m` at `mem_per_gpu`, run on GPU 0: the probe's
+/// output and the aux basis.
 fn run(m: &Molecule, mem_per_gpu: Option<u64>, job: Job) -> Result<(Found, BasisSet)> {
+    run_on(&[0], m, mem_per_gpu, job)
+}
+
+/// The same on a GPU on each device of `devices`.
+fn run_on(
+    devices: &[i32],
+    m: &Molecule,
+    mem_per_gpu: Option<u64>,
+    job: Job,
+) -> Result<(Found, BasisSet)> {
     let basis = fb_io_basis::resolve_basis("cc-pvdz")
         .unwrap()
         .primitive_normalized()
@@ -416,7 +442,7 @@ fn run(m: &Molecule, mem_per_gpu: Option<u64>, job: Job) -> Result<(Found, Basis
             metric[r + q * p] = v;
         }
     }
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
+    let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
     let shared = Shared {
         basis,
         aux: aux.clone(),
@@ -426,8 +452,8 @@ fn run(m: &Molecule, mem_per_gpu: Option<u64>, job: Job) -> Result<(Found, Basis
         job,
     };
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, vec![0], false),
-        locks: Locks::new(&[0]),
+        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        locks: Locks::new(devices),
         shared,
         eri: Slot::new(),
         probe: Slot::new(),
@@ -648,4 +674,66 @@ fn the_pass_over_resident_rows_agrees_with_the_streamed_one() {
         println!("{what}: max |resident - streamed| = {off:.2e}");
         assert!(off <= SAME_BAR, "{what}: {got:?} against {want:?}");
     }
+}
+
+/// The pass on a GPU on each of `devices` against the same plan on one
+/// GPU, within 1e-11: streamed, every row resident, and split at the
+/// narrowest batches.
+fn across_gpus_against_one(devices: &[i32]) {
+    let m = water();
+    let basis = fb_io_basis::resolve_basis("cc-pvdz")
+        .unwrap()
+        .primitive_normalized()
+        .place(&m)
+        .unwrap();
+    let aux = fb_io_basis::resolve_aux_basis("cc-pvdz-jkfit")
+        .unwrap()
+        .primitive_normalized()
+        .place(&m)
+        .unwrap();
+    let dims = EriDims::count(&basis, Some(&aux));
+    let q = dims.n_aux;
+    let least = EriManager::least_mem_per_gpu(&dims, 1, 2);
+    for (what, mem, job) in [
+        ("streamed", None, Job::Gradient { split: false }),
+        ("every row resident", None, Job::Resident),
+        (
+            "narrowest split",
+            Some(least),
+            Job::Gradient { split: true },
+        ),
+    ] {
+        let split = job == (Job::Gradient { split: true });
+        let (one, aux) = run(&m, mem, job).unwrap();
+        let (many, _) = run_on(devices, &m, mem, job).unwrap();
+        println!(
+            "{what} on {devices:?}: mem_per_gpu {mem:?}, {} of {q} rows resident, aux batches \
+             of at most {} rows (one GPU {})",
+            many.resident, many.gradient_width, one.gradient_width
+        );
+        if job == Job::Resident {
+            assert_eq!(many.resident, q, "{what}: every GPU's share is resident");
+            assert!(many.given_back, "{what}: B's host copy is given back");
+        }
+        let want = gradient(&one, &aux, split);
+        let got = gradient(&many, &aux, split);
+        let off = worst(&got, &want);
+        println!("{what} on {devices:?}: max |against one GPU| = {off:.2e}");
+        assert!(off <= SAME_BAR, "{what}: {got:?} against {want:?}");
+    }
+}
+
+/// Two logical GPUs of one card against one GPU: each GPU's share of the
+/// rows, of the fit's columns and of the batches, summed on the host.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn two_gpus_of_one_card_give_one_gpus_gradient() {
+    across_gpus_against_one(&[0, 0]);
+}
+
+/// And two devices, a clique.
+#[test]
+#[ignore = "tier 5: needs two GPUs"]
+fn tier5_two_devices_give_one_gpus_gradient() {
+    across_gpus_against_one(&[0, 1]);
 }

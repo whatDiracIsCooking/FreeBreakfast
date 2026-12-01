@@ -21,7 +21,7 @@ use crate::bus::{MainBus, Shared};
 use crate::steps::eri::EriStep;
 use crate::steps::one_electron_gradient::OneElectronGradientStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{GPU0, Report, aux_basis, lock_eri_and_every_gpu, table};
+use crate::steps::{Report, aux_basis, lock_eri_and_every_gpu, table};
 use crate::write::write_json;
 
 /// The `df_gradient` step.
@@ -72,8 +72,8 @@ impl Step<MainBus> for DfGradientStep {
         Placement::AllGpus
     }
 
-    /// [`EriManager::gradient_scratch`]'s bytes on gpu0, at the start of
-    /// each kind's region; the manager's lock and every GPU's, as any
+    /// [`EriManager::gradient_scratch`]'s bytes on every GPU, at the start
+    /// of each kind's region; the manager's lock and every GPU's, as any
     /// reader of the manager; the terms, W and the fitted pairs' store on
     /// the heap.
     ///
@@ -84,8 +84,10 @@ impl Step<MainBus> for DfGradientStep {
         aux_basis::<Self>(shared)?;
         let dims = &shared.dims;
         let (device, pinned) = EriManager::gradient_scratch(&dims.eri, dims.n_atom);
-        budget.scratch(GPU0, Kind::Device, device);
-        budget.scratch(GPU0, Kind::Pinned, pinned);
+        for gpu in 0..budget.gpus() {
+            budget.scratch(gpu, Kind::Device, device);
+            budget.scratch(gpu, Kind::Pinned, pinned);
+        }
         lock_eri_and_every_gpu(budget);
         let (terms, q, n_occ) = (3 * dims.n_atom, dims.eri.n_aux, dims.n_beta);
         Ok(DfGradientOutput {

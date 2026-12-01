@@ -225,7 +225,7 @@ pub struct EriManager {
     /// The densities a pass's buffers are sized for.
     densities: usize,
     /// Each GPU's resident rows of B.
-    resident: Vec<usize>,
+    pub(super) resident: Vec<usize>,
     /// `[eri] schwarz_threshold`: the screen's.
     pub(super) threshold: f64,
     pub(super) l: Vec<DeviceBuf<f64>>,
