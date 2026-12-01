@@ -1,0 +1,17 @@
+# The analytic nuclear gradient of water's closed-shell DF-RHF in cc-pVDZ
+# over cc-pVDZ-JKFIT. Writes scf.json, c.npy and d.npy, as rhf.toml does,
+# then gradient.npy (n_atom x 3, hartree/bohr, the xyz file's atom order)
+# and gradient.json, beside budget.txt and timing.json.
+calculation = "gradient"   # the chain to the SCF, then the gradient; a closed shell only
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required by "gradient"; [eri] and [scf] keep their defaults
+aux_basis = "cc-pvdz-jkfit"
+
+[gradient]             # optional
+terms = true           # default false: gradient.json holds each of the six terms too

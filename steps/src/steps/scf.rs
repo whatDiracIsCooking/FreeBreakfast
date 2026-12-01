@@ -271,6 +271,16 @@ impl ScfOutput {
         &self.d_host
     }
 
+    /// The orbitals on gpu0, `n_ao²` column-major: the host copy's bytes.
+    pub(crate) fn c_device(&self) -> &DeviceBuf<f64> {
+        &self.c
+    }
+
+    /// The density on gpu0, `n_ao²` column-major: the host copy's bytes.
+    pub(crate) fn d_device(&self) -> &DeviceBuf<f64> {
+        &self.d
+    }
+
     /// An open shell's effective Fock matrix on gpu0, `n_ao²`: PySCF's
     /// Roothaan matrix at the densities of the last build, whose
     /// occupation classes are C's columns `[0, n_beta)`, doubly occupied,

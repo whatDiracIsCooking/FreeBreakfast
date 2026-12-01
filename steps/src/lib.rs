@@ -16,7 +16,8 @@
 //!   after execute mode (`budget.txt`, `timing.json`; `overlap.npy` for
 //!   `calculation = "overlap"`, `d.npy` for `"guess"`; with `[scf]`
 //!   `scf.json`, `c.npy` and `d.npy`; with `[localization]`
-//!   `localization.json` and `c_local.npy`).
+//!   `localization.json` and `c_local.npy`; with `[gradient]`
+//!   `gradient.npy` and `gradient.json`).
 //! - The `free-breakfast` binary (`src/main.rs`): `free-breakfast
 //!   <config.toml>`, a config through [`run`] and [`Run::write`].
 //!
@@ -28,8 +29,9 @@
 //! ```
 //!
 //! `scf` reads `overlap` too, and `localization` (with `[localization]`)
-//! reads `overlap` and `scf`. `one_electron_gradient` reads `scf`; no
-//! calculation adds it yet.
+//! reads `overlap` and `scf`. With `[gradient]`, `one_electron_gradient`
+//! reads `scf`, `df_gradient` reads `eri` and `scf`, and `gradient` reads
+//! the two and `scf`.
 //!
 //! | Step | Runs on | Locks | `Output` | Scratch |
 //! |---|---|---|---|---|
@@ -42,6 +44,8 @@
 //! | [`ScfStep`] | every GPU, its loop on gpu0 | the [`EriManager`]'s, every GPU's | C, the orbital energies, D and the energy, on gpu0 and the host | on gpu0: J, K, F, the DIIS ring, syevd's work; the turn's pinned reads |
 //! | [`LocalizationStep`] | gpu0 | gpu0 | `C_local` on the host, `L` before and after, the sweeps | on gpu0, sized by the occupied block: its input, `S C`, the population tensor and U with their pongs, the angles, the tables, G and `C U`; their pinned ends |
 //! | [`OneElectronGradientStep`] | host | none | `Σ D dT`, `Σ D dV`, `−Σ W dS` and the nuclear repulsion's derivative on the host, `n_atom × 3` each | W, `n_ao²`, pinned |
+//! | [`DfGradientStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the pass's three-center term and the metric's weight W on the host, Coulomb's and exchange's apart under `[gradient] terms`; the fitted occupied pairs' store, `n_aux × n_occ²` | on gpu0, [`EriManager::gradient_scratch`]'s: the records, `Wᴷ`, d and the accumulators, each with its host end |
+//! | [`GradientStep`] | host | none | the gradient, `n_atom × 3`, and under `[gradient] terms` its six terms | none |
 //!
 //! The host steps build through `fb-integrals-host` inside
 //! [`Shared::host_pool`], the one pool beside the executor, started in setup
@@ -84,8 +88,8 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan, StepTime};
 
 pub use bus::{
-    BasisTable, Calculation, Config, Dims, EriTable, GuessTable, GuessType, LocalizationMode,
-    LocalizationTable, MainBus, MoleculeTable, ResourcesTable, ScfTable, Shared,
+    BasisTable, Calculation, Config, Dims, EriTable, GradientTable, GuessTable, GuessType,
+    LocalizationMode, LocalizationTable, MainBus, MoleculeTable, ResourcesTable, ScfTable, Shared,
 };
 /// The density-fitted ERI's method code, `eri`'s `Output` and what it is
 /// sized from, in its own crate (`docs/design.md`, "A step's design").
@@ -94,6 +98,7 @@ pub use fb_integrals::df_eri::{
 };
 pub use steps::core_hamiltonian::{CoreHamiltonianOutput, CoreHamiltonianStep};
 pub use steps::eri::EriStep;
+pub use steps::gradient::{DfGradientOutput, DfGradientStep, GradientOutput, GradientStep};
 pub use steps::guess::{GuessOutput, GuessStep};
 pub use steps::localization::{LocalizationOutput, LocalizationStep};
 pub use steps::metric::{MetricOutput, MetricStep};
@@ -106,8 +111,9 @@ pub use steps::scf::{LoopMeter, ScfOutput, ScfStep, StageTimes};
 /// overlap alone and `"guess"` the guess alone; otherwise the one-electron
 /// steps, the guess and the orthogonalizer with `[basis]`, the metric and
 /// the ERI with `[eri]`, the SCF with `[scf]`, the localization with
-/// `[localization]`, the tables `"rhf"` and `"localization"` read filled
-/// in as the config was parsed ([`Calculation`]). A step that reads one
+/// `[localization]`, the three gradient steps with `[gradient]`, the tables
+/// `"rhf"`, `"localization"` and `"gradient"` read filled in as the config
+/// was parsed ([`Calculation`]). A step that reads one
 /// the config leaves out is refused, naming both.
 ///
 /// # Errors
@@ -135,6 +141,11 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
             }
             if config.localization.is_some() {
                 dag.add(LocalizationStep);
+            }
+            if config.gradient.is_some() {
+                dag.add(OneElectronGradientStep)
+                    .add(DfGradientStep)
+                    .add(GradientStep);
             }
         }
     }

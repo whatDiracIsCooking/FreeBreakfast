@@ -124,13 +124,15 @@ stays in its module's crate.
   directory; a compiled-in name is passed on unchanged.
 - **`calculation` picks the steps and the products.** `"overlap"` is the
   overlap alone, `"guess"` the guess alone, `"rhf"` the chain to the SCF,
-  `"localization"` that and the localization; the optional tables it reads
-  are filled at their defaults as the config is parsed, so the rule above
-  still places each step. A table it does not read is refused at the
-  table's line, and `"rhf"` or `"localization"` with no `[eri]` at
-  `calculation`'s, each naming the file (`InvalidConfig`). Setup checks
-  each optional table set, at one point, before anything is allocated: a
-  value of `[guess]`, `[eri]`, `[scf]` or `[localization]` out of range is
+  `"localization"` that and the localization, `"gradient"` that and the
+  gradient ([`gradient.md`](gradient.md), "Config"); the optional tables it
+  reads are filled at their defaults as the config is parsed, so the rule
+  above still places each step. A table it does not read is refused at the
+  table's line, and `"rhf"`, `"localization"` or `"gradient"` with no
+  `[eri]` at `calculation`'s, each naming the file (`InvalidConfig`). Setup
+  checks each optional table set, at one point, before anything is
+  allocated: a value of `[guess]`, `[eri]`, `[scf]` or `[localization]`
+  out of range, or `[gradient]` beside an open shell, is
   refused naming the key, the file and the table's line (`[guess] from`'s,
   at `from`'s). The
   `free-breakfast` binary is `fb-steps`' own: a config through `run`, its

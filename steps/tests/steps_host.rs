@@ -11,7 +11,9 @@
 //! and its refusals naming the file and the line, a localization's budget exact in the
 //! occupied block, the allocation record failing a step that allocates on the plain heap in its
 //! `run`, the `one_electron_gradient` step a host step with W's scratch
-//! alone, refusing an open shell, and the four host steps passing it: each builds its triangle in
+//! alone, refusing an open shell, `calculation = "gradient"`'s plan, its
+//! scratch and its refusals (an open shell, an unknown `[gradient]` key),
+//! and the four host steps passing it: each builds its triangle in
 //! its pinned staging, so no `run` allocates one of its own
 //! (`docs/memory.md`, "The budget"), past 1 MiB from about 360 AOs; and
 //! the parse of amdgpu's fdinfo behind `chain_vram.rs`'s readings.
@@ -31,8 +33,8 @@ use fb_core_gpu::flow::{
 
 use common::fast_tests;
 use fb_steps::{
-    CoreHamiltonianStep, DEFAULT_MEM_PER_GPU, EriStep, GuessStep, MainBus, MetricStep,
-    OneElectronGradientStep, OrthogonalizerStep, OverlapStep, ScfStep, plan,
+    CoreHamiltonianStep, DEFAULT_MEM_PER_GPU, EriManager, EriStep, GradientStep, GuessStep,
+    MainBus, MetricStep, OneElectronGradientStep, OrthogonalizerStep, OverlapStep, ScfStep, plan,
 };
 
 const ALIGN: u64 = 256;
@@ -176,7 +178,7 @@ fn a_run_of_no_gpu_or_no_host_thread_and_a_table_of_no_step_here_are_refused() {
         panic!("a host pool of no thread");
     };
     assert_eq!(error.kind, ErrorKind::InvalidConfig);
-    let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[gradient]\n";
+    let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[hessian]\n";
     let error = fb_steps::Config::parse(text, std::path::Path::new(".")).unwrap_err();
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{}", error.message);
 }
@@ -614,6 +616,104 @@ fn the_one_electron_gradient_is_a_host_step_with_ws_scratch() {
         "{}",
         error.message
     );
+}
+
+/// `calculation = "gradient"` over water at `multiplicity`, with the
+/// TOML `extra` appended, read from a file named `name`.
+fn gradient_config(
+    name: &str,
+    multiplicity: i32,
+    extra: &str,
+) -> (
+    std::path::PathBuf,
+    fb_core::error_handling::Result<fb_steps::Config>,
+) {
+    let charge = i32::from(multiplicity == 2);
+    read_config(
+        name,
+        &format!(
+            "calculation = \"gradient\"\n[molecule]\nxyz = \"@data/h2o.xyz\"\ncharge = {charge}\n\
+             multiplicity = {multiplicity}\n[basis]\nname = \"cc-pvdz\"\n\
+             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{extra}"
+        ),
+    )
+}
+
+/// `calculation = "gradient"`, dry: the chain to the SCF and the three
+/// gradient steps after it, `[scf]` and `[eri]` at the defaults `"rhf"`
+/// gives them, `[gradient]` filled at its own; `df_gradient`'s scratch
+/// the manager's `gradient_scratch` on gpu0, and `gradient` a host step
+/// with none.
+#[test]
+fn the_gradient_calculation_is_the_chain_then_three_steps() {
+    let (_, config) = gradient_config("h2o_gradient.toml", 1, "");
+    let config = config.unwrap();
+    let gradient = config.gradient.as_ref().expect("filled at its defaults");
+    assert!(!gradient.terms);
+    let eri = config.eri.as_ref().unwrap();
+    assert_eq!((eri.mem_per_gpu, eri.ring), (None, 2));
+    assert_eq!(eri.schwarz_threshold, 1e-12);
+    let scf = config.scf.as_ref().expect("filled at its defaults");
+    assert_eq!((scf.max_iterations, scf.commutator_tolerance), (100, 1e-7));
+    let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
+    let steps: Vec<_> = plan.edges().into_iter().map(|(name, _)| name).collect();
+    for step in ["scf", "one_electron_gradient", "df_gradient", "gradient"] {
+        assert!(steps.contains(&step), "{step} in {steps:?}");
+    }
+    assert!(!steps.contains(&"localization"), "{steps:?}");
+    let shared = plan.bus().shared();
+    assert_eq!(
+        <GradientStep as Step<MainBus>>::placement(shared),
+        Placement::Host
+    );
+    plan.budget(&Executor::new(2)).unwrap();
+    let dims = &plan.bus().shared().dims;
+    let (device, pinned) = EriManager::gradient_scratch(&dims.eri, dims.n_atom);
+    let regions = |step: &str| -> Vec<_> {
+        plan.bus()
+            .ledger()
+            .regions()
+            .into_iter()
+            .filter(|r| r.step == step)
+            .map(|r| (r.gpu, r.kind, r.bytes))
+            .collect()
+    };
+    assert_eq!(
+        regions("df_gradient"),
+        [
+            (0, Kind::Device, aligned(device)),
+            (0, Kind::Pinned, aligned(pinned))
+        ]
+    );
+    assert_eq!(regions("gradient"), []);
+}
+
+/// The gradient's refusals, each naming the file and the line: an open
+/// shell `Unsupported` in setup, at `[molecule]`'s spin line, before
+/// anything is allocated, and an unknown `[gradient]` key `InvalidConfig`
+/// as it is read.
+#[test]
+fn an_open_shell_and_an_unknown_gradient_key_are_refused() {
+    let (path, config) = gradient_config("h2o_cation_gradient.toml", 2, "");
+    let Err(error) = MainBus::setup(config.unwrap(), Backing::Dry) else {
+        panic!("an open shell's gradient");
+    };
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
+    let at = format!(
+        "{}:5: [molecule] multiplicity = 2: calculation = \"gradient\" is the closed-shell",
+        path.display()
+    );
+    assert!(error.message.starts_with(&at), "{}", error.message);
+
+    let (path, config) = gradient_config(
+        "h2o_gradient_key.toml",
+        1,
+        "[gradient]\nterms = true\nfused = 1\n",
+    );
+    let error = config.unwrap_err();
+    assert_eq!(error.kind, ErrorKind::InvalidConfig);
+    let at = format!("{}:12: unknown field `fused`", path.display());
+    assert!(error.message.starts_with(&at), "{}", error.message);
 }
 
 /// The localization's scratch at `n` AOs, `n_atom` atoms and blocks of

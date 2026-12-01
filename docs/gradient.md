@@ -184,13 +184,15 @@ why ([`design.md`](design.md), "Where a design lives").
 
 ### Config
 
-`calculation = "gradient"` (#2103) is the chain to the SCF, then the
-gradient. A multiplicity above 1 is refused: the gradient is closed-shell.
-An optional `[gradient]` table has one key, `terms`, false by default,
-which asks for the terms apart. `[scf]` and `[eri]` keep their defaults:
-nothing in them depends on `calculation`. Each refusal, a multiplicity
-above 1 and an unknown `[gradient]` key, has a host case.
-`examples/gradient.toml` runs it on water.
+`calculation = "gradient"` (#2103, built) is the chain to the SCF, then
+the gradient. A multiplicity above 1 is refused in setup, `Unsupported`
+at `[molecule]`'s spin line: the gradient is closed-shell. An optional
+`[gradient]` table has one key, `terms`, false by default, which asks for
+the terms apart: the pass split, and the six terms written. `[scf]` and
+`[eri]` keep their defaults: nothing in them depends on `calculation`.
+Each refusal, a multiplicity above 1 and an unknown `[gradient]` key, has
+a host case (`steps/tests/steps_host.rs`). `examples/gradient.toml` runs
+it on water.
 
 ### Steps
 
@@ -200,9 +202,14 @@ Three steps of `fb-steps`, after the SCF:
   closed-shell SCF, `Σ D dT`, `Σ D dV`, `−Σ W dS` and the nuclear
   repulsion's derivative, each `n_atom × 3`, on the host pool. It takes no
   lock, so the executor runs it beside the device work.
-- **`df_gradient`** (#2103): the manager's gradient pass at D and C_occ.
-- **`gradient`** (#2103): `Σ W d(P|Q)` on the host at the pass's W, the
-  sum of the terms, and the product.
+- **`df_gradient`** (#2103, built): the manager's gradient pass at the
+  SCF's D and C_occ on gpu0, one exchange factor of scale −1, under the
+  manager's lock and every GPU's; its scratch `gradient_scratch`'s bytes
+  on gpu0, and the fitted pairs' store, W and the three-center terms
+  heap slabs of its `Output`.
+- **`gradient`** (#2103, built), a host step with no lock and no scratch:
+  `Σ W d(P|Q)` in the host pool at each W of the pass, the six terms, and
+  their sum. Both are `steps/src/steps/gradient.rs`.
 
 ### The manager's call
 
@@ -255,9 +262,11 @@ at its bars, 1e-8 a term and 1e-9 the sum over atoms
 
 `Run::write` writes `gradient.npy`, `n_atom × 3` float64 in hartree/bohr
 in the xyz file's atom order, and `gradient.json`: the per-axis sum over
-atoms, the largest and RMS components, the SCF's final commutator, and
-each term under `terms = true` (#2103). `steps/tests/examples.rs` runs
-`examples/gradient.toml` and finds both.
+atoms (`sum_over_atoms`), the largest and RMS components (`max_abs`,
+`rms`), the SCF's final commutator (`residual`), and each term under
+`terms = true` (`terms`, by PySCF's names: `kinetic`, `potential`,
+`overlap`, `coulomb`, `exchange`, `nuclear_repulsion`) (#2103, built).
+`steps/tests/examples.rs` runs `examples/gradient.toml` and finds both.
 
 ### Where the code goes
 
@@ -267,7 +276,7 @@ each term under `terms = true` (#2103). `steps/tests/examples.rs` runs
 | The `ssgeri3<la, lb, lP>` units, `la <= lb <= 3`, `lP <= 6`, 70 classes in the low-stack forms `tools/emit/lowstack.py` picks, emitted by `tools/emit/df_gradient_kernels.py` and committed | `integrals/kernels/`, built into the kernel library for CUDA and HIP | #2098 |
 | One C entry point launching a class over its cells, its declaration, and the safe binding with the lengths the call trusts as `#[requires]`; the bra records are `mmd_records`' | `integrals/kernels/` and `fb-integrals-sys` (its device cases in `fb-integrals`' `tests/three_center_gradient.rs`) | #2099 |
 | The gradient pass | `fb-integrals`, `integrals/gpu/src/df_eri/gradient.rs`; its device cases `steps/tests/df_gradient_device.rs` | #2101, #2102, #2104 |
-| The three steps, the config, the products, the example | `fb-steps` (`steps/src/steps/`, `bus.rs`, `write.rs`), `examples/gradient.toml` | #2100, #2103 |
+| The three steps, the config, the products, the example | `fb-steps` (`steps/src/steps/one_electron_gradient.rs` and `gradient.rs`, `bus.rs`), `examples/gradient.toml`; its device cases `steps/tests/one_electron_gradient_device.rs` and `gradient_device.rs` | #2100, #2103 |
 
 The dipole and quadrupole gradients of `experimental/one_electron_gradients`
 are not ported, and that crate stays. `experimental/rhf_gradient` is

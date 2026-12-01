@@ -22,6 +22,7 @@ use fb_molecule::Molecule;
 use serde::Deserialize;
 
 use crate::steps::core_hamiltonian::CoreHamiltonianOutput;
+use crate::steps::gradient::{DfGradientOutput, GradientOutput};
 use crate::steps::guess::GuessOutput;
 use crate::steps::localization::LocalizationOutput;
 use crate::steps::metric::MetricOutput;
@@ -63,6 +64,8 @@ pub struct Config {
     /// The occupied orbitals' localization; absent, no `localization`
     /// step.
     pub localization: Option<LocalizationTable>,
+    /// The closed-shell DF-RHF gradient; absent, no gradient steps.
+    pub gradient: Option<GradientTable>,
     /// GPUs, threads and caps.
     #[serde(default)]
     pub resources: ResourcesTable,
@@ -144,6 +147,7 @@ impl MoleculeTable {
 /// | `"guess"` | guess | `[guess]` | `d.npy` |
 /// | `"rhf"` | the chain to the SCF | `[guess]`, `[eri]` (required), `[scf]` | `scf.json`, `c.npy`, `d.npy` |
 /// | `"localization"` | the chain to the SCF, and the localization | `[guess]`, `[eri]` (required), `[scf]`, `[localization]` | the SCF's, `localization.json`, `c_local.npy` |
+/// | `"gradient"` | the chain to the SCF, and the gradient | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]` | the SCF's, `gradient.npy`, `gradient.json` |
 ///
 /// An optional table it reads is at its defaults when absent. Parsing
 /// refuses, `InvalidConfig`, naming the file and the line: a table it
@@ -177,6 +181,9 @@ pub enum Calculation {
     /// `"localization"`: that SCF, then the Pipek-Mezey localization of its
     /// occupied orbitals.
     Localization,
+    /// `"gradient"`: that SCF, closed-shell, then its analytic nuclear
+    /// gradient ([`GradientTable`]).
+    Gradient,
 }
 
 impl Calculation {
@@ -187,6 +194,7 @@ impl Calculation {
             Calculation::Guess => ("guess", &["guess"]),
             Calculation::Rhf => ("rhf", &["guess", "eri", "scf"]),
             Calculation::Localization => ("localization", &["guess", "eri", "scf", "localization"]),
+            Calculation::Gradient => ("gradient", &["guess", "eri", "scf", "gradient"]),
         }
     }
 }
@@ -197,7 +205,7 @@ impl Calculation {
 /// read, then meets each one it reads and is absent as `absent` says;
 /// setup calls each one's `check`, the one place a table's values are
 /// refused.
-const OPTIONAL_TABLES: [OptionalTable; 4] = [
+const OPTIONAL_TABLES: [OptionalTable; 5] = [
     OptionalTable {
         name: "guess",
         span: |s| s.guess.as_ref().map(toml::Spanned::span),
@@ -234,6 +242,17 @@ const OPTIONAL_TABLES: [OptionalTable; 4] = [
                 .map_or(Ok(()), LocalizationTable::check)
         },
     },
+    OptionalTable {
+        name: "gradient",
+        span: |s| s.gradient.as_ref().map(toml::Spanned::span),
+        at: |c| c.gradient.as_mut().map(|t| &mut t.at),
+        absent: Absent::Default(|c| c.gradient = Some(GradientTable::default())),
+        check: |c, d| {
+            c.gradient
+                .as_ref()
+                .map_or(Ok(()), |_| GradientTable::check(&c.molecule, d))
+        },
+    },
 ];
 
 /// An optional table: its name in the config, its span in the text (none
@@ -268,6 +287,7 @@ struct Spans {
     eri: Option<toml::Spanned<toml::Value>>,
     scf: Option<toml::Spanned<toml::Value>>,
     localization: Option<toml::Spanned<toml::Value>>,
+    gradient: Option<toml::Spanned<toml::Value>>,
 }
 
 /// `[guess]`'s `from`, spanned; every other key ignored.
@@ -635,6 +655,52 @@ pub enum LocalizationMode {
     Ibo,
 }
 
+/// `[gradient]`: the analytic nuclear gradient of the closed-shell
+/// DF-RHF, every key at its default when absent (`docs/gradient.md`,
+/// "Config"). Setup refuses an open shell, `Unsupported` at the line of
+/// `[molecule]`'s spin: the gradient is the closed shell's. An unknown key
+/// is refused as parsing refuses one, naming it and its line.
+///
+/// ```
+/// use std::path::Path;
+/// use fb_steps::Config;
+///
+/// let base = "calculation = \"gradient\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+/// let config = Config::parse(base, Path::new(".")).unwrap();
+/// assert!(!config.gradient.unwrap().terms && config.scf.is_some());
+/// let text = format!("{base}[gradient]\nterms = true\n");
+/// assert!(Config::parse(&text, Path::new(".")).unwrap().gradient.unwrap().terms);
+/// let error = Config::parse(&format!("{base}[gradient]\nfused = true\n"), Path::new("."))
+///     .unwrap_err();
+/// assert!(error.message.starts_with("config:9: unknown field `fused`"), "{}", error.message);
+/// ```
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct GradientTable {
+    /// The terms apart: the gradient pass split into its Coulomb and
+    /// exchange parts, and `gradient.json` holding each of the six terms
+    /// beside their sum. Default false: one fused pass, the sum alone.
+    pub terms: bool,
+    /// Where the table was set, `<file>:<line>`: its own line.
+    #[serde(skip)]
+    at: String,
+}
+
+impl GradientTable {
+    /// Refuse an open shell, `Unsupported` at `[molecule]`'s spin line.
+    fn check(molecule: &MoleculeTable, dims: &Dims) -> Result<()> {
+        if dims.n_alpha != dims.n_beta {
+            return Err(Error::unsupported(format!(
+                "{}: [molecule] multiplicity = {}: calculation = \"gradient\" is the \
+                 closed-shell DF-RHF gradient",
+                molecule.at, molecule.multiplicity
+            )));
+        }
+        Ok(())
+    }
+}
+
 /// `[resources]`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -900,6 +966,8 @@ pub struct MainBus {
     pub(crate) scf: Slot<ScfOutput>,
     pub(crate) localization: Slot<LocalizationOutput>,
     pub(crate) one_electron_gradient: Slot<OneElectronGradientOutput>,
+    pub(crate) df_gradient: Slot<DfGradientOutput>,
+    pub(crate) gradient: Slot<GradientOutput>,
     /// The localization's tests' probe of its sweep body.
     #[cfg(test)]
     pub(crate) localization_probe: Slot<crate::steps::localization::tests::ProbeOutput>,
@@ -923,8 +991,9 @@ impl MainBus {
     ///
     /// # Errors
     /// The readers' refusals; [`MoleculeTable::occupations`]'s; an
-    /// optional table's, [`GuessTable`]'s and a value of `[eri]`, `[scf]`
-    /// or `[localization]` out of range, each at its table's line, before
+    /// optional table's, [`GuessTable`]'s and [`GradientTable`]'s, and a
+    /// value of `[eri]`, `[scf]` or `[localization]` out of range, each at
+    /// its table's line, before
     /// anything is allocated; a config
     /// with no GPU, no thread or no
     /// host thread, or a device the runtime does not see
@@ -1026,6 +1095,8 @@ impl MainBus {
             scf: Slot::new(),
             localization: Slot::new(),
             one_electron_gradient: Slot::new(),
+            df_gradient: Slot::new(),
+            gradient: Slot::new(),
             #[cfg(test)]
             localization_probe: Slot::new(),
         }))
@@ -1057,8 +1128,8 @@ mod tests {
     /// checks it.
     #[test]
     fn every_table_a_calculation_reads_is_an_optional_table() {
-        use Calculation::{Guess, Localization, Overlap, Rhf};
-        for calculation in [Overlap, Guess, Rhf, Localization] {
+        use Calculation::{Gradient, Guess, Localization, Overlap, Rhf};
+        for calculation in [Overlap, Guess, Rhf, Localization, Gradient] {
             let (name, reads) = calculation.row();
             for read in reads {
                 assert!(

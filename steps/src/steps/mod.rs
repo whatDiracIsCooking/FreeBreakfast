@@ -33,6 +33,7 @@ macro_rules! solver_flag {
 pub mod core_hamiltonian;
 mod diis;
 pub mod eri;
+pub mod gradient;
 pub mod guess;
 pub mod localization;
 pub mod metric;
@@ -155,12 +156,14 @@ fn timing_of<S: Report>(plan: &Plan<MainBus>, timing: &mut Value) {
 /// The steps that say something or write something: a step's row here
 /// is all [`Run::report`](crate::Run::report) and
 /// [`Run::write`](crate::Run::write) know of it.
-static REPORTS: [Reporter; 5] = [
+static REPORTS: [Reporter; 7] = [
     Reporter::of::<overlap::OverlapStep>(),
     Reporter::of::<guess::GuessStep>(),
     Reporter::of::<eri::EriStep>(),
     Reporter::of::<scf::ScfStep>(),
     Reporter::of::<localization::LocalizationStep>(),
+    Reporter::of::<gradient::DfGradientStep>(),
+    Reporter::of::<gradient::GradientStep>(),
 ];
 
 /// The rows of [`REPORTS`] of the steps in `plan`, in the DAG's order.
