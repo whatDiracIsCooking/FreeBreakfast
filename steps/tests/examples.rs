@@ -577,6 +577,47 @@ fn the_old_keys_are_unknown() {
     }
 }
 
+/// `log_level` is the run's verbosity: a level it does not have is refused
+/// as it is read, naming the key, its value, the file and the line, and
+/// the levels it takes.
+#[test]
+fn an_unknown_log_level_is_refused() {
+    refused_on_reading(
+        "refused_log_level",
+        "calculation = \"overlap\"\nlog_level = \"verbose\"\n[molecule]\nxyz = \"water.xyz\"\n\
+         [basis]\nname = \"sto-3g\"\n",
+        &[
+            "config.toml:2: log_level = \"verbose\" is not a level: \"trace\", \"debug\"",
+            "\"off\"",
+        ],
+    );
+}
+
+/// `log_level = "trace"` reaches the run: each scope writes its line as it
+/// drops (`docs/diagnostics.md`, "Scopes"), the Hessian's response
+/// batch and each batch's CPHF among them, in STO-3G for speed.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_trace_run_writes_each_scope_as_it_drops() {
+    let cwd = workdir("trace_scopes");
+    std::fs::copy(example("water.xyz"), cwd.join("water.xyz")).unwrap();
+    let path = cwd.join("config.toml");
+    std::fs::write(
+        &path,
+        "calculation = \"hessian\"\nlog_level = \"trace\"\n[molecule]\nxyz = \"water.xyz\"\n\
+         [basis]\nname = \"sto-3g\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n",
+    )
+    .unwrap();
+    let out = free_breakfast(&cwd, &path);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "exits 0");
+    assert!(stdout.contains("completed: 0 errors"), "{stdout}");
+    for scope in ["batch", "cphf", "response"] {
+        let line = format!("step 'hessian_response': scope '{scope}' closed after ");
+        assert!(stdout.contains(&line), "'{line}' is written: {stdout}");
+    }
+}
+
 /// The usage line, `src/main.rs`'s `USAGE`: the whole command line.
 const USAGE: &str = "usage: free-breakfast <config.toml> [--output DIR] [--budget-only]";
 

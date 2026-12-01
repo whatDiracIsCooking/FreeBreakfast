@@ -205,6 +205,17 @@ A scope's level decides what is written and never what is recorded: the
 step-end line of each row is at its level, a line per drop at `trace`, and
 `timing.json` holds every row at every level.
 
+**The run's level is a key of its config.** `log_level`, at the top of the
+config beside `calculation`, takes the table's six levels or `"off"`, and
+is `"info"` when absent; any other value is refused as the config is read,
+naming the key, the file and the line (`InvalidConfig`). The binary sets
+it as the config is read, before setup and before any step, so a trace
+run is `log_level = "trace"` and nothing else: no flag and no environment
+variable sets it, since the config is the full record of a run
+([`programming_model.md`](programming_model.md), "The MainBus and its
+steps"). A line written before the config is read, its own refusal
+included, is at `info`.
+
 The rules that go with the table:
 
 - **Log an error once, where it is handled, not at every layer it passes

@@ -27,8 +27,9 @@
 //! That is the whole command line: every option of a calculation is a key
 //! of the config (`[resources] devices` and `host_task_threads`, `[eri]
 //! mem_per_gpu` in bytes, `[scf] stage_sync`, ...), so the config is the
-//! full record of a run. Any other argument, a second path or an unknown
-//! flag, is refused with the usage line (`InvalidConfig`).
+//! full record of a run, its verbosity included (`log_level`, set as the
+//! config is read, before setup). Any other argument, a second path or an
+//! unknown flag, is refused with the usage line (`InvalidConfig`).
 
 #![forbid(unsafe_code)]
 
@@ -71,6 +72,8 @@ const USAGE: &str = "usage: free-breakfast <config.toml> [--output DIR] [--budge
 fn go() -> Status {
     let args = args().ok_or_else(|| Error::config(USAGE))?;
     let config = Config::read(Path::new(&args.path))?;
+    // The config's level, before setup and any step.
+    log::set_level(config.log_level);
     let backing = if args.budget_only {
         // A dry budget: on the cards where the runtime sees one.
         if fb_core_gpu::device::device_count().is_ok_and(|n| n > 0) {

@@ -15,6 +15,7 @@ use std::sync::Arc;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::error_handling::{Error, Result};
+use fb_core::log::LogLevel;
 use fb_core_gpu::budget::{Backing, Budget, Caps, Ledger};
 use fb_core_gpu::flow::{Bus, Locks, Slot};
 use fb_integrals::df_eri::{EriDims, EriManager};
@@ -54,6 +55,33 @@ pub struct Config {
     /// The calculation, the steps of its DAG and the products the run
     /// writes ([`Calculation`]); absent, the tables present pick the steps.
     pub calculation: Option<Calculation>,
+    /// `log_level`, the least level a line is written at
+    /// (`docs/diagnostics.md`, "Levels"): `"trace"`, `"debug"`, `"info"`,
+    /// `"warn"`, `"error"`, `"critical"` or `"off"`; default `"info"`. The
+    /// `free-breakfast` binary sets it as the config is read, before setup
+    /// and any step: at `"trace"` a scope writes a line as it drops, and
+    /// each step's tree of scopes is written down to the level. Another
+    /// value is refused, `config:<line>: log_level = "..." is not a level`.
+    ///
+    /// ```
+    /// use std::path::Path;
+    /// use fb_core::log::LogLevel;
+    /// use fb_steps::Config;
+    ///
+    /// let base = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
+    /// assert_eq!(Config::parse(base, Path::new(".")).unwrap().log_level, LogLevel::Info);
+    /// let text = format!("log_level = \"trace\"\n{base}");
+    /// assert_eq!(Config::parse(&text, Path::new(".")).unwrap().log_level, LogLevel::Trace);
+    /// let error = Config::parse(&format!("log_level = \"verbose\"\n{base}"), Path::new("."))
+    ///     .unwrap_err();
+    /// assert!(
+    ///     error.message.starts_with("config:1: log_level = \"verbose\" is not a level"),
+    ///     "{}",
+    ///     error.message
+    /// );
+    /// ```
+    #[serde(default = "default_log_level", deserialize_with = "log_level")]
+    pub log_level: LogLevel,
     /// The geometry.
     pub molecule: MoleculeTable,
     /// The orbital basis.
@@ -75,6 +103,39 @@ pub struct Config {
     /// GPUs, threads and caps.
     #[serde(default)]
     pub resources: ResourcesTable,
+}
+
+/// `log_level`'s default: what someone running a calculation wants to see.
+fn default_log_level() -> LogLevel {
+    LogLevel::Info
+}
+
+/// `log_level`'s values, each [`LogLevel`] by its name in the config.
+const LOG_LEVELS: [(&str, LogLevel); 7] = [
+    ("trace", LogLevel::Trace),
+    ("debug", LogLevel::Debug),
+    ("info", LogLevel::Info),
+    ("warn", LogLevel::Warn),
+    ("error", LogLevel::Error),
+    ("critical", LogLevel::Critical),
+    ("off", LogLevel::Off),
+];
+
+/// `log_level`'s value, one of [`LOG_LEVELS`]' names; another is refused
+/// naming the key and the levels.
+fn log_level<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<LogLevel, D::Error> {
+    let name = String::deserialize(d)?;
+    LOG_LEVELS
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|&(_, level)| level)
+        .ok_or_else(|| {
+            let names: Vec<String> = LOG_LEVELS.iter().map(|(n, _)| format!("\"{n}\"")).collect();
+            serde::de::Error::custom(format!(
+                "log_level = \"{name}\" is not a level: {}",
+                names.join(", ")
+            ))
+        })
 }
 
 /// `[molecule]`: the geometry, its net charge and its spin multiplicity.
