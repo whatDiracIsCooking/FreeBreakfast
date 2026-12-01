@@ -20,7 +20,11 @@
 //! (`tests/data/df_rohf.json`, `rohf_device.rs`'s), and its orbital
 //! energies at `rohf_device.rs`'s 1e-6 hartree. The localization's
 //! functional is held to PySCF's by `localization_device.rs`; here its
-//! products are read back and its SCF energy held to the DF-RHF's bar.
+//! products are read back and its SCF energy held to the DF-RHF's bar. The
+//! gradient is held to PySCF's by `gradient_device.rs`; here its products
+//! are read back, its SCF energy held to the DF-RHF's bar, and
+//! `gradient.npy` to `gradient.json`'s terms summed, bitwise apart from
+//! the sum's reassociation, at 1e-12 hartree/bohr.
 
 mod common;
 
@@ -40,12 +44,13 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 7] = [
+const EXAMPLES: [&str; 8] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
     "rohf.toml",
     "localization.toml",
+    "gradient.toml",
     "resources.toml",
     "two_gpus.toml",
 ];
@@ -264,6 +269,48 @@ fn localization_example() {
     assert!((1..=64).contains(&sweeps), "{text}");
     let c_local = fb_io_npy::read_npy(&dir.join("c_local.npy")).unwrap();
     assert_eq!(c_local.shape, [24, 5], "water's AOs by its occupied");
+}
+
+/// The gradient example: the SCF's products at the DF-RHF's bar, then
+/// `gradient.npy`, water's three atoms by three axes, the sum of
+/// `gradient.json`'s six terms, its per-axis sum over the atoms and
+/// largest component the file's own, and the commutator the SCF's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn gradient_example() {
+    let dir = ran("example_gradient", &example("gradient.toml"));
+    let scf = energy_at_bar(&dir, WATER_ENERGY);
+    let g = fb_io_npy::read_npy(&dir.join("gradient.npy")).unwrap();
+    assert_eq!(g.shape, [3, 3], "water's atoms by the axes");
+    let text = std::fs::read_to_string(dir.join("gradient.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("gradient.json parses");
+    let rows = |v: &serde_json::Value| -> Vec<f64> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|r| r.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()))
+            .collect()
+    };
+    let terms = json["terms"].as_object().expect("terms = true writes them");
+    assert_eq!(terms.len(), 6, "{text}");
+    // `.npy` is Fortran order: atom a's axis k at a + 3 k.
+    let at = |a: usize, k: usize| g.data[a + 3 * k];
+    let mut summed = [0.0; 9];
+    for term in terms.values() {
+        for (s, v) in summed.iter_mut().zip(rows(term)) {
+            *s += v;
+        }
+    }
+    let worst = (0..9).fold(0.0_f64, |m, i| m.max((summed[i] - at(i / 3, i % 3)).abs()));
+    println!("gradient.json: {text}; max |Σ terms - gradient.npy| = {worst:e}");
+    assert!(worst <= 1e-12, "{worst:e}");
+    for k in 0..3 {
+        let sum = json["sum_over_atoms"][k].as_f64().unwrap();
+        assert_eq!(sum, (0..3).map(|a| at(a, k)).sum::<f64>(), "axis {k}");
+    }
+    assert_eq!(json["max_abs"].as_f64().unwrap(), max_abs(&g.data));
+    assert!(json["max_abs"].as_f64().unwrap() > 1e-3, "{text}");
+    assert_eq!(json["residual"], scf["residual"]);
 }
 
 /// The two-GPU example: the DF-RHF over devices 0 and 1 at the one-GPU
