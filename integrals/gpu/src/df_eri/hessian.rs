@@ -4,6 +4,7 @@
 //! (`docs/hessian.md`, "The passes", items 1 and 2).
 
 use std::ops::Range;
+use std::sync::{Mutex, PoisonError};
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
@@ -18,6 +19,7 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::flow::{Held, fan_out};
 
+use super::fragments::broadcast;
 use super::gradient::{
     ExchangeFactor, Kernel, Plan, copies_of, copy_out, inputs, records, three_center,
 };
@@ -46,7 +48,7 @@ pub struct HessianInto<'a> {
     /// again at `ssgeri3`, over the same cells. It is what the explicit
     /// term is the derivative of at fixed Γ.
     pub gradient: Option<&'a mut [f64]>,
-    /// The cross terms over the fit, on gpu0 alone: given `M¹` on gpu0,
+    /// The cross terms over the fit: given `M¹` on gpu0,
     /// `3 n_aux²`, `∂(P|Q)/∂A_k` with A the centre of P at
     /// `k n_aux² + P + n_aux Q` (`fb_integrals_host`'s
     /// `metric_derivative_into`), Coulomb's `g^xᵀ M⁻¹ g^y` and exchange's
@@ -58,8 +60,8 @@ pub struct HessianInto<'a> {
 /// The explicit pass's resident scratch on each GPU, in the caller's
 /// lease: the records the build's scratch holds (`scratch_layout`), then D
 /// (read on gpu0 alone), d, the accumulators, the Hessian's two terms and
-/// the gradient's two, and the cross terms' two Gram blocks (gpu0's
-/// alone), each but D with its host end.
+/// the gradient's two, and the cross terms' two Gram blocks, each but D
+/// with its host end.
 struct HessianScratch {
     base: ScratchLayout,
     dm: Span<f64>,
@@ -179,7 +181,8 @@ impl EriManager {
     /// [`Self::new`] as its `least`, so the ERI buffer and its staging hold
     /// them. Two slots, or one for a molecule of one atom, are the least a
     /// call runs with (two batches of one atom); `n_atom` slots take every
-    /// atom's block in one walk.
+    /// atom's block in one walk. It holds them on any number of GPUs: with
+    /// room for C and `M¹`, which a GPU past gpu0 holds copies of.
     #[must_use]
     pub fn hessian_least(
         dims: &EriDims,
@@ -235,8 +238,8 @@ impl EriManager {
     ///    `ssgeri3`.
     /// 2. **The sums.** Every GPU's accumulators come down and are summed
     ///    on the host in GPU order.
-    /// 3. **The cross terms**, with `into.cross`, on gpu0 (`docs/hessian.md`,
-    ///    "The passes", item 2): Gram matrices of `r^x = L⁻¹ R^x`, each
+    /// 3. **The cross terms**, with `into.cross` (`docs/hessian.md`, "The
+    ///    passes", item 2): Gram matrices of `r^x = L⁻¹ R^x`, each
     ///    `n_aux × n_occ²`, and of `t^x = L⁻¹ g^x = 2 Σ_i r^x_ii`, with
     ///    `R^x_ij = T^x_ij − M^x c_ij` and `T^x_ij = C_iᵀ (∂(mn|P)/∂x) C_j`.
     ///    An **atom block** is r and t for the three coordinates of one
@@ -252,6 +255,10 @@ impl EriManager {
     ///    batches of slots, at the least one atom each, and each pair of
     ///    batches walks again for the second. [`Self::hessian_least`] is
     ///    the `least` a plan hands [`Self::new`] for a number of slots.
+    ///    The pairs of batches are independent, so every GPU takes its
+    ///    share of them, in order, building against its own L, with C and
+    ///    `M¹` crossing from gpu0 through the host on several GPUs; each
+    ///    element of a term is one pair's, added on the host.
     ///
     /// The cross terms read the manager's L and the pairs, not B; with the
     /// three-center term `Σ Γ d²(mn|P)` and the host's `Σ W d²(P|Q)` at
@@ -265,8 +272,7 @@ impl EriManager {
     /// A launch's, a copy's or the library's failure. `Unsupported` when no
     /// batch of one aux shell fits the ERI buffer, or with `into.cross`
     /// when it holds no two slots (one for one atom): raise `[eri]
-    /// mem_per_gpu`. `Unsupported` with `into.cross` on more than one GPU,
-    /// before anything runs: the cross terms run on gpu0 alone.
+    /// mem_per_gpu`.
     ///
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
@@ -328,11 +334,6 @@ impl EriManager {
             .expect("the manager's state is reached under the manager's lock alone");
         let mut gpus = held.all_gpus();
         let n_gpus = gpus.len();
-        if into.cross.is_some() && n_gpus > 1 {
-            return Err(Error::unsupported(
-                "the Hessian's cross terms run on one GPU: spanning every GPU is not built",
-            ));
-        }
 
         // The records on every GPU, and the accumulators zeroed.
         let threshold = self.threshold;
@@ -386,7 +387,7 @@ impl EriManager {
         })?;
         drop(p);
 
-        // The cross terms on gpu0, the one GPU.
+        // The cross terms, every GPU over its share of the pairs of batches.
         let HessianInto {
             three_center,
             exchange: apart,
@@ -397,8 +398,8 @@ impl EriManager {
             cross_terms(
                 d,
                 bases,
-                (&mut *gpus[GPU0], &mut state[GPU0], &self.l[GPU0]),
-                &mut ons[GPU0],
+                (&mut gpus, &mut state, &self.l),
+                &mut ons,
                 (c, o),
                 pairs,
                 m1,
@@ -513,8 +514,9 @@ fn explicit(
 /// (`n_aux n_occ²`, as the host's), one aux atom's X (`3 n_ao² nb`), its
 /// half-transforms W and V (`n_ao nb n_occ` each), the cells of the largest
 /// launch, then the slots, each an atom block's r (`3 n_aux n_occ²`), and
-/// their t (`3 n_aux` each). Pinned: the twos, one column of the pairs
-/// (`n_aux n_occ`) and a block's cells.
+/// their t (`3 n_aux` each); on a GPU past gpu0, its copies of C and M¹.
+/// Pinned: the twos, one column of the pairs (`n_aux n_occ`), a block's
+/// cells, and the host end of C and M¹ crossing from gpu0.
 struct CrossLayout {
     r: Regions,
     p: Regions,
@@ -526,9 +528,12 @@ struct CrossLayout {
     cells: usize,
     blocks: usize,
     t: usize,
+    cc: usize,
+    m1: usize,
     h_twos: usize,
     h_pairs: usize,
     h_cells: usize,
+    h_x: usize,
 }
 
 fn cross_layout(
@@ -547,9 +552,12 @@ fn cross_layout(
         cells: r.add::<i32>(CELL_FIELDS * cells),
         blocks: r.add::<f64>(slots * 3 * q * oo),
         t: r.add::<f64>(slots * 3 * q),
+        cc: r.add::<f64>(n * n_occ),
+        m1: r.add::<f64>(3 * q * q),
         h_twos: p.add::<f64>(n_occ),
         h_pairs: p.add::<f64>(q * n_occ),
         h_cells: p.add::<u8>(h_cells),
+        h_x: p.add::<f64>((n * n_occ).max(3 * q * q)),
         r,
         p,
     }
@@ -594,30 +602,26 @@ fn cross_batches(
     }
 }
 
-/// The cross terms on gpu0 ([`EriManager::hessian`]'s step 3), into
-/// `[coulomb, exchange]` on the host, each zeroed first: the pairs and
-/// twos up, then for each batch A of atoms its blocks built and its Gram
-/// blocks with itself, and with each earlier batch B, B's blocks built
-/// again in the second batch's slots.
+/// The cross terms ([`EriManager::hessian`]'s step 3), into `[coulomb,
+/// exchange]` on the host, each zeroed first: the batches cut from gpu0's
+/// ERI buffer, on several GPUs C and M¹ to the others through the host,
+/// then every GPU over its share of the pairs of batches ([`cross_pairs`]).
 #[allow(clippy::too_many_arguments, reason = "the cross terms' inputs")]
-#[allow(clippy::too_many_lines, reason = "the walk, step for step")]
 fn cross_terms(
     d: &EriDims,
     (basis, aux): (&BasisSet, &BasisSet),
-    (gpu, st, l_fac): (&mut GpuResources, &mut GpuState, &DeviceBuf<f64>),
-    on: &mut OnGpu<'_>,
+    (gpus, state, ls): (&mut [&mut GpuResources], &mut [GpuState], &[DeviceBuf<f64>]),
+    ons: &mut [OnGpu<'_>],
     (c, o): (Part<'_, f64>, usize),
     pairs: &[f64],
     m1: Part<'_, f64>,
     [coulomb, exchange]: [&mut [f64]; 2],
 ) -> Status {
-    let (n, q) = (d.n_ao, d.n_aux);
-    let (n2, oo, n_atom) = (n * n, o * o, basis.natoms() as usize);
-    let n3 = 3 * n_atom;
-    let kept = kept_pairs(d, basis, &on.bra);
+    let (q, n_atom) = (d.n_aux, basis.natoms() as usize);
+    let kept = kept_pairs(d, basis, &ons[GPU0].bra);
     let n_kept: Vec<usize> = kept.iter().map(Vec::len).collect();
     let sizes = block_sizes(aux, &n_kept);
-    let room = (st.buf.len(), st.pinned.len());
+    let room = (state[GPU0].buf.len(), state[GPU0].pinned.len());
     let Some((per_batch, slots)) = cross_batches(d, (o, sizes), room, n_atom) else {
         return Err(Error::unsupported(
             "[eri] mem_per_gpu: no two atom blocks of the Hessian's cross terms fit the ERI \
@@ -625,8 +629,113 @@ fn cross_terms(
         ));
     };
     let l = cross_layout(d, (o, slots, sizes.0), (sizes.1, sizes.2));
+    if gpus.len() > 1 {
+        for (gpu, st) in gpus.iter().zip(state.iter()) {
+            st.ring[0].fork_from(gpu.stream())?;
+        }
+        let (n, m) = (d.n_ao * o, 3 * q * q);
+        let (to_c, to_m1) = (l.r.span(l.cc, n), l.r.span(l.m1, m));
+        broadcast(state, &c, &to_c, &l.p.span(l.h_x, n))?;
+        broadcast(state, &m1, &to_m1, &l.p.span(l.h_x, m))?;
+    }
+    // Each pair of batches: A's atoms against B's, B's the same batch or
+    // an earlier one.
+    let mut all = Vec::new();
+    for first_a in (0..n_atom).step_by(per_batch) {
+        all.extend(
+            std::iter::once(first_a)
+                .chain((0..first_a).step_by(per_batch))
+                .map(|b| (first_a, b)),
+        );
+    }
+    coulomb.fill(0.0);
+    exchange.fill(0.0);
+    let into = Mutex::new([coulomb, exchange]);
+    let n_gpus = gpus.len();
+    let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
+        .zip(ls.iter())
+        .zip(ons.iter_mut())
+        .collect();
+    let plan = CrossPlan {
+        l: &l,
+        per_batch,
+        slots,
+        sizes,
+        kept: &kept,
+        n_kept: &n_kept,
+    };
+    fan_out(work, |(((gpu, st), l_fac), on)| {
+        let g = gpu.gpu();
+        let mine = &all[share(all.len(), g, n_gpus)];
+        cross_pairs(
+            d,
+            (basis, aux),
+            (gpu, st, l_fac),
+            on,
+            (c, o),
+            pairs,
+            m1,
+            &plan,
+            mine,
+            &into,
+        )
+    })?;
+    Ok(())
+}
+
+/// What every GPU's share of the cross terms reads of their cut: the
+/// layout, the atoms a batch and the slots carved, [`block_sizes`] and
+/// the kept pairs.
+struct CrossPlan<'p> {
+    l: &'p CrossLayout,
+    per_batch: usize,
+    slots: usize,
+    sizes: (usize, usize, usize),
+    kept: &'p [Vec<[i32; 4]>],
+    n_kept: &'p [usize],
+}
+
+/// One GPU's pairs of batches `mine` (`(first atom of A, first atom of
+/// B)`, B no later than A), its C and M¹ gpu0's or its copies: the pairs
+/// and twos up, then for each pair A's blocks built in the first slots
+/// when they are not there already and B's in the second batch's when it
+/// is not A, and their Gram blocks added into `into` on the host.
+#[allow(clippy::too_many_arguments, reason = "the cross terms' inputs")]
+#[allow(clippy::too_many_lines, reason = "the walk, step for step")]
+fn cross_pairs(
+    d: &EriDims,
+    (basis, aux): (&BasisSet, &BasisSet),
+    (gpu, st, l_fac): (&mut GpuResources, &mut GpuState, &DeviceBuf<f64>),
+    on: &mut OnGpu<'_>,
+    (c, o): (Part<'_, f64>, usize),
+    pairs: &[f64],
+    m1: Part<'_, f64>,
+    plan: &CrossPlan<'_>,
+    mine: &[(usize, usize)],
+    into: &Mutex<[&mut [f64]; 2]>,
+) -> Status {
+    let (n, q) = (d.n_ao, d.n_aux);
+    let (n2, oo, n_atom) = (n * n, o * o, basis.natoms() as usize);
+    let n3 = 3 * n_atom;
+    let CrossPlan {
+        l,
+        per_batch,
+        slots,
+        sizes,
+        kept,
+        n_kept,
+    } = *plan;
     let ring: &ForkStream = &st.ring[0];
     let (buf, pinned) = (&mut st.buf, &mut st.pinned);
+    let (cc, m1c) = (
+        buf.tenant(&l.r.span::<f64>(l.cc, n * o)),
+        buf.tenant(&l.r.span::<f64>(l.m1, 3 * q * q)),
+    );
+    let (c, m1) = if gpu.gpu() == GPU0 {
+        (c, m1)
+    } else {
+        (part(&cc, 0, n * o), part(&m1c, 0, 3 * q * q))
+    };
     let mut twos = buf.tenant(&l.r.span::<f64>(l.twos, o));
     let mut cf = buf.tenant(&l.r.span::<f64>(l.cf, q * oo));
     let mut x = buf.tenant(&l.r.span::<f64>(l.x, 3 * n2 * sizes.0));
@@ -643,8 +752,6 @@ fn cross_terms(
     );
     let (ni, qi, oi, ooi) = (n as i32, q as i32, o as i32, oo as i32);
     let (nbo, qo) = (|nb: usize| (nb * o) as i64, (q * o) as i64);
-    coulomb.fill(0.0);
-    exchange.fill(0.0);
 
     // The twos and the pairs up on the ring stream, a column of pairs at a
     // time, behind the GPU's work so far.
@@ -665,17 +772,19 @@ fn cross_terms(
 
     let blocks = atom_blocks(aux);
     let orbital: Vec<Range<usize>> = atom_blocks(basis).into_iter().map(|(_, f)| f).collect();
-    // Each Gram block: batch A's atoms against batch B's, B's built in the
-    // first slots when it is A, else in the second batch's.
-    let mut first_a = 0;
-    while first_a < n_atom {
+    // A's blocks in the first slots, built once for a run of pairs with
+    // the same A; B's in the second batch's when B is not A.
+    let mut built = None;
+    for &(first_a, first_b) in mine {
         let count_a = per_batch.min(n_atom - first_a);
-        for first_b in std::iter::once(first_a).chain((0..first_a).step_by(per_batch)) {
-            let (count_b, slot) = if first_b == first_a {
-                (count_a, 0)
-            } else {
-                (per_batch, per_batch)
-            };
+        let (count_b, slot) = if first_b == first_a {
+            (count_a, 0)
+        } else {
+            (per_batch, per_batch)
+        };
+        let a_too = (built != Some(first_a)).then_some((first_a, count_a, 0));
+        let b_too = (first_b != first_a).then_some((first_b, count_b, slot));
+        for (first_b, count_b, slot) in a_too.into_iter().chain(b_too) {
             // The batch's blocks: T^x over the walk, then − M^x c, L⁻¹,
             // and t = 2 Σ_i r_ii.
             let at = slot * block;
@@ -691,7 +800,7 @@ fn cross_terms(
                 derivative_block(
                     gpu,
                     ring,
-                    (d, aux, &kept, &n_kept),
+                    (d, aux, kept, n_kept),
                     (&on.bra, &on.aux_dev, &on.aux_rec, &on.aux_sph),
                     (shells, funcs),
                     (pinned, &l.p, l.h_cells),
@@ -906,65 +1015,68 @@ fn cross_terms(
                     &mut part_mut(&mut t, (3 * slot + xl) * q, q),
                 )?;
             }
-
-            // The Gram blocks, −2 r_aᵀ r_b and t_aᵀ t_b, down on the ring
-            // stream and added on the host, both orders.
-            let (rows, cols) = (3 * count_a, 3 * count_b);
-            let (ri, ci) = (rows as i32, cols as i32);
-            gpu.gemm(
-                OP_T,
-                OP_N,
-                ri,
-                ci,
-                (q * oo) as i32,
-                -2.0,
-                &part(&r, 0, count_a * block),
-                (q * oo) as i32,
-                &part(&r, at, count_b * block),
-                (q * oo) as i32,
-                0.0,
-                &mut part_mut(&mut on.gram, 0, rows * cols),
-                ri,
-            )?;
-            gpu.gemm(
-                OP_T,
-                OP_N,
-                ri,
-                ci,
-                qi,
-                1.0,
-                &part(&t, 0, rows * q),
-                qi,
-                &part(&t, 3 * slot * q, cols * q),
-                qi,
-                0.0,
-                &mut part_mut(&mut on.gram, rows * cols, rows * cols),
-                ri,
-            )?;
-            ring.fork_from(gpu.stream())?;
-            let h_gram = on.h_gram.take().expect("the Gram blocks' host end is home");
-            let down = ring
-                .stream()
-                .download(h_gram, &part(&on.gram, 0, 2 * rows * cols))?;
-            let h_gram = ring_wait!(down)?;
-            ring.record_join()?;
-            ring.join_into(gpu.stream())?;
-            for col in 0..cols {
-                for row in 0..rows {
-                    let (xa, xb) = (3 * first_a + row, 3 * first_b + col);
-                    let from = row + rows * col;
-                    let (k, j) = (h_gram[from], h_gram[rows * cols + from]);
-                    exchange[xa * n3 + xb] += k;
-                    coulomb[xa * n3 + xb] += j;
-                    if first_a != first_b {
-                        exchange[xb * n3 + xa] += k;
-                        coulomb[xb * n3 + xa] += j;
-                    }
+        }
+        built = Some(first_a);
+        let at = slot * block;
+        // The Gram blocks, −2 r_aᵀ r_b and t_aᵀ t_b, down on the ring
+        // stream and added on the host, both orders.
+        let (rows, cols) = (3 * count_a, 3 * count_b);
+        let (ri, ci) = (rows as i32, cols as i32);
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            ri,
+            ci,
+            (q * oo) as i32,
+            -2.0,
+            &part(&r, 0, count_a * block),
+            (q * oo) as i32,
+            &part(&r, at, count_b * block),
+            (q * oo) as i32,
+            0.0,
+            &mut part_mut(&mut on.gram, 0, rows * cols),
+            ri,
+        )?;
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            ri,
+            ci,
+            qi,
+            1.0,
+            &part(&t, 0, rows * q),
+            qi,
+            &part(&t, 3 * slot * q, cols * q),
+            qi,
+            0.0,
+            &mut part_mut(&mut on.gram, rows * cols, rows * cols),
+            ri,
+        )?;
+        ring.fork_from(gpu.stream())?;
+        let h_gram = on.h_gram.take().expect("the Gram blocks' host end is home");
+        let down = ring
+            .stream()
+            .download(h_gram, &part(&on.gram, 0, 2 * rows * cols))?;
+        let h_gram = ring_wait!(down)?;
+        ring.record_join()?;
+        ring.join_into(gpu.stream())?;
+        let mut terms = into.lock().unwrap_or_else(PoisonError::into_inner);
+        let [coulomb, exchange] = &mut *terms;
+        for col in 0..cols {
+            for row in 0..rows {
+                let (xa, xb) = (3 * first_a + row, 3 * first_b + col);
+                let from = row + rows * col;
+                let (k, j) = (h_gram[from], h_gram[rows * cols + from]);
+                exchange[xa * n3 + xb] += k;
+                coulomb[xa * n3 + xb] += j;
+                if first_a != first_b {
+                    exchange[xb * n3 + xa] += k;
+                    coulomb[xb * n3 + xa] += j;
                 }
             }
-            on.h_gram = Some(h_gram);
         }
-        first_a += count_a;
+        drop(terms);
+        on.h_gram = Some(h_gram);
     }
     Ok(())
 }
