@@ -165,7 +165,11 @@ J comes from γ_Q = 2 tr(Lᵀ X_Q) and K from Y_Q X_Qᵀ and its transpose, at t
    `J^(x) = T^x d + T M⁻¹ (u^x − M^x d)` and exchange's analogue with
    c_ij (notes, section rhf-df), from the same uncontracted derivative
    blocks and B's rows. Its output is carried to the MO block
-   `Cᵀ X C_o` before the next batch.
+   `Cᵀ X C_o` before the next batch. Each atom A's K terms with the
+   derivative on an orbital centre contract over A's own rows of X and
+   Z (`Z_P,ln = Σ_i C_li c_P,in`), the C++ loop's order, so its K costs
+   about `12 n_ao³ n_aux` flops over every coordinate however the atoms
+   are split; a run repeats only the walk's X blocks and B's rows of Z.
 
 The response part's own arithmetic is BLAS on gpu0: the MO carries, B as
 one geam, one dgmm and one axpy over a batch, and the closing products
@@ -449,7 +453,8 @@ the SCF and `df_gradient`. Water is `examples/water.xyz` and benzene is
 | water (3 atoms) | 24 / 116 / 5 | 0.027 s | 0.064 s | 0.004 s | 0.18 s | 0.22 s | 0.001 s | 3 atoms, 9 | 13 / 15 | 0.9 s |
 | benzene (12 atoms) | 114 / 558 / 21 | 0.16 s | 0.098 s | 0.13 s | 1.39 s | 4.04 s | 0.004 s | 12 atoms, 36 | 18 / 20 | 6.3 s |
 | gly5 (38 atoms) | 379 / 1861 / 80 | 6.8 s | 1.8 s | | | not done in 1500 s | | | | killed at 1500 s |
-| gly10 (73 atoms) | 734 / 3606 / 155 | | | | | not run | | | | |
+| gly5 (38 atoms), at b684509d | 379 / 1861 / 80 | | | | not done by the cap | derivative J/K 23.6 s, G and CPHF 833 s | | 38 atoms, 114 | 21 / 23 | killed at 1500 s |
+| gly10 (73 atoms) | 734 / 3606 / 155 | | | | | not run: gly5 does not finish | | | | |
 
 gly5 did not finish within the run's 1500 s cap. The figures in its
 row are from the same chain at `calculation = "gradient"`, 11.1 s
@@ -459,15 +464,30 @@ the cap's SIGTERM skips that. A second gly5 run was profiled with
 85.6 s of it. FP64 DGEMMs took 81.7 s of that, and `ssxeri3` took
 3.6 s. No `ssgeri3`, `ssd2eri3` or J/K-pass kernel ran. So the time was
 `hessian_response`'s derivative J/K walk over the aux atoms, at about
-5 s an aux atom, on a card whose FP64 rate is 1/64 of its FP32. gly10
-was not started (#2185).
+5 s an aux atom, on a card whose FP64 rate is 1/64 of its FP32.
+
+That walk was the [l on A] K term: an `n_ao × n_ao × n_ao n_blk` gemm
+against Z zero-padded outside A's rows, after an `n_ao² n_blk n_occ`
+product, for every aux atom, k and run atom, about 38 times the C++
+loop's work at gly5, where the atom batch is all 38 atoms (one run).
+The second gly5 row is the binary at b684509d (#2185), the same card and
+inputs, its phases from `hessian_response`'s progress lines, which now
+reach the log as they happen. The derivative J/K took 23.6 s. G(D_S^x)
+and the CPHF, 21 sweeps of 114 densities, took 833 s: 36 s a pass,
+which is `build_jk`'s per-density exchange cost (an SCF iteration's
+0.33 s, 114 times) (#2188). The 620 s left before the cap, with
+`df_gradient` at 1.8 s, are by analysis `df_hessian`'s cross terms: six
+slots of 286 MB, so three atoms a batch, 13 batches and 91 pair walks,
+each over all 38 aux atoms' `ssxeri3` blocks (#2187). gly10 was not
+started.
 
 ## Open
 
-- **The wall time at molecule scale** (#2185). gly5 did not finish in
-  1500 s on the RTX 3080, bound by FP64 GEMMs in `hessian_response`'s
-  derivative J/K walk ("What a run measured"). Its rows and gly10's
-  wait for that.
+- **The wall time at molecule scale.** gly5 does not finish in 1500 s
+  on the RTX 3080 ("What a run measured"): the CPHF's passes take 833 s
+  (#2188), and `df_hessian`'s cross terms walk every aux atom again for
+  each of 91 pairs of atom batches (#2187). Its rows and gly10's wait
+  for those.
 - **The response pass's width** (#2182). k densities narrow the aux
   batch within a fixed buffer, and where the best trade lies is not yet
   timed; k is one atom batch's `3 s`, the batch the widest whose k fit
