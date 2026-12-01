@@ -6,6 +6,11 @@
 // FB_ABI_MODULE (recipes), FB_ABI_HEADER ("fb_recipes.h", found on the
 // library's own include path) and FB_ABI_VERSION (FB_RECIPES_ABI_VERSION,
 // which that header defines). Host functions alone: nothing here launches.
+//
+// The header is named by a macro, so devtools/gpu-object-cache.sh cannot key
+// it by content and compiles this file uncached, every time (#2205); the
+// compiler's own depfile, not the launcher's, then tells ninja the header is
+// a dependency.
 
 #if !defined(FB_ABI_MODULE) || !defined(FB_ABI_HEADER) || !defined(FB_ABI_VERSION)
 #error "abi.cu is compiled by fb_add_kernel_library, which names its module"
