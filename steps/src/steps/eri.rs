@@ -13,7 +13,7 @@ use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
 
 use crate::bus::{Dims, MainBus, Shared};
-use crate::steps::hessian::cross_slots;
+use crate::steps::hessian::cross_columns;
 use crate::steps::hessian_response::atom_batch;
 use crate::steps::metric::MetricStep;
 use crate::steps::{Report, aux_basis, lock_eri_and_every_gpu, table};
@@ -67,7 +67,7 @@ impl Step<MainBus> for EriStep {
         let table = table::<Self, _>(shared.config.eri.as_ref())?;
         // With [hessian], the buffer holds `hessian_response`'s batch, its
         // derivative J/K run and its pass of response densities, and
-        // `df_hessian`'s cross terms' slots: the larger of the two.
+        // `df_hessian`'s cross terms' batch of columns: the larger of the two.
         let least = match (&shared.config.hessian, &shared.aux) {
             (Some(_), Some(aux)) => {
                 let run = Some(atom_batch(shared, budget.gpus()))
@@ -75,7 +75,7 @@ impl Step<MainBus> for EriStep {
                     .map_or((0, 0), |s| {
                         EriManager::jk_derivative_least(&d.eri, aux, d.n_beta, s)
                     });
-                let cross = Some(cross_slots(shared))
+                let cross = Some(cross_columns(shared))
                     .filter(|&s| s > 0)
                     .map_or((0, 0), |s| {
                         EriManager::hessian_least(&d.eri, aux, d.n_beta, s)

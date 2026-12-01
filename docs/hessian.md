@@ -119,9 +119,11 @@ J comes from γ_Q = 2 tr(Lᵀ X_Q) and K from Y_Q X_Qᵀ and its transpose, at t
 - **First-derivative integrals are stored, a batch at a time.** The
   gradient contracts every first derivative to a scalar. The Hessian
   cannot: S^x and F^(x) are needed as matrices, and T^x_ij as
-  half-transformed blocks. They exist only for a batch of atoms, are
-  carried to their MO blocks or contracted into the Gram matrices, and
-  are freed. None is held for every coordinate at once in the AO basis.
+  half-transformed blocks. The AO ones exist only for a batch of atoms
+  and are carried to their MO blocks; T^x_ij exists only for a batch of
+  occupied columns j, every coordinate's, and is contracted into the
+  Gram matrices. Each is freed after its batch. None is held for every
+  coordinate at once in the AO basis.
 - **No centre is inferred from the others** in a three-center kernel,
   unchanged, so each kernel's sum over atoms is a check. The host's
   one-electron and metric second derivatives do use translational
@@ -152,15 +154,22 @@ J comes from γ_Q = 2 tr(Lᵀ X_Q) and K from Y_Q X_Qᵀ and its transpose, at t
    into the Hessian's accumulator. It reads the fitted pairs the
    gradient pass already left on the host, so it has no first pass and
    no fit of its own.
-2. **The cross terms**, a walk over the aux atoms. One **atom block** is
-   R^x for the three coordinates of atom A, `3 n_aux n_occ²` doubles. For
-   aux atom B the uncontracted derivative kernel gives
-   X = (∇_k m n|P) for B's rows; with Y_ij = Σ_{m on A, n} C_mi C_nj X_mn,P
-   and Z the same over every m,
-   `T^x_ij = −(Y_ij + Y_ji) + [P on A] (Z_ij + Z_ji)` on those rows. After
-   the walk M^x c is subtracted through M¹, one trsm by L covers the
-   batch, and the Gram blocks `−2 r_aᵀ r_b` (exchange) and `t_aᵀ t_b`
-   (Coulomb) are formed a pair of atom batches at a time and come down.
+2. **The cross terms**, a walk over the aux atoms for each **batch of
+   occupied columns** j. Exchange's Gram matrix `−2 Σ_ij r^xᵀ_ij r^y_ij`
+   is a sum over the pairs, and L⁻¹ and M^x act on each pair's column
+   alone, so a batch is R^x for every coordinate at the pairs (i, j) of
+   its j, `3 n_atom n_aux n_occ` doubles a column. For aux atom B the
+   uncontracted derivative kernel gives X = (∇_k m n|P) for B's rows,
+   once a batch; with Y_ij = Σ_{m on A, n} C_mi C_nj X_mn,P and Z the
+   same over every m, `T^x_ij = −(Y_ij + Y_ji) + [P on A] (Z_ij + Z_ji)`
+   on those rows, for every atom A. After the walk M^x c is subtracted
+   through M¹, one trsm by L covers the batch, `−2 rᵀ r` adds into
+   exchange's Gram matrix and the batch's `2 r_jj` into t = L⁻¹ g. After
+   the last batch Coulomb's `tᵀ t` is formed and both come down. The
+   walks are `n_occ` over the batch's width, so X and X·C are formed that
+   many times. The C++ tree batched atoms instead and walked again for
+   every pair of atom batches, about `(n_atom / s)² / 2` walks at s atoms
+   a batch (#2187).
 3. **The derivative J/K**, J^(x) and K^(x) for a batch of atoms:
    `J^(x) = T^x d + T M⁻¹ (u^x − M^x d)` and exchange's analogue with
    c_ij (notes, section rhf-df), from the same uncontracted derivative
@@ -207,7 +216,7 @@ The batch axis of everything new is **atoms**: a batch of s atoms is
 | The fitted pairs c | `n_aux n_occ²` | Host heap, `df_gradient`'s `Output`, read |
 | The Hessian's accumulators and Gram products | `(3 n_atom)²` each | Device scratch on every GPU, each with its host end |
 | M¹ | `3 n_aux²` | Device scratch, resident: O(N²) |
-| An atom block and its Coulomb vectors | `3 n_aux (n_occ² + 1)` | The ERI buffer, a **slot**; two batches of slots at the least |
+| The cross terms' batch of j occupied columns, t and exchange's Gram matrix | `3 n_atom n_aux n_occ j`, `3 n_atom n_aux`, `(3 n_atom)²` | The ERI buffer; one column at the least |
 | One aux atom's X | `3 n_ao² n_blk`, `n_blk` the largest atom's aux count | The ERI buffer |
 | A batch's AO stacks: J^(x), K^(x); S^x, h^x | `4 × 3 s n_ao²` | J^(x) and K^(x) in the ERI buffer, the derivative J/K's; S^x and h^x in device scratch on gpu0, with three stacks of pinned staging |
 | The MO stacks S_po, F_po, G_po | `3 × n_mo n_occ 3 n_atom` | Host heap, whole; a batch on the device |
@@ -222,22 +231,26 @@ in cc-pVDZ about 1.4 GB. So they follow the rule for such tensors
 batch on the device, and no size refused for them.
 
 The widths come from `[eri] mem_per_gpu`, as the gradient pass's do, and
-no new limit is added: the atom batch is the widest whose slots, or whose
-derivative J/K run and pass of its `3 s` response densities at one aux
-row, fit the ERI buffer, and a response pass's aux width is the widest
-beside its densities. The `eri` step makes the manager at that run, so
-its buffer holds it. A buffer that holds no batch of
-one atom, or no pass of three densities at one aux shell, is refused
-when the step is budgeted, `Unsupported` naming the key and its value.
+no new limit is added: the atom batch is the widest whose derivative J/K
+run and pass of its `3 s` response densities at one aux row fit the ERI
+buffer, the cross terms' batch the widest run of occupied columns that
+fits, and a response pass's aux width is the widest beside its
+densities. The `eri` step makes the manager at the larger of that run
+and that batch, so its buffer holds both. A buffer that holds no batch
+of one atom, no pass of three densities at one aux shell, or no cross
+terms' batch of one column, is refused when the step is budgeted,
+`Unsupported` naming the key and its value.
 
 ### Every GPU
 
 - The explicit pass spans the GPUs as the gradient pass does: aux
   batches in equal runs, the accumulators summed on the host in GPU
   order.
-- The cross terms' pairs of atom batches are independent, so they are
-  dealt to the GPUs, each building its own blocks against its own L, C
-  and M¹ crossing from gpu0 through the host.
+- The cross terms' batches of occupied columns are independent, so they
+  are dealt to the GPUs, at least one a GPU, each building its own blocks
+  against its own L, C and M¹ crossing from gpu0 through the host. Every
+  GPU's Gram matrix and t are summed onto gpu0 as a J/K pass's sums are,
+  and Coulomb's `tᵀ t` is formed there.
 - The derivative J/K's sums over B's rows (the fit's γ and `Cᵀ B_Q`, and
   `T M⁻¹ (u^x − M^x d)`) span the GPUs as a J/K pass does: every GPU
   contracts its share of the rows, its resident ones where they lie, and
@@ -452,42 +465,35 @@ the SCF and `df_gradient`. Water is `examples/water.xyz` and benzene is
 |---|---|---|---|---|---|---|---|---|---|---|
 | water (3 atoms) | 24 / 116 / 5 | 0.027 s | 0.064 s | 0.004 s | 0.18 s | 0.22 s | 0.001 s | 3 atoms, 9 | 13 / 15 | 0.9 s |
 | benzene (12 atoms) | 114 / 558 / 21 | 0.16 s | 0.098 s | 0.13 s | 1.39 s | 4.04 s | 0.004 s | 12 atoms, 36 | 18 / 20 | 6.3 s |
-| gly5 (38 atoms) | 379 / 1861 / 80 | 6.8 s | 1.8 s | | | not done in 1500 s | | | | killed at 1500 s |
-| gly5 (38 atoms), at b684509d | 379 / 1861 / 80 | | | | not done by the cap | derivative J/K 23.6 s, G and CPHF 833 s | | 38 atoms, 114 | 21 / 23 | killed at 1500 s |
-| gly10 (73 atoms) | 734 / 3606 / 155 | | | | | not run: gly5 does not finish | | | | |
+| gly5 (38 atoms), at #2187 | 379 / 1861 / 80 | 6.74 s | 1.85 s | 3.05 s | 65.9 s | 855.5 s | 0.026 s | 38 atoms, 114 | 21 / 23 | 932.8 s |
+| gly10 (73 atoms) | 734 / 3606 / 155 | | | | | not run: gly5's CPHF alone is 833 s | | | | |
 
-gly5 did not finish within the run's 1500 s cap. The figures in its
-row are from the same chain at `calculation = "gradient"`, 11.1 s
-whole. The capped run's log is empty: the logger flushes at exit, and
-the cap's SIGTERM skips that. A second gly5 run was profiled with
-`nsys` over the 90 s from 25 s in, past the SCF. The card was busy
-85.6 s of it. FP64 DGEMMs took 81.7 s of that, and `ssxeri3` took
-3.6 s. No `ssgeri3`, `ssd2eri3` or J/K-pass kernel ran. So the time was
-`hessian_response`'s derivative J/K walk over the aux atoms, at about
-5 s an aux atom, on a card whose FP64 rate is 1/64 of its FP32.
+The gly5 row is the binary built from 87ac17de with #2187's change,
+the same card, inputs and `[resources]`, its run capped at 1500 s. Its
+two earlier runs, at ccba2d27 and at b684509d (#2185), were killed at
+the cap. The first spent its time in the derivative J/K's [l on A] K
+term, an `n_ao × n_ao × n_ao n_blk` gemm against Z zero-padded outside
+A's rows for every aux atom, k and run atom. #2185 contracts each run
+atom's K terms over its own rows, and the derivative J/K now takes
+23.6 s. The second ran out of time in `df_hessian`'s cross terms, which
+then walked the aux atoms again for every pair of atom batches: six
+286 MB slots, so three atoms a batch, 13 batches and 91 walks. They now
+walk once per batch of occupied columns. The 1.99 GiB ERI buffer holds
+13 columns of `3 n_atom n_aux n_occ` doubles (136 MB each), evened to
+seven walks of 12 columns, about 9 s a walk (#2187).
 
-That walk was the [l on A] K term: an `n_ao × n_ao × n_ao n_blk` gemm
-against Z zero-padded outside A's rows, after an `n_ao² n_blk n_occ`
-product, for every aux atom, k and run atom, about 38 times the C++
-loop's work at gly5, where the atom batch is all 38 atoms (one run).
-The second gly5 row is the binary at b684509d (#2185), the same card and
-inputs, its phases from `hessian_response`'s progress lines, which now
-reach the log as they happen. The derivative J/K took 23.6 s. G(D_S^x)
-and the CPHF, 21 sweeps of 114 densities, took 833 s: 36 s a pass,
-which is `build_jk`'s per-density exchange cost (an SCF iteration's
-0.33 s, 114 times) (#2188). The 620 s left before the cap, with
-`df_gradient` at 1.8 s, are by analysis `df_hessian`'s cross terms: six
-slots of 286 MB, so three atoms a batch, 13 batches and 91 pair walks,
-each over all 38 aux atoms' `ssxeri3` blocks (#2187). gly10 was not
-started.
+`hessian_response` is 92 % of the run. G(D_S^x) and the CPHF, 21
+sweeps of 114 densities, take 833 s: 36 s a pass, which is
+`build_jk`'s per-density exchange cost (an SCF iteration's 0.33 s, 114
+times) (#2188). gly10 was not started. Its CPHF alone would run several
+times gly5's, well past the cap.
 
 ## Open
 
-- **The wall time at molecule scale.** gly5 does not finish in 1500 s
-  on the RTX 3080 ("What a run measured"): the CPHF's passes take 833 s
-  (#2188), and `df_hessian`'s cross terms walk every aux atom again for
-  each of 91 pairs of atom batches (#2187). Its rows and gly10's wait
-  for those.
+- **The wall time at molecule scale.** gly5 takes 933 s on the RTX
+  3080 ("What a run measured"), 833 s of it the CPHF's passes, each
+  `build_jk`'s per-density exchange cost over 114 densities (#2188).
+  gly10's row waits for that.
 - **The response pass's width** (#2182). k densities narrow the aux
   batch within a fixed buffer, and where the best trade lies is not yet
   timed; k is one atom batch's `3 s`, the batch the widest whose k fit
