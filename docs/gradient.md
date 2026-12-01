@@ -163,10 +163,11 @@ timings, gly5 to gly20.
 B's build is Schwarz-screened at `[eri] schwarz_threshold`: a dropped
 shell pair has no cells and zero columns of B
 ([`programming_model.md`](programming_model.md), "The EriManager"). The
-prototype's references run unscreened. **(planned, #2101, #2106)** The
-gradient pass follows the build's screen: its cells skip the shell pairs
-the build dropped, and it reads B in its kept packed columns, so the
-gradient is that of the screened energy. The gradient at the default
+prototype's references run unscreened. The gradient pass follows the
+build's screen (#2101): its cells skip the shell pairs the build dropped,
+the records' screen formed again at the same threshold, and it reads B in
+its packed columns, a dropped pair's zero, so the gradient is that of the
+screened energy. **(planned, #2106)** The gradient at the default
 threshold is held to the one at 0, and the gradient at the default `[scf]`
 tolerances to the one at 1e-12 Eh and a commutator of 1e-10, each at a bar
 derived where it is set: the screen's from the threshold and the count of
@@ -205,17 +206,26 @@ Three steps of `fb-steps`, after the SCF:
 
 ### The manager's call
 
-A call of the `EriManager` beside `build_jk` (#2101). It takes a Coulomb
-density and a list of exchange factors, each an `n_ao × k` device buffer
-with a scale, and returns the three-center term `Σ Γ d(mn|P)/dR`, fused
-or Coulomb and exchange apart, and W_PQ: pass one, the fit and pass two
-as above, the port of the prototype's device half with one room. The
-batch width comes from the budget. Its caller reads the manager as any
-reader of it does ([`programming_model.md`](programming_model.md), "The
-EriManager"). The pass grows in three issues:
+`EriManager::gradient`, beside `build_jk` (#2101). It takes a Coulomb
+density D and a list of exchange factors, each an `n_ao × k` device buffer
+C with a scale s, for the energy ½ tr(D J(D)) + Σ s tr(P K(P)), P = C Cᵀ (a
+closed shell's is one factor, s = −1), and leaves on the host the
+three-center term `Σ Γ d(mn|P)/dR`, fused or Coulomb and exchange apart,
+and W_PQ: pass one, the fit and pass two as above, the port of the
+prototype's device half with one room. Its aux batches are carved from
+the ERI buffer and its pinned staging, as a J/K pass's are, so their width
+comes from `eri`'s budget: the widest batch the buffer holds, never past
+the J/K pass's width. What is whole on gpu0 beside L (the records formed
+again, Wᴷ, d, the accumulators) is the caller's step scratch, whose bytes
+`EriManager::gradient_scratch` gives its `mem_budget`, and the host's
+`naux × nocc²` store of the fitted pairs is a slice the caller hands in.
+Its caller reads the manager as any reader of it does
+([`programming_model.md`](programming_model.md), "The EriManager"). The
+pass grows in three issues:
 
-- **On one card over streamed rows** (#2101): every row of B from its host
-  copy through the ring, on gpu0.
+- **On one card over streamed rows** (#2101, built): every row of B from
+  its host copy through the manager's first ring stream, on gpu0;
+  `Unsupported` once a pass has given the host copy back.
 - **Over resident rows** (#2102): the rows resident on the card are read
   where they lie, and only the rest stream, so a run whose every row is
   resident, B's host copy given back, runs too.
@@ -228,9 +238,14 @@ EriManager"). The pass grows in three issues:
 The bars: the pass's three-center term plus the host's metric term
 against a central difference (h = 1e-4 bohr) of ½ tr(D J) − ¼ tr(D K)
 from `build_jk`, within 1e-7 hartree/bohr, the difference's truncation
-error; narrowest batches, split terms, resident rows and two GPUs each
-against the plain run within 1e-11, √N ε of the atomic adds and the
-reduction. The whole gradient is held to the prototype's PySCF references
+error (measured 1.6e-9 on a skew water in cc-pVDZ, the second-order
+difference; `steps/tests/df_gradient_device.rs`); narrowest batches,
+split terms, resident rows and two GPUs each against the plain run within
+1e-11, √N ε of the atomic adds and the reduction. The narrowest batches a
+limit gives are the least `[eri] mem_per_gpu`'s, whose J/K width caps the
+pass's: on water three rows, one aux shell a batch but for runs of s
+shells; a J/K width of one row leaves a buffer that holds no batch of the
+widest aux shell. The whole gradient is held to the prototype's PySCF references
 at its bars, 1e-8 a term and 1e-9 the sum over atoms
 (`steps/tests/gradient_device.rs`).
 
@@ -248,8 +263,8 @@ each term under `terms = true` (#2103). `steps/tests/examples.rs` runs
 |---|---|---|
 | `Σ M dS/dR`, `Σ M dT/dR`, `Σ M dV/dR`, `Σ M d(P\|Q)/dR`, each from a spherical M, on the crate's pool | `fb-integrals-host`, a module each (`integrals/host/src/`) | #2097 |
 | The `ssgeri3<la, lb, lP>` units, `la <= lb <= 3`, `lP <= 6`, 70 classes in the low-stack forms `tools/emit/lowstack.py` picks, emitted by `tools/emit/df_gradient_kernels.py` and committed | `integrals/kernels/`, built into the kernel library for CUDA and HIP | #2098 |
-| One C entry point launching a class over its cells, its declaration, and the safe binding with the lengths the call trusts as `#[requires]`; the bra records are `mmd_records`' | `integrals/kernels/`, `fb-integrals-sys`, `fb-integrals` | #2099 |
-| The gradient pass | `fb-integrals`, `integrals/gpu/src/df_eri/` | #2101, #2102, #2104 |
+| One C entry point launching a class over its cells, its declaration, and the safe binding with the lengths the call trusts as `#[requires]`; the bra records are `mmd_records`' | `integrals/kernels/` and `fb-integrals-sys` (its device cases in `fb-integrals`' `tests/three_center_gradient.rs`) | #2099 |
+| The gradient pass | `fb-integrals`, `integrals/gpu/src/df_eri/gradient.rs`; its device cases `steps/tests/df_gradient_device.rs` | #2101, #2102, #2104 |
 | The three steps, the config, the products, the example | `fb-steps` (`steps/src/steps/`, `bus.rs`, `write.rs`), `examples/gradient.toml` | #2100, #2103 |
 
 The dipole and quadrupole gradients of `experimental/one_electron_gradients`

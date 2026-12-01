@@ -23,6 +23,9 @@
 //! - [`Density`]: what a pass contracts, D or a factor of it; [`JkSum`]:
 //!   what it leaves, a weighted sum of J and K.
 //! - [`PassTimes`]: a timed pass's stages, a measurement.
+//! - [`EriManager::gradient`]: the gradient pass at a Coulomb density and
+//!   exchange factors ([`ExchangeFactor`]), its terms left in a
+//!   [`GradientInto`] (`docs/gradient.md`, "The manager's call").
 //!
 //! It runs inside a step's `run`, so the crate carries `fb-steps`' lint
 //! list (its `clippy.toml`): no host sync but a ring's and the screen's,
@@ -85,12 +88,14 @@ macro_rules! stage_wait {
 mod builder;
 mod dims;
 mod fragments;
+mod gradient;
 mod layout;
 mod manager;
 mod pass;
 mod rotation;
 
 pub use dims::{ClassDim, EriDims, for_each_pair};
+pub use gradient::{ExchangeFactor, GradientInto};
 pub use manager::{EriManager, PassTimes};
 
 /// The privileged GPU.

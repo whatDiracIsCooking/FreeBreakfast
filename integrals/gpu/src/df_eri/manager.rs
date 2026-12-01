@@ -221,31 +221,33 @@ pub struct EriManager {
     width: usize,
     batches: usize,
     depth: usize,
-    jk_width: usize,
+    pub(super) jk_width: usize,
     /// The densities a pass's buffers are sized for.
     densities: usize,
     /// Each GPU's resident rows of B.
     resident: Vec<usize>,
     /// `[eri] schwarz_threshold`: the screen's.
-    threshold: f64,
-    l: Vec<DeviceBuf<f64>>,
+    pub(super) threshold: f64,
+    pub(super) l: Vec<DeviceBuf<f64>>,
     /// B's slab. Written by the build; read by a pass under the manager's
     /// lock; its resident rows' pages given back under the write half by
     /// the pass that filled them.
-    b: RwLock<HeapSlab<f64>>,
+    pub(super) b: RwLock<HeapSlab<f64>>,
     /// Whether the slab holds all of B: from a build until the resident
     /// rows' pages are given back.
-    on_host: AtomicBool,
+    pub(super) on_host: AtomicBool,
     /// The budget's decision, read from the lease by the first build:
     /// whether the pass that fills the resident rows gives their pages of
     /// the host copy back.
     gives_back: bool,
-    state: Mutex<Vec<GpuState>>,
+    pub(super) state: Mutex<Vec<GpuState>>,
     /// The J/K passes made since B was built: zeroed by `eri`'s run,
     /// counted by [`Self::build_jk`] under the manager's lock.
     passes: AtomicUsize,
     /// The shell pairs the screen dropped in the last build.
     dropped: usize,
+    /// The aux batch width the last gradient pass ran at, 0 before one.
+    pub(super) gradient_width: AtomicUsize,
 }
 
 impl EriManager {
@@ -396,6 +398,7 @@ impl EriManager {
             state: Mutex::new(gpus),
             passes: AtomicUsize::new(0),
             dropped: 0,
+            gradient_width: AtomicUsize::new(0),
         }
     }
 
@@ -634,6 +637,13 @@ impl EriManager {
     #[must_use]
     pub fn jk_width(&self) -> usize {
         self.jk_width
+    }
+
+    /// The aux batch width the last [`Self::gradient`] pass ran at, in
+    /// rows of B: a measurement, 0 before the first.
+    #[must_use]
+    pub fn gradient_width(&self) -> usize {
+        self.gradient_width.load(Ordering::Relaxed)
     }
 
     /// Each GPU's resident rows of B, the first of its share of the rows:
