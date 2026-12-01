@@ -15,6 +15,8 @@
 //! same, `calculation = "gradient"`'s plan, its
 //! scratch and its refusals (an open shell, an unknown `[gradient]` key,
 //! an ERI buffer that holds no gradient batch, when budgeted),
+//! `calculation = "hessian"`'s plan, its scratch, its heap and its
+//! refusals, `[hessian] terms` turning on the gradient's,
 //! and the four host steps passing it: each builds its triangle in
 //! its pinned staging, so no `run` allocates one of its own
 //! (`docs/memory.md`, "The budget"), past 1 MiB from about 360 AOs; and
@@ -35,9 +37,9 @@ use fb_core_gpu::flow::{
 
 use common::fast_tests;
 use fb_steps::{
-    CoreHamiltonianStep, DEFAULT_MEM_PER_GPU, EriManager, EriStep, GradientStep, GuessStep,
-    HessianResponseStep, MainBus, MetricStep, OneElectronGradientStep, OneElectronHessianStep,
-    OrthogonalizerStep, OverlapStep, ScfStep, plan,
+    CoreHamiltonianStep, DEFAULT_MEM_PER_GPU, DfHessianStep, EriManager, EriStep, GradientStep,
+    GuessStep, HessianResponseStep, HessianStep, MainBus, MetricStep, OneElectronGradientStep,
+    OneElectronHessianStep, OrthogonalizerStep, OverlapStep, ScfStep, plan,
 };
 
 const ALIGN: u64 = 256;
@@ -562,7 +564,7 @@ fn a_closed_shell_ions_dry_budget_is_the_neutrals() {
 }
 
 /// The chain to the SCF and the `one_electron_gradient` step after it,
-/// the DAG no calculation builds yet, over water at `charge` and
+/// the step alone of `"gradient"`'s DAG, over water at `charge` and
 /// `multiplicity`, set up dry.
 fn one_electron_gradient_plan(charge: i32, multiplicity: i32) -> fb_core_gpu::flow::Plan<MainBus> {
     let text = format!(
@@ -1092,7 +1094,7 @@ fn drm_memory_units() {
 }
 
 /// The chain to the SCF and the `one_electron_hessian` step after it,
-/// the DAG no calculation builds yet, over water at `charge` and
+/// the step alone of `"hessian"`'s DAG, over water at `charge` and
 /// `multiplicity`, set up dry.
 fn one_electron_hessian_plan(charge: i32, multiplicity: i32) -> fb_core_gpu::flow::Plan<MainBus> {
     let text = format!(
@@ -1151,8 +1153,8 @@ fn the_one_electron_hessian_is_a_host_step_with_ws_scratch() {
     );
 }
 
-/// A config of the water in cc-pVDZ / cc-pVDZ-JKFIT at `multiplicity`
-/// with `[scf]` and the TOML `extra` appended, written to `name`.
+/// `calculation = "hessian"` over the water in cc-pVDZ / cc-pVDZ-JKFIT at
+/// `multiplicity`, with the TOML `extra` appended, written to `name`.
 fn hessian_config(
     name: &str,
     multiplicity: i32,
@@ -1165,35 +1167,80 @@ fn hessian_config(
     read_config(
         name,
         &format!(
-            "[molecule]\nxyz = \"@data/h2o.xyz\"\ncharge = {charge}\nmultiplicity = \
-             {multiplicity}\n[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
-             [scf]\n{extra}"
+            "calculation = \"hessian\"\n[molecule]\nxyz = \"@data/h2o.xyz\"\ncharge = {charge}\n\
+             multiplicity = {multiplicity}\n[basis]\nname = \"cc-pvdz\"\n\
+             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{extra}"
         ),
     )
 }
 
-/// `[hessian]`, dry: `hessian_response` after the SCF, on every GPU (here
-/// one) under the manager's lock, `[hessian]` at its defaults; its scratch
-/// on gpu0 alone, the derivative J/K's records first
+/// The regions of `step` in `plan`'s ledger, `(gpu, kind, bytes)`.
+fn regions_of(plan: &fb_core_gpu::flow::Plan<MainBus>, step: &str) -> Vec<(usize, Kind, u64)> {
+    plan.bus()
+        .ledger()
+        .regions()
+        .into_iter()
+        .filter(|r| r.step == step)
+        .map(|r| (r.gpu, r.kind, r.bytes))
+        .collect()
+}
+
+/// `calculation = "hessian"`, dry: the gradient's chain, then
+/// `one_electron_hessian`, `df_hessian`, `hessian_response` and `hessian`,
+/// `[gradient]` and `[hessian]` filled at their defaults; `df_hessian` and
+/// `hessian_response` on every GPU (here one) under the manager's lock and
+/// `hessian` on gpu0. Their scratch: `df_hessian`'s the manager's
+/// `hessian_scratch` on every GPU, then M¹ and its host end on gpu0;
+/// `hessian_response`'s on gpu0 alone, the derivative J/K's records first
 /// (`EriManager::gradient_scratch`), then at least its batch's two AO
-/// stacks on the device and three pinned beside M¹; and its heap exactly
-/// the response part, U, B, the residuals, the three MO stacks over every
-/// coordinate and the pass's weights, what a plan without `[hessian]`
-/// lacks.
+/// stacks on the device and three pinned beside M¹; `hessian`'s the
+/// harmonic analysis's on gpu0, at least the mass-weighted Hessian and its
+/// host end. Their heap, over `calculation = "gradient"`'s, exactly the
+/// four steps' `Output`s: the one-electron terms, the explicit pass's term
+/// and two cross terms, the response part, U, B, the residuals, the three
+/// MO stacks over every coordinate and the pass's weights, and the Hessian
+/// and its frequencies.
 #[test]
-fn the_hessian_response_is_planned_after_the_scf_with_its_heap_and_scratch() {
-    let (_, config) = hessian_config("h2o_hessian.toml", 1, "[hessian]\n");
+fn the_hessian_calculation_is_the_gradient_then_four_steps() {
+    let (_, config) = hessian_config("h2o_hessian.toml", 1, "");
     let config = config.unwrap();
     let table = config.hessian.as_ref().unwrap();
-    assert_eq!((table.tolerance, table.max_iterations), (1e-10, 100));
+    assert_eq!(
+        (table.terms, table.tolerance, table.max_iterations),
+        (false, 1e-10, 100)
+    );
+    assert!(!config.gradient.as_ref().expect("filled").terms);
     let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
     let steps: Vec<_> = plan.edges().into_iter().map(|(name, _)| name).collect();
-    assert!(steps.contains(&"hessian_response"), "{steps:?}");
+    for step in [
+        "scf",
+        "one_electron_gradient",
+        "df_gradient",
+        "gradient",
+        "one_electron_hessian",
+        "df_hessian",
+        "hessian_response",
+        "hessian",
+    ] {
+        assert!(steps.contains(&step), "{step} in {steps:?}");
+    }
     let shared = plan.bus().shared();
-    assert_eq!(
-        <HessianResponseStep as Step<MainBus>>::placement(shared),
-        Placement::AllGpus
-    );
+    for (placement, want) in [
+        (
+            <DfHessianStep as Step<MainBus>>::placement(shared),
+            Placement::AllGpus,
+        ),
+        (
+            <HessianResponseStep as Step<MainBus>>::placement(shared),
+            Placement::AllGpus,
+        ),
+        (
+            <HessianStep as Step<MainBus>>::placement(shared),
+            Placement::Gpu0,
+        ),
+    ] {
+        assert_eq!(placement, want);
+    }
     plan.budget(&Executor::new(2)).unwrap();
     let with = plan.bus().ledger().heap_total();
     let dims = plan.bus().shared().dims.clone();
@@ -1203,15 +1250,23 @@ fn the_hessian_response_is_planned_after_the_scf_with_its_heap_and_scratch() {
     let atoms = plan.output(HessianResponseStep).atoms();
     assert!((1..=dims.n_atom).contains(&atoms), "{atoms}");
     let w = 3 * atoms;
+
+    let (device, pinned) = EriManager::hessian_scratch(&dims.eri, dims.n_atom);
+    let (mut dev, mut pin) = (Layout::new(), Layout::new());
+    dev.span::<u8>(device);
+    pin.span::<u8>(pinned);
+    dev.span::<f64>(3 * q * q);
+    pin.span::<f64>(3 * q * q);
+    assert_eq!(
+        regions_of(&plan, "df_hessian"),
+        [
+            (0, Kind::Device, aligned(dev.bytes())),
+            (0, Kind::Pinned, aligned(pin.bytes()))
+        ]
+    );
+
     let (records, h_records) = EriManager::gradient_scratch(&dims.eri, dims.n_atom);
-    let regions: Vec<_> = plan
-        .bus()
-        .ledger()
-        .regions()
-        .into_iter()
-        .filter(|r| r.step == "hessian_response")
-        .map(|r| (r.gpu, r.kind, r.bytes))
-        .collect();
+    let regions = regions_of(&plan, "hessian_response");
     assert_eq!(regions.len(), 2, "{regions:?}");
     for (gpu, kind, bytes) in regions {
         assert_eq!(gpu, 0);
@@ -1221,30 +1276,81 @@ fn the_hessian_response_is_planned_after_the_scf_with_its_heap_and_scratch() {
         };
         assert!(bytes >= least as u64, "{kind:?}: {bytes} under {least}");
     }
+    let regions = regions_of(&plan, "hessian");
+    assert_eq!(regions.len(), 2, "{regions:?}");
+    for (gpu, _, bytes) in regions {
+        assert_eq!(gpu, 0);
+        assert!(bytes >= 8 * (x * x) as u64, "{bytes} under H_m");
+    }
 
-    let (_, config) = hessian_config("h2o_no_hessian.toml", 1, "");
+    let (_, config) = gradient_config("h2o_hessians_gradient.toml", 1, "");
     let bare = fb_steps::plan(MainBus::setup(config.unwrap(), Backing::Dry).unwrap()).unwrap();
     bare.budget(&Executor::new(2)).unwrap();
     let without = bare.bus().ledger().heap_total();
-    let heap = 8 * (x * x + 2 * vo * x + x + 3 * n * o * x + 2 * w * w);
-    assert_eq!(with - without, heap as u64);
+    let response = x * x + 2 * vo * x + x + 3 * n * o * x + 2 * w * w;
+    let heap = 4 * x * x + 3 * x * x + response + x * x + x;
+    assert_eq!(with - without, 8 * heap as u64);
 }
 
-/// `[hessian]`'s refusals: an open shell `Unsupported` in setup at
-/// `[molecule]`'s spin line; an unknown key and a tolerance of 0
-/// `InvalidConfig` naming the key and the line; and, when budgeted, two
-/// GPUs (the derivative J/K's one, #2159) and an `[eri] mem_per_gpu` whose
-/// ERI buffer holds no batch of one atom, each `Unsupported`, the latter
+/// `[hessian] terms`, dry: it turns on `[gradient] terms`, and the
+/// explicit pass's exchange term and the Hessian's five terms join the
+/// heap, `6 (3 n_atom)²` doubles over the plain run's and the gradient's
+/// split, `n_atom × 3` and `n_aux²` of exchange's and six terms of
+/// `n_atom × 3`. Without a calculation, `[hessian]` beside `[scf]` and no
+/// `[gradient]` is refused when the DAG is built, naming `df_hessian` and
+/// the `df_gradient` it reads.
+#[test]
+fn hessian_terms_split_the_gradient_and_a_hessian_reads_the_gradient() {
+    let heap = |name: &str, extra: &str| {
+        let (_, config) = hessian_config(name, 1, extra);
+        let config = config.unwrap();
+        let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
+        plan.budget(&Executor::new(2)).unwrap();
+        let dims = plan.bus().shared().dims.clone();
+        (plan.bus().ledger().heap_total(), dims)
+    };
+    let (_, config) = hessian_config("h2o_hessian_terms.toml", 1, "[hessian]\nterms = true\n");
+    assert!(config.unwrap().gradient.unwrap().terms);
+    let (plain, dims) = heap("h2o_hessian_plain.toml", "");
+    let (split, _) = heap("h2o_hessian_split.toml", "[hessian]\nterms = true\n");
+    let (x, q) = (3 * dims.n_atom, dims.eri.n_aux);
+    let gradient = x + q * q + 6 * x;
+    assert_eq!(split - plain, 8 * (6 * x * x + gradient) as u64);
+
+    let (_, config) = read_config(
+        "h2o_hessian_no_gradient.toml",
+        "[molecule]\nxyz = \"@data/h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+         [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n[hessian]\n",
+    );
+    let Err(error) = plan(MainBus::setup(config.unwrap(), Backing::Dry).unwrap()) else {
+        panic!("a Hessian with no gradient");
+    };
+    assert!(
+        error.message.contains("df_hessian") && error.message.contains("df_gradient"),
+        "{}",
+        error.message
+    );
+}
+
+/// `calculation = "hessian"`'s refusals: an open shell `Unsupported` in
+/// setup at `[molecule]`'s spin line, by `[hessian]`'s own check; an
+/// unknown `[hessian]` key and a tolerance of 0 `InvalidConfig` naming the
+/// key and the line; and, when budgeted, two GPUs (the derivative J/K's
+/// and the cross terms' one, #2159) and an `[eri] mem_per_gpu` whose ERI
+/// buffer holds no batch of one atom, each `Unsupported`, the latter
 /// naming the key and its value: water at the least limit the SCF takes,
 /// under a derivative J/K run of one atom.
 #[test]
-fn the_hessian_responses_refusals() {
-    let (path, config) = hessian_config("h2o_cation_hessian.toml", 2, "[hessian]\n");
+fn the_hessians_refusals() {
+    let (path, config) = hessian_config("h2o_cation_hessian.toml", 2, "");
     let Err(error) = MainBus::setup(config.unwrap(), Backing::Dry) else {
         panic!("an open shell's Hessian");
     };
     assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
-    let at = format!("{}:4: [molecule] multiplicity = 2", path.display());
+    let at = format!(
+        "{}:5: [molecule] multiplicity = 2: [hessian] is the closed-shell",
+        path.display()
+    );
     assert!(error.message.starts_with(&at), "{}", error.message);
 
     let (path, config) = hessian_config("h2o_hessian_key.toml", 1, "[hessian]\nterm = 1\n");
@@ -1261,18 +1367,14 @@ fn the_hessian_responses_refusals() {
     let at = format!("{}:10: [hessian] tolerance = 0", path.display());
     assert!(error.message.starts_with(&at), "{}", error.message);
 
-    let (_, config) = hessian_config(
-        "h2o_hessian_two.toml",
-        1,
-        "[hessian]\n[resources]\ndevices = [0, 0]\n",
-    );
+    let (_, config) = hessian_config("h2o_hessian_two.toml", 1, "[resources]\ndevices = [0, 0]\n");
     let Err(error) = fb_steps::run(config.unwrap(), Backing::Dry) else {
         panic!("a Hessian on two GPUs");
     };
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
     assert!(error.to_string().contains("#2159"), "{error}");
 
-    let (_, config) = hessian_config("h2o_hessian_dims.toml", 1, "[hessian]\n");
+    let (_, config) = hessian_config("h2o_hessian_dims.toml", 1, "");
     let bus = MainBus::setup(config.unwrap(), Backing::Dry).unwrap();
     let shared = bus.shared();
     let least = EriStep::least_mem_per_gpu(&shared.dims, 2);
@@ -1286,11 +1388,11 @@ fn the_hessian_responses_refusals() {
         least < run.0 as u64,
         "{least} holds a run of one atom, {run:?}"
     );
-    let text = format!(
-        "[molecule]\nxyz = \"@data/h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-         [eri]\naux_basis = \"cc-pvdz-jkfit\"\nmem_per_gpu = {least}\n[scf]\n[hessian]\n"
+    let (_, config) = hessian_config(
+        "h2o_hessian_least.toml",
+        1,
+        &format!("mem_per_gpu = {least}\n"),
     );
-    let (_, config) = read_config("h2o_hessian_least.toml", &text);
     let Err(error) = fb_steps::run(config.unwrap(), Backing::Dry) else {
         panic!("a Hessian plan at {least} bytes");
     };
@@ -1298,7 +1400,7 @@ fn the_hessian_responses_refusals() {
     let text = error.to_string();
     assert!(
         text.contains(&format!("[eri] mem_per_gpu = {least}: the ERI buffer"))
-            && text.contains("hessian_response"),
+            && (text.contains("hessian_response") || text.contains("df_hessian")),
         "{text}"
     );
 }

@@ -6,8 +6,9 @@
 //! geometry: `_partial_hess_ejk`'s `e1` and `hess_nuc`, in
 //! `tests/data/one_electron_hessian.json`, written by
 //! `tests/data/one_electron_hessian_reference.py`. The test builds its own
-//! plan, the chain to the SCF and the step after it, since no calculation
-//! adds the step yet.
+//! plan, the chain to the SCF and the step after it, which
+//! `calculation = "hessian"` runs beside the gradient and the rest of the
+//! Hessian.
 //!
 //! **The bar, one run.** Every element of each term within 1e-8
 //! hartree/bohr², set by the SCF's convergence through the density: the

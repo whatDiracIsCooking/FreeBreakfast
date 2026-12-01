@@ -57,6 +57,12 @@ impl DfGradientOutput {
     pub(crate) fn exchange(&self) -> Option<(&[f64], &[f64])> {
         self.exchange.as_ref().map(|(g, w)| (&g[..], &w[..]))
     }
+
+    /// The fitted occupied pairs, `n_aux × n_occ²`, pair `(i, j)` the
+    /// column `i + n_occ j`: what the Hessian's explicit pass reads.
+    pub(crate) fn pairs(&self) -> &[f64] {
+        &self.pairs
+    }
 }
 
 impl Step<MainBus> for DfGradientStep {

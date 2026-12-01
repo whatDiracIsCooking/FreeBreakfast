@@ -41,8 +41,11 @@
 mod common;
 
 use fb_core_gpu::budget::Backing;
-use fb_core_gpu::flow::Bus;
-use fb_steps::{EriManager, EriStep, HessianResponseStep, HessianTable, MainBus, ScfStep, run};
+use fb_core_gpu::flow::{Bus, Dag, Executor};
+use fb_steps::{
+    CoreHamiltonianStep, EriManager, EriStep, GuessStep, HessianResponseStep, HessianTable,
+    MainBus, MetricStep, OrthogonalizerStep, OverlapStep, ScfStep,
+};
 use serde_json::Value;
 
 /// U against PySCF's.
@@ -88,7 +91,9 @@ struct Found {
 }
 
 /// The chain and `hessian_response` on `case`, at `[eri] mem_per_gpu`
-/// `mem` (unset for `None`).
+/// `mem` (unset for `None`): a plan of its own, the chain to the SCF and the
+/// step, since `calculation = "hessian"` runs the gradient and the rest of
+/// the Hessian beside it.
 fn response(case: &Value, mem: Option<u64>) -> Found {
     let mut config = common::reference_config(case, "hessian_response_");
     config.hessian = Some(HessianTable::default());
@@ -99,10 +104,25 @@ fn response(case: &Value, mem: Option<u64>) -> Found {
     scf.max_iterations = 200;
     scf.energy_tolerance = 1e-12;
     scf.commutator_tolerance = 1e-10;
-    let run = run(config, Backing::Real).expect("the Hessian's response part runs");
-    let scf = run.plan.output(ScfStep);
+    let mut dag = Dag::new();
+    dag.add(OverlapStep)
+        .add(CoreHamiltonianStep)
+        .add(GuessStep)
+        .add(OrthogonalizerStep)
+        .add(MetricStep)
+        .add(EriStep)
+        .add(ScfStep)
+        .add(HessianResponseStep);
+    let executor = Executor::new(config.resources.host_task_threads);
+    let plan = dag
+        .build(MainBus::setup(config, Backing::Real).unwrap())
+        .unwrap();
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor)
+        .expect("the Hessian's response part runs");
+    let scf = plan.output(ScfStep);
     assert!(scf.converged());
-    let out = run.plan.output(HessianResponseStep);
+    let out = plan.output(HessianResponseStep);
     Found {
         h: out.response().to_vec(),
         u: out.u().to_vec(),

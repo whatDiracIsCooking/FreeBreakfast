@@ -24,6 +24,7 @@ use serde::Deserialize;
 use crate::steps::core_hamiltonian::CoreHamiltonianOutput;
 use crate::steps::gradient::{DfGradientOutput, GradientOutput};
 use crate::steps::guess::GuessOutput;
+use crate::steps::hessian::{DfHessianOutput, HessianOutput};
 use crate::steps::hessian_response::HessianResponseOutput;
 use crate::steps::localization::LocalizationOutput;
 use crate::steps::metric::MetricOutput;
@@ -68,7 +69,8 @@ pub struct Config {
     pub localization: Option<LocalizationTable>,
     /// The closed-shell DF-RHF gradient; absent, no gradient steps.
     pub gradient: Option<GradientTable>,
-    /// The closed-shell DF-RHF Hessian; absent, no Hessian steps.
+    /// The closed-shell DF-RHF Hessian; absent, no Hessian steps, which
+    /// read the gradient's.
     pub hessian: Option<HessianTable>,
     /// GPUs, threads and caps.
     #[serde(default)]
@@ -152,6 +154,7 @@ impl MoleculeTable {
 /// | `"rhf"` | the chain to the SCF | `[guess]`, `[eri]` (required), `[scf]` | `scf.json`, `c.npy`, `d.npy` |
 /// | `"localization"` | the chain to the SCF, and the localization | `[guess]`, `[eri]` (required), `[scf]`, `[localization]` | the SCF's, `localization.json`, `c_local.npy` |
 /// | `"gradient"` | the chain to the SCF, and the gradient | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]` | the SCF's, `gradient.npy`, `gradient.json` |
+/// | `"hessian"` | the chain to the SCF, the gradient, and the Hessian | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[hessian]` | the gradient's, `hessian.npy`, `hessian.json` |
 ///
 /// An optional table it reads is at its defaults when absent. Parsing
 /// refuses, `InvalidConfig`, naming the file and the line: a table it
@@ -188,6 +191,9 @@ pub enum Calculation {
     /// `"gradient"`: that SCF, closed-shell, then its analytic nuclear
     /// gradient ([`GradientTable`]).
     Gradient,
+    /// `"hessian"`: that gradient, then the analytic nuclear Hessian and
+    /// its harmonic frequencies ([`HessianTable`]).
+    Hessian,
 }
 
 impl Calculation {
@@ -199,6 +205,7 @@ impl Calculation {
             Calculation::Rhf => ("rhf", &["guess", "eri", "scf"]),
             Calculation::Localization => ("localization", &["guess", "eri", "scf", "localization"]),
             Calculation::Gradient => ("gradient", &["guess", "eri", "scf", "gradient"]),
+            Calculation::Hessian => ("hessian", &["guess", "eri", "scf", "gradient", "hessian"]),
         }
     }
 }
@@ -207,8 +214,9 @@ impl Calculation {
 /// its fields in [`Config`] and [`Spans`]. Parsing locates each one set at
 /// its line, refuses a table that is set and that `calculation` does not
 /// read, then meets each one it reads and is absent as `absent` says;
-/// setup calls each one's `check`, the one place a table's values are
-/// refused.
+/// setup calls each one's `check` in this order, the one place a table's
+/// values are refused, so a calculation's open shell is refused by its
+/// own table first: `[hessian]`'s before `[gradient]`'s.
 const OPTIONAL_TABLES: [OptionalTable; 6] = [
     OptionalTable {
         name: "guess",
@@ -247,17 +255,6 @@ const OPTIONAL_TABLES: [OptionalTable; 6] = [
         },
     },
     OptionalTable {
-        name: "gradient",
-        span: |s| s.gradient.as_ref().map(toml::Spanned::span),
-        at: |c| c.gradient.as_mut().map(|t| &mut t.at),
-        absent: Absent::Default(|c| c.gradient = Some(GradientTable::default())),
-        check: |c, d| {
-            c.gradient
-                .as_ref()
-                .map_or(Ok(()), |_| GradientTable::check(&c.molecule, d))
-        },
-    },
-    OptionalTable {
         name: "hessian",
         span: |s| s.hessian.as_ref().map(toml::Spanned::span),
         at: |c| c.hessian.as_mut().map(|t| &mut t.at),
@@ -266,6 +263,17 @@ const OPTIONAL_TABLES: [OptionalTable; 6] = [
             c.hessian
                 .as_ref()
                 .map_or(Ok(()), |t| t.check(&c.molecule, d))
+        },
+    },
+    OptionalTable {
+        name: "gradient",
+        span: |s| s.gradient.as_ref().map(toml::Spanned::span),
+        at: |c| c.gradient.as_mut().map(|t| &mut t.at),
+        absent: Absent::Default(|c| c.gradient = Some(GradientTable::default())),
+        check: |c, d| {
+            c.gradient
+                .as_ref()
+                .map_or(Ok(()), |_| GradientTable::check(&c.molecule, d))
         },
     },
 ];
@@ -718,7 +726,9 @@ impl GradientTable {
 }
 
 /// `[hessian]`: the analytic nuclear Hessian of the closed-shell DF-RHF,
-/// every key at its default when absent (`docs/hessian.md`, "Config"). The
+/// every key at its default when absent (`docs/hessian.md`, "Config").
+/// `calculation = "hessian"` reads it beside `[gradient]`, whose keys keep
+/// their defaults but for `terms`, which `[hessian] terms` turns on. The
 /// `hessian_response` step reads the CPHF's two keys. Setup refuses an
 /// open shell, `Unsupported` at the line of `[molecule]`'s spin, and a key
 /// out of range, `InvalidConfig` naming it; an unknown key is refused as
@@ -728,17 +738,27 @@ impl GradientTable {
 /// use std::path::Path;
 /// use fb_steps::Config;
 ///
-/// let base = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-///             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n[hessian]\n";
-/// let table = Config::parse(base, Path::new(".")).unwrap().hessian.unwrap();
-/// assert_eq!((table.tolerance, table.max_iterations), (1e-10, 100));
-/// let error = Config::parse(&format!("{base}cphf = 1\n"), Path::new("."))
+/// let base = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+/// let config = Config::parse(base, Path::new(".")).unwrap();
+/// let table = config.hessian.unwrap();
+/// assert_eq!((table.terms, table.tolerance, table.max_iterations), (false, 1e-10, 100));
+/// assert!(!config.gradient.unwrap().terms && config.scf.is_some());
+/// let config = Config::parse(&format!("{base}[hessian]\nterms = true\n"), Path::new("."))
+///     .unwrap();
+/// assert!(config.hessian.unwrap().terms && config.gradient.unwrap().terms);
+/// let error = Config::parse(&format!("{base}[hessian]\ncphf = 1\n"), Path::new("."))
 ///     .unwrap_err();
 /// assert!(error.message.starts_with("config:9: unknown field `cphf`"), "{}", error.message);
 /// ```
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct HessianTable {
+    /// The terms apart: `hessian.json` holding each of the five terms
+    /// beside their sum, the explicit pass split into its Coulomb and
+    /// exchange parts; it turns on `[gradient] terms`, whose split W the
+    /// explicit part reads. Default false: the sum alone.
+    pub terms: bool,
     /// The CPHF's absolute tolerance on each column's residual norm,
     /// positive. Default 1e-10.
     pub tolerance: f64,
@@ -754,6 +774,7 @@ pub struct HessianTable {
 impl Default for HessianTable {
     fn default() -> Self {
         HessianTable {
+            terms: false,
             tolerance: 1e-10,
             max_iterations: 100,
             at: String::new(),
@@ -937,6 +958,12 @@ impl Config {
                 }
             }
         }
+        // `[hessian] terms` reads the gradient pass's split W.
+        if config.hessian.as_ref().is_some_and(|h| h.terms)
+            && let Some(gradient) = config.gradient.as_mut()
+        {
+            gradient.terms = true;
+        }
         if let Some(guess) = config.guess.as_mut() {
             // A refusal of `from` is at `from`'s line.
             if let Some(key) = spans.guess.as_ref().and_then(|t| t.get_ref().from.as_ref()) {
@@ -1057,7 +1084,9 @@ pub struct MainBus {
     pub(crate) df_gradient: Slot<DfGradientOutput>,
     pub(crate) gradient: Slot<GradientOutput>,
     pub(crate) one_electron_hessian: Slot<OneElectronHessianOutput>,
+    pub(crate) df_hessian: Slot<DfHessianOutput>,
     pub(crate) hessian_response: Slot<HessianResponseOutput>,
+    pub(crate) hessian: Slot<HessianOutput>,
     /// The localization's tests' probe of its sweep body.
     #[cfg(test)]
     pub(crate) localization_probe: Slot<crate::steps::localization::tests::ProbeOutput>,
@@ -1188,7 +1217,9 @@ impl MainBus {
             df_gradient: Slot::new(),
             gradient: Slot::new(),
             one_electron_hessian: Slot::new(),
+            df_hessian: Slot::new(),
             hessian_response: Slot::new(),
+            hessian: Slot::new(),
             #[cfg(test)]
             localization_probe: Slot::new(),
         }))
@@ -1220,8 +1251,8 @@ mod tests {
     /// checks it.
     #[test]
     fn every_table_a_calculation_reads_is_an_optional_table() {
-        use Calculation::{Gradient, Guess, Localization, Overlap, Rhf};
-        for calculation in [Overlap, Guess, Rhf, Localization, Gradient] {
+        use Calculation::{Gradient, Guess, Hessian, Localization, Overlap, Rhf};
+        for calculation in [Overlap, Guess, Rhf, Localization, Gradient, Hessian] {
             let (name, reads) = calculation.row();
             for read in reads {
                 assert!(

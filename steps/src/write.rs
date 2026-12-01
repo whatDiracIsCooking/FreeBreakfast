@@ -14,6 +14,8 @@
 //! | `c_local.npy` | with `[localization]`, after execute | `C_local`, `n_ao × n_alpha` float64 in Fortran order, each block's columns ascending in `⟨i\|F\|i⟩` |
 //! | `gradient.npy` | with `[gradient]`, after execute | `dE/dR`, `n_atom × 3` float64 in hartree/bohr, the xyz file's atom order, in Fortran order |
 //! | `gradient.json` | with `[gradient]`, after execute | `sum_over_atoms` (per axis), `max_abs` and `rms` of the components, `residual` (the SCF's final commutator), and under `[gradient] terms` `terms`: `kinetic`, `potential`, `overlap`, `coulomb`, `exchange` and `nuclear_repulsion`, each `n_atom` rows of three |
+//! | `hessian.npy` | with `[hessian]`, after execute | `d²E/dx dy`, `3 n_atom × 3 n_atom` float64 in hartree/bohr², `x = 3 A + k` in the xyz file's atom order, exactly symmetric |
+//! | `hessian.json` | with `[hessian]`, after execute | `asymmetry` (the largest `\|H − Hᵀ\|` symmetrizing discards), `sum_rule` (the largest `\|Σ_A H[3 A + k][y]\|`), `cphf` (`sweeps`, the most a batch took, `passes`, its J/K passes, `residual`, the largest column's), `frequencies` (cm⁻¹, ascending, an imaginary one negative), `gradient_max_abs`, and under `[hessian] terms` `terms`: `one_electron`, `nuclear_repulsion`, `coulomb`, `exchange` and `response`, each `3 n_atom` rows |
 //!
 //! A step's products are its [`Report::write`], beside its `Output` in
 //! its module, called from [`Run::write`] for each step of the plan after

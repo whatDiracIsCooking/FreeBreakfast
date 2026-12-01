@@ -28,8 +28,8 @@ hands them to PySCF), spherical throughout:
   molecule's dipole does not change under a translation). The cases are
   `rhf_hessian_reference.py`'s cc-pVDZ / cc-pVDZ-JKFIT skew water and skew
   formaldehyde, and its water at PySCF's DF-RHF minimum (its atoms read from
-  `cpp-final:test/gtest/data/rhf_hessian/rhf_hessian.json`, so the two fixtures share
-  one geometry), for which the harmonic frequencies of PySCF's Hessian
+  `steps/tests/data/frequencies.json`, so the two fixtures share one
+  geometry), for which the harmonic frequencies of PySCF's Hessian
   (`thermo.harmonic_analysis`) and the IR intensities are written too:
 
       I_q = K |SUM_x L_qx dmu/dx|^2,   K = N_A / (12 eps_0 c^2) e^2 / u,
@@ -71,6 +71,7 @@ import pyscf  # noqa: E402
 from df_reference import WATER_SKEW, libcint_version  # noqa: E402
 from gradient_reference import atoms_out, df_rhf, molecules, recipe  # noqa: E402
 from pyscf import lib  # noqa: E402
+from pyscf.data.elements import ELEMENTS  # noqa: E402
 from pyscf.hessian import thermo  # noqa: E402
 from rhf_hessian_reference import (  # noqa: E402
     CASES as HESSIAN_CASES,
@@ -83,7 +84,9 @@ from rhf_hessian_reference import (  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 OUT = ROOT / "test" / "gtest" / "data" / "dipole_derivative" / "dipole_derivative.json"
-HESSIAN_MANIFEST = ROOT / "test" / "gtest" / "data" / "rhf_hessian" / "rhf_hessian.json"
+# Water at its DF-RHF minimum in cc-pVDZ / cc-pVDZ-JKFIT, the harmonic
+# analysis's reference (steps/tests/data/frequencies_reference.py).
+MINIMUM_MANIFEST = ROOT / "steps" / "tests" / "data" / "frequencies.json"
 
 INTEGRAL_CASES = [
     {"name": "h2o_ccpvdz", "atoms": WATER_SKEW, "basis": "cc-pvdz"},
@@ -220,11 +223,11 @@ def finite_difference(case: dict, atoms: list) -> numpy.ndarray:
     return out
 
 
-def rhf_case(name: str, hessian_doc: dict) -> dict:
+def rhf_case(name: str, minimum_doc: dict) -> dict:
     case = next(c for c in HESSIAN_CASES if c["name"] == name)
     if case.get("optimize"):
-        entry = next(c for c in hessian_doc["cases"] if c["name"] == name)
-        atoms = [(a["symbol"], tuple(a["coord"])) for a in entry["atoms"]]
+        entry = next(c for c in minimum_doc["cases"] if c["name"] == "h2o")
+        atoms = [(ELEMENTS[a["z"]], tuple(a["bohr"])) for a in entry["atoms"]]
         case = {**case, "atoms": atoms}
     mol, auxmol = molecules(case)
     mf = df_rhf(mol, auxmol)
@@ -273,7 +276,7 @@ def rhf_case(name: str, hessian_doc: dict) -> dict:
 def main() -> None:
     lib.num_threads(1)
     lib.krylov = functools.partial(lib.krylov, lindep=KRYLOV_LINDEP)
-    hessian_doc = json.loads(HESSIAN_MANIFEST.read_text())
+    minimum_doc = json.loads(MINIMUM_MANIFEST.read_text())
     OUT.parent.mkdir(parents=True, exist_ok=True)
     doc = {
         "description": "The dipole integrals' nuclear derivative contracted with "
@@ -293,7 +296,7 @@ def main() -> None:
             "command": COMMAND,
         },
         "integrals": [integral_case(case) for case in INTEGRAL_CASES],
-        "rhf": [rhf_case(name, hessian_doc) for name in RHF_CASES],
+        "rhf": [rhf_case(name, minimum_doc) for name in RHF_CASES],
     }
     OUT.write_text(json.dumps(doc, indent=1) + "\n")
     print(f"wrote {OUT}")

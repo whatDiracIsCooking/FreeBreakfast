@@ -87,16 +87,11 @@ emit/df_reference.py
                   data/aux_basis files, the reference density fitting is
                   tested against. Needs PySCF.
 emit/rhf_hessian_reference.py
-                  Write cpp-final:test/gtest/data/rhf_hessian/: the response part of
-                  pyscf.df.hessian.rhf's DF-RHF Hessian (its total less
-                  partial_hess_elec and hess_nuc, CPHF column by column to
-                  1e-12, checked against a dense solve), the orbitals and
-                  the CPHF solutions U^x, and the explicit part's
-                  two-electron terms (_partial_hess_ejk's ej and -ek), for
-                  a skew water and formaldehyde in cc-pVDZ / cc-pVDZ-JKFIT,
-                  the reference hessian::df_rhf_response and
-                  hessian::df_rhf_two_electron are tested against. Needs
-                  PySCF.
+                  Writes nothing: the DF-RHF Hessian's shared pieces the
+                  other Hessian scripts here import (the cases'
+                  geometries, the CPHF's tolerance, column_mo1's CPHF
+                  solved column by column to 1e-12). The Hessian's own
+                  reference is steps/tests/data/hessian_reference.py's.
 emit/casscf_hessian_reference.py
                   Write cpp-final:test/gtest/data/casscf_hessian/: the DF-CASSCF
                   analytic Hessian's pieces (F^[x], the CP right-hand sides,

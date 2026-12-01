@@ -351,7 +351,7 @@ The gradient's products are written too, as the chain ran it.
 ### The bars
 
 Each is fixed where it is set and held by one run. The references are
-`tools/emit/rhf_hessian_reference.py`'s, PySCF's `df.hessian.rhf` over
+`steps/tests/data/hessian_reference.py`'s, PySCF's `df.hessian.rhf` over
 the same fitting set: a skew water and a skew formaldehyde in cc-pVDZ /
 cc-pVDZ-JKFIT, and the water in cc-pVTZ / cc-pVTZ-JKFIT.
 

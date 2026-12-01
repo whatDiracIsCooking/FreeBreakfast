@@ -1,0 +1,20 @@
+# The analytic nuclear Hessian of water's closed-shell DF-RHF in cc-pVDZ
+# over cc-pVDZ-JKFIT, and its harmonic frequencies. Writes the SCF's and
+# the gradient's products, as gradient.toml does, then hessian.npy
+# (3 n_atom x 3 n_atom, hartree/bohr^2, symmetric, the xyz file's atom
+# order) and hessian.json, beside budget.txt and timing.json.
+calculation = "hessian"   # the chain to the SCF, the gradient, then the Hessian; a closed shell only
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required by "hessian"; [eri], [scf] and [gradient] keep their defaults
+aux_basis = "cc-pvdz-jkfit"
+
+[hessian]              # optional
+terms = true           # default false: hessian.json holds each of the five terms too, and [gradient] terms turns on
+tolerance = 1e-10      # the CPHF's tolerance on each column's residual norm, the default
+max_iterations = 100   # the most CPHF sweeps a batch takes, the default

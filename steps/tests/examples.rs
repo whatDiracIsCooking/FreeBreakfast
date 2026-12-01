@@ -24,7 +24,11 @@
 //! gradient is held to PySCF's by `gradient_device.rs`; here its products
 //! are read back, its SCF energy held to the DF-RHF's bar, and
 //! `gradient.npy` to `gradient.json`'s terms summed, bitwise apart from
-//! the sum's reassociation, at 1e-12 hartree/bohr.
+//! the sum's reassociation, at 1e-12 hartree/bohr. The Hessian is held to
+//! PySCF's by `hessian_device.rs`; here its products are read back beside
+//! the gradient's, `hessian.npy` symmetric bitwise and `hessian.json`'s
+//! terms summed within half its asymmetry, which symmetrizing splits, and
+//! 1e-12 hartree/bohr² of the sum's reassociation.
 
 mod common;
 
@@ -44,13 +48,14 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 8] = [
+const EXAMPLES: [&str; 9] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
     "rohf.toml",
     "localization.toml",
     "gradient.toml",
+    "hessian.toml",
     "resources.toml",
     "two_gpus.toml",
 ];
@@ -311,6 +316,97 @@ fn gradient_example() {
     assert_eq!(json["max_abs"].as_f64().unwrap(), max_abs(&g.data));
     assert!(json["max_abs"].as_f64().unwrap() > 1e-3, "{text}");
     assert_eq!(json["residual"], scf["residual"]);
+}
+
+/// The Hessian example: the SCF's products at the DF-RHF's bar and the
+/// gradient's written beside it; then `hessian.npy`, water's nine
+/// coordinates square, symmetric bitwise, `hessian.json`'s five terms
+/// summed within half its `asymmetry` (plus 1e-12 of the sum's
+/// reassociation) of it, its `sum_rule` the file's own, its CPHF record,
+/// its three frequencies ascending, and its `gradient_max_abs`
+/// `gradient.json`'s `max_abs`; the example's water is not at its
+/// minimum, so the run warns that the frequencies are not those of a
+/// stationary point.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn hessian_example() {
+    let cwd = workdir("example_hessian");
+    let out = free_breakfast(&cwd, &example("hessian.toml"));
+    let log = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(0), "exits 0: {log}");
+    assert!(log.contains("completed: 0 errors"), "{log}");
+    let dir = cwd.join("out");
+    energy_at_bar(&dir, WATER_ENERGY);
+    for file in ["gradient.npy", "gradient.json", "budget.txt", "timing.json"] {
+        assert!(dir.join(file).exists(), "{file} is written");
+    }
+    let h = fb_io::npy::read_npy(&dir.join("hessian.npy")).unwrap();
+    assert_eq!(h.shape, [9, 9], "water's coordinates square");
+    let at = |r: usize, c: usize| h.data[r + 9 * c];
+    for r in 0..9 {
+        for c in 0..9 {
+            assert_eq!(at(r, c).to_bits(), at(c, r).to_bits(), "({r}, {c})");
+        }
+    }
+    let text = std::fs::read_to_string(dir.join("hessian.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("hessian.json parses");
+    let terms = json["terms"].as_object().expect("terms = true writes them");
+    let names: BTreeSet<&str> = terms.keys().map(String::as_str).collect();
+    assert_eq!(
+        names,
+        BTreeSet::from([
+            "coulomb",
+            "exchange",
+            "nuclear_repulsion",
+            "one_electron",
+            "response"
+        ]),
+        "{text}"
+    );
+    let mut summed = [0.0; 81];
+    for term in terms.values() {
+        let rows = term.as_array().unwrap();
+        assert_eq!(rows.len(), 9, "{text}");
+        for (r, row) in rows.iter().enumerate() {
+            for (c, v) in row.as_array().unwrap().iter().enumerate() {
+                summed[9 * r + c] += v.as_f64().unwrap();
+            }
+        }
+    }
+    let asymmetry = json["asymmetry"].as_f64().unwrap();
+    let worst = (0..81).fold(0.0_f64, |m, i| m.max((summed[i] - at(i / 9, i % 9)).abs()));
+    println!("hessian.json: {text}; max |Σ terms - hessian.npy| = {worst:e}");
+    assert!(worst <= 0.5 * asymmetry + 1e-12, "{worst:e}");
+    let sum_rule = (0..3)
+        .flat_map(|k| (0..9).map(move |c| (k, c)))
+        .map(|(k, c)| (0..3).map(|a| at(3 * a + k, c)).sum::<f64>().abs())
+        .fold(0.0, f64::max);
+    assert_eq!(json["sum_rule"].as_f64().unwrap(), sum_rule);
+    let cphf = &json["cphf"];
+    assert!(cphf["sweeps"].as_u64().unwrap() > 0, "{text}");
+    assert!(cphf["passes"].as_u64().unwrap() > 0, "{text}");
+    assert!(cphf["residual"].as_f64().unwrap() <= 1e-10, "{text}");
+    let frequencies: Vec<f64> = json["frequencies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f.as_f64().unwrap())
+        .collect();
+    assert_eq!(frequencies.len(), 3, "{text}");
+    assert!(frequencies.is_sorted(), "{text}");
+    let gradient: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("gradient.json")).unwrap()).unwrap();
+    let largest = json["gradient_max_abs"].as_f64().unwrap();
+    assert_eq!(largest, gradient["max_abs"].as_f64().unwrap());
+    assert!(largest > 1e-4, "{text}");
+    assert!(
+        log.contains("not those of a stationary point"),
+        "the run warns: {log}"
+    );
 }
 
 /// The two-GPU example: the DF-RHF over devices 0 and 1 at the one-GPU
@@ -611,10 +707,8 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 
 /// The keys no example can set beside the key it shows in a comment
 /// instead: `[guess] from` excludes `type`, which the examples set, and
-/// needs a `.npy` file beside the example; `[hessian]`'s keys have no
-/// calculation to read them until `calculation = "hessian"` (#2158), whose
-/// example sets them and drops them from here.
-const SHOWN_IN_A_COMMENT: [&str; 3] = ["guess.from", "hessian.max_iterations", "hessian.tolerance"];
+/// needs a `.npy` file beside the example.
+const SHOWN_IN_A_COMMENT: [&str; 1] = ["guess.from"];
 
 /// Every key the config accepts is set by an example
 /// (`docs/documentation.md`, "Configuration: the reference is emitted
