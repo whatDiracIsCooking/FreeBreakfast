@@ -38,8 +38,8 @@ use crate::write::write_json;
 /// uploaded to gpu0 for the cross terms. Under `[hessian] terms` the pass
 /// is split into its Coulomb and exchange parts. The ERI buffer holds the
 /// cross terms' atom blocks: the `eri` step makes the manager at the most
-/// slots `[eri] mem_per_gpu` holds. One GPU: the cross terms refuse more
-/// (#2159).
+/// slots `[eri] mem_per_gpu` holds. The pass and the cross terms span
+/// every GPU of the run (`docs/hessian.md`, "Every GPU").
 ///
 /// [`EriManager`]: crate::EriManager
 /// [`EriManager::hessian`]: crate::EriManager::hessian
@@ -111,9 +111,9 @@ impl Step<MainBus> for DfHessianStep {
     /// manager's lock and every GPU's; the terms on the heap.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[hessian]` or no `[eri]`. `Unsupported` on
-    /// more than one GPU (the cross terms', #2159), and, naming `[eri]
-    /// mem_per_gpu` and its value, when it holds no two atom blocks of the
+    /// `InvalidConfig` with no `[hessian]` or no `[eri]`. `Unsupported`,
+    /// naming `[eri] mem_per_gpu` and its value, when it holds no two atom
+    /// blocks of the
     /// cross terms (from two, one for one atom), so `--budget-only` and the plan
     /// refuse what the pass would refuse after the gradient.
     ///
@@ -122,13 +122,6 @@ impl Step<MainBus> for DfHessianStep {
         let options = table::<HessianStep, _>(shared.config.hessian.as_ref())?;
         aux_basis::<Self>(shared)?;
         let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
-        if budget.gpus() > 1 {
-            return Err(Error::unsupported(format!(
-                "{}: the cross terms run on one GPU, and [resources] devices names {} (#2159)",
-                Self::NAME,
-                budget.gpus()
-            )));
-        }
         if cross_slots(shared) == 0 {
             return Err(Error::unsupported(format!(
                 "[eri] mem_per_gpu = {}: the ERI buffer it gives holds no two atom blocks of the \

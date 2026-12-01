@@ -1335,11 +1335,10 @@ fn hessian_terms_split_the_gradient_and_a_hessian_reads_the_gradient() {
 /// `calculation = "hessian"`'s refusals: an open shell `Unsupported` in
 /// setup at `[molecule]`'s spin line, by `[hessian]`'s own check; an
 /// unknown `[hessian]` key and a tolerance of 0 `InvalidConfig` naming the
-/// key and the line; and, when budgeted, two GPUs (the derivative J/K's
-/// and the cross terms' one, #2159) and an `[eri] mem_per_gpu` whose ERI
-/// buffer holds no batch of one atom, each `Unsupported`, the latter
-/// naming the key and its value: water at the least limit the SCF takes,
-/// under a derivative J/K run of one atom.
+/// key and the line; and, when budgeted, an `[eri] mem_per_gpu` whose ERI
+/// buffer holds no batch of one atom, `Unsupported` naming the key and its
+/// value: water at the least limit the SCF takes, under a derivative J/K
+/// run of one atom. Two GPUs are budgeted, not refused.
 #[test]
 fn the_hessians_refusals() {
     let (path, config) = hessian_config("h2o_cation_hessian.toml", 2, "");
@@ -1368,11 +1367,7 @@ fn the_hessians_refusals() {
     assert!(error.message.starts_with(&at), "{}", error.message);
 
     let (_, config) = hessian_config("h2o_hessian_two.toml", 1, "[resources]\ndevices = [0, 0]\n");
-    let Err(error) = fb_steps::run(config.unwrap(), Backing::Dry) else {
-        panic!("a Hessian on two GPUs");
-    };
-    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
-    assert!(error.to_string().contains("#2159"), "{error}");
+    fb_steps::run(config.unwrap(), Backing::Dry).expect("a Hessian on two GPUs is budgeted");
 
     let (_, config) = hessian_config("h2o_hessian_dims.toml", 1, "");
     let bus = MainBus::setup(config.unwrap(), Backing::Dry).unwrap();
