@@ -16,7 +16,7 @@ use fb_integrals_host::{df_metric, s_overlap, t_kinetic, v_potential_en};
 use fb_basis::molecule::Molecule;
 use fb_one_electron_gradients as grad;
 
-/// The skew water of `rhf_gradient`'s host tests, bohr.
+/// The skew water of the DF-RHF gradient prototype's host tests, bohr.
 fn water() -> Molecule {
     let m = fb_io::xyz::parse_xyz("3\n\nO 0 0 0\nH 0 0 1\nH 0 1 0\n", 0, 1).unwrap();
     let at = [[0.0, 0.0, 0.0], [1.43, 0.21, -1.07], [-1.38, 0.35, -1.12]];

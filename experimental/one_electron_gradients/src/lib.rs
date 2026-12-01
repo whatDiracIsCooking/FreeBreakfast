@@ -24,7 +24,8 @@
 //! **Spherical matrices, Cartesian primitives, one shell pair at a time.**
 //! Each shell pair carries its block of the matrix to its Cartesian
 //! functions, `U_a M_ab U_bᵀ`, with each shell's solid-harmonic block, and
-//! the primitives are summed against that (`rhf_gradient`'s host route).
+//! the primitives are summed against that (the DF-RHF gradient
+//! prototype's host route).
 //! No basis-wide transform or Cartesian matrix is formed. Rayon's tasks
 //! are the unordered shell pairs, each folding into its thread's own
 //! accumulator.

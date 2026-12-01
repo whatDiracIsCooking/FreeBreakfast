@@ -36,8 +36,8 @@ basis, placed the same way.
 
 ## How
 
-The route is `rhf_gradient`'s host half (`src/host.rs`), split into one
-function per tensor. Each shell pair carries its block of `m` to its
+The route is the host half of the DF-RHF gradient's prototype (deleted;
+`docs/gradient.md` keeps its design), split into one function per tensor. Each shell pair carries its block of `m` to its
 Cartesian functions, `U_a M_ab U_bᵀ`, with each shell's solid-harmonic
 block. Then the pair's raw Cartesian primitives are summed against that
 block. No basis-wide transform or Cartesian matrix is formed. The rayon
@@ -54,7 +54,7 @@ thread's own accumulator.
   derivative along each axis. Each nucleus then needs only its `R_tuv`
   and a dot product. Nucleus C's derivative is minus the bra's and the
   ket's together. Contracting once per primitive pair, rather than
-  redoing the Cartesian sum per nucleus as `rhf_gradient` does, made dV
+  redoing the Cartesian sum per nucleus as the prototype did, made dV
   3.8× faster at gly10.
 - **The moments** come from the overlaps, writing `x − O_x = x_B + (B_x −
   O_x)`, so `M^e_ij = Σ_m C(e, m) (B_x − O_x)^(e−m) s_i,j+m`. The origin
@@ -75,11 +75,11 @@ thread's own accumulator.
   is made (the serial copy held 8 threads to 2.8× at gly20).
 
 The Boys function is `fb-integrals-host`'s: `src/boys.rs` is a symlink to
-it, as in `one_electron_combined` and `rhf_gradient`.
+it, as in `one_electron_combined`.
 
 ## Checked
 
-`cargo test --release`, 8 threads, on the skew water of `rhf_gradient`'s
+`cargo test --release`, 8 threads, on the skew water of the prototype's
 host tests, in cc-pVDZ and in cc-pVTZ (f on O). Each matrix is a fixed
 non-symmetric one.
 

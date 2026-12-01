@@ -362,9 +362,9 @@ beside the code, on the items' rustdoc pages, each with its figures
   B and the ring stay at the unscreened bound `Dims` gives
   ([`memory.md`](memory.md), "Batched only"), so the budget does not
   depend on the threshold, and 0 is the unscreened build.
-- **No derivative of B is stored.** The gradient, planned as a call of
-  the manager beside `build_jk` ([`gradient.md`](gradient.md), "The
-  manager's call"), reads B's rows an aux batch at a time as a J/K pass
+- **No derivative of B is stored.** The gradient, `EriManager::gradient`
+  beside `build_jk` ([`gradient.md`](gradient.md), "The manager's
+  call"), reads B's rows an aux batch at a time as a J/K pass
   does and solves its fit against the manager's L. It contracts each
   derivative integral with its weight where it is formed, so only the
   `n_atom × 3` result and the weights are arrays

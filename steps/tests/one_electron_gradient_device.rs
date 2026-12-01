@@ -3,9 +3,8 @@
 //! of 1e-10 with no Schwarz screen, then the step's kinetic, potential,
 //! overlap and nuclear-repulsion terms against PySCF's `df.grad.rhf` over
 //! the same documents and geometry: the `df_rhf` section of
-//! `tests/data/gradient.json`, copied from
-//! `experimental/rhf_gradient/tests/data/gradient.json`, the C++ tree's
-//! reference (`cpp-final:test/gtest/data/gradient/gradient.json`), its
+//! `tests/data/gradient.json`, the C++ tree's reference
+//! (`cpp-final:test/gtest/data/gradient/gradient.json`), its
 //! provenance inside, written by `tools/emit/gradient_reference.py`. No
 //! calculation adds the step yet, so the test builds the plan: the chain
 //! to the SCF and the step after it.

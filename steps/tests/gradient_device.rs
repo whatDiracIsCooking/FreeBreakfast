@@ -1,9 +1,9 @@
 //! `calculation = "gradient"` on a card (tier 4): the whole DF-RHF
 //! gradient, term by term, against PySCF's `df.grad.rhf` over the same
 //! documents and geometry, the `df_rhf` cases of `tests/data/gradient.json`
-//! (copied from `experimental/rhf_gradient/tests/data/gradient.json`, the
-//! C++ tree's reference `cpp-final:test/gtest/data/gradient/gradient.json`,
-//! its provenance inside, written by `tools/emit/gradient_reference.py`):
+//! (the C++ tree's reference
+//! `cpp-final:test/gtest/data/gradient/gradient.json`, its provenance
+//! inside, written by `tools/emit/gradient_reference.py`):
 //! H₂O, NH₄⁺ and a distorted H₂O in cc-pVDZ / cc-pVDZ-JKFIT, H₂O in
 //! cc-pVDZ / cc-pVDZ-acCD and in cc-pVTZ / cc-pVTZ-JKFIT. Each runs the
 //! calculation's plan, `[gradient] terms = true`, the SCF converged to
