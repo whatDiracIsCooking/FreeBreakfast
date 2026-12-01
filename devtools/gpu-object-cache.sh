@@ -127,6 +127,12 @@ real_compile() {
 # ---------------------------------------------------------------------------
 declare -A visited
 header_hashes=()
+# Set when a scanned file includes through a macro (`#include FB_ABI_HEADER`,
+# as kernel_abi/abi.cu does): the header it names is in no literal this scan
+# can read, so its content cannot enter the key, and the source is compiled
+# for real and never stored. Keyed anyway, an edit to that header (an ABI
+# version bump) hit the old object.
+macro_include=
 
 resolve_include() {
   local from_dir=$1 name=$2 dir candidate
@@ -149,6 +155,8 @@ scan() {
     *) return 0 ;;
   esac
   header_hashes+=("$(sha256sum "$resolved" | cut -d' ' -f1)")
+  grep -qE '^[[:space:]]*#[[:space:]]*include[[:space:]]+[A-Za-z_]' "$resolved" &&
+    macro_include=1
   dir=$(dirname "$resolved")
   while IFS= read -r inc; do
     target=$(resolve_include "$dir" "$inc") || continue
@@ -158,6 +166,7 @@ scan() {
 }
 
 scan "$input" || real_compile
+[ -z "$macro_include" ] || real_compile
 
 # ---------------------------------------------------------------------------
 # The key. hashable_args already excludes -c/-o/-MT/-MF and their values (see
