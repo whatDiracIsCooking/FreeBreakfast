@@ -131,10 +131,12 @@ pub fn potential_en_gradient(basis: &BasisSet, charges: &[PointCharge], m: &[f64
     let views = SolidHarmonics::through(basis);
     let (shells, atoms) = gradient_shells(basis);
     let l = views.len() - 1;
+    let mut out = vec![0.0; 3 * atoms.len()];
     per_atom(
         &shells,
         &atoms,
         true,
+        out.len(),
         || Scratch::new(l),
         |scratch, g, a, b| {
             let (va, vb) = (&views[a.l], &views[b.l]);
@@ -246,5 +248,11 @@ pub fn potential_en_gradient(basis: &BasisSet, charges: &[PointCharge], m: &[f64
                 }
             }
         },
-    )
+        |_, g| {
+            for (to, from) in out.iter_mut().zip(g) {
+                *to += from;
+            }
+        },
+    );
+    out
 }

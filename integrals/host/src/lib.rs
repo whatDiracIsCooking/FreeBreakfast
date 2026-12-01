@@ -17,6 +17,10 @@
 //! - [`df_metric_hessian`]: the metric's second derivative contracted
 //!   into a `3 n_atom × 3 n_atom` Hessian, and its first derivative
 //!   uncontracted, `M¹`, which the Hessian's cross terms read.
+//! - [`s_overlap_hessian`], [`t_kinetic_hessian`],
+//!   [`v_potential_en_hessian`]: the second nuclear derivatives of S, T
+//!   and V, each contracted with a caller's spherical matrix into a
+//!   `3 n_atom × 3 n_atom` Hessian.
 //! - [`one_electron_derivative`]: the first derivatives of S, T and V as
 //!   spherical matrices for a run of atoms, the CPHF's right-hand sides'.
 //!
@@ -30,9 +34,9 @@
 //! table of Hermite Coulomb integrals, `hermite`, another private module.
 //! What the four share around their block maths, the shells grouped by
 //! center and the rayon drivers over the triangle, is `shells`, a third.
-//! What the four gradients share, the shells with their atoms, a pair's
-//! block of the matrix carried to its Cartesian functions and the rayon
-//! driver over the pairs one task per atom, is `gradients`, a fourth.
+//! What the gradients and the Hessians share, the shells with their atoms,
+//! a pair's block of the matrix carried to its Cartesian functions and the
+//! rayon driver over the pairs one task per atom, is `gradients`, a fourth.
 
 #![forbid(unsafe_code)]
 
@@ -64,8 +68,11 @@ pub mod one_electron_derivative;
 pub mod pool;
 pub mod s_overlap;
 pub mod s_overlap_gradient;
+pub mod s_overlap_hessian;
 mod shells;
 pub mod t_kinetic;
 pub mod t_kinetic_gradient;
+pub mod t_kinetic_hessian;
 pub mod v_potential_en;
 pub mod v_potential_en_gradient;
+pub mod v_potential_en_hessian;

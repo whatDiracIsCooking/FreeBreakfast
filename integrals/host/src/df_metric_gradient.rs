@@ -88,10 +88,12 @@ pub fn metric_gradient(aux: &BasisSet, m: &[f64]) -> Vec<f64> {
     let (shells, atoms) = gradient_shells(aux);
     let l = views.len() - 1;
     let side = 2 * l + 2;
+    let mut out = vec![0.0; 3 * atoms.len()];
     per_atom(
         &shells,
         &atoms,
         false,
+        out.len(),
         || {
             let ncart = views[l].ncart();
             let block = vec![0.0; ncart * ncart];
@@ -126,7 +128,13 @@ pub fn metric_gradient(aux: &BasisSet, m: &[f64]) -> Vec<f64> {
                 g[3 * b.atom + k] -= sign * fk;
             }
         },
-    )
+        |_, g| {
+            for (to, from) in out.iter_mut().zip(g) {
+                *to += from;
+            }
+        },
+    );
+    out
 }
 
 /// The pair's primitives' `R_tuv`, each at `a b / (a + b)` over `A - B`

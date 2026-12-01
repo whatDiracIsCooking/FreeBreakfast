@@ -12,7 +12,6 @@
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
-use fb_integrals_host::v_potential_en::PointCharge;
 
 use crate::bus::{MainBus, Shared};
 use crate::steps::scf::ScfStep;
@@ -69,26 +68,6 @@ fn energy_weighted_density(n: usize, n_occ: usize, c: &[f64], epsilon: &[f64], w
             w[p + n * q] = 2.0 * v;
             w[q + n * p] = 2.0 * v;
         }
-    }
-}
-
-/// `∂V_nn/∂R_Ak` of the point nuclei `charges` into `g`, `3 n_atom`:
-/// `−Σ_{B ≠ A} Z_A Z_B (R_A − R_B)_k / |R_A − R_B|³`.
-fn nuclear_repulsion_gradient(charges: &[PointCharge], g: &mut [f64]) {
-    for (a, ca) in charges.iter().enumerate() {
-        let mut row = [0.0; 3];
-        for (b, cb) in charges.iter().enumerate() {
-            if a == b {
-                continue;
-            }
-            let r = [0, 1, 2].map(|k| ca.position[k] - cb.position[k]);
-            let d2 = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
-            let scale = ca.charge * cb.charge / (d2 * d2.sqrt());
-            for k in 0..3 {
-                row[k] -= scale * r[k];
-            }
-        }
-        g[3 * a..3 * a + 3].copy_from_slice(&row);
     }
 }
 
@@ -157,7 +136,10 @@ impl Step<MainBus> for OneElectronGradientStep {
         for (o, s) in out.overlap.iter_mut().zip(&overlap) {
             *o = -s;
         }
-        nuclear_repulsion_gradient(&charges, &mut out.nuclear_repulsion);
+        out.nuclear_repulsion
+            .copy_from_slice(&fb_basis::molecule::nuclear_repulsion_gradient(
+                &shared.molecule,
+            ));
         Ok(())
     }
 }
