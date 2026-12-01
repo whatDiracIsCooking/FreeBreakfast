@@ -28,6 +28,16 @@
 //!   the fused pass at the default limit, one batch: within 1e-11, about
 //!   `√N ε` of the kernels' atomic adds into the accumulator over N of
 //!   them and the aux sum's reassociation across batches.
+//! - **Over resident rows against streamed** (#2102). A plan whose probe
+//!   makes a J/K pass, which fills the resident rows and gives their pages
+//!   of B's host copy back, then the pass, reading them where they lie,
+//!   against the plan at the same limit whose pass comes first and so
+//!   streams every row (the resident rows not yet filled): with every row
+//!   resident (`b()` is `None` and no row streams, every batch read where
+//!   it lies) and with half (the least limit whose plan holds half the
+//!   rows, its one batch half resident and half streamed), within 1e-11.
+//!   The batches are cut alike, so it is the same arithmetic but for the
+//!   order of the atomic adds, `√N ε` of them.
 
 #![allow(
     clippy::disallowed_macros,
@@ -56,7 +66,8 @@ use fb_molecule::atom::{Atom, Element};
 const H: f64 = 1e-4;
 /// The bar against the difference, hartree/bohr.
 const BAR: f64 = 1e-7;
-/// The bar of the narrowest and split passes against the widest fused one.
+/// The bar of the narrowest, split and resident passes against the
+/// widest fused or streamed one.
 const SAME_BAR: f64 = 1e-11;
 /// The occupied columns of C.
 const N_OCC: usize = 5;
@@ -68,6 +79,9 @@ enum Job {
     Energy,
     /// The gradient pass, fused or split.
     Gradient { split: bool },
+    /// A J/K pass, which fills the resident rows, then the fused pass
+    /// over them.
+    Resident,
 }
 
 /// What every step of a plan reads.
@@ -185,6 +199,10 @@ struct ProbeOutput {
     w: [Vec<f64>; 2],
     jk_width: usize,
     gradient_width: usize,
+    /// gpu0's resident rows, and whether B's host copy was given back
+    /// before the gradient pass.
+    resident: usize,
+    given_back: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -228,6 +246,8 @@ impl Step<Run> for Probe {
             w: [vec![0.0; q * q], vec![0.0; q * q]],
             jk_width: 0,
             gradient_width: 0,
+            resident: 0,
+            given_back: false,
         })
     }
 
@@ -265,56 +285,75 @@ impl Step<Run> for Probe {
         )?;
         let eri = view.read(EriS);
         out.jk_width = eri.manager.jk_width();
+        if !matches!(s.job, Job::Gradient { .. }) {
+            eri.manager.build_jk(
+                &s.dims,
+                &s.basis,
+                held,
+                &[Density::Dense(part(&out.d, 0, n * n))],
+                &mut [JkSum {
+                    j: &[1.0],
+                    k: &[-0.5],
+                    into: part_mut(&mut out.g, 0, n * n),
+                }],
+                None,
+            )?;
+            let h = out.h_n2.take().expect("the staging is home");
+            let g = held.gpu(0).stream().download(h, &out.g)?.sync()?;
+            let c = c_of(n, N_OCC);
+            let mut energy = 0.0;
+            for (i, gi) in g.iter().enumerate() {
+                let (row, col) = (i % n, i / n);
+                let d: f64 = (0..N_OCC)
+                    .map(|o| 2.0 * c[row + n * o] * c[col + n * o])
+                    .sum();
+                energy += 0.5 * gi * d;
+            }
+            out.energy = energy;
+            out.h_n2 = Some(g);
+        }
         match s.job {
-            Job::Energy => {
-                eri.manager.build_jk(
-                    &s.dims,
-                    &s.basis,
-                    held,
-                    &[Density::Dense(part(&out.d, 0, n * n))],
-                    &mut [JkSum {
-                        j: &[1.0],
-                        k: &[-0.5],
-                        into: part_mut(&mut out.g, 0, n * n),
-                    }],
-                    None,
-                )?;
-                let h = out.h_n2.take().expect("the staging is home");
-                let g = held.gpu(0).stream().download(h, &out.g)?.sync()?;
-                let c = c_of(n, N_OCC);
-                let mut energy = 0.0;
-                for (i, gi) in g.iter().enumerate() {
-                    let (row, col) = (i % n, i / n);
-                    let d: f64 = (0..N_OCC)
-                        .map(|o| 2.0 * c[row + n * o] * c[col + n * o])
-                        .sum();
-                    energy += 0.5 * gi * d;
-                }
-                out.energy = energy;
-                out.h_n2 = Some(g);
-            }
-            Job::Gradient { split } => {
-                let [g_j, g_k] = &mut out.three_center;
-                let [w_j, w_k] = &mut out.w;
-                eri.manager.gradient(
-                    &s.dims,
-                    (&s.basis, &s.aux),
-                    held,
-                    scratch,
-                    part(&out.d, 0, n * n),
-                    &[(part(&out.c, 0, n * N_OCC), N_OCC, -1.0)],
-                    &mut out.pairs,
-                    GradientInto {
-                        three_center: g_j,
-                        w: w_j,
-                        exchange: split.then_some((g_k.as_mut_slice(), w_k.as_mut_slice())),
-                    },
-                )?;
-                out.gradient_width = eri.manager.gradient_width();
-            }
+            Job::Energy => {}
+            Job::Gradient { split } => fused_or_split(&eri.manager, s, held, scratch, out, split)?,
+            Job::Resident => fused_or_split(&eri.manager, s, held, scratch, out, false)?,
         }
         Ok(())
     }
+}
+
+/// The gradient pass at the probe's D and C, fused into the first of each
+/// term, or split into the first (Coulomb) and second (exchange); and what
+/// it found of the manager before it.
+fn fused_or_split(
+    manager: &EriManager,
+    s: &Shared,
+    held: &mut Held<'_>,
+    scratch: &Lease<'_>,
+    out: &mut ProbeOutput,
+    split: bool,
+) -> Status {
+    let n = s.dims.n_ao;
+    out.given_back = manager.b().is_none();
+    out.resident = manager.resident_rows()[0];
+    let [three_center, g_k] = &mut out.three_center;
+    let [w, w_k] = &mut out.w;
+    let exchange = split.then_some((g_k.as_mut_slice(), w_k.as_mut_slice()));
+    manager.gradient(
+        &s.dims,
+        (&s.basis, &s.aux),
+        held,
+        scratch,
+        part(&out.d, 0, n * n),
+        &[(part(&out.c, 0, n * N_OCC), N_OCC, -1.0)],
+        &mut out.pairs,
+        GradientInto {
+            three_center,
+            w,
+            exchange,
+        },
+    )?;
+    out.gradient_width = manager.gradient_width();
+    Ok(())
 }
 
 /// A water with no symmetry, bohr: `fb-integrals-host`'s gradients' own.
@@ -406,6 +445,8 @@ fn run(m: &Molecule, mem_per_gpu: Option<u64>, job: Job) -> Result<(Found, Basis
         w: probe.w.clone(),
         jk_width: probe.jk_width,
         gradient_width: probe.gradient_width,
+        resident: probe.resident,
+        given_back: probe.given_back,
     };
     Ok((found, aux))
 }
@@ -417,6 +458,8 @@ struct Found {
     w: [Vec<f64>; 2],
     jk_width: usize,
     gradient_width: usize,
+    resident: usize,
+    given_back: bool,
 }
 
 /// The two-electron gradient of a gradient run: each term's three-center
@@ -515,5 +558,94 @@ fn narrowest_and_split_passes_agree_with_the_widest_fused_one() {
         let off = worst(&got, &fused);
         println!("{what}: max |against widest fused| = {off:.2e}");
         assert!(off <= SAME_BAR, "{what}: {got:?} against {fused:?}");
+    }
+}
+
+/// gpu0's resident rows the manager plans for `m` at `mem_per_gpu`: a dry
+/// budget.
+fn planned(m: &Molecule, mem_per_gpu: u64) -> usize {
+    let basis = fb_io_basis::resolve_basis("cc-pvdz")
+        .unwrap()
+        .primitive_normalized()
+        .place(m)
+        .unwrap();
+    let aux = fb_io_basis::resolve_aux_basis("cc-pvdz-jkfit")
+        .unwrap()
+        .primitive_normalized()
+        .place(m)
+        .unwrap();
+    let caps = Caps::read(&[0], &[None], None, Backing::Dry).unwrap();
+    let ledger = Ledger::new(caps, Backing::Dry, vec![0], false);
+    let dims = EriDims::count(&basis, Some(&aux));
+    let eri = EriManager::new(&dims, 1, 2, Some(mem_per_gpu), 0.0, &ledger.budget("test"));
+    eri.resident_rows()[0]
+}
+
+/// The pass over resident rows, every row resident and B's host copy given
+/// back, and some resident and the rest streamed, against the pass at the
+/// same limit that streamed every row before a J/K pass filled them,
+/// within 1e-11.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_pass_over_resident_rows_agrees_with_the_streamed_one() {
+    let m = water();
+    let basis = fb_io_basis::resolve_basis("cc-pvdz")
+        .unwrap()
+        .primitive_normalized()
+        .place(&m)
+        .unwrap();
+    let aux = fb_io_basis::resolve_aux_basis("cc-pvdz-jkfit")
+        .unwrap()
+        .primitive_normalized()
+        .place(&m)
+        .unwrap();
+    let dims = EriDims::count(&basis, Some(&aux));
+    let q = dims.n_aux;
+    // The least limit that holds half the rows resident, by bisection
+    // (the rows grow with the limit): past the widths' ceiling, so the
+    // pass's one batch is half resident rows and half streamed.
+    let (mut lo, mut hi) = (EriManager::least_mem_per_gpu(&dims, 1, 2), 1 << 30);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if planned(&m, mid) >= q / 2 {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    let some = lo;
+    for (what, mem) in [
+        ("every row resident", None),
+        ("half the rows resident", Some(some)),
+    ] {
+        let (streamed, aux) = run(&m, mem, Job::Gradient { split: false }).unwrap();
+        let (out, _) = run(&m, mem, Job::Resident).unwrap();
+        println!(
+            "{what}: mem_per_gpu {mem:?}, {} of {q} rows resident, aux batches of at most {} \
+             rows (streamed {})",
+            out.resident, out.gradient_width, streamed.gradient_width
+        );
+        if mem.is_none() {
+            assert_eq!(out.resident, q, "{what}");
+        } else {
+            assert!((1..q).contains(&out.resident), "{what}: {}", out.resident);
+        }
+        assert!(
+            !streamed.given_back,
+            "{what}: the streamed pass reads the host copy"
+        );
+        assert!(
+            out.given_back,
+            "{what}: b() is None before the resident pass"
+        );
+        assert_eq!(
+            out.gradient_width, streamed.gradient_width,
+            "{what}: batches cut alike"
+        );
+        let want = gradient(&streamed, &aux, false);
+        let got = gradient(&out, &aux, false);
+        let off = worst(&got, &want);
+        println!("{what}: max |resident - streamed| = {off:.2e}");
+        assert!(off <= SAME_BAR, "{what}: {got:?} against {want:?}");
     }
 }

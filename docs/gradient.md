@@ -224,11 +224,13 @@ Its caller reads the manager as any reader of it does
 pass grows in three issues:
 
 - **On one card over streamed rows** (#2101, built): every row of B from
-  its host copy through the manager's first ring stream, on gpu0;
-  `Unsupported` once a pass has given the host copy back.
-- **Over resident rows** (#2102): the rows resident on the card are read
-  where they lie, and only the rest stream, so a run whose every row is
-  resident, B's host copy given back, runs too.
+  its host copy through the manager's first ring stream, on gpu0.
+- **Over resident rows** (#2102, built): gpu0's resident rows, once a J/K
+  pass has filled them, are read where they lie, and only the rest
+  stream, so a run whose every row is resident, B's host copy given back,
+  runs too; a batch's rows are gathered into its squares from both, the
+  batches cut as when every row streams. `Unsupported` while another
+  GPU's resident rows are on that GPU alone, until #2104.
 - **Across every GPU** (#2104): the aux batches of both passes spread over
   the cards, each reading its own resident rows, the fit's column chunks
   spread too, and the accumulators and Wᴷ reduced onto gpu0 as the J/K

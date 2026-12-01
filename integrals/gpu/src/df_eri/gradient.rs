@@ -1,6 +1,7 @@
 //! The gradient pass on gpu0: its layouts, its aux batches, its cells, and
 //! [`EriManager::gradient`], the port of `experimental/rhf_gradient`'s
-//! device half with one room, every row of B streamed from its host copy.
+//! device half with one room, gpu0's resident rows of B read where they
+//! lie and the rest streamed from its host copy.
 
 use std::ops::Range;
 use std::sync::PoisonError;
@@ -285,7 +286,8 @@ impl EriManager {
 
     /// The gradient's three-center term and the metric's weight at a
     /// Coulomb density D and exchange factors C_f, one pass on gpu0 over
-    /// every row of B, streamed from its host copy: for the energy
+    /// every row of B, gpu0's resident rows read where they lie and the
+    /// rest streamed from its host copy: for the energy
     ///
     /// ```text
     /// E = ½ tr(D J(D)) + Σ_f s_f tr(P_f K(P_f)),    P_f = C_f C_fᵀ
@@ -313,9 +315,12 @@ impl EriManager {
     /// `[eri] mem_per_gpu` each batch is one aux shell. One room: a batch's
     /// copies wait for the compute before it.
     ///
-    /// 1. **Pass one.** A batch's packed rows of B go up through the
-    ///    manager's first ring stream and are spread into squares `B_Q` by
-    ///    the J/K pass's gather; then `u_Q = B_Q · D` (gemv), and per factor
+    /// 1. **Pass one.** A batch's packed rows of B are spread into squares
+    ///    `B_Q` by the J/K pass's gather on the manager's first ring
+    ///    stream: its rows resident on gpu0 ([`Self::resident_rows`], the
+    ///    first of B, once a J/K pass has filled them) where they lie, the
+    ///    rest uploaded first from the host copy; then `u_Q = B_Q · D`
+    ///    (gemv), and per factor
     ///    `X_Q = B_Q C` and `A_Q = Cᵀ X_Q` (strided-batched gemms), A down
     ///    into `pairs` at the batch's rows.
     /// 2. **The fit.** `d = L⁻ᵀ u`, one trsm against the manager's L; per
@@ -328,15 +333,22 @@ impl EriManager {
     ///    adding into one accumulator, or with `into.exchange` Γᴶ's and Γᴷ's
     ///    each into its own.
     ///
+    /// **Resident rows.** A batch's rows are the same doubles on gpu0
+    /// whether they lay there or went up, and the batches are cut as in a
+    /// pass that streams every row, so the pass's terms do not depend on
+    /// which rows are resident: the same arithmetic, but for the order of
+    /// the kernels' atomic adds. Before the first J/K pass since the build
+    /// the resident rows are not yet filled, and every row streams.
+    ///
     /// **The screen.** The cells skip the shell pairs B's build dropped
     /// (the records' screen formed again at `[eri] schwarz_threshold`), and
     /// a dropped pair's columns of B are zeros as the build left them.
     ///
     /// # Errors
     /// A launch's, a copy's or the library's failure. `Unsupported` once a
-    /// pass has given B's host copy back (#2102 reads resident rows), or
-    /// when no batch of one aux shell fits the ERI buffer: raise `[eri]
-    /// mem_per_gpu`.
+    /// pass has given B's host copy back and a GPU past gpu0 holds
+    /// resident rows (#2104 reads them there), or when no batch of one aux
+    /// shell fits the ERI buffer: raise `[eri] mem_per_gpu`.
     ///
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
@@ -389,14 +401,26 @@ impl EriManager {
             .state
             .try_lock()
             .expect("the manager's state is reached under the manager's lock alone");
-        if !self.on_host.load(Ordering::Acquire) {
+        // gpu0's resident rows are read where they lie; every other row is
+        // in the host copy, unless it is another GPU's resident row and its
+        // pages were given back.
+        if !self.on_host.load(Ordering::Acquire)
+            && self.resident_rows().iter().skip(1).any(|&r| r > 0)
+        {
             return Err(Error::unsupported(
-                "the gradient pass streams every row of B from its host copy, which a pass has \
-                 given back: resident rows are read by #2102",
+                "the gradient pass runs on gpu0 and the other GPUs' resident rows of B are on \
+                 them alone, their host copy given back: read there by #2104",
             ));
         }
         let host = self.b.read().unwrap_or_else(PoisonError::into_inner);
         let b: &[f64] = &host;
+        // gpu0's resident rows, the first of its share and so of B, once
+        // the first J/K pass since the build has filled them.
+        let on_card = if self.passes() > 0 {
+            self.resident_rows()[GPU0]
+        } else {
+            0
+        };
         let gpu = held.gpu(GPU0);
         let st = &mut state[GPU0];
         let l = &self.l[GPU0];
@@ -485,7 +509,7 @@ impl EriManager {
 
         let ring: &ForkStream = &st.ring[0];
         let up = ring.stream();
-        let (buf, pinned) = (&mut st.buf, &mut st.pinned);
+        let (buf, pinned, resident) = (&mut st.buf, &mut st.pinned, &st.resident);
         let weights = buf.tenant(&gl.r.span::<f64>(gl.weights, n_col));
         let mut staging = buf.tenant(&gl.r.span::<f64>(gl.staging, rows_max * n_col));
         let sq_len = (rows_max * n2).max(q);
@@ -516,23 +540,39 @@ impl EriManager {
             Some(pinned.tenant(&gl.p.span::<f64>(gl.h_packed, (rows_max * n_col).max(q))));
         let mut h_ab = Some(pinned.tenant(&gl.p.span::<f64>(gl.h_ab, rows_max * all_pairs)));
 
-        // Pass one, a batch of B's rows at a time: up, gathered, then u
-        // and every factor's A, A down into `pairs`.
+        // Pass one, a batch of B's rows at a time: its resident rows
+        // gathered where they lie, the rest up and gathered after them,
+        // then u and every factor's A, A down into `pairs`.
         for s in &batches {
             let rows_of = funcs(s);
             let (p0, rows) = (rows_of.start, rows_of.len());
             let r = rows as i32;
-            let len = rows * n_col;
-            let mut packed = h_packed.take().expect("the packed rows' host end is home");
-            packed[..len].copy_from_slice(&b[n_col * p0..][..len]);
-            let packed_up = up.upload(&mut part_mut(&mut staging, 0, len), packed)?;
-            packed_gather(
-                &gather,
-                rows,
-                &weights,
-                &part(&staging, 0, len),
-                &mut part_mut(&mut squares, 0, rows * n2),
-            )?;
+            let here = on_card.saturating_sub(p0).min(rows);
+            if here > 0 {
+                packed_gather(
+                    &gather,
+                    here,
+                    &weights,
+                    &part(resident, n_col * p0, n_col * here),
+                    &mut part_mut(&mut squares, 0, here * n2),
+                )?;
+            }
+            let (first, len) = (p0 + here, (rows - here) * n_col);
+            let packed_up = if len > 0 {
+                let mut packed = h_packed.take().expect("the packed rows' host end is home");
+                packed[..len].copy_from_slice(&b[n_col * first..][..len]);
+                let packed_up = up.upload(&mut part_mut(&mut staging, 0, len), packed)?;
+                packed_gather(
+                    &gather,
+                    rows - here,
+                    &weights,
+                    &part(&staging, 0, len),
+                    &mut part_mut(&mut squares, here * n2, (rows - here) * n2),
+                )?;
+                Some(packed_up)
+            } else {
+                None
+            };
             ring.record_join()?;
             ring.join_into(gpu.stream())?;
             let sq = part(&squares, 0, rows * n2);
@@ -596,7 +636,14 @@ impl EriManager {
             ring.fork_from(gpu.stream())?;
             let a_host = h_ab.take().expect("the occupied pairs' host end is home");
             let a_down = up.download(a_host, &part(&ab, 0, rows * all_pairs))?;
-            let (a_host, packed) = ring_wait!(a_down.join(packed_up)?)?;
+            let a_host = match packed_up {
+                Some(packed_up) => {
+                    let (a_host, packed) = ring_wait!(a_down.join(packed_up)?)?;
+                    h_packed = Some(packed);
+                    a_host
+                }
+                None => ring_wait!(a_down)?,
+            };
             for (&k, &at) in ks.iter().zip(&at_pair) {
                 for col in 0..k * k {
                     let from = &a_host[rows * (at + col)..][..rows];
@@ -604,7 +651,6 @@ impl EriManager {
                 }
             }
             h_ab = Some(a_host);
-            h_packed = Some(packed);
         }
         drop(gather);
 
