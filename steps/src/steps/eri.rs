@@ -13,6 +13,7 @@ use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
 
 use crate::bus::{Dims, MainBus, Shared};
+use crate::steps::hessian_response::atom_batch;
 use crate::steps::metric::MetricStep;
 use crate::steps::{Report, aux_basis, lock_eri_and_every_gpu, table};
 
@@ -63,6 +64,17 @@ impl Step<MainBus> for EriStep {
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<EriManager> {
         let d = &shared.dims;
         let table = table::<Self, _>(shared.config.eri.as_ref())?;
+        // With [hessian], the buffer holds `hessian_response`'s batch: its
+        // derivative J/K run, and its pass of response densities.
+        let atoms = match (&shared.config.hessian, &shared.aux) {
+            (Some(_), Some(aux)) => Some(atom_batch(shared, budget.gpus()))
+                .filter(|&s| s > 0)
+                .map(|s| (aux, s)),
+            _ => None,
+        };
+        let least = atoms.map_or((0, 0), |(aux, s)| {
+            EriManager::jk_derivative_least(&d.eri, aux, d.n_beta, s)
+        });
         // Unset: the buffer's batches within the default limit, and the
         // resident rows from what each GPU's cap leaves.
         let manager = EriManager::new(
@@ -71,7 +83,7 @@ impl Step<MainBus> for EriStep {
             table.ring,
             table.mem_per_gpu,
             table.schwarz_threshold,
-            (0, 0),
+            least,
             budget,
         );
         lock_eri_and_every_gpu(budget);

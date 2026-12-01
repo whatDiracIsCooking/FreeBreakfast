@@ -48,12 +48,16 @@ import pathlib  # noqa: E402
 
 import numpy  # noqa: E402
 import pyscf  # noqa: E402
-from cphf_reference import KRYLOV_LINDEP  # noqa: E402
 from df_reference import WATER_SKEW, libcint_version  # noqa: E402
 from gradient_reference import atoms_out, df_rhf, molecules  # noqa: E402
 from pyscf import lib  # noqa: E402
 from pyscf.df.hessian import rhf as df_hessian  # noqa: E402
-from rhf_hessian_reference import CPHF_TOLERANCE, column_mo1, flat  # noqa: E402
+from rhf_hessian_reference import (  # noqa: E402
+    CPHF_TOLERANCE,
+    KRYLOV_LINDEP,
+    column_mo1,
+    flat,
+)
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 OUT = ROOT / "test" / "gtest" / "data" / "hessian_numerical" / "hessian_numerical.json"

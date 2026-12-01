@@ -15,3 +15,7 @@ aux_basis = "cc-pvdz-jkfit"
 
 [gradient]             # optional
 terms = true           # default false: gradient.json holds each of the six terms too
+
+# [hessian], read by the Hessian's hessian_response step, takes the CPHF's
+# tolerance = 1e-10 (each column's residual norm) and max_iterations = 100
+# (sweeps a batch), its defaults; no calculation reads it yet.

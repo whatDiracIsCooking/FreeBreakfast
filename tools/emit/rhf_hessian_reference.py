@@ -15,8 +15,8 @@ has each term.
 
 PySCF's own `hess_elec` is used with `mo1` and `mo_e1` handed to it: its
 `solve_mo1` gives a block of right-hand sides to one Krylov solve, whose
-Gram-Schmidt stalls near 1e-7 in the residual (`cphf_reference.py` has the
-numbers), so each column is solved alone here through the same `scf.cphf.solve`
+Gram-Schmidt stalls near 1e-7 in the residual (`KRYLOV_LINDEP` below says
+why), so each column is solved alone here through the same `scf.cphf.solve`
 and response function, to 1e-12 with the Krylov `lindep` lowered so the
 tolerance decides. The response part written is then that `hess_elec` minus
 `partial_hess_elec`, which is the total minus (`partial_hess_elec` +
@@ -87,7 +87,6 @@ import pathlib  # noqa: E402
 
 import numpy  # noqa: E402
 import pyscf  # noqa: E402
-from cphf_reference import KRYLOV_LINDEP, dense_m  # noqa: E402
 from df_reference import WATER_SKEW, libcint_version  # noqa: E402
 from gradient_reference import atoms_out, df_rhf, molecules  # noqa: E402
 from pyscf import lib  # noqa: E402
@@ -138,6 +137,11 @@ CASES = [
 ]
 
 CPHF_TOLERANCE = 1e-12
+# PySCF's Krylov solver stops once a new direction's squared norm is under
+# `lindep`, 1e-13 by default, whatever `tol` asks: on the water that leaves
+# mo1 with a residual of 7e-7. Lowered so `tol` decides, for every CPHF this
+# tool and those that import it run.
+KRYLOV_LINDEP = 1e-30
 # The symmetric form over a dense solve against the written response part,
 # of its largest element.
 DENSE_TOLERANCE = 1e-9
@@ -179,6 +183,23 @@ def overlap_derivatives(mol) -> numpy.ndarray:
             m[p0:p1] = s1[k, p0:p1]
             out[3 * atom + k] = m + m.T
     return out
+
+
+def dense_m(mf, nocc: int) -> numpy.ndarray:
+    """M over PySCF's DF MO integrals, row and column a + n_vir i."""
+    c = mf.mo_coeff
+    o, v = c[:, :nocc], c[:, nocc:]
+    nv = v.shape[1]
+    vovo = mf.with_df.ao2mo((v, o, v, o), compact=False).reshape(nv, nocc, nv, nocc)
+    vvoo = mf.with_df.ao2mo((v, v, o, o), compact=False).reshape(nv, nv, nocc, nocc)
+    # (a, i, b, j) <- 4 (ai|bj) - (ab|ij) - (aj|ib)
+    a = 4 * vovo - vvoo.transpose(0, 2, 1, 3) - vovo.transpose(0, 3, 2, 1)
+    eps = mf.mo_energy
+    a += numpy.einsum(
+        "ab,ij->aibj", numpy.diag(eps[nocc:]), numpy.eye(nocc)
+    ) - numpy.einsum("ab,ij->aibj", numpy.eye(nv), numpy.diag(eps[:nocc]))
+    # Fortran order: index a + nv i.
+    return a.transpose(1, 0, 3, 2).reshape(nv * nocc, nv * nocc)
 
 
 def column_mo1(mf, h1ao):

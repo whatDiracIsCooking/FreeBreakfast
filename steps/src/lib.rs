@@ -32,7 +32,8 @@
 //! reads `overlap` and `scf`. With `[gradient]`, `one_electron_gradient`
 //! reads `scf`, `df_gradient` reads `eri` and `scf`, and `gradient` reads
 //! the two and `scf`. `one_electron_hessian`, which no calculation adds
-//! yet, reads `scf`.
+//! yet, reads `scf`. With `[hessian]`,
+//! `hessian_response` reads `eri` and `scf`.
 //!
 //! | Step | Runs on | Locks | `Output` | Scratch |
 //! |---|---|---|---|---|
@@ -48,6 +49,7 @@
 //! | [`DfGradientStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the pass's three-center term and the metric's weight W on the host, Coulomb's and exchange's apart under `[gradient] terms`; the fitted occupied pairs' store, `n_aux × n_occ²` | on every GPU, [`EriManager::gradient_scratch`]'s: the records, `Wᴷ`, d and the accumulators, each with its host end |
 //! | [`GradientStep`] | host | none | the gradient, `n_atom × 3`, and under `[gradient] terms` its six terms | none |
 //! | [`OneElectronHessianStep`] | host | none | `Σ D d²T`, `Σ D d²V`, `−Σ W d²S` and the nuclear repulsion's second derivative on the host, `3 n_atom × 3 n_atom` each | W, `n_ao²`, pinned |
+//! | [`HessianResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the Hessian's response part `H_resp`, `3 n_atom × 3 n_atom`, the CPHF's U and residuals, and the MO stacks over every coordinate, on the host | on gpu0: [`EriManager::gradient_scratch`]'s, then M¹, a batch of atoms' AO stacks, MO blocks, B and U, the CPHF's vectors and the closing products; their pinned staging |
 //!
 //! The host steps build through `fb-integrals-host` inside
 //! [`Shared::host_pool`], the one pool beside the executor, started in setup
@@ -91,7 +93,8 @@ use fb_core_gpu::flow::{Bus, Dag, Executor, Plan, StepTime};
 
 pub use bus::{
     BasisTable, Calculation, Config, Dims, EriTable, GradientTable, GuessTable, GuessType,
-    LocalizationMode, LocalizationTable, MainBus, MoleculeTable, ResourcesTable, ScfTable, Shared,
+    HessianTable, LocalizationMode, LocalizationTable, MainBus, MoleculeTable, ResourcesTable,
+    ScfTable, Shared,
 };
 /// The density-fitted ERI's method code, `eri`'s `Output` and what it is
 /// sized from, in its own crate (`docs/design.md`, "A step's design").
@@ -102,6 +105,7 @@ pub use steps::core_hamiltonian::{CoreHamiltonianOutput, CoreHamiltonianStep};
 pub use steps::eri::EriStep;
 pub use steps::gradient::{DfGradientOutput, DfGradientStep, GradientOutput, GradientStep};
 pub use steps::guess::{GuessOutput, GuessStep};
+pub use steps::hessian_response::{HessianResponseOutput, HessianResponseStep};
 pub use steps::localization::{LocalizationOutput, LocalizationStep};
 pub use steps::metric::{MetricOutput, MetricStep};
 pub use steps::one_electron_gradient::{OneElectronGradientOutput, OneElectronGradientStep};
@@ -114,7 +118,8 @@ pub use steps::scf::{LoopMeter, ScfOutput, ScfStep, StageTimes};
 /// overlap alone and `"guess"` the guess alone; otherwise the one-electron
 /// steps, the guess and the orthogonalizer with `[basis]`, the metric and
 /// the ERI with `[eri]`, the SCF with `[scf]`, the localization with
-/// `[localization]`, the three gradient steps with `[gradient]`, the tables
+/// `[localization]`, the three gradient steps with `[gradient]`,
+/// `hessian_response` with `[hessian]`, the tables
 /// `"rhf"`, `"localization"` and `"gradient"` read filled in as the config
 /// was parsed ([`Calculation`]). A step that reads one
 /// the config leaves out is refused, naming both.
@@ -149,6 +154,9 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
                 dag.add(OneElectronGradientStep)
                     .add(DfGradientStep)
                     .add(GradientStep);
+            }
+            if config.hessian.is_some() {
+                dag.add(HessianResponseStep);
             }
         }
     }

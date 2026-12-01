@@ -36,8 +36,8 @@ use fb_core_gpu::flow::{
 use common::fast_tests;
 use fb_steps::{
     CoreHamiltonianStep, DEFAULT_MEM_PER_GPU, EriManager, EriStep, GradientStep, GuessStep,
-    MainBus, MetricStep, OneElectronGradientStep, OneElectronHessianStep, OrthogonalizerStep,
-    OverlapStep, ScfStep, plan,
+    HessianResponseStep, MainBus, MetricStep, OneElectronGradientStep, OneElectronHessianStep,
+    OrthogonalizerStep, OverlapStep, ScfStep, plan,
 };
 
 const ALIGN: u64 = 256;
@@ -181,7 +181,7 @@ fn a_run_of_no_gpu_or_no_host_thread_and_a_table_of_no_step_here_are_refused() {
         panic!("a host pool of no thread");
     };
     assert_eq!(error.kind, ErrorKind::InvalidConfig);
-    let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[hessian]\n";
+    let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[polarizability]\n";
     let error = fb_steps::Config::parse(text, std::path::Path::new(".")).unwrap_err();
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{}", error.message);
 }
@@ -1148,5 +1148,157 @@ fn the_one_electron_hessian_is_a_host_step_with_ws_scratch() {
         error.message.contains("one_electron_hessian"),
         "{}",
         error.message
+    );
+}
+
+/// A config of the water in cc-pVDZ / cc-pVDZ-JKFIT at `multiplicity`
+/// with `[scf]` and the TOML `extra` appended, written to `name`.
+fn hessian_config(
+    name: &str,
+    multiplicity: i32,
+    extra: &str,
+) -> (
+    std::path::PathBuf,
+    fb_core::error_handling::Result<fb_steps::Config>,
+) {
+    let charge = i32::from(multiplicity == 2);
+    read_config(
+        name,
+        &format!(
+            "[molecule]\nxyz = \"@data/h2o.xyz\"\ncharge = {charge}\nmultiplicity = \
+             {multiplicity}\n[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
+             [scf]\n{extra}"
+        ),
+    )
+}
+
+/// `[hessian]`, dry: `hessian_response` after the SCF, on every GPU (here
+/// one) under the manager's lock, `[hessian]` at its defaults; its scratch
+/// on gpu0 alone, the derivative J/K's records first
+/// (`EriManager::gradient_scratch`), then at least its batch's two AO
+/// stacks on the device and three pinned beside M¹; and its heap exactly
+/// the response part, U, B, the residuals, the three MO stacks over every
+/// coordinate and the pass's weights, what a plan without `[hessian]`
+/// lacks.
+#[test]
+fn the_hessian_response_is_planned_after_the_scf_with_its_heap_and_scratch() {
+    let (_, config) = hessian_config("h2o_hessian.toml", 1, "[hessian]\n");
+    let config = config.unwrap();
+    let table = config.hessian.as_ref().unwrap();
+    assert_eq!((table.tolerance, table.max_iterations), (1e-10, 100));
+    let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
+    let steps: Vec<_> = plan.edges().into_iter().map(|(name, _)| name).collect();
+    assert!(steps.contains(&"hessian_response"), "{steps:?}");
+    let shared = plan.bus().shared();
+    assert_eq!(
+        <HessianResponseStep as Step<MainBus>>::placement(shared),
+        Placement::AllGpus
+    );
+    plan.budget(&Executor::new(2)).unwrap();
+    let with = plan.bus().ledger().heap_total();
+    let dims = plan.bus().shared().dims.clone();
+    let q = dims.eri.n_aux;
+    let (n, o, x) = (dims.n_ao, dims.n_beta, 3 * dims.n_atom);
+    let vo = (n - o) * o;
+    let atoms = plan.output(HessianResponseStep).atoms();
+    assert!((1..=dims.n_atom).contains(&atoms), "{atoms}");
+    let w = 3 * atoms;
+    let (records, h_records) = EriManager::gradient_scratch(&dims.eri, dims.n_atom);
+    let regions: Vec<_> = plan
+        .bus()
+        .ledger()
+        .regions()
+        .into_iter()
+        .filter(|r| r.step == "hessian_response")
+        .map(|r| (r.gpu, r.kind, r.bytes))
+        .collect();
+    assert_eq!(regions.len(), 2, "{regions:?}");
+    for (gpu, kind, bytes) in regions {
+        assert_eq!(gpu, 0);
+        let least = match kind {
+            Kind::Device => records + 8 * (3 * q * q + 2 * w * n * n),
+            _ => h_records + 8 * (3 * q * q + 3 * w * n * n),
+        };
+        assert!(bytes >= least as u64, "{kind:?}: {bytes} under {least}");
+    }
+
+    let (_, config) = hessian_config("h2o_no_hessian.toml", 1, "");
+    let bare = fb_steps::plan(MainBus::setup(config.unwrap(), Backing::Dry).unwrap()).unwrap();
+    bare.budget(&Executor::new(2)).unwrap();
+    let without = bare.bus().ledger().heap_total();
+    let heap = 8 * (x * x + 2 * vo * x + x + 3 * n * o * x + 2 * w * w);
+    assert_eq!(with - without, heap as u64);
+}
+
+/// `[hessian]`'s refusals: an open shell `Unsupported` in setup at
+/// `[molecule]`'s spin line; an unknown key and a tolerance of 0
+/// `InvalidConfig` naming the key and the line; and, when budgeted, two
+/// GPUs (the derivative J/K's one, #2159) and an `[eri] mem_per_gpu` whose
+/// ERI buffer holds no batch of one atom, each `Unsupported`, the latter
+/// naming the key and its value: water at the least limit the SCF takes,
+/// under a derivative J/K run of one atom.
+#[test]
+fn the_hessian_responses_refusals() {
+    let (path, config) = hessian_config("h2o_cation_hessian.toml", 2, "[hessian]\n");
+    let Err(error) = MainBus::setup(config.unwrap(), Backing::Dry) else {
+        panic!("an open shell's Hessian");
+    };
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
+    let at = format!("{}:4: [molecule] multiplicity = 2", path.display());
+    assert!(error.message.starts_with(&at), "{}", error.message);
+
+    let (path, config) = hessian_config("h2o_hessian_key.toml", 1, "[hessian]\nterm = 1\n");
+    let error = config.unwrap_err();
+    assert_eq!(error.kind, ErrorKind::InvalidConfig);
+    let at = format!("{}:11: unknown field `term`", path.display());
+    assert!(error.message.starts_with(&at), "{}", error.message);
+
+    let (path, config) = hessian_config("h2o_hessian_zero.toml", 1, "[hessian]\ntolerance = 0.0\n");
+    let Err(error) = MainBus::setup(config.unwrap(), Backing::Dry) else {
+        panic!("a tolerance of 0");
+    };
+    assert_eq!(error.kind, ErrorKind::InvalidConfig);
+    let at = format!("{}:10: [hessian] tolerance = 0", path.display());
+    assert!(error.message.starts_with(&at), "{}", error.message);
+
+    let (_, config) = hessian_config(
+        "h2o_hessian_two.toml",
+        1,
+        "[hessian]\n[resources]\ndevices = [0, 0]\n",
+    );
+    let Err(error) = fb_steps::run(config.unwrap(), Backing::Dry) else {
+        panic!("a Hessian on two GPUs");
+    };
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+    assert!(error.to_string().contains("#2159"), "{error}");
+
+    let (_, config) = hessian_config("h2o_hessian_dims.toml", 1, "[hessian]\n");
+    let bus = MainBus::setup(config.unwrap(), Backing::Dry).unwrap();
+    let shared = bus.shared();
+    let least = EriStep::least_mem_per_gpu(&shared.dims, 2);
+    let run = EriManager::jk_derivative_least(
+        &shared.dims.eri,
+        shared.aux.as_ref().unwrap(),
+        shared.dims.n_beta,
+        1,
+    );
+    assert!(
+        least < run.0 as u64,
+        "{least} holds a run of one atom, {run:?}"
+    );
+    let text = format!(
+        "[molecule]\nxyz = \"@data/h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+         [eri]\naux_basis = \"cc-pvdz-jkfit\"\nmem_per_gpu = {least}\n[scf]\n[hessian]\n"
+    );
+    let (_, config) = read_config("h2o_hessian_least.toml", &text);
+    let Err(error) = fb_steps::run(config.unwrap(), Backing::Dry) else {
+        panic!("a Hessian plan at {least} bytes");
+    };
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+    let text = error.to_string();
+    assert!(
+        text.contains(&format!("[eri] mem_per_gpu = {least}: the ERI buffer"))
+            && text.contains("hessian_response"),
+        "{text}"
     );
 }

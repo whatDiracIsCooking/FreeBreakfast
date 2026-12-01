@@ -68,7 +68,6 @@ import pathlib  # noqa: E402
 
 import numpy  # noqa: E402
 import pyscf  # noqa: E402
-from cphf_reference import KRYLOV_LINDEP  # noqa: E402
 from df_reference import WATER_SKEW, libcint_version  # noqa: E402
 from gradient_reference import atoms_out, df_rhf, molecules, recipe  # noqa: E402
 from pyscf import lib  # noqa: E402
@@ -78,6 +77,7 @@ from rhf_hessian_reference import (  # noqa: E402
 )
 from rhf_hessian_reference import (  # noqa: E402
     CPHF_TOLERANCE,
+    KRYLOV_LINDEP,
     column_mo1,
 )
 

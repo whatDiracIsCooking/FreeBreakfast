@@ -106,7 +106,7 @@ C Cᵀ. Both are `L C_oᵀ + C_o Lᵀ` with a left factor of `n_occ` columns:
 
 So a J/K pass over k such densities half-transforms B by C_o **once**,
 X_Q = B_Q C_o, shared by all k, and by each left factor, Y_Q = B_Q L.
-J comes from tr(X_Qᵀ Y_Q) and K from Y_Q X_Qᵀ and its transpose, at the
+J comes from γ_Q = 2 tr(Lᵀ X_Q) and K from Y_Q X_Qᵀ and its transpose, at the
 `n_occ / n_ao` cost of a pass from C. This is the form `build_jk` gains
 ("The manager's calls").
 
@@ -202,11 +202,11 @@ The batch axis of everything new is **atoms**: a batch of s atoms is
 | M¹ | `3 n_aux²` | Device scratch, resident: O(N²) |
 | An atom block and its Coulomb vectors | `3 n_aux (n_occ² + 1)` | The ERI buffer, a **slot**; two batches of slots at the least |
 | One aux atom's X | `3 n_ao² n_blk`, `n_blk` the largest atom's aux count | The ERI buffer |
-| A batch's AO stacks: S^x, h^x, J^(x), K^(x) | `4 × 3 s n_ao²` | The ERI buffer and its pinned staging |
+| A batch's AO stacks: J^(x), K^(x); S^x, h^x | `4 × 3 s n_ao²` | J^(x) and K^(x) in the ERI buffer, the derivative J/K's; S^x and h^x in device scratch on gpu0, with three stacks of pinned staging |
 | The MO stacks S_po, F_po, G_po | `3 × n_mo n_occ 3 n_atom` | Host heap, whole; a batch on the device |
 | B and U | `2 × n_vir n_occ 3 n_atom` | Host heap, whole; U an `Output` |
 | The solver's vectors for a batch | `4 × n_vir n_occ 3 s` | Device scratch on gpu0 |
-| A response pass's densities and sums | `k (n_ao n_occ + n_ao²)` | The ERI buffer, beside the aux batch |
+| A response pass's left factors and sums, `k = 3 s` | `k (n_ao n_occ + n_ao²)` | Device scratch on gpu0; the ERI buffer holds the pass's aux batch beside them |
 
 The stacks over every coordinate are O(N³) with a small constant: at 500
 AOs, 60 occupied orbitals and 30 atoms one MO stack is 22 MB, at gly20
@@ -215,9 +215,11 @@ in cc-pVDZ about 1.4 GB. So they follow the rule for such tensors
 batch on the device, and no size refused for them.
 
 The widths come from `[eri] mem_per_gpu`, as the gradient pass's do, and
-no new limit is added: the atom batch is the widest whose slots or AO
-stacks fit the ERI buffer, and the response pass's density count k and
-aux width are picked together within it. A buffer that holds no batch of
+no new limit is added: the atom batch is the widest whose slots, or whose
+derivative J/K run and pass of its `3 s` response densities at one aux
+row, fit the ERI buffer, and a response pass's aux width is the widest
+beside its densities. The `eri` step makes the manager at that run, so
+its buffer holds it. A buffer that holds no batch of
 one atom, or no pass of three densities at one aux shell, is refused
 when the step is budgeted, `Unsupported` naming the key and its value.
 
@@ -390,5 +392,5 @@ Hessians and stays, as `one_electron_gradients` did.
   form is measured, not assumed.
 - **The response pass's width.** k densities narrow the aux batch within
   a fixed buffer. Where the best trade lies is timed at molecule scale
-  once the pass exists; until then k is the most that fit at the J/K
-  pass's own aux width, and three at the least.
+  once the pass exists; until then k is one atom batch's `3 s`, the batch
+  the widest whose k fit at one aux row, and three at the least.

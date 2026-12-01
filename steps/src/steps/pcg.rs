@@ -4,10 +4,9 @@
 //! `cpp-final:src/response/cphf` drives it: from zero, the preconditioner a
 //! diagonal on the device, and a direction with `p·Ap ≤ 0` an error.
 //!
-//! It solves `A X = B` for the `k` columns of B, each by its own
-//! recurrence, `A` symmetric positive definite and known only as the
-//! caller's operator, `M` a diagonal. From `x = 0`, `r = b`, `p = s = M r`,
-//! a sweep:
+//! It solves `A X = B` for the columns of B, each by its own recurrence,
+//! `A` symmetric positive definite and known only as the caller's
+//! operator, `M` a diagonal. From `x = 0`, `r = b`, `p = s = M r`, a sweep:
 //!
 //! 1. applies `A` once, to the directions of the **active** columns, those
 //!    whose `‖r‖` is above the tolerance, gathered side by side, and reads
@@ -34,17 +33,14 @@
 //! in `mem_budget` and again in `run`: on gpu0, `r` and `p`, `n × k` each,
 //! the operator's gathered input and its output, `n × k` each at most, the
 //! `2k` scalars and the `1.0`; pinned, the scalars' host end and the
-//! `1.0`'s.
-
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "its caller, hessian_response, is #2157")
-)]
+//! `1.0`'s. A lease's spans are carved once a run, so `run` carves them
+//! once ([`Pcg::carve`]) and the [`Solver`] it gets solves as many blocks
+//! of at most `k` columns as the caller has, one after another, in them.
 
 use contracts::{debug_requires, requires};
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core::{eq, fits_i32, le};
-use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
+use fb_core::{fits_i32, le};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut,
 };
@@ -52,8 +48,9 @@ use fb_core_gpu::flow::Held;
 
 use crate::steps::{GPU0, LEFT, OP_N, OP_T};
 
-/// A lockstep solve's tenants of the caller's scratch, for `k` columns of
-/// order `n`: the one layout `mem_budget` declares and `run` carves.
+/// A lockstep solve's tenants of the caller's scratch, for blocks of at
+/// most `k` columns of order `n`: the one layout `mem_budget` declares and
+/// `run` carves.
 pub(crate) struct Pcg {
     n: usize,
     k: usize,
@@ -65,6 +62,24 @@ pub(crate) struct Pcg {
     one: Span<f64>,
     h_scalars: Span<f64>,
     h_one: Span<f64>,
+}
+
+/// The solve's tenants carved from a lease for one `run`
+/// ([`Pcg::carve`]): it solves block after block in them.
+pub(crate) struct Solver<'a> {
+    n: usize,
+    k: usize,
+    r: DeviceScratch<'a, f64>,
+    p: DeviceScratch<'a, f64>,
+    gathered: DeviceScratch<'a, f64>,
+    product: DeviceScratch<'a, f64>,
+    scalars: DeviceScratch<'a, f64>,
+    one: DeviceScratch<'a, f64>,
+    /// The scalars' host end, home between turns; `None` once a read has
+    /// failed, which ends the solver.
+    h: Option<PinnedScratch<'a, f64>>,
+    /// The `1.0`'s host end, likewise.
+    h_one: Option<PinnedScratch<'a, f64>>,
 }
 
 impl Pcg {
@@ -88,10 +103,33 @@ impl Pcg {
         }
     }
 
+    /// The tenants carved from `scratch` on gpu0, once for the `run`.
+    ///
+    /// # Panics
+    /// If a span meets a tenant already carved from `scratch`: the layout
+    /// is carved twice in one run.
+    pub(crate) fn carve<'a>(self, scratch: &'a Lease<'_>) -> Solver<'a> {
+        Solver {
+            n: self.n,
+            k: self.k,
+            r: scratch.device(GPU0, self.r),
+            p: scratch.device(GPU0, self.p),
+            gathered: scratch.device(GPU0, self.gathered),
+            product: scratch.device(GPU0, self.product),
+            scalars: scratch.device(GPU0, self.scalars),
+            one: scratch.device(GPU0, self.one),
+            h: Some(scratch.pinned(GPU0, self.h_scalars)),
+            h_one: Some(scratch.pinned(GPU0, self.h_one)),
+        }
+    }
+}
+
+impl Solver<'_> {
     /// X from zero for the `k` columns of `b` into `x`, each `n` long and
-    /// one after another, the preconditioner `diag(diagonal)`, until every
-    /// column's `‖r‖` is at or below `tolerance`; the true residuals
-    /// `‖A x − b‖` into `residuals`, and the sweeps run.
+    /// one after another, `k` at most the layout's, the preconditioner
+    /// `diag(diagonal)`, until every column's `‖r‖` is at or below
+    /// `tolerance`; the true residuals `‖A x − b‖` into `residuals`, one a
+    /// column, and the sweeps run.
     ///
     /// `op(held, columns, input, output)` is `output = A input`, both
     /// `n × columns.len()` on gpu0 side by side, `columns` the original
@@ -106,21 +144,26 @@ impl Pcg {
     /// `step`, when a direction has `p·Ap ≤ 0` (or NaN), so `A` is not
     /// positive definite; or the operator's, an enqueue's or a read's
     /// failure. After an error, `x` holds the iterate as far as it got.
+    ///
+    /// # Panics
+    /// If an earlier solve's read failed, which took the scalars' host end
+    /// with it.
     #[debug_requires(
-        le!(self.n * self.k, b.len())
+        le!(1, residuals.len())
+            && le!(residuals.len(), self.k)
+            && le!(self.n * residuals.len(), b.len())
             && le!(self.n, diagonal.len())
-            && le!(self.n * self.k, x.len())
-            && eq!(residuals.len(), self.k),
-        "b and x hold the k columns, diagonal one, and residuals one per column"
+            && le!(self.n * residuals.len(), x.len()),
+        "a column and at most k, b and x hold them, diagonal one"
     )]
     #[allow(
         clippy::too_many_arguments,
         reason = "the system, its stop, its result and its operator"
     )]
+    #[allow(clippy::too_many_lines, reason = "the recurrence, turn for turn")]
     pub(crate) fn solve(
-        self,
+        &mut self,
         held: &mut Held<'_>,
-        scratch: &Lease<'_>,
         step: &str,
         (b, diagonal): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
         x: &mut impl DeviceSliceMut<f64>,
@@ -128,24 +171,26 @@ impl Pcg {
         residuals: &mut [f64],
         mut op: impl FnMut(&mut Held<'_>, &[usize], &Part<'_, f64>, &mut PartMut<'_, f64>) -> Status,
     ) -> Result<usize> {
-        let Pcg {
+        let Solver {
             n,
-            k,
             r,
             p,
             gathered,
             product,
             scalars,
             one,
-            h_scalars,
-            h_one,
+            h: home,
+            h_one: home_one,
+            ..
         } = self;
-        let (mut r, mut p) = (scratch.device(GPU0, r), scratch.device(GPU0, p));
-        let mut gathered = scratch.device(GPU0, gathered);
-        let mut product = scratch.device(GPU0, product);
-        let (mut scalars, mut one) = (scratch.device(GPU0, scalars), scratch.device(GPU0, one));
-        let (mut h, mut h_one) = (scratch.pinned(GPU0, h_scalars), scratch.pinned(GPU0, h_one));
-        // In range: `new` refused an n k past i32.
+        let (n, k) = (*n, residuals.len());
+        let mut h = home
+            .take()
+            .expect("the scalars' host end is home: no earlier read failed");
+        let h_one = home_one
+            .take()
+            .expect("the 1.0's host end is home: no earlier read failed");
+        // In range: `new` refused an n k past i32, and k is at most its.
         let (ni, ki, nk) = (n as i32, k as i32, n * k);
         #[allow(
             clippy::disallowed_macros,
@@ -161,15 +206,18 @@ impl Pcg {
         // x = 0, r = b, p = s = M r, and the device 1.0.
         let gpu = held.gpu(GPU0);
         gpu.stream().zero(&mut part_mut(x, 0, nk))?;
-        gpu.stream().copy_device(&mut r, &part(b, 0, nk))?;
-        gpu.dgmm(LEFT, ni, ki, &r, ni, diagonal, &mut p, ni)?;
+        gpu.stream()
+            .copy_device(&mut part_mut(r, 0, nk), &part(b, 0, nk))?;
+        gpu.dgmm(LEFT, ni, ki, &*r, ni, diagonal, &mut part_mut(p, 0, nk), ni)?;
+        dots(gpu, n, k, (&*r, &*r), &mut part_mut(scalars, 0, k))?;
+        dots(gpu, n, k, (&*r, &*p), &mut part_mut(scalars, k, k))?;
+        let mut h_one = h_one;
         h_one[0] = 1.0;
-        // Dropped: the staged 1.0 is a tenant of the lease, carved until the
-        // step-end sync, so its leak costs nothing.
-        drop(gpu.stream().upload(&mut one, h_one)?);
-        dots(gpu, n, k, (&r, &r), &mut part_mut(&mut scalars, 0, k))?;
-        dots(gpu, n, k, (&r, &p), &mut part_mut(&mut scalars, k, k))?;
-        h = turn_read!(gpu.stream().download(h, &part(&scalars, 0, 2 * k))?)?;
+        let staged_one = gpu.stream().upload(one, h_one)?;
+        let read = gpu.stream().download(h, &part(&*scalars, 0, 2 * k))?;
+        let (read, h_one) = turn_read!(read.join(staged_one)?)?;
+        h = read;
+        *home_one = Some(h_one);
         for j in 0..k {
             (norm[j], rs[j]) = (h[j].sqrt(), h[k + j]);
         }
@@ -185,6 +233,7 @@ impl Pcg {
             }
             if sweeps == max_iterations {
                 let largest = active.iter().fold(0.0_f64, |l, &j| l.max(norm[j]));
+                *home = Some(h);
                 return Err(Error::max_iterations_exceeded(format!(
                     "{step}: {} of {k} columns above the tolerance {tolerance:.1e} after \
                      {max_iterations} sweeps, the largest |r| {largest:.3e}",
@@ -200,36 +249,32 @@ impl Pcg {
             // their p·Ap.
             let gpu = held.gpu(GPU0);
             if !every {
-                gather(gpu, n, &active, &p, &mut gathered)?;
+                gather(gpu, n, &active, &*p, gathered)?;
             }
             {
-                let directions = part(if every { &p } else { &gathered }, 0, n * m);
-                op(
-                    held,
-                    &active,
-                    &directions,
-                    &mut part_mut(&mut product, 0, n * m),
-                )?;
+                let directions = part(if every { &*p } else { &*gathered }, 0, n * m);
+                op(held, &active, &directions, &mut part_mut(product, 0, n * m))?;
                 let gpu = held.gpu(GPU0);
                 dots(
                     gpu,
                     n,
                     m,
-                    (&directions, &product),
-                    &mut part_mut(&mut scalars, 0, m),
+                    (&directions, &*product),
+                    &mut part_mut(scalars, 0, m),
                 )?;
             }
             let gpu = held.gpu(GPU0);
-            h = turn_read!(gpu.stream().download(h, &part(&scalars, 0, m))?)?;
+            h = turn_read!(gpu.stream().download(h, &part(&*scalars, 0, m))?)?;
             if let Some((i, &j)) = active
                 .iter()
                 .enumerate()
                 .find(|&(i, _)| h[i] <= 0.0 || h[i].is_nan())
             {
+                let curvature = h[i];
+                *home = Some(h);
                 return Err(Error::divergence(format!(
-                    "{step}: p·Ap = {:.3e} in column {j} at sweep {sweeps}: the operator is \
-                     not positive definite",
-                    h[i]
+                    "{step}: p·Ap = {curvature:.3e} in column {j} at sweep {sweeps}: the \
+                     operator is not positive definite"
                 )));
             }
             for (i, &j) in active.iter().enumerate() {
@@ -238,45 +283,39 @@ impl Pcg {
                     gpu,
                     n,
                     alpha,
-                    &part(&p, j * n, n),
-                    &one,
+                    &part(&*p, j * n, n),
+                    one,
                     (1.0, &mut part_mut(x, j * n, n)),
                 )?;
                 axpy(
                     gpu,
                     n,
                     -alpha,
-                    &part(&product, i * n, n),
-                    &one,
-                    (1.0, &mut part_mut(&mut r, j * n, n)),
+                    &part(&*product, i * n, n),
+                    one,
+                    (1.0, &mut part_mut(r, j * n, n)),
                 )?;
             }
 
             // s = M r over the same columns into the product (A p is spent),
             // and their ‖r‖² and r·s.
             if !every {
-                gather(gpu, n, &active, &r, &mut gathered)?;
+                gather(gpu, n, &active, &*r, gathered)?;
             }
             {
-                let residual = part(if every { &r } else { &gathered }, 0, n * m);
-                let mut s = part_mut(&mut product, 0, n * m);
+                let residual = part(if every { &*r } else { &*gathered }, 0, n * m);
+                let mut s = part_mut(product, 0, n * m);
                 gpu.dgmm(LEFT, ni, mi, &residual, ni, diagonal, &mut s, ni)?;
                 dots(
                     gpu,
                     n,
                     m,
                     (&residual, &residual),
-                    &mut part_mut(&mut scalars, 0, m),
+                    &mut part_mut(scalars, 0, m),
                 )?;
-                dots(
-                    gpu,
-                    n,
-                    m,
-                    (&residual, &s),
-                    &mut part_mut(&mut scalars, m, m),
-                )?;
+                dots(gpu, n, m, (&residual, &s), &mut part_mut(scalars, m, m))?;
             }
-            h = turn_read!(gpu.stream().download(h, &part(&scalars, 0, 2 * m))?)?;
+            h = turn_read!(gpu.stream().download(h, &part(&*scalars, 0, 2 * m))?)?;
             // p = s + β p for each column another sweep can read: not one
             // at the tolerance, and none after the last sweep.
             let last = sweeps == max_iterations;
@@ -290,9 +329,9 @@ impl Pcg {
                     gpu,
                     n,
                     1.0,
-                    &part(&product, i * n, n),
-                    &one,
-                    (beta, &mut part_mut(&mut p, j * n, n)),
+                    &part(&*product, i * n, n),
+                    one,
+                    (beta, &mut part_mut(p, j * n, n)),
                 )?;
                 rs[j] = h[m + i];
             }
@@ -306,7 +345,7 @@ impl Pcg {
             held,
             &active,
             &part(&*x, 0, nk),
-            &mut part_mut(&mut product, 0, nk),
+            &mut part_mut(product, 0, nk),
         )?;
         let gpu = held.gpu(GPU0);
         gpu.geam(
@@ -315,25 +354,26 @@ impl Pcg {
             ni,
             ki,
             1.0,
-            &product,
+            &part(&*product, 0, nk),
             ni,
             -1.0,
             &part(b, 0, nk),
             ni,
-            &mut gathered,
+            &mut part_mut(gathered, 0, nk),
             ni,
         )?;
         dots(
             gpu,
             n,
             k,
-            (&gathered, &gathered),
-            &mut part_mut(&mut scalars, 0, k),
+            (&*gathered, &*gathered),
+            &mut part_mut(scalars, 0, k),
         )?;
-        h = turn_read!(gpu.stream().download(h, &part(&scalars, 0, k))?)?;
+        h = turn_read!(gpu.stream().download(h, &part(&*scalars, 0, k))?)?;
         for (residual, square) in residuals.iter_mut().zip(&h[..k]) {
             *residual = square.sqrt();
         }
+        *home = Some(h);
         Ok(sweeps)
     }
 }
@@ -533,9 +573,8 @@ mod tests {
             let (_, _, pcg) = layouts(k);
             let (a, trace) = (&out.a, &mut out.trace);
             let ni = N as i32;
-            out.result = Some(pcg.solve(
+            out.result = Some(pcg.carve(scratch).solve(
                 held,
-                scratch,
                 Probe::NAME,
                 (&out.b, &out.diagonal),
                 &mut out.x,

@@ -611,8 +611,10 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 
 /// The keys no example can set beside the key it shows in a comment
 /// instead: `[guess] from` excludes `type`, which the examples set, and
-/// needs a `.npy` file beside the example.
-const SHOWN_IN_A_COMMENT: [&str; 1] = ["guess.from"];
+/// needs a `.npy` file beside the example; `[hessian]`'s keys have no
+/// calculation to read them until `calculation = "hessian"` (#2158), whose
+/// example sets them and drops them from here.
+const SHOWN_IN_A_COMMENT: [&str; 3] = ["guess.from", "hessian.max_iterations", "hessian.tolerance"];
 
 /// Every key the config accepts is set by an example
 /// (`docs/documentation.md`, "Configuration: the reference is emitted
