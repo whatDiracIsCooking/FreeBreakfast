@@ -5,9 +5,10 @@
 //! the same documents and geometry: the `df_rhf` section of
 //! `tests/data/gradient.json`, the C++ tree's reference
 //! (`cpp-final:test/gtest/data/gradient/gradient.json`), its
-//! provenance inside, written by `tools/emit/gradient_reference.py`. No
-//! calculation adds the step yet, so the test builds the plan: the chain
-//! to the SCF and the step after it.
+//! provenance inside, written by `tools/emit/gradient_reference.py`. The
+//! test builds its own plan, the chain to the SCF and the step after it,
+//! so the step runs without the device steps `calculation = "gradient"`
+//! adds beside it.
 //!
 //! **The bar, one run.** Every component of each term within 1e-8
 //! hartree/bohr of PySCF's, the bar the C++ `df_rhf` test held, set by the

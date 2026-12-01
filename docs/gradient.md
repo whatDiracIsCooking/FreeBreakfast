@@ -240,7 +240,7 @@ the terms apart: the pass split, and the six terms written. `[scf]` and
 An `[eri] mem_per_gpu` whose ERI buffer holds no gradient batch of one
 aux shell is refused when `df_gradient` is budgeted, `Unsupported` naming
 the key and its value, so `--budget-only` says so before the SCF runs
-(#2123, `EriManager::gradient_fits`). Each refusal, a multiplicity above
+(`EriManager::gradient_fits`). Each refusal, a multiplicity above
 1, an unknown `[gradient]` key and that buffer, has a host case
 (`steps/tests/steps_host.rs`). `examples/gradient.toml` runs
 it on water.
@@ -249,16 +249,16 @@ it on water.
 
 Three steps of `fb-steps`, after the SCF:
 
-- **`one_electron_gradient`** (#2100), a host step: at the converged
+- **`one_electron_gradient`**, a host step: at the converged
   closed-shell SCF, `Σ D dT`, `Σ D dV`, `−Σ W dS` and the nuclear
   repulsion's derivative, each `n_atom × 3`, on the host pool. It takes no
   lock, so the executor runs it beside the device work.
-- **`df_gradient`** (#2103, built): the manager's gradient pass at the
+- **`df_gradient`**: the manager's gradient pass at the
   SCF's D and C_occ on gpu0, one exchange factor of scale −1, under the
   manager's lock and every GPU's; its scratch `gradient_scratch`'s bytes
-  on every GPU (#2104), and the fitted pairs' store, W and the three-center terms
-  heap slabs of its `Output`.
-- **`gradient`** (#2103, built), a host step with no lock and no scratch:
+  on every GPU, and the fitted pairs' store, W and the three-center
+  terms heap slabs of its `Output`.
+- **`gradient`**, a host step with no lock and no scratch:
   `Σ W d(P|Q)` in the host pool at each W of the pass, the six terms, and
   their sum. Both are `steps/src/steps/gradient.rs`.
 
