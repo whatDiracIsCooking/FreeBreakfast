@@ -1,4 +1,4 @@
-//! Three rules of the design docs that a scan of the Rust sources holds,
+//! Five rules of the design docs that a scan of the Rust sources holds,
 //! each failing with the file and line of what breaks it:
 //!
 //! - **Nothing between the detection site and `main` logs an error**
@@ -12,6 +12,12 @@
 //! - **`Allocation` is a value only at admission** (`docs/diagnostics.md`,
 //!   "Allocation is a planning-time error"): an `Allocation` error is made
 //!   only where [`ALLOCATIONS`] says.
+//! - **A scope is bound to a name** (`docs/diagnostics.md`, "Scopes"):
+//!   no `let _ = scope!(…)`, which drops the guard at once and times
+//!   nothing; the guard's `#[must_use]` sees a bare `scope!(…);` but not
+//!   this ([`wildcard_scopes`]).
+//! - **Ranges are push/pop only** (`docs/diagnostics.md`, "Scopes"): no
+//!   source names the id form, `wwr_tx_range_start` or `wwr_tx_range_stop`.
 //!
 //! Every member's `.rs` is read, and the two at the workspace's top that the
 //! `build.rs` files include. Tier 3: it reads files and nothing else.
@@ -253,6 +259,54 @@ fn against(
     failures
 }
 
+/// The line of each `let _ = scope!(…)` in `code` (from [`code_only`]),
+/// the macro reached by any path (`scope!`, `fb_core_gpu::scope!`,
+/// `crate::scope!`).
+fn wildcard_scopes(code: &str) -> Vec<usize> {
+    let mut found = Vec::new();
+    for (at, word) in words(code) {
+        if word != "let" {
+            continue;
+        }
+        let rest = code[at + word.len()..].trim_start();
+        let Some(rest) = rest.strip_prefix('_') else {
+            continue;
+        };
+        if rest.bytes().next().is_some_and(is_ident) {
+            continue;
+        }
+        let Some(rest) = rest.trim_start().strip_prefix('=') else {
+            continue;
+        };
+        if rest.starts_with('=') {
+            continue;
+        }
+        let rest = rest.trim_start();
+        let path = rest
+            .bytes()
+            .take_while(|&c| is_ident(c) || c == b':' || c == b'$')
+            .count();
+        let (path, after) = rest.split_at(path);
+        if (path == "scope" || path.ends_with("::scope")) && after.trim_start().starts_with('!') {
+            found.push(line_of(code, at));
+        }
+    }
+    found
+}
+
+fn wildcard_scope_failures(files: &[(String, String)]) -> Vec<String> {
+    let mut failures = Vec::new();
+    for (path, src) in files.iter().filter(|(p, _)| !CHECKS.contains(&p.as_str())) {
+        for line in wildcard_scopes(&code_only(src)) {
+            failures.push(format!(
+                "{path}:{line}: `let _ = scope!(…)` drops the guard at once and times nothing: \
+                 bind it to a name, `let _scope = scope!(…)` (docs/diagnostics.md, \"Scopes\")"
+            ));
+        }
+    }
+    failures
+}
+
 fn error_log_failures(files: &[(String, String)]) -> Vec<String> {
     let hits: Vec<(String, usize, String)> = files
         .iter()
@@ -320,6 +374,51 @@ fn no_rust_source_names_a_warp_width_or_a_launch_shape() {
 fn allocation_is_a_value_only_at_admission() {
     let failures = allocation_failures(&sources());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn ranges_are_push_and_pop_only() {
+    let mut failures = Vec::new();
+    for (path, src) in sources()
+        .iter()
+        .filter(|(p, _)| !CHECKS.contains(&p.as_str()))
+    {
+        let code = without_comments(src);
+        for (at, word) in words(&code) {
+            if word == "wwr_tx_range_start" || word == "wwr_tx_range_stop" {
+                failures.push(format!(
+                    "{path}:{}: `{word}`: a range is push/pop only, wwr_tx_range_push and \
+                     wwr_tx_range_pop on one thread (docs/diagnostics.md, \"Scopes\")",
+                    line_of(&code, at)
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn no_scope_is_bound_to_the_wildcard() {
+    let failures = wildcard_scope_failures(&sources());
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// `let _ = scope!` is seen by any path and spacing; a named binding, a
+/// `_`-prefixed name, a comparison, another macro, a comment and a string
+/// are not.
+#[test]
+fn the_wildcard_scope_scan_sees_each_form() {
+    let src = "\
+        let _ = scope!(\"a\");\n\
+        let _scope = scope!(\"b\");\n\
+        let _=fb_core_gpu::scope!(trace, \"c\");\n\
+        let _ = crate::scope! (\"d\");\n\
+        let _ = other!(\"e\");\n\
+        // let _ = scope!(\"f\");\n\
+        let s = \"let _ = scope!(g)\";\n\
+        let _ = $crate::scope!(\"h\");\n\
+        let _ = telescope!(\"i\");\n";
+    assert_eq!(wildcard_scopes(&code_only(src)), [1, 3, 4, 8]);
 }
 
 /// The scan sees every form of an error line, and not a `use`, a comment,

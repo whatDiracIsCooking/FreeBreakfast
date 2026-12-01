@@ -38,9 +38,10 @@ the binary prints each stage's mean over the turns, and `timing.json`
 carries their sums as `scf_stages`). `Run::write` puts them on disk
 after the run as `timing.json`, beside the products: the profile that
 built the binary, setup's, budget mode's and execute mode's times, and
-each step's `StepTime`, every time integer nanoseconds and each lock by
-its rank's name; its rustdoc is the schema. There is no stream scope in
-this layer yet.
+each step's `StepTime` with its scopes ("Scopes", below), every time
+integer nanoseconds and each lock by its rank's name; its rustdoc is the
+schema. A step says where its `run` time went with `scope!`, which needs
+no hook of its own. There is no stream scope in this layer yet.
 
 **Memory.** The budget table is the memory diagnostic
 ([`memory.md`](memory.md), "The final node"): logged at `info` on every
@@ -50,9 +51,11 @@ writes the table as budget mode left it, before any execute, as
 `budget.txt`: the text `--budget-only` prints.
 
 **Logging.** A step's line names the step (`step 'eri': ...`,
-`scf: ...`), by hand:
-no step context is set on the thread, since a step's fan-out and the
-host integrals' pool run on threads the wrapper does not own. The levels
+`scf: ...`), by hand. The wrapper sets a step context on the thread
+around `run`, and a fan-out carries it, but for timing alone ("Scopes",
+below): the host integrals' pool runs on threads the wrapper does not
+own, so a log line cannot rely on it, and names its step itself. A
+scope's lines, which the collector writes, name the step from it. The levels
 are the table's below: a result and each SCF iteration at `info`, a batch
 width of one at `warn`, a skipped step at `debug`.
 
@@ -87,37 +90,63 @@ width of one at `warn`, a skipped step at `debug`.
 
 ### Scopes
 
-Timing uses RAII guards. A guard starts its clock when it is created and records
-when it drops, so an early return or a `?` still closes the scope. There are two
-clocks, because the host and the device disagree about when work happened:
-
-- **Host scope.** Wall time between creation and drop. For GPU work this
-  measures enqueueing, not execution, unless the scope ends in a sync.
-- **Stream scope.** An event pair recorded on a stream, resolved later, when
-  some sync happens anyway. It measures device time without adding a sync of
-  its own.
-
-Profiler ranges are a compile-time option. A cargo feature (`tx`) turns on a
-range guard over wwr's `tx` layer (NVTX under CUDA, rocTX under HIP), the Rust
-counterpart of `wwr::extension::ScopedRange`. `wwr-sys` already exposes that
-layer as its own `tx` feature, which the crate leaves off today by pinning its
-features to `runtime_api` alone, so the crate's feature is a forwarder to
-`wwr-sys/tx` and nothing more. With the feature off, the guard is a zero-sized
-no-op and compiles away.
-
-One macro opens a scope that times and, when `tx` is on, also pushes a range:
+Timing inside a step uses RAII guards. A guard starts its clock when it is
+created and records when it drops, so an early return or a `?` still
+closes the scope. One macro, `fb_core_gpu::scope!`, opens one:
 
 ```rust
-let _scope = scope!("j build");   // bound to a name: lives to the end of the block
+let _scope = scope!("cphf");              // default level: debug
+let _scope = scope!(trace, "jk batch");   // inner loop
+let _scope = scope!(info, "response");    // a phase the user should see
 ```
+
+**A host scope.** It times the wall time between creation and drop, two
+`Instant` reads, at stage granularity. No scope ends in a sync: a step's
+`run` has no internal host sync, a sync per scope would time a slower run
+than the one users get, and a sync's failure cannot be returned from a
+drop. A scope around GPU work therefore reads as its enqueueing plus the
+host waits the step makes; the device's share is the wrapper's sync ("What
+a step says", above), and the device view is the profiler ranges below.
+A stream scope, an event pair resolved at a later sync, is deferred until
+a case shows the ranges are not enough.
+
+**The collector.** A scope's drop records into its step's scope tree, not
+into a log line. The step wrapper sets a thread-local step context around
+`run`, and `fb_core_gpu::flow::fan_out` carries it across: each of its
+threads gets the caller's context with the scope open at the call as its
+parent, tagged with the GPU's index, on one GPU as on several. The same
+name under the same parent is one row, a count and a total, so a scope in
+a loop is one row. A scope on a thread with no step context (the host
+integrals' pool, a test calling a manager directly) records nothing; its
+range still pushes. The tree reaches the step's `StepTime` as its `scopes`,
+and so `timing.json` with no hook written per step.
+
+**Timing is always on.** No feature, config key or log level turns the
+recording off, so `timing.json` is the same at every verbosity. A scope's
+level, an optional first argument, `debug` when left out, decides only what
+is written ("Levels", below): when the step ends, the wrapper prints its
+tree once, a line per row at the row's level with its count and total, and
+a line per drop is written at `trace`.
+
+**Profiler ranges are a compile-time option.** fb-core-gpu's `tx` feature
+forwards to `wwr-sys/tx` (NVTX under CUDA, rocTX under HIP), and the
+CMake project builds `wwr.capi.tx` for it. With it on, every scope, at any
+level, pushes a range for its life, so a profiler capture does not depend
+on the verbosity; the kernels a scope enqueues show under its range on the
+GPU rows, which makes the ranges the device view. With it off,
+`fb_core_gpu::device::Range` is zero-sized and its calls compile away.
+Ranges are push/pop only (`wwr_tx_range_push`, `wwr_tx_range_pop`), never
+the id form, since the guard never leaves its thread.
 
 The macro exists for two reasons:
 
-- **The binding pitfall.** `let _ = Guard::new()` drops the guard at once and
-  times nothing. The macro always binds the guard to a name.
-- **Thread safety.** NVTX and rocTX ranges are per-thread, so the guard is
-  `!Send`. A range opened on one thread then cannot be popped on another, and
-  that rule is enforced at compile time.
+- **The binding pitfall.** `let _ = scope!(…)` drops the guard at once and
+  times nothing. The guard is `#[must_use]`, which catches a bare
+  `scope!(…);`, and `fb-doc-check` fails the wildcard binding.
+- **Thread safety.** NVTX and rocTX ranges are per-thread, so the range
+  guard and the scope that holds it are `!Send`. A range opened on one
+  thread then cannot be popped on another, and that rule is enforced at
+  compile time.
 
 ### The timing record
 
@@ -162,6 +191,19 @@ The rule for each level:
 | `warn` | A result is produced, but someone should look at it | Near-linear dependence, slow convergence, a batch width of one |
 | `error` | An error that reached the place that handles it | Logged once, there |
 | `critical` | The process is about to abort | `check_or_abort`, a broken contract in release, a panic in release |
+
+A scope ("Scopes", above) takes one of three of these levels, by the same
+table:
+
+| Level | Scope | Example |
+|---|---|---|
+| `info` | A phase of a step someone running a calculation wants | The Hessian's response solve, the cross terms |
+| `debug` | A step's workings; the default | A J/K pass, a metric derivative |
+| `trace` | Inner-loop detail | One batch, one CPHF iteration's pass |
+
+A scope's level decides what is written and never what is recorded: the
+step-end line of each row is at its level, a line per drop at `trace`, and
+`timing.json` holds every row at every level.
 
 The rules that go with the table:
 

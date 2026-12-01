@@ -9,6 +9,7 @@ use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceScratch, HeapSlab, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::scope;
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, Density, EriManager, JkSum};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::one_electron_derivative::{
@@ -433,6 +434,7 @@ impl Step<MainBus> for HessianResponseStep {
         let mut stage_mo = Some(scratch.pinned(GPU0, t.stage_mo));
         let mut solver = t.pcg.carve(scratch);
 
+        let constants_scope = scope!("constants");
         // The run's constants: M¹, ε_o tiled, ε_a − ε_i and its floored
         // inverse, E; uploaded once from tenants nothing rewrites, so their
         // `Pending`s are dropped (the bytes stay carved to the step-end
@@ -472,9 +474,11 @@ impl Step<MainBus> for HessianResponseStep {
         let gap = part(&constants, l_eps, l_gap);
         let prec = part(&constants, l_eps + l_gap, l_prec);
         let e = part(&constants, l_eps + l_gap + l_prec, l_e);
+        drop(constants_scope);
 
         // 1. S_po and F_po, a run of atoms at a time, inside the one
         // derivative J/K.
+        let phase = scope!(info, "derivative J/K");
         let charges = point_charges(&shared.molecule);
         let (s_po, f_po) = (&mut out.s_po, &mut out.f_po);
         let pool = shared.host_pool();
@@ -562,11 +566,16 @@ impl Step<MainBus> for HessianResponseStep {
             },
         )?;
 
+        drop(phase);
+
         // 2 and 3, a batch at a time: G and B, then the batch's CPHF.
+        let phase = scope!(info, "response");
         let passes = manager.passes();
         out.sweeps = 0;
         let batches = batches(dims.n_atom, out.atoms);
         for atoms in batches.clone() {
+            let _batch = scope!(trace, "batch");
+            let g_and_b = scope!("G and B");
             let (x0, len) = (3 * atoms.start, 3 * atoms.len());
             let (nob, vob) = (len * no, len * vo);
             let li = len as i32;
@@ -679,6 +688,8 @@ impl Step<MainBus> for HessianResponseStep {
             out.g_po[x0 * no..x0 * no + nob].copy_from_slice(&h_c[..nob]);
             out.b[x0 * vo..x0 * vo + vob].copy_from_slice(&mo_b[..vob]);
 
+            drop(g_and_b);
+            let _cphf = scope!("cphf");
             // The batch's CPHF: M's product is (ε_a − ε_i) ∘ U plus
             // C_vᵀ G(D_U) C_o, D_U against C_o with the left factor 2 C_v U.
             let weights = &out.weights;
@@ -767,9 +778,11 @@ impl Step<MainBus> for HessianResponseStep {
             stage_mo = Some(mo_b);
         }
         out.passes = manager.passes() - passes;
+        drop(phase);
 
         // 4. P = Bᵀ U + S_ooᵀ F_oo and Q = S_ooᵀ W, a column batch then
         // each row batch against it.
+        let _products = scope!(info, "products");
         let o2 = o * o;
         let oo_i = o2 as i32;
         for cols in batches.clone() {

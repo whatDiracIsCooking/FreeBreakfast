@@ -18,6 +18,8 @@
 //!   and built over rustflow's [`Executor`], [`Plan::budget`] then
 //!   [`Plan::execute`], which a replay calls again.
 //! - [`fan_out`]: an all-GPU step's inner work, one scoped thread per GPU.
+//! - [`Scope`], what [`scope!`](crate::scope) opens: a step's timed span,
+//!   recorded into its [`StepTime::scopes`] as a [`ScopeTime`] row.
 //!
 //! **The declaration is the edge.** The builder makes the DAG's edges from
 //! each step's `Reads` and from nothing else, and [`View::read`] compiles
@@ -98,6 +100,7 @@
 
 mod dag;
 mod fan_out;
+mod scope;
 #[cfg(test)]
 mod tests;
 mod wrapper;
@@ -120,6 +123,7 @@ pub use fan_out::fan_out;
 /// member but this one names rustflow (`docs/programming_model.md`, "CPU
 /// workers").
 pub use rustflow::Executor;
+pub use scope::{Scope, ScopeTime};
 /// The step-end sync's negative control, for a dependent's tests alone.
 #[cfg(feature = "test-support")]
 pub use wrapper::controls;

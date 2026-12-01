@@ -12,6 +12,7 @@
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
+use fb_core_gpu::scope;
 
 use crate::bus::{MainBus, Shared};
 use crate::steps::one_electron_gradient::energy_weighted_density;
@@ -104,9 +105,11 @@ impl Step<MainBus> for OneElectronHessianStep {
         let scf = view.read(ScfStep);
         let n = shared.dims.n_ao;
         let mut w = scratch.pinned(GPU0, staging(n * n).1);
+        let _terms = scope!(info, "one-electron terms");
         energy_weighted_density(n, shared.dims.n_beta, scf.c(), scf.epsilon(), &mut w);
         let charges = fb_integrals_host::v_potential_en::point_charges(&shared.molecule);
         let basis = &shared.basis;
+        let integrals = scope!("second-derivative integrals");
         let (kinetic, potential, overlap) = shared.host_pool().install(|| {
             (
                 fb_integrals_host::t_kinetic_hessian::kinetic_hessian(basis, scf.d()),
@@ -118,6 +121,7 @@ impl Step<MainBus> for OneElectronHessianStep {
                 fb_integrals_host::s_overlap_hessian::overlap_hessian(basis, &w),
             )
         });
+        drop(integrals);
         out.kinetic.copy_from_slice(&kinetic);
         out.potential.copy_from_slice(&potential);
         for (o, s) in out.overlap.iter_mut().zip(&overlap) {

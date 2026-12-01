@@ -2,10 +2,10 @@ cmake_minimum_required(VERSION 4.2)
 
 # What the crates here link, built without the C++ tree: WarpWraps' C ABI
 # libraries libwwr_capi_runtime_api.so, libwwr_capi_blas.so,
-# libwwr_capi_solver.so and libwwr_capi_ccl.so, and the per-module kernel
-# shared objects, libfb_recipes_kernels.so, libfb_integrals_kernels.so and
-# libfb_localization_kernels.so so far ("The kernel shared objects" below). It
-# is the tree's one CMake project.
+# libwwr_capi_solver.so, libwwr_capi_ccl.so and libwwr_capi_tx.so, and the
+# per-module kernel shared objects, libfb_recipes_kernels.so,
+# libfb_integrals_kernels.so and libfb_localization_kernels.so so far ("The
+# kernel shared objects" below). It is the tree's one CMake project.
 #
 #   cmake --preset cuda        # or hip; from the repository root
 #   cmake --build --preset cuda
@@ -112,13 +112,15 @@ add_subdirectory("${_fb_wwr}" deps/WarpWraps EXCLUDE_FROM_ALL)
 # `all` is what the crates link, and nothing else of wwr: the runtime, BLAS
 # for fb_core_gpu::device's dense products, the SCF's and the fit's among them
 # (wwr-sys's `blas` feature), the dense solver for the eigensolver
-# (`solver`), and the collectives between the run's devices (`ccl`).
+# (`solver`), the collectives between the run's devices (`ccl`), and the
+# profiler ranges fb-core-gpu's `tx` feature links (`tx`: NVTX under CUDA,
+# header-only, rocTX under HIP).
 add_custom_target(
   rust_native_libs ALL COMMENT "The libraries the crates link"
 )
 add_dependencies(
   rust_native_libs wwr.capi.runtime_api wwr.capi.blas wwr.capi.solver
-  wwr.capi.ccl
+  wwr.capi.ccl wwr.capi.tx
 )
 
 # ========================================================================

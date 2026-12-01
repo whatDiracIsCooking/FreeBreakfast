@@ -12,6 +12,10 @@ workspace = true
 # The step-end sync's negative control (`flow::controls::skip_step_end_sync`),
 # for a dependent's tests alone: fb-steps' dev-dependency turns it on.
 test-support = []
+# The profiler ranges of `scope!` (device::Range): wwr's tx layer, NVTX under
+# CUDA and rocTX under HIP (docs/diagnostics.md, "Scopes"). Off, a range is
+# zero-sized and its calls compile away.
+tx = ["wwr-sys/tx"]
 
 [dependencies]
 contracts.workspace = true
