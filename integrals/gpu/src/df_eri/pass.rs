@@ -60,7 +60,9 @@ pub(crate) fn pair_columns(d: &EriDims, basis: &BasisSet, mut f: impl FnMut(usiz
 /// batch's squares, which are uploaded and gathered once for all of them.
 /// The share's first `resident.0` rows are the GPU's resident ones,
 /// batched apart from the rest: gathered where they lie, and uploaded
-/// there first when `resident.1`, the first pass since B was built. gpu0
+/// there first when `resident.1`, the first pass since B was built, with
+/// B's fp32 copy's rows beside them from `b`'s second when it is given
+/// (`[eri] fp32_copy`). gpu0
 /// reads the caller's matrices (`here`), every other GPU its copies. The
 /// uploads and gathers go on the manager's streams, one per
 /// ring buffer, the contractions on the GPU's stream, each ring buffer joined into
@@ -73,7 +75,7 @@ pub(crate) fn pair_columns(d: &EriDims, basis: &BasisSet, mut f: impl FnMut(usiz
 pub(crate) fn gpu_pass(
     d: &EriDims,
     basis: &BasisSet,
-    b: &[f64],
+    (b, b32): (&[f64], Option<&[f32]>),
     share: Range<usize>,
     resident: (usize, bool),
     width: usize,
@@ -175,6 +177,8 @@ pub(crate) fn gpu_pass(
         );
     let ring = &st.ring;
     let on_device = &mut st.resident;
+    let on_device32 = &mut st.resident32;
+    let pinned = &mut st.pinned;
     rotate(
         depth,
         batches,
@@ -214,11 +218,25 @@ pub(crate) fn gpu_pass(
             } else {
                 let mut packed = homes[s].1.take().expect("the buffer's rows are home");
                 packed[..len].copy_from_slice(&b[n_col * first..][..len]);
-                Some(if is_resident {
-                    up.upload(&mut part_mut(on_device, at, len), packed)?
-                } else {
-                    up.upload(&mut part_mut(staging, 0, len), packed)?
-                })
+                match (is_resident, b32) {
+                    // Filling the fp32 copy's resident rows too: the
+                    // buffer's pinned rows carry the f64 rows up, then,
+                    // that upload run, the f32 ones, and come home.
+                    (true, Some(b32)) => {
+                        let up64 = up.upload(&mut part_mut(on_device, at, len), packed)?;
+                        drop(ring_wait!(up64)?);
+                        let rows = l.p.span::<f32>(l.h_packed[s], len);
+                        let mut narrow = pinned.tenant(&rows);
+                        narrow.copy_from_slice(&b32[n_col * first..][..len]);
+                        let up32 = up.upload(&mut part_mut(on_device32, at, len), narrow)?;
+                        drop(ring_wait!(up32)?);
+                        let home = l.p.span::<f64>(l.h_packed[s], width * n_col);
+                        homes[s].1 = Some(pinned.tenant(&home));
+                        None
+                    }
+                    (true, None) => Some(up.upload(&mut part_mut(on_device, at, len), packed)?),
+                    (false, _) => Some(up.upload(&mut part_mut(staging, 0, len), packed)?),
+                }
             };
             let rows_of_b = if is_resident {
                 part(on_device, at, len)

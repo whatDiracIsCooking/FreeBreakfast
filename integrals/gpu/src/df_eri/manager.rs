@@ -16,7 +16,9 @@ use fb_core_gpu::flow::{Held, StepStreams, fan_out};
 
 use super::builder::gpu_build;
 use super::fragments::{Fragment, broadcast, reduce};
-use super::layout::{PassShape, batches, jk_layout, ring_layout, scratch_layout, share, widest};
+use super::layout::{
+    PassShape, batches, cast_layout, jk_layout, ring_layout, scratch_layout, share, widest,
+};
 use super::pass::gpu_pass;
 use super::{
     BUILD_STAGING_BYTES, DEFAULT_MEM_PER_GPU, Density, EriDims, GPU0, JkSum, PASS_STAGING_BYTES,
@@ -93,6 +95,12 @@ pub(super) fn sized(d: &EriDims, densities: usize) -> PassShape {
     PassShape::uniform(d.n_ao, None, densities, 2)
 }
 
+/// The host and device bytes of one element of a row of B: 8, or 12 with
+/// the fp32 copy beside it.
+fn row_bytes(fp32: bool) -> usize {
+    if fp32 { 12 } else { 8 }
+}
+
 /// Whether a J/K pass of `shape` at aux batches of `w` rows and a ring of
 /// `depth` fits `buffer`, an ERI buffer's and its pinned staging's bytes.
 fn pass_fits(
@@ -115,6 +123,10 @@ pub(crate) struct GpuState {
     /// Its resident rows of B: the first of its share, packed as on the
     /// host.
     pub(crate) resident: DeviceBuf<f64>,
+    /// The same rows of B's fp32 copy, with `[eri] fp32_copy`; empty
+    /// without it. One allocation with `resident`, split at its end
+    /// ([`DeviceBuf::split_at`]).
+    pub(crate) resident32: DeviceBuf<f32>,
     /// The manager's own streams, one per buffer of a pass's ring, each
     /// forked from and joined into the GPU's stream. Made on the first
     /// run.
@@ -178,6 +190,9 @@ fn lap(clock: &mut Option<Instant>) -> Duration {
 ///   [`ForkStream`] per buffer of a pass's ring, whose fork and join
 ///   events order the ring buffer's stream against the GPU's.
 ///
+/// - **With `[eri] fp32_copy`, B's fp32 copy beside B** ([`Self::b32`]),
+///   "The fp32 copy", below.
+///
 /// B and L are immutable after `eri`'s run, but for the host copy's pages
 /// going back. The rest sits behind a `Mutex`
 /// that is only ever `try_lock`ed, under the manager's lock, which a
@@ -213,6 +228,32 @@ fn lap(clock: &mut Option<Instant>) -> Duration {
 ///   resident row: it is `None` there, the slab no longer holding all of
 ///   B. A reader before any pass has it, and so does one of a plan that
 ///   streams every row.
+///
+/// # The fp32 copy
+///
+/// With `[eri] fp32_copy` the manager keeps a second B, each element B's
+/// cast to `f32`, for the calculation, for an fp32 J/K pass to read. It
+/// is made once, in the build: each fitted pair batch is cast on the GPU
+/// ([`GpuResources::cast`](fb_core_gpu::device::GpuResources::cast)) behind
+/// its fit, both precisions are downloaded, and each is scattered into its
+/// own slab on the host heap. No pass casts.
+///
+/// - **One residency decision.** A row resident on a GPU is resident in
+///   both precisions, and a row that streams has both on the host: the
+///   same shares and the same resident rows, sized at 12 bytes an element
+///   where B alone is 8, so a limit or a cap holds fewer of them. Each
+///   GPU's rows in both precisions are one allocation, the limit's or the
+///   remainder's, split where the f64 rows end
+///   ([`DeviceBuf::split_at`]), so they cost exactly 12 bytes an element.
+/// - **The first pass fills both**, the f32 rows through the same pinned
+///   end as the f64 ones once their upload has run, and gives back both
+///   slabs' resident rows' pages; the budget declares both.
+/// - **The build's staging is step scratch**, a cast batch on the device
+///   and its host end per ring buffer, so the ERI buffer and the batch
+///   widths are those without the copy.
+///
+/// Without the key there is no second slab, nothing is cast, and the plan
+/// is the one without it.
 ///
 /// # Built over pairs, contracted over aux functions
 ///
@@ -322,6 +363,9 @@ pub struct EriManager {
     /// lock; its resident rows' pages given back under the write half by
     /// the pass that filled them.
     pub(super) b: RwLock<HeapSlab<f64>>,
+    /// B's fp32 copy's slab, with `[eri] fp32_copy`: written by the build
+    /// beside B, read and given back as B's is.
+    b32: Option<RwLock<HeapSlab<f32>>>,
     /// Whether the slab holds all of B: from a build until the resident
     /// rows' pages are given back.
     pub(super) on_host: AtomicBool,
@@ -396,7 +440,9 @@ impl EriManager {
     /// [`Self::jk_width`], each D with its J and K apart (a closed shell's
     /// one, an open shell's two spin factors; a pass of more runs at a
     /// narrower width,
-    /// [`Self::pass_width`]), and `schwarz_threshold` the build's screen. `least` is the
+    /// [`Self::pass_width`]), and `(schwarz_threshold, fp32)` the build's
+    /// screen and whether it keeps an fp32 copy of B (`[eri] fp32_copy`,
+    /// "The fp32 copy", on [`EriManager`]). `least` is the
     /// `(device, pinned)` bytes a later call of the plan needs at its least
     /// (a derivative J/K run of one atom, [`Self::jk_derivative_least`]),
     /// `(0, 0)` for none: the buffer and its staging are never smaller. The
@@ -422,7 +468,7 @@ impl EriManager {
         densities: usize,
         ring: usize,
         mem_per_gpu: Option<u64>,
-        schwarz_threshold: f64,
+        (schwarz_threshold, fp32): (f64, bool),
         least: (usize, usize),
         budget: &Budget<'_>,
     ) -> EriManager {
@@ -435,14 +481,19 @@ impl EriManager {
             log::warn!("step 'eri': [eri] mem_per_gpu = {limit} gives a batch width of one");
         }
 
-        let sl = scratch_layout(d);
+        let mut sl = scratch_layout(d);
+        if fp32 {
+            let _ = cast_layout(&mut sl, d, width, depth);
+        }
         let buffer = buffer_bytes(d, densities, depth, limit, n_gpus, least);
+        // A row of B's bytes, in both precisions with the fp32 copy.
+        let row = row_bytes(fp32) * d.n_col;
         // The resident rows: what the limit less the buffer holds, up to
         // a GPU's whole share; with no limit set, none here, and the
         // GPU's remainder claimed for them below.
         let buf_bytes = buffer.0;
         let room = match mem_per_gpu {
-            Some(limit) => (limit as usize).saturating_sub(buf_bytes) / (8 * d.n_col.max(1)),
+            Some(limit) => (limit as usize).saturating_sub(buf_bytes) / row.max(1),
             None => 0,
         };
         let resident: Vec<usize> = (0..n_gpus)
@@ -454,20 +505,29 @@ impl EriManager {
             budget.scratch(gpu, Kind::Device, sl.device.bytes());
             budget.scratch(gpu, Kind::Pinned, sl.pinned.bytes());
             l.push(budget.device(gpu, q * q));
-            // What is charged is what is used, never the limit.
+            // What is charged is what is used, never the limit; the rows
+            // in both precisions are one allocation, cut where the f64
+            // rows end.
+            let (buf, pinned) = (budget.device(gpu, buf_bytes), budget.pinned(gpu, buffer.1));
+            let (resident, resident32) = budget
+                .device::<u8>(gpu, rows * row)
+                .split_at(8 * rows * d.n_col);
             gpus.push(GpuState {
-                buf: budget.device(gpu, buf_bytes),
-                pinned: budget.pinned(gpu, buffer.1),
-                resident: budget.device(gpu, rows * d.n_col),
+                buf,
+                pinned,
+                resident,
+                resident32,
                 ring: Vec::new(),
             });
             let most = share(q, gpu, n_gpus).len();
             if mem_per_gpu.is_none() && most > 0 && d.n_col > 0 {
-                budget.remainder(gpu, 8 * d.n_col, most);
+                budget.remainder(gpu, row, most);
             }
         }
-        // B's home: one slab on the host heap, at the unscreened bound.
+        // B's home: one slab on the host heap, at the unscreened bound,
+        // and its fp32 copy's beside it.
         let b = budget.heap(d.n_col * q);
+        let b32 = fp32.then(|| RwLock::new(budget.heap(d.n_col * q)));
         // The resident rows' part of the slab is the build's alone. A
         // limit says which rows here; with none the final node does, by
         // each GPU's grant, of the whole declared.
@@ -476,7 +536,7 @@ impl EriManager {
             None => q,
         };
         if d.n_col * given > 0 {
-            budget.give_back(8 * d.n_col * given);
+            budget.give_back(row * given);
         }
         EriManager {
             n_aux: q,
@@ -490,6 +550,7 @@ impl EriManager {
             threshold: schwarz_threshold,
             l,
             b: RwLock::new(b),
+            b32,
             on_host: AtomicBool::new(true),
             gives_back: false,
             state: Mutex::new(gpus),
@@ -562,7 +623,9 @@ impl EriManager {
     ///    download's `Pending`, joined with the batch's cell uploads, which
     ///    waits for that stream alone, then scatters the
     ///    batch, transposed, into its columns of B and writes the buffer's
-    ///    pinned bytes again.
+    ///    pinned bytes again. With the fp32 copy, the batch is cast behind
+    ///    the fit, its download follows B's, and it is scattered into the
+    ///    copy's columns ("The fp32 copy", on [`EriManager`]).
     ///
     #[doc = include_str!("figures/eri_build_ring.svg")]
     ///
@@ -627,6 +690,9 @@ impl EriManager {
         // B's rows cut at the GPUs' column boundaries: each GPU's slices
         // are its own columns of every row.
         let mut rows: Vec<Vec<&mut [f64]>> = (0..n_gpus).map(|_| Vec::new()).collect();
+        let fp32 = self.b32.is_some();
+        let mut rows32: Vec<Option<Vec<&mut [f32]>>> =
+            (0..n_gpus).map(|_| fp32.then(Vec::new)).collect();
         // The slab is B's again from here; pages a pass gave back are
         // taken as they are written.
         *self.on_host.get_mut() = true;
@@ -639,20 +705,35 @@ impl EriManager {
                 rest = after;
             }
         }
+        // The fp32 copy's rows, cut at the same columns.
+        if let Some(b32) = self.b32.as_mut() {
+            let b32 = b32.get_mut().unwrap_or_else(PoisonError::into_inner);
+            for row in b32.chunks_mut(d.n_col.max(1)) {
+                let mut rest = row;
+                for (g, run) in runs.iter().enumerate() {
+                    let (mine, after) = rest.split_at_mut(col_of(run.end) - col_of(run.start));
+                    rows32[g].as_mut().expect("the fp32 copy's rows").push(mine);
+                    rest = after;
+                }
+            }
+        }
         let (width, depth, threshold) = (self.width, self.depth, self.threshold);
         // B is built again: no pass has read it yet.
         *self.passes.get_mut() = 0;
         let state = self.state.get_mut().unwrap_or_else(|e| e.into_inner());
-        // The rows the final node granted from each GPU's remainder: this
-        // manager's from its first build on.
+        // The rows the final node granted from each GPU's remainder, in
+        // both precisions with the fp32 copy: this manager's from its
+        // first build on.
+        let row = row_bytes(fp32) * d.n_col;
         for (gpu, st) in state.iter_mut().enumerate() {
-            if let Some(rows) = scratch.remainder::<f64>(gpu) {
-                self.resident[gpu] = rows.len() / d.n_col;
-                st.resident = rows;
+            if let Some(granted) = scratch.remainder::<u8>(gpu) {
+                let rows = granted.len() / row;
+                self.resident[gpu] = rows;
+                (st.resident, st.resident32) = granted.split_at(8 * rows * d.n_col);
             }
         }
         let given = scratch.given_back();
-        let rows_bytes = 8 * d.n_col * self.resident.iter().sum::<usize>();
+        let rows_bytes = row * self.resident.iter().sum::<usize>();
         assert!(
             given == rows_bytes as u64,
             "the budget gives back {given} bytes of B's host copy, its resident rows {:?} of {} \
@@ -667,29 +748,32 @@ impl EriManager {
             .zip(streams.gpus())
             .zip(state.iter_mut())
             .zip(self.l.iter_mut())
-            .zip(rows)
+            .zip(rows.into_iter().zip(rows32))
             .zip(&runs)
             .collect();
         // Whoever fans out, joins: every GPU's batches are in B, and its
         // streams joined, before this returns.
-        let dropped = fan_out(work, |(((((gpu, streams), st), l), rows), run)| {
-            let mine = &all[run.clone()];
-            let first = col_of(run.start);
-            gpu_build(
-                d,
-                bases,
-                threshold,
-                &metric[streams.gpu()],
-                gpu,
-                streams,
-                st,
-                l,
-                scratch,
-                (width, depth),
-                mine,
-                (rows, first),
-            )
-        })?;
+        let dropped = fan_out(
+            work,
+            |(((((gpu, streams), st), l), (rows, rows32)), run)| {
+                let mine = &all[run.clone()];
+                let first = col_of(run.start);
+                gpu_build(
+                    d,
+                    bases,
+                    threshold,
+                    &metric[streams.gpu()],
+                    gpu,
+                    streams,
+                    st,
+                    l,
+                    scratch,
+                    (width, depth),
+                    mine,
+                    (rows, rows32, first),
+                )
+            },
+        )?;
         // Every GPU screens every pair alike; gpu0's count is the build's.
         self.dropped = dropped[GPU0];
         Ok(())
@@ -715,6 +799,20 @@ impl EriManager {
     #[must_use]
     pub fn b(&self) -> Option<RwLockReadGuard<'_, HeapSlab<f64>>> {
         let b = self.b.read().unwrap_or_else(PoisonError::into_inner);
+        self.on_host.load(Ordering::Acquire).then_some(b)
+    }
+
+    /// B's fp32 copy on the host, as [`Self::b`] hands out B: each element
+    /// B's cast to `f32`, the same rows and columns, behind the read half
+    /// of its own lock; `None` without `[eri] fp32_copy`, and whenever
+    /// [`Self::b`] is `None` ("The fp32 copy", on [`EriManager`]).
+    #[must_use]
+    pub fn b32(&self) -> Option<RwLockReadGuard<'_, HeapSlab<f32>>> {
+        let b = self
+            .b32
+            .as_ref()?
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
         self.on_host.load(Ordering::Acquire).then_some(b)
     }
 
@@ -941,8 +1039,8 @@ impl EriManager {
     ///
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
-    /// the manager's lock. If a guard of [`Self::b`] is held across the
-    /// pass that gives the host copy back.
+    /// the manager's lock. If a guard of [`Self::b`] or [`Self::b32`] is
+    /// held across the pass that gives the host copy back.
     #[debug_requires(le!(1, d.len()), "a density at least")]
     #[debug_requires(
         sums.iter().all(|s| s.j.len() == d.len() && s.k.len() == d.len()),
@@ -1031,12 +1129,11 @@ impl EriManager {
         // the streamed rows once the resident rows' pages are given back.
         // With every row resident and given back no batch reads the host.
         let host = self.b.read().unwrap_or_else(PoisonError::into_inner);
+        let host32 = (self.b32.as_ref()).map(|b| b.read().unwrap_or_else(PoisonError::into_inner));
         let streams = (self.resident.iter().zip(&shares)).any(|(&rows, s)| rows < s.len());
-        let b = if self.on_host.load(Ordering::Acquire) || streams {
-            &host[..]
-        } else {
-            &[]
-        };
+        let read = self.on_host.load(Ordering::Acquire) || streams;
+        let b = if read { &host[..] } else { &[] };
+        let b32 = host32.as_ref().map(|h| if read { &h[..] } else { &[] });
         let weights: Vec<(&[f64], &[f64])> = sums.iter().map(|s| (s.j, s.k)).collect();
         let work: Vec<_> = gpus.iter_mut().zip(state.iter_mut()).zip(&shares).collect();
         let l = &layout;
@@ -1049,7 +1146,7 @@ impl EriManager {
             gpu_pass(
                 dims,
                 basis,
-                b,
+                (b, b32),
                 share.clone(),
                 (resident[gpu.gpu()], fill),
                 jk_width,
@@ -1066,7 +1163,7 @@ impl EriManager {
             Ok(())
         })?;
         let contract = lap(&mut clock);
-        drop(host);
+        drop((host, host32));
 
         // The reduction onto gpu0: every sum in one call, so the host
         // sum's waits are shared.
@@ -1096,16 +1193,27 @@ impl EriManager {
                 .b
                 .try_write()
                 .expect("no guard of B's host copy is held across a pass");
+            let mut host32 = (self.b32.as_ref()).map(|b| {
+                b.try_write()
+                    .expect("no guard of B's fp32 copy is held across a pass")
+            });
             self.on_host.store(false, Ordering::Release);
             let n_col = self.n_col;
-            let given: usize = if streams {
+            // The resident rows' runs of each slab, or the whole slab.
+            let runs: Vec<Range<usize>> = if streams {
                 (self.resident.iter().zip(&shares))
-                    .map(|(&rows, s)| host.give_back(n_col * s.start..n_col * (s.start + rows)))
-                    .sum()
+                    .map(|(&rows, s)| n_col * s.start..n_col * (s.start + rows))
+                    .collect()
             } else {
-                let all = host.len();
-                host.give_back(0..all)
+                std::iter::once(0..host.len()).collect()
             };
+            let mut given = 0;
+            for run in runs {
+                given += host.give_back(run.clone());
+                if let Some(host32) = host32.as_mut() {
+                    given += host32.give_back(run);
+                }
+            }
             let rows: usize = self.resident.iter().sum();
             log::info!(
                 "step 'eri': {rows} of {} rows of B are resident; {given} bytes of its host copy \
@@ -1164,7 +1272,15 @@ mod tests {
             ] {
                 let caps = Caps::read(&[0], &[None], None, Backing::Dry).unwrap();
                 let ledger = Ledger::new(caps, Backing::Dry, Vec::from([0]), false);
-                let eri = EriManager::new(d, densities, 2, mem, 0.0, later, &ledger.budget("eri"));
+                let eri = EriManager::new(
+                    d,
+                    densities,
+                    2,
+                    mem,
+                    (0.0, false),
+                    later,
+                    &ledger.budget("eri"),
+                );
                 let what = format!("{densities} densities, mem_per_gpu {mem:?}, least {later:?}");
                 // What a made manager's `pass_width` asks of a pass's shape.
                 let width = |shape: &PassShape| {

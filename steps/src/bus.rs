@@ -522,6 +522,15 @@ pub struct EriTable {
     /// Default 1e-12.
     #[serde(default = "default_schwarz_threshold")]
     pub schwarz_threshold: f64,
+    /// Whether the step keeps an fp32 copy of B for the calculation, beside
+    /// B, for an fp32 J/K pass to read: each element B's cast to `f32` on the
+    /// GPU in the build, once. Its rows are resident where B's are, so a
+    /// resident row costs 12 bytes an element of the device instead of 8,
+    /// and B's host copy is 1.5 times as large; `mem_per_gpu` and the
+    /// device cap hold fewer rows. Default false: no copy, and the plan as
+    /// without the key.
+    #[serde(default)]
+    pub fp32_copy: bool,
     /// Where the table was set, `<file>:<line>`: its own line.
     #[serde(skip)]
     at: String,

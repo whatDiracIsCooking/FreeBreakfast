@@ -48,17 +48,22 @@ impl Tenancy {
         })
     }
 
-    /// The allocation's first byte, for a reach of the whole buffer.
+    /// The allocation's byte `begin`, for a reach of the whole of a buffer
+    /// whose bytes are `begin..end` of it: all of it, or one part of a
+    /// split ([`DeviceBuf::split_at`](crate::budget::DeviceBuf::split_at)).
     ///
     /// # Panics
-    /// If a tenant is carved, live or leaked, naming `what`.
+    /// If a tenant, live or leaked, is carved from those bytes, naming
+    /// `what`.
     #[track_caller]
-    pub(crate) fn base(&self, what: &str) -> *mut u8 {
+    pub(crate) fn base(&self, (begin, end): (usize, usize), what: &str) -> *mut u8 {
         let carved = locked(&self.carved);
-        if let Some(&(b, e)) = carved.first() {
+        let meets = |&&(b, e): &&(usize, usize)| begin < e && b < end;
+        if let Some(&(b, e)) = carved.iter().find(meets) {
             panic!("a {what} is reached whole while its bytes {b}..{e} are a tenant's");
         }
-        self.raw.ptr
+        // In range: a buffer's bytes are inside its allocation.
+        self.raw.ptr.wrapping_add(begin)
     }
 
     /// Record `span`'s bytes as carved; where they start.
