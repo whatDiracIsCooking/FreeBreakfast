@@ -199,7 +199,7 @@ fn on_two_40_gib_cards(dims: &Dims) -> Vec<(usize, usize, u64)> {
     };
     let ledger = Ledger::new(caps, Backing::Dry, vec![0, 1], false);
     let (n, q) = (dims.n_ao, dims.eri.n_aux);
-    let eri = EriManager::new(&dims.eri, 1, 2, None, 0.0, &ledger.budget("eri"));
+    let eri = EriManager::new(&dims.eri, 1, 2, None, 0.0, (0, 0), &ledger.budget("eri"));
     assert_eq!(eri.resident_rows(), [0, 0], "none charged before the grant");
     for gpu in 0..2 {
         let _ = ledger
@@ -449,7 +449,7 @@ fn on_two_caps(dims: &Dims, device: [u64; 2], host: u64) -> (bool, u64, Vec<u64>
         host: cap(host),
     };
     let ledger = Ledger::new(caps, Backing::Dry, vec![0, 1], false);
-    let _eri = EriManager::new(&dims.eri, 1, 2, None, 0.0, &ledger.budget("eri"));
+    let _eri = EriManager::new(&dims.eri, 1, 2, None, 0.0, (0, 0), &ledger.budget("eri"));
     let accepted = ledger.finish(&["eri"], &[vec![]]).is_ok();
     let row = (dims.eri.n_col * 8) as u64;
     (
@@ -495,7 +495,7 @@ fn two_gpus_give_back_the_rows_each_holds() {
             },
         };
         let ledger = Ledger::new(caps, Backing::Dry, vec![0, 1], false);
-        let _eri = EriManager::new(&dims.eri, 1, 2, None, 0.0, &ledger.budget("eri"));
+        let _eri = EriManager::new(&dims.eri, 1, 2, None, 0.0, (0, 0), &ledger.budget("eri"));
         ledger.finish(&["eri"], &[vec![]]).unwrap();
         (0..2).map(|gpu| ledger.device_total(gpu)).collect()
     };

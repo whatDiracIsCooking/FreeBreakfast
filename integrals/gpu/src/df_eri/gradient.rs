@@ -124,7 +124,7 @@ fn aux_batches(aux: &BasisSet, width: usize) -> Vec<Range<usize>> {
 }
 
 /// The aux functions of the aux shells `shells`: B's rows of their batch.
-fn aux_funcs(aux: &BasisSet, shells: &Range<usize>) -> Range<usize> {
+pub(super) fn aux_funcs(aux: &BasisSet, shells: &Range<usize>) -> Range<usize> {
     let off = |s: usize| {
         if s == aux.nshells() as usize {
             aux.nao_sphe() as usize
@@ -138,7 +138,11 @@ fn aux_funcs(aux: &BasisSet, shells: &Range<usize>) -> Range<usize> {
 /// The cells' launches of one aux batch `shells`: `(class, lp, cells)`,
 /// each class's kept pairs, `kept` of them, against the batch's shells of
 /// momentum `lp`.
-fn launches(aux: &BasisSet, kept: &[usize], shells: &Range<usize>) -> Vec<(usize, i32, usize)> {
+pub(super) fn launches(
+    aux: &BasisSet,
+    kept: &[usize],
+    shells: &Range<usize>,
+) -> Vec<(usize, i32, usize)> {
     let mut of_l = [0usize; 8];
     for s in shells.clone() {
         of_l[aux.shells()[s].angular_momentum().unsigned_abs() as usize] += 1;

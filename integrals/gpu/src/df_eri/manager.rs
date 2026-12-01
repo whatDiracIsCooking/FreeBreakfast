@@ -313,9 +313,13 @@ impl EriManager {
     /// [`Self::build`]. `ring` is the depth of the build's ring
     /// and of a pass's, `densities` the most densities a pass takes (an
     /// open shell's two spin factors, a closed shell's one), and
-    /// `schwarz_threshold` the build's screen. The two batch widths are
-    /// picked here ("Sizing", on [`EriManager`]); a width of one is logged
-    /// at `warn`. It declares no lock: the step that owns it does.
+    /// `schwarz_threshold` the build's screen. `least` is the
+    /// `(device, pinned)` bytes a later call of the plan needs at its least
+    /// (a derivative J/K run of one atom, [`Self::jk_derivative_least`]),
+    /// `(0, 0)` for none: the buffer and its staging are never smaller. The
+    /// two batch widths are picked here ("Sizing", on [`EriManager`]); a
+    /// width of one is logged at `warn`. It declares no lock: the step
+    /// that owns it does.
     #[debug_requires(le!(1, ring) && le!(ring, 2), "a ring of one or two")]
     #[debug_requires(
         le!(1, densities) && le!(densities, 2),
@@ -323,10 +327,10 @@ impl EriManager {
     )]
     #[debug_requires(
         le!(
-            Self::least_mem_per_gpu(dims, densities, ring),
+            Self::least_mem_per_gpu(dims, densities, ring).max(least.0 as u64),
             mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU)
         ),
-        "the limit holds a batch"
+        "the limit holds a batch, and the plan's least call"
     )]
     #[debug_requires(
         schwarz_threshold >= 0.0 && schwarz_threshold.is_finite(),
@@ -339,6 +343,7 @@ impl EriManager {
         ring: usize,
         mem_per_gpu: Option<u64>,
         schwarz_threshold: f64,
+        least: (usize, usize),
         budget: &Budget<'_>,
     ) -> EriManager {
         let (d, depth) = (dims, ring);
@@ -358,7 +363,7 @@ impl EriManager {
         // The resident rows: what the limit less the buffer holds, up to
         // a GPU's whole share; with no limit set, none here, and the
         // GPU's remainder claimed for them below.
-        let buf_bytes = ring.r.bytes().max(jk.r.bytes());
+        let buf_bytes = ring.r.bytes().max(jk.r.bytes()).max(least.0);
         let room = match mem_per_gpu {
             Some(limit) => (limit as usize).saturating_sub(buf_bytes) / (8 * d.n_col.max(1)),
             None => 0,
@@ -375,7 +380,7 @@ impl EriManager {
             // What is charged is what is used, never the limit.
             gpus.push(GpuState {
                 buf: budget.device(gpu, buf_bytes),
-                pinned: budget.pinned(gpu, ring.p.bytes().max(jk.p.bytes())),
+                pinned: budget.pinned(gpu, ring.p.bytes().max(jk.p.bytes()).max(least.1)),
                 resident: budget.device(gpu, rows * d.n_col),
                 ring: Vec::new(),
             });
