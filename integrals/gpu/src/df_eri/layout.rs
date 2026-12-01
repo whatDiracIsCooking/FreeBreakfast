@@ -66,18 +66,26 @@ pub(crate) fn pairs_per_batch(d: &EriDims, c: usize, w: usize) -> usize {
     (w / d.classes[c].sph()).clamp(1, d.classes[c].n_pair.max(1))
 }
 
+/// The most pair columns a batch of width `w` has.
+fn batch_columns(d: &EriDims, w: usize) -> usize {
+    (0..d.classes.len())
+        .map(|c| pairs_per_batch(d, c, w) * d.classes[c].sph())
+        .max()
+        .unwrap_or(0)
+}
+
 pub(crate) fn ring_layout(d: &EriDims, w: usize, depth: usize) -> RingLayout {
     let per = |c: usize| pairs_per_batch(d, c, w);
     let classes = 0..d.classes.len();
-    let columns = classes.clone().map(|c| per(c) * d.classes[c].sph()).max();
+    let columns = batch_columns(d, w);
     let cells_of = |n_shells: usize| classes.clone().map(|c| per(c) * n_shells).max();
     let all_cells = cells_of(d.n_aux_shell).unwrap_or(0);
     let (mut r, mut p) = (Regions::default(), Regions::default());
     let buffers = (0..depth)
         .map(|_| RingBuffer {
             cells: r.add::<i32>(CELL_FIELDS * all_cells),
-            batch: r.add::<f64>(d.n_aux * columns.unwrap_or(0)),
-            h_batch: p.add::<f64>(d.n_aux * columns.unwrap_or(0)),
+            batch: r.add::<f64>(d.n_aux * columns),
+            h_batch: p.add::<f64>(d.n_aux * columns),
             h_cells: d
                 .aux_shells_of_l
                 .iter()
@@ -268,6 +276,24 @@ pub(crate) fn scratch_layout(d: &EriDims) -> ScratchLayout {
         device: dev,
         pinned: pin,
     }
+}
+
+/// The fp32 copy's staging in the build's scratch, after `sl`'s, at a pair
+/// batch width of `w` columns and a ring of `depth`: per ring buffer, a
+/// fitted batch cast to `f32` on the device and its host end on the way
+/// down, `(device, pinned)`. Declared by `EriManager::new` and carved by
+/// the build with `[eri] fp32_copy` alone, so without it the scratch is as
+/// it was.
+pub(crate) fn cast_layout(
+    sl: &mut ScratchLayout,
+    d: &EriDims,
+    w: usize,
+    depth: usize,
+) -> Vec<(Span<f32>, Span<f32>)> {
+    let len = d.n_aux * batch_columns(d, w);
+    (0..depth)
+        .map(|_| (sl.device.span(len), sl.pinned.span(len)))
+        .collect()
 }
 
 /// A pair batch: a run of one class's pairs, and where its columns lie in

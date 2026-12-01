@@ -7,7 +7,7 @@ use std::ops::{Deref, DerefMut, Range};
 use std::sync::Arc;
 
 use contracts::requires;
-use fb_core::le;
+use fb_core::{eq, le};
 
 use crate::budget::lease::Span;
 use crate::budget::raw::RawBuf;
@@ -45,7 +45,17 @@ fn allocated(raw: Option<&Arc<Tenancy>>, len: usize) -> usize {
 pub struct DeviceBuf<T> {
     pub(crate) raw: Option<Arc<Tenancy>>,
     pub(crate) len: usize,
+    /// Where its bytes start in the allocation: 0, but for the second part
+    /// of a split ([`DeviceBuf::split_at`]).
+    pub(crate) offset: usize,
     pub(crate) of: PhantomData<T>,
+}
+
+impl<T> DeviceBuf<T> {
+    /// Its bytes in the allocation, for a reach of the whole.
+    fn bytes(&self) -> (usize, usize) {
+        (self.offset, self.offset + self.len * size_of::<T>())
+    }
 }
 
 impl<T: Plain> DeviceBuf<T> {
@@ -54,6 +64,7 @@ impl<T: Plain> DeviceBuf<T> {
         DeviceBuf {
             raw: raw.map(Tenancy::new),
             len,
+            offset: 0,
             of: PhantomData,
         }
     }
@@ -67,7 +78,7 @@ impl<T: Plain> DeviceBuf<T> {
     #[track_caller]
     pub fn host(&mut self) -> Option<&mut [T]> {
         let t = self.raw.as_ref().filter(|t| t.raw.is_host())?;
-        let ptr = t.base("device buffer");
+        let ptr = t.base(self.bytes(), "device buffer");
         // SAFETY: `len` elements of zeroed host memory, a valid `T` at any
         // bit pattern (`Plain`), no tenant carved from them (`whole`), and
         // `&mut self` is the one user.
@@ -92,7 +103,53 @@ impl<T: Plain> DeviceBuf<T> {
             .raw
             .as_ref()
             .expect("a span inside the bytes means an allocation");
-        DeviceTenant::new(carve(t, span, "device buffer"))
+        DeviceTenant::new(carve(t, &span.shifted(self.offset), "device buffer"))
+    }
+
+    /// The buffer cut at byte `at` into two that share its allocation: its
+    /// first `at` bytes as `A`, the rest as `B`, each as many whole
+    /// elements as its bytes hold. Nothing is allocated, charged or
+    /// copied; the allocation is freed with the last of the two and their
+    /// tenants. Each part is reached whole, and carved, apart from the
+    /// other. An empty buffer (a dry or refused budget's) splits into two
+    /// empty ones of those lengths.
+    ///
+    /// What it is for: one charge holding two element types, such as a
+    /// remainder ([`Lease::remainder`](crate::budget::Lease::remainder)) of
+    /// rows of B in both precisions, with no padding between them, where
+    /// a [`Layout`](crate::budget::Layout)'s tenants start on 64 bytes.
+    ///
+    /// ```
+    /// use fb_core_gpu::budget::{Backing, Caps, Ledger};
+    /// use fb_core_gpu::device::DeviceSlice;
+    ///
+    /// let caps = Caps::read(&[0], &[None], None, Backing::Dry).unwrap();
+    /// let ledger = Ledger::new(caps, Backing::Dry, vec![0], false);
+    /// let rows = ledger.budget("eri").device::<u8>(0, 12 * 5);
+    /// let (wide, narrow) = rows.split_at::<f64, f32>(8 * 5);
+    /// assert_eq!((wide.len(), narrow.len()), (0, 0)); // dry: nothing allocated
+    /// ```
+    #[requires(le!(at, self.len * size_of::<T>()), "the cut is inside the buffer's bytes")]
+    #[requires(
+        eq!(self.offset % align_of::<A>(), 0) && eq!((self.offset + at) % align_of::<B>(), 0),
+        "each part starts aligned to its element type"
+    )]
+    #[must_use]
+    pub fn split_at<A: Plain, B: Plain>(self, at: usize) -> (DeviceBuf<A>, DeviceBuf<B>) {
+        let rest = self.len * size_of::<T>() - at;
+        let first = DeviceBuf {
+            raw: self.raw.clone(),
+            len: at / size_of::<A>(),
+            offset: self.offset,
+            of: PhantomData,
+        };
+        let second = DeviceBuf {
+            raw: self.raw,
+            len: rest / size_of::<B>(),
+            offset: self.offset + at,
+            of: PhantomData,
+        };
+        (first, second)
     }
 }
 
@@ -104,7 +161,7 @@ unsafe impl<T> DeviceSlice<T> for DeviceBuf<T> {
     #[track_caller]
     fn as_ptr(&self) -> *const T {
         self.raw.as_ref().map_or(std::ptr::null(), |t| {
-            t.base("device buffer").cast_const().cast()
+            t.base(self.bytes(), "device buffer").cast_const().cast()
         })
     }
     fn len(&self) -> usize {
@@ -116,9 +173,9 @@ unsafe impl<T> DeviceSlice<T> for DeviceBuf<T> {
 unsafe impl<T> DeviceSliceMut<T> for DeviceBuf<T> {
     #[track_caller]
     fn as_mut_ptr(&mut self) -> *mut T {
-        self.raw
-            .as_ref()
-            .map_or(std::ptr::null_mut(), |t| t.base("device buffer").cast())
+        self.raw.as_ref().map_or(std::ptr::null_mut(), |t| {
+            t.base(self.bytes(), "device buffer").cast()
+        })
     }
 }
 
@@ -223,7 +280,8 @@ impl<T: Plain> PinnedBuf<T> {
         self.raw
             .as_ref()
             .map_or(std::ptr::NonNull::dangling().as_ptr(), |t| {
-                t.base("pinned buffer").cast()
+                t.base((0, self.len * size_of::<T>()), "pinned buffer")
+                    .cast()
             })
     }
 }

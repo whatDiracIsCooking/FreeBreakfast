@@ -202,7 +202,7 @@ impl Step<Run> for EriS {
             } => EriManager::hessian_least(&s.dims, &s.aux, s.n_occ, columns),
             _ => (0, 0),
         };
-        let manager = EriManager::new(&s.dims, 1, 2, s.mem_per_gpu, 0.0, least, budget);
+        let manager = EriManager::new(&s.dims, 1, 2, s.mem_per_gpu, (0.0, false), least, budget);
         lock_eri_and_every_gpu(budget);
         Ok(Eri {
             manager,

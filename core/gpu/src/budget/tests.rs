@@ -719,3 +719,51 @@ fn heap_given_back_stays_in_the_sum_and_is_decided_by_the_final_node() {
         );
     }
 }
+
+/// A remainder claimed in rows of both precisions, 12 bytes an element,
+/// and split at the f64 rows' end into the two copies: the ledger counts
+/// the claim once, at its granted units, gives back exactly `granted ×
+/// unit` heap bytes of the two slabs, and the two parts are apart, each
+/// reached whole while the other holds a tenant; a cut that leaves the
+/// second part misaligned is refused.
+#[test]
+fn a_remainder_split_in_two_precisions_is_charged_and_given_back_once() {
+    const COLS: usize = 1000;
+    let unit = 12 * COLS;
+    let workspace = crate::device::HANDLE_WORKSPACE_BYTES as u64;
+    // Room for seven rows of the claim's ten.
+    let ledger = ledger(workspace + 7 * unit as u64 + 5, ROOMY);
+    let a = ledger.budget("a");
+    a.remainder(0, unit, 10);
+    let _wide = a.heap::<f64>(10 * COLS);
+    let _narrow = a.heap::<f32>(10 * COLS);
+    a.give_back(10 * unit);
+    ledger.finish(&["a"], &[vec![]]).unwrap();
+    assert_eq!(ledger.remainder(0), 7 * unit as u64);
+    assert_eq!(ledger.device_total(0), workspace + 7 * unit as u64);
+    assert_eq!(ledger.given_back("a"), 7 * unit as u64);
+
+    let rows = ledger.lease("a").remainder::<u8>(0).expect("granted");
+    assert_eq!(rows.len, 7 * unit);
+    let (mut wide, mut narrow) = rows.split_at::<f64, f32>(8 * 7 * COLS);
+    assert_eq!((wide.len, narrow.len), (7 * COLS, 7 * COLS));
+    wide.host().unwrap().fill(1.0);
+    narrow.host().unwrap().fill(2.0);
+    assert!(wide.host().unwrap().iter().all(|&v| v == 1.0));
+    let tenant = wide.tenant(&Layout::new().span::<f64>(7 * COLS));
+    assert!(narrow.host().unwrap().iter().all(|&v| v == 2.0));
+    drop(tenant);
+
+    let dry = Ledger::new(
+        Caps {
+            device: vec![cap(ROOMY)],
+            host: cap(ROOMY),
+        },
+        Backing::Dry,
+        vec![0],
+        false,
+    );
+    let buf = dry.budget("b").device::<u8>(0, 12);
+    let (message, _) = panic_at(|| drop(buf.split_at::<f64, f32>(6)));
+    assert!(message.contains("each part starts aligned"), "{message}");
+}

@@ -199,7 +199,15 @@ fn on_two_40_gib_cards(dims: &Dims) -> Vec<(usize, usize, u64)> {
     };
     let ledger = Ledger::new(caps, Backing::Dry, vec![0, 1], false);
     let (n, q) = (dims.n_ao, dims.eri.n_aux);
-    let eri = EriManager::new(&dims.eri, 1, 2, None, 0.0, (0, 0), &ledger.budget("eri"));
+    let eri = EriManager::new(
+        &dims.eri,
+        1,
+        2,
+        None,
+        (0.0, false),
+        (0, 0),
+        &ledger.budget("eri"),
+    );
     assert_eq!(eri.resident_rows(), [0, 0], "none charged before the grant");
     for gpu in 0..2 {
         let _ = ledger
@@ -449,7 +457,15 @@ fn on_two_caps(dims: &Dims, device: [u64; 2], host: u64) -> (bool, u64, Vec<u64>
         host: cap(host),
     };
     let ledger = Ledger::new(caps, Backing::Dry, vec![0, 1], false);
-    let _eri = EriManager::new(&dims.eri, 1, 2, None, 0.0, (0, 0), &ledger.budget("eri"));
+    let _eri = EriManager::new(
+        &dims.eri,
+        1,
+        2,
+        None,
+        (0.0, false),
+        (0, 0),
+        &ledger.budget("eri"),
+    );
     let accepted = ledger.finish(&["eri"], &[vec![]]).is_ok();
     let row = (dims.eri.n_col * 8) as u64;
     (
@@ -495,7 +511,15 @@ fn two_gpus_give_back_the_rows_each_holds() {
             },
         };
         let ledger = Ledger::new(caps, Backing::Dry, vec![0, 1], false);
-        let _eri = EriManager::new(&dims.eri, 1, 2, None, 0.0, (0, 0), &ledger.budget("eri"));
+        let _eri = EriManager::new(
+            &dims.eri,
+            1,
+            2,
+            None,
+            (0.0, false),
+            (0, 0),
+            &ledger.budget("eri"),
+        );
         ledger.finish(&["eri"], &[vec![]]).unwrap();
         (0..2).map(|gpu| ledger.device_total(gpu)).collect()
     };
@@ -555,4 +579,108 @@ fn two_gpus_give_back_the_rows_each_holds() {
     let short = [whole[0] - 1, whole[1]];
     assert!(on_two_caps(&dims, short, host).0);
     assert!(!on_two_caps(&dims, short, host - 1).0);
+}
+
+/// Water's manager on a dry budget under a written 4 GiB device cap, at
+/// `[eri] mem_per_gpu = mem` or unset, with the fp32 copy or without:
+/// the rows resident (with the key unset, the whole rows the granted
+/// remainder holds, at `unit` bytes a row), the `Output`s' device bytes
+/// before the final node, the remainder's bytes, the heap's and the heap
+/// given back.
+fn fp32_plan(dims: &Dims, mem: Option<u64>, fp32: bool) -> (usize, u64, u64, u64, u64) {
+    let cap = Cap {
+        written: Some(4 << 30),
+        used: 4 << 30,
+    };
+    let caps = Caps {
+        device: vec![cap],
+        host: Cap::resolve(None, None, 0),
+    };
+    let ledger = Ledger::new(caps, Backing::Dry, vec![0], false);
+    let eri = EriManager::new(
+        &dims.eri,
+        1,
+        2,
+        mem,
+        (0.0, fp32),
+        (0, 0),
+        &ledger.budget("eri"),
+    );
+    let outputs = ledger.device_total(0);
+    ledger
+        .finish(&["eri"], &[vec![]])
+        .expect("the cap holds water");
+    let unit = (dims.eri.n_col * if fp32 { 12 } else { 8 }) as u64;
+    let rows = match mem {
+        Some(_) => eri.resident_rows()[0],
+        None => (ledger.remainder(0) / unit) as usize,
+    };
+    (
+        rows,
+        outputs,
+        ledger.remainder(0),
+        ledger.heap_total(),
+        ledger.given_back("eri"),
+    )
+}
+
+/// `[eri] fp32_copy` charges the copy at half again B's bytes: water's
+/// plan streaming every row (the least `mem_per_gpu`), holding every row
+/// (1 GiB), and with the key unset (the remainder of a 4 GiB cap, every
+/// row) has 1.5 times the fp64 plan's heap, B's host copy, and of its
+/// given-back bytes, and its resident rows 1.5 times the device bytes,
+/// the ERI buffer and L unchanged. Without the key, or with it false, the
+/// whole table is the same: the plan as it was.
+#[test]
+fn the_fp32_copy_charges_half_again_b_and_its_resident_rows() {
+    let config = common::config("h2o.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
+    let dims = MainBus::setup(config, Backing::Dry)
+        .unwrap()
+        .shared()
+        .dims
+        .clone();
+    let (q, b64) = (dims.eri.n_aux, (8 * dims.eri.n_aux * dims.eri.n_col) as u64);
+    let least = EriStep::least_mem_per_gpu(&dims, 2);
+    for (what, mem) in [
+        ("streamed", Some(least)),
+        ("resident", Some(1 << 30)),
+        ("unset", None),
+    ] {
+        let (off, on) = (fp32_plan(&dims, mem, false), fp32_plan(&dims, mem, true));
+        println!("{what}: fp64 {off:?}, with the fp32 copy {on:?}");
+        let rows = if what == "streamed" { 0 } else { q };
+        assert_eq!((off.0, on.0), (rows, rows), "{what}: the rows resident");
+        // The host copy, both precisions.
+        assert_eq!((off.3, 2 * on.3), (b64, 3 * b64), "{what}: the heap");
+        // The resident rows' bytes on the device: in eri's `Output`s with
+        // a limit, beside the same buffer and L; the granted remainder
+        // without one.
+        let (r64, r32) = match mem {
+            Some(_) => (b64 * rows as u64 / q as u64, on.1 - off.1),
+            None => (off.2, on.2 - off.2),
+        };
+        assert_eq!(r64, b64 * rows as u64 / q as u64, "{what}: the f64 rows");
+        assert_eq!(2 * r32, r64, "{what}: the f32 rows, half again");
+        // Given back: the resident rows' host bytes, of both slabs.
+        assert_eq!((off.4, 2 * on.4), (r64, 3 * r64), "{what}: given back");
+    }
+    // The key absent and false: the same table, row for row (its caps'
+    // rows aside, which read the machine).
+    let table = |fp32: Option<bool>| {
+        let mut config = common::config("h2o.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
+        if let Some(on) = fp32 {
+            config.eri.as_mut().unwrap().fp32_copy = on;
+        }
+        let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
+        plan.budget(&Executor::new(2)).unwrap();
+        let ledger = plan.bus().ledger();
+        let rows: Vec<String> = (ledger.table().lines())
+            .filter(|l| !l.contains(" against "))
+            .map(str::to_owned)
+            .collect();
+        (rows, ledger.device_total(0), ledger.heap_total())
+    };
+    let absent = table(None);
+    assert_eq!(absent, table(Some(false)));
+    assert_ne!(absent, table(Some(true)));
 }

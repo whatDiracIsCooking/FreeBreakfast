@@ -91,7 +91,7 @@ impl Step<MainBus> for EriStep {
             densities(d),
             table.ring,
             table.mem_per_gpu,
-            table.schwarz_threshold,
+            (table.schwarz_threshold, table.fp32_copy),
             least,
             budget,
         );
@@ -364,12 +364,15 @@ pub(crate) mod tests {
     /// formed on each GPU before the reduce, against J and K reduced apart,
     /// reassociates two terms an element.
     fn jk_at(devices: &str, mem: u64) -> (Vec<Vec<f64>>, Vec<usize>, usize, usize, usize) {
+        jk_of(devices, &format!("mem_per_gpu = {mem}\n"))
+    }
+
+    /// [`jk_at`] with `eri`, `[eri]`'s keys past the aux basis.
+    fn jk_of(devices: &str, eri: &str) -> (Vec<Vec<f64>>, Vec<usize>, usize, usize, usize) {
         let _turn = CONTROL
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let config = water(&format!(
-            "mem_per_gpu = {mem}\n[resources]\ndevices = {devices}\n"
-        ));
+        let config = water(&format!("{eri}[resources]\ndevices = {devices}\n"));
         let bus = MainBus::setup(config, Backing::Real).unwrap();
         let mut dag = Dag::new();
         dag.add(MetricStep).add(EriStep).add(Probe);
@@ -420,7 +423,7 @@ pub(crate) mod tests {
             1,
             2,
             Some(mem),
-            0.0,
+            (0.0, false),
             (0, 0),
             &ledger.budget("test"),
         );
@@ -601,5 +604,79 @@ pub(crate) mod tests {
         assert!(largest > 0.1);
         assert!(without > 1e-10 * largest, "B is right without the event");
         assert!(restored <= 1e-10 * largest, "B is wrong with it restored");
+    }
+
+    /// Water's B and its fp32 copy on the host after the build, before any
+    /// pass, at `[eri]`'s keys `eri` with `fp32_copy`, and each GPU's
+    /// resident rows (with `mem_per_gpu` unset, the granted remainder's,
+    /// which the build takes).
+    fn b_and_copy(eri: &str) -> (Vec<f64>, Vec<f32>, Vec<usize>) {
+        let _turn = CONTROL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let config = water(&format!("{eri}fp32_copy = true\n"));
+        let bus = MainBus::setup(config, Backing::Real).unwrap();
+        let mut dag = Dag::new();
+        dag.add(MetricStep).add(EriStep);
+        let plan = dag.build(bus).unwrap();
+        let executor = Executor::new(2);
+        plan.budget(&executor).unwrap();
+        plan.execute(&executor).unwrap();
+        let eri = plan.output(EriStep);
+        let b = eri.b().expect("no pass ran: B is on the host").to_vec();
+        let b32 = eri.b32().expect("no pass ran: its copy is too").to_vec();
+        (b, b32, eri.resident_rows().to_vec())
+    }
+
+    /// With `[eri] fp32_copy`, every element of B's fp32 copy is the `f32`
+    /// cast of B's, bit for bit, on a plan that streams every row (the
+    /// least `mem_per_gpu`, many batches) and ones that hold every row, at
+    /// 1 GiB and with the key unset (the remainder, split in two):
+    /// the bar is exact, a cast being one correctly rounded conversion an
+    /// element. Its J/K passes then give the plan's J and K without the
+    /// copy, to the bar of [`within`] (the same batches: the same
+    /// doubles), the first of them filling both precisions' resident
+    /// rows; the copy stays on the host while a row streams, and is given
+    /// back with B's when every row is resident.
+    #[test]
+    #[ignore = "tier 4: needs a GPU"]
+    fn the_fp32_copy_is_bs_cast_streamed_and_resident() {
+        let dims = water_dims();
+        let q = dims.eri.n_aux;
+        let least = EriStep::least_mem_per_gpu(&dims, 2);
+        for (what, eri, rows) in [
+            ("streamed", format!("mem_per_gpu = {least}\n"), 0),
+            ("resident", format!("mem_per_gpu = {}\n", 1 << 30), q),
+            ("the remainder", String::new(), q),
+        ] {
+            let (b, b32, resident) = b_and_copy(&eri);
+            assert_eq!(resident, [rows], "{what}");
+            assert_eq!(b.len(), b32.len(), "{what}");
+            let largest = b.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            assert!(largest > 0.1, "{what}: B is built");
+            for (i, (x, y)) in b.iter().zip(&b32).enumerate() {
+                assert_eq!(
+                    y.to_bits(),
+                    (*x as f32).to_bits(),
+                    "{what}: element {i} of the copy is {y:e}, B's is {x:e}"
+                );
+            }
+            println!("{what}: {} elements of the fp32 copy are B's cast", b.len());
+            let plain = jk_of("[0]", &eri);
+            let copy = jk_of("[0]", &format!("{eri}fp32_copy = true\n"));
+            assert_eq!(copy.1, [rows], "{what}");
+            for (i, name) in [
+                "J from C", "K from C", "J from D", "K from D", "J", "K", "J - K/2",
+            ]
+            .iter()
+            .enumerate()
+            {
+                within(
+                    &format!("{name}, {what}, with the copy"),
+                    &copy.0[i],
+                    &plain.0[i],
+                );
+            }
+        }
     }
 }

@@ -46,6 +46,16 @@ impl<T> Span<T> {
     pub(crate) fn end(&self) -> usize {
         self.offset + self.len * size_of::<T>()
     }
+
+    /// The same tenant `by` bytes further on: its place in an allocation
+    /// whose buffer starts there.
+    pub(crate) fn shifted(&self, by: usize) -> Span<T> {
+        Span {
+            offset: self.offset + by,
+            len: self.len,
+            of: PhantomData,
+        }
+    }
 }
 
 /// A step's region of one slab, laid out: the one function `mem_budget`
