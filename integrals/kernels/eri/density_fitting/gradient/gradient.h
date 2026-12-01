@@ -1,11 +1,12 @@
-/* The DF three-center integrals' gradient: the launch wrapper over the fully
+/* The DF three-center integrals' gradient: the launch wrappers over the fully
  * spherical ssgeri3<la, lb, lP> kernels, the workspace's own
  * (tools/emit/df_gradient_kernels.py), its shape that of
  * cpp-final:src/integrals/eri/density_fitting/gradient/gradient_launch.cu's
  * Cartesian three_center_gradient_class as three_center.h forks its energy
- * launcher. gradient_launch.cu defines it; fb_integrals.h includes this, and
- * devtools/rust-bindings.py reads it into fb-integrals-sys. Plain C: no
- * templates, no vendor types. */
+ * launcher, and over their uncontracted twins ssxeri3<la, lb, lP>, which the
+ * Hessian reads (docs/hessian.md). gradient_launch.cu defines them;
+ * fb_integrals.h includes this, and devtools/rust-bindings.py reads it into
+ * fb-integrals-sys. Plain C: no templates, no vendor types. */
 #pragma once
 
 #include <stdint.h>
@@ -68,6 +69,48 @@ fb_launch_status fb_three_center_gradient_class(wwr_stream stream,
                                                 int32_t n_cell, const int32_t *cells, int32_t n_ao,
                                                 int32_t n_aux, int32_t n_atom, const double *gamma,
                                                 double *g);
+
+/// The fields of one derivative cell (an AO shell pair crossed with an aux
+/// shell), each a segment of n_cell int32s: a gradient cell's first seven,
+/// in its order (FB_THREE_CENTER_GRADIENT_CELL_FIELDS), with no atoms.
+#define FB_THREE_CENTER_DERIVATIVE_CELL_FIELDS ((int32_t)7)
+
+/// Writes class (cls->la, cls->lb, lp)'s first-derivative three-center
+/// integrals into x on stream, x(k, m, n, P) = (nabla_k m n|P), the
+/// derivative on m's centre (libcint's int3c2e_ip1, -d(mn|P)/dA_k), k the
+/// Cartesian axis: the generated ssxeri3<la, lb, lp>, one thread per cell.
+/// The derivative on n's centre is the (n, m) slot, and the aux centre's is
+/// -x(k, m, n, P) - x(k, n, m, P), which the caller forms.
+///
+/// x is 3 x n_ao x n_ao x n_blk in real solid harmonics on all three
+/// indices, element (k, m, n, P) at ((k n_ao + m) n_ao + n) n_blk + P, n_ao
+/// the orbital basis's spherical functions and n_blk the aux block's
+/// columns, each cell's off_p relative to the block. A cell owns its
+/// (m, n) and (n, m) slots over its aux shell's columns and overwrites
+/// them, zeroed first; a shell's pair with itself writes its square block
+/// once. No slot outside the cells' is written, and no two cells of a sum
+/// may share a slot.
+///
+/// The bra records are cls's, read in place, and aux is
+/// FB_THREE_CENTER_AUX_FIELDS segments of n_aux_rec doubles, as for
+/// fb_three_center_gradient_class; cells is
+/// FB_THREE_CENTER_DERIVATIVE_CELL_FIELDS segments of n_cell int32s, each
+/// cell a shell pair of cls's class with an aux shell of lp, its record
+/// ranges inside [0, cls->n_rec) and [0, n_aux_rec) and its spherical
+/// blocks inside x. Every array is device memory.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT for a null cls, a null array (one of
+/// cls's thirteen it reads among them), a count not positive (cls->n_rec
+/// among them) or an n_ao and n_blk whose 3 * n_ao * n_ao * n_blk does not
+/// fit the kernels' 32-bit index, and FB_LAUNCH_UNSUPPORTED for a class with
+/// no kernel (as for fb_three_center_gradient_class), each enqueueing
+/// nothing; otherwise the launch status. Launch errors only: the kernel's
+/// own faults surface at the next synchronization.
+fb_launch_status fb_three_center_derivative_class(wwr_stream stream,
+                                                  const fb_primitive_pair_class_view *cls,
+                                                  int32_t lp, int32_t n_aux_rec, const double *aux,
+                                                  int32_t n_cell, const int32_t *cells,
+                                                  int32_t n_ao, int32_t n_blk, double *x);
 
 #ifdef __cplusplus
 }

@@ -22,8 +22,14 @@ kernels and one (2la+1)(2lb+1) block to the low-stack ones. Its limits are
 the packed three-center integrals' (`FB_THREE_CENTER_MAX_MOMENTUM` and
 `FB_THREE_CENTER_AUX_MAX_MOMENTUM`, three_center/three_center.h), which the
 unit that launches it is to check its table against at compile time, as
-three_center_launch.cu does `ssperi3`'s. No `gmetric` is written by default:
-the metric's derivative is not the workspace's yet.
+three_center_launch.cu does `ssperi3`'s. Beside it, over the same classes,
+the uncontracted `ssxeri3<la, lb, lP>`, FelizJueves's
+`build_xeri3_kernel(cls, spherical=True)`, `xeri3` below writing
+`X[k, m, n, P] = (nabla_k m n|P)` in real solid harmonics on all three
+indices, which the Hessian reads (docs/hessian.md), in the forms
+tools/emit/lowstack.py forces for `xeri3`; gradient_launch.cu checks its
+table against `ssgeri3`'s. No `gmetric` is written by default: the
+metric's derivative is not the workspace's yet.
 
 `--out-root DIR` writes the C++ tree's four families below under DIR instead,
 laid out as cpp-final:src/integrals/, whose families the crates port from;
@@ -146,6 +152,13 @@ def ssgeri3(cls: tuple[int, int, int]):
     )
 
 
+def ssxeri3(cls: tuple[int, int, int]):
+    return split_axes(
+        build_xeri3_kernel(cls, spherical=True, **forced("xeri3", cls)),
+        {**BRA_AXES, **AUX_AXES},
+    )
+
+
 def ipmetric(cls: tuple[int, int]):
     return split_axes(build_ipmetric_kernel(cls), AUX_AXES)
 
@@ -162,7 +175,7 @@ def main() -> int:
         "--out-root",
         type=Path,
         help="write the C++ tree's families under this directory, laid out as "
-        "cpp-final:src/integrals/ (default: only ssgeri3, under "
+        "cpp-final:src/integrals/ (default: only ssgeri3 and ssxeri3, under "
         "integrals/kernels/)",
     )
     out_root = parser.parse_args().out_root
@@ -170,6 +183,7 @@ def main() -> int:
     metric_classes, eri3_classes = grad_df_classes(MAX_L, AUX_MAX_L)
     if out_root is None:
         emit_family(arch, KERNELS / OUT, "ssgeri3", eri3_classes, ssgeri3)
+        emit_family(arch, KERNELS / OUT, "ssxeri3", eri3_classes, ssxeri3)
         return 0
     root = out_root.resolve()
     check_limits(root)
