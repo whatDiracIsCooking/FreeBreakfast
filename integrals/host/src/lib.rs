@@ -17,6 +17,8 @@
 //! - [`df_metric_hessian`]: the metric's second derivative contracted
 //!   into a `3 n_atom × 3 n_atom` Hessian, and its first derivative
 //!   uncontracted, `M¹`, which the Hessian's cross terms read.
+//! - [`one_electron_derivative`]: the first derivatives of S, T and V as
+//!   spherical matrices for a run of atoms, the CPHF's right-hand sides'.
 //!
 //! Each integral is a loop over shell pairs, one rayon task per center
 //! writing a disjoint run of rows of a packed lower
@@ -58,6 +60,7 @@ pub mod df_metric_gradient;
 pub mod df_metric_hessian;
 mod gradients;
 mod hermite;
+pub mod one_electron_derivative;
 pub mod pool;
 pub mod s_overlap;
 pub mod s_overlap_gradient;
