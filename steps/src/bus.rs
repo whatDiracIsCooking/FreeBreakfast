@@ -24,6 +24,7 @@ use serde::Deserialize;
 use crate::steps::core_hamiltonian::CoreHamiltonianOutput;
 use crate::steps::gradient::{DfGradientOutput, GradientOutput};
 use crate::steps::guess::GuessOutput;
+use crate::steps::hessian_response::HessianResponseOutput;
 use crate::steps::localization::LocalizationOutput;
 use crate::steps::metric::MetricOutput;
 use crate::steps::one_electron_gradient::OneElectronGradientOutput;
@@ -67,6 +68,8 @@ pub struct Config {
     pub localization: Option<LocalizationTable>,
     /// The closed-shell DF-RHF gradient; absent, no gradient steps.
     pub gradient: Option<GradientTable>,
+    /// The closed-shell DF-RHF Hessian; absent, no Hessian steps.
+    pub hessian: Option<HessianTable>,
     /// GPUs, threads and caps.
     #[serde(default)]
     pub resources: ResourcesTable,
@@ -206,7 +209,7 @@ impl Calculation {
 /// read, then meets each one it reads and is absent as `absent` says;
 /// setup calls each one's `check`, the one place a table's values are
 /// refused.
-const OPTIONAL_TABLES: [OptionalTable; 5] = [
+const OPTIONAL_TABLES: [OptionalTable; 6] = [
     OptionalTable {
         name: "guess",
         span: |s| s.guess.as_ref().map(toml::Spanned::span),
@@ -254,6 +257,17 @@ const OPTIONAL_TABLES: [OptionalTable; 5] = [
                 .map_or(Ok(()), |_| GradientTable::check(&c.molecule, d))
         },
     },
+    OptionalTable {
+        name: "hessian",
+        span: |s| s.hessian.as_ref().map(toml::Spanned::span),
+        at: |c| c.hessian.as_mut().map(|t| &mut t.at),
+        absent: Absent::Default(|c| c.hessian = Some(HessianTable::default())),
+        check: |c, d| {
+            c.hessian
+                .as_ref()
+                .map_or(Ok(()), |t| t.check(&c.molecule, d))
+        },
+    },
 ];
 
 /// An optional table: its name in the config, its span in the text (none
@@ -289,6 +303,7 @@ struct Spans {
     scf: Option<toml::Spanned<toml::Value>>,
     localization: Option<toml::Spanned<toml::Value>>,
     gradient: Option<toml::Spanned<toml::Value>>,
+    hessian: Option<toml::Spanned<toml::Value>>,
 }
 
 /// `[guess]`'s `from`, spanned; every other key ignored.
@@ -702,6 +717,78 @@ impl GradientTable {
     }
 }
 
+/// `[hessian]`: the analytic nuclear Hessian of the closed-shell DF-RHF,
+/// every key at its default when absent (`docs/hessian.md`, "Config"). The
+/// `hessian_response` step reads the CPHF's two keys. Setup refuses an
+/// open shell, `Unsupported` at the line of `[molecule]`'s spin, and a key
+/// out of range, `InvalidConfig` naming it; an unknown key is refused as
+/// parsing refuses one, naming it and its line.
+///
+/// ```
+/// use std::path::Path;
+/// use fb_steps::Config;
+///
+/// let base = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+///             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n[hessian]\n";
+/// let table = Config::parse(base, Path::new(".")).unwrap().hessian.unwrap();
+/// assert_eq!((table.tolerance, table.max_iterations), (1e-10, 100));
+/// let error = Config::parse(&format!("{base}cphf = 1\n"), Path::new("."))
+///     .unwrap_err();
+/// assert!(error.message.starts_with("config:9: unknown field `cphf`"), "{}", error.message);
+/// ```
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct HessianTable {
+    /// The CPHF's absolute tolerance on each column's residual norm,
+    /// positive. Default 1e-10.
+    pub tolerance: f64,
+    /// The most sweeps a batch of the CPHF takes, at least 1; a column
+    /// still above the tolerance after them fails the run with
+    /// `MaxIterationsExceeded`, naming the step. Default 100.
+    pub max_iterations: usize,
+    /// Where the table was set, `<file>:<line>`: its own line.
+    #[serde(skip)]
+    at: String,
+}
+
+impl Default for HessianTable {
+    fn default() -> Self {
+        HessianTable {
+            tolerance: 1e-10,
+            max_iterations: 100,
+            at: String::new(),
+        }
+    }
+}
+
+impl HessianTable {
+    /// Refuse an open shell, `Unsupported` at `[molecule]`'s spin line, and
+    /// a tolerance that is not a positive finite number or a
+    /// `max_iterations` of 0, `InvalidConfig` naming the key.
+    fn check(&self, molecule: &MoleculeTable, dims: &Dims) -> Result<()> {
+        if dims.n_alpha != dims.n_beta {
+            return Err(Error::unsupported(format!(
+                "{}: [molecule] multiplicity = {}: [hessian] is the closed-shell DF-RHF \
+                 Hessian",
+                molecule.at, molecule.multiplicity
+            )));
+        }
+        let at = &self.at;
+        if !(self.tolerance > 0.0 && self.tolerance.is_finite()) {
+            return Err(Error::config(format!(
+                "{at}: [hessian] tolerance = {}, which is not a positive finite number",
+                self.tolerance
+            )));
+        }
+        if self.max_iterations == 0 {
+            return Err(Error::config(format!(
+                "{at}: [hessian] max_iterations is at least 1"
+            )));
+        }
+        Ok(())
+    }
+}
+
 /// `[resources]`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -970,6 +1057,7 @@ pub struct MainBus {
     pub(crate) df_gradient: Slot<DfGradientOutput>,
     pub(crate) gradient: Slot<GradientOutput>,
     pub(crate) one_electron_hessian: Slot<OneElectronHessianOutput>,
+    pub(crate) hessian_response: Slot<HessianResponseOutput>,
     /// The localization's tests' probe of its sweep body.
     #[cfg(test)]
     pub(crate) localization_probe: Slot<crate::steps::localization::tests::ProbeOutput>,
@@ -1100,6 +1188,7 @@ impl MainBus {
             df_gradient: Slot::new(),
             gradient: Slot::new(),
             one_electron_hessian: Slot::new(),
+            hessian_response: Slot::new(),
             #[cfg(test)]
             localization_probe: Slot::new(),
         }))
