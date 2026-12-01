@@ -44,6 +44,12 @@
 //! differs): the name is what says the shells are the ones it was computed
 //! over. This crate never knows where the blocks come from.
 //!
+//! The pointer is what keeps this a crate of its own. The stamps live in
+//! `fb_io::sad`; a normal edge from here to `fb-io` would leave the two read,
+//! in normal code, by the binary and the stamp generator alone, and the
+//! boundary check (`doc_check/tests/workspace_graph.rs`) would ask for one
+//! crate. So the caller passes `fb_io::sad::builtin_sad_density` in.
+//!
 //! **What the trace means.** Each atomic block holds Z electrons against the
 //! atom's overlap, so `trace(D S)` is `Σ_A Z_A` exactly; `trace(D)` is not,
 //! since shells of one atom overlap. The guess places `Σ_A Z_A` electrons
