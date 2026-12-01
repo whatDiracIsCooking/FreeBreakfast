@@ -1,0 +1,780 @@
+//! A preconditioned conjugate gradient over a block of right-hand sides on
+//! gpu0, every column in lockstep: the CPHF's solver (`docs/hessian.md`,
+//! "The solver"). A port of `cpp-final:src/recipes/pcg` as
+//! `cpp-final:src/response/cphf` drives it: from zero, the preconditioner a
+//! diagonal on the device, and a direction with `p·Ap ≤ 0` an error.
+//!
+//! It solves `A X = B` for the `k` columns of B, each by its own
+//! recurrence, `A` symmetric positive definite and known only as the
+//! caller's operator, `M` a diagonal. From `x = 0`, `r = b`, `p = s = M r`,
+//! a sweep:
+//!
+//! 1. applies `A` once, to the directions of the **active** columns, those
+//!    whose `‖r‖` is above the tolerance, gathered side by side, and reads
+//!    their `p·Ap`;
+//! 2. steps each: `α = r·s / p·Ap`, `x += α p`, `r −= α Ap`;
+//! 3. applies `M` to their residuals, gathered the same way, reads `‖r‖`
+//!    and `r·s`, and sets `p = s + β p`, `β = r·s / (r·s)_old`, for each
+//!    column another sweep can read.
+//!
+//! A column below the tolerance is never read or written again, so its X
+//! is what it was when it stopped. At the end one more product over every
+//! column gives the true residuals `‖A x − b‖`, which the recurrence's
+//! `r` drifts from in rounding.
+//!
+//! **Two turns a sweep.** The host decides twice a sweep, on `p·Ap` (the
+//! step) and on `‖r‖` and `r·s` (the stop and the next direction); each
+//! decision reads its turn's scalars through one download after the turn's
+//! last enqueue (`turn_read!`, `docs/gpu_layer.md`, "The runtime"), and
+//! enqueues nothing before it has read them. The dots are one batched
+//! GEMM each, and every `x`, `r` and `p` update a one-column GEMM against
+//! a device `1.0`: every scalar a BLAS call takes is a host value.
+//!
+//! **Its vectors are the caller's step scratch**, laid out by [`Pcg::new`]
+//! in `mem_budget` and again in `run`: on gpu0, `r` and `p`, `n × k` each,
+//! the operator's gathered input and its output, `n × k` each at most, the
+//! `2k` scalars and the `1.0`; pinned, the scalars' host end and the
+//! `1.0`'s.
+
+#![cfg_attr(
+    not(test),
+    expect(dead_code, reason = "its caller, hessian_response, is #2157")
+)]
+
+use contracts::{debug_requires, requires};
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core::{eq, fits_i32, le};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut,
+};
+use fb_core_gpu::flow::Held;
+
+use crate::steps::{GPU0, LEFT, OP_N, OP_T};
+
+/// A lockstep solve's tenants of the caller's scratch, for `k` columns of
+/// order `n`: the one layout `mem_budget` declares and `run` carves.
+pub(crate) struct Pcg {
+    n: usize,
+    k: usize,
+    r: Span<f64>,
+    p: Span<f64>,
+    gathered: Span<f64>,
+    product: Span<f64>,
+    scalars: Span<f64>,
+    one: Span<f64>,
+    h_scalars: Span<f64>,
+    h_one: Span<f64>,
+}
+
+impl Pcg {
+    /// The solve's tenants, after what `device` and `pinned` already hold:
+    /// `4 n k + 2 k + 1` doubles of gpu0's device scratch and `2 k + 1` of
+    /// its pinned.
+    #[requires(fits_i32!(n.checked_mul(k)), "a block of k columns of order n fits a 32-bit index")]
+    #[debug_requires(le!(1, n) && le!(1, k), "a column, and an unknown")]
+    pub(crate) fn new(device: &mut Layout, pinned: &mut Layout, n: usize, k: usize) -> Pcg {
+        Pcg {
+            n,
+            k,
+            r: device.span(n * k),
+            p: device.span(n * k),
+            gathered: device.span(n * k),
+            product: device.span(n * k),
+            scalars: device.span(2 * k),
+            one: device.span(1),
+            h_scalars: pinned.span(2 * k),
+            h_one: pinned.span(1),
+        }
+    }
+
+    /// X from zero for the `k` columns of `b` into `x`, each `n` long and
+    /// one after another, the preconditioner `diag(diagonal)`, until every
+    /// column's `‖r‖` is at or below `tolerance`; the true residuals
+    /// `‖A x − b‖` into `residuals`, and the sweeps run.
+    ///
+    /// `op(held, columns, input, output)` is `output = A input`, both
+    /// `n × columns.len()` on gpu0 side by side, `columns` the original
+    /// index of each, ascending: once a sweep, over the active columns, and
+    /// once at the end over every column with `x` as its input. Everything
+    /// is on gpu0's stream; the operator orders whatever else it runs
+    /// before its output's last write there.
+    ///
+    /// # Errors
+    /// `MaxIterationsExceeded`, naming `step`, when a column is still above
+    /// the tolerance after `max_iterations` sweeps; `Divergence`, naming
+    /// `step`, when a direction has `p·Ap ≤ 0` (or NaN), so `A` is not
+    /// positive definite; or the operator's, an enqueue's or a read's
+    /// failure. After an error, `x` holds the iterate as far as it got.
+    #[debug_requires(
+        le!(self.n * self.k, b.len())
+            && le!(self.n, diagonal.len())
+            && le!(self.n * self.k, x.len())
+            && eq!(residuals.len(), self.k),
+        "b and x hold the k columns, diagonal one, and residuals one per column"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the system, its stop, its result and its operator"
+    )]
+    pub(crate) fn solve(
+        self,
+        held: &mut Held<'_>,
+        scratch: &Lease<'_>,
+        step: &str,
+        (b, diagonal): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        x: &mut impl DeviceSliceMut<f64>,
+        (tolerance, max_iterations): (f64, usize),
+        residuals: &mut [f64],
+        mut op: impl FnMut(&mut Held<'_>, &[usize], &Part<'_, f64>, &mut PartMut<'_, f64>) -> Status,
+    ) -> Result<usize> {
+        let Pcg {
+            n,
+            k,
+            r,
+            p,
+            gathered,
+            product,
+            scalars,
+            one,
+            h_scalars,
+            h_one,
+        } = self;
+        let (mut r, mut p) = (scratch.device(GPU0, r), scratch.device(GPU0, p));
+        let mut gathered = scratch.device(GPU0, gathered);
+        let mut product = scratch.device(GPU0, product);
+        let (mut scalars, mut one) = (scratch.device(GPU0, scalars), scratch.device(GPU0, one));
+        let (mut h, mut h_one) = (scratch.pinned(GPU0, h_scalars), scratch.pinned(GPU0, h_one));
+        // In range: `new` refused an n k past i32.
+        let (ni, ki, nk) = (n as i32, k as i32, n * k);
+        #[allow(
+            clippy::disallowed_macros,
+            reason = "per column of the batch, ‖r‖ and r·s: 2 k doubles"
+        )]
+        let (mut norm, mut rs) = (vec![0.0; k], vec![0.0; k]);
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the batch's column indices, k of them"
+        )]
+        let mut active = Vec::with_capacity(k);
+
+        // x = 0, r = b, p = s = M r, and the device 1.0.
+        let gpu = held.gpu(GPU0);
+        gpu.stream().zero(&mut part_mut(x, 0, nk))?;
+        gpu.stream().copy_device(&mut r, &part(b, 0, nk))?;
+        gpu.dgmm(LEFT, ni, ki, &r, ni, diagonal, &mut p, ni)?;
+        h_one[0] = 1.0;
+        // Dropped: the staged 1.0 is a tenant of the lease, carved until the
+        // step-end sync, so its leak costs nothing.
+        drop(gpu.stream().upload(&mut one, h_one)?);
+        dots(gpu, n, k, (&r, &r), &mut part_mut(&mut scalars, 0, k))?;
+        dots(gpu, n, k, (&r, &p), &mut part_mut(&mut scalars, k, k))?;
+        h = turn_read!(gpu.stream().download(h, &part(&scalars, 0, 2 * k))?)?;
+        for j in 0..k {
+            (norm[j], rs[j]) = (h[j].sqrt(), h[k + j]);
+        }
+
+        let mut sweeps = 0;
+        loop {
+            // A NaN norm is not at or below the tolerance: its column stays
+            // active, and its NaN curvature then stops the solve.
+            active.clear();
+            active.extend((0..k).filter(|&j| norm[j] > tolerance || norm[j].is_nan()));
+            if active.is_empty() {
+                break;
+            }
+            if sweeps == max_iterations {
+                let largest = active.iter().fold(0.0_f64, |l, &j| l.max(norm[j]));
+                return Err(Error::max_iterations_exceeded(format!(
+                    "{step}: {} of {k} columns above the tolerance {tolerance:.1e} after \
+                     {max_iterations} sweeps, the largest |r| {largest:.3e}",
+                    active.len()
+                )));
+            }
+            sweeps += 1;
+            let (m, every) = (active.len(), active.len() == k);
+            // In range: m is at most k.
+            let mi = m as i32;
+
+            // A p over the active columns, gathered unless they are all, and
+            // their p·Ap.
+            let gpu = held.gpu(GPU0);
+            if !every {
+                gather(gpu, n, &active, &p, &mut gathered)?;
+            }
+            {
+                let directions = part(if every { &p } else { &gathered }, 0, n * m);
+                op(
+                    held,
+                    &active,
+                    &directions,
+                    &mut part_mut(&mut product, 0, n * m),
+                )?;
+                let gpu = held.gpu(GPU0);
+                dots(
+                    gpu,
+                    n,
+                    m,
+                    (&directions, &product),
+                    &mut part_mut(&mut scalars, 0, m),
+                )?;
+            }
+            let gpu = held.gpu(GPU0);
+            h = turn_read!(gpu.stream().download(h, &part(&scalars, 0, m))?)?;
+            if let Some((i, &j)) = active
+                .iter()
+                .enumerate()
+                .find(|&(i, _)| h[i] <= 0.0 || h[i].is_nan())
+            {
+                return Err(Error::divergence(format!(
+                    "{step}: p·Ap = {:.3e} in column {j} at sweep {sweeps}: the operator is \
+                     not positive definite",
+                    h[i]
+                )));
+            }
+            for (i, &j) in active.iter().enumerate() {
+                let alpha = rs[j] / h[i];
+                axpy(
+                    gpu,
+                    n,
+                    alpha,
+                    &part(&p, j * n, n),
+                    &one,
+                    (1.0, &mut part_mut(x, j * n, n)),
+                )?;
+                axpy(
+                    gpu,
+                    n,
+                    -alpha,
+                    &part(&product, i * n, n),
+                    &one,
+                    (1.0, &mut part_mut(&mut r, j * n, n)),
+                )?;
+            }
+
+            // s = M r over the same columns into the product (A p is spent),
+            // and their ‖r‖² and r·s.
+            if !every {
+                gather(gpu, n, &active, &r, &mut gathered)?;
+            }
+            {
+                let residual = part(if every { &r } else { &gathered }, 0, n * m);
+                let mut s = part_mut(&mut product, 0, n * m);
+                gpu.dgmm(LEFT, ni, mi, &residual, ni, diagonal, &mut s, ni)?;
+                dots(
+                    gpu,
+                    n,
+                    m,
+                    (&residual, &residual),
+                    &mut part_mut(&mut scalars, 0, m),
+                )?;
+                dots(
+                    gpu,
+                    n,
+                    m,
+                    (&residual, &s),
+                    &mut part_mut(&mut scalars, m, m),
+                )?;
+            }
+            h = turn_read!(gpu.stream().download(h, &part(&scalars, 0, 2 * m))?)?;
+            // p = s + β p for each column another sweep can read: not one
+            // at the tolerance, and none after the last sweep.
+            let last = sweeps == max_iterations;
+            for (i, &j) in active.iter().enumerate() {
+                norm[j] = h[i].sqrt();
+                if last || norm[j] <= tolerance {
+                    continue;
+                }
+                let beta = h[m + i] / rs[j];
+                axpy(
+                    gpu,
+                    n,
+                    1.0,
+                    &part(&product, i * n, n),
+                    &one,
+                    (beta, &mut part_mut(&mut p, j * n, n)),
+                )?;
+                rs[j] = h[m + i];
+            }
+        }
+
+        // The true residuals: A x − b over every column, by one more
+        // product, into the gathered block.
+        active.clear();
+        active.extend(0..k);
+        op(
+            held,
+            &active,
+            &part(&*x, 0, nk),
+            &mut part_mut(&mut product, 0, nk),
+        )?;
+        let gpu = held.gpu(GPU0);
+        gpu.geam(
+            OP_N,
+            OP_N,
+            ni,
+            ki,
+            1.0,
+            &product,
+            ni,
+            -1.0,
+            &part(b, 0, nk),
+            ni,
+            &mut gathered,
+            ni,
+        )?;
+        dots(
+            gpu,
+            n,
+            k,
+            (&gathered, &gathered),
+            &mut part_mut(&mut scalars, 0, k),
+        )?;
+        h = turn_read!(gpu.stream().download(h, &part(&scalars, 0, k))?)?;
+        for (residual, square) in residuals.iter_mut().zip(&h[..k]) {
+            *residual = square.sqrt();
+        }
+        Ok(sweeps)
+    }
+}
+
+/// `into[i] = u_i · v_i` for the `m` columns of order `n` of `u` and `v`,
+/// side by side: one batched GEMM of `1 × 1` products.
+fn dots(
+    gpu: &mut GpuResources,
+    n: usize,
+    m: usize,
+    (u, v): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    into: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    // In range: `new` refused an n k past i32, and m is at most k.
+    let (ni, mi, stride) = (n as i32, m as i32, n as i64);
+    gpu.gemm_strided_batched(
+        OP_T, OP_N, 1, 1, ni, 1.0, u, ni, stride, v, ni, stride, 0.0, into, 1, 1, mi,
+    )
+}
+
+/// `y = alpha u + beta y`, one column of order `n`: a GEMM of `u` by the
+/// device `1 × 1` `one`, which holds 1.0.
+fn axpy(
+    gpu: &mut GpuResources,
+    n: usize,
+    alpha: f64,
+    u: &impl DeviceSlice<f64>,
+    one: &DeviceScratch<'_, f64>,
+    (beta, y): (f64, &mut impl DeviceSliceMut<f64>),
+) -> Status {
+    // In range: `new` refused an n k past i32.
+    let ni = n as i32;
+    gpu.gemm(OP_N, OP_N, ni, 1, 1, alpha, u, ni, one, 1, beta, y, ni)
+}
+
+/// The listed `columns` of `from`, each of order `n`, copied side by side
+/// into the head of `into`.
+fn gather(
+    gpu: &GpuResources,
+    n: usize,
+    columns: &[usize],
+    from: &DeviceScratch<'_, f64>,
+    into: &mut DeviceScratch<'_, f64>,
+) -> Status {
+    for (i, &j) in columns.iter().enumerate() {
+        gpu.stream()
+            .copy_device(&mut part_mut(into, i * n, n), &part(from, j * n, n))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    //! The solve on gpu0 (tier 4), its operator a GEMM by a dense matrix A
+    //! on the device: `A = H Λ H`, H a Householder reflector, so its
+    //! eigenvalues are Λ's exactly, from `λ_min = 1` to `κ = 100`, the
+    //! preconditioner the inverse of A's diagonal. A probe step on a bus of
+    //! its own uploads the case, solves and downloads X.
+    //!
+    //! **The bar, by analysis, one run.** A column's error is at most its
+    //! true residual over `λ_min`, and the true residual is the recurrence's
+    //! stopping `‖r‖ ≤ TOL` plus its drift, at most `n ε κ ‖b‖`; the host
+    //! Cholesky reference is backward stable, so its own error is at most
+    //! `n ε κ ‖x‖`. Each column is held within `TOL / λ_min` plus those two.
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test reads its results back, outside any step's run"
+    )]
+    #![allow(
+        clippy::disallowed_macros,
+        reason = "a test's host data, outside any step's run"
+    )]
+
+    use super::*;
+    use std::sync::Arc;
+
+    use fb_core::error_handling::ErrorKind;
+    use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Ledger, LockId, PinnedBuf};
+    use fb_core_gpu::flow::{Bus, Dag, Executor, Locks, Placement, Slot, Step, StepStreams, View};
+
+    /// The order of A.
+    const N: usize = 300;
+    /// The right-hand sides.
+    const K: usize = 8;
+    /// The absolute tolerance on each column's residual norm.
+    const TOL: f64 = 1e-10;
+    /// A's condition number; its smallest eigenvalue is 1.
+    const KAPPA: f64 = 100.0;
+
+    /// What the probe solves.
+    struct Case {
+        /// A, `N × N`, column-major.
+        a: Vec<f64>,
+        /// B, `N × k`.
+        b: Vec<f64>,
+        /// The preconditioner's diagonal.
+        diagonal: Vec<f64>,
+        k: usize,
+        max_iterations: usize,
+    }
+
+    struct Run {
+        ledger: Ledger,
+        locks: Locks,
+        case: Case,
+        probe: Slot<Solved>,
+    }
+
+    impl Bus for Run {
+        type Shared = Case;
+        fn shared(&self) -> &Case {
+            &self.case
+        }
+        fn ledger(&self) -> &Ledger {
+            &self.ledger
+        }
+        fn locks(&self) -> &Locks {
+            &self.locks
+        }
+    }
+
+    /// The probe's buffers and what the solve left.
+    struct Solved {
+        a: DeviceBuf<f64>,
+        b: DeviceBuf<f64>,
+        diagonal: DeviceBuf<f64>,
+        x: DeviceBuf<f64>,
+        staging: Option<PinnedBuf<f64>>,
+        /// The sweeps, or the solve's error.
+        result: Option<Result<usize>>,
+        /// X on the host, as the solve left it.
+        x_host: Vec<f64>,
+        residuals: Vec<f64>,
+        /// The columns of each product, the last the true residuals'.
+        trace: Vec<Vec<usize>>,
+    }
+
+    #[derive(Clone, Copy)]
+    struct Probe;
+
+    /// The solve's layouts for `k` columns.
+    fn layouts(k: usize) -> (Layout, Layout, Pcg) {
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let pcg = Pcg::new(&mut device, &mut pinned, N, k);
+        (device, pinned, pcg)
+    }
+
+    impl Step<Run> for Probe {
+        const NAME: &'static str = "pcg probe";
+        type Output = Solved;
+        type Reads = ();
+
+        fn slot(bus: &Run) -> &Slot<Solved> {
+            &bus.probe
+        }
+
+        fn placement(_: &Case) -> Placement {
+            Placement::Gpu0
+        }
+
+        fn mem_budget(case: &Case, budget: &Budget<'_>) -> Result<Solved> {
+            let (device, pinned, _) = layouts(case.k);
+            budget.scratch(GPU0, Kind::Device, device.bytes());
+            budget.scratch(GPU0, Kind::Pinned, pinned.bytes());
+            budget.locks([LockId::Gpu(GPU0)]);
+            Ok(Solved {
+                a: budget.device(GPU0, N * N),
+                b: budget.device(GPU0, N * case.k),
+                diagonal: budget.device(GPU0, N),
+                x: budget.device(GPU0, N * case.k),
+                staging: Some(budget.pinned(GPU0, N * N)),
+                result: None,
+                x_host: Vec::new(),
+                residuals: vec![0.0; case.k],
+                trace: Vec::new(),
+            })
+        }
+
+        fn run(
+            out: &mut Solved,
+            view: &View<'_, Run, Self>,
+            held: &mut Held<'_>,
+            _: &StepStreams,
+            scratch: &Lease<'_>,
+        ) -> Status {
+            let case = view.shared();
+            let k = case.k;
+            let mut staging = out.staging.take().expect("the staging is home");
+            for (dst, src) in [
+                (&mut out.a, &case.a),
+                (&mut out.b, &case.b),
+                (&mut out.diagonal, &case.diagonal),
+            ] {
+                staging[..src.len()].copy_from_slice(src);
+                staging = held.gpu(GPU0).stream().upload(dst, staging)?.sync()?;
+            }
+            let (_, _, pcg) = layouts(k);
+            let (a, trace) = (&out.a, &mut out.trace);
+            let ni = N as i32;
+            out.result = Some(pcg.solve(
+                held,
+                scratch,
+                Probe::NAME,
+                (&out.b, &out.diagonal),
+                &mut out.x,
+                (TOL, case.max_iterations),
+                &mut out.residuals,
+                |held, columns, input, output| {
+                    trace.push(columns.to_vec());
+                    let m = columns.len() as i32;
+                    held.gpu(GPU0).gemm(
+                        OP_N, OP_N, ni, m, ni, 1.0, a, ni, input, ni, 0.0, output, ni,
+                    )
+                },
+            ));
+            let staging = held.gpu(GPU0).stream().download(staging, &out.x)?.sync()?;
+            out.x_host = staging[..N * k].to_vec();
+            out.staging = Some(staging);
+            Ok(())
+        }
+    }
+
+    /// The solve of `case` on device 0.
+    fn solve(case: Case) -> (Result<usize>, Vec<f64>, Vec<f64>, Vec<Vec<usize>>) {
+        let devices = [0];
+        let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
+        let bus = Arc::new(Run {
+            ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+            locks: Locks::new(&devices),
+            case,
+            probe: Slot::new(),
+        });
+        let mut dag = Dag::new();
+        dag.add(Probe);
+        let plan = dag.build(bus).unwrap();
+        let executor = Executor::new(2);
+        plan.budget(&executor).unwrap();
+        plan.execute(&executor).unwrap();
+        let out = plan.output(Probe);
+        (
+            out.result.clone().unwrap(),
+            out.x_host.clone(),
+            out.residuals.clone(),
+            out.trace.clone(),
+        )
+    }
+
+    /// A fixed pseudo-random vector of `len`, from `seed`.
+    fn noise(len: usize, seed: f64) -> Vec<f64> {
+        (0..len)
+            .map(|i| (seed + 1.618 * i as f64).sin() + 0.5 * (seed * 2.3 + 0.37 * i as f64).cos())
+            .collect()
+    }
+
+    /// The Householder reflector `H = I − 2 v vᵀ / vᵀv`, column-major.
+    fn reflector() -> Vec<f64> {
+        let v = noise(N, 0.7);
+        let vv: f64 = v.iter().map(|e| e * e).sum();
+        let mut h = vec![0.0; N * N];
+        for c in 0..N {
+            for r in 0..N {
+                h[r + N * c] = f64::from(u8::from(r == c)) - 2.0 * v[r] * v[c] / vv;
+            }
+        }
+        h
+    }
+
+    /// `H diag(lambda) H`, exactly symmetric.
+    fn operator(h: &[f64], lambda: &[f64]) -> Vec<f64> {
+        let mut a = vec![0.0; N * N];
+        for c in 0..N {
+            for r in 0..=c {
+                let e: f64 = (0..N)
+                    .map(|i| h[r + N * i] * lambda[i] * h[c + N * i])
+                    .sum();
+                a[r + N * c] = e;
+                a[c + N * r] = e;
+            }
+        }
+        a
+    }
+
+    /// The SPD case: Λ geometric from 1 to κ, the inverse of A's diagonal,
+    /// and the `K` right-hand sides, column j of norm `10⁻ʲ`.
+    fn spd(max_iterations: usize) -> Case {
+        let lambda: Vec<f64> = (0..N)
+            .map(|i| KAPPA.powf(i as f64 / (N - 1) as f64))
+            .collect();
+        let a = operator(&reflector(), &lambda);
+        let diagonal = (0..N).map(|i| 1.0 / a[i + N * i]).collect();
+        let mut b = Vec::new();
+        for j in 0..K {
+            let col = noise(N, 3.1 + j as f64);
+            let scale = 10f64.powi(-(j as i32)) / col.iter().map(|e| e * e).sum::<f64>().sqrt();
+            b.extend(col.iter().map(|e| e * scale));
+        }
+        Case {
+            a,
+            b,
+            diagonal,
+            k: K,
+            max_iterations,
+        }
+    }
+
+    /// `A x = b` by a host Cholesky factor `A = L Lᵀ`, column-major.
+    fn cholesky_solve(a: &[f64], b: &[f64]) -> Vec<f64> {
+        let mut l = vec![0.0; N * N];
+        for j in 0..N {
+            let d = a[j + N * j] - (0..j).map(|p| l[j + N * p] * l[j + N * p]).sum::<f64>();
+            l[j + N * j] = d.sqrt();
+            for i in j + 1..N {
+                let s = a[i + N * j] - (0..j).map(|p| l[i + N * p] * l[j + N * p]).sum::<f64>();
+                l[i + N * j] = s / l[j + N * j];
+            }
+        }
+        let mut y = b.to_vec();
+        for i in 0..N {
+            y[i] = (y[i] - (0..i).map(|p| l[i + N * p] * y[p]).sum::<f64>()) / l[i + N * i];
+        }
+        for i in (0..N).rev() {
+            y[i] = (y[i] - (i + 1..N).map(|p| l[p + N * i] * y[p]).sum::<f64>()) / l[i + N * i];
+        }
+        y
+    }
+
+    fn norm2(v: &[f64]) -> f64 {
+        v.iter().map(|e| e * e).sum::<f64>().sqrt()
+    }
+
+    /// The sweeps column `j` was active in: the products it took, the true
+    /// residuals' left out.
+    fn sweeps_of(trace: &[Vec<usize>], j: usize) -> usize {
+        trace[..trace.len() - 1]
+            .iter()
+            .filter(|c| c.contains(&j))
+            .count()
+    }
+
+    /// Eight columns of a dense SPD system of 300 unknowns, their norms
+    /// from 1 down to 1e-7, against a host Cholesky solve, each within the
+    /// tolerance over the smallest eigenvalue (the module's bar). The
+    /// easier columns stop in fewer sweeps, and each stopped column is
+    /// bitwise what a solve capped at its last sweep leaves it: nothing
+    /// writes it after it stops. That cap's solve, and a cap of one sweep,
+    /// return the iteration error naming the step. Catches a wrong α or β,
+    /// a column stepped by another's scalars after a gather, a stopped
+    /// column still written, and a sweep cap not enforced. Needs a GPU.
+    #[test]
+    #[ignore = "tier 4: needs a GPU"]
+    fn lockstep_columns_match_a_host_cholesky_solve_and_stop_untouched() {
+        let case = spd(1000);
+        let reference: Vec<Vec<f64>> = (0..K)
+            .map(|j| cholesky_solve(&case.a, &case.b[j * N..(j + 1) * N]))
+            .collect();
+        let b_norms: Vec<f64> = (0..K).map(|j| norm2(&case.b[j * N..(j + 1) * N])).collect();
+        let (result, x, residuals, trace) = solve(case);
+        let sweeps = result.unwrap();
+        let eps = f64::EPSILON;
+        for j in 0..K {
+            let col = &x[j * N..(j + 1) * N];
+            let off: Vec<f64> = col.iter().zip(&reference[j]).map(|(a, b)| a - b).collect();
+            let error = norm2(&off);
+            let drift = N as f64 * eps * KAPPA * b_norms[j];
+            let bar = TOL + drift + N as f64 * eps * KAPPA * norm2(&reference[j]);
+            println!(
+                "column {j}: |b| {:.1e}, {} sweeps, true |r| {:.2e}, |x - x_ref| {error:.2e} \
+                 against {bar:.2e}",
+                b_norms[j],
+                sweeps_of(&trace, j),
+                residuals[j]
+            );
+            assert!(
+                residuals[j] <= TOL + drift,
+                "column {j}: true |r| {}",
+                residuals[j]
+            );
+            assert!(
+                error <= bar,
+                "column {j}: |x - x_ref| {error:e} against {bar:e}"
+            );
+        }
+
+        // The easiest column stops first; cap a solve at its last sweep.
+        let easy = sweeps_of(&trace, K - 1);
+        let hard = sweeps_of(&trace, 0);
+        println!("{sweeps} sweeps; the easiest column took {easy}, the hardest {hard}");
+        assert!(easy < hard, "easy {easy}, hard {hard}, sweeps {sweeps}");
+        let (capped, x_capped, _, _) = solve(spd(easy));
+        let error = capped.unwrap_err();
+        assert_eq!(error.kind, ErrorKind::MaxIterationsExceeded, "{error}");
+        assert!(error.message.starts_with(Probe::NAME), "{error}");
+        for j in (0..K).filter(|&j| sweeps_of(&trace, j) <= easy) {
+            let (full, at_stop) = (&x[j * N..(j + 1) * N], &x_capped[j * N..(j + 1) * N]);
+            assert!(
+                full.iter()
+                    .zip(at_stop)
+                    .all(|(a, b)| a.to_bits() == b.to_bits()),
+                "column {j}, stopped at sweep {}, moved after it",
+                sweeps_of(&trace, j)
+            );
+        }
+
+        let (once, _, _, trace) = solve(spd(1));
+        let error = once.unwrap_err();
+        assert_eq!(error.kind, ErrorKind::MaxIterationsExceeded, "{error}");
+        assert!(error.message.starts_with(Probe::NAME), "{error}");
+        assert_eq!(
+            trace.len(),
+            1,
+            "one sweep's product, and no true residuals'"
+        );
+    }
+
+    /// An indefinite A, one eigenvalue −1, its eigenvector the first
+    /// right-hand side and the preconditioner the identity: that column's
+    /// first direction has `p·Ap = −‖b‖²`, and the solve returns the
+    /// divergence error naming the step and the column. Needs a GPU.
+    #[test]
+    #[ignore = "tier 4: needs a GPU"]
+    fn an_indefinite_operator_is_a_divergence() {
+        let mut lambda: Vec<f64> = (0..N).map(|i| 1.0 + i as f64).collect();
+        lambda[0] = -1.0;
+        let h = reflector();
+        let mut b = h[..N].to_vec();
+        b.extend(noise(N, 5.0));
+        let case = Case {
+            a: operator(&h, &lambda),
+            b,
+            diagonal: vec![1.0; N],
+            k: 2,
+            max_iterations: 100,
+        };
+        let (result, _, _, trace) = solve(case);
+        let error = result.unwrap_err();
+        println!("{error}");
+        assert_eq!(error.kind, ErrorKind::Divergence, "{error}");
+        assert!(
+            error.message.starts_with(Probe::NAME) && error.message.contains("column 0 at sweep 1"),
+            "{error}"
+        );
+        assert_eq!(trace.len(), 1, "it stops at the first sweep's p·Ap");
+    }
+}
