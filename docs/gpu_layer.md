@@ -133,7 +133,7 @@ device, then as the triangular solve's diagonal block joined, then as the
 merge sort and that block's `float` entry left, which nothing called, then
 as the average `(A + Aᵀ)/2`'s launcher left, which nothing called, then
 as the precision casts joined, then as the mixed-precision axpy joined;
-`FB_INTEGRALS_ABI_VERSION` is 19, bumped as the kinetic and
+`FB_INTEGRALS_ABI_VERSION` is 20, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
 order left (`fb_mmd_order` and its query removed, `fb_mmd_records` taking
@@ -156,7 +156,8 @@ steps' unpack of a packed lower triangle, joined, then as the
 three-center gradient's `fb_three_center_gradient_class` joined, then as
 its uncontracted first derivative's `fb_three_center_derivative_class`
 joined, then as
-its second derivative's `fb_three_center_hessian_class` joined;
+its second derivative's `fb_three_center_hessian_class` joined, then
+as `fb_packed_gather_f32` joined;
 `FB_LOCALIZATION_ABI_VERSION` is 1, the Pipek-Mezey launchers; `fb-doc-check`'s
 `doc_lists.rs` holds these numbers to the headers). The bump is held:
 `devtools/rust-bindings.py` records in each module's bindings, beside the
@@ -734,7 +735,8 @@ GPUs onto one of them.
   right on both. Nothing the guard
   lends outlives it, a `compile_fail` doctest on the type.
 - **A call takes slices and checks them before it enqueues.** The BLAS
-  calls (`gemm`, `gemm_strided_batched`, `gemv`, `geam`, `dgmm`, `syrk`)
+  calls (`gemm`, `gemm_strided_batched`, `gemv`, `geam`, `dgmm`, `syrk`;
+  the first four over `f64` or `f32`, the pair a sealed trait, `Blas`)
   hold each operand to its extent, the private `check_*` helpers' asserts,
   one per operand; a solver call repeats its size query at the same
   arguments and panics at the caller's line (`#[track_caller]`) on a
@@ -860,7 +862,8 @@ host-built packed lower triangle: `fb_mmd_records`,
 `fb_ordered_pair_bound`, `fb_three_center_spherical_class`,
 `fb_three_center_gradient_class`,
 `fb_three_center_derivative_class`, `fb_three_center_hessian_class`,
-`fb_packed_gather` and
+`fb_packed_gather`, `fb_packed_gather_f32` (the same gather over
+floats, an fp32 J/K pass's) and
 `fb_unpack_lower`) and
 `libfb_localization_kernels.so` (Pipek-Mezey's populations, pair angles,
 rotations, functional and identity: `fb_pm_*`) today, each beside

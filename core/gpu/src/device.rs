@@ -73,7 +73,7 @@ use wwr_sys::wwr_status;
 pub(crate) use ccl::join_clique;
 pub use ccl::reduce;
 pub use fork::ForkStream;
-pub use gpu::{CHOLESKY_TILE, Cast, GpuResources, HANDLE_WORKSPACE_BYTES};
+pub use gpu::{Blas, CHOLESKY_TILE, Cast, GpuResources, HANDLE_WORKSPACE_BYTES};
 pub use range::Range;
 pub use slice::{
     DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Part, PartMut, part, part_mut,

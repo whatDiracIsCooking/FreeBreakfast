@@ -20,10 +20,67 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, HostSlice, Pending, ScopedDevice, Stream, launch_status, part_mut,
 };
 
-use crate::fb_packed_gather;
+use crate::{fb_launch_status, fb_packed_gather, fb_packed_gather_f32, wwr_stream};
 
 /// The kernel's name, which every refusal here names.
 const KERNEL: &str = "fb_packed_gather";
+
+/// The elements [`packed_gather`] moves, `f64` and `f32`: B's rows and
+/// its fp32 copy's. Sealed: each is a launch wrapper of the library, and
+/// no other element has one.
+pub trait Gathered: sealed::Launch {}
+
+mod sealed {
+    use super::{fb_launch_status, wwr_stream};
+
+    /// The wrapper that gathers `Self`, and its name for a status.
+    pub trait Launch: Sized {
+        const NAME: &'static str;
+        const LAUNCH: unsafe extern "C" fn(
+            wwr_stream,
+            i32,
+            i32,
+            i32,
+            *const i32,
+            *const i32,
+            *const f64,
+            *const Self,
+            *mut Self,
+        ) -> fb_launch_status;
+    }
+}
+
+impl sealed::Launch for f64 {
+    const NAME: &'static str = KERNEL;
+    const LAUNCH: unsafe extern "C" fn(
+        wwr_stream,
+        i32,
+        i32,
+        i32,
+        *const i32,
+        *const i32,
+        *const f64,
+        *const f64,
+        *mut f64,
+    ) -> fb_launch_status = fb_packed_gather;
+}
+impl Gathered for f64 {}
+
+impl sealed::Launch for f32 {
+    const NAME: &'static str = "fb_packed_gather_f32";
+    const LAUNCH: unsafe extern "C" fn(
+        wwr_stream,
+        i32,
+        i32,
+        i32,
+        *const i32,
+        *const i32,
+        *const f64,
+        *const f32,
+        *mut f32,
+    ) -> fb_launch_status = fb_packed_gather_f32;
+}
+impl Gathered for f32 {}
 
 /// A gather's tables on the device, as [`gather_tables`] checked and
 /// uploaded them: the device slice is held here by value, so no one else
@@ -118,7 +175,8 @@ pub fn gather_tables<'s, H: HostSlice<i32>, D: DeviceSliceMut<i32>>(
 /// each, pair-fastest (element `(c, q)` at `c + n_columns q`), into
 /// `slab`, `b` matrices of `n_ao × n_ao` (element `(m, n)` of function `q`
 /// at `n + n_ao (m + n_ao q)`), `n_ao` and `n_columns` the `tables`': one
-/// [`fb_packed_gather`] launch on the stream `tables` were uploaded on.
+/// [`fb_packed_gather`] launch on the stream `tables` were uploaded on, or
+/// [`fb_packed_gather_f32`]'s for `f32` elements ([`Gathered`]).
 /// `(m, n)` and `(n, m)` are the same bits; with `b = 1` it unpacks one
 /// packed vector.
 ///
@@ -142,22 +200,22 @@ pub fn gather_tables<'s, H: HostSlice<i32>, D: DeviceSliceMut<i32>>(
 )]
 #[requires(
     eq!(Some(packed.len()), b.checked_mul(tables.n_columns())),
-    "fb_packed_gather: packed is b × n_columns doubles"
+    "fb_packed_gather: packed is b × n_columns elements"
 )]
 #[requires(
     eq!(
         Some(slab.len()),
         tables.n_ao().checked_mul(tables.n_ao()).and_then(|s| s.checked_mul(b))
     ),
-    "fb_packed_gather: slab is b × n_ao² doubles"
+    "fb_packed_gather: slab is b × n_ao² elements"
 )]
 #[track_caller]
-pub fn packed_gather<D: DeviceSlice<i32>>(
+pub fn packed_gather<D: DeviceSlice<i32>, T: Gathered>(
     tables: &GatherTables<'_, D>,
     b: usize,
     weights: &impl DeviceSlice<f64>,
-    packed: &impl DeviceSlice<f64>,
-    slab: &mut impl DeviceSliceMut<f64>,
+    packed: &impl DeviceSlice<T>,
+    slab: &mut impl DeviceSliceMut<T>,
 ) -> Status {
     let (stream, n_ao, n_columns) = (tables.stream, tables.n_ao, tables.n_columns);
     let rows = tables.dev.as_ptr();
@@ -167,14 +225,14 @@ pub fn packed_gather<D: DeviceSlice<i32>>(
     // on this stream into the device bytes the GatherTables alone holds,
     // so the launch, enqueued after the upload on the same stream, reads
     // them; every store at (m, n) and (n, m) of a matrix is then inside
-    // its n_ao² doubles and every matrix inside slab's b of them, as every
+    // its n_ao² elements and every matrix inside slab's b of them, as every
     // read of packed is inside its b × n_columns and of weights inside its
     // n_columns (the contracts, each count a positive i32, so the casts
     // are exact); slab has no other user until the enqueued work finishes
     // (DeviceSliceMut's promise), so apart from packed and weights; the
-    // call only enqueues.
+    // call only enqueues; the wrapper is the one T::LAUNCH names for T.
     let status = unsafe {
-        fb_packed_gather(
+        T::LAUNCH(
             stream.raw(),
             n_ao as i32,
             n_columns as i32,
@@ -186,7 +244,7 @@ pub fn packed_gather<D: DeviceSlice<i32>>(
             slab.as_mut_ptr(),
         )
     };
-    launch_status(KERNEL, status)
+    launch_status(T::NAME, status)
 }
 
 /// Every `m` and `n` inside `[0, nao)`: what the kernel's stores rest on.

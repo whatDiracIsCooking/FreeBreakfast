@@ -59,7 +59,7 @@ pub(super) fn batch_widths(
         .max(1);
     let shape = sized(d, densities);
     let jk_width = widest(1, most_p, &|p| {
-        jk_layout(d, &shape, p, depth).r.bytes() as u64 <= limit
+        jk_layout(d, &shape, p, depth, false).r.bytes() as u64 <= limit
     });
     let narrow = (width == least && most > least) || (jk_width == 1 && most_p > 1);
     (width, jk_width, narrow)
@@ -69,7 +69,9 @@ pub(super) fn batch_widths(
 /// `(device, pinned)`, that [`EriManager::new`] allocates at a pass of
 /// `densities` densities, a ring of `depth`, `limit` bytes a GPU over
 /// `n_gpus` GPUs and a later call's `least`: the wider of the build's
-/// ring and a pass's at their widths, never under `least`.
+/// ring and a pass's at their widths, never under `least`. With `fp32`
+/// (`[eri] fp32_copy`), also an fp32 pass's at twice the aux width,
+/// whenever the limit holds it ("The fp32 pass", on [`EriManager`]).
 fn buffer_bytes(
     d: &EriDims,
     densities: usize,
@@ -77,16 +79,23 @@ fn buffer_bytes(
     limit: u64,
     n_gpus: usize,
     least: (usize, usize),
+    fp32: bool,
 ) -> (usize, usize) {
     let (width, jk_width, _) = batch_widths(d, densities, depth, limit, n_gpus);
+    let shape = sized(d, densities);
     let (ring, jk) = (
         ring_layout(d, width, depth),
-        jk_layout(d, &sized(d, densities), jk_width, depth),
+        jk_layout(d, &shape, jk_width, depth, false),
     );
-    (
+    let mut bytes = (
         ring.r.bytes().max(jk.r.bytes()).max(least.0),
         ring.p.bytes().max(jk.p.bytes()).max(least.1),
-    )
+    );
+    let jk32 = jk_layout(d, &shape, fp32_width(d, jk_width, n_gpus), depth, true);
+    if fp32 && jk32.r.bytes() as u64 <= limit {
+        bytes = (bytes.0.max(jk32.r.bytes()), bytes.1.max(jk32.p.bytes()));
+    }
+    bytes
 }
 
 /// The pass [`EriManager::new`] sizes the buffer for at `densities`: so
@@ -101,16 +110,27 @@ fn row_bytes(fp32: bool) -> usize {
     if fp32 { 12 } else { 8 }
 }
 
+/// The most rows an fp32 pass's aux batch has at an fp64 pass's
+/// `jk_width` over `n_gpus` GPUs: twice it, never past a share, and its
+/// squares counted in an `i32` as an fp64 batch's are.
+fn fp32_width(d: &EriDims, jk_width: usize, n_gpus: usize) -> usize {
+    let longest = share(d.n_aux, 0, n_gpus.max(1)).len().max(1);
+    (2 * jk_width)
+        .min(longest)
+        .min(i32::MAX as usize / (d.n_ao * d.n_ao).max(1))
+}
+
 /// Whether a J/K pass of `shape` at aux batches of `w` rows and a ring of
-/// `depth` fits `buffer`, an ERI buffer's and its pinned staging's bytes.
+/// `depth`, in fp32 with `fp32`, fits `buffer`, an ERI buffer's and its
+/// pinned staging's bytes.
 fn pass_fits(
     d: &EriDims,
     shape: &PassShape,
-    w: usize,
+    (w, fp32): (usize, bool),
     depth: usize,
     buffer: (usize, usize),
 ) -> bool {
-    let l = jk_layout(d, shape, w, depth);
+    let l = jk_layout(d, shape, w, depth, fp32);
     l.r.bytes() <= buffer.0 && l.p.bytes() <= buffer.1
 }
 
@@ -255,6 +275,34 @@ fn lap(clock: &mut Option<Instant>) -> Duration {
 /// Without the key there is no second slab, nothing is cast, and the plan
 /// is the one without it.
 ///
+/// # The fp32 pass
+///
+/// [`Self::build_jk`] given `fp32` runs an **fp32 pass**, which reads the
+/// fp32 copy (`Unsupported` naming `[eri] fp32_copy` without it): its
+/// resident rows where they lie and its streamed rows from its slab, both
+/// gathered into `f32` squares. Every batch tenant (the packed rows, the
+/// squares, the half-transforms and γ) is `f32`, so its layout holds
+/// batches of twice the rows in the bytes of the fp64 pass's, and its
+/// gemms, gemvs and syrks are fp32. Each density is cast to `f32` once a
+/// pass, on each GPU's stream; each batch's J and K are formed once, at
+/// unit weight, and folded into every fp64 sum that weighs them by the
+/// mixed-precision axpy
+/// ([`GpuResources::axpy`](fb_core_gpu::device::GpuResources::axpy)), so
+/// an fp32 sum spans one batch at most and the rest is fp64. The sums,
+/// the densities' crossing and the reduction are the fp64 pass's. No
+/// pass casts B.
+///
+/// - **Twice the width.** With the key the buffer also holds an fp32 pass
+///   of the densities [`Self::new`] is given at twice [`Self::jk_width`]
+///   (never past a share) whenever the limit holds that, so such a pass
+///   runs at twice the fp64 pass's width ([`Self::pass_width`]); the fp64
+///   width is the one without the key.
+/// - **The pass that fills the resident rows** fills both precisions,
+///   whichever it reads, the f64 rows through the ring buffer's pinned
+///   end a run at a time.
+///
+/// The fp64 pass is unchanged by the key, as is a plan without it.
+///
 /// # Built over pairs, contracted over aux functions
 ///
 #[doc = include_str!("figures/eri_b_layout.svg")]
@@ -391,8 +439,11 @@ impl EriManager {
     #[must_use]
     pub fn least_mem_per_gpu(dims: &EriDims, densities: usize, ring: usize) -> u64 {
         let least = dims.classes.iter().map(|c| c.sph()).max().unwrap_or(1);
-        (ring_layout(dims, least, ring).r.bytes())
-            .max(jk_layout(dims, &sized(dims, densities), 1, ring).r.bytes()) as u64
+        (ring_layout(dims, least, ring).r.bytes()).max(
+            jk_layout(dims, &sized(dims, densities), 1, ring, false)
+                .r
+                .bytes(),
+        ) as u64
     }
 
     /// The most densities a J/K pass holds at aux batches of one row, in
@@ -414,14 +465,14 @@ impl EriManager {
         n_gpus: usize,
     ) -> usize {
         let limit = mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU);
-        let buffer = buffer_bytes(dims, densities, ring, limit, n_gpus, least);
+        let buffer = buffer_bytes(dims, densities, ring, limit, n_gpus, least, false);
         let n = dims.n_ao;
         // Each density takes its copy and its sums, so no more fit than
         // the buffer holds of them.
         let most = buffer.0 / (8 * (n * factor.unwrap_or(n) + each * n * n).max(1));
         let fits = |k| {
             let shape = PassShape::uniform(n, factor, k, each);
-            pass_fits(dims, &shape, 1, ring, buffer)
+            pass_fits(dims, &shape, (1, false), ring, buffer)
         };
         let k = widest(0, most, &fits);
         if fits(k) { k } else { 0 }
@@ -485,7 +536,7 @@ impl EriManager {
         if fp32 {
             let _ = cast_layout(&mut sl, d, width, depth);
         }
-        let buffer = buffer_bytes(d, densities, depth, limit, n_gpus, least);
+        let buffer = buffer_bytes(d, densities, depth, limit, n_gpus, least, fp32);
         // A row of B's bytes, in both precisions with the fp32 copy.
         let row = row_bytes(fp32) * d.n_col;
         // The resident rows: what the limit less the buffer holds, up to
@@ -839,18 +890,31 @@ impl EriManager {
     /// its pinned staging beside them, never past [`Self::jk_width`], so a
     /// pass no larger than the one the manager was made for runs at that;
     /// `None` when a batch of one row does not fit
-    /// ([`Self::jk_densities`]). `dims` is the one the manager was made
-    /// for.
+    /// ([`Self::jk_densities`]). An fp32 pass (`fp32`) runs at the widest
+    /// of its own layout, never past twice [`Self::jk_width`] nor a GPU's
+    /// share: that for the densities the manager was made for, whenever
+    /// `[eri] mem_per_gpu` holds it ("The fp32 pass", on [`EriManager`]).
+    /// `dims` is the one the manager was made for.
     #[must_use]
     pub fn pass_width(
         &self,
         dims: &EriDims,
         densities: &[Density<'_>],
         sums: usize,
+        fp32: bool,
     ) -> Option<usize> {
-        let shape = PassShape::of(dims.n_ao, densities, sums);
-        let fits = |w| pass_fits(dims, &shape, w, self.depth, self.buffer);
-        let w = widest(1, self.jk_width, &fits);
+        self.width_of(dims, &PassShape::of(dims.n_ao, densities, sums), fp32)
+    }
+
+    /// [`Self::pass_width`] of a pass of `shape`.
+    fn width_of(&self, dims: &EriDims, shape: &PassShape, fp32: bool) -> Option<usize> {
+        let fits = |w| pass_fits(dims, shape, (w, fp32), self.depth, self.buffer);
+        let most = if fp32 {
+            fp32_width(dims, self.jk_width, self.resident.len())
+        } else {
+            self.jk_width
+        };
+        let w = widest(1, most, &fits);
         fits(w).then_some(w)
     }
 
@@ -1068,10 +1132,16 @@ impl EriManager {
         dims: &EriDims,
         basis: &BasisSet,
         held: &mut Held<'_>,
-        d: &[Density<'_>],
+        (d, fp32): (&[Density<'_>], bool),
         sums: &mut [JkSum<'_, '_>],
         times: Option<&mut PassTimes>,
     ) -> Status {
+        if fp32 && self.b32.is_none() {
+            return Err(Error::unsupported(
+                "[eri] fp32_copy: an fp32 J/K pass reads B's fp32 copy, which the plan does not \
+                 keep; set it",
+            ));
+        }
         let timed = times.is_some();
         let mut clock = timed.then(Instant::now);
         let mut state = self
@@ -1079,7 +1149,7 @@ impl EriManager {
             .try_lock()
             .expect("the manager's state is reached under the manager's lock alone");
         let n2 = dims.n_ao * dims.n_ao;
-        let Some(jk_width) = self.pass_width(dims, d, sums.len()) else {
+        let Some(jk_width) = self.pass_width(dims, d, sums.len(), fp32) else {
             return Err(Error::unsupported(format!(
                 "[eri] mem_per_gpu: a J/K pass of {} densities into {} sums holds no aux batch \
                  of one row in the ERI buffer; raise it",
@@ -1092,6 +1162,7 @@ impl EriManager {
             &PassShape::of(dims.n_ao, d, sums.len()),
             jk_width,
             self.depth,
+            fp32,
         );
         let mut gpus = held.all_gpus();
         let n_gpus = gpus.len();
@@ -1143,7 +1214,12 @@ impl EriManager {
         fan_out(work, |((gpu, st), share)| {
             // gpu0 reads the caller's densities, every other GPU its copies.
             let source = (gpu.gpu() == GPU0).then_some(d);
-            gpu_pass(
+            let pass = if fp32 {
+                gpu_pass::<f32>
+            } else {
+                gpu_pass::<f64>
+            };
+            pass(
                 dims,
                 basis,
                 (b, b32),
@@ -1282,12 +1358,7 @@ mod tests {
                     &ledger.budget("eri"),
                 );
                 let what = format!("{densities} densities, mem_per_gpu {mem:?}, least {later:?}");
-                // What a made manager's `pass_width` asks of a pass's shape.
-                let width = |shape: &PassShape| {
-                    let fits = |w| pass_fits(d, shape, w, eri.depth, eri.buffer);
-                    let w = widest(1, eri.jk_width, &fits);
-                    fits(w).then_some(w)
-                };
+                let width = |shape: &PassShape| eri.width_of(d, shape, false);
                 for k in 1..=densities {
                     let shape = PassShape::uniform(d.n_ao, None, k, 2);
                     assert_eq!(width(&shape), Some(eri.jk_width()), "{what}: {k}");
@@ -1304,6 +1375,53 @@ mod tests {
                     let shape = |k| PassShape::uniform(d.n_ao, factor, k, each);
                     assert!(width(&shape(most)).is_some(), "{what}: {most}");
                     assert_eq!(width(&shape(most + 1)), None, "{what}: {most} + 1");
+                }
+            }
+        }
+    }
+
+    /// With `[eri] fp32_copy`, an fp32 pass of the densities a manager was
+    /// made for runs at twice the fp64 pass's aux width at the same
+    /// `[eri] mem_per_gpu`: water made for one density and for two, at
+    /// four times the least limit (narrow batches, the width the limit's);
+    /// unset (the batches of 2 GiB), where both are capped at the share,
+    /// all of B's rows on one GPU. The fp64 pass's width is the one
+    /// without the key.
+    #[test]
+    fn an_fp32_pass_runs_at_twice_the_fp64_width() {
+        let d = &water();
+        for densities in [1, 2] {
+            let least = EriManager::least_mem_per_gpu(d, densities, 2);
+            for mem in [Some(4 * least), None] {
+                let made = |fp32| {
+                    let caps = Caps::read(&[0], &[None], None, Backing::Dry).unwrap();
+                    let ledger = Ledger::new(caps, Backing::Dry, Vec::from([0]), false);
+                    let eri = EriManager::new(
+                        d,
+                        densities,
+                        2,
+                        mem,
+                        (0.0, fp32),
+                        (0, 0),
+                        &ledger.budget("eri"),
+                    );
+                    let shape = sized(d, densities);
+                    (
+                        eri.width_of(d, &shape, false),
+                        eri.width_of(d, &shape, true),
+                        eri.jk_width(),
+                        eri.buffer,
+                    )
+                };
+                let (plain, copy) = (made(false), made(true));
+                let what = format!("{densities} densities, mem_per_gpu {mem:?}");
+                println!("{what}: fp64 width {:?}, fp32 width {:?}", copy.0, copy.1);
+                assert_eq!(copy.2, plain.2, "{what}: the fp64 width is the plan's");
+                assert_eq!(copy.0, Some(copy.2), "{what}");
+                assert_eq!(copy.1, Some((2 * copy.2).min(d.n_aux)), "{what}: twice");
+                if mem.is_some() {
+                    assert!(copy.2 < d.n_aux, "{what}: the limit's width");
+                    assert!(copy.3.0 as u64 <= 4 * least, "{what}: within the limit");
                 }
             }
         }

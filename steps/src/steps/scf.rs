@@ -1141,7 +1141,14 @@ fn jk_pass(
         .map(|(&(j, k), into)| JkSum { j, k, into })
         .collect();
     let d = &d[..densities];
-    eri.build_jk(&shared.dims.eri, &shared.basis, held, d, &mut sums, times)
+    eri.build_jk(
+        &shared.dims.eri,
+        &shared.basis,
+        held,
+        (d, false),
+        &mut sums,
+        times,
+    )
 }
 
 /// The turn's read, after its last enqueue: gpu0's E and `‖e‖²`, the

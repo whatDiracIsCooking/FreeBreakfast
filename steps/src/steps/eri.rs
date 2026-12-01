@@ -208,11 +208,14 @@ pub(crate) mod tests {
     /// The probe: J and K from C, from D and from C again, on gpu0, the
     /// last pass also leaving `J - K/2`, a sum formed on each GPU. The
     /// first pass after the build fills the manager's resident rows of B
-    /// and the later ones read them.
+    /// and the later ones read them. With `[eri] fp32_copy`, fp32 passes
+    /// go first, from C, from D and from C as a left factor against
+    /// itself (`D = C Cᵀ + C Cᵀ`), each J and K apart, the first of them
+    /// the one that fills the resident rows: `jk[7..13]`.
     pub(crate) struct ProbeOutput {
         c: DeviceBuf<f64>,
         d: DeviceBuf<f64>,
-        jk: [DeviceBuf<f64>; 7],
+        jk: [DeviceBuf<f64>; 13],
     }
 
     #[derive(Clone, Copy)]
@@ -269,12 +272,42 @@ pub(crate) mod tests {
                 OP_N, OP_T, ni, ni, oi, 2.0, &out.c, ni, &out.c, ni, 0.0, &mut out.d, ni,
             )?;
             let eri = view.read(EriStep);
-            let [jc, kc, jd, kd, jc2, kc2, g] = &mut out.jk;
+            let [jc, kc, jd, kd, jc2, kc2, g, fp32 @ ..] = &mut out.jk;
+            if shared.config.eri.as_ref().is_some_and(|e| e.fp32_copy) {
+                let (c, d) = (part(&out.c, 0, n * o), part(&out.d, 0, n * n));
+                let passes = [
+                    Density::Occupied(c, o),
+                    Density::Dense(d),
+                    Density::Shared(c, c, o),
+                ];
+                for (dm, jk) in passes.iter().zip(fp32.chunks_mut(2)) {
+                    let [j, k] = jk else { unreachable!("J and K") };
+                    eri.build_jk(
+                        &shared.dims.eri,
+                        &shared.basis,
+                        held,
+                        (&[*dm], true),
+                        &mut [
+                            JkSum {
+                                j: &[1.0],
+                                k: &[0.0],
+                                into: part_mut(j, 0, n * n),
+                            },
+                            JkSum {
+                                j: &[0.0],
+                                k: &[1.0],
+                                into: part_mut(k, 0, n * n),
+                            },
+                        ],
+                        None,
+                    )?;
+                }
+            }
             eri.build_jk(
                 &shared.dims.eri,
                 &shared.basis,
                 held,
-                &[Density::Occupied(part(&out.c, 0, n * o), o)],
+                (&[Density::Occupied(part(&out.c, 0, n * o), o)], false),
                 &mut [
                     JkSum {
                         j: &[1.0],
@@ -293,7 +326,7 @@ pub(crate) mod tests {
                 &shared.dims.eri,
                 &shared.basis,
                 held,
-                &[Density::Dense(part(&out.d, 0, n * n))],
+                (&[Density::Dense(part(&out.d, 0, n * n))], false),
                 &mut [
                     JkSum {
                         j: &[1.0],
@@ -312,7 +345,7 @@ pub(crate) mod tests {
                 &shared.dims.eri,
                 &shared.basis,
                 held,
-                &[Density::Occupied(part(&out.c, 0, n * o), o)],
+                (&[Density::Occupied(part(&out.c, 0, n * o), o)], false),
                 &mut [
                     JkSum {
                         j: &[1.0],
@@ -676,6 +709,180 @@ pub(crate) mod tests {
                     &copy.0[i],
                     &plain.0[i],
                 );
+            }
+        }
+    }
+
+    /// Each pair column of B's AOs `(m, n)`, in B's order: the classes
+    /// ascending, each class's pairs in the walk's order, a pair's columns
+    /// bra-major. An off-diagonal pair's column stands for `(n, m)` too.
+    fn pair_aos(shared: &Shared) -> Vec<(usize, usize, bool)> {
+        let classes = &shared.dims.eri.classes;
+        let mut first: Vec<usize> = classes
+            .iter()
+            .scan(0, |at, c| {
+                let here = *at;
+                *at += c.n_pair * c.sph();
+                Some(here)
+            })
+            .collect();
+        let mut aos = vec![(0, 0, false); shared.dims.eri.n_col];
+        crate::for_each_pair(&shared.basis, |la, lb, bra, ket| {
+            let c = classes
+                .iter()
+                .position(|c| (c.la, c.lb) == (la, lb))
+                .unwrap();
+            let (a0, b0) = (
+                shared.basis.ao_offset_sphe(bra) as usize,
+                shared.basis.ao_offset_sphe(ket) as usize,
+            );
+            for ia in 0..(2 * la + 1) as usize {
+                for ib in 0..(2 * lb + 1) as usize {
+                    aos[first[c]] = (a0 + ia, b0 + ib, bra != ket);
+                    first[c] += 1;
+                }
+            }
+        });
+        aos
+    }
+
+    /// With `[eri] fp32_copy`, the fp32 passes' J and K against the fp64
+    /// passes' over the same densities, each element within its rounding
+    /// bound, on a plan that streams every row (the least `mem_per_gpu`)
+    /// and one that holds every row (1 GiB), the fp32 passes the plan's
+    /// first, so the first of them fills both precisions' resident rows
+    /// and the fp64 passes after it read the f64 ones. The fp32 passes
+    /// are from C, from D and from C as a left factor against itself, the
+    /// fp64 ones from C and from D, all of one `D = 2 C Cᵀ`.
+    ///
+    /// **The bar**, element `(μ, ν)` of J or K: each is a sum of terms,
+    /// each a product of two elements of B and the density's (two of C or
+    /// one of D), and `T_μν`, the sum of the terms' magnitudes, is formed
+    /// here on the host from `|B|` and `|D| <= 2 |C| |C|ᵀ`. With
+    /// `u = eps_f32 / 2` the unit roundoff:
+    ///
+    /// - The casts, each factor once (B's in the build, the density's
+    ///   once a pass): at most two of B's and two of the density's, so
+    ///   `4u` of each term.
+    /// - The fp32 sums of one batch, nested: a half-transform over `n`
+    ///   AOs, then γ over `n²` (from D) or `n k` (from C), or K over the
+    ///   batch's `n r` (from D) or `k r` (from C), then J over its `r`
+    ///   rows, `r` at most the fp32 width, `min(n_aux, 2 jk_width)`. A
+    ///   chain of `L` roundings is at most `γ_L = L u / (1 - L u)` of the
+    ///   terms' magnitudes (Higham, *Accuracy and Stability of Numerical
+    ///   Algorithms*, 2nd ed., §3.1), and every chain here is at most
+    ///   `L = n (n + r)` long (`n² + r`, `n + n r`, `2n + k r` and
+    ///   `n + n k + r` each within it, `k <= n`).
+    /// - The fp64 side: the fp64 pass's own sums, as long, and one fold a
+    ///   batch, at most `n_aux`, each `eps_f64` of the terms at most.
+    ///
+    /// So `|J32 - J64|_μν <= (γ_{L+4} + (L + n_aux) eps_f64) T_μν`,
+    /// first order in u. The bar is that, of each element: no constant is
+    /// fitted to the run. The fp32 passes must also differ from the fp64
+    /// ones somewhere, or the pass did not run in fp32.
+    #[test]
+    #[ignore = "tier 4: needs a GPU"]
+    fn an_fp32_pass_is_within_its_rounding_bound_streamed_and_resident() {
+        let dims = water_dims();
+        let (n, q, o) = (dims.n_ao, dims.eri.n_aux, dims.n_beta);
+        let least = EriStep::least_mem_per_gpu(&dims, 2);
+        let streamed = format!("mem_per_gpu = {least}\n");
+        // B on the host, unpacked: a plan that streams keeps it.
+        let (b, ..) = b_and_copy(&streamed);
+        let shared = MainBus::setup(water(""), Backing::Dry).unwrap();
+        let aos = pair_aos(shared.shared());
+        let n2 = n * n;
+        let mut b_abs = vec![0.0f64; q * n2];
+        for (col, &(m, nn, twin)) in aos.iter().enumerate() {
+            for row in 0..q {
+                let v = b[row * aos.len() + col].abs();
+                b_abs[row * n2 + nn + n * m] = v;
+                if twin {
+                    b_abs[row * n2 + m + n * nn] = v;
+                }
+            }
+        }
+        // |D| at most 2 |C| |C|ᵀ, C column-major n × o.
+        let c = c_of(n, o);
+        let mut d_abs = vec![0.0f64; n2];
+        for i in 0..o {
+            for l in 0..n {
+                for s in 0..n {
+                    d_abs[l + n * s] += 2.0 * c[l + n * i].abs() * c[s + n * i].abs();
+                }
+            }
+        }
+        // T for J: Σ_Q |B_Q|_μν Σ_λσ |B_Q|_λσ |D|_λσ; for K:
+        // Σ_Q Σ_λσ |B_Q|_μλ |D|_λσ |B_Q|_σν. Every matrix symmetric.
+        let (mut t_j, mut t_k) = (vec![0.0f64; n2], vec![0.0f64; n2]);
+        let mut bd = vec![0.0f64; n2];
+        for bq in b_abs.chunks(n2) {
+            let g: f64 = bq.iter().zip(&d_abs).map(|(x, y)| x * y).sum();
+            for (t, x) in t_j.iter_mut().zip(bq) {
+                *t += g * x;
+            }
+            for mu in 0..n {
+                for s in 0..n {
+                    bd[mu + n * s] = (0..n).map(|l| bq[mu + n * l] * d_abs[l + n * s]).sum();
+                }
+            }
+            for mu in 0..n {
+                for nu in 0..n {
+                    t_k[mu + n * nu] +=
+                        (0..n).map(|s| bd[mu + n * s] * bq[s + n * nu]).sum::<f64>();
+                }
+            }
+        }
+        for (what, eri) in [
+            ("streamed", streamed.clone()),
+            ("resident", format!("mem_per_gpu = {}\n", 1 << 30)),
+        ] {
+            let (jk, resident, jk_width, ..) = jk_of("[0]", &format!("{eri}fp32_copy = true\n"));
+            let rows = q.min(2 * jk_width);
+            assert_eq!(
+                resident.iter().sum::<usize>() == q,
+                what == "resident",
+                "{what}"
+            );
+            let l = (n * (n + rows)) as f64;
+            let u = f64::from(f32::EPSILON) / 2.0;
+            let gamma = (l + 4.0) * u / (1.0 - (l + 4.0) * u);
+            let factor = gamma + (l + q as f64) * f64::EPSILON;
+            // fp32 J and K from C, D and the shared factor, against the fp64
+            // J and K from C and from D.
+            let pairs = [
+                ("J from C", 7, 0, &t_j),
+                ("K from C", 8, 1, &t_k),
+                ("J from D", 9, 2, &t_j),
+                ("K from D", 10, 3, &t_k),
+                ("J from C against itself", 11, 0, &t_j),
+                ("K from C against itself", 12, 1, &t_k),
+            ];
+            for (name, got, want, t) in pairs {
+                let (got, want) = (&jk[got], &jk[want]);
+                let largest = want.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+                assert!(largest > 1e-3, "{what}, {name}: empty");
+                assert!(
+                    got.iter().all(|v| v.is_finite()),
+                    "{what}, {name}: not finite"
+                );
+                let (mut worst, mut ratio) = (0.0f64, 0.0f64);
+                for (i, ((g, w), t)) in got.iter().zip(want).zip(t.iter()).enumerate() {
+                    let off = (g - w).abs();
+                    worst = worst.max(off);
+                    ratio = ratio.max(off / (factor * t));
+                    assert!(
+                        off <= factor * t,
+                        "{what}, {name}: element {i} is off by {off:e}, over its bar \
+                         {factor:e} x {t:e}"
+                    );
+                }
+                println!(
+                    "{what}, {name}: max difference {worst:e} ({:e} of the largest element), at \
+                     most {ratio:.3} of its bar; fp32 batches of at most {rows} rows",
+                    worst / largest
+                );
+                assert!(worst > 0.0, "{what}, {name}: the pass did not run in fp32");
             }
         }
     }

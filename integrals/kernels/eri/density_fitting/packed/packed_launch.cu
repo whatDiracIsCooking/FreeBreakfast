@@ -28,10 +28,12 @@ namespace {
 // One thread per column c, over the b aux functions: element (c, q) to
 // (m, n) and (n, m) of matrix q, the host's Packing::unpack per function. A
 // diagonal block's column (weight 1) above its diagonal is not read, so no
-// two columns write one element and the mirror is the same bits.
+// two columns write one element and the mirror is the same bits. T is the
+// element, double or float: a gather moves bits and computes nothing.
+template <typename T>
 __global__ void packed_gather_kernel(const int32_t n_ao, const int32_t n_columns, const int32_t b,
                                      const int32_t *rows, const int32_t *cols,
-                                     const double *weights, const double *packed, double *slab) {
+                                     const double *weights, const T *packed, T *slab) {
   const int32_t c = static_cast<int32_t>(threadIdx.x + (blockIdx.x * blockDim.x));
   if (c >= n_columns) {
     return;
@@ -45,7 +47,7 @@ __global__ void packed_gather_kernel(const int32_t n_ao, const int32_t n_columns
   const int64_t mn = (m * n_ao) + n;
   const int64_t nm = (n * n_ao) + m;
   for (int64_t q = 0; q < b; ++q) {
-    const double v = packed[c + (q * n_columns)];
+    const T v = packed[c + (q * n_columns)];
     slab[(q * square) + mn] = v;
     slab[(q * square) + nm] = v;
   }
@@ -56,6 +58,22 @@ uint32_t blocks_for(const int32_t n_columns) {
   return free_breakfast::math::idivup(static_cast<uint32_t>(n_columns), free_breakfast::kFourWarps);
 }
 
+// The launch of either element: the refusal, then one thread per column.
+template <typename T>
+fb_launch_status launch(const wwr_stream stream, const int32_t n_ao, const int32_t n_columns,
+                        const int32_t b, const int32_t *rows, const int32_t *cols,
+                        const double *weights, const T *packed, T *slab) {
+  if (rows == nullptr || cols == nullptr || weights == nullptr || packed == nullptr ||
+      slab == nullptr || n_ao < 1 || n_columns < 1 || b < 1) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  // The C ABI's stream is the runtime's, behind a void *.
+  packed_gather_kernel<T><<<blocks_for(n_columns), free_breakfast::kFourWarps, 0,
+                            static_cast<wwr::wwrStream_t>(stream)>>>(n_ao, n_columns, b, rows, cols,
+                                                                     weights, packed, slab);
+  return static_cast<fb_launch_status>(wwr_get_last_error());
+}
+
 } // namespace
 
 extern "C" fb_launch_status fb_packed_gather(const wwr_stream stream, const int32_t n_ao,
@@ -63,13 +81,13 @@ extern "C" fb_launch_status fb_packed_gather(const wwr_stream stream, const int3
                                              const int32_t *rows, const int32_t *cols,
                                              const double *weights, const double *packed,
                                              double *slab) {
-  if (rows == nullptr || cols == nullptr || weights == nullptr || packed == nullptr ||
-      slab == nullptr || n_ao < 1 || n_columns < 1 || b < 1) {
-    return FB_LAUNCH_INVALID_ARGUMENT;
-  }
-  // The C ABI's stream is the runtime's, behind a void *.
-  packed_gather_kernel<<<blocks_for(n_columns), free_breakfast::kFourWarps, 0,
-                         static_cast<wwr::wwrStream_t>(stream)>>>(n_ao, n_columns, b, rows, cols,
-                                                                  weights, packed, slab);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launch(stream, n_ao, n_columns, b, rows, cols, weights, packed, slab);
+}
+
+extern "C" fb_launch_status fb_packed_gather_f32(const wwr_stream stream, const int32_t n_ao,
+                                                 const int32_t n_columns, const int32_t b,
+                                                 const int32_t *rows, const int32_t *cols,
+                                                 const double *weights, const float *packed,
+                                                 float *slab) {
+  return launch(stream, n_ao, n_columns, b, rows, cols, weights, packed, slab);
 }

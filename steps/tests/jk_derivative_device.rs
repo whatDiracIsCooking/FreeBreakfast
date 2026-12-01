@@ -363,7 +363,7 @@ impl Step<Run> for Probe {
                     &s.dims,
                     &s.basis,
                     held,
-                    &[Density::Dense(part(&out.d, 0, n2))],
+                    (&[Density::Dense(part(&out.d, 0, n2))], false),
                     &mut [JkSum {
                         j: &[1.0],
                         k: &[-0.5],
