@@ -158,6 +158,15 @@ pub enum Density<'a> {
     /// column-major, and `n_occ`. K then costs `n_occ / n_ao` of what it
     /// does from D.
     Occupied(Part<'a, f64>, usize),
+    /// A left factor L against a right factor R of
+    /// `D = L Rᵀ + R Lᵀ`, symmetric and indefinite, each `n_ao × k`
+    /// column-major, and `k`. Every such density of a pass has the same R,
+    /// which the pass half-transforms B by once for all of them, so each
+    /// costs `k / n_ao` of what it does from D. The DF-RHF Hessian's
+    /// response densities are this form with R the occupied orbitals
+    /// (`docs/hessian.md`, "Both response densities are one factor
+    /// against C_o").
+    Shared(Part<'a, f64>, Part<'a, f64>, usize),
 }
 
 /// One matrix a J/K pass leaves, a weighted sum of the J and K of its
@@ -167,11 +176,10 @@ pub enum Density<'a> {
 /// into = Σ_i j[i] J_i + k[i] K_i
 /// ```
 ///
-/// `into` one matrix on gpu0. Each GPU forms the sum from its own fragments
-/// before they cross, so a pass reduces one matrix a sum: a closed
-/// shell's `J - K/2` (`j = [1.0]`, `k = [-0.5]`) is one, where J and K
-/// were two. A sum that is one fragment as it lies (one weight of 1, the
-/// rest 0) is reduced from where it lies.
+/// `into` one matrix on gpu0. Each GPU contracts its share of B's rows
+/// into the sum itself, never into a density's J or K apart, so a pass
+/// holds one matrix a sum and reduces one: a closed shell's `J - K/2`
+/// (`j = [1.0]`, `k = [-0.5]`) is one, where J and K were two.
 pub struct JkSum<'a, 'w> {
     /// Each density's weight on its J.
     pub j: &'w [f64],
@@ -181,35 +189,27 @@ pub struct JkSum<'a, 'w> {
     pub into: PartMut<'a, f64>,
 }
 
-impl JkSum<'_, '_> {
-    /// The one fragment the sum is as it lies, `(is_k, density)`, if it is
-    /// one.
-    pub(crate) fn lone(&self) -> Option<(bool, usize)> {
-        let mut weighed = self
-            .j
-            .iter()
-            .map(|&w| (false, w))
-            .enumerate()
-            .chain(self.k.iter().map(|&w| (true, w)).enumerate())
-            .filter(|(_, (_, w))| *w != 0.0);
-        match (weighed.next(), weighed.next()) {
-            (Some((i, (is_k, 1.0))), None) => Some((is_k, i)),
+impl<'a> Density<'a> {
+    /// The matrix given, D, C or the left factor L.
+    pub(crate) fn matrix(self) -> Part<'a, f64> {
+        match self {
+            Density::Dense(m) | Density::Occupied(m, _) | Density::Shared(m, _, _) => m,
+        }
+    }
+
+    /// The shared right factor R, with a factor of it.
+    pub(crate) fn right(self) -> Option<Part<'a, f64>> {
+        match self {
+            Density::Shared(_, r, _) => Some(r),
             _ => None,
         }
     }
-}
 
-impl<'a> Density<'a> {
-    pub(crate) fn matrix(self) -> Part<'a, f64> {
-        match self {
-            Density::Dense(m) | Density::Occupied(m, _) => m,
-        }
-    }
-
-    pub(crate) fn n_occ(self) -> Option<usize> {
+    /// The columns of a factor, `None` for D.
+    pub(crate) fn cols(self) -> Option<usize> {
         match self {
             Density::Dense(_) => None,
-            Density::Occupied(_, n_occ) => Some(n_occ),
+            Density::Occupied(_, k) | Density::Shared(_, _, k) => Some(k),
         }
     }
 }

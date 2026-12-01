@@ -54,12 +54,13 @@ pub(crate) fn pair_columns(d: &EriDims, basis: &BasisSet, mut f: impl FnMut(usiz
 }
 
 /// One GPU's J/K pass: its share of B's rows contracted with each density
-/// of `d`, D or the `n_occ` occupied orbitals of `D = 2 C Cᵀ`, into its
-/// fragments of J and K, each density's in turn on one aux batch's
-/// squares: the batch is uploaded and gathered once for all of them. The
-/// share's first `resident.0` rows are the GPU's resident ones, batched
-/// apart from the rest: gathered where they lie, and uploaded there first when
-/// `resident.1`, the first pass since B was built. gpu0
+/// of `d` (D, the occupied orbitals of `D = 2 C Cᵀ`, or a left factor
+/// against the shared right one) into its fragment of each sum, weighed
+/// by `weights`, each sum's `(j, k)`: each density in turn on one aux
+/// batch's squares, which are uploaded and gathered once for all of them.
+/// The share's first `resident.0` rows are the GPU's resident ones,
+/// batched apart from the rest: gathered where they lie, and uploaded
+/// there first when `resident.1`, the first pass since B was built. gpu0
 /// reads the caller's matrices (`here`), every other GPU its copies. The
 /// uploads and gathers go on the manager's streams, one per
 /// ring buffer, the contractions on the GPU's stream, each ring buffer joined into
@@ -81,41 +82,58 @@ pub(crate) fn gpu_pass(
     l: &JkLayout,
     here: Option<&[Density<'_>]>,
     densities: &[Density<'_>],
+    weights: &[(&[f64], &[f64])],
 ) -> Status {
     let (n, n_col) = (d.n_ao, d.n_col);
     let n2 = n * n;
     let depth = l.staging.len();
-    let weights = st.buf.tenant(&l.r.span::<f64>(l.weights, n_col));
+    let gather_weights = st.buf.tenant(&l.r.span::<f64>(l.weights, n_col));
     let staged: Vec<_> = densities
         .iter()
         .zip(&l.d)
         .map(|(m, &at)| st.buf.tenant(&l.r.span::<f64>(at, m.matrix().len())))
         .collect();
-    let mut jk: Vec<_> =
-        l.j.iter()
-            .zip(&l.k)
-            .take(densities.len())
-            .map(|(&j, &k)| {
-                (
-                    st.buf.tenant(&l.r.span::<f64>(j, n2)),
-                    st.buf.tenant(&l.r.span::<f64>(k, n2)),
-                )
-            })
-            .collect();
-    let mut bd = st.buf.tenant(&l.r.span::<f64>(l.bd, width * n2));
-    let mut gamma = st.buf.tenant(&l.r.span::<f64>(l.gamma, width));
-    let dms: Vec<(Part<'_, f64>, Option<usize>)> = densities
-        .iter()
-        .zip(&staged)
-        .enumerate()
-        .map(|(i, (m, staged))| {
-            let dm = here.map_or_else(|| part(staged, 0, m.matrix().len()), |h| h[i].matrix());
-            (dm, m.n_occ())
-        })
+    let right = densities.iter().find_map(|m| m.right());
+    let staged_right = right.map(|r| st.buf.tenant(&l.r.span::<f64>(l.right, r.len())));
+    let mut sums: Vec<_> = (l.sums.iter().take(weights.len()))
+        .map(|&at| st.buf.tenant(&l.r.span::<f64>(at, n2)))
         .collect();
-    for (jj, kk) in &mut jk {
-        gpu.stream().zero(jj)?;
-        gpu.stream().zero(kk)?;
+    let cols = densities
+        .iter()
+        .map(|m| m.cols().unwrap_or(n))
+        .max()
+        .unwrap_or(0);
+    let shared = right.map_or(0, |r| r.len() / n.max(1));
+    let mut bd = st.buf.tenant(&l.r.span::<f64>(l.bd, width * n * cols));
+    let mut x = st.buf.tenant(&l.r.span::<f64>(l.x, width * n * shared));
+    let mut gamma = st.buf.tenant(&l.r.span::<f64>(l.gamma, width));
+    // Each density as this GPU reads it: the caller's on gpu0, its copies
+    // on every other.
+    let dms: Vec<Density<'_>> = match here {
+        Some(h) => h.to_vec(),
+        None => (densities.iter().zip(&staged))
+            .map(|(m, c)| {
+                let c = part(c, 0, m.matrix().len());
+                match *m {
+                    Density::Dense(_) => Density::Dense(c),
+                    Density::Occupied(_, k) => Density::Occupied(c, k),
+                    Density::Shared(_, r, k) => Density::Shared(
+                        c,
+                        part(
+                            staged_right
+                                .as_ref()
+                                .expect("a factor's right factor is copied"),
+                            0,
+                            r.len(),
+                        ),
+                        k,
+                    ),
+                }
+            })
+            .collect(),
+    };
+    for s in &mut sums {
+        gpu.stream().zero(s)?;
     }
     let mut buffers: Vec<_> = (0..depth)
         .map(|s| {
@@ -218,13 +236,21 @@ pub(crate) fn gpu_pass(
             let gather = gathers[s]
                 .as_ref()
                 .expect("made at the buffer's first batch");
-            packed_gather(gather, rows, &weights, &rows_of_b, &mut sq)?;
+            packed_gather(gather, rows, &gather_weights, &rows_of_b, &mut sq)?;
             // The contraction after the gather: the ring buffer joined into
             // the GPU's stream.
             fork.record_join()?;
             fork.join_into(gpu.stream())?;
             let sq = part(squares, 0, rows * n2);
-            contract(gpu, n, (&sq, rows), &dms, &mut jk, (&mut bd, &mut gamma))?;
+            contract(
+                gpu,
+                n,
+                (&sq, rows),
+                &dms,
+                weights,
+                &mut sums,
+                (&mut bd, &mut x, &mut gamma),
+            )?;
             // The ring buffer's next upload and gather after this
             // contraction, which reads its squares: the ring buffer forked
             // from the GPU's stream now, behind the contraction and nothing
@@ -252,13 +278,16 @@ pub(crate) fn gpu_pass(
         },
     )?;
     drop((homes, gathers, t_devs, buffers));
-    for ((_, n_occ), (_, kk)) in dms.iter().zip(&mut jk) {
-        if K_BY_SYRK && n_occ.is_some() {
-            // K from C holds its lower triangle alone: the upper from it,
-            // on the GPU's stream after the last syrk, so the fragment is
-            // read in full.
+    for (s, (_, k)) in sums.iter_mut().zip(weights) {
+        let by_syrk = (dms.iter().zip(k.iter()))
+            .any(|(m, &w)| matches!(m, Density::Occupied(..)) && w != 0.0);
+        if K_BY_SYRK && by_syrk {
+            // K from C holds its lower triangle alone, and every other
+            // term of the sum is symmetric: the upper from the lower, on
+            // the GPU's stream after the last syrk, so the sum is read in
+            // full.
             let ni = n as i32;
-            gpu.mirror_triangle(wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER, ni, kk, ni)?;
+            gpu.mirror_triangle(wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER, ni, s, ni)?;
         }
     }
     // The fragments are read on the manager's first stream: it is forked
@@ -268,82 +297,112 @@ pub(crate) fn gpu_pass(
 }
 
 /// One aux batch's contraction, on the GPU's stream: its `rows` squares
-/// `sq`, each `n × n`, with each density of `dms` (its matrix, and
-/// `n_occ` when it is the occupied orbitals of `D = 2 C Cᵀ`) into that
-/// density's J and K fragments of `jk`; `bd` and `gamma` its scratch, the
-/// batch's `B_Q D` (or `B_Q C`) blocks and its `gamma_Q`.
+/// `sq`, each `n × n`, with each density of `dms` into each sum of `sums`
+/// that weighs its J or K, at the weights `(j, k)` of `weights`; `bd`, `x`
+/// and `gamma` its scratch, the batch's `B_Q D` (or `B_Q C`, or `B_Q L`)
+/// blocks, its `B_Q R` blocks and its `γ_Q`.
 fn contract(
     gpu: &mut GpuResources,
     n: usize,
     (sq, rows): (&Part<'_, f64>, usize),
-    dms: &[(Part<'_, f64>, Option<usize>)],
-    jk: &mut [(DeviceTenant<f64>, DeviceTenant<f64>)],
-    (bd, gamma): (&mut DeviceTenant<f64>, &mut DeviceTenant<f64>),
+    dms: &[Density<'_>],
+    weights: &[(&[f64], &[f64])],
+    sums: &mut [DeviceTenant<f64>],
+    (bd, x, gamma): (
+        &mut DeviceTenant<f64>,
+        &mut DeviceTenant<f64>,
+        &mut DeviceTenant<f64>,
+    ),
 ) -> Status {
     let (ni, n2i) = (n as i32, (n * n) as i32);
     let op_n = wwr_blas_operation::WWR_BLAS_OP_N;
     let op_t = wwr_blas_operation::WWR_BLAS_OP_T;
     let lower = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
     let r = rows as i32;
-    for (&(dm, n_occ), (jj, kk)) in dms.iter().zip(jk) {
-        if let Some(n_occ) = n_occ {
-            // With D = 2 C Cᵀ: every B_Q C in one batched gemm, the blocks
-            // side by side as one n × (n_occ rows) matrix M; gamma_Q =
-            // B_Q · D = 2 (B_Q C) · C, J += Σ_Q gamma_Q B_Q, K += 2 M Mᵀ:
-            // a syrk on CUDA, a gemm on HIP ([`K_BY_SYRK`]).
-            let (oi, no) = (n_occ as i32, (n * n_occ) as i32);
+    // Every B_Q times a factor of `k` columns, `m`, into `out`: the blocks
+    // side by side, one n × (k rows) matrix.
+    let half =
+        |gpu: &mut GpuResources, m: &Part<'_, f64>, k: usize, out: &mut DeviceTenant<f64>| {
+            let (ki, nk) = (k as i32, i64::from((n * k) as i32));
             gpu.gemm_strided_batched(
                 op_n,
                 op_n,
                 ni,
-                oi,
+                ki,
                 ni,
                 1.0,
                 sq,
                 ni,
                 i64::from(n2i),
-                &dm,
+                m,
                 ni,
                 0,
                 0.0,
-                bd,
+                out,
                 ni,
-                i64::from(no),
+                nk,
                 r,
-            )?;
-            gpu.gemv(op_t, no, r, 2.0, bd, no, &dm, 0.0, gamma)?;
-            gpu.gemv(op_n, n2i, r, 1.0, sq, n2i, gamma, 1.0, jj)?;
-            if K_BY_SYRK {
-                gpu.syrk(lower, op_n, ni, oi * r, 2.0, bd, ni, 1.0, kk, ni)?;
-            } else {
-                gpu.gemm(op_n, op_t, ni, ni, oi * r, 2.0, bd, ni, bd, ni, 1.0, kk, ni)?;
+            )
+        };
+    // With a shared right factor R: X_Q = B_Q R once for every density.
+    if let Some((r_m, k)) = dms.iter().find_map(|m| m.right().zip(m.cols())) {
+        half(gpu, &r_m, k, x)?;
+    }
+    for (i, &dm) in dms.iter().enumerate() {
+        let on_j = || weights.iter().map(|(j, _)| j[i]);
+        let on_k = || weights.iter().map(|(_, k)| k[i]);
+        let wants_k = on_k().any(|w| w != 0.0);
+        match dm {
+            Density::Dense(m) => {
+                // γ_Q = B_Q · D; K += Σ_Q (B_Q D) B_Qᵀ, the blocks side by
+                // side as one n × (n rows) matrix times B's.
+                gpu.gemv(op_t, n2i, r, 1.0, sq, n2i, &m, 0.0, gamma)?;
+                if wants_k {
+                    half(gpu, &m, n, bd)?;
+                }
             }
-        } else {
-            // gamma_Q = B_Q · D, J += Σ_Q gamma_Q B_Q; K += Σ_Q (B_Q D)
-            // B_Qᵀ, every B_Q D in one batched gemm, then the blocks side by
-            // side as one n × (n rows) matrix times B's.
-            gpu.gemv(op_t, n2i, r, 1.0, sq, n2i, &dm, 0.0, gamma)?;
-            gpu.gemv(op_n, n2i, r, 1.0, sq, n2i, gamma, 1.0, jj)?;
-            gpu.gemm_strided_batched(
-                op_n,
-                op_n,
-                ni,
-                ni,
-                ni,
-                1.0,
-                sq,
-                ni,
-                i64::from(n2i),
-                &dm,
-                ni,
-                0,
-                0.0,
-                bd,
-                ni,
-                i64::from(n2i),
-                r,
-            )?;
-            gpu.gemm(op_n, op_t, ni, ni, ni * r, 1.0, bd, ni, sq, ni, 1.0, kk, ni)?;
+            Density::Occupied(c, k) => {
+                // With D = 2 C Cᵀ: M_Q = B_Q C, γ_Q = 2 M_Q · C, K += 2 M Mᵀ.
+                half(gpu, &c, k, bd)?;
+                let no = (n * k) as i32;
+                gpu.gemv(op_t, no, r, 2.0, bd, no, &c, 0.0, gamma)?;
+            }
+            Density::Shared(l, _, k) => {
+                // With D = L Rᵀ + R Lᵀ: γ_Q = 2 L · X_Q, Y_Q = B_Q L,
+                // K += Y Xᵀ + X Yᵀ.
+                let no = (n * k) as i32;
+                gpu.gemv(op_t, no, r, 2.0, x, no, &l, 0.0, gamma)?;
+                if wants_k {
+                    half(gpu, &l, k, bd)?;
+                }
+            }
+        }
+        for (s, (wj, wk)) in sums.iter_mut().zip(on_j().zip(on_k())) {
+            if wj != 0.0 {
+                // J += Σ_Q γ_Q B_Q.
+                gpu.gemv(op_n, n2i, r, wj, sq, n2i, gamma, 1.0, s)?;
+            }
+            if wk == 0.0 {
+                continue;
+            }
+            match dm {
+                Density::Dense(_) => {
+                    gpu.gemm(op_n, op_t, ni, ni, ni * r, wk, bd, ni, sq, ni, 1.0, s, ni)?;
+                }
+                Density::Occupied(_, k) => {
+                    let kr = k as i32 * r;
+                    if K_BY_SYRK {
+                        gpu.syrk(lower, op_n, ni, kr, 2.0 * wk, bd, ni, 1.0, s, ni)?;
+                    } else {
+                        gpu.gemm(op_n, op_t, ni, ni, kr, 2.0 * wk, bd, ni, bd, ni, 1.0, s, ni)?;
+                    }
+                }
+                Density::Shared(_, _, k) => {
+                    let kr = k as i32 * r;
+                    gpu.gemm(op_n, op_t, ni, ni, kr, wk, bd, ni, x, ni, 1.0, s, ni)?;
+                    gpu.gemm(op_n, op_t, ni, ni, kr, wk, x, ni, bd, ni, 1.0, s, ni)?;
+                }
+            }
         }
     }
     Ok(())

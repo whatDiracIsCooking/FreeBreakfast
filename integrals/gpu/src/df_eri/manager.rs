@@ -15,8 +15,8 @@ use fb_core_gpu::device::{DeviceSlice, ForkStream};
 use fb_core_gpu::flow::{Held, StepStreams, fan_out};
 
 use super::builder::gpu_build;
-use super::fragments::{Fragment, broadcast, form, reduce};
-use super::layout::{batches, jk_layout, ring_layout, scratch_layout, share, widest};
+use super::fragments::{Fragment, broadcast, reduce};
+use super::layout::{PassShape, batches, jk_layout, ring_layout, scratch_layout, share, widest};
 use super::pass::gpu_pass;
 use super::{
     BUILD_STAGING_BYTES, DEFAULT_MEM_PER_GPU, Density, EriDims, GPU0, JkSum, PASS_STAGING_BYTES,
@@ -55,8 +55,9 @@ pub(super) fn batch_widths(
         .min(i32::MAX as usize / n2.max(1))
         .min(PASS_STAGING_BYTES / (8 * d.n_col.max(1)))
         .max(1);
+    let shape = sized(d, densities);
     let jk_width = widest(1, most_p, &|p| {
-        jk_layout(d, densities, p, depth).r.bytes() as u64 <= limit
+        jk_layout(d, &shape, p, depth).r.bytes() as u64 <= limit
     });
     let narrow = (width == least && most > least) || (jk_width == 1 && most_p > 1);
     (width, jk_width, narrow)
@@ -78,7 +79,7 @@ fn buffer_bytes(
     let (width, jk_width, _) = batch_widths(d, densities, depth, limit, n_gpus);
     let (ring, jk) = (
         ring_layout(d, width, depth),
-        jk_layout(d, densities, jk_width, depth),
+        jk_layout(d, &sized(d, densities), jk_width, depth),
     );
     (
         ring.r.bytes().max(jk.r.bytes()).max(least.0),
@@ -86,17 +87,22 @@ fn buffer_bytes(
     )
 }
 
-/// Whether a J/K pass of `densities` densities at aux batches of `w` rows
-/// and a ring of `depth` fits `buffer`, an ERI buffer's and its pinned
-/// staging's bytes.
+/// The pass [`EriManager::new`] sizes the buffer for at `densities`: so
+/// many D, each with its J and K apart.
+pub(super) fn sized(d: &EriDims, densities: usize) -> PassShape {
+    PassShape::uniform(d.n_ao, None, densities, 2)
+}
+
+/// Whether a J/K pass of `shape` at aux batches of `w` rows and a ring of
+/// `depth` fits `buffer`, an ERI buffer's and its pinned staging's bytes.
 fn pass_fits(
     d: &EriDims,
-    densities: usize,
+    shape: &PassShape,
     w: usize,
     depth: usize,
     buffer: (usize, usize),
 ) -> bool {
-    let l = jk_layout(d, densities, w, depth);
+    let l = jk_layout(d, shape, w, depth);
     l.r.bytes() <= buffer.0 && l.p.bytes() <= buffer.1
 }
 
@@ -236,14 +242,15 @@ fn lap(clock: &mut Option<Instant>) -> Duration {
 ///   and its pair batch on the device, and in pinned memory the fitted
 ///   batch on its way down and the cells of each aux momentum.
 /// - **During a pass**: the gather weights (written once, at the end of
-///   the build), a copy of each density for a GPU that is not gpu0, the J
-///   and K fragments, one aux batch's work (every `B_Q C`, or `B_Q D`) and
-///   its γ, and the pass's ring: per ring buffer, the gather tables, an
-///   aux batch's packed rows and the squares gathered from them. Pinned
-///   memory holds the ring's host ends and, on several GPUs, the host ends
-///   of the densities and of the J and K fragments (the fragments' are
-///   used only by logical GPUs sharing a device, whose reduction crosses
-///   the host).
+///   the build), a copy of each density's matrix (D, or its factor, `n_ao`
+///   by its columns) and of a shared right factor for a GPU that is not
+///   gpu0, one matrix a sum, one aux batch's work (every `B_Q D`, `B_Q C`
+///   or `B_Q L`, and every `B_Q R`) and its γ, and the pass's ring: per
+///   ring buffer, the gather tables, an aux batch's packed rows and the
+///   squares gathered from them. Pinned memory holds the ring's host ends
+///   and, on several GPUs, the host ends of the copies and of the sums
+///   (the sums' are used only by logical GPUs sharing a device, whose
+///   reduction crosses the host).
 ///
 /// It is held for the whole calculation, and so are the resident rows, so
 /// what they take is not available to later steps, and the budget table
@@ -256,7 +263,7 @@ fn lap(clock: &mut Option<Instant>) -> Duration {
 /// from it, then the resident rows from what the buffer leaves, and each
 /// is charged at what it uses, the buffer at the wider of its two layouts,
 /// never at the limit. Unset, the buffer's limit is
-/// [`DEFAULT_MEM_PER_GPU`](super::DEFAULT_MEM_PER_GPU), 2 GiB, and the
+/// [`DEFAULT_MEM_PER_GPU`], 2 GiB, and the
 /// resident rows are not inside it: the step claims the remainder of each
 /// GPU's device cap ([`Budget::remainder`]), and the budget's final node
 /// grants it the whole rows the cap leaves once every step is budgeted.
@@ -341,20 +348,22 @@ impl EriManager {
     pub fn least_mem_per_gpu(dims: &EriDims, densities: usize, ring: usize) -> u64 {
         let least = dims.classes.iter().map(|c| c.sph()).max().unwrap_or(1);
         (ring_layout(dims, least, ring).r.bytes())
-            .max(jk_layout(dims, densities, 1, ring).r.bytes()) as u64
+            .max(jk_layout(dims, &sized(dims, densities), 1, ring).r.bytes()) as u64
     }
 
-    /// The most densities a J/K pass holds at aux batches of one row, its
-    /// sums of several fragments at most as many, in the ERI buffer and
-    /// pinned staging that [`Self::new`] sizes at `densities`, `ring`,
-    /// `mem_per_gpu`, `least` and `n_gpus` GPUs: the plan's question, as
-    /// [`Self::gradient_fits`] is the gradient's. [`Self::build_jk`] given
-    /// more refuses `Unsupported`, and [`Self::pass_width`] answers the
-    /// same of a made manager. At least `densities`, since `new` sizes the
-    /// buffer for them.
+    /// The most densities a J/K pass holds at aux batches of one row, in
+    /// the ERI buffer and pinned staging that [`Self::new`] sizes at
+    /// `densities`, `ring`, `mem_per_gpu`, `least` and `n_gpus` GPUs: the
+    /// plan's question, as [`Self::gradient_fits`] is the gradient's.
+    /// `(factor, each)` is the pass's: each density D when `factor` is
+    /// `None`, else a left factor of `factor` columns against a shared
+    /// right factor ([`Density::Shared`]), and each with `each` sums of
+    /// its own. [`Self::build_jk`] given more refuses `Unsupported`, and
+    /// [`Self::pass_width`] answers the same of a made manager.
     #[must_use]
     pub fn jk_densities(
         dims: &EriDims,
+        (factor, each): (Option<usize>, usize),
         (densities, ring): (usize, usize),
         mem_per_gpu: Option<u64>,
         least: (usize, usize),
@@ -362,10 +371,16 @@ impl EriManager {
     ) -> usize {
         let limit = mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU);
         let buffer = buffer_bytes(dims, densities, ring, limit, n_gpus, least);
-        // Each density takes three squares of the buffer, so no more
-        // than it holds of them fit.
-        let most = buffer.0 / (24 * (dims.n_ao * dims.n_ao).max(1));
-        widest(densities, most, &|k| pass_fits(dims, k, 1, ring, buffer))
+        let n = dims.n_ao;
+        // Each density takes its copy and its sums, so no more fit than
+        // the buffer holds of them.
+        let most = buffer.0 / (8 * (n * factor.unwrap_or(n) + each * n * n).max(1));
+        let fits = |k| {
+            let shape = PassShape::uniform(n, factor, k, each);
+            pass_fits(dims, &shape, 1, ring, buffer)
+        };
+        let k = widest(0, most, &fits);
+        if fits(k) { k } else { 0 }
     }
 
     /// The manager of `dims`, all of it allocated through `budget`, on
@@ -378,8 +393,9 @@ impl EriManager {
     /// share, known at the budget's final node and taken by the first
     /// [`Self::build`]. `ring` is the depth of the build's ring
     /// and of a pass's, `densities` the densities a pass is sized for at
-    /// [`Self::jk_width`] (a closed shell's one, an open shell's two spin
-    /// factors; a pass of more runs at a narrower width,
+    /// [`Self::jk_width`], each D with its J and K apart (a closed shell's
+    /// one, an open shell's two spin factors; a pass of more runs at a
+    /// narrower width,
     /// [`Self::pass_width`]), and `schwarz_threshold` the build's screen. `least` is the
     /// `(device, pinned)` bytes a later call of the plan needs at its least
     /// (a derivative J/K run of one atom, [`Self::jk_derivative_least`]),
@@ -720,16 +736,22 @@ impl EriManager {
         self.jk_width
     }
 
-    /// The aux batch width of a J/K pass of `densities` densities, its sums
-    /// of several fragments at most as many, in rows of B: the widest
-    /// whose layout fits the ERI buffer and its pinned staging beside
-    /// them, never past [`Self::jk_width`], so a pass of at most the
-    /// densities the manager was made for runs at that; `None` when a
-    /// batch of one row does not fit ([`Self::jk_densities`]). `dims` is
-    /// the one the manager was made for.
+    /// The aux batch width of a J/K pass over `densities` into `sums`
+    /// sums, in rows of B: the widest whose layout fits the ERI buffer and
+    /// its pinned staging beside them, never past [`Self::jk_width`], so a
+    /// pass no larger than the one the manager was made for runs at that;
+    /// `None` when a batch of one row does not fit
+    /// ([`Self::jk_densities`]). `dims` is the one the manager was made
+    /// for.
     #[must_use]
-    pub fn pass_width(&self, dims: &EriDims, densities: usize) -> Option<usize> {
-        let fits = |w| pass_fits(dims, densities, w, self.depth, self.buffer);
+    pub fn pass_width(
+        &self,
+        dims: &EriDims,
+        densities: &[Density<'_>],
+        sums: usize,
+    ) -> Option<usize> {
+        let shape = PassShape::of(dims.n_ao, densities, sums);
+        let fits = |w| pass_fits(dims, &shape, w, self.depth, self.buffer);
         let w = widest(1, self.jk_width, &fits);
         fits(w).then_some(w)
     }
@@ -786,20 +808,19 @@ impl EriManager {
     #[doc = include_str!("figures/eri_pass_gpus.svg")]
     ///
     /// 1. **The densities cross through the host**, on several GPUs.
-    ///    Each matrix given, D or the factor C, is downloaded from gpu0 on
+    ///    Each matrix given, D or a factor, and a shared right factor
+    ///    once, is downloaded from gpu0 on
     ///    the manager's first stream, forked from gpu0's stream behind the
     ///    caller's work, and its one host end is uploaded to
     ///    every other GPU in one `Pending`.
     /// 2. **Every GPU contracts its own share of B's rows**
-    ///    ([`fan_out`]) into its fragments of J and K, its resident rows
-    ///    where they lie and the rest through the pass's ring, below. gpu0 reads the caller's matrices, every other GPU
-    ///    its copies.
-    /// 3. **Each GPU forms the sums of its fragments**, on its stream
-    ///    behind its contractions: a sum of several J and K fragments in a
-    ///    density's region of the ERI buffer (a geam a fragment past the
-    ///    first), a sum that is one fragment as it lies. So a closed
-    ///    shell's `J - K/2` crosses as one matrix, not two.
-    /// 4. **The sums are reduced onto gpu0** by the collectives
+    ///    ([`fan_out`]) into its fragment of each sum, its resident rows
+    ///    where they lie and the rest through the pass's ring, below. gpu0
+    ///    reads the caller's matrices, every other GPU its copies. Each
+    ///    density's J and K go into the sums at their weights as they are
+    ///    contracted, so a GPU holds one matrix a sum and none a J or a K,
+    ///    and a closed shell's `J - K/2` crosses as one matrix, not two.
+    /// 3. **The sums are reduced onto gpu0** by the collectives
     ///    library ([`reduce`]): each GPU's half of the sum goes on its
     ///    own stream, behind its contractions, gpu0's writing each sum's
     ///    matrix, and nothing crosses the host or waits on it. The sum's
@@ -871,8 +892,10 @@ impl EriManager {
     /// # The contractions
     ///
     /// An aux batch is uploaded and gathered once, and contracted with each
-    /// density in turn. From [`Density::Occupied`], the factor C of
-    /// `D = 2 C Cᵀ`:
+    /// density in turn, its J and K added into each sum at that sum's
+    /// weights (`J += …` below is `sum += j[i] …`, and likewise K; a
+    /// product no sum weighs is skipped). From [`Density::Occupied`], the
+    /// factor C of `D = 2 C Cᵀ`:
     ///
     /// ```text
     /// M_Q = B_Q C              one batched gemm; the blocks side by side are M
@@ -881,9 +904,22 @@ impl EriManager {
     /// K  += 2 M Mᵀ             a syrk on CUDA, a gemm on HIP
     /// ```
     ///
-    /// The syrk writes K's lower triangle alone, mirrored on the GPU's
-    /// stream once the pass's batches are done; which of the two is used is
-    /// whichever measured faster on the backend. From [`Density::Dense`]:
+    /// The syrk writes K's lower triangle alone; a sum it went into is
+    /// mirrored on the GPU's stream once the pass's batches are done, every
+    /// other term of it being symmetric; which of the two is used is
+    /// whichever measured faster on the backend. From [`Density::Shared`],
+    /// `D = L Rᵀ + R Lᵀ` with R shared by every such density of the pass,
+    /// `X_Q = B_Q R` once a batch for all of them, and for each:
+    ///
+    /// ```text
+    /// X_Q = B_Q R              one batched gemm, once for every density
+    /// γ_Q = 2 X_Q · L          one gemv: γ_Q = B_Q · D, B_Q symmetric
+    /// J  += Σ_Q γ_Q B_Q        one gemv
+    /// Y_Q = B_Q L              one batched gemm
+    /// K  += Y Xᵀ + X Yᵀ        two gemms over the blocks side by side
+    /// ```
+    ///
+    /// From [`Density::Dense`]:
     ///
     /// ```text
     /// γ_Q = B_Q · D            one gemv
@@ -892,13 +928,14 @@ impl EriManager {
     /// ```
     ///
     /// From D, K costs two `n_aux × n_ao³` products; from C, two
-    /// `n_aux × n_ao² × n_occ` ones, and J comes from the same
-    /// half-transformed B.
+    /// `n_aux × n_ao² × n_occ` ones, and from a left factor of k columns
+    /// three `n_aux × n_ao² × k` ones and its share of the fourth, `B_Q R`;
+    /// J comes from the same half-transformed B.
     ///
     /// # Errors
     /// A launch's, a copy's or the library's failure. `Unsupported`, naming
-    /// `[eri] mem_per_gpu`, for more densities, or sums of several
-    /// fragments, than a pass holds at one row ([`Self::pass_width`]),
+    /// `[eri] mem_per_gpu`, for more densities and sums than a pass holds
+    /// at one row ([`Self::pass_width`]),
     /// before anything is enqueued: [`Self::jk_densities`] asks the same of
     /// a plan.
     ///
@@ -914,6 +951,14 @@ impl EriManager {
     #[debug_requires(
         sums.iter().all(|s| s.j.iter().chain(s.k).any(|&w| w != 0.0)),
         "every sum weighs a J or a K"
+    )]
+    #[debug_requires(
+        d.iter().filter_map(|m| m.right().zip(m.cols())).all(|(r, k)| {
+            d.iter()
+                .find_map(|m| m.right().zip(m.cols()))
+                .is_some_and(|(r0, k0)| r.as_ptr() == r0.as_ptr() && r.len() == r0.len() && k == k0)
+        }),
+        "every left factor of the pass is against the same right factor"
     )]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
@@ -936,33 +981,47 @@ impl EriManager {
             .try_lock()
             .expect("the manager's state is reached under the manager's lock alone");
         let n2 = dims.n_ao * dims.n_ao;
-        // A sum of several fragments is formed in a density's region, so
-        // the layout has a region for each density and each such sum.
-        let regions = d
-            .len()
-            .max(sums.iter().filter(|s| s.lone().is_none()).count());
-        let Some(jk_width) = self.pass_width(dims, regions) else {
+        let Some(jk_width) = self.pass_width(dims, d, sums.len()) else {
             return Err(Error::unsupported(format!(
-                "[eri] mem_per_gpu: a J/K pass of {regions} densities holds no aux batch of one \
-                 row in the ERI buffer; raise it"
+                "[eri] mem_per_gpu: a J/K pass of {} densities into {} sums holds no aux batch \
+                 of one row in the ERI buffer; raise it",
+                d.len(),
+                sums.len()
             )));
         };
-        let layout = jk_layout(dims, regions, jk_width, self.depth);
+        let layout = jk_layout(
+            dims,
+            &PassShape::of(dims.n_ao, d, sums.len()),
+            jk_width,
+            self.depth,
+        );
         let mut gpus = held.all_gpus();
         let n_gpus = gpus.len();
         let shares: Vec<Range<usize>> = (0..n_gpus).map(|g| share(self.n_aux, g, n_gpus)).collect();
+        // A pass's layout follows its densities and sums, so its tenants
+        // can lie where the last call's did, which the GPU's stream may
+        // still read (the last pass's sums on their way to the caller):
+        // every manager stream is forked from its GPU's stream behind that
+        // work before it writes the buffer.
+        for (gpu, st) in gpus.iter().zip(state.iter()) {
+            for fork in &st.ring {
+                fork.fork_from(gpu.stream())?;
+            }
+        }
 
-        // Each density, or its factor, reaches the other GPUs through the
-        // host: a download from gpu0 on the manager's stream after the
-        // caller's work, then one host end uploaded to every other GPU in
-        // one `Pending`.
+        // Each density, or its factor, and the shared right factor reach
+        // the other GPUs through the host: a download from gpu0 on the
+        // manager's stream after the caller's work, then one host end
+        // uploaded to every other GPU in one `Pending`.
         if n_gpus > 1 {
-            state[GPU0].ring[0].fork_from(gpus[GPU0].stream())?;
-            for (i, density) in d.iter().enumerate() {
-                let m = density.matrix();
+            let right = d.iter().find_map(|m| m.right());
+            let copies = (d.iter().zip(layout.d.iter().zip(&layout.h_d)))
+                .map(|(m, (&at, &h_at))| (m.matrix(), at, h_at))
+                .chain(right.map(|r| (r, layout.right, layout.h_right)));
+            for (m, at, h_at) in copies {
                 let (device, host) = (
-                    layout.r.span::<f64>(layout.d[i], m.len()),
-                    layout.p.span::<f64>(layout.h_d[i], m.len()),
+                    layout.r.span::<f64>(at, m.len()),
+                    layout.p.span::<f64>(h_at, m.len()),
                 );
                 broadcast(&mut state, &m, &device, &host)?;
             }
@@ -978,27 +1037,7 @@ impl EriManager {
         } else {
             &[]
         };
-        // Where each sum lies on every GPU once formed: its device and
-        // host regions, and the fragments it is formed of, `None` for one
-        // fragment as it lies. A sum of several goes into a density's
-        // region, free once the contractions are done.
-        let mut formed = 0;
-        let plans: Vec<_> = sums
-            .iter()
-            .map(|s| match s.lone() {
-                Some((false, i)) => (layout.j[i], layout.h_j[i], None),
-                Some((true, i)) => (layout.k[i], layout.h_k[i], None),
-                None => {
-                    let terms: Vec<(f64, usize)> = (s.j.iter().zip(&layout.j))
-                        .chain(s.k.iter().zip(&layout.k))
-                        .filter(|(w, _)| **w != 0.0)
-                        .map(|(&w, &at)| (w, at))
-                        .collect();
-                    formed += 1;
-                    (layout.d[formed - 1], layout.h_d[formed - 1], Some(terms))
-                }
-            })
-            .collect();
+        let weights: Vec<(&[f64], &[f64])> = sums.iter().map(|s| (s.j, s.k)).collect();
         let work: Vec<_> = gpus.iter_mut().zip(state.iter_mut()).zip(&shares).collect();
         let l = &layout;
         // The first pass since B was built fills the resident rows.
@@ -1019,18 +1058,8 @@ impl EriManager {
                 l,
                 source,
                 d,
+                &weights,
             )?;
-            // The sums of several fragments, formed on the GPU's stream
-            // behind its contractions, and the manager's first stream,
-            // which reads them, forked again behind them.
-            for (at, _, terms) in &plans {
-                if let Some(terms) = terms {
-                    form(gpu, st, &l.r, dims.n_ao, *at, l.bd, terms)?;
-                }
-            }
-            if formed > 0 {
-                st.ring[0].fork_from(gpu.stream())?;
-            }
             if timed {
                 stage_wait!(gpu)?;
             }
@@ -1041,10 +1070,8 @@ impl EriManager {
 
         // The reduction onto gpu0: every sum in one call, so the host
         // sum's waits are shared.
-        let mut fragments: Vec<_> = sums
-            .iter_mut()
-            .zip(&plans)
-            .map(|(s, &(at, h_at, _))| {
+        let mut fragments: Vec<_> = (sums.iter_mut().zip(layout.sums.iter().zip(&layout.h_sums)))
+            .map(|(s, (&at, &h_at))| {
                 Fragment::new(layout.r.span(at, n2), layout.p.span(h_at, n2), &mut s.into)
             })
             .collect();
@@ -1138,14 +1165,30 @@ mod tests {
                 let caps = Caps::read(&[0], &[None], None, Backing::Dry).unwrap();
                 let ledger = Ledger::new(caps, Backing::Dry, Vec::from([0]), false);
                 let eri = EriManager::new(d, densities, 2, mem, 0.0, later, &ledger.budget("eri"));
-                let most = EriManager::jk_densities(d, (densities, 2), mem, later, 1);
                 let what = format!("{densities} densities, mem_per_gpu {mem:?}, least {later:?}");
-                assert!(most >= densities, "{what}: {most}");
+                // What a made manager's `pass_width` asks of a pass's shape.
+                let width = |shape: &PassShape| {
+                    let fits = |w| pass_fits(d, shape, w, eri.depth, eri.buffer);
+                    let w = widest(1, eri.jk_width, &fits);
+                    fits(w).then_some(w)
+                };
                 for k in 1..=densities {
-                    assert_eq!(eri.pass_width(d, k), Some(eri.jk_width()), "{what}: {k}");
+                    let shape = PassShape::uniform(d.n_ao, None, k, 2);
+                    assert_eq!(width(&shape), Some(eri.jk_width()), "{what}: {k}");
                 }
-                assert!(eri.pass_width(d, most).is_some(), "{what}: {most}");
-                assert_eq!(eri.pass_width(d, most + 1), None, "{what}: {most} + 1");
+                // D with its J and K apart, and left factors of five columns
+                // (water's occupied) against a shared one, each with a sum.
+                for (factor, each) in [(None, 2), (Some(5), 1)] {
+                    let most =
+                        EriManager::jk_densities(d, (factor, each), (densities, 2), mem, later, 1);
+                    let what = format!("{what}, {factor:?} x {each}");
+                    if factor.is_none() {
+                        assert!(most >= densities, "{what}: {most}");
+                    }
+                    let shape = |k| PassShape::uniform(d.n_ao, factor, k, each);
+                    assert!(width(&shape(most)).is_some(), "{what}: {most}");
+                    assert_eq!(width(&shape(most + 1)), None, "{what}: {most} + 1");
+                }
             }
         }
     }

@@ -6,10 +6,10 @@ use std::ops::Range;
 
 use contracts::debug_requires;
 use fb_core_gpu::budget::{Layout, Span};
-use fb_core_gpu::device::CHOLESKY_TILE;
+use fb_core_gpu::device::{CHOLESKY_TILE, DeviceSlice};
 use fb_integrals_sys::{RECORD_F64_FIELDS, RECORD_I32_FIELDS, shells_len, tables_len};
 
-use super::{AUX_FIELDS, CELL_FIELDS, ClassDim, EriDims};
+use super::{AUX_FIELDS, CELL_FIELDS, ClassDim, Density, EriDims};
 use crate::records::{self, RecordsLayout};
 
 /// One buffer's regions in order: a manager buffer's layout, whose tenants
@@ -88,6 +88,55 @@ pub(crate) fn ring_layout(d: &EriDims, w: usize, depth: usize) -> RingLayout {
     RingLayout { r, p, buffers }
 }
 
+/// What a J/K pass's layout is sized by: each density's matrix, in
+/// doubles, copied to a GPU past gpu0; the most columns a density's
+/// half-transform of an aux row has, `n_ao` from D; the shared right
+/// factor's columns, 0 with none; and the sums.
+pub(crate) struct PassShape {
+    pub(crate) copies: Vec<usize>,
+    pub(crate) cols: usize,
+    pub(crate) shared: usize,
+    pub(crate) sums: usize,
+}
+
+impl PassShape {
+    /// The shape of a pass over `densities` into `sums` sums.
+    pub(crate) fn of(n_ao: usize, densities: &[Density<'_>], sums: usize) -> PassShape {
+        PassShape {
+            copies: densities
+                .iter()
+                .map(|m| DeviceSlice::len(&m.matrix()))
+                .collect(),
+            cols: (densities.iter())
+                .map(|m| m.cols().unwrap_or(n_ao))
+                .max()
+                .unwrap_or(0),
+            shared: (densities.iter())
+                .find_map(|m| m.right().and(m.cols()))
+                .unwrap_or(0),
+            sums,
+        }
+    }
+
+    /// The shape of a pass over `densities` densities, each with `each`
+    /// sums of its own: D with `factor` `None`, else left factors of that
+    /// many columns against a shared right factor.
+    pub(crate) fn uniform(
+        n_ao: usize,
+        factor: Option<usize>,
+        densities: usize,
+        each: usize,
+    ) -> PassShape {
+        let cols = factor.unwrap_or(n_ao);
+        PassShape {
+            copies: std::iter::repeat_n(n_ao * cols, densities).collect(),
+            cols,
+            shared: factor.unwrap_or(0),
+            sums: densities * each,
+        }
+    }
+}
+
 /// The ERI buffer and its staging during a J/K pass, at an aux batch width
 /// of `w` rows and a ring of `depth`.
 pub(crate) struct JkLayout {
@@ -95,26 +144,33 @@ pub(crate) struct JkLayout {
     pub(crate) p: Regions,
     pub(crate) weights: usize,
     pub(crate) d: Vec<usize>,
-    pub(crate) j: Vec<usize>,
-    pub(crate) k: Vec<usize>,
+    pub(crate) right: usize,
+    pub(crate) sums: Vec<usize>,
     pub(crate) bd: usize,
+    pub(crate) x: usize,
     pub(crate) gamma: usize,
     pub(crate) tables: Vec<usize>,
     pub(crate) staging: Vec<usize>,
     pub(crate) squares: Vec<usize>,
     pub(crate) h_d: Vec<usize>,
-    pub(crate) h_j: Vec<usize>,
-    pub(crate) h_k: Vec<usize>,
+    pub(crate) h_right: usize,
+    pub(crate) h_sums: Vec<usize>,
     pub(crate) h_tables: Vec<usize>,
     pub(crate) h_packed: Vec<usize>,
 }
 
-/// The layout, its buffers sized for `densities` densities a pass.
-pub(crate) fn jk_layout(d: &EriDims, densities: usize, w: usize, depth: usize) -> JkLayout {
-    let (n2, n_col) = (d.n_ao * d.n_ao, d.n_col);
+/// The layout of a pass of `shape`: a copy of each density and of the
+/// shared right factor, one matrix a sum, an aux batch's half-transforms
+/// (a density's, and the right factor's), its γ, and the ring.
+pub(crate) fn jk_layout(d: &EriDims, shape: &PassShape, w: usize, depth: usize) -> JkLayout {
+    let (n, n_col) = (d.n_ao, d.n_col);
+    let n2 = n * n;
     let (mut r, mut p) = (Regions::default(), Regions::default());
-    let each =
-        |r: &mut Regions| -> Vec<usize> { (0..densities).map(|_| r.add::<f64>(n2)).collect() };
+    let copies = |r: &mut Regions| -> Vec<usize> {
+        shape.copies.iter().map(|&len| r.add::<f64>(len)).collect()
+    };
+    let sums =
+        |r: &mut Regions| -> Vec<usize> { (0..shape.sums).map(|_| r.add::<f64>(n2)).collect() };
     let ring = |r: &mut Regions, len: usize, of_i32: bool| -> Vec<usize> {
         (0..depth)
             .map(|_| {
@@ -128,17 +184,18 @@ pub(crate) fn jk_layout(d: &EriDims, densities: usize, w: usize, depth: usize) -
     };
     JkLayout {
         weights: r.add::<f64>(n_col),
-        d: each(&mut r),
-        j: each(&mut r),
-        k: each(&mut r),
-        bd: r.add::<f64>(w * n2),
+        d: copies(&mut r),
+        right: r.add::<f64>(n * shape.shared),
+        sums: sums(&mut r),
+        bd: r.add::<f64>(w * n * shape.cols),
+        x: r.add::<f64>(w * n * shape.shared),
         gamma: r.add::<f64>(w),
         tables: ring(&mut r, 2 * n_col, true),
         staging: ring(&mut r, w * n_col, false),
         squares: ring(&mut r, w * n2, false),
-        h_d: each(&mut p),
-        h_j: each(&mut p),
-        h_k: each(&mut p),
+        h_d: copies(&mut p),
+        h_right: p.add::<f64>(n * shape.shared),
+        h_sums: sums(&mut p),
         h_tables: ring(&mut p, 2 * n_col, true),
         h_packed: ring(&mut p, w * n_col, false),
         r,

@@ -34,7 +34,7 @@ use super::fragments::broadcast;
 use super::layout::{
     Regions, ScratchLayout, jk_layout, ring_layout, scratch_layout, share, widest,
 };
-use super::manager::{GpuState, batch_widths};
+use super::manager::{GpuState, batch_widths, sized};
 use super::pass::pair_columns;
 use super::{DEFAULT_MEM_PER_GPU, EriDims, EriManager, GPU0, for_each_pair};
 use crate::records::{BraRecords, class_of};
@@ -491,7 +491,7 @@ impl EriManager {
         let (width, jk_width, _) = batch_widths(d, densities, ring, limit, n_gpus);
         let (pair, jk) = (
             ring_layout(d, width, ring),
-            jk_layout(d, densities, jk_width, ring),
+            jk_layout(d, &sized(d, densities), jk_width, ring),
         );
         let kept: Vec<usize> = d.classes.iter().map(|c| c.n_pair).collect();
         batch_fits(
