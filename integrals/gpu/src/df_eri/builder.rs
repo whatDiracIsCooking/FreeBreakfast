@@ -160,7 +160,7 @@ pub(crate) fn gpu_build(
     clippy::type_complexity,
     reason = "the four fields of `Records` it fills"
 )]
-fn upload_aux<'a>(
+pub(super) fn upload_aux<'a>(
     d: &EriDims,
     aux: &BasisSet,
     s0: &Stream,

@@ -1,0 +1,519 @@
+//! `EriManager::gradient`, the gradient pass on one card over streamed rows
+//! (tier 4), on a skew water (no symmetry to hide a sign) in cc-pVDZ /
+//! cc-pVDZ-JKFIT, unscreened (`schwarz_threshold = 0`), at a fixed
+//! `D = 2 C Cᵀ`, `C` a fixed `n_ao × 5` of mixed sign. Each run is a plan
+//! of two steps on one GPU, as the steps run them: one that builds the
+//! manager's B from the host's metric, and a probe that reads the manager
+//! and calls the pass, or a J/K pass, as a reader does.
+//!
+//! - **Against the energy's difference.** The pass's three-center term
+//!   plus the host's `Σ W d(P|Q)/dR` (`fb_integrals_host`'s
+//!   `metric_gradient`) against a central difference (h = 1e-4 bohr) of
+//!   `E = ½ tr(D J) − ¼ tr(D K)` from `build_jk` at the same D, the
+//!   manager built again at each displaced geometry: within 1e-7
+//!   hartree/bohr, the difference's truncation error `h² E‴ / 6` at an
+//!   O(10) third derivative. Its rounding, about `ε |E| / h`, and the
+//!   analytic side's are far below it. Measured (RTX A6000): 1.6e-9, and
+//!   the fourth-order difference's 2.7e-11, so the bar holds the
+//!   second-order one with room: no truncation to remove.
+//! - **Narrowest and split against widest and fused.** The same pass at
+//!   the narrowest aux batches a limit gives, the least `[eri]
+//!   mem_per_gpu`, whose J/K width of three rows caps the pass's
+//!   ([`EriManager::gradient_width`]): every batch is one aux shell but
+//!   for runs of up to three s shells, many batches of water's 116 rows.
+//!   No limit gives one aux shell a batch: a J/K width of one row leaves
+//!   a buffer that holds no gradient batch of water's widest aux shell. It
+//!   is also split into its Coulomb and exchange terms
+//!   (each three-center term and W apart, summed on the host), against
+//!   the fused pass at the default limit, one batch: within 1e-11, about
+//!   `√N ε` of the kernels' atomic adds into the accumulator over N of
+//!   them and the aux sum's reassociation across batches.
+
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
+)]
+
+use std::sync::Arc;
+
+use fb_basis::BasisSet;
+use fb_core::error_handling::{Result, Status};
+use fb_core::types::Double3;
+use fb_core_gpu::budget::{
+    Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+};
+use fb_core_gpu::device::{part, part_mut, wwr_blas_operation};
+use fb_core_gpu::flow::{
+    Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
+};
+use fb_integrals::df_eri::{Density, EriDims, EriManager, GradientInto, JkSum};
+use fb_integrals_host::df_metric_gradient::metric_gradient;
+use fb_molecule::Molecule;
+use fb_molecule::atom::{Atom, Element};
+
+/// The step of the central difference, bohr.
+const H: f64 = 1e-4;
+/// The bar against the difference, hartree/bohr.
+const BAR: f64 = 1e-7;
+/// The bar of the narrowest and split passes against the widest fused one.
+const SAME_BAR: f64 = 1e-11;
+/// The occupied columns of C.
+const N_OCC: usize = 5;
+
+/// What a plan computes at its geometry.
+#[derive(Clone, Copy, PartialEq)]
+enum Job {
+    /// `½ tr(D J) − ¼ tr(D K)` from one J/K pass.
+    Energy,
+    /// The gradient pass, fused or split.
+    Gradient { split: bool },
+}
+
+/// What every step of a plan reads.
+struct Shared {
+    basis: BasisSet,
+    aux: BasisSet,
+    dims: EriDims,
+    /// The metric (P|Q), square, column-major.
+    metric: Vec<f64>,
+    /// `[eri] mem_per_gpu`, unset the default.
+    mem_per_gpu: Option<u64>,
+    job: Job,
+}
+
+struct Run {
+    ledger: Ledger,
+    locks: Locks,
+    shared: Shared,
+    eri: Slot<Eri>,
+    probe: Slot<ProbeOutput>,
+}
+
+impl Bus for Run {
+    type Shared = Shared;
+    fn shared(&self) -> &Shared {
+        &self.shared
+    }
+    fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+    fn locks(&self) -> &Locks {
+        &self.locks
+    }
+}
+
+/// The manager and the metric it is built from, on the card.
+struct Eri {
+    manager: EriManager,
+    metric: Vec<DeviceBuf<f64>>,
+    staging: Option<PinnedBuf<f64>>,
+}
+
+/// The manager's lock and every GPU's, which a builder and a reader of it
+/// declare.
+fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
+    budget.locks(
+        std::iter::once(LockId::Manager(ManagerId::Eri)).chain((0..budget.gpus()).map(LockId::Gpu)),
+    );
+}
+
+#[derive(Clone, Copy)]
+struct EriS;
+
+impl Step<Run> for EriS {
+    const NAME: &'static str = "eri";
+    const STREAMS: usize = 2;
+    type Output = Eri;
+    type Reads = ();
+
+    fn slot(bus: &Run) -> &Slot<Eri> {
+        &bus.eri
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Eri> {
+        let q = s.dims.n_aux;
+        let manager = EriManager::new(&s.dims, 1, 2, s.mem_per_gpu, 0.0, budget);
+        lock_eri_and_every_gpu(budget);
+        Ok(Eri {
+            manager,
+            metric: vec![budget.device(0, q * q)],
+            staging: Some(budget.pinned(0, q * q)),
+        })
+    }
+
+    fn run(
+        out: &mut Eri,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let mut staging = out.staging.take().expect("the staging is home");
+        staging.copy_from_slice(&s.metric);
+        let up = held.gpu(0).stream().upload(&mut out.metric[0], staging)?;
+        out.staging = Some(up.sync()?);
+        out.manager.build(
+            &s.dims,
+            (&s.basis, &s.aux),
+            &out.metric,
+            held,
+            streams,
+            scratch,
+        )
+    }
+}
+
+/// The probe's buffers and what it leaves on the host.
+struct ProbeOutput {
+    c: DeviceBuf<f64>,
+    d: DeviceBuf<f64>,
+    g: DeviceBuf<f64>,
+    h_c: Option<PinnedBuf<f64>>,
+    h_n2: Option<PinnedBuf<f64>>,
+    pairs: Vec<f64>,
+    /// `½ tr(D J) − ¼ tr(D K)`, for `Job::Energy`.
+    energy: f64,
+    /// The three-center terms and the Ws: fused, the first of each; split,
+    /// Coulomb's then exchange's.
+    three_center: [Vec<f64>; 2],
+    w: [Vec<f64>; 2],
+    jk_width: usize,
+    gradient_width: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Probe;
+
+/// C, a fixed `n × n_occ` of mixed sign.
+fn c_of(n: usize, n_occ: usize) -> Vec<f64> {
+    (0..n * n_occ)
+        .map(|i| ((i * 7919 % 1013) as f64 / 1013.0 - 0.5) * 0.4)
+        .collect()
+}
+
+impl Step<Run> for Probe {
+    const NAME: &'static str = "probe";
+    type Output = ProbeOutput;
+    type Reads = (EriS,);
+
+    fn slot(bus: &Run) -> &Slot<ProbeOutput> {
+        &bus.probe
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<ProbeOutput> {
+        let (n, q, n_atom) = (s.dims.n_ao, s.dims.n_aux, s.basis.natoms() as usize);
+        let (device, pinned) = EriManager::gradient_scratch(&s.dims, n_atom);
+        budget.scratch(0, Kind::Device, device);
+        budget.scratch(0, Kind::Pinned, pinned);
+        lock_eri_and_every_gpu(budget);
+        Ok(ProbeOutput {
+            c: budget.device(0, n * N_OCC),
+            d: budget.device(0, n * n),
+            g: budget.device(0, n * n),
+            h_c: Some(budget.pinned(0, n * N_OCC)),
+            h_n2: Some(budget.pinned(0, n * n)),
+            pairs: vec![0.0; q * N_OCC * N_OCC],
+            energy: 0.0,
+            three_center: [vec![0.0; 3 * n_atom], vec![0.0; 3 * n_atom]],
+            w: [vec![0.0; q * q], vec![0.0; q * q]],
+            jk_width: 0,
+            gradient_width: 0,
+        })
+    }
+
+    fn run(
+        out: &mut ProbeOutput,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let n = s.dims.n_ao;
+        let ni = n as i32;
+        let mut h_c = out.h_c.take().expect("C's staging is home");
+        h_c.copy_from_slice(&c_of(n, N_OCC));
+        let gpu = held.gpu(0);
+        let up = gpu.stream().upload(&mut out.c, h_c)?;
+        out.h_c = Some(up.sync()?);
+        let op_n = wwr_blas_operation::WWR_BLAS_OP_N;
+        let op_t = wwr_blas_operation::WWR_BLAS_OP_T;
+        gpu.gemm(
+            op_n,
+            op_t,
+            ni,
+            ni,
+            N_OCC as i32,
+            2.0,
+            &out.c,
+            ni,
+            &out.c,
+            ni,
+            0.0,
+            &mut out.d,
+            ni,
+        )?;
+        let eri = view.read(EriS);
+        out.jk_width = eri.manager.jk_width();
+        match s.job {
+            Job::Energy => {
+                eri.manager.build_jk(
+                    &s.dims,
+                    &s.basis,
+                    held,
+                    &[Density::Dense(part(&out.d, 0, n * n))],
+                    &mut [JkSum {
+                        j: &[1.0],
+                        k: &[-0.5],
+                        into: part_mut(&mut out.g, 0, n * n),
+                    }],
+                    None,
+                )?;
+                let h = out.h_n2.take().expect("the staging is home");
+                let g = held.gpu(0).stream().download(h, &out.g)?.sync()?;
+                let c = c_of(n, N_OCC);
+                let mut energy = 0.0;
+                for (i, gi) in g.iter().enumerate() {
+                    let (row, col) = (i % n, i / n);
+                    let d: f64 = (0..N_OCC)
+                        .map(|o| 2.0 * c[row + n * o] * c[col + n * o])
+                        .sum();
+                    energy += 0.5 * gi * d;
+                }
+                out.energy = energy;
+                out.h_n2 = Some(g);
+            }
+            Job::Gradient { split } => {
+                let [g_j, g_k] = &mut out.three_center;
+                let [w_j, w_k] = &mut out.w;
+                eri.manager.gradient(
+                    &s.dims,
+                    (&s.basis, &s.aux),
+                    held,
+                    scratch,
+                    part(&out.d, 0, n * n),
+                    &[(part(&out.c, 0, n * N_OCC), N_OCC, -1.0)],
+                    &mut out.pairs,
+                    GradientInto {
+                        three_center: g_j,
+                        w: w_j,
+                        exchange: split.then_some((g_k.as_mut_slice(), w_k.as_mut_slice())),
+                    },
+                )?;
+                out.gradient_width = eri.manager.gradient_width();
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A water with no symmetry, bohr: `fb-integrals-host`'s gradients' own.
+fn water() -> Molecule {
+    let at = |element, [x, y, z]: [f64; 3]| Atom {
+        position: Double3 { x, y, z },
+        element,
+    };
+    Molecule::new(
+        Vec::from([
+            at(Element::O, [0.0, 0.0, 0.0]),
+            at(Element::H, [1.43, 0.21, -1.07]),
+            at(Element::H, [-1.38, 0.35, -1.12]),
+        ]),
+        0,
+        1,
+    )
+}
+
+/// `m` with its atoms at `at`, bohr.
+fn moved(m: &Molecule, at: &[[f64; 3]]) -> Molecule {
+    let atoms = m
+        .atoms()
+        .iter()
+        .zip(at)
+        .map(|(atom, p)| {
+            let mut atom = *atom;
+            atom.position = Double3 {
+                x: p[0],
+                y: p[1],
+                z: p[2],
+            };
+            atom
+        })
+        .collect();
+    Molecule::new(atoms, m.charge(), m.multiplicity())
+}
+
+/// The plan of `job` on `m` at `mem_per_gpu`, run: the probe's output and
+/// the aux basis.
+fn run(m: &Molecule, mem_per_gpu: Option<u64>, job: Job) -> Result<(Found, BasisSet)> {
+    let basis = fb_io_basis::resolve_basis("cc-pvdz")
+        .unwrap()
+        .primitive_normalized()
+        .place(m)
+        .unwrap();
+    let aux = fb_io_basis::resolve_aux_basis("cc-pvdz-jkfit")
+        .unwrap()
+        .primitive_normalized()
+        .place(m)
+        .unwrap();
+    let dims = EriDims::count(&basis, Some(&aux));
+    let q = dims.n_aux;
+    let packed = fb_integrals_host::df_metric::metric(&aux);
+    let mut metric = vec![0.0; q * q];
+    for p in 0..q {
+        for r in 0..=p {
+            let v = packed[p * (p + 1) / 2 + r];
+            metric[p + q * r] = v;
+            metric[r + q * p] = v;
+        }
+    }
+    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
+    let shared = Shared {
+        basis,
+        aux: aux.clone(),
+        dims,
+        metric,
+        mem_per_gpu,
+        job,
+    };
+    let bus = Arc::new(Run {
+        ledger: Ledger::new(caps, Backing::Real, vec![0], false),
+        locks: Locks::new(&[0]),
+        shared,
+        eri: Slot::new(),
+        probe: Slot::new(),
+    });
+    let mut dag = Dag::new();
+    dag.add(EriS).add(Probe);
+    let plan = dag.build(bus).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor)?;
+    plan.execute(&executor)?;
+    let probe = plan.output(Probe);
+    let found = Found {
+        energy: probe.energy,
+        three_center: probe.three_center.clone(),
+        w: probe.w.clone(),
+        jk_width: probe.jk_width,
+        gradient_width: probe.gradient_width,
+    };
+    Ok((found, aux))
+}
+
+/// What a plan left: the probe's results, outside the plan.
+struct Found {
+    energy: f64,
+    three_center: [Vec<f64>; 2],
+    w: [Vec<f64>; 2],
+    jk_width: usize,
+    gradient_width: usize,
+}
+
+/// The two-electron gradient of a gradient run: each term's three-center
+/// part plus the host's metric part, summed over the terms it holds.
+fn gradient(out: &Found, aux: &BasisSet, split: bool) -> Vec<f64> {
+    let terms = if split { 2 } else { 1 };
+    let mut g = vec![0.0; out.three_center[0].len()];
+    for t in 0..terms {
+        let metric = metric_gradient(aux, &out.w[t]);
+        for (i, v) in g.iter_mut().enumerate() {
+            *v += out.three_center[t][i] + metric[i];
+        }
+    }
+    g
+}
+
+/// The largest difference of `a` from `b`.
+fn worst(a: &[f64], b: &[f64]) -> f64 {
+    assert!(a.iter().all(|v| v.is_finite()), "not finite: {a:?}");
+    a.iter().zip(b).fold(0.0, |m, (x, y)| m.max((x - y).abs()))
+}
+
+/// The pass's gradient against the central difference of the energy
+/// from `build_jk`, within 1e-7 hartree/bohr.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_pass_matches_the_energys_difference_on_a_skew_water() {
+    let m = water();
+    let (out, aux) = run(&m, None, Job::Gradient { split: false }).unwrap();
+    let got = gradient(&out, &aux, false);
+    let at: Vec<[f64; 3]> = m
+        .atoms()
+        .iter()
+        .map(|a| [a.position.x, a.position.y, a.position.z])
+        .collect();
+    let mut want = Vec::new();
+    for a in 0..at.len() {
+        for k in 0..3 {
+            let energy = |by: f64| {
+                let mut at = at.clone();
+                at[a][k] += by;
+                run(&moved(&m, &at), None, Job::Energy).unwrap().0.energy
+            };
+            want.push((energy(H) - energy(-H)) / (2.0 * H));
+        }
+    }
+    let largest = got.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let off = worst(&got, &want);
+    println!("max |g| = {largest:.3e}; max |analytic - difference| = {off:.2e}");
+    assert!(largest > 1e-2, "the gradient is not empty: {got:?}");
+    assert!(off <= BAR, "{got:?} against {want:?}");
+}
+
+/// The pass at the narrowest batches the ERI buffer admits, and split into
+/// its two terms there and at the widest, against the widest fused pass,
+/// within 1e-11.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn narrowest_and_split_passes_agree_with_the_widest_fused_one() {
+    let m = water();
+    let (wide, aux) = run(&m, None, Job::Gradient { split: false }).unwrap();
+    let n_aux = aux.nao_sphe() as usize;
+    assert_eq!(wide.gradient_width, n_aux, "the widest pass is one batch");
+    let fused = gradient(&wide, &aux, false);
+    let basis = fb_io_basis::resolve_basis("cc-pvdz")
+        .unwrap()
+        .primitive_normalized()
+        .place(&m)
+        .unwrap();
+    // The least limit: a J/K width of a few rows, which caps the pass's.
+    let least = EriManager::least_mem_per_gpu(&EriDims::count(&basis, Some(&aux)), 1, 2);
+    let widest_shell = aux
+        .shells()
+        .iter()
+        .map(|s| 2 * s.angular_momentum() as usize + 1)
+        .max()
+        .unwrap();
+    for (what, mem, split) in [
+        ("narrowest", Some(least), false),
+        ("split", None, true),
+        ("narrowest split", Some(least), true),
+    ] {
+        let (out, _) = run(&m, mem, Job::Gradient { split }).unwrap();
+        println!(
+            "{what}: mem_per_gpu {mem:?}, aux batches of at most {} rows of {n_aux} (J/K {}, \
+             widest aux shell {widest_shell})",
+            out.gradient_width, out.jk_width
+        );
+        if mem.is_some() {
+            assert!(
+                out.gradient_width <= 3 && out.gradient_width < widest_shell,
+                "{what}: batches of one aux shell, or a run of s shells"
+            );
+        }
+        let got = gradient(&out, &aux, split);
+        let off = worst(&got, &fused);
+        println!("{what}: max |against widest fused| = {off:.2e}");
+        assert!(off <= SAME_BAR, "{what}: {got:?} against {fused:?}");
+    }
+}
