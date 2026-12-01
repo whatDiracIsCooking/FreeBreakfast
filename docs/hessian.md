@@ -6,24 +6,21 @@ The analytic nuclear Hessian of a closed-shell density-fitted RHF,
 and its derivation is Part I of [`hessian/hessian.tex`](hessian/hessian.tex)
 ("the notes" below; an equation is cited by the notes' label). This page
 is its design: the decisions it rests on, its equations, what it holds,
-and "The Hessian's landing", where each piece is built and in what order.
-
-**Everything here is (planned).** The workspace has none of it yet beyond
-`experimental/one_electron_hessians`. Each answer below is the page's;
-the issue that builds a piece may change it and says why
-([`design.md`](design.md), "Where a design lives"). As each piece lands,
-its answer moves into the artefact it belongs in, and this page keeps
-only what spans the pieces, as [`gradient.md`](gradient.md) does.
+"The Hessian's landing", where each piece was built, and what a run of
+it measured. Each piece's own answers live in the artefact they belong
+in, its doc comment, its contract or its test ([`design.md`](design.md),
+"Where a design lives"), and this page keeps only what spans the pieces,
+as [`gradient.md`](gradient.md) does.
 
 ## The decisions
 
 | Question | Decision | Why |
 |---|---|---|
-| How a centre of (mn\|P) is differentiated at second order | Each centre by its own rule, as the gradient's: the orbital centres by the Cartesian rule, the aux centre by the Hermite shift. No centre is inferred from the others | The aux function's one-centre expansion does not depend on its centre, so its derivative only raises the Hermite integral's index: the tower is read two up (L + 2, 14 at (ff\|i)) and no aux table at l = 8 is needed. FelizJueves's `d2eri3` and `d2metric` are already built this way (`tools/emit/df_hessian_kernels.py`), and the translational sum rule stays a check of the kernels |
+| How a centre of (mn\|P) is differentiated at second order | Each centre by its own rule, as the gradient's: the orbital centres by the Cartesian rule, the aux centre by the Hermite shift. No centre is inferred from the others | The aux function's one-centre expansion does not depend on its centre, so its derivative only raises the Hermite integral's index: the tower is read two up (L + 2, 14 at (ff\|i)) and no aux table at l = 8 is needed. FelizJueves's `ssd2eri3` and `ssxeri3` are built this way ("The kernels"), and the translational sum rule stays a check of the kernels |
 | How the CPHF gets its J/K builds | `EriManager::build_jk` takes as many densities as its buffer holds, each a left factor against one shared right factor | One pass over B then serves a whole batch of coordinates, where a pass per density streams B 3 n_atom times a sweep. The same call serves polarizabilities |
-| Prototype first, or land directly | Land directly, from this page | The C++ module is the prototype: its algorithm, memory plan, references and measured bars are fixed. The host second derivatives have their own prototype already |
-| Where the finite-difference reference lives | In a device test: a central difference of the analytic gradient | A calculation that reruns the SCF and gradient 6 n_atom times is a nested rerun, which the step model does not have and the analytic Hessian does not need |
-| Scope | The Hessian and its harmonic frequencies, closed-shell | Frequencies are a mass-weighting and one `3 n_atom` eigensolve. IR intensities need dipole derivative integrals `fb-integrals-host` does not carry, and follow in their own issue from the same U |
+| Prototype first, or land directly | Landed directly, from this page | The C++ module is the prototype: its algorithm, memory plan, references and measured bars are fixed. The host second derivatives had their own prototype already |
+| Where the finite-difference reference lives | In a device test, `steps/tests/hessian_device.rs`: a central difference of the analytic gradient | A calculation that reruns the SCF and gradient 6 n_atom times is a nested rerun, which the step model does not have and the analytic Hessian does not need |
+| Scope | The Hessian and its harmonic frequencies, closed-shell | Frequencies are a mass-weighting and one `3 n_atom` eigensolve. IR intensities need dipole derivative integrals `fb-integrals-host` does not carry, and follow from the same U (#2183) |
 
 The first row differs from what was proposed before this page was
 written (translational invariance on the aux centre): that proposal
@@ -180,11 +177,17 @@ A preconditioned conjugate gradient from U = 0, every column of a batch
 in lockstep, the preconditioner `(ε_a − ε_i)⁻¹`. Each sweep applies M
 once to the columns still above the tolerance, through one `build_jk`
 over their densities, and leaves the stopped columns as they are. The
-stopping rule is an absolute tolerance on each column's residual norm,
-with the true residual from one more product at the end. The loop reads
-its turn's scalars (the residual norms and the p·Mp) through one joined
-download, as the SCF's loop does ([`gpu_layer.md`](gpu_layer.md), "The
-runtime").
+stopping rule is an absolute tolerance on each column's recurrence
+residual norm; the true residual from one more product at the end is
+returned and written (`hessian.json`'s `cphf`), not enforced, as in the
+C++ tree. The host decides twice a sweep, as the C++ loop did: α needs
+p·Mp before x and r move, and β the new r·s before the next direction.
+Each decision is a turn's one joined read after that turn's last
+enqueue, as the SCF's loop reads ([`gpu_layer.md`](gpu_layer.md), "The
+runtime"). One read a sweep is the Chronopoulos–Gear form, which needs a
+fifth `n_vir n_occ × 3 s` vector for Mp beside "What it holds"' four,
+so it is not taken. The solver's vectors are carved from gpu0's step
+scratch once a run, and every batch is solved in them.
 
 All `3 n_atom` coordinates are solved. Taking one atom's responses as
 minus the others' would save three columns and make the sum rule over the
@@ -258,7 +261,7 @@ refuses it. An optional `[hessian]` table:
 | Key | Default | Meaning |
 |---|---|---|
 | `terms` | `false` | Write the five terms beside their sum, with Coulomb and exchange apart. It turns on `[gradient] terms`, whose split W the explicit part then reads |
-| `tolerance` | `1e-10` | The CPHF's absolute tolerance on each column's residual norm |
+| `tolerance` | `1e-10` | The CPHF's absolute tolerance on each column's residual norm; above 0 |
 | `max_iterations` | `100` | The most sweeps a batch takes; a column still above the tolerance fails the run, naming the step |
 
 `[scf]`, `[eri]` and `[gradient]` keep their defaults.
@@ -278,17 +281,22 @@ scf ─┬─ one_electron_gradient ─┐
 ```
 
 - **`one_electron_hessian`**, a host step with no lock: the four
-  one-electron terms' second derivatives and V_nn's, on the host pool.
+  one-electron terms' second derivatives and V_nn's, on the host pool,
+  through `fb-integrals-host`'s `overlap_hessian`, `kinetic_hessian` and
+  `potential_en_hessian` and `fb_basis::molecule`'s
+  `nuclear_repulsion_hessian`, beside its gradient.
 - **`df_hessian`**, on every GPU under the manager's lock: the explicit
   pass and the cross terms. It reads `df_gradient`'s pairs and W, and
   leaves the three-center and cross-term parts of E_J^xy and E_x^xy on
   the host.
 - **`hessian_response`**, on every GPU under the manager's lock: the
+  MO stacks inside the run's one derivative J/K call, then the
   right-hand sides a batch of atoms at a time, the CPHF, and the closing
   products. Its `Output` is `H_resp`, U on the host heap, each column's
-  residual and the sweep count. U is an `Output` because the dipole
-  derivative will read it.
-- **`hessian`**, on gpu0: `Σ W d²(P|Q)` in the host pool at each W, the
+  true residual, the most sweeps a batch took, the J/K passes and the
+  atoms a batch. U is an `Output` because the dipole derivative will read
+  it.
+- **`hessian`**, on gpu0 under its lock: `Σ W d²(P|Q)` in the host pool at each W, the
   five terms, their sum, its asymmetry and its symmetrized form; then
   the harmonic analysis, whose one `3 n_atom` eigensolve is gpu0's.
 
@@ -297,30 +305,58 @@ scf ─┬─ one_electron_gradient ─┐
 In `fb-integrals`, `integrals/gpu/src/df_eri/`:
 
 - **`build_jk` over many densities.** The contract that a manager is
-  built for at most two densities goes. A pass takes any number its
+  built for at most two densities is gone. A pass takes any number its
   buffer holds, with the aux width the widest that fits beside them, and
-  a new `Density` variant: a left factor of `n_occ` columns against a
-  right factor the pass's densities share. `EriManager` gains the
-  plan's question, how many such densities fit at a width of one aux
-  shell, as `gradient_fits` is the gradient's.
-- **`EriManager::hessian`**, the explicit pass and the cross terms. The
-  gradient pass's second pass is split so that the Γ of a batch feeds
-  either kernel; `gradient.rs` keeps the gradient's launch and
-  `hessian.rs` holds the second-derivative launch and the walk.
-- **`EriManager::jk_derivative`**, J^(x) and K^(x) for a batch of atoms.
+  the `Density::Shared` variant: a left factor against a right factor
+  the pass's densities share. Each density's J and K are added straight
+  into every sum that weighs them, so a GPU holds one `n_ao²` matrix a
+  sum. A pass forks every manager stream from its GPU's stream at its
+  start, since its layout depends on its densities and the next gather
+  could otherwise overwrite sums not yet saved. The plan's question, how
+  many such densities fit at a width of one aux row, is
+  `EriManager::jk_densities`, as `gradient_fits` is the gradient's.
+- **`EriManager::hessian`**, the explicit pass and the cross terms
+  (`df_eri/hessian.rs`), the cross terms' least buffer
+  `EriManager::hessian_least` and its scratch
+  `EriManager::hessian_scratch`. The gradient pass's second pass is
+  shared, so that the Γ of a batch feeds either kernel: the
+  `ssd2eri3` launch is a match arm beside `ssgeri3`'s in `gradient.rs`'s
+  batch launch, since both take the same cells and Γ, and `hessian.rs`
+  holds the call, its scratch and the walk. `HessianInto::gradient`
+  runs `ssgeri3` at the same Γ beside it, the gradient at fixed Γ whose
+  difference the explicit term is.
+- **`EriManager::jk_derivative`**, J^(x) and K^(x) for a run of atoms
+  (`df_eri/jk_derivative.rs`), with its least buffer
+  `EriManager::jk_derivative_least` and `jk_derivative_fits`.
 
 ### The kernels
 
 | Kernel | What it does | Status |
 |---|---|---|
-| `ssd2eri3<la, lb, lP>`, `la <= lb <= 3`, `lP <= 6`, 70 classes | `Σ Γ d²(mn\|P)` at a spherical Γ, one cell a warp, into the `(3 n_atom)²` accumulator | FelizJueves's `ssd2eri3_` (FelizJueves#760); its acceptance is FelizJueves#761 |
-| The uncontracted first derivative, `(∇_k m n\|P)` for one aux atom's rows | The blocks the cross terms and the derivative J/K read | FelizJueves's `ssxeri3_`, writing spherical blocks (FelizJueves#760); its acceptance is FelizJueves#762 |
-| `d²(P\|Q)` and `d(P\|Q)` | The metric's derivatives | Host, not a kernel: `fb-integrals-host` |
+| `ssd2eri3<la, lb, lP>`, `la <= lb <= 3`, `lP <= 6`, 70 classes | `Σ Γ d²(mn\|P)` at a spherical Γ, one cell a warp, into the `(3 n_atom)²` accumulator | Built (#2151): FelizJueves's `ssd2eri3_` (FelizJueves#761), emitted by `tools/emit/df_hessian_kernels.py` into `integrals/kernels/eri/density_fitting/hessian/kernels/`, launched by `fb_three_center_hessian_class` |
+| The uncontracted first derivative `ssxeri3<la, lb, lP>`, `(∇_k m n\|P)` for one aux atom's rows, the same 70 classes | The blocks the cross terms and the derivative J/K read | Built (#2152): FelizJueves's `ssxeri3_`, writing spherical blocks (FelizJueves#763), emitted beside `ssgeri3` by `tools/emit/df_gradient_kernels.py`, whose classes and directory it shares, launched by `fb_three_center_derivative_class` |
+| `d²(P\|Q)` and `d(P\|Q)` | The metric's derivatives | Host, not a kernel: `fb-integrals-host`'s `df_metric_hessian` |
 
 Both ladders are emitted in the low-stack forms `tools/emit/lowstack.py`
-picks, and their compile times are measured with
-`devtools/kernel-compile-watchdog.sh` before the classes are committed.
-Each `.cu` goes through `devtools/cross-backend-check.sh`.
+picks, and their compile times were measured with
+`devtools/kernel-compile-watchdog.sh` before the classes were committed:
+`ssd2eri3`'s 70 in 565 s on CUDA, the slowest 15.7 s; `ssxeri3`'s in
+194 s on HIP. Each `.cu` went through `devtools/cross-backend-check.sh`.
+
+The spherical families' CSR tables are in global memory (`__device__
+const`), not `__constant__` (FelizJueves#766): `ssgeri3`, `ssxeri3` and
+`ssd2eri3` hold about 94 KB of tables together, past the one 64 KiB
+constant bank the kernel library's single CUDA device link shares. The
+global form of one `ssgeri3` class took 1.027× as long on the RTX 3080
+(FelizJueves#767).
+
+**Stack at f**, read off the built library (sm_86): every (ff|lP) class
+of `ssd2eri3` holds its stack within `lowstack.py`'s 8,192 B target in
+its spanning-windows form (3,008 to 5,104 B, with 15 to 21 KB of shared
+memory). Six (d·|·) classes over the target in their compact form reach
+12,496 B at (df|d), the size of `ssgeri3⟨3,3,6⟩`'s 11,920 B; the kernel
+stack is not budgeted, and the device margin absorbs it
+([`memory.md`](memory.md), "Caps and margins").
 
 ### Frequencies
 
@@ -340,7 +376,8 @@ symmetric, in the xyz file's atom order; and `hessian.json`:
 - `asymmetry`, the largest |H − Hᵀ| of the terms' sum, which symmetrizing
   discards;
 - `sum_rule`, the largest |Σ_A H[3 A + k][y]|;
-- `cphf`: the sweep count and the largest column residual;
+- `cphf`: `sweeps`, the most a batch took; `passes`, the response's J/K
+  passes; `residual`, the largest column's true residual;
 - `frequencies`, in cm⁻¹, and `gradient_max_abs`;
 - under `terms = true`, `terms`: `one_electron`, `nuclear_repulsion`,
   `coulomb`, `exchange`, `response`, the split of PySCF's
@@ -368,36 +405,75 @@ cc-pVDZ-JKFIT, and the water in cc-pVTZ / cc-pVTZ-JKFIT.
 | Forced batches (one atom a batch, three densities a pass), a ring of one, two GPUs, each against the plain run | 1e-10 of max \|H\| | the order of the sums | 1.4e-12 |
 | Water's frequencies at its DF-RHF minimum against PySCF's | 1e-3 cm⁻¹ | the Hessian's 1e-7 through the mass-weighting | 4.3e-6 |
 
-### Where the code goes, and in what order
+### Where the code went
 
-Pieces on one row of the same wave do not depend on each other.
-
-| Wave | Piece | Where |
-|---|---|---|
-| 1 | d²S, d²T, d²V, d²(P\|Q) contracted, and V_nn's second derivative; `per_atom`'s accumulator generalised past `3 n_atom` | `fb-integrals-host`, a module each; the nuclear term in `fb-basis` beside the gradient's |
-| 1 | S^x, T^x, V^x as matrices for a batch of atoms; M¹ | `fb-integrals-host` |
-| 1 | `build_jk` over many densities, with the shared-factor `Density` | `fb-integrals`, `df_eri/manager.rs` and `pass.rs` |
-| 1 | `ssd2eri3` and the uncontracted first-derivative kernel, emitted, committed, and each with its C entry point and safe binding | FelizJueves; `tools/emit/df_hessian_kernels.py`; `integrals/kernels/`; `fb-integrals-sys` |
-| 2 | The lockstep PCG, against PySCF's `solve_mo1` | `fb-steps`, `steps/src/steps/pcg.rs`, private beside `diis.rs` |
-| 2 | `one_electron_hessian` | `fb-steps` |
-| 2 | `EriManager::hessian`: the explicit pass, then the cross terms | `fb-integrals`, `df_eri/hessian.rs` |
-| 2 | `EriManager::jk_derivative` | `fb-integrals`, `df_eri/` |
-| 3 | `df_hessian`; `hessian_response` | `fb-steps`, `steps/src/steps/hessian.rs` |
-| 4 | `hessian`, the config, the products, the example; the masses and the harmonic analysis | `fb-steps`, `bus.rs`, `examples/hessian.toml`; `fb-core` |
-| 5 | The measured table: water to gly10, on one card and on every card | This page |
+| Piece | Where |
+|---|---|
+| d²S, d²T, d²V and d²(P\|Q) contracted, each from a spherical M, on the crate's pool, by translational invariance over the bra-bra block (each task writes its own atom's rows, so `per_atom` is not generalised) | `fb-integrals-host`, `s_overlap_hessian.rs`, `t_kinetic_hessian.rs`, `v_potential_en_hessian.rs`, `df_metric_hessian.rs` (#2144, #2145); its cases `integrals/host/tests/one_electron_hessian.rs` and `metric_hessian.rs` |
+| V_nn's second derivative, beside its gradient, which moved there from `one_electron_gradient` | `fb-basis`, `basis/src/molecule.rs` (#2144) |
+| S^x, T^x, V^x as matrices for a run of atoms; M¹ | `fb-integrals-host`, `one_electron_derivative.rs` and `df_metric_hessian.rs` (#2146, #2145) |
+| `build_jk` over many densities, and `Density::Shared` | `fb-integrals`, `df_eri/manager.rs`, `pass.rs` and `layout.rs` (#2147, #2150); its cases `steps/tests/jk_many_device.rs` |
+| `ssd2eri3` and `ssxeri3`, emitted, committed, each with its C entry point and safe binding | FelizJueves; `tools/emit/df_hessian_kernels.py` and `df_gradient_kernels.py`; `integrals/kernels/`; `fb-integrals-sys` (#2151, #2152); its cases `integrals/gpu/tests/three_center_hessian.rs` and `three_center_derivative.rs` |
+| The lockstep PCG, carved once a run and solving batch after batch | `fb-steps`, `steps/src/steps/pcg.rs`, private beside `diis.rs` (#2148) |
+| `one_electron_hessian` | `fb-steps`, `steps/src/steps/one_electron_hessian.rs` (#2153); its case `steps/tests/one_electron_hessian_device.rs` |
+| `EriManager::hessian`: the explicit pass, then the cross terms | `fb-integrals`, `df_eri/hessian.rs`, the launch in `df_eri/gradient.rs` (#2154, #2156); its cases `steps/tests/df_hessian_device.rs` |
+| `EriManager::jk_derivative` | `fb-integrals`, `df_eri/jk_derivative.rs` (#2155); its cases `steps/tests/jk_derivative_device.rs` |
+| `hessian_response` | `fb-steps`, `steps/src/steps/hessian_response.rs` (#2157); its cases `steps/tests/hessian_response_device.rs` |
+| The manager's calls across every GPU | `fb-integrals`, `df_eri/` (#2159) |
+| `df_hessian` and `hessian`, the config, the products, the example; the masses and the harmonic analysis | `fb-steps`, `steps/src/steps/hessian.rs`, `harmonic.rs`, `bus.rs`, `examples/hessian.toml`; `fb-core`, `ISOTOPE_MASSES` (#2149, #2158); its cases `steps/tests/hessian_device.rs` and `steps/tests/examples.rs` |
+| The Hessian against a difference of the gradient, and water's frequencies | `steps/tests/hessian_device.rs` (#2160) |
 
 `experimental/one_electron_hessians` keeps its dipole and quadrupole
 Hessians and stays, as `one_electron_gradients` did.
 
+### What a run measured
+
+`calculation = "hessian"` in cc-pVDZ / cc-pVDZ-JKFIT, the CUDA release
+binary at ccba2d27 (built at 50769a40, whose sources it shares), one
+run a row on 2026-12-01, with `[eri]`, `[scf]` and `[hessian]` at their
+defaults and `[resources]` at `host_task_threads = 4` and
+`host_compute_threads = 4`. The card is one RTX 3080 (sm_86, 10 GB),
+`devices = [0]`. That one card is also every visible card here: this
+box has one CUDA card, so the one-card and every-card runs are the
+same run. Times are each step's run from `timing.json`. The atom batch,
+sweeps and passes are `hessian_response`'s report line and
+`hessian.json`'s `cphf`. A pass holds `3 s` densities, s the atom batch,
+fewer as columns stop. `one_electron_hessian` runs on the host beside the
+device steps, and `hessian_response` holds the manager's lock between
+the SCF and `df_gradient`. Water is `examples/water.xyz` and benzene is
+`tests/data/benzene.xyz`. The glycine chains are
+`tests/data/gly5.xyz` and `gly10.xyz`.
+
+| Molecule | nao / naux / nocc | SCF | `df_gradient` + `gradient` | `one_electron_hessian` | `df_hessian` | `hessian_response` | `hessian` | Atom batch, densities a pass | CPHF sweeps / passes | Process wall |
+|---|---|---|---|---|---|---|---|---|---|---|
+| water (3 atoms) | 24 / 116 / 5 | 0.027 s | 0.064 s | 0.004 s | 0.18 s | 0.22 s | 0.001 s | 3 atoms, 9 | 13 / 15 | 0.9 s |
+| benzene (12 atoms) | 114 / 558 / 21 | 0.16 s | 0.098 s | 0.13 s | 1.39 s | 4.04 s | 0.004 s | 12 atoms, 36 | 18 / 20 | 6.3 s |
+| gly5 (38 atoms) | 379 / 1861 / 80 | 6.8 s | 1.8 s | | | not done in 1500 s | | | | killed at 1500 s |
+| gly10 (73 atoms) | 734 / 3606 / 155 | | | | | not run | | | | |
+
+gly5 did not finish within the run's 1500 s cap. The figures in its
+row are from the same chain at `calculation = "gradient"`, 11.1 s
+whole. The capped run's log is empty: the logger flushes at exit, and
+the cap's SIGTERM skips that. A second gly5 run was profiled with
+`nsys` over the 90 s from 25 s in, past the SCF. The card was busy
+85.6 s of it. FP64 DGEMMs took 81.7 s of that, and `ssxeri3` took
+3.6 s. No `ssgeri3`, `ssd2eri3` or J/K-pass kernel ran. So the time was
+`hessian_response`'s derivative J/K walk over the aux atoms, at about
+5 s an aux atom, on a card whose FP64 rate is 1/64 of its FP32. gly10
+was not started (#2185).
+
 ## Open
 
-- **The spherical kernel forms** are the one dependency outside this
-  tree. If their acceptance is slow to arrive, wave 1's other three rows
-  and all of the response part do not wait for it.
-- **Stack at f.** A second derivative reads Hermite expansions two above
-  the class. Whether every (ff|lP) class holds its stack in a low-stack
-  form is measured, not assumed.
-- **The response pass's width.** k densities narrow the aux batch within
-  a fixed buffer. Where the best trade lies is timed at molecule scale
-  once the pass exists; until then k is one atom batch's `3 s`, the batch
-  the widest whose k fit at one aux row, and three at the least.
+- **The wall time at molecule scale** (#2185). gly5 did not finish in
+  1500 s on the RTX 3080, bound by FP64 GEMMs in `hessian_response`'s
+  derivative J/K walk ("What a run measured"). Its rows and gly10's
+  wait for that.
+- **The response pass's width** (#2182). k densities narrow the aux
+  batch within a fixed buffer, and where the best trade lies is not yet
+  timed; k is one atom batch's `3 s`, the batch the widest whose k fit
+  at one aux row, and three at the least.
+- **The derivative J/K's walk on every GPU** (#2184). Its sums over B's
+  rows span the GPUs; its walk over the aux atoms stays on gpu0, and is
+  dealt only if it bounds a run on several devices.
+- **IR intensities** (#2183), from U and the dipole derivative
+  integrals.

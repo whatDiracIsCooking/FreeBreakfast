@@ -19,12 +19,13 @@ answer live in six documents of their own, cited rather than restated:
 | [`rules.md`](rules.md) | The register: every rule these documents state, where it is stated, and what checks it, or that nothing does |
 
 One feature's design spans a milestone of issues and has a page of its
-own while it lands: [`gradient.md`](gradient.md), the DF-RHF gradient,
+own, kept after it lands for what spans its pieces: [`gradient.md`](gradient.md), the DF-RHF gradient,
 its equations and passes, the screen, which centre of (mn|P) is
 derived, the prototype's measurements, and "The gradient's landing",
 where each piece is built; and [`hessian.md`](hessian.md), the DF-RHF
 Hessian and its harmonic frequencies, its equations, passes and solver,
-what it holds, and "The Hessian's landing".
+what it holds, and "The Hessian's landing", where each piece was built
+and what a run of it measured.
 
 A new feature is a step, or part of one
 ([`programming_model.md`](programming_model.md), "Steps on rustflow"), and
