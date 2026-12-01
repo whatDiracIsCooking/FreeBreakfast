@@ -272,3 +272,25 @@ impl Drop for Scope {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::current;
+    use crate::device::Range;
+
+    /// A scope on a thread with no step context (a test's own) records
+    /// nothing, and its range still pushes and pops, with the `tx` feature
+    /// or without it (`docs/diagnostics.md`, "Scopes").
+    #[test]
+    fn a_scope_with_no_step_context_records_nothing_and_still_pushes_its_range() {
+        assert!(current().is_none(), "a test's thread has no step context");
+        assert_eq!(Range::depth(), 0);
+        {
+            let scope = crate::scope!("no context");
+            assert_eq!(Range::depth(), 1, "the scope pushed its range");
+            assert!(scope.record.is_none(), "the scope recorded somewhere");
+        }
+        assert_eq!(Range::depth(), 0, "the scope's range popped");
+        assert!(current().is_none(), "the scope made a step context");
+    }
+}
