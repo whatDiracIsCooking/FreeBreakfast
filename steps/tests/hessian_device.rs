@@ -47,6 +47,39 @@
 //! Beside them, what the run writes holds the frequencies of every
 //! internal mode, `3 n_atom − 6`, whatever the gradient (here not
 //! stationary).
+//!
+//! **Against the tree itself and at a minimum** (`docs/hessian.md`, "The
+//! bars"), each by one run:
+//!
+//! - **The skew water's Hessian against a central difference of
+//!   `calculation = "gradient"` within 1e-5 hartree/bohr²**, at h = 1e-3
+//!   bohr, each of the 18 displaced gradients a full SCF at the same
+//!   tolerances, run here: the step model has no nested rerun. The
+//!   difference's truncation is `h²/6` times the gradient's third
+//!   derivative, the energy's fourth, along the coordinate: water's
+//!   largest is its O–H stretch's, `14 D a⁴` of a Morse curve at D ≈ 0.2
+//!   Eh and a ≈ 1.2 bohr⁻¹, about 6 hartree/bohr⁴, and the bar allows ten
+//!   times that, 60, for the cross derivatives the Morse curve does not
+//!   see: `1e-6 / 6 · 60 = 1e-5`. Each gradient moves at first order in its
+//!   SCF's commutator, 1e-10, through derivative integrals of a few
+//!   hartree/bohr, so the difference carries a few 1e-10 over `2h`, about
+//!   1e-7, far under it. A slow case (`docs/testing.md`, "Slow cases"):
+//!   nineteen calculations; `the_skew_water_in_cc_pvdz_matches_pyscf` is
+//!   its family's representative.
+//! - **Water's frequencies at its DF-RHF/cc-pVDZ minimum within 1e-3
+//!   cm⁻¹ of PySCF's** (`data/frequencies.json`, `thermo.harmonic_analysis`
+//!   at `COMMON_ISOTOPE_MASSES`): the Hessian's 1e-7 hartree/bohr² against
+//!   PySCF's, through the mass-weighting `1 / m_H ≈ 1 Da⁻¹` onto a mode
+//!   carried by the hydrogens, moves an eigenvalue λ by about 1e-7, and
+//!   the wavenumber ν by `ν δλ / 2λ`: at the bend, 1776 cm⁻¹ and λ ≈ 0.12
+//!   hartree/(bohr² Da), 7e-4 cm⁻¹, the stretches less; the two codes'
+//!   CODATA years move ν by 1e-8 of itself, 4e-5. **The six rigid motions'
+//!   eigenvalues of the mass-weighted Hessian under 1e-6 of the bend's**,
+//!   about 1.2e-7 hartree/(bohr² Da): zero at a stationary point in exact
+//!   arithmetic, the translations' left by the sum rule, 1e-8, and the
+//!   rotations' by the gradient, this tree's within 1e-8 of PySCF's
+//!   minimum, over a hydrogen's distance from the centre, about 1.8 bohr,
+//!   and its mass, each a few 1e-8 at most.
 
 #![allow(
     clippy::disallowed_macros,
@@ -55,13 +88,15 @@
 
 mod common;
 
+use fb_basis::molecule::atom::Element;
+use fb_core::constants::{ELECTRON_MASSES_PER_DALTON, WAVENUMBERS_PER_HARTREE};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{
-    Calculation, EriManager, EriStep, GradientTable, HessianResponseStep, HessianStep,
-    HessianTable, MainBus, ScfStep, run,
+    Calculation, Config, EriManager, EriStep, GradientStep, GradientTable, HessianResponseStep,
+    HessianStep, HessianTable, MainBus, ScfStep, run,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use common::{fast_tests, max_abs, max_abs_difference};
 
@@ -74,6 +109,14 @@ const SUM_RULE_BAR: f64 = 1e-8;
 /// The bar of two GPUs and forced batches against the plain one-GPU run, of
 /// its largest element.
 const SAME_BAR: f64 = 1e-10;
+/// The central difference's step, bohr.
+const STEP: f64 = 1e-3;
+/// The bar of the Hessian against the central difference, hartree/bohr².
+const DIFFERENCE_BAR: f64 = 1e-5;
+/// The bar on each frequency against PySCF's, cm⁻¹.
+const FREQUENCY_BAR: f64 = 1e-3;
+/// The bar on each rigid motion's mass-weighted eigenvalue, of the bend's.
+const RIGID_BAR: f64 = 1e-6;
 
 /// The case `name` of `data/hessian.json`.
 fn case(name: &str) -> Value {
@@ -102,7 +145,7 @@ struct Found {
     terms: Vec<(&'static str, Vec<f64>)>,
     asymmetry: f64,
     sum_rule: f64,
-    frequencies: usize,
+    frequencies: Vec<f64>,
     de: f64,
 }
 
@@ -132,18 +175,15 @@ fn hessian_on(
     let mut gradient = GradientTable::default();
     gradient.terms = terms;
     config.gradient = Some(gradient);
-    config.eri.as_mut().unwrap().schwarz_threshold = 0.0;
-    let scf = config.scf.as_mut().unwrap();
-    scf.max_iterations = 200;
-    scf.energy_tolerance = 1e-12;
-    scf.commutator_tolerance = 1e-10;
+    tight(&mut config);
     let run = run(config, Backing::Real).expect("the Hessian calculation runs");
     for line in run.report() {
         println!("{line}");
     }
     let scf = run.plan.output(ScfStep);
     assert!(scf.converged());
-    let de = scf.energy() - case["energy"].as_f64().unwrap();
+    // NaN for a case with no reference energy.
+    let de = scf.energy() - case["energy"].as_f64().unwrap_or(f64::NAN);
     let atoms = run.plan.output(HessianResponseStep).atoms();
     let out = run.plan.output(HessianStep);
     let found = Found {
@@ -151,10 +191,20 @@ fn hessian_on(
         terms: out.terms().map(|(name, t)| (name, t.to_vec())).collect(),
         asymmetry: out.asymmetry(),
         sum_rule: out.sum_rule(),
-        frequencies: out.frequencies().len(),
+        frequencies: out.frequencies().to_vec(),
         de,
     };
     (found, atoms)
+}
+
+/// `config` with no Schwarz screen and its SCF converged to 1e-12 Eh and a
+/// commutator of 1e-10.
+fn tight(config: &mut Config) {
+    config.eri.as_mut().unwrap().schwarz_threshold = 0.0;
+    let scf = config.scf.as_mut().unwrap();
+    scf.max_iterations = 200;
+    scf.energy_tolerance = 1e-12;
+    scf.commutator_tolerance = 1e-10;
 }
 
 /// `name`'s total and five terms against PySCF's within [`TERM_BAR`], its
@@ -197,13 +247,13 @@ fn check(name: &str, fused: bool) {
         "; max |H| {largest:.4}, asymmetry {:.1e} of it, sum rule {:.1e}, {} frequencies",
         found.asymmetry / largest,
         found.sum_rule,
-        found.frequencies
+        found.frequencies.len()
     );
     println!("{report}");
     assert!(worst_all <= TERM_BAR, "{report}");
     assert!(found.asymmetry <= ASYMMETRY_BAR * largest, "{report}");
     assert!(found.sum_rule <= SUM_RULE_BAR, "{report}");
-    assert_eq!(found.frequencies, x - 6, "{report}");
+    assert_eq!(found.frequencies.len(), x - 6, "{report}");
 }
 
 /// The skew water in cc-pVDZ / cc-pVDZ-JKFIT, split and fused.
@@ -287,4 +337,213 @@ fn two_gpus_of_one_card_and_forced_batches_give_one_gpus_hessian() {
 #[ignore = "tier 5: needs two GPUs"]
 fn tier5_two_devices_give_one_gpus_hessian() {
     across(&[0, 1]);
+}
+
+/// The gradient calculation of `case`, at [`tight`]'s tolerances, run: its
+/// total, `n_atom × 3`.
+fn gradient(case: &Value) -> Vec<f64> {
+    let mut config = common::reference_config(case, "hessian_difference_");
+    config.calculation = Some(Calculation::Gradient);
+    config.gradient = Some(GradientTable::default());
+    tight(&mut config);
+    let run = run(config, Backing::Real).expect("the gradient calculation runs");
+    assert!(run.plan.output(ScfStep).converged());
+    run.plan.output(GradientStep).total().to_vec()
+}
+
+/// The skew water in cc-pVDZ / cc-pVDZ-JKFIT against a central difference
+/// of `calculation = "gradient"` at h = [`STEP`], within
+/// [`DIFFERENCE_BAR`]. Slow: nineteen calculations.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_skew_water_matches_a_central_difference_of_the_gradient() {
+    if fast_tests() {
+        return;
+    }
+    let case = case("h2o");
+    let analytic = hessian(&case, false).total;
+    let n = 3 * case["atoms"].as_array().unwrap().len();
+    assert_eq!(analytic.len(), n * n, "3 n_atom square");
+    let mut worst = 0.0_f64;
+    for x in 0..n {
+        let [plus, minus] = [1.0, -1.0].map(|sign: f64| {
+            let mut displaced = case.clone();
+            let coord = &mut displaced["atoms"][x / 3]["coord"][x % 3];
+            *coord = (coord.as_f64().unwrap() + sign * STEP).into();
+            displaced["name"] =
+                format!("h2o_{x}_{}", if sign > 0.0 { "plus" } else { "minus" }).into();
+            gradient(&displaced)
+        });
+        for y in 0..n {
+            let difference = (plus[y] - minus[y]) / (2.0 * STEP);
+            worst = worst.max((analytic[x * n + y] - difference).abs());
+        }
+    }
+    let report = format!(
+        "h2o against the central difference at h = {STEP:e}: {worst:.1e} hartree/bohr², max |H| {:.4}",
+        max_abs(&analytic)
+    );
+    println!("{report}");
+    assert!(worst <= DIFFERENCE_BAR, "{report}");
+}
+
+/// The eigenvalues of the symmetric `n × n` `a`, column-major, by cyclic
+/// Jacobi to round-off.
+fn eigenvalues(mut a: Vec<f64>, n: usize) -> Vec<f64> {
+    for _ in 0..100 {
+        let off: f64 = (0..n)
+            .flat_map(|j| (0..j).map(move |i| (i, j)))
+            .map(|(i, j)| a[i + n * j] * a[i + n * j])
+            .sum();
+        if off < 1e-40 {
+            break;
+        }
+        for p in 0..n {
+            for q in p + 1..n {
+                let apq = a[p + n * q];
+                if apq == 0.0 {
+                    continue;
+                }
+                let theta = (a[q + n * q] - a[p + n * p]) / (2.0 * apq);
+                let t = if theta == 0.0 {
+                    1.0
+                } else {
+                    theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt())
+                };
+                let c = 1.0 / (t * t + 1.0).sqrt();
+                let s = t * c;
+                for k in 0..n {
+                    let (akp, akq) = (a[k + n * p], a[k + n * q]);
+                    a[k + n * p] = c * akp - s * akq;
+                    a[k + n * q] = s * akp + c * akq;
+                }
+                for k in 0..n {
+                    let (apk, aqk) = (a[p + n * k], a[q + n * k]);
+                    a[p + n * k] = c * apk - s * aqk;
+                    a[q + n * k] = s * apk + c * aqk;
+                }
+            }
+        }
+    }
+    (0..n).map(|i| a[i + n * i]).collect()
+}
+
+/// Water at PySCF's DF-RHF/cc-pVDZ/cc-pVDZ-JKFIT minimum: its three
+/// frequencies within [`FREQUENCY_BAR`] of PySCF's, and the six rigid
+/// motions' eigenvalues of the mass-weighted Hessian, at PySCF's masses,
+/// under [`RIGID_BAR`] of the bend's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_frequencies_at_its_minimum_match_pyscfs() {
+    let json: Value =
+        serde_json::from_str(&std::fs::read_to_string(common::data("frequencies.json")).unwrap())
+            .unwrap();
+    let reference = json["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "h2o")
+        .expect("h2o is in the reference");
+    let floats = |v: &Value| -> Vec<f64> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_f64().unwrap())
+            .collect()
+    };
+    let atoms: Vec<(u8, Vec<f64>)> = reference["atoms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| (a["z"].as_u64().unwrap() as u8, floats(&a["bohr"])))
+        .collect();
+    let case = json!({
+        "name": "h2o_minimum",
+        "atoms": atoms
+            .iter()
+            .map(|(z, r)| json!({"symbol": Element::from_z(*z).unwrap().symbol(), "coord": r}))
+            .collect::<Vec<_>>(),
+        "basis": "cc-pvdz",
+        "aux_basis": "cc-pvdz-jkfit",
+        "charge": 0,
+        "multiplicity": 1,
+    });
+    let found = hessian(&case, false);
+    let want = floats(&reference["frequencies"]);
+    let worst = max_abs_difference(&found.frequencies, &want);
+    let mut report = format!(
+        "h2o at its minimum: frequencies {:?} cm⁻¹, {worst:.1e} off PySCF's; H {:.1e} off PySCF's",
+        found.frequencies,
+        max_abs_difference(&found.total, &floats(&reference["hessian"]))
+    );
+    assert_eq!(found.frequencies.len(), want.len(), "{report}");
+
+    // The rigid motions, orthonormal in mass-weighted coordinates: the
+    // translations √m e_k, then the rotations √m (e_k × r) about the centre
+    // of mass, by Gram-Schmidt twice.
+    let masses = floats(&reference["masses"]);
+    let n = 3 * atoms.len();
+    let total: f64 = masses.iter().sum();
+    let centre: Vec<f64> = (0..3)
+        .map(|k| {
+            atoms
+                .iter()
+                .zip(&masses)
+                .map(|((_, r), m)| m * r[k])
+                .sum::<f64>()
+                / total
+        })
+        .collect();
+    let mut q: Vec<Vec<f64>> = Vec::new();
+    for motion in 0..6 {
+        let mut v = vec![0.0; n];
+        for (i, ((_, r), m)) in atoms.iter().zip(&masses).enumerate() {
+            let p: Vec<f64> = (0..3).map(|k| r[k] - centre[k]).collect();
+            let e = match motion {
+                0..3 => {
+                    let mut e = [0.0; 3];
+                    e[motion] = 1.0;
+                    e
+                }
+                3 => [0.0, -p[2], p[1]],
+                4 => [p[2], 0.0, -p[0]],
+                _ => [-p[1], p[0], 0.0],
+            };
+            for k in 0..3 {
+                v[3 * i + k] = m.sqrt() * e[k];
+            }
+        }
+        for _ in 0..2 {
+            for u in &q {
+                let dot: f64 = u.iter().zip(&v).map(|(a, b)| a * b).sum();
+                v.iter_mut().zip(u).for_each(|(e, u)| *e -= dot * u);
+            }
+        }
+        let norm = v.iter().map(|e| e * e).sum::<f64>().sqrt();
+        q.push(v.iter().map(|e| e / norm).collect());
+    }
+    // Qᵀ H_m Q, H_m = M^(−1/2) H M^(−1/2).
+    let sqrt_mass = |i: usize| masses[i / 3].sqrt();
+    let h_m = |i: usize, j: usize| found.total[i * n + j] / (sqrt_mass(i) * sqrt_mass(j));
+    let mut block = vec![0.0; 36];
+    for a in 0..6 {
+        for b in 0..6 {
+            block[a + 6 * b] = (0..n)
+                .flat_map(|i| (0..n).map(move |j| (i, j)))
+                .map(|(i, j)| q[a][i] * h_m(i, j) * q[b][j])
+                .sum();
+        }
+    }
+    let rigid = eigenvalues(block, 6);
+    let bend =
+        (found.frequencies[0] / WAVENUMBERS_PER_HARTREE).powi(2) * ELECTRON_MASSES_PER_DALTON;
+    let largest = max_abs(&rigid);
+    report += &format!(
+        "; rigid eigenvalues {:?}, the largest {:.1e} of the bend's {bend:.4}",
+        rigid.iter().map(|l| format!("{l:.1e}")).collect::<Vec<_>>(),
+        largest / bend
+    );
+    println!("{report}");
+    assert!(worst <= FREQUENCY_BAR, "{report}");
+    assert!(largest <= RIGID_BAR * bend, "{report}");
 }

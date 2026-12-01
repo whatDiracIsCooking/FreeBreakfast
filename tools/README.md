@@ -103,13 +103,6 @@ emit/casscf_hessian_reference.py
                   cc-pVDZ-JKFIT; analytic over libcint's derivative
                   integrals, the design's check_df and check_sa tables
                   reproduced. Needs PySCF.
-emit/hessian_numerical_reference.py
-                  Write cpp-final:test/gtest/data/hessian_numerical/: PySCF's analytic
-                  DF-RHF Hessian (pyscf.df.hessian.rhf, CPHF column by
-                  column to 1e-12) for a skew water in cc-pVDZ /
-                  cc-pVDZ-JKFIT, checked against a central difference of
-                  df.grad.rhf, the reference the [hessian] step's numerical
-                  Hessian is tested against. Needs PySCF.
 emit/cis_reference.py
                   Write cpp-final:test/gtest/data/cis/: PySCF's RHF + TDA (CIS)
                   singlet and triplet roots and singlet oscillator
