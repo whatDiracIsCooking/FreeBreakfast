@@ -44,7 +44,7 @@ use fb_basis::{BasisSet, SolidHarmonics};
 use fb_core::{eq, le, lt};
 
 use crate::boys::MAX_ORDER;
-use crate::gradients::{cartesian_block, gradient_shells, per_atom};
+use crate::gradients::{GradientShell, cartesian_block, gradient_shells, per_atom};
 use crate::hermite::HermiteCoulomb;
 use crate::shells::{l_max, sub};
 
@@ -102,28 +102,9 @@ pub fn metric_gradient(aux: &BasisSet, m: &[f64]) -> Vec<f64> {
             let (va, vb) = (&views[a.l], &views[b.l]);
             cartesian_block(m, n, (a, va), (b, vb), block);
             let ncb = vb.ncart();
-            let lr = a.l + b.l + 1;
-            let d = lr + 1;
+            let d = a.l + b.l + 2;
             let sum = &mut sum[..d * d * d];
-            sum.fill(0.0);
-            let ab = sub(a.center, b.center);
-            for &(ea, ca) in &a.primitives {
-                for &(eb, cb) in &b.primitives {
-                    table.fill(lr, ea * eb / (ea + eb), ab);
-                    let w = 2.0 * PI.powf(2.5) / (ea * eb * (ea + eb).sqrt()) * ca * cb
-                        / ((2.0 * ea).powi(a.l as i32) * (2.0 * eb).powi(b.l as i32));
-                    // Order lr and below: past it the table is another
-                    // fill's.
-                    for t in 0..=lr {
-                        for u in 0..=lr - t {
-                            for v in 0..=lr - t - u {
-                                let at = (t * d + u) * d + v;
-                                sum[at] = w.mul_add(table.get(t, u, v), sum[at]);
-                            }
-                        }
-                    }
-                }
-            }
+            primitive_sum(a, b, 1, table, sum);
             // The ket's Hermite sign, and both orders of the pair: its two
             // atoms differ.
             let sign = if b.l.is_multiple_of(2) { 2.0 } else { -2.0 };
@@ -146,4 +127,39 @@ pub fn metric_gradient(aux: &BasisSet, m: &[f64]) -> Vec<f64> {
             }
         },
     )
+}
+
+/// The pair's primitives' `R_tuv`, each at `a b / (a + b)` over `A - B`
+/// and times its weight, summed through order `la + lb + up` into `sum`,
+/// a cube of side `d = la + lb + up + 1` at `(t d + u) d + v`: what a
+/// derivative `up` orders past the integral reads. Past that order `sum`
+/// holds zeros.
+pub(crate) fn primitive_sum(
+    a: &GradientShell,
+    b: &GradientShell,
+    up: usize,
+    table: &mut HermiteCoulomb,
+    sum: &mut [f64],
+) {
+    let lr = a.l + b.l + up;
+    let d = lr + 1;
+    let sum = &mut sum[..d * d * d];
+    sum.fill(0.0);
+    let ab = sub(a.center, b.center);
+    for &(ea, ca) in &a.primitives {
+        for &(eb, cb) in &b.primitives {
+            table.fill(lr, ea * eb / (ea + eb), ab);
+            let w = 2.0 * PI.powf(2.5) / (ea * eb * (ea + eb).sqrt()) * ca * cb
+                / ((2.0 * ea).powi(a.l as i32) * (2.0 * eb).powi(b.l as i32));
+            // Order lr and below: past it the table is another fill's.
+            for t in 0..=lr {
+                for u in 0..=lr - t {
+                    for v in 0..=lr - t - u {
+                        let at = (t * d + u) * d + v;
+                        sum[at] = w.mul_add(table.get(t, u, v), sum[at]);
+                    }
+                }
+            }
+        }
+    }
 }
