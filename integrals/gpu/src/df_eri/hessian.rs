@@ -207,7 +207,7 @@ impl EriManager {
     /// column `i + n_occ j`, as [`Self::gradient`] writes them at one
     /// factor) and `d = M⁻¹ Tᵀ vec D = 2 Σ_i c_ii`. `c` is C, `n_ao ×
     /// n_occ` column-major on gpu0. It has no first pass and no fit: it
-    /// reads neither B nor L, only the pairs. `scratch` is the caller's
+    /// reads the pairs, not B, and L only for the cross terms. `scratch` is the caller's
     /// lease, whose regions on every GPU start with
     /// [`Self::hessian_scratch`]'s bytes. It takes no lock: the GPU guards
     /// and the manager's come in `held`, as for [`Self::build_jk`]; `dims`
