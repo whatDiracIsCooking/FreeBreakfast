@@ -642,7 +642,7 @@ fn gradient_config(
 /// `calculation = "gradient"`, dry: the chain to the SCF and the three
 /// gradient steps after it, `[scf]` and `[eri]` at the defaults `"rhf"`
 /// gives them, `[gradient]` filled at its own; `df_gradient`'s scratch
-/// the manager's `gradient_scratch` on gpu0, and `gradient` a host step
+/// the manager's `gradient_scratch` on every GPU (here one), and `gradient` a host step
 /// with none.
 #[test]
 fn the_gradient_calculation_is_the_chain_then_three_steps() {

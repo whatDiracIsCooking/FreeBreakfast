@@ -1,11 +1,12 @@
-//! The gradient pass on gpu0: its layouts, its aux batches, its cells, and
-//! [`EriManager::gradient`], the port of `experimental/rhf_gradient`'s
-//! device half with one room, gpu0's resident rows of B read where they
-//! lie and the rest streamed from its host copy.
+//! The gradient pass across every GPU: its layouts, its aux batches, its
+//! cells, and [`EriManager::gradient`], the port of
+//! `experimental/rhf_gradient`'s device half with one room on each GPU,
+//! every GPU's resident rows of B read where they lie and the rest
+//! streamed from its host copy.
 
 use std::ops::Range;
-use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
+use std::sync::{Mutex, PoisonError};
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
@@ -13,19 +14,22 @@ use fb_core::error_handling::Result;
 use fb_core::error_handling::{Error, Status};
 use fb_core::{eq, lt};
 use fb_core_gpu::budget::{
-    DeviceScratch, DeviceTenant, Layout, Lease, LockId, ManagerId, PinnedBuf, PinnedTenant, Span,
+    DeviceBuf, DeviceScratch, DeviceTenant, Layout, Lease, LockId, ManagerId, PinnedBuf,
+    PinnedScratch, PinnedTenant, Span,
 };
 use fb_core_gpu::device::{
     DeviceSlice, ForkStream, GpuResources, Part, PartMut, Pending, part, part_mut,
     wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
 };
-use fb_core_gpu::flow::Held;
+use fb_core_gpu::flow::{Held, fan_out};
 use fb_integrals_sys::{
     FB_THREE_CENTER_GRADIENT_CELL_FIELDS, gather_tables, packed_gather, three_center_gradient_class,
 };
 
 use super::builder::upload_aux;
-use super::layout::{Regions, ScratchLayout, scratch_layout, widest};
+use super::fragments::broadcast;
+use super::layout::{Regions, ScratchLayout, scratch_layout, share, widest};
+use super::manager::GpuState;
 use super::pass::pair_columns;
 use super::{EriDims, EriManager, GPU0, for_each_pair};
 use crate::records::{BraRecords, class_of};
@@ -155,9 +159,11 @@ fn launches(
 /// of at most `rows` rows: the gather weights (the J/K pass's first region,
 /// written by the build), the gather tables, one batch's packed rows, its
 /// squares (then Γ, then a column chunk of the fit), X (then Y), its
-/// occupied pairs of every factor (then their fitted rows), and the cells
-/// of the largest launch; pinned, the tables, the packed rows (then a
-/// column chunk), the occupied pairs, and every launch's cells of a batch.
+/// occupied pairs of every factor (then their fitted rows), the cells of
+/// the largest launch, and on several GPUs a GPU's copies of D and of each
+/// factor; pinned, the tables, the packed rows (then a column chunk), the
+/// occupied pairs, every launch's cells of a batch, and on several GPUs
+/// gpu0's host end of the copies.
 struct GradientLayout {
     r: Regions,
     p: Regions,
@@ -168,20 +174,26 @@ struct GradientLayout {
     xy: usize,
     ab: usize,
     cells: usize,
+    /// D's copy, then each factor's, each with its length: none on one GPU.
+    copies: Vec<(usize, usize)>,
     h_tables: usize,
     h_packed: usize,
     h_ab: usize,
     h_cells: usize,
+    /// The copies' host end, the longest copy's length.
+    h_copy: Option<usize>,
 }
 
 /// The layout at `rows`, with `pairs` occupied pairs a row over every
 /// factor, the widest factor `k`, the largest launch `cells` cells and a
-/// batch's cells `h_cells` bytes.
+/// batch's cells `h_cells` bytes; with `copies` the lengths of D and of
+/// each factor on a GPU past gpu0, empty on one GPU.
 fn gradient_layout(
     d: &EriDims,
     rows: usize,
     (pairs, k): (usize, usize),
     (cells, h_cells): (usize, usize),
+    copies: &[usize],
 ) -> GradientLayout {
     let (n2, n_col, q) = (d.n_ao * d.n_ao, d.n_col, d.n_aux);
     let (mut r, mut p) = (Regions::default(), Regions::default());
@@ -193,10 +205,12 @@ fn gradient_layout(
         xy: r.add::<f64>(rows * d.n_ao * k),
         ab: r.add::<f64>(rows * pairs),
         cells: r.add::<i32>(GRADIENT_CELL_FIELDS * cells),
+        copies: copies.iter().map(|&len| (r.add::<f64>(len), len)).collect(),
         h_tables: p.add::<i32>(2 * n_col),
         h_packed: p.add::<f64>((rows * n_col).max(q)),
         h_ab: p.add::<f64>(rows * pairs),
         h_cells: p.add::<u8>(h_cells),
+        h_copy: copies.iter().copied().max().map(|len| p.add::<f64>(len)),
         r,
         p,
     }
@@ -235,14 +249,130 @@ fn shell_atoms(basis: &BasisSet) -> Vec<i32> {
     atom_of
 }
 
+/// What every GPU of a gradient pass reads: the cut made once, from
+/// gpu0's records.
+struct Plan<'p> {
+    d: &'p EriDims,
+    bases: (&'p BasisSet, &'p BasisSet),
+    gl: GradientLayout,
+    /// The aux batches, whole aux shells, and each batch's launches.
+    batches: Vec<Range<usize>>,
+    launches: Vec<Vec<(usize, i32, usize)>>,
+    /// Each class's kept pairs: record range, spherical offsets, atoms.
+    kept: Vec<Vec<[i32; 6]>>,
+    aux_atom: Vec<i32>,
+    /// Each factor's columns k, and its first occupied pair of `Σ k²`.
+    ks: Vec<usize>,
+    at_pair: Vec<usize>,
+    all_pairs: usize,
+    kmax: usize,
+    rows_max: usize,
+    split: bool,
+}
+
+/// One GPU's part of a gradient pass: its records, formed again on its
+/// stream, and its tenants of the caller's scratch, each carved once.
+struct OnGpu<'s> {
+    bra: BraRecords<'s>,
+    aux_dev: DeviceScratch<'s, f64>,
+    aux_rec: Vec<i32>,
+    aux_sph: Vec<i32>,
+    wk: DeviceScratch<'s, f64>,
+    /// u, then d.
+    fitted: DeviceScratch<'s, f64>,
+    g: DeviceScratch<'s, f64>,
+    h_wk: Option<PinnedScratch<'s, f64>>,
+    h_d: Option<PinnedScratch<'s, f64>>,
+    h_g: Option<PinnedScratch<'s, f64>>,
+}
+
+impl<'s> OnGpu<'s> {
+    /// GPU `g`'s records and scratch, on its stream, in `scratch`'s
+    /// regions of `g`, its accumulators zeroed.
+    fn form(
+        d: &EriDims,
+        (basis, aux): (&BasisSet, &BasisSet),
+        threshold: f64,
+        gpu: &GpuResources,
+        scratch: &'s Lease<'_>,
+    ) -> Result<Self> {
+        let g = gpu.gpu();
+        let sl = gradient_scratch(d, basis.natoms() as usize);
+        let (aux_dev, aux_rec, aux_sph, _) = upload_aux(
+            d,
+            aux,
+            gpu.stream(),
+            (
+                scratch.device(g, sl.base.aux),
+                scratch.pinned(g, sl.base.h_aux),
+            ),
+        )?;
+        let bra = BraRecords::form(
+            basis,
+            (d.n_shell, d.n_prim),
+            &d.classes,
+            threshold,
+            gpu.stream(),
+            scratch,
+            g,
+            sl.base.records,
+        )?;
+        let mut on = OnGpu {
+            bra,
+            aux_dev,
+            aux_rec,
+            aux_sph,
+            wk: scratch.device(g, sl.wk),
+            fitted: scratch.device(g, sl.d),
+            g: scratch.device(g, sl.g),
+            h_wk: Some(scratch.pinned(g, sl.h_wk)),
+            h_d: Some(scratch.pinned(g, sl.h_d)),
+            h_g: Some(scratch.pinned(g, sl.h_g)),
+        };
+        gpu.stream().zero(&mut on.wk)?;
+        gpu.stream().zero(&mut on.fitted)?;
+        gpu.stream().zero(&mut on.g)?;
+        Ok(on)
+    }
+}
+
+/// A GPU's D and factors: gpu0's the caller's, every other GPU's its
+/// copies in `copies`, D's then each factor's.
+fn inputs<'a>(
+    copies: &'a [DeviceTenant<f64>],
+    coulomb: Part<'a, f64>,
+    exchange: &[ExchangeFactor<'a>],
+) -> (Part<'a, f64>, Vec<ExchangeFactor<'a>>) {
+    match copies.split_first() {
+        None => (coulomb, exchange.to_vec()),
+        Some((dc, cs)) => (
+            part(dc, 0, coulomb.len()),
+            (exchange.iter().zip(cs))
+                .map(|(&(c, k, s), cc)| (part(cc, 0, c.len()), k, s))
+                .collect(),
+        ),
+    }
+}
+
+/// GPU `st`'s copies of D and the factors, tenants of its ERI buffer:
+/// none on gpu0.
+fn copies_of(gpu: usize, st: &mut GpuState, gl: &GradientLayout) -> Vec<DeviceTenant<f64>> {
+    if gpu == GPU0 {
+        return Vec::new();
+    }
+    (gl.copies.iter())
+        .map(|&(at, len)| st.buf.tenant(&gl.r.span::<f64>(at, len)))
+        .collect()
+}
+
 impl EriManager {
-    /// The bytes of the gradient pass's resident scratch on gpu0, `(device,
-    /// pinned)`, for a molecule of `n_atom` atoms: what the caller's
-    /// `mem_budget` declares on gpu0, at the start of its region of each
-    /// kind, and hands [`Self::gradient`] the lease of. It holds what is
-    /// whole on the device beside L: the bra and aux records (the build's
-    /// scratch, formed again), `Wᴷ` (`n_aux²`), d, and the accumulators,
-    /// each with its host end.
+    /// The bytes of the gradient pass's resident scratch on each GPU,
+    /// `(device, pinned)`, for a molecule of `n_atom` atoms: what the
+    /// caller's `mem_budget` declares on every GPU of the run, at the start
+    /// of its region of each kind, and hands [`Self::gradient`] the lease
+    /// of. It holds what is whole on a GPU beside L: the bra and aux
+    /// records (the build's scratch, formed again), `Wᴷ` (`n_aux²`), d, and
+    /// the accumulators, each with its host end.
     #[must_use]
     pub fn gradient_scratch(dims: &EriDims, n_atom: usize) -> (usize, usize) {
         let s = gradient_scratch(dims, n_atom);
@@ -251,14 +381,15 @@ impl EriManager {
 
     /// The aux batch width of a gradient pass, in rows of B: the widest
     /// whose batch fits the ERI buffer and its pinned staging, never past
-    /// [`Self::jk_width`], with exchange factors of `ks` columns; `None`
-    /// when no batch of one aux shell fits.
+    /// [`Self::jk_width`], with exchange factors of `ks` columns and
+    /// `copies` the lengths a GPU past gpu0 holds copies of; `None` when no
+    /// batch of one aux shell fits.
     fn gradient_batch_width(
         &self,
         d: &EriDims,
         aux: &BasisSet,
         kept: &[Vec<[i32; 6]>],
-        ks: &[usize],
+        (ks, copies): (&[usize], &[usize]),
         (buf, pinned): (usize, usize),
     ) -> Option<usize> {
         let pairs: usize = ks.iter().map(|k| k * k).sum();
@@ -273,7 +404,7 @@ impl EriManager {
                 cells = ls.iter().map(|l| l.2).fold(cells, usize::max);
                 h_cells = h_cells.max(cell_bytes(&ls));
             }
-            let l = gradient_layout(d, rows, (pairs, kmax), (cells, h_cells));
+            let l = gradient_layout(d, rows, (pairs, kmax), (cells, h_cells), copies);
             l.r.bytes() <= buf && l.p.bytes() <= pinned
         };
         let most = self
@@ -285,9 +416,10 @@ impl EriManager {
     }
 
     /// The gradient's three-center term and the metric's weight at a
-    /// Coulomb density D and exchange factors C_f, one pass on gpu0 over
-    /// every row of B, gpu0's resident rows read where they lie and the
-    /// rest streamed from its host copy: for the energy
+    /// Coulomb density D and exchange factors C_f, one pass over every row
+    /// of B spread over every GPU of the run, each GPU's resident rows read
+    /// where they lie and the rest streamed from B's host copy: for the
+    /// energy
     ///
     /// ```text
     /// E = ½ tr(D J(D)) + Σ_f s_f tr(P_f K(P_f)),    P_f = C_f C_fᵀ
@@ -302,7 +434,7 @@ impl EriManager {
     /// ([`ExchangeFactor`]). `pairs` is the host's store of the fitted
     /// occupied pairs, `n_aux × Σ_f k_f²`, the caller's, written and read
     /// back by the pass. `scratch` is the caller's lease, whose regions on
-    /// gpu0 start with [`Self::gradient_scratch`]'s bytes. It takes no
+    /// every GPU start with [`Self::gradient_scratch`]'s bytes. It takes no
     /// lock: the GPU guards and the manager's come in `held`, as for
     /// [`Self::build_jk`]; `dims` and `bases` are the ones the manager was
     /// made and built for. It reads the densities and writes `into` and
@@ -310,45 +442,59 @@ impl EriManager {
     ///
     /// # The passes
     ///
-    /// In aux batches of whole aux shells, at most the width the ERI buffer
-    /// and its staging hold, never past [`Self::jk_width`]: so at the least
-    /// `[eri] mem_per_gpu` each batch is one aux shell. One room: a batch's
-    /// copies wait for the compute before it.
+    /// Pass two runs in aux batches of whole aux shells, at most the width
+    /// the ERI buffer and its staging hold, never past [`Self::jk_width`]:
+    /// so at the least `[eri] mem_per_gpu` each batch is one aux shell.
+    /// Pass one runs in batches of as many rows. One room on each GPU: a
+    /// batch's copies wait for the compute before it.
     ///
-    /// 1. **Pass one.** A batch's packed rows of B are spread into squares
-    ///    `B_Q` by the J/K pass's gather on the manager's first ring
-    ///    stream: its rows resident on gpu0 ([`Self::resident_rows`], the
-    ///    first of B, once a J/K pass has filled them) where they lie, the
-    ///    rest uploaded first from the host copy; then `u_Q = B_Q · D`
-    ///    (gemv), and per factor
-    ///    `X_Q = B_Q C` and `A_Q = Cᵀ X_Q` (strided-batched gemms), A down
-    ///    into `pairs` at the batch's rows.
-    /// 2. **The fit.** `d = L⁻ᵀ u`, one trsm against the manager's L; per
-    ///    factor `c = L⁻ᵀ A` a column chunk at a time (up, trsm, down) and
-    ///    `Wᴷ += −s c cᵀ` over the chunks; `Wᴶ = −½ d dᵀ` on the host.
-    /// 3. **Pass two.** A batch's rows of each c go up, then
+    /// 0. **The records**, formed again on every GPU's stream in its
+    ///    scratch, the screen with them; gpu0's cut the batches. On several
+    ///    GPUs D and each factor cross from gpu0 through the host, as a J/K
+    ///    pass's densities do.
+    /// 1. **Pass one,** every GPU over its share of B's rows, the J/K
+    ///    pass's: a batch's packed rows are spread into squares `B_Q` by the
+    ///    J/K pass's gather on the GPU's first ring stream, its rows
+    ///    resident on that GPU ([`Self::resident_rows`], the first of its
+    ///    share, once a J/K pass has filled them) where they lie, the rest
+    ///    uploaded first from the host copy; then `u_Q = B_Q · D` (gemv),
+    ///    and per factor `X_Q = B_Q C` and `A_Q = Cᵀ X_Q` (strided-batched
+    ///    gemms), A down into `pairs` at the batch's rows. Each GPU's rows
+    ///    of u come down and are summed on the host, the other rows zero.
+    /// 2. **The fit.** u goes up to every GPU and each solves `d = L⁻ᵀ u`,
+    ///    one trsm against its own L; the factors' `Σ k²` columns of A are
+    ///    shared out as B's rows are, and each GPU fits its own, per factor
+    ///    `c = L⁻ᵀ A` a column chunk at a time (up, trsm, down) and
+    ///    `Wᴷ += −s c cᵀ` over its chunks; `Wᴶ = −½ d dᵀ` on the host.
+    /// 3. **Pass two,** every GPU over its run of the aux batches, the
+    ///    `g`-th of `n` equal runs. A batch's rows of each c go up, then
     ///    `Y = c Cᵀ` and `Γᴷ += 2 s Y C`, and `Γᴶ = d ⊗ vec D`, by gemms,
     ///    spherical as built; then `ssgeri3`, one launch per class and aux
     ///    momentum on the ring stream, the batch's row count its `n_aux`,
-    ///    adding into one accumulator, or with `into.exchange` Γᴶ's and Γᴷ's
-    ///    each into its own.
+    ///    adding into the GPU's accumulator, or with `into.exchange` Γᴶ's
+    ///    and Γᴷ's each into its own.
+    /// 4. **The sums.** Every GPU's accumulators and `Wᴷ` come down on its
+    ///    first ring stream and are summed on the host in GPU order: the
+    ///    terms are the host's, so this moves what a reduction onto gpu0
+    ///    and its download would, without a receive buffer of `n_aux²` on
+    ///    gpu0. On one GPU they are its own.
     ///
-    /// **Resident rows.** A batch's rows are the same doubles on gpu0
-    /// whether they lay there or went up, and the batches are cut as in a
-    /// pass that streams every row, so the pass's terms do not depend on
-    /// which rows are resident: the same arithmetic, but for the order of
-    /// the kernels' atomic adds. Before the first J/K pass since the build
-    /// the resident rows are not yet filled, and every row streams.
+    /// **Resident rows.** A batch's rows are the same doubles on its GPU
+    /// whether they lay there or went up, and pass one's work on a row is
+    /// that row's alone, so the pass's terms do not depend on which rows
+    /// are resident, nor on how many GPUs share the rows and the batches:
+    /// the same arithmetic, but for the order of the kernels' atomic adds
+    /// and of the sums over the GPUs. Before the first J/K pass since the
+    /// build the resident rows are not yet filled, and every row streams.
     ///
     /// **The screen.** The cells skip the shell pairs B's build dropped
     /// (the records' screen formed again at `[eri] schwarz_threshold`), and
     /// a dropped pair's columns of B are zeros as the build left them.
     ///
     /// # Errors
-    /// A launch's, a copy's or the library's failure. `Unsupported` once a
-    /// pass has given B's host copy back and a GPU past gpu0 holds
-    /// resident rows (#2104 reads them there), or when no batch of one aux
-    /// shell fits the ERI buffer: raise `[eri] mem_per_gpu`.
+    /// A launch's, a copy's or the library's failure. `Unsupported` when no
+    /// batch of one aux shell fits the ERI buffer: raise `[eri]
+    /// mem_per_gpu`.
     ///
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
@@ -394,81 +540,39 @@ impl EriManager {
     ) -> Status {
         let d = dims;
         let (basis, aux) = bases;
-        let (n, q, n_col) = (d.n_ao, d.n_aux, d.n_col);
-        let n2 = n * n;
+        let (n, q) = (d.n_ao, d.n_aux);
         let n_atom = basis.natoms() as usize;
         let mut state = self
             .state
             .try_lock()
             .expect("the manager's state is reached under the manager's lock alone");
-        // gpu0's resident rows are read where they lie; every other row is
-        // in the host copy, unless it is another GPU's resident row and its
-        // pages were given back.
-        if !self.on_host.load(Ordering::Acquire)
-            && self.resident_rows().iter().skip(1).any(|&r| r > 0)
-        {
-            return Err(Error::unsupported(
-                "the gradient pass runs on gpu0 and the other GPUs' resident rows of B are on \
-                 them alone, their host copy given back: read there by #2104",
-            ));
-        }
+        let mut gpus = held.all_gpus();
+        let n_gpus = gpus.len();
+        // Every GPU's share of B's rows, the J/K pass's, whose first rows
+        // are its resident ones; the rest are in the host copy.
+        let shares: Vec<Range<usize>> = (0..n_gpus).map(|g| share(q, g, n_gpus)).collect();
         let host = self.b.read().unwrap_or_else(PoisonError::into_inner);
         let b: &[f64] = &host;
-        // gpu0's resident rows, the first of its share and so of B, once
-        // the first J/K pass since the build has filled them.
-        let on_card = if self.passes() > 0 {
-            self.resident_rows()[GPU0]
-        } else {
-            0
-        };
-        let gpu = held.gpu(GPU0);
-        let st = &mut state[GPU0];
-        let l = &self.l[GPU0];
-        let ks: Vec<usize> = exchange.iter().map(|f| f.1).collect();
-        let kmax = ks.iter().copied().max().unwrap_or(0);
-        // Each factor's first occupied pair, of every factor's `Σ k²`.
-        let at_pair: Vec<usize> = ks
-            .iter()
-            .scan(0, |at, k| {
-                let first = *at;
-                *at += k * k;
-                Some(first)
-            })
-            .collect();
-        let all_pairs: usize = ks.iter().map(|k| k * k).sum();
-        let split = into.exchange.is_some();
+        // Each GPU's resident rows, once the first J/K pass since the
+        // build has filled them.
+        let filled = self.passes() > 0;
+        let on_card = |g: usize| if filled { self.resident[g] } else { 0 };
 
-        // The records and the screen, formed again on the GPU's stream in
-        // the caller's scratch, and the aux records.
-        let sl = gradient_scratch(d, n_atom);
-        let (aux_dev, aux_rec, aux_sph, _) = upload_aux(
-            d,
-            aux,
-            gpu.stream(),
-            (
-                scratch.device(GPU0, sl.base.aux),
-                scratch.pinned(GPU0, sl.base.h_aux),
-            ),
-        )?;
-        let bra = BraRecords::form(
-            basis,
-            (d.n_shell, d.n_prim),
-            &d.classes,
-            self.threshold,
-            gpu.stream(),
-            scratch,
-            GPU0,
-            sl.base.records,
-        )?;
-        // Each class's kept pairs: record range, spherical offsets, atoms.
+        // The records on every GPU, and the accumulators zeroed.
+        let threshold = self.threshold;
+        let mut ons = fan_out(gpus.iter_mut().collect(), |gpu: &mut &mut GpuResources| {
+            OnGpu::form(d, bases, threshold, gpu, scratch)
+        })?;
+        // Each class's kept pairs, from gpu0's records: record range,
+        // spherical offsets, atoms. Every GPU screens every pair alike.
         let atom_of = shell_atoms(basis);
-        let aux_atom = shell_atoms(aux);
+        let bra = &ons[GPU0].bra;
         let mut kept: Vec<Vec<[i32; 6]>> = d.classes.iter().map(|_| Vec::new()).collect();
-        let mut filled: Vec<usize> = d.classes.iter().map(|_| 0).collect();
+        let mut filled_c: Vec<usize> = d.classes.iter().map(|_| 0).collect();
         for_each_pair(basis, |la, lb, bra_s, ket_s| {
             let c = class_of(&d.classes, la, lb);
-            let (k, first) = (filled[c], bra.first_pair[c]);
-            filled[c] += 1;
+            let (k, first) = (filled_c[c], bra.first_pair[c]);
+            filled_c[c] += 1;
             if bra.kept[first + k] {
                 kept[c].push([
                     bra.prefix[first + c + k],
@@ -481,9 +585,23 @@ impl EriManager {
             }
         });
 
-        let Some(width) =
-            self.gradient_batch_width(d, aux, &kept, &ks, (st.buf.len(), st.pinned.len()))
-        else {
+        let ks: Vec<usize> = exchange.iter().map(|f| f.1).collect();
+        // On several GPUs, D's and each factor's copy on the others.
+        let copies: Vec<usize> = if n_gpus > 1 {
+            std::iter::once(n * n)
+                .chain(ks.iter().map(|k| n * k))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let st0 = &state[GPU0];
+        let Some(width) = self.gradient_batch_width(
+            d,
+            aux,
+            &kept,
+            (&ks, &copies),
+            (st0.buf.len(), st0.pinned.len()),
+        ) else {
             return Err(Error::unsupported(
                 "[eri] mem_per_gpu: no gradient batch of one aux shell fits the ERI buffer; \
                  raise it",
@@ -491,370 +609,152 @@ impl EriManager {
         };
         self.gradient_width.store(width, Ordering::Relaxed);
         let batches = aux_batches(aux, width);
-        let funcs = |s: &Range<usize>| aux_funcs(aux, s);
-        let rows_max = batches.iter().map(|s| funcs(s).len()).max().unwrap_or(1);
+        let rows_max = (batches.iter())
+            .map(|s| aux_funcs(aux, s).len())
+            .max()
+            .unwrap_or(1);
         let all_launches: Vec<_> = batches.iter().map(|s| launches(aux, &kept, s)).collect();
-        let cells_max = all_launches
-            .iter()
-            .flatten()
+        let cells_max = (all_launches.iter().flatten())
             .map(|l| l.2)
             .max()
             .unwrap_or(0);
-        let h_cells_max = all_launches
-            .iter()
+        let h_cells_max = (all_launches.iter())
             .map(|ls| cell_bytes(ls))
             .max()
             .unwrap_or(0);
-        let gl = gradient_layout(d, rows_max, (all_pairs, kmax), (cells_max, h_cells_max));
-
-        let ring: &ForkStream = &st.ring[0];
-        let up = ring.stream();
-        let (buf, pinned, resident) = (&mut st.buf, &mut st.pinned, &st.resident);
-        let weights = buf.tenant(&gl.r.span::<f64>(gl.weights, n_col));
-        let mut staging = buf.tenant(&gl.r.span::<f64>(gl.staging, rows_max * n_col));
-        let sq_len = (rows_max * n2).max(q);
-        let mut squares = buf.tenant(&gl.r.span::<f64>(gl.squares, sq_len));
-        let mut xy = buf.tenant(&gl.r.span::<f64>(gl.xy, rows_max * n * kmax));
-        let mut ab = buf.tenant(&gl.r.span::<f64>(gl.ab, rows_max * all_pairs));
-        let mut cells_dev =
-            buf.tenant(&gl.r.span::<i32>(gl.cells, GRADIENT_CELL_FIELDS * cells_max));
-        let t_dev = buf.tenant(&gl.r.span::<i32>(gl.tables, 2 * n_col));
-        let mut wk = scratch.device(GPU0, sl.wk);
-        let mut fitted = scratch.device(GPU0, sl.d);
-        let mut g = scratch.device(GPU0, sl.g);
-        gpu.stream().zero(&mut wk)?;
-        gpu.stream().zero(&mut g)?;
-
-        // The gather tables, checked and uploaded once on the ring stream,
-        // which every gather launches on, behind the caller's work and the
-        // records.
-        ring.fork_from(gpu.stream())?;
-        let mut h_t = pinned.tenant(&gl.p.span::<i32>(gl.h_tables, 2 * n_col));
-        pair_columns(d, basis, |c, m, nn, _| {
-            h_t[c] = m;
-            h_t[n_col + c] = nn;
-        });
-        let (gather, tables_up) = gather_tables(up, (n, n_col), h_t, t_dev)?;
-        drop(ring_wait!(tables_up)?);
-        let mut h_packed =
-            Some(pinned.tenant(&gl.p.span::<f64>(gl.h_packed, (rows_max * n_col).max(q))));
-        let mut h_ab = Some(pinned.tenant(&gl.p.span::<f64>(gl.h_ab, rows_max * all_pairs)));
-
-        // Pass one, a batch of B's rows at a time: its resident rows
-        // gathered where they lie, the rest up and gathered after them,
-        // then u and every factor's A, A down into `pairs`.
-        for s in &batches {
-            let rows_of = funcs(s);
-            let (p0, rows) = (rows_of.start, rows_of.len());
-            let r = rows as i32;
-            let here = on_card.saturating_sub(p0).min(rows);
-            if here > 0 {
-                packed_gather(
-                    &gather,
-                    here,
-                    &weights,
-                    &part(resident, n_col * p0, n_col * here),
-                    &mut part_mut(&mut squares, 0, here * n2),
-                )?;
-            }
-            let (first, len) = (p0 + here, (rows - here) * n_col);
-            let packed_up = if len > 0 {
-                let mut packed = h_packed.take().expect("the packed rows' host end is home");
-                packed[..len].copy_from_slice(&b[n_col * first..][..len]);
-                let packed_up = up.upload(&mut part_mut(&mut staging, 0, len), packed)?;
-                packed_gather(
-                    &gather,
-                    rows - here,
-                    &weights,
-                    &part(&staging, 0, len),
-                    &mut part_mut(&mut squares, here * n2, (rows - here) * n2),
-                )?;
-                Some(packed_up)
-            } else {
-                None
-            };
-            ring.record_join()?;
-            ring.join_into(gpu.stream())?;
-            let sq = part(&squares, 0, rows * n2);
-            let (ni, n2i) = (n as i32, n2 as i32);
-            gpu.gemv(
-                OP_T,
-                n2i,
-                r,
-                1.0,
-                &sq,
-                n2i,
-                &coulomb,
-                0.0,
-                &mut part_mut(&mut fitted, p0, rows),
-            )?;
-            for (&(c, k, _), &at) in exchange.iter().zip(&at_pair) {
-                let ki = k as i32;
-                // X_Q = B_Q C, n × k per Q.
-                gpu.gemm_strided_batched(
-                    OP_N,
-                    OP_N,
-                    ni,
-                    ki,
-                    ni,
-                    1.0,
-                    &sq,
-                    ni,
-                    i64::from(n2i),
-                    &c,
-                    ni,
-                    0,
-                    0.0,
-                    &mut part_mut(&mut xy, 0, rows * n * k),
-                    ni,
-                    i64::from(ni) * i64::from(ki),
-                    r,
-                )?;
-                // A_(Q i),j = Σ_m X_Q(m, j) C_mi, at Q + rows (i + k j).
-                gpu.gemm_strided_batched(
-                    OP_T,
-                    OP_N,
-                    r,
-                    ki,
-                    ni,
-                    1.0,
-                    &part(&xy, 0, rows * n * k),
-                    ni * ki,
-                    i64::from(ni),
-                    &c,
-                    ni,
-                    0,
-                    0.0,
-                    &mut part_mut(&mut ab, rows * at, rows * k * k),
-                    r,
-                    i64::from(r) * i64::from(ki),
-                    ki,
-                )?;
-            }
-            // A down on the ring stream behind the compute; the next
-            // batch's upload and gather after it too, so the room is free.
-            ring.fork_from(gpu.stream())?;
-            let a_host = h_ab.take().expect("the occupied pairs' host end is home");
-            let a_down = up.download(a_host, &part(&ab, 0, rows * all_pairs))?;
-            let a_host = match packed_up {
-                Some(packed_up) => {
-                    let (a_host, packed) = ring_wait!(a_down.join(packed_up)?)?;
-                    h_packed = Some(packed);
-                    a_host
-                }
-                None => ring_wait!(a_down)?,
-            };
-            for (&k, &at) in ks.iter().zip(&at_pair) {
-                for col in 0..k * k {
-                    let from = &a_host[rows * (at + col)..][..rows];
-                    pairs[q * (at + col) + p0..][..rows].copy_from_slice(from);
-                }
-            }
-            h_ab = Some(a_host);
-        }
-        drop(gather);
-
-        // The fit: d = L⁻ᵀ u, and per factor c = L⁻ᵀ A a column chunk at a
-        // time, Wᴷ += −s c cᵀ over the chunks.
-        let (left, lower, non_unit) = (
-            wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT,
-            wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER,
-            wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT,
+        let kmax = ks.iter().copied().max().unwrap_or(0);
+        let all_pairs: usize = ks.iter().map(|k| k * k).sum();
+        let gl = gradient_layout(
+            d,
+            rows_max,
+            (all_pairs, kmax),
+            (cells_max, h_cells_max),
+            &copies,
         );
-        let qi = q as i32;
-        gpu.trsm(
-            left,
-            lower,
-            OP_T,
-            non_unit,
-            qi,
-            1,
-            1.0,
-            l,
-            qi,
-            &mut fitted,
-            qi,
-        )?;
-        let chunk = (sq_len / q).min((rows_max * n_col).max(q) / q).max(1);
-        for (&(_, k, scale), &at) in exchange.iter().zip(&at_pair) {
-            for c0 in (0..k * k).step_by(chunk) {
-                let count = chunk.min(k * k - c0);
-                let ci = count as i32;
-                let len = q * count;
-                let host_cols = &mut pairs[q * (at + c0)..][..len];
-                let mut stage = h_packed.take().expect("the staging's host end is home");
-                stage[..len].copy_from_slice(host_cols);
-                ring.fork_from(gpu.stream())?;
-                let chunk_up = up.upload(&mut part_mut(&mut squares, 0, len), stage)?;
-                ring.record_join()?;
-                ring.join_into(gpu.stream())?;
-                let mut cols = part_mut(&mut squares, 0, len);
-                gpu.trsm(
-                    left, lower, OP_T, non_unit, qi, ci, 1.0, l, qi, &mut cols, qi,
+        let p = Plan {
+            d,
+            bases,
+            batches,
+            launches: all_launches,
+            kept,
+            aux_atom: shell_atoms(aux),
+            at_pair: ks
+                .iter()
+                .scan(0, |at, k| {
+                    let first = *at;
+                    *at += k * k;
+                    Some(first)
+                })
+                .collect(),
+            ks,
+            all_pairs,
+            kmax,
+            rows_max,
+            split: into.exchange.is_some(),
+            gl,
+        };
+
+        // D and each factor to the other GPUs through the host, behind the
+        // caller's work and the records.
+        if let Some(h_copy) = p.gl.h_copy {
+            state[GPU0].ring[0].fork_from(gpus[GPU0].stream())?;
+            let srcs = std::iter::once(coulomb).chain(exchange.iter().map(|f| f.0));
+            for (src, &(at, len)) in srcs.zip(&p.gl.copies) {
+                broadcast(
+                    &mut state,
+                    &src,
+                    &p.gl.r.span(at, len),
+                    &p.gl.p.span(h_copy, len),
                 )?;
-                let cols = part(&squares, 0, len);
-                gpu.gemm(
-                    OP_N, OP_T, qi, qi, ci, -scale, &cols, qi, &cols, qi, 1.0, &mut wk, qi,
-                )?;
-                ring.fork_from(gpu.stream())?;
-                let stage = ring_wait!(chunk_up)?;
-                let down = up.download(stage, &part(&squares, 0, len))?;
-                let stage = ring_wait!(down)?;
-                host_cols.copy_from_slice(&stage[..len]);
-                h_packed = Some(stage);
             }
         }
 
-        // Pass two, a batch of Γ's rows at a time: its rows of each c up,
-        // Γ by gemms, then ssgeri3 over its cells on the ring stream.
+        // Pass one, every GPU over its share of B's rows; A into `pairs`.
+        let store = Mutex::new(&mut *pairs);
+        let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
+            .zip(ons.iter_mut())
+            .zip(&shares)
+            .collect();
+        fan_out(work, |(((gpu, st), on), share)| {
+            let g = gpu.gpu();
+            let copies = copies_of(g, st, &p.gl);
+            let mine = inputs(&copies, coulomb, exchange);
+            pass_one(
+                &p,
+                (b, share.clone(), on_card(g)),
+                gpu,
+                st,
+                on,
+                mine,
+                &store,
+            )
+        })?;
+        drop(host);
+        // u summed over the GPUs on the host, each GPU's rows its own and
+        // the rest zero, and handed back to every GPU.
+        let mut u: Vec<PinnedScratch<'_, f64>> = (ons.iter_mut())
+            .map(|on| on.h_d.take().expect("u's host end is home"))
+            .collect();
+        if let Some((sum, rest)) = u.split_first_mut() {
+            for other in rest.iter() {
+                sum.iter_mut().zip(other.iter()).for_each(|(s, x)| *s += x);
+            }
+            for other in rest.iter_mut() {
+                other.copy_from_slice(sum);
+            }
+        }
+        for (on, u) in ons.iter_mut().zip(u) {
+            on.h_d = Some(u);
+        }
+
+        // The fit, every GPU over its share of the occupied pairs' columns.
+        let mut cols: Vec<(Range<usize>, &mut [f64])> = Vec::new();
+        let mut rest: &mut [f64] = pairs;
+        for g in 0..n_gpus {
+            let mine = share(p.all_pairs, g, n_gpus);
+            let (here, after) = std::mem::take(&mut rest).split_at_mut(q * mine.len());
+            cols.push((mine, here));
+            rest = after;
+        }
+        let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
+            .zip(ons.iter_mut())
+            .zip(self.l.iter())
+            .zip(cols)
+            .collect();
+        fan_out(work, |((((gpu, st), on), l), cols)| {
+            fit(&p, exchange, gpu, st, l, on, cols)
+        })?;
+
+        // Pass two, every GPU over its run of the aux batches.
+        let pairs: &[f64] = pairs;
+        let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
+            .zip(ons.iter_mut())
+            .collect();
+        fan_out(work, |((gpu, st), on)| {
+            let g = gpu.gpu();
+            let run = share(p.batches.len(), g, n_gpus);
+            let copies = copies_of(g, st, &p.gl);
+            let mine = inputs(&copies, coulomb, exchange);
+            pass_two(&p, run, gpu, st, on, mine, pairs)
+        })?;
+
+        // The sums over the GPUs in GPU order, on the host; Wᴶ from d.
         let (gj, gk) = (0..3 * n_atom, 3 * n_atom..6 * n_atom);
-        for (s, ls) in batches.iter().zip(&all_launches) {
-            let rows_of = funcs(s);
-            let (p0, rows) = (rows_of.start, rows_of.len());
-            let r = rows as i32;
-            let (ni, n2i) = (n as i32, n2 as i32);
-            let mut c_host = h_ab.take().expect("the occupied pairs' host end is home");
-            for (&k, &at) in ks.iter().zip(&at_pair) {
-                for col in 0..k * k {
-                    c_host[rows * (at + col)..][..rows]
-                        .copy_from_slice(&pairs[q * (at + col) + p0..][..rows]);
-                }
-            }
-            ring.fork_from(gpu.stream())?;
-            let c_up = up.upload(&mut part_mut(&mut ab, 0, rows * all_pairs), c_host)?;
-            ring.record_join()?;
-            ring.join_into(gpu.stream())?;
-            let d_rows = part(&fitted, p0, rows);
-            let mut gamma = part_mut(&mut squares, 0, rows * n2);
-            // Γᴷ: per factor Y_(Q i),n = Σ_j c_Q,ij C_nj, then for each n
-            // the rows × n_ao block 2 s Σ_i Y_(Q i),n C_mi, at
-            // Q + rows (m + n_ao n).
-            let mut exchange_terms =
-                |gpu: &mut GpuResources, gamma: &mut PartMut<'_, f64>, beta: f64| -> Status {
-                    for (i, (&(c, k, scale), &at)) in exchange.iter().zip(&at_pair).enumerate() {
-                        let ki = k as i32;
-                        let rk = r * ki;
-                        gpu.gemm(
-                            OP_N,
-                            OP_T,
-                            rk,
-                            ni,
-                            ki,
-                            1.0,
-                            &part(&ab, rows * at, rows * k * k),
-                            rk,
-                            &c,
-                            ni,
-                            0.0,
-                            &mut part_mut(&mut xy, 0, rows * n * k),
-                            rk,
-                        )?;
-                        gpu.gemm_strided_batched(
-                            OP_N,
-                            OP_T,
-                            r,
-                            ni,
-                            ki,
-                            2.0 * scale,
-                            &part(&xy, 0, rows * n * k),
-                            r,
-                            i64::from(rk),
-                            &c,
-                            ni,
-                            0,
-                            if i == 0 { beta } else { 1.0 },
-                            gamma,
-                            r,
-                            i64::from(r) * i64::from(ni),
-                            ni,
-                        )?;
-                    }
-                    Ok(())
-                };
-            // Γᴶ = d ⊗ vec D over the batch's rows, added at `beta`.
-            let coulomb_term =
-                |gpu: &mut GpuResources, gamma: &mut PartMut<'_, f64>, beta: f64| -> Status {
-                    gpu.gemm(
-                        OP_N, OP_N, r, n2i, 1, 1.0, &d_rows, r, &coulomb, 1, beta, gamma, r,
-                    )
-                };
-            let mut uploads = Vec::new();
-            if split {
-                coulomb_term(gpu, &mut gamma, 0.0)?;
-                // The launches read Γ: the ring stream forked behind it.
-                ring.fork_from(gpu.stream())?;
-                uploads.extend(ssgeri3(
-                    (d, bases, &bra, (&aux_dev, &aux_rec, &aux_sph, &aux_atom)),
-                    (ring, pinned, &gl, ls, s, &kept),
-                    (
-                        &mut cells_dev,
-                        &part(&squares, 0, rows * n2),
-                        rows,
-                        &mut part_mut(&mut g, gj.start, gj.len()),
-                    ),
-                )?);
-                // Γᴷ overwrites the squares the launches read: the GPU's
-                // stream joined behind them first.
-                for flight in uploads.drain(..) {
-                    drop(ring_wait!(flight)?);
-                }
-                ring.record_join()?;
-                ring.join_into(gpu.stream())?;
-                let mut gamma = part_mut(&mut squares, 0, rows * n2);
-                exchange_terms(gpu, &mut gamma, 0.0)?;
-                // The launches read Γ: the ring stream forked behind it.
-                ring.fork_from(gpu.stream())?;
-                uploads.extend(ssgeri3(
-                    (d, bases, &bra, (&aux_dev, &aux_rec, &aux_sph, &aux_atom)),
-                    (ring, pinned, &gl, ls, s, &kept),
-                    (
-                        &mut cells_dev,
-                        &part(&squares, 0, rows * n2),
-                        rows,
-                        &mut part_mut(&mut g, gk.start, gk.len()),
-                    ),
-                )?);
-            } else {
-                // The gradient is linear in Γ: one pass over Γᴶ + Γᴷ.
-                exchange_terms(gpu, &mut gamma, 0.0)?;
-                coulomb_term(gpu, &mut gamma, if exchange.is_empty() { 0.0 } else { 1.0 })?;
-                // The launches read Γ: the ring stream forked behind it.
-                ring.fork_from(gpu.stream())?;
-                uploads.extend(ssgeri3(
-                    (d, bases, &bra, (&aux_dev, &aux_rec, &aux_sph, &aux_atom)),
-                    (ring, pinned, &gl, ls, s, &kept),
-                    (
-                        &mut cells_dev,
-                        &part(&squares, 0, rows * n2),
-                        rows,
-                        &mut part_mut(&mut g, gj.start, gj.len()),
-                    ),
-                )?);
-            }
-            // The batch's cells and rows of c home: every copy into the
-            // room has run, so the next batch may write it.
-            let c_host = ring_wait!(c_up)?;
-            for flight in uploads {
-                drop(ring_wait!(flight)?);
-            }
-            ring.record_join()?;
-            ring.join_into(gpu.stream())?;
-            h_ab = Some(c_host);
+        let mut ons = ons.into_iter();
+        let mut on0 = ons.next().expect("at least one GPU");
+        let (mut h_wk, h_d, mut h_g) = (
+            on0.h_wk.take().expect("Wᴷ's host end is home"),
+            on0.h_d.take().expect("d's host end is home"),
+            on0.h_g.take().expect("the accumulators' host end is home"),
+        );
+        for mut on in ons {
+            let (wk, g) = (
+                on.h_wk.take().expect("Wᴷ's host end is home"),
+                on.h_g.take().expect("the accumulators' host end is home"),
+            );
+            h_wk.iter_mut().zip(wk.iter()).for_each(|(s, x)| *s += x);
+            h_g.iter_mut().zip(g.iter()).for_each(|(s, x)| *s += x);
         }
-
-        // The results down on the ring stream behind every launch, one
-        // wait; Wᴶ formed on the host.
-        ring.fork_from(gpu.stream())?;
-        let h_wk = scratch.pinned(GPU0, sl.h_wk);
-        let h_d = scratch.pinned(GPU0, sl.h_d);
-        let h_g = scratch.pinned(GPU0, sl.h_g);
-        let downs = up
-            .download(h_wk, &wk)?
-            .join(up.download(h_d, &fitted)?)?
-            .join(up.download(h_g, &g)?)?;
-        let ((h_wk, h_d), h_g) = ring_wait!(downs)?;
-        ring.record_join()?;
-        ring.join_into(gpu.stream())?;
         let GradientInto {
             three_center,
             w,
@@ -875,6 +775,449 @@ impl EriManager {
         }
         Ok(())
     }
+}
+
+/// Pass one on one GPU, over its `share` of B's rows, the first `on_card`
+/// of them resident on it and the rest read from `b`, the host copy:
+/// batches of `p.rows_max` rows, each gathered into squares, its resident
+/// rows where they lie and the rest up first, then u into `on.fitted` at
+/// its rows and each factor's A, down into `pairs` at its rows;
+/// `on.fitted` down into `on.h_d` at the end.
+#[allow(clippy::too_many_lines, reason = "the pass, step for step")]
+fn pass_one(
+    p: &Plan<'_>,
+    (b, share, on_card): (&[f64], Range<usize>, usize),
+    gpu: &mut GpuResources,
+    st: &mut GpuState,
+    on: &mut OnGpu<'_>,
+    (coulomb, exchange): (Part<'_, f64>, Vec<ExchangeFactor<'_>>),
+    pairs: &Mutex<&mut [f64]>,
+) -> Status {
+    let (d, gl, rows_max, all_pairs) = (p.d, &p.gl, p.rows_max, p.all_pairs);
+    let (n, q, n_col) = (d.n_ao, d.n_aux, d.n_col);
+    let n2 = n * n;
+    let ring: &ForkStream = &st.ring[0];
+    let up = ring.stream();
+    let (buf, pinned, resident) = (&mut st.buf, &mut st.pinned, &st.resident);
+    let weights = buf.tenant(&gl.r.span::<f64>(gl.weights, n_col));
+    let mut staging = buf.tenant(&gl.r.span::<f64>(gl.staging, rows_max * n_col));
+    let mut squares = buf.tenant(&gl.r.span::<f64>(gl.squares, (rows_max * n2).max(q)));
+    let mut xy = buf.tenant(&gl.r.span::<f64>(gl.xy, rows_max * n * p.kmax));
+    let mut ab = buf.tenant(&gl.r.span::<f64>(gl.ab, rows_max * all_pairs));
+    let t_dev = buf.tenant(&gl.r.span::<i32>(gl.tables, 2 * n_col));
+
+    // The gather tables, checked and uploaded once on the ring stream,
+    // which every gather launches on, behind the caller's work and the
+    // records.
+    ring.fork_from(gpu.stream())?;
+    let mut h_t = pinned.tenant(&gl.p.span::<i32>(gl.h_tables, 2 * n_col));
+    pair_columns(d, p.bases.0, |c, m, nn, _| {
+        h_t[c] = m;
+        h_t[n_col + c] = nn;
+    });
+    let (gather, tables_up) = gather_tables(up, (n, n_col), h_t, t_dev)?;
+    drop(ring_wait!(tables_up)?);
+    let mut h_packed =
+        Some(pinned.tenant(&gl.p.span::<f64>(gl.h_packed, (rows_max * n_col).max(q))));
+    let mut h_ab = Some(pinned.tenant(&gl.p.span::<f64>(gl.h_ab, rows_max * all_pairs)));
+
+    // A batch of the share's rows at a time: its resident rows gathered
+    // where they lie, the rest up and gathered after them, then u and
+    // every factor's A, A down into `pairs`.
+    let mut p0 = share.start;
+    while p0 < share.end {
+        let rows = rows_max.min(share.end - p0);
+        let r = rows as i32;
+        let here = (share.start + on_card).saturating_sub(p0).min(rows);
+        if here > 0 {
+            packed_gather(
+                &gather,
+                here,
+                &weights,
+                &part(resident, n_col * (p0 - share.start), n_col * here),
+                &mut part_mut(&mut squares, 0, here * n2),
+            )?;
+        }
+        let (first, len) = (p0 + here, (rows - here) * n_col);
+        let packed_up = if len > 0 {
+            let mut packed = h_packed.take().expect("the packed rows' host end is home");
+            packed[..len].copy_from_slice(&b[n_col * first..][..len]);
+            let packed_up = up.upload(&mut part_mut(&mut staging, 0, len), packed)?;
+            packed_gather(
+                &gather,
+                rows - here,
+                &weights,
+                &part(&staging, 0, len),
+                &mut part_mut(&mut squares, here * n2, (rows - here) * n2),
+            )?;
+            Some(packed_up)
+        } else {
+            None
+        };
+        ring.record_join()?;
+        ring.join_into(gpu.stream())?;
+        let sq = part(&squares, 0, rows * n2);
+        let (ni, n2i) = (n as i32, n2 as i32);
+        gpu.gemv(
+            OP_T,
+            n2i,
+            r,
+            1.0,
+            &sq,
+            n2i,
+            &coulomb,
+            0.0,
+            &mut part_mut(&mut on.fitted, p0, rows),
+        )?;
+        for (&(c, k, _), &at) in exchange.iter().zip(&p.at_pair) {
+            let ki = k as i32;
+            // X_Q = B_Q C, n × k per Q.
+            gpu.gemm_strided_batched(
+                OP_N,
+                OP_N,
+                ni,
+                ki,
+                ni,
+                1.0,
+                &sq,
+                ni,
+                i64::from(n2i),
+                &c,
+                ni,
+                0,
+                0.0,
+                &mut part_mut(&mut xy, 0, rows * n * k),
+                ni,
+                i64::from(ni) * i64::from(ki),
+                r,
+            )?;
+            // A_(Q i),j = Σ_m X_Q(m, j) C_mi, at Q + rows (i + k j).
+            gpu.gemm_strided_batched(
+                OP_T,
+                OP_N,
+                r,
+                ki,
+                ni,
+                1.0,
+                &part(&xy, 0, rows * n * k),
+                ni * ki,
+                i64::from(ni),
+                &c,
+                ni,
+                0,
+                0.0,
+                &mut part_mut(&mut ab, rows * at, rows * k * k),
+                r,
+                i64::from(r) * i64::from(ki),
+                ki,
+            )?;
+        }
+        // A down on the ring stream behind the compute; the next batch's
+        // upload and gather after it too, so the room is free.
+        ring.fork_from(gpu.stream())?;
+        let a_host = h_ab.take().expect("the occupied pairs' host end is home");
+        let a_down = up.download(a_host, &part(&ab, 0, rows * all_pairs))?;
+        let a_host = match packed_up {
+            Some(packed_up) => {
+                let (a_host, packed) = ring_wait!(a_down.join(packed_up)?)?;
+                h_packed = Some(packed);
+                a_host
+            }
+            None => ring_wait!(a_down)?,
+        };
+        {
+            let mut pairs = pairs.lock().unwrap_or_else(PoisonError::into_inner);
+            for (&k, &at) in p.ks.iter().zip(&p.at_pair) {
+                for col in 0..k * k {
+                    let from = &a_host[rows * (at + col)..][..rows];
+                    pairs[q * (at + col) + p0..][..rows].copy_from_slice(from);
+                }
+            }
+        }
+        h_ab = Some(a_host);
+        p0 += rows;
+    }
+    drop(gather);
+    // This GPU's rows of u down, the rest zero as formed.
+    ring.fork_from(gpu.stream())?;
+    let h_d = on.h_d.take().expect("u's host end is home");
+    on.h_d = Some(ring_wait!(up.download(h_d, &on.fitted)?)?);
+    ring.record_join()?;
+    ring.join_into(gpu.stream())
+}
+
+/// The fit on one GPU: `d = L⁻ᵀ u` from u in `on.h_d`, then over its share
+/// `cols` of the occupied pairs' columns, `host` those columns of
+/// `pairs`, per factor `c = L⁻ᵀ A` a column chunk at a time, `Wᴷ += −s c
+/// cᵀ` over the chunks.
+fn fit(
+    p: &Plan<'_>,
+    exchange: &[ExchangeFactor<'_>],
+    gpu: &mut GpuResources,
+    st: &mut GpuState,
+    l: &DeviceBuf<f64>,
+    on: &mut OnGpu<'_>,
+    (cols, host): (Range<usize>, &mut [f64]),
+) -> Status {
+    let (d, gl) = (p.d, &p.gl);
+    let (n2, q, n_col) = (d.n_ao * d.n_ao, d.n_aux, d.n_col);
+    let ring: &ForkStream = &st.ring[0];
+    let up = ring.stream();
+    let sq_len = (p.rows_max * n2).max(q);
+    let mut squares = st.buf.tenant(&gl.r.span::<f64>(gl.squares, sq_len));
+    let mut h_packed = Some(
+        st.pinned
+            .tenant(&gl.p.span::<f64>(gl.h_packed, (p.rows_max * n_col).max(q))),
+    );
+    let (left, lower, non_unit) = (
+        wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT,
+        wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER,
+        wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT,
+    );
+    let qi = q as i32;
+    // u up, then d = L⁻ᵀ u on the GPU's stream.
+    ring.fork_from(gpu.stream())?;
+    let h_d = on.h_d.take().expect("u's host end is home");
+    let u_up = up.upload(&mut on.fitted, h_d)?;
+    ring.record_join()?;
+    ring.join_into(gpu.stream())?;
+    gpu.trsm(
+        left,
+        lower,
+        OP_T,
+        non_unit,
+        qi,
+        1,
+        1.0,
+        l,
+        qi,
+        &mut on.fitted,
+        qi,
+    )?;
+    on.h_d = Some(ring_wait!(u_up)?);
+    let chunk = (sq_len / q).min((p.rows_max * n_col).max(q) / q).max(1);
+    for (&(_, k, scale), &at) in exchange.iter().zip(&p.at_pair) {
+        let (lo, hi) = (at.max(cols.start), (at + k * k).min(cols.end));
+        for c0 in (lo..hi).step_by(chunk) {
+            let count = chunk.min(hi - c0);
+            let ci = count as i32;
+            let len = q * count;
+            let host_cols = &mut host[q * (c0 - cols.start)..][..len];
+            let mut stage = h_packed.take().expect("the staging's host end is home");
+            stage[..len].copy_from_slice(host_cols);
+            ring.fork_from(gpu.stream())?;
+            let chunk_up = up.upload(&mut part_mut(&mut squares, 0, len), stage)?;
+            ring.record_join()?;
+            ring.join_into(gpu.stream())?;
+            let mut cs = part_mut(&mut squares, 0, len);
+            gpu.trsm(left, lower, OP_T, non_unit, qi, ci, 1.0, l, qi, &mut cs, qi)?;
+            let cs = part(&squares, 0, len);
+            gpu.gemm(
+                OP_N, OP_T, qi, qi, ci, -scale, &cs, qi, &cs, qi, 1.0, &mut on.wk, qi,
+            )?;
+            ring.fork_from(gpu.stream())?;
+            let stage = ring_wait!(chunk_up)?;
+            let down = up.download(stage, &part(&squares, 0, len))?;
+            let stage = ring_wait!(down)?;
+            host_cols.copy_from_slice(&stage[..len]);
+            h_packed = Some(stage);
+        }
+    }
+    Ok(())
+}
+
+/// Pass two on one GPU, over its `run` of the aux batches: a batch's rows
+/// of each c up from `pairs`, Γ by gemms, then `ssgeri3` over its cells
+/// on the ring stream into `on.g`; at the end `Wᴷ`, d and the
+/// accumulators down into their host ends.
+#[allow(clippy::too_many_lines, reason = "the pass, step for step")]
+fn pass_two(
+    p: &Plan<'_>,
+    run: Range<usize>,
+    gpu: &mut GpuResources,
+    st: &mut GpuState,
+    on: &mut OnGpu<'_>,
+    (coulomb, exchange): (Part<'_, f64>, Vec<ExchangeFactor<'_>>),
+    pairs: &[f64],
+) -> Status {
+    let (d, gl, rows_max, all_pairs) = (p.d, &p.gl, p.rows_max, p.all_pairs);
+    let (n, q) = (d.n_ao, d.n_aux);
+    let n2 = n * n;
+    let n_atom = p.bases.0.natoms() as usize;
+    let ring: &ForkStream = &st.ring[0];
+    let up = ring.stream();
+    let (buf, pinned) = (&mut st.buf, &mut st.pinned);
+    let mut squares = buf.tenant(&gl.r.span::<f64>(gl.squares, (rows_max * n2).max(q)));
+    let mut xy = buf.tenant(&gl.r.span::<f64>(gl.xy, rows_max * n * p.kmax));
+    let mut ab = buf.tenant(&gl.r.span::<f64>(gl.ab, rows_max * all_pairs));
+    let cells_max = (p.launches.iter().flatten())
+        .map(|l| l.2)
+        .max()
+        .unwrap_or(0);
+    let mut cells_dev = buf.tenant(&gl.r.span::<i32>(gl.cells, GRADIENT_CELL_FIELDS * cells_max));
+    let mut h_ab = Some(pinned.tenant(&gl.p.span::<f64>(gl.h_ab, rows_max * all_pairs)));
+    let OnGpu {
+        bra,
+        aux_dev,
+        aux_rec,
+        aux_sph,
+        wk,
+        fitted,
+        g,
+        h_wk,
+        h_d,
+        h_g,
+    } = on;
+    let records = (
+        d,
+        p.bases,
+        &*bra,
+        (&*aux_dev, &aux_rec[..], &aux_sph[..], &p.aux_atom[..]),
+    );
+    let (gj, gk) = (0..3 * n_atom, 3 * n_atom..6 * n_atom);
+    for (s, ls) in p.batches[run.clone()].iter().zip(&p.launches[run]) {
+        let rows_of = aux_funcs(p.bases.1, s);
+        let (p0, rows) = (rows_of.start, rows_of.len());
+        let r = rows as i32;
+        let (ni, n2i) = (n as i32, n2 as i32);
+        let mut c_host = h_ab.take().expect("the occupied pairs' host end is home");
+        for (&k, &at) in p.ks.iter().zip(&p.at_pair) {
+            for col in 0..k * k {
+                c_host[rows * (at + col)..][..rows]
+                    .copy_from_slice(&pairs[q * (at + col) + p0..][..rows]);
+            }
+        }
+        ring.fork_from(gpu.stream())?;
+        let c_up = up.upload(&mut part_mut(&mut ab, 0, rows * all_pairs), c_host)?;
+        ring.record_join()?;
+        ring.join_into(gpu.stream())?;
+        let d_rows = part(&*fitted, p0, rows);
+        let mut gamma = part_mut(&mut squares, 0, rows * n2);
+        // Γᴷ: per factor Y_(Q i),n = Σ_j c_Q,ij C_nj, then for each n the
+        // rows × n_ao block 2 s Σ_i Y_(Q i),n C_mi, at Q + rows (m + n_ao n).
+        let mut exchange_terms =
+            |gpu: &mut GpuResources, gamma: &mut PartMut<'_, f64>, beta: f64| -> Status {
+                for (i, (&(c, k, scale), &at)) in exchange.iter().zip(&p.at_pair).enumerate() {
+                    let ki = k as i32;
+                    let rk = r * ki;
+                    gpu.gemm(
+                        OP_N,
+                        OP_T,
+                        rk,
+                        ni,
+                        ki,
+                        1.0,
+                        &part(&ab, rows * at, rows * k * k),
+                        rk,
+                        &c,
+                        ni,
+                        0.0,
+                        &mut part_mut(&mut xy, 0, rows * n * k),
+                        rk,
+                    )?;
+                    gpu.gemm_strided_batched(
+                        OP_N,
+                        OP_T,
+                        r,
+                        ni,
+                        ki,
+                        2.0 * scale,
+                        &part(&xy, 0, rows * n * k),
+                        r,
+                        i64::from(rk),
+                        &c,
+                        ni,
+                        0,
+                        if i == 0 { beta } else { 1.0 },
+                        gamma,
+                        r,
+                        i64::from(r) * i64::from(ni),
+                        ni,
+                    )?;
+                }
+                Ok(())
+            };
+        // Γᴶ = d ⊗ vec D over the batch's rows, added at `beta`.
+        let coulomb_term =
+            |gpu: &mut GpuResources, gamma: &mut PartMut<'_, f64>, beta: f64| -> Status {
+                gpu.gemm(
+                    OP_N, OP_N, r, n2i, 1, 1.0, &d_rows, r, &coulomb, 1, beta, gamma, r,
+                )
+            };
+        let mut uploads = Vec::new();
+        if p.split {
+            coulomb_term(gpu, &mut gamma, 0.0)?;
+            // The launches read Γ: the ring stream forked behind it.
+            ring.fork_from(gpu.stream())?;
+            uploads.extend(ssgeri3(
+                records,
+                (ring, pinned, gl, ls, s, &p.kept),
+                (
+                    &mut cells_dev,
+                    &part(&squares, 0, rows * n2),
+                    rows,
+                    &mut part_mut(g, gj.start, gj.len()),
+                ),
+            )?);
+            // Γᴷ overwrites the squares the launches read: the GPU's stream
+            // joined behind them first.
+            for flight in uploads.drain(..) {
+                drop(ring_wait!(flight)?);
+            }
+            ring.record_join()?;
+            ring.join_into(gpu.stream())?;
+            let mut gamma = part_mut(&mut squares, 0, rows * n2);
+            exchange_terms(gpu, &mut gamma, 0.0)?;
+            // The launches read Γ: the ring stream forked behind it.
+            ring.fork_from(gpu.stream())?;
+            uploads.extend(ssgeri3(
+                records,
+                (ring, pinned, gl, ls, s, &p.kept),
+                (
+                    &mut cells_dev,
+                    &part(&squares, 0, rows * n2),
+                    rows,
+                    &mut part_mut(g, gk.start, gk.len()),
+                ),
+            )?);
+        } else {
+            // The gradient is linear in Γ: one pass over Γᴶ + Γᴷ.
+            exchange_terms(gpu, &mut gamma, 0.0)?;
+            coulomb_term(gpu, &mut gamma, if exchange.is_empty() { 0.0 } else { 1.0 })?;
+            // The launches read Γ: the ring stream forked behind it.
+            ring.fork_from(gpu.stream())?;
+            uploads.extend(ssgeri3(
+                records,
+                (ring, pinned, gl, ls, s, &p.kept),
+                (
+                    &mut cells_dev,
+                    &part(&squares, 0, rows * n2),
+                    rows,
+                    &mut part_mut(g, gj.start, gj.len()),
+                ),
+            )?);
+        }
+        // The batch's cells and rows of c home: every copy into the room
+        // has run, so the next batch may write it.
+        let c_host = ring_wait!(c_up)?;
+        for flight in uploads {
+            drop(ring_wait!(flight)?);
+        }
+        ring.record_join()?;
+        ring.join_into(gpu.stream())?;
+        h_ab = Some(c_host);
+    }
+
+    // The results down on the ring stream behind every launch, one wait.
+    ring.fork_from(gpu.stream())?;
+    let downs = up
+        .download(h_wk.take().expect("Wᴷ's host end is home"), &*wk)?
+        .join(up.download(h_d.take().expect("d's host end is home"), &*fitted)?)?
+        .join(up.download(h_g.take().expect("the accumulators' host end is home"), &*g)?)?;
+    let ((wk_home, d_home), g_home) = ring_wait!(downs)?;
+    (*h_wk, *h_d, *h_g) = (Some(wk_home), Some(d_home), Some(g_home));
+    ring.record_join()?;
+    ring.join_into(gpu.stream())
 }
 
 /// What every batch's `ssgeri3` launches read: the dimensions, the

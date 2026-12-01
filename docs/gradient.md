@@ -205,7 +205,7 @@ Three steps of `fb-steps`, after the SCF:
 - **`df_gradient`** (#2103, built): the manager's gradient pass at the
   SCF's D and C_occ on gpu0, one exchange factor of scale −1, under the
   manager's lock and every GPU's; its scratch `gradient_scratch`'s bytes
-  on gpu0, and the fitted pairs' store, W and the three-center terms
+  on every GPU (#2104), and the fitted pairs' store, W and the three-center terms
   heap slabs of its `Output`.
 - **`gradient`** (#2103, built), a host step with no lock and no scratch:
   `Σ W d(P|Q)` in the host pool at each W of the pass, the six terms, and
@@ -222,9 +222,9 @@ and W_PQ: pass one, the fit and pass two as above, the port of the
 prototype's device half with one room. Its aux batches are carved from
 the ERI buffer and its pinned staging, as a J/K pass's are, so their width
 comes from `eri`'s budget: the widest batch the buffer holds, never past
-the J/K pass's width. What is whole on gpu0 beside L (the records formed
-again, Wᴷ, d, the accumulators) is the caller's step scratch, whose bytes
-`EriManager::gradient_scratch` gives its `mem_budget`, and the host's
+the J/K pass's width. What is whole on a GPU beside L (the records formed
+again, Wᴷ, d, the accumulators) is the caller's step scratch on every GPU,
+whose bytes `EriManager::gradient_scratch` gives its `mem_budget`, and the host's
 `naux × nocc²` store of the fitted pairs is a slice the caller hands in.
 Its caller reads the manager as any reader of it does
 ([`programming_model.md`](programming_model.md), "The EriManager"). The
@@ -236,21 +236,29 @@ pass grows in three issues:
   pass has filled them, are read where they lie, and only the rest
   stream, so a run whose every row is resident, B's host copy given back,
   runs too; a batch's rows are gathered into its squares from both, the
-  batches cut as when every row streams. `Unsupported` while another
-  GPU's resident rows are on that GPU alone, until #2104.
-- **Across every GPU** (#2104): the aux batches of both passes spread over
-  the cards, each reading its own resident rows, the fit's column chunks
-  spread too, and the accumulators and Wᴷ reduced onto gpu0 as the J/K
-  pass's fragments are ([`memory.md`](memory.md), "Batched only"). A run
-  on one GPU is unchanged.
+  batches cut as when every row streams.
+- **Across every GPU** (#2104, built): pass one over each GPU's share of
+  B's rows, the J/K pass's, so each reads its own resident rows where they
+  lie and streams the rest, u's rows summed on the host and solved on
+  every GPU against its own L; the fit's columns of the occupied pairs
+  shared out alike; pass two's aux batches in equal runs over the GPUs,
+  each reading only c, d and the factors; D and the factors cross from
+  gpu0 as a J/K pass's densities do ([`memory.md`](memory.md), "Batched
+  only"). The accumulators and Wᴷ come down from every GPU and are summed
+  on the host in GPU order, not reduced onto gpu0 as the J/K pass's
+  fragments are: the terms are the host's, so this moves the bytes a
+  reduction and its download would, with no receive buffer of `n_aux²` on
+  gpu0 for the clique's sum to land in. A run on one GPU is the same
+  arithmetic.
 
 The bars: the pass's three-center term plus the host's metric term
 against a central difference (h = 1e-4 bohr) of ½ tr(D J) − ¼ tr(D K)
 from `build_jk`, within 1e-7 hartree/bohr, the difference's truncation
 error (measured 1.6e-9 on a skew water in cc-pVDZ, the second-order
 difference; `steps/tests/df_gradient_device.rs`); narrowest batches,
-split terms, resident rows and two GPUs each against the plain run within
-1e-11, √N ε of the atomic adds and the reduction. The narrowest batches a
+split terms, resident rows and two GPUs (logical, and two devices at tier
+5) each against the plain run within 1e-11, √N ε of the atomic adds and
+the sum over the GPUs. The narrowest batches a
 limit gives are the least `[eri] mem_per_gpu`'s, whose J/K width caps the
 pass's: on water three rows, one aux shell a batch but for runs of s
 shells; a J/K width of one row leaves a buffer that holds no batch of the
