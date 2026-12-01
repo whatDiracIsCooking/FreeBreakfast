@@ -495,7 +495,8 @@ is 7.27 GiB:
   about 0.3 s a GPU.
 - **That touch is the VM's, not the rule's.** The same touch of a fresh
   7.27 GiB slab on bare metal (a Ryzen 9 5900X, kernel 6.8,
-  the prototype's `examples/touch_probe.rs`) takes 0.52 s with huge pages, 14 GiB/s, and
+  the prototype's `experimental/rust/v0.0.4/examples/touch_probe.rs`, removed by
+  `0eeaf1b1`) takes 0.52 s with huge pages, 14 GiB/s, and
   2.67 s without. More threads help there: 0.39 s on sixteen at 4 KiB,
   where on the VM sixteen took 12.8 s against 7.6 s on one. A 10× gap that
   threads widen points at the hypervisor backing guest memory on its first
@@ -523,7 +524,7 @@ is 7.27 GiB:
   it on each.
 - **First touch on a VM**: whether the 1.4 GiB/s of B's touch ("What the
   budget measured", above) is paid once per process or by every slab. The
-  prototype's `examples/touch_probe.rs` touches the same size twice in one
+  prototype's `touch_probe.rs` touched the same size twice in one
   process: if the second is fast, the host was backing guest memory, and a
   replay or a long-lived process pays it once. If both are slow, the cost
   is the guest's own zeroing. Either way, it is not a reason to stop

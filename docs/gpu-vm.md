@@ -18,7 +18,7 @@ works on the VM, because it only compiles.
 
 | GPU | sm | Use it for |
 |---|---|---|
-| H100 (SXM or PCIe) | 90 | fp64-heavy work: the slow tier, CASSCF/NEVPT2/Hessian validation |
+| H100 (SXM or PCIe) | 90 | fp64-heavy work: the slow cases, gradient and Hessian validation |
 | A100 (40 or 80 GB) | 80 | the same at a lower price; exactly WarpWraps' floor |
 | A10 | 86 | another 3080-class card: more parallel capacity, no fp64 gain |
 | GH200 | 90 | an H100 behind a 72-core ARM (Grace) CPU; see "On a GH200" below |
@@ -111,23 +111,12 @@ It sends the two stores separately, and they hit under different conditions:
   (the salt in the root `CMakeLists.txt`). So it is always sent, and it hits
   when the VM's card has the workstation's arch. A 3080 store serves an A10
   (both sm_86); an A100 or H100 misses every entry and compiles its own.
-- **`.sccache`** holds the rest: host C++ and the module units. It is tens
-  of GB, and sccache keys on the absolute paths CMake passes. **It hits only
-  when the VM's checkout is at the workstation's absolute path**, so the
-  script skips it otherwise and says why. Host code does not depend on the
-  card, so with a matching path it hits on any x86-64 VM, an H100 included:
-  clone there instead of `~/fb/main`, and use that path for the memory copy
-  above as well:
-
-  ```bash
-  sudo install -d -o "$USER" -g "$USER" "$(dirname <workstation checkout>)"
-  git clone https://github.com/whatDiracIsCooking/FreeBreakfast.git <workstation checkout>
-  ```
-
-  sccache also keys on the compiler binary, so a hit needs the VM's image to
-  carry the same clang as the workstation's. An image built on a later day
-  can pull a newer apt point release and miss every entry. `--no-sccache`
-  sends only the object cache.
+- **`.sccache`** was the C++ tree's store for host C++ and module units, tens
+  of GB keyed on the absolute paths CMake passes. Nothing in the workspace's
+  build goes through sccache (no preset and no cargo config names it as a
+  launcher), so on main pass `--no-sccache` and send only the object cache.
+  The script still sends it when the VM's checkout is at the workstation's
+  absolute path, which only a `cpp-final` build can use.
 
 A GH200 is refused: the stores are x86-64 and nothing in them can hit there.
 
@@ -158,11 +147,12 @@ neither, and the devcontainer's `--device=` lines then make `docker run` fail.
 
 ## What is different from the workstation
 
-- **Timings.** The five-minute gate budget and `slow_test.h`'s ten-second
-  rule are measured on the workstation's 3080. An A100 or H100 runs the fp64
-  cases far faster, so a case that looks cheap there may not be cheap on the
-  3080. Read `[gpu]` times against the 3080 before moving a case in or out of
-  `FBF_SKIP_IF_FAST_TESTS()`. Benchmark numbers do not transfer either way.
+- **Timings.** The five-minute gate budget and the slow cases' cutoff
+  ([`testing.md`](testing.md), "Slow cases") are measured on the
+  workstation's 3080. An A100 or H100 runs the fp64 cases far faster, so a
+  case that looks cheap there may not be cheap on the 3080. Read a case's
+  time against the 3080 before moving it in or out of the slow set.
+  Benchmark numbers do not transfer either way.
 - **Build parallelism.** A 1× H100 or A100 VM has 26 to 30 vCPUs and over
   200 GiB of memory. `BUILD_JOBS` (default 12) is capped for memory, not
   cores, so `BUILD_JOBS=24 devtools/test.py pr` is safe there.
@@ -172,25 +162,21 @@ neither, and the devcontainer's `--device=` lines then make `docker run` fail.
   A first try needs no persistent filesystem. If you keep coming back, one
   saves a rebuild per VM, but **decide at launch**: Lambda attaches a
   filesystem only when the instance is created, and only in its own region.
-  On it, keep the compiler cache (point `FREE_BREAKFAST_SCCACHE_DIR` there
-  before `devcontainer.sh up`) and `~/.claude` (a symlink keeps the login and
-  memory). Cache hits need the same clone path on every VM (`~/fb/main`, or
-  the workstation's path; see "Seeding the compiler caches"), because a
-  cached module records the path it was built under. Keep build
-  directories, Docker's data and the checkout on the local disk: a module
-  build on NFS is slow.
+  On it, keep `~/.claude` (a symlink keeps the login and memory). Keep build
+  directories, cargo's `target/`, Docker's data and the checkout on the local
+  disk: a build on NFS is slow.
 - **On a GH200** the host and the images are aarch64. `Dockerfile.base` and
   `Dockerfile.cuda` build natively there (BuildKit's `TARGETARCH` picks the
   arm64 CMake, Ninja and sccache and NVIDIA's `sbsa` repo), with two
   differences. The image has no `agy`: its pin is the linux-x64 tarball, and
-  `doctor.sh` notes the absence rather than warning. And host C++ is built
-  with `-ffp-contract=off` (root `CMakeLists.txt`), because Grace always has
-  an fma and clang would otherwise fuse where x86-64 does not, which
-  `test/io/sad_host.cpp`'s bitwise check against the x86-built stamps would
-  catch. That keeps the arithmetic the same; glibc's libm on aarch64 is not
-  guaranteed to round `exp` and `sqrt` identically, so if that check still
-  fails there, the cause is libm, not the build. Grace's 72 cores and large
-  memory take a much higher `BUILD_JOBS` than the H100 VMs.
+  `doctor.sh` notes the absence rather than warning. And the crates are built
+  without `+fma` there: `.cargo/config.toml` sets it for x86-64 alone. Rust
+  never fuses a multiply and an add on its own, so the arithmetic is the
+  same; glibc's libm on aarch64 is not guaranteed to round `exp` and `sqrt`
+  identically, so if `fb-sad`'s bitwise check against the x86-built stamps
+  (`baked_matches_computed_for_hco`) fails there, the cause is libm, not the
+  build. Grace's 72 cores and large memory take a much higher `BUILD_JOBS`
+  than the H100 VMs.
 - **Credentials live on rented hardware.** Give the VM a fine-grained
   `GH_TOKEN` scoped to this repository, not your general-purpose one.
 
@@ -199,10 +185,10 @@ neither, and the devcontainer's `--device=` lines then make `docker run` fail.
 - **A prebuilt image.** Every new VM builds `Dockerfile.base` and
   `Dockerfile.cuda` from scratch. `docker/build.sh` can already tag and push
   to a registry (`IMAGE_REGISTRY`, `BUILD_PUSH`). What is missing is a
-  published image and a pull path for the devcontainer. The same image would
-  unblock the `cpp` job in `.github/workflows/ci.yml`.
-- **Multi-GPU boxes.** This needs a lock per device and a `--device=` line per
-  card; see above.
+  published image and a pull path for the devcontainer.
+- **The gates on several cards.** The devcontainer pins every card, but a
+  gate admits device 0 of its backend alone; see "Picking an instance",
+  above.
 
 `devtools/cloud-env-setup.sh` is a different thing: it sets up the
 **GPU-less** claude.ai cloud environment, without containers. It installs

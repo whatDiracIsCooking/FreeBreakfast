@@ -6,7 +6,7 @@ what it depends on, what already exists for it, what it says about itself,
 what it writes, what it documents, and how its spec is communicated. Each
 section has the same three parts: what the designer **answers**, where the
 answer is **recorded**, and what **checks** it. The mechanics behind each
-answer live in six documents of their own, cited rather than restated:
+answer live in seven documents of their own, cited rather than restated:
 
 | Document | Owns |
 |---|---|

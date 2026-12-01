@@ -298,15 +298,9 @@ fn normalize(p: &Path) -> PathBuf {
     out
 }
 
-/// The C++ tree's study notes under `docs/`, kept beside the design: they
-/// cite that tree's READMEs at the `cpp-final` tag, which no checkout of
-/// main holds, so their citations are not checked.
-const CPP_STUDIES: &str = "docs/reproduction";
-
 /// The workspace's documents and Rust sources: its own files, every
 /// member's `build.rs`, `src/` and `tests/`, and the agent definition
-/// written from the documents (`.claude/agents/rust-rebuild.md`), but
-/// [`CPP_STUDIES`].
+/// written from the documents (`.claude/agents/rust-rebuild.md`).
 fn workspace_sources(root: &Path) -> Vec<(PathBuf, String)> {
     let walk = |p: &Path, out: &mut Vec<PathBuf>| {
         let mut found = BTreeSet::new();
@@ -327,7 +321,6 @@ fn workspace_sources(root: &Path) -> Vec<(PathBuf, String)> {
     }
     paths
         .into_iter()
-        .filter(|p| !p.starts_with(root.join(CPP_STUDIES)))
         .map(|p| {
             let text = std::fs::read_to_string(&p).unwrap();
             (p, text)
