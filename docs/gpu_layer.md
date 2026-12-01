@@ -126,12 +126,13 @@ only in review. Each library exports two entries,
 `kernel_abi/abi.cu`, the one source every library compiles with its
 module's names as definitions: the first returns the `FB_<MODULE>_ABI_VERSION` its C
 header defines, bumped by hand with any change to a declaration the header
-reaches (`FB_RECIPES_ABI_VERSION` is 9, bumped as the inverse square root,
+reaches (`FB_RECIPES_ABI_VERSION` is 10, bumped as the inverse square root,
 the symmetrization, the Cholesky diagonal tile and the DIIS solve joined the
 merge sort, then as the inverse square root took its floor's factor from the
 device, then as the triangular solve's diagonal block joined, then as the
 merge sort and that block's `float` entry left, which nothing called, then
-as the average `(A + Aᵀ)/2`'s launcher left, which nothing called;
+as the average `(A + Aᵀ)/2`'s launcher left, which nothing called, then
+as the precision casts joined;
 `FB_INTEGRALS_ABI_VERSION` is 19, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
@@ -744,9 +745,11 @@ GPUs onto one of them.
 - **The recipes take the guard.** `GpuResources::inverse_sqrt` is the
   recipes' kernel (each element `1 / sqrt(x)`, 0 at or below a floor) on
   the guard's stream, `GpuResources::diis_solve` the recipes' bordered
-  DIIS solve there, and `GpuResources::mirror_triangle` the recipes' copy
+  DIIS solve there, `GpuResources::mirror_triangle` the recipes' copy
   of one strict triangle onto the other, a `syrk`'s `fill` passed
-  through. `GpuResources::trsm` is the tree's
+  through, and `GpuResources::cast` the recipes' precision casts, `f64`
+  to and from `f32` and a half (`wwr_half`), the pair a sealed trait,
+  `Cast`. `GpuResources::trsm` is the tree's
   blocked triangular solve ("Layering"), and
   `GpuResources::cholesky` the blocked Cholesky in place of a vendor
   `potrf` (rocSOLVER's raced across processes, #410); their diagonal
@@ -825,10 +828,12 @@ because nvcc accepts code that `clang -x hip` rejects.
 **One shared object per module.** `<module>/kernels/` builds
 `libfb_<module>_kernels.so` at `<build>/<module>/kernels`:
 `libfb_recipes_kernels.so` (the inverse square root, the
-triangle mirror, the Cholesky diagonal tile, the DIIS solve and the
-triangular solve's diagonal block:
+triangle mirror, the Cholesky diagonal tile, the DIIS solve, the
+triangular solve's diagonal block and the precision casts:
 `fb_inverse_sqrt`, `fb_mirror_triangle`,
-`fb_cholesky_diagonal`, `fb_diis_solve` and `fb_trsm_diagonal_f64`) and `libfb_integrals_kernels.so` (the
+`fb_cholesky_diagonal`, `fb_diis_solve`, `fb_trsm_diagonal_f64`,
+`fb_cast_f64_f32`, `fb_cast_f32_f64`, `fb_cast_f64_f16` and
+`fb_cast_f16_f64`) and `libfb_integrals_kernels.so` (the
 primitive-pair records and their dressed bound, density fitting's fully
 spherical packed three-center integrals, their gradient, their
 uncontracted first derivative and their second derivative, density

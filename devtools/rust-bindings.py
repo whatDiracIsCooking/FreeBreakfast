@@ -89,7 +89,7 @@ SCALARS = {
 
 # Types a header takes from a library the crate already depends on, and the
 # Rust path that crate binds them at.
-EXTERNAL = {"wwr_stream": "wwr_sys::wwr_stream"}
+EXTERNAL = {"wwr_stream": "wwr_sys::wwr_stream", "wwr_half": "wwr_sys::wwr_half"}
 
 # Headers every kernel library shares: the crate each is bound in, which every
 # -sys crate depends on, and the bindings file generated there. A shared header

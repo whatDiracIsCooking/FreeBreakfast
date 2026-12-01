@@ -8,6 +8,8 @@ mod blas;
 mod recipes;
 mod solver;
 
+pub use recipes::Cast;
+
 use std::ffi::c_void;
 use std::panic::Location;
 use std::sync::Mutex;
