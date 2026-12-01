@@ -46,8 +46,9 @@ const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 /// D, d, the fitted half-transformed pairs c (`n_aux × n_ao n_occ`), the
 /// run's `u^x − M^x d` (`n_aux × 3 s`); the run's four AO stacks (J's and
 /// K's halves, K, and `Σ_Q B_Q (L⁻¹ g)_Q`); one aux atom's X and its
-/// per-function transpose, its rows of Z in two orders and the one over a
-/// run atom's rows of C, that C, its packed rows of c and of `M¹ c`; and
+/// per-function transpose (then a run atom's rows of it), its rows of Z in
+/// two orders and the one over a run atom's rows of C, its packed rows of c
+/// and of `M¹ c`; and
 /// the cells of the largest launch; and on a GPU past gpu0 its copy of C.
 /// Pinned: the tables, the packed rows, a block's cells, and the host end
 /// of what crosses between the GPUs (`max(n_ao², n_aux, 3 s n_aux)`: D, C,
@@ -73,7 +74,6 @@ struct DerivativeLayout {
     zb: usize,
     zv: usize,
     za: usize,
-    ca: usize,
     cfb: usize,
     fm: usize,
     cells: usize,
@@ -114,7 +114,6 @@ fn derivative_layout(
         zb: r.add::<f64>(nb * n2),
         zv: r.add::<f64>(nb * n2),
         za: r.add::<f64>(nb * n2),
-        ca: r.add::<f64>(no),
         cfb: r.add::<f64>(nb * no),
         fm: r.add::<f64>(nb * no),
         cells: r.add::<i32>(CELL_FIELDS * cells),
@@ -537,6 +536,14 @@ impl EriManager {
     ///    GPU's second pass over its rows, summed onto gpu0; each slab is
     ///    symmetrized.
     ///
+    /// **The cost.** A run atom A's `[m on A]` and `[l on A]` K terms are
+    /// each one gemm whose contraction is over A's own rows of X and Z
+    /// (`n_ao × n_ao × n_A n_blk`, the `[l on A]` one through X's rows on A
+    /// transposed and `Z` over C's rows on A), so the K terms cost about
+    /// `12 n_ao³ n_aux` flops over every coordinate, however the atoms are
+    /// split into runs; what a run repeats is the walk's X blocks and
+    /// B's rows of Z, `4 n_ao² n_occ n_aux` flops a run.
+    ///
     /// **The screen.** The cells skip the shell pairs B's build dropped, as
     /// the gradient pass's do, and X's block is zeroed before its launches,
     /// so a dropped pair is zero in T^x as it is in B.
@@ -665,7 +672,6 @@ impl EriManager {
         let mut zb = tenant(l.zb, sizes.0 * n2);
         let mut zv = tenant(l.zv, sizes.0 * n2);
         let mut za = tenant(l.za, sizes.0 * n2);
-        let mut ca = tenant(l.ca, no);
         let mut cfb = tenant(l.cfb, sizes.0 * no);
         let mut fm = tenant(l.fm, sizes.0 * no);
         let mut cells_dev = buf0.tenant(&l.r.span::<i32>(l.cells, CELL_FIELDS * sizes.1));
@@ -1007,7 +1013,7 @@ impl EriManager {
                                 ni,
                             )?;
                         }
-                        // [m on A] and [l on A]: every run atom's orbital rows.
+                        // [m on A]: every run atom's orbital rows of X.
                         for a in run.clone() {
                             let ma = &orbital[a];
                             let w = ma.len();
@@ -1017,42 +1023,6 @@ impl EriManager {
                             let (m0, wi) = (ma.start, w as i32);
                             let xl = 3 * (a - run.start) + k;
                             let at = xl * n2;
-                            // C's rows on A, the rest zero; Za = Zv over them.
-                            gpu.stream().zero(&mut ca)?;
-                            let cs = part(&c, m0, no - m0);
-                            gpu.geam(
-                                OP_N,
-                                OP_N,
-                                wi,
-                                oi,
-                                1.0,
-                                &cs,
-                                ni,
-                                0.0,
-                                &cs,
-                                ni,
-                                &mut part_mut(&mut ca, m0, no - m0),
-                                ni,
-                            )?;
-                            gpu.gemm_strided_batched(
-                                OP_N,
-                                OP_T,
-                                ni,
-                                nbi,
-                                oi,
-                                1.0,
-                                &ca,
-                                ni,
-                                0,
-                                &cb,
-                                qi,
-                                i64::from(qi) * i64::from(oi),
-                                0.0,
-                                &mut za,
-                                ni,
-                                i64::from(ni) * i64::from(nbi),
-                                ni,
-                            )?;
                             let xa = part(&x, k * n2 * nb + nb * n * m0, nb * n * w);
                             gpu.gemv(
                                 OP_T,
@@ -1091,17 +1061,69 @@ impl EriManager {
                                 &mut part_mut(&mut kh, at + m0, n2 - m0),
                                 ni,
                             )?;
+                        }
+                    }
+                    // [l on A]: every run atom's K term over l on A alone,
+                    // `−Σ_(l on A, P) X_lm,P Z_P,ln`, by one gemm of
+                    // contraction `w nb`: Za_(l,P),n = Σ_i C_li c_P,in over
+                    // A's rows l, at (l − m0) + w (p + nb n'), once for the
+                    // three k, and X[k]'s rows on A transposed into E, at
+                    // m + n ((l − m0) + w p).
+                    for a in run.clone() {
+                        let ma = &orbital[a];
+                        let w = ma.len();
+                        if w == 0 {
+                            continue;
+                        }
+                        let (m0, wi) = (ma.start, w as i32);
+                        let wb = wi * nbi;
+                        gpu.gemm_strided_batched(
+                            OP_N,
+                            OP_T,
+                            wi,
+                            nbi,
+                            oi,
+                            1.0,
+                            &part(&c, m0, no - m0),
+                            ni,
+                            0,
+                            &cb,
+                            qi,
+                            i64::from(qi) * i64::from(oi),
+                            0.0,
+                            &mut za,
+                            wi,
+                            i64::from(wb),
+                            ni,
+                        )?;
+                        for k in 0..3 {
+                            let at = (3 * (a - run.start) + k) * n2;
+                            let xa = part(&x, k * n2 * nb + nb * n * m0, nb * n * w);
+                            gpu.geam(
+                                OP_T,
+                                OP_T,
+                                ni * wi,
+                                nbi,
+                                1.0,
+                                &xa,
+                                nbi,
+                                0.0,
+                                &xa,
+                                nbi,
+                                &mut part_mut(&mut e, 0, n * w * nb),
+                                ni * wi,
+                            )?;
                             gpu.gemm(
                                 OP_N,
                                 OP_N,
                                 ni,
                                 ni,
-                                ni * nbi,
+                                wb,
                                 -1.0,
-                                &ek,
+                                &part(&e, 0, n * w * nb),
                                 ni,
-                                &za,
-                                ni * nbi,
+                                &part(&za, 0, w * nb * n),
+                                wb,
                                 1.0,
                                 &mut part_mut(&mut kh, at, n2),
                                 ni,

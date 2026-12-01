@@ -399,6 +399,10 @@ impl Step<MainBus> for HessianResponseStep {
         // In range: `atom_batch` held every extent of a batch to i32.
         let (ni, oi, vi, vo_i, xi) = (n as i32, o as i32, v as i32, vo as i32, x as i32);
 
+        progress(format_args!(
+            "{} coordinates in batches of {} atoms",
+            x, out.atoms
+        ));
         let t = Tenants::new(shared, out.atoms);
         let mut m1 = scratch.device(GPU0, t.m1);
         let mut h_m1 = scratch.pinned(GPU0, t.h_m1);
@@ -550,6 +554,10 @@ impl Step<MainBus> for HessianResponseStep {
                 f_po[at..at + nob].copy_from_slice(&mo_f[..nob]);
                 stage = [Some(h_s), Some(h_t), Some(h_v)];
                 stage_mo = Some(mo_f);
+                progress(format_args!(
+                    "derivative J/K of atoms {}..{} of {} done",
+                    atoms.start, atoms.end, dims.n_atom
+                ));
                 Ok(())
             },
         )?;
@@ -748,6 +756,10 @@ impl Step<MainBus> for HessianResponseStep {
                 )
                 .map_err(unstable_reference)?;
             out.sweeps = out.sweeps.max(sweeps);
+            progress(format_args!(
+                "CPHF of atoms {}..{} of {} in {sweeps} sweeps",
+                atoms.start, atoms.end, dims.n_atom
+            ));
             let gpu = held.gpu(GPU0);
             let h_b = turn_read!(gpu.stream().download(h_b, &part(&u_dev, 0, vob))?)?;
             out.u[x0 * vo..x0 * vo + vob].copy_from_slice(&h_b[..vob]);
@@ -874,6 +886,14 @@ impl Step<MainBus> for HessianResponseStep {
 /// # Errors
 /// `InvalidConfig` when the step has no stream on gpu0: a plan with no
 /// device.
+/// One line of the step's progress at `info`, flushed at once, so a run
+/// stopped part way (a time cap's SIGTERM skips the logger's flush at
+/// exit) says how far it got.
+fn progress(args: std::fmt::Arguments<'_>) {
+    log::info!("hessian_response: {args}");
+    fb_core::log::flush();
+}
+
 fn side(streams: &StepStreams) -> Result<&ForkStream> {
     streams
         .gpus()
