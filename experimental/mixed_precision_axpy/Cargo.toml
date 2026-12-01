@@ -1,0 +1,17 @@
+[package]
+name = "fb-mixed-precision-axpy"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "y <- alpha x + y with fp64 alpha and y, fp32 x, one fma per element, through WarpWraps' parallel_for"
+
+[[bin]]
+name = "mixed-precision-axpy"
+path = "src/main.rs"
+
+[dependencies]
+# runtime_api for the stream, memory and copies. The kernel is axpy.cu,
+# compiled and linked by build.rs.
+wwr-sys = { path = "../../deps/WarpWraps/src/capi/wwr-sys", default-features = false, features = [
+    "runtime_api",
+] }
