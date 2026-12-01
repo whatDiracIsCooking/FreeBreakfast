@@ -14,6 +14,9 @@
 //!   [`v_potential_en_gradient`], [`df_metric_gradient`]: the nuclear
 //!   derivatives of the four, each contracted with a caller's spherical
 //!   matrix into an `n_atom × 3` gradient.
+//! - [`df_metric_hessian`]: the metric's second derivative contracted
+//!   into a `3 n_atom × 3 n_atom` Hessian, and its first derivative
+//!   uncontracted, `M¹`, which the Hessian's cross terms read.
 //!
 //! Each integral is a loop over shell pairs, one rayon task per center
 //! writing a disjoint run of rows of a packed lower
@@ -52,6 +55,7 @@ compile_error!(
 mod boys;
 pub mod df_metric;
 pub mod df_metric_gradient;
+pub mod df_metric_hessian;
 mod gradients;
 mod hermite;
 pub mod pool;

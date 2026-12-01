@@ -1,0 +1,287 @@
+//! The density-fitting Coulomb metric's derivatives as the Hessian reads
+//! them, computed on the host: its second derivative contracted with a
+//! matrix, `Σ_PQ W_PQ ∂²(P|Q)/∂R_Ak ∂R_Bl` ([`metric_hessian`]), and its
+//! first derivative uncontracted, `M¹[k][P][Q] = ∂(P|Q)/∂A_k` with `A` the
+//! center of `P` ([`metric_derivative_into`]), from which the Hessian's
+//! cross terms form every `M^x c` and `M^x d`.
+//!
+//! **The integral** is [`metric_gradient`]'s, one order up: McMurchie-
+//! Davidson with one function per electron, directly in the solid
+//! harmonics. By Hobson's theorem a spherical Gaussian is the Hermite
+//! Gaussians of its top order alone, over `(2a)^l`, and a Hermite
+//! Gaussian's derivative by its center is the next one up. So a contracted
+//! shell pair sums its primitives' `R_tuv` once, to order `la + lb + 1`
+//! for the first derivative and `la + lb + 2` for the second, and each
+//! derivative along `k` reads that sum one order higher in `k`: the
+//! exponents stay in a scalar.
+//!
+//! **Translational invariance.** `(P|Q)` depends on `A - B` alone, so the
+//! ket's derivative is the bra's negated: the second derivative's bra-bra
+//! block of a shell pair is also its ket-ket block and minus both mixed
+//! ones, and a shell pair on one atom adds nothing (`docs/hessian.md`,
+//! "What the gradient's rules become"). Each pair of atoms `A > B` gathers
+//! its bra-bra block `X_AB`, six values, and the Hessian is `-X_AB` on the
+//! `(A, B)` and `(B, A)` blocks and `Σ_B X_AB` on the diagonal ones. In
+//! `M¹`, the derivative by `P`'s center alone, a pair on one atom does not
+//! vanish, but `M¹[k]` is antisymmetric: only the shell pairs `a >= b` are
+//! computed, and the rest is the negated mirror.
+//!
+//! **Bitwise on any thread count.** As the gradients': one rayon task per
+//! atom for the second derivative, each writing its own atom's `X_AB`, and
+//! one per shell for `M¹`, each writing that shell's columns; the
+//! Hessian's diagonal blocks are summed in the atoms' order once every
+//! task is done.
+//!
+//! The Boys tables reach order 20 and the second derivative reads two
+//! orders past the integral's, so shells through `l = 9`; the carried sets
+//! reach i.
+//!
+//! [`metric_gradient`]: crate::df_metric_gradient::metric_gradient
+
+use contracts::debug_requires;
+use fb_basis::{BasisSet, SolidHarmonics};
+use fb_core::{eq, le, lt};
+use rayon::prelude::*;
+
+use crate::boys::MAX_ORDER;
+use crate::df_metric_gradient::primitive_sum;
+use crate::gradients::{cartesian_block, gradient_shells};
+use crate::hermite::HermiteCoulomb;
+use crate::shells::{harmonic_sum, l_max};
+
+/// `Σ_PQ W_PQ ∂²(P|Q)/∂R_Ak ∂R_Bl` over the placed aux basis `aux`,
+/// `3 n_atom × 3 n_atom` at `(3 A + k) 3 n_atom + 3 B + l`, for the
+/// spherical `w`, `naux_sphe × naux_sphe` column-major: the metric's second
+/// derivative by every pair of atoms' positions, contracted with
+/// `(W + Wᵀ) / 2`. Each shell pair reads its own two blocks of `w`, so no
+/// symmetrized copy of a matrix this size is made. The result is symmetric,
+/// and each row sums to zero, to rounding. The coefficients are used as
+/// `aux` holds them; place it `primitive_normalized()`, as
+/// [`metric`](crate::df_metric::metric)'s.
+///
+/// ```
+/// use fb_integrals_host::df_metric_hessian::metric_hessian;
+///
+/// let h2 = fb_io::xyz::parse_xyz("2\n\nH 0 0 0\nH 0 0 0.74\n", 0, 1).unwrap();
+/// let aux = fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
+///     .unwrap()
+///     .primitive_normalized()
+///     .place(&h2)
+///     .unwrap();
+/// let n = aux.nao_sphe() as usize;
+/// let h = metric_hessian(&aux, &vec![1.0; n * n]);
+/// // Translationally invariant: each row sums to zero, and symmetric.
+/// assert_eq!(h.len(), 36);
+/// for r in 0..6 {
+///     assert!(h[6 * r..6 * r + 6].iter().sum::<f64>().abs() <= 1e-12);
+///     for c in 0..6 {
+///         assert_eq!(h[6 * r + c], h[6 * c + r]);
+///     }
+/// }
+/// ```
+#[debug_requires(lt!(0, aux.natoms()), "the aux basis is placed on a molecule")]
+#[debug_requires(
+    le!(2 * l_max(aux) + 2, MAX_ORDER),
+    "no shell is past the Boys tables' l, two orders up"
+)]
+#[debug_requires(
+    eq!(Some(w.len()), (aux.nao_sphe() as usize).checked_mul(aux.nao_sphe() as usize)),
+    "w is naux_sphe × naux_sphe"
+)]
+#[must_use]
+pub fn metric_hessian(aux: &BasisSet, w: &[f64]) -> Vec<f64> {
+    let n = aux.nao_sphe() as usize;
+    let views = SolidHarmonics::through(aux);
+    let (shells, atoms) = gradient_shells(aux);
+    let l = views.len() - 1;
+    let side = 2 * l + 3;
+    let natom = atoms.len();
+    // X_AB of every pair of atoms B < A, six values (xx, xy, xz, yy, yz,
+    // zz) at 6 (A n_atom + B): one task's row each.
+    let mut blocks = vec![0.0; 6 * natom * natom];
+    blocks
+        .par_chunks_mut((6 * natom).max(1))
+        .enumerate()
+        .for_each_init(
+            || {
+                let ncart = views[l].ncart();
+                let block = vec![0.0; ncart * ncart];
+                let sum = vec![0.0; side * side * side];
+                (block, sum, HermiteCoulomb::new(2 * l + 2))
+            },
+            |(block, sum, table), (ca, x)| {
+                // The shells are in the atoms' order: every shell before
+                // this atom's first is on an atom below it.
+                for sa in atoms[ca].clone() {
+                    for sb in 0..atoms[ca].start {
+                        let (a, b) = (&shells[sa], &shells[sb]);
+                        let (va, vb) = (&views[a.l], &views[b.l]);
+                        cartesian_block(w, n, (a, va), (b, vb), block);
+                        let ncb = vb.ncart();
+                        let d = a.l + b.l + 3;
+                        primitive_sum(a, b, 2, table, sum);
+                        // Two orders up: xx, xy, xz, yy, yz, zz.
+                        let up = [2 * d * d, d * d + d, d * d + 1, 2 * d, d + 1, 2];
+                        let mut f = [0.0; 6];
+                        for (ma, pa) in va.powers().iter().enumerate() {
+                            for (mb, pb) in vb.powers().iter().enumerate() {
+                                let mv = block[ma * ncb + mb];
+                                if mv == 0.0 {
+                                    continue;
+                                }
+                                let at = ((pa[0] + pb[0]) * d + pa[1] + pb[1]) * d + pa[2] + pb[2];
+                                for (o, step) in f.iter_mut().zip(up) {
+                                    *o = mv.mul_add(sum[at + step], *o);
+                                }
+                            }
+                        }
+                        // The ket's Hermite sign, and both orders of the
+                        // pair: its two atoms differ.
+                        let sign: f64 = if b.l.is_multiple_of(2) { 2.0 } else { -2.0 };
+                        for (to, fk) in x[6 * b.atom..6 * b.atom + 6].iter_mut().zip(f) {
+                            *to = sign.mul_add(fk, *to);
+                        }
+                    }
+                }
+            },
+        );
+    let n3 = 3 * natom;
+    let mut h = vec![0.0; n3 * n3];
+    for a in 0..natom {
+        for b in 0..a {
+            let x = &blocks[6 * (a * natom + b)..6 * (a * natom + b) + 6];
+            let full = [[x[0], x[1], x[2]], [x[1], x[3], x[4]], [x[2], x[4], x[5]]];
+            for (k, row) in full.iter().enumerate() {
+                for (l, &v) in row.iter().enumerate() {
+                    h[(3 * a + k) * n3 + 3 * a + l] += v;
+                    h[(3 * b + k) * n3 + 3 * b + l] += v;
+                    h[(3 * a + k) * n3 + 3 * b + l] = -v;
+                    h[(3 * b + k) * n3 + 3 * a + l] = -v;
+                }
+            }
+        }
+    }
+    h
+}
+
+/// `M¹`, the metric's first derivative uncontracted, written into the
+/// caller's `out`, every value of it: `∂(P|Q)/∂A_k` with `A` the center
+/// of `P` and `Q`'s held still, at `k n² + P + n Q` for `n = naux_sphe`,
+/// three `n × n` column-major matrices, x, y and z, over the aux basis's
+/// solid harmonics. A pair on one atom is the bra's derivative alone, not
+/// zero. Each `M¹[k]` is antisymmetric, since the metric depends on the
+/// difference of the centers alone. So a step writes it into its pinned
+/// staging and allocates nothing of its size.
+///
+/// The derivative by atom `X` of `(P|Q)` is `[P on X] M¹[k][P][Q] +
+/// [Q on X] M¹[k][Q][P]`, which is how [`metric_gradient`] contracts it.
+/// One rayon task per shell, writing that shell's columns. The
+/// coefficients are used as `aux` holds them; place it
+/// `primitive_normalized()`, as [`metric`](crate::df_metric::metric)'s.
+///
+/// ```
+/// use fb_integrals_host::df_metric_hessian::metric_derivative_into;
+///
+/// let h2 = fb_io::xyz::parse_xyz("2\n\nH 0 0 0\nH 0 0 0.74\n", 0, 1).unwrap();
+/// let aux = fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
+///     .unwrap()
+///     .primitive_normalized()
+///     .place(&h2)
+///     .unwrap();
+/// let n = aux.nao_sphe() as usize;
+/// let mut m1 = vec![0.0; 3 * n * n];
+/// metric_derivative_into(&aux, &mut m1);
+/// // Antisymmetric in P and Q: the ket's derivative is the bra's negated.
+/// for k in 0..3 {
+///     for p in 0..n {
+///         for q in 0..n {
+///             let (pq, qp) = (m1[k * n * n + p + n * q], m1[k * n * n + q + n * p]);
+///             assert!((pq + qp).abs() <= 1e-12 * pq.abs().max(1.0));
+///         }
+///     }
+/// }
+/// ```
+///
+/// [`metric_gradient`]: crate::df_metric_gradient::metric_gradient
+#[debug_requires(lt!(0, aux.natoms()), "the aux basis is placed on a molecule")]
+#[debug_requires(
+    le!(2 * l_max(aux) + 1, MAX_ORDER),
+    "no shell is past the Boys tables' l, one order up"
+)]
+#[debug_requires(
+    eq!(
+        Some(out.len()),
+        (aux.nao_sphe() as usize)
+            .checked_mul(aux.nao_sphe() as usize)
+            .and_then(|nn| nn.checked_mul(3))
+    ),
+    "out is 3 naux_sphe²"
+)]
+pub fn metric_derivative_into(aux: &BasisSet, out: &mut [f64]) {
+    let n = aux.nao_sphe() as usize;
+    let views = SolidHarmonics::through(aux);
+    let (shells, _) = gradient_shells(aux);
+    let l = views.len() - 1;
+    let side = 2 * l + 2;
+    // Each shell's columns of the three matrices.
+    let mut rest: Vec<&mut [f64]> = out.chunks_exact_mut(n * n).collect();
+    let mut columns: Vec<Vec<&mut [f64]>> = Vec::with_capacity(shells.len());
+    for shell in &shells {
+        let width = n * views[shell.l].nsph();
+        columns.push(
+            rest.iter_mut()
+                .map(|r| {
+                    let (head, tail) = std::mem::take(r).split_at_mut(width);
+                    *r = tail;
+                    head
+                })
+                .collect(),
+        );
+    }
+    columns.into_par_iter().enumerate().for_each_init(
+        || {
+            let nsph = views[l].nsph();
+            let block = vec![0.0; nsph * nsph];
+            let sum = vec![0.0; side * side * side];
+            (block, sum, HermiteCoulomb::new(2 * l + 1))
+        },
+        |(block, sum, table), (sb, mut columns)| {
+            let b = &shells[sb];
+            let vb = &views[b.l];
+            let nsb = vb.nsph();
+            // The ket's Hermite sign.
+            let sign = if b.l.is_multiple_of(2) { 1.0 } else { -1.0 };
+            for a in &shells[sb..] {
+                let va = &views[a.l];
+                let order = a.l + b.l;
+                let d = order + 2;
+                primitive_sum(a, b, 1, table, sum);
+                for (k, column) in columns.iter_mut().enumerate() {
+                    let up = [d * d, d, 1][k];
+                    harmonic_sum(
+                        va,
+                        vb,
+                        sign,
+                        |t, u| sum[(t * d + u) * d + order - t - u + up],
+                        block,
+                    );
+                    for (ia, row) in block[..va.nsph() * nsb].chunks_exact(nsb).enumerate() {
+                        for (ib, &v) in row.iter().enumerate() {
+                            column[a.row0 + ia + n * ib] = v;
+                        }
+                    }
+                }
+            }
+        },
+    );
+    // The shell pairs a < b, the negated mirror of b > a.
+    out.par_chunks_exact_mut(n * n).for_each(|m| {
+        for shell in &shells {
+            for q in shell.row0..shell.row0 + views[shell.l].nsph() {
+                for p in 0..shell.row0 {
+                    m[p + n * q] = -m[q + n * p];
+                }
+            }
+        }
+    });
+}
