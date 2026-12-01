@@ -135,7 +135,7 @@ fn localizes_like_pyscf(name: &str, exponent: i32) {
     let local = run.plan.output(LocalizationStep);
 
     // The written products: the host copy's bits, the Output's sums.
-    let array = fb_io_npy::read_npy(&dir.join("c_local.npy")).unwrap();
+    let array = fb_io::npy::read_npy(&dir.join("c_local.npy")).unwrap();
     assert_eq!(array.shape, [n, n_alpha], "{name}: C_local is n × n_alpha");
     assert!(
         array

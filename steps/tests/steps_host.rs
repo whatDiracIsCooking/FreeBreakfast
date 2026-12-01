@@ -208,7 +208,7 @@ fn the_water_cations_doublet_is_five_alpha_and_four_beta() {
     let (_, config) = read_config("h2o_cation.toml", text);
     let config = config.unwrap();
     let spin = &config.molecule;
-    let molecule = fb_io_xyz::read_xyz(&spin.xyz, spin.charge, spin.multiplicity).unwrap();
+    let molecule = fb_io::xyz::read_xyz(&spin.xyz, spin.charge, spin.multiplicity).unwrap();
     assert_eq!(spin.occupations(molecule.electron_count()).unwrap(), (5, 4));
     let bus = MainBus::setup(config, Backing::Dry).expect("an open shell is set up");
     let dims = &bus.shared().dims;
@@ -381,7 +381,7 @@ fn density_file(name: &str, shape: &[usize]) {
     let data: Vec<f64> = (0..shape.iter().product::<usize>())
         .map(|i| i as f64)
         .collect();
-    fb_io_npy::write_npy(&path, shape, &data).unwrap();
+    fb_io::npy::write_npy(&path, shape, &data).unwrap();
 }
 
 /// `[guess] from` budgets as the SAD guess does: the same staging, the

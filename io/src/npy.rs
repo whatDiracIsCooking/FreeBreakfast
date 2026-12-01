@@ -55,8 +55,6 @@
 //! [`String::from_utf8_lossy`], which leaves every ASCII byte in place, so
 //! the keys and values found, and the documents accepted, are the same.
 
-#![forbid(unsafe_code)]
-
 use std::io::{Read, Write};
 use std::path::Path;
 
@@ -255,7 +253,7 @@ fn header_fields(header: &[u8]) -> Result<(bool, Vec<usize>, usize)> {
 /// Parse a `.npy` document from its bytes: `parse_npy`.
 ///
 /// Every refusal is an [`ErrorKind::Io`] error but an overflowing shape's,
-/// [`ErrorKind::InvalidConfig`]; the crate doc lists them.
+/// [`ErrorKind::InvalidConfig`]; the module doc lists them.
 pub fn parse_npy(npy_bytes: &[u8]) -> Result<NpyArray> {
     let (header_start, data_offset) = header_bounds(npy_bytes)?;
     if data_offset > npy_bytes.len() {

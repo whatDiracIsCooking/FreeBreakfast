@@ -3,7 +3,7 @@
 The SAD initial guess as `L`, `n_ao × rank`, with `D_SAD = 2 L Lᵀ`: what a
 J/K build that takes the occupied orbitals C of `D = 2 C Cᵀ` can be given
 in C's place on the one pass that has no C. Plain Rust over the rebuild's
-device-free crates (`fb-sad`, `fb-io-sad`, `fb-basis`, `fb-io-*`): no GPU,
+device-free crates (`fb-sad`, `fb-basis`, `fb-io`): no GPU,
 no kernel library, no CMake target. This is the host half only; nothing
 here builds J or K.
 

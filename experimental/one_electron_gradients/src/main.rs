@@ -29,8 +29,8 @@ fn main() {
         args.len() >= 3,
         "usage: one-electron-gradients XYZ BASIS [THREADS...]"
     );
-    let molecule = fb_io_xyz::read_xyz(Path::new(&args[1]), 0, 1).expect("the XYZ file reads");
-    let basis = fb_io_basis::resolve_basis(&args[2])
+    let molecule = fb_io::xyz::read_xyz(Path::new(&args[1]), 0, 1).expect("the XYZ file reads");
+    let basis = fb_io::basis::resolve_basis(&args[2])
         .expect("a carried basis")
         .primitive_normalized()
         .place(&molecule)
@@ -55,7 +55,7 @@ fn main() {
         d
     };
     let d = recipe(n);
-    let aux = fb_io_basis::resolve_aux_basis(&format!("{}-jkfit", args[2]))
+    let aux = fb_io::basis::resolve_aux_basis(&format!("{}-jkfit", args[2]))
         .ok()
         .map(|stamp| {
             stamp

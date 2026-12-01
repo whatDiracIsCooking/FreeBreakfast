@@ -18,11 +18,11 @@ generators that sat here (`sad`, `mmd_records`, `qd_nevpt2_gradient`,
 ```
 basis/bse_download.py
                   Fetch basis sets from the Basis Set Exchange as the JSON
-                  fb-io-basis reads. Standard library only.
+                  fb_io::basis reads. Standard library only.
 basis/cartesian_to_spherical.py
                   Relabel a BSE JSON document's gto_cartesian shells
                   gto_spherical (5D), in place, exponents and coefficients
-                  untouched, so fb-io-basis reads it: how data/basis/
+                  untouched, so fb_io::basis reads it: how data/basis/
                   carries the Pople sets. Standard library only.
 minao_from_pyscf.py
                   Write data/basis/minao.json: the MINAO free-atom minimal

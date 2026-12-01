@@ -7,12 +7,12 @@ use fb_basis::BasisSet;
 use fb_core::primitives::lower_index;
 use fb_core::types::Double3;
 use fb_integrals_host::{df_metric, s_overlap, t_kinetic, v_potential_en};
-use fb_molecule::Molecule;
+use fb_basis::molecule::Molecule;
 use fb_rhf_gradient::host;
 
 /// The skew water of `gradient.json`'s `density_fitting` cases, bohr.
 fn water() -> Molecule {
-    let m = fb_io_xyz::parse_xyz("3\n\nO 0 0 0\nH 0 0 1\nH 0 1 0\n", 0, 1).unwrap();
+    let m = fb_io::xyz::parse_xyz("3\n\nO 0 0 0\nH 0 0 1\nH 0 1 0\n", 0, 1).unwrap();
     let at = [[0.0, 0.0, 0.0], [1.43, 0.21, -1.07], [-1.38, 0.35, -1.12]];
     moved(&m, &at)
 }
@@ -44,7 +44,7 @@ fn positions(m: &Molecule) -> Vec<[f64; 3]> {
 }
 
 fn orbital(m: &Molecule) -> BasisSet {
-    fb_io_basis::resolve_basis("cc-pvdz")
+    fb_io::basis::resolve_basis("cc-pvdz")
         .unwrap()
         .primitive_normalized()
         .place(m)
@@ -52,7 +52,7 @@ fn orbital(m: &Molecule) -> BasisSet {
 }
 
 fn auxiliary(m: &Molecule) -> BasisSet {
-    fb_io_basis::resolve_aux_basis("cc-pvdz-jkfit")
+    fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
         .unwrap()
         .primitive_normalized()
         .place(m)

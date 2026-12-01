@@ -12,6 +12,7 @@ mod common;
 
 use common::same_bits_on_one_and_eight_threads;
 use fb_basis::BasisSet;
+use fb_basis::molecule::Molecule;
 use fb_core::primitives::lower_index;
 use fb_core::types::Double3;
 use fb_integrals_host::df_metric::metric;
@@ -22,7 +23,6 @@ use fb_integrals_host::t_kinetic::kinetic;
 use fb_integrals_host::t_kinetic_gradient::kinetic_gradient;
 use fb_integrals_host::v_potential_en::{point_charges, potential_en};
 use fb_integrals_host::v_potential_en_gradient::potential_en_gradient;
-use fb_molecule::Molecule;
 
 /// The step of the central difference, bohr.
 const H: f64 = 1e-4;
@@ -33,7 +33,7 @@ const SUM_BAR: f64 = 1e-12;
 
 /// A water with no symmetry, bohr.
 fn water() -> Molecule {
-    let m = fb_io_xyz::parse_xyz("3\n\nO 0 0 0\nH 0 0 1\nH 0 1 0\n", 0, 1).expect("an XYZ");
+    let m = fb_io::xyz::parse_xyz("3\n\nO 0 0 0\nH 0 0 1\nH 0 1 0\n", 0, 1).expect("an XYZ");
     moved(
         &m,
         &[[0.0, 0.0, 0.0], [1.43, 0.21, -1.07], [-1.38, 0.35, -1.12]],
@@ -61,7 +61,7 @@ fn moved(m: &Molecule, at: &[[f64; 3]]) -> Molecule {
 
 /// cc-pVDZ on `m`, primitive-normalized as the pipeline does.
 fn orbital(m: &Molecule) -> BasisSet {
-    fb_io_basis::resolve_basis("cc-pvdz")
+    fb_io::basis::resolve_basis("cc-pvdz")
         .expect("a carried basis")
         .primitive_normalized()
         .place(m)
@@ -70,7 +70,7 @@ fn orbital(m: &Molecule) -> BasisSet {
 
 /// cc-pVDZ-JKFIT on `m`, primitive-normalized as the DF steps do.
 fn aux(m: &Molecule) -> BasisSet {
-    fb_io_basis::resolve_aux_basis("cc-pvdz-jkfit")
+    fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
         .expect("a carried aux basis")
         .primitive_normalized()
         .place(m)

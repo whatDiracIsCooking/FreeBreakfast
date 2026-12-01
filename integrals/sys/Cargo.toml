@@ -20,4 +20,4 @@ fb-kernel-abi.workspace = true
 wwr-sys.workspace = true
 
 [dev-dependencies]
-fb-io-npy.workspace = true
+fb-io.workspace = true

@@ -95,13 +95,13 @@ pub struct PointCharge {
 
 /// The nuclei of `molecule` as point charges, in its atoms' order.
 #[must_use]
-pub fn point_charges(molecule: &fb_molecule::Molecule) -> Vec<PointCharge> {
+pub fn point_charges(molecule: &fb_basis::molecule::Molecule) -> Vec<PointCharge> {
     molecule
         .atoms()
         .iter()
         .map(|atom| PointCharge {
             position: [atom.position.x, atom.position.y, atom.position.z],
-            charge: f64::from(fb_molecule::nuclear_charge(atom)),
+            charge: f64::from(fb_basis::molecule::nuclear_charge(atom)),
         })
         .collect()
 }

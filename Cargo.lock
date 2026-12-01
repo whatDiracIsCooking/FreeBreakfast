@@ -252,7 +252,6 @@ version = "0.1.0"
 dependencies = [
  "contracts",
  "fb-core",
- "fb-molecule",
  "libc",
 ]
 
@@ -302,9 +301,7 @@ dependencies = [
  "fb-core",
  "fb-core-gpu",
  "fb-integrals-sys",
- "fb-io-basis",
- "fb-io-xyz",
- "fb-molecule",
+ "fb-io",
  "log",
 ]
 
@@ -315,10 +312,7 @@ dependencies = [
  "contracts",
  "fb-basis",
  "fb-core",
- "fb-io-basis",
- "fb-io-npy",
- "fb-io-xyz",
- "fb-molecule",
+ "fb-io",
  "libm",
  "rayon",
 ]
@@ -330,46 +324,18 @@ dependencies = [
  "contracts",
  "fb-core",
  "fb-core-gpu",
- "fb-io-npy",
+ "fb-io",
  "fb-kernel-abi",
  "wwr-sys",
 ]
 
 [[package]]
-name = "fb-io-basis"
+name = "fb-io"
 version = "0.1.0"
 dependencies = [
  "fb-basis",
  "fb-core",
- "fb-molecule",
  "serde_json",
-]
-
-[[package]]
-name = "fb-io-npy"
-version = "0.1.0"
-dependencies = [
- "fb-core",
-]
-
-[[package]]
-name = "fb-io-sad"
-version = "0.1.0"
-dependencies = [
- "fb-basis",
- "fb-core",
- "fb-io-basis",
- "fb-io-npy",
- "fb-molecule",
- "fb-sad",
-]
-
-[[package]]
-name = "fb-io-xyz"
-version = "0.1.0"
-dependencies = [
- "fb-core",
- "fb-molecule",
 ]
 
 [[package]]
@@ -391,14 +357,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fb-molecule"
-version = "0.1.0"
-dependencies = [
- "fb-core",
- "libc",
-]
-
-[[package]]
 name = "fb-recipes-sys"
 version = "0.1.0"
 dependencies = [
@@ -413,8 +371,7 @@ dependencies = [
  "contracts",
  "fb-basis",
  "fb-core",
- "fb-io-basis",
- "fb-molecule",
+ "fb-io",
  "log",
  "serde_json",
 ]
@@ -430,12 +387,8 @@ dependencies = [
  "fb-integrals",
  "fb-integrals-host",
  "fb-integrals-sys",
- "fb-io-basis",
- "fb-io-npy",
- "fb-io-sad",
- "fb-io-xyz",
+ "fb-io",
  "fb-localization-sys",
- "fb-molecule",
  "fb-recipes-sys",
  "fb-sad",
  "log",
@@ -450,9 +403,7 @@ version = "0.1.0"
 dependencies = [
  "fb-basis",
  "fb-core",
- "fb-io-basis",
- "fb-io-npy",
- "fb-molecule",
+ "fb-io",
  "fb-sad",
  "serde_json",
 ]

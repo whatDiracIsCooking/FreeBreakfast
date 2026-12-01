@@ -20,14 +20,14 @@ fn run(args: &[String]) -> Result<bool, String> {
     let [xyz, basis_name, rest @ ..] = args else {
         return Err("usage: sad-factor XYZ BASIS [OUT.npy]".into());
     };
-    let molecule = fb_io_xyz::read_xyz(Path::new(xyz), 0, 1).map_err(|e| e.to_string())?;
-    let basis = fb_io_basis::resolve_basis(basis_name)
+    let molecule = fb_io::xyz::read_xyz(Path::new(xyz), 0, 1).map_err(|e| e.to_string())?;
+    let basis = fb_io::basis::resolve_basis(basis_name)
         .map_err(|e| e.to_string())?
         .primitive_normalized()
         .place(&molecule)
         .map_err(|e| e.to_string())?;
     let baked: Option<fb_sad::SadStampLookup> =
-        (!basis.name().is_empty()).then_some(fb_io_sad::builtin_sad_density);
+        (!basis.name().is_empty()).then_some(fb_io::sad::builtin_sad_density);
 
     let start = Instant::now();
     let factor = sad_factor(&basis, molecule.atoms(), baked).map_err(|e| e.to_string())?;
@@ -60,7 +60,7 @@ fn run(args: &[String]) -> Result<bool, String> {
     println!("max |2 L Lt - D_SAD| = {worst:.2e} (bar {BAR:.0e})");
 
     if let [out, ..] = rest {
-        fb_io_npy::write_npy(Path::new(out), &[factor.n_ao, factor.rank], &factor.columns)
+        fb_io::npy::write_npy(Path::new(out), &[factor.n_ao, factor.rank], &factor.columns)
             .map_err(|e| e.to_string())?;
         println!("wrote {out}");
     }

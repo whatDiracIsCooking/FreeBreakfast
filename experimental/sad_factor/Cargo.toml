@@ -18,9 +18,5 @@ path = "src/main.rs"
 [dependencies]
 fb-basis = { path = "../../basis" }
 fb-core = { path = "../../core/host" }
-fb-io-basis = { path = "../../io/basis" }
-fb-io-npy = { path = "../../io/npy" }
-fb-io-sad = { path = "../../io/sad" }
-fb-io-xyz = { path = "../../io/xyz" }
-fb-molecule = { path = "../../molecule" }
+fb-io = { path = "../../io" }
 fb-sad = { path = "../../sad" }

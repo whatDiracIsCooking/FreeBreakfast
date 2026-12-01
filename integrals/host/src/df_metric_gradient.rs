@@ -58,8 +58,8 @@ use crate::shells::{l_max, sub};
 /// ```
 /// use fb_integrals_host::df_metric_gradient::metric_gradient;
 ///
-/// let h2 = fb_io_xyz::parse_xyz("2\n\nH 0 0 0\nH 0 0 0.74\n", 0, 1).unwrap();
-/// let aux = fb_io_basis::resolve_aux_basis("cc-pvdz-jkfit")
+/// let h2 = fb_io::xyz::parse_xyz("2\n\nH 0 0 0\nH 0 0 0.74\n", 0, 1).unwrap();
+/// let aux = fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
 ///     .unwrap()
 ///     .primitive_normalized()
 ///     .place(&h2)

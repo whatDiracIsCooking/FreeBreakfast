@@ -6,14 +6,15 @@
 //! free-breakfast-sad-stamps <repo>/data (<basis>... | --all)
 //! ```
 //!
-//! The generator behind the baked stamps `fb-io-sad` compiles in, and the C++
+//! The generator behind the baked stamps `fb_io::sad` compiles in, and the C++
 //! tree's `cpp-final:src/io/sad` too: while both trees exist the committed
 //! stamps are one set, and either generator reproduces them byte for byte. It
 //! runs exactly the computation the guess would run at runtime: the compiled-in
 //! basis through `resolve_basis`, its primitives normalized as the BasisSet
 //! step normalizes them, the atom's shells alone at the origin, and
-//! `fb_sad::sad_density` over them with no lookup. It links `fb-sad` and not
-//! `fb-io-sad`, so the stamps it overwrites never feed it.
+//! `fb_sad::sad_density` over them with no lookup. It links `fb-io`, the
+//! stamps of `fb_io::sad` with it, but never reads them, so the stamps it
+//! overwrites never feed it.
 //!
 //! The sets to regenerate are named on the command line, each resolved as
 //! `resolve_basis` resolves a name (so `cc-pvdz` and `cc-pVDZ` are one set,
@@ -56,12 +57,12 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
+use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::{BasisSet, Shell};
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 use fb_core::types::Double3;
-use fb_io_basis::resolve_basis;
-use fb_io_npy::write_npy;
-use fb_molecule::atom::{Atom, Element};
+use fb_io::basis::resolve_basis;
+use fb_io::npy::write_npy;
 use fb_sad::sad_density;
 
 const ORIGIN: Double3 = Double3 {

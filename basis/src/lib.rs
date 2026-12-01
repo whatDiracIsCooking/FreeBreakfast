@@ -40,7 +40,8 @@
 //! | `:basis_stamp`: `shells_for`, a pointer or `nullptr` | [`BasisStamp::shells_for`], `Option<&[ShellStamp]>` |
 //! | `:basis_stamp`: `place(stamp, molecule)` | [`BasisStamp::place`] |
 //! | the `free_breakfast::basis::headers` include path, and the re-exports from the global module fragment | nothing: one crate, one definition |
-//! | the re-export of `free_breakfast.molecule` | nothing: a dependent names `fb_molecule` itself |
+//! | `cpp-final:src/molecule` and `cpp-final:src/atom`, which `:basis_stamp` imports | the module [`molecule`], and its [`molecule::atom`]: the geometry a stamp is placed onto, in this crate since every reader of a molecule also reads a basis |
+//! | the re-export of `free_breakfast.molecule` | nothing: a dependent names [`molecule`] itself |
 //!
 //! **The two `place` overloads are methods.** Rust has no overloading, and
 //! the receiver says which: `shell_stamp.place(center)` makes a [`Shell`],
@@ -59,7 +60,7 @@
 //!
 //! **Placing onto a molecule needs no device.** A C++ `Molecule` owns its
 //! nuclei on the device, so `place(stamp, molecule)` is tested in a GPU
-//! binary there; an `fb_molecule::Molecule` is host data, so those cases are
+//! binary there; a [`molecule::Molecule`] is host data, so those cases are
 //! unit tests here.
 
 #![forbid(unsafe_code)]
@@ -68,6 +69,7 @@ mod ao;
 mod basis_set;
 mod basis_stamp;
 mod harmonics;
+pub mod molecule;
 mod shell;
 mod shell_stamp;
 mod solid_harmonics;

@@ -15,7 +15,7 @@
 //! `Element` and `Atom` in headers so device code can `#include` the very
 //! entity a module importer names. Here nothing on the device reads an
 //! `Atom`: a reader's nuclei reach a kernel as arrays a task uploads (the
-//! crate doc says how), so this module is the one definition.
+//! `molecule` module doc says how), so this module is the one definition.
 //!
 //! **`from_z` refuses what `static_cast` does not.** The C++ cast yields an
 //! `Element` for any byte; a Rust enum may hold only its variants, so a Z

@@ -20,15 +20,13 @@ path = "src/main.rs"
 contracts = "0.6.11"
 fb-basis = { path = "../../basis" }
 fb-integrals-host = { path = "../../integrals/host" }
-fb-io-basis = { path = "../../io/basis" }
-fb-io-xyz = { path = "../../io/xyz" }
+fb-io = { path = "../../io" }
 libm = "0.2.16"
 rayon = "1.12"
 
 # The tests difference one_electron_gradients' analytic derivatives.
 [dev-dependencies]
 fb-core = { path = "../../core/host" }
-fb-molecule = { path = "../../molecule" }
 fb-one-electron-gradients = { path = "../one_electron_gradients" }
 
 [profile.release]

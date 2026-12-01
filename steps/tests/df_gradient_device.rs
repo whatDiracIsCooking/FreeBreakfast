@@ -58,6 +58,8 @@
 use std::sync::Arc;
 
 use fb_basis::BasisSet;
+use fb_basis::molecule::Molecule;
+use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::error_handling::{Result, Status};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
@@ -69,8 +71,6 @@ use fb_core_gpu::flow::{
 };
 use fb_integrals::df_eri::{Density, EriDims, EriManager, GradientInto, JkSum};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
-use fb_molecule::Molecule;
-use fb_molecule::atom::{Atom, Element};
 
 /// The step of the central difference, bohr.
 const H: f64 = 1e-4;
@@ -421,12 +421,12 @@ fn run_on(
     mem_per_gpu: Option<u64>,
     job: Job,
 ) -> Result<(Found, BasisSet)> {
-    let basis = fb_io_basis::resolve_basis("cc-pvdz")
+    let basis = fb_io::basis::resolve_basis("cc-pvdz")
         .unwrap()
         .primitive_normalized()
         .place(m)
         .unwrap();
-    let aux = fb_io_basis::resolve_aux_basis("cc-pvdz-jkfit")
+    let aux = fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
         .unwrap()
         .primitive_normalized()
         .place(m)
@@ -550,7 +550,7 @@ fn narrowest_and_split_passes_agree_with_the_widest_fused_one() {
     let n_aux = aux.nao_sphe() as usize;
     assert_eq!(wide.gradient_width, n_aux, "the widest pass is one batch");
     let fused = gradient(&wide, &aux, false);
-    let basis = fb_io_basis::resolve_basis("cc-pvdz")
+    let basis = fb_io::basis::resolve_basis("cc-pvdz")
         .unwrap()
         .primitive_normalized()
         .place(&m)
@@ -590,12 +590,12 @@ fn narrowest_and_split_passes_agree_with_the_widest_fused_one() {
 /// gpu0's resident rows the manager plans for `m` at `mem_per_gpu`: a dry
 /// budget.
 fn planned(m: &Molecule, mem_per_gpu: u64) -> usize {
-    let basis = fb_io_basis::resolve_basis("cc-pvdz")
+    let basis = fb_io::basis::resolve_basis("cc-pvdz")
         .unwrap()
         .primitive_normalized()
         .place(m)
         .unwrap();
-    let aux = fb_io_basis::resolve_aux_basis("cc-pvdz-jkfit")
+    let aux = fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
         .unwrap()
         .primitive_normalized()
         .place(m)
@@ -615,12 +615,12 @@ fn planned(m: &Molecule, mem_per_gpu: u64) -> usize {
 #[ignore = "tier 4: needs a GPU"]
 fn the_pass_over_resident_rows_agrees_with_the_streamed_one() {
     let m = water();
-    let basis = fb_io_basis::resolve_basis("cc-pvdz")
+    let basis = fb_io::basis::resolve_basis("cc-pvdz")
         .unwrap()
         .primitive_normalized()
         .place(&m)
         .unwrap();
-    let aux = fb_io_basis::resolve_aux_basis("cc-pvdz-jkfit")
+    let aux = fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
         .unwrap()
         .primitive_normalized()
         .place(&m)
@@ -681,12 +681,12 @@ fn the_pass_over_resident_rows_agrees_with_the_streamed_one() {
 /// narrowest batches.
 fn across_gpus_against_one(devices: &[i32]) {
     let m = water();
-    let basis = fb_io_basis::resolve_basis("cc-pvdz")
+    let basis = fb_io::basis::resolve_basis("cc-pvdz")
         .unwrap()
         .primitive_normalized()
         .place(&m)
         .unwrap();
-    let aux = fb_io_basis::resolve_aux_basis("cc-pvdz-jkfit")
+    let aux = fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
         .unwrap()
         .primitive_normalized()
         .place(&m)

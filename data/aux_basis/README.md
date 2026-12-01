@@ -2,9 +2,9 @@
 
 The density-fitting (auxiliary) basis sets compiled into the `free-breakfast`
 binary, as [Basis Set Exchange](https://www.basissetexchange.org/) (BSE) JSON,
-the same format as `data/basis/` and read by the same reader (`fb-io-basis`).
+the same format as `data/basis/` and read by the same reader (`fb_io::basis`).
 
-They are **build input** in the same way: `fb-io-basis` `include_str!`s each
+They are **build input** in the same way: `fb_io::basis` `include_str!`s each
 file verbatim into its table `BUILTIN_AUX`, and `resolve_aux_basis("cc-pvdz-jkfit")`
 parses it out of the binary. `resolve_aux_basis` also takes a plain file path,
 so a fitting set this build does not carry needs no rebuild.
@@ -12,7 +12,7 @@ so a fitting set this build does not carry needs no rebuild.
 **They are kept apart from `data/basis/` on purpose.** They go into a table of
 their own, which only `resolve_aux_basis` looks in. Every set in `data/basis/`
 is one the SAD guess carries baked densities for (`tools/sad`, `data/sad/`,
-checked by `fb-io-sad`'s `baked_matches_computed_for_hco`), and a SAD density in a fitting basis
+checked by `fb-sad`'s `baked_matches_computed_for_hco`), and a SAD density in a fitting basis
 means nothing. `is_builtin_basis` and `resolve_basis` never see these names.
 
 ## What is here
@@ -252,5 +252,5 @@ on a rerun. Nothing in `data/` is derived from these files, so unlike
 Fitting sets BSE does carry (`cc-pvqz-jkfit`, ...)
 can come from `tools/basis/bse_download.py <name> -o data/aux_basis`. Check the
 harmonic types first, as `data/basis/README.md` describes: one
-`gto_cartesian` shell makes the whole file unreadable. Then extend `fb-io-basis`'s
-table `BUILTIN_AUX` and its unit tests (`io/basis/src/tests.rs`).
+`gto_cartesian` shell makes the whole file unreadable. Then extend `fb_io::basis`'s
+table `BUILTIN_AUX` and its unit tests (`io/src/basis/tests.rs`).

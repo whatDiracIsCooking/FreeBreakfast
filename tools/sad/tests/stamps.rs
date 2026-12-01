@@ -5,8 +5,8 @@
 //!
 //! The stamps' bar is exact: `fb-sad` runs the C++ generator's operations
 //! in the C++ order, so every element's SCF converges to the same bits
-//! (`fb-io-sad`'s `baked_matches_computed_for_hco` is the same bar), and
-//! `fb-io-npy` writes the C++ writer's bytes. STO-3G is the set the gate
+//! (`fb-sad`'s `baked_matches_computed_for_hco` is the same bar), and
+//! `fb_io::npy` writes the C++ writer's bytes. STO-3G is the set the gate
 //! can afford: every one of its 36 elements in a fraction of a second. One
 //! run each.
 //!

@@ -708,8 +708,8 @@ impl Report for ScfStep {
                 "epsilon": scf.epsilon(),
             }),
         )?;
-        fb_io_npy::write_npy(&dir.join("c.npy"), &[n, n], scf.c())?;
-        fb_io_npy::write_npy(&dir.join("d.npy"), &[n, n], scf.d())
+        fb_io::npy::write_npy(&dir.join("c.npy"), &[n, n], scf.c())?;
+        fb_io::npy::write_npy(&dir.join("d.npy"), &[n, n], scf.d())
     }
 
     fn timing(scf: &ScfOutput, shared: &Shared, timing: &mut Value) {

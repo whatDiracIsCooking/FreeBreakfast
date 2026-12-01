@@ -13,12 +13,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fb_basis::BasisSet;
+use fb_basis::molecule::Molecule;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Backing, Budget, Caps, Ledger};
 use fb_core_gpu::flow::{Bus, Locks, Slot};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_integrals_host::pool::HostPool;
-use fb_molecule::Molecule;
 use serde::Deserialize;
 
 use crate::steps::core_hamiltonian::CoreHamiltonianOutput;
@@ -307,7 +307,7 @@ struct MoleculeSpans {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BasisTable {
-    /// A compiled-in name ([`fb_io_basis::is_builtin_basis`]), passed on
+    /// A compiled-in name ([`fb_io::basis::is_builtin_basis`]), passed on
     /// unchanged, or else a BSE JSON path, relative to the config's
     /// directory.
     pub name: String,
@@ -392,7 +392,7 @@ impl GuessTable {
             )));
         }
         let n = dims.n_ao;
-        let shape = fb_io_npy::read_npy_shape(path).map_err(|mut e| {
+        let shape = fb_io::npy::read_npy_shape(path).map_err(|mut e| {
             e.message = format!("{at}: [guess] from: {}", e.message);
             e
         })?;
@@ -411,7 +411,7 @@ impl GuessTable {
 #[serde(deny_unknown_fields)]
 pub struct EriTable {
     /// The aux basis: a compiled-in name
-    /// ([`fb_io_basis::is_builtin_aux_basis`]), passed on unchanged, or else
+    /// ([`fb_io::basis::is_builtin_aux_basis`]), passed on unchanged, or else
     /// a BSE JSON path, relative to the config's directory.
     pub aux_basis: String,
     /// Each GPU's ERI buffer and resident rows of B, bytes: the step limit
@@ -804,13 +804,13 @@ impl Config {
                 *spec = dir.join(spec.as_str()).to_string_lossy().into_owned();
             }
         };
-        if !fb_io_basis::is_builtin_basis(&config.basis.name) {
+        if !fb_io::basis::is_builtin_basis(&config.basis.name) {
             join(&mut config.basis.name);
         }
         if let Some(eri) = config
             .eri
             .as_mut()
-            .filter(|e| !fb_io_basis::is_builtin_aux_basis(&e.aux_basis))
+            .filter(|e| !fb_io::basis::is_builtin_aux_basis(&e.aux_basis))
         {
             join(&mut eri.aux_basis);
         }
@@ -1003,14 +1003,14 @@ impl MainBus {
     pub fn setup(config: Config, backing: Backing) -> Result<Arc<MainBus>> {
         fb_core_gpu::device::single_thread_host_blas();
         let spin = &config.molecule;
-        let molecule = fb_io_xyz::read_xyz(&spin.xyz, spin.charge, spin.multiplicity)?;
+        let molecule = fb_io::xyz::read_xyz(&spin.xyz, spin.charge, spin.multiplicity)?;
         let occupations = spin.occupations(molecule.electron_count())?;
-        let basis = fb_io_basis::resolve_basis(&config.basis.name)?
+        let basis = fb_io::basis::resolve_basis(&config.basis.name)?
             .primitive_normalized()
             .place(&molecule)?;
         let aux = match &config.eri {
             Some(eri) => Some(
-                fb_io_basis::resolve_aux_basis(&eri.aux_basis)?
+                fb_io::basis::resolve_aux_basis(&eri.aux_basis)?
                     .primitive_normalized()
                     .place(&molecule)?,
             ),
@@ -1020,7 +1020,7 @@ impl MainBus {
         for table in &OPTIONAL_TABLES {
             (table.check)(&config, &dims)?;
         }
-        let e_nuc = fb_molecule::nuclear_repulsion_energy(&molecule);
+        let e_nuc = fb_basis::molecule::nuclear_repulsion_energy(&molecule);
 
         let res = &config.resources;
         if res.devices.is_empty()

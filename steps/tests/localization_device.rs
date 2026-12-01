@@ -79,7 +79,7 @@ fn water_at(exponent: i32) {
     let shared = run.plan.bus().shared();
     let (n, m) = (shared.dims.n_ao, shared.dims.n_beta);
     let local = run.plan.output(LocalizationStep);
-    let array = fb_io_npy::read_npy(&dir.join("c_local.npy")).unwrap();
+    let array = fb_io::npy::read_npy(&dir.join("c_local.npy")).unwrap();
     assert_eq!(array.shape, [n, m]);
     assert!(
         array
@@ -90,7 +90,7 @@ fn water_at(exponent: i32) {
         "c_local.npy is not the host copy"
     );
     let c_local = array.data;
-    let c = fb_io_npy::read_npy(&dir.join("c.npy")).unwrap().data;
+    let c = fb_io::npy::read_npy(&dir.join("c.npy")).unwrap().data;
     let scf: Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("scf.json")).unwrap()).unwrap();
     let epsilon: Vec<f64> = scf["epsilon"]

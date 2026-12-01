@@ -318,13 +318,13 @@ mod tests {
     /// Water's dimensions in cc-pVDZ with cc-pVDZ-JKFIT.
     fn water() -> EriDims {
         let xyz = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/h2o.xyz");
-        let molecule = fb_io_xyz::read_xyz(&xyz, 0, 1).unwrap();
-        let basis = fb_io_basis::resolve_basis("cc-pvdz")
+        let molecule = fb_io::xyz::read_xyz(&xyz, 0, 1).unwrap();
+        let basis = fb_io::basis::resolve_basis("cc-pvdz")
             .unwrap()
             .primitive_normalized()
             .place(&molecule)
             .unwrap();
-        let aux = fb_io_basis::resolve_aux_basis("cc-pvdz-jkfit")
+        let aux = fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
             .unwrap()
             .primitive_normalized()
             .place(&molecule)

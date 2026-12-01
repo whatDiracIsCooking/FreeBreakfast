@@ -12,11 +12,11 @@
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
+use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::{BasisSet, Primitive, Shell};
 use fb_core::error_handling::{ErrorKind, Result};
 use fb_core::types::Double3;
-use fb_io_basis::parse_basis;
-use fb_molecule::atom::{Atom, Element};
+use fb_io::basis::parse_basis;
 use fb_sad::{SadStampLookup, sad_density};
 use serde_json::Value;
 

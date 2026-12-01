@@ -194,7 +194,7 @@ weekly run (`docs/testing.md`).
 ## Basis sets are build input, not installed data
 
 `data/basis/*.json` is BSE JSON downloaded by `tools/basis/bse_download.py` and
-**compiled into the binary**: `fb-io-basis` `include_str!`s each file into its
+**compiled into the binary**: `fb_io::basis` `include_str!`s each file into its
 table, and `resolve_basis("sto-3g")` parses it out of the binary. This tree
 installs nothing of its own, so the alternative — a runtime data directory —
 would mean inventing an install rule and a search path that can work on one
@@ -207,7 +207,7 @@ what keeps baking from being a restriction, and a name must not be joined to
 the config file's directory: only the config parser knows which of the two it
 has, via `is_builtin_basis`.
 
-**Only spherical sets can be carried.** `fb-io-basis` rejects
+**Only spherical sets can be carried.** `fb_io::basis` rejects
 `gto_cartesian` at any l by design, and `parse_basis` walks the whole
 document, so one Cartesian shell anywhere makes the entire file unreadable.
 The Pople sets' d shells are Cartesian (6-31G's from K up, 6-31G* and
@@ -218,12 +218,12 @@ has the detail and the regeneration commands.
 
 **So are the SAD stamps.** `data/sad/<basis>/<Z>.npy` is every element's atomic
 density in every carried set, written by `tools/sad`
-(`free-breakfast-sad-stamps`) and compiled in by `fb-io-sad` the same way.
+(`free-breakfast-sad-stamps`) and compiled in by `fb_io::sad` the same way.
 Each 3d element's SCF takes minutes in cc-pVDZ/TZ. The guess takes a stamp
 only for a basis resolved by name from the compiled-in table; a path-read
 basis computes every element, even if its document claims a carried name.
 **Changing `data/basis/` or the atomic SCF means regenerating `data/sad/`**;
-`fb-io-sad`'s bitwise `baked_matches_computed_for_hco` fails until you do. The
+`fb-sad`'s bitwise `baked_matches_computed_for_hco` fails until you do. The
 commands are in `data/sad/README.md`.
 
 ## The two languages, and what verifies which

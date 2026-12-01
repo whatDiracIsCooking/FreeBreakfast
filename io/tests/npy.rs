@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use fb_core::error_handling::ErrorKind;
-use fb_io_npy::{
+use fb_io::npy::{
     NpyArray, element_count, npy_to_bytes, parse_npy, read_npy, read_npy_into, read_npy_shape,
     write_npy,
 };
@@ -585,7 +585,7 @@ fn read_npy_into_refusals_name_the_path() {
 /// byte for byte as well as the reader reading what the tree holds.
 #[test]
 fn sad_stamps_parse_square_and_write_back_byte_for_byte() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/sad/STO-3G");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/sad/STO-3G");
     let mut paths: Vec<PathBuf> = std::fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
         .map(|entry| entry.unwrap().path())

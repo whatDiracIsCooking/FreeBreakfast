@@ -1,7 +1,7 @@
-//! `cpp-final:test/io/sad_host.cpp`'s fast cases, one test per case, each named
-//! after it, and the configure check the C++ build makes by construction: every
-//! `data/sad/` directory names a compiled-in basis set. Unit tests, so the
-//! table stays private.
+//! The compiled-in SAD stamps, `fb_io::sad`'s, against what this crate
+//! computes: `cpp-final:test/io/sad_host.cpp`'s fast cases that recompute a
+//! stamp, one test per case, each named after it. They live here, not with
+//! the stamps, so `fb-io` need not take this crate even as a test fixture.
 //!
 //! The stamps are recomputed exactly as the generator computed them: the
 //! compiled-in set through `resolve_basis`, its primitives normalized as
@@ -12,14 +12,13 @@
 //! case: it returns at once under `FREE_BREAKFAST_FAST_TESTS`, which the
 //! gates set (`docs/testing.md`, "Slow cases").
 
+use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::{BasisSet, BasisStamp, Shell};
 use fb_core::error_handling::ErrorKind;
 use fb_core::types::Double3;
-use fb_io_basis::resolve_basis;
-use fb_molecule::atom::{Atom, Element};
+use fb_io::basis::resolve_basis;
+use fb_io::sad::builtin_sad_density;
 use fb_sad::{SadStampLookup, sad_density};
-
-use super::*;
 
 /// The canonical names, as `BasisSet::name` holds them: `kCompiledInSets`.
 const COMPILED_IN_SETS: [&str; 11] = [
@@ -91,22 +90,6 @@ fn is_a_sad_stamp_lookup() {
 }
 
 #[test]
-fn every_directory_names_a_compiled_in_basis() {
-    // The C++ configure's refusal: a directory naming no data/basis set
-    // could never be found, so it is not baked in as dead weight.
-    for (basis, z, _) in BUILTIN {
-        let stamp = resolve_basis(basis)
-            .unwrap_or_else(|e| panic!("data/sad/{basis}/{z:03}.npy: {}", e.message));
-        assert_eq!(
-            stamp.name(),
-            basis,
-            "data/sad/{basis}/{z:03}.npy: {basis} is not the name of any data/basis set; \
-             regenerate data/sad with tools/sad"
-        );
-    }
-}
-
-#[test]
 fn every_element_of_every_compiled_in_set_is_baked() {
     for name in COMPILED_IN_SETS {
         let stamp = resolve_basis(name).unwrap_or_else(|e| panic!("{name}: {}", e.message));
@@ -130,16 +113,6 @@ fn every_element_of_every_compiled_in_set_is_baked() {
             };
             assert_eq!(baked.len(), n * n, "{name} Z={z}");
         }
-    }
-}
-
-#[test]
-fn nothing_else_is_baked() {
-    // The canonical name, not a spelling: only a basis resolved from the
-    // binary carries a name, and it carries this one. cc-pVDZ has no
-    // potassium, and nothing has element 0.
-    for (basis, z) in [("cc-pvdz", 8), ("", 8), ("cc-pVDZ", 19), ("STO-3G", 0)] {
-        assert!(builtin_sad_density(basis, z).is_none(), "{basis} Z={z}");
     }
 }
 

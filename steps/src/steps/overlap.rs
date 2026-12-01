@@ -97,7 +97,7 @@ impl Report for OverlapStep {
     fn write(out: &OverlapOutput, shared: &Shared, dir: &Path) -> Status {
         let n = shared.dims.n_ao;
         match out.s_host() {
-            Some(s) => fb_io_npy::write_npy(&dir.join("overlap.npy"), &[n, n], s),
+            Some(s) => fb_io::npy::write_npy(&dir.join("overlap.npy"), &[n, n], s),
             None => Ok(()),
         }
     }

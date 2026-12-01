@@ -34,7 +34,7 @@
 
 use fb_basis::{BasisSet, Shell};
 use fb_core::error_handling::{Error, Result};
-use fb_molecule::atom::Atom;
+use fb_basis::molecule::atom::Atom;
 use fb_sad::SadStampLookup;
 
 /// An eigenvalue of a stamp is kept when it is past this fraction of the

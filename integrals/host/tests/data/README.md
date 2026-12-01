@@ -24,7 +24,7 @@ The comparison is meant to measure the integrals and nothing else, so
 `reference.py` matches three conventions to what the basis crates read:
 
 - **The same basis digits.** It loads the BSE JSON of `data/basis/` that
-  `fb_io_basis::resolve_basis` compiles in, found by the same folded name,
+  `fb_io::basis::resolve_basis` compiles in, found by the same folded name,
   and converts it with `tools/atomic_cd/eri_quartet.py`'s `basis_from_bse`.
   PySCF's own copy of a named set can differ.
 - **The same coordinates.** It converts Angstrom to bohr itself with CODATA
@@ -72,7 +72,7 @@ reason (its section above has each in full), so the comparison measures the
 integrals and nothing else:
 
 - **The same basis digits**: the BSE JSON of `data/basis/` that
-  `fb_io_basis::resolve_basis` compiles in, converted with
+  `fb_io::basis::resolve_basis` compiles in, converted with
   `tools/atomic_cd/eri_quartet.py`'s `basis_from_bse`.
 - **The same coordinates**: Angstrom converted to bohr with CODATA 2018's
   Bohr radius, `fb_core::constants::BOHR_PER_ANGSTROM`'s, and passed in bohr.
@@ -114,7 +114,7 @@ reason (its section above has each in full), so the comparison measures the
 integrals and nothing else:
 
 - **The same basis digits**: the BSE JSON of `data/basis/` that
-  `fb_io_basis::resolve_basis` compiles in, converted with
+  `fb_io::basis::resolve_basis` compiles in, converted with
   `tools/atomic_cd/eri_quartet.py`'s `basis_from_bse`.
 - **The same coordinates**: Angstrom converted to bohr with CODATA 2018's
   Bohr radius, `fb_core::constants::BOHR_PER_ANGSTROM`'s, and passed in bohr.
@@ -159,7 +159,7 @@ The conventions the one-electron references pin, for the same reason
 full), so the comparison measures the integrals and nothing else:
 
 - **The same basis digits**: the BSE JSON of `data/aux_basis/` that
-  `fb_io_basis::resolve_aux_basis` compiles in, converted with
+  `fb_io::basis::resolve_aux_basis` compiles in, converted with
   `tools/atomic_cd/eri_quartet.py`'s `basis_from_bse`.
 - **The same coordinates**: Angstrom converted to bohr with CODATA 2018's
   Bohr radius, and passed in bohr.

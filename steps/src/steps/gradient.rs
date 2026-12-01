@@ -318,7 +318,7 @@ impl Report for GradientStep {
         let fortran: Vec<f64> = (0..3)
             .flat_map(|k| (0..n_atom).map(move |a| g[3 * a + k]))
             .collect();
-        fb_io_npy::write_npy(&dir.join("gradient.npy"), &[n_atom, 3], &fortran)?;
+        fb_io::npy::write_npy(&dir.join("gradient.npy"), &[n_atom, 3], &fortran)?;
         let (largest, rms) = largest_and_rms(g);
         let sum: Vec<f64> = (0..3)
             .map(|k| (0..n_atom).map(|a| g[3 * a + k]).sum())

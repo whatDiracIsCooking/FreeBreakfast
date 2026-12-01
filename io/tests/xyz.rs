@@ -1,16 +1,16 @@
 //! `cpp-final:test/gtest/io_xyz_gpu.cpp`, with no device, one test per case, each
 //! named after it. A C++ `Molecule` owns its nuclei on the device, so even
-//! a refusal there needs a GPU; an `fb_molecule::Molecule` is host data.
+//! a refusal there needs a GPU; an `fb_basis::molecule::Molecule` is host data.
 //!
 //! An integration test rather than unit tests, for `CARGO_TARGET_TMPDIR`,
 //! the scratch directory the disk cases write into.
 
 use std::path::PathBuf;
 
+use fb_basis::molecule::atom::Element;
 use fb_core::constants::BOHR_PER_ANGSTROM;
 use fb_core::error_handling::ErrorKind;
-use fb_io_xyz::{parse_xyz, read_xyz};
-use fb_molecule::atom::Element;
+use fb_io::xyz::{parse_xyz, read_xyz};
 
 const WATER: &str = "3\n\
                      water, Angstrom\n\
@@ -73,7 +73,7 @@ fn empty_geometry_is_io_error() {
 
 /// `IoXyz.MalformedInputIsIoError`, and below its cases the ones where a
 /// whole-token field refuses what `operator>>` would read a prefix of (the
-/// crate doc's "Each field is the whole token").
+/// module doc's "Each field is the whole token").
 #[test]
 fn malformed_input_is_io_error() {
     for text in [

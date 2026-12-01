@@ -24,9 +24,7 @@ fb-core = { path = "../../core/host" }
 fb-core-gpu = { path = "../../core/gpu" }
 fb-integrals-host = { path = "../../integrals/host" }
 fb-integrals-sys = { path = "../../integrals/sys" }
-fb-io-basis = { path = "../../io/basis" }
-fb-io-xyz = { path = "../../io/xyz" }
-fb-molecule = { path = "../../molecule" }
+fb-io = { path = "../../io" }
 fb-steps = { path = "../../steps" }
 libm = "0.2.16"
 rayon = "1.12"

@@ -438,7 +438,7 @@ fn waters_b_matches_pyscf() {
     let shared = run.plan.bus().shared();
     let eri = run.plan.output(EriStep);
     let (n_aux, n_col) = (eri.n_aux(), eri.n_col());
-    let reference = fb_io_npy::read_npy(&common::data("b_h2o_cc-pvdz_cc-pvdz-jkfit.npy")).unwrap();
+    let reference = fb_io::npy::read_npy(&common::data("b_h2o_cc-pvdz_cc-pvdz-jkfit.npy")).unwrap();
     assert_eq!(
         reference.shape,
         [n_aux, shared.dims.n_ao * (shared.dims.n_ao + 1) / 2]
