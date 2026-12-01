@@ -1,0 +1,90 @@
+{
+ "cases": [
+  {
+   "name": "h2o",
+   "atoms": [
+    {
+     "symbol": "O",
+     "coord": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      1.43,
+      0.21,
+      -1.07
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      -1.38,
+      0.35,
+      -1.12
+     ]
+    }
+   ],
+   "basis": "cc-pvdz",
+   "aux_basis": "cc-pvdz-jkfit",
+   "nao": 24,
+   "naux": 116,
+   "nocc": 5,
+   "c": "df_hessian_h2o_c.npy",
+   "coulomb": "df_hessian_h2o_coulomb.npy",
+   "exchange": "df_hessian_h2o_exchange.npy",
+   "cross_coulomb": "df_hessian_h2o_cross_coulomb.npy",
+   "cross_exchange": "df_hessian_h2o_cross_exchange.npy"
+  },
+  {
+   "name": "h2co",
+   "atoms": [
+    {
+     "symbol": "C",
+     "coord": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "symbol": "O",
+     "coord": [
+      0.12,
+      0.08,
+      2.31
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      1.78,
+      0.25,
+      -1.02
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      -1.69,
+      -0.37,
+      -1.18
+     ]
+    }
+   ],
+   "basis": "cc-pvdz",
+   "aux_basis": "cc-pvdz-jkfit",
+   "nao": 38,
+   "naux": 186,
+   "nocc": 8,
+   "c": "df_hessian_h2co_c.npy",
+   "coulomb": "df_hessian_h2co_coulomb.npy",
+   "exchange": "df_hessian_h2co_exchange.npy",
+   "cross_coulomb": "df_hessian_h2co_cross_coulomb.npy",
+   "cross_exchange": "df_hessian_h2co_cross_exchange.npy"
+  }
+ ]
+}

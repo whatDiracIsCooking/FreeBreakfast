@@ -1,12 +1,16 @@
-//! `EriManager::hessian`, the Hessian's explicit pass (tier 4), on a skew
-//! water (no symmetry to hide a sign) in cc-pVDZ / cc-pVDZ-JKFIT,
-//! unscreened (`schwarz_threshold = 0`), at a fixed `C`, a fixed
-//! `n_ao × 5` of mixed sign, and the fitted pairs the gradient pass leaves
-//! at it on the undisplaced water. Each run is a plan of two steps on one
-//! GPU, or on every GPU of a list, as the steps run them: one that builds
-//! the manager's B from the host's metric, and a probe that calls the
-//! gradient pass (for the pairs) or the explicit pass. A lease's records
-//! are carved once a run, so each plan's probe makes one manager's call.
+//! `EriManager::hessian`, the Hessian's explicit pass and its cross terms
+//! (tier 4), on a skew water and a skew formaldehyde (no symmetry to hide a
+//! sign) in cc-pVDZ / cc-pVDZ-JKFIT, unscreened (`schwarz_threshold = 0`).
+//! The pass's own cases are at a fixed `C`, a fixed `n_ao × 5` of mixed
+//! sign, and the fitted pairs the gradient pass leaves at it on the
+//! undisplaced water; the explicit part's cases are at PySCF's converged
+//! DF-RHF occupied orbitals (`data/df_hessian_reference.py`) and the pairs
+//! and W the gradient pass leaves at them. Each run is a plan of two steps
+//! on one GPU, or on every GPU of a list, as the steps run them: one that
+//! builds the manager's B from the host's metric, and a probe that calls
+//! the gradient pass (for the pairs and W) or the explicit pass. A lease's
+//! records are carved once a run, so each plan's probe makes one manager's
+//! call.
 //!
 //! - **Against the gradient's difference.** The pass's term,
 //!   `Σ Γ d²(mn|P)/dR_x dR_y`, against a central difference (h = 1e-4
@@ -34,6 +38,24 @@
 //!   through the host and the terms summed on the host, against the same
 //!   plan on one GPU, fused and split at the narrowest batches, within
 //!   1e-11 of the largest element, for the same reason.
+//! - **The explicit part against PySCF.** Coulomb's and exchange's
+//!   explicit two-electron terms, each the pass's three-center term at its
+//!   own Γ, its cross term, and the host's `Σ W d²(P|Q)` at its own W
+//!   (`fb_integrals_host`'s `metric_hessian`), against PySCF's
+//!   `df.hessian.rhf._partial_hess_ejk`'s `ej` and `−ek` within 1e-9
+//!   hartree/bohr², and the cross terms alone against the reference's own
+//!   (`g^xᵀ M⁻¹ g^y` and `−2 Σ_ij R^xᵀ_ij M⁻¹ R^y_ij` over libcint's
+//!   derivatives) at the same bar: the two codes' fits differ by the
+//!   rounding of their solves, which the JKFIT metric's conditioning
+//!   (about 1e5 to 1e6 here) carries from ε to about 1e-10 of elements of
+//!   a few units to tens. Each term's asymmetry is within 1e-12 of its
+//!   largest element: every piece is symmetric but for rounding.
+//! - **One atom a batch against one walk.** The cross terms with the ERI
+//!   buffer sized for two slots (`EriManager::hessian_least` at two, the
+//!   limit no wider), so each atom is a batch of its own and each pair of
+//!   atoms walks again, against every atom's block in one walk, within
+//!   1e-10 of each term's largest element: the same arithmetic but for the
+//!   order of the sums (the trsm's columns and the Gram products' blocks).
 
 #![allow(
     clippy::disallowed_macros,
@@ -41,6 +63,7 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fb_basis::BasisSet;
@@ -56,6 +79,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_integrals::df_eri::{EriDims, EriManager, GradientInto, HessianInto};
+use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 
 /// The step of the central difference, bohr.
 const H: f64 = 1e-4;
@@ -64,17 +88,24 @@ const BAR: f64 = 1e-7;
 /// The bar of the narrowest, split and two-GPU passes against the widest
 /// fused one on one GPU, relative to its largest element.
 const SAME_BAR: f64 = 1e-11;
-/// The occupied columns of C.
+/// The occupied columns of the fixed C.
 const N_OCC: usize = 5;
+/// The bar of the explicit part's terms against PySCF, hartree/bohr².
+const PYSCF_BAR: f64 = 1e-9;
+/// The bar of each term's asymmetry, relative to its largest element.
+const ASYMMETRY_BAR: f64 = 1e-12;
+/// The bar of one atom a batch against one walk, relative.
+const BATCH_BAR: f64 = 1e-10;
 
 /// What a plan's probe calls.
 #[derive(Clone, Copy, PartialEq)]
 enum Job {
-    /// The gradient pass, which leaves the fitted pairs.
+    /// The gradient pass, split, which leaves the fitted pairs and W.
     Gradient,
     /// The explicit pass at the shared pairs, fused or split, and the
-    /// gradient's term at the same Γ beside it.
-    Hessian { split: bool },
+    /// gradient's term at the same Γ beside it; with `cross`, the cross
+    /// terms too, the ERI buffer sized for that many slots.
+    Hessian { split: bool, cross: Option<usize> },
 }
 
 /// What every step of a plan reads.
@@ -86,6 +117,9 @@ struct Shared {
     metric: Vec<f64>,
     /// `[eri] mem_per_gpu`, unset the default.
     mem_per_gpu: Option<u64>,
+    /// C, `n_ao × n_occ`, and `n_occ`.
+    c: Vec<f64>,
+    n_occ: usize,
     job: Job,
     /// The fitted pairs the explicit pass reads: empty for the gradient.
     pairs: Vec<f64>,
@@ -145,7 +179,13 @@ impl Step<Run> for EriS {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Eri> {
         let q = s.dims.n_aux;
-        let manager = EriManager::new(&s.dims, 1, 2, s.mem_per_gpu, 0.0, (0, 0), budget);
+        let least = match s.job {
+            Job::Hessian {
+                cross: Some(slots), ..
+            } => EriManager::hessian_least(&s.dims, &s.aux, s.n_occ, slots),
+            _ => (0, 0),
+        };
+        let manager = EriManager::new(&s.dims, 1, 2, s.mem_per_gpu, 0.0, least, budget);
         lock_eri_and_every_gpu(budget);
         Ok(Eri {
             manager,
@@ -185,15 +225,20 @@ impl Step<Run> for EriS {
 struct ProbeOutput {
     c: DeviceBuf<f64>,
     d: DeviceBuf<f64>,
+    m1: DeviceBuf<f64>,
     h_c: Option<PinnedBuf<f64>>,
-    /// The gradient pass's pairs, and its three-center term and W.
+    h_m1: Option<PinnedBuf<f64>>,
+    /// The gradient pass's pairs, and its three-center terms and W,
+    /// Coulomb's then exchange's.
     pairs: Vec<f64>,
-    three_center: Vec<f64>,
-    w: Vec<f64>,
+    three_center: [Vec<f64>; 2],
+    w: [Vec<f64>; 2],
     /// The explicit pass's terms: fused, the first; split, Coulomb's then
-    /// exchange's; and the gradient's term at the same Γ.
+    /// exchange's; the gradient's term at the same Γ; and the cross terms,
+    /// Coulomb's then exchange's.
     hessian: [Vec<f64>; 2],
     gradient: Vec<f64>,
+    cross: [Vec<f64>; 2],
     jk_width: usize,
 }
 
@@ -231,16 +276,19 @@ impl Step<Run> for Probe {
             budget.scratch(gpu, Kind::Pinned, pinned);
         }
         lock_eri_and_every_gpu(budget);
-        let n3 = 3 * n_atom;
+        let (n3, o) = (3 * n_atom, s.n_occ);
         Ok(ProbeOutput {
-            c: budget.device(0, n * N_OCC),
+            c: budget.device(0, n * o),
             d: budget.device(0, n * n),
-            h_c: Some(budget.pinned(0, n * N_OCC)),
-            pairs: vec![0.0; q * N_OCC * N_OCC],
-            three_center: vec![0.0; n3],
-            w: vec![0.0; q * q],
+            m1: budget.device(0, 3 * q * q),
+            h_c: Some(budget.pinned(0, n * o)),
+            h_m1: Some(budget.pinned(0, 3 * q * q)),
+            pairs: vec![0.0; q * o * o],
+            three_center: [vec![0.0; n3], vec![0.0; n3]],
+            w: [vec![0.0; q * q], vec![0.0; q * q]],
             hessian: [vec![0.0; n3 * n3], vec![0.0; n3 * n3]],
             gradient: vec![0.0; n3],
+            cross: [vec![0.0; n3 * n3], vec![0.0; n3 * n3]],
             jk_width: 0,
         })
     }
@@ -253,15 +301,15 @@ impl Step<Run> for Probe {
         scratch: &Lease<'_>,
     ) -> Status {
         let s = view.shared();
-        let n = s.dims.n_ao;
+        let (n, q, o) = (s.dims.n_ao, s.dims.n_aux, s.n_occ);
         let ni = n as i32;
         let mut h_c = out.h_c.take().expect("C's staging is home");
-        h_c.copy_from_slice(&c_of(n, N_OCC));
+        h_c.copy_from_slice(&s.c);
         let gpu = held.gpu(0);
         out.h_c = Some(gpu.stream().upload(&mut out.c, h_c)?.sync()?);
         let eri = view.read(EriS);
         out.jk_width = eri.manager.jk_width();
-        let c = part(&out.c, 0, n * N_OCC);
+        let c = part(&out.c, 0, n * o);
         match s.job {
             Job::Gradient => {
                 let (op_n, op_t) = (
@@ -269,19 +317,7 @@ impl Step<Run> for Probe {
                     wwr_blas_operation::WWR_BLAS_OP_T,
                 );
                 gpu.gemm(
-                    op_n,
-                    op_t,
-                    ni,
-                    ni,
-                    N_OCC as i32,
-                    2.0,
-                    &out.c,
-                    ni,
-                    &out.c,
-                    ni,
-                    0.0,
-                    &mut out.d,
-                    ni,
+                    op_n, op_t, ni, ni, o as i32, 2.0, &out.c, ni, &out.c, ni, 0.0, &mut out.d, ni,
                 )?;
                 eri.manager.gradient(
                     &s.dims,
@@ -289,28 +325,39 @@ impl Step<Run> for Probe {
                     held,
                     scratch,
                     part(&out.d, 0, n * n),
-                    &[(c, N_OCC, -1.0)],
+                    &[(c, o, -1.0)],
                     &mut out.pairs,
-                    GradientInto {
-                        three_center: &mut out.three_center,
-                        w: &mut out.w,
-                        exchange: None,
+                    {
+                        let ([gj, gk], [wj, wk]) = (&mut out.three_center, &mut out.w);
+                        GradientInto {
+                            three_center: gj,
+                            w: wj,
+                            exchange: Some((gk, wk)),
+                        }
                     },
                 )
             }
-            Job::Hessian { split } => {
+            Job::Hessian { split, cross } => {
+                if cross.is_some() {
+                    let mut h_m1 = out.h_m1.take().expect("M¹'s staging is home");
+                    metric_derivative_into(&s.aux, &mut h_m1);
+                    out.h_m1 = Some(gpu.stream().upload(&mut out.m1, h_m1)?.sync()?);
+                }
                 let [three_center, h_k] = &mut out.hessian;
+                let [cj, ck] = &mut out.cross;
                 eri.manager.hessian(
                     &s.dims,
                     (&s.basis, &s.aux),
                     held,
                     scratch,
-                    (c, N_OCC),
+                    (c, o),
                     &s.pairs,
                     HessianInto {
                         three_center,
                         exchange: split.then_some(h_k.as_mut_slice()),
                         gradient: Some(&mut out.gradient),
+                        cross: cross
+                            .map(|_| (part(&out.m1, 0, 3 * q * q), [&mut cj[..], &mut ck[..]])),
                     },
                 )
             }
@@ -350,17 +397,24 @@ fn displaced(m: &Molecule, x: usize, step: f64) -> Molecule {
 /// What a plan left: the probe's results, outside the plan.
 struct Found {
     pairs: Vec<f64>,
-    /// The explicit pass's term, split summed on the host.
+    /// The gradient pass's W, Coulomb's then exchange's.
+    w: [Vec<f64>; 2],
+    /// The explicit pass's term, split summed on the host, and its two
+    /// terms as the probe left them.
     hessian: Vec<f64>,
+    terms: [Vec<f64>; 2],
     gradient: Vec<f64>,
+    cross: [Vec<f64>; 2],
     jk_width: usize,
 }
 
-/// The plan of `job` on `m` at `mem_per_gpu` with the explicit pass's
-/// `pairs`, on a GPU on each device of `devices`.
+/// The plan of `job` on `m` at `mem_per_gpu` and C (`c`, the fixed C of
+/// [`c_of`] when `None`) with the explicit pass's `pairs`, on a GPU on
+/// each device of `devices`.
 fn run_on(
     devices: &[i32],
     m: &Molecule,
+    c: Option<&[f64]>,
     mem_per_gpu: Option<u64>,
     job: Job,
     pairs: &[f64],
@@ -376,7 +430,9 @@ fn run_on(
         .place(m)
         .unwrap();
     let dims = EriDims::count(&basis, Some(&aux));
-    let q = dims.n_aux;
+    let (n, q) = (dims.n_ao, dims.n_aux);
+    let c = c.map_or_else(|| c_of(n, N_OCC), <[f64]>::to_vec);
+    let n_occ = c.len() / n;
     let packed = fb_integrals_host::df_metric::metric(&aux);
     let mut metric = vec![0.0; q * q];
     for p in 0..q {
@@ -396,6 +452,8 @@ fn run_on(
             dims,
             metric,
             mem_per_gpu,
+            c,
+            n_occ,
             job,
             pairs: pairs.to_vec(),
         },
@@ -411,17 +469,20 @@ fn run_on(
     let probe = plan.output(Probe);
     Found {
         pairs: probe.pairs.clone(),
+        w: probe.w.clone(),
         hessian: (probe.hessian[0].iter().zip(&probe.hessian[1]))
             .map(|(a, b)| a + b)
             .collect(),
+        terms: probe.hessian.clone(),
         gradient: probe.gradient.clone(),
+        cross: probe.cross.clone(),
         jk_width: probe.jk_width,
     }
 }
 
-/// The plan on GPU 0.
+/// The plan on GPU 0 at the fixed C.
 fn run(m: &Molecule, mem_per_gpu: Option<u64>, job: Job, pairs: &[f64]) -> Found {
-    run_on(&[0], m, mem_per_gpu, job, pairs)
+    run_on(&[0], m, None, mem_per_gpu, job, pairs)
 }
 
 /// The fitted pairs the gradient pass leaves at C on `m`.
@@ -461,20 +522,34 @@ fn least(m: &Molecule) -> u64 {
 fn the_pass_matches_the_gradients_difference_on_a_skew_water() {
     let m = water();
     let pairs = pairs_of(&m);
-    let plain = run(&m, None, Job::Hessian { split: false }, &pairs);
+    let plain = run(
+        &m,
+        None,
+        Job::Hessian {
+            split: false,
+            cross: None,
+        },
+        &pairs,
+    );
     let n3 = plain.gradient.len();
     let mut want = vec![0.0; n3 * n3];
     for x in 0..n3 {
         let up = run(
             &displaced(&m, x, H),
             None,
-            Job::Hessian { split: false },
+            Job::Hessian {
+                split: false,
+                cross: None,
+            },
             &pairs,
         );
         let down = run(
             &displaced(&m, x, -H),
             None,
-            Job::Hessian { split: false },
+            Job::Hessian {
+                split: false,
+                cross: None,
+            },
             &pairs,
         );
         for y in 0..n3 {
@@ -495,14 +570,22 @@ fn the_pass_matches_the_gradients_difference_on_a_skew_water() {
 fn narrowest_and_split_passes_agree_with_the_widest_fused_one() {
     let m = water();
     let pairs = pairs_of(&m);
-    let fused = run(&m, None, Job::Hessian { split: false }, &pairs);
+    let fused = run(
+        &m,
+        None,
+        Job::Hessian {
+            split: false,
+            cross: None,
+        },
+        &pairs,
+    );
     let least = least(&m);
     for (what, mem, split) in [
         ("narrowest", Some(least), false),
         ("split", None, true),
         ("narrowest split", Some(least), true),
     ] {
-        let out = run(&m, mem, Job::Hessian { split }, &pairs);
+        let out = run(&m, mem, Job::Hessian { split, cross: None }, &pairs);
         println!(
             "{what}: mem_per_gpu {mem:?}, aux batches of at most {} rows (the J/K width)",
             out.jk_width
@@ -536,9 +619,9 @@ fn two_gpus_of_one_card_give_one_gpus_hessian() {
         ("fused", None, false),
         ("narrowest split", Some(least), true),
     ] {
-        let job = Job::Hessian { split };
+        let job = Job::Hessian { split, cross: None };
         let one = run(&m, mem, job, &pairs);
-        let many = run_on(&[0, 0], &m, mem, job, &pairs);
+        let many = run_on(&[0, 0], &m, None, mem, job, &pairs);
         let (off, largest) = worst(&many.hessian, &one.hessian);
         println!(
             "{what} on two GPUs: max |against one GPU| = {off:.2e} of {largest:.3e}, {:.2e}",
@@ -550,5 +633,210 @@ fn two_gpus_of_one_card_give_one_gpus_hessian() {
             many.hessian,
             one.hessian
         );
+    }
+}
+
+/// One case of the PySCF reference (`data/df_hessian_reference.py`).
+struct Case {
+    molecule: Molecule,
+    /// The occupied orbitals, `n_ao × n_occ`, in the tree's normalization.
+    c: Vec<f64>,
+    /// `ej` and `−ek`, then the cross terms alone, each `3 n_atom × 3
+    /// n_atom` at `x 3 n_atom + y`.
+    coulomb: Vec<f64>,
+    exchange: Vec<f64>,
+    cross_coulomb: Vec<f64>,
+    cross_exchange: Vec<f64>,
+}
+
+fn data() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
+}
+
+/// The case `name` of `df_hessian.json`.
+fn case(name: &str) -> Case {
+    let doc: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(data().join("df_hessian.json")).expect("the manifest"),
+    )
+    .expect("the manifest is JSON");
+    let c = doc["cases"]
+        .as_array()
+        .expect("cases")
+        .iter()
+        .find(|c| c["name"] == name)
+        .expect("the case");
+    let atoms = c["atoms"]
+        .as_array()
+        .expect("atoms")
+        .iter()
+        .map(|a| {
+            let at: Vec<f64> = a["coord"]
+                .as_array()
+                .expect("a coordinate")
+                .iter()
+                .map(|v| v.as_f64().expect("a number"))
+                .collect();
+            Atom {
+                position: Double3 {
+                    x: at[0],
+                    y: at[1],
+                    z: at[2],
+                },
+                element: Element::from_symbol(a["symbol"].as_str().expect("a symbol")),
+            }
+        })
+        .collect();
+    let read = |key: &str| {
+        fb_io::npy::read_npy(&data().join(c[key].as_str().expect("a file")))
+            .expect("the array")
+            .data
+    };
+    Case {
+        molecule: Molecule::new(atoms, 0, 1),
+        c: read("c"),
+        coulomb: read("coulomb"),
+        exchange: read("exchange"),
+        cross_coulomb: read("cross_coulomb"),
+        cross_exchange: read("cross_exchange"),
+    }
+}
+
+/// The aux basis on `m`.
+fn aux_of(m: &Molecule) -> BasisSet {
+    fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
+        .unwrap()
+        .primitive_normalized()
+        .place(m)
+        .unwrap()
+}
+
+/// The largest `|a − aᵀ|` of a square `n × n`.
+fn asymmetry(a: &[f64], n: usize) -> f64 {
+    (0..n)
+        .flat_map(|x| (0..n).map(move |y| (x, y)))
+        .fold(0.0_f64, |m, (x, y)| {
+            m.max((a[x * n + y] - a[y * n + x]).abs())
+        })
+}
+
+/// Coulomb's and exchange's explicit two-electron terms against PySCF's,
+/// and the cross terms alone against the reference's, within 1e-9
+/// hartree/bohr²; each term's asymmetry within 1e-12 of its largest
+/// element.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn explicit_terms_match_pyscf_on_a_skew_water_and_formaldehyde() {
+    for name in ["h2o", "h2co"] {
+        let case = case(name);
+        let m = &case.molecule;
+        let n_atom = m.atoms().len();
+        let n3 = 3 * n_atom;
+        let fit = run_on(&[0], m, Some(&case.c), None, Job::Gradient, &[]);
+        let job = Job::Hessian {
+            split: true,
+            cross: Some(n_atom),
+        };
+        let out = run_on(&[0], m, Some(&case.c), None, job, &fit.pairs);
+        let aux = aux_of(m);
+        for (k, what, want, cross_want) in [
+            (0, "coulomb", &case.coulomb, &case.cross_coulomb),
+            (1, "exchange", &case.exchange, &case.cross_exchange),
+        ] {
+            let metric = metric_hessian(&aux, &fit.w[k]);
+            let term: Vec<f64> = (0..n3 * n3)
+                .map(|i| out.terms[k][i] + out.cross[k][i] + metric[i])
+                .collect();
+            let (off, largest) = worst(&term, want);
+            let (cross_off, cross_largest) = worst(&out.cross[k], cross_want);
+            let asym = asymmetry(&term, n3);
+            println!(
+                "{name} {what}: max |term| {largest:.3e}, against PySCF {off:.2e}; max |cross| \
+                 {cross_largest:.3e}, against the reference {cross_off:.2e}; asymmetry \
+                 {:.2e} of the largest",
+                asym / largest
+            );
+            assert!(
+                largest > 1e-1 && cross_largest > 1e-2,
+                "{name} {what}: not empty"
+            );
+            assert!(off <= PYSCF_BAR, "{name} {what}: {term:?} against {want:?}");
+            assert!(
+                cross_off <= PYSCF_BAR,
+                "{name} {what}'s cross term: {:?} against {cross_want:?}",
+                out.cross[k]
+            );
+            assert!(
+                asym <= ASYMMETRY_BAR * largest,
+                "{name} {what}: asymmetry {asym:.2e}"
+            );
+        }
+    }
+}
+
+/// The cross terms with the ERI buffer sized for two slots, one atom a
+/// batch, against every atom's block in one walk, within 1e-10 of each
+/// term's largest element.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn one_atom_a_batch_matches_one_walk() {
+    for name in ["h2o", "h2co"] {
+        let case = case(name);
+        let m = &case.molecule;
+        let n_atom = m.atoms().len();
+        let basis = fb_io::basis::resolve_basis("cc-pvdz")
+            .unwrap()
+            .primitive_normalized()
+            .place(m)
+            .unwrap();
+        let aux = aux_of(m);
+        let dims = EriDims::count(&basis, Some(&aux));
+        let o = case.c.len() / dims.n_ao;
+        // A limit that holds two slots and no third: the buffer is no
+        // wider than the limit or the least, so each batch is one atom.
+        let two = EriManager::hessian_least(&dims, &aux, o, 2).0 as u64;
+        let three = EriManager::hessian_least(&dims, &aux, o, 3).0 as u64;
+        let mem = EriManager::least_mem_per_gpu(&dims, 1, 2).max(two);
+        assert!(
+            three > mem,
+            "{name}: a third slot fits {mem} bytes ({three})"
+        );
+        let pairs = run_on(&[0], m, Some(&case.c), None, Job::Gradient, &[]).pairs;
+        let walk = run_on(
+            &[0],
+            m,
+            Some(&case.c),
+            None,
+            Job::Hessian {
+                split: false,
+                cross: Some(n_atom),
+            },
+            &pairs,
+        );
+        let batched = run_on(
+            &[0],
+            m,
+            Some(&case.c),
+            Some(mem),
+            Job::Hessian {
+                split: false,
+                cross: Some(2),
+            },
+            &pairs,
+        );
+        for (k, what) in [(0, "coulomb"), (1, "exchange")] {
+            let (off, largest) = worst(&batched.cross[k], &walk.cross[k]);
+            println!(
+                "{name} {what}'s cross term, one atom a batch ({mem} bytes): {off:.2e} of \
+                 {largest:.3e}, {:.2e}",
+                off / largest
+            );
+            assert!(largest > 1e-2, "{name} {what}: not empty");
+            assert!(
+                off <= BATCH_BAR * largest,
+                "{name} {what}: {:?} against {:?}",
+                batched.cross[k],
+                walk.cross[k]
+            );
+        }
     }
 }

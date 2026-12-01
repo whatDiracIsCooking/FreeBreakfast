@@ -28,8 +28,8 @@
 //!   [`GradientInto`] (`docs/gradient.md`, "The manager's call").
 //! - [`EriManager::hessian`]: the Hessian's explicit pass, the gradient
 //!   pass's second pass at the second-derivative kernel over the pairs the
-//!   gradient pass left, its terms left in a [`HessianInto`]
-//!   (`docs/hessian.md`, "The manager's calls").
+//!   gradient pass left, and its cross terms over the fit, its terms left
+//!   in a [`HessianInto`] (`docs/hessian.md`, "The manager's calls").
 //!
 //! It runs inside a step's `run`, so the crate carries `fb-steps`' lint
 //! list (its `clippy.toml`): no host sync but a ring's and the screen's,
