@@ -203,8 +203,12 @@ at `[molecule]`'s spin line: the gradient is closed-shell. An optional
 `[gradient]` table has one key, `terms`, false by default, which asks for
 the terms apart: the pass split, and the six terms written. `[scf]` and
 `[eri]` keep their defaults: nothing in them depends on `calculation`.
-Each refusal, a multiplicity above 1 and an unknown `[gradient]` key, has
-a host case (`steps/tests/steps_host.rs`). `examples/gradient.toml` runs
+An `[eri] mem_per_gpu` whose ERI buffer holds no gradient batch of one
+aux shell is refused when `df_gradient` is budgeted, `Unsupported` naming
+the key and its value, so `--budget-only` says so before the SCF runs
+(#2123, `EriManager::gradient_fits`). Each refusal, a multiplicity above
+1, an unknown `[gradient]` key and that buffer, has a host case
+(`steps/tests/steps_host.rs`). `examples/gradient.toml` runs
 it on water.
 
 ### Steps
