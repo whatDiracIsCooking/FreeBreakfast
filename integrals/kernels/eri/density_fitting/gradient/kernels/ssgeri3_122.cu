@@ -5,15 +5,15 @@
 #include "eval_boys.h"
 
 // ssgeri3_122_sc2_off: a read-only table (#748)
-__constant__ int32_t ssgeri3_122_sc2_off[7] = {
+__device__ const int32_t ssgeri3_122_sc2_off[7] = {
     0, 2, 3, 4, 6, 7, 8,
 };
 // ssgeri3_122_sc2_val: a read-only table (#748)
-__constant__ double ssgeri3_122_sc2_val[8] = {
+__device__ const double ssgeri3_122_sc2_val[8] = {
     (-0.5), 0.8660254037844386, 1.7320508075688772, 1.7320508075688772, (-0.5), (-0.8660254037844386), 1.7320508075688772, 1.0,
 };
 // ssgeri3_122_sc2_idx: a read-only table (#748)
-__constant__ int32_t ssgeri3_122_sc2_idx[8] = {
+__device__ const int32_t ssgeri3_122_sc2_idx[8] = {
     2, 4, 0, 3, 2, 4, 1, 2,
 };
 

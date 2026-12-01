@@ -5,31 +5,31 @@
 #include "eval_boys.h"
 
 // ssxeri3_024_sc2_off: a read-only table (#748)
-__constant__ int32_t ssxeri3_024_sc2_off[7] = {
+__device__ const int32_t ssxeri3_024_sc2_off[7] = {
     0, 2, 3, 4, 6, 7, 8,
 };
 // ssxeri3_024_sc2_idx: a read-only table (#748)
-__constant__ int32_t ssxeri3_024_sc2_idx[8] = {
+__device__ const int32_t ssxeri3_024_sc2_idx[8] = {
     2, 4, 0, 3, 2, 4, 1, 2,
 };
 // ssxeri3_024_sc2_val: a read-only table (#748)
-__constant__ double ssxeri3_024_sc2_val[8] = {
+__device__ const double ssxeri3_024_sc2_val[8] = {
     (-0.5), 0.8660254037844386, 1.7320508075688772, 1.7320508075688772, (-0.5), (-0.8660254037844386), 1.7320508075688772, 1.0,
 };
 // ssxeri3_024_sc4_off: a read-only table (#748)
-__constant__ int32_t ssxeri3_024_sc4_off[16] = {
+__device__ const int32_t ssxeri3_024_sc4_off[16] = {
     0, 3, 5, 7, 9, 11, 13, 15,
     17, 18, 19, 22, 24, 26, 27, 28,
 };
 // ssxeri3_024_sc4_idx: a read-only table (#748)
-__constant__ int32_t ssxeri3_024_sc4_idx[28] = {
+__device__ const int32_t ssxeri3_024_sc4_idx[28] = {
     4, 6, 8, 0, 2, 5, 7, 4,
     8, 1, 3, 4, 6, 0, 2, 5,
     7, 2, 5, 4, 6, 8, 1, 3,
     4, 6, 3, 4,
 };
 // ssxeri3_024_sc4_val: a read-only table (#748)
-__constant__ double ssxeri3_024_sc4_val[28] = {
+__device__ const double ssxeri3_024_sc4_val[28] = {
     0.375, (-0.5590169943749473), 0.7395099728874521, 2.9580398915498085, (-1.1180339887498947), (-2.3717082451262845), 2.091650066335189, 0.75,
     (-4.437059837324712), 6.274950199005567, (-2.3717082451262845), (-3.0), 3.3541019662496843, (-2.9580398915498085), (-1.1180339887498947), (-2.3717082451262845),
     (-6.274950199005567), 6.7082039324993685, 3.162277660168379, 0.375, 0.5590169943749473, 0.7395099728874521, (-2.091650066335189), (-2.3717082451262845),
