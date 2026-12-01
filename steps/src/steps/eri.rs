@@ -29,7 +29,7 @@ pub struct EriStep;
 
 /// The densities a J/K pass takes at most, and the pass's buffers are
 /// sized for: an open shell's two spin factors, a closed shell's one.
-fn densities(d: &Dims) -> usize {
+pub(crate) fn densities(d: &Dims) -> usize {
     if d.n_alpha > d.n_beta { 2 } else { 1 }
 }
 

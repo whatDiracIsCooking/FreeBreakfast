@@ -9,16 +9,16 @@
 
 use std::path::Path;
 
-use fb_core::error_handling::{Result, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
-use fb_integrals::df_eri::{EriManager, GradientInto};
+use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager, GradientInto};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use serde_json::{Value, json};
 
 use crate::bus::{MainBus, Shared};
-use crate::steps::eri::EriStep;
+use crate::steps::eri::{EriStep, densities};
 use crate::steps::one_electron_gradient::OneElectronGradientStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Report, aux_basis, lock_eri_and_every_gpu, table};
@@ -78,11 +78,29 @@ impl Step<MainBus> for DfGradientStep {
     /// the heap.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[gradient]` or no `[eri]`.
+    /// `InvalidConfig` with no `[gradient]` or no `[eri]`. `Unsupported`
+    /// when the ERI buffer `[eri] mem_per_gpu` gives holds no batch of one
+    /// aux shell ([`EriManager::gradient_fits`]), so `--budget-only` and the
+    /// plan refuse what the pass would refuse after the SCF.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfGradientOutput> {
         let options = table::<GradientStep, _>(shared.config.gradient.as_ref())?;
-        aux_basis::<Self>(shared)?;
+        let aux = aux_basis::<Self>(shared)?;
+        let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
         let dims = &shared.dims;
+        if !EriManager::gradient_fits(
+            &dims.eri,
+            aux,
+            (densities(dims), eri.ring),
+            eri.mem_per_gpu,
+            &[dims.n_beta],
+            budget.gpus(),
+        ) {
+            return Err(Error::unsupported(format!(
+                "[eri] mem_per_gpu = {}: no gradient batch of one aux shell fits the ERI \
+                 buffer it gives; raise it",
+                eri.mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU)
+            )));
+        }
         let (device, pinned) = EriManager::gradient_scratch(&dims.eri, dims.n_atom);
         for gpu in 0..budget.gpus() {
             budget.scratch(gpu, Kind::Device, device);
@@ -105,10 +123,9 @@ impl Step<MainBus> for DfGradientStep {
     /// scale −1, for `½ tr(D J) − ¼ tr(D K)`.
     ///
     /// # Errors
-    /// The pass's ([`EriManager::gradient`]): `Unsupported` when no batch
-    /// of one aux shell fits the ERI buffer, or on a run of two or more
-    /// GPUs whose host copy of B was given back (#2104); the wrapper names
-    /// the step.
+    /// The pass's ([`EriManager::gradient`]), its `Unsupported` for a
+    /// buffer that holds no batch refused already by `mem_budget`; the
+    /// wrapper names the step.
     fn run(
         out: &mut DfGradientOutput,
         view: &View<'_, MainBus, Self>,

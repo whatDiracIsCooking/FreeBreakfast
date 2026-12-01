@@ -28,10 +28,12 @@ use fb_integrals_sys::{
 
 use super::builder::upload_aux;
 use super::fragments::broadcast;
-use super::layout::{Regions, ScratchLayout, scratch_layout, share, widest};
-use super::manager::GpuState;
+use super::layout::{
+    Regions, ScratchLayout, jk_layout, ring_layout, scratch_layout, share, widest,
+};
+use super::manager::{GpuState, batch_widths};
 use super::pass::pair_columns;
-use super::{EriDims, EriManager, GPU0, for_each_pair};
+use super::{DEFAULT_MEM_PER_GPU, EriDims, EriManager, GPU0, for_each_pair};
 use crate::records::{BraRecords, class_of};
 
 /// The fields of one cell of `ssgeri3`.
@@ -134,21 +136,18 @@ fn aux_funcs(aux: &BasisSet, shells: &Range<usize>) -> Range<usize> {
 }
 
 /// The cells' launches of one aux batch `shells`: `(class, lp, cells)`,
-/// each class's kept pairs against the batch's shells of momentum `lp`.
-fn launches(
-    aux: &BasisSet,
-    kept: &[Vec<[i32; 6]>],
-    shells: &Range<usize>,
-) -> Vec<(usize, i32, usize)> {
+/// each class's kept pairs, `kept` of them, against the batch's shells of
+/// momentum `lp`.
+fn launches(aux: &BasisSet, kept: &[usize], shells: &Range<usize>) -> Vec<(usize, i32, usize)> {
     let mut of_l = [0usize; 8];
     for s in shells.clone() {
         of_l[aux.shells()[s].angular_momentum().unsigned_abs() as usize] += 1;
     }
     let mut out = Vec::new();
-    for (c, pairs) in kept.iter().enumerate() {
+    for (c, &pairs) in kept.iter().enumerate() {
         for (lp, &n) in of_l.iter().enumerate() {
-            if n > 0 && !pairs.is_empty() {
-                out.push((c, lp as i32, pairs.len() * n));
+            if n > 0 && pairs > 0 {
+                out.push((c, lp as i32, pairs * n));
             }
         }
     }
@@ -365,6 +364,44 @@ fn copies_of(gpu: usize, st: &mut GpuState, gl: &GradientLayout) -> Vec<DeviceTe
         .collect()
 }
 
+/// Whether a gradient pass's batches at a width of `w` rows fit an ERI
+/// buffer of `buf` bytes and a pinned staging of `pinned`, with `kept` the
+/// kept pairs of each class, exchange factors of `ks` columns and `copies`
+/// the lengths a GPU past gpu0 holds copies of.
+fn batch_fits(
+    d: &EriDims,
+    aux: &BasisSet,
+    kept: &[usize],
+    (ks, copies): (&[usize], &[usize]),
+    (buf, pinned): (usize, usize),
+    w: usize,
+) -> bool {
+    let pairs: usize = ks.iter().map(|k| k * k).sum();
+    let kmax = ks.iter().copied().max().unwrap_or(0);
+    let mut rows = 0;
+    let (mut cells, mut h_cells) = (0, 0);
+    for b in &aux_batches(aux, w) {
+        rows = rows.max(aux_funcs(aux, b).len());
+        let ls = launches(aux, kept, b);
+        cells = ls.iter().map(|l| l.2).fold(cells, usize::max);
+        h_cells = h_cells.max(cell_bytes(&ls));
+    }
+    let l = gradient_layout(d, rows, (pairs, kmax), (cells, h_cells), copies);
+    l.r.bytes() <= buf && l.p.bytes() <= pinned
+}
+
+/// The lengths a GPU past gpu0 holds copies of on `n_gpus` GPUs, D's
+/// `n_ao²` then each factor's `n_ao × k`: none on one GPU.
+fn copy_lens(n_ao: usize, ks: &[usize], n_gpus: usize) -> Vec<usize> {
+    if n_gpus > 1 {
+        std::iter::once(n_ao * n_ao)
+            .chain(ks.iter().map(|k| n_ao * k))
+            .collect()
+    } else {
+        Vec::new()
+    }
+}
+
 impl EriManager {
     /// The bytes of the gradient pass's resident scratch on each GPU,
     /// `(device, pinned)`, for a molecule of `n_atom` atoms: what the
@@ -379,34 +416,57 @@ impl EriManager {
         (s.base.device.bytes(), s.base.pinned.bytes())
     }
 
+    /// Whether a gradient pass holds a batch of one aux shell in the ERI
+    /// buffer and pinned staging that [`Self::new`] sizes at `mem_per_gpu`,
+    /// `densities` and `ring` on `n_gpus` GPUs, with exchange factors of
+    /// `ks` columns and every shell pair of `dims` kept: the plan's
+    /// question, which [`Self::gradient`] answers again at the pairs the
+    /// build's screen kept, never fewer fitting. A caller's `mem_budget`
+    /// that is given `false` refuses the plan, as [`Self::gradient`] would
+    /// after everything before it had run.
+    #[must_use]
+    pub fn gradient_fits(
+        dims: &EriDims,
+        aux: &BasisSet,
+        (densities, ring): (usize, usize),
+        mem_per_gpu: Option<u64>,
+        ks: &[usize],
+        n_gpus: usize,
+    ) -> bool {
+        let d = dims;
+        let limit = mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU);
+        let (width, jk_width, _) = batch_widths(d, densities, ring, limit, n_gpus);
+        let (pair, jk) = (
+            ring_layout(d, width, ring),
+            jk_layout(d, densities, jk_width, ring),
+        );
+        let kept: Vec<usize> = d.classes.iter().map(|c| c.n_pair).collect();
+        batch_fits(
+            d,
+            aux,
+            &kept,
+            (ks, &copy_lens(d.n_ao, ks, n_gpus)),
+            (
+                pair.r.bytes().max(jk.r.bytes()),
+                pair.p.bytes().max(jk.p.bytes()),
+            ),
+            1,
+        )
+    }
+
     /// The aux batch width of a gradient pass, in rows of B: the widest
-    /// whose batch fits the ERI buffer and its pinned staging, never past
-    /// [`Self::jk_width`], with exchange factors of `ks` columns and
-    /// `copies` the lengths a GPU past gpu0 holds copies of; `None` when no
+    /// whose batch fits the ERI buffer and its pinned staging
+    /// ([`batch_fits`]), never past [`Self::jk_width`]; `None` when no
     /// batch of one aux shell fits.
     fn gradient_batch_width(
         &self,
         d: &EriDims,
         aux: &BasisSet,
-        kept: &[Vec<[i32; 6]>],
+        kept: &[usize],
         (ks, copies): (&[usize], &[usize]),
         (buf, pinned): (usize, usize),
     ) -> Option<usize> {
-        let pairs: usize = ks.iter().map(|k| k * k).sum();
-        let kmax = ks.iter().copied().max().unwrap_or(0);
-        let fits = |w: usize| {
-            let batches = aux_batches(aux, w);
-            let mut rows = 0;
-            let (mut cells, mut h_cells) = (0, 0);
-            for b in &batches {
-                rows = rows.max(aux_funcs(aux, b).len());
-                let ls = launches(aux, kept, b);
-                cells = ls.iter().map(|l| l.2).fold(cells, usize::max);
-                h_cells = h_cells.max(cell_bytes(&ls));
-            }
-            let l = gradient_layout(d, rows, (pairs, kmax), (cells, h_cells), copies);
-            l.r.bytes() <= buf && l.p.bytes() <= pinned
-        };
+        let fits = |w| batch_fits(d, aux, kept, (ks, copies), (buf, pinned), w);
         let most = self
             .jk_width
             .min(i32::MAX as usize / (d.n_ao * d.n_ao).max(1))
@@ -494,7 +554,7 @@ impl EriManager {
     /// # Errors
     /// A launch's, a copy's or the library's failure. `Unsupported` when no
     /// batch of one aux shell fits the ERI buffer: raise `[eri]
-    /// mem_per_gpu`.
+    /// mem_per_gpu`. [`Self::gradient_fits`] asks the same of a plan.
     ///
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
@@ -587,18 +647,13 @@ impl EriManager {
 
         let ks: Vec<usize> = exchange.iter().map(|f| f.1).collect();
         // On several GPUs, D's and each factor's copy on the others.
-        let copies: Vec<usize> = if n_gpus > 1 {
-            std::iter::once(n * n)
-                .chain(ks.iter().map(|k| n * k))
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let copies = copy_lens(n, &ks, n_gpus);
+        let n_kept: Vec<usize> = kept.iter().map(Vec::len).collect();
         let st0 = &state[GPU0];
         let Some(width) = self.gradient_batch_width(
             d,
             aux,
-            &kept,
+            &n_kept,
             (&ks, &copies),
             (st0.buf.len(), st0.pinned.len()),
         ) else {
@@ -613,7 +668,7 @@ impl EriManager {
             .map(|s| aux_funcs(aux, s).len())
             .max()
             .unwrap_or(1);
-        let all_launches: Vec<_> = batches.iter().map(|s| launches(aux, &kept, s)).collect();
+        let all_launches: Vec<_> = batches.iter().map(|s| launches(aux, &n_kept, s)).collect();
         let cells_max = (all_launches.iter().flatten())
             .map(|l| l.2)
             .max()

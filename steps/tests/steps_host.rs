@@ -12,7 +12,8 @@
 //! occupied block, the allocation record failing a step that allocates on the plain heap in its
 //! `run`, the `one_electron_gradient` step a host step with W's scratch
 //! alone, refusing an open shell, `calculation = "gradient"`'s plan, its
-//! scratch and its refusals (an open shell, an unknown `[gradient]` key),
+//! scratch and its refusals (an open shell, an unknown `[gradient]` key,
+//! an ERI buffer that holds no gradient batch, when budgeted),
 //! and the four host steps passing it: each builds its triangle in
 //! its pinned staging, so no `run` allocates one of its own
 //! (`docs/memory.md`, "The budget"), past 1 MiB from about 360 AOs; and
@@ -714,6 +715,44 @@ fn an_open_shell_and_an_unknown_gradient_key_are_refused() {
     assert_eq!(error.kind, ErrorKind::InvalidConfig);
     let at = format!("{}:12: unknown field `fused`", path.display());
     assert!(error.message.starts_with(&at), "{}", error.message);
+}
+
+/// A gradient plan whose ERI buffer holds no gradient batch of one aux
+/// shell, refused by the dry plan (`--budget-only`'s path) when
+/// `df_gradient` is budgeted, `Unsupported` naming `[eri] mem_per_gpu`
+/// and its value, before anything runs: water at a ring of one and the
+/// least limit, which holds the SCF, whose plan the same `[eri]` budgets.
+#[test]
+fn a_gradient_buffer_with_no_one_shell_batch_is_refused_when_budgeted() {
+    let (_, config) = gradient_config("h2o_gradient_dims.toml", 1, "");
+    let dims = MainBus::setup(config.unwrap(), Backing::Dry)
+        .unwrap()
+        .shared()
+        .dims
+        .clone();
+    let least = EriStep::least_mem_per_gpu(&dims, 1);
+    let eri = format!("mem_per_gpu = {least}\nring = 1\n");
+
+    let (_, config) = gradient_config("h2o_gradient_least.toml", 1, &eri);
+    let Err(error) = fb_steps::run(config.unwrap(), Backing::Dry) else {
+        panic!("a gradient plan at {least} bytes, whose buffer holds no gradient batch");
+    };
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+    let text = error.to_string();
+    assert!(
+        text.contains(&format!("[eri] mem_per_gpu = {least}: no gradient batch"))
+            && text.contains("df_gradient"),
+        "{text}"
+    );
+
+    let (_, config) = read_config(
+        "h2o_rhf_least.toml",
+        &format!(
+            "calculation = \"rhf\"\n[molecule]\nxyz = \"@data/h2o.xyz\"\n[basis]\n\
+             name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n{eri}"
+        ),
+    );
+    fb_steps::run(config.unwrap(), Backing::Dry).expect("the SCF's plan at the same [eri]");
 }
 
 /// The localization's scratch at `n` AOs, `n_atom` atoms and blocks of

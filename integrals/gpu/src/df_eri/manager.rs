@@ -22,6 +22,46 @@ use super::{
     BUILD_STAGING_BYTES, DEFAULT_MEM_PER_GPU, Density, EriDims, GPU0, JkSum, PASS_STAGING_BYTES,
 };
 
+/// The pair and aux batch widths at `limit` bytes a GPU over `n_gpus`
+/// GPUs ("Sizing", on [`EriManager`]), and whether either is one where a
+/// wider one was possible: the pair width the widest whose ring fits the
+/// limit and whose fitted batch fits one pinned buffer, the aux width the
+/// widest whose pass fits the limit, never past a share nor past what one
+/// pinned buffer holds.
+pub(super) fn batch_widths(
+    d: &EriDims,
+    densities: usize,
+    depth: usize,
+    limit: u64,
+    n_gpus: usize,
+) -> (usize, usize, bool) {
+    let (q, n2) = (d.n_aux, d.n_ao * d.n_ao);
+    let least = d.classes.iter().map(|c| c.sph()).max().unwrap_or(1);
+    let most = d
+        .classes
+        .iter()
+        .map(|c| c.n_pair * c.sph())
+        .max()
+        .unwrap_or(1)
+        .min(i32::MAX as usize / q.max(1))
+        .min(BUILD_STAGING_BYTES / (8 * q.max(1)))
+        .max(least);
+    let width = widest(least, most, &|w| {
+        ring_layout(d, w, depth).r.bytes() as u64 <= limit
+    });
+    let longest = (0..n_gpus).map(|g| share(q, g, n_gpus).len()).max();
+    let most_p = longest
+        .unwrap_or(1)
+        .min(i32::MAX as usize / n2.max(1))
+        .min(PASS_STAGING_BYTES / (8 * d.n_col.max(1)))
+        .max(1);
+    let jk_width = widest(1, most_p, &|p| {
+        jk_layout(d, densities, p, depth).r.bytes() as u64 <= limit
+    });
+    let narrow = (width == least && most > least) || (jk_width == 1 && most_p > 1);
+    (width, jk_width, narrow)
+}
+
 /// One GPU's part of the manager's state.
 pub(crate) struct GpuState {
     /// The ERI buffer.
@@ -303,35 +343,10 @@ impl EriManager {
     ) -> EriManager {
         let (d, depth) = (dims, ring);
         let limit = mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU);
-        let (q, n2) = (d.n_aux, d.n_ao * d.n_ao);
+        let q = d.n_aux;
         let n_gpus = budget.gpus();
-        // The pair batch width: the widest whose ring fits the limit and
-        // whose fitted batch fits one pinned buffer.
-        let least = d.classes.iter().map(|c| c.sph()).max().unwrap_or(1);
-        let most = d
-            .classes
-            .iter()
-            .map(|c| c.n_pair * c.sph())
-            .max()
-            .unwrap_or(1)
-            .min(i32::MAX as usize / q.max(1))
-            .min(BUILD_STAGING_BYTES / (8 * q.max(1)))
-            .max(least);
-        let width = widest(least, most, &|w| {
-            ring_layout(d, w, depth).r.bytes() as u64 <= limit
-        });
-        // The aux batch width: the widest whose pass fits the limit; never
-        // past a share, nor past what one pinned buffer holds.
-        let longest = (0..n_gpus).map(|g| share(q, g, n_gpus).len()).max();
-        let most_p = longest
-            .unwrap_or(1)
-            .min(i32::MAX as usize / n2.max(1))
-            .min(PASS_STAGING_BYTES / (8 * d.n_col.max(1)))
-            .max(1);
-        let jk_width = widest(1, most_p, &|p| {
-            jk_layout(d, densities, p, depth).r.bytes() as u64 <= limit
-        });
-        if (width == least && most > least) || (jk_width == 1 && most_p > 1) {
+        let (width, jk_width, narrow) = batch_widths(d, densities, depth, limit, n_gpus);
+        if narrow {
             log::warn!("step 'eri': [eri] mem_per_gpu = {limit} gives a batch width of one");
         }
 
