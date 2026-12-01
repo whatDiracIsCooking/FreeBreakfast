@@ -161,7 +161,7 @@ impl Step<Run> for EriS {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Eri> {
         let q = s.dims.n_aux;
-        let manager = EriManager::new(&s.dims, 1, 2, s.mem_per_gpu, 0.0, budget);
+        let manager = EriManager::new(&s.dims, 1, 2, s.mem_per_gpu, 0.0, (0, 0), budget);
         lock_eri_and_every_gpu(budget);
         Ok(Eri {
             manager,
@@ -603,7 +603,15 @@ fn planned(m: &Molecule, mem_per_gpu: u64) -> usize {
     let caps = Caps::read(&[0], &[None], None, Backing::Dry).unwrap();
     let ledger = Ledger::new(caps, Backing::Dry, vec![0], false);
     let dims = EriDims::count(&basis, Some(&aux));
-    let eri = EriManager::new(&dims, 1, 2, Some(mem_per_gpu), 0.0, &ledger.budget("test"));
+    let eri = EriManager::new(
+        &dims,
+        1,
+        2,
+        Some(mem_per_gpu),
+        0.0,
+        (0, 0),
+        &ledger.budget("test"),
+    );
     eri.resident_rows()[0]
 }
 

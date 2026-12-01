@@ -89,6 +89,7 @@ mod builder;
 mod dims;
 mod fragments;
 mod gradient;
+mod jk_derivative;
 mod layout;
 mod manager;
 mod pass;

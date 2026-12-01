@@ -70,6 +70,7 @@ impl Step<MainBus> for EriStep {
             table.ring,
             table.mem_per_gpu,
             table.schwarz_threshold,
+            (0, 0),
             budget,
         );
         lock_eri_and_every_gpu(budget);
@@ -392,7 +393,15 @@ pub(crate) mod tests {
     fn planned(dims: &Dims, gpus: usize, mem: u64) -> (Vec<usize>, usize) {
         let caps = Caps::read(&vec![0; gpus], &vec![None; gpus], None, Backing::Dry).unwrap();
         let ledger = Ledger::new(caps, Backing::Dry, vec![0; gpus], false);
-        let eri = EriManager::new(&dims.eri, 1, 2, Some(mem), 0.0, &ledger.budget("test"));
+        let eri = EriManager::new(
+            &dims.eri,
+            1,
+            2,
+            Some(mem),
+            0.0,
+            (0, 0),
+            &ledger.budget("test"),
+        );
         (eri.resident_rows().to_vec(), eri.jk_width())
     }
 
