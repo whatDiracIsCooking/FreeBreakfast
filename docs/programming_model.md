@@ -234,6 +234,49 @@ stays in its module's crate.
   not keep. What would pay is dividing the work after the pass, a
   distributed eigensolve where its n³ grows or fewer collectives a turn,
   each its own issue.
+- **With `[eri] fp32_copy` the SCF's first passes are fp32, its last
+  fp64.** The loop builds J and K by the manager's fp32 pass until the
+  DIIS error `‖e‖` is under `[scf] fp32_until` (default 1e-3), or has set
+  no new minimum for three consecutive fp32 turns (the stall rule, the
+  constant `FP32_STALL_TURNS`); then it resets DIIS at the residual's
+  scale and every later pass is fp64. No fp32 turn is declared
+  converged, so the converged orbitals, density and energy are the fp64
+  loop's to its own tolerances; the log names the switch's iteration and
+  rule, and `ScfOutput::fp32_iterations` and `scf.json` count the fp32
+  turns. Without the key the loop is the fp64 one. The bar is set above
+  the fp32 pass's floor in `‖e‖`, measured with the fp32 passes alone
+  (the bar out of reach; cc-pVDZ over cc-pVDZ-JKFIT, SAD start, an RTX
+  3080, release, one run each):
+
+  | Molecule | AOs | Rows of B resident | `‖e‖` once stalled | First `‖e‖` < 1e-3 | Largest \|ΔE\| a turn, stalled |
+  |---|---|---|---|---|---|
+  | water | 24 | 116 of 116 | 4e-6 to 1.5e-5 | iteration 5 | 5e-6 Eh |
+  | benzene | 114 | 558 of 558 | 2.6e-4 to 3.8e-4 | 6 | 1.4e-5 Eh |
+  | gly5 | 379 | 1861 of 1861 | 2.1e-4 to 3.1e-4 | 9 | 5e-5 Eh |
+  | gly10 | 734 | 1679 of 3606 | 2.3e-4 to 3.3e-4 | 10 | 8e-5 Eh |
+
+  The floor is a few 1e-4 from benzene up and does not grow with the
+  molecule, so 1e-3 is three to five times it, and a bar of 1e-4 or less
+  is never reached past water. There the stall rule switches: the floor
+  wanders by about 1.5 times turn to turn, so three turns with no new
+  least residual are the floor reached. A switch early or late costs
+  speed, never the converged result.
+
+  What it bought on the RTX 3080 (release, one run each, the default
+  bar, the fp64 run without the key; a turn is the mean time between two
+  iteration lines, a phase's first turn left out):
+
+  | Molecule | Rows of B resident | Loop | Iterations, fp32 + fp64 | fp32 turn | fp64 turn | \|E − fp64 run\| |
+  |---|---|---|---|---|---|---|
+  | gly5, fp64 | 1861 of 1861 | 6.95 s | 0 + 19 | | 0.353 s | |
+  | gly5, mixed | 1861 of 1861 | 4.41 s | 10 + 10 | 0.053 s | 0.357 s | 1.3e-12 Eh |
+  | gly10, fp64 | 2536 of 3606 | 53.2 s | 0 + 19 | | 2.71 s | |
+  | gly10, mixed | 1672 of 3606 | 31.4 s | 10 + 10 | 0.330 s | 2.71 s | 9e-13 Eh |
+
+  The fp32 turn is 6.7 times faster than the fp64 one at gly5, all of B
+  resident, and 8.2 times at gly10, though the copy holds fewer rows
+  resident at 12 bytes an element; the loop is 1.6 and 1.7 times faster,
+  half its turns still fp64, one turn more than the fp64 loop's.
 - **The localization is a gpu0 step under gpu0's lock whose sweep loop
   is plain code in `run`.** It reads the overlap's S and the SCF's C and
   orbital energies, and rotates each block of occupied columns by

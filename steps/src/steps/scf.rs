@@ -52,6 +52,27 @@
 //! shell's in the one layout, and its `Output` adds PySCF's effective Fock
 //! matrix ([`ScfOutput::fock`]).
 //!
+//! **Mixed precision: fp32 passes, then fp64 to convergence.** With
+//! `[eri] fp32_copy`, and only with it, the loop's first turns build J and
+//! K by the manager's fp32 pass (`EriManager`, "The fp32 pass"), and the
+//! first turn whose DIIS error `‖e‖` is under `[scf] fp32_until`, or that
+//! ends `FP32_STALL_TURNS` (3) consecutive fp32 turns with no new least
+//! `‖e‖`, switches: the DIIS subspace is reset at the residual's scale and
+//! every later pass is fp64. The loop is never declared converged on an
+//! fp32 turn, so its converged orbitals, density and energy are the fp64
+//! loop's, to its `[scf]` tolerances; the log names the switch's iteration
+//! and its rule, and [`ScfOutput::fp32_iterations`] counts the fp32
+//! turns. Without the key the loop is the fp64 one, unchanged.
+//!
+//! The bar's default, 1e-3, is three to five times the fp32 pass's floor
+//! in `‖e‖`: with fp32 passes alone the residual stops falling at a few
+//! 1e-4 from benzene to gly10, a floor that does not grow with the
+//! molecule (`docs/programming_model.md`, "The MainBus and its steps", has
+//! the table). A bar under the floor is never reached, and the stall rule
+//! switches instead: the floor wanders by a factor of about 1.5 turn to
+//! turn, so three turns with no new least residual are the floor reached.
+//! An early switch costs speed, never the converged result.
+//!
 //! **A replay** starts from the orbitals the last run left: C and D carry
 //! over in the `Output`, and nothing in scratch does (v0.0.2's reset mode).
 //!
@@ -97,6 +118,14 @@ use crate::write::write_json;
 /// a change in the first build's F and never in the converged energy,
 /// which is the guess's fixed point to the loop's tolerance.
 const GUESS_FLOOR: f64 = 1e-12;
+
+/// The stall rule of the mixed loop ("Mixed precision"): it leaves its
+/// fp32 passes once its DIIS error has set no new minimum for this many
+/// consecutive fp32 turns, whatever `[scf] fp32_until`. The fp32 pass's
+/// floor wanders by a factor of about 1.5 turn to turn (the floor table),
+/// so three turns without a new least residual mean the floor is reached;
+/// switching early costs speed only, since only fp64 turns converge.
+const FP32_STALL_TURNS: usize = 3;
 
 /// `[scf] stage_sync`'s stage end on a GPU: with a clock, its stream
 /// synced, and the time since the clock, which moves to now; with none,
@@ -203,6 +232,7 @@ pub struct ScfOutput {
     iterations: usize,
     converged: bool,
     guess_rank: usize,
+    fp32_iterations: usize,
     meter: LoopMeter,
     /// C, ε and D on gpu0.
     c: DeviceBuf<f64>,
@@ -239,6 +269,14 @@ impl ScfOutput {
     #[must_use]
     pub fn guess_rank(&self) -> usize {
         self.guess_rank
+    }
+
+    /// The Fock builds of the last run whose J/K passes were fp32: its
+    /// first ones, before the switch ("Mixed precision"); 0 without
+    /// `[eri] fp32_copy`.
+    #[must_use]
+    pub fn fp32_iterations(&self) -> usize {
+        self.fp32_iterations
     }
 
     /// Whether the last run converged.
@@ -648,8 +686,8 @@ impl Loop<'_> {
     }
 }
 
-/// The energy, the loop's meter and, with `[scf] stage_sync`, its stages'
-/// means; `scf.json`, `c.npy` and `d.npy`; with `[scf] stage_sync`,
+/// The energy, the mixed loop's fp32 and fp64 turns, the loop's meter
+/// and, with `[scf] stage_sync`, its stages' means; `scf.json`, `c.npy` and `d.npy`; with `[scf] stage_sync`,
 /// `timing.json`'s `scf_stages`.
 impl Report for ScfStep {
     const STEP: Self = ScfStep;
@@ -665,6 +703,13 @@ impl Report for ScfStep {
             scf.guess_rank(),
             shared.dims.n_ao
         ));
+        if scf.fp32_iterations() > 0 {
+            lines.push(format!(
+                "scf: the first {} iterations by fp32 J/K passes, the last {} by fp64",
+                scf.fp32_iterations(),
+                scf.iterations() - scf.fp32_iterations()
+            ));
+        }
         let meter = scf.meter();
         let builds = u32::try_from(scf.iterations().max(1)).unwrap_or(u32::MAX);
         lines.push(format!(
@@ -703,6 +748,7 @@ impl Report for ScfStep {
                 "residual": scf.residual(),
                 "iterations": scf.iterations(),
                 "converged": scf.converged(),
+                "fp32_iterations": scf.fp32_iterations(),
                 "n_alpha": dims.n_alpha,
                 "n_beta": dims.n_beta,
                 "epsilon": scf.epsilon(),
@@ -765,6 +811,7 @@ impl Step<MainBus> for ScfStep {
             iterations: 0,
             converged: false,
             guess_rank: 0,
+            fp32_iterations: 0,
             meter: LoopMeter::default(),
             c: on_gpu0(n * n),
             epsilon: on_gpu0(n),
@@ -841,6 +888,12 @@ impl Step<MainBus> for ScfStep {
         }
         first_spin_densities(&mut lp, held, fresh, n, (n_alpha, n_beta))?;
         out.converged = false;
+        // Mixed precision: fp32 passes until the residual is under the
+        // bar, then fp64 to convergence.
+        let mut fp32 = shared.config.eri.as_ref().is_some_and(|e| e.fp32_copy);
+        out.fp32_iterations = 0;
+        // The fp32 turns' least residual and the turns since it fell.
+        let (mut least, mut stalled) = (f64::INFINITY, 0);
         let mut diis = Diis::new(cap);
         let mut last_energy = 0.0;
         let mut iteration = 0;
@@ -854,7 +907,7 @@ impl Step<MainBus> for ScfStep {
             // this step's scratch on gpu0.
             let mut pass_times = PassTimes::default();
             let times = stages.is_some().then_some(&mut pass_times);
-            jk_pass(&eri, shared, held, &mut lp, pass, cols, times)?;
+            jk_pass(&eri, shared, held, &mut lp, (pass, cols, fp32), times)?;
             let after_pass = stages.is_some().then(Instant::now);
             // The rest of the turn, on gpu0.
             let turn = Turn {
@@ -882,12 +935,15 @@ impl Step<MainBus> for ScfStep {
                 "scf: iteration {iteration:3}  E = {energy:.12}  dE = {change:+.3e}  |e| = \
                  {norm:.3e}"
             );
-            let converged = iteration >= 1
+            // Never on an fp32 pass: the converged loop's are fp64.
+            let converged = !fp32
+                && iteration >= 1
                 && change.abs() < options.energy_tolerance
                 && norm < options.commutator_tolerance;
             (out.energy, out.residual, last_energy) = (energy, norm, energy);
             iteration += 1;
             out.iterations = iteration;
+            out.fp32_iterations += usize::from(fp32);
 
             if converged {
                 let hosts = [
@@ -899,13 +955,41 @@ impl Step<MainBus> for ScfStep {
                 publish(held, &mut lp, &turn, scratch, published, h_info, hosts)?;
                 out.converged = true;
                 out.meter = LoopMeter::since(start, (syncs, blocked), stages, stage_clock);
-                log::info!("scf: converged in {iteration} iterations, E = {energy:.12}");
+                log::info!(
+                    "scf: converged in {iteration} iterations, the first {} by fp32 passes, \
+                     E = {energy:.12}",
+                    out.fp32_iterations
+                );
                 return Ok(());
             }
             if iteration >= options.max_iterations {
                 return Err(not_converged(options, iteration, change, norm));
             }
-            if h_singular[0] != 0 {
+            if fp32 {
+                (least, stalled) = if norm < least {
+                    (norm, 0)
+                } else {
+                    (least, stalled + 1)
+                };
+            }
+            let rule = match fp32 {
+                true if norm < options.fp32_until => Some("the bar, [scf] fp32_until"),
+                true if stalled >= FP32_STALL_TURNS => Some("the stall rule"),
+                _ => None,
+            };
+            if let Some(rule) = rule {
+                // The switch: the subspace's fp32 builds dropped, at the
+                // residual's scale as a singular restart is.
+                log::info!(
+                    "scf: fp32 passes end after iteration {} by {rule}: |e| = {norm:.3e} against \
+                     {:.1e}, its least {least:.3e}, {stalled} turns since; DIIS reset, fp64 \
+                     passes from iteration {iteration}",
+                    iteration - 1,
+                    options.fp32_until
+                );
+                fp32 = false;
+                diis.reset(1.0 / norm);
+            } else if h_singular[0] != 0 {
                 // The solve's pivot test is absolute and the Gram is
                 // squares of the residuals: restart at the residual's
                 // scale.
@@ -1101,7 +1185,8 @@ fn first_spin_densities(
 /// shell's `J - K/2` of C's first `cols` columns into J's tenant; an open
 /// shell's `Fa - H` into J's tenant and `Fb - H` into K's, but after
 /// [`Pass::Spinless`], whose two are one, in J's alone ([`Pass`] has
-/// each). Timed into `times` with `[scf] stage_sync`.
+/// each). An fp32 pass with `fp32` ("Mixed precision"). Timed into
+/// `times` with `[scf] stage_sync`.
 ///
 /// # Errors
 /// The manager's failure.
@@ -1110,8 +1195,7 @@ fn jk_pass(
     shared: &Shared,
     held: &mut Held<'_>,
     lp: &mut Loop<'_>,
-    pass: Pass,
-    cols: usize,
+    (pass, cols, fp32): (Pass, usize, bool),
     times: Option<&mut PassTimes>,
 ) -> Status {
     let (n, n_alpha, n_beta) = (shared.dims.n_ao, shared.dims.n_alpha, shared.dims.n_beta);
@@ -1145,7 +1229,7 @@ fn jk_pass(
         &shared.dims.eri,
         &shared.basis,
         held,
-        (d, false),
+        (d, fp32),
         &mut sums,
         times,
     )
