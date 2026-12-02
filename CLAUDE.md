@@ -223,7 +223,8 @@ Each 3d element's SCF takes minutes in cc-pVDZ/TZ. The guess takes a stamp
 only for a basis resolved by name from the compiled-in table; a path-read
 basis computes every element, even if its document claims a carried name.
 **Changing `data/basis/` or the atomic SCF means regenerating `data/sad/`**;
-`fb-sad`'s bitwise `baked_matches_computed_for_hco` fails until you do. The
+`fb-sad`'s `baked_matches_computed_for_hco` (bitwise on x86-64, 1e-9
+elsewhere) fails until you do. The
 commands are in `data/sad/README.md`.
 
 ## The two languages, and what verifies which
