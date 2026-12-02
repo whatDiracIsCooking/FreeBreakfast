@@ -22,7 +22,7 @@ use crate::steps::eri::{EriStep, densities};
 use crate::steps::pcg::Pcg;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    GPU0, LEFT, OP_N, OP_T, RIGHT, Report, aux_basis, lock_eri_and_every_gpu, table,
+    Files, GPU0, LEFT, OP_N, OP_T, RIGHT, Report, aux_basis, lock_eri_and_every_gpu, table,
 };
 
 /// The response part of the closed-shell DF-RHF Hessian (`docs/hessian.md`,
@@ -890,6 +890,9 @@ impl Step<MainBus> for HessianResponseStep {
         Ok(())
     }
 }
+
+/// No files yet (`docs/step_files.md`, "Where each part is built").
+impl Files for HessianResponseStep {}
 
 /// The step's stream on gpu0, which its copies run on: forked from gpu0's
 /// stream behind the work a copy must follow, and joined into it ahead of

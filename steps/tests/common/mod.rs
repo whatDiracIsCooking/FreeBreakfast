@@ -2,7 +2,8 @@
 //! workspace's `tests/data`, the chain's config, the config of a
 //! PySCF reference case, a file of `tests/data` and a geometry, the chain
 //! run to convergence and its energy, the recorded energies and their bar,
-//! the bohr, the largest element and the largest difference,
+//! the bohr, the largest element and the largest difference, a step's
+//! round trip through its files,
 //! the gates' fast switch, a buffer brought back to the host, a packed
 //! triangle unpacked, the check that the orthogonalizer, gpu0's lock
 //! holder, shares no scratch byte with a step the DAG leaves unordered with
@@ -25,9 +26,11 @@
 
 use std::path::{Path, PathBuf};
 
+use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Caps, DeviceBuf, Kind, Ledger};
 use fb_core_gpu::device::{DeviceSlice, Stream};
-use fb_steps::{Config, Run, ScfStep, ScfTable, run};
+use fb_core_gpu::flow::Step;
+use fb_steps::{Config, MainBus, Run, ScfStep, ScfTable, run};
 
 /// The allocation record: every `run` the wrapper calls in this binary is
 /// watched.
@@ -158,6 +161,130 @@ pub fn fresh_output(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_dir_all(&dir);
     dir
+}
+
+/// The round trip of step `S` through its `files` (`docs/step_files.md`,
+/// "The round-trip tests"), the helper every step's round-trip test calls.
+/// `text` is a config over `tests/data`'s geometries whose last table is
+/// `[<S>]`, spelling neither `load` nor `write`.
+///
+/// 1. **Run** `text` on `backing` with `write = true` in `[<S>]` into a
+///    fresh `<name>_ran` ([`fresh_output`]): each of `files` is there.
+/// 2. **Load** in a fresh plan, `input` that directory and `load = true`
+///    beside `write = true`, into a fresh `<name>_loaded`: the run says it
+///    loaded `S` and no other step, in [`Run::loaded`] and in
+///    `timing.json`'s `loaded`, where the first run says none did; and it
+///    writes like a step that ran, each of `files` the first run's bytes.
+/// 3. **The refusals**, each `InvalidConfig` naming `[<S>]` at setup,
+///    under a dry budget: the load with no `input`, each file missing from
+///    `input`, and each `.npy` of the wrong shape (one more row).
+///
+/// Returns the two runs, written, for the caller's comparisons: `S`'s
+/// `Output` bitwise wherever it is read from a file, and one downstream
+/// product at its own bar.
+pub fn round_trip<S: Step<MainBus>>(
+    text: &str,
+    backing: Backing,
+    name: &str,
+    files: &[&str],
+) -> (Run, Run) {
+    let step = S::NAME;
+    let header = format!("[{step}]");
+    let last = text.rfind("\n[").map_or(0, |i| i + 1);
+    assert!(
+        text[last..].starts_with(&header),
+        "the round trip's config ends in {header}: {text}"
+    );
+    let parse = |keys: &str| {
+        let mut config = Config::parse(&format!("{text}{keys}"), &geometry("")).unwrap();
+        config.output = None;
+        config
+    };
+    let loads = "load = true\nwrite = true\n";
+
+    let ran_dir = fresh_output(&format!("{name}_ran"));
+    let mut config = parse("write = true\n");
+    config.output = Some(ran_dir.clone());
+    let ran = run(config, backing).expect("the run writing the step's files");
+    ran.write().unwrap();
+    for file in files {
+        assert!(ran_dir.join(file).is_file(), "{file} is written");
+    }
+
+    let loaded_dir = fresh_output(&format!("{name}_loaded"));
+    let mut config = parse(loads);
+    config.input = Some(ran_dir.clone());
+    config.output = Some(loaded_dir.clone());
+    let loaded = run(config, backing).expect("the run loading the step");
+    loaded.write().unwrap();
+    for (run, dir, which) in [(&ran, &ran_dir, None), (&loaded, &loaded_dir, Some(step))] {
+        let timing: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("timing.json")).unwrap())
+                .unwrap();
+        let steps = timing["steps"].as_array().unwrap();
+        assert!(steps.iter().any(|s| s["name"] == step), "{step} is timed");
+        for s in steps {
+            let at = s["name"].as_str().unwrap();
+            let want = which == Some(at);
+            assert_eq!(s["loaded"], want, "{}: {at}'s loaded", dir.display());
+            assert_eq!(run.loaded(at), want, "{}: Run::loaded({at})", dir.display());
+        }
+    }
+    for file in files {
+        assert_eq!(
+            std::fs::read(loaded_dir.join(file)).unwrap(),
+            std::fs::read(ran_dir.join(file)).unwrap(),
+            "the loaded step writes {file}'s bytes as read"
+        );
+    }
+
+    let refused = |config: Config, why: &str| {
+        let Err(error) = run(config, Backing::Dry) else {
+            panic!("{why} is refused at setup");
+        };
+        assert_eq!(
+            error.kind,
+            ErrorKind::InvalidConfig,
+            "{why}: {}",
+            error.message
+        );
+        assert!(
+            error.message.starts_with(&format!("{header} load = true")),
+            "{why}: {}",
+            error.message
+        );
+        error.message
+    };
+    refused(parse(loads), "a load with no input");
+    for file in files {
+        let input = fresh_output(&format!("{name}_without"));
+        std::fs::create_dir(&input).unwrap();
+        for other in files.iter().filter(|f| *f != file) {
+            std::fs::copy(ran_dir.join(other), input.join(other)).unwrap();
+        }
+        let mut config = parse(loads);
+        config.input = Some(input.clone());
+        let message = refused(config, &format!("{file} missing"));
+        assert!(
+            message.contains(file) && message.contains("missing"),
+            "{message}"
+        );
+        if file.ends_with(".npy") {
+            for other in files {
+                std::fs::copy(ran_dir.join(other), input.join(other)).unwrap();
+            }
+            let mut shape = fb_io::npy::read_npy_shape(&ran_dir.join(file)).unwrap();
+            shape[0] += 1;
+            let count = shape.iter().product();
+            fb_io::npy::write_npy(&input.join(file), &shape, &vec![0.0; count]).unwrap();
+            let mut config = parse(loads);
+            config.input = Some(input.clone());
+            let message = refused(config, &format!("{file} of the wrong shape"));
+            assert!(message.contains(file), "{message}");
+        }
+        std::fs::remove_dir_all(&input).unwrap();
+    }
+    (ran, loaded)
 }
 
 /// `config` run on the card, its SCF converged.

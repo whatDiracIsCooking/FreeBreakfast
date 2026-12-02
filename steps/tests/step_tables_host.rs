@@ -219,14 +219,16 @@ fn each_step_table_is_read_where_its_step_is_planned() {
 }
 
 /// A step table plans nothing: every new table a config's plan reads,
-/// spelled, plans the same DAG as without them.
+/// spelled with `write = true`, plans the same DAG as without them. (With
+/// `load = true` and no `input` the plan is refused, a refusal of its own:
+/// `step_files_host.rs`.)
 #[test]
 fn a_step_table_plans_nothing() {
     for (calculation, base) in bases() {
         let steps = planned(&base);
         let mut text = base.clone();
         for step in STEP_TABLES.iter().filter(|s| steps.contains(s)) {
-            text.push_str(&format!("[{step}]\nload = true\nwrite = true\n"));
+            text.push_str(&format!("[{step}]\nwrite = true\n"));
         }
         // `calculation = "guess"` plans the guess alone, which has none.
         if text == base {

@@ -15,7 +15,7 @@ use fb_io::sad::builtin_sad_density;
 use fb_sad::SadStampLookup;
 
 use crate::bus::{MainBus, Shared};
-use crate::steps::{GPU0, Report, host_copy, staging, upload};
+use crate::steps::{Files, GPU0, Report, host_copy, staging, upload};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -34,8 +34,9 @@ impl GuessOutput {
         &self.d
     }
 
-    /// D on the host, `n_ao × n_ao`, for `calculation = "guess"`,
-    /// which writes it as `d.npy`; `None` for any other.
+    /// D on the host, `n_ao × n_ao`, for a guess that writes
+    /// (`calculation = "guess"`, or `[guess] write = true`), which writes
+    /// it as `d.npy`; `None` for any other.
     #[must_use]
     pub fn d_host(&self) -> Option<&[f64]> {
         self.d_host.as_deref()
@@ -92,6 +93,9 @@ impl Step<MainBus> for GuessStep {
         upload(streams, std::slice::from_mut(&mut out.d), staged)
     }
 }
+
+/// No files yet (`docs/step_files.md`, "Where each part is built").
+impl Files for GuessStep {}
 
 /// `d.npy`, the density's host copy, `n_ao × n_ao` float64, when it has one.
 impl Report for GuessStep {

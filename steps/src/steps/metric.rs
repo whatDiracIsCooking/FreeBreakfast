@@ -18,7 +18,9 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 
 use crate::bus::{MainBus, Shared};
-use crate::steps::{GPU0, aux_basis, declare_triangles, staging, triangle_len, upload_triangle};
+use crate::steps::{
+    Files, GPU0, aux_basis, declare_triangles, staging, triangle_len, upload_triangle,
+};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -78,3 +80,6 @@ impl Step<MainBus> for MetricStep {
         upload_triangle(streams, scratch, q, &mut out.gpus, staged)
     }
 }
+
+/// No files yet (`docs/step_files.md`, "Where each part is built").
+impl Files for MetricStep {}

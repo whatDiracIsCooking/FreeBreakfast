@@ -16,12 +16,14 @@
 //! - [`Run::write`]: the run's record and its products on disk in
 //!   [`Config::output`], `budget.txt` and the config's and the xyz file's
 //!   copies before execute mode, the rest on the host after it
-//!   (`timing.json`; `overlap.npy` for
-//!   `calculation = "overlap"`, `d.npy` for `"guess"`; with `[scf]`
+//!   (`timing.json`, each step marked `loaded` or not, [`Run::loaded`];
+//!   `d.npy` when the guess writes; with `[scf]`
 //!   `scf.json`, `c.npy` and `d.npy`; with `[localization]`
 //!   `localization.json` and `c_local.npy`; with `[gradient]`
 //!   `gradient.npy` and `gradient.json`; with `[hessian]` `hessian.npy`
-//!   and `hessian.json`).
+//!   and `hessian.json`). A step that names its files writes them at its
+//!   own end instead, and loads them with `load = true`: so far the
+//!   overlap, `overlap.npy` (`docs/step_files.md`).
 //! - The `free-breakfast` binary (`src/main.rs`): `free-breakfast
 //!   <config.toml>`, a config through [`run`] and [`Run::write`].
 //!
@@ -92,11 +94,14 @@ mod steps;
 mod write;
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan, StepTime};
+
+use crate::steps::Files;
 
 pub use bus::{
     BasisTable, Calculation, Config, Dims, EriTable, GradientTable, GuessTable, GuessType,
@@ -133,46 +138,65 @@ pub use steps::scf::{LoopMeter, ScfOutput, ScfStep, StageTimes};
 /// the config leaves out is refused, naming both. A [`StepTable`] plans
 /// nothing: the plan is the same with or without one.
 ///
+/// A step that loads (`load = true` in its table) is refused here, before
+/// budget mode and so under `--budget-only` too, `InvalidConfig` naming
+/// its table: with no `input`, when the step names no files (every step
+/// but the overlap, for now), and for a file of its missing from `input`
+/// or an array of the wrong shape, read from its header alone
+/// (`docs/step_files.md`, "Config"). A load plans the same DAG, and is
+/// budgeted as a step that runs.
+///
 /// # Errors
-/// [`Dag::build`]'s refusals.
+/// Those refusals; [`Dag::build`]'s.
 pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
     let mut dag = Dag::new();
-    let config = &bus.shared().config;
+    let shared = bus.shared();
+    let config = &shared.config;
+    let d = &mut dag;
     match config.calculation {
-        Some(Calculation::Overlap) => {
-            dag.add(OverlapStep);
-        }
-        Some(Calculation::Guess) => {
-            dag.add(GuessStep);
-        }
+        Some(Calculation::Overlap) => add(d, shared, OverlapStep)?,
+        Some(Calculation::Guess) => add(d, shared, GuessStep)?,
         _ => {
-            dag.add(OverlapStep)
-                .add(CoreHamiltonianStep)
-                .add(GuessStep)
-                .add(OrthogonalizerStep);
+            add(d, shared, OverlapStep)?;
+            add(d, shared, CoreHamiltonianStep)?;
+            add(d, shared, GuessStep)?;
+            add(d, shared, OrthogonalizerStep)?;
             if config.eri.is_some() {
-                dag.add(MetricStep).add(EriStep);
+                add(d, shared, MetricStep)?;
+                add(d, shared, EriStep)?;
             }
             if config.scf.is_some() {
-                dag.add(ScfStep);
+                add(d, shared, ScfStep)?;
             }
             if config.localization.is_some() {
-                dag.add(LocalizationStep);
+                add(d, shared, LocalizationStep)?;
             }
             if config.gradient.is_some() {
-                dag.add(OneElectronGradientStep)
-                    .add(DfGradientStep)
-                    .add(GradientStep);
+                add(d, shared, OneElectronGradientStep)?;
+                add(d, shared, DfGradientStep)?;
+                add(d, shared, GradientStep)?;
             }
             if config.hessian.is_some() {
-                dag.add(OneElectronHessianStep)
-                    .add(DfHessianStep)
-                    .add(HessianResponseStep)
-                    .add(HessianStep);
+                add(d, shared, OneElectronHessianStep)?;
+                add(d, shared, DfHessianStep)?;
+                add(d, shared, HessianResponseStep)?;
+                add(d, shared, HessianStep)?;
             }
         }
     }
     dag.build(bus)
+}
+
+/// `step` into `dag`, once its load passes setup's refusals
+/// ([`steps::check_load`]): a step that names no files does not compile
+/// here.
+///
+/// # Errors
+/// Those refusals, `InvalidConfig`.
+fn add<S: Files>(dag: &mut Dag<MainBus>, shared: &Shared, step: S) -> Result<()> {
+    steps::check_load::<S>(&shared.config, &shared.dims)?;
+    dag.add(step);
+    Ok(())
 }
 
 /// What a whole run leaves: the plan (and through it the bus and every
@@ -191,6 +215,8 @@ pub struct Run {
     pub execute: Duration,
     /// Each step's time in the last execute mode; empty for a dry budget.
     pub steps: Vec<StepTime>,
+    /// The steps that loaded their files in the last execute mode.
+    loaded: Vec<&'static str>,
     executor: Executor,
 }
 
@@ -202,10 +228,31 @@ impl Run {
     /// # Errors
     /// The first failing step's error; a dry budget's refusal.
     pub fn replay(&mut self) -> Result<()> {
+        let shared = self.plan.bus().shared();
+        self.loaded = self
+            .plan
+            .edges()
+            .into_iter()
+            .map(|(name, _)| name)
+            .filter(|name| shared.loads(name))
+            .collect();
         let start = Instant::now();
-        self.steps = self.plan.execute(&self.executor)?;
+        let steps = self.plan.execute(&self.executor);
+        // A step loads on the first execute alone, finished or failed.
+        shared.executed.store(true, Ordering::Relaxed);
+        self.steps = steps?;
         self.execute = start.elapsed();
         Ok(())
+    }
+
+    /// Whether the step named `step` loaded its files in the last execute
+    /// mode, rather than ran: its table's `load` on the plan's first
+    /// execute; a replay runs it (`docs/step_files.md`, "Loading"). The
+    /// binary prints it beside each step's times, and `timing.json` marks
+    /// each step `loaded` by it.
+    #[must_use]
+    pub fn loaded(&self, step: &str) -> bool {
+        self.loaded.contains(&step)
     }
 
     /// What the steps of the last execute mode say about themselves, a
@@ -277,6 +324,7 @@ pub fn run(config: Config, backing: Backing) -> Result<Run> {
         budget,
         execute: Duration::ZERO,
         steps: Vec::new(),
+        loaded: Vec::new(),
         executor,
     };
     if backing.allocates() {

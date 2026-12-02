@@ -3,7 +3,12 @@
 //! budget mode have succeeded, before execute mode, so a config error
 //! leaves nothing and a killed run keeps them; the rest by [`Run::write`],
 //! on the host after execute mode, from the `Output`s' host copies, so no
-//! step's `run` allocates or waits on the disk for them. A dry budget
+//! step's `run` allocates or waits on the disk for them, but a step that
+//! names its files ([`Files`]): it writes them at its own end, blocking
+//! it, each under a temporary name then renamed, with no fsync, from the
+//! host bytes it has, and a loaded step writes the bytes it read
+//! (`docs/step_files.md`, "Writing"). The overlap is the first such step;
+//! each step's issue moves its files here from [`Run::write`]. A dry budget
 //! (`--budget-only`) writes nothing, and with `output` unset (a test's)
 //! nothing is written (`docs/step_files.md`, "Config").
 //!
@@ -12,9 +17,9 @@
 //! | `budget.txt` | when budget mode ends | the budget table, [`Run::table`]: what `--budget-only` prints |
 //! | `config.toml` | when budget mode ends | the config's text as it was read |
 //! | the xyz file, by its own name | when budget mode ends | a copy of `[molecule] xyz` |
-//! | `timing.json` | after execute | the run's times: `profile` (`debug` or `release`), `setup`, `budget` and `execute`, and per step of the last execute its [`StepTime`], each time integer nanoseconds, each lock its rank's name (`Manager(Eri)`, `Gpu(0)`), and its `scopes`, the step's [`ScopeTime`] rows as a tree: each `name`, `level` (`info`, `debug` or `trace`), `gpu` on a fan-out's thread alone, `count`, `total` and its own `scopes`; with `[scf] stage_sync`, `scf_stages`: the loop's `turns` and its `stages`, each stage of [`StageTimes`] by name, summed over the turns |
-//! | `overlap.npy` | for `calculation = "overlap"`, after execute | S, `n_ao × n_ao` float64 |
-//! | `d.npy` | for `calculation = "guess"`, after execute | the guess's density, `n_ao × n_ao` float64 |
+//! | `timing.json` | after execute | the run's times: `profile` (`debug` or `release`), `setup`, `budget` and `execute`, and per step of the last execute its [`StepTime`] and `loaded`, whether it loaded its files rather than ran ([`Run::loaded`]), each time integer nanoseconds, each lock its rank's name (`Manager(Eri)`, `Gpu(0)`), and its `scopes`, the step's [`ScopeTime`] rows as a tree: each `name`, `level` (`info`, `debug` or `trace`), `gpu` on a fan-out's thread alone, `count`, `total` and its own `scopes`; with `[scf] stage_sync`, `scf_stages`: the loop's `turns` and its `stages`, each stage of [`StageTimes`] by name, summed over the turns |
+//! | `overlap.npy` | when the overlap writes (by default for `calculation = "overlap"`, else `[overlap] write = true`), at the step's end | S, `n_ao × n_ao` float64, a loaded step's the bytes it read |
+//! | `d.npy` | when the guess writes (by default for `calculation = "guess"`, else `[guess] write = true`), after execute | the guess's density, `n_ao × n_ao` float64 |
 //! | `scf.json` | with `[scf]`, after execute | `energy`, `residual`, `iterations`, `converged`, `n_alpha`, `n_beta` and `epsilon`, ascending, each double in its shortest round-trip form |
 //! | `c.npy`, `d.npy` | with `[scf]`, after execute | C and D, `n_ao × n_ao` float64 in Fortran order ([`fb_io::npy::write_npy`]), the host copies' bytes as they are |
 //! | `localization.json` | with `[localization]`, after execute | `mode`, `exponent`, `functional_before`, `functional_after` (`L` of the SCF's orbitals and of the localized ones) and `sweeps`, each summed over the blocks |
@@ -26,8 +31,8 @@
 //!
 //! A step's products are its [`Report::write`], beside its `Output` in
 //! its module, called from [`Run::write`] for each step of the plan after
-//! an execute mode; a host copy a step writes exists only for the
-//! calculation that writes it ([`host_copy`]).
+//! an execute mode; a host copy a step writes exists only for a step
+//! that writes it, or loads it ([`host_copy`]).
 //!
 //! [`Run::table`]: crate::Run::table
 //! [`Config::output`]: crate::Config::output
@@ -37,6 +42,8 @@
 //! [`StageTimes`]: crate::StageTimes
 //! [`Report::write`]: crate::steps::Report::write
 //! [`host_copy`]: crate::steps::host_copy
+//! [`Files`]: crate::steps::Files
+//! [`Run::loaded`]: crate::Run::loaded
 
 use std::path::Path;
 
@@ -130,6 +137,7 @@ impl Run {
             .map(|s| {
                 json!({
                     "name": s.name,
+                    "loaded": self.loaded(s.name),
                     "run": ns(s.run),
                     "sync": ns(s.sync),
                     "began": ns(s.began),

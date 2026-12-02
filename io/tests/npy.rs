@@ -225,6 +225,35 @@ fn write_of_mismatched_array_leaves_no_file() {
     assert!(!dir.join("bad.npy").exists());
 }
 
+/// A write goes through `<name>.tmp`, then is renamed over the name
+/// (`docs/step_files.md`, "Writing"): with the temporary name taken by a
+/// directory, the write fails and the file already there keeps its
+/// bytes; with it free, the write replaces the file whole and leaves no
+/// temporary behind.
+#[test]
+fn a_write_goes_through_a_temporary_name_then_renames() {
+    let dir = scratch("a_write_goes_through_a_temporary_name_then_renames");
+    let path = dir.join("a.npy");
+    write_npy(&path, &[2], &[1.0, 2.0]).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    std::fs::create_dir(dir.join("a.npy.tmp")).unwrap();
+    let error = write_npy(&path, &[3], &[3.0, 4.0, 5.0]).unwrap_err();
+    assert!(error.message.contains("a.npy"), "{}", error.message);
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        before,
+        "the file is untouched"
+    );
+    std::fs::remove_dir(dir.join("a.npy.tmp")).unwrap();
+    write_npy(&path, &[3], &[3.0, 4.0, 5.0]).unwrap();
+    assert_eq!(read_npy(&path).unwrap().data, [3.0, 4.0, 5.0]);
+    let names: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["a.npy"], "no temporary is left");
+}
+
 // --- Reader ----------------------------------------------------------------
 
 /// `IoNpy.AcceptsFormatVersionsTwoAndThree`.

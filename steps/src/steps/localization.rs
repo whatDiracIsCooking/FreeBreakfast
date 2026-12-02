@@ -83,7 +83,7 @@ use serde_json::json;
 use crate::bus::{Dims, LocalizationTable, MainBus, Shared};
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{GPU0, LEFT, OP_N, OP_T, Report, table};
+use crate::steps::{Files, GPU0, LEFT, OP_N, OP_T, Report, table};
 use crate::write::write_json;
 
 /// The step.
@@ -532,6 +532,9 @@ impl Step<MainBus> for LocalizationStep {
         Ok(())
     }
 }
+
+/// No files yet (`docs/step_files.md`, "Where each part is built").
+impl Files for LocalizationStep {}
 
 /// One line, L after and before and the sweeps; `localization.json` and
 /// `c_local.npy`.

@@ -16,7 +16,7 @@ use crate::bus::{Dims, MainBus, Shared};
 use crate::steps::hessian::cross_columns;
 use crate::steps::hessian_response::atom_batch;
 use crate::steps::metric::MetricStep;
-use crate::steps::{Report, aux_basis, lock_eri_and_every_gpu, table};
+use crate::steps::{Files, Report, aux_basis, lock_eri_and_every_gpu, table};
 
 /// The `eri` step: all-GPU, reading the metric, with the [`EriManager`] as
 /// its `Output`. Its `mem_budget` reads `[eri]`'s keys, which setup has
@@ -136,6 +136,9 @@ impl Step<MainBus> for EriStep {
         Ok(())
     }
 }
+
+/// No files yet (`docs/step_files.md`, "Where each part is built").
+impl Files for EriStep {}
 
 /// One line: B's shape and where it is, and the batches it was built and
 /// is read in.
