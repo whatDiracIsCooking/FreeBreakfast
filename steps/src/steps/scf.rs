@@ -47,7 +47,11 @@
 //! J/K pass is given C's first `n_alpha` and first `n_beta` columns at
 //! once, F is the Roothaan effective Fock matrix of the two spin Fock
 //! matrices, and the residual, the DIIS step and the Roothaan step are the
-//! closed shell's on it. Its scratch, the spin matrices, the second
+//! closed shell's on it. Seeded from orbitals (`[guess] type =
+//! "orbitals"`) its fresh run starts as a replay does, from the guess's C
+//! ([`GuessOutput`](crate::GuessOutput)) and its two spins, not from a
+//! factor of the spinless D, whose even split loses the open shell
+//! (`docs/step_files.md`, "The guess's paths"). Its scratch, the spin matrices, the second
 //! density's J and K, the identity and the open block, follows the closed
 //! shell's in the one layout, and its `Output` adds PySCF's effective Fock
 //! matrix ([`ScfOutput::fock`]).
@@ -275,7 +279,9 @@ impl ScfOutput {
     }
 
     /// The rank of the guess's factor, the columns of the first J/K pass of
-    /// the last run that started from the guess; a replay leaves it.
+    /// the last run that started from the guess; for an open shell seeded
+    /// from orbitals, which is given no factor, `n_alpha`, its C's alpha
+    /// columns. A replay leaves it.
     #[must_use]
     pub fn guess_rank(&self) -> usize {
         self.guess_rank
@@ -978,7 +984,9 @@ impl Step<MainBus> for ScfStep {
         let mut h_singular = scratch.pinned(GPU0, l.h_singular);
 
         // A fresh loop in the same buffers. The first run starts from the
-        // guess and its factor; a replay from the C and D the last run left.
+        // guess and its factor; a replay from the C and D the last run left,
+        // and an open shell seeded from orbitals from the guess's C, as a
+        // replay (the module doc's "An open shell").
         // The columns of C the next pass is given: the occupied
         // orbitals of D after any Roothaan step, so on a replay from
         // the start, and the guess's factor's rank on a fresh run's first.
@@ -986,19 +994,25 @@ impl Step<MainBus> for ScfStep {
         // first `n_beta`; a closed shell's `n_alpha` is `n_beta`.
         let mut cols = n_alpha;
         let after_roothaan = if n_beta > 0 { Pass::Both } else { Pass::Alpha };
-        let mut pass = if fresh {
+        let mut from_factor = fresh;
+        if fresh {
+            let guess = view.read(GuessStep);
+            if let Some(c) = guess.c() {
+                held.gpu(GPU0).stream().copy_device(&mut *lp.c, c)?;
+                (from_factor, out.guess_rank) = (false, n_alpha);
+            } else {
+                let h_w = scratch.pinned(GPU0, l.h_w);
+                let rank;
+                (rank, h_info) = factor_guess(&mut lp, held, guess.d(), h_w, h_info, n)?;
+                (cols, out.guess_rank) = (rank, rank);
+            }
+        }
+        let mut pass = if from_factor {
             Pass::Spinless
         } else {
             after_roothaan
         };
-        if fresh {
-            let guess = view.read(GuessStep);
-            let h_w = scratch.pinned(GPU0, l.h_w);
-            let rank;
-            (rank, h_info) = factor_guess(&mut lp, held, guess.d(), h_w, h_info, n)?;
-            (cols, out.guess_rank) = (rank, rank);
-        }
-        first_spin_densities(&mut lp, held, fresh, n, (n_alpha, n_beta))?;
+        first_spin_densities(&mut lp, held, from_factor, n, (n_alpha, n_beta))?;
         out.converged = false;
         // Mixed precision: fp32 passes until the residual is under the
         // bar, then fp64 to convergence.
@@ -1291,8 +1305,9 @@ fn factor_guess<'p>(
 }
 
 /// An open shell's spin densities of the first build: the guess's split
-/// evenly on a `fresh` run, or the carried orbitals' at `occ`,
-/// `(n_alpha, n_beta)`; nothing for a closed shell.
+/// evenly when the first pass is the guess's factor (`fresh`), or the
+/// carried orbitals' at `occ`, `(n_alpha, n_beta)`; nothing for a closed
+/// shell.
 ///
 /// # Errors
 /// An enqueue's failure.
