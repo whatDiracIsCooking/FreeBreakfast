@@ -137,8 +137,10 @@ Names are fixed by the step, which is why a load needs no path.
 | `one_electron_gradient` | `kinetic_gradient.npy`, `potential_gradient.npy`, `overlap_gradient.npy`, `nuclear_repulsion_gradient.npy` | no | The four terms, each `n_atom × 3` in C order, the atoms by the axes as the `Output` holds them |
 | `df_gradient` | `df_gradient.json`, `three_center_gradient.npy`, `metric_weight.npy`, `fitted_pairs.npy` | no | The pass's three-center term, `n_atom × 3`; the metric weight W, `n_aux × n_aux`; the fitted occupied pairs, `n_aux × n_occ × n_occ`, which the Hessian reads. `df_gradient.json` holds `aux_batch_width`, which a load reads. Under `[gradient] terms` the pass holds Coulomb's first two alone, so a write beside the key is refused at setup (a later load would read them as the fused ones), and a load beside it too: exchange's are in no file |
 | `gradient` | `gradient.json`, `gradient.npy` | yes | As today, `gradient.npy` now in C order (the same array). A load reads `residual` from `gradient.json`; `sum_over_atoms`, `max_abs`, `rms` and `terms` are a report's. A load beside `[gradient] terms` is refused |
-| `hessian` | `hessian.json`, `hessian.npy` | yes | As today |
-| `one_electron_hessian`, `df_hessian`, `hessian_response` | by the rule | no | Each step's issue applies the rule to its `Output` and names its files here |
+| `one_electron_hessian` | `kinetic_hessian.npy`, `potential_hessian.npy`, `overlap_hessian.npy`, `nuclear_repulsion_hessian.npy` | no | The four terms, each `3 n_atom × 3 n_atom` in C order, element `(x, y)` at `x 3 n_atom + y` as the `Output` holds it |
+| `df_hessian` | `three_center_hessian.npy`, `coulomb_cross_hessian.npy`, `exchange_cross_hessian.npy` | no | The explicit pass's three-center term and the two cross terms, each `3 n_atom × 3 n_atom` in C order. Under `[hessian] terms` the three-center term is Coulomb's alone, exchange's apart, so a write beside the key is refused at setup (a later load would read it as the fused one), and a load beside it too |
+| `hessian` | `hessian.json`, `hessian.npy` | yes | As today. A load reads `asymmetry`, `sum_rule` and `gradient_max_abs` from `hessian.json`; `cphf`, `frequencies` and `terms` are a report's: a loaded step takes the CPHF's record from `hessian_response`, which still runs, and runs the harmonic analysis again on the total it read. A load beside `[hessian] terms` is refused |
+| `hessian_response` | by the rule | no | Its issue applies the rule to its `Output` and names its files here |
 
 - **A load reads from the JSON only the fields its `Output` holds**;
   doubles are written in shortest round-trip form, so they come back
@@ -359,7 +361,7 @@ One issue per part, each flipping its rows of
 | #2244 | `scf`: the renamed files, `guess_rank`, the open shell's `fock.npy` | no |
 | #2245 | `localization` | no |
 | #2246 | `one_electron_gradient`, `df_gradient` and `gradient` | yes |
-| #2247 | `one_electron_hessian`, `df_hessian` and `hessian` | no |
+| #2247 | `one_electron_hessian`, `df_hessian` and `hessian` | yes |
 | #2248 | `hessian_response` | no |
 | #2249 | `[guess] type = "orbitals"` | yes |
 | #2250 | The close-out: the trait's defaults removed, `Run::write` the run's record alone, the chain test, the rule that no `run` waits on the disk replaced, and this page read against what was built | no |

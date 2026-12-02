@@ -7,9 +7,25 @@
 //! `(x, y)` at `x 3 n_atom + y` with `x = 3 A + k`, in hartree/bohr², in
 //! the atoms' order.
 //!
+//! **Their files** (`docs/step_files.md`, "Files"), each written at the
+//! step's end when it writes, under a temporary name then renamed, and
+//! read in place of the work by its load, which writes the bytes it read:
+//!
+//! - `df_hessian` (off by default): `three_center_hessian.npy`, the
+//!   explicit pass's three-center term, `coulomb_cross_hessian.npy` and
+//!   `exchange_cross_hessian.npy`, the two cross terms, each
+//!   `3 n_atom × 3 n_atom` in C order as it is held. Under `[hessian]
+//!   terms` the three-center term holds Coulomb's alone, which no file
+//!   says, so a write or a load beside it is refused at setup.
+//! - `hessian` (on by default): `hessian.npy`, the symmetrized total, and
+//!   `hessian.json`, whose `asymmetry`, `sum_rule` and `gradient_max_abs`
+//!   a load reads and whose `cphf`, `frequencies` and `terms` are a
+//!   report's, never read back: a loaded step takes the CPHF's record
+//!   from `hessian_response`, as a run does, and runs the harmonic
+//!   analysis again on the total it read. A load beside `[hessian] terms`
+//!   is refused at setup: the terms are in no file a load reads.
+//!
 //! [`EriManager`]: crate::EriManager
-
-use std::path::Path;
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
@@ -18,17 +34,57 @@ use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager, HessianInto};
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::bus::{MainBus, Shared};
+use crate::bus::{Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
 use crate::steps::gradient::{DfGradientStep, GradientStep};
 use crate::steps::harmonic::Harmonic;
 use crate::steps::hessian_response::HessianResponseStep;
 use crate::steps::one_electron_hessian::OneElectronHessianStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, GPU0, Report, aux_basis, lock_eri_and_every_gpu, table};
+use crate::steps::{
+    Files, GPU0, Report, aux_basis, lock_eri_and_every_gpu, read_file, table, write_file,
+};
 use crate::write::write_json;
+
+/// Step `S`'s file `file`, a `3 n_atom × 3 n_atom` at `x 3 n_atom + y`,
+/// written in C order as it is held when the step writes, at its end,
+/// under a temporary name then renamed ([`fb_io::npy::write_npy_c`]).
+/// Nothing with `output` unset (a test's).
+///
+/// # Errors
+/// `Io`, naming the file that cannot be written.
+pub(crate) fn write_square<S: Step<MainBus>>(shared: &Shared, file: &str, h: &[f64]) -> Status {
+    let config = &shared.config;
+    let x = 3 * shared.dims.n_atom;
+    match &config.output {
+        Some(dir) if config.writes(S::NAME) => fb_io::npy::write_npy_c(&dir.join(file), &[x, x], h),
+        _ => Ok(()),
+    }
+}
+
+/// Step `S`'s file `file` from `input`, a `3 n_atom × 3 n_atom`, into `h`
+/// at `x 3 n_atom + y`, for its load; setup checked its shape.
+///
+/// # Errors
+/// [`fb_io::npy::read_npy_c_into`]'s: `Io` for a file gone or cut short
+/// since setup.
+pub(crate) fn read_square<S: Step<MainBus>>(shared: &Shared, file: &str, h: &mut [f64]) -> Status {
+    let input = shared
+        .config
+        .input
+        .as_ref()
+        .ok_or_else(|| Error::config(format!("[{}] load = true with no input", S::NAME)))?;
+    let x = 3 * shared.dims.n_atom;
+    fb_io::npy::read_npy_c_into(&input.join(file), &[x, x], h)
+}
+
+/// The three-center term's file.
+const THREE_CENTER: &str = "three_center_hessian.npy";
+/// The two cross terms' files, Coulomb's then exchange's.
+const CROSS: [&str; 2] = ["coulomb_cross_hessian.npy", "exchange_cross_hessian.npy"];
 
 /// The `df_hessian` step: the explicit pass and the cross terms of the
 /// DF-RHF Hessian's two-electron explicit part (`docs/hessian.md`, "The
@@ -55,6 +111,22 @@ pub struct DfHessianOutput {
     three_center: HeapSlab<f64>,
     exchange: Option<HeapSlab<f64>>,
     cross: [HeapSlab<f64>; 2],
+}
+
+impl DfHessianOutput {
+    /// The three-center term `Σ Γ d²(mn|P)`: over `Γᴶ + Γᴷ`, or over `Γᴶ`
+    /// alone under `[hessian] terms`.
+    #[must_use]
+    pub fn three_center(&self) -> &[f64] {
+        &self.three_center
+    }
+
+    /// The cross terms, Coulomb's `g^xᵀ M⁻¹ g^y` and exchange's
+    /// `−2 Σ_ij R^xᵀ_ij M⁻¹ R^y_ij`.
+    #[must_use]
+    pub fn cross(&self) -> [&[f64]; 2] {
+        [&self.cross[0], &self.cross[1]]
+    }
 }
 
 /// The occupied columns of the cross terms' batch the ERI buffer holds:
@@ -111,7 +183,9 @@ impl Step<MainBus> for DfHessianStep {
     /// manager's lock and every GPU's; the terms on the heap.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[hessian]` or no `[eri]`. `Unsupported`,
+    /// `InvalidConfig` with no `[hessian]` or no `[eri]`, and for a write
+    /// or a load beside `[hessian] terms`, whose three-center term no file
+    /// tells from the fused one. `Unsupported`,
     /// naming `[eri] mem_per_gpu` and its value, when it holds no batch of
     /// one occupied column of the cross terms, so `--budget-only` and the
     /// plan refuse what the pass would refuse after the gradient.
@@ -119,6 +193,19 @@ impl Step<MainBus> for DfHessianStep {
     /// [`EriManager::hessian_scratch`]: crate::EriManager::hessian_scratch
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfHessianOutput> {
         let options = table::<HessianStep, _>(shared.config.hessian.as_ref())?;
+        let config = &shared.config;
+        if options.terms && (config.writes(Self::NAME) || config.loads(Self::NAME)) {
+            let key = if config.loads(Self::NAME) {
+                "load"
+            } else {
+                "write"
+            };
+            return Err(Error::config(format!(
+                "[{}] {key} = true: [hessian] terms = true splits the three-center term, and \
+                 its file holds the fused one",
+                Self::NAME
+            )));
+        }
         aux_basis::<Self>(shared)?;
         let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
         if cross_columns(shared) == 0 {
@@ -145,12 +232,13 @@ impl Step<MainBus> for DfHessianStep {
 
     /// M¹ on the host pool, uploaded to gpu0 (a tenant nothing rewrites, so
     /// its `Pending` is dropped: the bytes stay carved to the step-end
-    /// sync), then the pass with the cross terms.
+    /// sync), then the pass with the cross terms; or, loading, the step's
+    /// files in their place.
     ///
     /// # Errors
     /// The upload's and the pass's ([`EriManager::hessian`]), its
     /// `Unsupported`s refused already by `mem_budget`; the wrapper names the
-    /// step.
+    /// step. A file's `Io`.
     ///
     /// [`EriManager::hessian`]: crate::EriManager::hessian
     fn run(
@@ -161,6 +249,13 @@ impl Step<MainBus> for DfHessianStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
+        if shared.loads(Self::NAME) {
+            read_square::<Self>(shared, THREE_CENTER, &mut out.three_center)?;
+            for (file, term) in CROSS.into_iter().zip(&mut out.cross) {
+                read_square::<Self>(shared, file, term)?;
+            }
+            return write_df_files(out, shared);
+        }
         let dims = &shared.dims;
         let (n, o, q) = (dims.n_ao, dims.n_beta, dims.eri.n_aux);
         let aux = aux_basis::<Self>(shared)?;
@@ -195,12 +290,36 @@ impl Step<MainBus> for DfHessianStep {
                     [&mut cross_j[..], &mut cross_k[..]],
                 )),
             },
-        )
+        )?;
+        write_df_files(out, shared)
     }
 }
 
-/// No files yet (`docs/step_files.md`, "Where each part is built").
-impl Files for DfHessianStep {}
+/// `df_hessian`'s files into `output` when it writes, at its end
+/// (`docs/step_files.md`, "Writing"); setup refused a write beside
+/// `[hessian] terms`.
+///
+/// # Errors
+/// `Io`, naming the file that cannot be written.
+fn write_df_files(out: &DfHessianOutput, shared: &Shared) -> Status {
+    write_square::<DfHessianStep>(shared, THREE_CENTER, &out.three_center)?;
+    for (file, term) in CROSS.into_iter().zip(&out.cross) {
+        write_square::<DfHessianStep>(shared, file, term)?;
+    }
+    Ok(())
+}
+
+/// `three_center_hessian.npy`, `coulomb_cross_hessian.npy` and
+/// `exchange_cross_hessian.npy` (the module doc's "Their files").
+impl Files for DfHessianStep {
+    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        let x = 3 * dims.n_atom;
+        std::iter::once(THREE_CENTER)
+            .chain(CROSS)
+            .map(|file| (file, Vec::from([x, x])))
+            .collect()
+    }
+}
 
 /// The `hessian` step, on gpu0 (`docs/hessian.md`, "Steps", "Frequencies",
 /// "What a run writes"): `Σ W d²(P|Q)` at each W of the gradient pass in
@@ -285,6 +404,42 @@ impl HessianOutput {
     pub fn sum_rule(&self) -> f64 {
         self.sum_rule
     }
+
+    /// The gradient's largest component, hartree/bohr.
+    #[must_use]
+    pub fn gradient_max_abs(&self) -> f64 {
+        self.gradient_max_abs
+    }
+}
+
+/// `hessian.json`'s name.
+const RECORD: &str = "hessian.json";
+/// The Hessian's file, `3 n_atom × 3 n_atom`.
+const FILE: &str = "hessian.npy";
+
+/// The fields of `hessian.json` a load reads. Its `cphf`, `frequencies`
+/// and `terms` are a report's, never read back.
+#[derive(Deserialize)]
+struct Record {
+    asymmetry: f64,
+    sum_rule: f64,
+    gradient_max_abs: f64,
+}
+
+/// `hessian.json` from `input`, read as [`Record`].
+///
+/// # Errors
+/// `Io` for a file that cannot be read; `InvalidConfig`, naming
+/// `[hessian]` and the file, for one that does not parse as the record.
+fn read_record(shared: &Shared) -> Result<Record> {
+    let refused = |why: String| Error::config(format!("[hessian] load = true: {why}"));
+    let Some(input) = &shared.config.input else {
+        return Err(refused("no input is set".to_owned()));
+    };
+    let path = input.join(RECORD);
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| Error::io(format!("cannot read '{}': {e}", path.display())))?;
+    serde_json::from_str(&text).map_err(|e| refused(format!("'{}': {e}", path.display())))
 }
 
 /// The largest `|Σ_A h[3 A + k][y]|` of `h`, `x × x`.
@@ -330,9 +485,20 @@ impl Step<MainBus> for HessianStep {
     /// `[hessian] terms`, the five terms on the heap.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[hessian]`; syevd's size query's failure.
+    /// `InvalidConfig` with no `[hessian]`, and for a load beside
+    /// `[hessian] terms` or a `hessian.json` that is not the record;
+    /// syevd's size query's failure.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<HessianOutput> {
         let options = table::<Self, _>(shared.config.hessian.as_ref())?;
+        if shared.config.loads(Self::NAME) {
+            if options.terms {
+                return Err(Error::config(
+                    "[hessian] load = true: [hessian] terms = true splits terms no file a load \
+                     reads holds; a load reads the total alone",
+                ));
+            }
+            read_record(shared)?;
+        }
         let n_atom = shared.dims.n_atom;
         let x = 3 * n_atom;
         let (device, pinned, _) = harmonic_layout(n_atom, shared.syevd_lwork(budget, x)?);
@@ -355,11 +521,14 @@ impl Step<MainBus> for HessianStep {
     }
 
     /// The metric's terms in the host pool, the sum and its checks on the
-    /// host, then the harmonic analysis on gpu0.
+    /// host, then the harmonic analysis on gpu0; or, loading, the total
+    /// and its checks from the step's files in place of the sum, the
+    /// CPHF's record and the harmonic analysis as a run's.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[eri]`; the analysis's failures, its
-    /// eigensolve's `Numerical`; the wrapper names the step.
+    /// eigensolve's `Numerical`; the wrapper names the step. A file's
+    /// `Io`.
     fn run(
         out: &mut HessianOutput,
         view: &View<'_, MainBus, Self>,
@@ -368,64 +537,16 @@ impl Step<MainBus> for HessianStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
-        let aux = aux_basis::<Self>(shared)?;
-        let one = view.read(OneElectronHessianStep);
-        let pass = view.read(DfGradientStep);
-        let explicit = view.read(DfHessianStep);
-        let response = view.read(HessianResponseStep);
-        let metric_scope = scope!("metric terms");
-        let (metric, metric_k) = shared.host_pool().install(|| {
-            (
-                metric_hessian(aux, pass.w()),
-                pass.exchange().map(|(_, w)| metric_hessian(aux, w)),
-            )
-        });
-        drop(metric_scope);
-        let sum = scope!("sum and symmetrize");
-        let [cross_j, cross_k] = &explicit.cross;
-        let coulomb = |i: usize| explicit.three_center[i] + cross_j[i] + metric[i];
-        let exchange = |i: usize| {
-            explicit.exchange.as_ref().map_or(0.0, |h| h[i])
-                + cross_k[i]
-                + metric_k.as_ref().map_or(0.0, |m| m[i])
-        };
-        let term = |t: usize, i: usize| match t {
-            0 => one.kinetic()[i] + one.potential()[i] + one.overlap()[i],
-            1 => one.nuclear_repulsion()[i],
-            2 => coulomb(i),
-            3 => exchange(i),
-            _ => response.response()[i],
-        };
-        let len = out.total.len();
         let x = 3 * shared.dims.n_atom;
-        for i in 0..len {
-            out.total[i] = (0..TERMS.len()).map(|t| term(t, i)).sum();
+        let response = view.read(HessianResponseStep);
+        if shared.loads(Self::NAME) {
+            read_file::<Self>(shared, FILE, &[x, x], &mut out.total)?;
+            let record = read_record(shared)?;
+            (out.asymmetry, out.sum_rule, out.gradient_max_abs) =
+                (record.asymmetry, record.sum_rule, record.gradient_max_abs);
+        } else {
+            sum_terms(out, view)?;
         }
-        if let Some(terms) = out.terms.as_mut() {
-            for (t, row) in terms.chunks_exact_mut(len.max(1)).enumerate() {
-                for (i, v) in row.iter_mut().enumerate() {
-                    *v = term(t, i);
-                }
-            }
-        }
-        // The asymmetry, then the symmetrized form: each pair's mean, the
-        // same sum on both sides.
-        out.asymmetry = 0.0;
-        for r in 0..x {
-            for c in r + 1..x {
-                let (a, b) = (out.total[r * x + c], out.total[c * x + r]);
-                out.asymmetry = out.asymmetry.max((a - b).abs());
-                let mean = 0.5 * (a + b);
-                out.total[r * x + c] = mean;
-                out.total[c * x + r] = mean;
-            }
-        }
-        out.sum_rule = sum_rule(&out.total, x);
-        out.gradient_max_abs = view
-            .read(GradientStep)
-            .total()
-            .iter()
-            .fold(0.0_f64, |m, g| m.max(g.abs()));
         if out.gradient_max_abs > STATIONARY {
             log::warn!(
                 "step 'hessian': the gradient's largest component is {:.3e} hartree/bohr, above \
@@ -436,9 +557,8 @@ impl Step<MainBus> for HessianStep {
         out.sweeps = response.sweeps();
         out.passes = response.passes();
         out.residual = response.residuals().iter().fold(0.0_f64, |m, r| m.max(*r));
-        drop(sum);
 
-        let _harmonic = scope!(info, "harmonic analysis");
+        let harmonic_scope = scope!(info, "harmonic analysis");
         let gpu = held.gpu(GPU0);
         let (_, _, harmonic) = harmonic_layout(shared.dims.n_atom, gpu.syevd_lwork(x)?);
         let vibrations = harmonic.analyse(
@@ -449,12 +569,89 @@ impl Step<MainBus> for HessianStep {
             &mut out.frequencies,
         )?;
         (out.modes, out.projected) = (vibrations.modes, vibrations.projected);
-        Ok(())
+        drop(harmonic_scope);
+        write_hessian_files(out, shared)
     }
 }
 
-/// No files yet (`docs/step_files.md`, "Where each part is built").
-impl Files for HessianStep {}
+/// The metric's terms in the host pool, then the five terms' sum into
+/// `out`, its terms under `[hessian] terms`, its asymmetry, its
+/// symmetrized form, its sum rule and the gradient's largest component:
+/// the `hessian` step's work before the harmonic analysis.
+///
+/// # Errors
+/// `InvalidConfig` with no `[eri]`.
+fn sum_terms(out: &mut HessianOutput, view: &View<'_, MainBus, HessianStep>) -> Status {
+    let shared = view.shared();
+    let aux = aux_basis::<HessianStep>(shared)?;
+    let one = view.read(OneElectronHessianStep);
+    let pass = view.read(DfGradientStep);
+    let explicit = view.read(DfHessianStep);
+    let response = view.read(HessianResponseStep);
+    let metric_scope = scope!("metric terms");
+    let (metric, metric_k) = shared.host_pool().install(|| {
+        (
+            metric_hessian(aux, pass.w()),
+            pass.exchange().map(|(_, w)| metric_hessian(aux, w)),
+        )
+    });
+    drop(metric_scope);
+    let sum = scope!("sum and symmetrize");
+    let [cross_j, cross_k] = &explicit.cross;
+    let coulomb = |i: usize| explicit.three_center[i] + cross_j[i] + metric[i];
+    let exchange = |i: usize| {
+        explicit.exchange.as_ref().map_or(0.0, |h| h[i])
+            + cross_k[i]
+            + metric_k.as_ref().map_or(0.0, |m| m[i])
+    };
+    let term = |t: usize, i: usize| match t {
+        0 => one.kinetic()[i] + one.potential()[i] + one.overlap()[i],
+        1 => one.nuclear_repulsion()[i],
+        2 => coulomb(i),
+        3 => exchange(i),
+        _ => response.response()[i],
+    };
+    let len = out.total.len();
+    let x = 3 * shared.dims.n_atom;
+    for i in 0..len {
+        out.total[i] = (0..TERMS.len()).map(|t| term(t, i)).sum();
+    }
+    if let Some(terms) = out.terms.as_mut() {
+        for (t, row) in terms.chunks_exact_mut(len.max(1)).enumerate() {
+            for (i, v) in row.iter_mut().enumerate() {
+                *v = term(t, i);
+            }
+        }
+    }
+    // The asymmetry, then the symmetrized form: each pair's mean, the
+    // same sum on both sides.
+    out.asymmetry = 0.0;
+    for r in 0..x {
+        for c in r + 1..x {
+            let (a, b) = (out.total[r * x + c], out.total[c * x + r]);
+            out.asymmetry = out.asymmetry.max((a - b).abs());
+            let mean = 0.5 * (a + b);
+            out.total[r * x + c] = mean;
+            out.total[c * x + r] = mean;
+        }
+    }
+    out.sum_rule = sum_rule(&out.total, x);
+    out.gradient_max_abs = view
+        .read(GradientStep)
+        .total()
+        .iter()
+        .fold(0.0_f64, |m, g| m.max(g.abs()));
+    drop(sum);
+    Ok(())
+}
+
+/// `hessian.json` and `hessian.npy` (the module doc's "Their files").
+impl Files for HessianStep {
+    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        let x = 3 * dims.n_atom;
+        Vec::from([(RECORD, Vec::new()), (FILE, Vec::from([x, x]))])
+    }
+}
 
 /// `h`, `x × x`, as rows.
 fn rows(h: &[f64], x: usize) -> Value {
@@ -483,35 +680,48 @@ impl Report for HessianStep {
             out.projected
         )])
     }
+}
 
-    /// `hessian.npy`, `3 n_atom × 3 n_atom` float64, symmetric, so its
-    /// Fortran order is its rows'; and `hessian.json`: `asymmetry`,
-    /// `sum_rule`, `cphf` (`sweeps`, the most a batch took; `passes`, the
-    /// J/K passes; `residual`, the largest column's), `frequencies` in
-    /// cm⁻¹, `gradient_max_abs`, and each term under `[hessian] terms`.
-    fn write(out: &HessianOutput, shared: &Shared, dir: &Path) -> Status {
-        let x = 3 * shared.dims.n_atom;
-        fb_io::npy::write_npy(&dir.join("hessian.npy"), &[x, x], out.total())?;
-        let mut record = json!({
-            "asymmetry": out.asymmetry,
-            "sum_rule": out.sum_rule,
-            "cphf": {
-                "sweeps": out.sweeps,
-                "passes": out.passes,
-                "residual": out.residual,
-            },
-            "frequencies": out.frequencies(),
-            "gradient_max_abs": out.gradient_max_abs,
-        });
-        if out.terms.is_some() {
-            record["terms"] = out
-                .terms()
-                .map(|(name, t)| (name.to_owned(), rows(t, x)))
-                .collect::<serde_json::Map<_, _>>()
-                .into();
-        }
-        write_json(&dir.join("hessian.json"), &record)
+/// `hessian`'s files into `output` when it writes, at its end
+/// (`docs/step_files.md`, "Writing"): `hessian.npy`, `3 n_atom × 3 n_atom`
+/// float64, symmetric, so its Fortran order is its rows'; and
+/// `hessian.json`: `asymmetry`, `sum_rule`, `cphf` (`sweeps`, the most a
+/// batch took; `passes`, the J/K passes; `residual`, the largest
+/// column's), `frequencies` in cm⁻¹, `gradient_max_abs`, and each term
+/// under `[hessian] terms`. Nothing with `output` unset.
+///
+/// # Errors
+/// `Io`, naming the file that cannot be written.
+fn write_hessian_files(out: &HessianOutput, shared: &Shared) -> Status {
+    let config = &shared.config;
+    let Some(dir) = config
+        .output
+        .as_ref()
+        .filter(|_| config.writes(HessianStep::NAME))
+    else {
+        return Ok(());
+    };
+    let x = 3 * shared.dims.n_atom;
+    write_file::<HessianStep>(shared, FILE, &[x, x], out.total())?;
+    let mut record = json!({
+        "asymmetry": out.asymmetry,
+        "sum_rule": out.sum_rule,
+        "cphf": {
+            "sweeps": out.sweeps,
+            "passes": out.passes,
+            "residual": out.residual,
+        },
+        "frequencies": out.frequencies(),
+        "gradient_max_abs": out.gradient_max_abs,
+    });
+    if out.terms.is_some() {
+        record["terms"] = out
+            .terms()
+            .map(|(name, t)| (name.to_owned(), rows(t, x)))
+            .collect::<serde_json::Map<_, _>>()
+            .into();
     }
+    write_json(&dir.join(RECORD), &record)
 }
 
 #[cfg(test)]
