@@ -214,6 +214,7 @@ real GPUs is named `tier5_*` ("Selecting GPU tiers in cargo").
 | Recorded references | The first Rust path's results, run once before its crates were deleted and committed under `steps/tests/data/` with their writer, card and revision (`old_path.json`, `old_path_h2o_*.npy`; `old_path.json` names the writer and its revision) | The steps' energies, S, H and the metric against those recorded values (`recorded_device.rs`) |
 | A replay | `Run::replay` | The same energy from the carried orbitals, and the allocation count unchanged |
 | The executor's width | `[resources] host_task_threads` at 2 and at 8 | The same energy, and no starvation with workers waiting on locks |
+| A round trip | Not built yet ([`step_files.md`](step_files.md), "The round-trip tests"): one helper, used by one test per step, every step. It runs the calculation with the step's `write` on into a directory, keeping the step's host bytes, then loads the step in a fresh plan with `input` set to that directory | The loaded `Output` against the run's bitwise wherever it is read from a file, since both sides are one run's bytes; what a load rebuilds (the SCF's D) at the step's own bar; one downstream product at its own bar, which shows every reader is satisfied (none for a step nothing reads, `gradient` and `hessian`); a missing file and a wrong shape each a config error at setup |
 
 **The bars are fixed by analysis and compared in one run**, as everywhere
 ("Correctness"): 1e-9 Eh between two converged energies
