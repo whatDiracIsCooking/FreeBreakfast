@@ -197,6 +197,21 @@ impl Locks {
         }
     }
 
+    /// [`GpuResources::emulate_fp64`] on every GPU of the run, at setup,
+    /// before any step holds one. Returns whether every GPU's fp64 GEMMs
+    /// are emulated: not on a backend with no emulation (HIP), whose
+    /// GEMMs stay native fp64.
+    ///
+    /// # Errors
+    /// The first GPU's refusal; the GPUs before it are left emulated.
+    pub fn emulate_fp64(&self, bits: u8) -> Result<bool> {
+        let mut all = true;
+        for gpu in &self.gpus {
+            all &= locked(gpu).emulate_fp64(bits)?;
+        }
+        Ok(all)
+    }
+
     /// The device each GPU is on.
     #[must_use]
     pub fn physical(&self) -> &[i32] {

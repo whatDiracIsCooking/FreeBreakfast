@@ -5,7 +5,7 @@
 use fb_core::error_handling::Status;
 use wwr_sys::{wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode};
 
-use crate::device::gpu::{GpuResources, OP_N, blas_status, check_matrix, extent, order};
+use crate::device::gpu::{GpuResources, OP_N, OP_T, blas_status, check_matrix, extent, order};
 use crate::device::slice::{DeviceSlice, DeviceSliceMut};
 
 /// The elements [`GpuResources::gemm`], [`GpuResources::gemm_strided_batched`],
@@ -21,6 +21,9 @@ mod sealed {
 
     /// The library's routines over `Self`.
     pub trait Routines: Sized + Copy {
+        /// Whether the library can emulate `Self`'s gemm
+        /// (`GpuResources::emulate_fp64`): `f64`'s.
+        const EMULABLE: bool;
         const GEMM: unsafe extern "C" fn(
             wwr_blas_handle,
             Op,
@@ -87,8 +90,9 @@ mod sealed {
     }
 
     macro_rules! routines {
-        ($($t:ty: $gemm:ident, $batched:ident, $gemv:ident, $syrk:ident);* $(;)?) => {$(
+        ($($t:ty, $emulable:literal: $gemm:ident, $batched:ident, $gemv:ident, $syrk:ident);* $(;)?) => {$(
             impl Routines for $t {
+                const EMULABLE: bool = $emulable;
                 const GEMM: unsafe extern "C" fn(
                     wwr_blas_handle, Op, Op, i32, i32, i32, *const $t, *const $t, i32,
                     *const $t, i32, *const $t, *mut $t, i32,
@@ -110,8 +114,8 @@ mod sealed {
         )*};
     }
     routines!(
-        f64: wwr_blas_dgemm, wwr_blas_dgemm_strided_batched, wwr_blas_dgemv, wwr_blas_dsyrk;
-        f32: wwr_blas_sgemm, wwr_blas_sgemm_strided_batched, wwr_blas_sgemv, wwr_blas_ssyrk;
+        f64, true: wwr_blas_dgemm, wwr_blas_dgemm_strided_batched, wwr_blas_dgemv, wwr_blas_dsyrk;
+        f32, false: wwr_blas_sgemm, wwr_blas_sgemm_strided_batched, wwr_blas_sgemv, wwr_blas_ssyrk;
     );
 }
 
@@ -489,7 +493,11 @@ impl GpuResources {
 
     /// `C = alpha op(A) op(A)ᵀ + beta C` in C's `fill` triangle, C n × n
     /// at `ldc`; A is stored n × k under `WWR_BLAS_OP_N` and k × n
-    /// transposed. The other triangle of C is left as it was.
+    /// transposed. The other triangle of C is left as it was, but for an
+    /// `f64` syrk under fp64 emulation ([`Self::emulate_fp64`]): the
+    /// library emulates no syrk, so that one is the gemm `alpha op(A)
+    /// op(A)ᵀ + beta C`, which writes the other triangle too and, with
+    /// `beta` nonzero, reads it.
     ///
     /// # Errors
     /// The library's refusal.
@@ -512,7 +520,36 @@ impl GpuResources {
         c: &mut impl DeviceSliceMut<T>,
         ldc: i32,
     ) -> Status {
-        let (ra, ca) = if op == OP_N { (n, k) } else { (k, n) };
+        if !(T::EMULABLE && self.fp64_emulation) {
+            return self.native_syrk(fill, op, n, k, alpha, a, lda, beta, c, ldc);
+        }
+        let (ra, ca) = stored(op, n, k);
+        check_matrix("syrk", "A", a.len(), ra, ca, lda);
+        check_matrix("syrk", "C", c.len(), n, n, ldc);
+        let op_b = if op == OP_N { OP_T } else { OP_N };
+        self.gemm(op, op_b, n, n, k, alpha, a, lda, a, lda, beta, c, ldc)
+    }
+
+    /// [`Self::syrk`] by the library's own syrk whatever the handle's
+    /// math mode, so C's other triangle is neither read nor written: the
+    /// Cholesky's trailing update, whose strict upper triangle is not the
+    /// caller's to lose.
+    #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
+    #[track_caller]
+    pub(super) fn native_syrk<T: Blas>(
+        &mut self,
+        fill: wwr_blas_fill_mode,
+        op: wwr_blas_operation,
+        n: i32,
+        k: i32,
+        alpha: T,
+        a: &impl DeviceSlice<T>,
+        lda: i32,
+        beta: T,
+        c: &mut impl DeviceSliceMut<T>,
+        ldc: i32,
+    ) -> Status {
+        let (ra, ca) = stored(op, n, k);
         check_matrix("syrk", "A", a.len(), ra, ca, lda);
         check_matrix("syrk", "C", c.len(), n, n, ldc);
         let _current = self.current();

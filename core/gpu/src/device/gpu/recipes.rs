@@ -11,11 +11,9 @@ use wwr_sys::{
     wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode, wwr_half,
 };
 
-use crate::device::gpu::{CHOLESKY_TILE, GpuResources, OP_N, check_matrix, extent, order};
+use crate::device::gpu::{CHOLESKY_TILE, GpuResources, OP_N, OP_T, check_matrix, extent, order};
 use crate::device::launch_status;
 use crate::device::slice::{DeviceSlice, DeviceSliceMut, part, part_mut, split_at_mut};
-
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// The precisions [`GpuResources::cast`] converts `Self` to: `f64` to and
 /// from `f32` and [`wwr_half`], an IEEE half as its bits. Sealed: each
@@ -471,7 +469,8 @@ impl GpuResources {
     /// recipes' kernel, which also writes it packed into `tile`
     /// ([`CHOLESKY_TILE`]² doubles of the caller's scratch), the panel below
     /// it by [`Self::trsm`] against that copy, the trailing matrix by
-    /// [`Self::syrk`]. `flag` is zeroed here and then holds the 1-based
+    /// the library's syrk, native under fp64 emulation too
+    /// ([`Self::emulate_fp64`]). `flag` is zeroed here and then holds the 1-based
     /// leading minor that is not positive definite, or 0, on the device;
     /// past one, the factor is not meaningful.
     ///
@@ -539,8 +538,10 @@ impl GpuResources {
                 &mut panel,
                 ni,
             )?;
-            // The trailing matrix: A22 -= L21 L21ᵀ, its lower triangle.
-            self.syrk(
+            // The trailing matrix: A22 -= L21 L21ᵀ, its lower triangle,
+            // by the library's syrk even under fp64 emulation, so the
+            // strict upper triangle stays unread and unwritten.
+            self.native_syrk(
                 wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER,
                 OP_N,
                 resti,

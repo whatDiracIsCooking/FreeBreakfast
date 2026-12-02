@@ -9,6 +9,7 @@
 //! ([`fb_integrals::df_eri::for_each_pair`]). Each `mem_budget` is then a
 //! function of the dimensions, the step's options and the caps.
 
+use std::num::NonZeroU8;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -940,6 +941,15 @@ pub struct ResourcesTable {
     /// Test mode: the wrapper fills each scratch lease with NaN before
     /// `run`.
     pub nan_fill: bool,
+    /// Every fp64 GEMM of the run, on every GPU and in every step, emulated
+    /// on the integer tensor cores with at most this many mantissa bits
+    /// (53 is fp64's own; [`GpuResources::emulate_fp64`]); absent, native
+    /// fp64, the default. 0 is refused at its line, ``invalid value:
+    /// integer `0`, expected a nonzero u8``. On a backend with no emulation (HIP) the
+    /// run warns once and stays native.
+    ///
+    /// [`GpuResources::emulate_fp64`]: fb_core_gpu::device::GpuResources::emulate_fp64
+    pub fp64_emulation_bits: Option<NonZeroU8>,
 }
 
 impl Default for ResourcesTable {
@@ -955,6 +965,7 @@ impl Default for ResourcesTable {
             device_cap_mib: None,
             host_cap_mib: None,
             nan_fill: false,
+            fp64_emulation_bits: None,
         }
     }
 }
@@ -1224,7 +1235,8 @@ impl MainBus {
     /// host thread, or a device the runtime does not see
     /// (`InvalidConfig`); the host integrals' threads not starting (`Io`);
     /// the recipes library's mismatch, and the integrals' and the
-    /// localization's with their tables; a cap's reading.
+    /// localization's with their tables; the BLAS library's refusal of
+    /// `[resources] fp64_emulation_bits`; a cap's reading.
     pub fn setup(config: Config, backing: Backing) -> Result<Arc<MainBus>> {
         fb_core_gpu::device::single_thread_host_blas();
         let spin = &config.molecule;
@@ -1285,6 +1297,14 @@ impl MainBus {
         }
         // The handles first: a defaulted cap then already sees them.
         let locks = Locks::new(if real { &res.devices } else { &[] });
+        if let Some(bits) = res.fp64_emulation_bits
+            && !locks.emulate_fp64(bits.get())?
+        {
+            log::warn!(
+                "[resources] fp64_emulation_bits = {bits}: this backend has no fp64 \
+                 emulation, so the run's GEMMs are native fp64"
+            );
+        }
         let written = res.device_cap_mib.map(|mib| mib << 20);
         #[allow(
             clippy::disallowed_macros,

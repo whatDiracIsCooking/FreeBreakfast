@@ -121,6 +121,25 @@ fn waters_energy_matches_the_recorded_one() {
     against_the_record(WATER);
 }
 
+/// Water's energy with every fp64 GEMM emulated at fp64's own 53 mantissa
+/// bits (`[resources] fp64_emulation_bits`), against the recorded one at
+/// the same bar: the emulated products are fp64-accurate
+/// (`fb-core-gpu`'s `an_emulated_syrk_is_the_native_one`), so the loop
+/// converges to the same stationary point. On a backend with no emulation
+/// the run is native, and this is [`waters_energy_matches_the_recorded_one`].
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_energy_with_emulated_fp64_gemms_matches_the_recorded_one() {
+    let config = common::chain_with(WATER.0, "[resources]\nfp64_emulation_bits = 53\n");
+    let (e, iterations) = energy(&converged(config));
+    println!(
+        "{}: E = {e:.12} in {iterations} iterations, emulated, |E - recorded| = {:.1e}",
+        WATER.0,
+        (e - WATER.1).abs()
+    );
+    assert!((e - WATER.1).abs() < ENERGY_BAR, "{e} against {}", WATER.1);
+}
+
 /// Water's dication, a closed shell by `[molecule] charge = 2` alone,
 /// eight electrons in four orbitals, against PySCF's DF-RHF over the same
 /// documents (`scf_reference.py`'s molecule built again at `charge = 2`,
