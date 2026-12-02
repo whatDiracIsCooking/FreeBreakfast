@@ -659,7 +659,8 @@ impl EriManager {
     ///    pass's: a batch's packed rows are spread into squares `B_Q` by the
     ///    J/K pass's gather on the GPU's first ring stream, its rows
     ///    resident on that GPU ([`Self::resident_rows`], the first of its
-    ///    share, once the build or a J/K pass has placed them) where they lie, the rest
+    ///    share, made whole there first on several GPUs if no J/K pass
+    ///    has, "The host copy", on [`EriManager`]) where they lie, the rest
     ///    uploaded first from the host copy; then `u_Q = B_Q · D` (gemv),
     ///    and per factor `X_Q = B_Q C` and `A_Q = Cᵀ X_Q` (strided-batched
     ///    gemms), A down into `pairs` at the batch's rows. Each GPU's rows
@@ -751,14 +752,13 @@ impl EriManager {
         let mut gpus = held.all_gpus();
         let n_gpus = gpus.len();
         // Every GPU's share of B's rows, the J/K pass's, whose first rows
-        // are its resident ones; the rest are in the host copy.
+        // are its resident ones, whole on it once filled; the rest are in
+        // the host copy.
         let shares: Vec<Range<usize>> = (0..n_gpus).map(|g| share(q, g, n_gpus)).collect();
+        self.fill(&mut state)?;
         let host = self.b.read().unwrap_or_else(PoisonError::into_inner);
         let b: &[f64] = &host;
-        // Each GPU's resident rows, once the build (one GPU) or the first
-        // J/K pass since it (several) has placed them.
-        let filled = self.on_card();
-        let on_card = |g: usize| if filled { self.resident[g] } else { 0 };
+        let on_card = |g: usize| self.resident[g];
 
         // The records on every GPU, and the accumulators zeroed.
         let threshold = self.threshold;

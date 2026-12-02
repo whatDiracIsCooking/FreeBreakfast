@@ -520,8 +520,9 @@ impl EriManager {
     ///
     /// 1. **The fit, once.** The records formed again on gpu0 (the
     ///    gradient pass's), `D = 2 C Cᵀ`; then every GPU's pass over its
-    ///    share of B's rows, its resident rows where they lie (once the
-    ///    build or a J/K pass has placed them) and the rest from the host copy, through
+    ///    share of B's rows, its resident rows where they lie (made whole
+    ///    there first on several GPUs if no J/K pass has: "The host copy", on [`EriManager`])
+    ///    and the rest from the host copy, through
     ///    the J/K pass's gather: `γ_Q = B_Q · D` and `Cᵀ B_Q`, transposed
     ///    into c's rows; summed onto gpu0, then `d = L⁻ᵀ γ` and
     ///    `c = L⁻ᵀ c`.
@@ -596,20 +597,14 @@ impl EriManager {
         let mut gpus = held.all_gpus();
         let n_gpus = gpus.len();
         let several = n_gpus > 1;
+        self.fill(&mut state)?;
         let host = self.b.read().unwrap_or_else(PoisonError::into_inner);
         let b: &[f64] = &host;
         // Every GPU's share of B's rows, the J/K pass's, whose first rows
-        // are its resident ones once the build (one GPU) or the first J/K
-        // pass since it (several) has placed them; the rest are in the
-        // host copy.
-        let filled = self.on_card();
+        // are its resident ones, whole on it once filled; the rest are in
+        // the host copy.
         let shares: Vec<(Range<usize>, usize)> = (0..n_gpus)
-            .map(|g| {
-                (
-                    share(q, g, n_gpus),
-                    if filled { self.resident[g] } else { 0 },
-                )
-            })
+            .map(|g| (share(q, g, n_gpus), self.resident[g]))
             .collect();
         // The tenants of this call may lie where the last call's did,
         // which a GPU's stream may still read: every ring stream forked
