@@ -2,6 +2,28 @@
 //! `hessian_response` step (`docs/hessian.md`, "Steps"). This module is
 //! private, so rustdoc publishes no page for this header; the spec is on
 //! [`HessianResponseStep`]'s page.
+//!
+//! **Its files** (`docs/step_files.md`, "Files"), off by default, written
+//! at the step's end when it writes, each under a temporary name then
+//! renamed, and read in place of the work by its load, which writes the
+//! bytes it read. Each array is in C order as the `Output` holds it, with
+//! `x = 3 A + k` the coordinate and the slowest index:
+//!
+//! - `response_hessian.npy`, H_resp, `3 n_atom × 3 n_atom`;
+//! - `orbital_response.npy`, the CPHF's solutions U, and
+//!   `cphf_right_hand_side.npy`, B, each `3 n_atom × n_occ × n_vir`,
+//!   element `[x][i][a]` the `(a, i)` of coordinate x;
+//! - `cphf_residuals.npy`, each column's true residual, `3 n_atom`;
+//! - `overlap_derivative_mo.npy`, `fock_derivative_mo.npy` and
+//!   `overlap_density_two_electron_mo.npy`, the MO stacks `C_pᵀ X C_o` of
+//!   S^x, F^(x) and G(D_S^x), each `3 n_atom × n_occ × n_ao`, element
+//!   `[x][i][p]` the `(p, i)` of coordinate x;
+//! - `hessian_response.json`, `sweeps` and `passes`, which a load reads.
+//!
+//! The batch width and the J/K weights are rebuilt, as a run makes them.
+//! No option changes what the files hold beyond what a stale config
+//! loads: `[hessian] terms` leaves the response part whole, and
+//! `tolerance` and `max_iterations` only bound the solve.
 
 use std::ops::Range;
 
@@ -17,13 +39,17 @@ use fb_integrals_host::one_electron_derivative::{
 };
 use fb_integrals_host::v_potential_en::point_charges;
 
-use crate::bus::{MainBus, Shared};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::bus::{Dims, MainBus, Shared};
 use crate::steps::eri::{EriStep, densities};
 use crate::steps::pcg::Pcg;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
     Files, GPU0, LEFT, OP_N, OP_T, RIGHT, Report, aux_basis, lock_eri_and_every_gpu, table,
 };
+use crate::write::write_json;
 
 /// The response part of the closed-shell DF-RHF Hessian (`docs/hessian.md`,
 /// "The equations", "Steps"): `hessian_response`, after the SCF, on gpu0
@@ -316,13 +342,17 @@ impl Step<MainBus> for HessianResponseStep {
     /// every coordinate.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[hessian]` or no `[eri]`. `Unsupported`
+    /// `InvalidConfig` with no `[hessian]` or no `[eri]`, and, loading,
+    /// for a `hessian_response.json` that is not the record. `Unsupported`
     /// with no virtual orbital, and, naming `[eri] mem_per_gpu` and its value, when the
     /// ERI buffer it gives holds no batch of one atom, so
     /// `--budget-only` and the plan refuse what the run would refuse after
     /// the SCF.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<HessianResponseOutput> {
         table::<Self, _>(shared.config.hessian.as_ref())?;
+        if shared.config.loads(Self::NAME) {
+            read_record(shared)?;
+        }
         let aux = aux_basis::<Self>(shared)?;
         let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
         let dims = &shared.dims;
@@ -365,14 +395,15 @@ impl Step<MainBus> for HessianResponseStep {
         })
     }
 
-    /// The four phases of the module's header.
+    /// The four phases of the module's header; or, loading, the step's
+    /// files in their place.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[hessian]` or `[eri]`; the manager's calls'
     /// and the copies' failures; the CPHF's `MaxIterationsExceeded` after
     /// `[hessian] max_iterations` sweeps of a batch, and its `Divergence`
     /// for a direction with `p·Mp ≤ 0`, worded as an unstable reference;
-    /// the wrapper names the step.
+    /// the wrapper names the step. A file's `Io`.
     #[allow(clippy::too_many_lines, reason = "the four phases, in order")]
     fn run(
         out: &mut HessianResponseOutput,
@@ -382,6 +413,11 @@ impl Step<MainBus> for HessianResponseStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
+        let w = 3 * out.atoms;
+        identity_weights(&mut out.weights, w);
+        if shared.loads(Self::NAME) {
+            return load(out, shared);
+        }
         let side = side(streams)?;
         let options = table::<Self, _>(shared.config.hessian.as_ref())?;
         let aux = aux_basis::<Self>(shared)?;
@@ -390,7 +426,6 @@ impl Step<MainBus> for HessianResponseStep {
         let (n, o, q, x) = (dims.n_ao, dims.n_beta, dims.eri.n_aux, 3 * dims.n_atom);
         let (v, n2, no) = (n - o, n * n, n * o);
         let vo = v * o;
-        let w = 3 * out.atoms;
         let scf = view.read(ScfStep);
         let manager = view.read(EriStep);
         let eps = scf.epsilon();
@@ -458,12 +493,6 @@ impl Step<MainBus> for HessianResponseStep {
                 for j in 0..o {
                     weights[i + o * j] = eps[i] + eps[j];
                 }
-            }
-        }
-        for (j, row) in out.weights.chunks_exact_mut(w).enumerate() {
-            let (coordinate, scale) = (j % w, if j < w { 1.0 } else { -0.5 });
-            for (i, value) in row.iter_mut().enumerate() {
-                *value = if i == coordinate { scale } else { 0.0 };
             }
         }
         let gpu = held.gpu(GPU0);
@@ -887,12 +916,130 @@ impl Step<MainBus> for HessianResponseStep {
         let h = h_products.take().expect("staged");
         let h = turn_read!(gpu.stream().download(h, &p_acc)?)?;
         out.response.copy_from_slice(&h[..x * x]);
-        Ok(())
+        write_files(out, shared)
     }
 }
 
-/// No files yet (`docs/step_files.md`, "Where each part is built").
-impl Files for HessianResponseStep {}
+/// `hessian_response.json`'s name.
+const RECORD: &str = "hessian_response.json";
+
+/// The step's arrays' files and shapes, in [`arrays`]' order (the module
+/// doc's "Its files").
+fn array_files(dims: &Dims) -> [(&'static str, Vec<usize>); 7] {
+    let (n, o, x) = (dims.n_ao, dims.n_beta, 3 * dims.n_atom);
+    let v = n.saturating_sub(o);
+    [
+        ("response_hessian.npy", Vec::from([x, x])),
+        ("orbital_response.npy", Vec::from([x, o, v])),
+        ("cphf_residuals.npy", Vec::from([x])),
+        ("overlap_derivative_mo.npy", Vec::from([x, o, n])),
+        ("fock_derivative_mo.npy", Vec::from([x, o, n])),
+        ("overlap_density_two_electron_mo.npy", Vec::from([x, o, n])),
+        ("cphf_right_hand_side.npy", Vec::from([x, o, v])),
+    ]
+}
+
+/// The `Output`'s arrays, in [`array_files`]' order.
+fn arrays(out: &mut HessianResponseOutput) -> [&mut [f64]; 7] {
+    [
+        &mut out.response,
+        &mut out.u,
+        &mut out.residuals,
+        &mut out.s_po,
+        &mut out.f_po,
+        &mut out.g_po,
+        &mut out.b,
+    ]
+}
+
+/// The fields of `hessian_response.json` a load reads: the CPHF's record.
+#[derive(Deserialize)]
+struct Record {
+    sweeps: usize,
+    passes: usize,
+}
+
+/// `hessian_response.json` from `input`, read as [`Record`].
+///
+/// # Errors
+/// `Io` for a file that cannot be read; `InvalidConfig`, naming
+/// `[hessian_response]` and the file, for one that does not parse as the
+/// record.
+fn read_record(shared: &Shared) -> Result<Record> {
+    let refused = |why: String| Error::config(format!("[hessian_response] load = true: {why}"));
+    let Some(input) = &shared.config.input else {
+        return Err(refused("no input is set".to_owned()));
+    };
+    let path = input.join(RECORD);
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| Error::io(format!("cannot read '{}': {e}", path.display())))?;
+    serde_json::from_str(&text).map_err(|e| refused(format!("'{}': {e}", path.display())))
+}
+
+/// The step's load: each array from its file in `input` in C order, the
+/// CPHF's record from `hessian_response.json`, then the files written
+/// again from the bytes read; setup checked the shapes and the record.
+///
+/// # Errors
+/// `Io` for a file gone or cut short since setup, or one that cannot be
+/// written.
+fn load(out: &mut HessianResponseOutput, shared: &Shared) -> Status {
+    let Some(input) = &shared.config.input else {
+        return Err(Error::config(
+            "[hessian_response] load = true with no input",
+        ));
+    };
+    for ((file, shape), data) in array_files(&shared.dims).into_iter().zip(arrays(out)) {
+        fb_io::npy::read_npy_c_into(&input.join(file), &shape, data)?;
+    }
+    let record = read_record(shared)?;
+    (out.sweeps, out.passes) = (record.sweeps, record.passes);
+    write_files(out, shared)
+}
+
+/// The step's files into `output` when it writes, at its end
+/// (`docs/step_files.md`, "Writing"): each array in C order as it is held
+/// ([`fb_io::npy::write_npy_c`]), and `hessian_response.json`. Nothing
+/// with `output` unset (a test's).
+///
+/// # Errors
+/// `Io`, naming the file that cannot be written.
+fn write_files(out: &mut HessianResponseOutput, shared: &Shared) -> Status {
+    let config = &shared.config;
+    let Some(dir) = config
+        .output
+        .as_ref()
+        .filter(|_| config.writes(HessianResponseStep::NAME))
+    else {
+        return Ok(());
+    };
+    let record = json!({ "sweeps": out.sweeps, "passes": out.passes });
+    for ((file, shape), data) in array_files(&shared.dims).into_iter().zip(arrays(out)) {
+        fb_io::npy::write_npy_c(&dir.join(file), &shape, data)?;
+    }
+    write_json(&dir.join(RECORD), &record)
+}
+
+/// `hessian_response.json` and the seven arrays' files (the module doc's
+/// "Its files").
+impl Files for HessianResponseStep {
+    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        std::iter::once((RECORD, Vec::new()))
+            .chain(array_files(dims))
+            .collect()
+    }
+}
+
+/// The J/K weights of a pass of `w` densities, each its own sum, into
+/// `weights`, `2 w²`: the `w` identity, then it times −½.
+fn identity_weights(weights: &mut [f64], w: usize) {
+    for (j, row) in weights.chunks_exact_mut(w).enumerate() {
+        let (coordinate, scale) = (j % w, if j < w { 1.0 } else { -0.5 });
+        for (i, value) in row.iter_mut().enumerate() {
+            *value = if i == coordinate { scale } else { 0.0 };
+        }
+    }
+}
 
 /// The step's stream on gpu0, which its copies run on: forked from gpu0's
 /// stream behind the work a copy must follow, and joined into it ahead of

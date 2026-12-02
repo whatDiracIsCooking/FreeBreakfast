@@ -9,7 +9,6 @@
 
 mod common;
 
-use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, OverlapStep, run};
@@ -52,33 +51,6 @@ fn the_overlap_round_trips_through_overlap_npy() {
     assert!(!loaded.loaded("overlap"), "a replay runs the step");
     let again = loaded.plan.output(OverlapStep).s_host().unwrap().to_vec();
     assert!(bitwise(&again, &want), "the replay builds the same S");
-}
-
-/// A step that names no files yet is refused
-/// at setup with `load = true`, input or no input, under a dry budget:
-/// a config error naming its table, not a panic.
-#[test]
-fn a_load_of_a_step_with_no_files_is_a_config_error() {
-    let input = common::fresh_output("step_files_host_no_files");
-    std::fs::create_dir(&input).unwrap();
-    let text = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
-                [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
-                [hessian_response]\nload = true\n";
-    let mut config = Config::parse(text, &common::geometry("")).unwrap();
-    config.output = None;
-    config.input = Some(input.clone());
-    let Err(error) = run(config, Backing::Dry) else {
-        panic!("the hessian_response has no files to load");
-    };
-    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{}", error.message);
-    assert!(
-        error
-            .message
-            .starts_with("[hessian_response] load = true: the hessian_response step has no files"),
-        "{}",
-        error.message
-    );
-    std::fs::remove_dir_all(&input).unwrap();
 }
 
 /// With `[overlap] write = false`, the overlap keeps no host copy and

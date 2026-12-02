@@ -22,7 +22,7 @@ write = false
 load = false
 write = false
 
-[hessian_response]     # load: read the response part and the CPHF's record from the input's files; write: them, off by default
+[hessian_response]     # load: read the response part, U, B, the residuals, the MO stacks and hessian_response.json from the input; write: them, off by default
 load = false
 write = false
 

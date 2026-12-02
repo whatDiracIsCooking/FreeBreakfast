@@ -140,7 +140,7 @@ Names are fixed by the step, which is why a load needs no path.
 | `one_electron_hessian` | `kinetic_hessian.npy`, `potential_hessian.npy`, `overlap_hessian.npy`, `nuclear_repulsion_hessian.npy` | no | The four terms, each `3 n_atom × 3 n_atom` in C order, element `(x, y)` at `x 3 n_atom + y` as the `Output` holds it |
 | `df_hessian` | `three_center_hessian.npy`, `coulomb_cross_hessian.npy`, `exchange_cross_hessian.npy` | no | The explicit pass's three-center term and the two cross terms, each `3 n_atom × 3 n_atom` in C order. Under `[hessian] terms` the three-center term is Coulomb's alone, exchange's apart, so a write beside the key is refused at setup (a later load would read it as the fused one), and a load beside it too |
 | `hessian` | `hessian.json`, `hessian.npy` | yes | As today. A load reads `asymmetry`, `sum_rule` and `gradient_max_abs` from `hessian.json`; `cphf`, `frequencies` and `terms` are a report's: a loaded step takes the CPHF's record from `hessian_response`, which still runs, and runs the harmonic analysis again on the total it read. A load beside `[hessian] terms` is refused |
-| `hessian_response` | by the rule | no | Its issue applies the rule to its `Output` and names its files here |
+| `hessian_response` | `hessian_response.json`, `response_hessian.npy`, `orbital_response.npy`, `cphf_residuals.npy`, `cphf_right_hand_side.npy`, `overlap_derivative_mo.npy`, `fock_derivative_mo.npy`, `overlap_density_two_electron_mo.npy` | no | Each in C order with the coordinate `x = 3 A + k` slowest, as the `Output` holds it: the response part, `3 n_atom × 3 n_atom`; the CPHF's solutions U and its right-hand side B, each `3 n_atom × n_occ × n_vir`; each column's residual, `3 n_atom`; the MO stacks `C_pᵀ X C_o` of S^x, F^(x) and G(D_S^x), each `3 n_atom × n_occ × n_ao`. `hessian_response.json` holds `sweeps` and `passes`, which a load reads and the Hessian reports. The batch width and the J/K weights are rebuilt. No option changes what the files hold beyond a stale config's load, so nothing is refused beside one |
 
 - **A load reads from the JSON only the fields its `Output` holds**;
   doubles are written in shortest round-trip form, so they come back
@@ -369,6 +369,6 @@ One issue per part, each flipping its rows of
 | #2245 | `localization` | no |
 | #2246 | `one_electron_gradient`, `df_gradient` and `gradient` | yes |
 | #2247 | `one_electron_hessian`, `df_hessian` and `hessian` | yes |
-| #2248 | `hessian_response` | no |
+| #2248 | `hessian_response` | yes |
 | #2249 | `[guess] type = "orbitals"` | yes |
 | #2250 | The close-out: the trait's defaults removed, `Run::write` the run's record alone, the chain test, the rule that no `run` waits on the disk replaced, and this page read against what was built | no |
