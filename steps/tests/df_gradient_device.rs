@@ -217,6 +217,9 @@ struct ProbeOutput {
     /// given back before the gradient pass.
     resident: usize,
     given_back: bool,
+    /// Each GPU's fill bytes and own columns after the gradient pass
+    /// (`EriManager::filled`).
+    filled: Vec<(usize, std::ops::Range<usize>)>,
 }
 
 #[derive(Clone, Copy)]
@@ -264,6 +267,7 @@ impl Step<Run> for Probe {
             gradient_width: 0,
             resident: 0,
             given_back: false,
+            filled: Vec::new(),
         })
     }
 
@@ -369,6 +373,7 @@ fn fused_or_split(
         },
     )?;
     out.gradient_width = manager.gradient_width();
+    out.filled = manager.filled();
     Ok(())
 }
 
@@ -473,6 +478,7 @@ fn run_on(
         gradient_width: probe.gradient_width,
         resident: probe.resident,
         given_back: probe.given_back,
+        filled: probe.filled.clone(),
     };
     Ok((found, aux))
 }
@@ -486,6 +492,7 @@ struct Found {
     gradient_width: usize,
     resident: usize,
     given_back: bool,
+    filled: Vec<(usize, std::ops::Range<usize>)>,
 }
 
 /// The two-electron gradient of a gradient run: each term's three-center
@@ -590,6 +597,12 @@ fn narrowest_and_split_passes_agree_with_the_widest_fused_one() {
 /// gpu0's resident rows the manager plans for `m` at `mem_per_gpu`: a dry
 /// budget.
 fn planned(m: &Molecule, mem_per_gpu: u64) -> usize {
+    planned_on(m, mem_per_gpu, 1)[0]
+}
+
+/// Each GPU's resident rows the manager plans for `m` at `mem_per_gpu` on
+/// `gpus` GPUs: a dry budget.
+fn planned_on(m: &Molecule, mem_per_gpu: u64, gpus: usize) -> Vec<usize> {
     let basis = fb_io::basis::resolve_basis("cc-pvdz")
         .unwrap()
         .primitive_normalized()
@@ -600,8 +613,8 @@ fn planned(m: &Molecule, mem_per_gpu: u64) -> usize {
         .primitive_normalized()
         .place(m)
         .unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Dry).unwrap();
-    let ledger = Ledger::new(caps, Backing::Dry, vec![0], false);
+    let caps = Caps::read(&vec![0; gpus], &vec![None; gpus], None, Backing::Dry).unwrap();
+    let ledger = Ledger::new(caps, Backing::Dry, vec![0; gpus], false);
     let dims = EriDims::count(&basis, Some(&aux));
     let eri = EriManager::new(
         &dims,
@@ -612,7 +625,7 @@ fn planned(m: &Molecule, mem_per_gpu: u64) -> usize {
         (0, 0),
         &ledger.budget("test"),
     );
-    eri.resident_rows()[0]
+    eri.resident_rows().to_vec()
 }
 
 /// The pass over resident rows, every row resident and B's host copy given
@@ -728,6 +741,76 @@ fn across_gpus_against_one(devices: &[i32]) {
         let got = gradient(&many, &aux, split);
         let off = worst(&got, &want);
         println!("{what} on {devices:?}: max |against one GPU| = {off:.2e}");
+        assert!(off <= SAME_BAR, "{what}: {got:?} against {want:?}");
+    }
+}
+
+/// On two logical GPUs a gradient pass straight after the build, before
+/// any J/K pass, fills each GPU's resident rows with the other GPU's
+/// columns itself (each GPU's own columns the build placed): with some of
+/// every GPU's share resident, by a limit, and with every row, by the
+/// grant, each within 1e-11 of one GPU's pass at the least limit, which
+/// holds no row and streams every one. Each GPU's fill is its rows times
+/// the columns not its own, 8 bytes an element. The batches are cut at
+/// other widths and the rows shared, which the bar holds
+/// (`two_gpus_of_one_card_give_one_gpus_gradient`).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn two_gpus_of_one_card_fill_the_resident_rows_for_a_gradient_before_any_pass() {
+    let m = water();
+    let basis = fb_io::basis::resolve_basis("cc-pvdz")
+        .unwrap()
+        .primitive_normalized()
+        .place(&m)
+        .unwrap();
+    let aux = fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
+        .unwrap()
+        .primitive_normalized()
+        .place(&m)
+        .unwrap();
+    let dims = EriDims::count(&basis, Some(&aux));
+    let (q, n_col) = (dims.n_aux, dims.n_col);
+    let least = EriManager::least_mem_per_gpu(&dims, 1, 2);
+    // The least limit that holds a quarter of the rows on each GPU, about
+    // half its share, by bisection (the rows grow with the limit).
+    let (mut lo, mut hi) = (least, 1 << 30);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if planned_on(&m, mid, 2).iter().all(|&rows| rows >= q / 4) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    let some = lo;
+    let (streamed, aux) = run(&m, Some(least), Job::Gradient { split: false }).unwrap();
+    assert_eq!(streamed.resident, 0, "the least limit holds no row");
+    let want = gradient(&streamed, &aux, false);
+    for (what, mem) in [
+        ("every row resident", None),
+        ("some of every share resident", Some(some)),
+    ] {
+        let (out, _) = run_on(&[0, 0], &m, mem, Job::Gradient { split: false }).unwrap();
+        let rows = if mem.is_none() {
+            assert_eq!(out.resident, q, "{what}");
+            vec![q.div_ceil(2), q / 2]
+        } else {
+            assert!((1..q).contains(&out.resident), "{what}: {}", out.resident);
+            planned_on(&m, some, 2)
+        };
+        assert!(
+            out.given_back,
+            "{what}: b() is None after the build, the GPUs' own columns on the card"
+        );
+        assert_eq!(out.filled.len(), 2, "{what}: both GPUs filled");
+        for ((bytes, own), &r) in out.filled.iter().zip(&rows) {
+            println!("{what}: {r} rows, columns {own:?} of {n_col} its own, {bytes} bytes filled");
+            assert!(r > 0 && !own.is_empty() && own.len() < n_col, "{what}");
+            assert_eq!(*bytes, 8 * r * (n_col - own.len()), "{what}: {own:?}");
+        }
+        let got = gradient(&out, &aux, false);
+        let off = worst(&got, &want);
+        println!("{what} on [0, 0]: max |against one GPU streamed| = {off:.2e}");
         assert!(off <= SAME_BAR, "{what}: {got:?} against {want:?}");
     }
 }
