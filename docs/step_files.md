@@ -133,7 +133,7 @@ Names are fixed by the step, which is why a load needs no path.
 | `metric` | `metric.npy` | no | (P\|Q). One file; a load uploads it to every GPU |
 | `eri` | `b.npy` | no | Layout below ("B's layout"). B is the fitted tensor's name in the literature, the one symbol among the names. With `write` or `load` the host slab is whole, which changes the budget ("B's layout") |
 | `scf` | `scf.json`, `orbitals.npy`, `orbital_energies.npy`; an open shell also `fock.npy` | yes | C, `n_ao × n_ao`, was `c.npy`; ε, `n_ao`, moved out of `scf.json`. `scf.json` holds `energy`, `residual`, `iterations`, `converged`, `fp32_iterations`, `guess_rank`, `n_alpha` and `n_beta`, all of which a load reads. The density is not written (`d.npy` is gone): a load rebuilds it from C. The open shell's effective Fock matrix, `n_ao × n_ao`, cannot be rebuilt without a J/K pass, so it is a file |
-| `localization` | `localization.json`, `localized_orbitals.npy` | yes | Today's `c_local.npy`, renamed |
+| `localization` | `localization.json`, `localized_orbitals.npy` | yes | `C_local`, `n_ao × n_alpha`, was `c_local.npy`. `localization.json` holds `mode` and `exponent`, a report's, and `functional_before`, `functional_after` and `sweeps`, which a load reads |
 | `gradient` | `gradient.json`, `gradient.npy` | yes | As today |
 | `hessian` | `hessian.json`, `hessian.npy` | yes | As today |
 | `one_electron_gradient`, `df_gradient`, `one_electron_hessian`, `df_hessian`, `hessian_response` | by the rule | no | Each step's issue applies the rule to its `Output` and names its files here |

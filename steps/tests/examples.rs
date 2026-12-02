@@ -339,7 +339,7 @@ fn localization_example() {
     let sweeps = json["sweeps"].as_u64().unwrap();
     assert!(before < after, "{text}");
     assert!((1..=64).contains(&sweeps), "{text}");
-    let c_local = fb_io::npy::read_npy(&dir.join("c_local.npy")).unwrap();
+    let c_local = fb_io::npy::read_npy(&dir.join("localized_orbitals.npy")).unwrap();
     assert_eq!(c_local.shape, [24, 5], "water's AOs by its occupied");
 }
 
