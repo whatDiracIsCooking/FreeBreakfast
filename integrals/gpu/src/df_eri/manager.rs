@@ -193,8 +193,9 @@ fn lap(clock: &mut Option<Instant>) -> Duration {
 ///   `B[Q][μν] = Σ_P L⁻¹[Q][P] (P|μν)`, `n_aux` rows of the `n_col`
 ///   spherical pair columns, each shell pair's block once. The resident
 ///   rows' part of it holds them only where the host carries them to the
-///   GPUs, and its pages go back, all of B's when every row is resident
-///   ("The host copy", below).
+///   GPUs: on one GPU never, its pages never touched; on several until
+///   the first pass, which gives their pages back ("The host copy",
+///   below).
 /// - **Resident rows of B on every GPU** ([`Self::resident_rows`]): the
 ///   first rows of the GPU's share, as many as the GPU's device cap leaves
 ///   once every step is budgeted, or with `[eri] mem_per_gpu` set as many
@@ -228,36 +229,42 @@ fn lap(clock: &mut Option<Instant>) -> Duration {
 /// rows, a transposing `geam` on the device, and downloads only the rows
 /// that stream ("The build's ring", on [`Self::build`]): no resident row
 /// crosses the bus either way, and no pass fills them. Their part of the
-/// slab, the first rows, is never written, and the build gives its pages
-/// back ([`HeapSlab::give_back`]) before its first batch; with every row
-/// resident that is all of B, and nothing of B is downloaded at all.
+/// slab, the first rows, is never written nor touched: the budget's final
+/// node makes the slab and touches only the rows that stream
+/// ([`Budget::heap_past`]), and the first build takes it from its lease
+/// ([`Lease::heap`]); with every row resident nothing of B is on the host
+/// and nothing of it is downloaded.
 ///
 /// **On several GPUs** a GPU's resident rows span columns the other GPUs
 /// built, so the build lands every row on the host, and the first pass
 /// after it reads each GPU's resident rows from the host copy once, as it
-/// uploads them, and ends by giving their pages back. Each GPU's resident
-/// rows are the first of its share, so they are one run of the slab per
-/// GPU, and the whole pages inside each run go.
+/// uploads them, and ends by giving their pages back
+/// ([`HeapSlab::give_back`]). Each GPU's resident rows are the first of
+/// its share, so they are one run of the slab per GPU, and the whole
+/// pages inside each run go. The slab itself stays, so a rebuild (a
+/// replay) writes B into the same addresses, taking the pages again as it
+/// touches them and allocating nothing, and the next pass gives them back
+/// again.
 ///
-/// Either way the host holds, from then on, only the rows that stream.
-/// The slab itself stays, so a rebuild (a replay) writes B into the same
-/// addresses, taking the pages again as it touches them and allocating
-/// nothing, and gives them back again.
+/// Either way the host holds, once the resident rows are on the GPUs,
+/// only the rows that stream.
 ///
-/// - **It is the budget's decision, not the run's.** `mem_budget`
-///   declares the resident rows' bytes as given back
-///   ([`Budget::give_back`]): with `[eri] mem_per_gpu` set, the rows the
-///   limit holds; unset, all of B, and the final node keeps the bytes of
-///   the rows no GPU's remainder was granted. The table prints the
-///   decision and [`Self::build`] reads it from its lease, so a dry
-///   budget held to the run's caps says what the run does.
-/// - **The heap column is a bound.** It stays all of B, and against the
-///   host cap, as does the fp32 copy's: on several GPUs the build needs
-///   all of B on the host, and on one the slab is still made whole, its
-///   pages touched in `mem_budget`, before the build gives the resident
-///   rows' back. What changes is the table's total once given back, and
-///   the host's memory from the build on (one GPU) or the first pass on
-///   (several).
+/// - **It is the budget's decision, not the run's.** With `[eri]
+///   mem_per_gpu` set the resident rows are the limit's, known in
+///   `mem_budget`; unset, they are each GPU's grant, known at the final
+///   node. On one GPU the final node charges `eri`'s heap the streamed
+///   rows alone, both precisions; on several `mem_budget` declares the
+///   resident rows' bytes as given back ([`Budget::give_back`]): the
+///   limit's rows, or all of B, of which the final node keeps the rows no
+///   GPU's remainder was granted. The table prints either, and
+///   [`Self::build`] reads it from its lease, so a dry budget held to the
+///   run's caps says what the run does.
+/// - **The heap column is the host's peak.** On one GPU it is the rows
+///   that stream, in both precisions with the fp32 copy, and the host cap
+///   holds those alone. On several it stays all of B, as does the fp32
+///   copy's, since the build lands all of B on the host; what changes is
+///   the table's total once given back, and the host's memory from the
+///   first pass on.
 /// - **[`Self::b`] is `None` whenever the slab is not all of B**: on one
 ///   GPU from a build with a resident row, on several from the first
 ///   pass of a plan with one. A plan that streams every row has it
@@ -282,8 +289,8 @@ fn lap(clock: &mut Option<Instant>) -> Duration {
 ///   GPU's rows in both precisions are one allocation, the limit's or the
 ///   remainder's, split where the f64 rows end
 ///   ([`DeviceBuf::split_at`]), so they cost exactly 12 bytes an element.
-/// - **Both are placed alike.** On one GPU the build places both and
-///   gives back both slabs' resident rows' pages; on several the first
+/// - **Both are placed alike.** On one GPU the build places both, and
+///   neither slab's resident rows are touched; on several the first
 ///   pass fills both, the f32 rows through the same pinned end as the f64
 ///   ones once their upload has run, and gives back both slabs' resident
 ///   rows' pages. The budget declares both.
@@ -506,7 +513,9 @@ impl EriManager {
     /// [`DEFAULT_MEM_PER_GPU`] and the resident rows are each GPU's claim
     /// on what its device cap leaves ([`Budget::remainder`]), up to its
     /// share, known at the budget's final node and taken by the first
-    /// [`Self::build`]. `ring` is the depth of the build's ring
+    /// [`Self::build`]; on one GPU B's slab, and its fp32 copy's, are the
+    /// final node's too, charged and touched past the resident rows
+    /// ([`Budget::heap_past`]), and taken by the same build. `ring` is the depth of the build's ring
     /// and of a pass's, `densities` the densities a pass is sized for at
     /// [`Self::jk_width`], each D with its J and K apart (a closed shell's
     /// one, an open shell's two spin factors; a pass of more runs at a
@@ -597,19 +606,30 @@ impl EriManager {
             }
         }
         // B's home: one slab on the host heap, at the unscreened bound,
-        // and its fp32 copy's beside it.
-        let b = budget.heap(d.n_col * q);
-        let b32 = fp32.then(|| RwLock::new(budget.heap(d.n_col * q)));
-        // The resident rows' part of the slab is the build's alone. A
-        // limit says which rows here; with none the final node does, by
-        // each GPU's grant, of the whole declared.
-        let given = match mem_per_gpu {
-            Some(_) => resident.iter().sum::<usize>(),
-            None => q,
+        // and its fp32 copy's beside it. On one GPU the build places the
+        // resident rows, the slabs' first, on the device, so the host never
+        // holds them: a limit says how many here, the final node by the
+        // GPU's grant, and each slab is charged and touched past them
+        // alone. On several the build lands every row on the host, and
+        // the first pass gives the resident rows' pages back: a limit's
+        // rows here, or all of B's of which the final node keeps the
+        // rows no GPU's remainder was granted.
+        let (b, b32) = if n_gpus == 1 {
+            let rows = (d.n_col, resident[GPU0]);
+            let b32 = fp32.then(|| RwLock::new(budget.heap_past(d.n_col * q, rows)));
+            (budget.heap_past(d.n_col * q, rows), b32)
+        } else {
+            let b = budget.heap(d.n_col * q);
+            let b32 = fp32.then(|| RwLock::new(budget.heap(d.n_col * q)));
+            let given = match mem_per_gpu {
+                Some(_) => resident.iter().sum::<usize>(),
+                None => q,
+            };
+            if d.n_col * given > 0 {
+                budget.give_back(row * given);
+            }
+            (b, b32)
         };
-        if d.n_col * given > 0 {
-            budget.give_back(row * given);
-        }
         EriManager {
             n_aux: q,
             n_col: d.n_col,
@@ -732,11 +752,12 @@ impl EriManager {
     /// read the new B, so [`Self::passes`] is zero again; on several GPUs
     /// the next pass fills the resident rows from it. The first build takes each
     /// GPU's granted remainder ([`Lease::remainder`]) as its resident
-    /// rows, when `[eri] mem_per_gpu` is unset. Every build reads from the
+    /// rows, when `[eri] mem_per_gpu` is unset, and on one GPU the slabs
+    /// the final node made ([`Lease::heap`]). Every build reads from the
     /// lease the resident rows' host bytes the budget gives back
-    /// ([`Lease::given_back`]): on one GPU it gives them back itself; on
-    /// several, where a pass gave them back, the slab's pages are taken
-    /// again here as the batches are written ("The host copy", on
+    /// ([`Lease::given_back`]): none on one GPU, whose host never held
+    /// them; on several, where a pass gave them back, the slab's pages are
+    /// taken again here as the batches are written ("The host copy", on
     /// [`EriManager`]).
     ///
     /// # Errors
@@ -746,7 +767,8 @@ impl EriManager {
     ///
     /// # Panics
     /// If the host bytes the budget gives back are not the resident rows'
-    /// bytes: the ledger and the manager disagree on what is resident, and
+    /// bytes on several GPUs, or not zero on one: the ledger and the
+    /// manager disagree on what is resident, and
     /// a pass would read rows nothing holds, or the host would keep rows
     /// the table counts as given back.
     #[debug_requires(
@@ -784,38 +806,38 @@ impl EriManager {
                 (st.resident, st.resident32) = granted.split_at(8 * rows * d.n_col);
             }
         }
+        // On one GPU the slabs the final node made, the resident rows'
+        // pages never touched: this manager's from its first build on.
+        if let Some(b) = scratch.heap::<f64>() {
+            *self.b.get_mut().unwrap_or_else(PoisonError::into_inner) = b;
+        }
+        if let (Some(b32), Some(made)) = (self.b32.as_mut(), scratch.heap::<f32>()) {
+            *b32.get_mut().unwrap_or_else(PoisonError::into_inner) = made;
+        }
         let given = scratch.given_back();
-        let rows_bytes = row * self.resident.iter().sum::<usize>();
+        let rows_bytes = match n_gpus {
+            1 => 0,
+            _ => row * self.resident.iter().sum::<usize>(),
+        };
         assert!(
             given == rows_bytes as u64,
             "the budget gives back {given} bytes of B's host copy, its resident rows {:?} of {} \
-             hold {rows_bytes}",
+             on {n_gpus} GPUs hold {rows_bytes}",
             self.resident,
             self.n_aux
         );
         self.gives_back = given > 0;
         // On one GPU its resident rows are placed on the device as they
-        // are fitted, and their part of the slab is never written: the
-        // slab is all of B only when they are none. On several, the slab
-        // is B's again from here, and pages a pass gave back are taken as
-        // they are written.
+        // are fitted, and their part of the slab is never written nor
+        // touched: the slab is all of B only when they are none. On
+        // several, the slab is B's again from here, and pages a pass gave
+        // back are taken as they are written.
         let filled = if n_gpus == 1 { self.resident[GPU0] } else { 0 };
         *self.on_host.get_mut() = filled == 0;
-        // Their pages of each slab, which the slab touched when it was
-        // made, go back here, where the budget gives them back: the slab
-        // keeps them only for the rows that stream ("The host copy", on
-        // [`EriManager`]).
-        if filled > 0 && self.gives_back {
-            let run = 0..d.n_col * filled;
-            let b = self.b.get_mut().unwrap_or_else(PoisonError::into_inner);
-            let mut given = b.give_back(run.clone());
-            if let Some(b32) = self.b32.as_mut() {
-                let b32 = b32.get_mut().unwrap_or_else(PoisonError::into_inner);
-                given += b32.give_back(run);
-            }
+        if filled > 0 {
             log::info!(
                 "step 'eri': {filled} of {} rows of B are resident, placed on the device by the \
-                 build; {given} bytes of its host copy given back",
+                 build; the host holds none of them",
                 self.n_aux
             );
         }

@@ -2,14 +2,15 @@
 //! call charges the ledger's counters and the step's row of the table, or
 //! records a scratch, remainder, give-back or lock row for the final node.
 
+use std::any::Any;
 use std::sync::atomic::Ordering;
 
 use contracts::{debug_requires, requires};
 use fb_core::{le, lt};
 
 use crate::budget::buffers::{DeviceBuf, HeapSlab, PinnedBuf, Plain};
-use crate::budget::ledger::{Column, Give, Ledger, Remainder, ScratchRow, locked};
-use crate::budget::raw::huge_pages;
+use crate::budget::ledger::{Column, Give, Ledger, Past, Remainder, ScratchRow, locked};
+use crate::budget::raw::{give_back, huge_pages};
 use crate::budget::{ALIGN, Kind, LockId};
 
 /// What a step's `mem_budget` allocates through.
@@ -91,20 +92,69 @@ impl Budget<'_> {
         if !self.ledger.charge(self.step, Column::Heap, size as u64) {
             return HeapSlab(Box::default());
         }
-        let mut slab = vec![T::default(); len].into_boxed_slice();
-        huge_pages(slab.as_mut_ptr().cast(), size);
-        let stride = (4096 / size_of::<T>().max(1)).max(1);
-        for i in (0..len).step_by(stride) {
-            let p: *mut T = &raw mut slab[i];
-            // SAFETY: `p` is element `i` of the slab, in range; the write
-            // is of the value already there, volatile so the page is
-            // really touched.
-            let value = unsafe { std::ptr::read(p) };
-            // SAFETY: as above.
-            unsafe { std::ptr::write_volatile(p, value) };
-        }
         self.ledger.allocations.fetch_add(1, Ordering::AcqRel);
-        HeapSlab(slab)
+        HeapSlab(touched(len, 0))
+    }
+
+    /// `len` elements of host heap whose first rows a device holds, so the
+    /// host never does: `rows` rows of `row` elements, and one more for
+    /// each unit the final node grants the step's remainder claims
+    /// ([`Budget::remainder`]), each unit a row. Only the rest is charged,
+    /// and only by the final node, which knows the grants: the step's heap
+    /// cell and the host's total are those bytes alone, held against the
+    /// host cap with the rest. The final node then makes the slab whole,
+    /// its addresses the rows' as for any slab, and touches the held part's
+    /// pages alone, as [`Budget::heap`] touches a slab's; the first rows'
+    /// pages are never touched, and given back should the allocator have
+    /// touched them. The step's first `run` takes it ([`Lease::heap`]);
+    /// what this returns is an empty slab to stand in for it until then.
+    /// A step whose rows are not a slab's first, or whose remainder's
+    /// units are not its rows, declares its slab with [`Budget::heap`].
+    ///
+    /// ```
+    /// use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger};
+    ///
+    /// let cap = |bytes| Cap { written: Some(bytes), used: bytes };
+    /// // The workspace's 128 MiB and three rows of a MiB.
+    /// let caps = Caps { device: vec![cap(131 << 20)], host: cap(1 << 30) };
+    /// let ledger = Ledger::new(caps, Backing::Host, vec![0], false);
+    /// let a = ledger.budget("a");
+    /// // Ten rows of 2^17 f64, one placed at the call and the rest claimed.
+    /// let row = 1 << 17;
+    /// a.remainder(0, 8 * row, 9);
+    /// assert!(a.heap_past::<f64>(10 * row, (row, 1)).is_empty());
+    /// ledger.finish(&["a"], &[vec![]]).unwrap();
+    /// // Three granted, four on the device: six rows held.
+    /// assert_eq!(ledger.heap_total(), 6 * 8 * row as u64);
+    /// let slab = ledger.lease("a").heap::<f64>().expect("made");
+    /// assert_eq!(slab.len(), 10 * row);
+    /// ```
+    ///
+    /// [`Lease::heap`]: crate::budget::Lease::heap
+    ///
+    /// # Panics
+    /// After the final node.
+    #[requires(
+        le!(len, isize::MAX as usize / size_of::<T>().max(1)),
+        "the slab's bytes fit an allocation"
+    )]
+    pub fn heap_past<T: Plain + Default>(
+        &self,
+        len: usize,
+        (row, rows): (usize, usize),
+    ) -> HeapSlab<T> {
+        self.ledger.assert_open(self.step);
+        locked(&self.ledger.pasts).push(Past {
+            step: self.step,
+            len,
+            size: size_of::<T>(),
+            row,
+            rows,
+            placed: 0,
+            make: made::<T>,
+            slab: None,
+        });
+        HeapSlab(Box::default())
     }
 
     /// Declare `bytes` of step scratch on `gpu`: memory the step needs
@@ -262,4 +312,36 @@ impl Budget<'_> {
         self.ledger.assert_open(self.step);
         locked(&self.ledger.locks).extend(locks.into_iter().map(|lock| (self.step, lock)));
     }
+}
+
+/// `len` zeroed elements, huge pages asked for and every page from
+/// element `from` on touched: zeroed memory is handed out lazily, so an
+/// untouched slab would "succeed" without existing and fail at first touch
+/// mid-run.
+fn touched<T: Copy + Default>(len: usize, from: usize) -> Box<[T]> {
+    let mut slab = vec![T::default(); len].into_boxed_slice();
+    let held = &mut slab[from..];
+    huge_pages(held.as_mut_ptr().cast(), size_of_val::<[T]>(held));
+    let stride = (4096 / size_of::<T>().max(1)).max(1);
+    for i in (from..len).step_by(stride) {
+        let p: *mut T = &raw mut slab[i];
+        // SAFETY: `p` is element `i` of the slab, in range; the write
+        // is of the value already there, volatile so the page is
+        // really touched.
+        let value = unsafe { std::ptr::read(p) };
+        // SAFETY: as above.
+        unsafe { std::ptr::write_volatile(p, value) };
+    }
+    slab
+}
+
+/// [`Budget::heap_past`]'s slab, made by the final node: `len` elements,
+/// the first `placed` neither touched nor kept.
+fn made<T: Plain + Default>(len: usize, placed: usize) -> Box<dyn Any + Send> {
+    let mut slab = touched::<T>(len, placed);
+    let first = &mut slab[..placed];
+    // SAFETY: the slab's own leading elements, live, anonymous heap memory
+    // nothing else reaches yet, and `T: Plain` holds zeros.
+    unsafe { give_back(first.as_mut_ptr().cast(), size_of_val::<[T]>(first)) };
+    Box::new(HeapSlab(slab))
 }

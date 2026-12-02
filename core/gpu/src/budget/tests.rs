@@ -767,3 +767,70 @@ fn a_remainder_split_in_two_precisions_is_charged_and_given_back_once() {
     let (message, _) = panic_at(|| drop(buf.split_at::<f64, f32>(6)));
     assert!(message.contains("each part starts aligned"), "{message}");
 }
+
+/// A slab whose first rows a device holds is charged the rest alone, by
+/// the final node: rows placed at the call, rows granted by the step's
+/// remainder, both, and none. A host cap that holds the rest to the byte
+/// accepts the plan, a byte under refuses it, and a dry budget's heap is
+/// the allocating one's. The slab is whole, its held rows written and
+/// read, and a second take finds none.
+#[test]
+fn a_slab_past_its_placed_rows_is_charged_the_rest_by_the_final_node() {
+    const ROW: usize = 1 << 14;
+    let workspace = crate::device::HANDLE_WORKSPACE_BYTES as u64;
+    let row = 8 * ROW as u64;
+    // Ten rows of f64 and their f32 copy, `fixed` placed at the call and
+    // `units` granted of a claim for the rest.
+    let plan = |backing: Backing, fixed: usize, units: u64, host: u64| {
+        let ledger = Ledger::new(
+            Caps {
+                device: vec![cap(workspace + units * 12 * ROW as u64)],
+                host: cap(host),
+            },
+            backing,
+            vec![0],
+            false,
+        );
+        let a = ledger.budget("a");
+        a.remainder(0, 12 * ROW, 10 - fixed);
+        let _ = a.heap_past::<f64>(10 * ROW, (ROW, fixed));
+        let _ = a.heap_past::<f32>(10 * ROW, (ROW, fixed));
+        let status = ledger.finish(&["a"], &[vec![]]);
+        (ledger, status)
+    };
+    for (fixed, units) in [(0, 0), (0, 4), (3, 0), (3, 4), (3, 7), (10, 0)] {
+        let held = (10 - fixed as u64 - units) * row * 3 / 2;
+        let (ledger, status) = plan(Backing::Host, fixed, units, ROOMY);
+        status.unwrap();
+        assert_eq!(ledger.heap_total(), held, "{fixed} placed, {units} granted");
+        let placed = fixed as u64 + units;
+        assert!(
+            ledger.table().contains(&format!(
+                "heap of a: {} bytes, {}, held of a slab of {}, its first {placed} rows on a \
+                 device",
+                held * 2 / 3,
+                bytes(held * 2 / 3),
+                10 * row
+            )),
+            "{}",
+            ledger.table()
+        );
+        let lease = ledger.lease("a");
+        let mut wide = lease.heap::<f64>().expect("made");
+        let narrow = lease.heap::<f32>().expect("made");
+        assert!(lease.heap::<f64>().is_none(), "taken once");
+        assert_eq!((wide.len(), narrow.len()), (10 * ROW, 10 * ROW));
+        let first = placed as usize * ROW;
+        wide[first..].fill(1.0);
+        assert!(wide[first..].iter().all(|&v| v == 1.0));
+        assert!(narrow[first..].iter().all(|&v| v == 0.0));
+        drop(lease);
+        let (dry, status) = plan(Backing::Dry, fixed, units, ROOMY);
+        status.unwrap();
+        assert_eq!(dry.heap_total(), held, "the dry budget's heap");
+        assert!(plan(Backing::Dry, fixed, units, held).1.is_ok());
+        if held > 0 {
+            assert!(plan(Backing::Dry, fixed, units, held - 1).1.is_err());
+        }
+    }
+}

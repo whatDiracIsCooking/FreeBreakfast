@@ -14,7 +14,8 @@ impl Ledger {
     /// granted where a step claimed one, the totals against
     /// the caps, the totals once the runs have given back what they
     /// declared (and below, per declaring step, the bytes and how many of
-    /// them are given back, and why the rest are kept), each cap as written beside the value used; below the state, whether
+    /// them are given back, and why the rest are kept; per slab whose first
+    /// rows a device holds, the bytes held and the rows placed), each cap as written beside the value used; below the state, whether
     /// the caps and the solvers' work buffers were read from the cards
     /// ([`Backing::reads_cards`](crate::budget::Backing::reads_cards)). Rows in
     /// step-name order, so the text is the same every run.
@@ -233,6 +234,22 @@ impl Ledger {
                             why.join(", ")
                         )
                     }
+                );
+            }
+        }
+        if sealed {
+            for p in locked(&self.pasts).iter() {
+                let (whole, held) = (
+                    (p.len * p.size) as u64,
+                    ((p.len - p.placed) * p.size) as u64,
+                );
+                let _ = writeln!(
+                    out,
+                    "heap of {}: {held} bytes, {}, held of a slab of {whole}, its first {} rows \
+                     on a device",
+                    p.step,
+                    bytes(held),
+                    p.placed / p.row.max(1)
                 );
             }
         }

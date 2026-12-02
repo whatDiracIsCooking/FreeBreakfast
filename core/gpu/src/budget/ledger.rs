@@ -7,6 +7,7 @@ mod handle;
 mod table;
 
 pub use handle::Budget;
+use std::any::Any;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -15,7 +16,7 @@ use fb_core::eq;
 use fb_core::error_handling::{Error, Status};
 use fb_core::pack::{self, Packed, Region};
 
-use crate::budget::buffers::{DeviceBuf, Plain};
+use crate::budget::buffers::{DeviceBuf, HeapSlab, Plain};
 use crate::budget::lease::{Lease, LeaseRegion};
 use crate::budget::raw::{Mem, RawBuf};
 use crate::budget::{Backing, Caps, Kind, LockId};
@@ -69,6 +70,24 @@ struct Give {
     given: u64,
 }
 
+/// A heap slab whose first rows a device holds ([`Budget::heap_past`]):
+/// the rows placed, decided by the final node, and the slab it made.
+pub(crate) struct Past {
+    pub(crate) step: &'static str,
+    /// The slab's elements, an element's bytes, a row's elements and the
+    /// rows placed at the call.
+    pub(crate) len: usize,
+    pub(crate) size: usize,
+    pub(crate) row: usize,
+    pub(crate) rows: usize,
+    /// The leading elements a device holds: none before the final node.
+    pub(crate) placed: usize,
+    pub(crate) make: fn(usize, usize) -> Box<dyn Any + Send>,
+    /// The slab, on an accepted plan that allocates, until the step's
+    /// lease takes it.
+    pub(crate) slab: Option<Box<dyn Any + Send>>,
+}
+
 /// One packed slab: a gpu and kind's scratch.
 struct Slab {
     gpu: usize,
@@ -116,6 +135,7 @@ pub struct Ledger {
     workspaces: Mutex<Vec<Option<DeviceBuf<u8>>>>,
     remainders: Mutex<Vec<Remainder>>,
     gives: Mutex<Vec<Give>>,
+    pasts: Mutex<Vec<Past>>,
     /// The steps holding a lease now.
     pub(crate) leased: Mutex<Vec<String>>,
     /// The last execute's peak heap growth, `u64::MAX` before one was
@@ -158,6 +178,7 @@ impl Ledger {
             workspaces: Mutex::new(Vec::new()),
             remainders: Mutex::new(Vec::new()),
             gives: Mutex::new(Vec::new()),
+            pasts: Mutex::new(Vec::new()),
             leased: Mutex::new(Vec::new()),
             heap_growth: AtomicU64::new(u64::MAX),
         }
@@ -354,6 +375,17 @@ impl Ledger {
         Some(DeviceBuf::new(Some(raw), len))
     }
 
+    /// `step`'s next slab of `T` the final node made
+    /// ([`Budget::heap_past`]), in the order declared, moved out for its
+    /// `Output` to own: [`Lease::heap`]'s body.
+    pub(crate) fn take_heap<T: Plain>(&self, step: &str) -> Option<HeapSlab<T>> {
+        let mut pasts = locked(&self.pasts);
+        let past = pasts
+            .iter_mut()
+            .find(|p| p.step == step && p.slab.as_ref().is_some_and(|s| s.is::<HeapSlab<T>>()))?;
+        past.slab.take()?.downcast().ok().map(|slab| *slab)
+    }
+
     /// What `step`'s heap row holds less what it already declared it gives
     /// back: the most a further [`Budget::give_back`] may declare.
     fn heap_kept(&self, step: &str) -> u64 {
@@ -436,10 +468,12 @@ impl Ledger {
     /// and the handle workspace to its counter and makes the same check,
     /// grants each gpu's claimed remainder ([`Budget::remainder`]) from
     /// what its device cap then leaves, in whole units and never past the
-    /// cap, decides which declared heap bytes a run gives back
-    /// ([`Budget::give_back`]), holds the host total with the packed pinned scratch against
-    /// the host cap, and then either refuses the plan or allocates the
-    /// slabs, each gpu's workspace and each remainder granted, and logs
+    /// cap, charges each slab whose first rows a device holds the rest of
+    /// it, by those grants ([`Budget::heap_past`]), decides which declared
+    /// heap bytes a run gives back ([`Budget::give_back`]), holds the host
+    /// total with the packed pinned scratch against the host cap, and then
+    /// either refuses the plan or allocates the slabs, each gpu's
+    /// workspace, each remainder granted and each such heap slab, and logs
     /// the table at `info`.
     ///
     /// # Errors
@@ -516,6 +550,27 @@ impl Ledger {
                 self.device[gpu].fetch_add(claim.granted * claim.unit, Ordering::AcqRel);
             }
         }
+        // A slab whose first rows a device holds is charged the rest, by
+        // the grants just made.
+        let held: Vec<(&'static str, u64)> = {
+            let claims = locked(&self.remainders);
+            let mut pasts = locked(&self.pasts);
+            pasts
+                .iter_mut()
+                .map(|p| {
+                    let units: u64 = (claims.iter().filter(|r| r.step == p.step))
+                        .map(|r| r.granted)
+                        .sum();
+                    let rows = (p.rows as u64).saturating_add(units);
+                    let placed = (p.row as u64).saturating_mul(rows).min(p.len as u64);
+                    p.placed = placed as usize;
+                    (p.step, ((p.len - p.placed) * p.size) as u64)
+                })
+                .collect()
+        };
+        for (step, bytes) in held {
+            self.charge(step, Column::Heap, bytes);
+        }
         if self.host_total() > self.caps.host.used {
             self.over.store(true, Ordering::Release);
         }
@@ -558,6 +613,10 @@ impl Ledger {
                     let raw = self.take(self.mem(gpu, Kind::Device), WORKSPACE as usize);
                     DeviceBuf::new(Some(raw), WORKSPACE as usize)
                 }));
+            }
+            for past in locked(&self.pasts).iter_mut() {
+                past.slab = Some((past.make)(past.len, past.placed));
+                self.allocations.fetch_add(1, Ordering::AcqRel);
             }
             for claim in locked(&self.remainders).iter_mut() {
                 // Fits: `Budget::remainder` held `most` units to an

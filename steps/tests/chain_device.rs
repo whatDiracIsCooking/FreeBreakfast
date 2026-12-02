@@ -383,9 +383,8 @@ fn the_worker_count_does_not_move_waters_energy() {
 /// run left, converges to its energy again, and allocates nothing: the
 /// ledger's count is unchanged, exactly. B is built again, so the passes
 /// are counted again: the replay's equal its iterations, exactly. With no
-/// key every row of water's B is resident, so the first pass gave the
-/// host copy back; the replay builds B into the same slab, and its first
-/// pass gives it back again.
+/// key every row of water's B is resident, so the build placed it on the
+/// card and the host never held it; the replay's build places it again.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_replay_gives_waters_energy_and_allocates_nothing() {
@@ -396,8 +395,8 @@ fn a_replay_gives_waters_energy_and_allocates_nothing() {
         let eri = run.plan.output(EriStep);
         assert_eq!(eri.resident_rows(), [eri.n_aux()], "every row resident");
         assert!(
-            run.plan.bus().ledger().given_back("eri") > 0 && eri.b().is_none(),
-            "the host copy is given back"
+            run.plan.bus().ledger().given_back("eri") == 0 && eri.b().is_none(),
+            "the host never held B"
         );
     }
     run.replay().expect("the replay runs");

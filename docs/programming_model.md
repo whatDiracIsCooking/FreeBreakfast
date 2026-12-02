@@ -380,12 +380,14 @@ beside the code, on the items' rustdoc pages, each with its figures
   on the host in gpu0's pinned staging, and that one host end uploaded to
   gpu0 or to every GPU, the tier 4 stand-in.
 - **B is built over pairs and contracted over aux functions.** B's home
-  is the host heap, and the resident rows' pages of it are given back,
-  all of it when every GPU holds its whole share: on one GPU by the
-  build, which places those rows on the device and never writes them on
-  the host, on several by the pass that fills them from the host; the
-  plan's decision, printed in the budget table, and a replay builds into
-  the same slab ([`memory.md`](memory.md), "Heap given back"). No step
+  is the host heap, for the rows that stream: on one GPU the build
+  places the resident rows on the device, and the host never holds or
+  touches them, its slab charged past them by the budget's final node
+  ([`memory.md`](memory.md), "Heap past the placed rows"); on several
+  the pass that fills them from the host gives their pages back, all of
+  B's when every GPU holds its whole share ([`memory.md`](memory.md),
+  "Heap given back"). Either is the plan's decision, printed in the
+  budget table, and a replay builds into the same slab. No step
   reads the host B after a pass. `eri` builds it a batch of pair columns at a
   time, each GPU its own contiguous columns of every row; a J/K pass
   contracts it a batch of rows at a time, each GPU its own fixed share.
@@ -659,7 +661,7 @@ documents.
 | Word | Means |
 |---|---|
 | **aux basis** | The basis density fitting expands in, `[eri] aux_basis`, whose functions P index the metric (P\|Q) and B's rows: the aux functions, shells and primitives. Its partner is the **orbital basis**, `[basis] name`, whose functions are the AOs. "Fitted" is said of B and "the fit" of the solve, never of the basis |
-| **B** | The fitted three-centre tensor B<sub>μν</sub><sup>P</sup>, built on the host heap; its rows that stream held there for the calculation, the resident rows' given back |
+| **B** | The fitted three-centre tensor B<sub>μν</sub><sup>P</sup>, built on the host heap; its rows that stream held there for the calculation, the resident rows never held there on one GPU and given back on several |
 | **pair column** | One orbital shell-pair function index μν of B, in spherical functions. Not used bare |
 | **pair batch** | A run of pair columns, the unit the build of B works in |
 | **aux batch** | A run of aux functions P, the unit a J/K pass works in |
