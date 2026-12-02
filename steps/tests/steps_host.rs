@@ -13,7 +13,8 @@
 //! alone, refusing an open shell, and the `one_electron_hessian` step the
 //! same, `calculation = "gradient"`'s plan, its
 //! scratch and its refusals (an open shell, an unknown `[gradient]` key,
-//! an ERI buffer that holds no gradient batch, when budgeted),
+//! an ERI buffer that holds no gradient batch, when budgeted, a g orbital
+//! shell or an aux shell past i, for the gradient and the Hessian alike),
 //! `calculation = "hessian"`'s plan, its scratch, its heap and its
 //! refusals, `[hessian] terms` turning on the gradient's,
 //! and the four host steps passing it: each builds its triangle in
@@ -687,6 +688,56 @@ fn a_gradient_buffer_with_no_one_shell_batch_is_refused_when_budgeted() {
         ),
     );
     fb_steps::run(config.unwrap(), Backing::Dry).expect("the SCF's plan at the same [eri]");
+}
+
+/// A gradient or a Hessian over a basis past the derivative kernels'
+/// momenta, refused by the dry plan before anything runs, `Unsupported`
+/// naming the momentum: ZnH2 in cc-pVTZ, whose Zn has a g shell, over
+/// def2-universal-JKFIT; and in cc-pVDZ, through f, over
+/// `def2-universal-jkfit-l8.json`, whose Zn has an aux shell of l = 8. The
+/// energy's plan over either is accepted: its kernels reach g and l = 8.
+#[test]
+fn a_derivative_past_its_kernels_momenta_is_refused_when_planned() {
+    let l8 = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data/def2-universal-jkfit-l8.json")
+        .display()
+        .to_string();
+    for (basis, aux, why) in [
+        (
+            "cc-pvtz",
+            "def2-universal-jkfit".to_owned(),
+            "orbital shells up to l = 3, and the basis has one of l = 4",
+        ),
+        (
+            "cc-pvdz",
+            l8,
+            "aux shells up to l = 6, and the aux basis has one of l = 8",
+        ),
+    ] {
+        let body = format!(
+            "[molecule]\nxyz = \"@data/znh2.xyz\"\n[basis]\nname = \"{basis}\"\n\
+             [eri]\naux_basis = \"{aux}\"\n"
+        );
+        for calculation in ["gradient", "hessian"] {
+            let (_, config) = read_config(
+                &format!("znh2_{basis}_{calculation}.toml"),
+                &format!("calculation = \"{calculation}\"\n{body}"),
+            );
+            let Err(error) = fb_steps::run(config.unwrap(), Backing::Dry) else {
+                panic!("{basis}: a {calculation} plan past the derivative kernels");
+            };
+            assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+            assert!(
+                error.to_string().contains(why),
+                "{basis}, {calculation}: {error}"
+            );
+        }
+        let (_, config) = read_config(
+            &format!("znh2_{basis}_rhf.toml"),
+            &format!("calculation = \"rhf\"\n{body}"),
+        );
+        fb_steps::run(config.unwrap(), Backing::Dry).expect("the energy's plan");
+    }
 }
 
 /// The localization's scratch at `n` AOs, `n_atom` atoms and blocks of

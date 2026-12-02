@@ -267,6 +267,19 @@ sync, and an owned buffer is never freed.
     the classes' order on all four queues. `GPU_MAX_HW_QUEUES` in the
     environment lowers the queue count. An explicit cap takes no
     margin, so its user leaves the room.
+  - **g orbitals with an aux shell of l = 8 pass the floor on CUDA, a
+    known limit of such runs.** The energy's `ssperi3` reaches `(gg|8)`,
+    and its frames grow with the class: nvcc `-O3` for sm_86 gives
+    7,888 bytes a lane at `<3, 3, 6>`, 11,136 at `<3, 4, 6>`, 15,648 at
+    `<4, 4, 6>` and 19,144 at `<4, 4, 8>` (7,032 of them spills), and
+    sm_90 about the same (18,872 at `<4, 4, 8>`). One allocation sized
+    for `<4, 4, 8>` is about 2.0 GB on an RTX 3080 (104,448 resident
+    lanes), 2.5 GB on an A6000 (129,024) and 5.1 GB on an H100 or GH200
+    (270,336): past the 2 GiB floor on every one of them but where 5%
+    of the card is larger. A run whose aux set stops at i (every carried
+    set does) holds `<4, 4, 6>`'s 15,648 bytes, about 1.6 GB on a 3080.
+    Nothing here makes room for it; such a run lowers its device cap by
+    the figure above. On HIP the g classes' stack is not measured.
   - **When the room is not there** the run fails with an out-of-memory
     error at the eri build's first launches, before the first SCF
     iteration. Lower the device cap, or `[eri] mem_per_gpu`, by what

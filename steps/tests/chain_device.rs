@@ -564,3 +564,57 @@ fn a_bar_under_the_floor_switches_at_the_cap() {
     let (fp32, cap) = mixed_against_fp64(BENZENE.0, 1e-8);
     assert_eq!(fp32, cap, "the switch after the cap's fp32 turn");
 }
+
+/// ZnH2's DF-RHF energy in cc-pVTZ, whose Zn has a g shell, over
+/// `tests/data/def2-universal-jkfit-l8.json`, def2-universal-JKFIT with one
+/// shell more at each of l = 7 and l = 8 on Zn, read by path: every
+/// three-center class up to `(gg|8)` and every record bound up to `(g, g)`
+/// launch, and the metric is formed on the host through `(8|8)`. Against
+/// PySCF's DF-RHF over the same documents
+/// (`tests/data/znh2_g_reference.py`, which writes the aux set and
+/// `znh2_g.json`) at [`common::ENERGY_BAR`], the loop's own convergence.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn znh2s_g_orbital_energy_matches_pyscf() {
+    let reference: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(common::data("znh2_g.json")).unwrap())
+            .unwrap();
+    let case = &reference["case"];
+    let text = format!(
+        "[molecule]\nxyz = \"znh2.xyz\"\n[basis]\nname = \"{}\"\n[eri]\naux_basis = \"{}\"\n",
+        case["basis"].as_str().unwrap(),
+        common::data(case["aux_basis"].as_str().unwrap()).display()
+    );
+    let mut config = Config::parse(&text, &common::geometry("")).unwrap();
+    config.output = None;
+    config.scf.get_or_insert_with(Default::default);
+    let run = converged(config);
+    let dims = &run.plan.bus().shared().dims;
+    let n_aux = dims.eri.n_aux;
+    assert_eq!(
+        (dims.n_ao, n_aux),
+        (
+            case["nao"].as_u64().unwrap() as usize,
+            case["naux"].as_u64().unwrap() as usize
+        ),
+        "PySCF's functions"
+    );
+    assert_eq!(
+        (
+            dims.eri.classes.iter().map(|c| c.lb).max(),
+            dims.eri.aux_shells_of_l.len()
+        ),
+        (Some(4), 9),
+        "g orbitals and an aux shell of l = 8"
+    );
+    let (e, iterations) = energy(&run);
+    let pyscf = case["energy"].as_f64().unwrap();
+    println!(
+        "znh2: E = {e:.12} in {iterations} iterations, PySCF {pyscf:.12}, |E - PySCF| = {:.1e}",
+        (e - pyscf).abs()
+    );
+    assert!(
+        (e - pyscf).abs() < common::ENERGY_BAR,
+        "{e} against PySCF's {pyscf}"
+    );
+}

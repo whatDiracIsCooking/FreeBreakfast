@@ -118,8 +118,9 @@ The device holds L and Wᴷ (naux² each), d, D and C whole; a batch of r
 rows takes r (2 nao² + nao nocc + 2 nocc²) doubles, plus its cells. The
 host holds, besides the SCF's B, the fitted occupied pairs,
 `naux × nocc²`. The `ssgeri3` ladder is orbital shells through f and aux
-shells through i, and a batch's r nao² must fit the kernels' 32-bit
-index.
+shells through i, below the energy's g and l = 8, so a basis past it is
+refused before the SCF (`EriManager::derivatives_reach`), and a batch's
+r nao² must fit the kernels' 32-bit index.
 
 ### Which centre is derived
 

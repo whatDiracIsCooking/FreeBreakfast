@@ -58,11 +58,13 @@ in 101 functions over H2O. Each element's shells are general contractions, one
 per angular momentum, of up to 22 primitives (40 on the 3d metals), and no
 shell passes g.
 
-**No set here passes i, the DF kernels' ceiling.** `(P|Q)` and `(mn|P)`
-carry aux shells through **i** (`kMetricMaxMomentum`,
-`kThreeCenterAuxMaxMomentum` — the aux ladder is a separate, higher knob from
-the orbital `kMaxAngularMomentum`, because a fitting set is expected to run
-past the set it fits). The JKFIT cc sets and `cc-pVDZ-acCD` stop at g;
+**No set here passes i, the DF derivatives' ceiling.** The energy's
+`(mn|P)` carries aux shells through l = 8 (`FB_THREE_CENTER_AUX_MAX_MOMENTUM`)
+and its metric, on the host, through l = 10; the gradient's and the
+Hessian's through **i** (`FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`).
+The aux ladder is a separate, higher knob from the orbital
+`kMaxAngularMomentum` (g), because a fitting set is expected to run past the
+set it fits. The JKFIT cc sets and `cc-pVDZ-acCD` stop at g;
 `def2-universal-JKFIT` and the acCD-6-6 sets reach h and i by name, beside
 the C++ tree's hand-built `cpp-final:test/gtest/data/df_high_aux/`.
 
@@ -175,7 +177,7 @@ iterations, drifting toward PySCF's -77.8731835362.
 Lehtola's automatic acCD with SVD contraction (JCTC 17, 6886 (2021) and 19,
 6242 (2023)), run by `tools/atomic_cd/aux_set.py` at its default thresholds
 (1e-7 Cholesky, 1e-5 contraction) over this tree's cc-pVDZ, not PySCF's.
-`--max-l 4` keeps it within the C++ kernels' g; that binds only on Sc–Zn,
+`--max-l 4` kept it within the C++ kernels' g; that binds only on Sc–Zn,
 where cc-pVDZ has f and the uncapped set would reach l = 6.
 `tools/atomic_cd/README.md` has the method and what the cap costs. The
 settings and PySCF version are in the file's `revision_description`.
@@ -185,7 +187,7 @@ settings and PySCF version are in the file's `revision_description`.
 Seven more generated sets, one per orbital set this tree carries but the
 minimal two and the two smallest Pople ones, all at one setting: Cholesky
 and contraction thresholds both 1e-6 (the `6-6`), and `--max-l 6`, the
-kernels' i.
+derivative kernels' i.
 
 | Orbital set | acCD-6-6 on C | its JKFIT on C | CO dE, acCD-6-6 | CO dE, JKFIT |
 |---|---|---|---|---|

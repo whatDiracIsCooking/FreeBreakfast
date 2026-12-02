@@ -9,7 +9,7 @@ them against the atom's own orbital products (Lehtola, JCTC 19, 6242
 (2023)). The raw
 two-electron integrals come from PySCF (``mol.intor``) rather than a
 hand-rolled GPU kernel, which lets this package work at arbitrary angular
-momentum -- past the f ceiling (``kMaxAngularMomentum``) of the GPU engines.
+momentum -- past the g ceiling (``kMaxAngularMomentum``) of the GPU engines.
 There is no C++ counterpart to aCD/acCD in this tree. The C++ density fitting
 (``cpp-final:src/integrals/eri/density_fitting``) fits over a ready-made auxiliary
 basis (``data/aux_basis/``) and does not generate one.
