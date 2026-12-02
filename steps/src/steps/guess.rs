@@ -3,19 +3,32 @@
 //! host into the step's pinned staging, and uploaded to gpu0. A host step:
 //! no library, no lock.
 //!
+//! **From orbitals** (`[guess] type = "orbitals"`, `docs/step_files.md`,
+//! "The guess's paths") it is a gpu0 step instead, under gpu0's lock: C is
+//! read from `input`'s `orbitals.npy`, an earlier run's SCF orbitals, into
+//! the same staging, uploaded to its device scratch, and D formed from it
+//! there by the SCF's own routine at this config's occupations,
+//! [`closed_density`] or, for an open shell, [`spin_densities`] in the
+//! SCF's open-shell tenants. The `Output` is the same spinless D on gpu0,
+//! which the SCF factors on its first pass as it does SAD's. Setup refuses
+//! it with no `input`, and with `orbitals.npy` missing or not square.
+//!
 //! Its file is `guess.npy`, D square, `n_ao × n_ao` float64
 //! (`docs/step_files.md`, "Files"), written at the step's end from its host
-//! copy when the step writes. A load (`[guess] load = true`) reads it into
+//! copy when the step writes (from orbitals, D downloaded into it first).
+//! A load (`[guess] load = true`) reads it into
 //! that copy and the staging the SAD density would fill, so the upload is
 //! the one a run makes; a loaded step writes the bytes it read.
 
-use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_io::sad::builtin_sad_density;
 use fb_sad::SadStampLookup;
 
-use crate::bus::{Dims, MainBus, Shared};
+use crate::bus::{Dims, GuessType, MainBus, Shared};
+use crate::steps::roothaan::closed_density;
+use crate::steps::scf_open::{Open, OpenSpans, spin_densities};
 use crate::steps::{Files, GPU0, host_copy, read_file, staging, upload, write_file};
 
 /// The step.
@@ -47,6 +60,122 @@ impl GuessOutput {
 /// The file's name.
 const FILE: &str = "guess.npy";
 
+/// The SCF's file the orbitals path reads: C, `n_ao × n_ao`, the SCF
+/// step's `orbitals.npy` (`docs/step_files.md`, "Files").
+const ORBITALS: &str = "orbitals.npy";
+
+/// Whether the guess is formed from `input`'s orbitals, `[guess] type =
+/// "orbitals"`.
+fn from_orbitals(shared: &Shared) -> bool {
+    let guess = shared.config.guess.as_ref();
+    guess.and_then(|g| g.r#type) == Some(GuessType::Orbitals)
+}
+
+/// The orbitals path's tenants, one layout for `mem_budget`'s declaration
+/// and `run`'s carving: C's pinned source and its device copy, D's pinned
+/// host end when the step keeps a host copy (`with_host`), and an open
+/// shell's tenants of the SCF's layout, of which [`spin_densities`] reads
+/// its spin densities' two.
+struct OrbitalsLayout {
+    h_c: Span<f64>,
+    h_d: Option<Span<f64>>,
+    c: Span<f64>,
+    open: Option<OpenSpans>,
+    device_bytes: usize,
+    pinned_bytes: usize,
+}
+
+/// [`OrbitalsLayout`] at `dims`.
+fn orbitals_layout(dims: &Dims, with_host: bool) -> OrbitalsLayout {
+    let n2 = dims.n_ao * dims.n_ao;
+    let (mut dev, mut pin) = (Layout::new(), Layout::new());
+    let (h_c, c) = (pin.span(n2), dev.span(n2));
+    let h_d = with_host.then(|| pin.span(n2));
+    let open = (dims.n_alpha > dims.n_beta).then(|| {
+        let h_identity = pin.span(n2);
+        OpenSpans::new(&mut dev, h_identity, dims.n_ao, dims.n_alpha - dims.n_beta)
+    });
+    OrbitalsLayout {
+        h_c,
+        h_d,
+        c,
+        open,
+        device_bytes: dev.bytes(),
+        pinned_bytes: pin.bytes(),
+    }
+}
+
+/// Setup's refusals of `[guess] type = "orbitals"`, each `InvalidConfig`
+/// naming the table and its key: no `input`, `orbitals.npy` missing from
+/// it, and an array not `n × n`, read from its header alone.
+///
+/// # Errors
+/// Those refusals.
+fn check_orbitals(shared: &Shared, n: usize) -> Result<()> {
+    let refused = |why: String| Error::config(format!("[guess] type = \"orbitals\": {why}"));
+    let Some(input) = &shared.config.input else {
+        return Err(refused(format!(
+            "no input is set, the directory {ORBITALS} is read from"
+        )));
+    };
+    let path = input.join(ORBITALS);
+    if !path.is_file() {
+        return Err(refused(format!("'{}' is missing", path.display())));
+    }
+    let shape = fb_io::npy::read_npy_shape(&path).map_err(|e| refused(e.message))?;
+    if shape != [n, n] {
+        return Err(refused(format!(
+            "'{}' has shape {shape:?}, not [{n}, {n}]",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+/// D from `input`'s orbitals into `out` on gpu0 (`docs/step_files.md`,
+/// "The guess's paths"): C read into its pinned source and uploaded, D
+/// formed by the SCF's routine at the config's occupations, and with a
+/// host copy D downloaded into it, read after the step's last enqueue.
+///
+/// # Errors
+/// The read's, an enqueue's or the sync's failure.
+fn orbitals_density(
+    out: &mut GuessOutput,
+    shared: &Shared,
+    held: &mut Held<'_>,
+    scratch: &Lease<'_>,
+) -> Status {
+    let dims = &shared.dims;
+    let n = dims.n_ao;
+    let l = orbitals_layout(dims, out.d_host.is_some());
+    let mut h_c = scratch.pinned(GPU0, l.h_c);
+    read_file::<GuessStep>(shared, ORBITALS, &[n, n], &mut h_c)?;
+    let mut c = scratch.device(GPU0, l.c);
+    let gpu = held.gpu(GPU0);
+    // C's copy is dropped: its host end is a tenant of the lease, and D's
+    // product after it is on the same stream.
+    drop(gpu.stream().upload(&mut c, h_c)?);
+    match l.open {
+        Some(spans) => {
+            let mut o = Open::carve(gpu, scratch, spans, n)?;
+            let occ = (dims.n_alpha, dims.n_beta);
+            spin_densities(gpu, n, occ, &c, &mut o, &mut out.d)
+        }
+        None => closed_density(gpu, n, dims.n_beta, &c, &mut out.d),
+    }?;
+    let (Some(host), Some(h_d)) = (out.d_host.as_mut(), l.h_d) else {
+        return Ok(());
+    };
+    let read = gpu.stream().download(scratch.pinned(GPU0, h_d), &out.d)?;
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a guess formed from orbitals reads its D on the host for guess.npy after the step's last enqueue (docs/gpu_layer.md, \"The runtime\")"
+    )]
+    let h_d = read.sync()?;
+    host.copy_from_slice(&h_d[..n * n]);
+    Ok(())
+}
+
 /// The SAD density of the run's molecule, on the host, into `density`. A
 /// stamp is taken only for a basis resolved by name.
 fn sad_density(shared: &Shared, density: &mut [f64]) -> Status {
@@ -70,22 +199,43 @@ impl Step<MainBus> for GuessStep {
 
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<GuessOutput> {
         let n = shared.dims.n_ao;
-        budget.scratch(GPU0, Kind::Pinned, staging(n * n).0.bytes());
+        let d_host = host_copy::<Self>(shared, budget, n * n);
+        if from_orbitals(shared) {
+            check_orbitals(shared, n)?;
+            let l = orbitals_layout(&shared.dims, d_host.is_some());
+            budget.scratch(GPU0, Kind::Device, l.device_bytes);
+            budget.scratch(GPU0, Kind::Pinned, l.pinned_bytes);
+            budget.locks([LockId::Gpu(GPU0)]);
+        } else {
+            budget.scratch(GPU0, Kind::Pinned, staging(n * n).0.bytes());
+        }
         Ok(GuessOutput {
             d: budget.device(GPU0, n * n),
-            d_host: host_copy::<Self>(shared, budget, n * n),
+            d_host,
         })
     }
 
     fn run(
         out: &mut GuessOutput,
         view: &View<'_, MainBus, Self>,
-        _: &mut Held<'_>,
+        held: &mut Held<'_>,
         streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
         let n = shared.dims.n_ao;
+        if from_orbitals(shared) {
+            if streams.gpus().is_empty() {
+                return Err(Error::config(
+                    "[guess] type = \"orbitals\" forms D on a device",
+                ));
+            }
+            orbitals_density(out, shared, held, scratch)?;
+            return match out.d_host() {
+                Some(d) => write_file::<Self>(shared, FILE, &[n, n], d),
+                None => Ok(()),
+            };
+        }
         let mut staged = scratch.pinned(GPU0, staging(n * n).1);
         if shared.loads(Self::NAME) {
             read_file::<Self>(shared, FILE, &[n, n], &mut staged)?;

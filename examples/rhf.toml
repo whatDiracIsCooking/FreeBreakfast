@@ -20,7 +20,7 @@ load = false
 write = false
 
 [guess]
-type = "sad"           # the default; or load = true alone, the input's guess.npy read back
+type = "sad"           # the default; "orbitals" seeds the SCF from the input's orbitals.npy; or load = true alone, the input's guess.npy read back
 
 [eri]                  # required by "rhf": aux_basis has no default
 aux_basis = "cc-pvdz-jkfit"   # a compiled-in aux basis, or a BSE JSON path

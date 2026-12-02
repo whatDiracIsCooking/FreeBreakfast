@@ -9,7 +9,7 @@
 mod common;
 
 use fb_core::error_handling::ErrorKind;
-use fb_core_gpu::budget::Backing;
+use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, GuessStep, run};
 
@@ -101,4 +101,62 @@ fn a_load_beside_type_and_a_from_key_are_config_errors() {
         "{}",
         error.message
     );
+}
+
+/// `[guess] type = "orbitals"` at setup, under a dry budget: with no
+/// `input`, with `orbitals.npy` missing from it, and with one a row longer
+/// than `n_ao × n_ao`, each a config error naming the table and its key;
+/// with the right shape it is budgeted, the guess's device scratch on gpu0
+/// holding at least C, where the SAD guess has none (its budget depends on
+/// `type`).
+#[test]
+fn an_orbitals_guess_without_its_file_is_a_config_error() {
+    let input = common::fresh_output("guess_files_host_orbitals");
+    std::fs::create_dir(&input).unwrap();
+    let n = 24;
+    let dry = |input: Option<&std::path::Path>, kind: &str| {
+        let mut config = Config::parse(
+            &format!("{GUESS}type = \"{kind}\"\n"),
+            &common::geometry(""),
+        )
+        .unwrap();
+        config.output = None;
+        config.input = input.map(std::path::Path::to_owned);
+        run(config, Backing::Dry)
+    };
+    let refused = |input: Option<&std::path::Path>, why: &str| {
+        let Err(error) = dry(input, "orbitals") else {
+            panic!("refused: {why}");
+        };
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{}", error.message);
+        assert!(
+            error.message.starts_with("[guess] type = \"orbitals\": ")
+                && error.message.contains(why),
+            "{}",
+            error.message
+        );
+    };
+    refused(None, "no input is set");
+    refused(Some(&input), "is missing");
+    let file = input.join("orbitals.npy");
+    fb_io::npy::write_npy(&file, &[n + 1, n], &[0.0; 25 * 24]).unwrap();
+    refused(Some(&input), "has shape [25, 24], not [24, 24]");
+
+    fb_io::npy::write_npy(&file, &[n, n], &[0.0; 24 * 24]).unwrap();
+    let device_scratch = |run: &fb_steps::Run| -> u64 {
+        let regions = run.plan.bus().ledger().regions();
+        regions
+            .iter()
+            .filter(|r| r.step == "guess" && r.gpu == 0 && r.kind == Kind::Device)
+            .map(|r| r.bytes)
+            .sum()
+    };
+    let orbitals = dry(Some(&input), "orbitals").expect("the right shape is budgeted");
+    let sad = dry(None, "sad").expect("the SAD guess is budgeted");
+    assert!(
+        device_scratch(&orbitals) >= (n * n * 8) as u64,
+        "C's device copy"
+    );
+    assert_eq!(device_scratch(&sad), 0, "the SAD guess's device scratch");
+    std::fs::remove_dir_all(&input).unwrap();
 }
