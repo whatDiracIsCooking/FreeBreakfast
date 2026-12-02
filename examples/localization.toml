@@ -19,3 +19,5 @@ max_sweeps = 64               # sweeps before MaxIterationsExceeded
 functional_tolerance = 1e-10  # |dL| over a sweep under which it converged
 rotation_gain_threshold = 1e-14  # a pair gaining no more than this is not rotated
 exponent = 2                  # the power of the populations: 2, or 4 (Knizia's)
+load = false                  # load: read the localization's files from the input; write: them, on by default
+write = true

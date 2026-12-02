@@ -10,3 +10,5 @@ name = "cc-pvdz"       # a compiled-in name, or a BSE JSON path
 
 [guess]
 type = "sad"           # the default; or from = "d.npy", a run's D read back
+load = false           # load: read guess.npy from the input; write: guess.npy, on as the step calculation names
+write = true

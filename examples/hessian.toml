@@ -14,7 +14,21 @@ name = "cc-pvdz"
 [eri]                  # required by "hessian"; [eri], [scf] and [gradient] keep their defaults
 aux_basis = "cc-pvdz-jkfit"
 
+[one_electron_hessian]   # load: read its terms from the input's files; write: them, off by default
+load = false
+write = false
+
+[df_hessian]           # load: read the explicit pass's terms from the input's files; write: them, off by default
+load = false
+write = false
+
+[hessian_response]     # load: read the response part and the CPHF's record from the input's files; write: them, off by default
+load = false
+write = false
+
 [hessian]              # optional
 terms = true           # default false: hessian.json holds each of the five terms too, and [gradient] terms turns on
 tolerance = 1e-10      # the CPHF's tolerance on each column's residual norm, the default
 max_iterations = 100   # the most CPHF sweeps a batch takes, the default
+load = false           # load: read hessian.npy and hessian.json from the input; write: them, on by default
+write = true

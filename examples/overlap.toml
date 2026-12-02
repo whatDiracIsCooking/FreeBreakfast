@@ -7,3 +7,7 @@ xyz = "water.xyz"      # Angstrom, relative to this file
 
 [basis]
 name = "cc-pvdz"       # a compiled-in name, or a BSE JSON path
+
+[overlap]              # load: read S from the input's overlap.npy; write: overlap.npy, on as the step calculation names
+load = false
+write = true

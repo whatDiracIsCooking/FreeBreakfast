@@ -131,6 +131,24 @@ pub struct Config {
     /// The closed-shell DF-RHF Hessian; absent, no Hessian steps, which
     /// read the gradient's.
     pub hessian: Option<HessianTable>,
+    /// The `overlap` step's files ([`StepTable`]).
+    pub overlap: Option<StepTable>,
+    /// The `core_hamiltonian` step's files ([`StepTable`]).
+    pub core_hamiltonian: Option<StepTable>,
+    /// The `orthogonalizer` step's files ([`StepTable`]).
+    pub orthogonalizer: Option<StepTable>,
+    /// The `metric` step's files ([`StepTable`]).
+    pub metric: Option<StepTable>,
+    /// The `one_electron_gradient` step's files ([`StepTable`]).
+    pub one_electron_gradient: Option<StepTable>,
+    /// The `df_gradient` step's files ([`StepTable`]).
+    pub df_gradient: Option<StepTable>,
+    /// The `one_electron_hessian` step's files ([`StepTable`]).
+    pub one_electron_hessian: Option<StepTable>,
+    /// The `df_hessian` step's files ([`StepTable`]).
+    pub df_hessian: Option<StepTable>,
+    /// The `hessian_response` step's files ([`StepTable`]).
+    pub hessian_response: Option<StepTable>,
     /// GPUs, threads and caps.
     #[serde(default)]
     pub resources: ResourcesTable,
@@ -246,12 +264,20 @@ impl MoleculeTable {
 ///
 /// | `calculation` | Steps | Reads | Writes |
 /// |---|---|---|---|
-/// | `"overlap"` | overlap | none | `overlap.npy` |
+/// | `"overlap"` | overlap | `[overlap]` | `overlap.npy` |
 /// | `"guess"` | guess | `[guess]` | `d.npy` |
 /// | `"rhf"` | the chain to the SCF | `[guess]`, `[eri]` (required), `[scf]` | `scf.json`, `c.npy`, `d.npy` |
 /// | `"localization"` | the chain to the SCF, and the localization | `[guess]`, `[eri]` (required), `[scf]`, `[localization]` | the SCF's, `localization.json`, `c_local.npy` |
 /// | `"gradient"` | the chain to the SCF, and the gradient | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]` | the SCF's, `gradient.npy`, `gradient.json` |
 /// | `"hessian"` | the chain to the SCF, the gradient, and the Hessian | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[hessian]` | the gradient's, `hessian.npy`, `hessian.json` |
+///
+/// Each also reads the table of every other step it plans, which holds
+/// only that step's `load` and `write` ([`StepTable`]): the chain to the
+/// SCF's `[overlap]`, `[core_hamiltonian]`, `[orthogonalizer]` and
+/// `[metric]`, the gradient's `[one_electron_gradient]` and
+/// `[df_gradient]`, and the Hessian's `[one_electron_hessian]`,
+/// `[df_hessian]` and `[hessian_response]`. None plans a step by being
+/// present.
 ///
 /// An optional table it reads is at its defaults when absent. Parsing
 /// refuses, `InvalidConfig`, naming the file and the line: a table it
@@ -294,15 +320,71 @@ pub enum Calculation {
 }
 
 impl Calculation {
-    /// Its row: its name in the config and the optional tables it reads.
+    /// Its row: its name in the config and the optional tables it reads,
+    /// each step's it plans.
     fn row(self) -> (&'static str, &'static [&'static str]) {
         match self {
-            Calculation::Overlap => ("overlap", &[]),
+            Calculation::Overlap => ("overlap", &["overlap"]),
             Calculation::Guess => ("guess", &["guess"]),
-            Calculation::Rhf => ("rhf", &["guess", "eri", "scf"]),
-            Calculation::Localization => ("localization", &["guess", "eri", "scf", "localization"]),
-            Calculation::Gradient => ("gradient", &["guess", "eri", "scf", "gradient"]),
-            Calculation::Hessian => ("hessian", &["guess", "eri", "scf", "gradient", "hessian"]),
+            Calculation::Rhf => (
+                "rhf",
+                &[
+                    "overlap",
+                    "core_hamiltonian",
+                    "guess",
+                    "orthogonalizer",
+                    "metric",
+                    "eri",
+                    "scf",
+                ],
+            ),
+            Calculation::Localization => (
+                "localization",
+                &[
+                    "overlap",
+                    "core_hamiltonian",
+                    "guess",
+                    "orthogonalizer",
+                    "metric",
+                    "eri",
+                    "scf",
+                    "localization",
+                ],
+            ),
+            Calculation::Gradient => (
+                "gradient",
+                &[
+                    "overlap",
+                    "core_hamiltonian",
+                    "guess",
+                    "orthogonalizer",
+                    "metric",
+                    "eri",
+                    "scf",
+                    "one_electron_gradient",
+                    "df_gradient",
+                    "gradient",
+                ],
+            ),
+            Calculation::Hessian => (
+                "hessian",
+                &[
+                    "overlap",
+                    "core_hamiltonian",
+                    "guess",
+                    "orthogonalizer",
+                    "metric",
+                    "eri",
+                    "scf",
+                    "one_electron_gradient",
+                    "df_gradient",
+                    "gradient",
+                    "one_electron_hessian",
+                    "df_hessian",
+                    "hessian_response",
+                    "hessian",
+                ],
+            ),
         }
     }
 }
@@ -313,10 +395,15 @@ impl Calculation {
 /// read, then meets each one it reads and is absent as `absent` says;
 /// setup calls each one's `check` in this order, the one place a table's
 /// values are refused, so a calculation's open shell is refused by its
-/// own table first: `[hessian]`'s before `[gradient]`'s.
-const OPTIONAL_TABLES: [OptionalTable; 6] = [
+/// own table first: `[hessian]`'s before `[gradient]`'s. Every step has a
+/// row, named as the step is.
+const OPTIONAL_TABLES: [OptionalTable; 15] = [
     OptionalTable {
         name: "guess",
+        load: |c| c.guess.as_ref().is_some_and(|t| t.load),
+        write: |c| c.guess.as_ref().and_then(|t| t.write),
+        writes: false,
+        planned_with: None,
         span: |s| s.guess.as_ref().map(toml::Spanned::span),
         at: |c| c.guess.as_mut().map(|t| &mut t.at),
         absent: Absent::Allowed,
@@ -328,6 +415,10 @@ const OPTIONAL_TABLES: [OptionalTable; 6] = [
     },
     OptionalTable {
         name: "eri",
+        load: |c| c.eri.as_ref().is_some_and(|t| t.load),
+        write: |c| c.eri.as_ref().and_then(|t| t.write),
+        writes: false,
+        planned_with: Some("eri"),
         span: |s| s.eri.as_ref().map(toml::Spanned::span),
         at: |c| c.eri.as_mut().map(|t| &mut t.at),
         absent: Absent::Refused("whose aux_basis has no default"),
@@ -335,6 +426,10 @@ const OPTIONAL_TABLES: [OptionalTable; 6] = [
     },
     OptionalTable {
         name: "scf",
+        load: |c| c.scf.as_ref().is_some_and(|t| t.load),
+        write: |c| c.scf.as_ref().and_then(|t| t.write),
+        writes: true,
+        planned_with: Some("scf"),
         span: |s| s.scf.as_ref().map(toml::Spanned::span),
         at: |c| c.scf.as_mut().map(|t| &mut t.at),
         absent: Absent::Default(|c| c.scf = Some(ScfTable::default())),
@@ -342,6 +437,10 @@ const OPTIONAL_TABLES: [OptionalTable; 6] = [
     },
     OptionalTable {
         name: "localization",
+        load: |c| c.localization.as_ref().is_some_and(|t| t.load),
+        write: |c| c.localization.as_ref().and_then(|t| t.write),
+        writes: true,
+        planned_with: Some("localization"),
         span: |s| s.localization.as_ref().map(toml::Spanned::span),
         at: |c| c.localization.as_mut().map(|t| &mut t.at),
         absent: Absent::Default(|c| c.localization = Some(LocalizationTable::default())),
@@ -353,6 +452,10 @@ const OPTIONAL_TABLES: [OptionalTable; 6] = [
     },
     OptionalTable {
         name: "hessian",
+        load: |c| c.hessian.as_ref().is_some_and(|t| t.load),
+        write: |c| c.hessian.as_ref().and_then(|t| t.write),
+        writes: true,
+        planned_with: Some("hessian"),
         span: |s| s.hessian.as_ref().map(toml::Spanned::span),
         at: |c| c.hessian.as_mut().map(|t| &mut t.at),
         absent: Absent::Default(|c| c.hessian = Some(HessianTable::default())),
@@ -364,6 +467,10 @@ const OPTIONAL_TABLES: [OptionalTable; 6] = [
     },
     OptionalTable {
         name: "gradient",
+        load: |c| c.gradient.as_ref().is_some_and(|t| t.load),
+        write: |c| c.gradient.as_ref().and_then(|t| t.write),
+        writes: true,
+        planned_with: Some("gradient"),
         span: |s| s.gradient.as_ref().map(toml::Spanned::span),
         at: |c| c.gradient.as_mut().map(|t| &mut t.at),
         absent: Absent::Default(|c| c.gradient = Some(GradientTable::default())),
@@ -373,14 +480,120 @@ const OPTIONAL_TABLES: [OptionalTable; 6] = [
                 .map_or(Ok(()), |_| GradientTable::check(&c.molecule, d))
         },
     },
+    OptionalTable {
+        name: "overlap",
+        load: |c| c.overlap.as_ref().is_some_and(|t| t.load),
+        write: |c| c.overlap.as_ref().and_then(|t| t.write),
+        writes: false,
+        planned_with: None,
+        span: |s| s.overlap.as_ref().map(toml::Spanned::span),
+        at: |_| None,
+        absent: Absent::Allowed,
+        check: |_, _| Ok(()),
+    },
+    OptionalTable {
+        name: "core_hamiltonian",
+        load: |c| c.core_hamiltonian.as_ref().is_some_and(|t| t.load),
+        write: |c| c.core_hamiltonian.as_ref().and_then(|t| t.write),
+        writes: false,
+        planned_with: None,
+        span: |s| s.core_hamiltonian.as_ref().map(toml::Spanned::span),
+        at: |_| None,
+        absent: Absent::Allowed,
+        check: |_, _| Ok(()),
+    },
+    OptionalTable {
+        name: "orthogonalizer",
+        load: |c| c.orthogonalizer.as_ref().is_some_and(|t| t.load),
+        write: |c| c.orthogonalizer.as_ref().and_then(|t| t.write),
+        writes: false,
+        planned_with: None,
+        span: |s| s.orthogonalizer.as_ref().map(toml::Spanned::span),
+        at: |_| None,
+        absent: Absent::Allowed,
+        check: |_, _| Ok(()),
+    },
+    OptionalTable {
+        name: "metric",
+        load: |c| c.metric.as_ref().is_some_and(|t| t.load),
+        write: |c| c.metric.as_ref().and_then(|t| t.write),
+        writes: false,
+        planned_with: Some("eri"),
+        span: |s| s.metric.as_ref().map(toml::Spanned::span),
+        at: |_| None,
+        absent: Absent::Allowed,
+        check: |_, _| Ok(()),
+    },
+    OptionalTable {
+        name: "one_electron_gradient",
+        load: |c| c.one_electron_gradient.as_ref().is_some_and(|t| t.load),
+        write: |c| c.one_electron_gradient.as_ref().and_then(|t| t.write),
+        writes: false,
+        planned_with: Some("gradient"),
+        span: |s| s.one_electron_gradient.as_ref().map(toml::Spanned::span),
+        at: |_| None,
+        absent: Absent::Allowed,
+        check: |_, _| Ok(()),
+    },
+    OptionalTable {
+        name: "df_gradient",
+        load: |c| c.df_gradient.as_ref().is_some_and(|t| t.load),
+        write: |c| c.df_gradient.as_ref().and_then(|t| t.write),
+        writes: false,
+        planned_with: Some("gradient"),
+        span: |s| s.df_gradient.as_ref().map(toml::Spanned::span),
+        at: |_| None,
+        absent: Absent::Allowed,
+        check: |_, _| Ok(()),
+    },
+    OptionalTable {
+        name: "one_electron_hessian",
+        load: |c| c.one_electron_hessian.as_ref().is_some_and(|t| t.load),
+        write: |c| c.one_electron_hessian.as_ref().and_then(|t| t.write),
+        writes: false,
+        planned_with: Some("hessian"),
+        span: |s| s.one_electron_hessian.as_ref().map(toml::Spanned::span),
+        at: |_| None,
+        absent: Absent::Allowed,
+        check: |_, _| Ok(()),
+    },
+    OptionalTable {
+        name: "df_hessian",
+        load: |c| c.df_hessian.as_ref().is_some_and(|t| t.load),
+        write: |c| c.df_hessian.as_ref().and_then(|t| t.write),
+        writes: false,
+        planned_with: Some("hessian"),
+        span: |s| s.df_hessian.as_ref().map(toml::Spanned::span),
+        at: |_| None,
+        absent: Absent::Allowed,
+        check: |_, _| Ok(()),
+    },
+    OptionalTable {
+        name: "hessian_response",
+        load: |c| c.hessian_response.as_ref().is_some_and(|t| t.load),
+        write: |c| c.hessian_response.as_ref().and_then(|t| t.write),
+        writes: false,
+        planned_with: Some("hessian"),
+        span: |s| s.hessian_response.as_ref().map(toml::Spanned::span),
+        at: |_| None,
+        absent: Absent::Allowed,
+        check: |_, _| Ok(()),
+    },
 ];
 
-/// An optional table: its name in the config, its span in the text (none
-/// when it is absent), where its parsed table keeps its `<file>:<line>`,
-/// what an absent one means to a calculation that reads it, and its
-/// check, which refuses a value out of range at that line.
+/// An optional table: its name in the config, the step's, its `load`
+/// (false when absent) and `write` as spelled, whether its step writes by default, the table
+/// whose presence plans its step with no `calculation` (none: the step is
+/// always planned then), its span in the text (none when it is absent),
+/// where its parsed table keeps its `<file>:<line>`, what an absent one
+/// means to a calculation that reads it, and its check, which refuses a
+/// value out of range at that line.
 struct OptionalTable {
     name: &'static str,
+    load: fn(&Config) -> bool,
+    write: fn(&Config) -> Option<bool>,
+    writes: bool,
+    planned_with: Option<&'static str>,
     span: fn(&Spans) -> Option<std::ops::Range<usize>>,
     at: fn(&mut Config) -> Option<&mut String>,
     absent: Absent,
@@ -409,6 +622,15 @@ struct Spans {
     localization: Option<toml::Spanned<toml::Value>>,
     gradient: Option<toml::Spanned<toml::Value>>,
     hessian: Option<toml::Spanned<toml::Value>>,
+    overlap: Option<toml::Spanned<toml::Value>>,
+    core_hamiltonian: Option<toml::Spanned<toml::Value>>,
+    orthogonalizer: Option<toml::Spanned<toml::Value>>,
+    metric: Option<toml::Spanned<toml::Value>>,
+    one_electron_gradient: Option<toml::Spanned<toml::Value>>,
+    df_gradient: Option<toml::Spanned<toml::Value>>,
+    one_electron_hessian: Option<toml::Spanned<toml::Value>>,
+    df_hessian: Option<toml::Spanned<toml::Value>>,
+    hessian_response: Option<toml::Spanned<toml::Value>>,
 }
 
 /// `[guess]`'s `from`, spanned; every other key ignored.
@@ -475,6 +697,15 @@ pub struct GuessTable {
     /// A density to load in place of the built one, relative to the
     /// config's directory.
     pub from: Option<PathBuf>,
+    /// Whether the `guess` step reads its files from the run's input
+    /// instead of doing its work. Default false. Parsed; no step acts on
+    /// it yet.
+    #[serde(default)]
+    pub load: bool,
+    /// Whether the `guess` step writes its files; absent, the step's
+    /// default, true under `calculation = "guess"`, else false ([`Config::writes`]). Parsed; no step acts on it
+    /// yet.
+    pub write: Option<bool>,
     /// Where the guess was set, `<file>:<line>`: `from`'s line, else the
     /// table's.
     #[serde(skip)]
@@ -569,6 +800,15 @@ pub struct EriTable {
     /// copy, the plan as without the key, and an fp64 SCF.
     #[serde(default)]
     pub fp32_copy: bool,
+    /// Whether the `eri` step reads its files from the run's input
+    /// instead of doing its work. Default false. Parsed; no step acts on
+    /// it yet.
+    #[serde(default)]
+    pub load: bool,
+    /// Whether the `eri` step writes its files; absent, the step's
+    /// default, false ([`Config::writes`]). Parsed; no step acts on it
+    /// yet.
+    pub write: Option<bool>,
     /// Where the table was set, `<file>:<line>`: its own line.
     #[serde(skip)]
     at: String,
@@ -672,6 +912,14 @@ pub struct ScfTable {
     /// an early one forgoes cheap turns (`docs/programming_model.md`, "The
     /// MainBus and its steps").
     pub max_fp32_iterations: usize,
+    /// Whether the `scf` step reads its files from the run's input
+    /// instead of doing its work. Default false. Parsed; no step acts on
+    /// it yet.
+    pub load: bool,
+    /// Whether the `scf` step writes its files; absent, the step's
+    /// default, true ([`Config::writes`]). Parsed; no step acts on it
+    /// yet.
+    pub write: Option<bool>,
     /// Where the table was set, `<file>:<line>`: its own line.
     #[serde(skip)]
     at: String,
@@ -687,6 +935,8 @@ impl Default for ScfTable {
             stage_sync: false,
             fp32_until: 1e-3,
             max_fp32_iterations: 20,
+            load: false,
+            write: None,
             at: String::new(),
         }
     }
@@ -758,6 +1008,14 @@ pub struct LocalizationTable {
     /// A pair whose gain in `L` does not exceed this is left alone, in
     /// units of `L`; non-negative. Default 1e-14.
     pub rotation_gain_threshold: f64,
+    /// Whether the `localization` step reads its files from the run's input
+    /// instead of doing its work. Default false. Parsed; no step acts on
+    /// it yet.
+    pub load: bool,
+    /// Whether the `localization` step writes its files; absent, the step's
+    /// default, true ([`Config::writes`]). Parsed; no step acts on it
+    /// yet.
+    pub write: Option<bool>,
     /// Where the table was set, `<file>:<line>`: its own line.
     #[serde(skip)]
     at: String,
@@ -771,6 +1029,8 @@ impl Default for LocalizationTable {
             max_sweeps: 64,
             functional_tolerance: 1e-10,
             rotation_gain_threshold: 1e-14,
+            load: false,
+            write: None,
             at: String::new(),
         }
     }
@@ -848,6 +1108,14 @@ pub struct GradientTable {
     /// exchange parts, and `gradient.json` holding each of the six terms
     /// beside their sum. Default false: one fused pass, the sum alone.
     pub terms: bool,
+    /// Whether the `gradient` step reads its files from the run's input
+    /// instead of doing its work. Default false. Parsed; no step acts on
+    /// it yet.
+    pub load: bool,
+    /// Whether the `gradient` step writes its files; absent, the step's
+    /// default, true ([`Config::writes`]). Parsed; no step acts on it
+    /// yet.
+    pub write: Option<bool>,
     /// Where the table was set, `<file>:<line>`: its own line.
     #[serde(skip)]
     at: String,
@@ -908,6 +1176,14 @@ pub struct HessianTable {
     /// still above the tolerance after them fails the run with
     /// `MaxIterationsExceeded`, naming the step. Default 100.
     pub max_iterations: usize,
+    /// Whether the `hessian` step reads its files from the run's input
+    /// instead of doing its work. Default false. Parsed; no step acts on
+    /// it yet.
+    pub load: bool,
+    /// Whether the `hessian` step writes its files; absent, the step's
+    /// default, true ([`Config::writes`]). Parsed; no step acts on it
+    /// yet.
+    pub write: Option<bool>,
     /// Where the table was set, `<file>:<line>`: its own line.
     #[serde(skip)]
     at: String,
@@ -919,6 +1195,8 @@ impl Default for HessianTable {
             terms: false,
             tolerance: 1e-10,
             max_iterations: 100,
+            load: false,
+            write: None,
             at: String::new(),
         }
     }
@@ -950,6 +1228,40 @@ impl HessianTable {
         }
         Ok(())
     }
+}
+
+/// The table of a step that has no options of its own, named as the step
+/// is (`[overlap]`, `[core_hamiltonian]`, `[orthogonalizer]`, `[metric]`,
+/// `[one_electron_gradient]`, `[df_gradient]`, `[one_electron_hessian]`,
+/// `[df_hessian]`, `[hessian_response]`): its `load` and `write` alone
+/// (`docs/step_files.md`, "Config"). None is required, and none plans its
+/// step by being present: a table whose step the config does not plan is
+/// refused at its line, `InvalidConfig`.
+///
+/// ```
+/// use std::path::Path;
+/// use fb_steps::Config;
+///
+/// let base = "calculation = \"rhf\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+/// let config = Config::parse(&format!("{base}[metric]\nwrite = true\n"), Path::new("."))
+///     .unwrap();
+/// let metric = config.metric.as_ref().unwrap();
+/// assert!(!metric.load && metric.write == Some(true));
+/// assert!(config.writes("metric") && !config.writes("orthogonalizer"));
+/// let text = format!("{base}[df_gradient]\n");
+/// let error = Config::parse(&text, Path::new(".")).unwrap_err();
+/// assert!(error.message.starts_with("config:8: [df_gradient] is set"), "{}", error.message);
+/// ```
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct StepTable {
+    /// Whether the step reads its files from the run's input instead of
+    /// doing its work. Default false. Parsed; no step acts on it yet.
+    pub load: bool,
+    /// Whether the step writes its files; absent, the step's default
+    /// ([`Config::writes`]). Parsed; no step acts on it yet.
+    pub write: Option<bool>,
 }
 
 /// `[resources]`.
@@ -1020,6 +1332,45 @@ impl Config {
         Config::parse_in(text, dir, "config")
     }
 
+    /// Whether the step named `step` (its `NAME`) loads its files: its
+    /// table's `load`, false when the table is absent or the step has
+    /// none (`docs/step_files.md`, "Config").
+    #[must_use]
+    pub fn loads(&self, step: &str) -> bool {
+        OPTIONAL_TABLES
+            .iter()
+            .find(|t| t.name == step)
+            .is_some_and(|t| (t.load)(self))
+    }
+
+    /// Whether the step named `step` (its `NAME`) writes its files: its
+    /// table's `write` where spelled, else the step's default, true for
+    /// `scf`, `localization`, `gradient`, `hessian` and the step
+    /// `calculation` names (`overlap`, `guess`), false for every other
+    /// step and for a name with no table (`docs/step_files.md`, "What is
+    /// written").
+    ///
+    /// ```
+    /// use std::path::Path;
+    /// use fb_steps::Config;
+    ///
+    /// let base = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
+    /// let config = Config::parse(&format!("calculation = \"overlap\"\n{base}"), Path::new("."))
+    ///     .unwrap();
+    /// assert!(config.writes("overlap") && !config.loads("overlap"));
+    /// let config = Config::parse(&format!("{base}[scf]\nwrite = false\n"), Path::new("."))
+    ///     .unwrap();
+    /// assert!(!config.writes("scf") && !config.writes("overlap"));
+    /// ```
+    #[must_use]
+    pub fn writes(&self, step: &str) -> bool {
+        let Some(table) = OPTIONAL_TABLES.iter().find(|t| t.name == step) else {
+            return false;
+        };
+        let default = table.writes || self.calculation.is_some_and(|c| c.row().0 == step);
+        (table.write)(self).unwrap_or(default)
+    }
+
     /// Read and parse the config file at `path`; a refusal names the file
     /// and the line, `<file>:<line>: ...`.
     ///
@@ -1087,6 +1438,27 @@ impl Config {
         for table in &OPTIONAL_TABLES {
             if let (Some(span), Some(at)) = ((table.span)(&spans), (table.at)(&mut config)) {
                 *at = format!("{file}:{}", line(span.start));
+            }
+        }
+        if config.calculation.is_none() {
+            // With no calculation the tables present plan the steps; a
+            // step table whose step they do not plan is refused.
+            for table in &OPTIONAL_TABLES {
+                let span_of = |name: &str| {
+                    OPTIONAL_TABLES
+                        .iter()
+                        .find(|t| t.name == name)
+                        .and_then(|t| (t.span)(&spans))
+                };
+                if let (Some(span), Some(with)) = ((table.span)(&spans), table.planned_with)
+                    && span_of(with).is_none()
+                {
+                    return Err(Error::config(format!(
+                        "{file}:{}: [{}] is set, but no [{with}] plans its step",
+                        line(span.start),
+                        table.name
+                    )));
+                }
             }
         }
         if let Some(calculation) = config.calculation {
