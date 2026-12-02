@@ -12,7 +12,11 @@
 //! none resident, with the fp32 copy or without; and on two the resident
 //! rows' host bytes of B are given back by the plan, all of B when every
 //! GPU holds its whole share of the rows, the heap's sum and accept or
-//! refuse the same either way.
+//! refuse the same either way. With B on disk (`[eri] write` or `load`)
+//! the slab is whole: `eri`'s heap is all of B on one GPU and two, every
+//! row and none resident, nothing given back; and a load's `b.npy` is
+//! checked at setup, `[n_aux, n_col]` at any `schwarz_threshold`, missing
+//! or of the wrong shape a config error.
 
 #![allow(
     clippy::disallowed_macros,
@@ -206,7 +210,7 @@ fn on_two_40_gib_cards(dims: &Dims) -> Vec<(usize, usize, u64)> {
         1,
         2,
         None,
-        (0.0, false),
+        (0.0, false, false),
         (0, 0),
         &ledger.budget("eri"),
     );
@@ -466,7 +470,7 @@ fn on_two_caps(dims: &Dims, device: [u64; 2], host: u64) -> (bool, u64, Vec<u64>
         1,
         2,
         None,
-        (0.0, false),
+        (0.0, false, false),
         (0, 0),
         &ledger.budget("eri"),
     );
@@ -520,7 +524,7 @@ fn two_gpus_give_back_the_rows_each_holds() {
             1,
             2,
             None,
-            (0.0, false),
+            (0.0, false, false),
             (0, 0),
             &ledger.budget("eri"),
         );
@@ -611,7 +615,7 @@ fn water_plan(
         1,
         2,
         mem,
-        (0.0, fp32),
+        (0.0, fp32, false),
         (0, 0),
         &ledger.budget("eri"),
     );
@@ -663,7 +667,7 @@ fn on_one_gpu_the_host_cap_holds_the_streamed_rows_alone() {
                 1,
                 2,
                 None,
-                (0.0, fp32),
+                (0.0, fp32, false),
                 (0, 0),
                 &ledger.budget("eri"),
             );
@@ -765,4 +769,145 @@ fn the_fp32_copy_charges_half_again_b_and_its_resident_rows() {
     let absent = table(None);
     assert_eq!(absent, table(Some(false)));
     assert_ne!(absent, table(Some(true)));
+}
+
+/// `xyz`'s chain on `gpus` logical GPUs of one card, dry, at
+/// `mem_per_gpu`, with the fp32 copy or without, `[eri]`'s further keys
+/// `keys` and `input` given: the budgeted heap, the bytes `eri`'s run gives
+/// back, and a row of B's bytes in the precisions held with each GPU's
+/// resident rows.
+fn heap_of(
+    gpus: usize,
+    mem_per_gpu: Option<u64>,
+    fp32: bool,
+    keys: (Option<bool>, bool),
+    input: Option<&std::path::Path>,
+) -> fb_core::error_handling::Result<(u64, u64, u64, Vec<usize>)> {
+    let mut config = common::chain("h2o.xyz");
+    let eri = config.eri.as_mut().unwrap();
+    (eri.mem_per_gpu, eri.fp32_copy) = (mem_per_gpu, fp32);
+    (eri.write, eri.load) = keys;
+    config.resources.devices = vec![0; gpus];
+    config.input = input.map(std::path::Path::to_owned);
+    let plan = plan(MainBus::setup(config, Backing::Dry)?)?;
+    plan.budget(&Executor::new(2))?;
+    let (ledger, eri) = (plan.bus().ledger(), plan.output(EriStep));
+    let row = (eri.n_col() * if fp32 { 12 } else { 8 }) as u64;
+    let rows = match mem_per_gpu {
+        Some(_) => eri.resident_rows().to_vec(),
+        None => (0..gpus)
+            .map(|g| (ledger.remainder(g) / row) as usize)
+            .collect(),
+    };
+    Ok((ledger.heap_total(), ledger.given_back("eri"), row, rows))
+}
+
+/// With B on disk, `[eri] write = true` or `load = true`, `eri`'s slab is
+/// whole ("The whole slab", on `EriManager`), and nothing of it is given
+/// back. On one GPU the plan's heap is the plan without the keys' plus
+/// its resident rows' bytes, which that plan never charges; on two the
+/// heap is that plan's, which charges all of B and gives the resident
+/// rows' bytes back, and now gives none. On one GPU and two, with every row
+/// resident (no key, and a limit holding B) and none (the least limit),
+/// with the fp32 copy and without. Without the keys the budget is the one
+/// `on_one_gpu_eris_heap_is_the_rows_that_stream` and the two-GPU tests
+/// pin, unchanged.
+#[test]
+fn with_b_on_disk_eris_slab_is_whole() {
+    let input = common::fresh_output("eri_host_whole");
+    std::fs::create_dir(&input).unwrap();
+    let dims = dims_of("h2o.xyz");
+    let (q, n_col) = (dims.eri.n_aux, dims.eri.n_col);
+    fb_io::npy::write_npy_c(&input.join("b.npy"), &[q, n_col], &vec![0.0; q * n_col]).unwrap();
+    let least = EriStep::least_mem_per_gpu(&dims, 2);
+    for gpus in [1, 2] {
+        for fp32 in [false, true] {
+            for (what, mem) in [
+                ("no key", None),
+                ("a limit holding B", Some(1 << 30)),
+                ("the least limit", Some(least)),
+            ] {
+                let (heap, given, row, rows) =
+                    heap_of(gpus, mem, fp32, (None, false), None).unwrap();
+                let resident = rows.iter().sum::<usize>() as u64 * row;
+                // What the plan without the keys leaves off the host: rows
+                // never charged on one GPU, rows given back on two.
+                let (off, charged) = if gpus == 1 {
+                    (resident, resident)
+                } else {
+                    (given, 0)
+                };
+                for keys in [(Some(true), false), (Some(false), true)] {
+                    let at = keys.1.then_some(input.as_path());
+                    let (whole, given_whole, ..) = heap_of(gpus, mem, fp32, keys, at).unwrap();
+                    println!(
+                        "{gpus} GPU(s), {what}, fp32 {fp32}, {keys:?}: heap {whole}, without the \
+                         keys {heap} with {off} off the host"
+                    );
+                    assert_eq!(
+                        given_whole, 0,
+                        "{gpus}, {what}, {fp32}, {keys:?}: nothing given back"
+                    );
+                    assert_eq!(
+                        whole,
+                        heap + charged,
+                        "{gpus}, {what}, {fp32}, {keys:?}: all of B"
+                    );
+                }
+                if mem == Some(least) {
+                    assert!(rows.iter().all(|&r| r == 0), "{what}: no row resident");
+                    assert_eq!(off, 0, "{what}: all of B on the host already");
+                } else {
+                    assert_eq!(rows.iter().sum::<usize>(), q, "{what}: every row resident");
+                    assert!(off > 0, "{what}: the plan without the keys leaves rows off");
+                }
+            }
+        }
+    }
+    std::fs::remove_dir_all(&input).unwrap();
+}
+
+/// A load's `b.npy` is checked at setup, under a dry budget, against
+/// `[n_aux, n_col]`, the unscreened pair columns: accepted at
+/// `schwarz_threshold` 0 and at the default; missing, and one row longer,
+/// each a config error naming `[eri]`, not a panic.
+#[test]
+fn a_loads_b_npy_is_the_two_bases_shape_at_any_threshold() {
+    let input = common::fresh_output("eri_host_load_shape");
+    std::fs::create_dir(&input).unwrap();
+    let dims = dims_of("h2o.xyz");
+    let (q, n_col) = (dims.eri.n_aux, dims.eri.n_col);
+    let load = |threshold: Option<f64>| {
+        let mut config = common::chain("h2o.xyz");
+        let eri = config.eri.as_mut().unwrap();
+        eri.load = true;
+        if let Some(t) = threshold {
+            eri.schwarz_threshold = t;
+        }
+        config.input = Some(input.clone());
+        fb_steps::run(config, Backing::Dry).map(|_| ())
+    };
+    let refused = |why: &str| {
+        let error = load(None).expect_err(why);
+        assert_eq!(
+            error.kind,
+            ErrorKind::InvalidConfig,
+            "{why}: {}",
+            error.message
+        );
+        assert!(
+            error.message.starts_with("[eri] load = true") && error.message.contains("b.npy"),
+            "{why}: {}",
+            error.message
+        );
+    };
+    refused("b.npy missing");
+    let b = input.join("b.npy");
+    fb_io::npy::write_npy_c(&b, &[q + 1, n_col], &vec![0.0; (q + 1) * n_col]).unwrap();
+    refused("b.npy one row longer");
+    fb_io::npy::write_npy_c(&b, &[q, n_col], &vec![0.0; q * n_col]).unwrap();
+    for threshold in [Some(0.0), None] {
+        load(threshold).unwrap_or_else(|e| panic!("{threshold:?}: {}", e.message));
+    }
+    std::fs::remove_dir_all(&input).unwrap();
 }

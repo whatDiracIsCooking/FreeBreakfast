@@ -765,14 +765,16 @@ pub struct EriTable {
     /// copy, the plan as without the key, and an fp64 SCF.
     #[serde(default)]
     pub fp32_copy: bool,
-    /// Whether the `eri` step reads its files from the run's input
-    /// instead of doing its work. Default false. The step names no files
-    /// yet, so `true` is refused at setup.
+    /// Whether the `eri` step reads `b.npy` from the run's input instead
+    /// of building B. Default false. With it, or with `write`, B's slab
+    /// on the host is whole, charged all of B ([`EriManager`]'s "The
+    /// whole slab").
+    ///
+    /// [`EriManager`]: crate::EriManager
     #[serde(default)]
     pub load: bool,
-    /// Whether the `eri` step writes its files; absent, the step's
-    /// default, false ([`Config::writes`]). Parsed; no step acts on it
-    /// yet.
+    /// Whether the `eri` step writes `b.npy` at its end; absent, the
+    /// step's default, false ([`Config::writes`]).
     pub write: Option<bool>,
     /// Where the table was set, `<file>:<line>`: its own line.
     #[serde(skip)]

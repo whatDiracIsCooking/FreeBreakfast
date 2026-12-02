@@ -6,6 +6,14 @@
 //! ([`EriManager::new`]) and its build ([`EriManager::build`]). This
 //! module is private, so rustdoc publishes no page for this header, and
 //! the spec is on the items' pages.
+//!
+//! Its file is `b.npy`, B as `n_aux × n_col` float64 in C order, the host
+//! slab's bytes as they are (`docs/step_files.md`, "B's layout"), written
+//! in one sequential write at the step's end when it writes. A load
+//! (`[eri] load = true`) reads it into the slab and does the rest of the
+//! build's work beside B ([`EriManager::load`]); a loaded step writes the
+//! bytes it read. With either key the slab is whole ("The whole slab", on
+//! [`EriManager`]).
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Lease};
@@ -24,7 +32,9 @@ use crate::steps::{Files, Report, aux_basis, lock_eri_and_every_gpu, table};
 /// ([`EriManager::new`]) and declares the manager's lock and every
 /// GPU's. Its `run` hands the manager the metric
 /// and the aux basis: [`EriManager::build`] factors the metric on every
-/// GPU and builds the fitted tensor B, and that page is the build's spec.
+/// GPU and builds the fitted tensor B, and that page is the build's spec;
+/// or, with `[eri] load`, `b.npy` from `input` and the metric:
+/// [`EriManager::load`]. It writes `b.npy` at its end with `[eri] write`.
 /// One stream per buffer of the build's ring.
 #[derive(Clone, Copy)]
 pub struct EriStep;
@@ -91,7 +101,11 @@ impl Step<MainBus> for EriStep {
             densities(d),
             table.ring,
             table.mem_per_gpu,
-            (table.schwarz_threshold, table.fp32_copy),
+            (
+                table.schwarz_threshold,
+                table.fp32_copy,
+                shared.config.writes(Self::NAME) || shared.config.loads(Self::NAME),
+            ),
             least,
             budget,
         );
@@ -110,16 +124,33 @@ impl Step<MainBus> for EriStep {
         if streams.gpus().is_empty() {
             return Err(Error::config("the eri step runs on a device"));
         }
-        let aux = aux_basis::<Self>(shared)?;
         let metric = view.read(MetricStep);
-        out.build(
-            &shared.dims.eri,
-            (&shared.basis, aux),
-            metric.gpus(),
-            held,
-            streams,
-            scratch,
-        )?;
+        let d = &shared.dims.eri;
+        let shape = [d.n_aux, d.n_col];
+        if shared.loads(Self::NAME) {
+            let input = shared.config.input.as_ref().ok_or_else(|| {
+                Error::config(format!("[{}] load = true with no input", Self::NAME))
+            })?;
+            let path = input.join(FILE);
+            out.load(
+                d,
+                (&shared.basis, metric.gpus()),
+                held,
+                streams,
+                scratch,
+                |b| fb_io::npy::read_npy_c_into(&path, &shape, b),
+            )?;
+        } else {
+            let aux = aux_basis::<Self>(shared)?;
+            out.build(
+                d,
+                (&shared.basis, aux),
+                metric.gpus(),
+                held,
+                streams,
+                scratch,
+            )?;
+        }
         log::info!(
             "step 'eri': {} of B's {} rows resident on the GPUs, {:?}",
             out.resident_rows().iter().sum::<usize>(),
@@ -133,12 +164,29 @@ impl Step<MainBus> for EriStep {
                 shared.dims.eri.n_shell_pair
             );
         }
-        Ok(())
+        // `b.npy` from the slab, whole with `[eri] write` (`new`'s `whole`),
+        // in C order as it lies: `write_file`'s condition, at B's order.
+        match &shared.config.output {
+            Some(dir) if shared.config.writes(Self::NAME) => {
+                let b = out.b().ok_or_else(|| {
+                    Error::unsupported("eri: [eri] write = true and B's slab is not whole")
+                })?;
+                fb_io::npy::write_npy_c(&dir.join(FILE), &shape, &b)
+            }
+            _ => Ok(()),
+        }
     }
 }
 
-/// No files yet (`docs/step_files.md`, "Where each part is built").
-impl Files for EriStep {}
+/// The file's name.
+const FILE: &str = "b.npy";
+
+/// `b.npy`, `n_aux × n_col`: the two bases' alone.
+impl Files for EriStep {
+    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        Vec::from([(FILE, Vec::from([dims.eri.n_aux, dims.eri.n_col]))])
+    }
+}
 
 /// One line: B's shape and where it is, and the batches it was built and
 /// is read in.
@@ -486,7 +534,7 @@ pub(crate) mod tests {
             1,
             2,
             Some(mem),
-            (0.0, false),
+            (0.0, false, false),
             (0, 0),
             &ledger.budget("test"),
         );

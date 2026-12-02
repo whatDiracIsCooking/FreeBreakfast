@@ -20,7 +20,8 @@
 //! | `:reader`: `read_npy(path)` | [`read_npy`]`(path)` |
 //! | nothing: the C++ reads a whole file | [`read_npy_shape`]`(path)`, a file's shape from its header alone |
 //! | nothing: the C++ returns a new array | [`read_npy_into`]`(path, shape, out)`, a file of a known shape into a buffer already held |
-//! | nothing | the private `header_bounds` and `header_fields`, the header's checks, which [`parse_npy`], [`read_npy_shape`] and [`read_npy_into`] share |
+//! | nothing | [`read_npy_c_into`]`(path, shape, out)` and [`write_npy_c`]`(path, shape, data)`, the pair for a row-major array (`b.npy`): a buffer in C order, read into and written as it is |
+//! | nothing | the private `header_bounds` and `header_fields`, the header's checks, which [`parse_npy`], [`read_npy_shape`] and the readers into a buffer share; `read_into`, `header_of` and `write_payload`, each pair's body |
 //! | `:writer`: `npy_header(shape)`, a `std::string` | [`npy_header`]`(shape)`, a `Vec<u8>` |
 //! | `:writer`: `npy_to_bytes(array)`, a `std::string` | [`npy_to_bytes`]`(array)`, a `Vec<u8>` |
 //! | `:writer`: `write_npy(path, array)` | [`write_npy`]`(path, shape, data)`, the data borrowed, so a CPU node writes a row of its view in place, under a temporary name then renamed |
@@ -334,6 +335,21 @@ pub fn read_npy_shape(path: &Path) -> Result<Vec<usize>> {
 /// [`ErrorKind::InvalidConfig`]. A `shape` that disagrees with
 /// `out.len()` is [`ErrorKind::InvalidConfig`], as [`write_npy`]'s is.
 pub fn read_npy_into(path: &Path, shape: &[usize], out: &mut [f64]) -> Status {
+    read_into(path, shape, out, true)
+}
+
+/// [`read_npy_into`] into `out` in C order, the last axis fastest: a
+/// C-order payload is copied as it is, a Fortran-order one placed element
+/// by element at its row-major offset. The pair of [`write_npy_c`], for
+/// an array whose home is row-major (B's slab, `b.npy`). The same
+/// refusals.
+pub fn read_npy_c_into(path: &Path, shape: &[usize], out: &mut [f64]) -> Status {
+    read_into(path, shape, out, false)
+}
+
+/// [`read_npy_into`]'s body, into `out` in Fortran order when `fortran`,
+/// else in C order.
+fn read_into(path: &Path, shape: &[usize], out: &mut [f64], fortran: bool) -> Status {
     let count = element_count(shape)?;
     if count != out.len() {
         return Err(Error::config(format!(
@@ -366,7 +382,7 @@ pub fn read_npy_into(path: &Path, shape: &[usize], out: &mut [f64]) -> Status {
     if data_offset > header.len() {
         return Err(named(Error::io("truncated NPY header")));
     }
-    let (fortran, file_shape, _) =
+    let (file_fortran, file_shape, _) =
         header_fields(&header[header_start..data_offset]).map_err(named)?;
     if file_shape != shape {
         return Err(named(Error::config(format!(
@@ -375,14 +391,27 @@ pub fn read_npy_into(path: &Path, shape: &[usize], out: &mut [f64]) -> Status {
             format_shape(shape)
         ))));
     }
-    // C order walks the last axis fastest: an odometer over the
-    // multi-index carries the element's column-major offset.
-    let reorder = !fortran && layouts_differ(shape);
-    let mut f_stride = vec![1_usize; shape.len()];
-    for k in 1..shape.len() {
-        f_stride[k] = f_stride[k - 1] * shape[k - 1];
+    // The payload walks its own order's fastest axis first (C the last,
+    // Fortran the first): an odometer over the multi-index carries the
+    // element's offset in `out`'s order.
+    let reorder = file_fortran != fortran && layouts_differ(shape);
+    let n = shape.len();
+    let mut stride = vec![1_usize; n];
+    if fortran {
+        for k in 1..n {
+            stride[k] = stride[k - 1] * shape[k - 1];
+        }
+    } else {
+        for k in (0..n.saturating_sub(1)).rev() {
+            stride[k] = stride[k + 1] * shape[k + 1];
+        }
     }
-    let mut index = vec![0_usize; shape.len()];
+    let walk: Vec<usize> = if file_fortran {
+        (0..n).collect()
+    } else {
+        (0..n).rev().collect()
+    };
+    let mut index = vec![0_usize; n];
     let mut offset = 0;
     let mut chunk = [0_u8; 4096];
     let mut filled = 0;
@@ -400,13 +429,13 @@ pub fn read_npy_into(path: &Path, shape: &[usize], out: &mut [f64]) -> Status {
                 out[filled] = value;
             } else {
                 out[offset] = value;
-                for k in (0..shape.len()).rev() {
-                    offset += f_stride[k];
+                for &k in &walk {
+                    offset += stride[k];
                     index[k] += 1;
                     if index[k] < shape[k] {
                         break;
                     }
-                    offset -= f_stride[k] * shape[k];
+                    offset -= stride[k] * shape[k];
                     index[k] = 0;
                 }
             }
@@ -445,17 +474,19 @@ fn layouts_differ(shape: &[usize]) -> bool {
 /// An overflowing element count, or a header past the 16-bit length field,
 /// is an [`ErrorKind::InvalidConfig`] error.
 pub fn npy_header(shape: &[usize]) -> Result<Vec<u8>> {
+    header_of(shape, layouts_differ(shape))
+}
+
+/// [`npy_header`]'s body, its dict's `fortran_order` given: a C-order
+/// writer's is always `False`.
+fn header_of(shape: &[usize], fortran: bool) -> Result<Vec<u8>> {
     element_count(shape)?;
 
     // The canonical dict, then space padding so magic + version + length
     // field + header is a multiple of 64, the final byte a newline.
     let dict = format!(
         "{{'descr': '<f8', 'fortran_order': {}, 'shape': {}, }}",
-        if layouts_differ(shape) {
-            "True"
-        } else {
-            "False"
-        },
+        if fortran { "True" } else { "False" },
         format_shape(shape)
     );
     let unpadded = MAGIC.len() + 2 + 2 + dict.len() + 1;
@@ -478,7 +509,8 @@ pub fn npy_header(shape: &[usize]) -> Result<Vec<u8>> {
 /// A shape whose element count disagrees with `data.len()`, or overflows,
 /// is an [`ErrorKind::InvalidConfig`] error naming the shape.
 pub fn npy_to_bytes(array: &NpyArray) -> Result<Vec<u8>> {
-    let mut out = checked_header(&array.shape, array.data.len())?;
+    let fortran = layouts_differ(&array.shape);
+    let mut out = checked_header(&array.shape, array.data.len(), fortran)?;
     out.reserve(array.data.len() * ELEMENT_BYTES);
     for value in &array.data {
         out.extend_from_slice(&value.to_le_bytes());
@@ -486,10 +518,10 @@ pub fn npy_to_bytes(array: &NpyArray) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// [`npy_header`] for `shape`, once `shape` is checked to describe `len`
-/// elements: an [`ErrorKind::InvalidConfig`] error naming the shape when
-/// it does not.
-fn checked_header(shape: &[usize], len: usize) -> Result<Vec<u8>> {
+/// [`header_of`] for `shape` and `fortran`, once `shape` is checked to
+/// describe `len` elements: an [`ErrorKind::InvalidConfig`] error naming
+/// the shape when it does not.
+fn checked_header(shape: &[usize], len: usize, fortran: bool) -> Result<Vec<u8>> {
     let count = element_count(shape)?;
     if count != len {
         return Err(Error::config(format!(
@@ -497,7 +529,7 @@ fn checked_header(shape: &[usize], len: usize) -> Result<Vec<u8>> {
             format_shape(shape)
         )));
     }
-    npy_header(shape)
+    header_of(shape, fortran)
 }
 
 /// Write `data`, an array of `shape` in Fortran order, to `path` as a
@@ -511,7 +543,22 @@ fn checked_header(shape: &[usize], len: usize) -> Result<Vec<u8>> {
 /// "Writing"). A file that cannot be written is an [`ErrorKind::Io`]
 /// error naming it, and leaves `path` as it was.
 pub fn write_npy(path: &Path, shape: &[usize], data: &[f64]) -> Status {
-    let header = checked_header(shape, data.len())?;
+    write_payload(path, shape, data, layouts_differ(shape))
+}
+
+/// [`write_npy`] of `data` in C order, the last axis fastest, its header
+/// `'fortran_order': False`: the bytes `np.save(path, a)` writes for a
+/// C-contiguous `a`. For an array whose home is row-major (B's slab,
+/// `b.npy`), written as it is with no reordering; [`read_npy_c_into`]
+/// reads it back. The same refusals, and the same temporary name.
+pub fn write_npy_c(path: &Path, shape: &[usize], data: &[f64]) -> Status {
+    write_payload(path, shape, data, false)
+}
+
+/// [`write_npy`]'s body: `data` as it is, under a header whose
+/// `fortran_order` is `fortran`.
+fn write_payload(path: &Path, shape: &[usize], data: &[f64], fortran: bool) -> Status {
+    let header = checked_header(shape, data.len(), fortran)?;
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".tmp");
     let temporary = Path::new(&temporary);

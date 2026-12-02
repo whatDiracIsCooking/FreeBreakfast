@@ -225,7 +225,15 @@ impl Step<Run> for EriS {
         // Room for a run of every atom, so the wide plan is one run, or of
         // as many as the plan asks.
         let least = EriManager::jk_derivative_least(&s.dims, &s.aux, s.n_occ, s.least_atoms);
-        let manager = EriManager::new(&s.dims, 1, 2, s.mem_per_gpu, (0.0, false), least, budget);
+        let manager = EriManager::new(
+            &s.dims,
+            1,
+            2,
+            s.mem_per_gpu,
+            (0.0, false, false),
+            least,
+            budget,
+        );
         lock_eri_and_every_gpu(budget);
         Ok(Eri {
             manager,

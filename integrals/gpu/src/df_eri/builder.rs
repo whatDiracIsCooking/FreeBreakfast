@@ -7,6 +7,8 @@
 //! each round its buffer in `EriManager::build`'s four moves (`launch` the
 //! cells and kernels, `fit` the fit, then the download, landed when the
 //! buffer comes round); then the gather weights and the factor's flag.
+//! `gpu_load` is a load's part, the factor, the weights and the flag
+//! alone, through the same functions.
 
 use std::ops::Range;
 
@@ -84,10 +86,7 @@ pub(crate) fn gpu_build(
     let staging = staging_layout(&mut sl, d, (width, depth), rows.1.is_some());
     let streams = &streams.streams()[..depth];
     let s0 = streams[0].stream();
-    if st.ring.is_empty() {
-        let physical = gpu.physical();
-        st.ring = (0..depth).map(|_| ForkStream::new(physical)).collect();
-    }
+    fork_streams(gpu, st, depth);
 
     // The records the batches read, and the screen's verdict on each
     // shell pair, formed on the first stream.
@@ -108,10 +107,7 @@ pub(crate) fn gpu_build(
 
     // The metric's factor, on the GPU's stream before the loop: it
     // overlaps the first batch's kernels.
-    let mut tile = scratch.device(g, sl.tile);
-    let mut flag = scratch.device(g, sl.flag);
-    gpu.stream().copy_device(l, metric)?;
-    gpu.cholesky(d.n_aux, l, &mut tile, &mut flag)?;
+    let factored = factor(d, metric, gpu, l, scratch, g, (sl.tile, sl.flag))?;
 
     // The pair batches, through the ring.
     let staging = staging
@@ -130,13 +126,92 @@ pub(crate) fn gpu_build(
         mine,
         rows,
     )?;
+    let host = (sl.h_weights, sl.h_flag);
+    weights_and_flag(d, basis, gpu, st, scratch, (g, depth), host, &factored.1)?;
+    Ok(dropped)
+}
 
+/// One GPU's part of B's load (`EriManager::load`): what the build does
+/// beside B, with no records, screen or batch. Its manager streams, made
+/// on its first build or load; the metric's factor into `l`; the gather
+/// weights a J/K pass reads; the factor's flag.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a step's inner task, spelled out"
+)]
+pub(crate) fn gpu_load(
+    d: &EriDims,
+    basis: &BasisSet,
+    metric: &DeviceBuf<f64>,
+    gpu: &mut GpuResources,
+    streams: &GpuStreams,
+    st: &mut GpuState,
+    l: &mut DeviceBuf<f64>,
+    scratch: &Lease<'_>,
+    depth: usize,
+) -> Result<()> {
+    let (g, sl) = (streams.gpu(), scratch_layout(d));
+    fork_streams(gpu, st, depth);
+    let factored = factor(d, metric, gpu, l, scratch, g, (sl.tile, sl.flag))?;
+    let host = (sl.h_weights, sl.h_flag);
+    weights_and_flag(d, basis, gpu, st, scratch, (g, depth), host, &factored.1)
+}
+
+/// The manager's own streams on the GPU, `depth` of them, made on its
+/// first build or load.
+fn fork_streams(gpu: &GpuResources, st: &mut GpuState, depth: usize) {
+    if st.ring.is_empty() {
+        let physical = gpu.physical();
+        st.ring = (0..depth).map(|_| ForkStream::new(physical)).collect();
+    }
+}
+
+/// The metric's factor, `L L^T = metric`, into `l` on the GPU's stream,
+/// in the step's scratch, `(tile, flag)` its spans: returns both, the
+/// flag for
+/// [`weights_and_flag`] to read.
+#[allow(clippy::type_complexity, reason = "the factor's two scratch tenants")]
+fn factor<'l>(
+    d: &EriDims,
+    metric: &DeviceBuf<f64>,
+    gpu: &mut GpuResources,
+    l: &mut DeviceBuf<f64>,
+    scratch: &'l Lease<'_>,
+    g: usize,
+    (tile, flag): (Span<f64>, Span<i32>),
+) -> Result<(DeviceScratch<'l, f64>, DeviceScratch<'l, i32>)> {
+    let mut tile = scratch.device(g, tile);
+    let mut flag = scratch.device(g, flag);
+    gpu.stream().copy_device(l, metric)?;
+    gpu.cholesky(d.n_aux, l, &mut tile, &mut flag)?;
+    Ok((tile, flag))
+}
+
+/// The gather weights a J/K pass reads, written once into the ERI
+/// buffer, then the factor's `flag` read on the host after the GPU's last
+/// enqueue, each through its pinned span of `(h_weights, h_flag)`: a
+/// metric that is not positive definite is `Numerical`, naming the GPU
+/// `g` and the leading minor.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a step's inner task, spelled out"
+)]
+fn weights_and_flag(
+    d: &EriDims,
+    basis: &BasisSet,
+    gpu: &mut GpuResources,
+    st: &mut GpuState,
+    scratch: &Lease<'_>,
+    (g, depth): (usize, usize),
+    (h_weights, h_flag): (Span<f64>, Span<i32>),
+    flag: &DeviceScratch<'_, i32>,
+) -> Result<()> {
     // The gather weights a J/K pass reads, written once: 1 on a diagonal
     // pair's column, 2 on any other.
     // The weights are the pass layout's first region, at any density
     // count and width.
     let jk = jk_layout(d, &sized(d, 1), 1, depth, false);
-    let mut h_weights = scratch.pinned(g, sl.h_weights);
+    let mut h_weights = scratch.pinned(g, h_weights);
     pair_columns(d, basis, |col, _, _, w| h_weights[col] = w);
     let mut weights = st.buf.tenant(&jk.r.span::<f64>(jk.weights, d.n_col));
     drop(gpu.stream().upload(&mut weights, h_weights)?);
@@ -144,19 +219,19 @@ pub(crate) fn gpu_build(
     // The factorization's flag, read on the host after the GPU's last
     // enqueue: the solver-flag site (docs/gpu_layer.md, "The
     // runtime").
-    let h_flag = scratch.pinned(g, sl.h_flag);
+    let h_flag = scratch.pinned(g, h_flag);
     #[allow(
         clippy::disallowed_methods,
         reason = "a step reading a solver's flag after its last enqueue (docs/gpu_layer.md, \"The runtime\")"
     )]
-    let h_flag = gpu.stream().download(h_flag, &flag)?.sync()?;
+    let h_flag = gpu.stream().download(h_flag, flag)?.sync()?;
     if h_flag[0] != 0 {
         return Err(Error::numerical(format!(
             "eri: on gpu {g} the metric's leading minor {} is not positive",
             h_flag[0]
         )));
     }
-    Ok(dropped)
+    Ok(())
 }
 
 /// The aux records, `aux_dev`'s host end: each primitive's centre,

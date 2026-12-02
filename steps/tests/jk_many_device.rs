@@ -146,7 +146,15 @@ impl Step<Run> for EriS {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Eri> {
         let q = s.dims.n_aux;
-        let manager = EriManager::new(&s.dims, 1, 2, s.mem_per_gpu, (0.0, false), (0, 0), budget);
+        let manager = EriManager::new(
+            &s.dims,
+            1,
+            2,
+            s.mem_per_gpu,
+            (0.0, false, false),
+            (0, 0),
+            budget,
+        );
         lock_eri_and_every_gpu(budget);
         Ok(Eri {
             manager,

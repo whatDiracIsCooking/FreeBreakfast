@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use fb_core::error_handling::ErrorKind;
 use fb_io::npy::{
-    NpyArray, element_count, npy_to_bytes, parse_npy, read_npy, read_npy_into, read_npy_shape,
-    write_npy,
+    NpyArray, element_count, npy_to_bytes, parse_npy, read_npy, read_npy_c_into, read_npy_into,
+    read_npy_shape, write_npy, write_npy_c,
 };
 
 /// Hand-assemble a `.npy` document: any version, any header dict, any
@@ -641,4 +641,75 @@ fn sad_stamps_parse_square_and_write_back_byte_for_byte() {
         );
         assert_eq!(npy_to_bytes(&array).unwrap(), bytes, "{}", path.display());
     }
+}
+
+/// [`write_npy_c`] writes a row-major buffer as it is under `np.save`'s
+/// header for a C-contiguous array, `'fortran_order': False`, byte for
+/// byte the hand-made document of `np.array([[1, 2, 3], [4, 5, 6]])`
+/// saved; [`read_npy`] reads it as that matrix, [`read_npy_shape`] gives
+/// its logical shape, and [`read_npy_c_into`] gives the buffer back bit
+/// for bit, as it does from a Fortran-order file of the same matrix
+/// (reordered), at rank 3 too. No temporary is left beside it.
+#[test]
+fn a_c_order_write_reads_back_as_it_is() {
+    let dir = scratch("a_c_order_write_reads_back_as_it_is");
+    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    let rows = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let path = dir.join("c.npy");
+    write_npy_c(&path, &[2, 3], &rows).unwrap();
+    let mut want = make_npy(
+        "{'descr': '<f8', 'fortran_order': False, 'shape': (2, 3), }",
+        &[],
+        1,
+    );
+    // `make_npy` leaves the dict unpadded: pad it as `np.save` does.
+    want.truncate(want.len() - 1);
+    want.resize(127, b' ');
+    want.push(b'\n');
+    want[8..10].copy_from_slice(&118u16.to_le_bytes());
+    want.extend_from_slice(&doubles_as_bytes(&rows));
+    assert_eq!(std::fs::read(&path).unwrap(), want);
+    assert!(!dir.join("c.npy.tmp").exists());
+    assert_eq!(read_npy_shape(&path).unwrap(), [2, 3]);
+    assert_eq!(
+        read_npy(&path).unwrap().data,
+        [1.0, 4.0, 2.0, 5.0, 3.0, 6.0]
+    );
+    let mut out = vec![f64::NAN; 6];
+    read_npy_c_into(&path, &[2, 3], &mut out).unwrap();
+    assert_eq!(bits(&out), bits(&rows));
+    // The same matrix written column-major, read into C order.
+    let fortran = dir.join("f.npy");
+    write_npy(&fortran, &[2, 3], &[1.0, 4.0, 2.0, 5.0, 3.0, 6.0]).unwrap();
+    let mut out = vec![f64::NAN; 6];
+    read_npy_c_into(&fortran, &[2, 3], &mut out).unwrap();
+    assert_eq!(bits(&out), bits(&rows));
+    // Rank 3: `np.arange(24.0).reshape(2, 3, 4)`, from either layout.
+    let c3: Vec<f64> = (0..24).map(f64::from).collect();
+    let mut f3 = vec![0.0; 24];
+    for i in 0..2 {
+        for j in 0..3 {
+            for k in 0..4 {
+                f3[i + 2 * j + 6 * k] = c3[12 * i + 4 * j + k];
+            }
+        }
+    }
+    for (file, data, c) in [("c3.npy", &c3, true), ("f3.npy", &f3, false)] {
+        let path = dir.join(file);
+        if c {
+            write_npy_c(&path, &[2, 3, 4], data).unwrap();
+        } else {
+            write_npy(&path, &[2, 3, 4], data).unwrap();
+        }
+        let mut out = vec![f64::NAN; 24];
+        read_npy_c_into(&path, &[2, 3, 4], &mut out).unwrap();
+        assert_eq!(bits(&out), bits(&c3), "{file}");
+        let mut out = vec![f64::NAN; 24];
+        read_npy_into(&path, &[2, 3, 4], &mut out).unwrap();
+        assert_eq!(bits(&out), bits(&f3), "{file}");
+    }
+    // A wrong shape is refused, naming the path.
+    let error = read_npy_c_into(&path, &[3, 2], &mut [0.0; 6]).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::InvalidConfig);
+    assert!(error.message.contains("c.npy"), "{}", error.message);
 }
