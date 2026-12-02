@@ -198,9 +198,9 @@ impl Locks {
     }
 
     /// [`GpuResources::emulate_fp64`] on every GPU of the run, at setup,
-    /// before any step holds one. Returns whether every GPU's fp64 GEMMs
-    /// are emulated: not on a backend with no emulation (HIP), whose
-    /// GEMMs stay native fp64.
+    /// before any step holds one. Returns whether every GPU's `f64`
+    /// syrks are emulated: not on a backend with no emulation (HIP),
+    /// whose syrks stay native fp64.
     ///
     /// # Errors
     /// The first GPU's refusal; the GPUs before it are left emulated.

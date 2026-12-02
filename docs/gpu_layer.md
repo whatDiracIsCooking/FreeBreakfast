@@ -807,28 +807,28 @@ GPUs onto one of them.
   gly10, RTX 3080) and a gemm on HIP (rocBLAS's dsyrk +15%, gfx1200),
   chosen at compile time from the backend the kernel libraries were built
   for (`integrals/gpu/src/df_eri/mod.rs`, `K_BY_SYRK`).
-- **fp64 emulation is a mode of the run's BLAS handles.** `[resources]
-  fp64_emulation_bits` turns on, at setup and on every GPU
-  (`Locks::emulate_fp64`, `GpuResources::emulate_fp64`), cuBLAS's
-  fixed-point emulation of the handle's fp64 GEMMs at that many mantissa
-  bits, so every `gemm`, `gemm_strided_batched` and recipe gemm of every
-  step runs on the integer tensor cores with no change at its call site
-  (`experimental/mixed_precision_gemm`, "fp64 emulation probe": 3.3× over
-  `Dsyrk` at K's shape on an RTX 3080, at fp64 accuracy). The library
-  emulates no syrk, so an `f64` `syrk` is then the equivalent gemm, which
-  reads and writes C's other triangle too: its callers mirror the triangle
-  they keep (a J/K pass's K), and the Cholesky's trailing update, whose
-  strict upper triangle is the caller's, stays the library's syrk. The
-  other level-3 routines, level 1 and 2 and every `f32` call stay native.
-  hipBLAS has no emulation: the run warns once and is native fp64.
-  **It is off by default because it is slower on every run measured**
-  (RTX 3080, cc-pVDZ/cc-pVDZ-JKFIT, one GPU): gly10's SCF loop 2.81 s per
-  iteration native, 6.66 s at 53 bits (2.4×), and gly5's Hessian 946 s
-  native, 2058 s at 53 bits (2.2×), the energy identical in every printed
-  digit and the Hessian within 1.5e-11. The probe's 3.3× was one large
-  syrk; the run's other GEMMs are smaller and pay the emulation's
-  splitting. Emulation's scratch is also outside the budget: gly10's
-  gradient ran out of device memory under it at a kernel launch.
+- **fp64 emulation is K's product alone.** `[resources]
+  fp64_emulation_bits` sets, at setup and on every GPU
+  (`Locks::emulate_fp64`, `GpuResources::emulate_fp64`), the mantissa
+  bits an `f64` `syrk` runs with on cuBLAS's fixed-point emulation, on the
+  integer tensor cores. The library emulates no syrk, so that syrk is the
+  equivalent gemm, with the handle's emulated mode switched on around that
+  one call and off again: it reads and writes C's other triangle too, and
+  its callers, K's products in a J/K pass, mirror the triangle they keep.
+  The handle's mode is otherwise native, because it is the handle's whole
+  fp64 level 2 and 3 that the mode reaches: on the handle, as first
+  shipped, it also emulated the pass's memory-bound `Dgemv`s, J's ~170×
+  slower, and a gly10 SCF iteration went from 2.81 s to 6.66 s
+  (`experimental/gemm/emulation`, #2225). Every other call, the
+  Cholesky's trailing update (the library's syrk, whose strict upper
+  triangle is the caller's) and every `f32` call stay native. hipBLAS has
+  no emulation: the run warns once and is native fp64. At 53 bits it is
+  faster: gly10's SCF loop (RTX 3080, cc-pVDZ/cc-pVDZ-JKFIT, one GPU)
+  2.90 s per iteration native, 2.00 s emulated (1.45×), the energy within
+  1e-12. **It is off by default all the same:** below 53 bits it is a
+  different, less accurate product, and its scratch is outside the budget.
+  K's product at gly10 needs ~192 MiB of it, past the 128 MiB workspace,
+  and cuBLAS then takes all of it from the stream-ordered pool.
 
 ## Build
 

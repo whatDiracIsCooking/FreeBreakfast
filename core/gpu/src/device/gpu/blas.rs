@@ -21,8 +21,8 @@ mod sealed {
 
     /// The library's routines over `Self`.
     pub trait Routines: Sized + Copy {
-        /// Whether the library can emulate `Self`'s gemm
-        /// (`GpuResources::emulate_fp64`): `f64`'s.
+        /// Whether the library can emulate `Self`'s gemm, which an
+        /// emulated syrk runs as (`GpuResources::emulate_fp64`): `f64`'s.
         const EMULABLE: bool;
         const GEMM: unsafe extern "C" fn(
             wwr_blas_handle,
@@ -520,14 +520,20 @@ impl GpuResources {
         c: &mut impl DeviceSliceMut<T>,
         ldc: i32,
     ) -> Status {
-        if !(T::EMULABLE && self.fp64_emulation) {
+        let bits = self.fp64_emulation();
+        if !(T::EMULABLE && bits > 0) {
             return self.native_syrk(fill, op, n, k, alpha, a, lda, beta, c, ldc);
         }
         let (ra, ca) = stored(op, n, k);
         check_matrix("syrk", "A", a.len(), ra, ca, lda);
         check_matrix("syrk", "C", c.len(), n, n, ldc);
         let op_b = if op == OP_N { OP_T } else { OP_N };
-        self.gemm(op, op_b, n, n, k, alpha, a, lda, a, lda, beta, c, ldc)
+        // Emulated for this one call: the mode is the handle's, read at
+        // enqueue, so switching it back at once leaves the call emulated.
+        self.set_fp64_emulation(bits)?;
+        let product = self.gemm(op, op_b, n, n, k, alpha, a, lda, a, lda, beta, c, ldc);
+        self.set_fp64_emulation(0)?;
+        product
     }
 
     /// [`Self::syrk`] by the library's own syrk whatever the handle's

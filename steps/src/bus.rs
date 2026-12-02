@@ -941,10 +941,10 @@ pub struct ResourcesTable {
     /// Test mode: the wrapper fills each scratch lease with NaN before
     /// `run`.
     pub nan_fill: bool,
-    /// Every fp64 GEMM of the run, on every GPU and in every step, emulated
+    /// K's products in a J/K pass, every `f64` syrk of the run, emulated
     /// on the integer tensor cores with at most this many mantissa bits
-    /// (53 is fp64's own; [`GpuResources::emulate_fp64`]); absent, native
-    /// fp64, the default. 0 is refused at its line, ``invalid value:
+    /// (53 is fp64's own; [`GpuResources::emulate_fp64`]); every other
+    /// call stays native. Absent, native fp64, the default. 0 is refused at its line, ``invalid value:
     /// integer `0`, expected a nonzero u8``. On a backend with no emulation (HIP) the
     /// run warns once and stays native.
     ///
@@ -1302,7 +1302,7 @@ impl MainBus {
         {
             log::warn!(
                 "[resources] fp64_emulation_bits = {bits}: this backend has no fp64 \
-                 emulation, so the run's GEMMs are native fp64"
+                 emulation, so K's products are native fp64"
             );
         }
         let written = res.device_cap_mib.map(|mib| mib << 20);
