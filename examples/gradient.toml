@@ -1,5 +1,6 @@
 # The analytic nuclear gradient of water's closed-shell DF-RHF in cc-pVDZ
-# over cc-pVDZ-JKFIT. Writes scf.json, c.npy and d.npy, as rhf.toml does,
+# over cc-pVDZ-JKFIT. Writes scf.json, orbitals.npy and orbital_energies.npy,
+# as rhf.toml does,
 # then gradient.npy (n_atom x 3, hartree/bohr, the xyz file's atom order)
 # and gradient.json, beside budget.txt and timing.json.
 calculation = "gradient"   # the chain to the SCF, then the gradient; a closed shell only

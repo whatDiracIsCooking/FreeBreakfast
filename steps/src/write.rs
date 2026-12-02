@@ -7,10 +7,11 @@
 //! names its files ([`Files`]): it writes them at its own end, blocking
 //! it, each under a temporary name then renamed, with no fsync, from the
 //! host bytes it has, and a loaded step writes the bytes it read
-//! (`docs/step_files.md`, "Writing"). The overlap and the guess are such
-//! steps; each step's issue moves its files here from [`Run::write`]. A
-//! dry budget (`--budget-only`) writes nothing, and with `output` unset (a
-//! test's) nothing is written (`docs/step_files.md`, "Config").
+//! (`docs/step_files.md`, "Writing"). The overlap, the guess and the SCF
+//! are such steps; each step's issue moves its files here from
+//! [`Run::write`]. A dry budget (`--budget-only`) writes nothing, and with
+//! `output` unset (a test's) nothing is written (`docs/step_files.md`,
+//! "Config").
 //!
 //! | File | Written | What it holds |
 //! |---|---|---|
@@ -20,8 +21,9 @@
 //! | `timing.json` | after execute | the run's times: `profile` (`debug` or `release`), `setup`, `budget` and `execute`, and per step of the last execute its [`StepTime`] and `loaded`, whether it loaded its files rather than ran ([`Run::loaded`]), each time integer nanoseconds, each lock its rank's name (`Manager(Eri)`, `Gpu(0)`), and its `scopes`, the step's [`ScopeTime`] rows as a tree: each `name`, `level` (`info`, `debug` or `trace`), `gpu` on a fan-out's thread alone, `count`, `total` and its own `scopes`; with `[scf] stage_sync`, `scf_stages`: the loop's `turns` and its `stages`, each stage of [`StageTimes`] by name, summed over the turns |
 //! | `overlap.npy` | when the overlap writes (by default for `calculation = "overlap"`, else `[overlap] write = true`), at the step's end | S, `n_ao × n_ao` float64, a loaded step's the bytes it read |
 //! | `guess.npy` | when the guess writes (by default for `calculation = "guess"`, else `[guess] write = true`), at the step's end | the guess's density D, `n_ao × n_ao` float64, a loaded step's the bytes it read |
-//! | `scf.json` | with `[scf]`, after execute | `energy`, `residual`, `iterations`, `converged`, `n_alpha`, `n_beta` and `epsilon`, ascending, each double in its shortest round-trip form |
-//! | `c.npy`, `d.npy` | with `[scf]`, after execute | C and D, `n_ao × n_ao` float64 in Fortran order ([`fb_io::npy::write_npy`]), the host copies' bytes as they are |
+//! | `scf.json` | when the SCF writes (by default), at the step's end | `energy`, `residual`, `iterations`, `converged`, `fp32_iterations`, `guess_rank`, `n_alpha` and `n_beta`, each double in its shortest round-trip form |
+//! | `orbitals.npy`, `orbital_energies.npy` | when the SCF writes (by default), at the step's end | C, `n_ao × n_ao` float64 in Fortran order ([`fb_io::npy::write_npy`]), and ε, `n_ao`, ascending, the host copies' bytes as they are; a loaded step's the bytes it read |
+//! | `fock.npy` | when an open-shell SCF writes (by default), at the step's end | its effective Fock matrix ([`ScfOutput::fock`]), `n_ao × n_ao` float64 |
 //! | `localization.json` | with `[localization]`, after execute | `mode`, `exponent`, `functional_before`, `functional_after` (`L` of the SCF's orbitals and of the localized ones) and `sweeps`, each summed over the blocks |
 //! | `c_local.npy` | with `[localization]`, after execute | `C_local`, `n_ao × n_alpha` float64 in Fortran order, each block's columns ascending in `⟨i\|F\|i⟩` |
 //! | `gradient.npy` | with `[gradient]`, after execute | `dE/dR`, `n_atom × 3` float64 in hartree/bohr, the xyz file's atom order, in Fortran order |
@@ -44,6 +46,7 @@
 //! [`host_copy`]: crate::steps::host_copy
 //! [`Files`]: crate::steps::Files
 //! [`Run::loaded`]: crate::Run::loaded
+//! [`ScfOutput::fock`]: crate::ScfOutput::fock
 
 use std::path::Path;
 

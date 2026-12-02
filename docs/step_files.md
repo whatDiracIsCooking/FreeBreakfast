@@ -132,7 +132,7 @@ Names are fixed by the step, which is why a load needs no path.
 | `orthogonalizer` | `orthogonalizer.npy` | no | X |
 | `metric` | `metric.npy` | no | (P\|Q). One file; a load uploads it to every GPU |
 | `eri` | `b.npy` | no | Layout below ("B's layout"). B is the fitted tensor's name in the literature, the one symbol among the names |
-| `scf` | `scf.json`, `orbitals.npy`, `orbital_energies.npy`; an open shell also `fock.npy` | yes | Today's `c.npy`, renamed; ε moves out of `scf.json` into `orbital_energies.npy`. `scf.json` keeps `energy`, `residual`, `iterations`, `converged`, `fp32_iterations`, `n_alpha` and `n_beta`, and gains `guess_rank`. The density is no longer written: a load rebuilds it from C. The open shell's effective Fock matrix cannot be rebuilt without a J/K pass, so it is a file |
+| `scf` | `scf.json`, `orbitals.npy`, `orbital_energies.npy`; an open shell also `fock.npy` | yes | C, `n_ao × n_ao`, was `c.npy`; ε, `n_ao`, moved out of `scf.json`. `scf.json` holds `energy`, `residual`, `iterations`, `converged`, `fp32_iterations`, `guess_rank`, `n_alpha` and `n_beta`, all of which a load reads. The density is not written (`d.npy` is gone): a load rebuilds it from C. The open shell's effective Fock matrix, `n_ao × n_ao`, cannot be rebuilt without a J/K pass, so it is a file |
 | `localization` | `localization.json`, `localized_orbitals.npy` | yes | Today's `c_local.npy`, renamed |
 | `gradient` | `gradient.json`, `gradient.npy` | yes | As today |
 | `hessian` | `hessian.json`, `hessian.npy` | yes | As today |

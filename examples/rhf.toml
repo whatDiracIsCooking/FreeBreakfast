@@ -1,5 +1,5 @@
 # The closed-shell DF-RHF energy of water in cc-pVDZ over cc-pVDZ-JKFIT,
-# from the SAD guess. Writes scf.json, c.npy, d.npy, budget.txt,
+# from the SAD guess. Writes scf.json, orbitals.npy, orbital_energies.npy, budget.txt,
 # timing.json and copies of this file and the geometry into fbf_output.
 calculation = "rhf"    # the chain to the SCF; ROHF at a multiplicity above 1
 output = "fbf_output"  # the default, relative to this file; refused if it exists

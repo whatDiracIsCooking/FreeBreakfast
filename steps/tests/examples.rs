@@ -233,24 +233,17 @@ fn guess_example() {
 }
 
 /// What a DF-RHF run wrote into `dir`: `scf.json` parsed, its residual
-/// under the default tolerance and its orbital energies ascending, one per
-/// AO, and `c.npy` and `d.npy` water's 24 AOs square.
+/// under the default tolerance, `orbital_energies.npy` ascending, one per
+/// AO, and `orbitals.npy` water's 24 AOs square.
 fn scf_json(dir: &Path) -> serde_json::Value {
     let text = std::fs::read_to_string(dir.join("scf.json")).unwrap();
     let json: serde_json::Value = serde_json::from_str(&text).expect("scf.json parses");
     assert!(json["residual"].as_f64().unwrap() < 1e-7, "{text}");
-    let epsilon: Vec<f64> = json["epsilon"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| e.as_f64().unwrap())
-        .collect();
-    assert_eq!(epsilon.len(), 24, "one orbital energy per AO");
-    assert!(epsilon.is_sorted(), "ascending: {epsilon:?}");
-    for m in ["c.npy", "d.npy"] {
-        let a = fb_io::npy::read_npy(&dir.join(m)).unwrap();
-        assert_eq!(a.shape, [24, 24], "{m}: water's cc-pVDZ AOs");
-    }
+    let epsilon = fb_io::npy::read_npy(&dir.join("orbital_energies.npy")).unwrap();
+    assert_eq!(epsilon.shape, [24], "one orbital energy per AO");
+    assert!(epsilon.data.is_sorted(), "ascending: {:?}", epsilon.data);
+    let c = fb_io::npy::read_npy(&dir.join("orbitals.npy")).unwrap();
+    assert_eq!(c.shape, [24, 24], "orbitals.npy: water's cc-pVDZ AOs");
     json
 }
 
@@ -325,7 +318,8 @@ fn rohf_example() {
             .map(|x| x.as_f64().unwrap())
             .collect()
     };
-    let worst = max_abs_difference(&numbers(&json["epsilon"]), &numbers(&case["mo_energies"]));
+    let epsilon = fb_io::npy::read_npy(&dir.join("orbital_energies.npy")).unwrap();
+    let worst = max_abs_difference(&epsilon.data, &numbers(&case["mo_energies"]));
     println!("max |d epsilon| = {worst:e}");
     assert!(worst <= EPSILON_BAR, "max |d epsilon| = {worst:e}");
 }
