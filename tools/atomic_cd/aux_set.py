@@ -7,9 +7,11 @@ carries and ``resolve_aux_basis`` finds by its ``name``.
 
 ``cli`` builds one element and writes a nameless "minimal" document; this is
 the set-level wrapper around it. ``--max-l`` caps every element alike: the
-C++ fitting kernels stop at g, so a set meant for them takes ``--max-l 4``,
-which binds only where the orbital basis reaches f (Sc-Zn in cc-pVDZ) --
-everywhere else 2 l_obs is already at most 4.
+DF energy's kernels stop at l = 8 and its gradient's and Hessian's at i, so
+a set meant for both takes ``--max-l 6``, which binds only where the
+orbital basis reaches g (Sc-Zn in cc-pVTZ), 2 l_obs being at most 6
+everywhere else. ``cc-pVDZ-acCD`` was made at ``--max-l 4``, the C++
+tree's g, which binds where cc-pVDZ reaches f (Sc-Zn).
 
 From the repo root (``UV_PROJECT_ENVIRONMENT=$PWD/.venv`` inside the
 devcontainer, ``tools/README.md``)::

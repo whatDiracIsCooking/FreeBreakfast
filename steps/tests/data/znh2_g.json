@@ -1,0 +1,51 @@
+{
+ "description": "PySCF DF-RHF (spherical, conv_tol 1e-12, conv_tol_grad 1e-9, internally stable) of linear ZnH2 in this tree's cc-pVTZ (g on Zn) over def2-universal-jkfit-l8.json (l = 8 on Zn): total energy and nuclear repulsion (hartree); coordinates in bohr",
+ "provenance": {
+  "pyscf": "2.14.0",
+  "numpy": "2.5.4",
+  "threads": 16,
+  "command": "OMP_NUM_THREADS=16 UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --frozen --group tools python steps/tests/data/znh2_g_reference.py"
+ },
+ "case": {
+  "name": "znh2_ccpvtz",
+  "basis": "cc-pvtz",
+  "aux_basis": "def2-universal-jkfit-l8.json",
+  "charge": 0,
+  "spin": 0,
+  "multiplicity": 1,
+  "atoms": [
+   {
+    "symbol": "Zn",
+    "z": 30,
+    "coord": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   {
+    "symbol": "H",
+    "z": 1,
+    "coord": [
+     0.0,
+     0.0,
+     2.8912809706774283
+    ]
+   },
+   {
+    "symbol": "H",
+    "z": 1,
+    "coord": [
+     0.0,
+     0.0,
+     -2.8912809706774283
+    ]
+   }
+  ],
+  "nao": 96,
+  "naux": 332,
+  "electrons": 32,
+  "energy": -1778.969723686178,
+  "nuclear_repulsion": 20.924981215445428
+ }
+}

@@ -392,13 +392,18 @@ hook: a full ladder is minutes of compiler time, the slow tier's budget.
   its integer types, launch shape and shared-memory rules are checked over
   the `.cu` and headers of the kernel libraries.
 - **The auxiliary basis's angular-momentum limit is its own, and higher than
-  the orbital one.** The orbital ceiling is f; density fitting's aux shells run
-  to i (`tools/emit/df_kernels.py`'s `AUX_MAX_L` against its `MAX_L`, and
-  `fb-integrals-sys`'s `FB_THREE_CENTER_AUX_MAX_MOMENTUM`), because a JKFIT or
-  RI set carries shells two l above the orbital set it fits. The JKFIT cc sets
-  stop at g; `def2-universal-JKFIT` and the `*-acCD-6-6` sets reach h and i by
-  name. A generated acCD set must be capped at `--max-l 6` wherever its
-  orbital set has g.
+  the orbital one.** The density-fitted energy takes orbital shells through g
+  and aux shells through l = 8 (`tools/emit/packed_three_center_kernels.py`'s
+  `MAX_L` and `AUX_MAX_L`, and `fb-integrals-sys`'s
+  `FB_THREE_CENTER_MAX_MOMENTUM` and `FB_THREE_CENTER_AUX_MAX_MOMENTUM`);
+  its gradient and Hessian stop at f and i
+  (`FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM`,
+  `FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`) and refuse a basis past
+  them (`EriManager::derivatives_reach`). The aux ladder runs higher because
+  a JKFIT or RI set carries shells two l above the orbital set it fits. The
+  JKFIT cc sets stop at g; `def2-universal-JKFIT` and the `*-acCD-6-6` sets
+  reach h and i by name. A generated acCD set is capped at `--max-l 6`
+  wherever its orbital set has g, so it serves the derivatives too.
 
 ## Agent-specific
 
