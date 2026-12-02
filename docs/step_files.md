@@ -250,14 +250,21 @@ guess.
 - **`orbitals` seeds an SCF from an earlier run's**: a tighter
   convergence, a changed option, a nearby geometry. It is the one place a
   step reads another step's file.
-- The guess's `Output` does not change. It is one spinless density on
-  gpu0, which the SCF factors by an eigensolve on its first pass.
+- The guess's `Output` is one spinless density on gpu0, which the SCF
+  factors by an eigensolve on its first pass; from orbitals, an open
+  shell's adds C (below).
 - **From orbitals, D is formed on gpu0** by the SCF's own routine, from
   C's first `n_alpha` and `n_beta` columns, the occupations the current
   config's. The guess's budget and lock therefore depend on `type`.
-- Open shells work through the same hand-over, since the SCF already
-  splits a spinless guess (as for SAD). Expect a few iterations rather
-  than one.
+- **An open shell seeded from orbitals starts from C**, as a replay of
+  the SCF starts from its own: its first pass is C's two spins', not the
+  spinless D's factor. The SCF splits a spinless guess evenly,
+  `Da = Db = D/2` (as for SAD), which empties the open-shell projector of
+  the first Roothaan matrix and throws the converged spin split away: the
+  water cation in cc-pVDZ, reseeded from its own orbitals, took 12 builds
+  through the spinless hand-over, the same as from SAD, and takes 2 from
+  C, measured in one process (#2264; water's closed shell 2 either way).
+  The SAD path, a loaded guess and the closed shell are unchanged.
 - **`[guess] from = "<path>"` goes away.** The configs and tests that use
   it change (`examples/rhf.toml`, `examples/guess.toml`,
   `steps/tests/examples.rs`, `steps/tests/steps_host.rs`,

@@ -11,6 +11,8 @@
 //! electron the pass is given `Ca` alone and `K(Db) = 0`. A fresh run's
 //! first pass is the guess's factor once, the guess carrying no spin:
 //! `Da = Db = D/2`, as PySCF's ROHF splits it, so both spin K are its K.
+//! A guess from orbitals carries its C, and that run's first pass is C's
+//! two spins', as a replay's.
 //!
 //! **One iteration**, in place of the closed shell's F and energy:
 //!

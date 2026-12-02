@@ -10,8 +10,12 @@
 //! there by the SCF's own routine at this config's occupations,
 //! [`closed_density`] or, for an open shell, [`spin_densities`] in the
 //! SCF's open-shell tenants. The `Output` is the same spinless D on gpu0,
-//! which the SCF factors on its first pass as it does SAD's. Setup refuses
-//! it with no `input`, and with `orbitals.npy` missing or not square.
+//! which the SCF factors on its first pass as it does SAD's; an open
+//! shell's adds C, which the SCF starts from instead, as a replay starts
+//! from its own: the spinless D's even split loses the open shell, and the
+//! water cation reseeded from its own orbitals took 12 builds through it,
+//! 2 from C (#2264). Setup refuses it with no `input`, and with
+//! `orbitals.npy` missing or not square.
 //!
 //! Its file is `guess.npy`, D square, `n_ao × n_ao` float64
 //! (`docs/step_files.md`, "Files"), written at the step's end from its host
@@ -36,10 +40,12 @@ use crate::steps::{Files, GPU0, check_file, host_copy, read_file, staging, uploa
 #[derive(Clone, Copy)]
 pub struct GuessStep;
 
-/// The guess density D on gpu0.
+/// The guess density D on gpu0, and an open shell's orbitals from
+/// `orbitals.npy` beside it.
 pub struct GuessOutput {
     d: DeviceBuf<f64>,
     d_host: Option<HeapSlab<f64>>,
+    c: Option<DeviceBuf<f64>>,
 }
 
 impl GuessOutput {
@@ -55,6 +61,12 @@ impl GuessOutput {
     #[must_use]
     pub fn d_host(&self) -> Option<&[f64]> {
         self.d_host.as_deref()
+    }
+
+    /// C, `n_ao × n_ao`, for an open shell's guess from orbitals, which
+    /// the SCF starts from; `None` for any other.
+    pub(crate) fn c(&self) -> Option<&DeviceBuf<f64>> {
+        self.c.as_ref()
     }
 }
 
@@ -119,9 +131,10 @@ fn check_orbitals(shared: &Shared, n: usize) -> Result<()> {
 }
 
 /// D from `input`'s orbitals into `out` on gpu0 (`docs/step_files.md`,
-/// "The guess's paths"): C read into its pinned source and uploaded, D
-/// formed by the SCF's routine at the config's occupations, and with a
-/// host copy D downloaded into it, read after the step's last enqueue.
+/// "The guess's paths"): C read into its pinned source and uploaded (and,
+/// for an open shell, copied into `out`'s), D formed by the SCF's routine
+/// at the config's occupations, and with a host copy D downloaded into
+/// it, read after the step's last enqueue.
 ///
 /// # Errors
 /// The read's, an enqueue's or the sync's failure.
@@ -141,6 +154,10 @@ fn orbitals_density(
     // C's copy is dropped: its host end is a tenant of the lease, and D's
     // product after it is on the same stream.
     drop(gpu.stream().upload(&mut c, h_c)?);
+    // An open shell's C, kept for the SCF.
+    if let Some(keep) = out.c.as_mut() {
+        gpu.stream().copy_device(keep, &c)?;
+    }
     match l.open {
         Some(spans) => {
             let mut o = Open::carve(gpu, scratch, spans, n)?;
@@ -195,9 +212,11 @@ impl Step<MainBus> for GuessStep {
         } else {
             budget.scratch(GPU0, Kind::Pinned, staging(n * n).0.bytes());
         }
+        let open = shared.dims.n_alpha > shared.dims.n_beta;
         Ok(GuessOutput {
             d: budget.device(GPU0, n * n),
             d_host,
+            c: (from_orbitals(shared) && open).then(|| budget.device(GPU0, n * n)),
         })
     }
 

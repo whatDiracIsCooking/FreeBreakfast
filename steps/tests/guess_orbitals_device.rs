@@ -10,9 +10,10 @@
 //! published C, whose open columns the canonicalization rotated after the
 //! run formed its D, a rotation that leaves D but for round-off; so it is
 //! held to `rohf_device.rs`'s density bar, `1e-12 max|D|`, as
-//! `scf_files_device.rs` holds a loaded SCF's rebuilt D. Its factor's rank
-//! is the occupied count, `n_alpha` (the open shell's `D = Da + Db` has
-//! `n_beta` eigenvalues 2 and `n_alpha - n_beta` eigenvalues 1). The seeded
+//! `scf_files_device.rs` holds a loaded SCF's rebuilt D. The first pass's
+//! width is the occupied count, `n_alpha`: the closed shell's factor's
+//! rank, and the open shell's C's alpha columns, which the SCF starts from
+//! as a replay does (`docs/step_files.md`, "The guess's paths"). The seeded
 //! SCF then starts at the converged density and converges to the same
 //! stationary point: its energy is held to the SCF tests' own bar, 1e-9
 //! (`common::ENERGY_BAR`, `chain_device.rs`'s and `rohf_device.rs`'s
@@ -115,8 +116,8 @@ fn water_seeded_from_orbitals_reaches_the_same_energy() {
     seeded_reaches_the_reference("guess_orbitals_device_water", "");
 }
 
-/// The water cation's doublet, seeded from its own converged orbitals
-/// through the same spinless hand-over.
+/// The water cation's doublet, seeded from its own converged orbitals,
+/// the SCF starting from the guess's C and its two spins.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_water_cation_seeded_from_orbitals_reaches_the_same_energy() {
