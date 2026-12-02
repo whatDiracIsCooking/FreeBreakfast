@@ -101,12 +101,20 @@ fn each_read_of_several_copies_is_one_host_wait() {
             after - before
         );
         // The turn read, the density's read and broadcast, one pass wait per
-        // GPU, one fragment read per GPU and the sums' upload.
+        // GPU, one fragment read per GPU and the sums' upload; and once,
+        // before the first pass, the fill's one wait per GPU (the other
+        // GPU's columns of its resident rows, all in its pinned staging).
         let per_iteration = 1 + 2 + 2 + 2 + 1;
+        let fill = if eri.resident_rows().iter().any(|&rows| rows > 0) {
+            2
+        } else {
+            0
+        };
         assert_eq!(
             scf.meter().syncs,
-            iterations * per_iteration + 1,
-            "two GPUs: {per_iteration} waits each iteration, and the orbitals' read"
+            iterations * per_iteration + fill + 1,
+            "two GPUs: {per_iteration} waits each iteration, the fill's {fill}, and the \
+             orbitals' read"
         );
     }
 }
