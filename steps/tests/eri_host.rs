@@ -7,10 +7,12 @@
 //! device column; and with the key unset the rows are the remainder of
 //! each GPU's device cap: gly10 and gly20 fully resident and gly30 partly
 //! on two 40 GiB cards, by dry budgets, and no plan the 2 GiB default
-//! accepted refused or left fewer rows; and the resident rows' host bytes
-//! of B are given back by the plan, all of B when every GPU holds its
-//! whole share of the rows, on one GPU and on two, the heap's sum and
-//! accept or refuse the same either way.
+//! accepted refused or left fewer rows; on one GPU `eri`'s heap, and what
+//! the host cap holds, is the rows of B that stream, every row, some or
+//! none resident, with the fp32 copy or without; and on two the resident
+//! rows' host bytes of B are given back by the plan, all of B when every
+//! GPU holds its whole share of the rows, the heap's sum and accept or
+//! refuse the same either way.
 
 #![allow(
     clippy::disallowed_macros,
@@ -349,99 +351,101 @@ fn a_plan_the_default_limit_accepted_still_fits_and_keeps_no_fewer_rows() {
 }
 
 /// `xyz`'s whole chain on one GPU, dry, at `mem_per_gpu` under a device
-/// cap of `cap_mib`: the heap bytes `eri`'s run gives back, B's bytes,
-/// the GPU's resident rows of B's, the budgeted heap and the table.
+/// cap of `cap_mib`, with the fp32 copy or without: the heap bytes `eri`'s
+/// run gives back, a row's bytes in the precisions held, the GPU's
+/// resident rows of B's, the budgeted heap and the table.
 fn host_b(
     xyz: &str,
     mem_per_gpu: Option<u64>,
     cap_mib: Option<u64>,
+    fp32: bool,
 ) -> (u64, u64, (usize, usize), u64, String) {
     let mut config = common::chain(xyz);
-    config.eri.as_mut().unwrap().mem_per_gpu = mem_per_gpu;
+    let eri = config.eri.as_mut().unwrap();
+    (eri.mem_per_gpu, eri.fp32_copy) = (mem_per_gpu, fp32);
     config.resources.device_cap_mib = cap_mib;
     let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
     plan.budget(&Executor::new(2)).unwrap();
     let (ledger, eri) = (plan.bus().ledger(), plan.output(EriStep));
-    let row = (eri.n_col() * 8) as u64;
+    let row = (eri.n_col() * if fp32 { 12 } else { 8 }) as u64;
     let rows = match mem_per_gpu {
         Some(_) => eri.resident_rows()[0],
         None => (ledger.remainder(0) / row) as usize,
     };
     (
         ledger.given_back("eri"),
-        eri.n_aux() as u64 * row,
+        row,
         (rows, eri.n_aux()),
         ledger.heap_total(),
         ledger.table(),
     )
 }
 
-/// The plan gives back the host bytes of the rows the one GPU holds: all
-/// of B with a limit that holds every row, or no key and a cap that
-/// leaves them. The least limit holds no row and declares nothing; no key
-/// under a cap that leaves part of B gives back that part's rows, and the
-/// table says which remainder is short. The budgeted heap is the same in
-/// all four, the build's peak, and the table's total once given back is
-/// under it by the bytes given back.
+/// On one GPU `eri`'s heap is the rows that stream, in both precisions
+/// with the fp32 copy, and nothing is given back: every row resident (a
+/// limit that holds B, or no key and no cap), none (the least limit), and
+/// part (no key, under a cap that leaves part of benzene's B). The table
+/// says how many rows the device holds, and the rest of the plan's heap
+/// is the same in all of them.
 #[test]
-fn bs_host_bytes_are_given_back_for_the_rows_resident() {
+fn on_one_gpu_eris_heap_is_the_rows_that_stream() {
     let dims = dims_of("h2o.xyz");
     let least = EriStep::least_mem_per_gpu(&dims, 2);
-    // No key and no cap: every row. The cap that holds the plan a row
-    // short of all of B, from that plan's device total.
-    let (given, b, (rows, q), heap, table) = host_b("h2o.xyz", None, None);
-    assert_eq!((given, rows), (b, q), "no cap: every row, B given back");
-    assert!(
-        table.contains(&format!("heap of eri: {b} bytes")) && table.contains("given back by its"),
-        "{table}"
-    );
-    // The heap cell, the last, of a row of the table.
-    let heap_cell = |table: &str, row: &str| {
-        let line = table.lines().find(|l| l.starts_with(row));
-        line.map(|l| l.rsplitn(3, ' ').take(2).collect::<Vec<_>>().join(" "))
+    // Benzene's device cap that leaves part of its B: the plan's device
+    // total without a row, to the MiB above, and a MiB more.
+    let base = |fp32: bool| {
+        let (_, row, (rows, q), ..) = host_b("benzene.xyz", None, None, fp32);
+        assert_eq!(rows, q, "benzene, no cap: every row");
+        let mut config = common::chain("benzene.xyz");
+        config.eri.as_mut().unwrap().fp32_copy = fp32;
+        let all = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
+        all.budget(&Executor::new(2)).unwrap();
+        all.bus().ledger().device_total(0) - q as u64 * row
     };
-    let steady = |table: &str| heap_cell(table, "total, given back");
-    let total = |table: &str| heap_cell(table, "total ").unwrap();
-    assert_ne!(steady(&table).unwrap(), total(&table), "{table}");
-
-    let (given, _, (rows, _), heap_set, table) = host_b("h2o.xyz", Some(1 << 30), None);
-    assert_eq!((given, rows, heap_set), (b, q, heap), "a limit holding B");
-    assert_ne!(steady(&table).unwrap(), total(&table), "{table}");
-
-    let (given, _, (rows, _), heap_part, table) = host_b("h2o.xyz", Some(least), None);
-    assert_eq!(rows, 0, "the least limit holds no row");
-    assert_eq!((given, heap_part), (0, heap), "every row streamed: B kept");
-    assert!(!table.contains("heap of eri"), "nothing declared:\n{table}");
-
-    // No key, under the device cap of benzene's plan without a row, to
-    // the MiB above: under a MiB is left, and a part of benzene's B.
-    let (given, b, (rows, q), heap, _) = host_b("benzene.xyz", None, None);
-    assert_eq!((given, rows), (b, q), "benzene, no cap: every row");
-    let row = b / q as u64;
-    let all_plan =
-        plan(MainBus::setup(common::chain("benzene.xyz"), Backing::Dry).unwrap()).unwrap();
-    all_plan.budget(&Executor::new(2)).unwrap();
-    let base = all_plan.bus().ledger().device_total(0) - b;
-    let cap_mib = base.div_ceil(1 << 20) + 1;
-    let want = ((cap_mib << 20) - base) / row;
-    assert!(0 < want && want < q as u64, "part of B: {want} of {q}");
-    let (given, _, (rows, _), heap_cap, table) = host_b("benzene.xyz", None, Some(cap_mib));
-    assert_eq!(rows as u64, want);
-    assert_eq!(
-        (given, heap_cap),
-        (want * row, heap),
-        "rows short: theirs given back, the rest kept"
-    );
-    assert!(
-        table.contains(&format!(
-            "heap of eri: {b} bytes, {}, {given} bytes, {}, given back by its run, the rest \
-             kept: device 0's remainder holds {want} of {q} units",
-            bytes(b),
-            bytes(given)
-        )),
-        "{table}"
-    );
-    assert_ne!(steady(&table).unwrap(), total(&table), "{table}");
+    for fp32 in [false, true] {
+        let mut rest = Vec::new();
+        let cap_mib = base(fp32).div_ceil(1 << 20) + 1;
+        for (what, xyz, mem, cap) in [
+            ("a limit holding B", "h2o.xyz", Some(1 << 30), None),
+            ("no key, no cap", "h2o.xyz", None, None),
+            ("the least limit", "h2o.xyz", Some(least), None),
+            (
+                "no key, a cap leaving part",
+                "benzene.xyz",
+                None,
+                Some(cap_mib),
+            ),
+        ] {
+            let (given, row, (rows, q), heap, table) = host_b(xyz, mem, cap, fp32);
+            let held = (q - rows) as u64 * row;
+            println!("{what}, fp32 {fp32}: {rows} of {q} rows resident, eri's heap {held}");
+            match what {
+                "the least limit" => assert_eq!(rows, 0, "{what}: no row"),
+                "no key, a cap leaving part" => assert!(0 < rows && rows < q, "{what}"),
+                _ => assert_eq!(rows, q, "{what}: every row"),
+            }
+            assert_eq!(given, 0, "{what}: nothing given back\n{table}");
+            // A line per slab, each element's bytes: B's, and its copy's.
+            let n_col = (row / if fp32 { 12 } else { 8 }) as usize;
+            for size in if fp32 { &[8, 4][..] } else { &[8][..] } {
+                let slab = (size * q * n_col) as u64;
+                let held = (size * (q - rows) * n_col) as u64;
+                assert!(
+                    table.contains(&format!(
+                        "heap of eri: {held} bytes, {}, held of a slab of {slab}, its first \
+                         {rows} rows on a device",
+                        bytes(held)
+                    )),
+                    "{what}, {size}-byte elements:\n{table}"
+                );
+            }
+            assert!(!table.contains("given back by its run"), "{what}:\n{table}");
+            rest.push((xyz, heap - held));
+        }
+        // The rest of the plan's heap: B's host copy is all that moved.
+        assert_eq!(rest[0].1, rest[1].1, "fp32 {fp32}");
+        assert_eq!(rest[0].1, rest[2].1, "fp32 {fp32}");
+    }
 }
 
 /// `dims`'s `eri` budget on two GPUs with no key, each held to its own
@@ -581,20 +585,25 @@ fn two_gpus_give_back_the_rows_each_holds() {
     assert!(!on_two_caps(&dims, short, host - 1).0);
 }
 
-/// Water's manager on a dry budget under a written 4 GiB device cap, at
-/// `[eri] mem_per_gpu = mem` or unset, with the fp32 copy or without:
-/// the rows resident (with the key unset, the whole rows the granted
-/// remainder holds, at `unit` bytes a row), the `Output`s' device bytes
-/// before the final node, the remainder's bytes, the heap's and the heap
-/// given back.
-fn fp32_plan(dims: &Dims, mem: Option<u64>, fp32: bool) -> (usize, u64, u64, u64, u64) {
-    let cap = Cap {
-        written: Some(4 << 30),
-        used: 4 << 30,
-    };
+/// Water's manager on a dry budget under a written device cap of
+/// `device` bytes and a host cap of `host` (none when `None`), at `[eri]
+/// mem_per_gpu = mem` or unset, with the fp32 copy or without: `None`
+/// where the final node refuses, else the rows resident (with the key
+/// unset, the whole rows the granted remainder holds, at `unit` bytes a
+/// row), the `Output`s' device bytes before the final node, the
+/// remainder's bytes, the heap's and the heap given back.
+fn water_plan(
+    dims: &Dims,
+    mem: Option<u64>,
+    fp32: bool,
+    (device, host): (u64, Option<u64>),
+) -> Option<(usize, u64, u64, u64, u64)> {
     let caps = Caps {
-        device: vec![cap],
-        host: Cap::resolve(None, None, 0),
+        device: vec![Cap {
+            written: Some(device),
+            used: device,
+        }],
+        host: Cap::resolve(host, None, 0),
     };
     let ledger = Ledger::new(caps, Backing::Dry, vec![0], false);
     let eri = EriManager::new(
@@ -607,28 +616,96 @@ fn fp32_plan(dims: &Dims, mem: Option<u64>, fp32: bool) -> (usize, u64, u64, u64
         &ledger.budget("eri"),
     );
     let outputs = ledger.device_total(0);
-    ledger
-        .finish(&["eri"], &[vec![]])
-        .expect("the cap holds water");
+    ledger.finish(&["eri"], &[vec![]]).ok()?;
     let unit = (dims.eri.n_col * if fp32 { 12 } else { 8 }) as u64;
     let rows = match mem {
         Some(_) => eri.resident_rows()[0],
         None => (ledger.remainder(0) / unit) as usize,
     };
-    (
+    Some((
         rows,
         outputs,
         ledger.remainder(0),
         ledger.heap_total(),
         ledger.given_back("eri"),
-    )
+    ))
+}
+
+/// [`water_plan`] under a 4 GiB device cap and no host cap, which hold
+/// water.
+fn fp32_plan(dims: &Dims, mem: Option<u64>, fp32: bool) -> (usize, u64, u64, u64, u64) {
+    water_plan(dims, mem, fp32, (4 << 30, None)).expect("the caps hold water")
+}
+
+/// The host cap holds `eri`'s streamed rows alone on one GPU: with the
+/// key unset, under device caps that leave every row, some and none, the
+/// least host cap that accepts water's plan falls by exactly the rows
+/// resident, in both precisions with the fp32 copy, and a byte under it
+/// refuses. Before, the cap held all of B whatever was resident.
+#[test]
+fn on_one_gpu_the_host_cap_holds_the_streamed_rows_alone() {
+    let dims = dims_of("h2o.xyz");
+    let q = dims.eri.n_aux as u64;
+    for fp32 in [false, true] {
+        let unit = (dims.eri.n_col * if fp32 { 12 } else { 8 }) as u64;
+        // The device the plan holds beside its rows, from a roomy cap.
+        let base = {
+            let caps = Caps {
+                device: vec![Cap {
+                    written: Some(1 << 40),
+                    used: 1 << 40,
+                }],
+                host: Cap::resolve(None, None, 0),
+            };
+            let ledger = Ledger::new(caps, Backing::Dry, vec![0], false);
+            let _eri = EriManager::new(
+                &dims.eri,
+                1,
+                2,
+                None,
+                (0.0, fp32),
+                (0, 0),
+                &ledger.budget("eri"),
+            );
+            ledger.finish(&["eri"], &[vec![]]).unwrap();
+            ledger.device_total(0) - ledger.remainder(0)
+        };
+        // The least host cap that accepts, by bisection, at a device cap
+        // leaving `k` rows and half a row over.
+        let least_host = |k: u64| {
+            let device = base + k * unit + unit / 2;
+            let (mut lo, mut hi) = (0u64, 1u64 << 40);
+            while lo + 1 < hi {
+                let mid = lo + (hi - lo) / 2;
+                if water_plan(&dims, None, fp32, (device, Some(mid))).is_some() {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            let (rows, .., heap, given) =
+                water_plan(&dims, None, fp32, (device, Some(hi))).unwrap();
+            assert_eq!((rows as u64, given), (k, 0), "{k} rows, nothing given back");
+            assert_eq!(heap, (q - k) * unit, "{k} rows: the streamed rows' bytes");
+            assert!(water_plan(&dims, None, fp32, (device, Some(hi - 1))).is_none());
+            hi
+        };
+        let none = least_host(0);
+        for k in [1, q / 2, q] {
+            assert_eq!(
+                none - least_host(k),
+                k * unit,
+                "fp32 {fp32}: {k} rows resident"
+            );
+        }
+    }
 }
 
 /// `[eri] fp32_copy` charges the copy at half again B's bytes: water's
 /// plan streaming every row (the least `mem_per_gpu`), holding every row
 /// (1 GiB), and with the key unset (the remainder of a 4 GiB cap, every
-/// row) has 1.5 times the fp64 plan's heap, B's host copy, and of its
-/// given-back bytes, and its resident rows 1.5 times the device bytes,
+/// row) has 1.5 times the fp64 plan's heap, B's streamed rows, none
+/// given back, and its resident rows 1.5 times the device bytes,
 /// the ERI buffer and L unchanged. Without the key, or with it false, the
 /// whole table is the same: the plan as it was.
 #[test]
@@ -651,7 +728,12 @@ fn the_fp32_copy_charges_half_again_b_and_its_resident_rows() {
         let rows = if what == "streamed" { 0 } else { q };
         assert_eq!((off.0, on.0), (rows, rows), "{what}: the rows resident");
         // The host copy, both precisions.
-        assert_eq!((off.3, 2 * on.3), (b64, 3 * b64), "{what}: the heap");
+        let streamed = b64 * (q - rows) as u64 / q as u64;
+        assert_eq!(
+            (off.3, 2 * on.3),
+            (streamed, 3 * streamed),
+            "{what}: the heap"
+        );
         // The resident rows' bytes on the device: in eri's `Output`s with
         // a limit, beside the same buffer and L; the granted remainder
         // without one.
@@ -661,8 +743,8 @@ fn the_fp32_copy_charges_half_again_b_and_its_resident_rows() {
         };
         assert_eq!(r64, b64 * rows as u64 / q as u64, "{what}: the f64 rows");
         assert_eq!(2 * r32, r64, "{what}: the f32 rows, half again");
-        // Given back: the resident rows' host bytes, of both slabs.
-        assert_eq!((off.4, 2 * on.4), (r64, 3 * r64), "{what}: given back");
+        // Nothing given back: the host never held a resident row.
+        assert_eq!((off.4, on.4), (0, 0), "{what}: given back");
     }
     // The key absent and false: the same table, row for row (its caps'
     // rows aside, which read the machine).

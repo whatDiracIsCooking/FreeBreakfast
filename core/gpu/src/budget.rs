@@ -17,8 +17,10 @@
 //! fixed handle workspace
 //! (`device::HANDLE_WORKSPACE_BYTES`) to its counter, checks again, grants
 //! the step that claimed it what a gpu's cap then leaves
-//! ([`Budget::remainder`]), and either refuses the whole plan with the
-//! table or allocates the slabs, the workspaces and the remainders.
+//! ([`Budget::remainder`]), charges a heap slab whose first rows a device
+//! holds the rest of it by those grants ([`Budget::heap_past`]), and
+//! either refuses the whole plan with the table or allocates the slabs,
+//! the workspaces, the remainders and those heap slabs.
 //!
 //! ```
 //! use fb_core_gpu::budget::{Backing, Cap, Caps, Kind, Layout, Ledger};

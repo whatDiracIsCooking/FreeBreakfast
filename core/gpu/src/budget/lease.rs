@@ -10,7 +10,7 @@ use fb_core::error_handling::Status;
 use fb_core::{eq, le, lt};
 
 use crate::budget::Kind;
-use crate::budget::buffers::{DeviceBuf, Plain};
+use crate::budget::buffers::{DeviceBuf, HeapSlab, Plain};
 use crate::budget::ledger::{Ledger, locked};
 use crate::device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Stream};
 
@@ -181,6 +181,17 @@ impl Lease<'_> {
     #[must_use]
     pub fn remainder<T: Plain>(&self, gpu: usize) -> Option<DeviceBuf<T>> {
         self.ledger.take_remainder(&self.step, gpu)
+    }
+
+    /// The step's next heap slab of `T` the final node made, in the order
+    /// it declared them ([`Budget::heap_past`](crate::budget::Budget::heap_past)),
+    /// moved out for its `Output` to own from its first `run`, as
+    /// [`Lease::remainder`] is. `None` on every later call, with none
+    /// declared, or on a plan that allocates nothing; a `run` allocates
+    /// nothing by it, the final node did.
+    #[must_use]
+    pub fn heap<T: Plain>(&self) -> Option<HeapSlab<T>> {
+        self.ledger.take_heap(&self.step)
     }
 
     /// The heap bytes the final node found the step's `run` gives back

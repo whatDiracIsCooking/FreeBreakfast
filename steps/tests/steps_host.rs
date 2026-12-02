@@ -161,8 +161,8 @@ fn a_dry_budget_of_gly10_is_exact() {
         EriStep::least_mem_per_gpu(&dims, 2) <= buffer && buffer <= DEFAULT_MEM_PER_GPU,
         "the ERI buffer: {buffer} bytes"
     );
-    // B on the host heap, at the unscreened bound.
-    assert_eq!(ledger.heap_total(), (dims.eri.n_col * q * 8) as u64);
+    // B on the host heap: none of it, every row resident on the one GPU.
+    assert_eq!(ledger.heap_total(), 0);
     assert!(ledger.table().starts_with("memory budget: accepted"));
     // Pinned: the four steps unordered with it. Device: the ERI's, and the
     // core Hamiltonian's and the metric's triangles.
