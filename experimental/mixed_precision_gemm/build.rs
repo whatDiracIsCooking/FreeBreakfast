@@ -28,4 +28,12 @@ fn main() {
     let dir = dir.canonicalize().unwrap_or(dir);
     println!("cargo:rustc-link-search=native={}", dir.display());
     println!("cargo:rustc-link-arg=-Wl,-rpath,{}", dir.display());
+    // The `cublas` feature's emulated-dgemm links libcublas itself.
+    if std::env::var_os("CARGO_FEATURE_CUBLAS").is_some() {
+        println!("cargo:rerun-if-env-changed=CUDA_PATH");
+        let cuda = std::env::var_os("CUDA_PATH").unwrap_or_else(|| "/usr/local/cuda".into());
+        let lib = std::path::PathBuf::from(cuda).join("lib64");
+        println!("cargo:rustc-link-search=native={}", lib.display());
+        println!("cargo:rustc-link-arg=-Wl,-rpath,{}", lib.display());
+    }
 }
