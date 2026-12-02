@@ -20,7 +20,7 @@ load = false
 write = false
 
 [guess]
-type = "sad"           # the default; or from = "d.npy", a run's D read back
+type = "sad"           # the default; or load = true alone, the input's guess.npy read back
 
 [eri]                  # required by "rhf": aux_basis has no default
 aux_basis = "cc-pvdz-jkfit"   # a compiled-in aux basis, or a BSE JSON path

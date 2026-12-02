@@ -266,7 +266,7 @@ impl MoleculeTable {
 /// | `calculation` | Steps | Reads | Writes |
 /// |---|---|---|---|
 /// | `"overlap"` | overlap | `[overlap]` | `overlap.npy` |
-/// | `"guess"` | guess | `[guess]` | `d.npy` |
+/// | `"guess"` | guess | `[guess]` | `guess.npy` |
 /// | `"rhf"` | the chain to the SCF | `[guess]`, `[eri]` (required), `[scf]` | `scf.json`, `c.npy`, `d.npy` |
 /// | `"localization"` | the chain to the SCF, and the localization | `[guess]`, `[eri]` (required), `[scf]`, `[localization]` | the SCF's, `localization.json`, `c_local.npy` |
 /// | `"gradient"` | the chain to the SCF, and the gradient | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]` | the SCF's, `gradient.npy`, `gradient.json` |
@@ -408,11 +408,7 @@ const OPTIONAL_TABLES: [OptionalTable; 15] = [
         span: |s| s.guess.as_ref().map(toml::Spanned::span),
         at: |c| c.guess.as_mut().map(|t| &mut t.at),
         absent: Absent::Allowed,
-        check: |c, d| {
-            c.guess
-                .as_ref()
-                .map_or(Ok(()), |t| t.check(d, c.molecule.multiplicity))
-        },
+        check: |c, _| c.guess.as_ref().map_or(Ok(()), GuessTable::check),
     },
     OptionalTable {
         name: "eri",
@@ -617,7 +613,7 @@ enum Absent {
 struct Spans {
     calculation: Option<toml::Spanned<toml::Value>>,
     molecule: toml::Spanned<MoleculeSpans>,
-    guess: Option<toml::Spanned<GuessSpans>>,
+    guess: Option<toml::Spanned<toml::Value>>,
     eri: Option<toml::Spanned<toml::Value>>,
     scf: Option<toml::Spanned<toml::Value>>,
     localization: Option<toml::Spanned<toml::Value>>,
@@ -632,12 +628,6 @@ struct Spans {
     one_electron_hessian: Option<toml::Spanned<toml::Value>>,
     df_hessian: Option<toml::Spanned<toml::Value>>,
     hessian_response: Option<toml::Spanned<toml::Value>>,
-}
-
-/// `[guess]`'s `from`, spanned; every other key ignored.
-#[derive(Deserialize)]
-struct GuessSpans {
-    from: Option<toml::Spanned<toml::Value>>,
 }
 
 /// `[molecule]`'s spin keys, spanned; every other key ignored.
@@ -658,58 +648,45 @@ pub struct BasisTable {
 }
 
 /// `[guess]`: the SCF's starting density, the SAD density when the
-/// table or both its keys are absent.
+/// table or its `type` is absent, or the density a previous run wrote, its
+/// `guess.npy` read from `input` under `load` (`docs/step_files.md`, "The
+/// guess's paths"). An external density is loaded the same way, a float64
+/// `.npy` named `guess.npy`, `n_ao × n_ao` in the basis's spherical AO
+/// order; only its shape is checked (setup's refusals of a load).
 ///
-/// `from` loads a density saved as a float64 `.npy`, `n_ao × n_ao` in the
-/// basis's spherical AO order (a run's `d.npy`), into the guess step's
-/// staging in place of the SAD stamps, its bytes budgeted the same. The
-/// file carries only the numbers, so only its shape is checked: a basis
-/// of the same size in another order is not caught. Setup refuses, each
-/// refusal naming the key, the file and the line:
-///
-/// - `type` and `from` together, `InvalidConfig`
-///   (`<file>:<line>: [guess] type and from are both set ...`);
-/// - a file that is not `n_ao × n_ao`, `InvalidConfig`
-///   (`<file>:<line>: [guess] from = '<path>': the array is ...`), and one
-///   that cannot be read or is no float64 `.npy`, `Io`, before anything
-///   is allocated;
-/// - `from` with an open shell, `Unsupported`
-///   (`<file>:<line>: [guess] from = '<path>' with an open shell ...`):
-///   ROHF's restart needs its alpha and beta densities, and `d.npy` holds
-///   their sum.
+/// Setup refuses `load = true` beside a spelled `type`, `InvalidConfig`
+/// at the table's line (`<file>:<line>: [guess] load = true beside type
+/// ...`): a loaded guess is read, not built. The `from` key of old is
+/// gone, refused as any unknown key is.
 ///
 /// ```
 /// use std::path::Path;
 /// use fb_steps::Config;
 ///
 /// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-///             [guess]\nfrom = \"run/d.npy\"\n";
+///             [guess]\nload = true\n";
 /// let guess = Config::parse(text, Path::new("/data")).unwrap().guess.unwrap();
-/// assert_eq!(guess.from.unwrap(), Path::new("/data/run/d.npy"));
-/// assert!(guess.r#type.is_none());
+/// assert!(guess.load && guess.r#type.is_none());
+/// let from = text.replace("load = true", "from = \"run/d.npy\"");
+/// assert!(Config::parse(&from, Path::new("/data")).is_err());
 /// ```
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GuessTable {
     /// The guess built: `"sad"`, the superposition of atomic densities
     /// from the compiled-in stamps (or computed, for a basis that carries
-    /// none). Absent, `"sad"` unless `from` is set.
+    /// none). Absent, `"sad"`; refused beside `load = true`.
     pub r#type: Option<GuessType>,
-    /// A density to load in place of the built one, relative to the
-    /// config's directory.
-    pub from: Option<PathBuf>,
-    /// Whether the `guess` step reads its files from the run's input
-    /// instead of doing its work. Default false. The step names no files
-    /// yet, so `true` is refused at setup.
+    /// Whether the `guess` step reads `guess.npy` from the run's input
+    /// instead of building its density. Default false.
     #[serde(default)]
     pub load: bool,
-    /// Whether the `guess` step writes its files; absent, the step's
-    /// default, true under `calculation = "guess"`, else false
-    /// ([`Config::writes`]). When it writes, the guess keeps a host copy
-    /// of its density and writes it as `d.npy` after execute mode.
+    /// Whether the `guess` step writes `guess.npy` at its end; absent, the
+    /// step's default, true under `calculation = "guess"`, else false
+    /// ([`Config::writes`]). When it writes or loads, the guess keeps a
+    /// host copy of its density.
     pub write: Option<bool>,
-    /// Where the guess was set, `<file>:<line>`: `from`'s line, else the
-    /// table's.
+    /// Where the table was set, `<file>:<line>`.
     #[serde(skip)]
     at: String,
 }
@@ -724,36 +701,13 @@ pub enum GuessType {
 }
 
 impl GuessTable {
-    /// Refuse `from` beside `type`, with an open shell, or of a shape
-    /// other than `n_ao × n_ao`, reading the file's header alone.
-    fn check(&self, dims: &Dims, multiplicity: i32) -> Result<()> {
-        let Some(path) = &self.from else {
-            return Ok(());
-        };
-        let at = &self.at;
-        if self.r#type.is_some() {
+    /// Refuse `load = true` beside a spelled `type`.
+    fn check(&self) -> Result<()> {
+        if self.load && self.r#type.is_some() {
             return Err(Error::config(format!(
-                "{at}: [guess] type and from are both set: from loads a density in place of \
-                 the one type builds"
-            )));
-        }
-        let from = path.display();
-        if dims.n_alpha != dims.n_beta {
-            return Err(Error::unsupported(format!(
-                "{at}: [guess] from = '{from}' with an open shell (multiplicity \
-                 {multiplicity}): ROHF's restart needs its alpha and beta densities, and a \
-                 saved d.npy holds their sum"
-            )));
-        }
-        let n = dims.n_ao;
-        let shape = fb_io::npy::read_npy_shape(path).map_err(|mut e| {
-            e.message = format!("{at}: [guess] from: {}", e.message);
-            e
-        })?;
-        if shape != [n, n] {
-            return Err(Error::config(format!(
-                "{at}: [guess] from = '{from}': the array is {shape:?}, not [{n}, {n}], the \
-                 basis's spherical AO count"
+                "{}: [guess] load = true beside type: a loaded guess is read from guess.npy, \
+                 not built",
+                self.at
             )));
         }
         Ok(())
@@ -1322,9 +1276,9 @@ impl Default for ResourcesTable {
 }
 
 impl Config {
-    /// Parse `text`, resolving a relative `input`, `output`, `[molecule]
-    /// xyz` and `[guess] from` against `dir`, and fill the optional tables `calculation`
-    /// reads at their defaults. A refusal, and a later one of
+    /// Parse `text`, resolving a relative `input`, `output` and
+    /// `[molecule] xyz` against `dir`, and fill the optional tables
+    /// `calculation` reads at their defaults. A refusal, and a later one of
     /// `[molecule]`'s spin or of an optional table, names the line as
     /// `config:<line>`.
     ///
@@ -1500,15 +1454,6 @@ impl Config {
             && let Some(gradient) = config.gradient.as_mut()
         {
             gradient.terms = true;
-        }
-        if let Some(guess) = config.guess.as_mut() {
-            // A refusal of `from` is at `from`'s line.
-            if let Some(key) = spans.guess.as_ref().and_then(|t| t.get_ref().from.as_ref()) {
-                guess.at = format!("{file}:{}", line(key.span().start));
-            }
-            if let Some(from) = guess.from.as_mut().filter(|f| f.is_relative()) {
-                *from = dir.join(&*from);
-            }
         }
         Ok(config)
     }

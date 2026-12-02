@@ -161,8 +161,7 @@ fn timing_of<S: Report>(plan: &Plan<MainBus>, timing: &mut Value) {
 /// The steps that say something or write something: a step's row here
 /// is all [`Run::report`](crate::Run::report) and
 /// [`Run::write`](crate::Run::write) know of it.
-static REPORTS: [Reporter; 8] = [
-    Reporter::of::<guess::GuessStep>(),
+static REPORTS: [Reporter; 7] = [
     Reporter::of::<eri::EriStep>(),
     Reporter::of::<scf::ScfStep>(),
     Reporter::of::<localization::LocalizationStep>(),

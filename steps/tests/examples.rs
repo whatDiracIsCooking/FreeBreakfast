@@ -12,9 +12,9 @@
 //! `max |S - S_ref| <= 1e-12 max |S_ref|` against the first Rust path's
 //! recorded S of the same water (`tests/data/old_path_h2o_s.npy`, `recorded_device.rs`'s
 //! bar: the same integrals, a few ulps of the largest). The guess:
-//! bitwise, its `d.npy` against `fb-sad`'s serial density (the same stamps
-//! placed in the same order), and a run loading that file writing the same
-//! bytes, since a `.npy` read and written back is its bytes. The DF-RHF:
+//! bitwise, its `guess.npy` against `fb-sad`'s serial density (the same
+//! stamps placed in the same order), and a run loading that file writing
+//! the same bytes, since a `.npy` read and written back is its bytes. The DF-RHF:
 //! `|E - E_ref| <= 1e-9` hartree against `chain_device.rs`'s recorded water
 //! energy, its bar and its analysis; `scf.json` writes E in its shortest
 //! round-trip form, so the file adds nothing to the miss. The DF-ROHF: the
@@ -180,13 +180,14 @@ fn the_binary_says_whether_a_step_ran_or_loaded() {
     );
 }
 
-/// The guess example: `d.npy` the serial SAD density bitwise; then a run
-/// loading it with `[guess] from` writes the same bytes.
+/// The guess example: `guess.npy` the serial SAD density bitwise; then a
+/// run loading it, `[guess] load = true` with the first run's output as
+/// `input`, writes the same bytes.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn guess_example() {
     let dir = ran("example_guess", "guess.toml");
-    let written = dir.join("d.npy");
+    let written = dir.join("guess.npy");
     let d = fb_io::npy::read_npy(&written).unwrap();
     let molecule = fb_io::xyz::read_xyz(&example("water.xyz"), 0, 1).unwrap();
     let basis = fb_io::basis::resolve_basis("cc-pvdz")
@@ -209,7 +210,7 @@ fn guess_example() {
         .filter(|(g, w)| g.to_bits() != w.to_bits())
         .count();
     println!("n_ao {n}, elements differing from the serial density: {differ}");
-    assert_eq!(differ, 0, "d.npy is the serial SAD density bitwise");
+    assert_eq!(differ, 0, "guess.npy is the serial SAD density bitwise");
     assert!(!dir.join("overlap.npy").exists());
 
     let cwd = workdir("example_guess_input");
@@ -218,15 +219,15 @@ fn guess_example() {
     std::fs::write(
         &loaded,
         format!(
-            "calculation = \"guess\"\n[molecule]\nxyz = \"water.xyz\"\n[basis]\n\
-             name = \"cc-pvdz\"\n[guess]\nfrom = \"{}\"\n",
-            written.display()
+            "calculation = \"guess\"\ninput = \"{}\"\n[molecule]\nxyz = \"water.xyz\"\n\
+             [basis]\nname = \"cc-pvdz\"\n[guess]\nload = true\n",
+            dir.display()
         ),
     )
     .unwrap();
     let again = ran_in("example_guess_loaded", &cwd, &loaded);
     assert!(
-        std::fs::read(again.join("d.npy")).unwrap() == std::fs::read(&written).unwrap(),
+        std::fs::read(again.join("guess.npy")).unwrap() == std::fs::read(&written).unwrap(),
         "the loaded run writes the same bytes"
     );
 }
@@ -913,10 +914,8 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 }
 
 /// The keys no example can set beside the key it shows in a comment
-/// instead: `[guess] from` excludes `type`, which the examples set, and
-/// needs a `.npy` file beside the example; `input` names a previous run's
-/// directory, which must exist.
-const SHOWN_IN_A_COMMENT: [&str; 2] = ["guess.from", "input"];
+/// instead: `input` names a previous run's directory, which must exist.
+const SHOWN_IN_A_COMMENT: [&str; 1] = ["input"];
 
 /// Every key the config accepts is set by an example
 /// (`docs/documentation.md`, "Configuration: the reference is emitted

@@ -17,13 +17,14 @@
 //!   [`Config::output`], `budget.txt` and the config's and the xyz file's
 //!   copies before execute mode, the rest on the host after it
 //!   (`timing.json`, each step marked `loaded` or not, [`Run::loaded`];
-//!   `d.npy` when the guess writes; with `[scf]`
+//!   with `[scf]`
 //!   `scf.json`, `c.npy` and `d.npy`; with `[localization]`
 //!   `localization.json` and `c_local.npy`; with `[gradient]`
 //!   `gradient.npy` and `gradient.json`; with `[hessian]` `hessian.npy`
 //!   and `hessian.json`). A step that names its files writes them at its
 //!   own end instead, and loads them with `load = true`: so far the
-//!   overlap, `overlap.npy` (`docs/step_files.md`).
+//!   overlap, `overlap.npy`, and the guess, `guess.npy`
+//!   (`docs/step_files.md`).
 //! - The `free-breakfast` binary (`src/main.rs`): `free-breakfast
 //!   <config.toml>`, a config through [`run`] and [`Run::write`].
 //!
@@ -47,7 +48,7 @@
 //! | [`OverlapStep`] | host, then gpu0 | none | S on gpu0 | the pinned staging |
 //! | [`CoreHamiltonianStep`] | host, then gpu0 | none | H = T + V on gpu0 | the pinned staging |
 //! | [`MetricStep`] | host, then every GPU | none | (P\|Q) on every GPU | the pinned staging, uploaded to every GPU under one `Pending` |
-//! | [`GuessStep`] | host, then gpu0 | none | the SAD density, or the one `[guess] from` loads, on gpu0 | the pinned staging |
+//! | [`GuessStep`] | host, then gpu0 | none | the SAD density, or with `[guess] load` the input's `guess.npy`, on gpu0 | the pinned staging |
 //! | [`OrthogonalizerStep`] | gpu0 | gpu0 | X = S^(-1/2) on gpu0 | the eigenvectors, a scaled copy, syevd's work and flag |
 //! | [`EriStep`] | every GPU, two ring streams each | the [`EriManager`]'s, every GPU's | the [`EriManager`]: L on every GPU, B on the host heap, each GPU's ERI buffer and staging | the shell and pair tables, the aux records, each class's records, the Cholesky tile and flag |
 //! | [`ScfStep`] | every GPU, its loop on gpu0 | the [`EriManager`]'s, every GPU's | C, the orbital energies, D and the energy, on gpu0 and the host | on gpu0: J, K, F, the DIIS ring, syevd's work; the turn's pinned reads |
