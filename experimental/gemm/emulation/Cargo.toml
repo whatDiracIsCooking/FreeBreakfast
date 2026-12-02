@@ -1,0 +1,18 @@
+[package]
+name = "fb-gemm-emulation"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "cuBLAS fp64 emulation under a run's conditions: workspace, ballast, syncs, beta (issue #2225)"
+
+[[bin]]
+name = "emulation-probe"
+path = "src/main.rs"
+
+[dependencies]
+# runtime_api for the stream, memory, the pool's attributes and copies. cuBLAS
+# is linked directly, since this probe moves the per-call bit-count pointer and
+# binds workspaces of any size, which WarpWraps' blas surface does not offer.
+wwr-sys = { path = "../../../deps/WarpWraps/src/capi/wwr-sys", default-features = false, features = [
+    "runtime_api",
+] }
