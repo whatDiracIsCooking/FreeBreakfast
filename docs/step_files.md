@@ -129,7 +129,7 @@ Names are fixed by the step, which is why a load needs no path.
 | `overlap` | `overlap.npy` | no | S, square `n_ao × n_ao` |
 | `core_hamiltonian` | `core_hamiltonian.npy` | no | H, which is what the `Output` holds. T and V are not written separately |
 | `guess` | `guess.npy` | no | Renamed from `d.npy` |
-| `orthogonalizer` | `orthogonalizer.npy` | no | X |
+| `orthogonalizer` | `orthogonalizer.npy` | no | X. It lives on gpu0 alone, so it is downloaded when the step writes |
 | `metric` | `metric.npy` | no | (P\|Q). One file; a load uploads it to every GPU |
 | `eri` | `b.npy` | no | Layout below ("B's layout"). B is the fitted tensor's name in the literature, the one symbol among the names. With `write` or `load` the host slab is whole, which changes the budget ("B's layout") |
 | `scf` | `scf.json`, `orbitals.npy`, `orbital_energies.npy`; an open shell also `fock.npy` | yes | C, `n_ao × n_ao`, was `c.npy`; ε, `n_ao`, moved out of `scf.json`. `scf.json` holds `energy`, `residual`, `iterations`, `converged`, `fp32_iterations`, `guess_rank`, `n_alpha` and `n_beta`, all of which a load reads. The density is not written (`d.npy` is gone): a load rebuilds it from C. The open shell's effective Fock matrix, `n_ao × n_ao`, cannot be rebuilt without a J/K pass, so it is a file |
@@ -352,7 +352,7 @@ One issue per part, each flipping its rows of
 | #2239 | The mechanism: a step's files and its load on the step trait (defaulting to none), step-end writing, setup's refusals, ran or loaded in stdout and `timing.json`, `host_copy`'s condition, the round-trip helper; `overlap` the first step | no |
 | #2240 | `core_hamiltonian` | no |
 | #2241 | `guess`: `guess.npy`, and `[guess] from` removed | yes |
-| #2242 | `orthogonalizer` and `metric` | no |
+| #2242 | `orthogonalizer` and `metric` | yes |
 | #2243 | `eri`: `b.npy` | yes |
 | #2244 | `scf`: the renamed files, `guess_rank`, the open shell's `fock.npy` | no |
 | #2245 | `localization` | no |

@@ -7,9 +7,9 @@
 //! names its files ([`Files`]): it writes them at its own end, blocking
 //! it, each under a temporary name then renamed, with no fsync, from the
 //! host bytes it has, and a loaded step writes the bytes it read
-//! (`docs/step_files.md`, "Writing"). The overlap, the guess, the ERI and
-//! the SCF are such steps; each step's issue moves its files here from
-//! [`Run::write`]. A dry budget (`--budget-only`) writes nothing, and with
+//! (`docs/step_files.md`, "Writing"). The overlap, the guess, the
+//! orthogonalizer, the metric, the ERI and the SCF are such steps; each
+//! step's issue moves its files here from [`Run::write`]. A dry budget (`--budget-only`) writes nothing, and with
 //! `output` unset (a test's) nothing is written (`docs/step_files.md`,
 //! "Config").
 //!
@@ -21,6 +21,8 @@
 //! | `timing.json` | after execute | the run's times: `profile` (`debug` or `release`), `setup`, `budget` and `execute`, and per step of the last execute its [`StepTime`] and `loaded`, whether it loaded its files rather than ran ([`Run::loaded`]), each time integer nanoseconds, each lock its rank's name (`Manager(Eri)`, `Gpu(0)`), and its `scopes`, the step's [`ScopeTime`] rows as a tree: each `name`, `level` (`info`, `debug` or `trace`), `gpu` on a fan-out's thread alone, `count`, `total` and its own `scopes`; with `[scf] stage_sync`, `scf_stages`: the loop's `turns` and its `stages`, each stage of [`StageTimes`] by name, summed over the turns |
 //! | `overlap.npy` | when the overlap writes (by default for `calculation = "overlap"`, else `[overlap] write = true`), at the step's end | S, `n_ao × n_ao` float64, a loaded step's the bytes it read |
 //! | `guess.npy` | when the guess writes (by default for `calculation = "guess"`, else `[guess] write = true`), at the step's end | the guess's density D, `n_ao × n_ao` float64, a loaded step's the bytes it read |
+//! | `orthogonalizer.npy` | when the orthogonalizer writes (`[orthogonalizer] write = true`), at the step's end | X, `n_ao × n_ao` float64, downloaded from gpu0 when the step writes; a loaded step's the bytes it read |
+//! | `metric.npy` | when the metric writes (`[metric] write = true`), at the step's end | (P\|Q), `n_aux × n_aux` float64, one file for every GPU's copy; a loaded step's the bytes it read |
 //! | `b.npy` | when the ERI writes (`[eri] write = true`), at the step's end | B, `n_aux × n_col` float64 in C order ([`fb_io::npy::write_npy_c`]), the host slab's bytes as they are, a loaded step's the bytes it read |
 //! | `scf.json` | when the SCF writes (by default), at the step's end | `energy`, `residual`, `iterations`, `converged`, `fp32_iterations`, `guess_rank`, `n_alpha` and `n_beta`, each double in its shortest round-trip form |
 //! | `orbitals.npy`, `orbital_energies.npy` | when the SCF writes (by default), at the step's end | C, `n_ao × n_ao` float64 in Fortran order ([`fb_io::npy::write_npy`]), and ε, `n_ao`, ascending, the host copies' bytes as they are; a loaded step's the bytes it read |
