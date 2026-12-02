@@ -9,6 +9,15 @@ description = "fp16-input, fp32-accumulate GEMM on the GPU through WarpWraps' ww
 name = "mixed-precision-gemm"
 path = "src/main.rs"
 
+# CUDA only: links cuBLAS directly, for the fp64 emulation WarpWraps does not wrap.
+[[bin]]
+name = "emulated-dgemm"
+path = "src/bin/emulated_dgemm.rs"
+required-features = ["cublas"]
+
+[features]
+cublas = []
+
 [dependencies]
 # runtime_api for the stream, memory and copies; blas for gemm_ex; fp16 for
 # wwr_float2half / wwr_half2float on the host.

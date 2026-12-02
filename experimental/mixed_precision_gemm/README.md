@@ -11,12 +11,16 @@ the binary compares 64 sampled entries of one call against a host fp32 sum
 over the same fp16 values. The bar is `K · ε_fp32` relative to the largest
 sampled |C|.
 
+A second binary, `emulated-dgemm`, probes cuBLAS's fp64 fixed-point
+emulation at the DF K pass's shapes. See "fp64 emulation probe" below.
+
 ## Layout
 
 | File | What |
 |---|---|
 | `src/main.rs` | A stream and BLAS handle (`Gpu`), typed device buffers (`Buffer<T>`), `gemm_f16_f32`, and the demo `mixed-precision-gemm [M [N [K [REPS]]]]` (defaults 4096, M, N, 20) |
-| `build.rs` | Finds the three C ABI libraries in the CMake build directory, then adds the search path and an rpath |
+| `src/bin/emulated_dgemm.rs` | `emulated-dgemm [REPS]` (default 5), CUDA only, behind the `cublas` feature |
+| `build.rs` | Finds the three C ABI libraries in the CMake build directory, then adds the search path and an rpath; with `cublas`, also `$CUDA_PATH/lib64` (default `/usr/local/cuda`) |
 
 It links three `wwr-sys` units. `runtime_api` covers the stream, memory and
 copies, `blas` covers `gemm_ex`, and `fp16` covers `wwr_float2half` and
@@ -77,3 +81,65 @@ at 32768. Untuned large shapes on this card have shown a cliff like this
 before, with fp32 `sgemm` at 8192, so these large-shape rates are what the
 default `gemm_ex` algorithm reaches here, not what the card can do. Nothing
 here looks for a faster solution.
+
+## fp64 emulation probe (`emulated-dgemm`)
+
+The question was whether a third SCF tier is feasible: fp32 turns first,
+then fp64 emulated on the int8 tensor cores at fewer than 53 mantissa bits,
+then native fp64. This probe only checks feasibility. It times single
+BLAS calls at the shapes of the DF K pass's fp64 pass
+(`integrals/gpu/src/df_eri/pass.rs`). It does not time an SCF turn.
+
+It calls cuBLAS directly, because WarpWraps wraps neither
+`CUBLAS_COMPUTE_64F_EMULATED_FIXEDPOINT` nor the emulation setters. The
+handle uses the EAGER strategy and FIXED mantissa control. Each emulated
+call runs once with the bit-count pointer set. That pointer reports the
+mantissa bits cuBLAS used, or -1 if it declined and ran native fp64. A
+`-7` (the sentinel the probe writes first) means the call never looked at
+emulation. The error is max |C − C_fp64| / max |C_fp64| against native
+`Dgemm`. The inputs are `u · 2^-s`, with u uniform in [−1, 1) and s
+uniform in [0, 20), so each row holds a spread of magnitudes, as B's rows
+do.
+
+```bash
+cmake --preset cuda
+cmake --build build-cuda --target wwr.capi.runtime_api wwr.capi.blas wwr.capi.fp16
+cd experimental/mixed_precision_gemm
+cargo run --release --features cublas --bin emulated-dgemm -- 5
+```
+
+### Measured (2026-12-02, RTX 3080, CUDA 13.0.88)
+
+One run, 5 timed calls per row, holding both of the card's locks.
+gly5 and gly10 are cc-pVDZ over cc-pVDZ-JKFIT (n_ao 379 and 734, n_occ
+80 and 155). The K product is `C = A Aᵀ` with A n × (n_occ · rows). The
+pass runs it as a `Dsyrk`.
+
+| shape | native `Dsyrk` | native `Dgemm` | emulated 53 bits | 40 | 32 | 24 | `Sgemm` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| gly5 K, 256 rows (inner 20,480) | 26.5 ms | 18.3 ms | 6.0 ms | 5.0 | 3.8 | 3.1 | 0.40 |
+| gly10 K, 64 rows (inner 9,920) | 19.8 ms | 27.2 ms | 5.0 ms | 4.1 | 3.2 | 2.6 | 0.52 |
+| gly10 K, 200 rows (inner 31,000) | 57.9 ms | 84.3 ms | 17.7 ms | 13.6 | 10.5 | 8.4 | 1.58 |
+| gly10 half-transform, 64 × (734²)(734 × 155), strided batched | — | 26.5 ms | 24.7 ms | 20.1 | 16.7 | 13.6 | 0.99 |
+| error (max over the K rows) | 1.5e-14 | 0 (reference) | 1.9e-15 | 3.8e-13 | 1.2e-11 | 2.0e-8 | 2.0e-6 |
+
+- **Emulation engages at every shape,** including an inner dimension of
+  31,000. That is above the ~25,000 where the nevpt2 demo saw it decline
+  at M ≈ 20k, but the outputs here are far smaller (n² ≤ 734²).
+- **On the K product, 53 bits is already 3.3× faster than the pass's
+  `Dsyrk` at gly10** (17.7 vs 57.9 ms), at fp64 accuracy. Dropping to 32
+  bits adds another 1.7× and costs four orders of magnitude of error.
+  fp32 is still about 11× faster than 53-bit emulation.
+- **`CUBLAS_FP64_EMULATED_FIXEDPOINT_MATH` reaches plain `Dgemm`** (the
+  same times and bits as `GemmEx`), **but not `Dsyrk`.** syrk's bit-count
+  pointer is never written (`-7`), and its time does not move. To use
+  emulation, the pass would run K as a GEMM.
+- **The half-transform barely gains:** 1.07× at 53 bits and 1.6× at 32.
+  Its GEMMs are small, 734 × 155 × 734 each.
+
+So feasibility is not ruled out, but the "< 53 bits" middle tier is a
+small lever on top of a bigger one. Running K's product as an emulated
+53-bit GEMM is fp64 in all but name, and needs no new switching rule. What
+neither tier's payoff can be read from here is K's share of an fp64 turn
+(the gemvs, gathers and streaming are untouched), nor cuBLAS's own
+workspace, which falls outside the budget's ledger.
