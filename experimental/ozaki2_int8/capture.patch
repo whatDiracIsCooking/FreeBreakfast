@@ -1,0 +1,61 @@
+diff --git a/integrals/gpu/src/df_eri/pass.rs b/integrals/gpu/src/df_eri/pass.rs
+index 21a6e4af..c7aa19a5 100644
+--- a/integrals/gpu/src/df_eri/pass.rs
++++ b/integrals/gpu/src/df_eri/pass.rs
+@@ -425,6 +425,48 @@ pub(crate) fn gpu_pass<T: Element>(
+     Ok(())
+ }
+
++// THROWAWAY (ozaki real-B capture, never merged): with FB_DUMP_K=<dir>,
++// log every Occupied contraction and write the listed ones'
++// (FB_DUMP_K_CALLS=0,1,..) operand X (n × k·rows) and C (n × k) as .npy.
++static DUMP_CALL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++
++fn dump_k_operand(
++    gpu: &GpuResources,
++    n: usize,
++    k: usize,
++    rows: usize,
++    bd: &DeviceTenant<f64>,
++    c: &Part<'_, f64>,
++) {
++    use fb_core_gpu::budget::{Backing, Caps, Ledger};
++    let Ok(dir) = std::env::var("FB_DUMP_K") else {
++        return;
++    };
++    let call = DUMP_CALL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++    eprintln!("FB_DUMP_K call {call}: n {n} k {k} rows {rows}");
++    let want = std::env::var("FB_DUMP_K_CALLS").unwrap_or_default();
++    if !want.split(',').any(|s| s.trim().parse() == Ok(call)) {
++        return;
++    }
++    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
++    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
++    let get = |src: &Part<'_, f64>| -> Vec<f64> {
++        let host = ledger.budget("dump").pinned::<f64>(0, src.len());
++        #[allow(clippy::disallowed_methods, reason = "throwaway capture")]
++        let host = gpu.stream().download(host, src).unwrap().sync().unwrap();
++        host.to_vec()
++    };
++    let x = get(&part(bd, 0, n * k * rows));
++    let cc = get(c);
++    let dir = std::path::Path::new(&dir);
++    // Raw little-endian f64, column-major, the shape in the name.
++    let raw = |v: &[f64]| v.iter().flat_map(|e| e.to_le_bytes()).collect::<Vec<u8>>();
++    let kr = k * rows;
++    std::fs::write(dir.join(format!("x_{call}_{n}x{kr}.f64")), raw(&x)).unwrap();
++    std::fs::write(dir.join(format!("c_{call}_{n}x{k}.f64")), raw(&cc)).unwrap();
++    eprintln!("FB_DUMP_K call {call}: written");
++}
++
+ /// One aux batch's contraction, on the GPU's stream: its `rows` squares
+ /// `sq`, each `n × n`, with each density of `dms` into each sum of `sums`
+ /// that weighs its J or K, at the weights `(j, k)` of `weights`; `bd`, `x`
+@@ -493,6 +535,7 @@ fn contract(
+             Density::Occupied(c, k) => {
+                 // With D = 2 C Cᵀ: M_Q = B_Q C, γ_Q = 2 M_Q · C, K += 2 M Mᵀ.
+                 half(gpu, &c, k, bd)?;
++                dump_k_operand(gpu, n, k, rows, bd, &c);
+                 let no = (n * k) as i32;
+                 gpu.gemv(op_t, no, r, 2.0, bd, no, &c, 0.0, gamma)?;
+             }

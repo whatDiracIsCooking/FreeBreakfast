@@ -15,7 +15,10 @@ It answers three questions:
 - does it run on gfx1200.
 
 On both cards it is exact, and it is faster at every shape and every
-moduli count. It does not wire anything into the K pass.
+moduli count. On the pass's own operands from a gly10 SCF ("Real B"),
+16 moduli are more accurate than native `Dsyrk` in absolute terms and
+pass an energy gate fixed in advance. It does not wire anything into
+the K pass.
 
 ## How it works
 
@@ -65,7 +68,8 @@ holds, so the column's largest entries lose nothing.
 | File | What |
 |---|---|
 | `ozaki.cu` | The scale, reduce and reconstruct kernels, and the vendor `GemmEx` call. One source: nvcc under CUDA, clang `-x hip` under HIP |
-| `src/main.rs` | The `Moduli` table, the `Emulation` buffers and call, native `Dgemm` and `Dsyrk` for reference and timing, the host exact check, and the driver `ozaki2-int8 [REPS [SPREAD [SQUARE...]]]` (defaults 5 and 20) |
+| `src/main.rs` | The `Moduli` table, the `Emulation` buffers and call, native `Dgemm` and `Dsyrk` for reference and timing, the host exact check, and the driver `ozaki2-int8 [REPS [SPREAD [SQUARE...]]]` (defaults 5 and 20). Also `ozaki2-int8 replay DIR BATCHES CALL...`, which runs captured operands against a Dot2 host reference ("Real B") |
+| `capture.patch` | The throwaway capture of the K pass's operands, applied by hand and never merged ("Real B") |
 | `build.rs` | Compiles `ozaki.cu` into `libfb_ozaki2.so`, as `mixed_precision_axpy`'s does, linked against cuBLAS or hipBLAS. It then links that library and wwr's `runtime_api` and `blas` C ABI libraries, with an rpath to each |
 
 ## Build and run
@@ -94,7 +98,8 @@ The arguments are, in order:
   shapes.
 
 clippy warns about the raw `wwr_malloc_async` and
-`wwr_stream_synchronize`, as it does for the sibling prototypes. That
+`wwr_stream_synchronize`, as it does for the sibling prototypes, and about
+the replay reference's `std::thread::scope`. That
 rule is the workspace's, and this crate is outside it. Neither gate
 builds or runs this crate.
 
@@ -174,13 +179,140 @@ The times are within noise of the spread-20 runs.
 That error is relative to the largest |C|, so it cannot see a small
 entry of C that has lost relative accuracy. The paper's per-entry bound
 says that loss can exceed native's once a row's largest entry is about
-k/2 times its mean magnitude. **This probe does not measure that.**
-Doing so needs real B tensors and a per-entry measure against |A||B|.
+k/2 times its mean magnitude. "Real B" below measures it on the pass's
+own operands.
+
+## Real B: the K pass's own operands (2026-12-02)
+
+The question: does truncating the real K operand cost accuracy the SCF
+would notice? The scheme scales each AO's vector by its largest entry,
+and an entry 2^t below that keeps only `bits − t` bits. The two error
+bounds per entry K_μν are:
+
+| | Error bound on K_μν |
+|---|---|
+| native fp64 | u · Σ \|x_μ\|\|x_ν\| |
+| Ozaki II | 2^-bits · (max\|x_μ\| · Σ\|x_ν\| + max\|x_ν\| · Σ\|x_μ\|) |
+
+On a peaked vector the second is far larger, so small entries lose
+relative accuracy. What the SCF needs is absolute accuracy: the energy
+is tr(D K), and the Fock matrix is diagonalised whole. So the gate is
+absolute, and was fixed before the run:
+
+- |ΔK_μν| ≤ 1e-13 · max |K| for every entry;
+- the pass's exchange energy error, batches × |−¼ tr(D ΔK)|, ≤ 1e-12 Eh.
+
+The relative error per entry is reported, not gated.
+
+### Capture and replay
+
+`capture.patch` is a throwaway patch to `integrals/gpu/src/df_eri/pass.rs`,
+never merged. With `FB_DUMP_K=<dir>` it logs every Occupied contraction,
+and writes the operand of each call listed in `FB_DUMP_K_CALLS`: the
+`B_Q C` blocks (n × k·rows) and C, as raw f64.
+
+```bash
+git apply experimental/ozaki2_int8/capture.patch
+cargo build --release --locked -p fb-steps --bin free-breakfast
+FB_DUMP_K=$DIR FB_DUMP_K_CALLS=0,29,59,88,1062,1091,1102,1120 \
+  target/release/free-breakfast steps/examples/gly10.toml --output $OUT
+git checkout integrals/gpu/src/df_eri/pass.rs
+experimental/ozaki2_int8/target/release/ozaki2-int8 replay $DIR 59 0 29 59 88 1062 1091 1102 1120
+```
+
+The replay transposes each operand to the probe's layout, zero-padding
+the inner dimension to a multiple of 4. The reference is `Xᵀ X` by
+Ogita, Rump and Oishi's Dot2 on the host, which works as if in twice
+the working precision and takes under half a second per batch on 24
+threads. D = 2 C Cᵀ from the same call's C. The 64-entry bitwise check
+against the host's i128 product runs too, and is 64/64 everywhere.
+
+### What was captured
+
+gly10 in cc-pVDZ over cc-pVDZ-JKFIT on the 3080, as
+`steps/examples/gly10.toml`. The run converged in 19 iterations to
+E = −2144.284111689077. Each pass is 59 batches: 57 of 62 aux rows, one
+of 57 and one of 15. The guess pass's factor has 237 columns, and every
+later pass's has the 155 occupied orbitals.
+
+| calls | pass | inner k |
+|---|---|---:|
+| 0, 29 | the SAD guess's | 14,694 |
+| 59, 88 | the first from orbitals | 9,610 |
+| 1062, 1091 | the converged last | 9,610 |
+| 1102 (15 rows), 1120 (57 rows) | the converged last | 2,325 and 8,835 |
+
+The vectors are peaked. Each AO's max |x| over its mean |x| has a median
+of 41 to 630 across the batches, and a largest value of 475 to 4229. That
+stays below k/2 everywhere, the paper's threshold.
+
+### Results: the gate passes at 16 moduli on every batch
+
+| call | `Dsyrk` ms | 16 moduli ms | max\|ΔK\|/max\|K\|, `Dsyrk` | 16 | 14 | 12 | \|ΔE\| per batch, `Dsyrk` | 16 | 14 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 32.3 | 2.65 | 4.0e-15 | 5.2e-17 | 1.8e-14 | 6.2e-12 | 4.2e-14 | 2.6e-16 | 4.1e-13 |
+| 29 | 27.2 | 2.61 | 3.9e-16 | 2.0e-17 | 1.9e-14 | 3.6e-12 | 5.2e-15 | 2.4e-16 | 1.7e-13 |
+| 59 | 18.2 | 1.78 | 1.5e-14 | 1.3e-16 | 3.9e-14 | 4.7e-12 | 9.4e-14 | 9.1e-16 | 6.3e-13 |
+| 88 | 18.5 | 1.84 | 5.3e-16 | 2.0e-17 | 2.8e-14 | 3.3e-12 | 4.1e-15 | 1.3e-16 | 1.8e-13 |
+| 1062 | 17.6 | 1.84 | 7.4e-15 | 7.9e-17 | 2.4e-14 | 3.2e-12 | 5.4e-14 | 7.2e-16 | 4.9e-13 |
+| 1091 | 18.0 | 1.91 | 2.6e-15 | 6.1e-17 | 2.9e-14 | 4.0e-12 | 1.3e-14 | 2.7e-16 | 2.0e-13 |
+| 1102 | 4.36 | 0.59 | 1.0e-15 | 6.4e-17 | 1.7e-14 | 1.8e-12 | 2.0e-16 | 1.5e-17 | 1.2e-14 |
+| 1120 | 16.7 | 1.63 | 4.6e-15 | 1.3e-16 | 1.8e-14 | 4.9e-12 | 7.0e-16 | 1.7e-17 | 4.3e-15 |
+
+The ΔE columns are in Eh.
+
+- **Absolute error:** 16 moduli are 15 to 115× more accurate than
+  native `Dsyrk`, at most 1.3e-16 of max |K| against native's 4e-16 to
+  1.5e-14. They keep 55 bits and round once, while native accumulates a
+  rounding at each of about 10,000 additions.
+- **Energy:** the worst batch at 16 moduli is 9.1e-16 Eh, or 5.4e-14 Eh
+  over 59 batches. That is 20× under the bar. Native's worst batch, 9.4e-14
+  Eh, would itself be 5.5e-12 over a pass. The bar was set below native's
+  own error, and 16 moduli still clear it.
+- **Fewer moduli:** 14 moduli fail the energy bar (up to 3.7e-11 over a
+  pass) while keeping |ΔK| at 2 to 4e-14 of max |K|. 12 moduli are at
+  about 4e-12. This is the dial for early SCF turns, where fp32 is used
+  today. It is not tested in a run.
+- **Speed at the pass's real shapes:** 7.4 to 12× over `Dsyrk`: about 10× at
+  the 62-row batches, for example 1.84 ms against 17.6 ms, and 7.4× at
+  the 15-row one.
+
+### Small entries lose relative accuracy, as predicted
+
+The replay bins each entry by |K_μν| / max |K| and reports the median
+and the largest |ΔK_μν| / |K_μν| in each bin. For call 1062:
+
+| | ≥ 1e-2 | 1e-4 to 1e-2 | 1e-6 to 1e-4 | 1e-8 to 1e-6 | < 1e-8 |
+|---|---|---|---|---|---|
+| `Dsyrk` | 2.3e-15 \| 1.1e-14 | 2.6e-15 \| 4.8e-14 | 2.7e-15 \| 2.6e-13 | 5.4e-15 \| 5.7e-12 | 2.1e-12 \| 9.0e-3 |
+| 16 moduli | 1.5e-16 \| 1.5e-15 | 1.6e-16 \| 9.3e-14 | 3.8e-16 \| 1.1e-11 | 3.9e-14 \| 2.3e-10 | 1.7e-10 \| 1.0e1 |
+
+Down to 1e-4 of max |K|, 16 moduli are as accurate as native or better.
+Below that, their relative error grows faster than native's. Under 1e-8,
+some entries are lost entirely: the largest relative error is 10, and up
+to 88 on the guess pass. Measured against Σ|x_μ||x_ν| the worst entry is
+off by about the whole sum. Native's worst entry is off by 40 to 240 u.
+Those entries are below 1e-8 of max |K|, so in absolute terms they are
+under the 1e-16 floor above. Nothing in an SCF reads K's small entries
+relative to themselves. A consumer that does (a screened K, a local
+correlation method) would need this rechecked.
+
+### What this does not show
+
+- **gfx1200.** The emulated product is the same integers, rounded once,
+  on either card, so its numbers carry over bit for bit. Native
+  `Dsyrk`'s do not, but it is only the comparison.
+- **A whole SCF with it wired in.** That is the next step. It needs an
+  int8 `GemmEx` in WarpWraps' C ABI, and planes sized in the budget.
+- **Other molecules or bases.** gly10 is a chain, so its vectors are
+  peaked. A compact molecule's would be flatter, which is easier.
+  Diffuse functions (aug-) are the case to check.
 
 ## What it does not show
 
-- **The K pass's real B.** The inputs are synthetic, with the same
-  distribution as `emulated-dgemm`'s.
+- **The K pass's real B** in the timing tables above. Those inputs are
+  synthetic, with the same distribution as `emulated-dgemm`'s. "Real B"
+  has the pass's own.
 - **Memory.** The probe holds 16 int8 planes per operand and 16 int32
   outputs. At gly10's 200 rows that is 364 MB of planes and 35 MB of
   outputs, against 182 MB for the fp64 operand. A pass would size them
