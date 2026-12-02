@@ -8,7 +8,8 @@
 //! it, each under a temporary name then renamed, with no fsync, from the
 //! host bytes it has, and a loaded step writes the bytes it read
 //! (`docs/step_files.md`, "Writing"). The overlap, the core Hamiltonian,
-//! the guess, the orthogonalizer, the metric, the ERI and the SCF are such steps; each
+//! the guess, the orthogonalizer, the metric, the ERI, the SCF and the
+//! three gradient steps are such steps; each
 //! step's issue moves its files here from [`Run::write`]. A dry budget (`--budget-only`) writes nothing, and with
 //! `output` unset (a test's) nothing is written (`docs/step_files.md`,
 //! "Config").
@@ -30,8 +31,11 @@
 //! | `fock.npy` | when an open-shell SCF writes (by default), at the step's end | its effective Fock matrix ([`ScfOutput::fock`]), `n_ao × n_ao` float64 |
 //! | `localization.json` | when the localization writes (by default), at the step's end | `mode`, `exponent`, `functional_before`, `functional_after` (`L` of the SCF's orbitals and of the localized ones) and `sweeps`, each summed over the blocks, each double in its shortest round-trip form; a load reads the last three |
 //! | `localized_orbitals.npy` | when the localization writes (by default), at the step's end | `C_local`, `n_ao × n_alpha` float64 in Fortran order, each block's columns ascending in `⟨i\|F\|i⟩`; a loaded step's the bytes it read |
-//! | `gradient.npy` | with `[gradient]`, after execute | `dE/dR`, `n_atom × 3` float64 in hartree/bohr, the xyz file's atom order, in Fortran order |
-//! | `gradient.json` | with `[gradient]`, after execute | `sum_over_atoms` (per axis), `max_abs` and `rms` of the components, `residual` (the SCF's final commutator), and under `[gradient] terms` `terms`: `kinetic`, `potential`, `overlap`, `coulomb`, `exchange` and `nuclear_repulsion`, each `n_atom` rows of three |
+//! | `kinetic_gradient.npy`, `potential_gradient.npy`, `overlap_gradient.npy`, `nuclear_repulsion_gradient.npy` | when the one-electron gradient writes (`[one_electron_gradient] write = true`), at the step's end | `Σ D dT`, `Σ D dV`, `−Σ W dS` and `dV_nn/dR`, each `n_atom × 3` float64 in hartree/bohr in C order ([`fb_io::npy::write_npy_c`]), the xyz file's atom order; a loaded step's the bytes it read |
+//! | `three_center_gradient.npy`, `metric_weight.npy`, `fitted_pairs.npy` | when the gradient pass writes (`[df_gradient] write = true`), at the step's end | the three-center term, `n_atom × 3` in C order; W, `n_aux × n_aux`; the fitted occupied pairs, `n_aux × n_occ × n_occ` in Fortran order, the store's bytes; under `[gradient] terms` the first two Coulomb's alone; a loaded step's the bytes it read |
+//! | `df_gradient.json` | when the gradient pass writes, at the step's end | `aux_batch_width`, the pass's widest aux batch in rows, which a load reads |
+//! | `gradient.npy` | with `[gradient]` (by default), at the step's end | `dE/dR`, `n_atom × 3` float64 in hartree/bohr, the xyz file's atom order, in C order; a loaded step's the bytes it read |
+//! | `gradient.json` | with `[gradient]` (by default), at the step's end | `sum_over_atoms` (per axis), `max_abs` and `rms` of the components, `residual` (the SCF's final commutator), and under `[gradient] terms` `terms`: `kinetic`, `potential`, `overlap`, `coulomb`, `exchange` and `nuclear_repulsion`, each `n_atom` rows of three; a load reads `residual` alone |
 //! | `hessian.npy` | with `[hessian]`, after execute | `d²E/dx dy`, `3 n_atom × 3 n_atom` float64 in hartree/bohr², `x = 3 A + k` in the xyz file's atom order, exactly symmetric |
 //! | `hessian.json` | with `[hessian]`, after execute | `asymmetry` (the largest `\|H − Hᵀ\|` symmetrizing discards), `sum_rule` (the largest `\|Σ_A H[3 A + k][y]\|`), `cphf` (`sweeps`, the most a batch took, `passes`, its J/K passes, `residual`, the largest column's), `frequencies` (cm⁻¹, ascending, an imaginary one negative), `gradient_max_abs`, and under `[hessian] terms` `terms`: `one_electron`, `nuclear_repulsion`, `coulomb`, `exchange` and `response`, each `3 n_atom` rows |
 //!

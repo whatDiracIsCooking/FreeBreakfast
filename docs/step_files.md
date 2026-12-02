@@ -134,9 +134,11 @@ Names are fixed by the step, which is why a load needs no path.
 | `eri` | `b.npy` | no | Layout below ("B's layout"). B is the fitted tensor's name in the literature, the one symbol among the names. With `write` or `load` the host slab is whole, which changes the budget ("B's layout") |
 | `scf` | `scf.json`, `orbitals.npy`, `orbital_energies.npy`; an open shell also `fock.npy` | yes | C, `n_ao × n_ao`, was `c.npy`; ε, `n_ao`, moved out of `scf.json`. `scf.json` holds `energy`, `residual`, `iterations`, `converged`, `fp32_iterations`, `guess_rank`, `n_alpha` and `n_beta`, all of which a load reads. The density is not written (`d.npy` is gone): a load rebuilds it from C. The open shell's effective Fock matrix, `n_ao × n_ao`, cannot be rebuilt without a J/K pass, so it is a file |
 | `localization` | `localization.json`, `localized_orbitals.npy` | yes | `C_local`, `n_ao × n_alpha`, was `c_local.npy`. `localization.json` holds `mode` and `exponent`, a report's, and `functional_before`, `functional_after` and `sweeps`, which a load reads |
-| `gradient` | `gradient.json`, `gradient.npy` | yes | As today |
+| `one_electron_gradient` | `kinetic_gradient.npy`, `potential_gradient.npy`, `overlap_gradient.npy`, `nuclear_repulsion_gradient.npy` | no | The four terms, each `n_atom × 3` in C order, the atoms by the axes as the `Output` holds them |
+| `df_gradient` | `df_gradient.json`, `three_center_gradient.npy`, `metric_weight.npy`, `fitted_pairs.npy` | no | The pass's three-center term, `n_atom × 3`; the metric weight W, `n_aux × n_aux`; the fitted occupied pairs, `n_aux × n_occ × n_occ`, which the Hessian reads. `df_gradient.json` holds `aux_batch_width`, which a load reads. Under `[gradient] terms` the first two are Coulomb's alone, and a load beside the key is refused: exchange's are in no file |
+| `gradient` | `gradient.json`, `gradient.npy` | yes | As today, `gradient.npy` now in C order (the same array). A load reads `residual` from `gradient.json`; `sum_over_atoms`, `max_abs`, `rms` and `terms` are a report's. A load beside `[gradient] terms` is refused |
 | `hessian` | `hessian.json`, `hessian.npy` | yes | As today |
-| `one_electron_gradient`, `df_gradient`, `one_electron_hessian`, `df_hessian`, `hessian_response` | by the rule | no | Each step's issue applies the rule to its `Output` and names its files here |
+| `one_electron_hessian`, `df_hessian`, `hessian_response` | by the rule | no | Each step's issue applies the rule to its `Output` and names its files here |
 
 - **A load reads from the JSON only the fields its `Output` holds**;
   doubles are written in shortest round-trip form, so they come back
@@ -356,7 +358,7 @@ One issue per part, each flipping its rows of
 | #2243 | `eri`: `b.npy` | yes |
 | #2244 | `scf`: the renamed files, `guess_rank`, the open shell's `fock.npy` | no |
 | #2245 | `localization` | no |
-| #2246 | `one_electron_gradient`, `df_gradient` and `gradient` | no |
+| #2246 | `one_electron_gradient`, `df_gradient` and `gradient` | yes |
 | #2247 | `one_electron_hessian`, `df_hessian` and `hessian` | no |
 | #2248 | `hessian_response` | no |
 | #2249 | `[guess] type = "orbitals"` | yes |

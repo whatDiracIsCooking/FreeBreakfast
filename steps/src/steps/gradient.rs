@@ -5,9 +5,25 @@
 //! `one_electron_gradient`'s, and the products. Every term and the sum are
 //! `n_atom × 3` at `3 A + k` in hartree/bohr, in the atoms' order.
 //!
+//! **Their files** (`docs/step_files.md`, "Files"), each written at the
+//! step's end when it writes, under a temporary name then renamed, and
+//! read in place of the work by its load, which writes the bytes it read:
+//!
+//! - `df_gradient` (off by default): `three_center_gradient.npy`,
+//!   `n_atom × 3`; `metric_weight.npy`, W, `n_aux × n_aux`;
+//!   `fitted_pairs.npy`, `n_aux × n_occ × n_occ`, the pairs' store as it
+//!   is; and `df_gradient.json`, `aux_batch_width`, the pass's widest aux
+//!   batch. Under `[gradient] terms` the first two hold Coulomb's alone.
+//! - `gradient` (on by default): `gradient.npy`, the total, and
+//!   `gradient.json`, whose `residual` a load reads and whose
+//!   `sum_over_atoms`, `max_abs`, `rms` and `terms` are a report's, never
+//!   read back.
+//!
+//! Each `n_atom × 3` is written in C order, `3 A + k` as it is held, so
+//! NumPy reads it as atoms by axes. A load beside `[gradient] terms` is
+//! refused at setup: exchange's terms are in no file.
+//!
 //! [`EriManager`]: crate::EriManager
-
-use std::path::Path;
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
@@ -15,14 +31,91 @@ use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager, GradientInto};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::bus::{MainBus, Shared};
+use crate::bus::{Dims, MainBus, Shared};
 use crate::steps::eri::{EriStep, densities};
 use crate::steps::one_electron_gradient::OneElectronGradientStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, Report, aux_basis, lock_eri_and_every_gpu, table};
+use crate::steps::{
+    Files, Report, aux_basis, lock_eri_and_every_gpu, read_file, table, write_file,
+};
 use crate::write::write_json;
+
+/// Step `S`'s file `file`, an `n_atom × 3` at `3 A + k`, written in C
+/// order as it is held when the step writes, at its end, under a temporary
+/// name then renamed ([`fb_io::npy::write_npy_c`]). Nothing with `output`
+/// unset (a test's).
+///
+/// # Errors
+/// `Io`, naming the file that cannot be written.
+pub(crate) fn write_rows<S: Step<MainBus>>(shared: &Shared, file: &str, g: &[f64]) -> Status {
+    let config = &shared.config;
+    match &config.output {
+        Some(dir) if config.writes(S::NAME) => {
+            fb_io::npy::write_npy_c(&dir.join(file), &[shared.dims.n_atom, 3], g)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Step `S`'s file `file` from `input`, an `n_atom × 3`, into `g` at
+/// `3 A + k`, for its load; setup checked its shape.
+///
+/// # Errors
+/// [`fb_io::npy::read_npy_c_into`]'s: `Io` for a file gone or cut short
+/// since setup.
+pub(crate) fn read_rows<S: Step<MainBus>>(shared: &Shared, file: &str, g: &mut [f64]) -> Status {
+    let input = shared
+        .config
+        .input
+        .as_ref()
+        .ok_or_else(|| Error::config(format!("[{}] load = true with no input", S::NAME)))?;
+    fb_io::npy::read_npy_c_into(&input.join(file), &[shared.dims.n_atom, 3], g)
+}
+
+/// Step `S`'s JSON `file` from `input`, read as the record `R`: the fields
+/// its `Output` holds.
+///
+/// # Errors
+/// `Io` for a file that cannot be read; `InvalidConfig`, naming the step's
+/// table and the file, for one that does not parse as the record.
+fn read_record<S: Step<MainBus>, R: DeserializeOwned>(shared: &Shared, file: &str) -> Result<R> {
+    let refused = |why: String| Error::config(format!("[{}] load = true: {why}", S::NAME));
+    let Some(input) = &shared.config.input else {
+        return Err(refused("no input is set".to_owned()));
+    };
+    let path = input.join(file);
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| Error::io(format!("cannot read '{}': {e}", path.display())))?;
+    serde_json::from_str(&text).map_err(|e| refused(format!("'{}': {e}", path.display())))
+}
+
+/// Setup's checks of step `S`'s load beyond the files' sizes: none beside
+/// `[gradient] terms`, whose exchange parts no file holds, and its record
+/// `file` parsing.
+///
+/// # Errors
+/// Each `InvalidConfig`, naming the step's table.
+fn check_record<S: Step<MainBus>, R: DeserializeOwned>(
+    shared: &Shared,
+    terms: bool,
+    file: &str,
+) -> Result<()> {
+    if !shared.config.loads(S::NAME) {
+        return Ok(());
+    }
+    if terms {
+        return Err(Error::config(format!(
+            "[{}] load = true: [gradient] terms = true splits terms no file holds; \
+             a load reads the fused gradient alone",
+            S::NAME
+        )));
+    }
+    read_record::<S, R>(shared, file).map(drop)
+}
 
 /// The `df_gradient` step.
 #[derive(Clone, Copy)]
@@ -44,12 +137,14 @@ pub struct DfGradientOutput {
 impl DfGradientOutput {
     /// The three-center term over `Γᴶ + Γᴷ`, or over `Γᴶ` alone under
     /// `[gradient] terms`.
-    pub(crate) fn three_center(&self) -> &[f64] {
+    #[must_use]
+    pub fn three_center(&self) -> &[f64] {
         &self.three_center
     }
 
     /// W: `Wᴶ + Wᴷ`, or `Wᴶ` alone under `[gradient] terms`.
-    pub(crate) fn w(&self) -> &[f64] {
+    #[must_use]
+    pub fn w(&self) -> &[f64] {
         &self.w
     }
 
@@ -60,9 +155,50 @@ impl DfGradientOutput {
 
     /// The fitted occupied pairs, `n_aux × n_occ²`, pair `(i, j)` the
     /// column `i + n_occ j`: what the Hessian's explicit pass reads.
-    pub(crate) fn pairs(&self) -> &[f64] {
+    #[must_use]
+    pub fn pairs(&self) -> &[f64] {
         &self.pairs
     }
+}
+
+/// `df_gradient.json`'s name.
+const DF_RECORD: &str = "df_gradient.json";
+/// The three-center term's file, `n_atom × 3`.
+const THREE_CENTER: &str = "three_center_gradient.npy";
+/// W's file, `n_aux × n_aux`.
+const METRIC_WEIGHT: &str = "metric_weight.npy";
+/// The fitted pairs' file, `n_aux × n_occ × n_occ`.
+const PAIRS: &str = "fitted_pairs.npy";
+
+/// The field of `df_gradient.json` a load reads: the pass's widest aux
+/// batch, in rows.
+#[derive(Deserialize)]
+struct DfRecord {
+    aux_batch_width: usize,
+}
+
+/// `df_gradient`'s files into `output` when it writes, at its end
+/// (`docs/step_files.md`, "Writing"). Nothing with `output` unset.
+///
+/// # Errors
+/// `Io`, naming the file that cannot be written.
+fn write_df_files(out: &DfGradientOutput, shared: &Shared) -> Status {
+    let config = &shared.config;
+    let Some(dir) = config
+        .output
+        .as_ref()
+        .filter(|_| config.writes(DfGradientStep::NAME))
+    else {
+        return Ok(());
+    };
+    let (q, n_occ) = (shared.dims.eri.n_aux, shared.dims.n_beta);
+    write_rows::<DfGradientStep>(shared, THREE_CENTER, &out.three_center)?;
+    write_file::<DfGradientStep>(shared, METRIC_WEIGHT, &[q, q], &out.w)?;
+    write_file::<DfGradientStep>(shared, PAIRS, &[q, n_occ, n_occ], &out.pairs)?;
+    write_json(
+        &dir.join(DF_RECORD),
+        &json!({ "aux_batch_width": out.width }),
+    )
 }
 
 impl Step<MainBus> for DfGradientStep {
@@ -87,9 +223,12 @@ impl Step<MainBus> for DfGradientStep {
     /// `InvalidConfig` with no `[gradient]` or no `[eri]`. `Unsupported`
     /// when the ERI buffer `[eri] mem_per_gpu` gives holds no batch of one
     /// aux shell ([`EriManager::gradient_fits`]), so `--budget-only` and the
-    /// plan refuse what the pass would refuse after the SCF.
+    /// plan refuse what the pass would refuse after the SCF. A load
+    /// beside `[gradient] terms`, and a `df_gradient.json` that is not the
+    /// record, `InvalidConfig` naming `[df_gradient]`.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfGradientOutput> {
         let options = table::<GradientStep, _>(shared.config.gradient.as_ref())?;
+        check_record::<Self, DfRecord>(shared, options.terms, DF_RECORD)?;
         let aux = aux_basis::<Self>(shared)?;
         let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
         let dims = &shared.dims;
@@ -126,12 +265,13 @@ impl Step<MainBus> for DfGradientStep {
     }
 
     /// The pass at the SCF's D and its occupied C, one exchange factor of
-    /// scale −1, for `½ tr(D J) − ¼ tr(D K)`.
+    /// scale −1, for `½ tr(D J) − ¼ tr(D K)`; or, loading, the step's
+    /// files in its place.
     ///
     /// # Errors
     /// The pass's ([`EriManager::gradient`]), its `Unsupported` for a
     /// buffer that holds no batch refused already by `mem_budget`; the
-    /// wrapper names the step.
+    /// wrapper names the step. A file's `Io`.
     fn run(
         out: &mut DfGradientOutput,
         view: &View<'_, MainBus, Self>,
@@ -143,6 +283,14 @@ impl Step<MainBus> for DfGradientStep {
         let dims = &shared.dims;
         let (n, n_occ) = (dims.n_ao, dims.n_beta);
         let aux = aux_basis::<Self>(shared)?;
+        if shared.loads(Self::NAME) {
+            let q = dims.eri.n_aux;
+            read_rows::<Self>(shared, THREE_CENTER, &mut out.three_center)?;
+            read_file::<Self>(shared, METRIC_WEIGHT, &[q, q], &mut out.w)?;
+            read_file::<Self>(shared, PAIRS, &[q, n_occ, n_occ], &mut out.pairs)?;
+            out.width = read_record::<Self, DfRecord>(shared, DF_RECORD)?.aux_batch_width;
+            return write_df_files(out, shared);
+        }
         let scf = view.read(ScfStep);
         let manager = view.read(EriStep);
         manager.gradient(
@@ -160,12 +308,23 @@ impl Step<MainBus> for DfGradientStep {
             },
         )?;
         out.width = manager.gradient_width();
-        Ok(())
+        write_df_files(out, shared)
     }
 }
 
-/// No files yet (`docs/step_files.md`, "Where each part is built").
-impl Files for DfGradientStep {}
+/// `df_gradient.json`, `three_center_gradient.npy`, `metric_weight.npy`
+/// and `fitted_pairs.npy` (the module doc's "Their files").
+impl Files for DfGradientStep {
+    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        let (q, n_occ) = (dims.eri.n_aux, dims.n_beta);
+        Vec::from([
+            (DF_RECORD, Vec::new()),
+            (THREE_CENTER, Vec::from([dims.n_atom, 3])),
+            (METRIC_WEIGHT, Vec::from([q, q])),
+            (PAIRS, Vec::from([q, n_occ, n_occ])),
+        ])
+    }
+}
 
 impl Report for DfGradientStep {
     const STEP: Self = DfGradientStep;
@@ -219,7 +378,7 @@ impl GradientOutput {
     /// (`Σ D dT`), `potential` (`Σ D dV`), `overlap` (`−Σ W dS`),
     /// `coulomb` and `exchange` (each its three-center and its metric
     /// part, exchange's that of `−¼ tr(D K)`), `nuclear_repulsion`; none
-    /// without.
+    /// without, and none for a loaded step, whose load refuses the key.
     pub fn terms(&self) -> impl Iterator<Item = (&'static str, &[f64])> {
         let len = self.total.len();
         self.terms
@@ -227,6 +386,25 @@ impl GradientOutput {
             .flat_map(move |t| TERMS.iter().zip(t.chunks_exact(len.max(1))))
             .map(|(name, term)| (*name, term))
     }
+
+    /// The SCF's final commutator, which `gradient.json` records beside
+    /// the gradient.
+    #[must_use]
+    pub fn residual(&self) -> f64 {
+        self.residual
+    }
+}
+
+/// `gradient.json`'s name.
+const RECORD: &str = "gradient.json";
+/// The gradient's file, `n_atom × 3`.
+const FILE: &str = "gradient.npy";
+
+/// The field of `gradient.json` a load reads. Its `sum_over_atoms`,
+/// `max_abs`, `rms` and `terms` are a report's, never read back.
+#[derive(Deserialize)]
+struct Record {
+    residual: f64,
 }
 
 impl Step<MainBus> for GradientStep {
@@ -243,9 +421,11 @@ impl Step<MainBus> for GradientStep {
     /// `n_atom × 3`.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[gradient]`.
+    /// `InvalidConfig` with no `[gradient]`, and for a load beside
+    /// `[gradient] terms` or a `gradient.json` that is not the record.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<GradientOutput> {
         let options = table::<Self, _>(shared.config.gradient.as_ref())?;
+        check_record::<Self, Record>(shared, options.terms, RECORD)?;
         let len = 3 * shared.dims.n_atom;
         Ok(GradientOutput {
             total: budget.heap(len),
@@ -255,10 +435,11 @@ impl Step<MainBus> for GradientStep {
     }
 
     /// `Σ W d(P|Q)/dR` at each W of the pass inside the host pool, then
-    /// each term and their sum.
+    /// each term and their sum; or, loading, the step's files in their
+    /// place.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[eri]`.
+    /// `InvalidConfig` with no `[eri]`. A file's `Io`.
     fn run(
         out: &mut GradientOutput,
         view: &View<'_, MainBus, Self>,
@@ -268,6 +449,11 @@ impl Step<MainBus> for GradientStep {
     ) -> Status {
         let shared = view.shared();
         let aux = aux_basis::<Self>(shared)?;
+        if shared.loads(Self::NAME) {
+            read_rows::<Self>(shared, FILE, &mut out.total)?;
+            out.residual = read_record::<Self, Record>(shared, RECORD)?.residual;
+            return write_gradient_files(out, shared);
+        }
         let one = view.read(OneElectronGradientStep);
         let pass = view.read(DfGradientStep);
         let (metric, metric_k) = shared.host_pool().install(|| {
@@ -302,12 +488,16 @@ impl Step<MainBus> for GradientStep {
             }
         }
         out.residual = view.read(ScfStep).residual();
-        Ok(())
+        write_gradient_files(out, shared)
     }
 }
 
-/// No files yet (`docs/step_files.md`, "Where each part is built").
-impl Files for GradientStep {}
+/// `gradient.json` and `gradient.npy` (the module doc's "Their files").
+impl Files for GradientStep {
+    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        Vec::from([(RECORD, Vec::new()), (FILE, Vec::from([dims.n_atom, 3]))])
+    }
+}
 
 /// The largest `|g_i|` and the root mean square of `g`.
 fn largest_and_rms(g: &[f64]) -> (f64, f64) {
@@ -336,35 +526,44 @@ impl Report for GradientStep {
             "gradient: max |dE/dR| = {largest:.6e}, rms {rms:.6e} hartree/bohr"
         )])
     }
+}
 
-    /// `gradient.npy`, `n_atom × 3` float64, and `gradient.json`: the
-    /// per-axis sum over the atoms, the largest and RMS components, the
-    /// SCF's final commutator, and each term under `[gradient] terms`.
-    fn write(out: &GradientOutput, shared: &Shared, dir: &Path) -> Status {
-        let g = out.total();
-        let n_atom = shared.dims.n_atom;
-        // The `.npy` is Fortran order: `(A, k)` at `A + n_atom k`.
-        let fortran: Vec<f64> = (0..3)
-            .flat_map(|k| (0..n_atom).map(move |a| g[3 * a + k]))
-            .collect();
-        fb_io::npy::write_npy(&dir.join("gradient.npy"), &[n_atom, 3], &fortran)?;
-        let (largest, rms) = largest_and_rms(g);
-        let sum: Vec<f64> = (0..3)
-            .map(|k| (0..n_atom).map(|a| g[3 * a + k]).sum())
-            .collect();
-        let mut record = json!({
-            "sum_over_atoms": sum,
-            "max_abs": largest,
-            "rms": rms,
-            "residual": out.residual,
-        });
-        if out.terms.is_some() {
-            record["terms"] = out
-                .terms()
-                .map(|(name, t)| (name.to_owned(), rows(t)))
-                .collect::<serde_json::Map<_, _>>()
-                .into();
-        }
-        write_json(&dir.join("gradient.json"), &record)
+/// `gradient`'s files into `output` when it writes, at its end
+/// (`docs/step_files.md`, "Writing"): `gradient.npy`, `n_atom × 3`
+/// float64, and `gradient.json`: the per-axis sum over the atoms, the
+/// largest and RMS components, the SCF's final commutator, and each term
+/// under `[gradient] terms`. Nothing with `output` unset.
+///
+/// # Errors
+/// `Io`, naming the file that cannot be written.
+fn write_gradient_files(out: &GradientOutput, shared: &Shared) -> Status {
+    let config = &shared.config;
+    let Some(dir) = config
+        .output
+        .as_ref()
+        .filter(|_| config.writes(GradientStep::NAME))
+    else {
+        return Ok(());
+    };
+    let g = out.total();
+    let n_atom = shared.dims.n_atom;
+    write_rows::<GradientStep>(shared, FILE, g)?;
+    let (largest, rms) = largest_and_rms(g);
+    let sum: Vec<f64> = (0..3)
+        .map(|k| (0..n_atom).map(|a| g[3 * a + k]).sum())
+        .collect();
+    let mut record = json!({
+        "sum_over_atoms": sum,
+        "max_abs": largest,
+        "rms": rms,
+        "residual": out.residual,
+    });
+    if out.terms.is_some() {
+        record["terms"] = out
+            .terms()
+            .map(|(name, t)| (name.to_owned(), rows(t)))
+            .collect::<serde_json::Map<_, _>>()
+            .into();
     }
+    write_json(&dir.join(RECORD), &record)
 }
