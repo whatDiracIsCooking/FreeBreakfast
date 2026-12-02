@@ -13,7 +13,9 @@
 //!   `n_atom × 3`; `metric_weight.npy`, W, `n_aux × n_aux`;
 //!   `fitted_pairs.npy`, `n_aux × n_occ × n_occ`, the pairs' store as it
 //!   is; and `df_gradient.json`, `aux_batch_width`, the pass's widest aux
-//!   batch. Under `[gradient] terms` the first two hold Coulomb's alone.
+//!   batch. A write beside `[gradient] terms` is refused at setup: the
+//!   first two would hold Coulomb's alone, which a load would read as the
+//!   fused ones.
 //! - `gradient` (on by default): `gradient.npy`, the total, and
 //!   `gradient.json`, whose `residual` a load reads and whose
 //!   `sum_over_atoms`, `max_abs`, `rms` and `terms` are a report's, never
@@ -223,11 +225,20 @@ impl Step<MainBus> for DfGradientStep {
     /// `InvalidConfig` with no `[gradient]` or no `[eri]`. `Unsupported`
     /// when the ERI buffer `[eri] mem_per_gpu` gives holds no batch of one
     /// aux shell ([`EriManager::gradient_fits`]), so `--budget-only` and the
-    /// plan refuse what the pass would refuse after the SCF. A load
-    /// beside `[gradient] terms`, and a `df_gradient.json` that is not the
-    /// record, `InvalidConfig` naming `[df_gradient]`.
+    /// plan refuse what the pass would refuse after the SCF. A write or a
+    /// load beside `[gradient] terms`, and a `df_gradient.json` that is not
+    /// the record, `InvalidConfig` naming `[df_gradient]`.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfGradientOutput> {
         let options = table::<GradientStep, _>(shared.config.gradient.as_ref())?;
+        if options.terms && shared.config.writes(Self::NAME) {
+            // Its files would hold Coulomb's parts alone, which a load
+            // without the key would read as the fused ones.
+            return Err(Error::config(format!(
+                "[{}] write = true: [gradient] terms = true leaves Coulomb's parts alone \
+                 in its files, which a load would read as the fused ones",
+                Self::NAME
+            )));
+        }
         check_record::<Self, DfRecord>(shared, options.terms, DF_RECORD)?;
         let aux = aux_basis::<Self>(shared)?;
         let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
