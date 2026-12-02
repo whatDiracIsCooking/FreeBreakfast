@@ -231,20 +231,37 @@ pub(crate) fn check_load<S: Files>(config: &Config, dims: &Dims) -> Result<()> {
         return Err(refused(format!("the {name} step has no files to load")));
     }
     for (file, shape) in files {
-        let path = input.join(file);
-        if !path.is_file() {
-            return Err(refused(format!("'{}' is missing", path.display())));
-        }
-        if !file.ends_with(".npy") {
-            continue;
-        }
-        let read = fb_io::npy::read_npy_shape(&path).map_err(|e| refused(e.message))?;
-        if read != shape {
-            return Err(refused(format!(
-                "'{}' is {read:?}, not {shape:?}",
-                path.display()
-            )));
-        }
+        check_file(input, file, &shape, refused)?;
+    }
+    Ok(())
+}
+
+/// Setup's refusals of one file `input` must hold, each `refused` of its
+/// reason: `file` missing, and an `.npy` whose shape, read from its header
+/// alone, is not `shape`. A file that is no `.npy` is checked for its
+/// presence alone.
+///
+/// # Errors
+/// Those refusals.
+pub(crate) fn check_file(
+    input: &Path,
+    file: &str,
+    shape: &[usize],
+    refused: impl Fn(String) -> Error,
+) -> Result<()> {
+    let path = input.join(file);
+    if !path.is_file() {
+        return Err(refused(format!("'{}' is missing", path.display())));
+    }
+    if !file.ends_with(".npy") {
+        return Ok(());
+    }
+    let read = fb_io::npy::read_npy_shape(&path).map_err(|e| refused(e.message))?;
+    if read != shape {
+        return Err(refused(format!(
+            "'{}' has shape {read:?}, not {shape:?}",
+            path.display()
+        )));
     }
     Ok(())
 }

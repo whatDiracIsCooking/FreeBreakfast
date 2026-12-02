@@ -28,8 +28,9 @@ use fb_sad::SadStampLookup;
 
 use crate::bus::{Dims, GuessType, MainBus, Shared};
 use crate::steps::roothaan::closed_density;
+use crate::steps::scf::ORBITALS;
 use crate::steps::scf_open::{Open, OpenSpans, spin_densities};
-use crate::steps::{Files, GPU0, host_copy, read_file, staging, upload, write_file};
+use crate::steps::{Files, GPU0, check_file, host_copy, read_file, staging, upload, write_file};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -59,10 +60,6 @@ impl GuessOutput {
 
 /// The file's name.
 const FILE: &str = "guess.npy";
-
-/// The SCF's file the orbitals path reads: C, `n_ao × n_ao`, the SCF
-/// step's `orbitals.npy` (`docs/step_files.md`, "Files").
-const ORBITALS: &str = "orbitals.npy";
 
 /// Whether the guess is formed from `input`'s orbitals, `[guess] type =
 /// "orbitals"`.
@@ -118,18 +115,7 @@ fn check_orbitals(shared: &Shared, n: usize) -> Result<()> {
             "no input is set, the directory {ORBITALS} is read from"
         )));
     };
-    let path = input.join(ORBITALS);
-    if !path.is_file() {
-        return Err(refused(format!("'{}' is missing", path.display())));
-    }
-    let shape = fb_io::npy::read_npy_shape(&path).map_err(|e| refused(e.message))?;
-    if shape != [n, n] {
-        return Err(refused(format!(
-            "'{}' has shape {shape:?}, not [{n}, {n}]",
-            path.display()
-        )));
-    }
-    Ok(())
+    check_file(input, ORBITALS, &[n, n], refused)
 }
 
 /// D from `input`'s orbitals into `out` on gpu0 (`docs/step_files.md`,
