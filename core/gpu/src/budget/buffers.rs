@@ -374,10 +374,10 @@ impl<T: Plain> HeapSlab<T> {
     /// let given = slab.give_back(1 << 19..1 << 20);
     /// assert!(given <= 4 << 20);
     /// assert_eq!(slab[(1 << 19) - 1], 1.0);
-    /// // On Linux all but the ends' pages went, and read zero; the slab
-    /// // is written again where it was.
+    /// // On Linux all but the ends' pages went (a page is at most 64 KiB,
+    /// // aarch64's), and read zero; the slab is written again where it was.
     /// if cfg!(target_os = "linux") {
-    ///     assert!(given >= (4 << 20) - 2 * 4096);
+    ///     assert!(given >= (4 << 20) - 2 * 65536);
     ///     assert_eq!(slab[3 << 18], 0.0);
     /// }
     /// let all = slab.len();

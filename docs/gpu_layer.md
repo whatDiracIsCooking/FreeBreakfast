@@ -942,7 +942,10 @@ and `fb-localization-sys` (each declaring the library's `links` key, and
 which is the workspace graph the test selection runs on. Their `build.rs`
 include `kernel_lib.rs` after `capi_dir.rs`: `link_kernel_lib(module)`
 finds the library in the same `<build>` the C ABI library came from, links
-it and sets the rpaths. A file under a module's `kernels/` re-runs the tier
+it and sets the rpaths: its own library's directory, the C ABI's, and every
+other kernel library's of that build, since a crate's link arguments reach
+its own targets alone and a test binary can NEED another `-sys` crate's
+library through a dependency. A file under a module's `kernels/` re-runs the tier
 4 of that module's `-sys` crate and of every crate that depends on it
 ([`testing.md`](testing.md), "Selecting GPU tiers in cargo"); the cargo half
 of the gates builds this project for its card's backend before it runs, so a

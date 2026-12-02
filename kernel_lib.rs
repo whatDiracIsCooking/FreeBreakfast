@@ -6,6 +6,11 @@
 // <build>/<module>/kernels, where CMakeLists.txt's add_subdirectory puts
 // it. The test binaries get an rpath to both directories: the kernel library
 // NEEDs the C ABI's, and wwr-sys's own rpath reaches its own targets only.
+// They also get one to every other kernel library of the same build: a
+// crate's link args reach its own targets alone, so a test binary of one
+// -sys crate that NEEDs another's library (fb-integrals-sys's take
+// libfb_recipes_kernels.so through fb-core-gpu) would otherwise find it only
+// on LD_LIBRARY_PATH, as on a GH200 VM it did not.
 //
 // It also hands the crate the backend expected of the library, for its load
 // check (`check_library()`, compared by fb-kernel-abi): the one <build> was
@@ -37,6 +42,18 @@ fn link_kernel_lib(module: &str) {
     println!("cargo:rerun-if-changed={}", lib.display());
     for d in [&dir, &capi] {
         println!("cargo:rustc-link-search=native={}", d.display());
+        println!("cargo:rustc-link-arg=-Wl,-rpath,{}", d.display());
+    }
+    // Every other module's built kernel library, for the binaries that NEED
+    // it through a dependency.
+    let mut others: Vec<std::path::PathBuf> = std::fs::read_dir(build)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok().map(|e| e.path().join("kernels")))
+        .filter(|d| *d != dir && d.is_dir())
+        .collect();
+    others.sort();
+    for d in others {
         println!("cargo:rustc-link-arg=-Wl,-rpath,{}", d.display());
     }
     println!("cargo:rustc-link-lib=dylib=fb_{module}_kernels");

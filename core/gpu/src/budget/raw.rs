@@ -148,6 +148,24 @@ pub(crate) fn huge_pages(ptr: *mut u8, bytes: usize) {
     let _ = (ptr, bytes);
 }
 
+/// The system's base page size in bytes: `sysconf(_SC_PAGESIZE)`, 4 KiB on
+/// x86-64 and 4 or 64 KiB on aarch64, or 4 KiB should the call fail.
+#[cfg(target_os = "linux")]
+fn page_size() -> usize {
+    // glibc's and musl's value on every Linux architecture.
+    const SC_PAGESIZE: i32 = 30;
+    unsafe extern "C" {
+        fn sysconf(name: i32) -> core::ffi::c_long;
+    }
+    // SAFETY: sysconf reads a constant of the system and touches no memory
+    // of the caller's.
+    let size = unsafe { sysconf(SC_PAGESIZE) };
+    usize::try_from(size)
+        .ok()
+        .filter(|&p| p > 0)
+        .unwrap_or(4096)
+}
+
 /// Give the whole pages inside `bytes` at `ptr` back to the system, the
 /// allocation and its addresses kept: the bytes given back, which read as
 /// zeros until they are written again, each page taken anew at its first
@@ -160,13 +178,16 @@ pub(crate) fn huge_pages(ptr: *mut u8, bytes: usize) {
 pub(crate) unsafe fn give_back(ptr: *mut u8, bytes: usize) -> usize {
     #[cfg(target_os = "linux")]
     {
-        const PAGE: usize = 4096;
         const MADV_DONTNEED: i32 = 4;
         unsafe extern "C" {
             fn madvise(addr: *mut c_void, len: usize, advice: i32) -> i32;
         }
-        let first = (ptr as usize).next_multiple_of(PAGE);
-        let end = (ptr as usize + bytes) / PAGE * PAGE;
+        // The system's base page, not 4 KiB: madvise refuses an address
+        // off it, so on a 64 KiB-page kernel (aarch64, a GH200) a 4 KiB
+        // rounding gave nothing back at all.
+        let page = page_size();
+        let first = (ptr as usize).next_multiple_of(page);
+        let end = (ptr as usize + bytes) / page * page;
         if end > first {
             // SAFETY: the range is whole pages inside the caller's
             // allocation, which nothing else reaches; zeros are values of
