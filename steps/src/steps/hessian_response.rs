@@ -344,7 +344,9 @@ impl Step<MainBus> for HessianResponseStep {
     /// # Errors
     /// `InvalidConfig` with no `[hessian]` or no `[eri]`, and, loading,
     /// for a `hessian_response.json` that is not the record. `Unsupported`
-    /// with no virtual orbital, and, naming `[eri] mem_per_gpu` and its value, when the
+    /// for a basis past the derivative kernels' momenta
+    /// ([`EriManager::derivatives_reach`]: f orbitals, i aux), with no
+    /// virtual orbital, and, naming `[eri] mem_per_gpu` and its value, when the
     /// ERI buffer it gives holds no batch of one atom, so
     /// `--budget-only` and the plan refuse what the run would refuse after
     /// the SCF.
@@ -356,6 +358,7 @@ impl Step<MainBus> for HessianResponseStep {
         let aux = aux_basis::<Self>(shared)?;
         let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
         let dims = &shared.dims;
+        EriManager::derivatives_reach(&dims.eri)?;
         let (n, o, x) = (dims.n_ao, dims.n_beta, 3 * dims.n_atom);
         if o >= n {
             return Err(Error::unsupported(format!(

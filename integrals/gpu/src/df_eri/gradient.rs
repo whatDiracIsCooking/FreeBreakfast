@@ -25,6 +25,7 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_integrals_sys::{
+    FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM, FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM,
     FB_THREE_CENTER_GRADIENT_CELL_FIELDS, gather_tables, packed_gather,
     three_center_gradient_class, three_center_hessian_class,
 };
@@ -146,7 +147,7 @@ pub(super) fn launches(
     kept: &[usize],
     shells: &Range<usize>,
 ) -> Vec<(usize, i32, usize)> {
-    let mut of_l = [0usize; 8];
+    let mut of_l = [0usize; FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM as usize + 1];
     for s in shells.clone() {
         of_l[aux.shells()[s].angular_momentum().unsigned_abs() as usize] += 1;
     }
@@ -456,6 +457,52 @@ fn copy_lens(n_ao: usize, ks: &[usize], n_gpus: usize) -> Vec<usize> {
 }
 
 impl EriManager {
+    /// Refuse bases past the derivative kernels' tables, before any
+    /// launch: the energy's reach an orbital shell of g and an aux shell of
+    /// l = 8, the gradient's and the Hessian's ([`Self::gradient`],
+    /// [`Self::hessian`], [`Self::jk_derivative`], each of which asks this
+    /// first) only f and i (`FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM`,
+    /// `FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`). A step's `mem_budget`
+    /// asks it too, so a plan refuses what the pass would after the SCF.
+    ///
+    /// ```
+    /// use fb_integrals::df_eri::{EriDims, EriManager};
+    ///
+    /// let molecule = fb_io::xyz::parse_xyz("1\n\nZn 0 0 0\n", 0, 1).unwrap();
+    /// let place = |stamp: fb_basis::BasisStamp| {
+    ///     stamp.primitive_normalized().place(&molecule).unwrap()
+    /// };
+    /// let jkfit = place(fb_io::basis::resolve_aux_basis("def2-universal-jkfit").unwrap());
+    /// // Zn's shells: through f in cc-pVDZ, through g in cc-pVTZ.
+    /// let dz = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    /// let tz = place(fb_io::basis::resolve_basis("cc-pvtz").unwrap());
+    /// assert!(EriManager::derivatives_reach(&EriDims::count(&dz, Some(&jkfit))).is_ok());
+    /// assert!(EriManager::derivatives_reach(&EriDims::count(&tz, Some(&jkfit))).is_err());
+    /// ```
+    ///
+    /// # Errors
+    /// `Unsupported`, naming the momentum, for an orbital shell past f or
+    /// an aux shell past i.
+    pub fn derivatives_reach(dims: &EriDims) -> Status {
+        let lb = dims.classes.iter().map(|c| c.lb).max().unwrap_or(0);
+        if lb > FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM {
+            return Err(Error::unsupported(format!(
+                "eri: the density-fitted gradient and Hessian have kernels for orbital shells \
+                 up to l = {FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM}, and the basis has one of \
+                 l = {lb}"
+            )));
+        }
+        let lp = dims.aux_shells_of_l.len().saturating_sub(1);
+        if lp > FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM as usize {
+            return Err(Error::unsupported(format!(
+                "eri: the density-fitted gradient and Hessian have kernels for aux shells up to \
+                 l = {FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM}, and the aux basis has one of \
+                 l = {lp}"
+            )));
+        }
+        Ok(())
+    }
+
     /// The bytes of the gradient pass's resident scratch on each GPU,
     /// `(device, pinned)`, for a molecule of `n_atom` atoms: what the
     /// caller's `mem_budget` declares on every GPU of the run, at the start
@@ -699,6 +746,9 @@ impl EriManager {
     /// A launch's, a copy's or the library's failure. `Unsupported` when no
     /// batch of one aux shell fits the ERI buffer: raise `[eri]
     /// mem_per_gpu`. [`Self::gradient_fits`] asks the same of a plan.
+    /// `Unsupported`, before anything is launched, for an orbital shell past
+    /// f or an aux shell past i: the energy reaches g and l = 8, its
+    /// derivatives do not.
     ///
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
@@ -743,6 +793,7 @@ impl EriManager {
         into: GradientInto<'_>,
     ) -> Status {
         let d = dims;
+        Self::derivatives_reach(d)?;
         let q = d.n_aux;
         let n_atom = bases.0.natoms() as usize;
         let mut state = self

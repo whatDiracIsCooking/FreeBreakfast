@@ -61,11 +61,14 @@ low-stack, and every `d2eri3` class there with COMPACT bra tables.
 
 Every [n, 3] record vector is split into three flat arrays
 (`ir.passes.split_axes`), named as df_gradient_kernels.py names them. The
-limits are the energy kernels', read from the bridge headers as that tool
-reads them; hessian/hessian_launch.cu checks the emitted tables against them
-at compile time. The device Boys routine the units include is
-shared/eval_boys.h, written by the one-electron and Coulomb
-tools; this one writes nothing there.
+limits are the gradient's, f and i, the C++ tree's energy kernels', read
+from the bridge headers as that tool reads them; hessian/hessian_launch.cu
+checks the emitted tables against the derivatives' own
+(`FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM` and
+`FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`, gradient/gradient.h) at
+compile time; the workspace's energy reaches further. The device Boys
+routine the units include is shared/eval_boys.h, written by the
+one-electron and Coulomb tools; this one writes nothing there.
 
 FelizJueves needs only the standard library to import, so this needs no
 virtualenv.

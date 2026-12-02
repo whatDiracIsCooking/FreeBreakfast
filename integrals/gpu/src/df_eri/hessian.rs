@@ -284,6 +284,9 @@ impl EriManager {
     /// batch of one aux shell fits the ERI buffer, or with `into.cross`
     /// when it holds no batch of one occupied column: raise `[eri]
     /// mem_per_gpu`.
+    /// `Unsupported`, before anything is launched, for an orbital shell past
+    /// f or an aux shell past i: the energy reaches g and l = 8, its
+    /// derivatives do not.
     ///
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
@@ -336,6 +339,7 @@ impl EriManager {
         into: HessianInto<'_>,
     ) -> Status {
         let d = dims;
+        Self::derivatives_reach(d)?;
         let (n, q, o) = (d.n_ao, d.n_aux, n_occ);
         let n_atom = bases.0.natoms() as usize;
         let (hl, gl) = (Kernel::Hessian.len(n_atom), Kernel::Gradient.len(n_atom));

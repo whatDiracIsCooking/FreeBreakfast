@@ -19,17 +19,18 @@ extern "C" {
 #endif
 
 /// The largest momentum of an orbital shell mu or nu
-/// fb_three_center_spherical_class has a kernel for, f: the la and lb extents
+/// fb_three_center_spherical_class has a kernel for, g: the la and lb extents
 /// of the ssperi3 table tools/emit/packed_three_center_kernels.py writes,
 /// which three_center_launch.cu static_asserts against it and against the
-/// orbital basis's limit.
-#define FB_THREE_CENTER_MAX_MOMENTUM ((int32_t)3)
+/// orbital basis's limit. The derivatives' limits are their own and lower
+/// (FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM, gradient/gradient.h).
+#define FB_THREE_CENTER_MAX_MOMENTUM ((int32_t)4)
 
 /// The largest momentum of an auxiliary shell P
-/// fb_three_center_spherical_class has a kernel for, i: the lP extent of the
-/// ssperi3 table, the aux basis's limit. It is above the orbital limit on
+/// fb_three_center_spherical_class has a kernel for, l = 8: the lP extent of
+/// the ssperi3 table, the aux basis's limit. It is above the orbital limit on
 /// purpose.
-#define FB_THREE_CENTER_AUX_MAX_MOMENTUM ((int32_t)6)
+#define FB_THREE_CENTER_AUX_MAX_MOMENTUM ((int32_t)8)
 
 /// The fields of one aux record, each a segment of n_aux_rec doubles, in this
 /// order: the centre's x, y and z, the exponent alpha, and the weight

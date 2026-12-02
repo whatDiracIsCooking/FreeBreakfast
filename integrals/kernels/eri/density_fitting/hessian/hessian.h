@@ -44,8 +44,8 @@ extern "C" {
 /// among them), an n_ao and n_aux whose n_ao * n_ao * n_aux, or an n_atom
 /// whose (3 n_atom)^2, does not fit the kernels' 32-bit index, and
 /// FB_LAUNCH_UNSUPPORTED for a class with no kernel
-/// (0 <= la <= lb <= FB_THREE_CENTER_MAX_MOMENTUM with
-/// 0 <= lp <= FB_THREE_CENTER_AUX_MAX_MOMENTUM has one), each enqueueing
+/// (0 <= la <= lb <= FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM with
+/// 0 <= lp <= FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM has one), each enqueueing
 /// nothing; otherwise the launch status. Launch errors only: the kernel's
 /// own faults surface at the next synchronization.
 fb_launch_status fb_three_center_hessian_class(wwr_stream stream,

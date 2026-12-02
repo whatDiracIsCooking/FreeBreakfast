@@ -22,11 +22,17 @@ harmonics, so the whole spherical transform is the kernel's,
 is stored at its cell table's destination offset `dst`, element
 `(mu, nu, q)` at `dst + n_aux (mu (2 lb + 1) + nu) + q`, `n_aux` the aux
 basis's spherical functions and the aux index fastest, a diagonal shell
-pair (`diag = 1`) storing its full square. Every class
-tools/emit/df_kernels.py emits for `eri3`: `la <= lb` with both at most
-MAX_L (f), against every `lP` at most AUX_MAX_L (i), 70 classes, each in
-FelizJueves's low-stack form, the only one the mode has, so
-tools/emit/lowstack.py's choices do not apply. The bra-Cartesian family,
+pair (`diag = 1`) storing its full square. Every `la <= lb` with both at
+most MAX_L (g), against every `lP` at most AUX_MAX_L (l = 8), 135 classes,
+the top one (gg|8) at L = 16, each in FelizJueves's low-stack form, the only
+one the mode has, so tools/emit/lowstack.py's choices do not apply. The
+limits are this family's own (`FB_THREE_CENTER_MAX_MOMENTUM` and
+`FB_THREE_CENTER_AUX_MAX_MOMENTUM`, three_center/three_center.h, which
+three_center_launch.cu checks the table against), above the C++ tree's
+`eri3` ladder (tools/emit/df_kernels.py, f and i) and above the derivative
+families' (tools/emit/df_gradient_kernels.py), which stay at f and i: only
+the energy reaches g. The top classes' stack frames are large (about 19 KB
+at `<4,4,8>` under nvcc, docs/memory.md, "Caps and margins"). The bra-Cartesian family,
 `speri3`, is no longer carried: nothing called it (#2027).
 
 As tools/emit/df_kernels.py does, each class is one explicit specialization
@@ -51,7 +57,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "deps/FelizJueves/src"))
 
-from df_kernels import AUX_AXES, BRA_AXES, eri3_classes  # noqa: E402
+from df_kernels import AUX_AXES, BRA_AXES  # noqa: E402
 from felizjueves.emit import gpu  # noqa: E402
 from felizjueves.emit.gpu import Specialization  # noqa: E402
 from felizjueves.eri.density_fit.kernel_eri3 import build_eri3_kernel  # noqa: E402
@@ -61,12 +67,28 @@ from felizjueves.performance.device import by_name  # noqa: E402
 # With no shuffle the arch fixes nothing in the text; the gpu backend still
 # takes one.
 ARCH = "sm_86"
+# The orbital limit, g: FB_THREE_CENTER_MAX_MOMENTUM (module docstring).
+MAX_L = 4
+# The aux limit, l = 8: FB_THREE_CENTER_AUX_MAX_MOMENTUM, above the orbital
+# one on purpose (tools/emit/df_kernels.py says why).
+AUX_MAX_L = 8
 
 # Each family's name, its directory relative to the output root, and whether
 # the kernel transforms the bra to real solid harmonics too.
 FAMILIES = (
     ("ssperi3", Path("eri/density_fitting/three_center/spherical/kernels"), True),
 )
+
+
+def eri3_classes() -> list[tuple[int, int, int]]:
+    ls = range(MAX_L + 1)
+    return [
+        (la, lb, lp)
+        for la in ls
+        for lb in ls
+        if la <= lb
+        for lp in range(AUX_MAX_L + 1)
+    ]
 
 
 def build(cls: tuple[int, int, int], spherical_bra: bool):

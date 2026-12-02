@@ -384,7 +384,10 @@ pub(crate) fn batches(d: &EriDims, w: usize) -> Vec<Batch> {
 /// A class's place in the build's launch order, largest kernel stack
 /// first: `(la + lb, la)`. At every aux momentum, `ssperi3`'s stack per lane
 /// does not fall as the rank rises, nor, within a class, as the momentum
-/// does (`tests::the_stack_rank_orders_ssperis_stack`).
+/// does (`tests::the_stack_rank_orders_ssperis_stack`, on gfx1200 through
+/// f and i). With g in play, `(gg|P)` ranks first and has the largest
+/// frame at every `lP` under nvcc for sm_90 (9,352 B at `lP = 0` to
+/// 18,872 B at 8); the g rows on gfx1200 are not measured.
 pub(crate) fn stack_rank(class: &ClassDim) -> (i32, i32) {
     (class.la + class.lb, class.la)
 }
@@ -489,7 +492,9 @@ mod tests {
     /// `ssperi3<la, lb, lp>`'s kernel stack per lane, bytes: each class's
     /// `.private_segment_fixed_size` in the gfx1200 code objects
     /// (`llvm-readelf --notes`), row `(la, lb)` in the launcher's order
-    /// (`la <= lb`), column `lp`.
+    /// (`la <= lb`), column `lp`. The f and i classes only: the table
+    /// reaches g orbitals and l = 8 aux now, and the rows and columns past
+    /// f and i wait for a gfx1200 card to read them from.
     const STACK: [((i32, i32), [u32; 7]); 10] = [
         ((0, 0), [0, 0, 0, 0, 0, 0, 0]),
         ((0, 1), [0, 0, 0, 0, 24, 188, 1232]),

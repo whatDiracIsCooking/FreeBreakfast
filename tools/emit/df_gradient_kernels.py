@@ -19,10 +19,11 @@ is: the C++ tree has no such kernels. Its classes and forms are `geri3`'s
 below, every one, in the forms tools/emit/lowstack.py forces for `geri3`;
 the spherical form adds the cell's spherical weights to the unrolled
 kernels and one (2la+1)(2lb+1) block to the low-stack ones. Its limits are
-the packed three-center integrals' (`FB_THREE_CENTER_MAX_MOMENTUM` and
-`FB_THREE_CENTER_AUX_MAX_MOMENTUM`, three_center/three_center.h), which the
-unit that launches it is to check its table against at compile time, as
-three_center_launch.cu does `ssperi3`'s. Beside it, over the same classes,
+the derivatives' own, f and i (`FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM` and
+`FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`, gradient/gradient.h), below
+the packed three-center energy's g and l = 8, which gradient_launch.cu
+checks its table against at compile time, as three_center_launch.cu does
+`ssperi3`'s. Beside it, over the same classes,
 the uncontracted `ssxeri3<la, lb, lP>`, FelizJueves's
 `build_xeri3_kernel(cls, spherical=True)`, `xeri3` below writing
 `X[k, m, n, P] = (nabla_k m n|P)` in real solid harmonics on all three

@@ -78,8 +78,10 @@ impl Step<MainBus> for EriStep {
         // With [hessian], the buffer holds `hessian_response`'s batch, its
         // derivative J/K run and its pass of response densities, and
         // `df_hessian`'s cross terms' batch of columns: the larger of the two.
+        // A basis past the derivative kernels has neither: the Hessian's
+        // steps refuse it (`EriManager::derivatives_reach`).
         let least = match (&shared.config.hessian, &shared.aux) {
-            (Some(_), Some(aux)) => {
+            (Some(_), Some(aux)) if EriManager::derivatives_reach(&d.eri).is_ok() => {
                 let run = Some(atom_batch(shared, budget.gpus()))
                     .filter(|&s| s > 0)
                     .map_or((0, 0), |s| {

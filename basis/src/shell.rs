@@ -4,17 +4,19 @@
 use fb_core::error_handling::{Error, check_or_abort};
 use fb_core::types::Double3;
 
-/// The largest angular momentum the GPU kernels support, f:
-/// `kMaxAngularMomentum`.
+/// The largest angular momentum of an orbital shell the GPU kernels support,
+/// g: `kMaxAngularMomentum`.
 ///
-/// The kernels cover `l` in `0 ..= MAX_ANGULAR_MOMENTUM`, and each engine
-/// refuses a basis with a higher shell. [`Shell`] imposes no such cap, so this
-/// is the kernels' limit, not a basis-wide invariant.
+/// The density-fitting energy's kernels cover `l` in
+/// `0 ..= MAX_ANGULAR_MOMENTUM`; its gradient and Hessian stop at f and
+/// refuse a basis past it. [`Shell`] imposes no such cap, so this is the
+/// kernels' limit, not a basis-wide invariant.
 ///
-/// It mirrors the C++ `kMaxAngularMomentum = 3` (`angular_momentum.h`), whose
-/// fork in `device_headers/` the kernels include; a test reads that fork
-/// and asserts the two equal.
-pub const MAX_ANGULAR_MOMENTUM: i32 = 3;
+/// It mirrors `kMaxAngularMomentum` in the fork of the C++
+/// `angular_momentum.h` in `device_headers/`, raised there from the C++ 3
+/// when the energy reached g; a test reads that fork and asserts the two
+/// equal.
+pub const MAX_ANGULAR_MOMENTUM: i32 = 4;
 
 /// The number of Cartesian Gaussians in a shell of momentum `l`,
 /// `(l+1)(l+2)/2`: 1 (s), 3 (p), 6 (d), 10 (f): `function_count_cart`.
@@ -202,7 +204,7 @@ mod tests {
     /// `BasisAo.FunctionCounts`.
     #[test]
     fn function_counts() {
-        assert_eq!(MAX_ANGULAR_MOMENTUM, 3);
+        assert_eq!(MAX_ANGULAR_MOMENTUM, 4);
         let cart = [1, 3, 6, 10, 15];
         for l in 0..5 {
             assert_eq!(function_count_cart(l), cart[l as usize], "l = {l}");

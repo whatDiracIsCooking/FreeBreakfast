@@ -21,10 +21,11 @@ extern "C" {
 #endif
 
 /// The largest momentum, of either shell, fb_ordered_pair_bound has a kernel
-/// for, f: the extent of the record_bound table
+/// for, g: the extent of the record_bound table
 /// tools/emit/exchange_kernels.py writes, which mmd_launch.cu static_asserts
-/// against it.
-#define FB_RECORD_BOUND_MAX_MOMENTUM ((int32_t)3)
+/// against it. It is the density-fitting energy's orbital limit
+/// (FB_THREE_CENTER_MAX_MOMENTUM), whose screen it is.
+#define FB_RECORD_BOUND_MAX_MOMENTUM ((int32_t)4)
 
 /// What a class's records are formed from, on the device: the basis's shells
 /// and primitives, and the class's shell pairs. The struct is host memory,

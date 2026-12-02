@@ -21,6 +21,20 @@
 extern "C" {
 #endif
 
+/// The largest momentum of an orbital shell mu or nu the derivative kernels
+/// have a kernel for, f: the la and lb extents of the ssgeri3, ssxeri3 and
+/// ssd2eri3 tables tools/emit/df_gradient_kernels.py and
+/// tools/emit/df_hessian_kernels.py write, which gradient_launch.cu and
+/// hessian_launch.cu static_assert against it. Below the energy's
+/// FB_THREE_CENTER_MAX_MOMENTUM (g): a g orbital basis has an energy and no
+/// gradient or Hessian.
+#define FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM ((int32_t)3)
+
+/// The largest momentum of an auxiliary shell P the derivative kernels have a
+/// kernel for, i: the lP extent of the same tables, below the energy's
+/// FB_THREE_CENTER_AUX_MAX_MOMENTUM.
+#define FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM ((int32_t)6)
+
 /// The fields of one gradient cell (an AO shell pair crossed with an aux
 /// shell), each a segment of n_cell int32s, in this order: the pair's bra
 /// record range [ab_rec0, ab_rec1) among its class's records, the aux shell's
@@ -59,8 +73,8 @@ extern "C" {
 /// cls's thirteen it reads among them), a count not positive (cls->n_rec
 /// among them) or an n_ao and n_aux whose n_ao * n_ao * n_aux does not fit
 /// the kernels' 32-bit index, and FB_LAUNCH_UNSUPPORTED for a class with no
-/// kernel (0 <= la <= lb <= FB_THREE_CENTER_MAX_MOMENTUM with
-/// 0 <= lp <= FB_THREE_CENTER_AUX_MAX_MOMENTUM has one), each enqueueing
+/// kernel (0 <= la <= lb <= FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM with
+/// 0 <= lp <= FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM has one), each enqueueing
 /// nothing; otherwise the launch status. Launch errors only: the kernel's
 /// own faults surface at the next synchronization.
 fb_launch_status fb_three_center_gradient_class(wwr_stream stream,
