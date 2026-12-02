@@ -1,6 +1,7 @@
 //! The density-fitted ERI's method code. The
 //! [`EriManager`] holds the fitted tensor B, the metric's Cholesky factor
-//! and each GPU's ERI buffer and resident rows of B, builds B ([`EriManager::build`]) and builds J
+//! and each GPU's ERI buffer and resident rows of B, builds B ([`EriManager::build`]) or loads
+//! it ([`EriManager::load`]) and builds J
 //! and K from it ([`EriManager::build_jk`]); `fb-steps` holds the step, the
 //! `eri` step whose `Output` it is, with the `[eri]` config table and the
 //! lock declarations (`docs/design.md`, "A step's design").

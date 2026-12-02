@@ -131,7 +131,7 @@ Names are fixed by the step, which is why a load needs no path.
 | `guess` | `guess.npy` | no | Renamed from `d.npy` |
 | `orthogonalizer` | `orthogonalizer.npy` | no | X |
 | `metric` | `metric.npy` | no | (P\|Q). One file; a load uploads it to every GPU |
-| `eri` | `b.npy` | no | Layout below ("B's layout"). B is the fitted tensor's name in the literature, the one symbol among the names |
+| `eri` | `b.npy` | no | Layout below ("B's layout"). B is the fitted tensor's name in the literature, the one symbol among the names. With `write` or `load` the host slab is whole, which changes the budget ("B's layout") |
 | `scf` | `scf.json`, `orbitals.npy`, `orbital_energies.npy`; an open shell also `fock.npy` | yes | C, `n_ao × n_ao`, was `c.npy`; ε, `n_ao`, moved out of `scf.json`. `scf.json` holds `energy`, `residual`, `iterations`, `converged`, `fp32_iterations`, `guess_rank`, `n_alpha` and `n_beta`, all of which a load reads. The density is not written (`d.npy` is gone): a load rebuilds it from C. The open shell's effective Fock matrix, `n_ao × n_ao`, cannot be rebuilt without a J/K pass, so it is a file |
 | `localization` | `localization.json`, `localized_orbitals.npy` | yes | Today's `c_local.npy`, renamed |
 | `gradient` | `gradient.json`, `gradient.npy` | yes | As today |
@@ -157,6 +157,18 @@ once; a pair the Schwarz screen dropped is a zero column. So the shape
 depends on the two basis sets alone, not on `schwarz_threshold`, the card
 count or `mem_per_gpu`.
 
+**The slab is whole whenever B touches the disk.** Without `[eri] write`
+or `load` the host never holds a GPU's own columns of its resident rows:
+on one GPU the build places them on the device alone and the slab is
+charged past them, and on several the first pass gives their pages back.
+With either key the slab is charged whole on any GPU count, the build
+also lands those columns on the host, and nothing is given back, so B is
+written from the slab as it is and a load reads it there. That is the
+ERI's exception to a load's budget being a running step's: a plan with
+either key charges the host all of B (both precisions with the fp32
+copy), one with neither only what it holds today. The write and the load
+budget alike.
+
 ## Writing
 
 - **At the end of each step, blocking it.** A finished step means the
@@ -172,10 +184,10 @@ count or `mem_per_gpu`.
   array that lives only on a GPU is downloaded when the step writes, and
   only then.
 - **B is written from the host slab**, in one sequential write at the end
-  of the ERI's run. The build already holds all of B on the host until the
-  first J/K pass gives the resident rows' pages back
-  ([`memory.md`](memory.md), "Heap given back"), so nothing streams and
-  nothing is copied.
+  of the ERI's run. With `[eri] write` the slab is whole ("B's layout"):
+  the build lands every row on the host, the resident rows' own columns
+  downloaded once after its last batch, and no pass gives a page back, so
+  nothing streams and nothing is copied for the write.
 
 ## Loading
 
@@ -202,9 +214,11 @@ count or `mem_per_gpu`.
   runs. The binary executes once today, so this only fixes the meaning for
   later.
 - **`mem_budget` does not change.** A loading step is budgeted as if it
-  ran, so the plan can always run it on a later execute. The cost: a
-  load-only run reserves, and `--budget-only` reports, memory it does not
-  use.
+  ran, so the plan can always run it on a later execute. The ERI is the
+  one exception: with `load` (or `write`) its host slab is whole ("B's
+  layout"), so its heap is all of B where a plan with neither holds
+  less. The cost: a load-only run reserves, and `--budget-only` reports,
+  memory it does not use.
 - **The plan does not change.** A loaded step's upstream is still planned
   and still runs or loads.
 
@@ -339,7 +353,7 @@ One issue per part, each flipping its rows of
 | #2240 | `core_hamiltonian` | no |
 | #2241 | `guess`: `guess.npy`, and `[guess] from` removed | yes |
 | #2242 | `orthogonalizer` and `metric` | no |
-| #2243 | `eri`: `b.npy` | no |
+| #2243 | `eri`: `b.npy` | yes |
 | #2244 | `scf`: the renamed files, `guess_rank`, the open shell's `fock.npy` | no |
 | #2245 | `localization` | no |
 | #2246 | `one_electron_gradient`, `df_gradient` and `gradient` | no |
