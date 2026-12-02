@@ -176,6 +176,14 @@ impl GpuResources {
     pub fn new(gpu: usize, physical: i32) -> Mutex<GpuResources> {
         let stream = Stream::new(physical);
         let _current = ScopedDevice::new(physical);
+        // On HIP, rocBLAS's hipBLASLt routing is off before the first
+        // handle, since rocBLAS reads it at the create (#2231, #2233):
+        // `libfb_recipes_kernels.so` sets `ROCBLAS_USE_HIPBLASLT=0` at load,
+        // before `main`, unless the process already names a value. This
+        // call is what makes every binary that creates handles need, and so
+        // load, that library; its answer is the tests'.
+        // SAFETY: a host function of no arguments that reads one static.
+        let _ = unsafe { fb_recipes_sys::fb_recipes_hipblaslt_off() };
         let mut blas: wwr_blas_handle = std::ptr::null_mut();
         // SAFETY: writes one handle through a valid local, with the device
         // current.

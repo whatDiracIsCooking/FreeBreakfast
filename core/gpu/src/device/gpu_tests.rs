@@ -84,6 +84,29 @@ fn gpu0() -> std::sync::Mutex<GpuResources> {
     GpuResources::new(0, 0)
 }
 
+/// Once a GPU's handles exist on HIP, rocBLAS's hipBLASLt routing is off:
+/// `ROCBLAS_USE_HIPBLASLT` is `0` where the recipes library set it at load,
+/// and a value the process named before that is left as it was. On CUDA the
+/// library sets nothing (#2231).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn rocblas_hipblaslt_routing_is_off_on_hip() {
+    let _gpu = gpu0();
+    // SAFETY: a host function of no arguments that reads one static.
+    let set_at_load = unsafe { fb_recipes_sys::fb_recipes_hipblaslt_off() };
+    let value = std::env::var("ROCBLAS_USE_HIPBLASLT").ok();
+    if env!("FB_KERNELS_BACKEND") == "HIP" {
+        if set_at_load {
+            assert_eq!(value.as_deref(), Some("0"));
+        } else {
+            // Left alone only for a value the process already named.
+            assert!(value.is_some(), "unset after the handles' create");
+        }
+    } else {
+        assert!(!set_at_load, "a CUDA build set ROCBLAS_USE_HIPBLASLT");
+    }
+}
+
 /// The workspace is bound once, and a gemm then runs on it.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
