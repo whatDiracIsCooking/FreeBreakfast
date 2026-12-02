@@ -17,10 +17,21 @@
 //! The inputs are `u · 2^-s`, u uniform in [-1, 1) and s a uniform integer in
 //! [0, SPREAD) (default 20), as in `mixed_precision_gemm`'s emulated-dgemm, so
 //! the two probes' errors compare.
+//!
+//! `ozaki2-int8 replay DIR BATCHES CALL...` runs the K pass's own operands
+//! instead: each CALL's `x_<CALL>_<n>x<kr>.f64` (the pass's `B_Q C` blocks,
+//! n × kr column-major) and `c_<CALL>_<n>x<k>.f64` (its occupied factor C)
+//! from DIR, as the README's capture writes them. Each product is compared
+//! entry by entry with a host reference that keeps twice the working
+//! precision (Dot2), for native `Dsyrk` and for each moduli count, and
+//! gated as the README's "Real B" says; BATCHES is the pass's batch count,
+//! which scales one batch's energy error to a pass's.
 
 use std::ffi::c_void;
+use std::path::Path;
 use std::process::ExitCode;
 use std::ptr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use wwr_sys::{
@@ -712,8 +723,298 @@ fn case(gpu: &Gpu, s: &Shape, reps: usize, spread: u32, counts: &[usize]) -> Res
     Ok(())
 }
 
+/// One capture of the pass, `<tag>_<call>_<rows>x<cols>.f64` in `dir`:
+/// little-endian f64, column-major. Its rows, columns and data.
+fn read_capture(dir: &Path, tag: &str, call: usize) -> Result<(usize, usize, Vec<f64>)> {
+    let prefix = format!("{tag}_{call}_");
+    let entry = std::fs::read_dir(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .filter_map(std::result::Result::ok)
+        .find(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+        .ok_or_else(|| format!("no {prefix}*.f64 in {}", dir.display()))?;
+    let name = entry.file_name().to_string_lossy().into_owned();
+    let dims = name.trim_start_matches(&prefix).trim_end_matches(".f64");
+    let (r, c) = dims
+        .split_once('x')
+        .ok_or_else(|| format!("{name}: no <rows>x<cols>"))?;
+    let rows: usize = r.parse().map_err(|e| format!("{name}: {e}"))?;
+    let cols: usize = c.parse().map_err(|e| format!("{name}: {e}"))?;
+    let bytes = std::fs::read(entry.path()).map_err(|e| format!("{name}: {e}"))?;
+    if bytes.len() != rows * cols * 8 {
+        return Err(format!(
+            "{name}: {} bytes, not {rows} x {cols} f64",
+            bytes.len()
+        ));
+    }
+    let data = bytes
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|b| f64::from_le_bytes(*b))
+        .collect();
+    Ok((rows, cols, data))
+}
+
+/// `Σ a_i b_i` as if in twice the working precision, then rounded (Ogita,
+/// Rump and Oishi's Dot2), and `Σ |a_i b_i|`.
+fn dot2(a: &[f64], b: &[f64]) -> (f64, f64) {
+    let (mut s, mut c, mut abs) = (0.0f64, 0.0f64, 0.0f64);
+    for (&x, &y) in a.iter().zip(b) {
+        let p = x * y;
+        let pe = x.mul_add(y, -p);
+        let t = s + p;
+        let z = t - s;
+        c += pe + ((s - (t - z)) + (p - z));
+        s = t;
+        abs += p.abs();
+    }
+    (s + c, abs)
+}
+
+/// `Xᵀ X` by [`dot2`] on every host thread, X `k × m` with leading
+/// dimension k: the product and `|X|ᵀ |X|`, both `m × m`, full.
+fn reference(x: &[f64], m: usize, k: usize) -> (Vec<f64>, Vec<f64>) {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let next = AtomicUsize::new(0);
+    let cols: Vec<(usize, Vec<(f64, f64)>)> = std::thread::scope(|s| {
+        let hs: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut out = Vec::new();
+                    loop {
+                        let j = next.fetch_add(1, Ordering::Relaxed);
+                        if j >= m {
+                            break out;
+                        }
+                        let xj = &x[j * k..(j + 1) * k];
+                        let col = (j..m).map(|i| dot2(&x[i * k..(i + 1) * k], xj)).collect();
+                        out.push((j, col));
+                    }
+                })
+            })
+            .collect();
+        hs.into_iter()
+            .flat_map(|h| h.join().expect("a reference thread"))
+            .collect()
+    });
+    let (mut r, mut a) = (vec![0.0; m * m], vec![0.0; m * m]);
+    for (j, col) in cols {
+        for (t, (v, w)) in col.into_iter().enumerate() {
+            let i = j + t;
+            (r[i + j * m], r[j + i * m]) = (v, v);
+            (a[i + j * m], a[j + i * m]) = (w, w);
+        }
+    }
+    (r, a)
+}
+
+/// The bins of |K| / max |K| a product's relative error is read in:
+/// `[1e-2, 1]`, `[1e-4, 1e-2)`, ..., and below 1e-8.
+const BIN_EDGES: [f64; 4] = [1e-2, 1e-4, 1e-6, 1e-8];
+const BIN_NAMES: [&str; 5] = [">=1e-2", "1e-4..1e-2", "1e-6..1e-4", "1e-8..1e-6", "<1e-8"];
+
+/// One product's errors over its lower triangle, against the reference `r`
+/// and `|X|ᵀ |X|` `a`.
+struct Errors {
+    /// max |ΔC| / max |C|.
+    global: f64,
+    /// max |ΔC_ij| / (|X|ᵀ|X|)_ij, in units of u = 2^-53.
+    entry: f64,
+    /// The batch's exchange energy error, −¼ tr(D ΔK) with ΔK = 2 ΔC.
+    de: f64,
+    /// Per bin: (median, max) of |ΔC_ij| / |C_ij|.
+    bins: [(f64, f64); 5],
+}
+
+fn errors(c: &[f64], r: &[f64], a: &[f64], d: &[f64], m: usize) -> Errors {
+    let big = r.iter().fold(0.0f64, |v, &e| v.max(e.abs()));
+    let mut bins: [Vec<f64>; 5] = Default::default();
+    let (mut global, mut entry, mut tr) = (0.0f64, 0.0f64, 0.0f64);
+    for j in 0..m {
+        for i in j..m {
+            let idx = i + j * m;
+            let diff = c[idx] - r[idx];
+            let e = diff.abs();
+            global = global.max(e);
+            if a[idx] > 0.0 {
+                entry = entry.max(e / a[idx]);
+            }
+            tr += if i == j { 1.0 } else { 2.0 } * d[idx] * diff;
+            if r[idx] != 0.0 {
+                let rel = r[idx].abs() / big;
+                let b = BIN_EDGES.iter().position(|&t| rel >= t).unwrap_or(4);
+                bins[b].push(e / r[idx].abs());
+            }
+        }
+    }
+    let stats = |v: &mut Vec<f64>| -> (f64, f64) {
+        if v.is_empty() {
+            return (f64::NAN, f64::NAN);
+        }
+        v.sort_by(f64::total_cmp);
+        (v[v.len() / 2], v[v.len() - 1])
+    };
+    Errors {
+        global: global / big,
+        entry: entry / 2f64.powi(-53),
+        de: -0.5 * tr,
+        bins: bins.each_mut().map(stats),
+    }
+}
+
+/// The gate's bars (README, "Real B"): per-entry |ΔK| / max |K| and a
+/// pass's exchange energy error.
+const GATE_GLOBAL: f64 = 1e-13;
+const GATE_ENERGY: f64 = 1e-12;
+
+/// One captured batch: native `Dsyrk` and each moduli count against the
+/// reference. Whether 16 moduli pass the gate.
+fn replay_call(gpu: &Gpu, dir: &Path, batches: usize, call: usize, reps: usize) -> Result<bool> {
+    let (n, kr, xp) = read_capture(dir, "x", call)?;
+    let (nc, kocc, cf) = read_capture(dir, "c", call)?;
+    if nc != n {
+        return Err(format!("call {call}: X has {n} rows, C {nc}"));
+    }
+    // The probe's X is the pass's transposed: one column per AO, its kr
+    // entries contiguous, zero-padded to a multiple of 4.
+    let kp = kr.next_multiple_of(4);
+    let mut x = vec![0.0f64; kp * n];
+    for a in 0..kr {
+        for mu in 0..n {
+            x[mu * kp + a] = xp[a * n + mu];
+        }
+    }
+    drop(xp);
+    // D = 2 C Cᵀ.
+    let mut d = vec![0.0f64; n * n];
+    for i in 0..kocc {
+        let ci = &cf[i * n..(i + 1) * n];
+        for nu in 0..n {
+            for mu in 0..n {
+                d[mu + nu * n] += 2.0 * ci[mu] * ci[nu];
+            }
+        }
+    }
+    let s = Shape {
+        name: format!("call {call}"),
+        m: n,
+        n,
+        k: kp,
+        sym: true,
+    };
+    let t = Instant::now();
+    let (r, a) = reference(&x, n, kp);
+    let t_ref = t.elapsed().as_secs_f64();
+    // How peaked each AO's vector is: max |x| over mean |x|.
+    let mut skew: Vec<f64> = (0..n)
+        .map(|mu| {
+            let col = &x[mu * kp..mu * kp + kr];
+            let max = col.iter().fold(0.0f64, |v, &e| v.max(e.abs()));
+            let mean = col.iter().map(|e| e.abs()).sum::<f64>() / kr as f64;
+            if mean > 0.0 { max / mean } else { 0.0 }
+        })
+        .collect();
+    skew.sort_by(f64::total_cmp);
+    println!(
+        "\ncall {call}: n {n}, inner {kr} ({} occupied x {} rows), reference {t_ref:.1} s; \
+         max/mean |x| per AO: median {:.0}, max {:.0} (k/2 = {})",
+        kocc,
+        kr / kocc,
+        skew[n / 2],
+        skew[n - 1],
+        kr / 2
+    );
+
+    let mut em = Emulation::new(gpu, &s, &x, None)?;
+    let xd = em.x.ptr as *const f64;
+    let native = gpu.alloc::<f64>(n * n)?;
+    let t_syrk = time(gpu, reps, || dsyrk(gpu, &s, xd, native.ptr))?;
+    let mut rows: Vec<(String, Option<f64>, Errors)> = vec![(
+        "Dsyrk".into(),
+        Some(t_syrk),
+        errors(&native.to_vec()?, &r, &a, &d, n),
+    )];
+    let mut pass = false;
+    for &count in &[16, 14, 12] {
+        let md = Moduli::greedy(count);
+        let bits = md
+            .bits(kp)
+            .ok_or_else(|| format!("{count} moduli: no bits fit the CRT window at k = {kp}"))?;
+        em.run(gpu, &s, &md, bits, None)?;
+        let c = em.c.to_vec()?;
+        let exact =
+            exact_check(&s, &x, &x, bits, &c).map_or("n/a".into(), |(h, t)| format!("{h}/{t}"));
+        let t = (count == 16)
+            .then(|| time(gpu, reps, || em.run(gpu, &s, &md, bits, None)))
+            .transpose()?;
+        let e = errors(&c, &r, &a, &d, n);
+        if count == 16 {
+            pass = e.global <= GATE_GLOBAL && e.de.abs() * batches as f64 <= GATE_ENERGY;
+        }
+        rows.push((format!("{count} moduli ({bits} bits, exact {exact})"), t, e));
+    }
+    println!(
+        "  {:<34} {:>8} {:>14} {:>14} {:>11}",
+        "", "ms", "max|ΔK|/max|K|", "entry/|X||X| u", "ΔE/batch Eh"
+    );
+    for (name, t, e) in &rows {
+        println!(
+            "  {name:<34} {:>8} {:>14.1e} {:>14.2} {:>11.1e}",
+            t.map_or("".into(), |t| format!("{:.2}", t * 1e3)),
+            e.global,
+            e.entry,
+            e.de
+        );
+    }
+    println!("  relative error |ΔK|/|K| by |K|/max|K|, median | max:");
+    print!("  {:<34}", "");
+    for b in BIN_NAMES {
+        print!(" {b:>19}");
+    }
+    println!();
+    for (name, _, e) in &rows {
+        print!("  {:<34}", name.split(" (").next().unwrap_or(name));
+        for (med, max) in e.bins {
+            print!(" {:>9.1e}|{:<9.1e}", med, max);
+        }
+        println!();
+    }
+    println!(
+        "  gate at 16 moduli (|ΔK| <= {GATE_GLOBAL:.0e} max|K|, {batches} x |ΔE| <= {GATE_ENERGY:.0e} Eh): {}",
+        if pass { "PASS" } else { "FAIL" }
+    );
+    Ok(pass)
+}
+
+fn replay(args: &[String]) -> Result<()> {
+    let [dir, batches, calls @ ..] = args else {
+        return Err("usage: ozaki2-int8 replay DIR BATCHES CALL...".into());
+    };
+    let batches: usize = batches.parse().map_err(|e| format!("{batches}: {e}"))?;
+    let calls: Vec<usize> = calls
+        .iter()
+        .map(|s| s.parse().map_err(|e| format!("{s}: {e}")))
+        .collect::<Result<_>>()?;
+    let gpu = Gpu::new()?;
+    let mut failed = Vec::new();
+    for &call in &calls {
+        if !replay_call(&gpu, Path::new(dir), batches, call, 5)? {
+            failed.push(call);
+        }
+    }
+    if failed.is_empty() {
+        println!("\nevery batch passes the gate at 16 moduli");
+        Ok(())
+    } else {
+        Err(format!("calls {failed:?} fail the gate at 16 moduli"))
+    }
+}
+
 fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "replay") {
+        return replay(&args[1..]);
+    }
     let num = |i: usize, d: usize| -> Result<usize> {
         args.get(i)
             .map_or(Ok(d), |s| s.parse().map_err(|e| format!("{s}: {e}")))
