@@ -648,7 +648,8 @@ pub struct BasisTable {
 }
 
 /// `[guess]`: the SCF's starting density, the SAD density when the
-/// table or its `type` is absent, or the density a previous run wrote, its
+/// table or its `type` is absent, the density of an earlier run's SCF
+/// orbitals under `type = "orbitals"`, or the density a previous run wrote, its
 /// `guess.npy` read from `input` under `load` (`docs/step_files.md`, "The
 /// guess's paths"). An external density is loaded the same way, a float64
 /// `.npy` named `guess.npy`, `n_ao × n_ao` in the basis's spherical AO
@@ -675,7 +676,9 @@ pub struct BasisTable {
 pub struct GuessTable {
     /// The guess built: `"sad"`, the superposition of atomic densities
     /// from the compiled-in stamps (or computed, for a basis that carries
-    /// none). Absent, `"sad"`; refused beside `load = true`.
+    /// none), or `"orbitals"`, the density of `input`'s `orbitals.npy`, an
+    /// earlier run's SCF orbitals, at this config's occupations. Absent,
+    /// `"sad"`; refused beside `load = true`.
     pub r#type: Option<GuessType>,
     /// Whether the `guess` step reads `guess.npy` from the run's input
     /// instead of building its density. Default false.
@@ -698,6 +701,12 @@ pub enum GuessType {
     /// `"sad"`: the superposition of atomic densities.
     #[default]
     Sad,
+    /// `"orbitals"`: D formed on gpu0 by the SCF's own routine from
+    /// `input`'s `orbitals.npy`, C's first `n_alpha` and `n_beta` columns
+    /// at this config's occupations (`docs/step_files.md`, "The guess's
+    /// paths"). Setup refuses it with no `input`, and with `orbitals.npy`
+    /// missing or not `n_ao × n_ao`.
+    Orbitals,
 }
 
 impl GuessTable {

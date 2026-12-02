@@ -345,5 +345,5 @@ One issue per part, each flipping its rows of
 | #2246 | `one_electron_gradient`, `df_gradient` and `gradient` | no |
 | #2247 | `one_electron_hessian`, `df_hessian` and `hessian` | no |
 | #2248 | `hessian_response` | no |
-| #2249 | `[guess] type = "orbitals"` | no |
+| #2249 | `[guess] type = "orbitals"` | yes |
 | #2250 | The close-out: the trait's defaults removed, `Run::write` the run's record alone, the chain test, the rule that no `run` waits on the disk replaced, and this page read against what was built | no |
