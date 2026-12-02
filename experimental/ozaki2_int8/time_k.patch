@@ -1,0 +1,61 @@
+diff --git a/integrals/gpu/src/df_eri/pass.rs b/integrals/gpu/src/df_eri/pass.rs
+index 21a6e4af..7384cae6 100644
+--- a/integrals/gpu/src/df_eri/pass.rs
++++ b/integrals/gpu/src/df_eri/pass.rs
+@@ -425,6 +425,28 @@ pub(crate) fn gpu_pass<T: Element>(
+     Ok(())
+ }
+
++// THROWAWAY (ozaki gfx1200 mode, never merged): with FB_TIME_K set, sync
++// around each K syrk and log its wall time.
++fn time_k_start(gpu: &GpuResources) -> fb_core::error_handling::Result<Option<std::time::Instant>> {
++    if std::env::var_os("FB_TIME_K").is_none() {
++        return Ok(None);
++    }
++    gpu.stream().sync()?;
++    Ok(Some(std::time::Instant::now()))
++}
++
++fn time_k_end(gpu: &GpuResources, t0: Option<std::time::Instant>, n: i32, kr: i32) -> Status {
++    static CALL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++    if let Some(t0) = t0 {
++        gpu.stream().sync()?;
++        let call = CALL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++        let ms = t0.elapsed().as_secs_f64() * 1e3;
++        let what = if K_BY_SYRK { "syrk" } else { "gemm" };
++        eprintln!("FB_TIME_K call {call}: {what} n {n} inner {kr}: {ms:.2} ms");
++    }
++    Ok(())
++}
++
+ /// One aux batch's contraction, on the GPU's stream: its `rows` squares
+ /// `sq`, each `n × n`, with each density of `dms` into each sum of `sums`
+ /// that weighs its J or K, at the weights `(j, k)` of `weights`; `bd`, `x`
+@@ -521,9 +543,13 @@ fn contract(
+                 Density::Occupied(_, k) => {
+                     let kr = k as i32 * r;
+                     if K_BY_SYRK {
++                        let t0 = time_k_start(gpu)?;
+                         gpu.syrk(lower, op_n, ni, kr, 2.0 * wk, bd, ni, 1.0, s, ni)?;
++                        time_k_end(gpu, t0, ni, kr)?;
+                     } else {
++                        let t0 = time_k_start(gpu)?;
+                         gpu.gemm(op_n, op_t, ni, ni, kr, 2.0 * wk, bd, ni, bd, ni, 1.0, s, ni)?;
++                        time_k_end(gpu, t0, ni, kr)?;
+                     }
+                 }
+                 Density::Shared(_, _, k) => {
+@@ -644,9 +670,13 @@ fn contract32(
+             Density::Occupied(_, k) => {
+                 let kr = k as i32 * r;
+                 if K_BY_SYRK {
++                    let t0 = time_k_start(gpu)?;
+                     gpu.syrk(lower, op_n, ni, kr, 2.0, bd, ni, 0.0, jk, ni)?;
++                    time_k_end(gpu, t0, ni, kr)?;
+                 } else {
++                    let t0 = time_k_start(gpu)?;
+                     gpu.gemm(op_n, op_t, ni, ni, kr, 2.0, bd, ni, bd, ni, 0.0, jk, ni)?;
++                    time_k_end(gpu, t0, ni, kr)?;
+                 }
+             }
+             Density::Shared(_, _, k) => {
