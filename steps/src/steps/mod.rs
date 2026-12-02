@@ -62,7 +62,7 @@ use fb_core_gpu::device::{ForkStream, upload_each, wwr_blas_operation, wwr_blas_
 use fb_core_gpu::flow::{Bus, Plan, Step, StepStreams};
 use serde_json::Value;
 
-use crate::bus::{Calculation, MainBus, Shared};
+use crate::bus::{Config, Dims, MainBus, Shared};
 
 /// The privileged GPU.
 pub(crate) const GPU0: usize = 0;
@@ -161,8 +161,7 @@ fn timing_of<S: Report>(plan: &Plan<MainBus>, timing: &mut Value) {
 /// The steps that say something or write something: a step's row here
 /// is all [`Run::report`](crate::Run::report) and
 /// [`Run::write`](crate::Run::write) know of it.
-static REPORTS: [Reporter; 9] = [
-    Reporter::of::<overlap::OverlapStep>(),
+static REPORTS: [Reporter; 8] = [
     Reporter::of::<guess::GuessStep>(),
     Reporter::of::<eri::EriStep>(),
     Reporter::of::<scf::ScfStep>(),
@@ -181,21 +180,115 @@ pub(crate) fn reporters(plan: &Plan<MainBus>) -> impl Iterator<Item = &'static R
 }
 
 /// The host copy of a host step's product, `len` doubles on the heap, for
-/// the calculation that is step `S` alone and writes that product
-/// (`calculation = "overlap"` S, `"guess"` its density); `None` for any
-/// other. The one place a host copy is decided: the step's
-/// [`Report::write`] writes the copy when there is one.
+/// a step that writes its files or loads them (`[<step>] write`, `load`;
+/// [`Config::writes`](crate::Config::writes)); `None` for any other. The
+/// one place a host copy is decided: the step writes its file from the
+/// copy at its end, and a load reads its file into it
+/// (`docs/step_files.md`, "Writing").
 pub(crate) fn host_copy<S: Step<MainBus>>(
     shared: &Shared,
     budget: &Budget<'_>,
     len: usize,
 ) -> Option<HeapSlab<f64>> {
-    let alone = match shared.config.calculation {
-        Some(Calculation::Overlap) => overlap::OverlapStep::NAME,
-        Some(Calculation::Guess) => guess::GuessStep::NAME,
-        _ => return None,
+    let config = &shared.config;
+    (config.writes(S::NAME) || config.loads(S::NAME)).then(|| budget.heap(len))
+}
+
+/// A step's files (`docs/step_files.md`, "Files"): what it writes into
+/// `output` at its end and what its load reads from `input`, each named by
+/// the step, with an array's shape from the dimensions; a file that is no
+/// `.npy` is checked for its presence alone. [`plan`](crate::plan) adds
+/// only a step that implements it, so a step without it does not compile.
+/// The default is none: such a step always runs, and `load = true` on it
+/// is refused at setup ([`check_load`]); #2250 removes the default.
+pub(crate) trait Files: Step<MainBus> {
+    /// The step's files, each its name and its shape.
+    fn files(_dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        Vec::new()
+    }
+}
+
+/// Setup's refusals of step `S`'s load, each `InvalidConfig` naming the
+/// step's table (`docs/step_files.md`, "Config", "Loading"): a load with
+/// no `input`, a step that names no files, a file missing from `input`,
+/// and an array of the wrong shape, read from its header alone. Nothing
+/// beyond the sizes is checked. A step that does not load passes.
+///
+/// # Errors
+/// Those refusals.
+pub(crate) fn check_load<S: Files>(config: &Config, dims: &Dims) -> Result<()> {
+    let name = S::NAME;
+    if !config.loads(name) {
+        return Ok(());
+    }
+    let refused = |why: String| Error::config(format!("[{name}] load = true: {why}"));
+    let Some(input) = &config.input else {
+        return Err(refused(
+            "no input is set, the directory a loading step reads its files from".to_owned(),
+        ));
     };
-    (alone == S::NAME).then(|| budget.heap(len))
+    let files = S::files(dims);
+    if files.is_empty() {
+        return Err(refused(format!("the {name} step has no files to load")));
+    }
+    for (file, shape) in files {
+        let path = input.join(file);
+        if !path.is_file() {
+            return Err(refused(format!("'{}' is missing", path.display())));
+        }
+        if !file.ends_with(".npy") {
+            continue;
+        }
+        let read = fb_io::npy::read_npy_shape(&path).map_err(|e| refused(e.message))?;
+        if read != shape {
+            return Err(refused(format!(
+                "'{}' is {read:?}, not {shape:?}",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Step `S`'s file `file`, an array of `shape` in `data`, written into
+/// `output` when the step writes (`docs/step_files.md`, "Writing"): at the
+/// step's end, blocking it, under a temporary name then renamed
+/// ([`fb_io::npy::write_npy`]), with no fsync. Nothing with `output` unset
+/// (a test's).
+///
+/// # Errors
+/// `Io`, naming the file that cannot be written.
+pub(crate) fn write_file<S: Step<MainBus>>(
+    shared: &Shared,
+    file: &str,
+    shape: &[usize],
+    data: &[f64],
+) -> Status {
+    let config = &shared.config;
+    match &config.output {
+        Some(dir) if config.writes(S::NAME) => fb_io::npy::write_npy(&dir.join(file), shape, data),
+        _ => Ok(()),
+    }
+}
+
+/// Step `S`'s file `file` from `input`, an array of `shape`, into `out`,
+/// for its load; setup checked the file's shape ([`check_load`]).
+///
+/// # Errors
+/// [`fb_io::npy::read_npy_into`]'s: `Io` for a file gone or cut short
+/// since setup.
+pub(crate) fn read_file<S: Step<MainBus>>(
+    shared: &Shared,
+    file: &str,
+    shape: &[usize],
+    out: &mut [f64],
+) -> Status {
+    let input = shared
+        .config
+        .input
+        .as_ref()
+        .ok_or_else(|| Error::config(format!("[{}] load = true with no input", S::NAME)))?;
+    fb_io::npy::read_npy_into(&input.join(file), shape, out)
 }
 
 /// The locks of a step that reaches the ERI manager on every GPU: the
@@ -415,6 +508,36 @@ mod tests {
             }
         }
         assert_eq!(impls, REPORTS.len(), "one row per Report");
+    }
+
+    /// Every step names its files: each `impl Step<MainBus> for` a step
+    /// in the steps' sources has its `impl Files for` beside it, read off
+    /// the sources (a test-only probe, indented, aside). [`plan`]'s bound
+    /// refuses to compile a planned step without one; this holds it for
+    /// every step (`docs/step_files.md`, "Rules that change").
+    ///
+    /// [`plan`]: crate::plan
+    #[test]
+    fn every_step_names_its_files() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/steps");
+        let mut steps = 0;
+        for file in std::fs::read_dir(&dir).expect("the steps' directory reads") {
+            let path = file.expect("an entry reads").path();
+            let source = std::fs::read_to_string(&path).expect("a step's source reads");
+            for step in source
+                .lines()
+                .filter_map(|l| l.strip_prefix("impl Step<MainBus> for "))
+            {
+                let step = step.trim_end_matches(" {");
+                assert!(
+                    source.contains(&format!("impl Files for {step} ")),
+                    "{step} has no impl Files in {}",
+                    path.display()
+                );
+                steps += 1;
+            }
+        }
+        assert_eq!(steps, 15, "the steps");
     }
 
     /// The triangle at the front, written out in place, is the symmetric

@@ -12,6 +12,7 @@
 use std::num::NonZeroU8;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
@@ -698,13 +699,14 @@ pub struct GuessTable {
     /// config's directory.
     pub from: Option<PathBuf>,
     /// Whether the `guess` step reads its files from the run's input
-    /// instead of doing its work. Default false. Parsed; no step acts on
-    /// it yet.
+    /// instead of doing its work. Default false. The step names no files
+    /// yet, so `true` is refused at setup.
     #[serde(default)]
     pub load: bool,
     /// Whether the `guess` step writes its files; absent, the step's
-    /// default, true under `calculation = "guess"`, else false ([`Config::writes`]). Parsed; no step acts on it
-    /// yet.
+    /// default, true under `calculation = "guess"`, else false
+    /// ([`Config::writes`]). When it writes, the guess keeps a host copy
+    /// of its density and writes it as `d.npy` after execute mode.
     pub write: Option<bool>,
     /// Where the guess was set, `<file>:<line>`: `from`'s line, else the
     /// table's.
@@ -801,8 +803,8 @@ pub struct EriTable {
     #[serde(default)]
     pub fp32_copy: bool,
     /// Whether the `eri` step reads its files from the run's input
-    /// instead of doing its work. Default false. Parsed; no step acts on
-    /// it yet.
+    /// instead of doing its work. Default false. The step names no files
+    /// yet, so `true` is refused at setup.
     #[serde(default)]
     pub load: bool,
     /// Whether the `eri` step writes its files; absent, the step's
@@ -913,8 +915,8 @@ pub struct ScfTable {
     /// MainBus and its steps").
     pub max_fp32_iterations: usize,
     /// Whether the `scf` step reads its files from the run's input
-    /// instead of doing its work. Default false. Parsed; no step acts on
-    /// it yet.
+    /// instead of doing its work. Default false. The step names no files
+    /// yet, so `true` is refused at setup.
     pub load: bool,
     /// Whether the `scf` step writes its files; absent, the step's
     /// default, true ([`Config::writes`]). Parsed; no step acts on it
@@ -1009,8 +1011,8 @@ pub struct LocalizationTable {
     /// units of `L`; non-negative. Default 1e-14.
     pub rotation_gain_threshold: f64,
     /// Whether the `localization` step reads its files from the run's input
-    /// instead of doing its work. Default false. Parsed; no step acts on
-    /// it yet.
+    /// instead of doing its work. Default false. The step names no files
+    /// yet, so `true` is refused at setup.
     pub load: bool,
     /// Whether the `localization` step writes its files; absent, the step's
     /// default, true ([`Config::writes`]). Parsed; no step acts on it
@@ -1109,8 +1111,8 @@ pub struct GradientTable {
     /// beside their sum. Default false: one fused pass, the sum alone.
     pub terms: bool,
     /// Whether the `gradient` step reads its files from the run's input
-    /// instead of doing its work. Default false. Parsed; no step acts on
-    /// it yet.
+    /// instead of doing its work. Default false. The step names no files
+    /// yet, so `true` is refused at setup.
     pub load: bool,
     /// Whether the `gradient` step writes its files; absent, the step's
     /// default, true ([`Config::writes`]). Parsed; no step acts on it
@@ -1177,8 +1179,8 @@ pub struct HessianTable {
     /// `MaxIterationsExceeded`, naming the step. Default 100.
     pub max_iterations: usize,
     /// Whether the `hessian` step reads its files from the run's input
-    /// instead of doing its work. Default false. Parsed; no step acts on
-    /// it yet.
+    /// instead of doing its work. Default false. The step names no files
+    /// yet, so `true` is refused at setup.
     pub load: bool,
     /// Whether the `hessian` step writes its files; absent, the step's
     /// default, true ([`Config::writes`]). Parsed; no step acts on it
@@ -1257,10 +1259,12 @@ impl HessianTable {
 #[serde(deny_unknown_fields, default)]
 pub struct StepTable {
     /// Whether the step reads its files from the run's input instead of
-    /// doing its work. Default false. Parsed; no step acts on it yet.
+    /// doing its work. Default false. Setup refuses `true` on a step that
+    /// names no files yet: every step but `overlap`.
     pub load: bool,
     /// Whether the step writes its files; absent, the step's default
-    /// ([`Config::writes`]). Parsed; no step acts on it yet.
+    /// ([`Config::writes`]). `overlap` writes `overlap.npy` by it; no
+    /// other of these steps names files yet.
     pub write: Option<bool>,
 }
 
@@ -1566,9 +1570,22 @@ pub struct Shared {
     pub e_nuc: f64,
     locks: Locks,
     host_pool: HostPool,
+    /// Whether an execute mode has finished: a step loads on the first
+    /// alone ([`Shared::loads`]).
+    pub(crate) executed: AtomicBool,
 }
 
 impl Shared {
+    /// Whether the step named `step` loads in this execute mode: its
+    /// table's `load` ([`Config::loads`]), on the plan's first execute
+    /// alone; a later one, a replay's, runs it (`docs/step_files.md`,
+    /// "Loading"). Its `run` then reads its files from `input` into the
+    /// buffers its work fills.
+    #[must_use]
+    pub(crate) fn loads(&self, step: &str) -> bool {
+        !self.executed.load(Ordering::Relaxed) && self.config.loads(step)
+    }
+
     /// The host integrals' pool, `[resources] host_compute_threads` threads: a host
     /// step calls a host integral inside its
     /// [`install`](HostPool::install), never outside it, so rayon's global
@@ -1747,6 +1764,7 @@ impl MainBus {
                 e_nuc,
                 locks,
                 host_pool,
+                executed: AtomicBool::new(false),
             },
             ledger,
             overlap: Slot::new(),

@@ -15,7 +15,7 @@ use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 
 use crate::bus::{MainBus, Shared};
 use crate::steps::scf::ScfStep;
-use crate::steps::{GPU0, staging};
+use crate::steps::{Files, GPU0, staging};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -149,3 +149,6 @@ impl Step<MainBus> for OneElectronGradientStep {
         Ok(())
     }
 }
+
+/// No files yet (`docs/step_files.md`, "Where each part is built").
+impl Files for OneElectronGradientStep {}

@@ -14,8 +14,10 @@
 //! The run writes into the config's `output` directory (default
 //! `fbf_output`, relative to the config's directory), which must not
 //! exist: `budget.txt` (the table printed here) and copies of the config
-//! and the xyz file once budget mode is done, then `timing.json` and the
-//! products after execute mode. There is no command-line override.
+//! and the xyz file once budget mode is done, a step's files at its own
+//! end, then `timing.json` and the rest of the products after execute
+//! mode. There is no command-line override. Each step's line of times
+//! says whether it `ran` or `loaded` its files ([`fb_steps::Run::loaded`]).
 //!
 //! `--budget-only` stops after budget mode, with no buffer allocated,
 //! nothing run and nothing written to disk, so it can be repeated against
@@ -117,8 +119,13 @@ fn go() -> Status {
         run.setup, run.budget, run.execute
     );
     for step in &run.steps {
+        let how = if run.loaded(step.name) {
+            "loaded"
+        } else {
+            "ran"
+        };
         println!(
-            "  {:<17} began {:>10.3?}  ended {:>10.3?}  run {:>10.3?}  wrapper sync {:>10.3?}",
+            "  {:<17} {how:<6} began {:>10.3?}  ended {:>10.3?}  run {:>10.3?}  wrapper sync {:>10.3?}",
             step.name, step.began, step.ended, step.run, step.sync
         );
     }

@@ -17,7 +17,7 @@ use fb_core_gpu::scope;
 use crate::bus::{MainBus, Shared};
 use crate::steps::one_electron_gradient::energy_weighted_density;
 use crate::steps::scf::ScfStep;
-use crate::steps::{GPU0, staging};
+use crate::steps::{Files, GPU0, staging};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -134,3 +134,6 @@ impl Step<MainBus> for OneElectronHessianStep {
         Ok(())
     }
 }
+
+/// No files yet (`docs/step_files.md`, "Where each part is built").
+impl Files for OneElectronHessianStep {}

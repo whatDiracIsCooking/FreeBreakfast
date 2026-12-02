@@ -11,7 +11,7 @@ use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 
 use crate::bus::{MainBus, Shared};
 use crate::steps::overlap::OverlapStep;
-use crate::steps::{GPU0, OP_N, OP_T, RIGHT, syevd_lwork};
+use crate::steps::{Files, GPU0, OP_N, OP_T, RIGHT, syevd_lwork};
 
 /// The eigenvalues of S at or below which a direction is dropped: the
 /// C++ tree's `kOrthogonalizeEigenvalueFloor`.
@@ -127,3 +127,6 @@ impl Step<MainBus> for OrthogonalizerStep {
         }
     }
 }
+
+/// No files yet (`docs/step_files.md`, "Where each part is built").
+impl Files for OrthogonalizerStep {}

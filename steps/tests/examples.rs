@@ -140,6 +140,46 @@ fn overlap_example() {
     assert!(!dir.join("scf.json").exists() && !dir.join("d.npy").exists());
 }
 
+/// stdout says of each step whether it ran or loaded: the overlap example
+/// through the binary, its step `ran`; then a config loading its
+/// `overlap.npy` as `input`, the step `loaded`, its output holding the
+/// input's bytes (`docs/step_files.md`, "What is written").
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_binary_says_whether_a_step_ran_or_loaded() {
+    let step_line = |out: &Output| {
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .find(|l| l.trim_start().starts_with("overlap ") && l.contains(" began "))
+            .expect("the overlap's line of times")
+            .to_owned()
+    };
+    let cwd = examples_copy("example_overlap_ran_or_loaded");
+    let out = free_breakfast(&cwd, &cwd.join("overlap.toml"));
+    assert_eq!(out.status.code(), Some(0));
+    let line = step_line(&out);
+    assert!(line.contains(" ran ") && !line.contains("loaded"), "{line}");
+    let input = cwd.join("fbf_output");
+
+    let load = cwd.join("load.toml");
+    std::fs::write(
+        &load,
+        "calculation = \"overlap\"\ninput = \"fbf_output\"\noutput = \"loaded\"\n\
+         [molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+         [overlap]\nload = true\n",
+    )
+    .unwrap();
+    let out = free_breakfast(&cwd, &load);
+    assert_eq!(out.status.code(), Some(0));
+    let line = step_line(&out);
+    assert!(line.contains(" loaded "), "{line}");
+    assert_eq!(
+        std::fs::read(cwd.join("loaded/overlap.npy")).unwrap(),
+        std::fs::read(input.join("overlap.npy")).unwrap(),
+        "the loaded step writes the input's bytes"
+    );
+}
+
 /// The guess example: `d.npy` the serial SAD density bitwise; then a run
 /// loading it with `[guess] from` writes the same bytes.
 #[test]

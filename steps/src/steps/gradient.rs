@@ -21,7 +21,7 @@ use crate::bus::{MainBus, Shared};
 use crate::steps::eri::{EriStep, densities};
 use crate::steps::one_electron_gradient::OneElectronGradientStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Report, aux_basis, lock_eri_and_every_gpu, table};
+use crate::steps::{Files, Report, aux_basis, lock_eri_and_every_gpu, table};
 use crate::write::write_json;
 
 /// The `df_gradient` step.
@@ -164,6 +164,9 @@ impl Step<MainBus> for DfGradientStep {
     }
 }
 
+/// No files yet (`docs/step_files.md`, "Where each part is built").
+impl Files for DfGradientStep {}
+
 impl Report for DfGradientStep {
     const STEP: Self = DfGradientStep;
 
@@ -302,6 +305,9 @@ impl Step<MainBus> for GradientStep {
         Ok(())
     }
 }
+
+/// No files yet (`docs/step_files.md`, "Where each part is built").
+impl Files for GradientStep {}
 
 /// The largest `|g_i|` and the root mean square of `g`.
 fn largest_and_rms(g: &[f64]) -> (f64, f64) {

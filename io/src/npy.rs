@@ -23,7 +23,7 @@
 //! | nothing | the private `header_bounds` and `header_fields`, the header's checks, which [`parse_npy`], [`read_npy_shape`] and [`read_npy_into`] share |
 //! | `:writer`: `npy_header(shape)`, a `std::string` | [`npy_header`]`(shape)`, a `Vec<u8>` |
 //! | `:writer`: `npy_to_bytes(array)`, a `std::string` | [`npy_to_bytes`]`(array)`, a `Vec<u8>` |
-//! | `:writer`: `write_npy(path, array)` | [`write_npy`]`(path, shape, data)`, the data borrowed, so a CPU node writes a row of its view in place |
+//! | `:writer`: `write_npy(path, array)` | [`write_npy`]`(path, shape, data)`, the data borrowed, so a CPU node writes a row of its view in place, under a temporary name then renamed |
 //! | `:format`: `kMagic` | the private `MAGIC` |
 //! | the reader's and writer's private helpers (`read_le`, `value_start`, `quoted_value`, `bool_value`, `shape_value`, `c_to_fortran_order`, `format_shape`, `layouts_differ`) | the private functions of those names here |
 //! | the `static_assert`s of a little-endian IEEE-754 host, which the C++ `memcpy` relies on | nothing: [`f64::from_le_bytes`] and [`f64::to_le_bytes`] are right on any host, and keep every bit, a NaN's payload included |
@@ -505,15 +505,23 @@ fn checked_header(shape: &[usize], len: usize) -> Result<Vec<u8>> {
 /// data is borrowed, so a CPU node writes a row of its view with no copy
 /// of it. The shape is checked against the data and the header formed
 /// first, so a malformed array leaves no file; the payload is then
-/// written through a buffer, and a file that cannot be written is an
-/// [`ErrorKind::Io`] error naming it.
+/// written through a buffer under a temporary name beside `path`,
+/// `<name>.tmp`, then renamed over `path`, so `path` never names a
+/// half-written file; there is no fsync (`docs/step_files.md`,
+/// "Writing"). A file that cannot be written is an [`ErrorKind::Io`]
+/// error naming it, and leaves `path` as it was.
 pub fn write_npy(path: &Path, shape: &[usize], data: &[f64]) -> Status {
     let header = checked_header(shape, data.len())?;
+    let mut temporary = path.as_os_str().to_owned();
+    temporary.push(".tmp");
+    let temporary = Path::new(&temporary);
     let io = |e: std::io::Error| Error::io(format!("cannot write '{}': {e}", path.display()));
-    let mut out = std::io::BufWriter::new(std::fs::File::create(path).map_err(io)?);
+    let mut out = std::io::BufWriter::new(std::fs::File::create(temporary).map_err(io)?);
     out.write_all(&header).map_err(io)?;
     for value in data {
         out.write_all(&value.to_le_bytes()).map_err(io)?;
     }
-    out.flush().map_err(io)
+    out.flush().map_err(io)?;
+    drop(out);
+    std::fs::rename(temporary, path).map_err(io)
 }

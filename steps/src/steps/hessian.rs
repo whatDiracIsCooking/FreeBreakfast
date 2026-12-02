@@ -27,7 +27,7 @@ use crate::steps::harmonic::Harmonic;
 use crate::steps::hessian_response::HessianResponseStep;
 use crate::steps::one_electron_hessian::OneElectronHessianStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{GPU0, Report, aux_basis, lock_eri_and_every_gpu, table};
+use crate::steps::{Files, GPU0, Report, aux_basis, lock_eri_and_every_gpu, table};
 use crate::write::write_json;
 
 /// The `df_hessian` step: the explicit pass and the cross terms of the
@@ -198,6 +198,9 @@ impl Step<MainBus> for DfHessianStep {
         )
     }
 }
+
+/// No files yet (`docs/step_files.md`, "Where each part is built").
+impl Files for DfHessianStep {}
 
 /// The `hessian` step, on gpu0 (`docs/hessian.md`, "Steps", "Frequencies",
 /// "What a run writes"): `Σ W d²(P|Q)` at each W of the gradient pass in
@@ -449,6 +452,9 @@ impl Step<MainBus> for HessianStep {
         Ok(())
     }
 }
+
+/// No files yet (`docs/step_files.md`, "Where each part is built").
+impl Files for HessianStep {}
 
 /// `h`, `x × x`, as rows.
 fn rows(h: &[f64], x: usize) -> Value {

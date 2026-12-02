@@ -106,7 +106,7 @@ use crate::steps::scf_open::{
     spin_densities, spin_fock,
 };
 use crate::steps::{
-    GPU0, LEFT, OP_N, OP_T, RIGHT, Report, lock_eri_and_every_gpu, syevd_lwork, table,
+    Files, GPU0, LEFT, OP_N, OP_T, RIGHT, Report, lock_eri_and_every_gpu, syevd_lwork, table,
 };
 use crate::write::write_json;
 
@@ -989,6 +989,9 @@ impl Step<MainBus> for ScfStep {
         }
     }
 }
+
+/// No files yet (`docs/step_files.md`, "Where each part is built").
+impl Files for ScfStep {}
 
 impl<'a> Loop<'a> {
     /// The loop: its reads `[S, H, X]`, its C, ε and D of the `Output`
