@@ -821,6 +821,14 @@ GPUs onto one of them.
   strict upper triangle is the caller's, stays the library's syrk. The
   other level-3 routines, level 1 and 2 and every `f32` call stay native.
   hipBLAS has no emulation: the run warns once and is native fp64.
+  **It is off by default because it is slower on every run measured**
+  (RTX 3080, cc-pVDZ/cc-pVDZ-JKFIT, one GPU): gly10's SCF loop 2.81 s per
+  iteration native, 6.66 s at 53 bits (2.4×), and gly5's Hessian 946 s
+  native, 2058 s at 53 bits (2.2×), the energy identical in every printed
+  digit and the Hessian within 1.5e-11. The probe's 3.3× was one large
+  syrk; the run's other GEMMs are smaller and pay the emulation's
+  splitting. Emulation's scratch is also outside the budget: gly10's
+  gradient ran out of device memory under it at a kernel launch.
 
 ## Build
 
