@@ -66,7 +66,7 @@ pub(crate) fn gpu_build(
     st: &mut GpuState,
     l: &mut DeviceBuf<f64>,
     scratch: &Lease<'_>,
-    (width, depth, staged): (usize, usize, usize),
+    (width, depth): (usize, usize),
     mine: &[Batch],
     rows: (Vec<&mut [f64]>, Option<Vec<&mut [f32]>>, usize, usize),
 ) -> Result<usize> {
@@ -74,7 +74,7 @@ pub(crate) fn gpu_build(
     let mut sl = scratch_layout(d);
     // The build's staging, after the rest of the scratch, as
     // `EriManager::new` declared it.
-    let staging = staging_layout(&mut sl, d, (width, depth), staged, rows.1.is_some());
+    let staging = staging_layout(&mut sl, d, (width, depth), rows.1.is_some());
     let streams = &streams.streams()[..depth];
     let s0 = streams[0].stream();
     if st.ring.is_empty() {
