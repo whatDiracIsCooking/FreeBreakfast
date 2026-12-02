@@ -62,7 +62,8 @@ work; on `write` it writes them into `output` at its own end. Either way
 it finishes with its `Output` filled for every reader and the files it
 writes complete. Every step implements both, the trait holding it, and
 neither changes its `mem_budget` or the plan. Today a step is as the
-sentence above has it, and the only load is `[guess] from`.
+sentence above has it for the overlap and the guess, and the other
+steps' issues bring it to theirs.
 
 **The declaration is the edge.** A step names the steps it reads as a
 tuple, `Step::Reads`. The builder makes the DAG's edges from those tuples
@@ -131,7 +132,7 @@ stays in its module's crate.
   localization of the SCF's occupied orbitals; `[resources]` the GPUs,
   the executor's width and the caps. A step whose table is absent is not in
   the DAG, and a step that reads one the config leaves out is refused.
-  A relative path a key names (`[molecule] xyz`, `[guess] from`, and a
+  A relative path a key names (`[molecule] xyz`, and a
   `[basis] name` or `[eri] aux_basis` that is not a compiled-in set's
   name) is read against the config file's directory, never the working
   directory; a compiled-in name is passed on unchanged. The top-level
@@ -142,8 +143,8 @@ stays in its module's crate.
   will read from. Every step may have a table named as it is, holding
   `load` and `write` (a step's own options too, for the tables above), a
   table for a step the plan does not hold refused at its line and a
-  spelled table planning nothing. Not built yet: a step acting on `load`
-  or `write`, and `[guess] from` replaced by the guess's load
+  spelled table planning nothing. A step acts on `load` and `write` once
+  its issue names its files, the overlap and the guess so far
   ([`step_files.md`](step_files.md), "Config").
 - **`calculation` picks the steps and the products.** `"overlap"` is the
   overlap alone, `"guess"` the guess alone, `"rhf"` the chain to the SCF,
@@ -156,8 +157,7 @@ stays in its module's crate.
   checks each optional table set, at one point, before anything is
   allocated: a value of `[guess]`, `[eri]`, `[scf]` or `[localization]`
   out of range, or `[gradient]` beside an open shell, is
-  refused naming the key, the file and the table's line (`[guess] from`'s,
-  at `from`'s). The
+  refused naming the key, the file and the table's line. The
   `free-breakfast` binary is `fb-steps`' own: a config through `run`, its
   products written by `Run::write`, its `main` the one boundary
   ([`diagnostics.md`](diagnostics.md), "The one boundary"). Its command
@@ -169,12 +169,13 @@ stays in its module's crate.
   no override, so the config is the full record of a run. Any other
   argument is refused with the usage line (`InvalidConfig`).
 - **`[guess]` chooses the guess's density, the SAD density when absent.**
-  `from` loads a float64 `.npy` (a run's `d.npy`) into the guess's staging
-  in place of the SAD stamps, so its budget is the SAD guess's. Setup
-  refuses it beside `type` or of a shape other than `n_ao × n_ao`
-  (`InvalidConfig`), and with an open shell (`Unsupported`: `d.npy` is
-  ROHF's two spin densities summed, which cannot restart it), before
-  anything is allocated, naming the key, the file and the line.
+  `load = true` reads `guess.npy`, a float64 `n_ao × n_ao` D, from
+  `input` into the guess's staging in place of the SAD stamps, so its
+  budget is the SAD guess's; an external density is loaded the same way,
+  named `guess.npy`. Setup refuses `load = true` beside a spelled `type`
+  (`InvalidConfig`, at the table's line), and a missing or wrong-shaped
+  file as every step's load ([`step_files.md`](step_files.md), "The
+  guess's paths").
 - **`[molecule]` sets the charge and the multiplicity, and setup counts
   the occupations.** `charge` (default 0) and `multiplicity` (default 1)
   give `Dims`' `n_alpha` and `n_beta`, `n_alpha - n_beta = multiplicity -

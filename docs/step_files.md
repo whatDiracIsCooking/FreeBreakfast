@@ -337,7 +337,7 @@ One issue per part, each flipping its rows of
 | #2238 | An optional table per step, with `load` and `write` and their defaults | yes |
 | #2239 | The mechanism: a step's files and its load on the step trait (defaulting to none), step-end writing, setup's refusals, ran or loaded in stdout and `timing.json`, `host_copy`'s condition, the round-trip helper; `overlap` the first step | no |
 | #2240 | `core_hamiltonian` | no |
-| #2241 | `guess`: `guess.npy`, and `[guess] from` removed | no |
+| #2241 | `guess`: `guess.npy`, and `[guess] from` removed | yes |
 | #2242 | `orthogonalizer` and `metric` | no |
 | #2243 | `eri`: `b.npy` | no |
 | #2244 | `scf`: the renamed files, `guess_rank`, the open shell's `fock.npy` | no |
