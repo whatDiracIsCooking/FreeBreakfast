@@ -342,8 +342,8 @@ impl ScfOutput {
 
 /// `scf.json`'s name.
 const RECORD: &str = "scf.json";
-/// C's file, `n_ao × n_ao`.
-const ORBITALS: &str = "orbitals.npy";
+/// C's file, `n_ao × n_ao`; the guess's orbitals path reads it too.
+pub(crate) const ORBITALS: &str = "orbitals.npy";
 /// ε's file, `n_ao`.
 const ORBITAL_ENERGIES: &str = "orbital_energies.npy";
 /// An open shell's effective Fock matrix's file, `n_ao × n_ao`.
