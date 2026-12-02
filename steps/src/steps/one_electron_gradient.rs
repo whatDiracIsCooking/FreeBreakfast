@@ -8,12 +8,20 @@
 //! contracted with its matrix inside the host integrals' pool, and write
 //! nothing but their `n_atom × 3`. A host step: no GPU, no library, no
 //! lock, so the executor runs it beside the device work.
+//!
+//! **Its files** (`docs/step_files.md`, "Files"), off by default:
+//! `kinetic_gradient.npy`, `potential_gradient.npy`, `overlap_gradient.npy`
+//! and `nuclear_repulsion_gradient.npy`, each term `n_atom × 3` in C
+//! order as it is held, written at the step's end when it writes, each
+//! under a temporary name then renamed. A load reads them in place of the
+//! integrals and writes the bytes it read.
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 
-use crate::bus::{MainBus, Shared};
+use crate::bus::{Dims, MainBus, Shared};
+use crate::steps::gradient::{read_rows, write_rows};
 use crate::steps::scf::ScfStep;
 use crate::steps::{Files, GPU0, staging};
 
@@ -54,6 +62,14 @@ impl OneElectronGradientOutput {
         &self.nuclear_repulsion
     }
 }
+
+/// The four terms' files, in the `Output`'s order, each `n_atom × 3`.
+const FILES: [&str; 4] = [
+    "kinetic_gradient.npy",
+    "potential_gradient.npy",
+    "overlap_gradient.npy",
+    "nuclear_repulsion_gradient.npy",
+];
 
 /// W = 2 C_occ diag(ε_occ) C_occᵀ into `w`, `n × n` column-major, from
 /// `c`, `n × n` column-major, its first `n_occ` columns the occupied
@@ -120,6 +136,18 @@ impl Step<MainBus> for OneElectronGradientStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
+        if shared.loads(Self::NAME) {
+            let terms = [
+                &mut out.kinetic,
+                &mut out.potential,
+                &mut out.overlap,
+                &mut out.nuclear_repulsion,
+            ];
+            for (file, term) in FILES.into_iter().zip(terms) {
+                read_rows::<Self>(shared, file, term)?;
+            }
+            return write_files(out, shared);
+        }
         let scf = view.read(ScfStep);
         let n = shared.dims.n_ao;
         let mut w = scratch.pinned(GPU0, staging(n * n).1);
@@ -146,9 +174,34 @@ impl Step<MainBus> for OneElectronGradientStep {
             .copy_from_slice(&fb_basis::molecule::nuclear_repulsion_gradient(
                 &shared.molecule,
             ));
-        Ok(())
+        write_files(out, shared)
     }
 }
 
-/// No files yet (`docs/step_files.md`, "Where each part is built").
-impl Files for OneElectronGradientStep {}
+/// The four terms' files into `output` when the step writes, at its end
+/// (`docs/step_files.md`, "Writing").
+///
+/// # Errors
+/// `Io`, naming the file that cannot be written.
+fn write_files(out: &OneElectronGradientOutput, shared: &Shared) -> Status {
+    let terms = [
+        out.kinetic(),
+        out.potential(),
+        out.overlap(),
+        out.nuclear_repulsion(),
+    ];
+    for (file, term) in FILES.into_iter().zip(terms) {
+        write_rows::<OneElectronGradientStep>(shared, file, term)?;
+    }
+    Ok(())
+}
+
+/// The four terms' files (the module doc's "Its files").
+impl Files for OneElectronGradientStep {
+    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        FILES
+            .into_iter()
+            .map(|file| (file, Vec::from([dims.n_atom, 3])))
+            .collect()
+    }
+}
