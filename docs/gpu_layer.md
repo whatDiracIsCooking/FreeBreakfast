@@ -807,6 +807,20 @@ GPUs onto one of them.
   gly10, RTX 3080) and a gemm on HIP (rocBLAS's dsyrk +15%, gfx1200),
   chosen at compile time from the backend the kernel libraries were built
   for (`integrals/gpu/src/df_eri/mod.rs`, `K_BY_SYRK`).
+- **fp64 emulation is a mode of the run's BLAS handles.** `[resources]
+  fp64_emulation_bits` turns on, at setup and on every GPU
+  (`Locks::emulate_fp64`, `GpuResources::emulate_fp64`), cuBLAS's
+  fixed-point emulation of the handle's fp64 GEMMs at that many mantissa
+  bits, so every `gemm`, `gemm_strided_batched` and recipe gemm of every
+  step runs on the integer tensor cores with no change at its call site
+  (`experimental/mixed_precision_gemm`, "fp64 emulation probe": 3.3× over
+  `Dsyrk` at K's shape on an RTX 3080, at fp64 accuracy). The library
+  emulates no syrk, so an `f64` `syrk` is then the equivalent gemm, which
+  reads and writes C's other triangle too: its callers mirror the triangle
+  they keep (a J/K pass's K), and the Cholesky's trailing update, whose
+  strict upper triangle is the caller's, stays the library's syrk. The
+  other level-3 routines, level 1 and 2 and every `f32` call stay native.
+  hipBLAS has no emulation: the run warns once and is native fp64.
 
 ## Build
 

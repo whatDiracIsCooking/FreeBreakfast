@@ -11,7 +11,8 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use wwr_sys::{
-    wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode, wwr_half,
+    wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
+    wwr_blas_status, wwr_half,
 };
 
 use super::*;
@@ -376,47 +377,62 @@ fn trsm_matches_a_host_solve() {
 
 /// Cholesky against the host's, at order 512: a diagonally dominant
 /// symmetric A, its strict upper triangle NaN, which the factor must
-/// neither read nor write; L to the bar, and a zero flag.
+/// neither read nor write; L to the bar, and a zero flag. Then again under
+/// fp64 emulation where the backend has it, the upper triangle a finite
+/// sentinel, kept bit for bit: the trailing update stays the library's
+/// syrk, where an `f64` `syrk` would be a gemm writing it.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn cholesky_matches_a_host_factor() {
     let n = ORDER;
     let gpu = gpu0();
     let mut held = gpu.lock().unwrap();
-    let mut state = 410;
-    let mut a = vec![f64::NAN; n * n];
-    for j in 0..n {
-        a[j + j * n] = 2.0 + 0.5 * uniform(&mut state);
-        for i in j + 1..n {
-            a[i + j * n] = uniform(&mut state) / n as f64;
+    for (emulated, upper) in [(false, f64::NAN), (true, 7.0)] {
+        if emulated && !held.emulate_fp64(53).unwrap() {
+            println!("this backend has no fp64 emulation: the native factor alone");
+            break;
         }
-    }
-    // The host's factor, column by column, over the lower triangle.
-    let mut want = a.clone();
-    for j in 0..n {
-        let d = (want[j + j * n] - (0..j).map(|p| want[j + p * n].powi(2)).sum::<f64>()).sqrt();
-        want[j + j * n] = d;
-        for i in j + 1..n {
-            let s: f64 = (0..j).map(|p| want[i + p * n] * want[j + p * n]).sum();
-            want[i + j * n] = (want[i + j * n] - s) / d;
+        let mut state = 410;
+        let mut a = vec![upper; n * n];
+        for j in 0..n {
+            a[j + j * n] = 2.0 + 0.5 * uniform(&mut state);
+            for i in j + 1..n {
+                a[i + j * n] = uniform(&mut state) / n as f64;
+            }
         }
+        // The host's factor, column by column, over the lower triangle.
+        let mut want = a.clone();
+        for j in 0..n {
+            let d = (want[j + j * n] - (0..j).map(|p| want[j + p * n].powi(2)).sum::<f64>()).sqrt();
+            want[j + j * n] = d;
+            for i in j + 1..n {
+                let s: f64 = (0..j).map(|p| want[i + p * n] * want[j + p * n]).sum();
+                want[i + j * n] = (want[i + j * n] - s) / d;
+            }
+        }
+        let mut factor = device(held.stream(), &a);
+        let mut tile = DeviceBuf::<f64>::new(CHOLESKY_TILE * CHOLESKY_TILE);
+        let mut flag = DeviceBuf::<i32>::new(1);
+        held.cholesky(n, &mut factor, &mut tile, &mut flag).unwrap();
+        assert_eq!(host(held.stream(), &flag, 1), [0]);
+        let got = host(held.stream(), &factor, n * n);
+        let lower = |m: &[f64]| -> Vec<f64> {
+            (0..n)
+                .flat_map(|j| (j..n).map(move |i| i + j * n))
+                .map(|ix| m[ix])
+                .collect()
+        };
+        let error = relative(&lower(&got), &lower(&want));
+        assert!(
+            error <= BAR,
+            "emulated {emulated}: relative error {error:e} past {BAR:e}"
+        );
+        let kept = (0..n).all(|j| (0..j).all(|i| got[i + j * n].to_bits() == upper.to_bits()));
+        assert!(
+            kept,
+            "emulated {emulated}: the strict upper triangle was written"
+        );
     }
-    let mut factor = device(held.stream(), &a);
-    let mut tile = DeviceBuf::<f64>::new(CHOLESKY_TILE * CHOLESKY_TILE);
-    let mut flag = DeviceBuf::<i32>::new(1);
-    held.cholesky(n, &mut factor, &mut tile, &mut flag).unwrap();
-    assert_eq!(host(held.stream(), &flag, 1), [0]);
-    let got = host(held.stream(), &factor, n * n);
-    let lower = |m: &[f64]| -> Vec<f64> {
-        (0..n)
-            .flat_map(|j| (j..n).map(move |i| i + j * n))
-            .map(|ix| m[ix])
-            .collect()
-    };
-    let error = relative(&lower(&got), &lower(&want));
-    assert!(error <= BAR, "relative error {error:e} past {BAR:e}");
-    let upper_nan = (0..n).all(|j| (0..j).all(|i| got[i + j * n].is_nan()));
-    assert!(upper_nan, "the strict upper triangle was written");
 }
 
 /// `inverse_sqrt` against the host's `1.0 / x.sqrt()`, bit for bit: the
@@ -527,6 +543,72 @@ fn a_syrk_mirrored_is_the_symmetric_product() {
         error <= 1e-12 * largest,
         "max error {error:e} of largest {largest:e}"
     );
+}
+
+/// fp64 emulation at 53 mantissa bits on the bound workspace, at the DF K
+/// pass's shape (n = 734 AOs, k = 10 000 occupied-by-aux columns): a gemm
+/// runs emulated, the library's count of the bits it used reading 53 after
+/// it, and so does an `f64` syrk, which goes as a gemm; that syrk's lower
+/// triangle is the native one's within the bar. A is in [0, 1), so every
+/// term of an element is positive and each computation is within
+/// `γ_k C_ij ≈ k u C_ij` of the exact element (Higham, Thm. 3.5; the
+/// emulated product, exact integer slices summed in fp64, no worse): the
+/// two within `2 k u`, `k ε` relative, 2.2e-12, element by element. On a
+/// backend with no emulation it returns at once, saying so.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn an_emulated_syrk_is_the_native_one() {
+    const BITS: u8 = 53;
+    let (n, k) = (734usize, 10_000usize);
+    let gpu = gpu0();
+    let mut held = gpu.lock().unwrap();
+    held.bind_workspace(DeviceBuf::<u8>::new(HANDLE_WORKSPACE_BYTES))
+        .unwrap();
+    if !held.emulate_fp64(BITS).unwrap() {
+        println!("this backend has no fp64 emulation: nothing to check");
+        return;
+    }
+    let mut state = 734;
+    let a: Vec<f64> = (0..n * k)
+        .map(|_| 0.5 * (uniform(&mut state) + 1.0))
+        .collect();
+    let a_dev = device(held.stream(), &a);
+    let mut used = device(held.stream(), &[-2i32]);
+    let (raw, at) = (held.raw_blas(), used.as_mut_ptr());
+    // SAFETY: a live handle with nothing in flight, and `used` one device
+    // int, live until the handle is pointed at none again below.
+    let status = unsafe { wwr_sys::wwr_blas_set_fp64_emulation(raw, BITS.into(), at) };
+    assert!(
+        matches!(status, wwr_blas_status::WWR_BLAS_STATUS_SUCCESS),
+        "{status:?}"
+    );
+    let (ni, ki) = (n as i32, k as i32);
+    let mut c = DeviceBuf::<f64>::new(n * n);
+    held.gemm(
+        N, T, ni, ni, ki, 1.0, &a_dev, ni, &a_dev, ni, 0.0, &mut c, ni,
+    )
+    .unwrap();
+    assert_eq!(host(held.stream(), &used, 1), [53], "the gemm's bits");
+    held.stream().zero(&mut used).unwrap();
+    let mut emulated = DeviceBuf::<f64>::new(n * n);
+    held.syrk(LOWER, N, ni, ki, 1.0, &a_dev, ni, 0.0, &mut emulated, ni)
+        .unwrap();
+    assert_eq!(host(held.stream(), &used, 1), [53], "the syrk's bits");
+    // Native again, the handle pointed at no count.
+    assert!(!held.emulate_fp64(0).unwrap());
+    let mut native = DeviceBuf::<f64>::new(n * n);
+    held.syrk(LOWER, N, ni, ki, 1.0, &a_dev, ni, 0.0, &mut native, ni)
+        .unwrap();
+    let (got, want) = (
+        host(held.stream(), &emulated, n * n),
+        host(held.stream(), &native, n * n),
+    );
+    let worst = (0..n)
+        .flat_map(|j| (j..n).map(move |i| i + j * n))
+        .fold(0f64, |m, ix| m.max((got[ix] - want[ix]).abs() / want[ix]));
+    let bar = k as f64 * f64::EPSILON;
+    println!("max relative |emulated - native| = {worst:e}, bar {bar:e}");
+    assert!(worst <= bar, "{worst:e} past {bar:e}");
 }
 
 /// The halves of `buf`, as their bits, read after `stream` drains.

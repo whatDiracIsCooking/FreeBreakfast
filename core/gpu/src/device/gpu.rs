@@ -17,7 +17,7 @@ use std::sync::Mutex;
 
 use contracts::requires;
 use fb_core::eq;
-use fb_core::error_handling::{Error, Status, check_or_abort};
+use fb_core::error_handling::{Error, Result, Status, check_or_abort};
 use fb_recipes_sys::FB_CHOLESKY_TILE;
 use wwr_sys::{
     wwr_blas_handle, wwr_blas_operation, wwr_blas_side_mode, wwr_blas_status, wwr_solver_handle,
@@ -38,6 +38,7 @@ pub const HANDLE_WORKSPACE_BYTES: usize = 128 << 20;
 pub const CHOLESKY_TILE: usize = FB_CHOLESKY_TILE as usize;
 
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
+const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// A BLAS call's status as a [`Status`] naming `what`.
 #[track_caller]
@@ -143,6 +144,9 @@ pub struct GpuResources {
     blas: wwr_blas_handle,
     solver: wwr_solver_handle,
     workspace: Option<Box<dyn DeviceSliceMut<u8> + Send>>,
+    /// Whether the BLAS handle runs its fp64 GEMMs emulated
+    /// ([`GpuResources::emulate_fp64`]).
+    fp64_emulation: bool,
     /// Its rank of the run's clique, on several devices.
     rank: Option<Rank>,
     stream: Stream,
@@ -196,6 +200,7 @@ impl GpuResources {
             blas,
             solver,
             workspace: None,
+            fp64_emulation: false,
             rank: None,
             stream,
         })
@@ -234,6 +239,40 @@ impl GpuResources {
     /// kernels and copies when it wants one order with no event.
     pub fn stream(&self) -> &Stream {
         &self.stream
+    }
+
+    /// Run the BLAS handle's fp64 GEMMs (`gemm`, `gemm_strided_batched`
+    /// and the recipes' blocked updates) emulated on the integer tensor
+    /// cores, with at most `bits` mantissa bits (53 is fp64's own), or
+    /// native again at 0; [`Self::syrk`] over `f64` then runs as a gemm,
+    /// since the library does not emulate a syrk. The other routines,
+    /// and every `f32` one, stay native. Returns whether the GEMMs are
+    /// emulated: never at 0, nor on a backend with no emulation (HIP),
+    /// whose GEMMs stay native fp64.
+    ///
+    /// # Errors
+    /// The library's refusal, but for the backend's having no emulation.
+    pub fn emulate_fp64(&mut self, bits: u8) -> Result<bool> {
+        let _current = self.current();
+        // SAFETY: a live handle, nothing in flight on it (`&mut self`), and
+        // no mantissa-bit pointer for the library to keep.
+        let code = unsafe {
+            wwr_sys::wwr_blas_set_fp64_emulation(self.blas, i32::from(bits), std::ptr::null_mut())
+        };
+        self.fp64_emulation = match code {
+            wwr_blas_status::WWR_BLAS_STATUS_NOT_SUPPORTED if bits > 0 => false,
+            code => {
+                blas_status("blas set_fp64_emulation", code)?;
+                bits > 0
+            }
+        };
+        Ok(self.fp64_emulation)
+    }
+
+    /// The BLAS handle, for a test that reaches the library directly.
+    #[cfg(test)]
+    pub(super) fn raw_blas(&self) -> wwr_blas_handle {
+        self.blas
     }
 
     fn current(&self) -> ScopedDevice {

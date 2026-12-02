@@ -5,7 +5,7 @@
 //! apart from every step unordered with it, the config's refusals (an
 //! unknown key, an impossible multiplicity and a value of an optional
 //! table out of range naming the file and the
-//! line), a relative basis path read against the config's directory, an
+//! line), `[resources] fp64_emulation_bits` off when absent and 0 refused, a relative basis path read against the config's directory, an
 //! open shell set up and its SCF's budget exact, a closed-shell
 //! ion's budget the neutral's, `[guess] from` budgeted as the SAD guess
 //! and its refusals naming the file and the line, a localization's budget exact in the
@@ -186,6 +186,31 @@ fn a_run_of_no_gpu_or_no_host_thread_and_a_table_of_no_step_here_are_refused() {
     let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[polarizability]\n";
     let error = fb_steps::Config::parse(text, std::path::Path::new(".")).unwrap_err();
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{}", error.message);
+}
+
+/// `[resources] fp64_emulation_bits`: absent, off; a count of bits taken,
+/// and a dry setup, which touches no GPU, sets it up; 0 refused,
+/// `InvalidConfig` naming the line.
+#[test]
+fn fp64_emulation_bits_is_off_absent_taken_and_refused_at_zero() {
+    let parse = |extra: &str| {
+        let text = format!(
+            "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[resources]\n{extra}"
+        );
+        fb_steps::Config::parse(&text, &common::geometry(""))
+    };
+    assert_eq!(parse("").unwrap().resources.fp64_emulation_bits, None);
+    let config = parse("fp64_emulation_bits = 53\n").unwrap();
+    let bits = config.resources.fp64_emulation_bits.map(|b| b.get());
+    assert_eq!(bits, Some(53));
+    assert!(MainBus::setup(config, Backing::Dry).is_ok());
+    let error = parse("fp64_emulation_bits = 0\n").unwrap_err();
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{}", error.message);
+    assert!(
+        error.message.starts_with("config:6: ") && error.message.contains("nonzero"),
+        "{}",
+        error.message
+    );
 }
 
 /// `text` written to `name` in the target's scratch directory, `@data`

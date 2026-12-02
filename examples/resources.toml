@@ -25,3 +25,4 @@ host_compute_threads = 2  # the host integrals' pool; default the host's paralle
 device_cap_mib = 4096  # the device cap per GPU, MiB; default the GPU's free memory less its margin
 host_cap_mib = 8192    # the host cap, heap and pinned, MiB; default the available memory less its margin
 nan_fill = false       # test mode: fill each step's scratch with NaN before its run; default false
+fp64_emulation_bits = 53  # every fp64 GEMM emulated on the integer tensor cores, at most this many mantissa bits (53 is fp64's own); default absent, native fp64; a backend with none (HIP) warns and runs native
