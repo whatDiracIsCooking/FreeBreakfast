@@ -457,6 +457,56 @@ correlation method) would need this rechecked.
   peaked. A compact molecule's would be flatter, which is easier.
   Diffuse functions (aug-) are the case to check.
 
+## Where an SCF turn's time goes (2026-12-02)
+
+Before Ozaki II goes past K's product (other GEMMs, an eigensolver),
+the turn was timed by stage with `[scf] stage_sync = true`. Each stage
+ends in a sync, so the stages sum to the loop's wall time and each is
+the device's own. `steps/examples/gly10.toml` with that line, and the
+same file pointed at `tests/data/gly20.xyz`, release, one run each, every
+run under its card's locks. The CUDA and HIP runs went at the same time,
+on their own cards. The gfx1200 ran what #2231 ships: K by a `syrk`,
+`ROCBLAS_USE_HIPBLASLT=0`. Each figure is the mean of the 19 turns:
+
+| | gly10, 3080 | gly10, gfx1200 | gly20, 3080 | gly20, gfx1200 |
+|---|---:|---:|---:|---:|
+| AOs, aux functions | 734, 3,606 | 734, 3,606 | 1,444, 7,096 | 1,444, 7,096 |
+| rows of B resident | 2,464 of 3,606 | all | 474 of 7,096 | 1,371 of 7,096 |
+| turn | 2.765 s | 2.986 s | 47.60 s | 38.12 s |
+| `jk`, the J/K pass | 2.722 s (98.4%) | 2.872 s (96.2%) | 47.38 s (99.5%) | 37.63 s (98.7%) |
+| `eigensolve`: `X F X`, `syevd`, `C = X C'` | 30.9 ms (1.1%) | 53.5 ms (1.8%) | 134.5 ms (0.3%) | 181.9 ms (0.5%) |
+| `fock` | 7.4 ms | 7.9 ms | 60.1 ms | 59.3 ms |
+| `diis` | 2.5 ms | 49.7 ms | 12.1 ms | 231.5 ms |
+| `density` | 0.4 ms | 0.6 ms | 3.4 ms | 3.3 ms |
+| broadcast, reduce, read | < 0.2 ms | < 0.2 ms | < 0.2 ms | < 0.2 ms |
+
+Every run converges in 19 iterations: gly10 to E = −2144.284111689077
+(076 on the gfx1200), gly20 to −4212.581026009108 (109 on the gfx1200).
+
+- **The J/K pass is the turn.** It is 96 to 99.5% of every turn, and
+  its share grows with the molecule. Everything outside it together is
+  under 4% at gly10 and under 1.3% at gly20.
+- **Diagonalization is not a target at these sizes.** The eigensolve
+  is 1.8% of a gly10 turn at most and 0.5% of a gly20 one. Doubling the
+  molecule multiplies the turn by 13 to 17 and the eigensolve by 3.4 to
+  4.4. An Ozaki eigensolver (a two-stage reduction, or purification in
+  place of it) would only start to count well past gly20.
+- **The gfx1200's DIIS step is 20× the 3080's**: 49.7 ms against 2.5 at
+  gly10, 231 against 12 at gly20. It is under 1% of the turn, so it is
+  only an oddity here. It is the stage a slow small fp64 BLAS call would
+  show up in.
+- **Inside `jk` the stages say nothing.** J's contraction, K's product
+  and the upload of B's non-resident rows are one stage. On the gfx1200
+  at gly10, where all of B is resident, the `syrk` of K's product took
+  17.4 ms a batch in "Whole runs in each mode", with 58 batches a turn.
+  That is about 1.0 s of the 2.87 s, about a third. That figure was timed
+  with a sync either side, so it is an estimate. At gly20, with 81 to
+  93% of B streamed every pass, the upload's share is not known.
+
+So the next measurement is inside the pass: J, K's product and B's
+upload timed apart on each card. That decides whether a general Ozaki
+route has more to win than K's product.
+
 ## What it does not show
 
 - **The K pass's real B** in the timing tables above. Those inputs are
