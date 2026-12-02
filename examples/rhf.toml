@@ -11,6 +11,14 @@ xyz = "water.xyz"      # Angstrom, relative to this file
 [basis]
 name = "cc-pvdz"       # a compiled-in name, or a BSE JSON path
 
+[core_hamiltonian]     # load: read H from the input's core_hamiltonian.npy; write: core_hamiltonian.npy, off by default
+load = false
+write = false
+
+[orthogonalizer]       # load: read X from the input's orthogonalizer.npy; write: orthogonalizer.npy, off by default
+load = false
+write = false
+
 [guess]
 type = "sad"           # the default; or from = "d.npy", a run's D read back
 
@@ -18,6 +26,12 @@ type = "sad"           # the default; or from = "d.npy", a run's D read back
 aux_basis = "cc-pvdz-jkfit"   # a compiled-in aux basis, or a BSE JSON path
 schwarz_threshold = 1e-12     # the default: a shell pair whose bound is under it is dropped; 0 keeps all
 fp32_copy = false            # the default: no fp32 copy of B; true keeps one beside it, 1.5 times its bytes on the host and in each resident row
+load = false                 # load: read B from the input's b.npy; write: b.npy, off by default
+write = false
+
+[metric]               # load: read (P|Q) from the input's metric.npy; write: metric.npy, off by default
+load = false
+write = false
 
 [scf]                  # every key optional; these are the defaults
 max_iterations = 100          # Fock builds before MaxIterationsExceeded
@@ -26,3 +40,5 @@ commutator_tolerance = 1e-7   # |X^T (F D S - S D F) X|_F
 diis_history = 8              # (F, e) pairs extrapolated over, 1 to 64
 fp32_until = 1e-3             # with [eri] fp32_copy, the DIIS error |e| under which J/K passes go from fp32 to fp64
 max_fp32_iterations = 20      # with [eri] fp32_copy, the most fp32 iterations before fp64, whatever |e|
+load = false                  # load: read the SCF's files from the input, skipping the loop; write: them, on by default
+write = true

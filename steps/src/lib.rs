@@ -4,7 +4,8 @@
 //! stays in the per-module crates the steps call: the density-fitted ERI's
 //! is `fb-integrals`, whose [`EriManager`] is `eri`'s `Output`.
 //!
-//! - [`Config`]: the config file, one table per step family.
+//! - [`Config`]: the config file, a table per step ([`StepTable`] for a
+//!   step with no options of its own) and per step family.
 //! - [`MainBus`]: setup ([`MainBus::setup`]), the unbudgeted host phase:
 //!   the geometry and the bases read and placed, every length counted into
 //!   [`Dims`] by a walk that builds no array ([`for_each_pair`]), each
@@ -100,7 +101,7 @@ use fb_core_gpu::flow::{Bus, Dag, Executor, Plan, StepTime};
 pub use bus::{
     BasisTable, Calculation, Config, Dims, EriTable, GradientTable, GuessTable, GuessType,
     HessianTable, LocalizationMode, LocalizationTable, MainBus, MoleculeTable, ResourcesTable,
-    ScfTable, Shared,
+    ScfTable, Shared, StepTable,
 };
 /// The density-fitted ERI's method code, `eri`'s `Output` and what it is
 /// sized from, in its own crate (`docs/design.md`, "A step's design").
@@ -129,7 +130,8 @@ pub use steps::scf::{LoopMeter, ScfOutput, ScfStep, StageTimes};
 /// Hessian steps with `[hessian]`, the tables `"rhf"`, `"localization"`,
 /// `"gradient"` and `"hessian"` read filled in as the config was parsed
 /// ([`Calculation`]). A step that reads one
-/// the config leaves out is refused, naming both.
+/// the config leaves out is refused, naming both. A [`StepTable`] plans
+/// nothing: the plan is the same with or without one.
 ///
 /// # Errors
 /// [`Dag::build`]'s refusals.
