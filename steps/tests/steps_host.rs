@@ -318,6 +318,8 @@ fn scf_scratch(n: usize, cap: usize, m: Option<usize>) -> (u64, u64) {
             dev.span::<i32>(1),
         );
         let _ = (pin.span::<f64>(n * n), pin.span::<i32>(1));
+        // The Fock matrix's host end: the SCF writes its files by default.
+        let _ = pin.span::<f64>(n * n);
     }
     (aligned(dev.bytes()), aligned(pin.bytes()))
 }

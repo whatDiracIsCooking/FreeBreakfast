@@ -267,7 +267,7 @@ impl MoleculeTable {
 /// |---|---|---|---|
 /// | `"overlap"` | overlap | `[overlap]` | `overlap.npy` |
 /// | `"guess"` | guess | `[guess]` | `guess.npy` |
-/// | `"rhf"` | the chain to the SCF | `[guess]`, `[eri]` (required), `[scf]` | `scf.json`, `c.npy`, `d.npy` |
+/// | `"rhf"` | the chain to the SCF | `[guess]`, `[eri]` (required), `[scf]` | `scf.json`, `orbitals.npy`, `orbital_energies.npy` (an open shell's also `fock.npy`) |
 /// | `"localization"` | the chain to the SCF, and the localization | `[guess]`, `[eri]` (required), `[scf]`, `[localization]` | the SCF's, `localization.json`, `c_local.npy` |
 /// | `"gradient"` | the chain to the SCF, and the gradient | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]` | the SCF's, `gradient.npy`, `gradient.json` |
 /// | `"hessian"` | the chain to the SCF, the gradient, and the Hessian | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[hessian]` | the gradient's, `hessian.npy`, `hessian.json` |

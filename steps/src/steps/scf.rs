@@ -79,21 +79,35 @@
 //! **A replay** starts from the orbitals the last run left: C and D carry
 //! over in the `Output`, and nothing in scratch does (v0.0.2's reset mode).
 //!
+//! **Its files** (`docs/step_files.md`, "Files"): `scf.json`, the
+//! scalars ([`Record`]), each double in its shortest round-trip form;
+//! `orbitals.npy`, C, `n_ao × n_ao`; `orbital_energies.npy`, ε, `n_ao`;
+//! and an open shell's `fock.npy`, its effective Fock matrix, which a load
+//! could not rebuild without a J/K pass. The density is not written. They
+//! are written at the step's end when it writes (by default), C and ε from
+//! their host copies and the Fock matrix downloaded with the published
+//! orbitals. A load (`[scf] load = true`) reads them in place of the loop:
+//! C, ε and the Fock matrix uploaded to gpu0, the scalars into the
+//! `Output`, and D rebuilt from C on gpu0 by the loop's own routine
+//! ([`closed_density`], or the open shell's spin densities); its meter is
+//! zero, and it writes the bytes it read. `mem_budget` refuses a load whose
+//! `n_alpha` or `n_beta` is not the config's, so a dry budget does too.
+//!
 //! [`EriManager::build_jk`]: crate::EriManager::build_jk
 
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::DeviceScratch;
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{GpuResources, part, part_mut, sync_meter};
+use fb_core_gpu::device::{GpuResources, Pending, part, part_mut, sync_meter};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::{Density, EriManager, JkSum, PassTimes};
 use fb_recipes_sys::FB_DIIS_SOLVE_MAX_DIM;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::bus::{MainBus, ScfTable, Shared};
+use crate::bus::{Dims, MainBus, ScfTable, Shared};
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::diis::{Diis, DiisRing, DiisTurn};
 use crate::steps::eri::EriStep;
@@ -106,7 +120,8 @@ use crate::steps::scf_open::{
     spin_densities, spin_fock,
 };
 use crate::steps::{
-    Files, GPU0, LEFT, OP_N, OP_T, RIGHT, Report, lock_eri_and_every_gpu, syevd_lwork, table,
+    Files, GPU0, LEFT, OP_N, OP_T, RIGHT, Report, lock_eri_and_every_gpu, read_file, syevd_lwork,
+    table, write_file,
 };
 use crate::write::write_json;
 
@@ -325,6 +340,97 @@ impl ScfOutput {
     }
 }
 
+/// `scf.json`'s name.
+const RECORD: &str = "scf.json";
+/// C's file, `n_ao × n_ao`.
+const ORBITALS: &str = "orbitals.npy";
+/// ε's file, `n_ao`.
+const ORBITAL_ENERGIES: &str = "orbital_energies.npy";
+/// An open shell's effective Fock matrix's file, `n_ao × n_ao`.
+const FOCK: &str = "fock.npy";
+
+/// `scf.json`: the `Output`'s scalars and the occupations, which a load
+/// reads back whole, so every field is one the `Output` holds or the
+/// config is checked against.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    energy: f64,
+    residual: f64,
+    iterations: usize,
+    converged: bool,
+    fp32_iterations: usize,
+    guess_rank: usize,
+    n_alpha: usize,
+    n_beta: usize,
+}
+
+/// `scf.json` from `input`, its `n_alpha` and `n_beta` the config's.
+///
+/// # Errors
+/// `Io` for a file that cannot be read; `InvalidConfig`, naming `[scf]`
+/// and the file, for one that does not parse as the record or whose
+/// occupations are not the config's.
+fn read_record(shared: &Shared) -> Result<Record> {
+    let refused = |why: String| Error::config(format!("[scf] load = true: {why}"));
+    let Some(input) = &shared.config.input else {
+        return Err(refused("no input is set".to_owned()));
+    };
+    let path = input.join(RECORD);
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| Error::io(format!("cannot read '{}': {e}", path.display())))?;
+    let record: Record =
+        serde_json::from_str(&text).map_err(|e| refused(format!("'{}': {e}", path.display())))?;
+    let Dims {
+        n_alpha, n_beta, ..
+    } = shared.dims;
+    if (record.n_alpha, record.n_beta) != (n_alpha, n_beta) {
+        return Err(refused(format!(
+            "'{}' has n_alpha {} and n_beta {}, the config {n_alpha} and {n_beta}",
+            path.display(),
+            record.n_alpha,
+            record.n_beta
+        )));
+    }
+    Ok(record)
+}
+
+/// The step's files into `output` when it writes, at its end
+/// (`docs/step_files.md`, "Writing"): `scf.json` from `record`, C and ε
+/// from their host copies, and an open shell's `fock`; each under a
+/// temporary name, then renamed. Nothing with `output` unset.
+///
+/// # Errors
+/// `Io`, naming the file that cannot be written.
+fn write_files(
+    shared: &Shared,
+    record: &Record,
+    c: &[f64],
+    epsilon: &[f64],
+    fock: Option<&[f64]>,
+) -> Status {
+    let config = &shared.config;
+    let Some(dir) = config
+        .output
+        .as_ref()
+        .filter(|_| config.writes(ScfStep::NAME))
+    else {
+        return Ok(());
+    };
+    let n = shared.dims.n_ao;
+    write_file::<ScfStep>(shared, ORBITALS, &[n, n], c)?;
+    write_file::<ScfStep>(shared, ORBITAL_ENERGIES, &[n], epsilon)?;
+    if let Some(fock) = fock {
+        write_file::<ScfStep>(shared, FOCK, &[n, n], fock)?;
+    }
+    let value = serde_json::to_value(record)
+        .map_err(|e| Error::io(format!("cannot form {RECORD}: {e}")))?;
+    let (path, temporary) = (dir.join(RECORD), dir.join(format!("{RECORD}.tmp")));
+    write_json(&temporary, &value)?;
+    std::fs::rename(&temporary, &path)
+        .map_err(|e| Error::io(format!("cannot write '{}': {e}", path.display())))
+}
+
 /// The step's one layout on gpu0, and its pinned ends: `mem_budget`
 /// declares its bytes, `run` carves its spans. The pinned layout opens
 /// with what gpu0 uploads from, an open shell's identity; the rest is the
@@ -356,13 +462,17 @@ struct ScfLayout {
     h_d: Span<f64>,
     h_w: Span<f64>,
     h_open_info: Span<i32>,
+    /// An open shell's effective Fock matrix on the host, for a step that
+    /// writes `fock.npy` or loads it.
+    h_fock: Option<Span<f64>>,
     open: Option<OpenSpans>,
 }
 
 /// The layout at `n` AOs, a DIIS ring of `cap`, a work buffer of `lwork`
 /// and, for an open shell, `m` singly occupied orbitals, whose tenants
-/// follow the closed shell's.
-fn layout(n: usize, cap: usize, lwork: usize, open: Option<usize>) -> ScfLayout {
+/// follow the closed shell's, and with `files` (the step writes or loads
+/// its files) the host end of its Fock matrix.
+fn layout(n: usize, cap: usize, lwork: usize, open: Option<usize>, files: bool) -> ScfLayout {
     let n2 = n * n;
     let (mut dev, mut pin) = (Layout::new(), Layout::new());
     let h_identity = open.map(|_| pin.span(n2));
@@ -391,6 +501,7 @@ fn layout(n: usize, cap: usize, lwork: usize, open: Option<usize>) -> ScfLayout 
         h_d: pin.span(n2),
         h_w: pin.span(n),
         h_open_info: pin.span(1),
+        h_fock: (open.is_some() && files).then(|| pin.span(n2)),
         open: (open.zip(h_identity)).map(|(m, h)| OpenSpans::new(&mut dev, h, n, m)),
         device_bytes: dev.bytes(),
         pinned_bytes: pin.bytes(),
@@ -682,8 +793,9 @@ impl Loop<'_> {
 }
 
 /// The energy, the mixed loop's fp32 and fp64 turns, the loop's meter
-/// and, with `[scf] stage_sync`, its stages' means; `scf.json`, `c.npy` and `d.npy`; with `[scf] stage_sync`,
-/// `timing.json`'s `scf_stages`.
+/// and, with `[scf] stage_sync`, its stages' means; with `[scf]
+/// stage_sync`, `timing.json`'s `scf_stages`. Its files the step writes
+/// at its own end ([`Files`]).
 impl Report for ScfStep {
     const STEP: Self = ScfStep;
 
@@ -733,26 +845,6 @@ impl Report for ScfStep {
         lines
     }
 
-    fn write(scf: &ScfOutput, shared: &Shared, dir: &Path) -> Status {
-        let dims = &shared.dims;
-        let n = dims.n_ao;
-        write_json(
-            &dir.join("scf.json"),
-            &json!({
-                "energy": scf.energy(),
-                "residual": scf.residual(),
-                "iterations": scf.iterations(),
-                "converged": scf.converged(),
-                "fp32_iterations": scf.fp32_iterations(),
-                "n_alpha": dims.n_alpha,
-                "n_beta": dims.n_beta,
-                "epsilon": scf.epsilon(),
-            }),
-        )?;
-        fb_io::npy::write_npy(&dir.join("c.npy"), &[n, n], scf.c())?;
-        fb_io::npy::write_npy(&dir.join("d.npy"), &[n, n], scf.d())
-    }
-
     fn timing(scf: &ScfOutput, shared: &Shared, timing: &mut Value) {
         let stage_sync = shared.config.scf.as_ref().is_some_and(|t| t.stage_sync);
         if let (true, Some(stages)) = (stage_sync, scf.meter().stages) {
@@ -795,7 +887,11 @@ impl Step<MainBus> for ScfStep {
         let lwork = syevd_lwork(eigensolve_orders(&shared.dims), |n| {
             shared.syevd_lwork(budget, n)
         })?;
-        let l = layout(n, options.diis_history, lwork, m);
+        let l = layout(n, options.diis_history, lwork, m, has_files(shared));
+        if shared.config.loads(Self::NAME) {
+            // The occupations against the config's, at setup.
+            read_record(shared)?;
+        }
         budget.scratch(GPU0, Kind::Device, l.device_bytes);
         budget.scratch(GPU0, Kind::Pinned, l.pinned_bytes);
         lock_eri_and_every_gpu(budget);
@@ -843,7 +939,7 @@ impl Step<MainBus> for ScfStep {
         })?;
         // The loop, carved from gpu0's scratch.
         let fresh = !out.converged;
-        let l = || layout(n, cap, lwork, open_width(&shared.dims));
+        let l = || layout(n, cap, lwork, open_width(&shared.dims), has_files(shared));
         let mut lp = Loop::carve(
             [&mut out.c, &mut out.epsilon, &mut out.d],
             out.fock.as_mut(),
@@ -854,6 +950,30 @@ impl Step<MainBus> for ScfStep {
             n,
         )?;
         let l = l();
+        if shared.loads(Self::NAME) {
+            // The step's files in place of the loop.
+            let hosts = [
+                &mut out.c_host[..],
+                &mut out.epsilon_host[..],
+                &mut out.d_host[..],
+            ];
+            let (record, fock) = load(held, &mut lp, shared, scratch, l, hosts)?;
+            write_files(
+                shared,
+                &record,
+                &out.c_host,
+                &out.epsilon_host,
+                fock.as_deref(),
+            )?;
+            out.energy = record.energy;
+            out.residual = record.residual;
+            out.iterations = record.iterations;
+            out.converged = record.converged;
+            out.fp32_iterations = record.fp32_iterations;
+            out.guess_rank = record.guess_rank;
+            out.meter = LoopMeter::default();
+            return Ok(());
+        }
         // The turn's host ends, gpu0's, carved once and handed from
         // `Pending` to `Pending`.
         let mut h_scalars = scratch.pinned(GPU0, l.h_scalars);
@@ -944,10 +1064,27 @@ impl Step<MainBus> for ScfStep {
                     &mut out.epsilon_host[..],
                     &mut out.d_host[..],
                 ];
-                let published = ([l.h_c, l.h_epsilon, l.h_d], l.h_open_info);
-                publish(held, &mut lp, &turn, scratch, published, h_info, hosts)?;
+                let published = ([l.h_c, l.h_epsilon, l.h_d], l.h_open_info, l.h_fock);
+                let fock = publish(held, &mut lp, &turn, scratch, published, h_info, hosts)?;
                 out.converged = true;
                 out.meter = LoopMeter::since(start, (syncs, blocked), stages, stage_clock);
+                let record = Record {
+                    energy: out.energy,
+                    residual: out.residual,
+                    iterations: out.iterations,
+                    converged: out.converged,
+                    fp32_iterations: out.fp32_iterations,
+                    guess_rank: out.guess_rank,
+                    n_alpha,
+                    n_beta,
+                };
+                write_files(
+                    shared,
+                    &record,
+                    &out.c_host,
+                    &out.epsilon_host,
+                    fock.as_deref(),
+                )?;
                 log::info!(
                     "scf: converged in {iteration} iterations, the first {} by fp32 passes, \
                      E = {energy:.12}",
@@ -990,8 +1127,22 @@ impl Step<MainBus> for ScfStep {
     }
 }
 
-/// No files yet (`docs/step_files.md`, "Where each part is built").
-impl Files for ScfStep {}
+/// `scf.json`, `orbitals.npy`, `orbital_energies.npy` and an open
+/// shell's `fock.npy` (the module doc's "Its files").
+impl Files for ScfStep {
+    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        let n = dims.n_ao;
+        let mut files = Vec::from([
+            (RECORD, Vec::new()),
+            (ORBITALS, Vec::from([n, n])),
+            (ORBITAL_ENERGIES, Vec::from([n])),
+        ]);
+        if open_width(dims).is_some() {
+            files.push((FOCK, Vec::from([n, n])));
+        }
+        files
+    }
+}
 
 impl<'a> Loop<'a> {
     /// The loop: its reads `[S, H, X]`, its C, ε and D of the `Output`
@@ -1272,25 +1423,26 @@ fn read_turn<'p>(
 /// the host, after the step's last enqueue: the solver flags with the
 /// orbitals they vouch for, every copy
 /// joined, one wait, into the pinned tenants `published`, C's, ε's and
-/// D's and the open block's flag's; C, ε and D into `hosts`, in that
-/// order.
+/// D's, the open block's flag's and, when it has one, the open shell's
+/// Fock matrix's; C, ε and D into `hosts`, in that order. The Fock
+/// matrix's host end, read.
 ///
 /// # Errors
 /// An enqueue's or the read's failure; `Numerical` for a failed
 /// eigensolve.
-fn publish(
+fn publish<'p>(
     held: &mut Held<'_>,
     lp: &mut Loop<'_>,
     turn: &Turn,
-    scratch: &Lease<'_>,
-    published: ([Span<f64>; 3], Span<i32>),
+    scratch: &'p Lease<'_>,
+    published: ([Span<f64>; 3], Span<i32>, Option<Span<f64>>),
     h_info: PinnedScratch<'_, i32>,
     hosts: [&mut [f64]; 3],
-) -> Status {
+) -> Result<Option<PinnedScratch<'p, f64>>> {
     let gpu = held.gpu(GPU0);
     lp.publish(gpu, turn)?;
     let r0 = &*lp;
-    let ([c, epsilon, d], open_info) = published;
+    let ([c, epsilon, d], open_info, h_fock) = published;
     let on = gpu.stream();
     let (h_c, h_epsilon, h_d) = (
         on.download(scratch.pinned(GPU0, c), &*r0.c)?,
@@ -1302,16 +1454,24 @@ fn publish(
         Some(o) => Some(on.download(scratch.pinned(GPU0, open_info), &o.info)?),
         None => None,
     };
+    let read_fock = match (h_fock, r0.fock.as_deref()) {
+        (Some(h), Some(fock)) => Some(on.download(scratch.pinned(GPU0, h), fock)?),
+        _ => None,
+    };
     // The solver's flag, with the orbitals it vouches for, read
     // on the host after the step's last enqueue. Every copy
     // joined: one wait.
     let read = read_info.join(h_c)?.join(h_epsilon)?.join(h_d)?;
-    let ((((h_info, h_c), h_epsilon), h_d), h_open) = match read_open {
-        Some(r) => {
-            let (read, open) = solver_flag!(read.join(r)?)?;
-            (read, Some(open))
+    let (((((h_info, h_c), h_epsilon), h_d), h_open), h_fock) = match (read_open, read_fock) {
+        (Some(r), Some(f)) => {
+            let ((read, open), fock) = solver_flag!(read.join(r)?.join(f)?)?;
+            ((read, Some(open)), Some(fock))
         }
-        None => (solver_flag!(read)?, None),
+        (Some(r), None) => {
+            let (read, open) = solver_flag!(read.join(r)?)?;
+            ((read, Some(open)), None)
+        }
+        (None, _) => ((solver_flag!(read)?, None), None),
     };
     if h_info[0] != 0 {
         return Err(Error::numerical(format!(
@@ -1329,7 +1489,82 @@ fn publish(
     c.copy_from_slice(&h_c);
     epsilon.copy_from_slice(&h_epsilon);
     d.copy_from_slice(&h_d);
-    Ok(())
+    Ok(h_fock)
+}
+
+/// The step's load, in place of the loop (`docs/step_files.md`,
+/// "Loading"): `scf.json` read and its occupations checked; C and ε read
+/// from `input` into their pinned tenants of the layout `l` and their host
+/// copies `hosts`, and uploaded to gpu0; D rebuilt there from C by the
+/// loop's routine; an open shell's Fock matrix read and uploaded; then D
+/// read on the host, after the step's last enqueue, every copy joined, one
+/// wait, into the third of `hosts`. The record, and the Fock matrix's
+/// host end, the bytes read.
+///
+/// # Errors
+/// [`read_record`]'s and [`read_file`]'s; an enqueue's or the read's
+/// failure.
+fn load<'p>(
+    held: &mut Held<'_>,
+    lp: &mut Loop<'_>,
+    shared: &Shared,
+    scratch: &'p Lease<'_>,
+    l: ScfLayout,
+    hosts: [&mut [f64]; 3],
+) -> Result<(Record, Option<PinnedScratch<'p, f64>>)> {
+    let record = read_record(shared)?;
+    let dims = &shared.dims;
+    let n = dims.n_ao;
+    let [c_host, epsilon_host, d_host] = hosts;
+    let mut h_c = scratch.pinned(GPU0, l.h_c);
+    read_file::<ScfStep>(shared, ORBITALS, &[n, n], &mut h_c)?;
+    c_host.copy_from_slice(&h_c);
+    let mut h_epsilon = scratch.pinned(GPU0, l.h_epsilon);
+    read_file::<ScfStep>(shared, ORBITAL_ENERGIES, &[n], &mut h_epsilon)?;
+    epsilon_host.copy_from_slice(&h_epsilon);
+    let h_fock = match l.h_fock {
+        Some(span) => {
+            let mut h = scratch.pinned(GPU0, span);
+            read_file::<ScfStep>(shared, FOCK, &[n, n], &mut h)?;
+            Some(h)
+        }
+        None => None,
+    };
+    let gpu = held.gpu(GPU0);
+    // C's copy is dropped: its host end is a tenant of the lease, and D's
+    // product after it is on the same stream.
+    drop(gpu.stream().upload(&mut *lp.c, h_c)?);
+    match lp.open.as_mut() {
+        Some(o) => spin_densities(gpu, n, (dims.n_alpha, dims.n_beta), &*lp.c, o, &mut *lp.d),
+        None => closed_density(gpu, n, dims.n_beta, &*lp.c, &mut *lp.d),
+    }?;
+    let on = gpu.stream();
+    let read = on
+        .upload(&mut *lp.epsilon, h_epsilon)?
+        .join(on.download(scratch.pinned(GPU0, l.h_d), &*lp.d)?)?;
+    let (h_d, h_fock) = match (h_fock, lp.fock.as_deref_mut()) {
+        (Some(h), Some(fock)) => {
+            let ((_, h_d), h) = read_loaded(read.join(on.upload(fock, h)?)?)?;
+            (h_d, Some(h))
+        }
+        (h, _) => (read_loaded(read)?.1, h),
+    };
+    d_host.copy_from_slice(&h_d);
+    Ok((record, h_fock))
+}
+
+/// A load's one wait, after the step's last enqueue: its copies' joined
+/// `Pending` synced; the host ends.
+///
+/// # Errors
+/// The sync's failure.
+fn read_loaded<H>(read: Pending<'_, H, false>) -> Result<H> {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a loaded SCF reads its rebuilt D on the host after the step's last enqueue (docs/gpu_layer.md, \"The runtime\")"
+    )]
+    let host = read.sync();
+    host
 }
 
 /// The loop's failure at `[scf] max_iterations`: its last `change` in
@@ -1342,6 +1577,13 @@ fn not_converged(options: &ScfTable, iteration: usize, change: f64, norm: f64) -
         options.energy_tolerance,
         options.commutator_tolerance
     ))
+}
+
+/// Whether the step writes its files or loads them, and so keeps its Fock
+/// matrix's host end.
+fn has_files(shared: &Shared) -> bool {
+    let config = &shared.config;
+    config.writes(ScfStep::NAME) || config.loads(ScfStep::NAME)
 }
 
 /// An open shell's singly occupied orbitals, `n_alpha - n_beta`; `None`

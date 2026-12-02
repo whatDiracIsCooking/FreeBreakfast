@@ -9,7 +9,7 @@
 //!
 //! - `c_local.npy` is the host copy's bits: no arithmetic between them.
 //! - **The order.** On the host, from the written C and the orbital
-//!   energies of `scf.json`, `F = S C diag(ε) Cᵀ S` (C diagonalizes the
+//!   energies of `orbital_energies.npy`, `F = S C diag(ε) Cᵀ S` (C diagonalizes the
 //!   Fock matrix its last Roothaan step solved), with S the host's
 //!   overlap, and `f_i = c_iᵀ F c_i` for each written column. The step's
 //!   key is `Σ_k ε_k U_ki²`, the same number by another association, each
@@ -88,15 +88,12 @@ fn water_at(exponent: i32) {
         "c_local.npy is not the host copy"
     );
     let c_local = array.data;
-    let c = fb_io::npy::read_npy(&dir.join("c.npy")).unwrap().data;
-    let scf: Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.join("scf.json")).unwrap()).unwrap();
-    let epsilon: Vec<f64> = scf["epsilon"]
-        .as_array()
+    let c = fb_io::npy::read_npy(&dir.join("orbitals.npy"))
         .unwrap()
-        .iter()
-        .map(|e| e.as_f64().unwrap())
-        .collect();
+        .data;
+    let epsilon = fb_io::npy::read_npy(&dir.join("orbital_energies.npy"))
+        .unwrap()
+        .data;
     let s = common::unpack(&fb_integrals_host::s_overlap::overlap(&shared.basis), n);
 
     // F = (S C) diag(ε) (S C)ᵀ, then f_i = c_iᵀ F c_i.
