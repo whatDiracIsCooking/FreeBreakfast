@@ -54,7 +54,7 @@ fn the_overlap_round_trips_through_overlap_npy() {
     assert!(bitwise(&again, &want), "the replay builds the same S");
 }
 
-/// A step that names no files yet (every step but the overlap) is refused
+/// A step that names no files yet is refused
 /// at setup with `load = true`, input or no input, under a dry budget:
 /// a config error naming its table, not a panic.
 #[test]
@@ -63,18 +63,18 @@ fn a_load_of_a_step_with_no_files_is_a_config_error() {
     std::fs::create_dir(&input).unwrap();
     let text = "calculation = \"rhf\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
                 [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
-                [orthogonalizer]\nload = true\n";
+                [core_hamiltonian]\nload = true\n";
     let mut config = Config::parse(text, &common::geometry("")).unwrap();
     config.output = None;
     config.input = Some(input.clone());
     let Err(error) = run(config, Backing::Dry) else {
-        panic!("the orthogonalizer has no files to load");
+        panic!("the core_hamiltonian has no files to load");
     };
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{}", error.message);
     assert!(
         error
             .message
-            .starts_with("[orthogonalizer] load = true: the orthogonalizer step has no files"),
+            .starts_with("[core_hamiltonian] load = true: the core_hamiltonian step has no files"),
         "{}",
         error.message
     );
