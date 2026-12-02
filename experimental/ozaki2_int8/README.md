@@ -98,6 +98,9 @@ The arguments are, in order:
 - SQUARE: one m = n = k case per size given, after the three DF K
   shapes.
 
+`OZAKI_SYRK_FIRST`, set to anything, times each symmetric shape's
+`Dsyrk` before its `Dgemm` ("The two modes of rocBLAS's fp64").
+
 clippy warns about the raw `wwr_malloc_async` and
 `wwr_stream_synchronize`, as it does for the sibling prototypes, and about
 the replay reference's `std::thread::scope`. That
@@ -327,24 +330,50 @@ synthetic with the driver's distribution, uniform with no spread, the
 real entries shuffled, and the real magnitudes with random signs.
 `Dsyrk` takes 19.1 to 19.7 ms on all of them, in two processes.
 
-**The first fp64 call does.** The synthetic driver times `Dgemm` and
-then `Dsyrk`. The replay calls `Dsyrk` alone. A copy of the driver that
-times `Dsyrk` first is fast on the same synthetic inputs, and its
-`Dgemm` after it is too. At gly10's 64 rows (734², inner 9,920):
+**The first fp64 call does not decide it.** In a first round, at
+gly10's 64 rows (734², inner 9,920), a copy of the driver that times
+`Dsyrk` first came out fast in all 4 processes, and the driver as it is
+(`Dgemm` first) slow in 7 of 9. A second round (#2233), the same copy
+under `OZAKI_SYRK_FIRST`, came out slow in all 3 `Dsyrk`-first
+processes and fast in 1 of 3 `Dgemm`-first ones. A raw rocBLAS program
+(`mode.cpp` below) was slow in every order, 6 processes. The variable
+decides it, every time:
 
 | | `Dgemm` ms | `Dsyrk` ms | processes |
 |---|---:|---:|---|
-| `Dsyrk` first | 27.4 | 19.5 | fast in all 4 |
-| `Dgemm` first, as the driver is | 35 to 39 | 50.5 | slow in 7 of 9 |
-| `Dgemm` first, `ROCBLAS_USE_HIPBLASLT=1` | 37 to 39 | 50.5 | slow in all 3 |
-| `Dgemm` first, `ROCBLAS_USE_HIPBLASLT=0` | 28.4 | 19.3 | fast in all 3 |
+| env unset, either order | 35 to 39 | 50.4 to 50.7 | slow in 18 of 25 |
+| env unset, the fast processes | 27.4 to 27.5 | 19.5 to 19.9 | 7 of 25 |
+| `ROCBLAS_USE_HIPBLASLT=1`, either order | 35 to 39 | 50.4 to 50.5 | slow in 5 of 6 |
+| `ROCBLAS_USE_HIPBLASLT=0`, either order | 28.4 | 19.3 to 20.2 | fast in all 5 |
 
-The two fast `Dgemm`-first processes ran back to back, with the
-`Dsyrk`-first figures. `Dsyrk` first stayed fast with the variable at 1
-(one process). rocBLAS hands a `Dgemm` to hipBLASLt, whose kernel for
-an untuned shape is chosen once per process (#1575). That choice is the
-likely cause, and it is not confirmed: `HIPBLASLT_LOG_MASK=2` logged
-nothing.
+**Which kernel each mode runs.** `AMD_LOG_LEVEL=3` prints every
+launch's `ShaderName`. Unless the variable is 0, rocBLAS sends a
+`Dgemm` to hipBLASLt, and a `Dsyrk` too: rocBLAS's `Dsyrk` does its
+diagonal blocks with its own `rocblas_syrkx_herkx_*` kernels and hands
+its 7 off-diagonal blocks to the same GEMM path. hipBLASLt picks the
+kernel once per process for this untuned shape (#1575):
+
+| mode | kernel (`Cijk_A?ik_B?jk_D_B_UserArgs_…` is hipBLASLt's) | `Dsyrk` ms |
+|---|---|---:|
+| slow, most processes | hipBLASLt `…_D_B_UserArgs_MT64x64x8_…` | 50.7 |
+| fast, some processes | hipBLASLt `…_D_B_UserArgs_MT8x16x8_…` | 19.9 |
+| `ROCBLAS_USE_HIPBLASLT=0` | rocBLAS's Tensile `Cijk_Ailk_Bjlk_DB_MT32x32x8_…` | 19.3 |
+
+So the slow mode is hipBLASLt's `MT64x64x8` macro tile, chosen for a
+734-wide output that 64-wide tiles cover in 12 × 12 workgroups, against
+hipBLASLt's `MT8x16x8` or Tensile's `MT32x32x8`. Nothing in the
+process's calls was seen to steer the choice. `HIPBLASLT_LOG_MASK=2`
+logs nothing because the choice is made inside rocBLAS's call.
+
+**rocBLAS reads the variable when a handle is created.** `mode.cpp` with
+`setenv("ROCBLAS_USE_HIPBLASLT", "0", 1)` before `rocblas_create_handle`
+runs fast (`Dgemm` 27.1 ms, `Dsyrk` 19.2). Set after the create, it is
+slow (35.1, 48.9).
+
+`mode.cpp`, the raw program, is 40 lines: `rocblas_dgemm` (N, T) and
+`rocblas_dsyrk` (lower, N) at 734², inner 9,920, uniform inputs, 5 timed
+calls after one warm-up, `gs` or `sg` for the order. Built with `hipcc
+-O2 --offload-arch=gfx1200 mode.cpp -lrocblas`. It was not kept.
 
 **A K pass runs in the slow mode, and its product is not a `Dsyrk`.**
 On HIP the pass makes K by a `gemm` (`K_BY_SYRK` is true on CUDA
@@ -373,6 +402,33 @@ So against the replay's 3.5 ms at 62 rows and 5.0 ms on the guess pass:
 The replay table's 3.7 to 6.2× is against a `Dsyrk` in the fast mode,
 which no K pass runs.
 
+### Whole runs in each mode (#2233)
+
+gly10 as in `steps/examples/gly10.toml`, release, with no timing patch:
+the SCF loop's time per iteration, from iteration 0's log line to
+iteration 18's, over 18. Three rounds of the four, one process at a time
+under the card's locks, `K_BY_SYRK` forced true by hand for the `syrk`
+row:
+
+| K's product | env unset | `ROCBLAS_USE_HIPBLASLT=0` |
+|---|---|---|
+| `gemm`, as HIP ships | 3.969, 4.307, 4.293 s | 3.385, 3.390, 3.392 s |
+| `syrk` | 4.666, 4.674, 4.676 s | 2.945, 2.936, 2.934 s |
+
+Every run converges in 19 iterations to E = −2144.284111689077 (the
+`syrk` runs with the variable at 0 end in 076). The whole runs took
+94–99 s as HIP ships and 69 s for the `syrk` with the variable at 0.
+
+- With the variable at 0, the `syrk` is 26–32% faster an iteration than
+  what ships. The run's other GEMMs are in these times, and none of them
+  got slower.
+- The unset `gemm` runs spread from 3.97 to 4.31 s, the per-process
+  kernel choice again. Which kernel the 3.97 s run got was not logged;
+  its time lies between the two modes.
+- #1858 measured `K_BY_SYRK`'s HIP verdict (+15%, keep the `gemm`) in
+  the slow mode. #2231 turns the routing off and makes K a `syrk` on
+  HIP.
+
 ### Small entries lose relative accuracy, as predicted
 
 The replay bins each entry by |K_μν| / max |K| and reports the median
@@ -395,11 +451,6 @@ correlation method) would need this rechecked.
 
 ### What this does not show
 
-- **Which kernel the slow mode is.** The mode is set by the process's
-  first fp64 call and by `ROCBLAS_USE_HIPBLASLT`; what hipBLASLt picks
-  in it was not read.
-- **Whole-run times on gfx1200.** K's product is timed with a sync
-  either side, so the runs' wall times are not comparable (#2231).
 - **A whole SCF with it wired in.** That is the next step. It needs an
   int8 `GemmEx` in WarpWraps' C ABI, and planes sized in the budget.
 - **Other molecules or bases.** gly10 is a chain, so its vectors are
