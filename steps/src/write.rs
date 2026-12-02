@@ -25,8 +25,8 @@
 //! | `scf.json` | when the SCF writes (by default), at the step's end | `energy`, `residual`, `iterations`, `converged`, `fp32_iterations`, `guess_rank`, `n_alpha` and `n_beta`, each double in its shortest round-trip form |
 //! | `orbitals.npy`, `orbital_energies.npy` | when the SCF writes (by default), at the step's end | C, `n_ao × n_ao` float64 in Fortran order ([`fb_io::npy::write_npy`]), and ε, `n_ao`, ascending, the host copies' bytes as they are; a loaded step's the bytes it read |
 //! | `fock.npy` | when an open-shell SCF writes (by default), at the step's end | its effective Fock matrix ([`ScfOutput::fock`]), `n_ao × n_ao` float64 |
-//! | `localization.json` | with `[localization]`, after execute | `mode`, `exponent`, `functional_before`, `functional_after` (`L` of the SCF's orbitals and of the localized ones) and `sweeps`, each summed over the blocks |
-//! | `c_local.npy` | with `[localization]`, after execute | `C_local`, `n_ao × n_alpha` float64 in Fortran order, each block's columns ascending in `⟨i\|F\|i⟩` |
+//! | `localization.json` | when the localization writes (by default), at the step's end | `mode`, `exponent`, `functional_before`, `functional_after` (`L` of the SCF's orbitals and of the localized ones) and `sweeps`, each summed over the blocks, each double in its shortest round-trip form; a load reads the last three |
+//! | `localized_orbitals.npy` | when the localization writes (by default), at the step's end | `C_local`, `n_ao × n_alpha` float64 in Fortran order, each block's columns ascending in `⟨i\|F\|i⟩`; a loaded step's the bytes it read |
 //! | `gradient.npy` | with `[gradient]`, after execute | `dE/dR`, `n_atom × 3` float64 in hartree/bohr, the xyz file's atom order, in Fortran order |
 //! | `gradient.json` | with `[gradient]`, after execute | `sum_over_atoms` (per axis), `max_abs` and `rms` of the components, `residual` (the SCF's final commutator), and under `[gradient] terms` `terms`: `kinetic`, `potential`, `overlap`, `coulomb`, `exchange` and `nuclear_repulsion`, each `n_atom` rows of three |
 //! | `hessian.npy` | with `[hessian]`, after execute | `d²E/dx dy`, `3 n_atom × 3 n_atom` float64 in hartree/bohr², `x = 3 A + k` in the xyz file's atom order, exactly symmetric |
@@ -193,13 +193,53 @@ fn scopes(rows: &[ScopeTime], parent: Option<usize>) -> Vec<Value> {
 }
 
 /// `value`, pretty-printed, to `path`; serde_json writes each double in its
-/// shortest round-trip form.
+/// shortest round-trip form. Written under a temporary name beside
+/// `path`, `<name>.tmp`, then renamed over it, so `path` never names a
+/// half-written file, with no fsync, as [`fb_io::npy::write_npy`] writes
+/// (`docs/step_files.md`, "Writing").
+///
+/// # Errors
+/// `Io`, naming the file that cannot be written; `path` is left as it was.
 pub(crate) fn write_json(path: &Path, value: &Value) -> Status {
-    write_text(path, &format!("{value:#}\n"))
+    let mut temporary = path.as_os_str().to_owned();
+    temporary.push(".tmp");
+    let temporary = Path::new(&temporary);
+    write_text(temporary, &format!("{value:#}\n"))?;
+    std::fs::rename(temporary, path)
+        .map_err(|e| Error::io(format!("cannot write '{}': {e}", path.display())))
 }
 
 /// `text` to `path`, a failure an `Io` error naming it.
 fn write_text(path: &Path, text: &str) -> Status {
     std::fs::write(path, text)
         .map_err(|e| Error::io(format!("cannot write '{}': {e}", path.display())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_json;
+    use serde_json::json;
+
+    /// `write_json` writes under `<name>.tmp`, then renames: with that
+    /// name taken by a directory, the write fails and the file keeps its
+    /// bytes; with it free, the file is the value and no temporary is left.
+    #[test]
+    fn a_json_write_goes_through_a_temporary_name_then_renames() {
+        let dir = std::env::temp_dir().join(format!("fb-steps-write-json-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("record.json");
+        std::fs::write(&path, "kept\n").unwrap();
+        std::fs::create_dir(dir.join("record.json.tmp")).unwrap();
+        assert!(write_json(&path, &json!({ "a": 1 })).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept\n");
+        std::fs::remove_dir(dir.join("record.json.tmp")).unwrap();
+        write_json(&path, &json!({ "a": 0.1 })).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "{\n  \"a\": 0.1\n}\n"
+        );
+        assert!(!dir.join("record.json.tmp").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

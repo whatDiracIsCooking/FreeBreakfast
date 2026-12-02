@@ -425,10 +425,7 @@ fn write_files(
     }
     let value = serde_json::to_value(record)
         .map_err(|e| Error::io(format!("cannot form {RECORD}: {e}")))?;
-    let (path, temporary) = (dir.join(RECORD), dir.join(format!("{RECORD}.tmp")));
-    write_json(&temporary, &value)?;
-    std::fs::rename(&temporary, &path)
-        .map_err(|e| Error::io(format!("cannot write '{}': {e}", path.display())))
+    write_json(&dir.join(RECORD), &value)
 }
 
 /// The step's one layout on gpu0, and its pinned ends: `mem_budget`

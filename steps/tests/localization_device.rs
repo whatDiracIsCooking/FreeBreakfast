@@ -7,7 +7,7 @@
 //!
 //! **The bars, by analysis, one run.**
 //!
-//! - `c_local.npy` is the host copy's bits: no arithmetic between them.
+//! - `localized_orbitals.npy` is the host copy's bits: no arithmetic between them.
 //! - **The order.** On the host, from the written C and the orbital
 //!   energies of `orbital_energies.npy`, `F = S C diag(ε) Cᵀ S` (C diagonalizes the
 //!   Fock matrix its last Roothaan step solved), with S the host's
@@ -77,7 +77,7 @@ fn water_at(exponent: i32) {
     let shared = run.plan.bus().shared();
     let (n, m) = (shared.dims.n_ao, shared.dims.n_beta);
     let local = run.plan.output(LocalizationStep);
-    let array = fb_io::npy::read_npy(&dir.join("c_local.npy")).unwrap();
+    let array = fb_io::npy::read_npy(&dir.join("localized_orbitals.npy")).unwrap();
     assert_eq!(array.shape, [n, m]);
     assert!(
         array
@@ -85,7 +85,7 @@ fn water_at(exponent: i32) {
             .iter()
             .zip(local.c())
             .all(|(a, b)| a.to_bits() == b.to_bits()),
-        "c_local.npy is not the host copy"
+        "localized_orbitals.npy is not the host copy"
     );
     let c_local = array.data;
     let c = fb_io::npy::read_npy(&dir.join("orbitals.npy"))
