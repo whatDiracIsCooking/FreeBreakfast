@@ -72,13 +72,16 @@ pub fn geometry(file: &str) -> PathBuf {
 }
 
 /// The config of `xyz` (a [`geometry`]) in `basis`, with `[eri]` over
-/// `aux` when given, on device 0.
+/// `aux` when given, on device 0, its `output` unset: a test's run writes
+/// nothing unless it names a directory of its own ([`fresh_output`]).
 pub fn config(xyz: &str, basis: &str, aux: Option<&str>) -> Config {
     let mut text = format!("[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \"{basis}\"\n");
     if let Some(aux) = aux {
         text += &format!("[eri]\naux_basis = \"{aux}\"\n");
     }
-    Config::parse(&text, &geometry("")).unwrap()
+    let mut config = Config::parse(&text, &geometry("")).unwrap();
+    config.output = None;
+    config
 }
 
 /// The chain's config of `xyz`: cc-pVDZ, `[eri]` over cc-pVDZ-JKFIT, and
@@ -95,6 +98,7 @@ pub fn chain_with(xyz: &str, extra: &str) -> Config {
          [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{extra}"
     );
     let mut config = Config::parse(&text, &geometry("")).unwrap();
+    config.output = None;
     config.scf.get_or_insert_with(ScfTable::default);
     config
 }
@@ -144,7 +148,16 @@ pub fn reference_config(case: &serde_json::Value, prefix: &str) -> Config {
     let mut config = Config::parse(&text, dir).unwrap();
     config.scf = Some(ScfTable::default());
     config.resources.nan_fill = true;
+    config.output = None;
     config
+}
+
+/// A fresh output directory `name` in the target's scratch directory, its
+/// earlier run's removed, for a test that reads back what a run writes.
+pub fn fresh_output(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
 }
 
 /// `config` run on the card, its SCF converged.

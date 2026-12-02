@@ -12,8 +12,10 @@
 //! - [`plan`]: the DAG a config asks for; [`run`]: setup, budget mode and
 //!   execute mode over the run's one executor, and [`Run::replay`], execute
 //!   mode again in the same buffers.
-//! - [`Run::write`]: the run's record and its products on disk, on the host
-//!   after execute mode (`budget.txt`, `timing.json`; `overlap.npy` for
+//! - [`Run::write`]: the run's record and its products on disk in
+//!   [`Config::output`], `budget.txt` and the config's and the xyz file's
+//!   copies before execute mode, the rest on the host after it
+//!   (`timing.json`; `overlap.npy` for
 //!   `calculation = "overlap"`, `d.npy` for `"guess"`; with `[scf]`
 //!   `scf.json`, `c.npy` and `d.npy`; with `[localization]`
 //!   `localization.json` and `c_local.npy`; with `[gradient]`
@@ -233,7 +235,10 @@ impl Run {
 /// The run of `config`: setup on `backing`, budget mode, and, unless the
 /// budget is dry ([`Backing::Dry`] or [`Backing::Cards`]), execute mode, over the run's one executor
 /// of `[resources] host_task_threads` workers, made here and nowhere else in the
-/// layer (`docs/programming_model.md`, "CPU workers").
+/// layer (`docs/programming_model.md`, "CPU workers"). Before execute mode
+/// it makes [`Config::output`], when set, and writes the record's first
+/// part into it: `budget.txt` and the copies of the config and the xyz
+/// file ([`Run::write`]). A dry budget writes nothing.
 ///
 /// A dry budget over [`Backing::Dry`] touches no device:
 ///
@@ -251,8 +256,9 @@ impl Run {
 /// ```
 ///
 /// # Errors
-/// Setup's refusals, the plan's, the budget's refusal with its table, or
-/// the first failing step's error.
+/// Setup's refusals, the plan's, the budget's refusal with its table,
+/// `Io` naming the output directory or a file of the record that cannot
+/// be written, or the first failing step's error.
 pub fn run(config: Config, backing: Backing) -> Result<Run> {
     let executor = Executor::new(config.resources.host_task_threads);
     let start = Instant::now();
@@ -272,6 +278,9 @@ pub fn run(config: Config, backing: Backing) -> Result<Run> {
         executor,
     };
     if backing.allocates() {
+        // Setup and budget mode succeeded: the output directory, and the
+        // record a killed run keeps.
+        run.open_output()?;
         run.replay()?;
     }
     Ok(run)

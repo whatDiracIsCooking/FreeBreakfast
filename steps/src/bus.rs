@@ -83,6 +83,36 @@ pub struct Config {
     /// ```
     #[serde(default = "default_log_level", deserialize_with = "log_level")]
     pub log_level: LogLevel,
+    /// `input`: the one directory a loading step reads its files from,
+    /// relative to the config's directory (`docs/step_files.md`,
+    /// "Config"); absent, none. Setup refuses one that does not exist, or
+    /// that is `output`.
+    pub input: Option<PathBuf>,
+    /// `output`: the one directory the run writes into, relative to the
+    /// config's directory; default `fbf_output`. Setup refuses one that
+    /// exists, and [`run`](crate::run) makes it once budget mode is done,
+    /// an execute mode to follow, writing `budget.txt` and a copy of the
+    /// config and of the xyz file into it. `None`, set in code by a test,
+    /// writes nothing.
+    ///
+    /// ```
+    /// use std::path::Path;
+    /// use fb_steps::Config;
+    ///
+    /// let base = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
+    /// let config = Config::parse(base, Path::new("/data")).unwrap();
+    /// assert_eq!(config.output.as_deref(), Some(Path::new("/data/fbf_output")));
+    /// assert_eq!(config.input, None);
+    /// let text = format!("input = \"run1\"\noutput = \"/runs/run2\"\n{base}");
+    /// let config = Config::parse(&text, Path::new("/data")).unwrap();
+    /// assert_eq!(config.input.as_deref(), Some(Path::new("/data/run1")));
+    /// assert_eq!(config.output.as_deref(), Some(Path::new("/runs/run2")));
+    /// ```
+    #[serde(default = "default_output")]
+    pub output: Option<PathBuf>,
+    /// The config's text, which the run copies into `output`.
+    #[serde(skip)]
+    pub(crate) text: String,
     /// The geometry.
     pub molecule: MoleculeTable,
     /// The orbital basis.
@@ -104,6 +134,11 @@ pub struct Config {
     /// GPUs, threads and caps.
     #[serde(default)]
     pub resources: ResourcesTable,
+}
+
+/// `output`'s default, before it is joined to the config's directory.
+fn default_output() -> Option<PathBuf> {
+    Some(PathBuf::from("fbf_output"))
 }
 
 /// `log_level`'s default: what someone running a calculation wants to see.
@@ -971,8 +1006,8 @@ impl Default for ResourcesTable {
 }
 
 impl Config {
-    /// Parse `text`, resolving a relative `[molecule] xyz` and `[guess]
-    /// from` against `dir`, and fill the optional tables `calculation`
+    /// Parse `text`, resolving a relative `input`, `output`, `[molecule]
+    /// xyz` and `[guess] from` against `dir`, and fill the optional tables `calculation`
     /// reads at their defaults. A refusal, and a later one of
     /// `[molecule]`'s spin or of an optional table, names the line as
     /// `config:<line>`.
@@ -1020,8 +1055,17 @@ impl Config {
             .or(set.charge.as_ref())
             .map_or(table.span().start, |k| k.span().start);
         config.molecule.at = format!("{file}:{}", line(offset));
-        if config.molecule.xyz.is_relative() {
-            config.molecule.xyz = dir.join(&config.molecule.xyz);
+        text.clone_into(&mut config.text);
+        for path in [
+            Some(&mut config.molecule.xyz),
+            config.input.as_mut(),
+            config.output.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|p| p.is_relative())
+        {
+            *path = dir.join(&*path);
         }
         // A compiled-in name is passed on; anything else is a path, joined
         // to the config's directory as `xyz` is.
@@ -1226,7 +1270,10 @@ impl MainBus {
     /// buffer counted as zero and a defaulted device cap none.
     ///
     /// # Errors
-    /// The readers' refusals; [`MoleculeTable::occupations`]'s; an
+    /// First, `InvalidConfig` naming the key: an `input` that is `output`,
+    /// an `output` that exists, an `input` that is not a directory
+    /// ([`Config::output`]). Then the readers' refusals;
+    /// [`MoleculeTable::occupations`]'s; an
     /// optional table's, [`GuessTable`]'s and [`GradientTable`]'s, and a
     /// value of `[eri]`, `[scf]` or `[localization]` out of range, each at
     /// its table's line, before
@@ -1238,6 +1285,7 @@ impl MainBus {
     /// localization's with their tables; the BLAS library's refusal of
     /// `[resources] fp64_emulation_bits`; a cap's reading.
     pub fn setup(config: Config, backing: Backing) -> Result<Arc<MainBus>> {
+        check_directories(&config)?;
         fb_core_gpu::device::single_thread_host_blas();
         let spin = &config.molecule;
         let molecule = fb_io::xyz::read_xyz(&spin.xyz, spin.charge, spin.multiplicity)?;
@@ -1350,6 +1398,37 @@ impl MainBus {
             localization_probe: Slot::new(),
         }))
     }
+}
+
+/// Setup's refusals of the run's directories (`docs/step_files.md`,
+/// "Config"): an `input` that is `output`, an `output` that exists, and an
+/// `input` that is no directory, each `InvalidConfig` naming the key and
+/// the path. Nothing is made here: [`run`](crate::run) makes `output`.
+fn check_directories(config: &Config) -> Result<()> {
+    let (input, output) = (config.input.as_deref(), config.output.as_deref());
+    if let (Some(input), Some(output)) = (input, output) {
+        let same = input == output
+            || matches!((input.canonicalize(), output.canonicalize()), (Ok(a), Ok(b)) if a == b);
+        if same {
+            return Err(Error::config(format!(
+                "input = \"{}\" is output: a run never writes into the directory it reads",
+                input.display()
+            )));
+        }
+    }
+    if let Some(output) = output.filter(|o| o.symlink_metadata().is_ok()) {
+        return Err(Error::config(format!(
+            "output = \"{}\" exists: a run writes into a fresh directory",
+            output.display()
+        )));
+    }
+    if let Some(input) = input.filter(|i| !i.is_dir()) {
+        return Err(Error::config(format!(
+            "input = \"{}\" is not a directory",
+            input.display()
+        )));
+    }
+    Ok(())
 }
 
 impl Bus for MainBus {

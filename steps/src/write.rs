@@ -1,11 +1,18 @@
-//! The run's products and its record on disk: [`Run::write`], on the host
-//! after execute mode, from the `Output`s' host copies, so no step's `run`
-//! allocates or waits on the disk for them.
+//! The run's products and its record on disk, in [`Config::output`]: the
+//! directory, `budget.txt` and the copies, made by [`run`] once setup and
+//! budget mode have succeeded, before execute mode, so a config error
+//! leaves nothing and a killed run keeps them; the rest by [`Run::write`],
+//! on the host after execute mode, from the `Output`s' host copies, so no
+//! step's `run` allocates or waits on the disk for them. A dry budget
+//! (`--budget-only`) writes nothing, and with `output` unset (a test's)
+//! nothing is written (`docs/step_files.md`, "Config").
 //!
 //! | File | Written | What it holds |
 //! |---|---|---|
-//! | `budget.txt` | always | the budget table, [`Run::table`]: `--budget-only`'s text |
-//! | `timing.json` | always | the run's times: `profile` (`debug` or `release`), `setup`, `budget` and `execute`, and per step of the last execute its [`StepTime`], each time integer nanoseconds, each lock its rank's name (`Manager(Eri)`, `Gpu(0)`), and its `scopes`, the step's [`ScopeTime`] rows as a tree: each `name`, `level` (`info`, `debug` or `trace`), `gpu` on a fan-out's thread alone, `count`, `total` and its own `scopes`; `steps` is empty for a dry budget; with `[scf] stage_sync`, `scf_stages`: the loop's `turns` and its `stages`, each stage of [`StageTimes`] by name, summed over the turns |
+//! | `budget.txt` | when budget mode ends | the budget table, [`Run::table`]: what `--budget-only` prints |
+//! | `config.toml` | when budget mode ends | the config's text as it was read |
+//! | the xyz file, by its own name | when budget mode ends | a copy of `[molecule] xyz` |
+//! | `timing.json` | after execute | the run's times: `profile` (`debug` or `release`), `setup`, `budget` and `execute`, and per step of the last execute its [`StepTime`], each time integer nanoseconds, each lock its rank's name (`Manager(Eri)`, `Gpu(0)`), and its `scopes`, the step's [`ScopeTime`] rows as a tree: each `name`, `level` (`info`, `debug` or `trace`), `gpu` on a fan-out's thread alone, `count`, `total` and its own `scopes`; with `[scf] stage_sync`, `scf_stages`: the loop's `turns` and its `stages`, each stage of [`StageTimes`] by name, summed over the turns |
 //! | `overlap.npy` | for `calculation = "overlap"`, after execute | S, `n_ao × n_ao` float64 |
 //! | `d.npy` | for `calculation = "guess"`, after execute | the guess's density, `n_ao × n_ao` float64 |
 //! | `scf.json` | with `[scf]`, after execute | `energy`, `residual`, `iterations`, `converged`, `n_alpha`, `n_beta` and `epsilon`, ascending, each double in its shortest round-trip form |
@@ -23,6 +30,8 @@
 //! calculation that writes it ([`host_copy`]).
 //!
 //! [`Run::table`]: crate::Run::table
+//! [`Config::output`]: crate::Config::output
+//! [`run`]: crate::run
 //! [`StepTime`]: fb_core_gpu::flow::StepTime
 //! [`ScopeTime`]: fb_core_gpu::flow::ScopeTime
 //! [`StageTimes`]: crate::StageTimes
@@ -32,18 +41,55 @@
 use std::path::Path;
 
 use fb_core::error_handling::{Error, Status};
-use fb_core_gpu::flow::ScopeTime;
+use fb_core_gpu::flow::{Bus, ScopeTime};
 use serde_json::{Value, json};
 
 use crate::Run;
 use crate::steps::reporters;
 
 impl Run {
-    /// Write the run's record into `dir`, and, after an execute mode, each
-    /// step's products: the files of the module's table. `dir` is made if
-    /// absent; a file already there is replaced.
+    /// Make [`Config::output`](crate::Config::output), when set, with its
+    /// parents, and write the record's first part into it: `budget.txt`,
+    /// `config.toml` and the xyz file's copy. [`run`](crate::run) calls it
+    /// once budget mode is done, before execute mode; setup refused an
+    /// `output` that existed, and one made since is refused here.
     ///
-    /// A dry budget writes the record alone:
+    /// # Errors
+    /// `Io`, naming the directory or the file that cannot be made.
+    pub(crate) fn open_output(&self) -> Status {
+        let config = &self.plan.bus().shared().config;
+        let Some(dir) = &config.output else {
+            return Ok(());
+        };
+        let made = dir
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::create_dir(dir));
+        made.map_err(|e| {
+            Error::io(format!(
+                "cannot make the output directory '{}': {e}",
+                dir.display()
+            ))
+        })?;
+        write_text(&dir.join("budget.txt"), &self.table)?;
+        write_text(&dir.join("config.toml"), &config.text)?;
+        let xyz = &config.molecule.xyz;
+        let copy = dir.join(xyz.file_name().unwrap_or("molecule.xyz".as_ref()));
+        std::fs::copy(xyz, &copy).map_err(|e| {
+            Error::io(format!(
+                "cannot copy '{}' to '{}': {e}",
+                xyz.display(),
+                copy.display()
+            ))
+        })?;
+        Ok(())
+    }
+
+    /// Write the rest of the run's record into
+    /// [`Config::output`](crate::Config::output), `timing.json`, and each
+    /// step's products: the files of the module's table. A dry budget,
+    /// which made no output directory, and a config with `output` unset
+    /// write nothing:
     ///
     /// ```
     /// use fb_core_gpu::budget::Backing;
@@ -51,28 +97,24 @@ impl Run {
     ///
     /// let data = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/data"));
     /// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
-    /// let run = run(Config::parse(text, data).unwrap(), Backing::Dry).unwrap();
+    /// let mut config = Config::parse(text, data).unwrap();
     /// let dir = std::env::temp_dir().join(format!("fb-steps-write-doc-{}", std::process::id()));
-    /// run.write(&dir).unwrap();
-    /// assert_eq!(std::fs::read_to_string(dir.join("budget.txt")).unwrap(), run.table);
-    /// assert!(!dir.join("scf.json").exists());
-    /// std::fs::remove_dir_all(&dir).unwrap();
+    /// config.output = Some(dir.clone());
+    /// let run = run(config, Backing::Dry).unwrap();
+    /// run.write().unwrap();
+    /// assert!(!dir.exists());
     /// ```
     ///
     /// # Errors
-    /// `Io`, naming the directory or the file that cannot be written.
-    pub fn write(&self, dir: &Path) -> Status {
-        std::fs::create_dir_all(dir).map_err(|e| {
-            Error::io(format!(
-                "cannot make the output directory '{}': {e}",
-                dir.display()
-            ))
-        })?;
-        write_text(&dir.join("budget.txt"), &self.table)?;
-        write_json(&dir.join("timing.json"), &self.timing())?;
+    /// `Io`, naming the file that cannot be written.
+    pub fn write(&self) -> Status {
+        let Some(dir) = &self.plan.bus().shared().config.output else {
+            return Ok(());
+        };
         if self.steps.is_empty() {
             return Ok(());
         }
+        write_json(&dir.join("timing.json"), &self.timing())?;
         for step in reporters(&self.plan) {
             (step.write)(&self.plan, dir)?;
         }

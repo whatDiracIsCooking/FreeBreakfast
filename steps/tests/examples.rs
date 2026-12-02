@@ -3,8 +3,10 @@
 //! read back; and the binary's refusals and a failed run, each its kind's
 //! exit code and `completed: 1 errors`, with no panic.
 //!
-//! Each run's working directory is a directory of its own under cargo's
-//! `CARGO_TARGET_TMPDIR`, its products in `--output out` there.
+//! Each example runs in a copy of `examples/`, a directory of its own
+//! under cargo's `CARGO_TARGET_TMPDIR`, its products in the copy's
+//! `fbf_output` (`docs/step_files.md`, "Config"), so no run writes into
+//! the tree.
 //!
 //! **The bars, by analysis, one run, each the steps' own test's.** S:
 //! `max |S - S_ref| <= 1e-12 max |S_ref|` against the first Rust path's
@@ -76,11 +78,20 @@ fn workdir(name: &str) -> PathBuf {
     dir
 }
 
-/// `free-breakfast <config> --output out` run in `cwd`, its output printed.
+/// A fresh copy of `examples/`' files in a working directory named `name`.
+fn examples_copy(name: &str) -> PathBuf {
+    let cwd = workdir(name);
+    for entry in std::fs::read_dir(example("")).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), cwd.join(entry.file_name())).unwrap();
+    }
+    cwd
+}
+
+/// `free-breakfast <config>` run in `cwd`, its output printed.
 fn free_breakfast(cwd: &Path, config: &Path) -> Output {
     let out = Command::new(env!("CARGO_BIN_EXE_free-breakfast"))
         .arg(config)
-        .args(["--output", "out"])
         .current_dir(cwd)
         .output()
         .expect("free-breakfast starts");
@@ -89,16 +100,22 @@ fn free_breakfast(cwd: &Path, config: &Path) -> Output {
     out
 }
 
-/// `config` through the binary in a fresh `name` directory: exit 0, no
-/// error logged, the record written. Returns the output directory.
-fn ran(name: &str, config: &Path) -> PathBuf {
-    let cwd = workdir(name);
-    let out = free_breakfast(&cwd, config);
+/// The example `file` through the binary in a fresh copy of `examples/`
+/// named `name`: [`ran_in`].
+fn ran(name: &str, file: &str) -> PathBuf {
+    let cwd = examples_copy(name);
+    ran_in(name, &cwd, &cwd.join(file))
+}
+
+/// `config` through the binary in `cwd`: exit 0, no error logged, the
+/// record written into `fbf_output` beside it. Returns that directory.
+fn ran_in(name: &str, cwd: &Path, config: &Path) -> PathBuf {
+    let out = free_breakfast(cwd, config);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{name} exits 0");
     assert!(stdout.contains("completed: 0 errors"), "{name}: {stdout}");
-    let dir = cwd.join("out");
-    for file in ["budget.txt", "timing.json"] {
+    let dir = config.parent().unwrap().join("fbf_output");
+    for file in ["budget.txt", "timing.json", "config.toml"] {
         assert!(dir.join(file).exists(), "{name}: {file} is written");
     }
     dir
@@ -109,7 +126,7 @@ fn ran(name: &str, config: &Path) -> PathBuf {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn overlap_example() {
-    let dir = ran("example_overlap", &example("overlap.toml"));
+    let dir = ran("example_overlap", "overlap.toml");
     let s = fb_io::npy::read_npy(&dir.join("overlap.npy")).unwrap();
     let want = fb_io::npy::read_npy(&data("old_path_h2o_s.npy")).unwrap();
     assert_eq!(s.shape, want.shape, "the AO count");
@@ -128,7 +145,7 @@ fn overlap_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn guess_example() {
-    let dir = ran("example_guess", &example("guess.toml"));
+    let dir = ran("example_guess", "guess.toml");
     let written = dir.join("d.npy");
     let d = fb_io::npy::read_npy(&written).unwrap();
     let molecule = fb_io::xyz::read_xyz(&example("water.xyz"), 0, 1).unwrap();
@@ -167,7 +184,7 @@ fn guess_example() {
         ),
     )
     .unwrap();
-    let again = ran("example_guess_loaded", &loaded);
+    let again = ran_in("example_guess_loaded", &cwd, &loaded);
     assert!(
         std::fs::read(again.join("d.npy")).unwrap() == std::fs::read(&written).unwrap(),
         "the loaded run writes the same bytes"
@@ -213,7 +230,7 @@ fn energy_at_bar(dir: &Path, want: f64) -> serde_json::Value {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn rhf_example() {
-    let dir = ran("example_rhf", &example("rhf.toml"));
+    let dir = ran("example_rhf", "rhf.toml");
     energy_at_bar(&dir, WATER_ENERGY);
 }
 
@@ -222,7 +239,7 @@ fn rhf_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn mixed_example() {
-    let dir = ran("example_mixed", &example("mixed.toml"));
+    let dir = ran("example_mixed", "mixed.toml");
     let json = energy_at_bar(&dir, WATER_ENERGY);
     let (fp32, all) = (
         json["fp32_iterations"].as_u64().unwrap(),
@@ -236,7 +253,7 @@ fn mixed_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn resources_example() {
-    let dir = ran("example_resources", &example("resources.toml"));
+    let dir = ran("example_resources", "resources.toml");
     energy_at_bar(&dir, WATER_ENERGY);
 }
 
@@ -245,7 +262,7 @@ fn resources_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn rohf_example() {
-    let dir = ran("example_rohf", &example("rohf.toml"));
+    let dir = ran("example_rohf", "rohf.toml");
     let reference: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(data("df_rohf.json")).unwrap()).unwrap();
     let case = reference["df_rohf"]
@@ -278,7 +295,7 @@ fn rohf_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn localization_example() {
-    let dir = ran("example_localization", &example("localization.toml"));
+    let dir = ran("example_localization", "localization.toml");
     energy_at_bar(&dir, WATER_ENERGY);
     let text = std::fs::read_to_string(dir.join("localization.json")).unwrap();
     let json: serde_json::Value = serde_json::from_str(&text).expect("localization.json parses");
@@ -298,7 +315,7 @@ fn localization_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn gradient_example() {
-    let dir = ran("example_gradient", &example("gradient.toml"));
+    let dir = ran("example_gradient", "gradient.toml");
     let scf = energy_at_bar(&dir, WATER_ENERGY);
     let g = fb_io::npy::read_npy(&dir.join("gradient.npy")).unwrap();
     assert_eq!(g.shape, [3, 3], "water's atoms by the axes");
@@ -393,8 +410,8 @@ fn hessian_scopes(dir: &Path) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn hessian_example() {
-    let cwd = workdir("example_hessian");
-    let out = free_breakfast(&cwd, &example("hessian.toml"));
+    let cwd = examples_copy("example_hessian");
+    let out = free_breakfast(&cwd, &cwd.join("hessian.toml"));
     let log = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -402,7 +419,7 @@ fn hessian_example() {
     );
     assert_eq!(out.status.code(), Some(0), "exits 0: {log}");
     assert!(log.contains("completed: 0 errors"), "{log}");
-    let dir = cwd.join("out");
+    let dir = cwd.join("fbf_output");
     energy_at_bar(&dir, WATER_ENERGY);
     for file in ["gradient.npy", "gradient.json", "budget.txt", "timing.json"] {
         assert!(dir.join(file).exists(), "{file} is written");
@@ -479,7 +496,7 @@ fn hessian_example() {
 #[test]
 #[ignore = "tier 5: needs two GPUs"]
 fn tier5_two_gpus_example() {
-    let dir = ran("example_two_gpus", &example("two_gpus.toml"));
+    let dir = ran("example_two_gpus", "two_gpus.toml");
     energy_at_bar(&dir, WATER_ENERGY);
 }
 
@@ -510,12 +527,12 @@ fn refused(name: &str, config: &str, kind: ErrorKind, named: &[&str]) -> PathBuf
     cwd
 }
 
-/// A config refused as it is read: [`refused`], `InvalidConfig`, and no
-/// output directory made.
+/// A config refused as it is read or set up: [`refused`], `InvalidConfig`,
+/// and no output directory made.
 fn refused_on_reading(name: &str, config: &str, named: &[&str]) {
     let cwd = refused(name, config, ErrorKind::InvalidConfig, named);
     assert!(
-        !cwd.join("out").exists(),
+        !cwd.join("fbf_output").exists(),
         "{name}: refused before the output"
     );
 }
@@ -634,13 +651,14 @@ fn a_trace_run_writes_each_scope_as_it_drops() {
 }
 
 /// The usage line, `src/main.rs`'s `USAGE`: the whole command line.
-const USAGE: &str = "usage: free-breakfast <config.toml> [--output DIR] [--budget-only]";
+const USAGE: &str = "usage: free-breakfast <config.toml> [--budget-only]";
 
-/// The command line is the config, `--output DIR` and `--budget-only`
+/// The command line is the config and `--budget-only`
 /// (`docs/programming_model.md`, "The MainBus and its steps"): the flags
-/// that once overrode a key, an unknown flag and a second path are each
-/// refused with the usage line, `InvalidConfig`, before or after the
-/// config, and nothing is read or written.
+/// that once overrode a key, `--output` among them (now the config's
+/// `output`, `docs/step_files.md`, "Config"), an unknown flag and a second
+/// path are each refused with the usage line, `InvalidConfig`, before or
+/// after the config, and nothing is read or written.
 #[test]
 fn the_command_line_is_the_config_the_output_and_budget_only() {
     let cwd = workdir("refused_arguments");
@@ -649,6 +667,7 @@ fn the_command_line_is_the_config_the_output_and_budget_only() {
         &["--threads", "4"],
         &["--mem-per-gpu-mib", "512"],
         &["--stage-sync"],
+        &["--output", "out"],
         &["--no-such-flag"],
         &["second.toml"],
     ] {
@@ -661,7 +680,6 @@ fn the_command_line_is_the_config_the_output_and_budget_only() {
             };
             let out = Command::new(env!("CARGO_BIN_EXE_free-breakfast"))
                 .args(args.concat())
-                .args(["--output", "out"])
                 .current_dir(&cwd)
                 .output()
                 .expect("free-breakfast starts");
@@ -680,36 +698,73 @@ fn the_command_line_is_the_config_the_output_and_budget_only() {
             assert!(log.contains(USAGE), "{args:?}: the usage line: {log}");
             assert!(!log.contains(&format!("{USAGE} ")), "{args:?}: {log}");
             assert!(log.contains("completed: 1 errors"), "{args:?}: {log}");
-            assert!(!cwd.join("out").exists(), "{args:?}: nothing written");
+            assert!(
+                !cwd.join("out").exists() && !cwd.join("fbf_output").exists(),
+                "{args:?}: nothing written"
+            );
         }
     }
 }
 
 /// `--budget-only` with no card visible (each runtime's visible devices
-/// set to none) still budgets the RHF example and writes its table, which
+/// set to none) still budgets the RHF example and prints its table, which
 /// says it read no card: a defaulted device cap `none`
-/// (`docs/memory.md`, "The final node").
+/// (`docs/memory.md`, "The final node"). It writes nothing to disk, so it
+/// runs twice in a row against the one config, as a real run could then
+/// follow it (`docs/step_files.md`, "Config").
 #[test]
 fn budget_only_with_no_card_visible_reads_none() {
-    let cwd = workdir("budget_only_no_card");
-    let out = Command::new(env!("CARGO_BIN_EXE_free-breakfast"))
-        .arg(example("rhf.toml"))
-        .args(["--output", "out", "--budget-only"])
-        .env("CUDA_VISIBLE_DEVICES", "-1")
-        .env("HIP_VISIBLE_DEVICES", "-1")
-        .current_dir(&cwd)
-        .output()
-        .expect("free-breakfast starts");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    println!("{stdout}");
-    eprintln!("{}", String::from_utf8_lossy(&out.stderr));
-    assert_eq!(out.status.code(), Some(0), "exits 0");
-    assert!(stdout.contains("completed: 0 errors"), "{stdout}");
-    let table = std::fs::read_to_string(cwd.join("out/budget.txt")).unwrap();
-    assert!(table.starts_with("memory budget: accepted\n"), "{table}");
-    assert!(table.contains("\ncards: none read,"), "{table}");
-    let cap_used = table.lines().find(|l| l.starts_with("cap used")).unwrap();
-    assert!(cap_used.contains("none"), "{cap_used}");
+    let cwd = examples_copy("budget_only_no_card");
+    for turn in 0..2 {
+        let out = Command::new(env!("CARGO_BIN_EXE_free-breakfast"))
+            .arg(cwd.join("rhf.toml"))
+            .arg("--budget-only")
+            .env("CUDA_VISIBLE_DEVICES", "-1")
+            .env("HIP_VISIBLE_DEVICES", "-1")
+            .current_dir(&cwd)
+            .output()
+            .expect("free-breakfast starts");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        println!("{stdout}");
+        eprintln!("{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.status.code(), Some(0), "turn {turn} exits 0");
+        assert!(stdout.contains("completed: 0 errors"), "{stdout}");
+        assert!(stdout.contains("memory budget: accepted\n"), "{stdout}");
+        assert!(stdout.contains("\ncards: none read,"), "{stdout}");
+        let cap_used = stdout.lines().find(|l| l.starts_with("cap used")).unwrap();
+        assert!(cap_used.contains("none"), "{cap_used}");
+        assert!(!stdout.contains("wrote "), "{stdout}");
+        assert!(
+            !cwd.join("fbf_output").exists(),
+            "turn {turn}: --budget-only wrote the output directory"
+        );
+    }
+}
+
+/// A config refused in setup, after it was read, makes no output
+/// directory: water's ten electrons are no doublet.
+#[test]
+fn a_failed_setup_writes_nothing() {
+    refused_on_reading(
+        "refused_spin",
+        "calculation = \"overlap\"\n[molecule]\nxyz = \"water.xyz\"\nmultiplicity = 2\n\
+         [basis]\nname = \"sto-3g\"\n",
+        &["multiplicity = 2 is impossible for 10 electrons"],
+    );
+}
+
+/// No test's run wrote into the tree: `examples/` holds files alone and
+/// the shared geometries' directory no `fbf_output`, since every example
+/// runs in a copy and every config a test builds unsets `output`
+/// (`common::config`).
+#[test]
+fn no_run_writes_into_the_tree() {
+    for entry in std::fs::read_dir(example("")).unwrap() {
+        let path = entry.unwrap().path();
+        assert!(path.is_file(), "{} in examples/", path.display());
+    }
+    assert!(!common::geometry("fbf_output").exists());
+    assert!(!data("fbf_output").exists());
 }
 
 /// A table beside a calculation that does not read it is refused at the
@@ -734,9 +789,11 @@ fn a_table_the_calculation_does_not_read_is_refused() {
     );
 }
 
-/// Two Fock builds are not enough from the SAD guess: the run fails,
-/// `MaxIterationsExceeded`, the boundary logging it once, and the record
-/// still written.
+/// Two Fock builds are not enough from the SAD guess: the run fails in
+/// execute mode, `MaxIterationsExceeded`, the boundary logging it once,
+/// and its output directory holds what was written when budget mode
+/// ended, `budget.txt` and the copies, and no product and no
+/// `timing.json` (`docs/step_files.md`, "Config", "What is written").
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn too_few_iterations_exits_max_iterations_exceeded() {
@@ -747,10 +804,15 @@ fn too_few_iterations_exits_max_iterations_exceeded() {
         ErrorKind::MaxIterationsExceeded,
         &["2 iterations"],
     );
-    assert!(
-        !cwd.join("out/scf.json").exists(),
-        "no product of a failed run"
-    );
+    let dir = cwd.join("fbf_output");
+    for file in ["budget.txt", "config.toml", "water.xyz"] {
+        assert!(dir.join(file).exists(), "{file} of a failed run");
+    }
+    let table = std::fs::read_to_string(dir.join("budget.txt")).unwrap();
+    assert!(table.starts_with("memory budget: accepted\n"), "{table}");
+    for file in ["scf.json", "timing.json"] {
+        assert!(!dir.join(file).exists(), "{file} of a failed run");
+    }
 }
 
 /// `examples/` holds exactly [`EXAMPLES`]' configs, so a new example
@@ -812,8 +874,9 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 
 /// The keys no example can set beside the key it shows in a comment
 /// instead: `[guess] from` excludes `type`, which the examples set, and
-/// needs a `.npy` file beside the example.
-const SHOWN_IN_A_COMMENT: [&str; 1] = ["guess.from"];
+/// needs a `.npy` file beside the example; `input` names a previous run's
+/// directory, which must exist.
+const SHOWN_IN_A_COMMENT: [&str; 2] = ["guess.from", "input"];
 
 /// Every key the config accepts is set by an example
 /// (`docs/documentation.md`, "Configuration: the reference is emitted

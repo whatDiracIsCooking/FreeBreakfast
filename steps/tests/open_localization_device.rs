@@ -113,12 +113,11 @@ fn localizes_like_pyscf(name: &str, exponent: i32) {
     let bars = at_exponent(&named(&bars["cases"], name)["exponents"], exponent);
     let bar = |key: &str| bars[key].as_f64().unwrap();
 
-    let run = run(config(case, exponent), Backing::Real).expect("the chain runs");
-    let dir = std::env::temp_dir().join(format!(
-        "fb-steps-open-localization-{}-{name}-{exponent}",
-        std::process::id()
-    ));
-    run.write(&dir).unwrap();
+    let dir = common::fresh_output(&format!("open_localization_{name}_{exponent}"));
+    let mut written = config(case, exponent);
+    written.output = Some(dir.clone());
+    let run = run(written, Backing::Real).expect("the chain runs");
+    run.write().unwrap();
     let shared = run.plan.bus().shared();
     let dims = &shared.dims;
     let (n, n_alpha, n_beta) = (dims.n_ao, dims.n_alpha, dims.n_beta);
