@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A faster DF-RHF gradient: the plan</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --panel: #ffffff; --ink: #1c1d21; --muted: #666a73;
+    --line: #d9d7cf; --code-bg: #efeee9; --link: #4b55c4;
+    --est-bg: #fbeeda; --est-bd: #b7791f;
+    --ok-bg: #e2f1ee; --ok-bd: #2b8a7a;
+    --ask-bg: #f1e9f5; --ask-bd: #8a4fa3;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #17181c; --panel: #1f2126; --ink: #e8e8ea; --muted: #9a9ea8;
+      --line: #33363d; --code-bg: #26282e; --link: #8891f0;
+      --est-bg: #3a2c14; --est-bd: #e0a84a;
+      --ok-bg: #17332f; --ok-bd: #4fb8a6;
+      --ask-bg: #33233b; --ask-bd: #c08ad6;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 28px 16px 64px; }
+  h1 { font-size: 25px; margin: 0 0 6px; letter-spacing: -0.01em; }
+  h2 { font-size: 19px; margin: 40px 0 10px; padding-top: 14px;
+       border-top: 1px solid var(--line); }
+  h3 { font-size: 15.5px; margin: 24px 0 8px; }
+  p { margin: 0 0 11px; max-width: 80ch; }
+  ul, ol { margin: 0 0 12px; padding-left: 22px; max-width: 80ch; }
+  li { margin: 0 0 5px; }
+  .lede { color: var(--muted); }
+  code { font: 13px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+         background: var(--code-bg); padding: 1px 4px; border-radius: 4px; }
+  .tablewrap { overflow-x: auto; background: var(--panel);
+               border: 1px solid var(--line); border-radius: 8px;
+               margin: 0 0 14px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: left; padding: 7px 11px; vertical-align: top;
+           border-bottom: 1px solid var(--line); }
+  tr:last-child td { border-bottom: 0; }
+  th { font-weight: 600; color: var(--muted); white-space: nowrap; }
+  td.num { text-align: right; white-space: nowrap;
+           font-variant-numeric: tabular-nums; }
+  .note { border-left: 3px solid var(--est-bd); background: var(--est-bg);
+          padding: 9px 13px; border-radius: 0 6px 6px 0; margin: 0 0 14px;
+          max-width: 80ch; }
+  .tag { display: inline-block; font-size: 12px; padding: 0 7px;
+         border-radius: 10px; border: 1px solid; white-space: nowrap; }
+  .tag.go { background: var(--ok-bg); border-color: var(--ok-bd); }
+  .tag.opt { background: var(--est-bg); border-color: var(--est-bd); }
+  .tag.ask { background: var(--ask-bg); border-color: var(--ask-bd); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>A faster DF-RHF gradient: the plan</h1>
+<p class="lede">What to measure and what to change in
+<code>EriManager::gradient</code>
+(<code>integrals/gpu/src/df_eri/gradient.rs</code>), in the order to try
+it. A plan only: nothing here is built or measured yet. The pass itself is
+described in <code>docs/gradient.md</code>.</p>
+
+<h2>Where it stands</h2>
+
+<p>gly20 in cc-pVDZ / cc-pVDZ-JKFIT (143 atoms; nao 1444, naux 7096,
+nocc 305) on one RTX A6000, from <code>docs/gradient.md</code>:</p>
+
+<div class="tablewrap"><table>
+<tr><th>Step</th><th>Time</th><th>In SCF turns</th></tr>
+<tr><td><code>eri</code> (B's build)</td><td class="num">120.7 s</td><td class="num">4.1</td></tr>
+<tr><td>One SCF turn, steady</td><td class="num">29.4 s</td><td class="num">1</td></tr>
+<tr><td><code>df_gradient</code></td><td class="num">124.8 s</td><td class="num">4.2</td></tr>
+<tr><td><code>one_electron_gradient</code>, beside it on the host</td><td class="num">8.8 s</td><td class="num">off the critical path</td></tr>
+</table></div>
+
+<p><strong>The target is a <code>df_gradient</code> of about two SCF
+turns</strong>, half of what it takes now. The pass already scales with
+the cards (3.96× on four), so the work is per-card cost.</p>
+
+<h3>Where the time probably goes</h3>
+
+<div class="note">The landed step does not report its three phases. The
+table below is a flop count at gly20, assuming about 500 GFLOP/s of fp64
+on an A6000. It is an estimate, and step 1 replaces it with a
+measurement.</div>
+
+<div class="tablewrap"><table>
+<tr><th>Piece</th><th>Phase</th><th>Scaling</th><th>Estimate</th></tr>
+<tr><td>X = B C<sub>occ</sub></td><td>pass one</td><td>naux · nao² · nocc</td><td class="num">~18 s</td></tr>
+<tr><td>A = C<sub>occ</sub>ᵀ X</td><td>pass one</td><td>naux · nao · nocc²</td><td class="num">~4 s</td></tr>
+<tr><td>c = L⁻ᵀ A (trsm)</td><td>fit</td><td>naux² · nocc²</td><td class="num">~18 s</td></tr>
+<tr><td>Wᴷ = c cᵀ</td><td>fit</td><td>naux² · nocc²</td><td class="num">~18 s</td></tr>
+<tr><td>Y = c Cᵀ</td><td>pass two</td><td>naux · nao · nocc²</td><td class="num">~4 s</td></tr>
+<tr><td>Γᴷ = Y Cᵀ</td><td>pass two</td><td>naux · nao² · nocc</td><td class="num">~18 s</td></tr>
+<tr><td><code>ssgeri3</code>, gathers, transfers</td><td>all</td><td></td><td class="num">the rest, ~45 s</td></tr>
+</table></div>
+
+<p>If the count is right, fp64 BLAS is more than half of the pass and the
+kernel is not the floor on this card. The prototype's phase split on the
+RTX 3080 (pass one 65 s, fit 36 s, pass two 121 s at gly20) is the only
+measurement, and it is of different code on a different card.</p>
+
+<h2>The steps, in order</h2>
+
+<div class="tablewrap"><table>
+<tr><th>#</th><th>Change</th><th>Expected</th><th>Status</th></tr>
+<tr><td>1</td><td>Report the three phases</td><td>The breakdown every later step is ranked on</td><td><span class="tag go">do first</span></td></tr>
+<tr><td>2</td><td>Pack the occupied pair index in the fit</td><td>Fit, store and transfers of c halved</td><td><span class="tag go">no decision needed</span></td></tr>
+<tr><td>3</td><td>Wᴷ by a rank-k update, not a gemm</td><td>That product halved</td><td><span class="tag go">no decision needed</span></td></tr>
+<tr><td>4</td><td>Widen pass two's batches past the J/K width</td><td>Unknown until measured; fuller launches, wider gemms</td><td><span class="tag go">no decision needed</span></td></tr>
+<tr><td>5</td><td>Exact fp64 emulation on the large gemms</td><td>The largest single lever on these cards</td><td><span class="tag opt">ships as an option, off</span></td></tr>
+<tr><td>6</td><td>Infer one centre of <code>ssgeri3</code></td><td>About a third of the kernel's contraction</td><td><span class="tag ask">needs a decision</span></td></tr>
+<tr><td>7</td><td>Take pass one's X from the SCF's last K pass</td><td>About one SCF turn</td><td><span class="tag ask">needs a decision</span></td></tr>
+<tr><td>8</td><td>fp32 for the Γᴷ path</td><td>Only if step 5 disappoints</td><td><span class="tag opt">held back</span></td></tr>
+</table></div>
+
+<p>Steps 2 to 4 together should take roughly 30 to 40 s off the 125 s, by
+the estimate above; more if pass two turns out to be latency-bound.</p>
+
+<h3>1. Report the three phases</h3>
+<p>Time pass one, the fit and pass two apart, with the BLAS calls and the
+<code>ssgeri3</code> launches apart inside pass two, and write them where
+<code>timing.json</code> has the step's run. Measure gly10 and gly20 on
+the RTX 3080 with the card held whole. The numbers replace the estimate
+table above and may reorder everything below.</p>
+
+<h3>2. Pack the occupied pair index in the fit</h3>
+<p>A<sub>Q,ij</sub> is symmetric in ij, but the store, the trsm and the
+transfers run over all nocc² columns. Keeping the nocc(nocc+1)/2 unique
+columns, with the off-diagonal ones weighted by √2 so that c cᵀ is
+unchanged, halves the trsm, the Wᴷ product, the host's fitted-pairs store
+(5.3 GB at gly20) and every upload and download of c. Pass two unpacks a
+batch's rows before Y.</p>
+
+<h3>3. Wᴷ by a rank-k update</h3>
+<p>The fit forms the symmetric Wᴷ by <code>gemm(c, cᵀ)</code>, twice the
+work of a <code>syrk</code>. <code>GpuResources</code> may need the
+wrapper first. Where c fits on the card whole, it can also stay there
+between the fit and pass two, with no trip through the host.</p>
+
+<h3>4. Widen pass two's batches</h3>
+<p>The batch width is capped at the J/K pass's, 16 rows at gly20 on one
+A6000, because resident rows of B fill the ERI buffer. Pass two reads no
+B, and a 16-row batch needs only about 0.5 GB. At that width the pass
+makes roughly 450 batches of 70 classes each, small launches of the size
+where the three-center kernels were latency-bound. Two ways to give it
+room: lift the cap where the buffer has space, or give back the resident
+rows after pass one when no later step reads B. Measure pass two against
+the width before choosing.</p>
+
+<h3>5. Exact fp64 emulation on the large gemms</h3>
+<p>X, Γᴷ and c cᵀ are fp64 gemms on cards with little fp64 throughput.
+Two exact routes exist already: cuBLAS's per-call emulation, which made
+the K pass 1.45× faster on gly10, and the Ozaki-II int8 gemm of
+<code>experimental/ozaki2_int8</code>, 2.6 to 3.7× faster than that
+emulation on the RTX 3080 and the only route on gfx1200. Both keep fp64
+results, so no bar moves. The trsm has no such route, which is one more
+reason to halve it in step 2.</p>
+
+<h3>6. Infer one centre of <code>ssgeri3</code></h3>
+<p>Derive centre A by the Cartesian rule and the aux centre by the
+Hermite shift, and take B as minus their sum. This removes about a third
+of the kernel's contraction work. It reverses a documented choice:
+<code>docs/gradient.md</code> derives every centre so that the sum over
+atoms checks the kernel. The check would move to a test-only comparison
+against a central difference.</p>
+
+<h3>7. Take X from the SCF's last K pass</h3>
+<p>Pass one's X = B C<sub>occ</sub> is what the final J/K turn computes.
+Emitting A and u there removes pass one, about one SCF turn. Those
+orbitals are one iteration behind the converged ones, a first-order
+error of the size the default tolerances already allow (5e-9
+hartree/bohr measured on the water dimer), and the SCF step gains a
+product only the gradient reads.</p>
+
+<h3>8. fp32 for the Γᴷ path</h3>
+<p>Single precision in A, c and Γᴷ would leave an error I expect near
+1e-6 to 1e-5 hartree/bohr at gly20: enough for a geometry optimization,
+not for a finite-difference Hessian. Step 5 buys most of the speed
+without it.</p>
+
+<h2>Not planned</h2>
+<p>A screen of pass two's cells by the size of Γ. Only the exchange part
+of Γ decays with the distance between the aux shell and the pair, and
+the fused launch carries the Coulomb part, which does not.</p>
+
+<h2>Decisions needed</h2>
+<ul>
+<li><strong>Step 6:</strong> whether translational invariance may be
+built into the kernel, with the check kept in a test.</li>
+<li><strong>Step 7:</strong> whether the gradient may read products of
+the SCF's last J/K pass at orbitals one iteration old.</li>
+</ul>
+
+<h2>Vocabulary</h2>
+<div class="tablewrap"><table>
+<tr><th>Term</th><th>Meaning</th></tr>
+<tr><td>B</td><td>The fitted three-index tensor L⁻¹ (P|mn) the SCF holds, with L the Cholesky factor of the metric (P|Q)</td></tr>
+<tr><td>Pass one</td><td>Reads B in aux batches: u = B · D, X = B C<sub>occ</sub>, A = C<sub>occ</sub>ᵀ X</td></tr>
+<tr><td>The fit</td><td>d = L⁻ᵀ u and c = L⁻ᵀ A, then Wᴷ = c cᵀ</td></tr>
+<tr><td>Pass two</td><td>Builds Γ = Γᴶ + Γᴷ per aux batch and contracts it with d(mn|P)/dR in <code>ssgeri3</code></td></tr>
+<tr><td><code>ssgeri3</code></td><td>The three-center derivative kernel, one launch per (la, lb, lP) class over a batch's cells</td></tr>
+<tr><td>Cell</td><td>One orbital shell pair against one aux shell</td></tr>
+<tr><td>Aux batch</td><td>A run of whole aux shells, the unit both passes work in; its width is in rows of B</td></tr>
+<tr><td>Resident rows</td><td>Rows of B held on the card after the build, as opposed to streamed from the host copy</td></tr>
+<tr><td>SCF turn</td><td>One steady SCF iteration, the unit the costs above are compared in</td></tr>
+</table></div>
+
+</main>
+</body>
+</html>
