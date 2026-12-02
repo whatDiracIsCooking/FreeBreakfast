@@ -161,6 +161,9 @@ ROCm has no fp64 emulation, so native is the only baseline.
 At fp64 accuracy it is 14–24× faster than hipBLAS's `Dsyrk`, which is
 slow here: 150 ms against 116 ms for `Dgemm` on the same product. That
 makes it the first fp64-accurate route past gfx1200's fp64 ceiling.
+On the pass's real operand, hipBLAS's `Dsyrk` is 2.5× faster than on
+these inputs, and the speedup there is 3.7 to 6.2× ("Real B", "On
+gfx1200").
 
 On this card prep is about 45% of a K-shape call, against about 32% on
 the 3080. Reduce writes 16 bytes of planes for every 8 bytes it reads,
@@ -277,6 +280,45 @@ The ΔE columns are in Eh.
   the 62-row batches, for example 1.84 ms against 17.6 ms, and 7.4× at
   the 15-row one.
 
+The table above is the RTX 3080's.
+
+### On gfx1200 (RX 9060 XT, ROCm)
+
+The same eight captures were replayed, with the probe built against
+`build-hip` and the card's locks held. **Every batch passes the gate at
+16 moduli.** Every Ozaki error figure is identical to the 3080's: the
+global, per-entry, energy and binned errors at 16, 14 and 12 moduli. A
+diff of the two logs with the times stripped is empty. As expected, the
+emulated product is the same integers, rounded once, on either card.
+hipBLAS's `Dsyrk` errors differ from cuBLAS's only in the last digit of
+a few figures.
+
+| call | `Dsyrk` ms | 16 moduli ms | speedup |
+|---|---:|---:|---:|
+| 0 | 29.8 | 4.99 | 6.0× |
+| 29 | 29.6 | 4.76 | 6.2× |
+| 59 | 19.3 | 3.53 | 5.5× |
+| 88 | 19.3 | 3.59 | 5.4× |
+| 1062 | 19.6 | 3.61 | 5.4× |
+| 1091 | 19.5 | 3.51 | 5.6× |
+| 1102 | 5.39 | 1.45 | 3.7× |
+| 1120 | 18.1 | 3.25 | 5.6× |
+
+That is 3.7 to 6.2×, not the synthetic table's 11 to 24×. The emulation
+takes the same time as on synthetic data: 3.5 ms at 62 rows, against
+3.4 ms at the synthetic 64. hipBLAS's `Dsyrk` is what moves. On the real
+operand it takes 19 ms at 62 rows. On synthetic data of the same shape
+(k = 9,612, timed by the synthetic driver) it takes 48 ms, and 50 ms at
+k = 9,920. On the 3080, `Dsyrk` is 17.6 ms real against 18.5 ms
+synthetic, so the gap is gfx1200's alone.
+
+The real operand has no zeros and no subnormals, and 70% of its entries
+are under 1e-6 (call 1062). The synthetic one is uniform in magnitude
+over 2^-[0, 20). The cause is not known. The synthetic driver also times
+`Dgemm` before `Dsyrk`, which the replay does not. Either way, the
+real-operand figure is the one a K pass would see. Ozaki II is about
+5.5× there, not 14×.
+
 ### Small entries lose relative accuracy, as predicted
 
 The replay bins each entry by |K_μν| / max |K| and reports the median
@@ -299,9 +341,8 @@ correlation method) would need this rechecked.
 
 ### What this does not show
 
-- **gfx1200.** The emulated product is the same integers, rounded once,
-  on either card, so its numbers carry over bit for bit. Native
-  `Dsyrk`'s do not, but it is only the comparison.
+- **Why gfx1200's `Dsyrk` is 2.5× faster on the real operand** than on
+  synthetic data of the same shape.
 - **A whole SCF with it wired in.** That is the next step. It needs an
   int8 `GemmEx` in WarpWraps' C ABI, and planes sized in the budget.
 - **Other molecules or bases.** gly10 is a chain, so its vectors are
