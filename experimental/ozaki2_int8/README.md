@@ -70,6 +70,7 @@ holds, so the column's largest entries lose nothing.
 | `ozaki.cu` | The scale, reduce and reconstruct kernels, and the vendor `GemmEx` call. One source: nvcc under CUDA, clang `-x hip` under HIP |
 | `src/main.rs` | The `Moduli` table, the `Emulation` buffers and call, native `Dgemm` and `Dsyrk` for reference and timing, the host exact check, and the driver `ozaki2-int8 [REPS [SPREAD [SQUARE...]]]` (defaults 5 and 20). Also `ozaki2-int8 replay DIR BATCHES CALL...`, which runs captured operands against a Dot2 host reference ("Real B") |
 | `capture.patch` | The throwaway capture of the K pass's operands, applied by hand and never merged ("Real B") |
+| `time_k.patch` | The throwaway timing of the K pass's product under `FB_TIME_K`, applied by hand and never merged ("The two modes of rocBLAS's fp64") |
 | `build.rs` | Compiles `ozaki.cu` into `libfb_ozaki2.so`, as `mixed_precision_axpy`'s does, linked against cuBLAS or hipBLAS. It then links that library and wwr's `runtime_api` and `blas` C ABI libraries, with an rpath to each |
 
 ## Build and run
@@ -161,9 +162,12 @@ ROCm has no fp64 emulation, so native is the only baseline.
 At fp64 accuracy it is 14–24× faster than hipBLAS's `Dsyrk`, which is
 slow here: 150 ms against 116 ms for `Dgemm` on the same product. That
 makes it the first fp64-accurate route past gfx1200's fp64 ceiling.
-On the pass's real operand, hipBLAS's `Dsyrk` is 2.5× faster than on
-these inputs, and the speedup there is 3.7 to 6.2× ("Real B", "On
-gfx1200").
+
+The two native columns are rocBLAS's slow mode, which this driver lands
+in because its first fp64 call is a `Dgemm`. In the fast mode `Dsyrk`
+takes 20, 19.5 and 60 ms at the three K shapes and `Dgemm` 15.7, 27.4
+and 83 ms, on the same inputs. "The two modes of rocBLAS's fp64" under
+"Real B" has the measurement, and which mode a K pass runs in.
 
 On this card prep is about 45% of a K-shape call, against about 32% on
 the 3080. Reduce writes 16 bytes of planes for every 8 bytes it reads,
@@ -306,18 +310,68 @@ a few figures.
 
 That is 3.7 to 6.2×, not the synthetic table's 11 to 24×. The emulation
 takes the same time as on synthetic data: 3.5 ms at 62 rows, against
-3.4 ms at the synthetic 64. hipBLAS's `Dsyrk` is what moves. On the real
-operand it takes 19 ms at 62 rows. On synthetic data of the same shape
-(k = 9,612, timed by the synthetic driver) it takes 48 ms, and 50 ms at
-k = 9,920. On the 3080, `Dsyrk` is 17.6 ms real against 18.5 ms
-synthetic, so the gap is gfx1200's alone.
+3.4 ms at the synthetic 64. hipBLAS's `Dsyrk` is what moves: 19 ms here,
+against 48 to 50 ms for the same shape in the synthetic driver. On the
+3080, `Dsyrk` is 17.6 ms real against 18.5 ms synthetic, so the gap is
+gfx1200's alone. It is not the operand, and neither figure is the one
+a K pass sees. The next section has both.
 
-The real operand has no zeros and no subnormals, and 70% of its entries
-are under 1e-6 (call 1062). The synthetic one is uniform in magnitude
-over 2^-[0, 20). The cause is not known. The synthetic driver also times
-`Dgemm` before `Dsyrk`, which the replay does not. Either way, the
-real-operand figure is the one a K pass would see. Ozaki II is about
-5.5× there, not 14×.
+### The two modes of rocBLAS's fp64 (gfx1200)
+
+The gap between the two drivers is a mode rocBLAS's fp64 products run in
+for a whole process. It is not the data.
+
+**The data does not move it.** Four operands in the capture's format
+were replayed beside call 1062, at its shape (734², inner 9,610):
+synthetic with the driver's distribution, uniform with no spread, the
+real entries shuffled, and the real magnitudes with random signs.
+`Dsyrk` takes 19.1 to 19.7 ms on all of them, in two processes.
+
+**The first fp64 call does.** The synthetic driver times `Dgemm` and
+then `Dsyrk`. The replay calls `Dsyrk` alone. A copy of the driver that
+times `Dsyrk` first is fast on the same synthetic inputs, and its
+`Dgemm` after it is too. At gly10's 64 rows (734², inner 9,920):
+
+| | `Dgemm` ms | `Dsyrk` ms | processes |
+|---|---:|---:|---|
+| `Dsyrk` first | 27.4 | 19.5 | fast in all 4 |
+| `Dgemm` first, as the driver is | 35 to 39 | 50.5 | slow in 7 of 9 |
+| `Dgemm` first, `ROCBLAS_USE_HIPBLASLT=1` | 37 to 39 | 50.5 | slow in all 3 |
+| `Dgemm` first, `ROCBLAS_USE_HIPBLASLT=0` | 28.4 | 19.3 | fast in all 3 |
+
+The two fast `Dgemm`-first processes ran back to back, with the
+`Dsyrk`-first figures. `Dsyrk` first stayed fast with the variable at 1
+(one process). rocBLAS hands a `Dgemm` to hipBLASLt, whose kernel for
+an untuned shape is chosen once per process (#1575). That choice is the
+likely cause, and it is not confirmed: `HIPBLASLT_LOG_MASK=2` logged
+nothing.
+
+**A K pass runs in the slow mode, and its product is not a `Dsyrk`.**
+On HIP the pass makes K by a `gemm` (`K_BY_SYRK` is true on CUDA
+alone). `time_k.patch`, a throwaway patch like `capture.patch`, syncs
+either side of K's product under `FB_TIME_K` and logs its time. gly10
+as in `steps/examples/gly10.toml`, one run each, the median of the 1,044
+calls at inner 9,610, with the 58 guess-pass calls at 14,694 after it:
+
+| K's product | env unset | `ROCBLAS_USE_HIPBLASLT=1` | `ROCBLAS_USE_HIPBLASLT=0` |
+|---|---:|---:|---:|
+| `gemm`, as the pass ships | 34.3 ms, 52.2 | 34.5, 52.2 | 25.5, 38.2 |
+| `syrk`, `K_BY_SYRK` set true by hand | 44.0, 66.7 | 44.0, 66.8 | 17.4, 26.2 |
+
+Every run converges in 19 iterations to E = −2144.284111689077 (the
+`syrk` run with the variable at 0 ends in 076). The unset column is the
+slow mode in both rows.
+
+So against the replay's 3.5 ms at 62 rows and 5.0 ms on the guess pass:
+
+- **against the pass as it ships, 16 moduli are about 10×** (34.3 ms
+  and 52.2 ms);
+- **against the best native route measured, about 5×**: a `syrk` with
+  the hipBLASLt routing off, 17.4 ms and 26.2 ms. That route is not what
+  the pass does today (#2231).
+
+The replay table's 3.7 to 6.2× is against a `Dsyrk` in the fast mode,
+which no K pass runs.
 
 ### Small entries lose relative accuracy, as predicted
 
@@ -341,8 +395,11 @@ correlation method) would need this rechecked.
 
 ### What this does not show
 
-- **Why gfx1200's `Dsyrk` is 2.5× faster on the real operand** than on
-  synthetic data of the same shape.
+- **Which kernel the slow mode is.** The mode is set by the process's
+  first fp64 call and by `ROCBLAS_USE_HIPBLASLT`; what hipBLASLt picks
+  in it was not read.
+- **Whole-run times on gfx1200.** K's product is timed with a sync
+  either side, so the runs' wall times are not comparable (#2231).
 - **A whole SCF with it wired in.** That is the next step. It needs an
   int8 `GemmEx` in WarpWraps' C ABI, and planes sized in the budget.
 - **Other molecules or bases.** gly10 is a chain, so its vectors are
