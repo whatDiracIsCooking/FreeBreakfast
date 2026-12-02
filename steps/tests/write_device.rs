@@ -1,89 +1,176 @@
-//! The run's products on a card (tier 4): water's DF-RHF in cc-pVDZ over
-//! cc-pVDZ-JKFIT run and written, then read back.
+//! The run's record and the chain of loads on a card (tier 4): water's
+//! DF-RHF in cc-pVDZ over cc-pVDZ-JKFIT, one run of three plans
+//! (`docs/step_files.md`, "What is written", "The round-trip tests").
 //!
-//! No arithmetic stands between the `ScfOutput`'s host copies and the
-//! files, so the bar is bitwise: `orbitals.npy` and `orbital_energies.npy`
-//! hold C's and ε's bits (and so their `n_ao × n_ao` and `n_ao` shapes),
-//! the density is not written, and every double of `scf.json`
-//! parses back to the same `f64`, serde_json writing its shortest
-//! round-trip form and reading it, under `float_roundtrip`, as a correctly
-//! rounding reader does. `budget.txt` is the run's table,
-//! `timing.json` names the steps the run timed, in its order, and
-//! `config.toml` and `h2o.xyz` are the config's text and the geometry's
-//! bytes (`docs/step_files.md`, "What is written"). One run, 5.1 s
-//! in a debug build on the gfx1200, water's whole chain; it is its family's
-//! representative, the one case of the writer, so it is no slow case
-//! (`docs/testing.md`, "Slow cases").
+//! 1. **The first** runs and writes: the SCF's files are in its `output`
+//!    once `run` returns, before [`Run::write`], which then adds
+//!    `timing.json` alone; the directory is the record and the SCF's
+//!    files, nothing else. `budget.txt` is the run's table, `timing.json`
+//!    names the profile that built it and the steps the run timed, in its
+//!    order, and `config.toml` and `h2o.xyz` are the config's text and the
+//!    geometry's bytes.
+//! 2. **The second** loads the SCF from the first's directory and, writing
+//!    by default, writes the SCF's files again: the same bytes.
+//! 3. **The third** loads the SCF from the second's.
+//!
+//! **The bars, by analysis, one run.** What the third run's SCF read from
+//! a file is the first run's bitwise: the scalars of `scf.json`, C and ε
+//! are the bytes the first wrote, copied unchanged by the second, with no
+//! arithmetic between them (serde_json writes each double in its shortest
+//! round-trip form and reads it back exactly). D, which each load rebuilds
+//! from C on gpu0, is held to `rohf_device.rs`'s density bar, `1e-12
+//! max|D|`, as `scf_files_device.rs` holds one load's. The loaded meter is
+//! zero. Three SCFs of water, about 5 s in a debug build; it is its
+//! family's representative, the one case of the chain, so it is no slow
+//! case (`docs/testing.md`, "Slow cases").
+
+#![allow(
+    clippy::disallowed_macros,
+    reason = "a test's host checks, outside any step's run"
+)]
 
 mod common;
 
+use std::path::{Path, PathBuf};
+
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
-use fb_steps::{ScfStep, run};
+use fb_steps::{Config, Run, ScfStep, run};
 use serde_json::Value;
+
+use common::{max_abs, max_abs_difference};
+
+/// D's bar, relative to its largest element: `rohf_device.rs`'s.
+const DENSITY_BAR: f64 = 1e-12;
+
+/// The SCF's files, a closed shell's.
+const SCF_FILES: [&str; 3] = ["scf.json", "orbitals.npy", "orbital_energies.npy"];
 
 /// Whether `a` and `b` hold the same bits.
 fn bitwise(a: &[f64], b: &[f64]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
 }
 
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn waters_products_read_back_bitwise() {
-    let dir = common::fresh_output("write_device");
-    let mut config = common::chain("h2o.xyz");
+/// The names in `dir`, sorted.
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// `dir`'s `timing.json`.
+fn timing(dir: &Path) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(dir.join("timing.json")).unwrap()).unwrap()
+}
+
+/// Water's chain into a fresh `<name>`, loading the SCF from `input`
+/// when given; run and its record written.
+fn chain_run(name: &str, input: Option<&PathBuf>) -> (Run, PathBuf) {
+    let dir = common::fresh_output(name);
+    let mut config: Config = match input {
+        Some(_) => common::chain_with("h2o.xyz", "[scf]\nload = true\n"),
+        None => common::chain("h2o.xyz"),
+    };
+    config.input = input.cloned();
     config.output = Some(dir.clone());
     let run = run(config, Backing::Real).expect("the chain runs");
-    run.write().unwrap();
-
-    let scf = run.plan.output(ScfStep);
-    let dims = &run.plan.bus().shared().dims;
-    let n = dims.n_ao;
-    for (file, shape, host) in [
-        ("orbitals.npy", Vec::from([n, n]), scf.c()),
-        ("orbital_energies.npy", Vec::from([n]), scf.epsilon()),
-    ] {
-        let array = fb_io::npy::read_npy(&dir.join(file)).unwrap();
-        assert_eq!(array.shape, shape, "{file}");
-        assert!(bitwise(&array.data, host), "{file} is not the host copy");
+    for file in SCF_FILES {
+        assert!(dir.join(file).is_file(), "{name}: {file} at the step's end");
     }
-    assert!(!dir.join("d.npy").exists(), "the density is not written");
-
-    let json: Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.join("scf.json")).unwrap()).unwrap();
-    let f = |key: &str| json[key].as_f64().unwrap();
-    assert_eq!(f("energy").to_bits(), scf.energy().to_bits());
-    assert_eq!(f("residual").to_bits(), scf.residual().to_bits());
-    assert_eq!(json["iterations"], scf.iterations());
-    assert_eq!(json["converged"], scf.converged());
-    assert_eq!(json["fp32_iterations"], scf.fp32_iterations());
-    assert_eq!(json["guess_rank"], scf.guess_rank());
-    assert_eq!(json["n_alpha"], dims.n_alpha);
-    assert_eq!(json["n_beta"], dims.n_beta);
-    assert!(json.get("epsilon").is_none(), "ε is orbital_energies.npy");
-    println!("water: E = {} written as {}", scf.energy(), json["energy"]);
-
-    assert_eq!(
-        std::fs::read_to_string(dir.join("budget.txt")).unwrap(),
-        run.table
+    assert!(
+        !dir.join("timing.json").exists(),
+        "{name}: before Run::write"
     );
-    let timing: Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.join("timing.json")).unwrap()).unwrap();
-    let names: Vec<&str> = timing["steps"]
+    run.write().unwrap();
+    (run, dir)
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_loaded_scf_writes_its_files_and_a_third_run_loads_them() {
+    let (first, first_dir) = chain_run("write_device_first", None);
+
+    // The directory is the record and the SCF's files: `Run::write` added
+    // `timing.json` alone.
+    let mut want: Vec<String> = ["budget.txt", "config.toml", "h2o.xyz", "timing.json"]
+        .into_iter()
+        .chain(SCF_FILES)
+        .map(str::to_owned)
+        .collect();
+    want.sort();
+    assert_eq!(names(&first_dir), want);
+    assert_eq!(
+        std::fs::read_to_string(first_dir.join("budget.txt")).unwrap(),
+        first.table
+    );
+    let record = timing(&first_dir);
+    let profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
+    assert_eq!(record["profile"], profile);
+    let timed: Vec<&str> = record["steps"]
         .as_array()
         .unwrap()
         .iter()
         .map(|s| s["name"].as_str().unwrap())
         .collect();
-    let timed: Vec<&str> = run.steps.iter().map(|s| s.name).collect();
-    assert_eq!(names, timed);
+    let ran: Vec<&str> = first.steps.iter().map(|s| s.name).collect();
+    assert_eq!(timed, ran);
     // The record's copies: the config's text, which names the geometry by
     // its path, and the geometry's bytes.
-    let config = std::fs::read_to_string(dir.join("config.toml")).unwrap();
+    let config = std::fs::read_to_string(first_dir.join("config.toml")).unwrap();
     assert!(config.contains("xyz = \"h2o.xyz\""), "{config}");
     assert_eq!(
-        std::fs::read(dir.join("h2o.xyz")).unwrap(),
+        std::fs::read(first_dir.join("h2o.xyz")).unwrap(),
         std::fs::read(common::geometry("h2o.xyz")).unwrap()
     );
-    std::fs::remove_dir_all(&dir).unwrap();
+
+    let (second, second_dir) = chain_run("write_device_second", Some(&first_dir));
+    assert!(second.loaded("scf"), "the second run loads the SCF");
+    drop(second);
+    for file in SCF_FILES {
+        assert_eq!(
+            std::fs::read(second_dir.join(file)).unwrap(),
+            std::fs::read(first_dir.join(file)).unwrap(),
+            "the loaded SCF writes {file}'s bytes as read"
+        );
+    }
+
+    let (third, third_dir) = chain_run("write_device_third", Some(&second_dir));
+    for s in timing(&third_dir)["steps"].as_array().unwrap() {
+        let at = s["name"].as_str().unwrap();
+        assert_eq!(s["loaded"], at == "scf", "the third run's {at}");
+    }
+
+    let (a, b) = (first.plan.output(ScfStep), third.plan.output(ScfStep));
+    assert_eq!(a.energy().to_bits(), b.energy().to_bits(), "energy");
+    assert_eq!(a.residual().to_bits(), b.residual().to_bits(), "residual");
+    assert_eq!(a.iterations(), b.iterations(), "iterations");
+    assert_eq!(a.converged(), b.converged(), "converged");
+    assert_eq!(a.fp32_iterations(), b.fp32_iterations(), "fp32_iterations");
+    assert_eq!(a.guess_rank(), b.guess_rank(), "guess_rank");
+    assert!(bitwise(a.c(), b.c()), "C");
+    assert!(bitwise(a.epsilon(), b.epsilon()), "ε");
+    let meter = b.meter();
+    assert!(
+        meter.wall.is_zero() && meter.syncs == 0 && meter.blocked.is_zero(),
+        "the loaded meter is zero"
+    );
+    let dims = &third.plan.bus().shared().dims;
+    assert_eq!((dims.n_alpha, dims.n_beta), (5, 5), "water's closed shell");
+    let error = max_abs_difference(b.d(), a.d()) / max_abs(a.d());
+    println!(
+        "chain: E = {} after three runs, max |D_third - D_first| / max |D| = {error:.2e} \
+         (bar {DENSITY_BAR:e})",
+        b.energy()
+    );
+    assert!(!error.is_nan() && error <= DENSITY_BAR, "D {error:e}");
+    for dir in [first_dir, second_dir, third_dir] {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

@@ -13,18 +13,14 @@
 //! - [`plan`]: the DAG a config asks for; [`run`]: setup, budget mode and
 //!   execute mode over the run's one executor, and [`Run::replay`], execute
 //!   mode again in the same buffers.
-//! - [`Run::write`]: the run's record and its products on disk in
-//!   [`Config::output`], `budget.txt` and the config's and the xyz file's
-//!   copies before execute mode, the rest on the host after it
-//!   (`timing.json`, each step marked `loaded` or not, [`Run::loaded`];
-//!   with `[scf]`
-//!   `scf.json`, `c.npy` and `d.npy`; with `[localization]`
-//!   `localization.json` and `c_local.npy`; with `[gradient]`
-//!   `gradient.npy` and `gradient.json`; with `[hessian]` `hessian.npy`
-//!   and `hessian.json`). A step that names its files writes them at its
-//!   own end instead, and loads them with `load = true`: so far the
-//!   overlap, `overlap.npy`, and the guess, `guess.npy`
-//!   (`docs/step_files.md`).
+//! - A step's files: each step names them and writes them at its own
+//!   end under its table's `write`, or loads them from [`Config::input`]
+//!   under `load = true`, its load its `run` (`docs/step_files.md`; the
+//!   files, `write.rs`'s table).
+//! - [`Run::write`]: the run's record in [`Config::output`], `budget.txt`
+//!   and the config's and the xyz file's copies before execute mode, and
+//!   `timing.json` after it, each step marked `loaded` or not
+//!   ([`Run::loaded`]); no step's files.
 //! - The `free-breakfast` binary (`src/main.rs`): `free-breakfast
 //!   <config.toml>`, a config through [`run`] and [`Run::write`].
 //!
@@ -141,8 +137,7 @@ pub use steps::scf::{LoopMeter, ScfOutput, ScfStep, StageTimes};
 ///
 /// A step that loads (`load = true` in its table) is refused here, before
 /// budget mode and so under `--budget-only` too, `InvalidConfig` naming
-/// its table: with no `input`, when the step names no files (every step
-/// but the overlap, for now), and for a file of its missing from `input`
+/// its table: with no `input`, and for a file of its missing from `input`
 /// or an array of the wrong shape, read from its header alone
 /// (`docs/step_files.md`, "Config"). A load plans the same DAG, and is
 /// budgeted as a step that runs.
@@ -190,7 +185,7 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
 
 /// `step` into `dag`, once its load passes setup's refusals
 /// ([`steps::check_load`]): a step that names no files does not compile
-/// here.
+/// here, the trait having no default.
 ///
 /// # Errors
 /// Those refusals, `InvalidConfig`.
@@ -202,7 +197,7 @@ fn add<S: Files>(dag: &mut Dag<MainBus>, shared: &Shared, step: S) -> Result<()>
 
 /// What a whole run leaves: the plan (and through it the bus and every
 /// step's `Output`), the executor, the budget table, and the times;
-/// [`Run::write`] puts them on disk.
+/// [`Run::write`] puts the times on disk, beside the record [`run`] began.
 pub struct Run {
     /// The plan; `plan.output(ScfStep)` reads the energy.
     pub plan: Plan<MainBus>,

@@ -1,17 +1,13 @@
-//! The run's products and its record on disk, in [`Config::output`]: the
-//! directory, `budget.txt` and the copies, made by [`run`] once setup and
-//! budget mode have succeeded, before execute mode, so a config error
-//! leaves nothing and a killed run keeps them; the rest by [`Run::write`],
-//! on the host after execute mode, from the `Output`s' host copies, so no
-//! step's `run` allocates or waits on the disk for them, but a step that
-//! names its files ([`Files`]): it writes them at its own end, blocking
-//! it, each under a temporary name then renamed, with no fsync, from the
-//! host bytes it has, and a loaded step writes the bytes it read
-//! (`docs/step_files.md`, "Writing"). The overlap, the core Hamiltonian,
-//! the guess, the orthogonalizer, the metric, the ERI, the SCF, the
-//! three gradient steps and `one_electron_hessian`, `df_hessian`,
-//! `hessian_response` and `hessian` are such steps; each
-//! step's issue moves its files here from [`Run::write`]. A dry budget (`--budget-only`) writes nothing, and with
+//! The run's record on disk, in [`Config::output`]: the directory,
+//! `budget.txt` and the copies, made by [`run`] once setup and budget mode
+//! have succeeded, before execute mode, so a config error leaves nothing
+//! and a killed run keeps them; and `timing.json`, by [`Run::write`], on
+//! the host after execute mode. A step's files are its own: each step
+//! names them ([`Files`]) and writes them at its own end, blocking it,
+//! each under a temporary name then renamed, with no fsync, from the host
+//! bytes it has, and a loaded step writes the bytes it read
+//! (`docs/step_files.md`, "Writing"); the table below lists them beside
+//! the record. A dry budget (`--budget-only`) writes nothing, and with
 //! `output` unset (a test's) nothing is written (`docs/step_files.md`,
 //! "Config").
 //!
@@ -44,10 +40,8 @@
 //! | `hessian.npy` | with `[hessian]` (by default), at the step's end | `d²E/dx dy`, `3 n_atom × 3 n_atom` float64 in hartree/bohr², `x = 3 A + k` in the xyz file's atom order, exactly symmetric, so its Fortran order is its rows'; a loaded step's the bytes it read |
 //! | `hessian.json` | with `[hessian]` (by default), at the step's end | `asymmetry` (the largest `\|H − Hᵀ\|` symmetrizing discards), `sum_rule` (the largest `\|Σ_A H[3 A + k][y]\|`), `cphf` (`sweeps`, the most a batch took, `passes`, its J/K passes, `residual`, the largest column's), `frequencies` (cm⁻¹, ascending, an imaginary one negative), `gradient_max_abs`, and under `[hessian] terms` `terms`: `one_electron`, `nuclear_repulsion`, `coulomb`, `exchange` and `response`, each `3 n_atom` rows; a load reads `asymmetry`, `sum_rule` and `gradient_max_abs` |
 //!
-//! A step's products are its [`Report::write`], beside its `Output` in
-//! its module, called from [`Run::write`] for each step of the plan after
-//! an execute mode; a host copy a step writes exists only for a step
-//! that writes it, or loads it ([`host_copy`]).
+//! A host copy a step writes from exists only for a step that writes it,
+//! or loads it ([`host_copy`]).
 //!
 //! [`Run::table`]: crate::Run::table
 //! [`Config::output`]: crate::Config::output
@@ -55,7 +49,6 @@
 //! [`StepTime`]: fb_core_gpu::flow::StepTime
 //! [`ScopeTime`]: fb_core_gpu::flow::ScopeTime
 //! [`StageTimes`]: crate::StageTimes
-//! [`Report::write`]: crate::steps::Report::write
 //! [`host_copy`]: crate::steps::host_copy
 //! [`Files`]: crate::steps::Files
 //! [`Run::loaded`]: crate::Run::loaded
@@ -109,10 +102,9 @@ impl Run {
     }
 
     /// Write the rest of the run's record into
-    /// [`Config::output`](crate::Config::output), `timing.json`, and each
-    /// step's products: the files of the module's table. A dry budget,
-    /// which made no output directory, and a config with `output` unset
-    /// write nothing:
+    /// [`Config::output`](crate::Config::output): `timing.json`, alone; each
+    /// step wrote its own files at its end. A dry budget, which made no
+    /// output directory, and a config with `output` unset write nothing:
     ///
     /// ```
     /// use fb_core_gpu::budget::Backing;
@@ -137,11 +129,7 @@ impl Run {
         if self.steps.is_empty() {
             return Ok(());
         }
-        write_json(&dir.join("timing.json"), &self.timing())?;
-        for step in reporters(&self.plan) {
-            (step.write)(&self.plan, dir)?;
-        }
-        Ok(())
+        write_json(&dir.join("timing.json"), &self.timing())
     }
 
     /// `timing.json`'s object.

@@ -95,10 +95,10 @@ pub(crate) fn aux_basis<S: Step<MainBus>>(shared: &Shared) -> Result<&BasisSet> 
         .ok_or_else(|| Error::config(format!("the {} step runs with [eri]'s aux basis", S::NAME)))
 }
 
-/// What a step says about itself after execute mode and the products it
-/// writes, beside its `Output`: each a function of the `Output` and
-/// [`Shared`], reached through the step's row of [`REPORTS`]. The default
-/// says nothing and writes nothing.
+/// What a step says about itself after execute mode, beside its `Output`:
+/// each a function of the `Output` and [`Shared`], reached through the
+/// step's row of [`REPORTS`]. The default says nothing. A step's files are
+/// its own `run`'s, at its end ([`Files`]).
 pub(crate) trait Report: Step<MainBus> {
     /// The step, for [`Plan::output`].
     const STEP: Self;
@@ -106,14 +106,6 @@ pub(crate) trait Report: Step<MainBus> {
     /// Its lines, which the binary prints after the run's times.
     fn lines(_out: &Self::Output, _shared: &Shared) -> Vec<String> {
         Vec::new()
-    }
-
-    /// Its products, into `dir`.
-    ///
-    /// # Errors
-    /// `Io`, naming the file that cannot be written.
-    fn write(_out: &Self::Output, _shared: &Shared, _dir: &Path) -> Status {
-        Ok(())
     }
 
     /// Its entries in `timing.json`'s object.
@@ -125,8 +117,6 @@ pub(crate) struct Reporter {
     name: &'static str,
     /// [`Report::lines`].
     pub(crate) lines: fn(&Plan<MainBus>) -> Vec<String>,
-    /// [`Report::write`].
-    pub(crate) write: fn(&Plan<MainBus>, &Path) -> Status,
     /// [`Report::timing`].
     pub(crate) timing: fn(&Plan<MainBus>, &mut Value),
 }
@@ -137,7 +127,6 @@ impl Reporter {
         Reporter {
             name: S::NAME,
             lines: lines_of::<S>,
-            write: write_of::<S>,
             timing: timing_of::<S>,
         }
     }
@@ -148,19 +137,14 @@ fn lines_of<S: Report>(plan: &Plan<MainBus>) -> Vec<String> {
     S::lines(&plan.output(S::STEP), plan.bus().shared())
 }
 
-/// [`Report::write`] of `S`'s `Output` in `plan`.
-fn write_of<S: Report>(plan: &Plan<MainBus>, dir: &Path) -> Status {
-    S::write(&plan.output(S::STEP), plan.bus().shared(), dir)
-}
-
 /// [`Report::timing`] of `S`'s `Output` in `plan`.
 fn timing_of<S: Report>(plan: &Plan<MainBus>, timing: &mut Value) {
     S::timing(&plan.output(S::STEP), plan.bus().shared(), timing);
 }
 
-/// The steps that say something or write something: a step's row here
-/// is all [`Run::report`](crate::Run::report) and
-/// [`Run::write`](crate::Run::write) know of it.
+/// The steps that say something: a step's row here is all
+/// [`Run::report`](crate::Run::report) and `timing.json`
+/// ([`Run::write`](crate::Run::write)) know of it.
 static REPORTS: [Reporter; 7] = [
     Reporter::of::<eri::EriStep>(),
     Reporter::of::<scf::ScfStep>(),
@@ -197,19 +181,17 @@ pub(crate) fn host_copy<S: Step<MainBus>>(
 /// `output` at its end and what its load reads from `input`, each named by
 /// the step, with an array's shape from the dimensions; a file that is no
 /// `.npy` is checked for its presence alone. [`plan`](crate::plan) adds
-/// only a step that implements it, so a step without it does not compile.
-/// The default is none: such a step always runs, and `load = true` on it
-/// is refused at setup ([`check_load`]); #2250 removes the default.
+/// only a step that implements it, and it has no default, so a step
+/// without its files does not compile; its load is its `run`
+/// (`docs/step_files.md`, "Loading").
 pub(crate) trait Files: Step<MainBus> {
     /// The step's files, each its name and its shape.
-    fn files(_dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        Vec::new()
-    }
+    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)>;
 }
 
 /// Setup's refusals of step `S`'s load, each `InvalidConfig` naming the
 /// step's table (`docs/step_files.md`, "Config", "Loading"): a load with
-/// no `input`, a step that names no files, a file missing from `input`,
+/// no `input`, a file missing from `input`,
 /// and an array of the wrong shape, read from its header alone. Nothing
 /// beyond the sizes is checked. A step that does not load passes.
 ///
@@ -226,11 +208,7 @@ pub(crate) fn check_load<S: Files>(config: &Config, dims: &Dims) -> Result<()> {
             "no input is set, the directory a loading step reads its files from".to_owned(),
         ));
     };
-    let files = S::files(dims);
-    if files.is_empty() {
-        return Err(refused(format!("the {name} step has no files to load")));
-    }
-    for (file, shape) in files {
+    for (file, shape) in S::files(dims) {
         check_file(input, file, &shape, refused)?;
     }
     Ok(())

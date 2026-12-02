@@ -36,7 +36,8 @@ wall time by stage, `StageTimes`, each stage ended by a sync so its time is
 the device's, the J/K pass's stages every GPU's and the rest gpu0's:
 the binary prints each stage's mean over the turns, and `timing.json`
 carries their sums as `scf_stages`). `Run::write` puts them on disk
-after the run as `timing.json`, beside the products: the profile that
+after the run as `timing.json`, beside the steps' files, which each step
+wrote at its end: the profile that
 built the binary, setup's, budget mode's and execute mode's times, and
 each step's `StepTime` with its scopes ("Scopes", below), every time
 integer nanoseconds and each lock by its rank's name; its rustdoc is the
@@ -56,7 +57,7 @@ printing the table to stdout.
 **Memory.** The budget table is the memory diagnostic
 ([`memory.md`](memory.md), "The final node"): logged at `info` on every
 accepted plan, and the whole of a refusal's message. After an execute it
-carries the plain heap's peak growth as its unbudgeted row. `Run::write`
+carries the plain heap's peak growth as its unbudgeted row. `run`
 writes the table as budget mode left it, before any execute, as
 `budget.txt`: the text `--budget-only` prints.
 
@@ -166,7 +167,7 @@ The macro exists for two reasons:
 ### The timing record
 
 The numbers go to one place: `timing.json`, which `Run::write` puts beside
-the products after the run, every time integer nanoseconds ("What a step
+the steps' files after the run, every time integer nanoseconds ("What a step
 says", above). It says which profile built the binary, because a debug
 build's timings are not comparable with a release build's, and it is a
 file of its own rather than a section of a larger report, so a nightly
