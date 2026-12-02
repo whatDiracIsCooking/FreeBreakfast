@@ -51,6 +51,19 @@ scratch and the locks its `run` takes, and reads only what setup filled
 `Output`, a `View`, the guards the wrapper took (`Held`), its streams
 (`StepStreams`) and its scratch (`Lease`), and no `Budget` and no bus.
 
+**A step has a name, an optional table under that name, and its files;
+it runs or it loads.** This refines the sentence above, and none of it is
+built yet ([`step_files.md`](step_files.md), "The idea", "Where each part
+is built"). The table is named as the step is, the name stdout and
+`timing.json` print, and none is required. A step's fixed set of files
+determines its `Output`: on `load` its `run` reads them from the run's
+`input` directory and fills the same buffers its work fills, skipping the
+work; on `write` it writes them into `output` at its own end. Either way
+it finishes with its `Output` filled for every reader and the files it
+writes complete. Every step implements both, the trait holding it, and
+neither changes its `mem_budget` or the plan. Today a step is as the
+sentence above has it, and the only load is `[guess] from`.
+
 **The declaration is the edge.** A step names the steps it reads as a
 tuple, `Step::Reads`. The builder makes the DAG's edges from those tuples
 and nothing else, and `View::read` compiles only for a step in the
@@ -121,7 +134,12 @@ stays in its module's crate.
   A relative path a key names (`[molecule] xyz`, `[guess] from`, and a
   `[basis] name` or `[eri] aux_basis` that is not a compiled-in set's
   name) is read against the config file's directory, never the working
-  directory; a compiled-in name is passed on unchanged.
+  directory; a compiled-in name is passed on unchanged. Not built yet:
+  every step may have a table named as it is, holding `load` and
+  `write`, and the top-level `input` and `output` name the directories a
+  run reads its loaded steps from and writes every step's files to,
+  replacing `--output` and `[guess] from`
+  ([`step_files.md`](step_files.md), "Config").
 - **`calculation` picks the steps and the products.** `"overlap"` is the
   overlap alone, `"guess"` the guess alone, `"rhf"` the chain to the SCF,
   `"localization"` that and the localization, `"gradient"` that and the
@@ -603,7 +621,8 @@ documents.
 
 | Word | Means |
 |---|---|
-| **step** | One node of the outer graph: a type with `mem_budget` and `run`, one config table and one slot. Something is its own step only if another step reads its `Output`, its `Output` carries over a replay, or it has a config table of its own |
+| **step** | One node of the outer graph: a type with `mem_budget` and `run`, one config table and one slot. Something is its own step only if another step reads its `Output`, its `Output` carries over a replay, or it has a config table of its own. Not built yet: a name, an optional table under it and a fixed set of files that determines its `Output`; it runs or it loads ([`step_files.md`](step_files.md), "The idea") |
+| **load** | Not built yet: a step filling its `Output` from its files in a previous run's `input` directory in place of its work, by its table's `load` ([`step_files.md`](step_files.md), "Loading") |
 | **inner task** | A unit of a step's own work inside `run`: one GPU's thread of a fan-out, one turn of its loop. Plain code, not a rustflow task, and not a step |
 | **node** | A node of the outer graph; one per step, plus budget mode's final node |
 | **wrapper** | The one generic function around every step's `mem_budget` and `run`: it makes the device current, takes the step's locks, calls the body, syncs, and releases |

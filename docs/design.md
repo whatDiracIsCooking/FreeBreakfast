@@ -25,7 +25,12 @@ derived, the prototype's measurements, and "The gradient's landing",
 where each piece is built; and [`hessian.md`](hessian.md), the DF-RHF
 Hessian and its harmonic frequencies, its equations, passes and solver,
 what it holds, and "The Hessian's landing", where each piece was built
-and what a run of it measured.
+and what a run of it measured. [`step_files.md`](step_files.md), a step's
+files, load and write, is a design of the same kind, for the step layer
+rather than a method: what each step writes, how a later run loads a step
+from its files in place of running it, and the `input`, `output`, `load`
+and `write` keys, with the issue that builds each part. None of it is
+built yet.
 
 A new feature is a step, or part of one
 ([`programming_model.md`](programming_model.md), "Steps on rustflow"), and
@@ -67,7 +72,7 @@ module's crate, and the questions below are asked of that step.
 | What it depends on, and what depends on it | Which `Output`s it reads and which steps will read its own, which decides `Output` against scratch. A product with state of its own that several steps call into is a manager, with a lock its callers declare ([`programming_model.md`](programming_model.md), "The EriManager"). In the workspace: the method code stays in its module's crate, and `fb-steps` holds the step | `Step::Reads`; the lock's `LockId`; `Cargo.toml` | `Dag::build` refuses a read of a step the config left out, a step added twice and a cycle; the workspace-graph test |
 | What already exists | As below, "What already exists": a library call bound on `GpuResources`, a recipe that takes the guard, a kernel's binding in its `-sys` crate, a host integral's `_into` form | `Cargo.toml` | Review |
 | What it says about itself | Usually nothing: the wrapper times it, records its locks, and names it on any error ([`diagnostics.md`](diagnostics.md), "What a step says"). A width of one, slow convergence, at `warn`; its result at `info` | The log lines in `mem_budget` and `run`, each naming the step | A test that expects a failure asserts on the `Error` value |
-| What it writes | Its products' files, written on the host after execute mode from its `Output`'s host copies, never in `run`: a step's `run` allocates nothing and waits on no disk for them. The run's record, `budget.txt` and `timing.json`, is written beside them ([`diagnostics.md`](diagnostics.md), "What a step says") | Its step's `Report::write` beside its `Output` (and `Report::lines`, what the binary prints of it), called from `Run::write` (and `Run::report`) for each step of the plan | `steps/tests/write_device.rs` reads the products back bitwise; `steps/tests/write_host.rs` holds the dry record to the budget table |
+| What it writes | Its products' files, written on the host after execute mode from its `Output`'s host copies, never in `run`: a step's `run` allocates nothing and waits on no disk for them. The run's record, `budget.txt` and `timing.json`, is written beside them ([`diagnostics.md`](diagnostics.md), "What a step says") | Its step's `Report::write` beside its `Output` (and `Report::lines`, what the binary prints of it), called from `Run::write` (and `Run::report`) for each step of the plan. Not built yet: its files by [`step_files.md`](step_files.md)'s rule, written at the step's own end and loaded in place of `run`, which replaces "after execute mode, never in `run`" ([`step_files.md`](step_files.md), "Writing", "Loading") | `steps/tests/write_device.rs` reads the products back bitwise; `steps/tests/write_host.rs` holds the dry record to the budget table |
 | What it documents | As below, "What it documents": the equations, the config keys of its table, each with default and unit | The doc comments of the step and its `Output`, the items rustdoc gives a page (`fb-steps`' step modules are private, so a module header is on no page), and its options type | `missing_docs`, the doctests |
 
 **A step's contract with the wrapper** is the part no table row holds.
@@ -246,6 +251,17 @@ the host after execute mode, from the `Output`'s host copies, never in
 
 **Recorded.** Its step's `Report::write`, beside its `Output` in the
 step's module, called from `Run::write` for each step of the plan.
+
+**Not built yet: the step's files, load and write.**
+[`step_files.md`](step_files.md) is the design of record that replaces
+"after execute mode, never in `run`". Each step names a fixed set of files
+that determines its `Output` and writes them at its own end, blocking it,
+each under a temporary name then renamed, under its table's `write`; it
+can instead load them from a previous run's directory under `load`,
+filling the same buffers its work fills ([`step_files.md`](step_files.md),
+"Files", "Writing", "Loading"). Until its close-out lands, the rule
+above stands: products are written by `Run::write` after execute mode,
+and no step's `run` waits on the disk for them.
 
 **Checks.** The example config that exercises the feature, which runs
 through the binary and reads what it wrote.

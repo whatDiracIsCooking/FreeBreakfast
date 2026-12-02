@@ -1,0 +1,338 @@
+# Rust rebuild: a step's files, load and write
+
+This page is the design of record for a step's files: what each step
+writes, how a later run loads a step from them instead of running it, and
+the config keys that ask for either. **None of it is built yet.** It is
+built by the milestone "Disk outputs and loadable steps", one issue per
+part ("Where each part is built", below); until each part lands, the run
+writes as [`design.md`](design.md), "What it writes", says today, and
+that section is the current state. Each rule this page states has a row in
+[`rules.md`](rules.md), "A step's files", marked
+**unenforced** (not built) and naming the issue that builds its check.
+
+## The idea
+
+This refines what a step is ([`programming_model.md`](programming_model.md),
+"Steps on rustflow"). A step has a name, an optional config table under
+that name, and a fixed set of files that determines its `Output`. A step
+either **runs** or **loads** its files from a previous run and skips its
+work. Either way it finishes with the same two postconditions: its
+`Output` is filled so every reader is satisfied, and the files it writes
+are complete in the output directory. That gives granular testing (load a
+step's upstream, test the step) and a checkpoint (a run's output is an
+input for the next).
+
+Every step implements both, with no exceptions and no list of loadable
+steps. Each step's table takes the same two booleans, `load` and `write`.
+There are no write levels, only each step's default: the steps with
+results write, the rest do not.
+
+## Config
+
+| Key | Where | Meaning |
+|---|---|---|
+| `input` | top level, beside `calculation` | The one directory every loading step reads from. Relative to the config's directory |
+| `output` | top level | The one directory every step writes to. Default `fbf_output`, relative to the config's directory. The command line's `--output` goes away, with no override |
+| `load` | each step's table | False by default. True: read this step's files from `input` instead of doing the work |
+| `write` | each step's table | Whether the step writes its files. The default is the step's own ("What is written", below) |
+| `type` | `[guess]` | `"sad"` (default) or `"orbitals"` ("The guess's paths", below) |
+
+- **Every step may have a table, named as the step is**: the name stdout
+  and `timing.json` print. None is required: a config that spells no step
+  table runs as today. `[scf]`, `[eri]`, `[guess]`, `[localization]`,
+  `[gradient]` and `[hessian]` already are such tables; `[overlap]`,
+  `[core_hamiltonian]`, `[orthogonalizer]`, `[metric]`,
+  `[one_electron_gradient]`, `[df_gradient]`, `[one_electron_hessian]`,
+  `[df_hessian]` and `[hessian_response]` are new.
+- **Only `load` and `write` go in the new tables.** A step's own options
+  (the orthogonalizer's eigenvalue floor, say) can move into its table
+  later, one at a time.
+- **A table for a step the calculation does not plan is a config error**,
+  as now: `calculation = "overlap"` with an `[eri]` table is already
+  refused. Each new table joins the list of the calculations that plan its
+  step, and a spelled table plans nothing by being present.
+- **`input` and `output` must differ.** Setup refuses the same directory,
+  so no file that is read is ever replaced.
+- **An existing `output` is refused** at setup. A run always writes into a
+  fresh directory, so there are never stale files from an earlier run.
+- **`output` is created only once setup has succeeded**, so a config error
+  leaves nothing behind. A run that dies in execute leaves its directory,
+  and the steps that finished can be loaded from it.
+- **`--budget-only` writes nothing to disk.** It prints the budget table to
+  stdout, so it can be repeated, and followed by the real run, against the
+  same `output`.
+- **Refusals at setup**, each a config error: a step that loads with no
+  `input`; an `input` that does not exist; a file missing or of the wrong
+  shape. Setup checks the files under `--budget-only` too.
+- **Tests** that build the config in code clear the output path or point
+  it at a temp directory. The examples test copies `examples/` into its
+  temp directory and runs the configs there.
+
+### What a config looks like
+
+```toml
+calculation = "gradient"
+input  = "run1"          # a previous run's output directory
+output = "run2"          # must not exist; default "fbf_output"
+
+[scf]
+load = true              # reads run1's SCF files, skips the SCF
+
+[eri]
+write = true             # writes b.npy, which is off by default
+
+[overlap]
+write = true             # a table that exists only for this
+
+# or seed the SCF from run1's orbitals instead of skipping it:
+[guess]
+type = "orbitals"        # reads run1/orbitals.npy
+```
+
+## What is written
+
+- **`write` defaults to true for the steps with results**: `scf`,
+  `localization`, `gradient` and `hessian`; and for the step `calculation`
+  names, so `calculation = "overlap"` still writes `overlap.npy`. It is
+  what other programs keep (PySCF's chkfile, ORCA's `.gbw`).
+- **It defaults to false for every other step**, B's among them. Each is
+  turned on in its own table; no key turns on several.
+- **A loaded step writes like a step that ran**: the same files, under the
+  same `write`, from the bytes it read. So a run that loads the SCF still
+  has the SCF's files in its `output`, and the next run can load from it.
+  A loaded B is written again only with `[eri] write = true`.
+- **The default costs one `n_ao²` array per SCF**, two for an open shell,
+  written once when the SCF finishes (200 MB each at 5000 basis
+  functions). Nothing is written per iteration.
+- **The run's record** is `budget.txt`, written when budget mode ends, so
+  a killed run has it; `timing.json`, at the run's end; and a copy of the
+  config and the xyz file. `timing.json` marks each step `loaded` or not,
+  and stdout says of each step whether it ran or loaded
+  ([`diagnostics.md`](diagnostics.md), "What a step says").
+
+## Files
+
+**The rule:** a step's files hold what its `Output` holds and a load
+cannot rebuild from the rest. One `.npy` per array, named for what it
+holds (`orbitals.npy`), not for the code's symbol; scalars and reports in
+`<step>.json`. The same set is what the step writes and what a load reads.
+Names are fixed by the step, which is why a load needs no path.
+
+| Step | Files | Writes by default | Notes |
+|---|---|---|---|
+| `overlap` | `overlap.npy` | no | S, square `n_ao × n_ao` |
+| `core_hamiltonian` | `core_hamiltonian.npy` | no | H, which is what the `Output` holds. T and V are not written separately |
+| `guess` | `guess.npy` | no | Renamed from `d.npy` |
+| `orthogonalizer` | `orthogonalizer.npy` | no | X |
+| `metric` | `metric.npy` | no | (P\|Q). One file; a load uploads it to every GPU |
+| `eri` | `b.npy` | no | Layout below ("B's layout"). B is the fitted tensor's name in the literature, the one symbol among the names |
+| `scf` | `scf.json`, `orbitals.npy`, `orbital_energies.npy`; an open shell also `fock.npy` | yes | Today's `c.npy`, renamed; ε moves out of `scf.json` into `orbital_energies.npy`. `scf.json` keeps `energy`, `residual`, `iterations`, `converged`, `fp32_iterations`, `n_alpha` and `n_beta`, and gains `guess_rank`. The density is no longer written: a load rebuilds it from C. The open shell's effective Fock matrix cannot be rebuilt without a J/K pass, so it is a file |
+| `localization` | `localization.json`, `localized_orbitals.npy` | yes | Today's `c_local.npy`, renamed |
+| `gradient` | `gradient.json`, `gradient.npy` | yes | As today |
+| `hessian` | `hessian.json`, `hessian.npy` | yes | As today |
+| `one_electron_gradient`, `df_gradient`, `one_electron_hessian`, `df_hessian`, `hessian_response` | by the rule | no | Each step's issue applies the rule to its `Output` and names its files here |
+
+- **A load reads from the JSON only the fields its `Output` holds**;
+  doubles are written in shortest round-trip form, so they come back
+  exact. Report-only fields (`terms`, `cphf`, `frequencies`) stay in the
+  JSON and are never read back.
+- **Open shells keep the closed shell's shapes.** The open shell is ROHF:
+  one C, one ε. `n_alpha` and `n_beta` in `scf.json` give the column
+  classes: doubly occupied, singly occupied, virtual. A UHF, if it comes,
+  takes file names of its own (`orbitals_alpha.npy`, `orbitals_beta.npy`,
+  …), so these files never change shape.
+
+### B's layout
+
+`b.npy` is `n_aux × n_col` float64 in C order: row Q, then the packed pair
+column. It is the host slab's bytes as they are. `n_col` is the
+*unscreened* count of spherical pair columns, each shell pair's block
+once; a pair the Schwarz screen dropped is a zero column. So the shape
+depends on the two basis sets alone, not on `schwarz_threshold`, the card
+count or `mem_per_gpu`.
+
+## Writing
+
+- **At the end of each step, blocking it.** A finished step means the
+  files it writes are complete. Writes no longer wait for the end of the
+  run, and survive a later step's failure.
+- **Each file is written under a temporary name, then renamed**, so a name
+  never points at a half-written file. A step killed between two of its
+  files leaves part of its set, and a load of it is refused at setup for
+  the missing file.
+- **No fsync.** The target is a killed process, not a power loss.
+- **From host bytes the step already has, where it has them**: the pinned
+  staging of the host-built steps, the SCF's host copies of C and ε. An
+  array that lives only on a GPU is downloaded when the step writes, and
+  only then.
+- **B is written from the host slab**, in one sequential write at the end
+  of the ERI's run. The build already holds all of B on the host until the
+  first J/K pass gives the resident rows' pages back
+  ([`memory.md`](memory.md), "Heap given back"), so nothing streams and
+  nothing is copied.
+
+## Loading
+
+- **All or nothing.** A loading step needs every one of its files, or
+  setup refuses.
+- **`run` does the load**, filling the same buffers the work fills, as
+  the guess's `from` already does. No wrapper change.
+- **A loaded `Output` equals the one that ran, field for field.** The one
+  exception is a step's timing meter, which is zero: it measures this
+  execution.
+- **What a load rebuilds** is what the files leave out: the SCF's D, one
+  matrix product from C on gpu0 by the routine the loop uses; the ERI's
+  fp32 copy, recast from `b.npy`; and the cheap work the ERI's build did
+  beside B, the metric's factor on each GPU and the gather weights. The
+  first J/K pass fills the resident rows as after a build.
+- **Size check only**, and for the SCF `n_alpha` and `n_beta` against the
+  config. Users may load bad data: a config changed between the two runs
+  loads stale products. A changed `schwarz_threshold` is one such case the
+  size check cannot see: B's shape is the same, and the gradient forms its
+  screen again at the current threshold.
+- **A loaded SCF is a converged one.** An SCF that does not converge is an
+  error, so its step never finishes and writes nothing.
+- **First execute only.** When a plan is executed again, a loading step
+  runs. The binary executes once today, so this only fixes the meaning for
+  later.
+- **`mem_budget` does not change.** A loading step is budgeted as if it
+  ran, so the plan can always run it on a later execute. The cost: a
+  load-only run reserves, and `--budget-only` reports, memory it does not
+  use.
+- **The plan does not change.** A loaded step's upstream is still planned
+  and still runs or loads.
+
+### Resuming a killed run
+
+There is no restart key. Point `input` at the killed run's directory and
+set `load = true` on the steps that finished; its stdout and its files say
+which. From a default run that is at most four steps: the SCF, the
+localization, the gradient and the Hessian. A killed SCF is rerun from the
+guess.
+
+## The guess's paths
+
+| Path | Spelling | Reads |
+|---|---|---|
+| Baked-in SAD stamp | `type = "sad"` (default), basis resolved by name | compiled-in data |
+| Computed atomic SCF | `type = "sad"`, basis read from a path | nothing |
+| MOs provided | `type = "orbitals"` | `orbitals.npy` from `input` |
+| Loaded | `load = true` | `guess.npy` from `input` |
+
+- The first three are ways the guess *runs*; the fourth is its load, the
+  same as every step's. `load = true` beside a spelled `type` is refused.
+- The first two are not a user choice: how the basis was resolved picks
+  between them, as now.
+- **`orbitals` seeds an SCF from an earlier run's**: a tighter
+  convergence, a changed option, a nearby geometry. It is the one place a
+  step reads another step's file.
+- The guess's `Output` does not change. It is one spinless density on
+  gpu0, which the SCF factors by an eigensolve on its first pass.
+- **From orbitals, D is formed on gpu0** by the SCF's own routine, from
+  C's first `n_alpha` and `n_beta` columns, the occupations the current
+  config's. The guess's budget and lock therefore depend on `type`.
+- Open shells work through the same hand-over, since the SCF already
+  splits a spinless guess (as for SAD). Expect a few iterations rather
+  than one.
+- **`[guess] from = "<path>"` goes away.** The configs and tests that use
+  it change (`examples/rhf.toml`, `examples/guess.toml`,
+  `steps/tests/examples.rs`, `steps/tests/steps_host.rs`,
+  `steps/tests/guess_device.rs`); an external density must be named
+  `guess.npy`.
+
+## The round-trip tests
+
+One round-trip test per step, every step, through one helper, with the
+step's `write` on ([`testing.md`](testing.md), "The steps' tests"):
+
+1. **Run** the calculation into a directory; keep the step's host bytes.
+2. **Load** the step in a fresh plan with `input` set to that directory.
+3. **Compare the step's `Output` bitwise** wherever it is read from a
+   file. The two sides are one run's bytes and a read of the files that
+   same run wrote, so no recomputation and no nondeterminism sits between
+   them. What a load rebuilds (the SCF's D) is compared at the step's own
+   bar.
+4. **Compare one downstream product** at that step's own test bar, not
+   bitwise, since a GPU step recomputes it. This is what shows every
+   reader is satisfied. A step nothing reads (`gradient`, `hessian`) has no
+   such comparison: its round trip is the whole test.
+5. **Check the refusals:** a missing file and a wrong shape are each a
+   config error at setup, not a panic.
+
+Two more cases. A chain: a run that loads the SCF writes the SCF's files,
+and a third run loads from it. And the orbitals guess: an SCF seeded from
+a converged run's `orbitals.npy` reaches the same energy in a few
+iterations.
+
+## Rules that change
+
+- **New: every step implements load and names its files.** The trait
+  holds it, so a step without them does not compile.
+- **`steps/src/write.rs` says no step's `run` allocates or waits on the
+  disk** for its products, and [`design.md`](design.md), "What it
+  writes", states the same rule. Step-end writes and loads end that; the
+  rule, its statements and `steps/src/write.rs`'s module doc change with
+  the close-out, and until then it stands.
+- **`steps/tests/write_device.rs` and `steps/tests/write_host.rs` pin
+  today's behaviour**: the second holds a dry budget's record on disk,
+  which `--budget-only` will no longer write. Both are reworked with the
+  close-out.
+- **`host_copy` exists only for the calculation that writes a product.**
+  Its condition becomes "the step writes".
+
+## Postponed
+
+- **Step options in the step tables**, beyond `load` and `write`.
+- **A restart key** that loads every step whose files are in `input`, and
+  a key that turns on every step's `write`. Both are sugar.
+- **Hard-linking loaded files** into `output` instead of writing them
+  again. It only pays for B.
+- **Files beyond the rule**: T and V apart, the SCF's density, B's fp32
+  copy, a pair map for B (so another code can unpack it without knowing
+  the class order), and the raw (mn|P).
+- **Per-iteration orbitals**, and with them resuming inside a killed SCF.
+- **Replayed plans** (geometry optimisation, AIMD): a subdirectory per
+  iteration, `<output>/<iter>`, and a write interval. Nothing replays yet,
+  and nothing above blocks it: a step writes to the directory its execute
+  was given.
+- **Validation beyond size**: geometry, basis and convergence tokens.
+- **Dropping a loaded step's upstream from the plan**, and a budget that
+  charges a loading step less.
+- **UHF and correlated methods**: the same mechanism is meant to extend to
+  them; none is designed here.
+
+## Today, and the C++ tree
+
+- **Today in Rust**: `Run::write` writes everything after execute, from
+  host copies, into `--output DIR`; nothing is written if the run fails.
+  `overlap.npy` and the guess's `d.npy` exist only when `calculation` is
+  that step alone. The only load is `[guess] from`, a closed-shell
+  density. Budget mode allocates each step's `Output`, and a read of a
+  step that was never planned panics.
+- **The C++ tree** (`cpp-final:src/pipeline/step`): `LoadableStep`, a
+  static `load(path, View<...>)` returning the step's product;
+  `[table] from = "..."` with no other key beside it; the pipeline planned
+  a loaded step by `load`'s inputs, so its upstream dropped out. Three
+  steps had it: xyz, guess and hessian.
+
+## Where each part is built
+
+One issue per part, each flipping its rows of
+[`rules.md`](rules.md), "A step's files", to the check it ships:
+
+| Issue | Part |
+|---|---|
+| #2237 | `input` and `output`, a fresh output directory, `--budget-only` writing nothing, the run's record |
+| #2238 | An optional table per step, with `load` and `write` and their defaults |
+| #2239 | The mechanism: a step's files and its load on the step trait (defaulting to none), step-end writing, setup's refusals, ran or loaded in stdout and `timing.json`, `host_copy`'s condition, the round-trip helper; `overlap` the first step |
+| #2240 | `core_hamiltonian` |
+| #2241 | `guess`: `guess.npy`, and `[guess] from` removed |
+| #2242 | `orthogonalizer` and `metric` |
+| #2243 | `eri`: `b.npy` |
+| #2244 | `scf`: the renamed files, `guess_rank`, the open shell's `fock.npy` |
+| #2245 | `localization` |
+| #2246 | `one_electron_gradient`, `df_gradient` and `gradient` |
+| #2247 | `one_electron_hessian`, `df_hessian` and `hessian` |
+| #2248 | `hessian_response` |
+| #2249 | `[guess] type = "orbitals"` |
+| #2250 | The close-out: the trait's defaults removed, `Run::write` the run's record alone, the chain test, the rule that no `run` waits on the disk replaced, and this page read against what was built |

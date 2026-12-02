@@ -43,6 +43,15 @@ integer nanoseconds and each lock by its rank's name; its rustdoc is the
 schema. A step says where its `run` time went with `scope!`, which needs
 no hook of its own. There is no stream scope in this layer yet.
 
+**Ran or loaded.** Not built yet ([`step_files.md`](step_files.md),
+"What is written"): a step that loads its files from a previous run
+skips its work, so the record says which it did. stdout says of each step
+whether it ran or loaded, and `timing.json` marks each step `loaded` or
+not; a loaded step's own timing meter is zero, since it measures this
+execution. The run's record moves with it: `budget.txt` is written when
+budget mode ends, so a killed run has it, `timing.json` at the run's end,
+and `--budget-only` writes nothing, printing the table to stdout.
+
 **Memory.** The budget table is the memory diagnostic
 ([`memory.md`](memory.md), "The final node"): logged at `info` on every
 accepted plan, and the whole of a refusal's message. After an execute it
