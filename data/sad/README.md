@@ -86,6 +86,12 @@ Ga–Kr at about three minutes each.
 The files are binary, so `git diff` shows only that they changed. The review
 is `fb-sad`'s `baked_matches_computed_for_hco` (`sad/tests/baked_stamps.rs`):
 it recomputes H, C and O of every set, and `baked_matches_computed_through_argon` every element through
-argon, both **bitwise**, and on this toolchain they match. A build with
-different floating-point flags would converge to the same density only to
-within roundoff, and those tests would say so.
+argon, both **bitwise** on x86-64, where the stamps are baked, and on this
+toolchain they match. A build with different floating-point flags would
+converge to the same density only to within roundoff, and those tests would
+say so. On any other architecture libm's `exp` and `sqrt` need not round
+the same, so there both tests, and `fb-tools-sad`'s check of the
+generator's STO-3G output, hold each element to 1e-9 instead, the atomic
+SCF's own stopping tolerance: on aarch64 (a GH200) every element through
+argon of every set is within 1.7e-12. A stale stamp moves far more than
+that.

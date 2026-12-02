@@ -3,10 +3,14 @@
 //! byte for byte, and its refusals, each its kind's pinned exit code and a
 //! message naming the cause, with no panic and nothing written.
 //!
-//! The stamps' bar is exact: `fb-sad` runs the C++ generator's operations
-//! in the C++ order, so every element's SCF converges to the same bits
-//! (`fb-sad`'s `baked_matches_computed_for_hco` is the same bar), and
-//! `fb_io::npy` writes the C++ writer's bytes. STO-3G is the set the gate
+//! On x86-64, where the stamps are baked, the bar is exact: `fb-sad` runs
+//! the C++ generator's operations in the C++ order, so every element's SCF
+//! converges to the same bits, and `fb_io::npy` writes the C++ writer's
+//! bytes. Elsewhere libm's `exp` and `sqrt` need not round the same
+//! (`docs/gpu-vm.md`, "What is different from the workstation"), so each stamp is read back and held to
+//! [`OTHER_ARCH_BAR`], element by element, with the same shape.
+//! `fb-sad`'s `baked_matches_computed_for_hco` takes the same bar on each
+//! architecture. STO-3G is the set the gate
 //! can afford: every one of its 36 elements in a fraction of a second. One
 //! run each.
 //!
@@ -52,8 +56,31 @@ fn listing(dir: &Path) -> Vec<String> {
     names
 }
 
+/// The largest |committed − written| element allowed off x86-64: the
+/// atomic SCF's stopping tolerance, 1e-9, as `fb-sad`'s
+/// `tests/baked_stamps.rs` states it.
+const OTHER_ARCH_BAR: f64 = 1e-9;
+
+/// Whether the stamp files `a` and `b` agree: byte for byte on x86-64,
+/// within [`OTHER_ARCH_BAR`] with the same shape elsewhere.
+fn same_stamp(a: &Path, b: &Path) -> bool {
+    if cfg!(target_arch = "x86_64") {
+        return std::fs::read(a).unwrap() == std::fs::read(b).unwrap();
+    }
+    let read = |p: &Path| {
+        fb_io::npy::read_npy(p).unwrap_or_else(|e| panic!("{}: {}", p.display(), e.message))
+    };
+    let (a, b) = (read(a), read(b));
+    a.shape == b.shape
+        && a.data
+            .iter()
+            .zip(&b.data)
+            .all(|(x, y)| (x - y).abs() <= OTHER_ARCH_BAR)
+}
+
 /// Every file of the committed `data/sad/STO-3G/` is the one in
-/// `written`, byte for byte, and `written` holds nothing else.
+/// `written` (byte for byte on x86-64, [`same_stamp`]), and `written`
+/// holds nothing else.
 fn expect_committed_sto3g(written: &Path) {
     let committed = repo_data().join("sad/STO-3G");
     let names = listing(&committed);
@@ -61,10 +88,7 @@ fn expect_committed_sto3g(written: &Path) {
     assert_eq!(listing(written), names, "the same files");
     let differ: Vec<&String> = names
         .iter()
-        .filter(|name| {
-            std::fs::read(committed.join(name)).unwrap()
-                != std::fs::read(written.join(name)).unwrap()
-        })
+        .filter(|name| !same_stamp(&committed.join(name), &written.join(name)))
         .collect();
     println!("{} stamps, differing: {differ:?}", names.len());
     assert!(differ.is_empty(), "differing stamps: {differ:?}");

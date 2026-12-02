@@ -169,9 +169,11 @@ neither, and the devcontainer's `--device=` lines then make `docker run` fail.
   without `+fma` there: `.cargo/config.toml` sets it for x86-64 alone. Rust
   never fuses a multiply and an add on its own, so the arithmetic is the
   same; glibc's libm on aarch64 is not guaranteed to round `exp` and `sqrt`
-  identically, so if `fb-sad`'s bitwise check against the x86-built stamps
-  (`baked_matches_computed_for_hco`) fails there, the cause is libm, not the
-  build. Grace's 72 cores and large memory take a much higher `BUILD_JOBS`
+  identically, and does not: the atomic SCF lands up to 1.7e-12 from the
+  x86-built stamps. So off x86-64 `fb-sad`'s `baked_matches_computed_for_hco`
+  and `fb-tools-sad`'s stamp checks hold each element to 1e-9, the atomic
+  SCF's stopping tolerance, rather than to the bit
+  (`data/sad/README.md`). Grace's 72 cores and large memory take a much higher `BUILD_JOBS`
   than the H100 VMs.
 - **Credentials live on rented hardware.** Give the VM a fine-grained
   `GH_TOKEN` scoped to this repository, not your general-purpose one.
