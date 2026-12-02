@@ -39,6 +39,9 @@ fn text(name: &str, basis: &str, aux: &str, charge: i32, mem: Option<u64>) -> St
 /// which leaves room for no row beside the ERI buffer. [`df_mp2`] refuses
 /// a run whose host copy went anyway.
 ///
+/// `output` is unset, so a run writes nothing and can be repeated beside
+/// the same xyz file.
+///
 /// # Errors
 /// The config's refusals, or the dry setup's.
 pub fn config(
@@ -52,17 +55,19 @@ pub fn config(
     let name = xyz
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let parse = |mem| {
+        let mut config = Config::parse(&text(&name, basis, aux, charge, mem), dir)?;
+        config.output = None;
+        Ok::<_, Error>(config)
+    };
     let mem = match mem_per_gpu {
         Some(m) => m,
         None => {
-            let dry = MainBus::setup(
-                Config::parse(&text(&name, basis, aux, charge, None), dir)?,
-                Backing::Dry,
-            )?;
+            let dry = MainBus::setup(parse(None)?, Backing::Dry)?;
             EriStep::least_mem_per_gpu(&dry.shared().dims, 2)
         }
     };
-    Config::parse(&text(&name, basis, aux, charge, Some(mem)), dir)
+    parse(Some(mem))
 }
 
 /// What [`df_mp2`] returns.

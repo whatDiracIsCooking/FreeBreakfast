@@ -660,7 +660,7 @@ const USAGE: &str = "usage: free-breakfast <config.toml> [--budget-only]";
 /// path are each refused with the usage line, `InvalidConfig`, before or
 /// after the config, and nothing is read or written.
 #[test]
-fn the_command_line_is_the_config_the_output_and_budget_only() {
+fn the_command_line_is_the_config_and_budget_only() {
     let cwd = workdir("refused_arguments");
     for extra in [
         &["--devices", "0,1"][..],
