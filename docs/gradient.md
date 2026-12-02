@@ -352,8 +352,9 @@ at its bars, 1e-8 a term and 1e-9 the sum over atoms
 
 ### What a run writes
 
-`Run::write` writes `gradient.npy`, `n_atom × 3` float64 in hartree/bohr
-in the xyz file's atom order, and `gradient.json`: the per-axis sum over
+The `gradient` step writes at its end, by default, `gradient.npy`,
+`n_atom × 3` float64 in hartree/bohr in the xyz file's atom order, in C
+order, and `gradient.json`: the per-axis sum over
 atoms (`sum_over_atoms`), the largest and RMS components (`max_abs`,
 `rms`), the SCF's final commutator (`residual`), and each term under
 `terms = true` (`terms`, by PySCF's names: `kinetic`, `potential`,

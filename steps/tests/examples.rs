@@ -326,7 +326,7 @@ fn rohf_example() {
 
 /// The localization example: the SCF's products at the DF-RHF's bar, then
 /// `localization.json` (L rising, the sweeps within the bound) and
-/// `c_local.npy`, water's 24 AOs by its five occupied orbitals.
+/// `localized_orbitals.npy`, water's 24 AOs by its five occupied orbitals.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn localization_example() {

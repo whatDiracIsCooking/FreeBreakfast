@@ -260,15 +260,16 @@ impl MoleculeTable {
 }
 
 /// `calculation`: the steps its DAG holds, the tables it reads beside
-/// `[molecule]`, `[basis]` and `[resources]`, and the products
-/// [`Run::write`] puts beside the run's record. One row per calculation:
+/// `[molecule]`, `[basis]` and `[resources]`, and the files its steps
+/// write by default beside the run's record ([`Run::write`]). One row per
+/// calculation:
 ///
 /// | `calculation` | Steps | Reads | Writes |
 /// |---|---|---|---|
 /// | `"overlap"` | overlap | `[overlap]` | `overlap.npy` |
 /// | `"guess"` | guess | `[guess]` | `guess.npy` |
 /// | `"rhf"` | the chain to the SCF | `[guess]`, `[eri]` (required), `[scf]` | `scf.json`, `orbitals.npy`, `orbital_energies.npy` (an open shell's also `fock.npy`) |
-/// | `"localization"` | the chain to the SCF, and the localization | `[guess]`, `[eri]` (required), `[scf]`, `[localization]` | the SCF's, `localization.json`, `c_local.npy` |
+/// | `"localization"` | the chain to the SCF, and the localization | `[guess]`, `[eri]` (required), `[scf]`, `[localization]` | the SCF's, `localization.json`, `localized_orbitals.npy` |
 /// | `"gradient"` | the chain to the SCF, and the gradient | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]` | the SCF's, `gradient.npy`, `gradient.json` |
 /// | `"hessian"` | the chain to the SCF, the gradient, and the Hessian | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[hessian]` | the gradient's, `hessian.npy`, `hessian.json` |
 ///
@@ -880,12 +881,11 @@ pub struct ScfTable {
     /// MainBus and its steps").
     pub max_fp32_iterations: usize,
     /// Whether the `scf` step reads its files from the run's input
-    /// instead of doing its work. Default false. The step names no files
-    /// yet, so `true` is refused at setup.
+    /// instead of doing its work. Default false.
     pub load: bool,
-    /// Whether the `scf` step writes its files; absent, the step's
-    /// default, true ([`Config::writes`]). Parsed; no step acts on it
-    /// yet.
+    /// Whether the `scf` step writes its files at its end, `scf.json`, `orbitals.npy`, `orbital_energies.npy` and, for an open
+    /// shell, `fock.npy`;
+    /// absent, the step's default, true ([`Config::writes`]).
     pub write: Option<bool>,
     /// Where the table was set, `<file>:<line>`: its own line.
     #[serde(skip)]
@@ -976,12 +976,10 @@ pub struct LocalizationTable {
     /// units of `L`; non-negative. Default 1e-14.
     pub rotation_gain_threshold: f64,
     /// Whether the `localization` step reads its files from the run's input
-    /// instead of doing its work. Default false. The step names no files
-    /// yet, so `true` is refused at setup.
+    /// instead of doing its work. Default false.
     pub load: bool,
-    /// Whether the `localization` step writes its files; absent, the step's
-    /// default, true ([`Config::writes`]). Parsed; no step acts on it
-    /// yet.
+    /// Whether the `localization` step writes its files at its end, `localization.json` and `localized_orbitals.npy`;
+    /// absent, the step's default, true ([`Config::writes`]).
     pub write: Option<bool>,
     /// Where the table was set, `<file>:<line>`: its own line.
     #[serde(skip)]
@@ -1076,12 +1074,10 @@ pub struct GradientTable {
     /// beside their sum. Default false: one fused pass, the sum alone.
     pub terms: bool,
     /// Whether the `gradient` step reads its files from the run's input
-    /// instead of doing its work. Default false. The step names no files
-    /// yet, so `true` is refused at setup.
+    /// instead of doing its work. Default false.
     pub load: bool,
-    /// Whether the `gradient` step writes its files; absent, the step's
-    /// default, true ([`Config::writes`]). Parsed; no step acts on it
-    /// yet.
+    /// Whether the `gradient` step writes its files at its end, `gradient.json` and `gradient.npy`;
+    /// absent, the step's default, true ([`Config::writes`]).
     pub write: Option<bool>,
     /// Where the table was set, `<file>:<line>`: its own line.
     #[serde(skip)]
@@ -1144,12 +1140,10 @@ pub struct HessianTable {
     /// `MaxIterationsExceeded`, naming the step. Default 100.
     pub max_iterations: usize,
     /// Whether the `hessian` step reads its files from the run's input
-    /// instead of doing its work. Default false. The step names no files
-    /// yet, so `true` is refused at setup.
+    /// instead of doing its work. Default false.
     pub load: bool,
-    /// Whether the `hessian` step writes its files; absent, the step's
-    /// default, true ([`Config::writes`]). Parsed; no step acts on it
-    /// yet.
+    /// Whether the `hessian` step writes its files at its end, `hessian.json` and `hessian.npy`;
+    /// absent, the step's default, true ([`Config::writes`]).
     pub write: Option<bool>,
     /// Where the table was set, `<file>:<line>`: its own line.
     #[serde(skip)]
@@ -1224,12 +1218,10 @@ impl HessianTable {
 #[serde(deny_unknown_fields, default)]
 pub struct StepTable {
     /// Whether the step reads its files from the run's input instead of
-    /// doing its work. Default false. Setup refuses `true` on a step that
-    /// names no files yet: every step but `overlap`.
+    /// doing its work. Default false.
     pub load: bool,
-    /// Whether the step writes its files; absent, the step's default
-    /// ([`Config::writes`]). `overlap` writes `overlap.npy` by it; no
-    /// other of these steps names files yet.
+    /// Whether the step writes its files at its end; absent, the step's
+    /// default ([`Config::writes`]).
     pub write: Option<bool>,
 }
 

@@ -52,18 +52,16 @@ scratch and the locks its `run` takes, and reads only what setup filled
 (`StepStreams`) and its scratch (`Lease`), and no `Budget` and no bus.
 
 **A step has a name, an optional table under that name, and its files;
-it runs or it loads.** This refines the sentence above, and none of it is
-built yet ([`step_files.md`](step_files.md), "The idea", "Where each part
-is built"). The table is named as the step is, the name stdout and
+it runs or it loads.** This refines the sentence above
+([`step_files.md`](step_files.md), "The idea"). The table is named as the step is, the name stdout and
 `timing.json` print, and none is required. A step's fixed set of files
 determines its `Output`: on `load` its `run` reads them from the run's
 `input` directory and fills the same buffers its work fills, skipping the
 work; on `write` it writes them into `output` at its own end. Either way
 it finishes with its `Output` filled for every reader and the files it
 writes complete. Every step implements both, the trait holding it, and
-neither changes its `mem_budget` or the plan. Today a step is as the
-sentence above has it for the overlap and the guess, and the other
-steps' issues bring it to theirs.
+neither changes the plan, nor its `mem_budget` but the ERI's, whose host
+slab is whole with `[eri] write` or `load` ("The EriManager").
 
 **The declaration is the edge.** A step names the steps it reads as a
 tuple, `Step::Reads`. The builder makes the DAG's edges from those tuples
@@ -159,7 +157,8 @@ stays in its module's crate.
   out of range, or `[gradient]` beside an open shell, is
   refused naming the key, the file and the table's line. The
   `free-breakfast` binary is `fb-steps`' own: a config through `run`, its
-  products written by `Run::write`, its `main` the one boundary
+  record written by `Run::write` and each step's files by the step, its
+  `main` the one boundary
   ([`diagnostics.md`](diagnostics.md), "The one boundary"). Its command
   line is the config's path and `--budget-only`, a mode of invocation (a
   dry budget: no buffer allocated, nothing run and nothing written to disk,
@@ -413,7 +412,12 @@ beside the code, on the items' rustdoc pages, each with its figures
   from the host, gives their pages back, all of
   B's when every GPU holds its whole share ([`memory.md`](memory.md),
   "Heap given back"). Either is the plan's decision, printed in the
-  budget table, and a replay builds into the same slab. No step
+  budget table, and a replay builds into the same slab. With `[eri]
+  write` or `load`, B on disk, neither happens: the slab is whole on any
+  GPU count, charged all of B, the build lands every GPU's own columns on
+  the host too, and nothing is given back, so `b.npy` is written from the
+  slab as it is and a load reads it there ([`step_files.md`](step_files.md),
+  "B's layout"). No step
   reads the host B after a pass. `eri` builds it a batch of pair columns at a
   time, each GPU its own contiguous columns of every row; a J/K pass
   contracts it a batch of rows at a time, each GPU its own fixed share.

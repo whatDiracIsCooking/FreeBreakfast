@@ -1,6 +1,7 @@
 //! `free-breakfast <config.toml>`: read the config, run it through the
 //! steps ([`fb_steps::run`]: setup, budget mode, execute mode), and write
-//! the run's record and products ([`fb_steps::Run::write`]), then print what
+//! the run's record ([`fb_steps::Run::write`]; each step writes its own
+//! files at its end), then print what
 //! each step says ([`fb_steps::Run::report`]). `calculation`
 //! picks the steps and the products ([`fb_steps::Calculation`]). `main` is
 //! the one place an error is logged, and the process exits with its kind's

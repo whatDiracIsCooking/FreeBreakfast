@@ -71,6 +71,10 @@ step's first `run` takes it (`Lease::heap`), as it takes its remainder.
   other GPUs build, which land on the host, so the slab is made whole
   and the fill, once it has uploaded those columns, gives the resident
   rows' pages back ("Heap given back").
+- **Not with B on disk.** With `[eri] write` or `load` the slab is
+  declared whole with `Budget::heap` on any GPU count, so `b.npy` is
+  written from it and a load reads it there
+  ([`step_files.md`](step_files.md), "B's layout").
 - **Only the step's own rows.** The rows are a slab's first, and a unit
   of the step's claims is one of them; a step whose rows are elsewhere
   in a slab declares it with `Budget::heap`.
@@ -100,7 +104,9 @@ host's memory between the builds is not the calculation's.
   GPUs' columns of them until then, the fill that uploads those columns
   gives each back, never part of a row before it (on one, the host never
   holds them: "Heap past the placed rows"). The pages wholly inside the runs go, and the
-  streamed rows, read on every pass, stay.
+  streamed rows, read on every pass, stay. With `[eri] write` or `load`
+  nothing is given back: the slab stays whole, B's bytes on disk
+  ([`step_files.md`](step_files.md), "B's layout").
 - **The sum and the cap are the build's peak.** Bytes given back stay in
   the step's heap cell, in the heap's total and against the host cap:
   the build holds them, so no plan is accepted because they go, and none

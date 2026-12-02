@@ -2,19 +2,8 @@
 
 This page is the design of record for a step's files: what each step
 writes, how a later run loads a step from them instead of running it, and
-the config keys that ask for either. It is built by the milestone "Disk
-outputs and loadable steps", one issue per part ("Where each part is
-built", below, says which are built). **Built:** the top-level `input`
-and `output`, the fresh output directory and setup's refusals of it,
-`--budget-only` writing nothing, the run's record, and a table per step
-holding `load` and `write` with their defaults. **Not built:** everything
-else, from a step's files to its load: the tables are parsed, and no step
-acts on `load` or `write` yet. Until the rest lands, a step's products are
-written as [`design.md`](design.md), "What it writes", says, and that
-section is the current state ("Today, and the C++ tree", below). Each
-rule this page states has a row in [`rules.md`](rules.md), "A step's
-files", naming its check, or marked **unenforced** (not built) and naming
-the issue that builds it.
+the config keys that ask for either. Each rule it states has a row in
+[`rules.md`](rules.md), "A step's files", naming its check.
 
 ## The idea
 
@@ -45,18 +34,14 @@ results write, the rest do not.
 
 - **Every step may have a table, named as the step is**: the name stdout
   and `timing.json` print. None is required: a config that spells no step
-  table runs as today. `[scf]`, `[eri]`, `[guess]`, `[localization]`,
-  `[gradient]` and `[hessian]` already are such tables; `[overlap]`,
-  `[core_hamiltonian]`, `[orthogonalizer]`, `[metric]`,
+  table runs with every step at its defaults. `[scf]`, `[eri]`, `[guess]`,
+  `[localization]`, `[gradient]` and `[hessian]` hold the step's options
+  too; `[overlap]`, `[core_hamiltonian]`, `[orthogonalizer]`, `[metric]`,
   `[one_electron_gradient]`, `[df_gradient]`, `[one_electron_hessian]`,
-  `[df_hessian]` and `[hessian_response]` are new.
-- **Only `load` and `write` go in the new tables.** A step's own options
-  (the orthogonalizer's eigenvalue floor, say) can move into its table
-  later, one at a time.
-- **A table for a step the calculation does not plan is a config error**,
-  as now: `calculation = "overlap"` with an `[eri]` table is already
-  refused. Each new table joins the list of the calculations that plan its
-  step, and a spelled table plans nothing by being present.
+  `[df_hessian]` and `[hessian_response]` hold `load` and `write` alone.
+- **A table for a step the calculation does not plan is a config error**:
+  `calculation = "overlap"` with an `[eri]` table is refused. A spelled
+  table plans nothing by being present.
 - **`input` and `output` must differ.** Setup refuses the same directory,
   so no file that is read is ever replaced.
 - **An existing `output` is refused** at setup. A run always writes into a
@@ -99,7 +84,7 @@ type = "orbitals"        # reads run1/orbitals.npy
 
 - **`write` defaults to true for the steps with results**: `scf`,
   `localization`, `gradient` and `hessian`; and for the step `calculation`
-  names, so `calculation = "overlap"` still writes `overlap.npy`. It is
+  names, so `calculation = "overlap"` writes `overlap.npy`. It is
   what other programs keep (PySCF's chkfile, ORCA's `.gbw`).
 - **It defaults to false for every other step**, B's among them. Each is
   turned on in its own table; no key turns on several.
@@ -124,24 +109,30 @@ holds (`orbitals.npy`), not for the code's symbol; scalars and reports in
 `<step>.json`. The same set is what the step writes and what a load reads.
 Names are fixed by the step, which is why a load needs no path.
 
-| Step | Files | Writes by default | Notes |
-|---|---|---|---|
-| `overlap` | `overlap.npy` | no | S, square `n_ao × n_ao` |
-| `core_hamiltonian` | `core_hamiltonian.npy` | no | H, which is what the `Output` holds. T and V are not written separately |
-| `guess` | `guess.npy` | no | Renamed from `d.npy` |
-| `orthogonalizer` | `orthogonalizer.npy` | no | X. It lives on gpu0 alone, so it is downloaded when the step writes |
-| `metric` | `metric.npy` | no | (P\|Q). One file; a load uploads it to every GPU |
-| `eri` | `b.npy` | no | Layout below ("B's layout"). B is the fitted tensor's name in the literature, the one symbol among the names. With `write` or `load` the host slab is whole, which changes the budget ("B's layout") |
-| `scf` | `scf.json`, `orbitals.npy`, `orbital_energies.npy`; an open shell also `fock.npy` | yes | C, `n_ao × n_ao`, was `c.npy`; ε, `n_ao`, moved out of `scf.json`. `scf.json` holds `energy`, `residual`, `iterations`, `converged`, `fp32_iterations`, `guess_rank`, `n_alpha` and `n_beta`, all of which a load reads. The density is not written (`d.npy` is gone): a load rebuilds it from C. The open shell's effective Fock matrix, `n_ao × n_ao`, cannot be rebuilt without a J/K pass, so it is a file |
-| `localization` | `localization.json`, `localized_orbitals.npy` | yes | `C_local`, `n_ao × n_alpha`, was `c_local.npy`. `localization.json` holds `mode` and `exponent`, a report's, and `functional_before`, `functional_after` and `sweeps`, which a load reads |
-| `one_electron_gradient` | `kinetic_gradient.npy`, `potential_gradient.npy`, `overlap_gradient.npy`, `nuclear_repulsion_gradient.npy` | no | The four terms, each `n_atom × 3` in C order, the atoms by the axes as the `Output` holds them |
-| `df_gradient` | `df_gradient.json`, `three_center_gradient.npy`, `metric_weight.npy`, `fitted_pairs.npy` | no | The pass's three-center term, `n_atom × 3`; the metric weight W, `n_aux × n_aux`; the fitted occupied pairs, `n_aux × n_occ × n_occ`, which the Hessian reads. `df_gradient.json` holds `aux_batch_width`, which a load reads. Under `[gradient] terms` the pass holds Coulomb's first two alone, so a write beside the key is refused at setup (a later load would read them as the fused ones), and a load beside it too: exchange's are in no file |
-| `gradient` | `gradient.json`, `gradient.npy` | yes | As today, `gradient.npy` now in C order (the same array). A load reads `residual` from `gradient.json`; `sum_over_atoms`, `max_abs`, `rms` and `terms` are a report's. A load beside `[gradient] terms` is refused |
-| `one_electron_hessian` | `kinetic_hessian.npy`, `potential_hessian.npy`, `overlap_hessian.npy`, `nuclear_repulsion_hessian.npy` | no | The four terms, each `3 n_atom × 3 n_atom` in C order, element `(x, y)` at `x 3 n_atom + y` as the `Output` holds it |
-| `df_hessian` | `three_center_hessian.npy`, `coulomb_cross_hessian.npy`, `exchange_cross_hessian.npy` | no | The explicit pass's three-center term and the two cross terms, each `3 n_atom × 3 n_atom` in C order. Under `[hessian] terms` the three-center term is Coulomb's alone, exchange's apart, so a write beside the key is refused at setup (a later load would read it as the fused one), and a load beside it too |
-| `hessian` | `hessian.json`, `hessian.npy` | yes | As today. A load reads `asymmetry`, `sum_rule` and `gradient_max_abs` from `hessian.json`; `cphf`, `frequencies` and `terms` are a report's: a loaded step takes the CPHF's record from `hessian_response`, which still runs, and runs the harmonic analysis again on the total it read. A load beside `[hessian] terms` is refused |
-| `hessian_response` | `hessian_response.json`, `response_hessian.npy`, `orbital_response.npy`, `cphf_residuals.npy`, `cphf_right_hand_side.npy`, `overlap_derivative_mo.npy`, `fock_derivative_mo.npy`, `overlap_density_two_electron_mo.npy` | no | Each in C order with the coordinate `x = 3 A + k` slowest, as the `Output` holds it: the response part, `3 n_atom × 3 n_atom`; the CPHF's solutions U and its right-hand side B, each `3 n_atom × n_occ × n_vir`; each column's residual, `3 n_atom`; the MO stacks `C_pᵀ X C_o` of S^x, F^(x) and G(D_S^x), each `3 n_atom × n_occ × n_ao`. `hessian_response.json` holds `sweeps` and `passes`, which a load reads and the Hessian reports. The batch width and the J/K weights are rebuilt. No option changes what the files hold beyond a stale config's load, so nothing is refused beside one |
+| Step | Files | Writes by default | `.npy` order | Notes |
+|---|---|---|---|---|
+| `overlap` | `overlap.npy` | no | Fortran | S, square `n_ao × n_ao` |
+| `core_hamiltonian` | `core_hamiltonian.npy` | no | Fortran | H, which is what the `Output` holds. T and V are not written separately |
+| `guess` | `guess.npy` | no | Fortran | D, the guess's density, square `n_ao × n_ao` |
+| `orthogonalizer` | `orthogonalizer.npy` | no | Fortran | X. It lives on gpu0 alone, so it is downloaded when the step writes |
+| `metric` | `metric.npy` | no | Fortran | (P\|Q). One file; a load uploads it to every GPU |
+| `eri` | `b.npy` | no | C | Layout below ("B's layout"). B is the fitted tensor's name in the literature, the one symbol among the names. With `write` or `load` the host slab is whole, which changes the budget ("B's layout") |
+| `scf` | `scf.json`, `orbitals.npy`, `orbital_energies.npy`; an open shell also `fock.npy` | yes | Fortran | C, `n_ao × n_ao`; ε, `n_ao`. `scf.json` holds `energy`, `residual`, `iterations`, `converged`, `fp32_iterations`, `guess_rank`, `n_alpha` and `n_beta`, all of which a load reads. The density is not written: a load rebuilds it from C. The open shell's effective Fock matrix, `n_ao × n_ao`, cannot be rebuilt without a J/K pass, so it is a file |
+| `localization` | `localization.json`, `localized_orbitals.npy` | yes | Fortran | `C_local`, `n_ao × n_alpha`. `localization.json` holds `mode` and `exponent`, a report's, and `functional_before`, `functional_after` and `sweeps`, which a load reads |
+| `one_electron_gradient` | `kinetic_gradient.npy`, `potential_gradient.npy`, `overlap_gradient.npy`, `nuclear_repulsion_gradient.npy` | no | C | The four terms, each `n_atom × 3` in C order, the atoms by the axes as the `Output` holds them |
+| `df_gradient` | `df_gradient.json`, `three_center_gradient.npy`, `metric_weight.npy`, `fitted_pairs.npy` | no | C (`three_center_gradient.npy`); Fortran (`metric_weight.npy`, `fitted_pairs.npy`) | The pass's three-center term, `n_atom × 3`; the metric weight W, `n_aux × n_aux`; the fitted occupied pairs, `n_aux × n_occ × n_occ`, which the Hessian reads. `df_gradient.json` holds `aux_batch_width`, which a load reads. Under `[gradient] terms` the pass holds Coulomb's first two alone, so a write beside the key is refused at setup (a later load would read them as the fused ones), and a load beside it too: exchange's are in no file |
+| `gradient` | `gradient.json`, `gradient.npy` | yes | C | `gradient.npy` is `n_atom × 3`. A load reads `residual` from `gradient.json`; `sum_over_atoms`, `max_abs`, `rms` and `terms` are a report's. A load beside `[gradient] terms` is refused |
+| `one_electron_hessian` | `kinetic_hessian.npy`, `potential_hessian.npy`, `overlap_hessian.npy`, `nuclear_repulsion_hessian.npy` | no | C | The four terms, each `3 n_atom × 3 n_atom` in C order, element `(x, y)` at `x 3 n_atom + y` as the `Output` holds it |
+| `df_hessian` | `three_center_hessian.npy`, `coulomb_cross_hessian.npy`, `exchange_cross_hessian.npy` | no | C | The explicit pass's three-center term and the two cross terms, each `3 n_atom × 3 n_atom` in C order. Under `[hessian] terms` the three-center term is Coulomb's alone, exchange's apart, so a write beside the key is refused at setup (a later load would read it as the fused one), and a load beside it too |
+| `hessian` | `hessian.json`, `hessian.npy` | yes | Fortran (symmetric, so its rows' order too) | `hessian.npy` is `3 n_atom × 3 n_atom`. A load reads `asymmetry`, `sum_rule` and `gradient_max_abs` from `hessian.json`; `cphf`, `frequencies` and `terms` are a report's: a loaded step takes the CPHF's record from `hessian_response`, which still runs, and runs the harmonic analysis again on the total it read. A load beside `[hessian] terms` is refused |
+| `hessian_response` | `hessian_response.json`, `response_hessian.npy`, `orbital_response.npy`, `cphf_residuals.npy`, `cphf_right_hand_side.npy`, `overlap_derivative_mo.npy`, `fock_derivative_mo.npy`, `overlap_density_two_electron_mo.npy` | no | C | Each in C order with the coordinate `x = 3 A + k` slowest, as the `Output` holds it: the response part, `3 n_atom × 3 n_atom`; the CPHF's solutions U and its right-hand side B, each `3 n_atom × n_occ × n_vir`; each column's residual, `3 n_atom`; the MO stacks `C_pᵀ X C_o` of S^x, F^(x) and G(D_S^x), each `3 n_atom × n_occ × n_ao`. `hessian_response.json` holds `sweeps` and `passes`, which a load reads and the Hessian reports. The batch width and the J/K weights are rebuilt. No option changes what the files hold beyond a stale config's load, so nothing is refused beside one |
 
+- **Each `.npy` is in the order its `Output` holds it**, the table's
+  column: Fortran order, written by `fb_io::npy::write_npy`, for the
+  matrices the linear algebra holds column-major; C order, by
+  `write_npy_c`, for B and for the gradient's and Hessian's terms, whose
+  `Output`s hold them row by row. The header says which, so a reader such
+  as `numpy.load` gets the array either way.
 - **A load reads from the JSON only the fields its `Output` holds**;
   doubles are written in shortest round-trip form, so they come back
   exact. Report-only fields (`terms`, `cphf`, `frequencies`) stay in the
@@ -170,13 +161,13 @@ also lands those columns on the host, and nothing is given back, so B is
 written from the slab as it is and a load reads it there. That is the
 ERI's exception to a load's budget being a running step's: a plan with
 either key charges the host all of B (both precisions with the fp32
-copy), one with neither only what it holds today. The write and the load
+copy), one with neither only what it holds without them. The write and the load
 budget alike.
 
 ## Writing
 
 - **At the end of each step, blocking it.** A finished step means the
-  files it writes are complete. Writes no longer wait for the end of the
+  files it writes are complete. Writes do not wait for the end of the
   run, and survive a later step's failure.
 - **Each file is written under a temporary name, then renamed**, so a name
   never points at a half-written file. A step killed between two of its
@@ -197,8 +188,8 @@ budget alike.
 
 - **All or nothing.** A loading step needs every one of its files, or
   setup refuses.
-- **`run` does the load**, filling the same buffers the work fills, as
-  the guess's `from` already does. No wrapper change.
+- **`run` does the load**, filling the same buffers the work fills. No
+  wrapper change.
 - **A loaded `Output` equals the one that ran, field for field.** The one
   exception is a step's timing meter, which is zero: it measures this
   execution.
@@ -214,9 +205,8 @@ budget alike.
   screen again at the current threshold.
 - **A loaded SCF is a converged one.** An SCF that does not converge is an
   error, so its step never finishes and writes nothing.
-- **First execute only.** When a plan is executed again, a loading step
-  runs. The binary executes once today, so this only fixes the meaning for
-  later.
+- **First execute only.** When a plan is executed again (`Run::replay`),
+  a loading step runs. The binary executes once.
 - **`mem_budget` does not change.** A loading step is budgeted as if it
   ran, so the plan can always run it on a later execute. The ERI is the
   one exception: with `load` (or `write`) its host slab is whole ("B's
@@ -246,7 +236,7 @@ guess.
 - The first three are ways the guess *runs*; the fourth is its load, the
   same as every step's. `load = true` beside a spelled `type` is refused.
 - The first two are not a user choice: how the basis was resolved picks
-  between them, as now.
+  between them.
 - **`orbitals` seeds an SCF from an earlier run's**: a tighter
   convergence, a changed option, a nearby geometry. It is the one place a
   step reads another step's file.
@@ -265,11 +255,8 @@ guess.
   through the spinless hand-over, the same as from SAD, and takes 2 from
   C, measured in one process (#2264; water's closed shell 2 either way).
   The SAD path, a loaded guess and the closed shell are unchanged.
-- **`[guess] from = "<path>"` goes away.** The configs and tests that use
-  it change (`examples/rhf.toml`, `examples/guess.toml`,
-  `steps/tests/examples.rs`, `steps/tests/steps_host.rs`,
-  `steps/tests/guess_device.rs`); an external density must be named
-  `guess.npy`.
+- **There is no `from` key**: an external density is loaded as
+  `guess.npy`, and `from` is refused as any unknown key is.
 
 ## The round-trip tests
 
@@ -290,27 +277,30 @@ step's `write` on ([`testing.md`](testing.md), "The steps' tests"):
 5. **Check the refusals:** a missing file and a wrong shape are each a
    config error at setup, not a panic.
 
-Two more cases. A chain: a run that loads the SCF writes the SCF's files,
-and a third run loads from it. And the orbitals guess: an SCF seeded from
-a converged run's `orbitals.npy` reaches the same energy in a few
-iterations.
+Two more cases. A chain, one run of three plans
+(`steps/tests/write_device.rs`): a run writes the SCF, a second loads it
+and writes the SCF's files, and a third loads from the second; the
+third's SCF `Output` is the first's, bitwise where read from a file. And
+the orbitals guess: an SCF seeded from a converged run's `orbitals.npy`
+reaches the same energy in a few iterations.
 
 ## Rules that change
 
-- **New: every step implements load and names its files.** The trait
-  holds it, so a step without them does not compile.
-- **`steps/src/write.rs` says no step's `run` allocates or waits on the
-  disk** for its products, and [`design.md`](design.md), "What it
-  writes", states the same rule. Step-end writes and loads end that; the
-  rule, its statements and `steps/src/write.rs`'s module doc change with
-  the close-out, and until then it stands.
-- **`steps/tests/write_device.rs` pins today's writing**, every product
-  written by `Run::write` after execute mode, and is reworked with the
-  close-out. `steps/tests/write_host.rs` holds the output directory with
-  no device: the keys, setup's refusals, and no directory from a failed
-  setup or a dry budget.
-- **`host_copy` exists only for the calculation that writes a product.**
-  Its condition becomes "the step writes".
+What this design changed in the rules before it.
+
+- **Every step implements load and names its files.** The `Files` trait
+  has no default and `plan` adds only a step that implements it, so a
+  step without them does not compile; its load is its `run`.
+- **A step's `run` writes its files at its end and may read them from
+  disk.** The rule that no step's `run` allocates or waits on the disk
+  for its products is retired: `Run::write` writes the run's record
+  alone, `timing.json`.
+- **`host_copy` exists for a step that writes its files or loads them**
+  (a load reads into the copy), no longer for the calculation alone.
+  `steps/tests/write_device.rs` holds the record and the chain;
+  `steps/tests/write_host.rs` holds the output directory with no device:
+  the keys, setup's refusals, and no directory from a failed setup or a
+  dry budget.
 
 ## Postponed
 
@@ -333,42 +323,10 @@ iterations.
 - **UHF and correlated methods**: the same mechanism is meant to extend to
   them; none is designed here.
 
-## Today, and the C++ tree
+## The C++ tree
 
-- **Today in Rust**: `output` is made once budget mode is done, before
-  execute mode, with `budget.txt` and the config's and the xyz file's
-  copies; `Run::write` then writes `timing.json` and every product after
-  execute, from host copies, so a run that fails in execute keeps the
-  record's first part and no product. `overlap.npy` and the guess's
-  `d.npy` exist only when `calculation` is that step alone. Every step's
-  table takes `load` and `write`, and `Config::loads` and `Config::writes`
-  answer for a step, but no step acts on them. The only load is `[guess]
-  from`, a closed-shell density. Budget mode allocates each step's
-  `Output`, and a read of a step that was never planned panics.
-- **The C++ tree** (`cpp-final:src/pipeline/step`): `LoadableStep`, a
-  static `load(path, View<...>)` returning the step's product;
-  `[table] from = "..."` with no other key beside it; the pipeline planned
-  a loaded step by `load`'s inputs, so its upstream dropped out. Three
-  steps had it: xyz, guess and hessian.
-
-## Where each part is built
-
-One issue per part, each flipping its rows of
-[`rules.md`](rules.md), "A step's files", to the check it ships:
-
-| Issue | Part | Built |
-|---|---|---|
-| #2237 | `input` and `output`, a fresh output directory, `--budget-only` writing nothing, the run's record | yes |
-| #2238 | An optional table per step, with `load` and `write` and their defaults | yes |
-| #2239 | The mechanism: a step's files and its load on the step trait (defaulting to none), step-end writing, setup's refusals, ran or loaded in stdout and `timing.json`, `host_copy`'s condition, the round-trip helper; `overlap` the first step | no |
-| #2240 | `core_hamiltonian` | yes |
-| #2241 | `guess`: `guess.npy`, and `[guess] from` removed | yes |
-| #2242 | `orthogonalizer` and `metric` | yes |
-| #2243 | `eri`: `b.npy` | yes |
-| #2244 | `scf`: the renamed files, `guess_rank`, the open shell's `fock.npy` | no |
-| #2245 | `localization` | no |
-| #2246 | `one_electron_gradient`, `df_gradient` and `gradient` | yes |
-| #2247 | `one_electron_hessian`, `df_hessian` and `hessian` | yes |
-| #2248 | `hessian_response` | yes |
-| #2249 | `[guess] type = "orbitals"` | yes |
-| #2250 | The close-out: the trait's defaults removed, `Run::write` the run's record alone, the chain test, the rule that no `run` waits on the disk replaced, and this page read against what was built | no |
+`cpp-final:src/pipeline/step` had `LoadableStep`, a static `load(path,
+View<...>)` returning the step's product; `[table] from = "..."` with no
+other key beside it; the pipeline planned a loaded step by `load`'s
+inputs, so its upstream dropped out. Three steps had it: xyz, guess and
+hessian.
