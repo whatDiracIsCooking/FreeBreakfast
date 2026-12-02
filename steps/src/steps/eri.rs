@@ -402,6 +402,11 @@ pub(crate) mod tests {
 
     /// [`jk_at`] with `eri`, `[eri]`'s keys past the aux basis.
     fn jk_of(devices: &str, eri: &str) -> (Vec<Vec<f64>>, Vec<usize>, usize, usize, usize) {
+        let element = if eri.contains("fp32_copy = true") {
+            12
+        } else {
+            8
+        };
         let _turn = CONTROL
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -428,6 +433,25 @@ pub(crate) mod tests {
             eri.n_aux(),
             eri.batches(),
         );
+        // The fill uploaded each GPU's resident rows but for its own
+        // columns, which its build placed on it: its upload bytes fell by
+        // its columns' share. On one GPU, or with no row resident, nothing
+        // was filled.
+        let (resident, n_col) = (eri.resident_rows(), eri.n_col());
+        let filled = eri.filled();
+        if resident.len() == 1 || resident.iter().all(|&rows| rows == 0) {
+            assert!(filled.is_empty(), "nothing filled: {filled:?}");
+        } else {
+            assert_eq!(filled.len(), resident.len(), "every GPU filled");
+            for ((bytes, own), &rows) in filled.iter().zip(resident) {
+                println!(
+                    "water on {devices}: {rows} resident rows, columns {own:?} of {n_col} its \
+                     own, {bytes} bytes filled"
+                );
+                assert!(!own.is_empty() && own.len() < n_col, "{own:?} of {n_col}");
+                assert_eq!(*bytes, element * rows * (n_col - own.len()), "{own:?}");
+            }
+        }
         let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
         let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
         let budget = ledger.budget("test");

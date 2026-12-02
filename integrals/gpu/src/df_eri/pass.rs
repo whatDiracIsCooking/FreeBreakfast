@@ -163,12 +163,10 @@ impl Element for f32 {
 /// against the shared right one) into its fragment of each sum, weighed
 /// by `weights`, each sum's `(j, k)`: each density in turn on one aux
 /// batch's squares, which are uploaded and gathered once for all of them.
-/// The share's first `resident.0` rows are the GPU's resident ones,
-/// batched apart from the rest: gathered where they lie, and uploaded
-/// there first when `resident.1`, the first pass since B was built, in
-/// both precisions when `b`'s second, B's fp32 copy, is given
-/// (`[eri] fp32_copy`), whichever `T` reads. The streamed rows are `T`'s:
-/// B's, or its fp32 copy's. gpu0
+/// The share's first `resident` rows are the GPU's resident ones, whole
+/// on it (the build placed them, or the fill, `EriManager::fill`),
+/// batched apart from the rest and gathered where they lie. The streamed
+/// rows are `T`'s: B's, or its fp32 copy's (`[eri] fp32_copy`). gpu0
 /// reads the caller's matrices (`here`), every other GPU its copies; an
 /// fp32 pass casts them to `f32` on the GPU's stream first. The
 /// uploads and gathers go on the manager's streams, one per
@@ -184,7 +182,7 @@ pub(crate) fn gpu_pass<T: Element>(
     basis: &BasisSet,
     (b, b32): (&[f64], Option<&[f32]>),
     share: Range<usize>,
-    resident: (usize, bool),
+    resident: usize,
     width: usize,
     gpu: &mut GpuResources,
     st: &mut GpuState,
@@ -295,9 +293,8 @@ pub(crate) fn gpu_pass<T: Element>(
             (Some(t), Some(p))
         })
         .collect();
-    let (resident_rows, fill) = resident;
     // The resident rows' batches, then the rest's.
-    let cut = share.start + resident_rows;
+    let cut = share.start + resident;
     let batches = (share.start..cut)
         .step_by(width.max(1))
         .map(|first| (first, cut))
@@ -309,11 +306,7 @@ pub(crate) fn gpu_pass<T: Element>(
     let ring = &st.ring;
     let on_device = &mut st.resident;
     let on_device32 = &mut st.resident32;
-    let pinned = &mut st.pinned;
     let mine = T::host(b, b32);
-    // The bytes of a buffer's pinned rows: what one upload of a fill
-    // carries, in either precision.
-    let home_bytes = width * n_col * size_of::<T>();
     rotate(
         depth,
         batches,
@@ -347,42 +340,9 @@ pub(crate) fn gpu_pass<T: Element>(
             let at = n_col * (first - share.start);
             let is_resident = first < cut;
             let (staging, squares) = &mut buffers[s];
-            // A resident batch's rows make no upload but in the pass that
-            // fills them.
-            let packed = if is_resident && !fill {
+            // A resident batch's rows make no upload.
+            let packed = if is_resident {
                 None
-            } else if let (true, Some(b32)) = (is_resident, b32) {
-                // Filling the resident rows in both precisions, f64 then
-                // f32, whichever this pass reads: the buffer's pinned
-                // bytes carry the rows up a run at a time (an fp32 pass's
-                // hold half its batch's f64 rows), each upload run before
-                // the bytes are written again, and come home.
-                drop(homes[s].1.take().expect("the buffer's rows are home"));
-                let h = l.h_packed[s];
-                for run in (0..len).step_by(home_bytes / 8) {
-                    let run = run..len.min(run + home_bytes / 8);
-                    let mut rows = pinned.tenant(&l.p.span::<f64>(h, run.len()));
-                    rows.copy_from_slice(&b[n_col * first + run.start..][..run.len()]);
-                    let dst = &mut part_mut(on_device, at + run.start, run.len());
-                    drop(ring_wait!(up.upload(dst, rows)?)?);
-                }
-                for run in (0..len).step_by(home_bytes / 4) {
-                    let run = run..len.min(run + home_bytes / 4);
-                    let mut rows = pinned.tenant(&l.p.span::<f32>(h, run.len()));
-                    rows.copy_from_slice(&b32[n_col * first + run.start..][..run.len()]);
-                    let dst = &mut part_mut(on_device32, at + run.start, run.len());
-                    drop(ring_wait!(up.upload(dst, rows)?)?);
-                }
-                homes[s].1 = Some(pinned.tenant(&l.p.span::<T>(h, width * n_col)));
-                None
-            } else if is_resident {
-                // Filling B's resident rows, with no copy beside them: the
-                // upload goes into their place, in flight as a streamed
-                // batch's does.
-                let mut packed = homes[s].1.take().expect("the buffer's rows are home");
-                packed[..len].copy_from_slice(&mine[n_col * first..][..len]);
-                let dst = T::resident(on_device, on_device32);
-                Some(up.upload(&mut part_mut(dst, at, len), packed)?)
             } else {
                 let mut packed = homes[s].1.take().expect("the buffer's rows are home");
                 packed[..len].copy_from_slice(&mine[n_col * first..][..len]);

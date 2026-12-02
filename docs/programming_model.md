@@ -384,7 +384,8 @@ beside the code, on the items' rustdoc pages, each with its figures
   places the resident rows on the device, and the host never holds or
   touches them, its slab charged past them by the budget's final node
   ([`memory.md`](memory.md), "Heap past the placed rows"); on several
-  the pass that fills them from the host gives their pages back, all of
+  the fill, which uploads each GPU's resident rows but its own columns
+  from the host, gives their pages back, all of
   B's when every GPU holds its whole share ([`memory.md`](memory.md),
   "Heap given back"). Either is the plan's decision, printed in the
   budget table, and a replay builds into the same slab. No step
@@ -403,12 +404,15 @@ beside the code, on the items' rustdoc pages, each with its figures
   table's `remainder` row ([`memory.md`](memory.md), "The final node").
   What they take, later steps on that GPU do not get. A pass gathers a
   resident batch where it lies, with no host copy and no upload, and
-  streams the rest through its ring. On one GPU the build places the
-  resident rows on the device as it fits each batch, so they never
-  cross the bus; on several, where a GPU's rows span columns the others
-  built, the first pass after a build fills them as it streams them, so
-  a rebuilt B (a replay) is uploaded again and the copy costs no pass of
-  its own. Which rows are
+  streams the rest through its ring. The build places each GPU's own
+  columns of its resident rows on the device as it fits each batch, so
+  those never cross the bus, and on one GPU that is the whole of them.
+  On several, where a GPU's rows span columns the others built, the
+  first reader of the resident rows after a build (a J/K pass, a
+  gradient pass or a J/K derivative) fills the others' columns first,
+  a run of each row before the GPU's own and one after, from the host
+  through the GPU's pinned staging, with no peer copy, so a rebuilt B
+  (a replay) is uploaded again, all but each GPU's own columns. Which rows are
   resident moves J and K only through where the aux batches are cut,
   rounding of the aux sum's order.
 - **The build is Schwarz-screened.** `[eri] schwarz_threshold`, 1e-12 by
@@ -668,7 +672,7 @@ documents.
 | **J/K pass** | One sweep over all of B building J and K for a set of densities |
 | **`EriManager`** | `eri`'s `Output`: B, the metric's factor, and per GPU the ERI buffer, its streams and their events. Reached by its readers under its lock |
 | **ERI buffer** | One device buffer per GPU within `[eri] mem_per_gpu`, owned by the `EriManager`: the build's ring of pair batches, then a pass's gather tables, a copy of each density's matrix, one matrix a sum, one aux batch's work and the pass's ring of aux batches |
-| **resident rows** | The rows of B a GPU keeps in device memory between passes: the first of its share, placed by the build on one GPU and filled by the first pass after a build on several. With `[eri] mem_per_gpu` set, as many as it leaves beside the ERI buffer; unset, the ledger's remainder, as many as the GPU's device cap leaves once every step is budgeted ([`memory.md`](memory.md), "The final node"). The rest are streamed |
+| **resident rows** | The rows of B a GPU keeps in device memory between passes: the first of its share, each GPU's own columns of them placed by the build, and on several GPUs the other GPUs' columns filled from the host by the first reader after a build. With `[eri] mem_per_gpu` set, as many as it leaves beside the ERI buffer; unset, the ledger's remainder, as many as the GPU's device cap leaves once every step is budgeted ([`memory.md`](memory.md), "The final node"). The rest are streamed |
 | **ring** | The buffers of the batches in flight: two by default (`[eri] ring`), one filling while the other is used. The build has one, of pair batches; a J/K pass has one, of aux batches |
 | **staging buffer** | One pinned buffer that B passes through between a GPU and the host: a fitted pair batch on its way down, of at most 64 MiB, or an aux batch of B's rows on its way up, of at most 128 MiB. One per ring buffer |
 | **records** | Per-primitive input data a kernel reads: centre, exponent, weighted coefficient |

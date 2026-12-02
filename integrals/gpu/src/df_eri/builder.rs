@@ -8,6 +8,8 @@
 //! cells and kernels, `fit` the fit, then the download, landed when the
 //! buffer comes round); then the gather weights and the factor's flag.
 
+use std::ops::Range;
+
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{
@@ -47,9 +49,9 @@ struct Records<'a> {
 
 /// One GPU's part of the build: its records, its screen, its factor, its
 /// pair batches through the ring into its columns of B, and of B's fp32
-/// copy when `rows` has its rows, the first `filled` rows of each placed
-/// among the GPU's resident rows on the device and the rest on the host,
-/// and the gather weights a J/K pass reads. Returns the shell pairs the
+/// copy when `rows` has its rows, the rows `placed` of each (the GPU's
+/// resident rows) placed among them on the device and the rest on the
+/// host, and the gather weights a J/K pass reads. Returns the shell pairs the
 /// screen dropped, of all of them.
 #[allow(
     clippy::too_many_arguments,
@@ -68,7 +70,12 @@ pub(crate) fn gpu_build(
     scratch: &Lease<'_>,
     (width, depth): (usize, usize),
     mine: &[Batch],
-    rows: (Vec<&mut [f64]>, Option<Vec<&mut [f32]>>, usize, usize),
+    rows: (
+        Vec<&mut [f64]>,
+        Option<Vec<&mut [f32]>>,
+        usize,
+        Range<usize>,
+    ),
 ) -> Result<usize> {
     let g = streams.gpu();
     let mut sl = scratch_layout(d);
@@ -235,14 +242,14 @@ type Staging<'l> = (
 /// The pair batches `mine` through the ring, a buffer per stream of
 /// `streams`, into `rows` (each row's slice of this GPU's columns,
 /// from column `first_col`): per batch its cells and kernels
-/// ([`launch`]), its fit and its placing ([`fit`]), the first `filled`
-/// rows into the GPU's resident rows and the rest into the ring buffer's
-/// `staging`, transposed, then the staging's download, landed in B's rows
-/// a contiguous run per row when its buffer comes round again or after
-/// the last batch. With the fp32 copy (`rows32` and each staging's cast),
-/// the streamed rows' cast is downloaded behind them and landed in the
-/// copy's rows, and the resident rows are cast once, after the last
-/// batch.
+/// ([`launch`]), its fit and its placing ([`fit`]), the rows `placed`
+/// into their columns of the GPU's resident rows and the rest into the
+/// ring buffer's `staging`, transposed, then the staging's download,
+/// landed in B's rows a contiguous run per row when its buffer comes
+/// round again or after the last batch. With the fp32 copy (`rows32` and
+/// each staging's cast), the streamed rows' cast is downloaded behind
+/// them and landed in the copy's rows, and the resident rows are cast
+/// once, after the last batch.
 #[allow(
     clippy::type_complexity,
     reason = "the fp32 copy's rows, spelled out beside B's"
@@ -254,11 +261,11 @@ fn ring<'l>(
     st: &mut GpuState,
     (width, staging): (usize, Vec<Staging<'l>>),
     mine: &[Batch],
-    (mut rows, mut rows32, first_col, filled): (
+    (mut rows, mut rows32, first_col, placed): (
         Vec<&mut [f64]>,
         Option<Vec<&mut [f32]>>,
         usize,
-        usize,
+        Range<usize>,
     ),
 ) -> Result<()> {
     let (d, depth) = (records.d, streams.len());
@@ -304,8 +311,10 @@ fn ring<'l>(
             )
         })
         .collect();
-    // The rows the host holds, and the fp32 copy's: those past `filled`.
-    let streamed = q - filled;
+    // The rows the host holds, and the fp32 copy's: those not placed,
+    // before them and after.
+    let streamed = q - placed.len();
+    let (before, after) = (placed.start, placed.end);
     let land = |flight: Flight<'_, 'l>,
                 home: &mut Home<'l>,
                 rows: &mut [&mut [f64]],
@@ -331,10 +340,12 @@ fn ring<'l>(
         };
         let cols = batch.cols(d);
         let at = batch.first_col - first_col;
-        // Each streamed row, row-major in the staging: one contiguous run
-        // of the batch's columns into its place.
+        // Each streamed row, row-major in the staging in B's order: one
+        // contiguous run of the batch's columns into its place.
         if let Some(fitted) = fitted {
-            for (row, from) in rows[filled..].iter_mut().zip(fitted.chunks(cols)) {
+            let (head, tail) = rows.split_at_mut(after);
+            let streamed = head[..before].iter_mut().chain(tail);
+            for (row, from) in streamed.zip(fitted.chunks(cols)) {
                 row[at..at + cols].copy_from_slice(from);
             }
             home.0 = Some(fitted);
@@ -342,7 +353,9 @@ fn ring<'l>(
         if let Some(down32) = down32 {
             let fitted32 = ring_wait!(down32)?;
             if let Some(rows32) = rows32 {
-                for (row, from) in rows32[filled..].iter_mut().zip(fitted32.chunks(cols)) {
+                let (head, tail) = rows32.split_at_mut(after);
+                let streamed = head[..before].iter_mut().chain(tail);
+                for (row, from) in streamed.zip(fitted32.chunks(cols)) {
                     row[at..at + cols].copy_from_slice(from);
                 }
             }
@@ -378,7 +391,9 @@ fn ring<'l>(
                 (cells, tensor),
             )?;
             let (wide, narrow) = &mut staged[s];
-            let place = (&mut *resident, filled, batch.first_col - first_col, n_col);
+            // The resident rows span every column of B: the batch's place
+            // among them is its own column.
+            let place = (&mut *resident, placed.clone(), batch.first_col, n_col);
             fit(
                 (&mut *gpu, l),
                 fork,
@@ -411,9 +426,12 @@ fn ring<'l>(
     drop((homes, buffer_dev, staged));
     // The fp32 copy's resident rows: one cast of B's on the GPU's stream
     // behind the last batch's placing, in launches of at most `u32::MAX`
-    // elements.
-    if rows32.is_some() && filled > 0 {
-        let len = filled * n_col;
+    // elements. On several GPUs the rows' other columns are cast too, as
+    // they lie, and the fill (`EriManager::fill`) writes both precisions'
+    // over them, after the build's last wait on the GPU's stream, on the
+    // factor's flag.
+    if rows32.is_some() && !placed.is_empty() {
+        let len = placed.len() * n_col;
         let step = u32::MAX as usize;
         for at in (0..len).step_by(step) {
             let n = step.min(len - at);
@@ -503,11 +521,12 @@ fn launch<'s>(
 /// One batch's fit, in place, on the GPU's stream: B ← L⁻¹ B over its
 /// `cols` columns of `tensor`, `q` rows each, the tree's own blocked solve,
 /// after its ring buffer's `fork` is joined into the GPU's stream behind
-/// its kernels. Then its placing, behind the fit: its first `filled` rows
+/// its kernels. Then its placing, behind the fit: its rows `placed`
 /// transposed into `resident`, the GPU's resident rows, row-major at
-/// `n_col` a row, at the batch's column `at`; the rest transposed into
-/// `wide`, its ring buffer's staging, row-major at `cols` a row, and cast
-/// into `narrow`, the fp32 copy's staging, when given. Then the ring
+/// `n_col` a row, at the batch's column `at`; the rest, those before and
+/// those after, transposed into `wide`, its ring buffer's staging,
+/// row-major at `cols` a row in B's order, and cast into `narrow`, the
+/// fp32 copy's staging, when given. Then the ring
 /// buffer is forked from the GPU's stream behind them, so its download
 /// comes after.
 #[allow(
@@ -518,7 +537,7 @@ fn fit(
     (gpu, l): (&mut GpuResources, &DeviceBuf<f64>),
     fork: &ForkStream,
     tensor: &mut DeviceTenant<f64>,
-    (resident, filled, at, n_col): (&mut DeviceBuf<f64>, usize, usize, usize),
+    (resident, placed, at, n_col): (&mut DeviceBuf<f64>, Range<usize>, usize, usize),
     (wide, narrow): (
         &mut DeviceScratch<'_, f64>,
         Option<&mut DeviceScratch<'_, f32>>,
@@ -549,14 +568,14 @@ fn fit(
         &mut fitted,
         q as i32,
     )?;
-    // The placing: rows `[0, filled)` of the fitted batch, aux fastest,
-    // into the resident rows, then rows `[filled, q)` into the staging,
-    // each a transposing geam (`B` is `A` at weight 0).
+    // The placing: rows `placed` of the fitted batch, aux fastest, into
+    // the resident rows, then the rows before them and those after into
+    // the staging, each a transposing geam (`B` is `A` at weight 0).
     let op_t = wwr_blas_operation::WWR_BLAS_OP_T;
-    if filled > 0 {
-        let a = part(tensor, 0, q * cols);
-        let mut c = part_mut(resident, at, n_col * (filled - 1) + cols);
-        let (m, n, ld) = (cols as i32, filled as i32, q as i32);
+    if !placed.is_empty() {
+        let a = part(tensor, placed.start, q * cols - placed.start);
+        let mut c = part_mut(resident, at, n_col * (placed.len() - 1) + cols);
+        let (m, n, ld) = (cols as i32, placed.len() as i32, q as i32);
         gpu.geam(
             op_t,
             op_t,
@@ -572,12 +591,17 @@ fn fit(
             n_col as i32,
         )?;
     }
-    let streamed = q - filled;
-    if streamed > 0 {
-        let a = part(tensor, filled, q * cols - filled);
-        let mut c = part_mut(wide, 0, streamed * cols);
-        let (m, n, ld) = (cols as i32, streamed as i32, q as i32);
+    for (first, end, to) in [(0, placed.start, 0), (placed.end, q, placed.start)] {
+        if first == end {
+            continue;
+        }
+        let a = part(tensor, first, q * cols - first);
+        let mut c = part_mut(wide, to * cols, (end - first) * cols);
+        let (m, n, ld) = (cols as i32, (end - first) as i32, q as i32);
         gpu.geam(op_t, op_t, m, n, 1.0, &a, ld, 0.0, &a, ld, &mut c, m)?;
+    }
+    let streamed = q - placed.len();
+    if streamed > 0 {
         // The fp32 copy's streamed rows: their cast, one correctly
         // rounded conversion an element.
         if let Some(narrow) = narrow {
