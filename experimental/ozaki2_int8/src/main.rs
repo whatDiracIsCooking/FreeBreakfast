@@ -660,14 +660,20 @@ fn case(gpu: &Gpu, s: &Shape, reps: usize, spread: u32, counts: &[usize]) -> Res
     let xp = em.x.ptr as *const f64;
     let yp = em.y.as_ref().map_or(xp, |y| y.ptr as *const f64);
 
+    // OZAKI_SYRK_FIRST: time `Dsyrk` before `Dgemm`, the order that
+    // decided rocBLAS's fp64 mode in a process ("The two modes of
+    // rocBLAS's fp64").
+    let syrk_first = s.sym && std::env::var_os("OZAKI_SYRK_FIRST").is_some();
+    let scratch = gpu.alloc::<f64>(s.m * s.n)?;
+    let mut t_syrk = None;
+    if syrk_first {
+        t_syrk = Some(time(gpu, reps, || dsyrk(gpu, s, xp, scratch.ptr))?);
+    }
     let t_gemm = time(gpu, reps, || dgemm(gpu, s, xp, yp, c_ref.ptr))?;
     let r = c_ref.to_vec()?;
-    let t_syrk = if s.sym {
-        let scratch = gpu.alloc::<f64>(s.m * s.n)?;
-        Some(time(gpu, reps, || dsyrk(gpu, s, xp, scratch.ptr))?)
-    } else {
-        None
-    };
+    if s.sym && !syrk_first {
+        t_syrk = Some(time(gpu, reps, || dsyrk(gpu, s, xp, scratch.ptr))?);
+    }
     let flops = 2.0 * (s.m * s.n * s.k) as f64;
     println!(
         "\n{}: m n k = {} {} {}{}",
