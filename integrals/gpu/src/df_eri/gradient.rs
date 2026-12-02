@@ -659,7 +659,7 @@ impl EriManager {
     ///    pass's: a batch's packed rows are spread into squares `B_Q` by the
     ///    J/K pass's gather on the GPU's first ring stream, its rows
     ///    resident on that GPU ([`Self::resident_rows`], the first of its
-    ///    share, once a J/K pass has filled them) where they lie, the rest
+    ///    share, once the build or a J/K pass has placed them) where they lie, the rest
     ///    uploaded first from the host copy; then `u_Q = B_Q · D` (gemv),
     ///    and per factor `X_Q = B_Q C` and `A_Q = Cᵀ X_Q` (strided-batched
     ///    gemms), A down into `pairs` at the batch's rows. Each GPU's rows
@@ -755,9 +755,9 @@ impl EriManager {
         let shares: Vec<Range<usize>> = (0..n_gpus).map(|g| share(q, g, n_gpus)).collect();
         let host = self.b.read().unwrap_or_else(PoisonError::into_inner);
         let b: &[f64] = &host;
-        // Each GPU's resident rows, once the first J/K pass since the
-        // build has filled them.
-        let filled = self.passes() > 0;
+        // Each GPU's resident rows, once the build (one GPU) or the first
+        // J/K pass since it (several) has placed them.
+        let filled = self.on_card();
         let on_card = |g: usize| if filled { self.resident[g] } else { 0 };
 
         // The records on every GPU, and the accumulators zeroed.

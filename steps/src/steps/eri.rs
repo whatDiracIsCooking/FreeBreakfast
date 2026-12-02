@@ -639,10 +639,12 @@ pub(crate) mod tests {
         assert!(restored <= 1e-10 * largest, "B is wrong with it restored");
     }
 
-    /// Water's B and its fp32 copy on the host after the build, before any
-    /// pass, at `[eri]`'s keys `eri` with `fp32_copy`, and each GPU's
-    /// resident rows (with `mem_per_gpu` unset, the granted remainder's,
-    /// which the build takes).
+    /// Water's B and its fp32 copy after the build, before any pass, the
+    /// resident rows read back from the card where the build placed them
+    /// ([`EriManager::b_whole`](fb_integrals::df_eri::EriManager::b_whole)),
+    /// at `[eri]`'s keys `eri` with `fp32_copy`, and each GPU's resident
+    /// rows (with `mem_per_gpu` unset, the granted remainder's, which the
+    /// build takes).
     fn b_and_copy(eri: &str) -> (Vec<f64>, Vec<f32>, Vec<usize>) {
         let _turn = CONTROL
             .lock()
@@ -656,8 +658,8 @@ pub(crate) mod tests {
         plan.budget(&executor).unwrap();
         plan.execute(&executor).unwrap();
         let eri = plan.output(EriStep);
-        let b = eri.b().expect("no pass ran: B is on the host").to_vec();
-        let b32 = eri.b32().expect("no pass ran: its copy is too").to_vec();
+        let (b, b32) = eri.b_whole().unwrap();
+        let b32 = b32.expect("the plan keeps the copy");
         (b, b32, eri.resident_rows().to_vec())
     }
 
@@ -668,9 +670,8 @@ pub(crate) mod tests {
     /// the bar is exact, a cast being one correctly rounded conversion an
     /// element. Its J/K passes then give the plan's J and K without the
     /// copy, to the bar of [`within`] (the same batches: the same
-    /// doubles), the first of them filling both precisions' resident
-    /// rows; the copy stays on the host while a row streams, and is given
-    /// back with B's when every row is resident.
+    /// doubles), both precisions' resident rows placed on the card by the
+    /// build (one GPU) and read back here.
     #[test]
     #[ignore = "tier 4: needs a GPU"]
     fn the_fp32_copy_is_bs_cast_streamed_and_resident() {

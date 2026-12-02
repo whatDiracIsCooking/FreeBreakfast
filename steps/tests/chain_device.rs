@@ -473,7 +473,7 @@ fn waters_b_matches_pyscf() {
         }
         first[c] = col;
     });
-    let b = eri.b().expect("no pass ran: B is on the host");
+    let (b, _) = eri.b_whole().unwrap();
     let (mut largest, mut worst) = (0.0f64, 0.0f64);
     for (col, &(m, n)) in aos.iter().enumerate() {
         let p = m.max(n) * (m.max(n) + 1) / 2 + m.min(n);
