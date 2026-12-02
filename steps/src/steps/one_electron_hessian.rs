@@ -8,13 +8,21 @@
 //! second derivatives are `fb-integrals-host`'s, each contracted with its
 //! matrix inside the host integrals' pool. A host step: no GPU, no
 //! library, no lock, so the executor runs it beside the device work.
+//!
+//! **Its files** (`docs/step_files.md`, "Files"), off by default:
+//! `kinetic_hessian.npy`, `potential_hessian.npy`, `overlap_hessian.npy`
+//! and `nuclear_repulsion_hessian.npy`, each term `3 n_atom × 3 n_atom` in
+//! C order as it is held, written at the step's end when it writes, each
+//! under a temporary name then renamed. A load reads them in place of the
+//! integrals and writes the bytes it read.
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 
-use crate::bus::{MainBus, Shared};
+use crate::bus::{Dims, MainBus, Shared};
+use crate::steps::hessian::{read_square, write_square};
 use crate::steps::one_electron_gradient::energy_weighted_density;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Files, GPU0, staging};
@@ -57,6 +65,15 @@ impl OneElectronHessianOutput {
         &self.nuclear_repulsion
     }
 }
+
+/// The four terms' files, in the `Output`'s order, each
+/// `3 n_atom × 3 n_atom`.
+const FILES: [&str; 4] = [
+    "kinetic_hessian.npy",
+    "potential_hessian.npy",
+    "overlap_hessian.npy",
+    "nuclear_repulsion_hessian.npy",
+];
 
 impl Step<MainBus> for OneElectronHessianStep {
     const NAME: &'static str = "one_electron_hessian";
@@ -102,6 +119,18 @@ impl Step<MainBus> for OneElectronHessianStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
+        if shared.loads(Self::NAME) {
+            let terms = [
+                &mut out.kinetic,
+                &mut out.potential,
+                &mut out.overlap,
+                &mut out.nuclear_repulsion,
+            ];
+            for (file, term) in FILES.into_iter().zip(terms) {
+                read_square::<Self>(shared, file, term)?;
+            }
+            return write_files(out, shared);
+        }
         let scf = view.read(ScfStep);
         let n = shared.dims.n_ao;
         let mut w = scratch.pinned(GPU0, staging(n * n).1);
@@ -131,9 +160,35 @@ impl Step<MainBus> for OneElectronHessianStep {
             .copy_from_slice(&fb_basis::molecule::nuclear_repulsion_hessian(
                 &shared.molecule,
             ));
-        Ok(())
+        write_files(out, shared)
     }
 }
 
-/// No files yet (`docs/step_files.md`, "Where each part is built").
-impl Files for OneElectronHessianStep {}
+/// The four terms' files into `output` when the step writes, at its end
+/// (`docs/step_files.md`, "Writing").
+///
+/// # Errors
+/// `Io`, naming the file that cannot be written.
+fn write_files(out: &OneElectronHessianOutput, shared: &Shared) -> Status {
+    let terms = [
+        out.kinetic(),
+        out.potential(),
+        out.overlap(),
+        out.nuclear_repulsion(),
+    ];
+    for (file, term) in FILES.into_iter().zip(terms) {
+        write_square::<OneElectronHessianStep>(shared, file, term)?;
+    }
+    Ok(())
+}
+
+/// The four terms' files (the module doc's "Its files").
+impl Files for OneElectronHessianStep {
+    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        let x = 3 * dims.n_atom;
+        FILES
+            .into_iter()
+            .map(|file| (file, Vec::from([x, x])))
+            .collect()
+    }
+}

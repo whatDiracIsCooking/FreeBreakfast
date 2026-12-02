@@ -8,8 +8,9 @@
 //! it, each under a temporary name then renamed, with no fsync, from the
 //! host bytes it has, and a loaded step writes the bytes it read
 //! (`docs/step_files.md`, "Writing"). The overlap, the core Hamiltonian,
-//! the guess, the orthogonalizer, the metric, the ERI, the SCF and the
-//! three gradient steps are such steps; each
+//! the guess, the orthogonalizer, the metric, the ERI, the SCF, the
+//! three gradient steps and `one_electron_hessian`, `df_hessian` and
+//! `hessian` are such steps; each
 //! step's issue moves its files here from [`Run::write`]. A dry budget (`--budget-only`) writes nothing, and with
 //! `output` unset (a test's) nothing is written (`docs/step_files.md`,
 //! "Config").
@@ -36,8 +37,10 @@
 //! | `df_gradient.json` | when the gradient pass writes, at the step's end | `aux_batch_width`, the pass's widest aux batch in rows, which a load reads |
 //! | `gradient.npy` | with `[gradient]` (by default), at the step's end | `dE/dR`, `n_atom × 3` float64 in hartree/bohr, the xyz file's atom order, in C order; a loaded step's the bytes it read |
 //! | `gradient.json` | with `[gradient]` (by default), at the step's end | `sum_over_atoms` (per axis), `max_abs` and `rms` of the components, `residual` (the SCF's final commutator), and under `[gradient] terms` `terms`: `kinetic`, `potential`, `overlap`, `coulomb`, `exchange` and `nuclear_repulsion`, each `n_atom` rows of three; a load reads `residual` alone |
-//! | `hessian.npy` | with `[hessian]`, after execute | `d²E/dx dy`, `3 n_atom × 3 n_atom` float64 in hartree/bohr², `x = 3 A + k` in the xyz file's atom order, exactly symmetric |
-//! | `hessian.json` | with `[hessian]`, after execute | `asymmetry` (the largest `\|H − Hᵀ\|` symmetrizing discards), `sum_rule` (the largest `\|Σ_A H[3 A + k][y]\|`), `cphf` (`sweeps`, the most a batch took, `passes`, its J/K passes, `residual`, the largest column's), `frequencies` (cm⁻¹, ascending, an imaginary one negative), `gradient_max_abs`, and under `[hessian] terms` `terms`: `one_electron`, `nuclear_repulsion`, `coulomb`, `exchange` and `response`, each `3 n_atom` rows |
+//! | `kinetic_hessian.npy`, `potential_hessian.npy`, `overlap_hessian.npy`, `nuclear_repulsion_hessian.npy` | when the one-electron Hessian writes (`[one_electron_hessian] write = true`), at the step's end | `Σ D d²T`, `Σ D d²V`, `−Σ W d²S` and `d²V_nn`, each `3 n_atom × 3 n_atom` float64 in hartree/bohr² in C order, element `(x, y)` at `x 3 n_atom + y`; a loaded step's the bytes it read |
+//! | `three_center_hessian.npy`, `coulomb_cross_hessian.npy`, `exchange_cross_hessian.npy` | when the explicit pass writes (`[df_hessian] write = true`, refused beside `[hessian] terms`), at the step's end | the three-center term over `Γᴶ + Γᴷ` and the two cross terms, each `3 n_atom × 3 n_atom` in C order; a loaded step's the bytes it read |
+//! | `hessian.npy` | with `[hessian]` (by default), at the step's end | `d²E/dx dy`, `3 n_atom × 3 n_atom` float64 in hartree/bohr², `x = 3 A + k` in the xyz file's atom order, exactly symmetric, so its Fortran order is its rows'; a loaded step's the bytes it read |
+//! | `hessian.json` | with `[hessian]` (by default), at the step's end | `asymmetry` (the largest `\|H − Hᵀ\|` symmetrizing discards), `sum_rule` (the largest `\|Σ_A H[3 A + k][y]\|`), `cphf` (`sweeps`, the most a batch took, `passes`, its J/K passes, `residual`, the largest column's), `frequencies` (cm⁻¹, ascending, an imaginary one negative), `gradient_max_abs`, and under `[hessian] terms` `terms`: `one_electron`, `nuclear_repulsion`, `coulomb`, `exchange` and `response`, each `3 n_atom` rows; a load reads `asymmetry`, `sum_rule` and `gradient_max_abs` |
 //!
 //! A step's products are its [`Report::write`], beside its `Output` in
 //! its module, called from [`Run::write`] for each step of the plan after
