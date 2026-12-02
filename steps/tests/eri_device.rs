@@ -62,7 +62,7 @@ fn screened(
     plan.execute(&executor).unwrap();
     let eri = plan.output(EriStep);
     (
-        eri.b().expect("no pass ran: B is on the host").to_vec(),
+        eri.b_whole().unwrap().0,
         eri.batches(),
         eri.dropped_pairs(),
         eri.n_col(),
@@ -128,6 +128,60 @@ fn the_screen_zeroes_only_columns_under_the_threshold_on_benzene() {
     assert!(
         !worst_kept.is_nan() && worst_kept <= 1e-10 * largest,
         "{worst_kept:e} > 1e-10 × {largest:e}"
+    );
+}
+
+/// On one GPU the build places the resident rows on the card and gives
+/// their host bytes back, before any pass: water's `eri` with no key,
+/// every row resident, holds no host B once built, and its B read back
+/// from the card is the B of
+/// the least limit, built with no row resident and kept whole on the host,
+/// to 1e-10 of its largest element (the bar of
+/// `b_from_the_ring_of_two_equals_the_ring_of_one_on_water`: other batch
+/// widths, the same fits).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_one_gpu_build_places_the_resident_rows_on_the_card() {
+    let built = |mem_per_gpu: Option<u64>| {
+        let mut config = common::config("h2o.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
+        config.eri.as_mut().unwrap().mem_per_gpu = mem_per_gpu;
+        let mut dag = Dag::new();
+        dag.add(MetricStep).add(EriStep);
+        let plan = dag
+            .build(MainBus::setup(config, Backing::Real).unwrap())
+            .unwrap();
+        let executor = Executor::new(4);
+        plan.budget(&executor).unwrap();
+        plan.execute(&executor).unwrap();
+        let eri = plan.output(EriStep);
+        assert_eq!(eri.passes(), 0, "no pass ran");
+        (
+            eri.resident_rows()[0],
+            eri.n_aux(),
+            eri.b().is_some(),
+            eri.b_whole().unwrap().0,
+        )
+    };
+    let config = common::config("h2o.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
+    let dims = MainBus::setup(config, Backing::Dry)
+        .unwrap()
+        .shared()
+        .dims
+        .clone();
+    let (none, q, host, streamed) = built(Some(EriStep::least_mem_per_gpu(&dims, 2)));
+    let (all, _, held, resident) = built(None);
+    assert_eq!((none, all), (0, q), "no row resident, then every row");
+    assert!(host, "with no row resident B is on the host");
+    assert!(!held, "with every row resident the host holds no B");
+    let largest = max_abs(&streamed);
+    let worst = max_abs_difference(&resident, &streamed);
+    println!(
+        "water: B on the card against B on the host, max |ΔB| = {worst:e}, max |B| = {largest:e}"
+    );
+    assert!(largest > 0.1, "B is not empty");
+    assert!(
+        !worst.is_nan() && worst <= 1e-10 * largest,
+        "{worst:e} > 1e-10 × {largest:e}"
     );
 }
 

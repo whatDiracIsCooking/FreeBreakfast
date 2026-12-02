@@ -312,21 +312,35 @@ pub(crate) fn scratch_layout(d: &EriDims) -> ScratchLayout {
     }
 }
 
-/// The fp32 copy's staging in the build's scratch, after `sl`'s, at a pair
-/// batch width of `w` columns and a ring of `depth`: per ring buffer, a
-/// fitted batch cast to `f32` on the device and its host end on the way
-/// down, `(device, pinned)`. Declared by `EriManager::new` and carved by
-/// the build with `[eri] fp32_copy` alone, so without it the scratch is as
-/// it was.
-pub(crate) fn cast_layout(
+/// The build's staging in its scratch, after `sl`'s, at a pair batch
+/// width of `w` columns, a ring of `depth` and at most `rows` rows of B
+/// that stream: per ring buffer, a fitted batch's streamed rows
+/// transposed on the device, row-major, and with `fp32` (`[eri]
+/// fp32_copy`) their cast to `f32` on the device and its host end on the
+/// way down, `(device, Some((device, pinned)))`. Declared by
+/// `EriManager::new` and carved by the build, so the ERI buffer and the
+/// batch widths are those without it; with every row resident it is
+/// empty.
+#[allow(
+    clippy::type_complexity,
+    reason = "a ring buffer's three spans, spelled out"
+)]
+pub(crate) fn staging_layout(
     sl: &mut ScratchLayout,
     d: &EriDims,
-    w: usize,
-    depth: usize,
-) -> Vec<(Span<f32>, Span<f32>)> {
-    let len = d.n_aux * batch_columns(d, w);
+    (w, depth): (usize, usize),
+    rows: usize,
+    fp32: bool,
+) -> Vec<(Span<f64>, Option<(Span<f32>, Span<f32>)>)> {
+    let len = rows * batch_columns(d, w);
     (0..depth)
-        .map(|_| (sl.device.span(len), sl.pinned.span(len)))
+        .map(|_| {
+            let wide = sl.device.span(len);
+            (
+                wide,
+                fp32.then(|| (sl.device.span(len), sl.pinned.span(len))),
+            )
+        })
         .collect()
 }
 

@@ -379,13 +379,14 @@ beside the code, on the items' rustdoc pages, each with its figures
   (the library refuses a device listed twice): their fragments are summed
   on the host in gpu0's pinned staging, and that one host end uploaded to
   gpu0 or to every GPU, the tier 4 stand-in.
-- **B is built over pairs and contracted over aux functions.** B is
-  built whole on the host heap, and the pass that fills the GPUs'
-  resident rows gives those rows' pages of the host copy back, all of
-  it when every GPU holds its whole share: the plan's decision, printed
-  in the budget table, and a replay builds into the same slab
-  ([`memory.md`](memory.md), "Heap given back"). No step reads the
-  host B after a pass. `eri` builds it a batch of pair columns at a
+- **B is built over pairs and contracted over aux functions.** B's home
+  is the host heap, and the resident rows' pages of it are given back,
+  all of it when every GPU holds its whole share: on one GPU by the
+  build, which places those rows on the device and never writes them on
+  the host, on several by the pass that fills them from the host; the
+  plan's decision, printed in the budget table, and a replay builds into
+  the same slab ([`memory.md`](memory.md), "Heap given back"). No step
+  reads the host B after a pass. `eri` builds it a batch of pair columns at a
   time, each GPU its own contiguous columns of every row; a J/K pass
   contracts it a batch of rows at a time, each GPU its own fixed share.
   No array in the DF-RHF chain has a Cartesian index.
@@ -400,9 +401,12 @@ beside the code, on the items' rustdoc pages, each with its figures
   table's `remainder` row ([`memory.md`](memory.md), "The final node").
   What they take, later steps on that GPU do not get. A pass gathers a
   resident batch where it lies, with no host copy and no upload, and
-  streams the rest through its ring. The first pass after a build fills
-  the resident rows as it streams them, so a rebuilt B (a replay) is
-  uploaded again and the copy costs no pass of its own. Which rows are
+  streams the rest through its ring. On one GPU the build places the
+  resident rows on the device as it fits each batch, so they never
+  cross the bus; on several, where a GPU's rows span columns the others
+  built, the first pass after a build fills them as it streams them, so
+  a rebuilt B (a replay) is uploaded again and the copy costs no pass of
+  its own. Which rows are
   resident moves J and K only through where the aux batches are cut,
   rounding of the aux sum's order.
 - **The build is Schwarz-screened.** `[eri] schwarz_threshold`, 1e-12 by
@@ -662,7 +666,7 @@ documents.
 | **J/K pass** | One sweep over all of B building J and K for a set of densities |
 | **`EriManager`** | `eri`'s `Output`: B, the metric's factor, and per GPU the ERI buffer, its streams and their events. Reached by its readers under its lock |
 | **ERI buffer** | One device buffer per GPU within `[eri] mem_per_gpu`, owned by the `EriManager`: the build's ring of pair batches, then a pass's gather tables, a copy of each density's matrix, one matrix a sum, one aux batch's work and the pass's ring of aux batches |
-| **resident rows** | The rows of B a GPU keeps in device memory between passes: the first of its share, filled by the first pass after a build. With `[eri] mem_per_gpu` set, as many as it leaves beside the ERI buffer; unset, the ledger's remainder, as many as the GPU's device cap leaves once every step is budgeted ([`memory.md`](memory.md), "The final node"). The rest are streamed |
+| **resident rows** | The rows of B a GPU keeps in device memory between passes: the first of its share, placed by the build on one GPU and filled by the first pass after a build on several. With `[eri] mem_per_gpu` set, as many as it leaves beside the ERI buffer; unset, the ledger's remainder, as many as the GPU's device cap leaves once every step is budgeted ([`memory.md`](memory.md), "The final node"). The rest are streamed |
 | **ring** | The buffers of the batches in flight: two by default (`[eri] ring`), one filling while the other is used. The build has one, of pair batches; a J/K pass has one, of aux batches |
 | **staging buffer** | One pinned buffer that B passes through between a GPU and the host: a fitted pair batch on its way down, of at most 64 MiB, or an aux batch of B's rows on its way up, of at most 128 MiB. One per ring buffer |
 | **records** | Per-primitive input data a kernel reads: centre, exponent, weighted coefficient |
