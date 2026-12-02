@@ -314,8 +314,8 @@ pass reads B's rows as follows:
 
 - **Streamed rows**: a row of B its GPU does not hold comes from its
   host copy through that GPU's first ring stream.
-- **Resident rows**: a GPU's resident rows, once a J/K
-  pass has filled them, are read where they lie, and only the rest
+- **Resident rows**: a GPU's resident rows, once the build (one GPU)
+  or a J/K pass (several) has placed them, are read where they lie, and only the rest
   stream, so a run whose every row is resident, B's host copy given back,
   runs too; a batch's rows are gathered into its squares from both, the
   batches cut as when every row streams.

@@ -617,8 +617,11 @@ fn planned(m: &Molecule, mem_per_gpu: u64) -> usize {
 
 /// The pass over resident rows, every row resident and B's host copy given
 /// back, and some resident and the rest streamed, against the pass at the
-/// same limit that streamed every row before a J/K pass filled them,
-/// within 1e-11.
+/// least limit, which holds no row and streams every one from the host
+/// copy, within 1e-11: on one GPU the build places the resident rows, so
+/// no pass at a limit that holds one streams them. The batches are cut
+/// at other widths, which the bar holds
+/// (`narrowest_and_split_passes_agree_with_the_widest_fused_one`).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_pass_over_resident_rows_agrees_with_the_streamed_one() {
@@ -648,11 +651,17 @@ fn the_pass_over_resident_rows_agrees_with_the_streamed_one() {
         }
     }
     let some = lo;
+    let least = EriManager::least_mem_per_gpu(&dims, 1, 2);
+    let (streamed, aux) = run(&m, Some(least), Job::Gradient { split: false }).unwrap();
+    assert_eq!(streamed.resident, 0, "the least limit holds no row");
+    assert!(
+        !streamed.given_back,
+        "the streamed pass reads the host copy"
+    );
     for (what, mem) in [
         ("every row resident", None),
         ("half the rows resident", Some(some)),
     ] {
-        let (streamed, aux) = run(&m, mem, Job::Gradient { split: false }).unwrap();
         let (out, _) = run(&m, mem, Job::Resident).unwrap();
         println!(
             "{what}: mem_per_gpu {mem:?}, {} of {q} rows resident, aux batches of at most {} \
@@ -665,16 +674,8 @@ fn the_pass_over_resident_rows_agrees_with_the_streamed_one() {
             assert!((1..q).contains(&out.resident), "{what}: {}", out.resident);
         }
         assert!(
-            !streamed.given_back,
-            "{what}: the streamed pass reads the host copy"
-        );
-        assert!(
             out.given_back,
             "{what}: b() is None before the resident pass"
-        );
-        assert_eq!(
-            out.gradient_width, streamed.gradient_width,
-            "{what}: batches cut alike"
         );
         let want = gradient(&streamed, &aux, false);
         let got = gradient(&out, &aux, false);

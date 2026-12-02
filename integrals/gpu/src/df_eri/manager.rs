@@ -418,9 +418,6 @@ pub struct EriManager {
     width: usize,
     batches: usize,
     depth: usize,
-    /// The rows of B the build's staging holds a batch of
-    /// (`staging_layout`).
-    staged: usize,
     pub(super) jk_width: usize,
     /// The bytes of each GPU's ERI buffer and of its pinned staging,
     /// `(device, pinned)`: what a pass's layout must fit.
@@ -569,15 +566,11 @@ impl EriManager {
         let resident: Vec<usize> = (0..n_gpus)
             .map(|g| room.min(share(q, g, n_gpus).len()))
             .collect();
-        // The build's staging holds the rows that stream: on one GPU, the
-        // rows past those the limit holds, which the build places on the
-        // device; otherwise, or with no limit, every row.
-        let staged = match (n_gpus, mem_per_gpu) {
-            (1, Some(_)) => q - resident[0],
-            _ => q,
-        };
+        // The build's staging holds a batch of every row, whichever
+        // stream, so the scratch and the plan's device total do not move
+        // with the resident rows.
         let mut sl = scratch_layout(d);
-        let _ = staging_layout(&mut sl, d, (width, depth), staged, fp32);
+        let _ = staging_layout(&mut sl, d, (width, depth), fp32);
         let mut l = Vec::new();
         let mut gpus = Vec::new();
         for (gpu, &rows) in resident.iter().enumerate() {
@@ -623,7 +616,6 @@ impl EriManager {
             width,
             batches: batches(d, width).len(),
             depth,
-            staged,
             jk_width,
             buffer,
             resident,
@@ -776,8 +768,7 @@ impl EriManager {
         // Each GPU's contiguous run of batches, and so of columns.
         let runs: Vec<Range<usize>> = (0..n_gpus).map(|g| share(all.len(), g, n_gpus)).collect();
         let col_of = |i: usize| all.get(i).map_or(d.n_col, |b| b.first_col);
-        let (width, depth, threshold, staged) =
-            (self.width, self.depth, self.threshold, self.staged);
+        let (width, depth, threshold) = (self.width, self.depth, self.threshold);
         // B is built again: no pass has read it yet.
         *self.passes.get_mut() = 0;
         let state = self.state.get_mut().unwrap_or_else(|e| e.into_inner());
@@ -880,7 +871,7 @@ impl EriManager {
                     st,
                     l,
                     scratch,
-                    (width, depth, staged),
+                    (width, depth),
                     mine,
                     (rows, rows32, first, filled),
                 )
