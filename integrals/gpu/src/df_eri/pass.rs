@@ -14,7 +14,7 @@ use fb_integrals_sys::{GatherTables, Gathered, gather_tables, packed_gather};
 use super::layout::{JkLayout, class_of};
 use super::manager::GpuState;
 use super::rotation::rotate;
-use super::{Density, EriDims, K_BY_SYRK, for_each_pair};
+use super::{Density, EriDims, for_each_pair};
 
 /// Every pair column of B in order: `f(column, row m, column n, weight)`,
 /// `(m, n)` its spherical AOs, the weight 1 on a diagonal pair and 2 on any
@@ -410,7 +410,7 @@ pub(crate) fn gpu_pass<T: Element>(
     for (s, (_, k)) in sums.iter_mut().zip(weights) {
         let by_syrk = (dms.iter().zip(k.iter()))
             .any(|(m, &w)| matches!(m, Density::Occupied(..)) && w != 0.0);
-        if K_BY_SYRK && by_syrk {
+        if by_syrk {
             // K from C holds its lower triangle alone, and every other
             // term of the sum is symmetric: the upper from the lower, on
             // the GPU's stream after the last syrk, so the sum is read in
@@ -520,11 +520,13 @@ fn contract(
                 }
                 Density::Occupied(_, k) => {
                     let kr = k as i32 * r;
-                    if K_BY_SYRK {
-                        gpu.syrk(lower, op_n, ni, kr, 2.0 * wk, bd, ni, 1.0, s, ni)?;
-                    } else {
-                        gpu.gemm(op_n, op_t, ni, ni, kr, 2.0 * wk, bd, ni, bd, ni, 1.0, s, ni)?;
-                    }
+                    // A syrk into the lower triangle, at half the gemm's
+                    // flops, is faster on both backends: gly10 cc-pVDZ's
+                    // SCF iteration −13% against the gemm on the RTX 3080
+                    // (#1858), and −13% on the gfx1200 with rocBLAS's
+                    // hipBLASLt routing off (#2233; `docs/gpu_layer.md`,
+                    // "The runtime").
+                    gpu.syrk(lower, op_n, ni, kr, 2.0 * wk, bd, ni, 1.0, s, ni)?;
                 }
                 Density::Shared(_, _, k) => {
                     let kr = k as i32 * r;
@@ -643,11 +645,7 @@ fn contract32(
             }
             Density::Occupied(_, k) => {
                 let kr = k as i32 * r;
-                if K_BY_SYRK {
-                    gpu.syrk(lower, op_n, ni, kr, 2.0, bd, ni, 0.0, jk, ni)?;
-                } else {
-                    gpu.gemm(op_n, op_t, ni, ni, kr, 2.0, bd, ni, bd, ni, 0.0, jk, ni)?;
-                }
+                gpu.syrk(lower, op_n, ni, kr, 2.0, bd, ni, 0.0, jk, ni)?;
             }
             Density::Shared(_, _, k) => {
                 let kr = k as i32 * r;

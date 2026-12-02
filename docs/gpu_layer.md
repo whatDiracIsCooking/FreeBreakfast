@@ -126,13 +126,14 @@ only in review. Each library exports two entries,
 `kernel_abi/abi.cu`, the one source every library compiles with its
 module's names as definitions: the first returns the `FB_<MODULE>_ABI_VERSION` its C
 header defines, bumped by hand with any change to a declaration the header
-reaches (`FB_RECIPES_ABI_VERSION` is 11, bumped as the inverse square root,
+reaches (`FB_RECIPES_ABI_VERSION` is 12, bumped as the inverse square root,
 the symmetrization, the Cholesky diagonal tile and the DIIS solve joined the
 merge sort, then as the inverse square root took its floor's factor from the
 device, then as the triangular solve's diagonal block joined, then as the
 merge sort and that block's `float` entry left, which nothing called, then
 as the average `(A + Aᵀ)/2`'s launcher left, which nothing called, then
-as the precision casts joined, then as the mixed-precision axpy joined;
+as the precision casts joined, then as the mixed-precision axpy joined,
+then as the hipBLASLt routing's query joined;
 `FB_INTEGRALS_ABI_VERSION` is 20, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
@@ -802,11 +803,37 @@ GPUs onto one of them.
   steps"), so it takes the step's own stream, and lives with the host
   integrals' layout it reads rather than among the recipes, which take the
   guard.
-- **A library call may differ by backend where one was measured
-  faster.** K's update in a J/K pass from C is a syrk on CUDA (−13% at
-  gly10, RTX 3080) and a gemm on HIP (rocBLAS's dsyrk +15%, gfx1200),
-  chosen at compile time from the backend the kernel libraries were built
-  for (`integrals/gpu/src/df_eri/mod.rs`, `K_BY_SYRK`).
+- **On HIP, rocBLAS's hipBLASLt routing is off.** Unless
+  `ROCBLAS_USE_HIPBLASLT` is `0`, rocBLAS sends every fp64 gemm, and
+  every off-diagonal block of a `Dsyrk`, through hipBLASLt, which has no
+  tuned kernel for a J/K pass's shapes and picks one per process: on the
+  gfx1200 usually a slow one (#1575, #2231). At `0` rocBLAS runs its own
+  Tensile kernels, fast every time. rocBLAS reads the variable when a
+  handle is created, and setting the environment races a read on another
+  thread, so `libfb_recipes_kernels.so` sets it at load, before `main`,
+  from a constructor its HIP build alone compiles
+  (`recipes/kernels/blas_env/blas_env.cu`), and only where the process
+  names no value, so a user's `1` stands; `GpuResources::new` calls the
+  library's `fb_recipes_hipblaslt_off` before its BLAS handle's create, which
+  makes every binary that creates handles load it. It was measured on the
+  gfx1200 alone and applies on every HIP card, since the card is not known
+  before the runtime starts.
+- **K's update in a J/K pass from C is a syrk** into the lower triangle,
+  at half a gemm's flops, mirrored once the pass is done. gly10 cc-pVDZ
+  over cc-pVDZ-JKFIT, release, the SCF's seconds an iteration: on the RTX
+  3080, 3.180 with a gemm and 2.775 with the syrk, one run each (#1858);
+  on the gfx1200, ROCm 7.15, iterations 0 to 18 of three runs each, every
+  one converged in 19 to the same energy (#2233):
+
+  | K's product | `ROCBLAS_USE_HIPBLASLT` unset | `=0` |
+  |---|---|---|
+  | gemm | 3.969, 4.307, 4.293 | 3.385, 3.390, 3.392 |
+  | syrk | 4.666, 4.674, 4.676 | 2.945, 2.936, 2.934 |
+
+  With the routing on, #1858's gemm was the faster on HIP; with it off,
+  the syrk is 13% faster than the gemm and 30% faster than what HIP
+  shipped, and the whole run's wall fell from 94–99 s to 69 s, the run's
+  other GEMMs included.
 - **fp64 emulation is K's product alone.** `[resources]
   fp64_emulation_bits` sets, at setup and on every GPU
   (`Locks::emulate_fp64`, `GpuResources::emulate_fp64`), the mantissa
@@ -875,7 +902,9 @@ mixed-precision axpy:
 `fb_inverse_sqrt`, `fb_mirror_triangle`,
 `fb_cholesky_diagonal`, `fb_diis_solve`, `fb_trsm_diagonal_f64`,
 `fb_cast_f64_f32`, `fb_cast_f32_f64`, `fb_cast_f64_f16`,
-`fb_cast_f16_f64` and `fb_axpy_f32_f64`) and `libfb_integrals_kernels.so` (the
+`fb_cast_f16_f64` and `fb_axpy_f32_f64`, and the load-time setting
+of rocBLAS's hipBLASLt routing, queried by `fb_recipes_hipblaslt_off`)
+and `libfb_integrals_kernels.so` (the
 primitive-pair records and their dressed bound, density fitting's fully
 spherical packed three-center integrals, their gradient, their
 uncontracted first derivative and their second derivative, density

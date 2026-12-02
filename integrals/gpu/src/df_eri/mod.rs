@@ -135,16 +135,6 @@ pub(crate) const PASS_STAGING_BYTES: usize = 128 << 20;
 /// batch on its way down.
 pub(crate) const BUILD_STAGING_BYTES: usize = 64 << 20;
 
-/// Whether a J/K pass from C makes `K += 2 M Mᵀ` a syrk into K's lower
-/// triangle, mirrored once the pass is done, or a gemm: whichever measured
-/// faster on each backend, read from the backend the kernel libraries were
-/// built for (`kernel_lib.rs`). gly10 cc-pVDZ, release, one run each
-/// on one card in one session (#1858): on the RTX 3080 the syrk takes the
-/// SCF loop from 3.180 s to 2.775 s an iteration (−13%, at half the
-/// flops); on the gfx1200 rocBLAS's dsyrk takes it from 4.634 s to 5.342 s
-/// (+15%), so HIP keeps the gemm.
-pub(crate) const K_BY_SYRK: bool = matches!(env!("FB_KERNELS_BACKEND").as_bytes(), b"CUDA");
-
 /// The fields of one aux record and of one cell, as the kernel reads them.
 pub(crate) const AUX_FIELDS: usize = FB_THREE_CENTER_AUX_FIELDS as usize;
 pub(crate) const CELL_FIELDS: usize = FB_THREE_CENTER_PACKED_CELL_FIELDS as usize;

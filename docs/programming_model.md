@@ -475,7 +475,7 @@ The prototype's numbers, of the design `fb-steps` ports: 4× RTX A6000
 (CUDA), 2026-11-26, a release build, one run each, cc-pVDZ over
 cc-pVDZ-JKFIT. They are measurements, not bars; the steps' tests hold the
 energies ([`testing.md`](testing.md), "The steps' tests"). Since then the
-SCF's first pass is from the guess's factor, not from D, and on CUDA K's
+SCF's first pass is from the guess's factor, not from D, and K's
 update is a syrk ([`gpu_layer.md`](gpu_layer.md), "The runtime"),
 so the `scf` column is an upper bound on today's.
 
