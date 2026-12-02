@@ -350,7 +350,7 @@ One issue per part, each flipping its rows of
 | #2237 | `input` and `output`, a fresh output directory, `--budget-only` writing nothing, the run's record | yes |
 | #2238 | An optional table per step, with `load` and `write` and their defaults | yes |
 | #2239 | The mechanism: a step's files and its load on the step trait (defaulting to none), step-end writing, setup's refusals, ran or loaded in stdout and `timing.json`, `host_copy`'s condition, the round-trip helper; `overlap` the first step | no |
-| #2240 | `core_hamiltonian` | no |
+| #2240 | `core_hamiltonian` | yes |
 | #2241 | `guess`: `guess.npy`, and `[guess] from` removed | yes |
 | #2242 | `orthogonalizer` and `metric` | yes |
 | #2243 | `eri`: `b.npy` | yes |
