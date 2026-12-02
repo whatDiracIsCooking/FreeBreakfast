@@ -428,7 +428,14 @@ fn a_dry_budget_on_the_card_is_the_runs_table_and_allocates_nothing() {
         let before = (backing == Backing::Cards).then(|| free(0));
         plan.budget(&Executor::new(4)).unwrap();
         if let Some(before) = before {
-            assert_eq!(free(0), before, "budget mode on the card allocates nothing");
+            // Not equal: memory another case or the driver frees during the
+            // window raises it (#2275, +384 KiB once on a GH200). Budget
+            // mode allocating anything would lower it.
+            let after = free(0);
+            assert!(
+                after >= before,
+                "budget mode on the card allocates nothing: {after} free after, {before} before"
+            );
         }
         let ledger = plan.bus().ledger();
         let eri = plan.output(EriStep);
