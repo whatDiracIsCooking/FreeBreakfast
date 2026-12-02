@@ -131,8 +131,8 @@ from felizjueves.performance.device import by_name  # noqa: E402
 from lowstack import forced  # noqa: E402
 
 # The kernels' L limit: f. It must equal kExchangeMaxMomentum
-# (exchange_helpers_bridge.h), which exchange_launch.cu and mmd_launch.cu check
-# against the tables written here.
+# (exchange_helpers_bridge.h), which exchange_launch.cu checks against the
+# tables written here; the record bound's is BOUND_MAX_L below.
 MAX_L = 3
 # The largest momentum `kb` is written at: through d kb, at f kbr (FelizJueves
 # #580). A `kb` class with an f shell must never be written: `kb_33_33` is 22 MB
