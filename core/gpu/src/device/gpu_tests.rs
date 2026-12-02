@@ -11,8 +11,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use wwr_sys::{
-    wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
-    wwr_blas_status, wwr_half,
+    wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode, wwr_half,
 };
 
 use super::*;
@@ -545,70 +544,79 @@ fn a_syrk_mirrored_is_the_symmetric_product() {
     );
 }
 
-/// fp64 emulation at 53 mantissa bits on the bound workspace, at the DF K
-/// pass's shape (n = 734 AOs, k = 10 000 occupied-by-aux columns): a gemm
-/// runs emulated, the library's count of the bits it used reading 53 after
-/// it, and so does an `f64` syrk, which goes as a gemm; that syrk's lower
-/// triangle is the native one's within the bar. A is in [0, 1), so every
-/// term of an element is positive and each computation is within
-/// `γ_k C_ij ≈ k u C_ij` of the exact element (Higham, Thm. 3.5; the
-/// emulated product, exact integer slices summed in fp64, no worse): the
-/// two within `2 k u`, `k ε` relative, 2.2e-12, element by element. On a
-/// backend with no emulation it returns at once, saying so.
+/// fp64 emulation reaches an `f64` syrk and nothing else (#2225), at the
+/// DF K pass's shape (n = 734 AOs, k = 10 000 occupied-by-aux columns) on
+/// the bound workspace. At 24 mantissa bits a gemm and a gemv are bit for
+/// bit what they were before emulation was turned on, the handle's mode
+/// native, while the syrk's lower triangle is farther from the native
+/// one's than any two products at fp64 accuracy can be. A is in [0.5, 1),
+/// so every term of an element is positive and a product at fp64 accuracy
+/// is within `γ_k C_ij ≈ k u C_ij` of the exact element (Higham, Thm.
+/// 3.5; the emulated product at 53 bits, exact integer slices summed in
+/// fp64, no worse): two such within `2 k u`, `k ε` relative, 2.2e-12,
+/// element by element. At 24 bits the syrk must be past twice that (it
+/// measured 2.4e-9 on an RTX 3080); at 53 within it. On a backend with no
+/// emulation it returns at once, saying so.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn an_emulated_syrk_is_the_native_one() {
-    const BITS: u8 = 53;
+fn fp64_emulation_reaches_an_f64_syrk_alone() {
     let (n, k) = (734usize, 10_000usize);
     let gpu = gpu0();
     let mut held = gpu.lock().unwrap();
     held.bind_workspace(DeviceBuf::<u8>::new(HANDLE_WORKSPACE_BYTES))
         .unwrap();
-    if !held.emulate_fp64(BITS).unwrap() {
-        println!("this backend has no fp64 emulation: nothing to check");
-        return;
-    }
     let mut state = 734;
     let a: Vec<f64> = (0..n * k)
         .map(|_| 0.5 * (uniform(&mut state) + 1.0))
         .collect();
-    let a_dev = device(held.stream(), &a);
-    let mut used = device(held.stream(), &[-2i32]);
-    let (raw, at) = (held.raw_blas(), used.as_mut_ptr());
-    // SAFETY: a live handle with nothing in flight, and `used` one device
-    // int, live until the handle is pointed at none again below.
-    let status = unsafe { wwr_sys::wwr_blas_set_fp64_emulation(raw, BITS.into(), at) };
-    assert!(
-        matches!(status, wwr_blas_status::WWR_BLAS_STATUS_SUCCESS),
-        "{status:?}"
-    );
+    let x: Vec<f64> = (0..k).map(|_| uniform(&mut state)).collect();
+    let (a_dev, x_dev) = (device(held.stream(), &a), device(held.stream(), &x));
     let (ni, ki) = (n as i32, k as i32);
-    let mut c = DeviceBuf::<f64>::new(n * n);
-    held.gemm(
-        N, T, ni, ni, ki, 1.0, &a_dev, ni, &a_dev, ni, 0.0, &mut c, ni,
-    )
-    .unwrap();
-    assert_eq!(host(held.stream(), &used, 1), [53], "the gemm's bits");
-    held.stream().zero(&mut used).unwrap();
-    let mut emulated = DeviceBuf::<f64>::new(n * n);
-    held.syrk(LOWER, N, ni, ki, 1.0, &a_dev, ni, 0.0, &mut emulated, ni)
+    // The gemm, the gemv and the syrk's lower triangle, in that order.
+    let products = |held: &mut GpuResources| {
+        let mut c = DeviceBuf::<f64>::new(n * n);
+        held.gemm(
+            N, T, ni, ni, ki, 1.0, &a_dev, ni, &a_dev, ni, 0.0, &mut c, ni,
+        )
         .unwrap();
-    assert_eq!(host(held.stream(), &used, 1), [53], "the syrk's bits");
-    // Native again, the handle pointed at no count.
-    assert!(!held.emulate_fp64(0).unwrap());
-    let mut native = DeviceBuf::<f64>::new(n * n);
-    held.syrk(LOWER, N, ni, ki, 1.0, &a_dev, ni, 0.0, &mut native, ni)
-        .unwrap();
-    let (got, want) = (
-        host(held.stream(), &emulated, n * n),
-        host(held.stream(), &native, n * n),
-    );
-    let worst = (0..n)
-        .flat_map(|j| (j..n).map(move |i| i + j * n))
-        .fold(0f64, |m, ix| m.max((got[ix] - want[ix]).abs() / want[ix]));
+        let mut y = DeviceBuf::<f64>::new(n);
+        held.gemv(N, ni, ki, 1.0, &a_dev, ni, &x_dev, 0.0, &mut y)
+            .unwrap();
+        let mut s = DeviceBuf::<f64>::new(n * n);
+        held.syrk(LOWER, N, ni, ki, 1.0, &a_dev, ni, 0.0, &mut s, ni)
+            .unwrap();
+        let s = host(held.stream(), &s, n * n);
+        let lower: Vec<f64> = (0..n)
+            .flat_map(|j| (j..n).map(move |i| i + j * n))
+            .map(|ix| s[ix])
+            .collect();
+        (
+            host(held.stream(), &c, n * n),
+            host(held.stream(), &y, n),
+            lower,
+        )
+    };
+    let worst = |got: &[f64], want: &[f64]| {
+        (got.iter().zip(want)).fold(0f64, |m, (g, w)| m.max((g - w).abs() / w))
+    };
+    let (gemm, gemv, syrk) = products(&mut held);
+    if !held.emulate_fp64(24).unwrap() {
+        println!("this backend has no fp64 emulation: nothing to check");
+        return;
+    }
+    let (c24, y24, s24) = products(&mut held);
+    assert!(c24 == gemm, "the gemm ran emulated");
+    assert!(y24 == gemv, "the gemv ran emulated");
     let bar = k as f64 * f64::EPSILON;
-    println!("max relative |emulated - native| = {worst:e}, bar {bar:e}");
-    assert!(worst <= bar, "{worst:e} past {bar:e}");
+    let off = worst(&s24, &syrk);
+    println!("24 bits: max relative |emulated - native| syrk = {off:e}");
+    assert!(off > 2.0 * bar, "the syrk ran native: {off:e}");
+    assert!(held.emulate_fp64(53).unwrap());
+    let (_, _, s53) = products(&mut held);
+    let off = worst(&s53, &syrk);
+    println!("53 bits: max relative |emulated - native| syrk = {off:e}, bar {bar:e}");
+    assert!(off <= bar, "{off:e} past {bar:e}");
+    assert!(!held.emulate_fp64(0).unwrap());
 }
 
 /// The halves of `buf`, as their bits, read after `stream` drains.
