@@ -1,0 +1,19 @@
+[package]
+name = "fb-ozaki2-int8"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Ozaki scheme II: an fp64 GEMM from int8 x int8 -> int32 GEMMs, one per modulus, at the DF K pass's shapes"
+
+[[bin]]
+name = "ozaki2-int8"
+path = "src/main.rs"
+
+[dependencies]
+# runtime_api for the stream, memory and copies; blas for the native Dgemm and
+# Dsyrk the emulation is checked and timed against. The int8 GEMM and the
+# kernels around it are ozaki.cu, compiled and linked by build.rs.
+wwr-sys = { path = "../../deps/WarpWraps/src/capi/wwr-sys", default-features = false, features = [
+    "runtime_api",
+    "blas",
+] }
