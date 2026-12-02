@@ -185,7 +185,9 @@ impl Step<MainBus> for DfHessianStep {
     /// # Errors
     /// `InvalidConfig` with no `[hessian]` or no `[eri]`, and for a write
     /// or a load beside `[hessian] terms`, whose three-center term no file
-    /// tells from the fused one. `Unsupported`,
+    /// tells from the fused one. `Unsupported` for a basis past the
+    /// derivative kernels' momenta ([`EriManager::derivatives_reach`]: f
+    /// orbitals, i aux), and,
     /// naming `[eri] mem_per_gpu` and its value, when it holds no batch of
     /// one occupied column of the cross terms, so `--budget-only` and the
     /// plan refuse what the pass would refuse after the gradient.
@@ -208,6 +210,7 @@ impl Step<MainBus> for DfHessianStep {
         }
         aux_basis::<Self>(shared)?;
         let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
+        EriManager::derivatives_reach(&shared.dims.eri)?;
         if cross_columns(shared) == 0 {
             return Err(Error::unsupported(format!(
                 "[eri] mem_per_gpu = {}: the ERI buffer it gives holds no batch of one occupied \

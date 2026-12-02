@@ -352,11 +352,7 @@ mod tests {
     /// spherical 1, 3, 5, 7 at 0, 1, 4, 9; 20 and 16 in all).
     #[test]
     fn layouts_through_f_are_the_cpp_integers() {
-        let basis = BasisSet::new(
-            (0..=crate::MAX_ANGULAR_MOMENTUM)
-                .map(|l| shell(l, 1.0, 1.0))
-                .collect(),
-        );
+        let basis = BasisSet::new((0..=3).map(|l| shell(l, 1.0, 1.0)).collect());
         let counts: Vec<[u32; 2]> = basis
             .shells()
             .iter()

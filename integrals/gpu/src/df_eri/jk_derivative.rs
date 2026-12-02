@@ -554,6 +554,9 @@ impl EriManager {
     /// no run of one atom fits the ERI buffer:
     /// raise `[eri] mem_per_gpu`. [`Self::jk_derivative_fits`] asks the
     /// same of a plan. Whatever `carry` returns.
+    /// `Unsupported`, before anything is launched, for an orbital shell past
+    /// f or an aux shell past i: the energy reaches g and l = 8, its
+    /// derivatives do not.
     ///
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
@@ -586,6 +589,7 @@ impl EriManager {
         mut carry: impl FnMut(&mut GpuResources, Range<usize>, Part<'_, f64>, Part<'_, f64>) -> Status,
     ) -> Status {
         let d = dims;
+        Self::derivatives_reach(d)?;
         let (basis, aux) = bases;
         let (n, q, o) = (d.n_ao, d.n_aux, n_occ);
         let (n2, no) = (n * n, n * n_occ);

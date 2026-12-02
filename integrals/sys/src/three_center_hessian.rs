@@ -20,8 +20,8 @@ use fb_core_gpu::device::{
 
 use crate::mmd_records::{RECORD_F64_FIELDS, class_view};
 use crate::{
-    FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_AUX_MAX_MOMENTUM,
-    FB_THREE_CENTER_GRADIENT_CELL_FIELDS, FB_THREE_CENTER_MAX_MOMENTUM,
+    FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM,
+    FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM, FB_THREE_CENTER_GRADIENT_CELL_FIELDS,
     fb_three_center_hessian_class,
 };
 
@@ -108,12 +108,12 @@ const KERNEL: &str = "fb_three_center_hessian_class";
 // RELEASE: the launcher refuses a class outside its table as
 // FB_LAUNCH_UNSUPPORTED, enqueueing nothing.
 #[debug_requires(
-    0 <= la && la <= lb && lb <= FB_THREE_CENTER_MAX_MOMENTUM,
+    0 <= la && la <= lb && lb <= FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM,
     "the bra class has a kernel"
 )]
 // RELEASE: as above.
 #[debug_requires(
-    (0..=FB_THREE_CENTER_AUX_MAX_MOMENTUM).contains(&lp),
+    (0..=FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM).contains(&lp),
     "the aux momentum has a kernel"
 )]
 #[track_caller]

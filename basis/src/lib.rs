@@ -20,7 +20,7 @@
 //!
 //! | C++ (`free_breakfast`) | Here |
 //! |---|---|
-//! | `angular_momentum.h`: `kMaxAngularMomentum` | [`MAX_ANGULAR_MOMENTUM`], the same value, 3, tested equal to its fork in `device_headers/` |
+//! | `angular_momentum.h`: `kMaxAngularMomentum` | [`MAX_ANGULAR_MOMENTUM`], raised from 3 to 4 (g) with the density-fitting energy, tested equal to its fork in `device_headers/` |
 //! | `basis.h`: `function_count_cart`, `function_count_sphe` | [`function_count_cart`], [`function_count_sphe`], `const fn` |
 //! | `basis.h`: `Primitive` | [`Primitive`] |
 //! | `:shell`: `Shell(l, primitives, center)` | [`Shell::new`], aborting on the same inputs |

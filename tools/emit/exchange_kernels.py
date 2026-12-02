@@ -93,8 +93,11 @@ record, the max over the FIRST shell's Cartesians. mmd forms
 it once per basis over its own records, as stored and swapped (its
 bound_ab and bound_ba), so it is written to mmd/kernels/record_bound/,
 beside mmd's `pair_bound`. The class is an ORDERED pair, so
-unlike `pair_bound` every `(la, lb)` with each l at most 3 is written: 16
-classes. FelizJueves picks a low-stack text at f itself (#586), so nothing here
+unlike `pair_bound` every `(la, lb)` with each l at most BOUND_MAX_L (g) is
+written: 25 classes. Its limit is its own, above K's MAX_L, because the
+density-fitting energy's screen reads it too and its orbital basis reaches g
+(`FB_RECORD_BOUND_MAX_MOMENTUM`, mmd/mmd.h); K's ladder does not grow with it.
+FelizJueves picks a low-stack text from f up itself (#586), so nothing here
 chooses. Its two record vectors are split as mmd names them, `pa_*` = P - A
 (A the first shell) and `pb_*` = P - B. It has no shuffle, so it is emitted
 with the default options and its text has no width.
@@ -135,6 +138,10 @@ MAX_L = 3
 # #580). A `kb` class with an f shell must never be written: `kb_33_33` is 22 MB
 # of source and was still in cicc after 2.7 h (FelizJueves #569).
 KB_MAX_L = 2
+# The record bound's own limit, g: FB_RECORD_BOUND_MAX_MOMENTUM (mmd/mmd.h),
+# which mmd_launch.cu checks the table against. Above MAX_L because the
+# density-fitting energy, whose orbital basis reaches g, screens with it.
+BOUND_MAX_L = 4
 # With any_wavefront the arch fixes nothing in the text; the gpu backend
 # still takes one.
 ARCH = "sm_86"
@@ -184,7 +191,7 @@ def kbr_classes() -> list[tuple[int, int, int, int]]:
 
 
 def bound_classes() -> list[tuple[int, int]]:
-    ls = range(MAX_L + 1)
+    ls = range(BOUND_MAX_L + 1)
     return [(la, lb) for la in ls for lb in ls]
 
 

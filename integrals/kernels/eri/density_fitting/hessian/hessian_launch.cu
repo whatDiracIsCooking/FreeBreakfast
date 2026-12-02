@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <type_traits>
 
+#include "eri/density_fitting/gradient/gradient.h"
 #include "eri/density_fitting/hessian/hessian.h"
 #include "eri/density_fitting/three_center/three_center.h"
 
@@ -36,13 +37,14 @@
 #include "eri/density_fitting/hessian/kernels/ssd2eri3.h"
 
 // The emitter reads no limit of its own: the table it wrote is held to the
-// three-center integrals' here, so the second derivative covers every class
-// the energy does.
-static_assert(std::extent_v<decltype(ssd2eri3_kernels), 0> == FB_THREE_CENTER_MAX_MOMENTUM + 1 &&
+// derivative limits here (gradient/gradient.h), so the second derivative
+// covers every class the gradient does. The energy's reach further.
+static_assert(std::extent_v<decltype(ssd2eri3_kernels), 0> ==
+                      FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM + 1 &&
                   std::extent_v<decltype(ssd2eri3_kernels), 1> ==
-                      FB_THREE_CENTER_MAX_MOMENTUM + 1 &&
+                      FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM + 1 &&
                   std::extent_v<decltype(ssd2eri3_kernels), 2> ==
-                      FB_THREE_CENTER_AUX_MAX_MOMENTUM + 1,
+                      FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM + 1,
               "hessian/kernels/'s [la][lb][lP] extents and the three-center limits disagree: "
               "rerun tools/emit/df_hessian_kernels.py");
 
@@ -69,8 +71,8 @@ extern "C" fb_launch_status fb_three_center_hessian_class(
   }
   const int32_t la = cls->la;
   const int32_t lb = cls->lb;
-  if (la < 0 || lb < la || lb > FB_THREE_CENTER_MAX_MOMENTUM || lp < 0 ||
-      lp > FB_THREE_CENTER_AUX_MAX_MOMENTUM) {
+  if (la < 0 || lb < la || lb > FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM || lp < 0 ||
+      lp > FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM) {
     return FB_LAUNCH_UNSUPPORTED;
   }
   const auto a = [&](const int32_t field) {

@@ -42,12 +42,14 @@
 #include "eri/density_fitting/gradient/kernels/ssxeri3.h"
 
 // The emitter reads no limit of its own: the table it wrote is held to the
-// three-center integrals' here, so the gradient covers every class the energy
-// does.
-static_assert(std::extent_v<decltype(ssgeri3_kernels), 0> == FB_THREE_CENTER_MAX_MOMENTUM + 1 &&
-                  std::extent_v<decltype(ssgeri3_kernels), 1> == FB_THREE_CENTER_MAX_MOMENTUM + 1 &&
+// derivative limits here, below the energy's (FB_THREE_CENTER_MAX_MOMENTUM):
+// the gradient covers f orbitals and i aux, and a g basis has no gradient.
+static_assert(std::extent_v<decltype(ssgeri3_kernels), 0> ==
+                      FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM + 1 &&
+                  std::extent_v<decltype(ssgeri3_kernels), 1> ==
+                      FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM + 1 &&
                   std::extent_v<decltype(ssgeri3_kernels), 2> ==
-                      FB_THREE_CENTER_AUX_MAX_MOMENTUM + 1,
+                      FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM + 1,
               "gradient/kernels/'s [la][lb][lP] extents and the three-center limits disagree: "
               "rerun tools/emit/df_gradient_kernels.py");
 static_assert(sizeof(ssxeri3_kernels) / sizeof(ssxeri3_kernels[0][0][0]) ==
@@ -82,8 +84,8 @@ extern "C" fb_launch_status fb_three_center_gradient_class(
   }
   const int32_t la = cls->la;
   const int32_t lb = cls->lb;
-  if (la < 0 || lb < la || lb > FB_THREE_CENTER_MAX_MOMENTUM || lp < 0 ||
-      lp > FB_THREE_CENTER_AUX_MAX_MOMENTUM) {
+  if (la < 0 || lb < la || lb > FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM || lp < 0 ||
+      lp > FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM) {
     return FB_LAUNCH_UNSUPPORTED;
   }
   const auto a = [&](const int32_t field) {
@@ -126,8 +128,8 @@ fb_three_center_derivative_class(const wwr_stream stream, const fb_primitive_pai
   }
   const int32_t la = cls->la;
   const int32_t lb = cls->lb;
-  if (la < 0 || lb < la || lb > FB_THREE_CENTER_MAX_MOMENTUM || lp < 0 ||
-      lp > FB_THREE_CENTER_AUX_MAX_MOMENTUM) {
+  if (la < 0 || lb < la || lb > FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM || lp < 0 ||
+      lp > FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM) {
     return FB_LAUNCH_UNSUPPORTED;
   }
   const auto a = [&](const int32_t field) {

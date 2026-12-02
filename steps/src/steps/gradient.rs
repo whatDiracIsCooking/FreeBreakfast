@@ -223,6 +223,8 @@ impl Step<MainBus> for DfGradientStep {
     ///
     /// # Errors
     /// `InvalidConfig` with no `[gradient]` or no `[eri]`. `Unsupported`
+    /// for a basis past the derivative kernels' momenta
+    /// ([`EriManager::derivatives_reach`]: f orbitals, i aux), and
     /// when the ERI buffer `[eri] mem_per_gpu` gives holds no batch of one
     /// aux shell ([`EriManager::gradient_fits`]), so `--budget-only` and the
     /// plan refuse what the pass would refuse after the SCF. A write or a
@@ -243,6 +245,7 @@ impl Step<MainBus> for DfGradientStep {
         let aux = aux_basis::<Self>(shared)?;
         let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
         let dims = &shared.dims;
+        EriManager::derivatives_reach(&dims.eri)?;
         if !EriManager::gradient_fits(
             &dims.eri,
             aux,
