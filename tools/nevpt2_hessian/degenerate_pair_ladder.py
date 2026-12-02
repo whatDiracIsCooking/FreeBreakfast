@@ -43,7 +43,9 @@ Standard library only; needs a GPU and a build:
         [--binary build/src/free-breakfast] [--only CASE ...] [--work DIR]
 
 `--work` keeps each case's run directory (DIR/<case>); a directory that
-already holds this config and its `hessian.json` is read, not rerun. About
+already holds this config and its `hessian.json` is read, not rerun.
+Otherwise the case's `fbf_output` is removed before the run, since the
+binary refuses an output directory that exists. About
 four minutes for hexatriene and two for each ammonia on the gfx1200
 (about fifteen for each QD ammonia). Not byte for byte: the GPU sums
 reassociate run to run.
@@ -56,6 +58,7 @@ import datetime
 import json
 import math
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -264,6 +267,7 @@ def run(name: str, binary: pathlib.Path, work: pathlib.Path) -> dict:
         and (directory / "run.toml").read_text() == toml
     )
     if not (same and out.exists()):
+        shutil.rmtree(out.parent, ignore_errors=True)
         (directory / "molecule.xyz").write_text(xyz)
         (directory / "run.toml").write_text(toml)
         with open(directory / "run.log", "w") as log:

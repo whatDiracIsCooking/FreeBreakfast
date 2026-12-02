@@ -16,7 +16,8 @@ are left out of the correlation.
 ## How
 
 `src/lib.rs` writes the run's config and drives the two phases;
-`src/device.rs` holds the phases.
+`src/device.rs` holds the phases. The config's `output` is unset, so the
+run writes nothing to disk and can be repeated beside the same xyz file.
 
 - **B stays on the host.** `fb-steps` gives back the host copy of every
   row of B resident on the GPU, and nothing outside it can read the

@@ -2,13 +2,19 @@
 
 This page is the design of record for a step's files: what each step
 writes, how a later run loads a step from them instead of running it, and
-the config keys that ask for either. **None of it is built yet.** It is
-built by the milestone "Disk outputs and loadable steps", one issue per
-part ("Where each part is built", below); until each part lands, the run
-writes as [`design.md`](design.md), "What it writes", says today, and
-that section is the current state. Each rule this page states has a row in
-[`rules.md`](rules.md), "A step's files", marked
-**unenforced** (not built) and naming the issue that builds its check.
+the config keys that ask for either. It is built by the milestone "Disk
+outputs and loadable steps", one issue per part ("Where each part is
+built", below, says which are built). **Built:** the top-level `input`
+and `output`, the fresh output directory and setup's refusals of it,
+`--budget-only` writing nothing, the run's record, and a table per step
+holding `load` and `write` with their defaults. **Not built:** everything
+else, from a step's files to its load: the tables are parsed, and no step
+acts on `load` or `write` yet. Until the rest lands, a step's products are
+written as [`design.md`](design.md), "What it writes", says, and that
+section is the current state ("Today, and the C++ tree", below). Each
+rule this page states has a row in [`rules.md`](rules.md), "A step's
+files", naming its check, or marked **unenforced** (not built) and naming
+the issue that builds it.
 
 ## The idea
 
@@ -32,7 +38,7 @@ results write, the rest do not.
 | Key | Where | Meaning |
 |---|---|---|
 | `input` | top level, beside `calculation` | The one directory every loading step reads from. Relative to the config's directory |
-| `output` | top level | The one directory every step writes to. Default `fbf_output`, relative to the config's directory. The command line's `--output` goes away, with no override |
+| `output` | top level | The one directory every step writes to. Default `fbf_output`, relative to the config's directory. The command line has no override |
 | `load` | each step's table | False by default. True: read this step's files from `input` instead of doing the work |
 | `write` | each step's table | Whether the step writes its files. The default is the step's own ("What is written", below) |
 | `type` | `[guess]` | `"sad"` (default) or `"orbitals"` ("The guess's paths", below) |
@@ -273,10 +279,11 @@ iterations.
   writes", states the same rule. Step-end writes and loads end that; the
   rule, its statements and `steps/src/write.rs`'s module doc change with
   the close-out, and until then it stands.
-- **`steps/tests/write_device.rs` and `steps/tests/write_host.rs` pin
-  today's behaviour**: the second holds a dry budget's record on disk,
-  which `--budget-only` will no longer write. Both are reworked with the
-  close-out.
+- **`steps/tests/write_device.rs` pins today's writing**, every product
+  written by `Run::write` after execute mode, and is reworked with the
+  close-out. `steps/tests/write_host.rs` holds the output directory with
+  no device: the keys, setup's refusals, and no directory from a failed
+  setup or a dry budget.
 - **`host_copy` exists only for the calculation that writes a product.**
   Its condition becomes "the step writes".
 
@@ -303,12 +310,16 @@ iterations.
 
 ## Today, and the C++ tree
 
-- **Today in Rust**: `Run::write` writes everything after execute, from
-  host copies, into `--output DIR`; nothing is written if the run fails.
-  `overlap.npy` and the guess's `d.npy` exist only when `calculation` is
-  that step alone. The only load is `[guess] from`, a closed-shell
-  density. Budget mode allocates each step's `Output`, and a read of a
-  step that was never planned panics.
+- **Today in Rust**: `output` is made once budget mode is done, before
+  execute mode, with `budget.txt` and the config's and the xyz file's
+  copies; `Run::write` then writes `timing.json` and every product after
+  execute, from host copies, so a run that fails in execute keeps the
+  record's first part and no product. `overlap.npy` and the guess's
+  `d.npy` exist only when `calculation` is that step alone. Every step's
+  table takes `load` and `write`, and `Config::loads` and `Config::writes`
+  answer for a step, but no step acts on them. The only load is `[guess]
+  from`, a closed-shell density. Budget mode allocates each step's
+  `Output`, and a read of a step that was never planned panics.
 - **The C++ tree** (`cpp-final:src/pipeline/step`): `LoadableStep`, a
   static `load(path, View<...>)` returning the step's product;
   `[table] from = "..."` with no other key beside it; the pipeline planned
@@ -320,19 +331,19 @@ iterations.
 One issue per part, each flipping its rows of
 [`rules.md`](rules.md), "A step's files", to the check it ships:
 
-| Issue | Part |
-|---|---|
-| #2237 | `input` and `output`, a fresh output directory, `--budget-only` writing nothing, the run's record |
-| #2238 | An optional table per step, with `load` and `write` and their defaults |
-| #2239 | The mechanism: a step's files and its load on the step trait (defaulting to none), step-end writing, setup's refusals, ran or loaded in stdout and `timing.json`, `host_copy`'s condition, the round-trip helper; `overlap` the first step |
-| #2240 | `core_hamiltonian` |
-| #2241 | `guess`: `guess.npy`, and `[guess] from` removed |
-| #2242 | `orthogonalizer` and `metric` |
-| #2243 | `eri`: `b.npy` |
-| #2244 | `scf`: the renamed files, `guess_rank`, the open shell's `fock.npy` |
-| #2245 | `localization` |
-| #2246 | `one_electron_gradient`, `df_gradient` and `gradient` |
-| #2247 | `one_electron_hessian`, `df_hessian` and `hessian` |
-| #2248 | `hessian_response` |
-| #2249 | `[guess] type = "orbitals"` |
-| #2250 | The close-out: the trait's defaults removed, `Run::write` the run's record alone, the chain test, the rule that no `run` waits on the disk replaced, and this page read against what was built |
+| Issue | Part | Built |
+|---|---|---|
+| #2237 | `input` and `output`, a fresh output directory, `--budget-only` writing nothing, the run's record | yes |
+| #2238 | An optional table per step, with `load` and `write` and their defaults | yes |
+| #2239 | The mechanism: a step's files and its load on the step trait (defaulting to none), step-end writing, setup's refusals, ran or loaded in stdout and `timing.json`, `host_copy`'s condition, the round-trip helper; `overlap` the first step | no |
+| #2240 | `core_hamiltonian` | no |
+| #2241 | `guess`: `guess.npy`, and `[guess] from` removed | no |
+| #2242 | `orthogonalizer` and `metric` | no |
+| #2243 | `eri`: `b.npy` | no |
+| #2244 | `scf`: the renamed files, `guess_rank`, the open shell's `fock.npy` | no |
+| #2245 | `localization` | no |
+| #2246 | `one_electron_gradient`, `df_gradient` and `gradient` | no |
+| #2247 | `one_electron_hessian`, `df_hessian` and `hessian` | no |
+| #2248 | `hessian_response` | no |
+| #2249 | `[guess] type = "orbitals"` | no |
+| #2250 | The close-out: the trait's defaults removed, `Run::write` the run's record alone, the chain test, the rule that no `run` waits on the disk replaced, and this page read against what was built | no |

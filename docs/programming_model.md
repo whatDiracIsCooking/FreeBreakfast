@@ -134,11 +134,16 @@ stays in its module's crate.
   A relative path a key names (`[molecule] xyz`, `[guess] from`, and a
   `[basis] name` or `[eri] aux_basis` that is not a compiled-in set's
   name) is read against the config file's directory, never the working
-  directory; a compiled-in name is passed on unchanged. Not built yet:
-  every step may have a table named as it is, holding `load` and
-  `write`, and the top-level `input` and `output` name the directories a
-  run reads its loaded steps from and writes every step's files to,
-  replacing `--output` and `[guess] from`
+  directory; a compiled-in name is passed on unchanged. The top-level
+  `input` and `output` are read the same way: `output`, default
+  `fbf_output`, is the directory the run writes into, refused at setup if
+  it exists or is `input`, and made only once setup and budget mode have
+  succeeded; `input`, which must be a directory, is where a loading step
+  will read from. Every step may have a table named as it is, holding
+  `load` and `write` (a step's own options too, for the tables above), a
+  table for a step the plan does not hold refused at its line and a
+  spelled table planning nothing. Not built yet: a step acting on `load`
+  or `write`, and `[guess] from` replaced by the guess's load
   ([`step_files.md`](step_files.md), "Config").
 - **`calculation` picks the steps and the products.** `"overlap"` is the
   overlap alone, `"guess"` the guess alone, `"rhf"` the chain to the SCF,
@@ -156,9 +161,10 @@ stays in its module's crate.
   `free-breakfast` binary is `fb-steps`' own: a config through `run`, its
   products written by `Run::write`, its `main` the one boundary
   ([`diagnostics.md`](diagnostics.md), "The one boundary"). Its command
-  line is the config's path, `--output DIR` and `--budget-only`, a mode of
-  invocation (a dry budget: no buffer allocated and nothing run, on the
-  cards the config names where a card is visible), and nothing else:
+  line is the config's path and `--budget-only`, a mode of invocation (a
+  dry budget: no buffer allocated, nothing run and nothing written to disk,
+  the table printed to stdout, on the cards the config names where a card
+  is visible), and nothing else:
   every option of a calculation is a key of the config, with one name and
   no override, so the config is the full record of a run. Any other
   argument is refused with the usage line (`InvalidConfig`).
@@ -621,7 +627,7 @@ documents.
 
 | Word | Means |
 |---|---|
-| **step** | One node of the outer graph: a type with `mem_budget` and `run`, one config table and one slot. Something is its own step only if another step reads its `Output`, its `Output` carries over a replay, or it has a config table of its own. Not built yet: a name, an optional table under it and a fixed set of files that determines its `Output`; it runs or it loads ([`step_files.md`](step_files.md), "The idea") |
+| **step** | One node of the outer graph: a type with `mem_budget` and `run`, one config table and one slot. Something is its own step only if another step reads its `Output`, its `Output` carries over a replay, or it has a config table of its own. It has a name and an optional table under that name, holding `load` and `write`. Not built yet: a fixed set of files that determines its `Output`; it runs or it loads ([`step_files.md`](step_files.md), "The idea") |
 | **load** | Not built yet: a step filling its `Output` from its files in a previous run's `input` directory in place of its work, by its table's `load` ([`step_files.md`](step_files.md), "Loading") |
 | **inner task** | A unit of a step's own work inside `run`: one GPU's thread of a fan-out, one turn of its loop. Plain code, not a rustflow task, and not a step |
 | **node** | A node of the outer graph; one per step, plus budget mode's final node |
