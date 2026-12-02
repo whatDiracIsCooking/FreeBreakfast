@@ -1,5 +1,5 @@
 # The AO overlap S of water in cc-pVDZ. Writes overlap.npy, budget.txt and
-# timing.json into --output (default fbf_output).
+# timing.json into fbf_output, beside this file.
 calculation = "overlap"   # the overlap step alone
 
 [molecule]

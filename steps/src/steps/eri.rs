@@ -202,7 +202,10 @@ pub(crate) mod tests {
              [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{eri}"
         );
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
-        Config::parse(&text, &dir).unwrap()
+        let mut config = Config::parse(&text, &dir).unwrap();
+        // A test's run writes nothing (`docs/step_files.md`, "Config").
+        config.output = None;
+        config
     }
 
     /// The probe: J and K from C, from D and from C again, on gpu0, the

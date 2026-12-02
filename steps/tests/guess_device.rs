@@ -19,8 +19,6 @@
 
 mod common;
 
-use std::path::Path;
-
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor};
@@ -38,9 +36,11 @@ fn config(extra: &str) -> Config {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_restart_from_a_written_density_starts_converged() {
-    let reference = run(config("[scf]\n"), Backing::Real).expect("the chain runs");
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("guess_device");
-    reference.write(&dir).unwrap();
+    let dir = common::fresh_output("guess_device");
+    let mut written = config("[scf]\n");
+    written.output = Some(dir.clone());
+    let reference = run(written, Backing::Real).expect("the chain runs");
+    reference.write().unwrap();
     let (e_ref, tolerance) = {
         let scf = reference.plan.output(ScfStep);
         assert!(scf.converged());

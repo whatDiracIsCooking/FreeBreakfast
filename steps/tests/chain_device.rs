@@ -277,6 +277,8 @@ fn stage_sync_reports_the_turn_by_stage() {
         if doublet {
             cation(&mut config);
         }
+        let dir = common::fresh_output(&format!("stage_sync_{}{doublet}", devices.len()));
+        config.output = Some(dir.clone());
         let run = converged(config);
         let scf = run.plan.output(ScfStep);
         let (e, expected) = (scf.energy(), if doublet { open } else { closed });
@@ -299,12 +301,7 @@ fn stage_sync_reports_the_turn_by_stage() {
             );
         }
 
-        let dir = std::env::temp_dir().join(format!(
-            "fb-steps-stage-sync-{}-{}{doublet}",
-            std::process::id(),
-            devices.len()
-        ));
-        run.write(&dir).unwrap();
+        run.write().unwrap();
         let timing: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("timing.json")).unwrap())
                 .unwrap();

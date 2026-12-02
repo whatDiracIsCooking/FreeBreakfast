@@ -69,12 +69,10 @@ fn water_at(exponent: i32) {
     localization.exponent = exponent;
     config.localization = Some(localization);
     config.resources.nan_fill = true;
+    let dir = common::fresh_output(&format!("localization_device_{exponent}"));
+    config.output = Some(dir.clone());
     let run = run(config, Backing::Real).expect("the chain runs");
-    let dir = std::env::temp_dir().join(format!(
-        "fb-steps-localization-device-{}-{exponent}",
-        std::process::id()
-    ));
-    run.write(&dir).unwrap();
+    run.write().unwrap();
 
     let shared = run.plan.bus().shared();
     let (n, m) = (shared.dims.n_ao, shared.dims.n_beta);

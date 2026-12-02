@@ -11,12 +11,15 @@
 //! cargo run -p fb-steps --release --bin free-breakfast -- steps/examples/gly10.toml --budget-only
 //! ```
 //!
-//! `--output DIR` (default `fbf_output`, relative to the working
-//! directory) is where the run's record, `budget.txt` (the table printed
-//! here) and `timing.json`, and, unless `--budget-only`, its products go.
+//! The run writes into the config's `output` directory (default
+//! `fbf_output`, relative to the config's directory), which must not
+//! exist: `budget.txt` (the table printed here) and copies of the config
+//! and the xyz file once budget mode is done, then `timing.json` and the
+//! products after execute mode. There is no command-line override.
 //!
-//! `--budget-only` stops after budget mode, with no buffer allocated and
-//! nothing run: the dimensions setup counted and the table of what the plan
+//! `--budget-only` stops after budget mode, with no buffer allocated,
+//! nothing run and nothing written to disk, so it can be repeated against
+//! the same config: the dimensions setup counted and the table of what the plan
 //! would allocate. Every length is a count. Where the runtime sees a card it
 //! reads the cards `[resources] devices` names as a run does
 //! ([`Backing::Cards`]): their handles made, each defaulted device cap and
@@ -33,7 +36,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
 use fb_core::error_handling::{Error, Status};
@@ -42,21 +45,18 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, run};
 
-/// The command line: the config, the output directory and `--budget-only`, the dry budget's flag.
+/// The command line: the config and `--budget-only`, the dry budget's flag.
 #[derive(Default)]
 struct Args {
     path: String,
-    output: Option<PathBuf>,
     budget_only: bool,
 }
 
 fn args() -> Option<Args> {
     let mut out = Args::default();
-    let mut it = std::env::args().skip(1);
-    while let Some(arg) = it.next() {
+    for arg in std::env::args().skip(1) {
         match arg.as_str() {
             "--budget-only" => out.budget_only = true,
-            "--output" => out.output = Some(it.next()?.into()),
             _ if arg.starts_with("--") => return None,
             _ if out.path.is_empty() => out.path = arg,
             _ => return None,
@@ -66,7 +66,7 @@ fn args() -> Option<Args> {
 }
 
 /// The usage line, an `InvalidConfig` refusal.
-const USAGE: &str = "usage: free-breakfast <config.toml> [--output DIR] [--budget-only]";
+const USAGE: &str = "usage: free-breakfast <config.toml> [--budget-only]";
 
 /// The run of the command line's config, its record and products written.
 fn go() -> Status {
@@ -85,9 +85,12 @@ fn go() -> Status {
         Backing::Real
     };
     let run = run(config, backing)?;
-    let output = args.output.unwrap_or_else(|| PathBuf::from("fbf_output"));
-    run.write(&output)?;
-    println!("wrote {}", output.display());
+    run.write()?;
+    if let Some(output) = run.plan.bus().shared().config.output.as_ref()
+        && !args.budget_only
+    {
+        println!("wrote {}", output.display());
+    }
     let shared = run.plan.bus().shared();
     let dims = &shared.dims;
     println!(
