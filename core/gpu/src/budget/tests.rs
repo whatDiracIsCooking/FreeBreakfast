@@ -690,7 +690,8 @@ fn heap_given_back_stays_in_the_sum_and_is_decided_by_the_final_node() {
         let given = slab.give_back(0..home);
         assert_eq!(slab.len(), MIB as usize);
         if cfg!(target_os = "linux") && home > 0 {
-            assert!(given + 2 * 4096 >= 8 * home, "{given}");
+            // All but the ends' pages, a page at most 64 KiB (aarch64's).
+            assert!(given + 2 * 65536 >= 8 * home, "{given}");
             assert_eq!(slab[home / 2], 0.0);
         }
         assert!(slab[home..].iter().all(|&v| v == 1.0), "the rest is kept");
