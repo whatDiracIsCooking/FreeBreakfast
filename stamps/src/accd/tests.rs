@@ -158,28 +158,6 @@ const COMMITTED_SETS: [(&str, &str); 7] = [
     ("6-31G**-acCD-6-6", "6-31G**"),
 ];
 
-/// The Coulomb norm `√(δᵀ V δ)` of the difference of two functions over the
-/// same normalized primitives of momentum `l`, the norm in which each is a
-/// unit vector.
-fn coulomb_distance(l: i32, mine: &ShellStamp, theirs: &ShellStamp) -> f64 {
-    let exponents: Vec<f64> = theirs.primitives().iter().map(|p| p.exponent).collect();
-    let v = first_component_metric(&pivot_shells(l, &exponents));
-    let k = exponents.len();
-    let delta: Vec<f64> = mine
-        .primitives()
-        .iter()
-        .zip(theirs.primitives())
-        .map(|(p, q)| p.coefficient - q.coefficient)
-        .collect();
-    let mut norm2 = 0.0;
-    for q in 0..k {
-        for p in 0..k {
-            norm2 += delta[p] * v[p + (k * q)] * delta[q];
-        }
-    }
-    norm2.max(0.0).sqrt()
-}
-
 /// Every element of every committed acCD set is [`contracted_shells`] at the
 /// defaults, the generator `free-breakfast-accd` wrote it with: per
 /// (element, l) the committed function count, every exponent within 1e-12
@@ -258,7 +236,7 @@ fn every_committed_set_is_the_generator_at_its_defaults() {
                             q.exponent
                         );
                     }
-                    let distance = coulomb_distance(l, a, b);
+                    let distance = coulomb_distance(a, b);
                     worst = worst.max(distance);
                     assert!(
                         distance <= 1e-8,

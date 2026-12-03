@@ -198,10 +198,12 @@ pub fn uncontracted_shells(
 /// falls below `contraction_threshold` gives no shell.
 ///
 /// At the defaults this is the element's `*-acCD-6-6` set, the one
-/// `tools/stamps`' `free-breakfast-accd` writes:
+/// `tools/stamps`' `free-breakfast-accd` writes, function for function
+/// within 1e-8 in the Coulomb norm ([`coulomb_distance`]; the same bytes on
+/// the machine that wrote it):
 ///
 /// ```
-/// use fb_stamps::accd::{CONTRACTION_THRESHOLD, PRIMITIVE_CANDIDATE_THRESHOLD, contracted_shells};
+/// use fb_stamps::accd::{CONTRACTION_THRESHOLD, PRIMITIVE_CANDIDATE_THRESHOLD, contracted_shells, coulomb_distance};
 ///
 /// let orbital = fb_io::basis::resolve_basis("cc-pvdz").unwrap();
 /// let aux = contracted_shells(
@@ -213,7 +215,11 @@ pub fn uncontracted_shells(
 ///     None,
 /// );
 /// let committed = fb_io::basis::resolve_aux_basis("cc-pvdz-accd-6-6").unwrap();
-/// assert_eq!(aux, committed.shells_for(1).unwrap());
+/// let committed = committed.shells_for(1).unwrap();
+/// assert_eq!(aux.len(), committed.len());
+/// for (mine, theirs) in aux.iter().zip(committed) {
+///     assert!(coulomb_distance(mine, theirs) <= 1e-8);
+/// }
 /// ```
 #[debug_requires(!shells.is_empty(), "the element has orbital shells")]
 #[debug_requires(primitive_candidate_threshold > 0.0, "the threshold is positive")]
@@ -230,6 +236,52 @@ pub fn contracted_shells(
 ) -> Vec<ShellStamp> {
     let (pivots, _) = selection(z, shells, primitive_candidate_threshold, max_l, prune_l);
     contraction(shells, &pivots, contraction_threshold).0
+}
+
+/// The Coulomb norm `√(δᵀ V δ)` of the difference `δ` of two contracted
+/// functions over the same normalized primitives, `V` their unit-diagonal
+/// metric (module doc): the norm in which each of [`contracted_shells`]'
+/// functions is a unit vector, and the one an acCD set is held to, since
+/// its ill-conditioned contraction can move a coefficient by more than the
+/// function moves. The exponents are `theirs`'.
+///
+/// A function is at no distance from itself, and one coefficient moved
+/// moves it:
+///
+/// ```
+/// use fb_basis::ShellStamp;
+/// use fb_stamps::accd::coulomb_distance;
+///
+/// let a = ShellStamp::zipped(1, &[4.0, 1.0], &[0.6, 0.5]);
+/// let b = ShellStamp::zipped(1, &[4.0, 1.0], &[0.6, 0.5 + 1e-6]);
+/// assert_eq!(coulomb_distance(&a, &a), 0.0);
+/// assert!(coulomb_distance(&a, &b) > 0.0);
+/// ```
+#[debug_requires(
+    mine.angular_momentum() == theirs.angular_momentum(),
+    "the two functions share a momentum"
+)]
+#[debug_requires(
+    mine.nprimitives() == theirs.nprimitives(),
+    "the two functions share their primitives"
+)]
+pub fn coulomb_distance(mine: &ShellStamp, theirs: &ShellStamp) -> f64 {
+    let exponents: Vec<f64> = theirs.primitives().iter().map(|p| p.exponent).collect();
+    let v = first_component_metric(&pivot_shells(theirs.angular_momentum(), &exponents));
+    let k = exponents.len();
+    let delta: Vec<f64> = mine
+        .primitives()
+        .iter()
+        .zip(theirs.primitives())
+        .map(|(p, q)| p.coefficient - q.coefficient)
+        .collect();
+    let mut norm2 = 0.0;
+    for q in 0..k {
+        for p in 0..k {
+            norm2 += delta[p] * v[p + (k * q)] * delta[q];
+        }
+    }
+    norm2.max(0.0).sqrt()
 }
 
 /// Per target l with a pivot, the pivots' exponents, tightest first, and

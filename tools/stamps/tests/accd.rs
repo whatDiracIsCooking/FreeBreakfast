@@ -7,10 +7,13 @@
 //! may be regenerated on another architecture, whose libm rounds `exp`,
 //! `cosh` and `sqrt` its own way. On the machine that wrote it the document
 //! is the same bytes. Elsewhere the metadata and every count match exactly,
-//! each exponent within 1e-12 relative, and each coefficient within 1e-8 of
-//! its function's largest: `fb-stamps`' `every_committed_set_is_the_generator_at_its_defaults`
-//! holds every set in the Coulomb norm at 1e-8, of which this is the
-//! coefficient-wise reading. One run each.
+//! each exponent within 1e-12 relative, and each contracted function within
+//! 1e-8 of the committed one in the Coulomb norm
+//! (`fb_stamps::accd::coulomb_distance`), `fb-stamps`'
+//! `every_committed_set_is_the_generator_at_its_defaults` bar and by its
+//! analysis (#2140). Not coefficient-wise: the contraction is
+//! ill-conditioned, so a coefficient moves by more than its function does
+//! (Na s, 1.1e-7 relative on aarch64, #2373). One run each.
 //!
 //! Each case's directory is its own, under cargo's `CARGO_TARGET_TMPDIR`.
 
@@ -18,6 +21,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use fb_core::error_handling::ErrorKind;
+use fb_io::basis::parse_basis;
+use fb_stamps::accd::coulomb_distance;
 use serde_json::Value;
 
 /// A fresh, empty directory named `name`.
@@ -69,6 +74,9 @@ fn cc_pvdz_is_the_committed_set() {
     let committed =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aux_basis/cc-pVDZ-acCD-6-6.json");
     let (mine, theirs) = (read(&written), read(&committed));
+    let parse = |path: &Path| parse_basis(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let (mine_set, committed_set) = (parse(&written), parse(&committed));
+    let mut worst: f64 = 0.0;
     let elements = theirs["elements"].as_object().unwrap();
     for key in theirs.as_object().unwrap().keys() {
         if key != "elements" {
@@ -101,18 +109,30 @@ fn cc_pvdz_is_the_committed_set() {
             );
             assert_eq!(columns.len(), theirs.len(), "Z={z} l={l}: functions");
             for (c, d) in columns.iter().zip(theirs) {
-                let (c, d) = (numbers(c), numbers(d));
-                assert_eq!(c.len(), d.len(), "Z={z} l={l}: primitives");
-                let scale = d.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-                for (x, y) in c.iter().zip(&d) {
-                    assert!(
-                        (x - y).abs() <= 1e-8 * scale,
-                        "Z={z} l={l}: coefficient {x:e} against {y:e}"
-                    );
-                }
+                assert_eq!(
+                    c.as_array().unwrap().len(),
+                    d.as_array().unwrap().len(),
+                    "Z={z} l={l}: primitives"
+                );
             }
         }
+        let z_number: i32 = z.parse().unwrap();
+        let (got, want) = (
+            mine_set.shells_for(z_number).unwrap(),
+            committed_set.shells_for(z_number).unwrap(),
+        );
+        assert_eq!(got.len(), want.len(), "Z={z}: functions");
+        for (a, b) in got.iter().zip(want) {
+            let distance = coulomb_distance(a, b);
+            worst = worst.max(distance);
+            assert!(
+                distance <= 1e-8,
+                "Z={z} l={}: Coulomb-norm difference {distance:e}",
+                b.angular_momentum()
+            );
+        }
     }
+    eprintln!("largest Coulomb-norm difference: {worst:e}");
 }
 
 /// `--max-l` caps every element and is recorded; the cap's log line names
