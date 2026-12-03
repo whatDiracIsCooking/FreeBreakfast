@@ -408,7 +408,7 @@ enum's width is not fixed), in three ranges:
 | Value | Meaning | On the Rust side |
 |---|---|---|
 | `0` | Success | `Ok(())` |
-| `> 0` | The runtime's launch error, as the C ABI's `wwr_status` | The same `gpu_status` path as every other wwr call, with `wwr_status`'s names |
+| `> 0` | The runtime's launch error, as the C ABI's `wwr_status` | The same `GpuRuntime` error as every other wwr call's (`fb_core_gpu::device`'s statuses), with `wwr_status`'s names |
 | `< 0` | The wrapper's own refusal: `FB_LAUNCH_UNSUPPORTED` (no kernel for these momenta), `FB_LAUNCH_INVALID_ARGUMENT` (a count not positive, a null pointer) | `ErrorKind::Unsupported`, `ErrorKind::InvalidConfig` |
 
 **The vendor code never crosses.** After the launch the wrapper calls the C
