@@ -163,6 +163,10 @@ fn manifests(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn every_git_dependency_is_pinned_once_by_its_commit() {
     let root = workspace_root();
     let (pins, mut failures) = check_workspace(&read(&root.join("Cargo.toml")), "Cargo.toml");

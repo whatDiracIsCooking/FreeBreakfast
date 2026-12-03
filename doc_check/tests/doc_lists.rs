@@ -285,6 +285,10 @@ fn check_slow_cases(cases: &BTreeSet<(String, String)>, slow: &str) -> Vec<Strin
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn testing_names_every_slow_case() {
     let root = workspace_root();
     let doc = std::fs::read_to_string(root.join("docs/testing.md")).unwrap();
@@ -417,6 +421,10 @@ fn check_link_lists(section: &str, members: &BTreeMap<String, Links>) -> Vec<Str
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: runs cargo as a child, a process Miri cannot spawn"
+)]
 fn readme_sorts_every_member_by_what_it_links() {
     let root = workspace_root();
     let readme = std::fs::read_to_string(root.join("README.md")).unwrap();
@@ -526,6 +534,10 @@ fn check_module_rows(section: &str, crates: &Crates) -> Vec<String> {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn readme_names_every_export_of_each_module_row() {
     let readme = std::fs::read_to_string(workspace_root().join("README.md")).unwrap();
     let crates = items::crates();
@@ -549,6 +561,10 @@ fn readme_names_every_export_of_each_module_row() {
 /// with its module renamed in the first cell it fails as not found, so a
 /// renamed crate cannot pass its row over.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn a_row_missing_an_export_fails() {
     let readme = std::fs::read_to_string(workspace_root().join("README.md")).unwrap();
     let crates = items::crates();

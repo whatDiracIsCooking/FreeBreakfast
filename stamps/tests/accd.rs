@@ -19,6 +19,10 @@ use fb_stamps::accd::uncontracted_shells;
 use serde_json::Value;
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): an atomic SCF or an acCD contraction"
+)]
 fn uncontracted_shells_match_atomic_cd() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/accd_selection.json");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));

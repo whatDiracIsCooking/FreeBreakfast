@@ -174,6 +174,10 @@ fn sources() -> Vec<(String, String)> {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn a_downstream_steps_device_case_loads_or_says_why_it_runs_the_chain() {
     let sources = sources();
     let mut failures = Vec::new();
@@ -200,6 +204,10 @@ fn a_downstream_steps_device_case_loads_or_says_why_it_runs_the_chain() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn every_downstream_step_named_is_one_of_fb_steps() {
     let mut files = BTreeSet::new();
     files_under(&workspace_root().join("steps/src"), &["rs"], &mut files);

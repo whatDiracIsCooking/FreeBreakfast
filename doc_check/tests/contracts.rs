@@ -769,6 +769,10 @@ const ALWAYS_ON_WHY: &str = "a postcondition or an invariant is debug-only; a bo
                              block trusts is a #[requires] where it is trusted";
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn no_contract_is_test_only() {
     let sources = workspace_sources();
     let probe = sources.iter().find(|(p, _)| p == PROBE);
@@ -790,6 +794,10 @@ fn no_contract_is_test_only() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn no_postcondition_or_invariant_is_always_on() {
     let failures: Vec<String> = workspace_sources()
         .iter()
@@ -826,6 +834,10 @@ fn a_test_only_or_always_on_promise_is_found_by_its_path() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn a_value_check_is_only_in_a_contract() {
     let failures: Vec<String> = workspace_sources()
         .iter()
@@ -864,6 +876,10 @@ fn a_value_check_outside_a_contract_is_found() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn a_value_check_is_a_whole_term_of_its_condition() {
     let sources = workspace_sources();
     // `core/host/tests/panic_hook.rs` trips one of each, so the scan sees some.
@@ -908,6 +924,10 @@ fn a_negated_or_buried_value_check_is_found() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn a_leading_precondition_is_a_requires() {
     let found: Vec<Leading> = workspace_sources()
         .iter()
@@ -1045,6 +1065,10 @@ fn a_kept_entry_silences_its_site_and_fails_without_one() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn no_doc_comment_restates_a_contract() {
     let sources = workspace_sources();
     assert!(sources.len() > 50, "only {} sources found", sources.len());
@@ -1058,6 +1082,10 @@ fn no_doc_comment_restates_a_contract() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn every_debug_assert_is_a_marked_invariant() {
     let failures: Vec<String> = workspace_sources()
         .iter()
@@ -1202,6 +1230,10 @@ fn trait_contract_failures(path: &str, source: &str) -> Vec<String> {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn every_trait_contract_reaches_its_implementors() {
     let failures: Vec<String> = workspace_sources()
         .iter()

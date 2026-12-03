@@ -50,6 +50,10 @@ fn at_l(shells: &[ShellStamp], l: i32) -> Vec<&ShellStamp> {
 /// SVD's conditioning above the `s² = ε` cut, which these blocks keep well
 /// inside 1e-8. One run.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): an atomic SCF or an acCD contraction"
+)]
 fn contraction_matches_the_scaled_reference() {
     let reference = data("accd_contraction.json");
     let threshold = reference["threshold"].as_f64().unwrap();
@@ -236,6 +240,10 @@ fn every_committed_set_is_the_generator_at_its_defaults() {
 /// carried set: cc-pVTZ's Fe (g) reaches it exactly, cc-pVDZ's (f) stops at
 /// i and STO-3G's (d) at g.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): an atomic SCF or an acCD contraction"
+)]
 fn the_default_max_l_is_twice_l_obs_capped_at_the_energy_ceiling() {
     assert_eq!(MAX_L, 8);
     for (basis, top) in [("cc-pVTZ", MAX_L), ("cc-pVDZ", 6), ("sto-3g", 4)] {

@@ -111,6 +111,10 @@ fn norms(records: &Value) -> std::collections::HashMap<Vec<u64>, f64> {
 /// Each case's four-, three- and two-center integrals, scaled to unit
 /// functions, against PySCF's per block.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): an atomic SCF or an acCD contraction"
+)]
 fn matches_pyscf_per_block() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),

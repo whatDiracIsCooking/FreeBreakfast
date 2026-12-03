@@ -149,6 +149,10 @@ fn same_l_overlap(a: &Shell, b: &Shell) -> f64 {
 /// reference one over `N_i N_j`. Every element is compared, so the zeros
 /// between different (l, m) are checked too.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): an atomic SCF or an acCD contraction"
+)]
 fn atom_block_matches_pyscf_atom_sph_average_rhf() {
     let atoms = REFERENCE["atoms"].as_array().unwrap();
     assert!(!atoms.is_empty());

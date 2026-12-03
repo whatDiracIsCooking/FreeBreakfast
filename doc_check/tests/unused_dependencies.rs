@@ -191,6 +191,10 @@ fn code_under(dirs: &[PathBuf]) -> String {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: runs cargo as a child, a process Miri cannot spawn"
+)]
 fn every_direct_dependency_is_named_in_its_crates_sources() {
     let root = workspace_root();
     let members = read_deps(&root);

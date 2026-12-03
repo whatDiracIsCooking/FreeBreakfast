@@ -207,6 +207,10 @@ fn shared_failures(figures: &[(String, String)]) -> Vec<String> {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn every_doc_figure_is_an_inline_svg_a_theme_can_ink() {
     let root = workspace_root();
     let mut files = BTreeSet::new();

@@ -225,6 +225,10 @@ fn failures(files: &[(String, String)]) -> Vec<String> {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn every_device_end_is_written_through_write_address() {
     let failures = failures(&workspace_sources());
     assert!(

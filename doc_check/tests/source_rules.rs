@@ -181,6 +181,10 @@ fn bad_ignores(path: &str, source: &str) -> Vec<String> {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn every_ignore_is_a_device_case() {
     let sources = workspace_sources();
     assert!(sources.len() > 50, "only {} sources found", sources.len());
@@ -267,6 +271,10 @@ fn unchecked_reruns(path: &str, source: &str) -> Vec<String> {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn a_rerun_checks_its_child_ran_one_test() {
     let sources = workspace_sources();
     let failures: Vec<String> = sources
@@ -479,6 +487,10 @@ fn judge(path: &str, at: usize, info: &[String], code: &str) -> Option<String> {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn every_doc_example_carries_its_marker() {
     let failures: Vec<String> = workspace_sources()
         .iter()
@@ -597,6 +609,10 @@ fn c_library(path: &str, manifest: &str) -> Option<String> {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn nothing_is_exported_to_c() {
     let root = workspace_root();
     let mut failures: Vec<String> = workspace_sources()
@@ -665,6 +681,10 @@ fn library_triangular_solves(path: &str, source: &str) -> Vec<String> {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn the_librarys_triangular_solves_are_not_called() {
     let failures: Vec<String> = workspace_sources()
         .iter()
@@ -745,6 +765,10 @@ fn misplaced_handle_calls(sources: &[(String, String)]) -> Vec<String> {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn a_gpus_handles_take_their_stream_once_before_the_workspace() {
     let failures = misplaced_handle_calls(&workspace_sources());
     assert!(
@@ -959,6 +983,10 @@ fn unlinked(bindings: &BTreeSet<String>, funcs: &[Func]) -> Vec<String> {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn every_safe_wrapper_links_down_to_its_binding() {
     let sources = workspace_sources();
     let crates: Vec<&str> = sources
@@ -1211,6 +1239,10 @@ fn uncited_trips(trips: &[(String, usize, String)], register: &str) -> Vec<Strin
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn a_trip_case_is_a_rules_check() {
     let sources = workspace_sources();
     let kinds: Vec<&str> = DEBUG_CONTRACTS
@@ -1255,6 +1287,10 @@ fn a_trip_case_is_found_by_its_message_and_cited_by_its_path() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn a_test_that_trips_a_contract_is_debug_only() {
     let sources = workspace_sources();
     let messages = contract_messages(&sources, &DEBUG_CONTRACTS);
@@ -1305,6 +1341,10 @@ fn a_contract_test_is_debug_by_its_own_cfg_or_its_modules() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn a_test_that_trips_an_always_on_contract_runs_in_release() {
     let sources = workspace_sources();
     let always = contract_messages(&sources, &ALWAYS_CONTRACTS);

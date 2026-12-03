@@ -1830,7 +1830,7 @@ cost seconds: they touch no device ([`documentation.md`](documentation.md),
 "Code: rustdoc"), so memcheck sees no CUDA call
 in them, and the run is the proof that a doc-test which ever does is
 wrapped. The week is then about four hours, the 29 minutes beside the
-ASan leg's five, the property leg's two, the Miri leg's five and the
+ASan leg's five, the property leg's two, the Miri leg's 13 (#2449) and the
 mutant round's three hours and twenty: inside the service's 16-hour
 `TimeoutStartSec` and done long before the next night's 02:30 timer,
 with the card held for some 35 minutes of it.
@@ -1852,16 +1852,34 @@ with its build and self-check (87 cases run, 16 ignored under Miri). Since
 then `fb-core`'s property files run under it whole (#2451): `fb-core` took
 215 s, 204 s of it `pack_properties`' five cases at `PROPTEST_CASES=16`
 (about 40 to 65 s each drawing property), so the leg is about five
-minutes, inside the week, and no property is ignored under Miri. The rest
-are left out by name (`MIRI_LEFT_OUT`), each case listed by every run:
-`fb-io`, `fb-stamps` and `fb-integrals-host` are numerics, a minute or
-more a case interpreted (`fb-io` ran 10 of its 69 cases in 20 minutes,
-its basis placements 67 to 129 s each) and over 15 minutes for one
-acCD contraction or Boys quadrature case; `fb-doc-check` and
-`fb-device-check` scan the tree's sources, over 15 minutes for one scan; `fb-tools-stamps`' cases each run one of its
-binaries as a child, which Miri cannot spawn. Each of them forbids
-`unsafe_code`, so all Miri could find there is undefined behaviour in a
-dependency's `unsafe`. Within the three, the cases that re-run their own
+minutes, inside the week, and no property is ignored under Miri. The
+other link-free crates were timed case by case (#2449, this box,
+2026-12-03, each case its own `cargo miri test --exact` under the leg's
+flags, capped at 60 s, every case past the cap timed again at 120 s with
+seven in flight): a case over 60 s interpreted is
+`#[cfg_attr(miri, ignore = "miri: over 60 s interpreted …")]` with what
+it does, and one that runs `cargo` or a script as a child is ignored with
+why, so `fb-io`, `fb-stamps` and `fb-doc-check` joined the leg. Ignored
+under Miri: `fb-io`'s 14 cases that read every compiled-in basis set (63 s
+to past 120 s each), `fb-stamps`' 8 atomic SCFs and acCD contractions
+(past 120 s), and `fb-doc-check`'s 41 scans of the tree's sources (60 s to
+past 120 s) and 8 cases that run `cargo` (its graph, `cargo metadata` or
+`cargo tree`); the rest of each, 46, 21 and 98 cases, run. The whole leg,
+its self-check, six crates' test binaries and the listing of what it did
+not run, then took 768 s, 13 minutes, single process with nothing beside
+it (257 cases run, 83 ignored under Miri), so the week is about four hours
+and eight minutes. Three crates stay out by name (`MIRI_LEFT_OUT`), each
+case listed by every run: `fb-integrals-host`, whose 35 cases past 60 s
+are its Gaussian integrals and 12 of whose 13 library cases (about 6 s
+each) stop at crossbeam-epoch's Stacked Borrows violation under rayon,
+undefined behaviour in a dependency (#2471); `fb-device-check`, two of
+whose 8 cases are past 60 s, one of them `launch_wrappers_only_enqueue`,
+which #2438 changes, and three run a script as a child, leaving three; and
+`fb-tools-stamps`, whose 11 cases each run one of its binaries as a child,
+which Miri cannot spawn (`posix_spawnattr_init` is a foreign call), so
+none would run. Each of those three forbids `unsafe_code`, so all Miri
+could find there is undefined behaviour in a dependency's `unsafe`, as
+#2471 is. Within the leg, the cases that re-run their own
 binary are ignored under Miri. Of the tree's own `unsafe`, the leg reaches
 `fb_core::log`'s `gettid`, through the cases that install the logger
 (#2447), and not the rest:

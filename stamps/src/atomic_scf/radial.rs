@@ -260,6 +260,10 @@ mod tests {
     /// sharing primitives and one not, and arbitrary symmetric block
     /// densities: a wrong Gaunt weight or a swapped index shows.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "miri: over 60 s interpreted (2026-12-03): an atomic SCF or an acCD contraction"
+    )]
     fn is_the_m_average_of_the_dense_build() {
         let shells = vec![
             shell(0, &[9.0, 1.3, 0.2], &[0.3, 0.6, 0.2]),

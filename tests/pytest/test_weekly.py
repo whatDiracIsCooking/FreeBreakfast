@@ -487,6 +487,19 @@ def test_no_miri_refuses_the_leg(
     assert gates.weekly_miri("weekly", "4", tmp_path / "w.log").rc == 2
 
 
+def test_each_crate_the_miri_leg_leaves_out_is_a_member_with_its_reason() -> None:
+    # A crate brought into the leg leaves the table; a renamed or removed
+    # member would otherwise leave a stale entry that excludes nothing.
+    members = tomllib.loads((_ROOT / "Cargo.toml").read_text())["workspace"]["members"]
+    names = {
+        tomllib.loads((_ROOT / m / "Cargo.toml").read_text())["package"]["name"]
+        for m in members
+    }
+    for crate, why in gates.MIRI_LEFT_OUT.items():
+        assert crate in names, crate
+        assert why.startswith("not in the Miri subset: "), why
+
+
 # --- the property leg over a stand-in cargo ---------------------------------
 
 _FAKE_PROPS_CARGO = """

@@ -353,6 +353,10 @@ fn source(path: &str) -> String {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn every_device_call_makes_its_streams_device_current() {
     let mut failures = Vec::new();
     for (types, paths) in GUARDED {

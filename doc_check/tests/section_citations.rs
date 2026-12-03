@@ -329,6 +329,10 @@ fn workspace_sources(root: &Path) -> Vec<(PathBuf, String)> {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn every_section_citation_names_a_heading() {
     let root = workspace_root();
     let sources = workspace_sources(&root);

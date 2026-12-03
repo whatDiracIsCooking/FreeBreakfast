@@ -137,6 +137,10 @@ fn unmarked(path: &str, source: &str) -> Vec<String> {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn no_debug_contract_bounds_an_extent_an_unsafe_block_trusts() {
     let sources = workspace_sources();
     assert!(sources.len() > 50, "only {} sources found", sources.len());

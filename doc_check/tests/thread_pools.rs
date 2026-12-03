@@ -107,6 +107,10 @@ fn check_pools(g: &Graph) -> Vec<String> {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: runs cargo as a child, a process Miri cannot spawn"
+)]
 fn no_member_depends_on_a_thread_pool_crate() {
     let failures = check_pools(read_graph());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
