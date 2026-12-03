@@ -23,7 +23,7 @@ write = false
 type = "sad"           # the default; "orbitals" seeds the SCF from the input's orbitals.npy; or load = true alone, the input's guess.npy read back
 
 [eri]                  # required by "rhf": aux_basis has no default
-aux_basis = "cc-pvdz-jkfit"   # a compiled-in aux basis, or a BSE JSON path
+aux_basis = "cc-pvdz-jkfit"   # a compiled-in aux basis, a BSE JSON path, or "acCD", generated from [basis]
 schwarz_threshold = 1e-12     # the default: a shell pair whose bound is under it is dropped; 0 keeps all
 fp32_copy = false            # the default: no fp32 copy of B; true keeps one beside it, 1.5 times its bytes on the host and in each resident row
 load = false                 # load: read B from the input's b.npy; write: b.npy, off by default
