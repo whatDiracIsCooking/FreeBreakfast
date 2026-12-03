@@ -249,7 +249,7 @@ Two cases of `steps/tests/gradient_device.rs` hold the gradient where
 cc-pVDZ / cc-pVDZ-JKFIT (the PySCF water beside the distorted one, 9.3
 bohr apart) whose default screen, 1e-12, drops 8 shell pairs. Each bar is
 derived from what the analytic formula leaves out, at first order in what
-moves, and reads its runs' own quantities, with no estimated magnitude.
+moves, and reads its runs' own quantities.
 The formula omits the orbital response, so a gradient moves by
 `δg_x = U^x · w`, w the orbital gradient (`√2` times the SCF's final
 commutator, `ScfOutput::residual`, in norm) and U^x the CPHF's solution
@@ -262,7 +262,12 @@ interatomic distance, and through the orbitals' response to the Fock
 matrix they move; the energy's and the Fock matrix's sensitivity to a
 column are formed from the unscreened run's B and D, its columns' AO
 pairs read by `df_eri::pair_columns`, and C's norms carry the Fock
-matrix's change into the MO basis.
+matrix's change into the MO basis. The screen's bar is a first-order
+estimate, not a proven bound. It leaves out the kept columns' term
+`T_x = Σ_Q tr(ω_Q · C_oᵀ Bˣ_Q C_o)`, the screen's change of the energy's
+sensitivity to B against the kept columns' derivative. That term needs the
+occupied-occupied block of the fitted Bˣ, which no step reads back. The
+dropped columns' `2 μR ‖B‖` also leaves out the Gaussian's own shift.
 
 | Held | Measured, max \|Δg\| | Bar | Derived from |
 |---|---|---|---|

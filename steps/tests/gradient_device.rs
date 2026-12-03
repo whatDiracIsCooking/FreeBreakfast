@@ -26,8 +26,9 @@
 //! keep their defaults, on a stretched water dimer whose default screen
 //! drops shell pairs: at the default `schwarz_threshold` against 0, the SCF
 //! tight in both, and at the default `[scf]` tolerances against the tight
-//! ones, the screen at its default in both. Each bar is an analytic bound,
-//! first order in what moves, from the runs' own quantities: each SCF's
+//! ones, the screen at its default in both. Each bar is first order in
+//! what moves, from the runs' own quantities (the screen's an estimate,
+//! not a proven bound, as its case says): each SCF's
 //! final commutator, the CPHF's U of the tight run, a Hessian
 //! (`AtDefaults::u`), the dropped columns' bound the build measures, the
 //! energy's and the Fock matrix's sensitivity to those columns formed from
@@ -211,6 +212,15 @@ fn water_in_cc_pvtz_matches_pyscf() {
 /// the gradient by `‖U^x‖_F` times that; `S_E` and `S_F` the largest over
 /// the zeroed columns ([`column_sensitivities`]). Together,
 /// `β (2 μ R S_E + 4 u ‖C_o‖₂ ‖C_v‖₂ S_F)`.
+///
+/// **An estimate, not a proven bound.** It leaves out a first-order term:
+/// the screen also changes the energy's sensitivity to the kept columns,
+/// and that change meets their derivative,
+/// `T_x = Σ_Q tr(ω_Q · C_oᵀ Bˣ_Q C_o)`, with `ω_Q` built from the dropped
+/// columns, D and C_o. It needs the occupied-occupied block of the fitted
+/// Bˣ, which no step reads back. And `2 μ R ‖B‖` for the dropped columns'
+/// derivative leaves out the Gaussian's own shift, `2a (x − P_x)`, so it
+/// dominates only at large `μ R²`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_screen_keeps_the_gradient() {
