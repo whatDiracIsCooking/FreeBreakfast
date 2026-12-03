@@ -127,7 +127,8 @@ stays in its module's crate.
 - **The config is one table per step family.** `[molecule]` and `[basis]`
   bring the overlap, the core Hamiltonian, the guess and the orthogonalizer;
   `[eri]` the metric and the ERI; `[scf]` the SCF; `[localization]` the
-  localization of the SCF's occupied orbitals; `[resources]` the GPUs,
+  localization of the SCF's occupied orbitals; `[stability]` the SCF's
+  stability check; `[resources]` the GPUs,
   the executor's width and the caps. A step whose table is absent is not in
   the DAG, and a step that reads one the config leaves out is refused.
   A relative path a key names (`[molecule] xyz`, and a
@@ -360,6 +361,26 @@ stays in its module's crate.
   and the singly occupied columns, are each localized among itself and
   sorted by its own key, one after the other in the step's scratch, and
   `L` and the sweeps are summed over them.
+- **The stability check is an all-GPU step after the SCF whose Davidson
+  is `fb-scf`'s.** `[stability]` plans `stability`, closed shell only
+  (setup refuses a multiplicity above 1, `Unsupported`: RHF → UHF needs
+  the triplet orbital Hessian), beside no `calculation` or `"rhf"`. It
+  finds the lowest `roots` eigenvalues of the real singlet orbital
+  Hessian `A + B` at the SCF's orbitals, `fb_scf::OrbitalHessian`'s M,
+  the operator the Hessian's CPHF solves with, by `fb_scf::Davidson`:
+  M's product a block of `n_vir × n_occ` columns through one J/K pass
+  over their left factors `2 C_v U` against C_o, at most the densities
+  the ERI buffer holds a pass (the fitted manager's, every GPU over its
+  rows of B); the preconditioner `(ε_a − ε_i)⁻¹` above the CPHF's pair
+  floor; the projected eigenproblem on the host by cyclic Jacobi, each
+  turn's scalars read once after its last enqueue. Its vectors are its
+  step scratch, at a subspace of eight a root. The solution is stable
+  when the lowest eigenvalue is above `−tolerance`, the Davidson's
+  residual tolerance too; an unstable one is a warning, not an error, and
+  `stability.json` holds the eigenvalues, their residuals and the verdict
+  ([`step_files.md`](step_files.md), "Files"). The product and the
+  Davidson take the J/K pass and the operator as functions, so the SCF's
+  loop can run them on its own buffers.
 
 ### The EriManager
 

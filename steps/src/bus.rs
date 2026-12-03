@@ -40,6 +40,7 @@ use crate::steps::one_electron_hessian::OneElectronHessianOutput;
 use crate::steps::orthogonalizer::OrthogonalizerOutput;
 use crate::steps::overlap::OverlapOutput;
 use crate::steps::scf::ScfOutput;
+use crate::steps::stability::StabilityOutput;
 
 /// The config file: the calculation, one table per step family, plus the
 /// run's resources. With no `calculation`, a step whose table is absent is
@@ -131,6 +132,9 @@ pub struct Config {
     /// The occupied orbitals' localization; absent, no `localization`
     /// step.
     pub localization: Option<LocalizationTable>,
+    /// The RHF solution's internal stability check; absent, no
+    /// `stability` step.
+    pub stability: Option<StabilityTable>,
     /// The closed-shell DF-RHF gradient; absent, no gradient steps.
     pub gradient: Option<GradientTable>,
     /// The closed-shell DF-RHF Hessian; absent, no Hessian steps, which
@@ -272,7 +276,7 @@ impl MoleculeTable {
 /// |---|---|---|---|
 /// | `"overlap"` | overlap | `[overlap]` | `overlap.npy` |
 /// | `"guess"` | guess | `[guess]` | `guess.npy` |
-/// | `"rhf"` | the chain to the SCF | `[guess]`, `[eri]` (required), `[scf]` | `scf.json`, `orbitals.npy`, `orbital_energies.npy` (an open shell's also `fock.npy`) |
+/// | `"rhf"` | the chain to the SCF, and with `[stability]` its stability check | `[guess]`, `[eri]` (required), `[scf]`, `[stability]` | `scf.json`, `orbitals.npy`, `orbital_energies.npy` (an open shell's also `fock.npy`); with `[stability]`, `stability.json` |
 /// | `"localization"` | the chain to the SCF, and the localization | `[guess]`, `[eri]` (required), `[scf]`, `[localization]` | the SCF's, `localization.json`, `localized_orbitals.npy` |
 /// | `"gradient"` | the chain to the SCF, and the gradient | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]` | the SCF's, `gradient.npy`, `gradient.json` |
 /// | `"hessian"` | the chain to the SCF, the gradient, and the Hessian | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[hessian]` | the gradient's, `hessian.npy`, `hessian.json` |
@@ -342,6 +346,7 @@ impl Calculation {
                     "metric",
                     "eri",
                     "scf",
+                    "stability",
                 ],
             ),
             Calculation::Localization => (
@@ -403,7 +408,7 @@ impl Calculation {
 /// values are refused, so a calculation's open shell is refused by its
 /// own table first: `[hessian]`'s before `[gradient]`'s. Every step has a
 /// row, named as the step is.
-const OPTIONAL_TABLES: [OptionalTable; 15] = [
+const OPTIONAL_TABLES: [OptionalTable; 16] = [
     OptionalTable {
         name: "guess",
         load: |c| c.guess.as_ref().is_some_and(|t| t.load),
@@ -450,6 +455,21 @@ const OPTIONAL_TABLES: [OptionalTable; 15] = [
             c.localization
                 .as_ref()
                 .map_or(Ok(()), LocalizationTable::check)
+        },
+    },
+    OptionalTable {
+        name: "stability",
+        load: |c| c.stability.as_ref().is_some_and(|t| t.load),
+        write: |c| c.stability.as_ref().and_then(|t| t.write),
+        writes: true,
+        planned_with: Some("stability"),
+        span: |s| s.stability.as_ref().map(toml::Spanned::span),
+        at: |c| c.stability.as_mut().map(|t| &mut t.at),
+        absent: Absent::Allowed,
+        check: |c, d| {
+            c.stability
+                .as_ref()
+                .map_or(Ok(()), |t| t.check(&c.molecule, d))
         },
     },
     OptionalTable {
@@ -636,6 +656,7 @@ struct Spans {
     eri: Option<toml::Spanned<toml::Value>>,
     scf: Option<toml::Spanned<toml::Value>>,
     localization: Option<toml::Spanned<toml::Value>>,
+    stability: Option<toml::Spanned<toml::Value>>,
     gradient: Option<toml::Spanned<toml::Value>>,
     hessian: Option<toml::Spanned<toml::Value>>,
     overlap: Option<toml::Spanned<toml::Value>>,
@@ -1182,6 +1203,103 @@ impl LocalizationTable {
             return Err(Error::config(format!(
                 "{at}: [localization] functional_tolerance and rotation_gain_threshold are \
                  non-negative"
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// `[stability]`: the RHF → RHF internal stability check after the SCF,
+/// the lowest eigenvalues of the real orbital Hessian at the converged
+/// orbitals ([`StabilityStep`](crate::StabilityStep)), every key at its
+/// default when absent. Its presence plans the `stability` step, beside no
+/// `calculation` or `calculation = "rhf"`. Setup refuses an open shell,
+/// `Unsupported` at the line of `[molecule]`'s spin: RHF → UHF needs the
+/// triplet operator, which is not built. A key out of range is
+/// `InvalidConfig`, naming it.
+///
+/// ```
+/// use std::path::Path;
+/// use fb_steps::Config;
+///
+/// let base = "calculation = \"rhf\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+/// let config = Config::parse(base, Path::new(".")).unwrap();
+/// assert!(config.stability.is_none() && !config.writes("stability"));
+/// let config = Config::parse(&format!("{base}[stability]\nroots = 5\n"), Path::new(".")).unwrap();
+/// let table = config.stability.unwrap();
+/// assert_eq!((table.roots, table.tolerance, table.max_iterations), (5, 1e-5, 100));
+/// ```
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct StabilityTable {
+    /// The lowest eigenvalues found, at least 1 and at most the rotations
+    /// `n_vir n_occ`. Default 3.
+    pub roots: usize,
+    /// The Davidson's absolute tolerance on each eigenpair's residual
+    /// norm `‖M x − λ x‖`, and the stability bar: the solution is stable
+    /// when the lowest eigenvalue is above `−tolerance`. Positive. Default
+    /// 1e-5, so each eigenvalue is within `1e-10 / gap` hartree.
+    pub tolerance: f64,
+    /// The most Davidson iterations, at least 1; a pair still above the
+    /// tolerance after them fails the run with `MaxIterationsExceeded`,
+    /// naming the step. Default 100.
+    pub max_iterations: usize,
+    /// Whether the `stability` step reads its file from the run's input
+    /// instead of doing its work. Default false.
+    pub load: bool,
+    /// Whether the `stability` step writes `stability.json` at its end;
+    /// absent, the step's default, true ([`Config::writes`]).
+    pub write: Option<bool>,
+    /// Where the table was set, `<file>:<line>`: its own line.
+    #[serde(skip)]
+    at: String,
+}
+
+impl Default for StabilityTable {
+    fn default() -> Self {
+        StabilityTable {
+            roots: 3,
+            tolerance: 1e-5,
+            max_iterations: 100,
+            load: false,
+            write: None,
+            at: String::new(),
+        }
+    }
+}
+
+impl StabilityTable {
+    /// Refuse an open shell, `Unsupported` at `[molecule]`'s spin line;
+    /// `roots` of 0 or past the rotations `n_vir n_occ`, a tolerance that
+    /// is not a positive finite number and a `max_iterations` of 0,
+    /// `InvalidConfig` naming the key.
+    fn check(&self, molecule: &MoleculeTable, dims: &Dims) -> Result<()> {
+        if dims.n_alpha != dims.n_beta {
+            return Err(Error::unsupported(format!(
+                "{}: [molecule] multiplicity = {}: [stability] is the closed shell's RHF → RHF \
+                 check; RHF → UHF needs the triplet orbital Hessian, not built",
+                molecule.at, molecule.multiplicity
+            )));
+        }
+        let at = &self.at;
+        let rotations = dims.n_ao.saturating_sub(dims.n_beta) * dims.n_beta;
+        if self.roots == 0 || self.roots > rotations {
+            return Err(Error::config(format!(
+                "{at}: [stability] roots = {}, not between 1 and the {rotations} rotations \
+                 n_vir n_occ",
+                self.roots
+            )));
+        }
+        if !(self.tolerance > 0.0 && self.tolerance.is_finite()) {
+            return Err(Error::config(format!(
+                "{at}: [stability] tolerance = {}, which is not a positive finite number",
+                self.tolerance
+            )));
+        }
+        if self.max_iterations == 0 {
+            return Err(Error::config(format!(
+                "{at}: [stability] max_iterations is at least 1"
             )));
         }
         Ok(())
@@ -1743,6 +1861,7 @@ pub struct MainBus {
     pub(crate) one_electron_hessian: Slot<OneElectronHessianOutput>,
     pub(crate) df_hessian: Slot<DfHessianOutput>,
     pub(crate) hessian_response: Slot<HessianResponseOutput>,
+    pub(crate) stability: Slot<StabilityOutput>,
     pub(crate) hessian: Slot<HessianOutput>,
     /// The localization's tests' probe of its sweep body.
     #[cfg(test)]
@@ -1898,6 +2017,7 @@ impl MainBus {
             one_electron_hessian: Slot::new(),
             df_hessian: Slot::new(),
             hessian_response: Slot::new(),
+            stability: Slot::new(),
             hessian: Slot::new(),
             #[cfg(test)]
             localization_probe: Slot::new(),

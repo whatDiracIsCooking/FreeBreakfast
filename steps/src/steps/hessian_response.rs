@@ -32,13 +32,14 @@ use fb_core_gpu::budget::{Budget, DeviceScratch, HeapSlab, Kind, Layout, Lease, 
 use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::{Density, EriManager, JkSum};
+use fb_integrals::df_eri::EriManager;
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
 };
 use fb_integrals_host::v_potential_en::point_charges;
 
+use fb_scf::{DENOMINATOR_FLOOR, OrbitalHessian};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -449,7 +450,7 @@ impl Step<MainBus> for HessianResponseStep {
     ) -> Status {
         let shared = view.shared();
         let w = 3 * out.atoms;
-        identity_weights(&mut out.weights, w);
+        OrbitalHessian::weights(&mut out.weights, w);
         if shared.loads(Self::NAME) {
             return load(out, shared);
         }
@@ -539,6 +540,7 @@ impl Step<MainBus> for HessianResponseStep {
         let gap = part(&constants, l_eps, l_gap);
         let prec = part(&constants, l_eps + l_gap, l_prec);
         let e = part(&constants, l_eps + l_gap + l_prec, l_e);
+        let hessian = OrbitalHessian::new((n, o), (c_o, c_v), gap, &out.weights);
         drop(constants_scope);
 
         // 1. S_po and F_po, a run of atoms at a time, inside the one
@@ -663,12 +665,12 @@ impl Step<MainBus> for HessianResponseStep {
                 OP_N, OP_N, ni, oi, oi, 1.0, &c_o, ni, 0, &s_mo, ni, no as i64, 0.0, &mut left, ni,
                 no as i64, li,
             )?;
-            g_of(
-                (manager, dims, basis),
+            hessian.two_electron(
                 held,
-                (&c_o, o),
+                &mut |held, d, sums, times| {
+                    manager.build_jk(&dims.eri, basis, held, d, sums, times)
+                },
                 (&left, len),
-                &out.weights,
                 &mut sums,
             )?;
             let gpu = held.gpu(GPU0);
@@ -755,9 +757,9 @@ impl Step<MainBus> for HessianResponseStep {
 
             drop(g_and_b);
             let _cphf = scope!("cphf");
-            // The batch's CPHF: M's product is (ε_a − ε_i) ∘ U plus
-            // C_vᵀ G(D_U) C_o, D_U against C_o with the left factor 2 C_v U.
-            let weights = &out.weights;
+            // The batch's CPHF: M's product (`fb_scf::OrbitalHessian`) is
+            // (ε_a − ε_i) ∘ U plus C_vᵀ G(D_U) C_o, D_U against C_o with the
+            // left factor 2 C_v U.
             let residuals = &mut out.residuals[x0..x0 + len];
             let sweeps = solver
                 .solve(
@@ -768,65 +770,14 @@ impl Step<MainBus> for HessianResponseStep {
                     (options.tolerance, options.max_iterations),
                     residuals,
                     |held, columns, input, output| {
-                        let m = columns.len();
-                        let mi = m as i32;
-                        let gpu = held.gpu(GPU0);
-                        gpu.gemm(
-                            OP_N,
-                            OP_N,
-                            ni,
-                            oi * mi,
-                            vi,
-                            2.0,
-                            &c_v,
-                            ni,
-                            input,
-                            vi,
-                            0.0,
-                            &mut left,
-                            ni,
-                        )?;
-                        g_of(
-                            (manager, dims, basis),
+                        hessian.apply(
                             held,
-                            (&c_o, o),
-                            (&left, m),
-                            weights,
-                            &mut sums,
-                        )?;
-                        let gpu = held.gpu(GPU0);
-                        for (c, sum) in sums.iter().take(m).enumerate() {
-                            gpu.gemm(
-                                OP_N,
-                                OP_N,
-                                ni,
-                                oi,
-                                ni,
-                                1.0,
-                                sum,
-                                ni,
-                                &c_o,
-                                ni,
-                                0.0,
-                                &mut part_mut(&mut half, c * no, no),
-                                ni,
-                            )?;
-                        }
-                        gpu.dgmm(LEFT, vo_i, mi, input, vo_i, &gap, output, vo_i)?;
-                        gpu.gemm(
-                            OP_T,
-                            OP_N,
-                            vi,
-                            oi * mi,
-                            ni,
-                            1.0,
-                            &c_v,
-                            ni,
-                            &half,
-                            ni,
-                            1.0,
+                            &mut |held, d, sums, times| {
+                                manager.build_jk(&dims.eri, basis, held, d, sums, times)
+                            },
+                            (&mut left, &mut half, &mut sums),
+                            (input, columns.len()),
                             output,
-                            vi,
                         )
                     },
                 )
@@ -1066,17 +1017,6 @@ impl Files for HessianResponseStep {
     }
 }
 
-/// The J/K weights of a pass of `w` densities, each its own sum, into
-/// `weights`, `2 w²`: the `w` identity, then it times −½.
-fn identity_weights(weights: &mut [f64], w: usize) {
-    for (j, row) in weights.chunks_exact_mut(w).enumerate() {
-        let (coordinate, scale) = (j % w, if j < w { 1.0 } else { -0.5 });
-        for (i, value) in row.iter_mut().enumerate() {
-            *value = if i == coordinate { scale } else { 0.0 };
-        }
-    }
-}
-
 /// The step's stream on gpu0, which its copies run on: forked from gpu0's
 /// stream behind the work a copy must follow, and joined into it ahead of
 /// the work that reads an upload, so a copy's `Pending` borrows no BLAS
@@ -1101,11 +1041,6 @@ fn side(streams: &StepStreams) -> Result<&ForkStream> {
         .and_then(|g| g.streams().first())
         .ok_or_else(|| Error::config("the hessian_response step runs on a device"))
 }
-
-/// A pair `ε_a − ε_i` under this is left unscaled by the preconditioner:
-/// above an aufbau RHF's gap it guards only a non-aufbau one
-/// (`cpp-final:src/response/cphf`'s `kCphfDenominatorFloor`).
-const DENOMINATOR_FLOOR: f64 = 1e-8;
 
 /// The batches of `atoms` atoms a batch over `n_atom`, the last shorter.
 fn batches(n_atom: usize, atoms: usize) -> impl Iterator<Item = Range<usize>> + Clone {
@@ -1175,40 +1110,6 @@ fn to_mo(
         out,
         ni,
     )
-}
-
-/// `G = J − ½ K` of the first `m` densities `L_c C_oᵀ + C_o L_cᵀ`, `L_c`
-/// the `n_ao × n_occ` blocks of `left`, into `sums[c]`: one
-/// [`EriManager::build_jk`], each density its own sum, at the weights'
-/// `3 s` identity's first `m` columns.
-///
-/// [`EriManager::build_jk`]: crate::EriManager::build_jk
-fn g_of(
-    (manager, dims, basis): (&EriManager, &crate::bus::Dims, &fb_basis::BasisSet),
-    held: &mut Held<'_>,
-    (c_o, o): (&Part<'_, f64>, usize),
-    (left, m): (&DeviceScratch<'_, f64>, usize),
-    weights: &[f64],
-    sums: &mut [DeviceScratch<'_, f64>],
-) -> Status {
-    let (n, w) = (dims.n_ao, sums.len());
-    let no = n * o;
-    let (eye, minus_half) = weights.split_at(w * w);
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a pass's densities and sums, 3 s of each"
-    )]
-    let densities: Vec<Density<'_>> = (0..m)
-        .map(|c| Density::Shared(part(left, c * no, no), *c_o, o))
-        .collect();
-    let mut into: Vec<JkSum<'_, '_>> = (sums.iter_mut().take(m).enumerate())
-        .map(|(c, sum)| JkSum {
-            j: &eye[c * w..c * w + m],
-            k: &minus_half[c * w..c * w + m],
-            into: part_mut(sum, 0, n * n),
-        })
-        .collect();
-    manager.build_jk(&dims.eri, basis, held, (&densities, false), &mut into, None)
 }
 
 /// The occupied blocks of coordinates `range` of `stack` (each `n_ao ×

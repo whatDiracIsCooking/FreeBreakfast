@@ -35,8 +35,8 @@ results write, the rest do not.
 - **Every step may have a table, named as the step is**: the name stdout
   and `timing.json` print. None is required: a config that spells no step
   table runs with every step at its defaults. `[scf]`, `[eri]`, `[guess]`,
-  `[localization]`, `[gradient]` and `[hessian]` hold the step's options
-  too; `[overlap]`, `[core_hamiltonian]`, `[orthogonalizer]`, `[metric]`,
+  `[localization]`, `[stability]`, `[gradient]` and `[hessian]` hold the
+  step's options too; `[overlap]`, `[core_hamiltonian]`, `[orthogonalizer]`, `[metric]`,
   `[one_electron_gradient]`, `[df_gradient]`, `[one_electron_hessian]`,
   `[df_hessian]` and `[hessian_response]` hold `load` and `write` alone.
 - **A table for a step the calculation does not plan is a config error**:
@@ -83,7 +83,7 @@ type = "orbitals"        # reads run1/orbitals.npy
 ## What is written
 
 - **`write` defaults to true for the steps with results**: `scf`,
-  `localization`, `gradient` and `hessian`; and for the step `calculation`
+  `localization`, `stability`, `gradient` and `hessian`; and for the step `calculation`
   names, so `calculation = "overlap"` writes `overlap.npy`. It is
   what other programs keep (PySCF's chkfile, ORCA's `.gbw`).
 - **It defaults to false for every other step**, B's among them. Each is
@@ -119,6 +119,7 @@ Names are fixed by the step, which is why a load needs no path.
 | `eri` | `b.npy`; with `[eri] mode = "conventional"` `g.npy` and, for an open shell, `x.npy` | no | C | Layout below ("B's layout", "The conventional slabs' layout"). B is the fitted tensor's name in the literature, the one symbol among the names, and `G` and `X` the conventional slabs' ([`conventional_eri.md`](conventional_eri.md), "The tensors"). With `write` or `load` the host slab is whole, which changes the budget |
 | `scf` | `scf.json`, `orbitals.npy`, `orbital_energies.npy`; an open shell also `fock.npy` | yes | Fortran | C, `n_ao × n_ao`; ε, `n_ao`. `scf.json` holds `energy`, `residual`, `iterations`, `converged`, `fp32_iterations`, `guess_rank`, `n_alpha` and `n_beta`, all of which a load reads. The density is not written: a load rebuilds it from C. The open shell's effective Fock matrix, `n_ao × n_ao`, cannot be rebuilt without a J/K pass, so it is a file |
 | `localization` | `localization.json`, `localized_orbitals.npy` | yes | Fortran | `C_local`, `n_ao × n_alpha`. `localization.json` holds `mode` and `exponent`, a report's, and `functional_before`, `functional_after` and `sweeps`, which a load reads |
+| `stability` | `stability.json` | yes | none | `eigenvalues` and `residuals`, `[stability] roots` each, the lowest eigenvalues of the RHF orbital Hessian, ascending, and each pair's residual norm, and `iterations` and `passes`, all of which a load reads; `stable` and `tolerance` are a report's. A few numbers, not an array a run carries on, so no `.npy`; a load refuses a record of another `roots` |
 | `one_electron_gradient` | `kinetic_gradient.npy`, `potential_gradient.npy`, `overlap_gradient.npy`, `nuclear_repulsion_gradient.npy` | no | C | The four terms, each `n_atom × 3` in C order, the atoms by the axes as the `Output` holds them |
 | `df_gradient` | `df_gradient.json`, `three_center_gradient.npy`, `metric_weight.npy`, `fitted_pairs.npy` | no | C (`three_center_gradient.npy`); Fortran (`metric_weight.npy`, `fitted_pairs.npy`) | The pass's three-center term, `n_atom × 3`; the metric weight W, `n_aux × n_aux`; the fitted occupied pairs, `n_aux × n_occ × n_occ`, which the Hessian reads. `df_gradient.json` holds `aux_batch_width`, which a load reads. Under `[gradient] terms` the pass holds Coulomb's first two alone, so a write beside the key is refused at setup (a later load would read them as the fused ones), and a load beside it too: exchange's are in no file |
 | `gradient` | `gradient.json`, `gradient.npy` | yes | C | `gradient.npy` is `n_atom × 3`. A load reads `residual` from `gradient.json`; `sum_over_atoms`, `max_abs`, `rms` and `terms` are a report's. A load beside `[gradient] terms` is refused |

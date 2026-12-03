@@ -9,6 +9,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# The orbital Hessian's and the Davidson's contracts.
+contracts.workspace = true
 # The layout's spans and the step scratch the loop is carved from
 # (budget); each GPU's guarded BLAS and eigensolve, the copies and the
 # sync meter (device); the guards a step hands in (flow).

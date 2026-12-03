@@ -1,0 +1,22 @@
+# The DF-RHF of water in cc-pVDZ over cc-pVDZ-JKFIT, then its RHF -> RHF
+# internal stability check: the lowest eigenvalues of the real orbital
+# Hessian at the converged orbitals. Writes scf.json, orbitals.npy and
+# orbital_energies.npy, as rhf.toml does, then stability.json, beside
+# budget.txt and timing.json; an unstable solution is a warning.
+calculation = "rhf"    # the chain to the SCF; [stability] adds the check
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required by "rhf"
+aux_basis = "cc-pvdz-jkfit"
+
+[stability]            # every key optional; these are the defaults
+roots = 3              # the lowest eigenvalues found
+tolerance = 1e-5       # each pair's residual |M x - l x|; stable above -tolerance
+max_iterations = 100   # Davidson iterations before MaxIterationsExceeded
+load = false           # load: read stability.json from the input; write: it, on by default
+write = true
