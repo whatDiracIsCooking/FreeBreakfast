@@ -20,9 +20,9 @@ class with all four indices real solid harmonics, written into a row
 range `[row0, row0 + n_row)` of the packed lower triangle as the dense
 `n_row x n_col` rectangle, element `(r, c)`, `c <= r`, at
 `(r - row0) n_col + c` (docs/conventional_eri.md, "The layout"). Every
-quartet of pair classes `la <= lb`, `lc <= ld`, both at most MAX_L (f), the
+quartet of pair classes `la <= lb`, `lc <= ld`, both at most MAX_L (g), the
 bra pair class not after the ket's in `(la, lb)` order: FelizJueves's
-`emit.__main__.eri_classes`, 55 classes, the top one (ff|ff) at L = 12.
+`emit.__main__.eri_classes`, 120 classes, the top one (gg|gg) at L = 16.
 Each class takes FelizJueves's default form (`eri_lowstack`): one thread
 per task through (pp|pp), one spherical bra row per thread from d. As
 tools/emit/df_kernels.py does, each class is one explicit specialization
@@ -76,10 +76,10 @@ from felizjueves.eri.full_eri.kernel_eri import (  # noqa: E402
 from felizjueves.ir.passes import split_axes  # noqa: E402
 from felizjueves.performance.device import by_name  # noqa: E402
 
-# The orbital limit, f: FelizJueves's ERI_L_MAX today, and
+# The orbital limit, g: FelizJueves's ERI_L_MAX today, and
 # FB_CONVENTIONAL_MAX_MOMENTUM in conventional.h, which
 # conventional_launch.cu static_asserts against the emitted tables.
-MAX_L = 3
+MAX_L = 4
 # With no shuffle the arch fixes nothing in the text; the gpu backend still
 # takes one.
 ARCH = "sm_86"

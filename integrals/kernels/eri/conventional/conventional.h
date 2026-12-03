@@ -30,10 +30,10 @@ extern "C" {
 #endif
 
 /// The largest momentum of a shell fb_conventional_eri_class has a kernel
-/// for, f: the extents of the seri table tools/emit/conventional_kernels.py
+/// for, g: the extents of the seri table tools/emit/conventional_kernels.py
 /// writes (FelizJueves's ERI_L_MAX), which conventional_launch.cu
 /// static_asserts against it.
-#define FB_CONVENTIONAL_MAX_MOMENTUM ((int32_t)3)
+#define FB_CONVENTIONAL_MAX_MOMENTUM ((int32_t)4)
 
 /// The fields of one shell pair, each a segment of n_pair int32s, in this
 /// order: the pair's record range [rec0, rec1) among its class's records,

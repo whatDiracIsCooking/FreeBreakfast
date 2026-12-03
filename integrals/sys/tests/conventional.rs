@@ -31,6 +31,12 @@
 //!   `X = ½ ((ml|ns) + (ms|nl))` and `G = A − ½ X`, at 1e-10 of each
 //!   slab's largest element; every lower element written, the upper half of
 //!   each diagonal square still the sentinel.
+//! - Water's `G` in a cc-pVQZ read from a path (every class through
+//!   (gg|gg)), built by its passes into oxygen's g shell's row block,
+//!   against PySCF's `int2e_sph` combination `A − ½ X` over the same basis
+//!   JSON, every fifth element of the batch, at 1e-10 of the largest of
+//!   them; every lower element written, the upper half of the diagonal
+//!   square still the sentinel.
 //! - A stray role is refused before anything is enqueued, naming the
 //!   kernel.
 
@@ -248,9 +254,15 @@ fn batch<D: fb_core_gpu::device::DeviceSlice<i32>>(
 }
 
 /// `rect`, the batch `[start, end)`'s rectangle, checked against
-/// `reference`, its packed rows, at 1e-10 of the largest element, and
-/// the upper half of its diagonal square still the sentinel.
-fn compare(what: &str, rect: &[f64], reference: &[f64], (start, end): (usize, usize)) {
+/// `reference`, every `stride`-th element of its packed rows from the
+/// first, at 1e-10 of the largest of them; every lower element written,
+/// and the upper half of its diagonal square still the sentinel.
+fn compare(
+    what: &str,
+    rect: &[f64],
+    (reference, stride): (&[f64], usize),
+    (start, end): (usize, usize),
+) {
     let sentinel = f64::from_ne_bytes([SENTINEL; 8]).to_bits();
     let max = reference.iter().fold(0.0f64, |m, v| m.max(v.abs()));
     let (mut worst, mut at, mut k) = (0.0f64, 0, 0);
@@ -261,20 +273,26 @@ fn compare(what: &str, rect: &[f64], reference: &[f64], (start, end): (usize, us
                 assert_eq!(got.to_bits(), sentinel, "{what}: ({r}, {c}) was written");
                 continue;
             }
-            let err = (got - reference[k]).abs();
-            assert!(err.is_finite(), "{what}: ({r}, {c}) is {got}, unwritten");
-            if err > worst {
-                (worst, at) = (err, k);
+            assert!(got.is_finite(), "{what}: ({r}, {c}) is {got}, unwritten");
+            if k % stride == 0 {
+                let err = (got - reference[k / stride]).abs();
+                if err > worst {
+                    (worst, at) = (err, k);
+                }
             }
             k += 1;
         }
     }
-    assert_eq!(k, reference.len(), "{what}: the batch's elements");
-    println!("{what}: largest difference {worst:e}, max |(mn|ls)| = {max:e}");
+    assert_eq!(
+        k.div_ceil(stride),
+        reference.len(),
+        "{what}: the batch's elements"
+    );
+    println!("{what}: largest difference {worst:e}, max |reference| = {max:e}");
     assert!(max > 0.5, "{what}: the reference is not empty: max {max:e}");
     assert!(
         worst <= 1e-10 * max,
-        "{what}: largest difference {worst:e} (element {at}) over 1e-10 of max |(mn|ls)| = {max:e}"
+        "{what}: largest difference {worst:e} (element {at}) over 1e-10 of max |reference| = {max:e}"
     );
 }
 
@@ -326,7 +344,7 @@ fn water_in_cc_pvdz_matches_pyscf_in_three_batches() {
         compare(
             &format!("water, AOs [{}, {})", w[0], w[1]),
             &rect,
-            &reference[tri(rows.0)..tri(rows.1)],
+            (&reference[tri(rows.0)..tri(rows.1)], 1),
             rows,
         );
     }
@@ -360,7 +378,7 @@ fn hydrogen_fluoride_in_def2_tzvp_matches_pyscf_in_the_f_shells_rows() {
     compare(
         "hydrogen fluoride, the f shell's rows",
         &rect,
-        &reference,
+        (&reference, 1),
         rows,
     );
 }
@@ -701,6 +719,50 @@ fn the_passes_build_x_and_g_of_hydrogen_fluoride_in_one_batch_and_several() {
             );
         }
     }
+}
+
+/// The stride of `h2o_cc-pvqz_g_rows.npy`'s sample of its batch
+/// (`integrals/sys/tests/data/README.md`, "The conventional ERI").
+const G_ROWS_STRIDE: usize = 5;
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_passes_build_g_of_water_in_cc_pvqz_in_the_g_shells_rows() {
+    check_library().expect("the library is the bindings'");
+    let water = basis(&water_xyz(), data("cc-pvqz_h_o.json").to_str().unwrap());
+    let g: Vec<u32> = (0..water.nshells())
+        .filter(|&s| water.shells()[s as usize].angular_momentum() == 4)
+        .collect();
+    assert_eq!(
+        (
+            g.iter()
+                .map(|&s| water.ao_offset_sphe(s))
+                .collect::<Vec<_>>(),
+            water.nao_sphe()
+        ),
+        (vec![46], 115),
+        "oxygen's g shell is the one, AOs [46, 55) of 115"
+    );
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let stream = Stream::new(0);
+    let (pidx, classes) = setup(&budget, &stream, &water);
+    assert_eq!(
+        classes.iter().map(|c| c.l).max(),
+        Some((4, 4)),
+        "every class through (gg|gg)"
+    );
+    let reference = fb_io::npy::read_npy(&data("h2o_cc-pvqz_g_rows.npy"))
+        .expect("the reference reads")
+        .data;
+    let rows = (tri(46), tri(55));
+    let rect = slab(&budget, &stream, &pidx, &classes, &G_PASSES, rows);
+    compare(
+        "water in cc-pVQZ, G in the g shell's rows",
+        &rect,
+        (&reference, G_ROWS_STRIDE),
+        rows,
+    );
 }
 
 #[test]

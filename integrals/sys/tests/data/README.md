@@ -39,10 +39,11 @@ change to the kernels (a `deps/FelizJueves` bump) wants it written again.
 
 ## The conventional ERI
 
-PySCF's spherical four-index ERI, `int2e_sph`, as rows of the packed lower
-triangle, for `tests/conventional.rs`, which holds
-`conventional_eri_class`'s row batches to them at 1e-10 of the largest
-element. Row `r` of the triangle is its `r + 1` elements
+PySCF's spherical four-index ERI, `int2e_sph`, and its combination
+`G = A − ½ X`, `X[(mn), (ls)] = ½ ((ml|ns) + (ms|nl))`, as rows of the
+packed lower triangle, for `tests/conventional.rs`, which holds
+`conventional_eri_class`'s row batches and `conventional_eri_pass`'s `G`
+to them at 1e-10 of the largest element. Row `r` of the triangle is its `r + 1` elements
 `A[r, 0..=r]`, `A[pidx(m, n), pidx(l, s)] = (mn|ls)`,
 `pidx(m, n) = m (m + 1) / 2 + n` for `m >= n`, rows one after another
 (the host's packed rows, `docs/conventional_eri.md`, "The layout").
@@ -52,6 +53,8 @@ element. Row `r` of the triangle is its `r + 1` elements
 | `h2o_cc-pvdz_eri.npy` | Water (`tests/data/h2o.xyz` at the repository root) in cc-pVDZ, 24 AOs, through d: the whole triangle, rows `[0, 300)`, 45,150 elements |
 | `hf.xyz` | Hydrogen fluoride, hydrogen first and the bond off every axis, in Angstrom: fluorine's f shell is the last shell in def2-TZVP, so its row block holds every task with that f in it |
 | `hf_def2-tzvp_eri.npy` | `hf.xyz` in def2-TZVP, 37 AOs, through f: the f shell's row block, AOs `[30, 37)`, rows `[465, 703)`, 139,111 elements |
+| `cc-pvqz_h_o.json` | cc-pVQZ for H and O from the Basis Set Exchange (`tools/basis/bse_download.py cc-pVQZ --elements H,O`), read from its path: the tree carries no cc-pVQZ, and this is the smallest document with a g shell |
+| `h2o_cc-pvqz_g_rows.npy` | `G` of water in `cc-pvqz_h_o.json`, 115 AOs, through g: oxygen's g shell's row block, AOs `[46, 55)`, rows `[1081, 1540)`, every fifth of its 601,749 elements from the first, 120,350 of them. The whole block is 4.8 MB, the whole triangle 178 MB; the sample keeps the file under the largest golden of the tree and still holds an element of every momentum combination the block has (1,668 of its 1,800 shell blocks; the 132 it misses are single elements of s shells) |
 | `conventional_reference.py` | The script that wrote them |
 
 The script pins what `integrals/host/tests/data/README.md` says the host
@@ -69,6 +72,9 @@ uv run --group tools python $D/conventional_reference.py \
     tests/data/h2o.xyz cc-pvdz 0 24 $D/h2o_cc-pvdz_eri.npy
 uv run --group tools python $D/conventional_reference.py \
     $D/hf.xyz def2-tzvp 30 37 $D/hf_def2-tzvp_eri.npy
+uv run --group tools python $D/conventional_reference.py \
+    tests/data/h2o.xyz $D/cc-pvqz_h_o.json 46 55 $D/h2o_cc-pvqz_g_rows.npy \
+    --tensor g --stride 5
 ```
 
 Written 2026-12-03 with PySCF from `uv.lock`. A change to a basis file
