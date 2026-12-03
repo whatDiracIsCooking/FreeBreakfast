@@ -182,7 +182,10 @@ impl HessianResponseOutput {
 /// with its own sum) the ERI buffer holds when the manager is made with
 /// that run as its `least`, every extent of the batch a 32-bit index; 0
 /// when no batch of one atom fits, which the step refuses. The `eri` step
-/// makes the manager at this batch's run, so the two agree.
+/// makes the manager at this batch's run, so the two agree. The widest is
+/// the fastest: a response pass costs by its densities, not by itself,
+/// and the derivative J/K walks the aux atoms once a batch
+/// (`docs/hessian.md`, "The atom batch's width").
 ///
 /// [`EriManager::jk_derivative_least`]: crate::EriManager::jk_derivative_least
 /// [`EriManager::jk_densities`]: crate::EriManager::jk_densities

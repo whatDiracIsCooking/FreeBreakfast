@@ -267,7 +267,7 @@ batch on the device, and no size refused for them.
 The widths come from `[eri] mem_per_gpu`, as the gradient pass's do, and
 no new limit is added: the atom batch is the widest whose derivative J/K
 run and pass of its `3 s` response densities at one aux row fit the ERI
-buffer, the cross terms' batch the widest run of occupied columns that
+buffer, which is the fastest ("The atom batch's width"), the cross terms' batch the widest run of occupied columns that
 fits, and a response pass's aux width is the widest beside its
 densities. The `eri` step makes the manager at the larger of that run
 and that batch, so its buffer holds both. A buffer that holds no batch
@@ -524,16 +524,46 @@ sweeps of 114 densities, take 833 s: 36 s a pass, which is
 times) (#2188). gly10 was not started. Its CPHF alone would run several
 times gly5's, well past the cap.
 
+#### The atom batch's width
+
+The widest atom batch is the fastest (#2182). gly10 in cc-pVDZ /
+cc-pVDZ-JKFIT, `calculation = "hessian"` with `[eri] mem_per_gpu =
+17179869184` (16 GiB, all of B resident beside the buffer) and
+`[resources]` as above, on one GH200 (sm_90, 96 GB), the CUDA release
+binary at ecdc77cf, one run a row on 2026-12-03. The narrower rows cap
+`atom_batch` below its widest by a local edit, not committed; every
+row's Hessian is within 1.5e-12 of max |H| of the widest's. Times are
+`hessian_response`'s run and its scopes in `timing.json`; batches,
+sweeps and passes its report line.
+
+| Atom batch, densities a pass | Batches | CPHF sweeps / passes | Derivative J/K | G(D_S^x) and CPHF | `hessian_response` |
+|---|---|---|---|---|---|
+| 17 atoms, 51 (the widest) | 5 | 21 / 115 | 58.8 s | 307.7 s | 383.9 s |
+| 12 atoms, 36 | 7 | 21 / 160 | 67.2 s | 307.8 s | 391.6 s |
+| 8 atoms, 24 | 10 | 21 / 229 | 87.8 s | 303.3 s | 408.4 s |
+| 4 atoms, 12 | 19 | 21 / 436 | 136.2 s | 314.9 s | 468.3 s |
+
+The response's passes cost by the density, not by the pass: four times
+the passes at a quarter of the densities each is the same 303 to 315 s,
+so the wider aux batch a narrower pass runs at buys nothing. The
+derivative J/K walks the aux atoms once a batch, so it grows with the
+batches, and the widest batch wins by that alone. The rest of the run
+did not move: the SCF 10.4 s, `df_hessian` 71.2 s, 470 s in all at the
+widest.
+
+At gly10 the widest is 17 atoms at every `mem_per_gpu` from 6 to 32
+GiB: the ERI buffer is sized to the derivative J/K run of the batch
+(`EriManager::jk_derivative_least`, 6.4 GB at 17 atoms), and that
+buffer holds 52 densities at one aux row, so a larger limit does not
+widen the batch. 4 GiB and the unset default, 2 GiB, hold no batch of
+one atom and are refused.
+
 ## Open
 
 - **The wall time at molecule scale.** gly5 takes 933 s on the RTX
   3080 ("What a run measured"), 833 s of it the CPHF's passes, each
   `build_jk`'s per-density exchange cost over 114 densities (#2188).
   gly10's row waits for that.
-- **The response pass's width** (#2182). k densities narrow the aux
-  batch within a fixed buffer, and where the best trade lies is not yet
-  timed; k is one atom batch's `3 s`, the batch the widest whose k fit
-  at one aux row, and three at the least.
 - **The derivative J/K's walk on every GPU** (#2184). Its sums over B's
   rows span the GPUs; its walk over the aux atoms stays on gpu0, and is
   dealt only if it bounds a run on several devices.
