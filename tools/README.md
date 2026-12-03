@@ -14,7 +14,14 @@ where the C++ tree kept it; one that reads another fixture takes
 (`sad_reference.py` among them) write into it, and say so. The C++
 generators that sat here (`sad`, `mmd_records`, `qd_nevpt2_gradient`,
 `qd_nevpt2_hessian`) are at `cpp-final:tools/`; `data/sad/`'s generator is now
-`tools/stamps`.
+`tools/stamps`. The C++-era generators that no longer imported on main
+(`casscf_optimize`, `sa_casscf_optimize`, `constrained_optimize`, `irc`,
+`df_hessian`, `dipole_derivative`, `one_electron_derivative`,
+`one_electron_hessian` and `overlap_half_gradient`'s `_reference.py`, and
+`ci_bench_integrals.py`) are at `cpp-final:tools/emit/` (#2461): a method's
+reference generator is written against the crates when it is ported,
+starting from the tag's copy. `tests/pytest/test_tools_import.py` imports
+every module left here.
 
 ```
 basis/bse_download.py
@@ -61,8 +68,9 @@ emit/df_kernels.py and the *_gradient_kernels.py, *_hessian_kernels.py
                   Standard library only.
 extract_integral_golden.py
                   Copy the libcint golden data cpp-final:test/gtest/data/{one_electron,
-                  coulomb,exchange}/ hold out of FelizJueves's fixtures.
-                  Standard library only.
+                  coulomb,exchange,overlap_mixed}/ hold out of FelizJueves's
+                  fixtures, under the required --out DIR. Standard library
+                  only.
 emit/nonsymmetric_jk_golden.py
                   Write cpp-final:test/gtest/data/exchange/*_nonsymmetric.json:
                   PySCF's get_jk(hermi=0), vj and vk, of a random
@@ -97,11 +105,14 @@ emit/df_reference.py
                   tested against; and its DF-ROHF energies into
                   steps/tests/data/df_rohf.json. Needs PySCF.
 emit/rhf_hessian_reference.py
-                  Writes nothing: the DF-RHF Hessian's shared pieces the
-                  other Hessian scripts here import (the cases'
-                  geometries, the CPHF's tolerance, column_mo1's CPHF
-                  solved column by column to 1e-12). The Hessian's own
-                  reference is steps/tests/data/hessian_reference.py's.
+                  Writes nothing, and nothing on main imports it: the
+                  DF-RHF Hessian's shared pieces the C++ tree's Hessian
+                  scripts imported (the cases' geometries, the CPHF's
+                  tolerance, column_mo1's CPHF solved column by column to
+                  1e-12), kept as the home of the skew formaldehyde
+                  steps/tests/data/'s Hessian generators cite. The
+                  Hessian's own reference is
+                  steps/tests/data/hessian_reference.py's.
 emit/casscf_hessian_reference.py
                   Write cpp-final:test/gtest/data/casscf_hessian/: the DF-CASSCF
                   analytic Hessian's pieces (F^[x], the CP right-hand sides,
@@ -205,12 +216,6 @@ emit/nevpt2_golden.py
                   PySCF's dm3, f3ca and f3ac (CAS(4,4) and CAS(8,8) only),
                   each checked against the golden's Sr and Si before
                   writing. Needs PySCF and a clone of the demo.
-emit/ci_bench_integrals.py
-                  Write the given JSON path (untracked): PySCF's CAS(10,10)
-                  and CAS(12,12) integrals of N2 cc-pVDZ at 1.0977 and
-                  2.0 A, in direct_spin1.json's schema, the input the C++
-                  tree's cpp-final:bench/ci_sigma_precision times ci_solve
-                  over. Needs PySCF.
 ```
 
 Re-run the `emit/*_kernels.py` that write the workspace's trees by default after
@@ -218,8 +223,8 @@ bumping `deps/FelizJueves`; `tests/pytest/test_emit_defaults.py` holds each bare
 run to the committed copy. `extract_integral_golden.py`,
 `emit/record_bound_golden.py` and `emit/nonsymmetric_jk_golden.py` (both read
 the exchange goldens' shells) regenerate C++ fixtures, in a `cpp-final`
-checkout. Everything but `basis/`, `atomic_cd` and `emit/ci_bench_integrals.py`
-writes tracked files, so the diff is the review.
+checkout. Everything but `basis/` and `atomic_cd` writes tracked files, so the
+diff is the review.
 
 ## Running
 
@@ -255,6 +260,7 @@ uv run --group tools tools/emit/nevpt2_golden.py <demo clone>
 uv run --group tools tools/emit/record_bound_golden.py
 uv run --group tools tools/emit/nonsymmetric_jk_golden.py
 uv run --group tools pytest -rs tests/pytest/test_atomic_cd.py
+uv run --group tools pytest -rs tests/pytest/test_tools_import.py
 ```
 
 An acCD set is written by `tools/stamps`' Rust bin, over a compiled-in
