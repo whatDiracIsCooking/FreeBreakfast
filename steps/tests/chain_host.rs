@@ -98,8 +98,8 @@ fn scf_options_out_of_range_are_refused() {
         ),
         (|t| t.cdiis_below = 0.0, "cdiis_below = 0"),
         (
-            |t| t.cdiis_below = 0.5,
-            "cdiis_below = 0.5 and ediis_above = 0.1",
+            |t| t.cdiis_below = 2.0,
+            "cdiis_below = 2 and ediis_above = 1",
         ),
     ];
     for (set, key) in cases {
