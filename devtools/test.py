@@ -84,6 +84,10 @@ weekly: what the weekly timer runs (docs/testing.md "Sanitizers"). The
   lock. Every tier-4 case not wrapped is listed with its reason. Logged to
   <report>/weekly-<stamp>-<rev>-<preset>.log; a failed week of origin/main
   opens or comments on "Weekly fails on origin/main", as the nightly's.
+  Then, with no card, the mutant round: cargo mutants over every link-free
+  crate (devtools/mutants.py), each crate's kill matrix appended to
+  `metrics` as mutants/YYYY-MM.jsonl. A surviving mutant is measured, not
+  failed.
 
 cargo-lint: what the commit hook runs for a commit touching the workspace,
   and CI's lint job: `cargo fmt --check`, and `cargo clippy --all-targets
@@ -2077,6 +2081,102 @@ def weekly_memcheck(
     return WeeklyLeg(rc, counts, errors, unwrapped)
 
 
+def load_mutants():
+    """devtools/mutants.py, by path, as load_metrics."""
+    spec = importlib.util.spec_from_file_location(
+        "fbf_mutants", REPO_ROOT / "devtools" / "mutants.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class MutantsLeg(NamedTuple):
+    """What the mutant round brings back for the summary line."""
+
+    rc: int
+    # caught, missed, timeout, unviable over every crate recorded.
+    counts: list[int]
+    # One `<crate>: …` line per crate, its counts and kill rate.
+    rows: list[str]
+    # The metrics commit of the last record written, or None.
+    sha: str | None
+
+
+def weekly_mutants(tag: str, cfg: dict[str, str], log: Path) -> MutantsLeg:
+    """The mutant round (docs/testing.md, "The mutant round"): cargo
+    mutants over every link-free crate (link_free_crates, tier 3), one at a
+    time, its output under `<log>.mutants/<crate>`, each crate's kill
+    matrix read from it (devtools/mutants.py) and appended to `metrics`.
+    Needs no card. A surviving mutant is a measurement, not a failure: the
+    leg fails only when a crate's unmutated tree fails, cargo mutants cannot
+    run, or a record cannot be written."""
+    fail = MutantsLeg(1, [0, 0, 0, 0], [], None)
+    if shutil.which("cargo-mutants") is None:
+        say(f"{tag}: cargo-mutants not found -- it lives in the container", err=True)
+        return fail._replace(rc=2)
+    try:
+        crates = link_free_crates()
+    except (CargoError, ValueError, KeyError) as e:
+        say(f"{tag}: mutants: cannot list the link-free crates: {e}", err=True)
+        return fail
+    mutants = load_mutants()
+    metrics = load_metrics()
+    root = Path(cfg["PRIMARY_ROOT"] or REPO_ROOT)
+    commit = _git(REPO_ROOT, "rev-parse", "HEAD")
+    host = metrics.host_name(cfg["METRICS_HOST"])
+    base = log.with_suffix(".mutants")
+    say(f"{tag}: mutants over {len(crates)} crate(s): {' '.join(crates)}", log=log)
+    rc = 0
+    counts = [0, 0, 0, 0]
+    rows: list[str] = []
+    sha = None
+    env = mutants.round_env()
+    for crate in crates:
+        start = time.monotonic()
+        started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        crc = mutants.run_crate(crate, base / crate, log, env)
+        try:
+            record = mutants.matrix(
+                base / crate,
+                commit=commit,
+                host=host,
+                started=started,
+                finished=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            )
+            sha, _ = metrics.append_mutants(
+                record, REPO_ROOT, root / cfg["METRICS_WORKTREE"]
+            )
+            mutants.prune(base / crate)
+        except (mutants.MutantsError, metrics.MetricsError, OSError, ValueError) as e:
+            say(f"{tag}: mutants: {crate}: FAILED to record: {e}", err=True, log=log)
+            rc = rc or 1
+            continue
+        c = record["counts"]
+        got = [c["caught"], c["missed"], c["timeout"], c["unviable"]]
+        counts = [a + b for a, b in zip(counts, got, strict=True)]
+        rate = mutants.kill_rate(record)
+        row = (
+            f"{crate}: {got[0]} caught, {got[1]} missed, {got[2]} timeout,"
+            f" {got[3]} unviable, kill rate"
+            f" {'-' if rate is None else f'{rate:.3f}'}, {record['result']}"
+            f" ({time.monotonic() - start:.0f}s)"
+        )
+        rows.append(row)
+        say(f"{tag}:   mutants {row}", log=log)
+        # 0 all caught, 2 some missed, 3 some timed out: measurements. 4 is
+        # an unmutated tree that failed, anything else cargo mutants'.
+        if crc not in (0, 2, 3) or record["result"] != "complete":
+            say(
+                f"{tag}: mutants: {crate}: cargo mutants exited {crc},"
+                f" {record['result']}",
+                err=True,
+                log=log,
+            )
+            rc = rc or 1
+    return MutantsLeg(rc, counts, rows, sha)
+
+
 def run_logged(cmd: list[str], env: dict[str, str], log: Path) -> int:
     """`cmd`'s output to `log` alone; its status."""
     with log.open("a") as f:
@@ -2120,13 +2220,18 @@ def weekly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         f" {PLANTED_TEST}, which must fail), then every tier-4 crate's test"
         " binaries under compute-sanitizer " + " ".join(MEMCHECK_FLAGS),
         f"   left out: doc-tests, {TIER5_PREFIX}*, {skips}; each listed",
-        "2. the week's issue",
+        "2. mutants: cargo mutants "
+        + " ".join(load_mutants().ROUND_ARGS)
+        + " over every link-free crate, no card; each crate's kill matrix"
+        " appended to metrics (mutants/YYYY-MM.jsonl)",
+        "3. the week's issue",
     ]
 
 
 def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
-    """The inner half, in the weekly checkout: the memcheck leg, then the
-    issue. The later legs (ASan, Miri) plug in beside memcheck."""
+    """The inner half, in the weekly checkout: the memcheck leg, the mutant
+    round, then the issue. The later legs (ASan, Miri) plug in beside
+    memcheck."""
     tag = "weekly"
     preset = args.preset or "default"
     jobs = args.jobs or cfg["BUILD_JOBS"]
@@ -2142,21 +2247,28 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     log = report / f"weekly-{stamp}-{rev}-{preset}.log"
     say(f"{tag}: {REPO_ROOT} @ {rev}  preset={preset} -> {log}")
     leg = weekly_memcheck(tag, cfg, preset, jobs, log)
-    rc = leg.rc
-    failed = [f"memcheck (rc={rc})"] if rc else []
+    failed = [f"memcheck (rc={leg.rc})"] if leg.rc else []
+    # The card is free again: the round needs none.
+    mut = weekly_mutants(tag, cfg, log)
+    if mut.rc:
+        failed.append(f"mutants (rc={mut.rc})")
+    rc = leg.rc or mut.rc
     verdict = "PASS" if rc == 0 else f"FAIL(rc={rc})"
     summary = (
         f"test.py weekly {verdict}  rev={rev}  preset={preset}  mode=weekly"
         f"  stamp={stamp}{run_fields(args)}"
         f"  memcheck={'/'.join(map(str, leg.counts))}"
         f"  memcheck-errors={len(leg.errors)}  unwrapped={len(leg.unwrapped)}"
+        f"  mutants={'/'.join(map(str, mut.counts))}"
     )
+    if mut.sha:
+        summary += f"  metrics={mut.sha[:12]}"
     week = {
         "summary": summary,
         "commit": rev,
         "host": load_metrics().host_name(cfg["METRICS_HOST"]),
         "preset": preset,
-        "metrics": None,
+        "metrics": mut.sha[:12] if mut.sha else None,
         "log": str(log),
     }
 
@@ -2198,7 +2310,8 @@ def parse(argv: list[str]) -> argparse.Namespace:
     pr = gates.add_parser("pr", help="the gate before opening a PR")
     nightly = gates.add_parser("nightly", help="what the timer runs")
     weekly = gates.add_parser(
-        "weekly", help="what the weekly timer runs: memcheck over tier 4"
+        "weekly",
+        help="what the weekly timer runs: memcheck over tier 4, the mutant round",
     )
     gates.add_parser(
         "cargo-lint", help="cargo fmt --check and clippy (the commit hook's, CI's)"
