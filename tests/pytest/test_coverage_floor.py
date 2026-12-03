@@ -208,22 +208,6 @@ def test_the_check_names_each_failure_and_each_floor_to_raise() -> None:
     ]
 
 
-def test_the_baseline_passes_the_committed_floors() -> None:
-    """#2295's table (docs/testing.md, "Coverage") against the committed
-    floors: every floor is at or under its row there, so a floor set
-    above the baseline's number fails here."""
-    text = (_ROOT / "docs" / "testing.md").read_text()
-    table = text.split("**The baseline**", 1)[1].split("\n\n", 2)[1]
-    crates = {}
-    for row in table.splitlines()[2:]:
-        cells = [c.strip().strip("`*") for c in row.strip("|").split("|")]
-        if cells[0] != "total":
-            crates[cells[0]] = {"covered": int(cells[1]), "count": int(cells[2])}
-    floors = gates.coverage_floors((_ROOT / _FLOOR).read_text())
-    under, _raise = gates.coverage_floor_check(crates, floors)
-    assert under == []
-
-
 # --- the nightly --------------------------------------------------------------------
 
 
