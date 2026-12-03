@@ -107,6 +107,10 @@ mod pass;
 mod rotation;
 mod slab;
 
+pub(crate) use layout::Regions;
+pub(crate) use manager::GpuState;
+pub(crate) use rotation::rotate;
+
 pub use dims::{ClassDim, EriDims, for_each_pair};
 pub use gradient::{ExchangeFactor, GradientInto};
 pub use hessian::HessianInto;

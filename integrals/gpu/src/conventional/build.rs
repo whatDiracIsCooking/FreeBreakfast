@@ -1,0 +1,376 @@
+//! One GPU's part of a slab's build by the `A` pass, `(mn|ls)` stored at
+//! unit scale (`docs/conventional_eri.md`, "The build"): its records and
+//! their screen bounds, its pair tables, a pair index per ring stream,
+//! then its row batches through the ring, each zeroed, every class pair's
+//! tasks staged and launched into it, and a streamed batch downloaded and
+//! landed in the host's packed rows when its buffer comes round.
+//!
+//! `build_layout` is the ERI buffer's and its staging's carving during
+//! the build, and `build_scratch` the step scratch it declares; both are
+//! [`ConventionalManager::new`](super::ConventionalManager::new)'s sizing
+//! too.
+
+use std::ops::Range;
+
+use fb_basis::BasisSet;
+use fb_core::error_handling::Result;
+use fb_core_gpu::budget::{DeviceTenant, Layout, Lease, PinnedTenant, Span};
+use fb_core_gpu::device::{Pending, part, part_mut};
+use fb_core_gpu::flow::GpuStreams;
+use fb_integrals_sys::{
+    FB_CONVENTIONAL_PAIR_FIELDS, FB_CONVENTIONAL_TASK_FIELDS, RECORD_F64_FIELDS, RECORD_I32_FIELDS,
+    conventional_eri_class, pair_index, row_tasks, shells_len, tables_len,
+};
+
+use super::pidx;
+use super::rows::{GpuRows, rectangle};
+use crate::df_eri::{EriDims, GpuState, Regions, for_each_pair, rotate};
+use crate::records::{BraRecords, RecordsLayout, class_of};
+
+/// The fields of one shell pair, and of one task.
+const PAIR: usize = FB_CONVENTIONAL_PAIR_FIELDS as usize;
+const TASK: usize = FB_CONVENTIONAL_TASK_FIELDS as usize;
+
+/// The bytes a launch's tables may be padded by, to the next tenant's
+/// 64-byte boundary, as `i32`s.
+const PAD: usize = 64 / size_of::<i32>();
+
+/// The ERI buffer's and its pinned staging's regions during the build, at
+/// rectangles of `most` elements and a ring of `depth`: per ring buffer,
+/// the batch's rectangle and one launch's tables on the device, and in
+/// pinned memory the rectangle's host end and every launch's tables of a
+/// batch. A task owns at least one element of its batch, so a batch has
+/// at most `most` tasks, and its pair tables are at most every class
+/// pair's.
+pub(super) struct BuildLayout {
+    pub(super) r: Regions,
+    pub(super) p: Regions,
+    rect: Vec<usize>,
+    tables: Vec<usize>,
+    h_rect: Vec<usize>,
+    h_tables: Vec<usize>,
+}
+
+/// The class pairs `(x, y)`, `x <= y`, of `d`'s classes.
+fn class_pairs(d: &EriDims) -> impl Iterator<Item = (usize, usize)> + '_ {
+    (0..d.classes.len()).flat_map(move |x| (x..d.classes.len()).map(move |y| (x, y)))
+}
+
+/// [`BuildLayout`] at `most` and `depth` over `d`'s classes.
+pub(super) fn build_layout(d: &EriDims, most: usize, depth: usize) -> BuildLayout {
+    let (mut r, mut p) = (Regions::default(), Regions::default());
+    let widest = d.classes.iter().map(|c| c.n_pair).max().unwrap_or(0);
+    let launch = PAIR * 2 * widest + TASK * most;
+    let launches = class_pairs(d).count();
+    let batch = PAIR * (d.classes.len() + 1) * d.n_shell_pair + TASK * most + PAD * launches;
+    let mut l = BuildLayout {
+        r: Regions::default(),
+        p: Regions::default(),
+        rect: Vec::new(),
+        tables: Vec::new(),
+        h_rect: Vec::new(),
+        h_tables: Vec::new(),
+    };
+    for _ in 0..depth {
+        l.rect.push(r.add::<f64>(most));
+        l.tables.push(r.add::<i32>(launch));
+        l.h_rect.push(p.add::<f64>(most));
+        l.h_tables.push(p.add::<i32>(batch));
+    }
+    (l.r, l.p) = (r, p);
+    l
+}
+
+/// The build's step scratch on a GPU: the records' (the shell table, each
+/// class's tables, records and bounds, the pair prefixes), the pair
+/// tables the launches read, a pair index and its host end per ring
+/// buffer, and one class pair's staged tasks at rectangles of `most`.
+pub(super) struct BuildScratch {
+    pub(super) device: Layout,
+    pub(super) pinned: Layout,
+    records: RecordsLayout,
+    pidx: Vec<Span<i32>>,
+    h_pidx: Vec<Span<i32>>,
+    h_pairs: Span<i32>,
+    h_raw: Span<i32>,
+}
+
+/// [`BuildScratch`] at `most` and `depth`.
+pub(super) fn build_scratch(d: &EriDims, most: usize, depth: usize) -> BuildScratch {
+    let (mut dev, mut pin) = (Layout::new(), Layout::new());
+    let n_shells = shells_len(d.n_shell, d.n_prim);
+    let table = |n_pair: usize| tables_len(d.n_shell, n_pair);
+    let (shells, h_shells) = (dev.span(n_shells), pin.span(n_shells));
+    let records = RecordsLayout {
+        shells,
+        h_shells,
+        tables: d
+            .classes
+            .iter()
+            .map(|c| dev.span(table(c.n_pair)))
+            .collect(),
+        h_tables: d
+            .classes
+            .iter()
+            .map(|c| pin.span(table(c.n_pair)))
+            .collect(),
+        rec_f: (d.classes.iter())
+            .map(|c| dev.span(RECORD_F64_FIELDS * c.n_rec))
+            .collect(),
+        rec_i: (d.classes.iter())
+            .map(|c| dev.span(RECORD_I32_FIELDS * c.n_rec))
+            .collect(),
+        bounds: d.classes.iter().map(|c| dev.span(c.n_rec)).collect(),
+        h_bounds: d.classes.iter().map(|c| pin.span(c.n_rec)).collect(),
+        h_prefix: pin.span(d.n_shell_pair + d.classes.len()),
+        h_diagonal: pin.span(d.n_shell_pair),
+    };
+    let n2 = d.n_ao * d.n_ao;
+    let pidx = (0..depth).map(|_| dev.span(n2)).collect();
+    let h_pidx = (0..depth).map(|_| pin.span(n2)).collect();
+    let h_pairs = pin.span(PAIR * d.n_shell_pair);
+    let h_raw = pin.span(TASK * most);
+    BuildScratch {
+        device: dev,
+        pinned: pin,
+        records,
+        pidx,
+        h_pidx,
+        h_pairs,
+        h_raw,
+    }
+}
+
+/// A layout at the first byte of region `at` of `r`: the next span laid
+/// out in it starts there.
+fn layout_at(r: &Regions, at: usize) -> Layout {
+    let mut l = Layout::new();
+    for &b in &r.0[..at] {
+        let _ = l.span::<u8>(b);
+    }
+    l
+}
+
+/// What a batch leaves in flight on its ring buffer: the batch, its
+/// rectangle's download when it streams, and its launches' table uploads.
+type Flight<'s> = (
+    Range<usize>,
+    Option<Pending<'s, PinnedTenant<f64>, false>>,
+    Vec<Pending<'s, PinnedTenant<i32>>>,
+);
+
+/// One GPU's part of the build of the slab `A[(mn),(ls)] = (mn|ls)`: its
+/// `rows`, the resident batches into their rectangles in its resident
+/// rows and the rest through the ring into `host`, the packed rows of its
+/// run (from the run's first row on). The records and their bounds are
+/// formed on the first ring stream, which every other forks from; each
+/// ring buffer has a stream, its pair index and its regions, and a batch
+/// goes round as: its rectangle zeroed, then for each class pair, largest
+/// momentum first, the tasks [`row_tasks`] stages for the batch, each
+/// kept when its two pairs' bounds' product is at least `threshold` (all
+/// at 0), written with the two pair tables into the buffer's pinned
+/// tables and launched ([`conventional_eri_class`]); then, when it
+/// streams, the rectangle's download, landed when the buffer comes round:
+/// row `r`'s `r + 1` elements copied to its packed place. Returns the
+/// tasks the screen dropped and their bound: each dropped task's bound
+/// product times its block's elements, summed.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a step's inner task, spelled out"
+)]
+pub(super) fn gpu_build(
+    d: &EriDims,
+    basis: &BasisSet,
+    threshold: f64,
+    streams: &GpuStreams,
+    st: &mut GpuState,
+    scratch: &Lease<'_>,
+    (most, depth): (usize, usize),
+    rows: &GpuRows,
+    host: &mut [f64],
+) -> Result<(usize, f64)> {
+    let g = streams.gpu();
+    let sl = build_scratch(d, most, depth);
+    let ring = &streams.streams()[..depth];
+    let s0 = ring[0].stream();
+    let records = BraRecords::form(
+        basis,
+        (d.n_shell, d.n_prim),
+        &d.classes,
+        threshold,
+        s0,
+        scratch,
+        g,
+        sl.records,
+    )?;
+    for fork in &ring[1..] {
+        // A ring buffer's stream reads the records the first one formed.
+        fork.fork_from(s0)?;
+    }
+    // Each class's pair table, field-major as the launch reads it: each
+    // pair's record range and its two shells' first spherical AOs, the
+    // shell of `la` first.
+    let mut pairs = scratch.pinned(g, sl.h_pairs);
+    let mut filled: Vec<usize> = d.classes.iter().map(|_| 0).collect();
+    for_each_pair(basis, |la, lb, bra, ket| {
+        let c = class_of(&d.classes, la, lb);
+        let (k, n, first) = (filled[c], d.classes[c].n_pair, records.first_pair[c]);
+        let t = &mut pairs[PAIR * first..PAIR * (first + n)];
+        let prefix = first + c + k;
+        t[k] = records.prefix[prefix];
+        t[n + k] = records.prefix[prefix + 1];
+        t[2 * n + k] = basis.ao_offset_sphe(bra) as i32;
+        t[3 * n + k] = basis.ao_offset_sphe(ket) as i32;
+        filled[c] += 1;
+    });
+    let table = |c: usize| {
+        let (first, n) = (records.first_pair[c], d.classes[c].n_pair);
+        &pairs[PAIR * first..PAIR * (first + n)]
+    };
+    // A pair's bound, at its class and index; 0 when none is formed.
+    let bound = |c: usize, k: i32| {
+        records
+            .bounds
+            .get(records.first_pair[c] + k as usize)
+            .copied()
+            .unwrap_or(0.0)
+    };
+    // The pair index on each ring buffer's stream, which its launches go
+    // on.
+    let mut indices = Vec::new();
+    for (s, (span, h_span)) in sl.pidx.into_iter().zip(sl.h_pidx).enumerate() {
+        let (index, up) = pair_index(
+            ring[s].stream(),
+            d.n_ao,
+            scratch.pinned(g, h_span),
+            scratch.device(g, span),
+        )?;
+        drop(up);
+        indices.push(index);
+    }
+    // Largest momentum first: the first launch on each ring stream is the
+    // largest of its batch (`docs/memory.md`, "Caps and margins").
+    let mut order: Vec<(usize, usize)> = class_pairs(d).collect();
+    let l = |x: usize| d.classes[x].la + d.classes[x].lb;
+    order.sort_by_key(|&(x, y)| std::cmp::Reverse((l(x) + l(y), l(y))));
+    let bl = build_layout(d, most, depth);
+    let GpuState {
+        buf,
+        pinned,
+        resident,
+        ..
+    } = st;
+    let mut rects: Vec<DeviceTenant<f64>> = (bl.rect.iter())
+        .map(|&at| buf.tenant(&bl.r.span::<f64>(at, most)))
+        .collect();
+    let mut tables_dev: Vec<DeviceTenant<i32>> = (bl.tables.iter())
+        .map(|&at| {
+            let len = bl.r.0[at] / size_of::<i32>();
+            buf.tenant(&bl.r.span::<i32>(at, len))
+        })
+        .collect();
+    let mut homes: Vec<Option<PinnedTenant<f64>>> = (bl.h_rect.iter())
+        .map(|&at| Some(pinned.tenant(&bl.p.span::<f64>(at, most))))
+        .collect();
+    let mut raw = scratch.pinned(g, sl.h_raw);
+    let base = pidx(rows.run().start, 0);
+    let mut dropped = (0usize, 0.0f64);
+    let resident_count = rows.resident;
+    let mut at_resident = 0;
+    let turns = rows.batches.iter().cloned().enumerate();
+    rotate(
+        depth,
+        turns,
+        &mut homes,
+        |homes, s, (i, b)| {
+            let stream = ring[s].stream();
+            let (start, end) = (b.start, b.end);
+            let n = rectangle(&b);
+            let mut rect = if i < resident_count {
+                at_resident += n;
+                part_mut(resident, at_resident - n, n)
+            } else {
+                part_mut(&mut rects[s], 0, n)
+            };
+            stream.zero(&mut rect)?;
+            let mut layout = layout_at(&bl.p, bl.h_tables[s]);
+            let mut ups = Vec::new();
+            for &(x, y) in &order {
+                let (cx, cy) = (&d.classes[x], &d.classes[y]);
+                let classes = (cx.la, cx.lb, cy.la, cy.lb);
+                let (tx, ty) = (table(x), table(y));
+                let n_raw = row_tasks(classes, tx, ty, (start, end), &mut raw);
+                if n_raw == 0 {
+                    continue;
+                }
+                let kept = |k: usize| {
+                    let product = bound(x, raw[k]) * bound(y, raw[n_raw + k]);
+                    threshold <= 0.0 || product.is_nan() || product >= threshold
+                };
+                let n_task = (0..n_raw).filter(|&k| kept(k)).count();
+                if n_task < n_raw {
+                    let block = (cx.sph() * cy.sph()) as f64;
+                    for k in (0..n_raw).filter(|&k| !kept(k)) {
+                        dropped.0 += 1;
+                        dropped.1 += bound(x, raw[k]) * bound(y, raw[n_raw + k]) * block;
+                    }
+                }
+                if n_task == 0 {
+                    continue;
+                }
+                let (nx, ny) = (cx.n_pair, cy.n_pair);
+                let len = PAIR * (nx + ny) + TASK * n_task;
+                let mut h = pinned.tenant(&layout.span::<i32>(len));
+                h[..PAIR * nx].copy_from_slice(tx);
+                h[PAIR * nx..PAIR * (nx + ny)].copy_from_slice(ty);
+                let tasks = PAIR * (nx + ny);
+                for (t, k) in (0..n_raw).filter(|&k| kept(k)).enumerate() {
+                    h[tasks + t] = raw[k];
+                    h[tasks + n_task + t] = raw[n_raw + k];
+                }
+                ups.push(conventional_eri_class(
+                    &indices[s],
+                    classes,
+                    (cx.n_rec, &records.rec_f[x]),
+                    (cy.n_rec, &records.rec_f[y]),
+                    (nx, ny, n_task),
+                    h,
+                    &mut tables_dev[s],
+                    (start, end),
+                    &mut rect,
+                )?);
+            }
+            let down = if i < resident_count {
+                None
+            } else {
+                // INVARIANT: the ring lands a buffer's last download,
+                // bringing its pinned end home, before the buffer's next
+                // batch.
+                let h = homes[s].take().expect("the buffer's pinned end is home");
+                Some(stream.download(h, &part(&rects[s], 0, n))?)
+            };
+            Ok((b, down, ups))
+        },
+        |homes, s, (b, down, ups): Flight<'_>| {
+            // The host waits on the buffer's download and its tables'
+            // uploads, joined, its stream alone.
+            let mut ups = ups.into_iter();
+            match (down, ups.next()) {
+                (Some(down), first) => {
+                    let (h, _) =
+                        ring_wait!(down.join_all(first.into_iter().chain(ups).collect())?)?;
+                    for r in b.clone() {
+                        let from = (r - b.start) * b.end;
+                        host[pidx(r, 0) - base..=pidx(r, r) - base]
+                            .copy_from_slice(&h[from..=from + r]);
+                    }
+                    homes[s] = Some(h);
+                }
+                (None, Some(first)) => drop(ring_wait!(first.join_all(ups.collect())?)?),
+                (None, None) => {}
+            }
+            Ok(())
+        },
+    )?;
+    Ok(dropped)
+}

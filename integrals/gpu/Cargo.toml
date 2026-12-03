@@ -1,6 +1,6 @@
 [package]
 name = "fb-integrals"
-description = "integrals/gpu: the integrals built on the GPUs; df_eri, the density-fitted ERI's manager: B built over pair batches through each GPU's ring, and J and K from it"
+description = "integrals/gpu: the integrals built on the GPUs; df_eri, the density-fitted ERI's manager: B built over pair batches through each GPU's ring, and J and K from it; conventional, the full ERI's slab built in row batches"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
