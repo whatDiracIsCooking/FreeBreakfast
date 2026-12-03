@@ -20,8 +20,9 @@ S, T, V and the metric's derivatives are ported to `fb-integrals-host`
 `t_kinetic_gradient::kinetic_gradient`,
 `v_potential_en_gradient::potential_en_gradient` and
 `df_metric_gradient::metric_gradient`: the same routes, with one rayon task
-per atom so the result is bitwise the same on any thread count. The
-multipoles stay here.
+per atom so the result is bitwise the same on any thread count. The dipole
+and its gradient are ported too (#2183), as `mu_dipole::dipole_into` and
+`mu_dipole_gradient::dipole_gradient`. The quadrupole stays here.
 
 `m` is spherical, `nao_sphe²` column-major. It need not be symmetric:
 each tensor is, so only `(M + Mᵀ) / 2` reaches it. The basis is placed

@@ -557,6 +557,21 @@ fn hessian_example() {
         .collect();
     assert_eq!(frequencies.len(), 3, "{text}");
     assert!(frequencies.is_sorted(), "{text}");
+    // One IR intensity a frequency, none negative, and the dipole
+    // derivative's 3 n_atom rows of three, summing over the atoms to zero
+    // for the neutral water within the CPHF's tolerance.
+    let intensities = json["intensities"].as_array().unwrap();
+    assert_eq!(intensities.len(), 3, "{text}");
+    assert!(
+        intensities.iter().all(|i| i.as_f64().unwrap() >= 0.0),
+        "{text}"
+    );
+    let dmu: Vec<Vec<f64>> = serde_json::from_value(json["dipole_derivative"].clone()).unwrap();
+    assert_eq!((dmu.len(), dmu[0].len()), (9, 3), "{text}");
+    for (k, c) in (0..3).flat_map(|k| (0..3).map(move |c| (k, c))) {
+        let sum: f64 = (0..3).map(|a| dmu[3 * a + k][c]).sum();
+        assert!(sum.abs() <= 1e-8, "{text}");
+    }
     let gradient: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("gradient.json")).unwrap()).unwrap();
     let largest = json["gradient_max_abs"].as_f64().unwrap();

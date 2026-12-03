@@ -1280,8 +1280,8 @@ fn regions_of(plan: &fb_core_gpu::flow::Plan<MainBus>, step: &str) -> Vec<(usize
 /// host end. Their heap, over `calculation = "gradient"`'s, exactly the
 /// four steps' `Output`s: the one-electron terms, the explicit pass's term
 /// and two cross terms, the response part, U, B, the residuals, the three
-/// MO stacks over every coordinate and the pass's weights, and the Hessian
-/// and its frequencies.
+/// MO stacks over every coordinate and the pass's weights, and the Hessian,
+/// its frequencies, its IR intensities and the dipole derivative.
 #[test]
 fn the_hessian_calculation_is_the_gradient_then_four_steps() {
     let (_, config) = hessian_config("h2o_hessian.toml", 1, "");
@@ -1370,7 +1370,7 @@ fn the_hessian_calculation_is_the_gradient_then_four_steps() {
     bare.budget(&Executor::new(2)).unwrap();
     let without = bare.bus().ledger().heap_total();
     let response = x * x + 2 * vo * x + x + 3 * n * o * x + 2 * w * w;
-    let heap = 4 * x * x + 3 * x * x + response + x * x + x;
+    let heap = 4 * x * x + 3 * x * x + response + x * x + x + x + 3 * x;
     assert_eq!(with - without, 8 * heap as u64);
 }
 

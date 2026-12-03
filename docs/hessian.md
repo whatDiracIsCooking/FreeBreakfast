@@ -20,7 +20,7 @@ as [`gradient.md`](gradient.md) does.
 | How the CPHF gets its J/K builds | `EriManager::build_jk` takes as many densities as its buffer holds, each a left factor against one shared right factor | One pass over B then serves a whole batch of coordinates, where a pass per density streams B 3 n_atom times a sweep. The same call serves polarizabilities |
 | Prototype first, or land directly | Landed directly, from this page | The C++ module is the prototype: its algorithm, memory plan, references and measured bars are fixed. The host second derivatives had their own prototype already |
 | Where the finite-difference reference lives | In a device test, `steps/tests/hessian_device.rs`: a central difference of the analytic gradient | A calculation that reruns the SCF and gradient 6 n_atom times is a nested rerun, which the step model does not have and the analytic Hessian does not need |
-| Scope | The Hessian and its harmonic frequencies, closed-shell | Frequencies are a mass-weighting and one `3 n_atom` eigensolve. IR intensities need dipole derivative integrals `fb-integrals-host` does not carry, and follow from the same U (#2183) |
+| Scope | The Hessian, its harmonic frequencies and their IR intensities, closed-shell | Frequencies are a mass-weighting and one `3 n_atom` eigensolve. IR intensities are the dipole's derivative along each normal mode, and the dipole derivative follows from the same U and the dipole integrals' derivative, on the host (#2183) |
 
 The first row differs from what was proposed before this page was
 written (translational invariance on the aux centre): that proposal
@@ -345,11 +345,12 @@ scf ─┬─ one_electron_gradient ─┐
   right-hand sides a batch of atoms at a time, the CPHF, and the closing
   products. Its `Output` is `H_resp`, U on the host heap, each column's
   true residual, the most sweeps a batch took, the J/K passes and the
-  atoms a batch. U is an `Output` because the dipole derivative will read
+  atoms a batch. U is an `Output` because the dipole derivative reads
   it.
 - **`hessian`**, on gpu0 under its lock: `Σ W d²(P|Q)` in the host pool at each W, the
-  five terms, their sum, its asymmetry and its symmetrized form; then
-  the harmonic analysis, whose one `3 n_atom` eigensolve is gpu0's.
+  five terms, their sum, its asymmetry and its symmetrized form; the
+  dipole derivative from U ("Intensities"); then the harmonic analysis
+  with the IR intensities, whose one `3 n_atom` eigensolve is gpu0's.
 
 ### The manager's calls
 
@@ -419,6 +420,31 @@ isotope's, a table in `fb-core`. The frequencies are written always;
 the run warns when it is above 1e-4 hartree/bohr, since they are then
 not those of a stationary point.
 
+### Intensities
+
+A mode's IR intensity is the squared derivative of the dipole along its
+normal coordinate, `I_q = K |Σ_x L_xq ∂μ/∂x|²` in km/mol, L the
+mass-weighted eigenvector over `√m` (`pyscf.hessian.thermo`'s
+`norm_mode`), K = `N_A e² / (12 ε₀ c² m_u)`, 974.88 km/mol per
+(e/√Da)² (`fb_core::constants::KM_PER_MOL_PER_E2_DALTON`). The dipole
+is taken about the xyz frame's origin, the electrons' charge −1 and the
+nuclei's Z, so its derivative, at `x = 3 A + k`,
+
+```text
+∂μ_c/∂x = Z_A δ_kc − Σ D ∂μ_c/∂x − 4 Σ_ai U^x_ai μ_c,ai + 2 Σ_ij S^x_ij μ_c,ij
+```
+
+has the response density's two blocks, D^x = `2 (C_v U C_oᵀ + C_o Uᵀ
+C_vᵀ) − 2 C_o S^x_oo C_oᵀ`, against μ: no new solve, the CPHF's U read
+from `hessian_response`. The explicit part and the S term are
+`fb-integrals-host`'s, the dipole integrals' derivative at D
+(`mu_dipole_gradient`) and the overlap's gradient at `W_c = 2 C_o
+μ_c,oo C_oᵀ`; the products `C_pᵀ μ_c C_o` and W_c are `n_ao² n_occ`
+loops on the host, beside the response's `n_aux` times more. A neutral
+molecule's derivative does not depend on the origin; a charged one's
+does, as PySCF's. `∂μ/∂Q` is one gemm on gpu0 against the eigenvectors
+of the harmonic analysis, read with its eigenvalues.
+
 ### What a run writes
 
 `hessian.npy`, `3 n_atom × 3 n_atom` float64 in hartree/bohr², exactly
@@ -430,6 +456,8 @@ symmetric, in the xyz file's atom order; and `hessian.json`:
 - `cphf`: `sweeps`, the most a batch took; `passes`, the response's J/K
   passes; `residual`, the largest column's true residual;
 - `frequencies`, in cm⁻¹, and `gradient_max_abs`;
+- `intensities`, each frequency's IR intensity in km/mol, and
+  `dipole_derivative`, `3 n_atom` rows x of `∂μ_c/∂x` in e;
 - under `terms = true`, `terms`: `one_electron`, `nuclear_repulsion`,
   `coulomb`, `exchange`, `response`, the split of PySCF's
   `df.hessian.rhf` and the C++ tree's references.
@@ -457,6 +485,8 @@ cc-pVDZ-JKFIT, and the water in cc-pVTZ / cc-pVTZ-JKFIT.
 | The total against a central difference of `calculation = "gradient"` | 1e-5 | h = 1e-3 bohr, the difference's truncation, each displacement a full SCF | 3.6e-7 |
 | Forced batches (one atom a batch, three densities a pass), a ring of one, two GPUs, each against the plain run | 1e-10 of max \|H\| | the order of the sums | 1.4e-12 |
 | Water's frequencies at its DF-RHF minimum against PySCF's | 1e-3 cm⁻¹ | the Hessian's 1e-7 through the mass-weighting | 4.3e-6 |
+| The dipole derivative against PySCF's (`steps/tests/data/dipole_derivative_reference.py`), the skew water and formaldehyde and water at its minimum | 1e-8 e | U's error, the two CPHF tolerances (1e-10, 1e-12) over the gap, about 3e-10 in norm, through `4 ‖μ_c,vo‖`, a few bohr; the orbitals' at the SCF's commutator, 1e-10, through the same | |
+| Water's IR intensities at its minimum against PySCF's `harmonic_analysis` modes and the same K | 1e-2 km/mol | `2 K ‖∂μ/∂Q‖ δ(∂μ/∂Q)`: the modes turn by the Hessian's 1e-7 over the stretches' gap, 0.031 hartree/(bohr² Da), 3e-6, through `‖∂μ/∂x‖ / √m_H`, about 1.5 e/√Da, at `‖∂μ/∂Q‖` ≈ 0.3; 3e-3 | |
 
 ### Where the code went
 
@@ -475,6 +505,7 @@ cc-pVDZ-JKFIT, and the water in cc-pVTZ / cc-pVTZ-JKFIT.
 | The manager's calls across every GPU | `fb-integrals`, `df_eri/` (#2159) |
 | `df_hessian` and `hessian`, the config, the products, the example; the masses and the harmonic analysis | `fb-steps`, `steps/src/steps/hessian.rs`, `harmonic.rs`, `bus.rs`, `examples/hessian.toml`; `fb-core`, `ISOTOPE_MASSES` (#2149, #2158); its cases `steps/tests/hessian_device.rs` and `steps/tests/examples.rs` |
 | The Hessian against a difference of the gradient, and water's frequencies | `steps/tests/hessian_device.rs` (#2160) |
+| The dipole integrals and their derivative contracted; the dipole derivative from U, the IR intensities | `fb-integrals-host`, `mu_dipole.rs`, `mu_dipole_gradient.rs`, its case `integrals/host/tests/dipole.rs`; `fb-steps`, `hessian.rs` and `harmonic.rs`, its cases in `steps/tests/hessian_device.rs`; `fb-core`, `KM_PER_MOL_PER_E2_DALTON` (#2183) |
 
 `experimental/one_electron_hessians` keeps its dipole and quadrupole
 Hessians and stays, as `one_electron_gradients` did.
@@ -567,5 +598,3 @@ one atom and are refused.
 - **The derivative J/K's walk on every GPU** (#2184). Its sums over B's
   rows span the GPUs; its walk over the aux atoms stays on gpu0, and is
   dealt only if it bounds a run on several devices.
-- **IR intensities** (#2183), from U and the dipole derivative
-  integrals.

@@ -411,7 +411,9 @@ atoms (`sum_over_atoms`), the largest and RMS components (`max_abs`,
 | The gradient pass | `fb-integrals`, `integrals/gpu/src/df_eri/gradient.rs`; its device cases `steps/tests/df_gradient_device.rs` |
 | The three steps, the config, the products, the example | `fb-steps` (`steps/src/steps/one_electron_gradient.rs` and `gradient.rs`, `bus.rs`), `examples/gradient.toml`; its device cases `steps/tests/one_electron_gradient_device.rs` and `gradient_device.rs` |
 
-The dipole and quadrupole gradients of `experimental/one_electron_gradients`
-are not ported, and that crate stays. The prototype is deleted: its
-checks are the workspace's device cases above, and its measurements are
-"What the prototype measured".
+The dipole gradient of `experimental/one_electron_gradients` is ported
+to `fb-integrals-host` for the IR intensities
+([`hessian.md`](hessian.md), "Intensities"); its quadrupole gradient is
+not, and that crate stays. The prototype is deleted: its checks are the
+workspace's device cases above, and its measurements are "What the
+prototype measured".

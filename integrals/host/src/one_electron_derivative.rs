@@ -448,7 +448,7 @@ fn emit_bra_and_ket(
 /// harmonics, as the pair's block of matrix `c`; a pair emits each matrix
 /// at most once. Then each matrix's rows above a shell's are the mirror of
 /// its columns. `scratch` is one `init()` per rayon job.
-fn by_columns<S: Send>(
+pub(crate) fn by_columns<S: Send>(
     basis: &BasisSet,
     views: &[SolidHarmonics],
     shells: &[GradientShell],

@@ -27,6 +27,13 @@
 //!    `sign(λ) √(|λ| / (m_u / m_e)) · E_h / (h c)`
 //!    ([`ELECTRON_MASSES_PER_DALTON`], [`WAVENUMBERS_PER_HARTREE`]), an
 //!    imaginary frequency negative.
+//! 4. **The IR intensities**, when the caller hands a dipole derivative
+//!    `∂μ_c/∂x` (`docs/hessian.md`, "Intensities"): on gpu0 after the
+//!    eigensolve, `∂μ/∂Q = Vᵀ M^(−1/2) ∂μ/∂x`, each mode's derivative along
+//!    its normal coordinate in e/√Da, read with the eigenvalues; then on
+//!    the host each internal mode's `I = K |∂μ/∂Q|²` in km/mol
+//!    ([`KM_PER_MOL_PER_E2_DALTON`]), `pyscf.hessian.thermo`'s normal modes
+//!    `L = M^(−1/2) V` against the derivative.
 //!
 //! PySCF's `pyscf.hessian.thermo.harmonic_analysis` diagonalizes the same
 //! operator in a basis of the complement instead; the two agree to the
@@ -35,12 +42,15 @@
 //!
 //! **Its arrays are the caller's step scratch**, laid out by
 //! [`Harmonic::new`] in `mem_budget` and again in `run`: on gpu0, H_m (then
-//! the eigenvectors), Q, T (then U), S, the eigenvalues, W, syevd's work
-//! and its flag; pinned, H_m's and Q's host ends and the read's.
+//! the eigenvectors), Q, T (then U), S, the eigenvalues, W, syevd's work,
+//! its flag, the mass-weighted dipole derivative and `∂μ/∂Q`; pinned, H_m's,
+//! Q's and the dipole derivative's host ends and the read's.
 
 use contracts::{debug_requires, requires};
 use fb_basis::molecule::atom::Atom;
-use fb_core::constants::{ELECTRON_MASSES_PER_DALTON, ISOTOPE_MASSES, WAVENUMBERS_PER_HARTREE};
+use fb_core::constants::{
+    ELECTRON_MASSES_PER_DALTON, ISOTOPE_MASSES, KM_PER_MOL_PER_E2_DALTON, WAVENUMBERS_PER_HARTREE,
+};
 use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{Layout, Lease, Span};
@@ -79,18 +89,22 @@ pub(crate) struct Harmonic {
     w: Span<f64>,
     work: Span<f64>,
     info: Span<i32>,
+    dmu: Span<f64>,
+    dq: Span<f64>,
     h_hessian: Span<f64>,
     h_q: Span<f64>,
     h_values: Span<f64>,
     h_w: Span<f64>,
     h_info: Span<i32>,
+    h_dmu: Span<f64>,
+    h_dq: Span<f64>,
 }
 
 impl Harmonic {
     /// The analysis's tenants, after what `device` and `pinned` already
     /// hold, at `n = 3 n_atom` and syevd's work `lwork` at order n
-    /// (`syevd_lwork`): `n² + 19 n + 36 + lwork` doubles and a flag of
-    /// gpu0's device scratch, and `n² + 13 n` doubles and a flag of its
+    /// (`syevd_lwork`): `n² + 25 n + 36 + lwork` doubles and a flag of
+    /// gpu0's device scratch, and `n² + 19 n` doubles and a flag of its
     /// pinned.
     #[requires(
         fits_i32!(n_atom.checked_mul(3).and_then(|n| n.checked_mul(n))),
@@ -114,11 +128,15 @@ impl Harmonic {
             w: device.span(RIGID * n),
             work: device.span(lwork),
             info: device.span(1),
+            dmu: device.span(3 * n),
+            dq: device.span(3 * n),
             h_hessian: pinned.span(n * n),
             h_q: pinned.span(RIGID * n),
             h_values: pinned.span(n),
             h_w: pinned.span(RIGID * n),
             h_info: pinned.span(1),
+            h_dmu: pinned.span(3 * n),
+            h_dq: pinned.span(3 * n),
         }
     }
 
@@ -126,9 +144,12 @@ impl Harmonic {
     /// hartree/bohr², symmetric, row `3 a + k` the derivative by atom a's
     /// coordinate k, at `atoms`' positions and elements: the internal
     /// modes' wavenumbers in cm⁻¹ into the head of `frequencies`,
-    /// ascending, an imaginary one negative. Everything on the device is on
-    /// gpu0's stream; the call reads its results once, after its last
-    /// enqueue.
+    /// ascending, an imaginary one negative. With `infrared`, a dipole
+    /// derivative `∂μ_c/∂x` in e (e bohr per bohr), `3 n_atom × 3` at
+    /// `3 x + c`, and the slice the modes' IR intensities go to: each
+    /// internal mode's intensity in km/mol into its head, in the
+    /// frequencies' order. Everything on the device is on gpu0's stream;
+    /// the call reads its results once, after its last enqueue.
     ///
     /// # Errors
     /// `Numerical` when the solver's flag is not 0; or an enqueue's or the
@@ -141,6 +162,12 @@ impl Harmonic {
          per coordinate"
     )]
     #[debug_requires(
+        infrared
+            .as_ref()
+            .is_none_or(|(dmu, i)| dmu.len() == 3 * self.n && i.len() >= self.n),
+        "the dipole derivative is 3 n_atom × 3 and the intensities hold a value per coordinate"
+    )]
+    #[debug_requires(
         atoms.iter().all(|a| ISOTOPE_MASSES[a.element as usize] > 0.0),
         "every atom is an element, not a ghost"
     )]
@@ -151,6 +178,7 @@ impl Harmonic {
         atoms: &[Atom],
         hessian: &[f64],
         frequencies: &mut [f64],
+        infrared: Option<(&[f64], &mut [f64])>,
     ) -> Result<Vibrations> {
         let Harmonic {
             n,
@@ -167,6 +195,10 @@ impl Harmonic {
             h_values,
             h_w,
             h_info,
+            dmu,
+            dq,
+            h_dmu,
+            h_dq,
         } = self;
         let sqrt_mass = |i: usize| ISOTOPE_MASSES[atoms[i / 3].element as usize].sqrt();
 
@@ -224,13 +256,39 @@ impl Harmonic {
             OP_T, OP_N, ki, ni, ni, 1.0, q_nk, ni, &d_h, ni, 0.0, w_kn, ki,
         )?;
 
-        // 3. One read after the last enqueue: the eigenvalues, W, the flag.
+        // ∂μ/∂Q = Vᵀ M^(−1/2) ∂μ/∂x, n × 3, the derivative column-major.
+        let mut d_dq = scratch.device(GPU0, dq);
+        let (mut infrared, d_dq) = match infrared {
+            Some((dipole, intensities)) => {
+                let mut h = scratch.pinned(GPU0, h_dmu);
+                for x in 0..n {
+                    for c in 0..3 {
+                        h[x + n * c] = dipole[3 * x + c] / sqrt_mass(x);
+                    }
+                }
+                let mut d_dmu = scratch.device(GPU0, dmu);
+                drop(gpu.stream().upload(&mut d_dmu, h)?);
+                gpu.gemm(
+                    OP_T, OP_N, ni, 3, ni, 1.0, &d_h, ni, &d_dmu, ni, 0.0, &mut d_dq, ni,
+                )?;
+                (Some(intensities), &d_dq)
+            }
+            // Zeros, read and dropped: the read is one shape either way.
+            None => {
+                gpu.stream().zero(&mut d_dq)?;
+                (None, &d_dq)
+            }
+        };
+
+        // 3. One read after the last enqueue: the eigenvalues, W, the flag
+        // and ∂μ/∂Q.
         let stream = gpu.stream();
         let read = stream
             .download(scratch.pinned(GPU0, h_values), &d_values)?
             .join(stream.download(scratch.pinned(GPU0, h_w), w_kn)?)?
-            .join(stream.download(scratch.pinned(GPU0, h_info), &d_info)?)?;
-        let ((lambda, w), flag) = solver_flag!(read)?;
+            .join(stream.download(scratch.pinned(GPU0, h_info), &d_info)?)?
+            .join(stream.download(scratch.pinned(GPU0, h_dq), d_dq)?)?;
+        let (((lambda, w), flag), dq) = solver_flag!(read)?;
         if flag[0] != 0 {
             return Err(Error::numerical(format!(
                 "the harmonic analysis's syevd at order {n}: info = {}",
@@ -257,6 +315,10 @@ impl Harmonic {
             }
             let omega = (value.abs() / ELECTRON_MASSES_PER_DALTON).sqrt() * WAVENUMBERS_PER_HARTREE;
             frequencies[modes] = if value < 0.0 { -omega } else { omega };
+            if let Some(intensities) = infrared.as_deref_mut() {
+                let squared: f64 = (0..3).map(|c| dq[j + n * c].powi(2)).sum();
+                intensities[modes] = KM_PER_MOL_PER_E2_DALTON * squared;
+            }
             modes += 1;
         }
         Ok(Vibrations {
@@ -514,6 +576,7 @@ mod tests {
                 &case.atoms,
                 &case.hessian,
                 &mut out.frequencies,
+                None,
             )?);
             Ok(())
         }
