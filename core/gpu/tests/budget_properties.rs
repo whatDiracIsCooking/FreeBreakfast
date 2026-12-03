@@ -1,0 +1,293 @@
+//! Property tests of the budget, with its contracts as the oracle
+//! (`docs/testing.md`, "Fuzzing"): each property drives the ledger or an
+//! `Output` buffer's tenant records with a random sequence of calls, and
+//! asserts nothing of its own. The ledger's postconditions (each counter
+//! its rows' sum, an accepted plan within every cap), the remainder
+//! claim's invariant, the packer's postconditions under the final node,
+//! and the tenant records' invariant are the checks, and the calls'
+//! always-on contracts and panics hold the rest. So the file is compiled
+//! in a debug build alone, where the debug contracts are on. Neither
+//! property needs a device: the ledger is dry, and the buffers are on the
+//! plain heap ([`Backing::Host`]).
+//!
+//! Each property runs from a fixed seed over a fixed case count: the
+//! gate's, or `PROPTEST_RNG_SEED` and `PROPTEST_CASES` where the caller
+//! sets them, as the weekly does for its large count. A failure names
+//! both and the command that runs the property alone.
+
+#![cfg(debug_assertions)]
+
+use std::mem::ManuallyDrop;
+
+use fb_core_gpu::budget::{Backing, Cap, Caps, Kind, Layout, Ledger};
+use fb_core_gpu::device::HANDLE_WORKSPACE_BYTES;
+use proptest::prelude::*;
+
+#[path = "../../host/tests/common/property.rs"]
+mod property;
+
+use property::check;
+
+const MIB: usize = 1 << 20;
+
+/// The handle workspace each gpu's device cap holds first.
+const WORKSPACE: u64 = HANDLE_WORKSPACE_BYTES as u64;
+
+/// The most steps a drawn plan has, and their names.
+const NAMES: [&str; 8] = ["a", "b", "c", "d", "e", "f", "g", "h"];
+
+fn cap(used: u64) -> Cap {
+    Cap {
+        written: Some(used),
+        used,
+        reading: None,
+    }
+}
+
+/// One call of a step's `mem_budget`, its gpu drawn past the run's and
+/// taken modulo it.
+#[derive(Clone, Debug)]
+enum Call {
+    Device(usize, usize),
+    Pinned(usize, usize),
+    Heap(usize),
+    Scratch(usize, Kind, usize),
+    Remainder(usize, usize, usize),
+    RemainderSteps(usize, Vec<(usize, usize)>),
+    /// The percentage of the heap the step holds and has not yet declared
+    /// it gives back.
+    GiveBack(u8),
+    /// A slab of `f64`: its elements, a row's elements and the rows placed.
+    HeapPast(usize, usize, usize),
+}
+
+fn call() -> impl Strategy<Value = Call> {
+    let bytes = || 0..64 * MIB;
+    let gpu = || 0usize..3;
+    prop_oneof![
+        (gpu(), bytes()).prop_map(|(g, b)| Call::Device(g, b)),
+        (gpu(), bytes()).prop_map(|(g, b)| Call::Pinned(g, b)),
+        bytes().prop_map(Call::Heap),
+        (
+            gpu(),
+            prop_oneof![Just(Kind::Device), Just(Kind::Pinned)],
+            bytes()
+        )
+            .prop_map(|(g, k, b)| Call::Scratch(g, k, b)),
+        (gpu(), 1..16 * MIB, 0usize..64).prop_map(|(g, u, m)| Call::Remainder(g, u, m)),
+        (
+            gpu(),
+            // At least one unit: an empty list divides by zero at the final
+            // node (#2445).
+            proptest::collection::vec((1..16 * MIB, 0usize..1000), 1..8)
+        )
+            .prop_map(|(g, u)| Call::RemainderSteps(g, u)),
+        (0u8..=100).prop_map(Call::GiveBack),
+        (0usize..1 << 20, 1usize..1024, 0usize..64).prop_map(|(l, r, n)| Call::HeapPast(l, r, n)),
+    ]
+}
+
+/// A drawn plan: the gpus, each one's device cap and the host cap, and
+/// each step's predecessors and calls, budgeted in step order.
+#[derive(Clone, Debug)]
+struct Plan {
+    gpus: usize,
+    device: Vec<u64>,
+    host: u64,
+    steps: Vec<(Vec<usize>, Vec<Call>)>,
+}
+
+fn plan() -> impl Strategy<Value = Plan> {
+    // A cap of none, one the workspace alone fills, or one a few charges
+    // fill: refused and accepted plans both, and grants of every size.
+    let device = prop_oneof![
+        1 => Just(u64::MAX),
+        4 => (0..512 * MIB as u64).prop_map(|b| WORKSPACE + b),
+    ];
+    let host = prop_oneof![1 => Just(u64::MAX), 4 => 0..1024 * MIB as u64];
+    (1usize..=3, 1..=NAMES.len()).prop_flat_map(move |(gpus, n)| {
+        let steps = (0..n)
+            .map(|i| {
+                (
+                    proptest::collection::vec(0..i.max(1), 0..=i.min(3)),
+                    proptest::collection::vec(call(), 0..6),
+                )
+            })
+            .collect::<Vec<_>>();
+        (
+            proptest::collection::vec(device.clone(), gpus),
+            host.clone(),
+            steps,
+        )
+            .prop_map(move |(device, host, steps)| Plan {
+                gpus,
+                device,
+                host,
+                steps: (steps.into_iter().enumerate())
+                    .map(|(i, (mut preds, calls))| {
+                        preds.retain(|&p| p < i);
+                        preds.sort_unstable();
+                        preds.dedup();
+                        (preds, calls)
+                    })
+                    .collect(),
+            })
+    })
+}
+
+/// The ledger's contracts over random plans on a dry budget: every call
+/// of a step's `mem_budget`, in a random order of kinds, then the final
+/// node over a random DAG, and the reads of what it decided. A second
+/// claim of a gpu's remainder, and a give-back past what the step holds,
+/// are a caller's mistakes the ledger refuses by contract, and are not
+/// drawn.
+#[test]
+fn a_plan_keeps_its_counters_and_its_caps() {
+    check("a_plan_keeps_its_counters_and_its_caps", plan(), |plan| {
+        let caps = Caps {
+            device: plan.device.iter().map(|&b| cap(b)).collect(),
+            host: cap(plan.host),
+        };
+        let ledger = Ledger::new(caps, Backing::Dry, vec![0; plan.gpus], false);
+        let mut claimed = vec![false; plan.gpus];
+        for (step, (_, calls)) in NAMES.iter().zip(&plan.steps) {
+            let budget = ledger.budget(step);
+            // The heap the step holds and has not declared it gives back.
+            let mut kept = 0usize;
+            for call in calls {
+                match *call {
+                    Call::Device(g, b) => drop(budget.device::<u8>(g % plan.gpus, b)),
+                    Call::Pinned(g, b) => drop(budget.pinned::<u8>(g % plan.gpus, b)),
+                    Call::Heap(b) => {
+                        drop(budget.heap::<u8>(b));
+                        kept += b;
+                    }
+                    Call::Scratch(g, kind, b) => budget.scratch(g % plan.gpus, kind, b),
+                    Call::Remainder(g, unit, most) if !claimed[g % plan.gpus] => {
+                        claimed[g % plan.gpus] = true;
+                        budget.remainder(g % plan.gpus, unit, most);
+                    }
+                    Call::RemainderSteps(g, ref units) if !claimed[g % plan.gpus] => {
+                        claimed[g % plan.gpus] = true;
+                        budget.remainder_steps(g % plan.gpus, units);
+                    }
+                    Call::Remainder(..) | Call::RemainderSteps(..) => {}
+                    Call::GiveBack(percent) => {
+                        let bytes = kept / 100 * usize::from(percent);
+                        budget.give_back(bytes);
+                        kept -= bytes;
+                    }
+                    Call::HeapPast(len, row, rows) => {
+                        drop(budget.heap_past::<f64>(len, (row, rows)));
+                    }
+                }
+            }
+        }
+        let names = &NAMES[..plan.steps.len()];
+        let preds: Vec<Vec<usize>> = plan.steps.iter().map(|s| s.0.clone()).collect();
+        // Refused or accepted: the postconditions hold either way.
+        let _ = ledger.finish(names, &preds);
+        for gpu in 0..plan.gpus {
+            let _ = ledger.remainder(gpu);
+        }
+        for step in names {
+            let _ = ledger.given_back(step);
+        }
+        Ok(())
+    });
+}
+
+/// One step of a buffer's tenancy: carve span `i`'s tenant, drop it, or
+/// reach the whole buffer once no tenant with a byte is live.
+#[derive(Clone, Copy, Debug)]
+enum Turn {
+    Carve(usize),
+    Drop(usize),
+    Whole,
+}
+
+/// A drawn tenancy: the buffer's kind, its spans' elements in layout
+/// order, the bytes past the layout's end, and the turns.
+type Tenancy = (Kind, Vec<usize>, usize, Vec<Turn>);
+
+fn tenancy() -> impl Strategy<Value = Tenancy> {
+    let turn = prop_oneof![
+        (0usize..12).prop_map(Turn::Carve),
+        (0usize..12).prop_map(Turn::Drop),
+        Just(Turn::Whole),
+    ];
+    (
+        prop_oneof![Just(Kind::Device), Just(Kind::Pinned)],
+        proptest::collection::vec(0usize..64, 1..12),
+        1usize..128,
+        proptest::collection::vec(turn, 0..40),
+    )
+}
+
+/// The tenant records' invariant over random carves and drops of an
+/// `Output`'s device or pinned buffer, its spans laid out over its bytes,
+/// some empty, the buffer reached whole between them: every record is a
+/// run of the allocation's bytes.
+#[test]
+fn a_buffers_tenants_stay_inside_it() {
+    check(
+        "a_buffers_tenants_stay_inside_it",
+        tenancy(),
+        |(kind, lens, slack, turns)| {
+            let caps = Caps {
+                device: vec![cap(u64::MAX)],
+                host: cap(u64::MAX),
+            };
+            let ledger = Ledger::new(caps, Backing::Host, vec![0], false);
+            let budget = ledger.budget("t");
+            let mut layout = Layout::new();
+            let spans: Vec<_> = lens.iter().map(|&n| layout.span::<f64>(n)).collect();
+            let bytes = layout.bytes() + slack;
+            let index = |i: usize| i % spans.len();
+            let empty = |i: usize| spans[i].is_empty();
+            // The live tenants are dropped by a turn or at the end, never
+            // by an unwind: a broken invariant panics in the carve, and
+            // again in a tenant's drop while unwinding, which aborts the
+            // process before the runner can shrink the case.
+            macro_rules! turns {
+                ($buf:ident, $whole:expr) => {{
+                    let mut live: Vec<Option<ManuallyDrop<_>>> =
+                        spans.iter().map(|_| None).collect();
+                    for turn in turns {
+                        match turn {
+                            Turn::Carve(i) if live[index(i)].is_none() => {
+                                live[index(i)] =
+                                    Some(ManuallyDrop::new($buf.tenant(&spans[index(i)])));
+                            }
+                            Turn::Drop(i) => {
+                                drop(live[index(i)].take().map(ManuallyDrop::into_inner))
+                            }
+                            Turn::Whole
+                                if (0..spans.len()).all(|i| live[i].is_none() || empty(i)) =>
+                            {
+                                $whole;
+                            }
+                            Turn::Carve(_) | Turn::Whole => {}
+                        }
+                    }
+                    live.into_iter()
+                        .flatten()
+                        .for_each(|t| drop(ManuallyDrop::into_inner(t)));
+                }};
+            }
+            match kind {
+                Kind::Device => {
+                    let mut buf = budget.device::<u8>(0, bytes);
+                    turns!(buf, buf.host());
+                }
+                Kind::Pinned => {
+                    let mut buf = budget.pinned::<u8>(0, bytes);
+                    turns!(buf, {
+                        let _: &[u8] = &buf;
+                    });
+                }
+            }
+            Ok(())
+        },
+    );
+}

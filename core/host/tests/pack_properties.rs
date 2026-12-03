@@ -1,0 +1,142 @@
+//! Property tests of the packer, with its postconditions as the oracle
+//! (`docs/testing.md`, "Fuzzing"): each property draws random DAGs and
+//! regions and calls the function under test, and asserts nothing of its
+//! own; `pack`'s and `lower_bound`'s `#[debug_ensures]` are the checks.
+//! So the file is compiled in a debug build alone, where they are on.
+//!
+//! Each property runs from a fixed seed over a fixed case count: the
+//! gate's, or `PROPTEST_RNG_SEED` and `PROPTEST_CASES` where the caller
+//! sets them, as the weekly does for its large count. A failure names
+//! both and the command that runs the property alone.
+
+#![cfg(debug_assertions)]
+
+use std::cell::RefCell;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::LazyLock;
+
+use fb_core::pack::{Region, closure, lower_bound, pack};
+use proptest::prelude::*;
+
+#[path = "common/property.rs"]
+mod property;
+
+use property::check;
+
+/// The most steps a drawn DAG has.
+const STEPS: usize = 40;
+
+/// A step name per index, made once: a `Region` holds a `&'static str`.
+static NAMES: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+    (0..STEPS)
+        .map(|i| &*Box::leak(format!("s{i:02}").into_boxed_str()))
+        .collect()
+});
+
+/// A DAG of 1 to `STEPS` steps, each reading up to `fan_in` earlier ones,
+/// and up to one region per step: some empty, some of a few bytes so that
+/// sizes tie, and some up to a TiB.
+fn dag(fan_in: usize) -> impl Strategy<Value = (Vec<Vec<usize>>, Vec<Region>)> {
+    (1..=STEPS).prop_flat_map(move |n| {
+        let preds = (0..n)
+            .map(|i| proptest::collection::vec(0..i.max(1), 0..=i.min(fan_in)))
+            .collect::<Vec<_>>();
+        let bytes = prop_oneof![Just(0u64), 1u64..64, 0u64..1 << 40];
+        let sizes = proptest::collection::vec(proptest::option::of(bytes), n);
+        (preds, sizes).prop_map(|(preds, sizes)| {
+            let preds = (preds.into_iter().enumerate())
+                .map(|(i, mut of)| {
+                    of.retain(|&p| p < i);
+                    of.sort_unstable();
+                    of.dedup();
+                    of
+                })
+                .collect();
+            let regions = (sizes.into_iter().enumerate())
+                .filter_map(|(step, bytes)| {
+                    let name = NAMES[step];
+                    bytes.map(|bytes| Region { step, name, bytes })
+                })
+                .collect();
+            (preds, regions)
+        })
+    })
+}
+
+/// `pack`'s postconditions over random DAGs: two regions share a byte only
+/// if the DAG orders their steps, each ends by the peak, and the peak lies
+/// between the bound and the sum.
+#[test]
+fn a_packing_keeps_unordered_regions_apart() {
+    check(
+        "a_packing_keeps_unordered_regions_apart",
+        dag(3),
+        |(preds, regions)| {
+            let _ = pack(&closure(&preds), &regions);
+            Ok(())
+        },
+    );
+}
+
+/// `lower_bound`'s postcondition over random DAGs, denser than the
+/// packing's so that more pairs are ordered: the bound's regions are
+/// sorted, no two of them ordered, and they weigh the bound.
+#[test]
+fn the_bound_is_an_antichain_weighing_the_bound() {
+    check(
+        "the_bound_is_an_antichain_weighing_the_bound",
+        dag(8),
+        |(preds, regions)| {
+            let _ = lower_bound(&closure(&preds), &regions);
+            Ok(())
+        },
+    );
+}
+
+/// The runner's own promise: one seed draws the same cases in every run,
+/// so the seed a failure prints reproduces it. A hash per case, so the
+/// weekly's count stays small in memory.
+#[test]
+fn the_seed_draws_the_same_cases_every_time() {
+    let draw = || {
+        let drawn = RefCell::new(Vec::new());
+        check(
+            "the_seed_draws_the_same_cases_every_time",
+            dag(3),
+            |(preds, regions)| {
+                let mut hash = DefaultHasher::new();
+                (preds, regions.iter().map(|r| r.bytes).collect::<Vec<_>>()).hash(&mut hash);
+                drawn.borrow_mut().push(hash.finish());
+                Ok(())
+            },
+        );
+        drawn.into_inner()
+    };
+    assert_eq!(draw(), draw());
+}
+
+/// The runner's failure names the property, its seed and its case count,
+/// as the caller set them or the gate's, and the command that runs the
+/// property alone.
+#[test]
+fn a_failure_names_its_seed_and_the_command() {
+    let name = "a_failure_names_its_seed_and_the_command";
+    // A property every case breaks: the message is the runner's.
+    let failed = std::panic::catch_unwind(|| {
+        check(name, Just(()), |()| Err(TestCaseError::fail("broken")));
+    })
+    .expect_err("a broken property fails");
+    let message = failed.downcast_ref::<String>().expect("a formatted panic");
+    let env = |var: &str| std::env::var(var).ok();
+    let seed = env("PROPTEST_RNG_SEED").unwrap_or(property::SEED.to_string());
+    let cases = env("PROPTEST_CASES").unwrap_or(property::GATE_CASES.to_string());
+    for said in [
+        format!("{name} failed from seed {seed} over {cases} cases"),
+        format!(
+            "reproduce alone: PROPTEST_RNG_SEED={seed} PROPTEST_CASES={cases} cargo test \
+             --locked -p fb-core --test pack_properties -- {name} --exact"
+        ),
+    ] {
+        assert!(message.contains(&said), "{said:?} is not in {message:?}");
+    }
+}
