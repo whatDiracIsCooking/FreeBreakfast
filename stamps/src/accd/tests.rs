@@ -146,45 +146,87 @@ fn fast_tests() -> bool {
     std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
 }
 
-/// Each committed acCD set, `data/aux_basis/README.md`'s commands: its
-/// name, its orbital set, the Cholesky and contraction thresholds and
-/// `max_l`.
-const COMMITTED_SETS: [(&str, &str, f64, f64, i32); 8] = [
-    ("cc-pVDZ-acCD", "cc-pVDZ", 1e-7, 1e-5, 4),
-    ("cc-pVDZ-acCD-6-6", "cc-pVDZ", 1e-6, 1e-6, 6),
-    ("cc-pVTZ-acCD-6-6", "cc-pVTZ", 1e-6, 1e-6, 6),
-    ("aug-cc-pVDZ-acCD-6-6", "aug-cc-pVDZ", 1e-6, 1e-6, 6),
-    ("aug-cc-pVTZ-acCD-6-6", "aug-cc-pVTZ", 1e-6, 1e-6, 6),
-    ("def2-SVP-acCD-6-6", "def2-SVP", 1e-6, 1e-6, 6),
-    ("def2-TZVP-acCD-6-6", "def2-TZVP", 1e-6, 1e-6, 6),
-    ("6-31G**-acCD-6-6", "6-31G**", 1e-6, 1e-6, 6),
+/// Each committed acCD set and its orbital set: `data/aux_basis/README.md`'s
+/// commands, `free-breakfast-accd` at its defaults.
+const COMMITTED_SETS: [(&str, &str); 7] = [
+    ("cc-pVDZ-acCD-6-6", "cc-pVDZ"),
+    ("cc-pVTZ-acCD-6-6", "cc-pVTZ"),
+    ("aug-cc-pVDZ-acCD-6-6", "aug-cc-pVDZ"),
+    ("aug-cc-pVTZ-acCD-6-6", "aug-cc-pVTZ"),
+    ("def2-SVP-acCD-6-6", "def2-SVP"),
+    ("def2-TZVP-acCD-6-6", "def2-TZVP"),
+    ("6-31G**-acCD-6-6", "6-31G**"),
 ];
 
-/// Every element of every committed acCD set regenerated at its settings:
-/// per (element, l) the committed function count, and every exponent within
-/// 1e-12 relative of the committed one. A count that differs passes only
-/// when the element's smallest margin (a pivot residual's or an `s²`'s,
-/// relative to its threshold) is within 1e-10, the integrals' 1e-12 moved
-/// across the cut. The coefficients are not compared here: the committed
-/// ones carry `contract.py`'s unscaled metric (good to about 1e-3 in the
-/// Coulomb norm); [`contraction_matches_the_scaled_reference`] holds them.
-/// Each set's smallest margins are printed.
+/// The Coulomb norm `√(δᵀ V δ)` of the difference of two functions over the
+/// same normalized primitives of momentum `l`, the norm in which each is a
+/// unit vector.
+fn coulomb_distance(l: i32, mine: &ShellStamp, theirs: &ShellStamp) -> f64 {
+    let exponents: Vec<f64> = theirs.primitives().iter().map(|p| p.exponent).collect();
+    let v = first_component_metric(&pivot_shells(l, &exponents));
+    let k = exponents.len();
+    let delta: Vec<f64> = mine
+        .primitives()
+        .iter()
+        .zip(theirs.primitives())
+        .map(|(p, q)| p.coefficient - q.coefficient)
+        .collect();
+    let mut norm2 = 0.0;
+    for q in 0..k {
+        for p in 0..k {
+            norm2 += delta[p] * v[p + (k * q)] * delta[q];
+        }
+    }
+    norm2.max(0.0).sqrt()
+}
+
+/// Every element of every committed acCD set is [`contracted_shells`] at the
+/// defaults, the generator `free-breakfast-accd` wrote it with: per
+/// (element, l) the committed function count, every exponent within 1e-12
+/// relative and every function within 1e-8 of the committed one in the
+/// Coulomb norm, [`contraction_matches_the_scaled_reference`]'s bar and by
+/// its analysis: a set regenerated on another machine differs from the
+/// committed one by its libm's rounding, well inside the integrals' 1e-12.
+/// On the machine that wrote it the two are the same bytes. A count that
+/// differs passes only when the element's smallest margin (a pivot
+/// residual's or an `s²`'s, relative to its threshold) is within 1e-10, that
+/// rounding moved across the cut. Each set's smallest margins and largest
+/// distance are printed.
 #[test]
-fn contraction_matches_every_committed_set() {
-    // Slow: every element of eight sets, a few hundred contractions;
+fn every_committed_set_is_the_generator_at_its_defaults() {
+    // Slow: every element of seven sets, a few hundred contractions;
     // contraction_matches_the_scaled_reference is its fast representative.
     if fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    for (name, orbital, threshold, contraction_threshold, max_l) in COMMITTED_SETS {
+    for (name, orbital) in COMMITTED_SETS {
         let committed = fb_io::basis::resolve_aux_basis(name).expect("a compiled-in aux set");
         let orbital = fb_io::basis::resolve_basis(orbital).expect("a compiled-in set");
+        assert_eq!(
+            committed.element_shells().len(),
+            orbital.element_shells().len(),
+            "{name}: every element of its orbital set"
+        );
         let (mut cholesky_margin, mut contraction_margin) = (f64::INFINITY, f64::INFINITY);
+        let mut worst: f64 = 0.0;
         for (&z, want) in committed.element_shells() {
             let shells = orbital.shells_for(z).unwrap();
-            let (pivots, selected) = selection(z, shells, threshold, Some(max_l), None);
-            let (got, contracted) = contraction(shells, &pivots, contraction_threshold);
+            let (pivots, selected) =
+                selection(z, shells, PRIMITIVE_CANDIDATE_THRESHOLD, None, None);
+            let (got, contracted) = contraction(shells, &pivots, CONTRACTION_THRESHOLD);
+            assert_eq!(
+                got,
+                contracted_shells(
+                    z,
+                    shells,
+                    PRIMITIVE_CANDIDATE_THRESHOLD,
+                    CONTRACTION_THRESHOLD,
+                    None,
+                    None
+                ),
+                "{name} Z={z}: the generator is selection then contraction"
+            );
             cholesky_margin = cholesky_margin.min(selected);
             contraction_margin = contraction_margin.min(contracted);
             let top = want
@@ -193,6 +235,7 @@ fn contraction_matches_every_committed_set() {
                 .map(ShellStamp::angular_momentum)
                 .max()
                 .unwrap();
+            assert!(top <= MAX_L, "{name} Z={z}: l = {top} past the cap");
             for l in 0..=top {
                 let case = format!("{name} Z={z}, l = {l}");
                 let (mine, theirs) = (at_l(&got, l), at_l(want, l));
@@ -215,9 +258,27 @@ fn contraction_matches_every_committed_set() {
                             q.exponent
                         );
                     }
+                    let distance = coulomb_distance(l, a, b);
+                    worst = worst.max(distance);
+                    assert!(
+                        distance <= 1e-8,
+                        "{case}: Coulomb-norm difference {distance:e}"
+                    );
                 }
             }
         }
-        eprintln!("| {name} | {cholesky_margin:.1e} | {contraction_margin:.1e} |");
+        eprintln!("| {name} | {cholesky_margin:.1e} | {contraction_margin:.1e} | {worst:.1e} |");
+    }
+}
+
+/// The cap binds where `2 l_obs` passes it, Fe in cc-pVTZ (g), and nowhere
+/// else: cc-pVDZ's Fe (f) reaches it exactly, STO-3G's (d) stops at g.
+#[test]
+fn the_default_max_l_is_twice_l_obs_capped_at_the_derivative_ceiling() {
+    assert_eq!(MAX_L, 6);
+    for (basis, top) in [("cc-pVTZ", MAX_L), ("cc-pVDZ", 6), ("sto-3g", 4)] {
+        let stamp = fb_io::basis::resolve_basis(basis).unwrap();
+        let (pivots, _) = selection(26, stamp.shells_for(26).unwrap(), 1e-2, None, None);
+        assert_eq!(pivots.last().unwrap().0, top, "Fe/{basis}");
     }
 }

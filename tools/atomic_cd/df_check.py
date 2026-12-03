@@ -9,8 +9,8 @@ over PySCF and both spherical (cart=False, what every basis here means):
   see: two-centre orbital products, which no candidate was built from.
 
 The aux basis is anything PySCF's ``auxbasis`` accepts: a name such as
-``"cc-pvdz-jkfit"``, a shell list (``compact.to_pyscf_basis``), or a
-per-element dict of either.
+``"cc-pvdz-jkfit"``, a shell list (``eri_quartet.basis_from_bse`` over a
+``data/aux_basis/`` document), or a per-element dict of either.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from __future__ import annotations
 import numpy as np
 from pyscf import df, scf
 
-from . import cholesky, eri_quartet
+from . import eri_quartet
 
 # Angstrom; CO at its experimental r_e, CH4 tetrahedral at r(CH) = 1.087
 _CH = 1.087 / np.sqrt(3.0)
@@ -35,6 +35,8 @@ MOLECULES: dict[str, list] = {
 
 # metric eigenvalues below this (relative to the largest) are dropped
 _METRIC_RCOND = 1e-14
+# rows per block of the ERI comparison, bounding its temporaries
+_CHECK_BLOCK = 1024
 
 
 def aux_function_count(element: str, auxbasis) -> int:
@@ -58,8 +60,15 @@ def one_centre_error(element: str, basis, auxbasis) -> float:
     w, v = np.linalg.eigh(auxmol.intor("int2c2e"))
     keep = w > _METRIC_RCOND * w.max()
     b = three @ (v[:, keep] / np.sqrt(w[keep]))
-    # (ij|kl)_DF = B B^T, the same low-rank shape a Cholesky check compares
-    return cholesky.reconstruction_error(eri, b.T)
+    # (ij|kl)_DF = B B^T; symmetry makes the lower triangle the whole answer,
+    # taken in row blocks so the check costs no more memory than the ERIs
+    worst = 0.0
+    for r0 in range(0, npair, _CHECK_BLOCK):
+        r1 = min(r0 + _CHECK_BLOCK, npair)
+        diff = eri.lower_rows(r0, r1) - b[r0:r1] @ b[:r1].T
+        lower = np.arange(r1)[None, :] <= np.arange(r0, r1)[:, None]
+        worst = max(worst, float(np.abs(diff[lower]).max()))
+    return worst
 
 
 def rhf_energy_error(atoms: list, basis, auxbasis) -> tuple[float, float]:

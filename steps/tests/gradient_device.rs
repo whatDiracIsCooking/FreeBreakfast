@@ -1,11 +1,11 @@
 //! `calculation = "gradient"` on a card (tier 4): the whole DF-RHF
 //! gradient, term by term, against PySCF's `df.grad.rhf` over the same
 //! documents and geometry, the `df_rhf` cases of `tests/data/gradient.json`
-//! (the C++ tree's reference
-//! `cpp-final:test/gtest/data/gradient/gradient.json`, its provenance
-//! inside, written by `tools/emit/gradient_reference.py`):
+//! (written by `tools/emit/gradient_reference.py`, its provenance inside;
+//! the `df_rhf` section of the C++ tree's
+//! `cpp-final:test/gtest/data/gradient/gradient.json`):
 //! H₂O, NH₄⁺ and a distorted H₂O in cc-pVDZ / cc-pVDZ-JKFIT, H₂O in
-//! cc-pVDZ / cc-pVDZ-acCD and in cc-pVTZ / cc-pVTZ-JKFIT. Each runs the
+//! cc-pVDZ / cc-pVDZ-acCD-6-6 and in cc-pVTZ / cc-pVTZ-JKFIT. Each runs the
 //! calculation's plan, `[gradient] terms = true`, the SCF converged to
 //! 1e-12 Eh and a commutator of 1e-10, no Schwarz screen
 //! (`schwarz_threshold = 0`), `[eri]` otherwise at its defaults.
@@ -180,7 +180,8 @@ fn distorted_water_in_cc_pvdz_matches_pyscf() {
     check("h2o_distorted_ccpvdz", false);
 }
 
-/// Water in cc-pVDZ over the generated cc-pVDZ-acCD aux set.
+/// Water in cc-pVDZ over the generated cc-pVDZ-acCD-6-6 aux set, general
+/// contractions, oxygen's through g.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_over_cc_pvdz_accd_matches_pyscf() {

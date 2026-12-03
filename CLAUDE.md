@@ -227,8 +227,9 @@ basis computes every element, even if its document claims a carried name.
 stopping tolerance, on every architecture) fails until you do. The
 commands are in `data/sad/README.md`. `fb-stamps` is every per-element
 thing derived from an orbital basis: the atomic SCF behind these stamps,
-and the acCD aux shells (`fb_stamps::accd`, the Rust port of
-`tools/atomic_cd`'s selection).
+and the acCD aux shells (`fb_stamps::accd`, the port of the retired
+Python `tools/atomic_cd`, whose `data/aux_basis/*-acCD-6-6.json` sets
+`tools/stamps`' `free-breakfast-accd` writes).
 
 ## The two languages, and what verifies which
 
@@ -406,8 +407,10 @@ hook: a full ladder is minutes of compiler time, the slow tier's budget.
   them (`EriManager::derivatives_reach`). The aux ladder runs higher because
   a JKFIT or RI set carries shells two l above the orbital set it fits. The
   JKFIT cc sets stop at g; `def2-universal-JKFIT` and the `*-acCD-6-6` sets
-  reach h and i by name. A generated acCD set is capped at `--max-l 6`
-  wherever its orbital set has g, so it serves the derivatives too.
+  reach h and i by name. A generated acCD set is capped at the derivative
+  kernels' i (`fb_stamps::accd::MAX_L`, read from
+  `FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`) wherever its orbital set
+  has g, so it serves the derivatives too.
 
 ## Agent-specific
 

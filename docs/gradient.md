@@ -153,8 +153,9 @@ those terms are central differences.
 Each host derivative against a central difference (h = 1e-4 bohr) of
 `fb-integrals-host`'s own S, T, V and (P|Q), at the difference's own
 error. The whole gradient against the `df_rhf` references of the C++ tree
-(PySCF `df.grad.rhf`): H₂O, NH₄⁺ and a distorted H₂O in cc-pVDZ /
-cc-pVDZ-JKFIT, H₂O in cc-pVDZ / cc-pVDZ-acCD and in cc-pVTZ /
+(PySCF `df.grad.rhf`, `tools/emit/gradient_reference.py`): H₂O, NH₄⁺ and a
+distorted H₂O in cc-pVDZ / cc-pVDZ-JKFIT, H₂O in cc-pVDZ /
+cc-pVDZ-acCD-6-6 and in cc-pVTZ /
 cc-pVTZ-JKFIT, the SCF at 1e-12 Eh and a commutator of 1e-10, with no
 Schwarz screening: every term and the total within 1e-8 hartree/bohr, the
 total's sum over atoms within 1e-9, at the widest and the narrowest
