@@ -681,14 +681,17 @@ issue and timer the nightly's pattern ("Sanitizers", below).
    `slow cases run` line for each `cargo test`; its totals and the count of
    tier-4 cases that did not run go onto the summary line, those cases each
    named with its reason just above it; and every case either `cargo test`
-   reported goes into the record (see "Metrics"). Its failure fails the
+   reported goes into the record (see "Metrics"), timed, with the run's
+   peak RSS and each card's peak memory. Its failure fails the
    night.
 5. **Run the coverage leg** ("Coverage", under "Redundancy"), once the
    cargo half has passed: `test.py coverage`'s run over every crate, its
    tier 4 under the same card lock, and its table appended to `metrics`
    as a `coverage` record. Its failure, or a record not written, fails
    the night.
-6. **Record the run** (see "Metrics"), pass or fail.
+6. **Record the run** (see "Metrics"), pass or fail, and print the
+   record's peaks and the slow-case check's list ("Slow cases") to the
+   log. The list flags; it fails nothing.
 7. **File the night's issue** ("Failures open an issue" below): a failure
    opens or comments on it, a pass closes it.
 
@@ -843,8 +846,24 @@ the weekly's kill matrices in `mutants/YYYY-MM.jsonl`, each its own schema
   (`junit_family=xunit1`, which carries each case's file) into
   `<log>.results/` beside the night's log, and the cargo half reads its cases
   from each `cargo test`'s own output.
+- **Where the times and peaks come from** (#2293): the nightly's two
+  `cargo test` runs run each test binary under `devtools/case_runner.py`,
+  cargo's runner (`CARGO_TARGET_<triple>_RUNNER`). It passes a cargo test
+  target `-Z unstable-options --report-time` with `RUSTC_BOOTSTRAP=1` in
+  that process's environment alone, so the stable toolchain's libtest
+  prints each case's wall time beside its outcome; in cargo's own
+  environment the variable would rerun proc-macro2's build script and
+  rebuild the workspace. It reaps each process with `wait4`, whose
+  rusage is the peak resident set of the process and of every child it
+  reaped, and writes one line per process to `<log>.results/rss.jsonl`.
+  Each card's memory is sampled through the vendor tool (`nvidia-smi`, or
+  `rocm-smi`), as the record's `gpu` is read, once a second while tier
+  4's tests run under the card lock: a peak shorter than that can fall
+  between two samples, and the reading is the card's whole use, which
+  on the held card is the tests' and the display's.
 
-A record, schema version 1:
+A record, schema version 2 (#2293; the records before it are schema 1,
+with no `peak_rss` or `peak_device` and no cargo case's time):
 
 | Field | Meaning |
 | --- | --- |
@@ -857,8 +876,13 @@ A record, schema version 1:
 | `gpu` | `name`, `driver` (version), `vram_mib`; `null` where the vendor tool cannot say |
 | `toolchain` | `clang`, `cmake`, and `nvcc` or `hipcc`: versions, the compilers' read from `build-<backend>`'s own configure |
 | `build` | `null`. The C++ tree's records carried its build here: `mode`, `launcher`, `jobs`, `seconds`, and a clean build's per-file `files` |
-| `cases` | per test case: `name` (the pytest node id, or for a cargo case its binary's package and source and the libtest path, `fb-core-arena tests/plan.rs::case`), `binary` (`pytest`, or `cargo <package> <source>`, a doc-test's `cargo <crate> doc-tests`), `status` (`pass`, `fail`, `skip`; a cargo case reported ignored is `skip`), `seconds` (`null` for a cargo case: libtest's stable output times no case). From pytest's JUnit XML and the nightly's cargo tests (libtest's output, each binary's package from the compiler-artifact messages of `--message-format=json-render-diagnostics`). The C++ tree's records also carry its gtest cases, with their `slow` |
+| `cases` | per test case: `name` (the pytest node id, or for a cargo case its binary's package and source and the libtest path, `fb-core-arena tests/plan.rs::case`), `binary` (`pytest`, or `cargo <package> <source>`, a doc-test's `cargo <crate> doc-tests`), `status` (`pass`, `fail`, `skip`; a cargo case reported ignored is `skip`), `seconds` (a cargo case's is libtest's `--report-time`, its wall time in its binary; `null` for a doc-test and a skipped case, which libtest does not time). From pytest's JUnit XML and the nightly's cargo tests (libtest's output, each binary's package from the compiler-artifact messages of `--message-format=json-render-diagnostics`). The C++ tree's records also carry its gtest cases, with their `slow` |
+| `peak_rss` | the largest peak resident set of any cargo test process, with what it spawned and reaped: `mib`, and `binary`, the test binary (its executable's name less cargo's hash, or `doc-tests`); `null` when the runner measured none |
+| `peak_device` | per card of the backend, by vendor index: `index`, `name`, `peak_mib` (the most memory in use on the card in any sample while tier 4's tests ran), `total_mib`; `null` when no sample read a card |
 | `result` | `pass` or `fail` |
+
+A memory creep shows as a rise in `peak_rss` or a card's `peak_mib`
+across one host's nights.
 
 **Only this box's records form a timing series.** Times from different
 hardware are not comparable, so every record carries its host, and anything
@@ -1045,7 +1069,21 @@ item's case its first name after the crate, which `fb-doc-check`'s
   representative.
 
 libtest has no skipped state, so a returned case counts as passed; the
-gate's line, not the count, is what says it did not run. `#[ignore]` is
+gate's line, not the count, is what says it did not run.
+
+**The bar is read from the record** (#2293). A case's family's
+representative is marked by this list, nowhere else: the case an item
+names last before the word "representative". Every other cargo case the
+list does not name is a gate-set case, and `devtools/test.py slow-cases`
+names each one this host's latest nightly record times over 1.5 s
+(`SLOW_BAR` in `devtools/metrics.py`; `--bar` moves it), slowest first,
+and exits 1 when there is one (2 when no record carries case times). A
+case is matched by its function name, the last part of its libtest
+path. The night prints the same list to its log after the record, and
+fails nothing on it. The times are the nightly's: debug, the slow cases
+run, on the nightly's card, beside nothing else on it. A case it names
+moves behind `fast_tests` and joins this list, becomes its family's
+representative here, or gets faster. `#[ignore]` is
 not used for this: tier 4 passes `--include-ignored`, so it would run
 every slow case beside the device ones.
 

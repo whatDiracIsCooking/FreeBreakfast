@@ -477,6 +477,10 @@ if os.environ.get("FAKE_CARGO_STALE_LOCK") and "--locked" in args:
 if args[0] == "test":
     with open(os.environ["FAKE_CARGO_LOG"] + ".fast", "a") as f:
         f.write(os.environ.get("FREE_BREAKFAST_FAST_TESTS", "unset") + "\\n")
+    runner = [v for k, v in os.environ.items()
+              if k.startswith("CARGO_TARGET_") and k.endswith("_RUNNER")]
+    with open(os.environ["FAKE_CARGO_LOG"] + ".runner", "a") as f:
+        f.write((runner[0] if runner else "none") + "\\n")
 ws = "/ws"
 record = "--message-format=json-render-diagnostics" in args
 def artifact(exe, pkg):
@@ -1163,6 +1167,65 @@ def test_nightly_cargo_runs_the_slow_cases_in_both_tiers(
     text = log.read_text()
     assert "nightly:   cargo test: 5 passed, 0 failed, 1 ignored" in text
     assert "nightly:   tier 4: 3 passed, 0 failed, 0 ignored" in text
+
+
+def test_the_nightlys_cargo_tests_run_under_its_runner_and_sample_the_card(
+    fake_cargo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With Peaks (#2293), both recorded cargo tests run each binary under
+    case_runner.py, the tier-5 listing does not, and the cards are sampled
+    while tier 4's tests run, and only then."""
+    _tier4(monkeypatch, tmp_path, devices=1)  # installs the stand-ins
+    # No rustc needed to name the runner's variable.
+    monkeypatch.setattr(gates, "host_triple", lambda: "x86_64-unknown-linux-gnu")
+    for suffix in ("", ".runner"):
+        Path(f"{fake_cargo}{suffix}").write_text("")
+    sampled = []
+
+    class Metrics:
+        @staticmethod
+        def device_memory(backend: str) -> list[dict]:
+            sampled.append(backend)
+            used = 100 * len(sampled)
+            return [{"index": 0, "name": "card", "used_mib": used, "total_mib": 999}]
+
+    peaks = gates.Peaks("hip", tmp_path / "rss.jsonl", Metrics)
+    night = gates.nightly_cargo(
+        "nightly", {"GPU_HIP_PRESETS": "hip"}, "hip", "4", tmp_path / "n.log", peaks
+    )
+    assert night.rc == 0
+    runners = Path(f"{fake_cargo}.runner").read_text().splitlines()
+    runner = f"{sys.executable} {gates.CASE_RUNNER}"
+    # Tier 3's test, tier 4's, and tier 4's --list of the tier-5 cases.
+    assert runners == [runner, runner, "none"]
+    assert sampled and set(sampled) == {"hip"}
+    assert peaks.device() == [
+        {"index": 0, "name": "card", "peak_mib": 100 * len(sampled), "total_mib": 999}
+    ]
+
+
+def test_cargo_cases_carry_libtests_report_time() -> None:
+    lines = [
+        "     Running unittests src/lib.rs (/t/deps/fb_core-0123abcd)",
+        "test tests::a ... ok <0.250s>",
+        "test tests::b ... FAILED <12.004s>",
+        "test tests::c ... ignored, tier 4: needs a GPU",
+        "test tests::d ... ok",
+        "   Doc-tests fb_core",
+        "test core/host/src/log.rs - Log (line 3) ... ok",
+    ]
+    cases = gates.cargo_cases(lines)
+    assert [
+        (c["name"].rsplit("::", 1)[-1], c["status"], c["seconds"]) for c in cases
+    ] == [
+        ("a", "pass", 0.25),
+        ("b", "fail", 12.004),
+        ("c", "skip", None),
+        ("d", "pass", None),
+        ("core/host/src/log.rs - Log (line 3)", "pass", None),
+    ]
 
 
 def test_a_failing_nightly_cargo_tier3_runs_no_tier4(

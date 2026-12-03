@@ -1,0 +1,191 @@
+"""The nightly's case times and peaks (#2293): devtools/case_runner.py, the
+runner each recorded cargo test binary runs under, run on stand-in
+executables; test.py's Peaks reading what it wrote; and `test.py
+slow-cases`, the slow-case check, over a record in a stand-in `metrics`
+worktree. Nothing here builds or needs a GPU."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+_ROOT = Path(__file__).resolve().parents[2]
+_RUNNER = _ROOT / "devtools" / "case_runner.py"
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+gates = _load("devtools_test_py_for_peaks", _ROOT / "devtools" / "test.py")
+
+# A stand-in test binary: prints what it was given, holds ~64 MiB, and exits
+# with the status its first argument names (a negative one, by that signal).
+_BINARY = """
+import json, os, signal, sys
+held = bytearray(64 * 1024 * 1024)
+print(json.dumps({
+    "args": sys.argv[1:],
+    "bootstrap": os.environ.get("RUSTC_BOOTSTRAP"),
+    "doctest": os.environ.get("RUSTDOC_DOCTEST_BIN_PATH"),
+    "log": os.environ.get("FB_CASE_RUNNER_LOG"),
+}))
+sys.stdout.flush()
+code = int(sys.argv[1])
+if code < 0:
+    os.kill(os.getpid(), -code)
+sys.exit(code)
+"""
+
+
+def _binary(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!{sys.executable}\n{_BINARY}")
+    path.chmod(0o755)
+    return path
+
+
+def _run(exe: Path, code: int, log: Path) -> tuple[int, dict]:
+    proc = subprocess.run(
+        [sys.executable, str(_RUNNER), str(exe), str(code), "--test-threads=1"],
+        env={"FB_CASE_RUNNER_LOG": str(log), "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return proc.returncode, json.loads(proc.stdout.splitlines()[0])
+
+
+def test_a_cargo_test_target_is_timed_and_measured(tmp_path: Path) -> None:
+    exe = _binary(tmp_path / "target/debug/deps/hessian_device-0123456789abcdef")
+    log = tmp_path / "rss.jsonl"
+    rc, seen = _run(exe, 0, log)
+    assert rc == 0
+    # libtest's case times, unlocked for this process alone.
+    assert seen["args"] == [
+        "0",
+        "--test-threads=1",
+        "-Z",
+        "unstable-options",
+        "--report-time",
+    ]
+    assert seen["bootstrap"] == "1"
+    assert seen["log"] is None
+    [line] = [json.loads(x) for x in log.read_text().splitlines()]
+    assert line["binary"] == "hessian_device"
+    assert line["maxrss_kib"] > 64 * 1024
+
+
+def test_a_doc_test_runs_as_given_each_case_in_its_own_process(
+    tmp_path: Path,
+) -> None:
+    exe = _binary(tmp_path / "rustdoctestXYZ/rust_out")
+    log = tmp_path / "rss.jsonl"
+    rc, seen = _run(exe, 0, log)
+    assert rc == 0
+    assert seen["args"] == ["0", "--test-threads=1"]
+    assert seen["bootstrap"] is None
+    assert seen["doctest"] == str(exe)
+    assert json.loads(log.read_text())["binary"] == "doc-tests"
+
+
+def test_the_binarys_status_is_the_runners(tmp_path: Path) -> None:
+    exe = _binary(tmp_path / "target/debug/deps/t-0123456789abcdef")
+    assert _run(exe, 101, tmp_path / "rss.jsonl")[0] == 101
+    # A signal N is 128 + N, as a shell reports it; still measured.
+    assert _run(exe, -15, tmp_path / "rss.jsonl")[0] == 143
+    assert len((tmp_path / "rss.jsonl").read_text().splitlines()) == 2
+
+
+def test_peaks_rss_is_the_largest_process(tmp_path: Path) -> None:
+    log = tmp_path / "rss.jsonl"
+    peaks = gates.Peaks("cuda", log, None)
+    assert peaks.rss() is None
+    assert peaks.device() is None
+    log.write_text(
+        '{"binary": "a", "maxrss_kib": 2048}\n'
+        "not json\n"
+        '{"binary": "b", "maxrss_kib": 3174}\n'
+        '{"binary": "c", "maxrss_kib": 100}\n'
+    )
+    assert peaks.rss() == {"mib": 3.1, "binary": "b"}
+
+
+# --- test.py slow-cases ------------------------------------------------------
+
+
+_GPU = "fb-core-gpu src/lib.rs::device::tests::"
+
+
+def _record(**change) -> dict:
+    record = {
+        "schema": 2,
+        "kind": "nightly",
+        "started": "2026-12-03T02:30:00Z",
+        "host": "box",
+        "commit": "0123456789abcdef0123456789abcdef01234567",
+        "preset": "default",
+        "cases": [
+            {
+                "name": _GPU + "trsm_matches_a_host_solve",
+                "binary": "cargo fb-core-gpu src/lib.rs",
+                "status": "pass",
+                "seconds": 30.0,
+            },
+            {
+                "name": _GPU + "cholesky_matches_a_host_factor",
+                "binary": "cargo fb-core-gpu src/lib.rs",
+                "status": "pass",
+                "seconds": 4.0,
+            },
+            {
+                "name": "fb-steps tests/scf_device.rs::a_new_slow_case",
+                "binary": "cargo fb-steps tests/scf_device.rs",
+                "status": "pass",
+                "seconds": 2.5,
+            },
+        ],
+    }
+    record.update(change)
+    return record
+
+
+def _slow_cases(tmp_path: Path, record: dict, *argv: str) -> int:
+    runs = tmp_path / "metrics" / "runs"
+    runs.mkdir(parents=True, exist_ok=True)
+    (runs / "2026-12.jsonl").write_text(json.dumps(record) + "\n")
+    cfg = {
+        "PRIMARY_ROOT": str(tmp_path),
+        "METRICS_WORKTREE": "metrics",
+        "METRICS_HOST": "box",
+    }
+    return gates.cmd_slow_cases(gates.parse(["slow-cases", *argv]), cfg)
+
+
+def test_slow_cases_names_a_gate_set_case_over_the_bar(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Against docs/testing.md's own list: trsm is nightly-only, cholesky
+    its family's representative, and the third is neither."""
+    assert _slow_cases(tmp_path, _record()) == 1
+    out = capsys.readouterr().out
+    assert "1 gate-set case(s) over 1.5 s" in out
+    assert "2.50s  fb-steps tests/scf_device.rs::a_new_slow_case" in out
+    assert "trsm" not in out and "cholesky" not in out
+    assert _slow_cases(tmp_path, _record(), "--bar", "3") == 0
+
+
+def test_slow_cases_without_a_timed_record_cannot_say(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _slow_cases(tmp_path, _record(schema=1)) == 2
+    assert _slow_cases(tmp_path, _record(host="vm")) == 2
+    assert "carries case times" in capsys.readouterr().err
