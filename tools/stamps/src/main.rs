@@ -7,9 +7,8 @@
 //! ```
 //!
 //! The generator behind the baked stamps `fb_io::sad` compiles in, and the C++
-//! tree's `cpp-final:src/io/sad` too: while both trees exist the committed
-//! stamps are one set, and either generator reproduces them byte for byte. It
-//! runs exactly the computation the guess would run at runtime: the compiled-in
+//! tree's `cpp-final:src/io/sad` too: either generator reproduces them to
+//! within the atomic SCF's stopping tolerance, 1e-9. It runs exactly the computation the guess would run at runtime: the compiled-in
 //! basis through `resolve_basis`, its primitives normalized as the BasisSet
 //! step normalizes them, the atom's shells alone at the origin, and
 //! `fb_stamps::sad_density` over them with no lookup. It links `fb-io`, the

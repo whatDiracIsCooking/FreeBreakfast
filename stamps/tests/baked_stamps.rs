@@ -6,11 +6,11 @@
 //! The stamps are recomputed exactly as the generator computed them: the
 //! compiled-in set through `resolve_basis`, its primitives normalized as
 //! the BasisSet step normalizes them, the element's shells alone at the
-//! origin, and `sad_density` with no lookup. On x86-64, where the stamps
-//! are baked, the bar is bitwise, since `fb-stamps` runs the C++ generator's
-//! operations in the C++ order. Elsewhere it is [`OTHER_ARCH_BAR`]: libm's
-//! `exp` and `sqrt` need not round the same on another architecture
-//! (`docs/gpu-vm.md`, "What is different from the workstation"). One run each. The C++ slow case, every element through argon, is the one slow
+//! origin, and `sad_density` with no lookup. The bar is [`BAR`] on every
+//! architecture, not bitwise: the stamps may be generated on either x86-64
+//! or aarch64, and libm's `exp` and `sqrt` need not round the same on the
+//! two (`docs/gpu-vm.md`, "What is different from the workstation"). One
+//! run each. The C++ slow case, every element through argon, is the one slow
 //! case: it returns at once under `FREE_BREAKFAST_FAST_TESTS`, which the
 //! gates set (`docs/testing.md`, "Slow cases").
 
@@ -65,19 +65,19 @@ fn atom_basis(normalized: &BasisStamp, z: i32) -> BasisSet {
     BasisSet::with_atoms(shells, vec![0, count], "")
 }
 
-/// The largest |baked − computed| element allowed off x86-64: the atomic
-/// SCF's own stopping tolerance (`fb-stamps`' `TOLERANCE`, 1e-9 on the
-/// largest commutator element and on the energy change). Two builds that
-/// both stop under it agree to about that much, whichever iteration each
-/// stops at. A stale stamp, which is what this test is for (a changed basis
-/// or atomic SCF), moves the density far more. Measured on aarch64 (GH200,
-/// glibc's libm), every element through argon of every set: at most
-/// 1.7e-12 (aug-cc-pVTZ S).
-const OTHER_ARCH_BAR: f64 = 1e-9;
+/// The largest |baked − computed| element allowed: the atomic SCF's own
+/// stopping tolerance (`fb-stamps`' `TOLERANCE`, 1e-9 on the largest
+/// commutator element and on the energy change). Two builds that both stop
+/// under it agree to about that much, whichever iteration each stops at and
+/// whichever architecture's libm each ran on. A stale stamp, which is what
+/// this test is for (a changed basis or atomic SCF), moves the density far
+/// more. Measured on aarch64 (GH200, glibc's libm) against stamps baked on
+/// x86-64, every element through argon of every set: at most 1.7e-12
+/// (aug-cc-pVTZ S).
+const BAR: f64 = 1e-9;
 
-/// Every baked stamp of `name` whose Z passes `keep`, against its SCF, bit
-/// for bit on x86-64 and within [`OTHER_ARCH_BAR`] elsewhere:
-/// `expect_baked_matches_computed`.
+/// Every baked stamp of `name` whose Z passes `keep`, against its SCF,
+/// within [`BAR`]: `expect_baked_matches_computed`.
 fn expect_baked_matches_computed(name: &str, keep: impl Fn(i32) -> bool) {
     let normalized = resolve_basis(name)
         .unwrap_or_else(|e| panic!("{name}: {}", e.message))
@@ -86,21 +86,16 @@ fn expect_baked_matches_computed(name: &str, keep: impl Fn(i32) -> bool) {
         let computed = sad_density(&atom_basis(&normalized, z), &lone_atom(z), None)
             .unwrap_or_else(|e| panic!("{name} Z={z}: {}", e.message));
         let baked = builtin_sad_density(name, z).unwrap_or_else(|| panic!("{name} Z={z}"));
-        if cfg!(target_arch = "x86_64") {
-            let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<u64>>();
-            assert_eq!(bits(&baked), bits(&computed), "{name} Z={z}");
-        } else {
-            assert_eq!(baked.len(), computed.len(), "{name} Z={z}");
-            let worst = baked
-                .iter()
-                .zip(&computed)
-                .map(|(b, c)| (b - c).abs())
-                .fold(0.0, f64::max);
-            assert!(
-                worst <= OTHER_ARCH_BAR,
-                "{name} Z={z}: |baked - computed| reaches {worst:e}, past {OTHER_ARCH_BAR:e}"
-            );
-        }
+        assert_eq!(baked.len(), computed.len(), "{name} Z={z}");
+        let worst = baked
+            .iter()
+            .zip(&computed)
+            .map(|(b, c)| (b - c).abs())
+            .fold(0.0, f64::max);
+        assert!(
+            worst <= BAR,
+            "{name} Z={z}: |baked - computed| reaches {worst:e}, past {BAR:e}"
+        );
     }
 }
 
@@ -144,8 +139,8 @@ fn every_element_of_every_compiled_in_set_is_baked() {
 
 #[test]
 fn baked_matches_computed_for_hco() {
-    // The one check of the stamps' values, the check (bitwise on x86-64) a
-    // data/basis or atomic-SCF change fails until data/sad is regenerated; the others
+    // The one check of the stamps' values, the check a data/basis or
+    // atomic-SCF change fails until data/sad is regenerated; the others
     // check only which stamps exist.
     for name in COMPILED_IN_SETS {
         expect_baked_matches_computed(name, |z| z == 1 || z == 6 || z == 8);

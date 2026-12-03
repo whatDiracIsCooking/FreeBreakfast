@@ -223,8 +223,8 @@ Each 3d element's SCF takes minutes in cc-pVDZ/TZ. The guess takes a stamp
 only for a basis resolved by name from the compiled-in table; a path-read
 basis computes every element, even if its document claims a carried name.
 **Changing `data/basis/` or the atomic SCF means regenerating `data/sad/`**;
-`fb-stamps`' `baked_matches_computed_for_hco` (bitwise on x86-64, 1e-9
-elsewhere) fails until you do. The
+`fb-stamps`' `baked_matches_computed_for_hco` (1e-9, the SCF's own
+stopping tolerance, on every architecture) fails until you do. The
 commands are in `data/sad/README.md`. `fb-stamps` is every per-element
 thing derived from an orbital basis: the atomic SCF behind these stamps,
 and the acCD aux shells (`fb_stamps::accd`, the Rust port of
