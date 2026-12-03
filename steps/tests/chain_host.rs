@@ -70,7 +70,7 @@ fn the_scf_without_the_eri_is_refused() {
 }
 
 /// Each `[scf]` key out of range is refused at setup, naming it, and
-/// `accelerator = "ediis+cdiis"` past a history of 16 or at an open shell.
+/// `accelerator = "ediis+cdiis"` past a history of 16.
 #[test]
 fn scf_options_out_of_range_are_refused() {
     type Set = fn(&mut ScfTable);
@@ -102,28 +102,25 @@ fn scf_options_out_of_range_are_refused() {
         assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
         assert!(error.to_string().contains(key), "{key}: {error}");
     }
-    // EDIIS is the closed shell's: a triplet's is refused, naming the key.
-    let mut config = common::chain("h2o.xyz");
-    config.molecule.multiplicity = 3;
-    config.scf.as_mut().unwrap().accelerator = Accelerator::EdiisCdiis;
-    let error = run(config, Backing::Dry).err().expect("refused");
-    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
-    assert!(error.to_string().contains("accelerator"), "{error}");
 }
 
 /// EDIIS's energy half is in the SCF's scratch only with `accelerator =
 /// "ediis+cdiis"`: water's dry budget at histories of 2, 8 (the default)
-/// and 16 (the ceiling) declares gpu0's device scratch larger than the
-/// default loop's by the half's five tenants, the `cap` densities of `n²`,
-/// the `cap` energies, the `cap × cap` traces, the `cap` coefficients and
-/// the model energy, each at its layout's 64-byte boundary: the region
-/// rounds the whole layout up to 256 bytes, so the two regions differ by
-/// that half to within 256 bytes either way, and the pinned scratch is the
-/// same.
+/// and 16 (the ceiling), and the water cation's (ROHF), declares gpu0's
+/// device scratch larger than the default loop's by the half's tenants,
+/// the `cap` densities of `n²` per spin, an open shell's `cap` spin Fock
+/// matrices of `2n²`, the `cap` energies, the `cap × cap` traces, the
+/// `cap` coefficients and the model energy, each at its layout's 64-byte
+/// boundary: the region rounds the whole layout up to 256 bytes, so the
+/// two regions differ by that half to within 256 bytes either way, and the
+/// pinned scratch is the same.
 #[test]
 fn the_ediis_state_is_budgeted_only_with_the_option() {
-    let scratch = |accelerator, cap| {
+    let scratch = |accelerator, cap, open: bool| {
         let mut config = common::chain("h2o.xyz");
+        if open {
+            (config.molecule.charge, config.molecule.multiplicity) = (1, 2);
+        }
         let scf = config.scf.as_mut().unwrap();
         (scf.accelerator, scf.diis_history) = (accelerator, cap);
         let run = run(config, Backing::Dry).expect("the plan is accepted");
@@ -138,18 +135,25 @@ fn the_ediis_state_is_budgeted_only_with_the_option() {
         (n, bytes(Kind::Device), bytes(Kind::Pinned))
     };
     let at_64 = |doubles: usize| (doubles * 8).next_multiple_of(64) as u64;
-    for cap in [2, 8, 16] {
-        let (n, device, pinned) = scratch(Accelerator::Cdiis, cap);
-        let (_, ediis_device, ediis_pinned) = scratch(Accelerator::EdiisCdiis, cap);
-        let half = at_64(cap * n * n) + at_64(cap) + at_64(cap * cap) + at_64(cap) + at_64(1);
+    for (cap, open) in [(2, false), (8, false), (16, false), (2, true), (16, true)] {
+        let (n, device, pinned) = scratch(Accelerator::Cdiis, cap, open);
+        let (_, ediis_device, ediis_pinned) = scratch(Accelerator::EdiisCdiis, cap, open);
+        let spins = if open { 2 } else { 1 };
+        let focks = if open { at_64(2 * cap * n * n) } else { 0 };
+        let half = at_64(spins * cap * n * n)
+            + focks
+            + at_64(cap)
+            + at_64(cap * cap)
+            + at_64(cap)
+            + at_64(1);
         let more = ediis_device - device;
         assert!(
             (half - 255..half + 256).contains(&more),
-            "a history of {cap}: {more} bytes more, the half's {half}"
+            "a history of {cap}, open {open}: {more} bytes more, the half's {half}"
         );
         assert_eq!(
             ediis_pinned, pinned,
-            "a history of {cap}: the pinned scratch"
+            "a history of {cap}, open {open}: the pinned scratch"
         );
     }
 }

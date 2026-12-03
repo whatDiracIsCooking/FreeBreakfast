@@ -12,11 +12,14 @@
 //! E beside F, the new row and column of `tr(F_i D_j)`, and the EDIIS
 //! solve over the same history, which blends its coefficients into the
 //! CDIIS ones before `F*` is formed: solves over one history, one cursor.
+//! An open shell's half files both spins' densities and Fock matrices
+//! ([`Spins::Open`]), its traces summed over the spins, since the F it
+//! extrapolates is not the one its energy is taken over.
 
 #![forbid(unsafe_code)]
 
 use contracts::debug_requires;
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Error, Status};
 use fb_core::{fits_i32, le};
 use fb_core_gpu::budget::DeviceScratch;
 use fb_core_gpu::device::{
@@ -110,12 +113,23 @@ pub struct DiisRing<'a> {
 }
 
 /// The ring's energy half, which EDIIS solves over: beside each pair the
-/// density its F was built from and its electronic energy, the `cap × cap`
-/// `tr(F_i D_j)` at `i + j cap`, the EDIIS coefficients and model energy,
-/// and the blend's thresholds on the residual's Frobenius norm.
+/// densities its F was built from and its electronic energy, the `cap ×
+/// cap` `tr(F_i D_j)` at `i + j cap`, the EDIIS coefficients and model
+/// energy, and the blend's thresholds on the residual's Frobenius norm.
+///
+/// A closed shell's `F_i` are the pairs' own, its `D_i` the spinless D. An
+/// open shell's pairs hold the Fock matrix it extrapolates, ROHF's Roothaan
+/// matrix, which is no gradient of its energy, so the half keeps the spin
+/// Fock matrices `(Fα_i, Fβ_i)` beside the spin densities `(Dα_i, Dβ_i)`,
+/// and `tr(F_i D_j)` is `tr(Fα_i Dα_j) + tr(Fβ_i Dβ_j)`: the same model
+/// energy over the stacked pair (the module doc of `fb_steps`' `scf`).
 pub struct EnergyRing<'a> {
-    /// The `cap` densities, `n²` each, column by column.
+    /// The `cap` densities, column by column: `n²` each, or an open
+    /// shell's `2n²`, Dα then Dβ.
     pub densities: DeviceScratch<'a, f64>,
+    /// An open shell's `cap` spin Fock matrices, `2n²` each, Fα then Fβ;
+    /// `None` for a closed shell, whose are the ring's iterates.
+    pub spin_focks: Option<DeviceScratch<'a, f64>>,
     /// Their `cap` electronic energies.
     pub energies: DeviceScratch<'a, f64>,
     /// `tr(F_i D_j)`, `cap × cap`.
@@ -130,25 +144,51 @@ pub struct EnergyRing<'a> {
     pub ediis_above: f64,
 }
 
+/// What a turn files in the ring's energy half beside its pair: the
+/// densities its F was built from and, for an open shell, the spin Fock
+/// matrices its energy is taken over.
+pub enum Spins<'s, D> {
+    /// A closed shell's D, whose F is the pair's.
+    Closed(&'s D),
+    /// An open shell's `[Dα, Dβ]` and `[Fα, Fβ]`.
+    Open([&'s D; 2], [&'s D; 2]),
+}
+
+impl<D> Spins<'_, D> {
+    /// The spins filed: one or two.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        match self {
+            Spins::Closed(_) => 1,
+            Spins::Open(..) => 2,
+        }
+    }
+}
+
 impl DiisRing<'_> {
     /// The DIIS step at `n` AOs, on the GPU's stream: `f` and the scaled
     /// `error` into the ring's column, the Gram of the held residuals, the
     /// bordered solve, and `F* = Σ c_i F_i` into `f_star`. With the energy
-    /// half, `d`, the density `f` was built from, and `energy[0]`, its
-    /// electronic energy, into the column too, `tr(F_i D_j)`'s new row and
-    /// column, and the EDIIS solve's blend into the coefficients before
-    /// `F*`; without it the two are not read.
+    /// half, `spins`, the densities `f` was built from (and an open shell's
+    /// spin Fock matrices), and `energy[0]`, its electronic energy, into
+    /// the column too, `tr(F_i D_j)`'s new row and column, and the EDIIS
+    /// solve's blend into the coefficients before `F*`; without it the two
+    /// are not read.
     ///
     /// # Errors
-    /// A copy's, a BLAS call's or a solve's failure.
-    #[debug_requires(fits_i32!(n.checked_mul(n)), "n² is an i32")]
-    pub fn extrapolate(
+    /// A copy's, a BLAS call's or a solve's failure; with the energy half,
+    /// [`Spins::Open`] at a half with no `spin_focks`.
+    #[debug_requires(
+        fits_i32!(n.checked_mul(n).and_then(|n2| n2.checked_mul(spins.count()))),
+        "each spin's n², stacked, is an i32"
+    )]
+    pub fn extrapolate<D: DeviceSlice<f64>>(
         &mut self,
         gpu: &mut GpuResources,
         n: usize,
         t: DiisTurn,
         (f, error): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-        (d, energy): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        (spins, energy): (Spins<'_, D>, &impl DeviceSlice<f64>),
         f_star: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
         // In range: the contract; a step's mem_budget refuses an n² past i32.
@@ -177,7 +217,7 @@ impl DiisRing<'_> {
             n2i,
         )?;
         if let Some(e) = self.energy.as_mut() {
-            e.file(gpu, n, t, &self.iterates, d, energy)?;
+            e.file(gpu, n, t, &self.iterates, spins, energy)?;
         }
         if held_pairs >= 2 {
             // In range: held_pairs and cap are under the solve's 65.
@@ -240,61 +280,97 @@ impl DiisRing<'_> {
 }
 
 impl EnergyRing<'_> {
-    /// The turn's `d` and `energy[0]` into the ring's column, and the
-    /// column's row and column of `tr(F_i D_j)` over the held pairs, F
-    /// from `iterates`, whose column already holds the turn's.
-    fn file(
+    /// The turn's `spins` and `energy[0]` into the ring's column, and the
+    /// column's row and column of `tr(F_i D_j)` over the held pairs: F
+    /// from `iterates`, whose column already holds the turn's, for a
+    /// closed shell, and from `spin_focks` for an open one.
+    fn file<D: DeviceSlice<f64>>(
         &mut self,
         gpu: &mut GpuResources,
         n: usize,
         t: DiisTurn,
         iterates: &impl DeviceSlice<f64>,
-        d: &impl DeviceSlice<f64>,
+        spins: Spins<'_, D>,
         energy: &impl DeviceSlice<f64>,
     ) -> Status {
         let n2 = n * n;
-        // In range: extrapolate's contract; held_pairs and cap are under the
-        // EDIIS solve's 16.
-        let (n2i, m, ld) = (n2 as i32, t.held_pairs as i32, t.cap as i32);
-        let (slot, held, cap) = (t.slot, t.held_pairs, t.cap);
-        gpu.stream()
-            .copy_device(&mut part_mut(&mut self.densities, slot * n2, n2), d)?;
+        // One column's width: a spin's n², or both spins' stacked.
+        let w = n2 * spins.count();
+        let slot = t.slot;
         gpu.stream().copy_device(
             &mut part_mut(&mut self.energies, slot, 1),
             &part(energy, 0, 1),
         )?;
-        // tr(F_i D_slot), the column, and tr(F_slot D_j), the row at
-        // stride cap: F and D symmetric, so each trace is a dot of two n²
-        // vectors.
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            m,
-            1,
-            n2i,
-            1.0,
-            &part(iterates, 0, n2 * held),
-            n2i,
-            &part(&self.densities, slot * n2, n2),
-            n2i,
-            0.0,
-            &mut part_mut(&mut self.traces, slot * cap, held),
-            ld,
-        )?;
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            1,
-            m,
-            n2i,
-            1.0,
-            &part(iterates, slot * n2, n2),
-            n2i,
-            &part(&self.densities, 0, n2 * held),
-            n2i,
-            0.0,
-            &mut part_mut(&mut self.traces, slot, (held - 1) * cap + 1),
-            ld,
-        )
+        match spins {
+            Spins::Closed(d) => {
+                gpu.stream()
+                    .copy_device(&mut part_mut(&mut self.densities, slot * w, w), d)?;
+                traces(gpu, w, t, iterates, &self.densities, &mut self.traces)
+            }
+            Spins::Open(ds, fs) => {
+                let Some(focks) = self.spin_focks.as_mut() else {
+                    return Err(Error::unsupported(
+                        "fb_diis: an open shell's EDIIS pair at a ring with no spin Fock \
+                         matrices",
+                    ));
+                };
+                for (s, (d, f)) in ds.into_iter().zip(fs).enumerate() {
+                    let at = slot * w + s * n2;
+                    gpu.stream()
+                        .copy_device(&mut part_mut(&mut self.densities, at, n2), d)?;
+                    gpu.stream().copy_device(&mut part_mut(focks, at, n2), f)?;
+                }
+                traces(gpu, w, t, &*focks, &self.densities, &mut self.traces)
+            }
+        }
     }
+}
+
+/// The turn's column's row and column of `tr(F_i D_j)` into `traces`, over
+/// the held pairs' columns of width `w` in `focks` and `densities`: `tr(F_i
+/// D_slot)`, the column, and `tr(F_slot D_j)`, the row at stride cap. Each
+/// F and D is symmetric, so each trace is a dot of two `w` vectors, summed
+/// over the spins a column stacks.
+fn traces(
+    gpu: &mut GpuResources,
+    w: usize,
+    t: DiisTurn,
+    focks: &impl DeviceSlice<f64>,
+    densities: &impl DeviceSlice<f64>,
+    traces: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    // In range: extrapolate's contract; held_pairs and cap are under the
+    // EDIIS solve's 16.
+    let (wi, m, ld) = (w as i32, t.held_pairs as i32, t.cap as i32);
+    let (slot, held, cap) = (t.slot, t.held_pairs, t.cap);
+    gpu.gemm(
+        OP_T,
+        OP_N,
+        m,
+        1,
+        wi,
+        1.0,
+        &part(focks, 0, w * held),
+        wi,
+        &part(densities, slot * w, w),
+        wi,
+        0.0,
+        &mut part_mut(traces, slot * cap, held),
+        ld,
+    )?;
+    gpu.gemm(
+        OP_T,
+        OP_N,
+        1,
+        m,
+        wi,
+        1.0,
+        &part(focks, slot * w, w),
+        wi,
+        &part(densities, 0, w * held),
+        wi,
+        0.0,
+        &mut part_mut(traces, slot, (held - 1) * cap + 1),
+        ld,
+    )
 }

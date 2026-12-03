@@ -434,7 +434,7 @@ const OPTIONAL_TABLES: [OptionalTable; 15] = [
         span: |s| s.scf.as_ref().map(toml::Spanned::span),
         at: |c| c.scf.as_mut().map(|t| &mut t.at),
         absent: Absent::Default(|c| c.scf = Some(ScfTable::default())),
-        check: |c, _| c.scf.as_ref().map_or(Ok(()), |t| t.check(&c.molecule)),
+        check: |c, _| c.scf.as_ref().map_or(Ok(()), |t| t.check()),
     },
     OptionalTable {
         name: "localization",
@@ -1043,25 +1043,15 @@ impl Default for ScfTable {
 }
 
 impl ScfTable {
-    /// Refuse a value out of range, `InvalidConfig` naming the key, and
-    /// EDIIS at an open shell of `molecule`, `Unsupported`.
-    fn check(&self, molecule: &MoleculeTable) -> Result<()> {
+    /// Refuse a value out of range, `InvalidConfig` naming the key.
+    fn check(&self) -> Result<()> {
         let at = &self.at;
-        if self.accelerator == Accelerator::EdiisCdiis {
-            if molecule.multiplicity > 1 {
-                return Err(Error::unsupported(format!(
-                    "{at}: [scf] accelerator = \"ediis+cdiis\" at multiplicity {}: the ROHF \
-                     loop's effective Fock matrix is not linear in D, so it stays on \"cdiis\"",
-                    molecule.multiplicity
-                )));
-            }
-            if self.diis_history > EDIIS_HISTORY_MAX {
-                return Err(Error::config(format!(
-                    "{at}: [scf] diis_history is {}, past {EDIIS_HISTORY_MAX}, the most \
-                     accelerator = \"ediis+cdiis\" solves over",
-                    self.diis_history
-                )));
-            }
+        if self.accelerator == Accelerator::EdiisCdiis && self.diis_history > EDIIS_HISTORY_MAX {
+            return Err(Error::config(format!(
+                "{at}: [scf] diis_history is {}, past {EDIIS_HISTORY_MAX}, the most \
+                 accelerator = \"ediis+cdiis\" solves over",
+                self.diis_history
+            )));
         }
         if !(self.cdiis_below > 0.0
             && self.cdiis_below.is_finite()
@@ -1114,10 +1104,11 @@ pub enum Accelerator {
     #[serde(rename = "cdiis")]
     Cdiis,
     /// `"ediis+cdiis"`: EDIIS (Kudin, Scuseria and Cancès 2002), minimising
-    /// the closed shell's model energy over the simplex, blended with
-    /// CDIIS by the residual's norm (Garza and Scuseria 2012) between
-    /// `[scf] cdiis_below` and `ediis_above`. RHF alone: setup refuses it
-    /// at a multiplicity above 1, and a `diis_history` past 16.
+    /// the model energy over the simplex, an open shell's over its spin
+    /// densities and Fock matrices, blended with CDIIS by the residual's
+    /// norm (Garza and Scuseria 2012) between `[scf] cdiis_below` and
+    /// `ediis_above`. RHF and ROHF; setup refuses a `diis_history` past
+    /// 16.
     #[serde(rename = "ediis+cdiis")]
     EdiisCdiis,
 }
