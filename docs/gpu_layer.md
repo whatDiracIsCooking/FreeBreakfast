@@ -4,7 +4,7 @@ The kernels stay in C++ and CUDA, hand-written and FelizJueves-generated, and
 Rust owns everything above a launch. The device code a crate needs is forked
 into the workspace, beside the crate that calls it, and built by its CMake
 project: the workspace shares no source file and no build with the C++ tree
-("What the port changes"). This document is the contract between
+retired at `cpp-final` ("What the port changes"). This document is the contract between
 the two: what a launch wrapper may do, what crosses the C ABI and in which
 shape, where the launch shape and the angular-momentum dispatch live, how
 scratch is sized, what a status means, and how the libraries are built and
@@ -76,8 +76,7 @@ definition in files, all of them in the workspace:
   `device_headers/`;
 - its `.cppm` and `.cpp` are rewritten as the Rust crate of the same name.
 
-Nothing in the C++ tree changes. The C++ module is not deleted then; the
-paragraph on the two trees, below, says when it goes.
+The C++ tree is read at the `cpp-final` tag and never changed.
 
 **The wrapper lives in the `.cu`.** The layering diagram below shows the
 launch wrapper as its own layer, and that is its role, not its file. Every
@@ -86,38 +85,24 @@ syntax is compiled only by nvcc or `clang -x hip`, and the `extern "C"`
 wrapper goes into that same unit. There is no `.cpp` that launches, and no
 attempt to build one.
 
-**The port is incremental, and neither tree can break the other.** A Rust
-PR touches only the workspace, and the C++ tree's sources, now at the
-`cpp-final` tag, are nothing the workspace compiles, so each tree is built
-and tested by its own gates and is green on its own. Only what the two share reaches both: the submodules, and
-the emitters, whose output each tree commits. The order of the port is therefore free: one module at a time, its
-device code forked with it. Nothing is cut over all at once.
+**The C++ tree is retired, so the fork is the only copy.** The two trees
+coexisted while the port ran, each built and tested by its own gates, and
+the hand-written device code a port forked existed twice, kept in step by
+hand. The C++ tree left main for the `cpp-final` tag (#2074), and with it
+went the second copy: the launchers and shared device headers in the
+workspace are its own, and a fix to them is made there alone. The forked
+headers are trimmed to what their users include, and a fork's launcher may
+differ from the C++ one on purpose (one workspace for two scratch arrays,
+refusals of its own); the kernels it launches do not. The emitted units are
+the generator's: after a `deps/FelizJueves` bump the workspace's are
+emitted again from it, by default ("Build"); its `--out-root` writes the
+C++ tree's layout, which only a build of the tag reads.
 
-**The fork has a cost, and it is paid by hand.** The hand-written device
-code a port forks, the launchers and the shared device headers, exists twice, once in each tree, and nothing keeps the two copies
-in step but review: a fix to one is a fix owed to the other, and the PR that
-makes it says so. The emitted units carry no such cost: one generator writes
-both trees, the workspace's by default and the C++ tree's under `--out-root`, so
-after a `deps/FelizJueves` bump both are emitted again from it ("Build").
-The forked headers are trimmed to
-what their users include, and a fork's launcher may differ from the C++ one
-on purpose (one workspace for two scratch arrays, refusals of its own); the
-kernels it launches do not. The cost ends with the C++ tree's copy.
-
-**The two trees coexist until the pipeline is Rust.** The C++ `pipeline`
-step imports every C++ module, and the C++ pipeline is the tree's one
-working calculation until the Rust one runs end to end, so a ported module's
-`.cppm` and `.cpp` stay. Each tree calls its own copy of the kernels, built
-by its own CMake project, and each is tested by its own suite; the two are
-compared at the regression bars ([`testing.md`](testing.md), "Regression"),
-not by sharing a binary. Nothing crosses from Rust back into C++: the Rust
-tree stands alone, as its README says, and a C ABI over the Rust modules for
-the C++ pipeline to call would be a second boundary to keep, for a pipeline
-the port replaces. The C++ modules go together, at the cut-over, when the
-Rust pipeline runs every config under `examples/` that the C++ one does and
-matches it at those bars, and the second copy of the device code goes with
-them. Until then "done" for a module PR means its Rust crate passes its
-tiers.
+**Nothing crosses from Rust back into C.** The workspace stands alone, as
+its README says: it exports no function to C, so no C or C++ caller can
+grow against the Rust and become a second boundary to keep. A port is
+therefore "done" when its Rust passes its tiers at its references, with
+nothing outside the workspace to keep working.
 
 **Each shared object says what it is, and the crate checks at load.**
 Committed bindings and a separately built `.so` can drift at run time, not

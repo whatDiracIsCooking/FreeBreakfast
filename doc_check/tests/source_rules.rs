@@ -508,7 +508,7 @@ fn exports(path: &str, source: &str) -> Vec<String> {
         for (at, w) in words(&code[a.start..a.end]) {
             if w == "no_mangle" || w == "export_name" {
                 failures.push(format!(
-                    "{path}:{}: #[{w}] exports a symbol to C; nothing crosses from Rust back into C++",
+                    "{path}:{}: #[{w}] exports a symbol to C; nothing crosses from Rust back into C",
                     line_of(source, a.start + at)
                 ));
             }
@@ -537,7 +537,7 @@ fn exports(path: &str, source: &str) -> Vec<String> {
         if public {
             failures.push(format!(
                 "{path}:{}: a pub extern fn is a C entry point; nothing crosses from Rust back \
-                 into C++ (a callback a C API takes is a private extern fn)",
+                 into C (a callback a C API takes is a private extern fn)",
                 line_of(source, *i)
             ));
         }
@@ -552,8 +552,8 @@ fn c_library(path: &str, manifest: &str) -> Option<String> {
         l.contains("crate-type") && (l.contains("cdylib") || l.contains("staticlib"))
     })?;
     Some(format!(
-        "{path}:{}: a cdylib or staticlib is a library C++ can link; nothing crosses from Rust \
-         back into C++",
+        "{path}:{}: a cdylib or staticlib is a library C can link; nothing crosses from Rust \
+         back into C",
         line + 1
     ))
 }

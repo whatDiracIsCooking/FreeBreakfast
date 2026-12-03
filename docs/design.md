@@ -208,18 +208,18 @@ the design is settled:
   a helper or a constant.
 - **A forked kernel library** under `<module>/kernels/`, whose
   wrapper may already be there, behind its C header and `-sys` crate.
-- **A C++ bridge and its kernels to fork**, hand-written or
+- **A C++ bridge and its kernels to fork**, at `cpp-final`, hand-written or
   FelizJueves-emitted: copied into the workspace, the launcher rewritten as an
   `extern "C"` wrapper and the emitted units emitted again
   ([`gpu_layer.md`](gpu_layer.md), "The layer already exists", "What the
-  port changes"). Forking hand-written device code adds to what is kept in
-  step by hand, so a feature forks what it uses and no more.
-- **The C++ implementation**, as the reference design of the algorithm and
-  the source of its footprint formula, which becomes `mem_budget`.
+  port changes"). Forked hand-written device code is the workspace's to
+  maintain from then on, so a feature forks what it uses and no more.
+- **The C++ implementation** at `cpp-final`, as the reference design of the
+  algorithm and the source of its footprint formula, which becomes
+  `mem_budget`.
 
 A new kernel is a FelizJueves emit or a `.cu` in the workspace, never Rust
-([`gpu_layer.md`](gpu_layer.md), "Launch shape and dispatch"); a kernel the
-C++ tree lacks too is added to the workspace alone.
+([`gpu_layer.md`](gpu_layer.md), "Launch shape and dispatch").
 
 **Recorded.** The dependencies the answer leaves: `Cargo.toml`, the
 `-sys` crate's header, the forked files under `<module>/kernels/` and
@@ -336,33 +336,40 @@ design question, not an exception.
 
 ## Porting a module
 
-A module port answers the same questions, and the C++ counterpart fixes most
-of them: what it computes, its reference, its dimensions, and the footprint
-formula that becomes `mem_budget`. What differs:
+The C++ tree is retired: it lives on at the git tag `cpp-final`, read
+with `git show` and built by nothing on main. A module port reads its
+counterpart there, and that counterpart fixes most of the questions: what
+it computes, its dimensions, and the footprint formula that becomes
+`mem_budget`. What differs:
 
 - **The port line is the bridge header.** Everything above it, the host
   preparation, the copies, the allocation, the `.cppm` and `.cpp`, is
-  rewritten as the Rust crate of the same name; the launchers and kernels
-  below it are forked into `<module>/kernels/`, the bridge as a C
-  header, and built into the module's shared object by the workspace's own CMake
-  project ([`gpu_layer.md`](gpu_layer.md), "What the port changes", "From
-  bridge to C ABI", "Build"). The fork and the crate can be one PR or two,
-  both in the workspace; the cargo half of the gates builds the library and
-  runs its tier 4, which is where a broken device link shows.
-- **The doc comment carries a C++-to-Rust table** while the port lasts, with
-  three kinds of row: ported, under the Rust name; not ported, because the
-  language does it, naming the rule that replaces the code (`NonCopyable`,
-  the move constructors, the dangling-view checks); and more than the C++,
-  because Rust asks for it (a raw handle operation is `unsafe fn` and each
-  owner has the safe method). The crate's `core` shows each.
-- **The C++ module stays, and the trees are two.** Each calls its own copy
-  of the kernels and is tested by its own suite, and the two are compared at
-  the regression bars, not by sharing a binary, until the Rust pipeline runs
-  every config under `examples/` that the C++ one does and matches it at
-  those bars. Nothing crosses from Rust back into C++. Until then the
-  hand-written device code a port forks exists twice, kept in step by hand
-  ([`gpu_layer.md`](gpu_layer.md), "What the port changes"). "Done" for a
-  module PR is its crate passing its tiers.
-
-A module is ported bottom-up from `core`, one module per crate
-([`gpu_layer.md`](gpu_layer.md), "What the port changes").
+  rewritten in Rust, in the crate the boundary rule puts it in, a module of
+  the crate beside it unless it has a reason of its own
+  ([`testing.md`](testing.md), "Selection: the workspace graph is the
+  selection graph"); the launchers and kernels below it are forked into
+  `<module>/kernels/`, the bridge as a C header, and built into the
+  module's shared object by the workspace's own CMake project
+  ([`gpu_layer.md`](gpu_layer.md), "What the port changes", "From bridge to
+  C ABI", "Build"). The fork and the Rust can be one PR or two; the cargo
+  half of the gates builds the library and runs its tier 4, which is where
+  a broken device link shows.
+- **Its reference is not the C++ tree.** Nothing runs the tag, so a port
+  is held to the same references as new work, computing the same
+  approximation at a bar fixed by analysis ([`testing.md`](testing.md),
+  "Correctness"). A number the C++ tree printed is a hint, not a golden.
+- **What is forked is the workspace's own.** Nothing is kept in step with
+  the tag: a fix to forked device code is made in the workspace alone, and
+  an emitted unit is emitted again from the generator, never copied
+  ([`gpu_layer.md`](gpu_layer.md), "What the port changes").
+- **Nothing crosses from Rust back into C.** The workspace exports no
+  function to C, so nothing outside it can come to call the Rust
+  ([`gpu_layer.md`](gpu_layer.md), "What the port changes").
+- **The PR description carries a C++-to-Rust table**, with three kinds of
+  row: ported, under the Rust name; not ported, because the language does
+  it, naming the rule that replaces the code (`NonCopyable`, the move
+  constructors, the dangling-view checks); and more than the C++, because
+  Rust asks for it (a raw handle operation is `unsafe fn` and each owner
+  has the safe method). It is the review's map, and it stays out of the
+  doc comment, which describes the Rust alone. "Done" for a port is its
+  crate passing its tiers at its references.
