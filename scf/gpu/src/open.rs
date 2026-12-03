@@ -1,4 +1,4 @@
-//! The open shell's part of [`ScfStep`](crate::ScfStep): ROHF at
+//! The open shell's part of the loop ([`Loop`](crate::Loop)): ROHF at
 //! `n_alpha > n_beta`, what it changes in the closed shell's iteration
 //! (the C++ loop's open-shell steps, ported).
 //!
@@ -41,11 +41,11 @@
 //! residual; the rotation leaves `D`. Keeping PySCF's own matrix's orbitals
 //! instead when their energies ascend would be a choice the step's one
 //! host read after its last enqueue cannot make; the two sets differ by the
-//! convergence error alone. The effective Fock matrix the step leaves ([`ScfOutput::fock`](crate::ScfOutput::fock)) is
-//! PySCF's, `w = 1/2`, at the densities of the last build.
+//! convergence error alone. The effective Fock matrix the loop publishes
+//! (the `fock` [`Loop::carve`](crate::Loop::carve) is given) is PySCF's, `w = 1/2`, at the densities of the last build.
 //!
-//! [`EriManager::build_jk`]: crate::EriManager::build_jk
-//! [`Density::Occupied`]: crate::Density::Occupied
+//! [`EriManager::build_jk`]: fb_integrals::df_eri::EriManager::build_jk
+//! [`Density::Occupied`]: fb_integrals::df_eri::Density::Occupied
 
 use fb_core::error_handling::Status;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
@@ -53,7 +53,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut, wwr_blas_operation,
 };
 
-use crate::steps::{OP_N, OP_T};
+use crate::{OP_N, OP_T};
 
 /// The C++ `kOpenBlockBetaWeight`: the open-open block of the Roothaan
 /// matrix the loop iterates on is `Fo = (1 - w) Fa + w Fb` at this `w`,
@@ -70,11 +70,12 @@ use crate::steps::{OP_N, OP_T};
 /// residual do not read the diagonal blocks.
 const OPEN_BLOCK_BETA_WEIGHT: f64 = 0.75;
 
-/// The open shell's tenants of the step's layout, after the closed
+/// The open shell's tenants of the loop's layout, after the closed
 /// shell's: the spin Fock matrices and densities, the second density's J
 /// and K, the identity and its pinned source, and the published
-/// orbitals' open block.
-pub(crate) struct OpenSpans {
+/// orbitals' open block. A caller forming spin densities from orbitals
+/// outside the loop lays them out in its own scratch the same way.
+pub struct OpenSpans {
     fa: Span<f64>,
     fb: Span<f64>,
     da: Span<f64>,
@@ -93,7 +94,8 @@ pub(crate) struct OpenSpans {
 impl OpenSpans {
     /// The spans at `n` AOs and `m` singly occupied orbitals, placed after
     /// what `dev` already holds, with the identity's pinned source.
-    pub(crate) fn new(dev: &mut Layout, h_identity: Span<f64>, n: usize, m: usize) -> OpenSpans {
+    #[must_use]
+    pub fn new(dev: &mut Layout, h_identity: Span<f64>, n: usize, m: usize) -> OpenSpans {
         let n2 = n * n;
         OpenSpans {
             fa: dev.span(n2),
@@ -113,8 +115,9 @@ impl OpenSpans {
     }
 }
 
-/// The open shell's tenants, carved.
-pub(crate) struct Open<'l> {
+/// The open shell's tenants, carved: what [`spin_densities`] writes the
+/// spin densities into.
+pub struct Open<'l> {
     pub(crate) fa: DeviceScratch<'l, f64>,
     pub(crate) fb: DeviceScratch<'l, f64>,
     pub(crate) da: DeviceScratch<'l, f64>,
@@ -139,7 +142,7 @@ impl<'l> Open<'l> {
     ///
     /// # Errors
     /// The upload's enqueue.
-    pub(crate) fn carve(
+    pub fn carve(
         gpu: &mut GpuResources,
         scratch: &'l Lease<'_>,
         spans: OpenSpans,
@@ -201,7 +204,7 @@ pub(crate) fn spin_fock(
     o: &mut Open<'_>,
     energy: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    // In range: mem_budget refused an n² past i32.
+    // In range: the layout refused an n² past i32.
     let (ni, n2i) = (n as i32, (n * n) as i32);
     gpu.geam(OP_N, OP_N, ni, ni, 1.0, h, ni, 1.0, ga, ni, &mut o.fa, ni)?;
     match pass {
@@ -242,7 +245,7 @@ pub(crate) fn roothaan_fock<'a, M: DeviceSliceMut<f64> + 'a, S: DeviceSlice<f64>
     r: RoothaanScratch<'a, M>,
     f: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    // In range: mem_budget refused an n² past i32.
+    // In range: the layout refused an n² past i32.
     let ni = n as i32;
     let w = OPEN_BLOCK_BETA_WEIGHT;
     let RoothaanScratch {
@@ -319,7 +322,7 @@ pub(crate) fn pyscf_fock(
     (t1, t2): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
     out: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    // In range: mem_budget refused an n² past i32.
+    // In range: the layout refused an n² past i32.
     let ni = n as i32;
     let eighth = 0.5 * (0.5 - (1.0 - OPEN_BLOCK_BETA_WEIGHT));
     // (Fa - Fb)/8, its Po, Poᵀ of that: G; G + Gᵀ, then F + it.
@@ -334,8 +337,12 @@ pub(crate) fn pyscf_fock(
 
 /// `Da = Ca Caᵀ` and `Db = Cb Cbᵀ` into `o.da` and `o.db` from C's first
 /// `n_alpha` and `n_beta` columns, and `D = Da + Db` into `d`; with no
-/// beta electron `Db = 0`.
-pub(crate) fn spin_densities(
+/// beta electron `Db = 0`: the loop's, and the one a caller forms an open
+/// shell's density from orbitals by.
+///
+/// # Errors
+/// An enqueue's failure.
+pub fn spin_densities(
     gpu: &mut GpuResources,
     n: usize,
     (n_alpha, n_beta): (usize, usize),
@@ -343,7 +350,7 @@ pub(crate) fn spin_densities(
     o: &mut Open<'_>,
     d: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    // In range: mem_budget refused an n² past i32, and n_beta < n_alpha
+    // In range: the layout refused an n² past i32, and n_beta < n_alpha
     // <= n.
     let (ni, na, nb) = (n as i32, n_alpha as i32, n_beta as i32);
     gpu.gemm(
@@ -379,7 +386,7 @@ pub(crate) fn canonical_open(
     epsilon: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let m = n_alpha - n_beta;
-    // In range: mem_budget refused an n² past i32, and m <= n.
+    // In range: the layout refused an n² past i32, and m <= n.
     let (ni, mi) = (n as i32, m as i32);
     gpu.stream()
         .copy_device(&mut o.c_open, &part(&*c, n * n_beta, n * m))?;

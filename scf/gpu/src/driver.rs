@@ -1,0 +1,703 @@
+//! The loop's driver: the [`Loop`] carved from the step's scratch, its
+//! turns and their host decisions ([`Loop::run`]), and a load's rebuild in
+//! place of them ([`Loop::load`]).
+
+use std::time::Instant;
+
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Lease, PinnedScratch, Span};
+use fb_core_gpu::device::{GpuResources, Pending, part, part_mut, sync_meter};
+use fb_core_gpu::flow::Held;
+use fb_diis::{Diis, DiisRing, EnergyRing};
+use fb_integrals::df_eri::{Density, JkSum, PassTimes};
+
+use crate::diis::drop_the_guess;
+use crate::layout::{HostEnds, ScfLayout};
+use crate::meter::{LoopMeter, StageTimes};
+use crate::open::{Open, Pass, spin_densities};
+use crate::roothaan::closed_density;
+use crate::turn::Turn;
+use crate::{Accelerator, GPU0, OP_N, Options};
+
+/// The guess's factor keeps the eigenvalues of D above this fraction of
+/// the largest: the C++ floor. The SAD density's
+/// eigenvalues are its atoms' natural occupations, of order 1e-2 and up,
+/// and round-off, under 1e-14 of the largest; the floor parts the two by
+/// orders on either side, so the dropped eigenvalues are round-off and the
+/// first pass's D is the guess's to round-off. Bounded however: at most
+/// `n_ao` of them, each at most 1e-12 of the largest (2 for a closed-shell
+/// atom), so at most `2e-12 n_ao` of the trace in all, 1.5e-9 at gly10,
+/// a change in the first build's F and never in the converged energy,
+/// which is the guess's fixed point to the loop's tolerance.
+const GUESS_FLOOR: f64 = 1e-12;
+
+/// Where a run of the loop starts.
+#[derive(Clone, Copy)]
+pub enum Start<'a> {
+    /// A fresh run from a density, the guess's: its first J/K pass is
+    /// given the density's factor (the crate doc's "K from a factor").
+    Density(&'a DeviceBuf<f64>),
+    /// A fresh run from orbitals, `n_ao²` column-major: an open shell's
+    /// guess from orbitals, whose first pass is given their two spins', as
+    /// a replay's.
+    Orbitals(&'a DeviceBuf<f64>),
+    /// A replay: from the C and D the last run left in the loop's buffers.
+    Replay,
+}
+
+/// What a run of the loop leaves beside C, ε and D: a plain record.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Outcome {
+    /// The total energy, hartree: that of the density the last Fock matrix
+    /// was built from.
+    pub energy: f64,
+    /// `‖Xᵀ (F D S - S D F) X‖_F` at that build.
+    pub residual: f64,
+    /// The Fock builds of the last run.
+    pub iterations: usize,
+    /// Whether the last run converged.
+    pub converged: bool,
+    /// The rank of the guess's factor, the columns of the first J/K pass of
+    /// the last run that started from a density; from orbitals, `n_alpha`.
+    /// A replay leaves it.
+    pub guess_rank: usize,
+    /// The Fock builds of the last run whose J/K passes were fp32.
+    pub fp32_iterations: usize,
+    /// The last run's loop, timed.
+    pub meter: LoopMeter,
+}
+
+/// The loop on gpu0, carved from the step's scratch at its [`ScfLayout`]
+/// ([`Loop::carve`]), then run once ([`Loop::run`]) or loaded in place of
+/// a run ([`Loop::load`]).
+pub struct Loop<'a> {
+    tenants: Tenants<'a>,
+    host: HostEnds,
+    /// The AOs, and the alpha and beta electrons.
+    dims: (usize, usize, usize),
+    options: Options,
+}
+
+impl<'a> Loop<'a> {
+    /// The loop on gpu0: its reads `[S, H, X]`, the C, ε and D it leaves
+    /// (`products`), each `n_ao²` but ε's `n_ao`, an open shell's
+    /// published Fock matrix, and its tenants of gpu0's `scratch`, carved
+    /// at the layout `l`; an open shell's identity uploaded on `gpu`'s
+    /// stream.
+    ///
+    /// # Errors
+    /// The identity's upload's enqueue.
+    pub fn carve(
+        products: [&'a mut DeviceBuf<f64>; 3],
+        fock: Option<&'a mut DeviceBuf<f64>>,
+        reads: [&'a DeviceBuf<f64>; 3],
+        gpu: &mut GpuResources,
+        scratch: &'a Lease<'_>,
+        l: ScfLayout,
+    ) -> Result<Self> {
+        let [c, epsilon, d] = products;
+        let [s, h, x] = reads;
+        let (n, options) = (l.dims.0, l.options);
+        let (cdiis_below, ediis_above) = (options.cdiis_below, options.ediis_above);
+        let dev = |span| scratch.device(GPU0, span);
+        let tenants = Tenants {
+            s,
+            h,
+            x,
+            c,
+            epsilon,
+            d,
+            fock,
+            j: dev(l.j),
+            k: dev(l.k),
+            f: dev(l.f),
+            f_star: dev(l.f_star),
+            f_ortho: dev(l.f_ortho),
+            error: dev(l.error),
+            t1: dev(l.t1),
+            t2: dev(l.t2),
+            scalars: dev(l.scalars),
+            diis: DiisRing {
+                iterates: dev(l.iterates),
+                residuals: dev(l.residuals),
+                gram: dev(l.gram),
+                coefficients: dev(l.coefficients),
+                singular: scratch.device(GPU0, l.singular),
+                energy: l.energy.map(|e| EnergyRing {
+                    densities: dev(e.densities),
+                    spin_focks: e.spin_focks.map(dev),
+                    energies: dev(e.energies),
+                    traces: dev(e.traces),
+                    coefficients: dev(e.coefficients),
+                    model: dev(e.model),
+                    cdiis_below,
+                    ediis_above,
+                }),
+            },
+            work: dev(l.work),
+            info: scratch.device(GPU0, l.info),
+            open: match l.open {
+                Some(spans) => Some(Open::carve(gpu, scratch, spans, n)?),
+                None => None,
+            },
+        };
+        Ok(Loop {
+            tenants,
+            host: l.host,
+            dims: l.dims,
+            options,
+        })
+    }
+
+    /// The loop, from `start`, until it converges: each turn's J/K pass by
+    /// `jk` (the caller's manager: the densities and whether fp32, the
+    /// sums it fills, and with `[scf] stage_sync` the pass's stage times),
+    /// the rest of the turn on gpu0, and the turn's read on the host
+    /// through `scratch`'s pinned tenants, its energy logged with `e_nuc`
+    /// added. Its record is kept in `out` as it goes; once converged, the
+    /// orbitals of F as built and their density are on gpu0 and in
+    /// `hosts`, C, ε and D in that order. An open shell's published Fock
+    /// matrix's host end, read, when the layout kept one.
+    ///
+    /// # Errors
+    /// An enqueue's, a read's or `jk`'s failure; `Numerical` for a failed
+    /// eigensolve or a guess with no positive eigenvalue;
+    /// `MaxIterationsExceeded` at `[scf] max_iterations`.
+    #[allow(clippy::too_many_arguments, reason = "the loop's inputs, each its own")]
+    pub fn run<'p, F>(
+        self,
+        held: &mut Held<'_>,
+        scratch: &'p Lease<'_>,
+        start: Start<'_>,
+        mut jk: F,
+        e_nuc: f64,
+        out: &mut Outcome,
+        hosts: [&mut [f64]; 3],
+    ) -> Result<Option<PinnedScratch<'p, f64>>>
+    where
+        F: FnMut(
+            &mut Held<'_>,
+            (&[Density<'_>], bool),
+            &mut [JkSum<'_, '_>],
+            Option<&mut PassTimes>,
+        ) -> Status,
+    {
+        let Loop {
+            tenants: mut lp,
+            host,
+            dims,
+            options,
+        } = self;
+        let (n, n_alpha, n_beta) = dims;
+        let cap = options.diis_history;
+        let ediis = options.accelerator == Accelerator::EdiisCdiis;
+        let HostEnds {
+            h_scalars,
+            h_info,
+            h_singular,
+            h_c,
+            h_epsilon,
+            h_d,
+            h_w,
+            h_open_info,
+            h_fock,
+        } = host;
+        // The turn's host ends, gpu0's, carved once and handed from
+        // `Pending` to `Pending`.
+        let mut h_scalars = scratch.pinned(GPU0, h_scalars);
+        let mut h_info = scratch.pinned(GPU0, h_info);
+        let mut h_singular = scratch.pinned(GPU0, h_singular);
+
+        // A fresh loop in the same buffers. The first run starts from the
+        // guess and its factor; a replay from the C and D the last run left,
+        // and an open shell seeded from orbitals from the guess's C, as a
+        // replay (the crate doc's "An open shell").
+        // The columns of C the next pass is given: the occupied
+        // orbitals of D after any Roothaan step, so on a replay from
+        // the start, and the guess's factor's rank on a fresh run's first.
+        // An open shell's are its alpha factor's, its beta factor their
+        // first `n_beta`; a closed shell's `n_alpha` is `n_beta`.
+        let mut cols = n_alpha;
+        let after_roothaan = if n_beta > 0 { Pass::Both } else { Pass::Alpha };
+        let from_factor = matches!(start, Start::Density(_));
+        match start {
+            Start::Orbitals(c) => {
+                held.gpu(GPU0).stream().copy_device(&mut *lp.c, c)?;
+                out.guess_rank = n_alpha;
+            }
+            Start::Density(guess) => {
+                let h_w = scratch.pinned(GPU0, h_w);
+                let rank;
+                (rank, h_info) = factor_guess(&mut lp, held, guess, h_w, h_info, n)?;
+                (cols, out.guess_rank) = (rank, rank);
+            }
+            Start::Replay => {}
+        }
+        let mut pass = if from_factor {
+            Pass::Spinless
+        } else {
+            after_roothaan
+        };
+        first_spin_densities(&mut lp, held, from_factor, n, (n_alpha, n_beta))?;
+        out.converged = false;
+        // Mixed precision: fp32 passes until the residual is under the
+        // bar, then fp64 to convergence.
+        let mut fp32 = options.fp32;
+        out.fp32_iterations = 0;
+        let mut diis = Diis::new(cap);
+        let mut last_energy = 0.0;
+        let mut iteration = 0;
+        let (start, (syncs, blocked)) = (Instant::now(), sync_meter());
+        // `[scf] stage_sync`: the stages' sums, and where the last ended.
+        let mut stages = options.stage_sync.then(StageTimes::default);
+        let mut stage_clock = start;
+        loop {
+            let diis_turn = diis.advance();
+            // J and K of the carried D, from its factor: the manager's, into
+            // this step's scratch on gpu0.
+            let mut pass_times = PassTimes::default();
+            let times = stages.is_some().then_some(&mut pass_times);
+            jk_pass(&mut jk, held, &mut lp, dims, (pass, cols, fp32), times)?;
+            let after_pass = stages.is_some().then(Instant::now);
+            // The rest of the turn, on gpu0.
+            let turn = Turn {
+                n,
+                n_alpha,
+                n_beta,
+                pass,
+                diis: diis_turn,
+                since: after_pass,
+            };
+            let turn_times = lp.turn(held.gpu(GPU0), &turn)?;
+            (cols, pass) = (n_alpha, after_roothaan);
+
+            let h = (h_scalars, h_singular, h_info);
+            (h_scalars, h_singular, h_info) = read_turn(held, &lp, h, iteration)?;
+            if let (Some(s), Some(after_pass), Some(end)) =
+                (stages.as_mut(), after_pass, turn_times.end)
+            {
+                s.add_turn(&pass_times, after_pass, end, &turn_times, &mut stage_clock);
+            }
+            let energy = h_scalars[0] + e_nuc;
+            let norm = h_scalars[1].sqrt();
+            let change = energy - last_energy;
+            log::info!(
+                "scf: iteration {iteration:3}  E = {energy:.12}  dE = {change:+.3e}  |e| = \
+                 {norm:.3e}"
+            );
+            if ediis {
+                // The blend's weight on EDIIS, from the norm the device read
+                // off the Gram: the same ‖e‖.
+                let w = match norm {
+                    e if e > options.ediis_above => 1.0,
+                    e if e < options.cdiis_below => 0.0,
+                    e => e / options.ediis_above,
+                };
+                log::debug!("scf: iteration {iteration:3}  EDIIS weight {w:.3}");
+            }
+            // Never on an fp32 pass: the converged loop's are fp64.
+            let converged = !fp32
+                && iteration >= 1
+                && change.abs() < options.energy_tolerance
+                && norm < options.commutator_tolerance;
+            (out.energy, out.residual, last_energy) = (energy, norm, energy);
+            iteration += 1;
+            out.iterations = iteration;
+            out.fp32_iterations += usize::from(fp32);
+
+            if converged {
+                let published = ([h_c, h_epsilon, h_d], h_open_info, h_fock);
+                let fock = publish(held, &mut lp, &turn, scratch, published, h_info, hosts)?;
+                out.converged = true;
+                out.meter = LoopMeter::since(start, (syncs, blocked), stages, stage_clock);
+                return Ok(fock);
+            }
+            if iteration >= options.max_iterations {
+                return Err(not_converged(&options, iteration, change, norm));
+            }
+            let rule = match fp32 {
+                true if norm < options.fp32_until => Some("the bar, [scf] fp32_until"),
+                true if out.fp32_iterations >= options.max_fp32_iterations => {
+                    Some("the cap, [scf] max_fp32_iterations")
+                }
+                _ => None,
+            };
+            // With EDIIS, the guess's pair dropped; a reset below supersedes it.
+            drop_the_guess(&mut diis, ediis, from_factor, iteration);
+            if let Some(rule) = rule {
+                // The switch: the subspace's fp32 builds dropped, at the
+                // residual's scale as a singular restart is.
+                log::info!(
+                    "scf: fp32 passes end after iteration {} by {rule}: |e| = {norm:.3e} against \
+                     {:.1e}, {} fp32 turns of at most {}; DIIS reset, fp64 passes from \
+                     iteration {iteration}",
+                    iteration - 1,
+                    options.fp32_until,
+                    out.fp32_iterations,
+                    options.max_fp32_iterations
+                );
+                fp32 = false;
+                diis.reset(1.0 / norm);
+            } else if h_singular[0] != 0 {
+                // The solve's pivot test is absolute and the Gram is
+                // squares of the residuals: restart at the residual's
+                // scale.
+                log::info!("scf: DIIS subspace singular at iteration {iteration}; restarting");
+                diis.reset(1.0 / norm);
+            }
+        }
+    }
+
+    /// A load, in place of the loop (`docs/step_files.md`, "Loading"): C,
+    /// ε and an open shell's Fock matrix read by `read` into their pinned
+    /// tenants, in that order (the Fock matrix's only when the layout kept
+    /// its host end), C and ε copied into the first two of `hosts` and
+    /// uploaded to gpu0 with the Fock matrix; D rebuilt there from C by the
+    /// loop's routine; then D read on the host, after the step's last
+    /// enqueue, every copy joined, one wait, into the third of `hosts`.
+    /// The Fock matrix's host end, the bytes read.
+    ///
+    /// # Errors
+    /// `read`'s; an enqueue's or the read's failure.
+    pub fn load<'p>(
+        self,
+        gpu: &mut GpuResources,
+        scratch: &'p Lease<'_>,
+        read: impl FnOnce(&mut [f64], &mut [f64], Option<&mut [f64]>) -> Status,
+        hosts: [&mut [f64]; 3],
+    ) -> Result<Option<PinnedScratch<'p, f64>>> {
+        let Loop {
+            tenants: mut lp,
+            host,
+            dims: (n, n_alpha, n_beta),
+            ..
+        } = self;
+        let [c_host, epsilon_host, d_host] = hosts;
+        let mut h_c = scratch.pinned(GPU0, host.h_c);
+        let mut h_epsilon = scratch.pinned(GPU0, host.h_epsilon);
+        let mut h_fock = host.h_fock.map(|span| scratch.pinned(GPU0, span));
+        read(&mut h_c, &mut h_epsilon, h_fock.as_deref_mut())?;
+        c_host.copy_from_slice(&h_c);
+        epsilon_host.copy_from_slice(&h_epsilon);
+        // C's copy is dropped: its host end is a tenant of the lease, and D's
+        // product after it is on the same stream.
+        drop(gpu.stream().upload(&mut *lp.c, h_c)?);
+        match lp.open.as_mut() {
+            Some(o) => spin_densities(gpu, n, (n_alpha, n_beta), &*lp.c, o, &mut *lp.d),
+            None => closed_density(gpu, n, n_beta, &*lp.c, &mut *lp.d),
+        }?;
+        let on = gpu.stream();
+        let read = on
+            .upload(&mut *lp.epsilon, h_epsilon)?
+            .join(on.download(scratch.pinned(GPU0, host.h_d), &*lp.d)?)?;
+        let (h_d, h_fock) = match (h_fock, lp.fock.as_deref_mut()) {
+            (Some(h), Some(fock)) => {
+                let ((_, h_d), h) = read_loaded(read.join(on.upload(fock, h)?)?)?;
+                (h_d, Some(h))
+            }
+            (h, _) => (read_loaded(read)?.1, h),
+        };
+        d_host.copy_from_slice(&h_d);
+        Ok(h_fock)
+    }
+}
+
+/// The loop's buffers on gpu0: the matrices it reads, C, ε and D it
+/// leaves, and its tenants of the step's scratch.
+pub(crate) struct Tenants<'a> {
+    pub(crate) s: &'a DeviceBuf<f64>,
+    pub(crate) h: &'a DeviceBuf<f64>,
+    pub(crate) x: &'a DeviceBuf<f64>,
+    pub(crate) c: &'a mut DeviceBuf<f64>,
+    pub(crate) epsilon: &'a mut DeviceBuf<f64>,
+    pub(crate) d: &'a mut DeviceBuf<f64>,
+    /// An open shell's published Fock matrix.
+    pub(crate) fock: Option<&'a mut DeviceBuf<f64>>,
+    pub(crate) j: DeviceScratch<'a, f64>,
+    pub(crate) k: DeviceScratch<'a, f64>,
+    pub(crate) f: DeviceScratch<'a, f64>,
+    pub(crate) f_star: DeviceScratch<'a, f64>,
+    pub(crate) f_ortho: DeviceScratch<'a, f64>,
+    pub(crate) error: DeviceScratch<'a, f64>,
+    pub(crate) t1: DeviceScratch<'a, f64>,
+    pub(crate) t2: DeviceScratch<'a, f64>,
+    pub(crate) scalars: DeviceScratch<'a, f64>,
+    pub(crate) diis: DiisRing<'a>,
+    pub(crate) work: DeviceScratch<'a, f64>,
+    pub(crate) info: DeviceScratch<'a, i32>,
+    pub(crate) open: Option<Open<'a>>,
+}
+
+/// The guess's factor (the crate doc's "K from a factor"): gpu0's
+/// eigensolve of the `guess`, its eigenvalues and flag read on the host
+/// through `h_w` and `h_info`, which decide the rank, and the factor into
+/// C. The rank, and `h_info` handed back.
+///
+/// # Errors
+/// An enqueue's or the read's failure; `Numerical` for a failed
+/// eigensolve or a guess with no positive eigenvalue.
+fn factor_guess<'p>(
+    lp: &mut Tenants<'_>,
+    held: &mut Held<'_>,
+    guess: &DeviceBuf<f64>,
+    h_w: PinnedScratch<'_, f64>,
+    h_info: PinnedScratch<'p, i32>,
+    n: usize,
+) -> Result<(usize, PinnedScratch<'p, i32>)> {
+    let gpu = held.gpu(GPU0);
+    lp.guess_eigen(gpu, n, guess)?;
+    let on = gpu.stream();
+    let (read_w, read_info) = (
+        on.download(h_w, &*lp.epsilon)?,
+        on.download(h_info, &lp.info)?,
+    );
+    let (h_w, h_info) = turn_read!(read_w.join(read_info)?)?;
+    if h_info[0] != 0 {
+        return Err(Error::numerical(format!(
+            "scf: the guess's syevd: info = {}",
+            h_info[0]
+        )));
+    }
+    // Ascending, so the kept eigenvalues are the last `rank`.
+    let floor = GUESS_FLOOR * h_w.last().copied().unwrap_or(0.0).max(0.0);
+    let rank = h_w.iter().filter(|&&w| w > floor).count();
+    if rank == 0 {
+        return Err(Error::numerical(
+            "scf: the guess density has no positive eigenvalue",
+        ));
+    }
+    let dropped: f64 = h_w[..n - rank].iter().map(|w| w.abs()).sum();
+    log::info!(
+        "scf: the guess's factor: rank {rank} of {n}, the dropped eigenvalues' |w| \
+         summing to {dropped:.1e}"
+    );
+    lp.guess_factor(held.gpu(GPU0), n, rank, floor)?;
+    Ok((rank, h_info))
+}
+
+/// An open shell's spin densities of the first build: the guess's split
+/// evenly when the first pass is the guess's factor (`fresh`), or the
+/// carried orbitals' at `occ`, `(n_alpha, n_beta)`; nothing for a closed
+/// shell.
+///
+/// # Errors
+/// An enqueue's failure.
+fn first_spin_densities(
+    lp: &mut Tenants<'_>,
+    held: &mut Held<'_>,
+    fresh: bool,
+    n: usize,
+    occ: (usize, usize),
+) -> Status {
+    // In range: mem_budget refused an n² past i32.
+    let ni = n as i32;
+    let gpu = held.gpu(GPU0);
+    let Some(o) = lp.open.as_mut() else {
+        return Ok(());
+    };
+    if fresh {
+        // The guess's D, copied into the carried density.
+        gpu.geam(
+            OP_N, OP_N, ni, ni, 0.5, &*lp.d, ni, 0.0, &*lp.d, ni, &mut o.da, ni,
+        )?;
+        gpu.stream().copy_device(&mut o.db, &o.da)
+    } else {
+        spin_densities(gpu, n, occ, &*lp.c, o, &mut *lp.d)
+    }
+}
+
+/// A turn's J/K pass by the manager, into gpu0's J and K tenants the
+/// two-electron part of each Fock matrix, each formed on every GPU before
+/// the fragments cross, so one matrix is reduced a Fock matrix: a closed
+/// shell's `J - K/2` of C's first `cols` columns into J's tenant; an open
+/// shell's `Fa - H` into J's tenant and `Fb - H` into K's, but after
+/// [`Pass::Spinless`], whose two are one, in J's alone ([`Pass`] has
+/// each), at `(n, n_alpha, n_beta)`. An fp32 pass with `fp32` ("Mixed
+/// precision"). Timed into `times` with `[scf] stage_sync`. The pass is
+/// `jk`'s, the caller's manager.
+///
+/// # Errors
+/// The manager's failure.
+fn jk_pass<F>(
+    jk: &mut F,
+    held: &mut Held<'_>,
+    lp: &mut Tenants<'_>,
+    (n, n_alpha, n_beta): (usize, usize, usize),
+    (pass, cols, fp32): (Pass, usize, bool),
+    times: Option<&mut PassTimes>,
+) -> Status
+where
+    F: FnMut(
+        &mut Held<'_>,
+        (&[Density<'_>], bool),
+        &mut [JkSum<'_, '_>],
+        Option<&mut PassTimes>,
+    ) -> Status,
+{
+    let n2 = n * n;
+    let open = n_alpha > n_beta;
+    // Each sum's weights on each density's J and K: an open shell's spin
+    // Fock matrices, each density a factor of `D = 2 C Cᵀ` and so twice
+    // its spin's.
+    let weights: &[(&[f64], &[f64])] = match pass {
+        _ if !open => &[(&[1.0], &[-0.5])],
+        Pass::Spinless => &[(&[1.0], &[-0.5])],
+        Pass::Alpha => &[(&[0.5], &[-0.5]), (&[0.5], &[0.0])],
+        Pass::Both => &[(&[0.5, 0.5], &[-0.5, 0.0]), (&[0.5, 0.5], &[0.0, -0.5])],
+    };
+    let densities = if open && pass == Pass::Both { 2 } else { 1 };
+    let c = &*lp.c;
+    // An open shell's two factors, its alpha's and its beta's, or one.
+    let first = if densities == 2 { n_alpha } else { cols };
+    let d = [
+        Density::Occupied(part(c, 0, n * first), first),
+        Density::Occupied(part(c, 0, n * n_beta), n_beta),
+    ];
+    let into = [part_mut(&mut lp.j, 0, n2), part_mut(&mut lp.k, 0, n2)];
+    let mut sums: Vec<JkSum<'_, '_>> = weights
+        .iter()
+        .zip(into)
+        .map(|(&(j, k), into)| JkSum { j, k, into })
+        .collect();
+    let d = &d[..densities];
+    jk(held, (d, fp32), &mut sums, times)
+}
+
+/// The turn's read, after its last enqueue: gpu0's E and `‖e‖²`, the
+/// DIIS solve's flag and the eigensolve's into the pinned tenants `h`, in
+/// that order, the three copies joined: one wait. The tenants, handed
+/// back.
+///
+/// # Errors
+/// An enqueue's or the read's failure; `Numerical` for a failed
+/// eigensolve at `iteration`.
+fn read_turn<'p>(
+    held: &mut Held<'_>,
+    lp: &Tenants<'_>,
+    h: (
+        PinnedScratch<'p, f64>,
+        PinnedScratch<'p, i32>,
+        PinnedScratch<'p, i32>,
+    ),
+    iteration: usize,
+) -> Result<(
+    PinnedScratch<'p, f64>,
+    PinnedScratch<'p, i32>,
+    PinnedScratch<'p, i32>,
+)> {
+    let (h_scalars, h_singular, h_info) = h;
+    let on = held.gpu(GPU0).stream();
+    let (read_scalars, read_singular, read_info) = (
+        on.download(h_scalars, &lp.scalars)?,
+        on.download(h_singular, &lp.diis.singular)?,
+        on.download(h_info, &lp.info)?,
+    );
+    let ((h_scalars, h_singular), h_info) =
+        turn_read!(read_scalars.join(read_singular)?.join(read_info)?)?;
+    if h_info[0] != 0 {
+        return Err(Error::numerical(format!(
+            "scf: syevd at iteration {iteration}: info = {}",
+            h_info[0]
+        )));
+    }
+    Ok((h_scalars, h_singular, h_info))
+}
+
+/// The converged turn's last work ([`Loop::publish`]), then its read on
+/// the host, after the step's last enqueue: the solver flags with the
+/// orbitals they vouch for, every copy
+/// joined, one wait, into the pinned tenants `published`, C's, ε's and
+/// D's, the open block's flag's and, when it has one, the open shell's
+/// Fock matrix's; C, ε and D into `hosts`, in that order. The Fock
+/// matrix's host end, read.
+///
+/// # Errors
+/// An enqueue's or the read's failure; `Numerical` for a failed
+/// eigensolve.
+fn publish<'p>(
+    held: &mut Held<'_>,
+    lp: &mut Tenants<'_>,
+    turn: &Turn,
+    scratch: &'p Lease<'_>,
+    published: ([Span<f64>; 3], Span<i32>, Option<Span<f64>>),
+    h_info: PinnedScratch<'_, i32>,
+    hosts: [&mut [f64]; 3],
+) -> Result<Option<PinnedScratch<'p, f64>>> {
+    let gpu = held.gpu(GPU0);
+    lp.publish(gpu, turn)?;
+    let r0 = &*lp;
+    let ([c, epsilon, d], open_info, h_fock) = published;
+    let on = gpu.stream();
+    let (h_c, h_epsilon, h_d) = (
+        on.download(scratch.pinned(GPU0, c), &*r0.c)?,
+        on.download(scratch.pinned(GPU0, epsilon), &*r0.epsilon)?,
+        on.download(scratch.pinned(GPU0, d), &*r0.d)?,
+    );
+    let read_info = on.download(h_info, &r0.info)?;
+    let read_open = match r0.open.as_ref() {
+        Some(o) => Some(on.download(scratch.pinned(GPU0, open_info), &o.info)?),
+        None => None,
+    };
+    let read_fock = match (h_fock, r0.fock.as_deref()) {
+        (Some(h), Some(fock)) => Some(on.download(scratch.pinned(GPU0, h), fock)?),
+        _ => None,
+    };
+    // The solver's flag, with the orbitals it vouches for, read
+    // on the host after the step's last enqueue. Every copy
+    // joined: one wait.
+    let read = read_info.join(h_c)?.join(h_epsilon)?.join(h_d)?;
+    let (((((h_info, h_c), h_epsilon), h_d), h_open), h_fock) = match (read_open, read_fock) {
+        (Some(r), Some(f)) => {
+            let ((read, open), fock) = solver_flag!(read.join(r)?.join(f)?)?;
+            ((read, Some(open)), Some(fock))
+        }
+        (Some(r), None) => {
+            let (read, open) = solver_flag!(read.join(r)?)?;
+            ((read, Some(open)), None)
+        }
+        (None, _) => ((solver_flag!(read)?, None), None),
+    };
+    if h_info[0] != 0 {
+        return Err(Error::numerical(format!(
+            "scf: the converged F's syevd: info = {}",
+            h_info[0]
+        )));
+    }
+    if let Some(h_open) = h_open.filter(|h| h[0] != 0) {
+        return Err(Error::numerical(format!(
+            "scf: the open block's syevd: info = {}",
+            h_open[0]
+        )));
+    }
+    let [c, epsilon, d] = hosts;
+    c.copy_from_slice(&h_c);
+    epsilon.copy_from_slice(&h_epsilon);
+    d.copy_from_slice(&h_d);
+    Ok(h_fock)
+}
+
+/// A load's one wait, after the step's last enqueue: its copies' joined
+/// `Pending` synced; the host ends.
+///
+/// # Errors
+/// The sync's failure.
+fn read_loaded<H>(read: Pending<'_, H, false>) -> Result<H> {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a loaded SCF reads its rebuilt D on the host after the step's last enqueue (docs/gpu_layer.md, \"The runtime\")"
+    )]
+    let host = read.sync();
+    host
+}
+
+/// The loop's failure at `[scf] max_iterations`: its last `change` in
+/// the energy and residual `norm`, against the tolerances.
+fn not_converged(options: &Options, iteration: usize, change: f64, norm: f64) -> Error {
+    Error::max_iterations_exceeded(format!(
+        "scf: not converged in {iteration} iterations (|dE| = {:.3e} against \
+         {:.1e}, |e| = {norm:.3e} against {:.1e})",
+        change.abs(),
+        options.energy_tolerance,
+        options.commutator_tolerance
+    ))
+}

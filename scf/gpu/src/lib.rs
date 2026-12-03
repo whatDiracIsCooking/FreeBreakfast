@@ -1,0 +1,249 @@
+//! The SCF's loop on the GPUs: RHF, and ROHF at `n_alpha > n_beta`, with
+//! Pulay DIIS on the Fock matrix (EDIIS blended in with
+//! [`Accelerator::EdiisCdiis`]), over a J/K pass its caller hands it, its
+//! eigensolve and everything else on gpu0's stream. The `scf` step of
+//! `fb-steps` is a thin wrapper over it, as `core_hamiltonian` is over
+//! `fb-integrals-host` (`docs/programming_model.md`, "The MainBus and its
+//! steps"): the step reads its table into [`Options`], declares the
+//! [`layout`]'s bytes in its `mem_budget`, and in its `run` carves a
+//! [`Loop`] from its scratch and runs it; this crate knows nothing of the
+//! bus, the config or another step.
+//!
+//! **What it takes.** Device buffers on gpu0 (S, H, X; C, ε and D, which
+//! it leaves; an open shell's published Fock matrix), the guards of the
+//! run's GPUs ([`Held`](fb_core_gpu::flow::Held)), the step's scratch
+//! ([`Lease`](fb_core_gpu::budget::Lease)), the [`Options`], where the
+//! loop starts ([`Start`]), and the J/K pass as a function: its densities,
+//! whether fp32, the sums to fill and the pass's stage times, the same
+//! call in either ERI mode (`EriManager::build_jk` or
+//! `ConventionalManager::build_jk`, which the caller picks). What it
+//! leaves is an [`Outcome`], with C, ε and D on gpu0 and on the host.
+//!
+//! **One crate, not a module of `fb-steps`** (`docs/testing.md`,
+//! "Selection: the workspace graph is the selection graph"): its link
+//! footprint differs from `fb-steps`', which also reaches the
+//! localization's library, and from `fb-integrals`', which does not reach
+//! DIIS's. Its modules are the loop's pieces: the driver (the loop and its
+//! turn's host decisions), the turn on gpu0, the open shell's equations,
+//! the Roothaan step, the DIIS wiring, the layout and the meter.
+//!
+//! One iteration, a plain loop inside [`Loop::run`]: J and K of the carried D by
+//! the manager, `F = H + J - K/2`, `E = tr(D (H + F))/2`, the residual
+//! `e = Xᵀ (F D S - S D F) X` and its norm, the DIIS step over a slice of
+//! the step's scratch, and the Roothaan step on the extrapolated F, which
+//! leaves the next D. Then the loop reads E, `‖e‖` and the two flags on the
+//! host, through their downloads' joined `Pending`, and goes on or stops: the one
+//! host read of a turn (`docs/gpu_layer.md`, "The runtime"). On
+//! convergence it solves once more on F as built, so the orbitals are
+//! those of the density the energy belongs to.
+//!
+//! **`[scf] stage_sync`: the turn, timed by stage.** A measurement, off by
+//! default: each stage of the turn (the pass's broadcast, contractions and
+//! reduce, F with its energy and residual, the DIIS step, the Roothaan
+//! step, the next density, the turn's read) ends in a sync of the streams
+//! it ran on, and the loop's wall time is reported by stage
+//! ([`StageTimes`], in [`LoopMeter::stages`]). Without it the loop adds no
+//! sync and keeps no stage clock.
+//!
+//! **K from a factor, every pass.** Every Roothaan step leaves the
+//! orbitals C of its `D = 2 C Cᵀ`, so every J/K pass is given C's occupied
+//! columns but a fresh run's first, whose D is the guess. That one is given
+//! the guess's factor: `D = U diag(w) Uᵀ` by syevd on gpu0, and
+//! `Y = U diag((w/2)^(1/2))` over the eigenvalues above 1e-12 (`GUESS_FLOOR`) of
+//! the largest, so `D = 2 Y Yᵀ` less the dropped eigenvalues, and the pass
+//! costs `rank / n_ao` of one from D. The rank, the width of that pass's
+//! GEMMs, is read on the host once, before the loop's first turn, through
+//! the eigenvalues' download: the loop's turn read, its turn the factor's
+//! (`docs/gpu_layer.md`, "The runtime"). The SAD guess is a sum of
+//! atomic densities, so its rank is about its molecule's minimal basis:
+//! gly10's is 237 of 734 AOs, beside 155 occupied orbitals. The energy is
+//! still `tr(D (H + F))/2` of the guess's D.
+//!
+//! **An open shell** (`n_alpha > n_beta`, ROHF) changes the iteration's
+//! J/K pass, F and its energy, and the density, and its published
+//! orbitals' open block; the module `open` has its equations. Its
+//! J/K pass is given C's first `n_alpha` and first `n_beta` columns at
+//! once, F is the Roothaan effective Fock matrix of the two spin Fock
+//! matrices, and the residual, the DIIS step and the Roothaan step are the
+//! closed shell's on it. Seeded from orbitals (`[guess] type =
+//! "orbitals"`, [`Start::Orbitals`]) its fresh run starts as a replay
+//! does, from the guess's C and its two spins, not from a
+//! factor of the spinless D, whose even split loses the open shell
+//! (`docs/step_files.md`, "The guess's paths"). Its scratch, the spin matrices, the second
+//! density's J and K, the identity and the open block, follows the closed
+//! shell's in the one layout, and it publishes PySCF's effective Fock
+//! matrix besides (the `fock` [`Loop::carve`] is given).
+//!
+//! **Mixed precision: fp32 passes, then fp64 to convergence.** With
+//! `[eri] fp32_copy`, and only with it, the loop's first turns build J and
+//! K by the manager's fp32 pass (`EriManager`, "The fp32 pass"), and the
+//! first turn whose DIIS error `‖e‖` is under `[scf] fp32_until`, or the
+//! `[scf] max_fp32_iterations`-th fp32 turn if it comes first (the cap),
+//! switches: the DIIS subspace is reset at the residual's scale and every
+//! later pass is fp64. The loop is never declared converged on an
+//! fp32 turn, so its converged orbitals, density and energy are the fp64
+//! loop's, to its `[scf]` tolerances; the log names the switch's iteration
+//! and its rule, and [`Outcome::fp32_iterations`] counts the fp32
+//! turns. Without the key the loop is the fp64 one, unchanged.
+//!
+//! The bar's default, 1e-3, is three to five times the fp32 pass's floor
+//! in `‖e‖`: with fp32 passes alone the residual stops falling at a few
+//! 1e-4 from benzene to gly10, a floor that does not grow with the
+//! molecule (`docs/programming_model.md`, "The MainBus and its steps", has
+//! the table). A bar under the floor is never reached, and the cap
+//! switches instead. Its default, 20, is twice the turns gly10 takes to
+//! reach the default bar, a count that grows with the molecule: an fp32
+//! turn costs about an eighth of an fp64 one, so ten turns at the floor
+//! cost about one fp64 turn, while an early switch forgoes cheap turns.
+//! A switch early or late costs speed, never the converged result: only
+//! fp64 turns converge.
+//!
+//! **`[scf] accelerator = "ediis+cdiis"`: EDIIS blended with CDIIS.** Off
+//! by default (`"cdiis"`), RHF and ROHF. The DIIS ring gains an energy
+//! half ([`EnergyRing`](fb_diis::EnergyRing)): beside each pair the density its F was built
+//! from, its electronic energy and the new row and column of `tr(F_i D_j)`,
+//! and each turn the EDIIS solve minimises the model energy
+//! `E(c) = Σ cᵢEᵢ − ¼ Σ cᵢcⱼ tr[(Fᵢ−Fⱼ)(Dᵢ−Dⱼ)]` over the simplex, exact
+//! for RHF at `D = Σ cᵢDᵢ` (`D = 2CCᵀ`, `E = ½ tr D(H+F)`, quadratic in
+//! D; the papers' ½ is per spin), then blends it into the CDIIS
+//! coefficients by the turn's `‖e‖` before `F* = Σ cᵢFᵢ`: EDIIS's above
+//! `[scf] ediis_above`, CDIIS's below `[scf] cdiis_below`, and between
+//! `w c^E + (1 − w) c^C` at `w = ‖e‖ / ediis_above` (Garza and Scuseria
+//! 2012's `10 ε` at their 1e-1). Both solves run on gpu0's stream inside
+//! the DIIS step, so the turn and its one host read are unchanged. On a
+//! fresh run from the guess's factor, the guess's pair is dropped after
+//! the first turn: the SAD density's energy is no upper bound (gly10's is
+//! −2164.2 Eh against a converged −2144.3 Eh), and EDIIS would weigh that
+//! vertex and stall. The ring's history is at most 16 with it, the EDIIS
+//! solve's `2^m − 1` faces; its energy half is `cap × n²` doubles more,
+//! counted by the [`layout`] only with the option on. It is orthogonal to
+//! `[eri] fp32_copy`: the switch's reset empties the one ring.
+//!
+//! **EDIIS at an open shell** takes its model energy over the spin
+//! densities and the UHF-like spin Fock matrices of each build,
+//! `Fσ = H + J − K(Dσ)`, not over the Roothaan matrix the ring
+//! extrapolates: `E = ½ tr(D H + Dα Fα + Dβ Fβ)` is quadratic in
+//! `(Dα, Dβ)` with gradient `(Fα, Fβ)`, so
+//! `E(c) = Σ cᵢEᵢ − ¼ Σ cᵢcⱼ tr[(Fαᵢ−Fαⱼ)(Dαᵢ−Dαⱼ) + (Fβᵢ−Fβⱼ)(Dβᵢ−Dβⱼ)]`
+//! is the energy of `(Σ cᵢDαᵢ, Σ cᵢDβᵢ)` exactly (Kudin, Scuseria and
+//! Cancès 2002's model, its quadratic expansion, over the stacked pair; at
+//! `Dα = Dβ = D/2` and `Fα = Fβ = F` it is the closed shell's). The
+//! Roothaan matrix is no gradient of E (its projectors are the build's
+//! own), so the one EDIIS solve reads `tr(Fαᵢ Dαⱼ) + tr(Fβᵢ Dβⱼ)` and the
+//! half keeps the four matrices a build, `4 cap × n²` doubles. The blended
+//! coefficients then extrapolate the ring's iterates, the Roothaan matrix,
+//! as CDIIS's alone do: `F* = Σ cᵢ Fᵢ` of the effective Fock matrices, the
+//! Roothaan step on it unchanged.
+
+#![forbid(unsafe_code)]
+
+/// A loop's turn read: the downloads' joined `Pending` synced, after the
+/// turn's last enqueue; the host copies, or the sync's failure.
+macro_rules! turn_read {
+    ($e:expr) => {{
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a loop deciding on the host reads its turn's results through their downloads' joined `Pending`, after the turn's last enqueue (docs/gpu_layer.md, \"The runtime\")"
+        )]
+        let host = $e.sync();
+        host
+    }};
+}
+
+/// A solver's flag read: its download's `Pending` (joined with the
+/// results the flag vouches for) synced, after the step's last enqueue,
+/// which waits for no part of the step still to come; the host copies, or
+/// the sync's failure.
+macro_rules! solver_flag {
+    ($e:expr) => {{
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a step reading a solver's flag after its last enqueue (docs/gpu_layer.md, \"The runtime\")"
+        )]
+        let host = $e.sync();
+        host
+    }};
+}
+
+mod diis;
+mod driver;
+mod layout;
+mod meter;
+mod open;
+mod roothaan;
+mod turn;
+
+use fb_core_gpu::device::{wwr_blas_operation, wwr_blas_side_mode};
+use serde::Deserialize;
+
+pub use diis::{DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
+pub use driver::{Loop, Outcome, Start};
+pub use layout::{ScfLayout, layout};
+pub use meter::{LoopMeter, StageTimes};
+pub use open::{Open, OpenSpans, spin_densities};
+pub use roothaan::closed_density;
+
+/// The GPU the loop runs on, but for its J/K passes: the privileged one.
+const GPU0: usize = 0;
+
+/// BLAS's untransposed operand.
+const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
+/// BLAS's transposed operand.
+const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+/// `dgmm`'s diagonal on the left: `diag(x) A`.
+const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
+/// `dgmm`'s diagonal on the right: `A diag(x)`.
+const RIGHT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_RIGHT;
+
+/// What the loop is run with: the `[scf]` table's keys it reads, checked
+/// by the table's parser, and whether its first passes are fp32 (`[eri]
+/// fp32_copy`). Each field's range and default are its key's, documented
+/// on `fb_steps::ScfTable`.
+#[derive(Clone, Copy, Debug)]
+pub struct Options {
+    /// `[scf] max_iterations`: the most Fock builds.
+    pub max_iterations: usize,
+    /// `[scf] energy_tolerance`: `|ΔE|` between two builds under which the
+    /// energy has converged, hartree.
+    pub energy_tolerance: f64,
+    /// `[scf] commutator_tolerance`: `‖Xᵀ (F D S - S D F) X‖_F` under
+    /// which the density has converged.
+    pub commutator_tolerance: f64,
+    /// `[scf] diis_history`: the DIIS subspace's size.
+    pub diis_history: usize,
+    /// `[scf] accelerator`: which solves extrapolate the Fock matrix.
+    pub accelerator: Accelerator,
+    /// `[scf] cdiis_below`: the residual under which the blend is CDIIS's
+    /// alone.
+    pub cdiis_below: f64,
+    /// `[scf] ediis_above`: the residual above which the blend is EDIIS's
+    /// alone.
+    pub ediis_above: f64,
+    /// `[scf] stage_sync`: time the turn by stage ([`StageTimes`]).
+    pub stage_sync: bool,
+    /// `[scf] fp32_until`: the residual under which the fp32 passes end.
+    pub fp32_until: f64,
+    /// `[scf] max_fp32_iterations`: the most fp32 turns.
+    pub max_fp32_iterations: usize,
+    /// `[eri] fp32_copy`: the first passes fp32, until `fp32_until` or
+    /// `max_fp32_iterations` ("Mixed precision").
+    pub fp32: bool,
+}
+
+/// `[scf] accelerator`: which solves over the DIIS history extrapolate the
+/// SCF's Fock matrix.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum Accelerator {
+    /// `"cdiis"`: Pulay's DIIS, minimising the extrapolated residual.
+    #[default]
+    #[serde(rename = "cdiis")]
+    Cdiis,
+    /// `"ediis+cdiis"`: EDIIS (Kudin, Scuseria and Cancès 2002), minimising
+    /// the model energy over the simplex, an open shell's over its spin
+    /// densities and Fock matrices, blended with CDIIS by the residual's
+    /// norm (Garza and Scuseria 2012) between `[scf] cdiis_below` and
+    /// `ediis_above`. RHF and ROHF; setup refuses a `diis_history` past
+    /// 16.
+    #[serde(rename = "ediis+cdiis")]
+    EdiisCdiis,
+}

@@ -221,7 +221,15 @@ stays in its module's crate.
   event, its eigenvectors and work buffer in its device scratch; it reads
   the solver's flag on the host after its last enqueue
   ([`gpu_layer.md`](gpu_layer.md), "The runtime").
-- **The SCF is one all-GPU step whose loop is plain code in `run`.** Each
+- **The SCF is one all-GPU step whose loop is plain code in `run`.** The
+  loop is its own crate's, `fb-scf` at `scf/gpu`, and `ScfStep` a thin
+  wrapper over it, as `CoreHamiltonianStep` is over `fb-integrals-host`:
+  the crate takes gpu0's device buffers (S, H, X, the guess's density or
+  orbitals), the run's GPU guards, the step's scratch at its own layout
+  (`fb_scf::layout`, whose bytes the step's `mem_budget` declares), a
+  plain `fb_scf::Options` and the J/K pass as a function, and knows
+  nothing of the bus, the config or another step; the step keeps its
+  table, its `Output`, its files, their load and the replay. Each
   iteration is the `EriManager`'s `build_jk` over a factor of the carried
   density (its occupied orbitals, or on a fresh run's first pass the
   guess's eigen-factor above a floor), F, the energy,
@@ -628,7 +636,7 @@ what a 128 MiB staging buffer holds.
 **The step-end sync on the SCF iteration.** The loop is one step, so the
 wrapper syncs once after it. `[scf] stage_sync`, a measurement off by
 default, ends each stage of the turn in a sync of the streams it ran on and
-reports the loop's wall time by stage (`fb_steps::StageTimes`: the binary's
+reports the loop's wall time by stage (`fb_scf::StageTimes`: the binary's
 `scf: the turn by stage` line, and `scf_stages` in `timing.json`): the J/K
 pass's broadcast of the densities, its contractions and its reduce, each to
 the slowest GPU's end; then F with its energy and residual, the DIIS step,

@@ -19,6 +19,7 @@ members = [
     "core/gpu",
     "integrals/host",
     "integrals/gpu",
+    "scf/gpu",
     "steps",
 ]
 # Outside the workspace although under its root: the submodules, whose
@@ -48,6 +49,7 @@ fb-diis = { path = "diis/gpu" }
 fb-core-gpu = { path = "core/gpu" }
 fb-integrals-host = { path = "integrals/host" }
 fb-integrals = { path = "integrals/gpu" }
+fb-scf = { path = "scf/gpu" }
 fb-steps = { path = "steps" }
 
 contracts = "0.6.11"

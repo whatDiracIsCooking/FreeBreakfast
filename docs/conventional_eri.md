@@ -294,16 +294,17 @@ Each at planning, before anything runs:
 aux_basis` then left out and refused if given. The other `[eri]` keys
 keep their meaning: `mem_per_gpu`, `ring`, `schwarz_threshold`,
 `fp32_copy`, `load` and `write`. `eri` builds the mode's manager, with
-`X` exactly when the plan has an open shell, and `scf` and `scf_open`
-take their two-electron terms from it through the interface they call
-for J and K, so neither has a second path. `examples/` gains one
+`X` exactly when the plan has an open shell, and the `scf` step's loop
+(`fb-scf`), closed and open shell alike, takes its two-electron terms
+from it through the interface it calls for J and K, so neither shell has
+a second path. `examples/` gains one
 closed-shell and one open-shell config, run by `fb-steps`' tests.
 
 The mode's plan keeps `metric`, which holds nothing there: `eri` reads it
 by type (`Step::Reads`), so the DAG is the same in both modes, and
 `[metric]`'s `load` or `write` beside the mode is refused. `[eri]
-fp32_copy` keeps the slabs' fp32 copies ("What it holds"), and `scf`
-and `scf_open` run their fp32 early iterations over them through the
+fp32_copy` keeps the slabs' fp32 copies ("What it holds"), and the
+`scf` step's loop runs its fp32 early iterations over them through the
 same call.
 
 ### Files
