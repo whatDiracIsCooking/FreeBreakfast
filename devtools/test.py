@@ -43,7 +43,7 @@ push: what `git push` runs, by pre-commit's pre-push stage. It reads the
   Every cargo call but `cargo fmt` passes --locked: a manifest change that
   did not update Cargo.lock fails the gate.
 
-pr: the gate before opening a PR (milestone-run requires it). The cargo
+pr: the gate before opening a PR (milestone run requires it). The cargo
   half when origin/main...HEAD touches a workspace path (or cannot be read), its tier 4
   on the preset's card; then the fast pytest set. Logged to
   <report>/pr-<stamp>-<rev>-<preset>.log, and its result line appended to
