@@ -360,7 +360,7 @@ buffer reached beside its tenant.
 | Run | Tiers | Runs |
 |---|---|---|
 | **PR** (`test.py push`, `test.py pr`) | 1, 2, 3 in full; 4 for the affected crates | `cargo test` of every link-free crate in debug, so every contract is on, and `cargo doc`. Then, over the affected crates that link a library, `cargo clippy --all-targets -D warnings`, `cargo doc --no-deps` with `RUSTDOCFLAGS=-D warnings`, and every test, on the gate's card ("Selecting GPU tiers in cargo", below). |
-| **Nightly** | 4 in full; performance | Every GPU case. A release build, so the timings it records are real ("Performance", below). |
+| **Nightly** | 4 in full; coverage; performance | Every GPU case. Line coverage merged over tiers 1 to 4 ("Coverage", below). A release build, so the timings it records are real ("Performance", below). |
 | **Weekly** | sanitizers, fuzz, mutants, 5 | compute-sanitizer `memcheck` over tier 4, all but `fb-steps` ("Sanitizers", below). Miri and ASan over tier 3. The fuzzers and property tests with their large case counts. `cargo-mutants` over tier 3. Tier 5 on a multi-GPU VM. |
 
 The PR row is what the gates run today. The nightly runs the PR row with
@@ -560,6 +560,7 @@ devtools/test.py push --dry-run              # which halves this push would run
 devtools/test.py nightly --dry-run           # the night's phases, nothing run
 devtools/test.py pr --preset hip             # pin a card
 devtools/test.py pr --only cargo --all       # the cargo half, every crate's tier 4
+devtools/test.py coverage --crate fb-diis    # line coverage, tier 4 over one crate
 ```
 
 - **`push` dispatches on the diff.** It reads the pushed range from
@@ -682,14 +683,21 @@ issue and timer the nightly's pattern ("Sanitizers", below).
    named with its reason just above it; and every case either `cargo test`
    reported goes into the record (see "Metrics"). Its failure fails the
    night.
-5. **Record the run** (see "Metrics"), pass or fail.
-6. **File the night's issue** ("Failures open an issue" below): a failure
+5. **Run the coverage leg** ("Coverage", under "Redundancy"), once the
+   cargo half has passed: `test.py coverage`'s run over every crate, its
+   tier 4 under the same card lock, and its table appended to `metrics`
+   as a `coverage` record. Its failure, or a record not written, fails
+   the night.
+6. **Record the run** (see "Metrics"), pass or fail.
+7. **File the night's issue** ("Failures open an issue" below): a failure
    opens or comments on it, a pass closes it.
 
 It logs to `<primary>/.slow-tier-reports/nightly-<stamp>-<rev>-default.log`,
 with pytest's report in `<log>.results/`, and appends
-`test.py nightly PASS  rev=…  preset=default  mode=nightly  stamp=…  cargo=P/F/I  cargo-skipped=N  metrics=…`
-to `summary.log`, with `issue=…` after it when the night filed one. `cargo=`
+`test.py nightly PASS  rev=…  preset=default  mode=nightly  stamp=…  cargo=P/F/I  cargo-skipped=N  coverage=NN.N%  coverage-metrics=…  metrics=…`
+to `summary.log`, with `issue=…` after it when the night filed one.
+`coverage=none` is a night whose coverage leg wrote no report, or did not
+run after a failed cargo half. `cargo=`
 is the cargo half's passed, failed and ignored over both its `cargo test`
 runs (libtest counts a slow case as passed either way; the `slow cases run`
 lines say it ran). `cargo-skipped=` is how many tier-4 cases did not run,
@@ -803,7 +811,10 @@ Every night appends one JSON record, on one line, to the orphan branch
 `metrics`. The branch shares no history with `main`, never appears in a diff,
 and is never merged. It is written through its own worktree by `test.py`,
 never by hand. Records go into one file per month, `runs/YYYY-MM.jsonl`
-(the month the run started), so no single file grows without bound.
+(the month the run started), so no single file grows without bound. The
+night's coverage table goes beside them, in `coverage/YYYY-MM.jsonl`, and
+the weekly's kill matrices in `mutants/YYYY-MM.jsonl`, each its own schema
+("Coverage" and "The mutant round", under "Redundancy").
 
 - **The worktree** is `METRICS_WORKTREE` in `devtools/config.sh`,
   `.claude/worktrees/metrics` under the primary checkout, so every worktree
@@ -1132,9 +1143,12 @@ A test earns its place by catching a defect no other test catches. The rules:
   code that nothing needs. It runs weekly over tier 3; a mutant round over a
   GPU tier would take days, which is one more reason the DAG and the
   budget stay device-free.
-- **Coverage is a guide, never a bar.** `cargo-llvm-cov` says which lines no
-  test reaches, which is where to point the mutants first. A coverage
-  percentage as a gate buys tests that reach lines without checking them.
+- **Coverage is measured, and is to become a bar.** Line coverage from
+  `cargo-llvm-cov`, merged over every tier, per crate, is recorded each
+  night ("Coverage", below), and a floor on it is the next step (#2295's
+  follow-up). A percentage alone buys tests that reach lines without
+  checking them; the guard against that hollow coverage is the mutant
+  round: a reached line no test checks is a surviving mutant.
 
 ### The mutant round
 
@@ -1208,6 +1222,95 @@ they add an estimated one to three and a half hours, so the whole round
 fits the weekly beside memcheck; it is the weekly's first run that
 measures them. The round's per-crate wall time is on the weekly's log.
 
+
+### Coverage
+
+**Today (#2295):** `devtools/test.py coverage`, which the nightly runs after
+its cargo half.
+
+- **The number** is line coverage from `cargo-llvm-cov`, merged over tiers 1
+  to 3 and tier 4 on CUDA, over every workspace member's `src/`, overall and
+  per crate. It runs on the stable toolchain the gates build with (the
+  image's `RUST_VERSION`, which carries `cargo-llvm-cov`), never the pinned
+  nightly, so it describes the compiler that builds the release.
+- **How it runs:** the gates' two test commands, instrumented: `cargo
+  llvm-cov test --locked --no-report --no-fail-fast` over the link-free
+  crates, then over every crate that links on the card, under its lock,
+  with one test thread and the device cases included as tier 4 includes
+  them. In debug, with `FREE_BREAKFAST_FAST_TESTS` set as the gates set
+  it, so the number is what every PR's gate runs. Both build in
+  `target/coverage-<backend>`, the instrumented builds' own, so neither
+  gate's cache is touched. `--no-fail-fast` runs every binary to its end,
+  so a failing case still leaves every crate measured; it fails the run.
+  One `cargo llvm-cov report` then merges the two runs' profiles into one
+  LCOV report, `<log>.coverage/coverage.lcov`, beside the run's log
+  (`coverage-<stamp>-<rev>-<preset>.log` under `SLOW_TIER_REPORTS`, or the
+  night's).
+- **What it prints:** each test binary's counts, every case that did not
+  run with its reason (as tier 4 lists them), and the per-crate table,
+  covered over lines and the percentage, then the total. A by-hand
+  `--crate NAME` narrows tier 4, for a partial measure; it records
+  nothing. Exit 2 means it could not run (no `cargo-llvm-cov`, no
+  `cmake`), never a pass.
+- **Out of the denominator:** the files `devtools/coverage_exclude.toml`
+  lists, one list, each entry a pattern and its reason: `experimental/`,
+  `deps/`, the generated FFI declarations (every `src/bindings.rs`,
+  `devtools/rust-bindings.py`'s output) and test code (`tests/`, and a
+  unit-test module in its own file, `tests.rs` or `*_tests.rs`). The run
+  passes the list to llvm-cov as `--ignore-filename-regex`, so the report
+  and the table agree. Two things it cannot leave out on stable: a
+  `#[cfg(test)] mod tests { … }` written inline counts (its lines are
+  covered whenever it runs), and doc-tests do not run at all
+  (`--doctests` is unstable), so a line only an example reaches counts
+  as missed.
+- **The record:** the night's table is one JSON line on the `metrics`
+  branch, in `coverage/YYYY-MM.jsonl`, through the same worktree and lock
+  as the runs' ("Metrics", below). The night's summary line carries
+  `coverage=NN.N%` and the record's `coverage-metrics=` commit.
+
+A coverage record, schema version 1:
+
+| Field | Meaning |
+| --- | --- |
+| `schema` | `1` |
+| `kind` | `coverage` |
+| `started`, `finished` | UTC, ISO 8601, of the coverage run |
+| `host` | the machine, as a run's |
+| `commit` | the full SHA that was measured |
+| `backend`, `preset` | the card tier 4 ran on |
+| `toolchain` | `rustc` and `cargo-llvm-cov`, each its `--version` line |
+| `tier4` | the crates tier 4 ran over |
+| `excluded` | the exclusions' patterns, as the list held them |
+| `lines` | `count` and `covered` over every crate, the sum of `crates` |
+| `crates` | per crate, `count` (lines llvm-cov can count) and `covered` (lines reached); every member is a row, one with no instrumented line `0` and `0` |
+| `skipped` | every case that did not run, `tiers 1-3 …` or `tier 4 …`, the binary, the case and its reason |
+| `result` | `pass`; `fail` when a case failed (the numbers still stand) |
+
+**The baseline** (#2295, at 75a14e14 with this run's tooling, 2026-12-03,
+this box's RTX 3080, eight build jobs): tiers 1 to 3 passed 424 cases in
+43 s, tier 4 386 in 193 s, and 13 tier-5 cases did not run (one device
+visible). `fb-device-check`'s library target is empty (its checks are its
+tests), so it has no line to count.
+
+| Crate | Covered | Lines | Line coverage |
+|---|---|---|---|
+| `fb-basis` | 1232 | 1268 | 97.2 % |
+| `fb-core` | 512 | 547 | 93.6 % |
+| `fb-core-gpu` | 2632 | 2941 | 89.5 % |
+| `fb-device-check` | 0 | 0 | - |
+| `fb-diis` | 62 | 65 | 95.4 % |
+| `fb-doc-check` | 989 | 1014 | 97.5 % |
+| `fb-integrals` | 5152 | 5272 | 97.7 % |
+| `fb-integrals-host` | 2558 | 2572 | 99.5 % |
+| `fb-integrals-sys` | 387 | 396 | 97.7 % |
+| `fb-io` | 658 | 692 | 95.1 % |
+| `fb-kernel-abi` | 170 | 174 | 97.7 % |
+| `fb-localization-sys` | 53 | 56 | 94.6 % |
+| `fb-recipes-sys` | 5 | 5 | 100.0 % |
+| `fb-stamps` | 1602 | 1643 | 97.5 % |
+| `fb-steps` | 6201 | 6429 | 96.5 % |
+| `fb-tools-stamps` | 320 | 337 | 95.0 % |
+| **total** | 22,533 | 23,411 | **96.2 %** |
 
 ### What the C++ tree teaches
 

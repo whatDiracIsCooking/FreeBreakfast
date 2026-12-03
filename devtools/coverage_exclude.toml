@@ -1,0 +1,32 @@
+# The coverage run's exclusions (docs/testing.md, "Coverage"): every file
+# `devtools/test.py coverage` leaves out of the line-coverage denominator,
+# and why. This is the one list: the run passes it to llvm-cov as
+# --ignore-filename-regex, so the merged report leaves out what the table
+# does, and the per-crate table is read from that report.
+#
+# Each `pattern` is a regular expression matched against a file's path
+# relative to the repository root, from its start (Python's re.match; the
+# run anchors it at the root for llvm-cov). Keep to what POSIX extended
+# regular expressions share with Python's -- `.*`, `\.`, `[^/]`, `(a|b)`,
+# `?`, `$` -- since llvm-cov reads the same text. An entry with no reason
+# is refused.
+
+[[exclude]]
+pattern = 'experimental/'
+reason = "the prototypes: packages of their own, outside the workspace, built by hand (experimental/README.md)"
+
+[[exclude]]
+pattern = 'deps/'
+reason = "the submodules: WarpWraps' wwr-sys and FelizJueves are other projects, tested by their own CI"
+
+[[exclude]]
+pattern = '.*/src/bindings\.rs$'
+reason = "the generated FFI declarations: devtools/rust-bindings.py writes every crate's bindings.rs from its C header, and fb-device-check's tier-3 test holds them to it"
+
+[[exclude]]
+pattern = '.*/(tests|benches|examples)/'
+reason = "test code: a member's integration tests and their common/ helpers"
+
+[[exclude]]
+pattern = '.*/src/(.*/)?(tests|[a-z0-9_]+_tests)\.rs$'
+reason = "test code: a unit-test module kept in its own file (`mod tests;`, `screen_tests.rs`); a `#[cfg(test)] mod tests { … }` written inline cannot be left out on stable and counts"
