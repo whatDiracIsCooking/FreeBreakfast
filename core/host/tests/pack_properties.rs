@@ -78,6 +78,50 @@ fn a_packing_keeps_unordered_regions_apart() {
     );
 }
 
+/// The steps a path leads to from `from` in the DAG of `preds`, by a
+/// depth-first search over the successors: independent of the bitsets.
+fn reached(preds: &[Vec<usize>], from: usize) -> Vec<bool> {
+    let n = preds.len();
+    let mut succs = vec![Vec::new(); n];
+    for (i, of) in preds.iter().enumerate() {
+        for &p in of {
+            succs[p].push(i);
+        }
+    }
+    let mut seen = vec![false; n];
+    let mut stack = succs[from].clone();
+    while let Some(s) = stack.pop() {
+        if !seen[s] {
+            seen[s] = true;
+            stack.extend(&succs[s]);
+        }
+    }
+    seen
+}
+
+/// Over random DAGs: the closure is reachability found by a plain search,
+/// and a packing is the same packed twice; `pack`'s postconditions check
+/// each packing on the way.
+#[test]
+fn random_packings_overlap_only_ordered_steps() {
+    check(
+        "random_packings_overlap_only_ordered_steps",
+        dag(3),
+        |(preds, regions)| {
+            let reach = closure(&preds);
+            for (a, of) in reach.iter().enumerate() {
+                let found = reached(&preds, a);
+                for (b, &to) in found.iter().enumerate() {
+                    prop_assert_eq!(of.has(b), to, "{} -> {}", a, b);
+                }
+            }
+            let packed = pack(&reach, &regions);
+            prop_assert_eq!(pack(&reach, &regions), packed);
+            Ok(())
+        },
+    );
+}
+
 /// `lower_bound`'s postcondition over random DAGs, denser than the
 /// packing's so that more pairs are ordered: the bound's regions are
 /// sorted, no two of them ordered, and they weigh the bound.

@@ -134,9 +134,7 @@ pub fn split_rows<T>(
 
 #[cfg(test)]
 mod tests {
-    use proptest::prelude::*;
-
-    use super::{binomial, double_factorial_odd, factorial, lower_index, split_rows};
+    use super::{binomial, double_factorial_odd, factorial};
 
     // `core_vocabulary_host.cpp`'s static_asserts, still checked at compile
     // time: the functions are `const fn`.
@@ -204,32 +202,6 @@ mod tests {
                     binomial(n - 1, k - 1) + binomial(n - 1, k),
                     "C({n}, {k})"
                 );
-            }
-        }
-    }
-
-    proptest! {
-        /// Catches a task handed rows other than its own: each task's
-        /// slice is exactly its rows' entries of the packed triangle, in
-        /// order, and what is past the last bound is in no slice.
-        #[test]
-        fn split_rows_hands_each_task_its_own_rows(
-            cuts in proptest::collection::vec(0usize..6, 0..6),
-            past in 0usize..3,
-        ) {
-            let mut bounds = Vec::new();
-            let mut start = 0;
-            for rows in cuts {
-                bounds.push(start..start + rows);
-                start += rows;
-            }
-            let mut triangle: Vec<usize> = (0..lower_index(start + past, 0)).collect();
-            let split = split_rows(&mut triangle, bounds.clone().into_iter());
-            prop_assert_eq!(split.len(), bounds.len());
-            for (rows, bound) in split.iter().zip(&bounds) {
-                let want: Vec<usize> =
-                    (lower_index(bound.start, 0)..lower_index(bound.end, 0)).collect();
-                prop_assert_eq!(&rows[..], &want[..]);
             }
         }
     }

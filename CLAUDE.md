@@ -196,11 +196,13 @@ error names this project. Keep `CUDA_ARCH` in `docker/Dockerfile.cuda` at 80+.
 
 ## Sanitizers
 
-The C++ tree's sanitizer runs (the `asan` and `compute-sanitizer` presets, and
-the compose services that ran them) went with its tooling (#2075); the
-`cpp-final` tag keeps them, with `--error-exitcode=1` and
-`ASAN_OPTIONS=protect_shadow_gap=0` and why. The crates' are planned as a
-weekly run (`docs/testing.md`).
+The crates' sanitizers run weekly, in `devtools/test.py weekly` on a
+systemd timer (`docs/testing.md`, "The weekly run"): compute-sanitizer memcheck
+over tier 4 but `fb-steps`, ASan and LSan over tier 4 on the pinned
+nightly, the property tests at `PROPTEST_CASES=100000`, Miri over the
+link-free crates it can finish, and the mutant round. CUDA only; each
+sanitizer leg proves itself on a planted case first. The C++ tree's runs
+are at the `cpp-final` tag.
 
 ## Basis sets are build input, not installed data
 

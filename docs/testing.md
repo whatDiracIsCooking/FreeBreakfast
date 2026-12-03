@@ -1486,6 +1486,8 @@ the contracts on the path are the oracle.
 |---|---|---|
 | `core/host/tests/pack_properties.rs::a_packing_keeps_unordered_regions_apart` | DAGs of up to 40 steps, up to one region each, empty, a few bytes or up to a TiB | `pack`'s postconditions: unordered regions apart, each inside the peak, the peak between the bound and the sum |
 | `core/host/tests/pack_properties.rs::the_bound_is_an_antichain_weighing_the_bound` | the same, denser in edges | `lower_bound`'s postcondition: its set an antichain weighing the bound |
+| `core/host/tests/pack_properties.rs::random_packings_overlap_only_ordered_steps` | the packing's DAGs | the closure against a depth-first search, exactly, and a packing the same packed twice; `pack`'s postconditions on the way |
+| `core/host/tests/primitives_properties.rs::split_rows_hands_each_task_its_own_rows` | up to five tasks of up to five rows each, and up to two rows past the last | each task's slice exactly its rows' entries of the packed triangle, asserted by the property |
 | `core/gpu/tests/budget_properties.rs::a_plan_keeps_its_counters_and_its_caps` | a dry ledger over one to three gpus and their caps, each of up to eight steps making up to six `mem_budget` calls of every kind, then the final node over a random DAG | each charge's and the final node's postconditions (every counter its rows' sum and what the node added, an accepted plan within every cap), the remainder claim's invariant, the packer's postconditions |
 | `core/gpu/tests/budget_properties.rs::a_buffers_tenants_stay_inside_it` | a host-backed device or pinned buffer, a layout of up to a dozen spans over it, some empty, and up to 40 carves, drops and reaches of the whole | the tenant records' invariant: every record a run of the allocation's bytes |
 
@@ -1498,7 +1500,7 @@ checks nothing, and the ledger's needs no device, though its crate's
 tests run in tier 4 because the crate links.
 
 **Seeds are fixed and printed.** The runner, `core/host/tests/common/property.rs`'s
-`check`, included by path in both files, runs each property from seed
+`check`, included by path in each file, runs each property from seed
 2306 over 1024 cases, each property under half a second in a debug build
 on this box, well inside the 1.5 s bar ("Slow cases"). proptest's own
 `PROPTEST_RNG_SEED` and `PROPTEST_CASES` override them. It prints the
@@ -1512,10 +1514,15 @@ reproduce alone: PROPTEST_RNG_SEED=2306 PROPTEST_CASES=1024 cargo test --locked 
 
 No regression file is written: the seed and the count reproduce a
 failure, and the same seed draws the same cases in every run
-(`the_seed_draws_the_same_cases_every_time`). The weekly runs the
-properties at `PROPTEST_CASES=100000`, about 30 s a property here, and may
-set a seed of its own, which the failure then names. Follow-up: wire the
-weekly's large case count in `devtools/test.py`.
+(`the_seed_draws_the_same_cases_every_time`). No proptest in the tree
+draws a random seed: each goes through the runner, never a `proptest!`
+block, whose runner draws a fresh seed each run
+(`tests/pytest/test_weekly.py::test_no_proptest_draws_from_a_random_seed`).
+The weekly's property leg ("The weekly run", below) runs every file on the
+runner at `PROPTEST_CASES=100000` from the same seed: 96 s for the three
+files on this box (2026-12-03, debug, eight threads; `pack_properties` 49
+s, `budget_properties` 44 s, `primitives_properties` 2 s), a slice of a
+week whose memcheck and ASan legs take minutes each.
 
 [`cargo-fuzz`](https://rust-fuzz.github.io/book/) (libFuzzer, nightly only)
 fits the parsers: the TOML config, the basis JSON, the status `TryFrom`, and
@@ -1558,7 +1565,8 @@ tested at the cheapest tier that can see each of its promises:
 The C++ tree had both sanitizers in `cpp-final:docker/compose.yaml` and
 neither on a schedule. Here they are weekly ("What runs when", above):
 `devtools/test.py weekly` (#2291) runs the memcheck leg, the ASan leg
-(#2296) and the Miri leg (#2297).
+(#2296) and the Miri leg (#2297), beside the property tests' large count
+(#2451) and the mutant round.
 
 - **compute-sanitizer is a launcher**, so it wraps a cargo test binary as it
   wraps a ctest one. `CARGO_TARGET_<triple>_RUNNER` is the counterpart of
@@ -1663,7 +1671,15 @@ the card lock is the gates', so the two runs take the card in turn.
    `fb-steps`' planted leak step (`leak_device.rs`), which forgets a
    buffer of each kind to fail the steps' own leak check. A leak in the
    tree's own code is a finding, never a suppression.
-6. **The Miri leg**, with the card free again: `cargo
+6. **The property leg**, with no card: each property test file
+   (`PROPERTY_TESTS`, every file on the runner, "Fuzzing" above) by
+   `cargo test --no-fail-fast` in a debug build, so the contracts that are
+   their oracle are on, at `PROPTEST_CASES=100000` from the runner's
+   fixed seed, so a failure's printed command reproduces it. `fb-core-gpu`
+   links, so its file runs against the memcheck leg's `build-cuda` and
+   `target/cuda`, though its properties need no device. Each failing
+   property is named and fails the leg.
+7. **The Miri leg**, with the card free again: `cargo
    +$FB_RUST_NIGHTLY miri test` (the toolchain the image names, else
    `docker/Dockerfile.base`'s `ARG RUST_NIGHTLY`) over the libraries',
    binaries' and `tests/` targets' test binaries of every link-free crate
@@ -1685,23 +1701,23 @@ the card lock is the gates', so the two runs take the card in turn.
    its own binary as a child, which Miri cannot spawn, or one that
    installs the logger, below), the doc-tests, and each case of a crate
    left out.
-7. **The mutant round**, with the card free again: `cargo mutants` over
+8. **The mutant round**, with the card free again: `cargo mutants` over
    every link-free crate, each crate's kill matrix a `metrics` record
    ("The mutant round", under "Redundancy" below). A surviving mutant is
    measured, not failed; the leg fails when a crate's unmutated tree
    fails or a matrix cannot be recorded.
-8. **The week's issue**, as the nightly's ("Failures open an issue",
+9. **The week's issue**, as the nightly's ("Failures open an issue",
    above), labelled `nightly` and titled `Weekly fails on origin/main`: a
    failure opens or comments on it, the next green week closes it. Each
-   binary with memcheck errors, each ASan or LSan report, and each Miri
-   finding, is a failing case in its body.
+   binary with memcheck errors, each ASan or LSan report, each failing
+   property, and each Miri finding, is a failing case in its body.
 
 It is CUDA only (`--preset default`, the 3080): HIP has no memcheck, and
 the ASan leg follows the week's card. It
 logs to `<primary>/.slow-tier-reports/weekly-<stamp>-<rev>-default.log` and
 appends `test.py weekly PASS  rev=…  preset=default  mode=weekly  stamp=…
 memcheck=P/F/I  memcheck-errors=N  unwrapped=N  asan=P/F/I  asan-findings=N
-asan-unrun=N  miri=P/F/I  miri-findings=N
+asan-unrun=N  props=P/F/I  miri=P/F/I  miri-findings=N
 miri-unrun=N  mutants=C/M/T/U  metrics=…`
 to `summary.log`, `mutants=` the round's caught, missed, timed-out and
 unviable mutants over every crate and `metrics=` its last record's commit.
@@ -1740,7 +1756,11 @@ in two runs), after its two self-checks; `fb-core-gpu`'s 98 cases took
 **What Miri reaches.** Timed on this box (2026-12-03, one crate a
 process, with the leg's flags): `fb-core` runs whole in 10 s, `fb-basis`
 in 100 s and `fb-kernel-abi` in 9 s, so the three are the leg, 116 s
-with its build and self-check (87 cases run, 16 ignored under Miri). The rest
+with its build and self-check (87 cases run, 16 ignored under Miri). Since
+then `fb-core`'s property files run under it whole (#2451): `fb-core` took
+215 s, 204 s of it `pack_properties`' five cases at `PROPTEST_CASES=16`
+(about 40 to 65 s each drawing property), so the leg is about five
+minutes, inside the week, and no property is ignored under Miri. The rest
 are left out by name (`MIRI_LEFT_OUT`), each case listed by every run:
 `fb-io`, `fb-stamps` and `fb-integrals-host` are numerics, a minute or
 more a case interpreted (`fb-io` ran 10 of its 69 cases in 20 minutes,
@@ -1749,11 +1769,8 @@ acCD contraction or Boys quadrature case; `fb-doc-check` and
 `fb-device-check` scan the tree's sources, over 15 minutes for one scan; `fb-tools-stamps`' cases each run one of its
 binaries as a child, which Miri cannot spawn. Each of them forbids
 `unsafe_code`, so all Miri could find there is undefined behaviour in a
-dependency's `unsafe`. Within the three, `fb-core`'s random packings (a
-property test with every postcondition on, its 16 cases not done in 5
-minutes)
-is ignored under Miri, as are the cases that re-run their own binary and
-those that install the logger. Of the tree's own `unsafe`, the leg so
+dependency's `unsafe`. Within the three, the cases that re-run their own
+binary and those that install the logger are ignored under Miri. Of the tree's own `unsafe`, the leg so
 reaches none yet:
 
 - **`fb_core::log`'s two calls.** The logger registers its exit flush

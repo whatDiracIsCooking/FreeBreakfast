@@ -100,7 +100,9 @@ weekly: what the weekly timer runs (docs/testing.md "Sanitizers"). The
   leaks; its self-checks (recipes/sys/tests/planted_overflow.rs and
   planted_leak.rs, built by the planted-asan feature alone, must each fail
   with its report) and then every tier-4 crate's test binaries on the card
-  under its lock, each case not run listed with its reason. Logged to
+  under its lock, each case not run listed with its reason. Then, with no
+  card, the property leg: each property test file (PROPERTY_TESTS) in a
+  debug build at PROPTEST_CASES=100000 from the runner's fixed seed. Logged to
   <report>/weekly-<stamp>-<rev>-<preset>.log; a failed week of origin/main
   opens or comments on "Weekly fails on origin/main", as the nightly's.
   Then, with no card, the Miri leg: its self-check
@@ -2728,6 +2730,94 @@ def weekly_asan(
     return AsanLeg(rc, counts, findings, unrun)
 
 
+# The weekly's property leg (docs/testing.md, "Fuzzing"): every property
+# test file at the large case count, from the runner's fixed seed
+# (core/host/tests/common/property.rs). Debug, as the gates build them:
+# each file is cfg(debug_assertions), its contracts the oracle.
+PROPERTY_CASES = "100000"
+# Each crate's property test targets: every file that includes the runner,
+# which tests/pytest/test_weekly.py holds this to.
+PROPERTY_TESTS: dict[str, list[str]] = {
+    "fb-core": ["pack_properties", "primitives_properties"],
+    "fb-core-gpu": ["budget_properties"],
+}
+TEST_FAILED = re.compile(r"^test (.+?) \.\.\. FAILED$")
+
+
+class PropsLeg(NamedTuple):
+    """What the property leg brings back for the summary line."""
+
+    rc: int
+    # [passed, failed, ignored] over every property file.
+    counts: list[int]
+    # One `<binary>: <case>` per property that failed.
+    failed: list[str]
+
+
+def props_env(backend: str) -> dict[str, str]:
+    """The leg's environment: the target directory and library the
+    memcheck leg built (fb-core-gpu links, though its properties need no
+    device), and the large count."""
+    return dict(
+        fast_env(),
+        CARGO_TARGET_DIR=str(REPO_ROOT / "target" / backend),
+        FB_RUST_BUILD_DIR=str(REPO_ROOT / f"build-{backend}"),
+        PROPTEST_CASES=PROPERTY_CASES,
+    )
+
+
+def cargo_failed(lines: list[str]) -> list[str]:
+    """Every case cargo test reported FAILED, as `<binary>: <case>`."""
+    failed = []
+    name = "?"
+    for line in lines:
+        if m := CARGO_RUNNING.match(line):
+            name = cargo_binary(m)
+        elif m := TEST_FAILED.match(line):
+            failed.append(f"{name}: {m.group(1)}")
+    return failed
+
+
+def weekly_props(
+    tag: str, cfg: dict[str, str], preset: str, jobs: str, log: Path
+) -> PropsLeg:
+    """The property leg: each PROPERTY_TESTS target in a debug build at
+    PROPERTY_CASES cases a property, from the runner's fixed seed, so a
+    failure's printed command reproduces it. No card: the ledger is dry
+    and the buffers on the heap, though fb-core-gpu links the preset's
+    library, built first. Each failing property is named."""
+    backend = backend_of_preset(preset, cfg)
+    if rc := build_library(tag, backend, jobs, log):
+        return PropsLeg(rc, [0, 0, 0], [])
+    env = props_env(backend)
+    jflag = ["-j", jobs] if jobs else []
+    say(f"{tag}: properties at PROPTEST_CASES={PROPERTY_CASES}", log=log)
+    start = time.monotonic()
+    rc = 0
+    counts = [0, 0, 0]
+    failed: list[str] = []
+    for crate, tests in PROPERTY_TESTS.items():
+        targets = [a for t in tests for a in ("--test", t)]
+        cmd = cargo_cmd("test", *jflag, "--no-fail-fast", "-p", crate, *targets)
+        crc, lines = run_captured(cmd, env, log)
+        rows, got = cargo_counts(lines)
+        for row in rows:
+            say(f"{tag}:   {row}", log=log)
+        counts = [a + b for a, b in zip(counts, got, strict=True)]
+        failed += cargo_failed(lines)
+        rc = rc or crc
+    say(
+        f"{tag}:   properties: {counts[0]} passed, {counts[1]} failed,"
+        f" {counts[2]} ignored ({time.monotonic() - start:.0f}s)",
+        log=log,
+    )
+    for f in failed:
+        say(f"{tag}:   failed {f}", log=log)
+    if rc:
+        say(f"{tag}: properties FAILED: cargo test exited {rc}", err=True)
+    return PropsLeg(rc, counts, failed)
+
+
 # The weekly's Miri leg (docs/testing.md, "Sanitizers"): tier 3's test
 # binaries interpreted by Miri, on the pinned nightly toolchain, no card.
 # Isolation off: the cases write temporary files, read the clock and read
@@ -3093,24 +3183,31 @@ def weekly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         f" --test {' / '.join(ASAN_PLANTED)}, which must fail), then every"
         " tier-4 crate's test binaries",
         f"   left out: doc-tests, {TIER5_PREFIX}*, {asan_skips}; each listed",
-        f"3. miri: cargo +{rust_nightly()} miri test, no card, MIRIFLAGS="
+        f"3. properties: cargo test, debug, no card, PROPTEST_CASES={PROPERTY_CASES}"
+        " from the runner's fixed seed: "
+        + "; ".join(
+            f"{crate} --test {' --test '.join(tests)}"
+            for crate, tests in PROPERTY_TESTS.items()
+        ),
+        f"4. miri: cargo +{rust_nightly()} miri test, no card, MIRIFLAGS="
         f"{MIRI_FLAGS} PROPTEST_CASES={MIRI_PROPTEST_CASES}: the self-check"
         f" ({MIRI_PLANTED_CRATE} --features {MIRI_PLANTED_FEATURE} --test"
         f" {MIRI_PLANTED_TEST}, which must fail), then every link-free"
         " crate's test binaries",
         f"   left out: doc-tests, cfg_attr(miri, ignore) cases, {miri_skips};"
         " each listed",
-        "4. mutants: cargo mutants "
+        "5. mutants: cargo mutants "
         + " ".join(load_mutants().ROUND_ARGS)
         + " over every link-free crate, no card; each crate's kill matrix"
         " appended to metrics (mutants/YYYY-MM.jsonl)",
-        "5. the week's issue",
+        "6. the week's issue",
     ]
 
 
 def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     """The inner half, in the weekly checkout: the memcheck leg, the ASan
-    leg, the Miri leg, the mutant round, then the issue."""
+    leg, the property leg, the Miri leg, the mutant round, then the
+    issue."""
     tag = "weekly"
     preset = args.preset or "default"
     jobs = args.jobs or cfg["BUILD_JOBS"]
@@ -3131,14 +3228,17 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     asan = weekly_asan(tag, cfg, preset, jobs, log)
     if asan.rc:
         failed.append(f"asan (rc={asan.rc})")
-    # The card is free again: Miri and the round need none.
+    # The card is free again: the properties, Miri and the round need none.
+    props = weekly_props(tag, cfg, preset, jobs, log)
+    if props.rc:
+        failed.append(f"properties (rc={props.rc})")
     miri = weekly_miri(tag, jobs, log)
     if miri.rc:
         failed.append(f"miri (rc={miri.rc})")
     mut = weekly_mutants(tag, cfg, log)
     if mut.rc:
         failed.append(f"mutants (rc={mut.rc})")
-    rc = leg.rc or asan.rc or miri.rc or mut.rc
+    rc = leg.rc or asan.rc or props.rc or miri.rc or mut.rc
     verdict = "PASS" if rc == 0 else f"FAIL(rc={rc})"
     summary = (
         f"test.py weekly {verdict}  rev={rev}  preset={preset}  mode=weekly"
@@ -3147,6 +3247,7 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         f"  memcheck-errors={len(leg.errors)}  unwrapped={len(leg.unwrapped)}"
         f"  asan={'/'.join(map(str, asan.counts))}"
         f"  asan-findings={len(asan.findings)}  asan-unrun={len(asan.unrun)}"
+        f"  props={'/'.join(map(str, props.counts))}"
         f"  miri={'/'.join(map(str, miri.counts))}"
         f"  miri-findings={len(miri.findings)}  miri-unrun={len(miri.unrun)}"
         f"  mutants={'/'.join(map(str, mut.counts))}"
@@ -3170,6 +3271,9 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         ]
         cases += [
             {"name": f, "binary": "asan", "status": "fail"} for f in asan.findings
+        ]
+        cases += [
+            {"name": f, "binary": "properties", "status": "fail"} for f in props.failed
         ]
         cases += [
             {"name": f, "binary": "miri", "status": "fail"} for f in miri.findings

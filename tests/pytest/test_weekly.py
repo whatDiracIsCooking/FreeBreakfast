@@ -72,6 +72,8 @@ def test_dry_run_names_the_runner_the_self_check_and_what_is_left_out(
     assert "--features planted-asan --test planted_overflow / planted_leak" in out
     assert "RUSTFLAGS=-Zsanitizer=address -C target-feature=+fma" in out
     assert "ASAN_OPTIONS=protect_shadow_gap=0" in out
+    assert "3. properties: cargo test, debug, no card, PROPTEST_CASES=100000" in out
+    assert "fb-core-gpu --test budget_properties" in out
 
 
 def test_the_weekly_files_under_a_title_of_its_own() -> None:
@@ -466,6 +468,116 @@ def test_no_miri_refuses_the_leg(
     assert gates.weekly_miri("weekly", "4", tmp_path / "w.log").rc == 2
 
 
+# --- the property leg over a stand-in cargo ---------------------------------
+
+_FAKE_PROPS_CARGO = """
+import os, sys
+args = sys.argv[1:]
+with open(os.environ["FAKE_CARGO_LOG"], "a") as f:
+    f.write(" ".join(args) + " PROPTEST_CASES=" + os.environ.get("PROPTEST_CASES", "")
+            + " FB_RUST_BUILD_DIR=" + os.environ.get("FB_RUST_BUILD_DIR", "") + "\\n")
+test = args[args.index("--test") + 1]
+print(f"     Running tests/{test}.rs (/t/deps/{test}-0123abcd)")
+if os.environ.get("FAKE_PROPERTY_FAILS") == test:
+    print("test a_property ... FAILED")
+    print("test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured")
+    sys.exit(101)
+print("test a_property ... ok")
+print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured")
+sys.exit(0)
+"""
+
+
+@pytest.fixture
+def props(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The property leg's world: a stand-in cargo first on PATH and the
+    library's build stubbed. Returns cargo's argument log."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    cargo = bindir / "cargo"
+    cargo.write_text(f"#!{sys.executable}\n{_FAKE_PROPS_CARGO}")
+    cargo.chmod(0o755)
+    calls = tmp_path / "cargo-calls.log"
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_CARGO_LOG", str(calls))
+    monkeypatch.delenv("PROPTEST_CASES", raising=False)
+    built: list[str] = []
+    monkeypatch.setattr(gates, "build_library", lambda _t, b, *a: built.append(b) or 0)
+    monkeypatch.setattr(gates, "Card", None)
+    return calls
+
+
+def test_the_weekly_runs_every_property_file_at_the_large_count(
+    props: Path, tmp_path: Path
+) -> None:
+    got = gates.weekly_props("weekly", _CFG, "default", "4", tmp_path / "w.log")
+    assert got.rc == 0 and got.failed == []
+    calls = props.read_text().splitlines()
+    # One cargo test a crate, every property file of it, at 100000 cases.
+    assert gates.PROPERTY_CASES == "100000"
+    assert len(calls) == len(gates.PROPERTY_TESTS)
+    for call, (crate, tests) in zip(calls, gates.PROPERTY_TESTS.items(), strict=True):
+        assert call.startswith(f"test --locked -j 4 --no-fail-fast -p {crate} ")
+        assert all(f"--test {t}" in call for t in tests)
+        assert " PROPTEST_CASES=100000 " in call
+        # fb-core-gpu links: the preset's library, which the leg builds.
+        assert call.endswith(f"FB_RUST_BUILD_DIR={gates.REPO_ROOT / 'build-cuda'}")
+        assert "--release" not in call
+    assert got.counts == [len(gates.PROPERTY_TESTS), 0, 0]
+
+
+def test_a_failing_property_fails_the_leg_and_is_named(
+    props: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_PROPERTY_FAILS", "budget_properties")
+    got = gates.weekly_props("weekly", _CFG, "default", "4", tmp_path / "w.log")
+    assert got.rc == 101
+    assert got.failed == ["budget_properties tests/budget_properties.rs: a_property"]
+    # The other crate's properties still ran.
+    assert len(props.read_text().splitlines()) == len(gates.PROPERTY_TESTS)
+
+
+def _tracked_rust() -> list[Path]:
+    out = subprocess.run(
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "*.rs"],
+        cwd=_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return [_ROOT / p for p in out.split()]
+
+
+def test_the_leg_names_every_file_on_the_runner() -> None:
+    runner = _ROOT / "core" / "host" / "tests" / "common" / "property.rs"
+    on_it = {
+        (
+            tomllib.loads((p.parents[1] / "Cargo.toml").read_text())["package"]["name"],
+            p.stem,
+        )
+        for p in _tracked_rust()
+        if p != runner and '/property.rs"]' in p.read_text(errors="replace")
+    }
+    named = {(c, t) for c, tests in gates.PROPERTY_TESTS.items() for t in tests}
+    assert on_it == named
+
+
+def test_no_proptest_draws_from_a_random_seed() -> None:
+    # Every proptest goes through the runner, which fixes the seed: no
+    # `proptest!` block, whose runner draws a fresh one each run.
+    runner = _ROOT / "core" / "host" / "tests" / "common" / "property.rs"
+    users = [
+        p
+        for p in _tracked_rust()
+        if "proptest" in p.read_text(errors="replace") and p != runner
+    ]
+    assert users
+    for p in users:
+        text = p.read_text(errors="replace")
+        assert "proptest! {" not in text and "proptest!{" not in text, p
+        assert '/property.rs"]' in text, f"{p} does not run on the runner"
+
+
 # --- the ASan leg over a stand-in cargo -------------------------------------
 
 _FAKE_ASAN_CARGO = """
@@ -765,6 +877,7 @@ def _week(
     mutants_result=None,
     miri_result=None,
     asan_result=None,
+    props_result=None,
 ) -> tuple[int, _FakeGh, str]:
     gh = _FakeGh()
     monkeypatch.setattr(ni, "gh_runner", lambda cwd: gh)
@@ -773,6 +886,8 @@ def _week(
     monkeypatch.setattr(gates, "weekly_memcheck", lambda *a: leg_result)
     asan_result = asan_result or gates.AsanLeg(0, [7, 0, 0], [], ["a: b -- c"])
     monkeypatch.setattr(gates, "weekly_asan", lambda *a: asan_result)
+    props_result = props_result or gates.PropsLeg(0, [6, 0, 0], [])
+    monkeypatch.setattr(gates, "weekly_props", lambda *a: props_result)
     miri_result = miri_result or gates.MiriLeg(0, [9, 0, 1], [], ["a: b -- miri: c"])
     monkeypatch.setattr(gates, "weekly_miri", lambda *a: miri_result)
     # The mutant round is test_mutants.py's; here it is a result.
@@ -814,6 +929,7 @@ def test_a_green_week_with_no_open_issue_files_nothing(
     assert "test.py weekly PASS" in summary and "unwrapped=1" in summary
     assert "miri=9/0/1  miri-findings=0  miri-unrun=1" in summary
     assert "asan=7/0/0  asan-findings=0  asan-unrun=1" in summary
+    assert "props=6/0/0" in summary
     # Survivors are measured, not failed.
     assert "mutants=5/1/0/2" in summary
 
@@ -851,6 +967,18 @@ def test_an_asan_finding_fails_the_week_and_is_named_in_its_issue(
     assert rc == 101
     assert "test.py weekly FAIL(rc=101)" in summary and "asan-findings=1" in summary
     assert "asan (rc=101)" in gh.bodies[-1] and finding in gh.bodies[-1]
+
+
+def test_a_failing_property_fails_the_week_and_is_named_in_its_issue(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    leg = gates.WeeklyLeg(0, [3, 0, 0], [], [])
+    failed = "pack_properties tests/pack_properties.rs: a_packing_keeps_apart"
+    props_leg = gates.PropsLeg(101, [5, 1, 0], [failed])
+    rc, gh, summary = _week(monkeypatch, tmp_path, leg, props_result=props_leg)
+    assert rc == 101
+    assert "test.py weekly FAIL(rc=101)" in summary and "props=5/1/0" in summary
+    assert "properties (rc=101)" in gh.bodies[-1] and failed in gh.bodies[-1]
 
 
 # --- the planted case is the weekly's alone ----------------------------------
