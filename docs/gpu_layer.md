@@ -1001,7 +1001,7 @@ FelizJueves #768's and #770's row batches of the spherical packed
 triangle and #772's passes, which the C++ tree does not have). After a
 `deps/FelizJueves` bump a bare run of each regenerates the workspace's copy
 ([`README.md`](../README.md), "Build and test", has the commands), and
-`test/pytest/test_emit_defaults.py` runs them in a scratch tree and
+`tests/pytest/test_emit_defaults.py` runs them in a scratch tree and
 compares what they write with every emitted unit of the workspace, byte for
 byte, both ways. `--out-root DIR` writes a generator's whole tree under
 `DIR` in that layout, the families the workspace does not carry yet among them;
