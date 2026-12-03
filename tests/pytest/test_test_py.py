@@ -807,6 +807,13 @@ def test_the_commit_hook_holds_only_mirrors() -> None:
     check; the one push-time hook is test.py push. Clippy and every other
     build left the commit hook: CI's cargo-lint and tier 4 hold it."""
     hooks = _hooks()
+    # A hook without `stages:` would otherwise run at push too.
+    config = (_ROOT / ".pre-commit-config.yaml").read_text()
+    assert "\ndefault_stages: [pre-commit]\n" in config
+    # A hook whose manifest names its own stages is pinned by hand.
+    for hook, block in hooks:
+        if _COMMIT_HOOKS.get(hook) == "commit":
+            assert "        stages: [pre-commit]\n" in block, hook
     stage = "\n        stages: [pre-push]"
     commit = [(h, b) for h, b in hooks if stage not in b]
     push = [h for h, b in hooks if stage in b]

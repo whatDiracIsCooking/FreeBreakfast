@@ -41,6 +41,12 @@ exclude: '^(vendor/|third_party/|deps/WarpWraps/|deps/FelizJueves/)'
 # "ModuleNotFoundError: No module named 'pre_commit'". Fix with
 # `pre-commit install -f` from whichever side you commit on.
 default_install_hook_types: [pre-commit, pre-push]
+# A hook with no `stages:` runs at the commit alone. Without this it ran at
+# every installed stage, so each mirror ran again at push, over the pushed
+# range, beside the push gate -- a second copy of a check CI enforces. The
+# pre-commit-hooks below declare their own stages in their manifest, which
+# beats this default, so each is pinned to the commit by hand.
+default_stages: [pre-commit]
 
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
@@ -53,11 +59,17 @@ repos:
     rev: v6.0.0
     hooks:
       - id: trailing-whitespace
+        stages: [pre-commit]
       - id: end-of-file-fixer
+        stages: [pre-commit]
       - id: check-yaml
+        stages: [pre-commit]
       - id: check-toml
+        stages: [pre-commit]
       - id: check-merge-conflict
+        stages: [pre-commit]
       - id: check-added-large-files
+        stages: [pre-commit]
         # 3 MB rather than the 500 kB default: a generated device kernel can
         # legitimately run to a couple of MB of source, and such a file is
         # usually not splittable without the next regeneration re-merging it.
