@@ -30,13 +30,13 @@
 //! same-center recurrence, and the Boys function is only ever needed at 0,
 //! `F_n(0) = 1/(2n+1)`. S, T and V are closed form, computed over the
 //! Cartesian components and carried to the spherical layout with
-//! [`fb_basis::spherical_transform_matrix`]. `(ij|kl)` is `one_center`'s,
-//! over the spherical functions directly: real Gaunt coefficients times
-//! closed-form radial integrals, each pair of primitive products once,
-//! then contracted; each canonical block is written to its eight
-//! permutations. The
-//! whole n⁴ tensor is held, so an atom past 96 Cartesian AOs (≈680 MB) is
-//! refused as [`ErrorKind::Unsupported`](fb_core::error_handling::ErrorKind).
+//! [`fb_basis::spherical_transform_matrix`]. The two-electron part never
+//! takes the n⁴ tensor: on one center `(ij|kl)` is real Gaunt coefficients
+//! times closed-form radial integrals (`one_center`), and over a spherical
+//! density the Gaunt sums are numbers of the momenta alone, so `J` and `K`
+//! of each l block are its shells' radial integrals with the other blocks'
+//! densities, `n_l² n_l'²` per pair of momenta, each pair of primitive
+//! products once. Any atom a basis holds is computed.
 //!
 //! **One SCF per distinct (Z, shells).** A molecule pays for its elements,
 //! not its atoms. The density is a one-center, so geometry-free, block, an
@@ -146,8 +146,6 @@ pub type SadStampLookup = fn(basis: &str, z: i32) -> Option<Vec<f64>>;
 ///   atom's basis has fewer linearly independent orbitals of some momentum
 ///   than it has occupied subshells of it; or if `baked` returns a block of
 ///   the wrong size for an atom's shells.
-/// - `Unsupported` for an atom past 96 Cartesian AOs, where its n⁴
-///   two-electron tensor no longer fits well under a gigabyte.
 /// - `MaxIterationsExceeded` if an atomic SCF does not converge.
 pub fn sad_density(
     basis: &BasisSet,

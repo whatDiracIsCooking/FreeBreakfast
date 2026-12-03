@@ -1,17 +1,10 @@
-//! `:integrals`: one atom's integrals over the spherical layout of its
-//! shells, [`AtomicIntegrals`] and [`atomic_integrals`].
+//! `:integrals`: one atom's one-electron integrals over the spherical
+//! layout of its shells, [`AtomicIntegrals`] and [`atomic_integrals`].
 
 use fb_basis::{BasisSet, Shell, spherical_transform_matrix};
 use fb_core::error_handling::{Error, Result};
 
-use crate::one_center::four_center;
-
 use super::one_electron::{one_center_kinetic, one_center_nuclear, one_center_overlap};
-
-/// The most Cartesian AOs an atom may have, `kMaxAtomicAoCart`: the n⁴
-/// two-electron tensor is held whole, and 96⁴ doubles is 680 MB (the
-/// bound is on the Cartesian count, as the C++ one was). An atom in a triple-zeta basis is well inside it.
-pub(super) const MAX_ATOMIC_AO_CART: usize = 96;
 
 /// The rank-agnostic change of one index, `rotate_transform`: contracts the
 /// slowest index of `input` (extent `u_rows`) with the `u_rows × u_cols`
@@ -57,23 +50,20 @@ pub(crate) struct AtomicIntegrals {
     pub(crate) kinetic: Vec<f64>,
     /// V, n × n: attraction to the atom's own nucleus, charge z.
     pub(crate) nuclear: Vec<f64>,
-    /// `(ij|kl)` at `i + n(j + n(k + n l))`, n⁴.
-    pub(crate) eri: Vec<f64>,
 }
 
-/// S, T, V and the two-electron integrals of one atom's `shells`, over
-/// their spherical layout: `atomic_integrals`.
+/// S, T and V of one atom's `shells`, over their spherical layout:
+/// `atomic_integrals`. The two-electron part is the radial blocks' own
+/// (`radial`), never a tensor over this layout.
 ///
 /// S, T and V are computed over the Cartesian components and brought to
-/// the spherical layout with [`spherical_transform_matrix`] of the shells;
-/// `(ij|kl)` is [`four_center`]'s, over the same functions. So the
-/// convention is the tree's: coefficients multiply unnormalized Cartesian
-/// primitives, and the spherical columns run `m = −l..+l`. `z` is the
+/// the spherical layout with [`spherical_transform_matrix`] of the shells.
+/// So the convention is the tree's: coefficients multiply unnormalized
+/// Cartesian primitives, and the spherical columns run `m = −l..+l`. `z` is the
 /// nuclear charge V attracts to; the shells are all on one center (which
 /// one does not matter: the integrals are translation invariant).
 ///
-/// `InvalidConfig` if `shells` is empty or its centers differ;
-/// `Unsupported` past 96 Cartesian AOs.
+/// `InvalidConfig` if `shells` is empty or its centers differ.
 pub(crate) fn atomic_integrals(z: i32, shells: &[Shell]) -> Result<AtomicIntegrals> {
     let Some(front) = shells.first() else {
         return Err(Error::config("atomic_integrals: the atom has no shells"));
@@ -90,12 +80,6 @@ pub(crate) fn atomic_integrals(z: i32, shells: &[Shell]) -> Result<AtomicIntegra
     let basis = BasisSet::new(shells.to_vec());
     let ncart = basis.nao_cart() as usize;
     let nsph = basis.nao_sphe() as usize;
-    if ncart > MAX_ATOMIC_AO_CART {
-        return Err(Error::unsupported(format!(
-            "atomic_integrals: {ncart} Cartesian AOs, past the {MAX_ATOMIC_AO_CART} the n^4 \
-             tensor is held for"
-        )));
-    }
 
     let mut u = vec![0.0; ncart * nsph];
     spherical_transform_matrix(&basis, &mut u);
@@ -104,6 +88,5 @@ pub(crate) fn atomic_integrals(z: i32, shells: &[Shell]) -> Result<AtomicIntegra
         overlap: to_spherical(one_center_overlap(&basis), &u, ncart, nsph, 2),
         kinetic: to_spherical(one_center_kinetic(&basis), &u, ncart, nsph, 2),
         nuclear: to_spherical(one_center_nuclear(z, &basis), &u, ncart, nsph, 2),
-        eri: four_center(shells),
     })
 }

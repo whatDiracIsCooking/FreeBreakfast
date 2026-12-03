@@ -27,11 +27,9 @@
 //! stamps are written, so an element that has gone leaves nothing behind;
 //! the other sets' stamps are not touched. `--all` removes every
 //! subdirectory of `<data>/sad/`, so a basis set that has gone leaves
-//! nothing behind either. An element whose SCF is refused as too large
-//! (`ErrorKind::Unsupported`) is reported and skipped: the runtime refuses
-//! it the same way. Any other failure fails the run before anything is
+//! nothing behind either. Any failure fails the run before anything is
 //! removed, and the process exits with its kind's pinned code
-//! ([`ErrorKind::exit_code`]).
+//! ([`ErrorKind::exit_code`](fb_core::error_handling::ErrorKind::exit_code)).
 //!
 //! The SCFs run on scoped threads of the process's own, as many as it may
 //! use (`std::thread::available_parallelism`, which follows the CPU
@@ -42,7 +40,7 @@
 //!
 //! | C++ (`cpp-final:tools/sad/main.cpp`) | Here |
 //! |---|---|
-//! | `main`, `run` | `main`, `run`; the error printed as `error: <message>`, the exit code [`ErrorKind::exit_code`]'s |
+//! | `main`, `run` | `main`, `run`; the error printed as `error: <message>`, the exit code [`ErrorKind::exit_code`](fb_core::error_handling::ErrorKind::exit_code)'s |
 //! | `Job` | `Job`, its density and time in a `OnceLock` its thread sets |
 //! | `jobs_for(spec)` | `jobs_for(spec)`, which returns the set's canonical name beside its jobs |
 //! | `compute(jobs)`, a taskflow task per element | `compute(jobs)`, the next element to each free scoped thread |
@@ -58,7 +56,7 @@ use std::time::Instant;
 
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::{BasisSet, Shell};
-use fb_core::error_handling::{Error, ErrorKind, Result, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::types::Double3;
 use fb_io::basis::resolve_basis;
 use fb_io::npy::write_npy;
@@ -206,15 +204,17 @@ fn run(args: &[String]) -> Status {
         .map(|job| job.density.get().expect("every job ran"))
         .collect();
 
-    // Every failure but a too-large atom is checked before anything is
-    // removed, so a failed run leaves the old stamps in place.
-    for (density, _) in &results {
-        if let Err(error) = density
-            && error.kind != ErrorKind::Unsupported
-        {
-            return Err(error.clone());
-        }
-    }
+    // Every failure is checked before anything is removed, so a failed run
+    // leaves the old stamps in place.
+    let results = results
+        .into_iter()
+        .map(|(density, seconds)| {
+            density
+                .as_ref()
+                .map(|d| (d, *seconds))
+                .map_err(Clone::clone)
+        })
+        .collect::<Result<Vec<_>>>()?;
 
     std::fs::create_dir_all(&sad_dir)
         .map_err(|e| Error::io(format!("cannot create {}: {e}", sad_dir.display())))?;
@@ -236,13 +236,6 @@ fn run(args: &[String]) -> Status {
 
     for (job, (density, seconds)) in jobs.iter().zip(results) {
         let z = job.atom[0].element.z();
-        let density = match density {
-            Ok(density) => density,
-            Err(error) => {
-                println!("{:>8} Z={z:<3} skipped: {}", job.basis, error.message);
-                continue;
-            }
-        };
         let dir = sad_dir.join(&job.basis);
         std::fs::create_dir_all(&dir)
             .map_err(|e| Error::io(format!("cannot create {}: {e}", dir.display())))?;

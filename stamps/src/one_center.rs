@@ -1,7 +1,7 @@
 //! `:one_center`: the Coulomb integrals of Gaussians that all sit on one
 //! center, over pure spherical functions: [`four_center`] `(ab|cd)`,
-//! [`three_center`] `(ab|P)` and [`two_center`] `(P|Q)`. The atomic SCF
-//! takes the first; an acCD contraction takes the other two.
+//! [`three_center`] `(ab|P)` and [`two_center`] `(P|Q)`. The atomic SCF's
+//! tests take the first; an acCD contraction takes the other two.
 //!
 //! **The functions are the tree's.** A shell's spherical function `m` is
 //! `Σ_k c_k S_lm(r) e^{−α_k r²}`, `S_lm = Σ_i U_{im} x^{a_i}` the real solid
@@ -348,6 +348,13 @@ fn singles<'a>(shells: &'a [Shell], first: &[usize]) -> Vec<[(usize, &'a [Primit
 /// Each canonical block, pair `(sa ≥ sb)` against pair `(sc ≥ sd)` once, is
 /// written to all eight of `(ab|cd) = (ba|cd) = (ab|dc) = (ba|dc) = (cd|ab)
 /// = (dc|ab) = (cd|ba) = (dc|ba)`, so the tensor is exactly symmetric.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the atomic SCF builds its Fock matrix from radial integrals (#2139); the tests hold that build to this tensor"
+    )
+)]
 pub(crate) fn four_center(shells: &[Shell]) -> Vec<f64> {
     let (first, n) = firsts(shells);
     let pairs = classes(&shell_pairs(shells, &first));
