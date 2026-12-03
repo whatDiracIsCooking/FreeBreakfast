@@ -16,6 +16,7 @@ use fb_core::error_handling::Result;
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, HostSlice, Pending, ScopedDevice, Stream, launch_status, part_mut,
+    write_address,
 };
 
 use crate::mmd_records::{RECORD_F64_FIELDS, class_view};
@@ -174,7 +175,7 @@ pub fn three_center_derivative_class<'s, H: HostSlice<i32>>(
             cells_dev.as_ptr(),
             n_ao as i32,
             n_blk as i32,
-            x.as_mut_ptr(),
+            write_address(x),
         )
     };
     launch_status(&format!("{KERNEL} ({la}, {lb}, {lp})"), launch)?;

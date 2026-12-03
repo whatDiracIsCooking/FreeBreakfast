@@ -33,7 +33,7 @@ use fb_core::error_handling::Result;
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Pending, ScopedDevice, Stream,
-    launch_status, part_mut,
+    launch_status, part_mut, write_address,
 };
 
 use crate::mmd_records::{VIEW_FIELDS, class_view};
@@ -585,7 +585,7 @@ pub fn conventional_eri_class<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
             start as i32,
             (end - start) as i32,
             end as i32,
-            eri.as_mut_ptr(),
+            write_address(eri),
         )
     };
     launch_status(&format!("{KERNEL} ({la}, {lb} | {lc}, {ld})"), launch)?;
@@ -740,7 +740,7 @@ pub fn conventional_eri_pass<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
             end as i32,
             pass.scale,
             i32::from(pass.add),
-            eri.as_mut_ptr(),
+            write_address(eri),
         )
     };
     launch_status(&format!("{PASS_KERNEL} ({la}, {lb} | {lc}, {ld})"), launch)?;

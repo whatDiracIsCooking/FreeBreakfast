@@ -17,6 +17,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, HostSlice, Pending, ScopedDevice, Stream, launch_status, part_mut,
+    write_address,
 };
 
 use crate::{
@@ -212,9 +213,9 @@ pub fn mmd_records<'s, H: HostSlice<i32>>(
         ao_offset: int.wrapping_add(ao_offset_at(n_shell)),
         rank: int.wrapping_add(rank_at(n_shell)),
     };
-    let f = f64_fields.as_mut_ptr();
+    let f = write_address(f64_fields);
     let fd = |k: usize| f.wrapping_add(k * n_rec);
-    let i = i32_fields.as_mut_ptr();
+    let i = write_address(i32_fields);
     let fi = |k: usize| i.wrapping_add(k * n_rec);
     let out = fb_primitive_pair_records {
         zeta: fd(0),
@@ -346,7 +347,7 @@ pub fn record_bound(
     // no index; bound has no other user until the enqueued work finishes
     // (DeviceSliceMut's promise); the view is a host value read before the
     // call returns, which only enqueues.
-    let launch = || unsafe { fb_ordered_pair_bound(stream.raw(), &view, bound.as_mut_ptr()) };
+    let launch = || unsafe { fb_ordered_pair_bound(stream.raw(), &view, write_address(bound)) };
     launch_status(&format!("fb_ordered_pair_bound ({la}, {lb})"), launch)
 }
 

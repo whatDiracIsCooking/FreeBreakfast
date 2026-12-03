@@ -18,6 +18,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, HostSlice, Pending, ScopedDevice, Stream, launch_status, part_mut,
+    write_address,
 };
 
 use crate::{fb_launch_status, fb_packed_gather, fb_packed_gather_f32, wwr_stream};
@@ -241,7 +242,7 @@ pub fn packed_gather<D: DeviceSlice<i32>, T: Gathered>(
             rows.wrapping_add(n_columns),
             weights.as_ptr(),
             packed.as_ptr(),
-            slab.as_mut_ptr(),
+            write_address(slab),
         )
     };
     launch_status(T::NAME, launch)

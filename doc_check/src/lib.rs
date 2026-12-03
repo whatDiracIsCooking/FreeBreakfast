@@ -64,6 +64,8 @@
 //! - `tests/full_chain.rs`: a downstream step's device case builds its
 //!   config through `common::loaded` or says why it runs the chain, and
 //!   every committed run directory has its guard.
+//! - `tests/write_address.rs`: no source but the one that defines it
+//!   takes a device end's write address but through `write_address`.
 //!
 //! A crate of its own so that it builds and runs without the wwr library:
 //! `cargo test -p fb-doc-check` needs neither card nor library. It finds the

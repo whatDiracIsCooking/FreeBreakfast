@@ -6,7 +6,9 @@
 use contracts::requires;
 use fb_core::error_handling::Status;
 use fb_core::{eq, fits_i32};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, ScopedDevice, Stream, launch_status};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, ScopedDevice, Stream, launch_status, write_address,
+};
 
 use crate::fb_unpack_lower;
 
@@ -43,6 +45,6 @@ pub fn unpack_lower(
     // (DeviceSliceMut's promise), so it is apart from packed; the call only
     // enqueues, on the stream whose device is current.
     let launch =
-        || unsafe { fb_unpack_lower(stream.raw(), n as i32, packed.as_ptr(), full.as_mut_ptr()) };
+        || unsafe { fb_unpack_lower(stream.raw(), n as i32, packed.as_ptr(), write_address(full)) };
     launch_status("fb_unpack_lower", launch)
 }
