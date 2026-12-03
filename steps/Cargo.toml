@@ -30,6 +30,9 @@ fb-integrals-sys.workspace = true
 fb-integrals.workspace = true
 # The localization step's launches: the populations, the sweep, L.
 fb-localization-sys.workspace = true
+# The SCF's DIIS: its cursor, its ring and their solve, and the library's
+# check_library before the first launch of a real run.
+fb-diis.workspace = true
 # The ERI step's count of the shell pairs the screen dropped.
 log.workspace = true
 # The host integrals' pool, started in setup, and the host steps'

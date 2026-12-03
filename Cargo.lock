@@ -285,6 +285,17 @@ name = "fb-device-check"
 version = "0.1.0"
 
 [[package]]
+name = "fb-diis"
+version = "0.1.0"
+dependencies = [
+ "contracts",
+ "fb-core",
+ "fb-core-gpu",
+ "fb-kernel-abi",
+ "wwr-sys",
+]
+
+[[package]]
 name = "fb-doc-check"
 version = "0.1.0"
 dependencies = [
@@ -385,6 +396,7 @@ dependencies = [
  "fb-basis",
  "fb-core",
  "fb-core-gpu",
+ "fb-diis",
  "fb-integrals",
  "fb-integrals-host",
  "fb-integrals-sys",

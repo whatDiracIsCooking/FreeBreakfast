@@ -4,8 +4,9 @@ cmake_minimum_required(VERSION 4.2)
 # libraries libwwr_capi_runtime_api.so, libwwr_capi_blas.so,
 # libwwr_capi_solver.so, libwwr_capi_ccl.so and libwwr_capi_tx.so, and the
 # per-module kernel shared objects, libfb_recipes_kernels.so,
-# libfb_integrals_kernels.so and libfb_localization_kernels.so so far ("The
-# kernel shared objects" below). It is the tree's one CMake project.
+# libfb_integrals_kernels.so, libfb_localization_kernels.so and
+# libfb_diis_kernels.so so far ("The kernel shared objects" below). It is the
+# tree's one CMake project.
 #
 #   cmake --preset cuda        # or hip; from the repository root
 #   cmake --build --preset cuda
@@ -249,3 +250,4 @@ endfunction()
 add_subdirectory(recipes/kernels)
 add_subdirectory(integrals/kernels)
 add_subdirectory(localization/kernels)
+add_subdirectory(diis/kernels)

@@ -54,8 +54,10 @@ fn the_shared_vocabulary_is_bound_once() {
     let names = defined(&shared);
     assert!(names.contains(&"FB_LAUNCH_SUCCESS"), "{names:?}");
     let mut libraries = 0;
-    for entry in std::fs::read_dir(&repo).unwrap() {
-        let file = entry.unwrap().path().join("sys/src/bindings.rs");
+    // A module's bindings are in its `-sys` crate, or in its one crate
+    // `gpu/` where it has none (`fb-diis`).
+    let dirs = std::fs::read_dir(&repo).unwrap().map(|e| e.unwrap().path());
+    for file in dirs.flat_map(|d| ["sys", "gpu"].map(|c| d.join(c).join("src/bindings.rs"))) {
         let Ok(text) = std::fs::read_to_string(&file) else {
             continue;
         };
@@ -175,7 +177,7 @@ fn bump(root: &Path) {
 fn a_declaration_changed_without_a_bump_is_refused() {
     let changes = [
         ("own", RECIPES_H),
-        ("inlined", "recipes/kernels/diis/diis_solve.h"),
+        ("inlined", "recipes/kernels/trsm/trsm.h"),
         ("shared", "device_headers/fb_launch.h"),
     ];
     for (case, file) in changes {
@@ -212,7 +214,7 @@ fn a_bump_or_a_comment_only_change_regenerates() {
     let root = recipes_copy("bumped");
     append(
         &root,
-        "recipes/kernels/diis/diis_solve.h",
+        "recipes/kernels/trsm/trsm.h",
         "#define FB_ABI_BUMP_TEST ((int32_t)1)",
     );
     bump(&root);

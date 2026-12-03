@@ -109,14 +109,13 @@ use fb_core_gpu::budget::DeviceScratch;
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{GpuResources, Pending, part, part_mut, sync_meter};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_diis::{Diis, DiisRing, DiisTurn, FB_DIIS_SOLVE_MAX_DIM};
 use fb_integrals::df_eri::{Density, JkSum, PassTimes};
-use fb_recipes_sys::FB_DIIS_SOLVE_MAX_DIM;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::bus::{Config, Dims, MainBus, ScfTable, Shared};
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
-use crate::steps::diis::{Diis, DiisRing, DiisTurn};
 use crate::steps::eri::{Eri, EriStep};
 use crate::steps::guess::GuessStep;
 use crate::steps::orthogonalizer::OrthogonalizerStep;
