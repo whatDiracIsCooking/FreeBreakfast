@@ -210,6 +210,36 @@ fn the_metric_reaches_every_gpu(devices: &str) {
     }
 }
 
+/// `[resources] devices` naming a device past the visible count is
+/// refused at setup on the cards, `InvalidConfig` naming the device and the
+/// count seen, before a handle is made on it. It alone catches the check
+/// dropped (a handle then made on a device that does not exist, an error
+/// of the runtime's in place of the config's), which a dry setup, reading
+/// no card, never reaches. Setup alone, well under a second.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_device_past_the_visible_count_is_refused_at_setup() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
+    let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"sto-3g\"\n\
+                [resources]\ndevices = [0, 4096]\n";
+    let config = fb_steps::Config::parse(text, &dir).unwrap();
+    let Err(error) = MainBus::setup(config, Backing::Cards) else {
+        panic!("device 4096 is set up");
+    };
+    println!("{}", error.message);
+    assert_eq!(
+        error.kind,
+        fb_core::error_handling::ErrorKind::InvalidConfig
+    );
+    assert!(
+        error
+            .message
+            .starts_with("[resources] devices names device 4096, but "),
+        "{}",
+        error.message
+    );
+}
+
 /// The metric to two logical GPUs on the card (`the_metric_reaches_every_gpu`).
 #[test]
 #[ignore = "tier 4: needs a GPU"]

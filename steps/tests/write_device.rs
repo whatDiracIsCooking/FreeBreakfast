@@ -174,3 +174,30 @@ fn a_loaded_scf_writes_its_files_and_a_third_run_loads_them() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+/// An output directory that cannot be made is an `Io` error naming it,
+/// after budget mode and before any step runs: water in STO-3G with
+/// `output` under a regular file, which setup's check that the directory
+/// does not exist lets through. It alone catches the record's first write
+/// failing silently (a run that goes on with nowhere to write) or as
+/// another kind, which a run into a fresh directory never reaches. One
+/// budget mode over the overlap's chain, well under a second.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn an_output_directory_that_cannot_be_made_is_an_io_error_naming_it() {
+    let dir = common::fresh_output("output_under_a_file");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("a_file");
+    std::fs::write(&file, "not a directory\n").unwrap();
+    let mut config = common::config("h2o.xyz", "sto-3g", None);
+    let output = file.join("out");
+    config.output = Some(output.clone());
+    let Err(error) = run(config, Backing::Real) else {
+        panic!("a run into '{}' succeeded", output.display());
+    };
+    println!("{}", error.message);
+    assert_eq!(error.kind, fb_core::error_handling::ErrorKind::Io);
+    let named = format!("cannot make the output directory '{}'", output.display());
+    assert!(error.message.starts_with(&named), "{}", error.message);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
