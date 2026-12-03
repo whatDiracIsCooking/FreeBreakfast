@@ -20,4 +20,6 @@ fb-kernel-abi.workspace = true
 wwr-sys.workspace = true
 
 [dev-dependencies]
+# The placed basis the conventional ERI's test forms its records from.
+fb-basis.workspace = true
 fb-io.workspace = true

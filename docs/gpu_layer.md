@@ -119,7 +119,7 @@ merge sort and that block's `float` entry left, which nothing called, then
 as the average `(A + Aᵀ)/2`'s launcher left, which nothing called, then
 as the precision casts joined, then as the mixed-precision axpy joined,
 then as the hipBLASLt routing's query joined;
-`FB_INTEGRALS_ABI_VERSION` is 21, bumped as the kinetic and
+`FB_INTEGRALS_ABI_VERSION` is 22, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
 order left (`fb_mmd_order` and its query removed, `fb_mmd_records` taking
@@ -146,7 +146,9 @@ its second derivative's `fb_three_center_hessian_class` joined, then
 as `fb_packed_gather_f32` joined, then as the energy's three-center table
 and the record bound's reached g (and the aux l = 8), the derivatives
 keeping f and i under limits of their own, so an older library would
-refuse a class the bindings promise;
+refuse a class the bindings promise, then as the conventional ERI's
+`fb_conventional_eri_class` joined again, over a row batch of the
+spherical packed triangle;
 `FB_LOCALIZATION_ABI_VERSION` is 1, the Pipek-Mezey launchers; `fb-doc-check`'s
 `doc_lists.rs` holds these numbers to the headers). The bump is held:
 `devtools/rust-bindings.py` records in each module's bindings, beside the
@@ -899,14 +901,15 @@ and `libfb_integrals_kernels.so` (the
 primitive-pair records and their dressed bound, density fitting's fully
 spherical packed three-center integrals, their gradient, their
 uncontracted first derivative and their second derivative, density
-fitting's gather over the packed shell-pair map, and the unpack of a
-host-built packed lower triangle: `fb_mmd_records`,
+fitting's gather over the packed shell-pair map, the unpack of a
+host-built packed lower triangle, and the conventional ERI's class
+kernels over a row batch: `fb_mmd_records`,
 `fb_ordered_pair_bound`, `fb_three_center_spherical_class`,
 `fb_three_center_gradient_class`,
 `fb_three_center_derivative_class`, `fb_three_center_hessian_class`,
 `fb_packed_gather`, `fb_packed_gather_f32` (the same gather over
-floats, an fp32 J/K pass's) and
-`fb_unpack_lower`) and
+floats, an fp32 J/K pass's),
+`fb_unpack_lower` and `fb_conventional_eri_class`) and
 `libfb_localization_kernels.so` (Pipek-Mezey's populations, pair angles,
 rotations, functional and identity: `fb_pm_*`) today, each beside
 its two ABI entries; `fb-doc-check`'s `doc_lists.rs` fails a function a
@@ -970,7 +973,10 @@ dressed record bound (`exchange_kernels.py`), the packed three-center
 integrals (`packed_three_center_kernels.py`, FelizJueves #745's fully
 spherical `ssperi3`, which the C++ tree does not have) and the gradient's
 `ssgeri3` (`df_gradient_kernels.py`, its three-center derivative read in
-spherical Γ, the C++ tree's `geri3` directory). After a
+spherical Γ, the C++ tree's `geri3` directory), and the conventional ERI's
+`seri` (`conventional_kernels.py`, FelizJueves #768's and #770's row
+batches of the spherical packed triangle, which the C++ tree does not
+have). After a
 `deps/FelizJueves` bump a bare run of each regenerates the workspace's copy
 ([`README.md`](../README.md), "Build and test", has the commands), and
 `test/pytest/test_emit_defaults.py` runs them in a scratch tree and
