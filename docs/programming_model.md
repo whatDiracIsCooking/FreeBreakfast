@@ -447,8 +447,11 @@ beside the code, on the items' rustdoc pages, each with its figures
   rounding of the aux sum's order.
 - **The build is Schwarz-screened.** `[eri] schwarz_threshold`, 1e-12 by
   default and at least 0, drops a shell pair whose
-  summed record bounds are under it: the pair has no cells and its
-  columns of B are zero, and every other column is the unscreened one.
+  summed record bounds, carried from the Cartesian functions to the
+  spherical ones by a factor of the pair's class (1 through p, above 1
+  from d), are under it: the pair has no cells and its columns of B are
+  zero, each under the threshold unscreened, and every other column is
+  the unscreened one.
   B and the ring stay at the unscreened bound `Dims` gives
   ([`memory.md`](memory.md), "Batched only"), so the budget does not
   depend on the threshold, and 0 is the unscreened build.

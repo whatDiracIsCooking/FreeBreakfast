@@ -14,7 +14,7 @@
 
 use std::ops::Range;
 
-use fb_basis::{BasisSet, SolidHarmonics};
+use fb_basis::BasisSet;
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceBuf, DeviceTenant, Layout, Lease, PinnedTenant, Span};
 use fb_core_gpu::device::{Pending, part, part_mut};
@@ -28,6 +28,7 @@ use fb_integrals_sys::{
 use super::pidx;
 use super::rows::{GpuRows, rectangle};
 use crate::df_eri::{EriDims, GpuState, Regions, for_each_pair, rotate};
+pub(super) use crate::records::spherical_factors;
 use crate::records::{BraRecords, RecordsLayout, class_of};
 
 /// The fields of one shell pair, and of one task: its two pair indices
@@ -165,42 +166,6 @@ fn layout_at(r: &Regions, at: usize) -> Layout {
         let _ = l.span::<u8>(b);
     }
     l
-}
-
-/// The factor carrying a pair's Cartesian bound to its spherical
-/// functions, for each of `d`'s classes `(la, lb)`: the largest absolute
-/// row sum of `la`'s harmonics' coefficients over its Cartesians, times
-/// the largest absolute coefficient of `lb`'s.
-///
-/// A record's bound is `max_{i ∈ a} Σ_{k ∈ b} Σ_p |s E^{ik}_p| I_p`, the
-/// max over the bra shell's Cartesians `χ_i` of a sum over the ket's
-/// `χ_k` ([`fb_integrals_sys::record_bound`]), and the product of
-/// spherical functions `φ_m = Σ_i c_{mi} χ_i`, `ψ_n = Σ_k d_{nk} χ_k` is
-/// `Σ_{ik} c_{mi} d_{nk} χ_i χ_k`, so by the triangle inequality its
-/// Coulomb norm is at most `Σ_i |c_{mi}| · max_k |d_{nk}|` times the
-/// record's bound, summed over the pair's records: the pair's bound times
-/// this factor is at least `sqrt((φψ|φψ))`, and by the Cauchy-Schwarz
-/// inequality of the Coulomb metric `|(mn|ls)| <= Q_mn Q_ls` for the
-/// spherical functions the slabs hold. The coefficients are
-/// [`SolidHarmonics`]', the tree's Cartesian normalization folded in, as
-/// the kernels transform. 1 through p; above 1 from d.
-pub(super) fn spherical_factors(d: &EriDims) -> Vec<f64> {
-    let h = |l: i32| SolidHarmonics::new(l);
-    let row_sum = |l: i32| {
-        let h = h(l);
-        (0..h.nsph())
-            .map(|m| h.column(m).iter().map(|t| t.c.abs()).sum::<f64>())
-            .fold(0.0, f64::max)
-    };
-    let largest = |l: i32| {
-        let h = h(l);
-        (0..h.nsph())
-            .flat_map(|m| h.column(m).iter().map(|t| t.c.abs()))
-            .fold(0.0, f64::max)
-    };
-    (d.classes.iter())
-        .map(|c| row_sum(c.la) * largest(c.lb))
-        .collect()
 }
 
 /// One slab's part of one GPU's build: its passes, its resident rows on

@@ -676,14 +676,17 @@ impl EriManager {
     ///
     /// At a positive `[eri] schwarz_threshold`, each class's records' dressed
     /// Schwarz bounds are formed on the GPU ([`record_bound`]), read on the
-    /// host once, before the first batch, and summed per shell pair. A pair
-    /// whose sum is under the threshold has no cells: the ring buffer its
-    /// batch is written into is zeroed first, and its columns of B are zero
-    /// ([`EriManager::dropped_pairs`] counts them). The sum is at least
-    /// `sqrt((mn|mn))` for every Cartesian `m`, `n` of the pair, and the fit is
-    /// a projection, `Σ_Q B_Q,mn² <= (mn|mn)`, so a dropped column is that
-    /// small. B and the ring stay at the unscreened bound `dims` gives, so the
-    /// budget does not depend on the threshold, and 0 is the unscreened build.
+    /// host once, before the first batch, and summed per shell pair. The
+    /// sum is at least `sqrt((mn|mn))` for every Cartesian `m`, `n` of the
+    /// pair, and carried to the spherical functions by its class's factor
+    /// (`records.rs`, `spherical_factor`: 1 through p, above 1 from d) for
+    /// every spherical one. A pair whose carried sum is under the threshold
+    /// has no cells: the ring buffer its batch is written into is zeroed
+    /// first, and its columns of B are zero ([`EriManager::dropped_pairs`]
+    /// counts them). The fit is a projection, `Σ_Q B_Q,mn² <= (mn|mn)`, so
+    /// a dropped column's 2-norm is under the threshold. B and the ring
+    /// stay at the unscreened bound `dims` gives, so the budget does not
+    /// depend on the threshold, and 0 is the unscreened build.
     ///
     /// # The build's ring
     ///
@@ -1086,11 +1089,12 @@ impl EriManager {
     }
 
     /// The dropped pairs' columns of B, bounded: each pair's screen bound,
-    /// at least `sqrt((mn|mn))` of each of its functions, times its
-    /// spherical columns, summed over the pairs [`Self::dropped_pairs`]
-    /// counts. A fitted column's 2-norm is at most its `sqrt((mn|mn))`, so
-    /// this is at least the zeroed columns' 2-norms summed: a measurement,
-    /// 0 when nothing is dropped.
+    /// carried to the spherical functions and so at least `sqrt((mn|mn))`
+    /// of each of its spherical functions, times its spherical columns,
+    /// summed over the pairs [`Self::dropped_pairs`] counts. A fitted
+    /// column's 2-norm is at most its `sqrt((mn|mn))`, so this is at least
+    /// the zeroed columns' 2-norms summed: a measurement, 0 when nothing is
+    /// dropped.
     #[must_use]
     pub fn dropped_bound(&self) -> f64 {
         self.dropped.1
