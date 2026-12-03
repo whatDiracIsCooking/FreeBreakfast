@@ -263,8 +263,8 @@ orbital set is resolved by name from the compiled-in table, which `cargo run`
 rebuilds after a change to `data/basis/`. Nothing in `data/` is derived from these
 files, so unlike `data/basis/` there is no `data/sad/` to regenerate; but
 `tools/emit/gradient_reference.py` fits over cc-pVDZ-acCD-6-6 (and
-`tools/emit/df_reference.py`'s `density_fitting/` and
-`df_hessian_reference.py`, the C++ tree's fixtures), so re-run it too.
+`tools/emit/df_reference.py`'s `density_fitting/`, the C++ tree's
+fixture), so re-run it too.
 
 ## Adding a set
 

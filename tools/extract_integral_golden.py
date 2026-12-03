@@ -6,8 +6,9 @@ fixtures/, provenance in each file). This takes what cpp-final:test/gtest needs 
 of them -- the basis as Cartesian shells over unnormalised primitives (the
 fixture's `converted` block, which is the convention free_breakfast's Shell and
 the generated kernels use), the nuclei, and per integral family its arrays --
-and writes one file per molecule and family under cpp-final:test/gtest/data/, so the
-tests read a small file of their own and PySCF is needed by neither:
+and writes one file per molecule and family under DIR, standing for
+cpp-final:test/gtest/data/, so the tests read a small file of their own and
+PySCF is needed by neither:
 
 - one_electron/: libcint's `int1e_ovlp`, `int1e_kin` and `int1e_nuc`, and
   PySCF's `hcore`;
@@ -33,13 +34,14 @@ tests read a small file of their own and PySCF is needed by neither:
   (PySCF `gto.intor_cross`), with both bases: the row fixture's shells and
   the cross fixture's own as the columns.
 
-    tools/extract_integral_golden.py
+    tools/extract_integral_golden.py --out DIR
 
 Re-run it after bumping deps/FelizJueves. Standard library only.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import subprocess
 import sys
@@ -48,7 +50,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 FJ = ROOT / "deps/FelizJueves"
 SOURCE = FJ / "test/oracle/fixtures"
-OUT = ROOT / "test/gtest/data"
 
 # The molecules, each the golden files' stem and its fixtures' prefix.
 # h2o_sto3g puts O's p shell before the H s shells (the la > lb swap);
@@ -57,7 +58,7 @@ OUT = ROOT / "test/gtest/data"
 # density-decay factor drops below max|D| there. co_ccpvtz reaches f on both
 # atoms, its bond off every axis; its one-electron arrays are in pieces.
 MOLECULES = ("h2o_sto3g", "h2o_ccpvdz", "h10_chain_ccpvdz", "co_ccpvtz")
-# Per family, its directory under OUT, the fixture suffix it reads, and the
+# Per family, its directory under --out, the fixture suffix it reads, and the
 # fixture arrays it keeps: libcint's S, T and V (point nuclei) and PySCF's
 # hcore = T + V; the AO density with libcint's J of it; and the same density
 # with libcint's K of it.
@@ -248,9 +249,18 @@ def extract(
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the goldens go under it where the C++ tree kept them",
+    )
+    root = parser.parse_args().out
     commit = felizjueves_commit()
     for family, (suffix, arrays) in FAMILIES.items():
-        out = OUT / family
+        out = root / family
         out.mkdir(parents=True, exist_ok=True)
         for stem in MOLECULES:
             pieces = []
@@ -264,13 +274,13 @@ def main() -> int:
             doc = extract(fixture, source, commit, family, arrays, pieces)
             path = out / f"{stem}.json"
             path.write_text(json.dumps(doc, indent=1) + "\n")
-            print(path.relative_to(ROOT))
-    out = OUT / "overlap_mixed"
+            print(path)
+    out = root / "overlap_mixed"
     out.mkdir(parents=True, exist_ok=True)
     for stem in CROSS_FIXTURES:
         path = out / f"{stem}.json"
         path.write_text(json.dumps(extract_cross(stem, commit), indent=1) + "\n")
-        print(path.relative_to(ROOT))
+        print(path)
     return 0
 
 

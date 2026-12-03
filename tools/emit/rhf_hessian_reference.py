@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
-"""The DF-RHF Hessian's shared pieces for `tools/emit`'s PySCF reference
-scripts, which import them: the cases' geometries (`FORMALDEHYDE_SKEW`,
-`CASES`), the CPHF's tolerance and PySCF's Krylov `lindep` lowered so the
-tolerance decides (`CPHF_TOLERANCE`, `KRYLOV_LINDEP`), PySCF's Hessian
-flattened (`flat`), and `solve_mo1`'s mo1 and mo_e1 with each column solved
-alone (`column_mo1`): PySCF's `solve_mo1` gives a block of right-hand sides
-to one Krylov solve, whose Gram-Schmidt stalls near 1e-7 in the residual,
-so each column is solved alone here through the same `scf.cphf.solve` and
+"""The DF-RHF Hessian's shared pieces, which the C++ tree's PySCF reference
+scripts imported: the cases' geometries (`FORMALDEHYDE_SKEW`, `CASES`), the CPHF's
+tolerance and PySCF's Krylov `lindep` lowered so the tolerance decides
+(`CPHF_TOLERANCE`, `KRYLOV_LINDEP`), PySCF's Hessian flattened (`flat`),
+and `solve_mo1`'s mo1 and mo_e1 with each column solved alone
+(`column_mo1`): PySCF's `solve_mo1` gives a block of right-hand sides to
+one Krylov solve, whose Gram-Schmidt stalls near 1e-7 in the residual, so
+each column is solved alone here through the same `scf.cphf.solve` and
 response function, to 1e-12.
 
-It writes nothing. The Hessian's reference, PySCF's `df.hessian.rhf`
-whole and by term, is `steps/tests/data/hessian_reference.py`'s
-(`hessian.json`); its response part and CPHF solutions are
-`steps/tests/data/hessian_response_reference.py`'s; water's frequencies at
-its DF-RHF minimum are `steps/tests/data/frequencies_reference.py`'s.
+It writes nothing, and nothing on main imports it: the scripts that did
+are at `cpp-final:tools/emit/` (`dipole_derivative_reference.py` the last).
+It is kept as the home of `FORMALDEHYDE_SKEW`, which the workspace's
+Hessian generators under `steps/tests/data/` (`hessian_reference.py`,
+`hessian_response_reference.py`, `df_hessian_reference.py`,
+`jk_derivative_reference.py`) cite as the skew formaldehyde they carry.
+The Hessian's reference, PySCF's `df.hessian.rhf` whole and by term, is
+`steps/tests/data/hessian_reference.py`'s (`hessian.json`); its response
+part and CPHF solutions are `steps/tests/data/hessian_response_reference.py`'s;
+water's frequencies at its DF-RHF minimum are
+`steps/tests/data/frequencies_reference.py`'s.
 """
 
 from __future__ import annotations
@@ -63,8 +69,9 @@ CASES = [
 CPHF_TOLERANCE = 1e-12
 # PySCF's Krylov solver stops once a new direction's squared norm is under
 # `lindep`, 1e-13 by default, whatever `tol` asks: on the water that leaves
-# mo1 with a residual of 7e-7. Lowered so `tol` decides, for every CPHF this
-# tool and those that import it run.
+# mo1 with a residual of 7e-7. Lowered so `tol` decides, for every CPHF run
+# with `lib.krylov` patched to it (as steps/tests/data/hessian_response_reference.py
+# patches its own copy).
 KRYLOV_LINDEP = 1e-30
 
 
