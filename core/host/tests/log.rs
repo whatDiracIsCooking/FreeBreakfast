@@ -24,10 +24,6 @@ fn line_of(needle: &str) -> u32 {
 }
 
 #[test]
-#[cfg_attr(
-    miri,
-    ignore = "miri: installs the logger, whose exit flush is registered by atexit, a foreign call Miri cannot make"
-)]
 fn levels_format_counter_and_file_sink() {
     let dir = std::env::temp_dir().join(format!("fb-core-sinks-{}", std::process::id()));
     let path = dir.join("nested/run.log");
