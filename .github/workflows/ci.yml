@@ -1,10 +1,14 @@
-# The server-side gate. The pre-push hook (devtools/test.py push) is the
-# same idea run locally and is bypassable with --no-verify; this is not.
+# The server-side gate: the one enforcing home of every check that needs no
+# GPU (docs/testing.md "Gates"). Lint and cargo-lint, tiers 1 to 3 of the
+# workspace (`link-free`), and the fast pytest tier run here and nowhere else
+# as a gate; the commit hook's ruff, format and cargo fmt checks are mirrors
+# of `lint`, kept for the round trip they save. The pre-push hook
+# (devtools/test.py push) is tier 4 alone, the one gate on a card.
 #
-# It runs the FAST tier only, for the same reason the push gate does: a
-# per-commit job that takes hours is one people learn to ignore. The expensive
-# tier belongs in the scheduled job below -- and on a self-hosted runner if it
-# needs a GPU or more RAM than a hosted runner has.
+# It runs the FAST tier only: a per-commit job that takes hours is one people
+# learn to ignore. The expensive tier belongs in the scheduled job below --
+# and on a self-hosted runner if it needs a GPU or more RAM than a hosted
+# runner has.
 #
 # ---------------------------------------------------------------------------
 # WHAT THIS FILE DOES NOT COVER, AND WHY
@@ -12,9 +16,10 @@
 # Nothing here builds the CMake project or runs a device test: that needs
 # clang-23 with libc++'s module manifest, CMake 4.2, Ninja, the CUDA toolkit
 # or ROCm, and a card, which is what docker/Dockerfile.* and a GPU box
-# provide. `cargo-lint` below covers the link-free crates' fmt and clippy;
-# tier 4, the crates that link, is `devtools/test.py pr` before the PR, and
-# it is a human gate. Know that rather than discover it.
+# provide. `cargo-lint` and `link-free` below cover the link-free crates;
+# tier 4, the crates that link, is the push gate on the pusher's card, and
+# it is a local gate (--no-verify passes it). Know that rather than discover
+# it.
 #
 # The C++ tree is not built or tested here, or anywhere on main: it lives on
 # at the `cpp-final` tag, whose own CI file and test.py cover it.
@@ -40,8 +45,8 @@ concurrency:
 permissions:
   contents: read
 
-# `lint`, `test (3.11)` and `test (3.13)` are REQUIRED checks in the `main`
-# ruleset (Settings -> Rules), which is what GitHub's native auto-merge waits on
+# `lint`, `link-free`, `test (3.11)` and `test (3.13)` are REQUIRED checks in
+# the `main` ruleset (Settings -> Rules), which is what GitHub's native auto-merge waits on
 # (`gh pr merge --auto`). A required check is matched by name: renaming a job or
 # changing the python matrix means editing the ruleset in the same breath, or
 # every PR blocks on a check that never reports.
@@ -110,6 +115,29 @@ jobs:
       - name: cargo-lint
         run: devtools/test.py cargo-lint
 
+  link-free:
+    # Tiers 1 to 3 (docs/testing.md "What runs when"): `cargo test` in debug,
+    # so every contract is on, then `cargo doc -D warnings`, over the members
+    # that build without the wwr library (devtools/test.py link-free finds
+    # them), with FREE_BREAKFAST_FAST_TESTS set as the push gate sets it. No
+    # CMake step and no card. The toolchain is lint's, and the same
+    # RUST_VERSION rule holds.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+      - name: tiers 1 to 3
+        run: devtools/test.py link-free
+      # The gate prints each binary's counts and a failure's tail; the whole
+      # log, a failing case's output in full, is here.
+      - name: the full log
+        if: failure()
+        run: cat target/link-free.log
+
   test:
     runs-on: ubuntu-latest
     strategy:
@@ -122,6 +150,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          # The whole history, so origin/main and the merge base are here:
+          # test_coverage_floor.py's ratchet compares the floors file with
+          # its last version, and this job is that check's one home
+          # (docs/testing.md "Coverage"). A one-commit clone skips it.
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true

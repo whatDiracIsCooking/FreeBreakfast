@@ -2,7 +2,7 @@
 # formatters. There is no Python package here -- the code is the Rust workspace's -- so this
 # file declares no [build-system] and nothing is installable. Its two halves
 # must stay in sync with devtools/config.sh: `testpaths` and the `slow` marker
-# are what FAST_TEST_ARGS, PREPUSH_PATHS and `test.py nightly` assume exist.
+# are what FAST_TEST_ARGS, CI's `test` job and `test.py nightly` assume exist.
 #
 # bootstrap.sh rewrites `name` below along with every other free-breakfast
 # placeholder, and then runs `uv lock` -- the lock records the project name too.

@@ -2,8 +2,7 @@
 """The test gates, one subcommand per gate (docs/testing.md "Gates").
 
   devtools/test.py push [--preset NAME] [-j N] [--dry-run]
-  devtools/test.py pr   [--preset NAME] [--all] [--only python|cargo] [-j N]
-                        [--report DIR]
+  devtools/test.py pr   [--preset NAME] [--all] [-j N] [--report DIR]
   devtools/test.py nightly [--rev REF] [--preset NAME] [-j N] [--report DIR]
                         [--issue-title TITLE] [--dry-run]
   devtools/test.py weekly [--rev REF] [--preset NAME] [-j N] [--report DIR]
@@ -11,61 +10,57 @@
   devtools/test.py coverage [--preset NAME] [--crate NAME]... [-j N]
                         [--report DIR]
   devtools/test.py slow-cases [--bar SECONDS]
-  devtools/test.py cargo-lint
+  devtools/test.py link-free
+  devtools/test.py cargo-lint [--fmt-only]
 
 The gates test the Rust workspace and the Python tooling. The C++ tree is no longer
 tested from here: it lives on at the `cpp-final` tag, whose own test.py
 builds and tests it (README.md, "Building the C++ tree").
 
-push: what `git push` runs, by pre-commit's pre-push stage. It reads the
-  pushed range (PRE_COMMIT_FROM_REF...PRE_COMMIT_TO_REF, which pre-commit
-  exports; by hand, origin/main...HEAD) and runs the Python half when a .py
-  changed, and the cargo half when a workspace path did (WORKSPACE_PATHS:
-  a member's module directory, Cargo.*, the CMake project, the kernel
-  sources, docs/, data/ and the rest; and then not the Python half for
-  it). It names the first path that fired the cargo half. Python: the
-  fast pytest set (FAST_TEST_ARGS over PREPUSH_PATHS).
-  --dry-run prints the changed files, which halves would run, and the
-  crates the cargo half's tier 4 would test.
-  Cargo: tiers 1 to 3 of the Rust rebuild, `cargo test` in debug over the
-  workspace members that build without any native library (found from
-  `cargo tree`, not named), then `cargo doc` with warnings denied over the
-  same members, in target/link-free; it prints each test binary's
-  counts.
-  It needs no card and skips itself, exit 0, where cargo is absent. Then
-  tier 4, once those pass: the root CMake project built for the preset's
-  backend (build-<backend>), then over the crates the diff affects
-  that link the library (each changed file's crate and its reverse
-  dependents, from `cargo metadata`; a lint-config change affects them all),
-  in target/<backend>: `cargo clippy --all-targets -D warnings`, the
-  one gate of the workspace lints on those crates, then `cargo doc
-  --no-deps` with warnings denied, the one gate of their rustdoc, and, once
-  both pass, under that card's lock every test, one test thread. A device case is
+Each check has one enforcing home (docs/testing.md, "Gates"): CI runs
+everything that needs no card (lint, cargo-lint, `link-free` and pytest),
+and `push` is the one gate on a card.
+
+push: what `git push` runs, by pre-commit's pre-push stage: tier 4 alone.
+  It reads the pushed range (PRE_COMMIT_FROM_REF...PRE_COMMIT_TO_REF, which
+  pre-commit exports; by hand, origin/main...HEAD) and runs tier 4 when a
+  workspace path changed (CARGO_FILES: a member's module directory,
+  Cargo.*, the CMake project, the kernel sources, docs/, data/ and the
+  rest), naming the first path that fired it; any other push runs nothing.
+  --dry-run prints the changed files, whether tier 4 would run, and the
+  crates it would test.
+  Tier 4: the root CMake project built for the preset's backend
+  (build-<backend>), then over the crates the diff affects that link the
+  library (each changed file's crate and its reverse dependents, from
+  `cargo metadata`; a lint-config change affects them all), in
+  target/<backend>: `cargo clippy --all-targets -D warnings`, the one gate
+  of the workspace lints on those crates, then `cargo doc --no-deps` with
+  warnings denied, the one gate of their rustdoc, and, once both pass,
+  under that card's lock every test, one test thread. A device case is
   `#[ignore = "tier 4: needs a GPU"]`: it runs (--include-ignored) only when
   wwr sees a device; a case that needs a second one is `#[ignore = "tier 5:
   needs two GPUs"]` on a `tier5_` function, and runs only when wwr sees
   two. Every case that did not run is printed in one list with its reason.
-  Every cargo call but `cargo fmt` passes --locked: a manifest change that
-  did not update Cargo.lock fails the gate.
+  It skips itself, exit 0, where cargo or cmake is absent. Every cargo call
+  but `cargo fmt` passes --locked: a manifest change that did not update
+  Cargo.lock fails the gate.
 
-pr: the gate before opening a PR (milestone run requires it). The cargo
-  half when origin/main...HEAD touches a workspace path (or cannot be read), its tier 4
-  on the preset's card; then the fast pytest set. Logged to
-  <report>/pr-<stamp>-<rev>-<preset>.log, and its result line appended to
-  <report>/summary.log.
+pr: a hand tool, no gate: push's tier 4 over origin/main...HEAD and the
+  uncommitted tree, for a check before the commit. Nothing requires it.
+  Runs nothing when no workspace path changed (--all: every crate's tier 4
+  whatever changed). Logged to <report>/pr-<stamp>-<rev>-<preset>.log, and
+  its result line appended to <report>/summary.log.
     --preset NAME  the card tier 4 runs on: a GPU_HIP_PRESETS name (hip) is
                    the HIP card, any other (default) the CUDA one
                    (default: CMAKE_PRESET, `auto`, the least-loaded live card)
     --all          tier 4 over every crate that links, not only the affected
-    --only HALF    run only the python or the cargo half (--only cargo runs
-                   the cargo half whatever the diff touches)
     -j N           compile jobs (default: BUILD_JOBS)
     --report DIR   log directory (default: SLOW_TIER_REPORTS)
 
 nightly: what the timer runs (docs/testing.md "The nightly"). Fetch origin,
   check REF (default origin/main) out clean in NIGHTLY_WORKTREE, and run that
-  checkout's own test.py there: the whole pytest suite, then the cargo half
-  as `pr --only cargo --all` runs it but with the slow cases (no
+  checkout's own test.py there: the whole pytest suite, then the cargo half,
+  `link-free`'s tiers 1 to 3 and `pr --all`'s tier 4, with the slow cases (no
   FREE_BREAKFAST_FAST_TESTS; tier 4 under the card lock), and a `nightly`
   record appended to `metrics`; then the coverage run (below), its table
   held to devtools/coverage_floor.toml's floors (a number under its floor
@@ -143,14 +138,21 @@ slow-cases: the slow-case check (docs/testing.md "Slow cases") over this
   1.5 s, that the list does not name as its family's representative. Exit
   1 when it names any, 2 when no record carries case times.
 
-cargo-lint: what the commit hook runs for a commit touching the workspace,
-  and CI's lint job: `cargo fmt --check`, and `cargo clippy --all-targets
-  -D warnings` over the link-free members. Reads no config.sh.
-  The members that link are linted by tier 4 of push and pr instead.
-  Its clippy passes --locked, as the gates' cargo calls do.
+link-free: CI's `link-free` job, tiers 1 to 3: `cargo test` in debug over
+  the workspace members that build without any native library (found from
+  `cargo tree`, not named), then `cargo doc` with warnings denied over the
+  same members, in target/link-free; it prints each test binary's counts,
+  and logs to target/link-free.log. Needs no card. Reads no config.sh.
+  Skips, exit 0, where cargo is absent, but fails under CI (CI set).
 
-push and pr run with FREE_BREAKFAST_FAST_TESTS=1, so every slow cargo case
-returns at once; nightly is the unskipped run. Every setting is read from
+cargo-lint: CI's lint job: `cargo fmt --check`, and `cargo clippy
+  --all-targets -D warnings` over the link-free members. Reads no
+  config.sh. The members that link are linted by push's tier 4 instead.
+  Its clippy passes --locked, as the gates' cargo calls do. --fmt-only:
+  `cargo fmt --check` alone, the commit hook's seconds-long mirror.
+
+push, pr and link-free run with FREE_BREAKFAST_FAST_TESTS=1, so every slow
+cargo case returns at once; nightly is the unskipped run. Every setting is read from
 devtools/config.sh, and an environment variable still overrides it.
 
 Standard library only: this is the push hook on the host and in the container,
@@ -191,8 +193,6 @@ CONFIG_VARS = (
     "GPU_LOCK_PATH",
     "GPU_FOREIGN_VRAM_PCT",
     "GPU_POLL_SECONDS",
-    "FAST_TEST_ARGS",
-    "PREPUSH_PATHS",
     "SLOW_TIER_REPORTS",
     "METRICS_WORKTREE",
     "METRICS_HOST",
@@ -204,21 +204,18 @@ CONFIG_VARS = (
     "PRIMARY_ROOT",
 )
 
-# What fires each half of the push gate. A submodule bump changes no path
+# What fires the push gate's tier 4. A submodule bump changes no path
 # under these patterns, and its own hooks are its repository's business; the
 # exclude is .pre-commit-config.yaml's.
-PY_FILES = re.compile(r"\.py$")
 EXCLUDED = re.compile(r"^(vendor/|third_party/|deps/WarpWraps/|deps/FelizJueves/)")
 # The workspace and its CMake project are the repository root's, so what
-# fires the cargo half is a list of the root's paths: each member's module
+# fires tier 4 is a list of the root's paths: each member's module
 # directory (its first path component, which holds its kernels and its -sys
 # crate too; a member under tools/, beside the Python tools, its own
 # directory), and the workspace's files beside them, its docs, examples,
-# shared test data (tests/data/, not tests/pytest/ beside it, which is the
-# Python half's) and the compiled-in data/ among them. Such a path fires
-# the cargo half and nothing else, whatever it is -- Rust, a .cu, the CMake
-# project, docs, docs/md2html.py (docs.yml runs it): none of it is Python
-# the tree tests.
+# shared test data (tests/data/, not tests/pytest/ beside it, which is
+# CI's pytest's) and the compiled-in data/ among them, whatever it is --
+# Rust, a .cu, the CMake project, docs, docs/md2html.py (docs.yml runs it).
 WORKSPACE_FILES = (
     "Cargo.toml",
     "Cargo.lock",
@@ -239,7 +236,7 @@ WORKSPACE_FILES = (
 
 
 def workspace_dirs(manifest: Path) -> tuple[str, ...]:
-    """The members' directories the cargo half owns, from the workspace
+    """The members' directories that fire tier 4, from the workspace
     manifest's `members`: each one's first path component, or the member's
     own directory under tools/. Empty when the manifest cannot be read."""
     try:
@@ -262,8 +259,8 @@ WORKSPACE_PATHS = re.compile(
         for p in WORKSPACE_FILES + workspace_dirs(REPO_ROOT / "Cargo.toml")
     )
 )
-# devtools/rust-bindings.py fires it too, beside the Python half: fb-device-check
-# runs it and compares the committed bindings.
+# devtools/rust-bindings.py fires it too: fb-device-check runs it and
+# compares the committed bindings.
 CARGO_FILES = re.compile(WORKSPACE_PATHS.pattern + r"|^devtools/rust-bindings\.py$")
 # The cargo half's and cargo-lint's target directory. Only link-free crates
 # are built in it, so no build.rs bakes a library's path into an rpath, and a
@@ -502,18 +499,11 @@ def full_env() -> dict[str, str]:
     return env
 
 
-def python_half(
-    tag: str,
-    cfg: dict[str, str],
-    log: Path | None,
-    junit: Path | None = None,
-    select: list[str] | None = None,
-) -> int:
-    """The fast pytest set: FAST_TEST_ARGS over PREPUSH_PATHS, JOBS workers,
-    -rs so the skips are listed, and no .pytest_cache written. With `junit`,
-    a JUnit report there too (xunit1, which names each case's file). With
-    `select`, those arguments choose the cases instead ([] is the whole
-    suite, the nightly's)."""
+def python_half(tag: str, cfg: dict[str, str], log: Path, junit: Path) -> int:
+    """The nightly's pytest: the whole suite, JOBS workers, -rs so the skips
+    are listed, no .pytest_cache written, and a JUnit report at `junit`
+    (xunit1, which names each case's file). The fast set is CI's `test`
+    job's, and no local gate runs it."""
     pytest = find_pytest(cfg)
     if pytest is None:
         say(f"{tag}: no pytest found in {cfg['VENV_PATHS']} or on PATH", err=True)
@@ -527,14 +517,7 @@ def python_half(
     if cfg["JOBS"]:
         cmd += ["-n", cfg["JOBS"]]
     cmd += ["-q", "-rs", "-p", "no:cacheprovider"]
-    if junit is not None:
-        cmd += [f"--junitxml={junit}", "-o", "junit_family=xunit1"]
-    if select is None:
-        select = shlex.split(cfg["FAST_TEST_ARGS"]) + shlex.split(cfg["PREPUSH_PATHS"])
-    cmd += select
-    if log is None:
-        say(f"--- pytest: {' '.join(cmd)} ---")
-        return subprocess.run(cmd, cwd=REPO_ROOT, check=False).returncode
+    cmd += [f"--junitxml={junit}", "-o", "junit_family=xunit1"]
     return run_phase("pytest", cmd, log)
 
 
@@ -659,13 +642,13 @@ def cargo_half(
     cases: list[dict] | None = None,
     peaks: Peaks | None = None,
 ) -> int:
-    """The cargo half of the gates, tiers 1 to 3 (docs/testing.md, "What
-    runs when"): `cargo test` over link_free_crates, in debug so every
-    contract is on, then `cargo doc` with warnings denied over the same
-    crates, as cargo-lint's clippy lints them. Needs neither
-    card nor library, so it never takes the card lock; skips, exit 0, where
-    cargo is absent. Every line
-    goes to `log`; the test counts, one line per binary that ran a case, to
+    """Tiers 1 to 3 (docs/testing.md, "What runs when"), CI's `link-free`
+    job and the first half of the nightly's and coverage's cargo runs:
+    `cargo test` over link_free_crates, in debug so every contract is on,
+    then `cargo doc` with warnings denied over the same crates, as
+    cargo-lint's clippy lints them. Needs neither card nor library, so it
+    never takes the card lock; skips, exit 0, where cargo is absent. Every
+    line goes to `log`; the test counts, one line per binary that ran a case, to
     stdout too. `fast` sets FREE_BREAKFAST_FAST_TESTS, so the slow cases
     return at once (docs/testing.md, "Slow cases"); the nightly clears
     it. With `counts`, the [passed, failed, ignored] totals are added to it;
@@ -999,7 +982,7 @@ def cargo_tier4(
     skips: list[str] | None = None,
     peaks: Peaks | None = None,
 ) -> int:
-    """Tier 4 of the cargo half (docs/testing.md, "What runs when"):
+    """Tier 4, the push gate (docs/testing.md, "What runs when"):
     every test of the affected crates (affected_crates) that link the
     library, device cases included, in debug, one test thread, on the card
     `preset`'s backend names, held whole. Builds the root CMake project
@@ -1007,7 +990,7 @@ def cargo_tier4(
     target/<backend>. Before the tests, and before the card is taken,
     `cargo clippy --all-targets -D warnings` and then `cargo doc --no-deps`
     under RUSTDOCFLAGS=-D warnings over the same crates in the same target
-    directory: cargo-lint and the tiers-1-to-3 `cargo doc` reach only the
+    directory: cargo-lint and link-free's `cargo doc` reach only the
     link-free crates, so these are the one gate of the workspace lints and
     of the rustdoc lints (a broken intra-doc link) on the crates that link.
     A failure of either fails tier 4 and runs no test. A device case runs only
@@ -1015,12 +998,17 @@ def cargo_tier4(
     ignored, and every ignored case is printed in one list with its
     reason. A tier-5 case (TIER5_PREFIX) runs only when wwr sees two
     devices; with one it is skipped by name and listed in that list.
-    Skips, exit 0, where cmake is absent: the libraries cannot be built.
+    Skips, exit 0, where cargo is absent, or cmake: the libraries cannot
+    be built.
     `fast`, `counts` and `cases` as cargo_half's; with `skips`, every
     case the test run reported ignored is appended to it (cargo_skips);
     with `peaks`, the test run is under its runner, as cargo_half's, and
     the cards are sampled while it runs (tier4_tests)."""
     backend = backend_of_preset(preset, cfg)
+    if shutil.which("cargo") is None:
+        say(f"{tag}: cargo not found -- the Rust toolchain lives in the container")
+        say(f"{tag}: skipping tier 4")
+        return 0
     if why := toolchain_unavailable():
         say(f"{tag}: {why}")
         say(f"{tag}: skipping tier 4 of the cargo half (no library to link)")
@@ -1327,13 +1315,19 @@ def build_library(
     return 0
 
 
-def cmd_cargo_lint() -> int:
-    """The commit hook's and CI's Rust lint: `cargo fmt --check` over the
-    workspace, and `cargo clippy --all-targets -D warnings` over the members
-    that build without the library (link_free_crates)."""
+def cmd_cargo_lint(fmt_only: bool = False) -> int:
+    """CI's Rust lint: `cargo fmt --check` over the workspace, and `cargo
+    clippy --all-targets -D warnings` over the members that build without
+    the library (link_free_crates). `fmt_only`: the format check alone, the
+    commit hook's mirror of it, which takes seconds."""
     if shutil.which("cargo") is None:
         say("cargo-lint: cargo not found -- skipped (the toolchain is the container's)")
         return 0
+    fmt = ["cargo", "fmt", "--all", "--check"]
+    if fmt_only:
+        say(f"--- {' '.join(fmt)} ---")
+        proc = subprocess.run(fmt, cwd=REPO_ROOT, env=cargo_env(), check=False)
+        return proc.returncode
     try:
         free = link_free_crates()
     except (CargoError, ValueError, KeyError) as e:
@@ -1343,13 +1337,31 @@ def cmd_cargo_lint() -> int:
     clippy = cargo_cmd("clippy", "--all-targets")
     lint = "-- -D warnings".split()
     rc = 0
-    for cmd in (
-        ["cargo", "fmt", "--all", "--check"],
-        [*clippy, *(a for c in free for a in ("-p", c))] + lint,
-    ):
+    for cmd in (fmt, [*clippy, *(a for c in free for a in ("-p", c))] + lint):
         say(f"--- {' '.join(cmd)} ---")
         proc = subprocess.run(cmd, cwd=REPO_ROOT, env=cargo_env(), check=False)
         rc = rc or proc.returncode
+    return rc
+
+
+# The link-free command's log: beside its target directory, not in
+# SLOW_TIER_REPORTS, since CI reads no config.sh.
+LINK_FREE_LOG = REPO_ROOT / "target" / "link-free.log"
+
+
+def cmd_link_free() -> int:
+    """CI's `link-free` job: tiers 1 to 3 (cargo_half) over the link-free
+    crates, the slow cases returning at once, the full log in LINK_FREE_LOG.
+    Skips where cargo is absent, as cargo_half does, but not under CI (`CI`
+    set, as every CI runner sets it): there a missing toolchain is a
+    failure, never a green job that tested nothing."""
+    if shutil.which("cargo") is None and os.environ.get("CI"):
+        say("link-free: cargo not found under CI -- the job installs none", err=True)
+        return 1
+    LINK_FREE_LOG.parent.mkdir(parents=True, exist_ok=True)
+    LINK_FREE_LOG.write_text("")
+    rc = cargo_half("link-free", "", LINK_FREE_LOG)
+    say(f"test.py link-free {'PASS' if rc == 0 else f'FAIL(rc={rc})'}")
     return rc
 
 
@@ -1368,7 +1380,7 @@ def changed_files(env: dict[str, str], root: Path = REPO_ROOT) -> list[str] | No
     a line saying so (#1502): a hand run before the commit tests the edit. A
     submodule appears as its own path, never the files inside it.
 
-    None means both halves run: pre-commit sets no refs for a push of a whole
+    None means tier 4 runs: pre-commit sets no refs for a push of a whole
     history, and under pre-commit a range git cannot read (a shallow clone
     missing the remote's commit) is reported and tested in full, never
     skipped. By hand, an unreadable range raises DiffError instead, naming
@@ -1408,7 +1420,7 @@ def changed_files(env: dict[str, str], root: Path = REPO_ROOT) -> list[str] | No
     why = proc.stderr.strip().splitlines()[-1:] or ["no output"]
     if hooked:
         say(
-            f"push: cannot diff {old}...{new} ({why[0]}) -- testing both halves",
+            f"push: cannot diff {old}...{new} ({why[0]}) -- testing in full",
             err=True,
         )
         return None
@@ -1440,20 +1452,17 @@ def _dirty_files(root: Path, git_env: dict[str, str]) -> list[str]:
     return sorted(found)
 
 
-def halves(files: list[str] | None) -> tuple[bool, bool]:
-    """(Python, cargo): which halves of the push gate a change fires. A
-    workspace path (WORKSPACE_PATHS) fires the cargo half alone."""
+def tier4_fires(files: list[str] | None) -> bool:
+    """Whether a change fires the push gate's tier 4: a workspace path
+    (CARGO_FILES), or a diff that cannot be read."""
     if files is None:
-        return True, True
-    files = [f for f in files if not EXCLUDED.match(f)]
-    cargo = any(CARGO_FILES.match(f) for f in files)
-    files = [f for f in files if not WORKSPACE_PATHS.match(f)]
-    return any(PY_FILES.search(f) for f in files), cargo
+        return True
+    return any(CARGO_FILES.match(f) for f in files if not EXCLUDED.match(f))
 
 
 def cargo_why(files: list[str] | None) -> str:
-    """Why the cargo half runs for `files`, for the gate's line: the first
-    path that fires it, or the diff git could not read."""
+    """Why tier 4 runs for `files`, for the gate's line: the first path
+    that fires it, or the diff git could not read."""
     if files is None:
         return "the diff cannot be read"
     fired = [f for f in files if not EXCLUDED.match(f) and CARGO_FILES.match(f)]
@@ -1500,16 +1509,13 @@ def cmd_push(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     except DiffError as e:
         say(f"push: {e}", err=True)
         return 2
-    py, cargo = halves(files)
+    fires = tier4_fires(files)
     what = "the whole history" if files is None else f"{len(files)} changed file(s)"
-    say(
-        f"push: {what} -> Python half: {'yes' if py else 'no'},"
-        f" cargo half: {'yes' if cargo else 'no'} ({cargo_why(files)})"
-    )
+    say(f"push: {what} -> tier 4: {'yes' if fires else 'no'} ({cargo_why(files)})")
     if args.dry_run:
         for f in files or []:
             say(f"push:   {f}")
-        if cargo:
+        if fires:
             try:
                 crates = tier4_crates(files)
             except (CargoError, OSError, ValueError, KeyError) as e:
@@ -1517,36 +1523,23 @@ def cmd_push(args: argparse.Namespace, cfg: dict[str, str]) -> int:
             else:
                 say(f"push: tier 4 crate(s): {' '.join(crates) or 'none'}")
         return 0
-    failed = []
     rc = 0
-    preset = (args.preset or cfg["CMAKE_PRESET"]) if cargo else None
-    if preset == "auto":
-        preset = auto_preset()
-    if py:
-        say("push: Python half (fast pytest set) ...")
-        if prc := python_half("push", cfg, None):
-            failed.append("python")
-            rc = rc or prc
-    if cargo:
-        say("push: cargo half (tiers 1 to 3, link-free; then tier 4) ...")
+    preset = None
+    if fires:
+        preset = args.preset or cfg["CMAKE_PRESET"]
+        if preset == "auto":
+            preset = auto_preset()
         report = report_dir_of(cfg["SLOW_TIER_REPORTS"])
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        log = report / f"push-{stamp}-{tree_rev()[0]}-cargo.log"
+        log = report / f"push-{stamp}-{tree_rev()[0]}-tier4.log"
         jobs = args.jobs or cfg["BUILD_JOBS"]
-        crc = cargo_half("push", jobs, log)
-        if crc == 0:
-            crc = cargo_tier4("push", cfg, preset, files, jobs, log)
-        else:
-            say("push: tier 4 not run -- tiers 1 to 3 failed")
-        if crc:
-            failed.append("cargo")
-            rc = rc or crc
+        rc = cargo_tier4("push", cfg, preset, files, jobs, log)
     rev, _ = tree_rev()
-    ran = ",".join(h for h, on in (("python", py), ("cargo", cargo)) if on) or "none"
-    fields = f"rev={rev}  ran={ran}" + (f"  preset={preset}" if preset else "")
+    fields = f"rev={rev}  ran={'tier4' if fires else 'none'}"
+    fields += f"  preset={preset}" if preset else ""
     if rc != 0:
         say(
-            f"test.py push FAIL(rc={rc})  failed={','.join(failed)}  {fields}"
+            f"test.py push FAIL(rc={rc})  failed=tier4  {fields}"
             "  (bypass one push with --no-verify)",
             err=True,
         )
@@ -1611,28 +1604,19 @@ def run_cases(metrics, results: Path) -> list[dict]:
 
 
 def cmd_pr(args: argparse.Namespace, cfg: dict[str, str]) -> int:
+    """push's tier 4 by hand, over origin/main...HEAD and the uncommitted
+    tree; no gate requires it."""
     tag = "pr"
     preset = args.preset or cfg["CMAKE_PRESET"]
     if preset == "auto":
         preset = auto_preset()
     jobs = args.jobs or cfg["BUILD_JOBS"]
-    do_py = args.only in (None, "python")
-    do_cargo = args.only in (None, "cargo")
-    changed: list[list[str] | None] = []
-
-    def pr_files() -> list[str] | None:
-        """changed_files, read once: a diff git cannot read is None, which
-        tests more, not less."""
-        if not changed:
-            try:
-                changed.append(changed_files(dict(os.environ)))
-            except DiffError:
-                changed.append(None)
-        return changed[0]
-
-    if args.only is None:
-        # push's dispatch, over origin/main...HEAD and a dirty tree.
-        do_cargo = halves(pr_files())[1]
+    try:
+        files = changed_files(dict(os.environ))
+    except DiffError:
+        # A diff git cannot read tests more, not less.
+        files = None
+    fires = args.all or tier4_fires(files)
 
     report = report_dir_of(args.report or cfg["SLOW_TIER_REPORTS"])
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -1640,31 +1624,16 @@ def cmd_pr(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     log = report / f"pr-{stamp}-{rev}-{preset}.log"
     say(f"{tag}: {REPO_ROOT} @ {rev}  preset={preset} -> {log}")
     tree_rev_header(tag, log)
-    if args.only is None:
-        say(
-            f"{tag}: cargo half: {'yes' if do_cargo else 'no'}"
-            f" ({cargo_why(pr_files())})",
-            log=log,
-        )
+    why = "--all" if args.all else cargo_why(files)
+    say(f"{tag}: tier 4: {'yes' if fires else 'no'} ({why})", log=log)
 
     rc = 0
-    if do_cargo:
-        crc = cargo_half(tag, jobs, log)
-        if crc == 0:
-            # --all, or a diff git cannot read: every crate's tier 4.
-            files = None if args.all else pr_files()
-            crc = cargo_tier4(tag, cfg, preset, files, jobs, log)
-        else:
-            say(f"{tag}: tier 4 not run -- tiers 1 to 3 failed", log=log)
-        rc = rc or crc
-    if do_py:
-        prc = python_half(tag, cfg, log)
-        rc = rc or prc
+    if fires:
+        # --all, or a diff git cannot read: every crate's tier 4.
+        rc = cargo_tier4(tag, cfg, preset, None if args.all else files, jobs, log)
 
     verdict = "PASS" if rc == 0 else f"FAIL(rc={rc})"
     summary = f"test.py pr {verdict}  rev={rev}  preset={preset}  stamp={stamp}"
-    if args.only:
-        summary += f"  only={args.only}"
     if args.all:
         summary += "  all"
     if diff_hash:
@@ -1899,8 +1868,8 @@ def nightly_cargo(
     log: Path,
     peaks: Peaks | None = None,
 ) -> CargoNight:
-    """The nightly's cargo half: `pr --only cargo --all`'s, tiers 1 to 3 and
-    then every crate's tier 4 on `preset`'s card under its lock, with no
+    """The nightly's cargo half: `link-free`'s tiers 1 to 3 and then `pr
+    --all`'s tier 4, every crate's, on `preset`'s card under its lock, with no
     FREE_BREAKFAST_FAST_TESTS, so the slow cases run, each cargo test
     recorded (cargo_cases), and with `peaks` each under its runner and
     tier 4's cards sampled (Peaks)."""
@@ -1979,7 +1948,7 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     say(f"{tag}: every case, unskipped (no FREE_BREAKFAST_FAST_TESTS)", log=log)
     os.environ.pop("FREE_BREAKFAST_FAST_TESTS", None)
     results.mkdir(parents=True, exist_ok=True)
-    prc = python_half(tag, cfg, log, results / "pytest.xml", select=[])
+    prc = python_half(tag, cfg, log, results / "pytest.xml")
     peaks = Peaks(backend, results / "rss.jsonl", metrics)
     cargo = nightly_cargo(tag, cfg, preset, jobs, log, peaks)
     rc = prc or cargo.rc
@@ -3946,10 +3915,12 @@ def parse(argv: list[str]) -> argparse.Namespace:
     gates = parser.add_subparsers(
         dest="gate",
         required=True,
-        metavar="{push,pr,nightly,weekly,coverage,slow-cases,cargo-lint}",
+        metavar="{push,pr,nightly,weekly,coverage,slow-cases,link-free,cargo-lint}",
     )
-    push = gates.add_parser("push", help="what the pre-push hook runs")
-    pr = gates.add_parser("pr", help="the gate before opening a PR")
+    push = gates.add_parser("push", help="what the pre-push hook runs: tier 4")
+    pr = gates.add_parser(
+        "pr", help="push's tier 4 over the working tree, by hand (no gate)"
+    )
     nightly = gates.add_parser("nightly", help="what the timer runs")
     weekly = gates.add_parser(
         "weekly",
@@ -3969,7 +3940,16 @@ def parse(argv: list[str]) -> argparse.Namespace:
         help="the bar, in seconds (default: metrics.py's SLOW_BAR, 1.5)",
     )
     gates.add_parser(
-        "cargo-lint", help="cargo fmt --check and clippy (the commit hook's, CI's)"
+        "link-free",
+        help="tiers 1 to 3: cargo test and cargo doc over the link-free crates (CI's)",
+    )
+    lint = gates.add_parser(
+        "cargo-lint", help="cargo fmt --check and clippy on the link-free crates (CI's)"
+    )
+    lint.add_argument(
+        "--fmt-only",
+        action="store_true",
+        help="cargo fmt --check alone (the commit hook's mirror)",
     )
     for p in (push, pr):
         p.add_argument(
@@ -3992,7 +3972,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     push.add_argument(
         "--dry-run",
         action="store_true",
-        help="say which halves would run, and run neither",
+        help="say whether tier 4 would run, and over which crates; run nothing",
     )
     for p in (nightly, weekly):
         p.add_argument(
@@ -4005,7 +3985,6 @@ def parse(argv: list[str]) -> argparse.Namespace:
         action="store_true",
         help="tier 4 over every crate that links, not only the affected ones",
     )
-    pr.add_argument("--only", choices=("python", "cargo"), help="run one half")
     pr.add_argument("--report", help="log directory (default: SLOW_TIER_REPORTS)")
     for p in (nightly, weekly):
         p.add_argument(
@@ -4031,13 +4010,16 @@ def main(argv: list[str]) -> int:
     strip_git_env()
     if args.gate == "cargo-lint":
         # No config.sh: CI's lint job runs it with nothing but the toolchain.
-        return cmd_cargo_lint()
+        return cmd_cargo_lint(args.fmt_only)
     os.chdir(REPO_ROOT)
     # No core files: a case that aborts on purpose left `core` in its crate's
     # directory, untracked, on every run (#2342).
     resource.setrlimit(
         resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1])
     )
+    if args.gate == "link-free":
+        # No config.sh either: CI's link-free job.
+        return cmd_link_free()
     cfg = read_config()
     if args.gate == "nightly":
         if args.dry_run:

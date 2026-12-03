@@ -41,7 +41,7 @@ Interactive, and the one to develop in:
 
 ```sh
 devtools/devcontainer.sh rebuild
-devtools/devcontainer.sh shell -c 'devtools/test.py pr' # the cargo half and the fast pytest tier
+devtools/devcontainer.sh shell -c 'devtools/test.py pr' # the push gate's tier 4, over the uncommitted tree
 devtools/devcontainer.sh shell                         # or just live in it
 ```
 
@@ -283,12 +283,12 @@ means nothing else here ([`testing.md`](docs/testing.md), "Selecting GPU
 tiers in cargo"). Run by hand, device cases take `--test-threads=1` as the
 gates pass it: a case may assume it has the card to itself
 ([`testing.md`](docs/testing.md), "Running on a card: the process model").
-The gates run it for the crates a diff affects, on the
-card they hold, and print every case that did not run.
+The push gate runs it for the crates a diff affects, on the
+card it holds, and prints every case that did not run.
 
 Tier 3, everything that needs neither card nor library, builds with no
-CMake step at all. Its crates are not listed by hand: `devtools/test.py pr
---only cargo`, from the repository root, finds them in the graph and runs
+CMake step at all. Its crates are not listed by hand: `devtools/test.py
+link-free`, from the repository root, finds them in the graph and runs
 them (below).
 
 `CMakeLists.txt` is the tree's only CMake project: it configures `deps/WarpWraps` alone (its
@@ -439,20 +439,22 @@ Tests run in parallel, so a capture test must not use global capture mode.
 A global capture forbids other threads' unsafe calls, and on the 3080 it
 made a neighbouring pool's create abort or its destroy segfault.
 
-Both gates run cargo, for a diff that touches the workspace
-(`devtools/test.py`'s `WORKSPACE_PATHS`):
-`devtools/test.py push` and `pr` run tiers 1 to 3, `cargo test` over every
-member whose graph declares no `links` (found from `cargo tree`, so a new
-link-free crate is gated without being named), then `RUSTDOCFLAGS='-D
-warnings' cargo doc --no-deps` over the same members, in `target/link-free`
-([`testing.md`](docs/testing.md), "Gates"). One
-feature set serves: no member links a library only through a default
-feature. A commit touching the workspace runs `devtools/test.py cargo-lint`,
-`cargo fmt --check` and clippy with warnings denied, over the link-free
-members, and so does CI's `lint` job. Tier 4 runs in both
-gates for the crates a diff affects that link (above): `cargo clippy
---all-targets -- -D warnings` over them in `target/<backend>`, the one
-gate of the workspace lints on those crates, then their tests on a card.
+Each tier has one gate ([`testing.md`](docs/testing.md), "Gates"). CI's
+`link-free` job, `devtools/test.py link-free`, runs tiers 1 to 3 on every
+PR: `cargo test` over every member whose graph declares no `links` (found
+from `cargo tree`, so a new link-free crate is gated without being named),
+then `RUSTDOCFLAGS='-D warnings' cargo doc --no-deps` over the same
+members, in `target/link-free`. One feature set serves: no member links a
+library only through a default feature. CI's `lint` job runs
+`devtools/test.py cargo-lint`, `cargo fmt --check` and clippy with
+warnings denied, over the link-free members; a commit touching the
+workspace mirrors its `cargo fmt --check`. Tier 4 is the push gate,
+`devtools/test.py push`, for a push that touches the workspace
+(`devtools/test.py`'s `WORKSPACE_PATHS`), over the crates it affects that
+link (above): `cargo clippy --all-targets -- -D warnings` over them in
+`target/<backend>`, the one gate of the workspace lints on those crates,
+then their rustdoc, then their tests on a card. `devtools/test.py pr` is
+the same tier 4 by hand, over the uncommitted tree; no gate requires it.
 
 Every gate builds with the image's pinned stable toolchain (`RUST_VERSION`).
 The same toolchain carries `cargo llvm-cov` and `cargo mutants` for the
@@ -485,9 +487,10 @@ its device code with it, and the fork is the workspace's alone
 
 The workspace's cargo tests, tiered by what they need (no library, the
 library, a card), and the Python suite under `tests/pytest/`. The gates are
-`devtools/test.py push` (what `git push` runs) and `devtools/test.py pr`
-(the gate before a PR); [`testing.md`](docs/testing.md) is how they select,
-how to read a run, and what the nightly adds.
+CI (lint, tiers 1 to 3 and the fast pytest tier) and `devtools/test.py
+push` (what `git push` runs: tier 4, on a card);
+[`testing.md`](docs/testing.md) is which check lives where, how they
+select, how to read a run, and what the nightly adds.
 
 ```sh
 pytest -m "not slow" -n auto -rs   # the iteration loop
@@ -537,8 +540,8 @@ expressions, the doctor lists. Edit that file, not the scripts. `doctor.sh`
 reports what is degraded, `devcontainer.sh` and `worktree.sh` drive the
 containers and worktrees, and `test.py` is the gates.
 
-Formatting is checked, never applied, by a hook: `devtools/format.sh --check`
-runs at commit and in CI's `lint` job, and `devtools/format.sh` fixes the
+Formatting is checked, never applied: `devtools/format.sh --check`
+runs in CI's `lint` job, and at commit as its mirror, and `devtools/format.sh` fixes the
 drift. Rust is `cargo fmt` and `cargo clippy` (`devtools/test.py cargo-lint`);
 `docs/style.md` is the style of the kernel sources and the Python.
 

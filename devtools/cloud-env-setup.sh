@@ -28,11 +28,10 @@
 #
 # What that buys, for the Rust rebuild (README.md, "Build and test"):
 # tiers 1 to 3 need none of this, only cargo, which this script does NOT
-# install -- the cargo half of the gates skips itself where the session has
+# install -- tier 4 and `link-free` skip themselves where the session has
 # none. Tier 4 builds the workspace's libraries, then runs clippy, rustdoc and the
 # host-only tests of the crates that link; every device case stays ignored
-# and is listed. `devtools/test.py pr --only cargo --preset ci-hip` is the
-# gate for it. The `cuda` preset compiles for `native` and has no pinned
+# and is listed. `devtools/test.py pr --preset ci-hip` runs it by hand. The `cuda` preset compiles for `native` and has no pinned
 # twin, so on CUDA configure it by hand first:
 #
 #   cmake --preset cuda -DCMAKE_CUDA_ARCHITECTURES="$CUDA_ARCH"

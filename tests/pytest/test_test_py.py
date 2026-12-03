@@ -1,6 +1,7 @@
-"""devtools/test.py: argument parsing, push and pr dispatch, the cargo half
-and its tier 4, the nightly's cargo half, config.sh reading and the card
-lock. Nothing here builds or needs a GPU."""
+"""devtools/test.py: argument parsing, push and pr dispatch, tiers 1 to 3
+(CI's link-free job) and tier 4 (the push gate), the nightly's cargo half,
+config.sh reading and the card lock; and which check lives where
+(docs/testing.md, "Gates"). Nothing here builds or needs a GPU."""
 
 from __future__ import annotations
 
@@ -63,7 +64,7 @@ def test_help_runs_under_isolated_python() -> None:
 def test_pr_defaults() -> None:
     args = gates.parse(["pr"])
     assert args.gate == "pr"
-    assert args.preset is None and args.jobs is None and args.only is None
+    assert args.preset is None and args.jobs is None
     assert not args.all and args.report is None
 
 
@@ -82,6 +83,9 @@ def test_push_flags() -> None:
         ["nightly", "--cpp"],
         ["push", "--all"],
         ["pr", "--only", "cpp"],
+        # pr is tier 4 alone (#2507): no half to choose.
+        ["pr", "--only", "cargo"],
+        ["pr", "--only", "python"],
         ["pr", "--fresh"],
         ["pr", "--clean"],
         ["pr", "--no-test"],
@@ -108,16 +112,13 @@ def test_a_gate_is_required() -> None:
         gates.parse([])
 
 
-def test_only_is_checked() -> None:
-    with pytest.raises(SystemExit):
-        gates.parse(["pr", "--only", "rust"])
-    assert gates.parse(["pr", "--only", "cargo"]).only == "cargo"
-
-
-def test_cargo_lint_takes_nothing() -> None:
-    assert gates.parse(["cargo-lint"]).gate == "cargo-lint"
-    with pytest.raises(SystemExit):
-        gates.parse(["cargo-lint", "Cargo.toml"])
+def test_cargo_lint_and_link_free_take_no_files() -> None:
+    assert not gates.parse(["cargo-lint"]).fmt_only
+    assert gates.parse(["cargo-lint", "--fmt-only"]).fmt_only
+    assert gates.parse(["link-free"]).gate == "link-free"
+    for argv in (["cargo-lint", "Cargo.toml"], ["link-free", "Cargo.toml"]):
+        with pytest.raises(SystemExit):
+            gates.parse(argv)
 
 
 # --- push dispatch -----------------------------------------------------------
@@ -126,42 +127,41 @@ def test_cargo_lint_takes_nothing() -> None:
 @pytest.mark.parametrize(
     ("files", "expected"),
     [
-        # One test root, two halves: the Python tests fire the Python half,
-        # the geometries the crates share the cargo half.
-        (["tests/pytest/test_x.py"], (True, False)),
-        (["tests/data/h2o.xyz"], (False, True)),
+        # One test root: the geometries the crates share fire tier 4, the
+        # Python tests nothing (they are CI's).
+        (["tests/pytest/test_x.py"], False),
+        (["tests/data/h2o.xyz"], True),
         # The C++ tree fires nothing: the gates no longer test it.
-        (["src/core/a.cppm", "src/x/k.cu", "cmake/x.cmake"], (False, False)),
-        (["devtools/test.py", "src/a.cpp"], (True, False)),
-        ([".pre-commit-config.yaml", "docker/README.md"], (False, False)),
-        (["docs/testing.md"], (False, True)),
+        (["src/core/a.cppm", "src/x/k.cu", "cmake/x.cmake"], False),
+        (["devtools/test.py", "src/a.cpp"], False),
+        ([".pre-commit-config.yaml", "docker/README.md"], False),
+        (["docs/testing.md"], True),
         # A submodule bump is its gitlink path, which matches nothing; files
         # inside a submodule are its own repository's business.
-        (["deps/WarpWraps"], (False, False)),
-        (["deps/FelizJueves/tools/emit/x.py"], (False, False)),
-        (["experimental/cope_rearrangement/scan.py"], (True, False)),
-        # A workspace path fires the cargo half alone: Rust, its .cu and
-        # the CMake project, its docs, data and its .py (never the Python
-        # half). What is pushed alongside still fires its own half.
-        (["core/host/src/log.rs"], (False, True)),
-        (["recipes/kernels/merge_sort.cu"], (False, True)),
-        (["CMakeLists.txt", "CMakePresets.json"], (False, True)),
-        (["device_headers/a.h", ".cargo/config.toml"], (False, True)),
-        (["README.md", "Cargo.toml"], (False, True)),
-        (["docs/md2html.py"], (False, True)),
-        (["tools/stamps/src/main.rs", "data/sad/STO-3G/1.npy"], (False, True)),
+        (["deps/WarpWraps"], False),
+        (["deps/FelizJueves/tools/emit/x.py"], False),
+        (["experimental/cope_rearrangement/scan.py"], False),
+        # A workspace path fires it, whatever it is: Rust, its .cu and the
+        # CMake project, its docs, data and its .py.
+        (["core/host/src/log.rs"], True),
+        (["recipes/kernels/merge_sort.cu"], True),
+        (["CMakeLists.txt", "CMakePresets.json"], True),
+        (["device_headers/a.h", ".cargo/config.toml"], True),
+        (["README.md", "Cargo.toml"], True),
+        (["docs/md2html.py"], True),
+        (["tools/stamps/src/main.rs", "data/sad/STO-3G/1.npy"], True),
         # tools/ beside tools/stamps is the Python tools'.
-        (["tools/emit/coulomb_kernels.py"], (True, False)),
+        (["tools/emit/coulomb_kernels.py"], False),
         # fb-device-check runs the bindings generator.
-        (["devtools/rust-bindings.py"], (True, True)),
-        (["src/rust.cpp", "devtools/rust.py"], (True, False)),
-        (["experimental/s_overlap/src/lib.rs"], (False, False)),
-        ([], (False, False)),
-        (None, (True, True)),
+        (["devtools/rust-bindings.py"], True),
+        (["src/rust.cpp", "devtools/rust.py"], False),
+        (["experimental/s_overlap/src/lib.rs"], False),
+        ([], False),
+        (None, True),
     ],
 )
-def test_halves(files: list[str] | None, expected: tuple[bool, bool]) -> None:
-    assert gates.halves(files) == expected
+def test_tier4_fires(files: list[str] | None, expected: bool) -> None:
+    assert gates.tier4_fires(files) == expected
 
 
 def test_the_gate_names_what_fired_the_cargo_half() -> None:
@@ -234,10 +234,10 @@ def _range(repo: Path, old: str, new: str) -> dict[str, str]:
 def test_changed_files_reads_pre_commits_refs(repo: Path) -> None:
     files = gates.changed_files(_range(repo, "HEAD~2", "HEAD~1"), repo)
     assert files == ["src/a.cppm"]
-    assert gates.halves(files) == (False, False)
+    assert not gates.tier4_fires(files)
     files = gates.changed_files(_range(repo, "HEAD~1", "HEAD"), repo)
     assert files == ["tool.py"]
-    assert gates.halves(files) == (True, False)
+    assert not gates.tier4_fires(files)
     assert gates.changed_files(_range(repo, "HEAD~2", "HEAD"), repo) == [
         "src/a.cppm",
         "tool.py",
@@ -256,7 +256,7 @@ def test_by_hand_without_origin_main_fails_clearly(repo: Path) -> None:
         gates.changed_files(_clean_env(), repo)
 
 
-def test_hooked_unreadable_range_tests_both_halves(
+def test_hooked_unreadable_range_tests_in_full(
     repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # Under pre-commit a range git cannot read is never a reason to test less.
@@ -264,10 +264,10 @@ def test_hooked_unreadable_range_tests_both_halves(
         PRE_COMMIT="1", PRE_COMMIT_FROM_REF="0" * 40, PRE_COMMIT_TO_REF="HEAD"
     )
     assert gates.changed_files(env, repo) is None
-    assert "testing both halves" in capsys.readouterr().err
+    assert "testing in full" in capsys.readouterr().err
 
 
-def test_a_whole_history_push_runs_both_halves(repo: Path) -> None:
+def test_a_whole_history_push_tests_in_full(repo: Path) -> None:
     # pre-commit sets no refs when the push includes the root commit.
     assert gates.changed_files(_clean_env(PRE_COMMIT="1"), repo) is None
 
@@ -307,7 +307,7 @@ def test_by_hand_a_dirty_edit_in_a_crate_is_selected(
     files = gates.changed_files(_clean_env(), repo)
     assert files == ["core/wwr/src/runtime.rs"]
     assert "1 uncommitted file(s) in the tree -- included" in capsys.readouterr().out
-    assert gates.halves(files) == (False, True)
+    assert gates.tier4_fires(files)
     assert gates.affected_crates(files, _META) & _LINKING == _LINKING
     # Staged counts the same, and joins what is committed since origin/main.
     _git(repo, "add", "-A")
@@ -342,7 +342,7 @@ def _a_repo_to_add(tmp_path: Path) -> Path:
 
 def test_by_hand_a_dirty_submodule_is_its_own_path(repo: Path, tmp_path: Path) -> None:
     # A dirty submodule is its gitlink path, never the files inside it, and
-    # never a crash; halves() then matches nothing for it.
+    # never a crash; tier4_fires() then matches nothing for it.
     repo = _with_origin_main(repo)
     _git(
         repo,
@@ -362,7 +362,7 @@ def test_by_hand_a_dirty_submodule_is_its_own_path(repo: Path, tmp_path: Path) -
     assert gates.changed_files(_clean_env(), repo) == ["deps/sub"]
     _git(sub, "commit", "-q", "-am", "moved")
     assert gates.changed_files(_clean_env(), repo) == ["deps/sub"]
-    assert gates.halves(["deps/sub"]) == (False, False)
+    assert not gates.tier4_fires(["deps/sub"])
 
 
 def test_under_pre_commit_a_dirty_tree_is_not_read(
@@ -383,8 +383,8 @@ def test_dry_run_dispatch(
     monkeypatch.setattr(gates, "changed_files", lambda _env: real(env, repo))
     assert gates.cmd_push(gates.parse(["push", "--dry-run"]), {}) == 0
     out = capsys.readouterr().out
-    # A C++ change fires nothing.
-    assert "2 changed file(s) -> Python half: yes, cargo half: no" in out
+    # A C++ change and a .py fire nothing.
+    assert "2 changed file(s) -> tier 4: no (no workspace path changed)" in out
     assert "C++" not in out
     assert "push:   src/a.cppm" in out and "push:   tool.py" in out
 
@@ -398,7 +398,7 @@ def test_dry_run_names_tier4_crates(
     )
     assert gates.cmd_push(gates.parse(["push", "--dry-run"]), {}) == 0
     out = capsys.readouterr().out
-    assert "-> Python half: no, cargo half: yes" in out
+    assert "-> tier 4: yes (examples/overlap.toml)" in out
     assert "push: tier 4 crate(s): fb-steps" in out
 
 
@@ -414,37 +414,47 @@ def test_push_by_hand_without_a_base_exits_2(
 
 
 @pytest.mark.parametrize(
-    ("files", "flags", "cargo"),
+    ("files", "flags", "tier4"),
     [
-        (["src/a.cppm", "x.py"], [], False),
-        (["Cargo.toml"], [], True),
-        # --only cargo runs it whatever the diff touches.
-        (["x.py"], ["--only", "cargo"], True),
-        (["Cargo.toml"], ["--only", "python"], False),
+        (["src/a.cppm", "x.py"], [], None),
+        (["Cargo.toml"], [], ["Cargo.toml"]),
+        # --all runs every crate's tier 4, whatever the diff touches.
+        (["x.py"], ["--all"], "all"),
     ],
 )
-def test_pr_dispatch(
+def test_pr_runs_tier4_alone(
     files: list[str],
     flags: list[str],
-    cargo: bool,
+    tier4: list[str] | str | None,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    """pr is push's tier 4 by hand (#2507): no tiers 1 to 3, no pytest."""
     monkeypatch.setattr(gates, "changed_files", lambda _env: files)
     monkeypatch.setattr(gates, "tree_rev", lambda: ("abc", ""))
     monkeypatch.setattr(gates, "tree_rev_header", lambda tag, log: None)
-    ran: list[str] = []
-    monkeypatch.setattr(gates, "cargo_half", lambda *a, **k: ran.append("cargo") or 0)
-    monkeypatch.setattr(gates, "cargo_tier4", lambda *a, **k: ran.append("tier4") or 0)
-    monkeypatch.setattr(gates, "python_half", lambda *a, **k: ran.append("py") or 0)
+    ran: list[object] = []
+
+    def other(*_a, **_k):
+        raise AssertionError("pr runs tier 4 alone")
+
+    monkeypatch.setattr(gates, "cargo_half", other)
+    monkeypatch.setattr(gates, "python_half", other)
+    monkeypatch.setattr(
+        gates, "cargo_tier4", lambda tag, cfg, preset, f, *a, **k: ran.append(f) or 0
+    )
     args = gates.parse(["pr", "--preset", "default", *flags])
     cfg = {"SLOW_TIER_REPORTS": str(tmp_path / "r"), "BUILD_JOBS": "4"}
     cfg |= {"CMAKE_PRESET": "default"}
     assert gates.cmd_pr(args, cfg) == 0
-    py = "--only" not in flags or "python" in flags
-    assert ran == (["cargo", "tier4"] if cargo else []) + (["py"] if py else [])
-    assert "test.py pr PASS  rev=abc  preset=default" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    if tier4 is None:
+        assert ran == []
+        assert "pr: tier 4: no (no workspace path changed)" in out
+    else:
+        assert ran == [None if tier4 == "all" else tier4]
+    assert "test.py pr PASS  rev=abc  preset=default" in out
     summary = (tmp_path / "r" / "summary.log").read_text()
     assert summary.startswith("test.py pr PASS")
 
@@ -608,69 +618,123 @@ def test_cargo_counts() -> None:
     assert totals == [20, 1, 1]
 
 
-def _push_cargo(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, files: list[str]
-) -> int:
-    monkeypatch.delenv("FREE_BREAKFAST_FAST_TESTS", raising=False)
+def _push(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, files: list[str], rc: int = 0
+) -> tuple[int, list[tuple]]:
+    """The push gate over `files`, tier 4 stubbed: its status, and each
+    tier 4 call's (preset, files)."""
     monkeypatch.setattr(gates, "changed_files", lambda _env: files)
+    monkeypatch.setattr(gates, "tree_rev", lambda: ("abc1234", ""))
 
-    def other_half(*_a, **_k):
-        raise AssertionError("only the cargo half fires")
+    def other(*_a, **_k):
+        raise AssertionError("the push gate runs tier 4 alone")
 
-    monkeypatch.setattr(gates, "python_half", other_half)
-    monkeypatch.setattr(gates, "cargo_tier4", lambda *_a: 0)
-    args = gates.parse(["push"])
-    return gates.cmd_push(
-        args,
+    monkeypatch.setattr(gates, "cargo_half", other)
+    monkeypatch.setattr(gates, "python_half", other)
+    calls: list[tuple] = []
+    monkeypatch.setattr(
+        gates,
+        "cargo_tier4",
+        lambda tag, cfg, preset, f, jobs, log: calls.append((preset, f)) or rc,
+    )
+    status = gates.cmd_push(
+        gates.parse(["push"]),
         {
             "SLOW_TIER_REPORTS": str(tmp_path / "reports"),
             "BUILD_JOBS": "4",
             "CMAKE_PRESET": "hip",
         },
     )
+    return status, calls
 
 
-def test_push_runs_the_cargo_half_and_prints_its_counts(
+def test_push_runs_tier4_alone_and_names_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#2507: tiers 1 to 3 and pytest are CI's; the push gate is tier 4,
+    over the pushed range, on the preset's card."""
+    files = ["core/host/src/log.rs", "tool.py"]
+    assert _push(monkeypatch, tmp_path, files) == (0, [("hip", files)])
+    out = capsys.readouterr().out
+    assert "-> tier 4: yes (core/host/src/log.rs)" in out
+    assert "test.py push PASS  rev=abc1234  ran=tier4  preset=hip" in out
+
+
+def test_a_failing_tier4_fails_the_push_and_is_named(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert _push(monkeypatch, tmp_path, ["Cargo.toml"], rc=101)[0] == 101
+    err = capsys.readouterr().err
+    assert "test.py push FAIL(rc=101)  failed=tier4  rev=abc1234  ran=tier4" in err
+
+
+def test_a_python_only_push_runs_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Its pytest is CI's `test` job's: the push runs nothing heavy, and
+    resolves no card."""
+    monkeypatch.setattr(gates, "auto_preset", lambda: pytest.fail("no card"))
+    assert _push(monkeypatch, tmp_path, ["tools/emit/x.py"]) == (0, [])
+    out = capsys.readouterr().out
+    assert "-> tier 4: no (no workspace path changed)" in out
+    assert "test.py push PASS  rev=abc1234  ran=none" in out
+    assert "preset=" not in out
+
+
+def _link_free(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> int:
+    monkeypatch.delenv("FREE_BREAKFAST_FAST_TESTS", raising=False)
+    monkeypatch.setattr(gates, "LINK_FREE_LOG", tmp_path / "link-free.log")
+    return gates.cmd_link_free()
+
+
+def test_link_free_runs_tiers_1_to_3_and_prints_its_counts(
     fake_cargo: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    assert _push_cargo(monkeypatch, tmp_path, ["core/host/src/log.rs"]) == 0
+    assert _link_free(monkeypatch, tmp_path) == 0
     out = capsys.readouterr().out
-    assert "-> Python half: no, cargo half: yes" in out
     assert "fb_core unittests src/lib.rs: 3 passed, 0 failed, 1 ignored" in out
     assert "doc-tests fb_core: 2 passed, 0 failed, 0 ignored" in out
     assert "empty" not in out
     assert "cargo test: 5 passed, 0 failed, 1 ignored" in out
-    assert "test.py push PASS  rev=abc1234  ran=cargo" in out
+    assert "test.py link-free PASS" in out
     calls = fake_cargo.read_text().splitlines()
     test = next(c for c in calls if c.startswith("test"))
-    assert test == "test --locked -j 4 -p fb-core"
+    assert test == "test --locked -p fb-core"
     # The slow cases return at once, whatever the caller's shell exported.
     assert "slow cases skipped (FREE_BREAKFAST_FAST_TESTS=1)" in out
     assert Path(f"{fake_cargo}.fast").read_text() == "1\n"
     # Documented once, over the same crates, as clippy lints them.
     docs = [c for c in calls if c.startswith("doc")]
-    assert docs == ["doc --locked -j 4 --no-deps -p fb-core"]
+    assert docs == ["doc --locked --no-deps -p fb-core"]
+    # The whole output is in the log CI prints on a failure.
+    assert "test result: ok. 3 passed" in (tmp_path / "link-free.log").read_text()
 
 
-def test_a_failing_cargo_half_fails_the_push_and_is_named(
+def test_a_failing_link_free_fails_and_is_named(
     fake_cargo: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("FAKE_CARGO_TEST_RC", "101")
-    assert _push_cargo(monkeypatch, tmp_path, ["Cargo.toml"]) == 101
-    err = capsys.readouterr().err
-    assert "cargo half FAILED: cargo test exited 101" in err
-    assert "test.py push FAIL(rc=101)  failed=cargo" in err
+    assert _link_free(monkeypatch, tmp_path) == 101
+    captured = capsys.readouterr()
+    assert "cargo half FAILED: cargo test exited 101" in captured.err
+    assert "test.py link-free FAIL(rc=101)" in captured.out
     # Nothing documented after a failed test step.
     assert not any(c.startswith("doc") for c in fake_cargo.read_text().splitlines())
 
 
-def test_the_cargo_half_skips_without_cargo(
+def test_link_free_skips_without_cargo_but_not_under_ci(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -679,9 +743,97 @@ def test_the_cargo_half_skips_without_cargo(
     monkeypatch.setattr(
         gates.shutil, "which", lambda n, *a, **k: None if n == "cargo" else real(n)
     )
-    monkeypatch.setattr(gates, "tree_rev", lambda: ("abc1234", ""))
-    assert _push_cargo(monkeypatch, tmp_path, ["README.md"]) == 0
+    monkeypatch.delenv("CI", raising=False)
+    assert _link_free(monkeypatch, tmp_path) == 0
     assert "skipping the cargo half" in capsys.readouterr().out
+    # A CI job that installed no toolchain is red, never a green no-op.
+    monkeypatch.setenv("CI", "true")
+    assert _link_free(monkeypatch, tmp_path) == 1
+    assert "cargo not found under CI" in capsys.readouterr().err
+
+
+def test_tier4_skips_without_cargo(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    real = gates.shutil.which
+    monkeypatch.setattr(
+        gates.shutil, "which", lambda n, *a, **k: None if n == "cargo" else real(n)
+    )
+    rc = gates.cargo_tier4(
+        "push", {"GPU_HIP_PRESETS": "hip"}, "hip", None, "4", tmp_path / "l"
+    )
+    assert rc == 0
+    assert "skipping tier 4" in capsys.readouterr().out
+
+
+# --- which check lives where (#2507) -------------------------------------------
+
+# The commit hook's checks: each a seconds-long mirror of CI's `lint` job, or a
+# check CI does not run (whitespace and the file-shape hooks), never a build.
+# docs/testing.md "Gates" names them.
+_COMMIT_HOOKS = {
+    "ruff-check": "mirror",
+    "format": "mirror",
+    "cmake-lint": "mirror",
+    "cargo-fmt": "mirror",
+    "int-types": "mirror",
+    "shared-mem": "mirror",
+    "ceil-div": "mirror",
+    "trailing-whitespace": "commit",
+    "end-of-file-fixer": "commit",
+    "check-yaml": "commit",
+    "check-toml": "commit",
+    "check-merge-conflict": "commit",
+    "check-added-large-files": "commit",
+}
+
+
+def _hooks() -> list[tuple[str, str]]:
+    """(id, the hook's whole block) for each hook of .pre-commit-config.yaml."""
+    text = (_ROOT / ".pre-commit-config.yaml").read_text()
+    blocks = text.split("      - id: ")[1:]
+    return [(b.split("\n", 1)[0].strip(), b) for b in blocks]
+
+
+def _ci_job(name: str) -> str:
+    text = (_ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    return text.split(f"\n  {name}:\n", 1)[1].split("\n  slow:\n", 1)[0]
+
+
+def test_the_commit_hook_holds_only_mirrors() -> None:
+    """Every commit-time hook is a mirror of a CI check or a file-shape
+    check; the one push-time hook is test.py push. Clippy and every other
+    build left the commit hook: CI's cargo-lint and tier 4 hold it."""
+    hooks = _hooks()
+    stage = "\n        stages: [pre-push]"
+    commit = [(h, b) for h, b in hooks if stage not in b]
+    push = [h for h, b in hooks if stage in b]
+    assert sorted(h for h, _ in commit) == sorted(_COMMIT_HOOKS)
+    assert push == ["test-push"]
+    entries = {h: b for h, b in commit}
+    assert "entry: devtools/test.py cargo-lint --fmt-only" in entries["cargo-fmt"]
+    lint = _ci_job("lint")
+    for check in ("ruff check", "format.sh --check", "cmake-lint", "check-int-types"):
+        assert check in lint, check
+    assert "devtools/test.py cargo-lint\n" in lint
+    # The table that names the mirrors lists the commit hook's.
+    gates_md = (_ROOT / "docs" / "testing.md").read_text().split("\n## Gates\n")[1]
+    assert "`cargo-lint --fmt-only`" in gates_md.split("\n## ")[0]
+
+
+def test_ci_runs_tiers_1_to_3() -> None:
+    """CI's `link-free` job is tiers 1 to 3's one home, on lint's toolchain."""
+    job = _ci_job("link-free")
+    assert "run: devtools/test.py link-free" in job
+    assert "submodules: recursive" in job
+    toolchain = 'toolchain: "'
+    assert job.split(toolchain)[1][:10] == _ci_job("lint").split(toolchain)[1][:10]
+    text = (_ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    assert "`lint`, `link-free`, `test (3.11)` and `test (3.13)` are REQUIRED" in (
+        " ".join(text.split())
+    )
 
 
 # --- the cargo half's tier 4 -------------------------------------------------
@@ -1068,12 +1220,12 @@ def test_every_cargo_call_of_the_gates_is_locked(
     fake_cargo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Cargo.lock is tracked, and a manifest change that did not update
-    it fails the gates: every cargo call tier 4, cargo-lint and the push's
-    cargo half make passes --locked, but `cargo fmt`, which resolves
-    nothing. Tier 4 first, since _push_cargo stubs it out."""
+    it fails the gates: every cargo call tier 4, cargo-lint and link-free
+    make passes --locked, but `cargo fmt`, which resolves nothing."""
     assert _tier4(monkeypatch, tmp_path, devices=1)[0] == 0
     assert gates.cmd_cargo_lint() == 0
-    assert _push_cargo(monkeypatch, tmp_path, ["core/host/src/log.rs"]) == 0
+    assert gates.cmd_cargo_lint(fmt_only=True) == 0
+    assert _link_free(monkeypatch, tmp_path) == 0
     calls = [c.split() for c in fake_cargo.read_text().splitlines()]
     assert {c[0] for c in calls} == {"metadata", "tree", "clippy", "test", "doc", "fmt"}
     assert [c for c in calls if c[0] != "fmt" and c[1] != "--locked"] == []
@@ -1088,13 +1240,13 @@ def test_a_stale_lock_fails_the_cargo_half_and_says_so(
     """A Cargo.toml change committed without its lock: the first cargo call
     fails, and the gate names cargo's error line, not the help after it."""
     monkeypatch.setenv("FAKE_CARGO_STALE_LOCK", "1")
-    assert _push_cargo(monkeypatch, tmp_path, ["Cargo.toml"]) == 1
-    err = capsys.readouterr().err
+    assert _link_free(monkeypatch, tmp_path) == 1
+    captured = capsys.readouterr()
     assert (
         "cannot list the link-free crates: cargo metadata exited 101: error:"
-        " cannot update the lock file" in err
+        " cannot update the lock file" in captured.err
     )
-    assert "failed=cargo" in err
+    assert "test.py link-free FAIL(rc=1)" in captured.out
     calls = fake_cargo.read_text().splitlines()
     assert not any(c.startswith(("test", "doc")) for c in calls)
 
@@ -1326,7 +1478,7 @@ def test_testing_md_the_nightly_names_the_cargo_half() -> None:
 def test_config_comes_from_config_sh_and_env_wins() -> None:
     cfg = gates.read_config(_clean_env())
     assert set(gates.CONFIG_VARS) <= cfg.keys()
-    assert cfg["FAST_TEST_ARGS"] == '-m "not slow"'
+    assert cfg["SLOW_TIER_REPORTS"]
     assert gates.read_config(_clean_env(BUILD_JOBS="1"))["BUILD_JOBS"] == "1"
 
 

@@ -29,7 +29,7 @@
 #
 # WHAT IT DOES NOT DO. It proves the other backend COMPILES, not that it runs:
 # no kernel is launched and no result is checked. A real ROCm box running
-# `devtools/test.py pr --preset hip --only cargo` is still the stronger
+# `devtools/test.py pr --preset hip` (tier 4 on that card) is still the stronger
 # statement. This is the cheap check you can afford every time.
 #
 # Flags:

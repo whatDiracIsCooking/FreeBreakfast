@@ -2,10 +2,11 @@
 name: test
 description: >-
   Run this repo's two suites the right way and interpret the result honestly —
-  the PR gate (devtools/test.py pr: the cargo half when the workspace changed — tiers 1
-  to 3, then tier 4 on a card — then the fast pytest set) and the Python tier
-  (pytest, fast/slow split) — pick the tier, use the right worker count for
-  host vs container, and ALWAYS audit what skipped before calling a run green.
+  the workspace's tiers (tier 4 on a card: the push gate, devtools/test.py push,
+  or by hand devtools/test.py pr over the uncommitted tree; tiers 1 to 3:
+  devtools/test.py link-free, CI's) and the Python tier (pytest, fast/slow
+  split) — pick the tier, use the right worker count for host vs container,
+  and ALWAYS audit what skipped before calling a run green.
   Use when the user asks to run tests, check a change, or verify an edit.
 ---
 
@@ -22,33 +23,35 @@ lives in the GPU image.
 
 | | the workspace (cargo) | `tests/pytest/` |
 |---|---|---|
-| Runner | `cargo test` via `devtools/test.py` (the cargo half) | `pytest` |
+| Runner | `cargo test` via `devtools/test.py` (`link-free`: tiers 1 to 3; `push` / `pr`: tier 4) | `pytest` |
 | Tests | each crate's cases; device cases `#[ignore = "tier 4: needs a GPU"]` | the Python-side suite: tooling, references, the live BSE download test |
 | Needs | cargo; tier 4 also cmake, the GPU toolkit and a card | a venv |
-| Gated by | the push gate (a push touching the workspace) and `pr` | the push gate and CI |
+| Gated by | CI's `link-free` (tiers 1 to 3) and the push gate (tier 4, a push touching the workspace) | CI's `test` |
 
 **Which one a change needs is not negotiable by convenience.** A change to
-the workspace is verified by the cargo half and by nothing else. **The C++ tree is
+the workspace is verified by its cargo tiers and by nothing else. **The C++ tree is
 not on main** (#2074): it lives on at the `cpp-final` tag, whose own `devtools/test.py pr --cpp` builds and tests it.
 Say which suite you ran.
 
 ## The gates: `devtools/test.py`
 
 `devtools/test.py` is the one entry point, a subcommand per gate
-(`docs/testing.md` "Gates"): `push` is what `git push` runs, `pr` is the gate
-before a PR. `pr` is the cargo half, when the branch touches the workspace,
-followed by the fast pytest set.
+(`docs/testing.md` "Gates", whose table says which check lives where). Each
+check has one enforcing home: CI runs lint, `cargo-lint`, tiers 1 to 3
+(`link-free`) and the fast pytest set; `push`, what `git push` runs, is
+tier 4 alone, the one gate on a card. `pr` is no gate: push's tier 4 by
+hand, over `origin/main...HEAD` and the uncommitted tree, for a check
+before the commit. Nothing requires it; a PR quotes the push gate's log.
 
 ```bash
-devtools/test.py pr                        # cargo half (if the workspace changed) + pytest, `auto` preset
+devtools/test.py pr                        # tier 4 (if the workspace changed), `auto` preset
 devtools/test.py pr --preset default       # pin the CUDA card for tier 4
 devtools/test.py pr --preset hip           # pin the HIP card
-devtools/test.py pr --only cargo           # the cargo half alone, whatever the diff touches
-devtools/test.py pr --only python          # the fast pytest set alone
 devtools/test.py pr --all                  # tier 4 over every crate that links
 devtools/test.py pr -j 8                   # parallel compile jobs (BUILD_JOBS)
-devtools/test.py push --dry-run            # which halves a push would run, and tier 4's crates
-devtools/test.py cargo-lint                # cargo fmt --check + clippy on the link-free crates
+devtools/test.py push --dry-run            # whether a push runs tier 4, and over which crates
+devtools/test.py link-free                 # tiers 1 to 3, as CI's link-free job runs them
+devtools/test.py cargo-lint                # cargo fmt --check + clippy on the link-free crates (CI's lint)
 ```
 
 **`test.py` always makes the slow cases return at once** (it exports
@@ -60,7 +63,8 @@ count says so. There is no flag on `test.py` that turns them back on.
 devtools/test.py nightly                   # origin/main, nothing skipped
 ```
 
-The **nightly** is the un-skipped run of pytest and the cargo half: a timer on
+The **nightly** is the un-skipped run of pytest and the cargo half (tiers 1
+to 4): a timer on
 this box runs it on a clean checkout of `origin/main` and records it on
 `metrics` (`docs/testing.md` "The nightly"). By hand it tests `origin/main`,
 not your branch (`--rev` names another commit).
@@ -109,8 +113,8 @@ Things that will bite:
   gate still passes. Read `tier 4 skipped N case(s) (<why>)` before calling
   it verified, exactly as with `pytest -rs`.
 - Every `pr` run tees to `.slow-tier-reports/pr-<stamp>-<rev>-<preset>.log`
-  (`push-…-cargo.log` for the push gate's cargo half, `nightly-…` for the
-  nightly) and `pr` appends its PASS/FAIL line to `summary.log`. Quote the log
+  (`push-…-tier4.log` for the push gate, `nightly-…` for the nightly;
+  `link-free` to `target/link-free.log`) and `pr` appends its PASS/FAIL line to `summary.log`. Quote the log
   path when reporting a failure; it has the compiler diagnostics that the
   summary does not.
 
@@ -201,6 +205,6 @@ is not.
 
 And say what did *not* run at all. A pytest-only result on a change to
 the workspace should be reported as exactly that: "the Python tier passes; the
-cargo half did not run here (no cargo on this host), so the change is
+cargo tiers did not run here (no cargo on this host), so the change is
 unverified." That sentence is the difference between a useful report and a
 misleading one.

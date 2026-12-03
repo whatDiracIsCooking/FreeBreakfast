@@ -316,13 +316,14 @@ decides on its own.
   memory-hungry per job, so the box, not GitHub, is the limit: past ~4, warn
   in the status line that builds will thrash and GPU runs will queue, then
   honour the number given.
-- **`both`** — require every PR that touches the workspace to pass
-  `devtools/test.py pr` on **both** cards (`--preset default` = CUDA,
-  `--preset hip` = HIP). Without it, **one backend suffices**: each agent runs
-  the gate with the default `auto` preset, which takes the least-loaded live
-  card, and the other backend gets only `cross-backend-check.sh`'s compile
-  check (when a `.cu` is touched) — **nothing on the server builds the CMake
-  project or runs a device test**. Use `both` only when the user asked for it.
+- **`both`** — require every PR that touches the workspace to pass tier 4
+  on **both** cards: the push gate on its card, and `devtools/test.py pr`
+  by hand on the other (`--preset default` = CUDA, `--preset hip` = HIP).
+  Without it, **one backend suffices**: each agent's push gate runs tier 4
+  on its card, and the other backend gets only `cross-backend-check.sh`'s
+  compile check (when a `.cu` is touched) — **nothing on the server builds
+  the CMake project or runs a device test**. Use `both` only when the user
+  asked for it.
 - **`dry-run`** — do B1–B2, print the schedule, and stop. No worktree, no
   agent, no `gh` write.
 
@@ -579,19 +580,22 @@ to see `main` move before deciding the next merge. Before each merge, check:
 
 ```bash
 gh pr view <M> --json mergeable,body,files,commits
-gh pr checks <M> --required --watch          # lint, test (3.11), test (3.13)
+gh pr checks <M> --required --watch          # lint, link-free, test (3.11), test (3.13)
 ```
 
 - the PR closes its issue: `gh pr view <M> --json closingIssuesReferences`
   lists `<n>` (agents have left `Closes #<n>` out — add it to the body);
 - `mergeable` is `MERGEABLE` and the required checks are green. Those are
-  `ci.yml`'s lint (with `cargo-lint`) + fast pytest jobs only — they say
-  nothing about the crates that link, or any device case;
-- the body has `Closes #<n>` and, under *What was run*, the preset(s), card,
-  cargo (tiers 1 to 3 and tier 4) and pytest pass **and skip** counts — one
-  card, or **both** under `both`. A tier 4 whose device cases were all
-  ignored ("no device visible") is not a GPU test, however green;
-  `cross-backend-check.sh` exit 2 is not a pass;
+  `ci.yml`'s lint (with `cargo-lint`), `link-free` (tiers 1 to 3) and fast
+  pytest jobs — they say nothing about the crates that link, or any device
+  case;
+- the body has `Closes #<n>` and, under *What was run*, the push gate's log
+  quoted: its `test.py push PASS … ran=tier4 preset=…` line, tier 4's
+  counts and its `tier 4 skipped …` list — one card, or **both** under
+  `both` (the other card's by `test.py pr`). A tier 4 whose device cases
+  were all ignored ("no device visible") is not a GPU test, however green;
+  a push gate that said `ran=none` on a PR touching the workspace ran
+  nothing; `cross-backend-check.sh` exit 2 is not a pass;
 - a `.cu` in `files` comes with a `cross-backend-check.sh` result (or both
   presets run);
 - no tolerance was loosened and no ratchet moved to get green, and no new
@@ -619,16 +623,12 @@ git -C <wt> fetch origin main && git -C <wt> rebase origin/main
 git -C <wt> push --force-with-lease
 ```
 
-**The push gate is the check.** A push touching the workspace runs the cargo
-half (tiers 1 to 3, then tier 4 of the affected crates on the card), so a
-second full `test.py pr` after a rebase repeats it. Never rerun the full gate
-solely because of a rebase. The one exception: when the commits the rebase
-brought in change a crate the PR builds against or its tests exercise (`git
-log <old base>..origin/main --stat`), push with the gate covering them:
-
-```bash
-devtools/test.py pr --only cargo --preset <the preset its run used> -j <J>   # inside <wt>
-```
+**The push gate is the check.** A push touching the workspace runs tier 4
+over the pushed range, and a force-push's range runs from the old head's
+base to the new head, so it holds the commits the rebase brought in too:
+tier 4 tests every crate either side changed, the rebased combination, and
+CI reruns tiers 1 to 3 on the new head. Never run `test.py pr` on top of it,
+or rerun anything solely because of a rebase.
 
 When the PR's diff cannot interact with what landed (no file overlap, no
 symbol it uses moved — check with `git log <old base>..origin/main --stat`
@@ -642,7 +642,7 @@ Docs-only is not pytest-free: `docs/testing.md` is pinned by pytest
 **The other card, for cross-call or bitwise assertions.** A PR run on one
 backend only that adds an assertion of repeatability (bitwise, or across two
 calls) gets an orchestrator-side run of just those cases on the other card
-before merging: `devtools/test.py pr --only cargo --preset hip` (or
+before merging: `devtools/test.py pr --preset hip` (or
 `--preset default`), on a card **no agent holds** — never borrow an agent's
 card. An agent once assumed rocBLAS was bitwise-repeatable without checking.
 This is the one other-card run; every other merge rests on one backend.
@@ -772,19 +772,20 @@ Rules:
   than doing it. A timing run is 3–4 SCF iterations, never a full
   convergence. Slower than a "no slower" bar → ship it behind an option,
   default off, with the bench in the PR; that is not STUCK.
-- CI runs only lint (with cargo-lint) + the fast pytest tier; nothing on the
-  server builds the crates that link or runs a device case. Your reported run
-  is the only evidence the PR works. Never claim a check passed that you did
-  not see.
-- Changes in the workspace: run the PR gate on your assigned card, from the
-  worktree:
-    devtools/test.py pr --preset <preset> -j <J>
-  (the cargo half: tiers 1 to 3, then tier 4 of the affected crates; then the
-  fast pytest set; its last line is "test.py pr PASS  rev=… preset=…"). A
-  branch that touches no workspace path still runs the cargo half with
-  `--only cargo`. Run it in the background with its output in a file and
-  wait for its exit notice; never wait in a sleep or pgrep loop. Quote the
-  cargo counts and tier 4's "tier 4 skipped …" list.
+- CI runs lint (with cargo-lint), tiers 1 to 3 (`link-free`) and the fast
+  pytest tier; nothing on the server builds the crates that link or runs a
+  device case. The push gate's tier 4 on your card is the only evidence the
+  PR works on a GPU. Never claim a check passed that you did not see.
+- Changes in the workspace: the push gate is your GPU run. `git push` runs
+  `devtools/test.py push`, tier 4 of the affected crates on your card (its
+  last line is "test.py push PASS  rev=… ran=tier4 preset=…"); run the push
+  in the background with its output in a file and wait for its exit
+  notice; never wait in a sleep or pgrep loop. Quote that line, tier 4's
+  counts and its "tier 4 skipped …" list in the PR. While iterating,
+  `devtools/test.py pr --preset <preset> -j <J>` runs the same tier 4 over
+  your uncommitted tree; nothing requires it, and never run it on top of
+  the push. `devtools/test.py link-free` runs tiers 1 to 3 as CI does, if
+  you want them before CI.
   Bash needs dangerouslyDisableSandbox to see the GPU. With --preset auto the
   run prints "gpu: auto -> <preset> (<backend>)" with each card's load and
   whether another run holds it; quote that preset in the PR. Tier 4's tests
@@ -828,9 +829,8 @@ Rules:
   in a crate's tests/data/README.md belongs to the agent that adds the data.
   If asked to rebase, REGENERATE emitted kernels rather than hand-merging
   their text.
-- Rebase onto origin/main right before you push, and do NOT rerun the full
-  gate after that rebase: the push gate's cargo half covers the rebased
-  branch for a push touching the workspace.
+- Rebase onto origin/main right before you push: the push gate's tier 4
+  tests the rebased branch for a push touching the workspace.
 - When you were given a card, push with its preset:
   `CMAKE_PRESET=<preset> git -C <wt> push …`. The push gate's tier 4
   otherwise takes `auto`, the least-loaded card, which may be your sibling's.
