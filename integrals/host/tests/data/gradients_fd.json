@@ -1,0 +1,67 @@
+{
+  "cases": {
+    "d(P|Q)": {
+      "difference": [
+        [
+          -8.024266761310628
+        ],
+        [
+          -1.2292836154870201
+        ]
+      ],
+      "value": [
+        113.85086342076514
+      ]
+    },
+    "dS": {
+      "difference": [
+        [
+          -0.5396649292155331
+        ],
+        [
+          -0.13828193849096948
+        ]
+      ],
+      "value": [
+        5.855173777702714
+      ]
+    },
+    "dT": {
+      "difference": [
+        [
+          -0.6240956956737875
+        ],
+        [
+          -0.6448389672364385
+        ]
+      ],
+      "value": [
+        27.044131009077045
+      ]
+    },
+    "dV": {
+      "difference": [
+        [
+          6.834724527706726
+        ],
+        [
+          2.015070299847821
+        ]
+      ],
+      "value": [
+        -93.10844867612293
+      ]
+    }
+  },
+  "directions": [
+    621150209,
+    621150210
+  ],
+  "h": 0.0001,
+  "provenance": {
+    "card": "host",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-integrals-host --test gradients -- --include-ignored --exact writes_the_difference_references --test-threads=1",
+    "revision": "12831da4c12c"
+  },
+  "seed": 0
+}
