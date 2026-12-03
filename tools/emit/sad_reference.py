@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the reference data fb-sad's tests read (sad).
+"""Write the reference data fb-stamps' tests read (stamps).
 
 For each (basis, element) below, PySCF's spherically averaged atomic RHF
 (`pyscf.scf.atom_hf.AtomSphAverageRHF`, the atomic SCF behind PySCF's own SAD
@@ -12,13 +12,13 @@ coefficients over primitive-normalised Gaussians, so the tests read it with
 fb_io::basis exactly as a production run would.
 
 Every element is one whose per-l electron counts in PySCF's
-NRSRHF_CONFIGURATION equal the plain Madelung fill fb_sad uses; the
+NRSRHF_CONFIGURATION equal the plain Madelung fill fb_stamps uses; the
 two differ from Sc onwards for some transition metals and lanthanides, where a
 comparison would test the configuration table rather than the SCF.
 
     uv run --group tools tools/emit/sad_reference.py
 
-writes sad/tests/data/atomic_scf.json. Re-run it to regenerate; the file
+writes stamps/tests/data/atomic_scf.json. Re-run it to regenerate; the file
 is never hand-edited.
 """
 
@@ -42,7 +42,7 @@ CASES: dict[str, list[str]] = {
 
 OUT = (
     pathlib.Path(__file__).resolve().parents[2]
-    / "sad"
+    / "stamps"
     / "tests"
     / "data"
     / "atomic_scf.json"

@@ -1,6 +1,6 @@
 [package]
-name = "fb-tools-sad"
-description = "tools/sad: free-breakfast-sad-stamps, the generator of data/sad/'s baked SAD densities"
+name = "fb-tools-stamps"
+description = "tools/stamps: free-breakfast-sad-stamps, the generator of data/sad/'s baked SAD densities"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -13,10 +13,10 @@ name = "free-breakfast-sad-stamps"
 path = "src/main.rs"
 
 # fb-io links the stamps in, but the generator never reads them: it calls
-# fb-sad's SCF directly, so its output is not its input.
+# fb-stamps' SCF directly, so its output is not its input.
 [dependencies]
 fb-basis.workspace = true
 fb-core.workspace = true
 fb-io.workspace = true
-fb-sad.workspace = true
+fb-stamps.workspace = true
 serde_json.workspace = true

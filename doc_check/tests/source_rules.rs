@@ -338,7 +338,7 @@ fn only_the_allowed_markdown_passes() {
     assert!(markdown_allowed("sad/README.md", true));
     for bad in [
         "sad/README.md",
-        "sad/src/README.md",
+        "stamps/src/README.md",
         "core/gpu/DESIGN.md",
         "core/gpu/src/budget/lease.md",
         "integrals/sys/tests/notes.md",

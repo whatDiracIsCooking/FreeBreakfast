@@ -3,7 +3,7 @@
 The SAD initial guess as `L`, `n_ao × rank`, with `D_SAD = 2 L Lᵀ`: what a
 J/K build that takes the occupied orbitals C of `D = 2 C Cᵀ` can be given
 in C's place on the one pass that has no C. Plain Rust over the rebuild's
-device-free crates (`fb-sad`, `fb-basis`, `fb-io`): no GPU,
+device-free crates (`fb-stamps`, `fb-basis`, `fb-io`): no GPU,
 no kernel library, no CMake target. This is the host half only; nothing
 here builds J or K.
 
@@ -31,12 +31,12 @@ and L is each atom's `L_A` on that atom's rows, in columns of its own,
 atom after atom in the basis's order. The molecule's `n_ao × n_ao` matrix
 is never decomposed, or formed.
 
-- **One decomposition per distinct (Z, shells)**, as `fb_sad` runs one SCF
-  per distinct (Z, shells): the stamps are grouped here as `fb_sad` groups
+- **One decomposition per distinct (Z, shells)**, as `fb_stamps` runs one SCF
+  per distinct (Z, shells): the stamps are grouped here as `fb_stamps` groups
   them (that crate keeps its grouping private), and each stamp's block is
-  `fb_sad::sad_density` over that one atom, its shells and the basis's
+  `fb_stamps::sad_density` over that one atom, its shells and the basis's
   name, baked (`data/sad/`) or computed. `data/sad/` is read as it is.
-- **Cyclic Jacobi**, `fb_sad`'s solver for its l blocks, copied because
+- **Cyclic Jacobi**, `fb_stamps`' solver for its l blocks, copied because
   that crate keeps it private. A stamp is an atom's AOs on a side.
 - **The cut** is `RANK_TOLERANCE = 1e-10` of the stamp's largest
   eigenvalue. The nonzero eigenvalues of `C n Cᵀ` are bounded below by
@@ -48,7 +48,7 @@ is never decomposed, or formed.
 
 ## What it gives
 
-`sad_factor(&basis, atoms, baked)` takes `fb_sad::sad_density`'s arguments
+`sad_factor(&basis, atoms, baked)` takes `fb_stamps::sad_density`'s arguments
 and returns L column-major with its width and each element's factor, rank
 and gap. `stamp_factor(density, n)` is one stamp's. `density_of` forms
 `2 L Lᵀ`, for checks.
@@ -83,7 +83,7 @@ cargo run --release -- ../../tests/data/gly10.xyz cc-pvdz [L.npy]
 
 `sad-factor XYZ BASIS [OUT.npy]` prints each element's rank and gap, L's
 width beside the occupied count, and `max |2 L Lᵀ − D_SAD|` against
-`fb_sad::sad_density`; writes L as an `n_ao × rank` `.npy`; and exits 1
+`fb_stamps::sad_density`; writes L as an `n_ao × rank` `.npy`; and exits 1
 past 1e-12. The tests hold the same bar on gly5 (STO-3G, cc-pVDZ) and
 gly10 (cc-pVDZ), and each stamp's rank against the Madelung fill's count.
 

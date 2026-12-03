@@ -18,7 +18,7 @@
 //!
 //! and L is every atom's `L_A` on that atom's rows, each in columns of its
 //! own, atom after atom. One decomposition per distinct (Z, shells), as one
-//! SCF per distinct (Z, shells) in `fb_sad`.
+//! SCF per distinct (Z, shells) in `fb_stamps`.
 //!
 //! **The columns are not the atomic orbitals.** Those are orthonormal in
 //! the atom's overlap, the eigenvectors in the plain dot product, so the
@@ -35,7 +35,7 @@
 use fb_basis::{BasisSet, Shell};
 use fb_core::error_handling::{Error, Result};
 use fb_basis::molecule::atom::Atom;
-use fb_sad::SadStampLookup;
+use fb_stamps::SadStampLookup;
 
 /// An eigenvalue of a stamp is kept when it is past this fraction of the
 /// stamp's largest.
@@ -43,7 +43,7 @@ pub const RANK_TOLERANCE: f64 = 1e-10;
 
 /// The eigenvalues, ascending, and eigenvectors (column j for value j,
 /// column-major) of the symmetric `n × n` column-major `a`, by cyclic
-/// Jacobi: `fb_sad`'s solver for its l blocks, which that crate keeps
+/// Jacobi: `fb_stamps`' solver for its l blocks, which that crate keeps
 /// private. A stamp is at most an atom's AOs on a side.
 fn symmetric_eigen(mut a: Vec<f64>, n: usize) -> (Vec<f64>, Vec<f64>) {
     let mut v = vec![0.0; n * n];
@@ -178,7 +178,7 @@ struct Site<'a> {
 }
 
 /// The distinct (Z, shells) of `atoms` over `basis`, in order of each one's
-/// first atom, as `fb_sad` groups them (that crate keeps its grouping
+/// first atom, as `fb_stamps` groups them (that crate keeps its grouping
 /// private). An atom with no shells wears none.
 fn distinct_sites<'a>(basis: &'a BasisSet, atoms: &[Atom]) -> Result<Vec<Site<'a>>> {
     if basis.natoms() as usize != atoms.len() {
@@ -219,13 +219,13 @@ fn distinct_sites<'a>(basis: &'a BasisSet, atoms: &[Atom]) -> Result<Vec<Site<'a
     Ok(sites)
 }
 
-/// The factor of `fb_sad::sad_density(basis, atoms, baked)`, from one
+/// The factor of `fb_stamps::sad_density(basis, atoms, baked)`, from one
 /// eigendecomposition per distinct (Z, shells) and never the `n_ao × n_ao`
 /// matrix. `basis`, `atoms` and `baked` are that function's. Each stamp is
-/// `fb_sad::sad_density` over that one atom, its shells and `basis`'s name.
+/// `fb_stamps::sad_density` over that one atom, its shells and `basis`'s name.
 ///
 /// # Errors
-/// `fb_sad::sad_density`'s.
+/// `fb_stamps::sad_density`'s.
 pub fn sad_factor(
     basis: &BasisSet,
     atoms: &[Atom],
@@ -242,7 +242,7 @@ pub fn sad_factor(
             vec![0, site.shells.len() as u32],
             basis.name(),
         );
-        let density = fb_sad::sad_density(&one, &[site.atom], baked)?;
+        let density = fb_stamps::sad_density(&one, &[site.atom], baked)?;
         let side = one.nao_sphe() as usize;
         elements.push(ElementFactor {
             z: i32::from(site.atom.element.z()),

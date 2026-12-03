@@ -12,7 +12,7 @@
 //! `max |S - S_ref| <= 1e-12 max |S_ref|` against the first Rust path's
 //! recorded S of the same water (`tests/data/old_path_h2o_s.npy`, `recorded_device.rs`'s
 //! bar: the same integrals, a few ulps of the largest). The guess:
-//! bitwise, its `guess.npy` against `fb-sad`'s serial density (the same
+//! bitwise, its `guess.npy` against `fb-stamps`' serial density (the same
 //! stamps placed in the same order), and a run loading that file writing
 //! the same bytes, since a `.npy` read and written back is its bytes. The DF-RHF:
 //! `|E - E_ref| <= 1e-9` hartree against `chain_device.rs`'s recorded water
@@ -195,7 +195,7 @@ fn guess_example() {
         .primitive_normalized()
         .place(&molecule)
         .unwrap();
-    let want = fb_sad::sad_density(
+    let want = fb_stamps::sad_density(
         &basis,
         molecule.atoms(),
         Some(fb_io::sad::builtin_sad_density),

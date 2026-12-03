@@ -88,14 +88,15 @@ const REASONS: &[(&str, Reason)] = &[
     ("fb-integrals-sys", Reason::Links),
     ("fb-localization-sys", Reason::Links),
     (
-        "fb-sad",
+        "fb-stamps",
         Reason::Dependents(
-            "the atomic SCF, read by the stamp generator and the binary, not by the \
+            "every per-element thing derived from an orbital basis, the atomic SCF and \
+             the acCD aux shells, read by the stamp generator and the binary, not by the \
              integrals or the formats that read a basis",
         ),
     ),
     (
-        "fb-tools-sad",
+        "fb-tools-stamps",
         Reason::Dependents(
             "the stamp generator, a binary nothing depends on, over crates the run reads \
              too",

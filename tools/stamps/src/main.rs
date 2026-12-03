@@ -1,4 +1,4 @@
-//! `tools/sad` (`free-breakfast-sad-stamps`): compute the SAD atomic
+//! `tools/stamps` (`free-breakfast-sad-stamps`): compute the SAD atomic
 //! density of every element of the compiled-in basis sets it is asked for,
 //! and write each one as `<data>/sad/<basis>/<Z>.npy`.
 //!
@@ -12,7 +12,7 @@
 //! runs exactly the computation the guess would run at runtime: the compiled-in
 //! basis through `resolve_basis`, its primitives normalized as the BasisSet
 //! step normalizes them, the atom's shells alone at the origin, and
-//! `fb_sad::sad_density` over them with no lookup. It links `fb-io`, the
+//! `fb_stamps::sad_density` over them with no lookup. It links `fb-io`, the
 //! stamps of `fb_io::sad` with it, but never reads them, so the stamps it
 //! overwrites never feed it.
 //!
@@ -63,7 +63,7 @@ use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 use fb_core::types::Double3;
 use fb_io::basis::resolve_basis;
 use fb_io::npy::write_npy;
-use fb_sad::sad_density;
+use fb_stamps::sad_density;
 
 const ORIGIN: Double3 = Double3 {
     x: 0.0,

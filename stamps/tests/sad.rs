@@ -17,7 +17,7 @@ use fb_basis::{BasisSet, Primitive, Shell};
 use fb_core::error_handling::{ErrorKind, Result};
 use fb_core::types::Double3;
 use fb_io::basis::parse_basis;
-use fb_sad::{SadStampLookup, sad_density};
+use fb_stamps::{SadStampLookup, sad_density};
 use serde_json::Value;
 
 const ORIGIN: Double3 = Double3 {

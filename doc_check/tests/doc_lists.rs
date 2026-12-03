@@ -490,7 +490,7 @@ fn check_module_rows(section: &str, crates: &Crates) -> Vec<String> {
     let mut failures = Vec::new();
     for (path, first, row) in module_rows(section) {
         let segs: Vec<&str> = path.split("::").collect();
-        // A binary's row (`fb_tools_sad`) has no library to export from.
+        // A binary's row (`fb_tools_stamps`) has no library to export from.
         if !crates.contains_key(segs[0]) && first.contains("binary") {
             continue;
         }

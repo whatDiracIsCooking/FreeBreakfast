@@ -3,13 +3,13 @@
 //! byte for byte, and its refusals, each its kind's pinned exit code and a
 //! message naming the cause, with no panic and nothing written.
 //!
-//! On x86-64, where the stamps are baked, the bar is exact: `fb-sad` runs
+//! On x86-64, where the stamps are baked, the bar is exact: `fb-stamps` runs
 //! the C++ generator's operations in the C++ order, so every element's SCF
 //! converges to the same bits, and `fb_io::npy` writes the C++ writer's
 //! bytes. Elsewhere libm's `exp` and `sqrt` need not round the same
 //! (`docs/gpu-vm.md`, "What is different from the workstation"), so each stamp is read back and held to
 //! [`OTHER_ARCH_BAR`], element by element, with the same shape.
-//! `fb-sad`'s `baked_matches_computed_for_hco` takes the same bar on each
+//! `fb-stamps`' `baked_matches_computed_for_hco` takes the same bar on each
 //! architecture. STO-3G is the set the gate
 //! can afford: every one of its 36 elements in a fraction of a second. One
 //! run each.
@@ -57,7 +57,7 @@ fn listing(dir: &Path) -> Vec<String> {
 }
 
 /// The largest |committed − written| element allowed off x86-64: the
-/// atomic SCF's stopping tolerance, 1e-9, as `fb-sad`'s
+/// atomic SCF's stopping tolerance, 1e-9, as `fb-stamps`'
 /// `tests/baked_stamps.rs` states it.
 const OTHER_ARCH_BAR: f64 = 1e-9;
 

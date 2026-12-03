@@ -3,7 +3,7 @@
 //! a BSE JSON path) as a factor L, `D_SAD = 2 L Lᵀ`. It prints each
 //! element's rank and eigenvalue gap, L's width beside the molecule's
 //! occupied count, the time, and how far `2 L Lᵀ` is from
-//! `fb_sad::sad_density`; writes L, `n_ao × rank`, to `OUT.npy` if given;
+//! `fb_stamps::sad_density`; writes L, `n_ao × rank`, to `OUT.npy` if given;
 //! and exits 1 past `1e-12`.
 
 use std::path::Path;
@@ -26,7 +26,7 @@ fn run(args: &[String]) -> Result<bool, String> {
         .primitive_normalized()
         .place(&molecule)
         .map_err(|e| e.to_string())?;
-    let baked: Option<fb_sad::SadStampLookup> =
+    let baked: Option<fb_stamps::SadStampLookup> =
         (!basis.name().is_empty()).then_some(fb_io::sad::builtin_sad_density);
 
     let start = Instant::now();
@@ -51,7 +51,7 @@ fn run(args: &[String]) -> Result<bool, String> {
         100.0 * factor.rank as f64 / factor.n_ao as f64
     );
 
-    let want = fb_sad::sad_density(&basis, molecule.atoms(), baked).map_err(|e| e.to_string())?;
+    let want = fb_stamps::sad_density(&basis, molecule.atoms(), baked).map_err(|e| e.to_string())?;
     let got = density_of(&factor.columns, factor.n_ao, factor.rank);
     let worst = got
         .iter()

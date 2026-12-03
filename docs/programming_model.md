@@ -764,7 +764,7 @@ thread per GPU for the length of the fan-out, each making its device
 current, joined before it returns, run inline for one GPU. It is the one
 place a step spawns, and the host integrals' rayon pool, called from a
 step, is the other pool beside the executor. Outside the layer, the host-only
-stamp generator `tools/sad` runs each element's serial atomic SCF on scoped
+stamp generator `tools/stamps` runs each element's serial atomic SCF on scoped
 threads of its own in its `compute`, as many as the CPU affinity allows,
 joined before it returns: it has no executor, and no pool crate may serve
 it.
@@ -818,7 +818,7 @@ disallowed-methods = [
 The allow is one module, `core::flow`'s `fan_out`, an all-GPU step's one
 scoped thread per GPU ("CPU workers"), beside `fb-integrals-host`'s
 `HostPool::new`, which starts the host integrals' threads once per run, and
-the stamp generator `tools/sad`'s `compute`, which has no executor. rustflow's executor spawns its own
+the stamp generator `tools/stamps`' `compute`, which has no executor. rustflow's executor spawns its own
 workers, out of clippy's sight, which is why the manifest holds it. The
 manifest does the rest: rayon is a dependency of `fb-integrals-host`
 alone, rustflow of `fb-core-gpu` alone ("CPU workers"), tokio and

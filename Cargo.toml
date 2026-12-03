@@ -12,8 +12,8 @@ members = [
     "device_check",
     "io",
     "doc_check",
-    "sad",
-    "tools/sad",
+    "stamps",
+    "tools/stamps",
     "localization/sys",
     "core/gpu",
     "integrals/host",
@@ -40,8 +40,8 @@ fb-kernel-abi = { path = "kernel_abi" }
 fb-recipes-sys = { path = "recipes/sys" }
 fb-io = { path = "io" }
 fb-integrals-sys = { path = "integrals/sys" }
-fb-sad = { path = "sad" }
-fb-tools-sad = { path = "tools/sad" }
+fb-stamps = { path = "stamps" }
+fb-tools-stamps = { path = "tools/stamps" }
 fb-localization-sys = { path = "localization/sys" }
 fb-core-gpu = { path = "core/gpu" }
 fb-integrals-host = { path = "integrals/host" }
@@ -112,9 +112,9 @@ disallowed_macros = "deny"
 [profile.release]
 panic = "abort"
 
-# fb-sad's atomic SCF optimized in the debug build too, contracts still on:
-# fb-sad's bitwise check of the stamps (tests/baked_stamps.rs) runs it for
+# fb-stamps' atomic SCF optimized in the debug build too, contracts still on:
+# fb-stamps' bitwise check of the stamps (tests/baked_stamps.rs) runs it for
 # H, C and O of every compiled-in set, 29 s unoptimized. Rust neither contracts nor reassociates
 # at any opt-level, so the bits are the same.
-[profile.dev.package.fb-sad]
+[profile.dev.package.fb-stamps]
 opt-level = 3

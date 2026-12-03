@@ -28,7 +28,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_io::sad::builtin_sad_density;
-use fb_sad::SadStampLookup;
+use fb_stamps::SadStampLookup;
 
 use crate::bus::{Dims, GuessType, MainBus, Shared};
 use crate::steps::roothaan::closed_density;
@@ -184,7 +184,7 @@ fn orbitals_density(
 fn sad_density(shared: &Shared, density: &mut [f64]) -> Status {
     let baked: Option<SadStampLookup> =
         (!shared.basis.name().is_empty()).then_some(builtin_sad_density);
-    fb_sad::sad_density_into(&shared.basis, shared.molecule.atoms(), baked, density)
+    fb_stamps::sad_density_into(&shared.basis, shared.molecule.atoms(), baked, density)
 }
 
 impl Step<MainBus> for GuessStep {

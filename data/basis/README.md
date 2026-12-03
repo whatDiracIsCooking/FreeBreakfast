@@ -155,5 +155,5 @@ After a PySCF bump, re-run the tool. If the diff is not empty, regenerate
 4. **Regenerate `data/sad/`** (its README has the commands), so the new set's
    SAD guess is baked rather than computed on every run. The same goes for
    re-downloading a set: the stamps were computed over the old shells, and
-   `fb-sad`'s `baked_matches_computed_for_hco` fails until they are
+   `fb-stamps`' `baked_matches_computed_for_hco` fails until they are
    regenerated.

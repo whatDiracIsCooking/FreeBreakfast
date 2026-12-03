@@ -7,7 +7,7 @@
 //! compiled-in set through `resolve_basis`, its primitives normalized as
 //! the BasisSet step normalizes them, the element's shells alone at the
 //! origin, and `sad_density` with no lookup. On x86-64, where the stamps
-//! are baked, the bar is bitwise, since `fb-sad` runs the C++ generator's
+//! are baked, the bar is bitwise, since `fb-stamps` runs the C++ generator's
 //! operations in the C++ order. Elsewhere it is [`OTHER_ARCH_BAR`]: libm's
 //! `exp` and `sqrt` need not round the same on another architecture
 //! (`docs/gpu-vm.md`, "What is different from the workstation"). One run each. The C++ slow case, every element through argon, is the one slow
@@ -20,7 +20,7 @@ use fb_core::error_handling::ErrorKind;
 use fb_core::types::Double3;
 use fb_io::basis::resolve_basis;
 use fb_io::sad::builtin_sad_density;
-use fb_sad::{SadStampLookup, sad_density};
+use fb_stamps::{SadStampLookup, sad_density};
 
 /// The canonical names, as `BasisSet::name` holds them: `kCompiledInSets`.
 const COMPILED_IN_SETS: [&str; 11] = [
@@ -66,7 +66,7 @@ fn atom_basis(normalized: &BasisStamp, z: i32) -> BasisSet {
 }
 
 /// The largest |baked − computed| element allowed off x86-64: the atomic
-/// SCF's own stopping tolerance (`fb-sad`'s `TOLERANCE`, 1e-9 on the
+/// SCF's own stopping tolerance (`fb-stamps`' `TOLERANCE`, 1e-9 on the
 /// largest commutator element and on the energy change). Two builds that
 /// both stop under it agree to about that much, whichever iteration each
 /// stops at. A stale stamp, which is what this test is for (a changed basis

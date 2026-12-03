@@ -19,4 +19,4 @@ path = "src/main.rs"
 fb-basis = { path = "../../basis" }
 fb-core = { path = "../../core/host" }
 fb-io = { path = "../../io" }
-fb-sad = { path = "../../sad" }
+fb-stamps = { path = "../../stamps" }

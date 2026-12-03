@@ -3,7 +3,7 @@
 //! makes by construction: every `data/sad/` directory names a compiled-in
 //! basis set. Unit tests, so the table stays private. The cases that
 //! recompute a stamp, `baked_matches_computed_for_hco` among them, are
-//! `fb-sad`'s `tests/baked_stamps.rs`: they need its SCF.
+//! `fb-stamps`' `tests/baked_stamps.rs`: they need its SCF.
 
 use crate::basis::resolve_basis;
 
@@ -20,7 +20,7 @@ fn every_directory_names_a_compiled_in_basis() {
             stamp.name(),
             basis,
             "data/sad/{basis}/{z:03}.npy: {basis} is not the name of any data/basis set; \
-             regenerate data/sad with tools/sad"
+             regenerate data/sad with tools/stamps"
         );
     }
 }
