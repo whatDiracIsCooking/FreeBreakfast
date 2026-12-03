@@ -2,15 +2,15 @@
 //! `common::round_trip` in water's DF-RHF, cc-pVDZ over cc-pVDZ-JKFIT, with
 //! the SCF downstream of the loaded B, with B's fp32 copy and without; and
 //! `b.npy`'s shape at two `[eri] schwarz_threshold`s (`docs/step_files.md`,
-//! "B's layout", "The round-trip tests").
+//! "B's layout", "The round-trip tests"), and that a build with B on disk
+//! leaves the state a load does.
 //!
 //! The bars are fixed by analysis, one run each. B's slab and its fp32 copy
 //! are bitwise: the loaded B is the bytes the first run wrote, `b.npy` the
 //! slab's bytes as they are, and the copy is each element's `f32` cast on
 //! both sides, one correctly rounded conversion an element. The SCF energy
-//! from the loaded B, which a GPU step recomputes (each GPU's resident rows
-//! filled from the slab rather than placed by the build, and the metric's
-//! factor formed again), is held at the chain's own bar, 1e-9
+//! from the loaded B, which a GPU step recomputes (the metric's factor
+//! formed again), is held at the chain's own bar, 1e-9
 //! (`common::ENERGY_BAR`, `chain_device.rs`'s analysis), not bitwise. Each
 //! run under the NaN fill, so a row of the slab the run did not land would
 //! show.
@@ -117,6 +117,47 @@ fn waters_loaded_b_gives_the_same_energy() {
         );
         assert!(error <= ENERGY_BAR, "{what}: {error:e} > {ENERGY_BAR:e}");
     }
+}
+
+/// A build with B on disk leaves a load's state, on the card tier 4 runs
+/// on: water's run writing `b.npy` and the run loading it hold the same
+/// slab, bitwise, and the first reader after each fills every column of
+/// each GPU's resident rows from it, no GPU's own columns placed by the
+/// build (`columns` empty, `placed` false, "The whole slab", on
+/// `EriManager`), the same bytes; the SCF energy after each at the chain's
+/// bar. The state is the same code on any GPU count by construction, so
+/// this one-GPU case stands for every count.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_whole_build_leaves_a_loads_state() {
+    let (ran, loaded) = common::round_trip::<EriStep>(
+        &text(""),
+        Backing::Real,
+        "eri_files_device_whole_state",
+        &["b.npy"],
+    );
+    let (a, c) = (ran.plan.output(EriStep), loaded.plan.output(EriStep));
+    let rows = a.resident_rows();
+    assert!(rows.iter().any(|&r| r > 0), "a resident row to place");
+    assert_eq!(rows, c.resident_rows(), "the same resident rows");
+    assert!(bitwise(&b_of(&ran).0, &b_of(&loaded).0), "the same slab");
+    let every: Vec<_> = (rows.iter())
+        .map(|&r| (r * a.n_col() * size_of::<f64>(), 0..0))
+        .collect();
+    let (built, load) = (a.filled(), c.filled());
+    println!(
+        "water: {rows:?} resident rows of {}, filled after the build {built:?}, after the \
+         load {load:?}",
+        a.n_aux()
+    );
+    assert_eq!(load, every, "the load placed nothing");
+    assert_eq!(built, load, "the build placed nothing, as the load");
+
+    let (want, got) = (ran.plan.output(ScfStep), loaded.plan.output(ScfStep));
+    assert!(want.converged() && got.converged());
+    let error = (got.energy() - want.energy()).abs();
+    println!("water: E {:.12}, loaded {error:.1e}", want.energy());
+    assert!(error <= ENERGY_BAR, "{error:e} > {ENERGY_BAR:e}");
 }
 
 /// `b.npy`'s shape is the two bases' alone: benzene's B, written at

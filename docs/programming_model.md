@@ -414,8 +414,9 @@ beside the code, on the items' rustdoc pages, each with its figures
   "Heap given back"). Either is the plan's decision, printed in the
   budget table, and a replay builds into the same slab. With `[eri]
   write` or `load`, B on disk, neither happens: the slab is whole on any
-  GPU count, charged all of B, the build lands every GPU's own columns on
-  the host too, and nothing is given back, so `b.npy` is written from the
+  GPU count, charged all of B, the build places nothing on the device and
+  lands every row on the host, the first reader filling the resident rows
+  from it as after a load, and nothing is given back, so `b.npy` is written from the
   slab as it is and a load reads it there ([`step_files.md`](step_files.md),
   "B's layout"). No step
   reads the host B after a pass. `eri` builds it a batch of pair columns at a

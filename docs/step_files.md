@@ -157,8 +157,14 @@ or `load` the host never holds a GPU's own columns of its resident rows:
 on one GPU the build places them on the device alone and the slab is
 charged past them, and on several the first pass gives their pages back.
 With either key the slab is charged whole on any GPU count, the build
-also lands those columns on the host, and nothing is given back, so B is
-written from the slab as it is and a load reads it there. That is the
+places nothing on the device, every row going down to the slab as the
+rows that stream do, and nothing is given back, so B is written from the
+slab as it is and a load reads it there. **The disk path is the same on
+every GPU count:** a build with either key and a load leave one state, no
+GPU holding a column of its resident rows, and the first reader fills
+every column of them from the slab, the same code on 1, 2, 4 or 8 GPUs.
+The cost is the resident rows' own columns crossing the bus down once in
+the build and up once in that fill. That is the
 ERI's exception to a load's budget being a running step's: a plan with
 either key charges the host all of B (both precisions with the fp32
 copy), one with neither only what it holds without them. The write and the load
@@ -180,9 +186,9 @@ budget alike.
   only then.
 - **B is written from the host slab**, in one sequential write at the end
   of the ERI's run. With `[eri] write` the slab is whole ("B's layout"):
-  the build lands every row on the host, the resident rows' own columns
-  downloaded once after its last batch, and no pass gives a page back, so
-  nothing streams and nothing is copied for the write.
+  the build places nothing on the device and lands every row on the host,
+  on any GPU count, and no pass gives a page back, so nothing streams and
+  nothing is copied for the write.
 
 ## Loading
 
@@ -199,7 +205,8 @@ budget alike.
   matrix product from C on gpu0 by the routine the loop uses; the ERI's
   fp32 copy, recast from `b.npy`; and the cheap work the ERI's build did
   beside B, the metric's factor on each GPU and the gather weights. The
-  first J/K pass fills the resident rows as after a build.
+  first J/K pass fills the resident rows as after a build with B on disk,
+  every column from the slab, on any GPU count ("B's layout").
 - **Size check only**, and for the SCF `n_alpha` and `n_beta` against the
   config. Users may load bad data: a config changed between the two runs
   loads stale products. A changed `schwarz_threshold` is one such case the
