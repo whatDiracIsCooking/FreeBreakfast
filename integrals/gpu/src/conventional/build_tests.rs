@@ -43,7 +43,7 @@ use std::sync::Arc;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Backing, Budget, Cap, Caps, DeviceBuf, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
@@ -469,16 +469,24 @@ struct Plan<'a> {
 const ROOMY: u64 = 8 << 30;
 
 /// The plan's bus at `backing`.
+///
+/// Its caps are the plan's, and 64 GiB of host, resolved against no
+/// reading: a cap read from the card is clamped to its free memory, which
+/// moves with every other tenant between two plans, and its `cap used`
+/// line with it, so the tables compared text for text (the dry one and the
+/// run's, the screened and the unscreened) must read nothing.
 fn bus(p: Plan<'_>, backing: Backing) -> Arc<Run> {
     let devices = p.devices;
     let basis = water();
     let dims = EriDims::count(&basis, None);
-    // Written caps, so the dry table and the run's read the same.
-    let written: Vec<Option<u64>> = match p.caps {
-        Some(caps) => caps.iter().map(|&c| Some(c)).collect(),
-        None => vec![Some(ROOMY); devices.len()],
+    let fixed = |c| Cap::resolve(Some(c), None, 0);
+    let caps = Caps {
+        device: match p.caps {
+            Some(caps) => caps.iter().map(|&c| fixed(c)).collect(),
+            None => vec![fixed(ROOMY); devices.len()],
+        },
+        host: fixed(64 << 30),
     };
-    let caps = Caps::read(devices, &written, Some(64 << 30), backing).unwrap();
     Arc::new(Run {
         ledger: Ledger::new(caps, backing, devices.to_vec(), false),
         locks: Locks::new(devices),
