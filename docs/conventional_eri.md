@@ -230,12 +230,31 @@ passed a batch at a time and never required resident.
   rectangle is largest, `(end − start) · end` elements, near the
   triangle's end; under it the plan is refused, naming the key, its value
   and the least.
-- **An fp32 copy** (`[eri] fp32_copy`) is written by the build beside
-  each fp64 slab, resident and streamed as it is, written and loaded with
-  it, and read by an fp32 pass for the SCF's early iterations, the DF
-  path's switch rule over this mode (`[scf] fp32_until`,
-  `max_fp32_iterations`). Its error bound is derived again for a gemv's
-  summation over `n_pp` terms and written in its test.
+- **An fp32 copy** (`[eri] fp32_copy`) of each slab is written by the
+  build beside it, each element the slab's cast to `f32`: a streamed row
+  cast on the host as it lands, a GPU's resident rows cast on the GPU
+  after its last batch. It is resident and streamed as the slab is, one
+  residency decision: a resident row costs 12 bytes an element where the
+  slab alone is 8, so a limit or a remainder holds fewer rows, and the
+  host holds half as much again. The ERI buffer adds an fp32 pass's
+  vectors and one batch's products in `f32`; without the key the plan is
+  the one without it. No file holds the copy: a load recasts it from the
+  slab it reads, as B's is ([`step_files.md`](step_files.md),
+  "Postponed").
+- **An fp32 pass** reads the copies through the same BLAS lines in
+  `f32`, the packed vectors cast once on each GPU, each batch of each
+  slab formed apart and folded into the fp64 fragment by the
+  mixed-precision axpy, so an `f32` sum spans one batch, at most `n_pp`
+  terms, and the rest is fp64. Each element `r` of a product is then
+  within `(γ_{n_pp + 2} + 2 γ'_{2 n_pp + n_gpus}) Σ_s Σ_c |S_s[r, c]|
+  |x_s[c]|` of the fp64 pass's, `γ` at `f32`'s unit roundoff and `γ'` at
+  `f64`'s: the two casts and a dot product of at most `n_pp` terms, then
+  the fp64 folds and the reduce, in both passes. For water in cc-pVDZ
+  the `f32` term is `1.8e-5`. The SCF's early iterations run it by the
+  DF path's switch rule (`[scf] fp32_until`, `max_fp32_iterations`):
+  the bound puts the residual's fp32 floor under the default bar, so the
+  bar switches before the cap, and the fp64 turns after it converge to
+  the fp64 loop's energy.
 
 ### The sizes
 
@@ -281,8 +300,10 @@ closed-shell and one open-shell config, run by `fb-steps`' tests.
 
 The mode's plan keeps `metric`, which holds nothing there: `eri` reads it
 by type (`Step::Reads`), so the DAG is the same in both modes, and
-`[metric]`'s `load` or `write` beside the mode is refused. Until the fp32
-copies land, `[eri] fp32_copy` beside the mode is refused at setup.
+`[metric]`'s `load` or `write` beside the mode is refused. `[eri]
+fp32_copy` keeps the slabs' fp32 copies ("What it holds"), and `scf`
+and `scf_open` run their fp32 early iterations over them through the
+same call.
 
 ### Files
 

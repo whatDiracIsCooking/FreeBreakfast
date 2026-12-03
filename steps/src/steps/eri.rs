@@ -155,6 +155,7 @@ impl Step<MainBus> for EriStep {
                 table.mem_per_gpu,
                 (
                     table.schwarz_threshold,
+                    table.fp32_copy,
                     shared.config.writes(Self::NAME) || shared.config.loads(Self::NAME),
                 ),
                 (d.n_alpha > d.n_beta, densities(d)),
@@ -216,7 +217,7 @@ impl Step<MainBus> for EriStep {
         }
         let out = match out {
             Eri::Df(m) => m,
-            Eri::Conventional(m) => return run_conventional(m, shared, streams, scratch),
+            Eri::Conventional(m) => return run_conventional(m, shared, held, streams, scratch),
         };
         let metric = view.read(MetricStep);
         let d = &shared.dims.eri;
@@ -281,6 +282,7 @@ impl Step<MainBus> for EriStep {
 fn run_conventional(
     m: &mut ConventionalManager,
     shared: &Shared,
+    held: &mut Held<'_>,
     streams: &StepStreams,
     scratch: &Lease<'_>,
 ) -> Status {
@@ -293,7 +295,7 @@ fn run_conventional(
             fb_io::npy::read_npy_c_into(&input.join(slab_file(slab)), &[len], host)
         })?;
     } else {
-        m.build(&shared.dims.eri, &shared.basis, streams, scratch)?;
+        m.build(&shared.dims.eri, &shared.basis, held, streams, scratch)?;
     }
     log::info!(
         "step 'eri': the conventional ERI's {} of {} pair rows resident on the GPUs, {:?}",

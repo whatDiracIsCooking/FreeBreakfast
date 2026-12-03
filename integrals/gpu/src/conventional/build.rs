@@ -5,7 +5,8 @@
 //! each zeroed and its slab's passes launched into it in order, every
 //! class pair's tasks of a pass staged and screened, and a streamed batch
 //! downloaded and landed in its slab's packed rows when its buffer comes
-//! round.
+//! round; with the fp32 copies, each streamed row cast beside it as it
+//! lands, and every resident row cast on the GPU after the last batch.
 //!
 //! `build_layout` is the ERI buffer's and its staging's carving during
 //! the build, and `build_scratch` the step scratch it declares; both are
@@ -17,7 +18,7 @@ use std::ops::Range;
 use fb_basis::BasisSet;
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceBuf, DeviceTenant, Layout, Lease, PinnedTenant, Span};
-use fb_core_gpu::device::{Pending, part, part_mut};
+use fb_core_gpu::device::{GpuResources, Pending, part, part_mut};
 use fb_core_gpu::flow::GpuStreams;
 use fb_integrals_sys::{
     FB_CONVENTIONAL_PAIR_FIELDS, FB_CONVENTIONAL_ROLE_FIELDS, FB_CONVENTIONAL_TASK_FIELDS,
@@ -169,11 +170,13 @@ fn layout_at(r: &Regions, at: usize) -> Layout {
 
 /// One slab's part of one GPU's build: its passes, its resident rows on
 /// the GPU (its resident batches' rectangles back to back), and the
-/// packed rows of the GPU's run on the host, from the run's first row on.
+/// packed rows of the GPU's run on the host, from the run's first row on;
+/// with the fp32 copy, the copy's resident rows and packed rows alike.
 pub(super) struct GpuSlab<'a> {
     pub(super) passes: &'static [Pass],
     pub(super) resident: &'a mut DeviceBuf<f64>,
     pub(super) host: &'a mut [f64],
+    pub(super) copy: Option<(&'a mut DeviceBuf<f32>, &'a mut [f32])>,
 }
 
 /// What a batch leaves in flight on its ring buffer: its slab, the batch,
@@ -199,7 +202,12 @@ type Flight<'s> = (
 /// `threshold` (all at 0), written with the two pair tables into the
 /// buffer's pinned tables and launched ([`conventional_eri_pass`]); then,
 /// when it streams, the rectangle's download, landed when the buffer comes
-/// round: row `r`'s `r + 1` elements copied to its packed place. Returns,
+/// round: row `r`'s `r + 1` elements copied to its packed place, and with
+/// the fp32 copy cast to `f32` into the copy's, as the GPU's cast rounds
+/// (to nearest, ties to even). After the last batch, with the fp32 copy,
+/// the ring's streams are joined into `gpu`'s and each slab's resident
+/// rows are cast whole into the copy's on it ([`GpuResources::cast`]).
+/// Returns,
 /// for each slab and each of its passes, the tasks the screen dropped and
 /// their bound: each dropped task's bound product times its block's
 /// elements times the pass's scale's magnitude, summed.
@@ -211,7 +219,7 @@ pub(super) fn gpu_build(
     d: &EriDims,
     basis: &BasisSet,
     (threshold, factors): (f64, &[f64]),
-    streams: &GpuStreams,
+    (gpu, streams): (&mut GpuResources, &GpuStreams),
     st: &mut GpuState,
     scratch: &Lease<'_>,
     (most, depth): (usize, usize),
@@ -302,10 +310,16 @@ pub(super) fn gpu_build(
     let resident_count = rows.resident;
     let mut at_resident = [0; 2];
     let passes: Vec<&'static [Pass]> = slabs.iter().map(|s| s.passes).collect();
-    // The resident rows the turns write, and the host rows the landings.
-    let (mut residents, mut hosts): (Vec<_>, Vec<_>) = (slabs.iter_mut())
-        .map(|s| (&mut *s.resident, &mut *s.host))
-        .unzip();
+    // The resident rows the turns write, and the host rows the landings,
+    // with their fp32 copy's.
+    let mut residents = Vec::new();
+    let mut hosts = Vec::new();
+    let mut copies = Vec::new();
+    for s in slabs.iter_mut() {
+        residents.push(&mut *s.resident);
+        hosts.push(&mut *s.host);
+        copies.push(s.copy.as_mut().map(|(r, h)| (&mut **r, &mut **h)));
+    }
     let turns = (0..passes.len())
         .flat_map(|k| (rows.batches.iter().cloned().enumerate()).map(move |(i, b)| (k, i, b)));
     rotate(
@@ -402,6 +416,16 @@ pub(super) fn gpu_build(
                         host[pidx(r, 0) - base..=pidx(r, r) - base]
                             .copy_from_slice(&h[from..=from + r]);
                     }
+                    if let Some((_, host32)) = copies[k].as_mut() {
+                        for r in b.clone() {
+                            let from = (r - b.start) * b.end;
+                            let row = &h[from..=from + r];
+                            let to = &mut host32[pidx(r, 0) - base..=pidx(r, r) - base];
+                            for (to, &x) in to.iter_mut().zip(row) {
+                                *to = x as f32;
+                            }
+                        }
+                    }
                     homes[s] = Some(h);
                 }
                 (None, Some(first)) => drop(ring_wait!(first.join_all(ups.collect())?)?),
@@ -410,5 +434,28 @@ pub(super) fn gpu_build(
             Ok(())
         },
     )?;
+    // The fp32 copy's resident rows: one cast of each slab's on the GPU's
+    // stream behind every ring stream's batches, in launches of at most
+    // `u32::MAX` elements.
+    let len = rows.resident_len();
+    if len > 0 && copies.iter().any(Option::is_some) {
+        for fork in ring {
+            fork.record_join()?;
+            fork.join_into(gpu.stream())?;
+        }
+        for (resident, copy) in residents.iter().zip(copies.iter_mut()) {
+            let Some((resident32, _)) = copy.as_mut() else {
+                continue;
+            };
+            let step = u32::MAX as usize;
+            for at in (0..len).step_by(step) {
+                let n = step.min(len - at);
+                gpu.cast(
+                    &part(&**resident, at, n),
+                    &mut part_mut(&mut **resident32, at, n),
+                )?;
+            }
+        }
+    }
     Ok(dropped)
 }

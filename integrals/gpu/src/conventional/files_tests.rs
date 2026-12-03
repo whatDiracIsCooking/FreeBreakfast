@@ -83,6 +83,8 @@ struct Shared {
     mem_per_gpu: Option<u64>,
     /// The directory the slabs are loaded from; built when `None`.
     load: Option<PathBuf>,
+    /// Whether it keeps the fp32 copies.
+    fp32: bool,
 }
 
 struct Run {
@@ -131,7 +133,7 @@ impl Step<Run> for Eri {
             &s.basis,
             DEPTH,
             s.mem_per_gpu,
-            (0.0, true),
+            (0.0, s.fp32, true),
             PRODUCTS,
             budget,
         )?;
@@ -145,7 +147,7 @@ impl Step<Run> for Eri {
     fn run(
         out: &mut ConventionalManager,
         view: &View<'_, Run, Self>,
-        _: &mut Held<'_>,
+        held: &mut Held<'_>,
         streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
@@ -155,7 +157,7 @@ impl Step<Run> for Eri {
                 let len = host.len();
                 fb_io::npy::read_npy_c_into(&dir.join(file(slab)), &[len], host)
             }),
-            None => out.build(&s.dims, &s.basis, streams, scratch),
+            None => out.build(&s.dims, &s.basis, held, streams, scratch),
         }
     }
 }
@@ -171,7 +173,8 @@ struct Products {
 }
 
 /// The step after `eri`: J and K of `D0` apart, through both slabs, by
-/// [`ConventionalManager::build_jk`], read back.
+/// [`ConventionalManager::build_jk`], read back; with the fp32 copies,
+/// then again by an fp32 pass.
 #[derive(Clone, Copy)]
 struct Jk;
 
@@ -223,28 +226,31 @@ impl Step<Run> for Jk {
             d, into, back, jk, ..
         } = out;
         let density = [Density::Dense(fb_core_gpu::device::part(d, 0, n2))];
-        {
-            let [a, b] = into;
-            let mut sums = [
-                JkSum {
-                    j: &[1.0],
-                    k: &[0.0],
-                    into: part_mut(a, 0, n2),
-                },
-                JkSum {
-                    j: &[0.0],
-                    k: &[1.0],
-                    into: part_mut(b, 0, n2),
-                },
-            ];
-            eri.build_jk(&s.dims, &s.basis, held, (&density, false), &mut sums, None)?;
-        }
-        let stream = held.gpu(GPU0).stream();
-        for (m, h) in into.iter().zip(back.iter_mut()) {
-            let pinned = h.take().expect("the read-back's pinned end is home");
-            let pinned = stream.download(pinned, m)?.sync()?;
-            jk.push(pinned.to_vec());
-            *h = Some(pinned);
+        let precisions: &[bool] = if s.fp32 { &[false, true] } else { &[false] };
+        for &fp32 in precisions {
+            {
+                let [a, b] = into;
+                let mut sums = [
+                    JkSum {
+                        j: &[1.0],
+                        k: &[0.0],
+                        into: part_mut(a, 0, n2),
+                    },
+                    JkSum {
+                        j: &[0.0],
+                        k: &[1.0],
+                        into: part_mut(b, 0, n2),
+                    },
+                ];
+                eri.build_jk(&s.dims, &s.basis, held, (&density, fp32), &mut sums, None)?;
+            }
+            let stream = held.gpu(GPU0).stream();
+            for (m, h) in into.iter().zip(back.iter_mut()) {
+                let pinned = h.take().expect("the read-back's pinned end is home");
+                let pinned = stream.download(pinned, m)?.sync()?;
+                jk.push(pinned.to_vec());
+                *h = Some(pinned);
+            }
         }
         Ok(())
     }
@@ -252,10 +258,12 @@ impl Step<Run> for Jk {
 
 /// What a plan left: each slab's host rows and its whole slab read back
 /// with the resident rows from the GPUs, `G` first; each GPU's resident
-/// rows; J and K of `D0`; the heap and the bytes given back.
+/// rows; J and K of `D0`, by the fp32 pass too with the copies; each
+/// slab's fp32 copy whole, with them; the heap and the bytes given back.
 struct Found {
     host: Vec<Vec<f64>>,
     whole: Vec<Vec<f64>>,
+    copies: Vec<Option<Vec<f32>>>,
     resident: Vec<usize>,
     jk: Vec<Vec<f64>>,
     heap: u64,
@@ -264,7 +272,7 @@ struct Found {
 
 /// The plan of `eri` and `jk` on `devices` at `mem_per_gpu`, its slabs
 /// whole, built or loaded from `load`, run and read back.
-fn run_on(devices: &[i32], mem_per_gpu: Option<u64>, load: Option<PathBuf>) -> Found {
+fn run_on(devices: &[i32], mem_per_gpu: Option<u64>, load: Option<PathBuf>, fp32: bool) -> Found {
     let basis = water();
     let dims = EriDims::count(&basis, None);
     let written = vec![Some(8 << 30); devices.len()];
@@ -277,6 +285,7 @@ fn run_on(devices: &[i32], mem_per_gpu: Option<u64>, load: Option<PathBuf>) -> F
             dims,
             mem_per_gpu,
             load,
+            fp32,
         },
         eri: Slot::new(),
         jk: Slot::new(),
@@ -297,13 +306,15 @@ fn run_on(devices: &[i32], mem_per_gpu: Option<u64>, load: Option<PathBuf>) -> F
     let manager = plan.output(Eri);
     let slabs = [Slab::G, Slab::X];
     let ledger = plan.bus().ledger();
+    let (whole, copies) = (slabs.iter())
+        .map(|&s| manager.whole(s, devices, &read))
+        .unzip();
     Found {
         host: (slabs.iter())
             .map(|&s| manager.host(s).expect("whole").to_vec())
             .collect(),
-        whole: (slabs.iter())
-            .map(|&s| manager.whole(s, devices, &read))
-            .collect(),
+        whole,
+        copies,
         resident: manager.resident_rows(),
         jk: plan.output(Jk).jk.clone(),
         heap: ledger.heap_total(),
@@ -318,7 +329,12 @@ fn bitwise(a: &[f64], b: &[f64]) -> bool {
 
 /// The resident rows on each GPU of `devices` at `limit`, from a dry
 /// budget of the same manager.
-fn resident_at(devices: &[i32], dims: &EriDims, basis: &BasisSet, limit: u64) -> Vec<usize> {
+fn resident_at(
+    devices: &[i32],
+    dims: &EriDims,
+    basis: &BasisSet,
+    (limit, fp32): (u64, bool),
+) -> Vec<usize> {
     let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Dry).unwrap();
     let ledger = Ledger::new(caps, Backing::Dry, devices.to_vec(), false);
     let budget = ledger.budget("eri");
@@ -327,7 +343,7 @@ fn resident_at(devices: &[i32], dims: &EriDims, basis: &BasisSet, limit: u64) ->
         basis,
         DEPTH,
         Some(limit),
-        (0.0, true),
+        (0.0, fp32, true),
         PRODUCTS,
         &budget,
     )
@@ -340,10 +356,15 @@ fn resident_at(devices: &[i32], dims: &EriDims, basis: &BasisSet, limit: u64) ->
 /// on two GPUs one GPU's rows resident and the other's streamed (water's
 /// runs are a batch each, and their rectangles differ); 1 GiB, every row
 /// resident; and the key unset, each GPU's resident rows its remainder of
-/// an 8 GiB cap, every row.
-fn limits(devices: &[i32], dims: &EriDims, basis: &BasisSet) -> Vec<Option<u64>> {
-    let least = ConventionalManager::least_mem_per_gpu(dims, basis, DEPTH, PRODUCTS);
-    let any = |l: u64| resident_at(devices, dims, basis, l).iter().sum::<usize>() > 0;
+/// an 8 GiB cap, every row; with the fp32 copies (`fp32`), their own.
+fn limits(devices: &[i32], dims: &EriDims, basis: &BasisSet, fp32: bool) -> Vec<Option<u64>> {
+    let least = ConventionalManager::least_mem_per_gpu(dims, basis, DEPTH, PRODUCTS, fp32);
+    let any = |l: u64| {
+        resident_at(devices, dims, basis, (l, fp32))
+            .iter()
+            .sum::<usize>()
+            > 0
+    };
     let (mut lo, mut hi) = (least, 1u64 << 30);
     assert!(
         !any(lo) && any(hi),
@@ -361,25 +382,36 @@ fn limits(devices: &[i32], dims: &EriDims, basis: &BasisSet) -> Vec<Option<u64>>
 }
 
 /// Water's `G` and `X` written whole and loaded back, on one GPU and two
-/// logical GPUs of one card, at each of [`limits`] (the module's cases).
+/// logical GPUs of one card, at each of [`limits`] (the module's cases),
+/// without the fp32 copies and with them. With them the heap is both
+/// precisions' packed rows whole, 12 bytes an element; each copy, built
+/// and loaded, is its slab's `f32` cast bit for bit, the build's whole
+/// copy, its resident rows read back from the GPUs, the load's; and the
+/// fp32 pass's J and K after the load are the writer's as the fp64
+/// pass's are.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_loaded_manager_gives_the_writers_j_and_k() {
     let basis = water();
     let dims = EriDims::count(&basis, None);
     let len = pidx(pidx(dims.n_ao, 0), 0);
-    for (devices, limit) in [&[0][..], &[0, 0][..]]
-        .into_iter()
-        .flat_map(|d| limits(d, &dims, &basis).into_iter().map(move |l| (d, l)))
-    {
+    let cases = [&[0][..], &[0, 0][..]].into_iter().flat_map(|d| {
+        [false, true].into_iter().flat_map(move |fp32| {
+            let dims = EriDims::count(&water(), None);
+            limits(d, &dims, &water(), fp32)
+                .into_iter()
+                .map(move |l| (d, l, fp32))
+        })
+    });
+    for (devices, limit, fp32) in cases {
         let n_gpus = devices.len();
         let dir =
             std::env::temp_dir().join(format!("fb_conventional_files_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
-        let built = run_on(devices, limit, None);
-        let what = format!("{n_gpus} GPU(s) at mem_per_gpu = {limit:?}");
+        let built = run_on(devices, limit, None, fp32);
+        let what = format!("{n_gpus} GPU(s) at mem_per_gpu = {limit:?}, fp32 copies {fp32}");
         println!(
             "{what}: resident rows {:?}, heap {} B, given back {} B",
             built.resident, built.heap, built.given
@@ -396,10 +428,29 @@ fn a_loaded_manager_gives_the_writers_j_and_k() {
             );
             fb_io::npy::write_npy_c(&dir.join(file(slab)), &[len], &built.host[k]).unwrap();
         }
-        assert_eq!(built.heap, 2 * 8 * len as u64, "{what}: both slabs whole");
+        let element = if fp32 { 12 } else { 8 };
+        assert_eq!(
+            built.heap,
+            2 * element * len as u64,
+            "{what}: both slabs whole"
+        );
         assert_eq!(built.given, 0, "{what}: nothing given back");
 
-        let loaded = run_on(devices, limit, Some(dir.clone()));
+        let loaded = run_on(devices, limit, Some(dir.clone()), fp32);
+        for (k, slab) in [Slab::G, Slab::X].into_iter().enumerate() {
+            match (&built.copies[k], &loaded.copies[k]) {
+                (Some(b), Some(l)) => {
+                    let cast: Vec<f32> = built.host[k].iter().map(|&x| x as f32).collect();
+                    let same =
+                        |a: &[f32]| a.iter().zip(&cast).all(|(x, y)| x.to_bits() == y.to_bits());
+                    assert!(fp32 && b.len() == len && l.len() == len, "{what}, {slab:?}");
+                    assert!(same(b), "{what}, {slab:?}: the built copy is the cast");
+                    assert!(same(l), "{what}, {slab:?}: the loaded copy is the cast");
+                }
+                (None, None) => assert!(!fp32, "{what}, {slab:?}: a copy"),
+                _ => panic!("{what}, {slab:?}: a copy on one side alone"),
+            }
+        }
         assert_eq!(loaded.resident, built.resident, "{what}: the same rows");
         assert_eq!(loaded.heap, built.heap, "{what}: the same heap");
         assert_eq!(loaded.given, 0, "{what}: nothing given back");
@@ -410,7 +461,7 @@ fn a_loaded_manager_gives_the_writers_j_and_k() {
             );
         }
         for (i, (got, want)) in loaded.jk.iter().zip(&built.jk).enumerate() {
-            let name = ["J", "K"][i];
+            let name = ["J", "K", "fp32 J", "fp32 K"][i];
             let largest = want.iter().fold(0f64, |m, v| m.max(v.abs()));
             let error = (got.iter().zip(want)).fold(0f64, |m, (g, w)| m.max((g - w).abs()));
             println!("{what}: {name} loaded against built, off by {error:e} of {largest:e}");
@@ -421,7 +472,12 @@ fn a_loaded_manager_gives_the_writers_j_and_k() {
                 assert!(error <= 1e-14 * largest, "{what}: {name}");
             }
         }
-        assert_eq!(loaded.jk.len(), 2, "{what}: J and K");
+        let calls = if fp32 { 4 } else { 2 };
+        assert_eq!(
+            (loaded.jk.len(), built.jk.len()),
+            (calls, calls),
+            "{what}: J and K"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

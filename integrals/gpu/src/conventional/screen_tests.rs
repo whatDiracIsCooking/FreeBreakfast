@@ -104,7 +104,7 @@ impl Step<Run> for Eri {
             &s.basis,
             2,
             Some(s.mem_per_gpu),
-            (s.threshold, false),
+            (s.threshold, false, false),
             PRODUCTS,
             budget,
         )?;
@@ -118,12 +118,12 @@ impl Step<Run> for Eri {
     fn run(
         out: &mut ConventionalManager,
         view: &View<'_, Run, Self>,
-        _: &mut Held<'_>,
+        held: &mut Held<'_>,
         streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
         let s = view.shared();
-        out.build(&s.dims, &s.basis, streams, scratch)
+        out.build(&s.dims, &s.basis, held, streams, scratch)
     }
 }
 
@@ -168,7 +168,7 @@ fn built(devices: &[i32], mem_per_gpu: u64, threshold: f64) -> (Vec<Built>, Stri
     let slabs = [Slab::G, Slab::X]
         .into_iter()
         .map(|slab| {
-            let whole = manager.whole(slab, devices, &read);
+            let (whole, _) = manager.whole(slab, devices, &read);
             (slab, whole, manager.dropped(slab).to_vec())
         })
         .collect();
@@ -194,7 +194,7 @@ fn built(devices: &[i32], mem_per_gpu: u64, threshold: f64) -> (Vec<Built>, Stri
 fn the_default_threshold_drops_tasks_within_the_reported_bound() {
     let basis = dimer();
     let dims = EriDims::count(&basis, None);
-    let least = ConventionalManager::least_mem_per_gpu(&dims, &basis, 2, PRODUCTS);
+    let least = ConventionalManager::least_mem_per_gpu(&dims, &basis, 2, PRODUCTS, false);
     for devices in [&[0][..], &[0, 0][..]] {
         let (exact, exact_table) = built(devices, least, 0.0);
         let (screened, table) = built(devices, least, DEFAULT_THRESHOLD);
