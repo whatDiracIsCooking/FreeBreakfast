@@ -80,6 +80,11 @@
 //!   rotations' by the gradient, this tree's within 1e-8 of PySCF's
 //!   minimum, over a hydrogen's distance from the centre, about 1.8 bohr,
 //!   and its mass, each a few 1e-8 at most.
+//!
+//! **At the default screen** (`docs/hessian.md`, "The bars"): the stretched
+//! water dimer's Hessian at the default `[eri] schwarz_threshold` against
+//! the unscreened one, and the unscreened run's U summed over the atoms,
+//! each at a bar derived in the case from the runs' own quantities.
 
 #![allow(
     clippy::disallowed_macros,
@@ -98,6 +103,10 @@ use fb_steps::{
 };
 use serde_json::{Value, json};
 
+use common::dimer::{
+    AtDefaults, REDUCED_EXPONENT, at_defaults, column_sensitivities, largest_distance,
+    orbital_hessian_bounds,
+};
 use common::{fast_tests, max_abs, max_abs_difference};
 
 /// The bar on each element of a term and of the total, hartree/bohr².
@@ -546,4 +555,121 @@ fn waters_frequencies_at_its_minimum_match_pyscfs() {
     println!("{report}");
     assert!(worst <= FREQUENCY_BAR, "{report}");
     assert!(largest <= RIGID_BAR * bend, "{report}");
+}
+
+/// The default screen against none on the stretched water dimer of
+/// `gradient_device.rs` (`tests/common/dimer.rs`), whose default screen
+/// drops shell pairs, each SCF at the tight commutator; and the unscreened
+/// run's U summed over the atoms. A Hessian of the dimer is about two
+/// seconds on the card.
+///
+/// **The bar on the screen,** per element, first order in what moves, from
+/// the two runs' quantities, as the gradient's
+/// (`gradient_device.rs::the_default_screen_keeps_the_gradient`) one
+/// derivative on. β is the dropped columns' bound the build measures, `S_E`
+/// and `S_F` the energy's and the Fock matrix's sensitivity to a dropped
+/// column (`column_sensitivities`), μ [`REDUCED_EXPONENT`], R the dimer's
+/// largest distance, u the largest `‖U^x‖_F`, `‖C‖` `‖C_o‖₂ ‖C_v‖₂`, and
+/// `λ_min`, `λ_max` the floor and the ceiling of the CPHF's M
+/// (`orbital_hessian_bounds`).
+///
+/// - **The dropped columns' second derivative** through the energy's
+///   sensitivity: `∂²/∂x∂y` of the Gaussian product `exp(−μR²)` is
+///   `(4 μ² R_x R_y − 2 μ δ)` of it, so `S_E (4 μ² R² + 2 μ) β`.
+/// - **Their first derivative through the response part**: it moves the
+///   skeleton Fock derivative by `S_F 2 μ R β`, so `B^x` by `‖C‖` times
+///   that, and `−2 (B^x·U^y + B^y·U^x)` by `4 (δB^x·U^y + δB^y·U^x)`
+///   (`B^x·δU^y = U^x·δB^y`, M symmetric): `8 u ‖C‖ S_F 2 μ R β`.
+/// - **Each CPHF's tolerance**: a computed `U^y` is off by `M⁻¹ r^y`, so
+///   `B^x·U^y` by `U^x·r^y`, and the response part by at most
+///   `4 u r_max`, `r_max` the run's largest true residual.
+/// - **The orbitals' rotation**: the screen's Fock change, `‖C‖ S_F β` in
+///   the MO block, turns them by at most that over `λ_min`, and each SCF's
+///   final commutator r by `√2 r / 4 λ_min` (`κ = (4 M)⁻¹ w`,
+///   `convergence_error`). How far a turn of `‖κ‖` moves the Hessian needs
+///   the third derivative, which no step forms; it is taken as `Λ ‖κ‖`,
+///   `Λ = 4 Σ max |explicit term| + (8 + 4 λ_max / λ_min) max |response|`:
+///   each explicit term a product of at most four orbital factors, each
+///   moved by `‖κ‖` of itself, and the response part `−2 B^x M⁻¹ B^y`
+///   four in its two B and `M⁻¹`'s turn, at most `4 ‖κ‖ λ_max / λ_min`.
+///   That scale is the one estimate the bar holds.
+///
+/// **The bar on U's sum over the atoms**, per axis k, in the Frobenius
+/// norm: the right-hand sides' sum `Σ_A B^(3A+k)` is zero by translational
+/// invariance at any orbitals, so the solutions' sum solves M against the
+/// residuals' sum and the right-hand sides' rounding: at most
+/// `(Σ_A r_A + √N ε Σ_A (λ_max ‖U^A‖ + r_A)) / λ_min`, N = `n_aux n_ao²`
+/// the terms a derivative J/K element sums.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_default_screen_keeps_the_hessian_and_u_sums_to_zero_over_the_atoms() {
+    let none = at_defaults(Some(0.0), true, true);
+    let screened = at_defaults(None, true, true);
+    assert_eq!(none.dropped, 0, "threshold 0 drops nothing");
+    assert!(screened.dropped >= 1, "the default screen drops a pair");
+    let (s_e, s_f) = column_sensitivities(&none, &screened);
+    let (lambda_min, lambda_max) = orbital_hessian_bounds(&none);
+    let (mu, r, beta) = (REDUCED_EXPONENT, largest_distance(), screened.dropped_bound);
+    let u = none.u.max(screened.u);
+    let largest_residual = |run: &AtDefaults| max_abs(&run.cphf_residuals);
+    let explicit = s_e * (4.0 * mu * mu * r * r + 2.0 * mu) * beta;
+    let first = 8.0 * u * none.c_norms * s_f * 2.0 * mu * r * beta;
+    let cphf = 4.0 * u * (largest_residual(&none) + largest_residual(&screened));
+    let term_max = |name: &str| max_abs(&none.terms.iter().find(|t| t.0 == name).unwrap().1);
+    let scale = 4.0
+        * ["one_electron", "nuclear_repulsion", "coulomb", "exchange"]
+            .iter()
+            .map(|t| term_max(t))
+            .sum::<f64>()
+        + (8.0 + 4.0 * lambda_max / lambda_min) * term_max("response");
+    let turn = (none.c_norms * s_f * beta
+        + std::f64::consts::SQRT_2 * (none.residual + screened.residual) / 4.0)
+        / lambda_min;
+    let bar = explicit + first + cphf + scale * turn;
+    let miss = max_abs_difference(&screened.hessian, &none.hessian);
+
+    // U's sum over the atoms, the unscreened run's.
+    let n = none.epsilon.len();
+    let rows = (n - none.n_occ) * none.n_occ;
+    let n_atom = none.cphf_residuals.len() / 3;
+    let n_aux = none.b.len() / none.columns.len();
+    let rounding = ((n_aux * n * n) as f64).sqrt() * f64::EPSILON;
+    let (mut drift, mut drift_bar) = (0.0_f64, f64::INFINITY);
+    for k in 0..3 {
+        let mut sum = vec![0.0; rows];
+        let (mut residuals, mut rhs) = (0.0, 0.0);
+        for a in 0..n_atom {
+            let x = 3 * a + k;
+            let col = &none.u_all[x * rows..(x + 1) * rows];
+            sum.iter_mut().zip(col).for_each(|(s, v)| *s += v);
+            let norm = col.iter().map(|v| v * v).sum::<f64>().sqrt();
+            residuals += none.cphf_residuals[x];
+            rhs += lambda_max * norm + none.cphf_residuals[x];
+        }
+        let norm = sum.iter().map(|v| v * v).sum::<f64>().sqrt();
+        let bound = (residuals + rounding * rhs) / lambda_min;
+        if norm - bound > drift - drift_bar || k == 0 {
+            (drift, drift_bar) = (norm, bound);
+        }
+    }
+
+    let report = format!(
+        "water dimer Hessian: the default screen drops {} shell pairs, bound {beta:.1e}; \
+         S_E {s_e:.1e}, S_F {s_f:.1e} Eh; ‖C‖ {:.1e}; max ‖U^x‖ {u:.2e}; M in \
+         [{lambda_min:.3}, {lambda_max:.1}]; commutators {:.1e} and {:.1e}; CPHF residuals \
+         {:.1e} and {:.1e}; bar {explicit:.1e} explicit + {first:.1e} first + {cphf:.1e} \
+         CPHF + {:.1e} turn (scale {scale:.1}) = {bar:.1e}; max |ΔH| = {miss:.1e} \
+         hartree/bohr² of max |H| {:.3}; ‖Σ_A U‖ {drift:.1e}, bar {drift_bar:.1e}",
+        screened.dropped,
+        none.c_norms,
+        none.residual,
+        screened.residual,
+        largest_residual(&none),
+        largest_residual(&screened),
+        scale * turn,
+        max_abs(&none.hessian),
+    );
+    println!("{report}");
+    assert!(miss <= bar, "{report}");
+    assert!(drift <= drift_bar, "{report}");
 }

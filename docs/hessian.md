@@ -91,6 +91,18 @@ M is the real singlet orbital Hessian, positive definite exactly when the
 RHF solution is a minimum. A direction with p·Mp ≤ 0 therefore means an
 unstable reference, not a failed solver, and is reported as that.
 
+**The CPHF's two identities the bars use.** The energy's orbital gradient
+is `w = 4 F_ov` in the MO basis and its orbital Hessian `4 M`, and
+`∂²E/∂x∂κ = −4 B^x = −4 M U^x`. So for an SCF stopped short of the
+stationary point, at `κ = (4 M)⁻¹ w`, the analytic gradient, which omits
+the orbital response, moves at first order by `δg_x = −U^x · w`, M
+symmetric: no gap and no derivative scale, only U and the final
+commutator, `‖w‖_F = √2` times it (`steps/tests/common/dimer.rs`,
+`convergence_error`). And the right-hand sides sum to zero over the atoms
+per axis, `Σ_A B^(3A+k) = 0` at any orbitals, every integral and the fit
+being translationally invariant, so the solutions do too: their sum is
+M⁻¹ of the residuals' sum.
+
 ### Both response densities are one factor against C_o
 
 D_U and D_S^x are symmetric but indefinite, so neither has a factor
@@ -148,6 +160,9 @@ J comes from γ_Q = 2 tr(Lᵀ X_Q) and K from Y_Q X_Qᵀ and its transpose, at t
   `ssxeri3`'s, in the cross terms' walk and the derivative J/K's, skip the
   shell pairs B's build dropped, the records' screen formed again at
   `[eri] schwarz_threshold`; a dropped pair's slots of X are zero.
+  `steps/tests/hessian_device.rs` holds the Hessian at the default screen
+  against the unscreened one, on the stretched water dimer whose default
+  screen drops 8 shell pairs ("The bars").
 
 ### The passes
 
@@ -437,6 +452,8 @@ cc-pVDZ-JKFIT, and the water in cc-pVTZ / cc-pVTZ-JKFIT.
 | The total and each term against PySCF | 1e-7 | the same | 1.3e-10 |
 | The sum's asymmetry | 1e-10 of max \|H\| | each term is symmetric to rounding | 1.4e-14 |
 | The translational sum rule | 1e-8 | the CPHF tolerance, over the second index | 8.7e-12 |
+| U's sum over the atoms, per axis, in norm (the stretched water dimer, unscreened) | the residuals' sum and the right-hand sides' rounding over M's smallest eigenvalue, floored on the host; 9.6e-10 | the CPHF identity ("The equations"); 2.7e-11 measured on the RTX 3080 | |
+| The Hessian at the default screen against the unscreened one, the stretched water dimer | the dropped columns' measured bound, 3.2e-12, through their second derivative and the response part, each CPHF's residual through U, and the orbitals' turn over M's floor through an estimated scale of the Hessian's dependence on them; 1.1e-6 | first order in what moves, the gradient's screen bar one derivative on (`hessian_device.rs`); 4.0e-12 measured on the RTX 3080 | |
 | The total against a central difference of `calculation = "gradient"` | 1e-5 | h = 1e-3 bohr, the difference's truncation, each displacement a full SCF | 3.6e-7 |
 | Forced batches (one atom a batch, three densities a pass), a ring of one, two GPUs, each against the plain run | 1e-10 of max \|H\| | the order of the sums | 1.4e-12 |
 | Water's frequencies at its DF-RHF minimum against PySCF's | 1e-3 cm⁻¹ | the Hessian's 1e-7 through the mass-weighting | 4.3e-6 |
