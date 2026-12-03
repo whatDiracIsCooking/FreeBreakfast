@@ -36,7 +36,9 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor};
 use fb_steps::{EriStep, MainBus, MetricStep, ScfStep, plan, run};
 
-use common::{ENERGY_BAR, WATER_ENERGY, converged, max_abs, max_abs_difference};
+use common::{
+    ENERGY_BAR, WATER_ENERGY, amdgpu_process_vram, converged, max_abs, max_abs_difference,
+};
 
 /// Water's B, through a ring of `ring`, at `mem_per_gpu`, and its batches.
 fn b_of(ring: usize, mem_per_gpu: u64) -> (Vec<f64>, usize) {
@@ -420,9 +422,16 @@ fn with_part_of_b_resident_the_heap_holds_the_rest_and_the_dry_budget_says_so() 
 /// rows and the host bytes it gives back; the dry budget with no card
 /// does not, since it counts the SCF's and the orthogonalizer's syevd
 /// work buffers as zero. The budget on the card allocates nothing: no
-/// allocation by its ledger, and the card's free memory the same after
-/// budget mode as before it. The host cap is written, so the host line
-/// does not move with the machine between the two setups.
+/// allocation by its ledger, the tree's one way onto the device, and on an
+/// AMD card no more of this process's VRAM ([`amdgpu_process_vram`]) after
+/// budget mode than before it, so no library's either. On CUDA nothing
+/// counts a process's own device memory in a container (the row "No
+/// library allocates behind the budget" of `docs/rules.md`), and the
+/// card's free memory moves with every tenant of the card: another
+/// process's allocation in the window failed this case under the gate's
+/// card lock (#2341), and memory the driver freed raised it (#2275). So
+/// there the ledger is the witness. The host cap is written, so the host
+/// line does not move with the machine between the two setups.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_dry_budget_on_the_card_is_the_runs_table_and_allocates_nothing() {
@@ -432,21 +441,20 @@ fn a_dry_budget_on_the_card_is_the_runs_table_and_allocates_nothing() {
         config.resources.device_cap_mib = cap_mib;
         config.resources.host_cap_mib = Some(8 << 10);
         let plan = plan(MainBus::setup(config, backing).unwrap()).unwrap();
-        let free = |p| fb_core_gpu::device::memory(p).unwrap().0;
-        let before = (backing == Backing::Cards).then(|| free(0));
+        let before = (backing == Backing::Cards)
+            .then(amdgpu_process_vram)
+            .flatten();
         plan.budget(&Executor::new(4)).unwrap();
         if let Some(before) = before {
-            // No sibling case of this binary runs in the window: each holds
-            // the card whole (`common::hold_the_card`), so on libtest's
-            // parallel threads too nothing of this process but budget mode
-            // moves it (#2341, -32 MiB on a GH200 before). Not equal:
-            // memory the driver frees during the window raises it (#2275,
-            // +384 KiB once on a GH200). Budget mode allocating anything
-            // would lower it.
-            let after = free(0);
+            // This process's alone, and no sibling case of this binary
+            // runs in the window (`common::hold_the_card`). Not equal:
+            // budget mode allocating anything would raise it, and a lazy
+            // free may lower it.
+            let after = amdgpu_process_vram().unwrap();
             assert!(
-                after >= before,
-                "budget mode on the card allocates nothing: {after} free after, {before} before"
+                after <= before,
+                "budget mode on the card allocates nothing: {after} B of this process's VRAM \
+                 after, {before} B before"
             );
         }
         let ledger = plan.bus().ledger();

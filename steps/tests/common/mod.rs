@@ -326,8 +326,10 @@ pub fn fast_tests() -> bool {
 /// and given its memory back before a sibling's starts. Tier 4 runs a
 /// binary on one test thread (`docs/testing.md`, "Running on a card: the
 /// process model"), where this never waits; on libtest's default parallel
-/// threads it is what keeps a case that reads the card's free memory twice
-/// from seeing a sibling's handles and buffers in between (#1988, #2341). A
+/// threads it is what keeps a case that reads device memory twice, the
+/// card's free memory or this process's VRAM, from seeing a sibling's
+/// handles and buffers in between (#1988, #2341). No other process takes
+/// it. A
 /// case that panicked holding it leaves nothing on the card to guard, so
 /// the next one takes it anyway.
 pub fn hold_the_card() -> std::sync::MutexGuard<'static, ()> {
