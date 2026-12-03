@@ -45,13 +45,14 @@
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
-use fb_scf::{LoopMeter, Options, Outcome, Start};
+use fb_integrals::df_eri::EriManager;
+use fb_scf::{Follow, LoopMeter, MAX_FOLLOWS, Options, Outcome, Start};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::bus::{Config, Dims, MainBus, ScfTable, Shared};
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
-use crate::steps::eri::EriStep;
+use crate::steps::eri::{EriStep, densities};
 use crate::steps::guess::GuessStep;
 use crate::steps::orthogonalizer::OrthogonalizerStep;
 use crate::steps::overlap::OverlapStep;
@@ -74,6 +75,9 @@ pub struct ScfOutput {
     c_host: HeapSlab<f64>,
     epsilon_host: HeapSlab<f64>,
     d_host: HeapSlab<f64>,
+    /// With `[scf] follow_instability`, its Davidson, the pass's width
+    /// found by `mem_budget`.
+    follow: Option<Follow>,
 }
 
 impl ScfOutput {
@@ -126,6 +130,14 @@ impl ScfOutput {
     #[must_use]
     pub fn largest_rise(&self) -> f64 {
         self.outcome.largest_rise
+    }
+
+    /// The last run's follows (`[scf] follow_instability`), each the
+    /// orbital Hessian's lowest eigenvalue it followed and the energy the
+    /// converged solution fell by, hartree; empty without the option.
+    #[must_use]
+    pub fn follows(&self) -> &[(f64, f64)] {
+        &self.outcome.followed[..self.outcome.follows]
     }
 
     /// Whether the last run converged.
@@ -202,6 +214,18 @@ struct Record {
     guess_rank: usize,
     n_alpha: usize,
     n_beta: usize,
+    /// `[scf] follow_instability`'s follows; absent, none.
+    #[serde(default)]
+    follows: Vec<Followed>,
+}
+
+/// One follow in `scf.json`: the orbital Hessian's lowest eigenvalue and
+/// the energy the converged solution fell by, hartree.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Followed {
+    eigenvalue: f64,
+    energy_drop: f64,
 }
 
 /// `scf.json` from `input`, its `n_alpha` and `n_beta` the config's.
@@ -223,6 +247,13 @@ fn read_record(shared: &Shared) -> Result<Record> {
     let Dims {
         n_alpha, n_beta, ..
     } = shared.dims;
+    if record.follows.len() > MAX_FOLLOWS {
+        return Err(refused(format!(
+            "'{}' has {} follows, past the {MAX_FOLLOWS} a run makes",
+            path.display(),
+            record.follows.len()
+        )));
+    }
     if (record.n_alpha, record.n_beta) != (n_alpha, n_beta) {
         return Err(refused(format!(
             "'{}' has n_alpha {} and n_beta {}, the config {n_alpha} and {n_beta}",
@@ -290,6 +321,13 @@ impl Report for ScfStep {
                 "scf: the last {} iterations by GDM, its largest rise {:.1e} Eh",
                 scf.gdm_iterations(),
                 scf.largest_rise()
+            ));
+        }
+        for (i, (eigenvalue, drop)) in scf.follows().iter().enumerate() {
+            lines.push(format!(
+                "scf: follow {}: along the orbital Hessian's eigenvalue {eigenvalue:.6e} Eh, the \
+                 energy {drop:.6e} Eh lower",
+                i + 1
             ));
         }
         if scf.fp32_iterations() > 0 {
@@ -361,10 +399,11 @@ impl Step<MainBus> for ScfStep {
         let dims = &shared.dims;
         let n = dims.n_ao;
         let options = table::<Self, _>(shared.config.scf.as_ref())?;
+        let follow = follow_of(options, shared, budget.gpus())?;
         let l = fb_scf::layout(
             n,
             (dims.n_alpha, dims.n_beta),
-            &options_of(options, shared),
+            &options_of(options, shared, follow),
             has_files(shared),
             |n| shared.syevd_lwork(budget, n),
         )?;
@@ -385,6 +424,7 @@ impl Step<MainBus> for ScfStep {
             c_host: budget.heap(n * n),
             epsilon_host: budget.heap(n),
             d_host: budget.heap(n * n),
+            follow,
         })
     }
 
@@ -411,7 +451,7 @@ impl Step<MainBus> for ScfStep {
         let l = fb_scf::layout(
             n,
             (n_alpha, n_beta),
-            &options_of(options, shared),
+            &options_of(options, shared, out.follow),
             has_files(shared),
             |n| held.gpu(GPU0).syevd_lwork(n),
         )?;
@@ -449,7 +489,13 @@ impl Step<MainBus> for ScfStep {
                 &out.epsilon_host,
                 fock.as_deref(),
             )?;
+            let mut followed = [(0.0, 0.0); MAX_FOLLOWS];
+            for (into, f) in followed.iter_mut().zip(&record.follows) {
+                *into = (f.eigenvalue, f.energy_drop);
+            }
             out.outcome = Outcome {
+                follows: record.follows.len(),
+                followed,
                 energy: record.energy,
                 residual: record.residual,
                 iterations: record.iterations,
@@ -492,6 +538,12 @@ impl Step<MainBus> for ScfStep {
             guess_rank: o.guess_rank,
             n_alpha,
             n_beta,
+            follows: (o.followed[..o.follows].iter())
+                .map(|&(eigenvalue, energy_drop)| Followed {
+                    eigenvalue,
+                    energy_drop,
+                })
+                .collect(),
         };
         write_files(
             shared,
@@ -534,9 +586,53 @@ fn has_files(shared: &Shared) -> bool {
     config.writes(ScfStep::NAME) || config.loads(ScfStep::NAME)
 }
 
+/// `[scf] follow_instability`'s Davidson ([`Follow`]): `[stability]`'s
+/// `roots`, at most the rotations, `tolerance` and `max_iterations`, their
+/// defaults with no table, and the product's pass width, the most left
+/// factors of `n_occ` columns the ERI buffer `[eri] mem_per_gpu` gives
+/// holds at one aux row on `n_gpus` GPUs, at most the roots
+/// ([`EriManager::jk_densities`], at the manager's least, which the `eri`
+/// step's only raises); `None` without the option.
+///
+/// # Errors
+/// `InvalidConfig` with no `[eri]`; `Unsupported`, naming `[eri]
+/// mem_per_gpu` and its value, when the buffer holds no pass of one left
+/// factor.
+fn follow_of(scf: &ScfTable, shared: &Shared, n_gpus: usize) -> Result<Option<Follow>> {
+    if !scf.follow_instability {
+        return Ok(None);
+    }
+    let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
+    let stability = shared.config.stability.clone().unwrap_or_default();
+    let dims = &shared.dims;
+    let rotations = dims.n_ao.saturating_sub(dims.n_beta) * dims.n_beta;
+    let roots = stability.roots.min(rotations).max(1);
+    let width = roots.min(EriManager::jk_densities(
+        &dims.eri,
+        (Some(dims.n_beta), 1),
+        (densities(dims), eri.ring),
+        eri.mem_per_gpu,
+        (0, 0),
+        n_gpus,
+    ));
+    if width == 0 {
+        return Err(Error::unsupported(format!(
+            "[eri] mem_per_gpu = {:?}: the ERI buffer it gives holds no [scf] \
+             follow_instability pass of one left factor at one aux row; raise it",
+            eri.mem_per_gpu
+        )));
+    }
+    Ok(Some(Follow {
+        roots,
+        tolerance: stability.tolerance,
+        max_iterations: stability.max_iterations,
+        width,
+    }))
+}
+
 /// The loop's options: the `[scf]` table's keys, checked by its parser,
-/// and `[eri] fp32_copy`.
-fn options_of(table: &ScfTable, shared: &Shared) -> Options {
+/// `[eri] fp32_copy`, and `[scf] follow_instability`'s `follow`.
+fn options_of(table: &ScfTable, shared: &Shared, follow: Option<Follow>) -> Options {
     Options {
         max_iterations: table.max_iterations,
         energy_tolerance: table.energy_tolerance,
@@ -552,5 +648,6 @@ fn options_of(table: &ScfTable, shared: &Shared) -> Options {
         algorithm: table.algorithm,
         switch_below: table.switch_below,
         max_diis_iterations: table.max_diis_iterations,
+        follow,
     }
 }

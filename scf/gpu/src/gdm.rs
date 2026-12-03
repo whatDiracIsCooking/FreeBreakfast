@@ -93,7 +93,7 @@ pub(crate) const MAX_ROTATION: f64 = 0.5;
 
 /// The rejected trials, with and then without the history, before the
 /// line search gives up.
-const MAX_BACKTRACKS: usize = 8;
+pub(crate) const MAX_BACKTRACKS: usize = 8;
 
 /// The rotation's series: `cos √λ`, `sin √λ / √λ` and `(cos √λ − 1) / λ`
 /// of κᵀκ's eigenvalues, each to `λ^ORDER`. At [`MAX_ROTATION`], λ ≤ 0.25,
@@ -627,6 +627,78 @@ impl GdmSpans {
     }
 }
 
+impl<'a> GdmTenants<'a> {
+    /// `C = C_ref exp(t K(x))` into `c` on `gpu`'s stream, at `n` AOs and
+    /// `o` occupied orbitals: κ = `t x` into the gradient's tenant, then
+    /// [`rotate`] with GDM's rotation scratch, `w` two `n × n_occ`
+    /// products and syevd's `work`; the rotation's flag in the first of
+    /// [`GdmTenants::info`]. The step `[scf] follow_instability` takes
+    /// along an eigenvector `x` of the orbital Hessian.
+    ///
+    /// # Errors
+    /// An enqueue's failure.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the rotation's inputs, each its own"
+    )]
+    pub(crate) fn rotate_along(
+        &mut self,
+        gpu: &mut GpuResources,
+        (n, o): (usize, usize),
+        (t, x): (f64, &impl DeviceSlice<f64>),
+        c_ref: &impl DeviceSlice<f64>,
+        w: [&mut DeviceScratch<'a, f64>; 2],
+        work: &mut DeviceScratch<'a, f64>,
+        c: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let vo = (n - o) * o;
+        // In range: the layout refused a ring past i32.
+        let voi = vo as i32;
+        gpu.geam(
+            OP_N,
+            OP_N,
+            voi,
+            1,
+            t,
+            &part(x, 0, vo),
+            voi,
+            0.0,
+            &part(x, 0, vo),
+            voi,
+            &mut self.gradient,
+            voi,
+        )?;
+        let [v0, v1] = &mut self.values;
+        let [f0, f1, f2] = &mut self.functions;
+        let [w1, w2] = w;
+        rotate(
+            gpu,
+            (n, o),
+            c_ref,
+            &self.gradient,
+            Rotation {
+                gram: &mut self.gram,
+                lambda: &mut self.lambda,
+                constants: &self.constants,
+                values: [v0, v1],
+                functions: [f0, f1, f2],
+                scaled: &mut self.scaled,
+                kb: &mut self.product,
+                w: [w1, w2],
+                work,
+                info: &mut part_mut(&mut self.info, 0, 1),
+            },
+            c,
+        )
+    }
+
+    /// The three syevd flags: the rotation's, then F's occupied and
+    /// virtual blocks'.
+    pub(crate) fn info(&self) -> &DeviceScratch<'a, i32> {
+        &self.info
+    }
+}
+
 /// GDM's device tenants on gpu0 ([`GdmSpans`]).
 pub(crate) struct GdmTenants<'a> {
     c_ref: DeviceScratch<'a, f64>,
@@ -738,6 +810,14 @@ impl<'p> Minimiser<'p> {
     /// The reference's energy, once a GDM turn has been accepted.
     pub(crate) fn reference(&self) -> Option<f64> {
         self.reference
+    }
+
+    /// A fresh minimisation in the same tenants, after `[scf]
+    /// follow_instability` moved the orbitals: no reference and no
+    /// history, so the next turn starts from the orbitals as they are; the
+    /// counts and the largest rise kept, the run's.
+    pub(crate) fn restart(&mut self) {
+        (self.reference, self.oldest, self.held, self.backtracks) = (None, 0, 0, 0);
     }
 
     /// The pair slot the next accepted turn fills: the next free one, or

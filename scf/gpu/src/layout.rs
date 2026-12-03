@@ -7,6 +7,7 @@ use fb_core_gpu::budget::{Layout, Span};
 
 use crate::Options;
 use crate::diis::ring;
+use crate::follow::FollowSpans;
 use crate::gdm::GdmSpans;
 use crate::open::OpenSpans;
 
@@ -43,8 +44,12 @@ pub struct ScfLayout {
     /// The host's reads.
     pub(crate) host: HostEnds,
     pub(crate) open: Option<OpenSpans>,
-    /// With `[scf] algorithm` other than `"diis"`, GDM's.
+    /// With `[scf] algorithm` other than `"diis"` or with `[scf]
+    /// follow_instability`, GDM's: the follow rotates by GDM's rotation.
     pub(crate) gdm: Option<GdmSpans>,
+    /// With `[scf] follow_instability`, the Davidson's and the orbital
+    /// Hessian's.
+    pub(crate) follow: Option<FollowSpans>,
 }
 
 /// The loop's host ends on gpu0's pinned scratch: the turn's reads, the
@@ -85,11 +90,15 @@ pub(crate) struct EnergySpans {
 /// open shell, the open tenants after the closed shell's; with `files`
 /// (the caller keeps the published Fock matrix on the host) its host end;
 /// with `[scf] algorithm` other than `"diis"`, GDM's tenants, its
-/// eigensolves' orders in the work buffer's.
+/// eigensolves' orders in the work buffer's; with `[scf]
+/// follow_instability`, GDM's tenants too and the follow's, the Davidson's
+/// vectors at `[stability] roots` and the Hessian product's at its pass
+/// width.
 ///
 /// # Errors
-/// `Unsupported` for an `n²` past the BLAS's `i32`, and for an open
-/// shell's EDIIS column, `2n²`, past it; `lwork`'s failure.
+/// `Unsupported` for an `n²` past the BLAS's `i32`, for an open shell's
+/// EDIIS column, `2n²`, past it, for GDM or the follow at an open shell
+/// and for the follow's subspace past the `i32`; `lwork`'s failure.
 pub fn layout(
     n: usize,
     (n_alpha, n_beta): (usize, usize),
@@ -104,10 +113,11 @@ pub fn layout(
     }
     let (cap, ediis) = ring(options);
     let open = (n_alpha > n_beta).then(|| n_alpha - n_beta);
-    let gdm = options.algorithm.minimises();
+    let gdm = options.algorithm.minimises() || options.follow.is_some();
     if gdm && open.is_some() {
         return Err(Error::unsupported(format!(
-            "scf: GDM is the closed shell's, and {n_alpha} alpha electrons are not {n_beta} beta"
+            "scf: GDM and [scf] follow_instability are the closed shell's, and {n_alpha} alpha \
+             electrons are not {n_beta} beta"
         )));
     }
     if open.is_some() && ediis && n * n > i32::MAX as usize / 2 {
@@ -171,6 +181,10 @@ pub fn layout(
         gdm: match gdm {
             true => Some(GdmSpans::new(&mut dev, &mut pin, n, n_beta)?),
             false => None,
+        },
+        follow: match options.follow {
+            Some(f) => Some(FollowSpans::new(&mut dev, &mut pin, (n, n_beta), f)?),
+            None => None,
         },
         device_bytes: dev.bytes(),
         pinned_bytes: pin.bytes(),
