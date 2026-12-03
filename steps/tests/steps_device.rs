@@ -152,6 +152,7 @@ fn x_against_the_host(xyz: &str, aux: Option<&str>, unordered: usize) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_x_matches_the_hosts_inverse_square_root_of_s() {
+    let _card = common::hold_the_card();
     // Pinned: the guess, H, the metric and the ERI are unordered with it;
     // device: the ERI, and H's and the metric's triangles.
     x_against_the_host("h2o.xyz", Some("cc-pvdz-jkfit"), 7);
@@ -162,6 +163,7 @@ fn waters_x_matches_the_hosts_inverse_square_root_of_s() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn benzenes_x_matches_the_hosts_inverse_square_root_of_s() {
+    let _card = common::hold_the_card();
     if fast_tests() {
         return;
     }
@@ -214,6 +216,7 @@ fn the_metric_reaches_every_gpu(devices: &str) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_metric_reaches_two_gpus_of_one_card() {
+    let _card = common::hold_the_card();
     the_metric_reaches_every_gpu("[0, 0]");
 }
 
@@ -221,6 +224,7 @@ fn the_metric_reaches_two_gpus_of_one_card() {
 #[test]
 #[ignore = "tier 5: needs two GPUs"]
 fn tier5_the_metric_reaches_two_devices() {
+    let _card = common::hold_the_card();
     the_metric_reaches_every_gpu("[0, 1]");
 }
 
@@ -229,10 +233,12 @@ fn tier5_the_metric_reaches_two_devices() {
 /// clients move it (#1573, #1589), and nothing of this process allocates
 /// between the two reads. That holds on one test thread, tier 4's process
 /// model (`docs/testing.md`, "Running on a card: the process model"), and
-/// only there: on libtest's default parallel threads this binary's other
-/// cases set up their own handles and buffers on device 0 between the two
-/// reads, 4 or 8 MiB of them on an A100 (#1988), and no bar covers what a
-/// sibling case allocates.
+/// on libtest's default parallel threads too, since each case of this
+/// binary holds the card whole (`common::hold_the_card`): before it, this
+/// binary's other cases set up their own handles and buffers on device 0
+/// between the two reads, 4 or 8 MiB of them on an A100 (#1988) and
+/// 192 MiB on a GH200 (#2341), and no bar covers what a sibling case
+/// allocates.
 const DRIFT: u64 = 2 << 20;
 
 /// The default device cap is read after the handles exist: water set up
@@ -242,6 +248,7 @@ const DRIFT: u64 = 2 << 20;
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_device_cap_is_the_free_memory_after_setup_less_the_margin() {
+    let _card = common::hold_the_card();
     let bus = MainBus::setup(common::config("h2o.xyz", "cc-pvdz", None), Backing::Real).unwrap();
     let (free, total) = fb_core_gpu::device::memory(0).unwrap();
     let cap = &bus.ledger().caps().device[0];
