@@ -19,7 +19,7 @@ root README's "Building the C++ tree" is how to build it; no gate does.
 
 ## Working on the crates
 
-**The `rust-rebuild` agent** (`.claude/agents/rust-rebuild.md`) is this
+**The `rust` agent** (`.claude/agents/rust.md`) is this
 section at length: what to read for which task, the design questions, the
 checks to run and what to report. Delegate work on the crates to it.
 `doc_check/tests/section_citations.rs` checks its section citations, and
@@ -456,7 +456,7 @@ apply to this tree as written. `milestone-run` executes what `milestone`
 creates: one subagent per ready issue, each in a `.claude/worktrees/` checkout,
 PRs merged serially by the orchestrator.
 
-`.claude/agents/rust-rebuild.md` is the one subagent definition: it works on
+`.claude/agents/rust.md` is the one subagent definition: it works on
 the crates by the design docs in `docs/`, and "Working on the crates" above
 says how it is kept in step with them.
 
