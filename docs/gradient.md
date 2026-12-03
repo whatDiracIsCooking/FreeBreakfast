@@ -89,7 +89,7 @@ The work splits by where each piece is cheap.
   derivative reads `R_tuv` one order higher. The rayon tasks are the
   atoms: one task walks its atom's shells against those of every atom up
   to it and folds into a `3 n_atom` accumulator of its own, and the
-  accumulators are summed in the atoms' order once every task is done,
+  accumulators are summed in the atoms' order, a wave of tasks at a time,
   so the result is bitwise the same on any thread count. The Boys
   function is `fb-integrals-host`'s.
 - **On one GPU**: everything that reads the fit, in two passes over **aux
@@ -115,7 +115,10 @@ The work splits by where each piece is cheap.
   Wᴶ and Wᴷ come back to the host, whose (P|Q) derivative contracts them.
 
 The device holds L and Wᴷ (naux² each), d, D and C whole; a batch of r
-rows takes r (2 nao² + nao nocc + 2 nocc²) doubles, plus its cells. The
+rows takes r (n_col + nao² + nao nocc + nocc²) doubles of the ERI buffer,
+n_col B's kept packed columns, and r (n_col + nocc²) of its pinned
+staging, plus its cells: the squares are reused for Γ and for a column
+chunk of the fit, X for Y, and A's rows for their fitted ones. The
 host holds, besides the SCF's B, the fitted occupied pairs,
 `naux × nocc²`. The `ssgeri3` ladder is orbital shells through f and aux
 shells through i, below the energy's g and l = 8, so a basis past it is
@@ -136,7 +139,10 @@ Each of a cell's three centres is differentiated by its own rule, and
 
 So the sum of the three-center term over the atoms is zero only by the
 arithmetic, and translational invariance is a check of the kernel, not a
-property built into it. On the host the one-electron terms do use it: S
+property built into it. `ssgeri3` computes all three centres: deriving
+the second bra centre as minus the other two, which would cost one set
+of raised and lowered tables instead of two, is neither built nor
+measured. On the host the one-electron terms do use it: S
 and T are invariant, so a pair's ket derivative is its bra's negated and
 pairs on one atom are skipped; V's nucleus derivative is minus the bra's
 and the ket's together; the metric skips pairs on one atom. The checks of
@@ -235,7 +241,8 @@ prototype's references run unscreened. The gradient pass follows the
 build's screen: its cells skip the shell pairs the build dropped,
 the records' screen formed again at the same threshold, and it reads B in
 its packed columns, a dropped pair's zero, so the gradient is that of the
-screened energy.
+screened energy. No cell is screened further, by its block of Γ: that
+waits for timings.
 
 Two cases of `steps/tests/gradient_device.rs` hold the gradient where
 `[eri]` and `[scf]` keep their defaults, on a stretched water dimer in
@@ -266,8 +273,11 @@ What the workspace builds, piece by piece, and where.
 `calculation = "gradient"` is the chain to the SCF, then
 the gradient. A multiplicity above 1 is refused in setup, `Unsupported`
 at `[molecule]`'s spin line: the gradient is closed-shell. An optional
-`[gradient]` table has one key, `terms`, false by default, which asks for
-the terms apart: the pass split, and the six terms written. `[scf]` and
+`[gradient]` table has one key of its own, `terms`, false by default,
+which asks for the terms apart: the pass split, and the six terms
+written; beside it, as for each of the three steps' tables, `load` and
+`write` ([`step_files.md`](step_files.md), "Config"). There are no batch
+keys: the batch width comes from the budget. `[scf]` and
 `[eri]` keep their defaults: nothing in them depends on `calculation`.
 An `[eri] mem_per_gpu` whose ERI buffer holds no gradient batch of one
 aux shell is refused when `df_gradient` is budgeted, `Unsupported` naming
@@ -275,7 +285,10 @@ the key and its value, so `--budget-only` says so before the SCF runs
 (`EriManager::gradient_fits`). Each refusal, a multiplicity above
 1, an unknown `[gradient]` key and that buffer, has a host case
 (`steps/tests/steps_host.rs`). `examples/gradient.toml` runs
-it on water.
+it on water, `[scf]` and `[eri]` at their defaults: its test checks the
+files and their sums, not values held to the references, so it needs no
+tighter SCF. The PySCF cases of `steps/tests/gradient_device.rs` set the
+tight tolerances themselves.
 
 ### Steps
 
@@ -293,6 +306,14 @@ Three steps of `fb-steps`, after the SCF:
 - **`gradient`**, a host step with no lock and no scratch:
   `Σ W d(P|Q)` in the host pool at each W of the pass, the six terms, and
   their sum. Both are `steps/src/steps/gradient.rs`.
+
+The one-electron and metric derivatives are contracted after the SCF, at
+the converged D and W and at the pass's W, never stored: no skeleton of
+uncontracted S^x, T^x, V^x or (P|Q)^x is built beside the SCF. For one
+gradient a stored skeleton saves no wall time, since the host half
+already finishes beside the device half (31 s against 224 s at gly20 in
+the prototype), and V's stored operator part would cost more than
+contracting it.
 
 ### The manager's call
 
@@ -361,6 +382,8 @@ atoms (`sum_over_atoms`), the largest and RMS components (`max_abs`,
 `terms = true` (`terms`, by PySCF's names: `kinetic`, `potential`,
 `overlap`, `coulomb`, `exchange`, `nuclear_repulsion`).
 `steps/tests/examples.rs` runs `examples/gradient.toml` and finds both.
+`one_electron_gradient`'s and `df_gradient`'s files are off by default
+([`step_files.md`](step_files.md), "Files").
 
 ### Where the code goes
 
