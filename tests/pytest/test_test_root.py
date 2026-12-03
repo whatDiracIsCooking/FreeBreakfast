@@ -23,7 +23,7 @@ OLD_ROOT = "test" + "/"
 CITATION = re.compile(r"(^|[^a-z_./:-])" + OLD_ROOT + "pytest")
 # Files another change in flight owns, whose citation moves when it lands
 # (#2389's follow-up); each one leaves this set with its fix.
-NOT_YET_MOVED = ("docs/gpu_layer.md",)
+NOT_YET_MOVED: tuple[str, ...] = ()
 
 
 def stray_paths(paths: list[str]) -> list[str]:
