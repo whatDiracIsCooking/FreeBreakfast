@@ -16,7 +16,7 @@ as [`gradient.md`](gradient.md) does.
 
 | Question | Decision | Why |
 |---|---|---|
-| How a centre of (mn\|P) is differentiated at second order | Each centre by its own rule, as the gradient's: the orbital centres by the Cartesian rule, the aux centre by the Hermite shift. No centre is inferred from the others | The aux function's one-centre expansion does not depend on its centre, so its derivative only raises the Hermite integral's index: the tower is read two up (L + 2, 14 at (ff\|i)) and no aux table at l = 8 is needed. FelizJueves's `ssd2eri3` and `ssxeri3` are built this way ("The kernels"), and the translational sum rule stays a check of the kernels |
+| How a centre of (mn\|P) is differentiated at second order | Each centre by its own rule, as the gradient's: the orbital centres by the Cartesian rule, the aux centre by the Hermite shift. No centre is inferred from the others | The aux function's one-centre expansion does not depend on its centre, so its derivative only raises the Hermite integral's index: the tower is read two up (L + 2, 14 at (ff\|i)) and no aux table at l = 8 is needed. FelizJueves's `ssd2eri3` is built this way ("The kernels"), and the translational sum rule stays a check of it. The uncontracted first derivative `ssxeri3` is not: it writes the two orbital centres' derivatives, and its callers form the aux centre's from them ("What the gradient's rules become") |
 | How the CPHF gets its J/K builds | `EriManager::build_jk` takes as many densities as its buffer holds, each a left factor against one shared right factor | One pass over B then serves a whole batch of coordinates, where a pass per density streams B 3 n_atom times a sweep. The same call serves polarizabilities |
 | Prototype first, or land directly | Landed directly, from this page | The C++ module is the prototype: its algorithm, memory plan, references and measured bars are fixed. The host second derivatives had their own prototype already |
 | Where the finite-difference reference lives | In a device test, `steps/tests/hessian_device.rs`: a central difference of the analytic gradient | A calculation that reruns the SCF and gradient 6 n_atom times is a nested rerun, which the step model does not have and the analytic Hessian does not need |
@@ -124,11 +124,30 @@ J comes from γ_Q = 2 tr(Lᵀ X_Q) and K from Y_Q X_Qᵀ and its transpose, at t
   occupied columns j, every coordinate's, and is contracted into the
   Gram matrices. Each is freed after its batch. None is held for every
   coordinate at once in the AO basis.
-- **No centre is inferred from the others** in a three-center kernel,
-  unchanged, so each kernel's sum over atoms is a check. The host's
-  one-electron and metric second derivatives do use translational
-  invariance, as its gradients do: S and T sum only the bra-bra block,
-  V's operator derivatives come from the basis centres'.
+- **No centre is inferred from the others in the second derivative.**
+  `ssd2eri3` computes all 45 second derivatives of a cell over its three
+  centres, so its sum over atoms is a check; taking the 21 over two
+  centres and the third centre's blocks by sums is neither built nor
+  measured.
+- **The uncontracted first derivative infers the aux centre.**
+  `ssxeri3` writes `X = (∇_k m n|P) = −d(mn|P)/dA_k`, A the centre of m,
+  libcint's `int3c2e_ip1`: a cell writes its `(m, n)` slot by m's rule
+  and its `(n, m)` slot by n's, so both orbital centres are computed,
+  each with its own raised and lowered tables. The aux centre's is not
+  written: its callers form it as `−X_mn − X_nm`, libcint's
+  `int3c2e_ip2`, which is the `[P on A] (Z_ij + Z_ji)` of the cross terms
+  ("The passes"). So the walks' sums over atoms are zero by construction,
+  and `ssxeri3`'s check is its blocks, assembled over the three centres,
+  against `ssgeri3`'s contraction, which computes every centre. Computing
+  the aux centre and one orbital centre and deriving the other, one set
+  of tables instead of two, is neither built nor measured.
+- **The host's one-electron and metric second derivatives do use
+  translational invariance**, as its gradients do: S and T sum only the
+  bra-bra block, V's operator derivatives come from the basis centres'.
+- **The screen is the build's.** The explicit pass's cells and
+  `ssxeri3`'s, in the cross terms' walk and the derivative J/K's, skip the
+  shell pairs B's build dropped, the records' screen formed again at
+  `[eri] schwarz_threshold`; a dropped pair's slots of X are zero.
 
 ### The passes
 
@@ -351,7 +370,7 @@ In `fb-integrals`, `integrals/gpu/src/df_eri/`:
 | Kernel | What it does | Status |
 |---|---|---|
 | `ssd2eri3<la, lb, lP>`, `la <= lb <= 3`, `lP <= 6`, 70 classes | `Σ Γ d²(mn\|P)` at a spherical Γ, one cell a warp, into the `(3 n_atom)²` accumulator | Built (#2151): FelizJueves's `ssd2eri3_` (FelizJueves#761), emitted by `tools/emit/df_hessian_kernels.py` into `integrals/kernels/eri/density_fitting/hessian/kernels/`, launched by `fb_three_center_hessian_class` |
-| The uncontracted first derivative `ssxeri3<la, lb, lP>`, `(∇_k m n\|P)` for one aux atom's rows, the same 70 classes | The blocks the cross terms and the derivative J/K read | Built (#2152): FelizJueves's `ssxeri3_`, writing spherical blocks (FelizJueves#763), emitted beside `ssgeri3` by `tools/emit/df_gradient_kernels.py`, whose classes and directory it shares, launched by `fb_three_center_derivative_class` |
+| The uncontracted first derivative `ssxeri3<la, lb, lP>`, `(∇_k m n\|P)` for one aux atom's rows, the same 70 classes | The blocks the cross terms and the derivative J/K read: whole spherical squares, `[3, n_ao, n_ao, n_blk]`, not B's packed columns, the aux centre's derivative left to the caller | Built (#2152): FelizJueves's `ssxeri3_`, writing spherical blocks (FelizJueves#763), emitted beside `ssgeri3` by `tools/emit/df_gradient_kernels.py`, whose classes and directory it shares, launched by `fb_three_center_derivative_class` |
 | `d²(P\|Q)` and `d(P\|Q)` | The metric's derivatives | Host, not a kernel: `fb-integrals-host`'s `df_metric_hessian` |
 
 Both ladders are emitted in the low-stack forms `tools/emit/lowstack.py`
