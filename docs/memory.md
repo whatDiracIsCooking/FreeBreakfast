@@ -156,11 +156,14 @@ a pool's or a fan-out's. So a library that returns an O(n_ao²) `Vec`
 is not called from a `run`: the host integrals and the SAD guess each have
 an `_into` form that writes into a caller's slice, and a host step hands
 them its pinned staging. The budget table prints an execute's peak heap
-growth, as the record saw it, as its unbudgeted row. The growth is the
-process's, so another thread's allocations and frees meanwhile move it,
-but a second execute's start does not reset it: an execute that starts
-during another leaves the peak the other reads alone, so several executes
-may share one binary.
+growth, as the record saw it, as its unbudgeted row: the largest rise of
+the heap during the execute above the least it was before that rise, so
+never less than the execute's largest single allocation. The growth is
+the process's, so another thread's allocations meanwhile add to it, but
+its frees cannot pull the growth under one of the execute's own
+allocations; and a second execute's start does not reset it: an execute
+that starts during another leaves the rise the other reads alone, so
+several executes may share one binary.
 
 **Host-visible bytes are plain data.** A pinned buffer, a heap slab and
 every tenant of a lease are read as a `Plain` type, sealed to the

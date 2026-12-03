@@ -333,9 +333,13 @@ impl Ledger {
     /// the plain heap's peak growth during it, as the
     /// [`AllocationRecord`](crate::budget::AllocationRecord) saw it, for the
     /// table's unbudgeted row: nothing when the binary does not install
-    /// the record. Process wide, so another plan's execute meanwhile
-    /// counts too; but its start does not reset this one's: an execute
-    /// that starts while this one runs leaves the peak it reads alone.
+    /// the record. The growth is the largest rise of the heap above the
+    /// least it was before that rise, so at least the largest single
+    /// allocation made during the execute. Process wide, so another
+    /// plan's allocations meanwhile count too, but its frees cannot pull
+    /// the growth under one of this execute's allocations; and its start
+    /// does not reset this one's: an execute that starts while this one
+    /// runs leaves the rise it reads alone.
     ///
     /// ```
     /// use std::sync::mpsc::channel;
@@ -365,6 +369,15 @@ impl Ledger {
     ///     on_freed.recv().unwrap();
     ///     second.measure_execute(|| ());
     ///     ended.send(()).unwrap();
+    /// });
+    /// assert!(first.heap_growth().unwrap() >= 512 << 10);
+    ///
+    /// // A free during the execute, of a 4 MiB block made before it, does
+    /// // not hide a later allocation: the growth is its rise.
+    /// let held = std::hint::black_box(vec![0u8; 4 << 20]);
+    /// first.measure_execute(|| {
+    ///     drop(held);
+    ///     drop(std::hint::black_box(vec![0u8; 512 << 10]));
     /// });
     /// assert!(first.heap_growth().unwrap() >= 512 << 10);
     /// ```

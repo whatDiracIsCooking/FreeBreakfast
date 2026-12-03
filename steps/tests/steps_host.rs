@@ -1042,7 +1042,11 @@ fn execute_heap<const BYTES: usize>() -> (Result<()>, Arc<HeapBus>) {
 /// A step whose `run` makes one 2 MiB allocation on the plain heap fails
 /// the execute, named; one at the threshold itself, 1 MiB, runs, and the
 /// table's unbudgeted row then has the execute's peak heap growth, at
-/// least that allocation.
+/// least that allocation. The bar is exact, not a margin: the growth is
+/// the largest rise of the heap above the least it was before that
+/// rise, and an allocation's rise is taken from the heap's size just
+/// before it, so it is never under that allocation's size, whatever the
+/// other tests of this binary allocate or free meanwhile.
 #[test]
 fn a_step_allocating_2_mib_on_the_heap_in_run_fails_named() {
     let (ran, _) = execute_heap::<{ 2 << 20 }>();
