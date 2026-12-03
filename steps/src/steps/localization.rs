@@ -91,7 +91,7 @@ use fb_localization_sys::{
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::bus::{Dims, LocalizationTable, MainBus, Shared};
+use crate::bus::{Config, Dims, LocalizationTable, MainBus, Shared};
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Files, GPU0, LEFT, OP_N, OP_T, Report, read_file, table, write_file};
@@ -623,7 +623,7 @@ impl Step<MainBus> for LocalizationStep {
 /// `localization.json` and `localized_orbitals.npy` (the module doc's
 /// "Its files").
 impl Files for LocalizationStep {
-    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::from([
             (RECORD, Vec::new()),
             (ORBITALS, Vec::from([dims.n_ao, dims.n_alpha])),

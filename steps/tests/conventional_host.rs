@@ -2,12 +2,23 @@
 //! `docs/conventional_eri.md`, "What refuses the mode"): the key's
 //! refusals at setup, the derivative steps' at planning, and the dry
 //! budget of the mode's closed and open shells, which plans `metric` with
-//! nothing to hold.
+//! nothing to hold. Its files (`docs/step_files.md`, "The conventional
+//! slabs' layout"): a load's `g.npy` and `x.npy` checked at setup, each
+//! `n_pp (n_pp + 1) / 2` long, missing or of the wrong length a config
+//! error naming the file, `x.npy` asked of an open shell alone; and with
+//! `[eri] write` or `load` the slabs whole on the host, on one GPU and
+//! two.
+
+#![allow(
+    clippy::disallowed_macros,
+    reason = "a test's small host arrays, outside any step's run"
+)]
 
 mod common;
 
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
+use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, MainBus, plan, run};
 
 /// The config of water, or its cation, in cc-pVDZ with `calculation` and
@@ -28,8 +39,8 @@ fn water(calculation: &str, cation: bool, eri: &str) -> Config {
 }
 
 /// Setup refuses an aux basis beside the mode and none without it, each
-/// `InvalidConfig` naming the key; and the keys the mode keeps none of
-/// yet, `Unsupported`.
+/// `InvalidConfig` naming the key; and the key the mode keeps none of
+/// yet, `fp32_copy`, `Unsupported`.
 #[test]
 fn the_key_is_refused_beside_an_aux_basis_and_the_unkept_keys() {
     let refused = |eri: &str| {
@@ -42,11 +53,9 @@ fn the_key_is_refused_beside_an_aux_basis_and_the_unkept_keys() {
     let e = refused("ring = 2");
     assert_eq!(e.kind, ErrorKind::InvalidConfig, "{}", e.message);
     assert!(e.message.contains("no aux_basis"), "{}", e.message);
-    for key in ["fp32_copy", "load", "write"] {
-        let e = refused(&format!("mode = \"conventional\"\n{key} = true"));
-        assert_eq!(e.kind, ErrorKind::Unsupported, "{}", e.message);
-        assert!(e.message.contains(key), "{}", e.message);
-    }
+    let e = refused("mode = \"conventional\"\nfp32_copy = true");
+    assert_eq!(e.kind, ErrorKind::Unsupported, "{}", e.message);
+    assert!(e.message.contains("fp32_copy"), "{}", e.message);
 }
 
 /// A plan with the gradient or the Hessian beside the mode is refused at
@@ -80,4 +89,92 @@ fn the_closed_and_open_shells_are_budgeted() {
         let steps: Vec<&str> = run.plan.edges().into_iter().map(|(n, _)| n).collect();
         assert!(steps.contains(&"metric"), "{steps:?}");
     }
+}
+
+/// A slab's file length for water in cc-pVDZ: `n_pp (n_pp + 1) / 2`,
+/// `n_pp = 24 · 25 / 2`.
+const LEN: usize = 300 * 301 / 2;
+
+/// A load's files are checked at setup under a dry budget, each
+/// `InvalidConfig` naming `[eri]` and the file: the closed shell asks for
+/// `g.npy` alone, refused missing and one element longer and accepted at
+/// its length; the open shell asks for `x.npy` beside it, refused from a
+/// directory without it and accepted with it.
+#[test]
+fn a_loads_g_npy_and_x_npy_are_the_basis_shape() {
+    let input = common::fresh_output("conventional_host_load_shape");
+    std::fs::create_dir(&input).unwrap();
+    let load = |cation: bool| {
+        let mut config = water("rhf", cation, "mode = \"conventional\"\nload = true");
+        config.input = Some(input.clone());
+        run(config, Backing::Dry).map(|_| ())
+    };
+    let refused = |cation: bool, file: &str, why: &str| {
+        let e = load(cation).expect_err(why);
+        println!("{why}: {}", e.message);
+        assert_eq!(e.kind, ErrorKind::InvalidConfig, "{why}: {}", e.message);
+        assert!(
+            e.message.starts_with("[eri] load = true") && e.message.contains(file),
+            "{why}: {}",
+            e.message
+        );
+    };
+    let write = |file: &str, len: usize| {
+        fb_io::npy::write_npy_c(&input.join(file), &[len], &vec![0.0; len]).unwrap();
+    };
+    refused(false, "g.npy", "g.npy missing");
+    write("g.npy", LEN + 1);
+    refused(false, "g.npy", "g.npy one element longer");
+    write("g.npy", LEN);
+    load(false).unwrap_or_else(|e| panic!("the closed shell's g.npy: {}", e.message));
+    refused(true, "x.npy", "an open shell with no x.npy");
+    write("x.npy", LEN);
+    load(true).unwrap_or_else(|e| panic!("the open shell's two files: {}", e.message));
+    std::fs::remove_dir_all(&input).unwrap();
+}
+
+/// With `[eri] write` or `load` the slabs are whole on the host, by dry
+/// budgets of the open shell's two slabs at the default limit, which
+/// keeps every row resident: on one GPU the heap is larger than the plan
+/// with neither key's by exactly both slabs' packed rows, which that plan
+/// never charges; on two logical GPUs the heap is the same and nothing is
+/// given back, where that plan gives back both slabs whole.
+#[test]
+fn with_the_slabs_on_disk_they_are_whole_on_the_host() {
+    let input = common::fresh_output("conventional_host_whole");
+    std::fs::create_dir(&input).unwrap();
+    for file in ["g.npy", "x.npy"] {
+        fb_io::npy::write_npy_c(&input.join(file), &[LEN], &vec![0.0; LEN]).unwrap();
+    }
+    let both = 2 * 8 * LEN as u64;
+    for devices in [vec![0], vec![0, 0]] {
+        let heap = |keys: &str| {
+            let mut config = water("rhf", true, &format!("mode = \"conventional\"\n{keys}"));
+            config.resources.devices = devices.clone();
+            if keys.contains("load") {
+                config.input = Some(input.clone());
+            }
+            let run = run(config, Backing::Dry).expect("budgeted");
+            let ledger = run.plan.bus().ledger();
+            (ledger.heap_total(), ledger.given_back("eri"))
+        };
+        let (plain, plain_given) = heap("");
+        for keys in ["write = true", "load = true"] {
+            let (whole, given) = heap(keys);
+            println!(
+                "{} GPU(s), {keys}: heap {whole} B, given back {given} B; with neither key \
+                 {plain} B, {plain_given} B",
+                devices.len()
+            );
+            assert_eq!(given, 0, "{keys}: nothing given back");
+            if devices.len() == 1 {
+                assert_eq!(whole, plain + both, "{keys}: both slabs on the heap");
+                assert_eq!(plain_given, 0);
+            } else {
+                assert_eq!(whole, plain, "{keys}: the same heap");
+                assert_eq!(plain_given, both, "neither key: both slabs given back");
+            }
+        }
+    }
+    std::fs::remove_dir_all(&input).unwrap();
 }

@@ -26,7 +26,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 
-use crate::bus::{Dims, MainBus, Shared};
+use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::{
     Files, GPU0, aux_basis, declare_triangles, host_copy, read_triangle, staging, triangle_len,
     unpack_lower_in_place, upload_triangle, write_file,
@@ -128,7 +128,7 @@ impl Step<MainBus> for MetricStep {
 
 /// `metric.npy`, one file for every GPU's copy.
 impl Files for MetricStep {
-    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::from([(FILE, Vec::from([dims.eri.n_aux, dims.eri.n_aux]))])
     }
 }

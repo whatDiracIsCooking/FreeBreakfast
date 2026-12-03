@@ -21,7 +21,7 @@ use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 
-use crate::bus::{Dims, MainBus, Shared};
+use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::hessian::{read_square, write_square};
 use crate::steps::one_electron_gradient::energy_weighted_density;
 use crate::steps::scf::ScfStep;
@@ -184,7 +184,7 @@ fn write_files(out: &OneElectronHessianOutput, shared: &Shared) -> Status {
 
 /// The four terms' files (the module doc's "Its files").
 impl Files for OneElectronHessianStep {
-    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         let x = 3 * dims.n_atom;
         FILES
             .into_iter()

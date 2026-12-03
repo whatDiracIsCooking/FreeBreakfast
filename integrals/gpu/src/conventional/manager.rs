@@ -52,7 +52,7 @@ impl Slab {
 pub(super) struct Home {
     pub(super) slab: Slab,
     /// The packed rows on the host: written by the build, the resident
-    /// rows never.
+    /// rows only when the slabs are whole (`files.rs`).
     pub(super) host: RwLock<HeapSlab<f64>>,
     /// Each GPU's resident rows, its resident batches' rectangles back to
     /// back: behind a `Mutex` only ever `try_lock`ed under the manager's
@@ -189,10 +189,10 @@ pub struct ConventionalManager {
     n_pp: usize,
     depth: usize,
     /// A ring buffer's rectangle, elements.
-    most: usize,
+    pub(super) most: usize,
     /// Whether its resident rows are each GPU's remainder, `[eri]
     /// mem_per_gpu` unset: the first build takes them.
-    claimed: bool,
+    pub(super) claimed: bool,
     /// Each GPU's ERI buffer and pinned staging, bytes.
     room: (usize, usize),
     threshold: f64,
@@ -200,14 +200,17 @@ pub struct ConventionalManager {
     /// functions.
     factors: Vec<f64>,
     /// Each GPU's batches and resident batches, the same for every slab.
-    rows: Vec<GpuRows>,
+    pub(super) rows: Vec<GpuRows>,
+    /// Whether the slabs are whole on the host, for `[eri] write` or
+    /// `load` (`files.rs`).
+    pub(super) whole: bool,
     /// Each slab's home, `G` first.
     pub(super) slabs: Vec<Home>,
     /// Each GPU's ERI buffer, staging and the pass's ring streams, which
     /// the slabs share (`df_eri`'s state, its resident rows empty: each
     /// slab's are its home's): behind a `Mutex` only ever `try_lock`ed
     /// under the manager's lock, as the density-fitted manager's.
-    state: Mutex<Vec<GpuState>>,
+    pub(super) state: Mutex<Vec<GpuState>>,
 }
 
 impl ConventionalManager {
@@ -240,8 +243,10 @@ impl ConventionalManager {
     /// claimed here and taken by the first build, and the
     /// build's step scratch declared ("Sizing", on
     /// [`ConventionalManager`]). `ring` is the depth of the build's ring,
-    /// and `schwarz_threshold` its screen. It declares no lock: the step
-    /// that owns it does.
+    /// and `schwarz_threshold` its screen. With `whole`, for `[eri] write`
+    /// or `load`, each slab is charged whole on any GPU count and nothing
+    /// is given back ("The whole slabs", on [`Self::load`]). It declares
+    /// no lock: the step that owns it does.
     ///
     /// # Errors
     /// `Unsupported` for a basis with a shell past the kernels' angular
@@ -260,7 +265,7 @@ impl ConventionalManager {
         basis: &BasisSet,
         ring: usize,
         mem_per_gpu: Option<u64>,
-        schwarz_threshold: f64,
+        (schwarz_threshold, whole): (f64, bool),
         products: (bool, usize),
         budget: &Budget<'_>,
     ) -> Result<ConventionalManager> {
@@ -328,7 +333,11 @@ impl ConventionalManager {
                 let units: Vec<(usize, usize)> = (r.batches.iter())
                     .map(|b| {
                         let packed = pidx(b.end, 0) - pidx(b.start, 0);
-                        let home = if n_gpus == 1 {
+                        // With the slabs whole the host holds every row,
+                        // and a unit is home to nothing there.
+                        let home = if whole {
+                            0
+                        } else if n_gpus == 1 {
                             packed
                         } else {
                             f64s * packed * held.len()
@@ -368,7 +377,7 @@ impl ConventionalManager {
                 let resident = (rows.iter().enumerate())
                     .map(|(gpu, r)| budget.device::<f64>(gpu, r.resident_len()))
                     .collect();
-                let host = if n_gpus == 1 {
+                let host = if n_gpus == 1 && !whole {
                     let placed = pidx(rows[GPU0].resident_rows().end, 0);
                     budget.heap_past(len, (1, placed))
                 } else {
@@ -382,7 +391,7 @@ impl ConventionalManager {
                 }
             })
             .collect();
-        if n_gpus > 1 && given > 0 {
+        if n_gpus > 1 && given > 0 && !whole {
             budget.give_back(size_of::<f64>() * given * held.len());
         }
         Ok(ConventionalManager {
@@ -395,6 +404,7 @@ impl ConventionalManager {
             threshold: schwarz_threshold,
             factors: spherical_factors(d),
             rows,
+            whole,
             slabs,
             state: Mutex::new(gpus),
         })
@@ -411,7 +421,9 @@ impl ConventionalManager {
     /// there; a streamed one is built in its ring buffer's rectangle,
     /// downloaded, and its rows landed in its slab's packed rows on the
     /// host when the buffer comes round. Nothing crosses between GPUs, and
-    /// no GPU waits for another.
+    /// no GPU waits for another. With the slabs whole, each GPU's resident
+    /// rows are then downloaded into their places too ("The whole slabs",
+    /// on [`Self::load`]).
     ///
     /// `scratch` is the step's lease, declared by [`Self::new`]; the first
     /// build on one GPU takes the slabs the final node made from it
@@ -428,7 +440,8 @@ impl ConventionalManager {
     ///
     /// # Panics
     /// If the host bytes the budget gives back are not every slab's
-    /// resident rows' on several GPUs, or not zero on one: the ledger and
+    /// resident rows' on several GPUs without the slabs whole, or not zero
+    /// otherwise: the ledger and
     /// the manager disagree on what is resident.
     #[debug_requires(eq!(streams.gpus().len(), self.rows.len()), "the GPUs it was made on")]
     #[debug_requires(
@@ -454,7 +467,7 @@ impl ConventionalManager {
         }
         let given = scratch.given_back();
         let resident: usize = self.rows.iter().map(resident_elements).sum();
-        let expected = if n_gpus == 1 {
+        let expected = if n_gpus == 1 || self.whole {
             0
         } else {
             size_of::<f64>() * resident * self.slabs.len()
@@ -538,6 +551,9 @@ impl ConventionalManager {
                 self.resident_rows()
             );
         }
+        if self.whole {
+            self.copy_resident(streams, true)?;
+        }
         Ok(())
     }
 
@@ -546,7 +562,7 @@ impl ConventionalManager {
     /// whose rectangles in every slab the grant holds, the buffer cut
     /// between the slabs where they end ([`DeviceBuf::split_at`]). The
     /// remainder is taken once, so a later build keeps the rows it has.
-    fn take_remainders(&mut self, scratch: &Lease<'_>) {
+    pub(super) fn take_remainders(&mut self, scratch: &Lease<'_>) {
         let n_slabs = self.slabs.len();
         for (gpu, r) in self.rows.iter_mut().enumerate() {
             let Some(buf) = scratch.remainder::<f64>(gpu) else {

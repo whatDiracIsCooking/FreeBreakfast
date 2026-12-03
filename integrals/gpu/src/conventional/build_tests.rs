@@ -120,7 +120,7 @@ impl Step<Run> for Eri {
             &s.basis,
             2,
             s.mem_per_gpu,
-            s.threshold,
+            (s.threshold, false),
             products(s.with_x),
             budget,
         )?;
@@ -870,7 +870,7 @@ fn a_limit_under_the_least_is_refused_naming_the_key_its_value_and_the_least() {
         &basis,
         2,
         Some(least - 1),
-        0.0,
+        (0.0, false),
         products(true),
         &budget,
     )
@@ -891,8 +891,16 @@ fn a_limit_under_the_least_is_refused_naming_the_key_its_value_and_the_least() {
         assert!(refused.message.contains(&part), "{}", refused.message);
     }
     assert!(
-        ConventionalManager::new(&dims, &basis, 2, Some(least), 0.0, products(true), &budget)
-            .is_ok(),
+        ConventionalManager::new(
+            &dims,
+            &basis,
+            2,
+            Some(least),
+            (0.0, false),
+            products(true),
+            &budget
+        )
+        .is_ok(),
         "the least itself is accepted"
     );
 }

@@ -180,14 +180,15 @@ pub(crate) fn host_copy<S: Step<MainBus>>(
 
 /// A step's files (`docs/step_files.md`, "Files"): what it writes into
 /// `output` at its end and what its load reads from `input`, each named by
-/// the step, with an array's shape from the dimensions; a file that is no
+/// the step, with an array's shape from the dimensions, the set the
+/// config's where it picks one (`eri`'s, by `[eri] mode`); a file that is no
 /// `.npy` is checked for its presence alone. [`plan`](crate::plan) adds
 /// only a step that implements it, and it has no default, so a step
 /// without its files does not compile; its load is its `run`
 /// (`docs/step_files.md`, "Loading").
 pub(crate) trait Files: Step<MainBus> {
-    /// The step's files, each its name and its shape.
-    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)>;
+    /// The step's files under `config`, each its name and its shape.
+    fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)>;
 }
 
 /// Setup's refusals of step `S`'s load, each `InvalidConfig` naming the
@@ -209,7 +210,7 @@ pub(crate) fn check_load<S: Files>(config: &Config, dims: &Dims) -> Result<()> {
             "no input is set, the directory a loading step reads its files from".to_owned(),
         ));
     };
-    for (file, shape) in S::files(dims) {
+    for (file, shape) in S::files(config, dims) {
         check_file(input, file, &shape, refused)?;
     }
     Ok(())

@@ -116,7 +116,7 @@ Names are fixed by the step, which is why a load needs no path.
 | `guess` | `guess.npy` | no | Fortran | D, the guess's density, square `n_ao × n_ao` |
 | `orthogonalizer` | `orthogonalizer.npy` | no | Fortran | X. It lives on gpu0 alone, so it is downloaded when the step writes |
 | `metric` | `metric.npy` | no | Fortran | (P\|Q). One file; a load uploads it to every GPU |
-| `eri` | `b.npy` | no | C | Layout below ("B's layout"). B is the fitted tensor's name in the literature, the one symbol among the names. With `write` or `load` the host slab is whole, which changes the budget ("B's layout") |
+| `eri` | `b.npy`; with `[eri] mode = "conventional"` `g.npy` and, for an open shell, `x.npy` | no | C | Layout below ("B's layout", "The conventional slabs' layout"). B is the fitted tensor's name in the literature, the one symbol among the names, and `G` and `X` the conventional slabs' ([`conventional_eri.md`](conventional_eri.md), "The tensors"). With `write` or `load` the host slab is whole, which changes the budget |
 | `scf` | `scf.json`, `orbitals.npy`, `orbital_energies.npy`; an open shell also `fock.npy` | yes | Fortran | C, `n_ao × n_ao`; ε, `n_ao`. `scf.json` holds `energy`, `residual`, `iterations`, `converged`, `fp32_iterations`, `guess_rank`, `n_alpha` and `n_beta`, all of which a load reads. The density is not written: a load rebuilds it from C. The open shell's effective Fock matrix, `n_ao × n_ao`, cannot be rebuilt without a J/K pass, so it is a file |
 | `localization` | `localization.json`, `localized_orbitals.npy` | yes | Fortran | `C_local`, `n_ao × n_alpha`. `localization.json` holds `mode` and `exponent`, a report's, and `functional_before`, `functional_after` and `sweeps`, which a load reads |
 | `one_electron_gradient` | `kinetic_gradient.npy`, `potential_gradient.npy`, `overlap_gradient.npy`, `nuclear_repulsion_gradient.npy` | no | C | The four terms, each `n_atom × 3` in C order, the atoms by the axes as the `Output` holds them |
@@ -170,6 +170,32 @@ either key charges the host all of B (both precisions with the fp32
 copy), one with neither only what it holds without them. The write and the load
 budget alike.
 
+### The conventional slabs' layout
+
+`g.npy` and `x.npy` are each a slab's packed rows as float64, one
+dimension, `n_pp (n_pp + 1) / 2` long, `n_pp = n_ao (n_ao + 1) / 2`: row
+`r`'s `r + 1` elements at `r (r + 1) / 2`, the lower triangle over packed
+spherical AO pairs ([`conventional_eri.md`](conventional_eri.md), "The
+layout"). It is the host slab's bytes as they are. The shape is the
+orbital basis's alone, not `schwarz_threshold`'s (a dropped task leaves
+its elements as the other passes wrote them), the card count's or
+`mem_per_gpu`'s. Which files there are is the occupations': `x.npy` is
+written and read exactly when the plan holds `X`, an open shell, so a
+load into an open shell from a directory without `x.npy` is refused at
+setup, naming the file, and a closed shell's load reads `g.npy` alone.
+
+**The slabs are whole whenever they touch the disk**, as B is. With
+`[eri] write` or `load` each slab is charged whole on any GPU count and
+nothing is given back. The build builds the resident rows on their GPUs
+as it does without the keys, then downloads them into their places on
+the host, so the files are the slabs as they lie; a load reads them into
+the host rows and uploads each GPU's resident rows from there. A build
+with either key and a load leave one state, the same doubles on the host
+and on each GPU, so a pass after a load gives the J and K of the build
+that wrote the files to the last bit on the same GPUs. The cost is the
+resident rows crossing the bus once, down after the build or up in the
+load.
+
 ## Writing
 
 - **At the end of each step, blocking it.** A finished step means the
@@ -184,11 +210,13 @@ budget alike.
   staging of the host-built steps, the SCF's host copies of C and ε. An
   array that lives only on a GPU is downloaded when the step writes, and
   only then.
-- **B is written from the host slab**, in one sequential write at the end
-  of the ERI's run. With `[eri] write` the slab is whole ("B's layout"):
+- **B is written from the host slab**, and the conventional slabs from
+  theirs, in one sequential write a file at the end of the ERI's run. With `[eri] write` the slab is whole ("B's layout"):
   the build places nothing on the device and lands every row on the host,
   on any GPU count, and no pass gives a page back, so nothing streams and
-  nothing is copied for the write.
+  nothing is copied for the write. The conventional slabs' resident rows
+  are downloaded into theirs once built ("The conventional slabs'
+  layout").
 
 ## Loading
 
@@ -206,7 +234,10 @@ budget alike.
   fp32 copy, recast from `b.npy`; and the cheap work the ERI's build did
   beside B, the metric's factor on each GPU and the gather weights. The
   first J/K pass fills the resident rows as after a build with B on disk,
-  every column from the slab, on any GPU count ("B's layout").
+  every column from the slab, on any GPU count ("B's layout"). The
+  conventional slabs need nothing rebuilt: the load uploads each GPU's
+  resident rows from the slabs it read ("The conventional slabs'
+  layout").
 - **Size check only**, and for the SCF `n_alpha` and `n_beta` against the
   config. Users may load bad data: a config changed between the two runs
   loads stale products. A changed `schwarz_threshold` is one such case the

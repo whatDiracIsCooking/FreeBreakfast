@@ -28,6 +28,10 @@
 //!   its ring from the host's packed rows, the vectors broadcast from gpu0
 //!   and the fragments summed onto it by `df_eri`'s broadcast and reduce
 //!   ("The pass").
+//! - The disk path (`files.rs`): with `[eri] write` or `load` each slab
+//!   whole on the host, the resident rows downloaded into it after the
+//!   build, and a load's slabs read into it and the resident rows uploaded
+//!   from it ([`ConventionalManager::load`], [`ConventionalManager::host`]).
 //!
 //! Each slab's home holds its host rows and each GPU's resident rows of
 //! it; each GPU's ERI buffer, pinned staging and pass ring are the
@@ -50,6 +54,9 @@ macro_rules! ring_wait {
 mod build;
 #[cfg(test)]
 mod build_tests;
+mod files;
+#[cfg(test)]
+mod files_tests;
 mod manager;
 mod pack;
 mod pass;

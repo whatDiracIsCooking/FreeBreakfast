@@ -114,7 +114,7 @@ use fb_recipes_sys::FB_DIIS_SOLVE_MAX_DIM;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::bus::{Dims, MainBus, ScfTable, Shared};
+use crate::bus::{Config, Dims, MainBus, ScfTable, Shared};
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::diis::{Diis, DiisRing, DiisTurn};
 use crate::steps::eri::{Eri, EriStep};
@@ -1144,7 +1144,7 @@ impl Step<MainBus> for ScfStep {
 /// `scf.json`, `orbitals.npy`, `orbital_energies.npy` and an open
 /// shell's `fock.npy` (the module doc's "Its files").
 impl Files for ScfStep {
-    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         let n = dims.n_ao;
         let mut files = Vec::from([
             (RECORD, Vec::new()),
