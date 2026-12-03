@@ -279,6 +279,40 @@ stays in its module's crate.
   spin densities with gradient `(Fα, Fβ)`; the blended coefficients
   extrapolate the Roothaan matrices, as CDIIS's do. Its half is
   `4 cap × n²` doubles.
+- **`[scf] algorithm = "gdm"` or `"diis+gdm"` minimises the energy
+  directly.** Off by default (`"diis"`, the loop unchanged), RHF only.
+  `"diis+gdm"` runs DIIS turns, of `accelerator`'s flavour, until the
+  residual's Frobenius `‖e‖` is under `[scf] switch_below` (1e-2) or for
+  `[scf] max_diis_iterations` turns (50), then geometric direct
+  minimisation (Van Voorhis and Head-Gordon 2002) to convergence, never
+  back; `"gdm"` switches after the guess's Roothaan step. The variables
+  are the occupied-virtual rotation κ about the reference orbitals,
+  `C = C_ref exp(K)`, formed exactly on gpu0 from one `n_occ` syevd of
+  κᵀκ, a series in its eigenvalues and gemms (`fb-scf`'s `gdm::rotate`,
+  which the instability's follow and TRAH reuse with the line search and
+  the hand-off's two keys). A GDM turn is one J/K pass at C, F, its
+  energy and residual as a DIIS turn's, then F's occupied and virtual
+  blocks diagonalised: the pseudo-canonical orbitals, the gradient
+  `4 F_ai` in them, and the L-BFGS initial inverse Hessian
+  `1 / 4(ε_a − ε_i)`, with the CPHF's pair floor. The history (8 pairs)
+  is carried into each new frame on gpu0, `U_vᵀ X U_o`, and read with the
+  turn's scalars: one host read a turn, the two-loop recursion and the
+  line search's decision on the host. The line search backtracks on
+  `½ tr D (H + F)`: a trial more than the pass's rounding (`n_ao ε |E|`)
+  above its reference is rejected and its step shortened, each trial one
+  J/K pass, and a step's largest rotation is at most 0.5 rad. The
+  convergence tests are the loop's, `|ΔE|` against the last accepted
+  turn's energy, and the converged orbitals are published from F as
+  built, as DIIS's. GDM turns are fp64: `"gdm"` is refused beside
+  `[eri] fp32_copy`, and `"diis+gdm"`'s switch ends the fp32 passes. Its
+  state, two `n²` orbital sets, the rotations and the ring of 18
+  `n_vir × n_occ` matrices with their pinned ends, is counted only with
+  the option on. On the GH200, cc-pVDZ over cc-pVDZ-JKFIT from SAD: water
+  converges in 13 turns under either against the default's 11, benzene in
+  12 against 11 (`gdm_converges_to_the_default_loops_energy`); ethylene
+  at #865's MECI geometry in 37 under `"diis+gdm"` against the default's
+  52, and F2 at 3.0 Å in 17
+  (`diis_then_gdm_converges_at_meci_ethylene_and_stretched_f2`).
 - **The SCF's turn is gpu0's; there is one clique path.** A turn's J/K
   sums are reduced onto gpu0, which builds F, takes the DIIS step, solves
   and forms the next density, and the next pass broadcasts the occupied

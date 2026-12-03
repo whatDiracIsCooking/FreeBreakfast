@@ -24,7 +24,7 @@ use fb_core_gpu::budget::{Backing, Budget, Caps, Ledger};
 use fb_core_gpu::flow::{Bus, Locks, Slot};
 use fb_integrals::df_eri::EriDims;
 use fb_integrals_host::pool::HostPool;
-use fb_scf::{Accelerator, DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
+use fb_scf::{Accelerator, Algorithm, DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
 use fb_stamps::accd::{CONTRACTION_THRESHOLD, PRIMITIVE_CANDIDATE_THRESHOLD, contracted_shells};
 use serde::Deserialize;
 
@@ -440,7 +440,7 @@ const OPTIONAL_TABLES: [OptionalTable; 16] = [
         span: |s| s.scf.as_ref().map(toml::Spanned::span),
         at: |c| c.scf.as_mut().map(|t| &mut t.at),
         absent: Absent::Default(|c| c.scf = Some(ScfTable::default())),
-        check: |c, _| c.scf.as_ref().map_or(Ok(()), |t| t.check()),
+        check: |c, d| c.scf.as_ref().map_or(Ok(()), |t| t.check(c, d)),
     },
     OptionalTable {
         name: "localization",
@@ -959,7 +959,7 @@ fn default_schwarz_threshold() -> f64 {
 ///
 /// ```
 /// use std::path::Path;
-/// use fb_scf::Accelerator;
+/// use fb_scf::{Accelerator, Algorithm};
 /// use fb_steps::Config;
 ///
 /// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[scf]\n";
@@ -974,6 +974,13 @@ fn default_schwarz_threshold() -> f64 {
 ///             [scf]\naccelerator = \"ediis+cdiis\"\n";
 /// let scf = Config::parse(text, Path::new(".")).unwrap().scf.unwrap();
 /// assert_eq!(scf.accelerator, Accelerator::EdiisCdiis);
+/// assert_eq!(scf.algorithm, Algorithm::Diis);
+/// assert_eq!((scf.switch_below, scf.max_diis_iterations), (1e-2, 50));
+///
+/// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+///             [scf]\nalgorithm = \"diis+gdm\"\n";
+/// let scf = Config::parse(text, Path::new(".")).unwrap().scf.unwrap();
+/// assert_eq!(scf.algorithm, Algorithm::DiisGdm);
 /// ```
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -1004,6 +1011,23 @@ pub struct ScfTable {
     /// `w c^E + (1 − w) c^C` at `w = ‖e‖ / ediis_above`. Default 1e-1,
     /// Garza and Scuseria's, read on the Frobenius norm.
     pub ediis_above: f64,
+    /// What moves the orbitals between Fock builds ([`Algorithm`]):
+    /// `"diis"`, the Roothaan step on the DIIS extrapolation, the default;
+    /// `"gdm"`, geometric direct minimisation after the guess's Roothaan
+    /// step; or `"diis+gdm"`, DIIS until `switch_below` or
+    /// `max_diis_iterations`, then GDM, never back. `accelerator` picks
+    /// the DIIS phase's flavour. GDM's turns are fp64, so setup refuses
+    /// `"gdm"` beside `[eri] fp32_copy` and `"diis+gdm"` ends the fp32
+    /// passes at its switch; it is the closed shell's, refused at a
+    /// multiplicity above 1, both `Unsupported`.
+    pub algorithm: Algorithm,
+    /// With `algorithm = "diis+gdm"`, the residual `‖e‖` (Frobenius, as
+    /// `commutator_tolerance`) under which the DIIS phase ends: the first
+    /// turn under it is the last DIIS turn. Positive. Default 1e-2.
+    pub switch_below: f64,
+    /// With `algorithm = "diis+gdm"`, the most DIIS turns before GDM,
+    /// whatever the residual. At least 1. Default 50.
+    pub max_diis_iterations: usize,
     /// A measurement, off by default: time the turn by stage. Each stage
     /// (the J/K pass's broadcast, contractions and reduce, F with its
     /// energy and residual, the DIIS step, the Roothaan step, the next
@@ -1055,6 +1079,9 @@ impl Default for ScfTable {
             accelerator: Accelerator::Cdiis,
             cdiis_below: 1e-4,
             ediis_above: 1e-1,
+            algorithm: Algorithm::Diis,
+            switch_below: 1e-2,
+            max_diis_iterations: 50,
             stage_sync: false,
             fp32_until: 1e-3,
             max_fp32_iterations: 20,
@@ -1066,9 +1093,40 @@ impl Default for ScfTable {
 }
 
 impl ScfTable {
-    /// Refuse a value out of range, `InvalidConfig` naming the key.
-    fn check(&self) -> Result<()> {
+    /// Refuse a value out of range, `InvalidConfig` naming the key, and GDM
+    /// beside `[eri] fp32_copy` or at an open shell (`dims`), `Unsupported`
+    /// naming the key and, for the spin, `[molecule]`'s line.
+    fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
         let at = &self.at;
+        if self.algorithm.minimises() && dims.n_alpha != dims.n_beta {
+            let name = match self.algorithm {
+                Algorithm::Gdm => "gdm",
+                _ => "diis+gdm",
+            };
+            return Err(Error::unsupported(format!(
+                "{}: [molecule] multiplicity = {}: [scf] algorithm = \"{name}\" is the closed \
+                 shell's",
+                config.molecule.at, config.molecule.multiplicity
+            )));
+        }
+        let fp32 = config.eri.as_ref().is_some_and(|e| e.fp32_copy);
+        if self.algorithm == Algorithm::Gdm && fp32 {
+            return Err(Error::unsupported(format!(
+                "{at}: [scf] algorithm = \"gdm\" beside [eri] fp32_copy: GDM's turns are \
+                 fp64, and \"diis+gdm\" ends the fp32 passes at its switch"
+            )));
+        }
+        if !(self.switch_below > 0.0 && self.switch_below.is_finite()) {
+            return Err(Error::config(format!(
+                "{at}: [scf] switch_below = {}, which is not a positive number",
+                self.switch_below
+            )));
+        }
+        if self.max_diis_iterations == 0 {
+            return Err(Error::config(format!(
+                "{at}: [scf] max_diis_iterations is at least 1"
+            )));
+        }
         if self.accelerator == Accelerator::EdiisCdiis && self.diis_history > EDIIS_HISTORY_MAX {
             return Err(Error::config(format!(
                 "{at}: [scf] diis_history is {}, past {EDIIS_HISTORY_MAX}, the most \

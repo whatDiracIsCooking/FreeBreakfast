@@ -113,6 +113,21 @@ impl ScfOutput {
         self.outcome.fp32_iterations
     }
 
+    /// The Fock builds of the last run's GDM turns (`[scf] algorithm`),
+    /// each one J/K pass, its line search's rejected trials among them; 0
+    /// under `"diis"` and after a load.
+    #[must_use]
+    pub fn gdm_iterations(&self) -> usize {
+        self.outcome.gdm_iterations
+    }
+
+    /// The largest rise of a GDM turn's energy over its reference's, among
+    /// the accepted turns and the converged one, hartree; 0 without GDM.
+    #[must_use]
+    pub fn largest_rise(&self) -> f64 {
+        self.outcome.largest_rise
+    }
+
     /// Whether the last run converged.
     #[must_use]
     pub fn converged(&self) -> bool {
@@ -270,6 +285,13 @@ impl Report for ScfStep {
             scf.guess_rank(),
             shared.dims.n_ao
         ));
+        if scf.gdm_iterations() > 0 {
+            lines.push(format!(
+                "scf: the last {} iterations by GDM, its largest rise {:.1e} Eh",
+                scf.gdm_iterations(),
+                scf.largest_rise()
+            ));
+        }
         if scf.fp32_iterations() > 0 {
             lines.push(format!(
                 "scf: the first {} iterations by fp32 J/K passes, the last {} by fp64",
@@ -434,6 +456,8 @@ impl Step<MainBus> for ScfStep {
                 converged: record.converged,
                 guess_rank: record.guess_rank,
                 fp32_iterations: record.fp32_iterations,
+                gdm_iterations: 0,
+                largest_rise: 0.0,
                 meter: LoopMeter::default(),
             };
             return Ok(());
@@ -525,5 +549,8 @@ fn options_of(table: &ScfTable, shared: &Shared) -> Options {
         fp32_until: table.fp32_until,
         max_fp32_iterations: table.max_fp32_iterations,
         fp32: shared.config.eri.as_ref().is_some_and(|e| e.fp32_copy),
+        algorithm: table.algorithm,
+        switch_below: table.switch_below,
+        max_diis_iterations: table.max_diis_iterations,
     }
 }

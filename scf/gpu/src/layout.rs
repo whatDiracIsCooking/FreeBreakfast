@@ -7,6 +7,7 @@ use fb_core_gpu::budget::{Layout, Span};
 
 use crate::Options;
 use crate::diis::ring;
+use crate::gdm::GdmSpans;
 use crate::open::OpenSpans;
 
 /// The loop's one layout on gpu0, and its pinned ends ([`layout`]). The
@@ -42,6 +43,8 @@ pub struct ScfLayout {
     /// The host's reads.
     pub(crate) host: HostEnds,
     pub(crate) open: Option<OpenSpans>,
+    /// With `[scf] algorithm` other than `"diis"`, GDM's.
+    pub(crate) gdm: Option<GdmSpans>,
 }
 
 /// The loop's host ends on gpu0's pinned scratch: the turn's reads, the
@@ -80,7 +83,9 @@ pub(crate) struct EnergySpans {
 /// shell, at its `n_alpha - n_beta` singly occupied orbitals, each order's
 /// doubles asked of `lwork` (gpu0's query, or a dry budget's), and, for an
 /// open shell, the open tenants after the closed shell's; with `files`
-/// (the caller keeps the published Fock matrix on the host) its host end.
+/// (the caller keeps the published Fock matrix on the host) its host end;
+/// with `[scf] algorithm` other than `"diis"`, GDM's tenants, its
+/// eigensolves' orders in the work buffer's.
 ///
 /// # Errors
 /// `Unsupported` for an `n²` past the BLAS's `i32`, and for an open
@@ -99,6 +104,12 @@ pub fn layout(
     }
     let (cap, ediis) = ring(options);
     let open = (n_alpha > n_beta).then(|| n_alpha - n_beta);
+    let gdm = options.algorithm.minimises();
+    if gdm && open.is_some() {
+        return Err(Error::unsupported(format!(
+            "scf: GDM is the closed shell's, and {n_alpha} alpha electrons are not {n_beta} beta"
+        )));
+    }
     if open.is_some() && ediis && n * n > i32::MAX as usize / 2 {
         return Err(Error::unsupported(format!(
             "scf: {n} AOs, whose 2n², an open shell's EDIIS column, is past the BLAS's i32"
@@ -106,8 +117,12 @@ pub fn layout(
     }
     // One work buffer for every eigensolve: the loop's at n, and an open
     // shell's published orbitals' at its width.
+    // With GDM, its eigensolves' too, of F's occupied and virtual blocks
+    // and of the rotation's generator.
+    let blocks = gdm.then_some([n_beta, n - n_beta]).into_iter().flatten();
     let lwork = std::iter::once(n)
         .chain(open)
+        .chain(blocks)
         .try_fold(0, |w, order| Ok::<_, Error>(w.max(lwork(order)?)))?;
     let n2 = n * n;
     let (mut dev, mut pin) = (Layout::new(), Layout::new());
@@ -153,6 +168,10 @@ pub fn layout(
             h_fock: (open.is_some() && files).then(|| pin.span(n2)),
         },
         open: (open.zip(h_identity)).map(|(m, h)| OpenSpans::new(&mut dev, h, n, m)),
+        gdm: match gdm {
+            true => Some(GdmSpans::new(&mut dev, &mut pin, n, n_beta)?),
+            false => None,
+        },
         device_bytes: dev.bytes(),
         pinned_bytes: pin.bytes(),
     })

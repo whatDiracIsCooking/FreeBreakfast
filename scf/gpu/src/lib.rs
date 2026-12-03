@@ -146,6 +146,26 @@
 //! through it; the check runs the Davidson on it, preconditioned by
 //! `(ε_a − ε_i)⁻¹` above [`DENOMINATOR_FLOOR`].
 
+//! **`[scf] algorithm`: GDM, from the guess or after DIIS.** Off by
+//! default (`"diis"`, the loop above, unchanged). `"diis+gdm"` runs the
+//! DIIS turns until the residual `‖e‖` is under `[scf] switch_below` or
+//! for `[scf] max_diis_iterations` turns, whichever comes first, and then
+//! geometric direct minimisation (the module `gdm`) to convergence, never
+//! back; `"gdm"` switches after the first turn, the guess's Roothaan step.
+//! A GDM turn rotates the reference orbitals, `C = C_ref exp(K)` in the
+//! occupied-virtual rotation κ, and runs one J/K pass at C: F, its energy
+//! and residual as a DIIS turn's, then F's occupied and virtual blocks
+//! diagonalised, which give the gradient `4 F_ai` and the L-BFGS initial
+//! inverse Hessian `1 / 4(ε_a − ε_i)` of the pseudo-canonical orbitals.
+//! On the host, after the turn's one read, a backtracking line search on
+//! the energy accepts the trial, which becomes the reference, or shortens
+//! its step; every accepted step lowers the energy, to the pass's
+//! rounding. The convergence tests are the loop's, `|ΔE|` against the
+//! last accepted energy, and the converged orbitals are published as a
+//! DIIS run's, from F as built. GDM turns are fp64: the switch ends an
+//! fp32 phase, and GDM's are not timed by stage. RHF only; its tenants
+//! are in the [`layout`] only with the option on.
+
 #![forbid(unsafe_code)]
 
 /// A loop's turn read: the downloads' joined `Pending` synced, after the
@@ -179,6 +199,7 @@ macro_rules! solver_flag {
 mod davidson;
 mod diis;
 mod driver;
+mod gdm;
 mod layout;
 mod meter;
 mod open;
@@ -192,6 +213,7 @@ use serde::Deserialize;
 pub use davidson::{Davidson, Eigensolver};
 pub use diis::{DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
 pub use driver::{Loop, Outcome, Start};
+pub use gdm::Algorithm;
 pub use layout::{ScfLayout, layout};
 pub use meter::{LoopMeter, StageTimes};
 pub use open::{Open, OpenSpans, spin_densities};
@@ -243,6 +265,14 @@ pub struct Options {
     /// `[eri] fp32_copy`: the first passes fp32, until `fp32_until` or
     /// `max_fp32_iterations` ("Mixed precision").
     pub fp32: bool,
+    /// `[scf] algorithm`: DIIS, GDM, or DIIS then GDM.
+    pub algorithm: Algorithm,
+    /// `[scf] switch_below`: under `"diis+gdm"`, the residual under which
+    /// the DIIS phase ends.
+    pub switch_below: f64,
+    /// `[scf] max_diis_iterations`: under `"diis+gdm"`, the most DIIS
+    /// turns.
+    pub max_diis_iterations: usize,
 }
 
 /// `[scf] accelerator`: which solves over the DIIS history extrapolate the

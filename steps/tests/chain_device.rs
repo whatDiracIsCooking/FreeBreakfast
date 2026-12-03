@@ -26,7 +26,7 @@ mod common;
 
 use fb_core_gpu::budget::{Backing, LockId};
 use fb_core_gpu::flow::Bus;
-use fb_scf::Accelerator;
+use fb_scf::{Accelerator, Algorithm};
 use fb_steps::{Config, EriStep, MainBus, ScfStep, for_each_pair, run};
 
 use common::{BENZENE_ENERGY, ENERGY_BAR, ETHYLENE_ENERGY, WATER_ENERGY, converged, energy};
@@ -654,6 +654,74 @@ fn ediis_finds_stretched_f2s_lower_solution() {
     let (e, n) = energy(&converged(config));
     println!("{xyz}: cdiis {e0:.10} in {n0}, ediis+cdiis {e:.10} in {n}");
     assert!(e < e0 - 1e-2, "{e} against {e0}");
+}
+
+/// `"gdm"` and `"diis+gdm"` from SAD: water and benzene converge to the
+/// default loop's energy within `energy_tolerance` (the loops' two
+/// stationary points are one, each converged to it), and every accepted
+/// GDM turn's energy, and the converged one's, is at most its reference's
+/// plus the J/K pass's rounding: `√N ε |E|` over the `N = n_ao²` terms of
+/// `tr D (H + F)`, `n_ao ε |E|`, 4e-13 Eh for water and 6e-12 Eh for
+/// benzene. A GDM turn is one J/K pass, so the passes are the iterations.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn gdm_converges_to_the_default_loops_energy() {
+    for xyz in [WATER.0, BENZENE.0] {
+        let plain = converged(common::chain(xyz));
+        let (e0, n0) = energy(&plain);
+        drop(plain);
+        for algorithm in [Algorithm::Gdm, Algorithm::DiisGdm] {
+            let mut config = common::chain(xyz);
+            let table = config.scf.as_mut().unwrap();
+            table.algorithm = algorithm;
+            let tolerance = table.energy_tolerance;
+            let run = converged(config);
+            let (e, n) = energy(&run);
+            let scf = run.plan.output(ScfStep);
+            let n_ao = run.plan.bus().shared().dims.n_ao;
+            let bar = n_ao as f64 * f64::EPSILON * e.abs();
+            println!(
+                "{xyz}, {algorithm:?}: {n} iterations ({} GDM) against the default's {n0}; \
+                 |E - default| = {:.1e}; largest rise {:.1e} against {bar:.1e}",
+                scf.gdm_iterations(),
+                (e - e0).abs(),
+                scf.largest_rise()
+            );
+            assert_eq!(
+                run.plan.output(EriStep).fitted().unwrap().passes(),
+                n,
+                "{xyz}: one J/K pass per iteration"
+            );
+            assert!(scf.gdm_iterations() > 0, "{xyz}: GDM turns");
+            assert!((e - e0).abs() < tolerance, "{xyz}: {e} against {e0}");
+            assert!(
+                scf.largest_rise() <= bar,
+                "{xyz}: a rise of {}",
+                scf.largest_rise()
+            );
+        }
+    }
+}
+
+/// The cases GDM is for, under `"diis+gdm"` from SAD: ethylene at #865's
+/// MECI geometry and F2 stretched to 3.0 Å both converge; the turns, J/K
+/// passes and energies are printed (no bar on which F2 solution).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn diis_then_gdm_converges_at_meci_ethylene_and_stretched_f2() {
+    for xyz in [ETHYLENE.0, "f2_stretched.xyz"] {
+        let mut config = common::chain(xyz);
+        config.scf.as_mut().unwrap().algorithm = Algorithm::DiisGdm;
+        let run = converged(config);
+        let (e, n) = energy(&run);
+        let scf = run.plan.output(ScfStep);
+        let passes = run.plan.output(EriStep).fitted().unwrap().passes();
+        println!(
+            "{xyz}, diis+gdm: E = {e:.10} in {n} iterations ({} GDM), {passes} J/K passes",
+            scf.gdm_iterations()
+        );
+        assert!(scf.converged() && scf.gdm_iterations() > 0, "{xyz}");
+    }
 }
 
 /// ZnH2's DF-RHF energy in cc-pVTZ, whose Zn has a g shell, over

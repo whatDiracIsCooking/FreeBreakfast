@@ -1,8 +1,8 @@
 //! The chain with no device: the whole plan budgeted dry through
 //! [`fb_steps::run`], with the SCF's row, locks and edges; the SCF refused
-//! without the ERI it reads, and its options out of range; EDIIS's state
-//! budgeted only with its option; and the run as the layer's one maker of
-//! an executor.
+//! without the ERI it reads, and its options out of range; EDIIS's and
+//! GDM's state budgeted only with their options; and the run as the
+//! layer's one maker of an executor.
 
 #![allow(
     clippy::disallowed_macros,
@@ -16,7 +16,7 @@ use std::path::Path;
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
-use fb_scf::Accelerator;
+use fb_scf::{Accelerator, Algorithm};
 use fb_steps::{MainBus, ScfTable, plan, run};
 
 /// The dry budget on two GPUs is accepted, its table has every step's row and
@@ -71,11 +71,17 @@ fn the_scf_without_the_eri_is_refused() {
 }
 
 /// Each `[scf]` key out of range is refused at setup, naming it, and
-/// `accelerator = "ediis+cdiis"` past a history of 16.
+/// `accelerator = "ediis+cdiis"` past a history of 16; GDM beside `[eri]
+/// fp32_copy` (`"gdm"`, not `"diis+gdm"`, which ends the fp32 passes at its
+/// switch) and at a triplet, `Unsupported`, naming the key and the
+/// multiplicity's line.
 #[test]
 fn scf_options_out_of_range_are_refused() {
     type Set = fn(&mut ScfTable);
-    let cases: [(Set, &str); 10] = [
+    let cases: [(Set, &str); 13] = [
+        (|t| t.switch_below = 0.0, "switch_below = 0"),
+        (|t| t.switch_below = f64::INFINITY, "switch_below = inf"),
+        (|t| t.max_diis_iterations = 0, "max_diis_iterations"),
         (|t| t.max_iterations = 0, "max_iterations"),
         (|t| t.energy_tolerance = 0.0, "energy_tolerance"),
         (|t| t.diis_history = 0, "diis_history"),
@@ -102,6 +108,99 @@ fn scf_options_out_of_range_are_refused() {
         let error = run(config, Backing::Dry).err().expect("refused");
         assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
         assert!(error.to_string().contains(key), "{key}: {error}");
+    }
+    for (algorithm, fp32, triplet, key) in [
+        (
+            Algorithm::Gdm,
+            true,
+            false,
+            "algorithm = \"gdm\" beside [eri] fp32_copy",
+        ),
+        (
+            Algorithm::Gdm,
+            false,
+            true,
+            "multiplicity = 3: [scf] algorithm = \"gdm\"",
+        ),
+        (
+            Algorithm::DiisGdm,
+            false,
+            true,
+            "multiplicity = 3: [scf] algorithm = \"diis+gdm\"",
+        ),
+    ] {
+        let mut config = common::chain("h2o.xyz");
+        config.eri.as_mut().unwrap().fp32_copy = fp32;
+        if triplet {
+            config.molecule.multiplicity = 3;
+        }
+        config.scf.as_mut().unwrap().algorithm = algorithm;
+        let error = run(config, Backing::Dry).err().expect("refused");
+        assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+        assert!(error.to_string().contains(key), "{key}: {error}");
+    }
+    let mut config = common::chain("h2o.xyz");
+    config.eri.as_mut().unwrap().fp32_copy = true;
+    config.scf.as_mut().unwrap().algorithm = Algorithm::DiisGdm;
+    run(config, Backing::Dry).expect("\"diis+gdm\" beside fp32_copy is accepted");
+}
+
+/// GDM's state is in the SCF's scratch only with `algorithm` other than
+/// `"diis"`: water's dry budget (24 AOs, 5 occupied, 19 virtual) under
+/// `"gdm"` and `"diis+gdm"` declares gpu0's device scratch larger than the
+/// default loop's by GDM's tenants (two `n²` orbital sets, `U_o` and `U_v`,
+/// the orbital energies, the gradient and its product, the history ring of
+/// 18 `n_vir × n_occ` matrices and its product, the rotation's `o²` Gram,
+/// λ, constants, two `3o` turns, four `o²` matrices and three flags), and
+/// the pinned scratch by its host ends (the ring and its moved copy, the
+/// gradient, three `n` vectors, the constants and the flags), each at its
+/// layout's 64-byte boundary, within the region's 256-byte rounding; the
+/// work buffer is the loop's, every GDM order under n.
+#[test]
+fn the_gdm_state_is_budgeted_only_with_the_option() {
+    let scratch = |algorithm| {
+        let mut config = common::chain("h2o.xyz");
+        config.scf.as_mut().unwrap().algorithm = algorithm;
+        let run = run(config, Backing::Dry).expect("the plan is accepted");
+        let dims = &run.plan.bus().shared().dims;
+        let (n, o) = (dims.n_ao, dims.n_beta);
+        let regions = run.plan.bus().ledger().regions();
+        let bytes = |kind| -> u64 {
+            (regions.iter())
+                .filter(|r| r.step == "scf" && r.gpu == 0 && r.kind == kind)
+                .map(|r| r.bytes)
+                .sum()
+        };
+        ((n, o), bytes(Kind::Device), bytes(Kind::Pinned))
+    };
+    let at_64 = |doubles: usize| (doubles * 8).next_multiple_of(64) as u64;
+    let ((n, o), device, pinned) = scratch(Algorithm::Diis);
+    let v = n - o;
+    let (n2, o2, vo, constants) = (n * n, o * o, v * o, o + 33);
+    let device_state = 2 * at_64(n2)
+        + at_64(o2)
+        + at_64(v * v)
+        + at_64(n)
+        + 2 * at_64(vo)
+        + 2 * at_64(18 * vo)
+        + at_64(o2)
+        + at_64(o)
+        + at_64(constants)
+        + 2 * at_64(3 * o)
+        + 4 * at_64(o2)
+        + 64;
+    let pinned_state = 2 * at_64(18 * vo) + at_64(vo) + 3 * at_64(n) + at_64(constants) + 64;
+    for algorithm in [Algorithm::Gdm, Algorithm::DiisGdm] {
+        let (_, gdm_device, gdm_pinned) = scratch(algorithm);
+        for (kind, more, state) in [
+            ("device", gdm_device - device, device_state),
+            ("pinned", gdm_pinned - pinned, pinned_state),
+        ] {
+            assert!(
+                (state - 255..state + 256).contains(&more),
+                "{algorithm:?}, {kind}: {more} bytes more, GDM's {state}"
+            );
+        }
     }
 }
 

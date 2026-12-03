@@ -12,12 +12,13 @@ use fb_diis::{Diis, DiisRing, EnergyRing};
 use fb_integrals::df_eri::{Density, JkSum, PassTimes};
 
 use crate::diis::drop_the_guess;
+use crate::gdm::{Decision, GdmHost, GdmTenants, Minimiser};
 use crate::layout::{HostEnds, ScfLayout};
 use crate::meter::{LoopMeter, StageTimes};
 use crate::open::{Open, Pass, spin_densities};
 use crate::roothaan::closed_density;
 use crate::turn::Turn;
-use crate::{Accelerator, GPU0, OP_N, Options};
+use crate::{Accelerator, Algorithm, GPU0, OP_N, Options};
 
 /// The guess's factor keeps the eigenvalues of D above this fraction of
 /// the largest: the C++ floor. The SAD density's
@@ -63,6 +64,15 @@ pub struct Outcome {
     pub guess_rank: usize,
     /// The Fock builds of the last run whose J/K passes were fp32.
     pub fp32_iterations: usize,
+    /// The Fock builds of the last run's GDM turns, each one J/K pass,
+    /// the rejected trials of its line search among them; 0 under `[scf]
+    /// algorithm = "diis"`.
+    pub gdm_iterations: usize,
+    /// The largest rise of a GDM turn's energy over the energy of the
+    /// reference it was taken from, among the accepted turns and the
+    /// converged one, hartree: at most the J/K pass's rounding for an
+    /// accepted one; 0 without GDM.
+    pub largest_rise: f64,
     /// The last run's loop, timed.
     pub meter: LoopMeter,
 }
@@ -73,6 +83,8 @@ pub struct Outcome {
 pub struct Loop<'a> {
     tenants: Tenants<'a>,
     host: HostEnds,
+    /// With GDM, its pinned spans.
+    gdm_host: Option<GdmHost>,
     /// The AOs, and the alpha and beta electrons.
     dims: (usize, usize, usize),
     options: Options,
@@ -100,6 +112,13 @@ impl<'a> Loop<'a> {
         let (n, options) = (l.dims.0, l.options);
         let (cdiis_below, ediis_above) = (options.cdiis_below, options.ediis_above);
         let dev = |span| scratch.device(GPU0, span);
+        let (gdm, gdm_host) = match l.gdm {
+            Some(spans) => {
+                let (tenants, host) = spans.carve(scratch);
+                (Some(tenants), Some(host))
+            }
+            None => (None, None),
+        };
         let tenants = Tenants {
             s,
             h,
@@ -140,10 +159,12 @@ impl<'a> Loop<'a> {
                 Some(spans) => Some(Open::carve(gpu, scratch, spans, n)?),
                 None => None,
             },
+            gdm,
         };
         Ok(Loop {
             tenants,
             host: l.host,
+            gdm_host,
             dims: l.dims,
             options,
         })
@@ -185,6 +206,7 @@ impl<'a> Loop<'a> {
         let Loop {
             tenants: mut lp,
             host,
+            mut gdm_host,
             dims,
             options,
         } = self;
@@ -251,7 +273,9 @@ impl<'a> Loop<'a> {
         // `[scf] stage_sync`: the stages' sums, and where the last ended.
         let mut stages = options.stage_sync.then(StageTimes::default);
         let mut stage_clock = start;
-        loop {
+        out.gdm_iterations = 0;
+        out.largest_rise = 0.0;
+        let (turn, mut g, gdm_host) = loop {
             let diis_turn = diis.advance();
             // J and K of the carried D, from its factor: the manager's, into
             // this step's scratch on gpu0.
@@ -315,6 +339,29 @@ impl<'a> Loop<'a> {
             if iteration >= options.max_iterations {
                 return Err(not_converged(&options, iteration, change, norm));
             }
+            // GDM's hand-off: after the guess's Roothaan step, or at the
+            // bar or the cap; never back.
+            let switch = match options.algorithm {
+                Algorithm::Diis => None,
+                Algorithm::Gdm => Some("[scf] algorithm = \"gdm\""),
+                Algorithm::DiisGdm if norm < options.switch_below => {
+                    Some("the bar, [scf] switch_below")
+                }
+                Algorithm::DiisGdm if iteration >= options.max_diis_iterations => {
+                    Some("the cap, [scf] max_diis_iterations")
+                }
+                Algorithm::DiisGdm => None,
+            };
+            if let Some(rule) = switch
+                && let (Some(g), Some(host)) = (lp.gdm.take(), gdm_host.take())
+            {
+                log::info!(
+                    "scf: GDM from iteration {iteration}, after {iteration} DIIS turns, by \
+                         {rule}: |e| = {norm:.3e}{}",
+                    if fp32 { "; the fp32 passes end" } else { "" }
+                );
+                break (turn, g, host);
+            }
             let rule = match fp32 {
                 true if norm < options.fp32_until => Some("the bar, [scf] fp32_until"),
                 true if out.fp32_iterations >= options.max_fp32_iterations => {
@@ -345,6 +392,67 @@ impl<'a> Loop<'a> {
                 log::info!("scf: DIIS subspace singular at iteration {iteration}; restarting");
                 diis.reset(1.0 / norm);
             }
+        };
+
+        // GDM to convergence (the module `gdm`): fp64 passes, at C's
+        // occupied columns, the line search's trials among the turns.
+        let mut m = Minimiser::new(held.gpu(GPU0), &mut g, scratch, gdm_host, (n, n_beta))?;
+        let gdm_from = iteration;
+        loop {
+            m = m.start(
+                held.gpu(GPU0),
+                &mut g,
+                &mut *lp.c,
+                &mut lp.work,
+                [&mut lp.t1, &mut lp.t2],
+            )?;
+            closed_density(held.gpu(GPU0), n, n_beta, &*lp.c, &mut *lp.d)?;
+            jk_pass(
+                &mut jk,
+                held,
+                &mut lp,
+                dims,
+                (after_roothaan, n_alpha, false),
+                None,
+            )?;
+            let gpu = held.gpu(GPU0);
+            lp.fock(gpu, n, after_roothaan)?;
+            m.after_pass(gpu, &mut g, (&lp.f, &*lp.c), &mut lp.t1, &mut lp.work)?;
+            (m, h_scalars) = m.read(gpu, &g, (h_scalars, &lp.scalars))?;
+            let energy = h_scalars[0] + e_nuc;
+            let norm = h_scalars[1].sqrt();
+            // Against the last accepted turn's, or the DIIS phase's last.
+            let reference = m.reference();
+            let change = energy - reference.unwrap_or(last_energy);
+            log::info!(
+                "scf: iteration {iteration:3}  E = {energy:.12}  dE = {change:+.3e}  |e| = \
+                 {norm:.3e}  (GDM)"
+            );
+            (out.energy, out.residual) = (energy, norm);
+            iteration += 1;
+            out.iterations = iteration;
+            out.gdm_iterations = iteration - gdm_from;
+            if change.abs() < options.energy_tolerance && norm < options.commutator_tolerance {
+                let rise = reference.map_or(0.0, |_| change);
+                out.largest_rise = m.largest_rise.max(rise);
+                log::info!(
+                    "scf: GDM converged: {} turns accepted, {} trials rejected",
+                    m.accepted + 1,
+                    m.rejected
+                );
+                let published = ([h_c, h_epsilon, h_d], h_open_info, h_fock);
+                let fock = publish(held, &mut lp, &turn, scratch, published, h_info, hosts)?;
+                out.converged = true;
+                out.meter = LoopMeter::since(start, (syncs, blocked), stages, stage_clock);
+                return Ok(fock);
+            }
+            if iteration >= options.max_iterations {
+                return Err(not_converged(&options, iteration, change, norm));
+            }
+            if m.decide(held.gpu(GPU0), &mut g, energy)? == Decision::Rejected {
+                log::info!("scf: iteration {} rejected: its energy rose", iteration - 1);
+            }
+            out.largest_rise = m.largest_rise;
         }
     }
 
@@ -426,6 +534,8 @@ pub(crate) struct Tenants<'a> {
     pub(crate) work: DeviceScratch<'a, f64>,
     pub(crate) info: DeviceScratch<'a, i32>,
     pub(crate) open: Option<Open<'a>>,
+    /// With GDM, its tenants.
+    pub(crate) gdm: Option<GdmTenants<'a>>,
 }
 
 /// The guess's factor (the crate doc's "K from a factor"): gpu0's
