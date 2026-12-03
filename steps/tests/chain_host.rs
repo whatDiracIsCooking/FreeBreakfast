@@ -1,7 +1,8 @@
 //! The chain with no device: the whole plan budgeted dry through
 //! [`fb_steps::run`], with the SCF's row, locks and edges; the SCF refused
-//! without the ERI it reads, and its options out of range; and the run as
-//! the layer's one maker of an executor.
+//! without the ERI it reads, and its options out of range; EDIIS's state
+//! budgeted only with its option; and the run as the layer's one maker of
+//! an executor.
 
 #![allow(
     clippy::disallowed_macros,
@@ -13,7 +14,8 @@ mod common;
 use std::path::Path;
 
 use fb_core::error_handling::ErrorKind;
-use fb_core_gpu::budget::Backing;
+use fb_core_gpu::budget::{Backing, Kind};
+use fb_core_gpu::flow::Bus;
 use fb_steps::{Accelerator, MainBus, ScfTable, plan, run};
 
 /// The dry budget on two GPUs is accepted, its table has every step's row and
@@ -107,6 +109,49 @@ fn scf_options_out_of_range_are_refused() {
     let error = run(config, Backing::Dry).err().expect("refused");
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
     assert!(error.to_string().contains("accelerator"), "{error}");
+}
+
+/// EDIIS's energy half is in the SCF's scratch only with `accelerator =
+/// "ediis+cdiis"`: water's dry budget at histories of 2, 8 (the default)
+/// and 16 (the ceiling) declares gpu0's device scratch larger than the
+/// default loop's by the half's five tenants, the `cap` densities of `n²`,
+/// the `cap` energies, the `cap × cap` traces, the `cap` coefficients and
+/// the model energy, each at its layout's 64-byte boundary: the region
+/// rounds the whole layout up to 256 bytes, so the two regions differ by
+/// that half to within 256 bytes either way, and the pinned scratch is the
+/// same.
+#[test]
+fn the_ediis_state_is_budgeted_only_with_the_option() {
+    let scratch = |accelerator, cap| {
+        let mut config = common::chain("h2o.xyz");
+        let scf = config.scf.as_mut().unwrap();
+        (scf.accelerator, scf.diis_history) = (accelerator, cap);
+        let run = run(config, Backing::Dry).expect("the plan is accepted");
+        let n = run.plan.bus().shared().dims.n_ao;
+        let regions = run.plan.bus().ledger().regions();
+        let bytes = |kind| -> u64 {
+            (regions.iter())
+                .filter(|r| r.step == "scf" && r.gpu == 0 && r.kind == kind)
+                .map(|r| r.bytes)
+                .sum()
+        };
+        (n, bytes(Kind::Device), bytes(Kind::Pinned))
+    };
+    let at_64 = |doubles: usize| (doubles * 8).next_multiple_of(64) as u64;
+    for cap in [2, 8, 16] {
+        let (n, device, pinned) = scratch(Accelerator::Cdiis, cap);
+        let (_, ediis_device, ediis_pinned) = scratch(Accelerator::EdiisCdiis, cap);
+        let half = at_64(cap * n * n) + at_64(cap) + at_64(cap * cap) + at_64(cap) + at_64(1);
+        let more = ediis_device - device;
+        assert!(
+            (half - 255..half + 256).contains(&more),
+            "a history of {cap}: {more} bytes more, the half's {half}"
+        );
+        assert_eq!(
+            ediis_pinned, pinned,
+            "a history of {cap}: the pinned scratch"
+        );
+    }
 }
 
 /// The layer's executor is the run's: in `fb-steps`' sources and its
