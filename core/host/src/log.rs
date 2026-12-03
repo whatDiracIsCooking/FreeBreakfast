@@ -90,6 +90,8 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 pub mod check;
+#[cfg(test)]
+mod tests;
 
 thread_local! {
     /// Whether this thread holds the sinks: a panic raised while it does
@@ -142,29 +144,41 @@ impl LogLevel {
         }
     }
 
-    /// spdlog's short names, which its `%l` writes.
+    /// spdlog's short names, which its `%l` writes, by level value.
     fn name(self) -> &'static str {
-        match self {
-            Self::Trace => "trace",
-            Self::Debug => "debug",
-            Self::Info => "info",
-            Self::Warn => "warning",
-            Self::Error => "error",
-            Self::Critical => "critical",
-            Self::Off => "off",
-        }
+        [
+            "trace", "debug", "info", "warning", "error", "critical", "off",
+        ][self as usize]
     }
 
-    /// spdlog's colour sink's escape for this level.
+    /// spdlog's colour sink's escape for this level, by level value.
     fn colour(self) -> &'static str {
-        match self {
-            Self::Trace => "\x1b[37m",
-            Self::Debug => "\x1b[36m",
-            Self::Info => "\x1b[32m",
-            Self::Warn => "\x1b[33m\x1b[1m",
-            Self::Error => "\x1b[31m\x1b[1m",
-            Self::Critical => "\x1b[1m\x1b[41m",
-            Self::Off => "",
+        [
+            "\x1b[37m",
+            "\x1b[36m",
+            "\x1b[32m",
+            "\x1b[33m\x1b[1m",
+            "\x1b[31m\x1b[1m",
+            "\x1b[1m\x1b[41m",
+            "",
+        ][self as usize]
+    }
+}
+
+/// A line's level as its sink writes it: the name, wrapped in the level's
+/// escape and a reset when the sink is coloured.
+struct Tag {
+    level: LogLevel,
+    colour: bool,
+}
+
+impl fmt::Display for Tag {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = self.level.name();
+        if self.colour {
+            write!(f, "{}{name}\x1b[0m", self.level.colour())
+        } else {
+            f.write_str(name)
         }
     }
 }
@@ -207,26 +221,17 @@ impl Logger {
             file,
         } = &mut *sinks;
         // A failed write has nowhere to be reported; the line is lost.
-        let _ = if *colour {
-            writeln!(
-                stdout,
-                "[{time}] [{tid}] [{}{}\x1b[0m] [{base}:{line}] {args}",
-                level.colour(),
-                level.name()
-            )
-        } else {
-            writeln!(
-                stdout,
-                "[{time}] [{tid}] [{}] [{base}:{line}] {args}",
-                level.name()
-            )
+        let tag = Tag {
+            level,
+            colour: *colour,
         };
+        let _ = writeln!(stdout, "[{time}] [{tid}] [{tag}] [{base}:{line}] {args}");
         if let Some((_, f)) = file {
-            let _ = writeln!(
-                f,
-                "[{time}] [{tid}] [{}] [{base}:{line}] {args}",
-                level.name()
-            );
+            let tag = Tag {
+                level,
+                colour: false,
+            };
+            let _ = writeln!(f, "[{time}] [{tid}] [{tag}] [{base}:{line}] {args}");
         }
         if level >= LogLevel::Error {
             sinks.flush();

@@ -36,6 +36,8 @@ fn levels_format_counter_and_file_sink() {
     assert!(log::should_log(LogLevel::Debug));
     assert!(!log::should_log(LogLevel::Trace));
     assert!(!log::should_log(LogLevel::Off));
+    // The facade asks the backend too: `log_enabled!` agrees with it.
+    assert!(::log::log_enabled!(::log::Level::Debug));
 
     trace!("trace is filtered out");
     debug!("iteration {} residual {:.3e}", 3, 1.5e-7); // MARK debug
@@ -55,16 +57,20 @@ fn levels_format_counter_and_file_sink() {
     log::set_level(LogLevel::Off);
     critical!("off silences critical too");
     log::set_level(LogLevel::Info);
+    // Below error, a line stays buffered until the flush.
+    info!("written by the flush"); // MARK flushed
     log::flush();
 
     // The sink's warning and the counted warn!.
     assert_eq!(log::warning_count(), 2);
+    log::reset_warning_count();
+    assert_eq!(log::warning_count(), 0);
     // The failed destroy, and not the filtered error! or either critical.
     assert_eq!(log::error_count(), errors + 1);
 
     let text = std::fs::read_to_string(&path).unwrap();
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines.len(), 6, "{text}");
+    assert_eq!(lines.len(), 7, "{text}");
 
     // [YYYY-MM-DD HH:MM:SS.mmm] [tid] [level] [file:line] message
     // SAFETY: gettid takes nothing and cannot fail.
@@ -88,6 +94,7 @@ fn levels_format_counter_and_file_sink() {
             "file sink already set to",
         ),
         ("error", line_of("MARK destroy"), "destroy failed"),
+        ("info", line_of("MARK flushed"), "written by the flush"),
     ];
     for (line, (level, number, message)) in lines.iter().zip(expect) {
         let (stamp, rest) = line.split_at(25);

@@ -105,7 +105,10 @@ fn malformed_json_is_io_error() {
 
 /// `IoBasis.WrongContentIsInvalidConfig`, its ten documents, then the
 /// three the module doc adds: a negative momentum (an abort in the C++), and
-/// a leading `+` on an exponent and on an element key.
+/// a leading `+` on an exponent and on an element key. Then each shape the
+/// reader would otherwise take for an empty set or shell: an element or its
+/// `electron_shells` of the wrong JSON type, a shell's fields not arrays, an
+/// empty momentum, exponent or coefficient list, and a column not an array.
 #[test]
 fn wrong_content_is_invalid_config() {
     let shell = |body: &str| format!(r#"{{"elements": {{"1": {{"electron_shells": [{body}]}}}}}}"#);
@@ -128,6 +131,13 @@ fn wrong_content_is_invalid_config() {
         shell(r#"{"angular_momentum": [-1], "exponents": ["1.0"], "coefficients": [["1.0"]]}"#),
         shell(r#"{"angular_momentum": [0], "exponents": ["+1.0"], "coefficients": [["1.0"]]}"#),
         r#"{"elements": {"+1": {"electron_shells": []}}}"#.to_owned(),
+        r#"{"elements": {"1": []}}"#.to_owned(),
+        r#"{"elements": {"1": {"electron_shells": {}}}}"#.to_owned(),
+        shell(r#"{"angular_momentum": 0, "exponents": ["1.0"], "coefficients": [["1.0"]]}"#),
+        shell(r#"{"angular_momentum": [], "exponents": ["1.0"], "coefficients": [["1.0"]]}"#),
+        shell(r#"{"angular_momentum": [0], "exponents": [], "coefficients": [[]]}"#),
+        shell(r#"{"angular_momentum": [0], "exponents": ["1.0"], "coefficients": []}"#),
+        shell(r#"{"angular_momentum": [0], "exponents": ["1.0"], "coefficients": ["1.0"]}"#),
     ];
     for text in &bad {
         let error = parse_basis(text).unwrap_err();
