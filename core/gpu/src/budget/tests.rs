@@ -901,6 +901,32 @@ fn a_claim_in_unequal_units_is_granted_its_leading_units_and_their_home() {
     }
 }
 
+/// A claim of no unequal units ([`Budget::remainder_steps`] given an
+/// empty list) claims nothing: the final node grants nothing and divides
+/// by no zero unit, the step gives back as one with no claim, and
+/// another step may still claim the gpu (#2445).
+#[test]
+fn an_empty_claim_in_unequal_units_is_no_claim() {
+    let ledger = Ledger::new(
+        Caps {
+            device: vec![cap(ROOMY)],
+            host: cap(ROOMY),
+        },
+        Backing::Dry,
+        vec![0],
+        false,
+    );
+    let a = ledger.budget("a");
+    a.remainder_steps(0, &[]);
+    let _ = a.heap::<u8>(100);
+    a.give_back(100);
+    ledger.budget("b").remainder(0, 8, 1);
+    ledger.finish(&["a", "b"], &[vec![], vec![]]).unwrap();
+    assert_eq!(ledger.given_back("a"), 100, "a gives back as with no claim");
+    assert_eq!(ledger.remainder(0), 8, "b's claim");
+    assert!(ledger.lease("a").remainder::<u8>(0).is_none());
+}
+
 /// A span's length is its tenant's elements, never its bytes, and a
 /// buffer's, through the slice trait every copy takes, its own elements.
 /// Catches a span or a slice that reports its bytes, or calls an empty

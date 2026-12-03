@@ -429,7 +429,9 @@ shell row blocks, each the bytes it grows its batch's rectangles by, so
 the grant may end inside a batch, which the claimant cuts there) is granted its leading units in
 order, as many as the cap holds, and states for each what it is home to
 on the step's heap: rows past a slab's placed rows, or bytes given back,
-where an equal unit is one row and its own bytes.
+where an equal unit is one row and its own bytes. An empty list of
+unequal units claims nothing, so a GPU with no rows of the claimant's is
+left unclaimed.
 
 - **It is exact at plan time.** The grant is a function of the cap used
   and the other charges, so it is the same under any budget order, and a
