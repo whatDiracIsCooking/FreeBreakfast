@@ -21,14 +21,21 @@ A module that imports block2 at load, itself or through a sibling, takes
 about 25 s to import (MKL's start), so its case is marked `slow`: the
 nightly's, off the gates' five-minute budget (docs/testing.md, "Slow
 cases"). Every other case imports in about a second and stays fast.
+
+A module that imports FelizJueves at load, itself or through a sibling,
+needs the Python FelizJueves itself requires (its PEP 695 generics are a
+SyntaxError before 3.12), read from deps/FelizJueves/pyproject.toml's
+`requires-python`; under an older one its case skips, saying so.
 """
 
 from __future__ import annotations
 
 import ast
 import importlib.util
+import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -69,10 +76,10 @@ def load_imports(path: Path) -> set[str]:
     return names
 
 
-def slow_modules() -> set[Path]:
-    """The modules that reach a SLOW_PACKAGES import at load, directly or
-    through a module of the tree (by bare stem, its own directory's first,
-    or by `tools.` dotted path)."""
+def reaching(packages: set[str]) -> set[Path]:
+    """The modules that reach an import of one of `packages` at load,
+    directly or through a module of the tree (by bare stem, its own
+    directory's first, or by `tools.` dotted path)."""
     by_stem: dict[str, list[Path]] = {}
     for path in MODULES:
         by_stem.setdefault(path.stem, []).append(path)
@@ -84,9 +91,7 @@ def slow_modules() -> set[Path]:
 
     edges = {path: load_imports(path) for path in MODULES}
     slow = {
-        p
-        for p, names in edges.items()
-        if {n.split(".")[0] for n in names} & SLOW_PACKAGES
+        p for p, names in edges.items() if {n.split(".")[0] for n in names} & packages
     }
     grew = True
     while grew:
@@ -100,7 +105,17 @@ def slow_modules() -> set[Path]:
     return slow
 
 
-SLOW = slow_modules()
+SLOW = reaching(SLOW_PACKAGES)
+
+# The modules that load FelizJueves, and the oldest Python it supports, from
+# its own `requires-python` (a `>=X.Y` bound).
+FELIZJUEVES = reaching({"felizjueves"})
+FJ_REQUIRES = tomllib.loads((ROOT / "deps/FelizJueves/pyproject.toml").read_text())[
+    "project"
+]["requires-python"]
+_bound = re.fullmatch(r"\s*>=\s*(\d+)\.(\d+)(?:\.\d+)?\s*", FJ_REQUIRES)
+assert _bound, f"deps/FelizJueves requires-python {FJ_REQUIRES!r} is not >=X.Y"
+FJ_PYTHON = (int(_bound[1]), int(_bound[2]))
 
 # Whether the `tools` group is installed: PySCF is its marker.
 TOOLS_GROUP = importlib.util.find_spec("pyscf") is not None
@@ -133,6 +148,11 @@ def module_name(path: Path) -> str:
     ids=[str(p.relative_to(TOOLS)) for p in MODULES],
 )
 def test_imports(path: Path) -> None:
+    if path in FELIZJUEVES and sys.version_info[:2] < FJ_PYTHON:
+        pytest.skip(
+            f"imports FelizJueves, which requires Python {FJ_REQUIRES}; "
+            f"this is {sys.version_info.major}.{sys.version_info.minor}"
+        )
     result = subprocess.run(
         [
             sys.executable,
@@ -160,3 +180,5 @@ def test_found_modules() -> None:
     # misrooted glob would pass every case above by having none.
     names = {path.relative_to(TOOLS).as_posix() for path in MODULES}
     assert {"basis/bse_download.py", "emit/df_reference.py"} <= names
+    # And the walk finds what it marks: an emitter loads FelizJueves.
+    assert TOOLS / "emit/df_kernels.py" in FELIZJUEVES
