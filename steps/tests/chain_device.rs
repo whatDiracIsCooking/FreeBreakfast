@@ -51,7 +51,7 @@ fn against_the_record((xyz, recorded, pyscf): (&str, f64, f64)) {
     let run = converged(common::chain(xyz));
     let (e, iterations) = energy(&run);
     assert_eq!(
-        run.plan.output(EriStep).passes(),
+        run.plan.output(EriStep).fitted().unwrap().passes(),
         iterations,
         "{xyz}: one J/K pass per iteration"
     );
@@ -213,6 +213,7 @@ fn forced_batches_and_rings_of_one_give_waters_energy() {
     let (e0, _) = energy(&default);
     {
         let eri = default.plan.output(EriStep);
+        let eri = eri.fitted().unwrap();
         assert_eq!(eri.jk_width(), eri.n_aux(), "one aux batch by default");
     }
     drop(default);
@@ -225,6 +226,7 @@ fn forced_batches_and_rings_of_one_give_waters_energy() {
         let run = converged(config);
         let (e, iterations) = energy(&run);
         let eri = run.plan.output(EriStep);
+        let eri = eri.fitted().unwrap();
         println!(
             "ring {ring} at {at} B: {} pair batches of {} columns, aux batches of {} of {}; \
              E in {iterations} iterations, |E - default| = {:.1e}",
@@ -267,7 +269,7 @@ fn several_gpus_give_benzenes_energy_on_one() {
             println!(
                 "devices {devices:?}, mem_per_gpu {mem_per_gpu:?}, {threads} workers: E in \
                  {iterations} iterations, {} pair batches, |E - one GPU| = {:.1e}",
-                run.plan.output(EriStep).batches(),
+                run.plan.output(EriStep).fitted().unwrap().batches(),
                 (e - one).abs()
             );
             assert!(
@@ -443,6 +445,7 @@ fn a_replay_gives_waters_energy_and_allocates_nothing() {
     let allocations = run.plan.bus().ledger().allocations();
     {
         let eri = run.plan.output(EriStep);
+        let eri = eri.fitted().unwrap();
         assert_eq!(eri.resident_rows(), [eri.n_aux()], "every row resident");
         assert!(
             run.plan.bus().ledger().given_back("eri") == 0 && eri.b().is_none(),
@@ -451,7 +454,7 @@ fn a_replay_gives_waters_energy_and_allocates_nothing() {
     }
     run.replay().expect("the replay runs");
     assert!(
-        run.plan.output(EriStep).b().is_none(),
+        run.plan.output(EriStep).fitted().unwrap().b().is_none(),
         "and again after the replay's build"
     );
     let (again, n_again) = energy(&run);
@@ -468,7 +471,7 @@ fn a_replay_gives_waters_energy_and_allocates_nothing() {
     );
     assert_eq!(run.plan.bus().ledger().allocations(), allocations);
     assert_eq!(
-        run.plan.output(EriStep).passes(),
+        run.plan.output(EriStep).fitted().unwrap().passes(),
         n_again,
         "the replay's J/K passes, one per iteration"
     );
@@ -486,6 +489,7 @@ fn waters_b_matches_pyscf() {
     let run = run(config, Backing::Real).unwrap();
     let shared = run.plan.bus().shared();
     let eri = run.plan.output(EriStep);
+    let eri = eri.fitted().unwrap();
     let (n_aux, n_col) = (eri.n_aux(), eri.n_col());
     let reference = fb_io::npy::read_npy(&common::data("b_h2o_cc-pvdz_cc-pvdz-jkfit.npy")).unwrap();
     assert_eq!(
@@ -550,7 +554,7 @@ fn mixed_against_fp64(xyz: &str, bar: f64) -> (usize, usize) {
     let fp32_alone = plain.plan.output(ScfStep).fp32_iterations();
     assert_eq!(fp32_alone, 0, "{xyz}: no fp32 turn without the key");
     assert_eq!(
-        plain.plan.output(EriStep).passes(),
+        plain.plan.output(EriStep).fitted().unwrap().passes(),
         n64,
         "{xyz}: one pass a turn"
     );

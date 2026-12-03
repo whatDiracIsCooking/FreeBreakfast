@@ -330,8 +330,8 @@ fn accd_is_generated_from_a_path_read_basis_and_never_read_as_a_path() {
     .unwrap();
     let config = fb_steps::Config::read(&path).unwrap();
     assert_eq!(
-        config.eri.as_ref().unwrap().aux_basis,
-        "acCD",
+        config.eri.as_ref().unwrap().aux_basis.as_deref(),
+        Some("acCD"),
         "passed on, not joined"
     );
     let bus = MainBus::setup(config, Backing::Dry).expect("acCD is generated");

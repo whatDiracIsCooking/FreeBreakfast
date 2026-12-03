@@ -22,7 +22,7 @@ use fb_core::error_handling::{Error, Result};
 use fb_core::log::LogLevel;
 use fb_core_gpu::budget::{Backing, Budget, Caps, Ledger};
 use fb_core_gpu::flow::{Bus, Locks, Slot};
-use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals::df_eri::EriDims;
 use fb_integrals_host::pool::HostPool;
 use fb_stamps::accd::{CONTRACTION_THRESHOLD, PRIMITIVE_CANDIDATE_THRESHOLD, contracted_shells};
 use serde::Deserialize;
@@ -523,7 +523,21 @@ const OPTIONAL_TABLES: [OptionalTable; 15] = [
         span: |s| s.metric.as_ref().map(toml::Spanned::span),
         at: |_| None,
         absent: Absent::Allowed,
-        check: |_, _| Ok(()),
+        // The conventional mode's `metric` holds nothing: no file to load
+        // or write.
+        check: |c, _| match (&c.eri, &c.metric) {
+            (Some(eri), Some(metric))
+                if eri.mode == EriMode::Conventional
+                    && (metric.load || metric.write == Some(true)) =>
+            {
+                Err(Error::config(format!(
+                    "{}: [metric] load or write beside [eri] mode = \"conventional\", whose \
+                     metric holds nothing",
+                    eri.at
+                )))
+            }
+            _ => Ok(()),
+        },
     },
     OptionalTable {
         name: "one_electron_gradient",
@@ -770,6 +784,10 @@ fn accd(orbital: &BasisStamp, molecule: &Molecule) -> BasisStamp {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EriTable {
+    /// Which two-electron integrals the `eri` step builds
+    /// (`docs/conventional_eri.md`, "Config"): absent, [`EriMode::Df`].
+    #[serde(default)]
+    pub mode: EriMode,
     /// The aux basis: `"acCD"`, that spelling alone, generated from the
     /// orbital basis in hand, compiled in or read from a path, for each
     /// element of the molecule; else a compiled-in name
@@ -780,8 +798,10 @@ pub struct EriTable {
     /// that set, shell for shell; each element's shells and functions are
     /// logged at `info`, and its l capped at
     /// [`fb_stamps::accd::MAX_L`], each element the cap binds on logged too.
-    /// A file named `acCD` is reached as `./acCD`.
-    pub aux_basis: String,
+    /// A file named `acCD` is reached as `./acCD`. Required by
+    /// [`EriMode::Df`], which has no default for it, and refused beside
+    /// [`EriMode::Conventional`], which fits nothing.
+    pub aux_basis: Option<String>,
     /// Each GPU's ERI buffer and resident rows of B, bytes: the step limit
     /// the pair and aux batch widths are chosen within, and what it leaves
     /// beside them keeps that many rows of the GPU's share of B on it, up
@@ -833,13 +853,46 @@ pub struct EriTable {
 }
 
 impl EriTable {
-    /// Refuse a ring of neither 1 nor 2, a threshold that is not a finite
-    /// number at least 0, and a `mem_per_gpu`, or unset its default, under
-    /// [`EriStep::least_mem_per_gpu`] at `dims`.
+    /// Refuse an `aux_basis` beside [`EriMode::Conventional`] and none
+    /// beside [`EriMode::Df`]; a ring of neither 1 nor 2, a threshold that
+    /// is not a finite number at least 0; in the density-fitted mode a
+    /// `mem_per_gpu`, or unset its default, under
+    /// [`EriStep::least_mem_per_gpu`] at `dims` (the conventional manager
+    /// refuses its own least when the budget makes it); and in the
+    /// conventional mode the keys it does not keep yet, `fp32_copy`,
+    /// `load` and `write`.
     ///
     /// [`EriStep::least_mem_per_gpu`]: crate::EriStep::least_mem_per_gpu
     fn check(&self, dims: &Dims) -> Result<()> {
         let at = &self.at;
+        match (self.mode, &self.aux_basis) {
+            (EriMode::Conventional, Some(aux)) => {
+                return Err(Error::config(format!(
+                    "{at}: [eri] aux_basis = \"{aux}\" beside mode = \"conventional\", which \
+                     fits nothing"
+                )));
+            }
+            (EriMode::Df, None) => {
+                return Err(Error::config(format!(
+                    "{at}: [eri] has no aux_basis, which the density-fitted mode needs and has \
+                     no default for"
+                )));
+            }
+            _ => {}
+        }
+        if self.mode == EriMode::Conventional {
+            let unkept = [
+                ("fp32_copy", self.fp32_copy),
+                ("load", self.load),
+                ("write", self.write == Some(true)),
+            ];
+            if let Some((key, _)) = unkept.iter().find(|(_, set)| *set) {
+                return Err(Error::unsupported(format!(
+                    "{at}: [eri] {key} = true beside mode = \"conventional\", which keeps no \
+                     {key} yet"
+                )));
+            }
+        }
         let depth = self.ring;
         if !(1..=2).contains(&depth) {
             return Err(Error::config(format!(
@@ -855,7 +908,7 @@ impl EriTable {
         }
         let limit = self.mem_per_gpu.unwrap_or(crate::DEFAULT_MEM_PER_GPU);
         let needs = crate::EriStep::least_mem_per_gpu(dims, depth);
-        if needs > limit {
+        if self.mode == EriMode::Df && needs > limit {
             return Err(Error::config(format!(
                 "{at}: [eri] mem_per_gpu = {limit} holds no batch: the ring at a width of one \
                  pair and a J/K pass at one aux row need {needs} bytes"
@@ -863,6 +916,23 @@ impl EriTable {
         }
         Ok(())
     }
+}
+
+/// `[eri] mode`: which two-electron integrals the `eri` step builds, and
+/// so which manager the SCF's J/K passes go through
+/// ([`Eri`](crate::Eri)).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EriMode {
+    /// `"df"`: the density-fitted B over `[eri] aux_basis`
+    /// ([`EriManager`](crate::EriManager)).
+    #[default]
+    Df,
+    /// `"conventional"`: the full four-index ERI, stored once as its slabs
+    /// over AO pairs ([`ConventionalManager`](crate::ConventionalManager)),
+    /// with no aux basis and no fitted derivatives: the gradient and the
+    /// Hessian refuse it at planning.
+    Conventional,
 }
 
 /// `[eri] ring`'s default.
@@ -1343,6 +1413,12 @@ impl Config {
         Config::parse_in(text, dir, "config")
     }
 
+    /// Whether `[eri]` asks for the conventional ERI
+    /// ([`EriMode::Conventional`]).
+    pub(crate) fn conventional(&self) -> bool {
+        (self.eri.as_ref()).is_some_and(|e| e.mode == EriMode::Conventional)
+    }
+
     /// Whether the step named `step` (its `NAME`) loads its files: its
     /// table's `load`, false when the table is absent or the step has
     /// none (`docs/step_files.md`, "Config").
@@ -1440,12 +1516,11 @@ impl Config {
         if !fb_io::basis::is_builtin_basis(&config.basis.name) {
             join(&mut config.basis.name);
         }
-        if let Some(eri) = config
-            .eri
-            .as_mut()
-            .filter(|e| e.aux_basis != ACCD && !fb_io::basis::is_builtin_aux_basis(&e.aux_basis))
+        if let Some(aux) = (config.eri.as_mut())
+            .and_then(|e| e.aux_basis.as_mut())
+            .filter(|aux| *aux != ACCD && !fb_io::basis::is_builtin_aux_basis(aux))
         {
-            join(&mut eri.aux_basis);
+            join(aux);
         }
         for table in &OPTIONAL_TABLES {
             if let (Some(span), Some(at)) = ((table.span)(&spans), (table.at)(&mut config)) {
@@ -1621,7 +1696,7 @@ pub struct MainBus {
     pub(crate) overlap: Slot<OverlapOutput>,
     pub(crate) core_hamiltonian: Slot<CoreHamiltonianOutput>,
     pub(crate) metric: Slot<MetricOutput>,
-    pub(crate) eri: Slot<EriManager>,
+    pub(crate) eri: Slot<crate::steps::eri::Eri>,
     /// The ERI's tests' reader of the manager.
     #[cfg(test)]
     pub(crate) probe: Slot<crate::steps::eri::tests::ProbeOutput>,
@@ -1680,16 +1755,21 @@ impl MainBus {
         let occupations = spin.occupations(molecule.electron_count())?;
         let orbital = fb_io::basis::resolve_basis(&config.basis.name)?;
         let basis = orbital.primitive_normalized().place(&molecule)?;
-        let aux = match &config.eri {
-            Some(eri) => {
-                let stamp = if eri.aux_basis == ACCD {
+        // The density-fitted mode's alone; `[eri]`'s check refuses an
+        // aux basis beside the conventional mode, and none beside this one.
+        let aux = match config.eri.as_ref().filter(|e| e.mode == EriMode::Df) {
+            Some(EriTable {
+                aux_basis: Some(aux),
+                ..
+            }) => {
+                let stamp = if aux == ACCD {
                     accd(&orbital, &molecule)
                 } else {
-                    fb_io::basis::resolve_aux_basis(&eri.aux_basis)?
+                    fb_io::basis::resolve_aux_basis(aux)?
                 };
                 Some(stamp.primitive_normalized().place(&molecule)?)
             }
-            None => None,
+            _ => None,
         };
         let dims = Dims::count(&basis, aux.as_ref(), occupations);
         for table in &OPTIONAL_TABLES {

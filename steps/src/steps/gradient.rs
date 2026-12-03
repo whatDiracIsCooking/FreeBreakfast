@@ -307,6 +307,7 @@ impl Step<MainBus> for DfGradientStep {
         }
         let scf = view.read(ScfStep);
         let manager = view.read(EriStep);
+        let manager = manager.fitted()?;
         manager.gradient(
             &dims.eri,
             (&shared.basis, aux),

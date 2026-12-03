@@ -265,6 +265,7 @@ impl Step<MainBus> for DfHessianStep {
         let scf = view.read(ScfStep);
         let pass = view.read(DfGradientStep);
         let manager = view.read(EriStep);
+        let manager = manager.fitted()?;
         let (_, _, m1) = df_hessian_layout(shared, GPU0);
         let [m1, h_m1] = m1.ok_or_else(|| Error::config("df_hessian's M¹ is gpu0's"))?;
         let mut m1 = scratch.device(GPU0, m1);

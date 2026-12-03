@@ -1,5 +1,7 @@
-//! The RHF loop over the fitted integrals, ROHF at a multiplicity above
-//! 1, with Pulay DIIS on the Fock matrix: an all-GPU step through [`EriManager::build_jk`], its
+//! The RHF loop over the `eri` step's integrals, fitted or conventional
+//! (`[eri] mode`), ROHF at a multiplicity above 1, with Pulay DIIS on the
+//! Fock matrix: an all-GPU step through [`Eri::build_jk`], the same call in
+//! either mode ([`EriManager::build_jk`]), its
 //! eigensolve and everything else on gpu0's stream, under the manager's
 //! lock and every GPU's (`docs/programming_model.md`, "The MainBus and its
 //! steps", "The EriManager").
@@ -98,6 +100,7 @@
 //! `n_alpha` or `n_beta` is not the config's, so a dry budget does too.
 //!
 //! [`EriManager::build_jk`]: crate::EriManager::build_jk
+//! [`Eri::build_jk`]: crate::Eri::build_jk
 
 use std::time::{Duration, Instant};
 
@@ -106,7 +109,7 @@ use fb_core_gpu::budget::DeviceScratch;
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{GpuResources, Pending, part, part_mut, sync_meter};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
-use fb_integrals::df_eri::{Density, EriManager, JkSum, PassTimes};
+use fb_integrals::df_eri::{Density, JkSum, PassTimes};
 use fb_recipes_sys::FB_DIIS_SOLVE_MAX_DIM;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -114,7 +117,7 @@ use serde_json::{Value, json};
 use crate::bus::{Dims, MainBus, ScfTable, Shared};
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::diis::{Diis, DiisRing, DiisTurn};
-use crate::steps::eri::EriStep;
+use crate::steps::eri::{Eri, EriStep};
 use crate::steps::guess::GuessStep;
 use crate::steps::orthogonalizer::OrthogonalizerStep;
 use crate::steps::overlap::OverlapStep;
@@ -1347,7 +1350,7 @@ fn first_spin_densities(
 /// # Errors
 /// The manager's failure.
 fn jk_pass(
-    eri: &EriManager,
+    eri: &Eri,
     shared: &Shared,
     held: &mut Held<'_>,
     lp: &mut Loop<'_>,

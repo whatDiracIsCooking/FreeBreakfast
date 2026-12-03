@@ -40,7 +40,7 @@ fn energy(threshold: Option<f64>) -> (f64, usize) {
     let run = converged(config);
     (
         run.plan.output(ScfStep).energy(),
-        run.plan.output(EriStep).dropped_pairs(),
+        run.plan.output(EriStep).fitted().unwrap().dropped_pairs(),
     )
 }
 

@@ -45,6 +45,7 @@ fn each_read_of_several_copies_is_one_host_wait() {
         let (after, _) = sync_meter();
         let scf = one.plan.output(ScfStep);
         let eri = one.plan.output(EriStep);
+        let eri = eri.fitted().unwrap();
         assert!(scf.converged());
         let w = eri.jk_width();
         let resident = eri.resident_rows()[0];
@@ -85,6 +86,7 @@ fn each_read_of_several_copies_is_one_host_wait() {
         let (after, _) = sync_meter();
         let scf = two.plan.output(ScfStep);
         let eri = two.plan.output(EriStep);
+        let eri = eri.fitted().unwrap();
         assert!(scf.converged());
         // The longer share is the first, `n_aux / 2` rounded up.
         assert!(

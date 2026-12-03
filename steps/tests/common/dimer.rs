@@ -136,6 +136,7 @@ pub fn at_defaults(schwarz: Option<f64>, tight: bool, hessian: bool) -> AtDefaul
     let total = run.plan.output(GradientStep).total().to_vec();
     assert!(total.iter().all(|g| g.is_finite()), "{total:?}");
     let eri = run.plan.output(EriStep);
+    let eri = eri.fitted().unwrap();
     let shared = run.plan.bus().shared();
     let dims = EriDims::count(&shared.basis, shared.aux.as_ref());
     let mut columns = vec![(0, 0, 0.0); eri.n_col()];
