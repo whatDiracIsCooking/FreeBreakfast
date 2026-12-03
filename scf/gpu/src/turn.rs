@@ -93,52 +93,42 @@ impl Tenants<'_> {
         )
     }
 
-    /// The turn after its J/K pass, on gpu0's stream: F and its energy,
-    /// the residual and its norm, the DIIS step, and the Roothaan step on
-    /// the extrapolation, which leaves the next C and D. With `[scf]
-    /// stage_sync` each stage ends in a sync of gpu0's stream and is
-    /// timed.
-    pub(crate) fn turn(&mut self, gpu: &mut GpuResources, t: &Turn) -> Result<TurnTimes> {
+    /// F and its energy after the J/K pass, on gpu0's stream: a closed
+    /// shell's `F = H + (J − K/2)`, the pass's one sum in J's tenant, and
+    /// `tr(D (H + F))/2`; an open shell's spin Fock matrices, their energy
+    /// and the Roothaan matrix, its scratch the pass's J and K and what the
+    /// residual overwrites after it. Then the residual
+    /// `e = Xᵀ (F D S − S D F) X` and `‖e‖²`: the turn's first stage, a
+    /// GDM turn's too.
+    pub(crate) fn fock(&mut self, gpu: &mut GpuResources, n: usize, pass: Pass) -> Status {
         let Tenants {
             s,
             h,
             x,
-            c,
-            epsilon,
             d,
             j,
             k,
             f,
-            f_star,
             f_ortho,
             error,
             t1,
             t2,
             scalars,
-            diis,
-            work,
-            info,
             open,
             ..
         } = self;
-        let (s, h, x) = (*s, *h, *x);
-        let (c, epsilon, d) = (&mut **c, &mut **epsilon, &mut **d);
-        let n = t.n;
+        let (s, h, x, d) = (*s, *h, *x, &**d);
         // In range: the layout refused an n² past i32.
         let (ni, n2) = (n as i32, n * n);
         let n2i = n2 as i32;
-        let mut clock = t.since;
         if let Some(o) = open.as_mut() {
-            // Fa, Fb and their energy, then the Roothaan matrix, its
-            // scratch the pass's J and K and what the residual
-            // overwrites after it.
             spin_fock(
                 gpu,
                 n,
-                t.pass,
+                pass,
                 h,
                 (&*j, &*k),
-                &*d,
+                d,
                 o,
                 &mut part_mut(scalars, 0, 1),
             )?;
@@ -170,13 +160,13 @@ impl Tenants<'_> {
                 0.5,
                 &*t1,
                 n2i,
-                &*d,
+                d,
                 0.0,
                 &mut part_mut(scalars, 0, 1),
             )?;
         }
         // e = Xᵀ (F D S - S D F) X: with M = F D S, M - Mᵀ.
-        gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, &*f, ni, &*d, ni, 0.0, t1, ni)?;
+        gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, &*f, ni, d, ni, 0.0, t1, ni)?;
         gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, &*t1, ni, s, ni, 0.0, t2, ni)?;
         gpu.geam(OP_N, OP_T, ni, ni, 1.0, &*t2, ni, -1.0, &*t2, ni, t1, ni)?;
         gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, &*t1, ni, x, ni, 0.0, t2, ni)?;
@@ -191,8 +181,38 @@ impl Tenants<'_> {
             &*error,
             0.0,
             &mut part_mut(scalars, 1, 1),
-        )?;
+        )
+    }
+
+    /// The turn after its J/K pass, on gpu0's stream: F and its energy,
+    /// the residual and its norm ([`Self::fock`]), the DIIS step, and the
+    /// Roothaan step on the extrapolation, which leaves the next C and D.
+    /// With `[scf] stage_sync` each stage ends in a sync of gpu0's stream
+    /// and is timed.
+    pub(crate) fn turn(&mut self, gpu: &mut GpuResources, t: &Turn) -> Result<TurnTimes> {
+        let n = t.n;
+        let mut clock = t.since;
+        self.fock(gpu, n, t.pass)?;
         let fock = stage_end(gpu, &mut clock)?;
+        let Tenants {
+            x,
+            c,
+            epsilon,
+            d,
+            f,
+            f_star,
+            f_ortho,
+            error,
+            t1,
+            scalars,
+            diis,
+            work,
+            info,
+            open,
+            ..
+        } = self;
+        let x = *x;
+        let (c, epsilon, d) = (&mut **c, &mut **epsilon, &mut **d);
 
         // The DIIS step: F* from F and the residual.
         let energy = part(scalars, 0, 1);
