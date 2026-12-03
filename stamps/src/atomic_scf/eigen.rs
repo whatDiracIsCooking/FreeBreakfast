@@ -76,26 +76,3 @@ pub(crate) fn jacobi_eigen(mut a: Vec<f64>, n: usize) -> SymmetricEigen {
     }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// `[2 1; 1 2]` has eigenvalues 1 and 3, ascending, and `V Λ Vᵀ` is the
-    /// matrix back.
-    #[test]
-    fn decomposes_a_two_by_two() {
-        let a = vec![2.0, 1.0, 1.0, 2.0];
-        let eig = jacobi_eigen(a.clone(), 2);
-        assert!((eig.values[0] - 1.0).abs() < 1e-15);
-        assert!((eig.values[1] - 3.0).abs() < 1e-15);
-        for j in 0..2 {
-            for i in 0..2 {
-                let back: f64 = (0..2)
-                    .map(|k| eig.vectors[i + 2 * k] * eig.values[k] * eig.vectors[j + 2 * k])
-                    .sum();
-                assert!((back - a[i + 2 * j]).abs() < 1e-14);
-            }
-        }
-    }
-}

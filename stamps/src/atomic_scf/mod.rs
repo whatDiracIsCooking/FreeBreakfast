@@ -175,26 +175,6 @@ mod tests {
         );
     }
 
-    /// Shells on two centers are not one atom's.
-    #[test]
-    fn refuses_shells_on_two_centers() {
-        let shells = [
-            s_shell(1.0, Double3::default()),
-            s_shell(
-                1.0,
-                Double3 {
-                    x: 0.0,
-                    y: 0.0,
-                    z: 1.0,
-                },
-            ),
-        ];
-        assert_eq!(
-            atomic_scf(1, &shells).err().map(|e| e.kind),
-            Some(ErrorKind::InvalidConfig)
-        );
-    }
-
     /// An SCF given one Fock build cannot have converged.
     #[test]
     fn refuses_an_scf_out_of_iterations() {

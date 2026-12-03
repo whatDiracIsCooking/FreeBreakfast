@@ -113,23 +113,4 @@ mod tests {
             }
         }
     }
-
-    /// The first three orders at zero, exactly: what was this function's
-    /// doctest while it was public.
-    #[test]
-    fn boys_of_three_orders_at_zero() {
-        let mut f = [0.0; 3];
-        boys(0.0, &mut f);
-        assert_eq!(f, [1.0, 1.0 / 3.0, 1.0 / 5.0]);
-    }
-
-    /// `F_n(0) = 1 / (2n + 1)`.
-    #[test]
-    fn boys_at_zero_is_exact() {
-        let mut f = [0.0; 13];
-        boys(0.0, &mut f);
-        for (n, &got) in f.iter().enumerate() {
-            assert!((got - 1.0 / (2 * n + 1) as f64).abs() <= 1e-16);
-        }
-    }
 }

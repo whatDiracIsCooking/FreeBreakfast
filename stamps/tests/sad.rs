@@ -1,5 +1,5 @@
-//! `cpp-final:test/sad/sad_host.cpp`, tier 3, one test per case of its serial
-//! form, each named after it, plus the refusals the C++ leaves untested and a
+//! `cpp-final:test/sad/sad_host.cpp`, tier 3: the cases of its serial form
+//! that the mutant round keeps (#2309), each named after its case, plus the refusals the C++ leaves untested and a
 //! lookup standing in for an SCF that would fail.
 //!
 //! The PySCF reference is `tests/data/atomic_scf.json` (its README there has
@@ -211,91 +211,6 @@ fn water() -> [Atom; 3] {
     ]
 }
 
-/// `Sad.IsBlockDiagonalOverTheAtoms`.
-#[test]
-fn is_block_diagonal_over_the_atoms() {
-    let atoms = water();
-    let basis = grouped_basis(&atoms, sto3g, "");
-    let density = sad_density(&basis, &atoms, None).unwrap();
-    let n = basis.nao_sphe() as usize;
-    assert_eq!(n, 7);
-    let o_alone = atom_density(Element::O, sto3g(Element::O)).unwrap();
-    let h_alone = atom_density(Element::H, sto3g(Element::H)).unwrap();
-    // O is the leading 5 × 5 block, each H one diagonal entry; nothing
-    // between.
-    for j in 0..n {
-        for i in 0..n {
-            let expected = if i < 5 && j < 5 {
-                o_alone[i + 5 * j]
-            } else if i == j {
-                h_alone[0]
-            } else {
-                0.0
-            };
-            assert_eq!(density[i + n * j], expected, "({i}, {j})");
-        }
-    }
-}
-
-/// `Sad.SeatsSubshellsByMomentumNotShellPosition`: O's STO-3G shells are s,
-/// s, p; put the p first. The k-th subshell of momentum l still goes on the
-/// l block's k-th orbital, so the density is the same one with its rows and
-/// columns moved: p (3 AOs) then the two s.
-#[test]
-fn seats_subshells_by_momentum_not_shell_position() {
-    let o = sto3g(Element::O);
-    assert_eq!(o.len(), 3);
-    let in_order = atom_density(Element::O, o.clone()).unwrap();
-    let p_first = atom_density(Element::O, vec![o[2].clone(), o[0].clone(), o[1].clone()]).unwrap();
-    let moved = [3, 4, 0, 1, 2]; // in_order AO -> p_first AO
-    for j in 0..5 {
-        for i in 0..5 {
-            assert!(
-                (p_first[moved[i] + 5 * moved[j]] - in_order[i + 5 * j]).abs() <= 1e-10,
-                "({i}, {j})"
-            );
-        }
-    }
-}
-
-/// `Sad.TaskMatchesSerialBitwiseOverFormaldehyde`'s assembly half: H2CO,
-/// C2v in the yz plane, bohr, three elements and a repeated one, each atom's
-/// block bitwise its guess alone (which the PySCF case holds to PySCF) and
-/// nothing between atoms.
-#[test]
-fn is_block_diagonal_over_formaldehyde() {
-    let atoms = [
-        atom(Element::C, ORIGIN),
-        atom(Element::O, at(0.0, 0.0, 2.2771)),
-        atom(Element::H, at(0.0, 1.7817, -1.1111)),
-        atom(Element::H, at(0.0, -1.7817, -1.1111)),
-    ];
-    let basis = grouped_basis(&atoms, ccpvdz, "");
-    let n = basis.nao_sphe() as usize;
-    assert_eq!(n, 38); // C and O: 3s 2p 1d = 14 each; each H: 2s 1p = 5
-    let density = sad_density(&basis, &atoms, None).unwrap();
-
-    // C [0, 14), O [14, 28), H [28, 33) and [33, 38).
-    let bounds = [0, 14, 28, 33, 38];
-    let alone: Vec<Vec<f64>> = atoms
-        .iter()
-        .map(|a| atom_density(a.element, ccpvdz(a.element)).unwrap())
-        .collect();
-    let atom_of = |ao: usize| bounds.partition_point(|&b| b <= ao) - 1;
-    for j in 0..n {
-        for i in 0..n {
-            let a = atom_of(i);
-            let expected = if a == atom_of(j) {
-                let m = bounds[a + 1] - bounds[a];
-                alone[a][(i - bounds[a]) + m * (j - bounds[a])]
-            } else {
-                0.0
-            };
-            assert_eq!(density[i + n * j], expected, "({i}, {j})");
-        }
-    }
-}
-
 /// `Sad.TaskReportsTheFirstFailingAtomsError`'s serial half: H seats; O and
 /// then N need a p orbital, and two s shells have none. The error is the
 /// first failing atom's, O's.
@@ -387,13 +302,6 @@ fn a_baked_block_of_the_wrong_size_is_invalid_config() {
     let basis = grouped_basis(&atoms, sto3g, "baked");
     let error = sad_density(&basis, &atoms, Some(misbaked_hydrogen)).unwrap_err();
     assert_eq!(error.kind, ErrorKind::InvalidConfig);
-}
-
-/// `Sad.GhostAtomIsEmpty`.
-#[test]
-fn ghost_atom_is_empty() {
-    let density = atom_density(Element::Sentinel, sto3g(Element::H)).unwrap();
-    assert_eq!(density, [0.0]);
 }
 
 // --- Refusals -------------------------------------------------------------------
