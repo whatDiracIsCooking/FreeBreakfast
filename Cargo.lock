@@ -346,6 +346,7 @@ dependencies = [
 name = "fb-io"
 version = "0.1.0"
 dependencies = [
+ "contracts",
  "fb-basis",
  "fb-core",
  "serde_json",

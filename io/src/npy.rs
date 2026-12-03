@@ -60,6 +60,7 @@
 use std::io::{Read, Write};
 use std::path::Path;
 
+use contracts::debug_ensures;
 use fb_core::error_handling::{Error, Result, Status};
 
 #[cfg(doc)]
@@ -213,6 +214,10 @@ fn c_to_fortran_order(c_order: &[f64], shape: &[usize]) -> Vec<f64> {
 /// Where the header dict of a document opening with `npy_bytes` starts and
 /// where its payload does: the magic, the version and the length field
 /// checked, the payload's offset not yet checked against the bytes held.
+#[debug_ensures(
+    ret.as_ref().ok().is_none_or(|&(dict, payload)| MAGIC.len() + 4 <= dict && dict <= payload),
+    "the dict starts past the magic, the version and the length field, and no later than the payload"
+)]
 fn header_bounds(npy_bytes: &[u8]) -> Result<(usize, usize)> {
     if npy_bytes.len() < 8 || &npy_bytes[..6] != MAGIC {
         return Err(Error::io("not an NPY file: bad magic"));
