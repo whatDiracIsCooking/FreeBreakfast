@@ -735,8 +735,9 @@ impl EriManager {
     /// that row's alone, so the pass's terms do not depend on which rows
     /// are resident, nor on how many GPUs share the rows and the batches:
     /// the same arithmetic, but for the order of the kernels' atomic adds
-    /// and of the sums over the GPUs. Before the first J/K pass since the
-    /// build the resident rows are not yet filled, and every row streams.
+    /// and of the sums over the GPUs. The pass fills the resident rows
+    /// first (`fill`) when no reader has since the build, so it reads them
+    /// where they lie from its first call.
     ///
     /// **The screen.** The cells skip the shell pairs B's build dropped
     /// (the records' screen formed again at `[eri] schwarz_threshold`), and

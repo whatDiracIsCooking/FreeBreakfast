@@ -248,18 +248,26 @@ Two cases of `steps/tests/gradient_device.rs` hold the gradient where
 `[eri]` and `[scf]` keep their defaults, on a stretched water dimer in
 cc-pVDZ / cc-pVDZ-JKFIT (the PySCF water beside the distorted one, 9.3
 bohr apart) whose default screen, 1e-12, drops 8 shell pairs. Each bar is
-derived at its constant, from what the analytic formula leaves out: it
-omits the orbital response, so a gradient moves at first order in the
-orbitals' distance from the stationary point, about the commutator over
-`2√2` times the HOMO-LUMO gap (the conditioning estimate), through
-derivative integrals of a few hartree/bohr.
+derived from what the analytic formula leaves out: it omits the orbital
+response, so a gradient moves at first order in the orbitals' distance
+from the stationary point, about the commutator over `2√2` times the
+HOMO-LUMO gap (the conditioning estimate), through derivative integrals
+of a few hartree/bohr. Each bar reads its run's own quantities: each
+SCF's final commutator (`ScfOutput::residual`), not its tolerance, and
+for the screen the dropped columns' bound the build measures
+(`EriManager::dropped_bound`, each dropped pair's screen bound times its
+spherical columns, summed) and the dimer's largest interatomic distance.
+Two magnitudes stay estimates, argued where the test sets them: the
+derivative Fock block's scale, which only a Hessian's response forms,
+and a column's sensitivity, which needs E_J and the dropped pairs'
+density.
 
 | Held | Measured, max \|Δg\| | Bar | Derived from |
 |---|---|---|---|
-| The default screen against none, the SCF at 1e-12 Eh and a commutator of 1e-10 in both | 1.4e-14 | 1.4e-6 | 25 spherical columns a dropped pair, each of 2-norm under the threshold, through their explicit derivative and the orbitals' response; the two runs' convergence |
-| The default `[scf]` tolerances against the tight ones, the screen at its default in both | 4.7e-9 | 2.2e-6 | a commutator of 1e-7 and of 1e-10, over the gap, 0.638 Eh |
+| The default screen against none, the SCF at 1e-12 Eh and a commutator of 1e-10 in both | 1.1e-14 | 2.5e-8 | the dropped columns' measured bound, 3.2e-12, through their explicit derivative and the orbitals' response; the two runs' convergence at commutators of 1.8e-11 |
+| The default `[scf]` tolerances against the tight ones, the screen at its default in both | 4.7e-9 | 8.9e-7 | commutators of 4.0e-8 and 1.8e-11, over the gap, 0.638 Eh |
 
-Both in hartree/bohr, one run on an RTX A6000. The screen moves the
+Both in hartree/bohr, one run on an RTX 3080. The screen moves the
 gradient by less than the two runs' rounding: they take the same path, and
 the dropped columns lie far under the threshold. The default `[scf]`
 moves it by 5e-9, well inside the first-order estimate.
