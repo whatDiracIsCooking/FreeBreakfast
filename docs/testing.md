@@ -1321,8 +1321,7 @@ its cargo half.
   the run (the nightly's leg, so the night, and its issue lists each),
   and every floor the run is 0.1 % or more above is printed, failing
   nothing. The comparison is exact (covered × 1000 against the floor's
-  tenths × lines); a crate with no line to count is under no floor. A
-  by-hand `--crate` run is held to none. The push and pr gates do not run
+  tenths × lines). A by-hand `--crate` run is held to none. The push and pr gates do not run
   it: an instrumented tier 4 does not fit their five minutes.
   - **Set from a run, rounded down:** a floor is a run's number rounded
     down to 0.1 % (`covered * 1000 // lines / 10`), so the run it was read
@@ -1343,6 +1342,19 @@ its cargo half.
     member with no entry, or an entry no member has, at the PR; the
     nightly fails them too. A new crate's PR adds its floor, from its
     own `test.py coverage` run.
+  - **95 % at least (#2308):** no floor, a crate's or the total's, may be
+    under 95.0 (`devtools/test.py`'s `LEAST_FLOOR`). Reading the file
+    refuses one under it, so the pr gate's fast pytest tier
+    (`tests/pytest/test_coverage_floor.py`) fails it at the PR and the
+    nightly's floor check fails the night; a new crate's entry is born
+    at 95 or more. A crate with no line to count (`fb-device-check`,
+    whose library target is empty: its checks are its tests) is held to
+    no number, so its entry is `exempt`, a non-empty reason and nothing
+    else, in place of a floor below the least; the total cannot be. The
+    nightly fails an exempt crate the moment it has a line, naming it,
+    so the exemption cannot outlive its reason. Going exempt, or from
+    exempt to a floor, is no lowering. The ratchet reads a last version
+    from before the least as it was.
 
 A coverage record, schema version 1:
 

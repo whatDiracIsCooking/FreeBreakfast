@@ -1,8 +1,9 @@
 """The coverage floors (docs/testing.md, "Coverage"): devtools/coverage_floor.toml
 read and checked, a run's table held to it, the nightly failing and filing
 a number under its floor, and a floor lowered without a stated reason
-refused against the file's last version. Nothing here runs cargo-llvm-cov,
-builds, or needs a GPU."""
+refused against the file's last version, and no floor under the least
+(95, #2308), a crate with no line to count exempt instead. Nothing here
+runs cargo-llvm-cov, builds, or needs a GPU."""
 
 from __future__ import annotations
 
@@ -37,12 +38,17 @@ def _no_git_env(monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.delenv(name)
 
 
-def _floors(total: float, **crates: float | tuple[float, str]) -> str:
+def _floors(total: float, **crates: float | str | tuple[float, str]) -> str:
+    """A floors file: a crate given text is exempt with that text."""
     lines = [f"[total]\nfloor = {total}\n[crates]"]
     for name, v in crates.items():
+        key = f'"{name.replace("_", "-")}"'
+        if isinstance(v, str):
+            lines.append(f'{key} = {{ exempt = "{v}" }}')
+            continue
         floor, reason = v if isinstance(v, tuple) else (v, None)
         tail = f', reason = "{reason}"' if reason else ""
-        lines.append(f'"{name.replace("_", "-")}" = {{ floor = {floor}{tail} }}')
+        lines.append(f"{key} = {{ floor = {floor}{tail} }}")
     return "\n".join(lines) + "\n"
 
 
@@ -60,10 +66,13 @@ def _members() -> list[str]:
 
 def test_the_committed_floors_name_every_member_and_nothing_else() -> None:
     """A crate added without its floor (or a floor left behind by a crate
-    removed) fails here, at the PR, not first at the night."""
+    removed) fails here, at the PR, not first at the night; and every
+    floor is the least or more, the read refusing one under it."""
     floors = gates.coverage_floors((_ROOT / _FLOOR).read_text())
     assert sorted(floors["crates"]) == _members()
-    assert 0 < floors["total"]["floor"] <= 100
+    assert gates.LEAST_FLOOR == 95.0
+    for entry in [floors["total"], *floors["crates"].values()]:
+        assert "exempt" in entry or gates.LEAST_FLOOR <= entry["floor"] <= 100
 
 
 def _previous(root: Path = _ROOT) -> tuple[str, str] | None:
@@ -96,7 +105,7 @@ def test_no_floor_is_lowered_without_a_reason() -> None:
         pytest.skip(f"no earlier version of {_FLOOR} in this checkout to compare")
     old, what = prev
     lowered = gates.floor_lowerings(
-        gates.coverage_floors(old, f"{_FLOOR} at {what}"),
+        gates.coverage_floors(old, f"{_FLOOR} at {what}", least=0.0),
         gates.coverage_floors((_ROOT / _FLOOR).read_text()),
     )
     assert not lowered, f"lowered from {what}: {lowered}"
@@ -124,7 +133,7 @@ def test_the_last_version_is_the_bases_then_the_last_changes_parent(
         prev = _previous(repo)
         assert prev is not None
         return gates.floor_lowerings(
-            gates.coverage_floors(prev[0]),
+            gates.coverage_floors(prev[0], least=0.0),
             gates.coverage_floors((repo / _FLOOR).read_text()),
         )
 
@@ -133,22 +142,22 @@ def test_the_last_version_is_the_bases_then_the_last_changes_parent(
     git(origin, "init", "-q", "-b", "main")
     git(origin, "config", "user.email", "t@example.com")
     git(origin, "config", "user.name", "t")
-    commit(origin, _floors(90.0, fb_a=90.0), "floors")
+    commit(origin, _floors(97.0, fb_a=97.0), "floors")
     assert _previous(origin) is None  # the file's first version
     clone = tmp_path / "clone"
     git(tmp_path, "clone", "-q", str(origin), str(clone))
     git(clone, "config", "user.email", "t@example.com")
     git(clone, "config", "user.name", "t")
     git(clone, "checkout", "-q", "-b", "topic")
-    commit(clone, _floors(90.0, fb_a=89.0), "lower")
+    commit(clone, _floors(97.0, fb_a=96.0), "lower")
     (clone / "x").write_text("x")
     git(clone, "add", "x")
     git(clone, "commit", "-q", "-m", "later, elsewhere")
-    assert lowered(clone) == ["fb-a: floor 90.0 -> 89.0 with no new reason"]
+    assert lowered(clone) == ["fb-a: floor 97.0 -> 96.0 with no new reason"]
     # Merged as it was, then a reason given by the next change.
     git(origin, "pull", "-q", "--ff-only", str(clone), "topic")
-    assert lowered(origin) == ["fb-a: floor 90.0 -> 89.0 with no new reason"]
-    commit(origin, _floors(90.0, fb_a=(89.0, "moved to fb-b")), "why")
+    assert lowered(origin) == ["fb-a: floor 97.0 -> 96.0 with no new reason"]
+    commit(origin, _floors(97.0, fb_a=(96.0, "moved to fb-b")), "why")
     assert lowered(origin) == []
 
 
@@ -159,12 +168,22 @@ def test_the_last_version_is_the_bases_then_the_last_changes_parent(
     ("text", "why"),
     [
         ("[crates]\n", "a \\[total\\]"),
-        ("[total]\nfloor = 90.0\n[crates]\n[other]\n", "nothing else"),
-        ("[total]\nfloor = 90.05\n[crates]\n", "one decimal"),
+        ("[total]\nfloor = 96.0\n[crates]\n[other]\n", "nothing else"),
+        ("[total]\nfloor = 96.05\n[crates]\n", "one decimal"),
         ("[total]\nfloor = 101\n[crates]\n", "0 to 100"),
         ("[total]\nfloor = true\n[crates]\n", "0 to 100"),
-        ('[total]\nfloor = 90\n[crates]\na = { floor = 1, reason = " " }\n', "empty"),
-        ("[total]\nfloor = 90\n[crates]\na = { floor = 1, why = 'x' }\n", "reason"),
+        ('[total]\nfloor = 96\n[crates]\na = { floor = 96, reason = " " }\n', "empty"),
+        ("[total]\nfloor = 96\n[crates]\na = { floor = 96, why = 'x' }\n", "reason"),
+        # Under the least: the total, and a crate, at 94.9 and at 0.
+        ("[total]\nfloor = 94.9\n[crates]\n", "under 95.0, the least"),
+        ("[total]\nfloor = 96\n[crates]\na = { floor = 0.0 }\n", "under 95.0"),
+        # Exempt: a crate's alone, with its reason and nothing else.
+        ("[total]\nexempt = 'x'\n[crates]\n", "not a floor"),
+        ("[total]\nfloor = 96\n[crates]\na = { exempt = ' ' }\n", "empty exempt"),
+        (
+            "[total]\nfloor = 96\n[crates]\na = { exempt = 'x', floor = 96 }\n",
+            "its reason alone",
+        ),
         ("[total]\nfloor = \n", "coverage_floor"),
     ],
 )
@@ -190,21 +209,34 @@ def test_a_number_is_held_to_its_floor_exactly() -> None:
 
 
 def test_the_check_names_each_failure_and_each_floor_to_raise() -> None:
-    floors = gates.coverage_floors(_floors(80.0, fb_a=90.0, fb_b=50.0, fb_gone=10.0))
+    floors = gates.coverage_floors(
+        _floors(
+            95.0,
+            fb_a=97.0,
+            fb_b=95.0,
+            fb_gone=96.0,
+            fb_empty="no line",
+            fb_grown="no line",
+        )
+    )
     crates = {
-        "fb-a": {"count": 100, "covered": 89},
-        "fb-b": {"count": 100, "covered": 70},
+        "fb-a": {"count": 100, "covered": 96},
+        "fb-b": {"count": 100, "covered": 99},
         "fb-new": {"count": 10, "covered": 10},
+        "fb-empty": {"count": 0, "covered": 0},
+        "fb-grown": {"count": 4, "covered": 4},
     }
     under, raise_ = gates.coverage_floor_check(crates, floors)
     assert under == [
         "fb-new has no floor (100.0% measured)",
         "fb-gone has a floor and was not measured: no such crate",
-        "fb-a 89.0% (89/100) is under its floor 90.0%",
+        "fb-a 96.0% (96/100) is under its floor 97.0%",
+        "fb-grown is exempt (no line) but has 4 lines (100.0% (4/4)):"
+        " give it a floor of 95.0% or more",
     ]
     assert raise_ == [
-        "total 80.5% (169/210): its floor 80.0% can rise to 80.4%",
-        "fb-b 70.0% (70/100): its floor 50.0% can rise to 70.0%",
+        "total 97.7% (209/214): its floor 95.0% can rise to 97.6%",
+        "fb-b 99.0% (99/100): its floor 95.0% can rise to 99.0%",
     ]
 
 
@@ -299,17 +331,17 @@ def test_a_record_under_a_floor_fails_the_night_and_files_it(
     rc, filed = _night(
         monkeypatch,
         tmp_path,
-        {"fb-a": {"count": 1000, "covered": 893}},
-        _floors(89.0, fb_a=89.4),
+        {"fb-a": {"count": 1000, "covered": 953}},
+        _floors(95.0, fb_a=95.4),
     )
     assert rc == 1 and filed["passed"] is False
     assert filed["failed"] == [
         "coverage (rc=1)",
-        "coverage floor: fb-a 89.3% (893/1000) is under its floor 89.4%",
+        "coverage floor: fb-a 95.3% (953/1000) is under its floor 95.4%",
     ]
     assert "coverage-floor=FAIL(1)" in filed["summary"]
     assert "test.py nightly FAIL(rc=1)" in filed["summary"]
-    assert "UNDER fb-a 89.3% (893/1000) is under its floor 89.4%" in (
+    assert "UNDER fb-a 95.3% (953/1000) is under its floor 95.4%" in (
         capsys.readouterr().err
     )
 
@@ -320,13 +352,13 @@ def test_a_record_at_its_floors_passes_the_night(
     rc, filed = _night(
         monkeypatch,
         tmp_path,
-        {"fb-a": {"count": 1000, "covered": 894}},
-        _floors(89.0, fb_a=89.4),
+        {"fb-a": {"count": 1000, "covered": 954}},
+        _floors(95.0, fb_a=95.4),
     )
     assert rc == 0 and filed["passed"] is True
     assert "coverage-floor=pass" in filed["summary"]
     # The total sits above its floor: printed, failing nothing.
-    assert "raise total 89.4% (894/1000): its floor 89.0% can rise to 89.4%" in (
+    assert "raise total 95.4% (954/1000): its floor 95.0% can rise to 95.4%" in (
         capsys.readouterr().out
     )
 
@@ -348,25 +380,29 @@ def test_an_unreadable_floor_file_fails_the_night(
     ("old", "new", "lowered"),
     [
         # Raised, kept, added or removed: no lowering.
-        (_floors(90.0, fb_a=90.0), _floors(90.1, fb_a=95.0), []),
-        (_floors(90.0, fb_a=90.0), _floors(90.0, fb_a=90.0, fb_b=1.0), []),
-        (_floors(90.0, fb_a=90.0, fb_b=1.0), _floors(90.0, fb_a=90.0), []),
+        (_floors(96.0, fb_a=96.0), _floors(96.1, fb_a=99.0), []),
+        (_floors(96.0, fb_a=96.0), _floors(96.0, fb_a=96.0, fb_b=95.0), []),
+        (_floors(96.0, fb_a=96.0, fb_b=95.0), _floors(96.0, fb_a=96.0), []),
+        # Made or unmade exempt: no lowering (the nightly fails an exempt
+        # crate with a line).
+        (_floors(96.0, fb_a=96.0), _floors(96.0, fb_a="no line"), []),
+        (_floors(96.0, fb_a="no line"), _floors(96.0, fb_a=95.0), []),
         # Lowered with no reason: refused, the total too.
         (
-            _floors(90.0, fb_a=90.0),
-            _floors(89.9, fb_a=89.0),
+            _floors(97.0, fb_a=97.0),
+            _floors(96.9, fb_a=96.0),
             [
-                "total: floor 90.0 -> 89.9 with no new reason",
-                "fb-a: floor 90.0 -> 89.0 with no new reason",
+                "total: floor 97.0 -> 96.9 with no new reason",
+                "fb-a: floor 97.0 -> 96.0 with no new reason",
             ],
         ),
         # Lowered with its reason: taken.
-        (_floors(90.0, fb_a=90.0), _floors(90.0, fb_a=(89.0, "moved to fb-b")), []),
+        (_floors(97.0, fb_a=97.0), _floors(97.0, fb_a=(96.0, "moved to fb-b")), []),
         # Lowered again under the reason it already had: refused.
         (
-            _floors(90.0, fb_a=(89.0, "moved to fb-b")),
-            _floors(90.0, fb_a=(88.0, "moved to fb-b")),
-            ["fb-a: floor 89.0 -> 88.0 with no new reason"],
+            _floors(97.0, fb_a=(96.0, "moved to fb-b")),
+            _floors(97.0, fb_a=(95.0, "moved to fb-b")),
+            ["fb-a: floor 96.0 -> 95.0 with no new reason"],
         ),
     ],
 )

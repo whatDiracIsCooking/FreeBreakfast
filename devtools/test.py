@@ -3633,14 +3633,32 @@ def coverage_summary(run: CoverageRun) -> str:
 
 
 # The committed floors (docs/testing.md, "Coverage"): each crate's line
-# coverage and the total's, at most one decimal, raised by the PR that
-# raises the number and lowered only with a reason on the entry.
+# coverage and the total's, at most one decimal and never under
+# LEAST_FLOOR, raised by the PR that raises the number and lowered only
+# with a reason on the entry. A crate with no line to count is `exempt`,
+# with why, instead of under a floor below the least.
 COVERAGE_FLOOR = REPO_ROOT / "devtools" / "coverage_floor.toml"
+LEAST_FLOOR = 95.0
 
 
-def floor_entry(where: str, entry: object) -> dict:
-    """One floor entry, checked: a `floor` from 0 to 100 with at most one
-    decimal, and an optional non-empty `reason`. Raises ValueError."""
+def nonempty_text(where: str, entry: dict, key: str) -> None:
+    """`entry[key]`, when present, is text with something in it. Raises
+    ValueError."""
+    text = entry.get(key)
+    if text is not None and not (isinstance(text, str) and text.strip()):
+        raise ValueError(f"{where}: an empty {key}")
+
+
+def floor_entry(where: str, entry: object, least: float, exempt: bool = True) -> dict:
+    """One floor entry, checked: a `floor` from `least` to 100 with at most
+    one decimal and an optional non-empty `reason`; or, where `exempt` is
+    allowed, a non-empty `exempt` saying why the crate has no floor and
+    nothing else. Raises ValueError."""
+    if exempt and isinstance(entry, dict) and "exempt" in entry:
+        if set(entry) != {"exempt"}:
+            raise ValueError(f"{where}: an exempt entry has its reason alone")
+        nonempty_text(where, entry, "exempt")
+        return entry
     if not isinstance(entry, dict) or not set(entry) <= {"floor", "reason"}:
         raise ValueError(f"{where}: {entry!r} is not a floor and its reason")
     floor = entry.get("floor")
@@ -3651,16 +3669,22 @@ def floor_entry(where: str, entry: object) -> dict:
         or abs(floor * 10 - round(floor * 10)) > 1e-9
     ):
         raise ValueError(f"{where}: floor {floor!r} is not 0 to 100, one decimal")
-    reason = entry.get("reason")
-    if reason is not None and not (isinstance(reason, str) and reason.strip()):
-        raise ValueError(f"{where}: an empty reason")
+    if round(floor * 10) < round(least * 10):
+        raise ValueError(
+            f"{where}: floor {floor:.1f} is under {least:.1f}, the least a floor"
+            " may be (a crate with no line to count is `exempt`, with why)"
+        )
+    nonempty_text(where, entry, "reason")
     return entry
 
 
-def coverage_floors(text: str, where: str = "coverage_floor.toml") -> dict:
+def coverage_floors(
+    text: str, where: str = "coverage_floor.toml", least: float = LEAST_FLOOR
+) -> dict:
     """The floors file's text, read and checked: `{"total": entry,
-    "crates": {name: entry}}`, each entry a `floor` and an optional
-    `reason`. Raises ValueError on anything else."""
+    "crates": {name: entry}}`, each entry a `floor` no lower than `least`
+    (LEAST_FLOOR; 0 reads a version from before it) and an optional
+    `reason`, or a crate's `exempt`. Raises ValueError on anything else."""
     try:
         doc = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
@@ -3668,9 +3692,9 @@ def coverage_floors(text: str, where: str = "coverage_floor.toml") -> dict:
     if set(doc) != {"total", "crates"} or not isinstance(doc["crates"], dict):
         raise ValueError(f"{where}: a [total] and a [crates] table, and nothing else")
     return {
-        "total": floor_entry(f"{where}: total", doc["total"]),
+        "total": floor_entry(f"{where}: total", doc["total"], least, exempt=False),
         "crates": {
-            name: floor_entry(f"{where}: {name}", e)
+            name: floor_entry(f"{where}: {name}", e, least)
             for name, e in doc["crates"].items()
         },
     }
@@ -3695,7 +3719,8 @@ def coverage_floor_check(
 ) -> tuple[list[str], list[str]]:
     """A run's table against the floors: what fails (a crate or the total
     under its floor, a measured crate with no floor, a floor with no crate
-    measured) and, apart, each floor the run would raise (its number
+    measured, an exempt crate with a line to count) and, apart, each
+    floor the run would raise (its number
     rounded down to 0.1 % above the floor), which fails nothing."""
     under: list[str] = []
     raise_: list[str] = []
@@ -3712,6 +3737,13 @@ def coverage_floor_check(
     ]
     for name, row, entry in rows:
         tally = f"{percent(row)} ({row['covered']}/{row['count']})"
+        if "exempt" in entry:
+            if row["count"]:
+                under.append(
+                    f"{name} is exempt ({entry['exempt']}) but has {row['count']}"
+                    f" lines ({tally}): give it a floor of {LEAST_FLOOR:.1f}% or more"
+                )
+            continue
         if under_floor(row, entry["floor"]):
             under.append(f"{name} {tally} is under its floor {entry['floor']:.1f}%")
         elif floor_of(row) > entry["floor"]:
@@ -3752,11 +3784,14 @@ def floor_lowerings(old: dict, new: dict) -> list[str]:
     """Every floor `new` (coverage_floors) lowers from `old` without a
     reason: a lowered entry needs a `reason`, and not the one it already
     had. An entry gone or added is no lowering (the nightly holds the
-    entries to the workspace's members)."""
+    entries to the workspace's members), and neither is one made or
+    unmade exempt (the nightly fails an exempt crate with a line)."""
     pairs = [("total", old["total"], new["total"])] + [
         (name, old["crates"][name], e)
         for name, e in new["crates"].items()
         if name in old["crates"]
+        and "exempt" not in e
+        and "exempt" not in old["crates"][name]
     ]
     return [
         f"{name}: floor {was['floor']:.1f} -> {now['floor']:.1f} with no new reason"

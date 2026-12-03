@@ -3,9 +3,12 @@
 # the night and opens its issue. The numbers are `devtools/test.py
 # coverage`'s, over the denominator devtools/coverage_exclude.toml leaves.
 #
-# A floor is a percentage with at most one decimal, set from a measured run
-# rounded DOWN to 0.1 % (covered * 1000 // lines / 10), so the run it was
-# read from, and an unchanged tree's rerun, never fails it. The first set
+# A floor is a percentage with at most one decimal, never under 95.0 (#2308:
+# devtools/test.py's LEAST_FLOOR, so a new crate's entry is born at 95 or
+# more; the file's check, in the pr gate's pytest and the nightly, fails
+# a floor under it). It is set from a measured run rounded DOWN to 0.1 %
+# (covered * 1000 // lines / 10), so the run it was read from, and an
+# unchanged tree's rerun, never fails it. The first set
 # is the run at f77766e9 (the RTX 3080, 2026-12-03): #2295's baseline
 # (75a14e14) rounded down in every row but fb-diis's, which #2409's EDIIS
 # at ROHF took from 62/65 to 85/97.
@@ -19,8 +22,10 @@
 #
 # Every workspace member has an entry, and nothing else does: the nightly
 # fails a measured crate with no floor and a floor with no crate. A crate
-# with no line to count (fb-device-check's library target is empty) is
-# under no floor; its entry is 0.
+# with no line to count is under no floor: its entry is `exempt`, saying
+# why, in place of a floor below the least; the nightly fails an exempt
+# crate the moment it has a line, so the exemption cannot outlive its
+# reason. Going exempt, or from exempt to a floor, is no lowering.
 
 [total]
 floor = 96.2
@@ -29,7 +34,7 @@ floor = 96.2
 fb-basis = { floor = 97.1 }
 fb-core = { floor = 97.5 }
 fb-core-gpu = { floor = 95.4 }
-fb-device-check = { floor = 0.0 }
+fb-device-check = { exempt = "its library target is empty (its checks are its tests): no line to count" }
 fb-diis = { floor = 95.0 }
 fb-doc-check = { floor = 97.5 }
 fb-integrals = { floor = 97.7 }
