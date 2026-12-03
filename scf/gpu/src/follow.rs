@@ -228,7 +228,7 @@ impl Follower<'_> {
                     inverse[a + v * i] = if d > DENOMINATOR_FLOOR { 1.0 / d } else { 1.0 };
                 }
             }
-            smallest(gaps, k)
+            davidson_start(gaps, k)
         };
         self.h_epsilon = Some(h_epsilon);
         // Read alone, at a stream the read above left idle: the gaps'
@@ -273,9 +273,16 @@ impl Follower<'_> {
 }
 
 /// The indices of the `k` smallest of `values`, ascending in value, the
-/// earlier index first among equals: the Davidson's start, as the
-/// stability check's.
-fn smallest(values: &[f64], k: usize) -> Vec<usize> {
+/// earlier index first among equals: the Davidson's start over the
+/// orbital Hessian, the unit vectors of the `k` smallest gaps
+/// `ε_a − ε_i`, the stability check's and the follow's.
+///
+/// ```
+/// let gaps = [3.0, 1.0, 2.0, 1.0, 5.0, 0.5];
+/// assert_eq!(fb_scf::davidson_start(&gaps, 3), [5, 1, 3]);
+/// ```
+#[must_use]
+pub fn davidson_start(values: &[f64], k: usize) -> Vec<usize> {
     #[allow(clippy::disallowed_methods, reason = "the start's indices, k of them")]
     let mut best: Vec<usize> = Vec::with_capacity(k + 1);
     for (i, &value) in values.iter().enumerate() {
@@ -293,11 +300,12 @@ mod tests {
     use super::*;
 
     /// The start is the k smallest values' indices, ascending, the earlier
-    /// first among equals.
+    /// first among equals, and all of them when k is the length.
     #[test]
     fn the_start_is_the_smallest_gaps() {
         let values = [3.0, 1.0, 2.0, 1.0, 5.0, 0.5];
-        assert_eq!(smallest(&values, 3), [5, 1, 3]);
-        assert_eq!(smallest(&values, 1), [5]);
+        assert_eq!(davidson_start(&values, 3), [5, 1, 3]);
+        assert_eq!(davidson_start(&values, 6), [5, 1, 3, 2, 0, 4]);
+        assert_eq!(davidson_start(&values, 1), [5]);
     }
 }
