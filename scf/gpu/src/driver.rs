@@ -2,6 +2,7 @@
 //! turns and their host decisions ([`Loop::run`]), and a load's rebuild in
 //! place of them ([`Loop::load`]).
 
+use std::cell::Cell;
 use std::time::Instant;
 
 use fb_core::error_handling::{Error, Result, Status};
@@ -20,6 +21,7 @@ use crate::layout::{HostEnds, ScfLayout};
 use crate::meter::{LoopMeter, StageTimes};
 use crate::open::{Open, Pass, spin_densities};
 use crate::roothaan::closed_density;
+use crate::trah::{INITIAL_RADIUS, Newton, SHRINK, Scaled, TrahSpans, updated};
 use crate::turn::Turn;
 use crate::{Accelerator, Algorithm, GPU0, OP_N, Options};
 
@@ -71,11 +73,19 @@ pub struct Outcome {
     /// the rejected trials of its line search among them; 0 under `[scf]
     /// algorithm = "diis"`.
     pub gdm_iterations: usize,
-    /// The largest rise of a GDM turn's energy over the energy of the
-    /// reference it was taken from, among the accepted turns and the
+    /// The largest rise of a GDM or TRAH turn's energy over the energy of
+    /// the reference it was taken from, among the accepted turns and the
     /// converged one, hartree: at most the J/K pass's rounding for an
-    /// accepted one; 0 without GDM.
+    /// accepted one; 0 without either.
     pub largest_rise: f64,
+    /// The macro-iterations of the last run's TRAH, `[scf] algorithm =
+    /// "trah"` or `"diis+trah"`: its Davidsons over the augmented Hessian,
+    /// one at each accepted reference; 0 without it.
+    pub macro_iterations: usize,
+    /// The J/K passes of the last run: its Fock builds', and every
+    /// orbital Hessian product's, TRAH's micro-iterations and the
+    /// follow's Davidsons.
+    pub jk_passes: usize,
     /// The follows of the last run (`[scf] follow_instability`), at most
     /// [`MAX_FOLLOWS`]: rotations along a negative eigenvalue of the
     /// orbital Hessian that the line search took.
@@ -98,6 +108,8 @@ pub struct Loop<'a> {
     gdm_host: Option<GdmHost>,
     /// With `[scf] follow_instability`, its spans.
     follow: Option<FollowSpans>,
+    /// With TRAH, its spans.
+    trah: Option<TrahSpans>,
     /// The AOs, and the alpha and beta electrons.
     dims: (usize, usize, usize),
     options: Options,
@@ -179,6 +191,7 @@ impl<'a> Loop<'a> {
             host: l.host,
             gdm_host,
             follow: l.follow,
+            trah: l.trah,
             dims: l.dims,
             options,
         })
@@ -189,8 +202,9 @@ impl<'a> Loop<'a> {
     /// sums it fills, and with `[scf] stage_sync` the pass's stage times),
     /// the rest of the turn on gpu0, and the turn's read on the host
     /// through `scratch`'s pinned tenants, its energy logged with `e_nuc`
-    /// added; with `[scf] algorithm` other than `"diis"`, GDM's turns from
-    /// the hand-off on (the crate doc's "`[scf] algorithm`"). Its record is
+    /// added; with `[scf] algorithm` other than `"diis"`, GDM's or TRAH's
+    /// turns from the hand-off on (the crate doc's "`[scf] algorithm`").
+    /// Its record is
     /// kept in `out` as it goes; once converged, the orbitals of F as
     /// built and their density are on gpu0 and in `hosts`, C, ε and D in
     /// that order. An open shell's published Fock matrix's host end, read,
@@ -198,8 +212,9 @@ impl<'a> Loop<'a> {
     ///
     /// # Errors
     /// An enqueue's, a read's or `jk`'s failure; `Numerical` for a failed
-    /// eigensolve, a guess with no positive eigenvalue, or GDM's line
-    /// search finding no lower energy; `MaxIterationsExceeded` at `[scf]
+    /// eigensolve, a guess with no positive eigenvalue, GDM's line
+    /// search or TRAH's trust region finding no lower energy, or TRAH's
+    /// Davidson stagnating; `MaxIterationsExceeded` at `[scf]
     /// max_iterations`.
     #[allow(clippy::too_many_arguments, reason = "the loop's inputs, each its own")]
     pub fn run<'p, F>(
@@ -207,7 +222,7 @@ impl<'a> Loop<'a> {
         held: &mut Held<'_>,
         scratch: &'p Lease<'_>,
         start: Start<'_>,
-        mut jk: F,
+        jk: F,
         e_nuc: f64,
         out: &mut Outcome,
         hosts: [&mut [f64]; 3],
@@ -225,9 +240,13 @@ impl<'a> Loop<'a> {
             host,
             gdm_host,
             follow,
+            trah,
             dims,
             options,
         } = self;
+        // Every J/K pass, counted.
+        let passes = Cell::new(0);
+        let mut jk = counted(jk, &passes);
         let (n, n_alpha, n_beta) = dims;
         let cap = options.diis_history;
         let ediis = options.accelerator == Accelerator::EdiisCdiis;
@@ -291,7 +310,7 @@ impl<'a> Loop<'a> {
         // `[scf] stage_sync`: the stages' sums, and where the last ended.
         let mut stages = options.stage_sync.then(StageTimes::default);
         let mut stage_clock = start;
-        out.gdm_iterations = 0;
+        (out.gdm_iterations, out.macro_iterations) = (0, 0);
         out.largest_rise = 0.0;
         (out.follows, out.followed) = (0, [(0.0, 0.0); MAX_FOLLOWS]);
         // GDM's tenants and host side, made once a run: the rotation's
@@ -313,6 +332,7 @@ impl<'a> Loop<'a> {
         // iteration, and a follow taken, its eigenvalue and the energy it
         // was taken from, until the loop converges after it.
         let mut follower = follow.map(|f| f.carve(scratch));
+        let mut trah = trah.map(|t| t.carve(scratch));
         let mut since = 0;
         let mut taken: Option<(f64, f64)> = None;
         // After a follow, the converged turn it left from: the descent
@@ -320,8 +340,8 @@ impl<'a> Loop<'a> {
         let mut resumed: Option<Turn> = None;
         loop {
             let turn = 'converged: {
-                let turn = if let Some(turn) = resumed.take() {
-                    turn
+                let (turn, after_follow) = if let Some(turn) = resumed.take() {
+                    (turn, true)
                 } else {
                     loop {
                         let diis_turn = diis.advance();
@@ -389,24 +409,32 @@ impl<'a> Loop<'a> {
                         let switch = match options.algorithm {
                             Algorithm::Diis => None,
                             Algorithm::Gdm => Some("[scf] algorithm = \"gdm\""),
-                            Algorithm::DiisGdm if norm < options.switch_below => {
+                            Algorithm::Trah => Some("[scf] algorithm = \"trah\""),
+                            Algorithm::DiisGdm | Algorithm::DiisTrah
+                                if norm < options.switch_below =>
+                            {
                                 Some("the bar, [scf] switch_below")
                             }
-                            Algorithm::DiisGdm
+                            Algorithm::DiisGdm | Algorithm::DiisTrah
                                 if iteration - since >= options.max_diis_iterations =>
                             {
                                 Some("the cap, [scf] max_diis_iterations")
                             }
-                            Algorithm::DiisGdm => None,
+                            Algorithm::DiisGdm | Algorithm::DiisTrah => None,
                         };
                         if let Some(rule) = switch {
                             log::info!(
-                                "scf: GDM from iteration {iteration}, after {} DIIS turns, by \
+                                "scf: {} from iteration {iteration}, after {} DIIS turns, by \
                              {rule}: |e| = {norm:.3e}{}",
+                                if options.algorithm.trah() {
+                                    "TRAH"
+                                } else {
+                                    "GDM"
+                                },
                                 iteration - since,
                                 if fp32 { "; the fp32 passes end" } else { "" }
                             );
-                            break turn;
+                            break (turn, false);
                         }
                         let rule = match fp32 {
                             true if norm < options.fp32_until => Some("the bar, [scf] fp32_until"),
@@ -444,6 +472,126 @@ impl<'a> Loop<'a> {
                     }
                 };
                 fp32 = false;
+
+                // TRAH to convergence (the module `trah`): fp64 passes, at
+                // C's occupied columns; after a follow, GDM's descent
+                // whatever the algorithm (the crate doc's).
+                if let (true, false, Some(g), Some(t)) = (
+                    options.algorithm.trah(),
+                    after_follow,
+                    g.as_mut(),
+                    trah.as_mut(),
+                ) {
+                    // The reference's energy and eigenpair, the step taken
+                    // from it, the radius, and the trials rejected in a row.
+                    let mut reference: Option<(f64, Newton)> = None;
+                    let mut step: Option<Scaled> = None;
+                    let mut radius = INITIAL_RADIUS;
+                    let mut rejected = 0;
+                    loop {
+                        let gpu = held.gpu(GPU0);
+                        closed_density(gpu, n, n_beta, &*lp.c, &mut *lp.d)?;
+                        let trial = (after_roothaan, n_alpha, false);
+                        jk_pass(&mut jk, held, &mut lp, dims, trial, None)?;
+                        let gpu = held.gpu(GPU0);
+                        lp.fock(gpu, n, after_roothaan)?;
+                        g.canonical(gpu, (n, n_beta), (&lp.f, &*lp.c), &mut lp.t1, &mut lp.work)?;
+                        h_scalars = t.read(gpu, g, (h_scalars, &lp.scalars))?;
+                        let energy = h_scalars[0] + e_nuc;
+                        let norm = h_scalars[1].sqrt();
+                        let e_ref = reference.map(|(e, _)| e);
+                        let change = energy - e_ref.unwrap_or(last_energy);
+                        log::info!(
+                            "scf: iteration {iteration:3}  E = {energy:.12}  dE = {change:+.3e}  \
+                             |e| = {norm:.3e}  (TRAH)"
+                        );
+                        (out.energy, out.residual) = (energy, norm);
+                        iteration += 1;
+                        out.iterations = iteration;
+                        if change.abs() < options.energy_tolerance
+                            && norm < options.commutator_tolerance
+                        {
+                            let rise = e_ref.map_or(0.0, |_| change);
+                            out.largest_rise = out.largest_rise.max(rise);
+                            log::info!(
+                                "scf: TRAH converged: {} macro-iterations, {} J/K passes",
+                                out.macro_iterations,
+                                passes.get()
+                            );
+                            break 'converged turn;
+                        }
+                        if iteration >= options.max_iterations {
+                            return Err(not_converged(&options, iteration, change, norm));
+                        }
+                        if let (Some((e_ref, newton)), Some(s)) = (reference, step) {
+                            if change > rise_bar(n, e_ref) {
+                                // Rejected: the same eigenvector, shorter.
+                                rejected += 1;
+                                if rejected >= MAX_BACKTRACKS {
+                                    return Err(Error::numerical(format!(
+                                        "scf: TRAH found no energy under {e_ref:.12} in \
+                                         {MAX_BACKTRACKS} trials, the trust radius {radius:.2e}"
+                                    )));
+                                }
+                                radius = SHRINK * s.length;
+                                let s = newton.within(radius);
+                                log::info!(
+                                    "scf: iteration {} rejected: its energy rose {change:.3e} \
+                                     against a predicted {:.3e}; the trust radius {radius:.3e}",
+                                    iteration - 1,
+                                    s.predicted
+                                );
+                                step = Some(s);
+                                g.rotate_along(
+                                    held.gpu(GPU0),
+                                    (n, n_beta),
+                                    (s.t, &part(&t.vectors, 1, (n - n_beta) * n_beta)),
+                                    &lp.f_star,
+                                    [&mut lp.t1, &mut lp.t2],
+                                    &mut lp.work,
+                                    &mut *lp.c,
+                                )?;
+                                continue;
+                            }
+                            let ratio = change / s.predicted;
+                            radius = updated(radius, &s, ratio);
+                            out.largest_rise = out.largest_rise.max(change);
+                            log::debug!(
+                                "scf: TRAH: the ratio {ratio:.3}, the trust radius {radius:.3e}"
+                            );
+                        }
+                        // Accepted: the reference, its pseudo-canonical
+                        // orbitals kept in F*'s tenant, and its eigenpair.
+                        rejected = 0;
+                        held.gpu(GPU0)
+                            .stream()
+                            .copy_device(&mut lp.f_star, g.frame().0)?;
+                        let newton = t.solve(held, &mut jk, g, norm)?;
+                        out.macro_iterations += 1;
+                        let s = newton.within(radius);
+                        log::info!(
+                            "scf: TRAH macro-iteration {}: mu = {:.6e}, {} micro-iterations, \
+                             |r| = {:.2e}; the step {:.3e} in the trust radius {radius:.3e}, \
+                             predicting {:+.3e}",
+                            out.macro_iterations,
+                            newton.mu,
+                            newton.micro,
+                            newton.residual,
+                            s.length,
+                            s.predicted
+                        );
+                        (reference, step) = (Some((energy, newton)), Some(s));
+                        g.rotate_along(
+                            held.gpu(GPU0),
+                            (n, n_beta),
+                            (s.t, &part(&t.vectors, 1, (n - n_beta) * n_beta)),
+                            &lp.f_star,
+                            [&mut lp.t1, &mut lp.t2],
+                            &mut lp.work,
+                            &mut *lp.c,
+                        )?;
+                    }
+                }
 
                 // GDM to convergence (the module `gdm`): fp64 passes, at C's
                 // occupied columns, the line search's trials among the
@@ -686,6 +834,7 @@ impl<'a> Loop<'a> {
             let published = ([h_c, h_epsilon, h_d], h_open_info, h_fock);
             let fock = publish(held, &mut lp, &turn, scratch, published, h_info, hosts)?;
             out.converged = true;
+            out.jk_passes = passes.get();
             out.meter = LoopMeter::since(start, (syncs, blocked), stages, stage_clock);
             return Ok(fock);
         }
@@ -1040,6 +1189,36 @@ fn read_loaded<H>(read: Pending<'_, H, false>) -> Result<H> {
 /// the occupied orbital it moves is the virtual one, and past it the
 /// rotation turns back.
 const MAX_FOLLOW_ROTATION: f64 = std::f64::consts::FRAC_PI_2;
+
+/// `jk`, each call counted into `passes`.
+#[allow(
+    clippy::type_complexity,
+    reason = "the J/K pass's shape, `Eri::build_jk`'s"
+)]
+fn counted<'c, F>(
+    mut jk: F,
+    passes: &'c Cell<usize>,
+) -> impl FnMut(
+    &mut Held<'_>,
+    (&[Density<'_>], bool),
+    &mut [JkSum<'_, '_>],
+    Option<&mut PassTimes>,
+) -> Status
++ 'c
+where
+    F: FnMut(
+            &mut Held<'_>,
+            (&[Density<'_>], bool),
+            &mut [JkSum<'_, '_>],
+            Option<&mut PassTimes>,
+        ) -> Status
+        + 'c,
+{
+    move |held, d, sums, times| {
+        passes.set(passes.get() + 1);
+        jk(held, d, sums, times)
+    }
+}
 
 /// The loop's failure at `[scf] max_iterations`: its last `change` in
 /// the energy and residual `norm`, against the tolerances.

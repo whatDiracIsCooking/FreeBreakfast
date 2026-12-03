@@ -125,11 +125,27 @@ impl ScfOutput {
         self.outcome.gdm_iterations
     }
 
-    /// The largest rise of a GDM turn's energy over its reference's, among
-    /// the accepted turns and the converged one, hartree; 0 without GDM.
+    /// The largest rise of a GDM or TRAH turn's energy over its
+    /// reference's, among the accepted turns and the converged one,
+    /// hartree; 0 without either.
     #[must_use]
     pub fn largest_rise(&self) -> f64 {
         self.outcome.largest_rise
+    }
+
+    /// The macro-iterations of the last run's TRAH (`[scf] algorithm =
+    /// "trah"` or `"diis+trah"`), each a Davidson over the augmented
+    /// Hessian; 0 without it.
+    #[must_use]
+    pub fn macro_iterations(&self) -> usize {
+        self.outcome.macro_iterations
+    }
+
+    /// The J/K passes of the last run: its Fock builds' and every orbital
+    /// Hessian product's.
+    #[must_use]
+    pub fn jk_passes(&self) -> usize {
+        self.outcome.jk_passes
     }
 
     /// The last run's follows (`[scf] follow_instability`), each the
@@ -217,6 +233,12 @@ struct Record {
     /// `[scf] follow_instability`'s follows; absent, none.
     #[serde(default)]
     follows: Vec<Followed>,
+    /// TRAH's macro-iterations; absent, none.
+    #[serde(default)]
+    macro_iterations: usize,
+    /// The run's J/K passes; absent, unrecorded (0).
+    #[serde(default)]
+    jk_passes: usize,
 }
 
 /// One follow in `scf.json`: the orbital Hessian's lowest eigenvalue and
@@ -330,6 +352,13 @@ impl Report for ScfStep {
                 i + 1
             ));
         }
+        if scf.macro_iterations() > 0 {
+            lines.push(format!(
+                "scf: TRAH in {} macro-iterations, its largest rise {:.1e} Eh",
+                scf.macro_iterations(),
+                scf.largest_rise()
+            ));
+        }
         if scf.fp32_iterations() > 0 {
             lines.push(format!(
                 "scf: the first {} iterations by fp32 J/K passes, the last {} by fp64",
@@ -400,6 +429,10 @@ impl Step<MainBus> for ScfStep {
         let n = dims.n_ao;
         let options = table::<Self, _>(shared.config.scf.as_ref())?;
         let follow = follow_of(options, shared, budget.gpus())?;
+        if options.algorithm.trah() {
+            // TRAH's product: a pass of one left factor.
+            pass_width(shared, budget.gpus(), 1, "[scf] algorithm's TRAH")?;
+        }
         let l = fb_scf::layout(
             n,
             (dims.n_alpha, dims.n_beta),
@@ -504,6 +537,8 @@ impl Step<MainBus> for ScfStep {
                 fp32_iterations: record.fp32_iterations,
                 gdm_iterations: 0,
                 largest_rise: 0.0,
+                macro_iterations: record.macro_iterations,
+                jk_passes: record.jk_passes,
                 meter: LoopMeter::default(),
             };
             return Ok(());
@@ -544,6 +579,8 @@ impl Step<MainBus> for ScfStep {
                     energy_drop,
                 })
                 .collect(),
+            macro_iterations: o.macro_iterations,
+            jk_passes: o.jk_passes,
         };
         write_files(
             shared,
@@ -602,12 +639,33 @@ fn follow_of(scf: &ScfTable, shared: &Shared, n_gpus: usize) -> Result<Option<Fo
     if !scf.follow_instability {
         return Ok(None);
     }
-    let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
     let stability = shared.config.stability.clone().unwrap_or_default();
     let dims = &shared.dims;
     let rotations = dims.n_ao.saturating_sub(dims.n_beta) * dims.n_beta;
     let roots = stability.roots.min(rotations).max(1);
-    let width = roots.min(EriManager::jk_densities(
+    let width = pass_width(shared, n_gpus, roots, "[scf] follow_instability")?;
+    Ok(Some(Follow {
+        roots,
+        tolerance: stability.tolerance,
+        max_iterations: stability.max_iterations,
+        width,
+    }))
+}
+
+/// An orbital Hessian product's pass width for `what`: the most left
+/// factors of `n_occ` columns the ERI buffer `[eri] mem_per_gpu` gives
+/// holds at one aux row on `n_gpus` GPUs, at most `most`
+/// ([`EriManager::jk_densities`], at the manager's least, which the `eri`
+/// step's only raises).
+///
+/// # Errors
+/// `InvalidConfig` with no `[eri]`; `Unsupported`, naming `[eri]
+/// mem_per_gpu`, its value and `what`, when the buffer holds no pass of
+/// one left factor.
+fn pass_width(shared: &Shared, n_gpus: usize, most: usize, what: &str) -> Result<usize> {
+    let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
+    let dims = &shared.dims;
+    let width = most.min(EriManager::jk_densities(
         &dims.eri,
         (Some(dims.n_beta), 1),
         (densities(dims), eri.ring),
@@ -617,17 +675,12 @@ fn follow_of(scf: &ScfTable, shared: &Shared, n_gpus: usize) -> Result<Option<Fo
     ));
     if width == 0 {
         return Err(Error::unsupported(format!(
-            "[eri] mem_per_gpu = {:?}: the ERI buffer it gives holds no [scf] \
-             follow_instability pass of one left factor at one aux row; raise it",
+            "[eri] mem_per_gpu = {:?}: the ERI buffer it gives holds no {what} pass of one left \
+             factor at one aux row; raise it",
             eri.mem_per_gpu
         )));
     }
-    Ok(Some(Follow {
-        roots,
-        tolerance: stability.tolerance,
-        max_iterations: stability.max_iterations,
-        width,
-    }))
+    Ok(width)
 }
 
 /// The loop's options: the `[scf]` table's keys, checked by its parser,

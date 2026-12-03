@@ -10,6 +10,7 @@ use crate::diis::ring;
 use crate::follow::FollowSpans;
 use crate::gdm::GdmSpans;
 use crate::open::OpenSpans;
+use crate::trah::TrahSpans;
 
 /// The loop's one layout on gpu0, and its pinned ends ([`layout`]). The
 /// pinned layout opens with what gpu0 uploads from, an open shell's
@@ -50,6 +51,9 @@ pub struct ScfLayout {
     /// With `[scf] follow_instability`, the Davidson's and the orbital
     /// Hessian's.
     pub(crate) follow: Option<FollowSpans>,
+    /// With `[scf] algorithm = "trah"` or `"diis+trah"`, the augmented
+    /// Hessian's Davidson and product.
+    pub(crate) trah: Option<TrahSpans>,
 }
 
 /// The loop's host ends on gpu0's pinned scratch: the turn's reads, the
@@ -93,12 +97,15 @@ pub(crate) struct EnergySpans {
 /// eigensolves' orders in the work buffer's; with `[scf]
 /// follow_instability`, GDM's tenants too and the follow's, the Davidson's
 /// vectors at `[stability] roots` and the Hessian product's at its pass
-/// width.
+/// width; with `"trah"` or `"diis+trah"`, GDM's (TRAH rotates by them)
+/// and TRAH's, the augmented Hessian's Davidson at one root and the
+/// product's at a pass of one density.
 ///
 /// # Errors
 /// `Unsupported` for an `n²` past the BLAS's `i32`, for an open shell's
-/// EDIIS column, `2n²`, past it, for GDM or the follow at an open shell
-/// and for the follow's subspace past the `i32`; `lwork`'s failure.
+/// EDIIS column, `2n²`, past it, for GDM, TRAH or the follow at an open
+/// shell and for the follow's or TRAH's subspace past the `i32`;
+/// `lwork`'s failure.
 pub fn layout(
     n: usize,
     (n_alpha, n_beta): (usize, usize),
@@ -116,8 +123,8 @@ pub fn layout(
     let gdm = options.algorithm.minimises() || options.follow.is_some();
     if gdm && open.is_some() {
         return Err(Error::unsupported(format!(
-            "scf: GDM and [scf] follow_instability are the closed shell's, and {n_alpha} alpha \
-             electrons are not {n_beta} beta"
+            "scf: GDM, TRAH and [scf] follow_instability are the closed shell's, and {n_alpha} \
+             alpha electrons are not {n_beta} beta"
         )));
     }
     if open.is_some() && ediis && n * n > i32::MAX as usize / 2 {
@@ -185,6 +192,10 @@ pub fn layout(
         follow: match options.follow {
             Some(f) => Some(FollowSpans::new(&mut dev, &mut pin, (n, n_beta), f)?),
             None => None,
+        },
+        trah: match options.algorithm.trah() {
+            true => Some(TrahSpans::new(&mut dev, &mut pin, (n, n_beta))?),
+            false => None,
         },
         device_bytes: dev.bytes(),
         pinned_bytes: pin.bytes(),

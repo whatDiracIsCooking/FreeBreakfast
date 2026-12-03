@@ -75,13 +75,30 @@ pub enum Algorithm {
     /// never back. RHF only.
     #[serde(rename = "diis+gdm")]
     DiisGdm,
+    /// `"trah"`: one Roothaan step on the guess's Fock matrix, then the
+    /// trust-region augmented Hessian (the module `trah`). RHF only, fp64
+    /// only.
+    #[serde(rename = "trah")]
+    Trah,
+    /// `"diis+trah"`: DIIS until `[scf] switch_below` or `[scf]
+    /// max_diis_iterations`, as `"diis+gdm"`, then TRAH, never back. RHF
+    /// only.
+    #[serde(rename = "diis+trah")]
+    DiisTrah,
 }
 
 impl Algorithm {
-    /// Whether GDM takes over the loop at some turn.
+    /// Whether a direct minimisation, GDM or TRAH, takes over the loop at
+    /// some turn: both rotate the orbitals by GDM's rotation.
     #[must_use]
     pub fn minimises(self) -> bool {
         self != Algorithm::Diis
+    }
+
+    /// Whether the minimisation is TRAH's.
+    #[must_use]
+    pub fn trah(self) -> bool {
+        matches!(self, Algorithm::Trah | Algorithm::DiisTrah)
     }
 }
 
@@ -697,6 +714,56 @@ impl<'a> GdmTenants<'a> {
     pub(crate) fn info(&self) -> &DeviceScratch<'a, i32> {
         &self.info
     }
+
+    /// The orbitals `c` at the Fock matrix `f` made pseudo-canonical into
+    /// the tenants on `gpu`'s stream ([`pseudo_canonical`], through `fc`,
+    /// `n × n`, and syevd's `work`): the orbitals, their energies and the
+    /// gradient's `F_ai` ([`GdmTenants::frame`]), the flags the second and
+    /// third of [`GdmTenants::info`].
+    ///
+    /// # Errors
+    /// An enqueue's failure.
+    pub(crate) fn canonical(
+        &mut self,
+        gpu: &mut GpuResources,
+        (n, o): (usize, usize),
+        (f, c): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        fc: &mut DeviceScratch<'a, f64>,
+        work: &mut DeviceScratch<'a, f64>,
+    ) -> Status {
+        pseudo_canonical(
+            gpu,
+            (n, o),
+            f,
+            c,
+            Canonical {
+                fc,
+                u_o: &mut self.u_o,
+                u_v: &mut self.u_v,
+                epsilon: &mut self.epsilon,
+                gradient: &mut self.gradient,
+                product: &mut self.product,
+                c_pc: &mut self.c_pc,
+                work,
+                info: &mut part_mut(&mut self.info, 1, 2),
+            },
+        )
+    }
+
+    /// The last [`GdmTenants::canonical`]'s pseudo-canonical orbitals
+    /// (`n²`), their energies (`n`, occupied then virtual) and the
+    /// gradient's `F_ai` (`n_vir × n_occ`), and the constants, whose head
+    /// is `n` ones ([`preconditioner`] reads them).
+    pub(crate) fn frame(
+        &self,
+    ) -> (
+        &DeviceScratch<'a, f64>,
+        &DeviceScratch<'a, f64>,
+        &DeviceScratch<'a, f64>,
+        &DeviceScratch<'a, f64>,
+    ) {
+        (&self.c_pc, &self.epsilon, &self.gradient, &self.constants)
+    }
 }
 
 /// GDM's device tenants on gpu0 ([`GdmSpans`]).
@@ -906,23 +973,7 @@ impl<'p> Minimiser<'p> {
     ) -> Status {
         let (n, o) = (self.n, self.o);
         let vo = (n - o) * o;
-        pseudo_canonical(
-            gpu,
-            (n, o),
-            f,
-            c,
-            Canonical {
-                fc,
-                u_o: &mut g.u_o,
-                u_v: &mut g.u_v,
-                epsilon: &mut g.epsilon,
-                gradient: &mut g.gradient,
-                product: &mut g.product,
-                c_pc: &mut g.c_pc,
-                work,
-                info: &mut part_mut(&mut g.info, 1, 2),
-            },
-        )?;
+        g.canonical(gpu, (n, o), (f, c), fc, work)?;
         if self.reference.is_none() {
             return Ok(());
         }
