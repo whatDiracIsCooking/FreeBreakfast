@@ -14,8 +14,9 @@ It answers three questions:
   pass's shapes;
 - does it run on gfx1200.
 
-On both cards it is exact, and it is faster at every shape and every
-moduli count. On the pass's own operands from a gly10 SCF ("Real B"),
+On both consumer cards it is exact, and it is faster at every shape and
+every moduli count. On a GH200, whose fp64 runs on tensor cores, it is
+exact and slower than native fp64 at every K shape ("GH200"). On the pass's own operands from a gly10 SCF ("Real B"),
 16 moduli are more accurate than native `Dsyrk` in absolute terms and
 pass an energy gate fixed in advance. It does not wire anything into
 the K pass.
@@ -178,12 +179,52 @@ and the card has the lower memory bandwidth. The error at 16 moduli is
 4 to 7e-15 here against 2e-15 on the 3080. The difference is the native
 reference's own error: the emulated entries are exact on both cards.
 
+### GH200 480GB (CUDA 13.0, aarch64), spread 2^-[0, 20) (2026-12-03)
+
+A data-centre card: Hopper's fp64 runs on tensor cores, at about 47 to
+62 TFLOP/s in `Dgemm` here, against the 3080's 0.5. One card, nothing
+else on it. Same driver and inputs as above; `emulated-dgemm` ran in
+the same session.
+
+| shape | native `Dsyrk` | native `Dgemm` | cuBLAS emu, 53 bits | Ozaki II, 16 moduli | 12 | 8 | error at 16 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| gly5 K, 256 rows | 0.38 ms | **0.14** | 2.26 | 0.45 | 0.38 | 0.25 | 1.5e-15 |
+| gly10 K, 64 rows | **0.19** ms | 0.23 | 2.76 | 0.55 | 0.39 | 0.29 | 9.2e-16 |
+| gly10 K, 200 rows | 0.61 ms | **0.63** | 5.51 | 2.51 | 1.77 | 1.52 | 2.3e-15 |
+| square 4096 (`Dgemm`) | — | **2.21** | — | 5.77 | 4.06 | 2.61 | 5.4e-15 |
+| square 8192 (`Dgemm`) | — | 20.2 | — | 30.6 | 21.8 | **14.2** | 8.8e-15 |
+
+**Native fp64 wins.** At fp64 accuracy Ozaki II is 2.4 to 4× slower
+than the faster native product at the K shapes, and 1.5 to 2.6× at the
+squares. Even 8 moduli (24 bits) lose at every K shape. The only win is
+square 8192 at 10 moduli or fewer (1.1 to 1.4×), at accuracy the K pass
+cannot use. The 64 sampled entries match the host's exact product at
+every row, as on the other cards.
+
+Ozaki II still beats cuBLAS's own emulation by 2.2 to 5×, which is
+never worth turning on here: at 53 bits it is 9 to 16× slower than
+native `Dgemm`.
+
+The phases say why. At gly10's 200 rows prep takes 0.87 ms and
+reconstruct 0.10, already longer than the whole native `Dsyrk`, and
+the 16 int8 GEMMs take 1.57 ms, about 340 TOP/s. At gly5 and gly10's 64
+rows, prep alone is 0.3 ms, longer than native. The scheme's edge is
+the ratio of int8 to fp64 peak throughput, about 500 on the 3080 and about
+30 here, and 16 moduli plus the passes over memory need more than 30.
+
+So a K-pass Ozaki route is a consumer-card route: it would have to be
+off on a card with fp64 tensor cores (the A100 and H100 class too, by
+the same ratio, though only the GH200 was measured). Real B was not
+replayed here: its errors are card-independent (bitwise equal on the
+3080 and gfx1200), and the synthetic shapes already settle the speed.
+
 ### Spread 2^-[0, 40): skewed rows
 
 The scheme fixes its moduli count before it sees the operands, and
 entries far below their column's largest entry lose low bits. Doubling
 the spread changes nothing measurable in the global error: at gly10's
-200 rows, 16 moduli give 3.4e-15 on the 3080 and 6.6e-15 on gfx1200.
+200 rows, 16 moduli give 3.4e-15 on the 3080, 6.6e-15 on gfx1200 and
+2.8e-15 on the GH200.
 The times are within noise of the spread-20 runs.
 
 That error is relative to the largest |C|, so it cannot see a small
