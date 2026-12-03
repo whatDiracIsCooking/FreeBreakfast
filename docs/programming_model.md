@@ -128,7 +128,7 @@ stays in its module's crate.
   bring the overlap, the core Hamiltonian, the guess and the orthogonalizer;
   `[eri]` the metric and the ERI; `[scf]` the SCF; `[localization]` the
   localization of the SCF's occupied orbitals; `[stability]` the SCF's
-  stability check; `[resources]` the GPUs,
+  stability check, beside any calculation that runs the SCF; `[resources]` the GPUs,
   the executor's width and the caps. A step whose table is absent is not in
   the DAG, and a step that reads one the config leaves out is refused.
   A relative path a key names (`[molecule] xyz`, and a
@@ -574,12 +574,20 @@ stays in its module's crate.
   sorted by its own key, one after the other in the step's scratch, and
   `L` and the sweeps are summed over them.
 - **The stability check is an all-GPU step after the SCF whose Davidson
-  is `fb-scf`'s.** `[stability]` plans `stability`, closed shell only
-  (setup refuses a multiplicity above 1, `Unsupported`: RHF → UHF needs
-  the triplet orbital Hessian), beside no `calculation` or `"rhf"`. It
-  finds the lowest `roots` eigenvalues of the real singlet orbital
-  Hessian `A + B` at the SCF's orbitals, `fb_scf::OrbitalHessian`'s M,
-  the operator the Hessian's CPHF solves with, by `fb_scf::Davidson`:
+  is `fb-scf`'s.** `[stability]` plans `stability` after the SCF, beside
+  no `calculation` or `"rhf"`, `"localization"`, `"gradient"` or
+  `"hessian"`, closed shell only (setup refuses a multiplicity above 1,
+  `Unsupported`: the ROHF and UHF checks need the open-shell orbital
+  Hessian, not built). `[stability] kind` picks the operator:
+  `"singlet"` (the default) the real singlet orbital Hessian `A + B` at
+  the SCF's orbitals (RHF → RHF), `fb_scf::OrbitalHessian`'s M, the
+  operator the Hessian's CPHF solves with; `"triplet"` the real triplet
+  one (RHF → UHF), the same product at `OrbitalHessian::triplet_weights`,
+  whose two-electron part is `−½ K` of the response density with no
+  Coulomb term (a spin density has no Coulomb field), PySCF's
+  `stability(external=True)` RHF → UHF product; `"both"` each in turn,
+  the singlet's first, one Davidson after the other in the same scratch.
+  It finds each one's lowest `roots` eigenvalues by `fb_scf::Davidson`:
   M's product a block of `n_vir × n_occ` columns through one J/K pass
   over their left factors `2 C_v U` against C_o, at most the densities
   the ERI buffer holds a pass (the fitted manager's, every GPU over its
@@ -602,7 +610,7 @@ stays in its module's crate.
   tolerance too, and unstable at once when the lowest Ritz value is under
   it: by Cauchy interlacing a Ritz value bounds the lowest eigenvalue
   from above, so the Davidson stops there; an unstable one is a warning, not an error, and
-  `stability.json` holds the eigenvalues, their residuals and the verdict
+  `stability.json` holds the kind, and each kind's eigenvalues, residuals and verdict
   ([`step_files.md`](step_files.md), "Files"). The product and the
   Davidson take the J/K pass and the operator as functions, so the SCF's
   loop can run them on its own buffers.

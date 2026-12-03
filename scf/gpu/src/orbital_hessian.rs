@@ -1,5 +1,6 @@
 //! The closed-shell orbital Hessian's product on gpu0, over a J/K pass its
-//! caller hands it: the CPHF's operator, and the stability check's.
+//! caller hands it: the CPHF's operator, and the stability check's, singlet
+//! and triplet.
 
 use contracts::debug_requires;
 use fb_core::error_handling::Status;
@@ -33,6 +34,19 @@ pub const DENOMINATOR_FLOOR: f64 = 1e-8;
 /// left factors gives every column's G. The CPHF of the Hessian solves
 /// `M U = B` with it, and the stability check finds its lowest
 /// eigenvalues.
+///
+/// **The triplet mode.** At [`OrbitalHessian::triplet_weights`] the same
+/// product is the real triplet Hessian `M_T`, the RHF → UHF instability
+/// operator: D_U is then a spin density, whose G has no Coulomb term,
+///
+/// ```text
+/// (M_T U)_ai = (ε_a − ε_i) U_ai + [C_vᵀ G_T(D_U) C_o]_ai,  G_T = −½ K,
+/// M_T,ai,bj = δ_ab δ_ij (ε_a − ε_i) − (ab|ij) − (aj|bi),
+/// ```
+///
+/// PySCF's `stability._gen_hop_rhf_external` RHF → UHF product, which
+/// `stability(external=True)` diagonalizes, itself (not twice it). The
+/// weights are the mode: J's block zero, K's −½.
 ///
 /// It borrows what the product reads; the buffers it writes are the
 /// caller's, so one caller may lend them to other work between products.
@@ -79,15 +93,28 @@ impl<'a> OrbitalHessian<'a> {
     }
 
     /// The J/K weights of a pass of `w` densities, each its own sum, into
-    /// `into`, `2 w²`: the `w` identity, J's, then it times −½, K's.
+    /// `into`, `2 w²`: the `w` identity, J's, then it times −½, K's. The
+    /// singlet M's.
     #[debug_requires(le!(2 * w * w, into.len()), "into holds the two w × w blocks")]
     pub fn weights(into: &mut [f64], w: usize) {
-        for (j, row) in into.chunks_exact_mut(w).take(2 * w).enumerate() {
-            let (density, scale) = (j % w, if j < w { 1.0 } else { -0.5 });
-            for (i, value) in row.iter_mut().enumerate() {
-                *value = if i == density { scale } else { 0.0 };
-            }
-        }
+        fill(into, w, 1.0);
+    }
+
+    /// The triplet `M_T`'s weights (the type's "The triplet mode"), as
+    /// [`OrbitalHessian::weights`] with J's block zero:
+    ///
+    /// ```
+    /// use fb_scf::OrbitalHessian;
+    ///
+    /// let (mut singlet, mut triplet) = ([0.0; 8], [0.0; 8]);
+    /// OrbitalHessian::weights(&mut singlet, 2);
+    /// OrbitalHessian::triplet_weights(&mut triplet, 2);
+    /// assert_eq!(singlet, [1.0, 0.0, 0.0, 1.0, -0.5, 0.0, 0.0, -0.5]);
+    /// assert_eq!(triplet, [0.0, 0.0, 0.0, 0.0, -0.5, 0.0, 0.0, -0.5]);
+    /// ```
+    #[debug_requires(le!(2 * w * w, into.len()), "into holds the two w × w blocks")]
+    pub fn triplet_weights(into: &mut [f64], w: usize) {
+        fill(into, w, 0.0);
     }
 
     /// `output = M input` for the `m` columns of `input`, side by side:
@@ -184,11 +211,12 @@ impl<'a> OrbitalHessian<'a> {
         )
     }
 
-    /// `G = J − ½ K` of the first `m` densities `L_c C_oᵀ + C_o L_cᵀ`,
-    /// `L_c` the `n × o` blocks of `left`, into `sums[c]`: one J/K pass by
-    /// `jk`, each density its own sum, at the weights' first `m` columns.
-    /// The product's two-electron part, and any other left factors' G
-    /// against C_o (the Hessian's `C_o S^x_oo`).
+    /// `G = J − ½ K` (`G_T = −½ K` at the triplet weights) of the first
+    /// `m` densities `L_c C_oᵀ + C_o L_cᵀ`, `L_c` the `n × o` blocks of
+    /// `left`, into `sums[c]`: one J/K pass by `jk`, each density its own
+    /// sum, at the weights' first `m` columns. The product's two-electron
+    /// part, and any other left factors' G against C_o (the Hessian's
+    /// `C_o S^x_oo`).
     ///
     /// # Errors
     /// `jk`'s failure.
@@ -231,5 +259,16 @@ impl<'a> OrbitalHessian<'a> {
             })
             .collect();
         jk(held, (&densities, false), &mut into, None)
+    }
+}
+
+/// The two `w × w` blocks of `into`: `coulomb` times the identity, J's,
+/// then −½ times it, K's.
+fn fill(into: &mut [f64], w: usize, coulomb: f64) {
+    for (j, row) in into.chunks_exact_mut(w).take(2 * w).enumerate() {
+        let (density, scale) = (j % w, if j < w { coulomb } else { -0.5 });
+        for (i, value) in row.iter_mut().enumerate() {
+            *value = if i == density { scale } else { 0.0 };
+        }
     }
 }

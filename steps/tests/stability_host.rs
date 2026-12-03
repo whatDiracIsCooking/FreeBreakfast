@@ -1,8 +1,9 @@
 //! The `stability` step with no device: `[stability]`'s keys refused out
-//! of range and at a triplet, the table refused beside a calculation that
-//! does not read it and planned by `calculation = "rhf"` only when set,
-//! and its scratch budgeted exactly, dry (`docs/programming_model.md`,
-//! "The MainBus and its steps").
+//! of range and at a triplet, the table read beside `calculation =
+//! "rhf"`, `"localization"`, `"gradient"` and `"hessian"`, which plan the
+//! step after the SCF only when it is set, and its scratch budgeted
+//! exactly, dry (`docs/programming_model.md`, "The MainBus and its
+//! steps").
 
 mod common;
 
@@ -35,9 +36,9 @@ fn refused(text: &str) -> fb_core::error_handling::Error {
 
 /// Each key out of range is `InvalidConfig` naming it at the table's line:
 /// `roots` of 0 and past water's 95 rotations, a tolerance of 0, negative,
-/// NaN or infinite, `max_iterations` of 0; a triplet is `Unsupported` at
-/// `[molecule]`'s spin line; and the table beside `calculation =
-/// "gradient"`, which does not read it, is refused at its line.
+/// NaN or infinite, `max_iterations` of 0; a `kind` but `"singlet"`,
+/// `"triplet"` and `"both"` at its own line; and a triplet is
+/// `Unsupported` at `[molecule]`'s spin line, at every kind.
 #[test]
 fn the_tables_values_out_of_range_and_a_triplet_are_refused() {
     for (key, value) in [
@@ -65,26 +66,70 @@ fn the_tables_values_out_of_range_and_a_triplet_are_refused() {
         "every rotation"
     );
 
-    let triplet = format!("{}[stability]\n", water("multiplicity = 3\n"));
-    let error = refused(&triplet);
-    assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
-    assert!(
-        error
-            .message
-            .starts_with("config:4: [molecule] multiplicity = 3: [stability]"),
-        "{}",
-        error.message
-    );
+    for kind in ["singlet", "triplet", "both"] {
+        let text = format!("{}[stability]\nkind = \"{kind}\"\n", water(""));
+        let config = Config::parse(&text, &common::geometry("")).unwrap();
+        assert!(MainBus::setup(config, Backing::Dry).is_ok(), "{kind}");
+    }
+    for kind in ["quintet", "Singlet", "rhf"] {
+        let text = format!("{}[stability]\nkind = \"{kind}\"\n", water(""));
+        let error = Config::parse(&text, &common::geometry("")).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{kind}");
+        assert!(
+            error.message.starts_with("config:9: ") && error.message.contains(kind),
+            "{kind}: {}",
+            error.message
+        );
+    }
 
-    let gradient = water("").replace("\"rhf\"", "\"gradient\"") + "[stability]\n";
-    let error = Config::parse(&gradient, &common::geometry("")).unwrap_err();
-    assert!(
-        error
-            .message
-            .starts_with("config:8: [stability] is set, but calculation = \"gradient\""),
-        "{}",
-        error.message
-    );
+    for kind in ["singlet", "triplet", "both"] {
+        let triplet = format!(
+            "{}[stability]\nkind = \"{kind}\"\n",
+            water("multiplicity = 3\n")
+        );
+        let error = refused(&triplet);
+        assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
+        assert!(
+            error
+                .message
+                .starts_with("config:4: [molecule] multiplicity = 3: [stability]"),
+            "{}",
+            error.message
+        );
+    }
+}
+
+/// `[stability]` is read beside `calculation = "localization"`,
+/// `"gradient"` and `"hessian"` as beside `"rhf"`: each plans the step
+/// when the table is set, after the SCF (it reads `scf` and `eri`), and
+/// not without it.
+#[test]
+fn the_check_is_planned_after_the_scf_beside_the_later_calculations() {
+    let dir = common::geometry("");
+    for calculation in ["rhf", "localization", "gradient", "hessian"] {
+        let base = water("").replace("\"rhf\"", &format!("\"{calculation}\""));
+        let plain =
+            plan(MainBus::setup(Config::parse(&base, &dir).unwrap(), Backing::Dry).unwrap())
+                .unwrap();
+        assert!(
+            plain.edges().iter().all(|(name, _)| *name != "stability"),
+            "{calculation}: no [stability], no step"
+        );
+        let text = format!("{base}[stability]\nkind = \"both\"\n");
+        let config = Config::parse(&text, &dir).unwrap();
+        let planned = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
+        let edges = planned.edges();
+        let reads = edges
+            .iter()
+            .find(|(name, _)| *name == "stability")
+            .map(|(_, reads)| reads.clone());
+        let reads = reads.unwrap_or_else(|| panic!("{calculation}: [stability] plans the step"));
+        assert!(
+            reads.contains(&"scf") && reads.contains(&"eri"),
+            "{calculation}: the check reads the SCF and the ERI: {reads:?}"
+        );
+        planned.budget(&Executor::new(2)).unwrap();
+    }
 }
 
 /// `calculation = "rhf"` plans the step only with `[stability]`, and its

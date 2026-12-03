@@ -792,6 +792,7 @@ fn trah_reaches_a_minimum_at_meci_ethylene_and_stretched_f2() {
         let (e, n) = energy(&run);
         let scf = run.plan.output(ScfStep);
         let stability = run.plan.output(StabilityStep);
+        let stability = stability.singlet().unwrap();
         let n_ao = run.plan.bus().shared().dims.n_ao;
         let bar = n_ao as f64 * f64::EPSILON * e.abs();
         println!(

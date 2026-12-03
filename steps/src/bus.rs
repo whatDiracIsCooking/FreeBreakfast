@@ -277,9 +277,9 @@ impl MoleculeTable {
 /// | `"overlap"` | overlap | `[overlap]` | `overlap.npy` |
 /// | `"guess"` | guess | `[guess]` | `guess.npy` |
 /// | `"rhf"` | the chain to the SCF, and with `[stability]` its stability check | `[guess]`, `[eri]` (required), `[scf]`, `[stability]` | `scf.json`, `orbitals.npy`, `orbital_energies.npy` (an open shell's also `fock.npy`); with `[stability]`, `stability.json` |
-/// | `"localization"` | the chain to the SCF, and the localization | `[guess]`, `[eri]` (required), `[scf]`, `[localization]` | the SCF's, `localization.json`, `localized_orbitals.npy` |
-/// | `"gradient"` | the chain to the SCF, and the gradient | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]` | the SCF's, `gradient.npy`, `gradient.json` |
-/// | `"hessian"` | the chain to the SCF, the gradient, and the Hessian | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[hessian]` | the gradient's, `hessian.npy`, `hessian.json` |
+/// | `"localization"` | the chain to the SCF, and the localization; with `[stability]` the SCF's stability check | `[guess]`, `[eri]` (required), `[scf]`, `[localization]`, `[stability]` | the SCF's, `localization.json`, `localized_orbitals.npy`; with `[stability]`, `stability.json` |
+/// | `"gradient"` | the chain to the SCF, and the gradient; with `[stability]` the SCF's stability check | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[stability]` | the SCF's, `gradient.npy`, `gradient.json`; with `[stability]`, `stability.json` |
+/// | `"hessian"` | the chain to the SCF, the gradient, and the Hessian; with `[stability]` the SCF's stability check | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[hessian]`, `[stability]` | the gradient's, `hessian.npy`, `hessian.json`; with `[stability]`, `stability.json` |
 ///
 /// Each also reads the table of every other step it plans, which holds
 /// only that step's `load` and `write` ([`StepTable`]): the chain to the
@@ -360,6 +360,7 @@ impl Calculation {
                     "eri",
                     "scf",
                     "localization",
+                    "stability",
                 ],
             ),
             Calculation::Gradient => (
@@ -375,6 +376,7 @@ impl Calculation {
                     "one_electron_gradient",
                     "df_gradient",
                     "gradient",
+                    "stability",
                 ],
             ),
             Calculation::Hessian => (
@@ -394,6 +396,7 @@ impl Calculation {
                     "df_hessian",
                     "hessian_response",
                     "hessian",
+                    "stability",
                 ],
             ),
         }
@@ -1322,18 +1325,20 @@ impl LocalizationTable {
     }
 }
 
-/// `[stability]`: the RHF → RHF internal stability check after the SCF,
-/// the lowest eigenvalues of the real orbital Hessian at the converged
-/// orbitals ([`StabilityStep`](crate::StabilityStep)), every key at its
-/// default when absent. Its presence plans the `stability` step, beside no
-/// `calculation` or `calculation = "rhf"`. Setup refuses an open shell,
-/// `Unsupported` at the line of `[molecule]`'s spin: RHF → UHF needs the
-/// triplet operator, which is not built. A key out of range is
+/// `[stability]`: the RHF solution's stability check after the SCF, the
+/// lowest eigenvalues of the real singlet orbital Hessian (RHF → RHF), the
+/// triplet one (RHF → UHF), or both, at the converged orbitals
+/// ([`StabilityStep`](crate::StabilityStep)), every key at its default
+/// when absent. Its presence plans the `stability` step, beside no
+/// `calculation` or `calculation = "rhf"`, `"localization"`, `"gradient"`
+/// or `"hessian"`. Setup refuses an open shell, `Unsupported` at the line
+/// of `[molecule]`'s spin: the ROHF and UHF checks need the open-shell
+/// orbital Hessian, which is not built. A key out of range is
 /// `InvalidConfig`, naming it.
 ///
 /// ```
 /// use std::path::Path;
-/// use fb_steps::Config;
+/// use fb_steps::{Config, StabilityKind};
 ///
 /// let base = "calculation = \"rhf\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
@@ -1342,11 +1347,18 @@ impl LocalizationTable {
 /// let config = Config::parse(&format!("{base}[stability]\nroots = 5\n"), Path::new(".")).unwrap();
 /// let table = config.stability.unwrap();
 /// assert_eq!((table.roots, table.tolerance, table.max_iterations), (5, 1e-5, 100));
+/// assert_eq!(table.kind, StabilityKind::Singlet);
+/// let gradient = base.replace("\"rhf\"", "\"gradient\"") + "[stability]\nkind = \"both\"\n";
+/// let config = Config::parse(&gradient, Path::new(".")).unwrap();
+/// assert_eq!(config.stability.unwrap().kind, StabilityKind::Both);
 /// ```
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct StabilityTable {
-    /// The lowest eigenvalues found, at least 1 and at most the rotations
+    /// Which Hessian the check diagonalizes ([`StabilityKind`]). Default
+    /// `"singlet"`, RHF → RHF.
+    pub kind: StabilityKind,
+    /// The lowest eigenvalues found, each kind's, at least 1 and at most the rotations
     /// `n_vir n_occ`. Default 1: the verdict rests on the lowest alone.
     pub roots: usize,
     /// The Davidson's absolute tolerance on each eigenpair's residual
@@ -1374,6 +1386,7 @@ pub struct StabilityTable {
 impl Default for StabilityTable {
     fn default() -> Self {
         StabilityTable {
+            kind: StabilityKind::Singlet,
             roots: 1,
             tolerance: 1e-5,
             max_iterations: 100,
@@ -1392,8 +1405,8 @@ impl StabilityTable {
     fn check(&self, molecule: &MoleculeTable, dims: &Dims) -> Result<()> {
         if dims.n_alpha != dims.n_beta {
             return Err(Error::unsupported(format!(
-                "{}: [molecule] multiplicity = {}: [stability] is the closed shell's RHF → RHF \
-                 check; RHF → UHF needs the triplet orbital Hessian, not built",
+                "{}: [molecule] multiplicity = {}: [stability] checks the closed shell's RHF; the \
+                 ROHF and UHF checks need the open-shell orbital Hessian, not built",
                 molecule.at, molecule.multiplicity
             )));
         }
@@ -1419,6 +1432,22 @@ impl StabilityTable {
         }
         Ok(())
     }
+}
+
+/// `[stability] kind`: which real orbital Hessian of the RHF solution the
+/// check diagonalizes, at the same `roots`, `tolerance` and
+/// `max_iterations` (`fb_scf::OrbitalHessian`, its singlet product and
+/// its triplet mode). Another value is refused `InvalidConfig` at the key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StabilityKind {
+    /// `"singlet"`: RHF → RHF, `A + B`.
+    #[default]
+    Singlet,
+    /// `"triplet"`: RHF → UHF, the triplet `A + B`, with no Coulomb term.
+    Triplet,
+    /// `"both"`: the singlet's, then the triplet's.
+    Both,
 }
 
 /// `[localization] mode`.
