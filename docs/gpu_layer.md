@@ -993,8 +993,8 @@ other kernel library's of that build, since a crate's link arguments reach
 its own targets alone and a test binary can NEED another `-sys` crate's
 library through a dependency. A file under a module's `kernels/` re-runs the tier
 4 of that module's `-sys` crate and of every crate that depends on it
-([`testing.md`](testing.md), "Selecting GPU tiers in cargo"); the cargo half
-of the gates builds this project for its card's backend before it runs, so a
+([`testing.md`](testing.md), "Selecting GPU tiers in cargo"); the push
+gate's tier 4 builds this project for its card's backend before it runs, so a
 broken device link fails there.
 
 Shared rather than static, because the static route is the harder one and

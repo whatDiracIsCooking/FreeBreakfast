@@ -175,8 +175,8 @@ Five failures that look like something else entirely:
    change that "does nothing" wants `cmake --preset <cuda|hip> --fresh`; a
    plain reconfigure keeps the old value.
 
-5. **A change with no gate behind it.** The push hook's cargo half
-   (`devtools/test.py push`) skips its tier 4 on a host without cmake, and
+5. **A change with no gate behind it.** The push gate
+   (`devtools/test.py push`, tier 4) skips itself on a host without cmake, and
    nothing server-side builds the crates that link or runs a device case —
    doctor reports tools, not that absence. The C++ tree's gates live at the
    `cpp-final` tag, not on main.

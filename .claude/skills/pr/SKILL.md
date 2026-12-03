@@ -48,11 +48,16 @@ A repo with none of these has nothing to do in this step.
 git push -u origin <branch>
 ```
 
-- Every push runs the push gate, `devtools/test.py push`: the fast pytest set
-  when the push touches a `.py`, the cargo half when it touches the workspace. The
-  C++ tree is not on main (its gates live at the `cpp-final` tag). A successful push therefore *implies* the gate passed
-  (read its `test.py push PASS` line, and tier 4's skip list: a cargo half
-  that skipped itself says so). Do not bypass with `--no-verify`.
+- Every push runs the push gate, `devtools/test.py push`: tier 4 alone (the
+  crates that link, on a card) when the push touches the workspace, and
+  nothing otherwise; lint, tiers 1 to 3 and pytest are CI's
+  (`docs/testing.md` "Gates"). The C++ tree is not on main (its gates live
+  at the `cpp-final` tag). A successful push therefore *implies* the gate
+  passed: read its `test.py push PASS  … ran=…` line, tier 4's counts and
+  its `tier 4 skipped …` list (a tier 4 that skipped itself says so), and
+  quote them in the PR body — they are the PR's GPU evidence. Do not bypass
+  with `--no-verify`. `devtools/test.py pr` is the same tier 4 by hand
+  before a commit; nothing requires it.
 - If the worktree's git dir has gone missing (`fatal: not a git repository:
   …/worktrees/<name>`), push from the main checkout instead:
   `git -C <repo-root>/main push origin <branch>`.
@@ -76,8 +81,8 @@ gh pr merge <number> --auto --rebase
 branch's commits onto `main` with their author kept (the GitHub noreply
 address), where a squash re-authors the commit. `--auto` hands the merge to
 GitHub: it rebase-merges server-side the moment the
-checks the `main` ruleset requires (`lint`, `test (3.11)`, `test (3.13)` from
-`ci.yml`) pass, and the repo's "delete branch on merge" setting removes the
+checks the `main` ruleset requires (`lint`, `link-free`, `test (3.11)`,
+`test (3.13)` from `ci.yml`) pass, and the repo's "delete branch on merge" setting removes the
 remote branch. If they have already passed, it merges immediately. Do it for
 every PR you intend to land; **skip it** for the "stop after step 4" cases in
 "When NOT to merge" below (CI expected red, a ratchet/reference touch, or the

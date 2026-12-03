@@ -363,7 +363,7 @@ buffer reached beside its tenant.
 
 | Run | Tiers | Runs |
 |---|---|---|
-| **PR** (`test.py push`, `test.py pr`) | 1, 2, 3 in full; 4 for the affected crates | `cargo test` of every link-free crate in debug, so every contract is on, and `cargo doc`. Then, over the affected crates that link a library, `cargo clippy --all-targets -D warnings`, `cargo doc --no-deps` with `RUSTDOCFLAGS=-D warnings`, and every test, on the gate's card ("Selecting GPU tiers in cargo", below). |
+| **PR** (CI's `link-free`; `test.py push`) | 1, 2, 3 in full (CI); 4 for the affected crates (push) | CI: `cargo test` of every link-free crate in debug, so every contract is on, and `cargo doc`. The push gate: over the affected crates that link a library, `cargo clippy --all-targets -D warnings`, `cargo doc --no-deps` with `RUSTDOCFLAGS=-D warnings`, and every test, on the pusher's card ("Selecting GPU tiers in cargo", below). |
 | **Nightly** | 4 in full; coverage; performance | Every GPU case. Line coverage merged over tiers 1 to 4 ("Coverage", below). A release build, so the timings it records are real ("Performance", below). |
 | **Weekly** | sanitizers, fuzz, mutants, 5 | compute-sanitizer `memcheck` over tier 4, doc-tests included ("Sanitizers", below). Miri over tier 3, the crates that fit its budget ("Sanitizers", below). ASan and LSan over tier 4 on the pinned nightly toolchain ("Sanitizers", below). The fuzzers and property tests with their large case counts. `cargo-mutants` over tier 3. Tier 5 on a multi-GPU VM. |
 
@@ -376,9 +376,9 @@ legs today ("Sanitizers", below) and the mutant round over tier 3 (#2298; "The m
 below); the rest of the row is the finished shape. Rules that go with the
 table:
 
-- **The PR gates keep the C++ rule: under five minutes on a busy card.**
-  Tiers 1 to 3 are seconds, so the budget is spent on tier 4, and selection
-  decides how much of it a PR spends.
+- **The push gate keeps the C++ rule: under five minutes on a busy card.**
+  It runs tier 4 alone, and selection decides how much of it a push
+  spends; tiers 1 to 3 are CI's, off the card.
 - **Debug and release are two runs, not one redundant one.** The PR gate
   wants every contract on, so it builds debug. The timing records want the
   code that ships, so the nightly builds release. The same case in both
@@ -396,13 +396,14 @@ table:
   on one card. The HIP cover is the cross-backend compile check on every PR,
   and a HIP nightly when that card is up. Production numbers come from the
   CUDA run, since a bare HIP run has no stall watchdog.
-- **Format and lint are the commit hook's, as for C++ and Python.**
-  `devtools/test.py cargo-lint` (`cargo fmt --check`, and `clippy` with
-  warnings denied) runs beside clang-format, cmake-lint
-  and ruff at commit and in CI's `lint` job. It builds no native library,
-  so its clippy reaches only the link-free members; the crates that link
-  are linted by tier 4 of the gates, which builds the library first
-  ("Selecting GPU tiers in cargo", below).
+- **Format and lint are CI's `lint` job's, as for the kernel sources and
+  Python.** `devtools/test.py cargo-lint` (`cargo fmt --check`, and
+  `clippy` with warnings denied) runs there beside clang-format,
+  cmake-lint and ruff, and the commit hook mirrors the seconds-long ones
+  (`cargo fmt --check` among them, not clippy; "Gates", below). It builds
+  no native library, so its clippy reaches only the link-free members; the
+  crates that link are linted by the push gate's tier 4, which builds the
+  library first ("Selecting GPU tiers in cargo", below).
   rustfmt's defaults are the style; `docs/style.md` gains a Rust section the
   first time a rule is needed that rustfmt does not hold.
 - **The lock is the build's, and a stale one fails.** `Cargo.lock` is
@@ -421,32 +422,53 @@ table:
   every prototype on it. Cargo locks a workspace dependency only once a
   member depends on it, and the full `rev` is what makes that first lock
   update deterministic.
-- **A diff that touches the workspace fires the cargo half of the gates
-  and nothing else** ("Gates", below). Tiers 1 to 3 run first, over the
-  members whose graph declares no `links`, in seconds and with no card;
-  tier 4 runs only once they pass. A failing half is named in the gate's
-  result line (`failed=cargo`).
+- **Each tier has one gate** ("Gates", below). Tiers 1 to 3, over the
+  members whose graph declares no `links`, need no card, and are CI's
+  `link-free` job on every PR. Tier 4 needs one, and is the push gate's,
+  fired by a push that touches a workspace path; a failure is named in
+  its result line (`failed=tier4`).
 
 ## Gates
 
-A gate is named by **when it runs**, not by what it contains.
+A gate is named by **when it runs**, not by what it contains, and **each
+check has one enforcing home**. CI has no card, so it is the home of every
+check that needs none; the push gate is the one gate on a card, and holds
+tier 4 alone. The one overlap allowed is a **mirror**: a check that takes
+seconds, run at commit as well, to save a CI round trip. A mirror enforces
+nothing; CI does.
+
+| Check | commit hook | push gate (`test.py push`) | CI (`ci.yml`) |
+| --- | --- | --- | --- |
+| ruff check, the format check (ruff format, clang-format), cmake-lint, int-types, shared-mem, ceil-div | mirror | | ✓ `lint` |
+| `cargo fmt --check` | mirror (`cargo-lint --fmt-only`) | | ✓ `lint` (`cargo-lint`) |
+| clippy over the link-free crates | | | ✓ `lint` (`cargo-lint`) |
+| whitespace, end of file, YAML, TOML, merge markers, large files | ✓ | | |
+| tiers 1 to 3 (`cargo test` and `cargo doc -D warnings` over the link-free crates) | | | ✓ `link-free` |
+| tier 4 (clippy, rustdoc and every test of the affected crates that link, on a card) | | ✓ | |
+| fast pytest | | | ✓ `test (3.11)`, `test (3.13)` |
+| slow pytest, the slow cargo cases, coverage | | | the nightly (`ci.yml`'s `slow`, and `test.py nightly` on this box) |
 
 | Gate | When | Runs | Budget |
 | --- | --- | --- | --- |
-| `push` | `git push`, by pre-commit's pre-push stage | the Python half when the push touches `.py`, the cargo half when it touches a workspace path (and then not the Python half for those paths). Python: the fast set. Cargo: tiers 1 to 3, then tier 4 of the affected crates (clippy and rustdoc, then their tests on the card) | under 5 min on a busy card |
-| `pr` | by hand before opening a PR; `milestone run` requires it | Cargo: tiers 1 to 3, then tier 4 of the affected crates (`--all`, every crate's), when `origin/main...HEAD` or the uncommitted tree touches a workspace path (`--only cargo`, whatever it touches). Python: the fast set | under 5 min on a busy card |
-| `nightly` | a timer on this box | everything, unskipped: the whole pytest suite, and the cargo half as `pr --only cargo --all` with its slow cases (#1459) | none; it has the night |
+| `push` | `git push`, by pre-commit's pre-push stage | tier 4 of the affected crates (clippy and rustdoc, then their tests on the card) when the push touches a workspace path; nothing otherwise | under 5 min on a busy card |
+| CI | every PR and every push to main (`ci.yml`) | `lint` (with `cargo-lint`), `link-free` (tiers 1 to 3) and `test` (the fast pytest set), each a required check | a hosted runner's minutes |
+| `nightly` | a timer on this box | everything, unskipped: the whole pytest suite, and the cargo half, tiers 1 to 3 and every crate's tier 4, with its slow cases (#1459) | none; it has the night |
 
-**The single-backend rule holds for all three.** A gate runs on one card, and
-which one is printed in its result line. No gate runs both backends unless
-asked. The nightly is **CUDA**, because production numbers are CUDA and
-because an unattended HIP run on the gfx1200 can wedge the card (#477).
-`devtools/cross-backend-check.sh` is the by-hand cover for the other backend:
-a compile of the kernel libraries through clang `-x hip`, which is the
-one portability hole a single-backend run cannot see. Run it whenever a
+**`test.py pr` is no gate.** It is push's tier 4 run by hand over
+`origin/main...HEAD` and the uncommitted tree, for a check before the
+commit (`--all`, every crate's), and nothing requires it. A PR's evidence
+is the push gate's log: its tier 4 counts and its skip list.
+
+**The single-backend rule holds for every gate on a card.** A gate runs on
+one card, and which one is printed in its result line. No gate runs both
+backends unless asked. The nightly is **CUDA**, because production numbers
+are CUDA and because an unattended HIP run on the gfx1200 can wedge the card
+(#477). `devtools/cross-backend-check.sh` is the by-hand cover for the other
+backend: a compile of the kernel libraries through clang `-x hip`, which is
+the one portability hole a single-backend run cannot see. Run it whenever a
 change touches a `.cu`.
 
-**A workspace path fires the cargo half and nothing else**, whatever it is:
+**A workspace path fires the push gate's tier 4**, whatever it is:
 Rust, a `.cu`, the CMake project, a doc, a `.py` among them (a by-hand doc
 tool, a reference generator). The workspace is the repository root, so its
 paths are a list, `WORKSPACE_PATHS` in `devtools/test.py`: each member's
@@ -457,31 +479,37 @@ is covered unnamed, and the files beside them: `Cargo.toml`, `Cargo.lock`,
 `.cargo/`, `clippy.toml`, `CMakeLists.txt`, `CMakePresets.json`,
 `capi_dir.rs`, `kernel_lib.rs`, `device_headers/`, `docs/`, `examples/`,
 `tests/data/` (the geometries the crates' tests share), `data/` (the
-compiled-in bases and stamps), `README.md` and `CLAUDE.md`. None of it is
-Python the tree tests. `tests/` is the one test root: `tests/pytest/`, the
-Python suite beside `tests/data/`, fires the Python half, and nothing is
+compiled-in bases and stamps), `README.md` and `CLAUDE.md`.
+`devtools/rust-bindings.py` fires it too, since `fb-device-check` runs it
+(`CARGO_FILES`). `tests/` is the one test root: `tests/pytest/`, the
+Python suite beside `tests/data/`, is CI's `test` job's, and nothing is
 tracked under a root `test/` or cites the suite there
-(`tests/pytest/test_test_root.py`).
-`devtools/rust-bindings.py` fires the cargo half too, beside the Python
-half, since `fb-device-check` runs it (`CARGO_FILES`). Both gates print
-the first path that fired it: `cargo half: yes (<path> and N more)`. The
-cargo half is tiers 1 to 3 of "What runs when", above, and needs no card: `cargo test`, in debug so every contract is
-on, over the workspace members that build without any native library, then
-`cargo doc` with warnings denied over the same members. The list is not
-written down: a member qualifies when no package in its own `cargo tree`
-(normal, dev and build edges) declares `links`, which `wwr-sys` and every
-kernel library's `-sys` crate do. No member links a library only through a
-default feature (`fb-doc-check` holds that), so one feature set serves. It
-builds in `target/link-free`, prints each test binary's counts, and
-skips, exit 0, where cargo is absent.
+(`tests/pytest/test_test_root.py`). Any other push, a Python-only one
+among them, runs nothing: its checks are CI's. The gate prints the
+first path that fired it: `tier 4: yes (<path> and N more)`. A path that
+fires it can still select no crate that links (`docs/` selects only
+`fb-doc-check`), and then tier 4 says so and builds nothing.
 
-**Tier 4, the tests on a card, follows once tiers 1 to 3 pass.** It builds
+**Tiers 1 to 3 are CI's `link-free` job**, `devtools/test.py link-free`,
+and need no card: `cargo test`, in debug so every contract is on, over the
+workspace members that build without any native library, then `cargo doc`
+with warnings denied over the same members, with
+`FREE_BREAKFAST_FAST_TESTS` set. The list is not written down: a member
+qualifies when no package in its own `cargo tree` (normal, dev and build
+edges) declares `links`, which `wwr-sys` and every kernel library's `-sys`
+crate do. No member links a library only through a default feature
+(`fb-doc-check` holds that), so one feature set serves. It builds in
+`target/link-free`, prints each test binary's counts, logs to
+`target/link-free.log` (the job prints the log when it fails), and skips,
+exit 0, where cargo is absent, except under CI, where that fails.
+
+**Tier 4, the push gate, tests on a card.** It builds
 the CMake project for the backend of the gate's preset
 (`build-<backend>`, configured the first time), then, in
 `target/<backend>` with `FB_RUST_BUILD_DIR` set, over the affected
 crates that link the library: each changed file's crate and its reverse
 dependents, read from `cargo metadata`, less those whose graph declares
-no `links` (their tests ran in tier 3). A module's `kernels/`
+no `links` (their tests are tier 3's). A module's `kernels/`
 select its own `-sys` crate and that crate's dependents, `docs/` none, and any other
 workspace file outside every crate selects them all, `Cargo.lock` and `data/`, `clippy.toml` and the
 workspace `Cargo.toml` (its `[workspace.lints]`) among them; `pr --all`
@@ -492,7 +520,7 @@ that links, so this is the one gate of the workspace lints
 `clippy.toml`'s `disallowed_methods`, …) on them. It prints `tier 4 clippy:
 ok (Ns)`, or `tier 4 clippy: FAILED` with the lint's tail, and a failure
 runs no test. Next `cargo doc --no-deps` over the same crates with
-`RUSTDOCFLAGS=-D warnings`, still before the card: the tiers-1-to-3
+`RUSTDOCFLAGS=-D warnings`, still before the card: `link-free`'s
 `cargo doc` documents only the link-free members, so this is the one gate of
 rustdoc's lints (a broken or redundant intra-doc link, #1593) on the crates
 that link. It prints `tier 4 rustdoc: ok (Ns)`, or `tier 4 rustdoc: FAILED`
@@ -507,17 +535,25 @@ runs only if it sees two, and with one is skipped by that name
 (`--skip tier5_`) and listed by a second, build-free `--list` call. After the
 counts it prints one list, `tier 4 skipped N case(s) (<why>)`, every case
 that did not run with its binary and reason, or `tier 4 skipped: none`. No
-device visible is a skip, exit 0; a failing case fails the gate. Where cmake
-is absent, tier 4 is skipped whole with a line saying so.
+device visible is a skip, exit 0; a failing case fails the gate. Where cargo
+or cmake is absent, tier 4 is skipped whole with a line saying so.
 "Selecting GPU tiers in cargo", below, has the rule.
 
-At commit, a change to the workspace runs `devtools/test.py cargo-lint`: `cargo
-fmt --check`, and `cargo clippy --all-targets -D warnings`, over the
-link-free members only; CI's `lint` job runs it too. A crate that links is
-linted by tier 4. `Cargo.lock` is tracked, and every one of those cargo
-calls but `cargo fmt` passes `--locked`, so a manifest change committed
-without its lock update fails the gate, loudly, as `uv sync --frozen` does
-for `uv.lock`.
+**The range rule.** The push gate tests the pushed range
+(`PRE_COMMIT_FROM_REF...PRE_COMMIT_TO_REF`), not the tree, so a rebase's
+force-push tests the rebased combination: the three-dot range runs from the
+old head's merge base with the new one, so the commits main brought in are
+in it beside the branch's own, and tier 4 selects the crates either
+changed.
+
+CI's `lint` job runs `devtools/test.py cargo-lint`: `cargo fmt --check`,
+and `cargo clippy --all-targets -D warnings` over the link-free members
+only. A crate that links is linted by tier 4. At commit, a change to the
+workspace runs its mirror, `cargo-lint --fmt-only`, the format check
+alone; clippy builds, which is minutes, so it has no mirror. `Cargo.lock`
+is tracked, and every one of those cargo calls but `cargo fmt` passes
+`--locked`, so a manifest change committed without its lock update fails
+the gate, loudly, as `uv sync --frozen` does for `uv.lock`.
 
 ## Acceptance criteria: one run, a bar from analysis
 
@@ -549,21 +585,24 @@ every flake fix. Comp-chem packages validate the same way.
 
 ## The entry point: `devtools/test.py`
 
-`devtools/test.py push`, `pr` and `nightly` (#981, #985), and `cargo-lint`.
+`devtools/test.py push`, `nightly` (#981, #985), `link-free` and
+`cargo-lint`, and `pr`, a hand tool.
 
 ```bash
-devtools/test.py push       # what the pre-push hook calls
-devtools/test.py pr         # before a PR
+devtools/test.py push       # what the pre-push hook calls: tier 4
+devtools/test.py link-free  # what CI's link-free job calls: tiers 1 to 3
+devtools/test.py cargo-lint # what CI's lint job calls (--fmt-only: the commit hook's)
+devtools/test.py pr         # push's tier 4 over the uncommitted tree, by hand
 devtools/test.py nightly    # what the timer calls (#985)
 ```
 
 `devtools/test.py --help` lists every flag. The ones worth knowing:
 
 ```bash
-devtools/test.py push --dry-run              # which halves this push would run
+devtools/test.py push --dry-run              # whether this push runs tier 4, over what
 devtools/test.py nightly --dry-run           # the night's phases, nothing run
 devtools/test.py pr --preset hip             # pin a card
-devtools/test.py pr --only cargo --all       # the cargo half, every crate's tier 4
+devtools/test.py pr --all                    # every crate's tier 4
 devtools/test.py coverage --crate fb-diis    # line coverage, tier 4 over one crate
 ```
 
@@ -571,20 +610,22 @@ devtools/test.py coverage --crate fb-diis    # line coverage, tier 4 over one cr
   pre-commit's `PRE_COMMIT_FROM_REF...PRE_COMMIT_TO_REF` (by hand,
   `origin/main...HEAD` and, when the tree is dirty, its staged, unstaged and
   untracked non-ignored files, with a line saying so (#1502); a submodule is
-  its own path, never the files in it), runs the Python half when a `.py`
-  changed and the cargo half when a workspace path did, and runs nothing
-  for a docs-only push. The hook in `.pre-commit-config.yaml` is `always_run`
-  with no `files:` filter, so the dispatch is written down once, in
-  `test.py`. A push of a whole history carries no range, and runs both
-  halves; so does a range git cannot read under the hook (a shallow clone),
+  its own path, never the files in it), and runs tier 4 when a workspace
+  path changed and nothing otherwise. The hook in `.pre-commit-config.yaml`
+  is `always_run` with no `files:` filter, so the dispatch is written down
+  once, in `test.py`. A push of a whole history carries no range, and runs
+  tier 4; so does a range git cannot read under the hook (a shallow clone),
   with a line saying so. By hand, a range it cannot read (no `origin/main`)
   exits 2 and names the fetch that fixes it.
-- **`pr` runs the fast pytest set** (`FAST_TEST_ARGS` over `PREPUSH_PATHS`,
-  the same set `push` runs), after the cargo half when the branch touches
-  the workspace. It logs to `.slow-tier-reports/pr-<stamp>-<rev>-<preset>.log` and
-  appends its result line, `test.py pr PASS  rev=…  preset=…  stamp=…`, to
-  `summary.log`. `push`'s cargo half logs to `push-<stamp>-<rev>-cargo.log`.
-  `rev` is `+dirty` when tracked files differ from HEAD (lib.sh `tree_rev`).
+- **`pr` is push's tier 4 by hand**, over `origin/main...HEAD` and the
+  uncommitted tree, so an edit can be checked on the card before its
+  commit; it runs no pytest and no tiers 1 to 3, which are CI's. It logs
+  to `.slow-tier-reports/pr-<stamp>-<rev>-<preset>.log` and appends its
+  result line, `test.py pr PASS  rev=…  preset=…  stamp=…`, to
+  `summary.log`. `push` logs to `push-<stamp>-<rev>-tier4.log`, and its
+  result line is `test.py push PASS  rev=…  ran=tier4  preset=…` (`ran=none`
+  for a push that fires nothing). `rev` is `+dirty` when tracked files
+  differ from HEAD (lib.sh `tree_rev`).
 - **The preset names the card.** A `GPU_HIP_PRESETS` name (`hip`) is the HIP
   card, any other (`default`) the CUDA one; tier 4 builds `build-hip` or
   `build-cuda` for it. **Report the preset the run resolved to**, not
@@ -592,8 +633,8 @@ devtools/test.py coverage --crate fb-diis    # line coverage, tier 4 over one cr
   `gpu: auto -> <preset> (<backend>) [ <each card's load> ]`.
 - **Standard library only.** It is the push hook on the host and in the
   container, so it must run under a bare `python3`, with neither `.venv` nor
-  `/opt/venv` present. It still finds pytest through `VENV_PATHS` to run the
-  Python half, as the shell tools' `find_tool` does.
+  `/opt/venv` present. The nightly still finds pytest through `VENV_PATHS`,
+  as the shell tools' `find_tool` does.
 - **`devtools/config.sh` stays the one home of its values.** `test.py` reads it
   by evaluating it in bash and reading back the variables it needs, so a value
   is never written down twice, and an environment override (`BUILD_JOBS=8`)
@@ -615,11 +656,11 @@ devtools/test.py coverage --crate fb-diis    # line coverage, tier 4 over one cr
   visible, every device case is in it and the gate still passes: read the
   list, not the PASS.
 - Python: always pass `-rs`. Without it the suite looks identical on a GPU box
-  and a laptop. Both gates pass it.
+  and a laptop. CI's `test` job and the nightly pass it.
 - `FREE_BREAKFAST_FAST_TESTS` makes a slow cargo case return at once
   ("Slow cases", below); libtest counts it passed, and the
-  `slow cases skipped` line beside each count says so. Both gates set it, and
-  no flag turns it off; `test.py nightly` is the un-skipped run, and it
+  `slow cases skipped` line beside each count says so. The push gate,
+  `pr` and CI's `link-free` set it, and no flag turns it off; `test.py nightly` is the un-skipped run, and it
   unsets it.
 - **A card can be enumerated and still run nothing**, in which case wwr sees
   no device and tier 4 ignores every device case. The AMD one wedges with
@@ -676,8 +717,8 @@ issue and timer the nightly's pattern ("Sanitizers", below).
    not whatever the primary checkout has. Everything below is that run.
 3. **Run the whole pytest suite**, `slow` included, with no
    `FREE_BREAKFAST_FAST_TESTS`.
-4. **Run the cargo half** (#1459), as `pr --only cargo --all` runs it but with
-   no `FREE_BREAKFAST_FAST_TESTS`, so the slow cases run
+4. **Run the cargo half** (#1459), `link-free`'s tiers 1 to 3 and then
+   `pr --all`'s tier 4, but with no `FREE_BREAKFAST_FAST_TESTS`, so the slow cases run
    ("Slow cases", below): tiers 1 to 3, then every crate's
    tier 4 (its clippy and rustdoc, then its tests on `--preset default`'s
    card, under its lock; a held card is waited for, never shared).
@@ -959,7 +1000,7 @@ reason, so no runner, feature or harness is needed to see it:
   leg cannot run, with why ("Sanitizers", below): it ignores the case
   under Miri alone, which no gate runs.
 - **The gate decides whether a device is there, not each case.** Tier 4
-  (`devtools/test.py push` and `pr`) builds the libraries
+  (`devtools/test.py push`, and `pr` by hand) builds the libraries
   ([`README.md`](../README.md), "Build and test") for the backend of the
   card it holds, then, under that card's lock, asks wwr
   itself (`wwr_get_device_count`, in a child process) whether it sees a
@@ -996,8 +1037,8 @@ target directory and environment. It is the only gate of the workspace
 lints on a crate that links, since `cargo-lint` builds no library; a lint
 error is a `tier 4 clippy: FAILED` line and runs no test. Then `cargo doc
 --no-deps` over them with `RUSTDOCFLAGS=-D warnings`, the only gate of
-rustdoc's lints (a broken intra-doc link) on a crate that links, since the
-tiers-1-to-3 `cargo doc` documents only the link-free members; a failure is
+rustdoc's lints (a broken intra-doc link) on a crate that links, since
+`link-free`'s `cargo doc` documents only the link-free members; a failure is
 a `tier 4 rustdoc: FAILED` line and runs no test either.
 
 **Tier 5 needs a second device, and extends the same rule.** Its case
@@ -1387,8 +1428,8 @@ its cargo half.
   the run (the nightly's leg, so the night, and its issue lists each),
   and every floor the run is 0.1 % or more above is printed, failing
   nothing. The comparison is exact (covered × 1000 against the floor's
-  tenths × lines). A by-hand `--crate` run is held to none. The push and pr gates do not run
-  it: an instrumented tier 4 does not fit their five minutes.
+  tenths × lines). A by-hand `--crate` run is held to none. The push gate does not run
+  it: an instrumented tier 4 does not fit its five minutes.
   - **Set from a run, rounded down:** a floor is a run's number rounded
     down to 0.1 % (`covered * 1000 // lines / 10`), so the run it was read
     from, and an unchanged tree's rerun, cannot fail it. The first floors
@@ -1402,15 +1443,16 @@ its cargo half.
     `tests/pytest/test_coverage_floor.py` compares the file with its last
     version (the branch's base on `origin/main`, or on main the version
     before the last commit that changed it) and fails a lowering without
-    one, in the pr gate's fast pytest tier and the nightly's. CI's
-    one-commit checkout holds no last version and skips it, saying so.
+    one, in CI's `test` job, whose checkout carries the history
+    (`fetch-depth: 0`) for it, and in the nightly's. A checkout that holds
+    no last version (a shallow clone) skips it, saying so.
   - **Every member, nothing else:** the same test fails a workspace
     member with no entry, or an entry no member has, at the PR; the
     nightly fails them too. A new crate's PR adds its floor, from its
     own `test.py coverage` run.
   - **95 % at least (#2308):** no floor, a crate's or the total's, may be
     under 95.0 (`devtools/test.py`'s `LEAST_FLOOR`). Reading the file
-    refuses one under it, so the pr gate's fast pytest tier
+    refuses one under it, so CI's `test` job
     (`tests/pytest/test_coverage_floor.py`) fails it at the PR and the
     nightly's floor check fails the night; a new crate's entry is born
     at 95 or more. A crate with no line to count (`fb-device-check`,
@@ -1945,8 +1987,8 @@ binary are ignored under Miri. Of the tree's own `unsafe`, the leg reaches
 
 ## What stays out of scope
 
-- **`.github/workflows/ci.yml`** runs lint, `cargo-lint` and the fast pytest
-  tier. Nothing server-side builds the CMake project or runs a device
+- **`.github/workflows/ci.yml`** runs lint, `cargo-lint`, tiers 1 to 3
+  (`link-free`) and the fast pytest tier. Nothing server-side builds the CMake project or runs a device
   test: getting the toolchain image and a card onto a runner is its own
   project.
 - **A HIP nightly.**

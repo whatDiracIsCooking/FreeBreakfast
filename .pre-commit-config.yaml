@@ -1,11 +1,17 @@
-# Two stages, deliberately different in cost:
+# Two stages, deliberately different in cost (docs/testing.md "Gates": each
+# check has one enforcing home):
 #
-#   commit: lint only, and only on the files you actually staged. pre-commit
-#           passes staged files to a hook, so a tree with pre-existing findings
-#           does not block every commit -- only files you touch are checked.
-#   push:   one test gate, devtools/test.py push. It reads the pushed range
-#           itself and runs the fast Python tier when a .py changed and the
-#           cargo half when a workspace path did (docs/testing.md "Gates").
+#   commit: the cheap checks only, and only on the files you actually staged.
+#           pre-commit passes staged files to a hook, so a tree with
+#           pre-existing findings does not block every commit -- only files
+#           you touch are checked. Most of them are MIRRORS of CI's `lint`
+#           job, kept here because they take seconds and save a CI round
+#           trip; CI is what enforces them. Clippy is not here: CI's
+#           `cargo-lint` holds it on the link-free crates, and the push
+#           gate's tier 4 on the crates that link.
+#   push:   the one GPU gate, devtools/test.py push: tier 4 alone. It reads
+#           the pushed range itself and runs when a workspace path changed.
+#           Tiers 1 to 3 and pytest are CI's (`link-free`, `test`).
 #
 # No hook REWRITES a file. A formatter run as a hook rewrites whole files
 # behind your back and buries the real diff in restyling. The format is still
@@ -18,9 +24,9 @@
 #
 # The push gate is a FAST gate: a gate that costs many minutes is one people
 # bypass with --no-verify -- worse than no gate. So the slow cases skip under
-# FREE_BREAKFAST_FAST_TESTS, and the cargo half's tier 4 tests only the crates
-# the push affects. `devtools/test.py pr` stays off the push path, run before
-# you open the PR -- same reasoning that keeps `-m slow` off the Python half.
+# FREE_BREAKFAST_FAST_TESTS, and tier 4 tests only the crates the push
+# affects. `devtools/test.py pr` is the same tier 4 by hand, over the
+# uncommitted tree; no gate runs it.
 
 # deps/WarpWraps and deps/FelizJueves are submodules -- their own hooks are
 # their repositories' business, and rewriting files in there would show up as
@@ -87,20 +93,18 @@ repos:
         language: script
         files: '\.(cppm|cpp|cu|cuh|h|hpp|py)$'
 
-  # Rust's format and lint -- docs/testing.md "What runs when". For a
-  # commit touching a Rust source or a cargo file of the workspace (the
+  # Rust's format, a mirror of CI's `cargo-lint` -- docs/testing.md "Gates".
+  # For a commit touching a Rust source or a cargo file of the workspace (the
   # prototypes under experimental/ are their own packages, outside it),
-  # `cargo fmt --check` and `cargo clippy --all-targets
-  # -D warnings` over the workspace (not the staged files: cargo checks
-  # crates, not files), clippy over the members that build without the wwr
-  # library. Checks, never rewrites, like `format`. Skips, with a line,
-  # where cargo is absent: the toolchain is the container's. The members
-  # that link are linted by the push/pr gates' tier 4, which builds wwr.
+  # `cargo fmt --check` over the workspace (not the staged files: cargo
+  # formats crates, not files). Checks, never rewrites, like `format`. Skips,
+  # with a line, where cargo is absent: the toolchain is the container's.
+  # Clippy is not mirrored: it builds, which is minutes, not seconds.
   - repo: local
     hooks:
-      - id: cargo-lint
-        name: cargo fmt --check, clippy -D warnings (commits touching Rust)
-        entry: devtools/test.py cargo-lint
+      - id: cargo-fmt
+        name: cargo fmt --check (commits touching Rust)
+        entry: devtools/test.py cargo-lint --fmt-only
         language: script
         files: '(\.rs$|(^|/)Cargo\.(toml|lock)$|(^|/)clippy\.toml$|^\.cargo/)'
         exclude: '^experimental/'
@@ -143,14 +147,14 @@ repos:
   # The push gate. `stages: [pre-push]` means it runs at `git push`, not on
   # commit. It always runs and decides for itself what to test: pre-commit
   # exports the pushed range as PRE_COMMIT_FROM_REF/PRE_COMMIT_TO_REF, and
-  # test.py diffs it, so the dispatch -- the Python half on a .py change, the
-  # cargo half on a workspace path, nothing on any other docs-only push -- lives
-  # in one place. A `files:` filter here would be a second copy of it, and
-  # pass_filenames would let pre-commit split a long file list over several
-  # runs of the gate. The cargo half SKIPS itself -- not the push -- when
-  # cargo is absent, and its tier 4 when cmake is, so a host-side push is not
-  # forced onto --no-verify. Bypass a one-off with `git push --no-verify`.
-  # It is a local gate, not server-enforced.
+  # test.py diffs it, so the dispatch -- tier 4 on a workspace path, nothing
+  # on any other push -- lives in one place, and a rebase's force-push tests
+  # the rebased combination. A `files:` filter here would be a second copy of
+  # it, and pass_filenames would let pre-commit split a long file list over
+  # several runs of the gate. Tier 4 SKIPS itself -- not the push -- when
+  # cargo or cmake is absent, so a host-side push is not forced onto
+  # --no-verify. Bypass a one-off with `git push --no-verify`. It is a local
+  # gate, not server-enforced: CI has no card.
   - repo: local
     hooks:
       - id: test-push

@@ -99,9 +99,12 @@ row that names a check that does not exist. A PR that builds a feature whose
 row is `**unenforced** (not built: ...)` ships that row's check and flips it
 (`docs/rules.md`, "Enforced at birth").
 
-**Gates:** `devtools/test.py pr --only cargo`, and the commit hook's `cargo fmt --check` and clippy `-D warnings`. The hook's
-clippy reaches only the link-free crates; tier 4 of the gates lints the
-crates that link, after building the library.
+**Gates:** the push gate's tier 4 (`devtools/test.py push`: clippy,
+rustdoc and the tests of the affected crates that link, on a card), and
+CI's `lint` (`cargo-lint`: `cargo fmt --check`, clippy `-D warnings` on the
+link-free crates) and `link-free` (tiers 1 to 3). The commit hook mirrors
+`cargo fmt --check` alone. `devtools/test.py pr` is the same tier 4 by
+hand, over the uncommitted tree.
 
 ## Setup
 
@@ -250,9 +253,9 @@ Python `tools/atomic_cd`, whose `data/aux_basis/*-acCD-6-6.json` sets
 |---|---|---|
 | Source | the workspace (its crates, kernels and CMake project, `devtools/test.py`'s `WORKSPACE_PATHS`) | `tests/pytest/`, `devtools/hooks/*.py`, `tools/` |
 | Tests | each crate's `cargo test` cases, device ones `#[ignore = "tier 4: needs a GPU"]` (`docs/testing.md`) | `tests/pytest/`, run by pytest |
-| Driver | `devtools/test.py push` / `pr` / `nightly` (the cargo half) | `devtools/test.py push` / `pr` / `nightly`, `pytest` |
-| Lint | `devtools/test.py cargo-lint` (commit hook + CI), tier 4's clippy on the crates that link | `ruff check`, `ruff format --check` (commit hook + CI) |
-| Gated by | `test.py push`'s and `pr`'s cargo half; on the server `cargo-lint` only | `test.py push`'s Python half + CI |
+| Driver | `devtools/test.py push` (tier 4) / `link-free` (tiers 1 to 3) / `nightly`, `pr` by hand | `pytest`, `devtools/test.py nightly` |
+| Lint | `devtools/test.py cargo-lint` (CI; the commit hook mirrors its `cargo fmt --check`), tier 4's clippy on the crates that link | `ruff check`, `ruff format --check` (CI; mirrored by the commit hook) |
+| Gated by | CI's `lint` and `link-free`; `test.py push`'s tier 4 on a card | CI's `lint` and `test` |
 
 **The C++ tree is not on main** (#2074). It lives on at the `cpp-final` tag,
 and that tag's own `devtools/test.py pr --cpp` is how it is built and tested
@@ -260,43 +263,54 @@ and that tag's own `devtools/test.py pr --cpp` is how it is built and tested
 
 ### What is gated, and what is not
 
-There are two gates, both `devtools/test.py` (`docs/testing.md` "Gates").
-`git push` runs `test.py push`, by pre-commit's pre-push stage: the fast pytest
-tier when the push touches a `.py`.
-Any workspace path (`devtools/test.py`'s `WORKSPACE_PATHS`: each member's
-module directory, `Cargo.*`, `.cargo/`, the CMake project, the kernel
-sources, `docs/`, `examples/`, `tests/data/`, `data/`, `README.md` and this
-file) fires the **cargo half** and not the Python one, even its `.cu`,
-CMake and `.py`, and the gate's line names the first such path:
-tiers 1 to 3, `cargo test` over the workspace members whose graph declares
-no `links` (no `wwr-sys`, no kernel `-sys` crate; found by `cargo tree`,
-never listed), then `cargo doc -D warnings` over the same members; then
-tier 4: the CMake project built
-for the gate's card, `cargo clippy --all-targets -D warnings` over the
-affected crates that link the library (each changed crate and its reverse
-dependents; the only gate of the workspace lints on them, since
-`cargo-lint` lints the link-free ones alone), and under the card's lock
-every test of those crates. A
-device case is `#[ignore = "tier 4: needs a GPU"]`: it runs only when wwr
-sees a device, and the gate prints every case that did not run, with its
-reason (`docs/testing.md` "Selecting GPU tiers in cargo").
-`test.py pr` is the gate
-before a PR: the cargo half when the branch touches the workspace (`--only cargo`
-forces it; `--all`, every crate's tier 4), then the fast pytest tier. The
-nightly runs both unskipped (`docs/testing.md` "The nightly").
-CI runs lint (cargo fmt and clippy included, `devtools/test.py cargo-lint`,
-which a commit touching the workspace also runs) + the fast pytest tier per PR.
+Each check has **one enforcing home** (`docs/testing.md` "Gates", whose
+table lists them): CI for everything that needs no card, the push gate for
+tier 4. The only overlap is a mirror, a seconds-long check the commit hook
+runs too to save a CI round trip (ruff, the format checks, `cargo fmt
+--check`, cmake-lint, the C++ greps); CI is what enforces it.
+
+- **CI** (`.github/workflows/ci.yml`, every PR): `lint` (ruff, the format
+  check, cmake-lint, the C++ greps, and `devtools/test.py cargo-lint`:
+  `cargo fmt --check` and clippy `-D warnings` over the link-free crates),
+  `link-free` (`devtools/test.py link-free`, tiers 1 to 3: `cargo test` in
+  debug over the workspace members whose graph declares no `links` (no
+  `wwr-sys`, no kernel `-sys` crate; found by `cargo tree`, never listed),
+  then `cargo doc -D warnings` over the same members) and `test` (the fast
+  pytest tier).
+- **The push gate**, `devtools/test.py push`, which `git push` runs by
+  pre-commit's pre-push stage: **tier 4 alone**, and only when the pushed
+  range touches a workspace path (`devtools/test.py`'s `WORKSPACE_PATHS`:
+  each member's module directory, `Cargo.*`, `.cargo/`, the CMake project,
+  the kernel sources, `docs/`, `examples/`, `tests/data/`, `data/`,
+  `README.md` and this file); the gate's line names the first such path,
+  and any other push, a Python-only one among them, runs nothing. Tier 4:
+  the CMake project built for the gate's card, `cargo clippy --all-targets
+  -D warnings` and `cargo doc -D warnings` over the affected crates that
+  link the library (each changed crate and its reverse dependents; the
+  only gate of the workspace lints on them, since `cargo-lint` lints the
+  link-free ones alone), and under the card's lock every test of those
+  crates. A device case is `#[ignore = "tier 4: needs a GPU"]`: it runs
+  only when wwr sees a device, and the gate prints every case that did
+  not run, with its reason (`docs/testing.md` "Selecting GPU tiers in
+  cargo"). It tests the pushed range, so a rebase's force-push tests the
+  rebased combination.
+
+`devtools/test.py pr` is **no gate**: the same tier 4 by hand over
+`origin/main...HEAD` and the uncommitted tree (`--all`, every crate's),
+for a check before the commit. Nothing requires it; a PR quotes the push
+gate's log. The nightly runs everything unskipped (`docs/testing.md` "The
+nightly").
 
 `CMakeLists.txt` is the tree's **one CMake project**: it configures
 `deps/WarpWraps` alone and
 builds the wwr C ABI library and the forked kernel libraries the crates
 link, with presets `cuda` and `hip` into `build-cuda` and
-`build-hip` (`README.md` "Build and test"). The cargo half's tier
-4 builds it, for the gate's card.
+`build-hip` (`README.md` "Build and test"). The push gate's tier 4
+builds it, for the gate's card.
 
 Nothing on the server builds the CMake project or runs a device test:
-`devtools/test.py pr` before opening a PR is the whole correctness gate for
-the crates that link, and it is a human one.
+the push gate is the whole correctness gate for the crates that link, and
+it is a local one (`--no-verify` passes it).
 
 **`docs/testing.md` is the home of the test infrastructure:** the gates, how
 to read their runs, the nightly and its records.
@@ -356,15 +370,15 @@ variant. It does not check the container `name` field.
 - Cargo: tier 4 prints every case that did not run, with its reason
   (`tier 4 skipped N case(s) (<why>)`); with no device visible every device
   case is in it, and the gate still passes. Python: always pass `-rs`.
-- `FREE_BREAKFAST_FAST_TESTS`, which both gates set, makes the slow cargo
-  cases return at once; `devtools/test.py nightly`, a timer on this box, is
+- `FREE_BREAKFAST_FAST_TESTS`, which the push gate and CI's `link-free`
+  set, makes the slow cargo cases return at once; `devtools/test.py nightly`, a timer on this box, is
   the un-skipped run (`docs/testing.md` "The nightly").
 - **A card can be enumerated and still run nothing**, and then wwr sees no
   device and every device case is ignored: believe `devtools/doctor.sh`'s
   `gpu devices` section over the enumeration. **A card can also wedge mid-run**
   (gfx1200, #477): suspect the card before the case, and rerun on the other
   backend.
-- **Both gates have a budget: under five minutes on a busy card.**
+- **The push gate has a budget: under five minutes on a busy card.**
 
 ### The one portability hole no tier sees
 

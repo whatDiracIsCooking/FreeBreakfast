@@ -68,7 +68,7 @@ DEVCONTAINER_CONFIG=${DEVCONTAINER_CONFIG:-.devcontainer/cuda/devcontainer.json}
 # --- the preset, and the card ----------------------------------------------
 
 # Which preset the scripts drive. For devtools/test.py it names the card the
-# cargo half's tier 4 runs on: a GPU_HIP_PRESETS name is the HIP card, any
+# push gate's tier 4 runs on: a GPU_HIP_PRESETS name is the HIP card, any
 # other (`default`) the CUDA one, and tier 4 builds the CMake project
 # for that backend (build-cuda or build-hip). build.sh and
 # kernel-compile-watchdog.sh configure the root CMakePresets.json preset of
@@ -330,22 +330,15 @@ GPU_POLL_SECONDS=${GPU_POLL_SECONDS:-5}
 # only ranks the cards for `auto`.
 GPU_LOAD_SAMPLES=${GPU_LOAD_SAMPLES:-4}
 
-# The marker expression selecting the fast iteration loop, which the push and
-# pr gates run. The nightly (devtools/test.py nightly) runs the whole suite,
+# The marker expression selecting the fast iteration loop, which
+# `devcontainer.sh test` runs (CI's `test` job spells the same marker; no
+# local gate runs pytest). The nightly (devtools/test.py nightly) runs the whole suite,
 # with no marker. Empty disables the split -- everything is "fast".
 # NB the single quotes around the defaults: inside ${VAR:-default} bash strips
 # one level of quoting, so an unquoted `-m "not slow"` would reach pytest as
 # the three words `-m`, `not`, `slow` -- a marker expression of `not` and a
 # path called `slow`, which collects nothing and says only "no tests ran".
 FAST_TEST_ARGS=${FAST_TEST_ARGS:-'-m "not slow"'}
-
-# What the pre-push gate runs. Deliberately a curated list rather than the
-# whole suite: the gate should cost seconds, so anything driving a compiler, a
-# GPU or the network belongs in CI instead. The value is passed to pytest
-# verbatim after FAST_TEST_ARGS, so paths, node ids and -k expressions all
-# work. Empty means "whatever pytest collects by default", which is the right
-# starting point for a small project.
-PREPUSH_PATHS=${PREPUSH_PATHS:-}
 
 # Where devtools/test.py writes its run logs. Relative paths are resolved
 # against the repo root (the nightly's, against the primary checkout's).

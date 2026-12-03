@@ -164,7 +164,7 @@ gpu_backend_of_preset() {
 
 # Whether this machine can build AND run a backend: its device nodes exist and
 # its compiler is on PATH. Device nodes rather than nvidia-smi, for the reason
-# devtools/test.py's push gate gives: NVML routinely fails inside a container
+# devtools/test.py's tier 4 gives: NVML routinely fails inside a container
 # whose CUDA runtime works.
 gpu_card_alive() {
   case "$1" in

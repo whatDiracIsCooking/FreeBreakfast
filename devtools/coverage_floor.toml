@@ -5,7 +5,7 @@
 #
 # A floor is a percentage with at most one decimal, never under 95.0 (#2308:
 # devtools/test.py's LEAST_FLOOR, so a new crate's entry is born at 95 or
-# more; the file's check, in the pr gate's pytest and the nightly, fails
+# more; the file's check, in CI's pytest and the nightly, fails
 # a floor under it). It is set from a measured run rounded DOWN to 0.1 %
 # (covered * 1000 // lines / 10), so the run it was read from, and an
 # unchanged tree's rerun, never fails it. The first set

@@ -181,13 +181,16 @@ process model"). Then, before you call a change done:
 ```bash
 cargo fmt --all --check
 uv run --frozen devtools/test.py cargo-lint
-cargo test --locked -p fb-doc-check
-uv run --frozen devtools/test.py pr --only cargo --preset default
+uv run --frozen devtools/test.py link-free
+uv run --frozen devtools/test.py pr --preset default
 ```
 
-The last line is the gate: tiers 1 to 3, then tier 4's clippy, rustdoc and
-tests over the affected crates that link, on one card (`--preset hip` for
-the HIP card). Send its output to a file and run it in the background; wait
+`cargo-lint` and `link-free` are what CI's `lint` and `link-free` jobs
+run: clippy, tiers 1 to 3 (`fb-doc-check` among them). The last line is
+the push gate's tier 4 run by hand over your uncommitted tree: clippy,
+rustdoc and tests over the affected crates that link, on one card
+(`--preset hip` for the HIP card). `git push` runs the same tier 4 over the
+pushed range, and its log is what the PR quotes. Send its output to a file and run it in the background; wait
 for its exit notice, never poll for it with a process search. One card's
 pass is enough. When the change touches a `.cu`, also run
 `devtools/cross-backend-check.sh`, which compiles the kernel libraries for
