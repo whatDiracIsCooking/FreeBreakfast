@@ -20,35 +20,48 @@
 //! lowest eigenvalue, so `x = v / v₀ = −(M − μ)⁻¹ f` descends whatever
 //! M's inertia: past a saddle point, along its negative curvature.
 //!
-//! **The step is scaled into the trust radius h**: `κ = x / α`, α the
-//! least at or above 1 for which `‖κ‖ ≤ h`. From the eigenpair's two
-//! rows, `fᵀx = μ` and `M x = μ x − f`, so the model's change along it is
-//! `4 q(x / α) = 4 (μ/α + μ (‖x‖² − 1) / 2α²)`, read off μ and v₀ with
-//! no further product, and `‖x‖² = (1 − v₀²) / v₀²` of the unit Ritz
-//! vector. A trial is one J/K pass at `C_ref exp(K)` (GDM's exact
+//! **The step is searched inside the Davidson's subspace** (the paper's
+//! level-shifted step): the augmented Hessian with its gradient scaled,
+//! `[[0, α fᵀ], [α f, M]]`, has the lowest eigenpair `(μ, (u₀, u))` with
+//! `x = u / (α u₀) = −(M − μ)⁻¹ f`, the Newton step level-shifted by μ,
+//! which falls and shortens the step as α grows. In the subspace V the
+//! Davidson leaves (its [`Eigensolver::projected`]: `G = Vᵀ A V` and V's
+//! head row h), the scaled problem is `G + (α − 1)(h gᵀ + g hᵀ)`,
+//! `g = G h` the gradient's column projected (V holds the head's unit
+//! vector, its start, and never collapses), an `m × m` matrix on the
+//! host, m at most [`MAX_MICRO`]. When the α = 1 step `‖x‖` is within
+//! the trust radius h it is the step; otherwise α is bisected until
+//! `‖x‖ = h`, `‖x‖² = (1 − u₀²) / (α u₀)²` of the unit Ritz vector,
+//! `u₀ = hᵀy`. The step κ is that Ritz vector's tail over `α u₀`,
+//! formed on gpu0 as `V y` by host scalars
+//! ([`Eigensolver::combine`]), and the model's change `4 q(κ)` is the
+//! subspace's: `fᵀκ = gᵀy / (α u₀)` and `κᵀMκ = (yᵀGy − 2 u₀ gᵀy) /
+//! (α u₀)²`, with no further product. (Scaling the α = 1 step into the
+//! radius instead, `κ = x / α`, took the same macro-iterations and J/K
+//! passes on every case of `tools/scf_hard_cases.py`, #2499.)
+//! A trial is one J/K pass at `C_ref exp(K)` (GDM's exact
 //! rotation): a trial whose energy rises above the reference's by more
 //! than the pass's rounding (GDM's `rise_bar`) is rejected and the step
-//! shortened to [`SHRINK`] of its length along the same eigenvector, no
+//! searched again in the same subspace at [`SHRINK`] of its length, no
 //! Davidson again; an accepted one updates h by the ratio `r` of the
 //! actual to the predicted change, [`SHRINK`] of the step under
 //! [`POOR`], [`GROW`] above [`GOOD`] to at most [`MAX_RADIUS`], and is
-//! the next reference. The paper rescales α inside the Davidson's
-//! subspace; scaling the α = 1 step instead keeps the Davidson the
-//! stability check's, the operator a closure, at the cost of a step off
-//! the level-shifted one when the radius binds.
+//! the next reference.
 //!
-//! **Host reads**: a trial's one, its energy, residual and GDM's flags; a
-//! Davidson's two an iteration (its own); and the step's, v₀ after the
-//! Davidson's last enqueue, before the rotation it scales. Every BLAS
-//! coefficient is a host scalar; nothing is uploaded.
+//! **Host reads**: a trial's one, its energy, residual and GDM's flags;
+//! and a Davidson's two an iteration (its own), the last of which brings
+//! the projected problem the step is searched in. Every BLAS coefficient
+//! is a host scalar; nothing is uploaded.
 
+use contracts::debug_requires;
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
+use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{Density, JkSum, PassTimes};
 
-use crate::davidson::{Davidson, Eigensolver};
+use crate::davidson::{Davidson, Eigensolver, ascending, jacobi};
 use crate::gdm::{GdmTenants, preconditioner};
 use crate::orbital_hessian::OrbitalHessian;
 use crate::{GPU0, OP_N, OP_T};
@@ -86,11 +99,15 @@ const MAX_MICRO: usize = 16;
 /// micro-iterations tighten as the loop converges.
 const MICRO_SHARE: f64 = 0.1;
 
+/// The bisection of α stops when its bracket is this narrow relative to
+/// α: the step's length is then the radius to about as much.
+const ALPHA_TOLERANCE: f64 = 1e-10;
+
 /// TRAH's tenants of the loop's layout at `n` AOs and `o` occupied
 /// orbitals: on gpu0 the Davidson's at one root over `n_vir n_occ + 1`,
 /// the eigenvector, the gaps, the preconditioner, the product's left
 /// factor, `G C_o` block and sum at a pass of one density; pinned, the
-/// eigenvalue's, the residual's, v₀'s, the pass's J/K weights' and the
+/// eigenvalue's, the residual's, the pass's J/K weights' and the
 /// trial's flags' host ends.
 pub(crate) struct TrahSpans {
     dims: (usize, usize),
@@ -102,7 +119,6 @@ pub(crate) struct TrahSpans {
     half: Span<f64>,
     sum: Span<f64>,
     h_values: Span<f64>,
-    h_head: Span<f64>,
     h_weights: Span<f64>,
     h_info: Span<i32>,
 }
@@ -142,7 +158,6 @@ impl TrahSpans {
             half: dev.span(n * o),
             sum: dev.span(n * n),
             h_values: pin.span(1),
-            h_head: pin.span(1),
             h_weights: pin.span(2),
             h_info: pin.span(3),
         })
@@ -164,7 +179,6 @@ impl TrahSpans {
             half: dev(self.half),
             sum: dev(self.sum),
             h_values: pin(self.h_values),
-            h_head: Some(pin(self.h_head)),
             h_weights,
             h_info: Some(scratch.pinned(GPU0, self.h_info)),
         }
@@ -175,7 +189,7 @@ impl TrahSpans {
 pub(crate) struct Trah<'a> {
     dims: (usize, usize),
     solver: Eigensolver<'a>,
-    /// The augmented Hessian's lowest eigenvector, `(v₀, v)`: the step's
+    /// The step's Ritz vector, `(u₀, u)` ([`Trah::within`]): the step's
     /// direction is its tail.
     pub(crate) vectors: DeviceScratch<'a, f64>,
     gap: DeviceScratch<'a, f64>,
@@ -185,30 +199,25 @@ pub(crate) struct Trah<'a> {
     sum: DeviceScratch<'a, f64>,
     /// The eigenvalue and its residual.
     h_values: PinnedScratch<'a, f64>,
-    /// The host ends of copies, home between them.
-    h_head: Option<PinnedScratch<'a, f64>>,
     h_weights: PinnedScratch<'a, f64>,
     h_info: Option<PinnedScratch<'a, i32>>,
 }
 
-/// A macro-iteration's eigenpair, on the host: what scales its step.
+/// A macro-iteration's Davidson, on the host; its subspace, which the
+/// step is searched in, stays in the solver ([`Trah::within`]).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Newton {
     /// The augmented Hessian's lowest eigenvalue μ, in M's units.
     pub(crate) mu: f64,
-    /// The eigenvector's head v₀.
-    head: f64,
-    /// `‖x‖`, `x = v / v₀`, the unscaled step.
-    length: f64,
     /// The micro-iterations, and the eigenpair's residual.
     pub(crate) micro: usize,
     pub(crate) residual: f64,
 }
 
-/// A step scaled into a trust radius ([`Newton::within`]).
+/// A step in a trust radius ([`Trah::within`]).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Scaled {
-    /// The factor on the eigenvector's tail: `κ = t v`.
+    /// The factor on the Ritz vector's tail: `κ = t u`.
     pub(crate) t: f64,
     /// `‖κ‖`.
     pub(crate) length: f64,
@@ -216,23 +225,97 @@ pub(crate) struct Scaled {
     pub(crate) predicted: f64,
 }
 
-impl Newton {
-    /// The step at the trust radius `radius`: `κ = x / α`, `α = max(1,
-    /// ‖x‖ / radius)`, its length and the model's change `4 q(κ)` (the
-    /// module doc's "The step is scaled").
-    pub(crate) fn within(&self, radius: f64) -> Scaled {
-        let s = (radius / self.length).min(1.0);
-        let q = s * self.mu + 0.5 * s * s * self.mu * (self.length * self.length - 1.0);
-        Scaled {
-            t: s / self.head,
-            length: s * self.length,
-            predicted: 4.0 * q,
-        }
+/// The step at the trust radius `radius` from a subspace's projected
+/// augmented Hessian: its order `m`, `G` (`m × m`, column-major) and V's
+/// head row `head`; the Ritz vector's coefficients into `y` (the module
+/// doc's "The step is searched").
+///
+/// # Errors
+/// `Numerical` for a Ritz vector with no head, which no step divides, or
+/// a radius no finite α reaches.
+#[debug_requires(
+    le!(1, m) && le!(m, MAX_MICRO) && eq!(g.len(), m * m) && eq!(head.len(), m) && le!(m, y.len()),
+    "a subspace of 1 to MAX_MICRO vectors, its G and head row, y holds its coefficients"
+)]
+fn step((m, g, head): (usize, &[f64], &[f64]), radius: f64, y: &mut [f64]) -> Result<Scaled> {
+    const S: usize = MAX_MICRO;
+    // The gradient's column projected, g = G h.
+    let mut grad = [0.0; S];
+    for r in 0..m {
+        grad[r] = (0..m).map(|c| g[r + m * c] * head[c]).sum();
     }
+    // The lowest pair at α: its head u₀ and the step's length, its
+    // coefficients into `y`.
+    let lowest = |alpha: f64, y: &mut [f64]| -> Result<(f64, f64)> {
+        let (mut a, mut vectors) = ([0.0; S * S], [0.0; S * S]);
+        for c in 0..m {
+            for r in 0..m {
+                a[r + m * c] =
+                    g[r + m * c] + (alpha - 1.0) * (head[r] * grad[c] + grad[r] * head[c]);
+            }
+        }
+        jacobi(&mut a[..m * m], &mut vectors[..m * m], m);
+        let e = ascending(&a[..m * m], m)[0];
+        y[..m].copy_from_slice(&vectors[m * e..m * (e + 1)]);
+        let u0: f64 = (0..m).map(|r| head[r] * y[r]).sum();
+        if u0.abs() <= f64::EPSILON || !u0.is_finite() {
+            return Err(Error::numerical(format!(
+                "scf: TRAH: the augmented Hessian's lowest Ritz vector at α = {alpha:.3e} has \
+                 head {u0:.3e}: no step along it"
+            )));
+        }
+        let norm2: f64 = y[..m].iter().map(|c| c * c).sum();
+        let length = (norm2 - u0 * u0).max(0.0).sqrt() / (alpha * u0.abs());
+        Ok((u0, length))
+    };
+    let (u0, length) = lowest(1.0, y)?;
+    let (alpha, u0, length) = if length <= radius {
+        (1.0, u0, length)
+    } else {
+        // The bracket: the step shortens as α grows.
+        let (mut lo, mut hi) = (1.0, 2.0);
+        loop {
+            let (_, at) = lowest(hi, y)?;
+            if at <= radius {
+                break;
+            }
+            if hi > 1e30 {
+                return Err(Error::numerical(format!(
+                    "scf: TRAH: no level shift brings the step under the trust radius \
+                     {radius:.3e}: {at:.3e} at α = {hi:.1e}"
+                )));
+            }
+            (lo, hi) = (hi, 2.0 * hi);
+        }
+        while hi - lo > ALPHA_TOLERANCE * hi {
+            let mid = 0.5 * (lo + hi);
+            if lowest(mid, y)?.1 > radius {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        // The pair at the bracket's top, within the radius.
+        let (u0, length) = lowest(hi, y)?;
+        (hi, u0, length)
+    };
+    // The model's change, the subspace's own: fᵀu = gᵀy and
+    // uᵀMu = yᵀGy − 2 u₀ gᵀy, u the Ritz vector's tail.
+    let gy: f64 = (0..m).map(|r| grad[r] * y[r]).sum();
+    let ygy: f64 = (0..m)
+        .map(|c| y[c] * (0..m).map(|r| g[r + m * c] * y[r]).sum::<f64>())
+        .sum();
+    let t = 1.0 / (alpha * u0);
+    let q = t * gy + 0.5 * t * t * (ygy - 2.0 * u0 * gy);
+    Ok(Scaled {
+        t,
+        length,
+        predicted: 4.0 * q,
+    })
 }
 
 /// The trust radius after an accepted step `step` of ratio `ratio`, from
-/// `radius` (the module doc's "The step is scaled").
+/// `radius` (the module doc's "The step is searched").
 pub(crate) fn updated(radius: f64, step: &Scaled, ratio: f64) -> f64 {
     if ratio < POOR {
         SHRINK * step.length
@@ -288,16 +371,13 @@ impl Trah<'_> {
     /// ([`GdmTenants::canonical`]) at the turn's residual `norm`: the gaps
     /// and the preconditioner formed on gpu0 from its orbital energies,
     /// the Davidson over the augmented Hessian, each product a J/K pass by
-    /// `jk` (the module doc's "A macro-iteration"), then v₀ read, one
-    /// wait. The eigenpair's scalars; its vector in [`Trah::vectors`].
+    /// `jk` (the module doc's "A macro-iteration"). The eigenpair's
+    /// scalars; its subspace, which [`Trah::within`] searches, in the
+    /// solver.
     ///
     /// # Errors
-    /// An enqueue's, a read's or `jk`'s failure; the Davidson's
-    /// stagnation, `Numerical`; and `Numerical` for an eigenvector with no
-    /// head, which no step scales.
-    ///
-    /// # Panics
-    /// If an earlier read failed, which took v₀'s host end with it.
+    /// An enqueue's, a read's or `jk`'s failure; and the Davidson's
+    /// stagnation, `Numerical`.
     pub(crate) fn solve<F>(
         &mut self,
         held: &mut Held<'_>,
@@ -459,27 +539,37 @@ impl Trah<'_> {
             }
             Err(e) => return Err(e),
         };
-        let h_head = self
-            .h_head
-            .take()
-            .expect("v₀'s host end is home: no earlier read failed");
-        let on = held.gpu(GPU0).stream();
-        let h_head = turn_read!(on.download(h_head, &part(&self.vectors, 0, 1))?)?;
-        let head = h_head[0];
-        self.h_head = Some(h_head);
-        if head.abs() <= f64::EPSILON || !head.is_finite() {
-            return Err(Error::numerical(format!(
-                "scf: TRAH: the augmented Hessian's lowest eigenvector has head {head:.3e}: no \
-                 step along it"
-            )));
-        }
         Ok(Newton {
             mu: self.h_values[0],
-            head,
-            length: ((1.0 - head * head).max(0.0)).sqrt() / head.abs(),
             micro,
             residual: residual[0],
         })
+    }
+
+    /// The step from the last [`Trah::solve`]'s subspace at the trust
+    /// radius `radius` (the module doc's "The step is searched"), its Ritz
+    /// vector formed in [`Trah::vectors`] on gpu0; no read. `newton` is
+    /// that solve's.
+    ///
+    /// # Errors
+    /// An enqueue's failure; `Numerical` for a Ritz vector with no head,
+    /// which no step divides, or a radius no finite level shift reaches.
+    pub(crate) fn within(
+        &mut self,
+        gpu: &GpuResources,
+        newton: &Newton,
+        radius: f64,
+    ) -> Result<Scaled> {
+        let mut y = [0.0; MAX_MICRO];
+        let s = step(self.solver.projected(), radius, &mut y)?;
+        let (m, _, _) = self.solver.projected();
+        self.solver.combine(gpu, &y[..m], &mut self.vectors)?;
+        log::debug!(
+            "scf: TRAH: the step {:.3e} at the trust radius {radius:.3e}, mu = {:.6e}",
+            s.length,
+            newton.mu
+        );
+        Ok(s)
     }
 }
 
@@ -487,61 +577,72 @@ impl Trah<'_> {
 mod tests {
     use super::*;
 
-    /// The model's change along the scaled step is `fᵀκ + ½ κᵀ M κ`, four
-    /// times, on a 2 × 2 M and its augmented Hessian's lowest pair, found
-    /// in closed form; and the step's length is the radius when it binds.
+    /// The model's change along the step is `fᵀκ + ½ κᵀ M κ`, four times,
+    /// on a 2 × 2 M and its augmented Hessian `A` as the whole subspace
+    /// (V the unit vectors, so G = A and the head row e₀): within the
+    /// radius, and at the radius when it binds; and the step is
+    /// `−(M − λ)⁻¹ f` for one λ under M's lowest eigenvalue, the paper's
+    /// level-shifted step.
     #[test]
-    fn the_scaled_steps_change_is_the_models() {
+    fn the_level_shifted_steps_change_is_the_models() {
         let (m, f) = ([[0.5, 0.1], [0.1, -0.2]], [0.3, -0.4]);
-        // The lowest eigenpair of [[0, fᵀ], [f, M]] by inverse iteration on
-        // the 3 × 3 matrix, shifted under its spectrum.
+        #[rustfmt::skip]
         let a = [
-            [0.0, f[0], f[1]],
-            [f[0], m[0][0], m[0][1]],
-            [f[1], m[1][0], m[1][1]],
+            0.0, f[0], f[1],
+            f[0], m[0][0], m[1][0],
+            f[1], m[0][1], m[1][1],
         ];
-        let mut w = [1.0, 0.0, 0.0];
-        let mut mu = 0.0;
-        for _ in 0..200 {
-            // Power iteration on (c I − A), c above the spectrum.
-            let c = 3.0;
-            let mut next = [0.0; 3];
-            for r in 0..3 {
-                next[r] = c * w[r] - (0..3).map(|k| a[r][k] * w[k]).sum::<f64>();
-            }
-            let norm = next.iter().map(|x| x * x).sum::<f64>().sqrt();
-            w = next.map(|x| x / norm);
-            mu = (0..3)
-                .map(|r| w[r] * (0..3).map(|k| a[r][k] * w[k]).sum::<f64>())
-                .sum();
-        }
-        let x = [w[1] / w[0], w[2] / w[0]];
-        let length = (x[0] * x[0] + x[1] * x[1]).sqrt();
-        let newton = Newton {
-            mu,
-            head: w[0],
-            length,
-            micro: 0,
-            residual: 0.0,
-        };
-        for radius in [10.0, 0.5 * length] {
-            let step = newton.within(radius);
-            let kappa = [step.t * w[1], step.t * w[2]];
+        let head = [1.0, 0.0, 0.0];
+        // M's lowest eigenvalue.
+        let (tr, det): (f64, f64) = (m[0][0] + m[1][1], m[0][0] * m[1][1] - m[0][1] * m[1][0]);
+        let lowest = 0.5 * (tr - (tr * tr - 4.0 * det).sqrt());
+        let full = step((3, &a, &head), 1e3, &mut [0.0; 3])
+            .expect("a step")
+            .length;
+        for radius in [10.0, 0.5 * full, 0.1 * full] {
+            let mut y = [0.0; 3];
+            let s = step((3, &a, &head), radius, &mut y).expect("a step");
+            let kappa = [s.t * y[1], s.t * y[2]];
             let mk = [
                 m[0][0] * kappa[0] + m[0][1] * kappa[1],
                 m[1][0] * kappa[0] + m[1][1] * kappa[1],
             ];
             let q = f[0] * kappa[0] + f[1] * kappa[1] + 0.5 * (kappa[0] * mk[0] + kappa[1] * mk[1]);
             assert!(
-                (step.predicted - 4.0 * q).abs() < 1e-12,
+                (s.predicted - 4.0 * q).abs() < 1e-12,
                 "radius {radius}: {} against {}",
-                step.predicted,
+                s.predicted,
                 4.0 * q
             );
-            assert!(step.predicted < 0.0, "a descent");
-            let norm = (kappa[0] * kappa[0] + kappa[1] * kappa[1]).sqrt();
-            assert!((norm - step.length).abs() < 1e-12);
-            assert!(step.length <= radius * (1.0 + 1e-12));
+            assert!(s.predicted < 0.0, "radius {radius}: a descent");
+            let norm = kappa[0].hypot(kappa[1]);
+            assert!(
+                (norm - s.length).abs() < 1e-12,
+                "radius {radius}: its length"
+            );
+            assert!(
+                s.length <= radius * (1.0 + 1e-12),
+                "radius {radius}: within it"
+            );
+            if radius < full {
+                assert!(
+                    (s.length - radius).abs() < 1e-8 * radius,
+                    "radius {radius}: at it, {}",
+                    s.length
+                );
+            }
+            // M κ + f = λ κ, λ under M's spectrum.
+            let r = [mk[0] + f[0], mk[1] + f[1]];
+            let shift = (r[0] * kappa[0] + r[1] * kappa[1]) / (norm * norm);
+            let off = (r[0] - shift * kappa[0]).hypot(r[1] - shift * kappa[1]);
+            assert!(
+                off < 1e-10 * r[0].hypot(r[1]),
+                "radius {radius}: a level shift, {off:.3e}"
+            );
+            assert!(
+                shift < lowest,
+                "radius {radius}: the shift {shift} under {lowest}"
+            );
         }
     }
 }

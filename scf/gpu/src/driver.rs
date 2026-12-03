@@ -539,7 +539,7 @@ impl<'a> Loop<'a> {
                                     )));
                                 }
                                 radius = SHRINK * s.length;
-                                let s = newton.within(radius);
+                                let s = t.within(held.gpu(GPU0), &newton, radius)?;
                                 log::info!(
                                     "scf: iteration {} rejected: its energy rose {change:.3e} \
                                      against a predicted {:.3e}; the trust radius {radius:.3e}",
@@ -573,7 +573,7 @@ impl<'a> Loop<'a> {
                             .copy_device(&mut lp.f_star, g.frame().0)?;
                         let newton = t.solve(held, &mut jk, g, norm)?;
                         out.macro_iterations += 1;
-                        let s = newton.within(radius);
+                        let s = t.within(held.gpu(GPU0), &newton, radius)?;
                         log::info!(
                             "scf: TRAH macro-iteration {}: mu = {:.6e}, {} micro-iterations, \
                              |r| = {:.2e}; the step {:.3e} in the trust radius {radius:.3e}, \
