@@ -463,9 +463,9 @@ the source, and nothing rendered is tracked.
 [`rules.md`](docs/rules.md) is the register of the rules they state, each
 with what checks it. **A new rule is added to the register in the PR that
 states it, with its check or an *unenforced* entry.**
-They describe the finished shape. A module is ported bottom-up from `core`,
-one module per crate, its device code forked with it
-([`gpu_layer.md`](docs/gpu_layer.md), "What the port changes").
+They describe the finished shape. A module ported from `cpp-final` forks
+its device code with it, and the fork is the workspace's alone
+([`design.md`](docs/design.md), "Porting a module").
 
 ## Tests
 
