@@ -392,7 +392,11 @@ stays in its module's crate.
   by `[scf] algorithm` from the converged orbitals), or a follow whose
   converged energy is not lower by more than `energy_tolerance`, ends
   them. Each follow, its eigenvalue and its energy drop are logged
-  and written to `scf.json`'s `follows`. Its state, the Davidson's
+  and written to `scf.json`'s `follows`. A Davidson that does not
+  converge (its cap or its stagnation) never ends a converged SCF in an
+  error: the follow is skipped with a warning, the converged solution is
+  published, its stability unchecked, and `scf.json`'s
+  `follow_unconverged` says so. Its state, the Davidson's
   vectors, the product's left factors and sums at the pass's width and
   GDM's rotation tenants, is counted only with the option on. On the
   GH200, cc-pVDZ over cc-pVDZ-JKFIT, F2 at 3.0 Å from SAD under the
@@ -412,13 +416,13 @@ stays in its module's crate.
   | case | path | turns | J/K passes | SCF s | E (Eh) | lowest λ |
   |---|---|---|---|---|---|---|
   | water | cdiis | 11 | 11 | 0.01 | -76.026751141 | +3.50e-01 stable |
-  | water | ediis+cdiis | 11 | 11 | 0.08 | -76.026751141 | +3.50e-01 stable |
+  | water | ediis+cdiis | 11 | 11 | 0.07 | -76.026751141 | +3.50e-01 stable |
   | water | gdm | 13 | 13 | 0.02 | -76.026751141 | +3.50e-01 stable |
   | water | diis+gdm | 13 | 13 | 0.02 | -76.026751141 | +3.50e-01 stable |
   | water | trah | 10 (8 macro) | 33 | 0.02 | -76.026751141 | +3.50e-01 stable |
   | water | diis+trah | 12 (6 macro) | 28 | 0.02 | -76.026751141 | +3.50e-01 stable |
   | water | cdiis+follow | 11 | 21 | 0.02 | -76.026751141 | +3.50e-01 stable |
-  | benzene | cdiis | 11 | 11 | 0.03 | -230.721729271 | +1.74e-01 stable |
+  | benzene | cdiis | 11 | 11 | 0.04 | -230.721729271 | +1.74e-01 stable |
   | benzene | ediis+cdiis | 11 | 11 | 0.10 | -230.721729271 | +1.74e-01 stable |
   | benzene | gdm | 12 | 12 | 0.04 | -230.721729271 | +1.74e-01 stable |
   | benzene | diis+gdm | 12 | 12 | 0.04 | -230.721729271 | +1.74e-01 stable |
@@ -428,11 +432,11 @@ stays in its module's crate.
   | gly10 | cdiis | 19 | 19 | 1.81 | -2144.284111689 | check failed: stability: 2 of 3 eigenpairs above the tolerance 1.0e-5 after 100 iterations, the largest \|r\| 4.422e-4 |
   | gly10 | ediis+cdiis | 20 | 20 | 1.97 | -2144.284111689 | check failed: stability: 2 of 3 eigenpairs above the tolerance 1.0e-5 after 100 iterations, the largest \|r\| 4.423e-4 |
   | gly10 | gdm | 18 | 18 | 1.83 | -2144.284111689 | check failed: stability: 2 of 3 eigenpairs above the tolerance 1.0e-5 after 100 iterations, the largest \|r\| 4.422e-4 |
-  | gly10 | diis+gdm | 19 | 19 | 1.87 | -2144.284111689 | check failed: stability: 2 of 3 eigenpairs above the tolerance 1.0e-5 after 100 iterations, the largest \|r\| 4.422e-4 |
+  | gly10 | diis+gdm | 19 | 19 | 1.88 | -2144.284111689 | check failed: stability: 2 of 3 eigenpairs above the tolerance 1.0e-5 after 100 iterations, the largest \|r\| 4.422e-4 |
   | gly10 | trah | 14 (12 macro) | 49 | 5.48 | -2144.284111689 | check failed: stability: 2 of 3 eigenpairs above the tolerance 1.0e-5 after 100 iterations, the largest \|r\| 4.423e-4 |
   | gly10 | diis+trah | 16 (7 macro) | 37 | 4.01 | -2144.284111689 | check failed: stability: 2 of 3 eigenpairs above the tolerance 1.0e-5 after 100 iterations, the largest \|r\| 4.422e-4 |
-  | gly10 | cdiis+follow | 19 | — | — | failed: [scf] follow_instability: 2 of 3 eigenpairs above the tolerance 1.0e-5 after 100 iterations, the largest \|r\| 4.422e-4 | — |
-  | f2 | cdiis | 15 | 15 | 0.02 | -198.380349697 | -1.17e-02 unstable |
+  | gly10 | cdiis+follow | 19 (follow's Davidson unconverged) | 119 | 22.40 | -2144.284111689 | check failed: stability: 2 of 3 eigenpairs above the tolerance 1.0e-5 after 100 iterations, the largest \|r\| 4.422e-4 |
+  | f2 | cdiis | 15 | 15 | 0.01 | -198.380349697 | -1.17e-02 unstable |
   | f2 | ediis+cdiis | 10 | 10 | 0.07 | -198.404167576 | +1.19e-02 stable |
   | f2 | gdm | 10 | 10 | 0.02 | -198.404167576 | +1.19e-02 stable |
   | f2 | diis+gdm | 17 | 17 | 0.02 | -198.380349697 | -1.17e-02 unstable |
@@ -445,7 +449,7 @@ stays in its module's crate.
   | ethylene | diis+gdm | 37 | 37 | 0.05 | -77.867545824 | +3.44e-06 stable |
   | ethylene | trah | 30 (21 macro) | 118 | 0.07 | -77.867545824 | +3.44e-06 stable |
   | ethylene | diis+trah | 32 (19 macro) | 114 | 0.07 | -77.867545824 | +3.44e-06 stable |
-  | ethylene | cdiis+follow | 52 | 65 | 0.06 | -77.867545824 | +3.44e-06 stable |
+  | ethylene | cdiis+follow | 52 | 65 | 0.07 | -77.867545824 | +3.44e-06 stable |
   | n2 | cdiis | 11 | 11 | 0.01 | -107.994041490 | -3.24e-01 unstable |
   | n2 | ediis+cdiis | 11 | 11 | 0.08 | -107.994041490 | -3.24e-01 unstable |
   | n2 | gdm | 13 | 13 | 0.02 | -107.994041490 | -3.24e-01 unstable |
@@ -454,7 +458,7 @@ stays in its module's crate.
   | n2 | diis+trah | 11 (5 macro) | 24 | 0.02 | -107.994041490 | -3.24e-01 unstable |
   | n2 | cdiis+follow | 23 (1 follow) | 38 | 0.04 | -108.310026029 | +2.62e-02 stable |
   | c2 | cdiis | 10 | 10 | 0.01 | -75.054252564 | -1.80e-01 unstable |
-  | c2 | ediis+cdiis | 9 | 9 | 0.08 | -75.054252564 | -1.80e-01 unstable |
+  | c2 | ediis+cdiis | 9 | 9 | 0.07 | -75.054252564 | -1.80e-01 unstable |
   | c2 | gdm | 10 | 10 | 0.02 | -75.054252564 | -1.80e-01 unstable |
   | c2 | diis+gdm | 10 | 10 | 0.02 | -75.054252564 | -1.80e-01 unstable |
   | c2 | trah | 9 (7 macro) | 26 | 0.02 | -75.054252564 | -1.80e-01 unstable |
@@ -480,9 +484,13 @@ stays in its module's crate.
     turn the follow on; `"ediis+cdiis"` alone is not enough.
   - **gly10's stability check** does not converge at `[stability]`'s
     defaults (two of three roots at a residual of 4.4e-4 after 100
-    iterations), so `follow_instability` fails there with the same
-    error; the stretched C2's followed solution keeps a zero mode
-    (−1.9e-9 Eh), under the tolerance.
+    iterations: a band of near-degenerate roots, 0.2 Eh under every
+    `ε_a − ε_i`, that the gaps' preconditioner does not separate, #2502),
+    so the check fails there; `follow_instability` skips its follow with
+    a warning and publishes the converged solution, its stability
+    unchecked (`scf.json`'s `follow_unconverged`), 100 passes of the
+    Davidson later. The stretched C2's followed solution keeps a zero
+    mode (−1.9e-9 Eh), under the tolerance.
 - **The SCF's turn is gpu0's; there is one clique path.** A turn's J/K
   sums are reduced onto gpu0, which builds F, takes the DIIS step, solves
   and forms the next density, and the next pass broadcasts the occupied

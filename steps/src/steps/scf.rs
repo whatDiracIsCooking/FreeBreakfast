@@ -156,6 +156,14 @@ impl ScfOutput {
         &self.outcome.followed[..self.outcome.follows]
     }
 
+    /// Whether a follow's Davidson did not converge in the last run
+    /// (`[scf] follow_instability`): the follow was skipped, logged at
+    /// `warn`, and the converged solution stands, its stability unchecked.
+    #[must_use]
+    pub fn follow_unconverged(&self) -> bool {
+        self.outcome.follow_unconverged
+    }
+
     /// Whether the last run converged.
     #[must_use]
     pub fn converged(&self) -> bool {
@@ -239,6 +247,10 @@ struct Record {
     /// The run's J/K passes; absent, unrecorded (0).
     #[serde(default)]
     jk_passes: usize,
+    /// Whether a follow's Davidson did not converge, the solution's
+    /// stability unchecked; absent, false.
+    #[serde(default)]
+    follow_unconverged: bool,
 }
 
 /// One follow in `scf.json`: the orbital Hessian's lowest eigenvalue and
@@ -539,6 +551,7 @@ impl Step<MainBus> for ScfStep {
                 largest_rise: 0.0,
                 macro_iterations: record.macro_iterations,
                 jk_passes: record.jk_passes,
+                follow_unconverged: record.follow_unconverged,
                 meter: LoopMeter::default(),
             };
             return Ok(());
@@ -581,6 +594,7 @@ impl Step<MainBus> for ScfStep {
                 .collect(),
             macro_iterations: o.macro_iterations,
             jk_passes: o.jk_passes,
+            follow_unconverged: o.follow_unconverged,
         };
         write_files(
             shared,

@@ -24,6 +24,7 @@
 
 mod common;
 
+use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, LockId};
 use fb_core_gpu::flow::Bus;
 use fb_scf::{Accelerator, Algorithm};
@@ -875,6 +876,45 @@ fn water_with_the_follow_makes_none() {
         WATER.0
     );
     assert_eq!(follows, 0, "water's solution is stable");
+    assert!((e - e0).abs() < tolerance, "{e} against {e0}");
+}
+
+/// Water with `[scf] follow_instability` and a follow whose Davidson
+/// cannot converge, forced by `[stability] max_iterations = 2`: the loop
+/// converges, the follow is skipped with a warning, and the SCF's result
+/// stands, its energy the default loop's within `energy_tolerance`, no
+/// follow made and `scf.json`'s `follow_unconverged` true. The run's error
+/// is the `stability` step's, which `[stability]` plans after the SCF and
+/// whose own Davidson stops at the same cap: the check asked for, not the
+/// follow inside the loop.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn an_unconverged_follow_leaves_the_converged_scf() {
+    let (e0, _) = energy(&converged(common::chain(WATER.0)));
+    let mut config = common::chain_with(WATER.0, "[stability]\nmax_iterations = 2\n");
+    let table = config.scf.as_mut().unwrap();
+    table.follow_instability = true;
+    let tolerance = table.energy_tolerance;
+    let dir = common::fresh_output("an_unconverged_follow");
+    config.output = Some(dir.clone());
+    let error = run(config, Backing::Real)
+        .err()
+        .expect("the stability step's cap");
+    let record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("scf.json")).unwrap()).unwrap();
+    println!(
+        "{}: {error}; scf.json converged {}, E = {}, follow_unconverged {}; default {e0:.12}",
+        WATER.0, record["converged"], record["energy"], record["follow_unconverged"]
+    );
+    assert_eq!(error.kind, ErrorKind::MaxIterationsExceeded, "{error}");
+    assert!(
+        error.context.iter().any(|c| c.contains("'stability'")),
+        "{error}"
+    );
+    assert_eq!(record["converged"], true);
+    assert_eq!(record["follow_unconverged"], true);
+    assert_eq!(record["follows"].as_array().map(Vec::len), Some(0));
+    let e = record["energy"].as_f64().unwrap();
     assert!((e - e0).abs() < tolerance, "{e} against {e0}");
 }
 
