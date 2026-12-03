@@ -28,7 +28,7 @@ use std::ops::Range;
 use contracts::debug_requires;
 use fb_core::error_handling::Status;
 use fb_core::{eq, le, lt};
-use fb_core_gpu::budget::{DeviceTenant, PinnedTenant};
+use fb_core_gpu::budget::{DeviceBuf, DeviceTenant, PinnedTenant};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, Part, PartMut, part, part_mut,
     wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
@@ -83,7 +83,9 @@ pub(crate) fn pass_layout(n_pp: usize, k: usize, most: usize, depth: usize) -> P
 }
 
 /// `y = S x` over every GPU, `S` the slab of `l.n_pp` rows whose packed
-/// rows are `host` (`docs/conventional_eri.md`, "The layout"), `x` and `y`
+/// rows are `host` and whose resident rows on each GPU are `resident`'s,
+/// the slab's two homes
+/// (`docs/conventional_eri.md`, "The layout"), `x` and `y`
 /// on gpu0, each `l.k` vectors of `l.n_pp`, column-major. Each GPU passes
 /// over its `rows` into a whole fragment of `y` in its ERI buffer, its
 /// resident batches where they lie and the rest through its ring
@@ -100,6 +102,7 @@ pub(crate) fn pass_layout(n_pp: usize, k: usize, most: usize, depth: usize) -> P
 /// # Errors
 /// A copy's failure or the library's refusal.
 #[debug_requires(eq!(gpus.len(), state.len()), "one state a GPU")]
+#[debug_requires(eq!(gpus.len(), resident.len()), "one slab's resident rows a GPU")]
 #[debug_requires(eq!(gpus.len(), rows.len()), "one set of rows a GPU")]
 #[debug_requires(eq!(x.len(), l.n_pp * l.k), "x holds k vectors")]
 #[debug_requires(eq!(y.len(), l.n_pp * l.k), "y holds k vectors")]
@@ -107,7 +110,7 @@ pub(crate) fn pass_layout(n_pp: usize, k: usize, most: usize, depth: usize) -> P
 pub(crate) fn pass(
     gpus: &mut [&mut GpuResources],
     state: &mut [GpuState],
-    host: &[f64],
+    (resident, host): (&[DeviceBuf<f64>], &[f64]),
     rows: &[GpuRows],
     l: &PassLayout,
     x: Part<'_, f64>,
@@ -135,10 +138,12 @@ pub(crate) fn pass(
     if gpus.len() > 1 {
         broadcast(state, &x, &l.r.span(l.x, len), &l.p.span(l.h_x, len))?;
     }
-    let work: Vec<_> = gpus.iter_mut().zip(state.iter_mut()).zip(rows).collect();
-    fan_out(work, |((gpu, st), rows)| {
+    let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
+        .zip(resident.iter().zip(rows))
+        .collect();
+    fan_out(work, |((gpu, st), (resident, rows))| {
         let here = (gpu.gpu() == GPU0).then_some(x);
-        gpu_pass(gpu, st, host, rows, l, here)
+        gpu_pass(gpu, st, resident, host, rows, l, here)
     })?;
     let mut fragment = [Fragment::new(l.r.span(l.y, len), l.p.span(l.h_y, len), y)];
     reduce(gpus, state, &mut fragment)
@@ -161,6 +166,7 @@ pub(crate) fn pass(
 fn gpu_pass(
     gpu: &mut GpuResources,
     st: &mut GpuState,
+    resident: &DeviceBuf<f64>,
     host: &[f64],
     rows: &GpuRows,
     l: &PassLayout,
@@ -171,10 +177,10 @@ fn gpu_pass(
     let x = here.unwrap_or_else(|| part(&copy, 0, len));
     let mut y = st.buf.tenant(&l.r.span::<f64>(l.y, len));
     gpu.stream().zero(&mut y)?;
-    let (resident, streamed) = rows.batches.split_at(rows.resident);
+    let (on_gpu, streamed) = rows.batches.split_at(rows.resident);
     let mut at = 0;
-    for b in resident {
-        let t = part(&st.resident, at, rectangle(b));
+    for b in on_gpu {
+        let t = part(resident, at, rectangle(b));
         apply(gpu, &t, b, l, &x, &mut y)?;
         at += rectangle(b);
     }

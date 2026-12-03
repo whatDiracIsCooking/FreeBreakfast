@@ -1,9 +1,11 @@
-//! One GPU's part of a slab's build by the `A` pass, `(mn|ls)` stored at
-//! unit scale (`docs/conventional_eri.md`, "The build"): its records and
-//! their screen bounds, its pair tables, a pair index per ring stream,
-//! then its row batches through the ring, each zeroed, every class pair's
-//! tasks staged and launched into it, and a streamed batch downloaded and
-//! landed in the host's packed rows when its buffer comes round.
+//! One GPU's part of the slabs' build by their scatter passes
+//! (`docs/conventional_eri.md`, "The build"): its records, their screen
+//! bounds carried to the spherical functions, its pair tables, a pair
+//! index per ring stream, then each slab's row batches through the ring,
+//! each zeroed and its slab's passes launched into it in order, every
+//! class pair's tasks of a pass staged and screened, and a streamed batch
+//! downloaded and landed in its slab's packed rows when its buffer comes
+//! round.
 //!
 //! `build_layout` is the ERI buffer's and its staging's carving during
 //! the build, and `build_scratch` the step scratch it declares; both are
@@ -12,14 +14,15 @@
 
 use std::ops::Range;
 
-use fb_basis::BasisSet;
+use fb_basis::{BasisSet, SolidHarmonics};
 use fb_core::error_handling::Result;
-use fb_core_gpu::budget::{DeviceTenant, Layout, Lease, PinnedTenant, Span};
+use fb_core_gpu::budget::{DeviceBuf, DeviceTenant, Layout, Lease, PinnedTenant, Span};
 use fb_core_gpu::device::{Pending, part, part_mut};
 use fb_core_gpu::flow::GpuStreams;
 use fb_integrals_sys::{
-    FB_CONVENTIONAL_PAIR_FIELDS, FB_CONVENTIONAL_TASK_FIELDS, RECORD_F64_FIELDS, RECORD_I32_FIELDS,
-    conventional_eri_class, pair_index, row_tasks, shells_len, tables_len,
+    FB_CONVENTIONAL_PAIR_FIELDS, FB_CONVENTIONAL_ROLE_FIELDS, FB_CONVENTIONAL_TASK_FIELDS,
+    G_PASSES, Pass, RECORD_F64_FIELDS, RECORD_I32_FIELDS, X_PASSES, conventional_eri_pass,
+    pair_index, pass_tasks, shells_len, tables_len,
 };
 
 use super::pidx;
@@ -27,9 +30,19 @@ use super::rows::{GpuRows, rectangle};
 use crate::df_eri::{EriDims, GpuState, Regions, for_each_pair, rotate};
 use crate::records::{BraRecords, RecordsLayout, class_of};
 
-/// The fields of one shell pair, and of one task.
+/// The fields of one shell pair, and of one task: its two pair indices
+/// and its roles.
 const PAIR: usize = FB_CONVENTIONAL_PAIR_FIELDS as usize;
-const TASK: usize = FB_CONVENTIONAL_TASK_FIELDS as usize;
+const INDEX: usize = FB_CONVENTIONAL_TASK_FIELDS as usize;
+const ROLE: usize = FB_CONVENTIONAL_ROLE_FIELDS as usize;
+const TASK: usize = INDEX + ROLE;
+
+/// The most passes a slab has: `G`'s three.
+pub(super) const PASSES: usize = if G_PASSES.len() > X_PASSES.len() {
+    G_PASSES.len()
+} else {
+    X_PASSES.len()
+};
 
 /// The bytes a launch's tables may be padded by, to the next tenant's
 /// 64-byte boundary, as `i32`s.
@@ -39,9 +52,10 @@ const PAD: usize = 64 / size_of::<i32>();
 /// rectangles of `most` elements and a ring of `depth`: per ring buffer,
 /// the batch's rectangle and one launch's tables on the device, and in
 /// pinned memory the rectangle's host end and every launch's tables of a
-/// batch. A task owns at least one element of its batch, so a batch has
-/// at most `most` tasks, and its pair tables are at most every class
-/// pair's.
+/// batch, each of its slab's passes. A task of a pass owns at least one
+/// element of its batch, so a pass has at most `most` tasks in a batch,
+/// and its pair tables are at most every class pair's. Both slabs share
+/// it, a batch of one at a time on each ring buffer.
 pub(super) struct BuildLayout {
     pub(super) r: Regions,
     pub(super) p: Regions,
@@ -62,7 +76,8 @@ pub(super) fn build_layout(d: &EriDims, most: usize, depth: usize) -> BuildLayou
     let widest = d.classes.iter().map(|c| c.n_pair).max().unwrap_or(0);
     let launch = PAIR * 2 * widest + TASK * most;
     let launches = class_pairs(d).count();
-    let batch = PAIR * (d.classes.len() + 1) * d.n_shell_pair + TASK * most + PAD * launches;
+    let pass = PAIR * (d.classes.len() + 1) * d.n_shell_pair + TASK * most + PAD * launches;
+    let batch = PASSES * pass;
     let mut l = BuildLayout {
         r: Regions::default(),
         p: Regions::default(),
@@ -84,7 +99,8 @@ pub(super) fn build_layout(d: &EriDims, most: usize, depth: usize) -> BuildLayou
 /// The build's step scratch on a GPU: the records' (the shell table, each
 /// class's tables, records and bounds, the pair prefixes), the pair
 /// tables the launches read, a pair index and its host end per ring
-/// buffer, and one class pair's staged tasks at rectangles of `most`.
+/// buffer, and one class pair's staged tasks of a pass at rectangles of
+/// `most`.
 pub(super) struct BuildScratch {
     pub(super) device: Layout,
     pub(super) pinned: Layout,
@@ -151,29 +167,78 @@ fn layout_at(r: &Regions, at: usize) -> Layout {
     l
 }
 
-/// What a batch leaves in flight on its ring buffer: the batch, its
-/// rectangle's download when it streams, and its launches' table uploads.
+/// The factor carrying a pair's Cartesian bound to its spherical
+/// functions, for each of `d`'s classes `(la, lb)`: the largest absolute
+/// row sum of `la`'s harmonics' coefficients over its Cartesians, times
+/// the largest absolute coefficient of `lb`'s.
+///
+/// A record's bound is `max_{i ∈ a} Σ_{k ∈ b} Σ_p |s E^{ik}_p| I_p`, the
+/// max over the bra shell's Cartesians `χ_i` of a sum over the ket's
+/// `χ_k` ([`fb_integrals_sys::record_bound`]), and the product of
+/// spherical functions `φ_m = Σ_i c_{mi} χ_i`, `ψ_n = Σ_k d_{nk} χ_k` is
+/// `Σ_{ik} c_{mi} d_{nk} χ_i χ_k`, so by the triangle inequality its
+/// Coulomb norm is at most `Σ_i |c_{mi}| · max_k |d_{nk}|` times the
+/// record's bound, summed over the pair's records: the pair's bound times
+/// this factor is at least `sqrt((φψ|φψ))`, and by the Cauchy-Schwarz
+/// inequality of the Coulomb metric `|(mn|ls)| <= Q_mn Q_ls` for the
+/// spherical functions the slabs hold. The coefficients are
+/// [`SolidHarmonics`]', the tree's Cartesian normalization folded in, as
+/// the kernels transform. 1 through p; above 1 from d.
+pub(super) fn spherical_factors(d: &EriDims) -> Vec<f64> {
+    let h = |l: i32| SolidHarmonics::new(l);
+    let row_sum = |l: i32| {
+        let h = h(l);
+        (0..h.nsph())
+            .map(|m| h.column(m).iter().map(|t| t.c.abs()).sum::<f64>())
+            .fold(0.0, f64::max)
+    };
+    let largest = |l: i32| {
+        let h = h(l);
+        (0..h.nsph())
+            .flat_map(|m| h.column(m).iter().map(|t| t.c.abs()))
+            .fold(0.0, f64::max)
+    };
+    (d.classes.iter())
+        .map(|c| row_sum(c.la) * largest(c.lb))
+        .collect()
+}
+
+/// One slab's part of one GPU's build: its passes, its resident rows on
+/// the GPU (its resident batches' rectangles back to back), and the
+/// packed rows of the GPU's run on the host, from the run's first row on.
+pub(super) struct GpuSlab<'a> {
+    pub(super) passes: &'static [Pass],
+    pub(super) resident: &'a mut DeviceBuf<f64>,
+    pub(super) host: &'a mut [f64],
+}
+
+/// What a batch leaves in flight on its ring buffer: its slab, the batch,
+/// its rectangle's download when it streams, and its launches' table
+/// uploads.
 type Flight<'s> = (
+    usize,
     Range<usize>,
     Option<Pending<'s, PinnedTenant<f64>, false>>,
     Vec<Pending<'s, PinnedTenant<i32>>>,
 );
 
-/// One GPU's part of the build of the slab `A[(mn),(ls)] = (mn|ls)`: its
-/// `rows`, the resident batches into their rectangles in its resident
-/// rows and the rest through the ring into `host`, the packed rows of its
-/// run (from the run's first row on). The records and their bounds are
-/// formed on the first ring stream, which every other forks from; each
-/// ring buffer has a stream, its pair index and its regions, and a batch
-/// goes round as: its rectangle zeroed, then for each class pair, largest
-/// momentum first, the tasks [`row_tasks`] stages for the batch, each
-/// kept when its two pairs' bounds' product is at least `threshold` (all
-/// at 0), written with the two pair tables into the buffer's pinned
-/// tables and launched ([`conventional_eri_class`]); then, when it
-/// streams, the rectangle's download, landed when the buffer comes round:
-/// row `r`'s `r + 1` elements copied to its packed place. Returns the
-/// tasks the screen dropped and their bound: each dropped task's bound
-/// product times its block's elements, summed.
+/// One GPU's part of the build of `slabs`: its `rows`, every slab's
+/// batches in turn, the resident ones into their rectangles in the slab's
+/// resident rows and the rest through the ring into the slab's host rows.
+/// The records and their bounds are formed on the first ring stream,
+/// which every other forks from; each ring buffer has a stream, its pair
+/// index and its regions, and a batch goes round as: its rectangle
+/// zeroed, then each of its slab's passes in order, for each class pair,
+/// largest momentum first, the tasks [`pass_tasks`] stages for the batch,
+/// each kept when its two pairs' bounds' product, carried to the
+/// spherical functions by `factors` ([`spherical_factors`]), is at least
+/// `threshold` (all at 0), written with the two pair tables into the
+/// buffer's pinned tables and launched ([`conventional_eri_pass`]); then,
+/// when it streams, the rectangle's download, landed when the buffer comes
+/// round: row `r`'s `r + 1` elements copied to its packed place. Returns,
+/// for each slab and each of its passes, the tasks the screen dropped and
+/// their bound: each dropped task's bound product times its block's
+/// elements times the pass's scale's magnitude, summed.
 #[allow(
     clippy::too_many_arguments,
     reason = "a step's inner task, spelled out"
@@ -181,14 +246,14 @@ type Flight<'s> = (
 pub(super) fn gpu_build(
     d: &EriDims,
     basis: &BasisSet,
-    threshold: f64,
+    (threshold, factors): (f64, &[f64]),
     streams: &GpuStreams,
     st: &mut GpuState,
     scratch: &Lease<'_>,
     (most, depth): (usize, usize),
     rows: &GpuRows,
-    host: &mut [f64],
-) -> Result<(usize, f64)> {
+    slabs: &mut [GpuSlab<'_>],
+) -> Result<[[(usize, f64); PASSES]; 2]> {
     let g = streams.gpu();
     let sl = build_scratch(d, most, depth);
     let ring = &streams.streams()[..depth];
@@ -227,13 +292,13 @@ pub(super) fn gpu_build(
         let (first, n) = (records.first_pair[c], d.classes[c].n_pair);
         &pairs[PAIR * first..PAIR * (first + n)]
     };
-    // A pair's bound, at its class and index; 0 when none is formed.
+    // A pair's spherical bound, at its class and index; 0 when none is
+    // formed.
     let bound = |c: usize, k: i32| {
         records
             .bounds
             .get(records.first_pair[c] + k as usize)
-            .copied()
-            .unwrap_or(0.0)
+            .map_or(0.0, |b| b * factors[c])
     };
     // The pair index on each ring buffer's stream, which its launches go
     // on.
@@ -254,12 +319,7 @@ pub(super) fn gpu_build(
     let l = |x: usize| d.classes[x].la + d.classes[x].lb;
     order.sort_by_key(|&(x, y)| std::cmp::Reverse((l(x) + l(y), l(y))));
     let bl = build_layout(d, most, depth);
-    let GpuState {
-        buf,
-        pinned,
-        resident,
-        ..
-    } = st;
+    let GpuState { buf, pinned, .. } = st;
     let mut rects: Vec<DeviceTenant<f64>> = (bl.rect.iter())
         .map(|&at| buf.tenant(&bl.r.span::<f64>(at, most)))
         .collect();
@@ -274,71 +334,84 @@ pub(super) fn gpu_build(
         .collect();
     let mut raw = scratch.pinned(g, sl.h_raw);
     let base = pidx(rows.run().start, 0);
-    let mut dropped = (0usize, 0.0f64);
+    let mut dropped = [[(0usize, 0.0f64); PASSES]; 2];
     let resident_count = rows.resident;
-    let mut at_resident = 0;
-    let turns = rows.batches.iter().cloned().enumerate();
+    let mut at_resident = [0; 2];
+    let passes: Vec<&'static [Pass]> = slabs.iter().map(|s| s.passes).collect();
+    // The resident rows the turns write, and the host rows the landings.
+    let (mut residents, mut hosts): (Vec<_>, Vec<_>) = (slabs.iter_mut())
+        .map(|s| (&mut *s.resident, &mut *s.host))
+        .unzip();
+    let turns = (0..passes.len())
+        .flat_map(|k| (rows.batches.iter().cloned().enumerate()).map(move |(i, b)| (k, i, b)));
     rotate(
         depth,
         turns,
         &mut homes,
-        |homes, s, (i, b)| {
+        |homes, s, (k, i, b)| {
             let stream = ring[s].stream();
             let (start, end) = (b.start, b.end);
             let n = rectangle(&b);
             let mut rect = if i < resident_count {
-                at_resident += n;
-                part_mut(resident, at_resident - n, n)
+                at_resident[k] += n;
+                part_mut(&mut *residents[k], at_resident[k] - n, n)
             } else {
                 part_mut(&mut rects[s], 0, n)
             };
             stream.zero(&mut rect)?;
             let mut layout = layout_at(&bl.p, bl.h_tables[s]);
             let mut ups = Vec::new();
-            for &(x, y) in &order {
-                let (cx, cy) = (&d.classes[x], &d.classes[y]);
-                let classes = (cx.la, cx.lb, cy.la, cy.lb);
-                let (tx, ty) = (table(x), table(y));
-                let n_raw = row_tasks(classes, tx, ty, (start, end), &mut raw);
-                if n_raw == 0 {
-                    continue;
-                }
-                let kept = |k: usize| {
-                    let product = bound(x, raw[k]) * bound(y, raw[n_raw + k]);
-                    threshold <= 0.0 || product.is_nan() || product >= threshold
-                };
-                let n_task = (0..n_raw).filter(|&k| kept(k)).count();
-                if n_task < n_raw {
-                    let block = (cx.sph() * cy.sph()) as f64;
-                    for k in (0..n_raw).filter(|&k| !kept(k)) {
-                        dropped.0 += 1;
-                        dropped.1 += bound(x, raw[k]) * bound(y, raw[n_raw + k]) * block;
+            for (p, pass) in passes[k].iter().enumerate() {
+                for &(x, y) in &order {
+                    let (cx, cy) = (&d.classes[x], &d.classes[y]);
+                    let classes = (cx.la, cx.lb, cy.la, cy.lb);
+                    let (tx, ty) = (table(x), table(y));
+                    let n_raw = pass_tasks(pass.term, classes, tx, ty, (start, end), &mut raw);
+                    if n_raw == 0 {
+                        continue;
                     }
+                    let product = |t: usize| bound(x, raw[t]) * bound(y, raw[n_raw + t]);
+                    let kept = |t: usize| {
+                        let product = product(t);
+                        threshold <= 0.0 || product.is_nan() || product >= threshold
+                    };
+                    let n_task = (0..n_raw).filter(|&t| kept(t)).count();
+                    if n_task < n_raw {
+                        let block = (cx.sph() * cy.sph()) as f64 * pass.scale.abs();
+                        for t in (0..n_raw).filter(|&t| !kept(t)) {
+                            dropped[k][p].0 += 1;
+                            dropped[k][p].1 += product(t) * block;
+                        }
+                    }
+                    if n_task == 0 {
+                        continue;
+                    }
+                    let (nx, ny) = (cx.n_pair, cy.n_pair);
+                    let pairs = PAIR * (nx + ny);
+                    let mut h = pinned.tenant(&layout.span::<i32>(pairs + TASK * n_task));
+                    h[..PAIR * nx].copy_from_slice(tx);
+                    h[PAIR * nx..pairs].copy_from_slice(ty);
+                    let roles = pairs + INDEX * n_task;
+                    for (u, t) in (0..n_raw).filter(|&t| kept(t)).enumerate() {
+                        h[pairs + u] = raw[t];
+                        h[pairs + n_task + u] = raw[n_raw + t];
+                        let from = INDEX * n_raw + ROLE * t;
+                        h[roles + ROLE * u..roles + ROLE * (u + 1)]
+                            .copy_from_slice(&raw[from..from + ROLE]);
+                    }
+                    ups.push(conventional_eri_pass(
+                        &indices[s],
+                        *pass,
+                        classes,
+                        (cx.n_rec, &records.rec_f[x]),
+                        (cy.n_rec, &records.rec_f[y]),
+                        (nx, ny, n_task),
+                        h,
+                        &mut tables_dev[s],
+                        (start, end),
+                        &mut rect,
+                    )?);
                 }
-                if n_task == 0 {
-                    continue;
-                }
-                let (nx, ny) = (cx.n_pair, cy.n_pair);
-                let len = PAIR * (nx + ny) + TASK * n_task;
-                let mut h = pinned.tenant(&layout.span::<i32>(len));
-                h[..PAIR * nx].copy_from_slice(tx);
-                h[PAIR * nx..PAIR * (nx + ny)].copy_from_slice(ty);
-                let tasks = PAIR * (nx + ny);
-                for (t, k) in (0..n_raw).filter(|&k| kept(k)).enumerate() {
-                    h[tasks + t] = raw[k];
-                    h[tasks + n_task + t] = raw[n_raw + k];
-                }
-                ups.push(conventional_eri_class(
-                    &indices[s],
-                    classes,
-                    (cx.n_rec, &records.rec_f[x]),
-                    (cy.n_rec, &records.rec_f[y]),
-                    (nx, ny, n_task),
-                    h,
-                    &mut tables_dev[s],
-                    (start, end),
-                    &mut rect,
-                )?);
             }
             let down = if i < resident_count {
                 None
@@ -349,9 +422,9 @@ pub(super) fn gpu_build(
                 let h = homes[s].take().expect("the buffer's pinned end is home");
                 Some(stream.download(h, &part(&rects[s], 0, n))?)
             };
-            Ok((b, down, ups))
+            Ok((k, b, down, ups))
         },
-        |homes, s, (b, down, ups): Flight<'_>| {
+        |homes, s, (k, b, down, ups): Flight<'_>| {
             // The host waits on the buffer's download and its tables'
             // uploads, joined, its stream alone.
             let mut ups = ups.into_iter();
@@ -359,6 +432,7 @@ pub(super) fn gpu_build(
                 (Some(down), first) => {
                     let (h, _) =
                         ring_wait!(down.join_all(first.into_iter().chain(ups).collect())?)?;
+                    let host = &mut *hosts[k];
                     for r in b.clone() {
                         let from = (r - b.start) * b.end;
                         host[pidx(r, 0) - base..=pidx(r, r) - base]
