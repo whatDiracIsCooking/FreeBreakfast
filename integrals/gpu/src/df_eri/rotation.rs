@@ -15,7 +15,7 @@ use fb_core::lt;
 /// On an error it returns at once, the flights still parked dropped
 /// unlanded.
 #[debug_requires(lt!(0, depth), "a ring of at least one buffer")]
-pub(super) fn rotate<T, F, H>(
+pub(crate) fn rotate<T, F, H>(
     depth: usize,
     turns: impl IntoIterator<Item = T>,
     homes: &mut H,

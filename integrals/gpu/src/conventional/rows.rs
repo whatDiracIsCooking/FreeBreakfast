@@ -1,0 +1,200 @@
+//! A slab's rows: where each shell's row block starts, each GPU's run of
+//! them cut by the triangle's area, and a run cut into row batches whose
+//! rectangles fit a ring buffer (`docs/conventional_eri.md`, "The build",
+//! "Every GPU").
+
+use std::ops::Range;
+
+use contracts::debug_requires;
+use fb_basis::BasisSet;
+
+use super::pidx;
+
+/// The rows of the packed pairs where each shell's row block starts, in
+/// order, and `n_pp` last: shell `s`'s rows are the pairs `(m, n)` whose
+/// larger AO `m` is one of its functions, `pidx(a, 0)..pidx(a + w, 0)` for
+/// its first AO `a` and its `w` functions. A row batch is a run of these
+/// blocks ("The build").
+pub(crate) fn shell_rows(basis: &BasisSet) -> Vec<usize> {
+    (0..basis.nshells())
+        .map(|s| pidx(basis.ao_offset_sphe(s) as usize, 0))
+        .chain(std::iter::once(pidx(basis.nao_sphe() as usize, 0)))
+        .collect()
+}
+
+/// The elements of a batch's rectangle, `(end − start) · end`.
+pub(crate) fn rectangle(b: &Range<usize>) -> usize {
+    b.len() * b.end
+}
+
+/// The largest rectangle of one shell row block of `cuts`: the least a
+/// ring buffer holds.
+pub(crate) fn largest_block(cuts: &[usize]) -> usize {
+    cuts.windows(2)
+        .map(|w| rectangle(&(w[0]..w[1])))
+        .max()
+        .unwrap_or(0)
+}
+
+/// The rows of `cuts` (its last element `n_pp`) cut between `n_gpus`
+/// GPUs at shell row blocks, each GPU's run as near an equal share of the
+/// triangle's area as whole blocks allow: the rows before row `r` hold
+/// `r (r + 1) / 2` elements, and GPU `g`'s run ends at the cut whose area
+/// is nearest `(g + 1) / n_gpus` of the whole. A row's cost is its length,
+/// so cutting by row count would give the last GPU most of the work. A
+/// run may be empty when the blocks are fewer than the GPUs.
+#[debug_requires(!cuts.is_empty(), "the cuts end at n_pp")]
+pub(crate) fn runs_by_area(cuts: &[usize], n_gpus: usize) -> Vec<Range<usize>> {
+    let n_pp = cuts[cuts.len() - 1];
+    let area = |r: usize| (r * (r + 1) / 2) as f64;
+    let whole = area(n_pp);
+    let mut ends: Vec<usize> = (1..n_gpus)
+        .map(|g| {
+            let target = whole * g as f64 / n_gpus as f64;
+            cuts.iter()
+                .copied()
+                .min_by(|&a, &b| {
+                    let (da, db) = ((area(a) - target).abs(), (area(b) - target).abs());
+                    da.total_cmp(&db)
+                })
+                .unwrap_or(n_pp)
+        })
+        .collect();
+    ends.push(n_pp);
+    let mut start = 0;
+    ends.into_iter()
+        .map(|end| {
+            let end = end.max(start);
+            let run = start..end;
+            start = end;
+            run
+        })
+        .collect()
+}
+
+/// The row batches of `run`, cut at `cuts` (each a shell row block's
+/// first row, `run`'s ends among them), as wide as each may be with its
+/// rectangle, `(end − start) · end` elements, at most `most`: each batch
+/// takes shell row blocks while the next still fits. `None` when one
+/// block's rectangle alone is over `most`.
+#[debug_requires(
+    cuts.contains(&run.start) && cuts.contains(&run.end),
+    "the run is whole shell row blocks"
+)]
+pub(crate) fn cut_batches(
+    cuts: &[usize],
+    run: Range<usize>,
+    most: usize,
+) -> Option<Vec<Range<usize>>> {
+    let mut batches = Vec::new();
+    let mut start = run.start;
+    let inside = cuts
+        .iter()
+        .copied()
+        .filter(|c| run.contains(c) && *c > run.start);
+    let mut last = run.start;
+    for cut in inside
+        .chain(std::iter::once(run.end))
+        .filter(|&c| c > run.start)
+    {
+        if rectangle(&(start..cut)) > most {
+            if start == last {
+                return None;
+            }
+            batches.push(start..last);
+            start = last;
+            if rectangle(&(start..cut)) > most {
+                return None;
+            }
+        }
+        last = cut;
+    }
+    if start < run.end {
+        batches.push(start..run.end);
+    }
+    Some(batches)
+}
+
+/// One GPU's rows of a slab: its batches in order, each `start..end`, and
+/// how many of the first are resident, their rectangles back to back in
+/// its resident rows from their first element; the rest stream through
+/// the GPU's ring, to and from the host's packed rows.
+pub(crate) struct GpuRows {
+    /// Its batches, a contiguous run of rows.
+    pub(crate) batches: Vec<Range<usize>>,
+    /// How many of the first are resident.
+    pub(crate) resident: usize,
+}
+
+impl GpuRows {
+    /// Its run of rows.
+    pub(crate) fn run(&self) -> Range<usize> {
+        match (self.batches.first(), self.batches.last()) {
+            (Some(first), Some(last)) => first.start..last.end,
+            _ => 0..0,
+        }
+    }
+
+    /// Its resident rows, the first of its run.
+    pub(crate) fn resident_rows(&self) -> Range<usize> {
+        let run = self.run();
+        let end = self.batches[..self.resident]
+            .last()
+            .map_or(run.start, |b| b.end);
+        run.start..end
+    }
+
+    /// The elements of its resident rows' rectangles, back to back.
+    pub(crate) fn resident_len(&self) -> usize {
+        self.batches[..self.resident].iter().map(rectangle).sum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The cuts on water in cc-pVDZ (tier 3): the runs by area, and the
+    //! batches of a run within a rectangle.
+
+    use super::*;
+
+    fn water() -> BasisSet {
+        let xyz = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/h2o.xyz");
+        let molecule = fb_io::xyz::read_xyz(&xyz, 0, 1).unwrap();
+        fb_io::basis::resolve_basis("cc-pvdz")
+            .unwrap()
+            .primitive_normalized()
+            .place(&molecule)
+            .unwrap()
+    }
+
+    #[test]
+    fn runs_cover_the_triangle_by_area_and_batches_cover_each_run() {
+        let cuts = shell_rows(&water());
+        assert_eq!((cuts[0], cuts[cuts.len() - 1]), (0, 300));
+        for n_gpus in 1..=3 {
+            let runs = runs_by_area(&cuts, n_gpus);
+            assert_eq!(runs.len(), n_gpus);
+            assert_eq!((runs[0].start, runs[n_gpus - 1].end), (0, 300));
+            for w in runs.windows(2) {
+                assert_eq!(w[0].end, w[1].start, "{runs:?}");
+            }
+            for run in &runs {
+                assert!(cuts.contains(&run.start) && cuts.contains(&run.end));
+                let most = largest_block(&cuts);
+                let batches = cut_batches(&cuts, run.clone(), most).unwrap();
+                let joined: Vec<usize> = batches.iter().flat_map(|b| [b.start, b.end]).collect();
+                assert_eq!(joined.first().copied().unwrap_or(run.start), run.start);
+                assert_eq!(joined.last().copied().unwrap_or(run.end), run.end);
+                for b in &batches {
+                    assert!(rectangle(b) <= most && cuts.contains(&b.start));
+                }
+            }
+        }
+        // Two GPUs: each near half the triangle's 45,150 elements.
+        let runs = runs_by_area(&cuts, 2);
+        let area = |r: usize| r * (r + 1) / 2;
+        let first = area(runs[0].end);
+        assert!(first.abs_diff(45_150 / 2) < 45_150 / 6, "{runs:?}");
+        assert!(cut_batches(&cuts, 0..300, largest_block(&cuts) - 1).is_none());
+    }
+}
