@@ -335,8 +335,11 @@ impl Step<Run> for Probe {
             gs.push(h_n2.to_vec());
         }
         // Each density and its G scaled to tr(D_i G_i) = 1 (G is linear in
-        // D): the vertices' two-electron energies equal, so the convex
-        // model's least is on no vertex.
+        // D): the vertices' two-electron energies equal, each of order 1 Eh,
+        // the scale the bar is set at. The model is convex on the simplex,
+        // but H's share differs between the vertices, so its least may
+        // still be one; the interior point is the check no vertex makes
+        // trivial.
         let mut ds = ds;
         for (d, g) in ds.iter_mut().zip(&mut gs) {
             let s = 1.0 / dot(d, g).sqrt();
@@ -701,9 +704,11 @@ impl Step<Run> for OpenProbe {
             gs.push(h_n2.to_vec());
         }
         // Each pair and its G scaled to Σσ tr(Dσ Gσ) = 1 (G is linear in
-        // the pair): the vertices' two-electron energies equal, so the
-        // convex model's least is on no vertex. The scaled densities
-        // replace the built ones.
+        // the pair): the vertices' two-electron energies equal, each of
+        // order 1 Eh, the scale the bar is set at. H's share differs
+        // between the vertices, so the solve's least may still be one;
+        // the interior point is the check no vertex makes trivial. The
+        // scaled densities replace the built ones.
         for i in 0..m {
             let two = (0..2)
                 .map(|sp| dot(&ds[2 * i + sp], &gs[2 * i + sp]))
