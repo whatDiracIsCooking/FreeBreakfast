@@ -3,7 +3,7 @@
 
 use std::marker::PhantomData;
 
-use contracts::requires;
+use contracts::{contract_trait, debug_ensures, requires};
 use fb_core::le;
 
 /// Device memory to read: `len()` elements of `T` from `as_ptr()`.
@@ -80,8 +80,38 @@ pub unsafe trait HostSlice<T> {
 ///
 /// # Safety
 /// [`HostSlice`]'s promise.
+///
+/// A copy bounds its writes by `len()`, which describes the memory at
+/// `as_ptr()`, so the address it writes through must be that one. The
+/// trait's contract holds each implementor to it, its `impl` written under
+/// `#[contract_trait]` as the trait is:
+///
+/// ```compile_fail,E0046
+/// use fb_core_gpu::device::{HostSlice, HostSliceMut};
+///
+/// struct Staged(Vec<f64>);
+///
+/// // SAFETY: a doctest's; never handed to a copy.
+/// unsafe impl HostSlice<f64> for Staged {
+///     fn as_ptr(&self) -> *const f64 {
+///         self.0.as_ptr()
+///     }
+///     fn len(&self) -> usize {
+///         self.0.len()
+///     }
+/// }
+///
+/// // SAFETY: as above.
+/// unsafe impl HostSliceMut<f64> for Staged {
+///     fn as_mut_ptr(&mut self) -> *mut f64 {
+///         self.0.as_mut_ptr()
+///     }
+/// }
+/// ```
+#[contract_trait]
 pub unsafe trait HostSliceMut<T>: HostSlice<T> {
     /// The first element, to write through.
+    #[debug_ensures(ret.cast_const() == self.as_ptr(), "the write address is the read address")]
     fn as_mut_ptr(&mut self) -> *mut T;
 }
 

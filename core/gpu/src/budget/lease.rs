@@ -5,7 +5,7 @@ use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
 use std::sync::Mutex;
 
-use contracts::requires;
+use contracts::{contract_trait, requires};
 use fb_core::error_handling::Status;
 use fb_core::{eq, le, lt};
 
@@ -415,6 +415,7 @@ unsafe impl<T: Plain> HostSlice<T> for PinnedScratch<'_, T> {
 }
 
 // SAFETY: as above, and `&mut self` is the one user.
+#[contract_trait]
 unsafe impl<T: Plain> HostSliceMut<T> for PinnedScratch<'_, T> {
     fn as_mut_ptr(&mut self) -> *mut T {
         self.ptr

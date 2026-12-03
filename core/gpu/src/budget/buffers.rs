@@ -6,7 +6,7 @@ use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut, Range};
 use std::sync::Arc;
 
-use contracts::requires;
+use contracts::{contract_trait, requires};
 use fb_core::{eq, le};
 
 use crate::budget::lease::Span;
@@ -326,6 +326,7 @@ unsafe impl<T: Plain> HostSlice<T> for PinnedBuf<T> {
 }
 
 // SAFETY: as above, and `&mut self` is the one user.
+#[contract_trait]
 unsafe impl<T: Plain> HostSliceMut<T> for PinnedBuf<T> {
     fn as_mut_ptr(&mut self) -> *mut T {
         self.deref_mut().as_mut_ptr()
@@ -419,6 +420,7 @@ unsafe impl<T> HostSlice<T> for HeapSlab<T> {
 }
 
 // SAFETY: as above, and `&mut self` is the one user.
+#[contract_trait]
 unsafe impl<T> HostSliceMut<T> for HeapSlab<T> {
     fn as_mut_ptr(&mut self) -> *mut T {
         self.0.as_mut_ptr()

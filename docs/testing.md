@@ -182,7 +182,32 @@ does not restate a precondition: rustdoc renders each in `§ Contracts`.
 `fb-doc-check`'s `tests/contracts.rs` holds that, and that no
 `#[ensures]`, `#[invariant]` or `test_*` contract is written.
 `#[contract_trait]` holds every implementor of a trait to the trait's
-contracts, under the same rules.
+contracts, under the same rules, written on the trait and on each `impl`
+of it. It renames each method to a hidden name and calls that through a
+provided wrapper carrying the contract. An `impl` without the attribute
+then lacks a required method's hidden name and does not compile
+(`E0046`), but one that overrides a provided method compiles and skips
+its contract, so a trait's contract sits on a required method. The
+wrapper keeps only the method's doc and contracts: an implementor's
+`#[track_caller]` stops at it, its panic located at the trait and not at
+the caller, so no method of an `impl` under the attribute is tracked
+(`tests/contracts.rs` holds both); and a `_` parameter, or a generic
+one its arguments do not infer, does not expand. Associated types and
+consts, an `unsafe trait` and a call through `dyn` compose with it.
+So a trait carries one only where its implementors share a relation
+something relies on and the wrapper costs no caller's line:
+`HostSliceMut`, whose write address is its read address, which every
+copy into a host end trusts to keep its writes within `len()`: each
+`unsafe impl` promises it, and the contract catches one that breaks the
+promise in a debug build.
+`DeviceSliceMut`'s same relation is left to its `unsafe impl`s, since a
+`DeviceBuf` reached whole while a tenant is carved panics at the line of
+the `Stream` copy that asked, through `#[track_caller]`. The other traits
+with more than one implementor promise nothing a contract can read: a
+step's `run` and `mem_budget` return a GPU outcome and device buffers;
+its `Files` names what its `run` writes and its `Report` what its
+`Output` says, relations to another function no postcondition of theirs
+sees; and the sealed launch traits are constants and a kernel's status.
 
 ### Trip cases
 
@@ -196,8 +221,11 @@ past a slice's end, a carve past a run's declaration), a trait's contract
 that must reach each implementor (one implementor's case), the experiment
 above. A postcondition or an invariant has none: a correct function
 cannot break its own promise, and a case that makes it would need a seam
-in the function for the test's sake. A case tripping a debug contract is
-`#[cfg(debug_assertions)]`, and one tripping an always-on contract is not.
+in the function for the test's sake. A trait's postcondition is the
+exception: its implementors are functions the trait did not write, and a
+test's own implementor that breaks it is no seam. A case tripping a
+debug contract is `#[cfg(debug_assertions)]`, and one tripping an
+always-on contract is not.
 `fb-doc-check`'s `tests/source_rules.rs` holds that every contract-tripping
 case is named by a row, the ones that predate the rule listed until each
 is cited or deleted.
