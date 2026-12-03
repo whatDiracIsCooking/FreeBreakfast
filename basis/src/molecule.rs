@@ -364,6 +364,12 @@ mod tests {
     /// `ε = (8 + n_atom) u S`, which reaches the difference as `18 ε / 12h`.
     /// Then the Hessian is symmetric to the bit, and each row sums to zero
     /// to `1e-14` of its largest element.
+    ///
+    /// It takes its difference every run, by decision (#2506), where the
+    /// rest of the tree's differences are committed references
+    /// (`docs/testing.md`, "Finite-difference references are generated, not
+    /// recomputed"): its 36 gradients are a closed form over three atoms,
+    /// microseconds, so a reference would save nothing and only go stale.
     #[test]
     fn the_repulsion_hessian_is_its_gradients_central_difference() {
         let base = [[0.0, 0.0, 0.0], [1.43, 0.21, -1.07], [-1.38, 0.35, -1.12]];

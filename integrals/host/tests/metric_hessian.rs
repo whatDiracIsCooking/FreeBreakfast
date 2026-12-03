@@ -3,16 +3,25 @@
 //! contracted with a random symmetric W.
 //!
 //! **The second derivative** against a central difference, at
-//! h = 1e-4 bohr, of the crate's own `metric_gradient` at that W. The
-//! three-point difference's truncation, `h² f‴ / 6`, is about 1e-7 here
-//! (the case prints it), so the five-point one at the same h is taken,
-//! `(8 (g(+h) - g(-h)) - (g(+2h) - g(-2h))) / 12h`. Its truncation is
-//! `h⁴ f⁽⁵⁾ / 30`, under 1e-17 for any fifth derivative below 1e2 times the
-//! third's, and what is left is rounding: each gradient's absolute
+//! h = 1e-4 bohr, of the crate's own `metric_gradient` at that W, along
+//! two seeded random unit directions v of all the atoms at once: `H v`
+//! against the difference of the gradient along v. The three-point
+//! difference's truncation, `h² f‴ / 6`, is about 1e-7 here, so the
+//! five-point one at the same h is taken,
+//! `(8 (g(+h v) - g(-h v)) - (g(+2h v) - g(-2h v))) / 12h`. Its truncation
+//! is `h⁴ f⁽⁵⁾ / 30`, under 1e-17 for any fifth derivative below 1e2 times
+//! the third's, and what is left is rounding: each gradient's absolute
 //! rounding `ε` reaches the difference as at most `18 ε / 12h`. A gradient
 //! entry is a sum over the `n²` entries of W, each meeting its pair's
 //! derivative, so `ε <= sqrt(n²) u max |g|`, `u` the unit roundoff, and
 //! the bar is `1.5 n u max |g| / h`: 4e-9 and 1.3e-8 for these sets.
+//!
+//! The difference is not taken here: `writes_the_difference_references`
+//! takes it once and commits it, with the gradient at the undisplaced
+//! geometry beside it, to `tests/data/metric_hessian_fd.json`
+//! (`docs/testing.md`, "Finite-difference references are generated, not
+//! recomputed"). The check holds the gradient to that copy first, the
+//! guard, within its rounding `ε = n u max |g|` above.
 //!
 //! **M¹**, contracted with W as `metric_gradient` contracts it, against
 //! `metric_gradient`: the same primitives, summed in another order, so
@@ -20,10 +29,11 @@
 
 mod common;
 
-use common::same_bits_on_one_and_eight_threads;
+use std::collections::BTreeMap;
+
+use common::{displaced, fd, random_symmetric, same_bits_on_one_and_eight_threads, skew_water};
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
-use fb_core::types::Double3;
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 
@@ -33,34 +43,18 @@ const H: f64 = 1e-4;
 const SAME_BAR: f64 = 1e-12;
 /// The fitting sets.
 const SETS: [&str; 2] = ["cc-pvdz-jkfit", "cc-pvtz-jkfit"];
-
-/// A water with no symmetry, bohr.
-fn water() -> Molecule {
-    let m = fb_io::xyz::parse_xyz("3\n\nO 0 0 0\nH 0 0 1\nH 0 1 0\n", 0, 1).expect("an XYZ");
-    moved(
-        &m,
-        &[[0.0, 0.0, 0.0], [1.43, 0.21, -1.07], [-1.38, 0.35, -1.12]],
-    )
-}
-
-/// `m` with its atoms at `at`, bohr.
-fn moved(m: &Molecule, at: &[[f64; 3]]) -> Molecule {
-    let atoms = m
-        .atoms()
-        .iter()
-        .zip(at)
-        .map(|(atom, p)| {
-            let mut atom = *atom;
-            atom.position = Double3 {
-                x: p[0],
-                y: p[1],
-                z: p[2],
-            };
-            atom
-        })
-        .collect();
-    Molecule::new(atoms, m.charge(), m.multiplicity())
-}
+/// The seed of W.
+const SEED: u64 = 0x2145;
+/// The seeds of the two directions the difference is taken along.
+const DIRECTIONS: [u64; 2] = [0x2506_0001, 0x2506_0002];
+/// This file's reference, `tests/data/metric_hessian_fd.json`.
+const TEST: &str = "metric_hessian";
+/// What the reference was taken at.
+const TAKEN: fd::Taken = fd::Taken {
+    h: H,
+    seed: SEED,
+    directions: DIRECTIONS,
+};
 
 /// The fitting set `name` on `m`, primitive-normalized as the DF steps do.
 fn aux(name: &str, m: &Molecule) -> BasisSet {
@@ -69,29 +63,6 @@ fn aux(name: &str, m: &Molecule) -> BasisSet {
         .primitive_normalized()
         .place(m)
         .expect("the aux basis covers the molecule")
-}
-
-/// A symmetric `n × n` matrix of uniform entries in [-1, 1), from a fixed
-/// seed (splitmix64).
-fn random_symmetric(n: usize) -> Vec<f64> {
-    let mut state: u64 = 0x2145;
-    let mut next = || {
-        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^= z >> 31;
-        2.0 * (z >> 11) as f64 / (1_u64 << 53) as f64 - 1.0
-    };
-    let mut w = vec![0.0; n * n];
-    for j in 0..n {
-        for i in 0..=j {
-            let v = next();
-            w[i + n * j] = v;
-            w[j + n * i] = v;
-        }
-    }
-    w
 }
 
 /// The largest magnitude of `v`.
@@ -105,45 +76,81 @@ fn max_abs(v: &[f64]) -> f64 {
     ignore = "miri: over 60 s interpreted (2026-12-03): the metric's Hessian against its gradient's central difference"
 )]
 fn the_metric_hessian_is_the_gradients_central_difference() {
-    let m = water();
-    let at: Vec<[f64; 3]> = m
-        .atoms()
-        .iter()
-        .map(|a| [a.position.x, a.position.y, a.position.z])
-        .collect();
-    let n3 = 3 * at.len();
+    let m = skew_water();
+    let n3 = 3 * m.atoms().len();
     for name in SETS {
-        let n = aux(name, &m).nao_sphe() as usize;
-        let w = random_symmetric(n);
-        let got = metric_hessian(&aux(name, &m), &w);
+        let reference = fd::read(TEST, &TAKEN, name);
+        let basis = aux(name, &m);
+        let n = basis.nao_sphe() as usize;
+        let w = random_symmetric(SEED, n);
+        let g = metric_gradient(&basis, &w);
+        let unit = n as f64 * f64::EPSILON / 2.0 * max_abs(&g);
+        let moved_by = fd::guard(TEST, &reference, &g, unit);
+        let got = metric_hessian(&basis, &w);
         assert_eq!(got.len(), n3 * n3, "{name}: the length");
-        let gradient_at = |c: usize, step: f64| {
-            let mut p = at.clone();
-            p[c / 3][c % 3] += step;
-            metric_gradient(&aux(name, &moved(&m, &p)), &w)
-        };
-        let bar =
-            1.5 * n as f64 * f64::EPSILON / 2.0 * max_abs(&metric_gradient(&aux(name, &m), &w)) / H;
-        let (mut worst, mut three_point) = (0.0_f64, 0.0_f64);
-        for c in 0..n3 {
-            let (plus, minus) = (gradient_at(c, H), gradient_at(c, -H));
-            let (plus2, minus2) = (gradient_at(c, 2.0 * H), gradient_at(c, -2.0 * H));
+        let bar = 1.5 * unit / H;
+        let mut worst = 0.0_f64;
+        for (&seed, want) in DIRECTIONS.iter().zip(&reference.difference) {
+            let v = fd::direction(seed, n3);
             for r in 0..n3 {
-                let five = (8.0 * (plus[r] - minus[r]) - (plus2[r] - minus2[r])) / (12.0 * H);
-                let three = (plus[r] - minus[r]) / (2.0 * H);
                 // Column c is the derivative by coordinate c.
-                let analytic = got[r * n3 + c];
-                worst = worst.max((analytic - five).abs());
-                three_point = three_point.max((analytic - three).abs());
+                let hv: f64 = (0..n3).map(|c| got[r * n3 + c] * v[c]).sum();
+                worst = worst.max((hv - want[r]).abs());
             }
         }
         println!(
-            "{name}: n {n}, max |H| {:.3e}, max |analytic - five-point| = {worst:.2e}, \
-             bar {bar:.2e}; the three-point difference's {three_point:.2e}",
+            "{name}: n {n}, seed {SEED:#x}, directions {DIRECTIONS:#x?}, guard moved \
+             {moved_by:.2e} of {unit:.2e}, max |H| {:.3e}, max |H v - five-point| = \
+             {worst:.2e}, bar {bar:.2e}",
             max_abs(&got)
         );
         assert!(worst <= bar, "{name}: {worst:e} > {bar:e}");
     }
+}
+
+/// The generator (`docs/testing.md`, "Finite-difference references are
+/// generated, not recomputed"): for each set, the gradient at the skew
+/// water, the guard's value, and its five-point central difference along
+/// each direction,
+/// `(8 (g(+h v) - g(-h v)) - (g(+2h v) - g(-2h v))) / 12h`, written to
+/// `tests/data/metric_hessian_fd.json`. It runs only under
+/// `FB_WRITE_FD_REFERENCES=1` (`fd::command`); otherwise it returns at
+/// once, so no gate takes a difference.
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: writes its references only under FB_WRITE_FD_REFERENCES=1, never interpreted"
+)]
+fn writes_the_difference_references() {
+    if !fd::writing() {
+        eprintln!("skipped: writes its references only under {}=1", fd::WRITE);
+        return;
+    }
+    let m = skew_water();
+    let mut cases = BTreeMap::new();
+    for name in SETS {
+        let w = random_symmetric(SEED, aux(name, &m).nao_sphe() as usize);
+        let g = |by: f64, v: &[f64]| metric_gradient(&aux(name, &displaced(&m, by, v)), &w);
+        let difference = DIRECTIONS
+            .iter()
+            .map(|&seed| {
+                let v = fd::direction(seed, 3 * m.atoms().len());
+                let (plus, minus) = (g(H, &v), g(-H, &v));
+                let (plus2, minus2) = (g(2.0 * H, &v), g(-2.0 * H, &v));
+                (0..plus.len())
+                    .map(|r| (8.0 * (plus[r] - minus[r]) - (plus2[r] - minus2[r])) / (12.0 * H))
+                    .collect()
+            })
+            .collect();
+        cases.insert(
+            name.to_owned(),
+            fd::Case {
+                value: metric_gradient(&aux(name, &m), &w),
+                difference,
+            },
+        );
+    }
+    fd::write(TEST, &TAKEN, &cases);
 }
 
 #[test]
@@ -152,11 +159,11 @@ fn the_metric_hessian_is_the_gradients_central_difference() {
     ignore = "miri: over 60 s interpreted (2026-12-03): M1 contracted against the metric's gradient"
 )]
 fn m1_contracted_is_the_metric_gradient() {
-    let m = water();
+    let m = skew_water();
     for name in SETS {
         let basis = aux(name, &m);
         let n = basis.nao_sphe() as usize;
-        let w = random_symmetric(n);
+        let w = random_symmetric(SEED, n);
         let mut m1 = vec![0.0; 3 * n * n];
         metric_derivative_into(&basis, &mut m1);
         // Each atom's spherical rows.
@@ -210,9 +217,9 @@ fn m1_contracted_is_the_metric_gradient() {
     ignore = "miri: over 60 s interpreted (2026-12-03): the metric's Hessian on one thread and on eight"
 )]
 fn the_thread_count_does_not_change_a_bit() {
-    let basis = aux(SETS[0], &water());
+    let basis = aux(SETS[0], &skew_water());
     let n = basis.nao_sphe() as usize;
-    let w = random_symmetric(n);
+    let w = random_symmetric(SEED, n);
     assert!(same_bits_on_one_and_eight_threads(|| {
         let mut out = metric_hessian(&basis, &w);
         let mut m1 = vec![0.0; 3 * n * n];
