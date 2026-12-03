@@ -3,7 +3,7 @@
     "schema_type": "complete",
     "schema_version": "0.1"
   },
-  "revision_description": "Generated from the compiled-in 6-31G** by tools/stamps' free-breakfast-accd (primitive candidate threshold 1e-6, contraction threshold 1e-6, max l 2 l_obs capped at 6)",
+  "revision_description": "Generated from the compiled-in 6-31G** by tools/stamps' free-breakfast-accd (primitive candidate threshold 1e-6, contraction threshold 1e-6, max l 2 l_obs capped at 8)",
   "elements": {
     "1": {
       "electron_shells": [

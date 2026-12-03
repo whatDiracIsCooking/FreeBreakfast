@@ -24,7 +24,7 @@ means nothing. `is_builtin_basis` and `resolve_basis` never see these names.
 | `aug-cc-pVDZ-JKFIT.json` | `aug-cc-pVDZ-JKFIT` | the same 19 | 11s 8p 6d 3f |
 | `aug-cc-pVTZ-JKFIT.json` | `aug-cc-pVTZ-JKFIT` | the same 19 | 11s 8p 6d 3f 2g |
 | `def2-universal-JKFIT.json` | `def2-universal-JKFIT` | H–Kr (36) | 10s 8p 4d 2f 1g |
-| `<orbital>-acCD-6-6.json` | `<orbital>-acCD-6-6` | each its orbital set's | contracted, to i at most; [below](#the-accd-6-6-sets) |
+| `<orbital>-acCD-6-6.json` | `<orbital>-acCD-6-6` | each its orbital set's | contracted, to l = 8 at most; [below](#the-accd-6-6-sets) |
 
 Weigend's JK fitting sets for Coulomb and exchange (F. Weigend, Phys. Chem.
 Chem. Phys. 4, 4285 (2002)), the ones that pair with cc-pVDZ and cc-pVTZ.
@@ -50,14 +50,17 @@ the orbital ceiling: every element but H goes to g, and H goes to f. Holding
 those shells is supported; an integral kernel that cannot take one rejects
 it.
 
-**No set here passes i, the DF derivatives' ceiling.** The energy's
+**No set here passes l = 8, the DF energy's ceiling.** The energy's
 `(mn|P)` carries aux shells through l = 8 (`FB_THREE_CENTER_AUX_MAX_MOMENTUM`)
 and its metric, on the host, through l = 10; the gradient's and the
-Hessian's through **i** (`FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`).
+Hessian's through **i** (`FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`),
+which only the triple-zeta acCD-6-6 sets' Sc–Zn pass, elements whose g
+orbital shells the derivatives refuse first.
 The aux ladder is a separate, higher knob from the orbital
 `kMaxAngularMomentum` (g), because a fitting set is expected to run past the
 set it fits. The JKFIT cc sets stop at g;
-`def2-universal-JKFIT` and the acCD-6-6 sets reach h and i by name, beside
+`def2-universal-JKFIT` and the acCD-6-6 sets reach h and i by name, the
+triple-zeta acCD-6-6 sets l = 8 on Sc–Zn, beside
 the C++ tree's hand-built `cpp-final:test/gtest/data/df_high_aux/`.
 
 ## Where the JKFIT sets come from: PySCF, not BSE
@@ -172,9 +175,9 @@ automatic acCD with SVD contraction (JCTC 17, 6886 (2021) and 19, 6242
 (2023)) over this tree's own `data/basis/` file, not PySCF's, by `tools/stamps`'
 `free-breakfast-accd` at its defaults, which are this family's setting:
 Cholesky and contraction thresholds both 1e-6 (the `6-6`), and the target l
-through twice the element's highest orbital l, capped at the derivative
-kernels' i (`fb_stamps::accd::MAX_L`, read from
-`FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`). Each element's shells are
+through twice the element's highest orbital l, capped at the energy
+kernels' l = 8 (`fb_stamps::accd::MAX_L`, read from
+`FB_THREE_CENTER_AUX_MAX_MOMENTUM`), which no carried orbital set passes. Each element's shells are
 general contractions, one per angular momentum, over normalized primitives,
 and each set covers every element its orbital set does, including the
 Li–Be, Na–Mg, Ca and Sc–Zn that JKFIT lacks. The settings are in each
@@ -212,12 +215,15 @@ set is within 2e-5 Eh on all three, the TZ ones within 5e-7. So against
 JKFIT on CO, about one order more accurate at double zeta at its size, and two to
 three orders at triple zeta for 2.5-3x the functions.
 
-**The cap binds on cc-pVTZ's and aug-cc-pVTZ's Sc–Zn only**, whose g
-shells would reach l = 8: it drops about 47 functions per atom (Fe 533 to
-486 in cc-pVTZ). What that costs those elements has not been measured;
-the retired cc-pVDZ-acCD's g cap (`tools/atomic_cd/README.md`) suggests
-integrals much worse, energies barely. The generator logs each element the
-cap binds on, `Fe: aux truncated at l=6 (full span 8)`. aug-cc-pVTZ's Sc–Zn have no SAD stamp either
+**The cap binds on no carried set.** cc-pVTZ's and aug-cc-pVTZ's Sc–Zn,
+whose g shells reach l = 8, reach it exactly: their l = 7 and 8 shells add
+about 47 functions per atom in cc-pVTZ (Fe 486 to 533) and 126 in
+aug-cc-pVTZ (Fe 606 to 732) over the derivative kernels' i, where the
+generator capped them until #2383. A DF energy takes them; a DF gradient or
+Hessian refuses those elements on their g orbital shells anyway
+(`EriManager::derivatives_reach`). The generator logs each element the cap
+binds on, `Fe: aux truncated at l=8 (full span 10)` for an orbital set with
+h. aug-cc-pVTZ's Sc–Zn have no SAD stamp either
 (`data/sad/README.md`), so no molecule with one runs in that set yet.
 
 **6-31G and 6-31G\* are left out on purpose.** Their H has only s
@@ -227,8 +233,8 @@ fits the p-like part of an H–X bond product: CH4's dE was -1.4e-3 Eh
 s x s products give no l = 1 candidate. 6-31G\*\* gives H a p shell and fits
 like the rest.
 
-`IoBasisAux.EveryAccdSixSixSetCoversItsOrbitalSetAndStopsAtI` holds each
-file to its orbital set's elements and to l <= 6; `fb-stamps`'
+`fb-io`'s `every_accd_six_six_set_covers_its_orbital_set_and_stops_at_l8`
+holds each file to its orbital set's elements and to l <= 8; `fb-stamps`'
 `every_committed_set_is_the_generator_at_its_defaults` (a slow case) to
 `fb_stamps::accd::contracted_shells` at the defaults, function for function;
 `fb-tools-stamps`' `tests/accd.rs` the bin's cc-pVDZ output to its file; and

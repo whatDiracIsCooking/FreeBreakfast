@@ -56,9 +56,9 @@ def _auxmol(aux: list):
 
 
 @pytest.mark.parametrize("stem,orbital,on_carbon", SETS)
-def test_each_set_covers_its_orbital_set_and_stops_at_i(stem, orbital, on_carbon):
+def test_each_set_covers_its_orbital_set_and_stops_at_l8(stem, orbital, on_carbon):
     """Every element of the orbital document and no other, no shell past
-    l = 6 (the derivative kernels' i, `fb_stamps::accd::MAX_L`), carbon's
+    l = 8 (the energy kernels' aux ceiling, `fb_stamps::accd::MAX_L`), carbon's
     count the README's, and the settings recorded."""
     document = _document("aux_basis", stem)
     assert sorted(document["elements"], key=int) == sorted(
@@ -71,7 +71,7 @@ def test_each_set_covers_its_orbital_set_and_stops_at_i(stem, orbital, on_carbon
     )
     for element in document["elements"].values():
         for shell in element["electron_shells"]:
-            assert shell["angular_momentum"][0] <= 6
+            assert shell["angular_momentum"][0] <= 8
     carbon = eri_quartet.basis_from_bse(document, "C")
     assert df_check.aux_function_count("C", carbon) == on_carbon
 

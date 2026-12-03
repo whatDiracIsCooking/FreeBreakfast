@@ -418,10 +418,11 @@ hook: a full ladder is minutes of compiler time, the slow tier's budget.
   them (`EriManager::derivatives_reach`). The aux ladder runs higher because
   a JKFIT or RI set carries shells two l above the orbital set it fits. The
   JKFIT cc sets stop at g; `def2-universal-JKFIT` and the `*-acCD-6-6` sets
-  reach h and i by name. A generated acCD set is capped at the derivative
-  kernels' i (`fb_stamps::accd::MAX_L`, read from
-  `FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`) wherever its orbital set
-  has g, so it serves the derivatives too.
+  reach h and i by name. A generated acCD set is capped at the energy
+  kernels' l = 8 (`fb_stamps::accd::MAX_L`, read from
+  `FB_THREE_CENTER_AUX_MAX_MOMENTUM`), which a g orbital set reaches
+  exactly: the triple-zeta sets' Sc–Zn carry l = 7 and 8, and the
+  derivatives refuse them, as they refuse those elements' g orbital shells.
 
 ## Agent-specific
 

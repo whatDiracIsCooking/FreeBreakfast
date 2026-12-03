@@ -249,14 +249,26 @@ fn every_committed_set_is_the_generator_at_its_defaults() {
     }
 }
 
-/// The cap binds where `2 l_obs` passes it, Fe in cc-pVTZ (g), and nowhere
-/// else: cc-pVDZ's Fe (f) reaches it exactly, STO-3G's (d) stops at g.
+/// The cap binds where `2 l_obs` passes it, an h orbital shell, and on no
+/// carried set: cc-pVTZ's Fe (g) reaches it exactly, cc-pVDZ's (f) stops at
+/// i and STO-3G's (d) at g.
 #[test]
-fn the_default_max_l_is_twice_l_obs_capped_at_the_derivative_ceiling() {
-    assert_eq!(MAX_L, 6);
+fn the_default_max_l_is_twice_l_obs_capped_at_the_energy_ceiling() {
+    assert_eq!(MAX_L, 8);
     for (basis, top) in [("cc-pVTZ", MAX_L), ("cc-pVDZ", 6), ("sto-3g", 4)] {
         let stamp = fb_io::basis::resolve_basis(basis).unwrap();
         let (pivots, _) = selection(26, stamp.shells_for(26).unwrap(), 1e-2, None, None);
         assert_eq!(pivots.last().unwrap().0, top, "Fe/{basis}");
     }
+    let one = |l, exponent| {
+        ShellStamp::new(
+            l,
+            vec![Primitive {
+                exponent,
+                coefficient: 1.0,
+            }],
+        )
+    };
+    let (pivots, _) = selection(26, &[one(0, 1.0), one(5, 1.5)], 1e-2, None, None);
+    assert_eq!(pivots.last().unwrap().0, MAX_L, "Fe, s and h");
 }
