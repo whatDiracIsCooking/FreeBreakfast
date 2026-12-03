@@ -25,7 +25,7 @@ use wwr_sys::{
 };
 
 use crate::device::ccl::Rank;
-use crate::device::slice::DeviceSliceMut;
+use crate::device::slice::{DeviceSliceMut, write_address};
 use crate::device::stream::Stream;
 use crate::device::{ScopedDevice, fault, log_destroy};
 
@@ -315,7 +315,7 @@ impl GpuResources {
         mut workspace: impl DeviceSliceMut<u8> + Send + 'static,
     ) -> Status {
         let _current = self.current();
-        let ptr = workspace.as_mut_ptr().cast::<c_void>();
+        let ptr = write_address(&mut workspace).cast::<c_void>();
         // SAFETY: `workspace` is its length of this GPU's device memory with
         // no other user for as long as it is borrowed, and it is kept below
         // until the drop, which syncs the stream and destroys the handle

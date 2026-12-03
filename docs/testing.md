@@ -196,13 +196,15 @@ one its arguments do not infer, does not expand. Associated types and
 consts, an `unsafe trait` and a call through `dyn` compose with it.
 So a trait carries one only where its implementors share a relation
 something relies on and the wrapper costs no caller's line:
-`HostSliceMut`, whose write address is its read address, which every
-copy into a host end trusts to keep its writes within `len()`: each
-`unsafe impl` promises it, and the contract catches one that breaks the
-promise in a debug build.
-`DeviceSliceMut`'s same relation is left to its `unsafe impl`s, since a
-`DeviceBuf` reached whole while a tenant is carved panics at the line of
-the `Stream` copy that asked, through `#[track_caller]`. The other traits
+`HostSliceMut` and `DeviceSliceMut`, whose write address is their read
+address, which every copy into a host end and every write to a device end
+trusts to keep its writes within `len()`: each `unsafe impl` promises it,
+and the contract catches one that breaks the promise in a debug build.
+A `DeviceBuf` reached whole while a tenant is carved refuses in `as_ptr`
+as in `as_mut_ptr`, so a call takes a device end's address through
+`fb_core_gpu::device::write_address`, `#[track_caller]`, which asks
+`as_ptr` first: the refusal is located at the line that called the
+`Stream` copy or the BLAS call, not at the trait's wrapper. The other traits
 with more than one implementor promise nothing a contract can read: a
 step's `run` and `mem_budget` return a GPU outcome and device buffers;
 its `Files` names what its `run` writes and its `Report` what its

@@ -160,18 +160,23 @@ impl<T: Plain> DeviceBuf<T> {
 unsafe impl<T> DeviceSlice<T> for DeviceBuf<T> {
     #[track_caller]
     fn as_ptr(&self) -> *const T {
-        self.raw.as_ref().map_or(std::ptr::null(), |t| {
-            t.base(self.bytes(), "device buffer").cast_const().cast()
-        })
+        // A `match`, not `map_or`: a closure is not `#[track_caller]`, and
+        // the refusal would be located here.
+        match &self.raw {
+            Some(t) => t.base(self.bytes(), "device buffer").cast_const().cast(),
+            None => std::ptr::null(),
+        }
     }
     fn len(&self) -> usize {
         allocated(self.raw.as_ref(), self.len)
     }
 }
 
-// SAFETY: as above, and `&mut self` is the one user.
+// SAFETY: as above, and `&mut self` is the one user. Its refusal is
+// located at the trait's wrapper; `write_address` meets the same refusal
+// in `as_ptr` first, at its caller's line.
+#[contract_trait]
 unsafe impl<T> DeviceSliceMut<T> for DeviceBuf<T> {
-    #[track_caller]
     fn as_mut_ptr(&mut self) -> *mut T {
         self.raw.as_ref().map_or(std::ptr::null_mut(), |t| {
             t.base(self.bytes(), "device buffer").cast()
@@ -277,12 +282,14 @@ impl<T: Plain> PinnedBuf<T> {
     /// If a tenant of the buffer is live or leaked.
     #[track_caller]
     fn base(&self) -> *mut T {
-        self.raw
-            .as_ref()
-            .map_or(std::ptr::NonNull::dangling().as_ptr(), |t| {
-                t.base((0, self.len * size_of::<T>()), "pinned buffer")
-                    .cast()
-            })
+        // A `match`, as `DeviceBuf::as_ptr`'s, so the refusal is located
+        // at the caller.
+        match &self.raw {
+            Some(t) => t
+                .base((0, self.len * size_of::<T>()), "pinned buffer")
+                .cast(),
+            None => std::ptr::NonNull::dangling().as_ptr(),
+        }
     }
 }
 

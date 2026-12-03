@@ -8,7 +8,7 @@ use fb_core::{fits_i32, le};
 use wwr_sys::{wwr_solver_eig_mode, wwr_solver_fill_mode};
 
 use crate::device::gpu::{GpuResources, solver_status};
-use crate::device::slice::DeviceSliceMut;
+use crate::device::slice::{DeviceSliceMut, write_address};
 
 const EIG_VECTORS: wwr_solver_eig_mode = wwr_solver_eig_mode::WWR_SOLVER_EIG_MODE_VECTOR;
 const EIG_LOWER: wwr_solver_fill_mode = wwr_solver_fill_mode::WWR_SOLVER_FILL_MODE_LOWER;
@@ -91,10 +91,10 @@ impl GpuResources {
         let lwork = i32::try_from(need).unwrap_or(i32::MAX);
         let n = n as i32;
         let (a, w, work, info) = (
-            a.as_mut_ptr(),
-            w.as_mut_ptr(),
-            work.as_mut_ptr(),
-            info.as_mut_ptr(),
+            write_address(a),
+            write_address(w),
+            write_address(work),
+            write_address(info),
         );
         // SAFETY: A, w and info cover their extents by the contracts, the
         // work at least the query's lwork, checked above, each until the

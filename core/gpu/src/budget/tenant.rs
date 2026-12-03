@@ -241,6 +241,7 @@ unsafe impl<U> DeviceSlice<U> for DeviceTenant<U> {
 }
 
 // SAFETY: as above, and `&mut self` is the one user.
+#[contract_trait]
 unsafe impl<U> DeviceSliceMut<U> for DeviceTenant<U> {
     fn as_mut_ptr(&mut self) -> *mut U {
         self.0.ptr
