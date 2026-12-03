@@ -305,6 +305,18 @@ HOST_ENV_PASSTHROUGH=${HOST_ENV_PASSTHROUGH:-"GEMINI_API_KEY GOOGLE_GEMINI_BASE_
 # every worktree's devcontainer (.devcontainer/<variant>/devcontainer.json);
 # reusing it costs no new mount.
 GPU_LOCK_DIR=${GPU_LOCK_DIR:-.sccache/gpu-locks}
+# GPU_LOCK_PATH is the lock this tree shares with FelizJueves (#2342), taken
+# with GPU_LOCK_DIR's files by with_gpu_card and test.py's Card. It is FJ's own
+# card lock: the variable, default and `{backend}`/`{index}` placeholders of
+# deps/FelizJueves' devtools/config.sh, filled in by gpu_shared_lock in lib.sh
+# as FJ's gpu_card_index fills them (the first entry of CUDA_VISIBLE_DEVICES,
+# or of HIP_VISIBLE_DEVICES read through ROCR_VISIBLE_DEVICES; 0 when unset).
+# So a FelizJueves `pytest -m gpu`, run as this tree's submodule or from a
+# standalone clone, and this tree's tier 4 wait for each other, and FJ needs
+# no change. Set in the environment, one value reaches both projects. Like
+# FJ's, it is only as shared as /tmp: a container's is not the host's.
+# Single quotes load-bearing: unquoted, the `}` of `{backend}` closes ${...}.
+GPU_LOCK_PATH=${GPU_LOCK_PATH:-'/tmp/fj-gpu-{backend}.{index}.lock'}
 # VRAM use, in percent, at or above which a card is taken by something that
 # holds no lock -- another user's job, or a binary run by hand. A run holding
 # the card's lock waits until it drops below this, with no timeout: starting

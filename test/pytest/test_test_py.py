@@ -1278,7 +1278,10 @@ def test_card_lock_is_the_shell_tools_lock(tmp_path: Path) -> None:
     # lib.sh's gpu_card_held probes with flock(1); it must see test.py's hold.
     # GPU_LOCK_DIR is relative to the main checkout, in both.
     root = gates.read_config(_clean_env())["PRIMARY_ROOT"] or str(_ROOT)
-    env = _clean_env(GPU_LOCK_DIR=os.path.relpath(tmp_path, root))
+    env = _clean_env(
+        GPU_LOCK_DIR=os.path.relpath(tmp_path, root),
+        GPU_LOCK_PATH=str(tmp_path / "fj-{backend}.{index}.lock"),
+    )
     cfg = gates.read_config(env)
     held = f'. "{gates.LIB}"; gpu_card_held cuda'
 
@@ -1294,7 +1297,11 @@ def test_card_lock_is_the_shell_tools_lock(tmp_path: Path) -> None:
     finally:
         card.release()
     assert not shell_sees_it_held()
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["cuda.0.lock", "cuda.1.lock"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "cuda.0.lock",
+        "cuda.1.lock",
+        "fj-cuda.0.lock",
+    ]
 
 
 def test_card_vram_reads_the_named_card(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1308,5 +1315,5 @@ def test_card_vram_reads_the_named_card(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(gates, "lib", fake_lib)
     card = gates.Card("hip", gates.read_config(_clean_env()))
     assert card.vram() == "42"
-    script, args = seen[0]
+    script, args = seen[-1]
     assert args == ("hip",) and '"$1"' in script

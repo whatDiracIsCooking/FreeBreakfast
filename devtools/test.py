@@ -94,6 +94,7 @@ import importlib.util
 import json
 import os
 import re
+import resource
 import shlex
 import shutil
 import signal
@@ -114,6 +115,7 @@ CONFIG_VARS = (
     "GPU_HIP_PRESETS",
     "BUILD_JOBS",
     "GPU_LOCK_DIR",
+    "GPU_LOCK_PATH",
     "GPU_FOREIGN_VRAM_PCT",
     "GPU_POLL_SECONDS",
     "FAST_TEST_ARGS",
@@ -312,7 +314,9 @@ def strip_git_env() -> None:
 
 
 class Card:
-    """One whole card, held: every lock file of it under GPU_LOCK_DIR.
+    """One whole card, held: every lock file of it under GPU_LOCK_DIR, and the
+    lock it shares with FelizJueves (GPU_LOCK_PATH, lib.sh's gpu_shared_lock;
+    #2342), so FJ's `pytest -m gpu` and tier 4 wait for each other.
 
     fcntl.flock is flock(2), the lock flock(1) takes in lib.sh's
     with_gpu_card, so a test.py run and a shell tool's run exclude each other.
@@ -327,12 +331,21 @@ class Card:
         # absolute one as given (#1332), which `/` does by itself.
         root = cfg["PRIMARY_ROOT"] or str(REPO_ROOT)
         self.dir = Path(root) / cfg["GPU_LOCK_DIR"]
+        self.shared = Path(
+            lib(
+                'gpu_shared_lock "$1"',
+                backend,
+                env=os.environ | {"GPU_LOCK_PATH": cfg["GPU_LOCK_PATH"]},
+            ).stdout.strip()
+        )
         self.files: list = []
 
     def _take(self) -> bool:
         self.dir.mkdir(parents=True, exist_ok=True)
-        for i in CARD_LOCKS:
-            f = (self.dir / f"{self.backend}.{i}.lock").open("w")
+        paths = [self.dir / f"{self.backend}.{i}.lock" for i in CARD_LOCKS]
+        # "a": FJ writes its holder's pid into the shared file; keep it.
+        for path in [*paths, self.shared]:
+            f = path.open("a")
             try:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
@@ -358,7 +371,7 @@ class Card:
             if not said:
                 say(
                     f"devtools: waiting for the {self.backend} card --"
-                    f" another run holds it ({self.dir})",
+                    f" another run holds it ({self.dir}, {self.shared})",
                     err=True,
                 )
                 said = True
@@ -1830,6 +1843,11 @@ def main(argv: list[str]) -> int:
         # No config.sh: CI's lint job runs it with nothing but the toolchain.
         return cmd_cargo_lint()
     os.chdir(REPO_ROOT)
+    # No core files: a case that aborts on purpose left `core` in its crate's
+    # directory, untracked, on every run (#2342).
+    resource.setrlimit(
+        resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1])
+    )
     cfg = read_config()
     if args.gate == "nightly":
         if args.dry_run:

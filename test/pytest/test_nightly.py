@@ -246,6 +246,7 @@ def test_nightly_waits_on_a_held_card(tmp_path: Path) -> None:
         gates.read_config(_clean_env()),
         PRIMARY_ROOT=str(tmp_path),
         GPU_LOCK_DIR="locks",
+        GPU_LOCK_PATH=str(tmp_path / "fj-{backend}.{index}.lock"),
         GPU_POLL_SECONDS="0.1",
         GPU_FOREIGN_VRAM_PCT="101",
     )

@@ -54,7 +54,10 @@ def _primary_root() -> Path:
 
 def test_absolute_lock_dir_is_used_as_given(tmp_path: Path) -> None:
     locks = tmp_path / "gpu-locks"
-    env = _env(GPU_LOCK_DIR=str(locks))
+    env = _env(
+        GPU_LOCK_DIR=str(locks),
+        GPU_LOCK_PATH=str(tmp_path / "fj-{backend}.{index}.lock"),
+    )
     proc = _lib("gpu_lock_dir", env)
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip() == str(locks)
