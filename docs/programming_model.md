@@ -342,18 +342,24 @@ stays in its module's crate.
   gradient's row and column, preconditioned by `[1, (ε_a − ε_i)⁻¹]`, to a
   residual of a tenth of the turn's `‖e‖` in at most 16 products (the
   micro-iterations; at the cap the last Ritz pair's step). The step
-  `x = v / v₀` is scaled into the trust radius h, `κ = x / α` with
-  `α = max(1, ‖x‖ / h)`, and the model's change `4 (μ/α + μ (‖x‖² − 1) /
-  2α²)` is read off μ and v₀ with no further product; the paper rescales
-  α inside the Davidson's subspace instead. The trial, `C_ref exp(K)` by
-  GDM's rotation, is one J/K pass: one rising above the reference by more
-  than the pass's rounding is rejected and the same eigenvector's step
-  shortened to 0.7 of its length; an accepted one moves h by the ratio of
-  the actual to the predicted change (0.7 of the step under 0.25, 1.2
+  `x = v / v₀` is the Newton step level-shifted by μ, and when it is past
+  the trust radius h the shift is searched inside the Davidson's
+  subspace, as the paper does: the gradient scaled by α in the augmented
+  Hessian, `[[0, α fᵀ], [α f, M]]`, projected onto the subspace from the
+  Davidson's G and its vectors' head row (crate-private hooks of the
+  Davidson, read in G's turn), and α bisected on the host until
+  `‖x‖ = h`; the step is the Ritz vector at that α, formed on gpu0 by
+  host scalars, and the model's change is the subspace's, with no
+  further product (on every hard case below, the same macro-iterations
+  and J/K passes as the α = 1 step scaled into the radius, #2499). The
+  trial, `C_ref exp(K)` by GDM's rotation, is one J/K pass: one rising
+  above the reference by more than the pass's rounding is rejected and
+  the step searched again in the same subspace at 0.7 of its length; an
+  accepted one moves h by the ratio of the actual to the predicted change (0.7 of the step under 0.25, 1.2
   times above 0.75, at most 1 rad; 0.4 at first) and is the next
   reference. Its constants are constants, not keys. A trial keeps the
   turn's one host read; a macro-iteration adds the Davidson's two an
-  iteration and one of v₀, before the rotation it scales. fp64: `"trah"`
+  iteration and nothing else. fp64: `"trah"`
   is refused beside `[eri] fp32_copy`, `"diis+trah"`'s switch ends the
   fp32 passes, and both beside `[eri] mode = "conventional"`. Its state,
   GDM's and the Davidson's at one root over `n_vir n_occ + 1` with the
@@ -417,7 +423,7 @@ stays in its module's crate.
   | case | path | turns | J/K passes | SCF s | E (Eh) | lowest λ |
   |---|---|---|---|---|---|---|
   | water | cdiis | 11 | 11 | 0.01 | -76.026751141 | +3.50e-01 stable |
-  | water | ediis+cdiis | 11 | 11 | 0.08 | -76.026751141 | +3.50e-01 stable |
+  | water | ediis+cdiis | 11 | 11 | 0.07 | -76.026751141 | +3.50e-01 stable |
   | water | gdm | 13 | 13 | 0.02 | -76.026751141 | +3.50e-01 stable |
   | water | diis+gdm | 13 | 13 | 0.02 | -76.026751141 | +3.50e-01 stable |
   | water | trah | 10 (8 macro) | 33 | 0.03 | -76.026751141 | +3.50e-01 stable |
@@ -429,34 +435,34 @@ stays in its module's crate.
   | benzene | diis+gdm | 12 | 12 | 0.04 | -230.721729271 | +1.74e-01 stable |
   | benzene | trah | 9 (7 macro) | 27 | 0.05 | -230.721729271 | +1.74e-01 stable |
   | benzene | diis+trah | 11 (5 macro) | 23 | 0.05 | -230.721729271 | +1.74e-01 stable |
-  | benzene | cdiis+follow | 11 | 47 | 0.06 | -230.721729271 | +1.74e-01 stable |
+  | benzene | cdiis+follow | 11 | 47 | 0.05 | -230.721729271 | +1.74e-01 stable |
   | gly10 | cdiis | 19 | 19 | 1.81 | -2144.284111689 | +2.42e-01 stable |
   | gly10 | ediis+cdiis | 20 | 20 | 1.97 | -2144.284111689 | +2.42e-01 stable |
-  | gly10 | gdm | 18 | 18 | 1.83 | -2144.284111689 | +2.42e-01 stable |
+  | gly10 | gdm | 18 | 18 | 3.78 | -2144.284111689 | +2.42e-01 stable |
   | gly10 | diis+gdm | 19 | 19 | 1.88 | -2144.284111689 | +2.42e-01 stable |
-  | gly10 | trah | 14 (12 macro) | 49 | — | -2144.284111689 | +2.42e-01 stable |
-  | gly10 | diis+trah | 16 (7 macro) | 37 | 4.00 | -2144.284111689 | +2.42e-01 stable |
-  | gly10 | cdiis+follow | 19 | 271 | 31.49 | -2144.284111689 | +2.42e-01 stable |
-  | f2 | cdiis | 15 | 15 | 0.01 | -198.380349697 | -1.16e-02 unstable |
-  | f2 | ediis+cdiis | 10 | 10 | 0.07 | -198.404167576 | +1.19e-02 stable |
+  | gly10 | trah | 14 (12 macro) | 49 | 5.49 | -2144.284111689 | +2.42e-01 stable |
+  | gly10 | diis+trah | 16 (7 macro) | 37 | 4.27 | -2144.284111689 | +2.42e-01 stable |
+  | gly10 | cdiis+follow | 19 | 271 | 44.29 | -2144.284111689 | +2.42e-01 stable |
+  | f2 | cdiis | 15 | 15 | 0.02 | -198.380349697 | -1.16e-02 unstable |
+  | f2 | ediis+cdiis | 10 | 10 | 0.11 | -198.404167576 | +1.19e-02 stable |
   | f2 | gdm | 10 | 10 | 0.02 | -198.404167576 | +1.19e-02 stable |
   | f2 | diis+gdm | 17 | 17 | 0.02 | -198.380349697 | -1.16e-02 unstable |
-  | f2 | trah | 10 (8 macro) | 27 | 0.02 | -198.404167576 | +1.19e-02 stable |
-  | f2 | diis+trah | 15 (5 macro) | 28 | 0.02 | -198.380349697 | -1.16e-02 unstable |
+  | f2 | trah | 10 (8 macro) | 27 | 0.05 | -198.404167576 | +1.19e-02 stable |
+  | f2 | diis+trah | 15 (5 macro) | 28 | 0.07 | -198.380349697 | -1.16e-02 unstable |
   | f2 | cdiis+follow | 45 (1 follow) | 93 | 0.05 | -198.404167576 | +1.19e-02 stable |
-  | ethylene | cdiis | 52 | 52 | 0.05 | -77.867545824 | +3.44e-06 stable |
-  | ethylene | ediis+cdiis | 52 | 52 | 0.12 | -77.867545824 | +3.44e-06 stable |
-  | ethylene | gdm | 37 | 37 | 0.06 | -77.867545824 | +3.44e-06 stable |
-  | ethylene | diis+gdm | 37 | 37 | 0.05 | -77.867545824 | +3.44e-06 stable |
-  | ethylene | trah | 30 (21 macro) | 118 | 0.07 | -77.867545824 | +3.44e-06 stable |
-  | ethylene | diis+trah | 32 (19 macro) | 114 | 0.07 | -77.867545824 | +3.44e-06 stable |
-  | ethylene | cdiis+follow | 52 | 84 | 0.06 | -77.867545824 | +3.44e-06 stable |
+  | ethylene | cdiis | 52 | 52 | 0.06 | -77.867545824 | +3.44e-06 stable |
+  | ethylene | ediis+cdiis | 52 | 52 | 0.17 | -77.867545824 | +3.44e-06 stable |
+  | ethylene | gdm | 37 | 37 | 0.07 | -77.867545824 | +3.44e-06 stable |
+  | ethylene | diis+gdm | 37 | 37 | 0.10 | -77.867545824 | +3.44e-06 stable |
+  | ethylene | trah | 30 (21 macro) | 118 | 0.08 | -77.867545824 | +3.44e-06 stable |
+  | ethylene | diis+trah | 32 (19 macro) | 114 | 0.08 | -77.867545824 | +3.44e-06 stable |
+  | ethylene | cdiis+follow | 52 | 84 | 0.07 | -77.867545824 | +3.44e-06 stable |
   | n2 | cdiis | 11 | 11 | 0.01 | -107.994041490 | -3.12e-01 unstable |
   | n2 | ediis+cdiis | 11 | 11 | 0.08 | -107.994041490 | -3.12e-01 unstable |
   | n2 | gdm | 13 | 13 | 0.02 | -107.994041490 | -3.12e-01 unstable |
   | n2 | diis+gdm | 12 | 12 | 0.02 | -107.994041490 | -3.12e-01 unstable |
-  | n2 | trah | 9 (7 macro) | 29 | 0.02 | -107.994041490 | -3.12e-01 unstable |
-  | n2 | diis+trah | 11 (5 macro) | 24 | 0.02 | -107.994041490 | -3.12e-01 unstable |
+  | n2 | trah | 9 (7 macro) | 29 | 0.04 | -107.994041490 | -3.12e-01 unstable |
+  | n2 | diis+trah | 11 (5 macro) | 24 | 0.13 | -107.994041490 | -3.12e-01 unstable |
   | n2 | cdiis+follow | 25 (1 follow) | 104 | 0.05 | -108.310026029 | +1.08e-10 stable |
   | c2 | cdiis | 10 | 10 | 0.01 | -75.054252564 | -1.69e-01 unstable |
   | c2 | ediis+cdiis | 9 | 9 | 0.07 | -75.054252564 | -1.69e-01 unstable |
@@ -464,7 +470,7 @@ stays in its module's crate.
   | c2 | diis+gdm | 10 | 10 | 0.02 | -75.054252564 | -1.69e-01 unstable |
   | c2 | trah | 9 (7 macro) | 26 | 0.02 | -75.054252564 | -1.69e-01 unstable |
   | c2 | diis+trah | 10 (4 macro) | 19 | 0.02 | -75.054252564 | -1.69e-01 unstable |
-  | c2 | cdiis+follow | 59 (2 follows) | 143 | 0.06 | -75.198574425 | +7.30e-10 stable |
+  | c2 | cdiis+follow | 59 (2 follows) | 143 | 0.07 | -75.198574425 | +7.30e-10 stable |
 
   What it recommends, the defaults unchanged (`algorithm` and
   `accelerator` are the user's to change):

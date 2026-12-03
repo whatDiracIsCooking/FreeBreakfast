@@ -43,6 +43,13 @@
 //! as the caller asks, in them. The Ritz vectors are the caller's buffer.
 //! The operator, a function, may be any symmetric one: the orbital
 //! Hessian's product, or an augmented Hessian over it.
+//!
+//! **The projected problem stays on the host** after a solve: G of its
+//! last iteration, symmetrized, and V's head row, its first entry of each
+//! vector, read in G's turn (the crate's hook for TRAH's search of the
+//! level shift inside the subspace, [`Eigensolver::projected`]); and
+//! [`Eigensolver::combine`] forms `V y` for the caller's coefficients y,
+//! host scalars, while V is still the last solve's.
 
 use contracts::{debug_requires, requires};
 use fb_core::error_handling::{Error, Result, Status};
@@ -106,15 +113,20 @@ pub struct Eigensolver<'a> {
     h_ritz: Option<PinnedScratch<'a, f64>>,
     /// The 1.0's host end, until the run's first solve uploads it.
     h_one: Option<PinnedScratch<'a, f64>>,
+    /// The last iteration's projected problem: G, `m × m` and symmetrized,
+    /// then V's head row, `m` long ([`Eigensolver::projected`]).
+    projected: Vec<f64>,
+    m: usize,
 }
 
 impl Davidson {
     /// The solve's tenants, after what `device` and `pinned` already hold:
     /// on gpu0 V and AV, `n × subspace` each, X's products, the residuals
     /// and the corrections, `n × k` each, the projection's coefficients,
-    /// `subspace × k`, the scalars (G, the norms and S), the Ritz pairs,
-    /// Z and a device 1.0; pinned, the scalars', the Ritz pairs' and the
-    /// 1.0's host ends.
+    /// `subspace × k`, the scalars (G, V's head row, the norms and S), the
+    /// Ritz pairs, Z and a device 1.0; pinned, the scalars', the Ritz
+    /// pairs' and the 1.0's host ends; on the host, the projected
+    /// problem's copy.
     #[requires(fits_i32!(n.checked_mul(subspace)), "the subspace's vectors fit a 32-bit index")]
     #[debug_requires(
         le!(1, k) && le!(k, subspace) && le!(subspace, n),
@@ -128,7 +140,7 @@ impl Davidson {
         k: usize,
         subspace: usize,
     ) -> Davidson {
-        let (s, scalars) = (subspace, subspace * subspace + 2 * k + k * k);
+        let (s, scalars) = (subspace, subspace * subspace + subspace + 2 * k + k * k);
         Davidson {
             n,
             k,
@@ -174,6 +186,15 @@ impl Davidson {
             h: Some(scratch.pinned(GPU0, self.h_scalars)),
             h_ritz: Some(scratch.pinned(GPU0, self.h_ritz)),
             h_one: Some(scratch.pinned(GPU0, self.h_one)),
+            projected: {
+                #[allow(
+                    clippy::disallowed_macros,
+                    reason = "the projected problem's host copy, subspace² + subspace doubles"
+                )]
+                let projected = vec![0.0; self.subspace * (self.subspace + 1)];
+                projected
+            },
+            m: 0,
         }
     }
 }
@@ -261,12 +282,16 @@ impl Eigensolver<'_> {
             h: home,
             h_ritz: home_ritz,
             h_one: home_one,
+            projected: kept,
+            m: kept_m,
         } = self;
         let (n, s, want, lk) = (*n, *subspace, values.len(), *layout_k);
         let k = start.len() + usize::from(dense.is_some());
-        // The scalars' layout: G, `s × s`, the residuals' and corrections'
-        // squared norms, `lk` each, and S, `lk × lk`.
-        let (at_r, at_t, at_s) = (s * s, s * s + lk, s * s + 2 * lk);
+        // The scalars' layout: G, `m × m` packed, and V's head row after
+        // it, `s × s + s` in all; the residuals' and corrections' squared
+        // norms, `lk` each, and S, `lk × lk`.
+        let at_r = s * s + s;
+        let (at_t, at_s) = (at_r + lk, at_r + 2 * lk);
         let mut h = home
             .take()
             .expect("the scalars' host end is home: no earlier read failed");
@@ -327,8 +352,8 @@ impl Eigensolver<'_> {
         let mut iterations = 0;
         loop {
             // 1. Z up and the new block appended, V's next columns T Z and
-            // AV's (A T) Z; G = Vᵀ AV, read with Z's upload and
-            // diagonalized on the host.
+            // AV's (A T) Z; G = Vᵀ AV and V's head row, read with Z's
+            // upload, kept and G diagonalized on the host.
             let gpu = &*held.gpu(GPU0);
             let staged = gpu.stream().upload(&mut part_mut(z, 0, c * b), h_ritz)?;
             if b > 0 {
@@ -369,13 +394,31 @@ impl Eigensolver<'_> {
                 &mut part_mut(scalars, 0, mm),
                 mi,
             )?;
-            let read = gpu.stream().download(h, &part(&*scalars, 0, mm))?;
+            let v_m = part(&*v, 0, n * m);
+            gpu.geam(
+                OP_N,
+                OP_N,
+                1,
+                mi,
+                1.0,
+                &v_m,
+                ni,
+                0.0,
+                &v_m,
+                ni,
+                &mut part_mut(scalars, mm, m),
+                1,
+            )?;
+            let read = gpu.stream().download(h, &part(&*scalars, 0, mm + m))?;
             (h, h_ritz) = turn_read!(read.join(staged)?)?;
             for c in 0..m {
                 for r in 0..m {
                     g[r + m * c] = 0.5 * (h[r + m * c] + h[c + m * r]);
                 }
             }
+            kept[..mm].copy_from_slice(&g[..mm]);
+            kept[mm..mm + m].copy_from_slice(&h[mm..mm + m]);
+            *kept_m = m;
             jacobi(&mut g[..mm], &mut y[..mm], m);
             iterations += 1;
 
@@ -569,6 +612,59 @@ impl Eigensolver<'_> {
             op(held, &part(&*t, 0, n * c), &mut part_mut(ax, 0, n * c))?;
         }
     }
+
+    /// The last solve's projected problem: its order m, G (`m × m`,
+    /// column-major, symmetrized) and V's head row, each vector's first
+    /// entry, at its last iteration, whose lowest pairs are the solve's
+    /// Ritz pairs. With V's first column the unit vector of index 0 and no
+    /// collapse, `Vᵀ A e₀ = G h`, h the head row: the operator's first
+    /// column, projected.
+    pub(crate) fn projected(&self) -> (usize, &[f64], &[f64]) {
+        let (m, mm) = (self.m, self.m * self.m);
+        (m, &self.projected[..mm], &self.projected[mm..mm + m])
+    }
+
+    /// `out = V y`: the last solve's subspace combined by the host
+    /// coefficients `y`, one per vector of it, each a BLAS scalar on the
+    /// device 1.0, so nothing is uploaded. On gpu0's stream, after the
+    /// solve.
+    ///
+    /// # Errors
+    /// An enqueue's failure.
+    #[debug_requires(
+        le!(y.len(), self.m) && le!(self.n, out.len()),
+        "a coefficient a vector of the last subspace, out holds one vector"
+    )]
+    pub(crate) fn combine(
+        &self,
+        gpu: &GpuResources,
+        y: &[f64],
+        out: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let n = self.n;
+        // In range: `new` refused an n × subspace past i32.
+        let ni = n as i32;
+        let out = &mut part_mut(out, 0, n);
+        gpu.stream().zero(out)?;
+        for (j, &c) in y.iter().enumerate() {
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                ni,
+                1,
+                1,
+                c,
+                &part(&self.v, n * j, n),
+                ni,
+                &part(&self.one, 0, 1),
+                1,
+                1.0,
+                out,
+                ni,
+            )?;
+        }
+        Ok(())
+    }
 }
 
 /// The candidates and the new block's width `b`, its transform over
@@ -624,7 +720,7 @@ fn new_block(
 
 /// The indices of the diagonal of the `n × n` `a` in ascending order of
 /// value, a stable sort.
-fn ascending(a: &[f64], n: usize) -> Vec<usize> {
+pub(crate) fn ascending(a: &[f64], n: usize) -> Vec<usize> {
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by(|&p, &q| a[p + n * p].total_cmp(&a[q + n * q]));
     order
@@ -636,7 +732,7 @@ fn ascending(a: &[f64], n: usize) -> Vec<usize> {
 /// The projected problem is a few tens of vectors, where Jacobi needs no
 /// LAPACK; the rotations are `fb-stamps`' atomic SCF's.
 #[debug_requires(eq!(a.len(), n * n) && eq!(vectors.len(), n * n), "a and vectors are n × n")]
-fn jacobi(a: &mut [f64], vectors: &mut [f64], n: usize) {
+pub(crate) fn jacobi(a: &mut [f64], vectors: &mut [f64], n: usize) {
     vectors.fill(0.0);
     for i in 0..n {
         vectors[i + n * i] = 1.0;

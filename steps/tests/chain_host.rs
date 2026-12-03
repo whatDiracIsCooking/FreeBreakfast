@@ -204,8 +204,9 @@ fn trah_is_refused_beside_the_conventional_eri() {
 /// corrections, the projection's, the scalars, the Ritz pair, Z and a
 /// 1.0), the eigenvector, the gaps, the preconditioner, the product's
 /// left factor and `G C_o` block, `n n_occ` each, and its `n²` sum; and
-/// pinned, the Davidson's scalars, Ritz pair and 1.0, the eigenvalue, v₀,
-/// the pass's two weights and three flags.
+/// pinned, the Davidson's scalars (G, V's head row, the norms and S),
+/// Ritz pair and 1.0, the eigenvalue, the pass's two weights and three
+/// flags.
 #[test]
 fn the_gdm_state_is_budgeted_only_with_the_option() {
     let scratch = |algorithm| {
@@ -242,7 +243,7 @@ fn the_gdm_state_is_budgeted_only_with_the_option() {
         + 64;
     let pinned_state = 2 * at_64(18 * vo) + at_64(vo) + 3 * at_64(n) + at_64(constants) + 64;
     let (order, s) = (vo + 1, 16);
-    let scalars = s * s + 2 + 1;
+    let scalars = s * s + s + 2 + 1;
     let trah_device = 2 * at_64(order * s)
         + 3 * at_64(order)
         + at_64(s)
@@ -253,7 +254,7 @@ fn the_gdm_state_is_budgeted_only_with_the_option() {
         + at_64(vo)
         + 2 * at_64(n * o)
         + at_64(n2);
-    let trah_pinned = at_64(scalars) + at_64(1 + s) + 3 * at_64(1) + at_64(2) + 64;
+    let trah_pinned = at_64(scalars) + at_64(1 + s) + 2 * at_64(1) + at_64(2) + 64;
     for algorithm in [
         Algorithm::Gdm,
         Algorithm::DiisGdm,
@@ -367,7 +368,7 @@ fn the_follow_state_is_budgeted_only_with_the_option() {
         + 64;
     let gdm_pinned = 2 * at_64(18 * vo) + at_64(vo) + 3 * at_64(n) + at_64(constants) + 64;
     let (k, s, w) = (4, 24, 1);
-    let scalars = s * s + 2 * k + k * k;
+    let scalars = s * s + s + 2 * k + k * k;
     let davidson_device = 2 * at_64(vo * s)
         + 3 * at_64(vo * k)
         + at_64(s * k)
