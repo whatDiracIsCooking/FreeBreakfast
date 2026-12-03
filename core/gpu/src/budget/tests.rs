@@ -198,6 +198,10 @@ fn the_fake_graph_packs_to_its_lower_bound() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted, 242 whole plans of 1 MiB host buffers"
+)]
 fn accept_refuse_and_the_offsets_are_the_same_under_any_budget_order() {
     // Outputs 5 MiB, packed scratch 7, workspace 128: 140 MiB in all.
     let need = 140 * MIB;
@@ -496,6 +500,10 @@ fn a_tenant_dropped_is_carved_again_and_apart_ones_live_together() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: forgets a tenant on purpose, a leak Miri reports at exit"
+)]
 fn a_leaked_tenant_keeps_its_record_and_the_whole_is_not_reached() {
     let ledger = ledger(ROOMY, ROOMY);
     let (mut pinned, _) = tenanted(&ledger);
@@ -724,6 +732,10 @@ fn a_remainder_is_taken_in_its_units_element() {
 /// table has the total once given back. A slab given back, whole or a
 /// range of it, keeps its length and reads zero there.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted, six plans' MiB slabs filled and read"
+)]
 fn heap_given_back_stays_in_the_sum_and_is_decided_by_the_final_node() {
     // Eight units of a MiB claimed: a cap that holds them beside the
     // workspace, or one short.
@@ -828,6 +840,34 @@ fn a_remainder_split_in_two_precisions_is_charged_and_given_back_once() {
     assert!(message.contains("each part starts aligned"), "{message}");
 }
 
+/// A range given back that starts and ends inside a page: the whole pages
+/// inside it read zero, and the pages at its ends and the rest of the slab
+/// keep their values. A slab of 64 KiB, so Miri runs it through its arm of
+/// `give_back` where the cases of MiB slabs are too slow.
+#[test]
+fn a_slab_given_back_zeroes_the_whole_pages_inside_the_range_alone() {
+    let ledger = ledger(ROOMY, ROOMY);
+    let len = 8 << 10;
+    let mut slab = ledger.budget("a").heap::<f64>(len);
+    slab.fill(1.0);
+    let (start, end) = (100, len - 100);
+    let given = slab.give_back(start..end);
+    #[cfg(target_os = "linux")]
+    {
+        let page = raw::page_size();
+        let base = slab.as_ptr().addr();
+        let first = (base + 8 * start).next_multiple_of(page);
+        let last = (base + 8 * end) / page * page;
+        assert_eq!(given, last.saturating_sub(first));
+        for (i, &v) in slab.iter().enumerate() {
+            let inside = (first..last).contains(&(base + 8 * i));
+            assert_eq!(v, if inside { 0.0 } else { 1.0 }, "element {i}");
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    assert_eq!(given, 0);
+}
+
 /// A slab whose first rows a device holds is charged the rest alone, by
 /// the final node: rows placed at the call, rows granted by the step's
 /// remainder, both, and none. A host cap that holds the rest to the byte
@@ -835,6 +875,10 @@ fn a_remainder_split_in_two_precisions_is_charged_and_given_back_once() {
 /// the allocating one's. The slab is whole, its held rows written and
 /// read, and a second take finds none.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted, six plans' slabs of 160 Ki elements filled and read"
+)]
 fn a_slab_past_its_placed_rows_is_charged_the_rest_by_the_final_node() {
     const ROW: usize = 1 << 14;
     let workspace = crate::device::HANDLE_WORKSPACE_BYTES as u64;
