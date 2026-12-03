@@ -403,7 +403,8 @@ naming both. The memory is allocated with the slabs and moved out by the
 claimant's first `run` (`Lease::remainder`), as a GPU's handles take
 their workspace; `Ledger::remainder` is the grant. A claim whose units
 are of unequal size (`Budget::remainder_steps`, the conventional ERI's
-row batches, each its rectangles' bytes) is granted its leading units in
+shell row blocks, each the bytes it grows its batch's rectangles by, so
+the grant may end inside a batch, which the claimant cuts there) is granted its leading units in
 order, as many as the cap holds, and states for each what it is home to
 on the step's heap: rows past a slab's placed rows, or bytes given back,
 where an equal unit is one row and its own bytes.

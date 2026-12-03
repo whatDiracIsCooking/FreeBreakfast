@@ -17,8 +17,8 @@
 //! Each plan is also budgeted dry on the card (`Backing::Cards`), whose
 //! table must be the run's, text for text, and the run's host heap and
 //! given-back bytes are the slab's packed rows past or less the resident
-//! ones. With the key unset, each GPU's resident rows are every row its
-//! remainder holds. The screened slabs are within the bound the build reports of the
+//! ones. With the key unset, each GPU's resident rows are every shell
+//! row block its remainder holds. The screened slabs are within the bound the build reports of the
 //! unscreened ones. A limit a byte under the least is refused, naming the key, its
 //! value and the least (tier 3: a dry budget, no device).
 //!
@@ -952,9 +952,11 @@ fn the_fp32_copies_are_the_casts_and_their_products_are_within_the_bound() {
 /// one card, `G` alone and `G` with `X`: each GPU's resident rows are
 /// every row its remainder holds. The batch widths are 2 GiB's, so each
 /// GPU's run of water is one batch, a unit of its claim of `8 · slabs ·
-/// (end − start) · end` bytes. Under a roomy cap every row is resident;
-/// under a cap that leaves a GPU its batch's bytes exactly it holds it,
-/// and a byte fewer, none, the rows streamed. Each plan's slabs are
+/// (end − start) · end` bytes in all, claimed a shell row block at a
+/// time. Under a roomy cap every row is resident; under a cap that leaves
+/// a GPU its batch's bytes exactly it holds it, and a byte fewer, every
+/// block but its last, the batch cut where they end and its last block's
+/// rows streamed. Each plan's slabs are
 /// PySCF's within the path bar, its dry table is the run's, text for
 /// text, and its heap and the bytes given back are the packed rows the
 /// grant left on the host or took off it.
@@ -965,6 +967,7 @@ fn with_no_key_the_resident_rows_are_every_row_the_remainder_holds() {
     let dims = EriDims::count(&basis, None);
     let n_pp = pidx(dims.n_ao, 0);
     let len = pidx(n_pp, 0) as u64;
+    let cuts = super::rows::shell_rows(&basis);
     let want = [reference(Slab::G), reference(Slab::X)];
     for devices in [&[0][..], &[0, 0][..]] {
         let n_gpus = devices.len();
@@ -1019,18 +1022,23 @@ fn with_no_key_the_resident_rows_are_every_row_the_remainder_holds() {
                      back {} B",
                     found.resident, found.device, found.heap, found.given
                 );
-                for (g, (&(_, unit, base), &(_, granted))) in
+                for (g, (&(start, unit, base), &(_, granted))) in
                     units.iter().zip(&found.device).enumerate()
                 {
                     let fits = caps.is_none_or(|c: &[u64]| c[g] - base >= unit);
-                    let rows = if g + 1 < n_gpus {
-                        units[g + 1].0 - units[g].0
+                    let end = if g + 1 < n_gpus { units[g + 1].0 } else { n_pp };
+                    // A byte short, every block of the run but its last.
+                    let kept = if fits {
+                        end
                     } else {
-                        n_pp - units[g].0
+                        (cuts.iter().copied())
+                            .filter(|&c| start < c && c < end)
+                            .max()
+                            .unwrap_or(start)
                     };
                     assert_eq!(
                         (found.resident[g], granted),
-                        if fits { (rows, unit) } else { (0, 0) },
+                        (kept - start, (8 * n_slabs * (kept - start) * kept) as u64),
                         "{what}: GPU {g}'s resident rows and grant"
                     );
                 }
