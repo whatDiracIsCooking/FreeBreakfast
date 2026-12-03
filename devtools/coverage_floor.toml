@@ -44,6 +44,7 @@ fb-io = { floor = 97.6 }
 fb-kernel-abi = { floor = 97.7 }
 fb-localization-sys = { floor = 97.0 }
 fb-recipes-sys = { floor = 100.0 }
+fb-scf = { floor = 95.0 }
 fb-stamps = { floor = 97.5 }
 fb-steps = { floor = 96.8 }
 fb-tools-stamps = { floor = 96.7 }

@@ -10,7 +10,8 @@
 //!   `disallowed_methods` are denied workspace-wide, and `fb-steps` takes
 //!   the workspace's lints. `integrals/gpu/clippy.toml` is held the
 //!   same way for `fb-integrals`, whose ERI manager a step's `run` calls
-//!   into ([`STEP_CRATES`]).
+//!   into, and `scf/gpu/clippy.toml` for `fb-scf`, whose loop the `scf`
+//!   step's `run` runs ([`STEP_CRATES`]).
 //! - **Device, pinned and budgeted heap memory are allocated only in
 //!   `mem_budget`** (`docs/memory.md`, "The budget"), and **a task has no
 //!   internal host sync** (`docs/programming_model.md`, "Granularity"):
@@ -37,7 +38,11 @@ use fb_doc_check::{workspace_members, workspace_root};
 
 /// The crates whose code runs inside a step's `run`, each with a
 /// `clippy.toml` of its own: its directory and its package.
-const STEP_CRATES: &[(&str, &str)] = &[("steps", "fb-steps"), ("integrals/gpu", "fb-integrals")];
+const STEP_CRATES: &[(&str, &str)] = &[
+    ("steps", "fb-steps"),
+    ("integrals/gpu", "fb-integrals"),
+    ("scf/gpu", "fb-scf"),
+];
 
 /// What a step crate's `clippy.toml` bans beyond the workspace's: macros,
 /// then methods.

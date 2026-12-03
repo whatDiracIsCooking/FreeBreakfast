@@ -1,0 +1,159 @@
+//! The loop's one layout on gpu0, and its pinned ends, at its dims and
+//! options: the step's `mem_budget` declares its bytes, and its `run`
+//! carves the loop from it ([`Loop::carve`](crate::Loop::carve)).
+
+use fb_core::error_handling::{Error, Result};
+use fb_core_gpu::budget::{Layout, Span};
+
+use crate::Options;
+use crate::diis::ring;
+use crate::open::OpenSpans;
+
+/// The loop's one layout on gpu0, and its pinned ends ([`layout`]). The
+/// pinned layout opens with what gpu0 uploads from, an open shell's
+/// identity; the rest is the host's reads.
+pub struct ScfLayout {
+    /// gpu0's device scratch the loop is carved from, bytes.
+    pub device_bytes: usize,
+    /// gpu0's pinned scratch the loop is carved from, bytes.
+    pub pinned_bytes: usize,
+    /// The AOs, and the alpha and beta electrons.
+    pub(crate) dims: (usize, usize, usize),
+    /// What the loop is run with.
+    pub(crate) options: Options,
+    pub(crate) j: Span<f64>,
+    pub(crate) k: Span<f64>,
+    pub(crate) f: Span<f64>,
+    pub(crate) f_star: Span<f64>,
+    pub(crate) f_ortho: Span<f64>,
+    pub(crate) error: Span<f64>,
+    pub(crate) t1: Span<f64>,
+    pub(crate) t2: Span<f64>,
+    pub(crate) scalars: Span<f64>,
+    pub(crate) info: Span<i32>,
+    pub(crate) iterates: Span<f64>,
+    pub(crate) residuals: Span<f64>,
+    pub(crate) gram: Span<f64>,
+    pub(crate) coefficients: Span<f64>,
+    pub(crate) singular: Span<i32>,
+    /// With EDIIS, the ring's energy half.
+    pub(crate) energy: Option<EnergySpans>,
+    pub(crate) work: Span<f64>,
+    /// The host's reads.
+    pub(crate) host: HostEnds,
+    pub(crate) open: Option<OpenSpans>,
+}
+
+/// The loop's host ends on gpu0's pinned scratch: the turn's reads, the
+/// guess's eigenvalues, and the published (or loaded) C, ε, D, the open
+/// block's flag and the Fock matrix.
+pub(crate) struct HostEnds {
+    pub(crate) h_scalars: Span<f64>,
+    pub(crate) h_info: Span<i32>,
+    pub(crate) h_singular: Span<i32>,
+    pub(crate) h_c: Span<f64>,
+    pub(crate) h_epsilon: Span<f64>,
+    pub(crate) h_d: Span<f64>,
+    pub(crate) h_w: Span<f64>,
+    pub(crate) h_open_info: Span<i32>,
+    /// An open shell's effective Fock matrix on the host, for a step that
+    /// writes `fock.npy` or loads it.
+    pub(crate) h_fock: Option<Span<f64>>,
+}
+
+/// The tenants of the DIIS ring's energy half
+/// ([`EnergyRing`](fb_diis::EnergyRing)).
+pub(crate) struct EnergySpans {
+    pub(crate) densities: Span<f64>,
+    /// An open shell's spin Fock matrices.
+    pub(crate) spin_focks: Option<Span<f64>>,
+    pub(crate) energies: Span<f64>,
+    pub(crate) traces: Span<f64>,
+    pub(crate) coefficients: Span<f64>,
+    pub(crate) model: Span<f64>,
+}
+
+/// The layout at `n` AOs and the occupations `(n_alpha, n_beta)` under
+/// `options`: a DIIS ring of `[scf] diis_history`, with EDIIS its energy
+/// half (an open shell's both spins' densities and Fock matrices), syevd's
+/// work buffer for every eigensolve of the loop, at `n` and, for an open
+/// shell, at its `n_alpha - n_beta` singly occupied orbitals, each order's
+/// doubles asked of `lwork` (gpu0's query, or a dry budget's), and, for an
+/// open shell, the open tenants after the closed shell's; with `files`
+/// (the caller keeps the published Fock matrix on the host) its host end.
+///
+/// # Errors
+/// `Unsupported` for an `n²` past the BLAS's `i32`, and for an open
+/// shell's EDIIS column, `2n²`, past it; `lwork`'s failure.
+pub fn layout(
+    n: usize,
+    (n_alpha, n_beta): (usize, usize),
+    options: &Options,
+    files: bool,
+    mut lwork: impl FnMut(usize) -> Result<usize>,
+) -> Result<ScfLayout> {
+    if n.checked_mul(n).is_none_or(|n2| i32::try_from(n2).is_err()) {
+        return Err(Error::unsupported(format!(
+            "scf: {n} AOs, whose n² is past the BLAS's i32"
+        )));
+    }
+    let (cap, ediis) = ring(options);
+    let open = (n_alpha > n_beta).then(|| n_alpha - n_beta);
+    if open.is_some() && ediis && n * n > i32::MAX as usize / 2 {
+        return Err(Error::unsupported(format!(
+            "scf: {n} AOs, whose 2n², an open shell's EDIIS column, is past the BLAS's i32"
+        )));
+    }
+    // One work buffer for every eigensolve: the loop's at n, and an open
+    // shell's published orbitals' at its width.
+    let lwork = std::iter::once(n)
+        .chain(open)
+        .try_fold(0, |w, order| Ok::<_, Error>(w.max(lwork(order)?)))?;
+    let n2 = n * n;
+    let (mut dev, mut pin) = (Layout::new(), Layout::new());
+    let h_identity = open.map(|_| pin.span(n2));
+    // One spin's densities, or both spins' with their Fock matrices.
+    let spins = if open.is_some() { 2 } else { 1 };
+    Ok(ScfLayout {
+        dims: (n, n_alpha, n_beta),
+        options: *options,
+        j: dev.span(n2),
+        k: dev.span(n2),
+        f: dev.span(n2),
+        f_star: dev.span(n2),
+        f_ortho: dev.span(n2),
+        error: dev.span(n2),
+        t1: dev.span(n2),
+        t2: dev.span(n2),
+        scalars: dev.span(2),
+        info: dev.span(1),
+        iterates: dev.span(n2 * cap),
+        residuals: dev.span(n2 * cap),
+        gram: dev.span(cap * cap),
+        coefficients: dev.span(cap),
+        singular: dev.span(1),
+        energy: ediis.then(|| EnergySpans {
+            densities: dev.span(spins * n2 * cap),
+            spin_focks: open.map(|_| dev.span(spins * n2 * cap)),
+            energies: dev.span(cap),
+            traces: dev.span(cap * cap),
+            coefficients: dev.span(cap),
+            model: dev.span(1),
+        }),
+        work: dev.span(lwork),
+        host: HostEnds {
+            h_scalars: pin.span(2),
+            h_info: pin.span(1),
+            h_singular: pin.span(1),
+            h_c: pin.span(n2),
+            h_epsilon: pin.span(n),
+            h_d: pin.span(n2),
+            h_w: pin.span(n),
+            h_open_info: pin.span(1),
+            h_fock: (open.is_some() && files).then(|| pin.span(n2)),
+        },
+        open: (open.zip(h_identity)).map(|(m, h)| OpenSpans::new(&mut dev, h, n, m)),
+        device_bytes: dev.bytes(),
+        pinned_bytes: pin.bytes(),
+    })
+}

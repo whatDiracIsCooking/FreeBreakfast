@@ -1,0 +1,26 @@
+[package]
+name = "fb-scf"
+description = "scf/gpu: the SCF's loop on the GPUs, RHF and ROHF over a J/K pass it is handed, with DIIS and EDIIS on the Fock matrix: its layout, its turn, its outcome; under the scf step, which it knows nothing of"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The layout's spans and the step scratch the loop is carved from
+# (budget); each GPU's guarded BLAS and eigensolve, the copies and the
+# sync meter (device); the guards a step hands in (flow).
+fb-core-gpu.workspace = true
+# The error value.
+fb-core.workspace = true
+# The DIIS cursor, its ring and its solves' ceilings.
+fb-diis.workspace = true
+# What a J/K pass is given and fills: the densities, the sums, the
+# pass's stage times.
+fb-integrals.workspace = true
+# The turn's line and the guess's factor's.
+log.workspace = true
+# `[scf] accelerator`, read by the step's table.
+serde.workspace = true

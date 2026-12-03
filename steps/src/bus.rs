@@ -24,6 +24,7 @@ use fb_core_gpu::budget::{Backing, Budget, Caps, Ledger};
 use fb_core_gpu::flow::{Bus, Locks, Slot};
 use fb_integrals::df_eri::EriDims;
 use fb_integrals_host::pool::HostPool;
+use fb_scf::{Accelerator, DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
 use fb_stamps::accd::{CONTRACTION_THRESHOLD, PRIMITIVE_CANDIDATE_THRESHOLD, contracted_shells};
 use serde::Deserialize;
 
@@ -38,7 +39,7 @@ use crate::steps::one_electron_gradient::OneElectronGradientOutput;
 use crate::steps::one_electron_hessian::OneElectronHessianOutput;
 use crate::steps::orthogonalizer::OrthogonalizerOutput;
 use crate::steps::overlap::OverlapOutput;
-use crate::steps::scf::{DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX, ScfOutput};
+use crate::steps::scf::ScfOutput;
 
 /// The config file: the calculation, one table per step family, plus the
 /// run's resources. With no `calculation`, a step whose table is absent is
@@ -937,7 +938,8 @@ fn default_schwarz_threshold() -> f64 {
 ///
 /// ```
 /// use std::path::Path;
-/// use fb_steps::{Accelerator, Config};
+/// use fb_scf::Accelerator;
+/// use fb_steps::Config;
 ///
 /// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[scf]\n";
 /// let scf = Config::parse(text, Path::new(".")).unwrap().scf.unwrap();
@@ -1093,24 +1095,6 @@ impl ScfTable {
         }
         Ok(())
     }
-}
-
-/// `[scf] accelerator`: which solves over the DIIS history extrapolate the
-/// SCF's Fock matrix.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-pub enum Accelerator {
-    /// `"cdiis"`: Pulay's DIIS, minimising the extrapolated residual.
-    #[default]
-    #[serde(rename = "cdiis")]
-    Cdiis,
-    /// `"ediis+cdiis"`: EDIIS (Kudin, Scuseria and Cancès 2002), minimising
-    /// the model energy over the simplex, an open shell's over its spin
-    /// densities and Fock matrices, blended with CDIIS by the residual's
-    /// norm (Garza and Scuseria 2012) between `[scf] cdiis_below` and
-    /// `ediis_above`. RHF and ROHF; setup refuses a `diis_history` past
-    /// 16.
-    #[serde(rename = "ediis+cdiis")]
-    EdiisCdiis,
 }
 
 /// `[localization]`: Pipek-Mezey localization of the SCF's occupied

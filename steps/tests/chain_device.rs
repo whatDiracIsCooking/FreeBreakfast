@@ -26,7 +26,8 @@ mod common;
 
 use fb_core_gpu::budget::{Backing, LockId};
 use fb_core_gpu::flow::Bus;
-use fb_steps::{Accelerator, Config, EriStep, MainBus, ScfStep, for_each_pair, run};
+use fb_scf::Accelerator;
+use fb_steps::{Config, EriStep, MainBus, ScfStep, for_each_pair, run};
 
 use common::{BENZENE_ENERGY, ENERGY_BAR, ETHYLENE_ENERGY, WATER_ENERGY, converged, energy};
 

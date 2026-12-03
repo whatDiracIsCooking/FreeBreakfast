@@ -49,7 +49,7 @@
 //! [`run`]: crate::run
 //! [`StepTime`]: fb_core_gpu::flow::StepTime
 //! [`ScopeTime`]: fb_core_gpu::flow::ScopeTime
-//! [`StageTimes`]: crate::StageTimes
+//! [`StageTimes`]: fb_scf::StageTimes
 //! [`host_copy`]: crate::steps::host_copy
 //! [`Files`]: crate::steps::Files
 //! [`Run::loaded`]: crate::Run::loaded

@@ -380,6 +380,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fb-scf"
+version = "0.1.0"
+dependencies = [
+ "fb-core",
+ "fb-core-gpu",
+ "fb-diis",
+ "fb-integrals",
+ "log",
+ "serde",
+]
+
+[[package]]
 name = "fb-stamps"
 version = "0.1.0"
 dependencies = [
@@ -406,6 +418,7 @@ dependencies = [
  "fb-io",
  "fb-localization-sys",
  "fb-recipes-sys",
+ "fb-scf",
  "fb-stamps",
  "log",
  "serde",

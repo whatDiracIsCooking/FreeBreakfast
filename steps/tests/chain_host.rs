@@ -16,7 +16,8 @@ use std::path::Path;
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
-use fb_steps::{Accelerator, MainBus, ScfTable, plan, run};
+use fb_scf::Accelerator;
+use fb_steps::{MainBus, ScfTable, plan, run};
 
 /// The dry budget on two GPUs is accepted, its table has every step's row and
 /// the SCF's locks, and the SCF reads exactly the five steps it declares.

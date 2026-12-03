@@ -28,12 +28,11 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_io::sad::builtin_sad_density;
+use fb_scf::{Open, OpenSpans, closed_density, spin_densities};
 use fb_stamps::SadStampLookup;
 
 use crate::bus::{Config, Dims, GuessType, MainBus, Shared};
-use crate::steps::roothaan::closed_density;
 use crate::steps::scf::ORBITALS;
-use crate::steps::scf_open::{Open, OpenSpans, spin_densities};
 use crate::steps::{Files, GPU0, check_file, host_copy, read_file, staging, upload, write_file};
 
 /// The step.

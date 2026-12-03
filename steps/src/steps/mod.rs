@@ -44,9 +44,7 @@ pub mod one_electron_hessian;
 pub mod orthogonalizer;
 pub mod overlap;
 mod pcg;
-mod roothaan;
 pub mod scf;
-mod scf_open;
 
 use std::path::Path;
 

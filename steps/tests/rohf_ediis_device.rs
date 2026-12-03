@@ -24,7 +24,8 @@
 mod common;
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{Accelerator, ScfStep, ScfTable, run};
+use fb_scf::Accelerator;
+use fb_steps::{ScfStep, ScfTable, run};
 
 use common::ENERGY_BAR;
 

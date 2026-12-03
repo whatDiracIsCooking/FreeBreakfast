@@ -1,0 +1,300 @@
+//! The turn on gpu0, after its J/K pass: F and its energy, the residual,
+//! the DIIS step and the Roothaan step; the guess's factor before the
+//! first, and the converged turn's published orbitals after the last.
+
+use std::time::Instant;
+
+use fb_core::error_handling::{Result, Status};
+use fb_core_gpu::budget::DeviceBuf;
+use fb_core_gpu::device::{GpuResources, part, part_mut};
+use fb_diis::{DiisTurn, Spins};
+
+use crate::driver::Tenants;
+use crate::meter::{TurnTimes, stage_end};
+use crate::open::{
+    Pass, RoothaanScratch, canonical_open, pyscf_fock, roothaan_fock, spin_densities, spin_fock,
+};
+use crate::roothaan::{Roothaan, closed_density, roothaan};
+use crate::{LEFT, OP_N, OP_T, RIGHT};
+
+/// What the host decided for one turn.
+#[derive(Clone, Copy)]
+pub(crate) struct Turn {
+    pub(crate) n: usize,
+    pub(crate) n_alpha: usize,
+    pub(crate) n_beta: usize,
+    /// What the turn's J/K pass was given.
+    pub(crate) pass: Pass,
+    /// The DIIS step's column, held pairs and scale.
+    pub(crate) diis: DiisTurn,
+    /// With `[scf] stage_sync`, where the turn's J/K pass ended: the clock
+    /// its stages are timed from.
+    pub(crate) since: Option<Instant>,
+}
+
+impl Tenants<'_> {
+    /// The guess's eigensolve, `D = U diag(w) Uᵀ`: D into the carried
+    /// density, U over t1 and w into the orbital energies, which the first
+    /// Roothaan step overwrites.
+    pub(crate) fn guess_eigen(
+        &mut self,
+        gpu: &mut GpuResources,
+        n: usize,
+        guess: &DeviceBuf<f64>,
+    ) -> Status {
+        gpu.stream().copy_device(&mut *self.d, guess)?;
+        gpu.stream().copy_device(&mut self.t1, guess)?;
+        gpu.syevd(
+            n,
+            &mut self.t1,
+            &mut *self.epsilon,
+            &mut self.work,
+            &mut self.info,
+        )
+    }
+
+    /// The guess's factor from its eigensolve, over the last `rank`
+    /// eigenvalues, each above `floor`: `Y = U_tail diag((w/2)^(1/2))`
+    /// into C's first `rank` columns.
+    pub(crate) fn guess_factor(
+        &mut self,
+        gpu: &mut GpuResources,
+        n: usize,
+        rank: usize,
+        floor: f64,
+    ) -> Status {
+        let first = n - rank;
+        // In range: rank ≤ n, and n² fits an i32.
+        let (ni, ri) = (n as i32, rank as i32);
+        // (w/2)^(1/2) as (w/2) (w/2)^(-1/2), over the kept tail, in F's
+        // and t2's heads, then into ε's head; Y = U_tail diag of it,
+        // into C's first `rank` columns.
+        let tail = part(&*self.epsilon, first, rank);
+        let (mut half, mut root) = (
+            part_mut(&mut self.t2, 0, rank),
+            part_mut(&mut self.f, 0, rank),
+        );
+        gpu.geam(
+            OP_N, OP_N, ri, 1, 0.5, &tail, ri, 0.0, &tail, ri, &mut half, ri,
+        )?;
+        gpu.stream().copy_device(&mut root, &half)?;
+        gpu.inverse_sqrt(&mut root, 0.5 * floor)?;
+        let mut weights = part_mut(&mut *self.epsilon, 0, rank);
+        gpu.dgmm(LEFT, ri, 1, &half, ri, &root, &mut weights, ri)?;
+        gpu.dgmm(
+            RIGHT,
+            ni,
+            ri,
+            &part(&self.t1, first * n, n * rank),
+            ni,
+            &part(&*self.epsilon, 0, rank),
+            &mut part_mut(&mut *self.c, 0, n * rank),
+            ni,
+        )
+    }
+
+    /// The turn after its J/K pass, on gpu0's stream: F and its energy,
+    /// the residual and its norm, the DIIS step, and the Roothaan step on
+    /// the extrapolation, which leaves the next C and D. With `[scf]
+    /// stage_sync` each stage ends in a sync of gpu0's stream and is
+    /// timed.
+    pub(crate) fn turn(&mut self, gpu: &mut GpuResources, t: &Turn) -> Result<TurnTimes> {
+        let Tenants {
+            s,
+            h,
+            x,
+            c,
+            epsilon,
+            d,
+            j,
+            k,
+            f,
+            f_star,
+            f_ortho,
+            error,
+            t1,
+            t2,
+            scalars,
+            diis,
+            work,
+            info,
+            open,
+            ..
+        } = self;
+        let (s, h, x) = (*s, *h, *x);
+        let (c, epsilon, d) = (&mut **c, &mut **epsilon, &mut **d);
+        let n = t.n;
+        // In range: the layout refused an n² past i32.
+        let (ni, n2) = (n as i32, n * n);
+        let n2i = n2 as i32;
+        let mut clock = t.since;
+        if let Some(o) = open.as_mut() {
+            // Fa, Fb and their energy, then the Roothaan matrix, its
+            // scratch the pass's J and K and what the residual
+            // overwrites after it.
+            spin_fock(
+                gpu,
+                n,
+                t.pass,
+                h,
+                (&*j, &*k),
+                &*d,
+                o,
+                &mut part_mut(scalars, 0, 1),
+            )?;
+            roothaan_fock(
+                gpu,
+                n,
+                s,
+                [&o.fa, &o.fb, &o.da, &o.db, &o.identity],
+                RoothaanScratch {
+                    fc: j,
+                    fo_half: k,
+                    pc: &mut o.j2,
+                    po: &mut o.k2,
+                    pv: t1,
+                    a: f_ortho,
+                    work: t2,
+                },
+                f,
+            )?;
+        } else {
+            // F = H + (J - K/2), the pass's one sum in J's tenant.
+            gpu.geam(OP_N, OP_N, ni, ni, 1.0, h, ni, 1.0, &*j, ni, f, ni)?;
+            // E_electronic = tr(D (H + F)) / 2, a dot of two n² vectors.
+            gpu.geam(OP_N, OP_N, ni, ni, 1.0, h, ni, 1.0, &*f, ni, t1, ni)?;
+            gpu.gemv(
+                OP_T,
+                n2i,
+                1,
+                0.5,
+                &*t1,
+                n2i,
+                &*d,
+                0.0,
+                &mut part_mut(scalars, 0, 1),
+            )?;
+        }
+        // e = Xᵀ (F D S - S D F) X: with M = F D S, M - Mᵀ.
+        gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, &*f, ni, &*d, ni, 0.0, t1, ni)?;
+        gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, &*t1, ni, s, ni, 0.0, t2, ni)?;
+        gpu.geam(OP_N, OP_T, ni, ni, 1.0, &*t2, ni, -1.0, &*t2, ni, t1, ni)?;
+        gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, &*t1, ni, x, ni, 0.0, t2, ni)?;
+        gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, x, ni, &*t2, ni, 0.0, error, ni)?;
+        gpu.gemv(
+            OP_T,
+            n2i,
+            1,
+            1.0,
+            &*error,
+            n2i,
+            &*error,
+            0.0,
+            &mut part_mut(scalars, 1, 1),
+        )?;
+        let fock = stage_end(gpu, &mut clock)?;
+
+        // The DIIS step: F* from F and the residual.
+        let energy = part(scalars, 0, 1);
+        match open.as_ref() {
+            // The energy half's: the spin densities and Fock matrices.
+            Some(o) => diis.extrapolate(
+                gpu,
+                n,
+                t.diis,
+                (&*f, &*error),
+                (Spins::Open([&o.da, &o.db], [&o.fa, &o.fb]), &energy),
+                f_star,
+            ),
+            None => diis.extrapolate(
+                gpu,
+                n,
+                t.diis,
+                (&*f, &*error),
+                (Spins::Closed(&*d), &energy),
+                f_star,
+            ),
+        }?;
+        let diis_time = stage_end(gpu, &mut clock)?;
+
+        // The Roothaan step on the extrapolation: the next D.
+        roothaan(
+            gpu,
+            n,
+            Roothaan {
+                f: &*f_star,
+                x,
+                t: t1,
+                f_ortho,
+                epsilon,
+                work,
+                info,
+                c,
+            },
+        )?;
+        let eigensolve = stage_end(gpu, &mut clock)?;
+        match open.as_mut() {
+            Some(o) => spin_densities(gpu, n, (t.n_alpha, t.n_beta), &*c, o, d),
+            None => closed_density(gpu, n, t.n_beta, &*c, d),
+        }?;
+        let density = stage_end(gpu, &mut clock)?;
+        Ok(TurnTimes {
+            fock,
+            diis: diis_time,
+            eigensolve,
+            density,
+            end: clock,
+        })
+    }
+
+    /// The converged turn's last work, on gpu0's stream: the orbitals of F
+    /// as built, not of the extrapolation, their density, and an open
+    /// shell's published open block and PySCF's Fock matrix.
+    pub(crate) fn publish(&mut self, gpu: &mut GpuResources, t: &Turn) -> Status {
+        let n = t.n;
+        if let (Some(o), Some(fock)) = (self.open.as_ref(), self.fock.as_mut()) {
+            // PySCF's Roothaan matrix at this build's densities, from F
+            // as built and its Po, before either is overwritten.
+            pyscf_fock(
+                gpu,
+                n,
+                (&self.f, &o.k2),
+                o,
+                (&mut self.t1, &mut self.t2),
+                &mut **fock,
+            )?;
+        }
+        roothaan(
+            gpu,
+            n,
+            Roothaan {
+                f: &self.f,
+                x: self.x,
+                t: &mut self.t1,
+                f_ortho: &mut self.f_ortho,
+                epsilon: &mut *self.epsilon,
+                work: &mut self.work,
+                info: &mut self.info,
+                c: &mut *self.c,
+            },
+        )?;
+        match self.open.as_mut() {
+            Some(o) => {
+                let occ = (t.n_alpha, t.n_beta);
+                spin_densities(gpu, n, occ, &*self.c, o, &mut *self.d)?;
+                // Fc of this build is still in J's tenant.
+                canonical_open(
+                    gpu,
+                    n,
+                    occ,
+                    &self.j,
+                    o,
+                    &mut self.work,
+                    &mut *self.c,
+                    &mut *self.epsilon,
+                )
+            }
+            None => closed_density(gpu, n, t.n_beta, &*self.c, &mut *self.d),
+        }
+    }
+}
