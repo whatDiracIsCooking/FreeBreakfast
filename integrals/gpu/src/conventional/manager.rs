@@ -8,10 +8,12 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut};
 use fb_core_gpu::flow::{StepStreams, fan_out};
 use fb_integrals_sys::FB_CONVENTIONAL_MAX_MOMENTUM;
 
 use super::build::{build_layout, build_scratch, gpu_build};
+use super::pass::{pass, pass_layout};
 use super::pidx;
 use super::rows::{GpuRows, cut_batches, largest_block, rectangle, runs_by_area, shell_rows};
 use crate::df_eri::{DEFAULT_MEM_PER_GPU, EriDims, GPU0, GpuState, PASS_STAGING_BYTES, Regions};
@@ -366,6 +368,42 @@ impl ConventionalManager {
             );
         }
         Ok(())
+    }
+
+    /// `y = A x` over the built slab, `x` and `y` one packed vector of
+    /// [`Self::n_pp`] each on gpu0: the triangle pass (`pass.rs`) over each
+    /// GPU's rows, its resident rectangles where the build left them and
+    /// the rest streamed from the host's packed rows, through the ERI
+    /// buffer, which holds a pass of one vector at the build's rectangles.
+    ///
+    /// # Errors
+    /// A copy's failure or the library's refusal.
+    ///
+    /// # Panics
+    /// If the manager's state is held elsewhere.
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "its callers are the products (#2329); its tests call it now"
+        )
+    )]
+    #[debug_requires(eq!(gpus.len(), self.rows.len()), "the GPUs it was made on")]
+    #[debug_requires(eq!(x.len(), self.n_pp), "x is one packed vector")]
+    #[debug_requires(eq!(y.len(), self.n_pp), "y is one packed vector")]
+    pub(crate) fn product(
+        &self,
+        gpus: &mut [&mut GpuResources],
+        x: Part<'_, f64>,
+        y: &mut PartMut<'_, f64>,
+    ) -> Status {
+        let l = pass_layout(self.n_pp, 1, self.most, self.depth);
+        let host = self.host.read().unwrap_or_else(PoisonError::into_inner);
+        let mut state = self
+            .state
+            .try_lock()
+            .expect("the manager's state is reached under the manager's lock alone");
+        pass(gpus, &mut state, &host, &self.rows, &l, x, y)
     }
 
     /// The packed pairs, `n_ao (n_ao + 1) / 2`: the slab's rows.

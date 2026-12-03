@@ -9,13 +9,17 @@ use crate::device::gpu::{GpuResources, OP_N, OP_T, blas_status, check_matrix, ex
 use crate::device::slice::{DeviceSlice, DeviceSliceMut};
 
 /// The elements [`GpuResources::gemm`], [`GpuResources::gemm_strided_batched`],
-/// [`GpuResources::gemv`] and [`GpuResources::syrk`] take: `f64`, the
+/// [`GpuResources::gemv`], [`GpuResources::symv`], [`GpuResources::symm`]
+/// and [`GpuResources::syrk`] take: `f64`, the
 /// library's `d` routines, and `f32`, its `s` ones. Sealed: each is a
 /// routine family of the library, and no other element has one.
 pub trait Blas: sealed::Routines {}
 
 mod sealed {
-    use wwr_sys::{wwr_blas_fill_mode, wwr_blas_handle, wwr_blas_operation, wwr_blas_status};
+    use wwr_sys::{
+        wwr_blas_fill_mode, wwr_blas_handle, wwr_blas_operation, wwr_blas_side_mode,
+        wwr_blas_status,
+    };
 
     type Op = wwr_blas_operation;
 
@@ -74,6 +78,34 @@ mod sealed {
             *mut Self,
             i32,
         ) -> wwr_blas_status;
+        const SYMV: unsafe extern "C" fn(
+            wwr_blas_handle,
+            wwr_blas_fill_mode,
+            i32,
+            *const Self,
+            *const Self,
+            i32,
+            *const Self,
+            i32,
+            *const Self,
+            *mut Self,
+            i32,
+        ) -> wwr_blas_status;
+        const SYMM: unsafe extern "C" fn(
+            wwr_blas_handle,
+            wwr_blas_side_mode,
+            wwr_blas_fill_mode,
+            i32,
+            i32,
+            *const Self,
+            *const Self,
+            i32,
+            *const Self,
+            i32,
+            *const Self,
+            *mut Self,
+            i32,
+        ) -> wwr_blas_status;
         const SYRK: unsafe extern "C" fn(
             wwr_blas_handle,
             wwr_blas_fill_mode,
@@ -90,7 +122,7 @@ mod sealed {
     }
 
     macro_rules! routines {
-        ($($t:ty, $emulable:literal: $gemm:ident, $batched:ident, $gemv:ident, $syrk:ident);* $(;)?) => {$(
+        ($($t:ty, $emulable:literal: $gemm:ident, $batched:ident, $gemv:ident, $symv:ident, $symm:ident, $syrk:ident);* $(;)?) => {$(
             impl Routines for $t {
                 const EMULABLE: bool = $emulable;
                 const GEMM: unsafe extern "C" fn(
@@ -106,6 +138,14 @@ mod sealed {
                     wwr_blas_handle, Op, i32, i32, *const $t, *const $t, i32, *const $t, i32,
                     *const $t, *mut $t, i32,
                 ) -> wwr_blas_status = wwr_sys::$gemv;
+                const SYMV: unsafe extern "C" fn(
+                    wwr_blas_handle, wwr_blas_fill_mode, i32, *const $t, *const $t, i32,
+                    *const $t, i32, *const $t, *mut $t, i32,
+                ) -> wwr_blas_status = wwr_sys::$symv;
+                const SYMM: unsafe extern "C" fn(
+                    wwr_blas_handle, wwr_blas_side_mode, wwr_blas_fill_mode, i32, i32,
+                    *const $t, *const $t, i32, *const $t, i32, *const $t, *mut $t, i32,
+                ) -> wwr_blas_status = wwr_sys::$symm;
                 const SYRK: unsafe extern "C" fn(
                     wwr_blas_handle, wwr_blas_fill_mode, Op, i32, i32, *const $t, *const $t,
                     i32, *const $t, *mut $t, i32,
@@ -114,8 +154,10 @@ mod sealed {
         )*};
     }
     routines!(
-        f64, true: wwr_blas_dgemm, wwr_blas_dgemm_strided_batched, wwr_blas_dgemv, wwr_blas_dsyrk;
-        f32, false: wwr_blas_sgemm, wwr_blas_sgemm_strided_batched, wwr_blas_sgemv, wwr_blas_ssyrk;
+        f64, true: wwr_blas_dgemm, wwr_blas_dgemm_strided_batched, wwr_blas_dgemv,
+            wwr_blas_dsymv, wwr_blas_dsymm, wwr_blas_dsyrk;
+        f32, false: wwr_blas_sgemm, wwr_blas_sgemm_strided_batched, wwr_blas_sgemv,
+            wwr_blas_ssymv, wwr_blas_ssymm, wwr_blas_ssyrk;
     );
 }
 
@@ -388,6 +430,106 @@ impl GpuResources {
                 &beta,
                 y,
                 1,
+            )
+        })
+    }
+
+    /// `y = alpha A x + beta y`, A symmetric n × n at `lda`, of which only
+    /// its `fill` triangle and diagonal are read, so the other triangle may
+    /// hold anything, NaN included; `x` and `y` contiguous, n long.
+    ///
+    /// # Errors
+    /// The library's refusal.
+    ///
+    /// # Panics
+    /// If an operand is no matrix or its slice is shorter than its extent,
+    /// naming it; before anything is enqueued.
+    #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
+    #[track_caller]
+    pub fn symv<T: Blas>(
+        &mut self,
+        fill: wwr_blas_fill_mode,
+        n: i32,
+        alpha: T,
+        a: &impl DeviceSlice<T>,
+        lda: i32,
+        x: &impl DeviceSlice<T>,
+        beta: T,
+        y: &mut impl DeviceSliceMut<T>,
+    ) -> Status {
+        check_matrix("symv", "A", a.len(), n, n, lda);
+        check_matrix("symv", "x", x.len(), n, 1, n.max(1));
+        check_matrix("symv", "y", y.len(), n, 1, n.max(1));
+        let _current = self.current();
+        let y = y.as_mut_ptr();
+        // SAFETY: as `gemm`'s, the vectors at stride 1.
+        blas_status("symv", unsafe {
+            T::SYMV(
+                self.blas,
+                fill,
+                n,
+                &alpha,
+                a.as_ptr(),
+                lda,
+                x.as_ptr(),
+                1,
+                &beta,
+                y,
+                1,
+            )
+        })
+    }
+
+    /// `C = alpha A B + beta C` (`side` `WWR_BLAS_SIDE_LEFT`, A m × m) or
+    /// `C = alpha B A + beta C` (`_RIGHT`, A n × n), A symmetric at `lda`,
+    /// of which only its `fill` triangle and diagonal are read, as
+    /// [`Self::symv`]'s; B and C m × n at their leading dimensions.
+    ///
+    /// # Errors
+    /// The library's refusal.
+    ///
+    /// # Panics
+    /// If an operand is no matrix or its slice is shorter than its extent,
+    /// naming it; before anything is enqueued.
+    #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
+    #[track_caller]
+    pub fn symm<T: Blas>(
+        &mut self,
+        side: wwr_blas_side_mode,
+        fill: wwr_blas_fill_mode,
+        m: i32,
+        n: i32,
+        alpha: T,
+        a: &impl DeviceSlice<T>,
+        lda: i32,
+        b: &impl DeviceSlice<T>,
+        ldb: i32,
+        beta: T,
+        c: &mut impl DeviceSliceMut<T>,
+        ldc: i32,
+    ) -> Status {
+        let na = order(side, m, n);
+        check_matrix("symm", "A", a.len(), na, na, lda);
+        check_matrix("symm", "B", b.len(), m, n, ldb);
+        check_matrix("symm", "C", c.len(), m, n, ldc);
+        let _current = self.current();
+        let c = c.as_mut_ptr();
+        // SAFETY: as `gemm`'s.
+        blas_status("symm", unsafe {
+            T::SYMM(
+                self.blas,
+                side,
+                fill,
+                m,
+                n,
+                &alpha,
+                a.as_ptr(),
+                lda,
+                b.as_ptr(),
+                ldb,
+                &beta,
+                c,
+                ldc,
             )
         })
     }

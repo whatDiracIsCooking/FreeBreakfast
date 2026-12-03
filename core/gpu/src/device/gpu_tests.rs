@@ -567,6 +567,92 @@ fn a_syrk_mirrored_is_the_symmetric_product() {
     );
 }
 
+/// `symv` and `symm` read one triangle of A alone: with the other
+/// triangle NaN, A stored inside a wider buffer at `lda` > n, each in both
+/// fills (and `symm` on both sides), they match the host's product with the
+/// whole symmetric A, `beta` 1 onto a nonzero y or C. Each element is an
+/// n-term dot of O(1) terms, rounding `n u` relative to its size (Higham,
+/// Thm. 3.5), so 1e-12 of the largest element holds with a wide margin at
+/// n = 29.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn symv_and_symm_read_one_triangle() {
+    let (n, k, lda) = (29usize, 3usize, 33usize);
+    let gpu = gpu0();
+    let mut held = gpu.lock().unwrap();
+    let mut state = 23;
+    // The symmetric A, whole, column-major n × n.
+    let mut a = vec![0.0; n * n];
+    for j in 0..n {
+        for i in j..n {
+            let v = uniform(&mut state);
+            (a[i + j * n], a[j + i * n]) = (v, v);
+        }
+    }
+    let b: Vec<f64> = (0..n * k).map(|_| uniform(&mut state)).collect();
+    let y0: Vec<f64> = (0..n * k).map(|_| uniform(&mut state)).collect();
+    let (ni, ki, ldi) = (n as i32, k as i32, lda as i32);
+    let close = |got: &[f64], want: &[f64], what: &str| {
+        let largest = want.iter().fold(0f64, |m, x| m.max(x.abs()));
+        let error = (got.iter().zip(want)).fold(0f64, |m, (g, w)| m.max((g - w).abs()));
+        assert!(
+            error <= 1e-12 * largest,
+            "{what}: max error {error:e} of largest {largest:e}"
+        );
+    };
+    for (fill, lower) in [(LOWER, true), (UPPER, false)] {
+        // A at `lda`, its unread triangle and the padding NaN.
+        let stored: Vec<f64> = (0..lda * n)
+            .map(|ix| {
+                let (i, j) = (ix % lda, ix / lda);
+                let read = i < n && if lower { i >= j } else { i <= j };
+                if read { a[i + j * n] } else { f64::NAN }
+            })
+            .collect();
+        let a_dev = device(held.stream(), &stored);
+        let b_dev = device(held.stream(), &b);
+
+        // y = 2 A x + y, x the first column of B.
+        let mut y = device(held.stream(), &y0[..n]);
+        held.symv(fill, ni, 2.0, &a_dev, ldi, &part(&b_dev, 0, n), 1.0, &mut y)
+            .unwrap();
+        let want: Vec<f64> = (0..n)
+            .map(|i| 2.0 * (0..n).map(|l| a[i + l * n] * b[l]).sum::<f64>() + y0[i])
+            .collect();
+        close(&host(held.stream(), &y, n), &want, "symv");
+
+        // C = 2 A B + C, A on the left, B and C n × k.
+        let mut c = device(held.stream(), &y0);
+        held.symm(
+            LEFT, fill, ni, ki, 2.0, &a_dev, ldi, &b_dev, ni, 1.0, &mut c, ni,
+        )
+        .unwrap();
+        let want: Vec<f64> = (0..n * k)
+            .map(|ix| {
+                let (i, j) = (ix % n, ix / n);
+                2.0 * (0..n).map(|l| a[i + l * n] * b[l + j * n]).sum::<f64>() + y0[ix]
+            })
+            .collect();
+        close(&host(held.stream(), &c, n * k), &want, "symm, left");
+
+        // C = 2 Bᵀ A + C, A on the right, Bᵀ and C k × n.
+        let bt: Vec<f64> = (0..k * n).map(|ix| b[ix / k + (ix % k) * n]).collect();
+        let bt_dev = device(held.stream(), &bt);
+        let mut c = device(held.stream(), &y0);
+        held.symm(
+            RIGHT, fill, ki, ni, 2.0, &a_dev, ldi, &bt_dev, ki, 1.0, &mut c, ki,
+        )
+        .unwrap();
+        let want: Vec<f64> = (0..k * n)
+            .map(|ix| {
+                let (i, j) = (ix % k, ix / k);
+                2.0 * (0..n).map(|l| bt[i + l * k] * a[l + j * n]).sum::<f64>() + y0[ix]
+            })
+            .collect();
+        close(&host(held.stream(), &c, k * n), &want, "symm, right");
+    }
+}
+
 /// fp64 emulation reaches an `f64` syrk and nothing else (#2225), at the
 /// DF K pass's shape (n = 734 AOs, k = 10 000 occupied-by-aux columns) on
 /// the bound workspace. At 24 mantissa bits a gemm and a gemv are bit for
