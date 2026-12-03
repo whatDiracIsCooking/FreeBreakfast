@@ -377,6 +377,8 @@ impl Budget<'_> {
 /// mid-run.
 fn touched<T: Copy + Default>(len: usize, from: usize) -> Box<[T]> {
     let mut slab = vec![T::default(); len].into_boxed_slice();
+    #[cfg(any(test, feature = "test-support"))]
+    crate::budget::raw::live::made(crate::budget::raw::Mem::Host, size_of_val::<[T]>(&slab));
     let held = &mut slab[from..];
     huge_pages(held.as_mut_ptr().cast(), size_of_val::<[T]>(held));
     let stride = (4096 / size_of::<T>().max(1)).max(1);

@@ -1,0 +1,262 @@
+//! The leak cases (tier 4, device 0; `docs/testing.md`, "The steps'
+//! tests"): one step chain run [`PASSES`] times in this process, each pass
+//! a whole run made and torn down, and what the process holds read after
+//! the first complete pass and after the last. The first pass pays for
+//! what a process keeps once made (the runtime's context, the libraries'
+//! code objects, a static cache), so a later pass that adds to it is a
+//! leak: a buffer an `Output` forgot, a cache that keeps a run's memory
+//! (#1248). Three readings, each against a bar fixed by its source:
+//!
+//! - **The budget's live bytes**, [`live_bytes`], on the host and on every
+//!   device the run used, after the last pass against before the first:
+//!   exactly equal. Every budget byte is counted as its buffer is made and
+//!   dropped, so the count is exact, and a run torn down gives back
+//!   everything its budget allocated.
+//! - **This process's device memory**, amdgpu's fdinfo
+//!   ([`common::amdgpu_process_vram`]): the last pass's at most
+//!   [`GRANULARITY`] past the first's. On CUDA nothing counts a process's
+//!   device memory in a container (`docs/rules.md`, the row "No library
+//!   allocates behind the budget") and the card's free memory is not read
+//!   twice (`docs/testing.md`, "Running on a card: the process model"), so
+//!   it is printed as unread and the live bytes are the device's check.
+//! - **This process's resident set**, `VmRSS` of `/proc/self/status`: the
+//!   last pass's at most [`RETAINED`] past the first's.
+//!
+//! The chain is the smallest that runs every step of the energy: water in
+//! STO-3G, fitted over STO-3G itself (the tree's own `data/basis` file,
+//! read by path), so every three-centre class is `(ss|s)` to `(pp|p)`,
+//! whose kernels take no stack on the gfx1200 (`chain_vram.rs`'
+//! `WATER_STACK`, rows `(0, 0)`, `(0, 1)` and `(1, 1)` at aux `s` and
+//! `p`): ROCm keeps a launch's stack per hardware queue and a new plan's
+//! streams land on whichever queue is least loaded, so a chain with a
+//! stack could grow by a queue's staircase with no leak (`docs/memory.md`,
+//! "Caps and margins").
+//!
+//! The planted leak is a test-only step on a bus of its own whose
+//! `mem_budget` forgets a buffer of each kind: the same check fails it,
+//! on the live bytes on any card and on the device's growth on an AMD
+//! one. Each case holds the card
+//! ([`common::hold_the_card`]), and each reads its own differences, so the
+//! planted case's leak, kept to the process's end, moves neither of the
+//! other case's.
+
+mod common;
+
+use std::sync::Arc;
+
+use fb_core::error_handling::{Result, Status};
+use fb_core_gpu::budget::{Backing, Budget, Caps, Lease, Ledger, bytes, live_bytes};
+use fb_core_gpu::flow::{Bus, Dag, Executor, Held, Locks, Slot, Step, StepStreams, View};
+use fb_steps::{Config, ScfStep, run};
+
+/// The passes: the first, which pays for what a process keeps, and three
+/// more, so a leak of a buffer a pass is three buffers past the first
+/// reading.
+const PASSES: usize = 4;
+
+/// The driver's allocation granularity, bytes: 2 MiB, amdgpu's VRAM
+/// fragment at its `vm_fragment_size` default (9: 2⁹ pages of 4 KiB), and
+/// `cuMemGetAllocationGranularity`'s granularity on a discrete CUDA card.
+/// A process whose live allocations are the same holds the same
+/// fragments, give or take the one a free left partly used.
+const GRANULARITY: u64 = 2 << 20;
+
+/// The allocator's retained-arena bound, bytes: 64 MiB, glibc's largest
+/// trim threshold (`malloc.c`: twice `DEFAULT_MMAP_THRESHOLD_MAX`, 32 MiB
+/// on a 64-bit target, once the dynamic mmap threshold has risen there).
+/// A free below an arena's top keeps up to that much before the arena is
+/// trimmed, and a block past the mmap threshold is unmapped when freed,
+/// so a pass that frees what it took leaves the resident set no more than
+/// one arena's retained top past where the first pass left it.
+const RETAINED: u64 = 64 << 20;
+
+/// The planted leak's device buffer, bytes: twice [`GRANULARITY`], so
+/// [`PASSES`] less one of them are past the device's bar.
+const PLANTED: usize = 4 << 20;
+
+/// The planted leak's pinned buffer and heap slab, bytes each.
+const PLANTED_HOST: usize = 64 << 10;
+
+/// What the process holds: the budget's live bytes on the host and on
+/// each device of `devices`, this process's VRAM on an AMD card, and its
+/// resident set.
+fn reading(devices: &[i32]) -> (Vec<u64>, Option<u64>, u64) {
+    let live = std::iter::once(None)
+        .chain(devices.iter().copied().map(Some))
+        .map(live_bytes)
+        .collect();
+    (live, common::amdgpu_process_vram(), resident_set())
+}
+
+/// This process's resident set, bytes: `VmRSS` of `/proc/self/status`,
+/// in KiB there.
+fn resident_set() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let kib = status
+        .lines()
+        .find_map(|l| l.strip_prefix("VmRSS:"))
+        .expect("the status has VmRSS");
+    common::bytes_of(&kib.trim().replace("kB", "KiB"))
+}
+
+/// `pass` run [`PASSES`] times, each a whole run made and torn down on
+/// the physical devices `devices`; each bar the passes broke, described.
+fn leaks(devices: &[i32], pass: impl Fn()) -> Vec<String> {
+    let (before, _, _) = reading(devices);
+    pass();
+    let (_, first_vram, first_rss) = reading(devices);
+    for _ in 1..PASSES {
+        pass();
+    }
+    let (after, last_vram, last_rss) = reading(devices);
+    println!(
+        "after the first pass and the last: the budget's live bytes {before:?} before, \
+         {after:?} after; this process's VRAM {first_vram:?}, {last_vram:?} (None: unread); \
+         its resident set {}, {}",
+        bytes(first_rss),
+        bytes(last_rss)
+    );
+    let mut broken = Vec::new();
+    let places =
+        std::iter::once("the host".to_owned()).chain(devices.iter().map(|d| format!("device {d}")));
+    for ((place, before), after) in places.zip(before).zip(after) {
+        if after != before {
+            let moved = i128::from(after) - i128::from(before);
+            broken.push(format!(
+                "the budget's live bytes on {place} moved {moved:+} from before the first pass to \
+                 after the last"
+            ));
+        }
+    }
+    if let (Some(first), Some(last)) = (first_vram, last_vram)
+        && last > first + GRANULARITY
+    {
+        broken.push(format!(
+            "this process's VRAM grew {} from the first pass to the last, past {}",
+            bytes(last - first),
+            bytes(GRANULARITY)
+        ));
+    }
+    if last_rss > first_rss + RETAINED {
+        broken.push(format!(
+            "this process's resident set grew {} from the first pass to the last, past {}",
+            bytes(last_rss - first_rss),
+            bytes(RETAINED)
+        ));
+    }
+    broken
+}
+
+/// Water in STO-3G over STO-3G, its SCF at its defaults, on device 0.
+fn config() -> Config {
+    let aux = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/basis/sto-3g.json");
+    let mut config = common::config("h2o.xyz", "sto-3g", Some(aux));
+    config.scf.get_or_insert_default();
+    config
+}
+
+/// A repeated energy chain gives back every byte its budget allocated
+/// and holds this process's device memory and resident set flat.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_repeated_chain_gives_back_its_budget_and_holds_its_memory_flat() {
+    let _card = common::hold_the_card();
+    let devices = config().resources.devices.clone();
+    let broken = leaks(&devices, || {
+        let run = run(config(), Backing::Real).expect("the chain runs");
+        assert!(run.plan.output(ScfStep).converged());
+    });
+    assert!(broken.is_empty(), "{broken:#?}");
+}
+
+/// The planted leak's bus: its ledger, the locks of device 0, and its one
+/// step's slot.
+struct Planted {
+    ledger: Ledger,
+    locks: Locks,
+    leak: Slot<()>,
+}
+
+impl Bus for Planted {
+    type Shared = ();
+    fn shared(&self) -> &() {
+        &()
+    }
+    fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+    fn locks(&self) -> &Locks {
+        &self.locks
+    }
+}
+
+/// The test-only step whose `mem_budget` forgets a buffer of each kind:
+/// [`PLANTED`] bytes on the device, and [`PLANTED_HOST`] each of pinned
+/// memory and heap.
+#[derive(Clone, Copy)]
+struct Leak;
+
+impl Step<Planted> for Leak {
+    const NAME: &'static str = "leak";
+    type Output = ();
+    type Reads = ();
+    fn slot(bus: &Planted) -> &Slot<()> {
+        &bus.leak
+    }
+    fn mem_budget(_: &(), budget: &Budget<'_>) -> Result<()> {
+        std::mem::forget(budget.device::<u8>(0, PLANTED));
+        std::mem::forget(budget.pinned::<u8>(0, PLANTED_HOST));
+        std::mem::forget(budget.heap::<u8>(PLANTED_HOST));
+        Ok(())
+    }
+    fn run(
+        _: &mut (),
+        _: &View<'_, Planted, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// A step that forgets a buffer of each kind fails the leak check: on the
+/// budget's live bytes on the host and on device 0, each by what was
+/// forgotten there, and on an AMD card on the device's growth too.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_planted_leak_fails_the_check() {
+    let _card = common::hold_the_card();
+    let broken = leaks(&[0], || {
+        let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
+        let bus = Arc::new(Planted {
+            ledger: Ledger::new(caps, Backing::Real, [0].to_vec(), false),
+            locks: Locks::new(&[0]),
+            leak: Slot::new(),
+        });
+        let mut dag = Dag::new();
+        dag.add(Leak);
+        let plan = dag.build(bus).unwrap();
+        let executor = Executor::new(1);
+        plan.budget(&executor).unwrap();
+        plan.execute(&executor).unwrap();
+    });
+    for (place, planted) in [("the host", 2 * PLANTED_HOST), ("device 0", PLANTED)] {
+        let line = format!(
+            "the budget's live bytes on {place} moved +{} ",
+            planted * PASSES
+        );
+        assert!(
+            broken.iter().any(|b| b.starts_with(&line)),
+            "{line}: {broken:#?}"
+        );
+    }
+    if common::amdgpu_process_vram().is_some() {
+        assert!(
+            broken
+                .iter()
+                .any(|b| b.starts_with("this process's VRAM grew")),
+            "{broken:#?}"
+        );
+    }
+}
