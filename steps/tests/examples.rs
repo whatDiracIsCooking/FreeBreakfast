@@ -388,8 +388,8 @@ fn localization_example() {
 }
 
 /// The stability example: the SCF's products at the DF-RHF's bar, then
-/// `stability.json`: water's three lowest orbital Hessian eigenvalues,
-/// ascending and positive, each residual within the tolerance, and the
+/// `stability.json`: water's lowest orbital Hessian eigenvalue (the
+/// default one root), positive, its residual within the tolerance, and the
 /// solution stable.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -401,7 +401,7 @@ fn stability_example() {
     let values: Vec<f64> = (json["eigenvalues"].as_array().unwrap().iter())
         .map(|e| e.as_f64().unwrap())
         .collect();
-    assert_eq!(values.len(), 3, "{text}");
+    assert_eq!(values.len(), 1, "{text}");
     assert!(
         values[0] > 0.0 && values.windows(2).all(|p| p[0] <= p[1]),
         "{text}"
