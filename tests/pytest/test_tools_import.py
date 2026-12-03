@@ -16,10 +16,16 @@ skips, naming it; a module the tree itself should provide still fails. Run
 it with the group for the whole answer::
 
     uv run --group tools pytest -rs tests/pytest/test_tools_import.py
+
+A module that imports block2 at load, itself or through a sibling, takes
+about 25 s to import (MKL's start), so its case is marked `slow`: the
+nightly's, off the gates' five-minute budget (docs/testing.md, "Slow
+cases"). Every other case imports in about a second and stays fast.
 """
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import subprocess
 import sys
@@ -40,6 +46,61 @@ MODULES = sorted(
 # What the tree provides by bare name: `tools` itself and every module's
 # stem. A missing one of these is a broken import, never a missing group.
 OWN = {"tools"} | {path.stem for path in MODULES}
+
+# The packages whose import alone puts a case past the fast tier.
+SLOW_PACKAGES = {"block2", "pyblock2"}
+
+
+def load_imports(path: Path) -> set[str]:
+    """The top-level names `path` imports when it loads: every import
+    statement but those inside a function, which run only when called."""
+    names: set[str] = set()
+    stack = list(ast.parse(path.read_text()).body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            continue
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            names.add(node.module)
+            names.update(f"{node.module}.{alias.name}" for alias in node.names)
+        stack.extend(ast.iter_child_nodes(node))
+    return names
+
+
+def slow_modules() -> set[Path]:
+    """The modules that reach a SLOW_PACKAGES import at load, directly or
+    through a module of the tree (by bare stem, its own directory's first,
+    or by `tools.` dotted path)."""
+    by_stem: dict[str, list[Path]] = {}
+    for path in MODULES:
+        by_stem.setdefault(path.stem, []).append(path)
+
+    def own(path: Path, name: str) -> list[Path]:
+        stem = name.split(".")[-1] if name.startswith("tools.") else name
+        found = by_stem.get(stem, [])
+        return [p for p in found if p.parent == path.parent] or found
+
+    edges = {path: load_imports(path) for path in MODULES}
+    slow = {
+        p
+        for p, names in edges.items()
+        if {n.split(".")[0] for n in names} & SLOW_PACKAGES
+    }
+    grew = True
+    while grew:
+        grew = False
+        for path, names in edges.items():
+            if path not in slow and any(
+                q in slow for name in names for q in own(path, name)
+            ):
+                slow.add(path)
+                grew = True
+    return slow
+
+
+SLOW = slow_modules()
 
 # Whether the `tools` group is installed: PySCF is its marker.
 TOOLS_GROUP = importlib.util.find_spec("pyscf") is not None
@@ -67,7 +128,9 @@ def module_name(path: Path) -> str:
 
 
 @pytest.mark.parametrize(
-    "path", MODULES, ids=[str(p.relative_to(TOOLS)) for p in MODULES]
+    "path",
+    [pytest.param(p, marks=pytest.mark.slow) if p in SLOW else p for p in MODULES],
+    ids=[str(p.relative_to(TOOLS)) for p in MODULES],
 )
 def test_imports(path: Path) -> None:
     result = subprocess.run(
