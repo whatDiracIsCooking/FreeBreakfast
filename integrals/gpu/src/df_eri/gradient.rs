@@ -806,11 +806,11 @@ impl EriManager {
         // Every GPU's share of B's rows, the J/K pass's, whose first rows
         // are its resident ones, whole on it once filled; the rest are in
         // the host copy.
-        let shares: Vec<Range<usize>> = (0..n_gpus).map(|g| share(q, g, n_gpus)).collect();
-        self.fill(&mut state)?;
-        let host = self.b.read().unwrap_or_else(PoisonError::into_inner);
+        let shares: Vec<Range<usize>> = (0..n_gpus).map(|g| self.b.share(g, n_gpus)).collect();
+        self.b.fill(&mut state)?;
+        let host = self.b.host.read().unwrap_or_else(PoisonError::into_inner);
         let b: &[f64] = &host;
-        let on_card = |g: usize| self.resident[g];
+        let on_card = |g: usize| self.b.resident[g];
 
         // The records on every GPU, and the accumulators zeroed.
         let threshold = self.threshold;

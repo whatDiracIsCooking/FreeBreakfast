@@ -4,10 +4,11 @@
 use std::ops::Range;
 
 use fb_basis::BasisSet;
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{DeviceBuf, DeviceTenant, PinnedTenant, Plain};
 use fb_core_gpu::device::{
-    Blas, DeviceSlice, GpuResources, Part, part, part_mut, wwr_blas_fill_mode, wwr_blas_operation,
+    Blas, DeviceSlice, GpuResources, Part, Pending, Stream, part, part_mut, wwr_blas_fill_mode,
+    wwr_blas_operation,
 };
 use fb_integrals_sys::{GatherTables, Gathered, gather_tables, packed_gather};
 
@@ -167,7 +168,7 @@ impl Element for f32 {
 /// by `weights`, each sum's `(j, k)`: each density in turn on one aux
 /// batch's squares, which are uploaded and gathered once for all of them.
 /// The share's first `resident` rows are the GPU's resident ones, whole
-/// on it (the build placed them, or the fill, `EriManager::fill`),
+/// on it (the build placed them, or the fill, `Slab::fill`),
 /// batched apart from the rest and gathered where they lie. The streamed
 /// rows are `T`'s: B's, or its fp32 copy's (`[eri] fp32_copy`). gpu0
 /// reads the caller's matrices (`here`), every other GPU its copies; an
@@ -296,16 +297,7 @@ pub(crate) fn gpu_pass<T: Element>(
             (Some(t), Some(p))
         })
         .collect();
-    // The resident rows' batches, then the rest's.
-    let cut = share.start + resident;
-    let batches = (share.start..cut)
-        .step_by(width.max(1))
-        .map(|first| (first, cut))
-        .chain(
-            (cut..share.end)
-                .step_by(width.max(1))
-                .map(|first| (first, share.end)),
-        );
+    let batches = row_batches(&share, resident, width);
     let ring = &st.ring;
     let on_device = &mut st.resident;
     let on_device32 = &mut st.resident32;
@@ -318,7 +310,6 @@ pub(crate) fn gpu_pass<T: Element>(
             let fork = &ring[s];
             let up = fork.stream();
             let rows = width.min(end - first);
-            let len = n_col * rows;
             // The buffer's first batch of the pass: its gather tables,
             // checked and uploaded on its stream ahead of every gather
             // through them, their copy in flight with the batch's.
@@ -338,24 +329,14 @@ pub(crate) fn gpu_pass<T: Element>(
                     Some(uploaded)
                 }
             };
-            // The share's first rows are the resident ones: this batch's
-            // place among them.
-            let at = n_col * (first - share.start);
-            let is_resident = first < cut;
             let (staging, squares) = &mut buffers[s];
-            // A resident batch's rows make no upload.
-            let packed = if is_resident {
-                None
-            } else {
-                let mut packed = homes[s].1.take().expect("the buffer's rows are home");
-                packed[..len].copy_from_slice(&mine[n_col * first..][..len]);
-                Some(up.upload(&mut part_mut(staging, 0, len), packed)?)
-            };
-            let rows_of_b = if is_resident {
-                part(T::resident(on_device, on_device32), at, len)
-            } else {
-                part(staging, 0, len)
-            };
+            let (rows_of_b, packed) = stage_rows(
+                up,
+                (mine, T::resident(on_device, on_device32)),
+                (&mut homes[s].1, staging),
+                (first, first - share.start, rows),
+                (resident, n_col),
+            )?;
             // No zero of the squares before the gather (#1998): `pair_columns`
             // walks every shell pair i <= j, screened or not (a dropped pair's
             // columns are zeros in B), so the gather stores every element of
@@ -426,6 +407,56 @@ pub(crate) fn gpu_pass<T: Element>(
     // from the GPU's behind the contractions.
     st.ring[0].fork_from(gpu.stream())?;
     Ok(())
+}
+
+/// A GPU's batches of its `share` of a slab's rows, at most `width` rows
+/// each: its first `resident` rows', the resident ones, then the rest's,
+/// so no batch holds both; each `(first, end)`, its first row and the end
+/// of the run it is cut from.
+pub(crate) fn row_batches(
+    share: &Range<usize>,
+    resident: usize,
+    width: usize,
+) -> impl Iterator<Item = (usize, usize)> {
+    let (cut, end) = (share.start + resident, share.end);
+    (share.start..cut)
+        .step_by(width.max(1))
+        .map(move |first| (first, cut))
+        .chain(
+            (cut..end)
+                .step_by(width.max(1))
+                .map(move |first| (first, end)),
+        )
+}
+
+/// One batch of `rows` rows of a slab of `n_col` columns on the device,
+/// from row `first`, `at` rows into the GPU's share: a batch of the
+/// share's first `resident` rows, the GPU's resident ones, is read where
+/// it lies in `on_device`, and makes no copy; any other is copied from
+/// `host`, the slab, into the ring buffer's pinned end `home`, taken from
+/// it, and uploaded on `up` into `staging`, the upload's `Pending`
+/// returned, to bring the pinned end home once it has run.
+///
+/// # Errors
+/// The upload's failure.
+#[allow(clippy::type_complexity, reason = "a batch's rows and its copy")]
+fn stage_rows<'a, 's, T: Plain>(
+    up: &'s Stream,
+    (host, on_device): (&[T], &'a DeviceBuf<T>),
+    (home, staging): (&mut Option<PinnedTenant<T>>, &'a mut DeviceTenant<T>),
+    (first, at, rows): (usize, usize, usize),
+    (resident, n_col): (usize, usize),
+) -> Result<(Part<'a, T>, Option<Pending<'s, PinnedTenant<T>>>)> {
+    let len = n_col * rows;
+    if at < resident {
+        return Ok((part(on_device, n_col * at, len), None));
+    }
+    // INVARIANT: the ring lands a buffer's last copy, bringing its pinned
+    // end home, before the buffer's next batch.
+    let mut packed = home.take().expect("the buffer's rows are home");
+    packed[..len].copy_from_slice(&host[n_col * first..][..len]);
+    let copy = up.upload(&mut part_mut(staging, 0, len), packed)?;
+    Ok((part(staging, 0, len), Some(copy)))
 }
 
 /// One aux batch's contraction, on the GPU's stream: its `rows` squares

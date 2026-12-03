@@ -506,7 +506,7 @@ fn ring<'l>(
     // The fp32 copy's resident rows: one cast of B's on the GPU's stream
     // behind the last batch's placing, in launches of at most `u32::MAX`
     // elements. On several GPUs the rows' other columns are cast too, as
-    // they lie, and the fill (`EriManager::fill`) writes both precisions'
+    // they lie, and the fill (`Slab::fill`) writes both precisions'
     // over them, after the build's last wait on the GPU's stream, on the
     // factor's flag.
     if rows32.is_some() && !placed.is_empty() {

@@ -13,6 +13,10 @@
 //! `docs/programming_model.md`, "The EriManager"; the streams' and events'
 //! rules are `docs/gpu_layer.md`, "The runtime".
 //!
+//! - The rows-by-pair-columns slab the manager holds B in, with its fp32
+//!   copy, each GPU's share and resident rows, and their fill
+//!   (`slab.rs`), apart from what is DF's: the metric's factor, the fit
+//!   and the J/K contraction.
 //! - [`EriDims`]: the dimensions the manager is sized from, counted by
 //!   [`EriDims::count`] over [`for_each_pair`], a walk that builds no
 //!   array; its shell-pair classes are [`ClassDim`]s; [`pair_columns`]
@@ -101,6 +105,7 @@ mod layout;
 mod manager;
 mod pass;
 mod rotation;
+mod slab;
 
 pub use dims::{ClassDim, EriDims, for_each_pair};
 pub use gradient::{ExchangeFactor, GradientInto};
@@ -129,8 +134,8 @@ pub static DROP_THE_FIT_EVENT: std::sync::atomic::AtomicBool =
 /// placeholder for a measured value.
 pub const DEFAULT_MEM_PER_GPU: u64 = 2 << 30;
 
-/// The most one pinned buffer of a J/K pass's ring holds: an aux batch of
-/// B's rows on its way up. Page-locking costs about 0.9 s per GiB, and the
+/// The most one pinned buffer of a J/K pass's ring holds: a batch of a
+/// slab's rows on its way up. Page-locking costs about 0.9 s per GiB, and the
 /// ring page-locks one for each buffer of its depth.
 pub(crate) const PASS_STAGING_BYTES: usize = 128 << 20;
 

@@ -27,7 +27,7 @@ use fb_integrals_sys::{
 use super::builder::upload_aux;
 use super::fragments::broadcast;
 use super::gradient::{aux_funcs, launches};
-use super::layout::{Regions, scratch_layout, share, widest};
+use super::layout::{Regions, scratch_layout, widest};
 use super::manager::GpuState;
 use super::pass::pair_columns;
 use super::{DEFAULT_MEM_PER_GPU, EriDims, EriManager, GPU0, for_each_pair};
@@ -601,14 +601,14 @@ impl EriManager {
         let mut gpus = held.all_gpus();
         let n_gpus = gpus.len();
         let several = n_gpus > 1;
-        self.fill(&mut state)?;
-        let host = self.b.read().unwrap_or_else(PoisonError::into_inner);
+        self.b.fill(&mut state)?;
+        let host = self.b.host.read().unwrap_or_else(PoisonError::into_inner);
         let b: &[f64] = &host;
         // Every GPU's share of B's rows, the J/K pass's, whose first rows
         // are its resident ones, whole on it once filled; the rest are in
         // the host copy.
         let shares: Vec<(Range<usize>, usize)> = (0..n_gpus)
-            .map(|g| (share(q, g, n_gpus), self.resident[g]))
+            .map(|g| (self.b.share(g, n_gpus), self.b.resident[g]))
             .collect();
         // The tenants of this call may lie where the last call's did,
         // which a GPU's stream may still read: every ring stream forked
