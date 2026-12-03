@@ -1,39 +1,67 @@
 ---
 name: milestone
 description: >-
-  Turn a plan — a roadmap/design .md, or the current conversation — into a
-  GitHub milestone plus a DAG of issues, each scoped to a single PR, wired
-  with native "blocked by" dependencies and labelled (area + wave-N) so
-  independent issues can be worked in parallel.
-  Use when the user asks to "make a milestone", "break this into issues",
-  "plan out the work as issues", or wants a design decomposed into trackable,
-  parallelizable GitHub work. Requires gh + GH_TOKEN (present in this repo's
-  containers). Creating issues is outward-facing — draft and confirm first.
+  Two modes over one GitHub milestone. `create` turns a plan — a roadmap/design
+  .md, or the current conversation — into a milestone plus a DAG of issues,
+  each scoped to a single PR, wired with native "blocked by" dependencies and
+  labelled (area + wave-N) so independent issues can be worked in parallel.
+  `run` executes an existing milestone end to end without the user: read its
+  issue DAG, fan out one subagent per ready issue (each in its own
+  .claude/worktrees/ worktree, building and testing on a GPU card), merge
+  their PRs one at a time, file every failure and follow-up into the
+  milestone as more issues, and keep launching until it is done. Use when
+  the user asks to "make a milestone", "break this into issues", "plan out
+  the work as issues", or invokes `/milestone run <N>` / asks to "complete /
+  execute / ship this milestone with subagents". Requires gh + GH_TOKEN.
+  Creating issues is outward-facing — `create` drafts and confirms first;
+  invoking `run` is the merge grant for that milestone's PRs.
 ---
 
-# Plan → milestone → DAG of PR-sized issues
+# `/milestone create` · `/milestone run` — plan → DAG of issues → merged PRs
+
+Two halves of one milestone's life. `create` does the decomposition; `run`
+executes it with subagents. They share the issue body format: the `## Depends
+on` lines `create` writes are exactly what `run` reads back as the DAG, and
+what `run` writes into the issues it files along the way.
+
+## Picking the mode
+
+- `/milestone create [path/to/plan.md]` → **Part A**. No path means "the plan
+  is this conversation".
+- `/milestone run <milestone URL|#N|N> [max=N] [both] [dry-run]` → **Part B**.
+- **No mode word.** A `.md` path or no argument at all → `create`. A milestone
+  URL or number → the user almost certainly means `run`, but running is a
+  merge grant, so ask in one line before starting rather than inferring one.
+
+Both halves need `gh` with a token: `gh auth status` first. The container
+gets `GH_TOKEN` only when the host exported it before the container was
+created.
+
+---
+
+# Part A — `create`: plan → milestone → DAG of PR-sized issues
 
 Take a plan and turn it into one GitHub milestone whose issues each map to a
 single PR, wired into a dependency DAG so the independent ones can run at once.
 The hard part is not the `gh` calls — it is the decomposition. Do that well,
 show it, then create.
 
-## 1. Get the plan
+## A1. Get the plan
 
 The input is one of:
 
-- **A file** — `/milestone path/to/plan.md` (a design doc, proposal, or
+- **A file** — `/milestone create path/to/plan.md` (a design doc, proposal, or
   roadmap). Read it in full.
-- **The conversation** — `/milestone` with no path. Reconstruct the plan from
-  what has been discussed and decided in this session. If the discussion is
-  thin or ambiguous, say so and ask for the file rather than inventing scope.
+- **The conversation** — no path. Reconstruct the plan from what has been
+  discussed and decided in this session. If the discussion is thin or
+  ambiguous, say so and ask for the file rather than inventing scope.
 
 Extract two things: the **overall goal** (becomes the milestone) and the
 **discrete pieces of work** (become the issues). If the plan is one
-undifferentiated wall, your job in step 2 is to cut it up; if it already has
+undifferentiated wall, your job in A2 is to cut it up; if it already has
 sections/steps, use them as the starting seams but re-check their size.
 
-## 2. Decompose into PR-sized issues
+## A2. Decompose into PR-sized issues
 
 Each issue must be addressable by **one coherent, reviewable PR**. Calibrate:
 
@@ -45,7 +73,7 @@ Each issue must be addressable by **one coherent, reviewable PR**. Calibrate:
   up.
 - **Just right**: one bounded change, an independently statable acceptance
   check, a named set of files/modules it will touch. That usually means one
-  module and its test, landing via the `pr` skill as one rebase-merged PR.
+  module and its test, landing as one rebase-merged PR.
 
 Write each issue with a consistent body so a future implementer (or subagent)
 needs nothing else:
@@ -76,7 +104,23 @@ needs nothing else:
 - **Necessary and sufficient:** list checks that others imply under
   "Not gated (implied: …)".
 
-## 3. Wire the DAG — maximise what can run in parallel
+An issue that **produces numbers** for a result (a reproduction, a table, a
+timing to be quoted) gets a one-line `## Runs` section saying how they are
+made: all on CUDA, one card, for the whole set. Gated quantities are often
+assembled across runs, a row from each backend puts a cross-backend
+difference inside them, and a bare `free-breakfast` run has no stall
+watchdog to catch a gfx1200 wedge. Put the same line in the milestone
+description; a subagent reads its issue, not the milestone.
+
+Where a design choice can make an outcome independent of GPU count by
+construction, prefer it to a multi-GPU test of the outcome: this box has
+one card per backend, so such a test never runs at the gate.
+
+Settle the design questions here, in Scope, rather than leaving them for the
+implementer: `run` works without the user, so a question left open becomes
+a decision an agent makes alone (B4.2).
+
+## A3. Wire the DAG — maximise what can run in parallel
 
 Add an edge **A → B** only when B genuinely cannot start until A lands — B
 imports A's new symbol, builds on a file A creates, or asserts against an
@@ -89,7 +133,11 @@ Wide-and-shallow beats deep-and-narrow — if everything chains off one root,
 look for a smaller shared prerequisite to split out so the rest fan out. The
 wave map is what you show the user and what tells them what to start today.
 
-## 4. Draft, then get approval — do not create yet
+Two same-wave issues that would rewrite the same module, or both regenerate
+kernels under `*/kernels/`, are one issue or need an edge: fix it here rather
+than leaving `run` to serialise them.
+
+## A4. Draft, then get approval — do not create yet
 
 Creating issues is public and awkward to undo. Present the whole plan first:
 
@@ -104,7 +152,7 @@ Creating issues is public and awkward to undo. Present the whole plan first:
 Get a clear go-ahead (or edits) before any `gh` write. If the user tweaks the
 cut, revise the table and re-confirm.
 
-## 5. Create the milestone
+## A5. Create the milestone
 
 No `gh milestone` subcommand exists — use the API. Capture the number.
 
@@ -118,12 +166,12 @@ gh api repos/{owner}/{repo}/milestones \
 Put the wave map in the description (markdown renders on the milestone page) so
 the DAG is visible without opening every issue.
 
-## 6. Make sure the labels exist
+## A6. Make sure the labels exist
 
 Every issue gets labels, and `gh issue create --label` fails on one that does
 not exist — so create the missing ones first. Two kinds:
 
-- **`wave-N`** — exactly one per issue, its wave from step 3. `wave-0` …
+- **`wave-N`** — exactly one per issue, its wave from A3. `wave-0` …
   `wave-4` already exist; add a higher one only when the DAG is that deep,
   following the same pattern:
 
@@ -140,14 +188,14 @@ not exist — so create the missing ones first. Two kinds:
 
 Create only the labels the approved draft listed.
 
-## 7. Create the issues in topological order
+## A7. Create the issues in topological order
 
 Create dependencies **before** dependents, so every blocker already has a real
 number when its dependent is created. Each issue carries three things that
 encode the graph:
 
-- the body's `## Depends on` lines — the **source of truth**, which
-  `milestone-run` reads and which survives any tooling;
+- the body's `## Depends on` lines — the **source of truth**, which Part B
+  reads and which survives any tooling;
 - native **"blocked by"** links (`--blocked-by`), which GitHub shows in the
   issue sidebar as *Blocked by* / *Blocking* and on project boards — set them
   on every issue with dependencies, matching the body exactly;
@@ -176,7 +224,7 @@ EOF
 Keep a title→number map as you go so later issues can reference earlier ones.
 Notes:
 
-- `--milestone` takes the milestone **title**, which must match what step 5
+- `--milestone` takes the milestone **title**, which must match what A5
   created. It is `-m, --milestone name` — a bare number is not accepted.
 - A wave-0 issue has no `--blocked-by` and `None — ready to start` in its
   body.
@@ -207,7 +255,7 @@ gh api repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by --jq '[.[].number
 
 Fix any mismatch with `gh issue edit`.
 
-## 8. Report
+## A8. Report
 
 Finish with the milestone URL and a short wave summary: which issues (by number
 now) are in each wave, and the explicit **"ready now"** list — the wave-0
@@ -225,5 +273,565 @@ gh api -X DELETE repos/{owner}/{repo}/milestones/<number>        # the milestone
 
 Deleting the milestone does **not** delete its issues — they just detach.
 Remove the issues first if the whole plan is being scrapped. Deleting an issue
-drops its blocked-by links with it. Labels from step 6 stay behind; delete a
-new one (`gh label delete <name> --yes`) only if nothing else uses it.
+drops its blocked-by links with it. Labels from A6 stay behind; delete a new
+one (`gh label delete <name> --yes`) only if nothing else uses it.
+
+---
+
+# Part B — `run`: milestone DAG → merged PRs
+
+Part A turns a plan into a DAG of PR-sized issues; this half **executes** one.
+You are the **orchestrator**: you schedule, create worktrees, review, file
+issues, merge and tear down. Subagents implement one issue each, ship a PR
+with their own test run reported in it, and **hand it back without merging**.
+
+**Invoking `/milestone run` is the merge grant** — for PRs that close an issue
+in *this* milestone (including the issues the run files into it, B5), opened
+by *this* run's subagents, once the gates in B6 are green. It does not cover
+any other PR, `--admin`, or merging red. If the auto-mode classifier still
+blocks a merge, park that PR (B5) and report its green link; do not work
+around the block.
+
+Run it **inside the devcontainer** — the toolchain only exists there — and
+from the `combined` variant if you want both cards (`cuda` and `hip` see one
+each). Everything below runs from the main checkout root.
+
+## The user is not there
+
+Assume nobody answers until the run ends. Never stop to ask, and never leave
+a problem as a note for later: every problem becomes either an issue in this
+milestone that the run itself resolves, or an entry in the final report's
+**needs you** list. The milestone is done when its issues are closed — the
+ones `create` made and the ones the run filed — so the run may end longer
+than it started. B5 says what gets filed and where; B4.2 says what an agent
+decides on its own.
+
+## Arguments
+
+- **Milestone** — a URL (`…/milestone/<N>`), `#N`, or a bare number. The
+  number is all you need.
+- **`max=N`** — the most subagents in flight at once. Default **3**. Every
+  agent builds the CMake project (WarpWraps' modules and the kernel
+  libraries) and its crates in its own worktree, and a module build is
+  memory-hungry per job, so the box, not GitHub, is the limit: past ~4, warn
+  in the status line that builds will thrash and GPU runs will queue, then
+  honour the number given.
+- **`both`** — require every PR that touches the workspace to pass
+  `devtools/test.py pr` on **both** cards (`--preset default` = CUDA,
+  `--preset hip` = HIP). Without it, **one backend suffices**: each agent runs
+  the gate with the default `auto` preset, which takes the least-loaded live
+  card, and the other backend gets only `cross-backend-check.sh`'s compile
+  check (when a `.cu` is touched) — **nothing on the server builds the CMake
+  project or runs a device test**. Use `both` only when the user asked for it.
+- **`dry-run`** — do B1–B2, print the schedule, and stop. No worktree, no
+  agent, no `gh` write.
+
+## B1. Read the milestone and rebuild the DAG
+
+```bash
+gh api repos/{owner}/{repo}/milestones/<N> --jq '{title,state,open_issues,closed_issues}'
+gh issue list --milestone "<title>" --state all --limit 200 \
+  --json number,title,state,body,labels
+```
+
+`--milestone` wants the **title**, not the number. For each issue, take its
+blockers from the `## Depends on` lines in its body — this repo's source of
+truth — plus the native "blocked by" links set to match. If someone added a
+native link later, it counts too:
+
+```bash
+gh api repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by --jq '.[].number'
+```
+
+Then classify every issue:
+
+- **done** — closed.
+- **ready** — open, every blocker closed, and no open PR already references it
+  (`gh pr list --search "<n> in:body" --state open --json number,headRefName`).
+- **resumable** — open, with an open PR whose head branch is `issue-<n>-*`
+  *and* a local `.claude/worktrees/issue-<n>-*` checkout. An earlier run died
+  or was compacted mid-flight: adopt it. A PR whose body reports a passing
+  run goes straight to B6. Otherwise give a fresh agent the existing worktree
+  and PR ("finish PR #M") instead of a new branch. An open PR not opened by a
+  run of this skill is someone else's: leave it alone and report it.
+- **blocked** — some blocker still open. A blocker in the milestone is
+  scheduled like any other issue. An open blocker *outside* the milestone is
+  either pulled in (B5's rule: it is a failure the milestone's acceptance
+  needs fixed) or, if it is not, parks that branch of the DAG.
+- **parked** — labelled `needs-user` by an earlier run (B5). Skip it and its
+  dependents.
+
+A cycle, or an issue with no `Acceptance` section, is the one thing that
+stops the run before it starts: a malformed DAG has no order to guess. Report
+it and stop.
+
+## B2. Show the schedule, then start
+
+Print the wave table (issue, title, blockers, state), the ready set, `max`, and
+whether `both` is on. On `dry-run`, stop here. Otherwise start without waiting
+for a reply — the invocation was the go-ahead. An issue that looks bigger
+than one PR is split by you, not asked about: file the pieces into the
+milestone (B5), wire them, and close the original as superseded with a
+comment naming them.
+
+## B3. Pre-flight, once
+
+```bash
+git fetch origin main --quiet && devtools/worktree.sh sync
+devtools/doctor.sh                       # container side? flock present?
+nvidia-smi -L                            # CUDA card alive?
+rocminfo | grep -m1 gfx                  # HIP card alive? (gfx1200 here)
+```
+
+B5 parks an issue with the `needs-user` label; create it if `gh label list`
+lacks it:
+
+```bash
+gh label create needs-user --description "Parked by a milestone run: needs the user" --color d93f0b
+```
+
+GPU commands from Bash need `dangerouslyDisableSandbox` to see either device —
+without it both cards look dead. A `nvidia-smi` that says `Failed to
+initialize NVML` means the CUDA card dropped out of the container; `rocminfo`
+listing only the CPU agent means the amdgpu DKMS module is not loaded on the
+host, and a `rocminfo` that fails with `HSA_STATUS_ERROR_OUT_OF_RESOURCES`
+while the KFD node still lists the card means it is wedged in runtime-PM error
+— `doctor.sh` warns on that one by name. None is fixable from here.
+
+Then warm the shared `.sccache` from the main checkout, one build of the
+CMake project per backend you will use, so `max` cold module builds do not all
+start from nothing:
+
+```bash
+cmake --preset cuda && cmake --build --preset cuda   # build-cuda
+cmake --preset hip && cmake --build --preset hip     # build-hip
+```
+
+The live cards decide what can run: `auto` already skips a card with no
+device node (or no compiler), so one dead card needs nothing beyond a line in
+the report. With both dead, or one dead under `both`, no issue touching the
+workspace can pass its tier 4: run the Python/tooling issues, park the rest,
+and put the dead card first in **needs you**.
+
+## B4. Dispatch loop
+
+While any issue is ready or in flight:
+
+1. **Launch** `min(max − in_flight, |ready|)` ready issues. For each, **you**
+   create the worktree, one at a time, so parallel agents never race on
+   `git fetch` or the ref lock:
+
+   ```bash
+   git fetch origin main --quiet
+   git worktree add .claude/worktrees/<wt> -b <wt> origin/main
+   git branch --unset-upstream <wt>
+   git -C .claude/worktrees/<wt> submodule update --init --recursive
+   ```
+
+   The submodules are not optional even for a docs-only issue: the push gate
+   configures the CMake project, and an empty `deps/WarpWraps` fails it.
+   `<wt>` is `issue-<n>-<slug>`. Don't use the Agent tool's
+   `isolation: "worktree"`: it lives elsewhere and tears itself down, which
+   removes the checkout you need for a rebase. Also hand each agent:
+
+   - **no backend** (unless `both`, or the user assigns one card per agent):
+     agents run the default `auto` preset, which picks the least-loaded live
+     card at the start of each run (`gpu_auto_preset` in `devtools/lib.sh`)
+     and prints the choice. A run's test phase holds its whole card
+     (`with_gpu_card`, lock files under `GPU_LOCK_DIR` in
+     `devtools/config.sh`), so the two cards never block each other and
+     siblings on one card take turns: one run per card, since sharing the
+     3080 ran it out of memory. A gate holds a card for about two minutes.
+     Compiles hold no lock. When the user assigns **one card per agent**
+     instead, give each its own `--preset default` or `--preset hip`. On a
+     box with several cards of one backend (the 4×A6000 VM), the tooling
+     reads card 0, so pin each agent on every build, test and push:
+     `CUDA_VISIBLE_DEVICES=<k> GPU_LOCK_DIR=<main>/.sccache/gpu-locks/card<k>
+     GPU_FOREIGN_VRAM_PCT=101` (tier-5 multi-card cases then cannot run).
+     The box's nightly timer holds the 3080 for ~80 minutes: point agents at
+     the gfx1200 rather than queue behind it.
+   - **the files it owns.** Two agents editing the same module, or both
+     touching the generated kernels under `*/kernels/`, conflict on every
+     merge — and an emitted kernel file is a whole-file diff with no clean
+     3-way resolution. Partition the work so each in-flight agent owns
+     disjoint files — different modules, different kernel classes — and say
+     which explicitly in its prompt, together with **the siblings' lists**,
+     so it knows what not to touch. A file several issues each append to
+     (a BLAS wrapper module's macro lines, say) gets one named owner per
+     in-flight pair. If two ready issues cannot be partitioned, launch them
+     in sequence, not together.
+
+     Grant up front what agents otherwise stop for, each time costing a
+     round trip: a test outside the partition that pins an old name or an
+     exact layout the issue changes ("exact-match updates in tests the
+     siblings do not own"), and the doc clause plus its `docs/rules.md` row
+     when the code needs a pattern the design page already describes but
+     does not list for this site. An issue written before a crate or path
+     moved needs the new paths spelled out in the prompt.
+   - **a job count** `J = BUILD_JOBS / max` (default 12, `max=3` → `-j 4`).
+     Not `nproc / max`: `BUILD_JOBS` is already capped below the core count
+     because module builds OOM, and an OOM-killed compiler surfaces as a bare
+     `ninja: build stopped`. When the user gives each agent its own thread
+     count instead (say 8), pass it whole: `BUILD_JOBS=8` and `-j 8`.
+
+   Then spawn a **background** subagent with the prompt in "Subagent prompt"
+   below: `subagent_type: "rust-rebuild"` for an issue in the workspace (its
+   own instructions are the crates' rules and gate, so the prompt does not
+   restate them), `general-purpose` for a Python or tooling one. Record
+   `issue → {wt, agent id, files}`, and the backend once the agent reports it.
+
+   Keep the run's standing rules in one **rules file** in the scratchpad
+   (`<scratchpad>/m<N>-rules.md`) that every prompt points to, and grow it as
+   the run teaches something — a new grant, a hotspot, a hook quirk — rather
+   than lengthening each prompt. Parallel agents share the scratchpad, which
+   is also why every log name carries its issue number.
+
+   After the **first** launch, start the watchdog: a `CronCreate` at
+   `7,22,37,52 * * * *` that checks each in-flight agent's worktree (a live
+   `test.py` process, new commits, the newest log's mtime, open PR checks),
+   prints the status line, and deletes itself when nothing is in flight. The
+   agent panel's timers freeze while an agent waits on its own background
+   shell, so a working agent and a hung one look the same without it.
+
+2. **Wait for notifications**; never poll on a short timer. When an agent
+   reports:
+   - **"PR #M ready"** → B6. Merges are serial: if one is in progress,
+     queue this one. Read its report and PR body for follow-ups first (B5).
+   - **"STUCK: <reason>"** → never just mark it and move on. Sort it by B5:
+     a failure becomes a fix issue that blocks this one; a missing piece
+     outside the agent's partition becomes an issue in the milestone; only
+     what B5 calls **needs-user** parks it. Keep its worktree: once the
+     blocker merges, `SendMessage` the agent (or a fresh one, "finish
+     #<n>") to rebase onto it and carry on. When the blocker is one more
+     agent could hit (a flake, a broken hook), tell every in-flight agent
+     who owns it — two agents once fixed the same flake in parallel.
+
+   Agents do not ask: a design or naming question the issue left open is
+   decided by the agent, by the docs and the surrounding code, and stated in
+   the PR under **Decisions**. Collect those for the final report. STUCK is
+   for what the agent cannot get past, not for what it would like
+   confirmed. Two calls are made by rule, not asked:
+   - **Slower than the bar.** A feature whose acceptance says "no slower
+     than the parent" and benches slower ships behind an option, default
+     **off** (the default path equal to the parent's), documented with the
+     bench. A new failure or divergence is still a failure.
+   - **Proved, not exhausted.** New capability ships once its basic
+     function is proven at the issue's bar; full ladders, per-class timing
+     tables and tuning are a follow-up (B5), not more of this PR.
+
+3. **Watch for stragglers.** The budget is about **60 minutes** of an
+   agent's own work after its first build. Past it, ask what it is running;
+   if it is beyond its acceptance bar, tell it to ship and name the extra as
+   a follow-up. A blocking wait delays `SendMessage`: kill the long-running
+   child process so the message lands. A PR whose checks are done but whose
+   agent is still waiting is usually waiting on the lock behind a sibling's
+   tier 4, or on a check that never runs on that PR — nudge it. Use
+   `TaskStop` on one that has already handed back.
+
+**Status line.** After every launch, merge, filed issue or park, print one
+line — `merged #301 → PR #310 (3/9 done, +2 filed) · launched #305 [hip] ·
+in flight: #302 #304 · parked: none` — so the user can follow a long run
+without reading the transcript.
+
+## B5. Filing issues — the milestone grows, within a bound
+
+Everything the run finds is filed at once, the moment it is found — not
+batched for the end, never only mentioned in a PR body or a report. What
+goes where:
+
+| Found | Filed | Wiring |
+|---|---|---|
+| A test failure, including a pre-existing flake an agent hit on its gate | **In** the milestone, `bug` + area label | Blocks the issue whose agent hit it. Give the fixer its own worktree and slot; it may not loosen a tolerance or move a ratchet. |
+| A change outside the agent's partition that its issue needs | **In** the milestone | Blocks that issue. |
+| A follow-up an agent names ("follow-up", "Remaining", "not done here") that the original issue's acceptance, or the milestone's goal, needs | **In** the milestone | Blocks nothing (its parent is usually closed) — it holds the milestone open. |
+| A counter-example to a doc rule, an idea, or a follow-up the acceptance does not need | **Outside** the milestone | None. Listed in the final report. |
+| Something only the user can do: a host action, a dead or wedged card, a ROCm or driver problem, a token or permission, a decision the docs genuinely cannot settle | `needs-user` label on the affected issue, with a comment saying exactly what is needed | The issue and its dependents are **parked**; the rest of the DAG goes on. |
+
+Check an agent's finding before filing it: a reported doc "drift" has been a
+misread more than once. A small follow-up in the same files as an issue not
+yet started is folded into that issue's body (and Scope) instead of filed —
+it keeps the queue short. Edit an issue body through a file
+(`gh issue edit <n> --body-file …`), never an inline string, which breaks
+on apostrophes.
+
+**The bound.** An issue filed into the milestone must trace to an original
+issue's acceptance or to a failure the run hit, and says which in a first
+line: `Filed by the milestone run for #<n>: <why>`. A follow-up of a filed
+follow-up goes **outside** the milestone. That keeps the growth tied to "what
+the plan promised works", not to everything the work turned up.
+
+A filed issue uses Part A's body format and wiring (A2, A7): `## Depends on`
+in the body matching native `--blocked-by` links, a `wave-N` label one past
+its deepest blocker's. Making it block an existing issue is the reverse
+link:
+
+```bash
+gh issue edit <blocked> --add-blocked-by <new>
+```
+
+and the blocked issue's `## Depends on` gains the line (`gh issue edit
+<blocked> --body-file …`), so the body stays the source of truth.
+
+## B6. Review and merge — one PR at a time
+
+Merge **sequentially**, never in parallel and never with `--auto` — you need
+to see `main` move before deciding the next merge. Before each merge, check:
+
+```bash
+gh pr view <M> --json mergeable,body,files,commits
+gh pr checks <M> --required --watch          # lint, test (3.11), test (3.13)
+```
+
+- the PR closes its issue: `gh pr view <M> --json closingIssuesReferences`
+  lists `<n>` (agents have left `Closes #<n>` out — add it to the body);
+- `mergeable` is `MERGEABLE` and the required checks are green. Those are
+  `ci.yml`'s lint (with `cargo-lint`) + fast pytest jobs only — they say
+  nothing about the crates that link, or any device case;
+- the body has `Closes #<n>` and, under *What was run*, the preset(s), card,
+  cargo (tiers 1 to 3 and tier 4) and pytest pass **and skip** counts — one
+  card, or **both** under `both`. A tier 4 whose device cases were all
+  ignored ("no device visible") is not a GPU test, however green;
+  `cross-backend-check.sh` exit 2 is not a pass;
+- a `.cu` in `files` comes with a `cross-backend-check.sh` result (or both
+  presets run);
+- no tolerance was loosened and no ratchet moved to get green, and no new
+  negative control is racy: an "assert it fails" test must lose by
+  construction, or a spurious pass breaks every later gate;
+- a path only one backend executes (a CUDA-only probe, say) actually ran on
+  that backend. If the agent's card was the other one, run that PR's gate
+  on the card yourself before merging.
+
+A check that fails here is not a stop: send it back to the agent with what
+is missing, or, when it is a failure, file it (B5).
+
+**Rebuild on the fresh main before merging any PR that touches the workspace.**
+Text mergeability is not enough: a symbol another PR moved or renamed does not
+show up as a conflict, and nothing on the server builds the crates that link.
+Decide "main has moved" by `git merge-base --is-ancestor origin/main
+origin/<branch>`, **never** by `gh pr view --json baseRefOid`, which reports
+main's current tip rather than the branch's parent — an orchestrator once
+read it, skipped the rebuild, and landed a combination nobody had built. If
+it has moved (it will have, after any earlier merge in this run), rebase and
+push:
+
+```bash
+git -C <wt> fetch origin main && git -C <wt> rebase origin/main
+git -C <wt> push --force-with-lease
+```
+
+**The push gate is the check.** A push touching the workspace runs the cargo
+half (tiers 1 to 3, then tier 4 of the affected crates on the card), so a
+second full `test.py pr` after a rebase repeats it. Never rerun the full gate
+solely because of a rebase. The one exception: when the commits the rebase
+brought in change a crate the PR builds against or its tests exercise (`git
+log <old base>..origin/main --stat`), push with the gate covering them:
+
+```bash
+devtools/test.py pr --only cargo --preset <the preset its run used> -j <J>   # inside <wt>
+```
+
+When the PR's diff cannot interact with what landed (no file overlap, no
+symbol it uses moved — check with `git log <old base>..origin/main --stat`
+and a grep), `gh pr update-branch <M> --rebase` rebases it on the server
+instead: no push hook, and CI reruns.
+
+A Python- or docs-only PR skips the rebuild; the required checks cover it.
+Docs-only is not pytest-free: `docs/testing.md` is pinned by pytest
+(`test_test_py.py`, `test_metrics.py`), so its PR needs the fast tier.
+
+**The other card, for cross-call or bitwise assertions.** A PR run on one
+backend only that adds an assertion of repeatability (bitwise, or across two
+calls) gets an orchestrator-side run of just those cases on the other card
+before merging: `devtools/test.py pr --only cargo --preset hip` (or
+`--preset default`), on a card **no agent holds** — never borrow an agent's
+card. An agent once assumed rocBLAS was bitwise-repeatable without checking.
+This is the one other-card run; every other merge rests on one backend.
+
+**After every push, before merging:**
+- wait until `gh pr view <M> --json headRefOid` shows the pushed SHA — a
+  force-push has failed to reach the PR head, and the merge was then refused
+  as out of date;
+- the required checks are not registered at once, and `gh pr checks
+  --watch` exits with "no checks reported": wait a few seconds and re-run
+  it before reading that as green. Checks seen before the push belong to
+  the old head;
+- CI sometimes never fires for a PR: if nothing registers, `gh run list
+  --branch <wt>` tells slow from absent, and a fresh push triggers it.
+
+**If `gh` starts answering 401** mid-run, the container's baked `GH_TOKEN`
+has gone stale. Keep working as a local stack (each issue's branch on the
+one before, landed in order later), and put the fix in **needs you**: on the
+host, `docker exec -i -u ubuntu <ctr> env -u GH_TOKEN gh auth login
+--with-token <<< "$GH_TOKEN"`, after which every `gh` and push runs as
+`env -u GH_TOKEN …`.
+
+Then `gh pr merge <M> --rebase` — the repo's convention, because it keeps the
+noreply author on `main`'s commit, which `--squash` re-authors. **Never
+`--delete-branch`**: it tries a local `git checkout main`, which fails because
+`main` is held by the primary checkout. The server deletes the remote branch
+on merge.
+
+**Send the merge and the pushes as bare Bash calls**: `gh pr merge <M>
+--rebase` on its own, and `git -C <wt> push …` (`--force-with-lease`
+included) on its own, from the main checkout, with no `cd … &&`, no `;`
+chain and no trailing `sleep`. `.claude/settings.json` allows `gh` and
+`git`, but an allow rule only applies when every command in the call
+matches one; a chained call falls through to the auto-mode classifier,
+which refuses merges and force-pushes whatever was said in chat.
+
+**Conflicts.** Each merge moves `main`, so a later sibling can still conflict
+despite the partition. Two cases:
+
+- **A pure list or registry conflict** (both sides appended an entry — a
+  `CMakeLists.txt` source list, a README table, a `docs/rules.md` row) →
+  resolve it yourself in the PR's worktree during the rebase above, keeping
+  both sides, then `devtools/format.sh --check` and the push.
+- **Anything else** — crate code, a test, or any **generated kernel** under
+  `*/kernels/` → send it back to the agent that wrote the PR
+  (`SendMessage` resumes it with its context): rebase, resolve, **regenerate**
+  kernels with the FelizJueves emitters rather than hand-merging emitted text,
+  rerun the suites the resolution touched, push (the push gate covers the
+  rest), re-report.
+
+**After each merge:**
+
+- confirm it merged (`gh pr view <M> --json state` reads `MERGED`) and the
+  issue closed (`gh issue view <n> --json state`);
+- tear the worktree down. An agent that built has initialised
+  `deps/WarpWraps`, so plain `remove` refuses — check it is clean first, then
+  force (see the `worktree` skill):
+
+  ```bash
+  git -C .claude/worktrees/<wt> status --porcelain --ignore-submodules=none
+  git worktree remove --force .claude/worktrees/<wt> && git branch -D <wt>
+  ```
+
+  `-D`, because the rebase merge gave `main` a different SHA;
+- `devtools/worktree.sh sync` so local `main` follows;
+- if the merge unblocks a paused agent's issue, resume it (B4.2);
+- print the status line, recompute **ready**, and go back to B4.1.
+
+## B7. Finish
+
+When nothing is ready or in flight:
+
+- if every issue is closed — original and filed — close the milestone
+  (`gh api -X PATCH repos/{owner}/{repo}/milestones/<N> -f state=closed`) and
+  delete the watchdog cron;
+- report one line per issue: `#n → PR #M merged [cuda|hip|both]`, marking
+  the ones the run filed and what they trace to, or **parked** naming what
+  it waits on. Then, in this order:
+  - **needs you** — every `needs-user` item, with exactly what is needed;
+  - **decisions** — every design or naming call an agent or you made in the
+    user's place, with its PR, so each can be reversed cheaply;
+  - **filed outside** — the issues filed outside the milestone;
+  - what deviated: rebases that needed the gate, conflicts you resolved,
+    card fallbacks, the backend no run covered.
+
+Leave the worktrees of parked issues standing, and say where they are. If the
+milestone stays open, leave the state a resuming session needs as a comment
+on each parked issue (what was tried, the worktree, the decision wanted), not
+only in this report.
+
+## Subagent prompt
+
+Fill in `<…>`. Keep it self-contained — the agent has none of your context.
+`<preset>` is `auto` — the least-loaded live card; the run prints which — or
+the agent's own card when the user assigns one per agent. Under `both`, give
+the two runs `--preset default` (CUDA) and `--preset hip` (HIP) and drop the
+fallback line. `<J>` is the job count from B4.1 (with a per-agent thread
+count, prefix the gate with `BUILD_JOBS=<J>`). `<email>` is
+`git log -1 --format=%ae origin/main`, the GitHub noreply address.
+
+```
+Resolve GitHub issue #<n> (<title>) in this repo. Read it first:
+`gh issue view <n>` — its Scope, Acceptance and Files / area sections are your
+spec. Your worktree already exists at <abs path to .claude/worktrees/<wt>>, on
+branch <wt>, forked from origin/main — EnterWorktree {"path": …} into it and
+do not create another.
+
+Read CLAUDE.md (its "Working on the crates") and docs/ before writing a
+crate. Keep the public surface small: no helper type, alias or template just
+to remove repetition. Before writing a helper or a constant, check the crates
+for one that already exists, and use it under its own name.
+
+Nobody will answer a question during this run. Decide design and naming
+yourself, by the docs and the surrounding code, and state each decision in
+the PR under "Decisions". Reply STUCK only for what you cannot get past.
+
+Rules:
+- You commit, push and open the PR yourself. Do NOT merge and do NOT tear
+  down the worktree. Your job ends at an open PR with your own run reported
+  in it. Then reply exactly: "PR #<M> ready" + one line naming the preset,
+  card, and cargo and pytest pass/skip counts, + one line per follow-up you
+  left undone (or "follow-ups: none").
+- Read <scratchpad>/m<N>-rules.md first and again whenever told it changed:
+  it holds this run's grants and lessons.
+- Budget: about 60 minutes of your own work after the first build. Stop at
+  the issue's acceptance bar; name anything beyond it as a follow-up rather
+  than doing it. A timing run is 3–4 SCF iterations, never a full
+  convergence. Slower than a "no slower" bar → ship it behind an option,
+  default off, with the bench in the PR; that is not STUCK.
+- CI runs only lint (with cargo-lint) + the fast pytest tier; nothing on the
+  server builds the crates that link or runs a device case. Your reported run
+  is the only evidence the PR works. Never claim a check passed that you did
+  not see.
+- Changes in the workspace: run the PR gate on your assigned card, from the
+  worktree:
+    devtools/test.py pr --preset <preset> -j <J>
+  (the cargo half: tiers 1 to 3, then tier 4 of the affected crates; then the
+  fast pytest set; its last line is "test.py pr PASS  rev=… preset=…"). A
+  branch that touches no workspace path still runs the cargo half with
+  `--only cargo`. Run it in the background with its output in a file and
+  wait for its exit notice; never wait in a sleep or pgrep loop. Quote the
+  cargo counts and tier 4's "tier 4 skipped …" list.
+  Bash needs dangerouslyDisableSandbox to see the GPU. With --preset auto the
+  run prints "gpu: auto -> <preset> (<backend>)" with each card's load and
+  whether another run holds it; quote that preset in the PR. Tier 4's tests
+  take the whole card (the GPU_LOCK_DIR locks) and say it is waiting while
+  another run holds it or its VRAM is taken — that is expected, not a hang.
+  If tier 4 reports "no device visible", your card is down (nvidia-smi -L /
+  rocminfo) — rerun on the other preset and say so in the PR. If the issue
+  touches code the slow cases validate, also run them unskipped: run the
+  affected crates' cargo test by hand without FREE_BREAKFAST_FAST_TESTS.
+  Say in the PR which backend you did NOT run. If you touched a .cu, also run
+  devtools/cross-backend-check.sh (exit 2 means it could not run — not a
+  pass).
+- Python changes: pytest -m "not slow" -n auto -rs, and read the skip reasons.
+  Siblings are building: run any Python/PySCF generator with
+  OMP_NUM_THREADS=<J> unless it pins its own threads.
+- Name every scratch or log file you write in the shared scratchpad
+  issue<n>-… : sibling agents share it, and a bare tier.log gets overwritten.
+- Before committing: devtools/format.sh --check (devtools/format.sh fixes) and
+  devtools/cmake-lint.sh if you touched CMake.
+- If a suite fails — yours or one that was already failing — or passing would
+  mean loosening a tolerance or moving a ratchet, stop and reply
+  "STUCK: failure: <test, preset, the failing output's key lines>". Do not
+  fix a failure outside your issue's scope, and do not open a PR around it:
+  the orchestrator files it and resumes you once the fix merges.
+- Acceptance is one run against a bar set by analysis (docs/testing.md,
+  "Acceptance criteria"). Never add or claim a repeat count ("N consecutive
+  passes", "replay N×") as evidence a fix works. Rerun a flaky case only to
+  capture a failing input, and report those runs as diagnosis.
+- Commit and push with `git -C <abs worktree path> …`, authored as the noreply
+  address (`git -c user.email=<email> commit`), never a personal one. Never
+  --no-verify, never CLAUDE_ALLOW_MAIN_EDITS. End the commit message with the
+  Co-Authored-By line from your system reminder.
+- Open the PR with `gh pr create --body-file <file in your scratchpad>`, with
+  `Closes #<n>`, under "What was run" the preset(s), card, and cargo and
+  pytest pass/skip counts, and under "Decisions" each call you made that the
+  issue left open.
+- You own these files and ONLY these: <the agent's partition>. Siblings are
+  working in parallel, and a generated kernel has no clean 3-way merge — if
+  you need to change a file outside your partition, reply
+  "STUCK: outside partition: <file, what change>" instead. A golden-data row
+  in a crate's tests/data/README.md belongs to the agent that adds the data.
+  If asked to rebase, REGENERATE emitted kernels rather than hand-merging
+  their text.
+- Rebase onto origin/main right before you push, and do NOT rerun the full
+  gate after that rebase: the push gate's cargo half covers the rebased
+  branch for a push touching the workspace.
+- When you were given a card, push with its preset:
+  `CMAKE_PRESET=<preset> git -C <wt> push …`. The push gate's tier 4
+  otherwise takes `auto`, the least-loaded card, which may be your sibling's.
+```

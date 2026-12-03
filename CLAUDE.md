@@ -450,11 +450,12 @@ on:
   does not have. `worktree.sh rm` tears down the container and volumes that
   `git worktree remove` would leak.
 
-The eight skills in `.claude/skills/` are the tooling ones — `audit`, `devbox`,
-`doctor`, `milestone`, `milestone-run`, `pr`, `test`, `worktree` — and they
-apply to this tree as written. `milestone-run` executes what `milestone`
-creates: one subagent per ready issue, each in a `.claude/worktrees/` checkout,
-PRs merged serially by the orchestrator.
+The seven skills in `.claude/skills/` are the tooling ones — `audit`, `devbox`,
+`doctor`, `milestone`, `pr`, `test`, `worktree` — and they apply to this tree
+as written. `milestone run` executes what `milestone create` makes: one
+subagent per ready issue, each in a `.claude/worktrees/` checkout, PRs merged
+serially by the orchestrator, which assumes the user is away and files every
+failure and follow-up into the milestone as more issues.
 
 `.claude/agents/rust-rebuild.md` is the one subagent definition: it works on
 the crates by the design docs in `docs/`, and "Working on the crates" above

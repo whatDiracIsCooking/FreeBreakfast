@@ -300,7 +300,7 @@ A gate is named by **when it runs**, not by what it contains.
 | Gate | When | Runs | Budget |
 | --- | --- | --- | --- |
 | `push` | `git push`, by pre-commit's pre-push stage | the Python half when the push touches `.py`, the cargo half when it touches a workspace path (and then not the Python half for those paths). Python: the fast set. Cargo: tiers 1 to 3, then tier 4 of the affected crates (clippy and rustdoc, then their tests on the card) | under 5 min on a busy card |
-| `pr` | by hand before opening a PR; `milestone-run` requires it | Cargo: tiers 1 to 3, then tier 4 of the affected crates (`--all`, every crate's), when `origin/main...HEAD` or the uncommitted tree touches a workspace path (`--only cargo`, whatever it touches). Python: the fast set | under 5 min on a busy card |
+| `pr` | by hand before opening a PR; `milestone run` requires it | Cargo: tiers 1 to 3, then tier 4 of the affected crates (`--all`, every crate's), when `origin/main...HEAD` or the uncommitted tree touches a workspace path (`--only cargo`, whatever it touches). Python: the fast set | under 5 min on a busy card |
 | `nightly` | a timer on this box | everything, unskipped: the whole pytest suite, and the cargo half as `pr --only cargo --all` with its slow cases (#1459) | none; it has the night |
 
 **The single-backend rule holds for all three.** A gate runs on one card, and
