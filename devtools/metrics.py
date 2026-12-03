@@ -18,7 +18,9 @@ and make_record puts them together, with the cargo cases test.py reads from
 cargo test's own output, under the documented field names; append writes it.
 The nightly (#985) is its caller. append_mutants writes a crate's kill
 matrix from the mutant round (devtools/mutants.py) to mutants/YYYY-MM.jsonl
-on the same branch, through the same worktree and lock.
+on the same branch, through the same worktree and lock, and
+append_coverage a coverage run's per-crate table (test.py coverage, which
+the nightly runs) to coverage/YYYY-MM.jsonl.
 
 Standard library only, like test.py: it runs under a bare python3.
 """
@@ -77,6 +79,29 @@ MUTANT_FIELDS = (
     "counts",
     "tests",
     "mutants",
+    "result",
+)
+
+
+# A coverage run's line coverage, per crate (test.py coverage), in
+# coverage/YYYY-MM.jsonl: its own schema, held to docs/testing.md's table
+# ("Coverage") as FIELDS is to the run's.
+COVERAGE_SCHEMA = 1
+COVERAGE_FIELDS = (
+    "schema",
+    "kind",
+    "started",
+    "finished",
+    "host",
+    "commit",
+    "backend",
+    "preset",
+    "toolchain",
+    "tier4",
+    "excluded",
+    "lines",
+    "crates",
+    "skipped",
     "result",
 )
 
@@ -425,6 +450,46 @@ def append_mutants(record: dict, repo: Path, worktree: Path) -> tuple[str, Path]
         f"metrics: mutants {record['commit'][:12]} {record['crate']} {record['result']}"
     )
     rel = Path("mutants") / f"{record['started'][:7]}.jsonl"
+    return _append_line(record, rel, message, repo, worktree)
+
+
+def _lines(value: object) -> bool:
+    """A {count, covered} pair of non-negative counts, covered <= count."""
+    return (
+        isinstance(value, dict)
+        and list(value) == ["count", "covered"]
+        and all(isinstance(v, int) and v >= 0 for v in value.values())
+        and value["covered"] <= value["count"]
+    )
+
+
+def append_coverage(record: dict, repo: Path, worktree: Path) -> tuple[str, Path]:
+    """Append one coverage run's table (test.py's `coverage_record`) to
+    coverage/<started's YYYY-MM>.jsonl on `metrics`, as `append` appends a
+    run: its own series, since a coverage run is no run of the suite's
+    cases. `lines` is the sum of `crates`."""
+    if list(record) != list(COVERAGE_FIELDS):
+        raise MetricsError(
+            f"a coverage record has the fields {', '.join(COVERAGE_FIELDS)}"
+        )
+    if record["kind"] != "coverage" or record["schema"] != COVERAGE_SCHEMA:
+        raise MetricsError("not a coverage record of schema 1")
+    if not re.fullmatch(r"[0-9a-f]{40}", record["commit"]):
+        raise MetricsError(f"commit {record['commit']!r} is not a full SHA")
+    if record["result"] not in ("pass", "fail"):
+        raise MetricsError(f"result {record['result']!r} is neither pass nor fail")
+    crates = record["crates"]
+    if not isinstance(crates, dict) or not all(map(_lines, crates.values())):
+        raise MetricsError("each crate's lines are {count, covered}")
+    total = {k: sum(c[k] for c in crates.values()) for k in ("count", "covered")}
+    if record["lines"] != total:
+        raise MetricsError(f"lines {record['lines']} is not the crates' sum {total}")
+    pct = 100.0 * total["covered"] / total["count"] if total["count"] else 0.0
+    message = (
+        f"metrics: coverage {record['commit'][:12]} {record['preset']}"
+        f" {pct:.1f}% {record['result']}"
+    )
+    rel = Path("coverage") / f"{record['started'][:7]}.jsonl"
     return _append_line(record, rel, message, repo, worktree)
 
 

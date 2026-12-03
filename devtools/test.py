@@ -8,6 +8,8 @@
                         [--issue-title TITLE] [--dry-run]
   devtools/test.py weekly [--rev REF] [--preset NAME] [-j N] [--report DIR]
                         [--issue-title TITLE] [--dry-run]
+  devtools/test.py coverage [--preset NAME] [--crate NAME]... [-j N]
+                        [--report DIR]
   devtools/test.py cargo-lint
 
 The gates test the Rust workspace and the Python tooling. The C++ tree is no longer
@@ -64,7 +66,9 @@ nightly: what the timer runs (docs/testing.md "The nightly"). Fetch origin,
   checkout's own test.py there: the whole pytest suite, then the cargo half
   as `pr --only cargo --all` runs it but with the slow cases (no
   FREE_BREAKFAST_FAST_TESTS; tier 4 under the card lock), and a `nightly`
-  record appended to `metrics`. CUDA (--preset default) by design.
+  record appended to `metrics`; then the coverage run (below), its table
+  appended to `metrics` as coverage/YYYY-MM.jsonl. CUDA (--preset default)
+  by design.
   Logged to <report>/nightly-<stamp>-<rev>-<preset>.log under the primary
   checkout. A failed night of origin/main opens a GitHub issue labelled
   `nightly`, or comments on the open one with its title; a green one after
@@ -88,6 +92,20 @@ weekly: what the weekly timer runs (docs/testing.md "Sanitizers"). The
   crate (devtools/mutants.py), each crate's kill matrix appended to
   `metrics` as mutants/YYYY-MM.jsonl. A surviving mutant is measured, not
   failed.
+
+coverage: line coverage (docs/testing.md "Coverage"). `cargo llvm-cov` over
+  tiers 1 to 3, then tier 4 of every crate that links on the preset's card
+  under its lock, the gates' commands instrumented, with
+  FREE_BREAKFAST_FAST_TESTS, built in target/coverage-<backend>; the two
+  runs' profiles merged into one LCOV report, the files
+  devtools/coverage_exclude.toml lists (each with its reason) left out.
+  Prints the per-crate table and every case that did not run, with its
+  reason. Logged to <report>/coverage-<stamp>-<rev>-<preset>.log, the report
+  in <log>.coverage/. Records nothing; the nightly's run is the series.
+  Exit 2 when it cannot run (no cargo-llvm-cov, no cmake).
+    --preset NAME  the card tier 4 runs on (default: default, the CUDA card)
+    --crate NAME   tier 4 over this crate alone (repeatable; by hand, a
+                   partial measure)
 
 cargo-lint: what the commit hook runs for a commit touching the workspace,
   and CI's lint job: `cargo fmt --check`, and `cargo clippy --all-targets
@@ -996,7 +1014,85 @@ def cargo_tier4(
             return proc.returncode
         say(f"{tag}:   tier 4 {name}: ok ({time.monotonic() - start:.0f}s)", log=log)
     record = [CARGO_RECORD_FLAG] if cases is not None else []
-    cmd = cargo_cmd("test", *jflag, *record, *selected, "--", "--test-threads=1")
+    run = tier4_tests(
+        tag,
+        cfg,
+        backend,
+        cargo_cmd("test", *jflag, *record, *selected),
+        cargo_cmd("test", *jflag, *selected),
+        env,
+        log,
+    )
+    lines, ignored_cases, seen = run.lines, run.ignored, run.seen
+    rows, totals = cargo_counts(lines)
+    for row in rows:
+        say(f"{tag}:   {row}", log=log)
+    passed, failed, ignored = totals
+    say(f"{tag}:   {slow_line(fast)}", log=log)
+    say(
+        f"{tag}:   tier 4: {passed} passed, {failed} failed, {ignored} ignored",
+        log=log,
+    )
+    if counts is not None:
+        counts[:] = [c + t for c, t in zip(counts, totals, strict=True)]
+    if cases is not None:
+        cases += cargo_cases(lines)
+    if run.listed:
+        say(f"{tag}: tier 4 FAILED: listing the tier-5 cases", err=True)
+        return run.listed
+    if skips is not None:
+        skips += ignored_cases
+    if ignored_cases:
+        say(f"{tag}: tier 4 skipped {len(ignored_cases)} case(s) ({seen}):", log=log)
+        for s in ignored_cases:
+            say(f"{tag}:   skipped {s}", log=log)
+    else:
+        say(f"{tag}: tier 4 skipped: none", log=log)
+    if run.rc != 0:
+        say(f"{tag}: tier 4 FAILED: cargo test exited {run.rc}", err=True)
+        for line in lines[-25:]:
+            say(f"{tag}:   {line}", err=True)
+        return run.rc
+    say(f"{tag}:   tier 4: ok ({run.seconds:.0f}s)")
+    return 0
+
+
+class Tier4Run(NamedTuple):
+    """What tier4_tests brings back."""
+
+    # The test run's exit status.
+    rc: int
+    # Its output.
+    lines: list[str]
+    # Every case it reported ignored, and every tier-5 case the --skip
+    # filtered out with one device visible, as cargo_skips names them.
+    ignored: list[str]
+    # device_probe's line.
+    seen: str
+    # The listing's exit status when it failed, else 0.
+    listed: int
+    # The test run's wall time.
+    seconds: float
+
+
+def tier4_tests(
+    tag: str,
+    cfg: dict[str, str],
+    backend: str,
+    test: list[str],
+    listing: list[str],
+    env: dict[str, str],
+    log: Path,
+) -> Tier4Run:
+    """Tier 4's test run, the gates' and the coverage run's: `test` (a cargo
+    test command with its crates, no `--` yet) with one test thread on the
+    `backend` card, held whole, device cases included when wwr sees a
+    device there and tier-5 cases skipped by name when it sees one; then,
+    with one, those tier-5 cases named by `listing -- --list` (a second
+    build-free call), since libtest does not name what --skip filtered
+    out. Every line to `log`."""
+    build = Path(env["FB_RUST_BUILD_DIR"])
+    cmd = [*test, "--", "--test-threads=1"]
     with Card(backend, cfg):
         count, seen = device_probe(build)
         say(f"{tag}:   {seen}")
@@ -1017,27 +1113,11 @@ def cargo_tier4(
                 check=False,
             )
             f.write(proc.stdout)
+        seconds = time.monotonic() - start
     lines = proc.stdout.splitlines()
-    rows, totals = cargo_counts(lines)
-    for row in rows:
-        say(f"{tag}:   {row}", log=log)
-    passed, failed, ignored = totals
-    say(f"{tag}:   {slow_line(fast)}", log=log)
-    say(
-        f"{tag}:   tier 4: {passed} passed, {failed} failed, {ignored} ignored",
-        log=log,
-    )
-    if counts is not None:
-        counts[:] = [c + t for c, t in zip(counts, totals, strict=True)]
-    if cases is not None:
-        cases += cargo_cases(lines)
-    ignored_cases = cargo_skips(lines)
+    ignored = cargo_skips(lines)
     if count == 1:
-        # The tier-5 cases the --skip filtered out, which libtest does not
-        # name: listed by a second, build-free call.
-        listing = cargo_cmd(
-            "test", *jflag, *selected, "--", "--list", "--ignored", TIER5_PREFIX
-        )
+        listing = [*listing, "--", "--list", "--ignored", TIER5_PREFIX]
         with log.open("a") as f:
             f.write(f"--- tier 4: {' '.join(listing)} ---\n")
             listed = subprocess.run(
@@ -1051,26 +1131,13 @@ def cargo_tier4(
             )
             f.write(listed.stdout)
         if listed.returncode != 0:
-            say(f"{tag}: tier 4 FAILED: listing the tier-5 cases", err=True)
-            return listed.returncode
-        ignored_cases += cargo_listed(
+            return Tier4Run(
+                proc.returncode, lines, ignored, seen, listed.returncode, seconds
+            )
+        ignored += cargo_listed(
             listed.stdout.splitlines(), f"{TIER5_REASON}, one visible"
         )
-    if skips is not None:
-        skips += ignored_cases
-    if ignored_cases:
-        say(f"{tag}: tier 4 skipped {len(ignored_cases)} case(s) ({seen}):", log=log)
-        for s in ignored_cases:
-            say(f"{tag}:   skipped {s}", log=log)
-    else:
-        say(f"{tag}: tier 4 skipped: none", log=log)
-    if proc.returncode != 0:
-        say(f"{tag}: tier 4 FAILED: cargo test exited {proc.returncode}", err=True)
-        for line in lines[-25:]:
-            say(f"{tag}:   {line}", err=True)
-        return proc.returncode
-    say(f"{tag}:   tier 4: ok ({time.monotonic() - start:.0f}s)")
-    return 0
+    return Tier4Run(proc.returncode, lines, ignored, seen, 0, seconds)
 
 
 def build_library(tag: str, backend: str, jobs: str, log: Path) -> int:
@@ -1702,13 +1769,17 @@ def nightly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         " link-free crates, cargo doc), then tier 4 of every crate (clippy,"
         f" rustdoc, then the tests under the {backend} card lock); slow cases"
         " included",
-        "3. the metrics record, the night's issue",
+        "3. coverage: cargo llvm-cov over tiers 1 to 3 and every crate's tier 4"
+        f" under the {backend} card lock, fast cases, merged; the per-crate"
+        " table appended to metrics (coverage/YYYY-MM.jsonl)",
+        "4. the metrics record, the night's issue",
     ]
 
 
 def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     """The inner half, in the nightly checkout: pytest, then the cargo half
-    (its tier 4 under the card), then the record and the issue (#986)."""
+    (its tier 4 under the card), the coverage run (nightly_coverage), then
+    the record and the issue (#986)."""
     tag = "nightly"
     failed: list[str] = []
     preset = args.preset or "default"
@@ -1741,6 +1812,10 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         failed.append(f"pytest (rc={prc})")
     if cargo.rc:
         failed.append(f"cargo half (rc={cargo.rc})")
+    cov_rc, cov_field = nightly_coverage(tag, cfg, preset, jobs, log, cargo.rc)
+    rc = rc or cov_rc
+    if cov_rc:
+        failed.append(f"coverage (rc={cov_rc})")
 
     # 2. The record, pass or fail.
     verdict = "PASS" if rc == 0 else f"FAIL(rc={rc})"
@@ -1749,7 +1824,7 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         f"test.py nightly {verdict}  rev={rev}  preset={preset}  mode=nightly"
         f"  stamp={stamp}{run_fields(args)}"
     )
-    summary += cargo_summary(cargo, tag, log)
+    summary += cargo_summary(cargo, tag, log) + cov_field
     try:
         gpu, tools = metrics.probe(REPO_ROOT / f"build-{backend}", backend)
         record = metrics.make_record(
@@ -1812,6 +1887,46 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     with (report / "summary.log").open("a") as f:
         f.write(summary + "\n")
     return rc
+
+
+def nightly_coverage(
+    tag: str, cfg: dict[str, str], preset: str, jobs: str, log: Path, cargo_rc: int
+) -> tuple[int, str]:
+    """The night's coverage run (coverage_run, every crate), once the cargo
+    half has passed, and its `coverage` record appended to `metrics`. Its
+    status (a failed run, or a record not written, fails the night) and its
+    summary-line fields: `coverage=NN.N%` and the record's
+    `coverage-metrics=` commit."""
+    if cargo_rc:
+        say(f"{tag}: coverage not run -- the cargo half failed", log=log)
+        return 0, "  coverage=none"
+    started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    run = coverage_run(tag, cfg, preset, None, jobs, log)
+    field = coverage_summary(run)
+    if not run.crates:
+        return run.rc or 1, field
+    metrics = load_metrics()
+    try:
+        record = coverage_record(
+            run,
+            cfg=cfg,
+            backend=backend_of_preset(preset, cfg),
+            preset=preset,
+            started=started,
+            finished=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        )
+        root = Path(cfg["PRIMARY_ROOT"] or REPO_ROOT)
+        sha, where = metrics.append_coverage(
+            record, REPO_ROOT, root / cfg["METRICS_WORKTREE"]
+        )
+    except (metrics.MetricsError, NightlyError, OSError, ValueError) as e:
+        say(f"{tag}: coverage: FAILED to record: {e}", err=True, log=log)
+        return run.rc or 1, field + "  coverage-metrics=FAILED"
+    say(
+        f"{tag}: coverage: {len(record['crates'])} crate(s) -> {where} @ {sha[:12]}",
+        log=log,
+    )
+    return run.rc, field + f"  coverage-metrics={sha[:12]}"
 
 
 def nightly_issue_body(
@@ -2292,6 +2407,378 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     return rc
 
 
+# --- coverage --------------------------------------------------------------
+
+# The coverage run (docs/testing.md, "Coverage"): line coverage from
+# cargo-llvm-cov, merged over tiers 1 to 3 and tier 4, per crate. Its
+# exclusions are one list, each with its reason.
+COVERAGE_EXCLUDE = REPO_ROOT / "devtools" / "coverage_exclude.toml"
+# What cargo llvm-cov passes before a test command's crates: no report per
+# run (the two runs' profiles are merged by one `report`), and every test
+# binary run to its end, so one failing case does not leave the rest of
+# the crates unmeasured.
+COVERAGE_TEST = ("llvm-cov", "test", "--locked", "--no-report", "--no-fail-fast")
+LCOV_FILE = re.compile(r"^SF:(.*)$")
+LCOV_LINES = re.compile(r"^L([FH]):(\d+)$")
+
+
+def coverage_target(backend: str) -> Path:
+    """The instrumented builds' own target directory, so an instrumented
+    artifact never lands in the gates' (target/link-free, target/<backend>)
+    and no gate rebuilds after a coverage run."""
+    return REPO_ROOT / "target" / f"coverage-{backend}"
+
+
+def coverage_excludes(path: Path = COVERAGE_EXCLUDE) -> list[dict[str, str]]:
+    """The exclusions file's entries, each a `pattern` and its `reason`.
+    Raises ValueError on an entry without either, or a pattern Python
+    cannot compile."""
+    try:
+        doc = tomllib.loads(path.read_text())
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        raise ValueError(f"{path}: {e}") from e
+    entries = doc.get("exclude", [])
+    if not entries or set(doc) != {"exclude"}:
+        raise ValueError(f"{path}: one [[exclude]] list, and nothing else")
+    for e in entries:
+        if set(e) != {"pattern", "reason"} or not all(
+            isinstance(v, str) and v.strip() for v in e.values()
+        ):
+            raise ValueError(f"{path}: {e!r} is not a pattern with its reason")
+        try:
+            re.compile(e["pattern"])
+        except re.error as err:
+            raise ValueError(f"{path}: {e['pattern']!r}: {err}") from err
+    return entries
+
+
+def coverage_regex(root: Path, patterns: list[str]) -> str:
+    """The exclusions as one --ignore-filename-regex: llvm-cov matches a
+    file's absolute path, so each repo-relative pattern is anchored at
+    `root`. The root is escaped by hand, character by character, as POSIX
+    extended syntax reads it (Python's re.escape writes escapes ERE leaves
+    undefined)."""
+    special = set(".[]()*+?{}|^$\\")
+    anchored = "".join(f"\\{c}" if c in special else c for c in str(root))
+    return f"^{anchored}/({'|'.join(patterns)})"
+
+
+def lcov_files(text: str) -> dict[str, tuple[int, int]]:
+    """An LCOV report's (lines found, lines hit) per source file."""
+    files: dict[str, tuple[int, int]] = {}
+    name = None
+    found = hit = 0
+    for line in text.splitlines():
+        if m := LCOV_FILE.match(line):
+            name, found, hit = m.group(1), 0, 0
+        elif (m := LCOV_LINES.match(line)) and name is not None:
+            if m.group(1) == "F":
+                found = int(m.group(2))
+            else:
+                hit = int(m.group(2))
+        elif line == "end_of_record" and name is not None:
+            old = files.get(name, (0, 0))
+            files[name] = (old[0] + found, old[1] + hit)
+            name = None
+    return files
+
+
+def coverage_table(
+    files: dict[str, tuple[int, int]],
+    root: Path,
+    members: dict[str, str],
+    patterns: list[str],
+) -> tuple[dict[str, dict[str, int]], list[str]]:
+    """The per-crate table: each member (`members`, its directory relative
+    to `root` with a trailing slash, to its name) with the lines found and
+    hit in the files it holds, the exclusions (`patterns`, from the path's
+    start) left out. Every member is a row, a crate no test binary compiled
+    with none. Also, sorted, every file no member holds that the exclusions
+    do not cover, which the table cannot place."""
+    leave = re.compile("|".join(f"(?:{p})" for p in patterns)) if patterns else None
+    crates = {name: {"count": 0, "covered": 0} for name in sorted(members.values())}
+    stray = []
+    for path, (found, hit) in sorted(files.items()):
+        try:
+            rel = Path(path).resolve().relative_to(root.resolve()).as_posix()
+        except ValueError:
+            stray.append(path)
+            continue
+        if leave is not None and leave.match(rel):
+            continue
+        owner = max((d for d in members if rel.startswith(d)), key=len, default=None)
+        if owner is None:
+            stray.append(rel)
+            continue
+        row = crates[members[owner]]
+        row["count"] += found
+        row["covered"] += hit
+    return crates, stray
+
+
+def percent(row: dict[str, int]) -> str:
+    """A row's line coverage, one decimal; `-` with no line to cover."""
+    return f"{100.0 * row['covered'] / row['count']:.1f}%" if row["count"] else "-"
+
+
+def coverage_rows(crates: dict[str, dict[str, int]]) -> list[str]:
+    """The table as printed: a row per crate, then the total."""
+    total = {k: sum(c[k] for c in crates.values()) for k in ("count", "covered")}
+    width = max([len(n) for n in crates] + [len("total")])
+    rows = [
+        f"{name:<{width}}  {row['covered']:>7}/{row['count']:<7} {percent(row):>6}"
+        for name, row in crates.items()
+    ]
+    rows.append(
+        f"{'total':<{width}}  {total['covered']:>7}/{total['count']:<7}"
+        f" {percent(total):>6}"
+    )
+    return rows
+
+
+def members_dirs() -> dict[str, str]:
+    """Each workspace member's directory, repo-relative with a trailing
+    slash, to its package name, from `cargo metadata`."""
+    meta = json.loads(cargo_query("metadata", "--format-version", "1", "--no-deps"))
+    root = Path(meta["workspace_root"])
+    ids = set(meta["workspace_members"])
+    return {
+        f"{Path(p['manifest_path']).parent.relative_to(root).as_posix()}/": p["name"]
+        for p in meta["packages"]
+        if p["id"] in ids
+    }
+
+
+def tool_version(cmd: list[str]) -> str | None:
+    """A tool's `--version` line, or None."""
+    try:
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=60, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return proc.stdout.strip() or None if proc.returncode == 0 else None
+
+
+class CoverageRun(NamedTuple):
+    """What a coverage run brings back for the summary and the record."""
+
+    # 0; 1 when a test failed or no report was written; 2 when it could
+    # not run at all.
+    rc: int
+    # The crates tier 4 ran over.
+    tier4: list[str]
+    # Per crate, {count, covered}; empty when no report was written.
+    crates: dict[str, dict[str, int]]
+    # Every case that did not run, either tier, with its reason.
+    skipped: list[str]
+    # The merged report, or None.
+    report: Path | None
+
+
+def coverage_run(
+    tag: str,
+    cfg: dict[str, str],
+    preset: str,
+    only: list[str] | None,
+    jobs: str,
+    log: Path,
+) -> CoverageRun:
+    """The coverage run (docs/testing.md, "Coverage"): `cargo llvm-cov`
+    over tiers 1 to 3 (the link-free crates) and then tier 4 (every crate
+    that links, or `only`'s, on `preset`'s card under its lock), the gates'
+    commands instrumented, in debug, with FREE_BREAKFAST_FAST_TESTS as the
+    gates set it, built in coverage_target; the two runs' profiles merged
+    by one `cargo llvm-cov report` into one LCOV report beside `log`
+    (`<log>.coverage/coverage.lcov`), the exclusions file's patterns left
+    out; then the per-crate table and every case that did not run, with its
+    reason, printed. A failing test still yields the report, and fails the
+    run."""
+    fail = CoverageRun(2, [], {}, [], None)
+    backend = backend_of_preset(preset, cfg)
+    if shutil.which("cargo-llvm-cov") is None:
+        say(f"{tag}: cargo-llvm-cov not found -- it lives in the container", err=True)
+        return fail
+    if why := toolchain_unavailable():
+        say(f"{tag}: {why} -- tier 4 cannot be built", err=True)
+        return fail
+    try:
+        excludes = coverage_excludes()
+        free = link_free_crates()
+        members = members_dirs()
+        linking = sorted(set(members.values()) - set(free))
+    except (CargoError, ValueError, KeyError) as e:
+        say(f"{tag}: coverage: {e}", err=True)
+        return fail
+    if only:
+        if unknown := sorted(set(only) - set(linking)):
+            say(f"{tag}: coverage: no crate that links is named {unknown}", err=True)
+            return fail
+        linking = sorted(only)
+    patterns = [e["pattern"] for e in excludes]
+    build = REPO_ROOT / f"build-{backend}"
+    env = dict(
+        fast_env(),
+        CARGO_TARGET_DIR=str(coverage_target(backend)),
+        FB_RUST_BUILD_DIR=str(build),
+    )
+    jflag = ["-j", jobs] if jobs else []
+    out = log.with_suffix(".coverage")
+    out.mkdir(parents=True, exist_ok=True)
+    say(
+        f"{tag}: coverage on the {backend} card: tiers 1 to 3 over"
+        f" {len(free)} crate(s), tier 4 over {len(linking)}, in"
+        f" {coverage_target(backend)}, log -> {log}"
+    )
+    say(f"{tag}:   tier 4: {' '.join(linking)}", log=log)
+    say(f"{tag}:   {slow_line(True)}", log=log)
+    # The last run's profiles go, and the workspace's instrumented
+    # artifacts with them; the dependencies' stay built.
+    rc, _ = run_captured(["cargo", "llvm-cov", "clean", "--workspace"], env, log)
+    if rc:
+        say(f"{tag}: coverage: cargo llvm-cov clean exited {rc}", err=True, log=log)
+        return fail._replace(rc=1)
+    if rc := build_library(tag, backend, jobs, log):
+        return fail._replace(rc=1)
+    test = ["cargo", *COVERAGE_TEST, *jflag]
+    start = time.monotonic()
+    rc13, lines = run_captured([*test, *(a for c in free for a in ("-p", c))], env, log)
+    rows, totals = cargo_counts(lines)
+    for row in rows:
+        say(f"{tag}:   {row}", log=log)
+    say(
+        f"{tag}:   tiers 1 to 3: {totals[0]} passed, {totals[1]} failed,"
+        f" {totals[2]} ignored ({time.monotonic() - start:.0f}s)",
+        log=log,
+    )
+    skipped = [f"tiers 1-3 {s}" for s in cargo_skips(lines)]
+    selected = [a for c in linking for a in ("-p", c)]
+    run = tier4_tests(
+        tag, cfg, backend, [*test, *selected], [*test, *selected], env, log
+    )
+    rows, totals = cargo_counts(run.lines)
+    for row in rows:
+        say(f"{tag}:   {row}", log=log)
+    say(
+        f"{tag}:   tier 4: {totals[0]} passed, {totals[1]} failed,"
+        f" {totals[2]} ignored ({run.seconds:.0f}s)",
+        log=log,
+    )
+    skipped += [f"tier 4 {s}" for s in run.ignored]
+    say(
+        f"{tag}: coverage skipped {len(skipped)} case(s) ({run.seen}):"
+        if skipped
+        else f"{tag}: coverage skipped: none",
+        log=log,
+    )
+    for s in skipped:
+        say(f"{tag}:   skipped {s}", log=log)
+    rc = 1 if (rc13 or run.rc or run.listed) else 0
+    if rc:
+        say(
+            f"{tag}: coverage: a test run failed (tiers 1-3 exited {rc13},"
+            f" tier 4 {run.rc}); the report is still written",
+            err=True,
+            log=log,
+        )
+    lcov = out / "coverage.lcov"
+    report = [
+        *("cargo", "llvm-cov", "report", "--lcov", "--output-path", str(lcov)),
+        *("--ignore-filename-regex", coverage_regex(REPO_ROOT, patterns)),
+    ]
+    rrc, _ = run_captured(report, env, log)
+    if rrc or not lcov.is_file():
+        say(f"{tag}: coverage: cargo llvm-cov report exited {rrc}", err=True, log=log)
+        return CoverageRun(1, linking, {}, skipped, None)
+    crates, stray = coverage_table(
+        lcov_files(lcov.read_text()), REPO_ROOT, members, patterns
+    )
+    for path in stray:
+        say(f"{tag}: coverage: {path} is in no member, and not excluded", log=log)
+    say(f"{tag}: line coverage, merged over tiers 1 to 4 -> {lcov}", log=log)
+    table = coverage_rows(crates)
+    for row in table:
+        say(f"{tag}:   {row}", log=log)
+    (out / "table.txt").write_text("\n".join(table) + "\n")
+    return CoverageRun(rc, linking, crates, skipped, lcov)
+
+
+def coverage_record(
+    run: CoverageRun,
+    *,
+    cfg: dict[str, str],
+    backend: str,
+    preset: str,
+    started: str,
+    finished: str,
+) -> dict:
+    """The run's `coverage` record (metrics.py's COVERAGE_FIELDS)."""
+    metrics = load_metrics()
+    return {
+        "schema": metrics.COVERAGE_SCHEMA,
+        "kind": "coverage",
+        "started": started,
+        "finished": finished,
+        "host": metrics.host_name(cfg["METRICS_HOST"]),
+        "commit": _git(REPO_ROOT, "rev-parse", "HEAD"),
+        "backend": backend,
+        "preset": preset,
+        "toolchain": {
+            "rustc": tool_version(["rustc", "--version"]),
+            "cargo-llvm-cov": tool_version(["cargo", "llvm-cov", "--version"]),
+        },
+        "tier4": run.tier4,
+        "excluded": [e["pattern"] for e in coverage_excludes()],
+        "lines": {
+            k: sum(c[k] for c in run.crates.values()) for k in ("count", "covered")
+        },
+        "crates": run.crates,
+        "skipped": run.skipped,
+        "result": "pass" if run.rc == 0 else "fail",
+    }
+
+
+def coverage_summary(run: CoverageRun) -> str:
+    """The run's summary-line field, `coverage=NN.N%` over every crate, or
+    `coverage=none` with no report."""
+    if not run.crates:
+        return "  coverage=none"
+    total = {k: sum(c[k] for c in run.crates.values()) for k in ("count", "covered")}
+    return f"  coverage={percent(total)}"
+
+
+def cmd_coverage(args: argparse.Namespace, cfg: dict[str, str]) -> int:
+    """`test.py coverage` by hand: the run, logged to
+    <report>/coverage-<stamp>-<rev>-<preset>.log with its report beside it,
+    and its result line appended to <report>/summary.log. Records nothing:
+    the nightly's run is the series."""
+    tag = "coverage"
+    preset = args.preset or "default"
+    if preset == "auto":
+        preset = auto_preset()
+    jobs = args.jobs or cfg["BUILD_JOBS"]
+    report = report_dir_of(args.report or cfg["SLOW_TIER_REPORTS"])
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    rev, diff_hash = tree_rev()
+    log = report / f"coverage-{stamp}-{rev}-{preset}.log"
+    say(f"{tag}: {REPO_ROOT} @ {rev}  preset={preset} -> {log}")
+    tree_rev_header(tag, log)
+    run = coverage_run(tag, cfg, preset, args.crate, jobs, log)
+    verdict = "PASS" if run.rc == 0 else f"FAIL(rc={run.rc})"
+    summary = (
+        f"test.py coverage {verdict}  rev={rev}  preset={preset}  stamp={stamp}"
+        f"{coverage_summary(run)}  skipped={len(run.skipped)}"
+    )
+    if args.crate:
+        summary += f"  tier4={','.join(sorted(args.crate))}"
+    if diff_hash:
+        summary += f"  diff={diff_hash}"
+    say(summary, log=log)
+    with (report / "summary.log").open("a") as f:
+        f.write(summary + "\n")
+    return run.rc
+
+
 # --- arguments -------------------------------------------------------------
 
 
@@ -2304,7 +2791,9 @@ def parse(argv: list[str]) -> argparse.Namespace:
         epilog="More in devtools/test.py's docstring and docs/testing.md.",
     )
     gates = parser.add_subparsers(
-        dest="gate", required=True, metavar="{push,pr,nightly,weekly,cargo-lint}"
+        dest="gate",
+        required=True,
+        metavar="{push,pr,nightly,weekly,coverage,cargo-lint}",
     )
     push = gates.add_parser("push", help="what the pre-push hook runs")
     pr = gates.add_parser("pr", help="the gate before opening a PR")
@@ -2312,6 +2801,9 @@ def parse(argv: list[str]) -> argparse.Namespace:
     weekly = gates.add_parser(
         "weekly",
         help="what the weekly timer runs: memcheck over tier 4, the mutant round",
+    )
+    coverage = gates.add_parser(
+        "coverage", help="line coverage over tiers 1 to 4, per crate"
     )
     gates.add_parser(
         "cargo-lint", help="cargo fmt --check and clippy (the commit hook's, CI's)"
@@ -2322,12 +2814,18 @@ def parse(argv: list[str]) -> argparse.Namespace:
             help="the card tier 4 runs on: hip, or default for CUDA"
             " (default: CMAKE_PRESET)",
         )
-    for p in (nightly, weekly):
+    for p in (nightly, weekly, coverage):
         p.add_argument(
             "--preset", help="the card tier 4 runs on (default: default, the CUDA card)"
         )
-    for p in (push, pr, nightly, weekly):
+    for p in (push, pr, nightly, weekly, coverage):
         p.add_argument("-j", "--jobs", help="compile jobs (default: BUILD_JOBS)")
+    coverage.add_argument(
+        "--crate",
+        action="append",
+        help="tier 4 over this crate that links alone (repeatable)",
+    )
+    coverage.add_argument("--report", help="log directory (default: SLOW_TIER_REPORTS)")
     push.add_argument(
         "--dry-run",
         action="store_true",
@@ -2394,6 +2892,8 @@ def main(argv: list[str]) -> int:
         if args.in_checkout:
             return weekly_run(args, cfg)
         return cmd_nightly(args, cfg)
+    if args.gate == "coverage":
+        return cmd_coverage(args, cfg)
     if args.gate == "push":
         rc = cmd_push(args, cfg)
     else:
