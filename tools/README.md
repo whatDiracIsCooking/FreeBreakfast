@@ -71,6 +71,12 @@ emit/record_bound_golden.py
                   ao.k.record_bounds for every ordered shell pair of the
                   exchange goldens' bases. Needs numpy (FelizJueves's
                   reference Boys).
+emit/one_center_reference.py
+                  Write stamps/tests/data/one_center_integrals.json: PySCF's
+                  int2e, int3c2e and int2c2e over one center (C cc-pVTZ, Fe
+                  cc-pVDZ, an even-tempered aux set through l = 10), sampled
+                  per shell block, the reference fb_stamps' one_center is
+                  tested against. Needs PySCF.
 emit/sad_reference.py
                   Write stamps/tests/data/atomic_scf.json: PySCF's
                   spherically averaged atomic RHF densities, the reference

@@ -46,3 +46,36 @@ Regenerate, from the repo root, with:
 ```sh
 uv run --group tools python -m tools.emit.accd_reference
 ```
+
+## `one_center_integrals.json`
+
+PySCF's `int2e`, `int3c2e` (`df.incore.aux_e2`) and `int2c2e` for C in
+cc-pVTZ and Fe in cc-pVDZ (each element's shells read from this tree's
+`data/basis/` documents, one shell per coefficient column, in order) with an
+even-tempered aux set, exponents 0.25, 1 and 4 at every l from 0 to 10, all on
+one center, over PySCF's unit-normalised spherical functions. Written by
+`tools/emit/one_center_reference.py`; `fb_stamps`' `one_center` is tested
+against it.
+
+The tensors are **sampled**, not written whole (Fe's `int3c2e` alone is
+43² × 363 doubles, the file would be tens of MB): one record per canonical
+shell block, which keeps every block's norm, so every element enters the
+comparison through it.
+
+| Key | Meaning |
+|---|---|
+| `provenance` | PySCF and numpy versions, the command that wrote it |
+| `aux` | `max_l` and `exponents` of the aux set, one single-primitive shell per (l, exponent), l-major |
+| `cases` | One per (basis, element): `basis`, `z`, `shells` (each `[l, exponents]`, for the test to check its own shells against) and the three kinds |
+| `four_center` | `[a, b, c, d, norm, at, value]` per shell quartet with `a >= b`, `c >= d`, pair `ab >= cd`: the block's Frobenius norm, and its element of largest magnitude, `at` its place in the block with the first index fastest |
+| `three_center` | `[a, b, P, norm, at, value]` per `a >= b` and aux shell `P` |
+| `two_center` | `[P, Q, norm, at, value]` per `P >= Q` |
+
+PySCF's `int2c2e` is itself off the closed form past h (2e-12 at l = 6,
+3e-10 at l = 10), so the test compares the two-center records through h and
+holds every l to the closed form instead. Regenerate, from the repo root,
+with:
+
+```sh
+OMP_NUM_THREADS=32 uv run --group tools python -m tools.emit.one_center_reference
+```

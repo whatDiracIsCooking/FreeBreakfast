@@ -28,10 +28,13 @@
 //! **One center, so no Boys function.** Every integral of the atomic SCF has
 //! all four centers at the nucleus: the Hermite expansion reduces to its
 //! same-center recurrence, and the Boys function is only ever needed at 0,
-//! `F_n(0) = 1/(2n+1)`. S, T, V and `(ij|kl)` are closed form, computed over
-//! the Cartesian components and carried to the spherical layout with
-//! [`fb_basis::spherical_transform_matrix`]. `(ij|kl)` evaluates only the
-//! canonical shell quartets and writes each to its eight permutations. The
+//! `F_n(0) = 1/(2n+1)`. S, T and V are closed form, computed over the
+//! Cartesian components and carried to the spherical layout with
+//! [`fb_basis::spherical_transform_matrix`]. `(ij|kl)` is `one_center`'s,
+//! over the spherical functions directly: real Gaunt coefficients times
+//! closed-form radial integrals, each pair of primitive products once,
+//! then contracted; each canonical block is written to its eight
+//! permutations. The
 //! whole n⁴ tensor is held, so an atom past 96 Cartesian AOs (≈680 MB) is
 //! refused as [`ErrorKind::Unsupported`](fb_core::error_handling::ErrorKind).
 //!
@@ -84,7 +87,7 @@
 //! | `:aufbau`: `SubshellFill`, `kAufbauOrder`, `subshell_occupation` | `aufbau`'s `SubshellFill`, `AUFBAU_ORDER`, `subshell_occupation` |
 //! | `:hermite`: `one_center_hermite`, `one_center_hermite_coulomb` | `atomic_scf::hermite`'s functions of those names |
 //! | `:one_electron`: `one_center_pair_loop`, `one_center_overlap_1d`, `one_center_overlap`, `one_center_kinetic`, `one_center_nuclear` | `atomic_scf::one_electron`'s functions of those names; the loop takes a closure for the template's functor |
-//! | `:eri`: `one_center_eri` | `atomic_scf::eri::one_center_eri` |
+//! | `:eri`: `one_center_eri` | `one_center::four_center`, over the spherical functions directly (angular times radial, each primitive pair once), with `three_center` and `two_center` beside it |
 //! | `:integrals`: `kMaxAtomicAoCart`, `rotate_transform`, `to_spherical`, `AtomicIntegrals`, `atomic_integrals` | `atomic_scf::integrals`'s `MAX_ATOMIC_AO_CART` and the items of those names |
 //! | `:gemm`: `gemm_tn`, `gemm_nn` | `atomic_scf::gemm`'s functions of those names |
 //! | `:eigen`: `SymmetricEigen`, `jacobi_eigen` | `atomic_scf::eigen`'s items of those names |
@@ -104,6 +107,7 @@
 pub mod accd;
 mod atomic_scf;
 mod aufbau;
+mod one_center;
 
 use contracts::debug_requires;
 use fb_basis::molecule::atom::Atom;
