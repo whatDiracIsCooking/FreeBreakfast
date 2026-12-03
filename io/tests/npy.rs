@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use fb_core::error_handling::ErrorKind;
 use fb_io::npy::{
-    NpyArray, element_count, npy_to_bytes, parse_npy, read_npy, read_npy_c_into, read_npy_into,
-    read_npy_lower_into, read_npy_shape, write_npy, write_npy_c,
+    NpyArray, element_count, npy_header, npy_to_bytes, parse_npy, read_npy, read_npy_c_into,
+    read_npy_into, read_npy_lower_into, read_npy_shape, write_npy, write_npy_c,
 };
 
 /// Hand-assemble a `.npy` document: any version, any header dict, any
@@ -139,6 +139,27 @@ fn header_is_sixty_four_byte_aligned_for_high_rank() {
     assert!(data_offset > 128);
     assert_eq!(data_offset % 64, 0);
     assert_eq!(bytes[data_offset - 1], b'\n');
+}
+
+/// Catches a streaming writer's file that is not the whole-array writer's:
+/// `npy_header(shape)` is exactly `npy_to_bytes`' bytes before the payload,
+/// at every rank and at the layout's switch between rank 1 and 2.
+#[test]
+fn the_streamed_header_is_the_whole_files_prefix() {
+    for shape in [vec![], vec![3], vec![2, 3], vec![1; 40]] {
+        let array = NpyArray {
+            data: vec![0.5; shape.iter().product()],
+            shape,
+        };
+        let bytes = npy_to_bytes(&array).unwrap();
+        let header = npy_header(&array.shape).unwrap();
+        assert_eq!(
+            header[..],
+            bytes[..bytes.len() - 8 * array.data.len()],
+            "{:?}",
+            array.shape
+        );
+    }
 }
 
 /// `IoNpy.ShapeDataMismatchIsInvalidConfig`.

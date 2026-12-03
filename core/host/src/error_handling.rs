@@ -269,6 +269,21 @@ mod tests {
         assert_eq!(propagate(3), Ok(6));
     }
 
+    /// Catches a context entry lost, or printed in the wrong order or
+    /// form: `with_context` pushes outermost last, and the message prints
+    /// each entry after it in brackets, innermost first.
+    #[test]
+    fn context_prints_innermost_first_in_brackets() {
+        let error = Error::gpu("launch failed")
+            .with_context("k@stream0")
+            .with_context("scf iteration 3");
+        assert_eq!(error.context, ["k@stream0", "scf iteration 3"]);
+        assert_eq!(
+            error.to_string(),
+            "launch failed [k@stream0] [scf iteration 3]"
+        );
+    }
+
     #[test]
     fn check_or_abort_unwraps_success() {
         assert_eq!(check_or_abort(Ok::<_, Error>(7)), 7);

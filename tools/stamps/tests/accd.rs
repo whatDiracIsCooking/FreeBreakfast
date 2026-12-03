@@ -135,8 +135,9 @@ fn cc_pvdz_is_the_committed_set() {
     eprintln!("largest Coulomb-norm difference: {worst:e}");
 }
 
-/// `--max-l` caps every element and is recorded; the cap's log line names
-/// each element it binds on, and only when no `--max-l` overrides it.
+/// `--max-l` caps every element and is recorded, as are both thresholds
+/// when given; the cap's log line names each element it binds on, and only
+/// when no `--max-l` overrides it.
 #[test]
 fn max_l_is_recorded_and_the_cap_is_logged() {
     let dir = workdir("accd_max_l");
@@ -146,6 +147,10 @@ fn max_l_is_recorded_and_the_cap_is_logged() {
         "t",
         "--max-l",
         "1",
+        "--primitive-candidate-threshold",
+        "1e-5",
+        "--contraction-threshold",
+        "1e-4",
         "-o",
         written.to_str().unwrap(),
     ]);
@@ -155,7 +160,7 @@ fn max_l_is_recorded_and_the_cap_is_logged() {
         document["revision_description"]
             .as_str()
             .unwrap()
-            .ends_with("(primitive candidate threshold 1e-6, contraction threshold 1e-6, max l 1)"),
+            .ends_with("(primitive candidate threshold 1e-5, contraction threshold 1e-4, max l 1)"),
         "{}",
         document["revision_description"]
     );

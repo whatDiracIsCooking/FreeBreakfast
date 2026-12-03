@@ -142,6 +142,33 @@ fn all_regenerates_every_document_and_nothing_else() {
     expect_committed_sto3g(&data.join("sad/STO-3G"));
 }
 
+/// Catches `--all` reading a set it cannot name as no set, or panicking on
+/// it: no `<data>/basis/` and a document that is not JSON are `Io`, and a
+/// document with no BSE `name` string is `InvalidConfig`, each naming the
+/// path, and nothing is written.
+#[test]
+fn all_refuses_a_basis_directory_it_cannot_read() {
+    let data = workdir("all_refused");
+    let out = stamps(&[data.to_str().unwrap(), "--all"]);
+    expect_refused(&out, ErrorKind::Io, &["cannot list", "basis"]);
+
+    let basis = data.join("basis");
+    std::fs::create_dir_all(&basis).unwrap();
+    std::fs::write(basis.join("broken.json"), b"{").unwrap();
+    let out = stamps(&[data.to_str().unwrap(), "--all"]);
+    expect_refused(&out, ErrorKind::Io, &["broken.json"]);
+
+    std::fs::remove_file(basis.join("broken.json")).unwrap();
+    std::fs::write(basis.join("unnamed.json"), br#"{"name": 7}"#).unwrap();
+    let out = stamps(&[data.to_str().unwrap(), "--all"]);
+    expect_refused(
+        &out,
+        ErrorKind::InvalidConfig,
+        &["unnamed.json", "no BSE 'name' string"],
+    );
+    assert!(!data.join("sad").exists(), "nothing written");
+}
+
 /// A name that is neither compiled in nor a file: `resolve_basis`'s `Io`
 /// error, before anything is written.
 #[test]
