@@ -12,6 +12,10 @@ build directory: a `compile_commands.json` whose "compiles" are shell
 commands that succeed, fail or overrun, and stub `ninja` and `cmake` first
 on PATH, the ninja one listing the objects, the cmake one recording that it
 was called, which it never may be: a build directory is taken as configured.
+
+A pattern selects by source path as well as by object path (#2363): an
+object sits under `CMakeFiles/<target>.dir/`, so the source path a user types
+matched nothing before.
 """
 
 from __future__ import annotations
@@ -83,15 +87,24 @@ def test_empty_results_cannot_run(tmp_path: Path) -> None:
     assert "no results" in proc.stderr
 
 
-def fake_build(tmp_path: Path, compiles: dict[str, str]) -> Path:
+def fake_build(
+    tmp_path: Path, compiles: dict[str, str], sources: dict[str, str] | None = None
+) -> Path:
     """A configured build directory under `tmp_path/build` whose objects are
     `compiles`' keys, each "compiled" by its value, and stub `ninja` and
-    `cmake` in `tmp_path/bin`."""
+    `cmake` in `tmp_path/bin`. An object's source file is its `sources`
+    entry, or `<object>.cu` in the build directory."""
     build = tmp_path / "build"
     build.mkdir()
     (build / "build.ninja").write_text("# fake\n")
+    sources = sources or {}
     entries = [
-        {"directory": str(build), "command": cmd, "file": f"{obj}.cu", "output": obj}
+        {
+            "directory": str(build),
+            "command": cmd,
+            "file": sources.get(obj, f"{obj}.cu"),
+            "output": obj,
+        }
         for obj, cmd in compiles.items()
     ]
     (build / "compile_commands.json").write_text(json.dumps(entries))
@@ -186,3 +199,39 @@ def test_a_flag_without_its_value_cannot_run(tmp_path: Path) -> None:
         proc = watchdog(tmp_path, flag)
         assert proc.returncode == 2, flag
         assert f"{flag} needs a value" in proc.stderr, flag
+
+
+def test_a_source_path_selects_its_object(tmp_path: Path) -> None:
+    root = _SCRIPT.parents[1]
+    obj = "integrals/kernels/CMakeFiles/k.dir/eri/conventional/kernels/seri_0000.cu.o"
+    other = "integrals/kernels/CMakeFiles/k.dir/eri/conventional/kernels/seri_0001.cu.o"
+    src = root / "integrals/kernels/eri/conventional/kernels/seri_0000.cu"
+    fake_build(
+        tmp_path,
+        {obj: "true", other: "exit 3"},
+        {obj: str(src), other: str(src.with_name("seri_0001.cu"))},
+    )
+    # The source path, which no object path contains (no CMakeFiles/k.dir).
+    proc = watchdog(
+        tmp_path,
+        "--build-dir",
+        "build",
+        "integrals/kernels/eri/conventional/kernels/seri_0000",
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "kernel-compile-watchdog: 1 kernels" in proc.stdout
+    assert "seri_0001" not in proc.stdout
+    # The object path still selects, as before.
+    proc = watchdog(tmp_path, "--build-dir", "build", "k\\.dir/eri/.*seri_0000")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "kernel-compile-watchdog: 1 kernels" in proc.stdout
+
+
+def test_a_source_path_is_matched_from_the_repository_root(tmp_path: Path) -> None:
+    # A pattern naming the checkout's own directory matches no source under it.
+    root = _SCRIPT.parents[1]
+    obj = "integrals/kernels/CMakeFiles/k.dir/s_00.cu.o"
+    fake_build(tmp_path, {obj: "true"}, {obj: str(root / "integrals/kernels/s_00.cu")})
+    proc = watchdog(tmp_path, "--build-dir", "build", f"^{root}/")
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert "no .cu object matched" in proc.stderr

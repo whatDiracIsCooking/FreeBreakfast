@@ -68,9 +68,10 @@
 #   --summarize F   print the summary of an existing results file F
 #                   ("<seconds> <status> <object>" per line) and exit with
 #                   its status, compiling nothing. What the tests drive.
-#   REGEX ...       extended regexes against the object path; an object
-#                   matching any of them is measured. With none, every object
-#                   under a `kernels/` directory is.
+#   REGEX ...       extended regexes against each object's source path (as
+#                   from the repository root) and its object path; an object
+#                   either of whose paths matches any of them is measured.
+#                   With none, every object under a `kernels/` directory is.
 #
 # Exit status: 0 every kernel compiled within the limit, 1 one or more went
 # over or failed to compile, 2 the check could not run at all (no toolchain,
@@ -83,7 +84,7 @@
 # tools/emit/*.py, or after bumping deps/FelizJueves -- narrowed to the
 # family you touched:
 #
-#   devtools/kernel-compile-watchdog.sh 'integrals/kernels/'
+#   devtools/kernel-compile-watchdog.sh 'integrals/kernels/eri/conventional/'
 #   devtools/kernel-compile-watchdog.sh --build-dir build-cross-check 'kernels/'
 set -euo pipefail
 
@@ -217,12 +218,36 @@ else
 fi
 
 # Every .cu object ninja knows, narrowed to the patterns. `-t targets all`
-# prints "<path>: <rule>", the path relative to the build directory.
+# prints "<path>: <rule>", the path relative to the build directory. A
+# pattern is matched against the object's path and against its source
+# file's, from compile_commands.json, so the source path a user types
+# (integrals/kernels/eri/...) selects its object, which lives under
+# CMakeFiles/<target>.dir/ instead (#2363). The source path is relative to
+# the repository root when under it, so a pattern cannot match the checkout's
+# own directory name.
 pattern_re=$(IFS='|'; echo "${patterns[*]}")
 mapfile -t objects < <(
   ninja -C "$build_dir" -t targets all |
     sed -n 's/\.cu\.o:.*/.cu.o/p' |
-    grep -E -- "$pattern_re" |
+    python3 -I -c '
+import json, os, sys
+build, root = sys.argv[1], sys.argv[2]
+source = {}
+try:
+    for e in json.load(open(os.path.join(build, "compile_commands.json"))):
+        d = e["directory"]
+        out = os.path.relpath(os.path.join(d, e.get("output", "")), build)
+        src = os.path.normpath(os.path.join(d, e["file"]))
+        if not os.path.relpath(src, root).startswith(".."):
+            src = os.path.relpath(src, root)
+        source[out] = src
+except (OSError, ValueError, KeyError):
+    pass
+for obj in sys.stdin.read().split():
+    print(obj, source.get(obj, ""), sep="\t")
+' "$build_dir" "$REPO_ROOT" |
+    PATTERN_RE=$pattern_re awk -F'\t' \
+      '$1 ~ ENVIRON["PATTERN_RE"] || ($2 != "" && $2 ~ ENVIRON["PATTERN_RE"]) { print $1 }' |
     sort -u
 )
 

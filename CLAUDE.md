@@ -373,7 +373,8 @@ running its bare command from `compile_commands.json` — no launcher, so the
 object cache cannot answer with a ~0.3s hit, and is not
 written — so the number is real, under a per-file `timeout` (`--limit`, 300s by
 default), and prints every time with the slowest ten. Run it after `tools/emit/*.py` or a
-`deps/FelizJueves` bump, narrowed to what you touched:
+`deps/FelizJueves` bump, narrowed to what you touched by its source path
+(the object's path under `CMakeFiles/` matches too):
 
 ```bash
 devtools/kernel-compile-watchdog.sh --preset default 'integrals/kernels/'
