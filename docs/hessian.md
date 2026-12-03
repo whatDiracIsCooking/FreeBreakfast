@@ -450,12 +450,14 @@ Every one is over the 8,192 B target in every form FelizJueves offers
 (the low-stack `ssgeri3⟨4,4,8⟩` 28,832 B, the compact `ssd2eri3⟨4,4,8⟩`
 40,736 B, its warp-shared tower 16,272 B), and compiles in seconds.
 The bar is the RTX 3080's: CUDA holds one stack a context, sized for the
-largest kernel run times its 104,448 resident threads, and the 2 GiB
-device margin is 20,560 B a thread. A (gg|8) run already launches the
-energy's `ssperi3⟨4,4,8⟩`, 19,152 B (2.00 GB). `ssd2eri3` and the (fg|8)
-pair fit under both; `ssgeri3` and `ssxeri3` at ⟨4,4,7⟩ and ⟨4,4,8⟩ do
-not, by up to 0.41 GB past the margin, and no lever FelizJueves has
-brings them under (FelizJueves#779). The spanning windows hold 31 to
+largest kernel run times its 104,448 resident threads, and the 4 GiB
+device margin is 41,120 B a thread. A (gg|8) run already launches the
+energy's `ssperi3⟨4,4,8⟩`, 19,152 B (2.00 GB). Every class above fits
+under it, the largest, `ssgeri3⟨4,4,8⟩`, with 1.74 GB to spare. The
+margin's floor was 2 GiB, 20,560 B a thread, when these were read, and
+`ssgeri3` and `ssxeri3` at ⟨4,4,7⟩ and ⟨4,4,8⟩ passed it by up to
+0.41 GB in every form FelizJueves has (FelizJueves#779); the floor was
+raised to 4 GiB for them (#2473). The spanning windows hold 31 to
 38 KB of shared memory a warp at these classes.
 
 ### Frequencies

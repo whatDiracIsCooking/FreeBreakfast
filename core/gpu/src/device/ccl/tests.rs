@@ -77,8 +77,8 @@ fn one_device_has_no_clique() {
 
 /// Needs two GPUs, and runs on every device visible. The device memory
 /// a run's clique takes on each rank, at its init and through its first
-/// `reduce` of J and K at gly30's 2154 AOs, is under a
-/// quarter of the device margin's 2 GiB floor
+/// `reduce` of J and K at gly30's 2154 AOs, is under an
+/// eighth of the device margin's 4 GiB floor
 /// (`docs/memory.md`, "Caps and margins"): the margin is what holds the
 /// library's buffers past the free reading, beside the context and the
 /// kernels' stack.
@@ -151,7 +151,7 @@ fn tier5_the_cliques_device_memory_is_a_small_part_of_the_margin() {
         g.stream().sync().unwrap();
     }
     let after = used();
-    let bar = (2u64 << 30) / 4;
+    let bar = (4u64 << 30) / 8;
     for r in 0..n {
         let at_init = init[r].saturating_sub(before[r]);
         let first = after[r].saturating_sub(buffers[r]);

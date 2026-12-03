@@ -176,7 +176,7 @@ fn a_negative_or_nan_threshold_is_refused() {
 }
 
 /// The device cap of a 40 GiB card, defaulted: its memory less the device
-/// margin, 38 GiB (`docs/memory.md`, "Caps and margins").
+/// margin, 36 GiB (`docs/memory.md`, "Caps and margins").
 const CARD_40: u64 = 40 << 30;
 
 /// `xyz`'s dimensions in cc-pVDZ / cc-pVDZ-JKFIT, counted with no device.
@@ -199,7 +199,7 @@ fn dims_of(xyz: &str) -> Dims {
 /// of the cards'.
 fn on_two_40_gib_cards(dims: &Dims) -> Vec<(usize, usize, u64)> {
     let cap = Cap::resolve(None, Some(CARD_40), device_margin(CARD_40));
-    assert_eq!(cap.used, 38 << 30);
+    assert_eq!(cap.used, 36 << 30);
     let caps = Caps {
         device: vec![cap; 2],
         host: Cap::resolve(None, None, 0),

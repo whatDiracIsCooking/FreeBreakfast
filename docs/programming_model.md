@@ -606,9 +606,10 @@ what a 128 MiB staging buffer holds.
 - **The key unset keeps B on two cards up to gly20.** With `[eri]
   mem_per_gpu` unset, two RTX A6000s (48 GB, release, 2026-11-30) keep
   every row of gly10 and gly20 resident, the device cap defaulted or
-  written at 38 GiB (a 40 GB card's less its margin), and gly30 in part:
-  2291 and 2316 of 5293 rows a card at the defaulted cap of 44.62 GiB,
-  1908 and 1933 at 38 GiB. A dry budget at the written cap grants the
+  written at 38 GiB (a 40 GB card's less the margin's 2 GiB floor then,
+  4 GiB since #2473), and gly30 in part: 2291 and 2316 of 5293 rows a
+  card at the cap the 2 GiB floor defaulted, 44.62 GiB, 1908 and 1933 at
+  38 GiB. A dry budget at the written cap grants the
   run's rows wherever every row is resident; at gly30 it grants gpu0 1916,
   eight rows more, the solver's work buffer it counts as zero
   ([`memory.md`](memory.md), "The final node").

@@ -78,8 +78,9 @@ for `geri3` / `xeri3` at `<3,4,8>`, `<4,4,7>`, `<4,4,8>` (`ssgeri3<4,4,8>`
 16,208 B spanning). Only stack picked them: none was timed, and the
 warp-shared tower is within 1% of SPAN's stack at `<4,4,8>` with half its
 shared memory. `ssgeri3` / `ssxeri3` at `<4,4,7>` and `<4,4,8>` stay over
-2 GiB / 104,448 threads = 20,560 B, the 3080's device margin, in every
-form (FelizJueves#779); docs/hessian.md, "The kernels", has the table.
+2 GiB / 104,448 threads = 20,560 B in every form (FelizJueves#779), and
+fit the 3080's device margin since its floor became 4 GiB, 41,120 B
+(#2473); docs/hessian.md, "The kernels", has the table.
 The rest of the g ladder is not read here: #2385 reads each class it adds
 off its build and places it by the same rule.
 
