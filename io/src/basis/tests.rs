@@ -463,12 +463,13 @@ fn covers(aux: &BasisStamp, orbital: &str, lmax: i32) {
     }
 }
 
-/// `IoBasisAux.EveryAccdSixSixSetCoversItsOrbitalSetAndStopsAtI`:
-/// `tools/stamps`' `free-breakfast-accd` at its defaults, the thresholds
-/// 1e-6 and 1e-6 and the target l capped at i. `cc-pVDZ-acCD`, the one set
+/// `IoBasisAux.EveryAccdSixSixSetCoversItsOrbitalSetAndStopsAtI`, its cap
+/// raised from i: `tools/stamps`' `free-breakfast-accd` at its defaults, the
+/// thresholds 1e-6 and 1e-6 and the target l capped at the energy's aux
+/// ceiling, l = 8. `cc-pVDZ-acCD`, the one set
 /// at another setting, was retired (#2141): no name resolves to it.
 #[test]
-fn every_accd_six_six_set_covers_its_orbital_set_and_stops_at_i() {
+fn every_accd_six_six_set_covers_its_orbital_set_and_stops_at_l8() {
     for (aux_name, orbital) in [
         ("cc-pVDZ-acCD-6-6", "cc-pVDZ"),
         ("cc-pVTZ-acCD-6-6", "cc-pVTZ"),
@@ -480,7 +481,7 @@ fn every_accd_six_six_set_covers_its_orbital_set_and_stops_at_i() {
     ] {
         let aux = resolve_aux_basis(aux_name).unwrap();
         assert_eq!(aux.name(), aux_name);
-        covers(&aux, orbital, 6);
+        covers(&aux, orbital, 8);
     }
     assert!(!is_builtin_aux_basis("cc-pvdz-accd"));
 }

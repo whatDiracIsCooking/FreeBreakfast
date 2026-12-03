@@ -3,7 +3,7 @@
     "schema_type": "complete",
     "schema_version": "0.1"
   },
-  "revision_description": "Generated from the compiled-in cc-pVTZ by tools/stamps' free-breakfast-accd (primitive candidate threshold 1e-6, contraction threshold 1e-6, max l 2 l_obs capped at 6)",
+  "revision_description": "Generated from the compiled-in cc-pVTZ by tools/stamps' free-breakfast-accd (primitive candidate threshold 1e-6, contraction threshold 1e-6, max l 2 l_obs capped at 8)",
   "elements": {
     "1": {
       "electron_shells": [
@@ -24284,6 +24284,42 @@
               "2.4157551942606625"
             ]
           ]
+        },
+        {
+          "function_type": "gto_spherical",
+          "region": "",
+          "angular_momentum": [
+            7
+          ],
+          "exponents": [
+            "1.1454",
+            "0.5852"
+          ],
+          "coefficients": [
+            [
+              "0.7400638465366565",
+              "0.3860455029105798"
+            ],
+            [
+              "1.3697970560774326",
+              "-1.0437634627048475"
+            ]
+          ]
+        },
+        {
+          "function_type": "gto_spherical",
+          "region": "",
+          "angular_momentum": [
+            8
+          ],
+          "exponents": [
+            "0.8374"
+          ],
+          "coefficients": [
+            [
+              "1.064353780203651"
+            ]
+          ]
         }
       ],
       "references": [
@@ -27192,6 +27228,42 @@
               "16.74708113603775",
               "1.9046831471014134",
               "-3.4777143046093504"
+            ]
+          ]
+        },
+        {
+          "function_type": "gto_spherical",
+          "region": "",
+          "angular_momentum": [
+            7
+          ],
+          "exponents": [
+            "1.9733999999999998",
+            "1.0087"
+          ],
+          "coefficients": [
+            [
+              "0.991976438453024",
+              "0.49093747353285455"
+            ],
+            [
+              "1.7877211797499437",
+              "-1.376794070035551"
+            ]
+          ]
+        },
+        {
+          "function_type": "gto_spherical",
+          "region": "",
+          "angular_momentum": [
+            8
+          ],
+          "exponents": [
+            "1.4502"
+          ],
+          "coefficients": [
+            [
+              "1.4006624279286095"
             ]
           ]
         }
@@ -30141,6 +30213,42 @@
               "-41.55297725205189",
               "11.935515654766418",
               "2.78400756193549"
+            ]
+          ]
+        },
+        {
+          "function_type": "gto_spherical",
+          "region": "",
+          "angular_momentum": [
+            7
+          ],
+          "exponents": [
+            "2.9116999999999997",
+            "1.5493000000000001"
+          ],
+          "coefficients": [
+            [
+              "1.3379696945051218",
+              "0.48749768187935827"
+            ],
+            [
+              "2.2116520717883645",
+              "-1.8214204627965298"
+            ]
+          ]
+        },
+        {
+          "function_type": "gto_spherical",
+          "region": "",
+          "angular_momentum": [
+            8
+          ],
+          "exponents": [
+            "2.2736"
+          ],
+          "coefficients": [
+            [
+              "1.7537858387547585"
             ]
           ]
         }
@@ -33164,6 +33272,42 @@
               "3.1755336536034555"
             ]
           ]
+        },
+        {
+          "function_type": "gto_spherical",
+          "region": "",
+          "angular_momentum": [
+            7
+          ],
+          "exponents": [
+            "3.6969",
+            "1.9773999999999998"
+          ],
+          "coefficients": [
+            [
+              "1.4929389869004372",
+              "0.5609148812487279"
+            ],
+            [
+              "2.5197952818747513",
+              "-2.06729432205214"
+            ]
+          ]
+        },
+        {
+          "function_type": "gto_spherical",
+          "region": "",
+          "angular_momentum": [
+            8
+          ],
+          "exponents": [
+            "2.8918"
+          ],
+          "coefficients": [
+            [
+              "1.9778969254442247"
+            ]
+          ]
         }
       ],
       "references": [
@@ -36099,6 +36243,42 @@
               "-70.8404597456633",
               "30.10253108787796",
               "3.3474463856968604"
+            ]
+          ]
+        },
+        {
+          "function_type": "gto_spherical",
+          "region": "",
+          "angular_momentum": [
+            7
+          ],
+          "exponents": [
+            "4.4717",
+            "2.3878"
+          ],
+          "coefficients": [
+            [
+              "1.5990627083169053",
+              "0.6519955964382362"
+            ],
+            [
+              "2.789575779828396",
+              "-2.257339808108495"
+            ]
+          ]
+        },
+        {
+          "function_type": "gto_spherical",
+          "region": "",
+          "angular_momentum": [
+            8
+          ],
+          "exponents": [
+            "3.467"
+          ],
+          "coefficients": [
+            [
+              "2.1656907894356965"
             ]
           ]
         }
@@ -39110,6 +39290,42 @@
               "3.856597021601526"
             ]
           ]
+        },
+        {
+          "function_type": "gto_spherical",
+          "region": "",
+          "angular_momentum": [
+            7
+          ],
+          "exponents": [
+            "5.3655",
+            "2.8817000000000004"
+          ],
+          "coefficients": [
+            [
+              "1.7497127697696389",
+              "0.7151761398865992"
+            ],
+            [
+              "3.0820871885435897",
+              "-2.496927636558154"
+            ]
+          ]
+        },
+        {
+          "function_type": "gto_spherical",
+          "region": "",
+          "angular_momentum": [
+            8
+          ],
+          "exponents": [
+            "4.1794"
+          ],
+          "coefficients": [
+            [
+              "2.377806434057507"
+            ]
+          ]
         }
       ],
       "references": [
@@ -42117,6 +42333,42 @@
               "-87.44906341627943",
               "40.28991465795436",
               "4.016127392301576"
+            ]
+          ]
+        },
+        {
+          "function_type": "gto_spherical",
+          "region": "",
+          "angular_momentum": [
+            7
+          ],
+          "exponents": [
+            "6.284599999999999",
+            "3.4017999999999997"
+          ],
+          "coefficients": [
+            [
+              "1.912104717542407",
+              "0.7582273890765971"
+            ],
+            [
+              "3.3631560051087708",
+              "-2.7434612474866706"
+            ]
+          ]
+        },
+        {
+          "function_type": "gto_spherical",
+          "region": "",
+          "angular_momentum": [
+            8
+          ],
+          "exponents": [
+            "4.9418"
+          ],
+          "coefficients": [
+            [
+              "2.585604596812512"
             ]
           ]
         }
@@ -45128,6 +45380,42 @@
               "3.7963840024065667"
             ]
           ]
+        },
+        {
+          "function_type": "gto_spherical",
+          "region": "",
+          "angular_momentum": [
+            7
+          ],
+          "exponents": [
+            "7.4817",
+            "4.105700000000001"
+          ],
+          "coefficients": [
+            [
+              "2.087205461123732",
+              "0.8250710780971156"
+            ],
+            [
+              "3.744856888372301",
+              "-3.0668842245815937"
+            ]
+          ]
+        },
+        {
+          "function_type": "gto_spherical",
+          "region": "",
+          "angular_momentum": [
+            8
+          ],
+          "exponents": [
+            "5.9542"
+          ],
+          "coefficients": [
+            [
+              "2.8381231612354303"
+            ]
+          ]
         }
       ],
       "references": [
@@ -48109,6 +48397,42 @@
               "-60.02403621983417",
               "8.53604881721532",
               "6.768229673736914"
+            ]
+          ]
+        },
+        {
+          "function_type": "gto_spherical",
+          "region": "",
+          "angular_momentum": [
+            7
+          ],
+          "exponents": [
+            "8.5656",
+            "4.763199999999999"
+          ],
+          "coefficients": [
+            [
+              "2.3089164718170365",
+              "0.8187501465800371"
+            ],
+            [
+              "4.047197359859506",
+              "-3.3767959288955476"
+            ]
+          ]
+        },
+        {
+          "function_type": "gto_spherical",
+          "region": "",
+          "angular_momentum": [
+            8
+          ],
+          "exponents": [
+            "6.967"
+          ],
+          "coefficients": [
+            [
+              "3.0700286891868775"
             ]
           ]
         }
@@ -51137,6 +51461,42 @@
               "2.8177733239036886",
               "-8.662965314242138",
               "0.7384483244788125"
+            ]
+          ]
+        },
+        {
+          "function_type": "gto_spherical",
+          "region": "",
+          "angular_momentum": [
+            7
+          ],
+          "exponents": [
+            "9.906600000000001",
+            "5.5995"
+          ],
+          "coefficients": [
+            [
+              "2.531815676894224",
+              "0.8374970296968534"
+            ],
+            [
+              "4.441701436958953",
+              "-3.7514016180315117"
+            ]
+          ]
+        },
+        {
+          "function_type": "gto_spherical",
+          "region": "",
+          "angular_momentum": [
+            8
+          ],
+          "exponents": [
+            "8.2288"
+          ],
+          "coefficients": [
+            [
+              "3.3364742863648758"
             ]
           ]
         }

@@ -27,11 +27,12 @@
 //! residual is below `primitive_candidate_threshold`, a relative residual
 //! since the diagonal is 1; the pivots are that l's shells. Every target l
 //! from 0 to `2 l_obs` is decomposed (`l_obs` the element's highest orbital
-//! l), capped at [`MAX_L`], the aux ceiling of the derivative kernels,
+//! l), capped at [`MAX_L`], the aux ceiling of the energy kernels,
 //! unless `max_l` says otherwise or Lehtola 2023's Eq. 9 cap `prune_l`
-//! lowers it. The cap binds only where the orbital set has g (Sc–Zn in the
-//! triple-zeta cc sets), and each element it binds on is logged at `info`,
-//! `Fe: aux truncated at l=6 (full span 8)`.
+//! lowers it. The cap binds only where the orbital set has h or above, which
+//! no carried set does (cc-pVTZ's Sc–Zn, with g, reach it exactly), and each
+//! element it binds on is logged at `info`,
+//! `Fe: aux truncated at l=8 (full span 10)`.
 //!
 //! **The defaults.** [`contracted_shells`] at
 //! [`PRIMITIVE_CANDIDATE_THRESHOLD`] and [`CONTRACTION_THRESHOLD`], with no
@@ -70,7 +71,7 @@
 //! | `compact.to_aux_shells` | each l's pivots as one-primitive [`ShellStamp`]s, tightest first |
 //! | `cli.build_aux_shells(..., contract_threshold)`, unscreened | [`contracted_shells`], `--contract-threshold` named `contraction_threshold` |
 //! | `cli.THRESHOLD`, `cli.CONTRACT_THRESHOLD` (1e-7 and 1e-5) | [`PRIMITIVE_CANDIDATE_THRESHOLD`] and [`CONTRACTION_THRESHOLD`], both 1e-6, the `*-acCD-6-6` sets' setting |
-//! | `aux_set.py`'s `--max-l 6` | [`MAX_L`], the default cap, read from the derivative kernels' header |
+//! | `aux_set.py`'s `--max-l 6` | [`MAX_L`], the default cap, l = 8, read from the energy kernels' header |
 //! | `aux_set.aux_set`, every element of a document | `tools/stamps`' `free-breakfast-accd` |
 //! | `contract.contract` | `contraction`, with `V` scaled to unit diagonal before its eigendecomposition and the sign fixed |
 //! | `contract._inverse_sqrt` (`numpy.linalg.eigh`), `numpy.linalg.svd` | `atomic_scf::svd`'s `jacobi_eigen` (the atomic SCF's) and `jacobi_svd` |
@@ -95,19 +96,21 @@ pub const PRIMITIVE_CANDIDATE_THRESHOLD: f64 = 1e-6;
 /// The default `contraction_threshold`, the `*-acCD-6-6` sets' second `6`.
 pub const CONTRACTION_THRESHOLD: f64 = 1e-6;
 
-/// The highest target l when no `max_l` is given, i: the derivative kernels'
-/// aux ceiling, `FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`, read from
-/// `integrals/kernels/eri/density_fitting/gradient/gradient.h` as this crate
-/// compiles, since a crate that links nothing cannot take it from
-/// `fb-integrals-sys`. A set within it serves the energy, whose kernels reach
-/// l = 8, and the gradient and Hessian alike.
+/// The highest target l when no `max_l` is given, l = 8: the energy
+/// kernels' aux ceiling, `FB_THREE_CENTER_AUX_MAX_MOMENTUM`, read from
+/// `integrals/kernels/eri/density_fitting/three_center/three_center.h` as
+/// this crate compiles, since a crate that links nothing cannot take it from
+/// `fb-integrals-sys`. Every set within it serves the energy; the gradient
+/// and Hessian refuse one past their own, lower aux ceiling
+/// (`FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`), which a set over a g
+/// orbital basis passes, but they refuse that orbital g shell first.
 ///
 /// ```
-/// assert_eq!(fb_stamps::accd::MAX_L, 6);
+/// assert_eq!(fb_stamps::accd::MAX_L, 8);
 /// ```
 pub const MAX_L: i32 = header_value(
-    include_str!("../../integrals/kernels/eri/density_fitting/gradient/gradient.h"),
-    b"#define FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM ((int32_t)",
+    include_str!("../../integrals/kernels/eri/density_fitting/three_center/three_center.h"),
+    b"#define FB_THREE_CENTER_AUX_MAX_MOMENTUM ((int32_t)",
 );
 
 /// The decimal that follows `prefix` in `header`, up to its `)`: a C

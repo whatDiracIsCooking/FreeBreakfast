@@ -15,7 +15,7 @@
 //! no option, at [`PRIMITIVE_CANDIDATE_THRESHOLD`] and
 //! [`CONTRACTION_THRESHOLD`] and the target l through `2 l_obs` capped at
 //! [`MAX_L`], each element the cap binds on logged
-//! (`Fe: aux truncated at l=6 (full span 8)`). With no option, a carried
+//! (`Fe: aux truncated at l=8 (full span 10)`, which no carried set reaches). With no option, a carried
 //! orbital set's output is its committed `*-acCD-6-6` set, which is how those
 //! are made (`data/aux_basis/README.md`, "Regenerating"). The options set
 //! the two thresholds and a `--max-l` every element takes alike, as

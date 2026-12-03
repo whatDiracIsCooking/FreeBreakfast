@@ -168,13 +168,33 @@ fn max_l_is_recorded_and_the_cap_is_logged() {
         .max();
     assert_eq!(top, Some(1));
 
-    let out = accd(&["cc-pVTZ", "t", "-o", dir.join("tz.json").to_str().unwrap()]);
+    // No carried set has an h shell, the least that passes the cap, so Fe's
+    // is a one-primitive s and h read from a path.
+    let h = dir.join("h.json");
+    std::fs::write(
+        &h,
+        r#"{"name": "h", "elements": {"26": {"electron_shells": [
+            {"function_type": "gto", "angular_momentum": [0],
+             "exponents": ["1.0"], "coefficients": [["1.0"]]},
+            {"function_type": "gto_spherical", "angular_momentum": [5],
+             "exponents": ["1.5"], "coefficients": [["1.0"]]}]}}}"#,
+    )
+    .unwrap();
+    let written = dir.join("h-acCD.json");
+    let out = accd(&[h.to_str().unwrap(), "t", "-o", written.to_str().unwrap()]);
     assert!(out.status.success());
     let log = String::from_utf8_lossy(&out.stderr) + String::from_utf8_lossy(&out.stdout);
     assert!(
-        log.contains("Fe: aux truncated at l=6 (full span 8)"),
+        log.contains("Fe: aux truncated at l=8 (full span 10)"),
         "the cap is logged"
     );
+    let top = read(&written)["elements"]["26"]["electron_shells"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["angular_momentum"][0].as_i64().unwrap())
+        .max();
+    assert_eq!(top, Some(8));
 }
 
 /// A refused run exits with `kind`'s code, its message naming each of
