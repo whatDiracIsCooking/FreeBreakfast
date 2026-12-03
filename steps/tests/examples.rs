@@ -388,9 +388,10 @@ fn localization_example() {
 }
 
 /// The stability example: the SCF's products at the DF-RHF's bar, then
-/// `stability.json`: water's lowest orbital Hessian eigenvalue (the
-/// default one root), positive, its residual within the tolerance, and the
-/// solution stable.
+/// `stability.json` at the example's `kind = "both"`: water's lowest
+/// singlet and triplet orbital Hessian eigenvalues (the default one root
+/// each), positive, their residuals within the tolerance, and the solution
+/// stable in both.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn stability_example() {
@@ -398,19 +399,22 @@ fn stability_example() {
     energy_at_bar(&dir, WATER_ENERGY);
     let text = std::fs::read_to_string(dir.join("stability.json")).unwrap();
     let json: serde_json::Value = serde_json::from_str(&text).expect("stability.json parses");
-    let values: Vec<f64> = (json["eigenvalues"].as_array().unwrap().iter())
-        .map(|e| e.as_f64().unwrap())
-        .collect();
-    assert_eq!(values.len(), 1, "{text}");
-    assert!(
-        values[0] > 0.0 && values.windows(2).all(|p| p[0] <= p[1]),
-        "{text}"
-    );
+    assert_eq!(json["kind"], "both", "{text}");
     let tolerance = json["tolerance"].as_f64().unwrap();
-    assert!(
-        (json["residuals"].as_array().unwrap().iter()).all(|r| r.as_f64().unwrap() <= tolerance),
-        "{text}"
-    );
+    for kind in ["singlet", "triplet"] {
+        let check = &json[kind];
+        let values: Vec<f64> = (check["eigenvalues"].as_array().unwrap().iter())
+            .map(|e| e.as_f64().unwrap())
+            .collect();
+        assert_eq!(values.len(), 1, "{kind}: {text}");
+        assert!(values[0] > 0.0, "{kind}: {text}");
+        assert!(
+            (check["residuals"].as_array().unwrap().iter())
+                .all(|r| r.as_f64().unwrap() <= tolerance),
+            "{kind}: {text}"
+        );
+        assert_eq!(check["stable"], true, "{kind}: {text}");
+    }
     assert_eq!(json["stable"], true, "{text}");
 }
 

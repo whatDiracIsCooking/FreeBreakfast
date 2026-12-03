@@ -1,9 +1,11 @@
-# The DF-RHF of water in cc-pVDZ over cc-pVDZ-JKFIT, then its RHF -> RHF
-# internal stability check: the lowest eigenvalues of the real orbital
-# Hessian at the converged orbitals. Writes scf.json, orbitals.npy and
-# orbital_energies.npy, as rhf.toml does, then stability.json, beside
-# budget.txt and timing.json; an unstable solution is a warning.
-calculation = "rhf"    # the chain to the SCF; [stability] adds the check
+# The DF-RHF of water in cc-pVDZ over cc-pVDZ-JKFIT, then its stability
+# check: the lowest eigenvalues of the real singlet orbital Hessian
+# (RHF -> RHF) and of the triplet one (RHF -> UHF) at the converged
+# orbitals. Writes scf.json, orbitals.npy and orbital_energies.npy, as
+# rhf.toml does, then stability.json, beside budget.txt and timing.json;
+# an unstable solution is a warning.
+calculation = "rhf"    # the chain to the SCF; [stability] adds the check,
+                       # as it does beside "localization", "gradient", "hessian"
 
 [molecule]
 xyz = "water.xyz"      # Angstrom, relative to this file
@@ -14,8 +16,10 @@ name = "cc-pvdz"
 [eri]                  # required by "rhf"
 aux_basis = "cc-pvdz-jkfit"
 
-[stability]            # every key optional; these are the defaults
-roots = 1              # the lowest eigenvalues found; the verdict needs one
+[stability]            # every key optional; these are the defaults but kind
+kind = "both"          # "singlet" (RHF -> RHF, the default), "triplet"
+                       # (RHF -> UHF) or "both", the singlet's first
+roots = 1              # the lowest eigenvalues found, each kind's; the verdict needs one
 tolerance = 1e-5       # each pair's residual |M x - l x|; stable above -tolerance,
                        # a Ritz value under it unstable at once
 max_iterations = 100   # Davidson iterations before MaxIterationsExceeded

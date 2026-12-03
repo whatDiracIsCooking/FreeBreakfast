@@ -1,30 +1,83 @@
 {
- "description": "PySCF DF-RHF (spherical, conv_tol 1e-12, conv_tol_grad 1e-10) over this tree's data/basis and data/aux_basis files: the lowest eigenvalues of the real singlet orbital Hessian M = A + B (PySCF's stability Hessian over 2), dense, each one's distance to the rest of the spectrum, and the largest eigenvalue (hartree)",
+ "description": "PySCF DF-RHF (spherical, conv_tol 1e-12, conv_tol_grad 1e-10) over this tree's data/basis and data/aux_basis files, F2's the internally stable solution: the lowest eigenvalues of the real singlet orbital Hessian M = A + B (PySCF's internal stability Hessian over 2) and of the real triplet one M_T (its RHF -> UHF product), dense, each one's distance to the rest of the spectrum, and the largest eigenvalue (hartree)",
  "provenance": {
   "pyscf": "2.14.0",
   "numpy": "2.5.4",
   "threads": 16,
   "command": "OMP_NUM_THREADS=16 uv run --frozen --group tools python steps/tests/data/orbital_hessian_reference.py"
  },
- "case": {
-  "name": "h2o_ccpvdz",
-  "xyz": "h2o.xyz",
-  "basis": "cc-pvdz",
-  "aux_basis": "cc-pvdz-jkfit",
-  "nao": 24,
-  "naux": 116,
-  "n_occ": 5,
-  "energy": -76.02675114054276,
-  "eigenvalues": [
-   0.35022179931019415,
-   0.40994698161402177,
-   0.4397031551790894
-  ],
-  "gaps": [
-   0.05972518230382762,
-   0.029756173565067656,
-   0.029756173565067656
-  ],
-  "largest": 23.82449397083865
+ "cases": {
+  "h2o_ccpvdz": {
+   "name": "h2o_ccpvdz",
+   "xyz": "h2o.xyz",
+   "basis": "cc-pvdz",
+   "aux_basis": "cc-pvdz-jkfit",
+   "nao": 24,
+   "naux": 116,
+   "n_occ": 5,
+   "energy": -76.02675114054279,
+   "singlet": {
+    "eigenvalues": [
+     0.35022179931036246,
+     0.40994698161418547,
+     0.4397031551792016
+    ],
+    "gaps": [
+     0.05972518230382301,
+     0.029756173565016142,
+     0.029756173565016142
+    ],
+    "largest": 23.824493970839015
+   },
+   "triplet": {
+    "eigenvalues": [
+     0.27589210408049886,
+     0.3137522639449083,
+     0.356439355942484
+    ],
+    "gaps": [
+     0.03786015986440944,
+     0.03786015986440944,
+     0.001700901512042663
+    ],
+    "largest": 23.78909520586881
+   }
+  },
+  "f2_stretched_ccpvdz": {
+   "name": "f2_stretched_ccpvdz",
+   "xyz": "f2_stretched.xyz",
+   "basis": "cc-pvdz",
+   "aux_basis": "cc-pvdz-jkfit",
+   "nao": 28,
+   "naux": 140,
+   "n_occ": 9,
+   "energy": -198.40416757593655,
+   "singlet": {
+    "eigenvalues": [
+     0.011905985985211306,
+     0.011905985985242956,
+     0.014397651934757057
+    ],
+    "gaps": [
+     3.1650029819196845e-14,
+     3.1650029819196845e-14,
+     4.7427339833205906e-15
+    ],
+    "largest": 30.18060162714576
+   },
+   "triplet": {
+    "eigenvalues": [
+     -0.6916332328731498,
+     -0.10126436441834016,
+     -0.10126436441832178
+    ],
+    "gaps": [
+     0.5903688684548096,
+     1.8388068845354155e-14,
+     1.8388068845354155e-14
+    ],
+    "largest": 30.180601627126375
+   }
+  }
  }
 }

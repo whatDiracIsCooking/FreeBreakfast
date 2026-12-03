@@ -1,7 +1,8 @@
-//! The `stability` step on the card (tier 4): water's lowest orbital
-//! Hessian eigenvalues against PySCF's, stretched F2's two RHF solutions
-//! told apart, and the step's file round trip; and its Davidson's host
-//! waits, two an iteration, counted on a probe of its own.
+//! The `stability` step on the card (tier 4): water's lowest singlet and
+//! triplet orbital Hessian eigenvalues against PySCF's, stretched F2's two
+//! RHF solutions told apart and its lower one's triplet instability
+//! against PySCF's, and the step's file round trip; and its Davidson's
+//! host waits, two an iteration, counted on a probe of its own.
 //!
 //! **The bar, by analysis, one run.** An eigenvalue the Davidson returns
 //! with residual `‖r‖` is within `‖r‖² / gap` of the operator's, `gap` its
@@ -9,10 +10,17 @@
 //! is taken at each code's converged orbitals, which differ from the
 //! exact ones by a rotation `κ ≤ g / λ_min`, `g` the SCF's stopping
 //! gradient (1e-10 in both, the commutator here, `conv_tol_grad` in
-//! PySCF) and `λ_min` M's lowest eigenvalue; M moves under it by at most
+//! PySCF) and `λ_min` the singlet M's lowest eigenvalue (the SCF's
+//! rotation is M⁻¹ g); M, or the triplet `M_T`, moves under it by at most
 //! `4 ‖M‖ κ` (the rotation of its two index pairs, and of the integrals',
 //! each `2 ‖κ‖ ‖M‖`), `‖M‖` its largest eigenvalue. Each eigenvalue is
-//! held to `‖r‖² / gap + 4 ‖M‖ (κ + κ_PySCF)`.
+//! held to `‖r‖² / gap + 4 ‖M‖ (κ + κ_PySCF)`. A lowest Ritz value θ under
+//! `−tolerance` stops the Davidson before its residual converges
+//! (`fb_scf::Davidson`'s early exit); θ still bounds the lowest eigenvalue
+//! λ from above (Cauchy interlacing) and is within `‖r‖² / (λ_2 − θ)` of
+//! it (Kato–Temple, `λ_2` the next eigenvalue), so an unstable check is
+//! held to `−4 ‖M‖ (κ + κ_PySCF) ≤ θ − λ ≤ ‖r‖² / (λ_2 − θ) + 4 ‖M‖ (κ +
+//! κ_PySCF)`.
 
 mod common;
 
@@ -27,7 +35,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_scf::{Accelerator, Davidson};
-use fb_steps::{Config, ScfStep, StabilityStep};
+use fb_steps::{Config, ScfStep, StabilityCheck, StabilityStep};
 
 use common::converged;
 
@@ -37,63 +45,157 @@ fn with_stability(xyz: &str, extra: &str, scf: &str) -> Config {
     common::chain_with(xyz, &format!("[scf]\n{scf}[stability]\n{extra}"))
 }
 
-/// Water's lowest three eigenvalues of the orbital Hessian, cc-pVDZ over
-/// cc-pVDZ-JKFIT, against PySCF's dense DF ones
-/// (`tests/data/orbital_hessian_reference.py`, `orbital_hessian.json`) at
-/// the module's bar, every residual at or under the tolerance, and the
-/// solution stable. Catches a product off M (a wrong factor on J or K, a
-/// transposed left factor), a Ritz value or a residual formed wrong, and a
-/// preconditioner or start that converges to a higher root. Needs a GPU.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn waters_lowest_eigenvalues_match_pyscf() {
-    let _card = common::hold_the_card();
+/// `orbital_hessian.json`'s case `name`
+/// (`tests/data/orbital_hessian_reference.py`).
+fn reference(name: &str) -> serde_json::Value {
     let reference: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(common::data("orbital_hessian.json")).unwrap(),
     )
     .unwrap();
-    let case = &reference["case"];
-    let floats = |key: &str| -> Vec<f64> {
-        case[key]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|e| e.as_f64().unwrap())
-            .collect()
-    };
-    let (want, gaps) = (floats("eigenvalues"), floats("gaps"));
-    let largest = case["largest"].as_f64().unwrap();
+    reference["cases"][name].clone()
+}
+
+/// The reference's `key` of `kind`, an array of floats.
+fn floats(case: &serde_json::Value, kind: &str, key: &str) -> Vec<f64> {
+    case[kind][key]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e.as_f64().unwrap())
+        .collect()
+}
+
+/// The orbitals' term of the module's bar for `kind`'s operator, `4 ‖M‖
+/// (κ + κ_PySCF)`, each κ at most 1e-10 over the singlet's lowest
+/// eigenvalue.
+fn orbitals(case: &serde_json::Value, kind: &str) -> f64 {
+    let largest = case[kind]["largest"].as_f64().unwrap();
+    4.0 * largest * (1e-10 + 1e-10) / floats(case, "singlet", "eigenvalues")[0]
+}
+
+/// Water's lowest three eigenvalues of the singlet orbital Hessian M and
+/// of the triplet `M_T` (`kind = "both"`), cc-pVDZ over cc-pVDZ-JKFIT,
+/// against PySCF's dense DF ones (`tests/data/orbital_hessian_reference.py`,
+/// `orbital_hessian.json`) at the module's bar, every residual at or under
+/// the tolerance, and the solution stable in both. Catches a product off M
+/// or `M_T` (a wrong factor on J or K, a Coulomb term left in the
+/// triplet's, a transposed left factor), a Ritz value or a residual formed
+/// wrong, and a preconditioner or start that converges to a higher root.
+/// Needs a GPU.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_lowest_eigenvalues_match_pyscf() {
+    let _card = common::hold_the_card();
+    let case = reference("h2o_ccpvdz");
     let config = with_stability(
         case["xyz"].as_str().unwrap(),
-        "roots = 3\n",
+        "roots = 3\nkind = \"both\"\n",
         "energy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
     );
     let tolerance = config.stability.as_ref().unwrap().tolerance;
     let run = converged(config);
     let out = run.plan.output(StabilityStep);
-    let orbitals = 4.0 * largest * (1e-10 + 1e-10) / want[0];
     println!(
-        "water: {} Davidson iterations, {} J/K passes, SCF E {:.12} (PySCF {:.12})",
-        out.iterations(),
-        out.passes(),
+        "water: SCF E {:.12} (PySCF {:.12})",
         run.plan.output(ScfStep).energy(),
         case["energy"].as_f64().unwrap()
     );
-    for (j, (&got, &r)) in out.eigenvalues().iter().zip(out.residuals()).enumerate() {
-        let bar = r * r / gaps[j] + orbitals;
+    for (kind, check) in [("singlet", out.singlet()), ("triplet", out.triplet())] {
+        let check = check.expect("kind = \"both\" makes both checks");
+        let (want, gaps) = (
+            floats(&case, kind, "eigenvalues"),
+            floats(&case, kind, "gaps"),
+        );
+        let orbitals = orbitals(&case, kind);
         println!(
-            "root {j}: {got:.12} against PySCF {:.12}, |r| {r:.2e}, |off| {:.2e} against {bar:.2e}",
-            want[j],
-            (got - want[j]).abs()
+            "water, {kind}: {} Davidson iterations, {} J/K passes",
+            check.iterations(),
+            check.passes()
         );
-        assert!(r <= tolerance, "root {j}: |r| {r:e}");
-        assert!(
-            (got - want[j]).abs() <= bar,
-            "root {j}: {got} against {} at {bar:e}",
-            want[j]
-        );
+        let roots = check.eigenvalues().iter().zip(check.residuals());
+        for (j, (&got, &r)) in roots.enumerate() {
+            let bar = r * r / gaps[j] + orbitals;
+            println!(
+                "{kind} root {j}: {got:.12} against PySCF {:.12}, |r| {r:.2e}, |off| {:.2e} \
+                 against {bar:.2e}",
+                want[j],
+                (got - want[j]).abs()
+            );
+            assert!(r <= tolerance, "{kind} root {j}: |r| {r:e}");
+            assert!(
+                (got - want[j]).abs() <= bar,
+                "{kind} root {j}: {got} against {} at {bar:e}",
+                want[j]
+            );
+        }
+        assert!(check.stable(), "{kind}");
     }
     assert!(out.stable());
+}
+
+/// F2 at 3.0 Å's lower RHF solution, `"ediis+cdiis"`'s, at `kind =
+/// "both"`: the same solution as PySCF's followed one (its energy within
+/// 1e-6 Eh of the reference's; the other solution is 24 mEh away), singlet
+/// stable and triplet unstable (an RHF solution above a UHF one), its
+/// lowest triplet eigenvalue against PySCF's `stability(external=True)`
+/// operator's at the module's bar for an unstable check. Catches a
+/// triplet product with the Coulomb term left in, which leaves this
+/// solution triplet stable, or with a wrong sign or factor on K. Needs a
+/// GPU.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn stretched_f2s_triplet_instability_matches_pyscf() {
+    let _card = common::hold_the_card();
+    let case = reference("f2_stretched_ccpvdz");
+    let mut config = with_stability(
+        case["xyz"].as_str().unwrap(),
+        "kind = \"both\"\n",
+        "energy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
+    );
+    config.scf.as_mut().unwrap().accelerator = Accelerator::EdiisCdiis;
+    let tolerance = config.stability.as_ref().unwrap().tolerance;
+    let run = converged(config);
+    let out = run.plan.output(StabilityStep);
+    let (energy, want_energy) = (
+        run.plan.output(ScfStep).energy(),
+        case["energy"].as_f64().unwrap(),
+    );
+    let report = |kind: &str, c: &StabilityCheck| {
+        println!(
+            "f2, {kind}: eigenvalues {:?}, residuals {:?}, {} iterations, {} J/K passes, \
+             stable {}",
+            c.eigenvalues(),
+            c.residuals(),
+            c.iterations(),
+            c.passes(),
+            c.stable()
+        );
+    };
+    let (singlet, triplet) = (out.singlet().unwrap(), out.triplet().unwrap());
+    report("singlet", singlet);
+    report("triplet", triplet);
+    println!("f2: SCF E {energy:.12} (PySCF {want_energy:.12})");
+    assert!(
+        (energy - want_energy).abs() <= 1e-6,
+        "another solution than PySCF's: {energy} against {want_energy}"
+    );
+    assert!(singlet.stable(), "the lower solution is singlet stable");
+    let (got, r) = (triplet.eigenvalues()[0], triplet.residuals()[0]);
+    let want = floats(&case, "triplet", "eigenvalues");
+    let orbitals = orbitals(&case, "triplet");
+    let above = r * r / (want[1] - got) + orbitals;
+    println!(
+        "f2, triplet: {got:.12} against PySCF {:.12}, |r| {r:.2e}, off {:.2e} within \
+         [-{orbitals:.2e}, {above:.2e}]",
+        want[0],
+        got - want[0]
+    );
+    assert!(got < -tolerance && !triplet.stable() && !out.stable());
+    assert!(
+        got - want[0] >= -orbitals && got - want[0] <= above,
+        "triplet: {got} against {} in [-{orbitals:e}, {above:e}]",
+        want[0]
+    );
 }
 
 /// F2 at 3.0 Å (`tests/data/f2_stretched.xyz`): from SAD the default
@@ -114,6 +216,7 @@ fn stretched_f2s_higher_solution_is_unstable() {
         let tolerance = config.stability.as_ref().unwrap().tolerance;
         let run = converged(config);
         let out = run.plan.output(StabilityStep);
+        let out = out.singlet().unwrap();
         println!(
             "{xyz}, {accelerator:?}: E {:.10}, eigenvalues {:?}, residuals {:?}, {} iterations, \
              stable {}",
@@ -155,6 +258,7 @@ fn gly10s_check_converges_at_the_defaults() {
     let tolerance = config.stability.as_ref().unwrap().tolerance;
     let run = converged(config);
     let out = run.plan.output(StabilityStep);
+    let out = out.singlet().unwrap();
     println!(
         "gly10: eigenvalues {:?}, residuals {:?}, {} iterations, stable {}",
         out.eigenvalues(),
@@ -168,16 +272,16 @@ fn gly10s_check_converges_at_the_defaults() {
 }
 
 /// The step's file round trip (`docs/step_files.md`, "The round-trip
-/// tests"): water's `stability.json` written, loaded in a fresh plan and
-/// written again byte for byte, the loaded `Output` the run's bitwise, and
-/// the load's refusals. Nothing reads the step, so no downstream product.
-/// Needs a GPU.
+/// tests"): water's `stability.json` at `kind = "both"` written, loaded
+/// in a fresh plan and written again byte for byte, the loaded `Output` the
+/// run's bitwise in both kinds, and the load's refusals. Nothing reads the
+/// step, so no downstream product. Needs a GPU.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_stability_files_round_trip() {
     let _card = common::hold_the_card();
     let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-                [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n[stability]\n";
+                [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n[stability]\nkind = \"both\"\n";
     let (ran, loaded) =
         common::round_trip::<StabilityStep>(text, Backing::Real, "stability", &["stability.json"]);
     let (a, b) = (
@@ -185,12 +289,15 @@ fn the_stability_files_round_trip() {
         loaded.plan.output(StabilityStep),
     );
     let bits = |v: &[f64]| v.iter().map(|e| e.to_bits()).collect::<Vec<_>>();
-    assert_eq!(bits(a.eigenvalues()), bits(b.eigenvalues()));
-    assert_eq!(bits(a.residuals()), bits(b.residuals()));
-    assert_eq!(
-        (a.iterations(), a.passes(), a.stable()),
-        (b.iterations(), b.passes(), b.stable())
-    );
+    for (a, b) in [(a.singlet(), b.singlet()), (a.triplet(), b.triplet())] {
+        let (a, b) = (a.unwrap(), b.unwrap());
+        assert_eq!(bits(a.eigenvalues()), bits(b.eigenvalues()));
+        assert_eq!(bits(a.residuals()), bits(b.residuals()));
+        assert_eq!(
+            (a.iterations(), a.passes(), a.stable()),
+            (b.iterations(), b.passes(), b.stable())
+        );
+    }
 }
 
 /// The probe's operator's order, pairs, subspace and tolerance.
