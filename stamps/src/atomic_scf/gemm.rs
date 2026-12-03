@@ -30,3 +30,22 @@ pub(super) fn gemm_nn(a: &[f64], b: &[f64], m: usize, k: usize, n: usize) -> Vec
     }
     c
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn products_of_a_two_by_three() {
+        // A = [1 2 3; 4 5 6] column-major, B = Aᵀ.
+        let a = [1.0, 4.0, 2.0, 5.0, 3.0, 6.0];
+        let b = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        // A Aᵀ = [14 32; 32 77].
+        assert_eq!(gemm_nn(&a, &b, 2, 3, 2), [14.0, 32.0, 32.0, 77.0]);
+        // Aᵀ A with A as k × m = 2 × 3.
+        assert_eq!(
+            gemm_tn(&a, &a, 2, 3, 3),
+            [17.0, 22.0, 27.0, 22.0, 29.0, 36.0, 27.0, 36.0, 45.0]
+        );
+    }
+}

@@ -153,8 +153,8 @@ pub(crate) fn zip(what: &str, exponents: &[f64], coefficients: &[f64]) -> Vec<Pr
         .collect()
 }
 
-/// `cpp-final:test/basis/shell_host.cpp`'s cases that the mutant round
-/// keeps (#2309), each named after its C++ case. The abort case is `tests/basis_abort.rs`.
+/// `cpp-final:test/basis/shell_host.cpp` and `ao_host.cpp`'s counts, each named
+/// after its C++ case. The abort case is `tests/basis_abort.rs`.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,5 +199,16 @@ mod tests {
             .expect("an integer literal");
         assert!(values.next().is_none(), "one definition");
         assert_eq!(MAX_ANGULAR_MOMENTUM, value);
+    }
+
+    /// `BasisAo.FunctionCounts`.
+    #[test]
+    fn function_counts() {
+        assert_eq!(MAX_ANGULAR_MOMENTUM, 4);
+        let cart = [1, 3, 6, 10, 15];
+        for l in 0..5 {
+            assert_eq!(function_count_cart(l), cart[l as usize], "l = {l}");
+            assert_eq!(function_count_sphe(l), (2 * l + 1) as u32, "l = {l}");
+        }
     }
 }

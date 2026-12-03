@@ -615,7 +615,10 @@ pub fn fn_items(code: &str) -> Vec<FnItem<'_>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{code_only, files_under, fn_items, is_test_path, test_modules, without_comments};
+    use super::{
+        block_end, closing, code_only, files_under, fn_items, is_test_path, string_literals,
+        test_modules, without_comments,
+    };
     use std::collections::BTreeSet;
 
     /// The walk skips `target/`, the CMake build trees and hidden
@@ -652,6 +655,14 @@ mod tests {
     }
 
     #[test]
+    fn string_literals_are_read_in_order_with_escaped_quotes() {
+        assert_eq!(
+            string_literals(r#"debug_requires(n > 0, "a \"b\" c")"#),
+            ["a \"b\" c"]
+        );
+    }
+
+    #[test]
     fn without_comments_keeps_the_literals() {
         let src = "a // x \"q\"\n/* y */ b \"s // t\" r#\"q\"# 'c'\n";
         let got = without_comments(src);
@@ -660,6 +671,19 @@ mod tests {
             got.split_whitespace().collect::<Vec<_>>(),
             ["a", "b", "\"s", "//", "t\"", "r#\"q\"#", "'c'"]
         );
+    }
+
+    #[test]
+    fn closing_matches_any_bracket_and_ends_a_block() {
+        let code = "f(a[1], { b }) { g(c); x }";
+        assert_eq!(closing(code, 2), Some(13));
+        assert_eq!(closing(code, 4), Some(5));
+        assert_eq!(closing(code, 9), Some(12));
+        assert_eq!(closing(code, 0), None);
+        let at = code.find('c').unwrap();
+        assert_eq!(closing(code, at), Some(at + 1));
+        assert_eq!(block_end(code, at), Some(code.len() - 1));
+        assert_eq!(block_end(code, 0), None);
     }
 
     #[test]
