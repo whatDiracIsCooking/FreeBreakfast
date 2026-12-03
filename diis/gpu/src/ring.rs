@@ -39,7 +39,7 @@ pub struct Diis {
 }
 
 /// What the cursor decided for one turn's step.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DiisTurn {
     /// The ring's column this turn's pair takes.
     slot: usize,
