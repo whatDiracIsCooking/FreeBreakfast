@@ -6,6 +6,8 @@
                         [--report DIR]
   devtools/test.py nightly [--rev REF] [--preset NAME] [-j N] [--report DIR]
                         [--issue-title TITLE] [--dry-run]
+  devtools/test.py weekly [--rev REF] [--preset NAME] [-j N] [--report DIR]
+                        [--issue-title TITLE] [--dry-run]
   devtools/test.py cargo-lint
 
 The gates test the Rust workspace and the Python tooling. The C++ tree is no longer
@@ -72,6 +74,17 @@ nightly: what the timer runs (docs/testing.md "The nightly"). Fetch origin,
     --dry-run      print the night's phases and what each runs; nothing
                    is fetched or run
 
+weekly: what the weekly timer runs (docs/testing.md "Sanitizers"). The
+  nightly's outer half, in WEEKLY_WORKTREE; then, CUDA only, the memcheck
+  leg: the self-check (recipes/sys/tests/planted_oob.rs, built by its
+  planted-oob feature alone, must fail under the runner by memcheck's count)
+  and then the test binaries of every tier-4 crate but those
+  MEMCHECK_LEFT_OUT names, under CARGO_TARGET_<triple>_RUNNER set to
+  compute-sanitizer memcheck with --error-exitcode=1, on the card under its
+  lock. Every tier-4 case not wrapped is listed with its reason. Logged to
+  <report>/weekly-<stamp>-<rev>-<preset>.log; a failed week of origin/main
+  opens or comments on "Weekly fails on origin/main", as the nightly's.
+
 cargo-lint: what the commit hook runs for a commit touching the workspace,
   and CI's lint job: `cargo fmt --check`, and `cargo clippy --all-targets
   -D warnings` over the link-free members. Reads no config.sh.
@@ -124,6 +137,7 @@ CONFIG_VARS = (
     "METRICS_WORKTREE",
     "METRICS_HOST",
     "NIGHTLY_WORKTREE",
+    "WEEKLY_WORKTREE",
     "NIGHTLY_STALE_HOURS",
     "VENV_PATHS",
     "JOBS",
@@ -933,22 +947,8 @@ def cargo_tier4(
     say(f"{tag}: tier 4 on the {backend} card: {len(crates)} crate(s), log -> {log}")
     say(f"{tag}:   {' '.join(crates)}")
     build = REPO_ROOT / f"build-{backend}"
-    steps = [["cmake", "--build", "--preset", backend] + (["-j", jobs] if jobs else [])]
-    if not (build / "CMakeCache.txt").is_file():
-        steps.insert(0, ["cmake", "--preset", backend])
-    for cmd in steps:
-        with log.open("a") as f:
-            f.write(f"--- tier 4: {' '.join(cmd)} ---\n")
-            f.flush()
-            rc = subprocess.run(
-                cmd, cwd=REPO_ROOT, stdout=f, stderr=subprocess.STDOUT, check=False
-            ).returncode
-        if rc:
-            say(
-                f"{tag}: tier 4 FAILED: {' '.join(cmd)} exited {rc} -- see {log}",
-                err=True,
-            )
-            return rc
+    if rc := build_library(tag, backend, jobs, log):
+        return rc
     env = dict(
         fast_env() if fast else full_env(),
         CARGO_TARGET_DIR=str(REPO_ROOT / "target" / backend),
@@ -1066,6 +1066,29 @@ def cargo_tier4(
             say(f"{tag}:   {line}", err=True)
         return proc.returncode
     say(f"{tag}:   tier 4: ok ({time.monotonic() - start:.0f}s)")
+    return 0
+
+
+def build_library(tag: str, backend: str, jobs: str, log: Path) -> int:
+    """The root CMake project built for `backend` (build-<backend>),
+    configured first where it has no cache; the output to `log`."""
+    build = REPO_ROOT / f"build-{backend}"
+    steps = [["cmake", "--build", "--preset", backend] + (["-j", jobs] if jobs else [])]
+    if not (build / "CMakeCache.txt").is_file():
+        steps.insert(0, ["cmake", "--preset", backend])
+    for cmd in steps:
+        with log.open("a") as f:
+            f.write(f"--- tier 4: {' '.join(cmd)} ---\n")
+            f.flush()
+            rc = subprocess.run(
+                cmd, cwd=REPO_ROOT, stdout=f, stderr=subprocess.STDOUT, check=False
+            ).returncode
+        if rc:
+            say(
+                f"{tag}: tier 4 FAILED: {' '.join(cmd)} exited {rc} -- see {log}",
+                err=True,
+            )
+            return rc
     return 0
 
 
@@ -1475,12 +1498,20 @@ def nightly_checkout(primary: Path, worktree: Path, rev: str) -> str:
     return sha
 
 
+# The weekly's issue title, beside nightly_issue.py's DEFAULT_TITLE: the same
+# label and the same open-or-comment rule, a title of its own.
+WEEKLY_TITLE = "Weekly fails on origin/main"
+
+
 def issue_title(args: argparse.Namespace) -> str | None:
-    """The title a night files under: --issue-title, else the default for
-    origin/main, else none (a night of another rev opens no issue)."""
+    """The title a night (or a week) files under: --issue-title, else the
+    gate's default for origin/main, else none (a run of another rev opens
+    no issue)."""
     if args.issue_title:
         return args.issue_title
     if args.rev == "origin/main":
+        if args.gate == "weekly":
+            return WEEKLY_TITLE
         return load_nightly_issue().DEFAULT_TITLE
     return None
 
@@ -1498,7 +1529,9 @@ def file_issue(
     gh = ni.gh_runner(REPO_ROOT)
     try:
         if passed:
-            action, number = ni.report_recovery(gh, title, ni.recovery_body(night))
+            action, number = ni.report_recovery(
+                gh, title, gate_body(tag, ni.recovery_body(night))
+            )
         else:
             action, number = ni.report_failure(gh, title, body())
     except (ni.IssueError, OSError, ValueError, KeyError) as e:
@@ -1509,6 +1542,16 @@ def file_issue(
     return ni.summary_field(action, number)
 
 
+def gate_body(tag: str, body: str) -> str:
+    """nightly_issue.py's issue body for `tag`'s run. Its first line names
+    the nightly; a weekly's names the weekly."""
+    if tag != "weekly":
+        return body
+    first, _, rest = body.partition("\n")
+    first = first.replace("nightly", "weekly").replace("#986", "#2291")
+    return f"{first}\n{rest}"
+
+
 def run_fields(args: argparse.Namespace) -> str:
     """The summary-line field that marks a night the timer did not start:
     `ref=` for another rev. The staleness check (devtools/nightly_stale.py)
@@ -1517,13 +1560,15 @@ def run_fields(args: argparse.Namespace) -> str:
 
 
 def cmd_nightly(args: argparse.Namespace, cfg: dict[str, str]) -> int:
-    """The outer half: fetch, the clean checkout, then that checkout's own
-    test.py with --in-checkout. What runs is the code under test, not
-    whatever the primary checkout has. A checkout that cannot be made files
-    the night's issue here, since no inner half runs."""
-    tag = "nightly"
+    """The outer half of the nightly and of the weekly (`args.gate`): fetch,
+    the clean checkout (NIGHTLY_WORKTREE, or WEEKLY_WORKTREE for the
+    weekly), then that checkout's own test.py with --in-checkout. What runs
+    is the code under test, not whatever the primary checkout has. A
+    checkout that cannot be made files the run's issue here, since no inner
+    half runs."""
+    tag = args.gate
     primary = Path(cfg["PRIMARY_ROOT"] or REPO_ROOT)
-    worktree = primary / cfg["NIGHTLY_WORKTREE"]
+    worktree = primary / cfg[f"{tag.upper()}_WORKTREE"]
     report = report_dir_of(args.report or str(primary / cfg["SLOW_TIER_REPORTS"]))
     title = issue_title(args)
     try:
@@ -1533,7 +1578,7 @@ def cmd_nightly(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     except NightlyError as e:
         say(f"{tag}: {e}", err=True)
         line = (
-            f"test.py nightly FAIL(rc=1)  rev={args.rev}"
+            f"test.py {tag} FAIL(rc=1)  rev={args.rev}"
             f"  stamp={time.strftime('%Y%m%d-%H%M%S')}{run_fields(args)}"
             f"  ({e})"
         )
@@ -1549,8 +1594,8 @@ def cmd_nightly(args: argparse.Namespace, cfg: dict[str, str]) -> int:
             title,
             False,
             night,
-            lambda why=str(e): load_nightly_issue().failure_body(
-                night, ["checkout"], [], [why]
+            lambda why=str(e): gate_body(
+                tag, load_nightly_issue().failure_body(night, ["checkout"], [], [why])
             ),
             None,
             tag,
@@ -1564,7 +1609,7 @@ def cmd_nightly(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     cmd = [
         sys.executable,
         str(worktree / "devtools" / "test.py"),
-        "nightly",
+        tag,
         "--in-checkout",
         "--report",
         str(report),
@@ -1777,6 +1822,363 @@ def nightly_issue_body(
     )
 
 
+# --- weekly ----------------------------------------------------------------
+
+# The weekly's memcheck leg (docs/testing.md, "Sanitizers"): tier 4's test
+# binaries under compute-sanitizer, through cargo's runner. CUDA only.
+# --error-exitcode=1 is load-bearing: the tool exits 0 with errors reported.
+# --require-cuda-init=no: a binary that never calls the runtime (a test that
+# reads cargo's graph) is not an error.
+MEMCHECK_FLAGS = (
+    "--tool",
+    "memcheck",
+    "--error-exitcode=1",
+    "--require-cuda-init=no",
+    "--print-limit",
+    "100",
+)
+MEMCHECK_TOOL = "/usr/local/cuda/bin/compute-sanitizer"
+MEMCHECK_SUMMARY = re.compile(r"^=+ ERROR SUMMARY: (\d+) errors?$")
+# The leg's self-check: one out-of-bounds device write, in a case only its
+# feature builds, which no gate passes (recipes/sys/tests/planted_oob.rs).
+PLANTED_CRATE = "fb-recipes-sys"
+PLANTED_FEATURE = "planted-oob"
+PLANTED_TEST = "planted_oob"
+# The tier-4 crates the leg leaves out whole, and the cases it leaves out of
+# the rest as libtest filters, each with why: the whole tier does not fit a
+# week (docs/testing.md, "Sanitizers", has the timing behind the choice).
+# Every case left out is listed, with its reason, by each run.
+MEMCHECK_LEFT_OUT: dict[str, str] = {
+    "fb-steps": "not in the memcheck subset: whole steps and calculations,"
+    " hours under memcheck, whose kernels the wrapped crates' cases launch",
+}
+MEMCHECK_SKIPS: dict[str, str] = {}
+
+
+class WeeklyLeg(NamedTuple):
+    """What the memcheck leg brings back for the summary line."""
+
+    rc: int
+    # [passed, failed, ignored] of the wrapped run.
+    counts: list[int]
+    # One `<binary>: N memcheck error(s)` per binary that reported any.
+    errors: list[str]
+    # Every tier-4 case the leg did not wrap, as `<binary>: <case> -- why`.
+    unwrapped: list[str]
+
+
+def memcheck_tool() -> str | None:
+    """compute-sanitizer: on PATH, else where the CUDA image installs it."""
+    found = shutil.which("compute-sanitizer")
+    if found:
+        return found
+    return MEMCHECK_TOOL if os.access(MEMCHECK_TOOL, os.X_OK) else None
+
+
+def host_triple() -> str:
+    """rustc's host target triple, which names cargo's runner variable."""
+    out = subprocess.run(
+        ["rustc", "-vV"], capture_output=True, text=True, check=True
+    ).stdout
+    return next(
+        line.split(":", 1)[1].strip()
+        for line in out.splitlines()
+        if line.startswith("host:")
+    )
+
+
+def runner_env(tool: str, triple: str) -> dict[str, str]:
+    """CARGO_TARGET_<TRIPLE>_RUNNER set to memcheck: cargo runs each test
+    binary under it, as CMAKE_TEST_LAUNCHER ran each ctest one."""
+    var = "CARGO_TARGET_" + re.sub(r"[^A-Z0-9]", "_", triple.upper()) + "_RUNNER"
+    return {var: shlex.join([tool, *MEMCHECK_FLAGS])}
+
+
+def memcheck_errors(lines: list[str]) -> list[str]:
+    """One `<binary>: N memcheck error(s)` for each test binary whose
+    ERROR SUMMARY counts any, the binary named as cargo_counts names it."""
+    found = []
+    name = "?"
+    for line in lines:
+        if m := CARGO_RUNNING.match(line):
+            name = cargo_binary(m)
+        elif (m := MEMCHECK_SUMMARY.match(line.strip())) and int(m.group(1)):
+            found.append(f"{name}: {m.group(1)} memcheck error(s)")
+    return found
+
+
+def planted_verdict(rc: int, lines: list[str]) -> str | None:
+    """None when the planted case ran as the self-check needs: memcheck
+    reported its write, the case itself passed, and the run exited
+    non-zero. Else why the leg cannot be trusted."""
+    errors = memcheck_errors(lines)
+    passed = any(
+        (m := CARGO_RESULT.match(line)) and m.group(1) == "1" for line in lines
+    )
+    if rc == 0:
+        if errors:
+            return (
+                "memcheck reported the planted write but the run exited 0:"
+                " --error-exitcode=1 is ignored"
+            )
+        return "the planted write passed: memcheck did not wrap the test binary"
+    if not errors:
+        return f"the planted case failed (exit {rc}) with no memcheck error counted"
+    if not passed:
+        return "the planted case itself failed: its failure is not memcheck's"
+    return None
+
+
+def cargo_listing(
+    selected: list[str], args: list[str], env: dict[str, str], log: Path
+) -> tuple[int, list[str]]:
+    """`cargo test <selected> -- --list <args>`'s lines, unwrapped: a
+    listing runs no case under the tool."""
+    cmd = cargo_cmd("test", *selected, "--", "--list", *args)
+    with log.open("a") as f:
+        f.write(f"--- weekly listing: {' '.join(cmd)} ---\n")
+        proc = subprocess.run(
+            cmd,
+            cwd=REPO_ROOT,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+        )
+        f.write(proc.stdout)
+    return proc.returncode, proc.stdout.splitlines()
+
+
+def weekly_memcheck(
+    tag: str, cfg: dict[str, str], preset: str, jobs: str, log: Path
+) -> WeeklyLeg:
+    """The memcheck leg: every crate tier 4 tests (every one that links the
+    library), its test binaries -- the libraries', binaries' and tests/
+    targets', not the doc-tests -- run under compute-sanitizer memcheck
+    through cargo's runner, on the CUDA card under its lock, device cases
+    included, one test thread, the slow cases returning at once
+    (FREE_BREAKFAST_FAST_TESTS). First the self-check: the planted case
+    (PLANTED_TEST) must fail under the same runner by memcheck's count
+    alone, or the leg is refused. Every tier-4 case not wrapped is listed
+    with its reason."""
+    fail = WeeklyLeg(1, [0, 0, 0], [], [])
+    if backend_of_preset(preset, cfg) != "cuda":
+        say(f"{tag}: memcheck is CUDA only; preset {preset} is not", err=True)
+        return fail._replace(rc=2)
+    tool = memcheck_tool()
+    if tool is None:
+        say(f"{tag}: compute-sanitizer not found (PATH, {MEMCHECK_TOOL})", err=True)
+        return fail._replace(rc=2)
+    if why := toolchain_unavailable():
+        say(f"{tag}: {why}", err=True)
+        return fail._replace(rc=2)
+    try:
+        every = tier4_crates(None)
+    except (CargoError, ValueError, KeyError) as e:
+        say(f"{tag}: memcheck: cannot read the workspace graph: {e}", err=True)
+        return fail
+    crates = [c for c in every if c not in MEMCHECK_LEFT_OUT]
+    left_out = [c for c in every if c in MEMCHECK_LEFT_OUT]
+    say(f"{tag}: memcheck over {len(crates)} crate(s): {' '.join(crates)}", log=log)
+    if rc := build_library(tag, "cuda", jobs, log):
+        return fail._replace(rc=rc)
+    build = REPO_ROOT / "build-cuda"
+    env = dict(
+        fast_env(),
+        CARGO_TARGET_DIR=str(REPO_ROOT / "target" / "cuda"),
+        FB_RUST_BUILD_DIR=str(build),
+    )
+    wrapped = env | runner_env(tool, host_triple())
+    say(f"{tag}: memcheck runner: {shlex.join([tool, *MEMCHECK_FLAGS])}", log=log)
+    jflag = ["-j", jobs] if jobs else []
+    selected = [a for c in crates for a in ("-p", c)]
+    targets = ["--lib", "--bins", "--tests"]
+    planted = cargo_cmd(
+        "test",
+        *jflag,
+        *("-p", PLANTED_CRATE, "--features", PLANTED_FEATURE),
+        *("--test", PLANTED_TEST),
+    )
+    cmd = cargo_cmd("test", *jflag, "--no-fail-fast", *selected, *targets)
+    cmd += ["--", "--test-threads=1", "--include-ignored"]
+    for pattern in [TIER5_PREFIX, *MEMCHECK_SKIPS]:
+        cmd += ["--skip", pattern]
+    # Built before the card is taken: the build needs no device.
+    for build_cmd in (
+        [*planted, "--no-run"],
+        cargo_cmd("test", *jflag, *selected, *targets, "--no-run"),
+    ):
+        if rc := run_logged(build_cmd, env, log):
+            say(f"{tag}: memcheck: FAILED to build: {' '.join(build_cmd)}", err=True)
+            return fail._replace(rc=rc)
+    with Card("cuda", cfg):
+        count, seen = device_probe(build)
+        say(f"{tag}:   {seen}", log=log)
+        if not count:
+            say(f"{tag}: memcheck: no device, so nothing to check", err=True)
+            return fail
+        rc, lines = run_captured(planted, wrapped, log)
+        if why := planted_verdict(rc, lines):
+            say(f"{tag}: memcheck self-check FAILED: {why}", err=True, log=log)
+            return fail
+        say(f"{tag}:   self-check: the planted write failed the run, as it must")
+        start = time.monotonic()
+        rc, lines = run_captured(cmd, wrapped, log)
+    rows, counts = cargo_counts(lines)
+    for row in rows:
+        say(f"{tag}:   {row}", log=log)
+    say(f"{tag}:   {slow_line(True)}", log=log)
+    errors = memcheck_errors(lines)
+    unwrapped = cargo_skips(lines)
+    listings = [
+        (
+            [*selected, "--doc"],
+            [],
+            "doc-test: rustdoc runs it without cargo's runner",
+        ),
+        (
+            [*selected, *targets],
+            ["--include-ignored", TIER5_PREFIX],
+            f"{TIER5_REASON}, and the weekly sees one",
+        ),
+        *(
+            ([*selected, *targets], ["--include-ignored", p], why)
+            for p, why in MEMCHECK_SKIPS.items()
+        ),
+        *(
+            (["-p", c, *targets], ["--include-ignored"], MEMCHECK_LEFT_OUT[c])
+            for c in left_out
+        ),
+    ]
+    for sel, args, why in listings:
+        lrc, listed = cargo_listing(sel, args, env, log)
+        if lrc != 0:
+            say(f"{tag}: memcheck: FAILED to list the unwrapped cases", err=True)
+            return WeeklyLeg(lrc, counts, errors, unwrapped)
+        unwrapped += cargo_listed(listed, why)
+    say(
+        f"{tag}:   memcheck: {counts[0]} passed, {counts[1]} failed,"
+        f" {counts[2]} ignored, {len(errors)} binary(ies) with errors"
+        f" ({time.monotonic() - start:.0f}s)",
+        log=log,
+    )
+    for e in errors:
+        say(f"{tag}:   {e}", log=log)
+    if unwrapped:
+        say(f"{tag}: memcheck did not wrap {len(unwrapped)} case(s):", log=log)
+        for u in unwrapped:
+            say(f"{tag}:   unwrapped {u}", log=log)
+    else:
+        say(f"{tag}: memcheck did not wrap: none", log=log)
+    if rc:
+        say(f"{tag}: memcheck FAILED: cargo test exited {rc}", err=True)
+    return WeeklyLeg(rc, counts, errors, unwrapped)
+
+
+def run_logged(cmd: list[str], env: dict[str, str], log: Path) -> int:
+    """`cmd`'s output to `log` alone; its status."""
+    with log.open("a") as f:
+        f.write(f"--- {' '.join(cmd)} ---\n")
+        f.flush()
+        return subprocess.run(
+            cmd, cwd=REPO_ROOT, env=env, stdout=f, stderr=subprocess.STDOUT, check=False
+        ).returncode
+
+
+def run_captured(
+    cmd: list[str], env: dict[str, str], log: Path
+) -> tuple[int, list[str]]:
+    """`cmd`'s output to `log`, and back as lines; its status."""
+    with log.open("a") as f:
+        f.write(f"--- {' '.join(cmd)} ---\n")
+        proc = subprocess.run(
+            cmd,
+            cwd=REPO_ROOT,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+        )
+        f.write(proc.stdout)
+    return proc.returncode, proc.stdout.splitlines()
+
+
+def weekly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
+    """What `weekly --dry-run` prints: the week's legs, in weekly_run's
+    order. Nothing is fetched or run."""
+    preset = args.preset or "default"
+    skips = ", ".join([*MEMCHECK_LEFT_OUT, *MEMCHECK_SKIPS]) or "nothing else"
+    return [
+        f"{args.rev} checked out clean in {cfg['WEEKLY_WORKTREE']}, then its"
+        " own test.py",
+        f"preset={preset}  card={backend_of_preset(preset, cfg)}",
+        "1. memcheck: the CMake project, then under the card lock the"
+        f" self-check ({PLANTED_CRATE} --features {PLANTED_FEATURE} --test"
+        f" {PLANTED_TEST}, which must fail), then every tier-4 crate's test"
+        " binaries under compute-sanitizer " + " ".join(MEMCHECK_FLAGS),
+        f"   left out: doc-tests, {TIER5_PREFIX}*, {skips}; each listed",
+        "2. the week's issue",
+    ]
+
+
+def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
+    """The inner half, in the weekly checkout: the memcheck leg, then the
+    issue. The later legs (ASan, Miri) plug in beside memcheck."""
+    tag = "weekly"
+    preset = args.preset or "default"
+    jobs = args.jobs or cfg["BUILD_JOBS"]
+    report = report_dir_of(args.report or cfg["SLOW_TIER_REPORTS"])
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    rev, diff_hash = tree_rev()
+    if diff_hash:
+        say(
+            f"{tag}: {REPO_ROOT} has tracked changes at {rev} -- not a clean checkout",
+            err=True,
+        )
+        return 2
+    log = report / f"weekly-{stamp}-{rev}-{preset}.log"
+    say(f"{tag}: {REPO_ROOT} @ {rev}  preset={preset} -> {log}")
+    leg = weekly_memcheck(tag, cfg, preset, jobs, log)
+    rc = leg.rc
+    failed = [f"memcheck (rc={rc})"] if rc else []
+    verdict = "PASS" if rc == 0 else f"FAIL(rc={rc})"
+    summary = (
+        f"test.py weekly {verdict}  rev={rev}  preset={preset}  mode=weekly"
+        f"  stamp={stamp}{run_fields(args)}"
+        f"  memcheck={'/'.join(map(str, leg.counts))}"
+        f"  memcheck-errors={len(leg.errors)}  unwrapped={len(leg.unwrapped)}"
+    )
+    week = {
+        "summary": summary,
+        "commit": rev,
+        "host": load_metrics().host_name(cfg["METRICS_HOST"]),
+        "preset": preset,
+        "metrics": None,
+        "log": str(log),
+    }
+
+    def body() -> str:
+        ni = load_nightly_issue()
+        text = log.read_text(errors="replace") if log.is_file() else ""
+        cases = [
+            {"name": e, "binary": "memcheck", "status": "fail"} for e in leg.errors
+        ]
+        return gate_body(tag, ni.failure_body(week, failed, cases, ni.excerpt(text)))
+
+    field = file_issue(args.issue_title, rc == 0, week, body, log, tag)
+    if field == "issue=FAILED" and rc == 0:
+        rc = 1
+        summary = summary.replace(" PASS ", f" FAIL(rc={rc}) ", 1)
+    if field:
+        summary += f"  {field}"
+    say(summary, log=log)
+    with (report / "summary.log").open("a") as f:
+        f.write(summary + "\n")
+    return rc
+
+
 # --- arguments -------------------------------------------------------------
 
 
@@ -1789,11 +2191,14 @@ def parse(argv: list[str]) -> argparse.Namespace:
         epilog="More in devtools/test.py's docstring and docs/testing.md.",
     )
     gates = parser.add_subparsers(
-        dest="gate", required=True, metavar="{push,pr,nightly,cargo-lint}"
+        dest="gate", required=True, metavar="{push,pr,nightly,weekly,cargo-lint}"
     )
     push = gates.add_parser("push", help="what the pre-push hook runs")
     pr = gates.add_parser("pr", help="the gate before opening a PR")
     nightly = gates.add_parser("nightly", help="what the timer runs")
+    weekly = gates.add_parser(
+        "weekly", help="what the weekly timer runs: memcheck over tier 4"
+    )
     gates.add_parser(
         "cargo-lint", help="cargo fmt --check and clippy (the commit hook's, CI's)"
     )
@@ -1803,21 +2208,23 @@ def parse(argv: list[str]) -> argparse.Namespace:
             help="the card tier 4 runs on: hip, or default for CUDA"
             " (default: CMAKE_PRESET)",
         )
-    nightly.add_argument(
-        "--preset", help="the card tier 4 runs on (default: default, the CUDA card)"
-    )
-    for p in (push, pr, nightly):
+    for p in (nightly, weekly):
+        p.add_argument(
+            "--preset", help="the card tier 4 runs on (default: default, the CUDA card)"
+        )
+    for p in (push, pr, nightly, weekly):
         p.add_argument("-j", "--jobs", help="compile jobs (default: BUILD_JOBS)")
     push.add_argument(
         "--dry-run",
         action="store_true",
         help="say which halves would run, and run neither",
     )
-    nightly.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="say what the night would run, and fetch and run nothing",
-    )
+    for p in (nightly, weekly):
+        p.add_argument(
+            "--dry-run",
+            action="store_true",
+            help="say what the run would do, and fetch and run nothing",
+        )
     pr.add_argument(
         "--all",
         action="store_true",
@@ -1825,20 +2232,22 @@ def parse(argv: list[str]) -> argparse.Namespace:
     )
     pr.add_argument("--only", choices=("python", "cargo"), help="run one half")
     pr.add_argument("--report", help="log directory (default: SLOW_TIER_REPORTS)")
-    nightly.add_argument(
-        "--rev", default="origin/main", help="what to test (default: origin/main)"
-    )
-    nightly.add_argument(
-        "--report", help="log directory (default: SLOW_TIER_REPORTS, primary checkout)"
-    )
-    nightly.add_argument(
-        "--issue-title",
-        help="file the night's GitHub issue under this title (default: one for"
-        " origin/main; another rev files none)",
-    )
-    # Internal: the outer half re-runs the nightly checkout's own test.py
-    # with it, once the checkout is made.
-    nightly.add_argument("--in-checkout", action="store_true", help=argparse.SUPPRESS)
+    for p in (nightly, weekly):
+        p.add_argument(
+            "--rev", default="origin/main", help="what to test (default: origin/main)"
+        )
+        p.add_argument(
+            "--report",
+            help="log directory (default: SLOW_TIER_REPORTS, primary checkout)",
+        )
+        p.add_argument(
+            "--issue-title",
+            help="file the run's GitHub issue under this title (default: one for"
+            " origin/main; another rev files none)",
+        )
+        # Internal: the outer half re-runs the clean checkout's own test.py
+        # with it, once the checkout is made.
+        p.add_argument("--in-checkout", action="store_true", help=argparse.SUPPRESS)
     return parser.parse_args(argv)
 
 
@@ -1862,6 +2271,14 @@ def main(argv: list[str]) -> int:
             return 0
         if args.in_checkout:
             return nightly_run(args, cfg)
+        return cmd_nightly(args, cfg)
+    if args.gate == "weekly":
+        if args.dry_run:
+            for line in weekly_plan(args, cfg):
+                say(f"weekly: {line}")
+            return 0
+        if args.in_checkout:
+            return weekly_run(args, cfg)
         return cmd_nightly(args, cfg)
     if args.gate == "push":
         rc = cmd_push(args, cfg)

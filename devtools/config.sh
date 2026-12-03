@@ -369,6 +369,10 @@ METRICS_HOST=${METRICS_HOST:-}
 # NIGHTLY_WORKTREE is its clean checkout of origin/main, under the MAIN
 # checkout like METRICS_WORKTREE, and never the primary checkout itself.
 NIGHTLY_WORKTREE=${NIGHTLY_WORKTREE:-.claude/worktrees/nightly}
+# The weekly's (devtools/test.py weekly; docs/testing.md "Sanitizers"), made
+# and reset the same way. A checkout of its own: the two timers' runs may
+# overlap, and one must never reset the other's tree mid-run.
+WEEKLY_WORKTREE=${WEEKLY_WORKTREE:-.claude/worktrees/weekly}
 
 # The nightly's dead man's switch (devtools/nightly_stale.py): doctor.sh and
 # test.py push/pr warn when the newest timer night in summary.log is older
