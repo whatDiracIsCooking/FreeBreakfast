@@ -256,10 +256,14 @@ Panics are never caught for control flow.
 
 ### GPU codes
 
-**GPU errors bubble up.** Every wwr call's status goes through `gpu_status`
-into an `Error`. The crate does this today, with the message built from the
-backend's code name and description. The design keeps the backend's code itself
-too, not just its text:
+**GPU errors bubble up.** Every wwr call's status goes through
+`fb_core_gpu::device`'s statuses into an `Error`, its message the call's
+name and the status's (`wwr_memcpy_async: WWR_STATUS_INVALID_VALUE`,
+`gemm: WWR_BLAS_STATUS_EXECUTION_FAILED`). No healthy card fails those
+calls, so a test reaches the failure arms through the fault seam
+([`gpu_layer.md`](gpu_layer.md), "The runtime"), which makes a named call
+return a chosen status in a test build and exists in no other. The design
+keeps the backend's code itself too, not just its text:
 
 - **The code's name is the vendor's own** (`cudaErrorMemoryAllocation`,
   `hipErrorOutOfMemory`), so a message can be searched for in the vendor docs.

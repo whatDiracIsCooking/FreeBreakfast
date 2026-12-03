@@ -36,6 +36,9 @@
 //!   over several devices ([`GpuResources::in_clique`]).
 //! - [`Range`]: a profiler range on this thread, behind the crate's `tx`
 //!   feature, the device view of a [`scope!`](crate::scope).
+//! - `fault`, in a test build alone (`cfg(test)`, or the crate's
+//!   `test-support` feature): a named runtime, BLAS or solver call made
+//!   to return a chosen status without being made.
 //!
 //! **Each call makes its stream's device current.** A stream and an event
 //! remember their device, and every method holds a [`ScopedDevice`] on it
@@ -51,6 +54,8 @@
 //! error (`docs/diagnostics.md`, "`Drop` cannot fail").
 
 mod ccl;
+#[cfg(any(test, feature = "test-support"))]
+pub mod fault;
 mod fork;
 mod gpu;
 #[cfg(test)]
@@ -87,15 +92,27 @@ pub use wwr_sys::{
     wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode, wwr_half,
 };
 
-/// A runtime call's status as a [`Status`], located at the caller: a
-/// `GpuRuntime` error naming the status. Out of memory is no exception: an
-/// `Allocation` error is a value only at admission (`docs/diagnostics.md`,
-/// "Allocation is a planning-time error").
+/// Without a test build, no fault seam: every call is made.
+#[cfg(not(any(test, feature = "test-support")))]
+mod fault {
+    /// `make`'s status.
+    #[inline(always)]
+    pub(crate) fn status<S>(_call: &str, make: impl FnOnce() -> S) -> S {
+        make()
+    }
+}
+
+/// The status of the runtime call `call`, made by `make`, as a
+/// [`Status`] located at the caller: a `GpuRuntime` error naming the call
+/// and the status. Out of memory is no exception: an `Allocation` error is
+/// a value only at admission (`docs/diagnostics.md`, "Allocation is a
+/// planning-time error"). In a test build a fault injected for `call`
+/// stands in for it (`fault`).
 #[track_caller]
-fn runtime_status(code: wwr_status) -> Status {
-    match code {
+pub(crate) fn runtime_status(call: &str, make: impl FnOnce() -> wwr_status) -> Status {
+    match fault::status(call, make) {
         wwr_status::WWR_STATUS_SUCCESS => Ok(()),
-        _ => Err(Error::gpu(format!("{code:?}"))),
+        code => Err(Error::gpu(format!("{call}: {code:?}"))),
     }
 }
 
@@ -126,7 +143,10 @@ pub fn launch_status(what: &str, status: LaunchStatus) -> Status {
     let out_of_memory = WWR_STATUS_MEMORY_ALLOCATION as i32;
     fb_kernel_abi::launch_status(what, status, out_of_memory, |code, at| {
         let known = ERRORS.into_iter().find(|s| *s as i32 == code)?;
-        Some(runtime_status(known).map_err(|e| Error { origin: at, ..e }))
+        Some(Err(Error {
+            origin: at,
+            ..Error::gpu(format!("{known:?}"))
+        }))
     })
 }
 
@@ -146,7 +166,9 @@ fn log_destroy<T>(what: &str, result: &Result<T>, location: &Location<'_>) {
 pub fn device_count() -> Result<i32> {
     let mut n = 0;
     // SAFETY: a plain runtime call writing one local.
-    runtime_status(unsafe { wwr_sys::wwr_get_device_count(&mut n) })?;
+    runtime_status("wwr_get_device_count", || unsafe {
+        wwr_sys::wwr_get_device_count(&mut n)
+    })?;
     Ok(n)
 }
 
@@ -165,8 +187,9 @@ pub fn memory(physical: i32) -> Result<(u64, u64)> {
         reason = "free memory read for the budget's cap, before anything runs: admission, not a width at run time"
     )]
     // SAFETY: a plain runtime call writing two locals.
-    let status = unsafe { wwr_sys::wwr_mem_get_info(&mut free, &mut total) };
-    runtime_status(status)?;
+    runtime_status("wwr_mem_get_info", || unsafe {
+        wwr_sys::wwr_mem_get_info(&mut free, &mut total)
+    })?;
     Ok((free as u64, total as u64))
 }
 
@@ -242,9 +265,13 @@ impl ScopedDevice {
     fn try_new(physical: i32) -> Result<ScopedDevice> {
         let mut before = 0;
         // SAFETY: a plain runtime call writing one local.
-        runtime_status(unsafe { wwr_sys::wwr_get_device(&mut before) })?;
+        runtime_status("wwr_get_device", || unsafe {
+            wwr_sys::wwr_get_device(&mut before)
+        })?;
         // SAFETY: a plain runtime call; a bad index is a status.
-        runtime_status(unsafe { wwr_sys::wwr_set_device(physical) })?;
+        runtime_status("wwr_set_device", || unsafe {
+            wwr_sys::wwr_set_device(physical)
+        })?;
         Ok(ScopedDevice {
             before,
             not_send: PhantomData,
@@ -258,7 +285,7 @@ impl Drop for ScopedDevice {
     /// to the wrong card, which is worse than stopping.
     fn drop(&mut self) {
         // SAFETY: a plain runtime call, to a device that was current.
-        check_or_abort(runtime_status(unsafe {
+        check_or_abort(runtime_status("wwr_set_device", || unsafe {
             wwr_sys::wwr_set_device(self.before)
         }));
     }

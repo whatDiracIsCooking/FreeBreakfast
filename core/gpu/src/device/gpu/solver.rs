@@ -42,7 +42,7 @@ impl GpuResources {
         let mut lwork = 0;
         // SAFETY: a size query on a live handle: it reads the dimensions and
         // neither array, and writes one integer through a valid local.
-        solver_status("syevd_lwork", unsafe {
+        solver_status("syevd_lwork", || unsafe {
             wwr_sys::wwr_solver_dn_dsyevd_buffer_size(
                 self.solver,
                 EIG_VECTORS,
@@ -100,7 +100,7 @@ impl GpuResources {
         // work at least the query's lwork, checked above, each until the
         // enqueued work finishes and each its memory's only user, so the
         // four are apart; the handle is live and on the stream.
-        solver_status("syevd", unsafe {
+        solver_status("syevd", || unsafe {
             wwr_sys::wwr_solver_dn_dsyevd(
                 self.solver,
                 EIG_VECTORS,

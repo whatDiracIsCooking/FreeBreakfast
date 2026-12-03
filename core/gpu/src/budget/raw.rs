@@ -2,11 +2,10 @@
 
 use std::ffi::c_void;
 
-use fb_core::error_handling::{Error, Status, check_or_abort};
-use wwr_sys::wwr_status;
+use fb_core::error_handling::check_or_abort;
 
 use crate::budget::ALIGN;
-use crate::device::ScopedDevice;
+use crate::device::{ScopedDevice, runtime_status};
 
 /// Where an allocation lives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,15 +16,6 @@ pub(crate) enum Mem {
     Pinned,
     /// The plain host heap, zeroed: a host-backed plan's every kind.
     Host,
-}
-
-/// A runtime call's status as a [`Status`], naming `what`.
-#[track_caller]
-fn status(code: wwr_status, what: &str) -> Status {
-    match code {
-        wwr_status::WWR_STATUS_SUCCESS => Ok(()),
-        _ => Err(Error::gpu(format!("{what}: {code:?}"))),
-    }
 }
 
 /// One allocation of at least a byte, freed on drop.
@@ -64,15 +54,19 @@ impl RawBuf {
                 let mut p: *mut c_void = std::ptr::null_mut();
                 // SAFETY: writes one pointer through a valid local, with the
                 // device current.
-                let code = unsafe { wwr_sys::wwr_malloc(&mut p, bytes) };
-                check_or_abort(status(code, &format!("wwr_malloc of {bytes} bytes")));
+                let made = runtime_status("wwr_malloc", || unsafe {
+                    wwr_sys::wwr_malloc(&mut p, bytes)
+                });
+                check_or_abort(made.map_err(|e| e.with_context(format!("{bytes} bytes"))));
                 p.cast::<u8>()
             }
             Mem::Pinned => {
                 let mut p: *mut c_void = std::ptr::null_mut();
                 // SAFETY: writes one pointer through a valid local.
-                let code = unsafe { wwr_sys::wwr_host_alloc(&mut p, bytes, 0) };
-                check_or_abort(status(code, &format!("wwr_host_alloc of {bytes} bytes")));
+                let made = runtime_status("wwr_host_alloc", || unsafe {
+                    wwr_sys::wwr_host_alloc(&mut p, bytes, 0)
+                });
+                check_or_abort(made.map_err(|e| e.with_context(format!("{bytes} bytes"))));
                 let p = p.cast::<u8>();
                 // SAFETY: `bytes` of host memory, just allocated and ours.
                 unsafe { std::ptr::write_bytes(p, 0xFF, bytes) };
@@ -104,12 +98,13 @@ impl Drop for RawBuf {
             Mem::Device(physical) => {
                 let _current = ScopedDevice::new(physical);
                 // SAFETY: allocated by wwr_malloc on this device, freed once.
-                status(unsafe { wwr_sys::wwr_free(self.ptr.cast()) }, "wwr_free")
+                runtime_status("wwr_free", || unsafe { wwr_sys::wwr_free(self.ptr.cast()) })
             }
             Mem::Pinned => {
                 // SAFETY: allocated by wwr_host_alloc, freed once.
-                let code = unsafe { wwr_sys::wwr_free_host(self.ptr.cast()) };
-                status(code, "wwr_free_host")
+                runtime_status("wwr_free_host", || unsafe {
+                    wwr_sys::wwr_free_host(self.ptr.cast())
+                })
             }
             Mem::Host => {
                 // SAFETY: allocated with this layout, freed once.

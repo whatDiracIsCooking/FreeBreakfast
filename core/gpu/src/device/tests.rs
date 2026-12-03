@@ -37,7 +37,8 @@ impl<T> DeviceBuf<T> {
         let mut ptr: *mut std::ffi::c_void = std::ptr::null_mut();
         // SAFETY: writes one pointer through a valid local.
         let status = unsafe { wwr_sys::wwr_malloc(&mut ptr, len.max(1) * size_of::<T>()) };
-        runtime_status(status).unwrap();
+        // Not through the fault seam: a fixture never takes a test's fault.
+        assert_eq!(status, wwr_sys::wwr_status::WWR_STATUS_SUCCESS);
         DeviceBuf {
             ptr: ptr.cast(),
             len,
@@ -50,7 +51,8 @@ impl<T> Drop for DeviceBuf<T> {
         // SAFETY: allocated by `wwr_malloc` in `new`, freed once; every test
         // syncs its streams before its buffers drop.
         let status = unsafe { wwr_sys::wwr_free(self.ptr.cast()) };
-        runtime_status(status).unwrap();
+        // Not through the fault seam: a fixture never takes a test's fault.
+        assert_eq!(status, wwr_sys::wwr_status::WWR_STATUS_SUCCESS);
     }
 }
 
@@ -89,7 +91,8 @@ impl<T: Copy> Pinned<T> {
         let bytes = values.len().max(1) * size_of::<T>();
         // SAFETY: writes one pointer through a valid local.
         let status = unsafe { wwr_sys::wwr_host_alloc(&mut ptr, bytes, 0) };
-        runtime_status(status).unwrap();
+        // Not through the fault seam: a fixture never takes a test's fault.
+        assert_eq!(status, wwr_sys::wwr_status::WWR_STATUS_SUCCESS);
         let ptr = ptr.cast::<T>();
         // SAFETY: `ptr` holds `values.len()` elements, just allocated.
         unsafe { std::ptr::copy_nonoverlapping(values.as_ptr(), ptr, values.len()) };
@@ -125,7 +128,8 @@ impl<T> Drop for Pinned<T> {
         // SAFETY: allocated by `wwr_host_alloc`, freed once, after the
         // test's syncs.
         let status = unsafe { wwr_sys::wwr_free_host(self.ptr.cast()) };
-        runtime_status(status).unwrap();
+        // Not through the fault seam: a fixture never takes a test's fault.
+        assert_eq!(status, wwr_sys::wwr_status::WWR_STATUS_SUCCESS);
     }
 }
 
