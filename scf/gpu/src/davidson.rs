@@ -15,7 +15,8 @@
 //!    corrections `t = P r` (`P` the preconditioner's diagonal),
 //!    projected off V twice, and their Gram matrix `S = Tᵀ T`; reads the
 //!    norms and S. A pair whose `‖r‖` is at or under the tolerance has
-//!    converged; when all k have, X is the caller's;
+//!    converged; when all k have, or the lowest Ritz value is under the
+//!    caller's bar, X is the caller's;
 //! 3. orthonormalizes the unconverged corrections on the host from S
 //!    (`S̃ = D^(-1/2) S D^(-1/2) = U σ Uᵀ`, `D = diag(S)`, the directions of
 //!    σ above `KEEP` kept, so the new block is orthonormal to round-off
@@ -178,14 +179,25 @@ impl Davidson {
 }
 
 impl Eigensolver<'_> {
-    /// The lowest `values.len()` eigenpairs of the operator, at most the
-    /// layout's k: the eigenvalues ascending into `values`, each pair's
-    /// residual norm `‖A x − λ x‖` into `residuals`, the eigenvectors
-    /// (orthonormal) into `vectors`, `n` each side by side; and the
-    /// iterations run. It starts from the unit vectors at the indices
-    /// `start`, one a pair, distinct, and stops when every residual is at
-    /// or below `tolerance`; an eigenvalue is then within `‖r‖² / gap` of
-    /// the operator's, `gap` its distance to the rest of the spectrum.
+    /// The lowest `values.len()` eigenpairs of the operator: the
+    /// eigenvalues ascending into `values`, each pair's residual norm
+    /// `‖A x − λ x‖` into `residuals`, the eigenvectors (orthonormal) into
+    /// `vectors`, `n` each side by side; and the iterations run. It starts
+    /// from a block of the unit vectors at the indices `start`, distinct,
+    /// and with `dense = Some(scale)` one more, `scale` times `diagonal`
+    /// with the unit vectors' entries zeroed (the caller's `scale` makes it
+    /// unit norm): nonzero on every index, it overlaps every symmetry block
+    /// of the operator, which unit vectors alone need not. The block, at
+    /// most the layout's k and at least the pairs reported, is carried
+    /// whole (its Ritz vectors in `vectors`, each expanded while above the
+    /// tolerance), and only the reported pairs must converge. It stops
+    /// when every reported residual is at
+    /// or below `tolerance`, or when the lowest Ritz value is below `below`
+    /// (`f64::NEG_INFINITY` never): by Cauchy interlacing a Ritz value
+    /// bounds the lowest eigenvalue from above, so the operator has an
+    /// eigenvalue below `below` too. A converged eigenvalue is within
+    /// `‖r‖² / gap` of the operator's, `gap` its distance to the rest of
+    /// the spectrum.
     ///
     /// `op(held, input, output)` is `output = A input`, both `n × m` on
     /// gpu0 side by side, `m` at most k; `diagonal` the preconditioner's,
@@ -203,12 +215,13 @@ impl Eigensolver<'_> {
     /// If an earlier solve's read failed, which took a host end with it.
     #[debug_requires(
         le!(1, values.len())
-            && le!(values.len(), self.k)
+            && le!(values.len(), start.len() + usize::from(dense.is_some()))
+            && le!(start.len() + usize::from(dense.is_some()), self.k)
             && eq!(values.len(), residuals.len())
-            && eq!(values.len(), start.len())
-            && le!(self.n * values.len(), vectors.len())
+            && le!(self.n * (start.len() + usize::from(dense.is_some())), vectors.len())
             && le!(self.n, diagonal.len()),
-        "a pair and at most k, a start and a residual each, vectors and diagonal hold them"
+        "a pair and at most the block, a block of at most k, a residual a pair, vectors and \
+         diagonal hold them"
     )]
     #[debug_requires(
         start.iter().all(|&i| i < self.n)
@@ -225,8 +238,8 @@ impl Eigensolver<'_> {
         held: &mut Held<'_>,
         step: &str,
         diagonal: &impl DeviceSlice<f64>,
-        start: &[usize],
-        (tolerance, max_iterations): (f64, usize),
+        (start, dense): (&[usize], Option<f64>),
+        (tolerance, max_iterations, below): (f64, usize, f64),
         (values, residuals): (&mut [f64], &mut [f64]),
         vectors: &mut impl DeviceSliceMut<f64>,
         mut op: impl FnMut(&mut Held<'_>, &Part<'_, f64>, &mut PartMut<'_, f64>) -> Status,
@@ -249,7 +262,8 @@ impl Eigensolver<'_> {
             h_ritz: home_ritz,
             h_one: home_one,
         } = self;
-        let (n, s, k, lk) = (*n, *subspace, values.len(), *layout_k);
+        let (n, s, want, lk) = (*n, *subspace, values.len(), *layout_k);
+        let k = start.len() + usize::from(dense.is_some());
         // The scalars' layout: G, `s × s`, the residuals' and corrections'
         // squared norms, `lk` each, and S, `lk × lk`.
         let (at_r, at_t, at_s) = (s * s, s * s + lk, s * s + 2 * lk);
@@ -276,7 +290,8 @@ impl Eigensolver<'_> {
             clippy::disallowed_macros,
             reason = "per pair, its λ, ‖r‖² and ‖t‖²: 3 k doubles"
         )]
-        let (mut lambda, mut r2, mut t2) = (vec![0.0; k], vec![0.0; k], vec![0.0; k]);
+        let (mut lambda, mut r2, mut t2, mut norms) =
+            (vec![0.0; k], vec![0.0; k], vec![0.0; k], vec![0.0; k]);
 
         // V = the start's unit vectors, through the device 1.0; their
         // products. The 1.0 goes up at the run's first solve from a tenant
@@ -292,6 +307,16 @@ impl Eigensolver<'_> {
         for (j, &i) in start.iter().enumerate() {
             gpu.stream()
                 .copy_device(&mut part_mut(v, i + n * j, 1), &part(&*one, 0, 1))?;
+        }
+        if let Some(scale) = dense {
+            // The all-pairs start: the preconditioner's diagonal off the
+            // unit vectors' indices, scaled to unit norm by the caller.
+            let d = part(diagonal, 0, n);
+            let column = &mut part_mut(v, n * (k - 1), n);
+            gpu.geam(OP_N, OP_N, ni, 1, scale, &d, ni, 0.0, &d, ni, column, ni)?;
+            for &i in start {
+                gpu.stream().zero(&mut part_mut(v, n * (k - 1) + i, 1))?;
+            }
         }
         op(held, &part(&*v, 0, nk), &mut part_mut(av, 0, nk))?;
         let mut m = k;
@@ -476,9 +501,10 @@ impl Eigensolver<'_> {
             (h, h_ritz) = turn_read!(read.join(staged)?)?;
             for j in 0..k {
                 (r2[j], t2[j]) = (h[j], h[lk + j]);
-                residuals[j] = r2[j].max(0.0).sqrt();
-                values[j] = lambda[j];
+                norms[j] = r2[j].max(0.0).sqrt();
             }
+            residuals.copy_from_slice(&norms[..want]);
+            values.copy_from_slice(&lambda[..want]);
             let corrections = 2 * lk;
             for q in 0..k {
                 gram[k * q..k * (q + 1)]
@@ -490,7 +516,7 @@ impl Eigensolver<'_> {
                 .iter()
                 .filter(|&&r| r > tolerance || r.is_nan())
                 .count();
-            if open == 0 {
+            if open == 0 || lambda[0] < below {
                 *home = Some(h);
                 *home_ritz = Some(h_ritz);
                 return Ok(iterations);
@@ -500,7 +526,7 @@ impl Eigensolver<'_> {
                 *home = Some(h);
                 *home_ritz = Some(h_ritz);
                 return Err(Error::max_iterations_exceeded(format!(
-                    "{step}: {open} of {k} eigenpairs above the tolerance {tolerance:.1e} after \
+                    "{step}: {open} of {want} eigenpairs above the tolerance {tolerance:.1e} after \
                      {max_iterations} iterations, the largest |r| {largest:.3e}"
                 )));
             }
@@ -512,7 +538,7 @@ impl Eigensolver<'_> {
             // hold A T and V's next columns' products are (A T) Z, with no
             // operator between Z's upload and its read.
             let (candidates, kept) = new_block(
-                (&gram, &t2, &*residuals),
+                (&gram, &t2, &norms),
                 (tolerance, k),
                 &mut basis,
                 &mut h_ritz[..k * k],

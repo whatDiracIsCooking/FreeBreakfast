@@ -25,10 +25,11 @@ use crate::orbital_hessian::{DENOMINATOR_FLOOR, OrbitalHessian};
 /// unstable after three is left, and the log says so.
 pub const MAX_FOLLOWS: usize = 3;
 
-/// `[scf] follow_instability`'s Davidson: `[stability]`'s `roots`,
-/// `tolerance` and `max_iterations` (its defaults with no table), the
-/// roots at most the rotations, and the Hessian product's pass width, the
-/// most left factors the ERI buffer holds at one aux row.
+/// `[scf] follow_instability`'s Davidson: the roots (the step asks for
+/// one, the lowest, whose eigenvector it follows), at most the rotations,
+/// `[stability]`'s `tolerance` and `max_iterations` (its defaults with no
+/// table), and the Hessian product's pass width, the most left factors the
+/// ERI buffer holds at one aux row.
 #[derive(Clone, Copy, Debug)]
 pub struct Follow {
     /// The lowest eigenpairs the Davidson finds.
@@ -64,10 +65,12 @@ pub(crate) struct FollowSpans {
 }
 
 /// The Davidson's subspace at `roots` pairs of an operator of order `vo`:
-/// eight vectors a root, at most the operator's order, as the stability
-/// check's.
+/// eight vectors a root and at least 24, at most the operator's order (the
+/// stability check's and the follow's). At one root from three unit
+/// vectors, gly10's lowest converged in 71 iterations at 24 against 93 at
+/// 8, of the default 100 (#2502).
 fn subspace(vo: usize, roots: usize) -> usize {
-    (8 * roots).min(vo)
+    (8 * roots).max(24).min(vo)
 }
 
 impl FollowSpans {
@@ -92,7 +95,7 @@ impl FollowSpans {
         }
         let vo = v * o;
         let (k, w) = (follow.roots.min(vo), follow.width);
-        let s = subspace(vo, k);
+        let (block, s) = (davidson_block(vo, k), subspace(vo, k));
         let fits = |e: Option<usize>| e.is_some_and(|e| i32::try_from(e).is_ok());
         if !(fits(vo.checked_mul(s)) && fits(w.checked_mul(n * o))) {
             return Err(Error::unsupported(format!(
@@ -104,12 +107,12 @@ impl FollowSpans {
         Ok(FollowSpans {
             dims: (n, o),
             follow,
-            davidson: Davidson::new(dev, pin, vo, k, s),
+            davidson: Davidson::new(dev, pin, vo, block, s),
             constants: dev.span(2 * vo),
             left: dev.span(n * o * w),
             half: dev.span(n * o * w),
             sums: (0..w).map(|_| dev.span(n * n)).collect(),
-            vectors: dev.span(vo * k),
+            vectors: dev.span(vo * block),
             h_epsilon: pin.span(n),
             h_constants: pin.span(2 * vo),
             h_values: pin.span(k),
@@ -166,13 +169,13 @@ pub(crate) struct Follower<'a> {
 }
 
 impl Follower<'_> {
-    /// The lowest `[stability] roots` eigenvalues of the orbital Hessian M
+    /// The lowest [`Follow::roots`] eigenvalues of the orbital Hessian M
     /// at the canonical orbitals `c` and their energies `epsilon` on gpu0,
     /// which the eigensolve that left them vouches for with `info`: ε and
     /// the flag read through `h_info`, one wait; the gaps `ε_a − ε_i` and
     /// the preconditioner `(ε_a − ε_i)⁻¹` (a pair at or under
     /// [`DENOMINATOR_FLOOR`] unscaled) formed on the host and uploaded, read
-    /// alone; then the Davidson from the unit vectors of the smallest gaps,
+    /// alone; then the Davidson from [`davidson_start`]'s block,
     /// each product a J/K pass by `jk` of at most the pass's width. The
     /// eigenvalues ascending, the largest residual and the iterations, the
     /// eigenvectors in [`Follower::vectors`], or the Davidson's failure to
@@ -225,7 +228,8 @@ impl Follower<'_> {
             )));
         }
         // The gaps and their floored inverse at `a + n_vir i`, and the
-        // start, the unit vectors of the k smallest gaps.
+        // start block, the smallest gaps' unit vectors and the all-pairs
+        // vector.
         let start = {
             let (gaps, inverse) = h_constants.split_at_mut(vo);
             for i in 0..o {
@@ -235,7 +239,7 @@ impl Follower<'_> {
                     inverse[a + v * i] = if d > DENOMINATOR_FLOOR { 1.0 / d } else { 1.0 };
                 }
             }
-            davidson_start(gaps, k)
+            davidson_start(gaps, inverse, k)
         };
         self.h_epsilon = Some(h_epsilon);
         // Read alone, at a stream the read above left idle: the gaps'
@@ -255,8 +259,12 @@ impl Follower<'_> {
             held,
             "[scf] follow_instability",
             &prec,
-            &start,
-            (self.follow.tolerance, self.follow.max_iterations),
+            (&start.0, start.1),
+            (
+                self.follow.tolerance,
+                self.follow.max_iterations,
+                f64::NEG_INFINITY,
+            ),
             (&mut self.h_values[..k], &mut self.h_residuals[..k]),
             &mut self.vectors,
             |held, input, output| {
@@ -291,40 +299,83 @@ impl Follower<'_> {
     }
 }
 
-/// The indices of the `k` smallest of `values`, ascending in value, the
-/// earlier index first among equals: the Davidson's start over the
-/// orbital Hessian, the unit vectors of the `k` smallest gaps
-/// `ε_a − ε_i`, the stability check's and the follow's.
+/// The unit vectors the Davidson's start block holds at least: three, the
+/// smallest gaps', beside the all-pairs vector ([`davidson_start`]).
+const START_UNITS: usize = 3;
+
+/// The Davidson's block over the orbital Hessian at `roots` reported pairs
+/// of an operator of order `vo`: [`davidson_start`]'s unit vectors, the
+/// roots and at least three, at most `vo`, and its all-pairs vector when
+/// they leave a pair out. The stability check's and the follow's layout.
+///
+/// ```
+/// assert_eq!(fb_scf::davidson_block(95, 1), 4);
+/// assert_eq!(fb_scf::davidson_block(95, 5), 6);
+/// assert_eq!(fb_scf::davidson_block(2, 1), 2);
+/// ```
+#[must_use]
+pub fn davidson_block(vo: usize, roots: usize) -> usize {
+    let units = roots.max(START_UNITS).min(vo);
+    units + usize::from(units < vo)
+}
+
+/// The Davidson's start over the orbital Hessian at `roots` reported
+/// pairs: the indices of the smallest `gaps` `ε_a − ε_i`, the roots and at
+/// least three, ascending in value, the earlier index first among equals;
+/// and, when they leave a pair out, the scale that makes the all-pairs
+/// vector, `inverse` (the preconditioner `(ε_a − ε_i)⁻¹`) off those
+/// indices, unit norm. That vector is nonzero on every pair, so it
+/// overlaps every symmetry block of the Hessian: the unit vectors of the
+/// smallest gaps can all lie in blocks without the lowest eigenvector,
+/// and a Davidson from them alone never finds it (F2 at 3.0 Å, #2502).
 ///
 /// ```
 /// let gaps = [3.0, 1.0, 2.0, 1.0, 5.0, 0.5];
-/// assert_eq!(fb_scf::davidson_start(&gaps, 3), [5, 1, 3]);
+/// let inverse = gaps.map(|g| 1.0 / g);
+/// let (units, scale) = fb_scf::davidson_start(&gaps, &inverse, 1);
+/// assert_eq!(units, [5, 1, 3]);
+/// let rest: f64 = [0, 2, 4].iter().map(|&i| inverse[i] * inverse[i]).sum();
+/// assert_eq!(scale, Some(1.0 / rest.sqrt()));
 /// ```
 #[must_use]
-pub fn davidson_start(values: &[f64], k: usize) -> Vec<usize> {
+pub fn davidson_start(gaps: &[f64], inverse: &[f64], roots: usize) -> (Vec<usize>, Option<f64>) {
+    let k = roots.max(START_UNITS);
     #[allow(clippy::disallowed_methods, reason = "the start's indices, k of them")]
     let mut best: Vec<usize> = Vec::with_capacity(k + 1);
-    for (i, &value) in values.iter().enumerate() {
-        let at = best.partition_point(|&j| values[j] <= value);
+    for (i, &value) in gaps.iter().enumerate() {
+        let at = best.partition_point(|&j| gaps[j] <= value);
         if at < k {
             best.insert(at, i);
             best.truncate(k);
         }
     }
-    best
+    let rest: f64 = (inverse.iter().enumerate())
+        .filter(|(i, _)| !best.contains(i))
+        .map(|(_, d)| d * d)
+        .sum();
+    let scale = (best.len() < gaps.len() && rest > 0.0).then(|| 1.0 / rest.sqrt());
+    (best, scale)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The start is the k smallest values' indices, ascending, the earlier
-    /// first among equals, and all of them when k is the length.
+    /// The start is the smallest values' indices, ascending, the earlier
+    /// first among equals, at least three and all of them when the roots
+    /// are the length, which leaves no all-pairs vector.
     #[test]
     fn the_start_is_the_smallest_gaps() {
         let values = [3.0, 1.0, 2.0, 1.0, 5.0, 0.5];
-        assert_eq!(davidson_start(&values, 3), [5, 1, 3]);
-        assert_eq!(davidson_start(&values, 6), [5, 1, 3, 2, 0, 4]);
-        assert_eq!(davidson_start(&values, 1), [5]);
+        let ones = [1.0; 6];
+        assert_eq!(
+            davidson_start(&values, &ones, 1),
+            (Vec::from([5, 1, 3]), Some(1.0 / 3.0_f64.sqrt()))
+        );
+        assert_eq!(
+            davidson_start(&values, &ones, 6),
+            (Vec::from([5, 1, 3, 2, 0, 4]), None)
+        );
+        assert_eq!(davidson_block(6, 6), 6);
     }
 }

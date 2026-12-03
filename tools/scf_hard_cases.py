@@ -190,7 +190,7 @@ def cell(row: dict) -> list[str]:
     return [
         turns,
         f"{row['jk_passes']}",
-        f"{row['seconds']:.2f}",
+        "—" if row["seconds"] is None else f"{row['seconds']:.2f}",
         f"{row['energy']:.9f}",
         check,
     ]

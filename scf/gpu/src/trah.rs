@@ -394,8 +394,8 @@ impl Trah<'_> {
             held,
             "scf: TRAH's micro-iterations",
             &self.prec,
-            &[0],
-            (tolerance, MAX_MICRO),
+            (&[0], None),
+            (tolerance, MAX_MICRO, f64::NEG_INFINITY),
             (&mut self.h_values[..1], &mut residual),
             &mut self.vectors,
             |held, input, output| {

@@ -320,15 +320,15 @@ fn the_follow_is_refused_at_a_triplet_and_beside_the_conventional_eri() {
 /// virtual) with it declares gpu0's device scratch larger than the default
 /// loop's by GDM's tenants (the rotation's, as
 /// `the_gdm_state_is_budgeted_only_with_the_option` counts them) and the
-/// follow's: the Davidson's at `[stability] roots` = 3 and a subspace of
-/// 24 (V and AV, `n_vir n_occ × 24` each, X's products, the residuals and
-/// the corrections, `n_vir n_occ × 3` each, the projection's `24 × 3`, the
-/// scalars, the Ritz pairs, Z and a 1.0), the gaps and the
-/// preconditioner, the product's left factors and `G C_o` blocks, `n n_occ
-/// × 3` each, its three `n²` sums (the ERI buffer holds a pass of three)
-/// and the three Ritz vectors; and the pinned scratch by GDM's host ends
-/// and the follow's (the Davidson's scalars, Ritz pairs and 1.0, ε, the
-/// gaps, the eigenvalues, the residuals and the pass's `2 × 3²` weights),
+/// follow's: the Davidson's at one root, a block of four (three unit
+/// vectors and the all-pairs one) and a subspace of 24 (V and AV,
+/// `n_vir n_occ × 24` each, X's products, the residuals and the
+/// corrections, `n_vir n_occ × 4` each, the projection's `24 × 4`, the
+/// scalars, the Ritz pairs, Z and a 1.0), the gaps and the preconditioner,
+/// the product's left factor and `G C_o` block, `n n_occ` each, its one
+/// `n²` sum and the block's Ritz vectors; and the pinned scratch by GDM's host
+/// ends and the follow's (the Davidson's scalars, Ritz pair and 1.0, ε,
+/// the gaps, the eigenvalue, the residual and the pass's `2 × 1²` weights),
 /// each at its layout's 64-byte boundary, within the region's 256-byte
 /// rounding.
 #[test]
@@ -366,7 +366,7 @@ fn the_follow_state_is_budgeted_only_with_the_option() {
         + 4 * at_64(o2)
         + 64;
     let gdm_pinned = 2 * at_64(18 * vo) + at_64(vo) + 3 * at_64(n) + at_64(constants) + 64;
-    let (k, s, w) = (3, 24, 3);
+    let (k, s, w) = (4, 24, 1);
     let scalars = s * s + 2 * k + k * k;
     let davidson_device = 2 * at_64(vo * s)
         + 3 * at_64(vo * k)
@@ -382,7 +382,7 @@ fn the_follow_state_is_budgeted_only_with_the_option() {
         + w as u64 * at_64(n2)
         + at_64(vo * k);
     let follow_pinned =
-        davidson_pinned + at_64(n) + at_64(2 * vo) + 2 * at_64(k) + at_64(2 * w * w);
+        davidson_pinned + at_64(n) + at_64(2 * vo) + 2 * at_64(1) + at_64(2 * w * w);
     let (_, more_device, more_pinned) = scratch(true);
     for (kind, more, state) in [
         ("device", more_device - device, gdm_device + follow_device),

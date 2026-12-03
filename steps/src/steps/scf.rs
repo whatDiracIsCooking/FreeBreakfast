@@ -637,11 +637,12 @@ fn has_files(shared: &Shared) -> bool {
     config.writes(ScfStep::NAME) || config.loads(ScfStep::NAME)
 }
 
-/// `[scf] follow_instability`'s Davidson ([`Follow`]): `[stability]`'s
-/// `roots`, at most the rotations, `tolerance` and `max_iterations`, their
-/// defaults with no table, and the product's pass width, the most left
-/// factors of `n_occ` columns the ERI buffer `[eri] mem_per_gpu` gives
-/// holds at one aux row on `n_gpus` GPUs, at most the roots
+/// `[scf] follow_instability`'s Davidson ([`Follow`]): one root, the
+/// lowest, whose eigenvector the follow rotates along, `[stability]`'s
+/// `tolerance` and `max_iterations`, their defaults with no table, and the
+/// product's pass width, one left factor of `n_occ` columns, which the ERI
+/// buffer `[eri] mem_per_gpu` gives must hold at one aux row on `n_gpus`
+/// GPUs
 /// ([`EriManager::jk_densities`], at the manager's least, which the `eri`
 /// step's only raises); `None` without the option.
 ///
@@ -654,12 +655,9 @@ fn follow_of(scf: &ScfTable, shared: &Shared, n_gpus: usize) -> Result<Option<Fo
         return Ok(None);
     }
     let stability = shared.config.stability.clone().unwrap_or_default();
-    let dims = &shared.dims;
-    let rotations = dims.n_ao.saturating_sub(dims.n_beta) * dims.n_beta;
-    let roots = stability.roots.min(rotations).max(1);
-    let width = pass_width(shared, n_gpus, roots, "[scf] follow_instability")?;
+    let width = pass_width(shared, n_gpus, 1, "[scf] follow_instability")?;
     Ok(Some(Follow {
-        roots,
+        roots: 1,
         tolerance: stability.tolerance,
         max_iterations: stability.max_iterations,
         width,

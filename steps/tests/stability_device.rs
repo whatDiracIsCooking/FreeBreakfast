@@ -123,7 +123,7 @@ fn stretched_f2s_higher_solution_is_unstable() {
             out.iterations(),
             out.stable()
         );
-        assert!(out.residuals().iter().all(|&r| r <= tolerance));
+        assert!(out.residuals().iter().all(|&r| r <= tolerance) || !out.stable());
         lowest.push((out.eigenvalues()[0], out.stable(), tolerance));
     }
     let [(cdiis, cdiis_stable, tolerance), (ediis, ediis_stable, _)] = lowest[..] else {
@@ -134,6 +134,37 @@ fn stretched_f2s_higher_solution_is_unstable() {
         "the default's: {cdiis}"
     );
     assert!(ediis > -tolerance && ediis_stable, "EDIIS's: {ediis}");
+}
+
+/// gly10 (`tests/data/gly10.xyz`) at the `[stability]` defaults, one
+/// root: the Davidson converges its lowest eigenvalue within the default
+/// `max_iterations` (63 iterations on the GH200 from the block of four at
+/// a subspace of 24, #2502; its next roots are a band within 0.9 mEh that
+/// converged in none of 100 when three were asked for) and the solution
+/// is stable. A slow case
+/// (`docs/testing.md`, "Slow cases"): about 15 s on the GH200. Needs a
+/// GPU.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn gly10s_check_converges_at_the_defaults() {
+    if common::fast_tests() {
+        return;
+    }
+    let _card = common::hold_the_card();
+    let config = with_stability("gly10.xyz", "", "");
+    let tolerance = config.stability.as_ref().unwrap().tolerance;
+    let run = converged(config);
+    let out = run.plan.output(StabilityStep);
+    println!(
+        "gly10: eigenvalues {:?}, residuals {:?}, {} iterations, stable {}",
+        out.eigenvalues(),
+        out.residuals(),
+        out.iterations(),
+        out.stable()
+    );
+    assert_eq!(out.eigenvalues().len(), 1, "the default is one root");
+    assert!(out.residuals()[0] <= tolerance);
+    assert!(out.stable());
 }
 
 /// The step's file round trip (`docs/step_files.md`, "The round-trip
@@ -288,8 +319,8 @@ impl Step<Waits> for WaitsProbe {
                 held,
                 Self::NAME,
                 &out.diagonal,
-                &[0, 1, 2],
-                (TOLERANCE, 100),
+                (&[0, 1, 2], None),
+                (TOLERANCE, 100, f64::NEG_INFINITY),
                 (&mut values, &mut residuals),
                 &mut out.vectors,
                 |held, input, output| {

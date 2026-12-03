@@ -373,7 +373,8 @@ stays in its module's crate.
   the fitted ERI. A converged loop publishes its orbitals on gpu0 and
   finds the lowest eigenpairs of the orbital Hessian M there by the
   stability check's Davidson over `fb_scf::OrbitalHessian`'s product, at
-  `[stability]`'s `roots`, `tolerance` and `max_iterations` (their
+  one root, its eigenvector the one followed, and `[stability]`'s
+  `tolerance` and `max_iterations` (their
   defaults with no table; `fb-scf`'s `follow::Follower::lowest`, the
   hook a second-order loop calls for M's lowest pairs). A lowest
   eigenvalue λ under `−tolerance` is followed: the orbitals are rotated
@@ -416,54 +417,54 @@ stays in its module's crate.
   | case | path | turns | J/K passes | SCF s | E (Eh) | lowest λ |
   |---|---|---|---|---|---|---|
   | water | cdiis | 11 | 11 | 0.01 | -76.026751141 | +3.50e-01 stable |
-  | water | ediis+cdiis | 11 | 11 | 0.07 | -76.026751141 | +3.50e-01 stable |
+  | water | ediis+cdiis | 11 | 11 | 0.08 | -76.026751141 | +3.50e-01 stable |
   | water | gdm | 13 | 13 | 0.02 | -76.026751141 | +3.50e-01 stable |
   | water | diis+gdm | 13 | 13 | 0.02 | -76.026751141 | +3.50e-01 stable |
-  | water | trah | 10 (8 macro) | 33 | 0.02 | -76.026751141 | +3.50e-01 stable |
+  | water | trah | 10 (8 macro) | 33 | 0.03 | -76.026751141 | +3.50e-01 stable |
   | water | diis+trah | 12 (6 macro) | 28 | 0.02 | -76.026751141 | +3.50e-01 stable |
-  | water | cdiis+follow | 11 | 21 | 0.02 | -76.026751141 | +3.50e-01 stable |
-  | benzene | cdiis | 11 | 11 | 0.04 | -230.721729271 | +1.74e-01 stable |
+  | water | cdiis+follow | 11 | 47 | 0.02 | -76.026751141 | +3.50e-01 stable |
+  | benzene | cdiis | 11 | 11 | 0.03 | -230.721729271 | +1.74e-01 stable |
   | benzene | ediis+cdiis | 11 | 11 | 0.10 | -230.721729271 | +1.74e-01 stable |
   | benzene | gdm | 12 | 12 | 0.04 | -230.721729271 | +1.74e-01 stable |
   | benzene | diis+gdm | 12 | 12 | 0.04 | -230.721729271 | +1.74e-01 stable |
   | benzene | trah | 9 (7 macro) | 27 | 0.05 | -230.721729271 | +1.74e-01 stable |
   | benzene | diis+trah | 11 (5 macro) | 23 | 0.05 | -230.721729271 | +1.74e-01 stable |
-  | benzene | cdiis+follow | 11 | 23 | 0.05 | -230.721729271 | +1.74e-01 stable |
-  | gly10 | cdiis | 19 | 19 | 1.81 | -2144.284111689 | check failed: stability: 2 of 3 eigenpairs above the tolerance 1.0e-5 after 100 iterations, the largest \|r\| 4.422e-4 |
-  | gly10 | ediis+cdiis | 20 | 20 | 1.97 | -2144.284111689 | check failed: stability: 2 of 3 eigenpairs above the tolerance 1.0e-5 after 100 iterations, the largest \|r\| 4.423e-4 |
-  | gly10 | gdm | 18 | 18 | 1.83 | -2144.284111689 | check failed: stability: 2 of 3 eigenpairs above the tolerance 1.0e-5 after 100 iterations, the largest \|r\| 4.422e-4 |
-  | gly10 | diis+gdm | 19 | 19 | 1.88 | -2144.284111689 | check failed: stability: 2 of 3 eigenpairs above the tolerance 1.0e-5 after 100 iterations, the largest \|r\| 4.422e-4 |
-  | gly10 | trah | 14 (12 macro) | 49 | 5.48 | -2144.284111689 | check failed: stability: 2 of 3 eigenpairs above the tolerance 1.0e-5 after 100 iterations, the largest \|r\| 4.423e-4 |
-  | gly10 | diis+trah | 16 (7 macro) | 37 | 4.01 | -2144.284111689 | check failed: stability: 2 of 3 eigenpairs above the tolerance 1.0e-5 after 100 iterations, the largest \|r\| 4.422e-4 |
-  | gly10 | cdiis+follow | 19 (follow's Davidson unconverged) | 119 | 22.40 | -2144.284111689 | check failed: stability: 2 of 3 eigenpairs above the tolerance 1.0e-5 after 100 iterations, the largest \|r\| 4.422e-4 |
-  | f2 | cdiis | 15 | 15 | 0.01 | -198.380349697 | -1.17e-02 unstable |
+  | benzene | cdiis+follow | 11 | 47 | 0.06 | -230.721729271 | +1.74e-01 stable |
+  | gly10 | cdiis | 19 | 19 | 1.81 | -2144.284111689 | +2.42e-01 stable |
+  | gly10 | ediis+cdiis | 20 | 20 | 1.97 | -2144.284111689 | +2.42e-01 stable |
+  | gly10 | gdm | 18 | 18 | 1.83 | -2144.284111689 | +2.42e-01 stable |
+  | gly10 | diis+gdm | 19 | 19 | 1.88 | -2144.284111689 | +2.42e-01 stable |
+  | gly10 | trah | 14 (12 macro) | 49 | — | -2144.284111689 | +2.42e-01 stable |
+  | gly10 | diis+trah | 16 (7 macro) | 37 | 4.00 | -2144.284111689 | +2.42e-01 stable |
+  | gly10 | cdiis+follow | 19 | 271 | 31.49 | -2144.284111689 | +2.42e-01 stable |
+  | f2 | cdiis | 15 | 15 | 0.01 | -198.380349697 | -1.16e-02 unstable |
   | f2 | ediis+cdiis | 10 | 10 | 0.07 | -198.404167576 | +1.19e-02 stable |
   | f2 | gdm | 10 | 10 | 0.02 | -198.404167576 | +1.19e-02 stable |
-  | f2 | diis+gdm | 17 | 17 | 0.02 | -198.380349697 | -1.17e-02 unstable |
+  | f2 | diis+gdm | 17 | 17 | 0.02 | -198.380349697 | -1.16e-02 unstable |
   | f2 | trah | 10 (8 macro) | 27 | 0.02 | -198.404167576 | +1.19e-02 stable |
-  | f2 | diis+trah | 15 (5 macro) | 28 | 0.02 | -198.380349697 | -1.17e-02 unstable |
-  | f2 | cdiis+follow | 44 (1 follow) | 60 | 0.05 | -198.404167576 | +1.19e-02 stable |
-  | ethylene | cdiis | 52 | 52 | 0.06 | -77.867545824 | +3.44e-06 stable |
+  | f2 | diis+trah | 15 (5 macro) | 28 | 0.02 | -198.380349697 | -1.16e-02 unstable |
+  | f2 | cdiis+follow | 45 (1 follow) | 93 | 0.05 | -198.404167576 | +1.19e-02 stable |
+  | ethylene | cdiis | 52 | 52 | 0.05 | -77.867545824 | +3.44e-06 stable |
   | ethylene | ediis+cdiis | 52 | 52 | 0.12 | -77.867545824 | +3.44e-06 stable |
-  | ethylene | gdm | 37 | 37 | 0.05 | -77.867545824 | +3.44e-06 stable |
+  | ethylene | gdm | 37 | 37 | 0.06 | -77.867545824 | +3.44e-06 stable |
   | ethylene | diis+gdm | 37 | 37 | 0.05 | -77.867545824 | +3.44e-06 stable |
   | ethylene | trah | 30 (21 macro) | 118 | 0.07 | -77.867545824 | +3.44e-06 stable |
   | ethylene | diis+trah | 32 (19 macro) | 114 | 0.07 | -77.867545824 | +3.44e-06 stable |
-  | ethylene | cdiis+follow | 52 | 65 | 0.07 | -77.867545824 | +3.44e-06 stable |
-  | n2 | cdiis | 11 | 11 | 0.01 | -107.994041490 | -3.24e-01 unstable |
-  | n2 | ediis+cdiis | 11 | 11 | 0.08 | -107.994041490 | -3.24e-01 unstable |
-  | n2 | gdm | 13 | 13 | 0.02 | -107.994041490 | -3.24e-01 unstable |
-  | n2 | diis+gdm | 12 | 12 | 0.02 | -107.994041490 | -3.24e-01 unstable |
-  | n2 | trah | 9 (7 macro) | 29 | 0.03 | -107.994041490 | -3.24e-01 unstable |
-  | n2 | diis+trah | 11 (5 macro) | 24 | 0.02 | -107.994041490 | -3.24e-01 unstable |
-  | n2 | cdiis+follow | 23 (1 follow) | 38 | 0.04 | -108.310026029 | +2.62e-02 stable |
-  | c2 | cdiis | 10 | 10 | 0.01 | -75.054252564 | -1.80e-01 unstable |
-  | c2 | ediis+cdiis | 9 | 9 | 0.07 | -75.054252564 | -1.80e-01 unstable |
-  | c2 | gdm | 10 | 10 | 0.02 | -75.054252564 | -1.80e-01 unstable |
-  | c2 | diis+gdm | 10 | 10 | 0.02 | -75.054252564 | -1.80e-01 unstable |
-  | c2 | trah | 9 (7 macro) | 26 | 0.02 | -75.054252564 | -1.80e-01 unstable |
-  | c2 | diis+trah | 10 (4 macro) | 19 | 0.02 | -75.054252564 | -1.80e-01 unstable |
-  | c2 | cdiis+follow | 58 (2 follows) | 78 | 0.06 | -75.198574425 | -1.89e-09 stable |
+  | ethylene | cdiis+follow | 52 | 84 | 0.06 | -77.867545824 | +3.44e-06 stable |
+  | n2 | cdiis | 11 | 11 | 0.01 | -107.994041490 | -3.12e-01 unstable |
+  | n2 | ediis+cdiis | 11 | 11 | 0.08 | -107.994041490 | -3.12e-01 unstable |
+  | n2 | gdm | 13 | 13 | 0.02 | -107.994041490 | -3.12e-01 unstable |
+  | n2 | diis+gdm | 12 | 12 | 0.02 | -107.994041490 | -3.12e-01 unstable |
+  | n2 | trah | 9 (7 macro) | 29 | 0.02 | -107.994041490 | -3.12e-01 unstable |
+  | n2 | diis+trah | 11 (5 macro) | 24 | 0.02 | -107.994041490 | -3.12e-01 unstable |
+  | n2 | cdiis+follow | 25 (1 follow) | 104 | 0.05 | -108.310026029 | +1.08e-10 stable |
+  | c2 | cdiis | 10 | 10 | 0.01 | -75.054252564 | -1.69e-01 unstable |
+  | c2 | ediis+cdiis | 9 | 9 | 0.07 | -75.054252564 | -1.69e-01 unstable |
+  | c2 | gdm | 10 | 10 | 0.02 | -75.054252564 | -1.69e-01 unstable |
+  | c2 | diis+gdm | 10 | 10 | 0.02 | -75.054252564 | -1.69e-01 unstable |
+  | c2 | trah | 9 (7 macro) | 26 | 0.02 | -75.054252564 | -1.69e-01 unstable |
+  | c2 | diis+trah | 10 (4 macro) | 19 | 0.02 | -75.054252564 | -1.69e-01 unstable |
+  | c2 | cdiis+follow | 59 (2 follows) | 143 | 0.06 | -75.198574425 | +7.30e-10 stable |
 
   What it recommends, the defaults unchanged (`algorithm` and
   `accelerator` are the user's to change):
@@ -479,18 +480,17 @@ stays in its module's crate.
     only `follow_instability` is sure of a minimum. On F2 `"ediis+cdiis"`,
     `"gdm"` and `"trah"` reach the lower one directly, in 10 builds; on N2
     and C2 every other path from SAD lands on one saddle point
-    (eigenvalues −0.32 and −0.18 Eh) and only the follow reaches the
+    (lowest Ritz values −0.31 and −0.17 Eh, upper bounds the check stops
+    at under `−tolerance`) and only the follow reaches the
     minimum, 316 and 144 mEh lower. Where the lowest RHF solution matters,
     turn the follow on; `"ediis+cdiis"` alone is not enough.
-  - **gly10's stability check** does not converge at `[stability]`'s
-    defaults (two of three roots at a residual of 4.4e-4 after 100
-    iterations: a band of near-degenerate roots, 0.2 Eh under every
-    `ε_a − ε_i`, that the gaps' preconditioner does not separate, #2502),
-    so the check fails there; `follow_instability` skips its follow with
-    a warning and publishes the converged solution, its stability
-    unchecked (`scf.json`'s `follow_unconverged`), 100 passes of the
-    Davidson later. The stretched C2's followed solution keeps a zero
-    mode (−1.9e-9 Eh), under the tolerance.
+  - **gly10's stability check** converges its one default root in 63
+    Davidson iterations (stable, +0.242 Eh); its next roots are a band
+    within 0.9 mEh that three asked-for roots did not converge in 100
+    (#2502). The follow's Davidson costs it 252 J/K passes, 30 s, after a
+    1.8 s loop. The followed N2 and C2 solutions keep a zero mode (+1e-10
+    and +7e-10 Eh), under the tolerance. One gly10 `trah` run printed no
+    stamped converged line, so its loop time is "—".
 - **The SCF's turn is gpu0's; there is one clique path.** A turn's J/K
   sums are reduced onto gpu0, which builds F, takes the DIIS step, solves
   and forms the next density, and the next pass broadcasts the occupied
@@ -586,9 +586,22 @@ stays in its module's crate.
   rows of B); the preconditioner `(ε_a − ε_i)⁻¹` above the CPHF's pair
   floor; the projected eigenproblem on the host by cyclic Jacobi, each
   turn's scalars read once after its last enqueue. Its vectors are its
-  step scratch, at a subspace of eight a root. The solution is stable
-  when the lowest eigenvalue is above `−tolerance`, the Davidson's
-  residual tolerance too; an unstable one is a warning, not an error, and
+  step scratch, at a subspace of eight a root and at least 24. `roots`
+  defaults to 1: the verdict rests on the lowest root, and gly10's next
+  roots are a band within 0.9 mEh that the gaps' preconditioner does not
+  separate in 100 iterations (#2502). The Davidson starts from a block,
+  `fb_scf::davidson_start`'s: the unit vectors of the smallest gaps (the
+  roots, at least three) and one all-pairs vector, `(ε_a − ε_i)⁻¹` off
+  them, normalised. Nonzero on every pair, it overlaps every symmetry
+  block, where unit vectors alone can miss the block of the lowest
+  eigenvector: from one smallest-gap unit vector, F2 at 3.0 Å's saddle
+  point read stable (0.3507 Eh) against its −1.17e-2 Eh mode. The block's
+  extra pairs are search space, carried in the subspace and never
+  reported or converged. The solution is stable when the
+  lowest eigenvalue is above `−tolerance`, the Davidson's residual
+  tolerance too, and unstable at once when the lowest Ritz value is under
+  it: by Cauchy interlacing a Ritz value bounds the lowest eigenvalue
+  from above, so the Davidson stops there; an unstable one is a warning, not an error, and
   `stability.json` holds the eigenvalues, their residuals and the verdict
   ([`step_files.md`](step_files.md), "Files"). The product and the
   Davidson take the J/K pass and the operator as functions, so the SCF's
