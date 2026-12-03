@@ -431,6 +431,7 @@ impl Step<MainBus> for HessianResponseStep {
         let vo = v * o;
         let scf = view.read(ScfStep);
         let manager = view.read(EriStep);
+        let manager = manager.fitted()?;
         let eps = scf.epsilon();
         let c_all = part(scf.c_device(), 0, n2);
         let c_o = part(scf.c_device(), 0, no);
@@ -631,7 +632,7 @@ impl Step<MainBus> for HessianResponseStep {
                 no as i64, li,
             )?;
             g_of(
-                (&manager, dims, basis),
+                (manager, dims, basis),
                 held,
                 (&c_o, o),
                 (&left, len),
@@ -754,7 +755,7 @@ impl Step<MainBus> for HessianResponseStep {
                             ni,
                         )?;
                         g_of(
-                            (&manager, dims, basis),
+                            (manager, dims, basis),
                             held,
                             (&c_o, o),
                             (&left, m),

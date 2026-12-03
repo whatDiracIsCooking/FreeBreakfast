@@ -279,6 +279,12 @@ take their two-electron terms from it through the interface they call
 for J and K, so neither has a second path. `examples/` gains one
 closed-shell and one open-shell config, run by `fb-steps`' tests.
 
+The mode's plan keeps `metric`, which holds nothing there: `eri` reads it
+by type (`Step::Reads`), so the DAG is the same in both modes, and
+`[metric]`'s `load` or `write` beside the mode is refused. Until
+`g.npy` and `x.npy` land, and the fp32 copies, `[eri]`'s `load`, `write`
+and `fp32_copy` beside the mode are refused at setup.
+
 ### Files
 
 `eri` writes `g.npy` and, with an open shell, `x.npy`: each slab's packed
@@ -319,10 +325,3 @@ from analysis").
 The antisymmetric tensor and non-symmetric densities, any MO
 transformation, derivative kernels (the gradient and the Hessian refuse
 the mode), and timing tables against DF.
-
-## Open
-
-- **`eri`'s read of `metric`.** `Step::Reads` is a type and `eri` reads
-  `metric`, whose fit the mode does not have. Whether the mode's plan
-  keeps `metric` with nothing to hold or `eri` reads it no longer is
-  #2330's to settle.

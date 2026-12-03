@@ -45,7 +45,8 @@ pub struct MetricOutput {
 }
 
 impl MetricOutput {
-    /// (P|Q) on each GPU, gpu0 first, `n_aux × n_aux`, symmetric.
+    /// (P|Q) on each GPU, gpu0 first, `n_aux × n_aux`, symmetric; none in
+    /// the conventional mode.
     #[must_use]
     pub fn gpus(&self) -> &[DeviceBuf<f64>] {
         &self.gpus
@@ -68,7 +69,16 @@ impl Step<MainBus> for MetricStep {
         Placement::AllGpus
     }
 
+    /// Nothing in the conventional mode, which fits nothing: its plan keeps
+    /// the step, `eri` reading it by type, with nothing to hold
+    /// (`docs/conventional_eri.md`, "Config").
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<MetricOutput> {
+        if shared.config.conventional() {
+            return Ok(MetricOutput {
+                gpus: Vec::new(),
+                host: None,
+            });
+        }
         let q = shared.dims.eri.n_aux;
         budget.scratch(GPU0, Kind::Pinned, staging(triangle_len(q)).0.bytes());
         declare_triangles(budget, q, budget.gpus());
@@ -88,6 +98,9 @@ impl Step<MainBus> for MetricStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
+        if shared.config.conventional() {
+            return Ok(());
+        }
         let q = shared.dims.eri.n_aux;
         let mut staged = scratch.pinned(GPU0, staging(triangle_len(q)).1);
         match out.host.as_deref_mut() {

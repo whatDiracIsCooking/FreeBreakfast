@@ -66,6 +66,7 @@ fn screened(
     plan.budget(&executor).unwrap();
     plan.execute(&executor).unwrap();
     let eri = plan.output(EriStep);
+    let eri = eri.fitted().unwrap();
     (
         eri.b_whole().unwrap().0,
         eri.batches(),
@@ -167,6 +168,7 @@ fn a_one_gpu_build_places_the_resident_rows_on_the_card() {
         plan.budget(&executor).unwrap();
         plan.execute(&executor).unwrap();
         let eri = plan.output(EriStep);
+        let eri = eri.fitted().unwrap();
         assert_eq!(eri.passes(), 0, "no pass ran");
         (
             eri.resident_rows()[0],
@@ -218,6 +220,7 @@ fn with_no_key_water_is_fully_resident_and_the_dry_budget_says_so() {
         let ledger = plan.bus().ledger();
         let granted = ledger.remainder(0);
         let eri = plan.output(EriStep);
+        let eri = eri.fitted().unwrap();
         (
             granted,
             eri.resident_rows().to_vec(),
@@ -268,6 +271,7 @@ fn with_rows_streamed_the_host_copy_stays_and_the_dry_budget_says_so() {
         }
         let ledger = plan.bus().ledger();
         let eri = plan.output(EriStep);
+        let eri = eri.fitted().unwrap();
         assert_eq!(eri.resident_rows()[0], 0, "every row is streamed");
         (
             ledger.given_back("eri"),
@@ -309,6 +313,7 @@ fn under_a_written_cap_the_run_keeps_the_rows_the_dry_budget_granted() {
         }
         let ledger = plan.bus().ledger();
         let eri = plan.output(EriStep);
+        let eri = eri.fitted().unwrap();
         (
             ledger.remainder(0),
             ledger.device_total(0),
@@ -363,6 +368,7 @@ fn with_part_of_b_resident_the_heap_holds_the_rest_and_the_dry_budget_says_so() 
         let plan = plan(MainBus::setup(at(mem_per_gpu), Backing::Dry).unwrap()).unwrap();
         plan.budget(&Executor::new(2)).unwrap();
         let eri = plan.output(EriStep);
+        let eri = eri.fitted().unwrap();
         (eri.resident_rows()[0], eri.n_aux())
     };
     // The limit at which half the rows are first resident, by bisection
@@ -386,6 +392,7 @@ fn with_part_of_b_resident_the_heap_holds_the_rest_and_the_dry_budget_says_so() 
     let whole = run(at(1 << 30), Backing::Dry).unwrap();
     let real = converged(at(hi));
     let (ledger, eri) = (real.plan.bus().ledger(), real.plan.output(EriStep));
+    let eri = eri.fitted().unwrap();
     let (rows, q, row) = (
         eri.resident_rows()[0],
         eri.n_aux(),
@@ -467,6 +474,7 @@ fn a_dry_budget_on_the_card_is_the_runs_table_and_allocates_nothing() {
         }
         let ledger = plan.bus().ledger();
         let eri = plan.output(EriStep);
+        let eri = eri.fitted().unwrap();
         (
             ledger.table(),
             ledger.allocations(),

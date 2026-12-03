@@ -43,10 +43,10 @@
 //! |---|---|---|---|---|
 //! | [`OverlapStep`] | host, then gpu0 | none | S on gpu0 | the pinned staging |
 //! | [`CoreHamiltonianStep`] | host, then gpu0 | none | H = T + V on gpu0 | the pinned staging |
-//! | [`MetricStep`] | host, then every GPU | none | (P\|Q) on every GPU | the pinned staging, uploaded to every GPU under one `Pending` |
+//! | [`MetricStep`] | host, then every GPU | none | (P\|Q) on every GPU; nothing with `[eri] mode = "conventional"` | the pinned staging, uploaded to every GPU under one `Pending` |
 //! | [`GuessStep`] | host, then gpu0 | none | the SAD density, or with `[guess] load` the input's `guess.npy`, on gpu0 | the pinned staging |
 //! | [`OrthogonalizerStep`] | gpu0 | gpu0 | X = S^(-1/2) on gpu0 | the eigenvectors, a scaled copy, syevd's work and flag |
-//! | [`EriStep`] | every GPU, two ring streams each | the [`EriManager`]'s, every GPU's | the [`EriManager`]: L on every GPU, B on the host heap, each GPU's ERI buffer and staging | the shell and pair tables, the aux records, each class's records, the Cholesky tile and flag |
+//! | [`EriStep`] | every GPU, two ring streams each | the [`EriManager`]'s, every GPU's | [`Eri`]: the [`EriManager`], L on every GPU, B on the host heap, each GPU's ERI buffer and staging; or the [`ConventionalManager`], its slabs on the host heap, each GPU's resident rows, ERI buffer and staging | the shell and pair tables, the aux records, each class's records, the Cholesky tile and flag; the conventional build's ring |
 //! | [`ScfStep`] | every GPU, its loop on gpu0 | the [`EriManager`]'s, every GPU's | C, the orbital energies, D and the energy, on gpu0 and the host | on gpu0: J, K, F, the DIIS ring, syevd's work; the turn's pinned reads |
 //! | [`LocalizationStep`] | gpu0 | gpu0 | `C_local` on the host, `L` before and after, the sweeps | on gpu0, sized by the occupied block: its input, `S C`, the population tensor and U with their pongs, the angles, the tables, G and `C U`; their pinned ends |
 //! | [`OneElectronGradientStep`] | host | none | `Σ D dT`, `Σ D dV`, `−Σ W dS` and the nuclear repulsion's derivative on the host, `n_atom × 3` each | W, `n_ao²`, pinned |
@@ -94,24 +94,28 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::Backing;
-use fb_core_gpu::flow::{Bus, Dag, Executor, Plan, StepTime};
+use fb_core_gpu::flow::{Bus, Dag, Executor, Plan, Step, StepTime};
 
 use crate::steps::Files;
 
 pub use bus::{
-    BasisTable, Calculation, Config, Dims, EriTable, GradientTable, GuessTable, GuessType,
+    BasisTable, Calculation, Config, Dims, EriMode, EriTable, GradientTable, GuessTable, GuessType,
     HessianTable, LocalizationMode, LocalizationTable, MainBus, MoleculeTable, ResourcesTable,
     ScfTable, Shared, StepTable,
 };
-/// The density-fitted ERI's method code, `eri`'s `Output` and what it is
-/// sized from, in its own crate (`docs/design.md`, "A step's design").
+/// The conventional ERI's manager, `eri`'s with `[eri] mode =
+/// "conventional"` ([`Eri`]).
+pub use fb_integrals::conventional::ConventionalManager;
+/// The density-fitted ERI's method code, the manager of `eri`'s `Output`
+/// by default ([`Eri`]) and what it is sized from, in its own crate
+/// (`docs/design.md`, "A step's design").
 pub use fb_integrals::df_eri::{
     ClassDim, DEFAULT_MEM_PER_GPU, Density, EriDims, EriManager, PassTimes, for_each_pair,
 };
 pub use steps::core_hamiltonian::{CoreHamiltonianOutput, CoreHamiltonianStep};
-pub use steps::eri::EriStep;
+pub use steps::eri::{Eri, EriStep};
 pub use steps::gradient::{DfGradientOutput, DfGradientStep, GradientOutput, GradientStep};
 pub use steps::guess::{GuessOutput, GuessStep};
 pub use steps::hessian::{DfHessianOutput, DfHessianStep, HessianOutput, HessianStep};
@@ -134,6 +138,25 @@ pub use steps::scf::{LoopMeter, ScfOutput, ScfStep, StageTimes};
 /// ([`Calculation`]). A step that reads one
 /// the config leaves out is refused, naming both. A [`StepTable`] plans
 /// nothing: the plan is the same with or without one.
+///
+/// With `[eri] mode = "conventional"` a plan with a step that needs the
+/// fitted tensor's derivatives, `df_gradient`, `df_hessian` or
+/// `hessian_response`, is refused, `Unsupported` naming the first of them
+/// (`docs/conventional_eri.md`, "What refuses the mode"):
+///
+/// ```
+/// use fb_core::error_handling::ErrorKind;
+/// use fb_core_gpu::budget::Backing;
+/// use fb_steps::{Config, MainBus, plan};
+///
+/// let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/data"));
+/// let text = "calculation = \"gradient\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+///             [basis]\nname = \"cc-pvdz\"\n[eri]\nmode = \"conventional\"\n";
+/// let bus = MainBus::setup(Config::parse(text, dir).unwrap(), Backing::Dry).unwrap();
+/// let error = plan(bus).err().unwrap();
+/// assert_eq!(error.kind, ErrorKind::Unsupported);
+/// assert!(error.message.starts_with("the df_gradient step"), "{}", error.message);
+/// ```
 ///
 /// A step that loads (`load = true` in its table) is refused here, before
 /// budget mode and so under `--budget-only` too, `InvalidConfig` naming
@@ -166,6 +189,22 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
             }
             if config.localization.is_some() {
                 add(d, shared, LocalizationStep)?;
+            }
+            // The steps that need the fitted tensor's derivatives, which
+            // the conventional mode has none of (`docs/conventional_eri.md`,
+            // "What refuses the mode").
+            let fitted = [
+                (DfGradientStep::NAME, config.gradient.is_some()),
+                (DfHessianStep::NAME, config.hessian.is_some()),
+                (HessianResponseStep::NAME, config.hessian.is_some()),
+            ];
+            if config.conventional()
+                && let Some((step, _)) = fitted.iter().find(|(_, planned)| *planned)
+            {
+                return Err(Error::unsupported(format!(
+                    "the {step} step needs the fitted ERI's derivatives, which [eri] mode = \
+                     \"conventional\" has none of"
+                )));
             }
             if config.gradient.is_some() {
                 add(d, shared, OneElectronGradientStep)?;

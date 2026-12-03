@@ -112,7 +112,8 @@ pub fn chain_with(xyz: &str, extra: &str) -> Config {
 /// The chain's config of the PySCF reference case `case`: its `atoms`
 /// (each a `symbol` and a `coord` in bohr) written in Angstrom, at
 /// [`ANGSTROM_PER_BOHR`], to `<prefix><name>.xyz` in the target's scratch
-/// directory, replaced whole; its `charge`, `multiplicity`, `basis` and `aux_basis`;
+/// directory, replaced whole; its `charge`, `multiplicity`, `basis` and `aux_basis`,
+/// or with none `[eri] mode = "conventional"`;
 /// `[scf]` at its defaults; NaN-filled.
 pub fn reference_config(case: &serde_json::Value, prefix: &str) -> Config {
     let name = case["name"].as_str().unwrap();
@@ -143,13 +144,17 @@ pub fn reference_config(case: &serde_json::Value, prefix: &str) -> Config {
     let own = dir.join(format!("{file}.{writer:?}.tmp"));
     std::fs::write(&own, xyz).unwrap();
     std::fs::rename(own, dir.join(&file)).unwrap();
+    // A case with no aux basis is the conventional mode's.
+    let eri = match case["aux_basis"].as_str() {
+        Some(aux) => format!("aux_basis = \"{aux}\""),
+        None => "mode = \"conventional\"".to_owned(),
+    };
     let text = format!(
         "[molecule]\nxyz = \"{file}\"\ncharge = {}\nmultiplicity = {}\n\
-         [basis]\nname = \"{}\"\n[eri]\naux_basis = \"{}\"\n",
+         [basis]\nname = \"{}\"\n[eri]\n{eri}\n",
         case["charge"],
         case["multiplicity"],
         case["basis"].as_str().unwrap(),
-        case["aux_basis"].as_str().unwrap()
     );
     let mut config = Config::parse(&text, dir).unwrap();
     config.scf = Some(ScfTable::default());

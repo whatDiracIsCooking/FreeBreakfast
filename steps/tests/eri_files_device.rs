@@ -51,6 +51,7 @@ fn bitwise<T: Copy + Into<f64>>(a: &[T], b: &[T]) -> bool {
 /// B's slab, and its fp32 copy where there is one, of `run`.
 fn b_of(run: &Run) -> (Vec<f64>, Option<Vec<f32>>) {
     let eri = run.plan.output(EriStep);
+    let eri = eri.fitted().unwrap();
     let b = eri.b().expect("with B on disk the slab is whole").to_vec();
     (b, eri.b32().map(|b32| b32.to_vec()))
 }
@@ -71,11 +72,17 @@ fn waters_loaded_b_gives_the_same_energy() {
             &["b.npy"],
         );
         let eri = ran.plan.output(EriStep);
+        let eri = eri.fitted().unwrap();
         let (q, n_col) = (eri.n_aux(), eri.n_col());
         println!(
             "{what}: B {q} x {n_col}, {:?} rows resident, {:?} loaded",
             eri.resident_rows(),
-            loaded.plan.output(EriStep).resident_rows()
+            loaded
+                .plan
+                .output(EriStep)
+                .fitted()
+                .unwrap()
+                .resident_rows()
         );
         let (b, b32) = b_of(&ran);
         assert!(b.iter().all(|v| v.is_finite()), "{what}: B is whole");
@@ -137,6 +144,7 @@ fn a_whole_build_leaves_a_loads_state() {
         &["b.npy"],
     );
     let (a, c) = (ran.plan.output(EriStep), loaded.plan.output(EriStep));
+    let (a, c) = (a.fitted().unwrap(), c.fitted().unwrap());
     let rows = a.resident_rows();
     assert!(rows.iter().any(|&r| r > 0), "a resident row to place");
     assert_eq!(rows, c.resident_rows(), "the same resident rows");
@@ -182,6 +190,7 @@ fn b_npys_shape_is_the_same_at_two_thresholds() {
         config.output = Some(dir.clone());
         let run = fb_steps::run(config, Backing::Real).unwrap();
         let eri = run.plan.output(EriStep);
+        let eri = eri.fitted().unwrap();
         let dropped = eri.dropped_pairs();
         let shape = fb_io::npy::read_npy_shape(&dir.join("b.npy")).unwrap();
         println!("schwarz_threshold {threshold}: {dropped} pairs dropped, b.npy {shape:?}");

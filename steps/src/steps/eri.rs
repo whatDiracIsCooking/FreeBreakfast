@@ -1,11 +1,17 @@
-//! The density-fitted integrals' step: [`EriStep`], one all-GPU step
-//! whose `Output` is the [`EriManager`]. The method code is the
-//! manager's, in `fb-integrals` (`docs/design.md`, "A step's
-//! design"): this module holds the step, which reads `[eri]`'s keys and
-//! the metric, declares the locks, and hands the manager its budget
-//! ([`EriManager::new`]) and its build ([`EriManager::build`]). This
-//! module is private, so rustdoc publishes no page for this header, and
-//! the spec is on the items' pages.
+//! The two-electron integrals' step: [`EriStep`], one all-GPU step whose
+//! `Output` is [`Eri`], the manager `[eri] mode` asks for: the
+//! density-fitted [`EriManager`] by default, the [`ConventionalManager`]
+//! with `mode = "conventional"`. The method code is the managers', in
+//! `fb-integrals` (`docs/design.md`, "A step's design"): this module holds
+//! the step, which reads `[eri]`'s keys and the metric, declares the
+//! locks, and hands the manager its budget ([`EriManager::new`],
+//! [`ConventionalManager::new`]) and its build ([`EriManager::build`],
+//! [`ConventionalManager::build`]). This module is private, so rustdoc
+//! publishes no page for this header, and the spec is on the items' pages.
+//!
+//! The step reads `metric` in either mode, `Step::Reads` being a type: the
+//! conventional mode's plan keeps `metric`, which holds nothing there
+//! (`docs/conventional_eri.md`, "Config").
 //!
 //! Its file is `b.npy`, B as `n_aux × n_col` float64 in C order, the host
 //! slab's bytes as they are (`docs/step_files.md`, "B's layout"), written
@@ -13,12 +19,15 @@
 //! (`[eri] load = true`) reads it into the slab and does the rest of the
 //! build's work beside B ([`EriManager::load`]); a loaded step writes the
 //! bytes it read. With either key the slab is whole ("The whole slab", on
-//! [`EriManager`]).
+//! [`EriManager`]). The conventional mode writes and loads nothing yet:
+//! setup refuses either key beside it.
 
+use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
-use fb_integrals::df_eri::EriManager;
+use fb_integrals::conventional::{ConventionalManager, Slab};
+use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum, PassTimes};
 
 use crate::bus::{Dims, MainBus, Shared};
 use crate::steps::hessian::cross_columns;
@@ -26,18 +35,71 @@ use crate::steps::hessian_response::atom_batch;
 use crate::steps::metric::MetricStep;
 use crate::steps::{Files, Report, aux_basis, lock_eri_and_every_gpu, table};
 
-/// The `eri` step: all-GPU, reading the metric, with the [`EriManager`] as
-/// its `Output`. Its `mem_budget` reads `[eri]`'s keys, which setup has
+/// The `eri` step: all-GPU, reading the metric, with [`Eri`] as its
+/// `Output`. Its `mem_budget` reads `[eri]`'s keys, which setup has
 /// checked ([`EriTable`](crate::EriTable)), allocates all of the manager
-/// ([`EriManager::new`]) and declares the manager's lock and every
-/// GPU's. Its `run` hands the manager the metric
-/// and the aux basis: [`EriManager::build`] factors the metric on every
-/// GPU and builds the fitted tensor B, and that page is the build's spec;
+/// `[eri] mode` asks for ([`EriManager::new`], or
+/// [`ConventionalManager::new`] holding [`Slab::X`] exactly when the plan
+/// has an open shell) and declares the manager's lock and every GPU's.
+/// Its `run` builds it: the density-fitted manager from the metric and
+/// the aux basis, [`EriManager::build`] factoring the metric on every GPU
+/// and building the fitted tensor B, and that page is the build's spec;
 /// or, with `[eri] load`, `b.npy` from `input` and the metric:
 /// [`EriManager::load`]. It writes `b.npy` at its end with `[eri] write`.
+/// The conventional manager's slabs by [`ConventionalManager::build`],
+/// the metric unread.
 /// One stream per buffer of the build's ring.
 #[derive(Clone, Copy)]
 pub struct EriStep;
+
+/// The `eri` step's `Output`: the manager `[eri] mode` asks for. The SCF's
+/// J/K passes go through [`Eri::build_jk`], one call in either mode; a step
+/// that needs the fitted tensor's derivatives reads
+/// [`Eri::fitted`], and the plan refuses it beside the conventional mode.
+pub enum Eri {
+    /// `mode = "df"`, the default.
+    Df(EriManager),
+    /// `mode = "conventional"`.
+    Conventional(ConventionalManager),
+}
+
+impl Eri {
+    /// The density-fitted manager.
+    ///
+    /// # Errors
+    /// `Unsupported` in the conventional mode, which fits nothing.
+    pub fn fitted(&self) -> Result<&EriManager> {
+        match self {
+            Eri::Df(m) => Ok(m),
+            Eri::Conventional(_) => Err(Error::unsupported(
+                "the density-fitted ERI is asked of [eri] mode = \"conventional\"",
+            )),
+        }
+    }
+
+    /// J and K of `d` summed into `sums` by the manager it holds: the same
+    /// call either way, [`EriManager::build_jk`]'s or
+    /// [`ConventionalManager::build_jk`]'s, whose pages are its spec and
+    /// whose contracts it keeps.
+    ///
+    /// # Errors
+    /// The manager's.
+    #[track_caller]
+    pub fn build_jk(
+        &self,
+        dims: &EriDims,
+        basis: &BasisSet,
+        held: &mut Held<'_>,
+        d: (&[Density<'_>], bool),
+        sums: &mut [JkSum<'_, '_>],
+        times: Option<&mut PassTimes>,
+    ) -> Status {
+        match self {
+            Eri::Df(m) => m.build_jk(dims, basis, held, d, sums, times),
+            Eri::Conventional(m) => m.build_jk(dims, basis, held, d, sums, times),
+        }
+    }
+}
 
 /// The densities the SCF's J/K pass takes, which the pass's buffers are
 /// sized for at the manager's J/K width: an open shell's two spin factors,
@@ -61,10 +123,10 @@ impl Step<MainBus> for EriStep {
     const NAME: &'static str = "eri";
     /// One stream per buffer of the build's ring.
     const STREAMS: usize = 2;
-    type Output = EriManager;
+    type Output = Eri;
     type Reads = (MetricStep,);
 
-    fn slot(bus: &MainBus) -> &Slot<EriManager> {
+    fn slot(bus: &MainBus) -> &Slot<Eri> {
         &bus.eri
     }
 
@@ -72,9 +134,24 @@ impl Step<MainBus> for EriStep {
         Placement::AllGpus
     }
 
-    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<EriManager> {
+    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Eri> {
         let d = &shared.dims;
         let table = table::<Self, _>(shared.config.eri.as_ref())?;
+        if shared.config.conventional() {
+            // `X` exactly when the plan has an open shell, whose spin term
+            // it is; a product into as many matrices as the SCF's pass.
+            let manager = ConventionalManager::new(
+                &d.eri,
+                &shared.basis,
+                table.ring,
+                table.mem_per_gpu,
+                table.schwarz_threshold,
+                (d.n_alpha > d.n_beta, densities(d)),
+                budget,
+            )?;
+            lock_eri_and_every_gpu(budget);
+            return Ok(Eri::Conventional(manager));
+        }
         // With [hessian], the buffer holds `hessian_response`'s batch, its
         // derivative J/K run and its pass of response densities, and
         // `df_hessian`'s cross terms' batch of columns: the larger of the two.
@@ -112,11 +189,11 @@ impl Step<MainBus> for EriStep {
             budget,
         );
         lock_eri_and_every_gpu(budget);
-        Ok(manager)
+        Ok(Eri::Df(manager))
     }
 
     fn run(
-        out: &mut EriManager,
+        out: &mut Eri,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
@@ -126,6 +203,20 @@ impl Step<MainBus> for EriStep {
         if streams.gpus().is_empty() {
             return Err(Error::config("the eri step runs on a device"));
         }
+        let out = match out {
+            Eri::Df(m) => m,
+            Eri::Conventional(m) => {
+                m.build(&shared.dims.eri, &shared.basis, streams, scratch)?;
+                log::info!(
+                    "step 'eri': the conventional ERI's {} of {} pair rows resident on the GPUs, \
+                     {:?}",
+                    m.resident_rows().iter().sum::<usize>(),
+                    m.n_pp(),
+                    m.resident_rows()
+                );
+                return Ok(());
+            }
+        };
         let metric = view.read(MetricStep);
         let d = &shared.dims.eri;
         let shape = [d.n_aux, d.n_col];
@@ -195,7 +286,20 @@ impl Files for EriStep {
 impl Report for EriStep {
     const STEP: Self = EriStep;
 
-    fn lines(eri: &EriManager, _: &Shared) -> Vec<String> {
+    fn lines(eri: &Eri, _: &Shared) -> Vec<String> {
+        let eri = match eri {
+            Eri::Df(m) => m,
+            Eri::Conventional(m) => {
+                let slabs = if m.holds(Slab::X) { "G and X" } else { "G" };
+                return Vec::from([format!(
+                    "eri: the conventional ERI, {slabs} over {} AO pairs on the host, built in \
+                     {:?} row batches of at most {} elements per GPU",
+                    m.n_pp(),
+                    m.batches(),
+                    m.width()
+                )]);
+            }
+        };
         let line = format!(
             "eri: B is {} aux x {} pair columns on the host, built in {} pair batches of at \
              most {} columns; J/K passes in aux batches of {}",
@@ -476,6 +580,7 @@ pub(crate) mod tests {
         plan.execute(&executor).unwrap();
         let n = plan.bus().shared().dims.n_ao;
         let eri = plan.output(EriStep);
+        let eri = eri.fitted().unwrap();
         println!(
             "water on {devices}: {} pair batches, aux batches of {} rows of {}, resident {:?}",
             eri.batches(),
@@ -694,6 +799,7 @@ pub(crate) mod tests {
             DROP_THE_FIT_EVENT.store(false, Ordering::SeqCst);
             let run = run.unwrap();
             let eri = run.plan.output(EriStep);
+            let eri = eri.fitted().unwrap();
             assert!(eri.batches() > 6, "the build is batched");
             eri.b().expect("no pass ran: B is on the host").to_vec()
         };
@@ -738,6 +844,7 @@ pub(crate) mod tests {
         plan.budget(&executor).unwrap();
         plan.execute(&executor).unwrap();
         let eri = plan.output(EriStep);
+        let eri = eri.fitted().unwrap();
         let (b, b32) = eri.b_whole().unwrap();
         let b32 = b32.expect("the plan keeps the copy");
         (b, b32, eri.resident_rows().to_vec())

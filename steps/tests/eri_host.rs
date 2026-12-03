@@ -113,6 +113,7 @@ fn the_resident_rows_are_charged_to_eris_device_column() {
         let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
         plan.budget(&Executor::new(2)).unwrap();
         let eri = plan.output(EriStep);
+        let eri = eri.fitted().unwrap();
         let ledger = plan.bus().ledger();
         let row = ledger
             .table()
@@ -286,6 +287,7 @@ fn gly10_chain(mem_per_gpu: Option<u64>, cap_mib: Option<u64>) -> Option<(usize,
     }
     let ledger = plan.bus().ledger();
     let eri = plan.output(EriStep);
+    let eri = eri.fitted().unwrap();
     let row = (eri.n_col() * 8) as u64;
     let rows = match mem_per_gpu {
         Some(_) => eri.resident_rows()[0],
@@ -371,6 +373,7 @@ fn host_b(
     let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
     plan.budget(&Executor::new(2)).unwrap();
     let (ledger, eri) = (plan.bus().ledger(), plan.output(EriStep));
+    let eri = eri.fitted().unwrap();
     let row = (eri.n_col() * if fp32 { 12 } else { 8 }) as u64;
     let rows = match mem_per_gpu {
         Some(_) => eri.resident_rows()[0],
@@ -797,6 +800,7 @@ fn heap_of(
     let plan = plan(MainBus::setup(config, Backing::Dry)?)?;
     plan.budget(&Executor::new(2))?;
     let (ledger, eri) = (plan.bus().ledger(), plan.output(EriStep));
+    let eri = eri.fitted().unwrap();
     let row = (eri.n_col() * if fp32 { 12 } else { 8 }) as u64;
     let rows = match mem_per_gpu {
         Some(_) => eri.resident_rows().to_vec(),

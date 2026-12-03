@@ -20,7 +20,9 @@
 //! round-trip form, so the file adds nothing to the miss. The DF-ROHF: the
 //! same bar against the C++ tree's PySCF reference of the cation
 //! (`tests/data/df_rohf.json`, `rohf_device.rs`'s), and its orbital
-//! energies at `rohf_device.rs`'s 1e-6 hartree. The localization's
+//! energies at `rohf_device.rs`'s 1e-6 hartree. The conventional RHF and
+//! ROHF: the same bar against PySCF's exact SCF
+//! (`tests/data/conventional_scf.json`, `conventional_device.rs`'s). The localization's
 //! functional is held to PySCF's by `localization_device.rs`; here its
 //! products are read back and its SCF energy held to the DF-RHF's bar. The
 //! gradient is held to PySCF's by `gradient_device.rs`; here its products
@@ -50,12 +52,14 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 10] = [
+const EXAMPLES: [&str; 12] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
     "mixed.toml",
     "rohf.toml",
+    "conventional_rhf.toml",
+    "conventional_rohf.toml",
     "localization.toml",
     "gradient.toml",
     "hessian.toml",
@@ -322,6 +326,45 @@ fn rohf_example() {
     let worst = max_abs_difference(&epsilon.data, &numbers(&case["mo_energies"]));
     println!("max |d epsilon| = {worst:e}");
     assert!(worst <= EPSILON_BAR, "max |d epsilon| = {worst:e}");
+}
+
+/// `tests/data/conventional_scf.json`'s case `name`, PySCF's exact SCF.
+fn conventional_case(name: &str) -> serde_json::Value {
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(data("conventional_scf.json")).unwrap())
+            .unwrap();
+    json["scf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == name)
+        .unwrap_or_else(|| panic!("{name} is in the reference"))
+        .clone()
+}
+
+/// The conventional RHF example: water's energy at the bar of PySCF's
+/// exact RHF (`conventional_device.rs`' reference and bar).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn conventional_rhf_example() {
+    let dir = ran("example_conventional_rhf", "conventional_rhf.toml");
+    let case = conventional_case("h2o_ccpvdz");
+    energy_at_bar(&dir, case["energy"].as_f64().unwrap());
+}
+
+/// The conventional ROHF example: the cation's energy at the bar of
+/// PySCF's exact ROHF, its occupations 5 and 4.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn conventional_rohf_example() {
+    let dir = ran("example_conventional_rohf", "conventional_rohf.toml");
+    let case = conventional_case("h2o_cation_ccpvdz");
+    let json = energy_at_bar(&dir, case["energy"].as_f64().unwrap());
+    assert_eq!(
+        (json["n_alpha"].as_u64(), json["n_beta"].as_u64()),
+        (Some(5), Some(4)),
+        "the doublet's occupations"
+    );
 }
 
 /// The localization example: the SCF's products at the DF-RHF's bar, then

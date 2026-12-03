@@ -123,7 +123,7 @@ fn converges_to_pyscf(file: &str, name: &str) {
     );
     assert!(scf.residual() < ScfTable::default().commutator_tolerance);
     assert_eq!(
-        run.plan.output(EriStep).passes(),
+        run.plan.output(EriStep).fitted().unwrap().passes(),
         scf.iterations(),
         "{name}: one J/K pass per iteration, both spins in one"
     );
@@ -225,7 +225,7 @@ fn on_gpus_and_replayed(devices: &[i32]) {
         n_again < n_first,
         "the replay starts from the converged orbitals"
     );
-    assert_eq!(run.plan.output(EriStep).passes(), n_again);
+    assert_eq!(run.plan.output(EriStep).fitted().unwrap().passes(), n_again);
     assert_eq!(run.plan.bus().ledger().allocations(), allocations);
 }
 
