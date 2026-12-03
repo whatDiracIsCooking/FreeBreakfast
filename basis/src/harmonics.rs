@@ -123,13 +123,52 @@ fn add_solid_harmonic(l: i32, m: i32, powers: &[[i32; 3]], column: &mut [f64]) {
     }
 }
 
-/// `cpp-final:test/basis/harmonics_host.cpp`'s cases that the mutant round
-/// keeps (#2309), each named after its case.
+/// `cpp-final:test/basis/harmonics_host.cpp`, one test per case, each named
+/// after it.
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::moments::row_of;
+    use crate::moments::{monomial_gram, row_of};
     use std::f64::consts::PI;
+
+    /// `BasisHarmonics.SolidHarmonicsBelowDAreIdentity`.
+    #[test]
+    fn solid_harmonics_below_d_are_identity() {
+        assert_eq!(solid_harmonic_block(0), vec![1.0]);
+        assert_eq!(
+            solid_harmonic_block(1),
+            vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+        );
+    }
+
+    /// `BasisHarmonics.SolidHarmonicsAreGOrthonormal`, at its 1e-12.
+    #[test]
+    fn solid_harmonics_are_g_orthonormal() {
+        for l in 0..=5 {
+            let powers = cartesian_powers(l);
+            let ncart = powers.len();
+            let nsph = 2 * l as usize + 1;
+            let b = solid_harmonic_block(l);
+            assert_eq!(b.len(), ncart * nsph);
+            for m1 in 0..nsph {
+                for m2 in 0..nsph {
+                    let mut dot = 0.0;
+                    for p in 0..ncart {
+                        for q in 0..ncart {
+                            dot += b[p + m1 * ncart]
+                                * monomial_gram(powers[p], powers[q])
+                                * b[q + m2 * ncart];
+                        }
+                    }
+                    let expected = if m1 == m2 { 1.0 } else { 0.0 };
+                    assert!(
+                        (dot - expected).abs() <= 1e-12,
+                        "l = {l} m1 = {m1} m2 = {m2}: {dot}"
+                    );
+                }
+            }
+        }
+    }
 
     /// The block for momentum `l` against libcint's (PySCF's) cart2sph
     /// block, given row by row (rows in `cartesian_powers` order, columns
@@ -153,6 +192,27 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// `BasisHarmonics.SolidHarmonicDMatchesLibcintUpToOneScale`: libcint's
+    /// d block, columns `m = -2 ..= 2` (dxy, dyz, dz2, dxz, dx2-y2), in
+    /// closed form.
+    #[test]
+    fn solid_harmonic_d_matches_libcint_up_to_one_scale() {
+        let a = (15.0 / (4.0 * PI)).sqrt();
+        let b = (5.0 / (16.0 * PI)).sqrt();
+        let c = (15.0 / (16.0 * PI)).sqrt();
+        // Rows xx, xy, xz, yy, yz, zz.
+        #[rustfmt::skip]
+        let libcint = [
+            0.0, 0.0, -b,      0.0, c,
+            a,   0.0, 0.0,     0.0, 0.0,
+            0.0, 0.0, 0.0,     a,   0.0,
+            0.0, 0.0, -b,      0.0, -c,
+            0.0, a,   0.0,     0.0, 0.0,
+            0.0, 0.0, 2.0 * b, 0.0, 0.0,
+        ];
+        expect_matches_libcint_up_to_one_scale(2, &libcint, [1, 1, 0], 0);
     }
 
     /// `BasisHarmonics.SolidHarmonicFMatchesLibcintUpToOneScale`: libcint's
@@ -179,5 +239,24 @@ mod tests {
             0.0,     0.0, 0.0,     2.0 * d,  0.0,     0.0, 0.0,
         ];
         expect_matches_libcint_up_to_one_scale(3, &libcint, [1, 1, 1], 1);
+    }
+
+    /// `BasisHarmonics.SolidHarmonicFFollowsRealHarmonicConvention`.
+    #[test]
+    fn solid_harmonic_f_follows_real_harmonic_convention() {
+        let block = solid_harmonic_block(3);
+        let at = |p: [i32; 3], m: i32| block[row_of(3, p) + (m + 3) as usize * 10];
+        let near = |x: f64, y: f64| (x - y).abs() <= 1e-14;
+        // m = -3: 3x^2 y - y^3
+        assert!(at([2, 1, 0], -3) > 0.0);
+        assert!(near(at([0, 3, 0], -3) / at([2, 1, 0], -3), -1.0 / 3.0));
+        // m = 0: 2z^3 - 3x^2 z - 3y^2 z
+        assert!(at([0, 0, 3], 0) > 0.0);
+        assert!(near(at([2, 0, 1], 0) / at([0, 0, 3], 0), -1.5));
+        assert!(near(at([0, 2, 1], 0) / at([0, 0, 3], 0), -1.5));
+        assert_eq!(at([1, 1, 1], 0), 0.0);
+        // m = +3: x^3 - 3x y^2
+        assert!(at([3, 0, 0], 3) > 0.0);
+        assert!(near(at([1, 2, 0], 3) / at([3, 0, 0], 3), -3.0));
     }
 }

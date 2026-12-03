@@ -232,8 +232,8 @@ pub fn spherical_transform_matrix(basis: &BasisSet, u: &mut [f64]) {
     }
 }
 
-/// `cpp-final:test/basis/basis_set_host.cpp`'s cases that the mutant round
-/// keeps (#2309), each named after its case, and the acceptance check on a basis through f. The abort cases are
+/// `cpp-final:test/basis/basis_set_host.cpp`, one test per case, each named
+/// after it, and the acceptance check on a basis through f. The abort cases are
 /// `tests/basis_abort.rs`.
 #[cfg(test)]
 mod tests {
@@ -282,6 +282,37 @@ mod tests {
         assert_eq!(built.nao_sphe(), 0);
     }
 
+    /// `BasisSet.MovedFromBasisHasNoFunctions`: what a move leaves in Rust
+    /// is nothing to read, so the state checked is what `mem::take` leaves.
+    #[test]
+    fn moved_from_basis_has_no_functions() {
+        let mut basis = BasisSet::new(vec![shell(0, 1.0, 1.0), shell(2, 1.0, 1.0)]);
+        let taken = std::mem::take(&mut basis);
+        assert_eq!(taken.nao_cart(), 7);
+        assert_eq!(taken.nao_sphe(), 6);
+        assert_eq!(basis.nao_cart(), 0);
+        assert_eq!(basis.nao_sphe(), 0);
+    }
+
+    /// `BasisSet.AtomShellOffsetsGroupShells`.
+    #[test]
+    fn atom_shell_offsets_group_shells() {
+        assert_eq!(BasisSet::new(vec![shell(0, 1.0, 1.0)]).natoms(), 0);
+
+        // Atom 0: s + p, atom 1: no shells, atom 2: s.
+        let basis = BasisSet::with_atoms(
+            vec![shell(0, 1.0, 1.0), shell(1, 1.0, 1.0), shell(0, 1.0, 1.0)],
+            vec![0, 2, 2, 3],
+            "",
+        );
+        assert_eq!(basis.natoms(), 3);
+        assert_eq!(basis.atom_shell_offset(0), 0);
+        assert_eq!(basis.atom_shell_count(0), 2);
+        assert_eq!(basis.atom_shell_count(1), 0);
+        assert_eq!(basis.atom_shell_offset(2), 2);
+        assert_eq!(basis.atom_shell_count(2), 1);
+    }
+
     /// `BasisSet.NameIsWhatTheConstructorWasGiven`.
     #[test]
     fn name_is_what_the_constructor_was_given() {
@@ -294,6 +325,24 @@ mod tests {
         let named = BasisSet::with_atoms(vec![shell(0, 1.0, 1.0)], vec![0, 1], "sto-3g");
         assert_eq!(named.name(), "sto-3g");
         assert_eq!(named.natoms(), 1);
+    }
+
+    /// `BasisSet.LayoutsConcatenateShellsInOrder`.
+    #[test]
+    fn layouts_concatenate_shells_in_order() {
+        // s, p, d.
+        let basis = BasisSet::new(vec![
+            shell(0, 3.42, 0.15),
+            shell(1, 0.62, 1.0),
+            shell(2, 0.8, 1.0),
+        ]);
+        assert_eq!(basis.nshells(), 3);
+        assert_eq!(basis.nao_cart(), 10); // 1 + 3 + 6: the d shell's Cartesian functions
+        assert_eq!(basis.nao_sphe(), 9); // 1 + 3 + 5
+        assert_eq!(basis.ao_offset_cart(0), 0);
+        assert_eq!(basis.ao_offset_cart(1), 1);
+        assert_eq!(basis.ao_offset_cart(2), 4);
+        assert_eq!(basis.ao_offset_sphe(2), 4);
     }
 
     /// The acceptance check: for a basis with every momentum through f, the

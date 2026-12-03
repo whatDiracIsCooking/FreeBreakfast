@@ -1212,6 +1212,8 @@ A test earns its place by catching a defect no other test catches. The rules:
   function is in the crate the round mutated: a caller in a crate that
   links is never mutated, so the matrix is silent about it, not proof.
   A trip case is judged by its rule ("Trip cases", above), not by its set.
+  And the prune leaves every crate at or over its coverage floor
+  ("Coverage", below), where an inline unit test's own lines count.
 
 ### The mutant round
 
@@ -1291,22 +1293,30 @@ weekly's log.
 **The prune and its second round** (#2309, this box, eight threads): a
 fresh round of the six crates that had changed since, at f62906e4 (the
 `fb-stamps` and `fb-integrals-host` rounds at afa863c5 standing, their
-sources unchanged), read by "Redundancy" above, deleted 55 tests and 6
-debug contracts and kept every crate's caught set. The round again over
-the pruned tree, every crate, caught every mutant it caught before:
+sources unchanged), read by "Redundancy" above. The round again over the
+pruned tree, every crate, caught every mutant it caught before, and the
+prune then met the coverage floors: an inline `#[cfg(test)]` module's
+lines count toward its crate's coverage ("Coverage", below), so deleting
+a covered unit test lowers the crate's percentage though no line of its
+code is lost. `fb-basis` and `fb-core` fell under their floors that way
+and kept their tests, `fb-doc-check` and `fb-stamps` each lost a line
+only a deleted case reached and kept those cases (`fb-stamps` one more, its
+floor), so 32 tests and 6 debug
+contracts went:
 
-| Crate | Tests before | Tests after | Kill rate before | Kill rate after |
-|---|---|---|---|---|
-| `fb-kernel-abi` | 14 | 12 | 0.889 | 0.889 |
-| `fb-tools-stamps` | 11 | 11 | 1.000 | 1.000 |
-| `fb-core` | 42 | 40 | 0.837 | 0.837 |
-| `fb-io` | 71 | 62 | 0.885 | 0.885 |
-| `fb-basis` | 66 | 49 | 0.948 | 0.948 |
-| `fb-doc-check` | 146 | 144 | 0.740 | 0.740 |
-| `fb-stamps` | 44 | 29 | 0.954 | 0.954 |
-| `fb-integrals-host` | 70 | 63 | 0.972 | 0.972 |
+| Crate | Tests before | Tests the round ran | Tests kept | Kill rate before | Kill rate after |
+|---|---|---|---|---|---|
+| `fb-kernel-abi` | 14 | 12 | 12 | 0.889 | 0.889 |
+| `fb-tools-stamps` | 11 | 11 | 11 | 1.000 | 1.000 |
+| `fb-core` | 42 | 40 | 42 | 0.837 | 0.837 |
+| `fb-io` | 71 | 62 | 62 | 0.885 | 0.885 |
+| `fb-basis` | 66 | 49 | 65 | 0.948 | 0.948 |
+| `fb-doc-check` | 146 | 144 | 146 | 0.740 | 0.740 |
+| `fb-stamps` | 44 | 29 | 32 | 0.954 | 0.954 |
+| `fb-integrals-host` | 70 | 63 | 63 | 0.972 | 0.972 |
 
-The tests counted are the round's, doc-tests included. The round over
+The tests counted are the round's, doc-tests included; a test kept that
+the round did not run can only add kills. The round over
 `fb-integrals-host` first found 0.971: `l_max`'s two constant mutants had
 been killed only by the Boys-order trip case the prune deleted, so an
 ordinary case of `l_max` replaced it, and `shells.rs` alone, mutated again,

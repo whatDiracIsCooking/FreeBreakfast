@@ -113,3 +113,23 @@ impl AtomicDiis {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two pairs whose errors are `+e` and `−e` extrapolate to their mean,
+    /// where the combined error vanishes; one pair is returned as is.
+    #[test]
+    fn extrapolates_to_the_zero_error_combination() {
+        let mut diis = AtomicDiis::new(8);
+        assert_eq!(diis.extrapolate(vec![1.0, 2.0], vec![0.5, 0.0]), [1.0, 2.0]);
+        let out = diis.extrapolate(vec![3.0, 4.0], vec![-0.5, 0.0]);
+        assert!((out[0] - 2.0).abs() < 1e-15 && (out[1] - 3.0).abs() < 1e-15);
+    }
+
+    #[test]
+    fn a_vanishing_pivot_is_none() {
+        assert!(bordered_solve(vec![1.0, 1.0, 1.0, 1.0], vec![1.0, 1.0], 2).is_none());
+    }
+}
