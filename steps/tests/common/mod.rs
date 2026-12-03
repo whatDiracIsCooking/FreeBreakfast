@@ -7,7 +7,8 @@
 //! the gates' fast switch, a buffer brought back to the host, a packed
 //! triangle unpacked, the check that the orthogonalizer, gpu0's lock
 //! holder, shares no scratch byte with a step the DAG leaves unordered with
-//! it, and this process's VRAM on an AMD card; and the allocation record,
+//! it, this process's VRAM on an AMD card, and the stretched water dimer
+//! the screen's cases share ([`dimer`]); and the allocation record,
 //! installed in every test binary of the steps, so the wrapper fails a step
 //! whose `run` makes one allocation past its threshold on the plain heap (`docs/memory.md`, "The budget").
 
@@ -31,6 +32,8 @@ use fb_core_gpu::budget::{Backing, Caps, DeviceBuf, Kind, Ledger};
 use fb_core_gpu::device::{DeviceSlice, Stream};
 use fb_core_gpu::flow::Step;
 use fb_steps::{Config, MainBus, Run, ScfStep, ScfTable, run};
+
+pub mod dimer;
 
 /// The allocation record: every `run` the wrapper calls in this binary is
 /// watched.
