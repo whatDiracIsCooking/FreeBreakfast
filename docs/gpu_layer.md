@@ -119,8 +119,8 @@ merge sort and that block's `float` entry left, which nothing called, then
 as the average `(A + Aᵀ)/2`'s launcher left, which nothing called, then
 as the precision casts joined, then as the mixed-precision axpy joined,
 then as the hipBLASLt routing's query joined, then as the DIIS solve left
-for a library of its own; `FB_DIIS_ABI_VERSION` is 1, the bordered DIIS
-solve;
+for a library of its own; `FB_DIIS_ABI_VERSION` is 2, the bordered DIIS
+solve, bumped as the EDIIS solve and blend joined it;
 `FB_INTEGRALS_ABI_VERSION` is 24, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
@@ -773,8 +773,9 @@ GPUs onto one of them.
   `GpuResources::cholesky` the blocked Cholesky in place of a vendor
   `potrf` (rocSOLVER's raced across processes, #410); their diagonal
   kernels and their gemms and syrks land on the one stream the guard has,
-  and so does `fb_diis::diis_solve`, the bordered DIIS solve of
-  `libfb_diis_kernels.so`, which takes the guard too,
+  and so do `fb_diis::diis_solve` and `fb_diis::ediis_solve`, the
+  bordered DIIS solve and the EDIIS solve and blend of
+  `libfb_diis_kernels.so`, which take the guard too,
   so a recipe cannot be handed another (a `compile_fail` doctest hands
   `trsm` a stream). No vendor `trsm`, `potrs` or `getrs` is bound, as
   "Layering" has it.
@@ -937,7 +938,8 @@ floats, an fp32 J/K pass's),
 `fb_conventional_eri_pass`, the scatter passes of `G` and `X`) and
 `libfb_localization_kernels.so` (Pipek-Mezey's populations, pair angles,
 rotations, functional and identity: `fb_pm_*`) and
-`libfb_diis_kernels.so` (the bordered DIIS solve: `fb_diis_solve`)
+`libfb_diis_kernels.so` (the bordered DIIS solve and the EDIIS solve and
+blend: `fb_diis_solve`, `fb_ediis_solve`)
 today, each beside
 its two ABI entries; `fb-doc-check`'s `doc_lists.rs` fails a function a
 library's bindings declare that this list does not name. Under CUDA each uses

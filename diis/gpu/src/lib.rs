@@ -20,6 +20,7 @@
 //! |---|---|
 //! | `diis_solve(stream, m, ld, newest, gram, coeff, singular_out)`, `kDiisSolveMaxDim` | [`fb_diis_solve`], the C++ doc comment's bounds and null pointers refused; [`FB_DIIS_SOLVE_MAX_DIM`]; the safe call is [`diis_solve`] |
 //! | the SCF driver's DIIS history and its extrapolation | [`Diis`], the host cursor, and [`DiisRing`], the device ring of a step's scratch, whose [`DiisRing::extrapolate`] is one turn's step |
+//! | nothing: the C++ SCF had CDIIS alone | [`fb_ediis_solve`] and [`FB_EDIIS_SOLVE_MAX_HISTORY`], the EDIIS solve and its blend with the CDIIS coefficients; the safe call is [`ediis_solve`], and [`EnergyRing`] the ring's half it solves over |
 //! | `wwrError_t` | [`fb_launch_status`]: 0, a positive `wwr_status`, or a negative refusal ([`FB_LAUNCH_INVALID_ARGUMENT`]) |
 //! | nothing: the C++ tree compiles its kernels into the binary | [`check_library`], the library's [`fb_diis_abi_version`] and [`fb_diis_backend`] against the bindings' |
 
@@ -31,8 +32,8 @@ mod ring;
 mod solve;
 
 pub use bindings::*;
-pub use ring::{Diis, DiisRing, DiisTurn};
-pub use solve::diis_solve;
+pub use ring::{Diis, DiisRing, DiisTurn, EnergyRing};
+pub use solve::{diis_solve, ediis_solve};
 
 use fb_kernel_abi::Backend;
 

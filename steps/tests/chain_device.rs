@@ -26,7 +26,7 @@ mod common;
 
 use fb_core_gpu::budget::{Backing, LockId};
 use fb_core_gpu::flow::Bus;
-use fb_steps::{Config, EriStep, MainBus, ScfStep, for_each_pair, run};
+use fb_steps::{Accelerator, Config, EriStep, MainBus, ScfStep, for_each_pair, run};
 
 use common::{BENZENE_ENERGY, ENERGY_BAR, ETHYLENE_ENERGY, WATER_ENERGY, converged, energy};
 
@@ -601,6 +601,58 @@ fn the_mixed_loop_gives_the_fp64_loops_energy() {
 fn a_bar_under_the_floor_switches_at_the_cap() {
     let (fp32, cap) = mixed_against_fp64(BENZENE.0, 1e-8);
     assert_eq!(fp32, cap, "the switch after the cap's fp32 turn");
+}
+
+/// `[scf] accelerator = "ediis+cdiis"` against the default loop, from the
+/// SAD start, on water and benzene, each alone and with `[eri]
+/// fp32_copy`: every run converges, to the default fp64 loop's energy
+/// within the run's own `[scf] energy_tolerance` (both converged to it on
+/// fp64 passes), and the iteration counts are printed beside the
+/// default's. The option's EDIIS turns are the few above `ediis_above`;
+/// below `cdiis_below` the loop is CDIIS's, so a tie within a few turns
+/// is what is expected (`ScfStep`'s module doc).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn ediis_converges_to_the_default_loops_energy() {
+    for xyz in [WATER.0, BENZENE.0] {
+        let plain = converged(common::chain(xyz));
+        let (e0, n0) = energy(&plain);
+        drop(plain);
+        for fp32 in [false, true] {
+            let mut config = common::chain(xyz);
+            config.eri.as_mut().unwrap().fp32_copy = fp32;
+            let table = config.scf.as_mut().unwrap();
+            table.accelerator = Accelerator::EdiisCdiis;
+            let tolerance = table.energy_tolerance;
+            let run = converged(config);
+            let (e, n) = energy(&run);
+            println!(
+                "{xyz}, ediis+cdiis, fp32_copy {fp32}: {n} iterations ({} fp32) against the \
+                 default's {n0}; |E - default| = {:.1e}",
+                run.plan.output(ScfStep).fp32_iterations(),
+                (e - e0).abs()
+            );
+            assert!((e - e0).abs() < tolerance, "{xyz}: {e} against {e0}");
+        }
+    }
+}
+
+/// The case the option is for: F2 stretched to 3.0 Å from SAD, where the
+/// default loop converges in 15 turns to an RHF solution 24 mEh above the
+/// one `"ediis+cdiis"` reaches in 10 (GH200, cc-pVDZ over cc-pVDZ-JKFIT):
+/// CDIIS minimises the residual, not the energy, and lands on the higher
+/// stationary point. Both converge; EDIIS's is lower by more than 1e-2 Eh,
+/// a gap a thousand times the loop's convergence.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn ediis_finds_stretched_f2s_lower_solution() {
+    let xyz = "f2_stretched.xyz";
+    let (e0, n0) = energy(&converged(common::chain(xyz)));
+    let mut config = common::chain(xyz);
+    config.scf.as_mut().unwrap().accelerator = Accelerator::EdiisCdiis;
+    let (e, n) = energy(&converged(config));
+    println!("{xyz}: cdiis {e0:.10} in {n0}, ediis+cdiis {e:.10} in {n}");
+    assert!(e < e0 - 1e-2, "{e} against {e0}");
 }
 
 /// ZnH2's DF-RHF energy in cc-pVTZ, whose Zn has a g shell, over

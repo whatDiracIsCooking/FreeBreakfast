@@ -82,6 +82,27 @@
 //! A switch early or late costs speed, never the converged result: only
 //! fp64 turns converge.
 //!
+//! **`[scf] accelerator = "ediis+cdiis"`: EDIIS blended with CDIIS.** Off
+//! by default (`"cdiis"`), and RHF alone. The DIIS ring gains an energy
+//! half ([`EnergyRing`]): beside each pair the density its F was built
+//! from, its electronic energy and the new row and column of `tr(F_i D_j)`,
+//! and each turn the EDIIS solve minimises the model energy
+//! `E(c) = Σ cᵢEᵢ − ¼ Σ cᵢcⱼ tr[(Fᵢ−Fⱼ)(Dᵢ−Dⱼ)]` over the simplex, exact
+//! for RHF at `D = Σ cᵢDᵢ` (`D = 2CCᵀ`, `E = ½ tr D(H+F)`, quadratic in
+//! D; the papers' ½ is per spin), then blends it into the CDIIS
+//! coefficients by the turn's `‖e‖` before `F* = Σ cᵢFᵢ`: EDIIS's above
+//! `[scf] ediis_above`, CDIIS's below `[scf] cdiis_below`, and between
+//! `w c^E + (1 − w) c^C` at `w = ‖e‖ / ediis_above` (Garza and Scuseria
+//! 2012's `10 ε` at their 1e-1). Both solves run on gpu0's stream inside
+//! the DIIS step, so the turn and its one host read are unchanged. On a
+//! fresh run from the guess's factor, the guess's pair is dropped after
+//! the first turn: the SAD density's energy is no upper bound (gly10's is
+//! −2164.2 Eh against a converged −2144.3 Eh), and EDIIS would weigh that
+//! vertex and stall. The ring's history is at most 16 with it, the EDIIS
+//! solve's `2^m − 1` faces; its energy half is `cap × n²` doubles more,
+//! counted by `mem_budget` only with the option on. It is orthogonal to
+//! `[eri] fp32_copy`: the switch's reset empties the one ring.
+//!
 //! **A replay** starts from the orbitals the last run left: C and D carry
 //! over in the `Output`, and nothing in scratch does (v0.0.2's reset mode).
 //!
@@ -109,12 +130,14 @@ use fb_core_gpu::budget::DeviceScratch;
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{GpuResources, Pending, part, part_mut, sync_meter};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
-use fb_diis::{Diis, DiisRing, DiisTurn, FB_DIIS_SOLVE_MAX_DIM};
+use fb_diis::{
+    Diis, DiisRing, DiisTurn, EnergyRing, FB_DIIS_SOLVE_MAX_DIM, FB_EDIIS_SOLVE_MAX_HISTORY,
+};
 use fb_integrals::df_eri::{Density, JkSum, PassTimes};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::bus::{Config, Dims, MainBus, ScfTable, Shared};
+use crate::bus::{Accelerator, Config, Dims, MainBus, ScfTable, Shared};
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::{Eri, EriStep};
 use crate::steps::guess::GuessStep;
@@ -458,6 +481,8 @@ struct ScfLayout {
     gram: Span<f64>,
     coefficients: Span<f64>,
     singular: Span<i32>,
+    /// With EDIIS, the ring's energy half.
+    energy: Option<EnergySpans>,
     work: Span<f64>,
     h_scalars: Span<f64>,
     h_info: Span<i32>,
@@ -473,11 +498,27 @@ struct ScfLayout {
     open: Option<OpenSpans>,
 }
 
-/// The layout at `n` AOs, a DIIS ring of `cap`, a work buffer of `lwork`
-/// and, for an open shell, `m` singly occupied orbitals, whose tenants
-/// follow the closed shell's, and with `files` (the step writes or loads
-/// its files) the host end of its Fock matrix.
-fn layout(n: usize, cap: usize, lwork: usize, open: Option<usize>, files: bool) -> ScfLayout {
+/// The tenants of the DIIS ring's energy half ([`EnergyRing`]).
+struct EnergySpans {
+    densities: Span<f64>,
+    energies: Span<f64>,
+    traces: Span<f64>,
+    coefficients: Span<f64>,
+    model: Span<f64>,
+}
+
+/// The layout at `n` AOs, a DIIS ring of `cap`, with `ediis` its energy
+/// half, a work buffer of `lwork` and, for an open shell, `m` singly
+/// occupied orbitals, whose tenants follow the closed shell's, and with
+/// `files` (the step writes or loads its files) the host end of its Fock
+/// matrix.
+fn layout(
+    n: usize,
+    (cap, ediis): (usize, bool),
+    lwork: usize,
+    open: Option<usize>,
+    files: bool,
+) -> ScfLayout {
     let n2 = n * n;
     let (mut dev, mut pin) = (Layout::new(), Layout::new());
     let h_identity = open.map(|_| pin.span(n2));
@@ -497,6 +538,13 @@ fn layout(n: usize, cap: usize, lwork: usize, open: Option<usize>, files: bool) 
         gram: dev.span(cap * cap),
         coefficients: dev.span(cap),
         singular: dev.span(1),
+        energy: ediis.then(|| EnergySpans {
+            densities: dev.span(n2 * cap),
+            energies: dev.span(cap),
+            traces: dev.span(cap * cap),
+            coefficients: dev.span(cap),
+            model: dev.span(1),
+        }),
         work: dev.span(lwork),
         h_scalars: pin.span(2),
         h_info: pin.span(1),
@@ -712,7 +760,14 @@ impl Loop<'_> {
         let fock = stage_end(gpu, &mut clock)?;
 
         // The DIIS step: F* from F and the residual.
-        diis.extrapolate(gpu, n, t.diis, &*f, &*error, f_star)?;
+        diis.extrapolate(
+            gpu,
+            n,
+            t.diis,
+            (&*f, &*error),
+            (&*d, &part(scalars, 0, 1)),
+            f_star,
+        )?;
         let diis_time = stage_end(gpu, &mut clock)?;
 
         // The Roothaan step on the extrapolation: the next D.
@@ -892,7 +947,7 @@ impl Step<MainBus> for ScfStep {
         let lwork = syevd_lwork(eigensolve_orders(&shared.dims), |n| {
             shared.syevd_lwork(budget, n)
         })?;
-        let l = layout(n, options.diis_history, lwork, m, has_files(shared));
+        let l = layout(n, ring(options), lwork, m, has_files(shared));
         if shared.config.loads(Self::NAME) {
             // The occupations against the config's, at setup.
             read_record(shared)?;
@@ -944,14 +999,23 @@ impl Step<MainBus> for ScfStep {
         })?;
         // The loop, carved from gpu0's scratch.
         let fresh = !out.converged;
-        let l = || layout(n, cap, lwork, open_width(&shared.dims), has_files(shared));
+        let ediis = options.accelerator == Accelerator::EdiisCdiis;
+        let l = || {
+            layout(
+                n,
+                ring(options),
+                lwork,
+                open_width(&shared.dims),
+                has_files(shared),
+            )
+        };
         let mut lp = Loop::carve(
             [&mut out.c, &mut out.epsilon, &mut out.d],
             out.fock.as_mut(),
             [overlap.s(), core.h(), orthogonalizer.x()],
             held,
             scratch,
-            l(),
+            (l(), (options.cdiis_below, options.ediis_above)),
             n,
         )?;
         let l = l();
@@ -1061,6 +1125,16 @@ impl Step<MainBus> for ScfStep {
                 "scf: iteration {iteration:3}  E = {energy:.12}  dE = {change:+.3e}  |e| = \
                  {norm:.3e}"
             );
+            if ediis {
+                // The blend's weight on EDIIS, from the norm the device read
+                // off the Gram: the same ‖e‖.
+                let w = match norm {
+                    e if e > options.ediis_above => 1.0,
+                    e if e < options.cdiis_below => 0.0,
+                    e => e / options.ediis_above,
+                };
+                log::debug!("scf: iteration {iteration:3}  EDIIS weight {w:.3}");
+            }
             // Never on an fp32 pass: the converged loop's are fp64.
             let converged = !fp32
                 && iteration >= 1
@@ -1115,6 +1189,13 @@ impl Step<MainBus> for ScfStep {
                 }
                 _ => None,
             };
+            if ediis && from_factor && iteration == 1 {
+                // The guess's density stays out of the EDIIS history: the
+                // SAD density is not idempotent and its energy no upper
+                // bound, so the history starts at the first Roothaan
+                // density. A reset below supersedes this one.
+                diis.reset(1.0);
+            }
             if let Some(rule) = rule {
                 // The switch: the subspace's fp32 builds dropped, at the
                 // residual's scale as a singular restart is.
@@ -1167,7 +1248,7 @@ impl<'a> Loop<'a> {
         reads: [&'a DeviceBuf<f64>; 3],
         held: &mut Held<'_>,
         scratch: &'a Lease<'_>,
-        l: ScfLayout,
+        (l, (cdiis_below, ediis_above)): (ScfLayout, (f64, f64)),
         n: usize,
     ) -> Result<Self> {
         let [c, epsilon, d] = products;
@@ -1196,6 +1277,15 @@ impl<'a> Loop<'a> {
                 gram: dev(l.gram),
                 coefficients: dev(l.coefficients),
                 singular: scratch.device(GPU0, l.singular),
+                energy: l.energy.map(|e| EnergyRing {
+                    densities: dev(e.densities),
+                    energies: dev(e.energies),
+                    traces: dev(e.traces),
+                    coefficients: dev(e.coefficients),
+                    model: dev(e.model),
+                    cdiis_below,
+                    ediis_above,
+                }),
             },
             work: dev(l.work),
             info: scratch.device(GPU0, l.info),
@@ -1616,3 +1706,15 @@ fn eigensolve_orders(dims: &crate::bus::Dims) -> impl Iterator<Item = usize> {
 /// `[scf] diis_history`'s ceiling: the bordered solve's largest order less
 /// its border.
 pub(crate) const DIIS_HISTORY_MAX: usize = FB_DIIS_SOLVE_MAX_DIM as usize - 1;
+
+/// `[scf] diis_history`'s ceiling with `accelerator = "ediis+cdiis"`: the
+/// EDIIS solve's, whose faces double with each pair.
+pub(crate) const EDIIS_HISTORY_MAX: usize = FB_EDIIS_SOLVE_MAX_HISTORY as usize;
+
+/// The DIIS ring's size and whether it holds the energy half.
+fn ring(options: &ScfTable) -> (usize, bool) {
+    (
+        options.diis_history,
+        options.accelerator == Accelerator::EdiisCdiis,
+    )
+}

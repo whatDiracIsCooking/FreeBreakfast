@@ -101,9 +101,9 @@ use fb_core_gpu::flow::{Bus, Dag, Executor, Plan, Step, StepTime};
 use crate::steps::Files;
 
 pub use bus::{
-    BasisTable, Calculation, Config, Dims, EriMode, EriTable, GradientTable, GuessTable, GuessType,
-    HessianTable, LocalizationMode, LocalizationTable, MainBus, MoleculeTable, ResourcesTable,
-    ScfTable, Shared, StepTable,
+    Accelerator, BasisTable, Calculation, Config, Dims, EriMode, EriTable, GradientTable,
+    GuessTable, GuessType, HessianTable, LocalizationMode, LocalizationTable, MainBus,
+    MoleculeTable, ResourcesTable, ScfTable, Shared, StepTable,
 };
 /// The conventional ERI's manager, `eri`'s with `[eri] mode =
 /// "conventional"` ([`Eri`]).
