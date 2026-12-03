@@ -434,7 +434,7 @@ fn lap(clock: &mut Option<Instant>) -> Duration {
 /// | Below [`Self::least_mem_per_gpu`] | A refusal naming `[eri]`'s key, its value and the least it needs |
 /// | About that | Narrow pair batches and narrow aux batches, a width of one logged at `warn`: the tests' many-batch case on water |
 /// | More | Wider batches, up to what a staging buffer holds; past that, resident rows, up to every GPU's whole share; past that, nothing |
-/// | Unset | The batches of 2 GiB, a fixed constant, and every row of B the device cap then leaves: at least the rows 2 GiB would have held whenever that plan fits, and a plan is refused only if it is without a resident row |
+/// | Unset | The batches of 2 GiB, a fixed constant, the buffer raised to `least` where a plan's least call needs more (a Hessian's, `docs/hessian.md`, "What it holds"), and every row of B the device cap then leaves: at least the rows 2 GiB would have held whenever that plan fits, and a plan is refused only if it is without a resident row |
 ///
 /// **The unset key never costs a plan.** The claim charges nothing, so the
 /// plan is accepted or refused on the buffer at 2 GiB's widths and no
@@ -546,10 +546,14 @@ impl EriManager {
     #[debug_requires(le!(1, densities), "a pass of a density at least")]
     #[debug_requires(
         le!(
-            Self::least_mem_per_gpu(dims, densities, ring).max(least.0 as u64),
+            Self::least_mem_per_gpu(dims, densities, ring),
             mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU)
         ),
-        "the limit holds a batch, and the plan's least call"
+        "the limit holds a batch"
+    )]
+    #[debug_requires(
+        le!(least.0 as u64, mem_per_gpu.unwrap_or(u64::MAX)),
+        "a set limit holds the plan's least call; unset, the buffer is raised to it"
     )]
     #[debug_requires(
         schwarz_threshold >= 0.0 && schwarz_threshold.is_finite(),

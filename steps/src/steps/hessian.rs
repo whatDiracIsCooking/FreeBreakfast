@@ -134,19 +134,48 @@ impl DfHessianOutput {
     }
 }
 
+/// The bytes the Hessian's batches are sized within, a GPU's: `[eri]
+/// mem_per_gpu` when it is set; unset, the larger of
+/// [`DEFAULT_MEM_PER_GPU`] and the least its steps run at, a derivative
+/// J/K run of one atom ([`EriManager::jk_derivative_least`]) and a cross
+/// terms' batch of one occupied column ([`EriManager::hessian_least`]).
+/// So the unset key never refuses a Hessian for its batches: the `eri`
+/// step makes the manager's buffer at least that run and that batch, and
+/// the plan is accepted or refused on the device cap, as any charge is
+/// (`docs/hessian.md`, "What it holds"). It is a function of the plan, so
+/// the batches and accept or refuse need no device. Without an aux basis,
+/// or past the derivative kernels, which the steps refuse, the key or the
+/// default.
+///
+/// [`EriManager::jk_derivative_least`]: crate::EriManager::jk_derivative_least
+/// [`EriManager::hessian_least`]: crate::EriManager::hessian_least
+pub(crate) fn eri_limit(shared: &Shared) -> u64 {
+    let set = shared.config.eri.as_ref().and_then(|eri| eri.mem_per_gpu);
+    let dims = &shared.dims;
+    match (set, shared.aux.as_ref()) {
+        (Some(limit), _) => limit,
+        (None, Some(aux)) if EriManager::derivatives_reach(&dims.eri).is_ok() => {
+            let run = EriManager::jk_derivative_least(&dims.eri, aux, dims.n_beta, 1).0;
+            let cross = EriManager::hessian_least(&dims.eri, aux, dims.n_beta, 1).0;
+            DEFAULT_MEM_PER_GPU.max(run.max(cross) as u64)
+        }
+        (None, _) => DEFAULT_MEM_PER_GPU,
+    }
+}
+
 /// The occupied columns of the cross terms' batch the ERI buffer holds:
 /// the most, from one to `n_occ`, whose [`EriManager::hessian_least`] is
-/// within `[eri] mem_per_gpu` (unset, [`DEFAULT_MEM_PER_GPU`]); 0 when not
-/// even one is, which `df_hessian` refuses. The `eri` step makes the
-/// manager at this many, so the two agree.
+/// within the Hessian's limit ([`eri_limit`]); 0 when not even one is,
+/// which `df_hessian` refuses. The `eri` step makes the manager at this
+/// many, so the two agree.
 ///
 /// [`EriManager::hessian_least`]: crate::EriManager::hessian_least
 pub(crate) fn cross_columns(shared: &Shared) -> usize {
-    let (Some(aux), Some(eri)) = (shared.aux.as_ref(), shared.config.eri.as_ref()) else {
+    let (Some(aux), Some(_)) = (shared.aux.as_ref(), shared.config.eri.as_ref()) else {
         return 0;
     };
     let dims = &shared.dims;
-    let limit = eri.mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU);
+    let limit = eri_limit(shared);
     (1..=dims.n_beta)
         .take_while(|&s| {
             EriManager::hessian_least(&dims.eri, aux, dims.n_beta, s).0 as u64 <= limit
@@ -214,13 +243,13 @@ impl Step<MainBus> for DfHessianStep {
             )));
         }
         aux_basis::<Self>(shared)?;
-        let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
+        table::<EriStep, _>(shared.config.eri.as_ref())?;
         EriManager::derivatives_reach(&shared.dims.eri)?;
         if cross_columns(shared) == 0 {
             return Err(Error::unsupported(format!(
                 "[eri] mem_per_gpu = {}: the ERI buffer it gives holds no batch of one occupied \
                  column of the {} cross terms; raise it",
-                eri.mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU),
+                eri_limit(shared),
                 Self::NAME
             )));
         }

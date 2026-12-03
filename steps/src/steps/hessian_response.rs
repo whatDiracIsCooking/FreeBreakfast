@@ -32,7 +32,7 @@ use fb_core_gpu::budget::{Budget, DeviceScratch, HeapSlab, Kind, Layout, Lease, 
 use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, Density, EriManager, JkSum};
+use fb_integrals::df_eri::{Density, EriManager, JkSum};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
@@ -44,6 +44,7 @@ use serde_json::json;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::{EriStep, densities};
+use crate::steps::hessian::eri_limit;
 use crate::steps::pcg::Pcg;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
@@ -168,7 +169,8 @@ impl HessianResponseOutput {
 
     /// The atoms a batch: the widest whose derivative J/K run and pass of
     /// its `3 s` response densities the ERI buffer `[eri] mem_per_gpu`
-    /// gives holds.
+    /// gives holds; unset, the buffer is never under a run of one atom
+    /// (`docs/hessian.md`, "What it holds").
     #[must_use]
     pub fn atoms(&self) -> usize {
         self.atoms
@@ -176,8 +178,10 @@ impl HessianResponseOutput {
 }
 
 /// The atoms a batch of `hessian_response` takes: the most, `s`, whose
-/// derivative J/K run ([`EriManager::jk_derivative_least`] at `s`) and
-/// whose pass of `3 s` response densities at one aux row
+/// derivative J/K run ([`EriManager::jk_derivative_least`] at `s`) is
+/// within the Hessian's limit ([`eri_limit`]: the key, or unset at least
+/// a run of one atom) and whose pass of `3 s` response densities at one
+/// aux row
 /// ([`EriManager::jk_densities`], each a left factor of `n_occ` columns
 /// with its own sum) the ERI buffer holds when the manager is made with
 /// that run as its `least`, every extent of the batch a 32-bit index; 0
@@ -196,7 +200,7 @@ pub(crate) fn atom_batch(shared: &Shared, n_gpus: usize) -> usize {
     let dims = &shared.dims;
     let (n, o) = (dims.n_ao, dims.n_beta);
     let (v, coordinates) = (n.saturating_sub(o), 3 * dims.n_atom);
-    let limit = eri.mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU);
+    let limit = eri_limit(shared);
     let fits_i32 = |e: Option<usize>| e.is_some_and(|e| i32::try_from(e).is_ok());
     (1..=dims.n_atom)
         .filter(|&s| {
@@ -359,7 +363,7 @@ impl Step<MainBus> for HessianResponseStep {
             read_record(shared)?;
         }
         let aux = aux_basis::<Self>(shared)?;
-        let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
+        table::<EriStep, _>(shared.config.eri.as_ref())?;
         let dims = &shared.dims;
         EriManager::derivatives_reach(&dims.eri)?;
         let (n, o, x) = (dims.n_ao, dims.n_beta, 3 * dims.n_atom);
@@ -371,13 +375,19 @@ impl Step<MainBus> for HessianResponseStep {
         }
         let atoms = atom_batch(shared, budget.gpus());
         if atoms == 0
-            || !EriManager::jk_derivative_fits(&dims.eri, aux, eri.mem_per_gpu, o, budget.gpus())
+            || !EriManager::jk_derivative_fits(
+                &dims.eri,
+                aux,
+                Some(eri_limit(shared)),
+                o,
+                budget.gpus(),
+            )
         {
             return Err(Error::unsupported(format!(
                 "[eri] mem_per_gpu = {}: the ERI buffer it gives holds no {} batch of one atom, \
                  its derivative J/K run and a pass of its three response densities at one aux \
                  row; raise it",
-                eri.mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU),
+                eri_limit(shared),
                 Self::NAME
             )));
         }
