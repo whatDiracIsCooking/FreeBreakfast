@@ -528,8 +528,14 @@ class CargoError(Exception):
     """cargo cannot list the workspace or its graph."""
 
 
+# Every cargo run the gates read: plain text. CI's toolchain action exports
+# CARGO_TERM_COLOR=always, which wraps cargo's `Running` lines in escape codes
+# that CARGO_RUNNING never matches, so the counts read 0 while every case ran.
+PLAIN = {"CARGO_TERM_COLOR": "never"}
+
+
 def cargo_env() -> dict[str, str]:
-    return dict(os.environ, CARGO_TARGET_DIR=str(CARGO_TARGET_DIR))
+    return dict(os.environ, CARGO_TARGET_DIR=str(CARGO_TARGET_DIR)) | PLAIN
 
 
 def cargo_cmd(sub: str, *args: str) -> list[str]:
@@ -1030,6 +1036,7 @@ def cargo_tier4(
         fast_env() if fast else full_env(),
         CARGO_TARGET_DIR=str(REPO_ROOT / "target" / backend),
         FB_RUST_BUILD_DIR=str(build),
+        **PLAIN,
     )
     selected = [a for c in crates for a in ("-p", c)]
     jflag = ["-j", jobs] if jobs else []
@@ -1354,13 +1361,22 @@ def cmd_link_free() -> int:
     crates, the slow cases returning at once, the full log in LINK_FREE_LOG.
     Skips where cargo is absent, as cargo_half does, but not under CI (`CI`
     set, as every CI runner sets it): there a missing toolchain is a
-    failure, never a green job that tested nothing."""
+    failure, never a green job that tested nothing. For the same reason a
+    run that counts no case at all fails: the output was not read."""
     if shutil.which("cargo") is None and os.environ.get("CI"):
         say("link-free: cargo not found under CI -- the job installs none", err=True)
         return 1
     LINK_FREE_LOG.parent.mkdir(parents=True, exist_ok=True)
     LINK_FREE_LOG.write_text("")
-    rc = cargo_half("link-free", "", LINK_FREE_LOG)
+    counts = [0, 0, 0]
+    rc = cargo_half("link-free", "", LINK_FREE_LOG, counts=counts)
+    if rc == 0 and shutil.which("cargo") and sum(counts) == 0:
+        say(
+            "link-free: cargo test counted no case -- its output was not read"
+            f" (see {LINK_FREE_LOG})",
+            err=True,
+        )
+        rc = 1
     say(f"test.py link-free {'PASS' if rc == 0 else f'FAIL(rc={rc})'}")
     return rc
 

@@ -493,6 +493,14 @@ if args[0] == "test":
         f.write((runner[0] if runner else "none") + "\\n")
 ws = "/ws"
 record = "--message-format=json-render-diagnostics" in args
+if os.environ.get("FAKE_CARGO_COLOUR") \
+        and os.environ.get("CARGO_TERM_COLOR") == "always":
+    _print = print
+    def print(*a, **k):
+        line = " ".join(str(x) for x in a)
+        if line.lstrip().startswith(("Running", "Doc-tests")):
+            line = "\x1b[1m\x1b[32m" + line + "\x1b[0m"
+        _print(line, **k)
 def artifact(exe, pkg):
     if record:
         print(json.dumps({"reason": "compiler-artifact", "executable": exe,
@@ -717,6 +725,26 @@ def test_link_free_runs_tiers_1_to_3_and_prints_its_counts(
     assert docs == ["doc --locked --no-deps -p fb-core"]
     # The whole output is in the log CI prints on a failure.
     assert "test result: ok. 3 passed" in (tmp_path / "link-free.log").read_text()
+
+
+def test_link_free_counts_through_ci_colour_and_fails_on_zero(
+    fake_cargo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """CI's toolchain action exports CARGO_TERM_COLOR=always, which hid
+    every `Running` line from the counts on #2508's first run: 0 passed,
+    and PASS. The gate runs cargo uncoloured, and a run counting no case
+    fails."""
+    monkeypatch.setenv("CARGO_TERM_COLOR", "always")
+    monkeypatch.setenv("FAKE_CARGO_COLOUR", "1")
+    assert _link_free(monkeypatch, tmp_path) == 0
+    assert "cargo test: 5 passed, 0 failed, 1 ignored" in capsys.readouterr().out
+    # Output the gate cannot read is a failure, never a green nothing.
+    monkeypatch.setattr(gates, "cargo_counts", lambda lines: ([], [0, 0, 0]))
+    assert _link_free(monkeypatch, tmp_path) == 1
+    assert "counted no case" in capsys.readouterr().err
 
 
 def test_a_failing_link_free_fails_and_is_named(
