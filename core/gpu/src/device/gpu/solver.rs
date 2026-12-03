@@ -78,7 +78,7 @@ impl GpuResources {
     #[requires(le!(1, info.len()), "info holds the flag")]
     #[track_caller]
     pub fn syevd(
-        &mut self,
+        &self,
         n: usize,
         a: &mut impl DeviceSliceMut<f64>,
         w: &mut impl DeviceSliceMut<f64>,

@@ -6,8 +6,10 @@
 //! From k unit vectors, the subspace V (orthonormal, `n × m`) and its
 //! products `AV`, an iteration:
 //!
-//! 1. forms `G = Vᵀ A V` (`m × m`) and reads it; the host diagonalizes it
-//!    by cyclic Jacobi, symmetrized, and keeps its lowest k pairs `(λ, y)`;
+//! 1. appends the new block, if the last iteration made one: uploads its
+//!    transform Z and appends `T Z` to V and `(A T) Z` to AV; then forms
+//!    `G = Vᵀ A V` (`m × m`) and reads it; the host diagonalizes it by
+//!    cyclic Jacobi, symmetrized, and keeps its lowest k pairs `(λ, y)`;
 //! 2. uploads them and forms the Ritz vectors `X = V Y`, their products
 //!    `AX = AV Y`, the residuals `r = AX − X diag(λ)` and their norms, the
 //!    corrections `t = P r` (`P` the preconditioner's diagonal),
@@ -18,17 +20,21 @@
 //!    (`S̃ = D^(-1/2) S D^(-1/2) = U σ Uᵀ`, `D = diag(S)`, the directions of
 //!    σ above `KEEP` kept, so the new block is orthonormal to round-off
 //!    over σ's smallest), dropping a correction the projection left under
-//!    `KEEP` of its norm (it lies in V already); uploads the transform Z
-//!    and appends `T Z` to V, collapsing V to X first when the subspace is
-//!    full, and applies the operator to the new block.
+//!    `KEEP` of its norm (it lies in V already), into Z; collapses V to X
+//!    first when the subspace is full; and applies the operator to the
+//!    kept corrections T, which the next iteration's Z combines.
 //!
-//! **Four turns an iteration**, each ending in one host read after its
-//! last enqueue (`turn_read!`, `docs/gpu_layer.md`, "The runtime"): G;
-//! the Ritz pairs' upload; the norms and S; and Z's upload. An upload is
-//! read alone, at a stream the turn before left idle, before the BLAS
-//! calls that read it, which take gpu0's resources mutably. Every scalar a
-//! BLAS call takes is a host value; λ reaches the residual as a device
-//! diagonal.
+//! **Two turns an iteration**, each ending in one host read after its
+//! last enqueue (`turn_read!`, `docs/gpu_layer.md`, "The runtime"): G,
+//! joined with Z's upload; and the norms and S, joined with the Ritz
+//! pairs'. An upload is ordered before the BLAS calls that read it by the
+//! stream, and its `Pending` stays open across them, since a BLAS call
+//! takes gpu0's resources shared; so no upload is a wait of its own. The
+//! operator, which takes the guards mutably, runs between the turns,
+//! never between an upload and its read: that is why it is applied to T,
+//! before Z goes up, and not to `T Z`. The device 1.0 the start is cut
+//! from goes up once a run. Every scalar a BLAS call takes is a host
+//! value; λ reaches the residual as a device diagonal.
 //!
 //! **Its vectors are the caller's step scratch**, laid out by
 //! [`Davidson::new`] in `mem_budget` and again in `run`, and carved once a
@@ -97,6 +103,7 @@ pub struct Eigensolver<'a> {
     /// which ends the solver.
     h: Option<PinnedScratch<'a, f64>>,
     h_ritz: Option<PinnedScratch<'a, f64>>,
+    /// The 1.0's host end, until the run's first solve uploads it.
     h_one: Option<PinnedScratch<'a, f64>>,
 }
 
@@ -252,9 +259,6 @@ impl Eigensolver<'_> {
         let mut h_ritz = home_ritz
             .take()
             .expect("the Ritz pairs' host end is home: no earlier read failed");
-        let mut h_one = home_one
-            .take()
-            .expect("the 1.0's host end is home: no earlier read failed");
         // In range: `new` refused an n × subspace past i32, and k, m and the
         // new block are at most the subspace.
         let (ni, ki, nk) = (n as i32, k as i32, n * k);
@@ -275,24 +279,56 @@ impl Eigensolver<'_> {
         let (mut lambda, mut r2, mut t2) = (vec![0.0; k], vec![0.0; k], vec![0.0; k]);
 
         // V = the start's unit vectors, through the device 1.0; their
-        // products.
-        let gpu = held.gpu(GPU0);
-        h_one[0] = 1.0;
-        let staged = gpu.stream().upload(one, h_one)?;
+        // products. The 1.0 goes up at the run's first solve from a tenant
+        // nothing rewrites, so its `Pending` is dropped (the bytes stay
+        // carved to the step-end sync) and the device 1.0 serves every
+        // later solve.
+        let gpu = &*held.gpu(GPU0);
+        if let Some(mut h_one) = home_one.take() {
+            h_one[0] = 1.0;
+            drop(gpu.stream().upload(one, h_one)?);
+        }
         gpu.stream().zero(&mut part_mut(v, 0, nk))?;
         for (j, &i) in start.iter().enumerate() {
             gpu.stream()
                 .copy_device(&mut part_mut(v, i + n * j, 1), &part(&*one, 0, 1))?;
         }
-        *home_one = Some(turn_read!(staged)?);
         op(held, &part(&*v, 0, nk), &mut part_mut(av, 0, nk))?;
         let mut m = k;
+        // The new block waiting in h_ritz: Z, `c × b`, over the first c
+        // columns of T, whose products are AX's first c; none at first.
+        let (mut c, mut b) = (0, 0);
 
         let mut iterations = 0;
         loop {
-            // 1. G = Vᵀ AV, read and diagonalized on the host.
+            // 1. Z up and the new block appended, V's next columns T Z and
+            // AV's (A T) Z; G = Vᵀ AV, read with Z's upload and
+            // diagonalized on the host.
+            let gpu = &*held.gpu(GPU0);
+            let staged = gpu.stream().upload(&mut part_mut(z, 0, c * b), h_ritz)?;
+            if b > 0 {
+                let (bi, ci, nb) = (b as i32, c as i32, n * b);
+                let z_dev = part(&*z, 0, c * b);
+                for (from, to) in [(&*t, &mut *v), (&*ax, &mut *av)] {
+                    gpu.gemm(
+                        OP_N,
+                        OP_N,
+                        ni,
+                        bi,
+                        ci,
+                        1.0,
+                        &part(from, 0, n * c),
+                        ni,
+                        &z_dev,
+                        ci,
+                        0.0,
+                        &mut part_mut(to, n * m, nb),
+                        ni,
+                    )?;
+                }
+                m += b;
+            }
             let (mi, mm) = (m as i32, m * m);
-            let gpu = held.gpu(GPU0);
             gpu.gemm(
                 OP_T,
                 OP_N,
@@ -308,7 +344,8 @@ impl Eigensolver<'_> {
                 &mut part_mut(scalars, 0, mm),
                 mi,
             )?;
-            h = turn_read!(gpu.stream().download(h, &part(&*scalars, 0, mm))?)?;
+            let read = gpu.stream().download(h, &part(&*scalars, 0, mm))?;
+            (h, h_ritz) = turn_read!(read.join(staged)?)?;
             for c in 0..m {
                 for r in 0..m {
                     g[r + m * c] = 0.5 * (h[r + m * c] + h[c + m * r]);
@@ -318,18 +355,17 @@ impl Eigensolver<'_> {
             iterations += 1;
 
             // 2. The Ritz pairs up, X, AX, the residuals, the corrections
-            // projected off V, and their norms and Gram matrix read.
+            // projected off V, and their norms and Gram matrix read with
+            // the pairs' upload.
             let order = ascending(&g[..mm], m);
             for (j, &e) in order.iter().take(k).enumerate() {
                 lambda[j] = g[e + m * e];
                 h_ritz[j] = lambda[j];
                 h_ritz[k + m * j..k + m * (j + 1)].copy_from_slice(&y[m * e..m * (e + 1)]);
             }
-            let gpu = held.gpu(GPU0);
-            h_ritz = turn_read!(
-                gpu.stream()
-                    .upload(&mut part_mut(ritz, 0, k + m * k), h_ritz)?
-            )?;
+            let staged = gpu
+                .stream()
+                .upload(&mut part_mut(ritz, 0, k + m * k), h_ritz)?;
             let (lambda_dev, y_dev) = (part(&*ritz, 0, k), part(&*ritz, k, m * k));
             let (v_m, av_m) = (part(&*v, 0, n * m), part(&*av, 0, n * m));
             let x = &mut part_mut(vectors, 0, nk);
@@ -437,16 +473,16 @@ impl Eigensolver<'_> {
             let read = gpu
                 .stream()
                 .download(h, &part(&*scalars, at_r, at_s + k * k - at_r))?;
-            h = turn_read!(read)?;
+            (h, h_ritz) = turn_read!(read.join(staged)?)?;
             for j in 0..k {
                 (r2[j], t2[j]) = (h[j], h[lk + j]);
                 residuals[j] = r2[j].max(0.0).sqrt();
                 values[j] = lambda[j];
             }
             let corrections = 2 * lk;
-            for c in 0..k {
-                gram[k * c..k * (c + 1)]
-                    .copy_from_slice(&h[corrections + k * c..corrections + k * (c + 1)]);
+            for q in 0..k {
+                gram[k * q..k * (q + 1)]
+                    .copy_from_slice(&h[corrections + k * q..corrections + k * (q + 1)]);
             }
             // A NaN residual is not at or below the tolerance: its pair
             // stays unconverged, and stagnates.
@@ -470,23 +506,27 @@ impl Eigensolver<'_> {
             }
 
             // 3. The new block: the unconverged corrections orthonormalized
-            // on the host into Z, uploaded, V's next columns T Z.
-            let kept = new_block(
+            // on the host into Z, kept in h_ritz for the next iteration's
+            // upload; the candidates' corrections gathered into T's first
+            // c columns and the operator applied to them, so AX's first c
+            // hold A T and V's next columns' products are (A T) Z, with no
+            // operator between Z's upload and its read.
+            let (candidates, kept) = new_block(
                 (&gram, &t2, &*residuals),
                 (tolerance, k),
                 &mut basis,
                 &mut h_ritz[..k * k],
             );
+            let gpu = &*held.gpu(GPU0);
             if m + kept > s {
                 // The subspace is full: collapse it to X and AX.
-                let gpu = held.gpu(GPU0);
                 gpu.stream()
                     .copy_device(&mut part_mut(v, 0, nk), &part(&*vectors, 0, nk))?;
                 gpu.stream()
                     .copy_device(&mut part_mut(av, 0, nk), &part(&*ax, 0, nk))?;
                 m = k;
             }
-            let b = kept.min(s - m);
+            (c, b) = (candidates.len(), kept.min(s - m));
             if b == 0 {
                 *home = Some(h);
                 *home_ritz = Some(h_ritz);
@@ -496,43 +536,28 @@ impl Eigensolver<'_> {
                      the subspace"
                 )));
             }
-            let (bi, nb) = (b as i32, n * b);
-            let gpu = held.gpu(GPU0);
-            h_ritz = turn_read!(gpu.stream().upload(&mut part_mut(z, 0, k * b), h_ritz)?)?;
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                ni,
-                bi,
-                ki,
-                1.0,
-                &part(&*w, 0, nk),
-                ni,
-                &part(&*z, 0, k * b),
-                ki,
-                0.0,
-                &mut part_mut(v, n * m, nb),
-                ni,
-            )?;
-            op(held, &part(&*v, n * m, nb), &mut part_mut(av, n * m, nb))?;
-            m += b;
+            for (p, &j) in candidates.iter().enumerate() {
+                gpu.stream()
+                    .copy_device(&mut part_mut(t, n * p, n), &part(&*w, n * j, n))?;
+            }
+            op(held, &part(&*t, 0, n * c), &mut part_mut(ax, 0, n * c))?;
         }
     }
 }
 
-/// The new block's transform into `z`, `k × b` column-major, and `b`: the
+/// The candidates and the new block's width `b`, its transform over
+/// them into `z`, `c × b` column-major, `c` the candidates: the
 /// corrections of the pairs whose residual `residuals` is above
 /// `tolerance` and whose projection off V kept more than [`KEEP`] of its
 /// norm (`gram`'s diagonal, `S`, against `t2`, its squared norm before),
-/// normalized, then orthonormalized through the eigenvectors of their
-/// normalized Gram matrix above [`KEEP`], into `basis`'s space. Rows of
-/// the other pairs are zero.
+/// ascending, normalized, then orthonormalized through the eigenvectors
+/// of their normalized Gram matrix above [`KEEP`], into `basis`'s space.
 fn new_block(
     (gram, t2, residuals): (&[f64], &[f64], &[f64]),
     (tolerance, k): (f64, usize),
     basis: &mut [f64],
     z: &mut [f64],
-) -> usize {
+) -> (Vec<usize>, usize) {
     let mut candidates = Vec::new();
     for j in 0..k {
         let open = residuals[j] > tolerance || residuals[j].is_nan();
@@ -543,7 +568,7 @@ fn new_block(
     }
     let c = candidates.len();
     if c == 0 {
-        return 0;
+        return (candidates, 0);
     }
     #[allow(
         clippy::disallowed_macros,
@@ -557,7 +582,6 @@ fn new_block(
         }
     }
     jacobi(&mut normalized, &mut basis[..c * c], c);
-    z.fill(0.0);
     let mut b = 0;
     for l in ascending(&normalized, c).into_iter().rev() {
         let sigma = normalized[l + c * l];
@@ -565,11 +589,11 @@ fn new_block(
             continue;
         }
         for (p, &jp) in candidates.iter().enumerate() {
-            z[jp + k * b] = basis[p + c * l] / (gram[jp + k * jp] * sigma).sqrt();
+            z[p + c * b] = basis[p + c * l] / (gram[jp + k * jp] * sigma).sqrt();
         }
         b += 1;
     }
-    b
+    (candidates, b)
 }
 
 /// The indices of the diagonal of the `n × n` `a` in ascending order of
@@ -635,7 +659,7 @@ fn jacobi(a: &mut [f64], vectors: &mut [f64], n: usize) {
 /// `into[i] = u_i · u_i` for the `m` columns of order `n` of `u`, side by
 /// side: one batched GEMM of `1 × 1` products.
 fn dots(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     n: usize,
     m: usize,
     u: &impl DeviceSlice<f64>,
@@ -717,18 +741,26 @@ mod tests {
         let t2 = [4.0, 1.0, 1.0, 1.0];
         let residuals = [1.0, 1.0, 1.0, 1e-9];
         let (mut basis, mut z) = ([0.0; 16], [0.0; 16]);
-        let b = new_block((&gram, &t2, &residuals), (1e-6, k), &mut basis, &mut z);
+        let (candidates, b) = new_block((&gram, &t2, &residuals), (1e-6, k), &mut basis, &mut z);
+        assert_eq!(
+            candidates,
+            [0, 1, 2],
+            "the converged pair is not a candidate"
+        );
         assert_eq!(b, 2, "the near-dependent pair gives one direction");
+        let c = candidates.len();
         for p in 0..b {
             for q in 0..b {
-                let zsz: f64 = (0..k)
-                    .flat_map(|i| (0..k).map(move |j| (i, j)))
-                    .map(|(i, j)| z[i + k * p] * gram[i + k * j] * z[j + k * q])
+                let zsz: f64 = (0..c)
+                    .flat_map(|i| (0..c).map(move |j| (i, j)))
+                    .map(|(i, j)| {
+                        let (ci, cj) = (candidates[i], candidates[j]);
+                        z[i + c * p] * gram[ci + k * cj] * z[j + c * q]
+                    })
                     .sum();
                 let want = f64::from(u8::from(p == q));
                 assert!((zsz - want).abs() < 1e-9, "({p}, {q}): {zsz}");
             }
-            assert_eq!(z[3 + k * p], 0.0, "the converged pair is not in the block");
         }
     }
 }

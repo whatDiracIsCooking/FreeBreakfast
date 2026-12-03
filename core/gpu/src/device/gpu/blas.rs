@@ -236,7 +236,7 @@ impl GpuResources {
     #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn gemm<T: Blas>(
-        &mut self,
+        &self,
         op_a: wwr_blas_operation,
         op_b: wwr_blas_operation,
         m: i32,
@@ -292,7 +292,7 @@ impl GpuResources {
     #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub(super) unsafe fn gemm_raw(
-        &mut self,
+        &self,
         op_a: wwr_blas_operation,
         op_b: wwr_blas_operation,
         m: i32,
@@ -332,7 +332,7 @@ impl GpuResources {
     #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn gemm_strided_batched<T: Blas>(
-        &mut self,
+        &self,
         op_a: wwr_blas_operation,
         op_b: wwr_blas_operation,
         m: i32,
@@ -398,7 +398,7 @@ impl GpuResources {
     #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn gemv<T: Blas>(
-        &mut self,
+        &self,
         op: wwr_blas_operation,
         m: i32,
         n: i32,
@@ -447,7 +447,7 @@ impl GpuResources {
     #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn symv<T: Blas>(
-        &mut self,
+        &self,
         fill: wwr_blas_fill_mode,
         n: i32,
         alpha: T,
@@ -494,7 +494,7 @@ impl GpuResources {
     #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn symm<T: Blas>(
-        &mut self,
+        &self,
         side: wwr_blas_side_mode,
         fill: wwr_blas_fill_mode,
         m: i32,
@@ -546,7 +546,7 @@ impl GpuResources {
     #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn geam(
-        &mut self,
+        &self,
         op_a: wwr_blas_operation,
         op_b: wwr_blas_operation,
         m: i32,
@@ -600,7 +600,7 @@ impl GpuResources {
     #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn dgmm(
-        &mut self,
+        &self,
         side: wwr_blas_side_mode,
         m: i32,
         n: i32,
@@ -650,7 +650,7 @@ impl GpuResources {
     #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn syrk<T: Blas>(
-        &mut self,
+        &self,
         fill: wwr_blas_fill_mode,
         op: wwr_blas_operation,
         n: i32,
@@ -685,7 +685,7 @@ impl GpuResources {
     #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub(super) fn native_syrk<T: Blas>(
-        &mut self,
+        &self,
         fill: wwr_blas_fill_mode,
         op: wwr_blas_operation,
         n: i32,

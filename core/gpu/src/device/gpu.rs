@@ -116,9 +116,40 @@ fn check_matrix(routine: &str, name: &str, len: usize, rows: i32, cols: i32, ld:
 ///   `getrs` is not bound: each takes workspace growing with its
 ///   right-hand sides, past the fixed one (`docs/gpu_layer.md`,
 ///   "Layering").
+/// - **An enqueue takes `&self`.** The BLAS, solver and recipes calls
+///   only enqueue, and the type is not `Sync`, so a shared borrow keeps a
+///   handle to one thread as a mutable one would. A copy's
+///   [`Pending`](crate::device::Pending) on the GPU's stream borrows it
+///   shared, so it stays open across the calls that read the copy and is
+///   read with their results in one wait (the example below). What changes
+///   a handle's lasting state ([`GpuResources::emulate_fp64`], the
+///   workspace's bind) takes `&mut`.
 ///
 /// Every method makes the GPU's device current for the call, as a
 /// [`Stream`]'s do.
+///
+/// ```no_run
+/// use fb_core::error_handling::Result;
+/// use fb_core_gpu::device::{
+///     DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut,
+///     wwr_blas_operation,
+/// };
+///
+/// /// `c = a b` for an `n × n` b staged on the host, and c read back:
+/// /// the upload ordered before the product by the stream, one wait.
+/// fn product<H: HostSlice<f64> + HostSliceMut<f64>>(
+///     gpu: &GpuResources,
+///     n: i32,
+///     a: &impl DeviceSlice<f64>,
+///     (b, c): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+///     (staged, back): (H, H),
+/// ) -> Result<(H, H)> {
+///     let op = wwr_blas_operation::WWR_BLAS_OP_N;
+///     let up = gpu.stream().upload(b, staged)?;
+///     gpu.gemm(op, op, n, n, n, 1.0, a, n, &*b, n, 0.0, c, n)?;
+///     gpu.stream().download(back, &*c)?.join(up)?.sync() // the one wait
+/// }
+/// ```
 ///
 /// ```no_run
 /// use fb_core_gpu::device::GpuResources;
@@ -157,8 +188,8 @@ pub struct GpuResources {
 
 // SAFETY: the handles are runtime objects not tied to the thread that made
 // them; every call names its handle and makes the device current first, and
-// `&mut self` on every call that uses one, through the guard, keeps them to
-// one thread at a time. The rank's communicator is such a handle too: the
+// the guard keeps them to one thread at a time: the type is not `Sync`, so
+// no reference to it, `&` or `&mut`, is on two threads at once. The rank's communicator is such a handle too: the
 // collectives library takes it on any thread, one call at a time, and
 // `device::reduce` holds every GPU's guard for its calls. The workspace is `Send` by its bound. Not `Sync`:
 // the raw handles keep it out.
@@ -279,10 +310,10 @@ impl GpuResources {
 
     /// Set the handle's fp64 emulation to `bits`, 0 native; whether the
     /// backend has it.
-    pub(super) fn set_fp64_emulation(&mut self, bits: u8) -> Result<bool> {
+    pub(super) fn set_fp64_emulation(&self, bits: u8) -> Result<bool> {
         let _current = self.current();
-        // SAFETY: a live handle, nothing in flight on it (`&mut self`), and
-        // no mantissa-bit pointer for the library to keep.
+        // SAFETY: a live handle, no other call on it meanwhile (the type is
+        // not `Sync`), and no mantissa-bit pointer for the library to keep.
         let code = fault::status("blas set_fp64_emulation", || unsafe {
             wwr_sys::wwr_blas_set_fp64_emulation(self.blas, i32::from(bits), std::ptr::null_mut())
         });
