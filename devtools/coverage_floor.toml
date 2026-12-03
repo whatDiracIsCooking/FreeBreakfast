@@ -1,0 +1,44 @@
+# The coverage floors (docs/testing.md, "Coverage"): each crate's line
+# coverage, and the total's, under which the nightly's coverage leg fails
+# the night and opens its issue. The numbers are `devtools/test.py
+# coverage`'s, over the denominator devtools/coverage_exclude.toml leaves.
+#
+# A floor is a percentage with at most one decimal, set from a measured run
+# rounded DOWN to 0.1 % (covered * 1000 // lines / 10), so the run it was
+# read from, and an unchanged tree's rerun, never fails it. The first set
+# is the run at f77766e9 (the RTX 3080, 2026-12-03): #2295's baseline
+# (75a14e14) rounded down in every row but fb-diis's, which #2409's EDIIS
+# at ROHF took from 62/65 to 85/97.
+#
+# Floors only go up. A PR that raises a crate's coverage raises its floor
+# here in the same PR; the nightly prints each floor a run is 0.1 % or more
+# above. A floor lowered needs a `reason` on its entry, new with the
+# change (a reason the entry already had does not cover a second
+# lowering): tests/pytest/test_coverage_floor.py compares this file with
+# its last version and fails a lowering without one.
+#
+# Every workspace member has an entry, and nothing else does: the nightly
+# fails a measured crate with no floor and a floor with no crate. A crate
+# with no line to count (fb-device-check's library target is empty) is
+# under no floor; its entry is 0.
+
+[total]
+floor = 96.2
+
+[crates]
+fb-basis = { floor = 97.1 }
+fb-core = { floor = 93.6 }
+fb-core-gpu = { floor = 89.4 }
+fb-device-check = { floor = 0.0 }
+fb-diis = { floor = 87.6 }
+fb-doc-check = { floor = 97.5 }
+fb-integrals = { floor = 97.7 }
+fb-integrals-host = { floor = 99.4 }
+fb-integrals-sys = { floor = 97.7 }
+fb-io = { floor = 95.0 }
+fb-kernel-abi = { floor = 97.7 }
+fb-localization-sys = { floor = 94.6 }
+fb-recipes-sys = { floor = 100.0 }
+fb-stamps = { floor = 97.5 }
+fb-steps = { floor = 96.4 }
+fb-tools-stamps = { floor = 94.9 }

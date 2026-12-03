@@ -686,9 +686,11 @@ issue and timer the nightly's pattern ("Sanitizers", below).
    night.
 5. **Run the coverage leg** ("Coverage", under "Redundancy"), once the
    cargo half has passed: `test.py coverage`'s run over every crate, its
-   tier 4 under the same card lock, and its table appended to `metrics`
-   as a `coverage` record. Its failure, or a record not written, fails
-   the night.
+   tier 4 under the same card lock, its table held to the committed
+   floors (`devtools/coverage_floor.toml`) and appended to `metrics` as a
+   `coverage` record. Its failure, a number under its floor, or a record
+   not written, fails the night, and each number under its floor is a
+   line of the night's issue.
 6. **Record the run** (see "Metrics"), pass or fail, and print the
    record's peaks and the slow-case check's list ("Slow cases") to the
    log. The list flags; it fails nothing.
@@ -697,10 +699,11 @@ issue and timer the nightly's pattern ("Sanitizers", below).
 
 It logs to `<primary>/.slow-tier-reports/nightly-<stamp>-<rev>-default.log`,
 with pytest's report in `<log>.results/`, and appends
-`test.py nightly PASS  rev=…  preset=default  mode=nightly  stamp=…  cargo=P/F/I  cargo-skipped=N  coverage=NN.N%  coverage-metrics=…  metrics=…`
+`test.py nightly PASS  rev=…  preset=default  mode=nightly  stamp=…  cargo=P/F/I  cargo-skipped=N  coverage=NN.N%  coverage-floor=pass  coverage-metrics=…  metrics=…`
 to `summary.log`, with `issue=…` after it when the night filed one.
 `coverage=none` is a night whose coverage leg wrote no report, or did not
-run after a failed cargo half. `cargo=`
+run after a failed cargo half; `coverage-floor=FAIL(N)` is one with N
+numbers under their floors (or no floor), each named in the log. `cargo=`
 is the cargo half's passed, failed and ignored over both its `cargo test`
 runs (libtest counts a slow case as passed either way; the `slow cases run`
 lines say it ran). `cargo-skipped=` is how many tier-4 cases did not run,
@@ -1181,10 +1184,10 @@ A test earns its place by catching a defect no other test catches. The rules:
   code that nothing needs. It runs weekly over tier 3; a mutant round over a
   GPU tier would take days, which is one more reason the DAG and the
   budget stay device-free.
-- **Coverage is measured, and is to become a bar.** Line coverage from
+- **Coverage is measured, and it is a bar.** Line coverage from
   `cargo-llvm-cov`, merged over every tier, per crate, is recorded each
-  night ("Coverage", below), and a floor on it is the next step (#2295's
-  follow-up). A percentage alone buys tests that reach lines without
+  night ("Coverage", below), and held to a committed floor per crate
+  that only goes up (#2301). A percentage alone buys tests that reach lines without
   checking them; the guard against that hollow coverage is the mutant
   round: a reached line no test checks is a surviving mutant.
 
@@ -1304,7 +1307,37 @@ its cargo half.
 - **The record:** the night's table is one JSON line on the `metrics`
   branch, in `coverage/YYYY-MM.jsonl`, through the same worktree and lock
   as the runs' ("Metrics", below). The night's summary line carries
-  `coverage=NN.N%` and the record's `coverage-metrics=` commit.
+  `coverage=NN.N%`, `coverage-floor=` and the record's
+  `coverage-metrics=` commit.
+- **The floor (#2301):** `devtools/coverage_floor.toml` holds each
+  crate's line-coverage floor and the total's, a percentage with one
+  decimal. The run's table is held to it: a crate or the total under its
+  floor, a measured crate with no floor, or a floor with no crate fails
+  the run (the nightly's leg, so the night, and its issue lists each),
+  and every floor the run is 0.1 % or more above is printed, failing
+  nothing. The comparison is exact (covered × 1000 against the floor's
+  tenths × lines); a crate with no line to count is under no floor. A
+  by-hand `--crate` run is held to none. The push and pr gates do not run
+  it: an instrumented tier 4 does not fit their five minutes.
+  - **Set from a run, rounded down:** a floor is a run's number rounded
+    down to 0.1 % (`covered * 1000 // lines / 10`), so the run it was read
+    from, and an unchanged tree's rerun, cannot fail it. The first floors
+    are a run at f77766e9 (#2301, the same card), which is the baseline
+    below rounded down in every row but `fb-diis`'s: #2409's EDIIS at
+    ROHF took it from 62/65 to 85/97, 87.6 %.
+  - **Only up:** a PR that raises a crate's number raises its floor in the
+    same PR, to the number its `test.py coverage` run prints (the review
+    holds that; the nightly's `raise` lines say what a floor can rise to).
+    A floor lowered needs a `reason` on its entry, new with that change:
+    `tests/pytest/test_coverage_floor.py` compares the file with its last
+    version (the branch's base on `origin/main`, or on main the version
+    before the last commit that changed it) and fails a lowering without
+    one, in the pr gate's fast pytest tier and the nightly's. CI's
+    one-commit checkout holds no last version and skips it, saying so.
+  - **Every member, nothing else:** the same test fails a workspace
+    member with no entry, or an entry no member has, at the PR; the
+    nightly fails them too. A new crate's PR adds its floor, from its
+    own `test.py coverage` run.
 
 A coverage record, schema version 1:
 
