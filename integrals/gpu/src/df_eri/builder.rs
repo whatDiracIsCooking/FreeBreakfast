@@ -54,7 +54,8 @@ struct Records<'a> {
 /// copy when `rows` has its rows, the rows `placed` of each (the GPU's
 /// resident rows) placed among them on the device and the rest on the
 /// host, and the gather weights a J/K pass reads. Returns the shell pairs the
-/// screen dropped, of all of them.
+/// screen dropped, of all of them, and their bound
+/// (`BraRecords::dropped_bound`).
 #[allow(
     clippy::too_many_arguments,
     clippy::type_complexity,
@@ -78,7 +79,7 @@ pub(crate) fn gpu_build(
         usize,
         Range<usize>,
     ),
-) -> Result<usize> {
+) -> Result<(usize, f64)> {
     let g = streams.gpu();
     let mut sl = scratch_layout(d);
     // The build's staging, after the rest of the scratch, as
@@ -99,7 +100,10 @@ pub(crate) fn gpu_build(
         g,
         ((sl.aux, sl.h_aux), sl.records),
     )?;
-    let dropped = records.bra.kept.iter().filter(|&&k| !k).count();
+    let dropped = (
+        records.bra.kept.iter().filter(|&&k| !k).count(),
+        records.bra.dropped_bound,
+    );
     for s in &streams[1..] {
         // A ring buffer's stream reads the records the first one formed.
         s.fork_from(s0)?;
