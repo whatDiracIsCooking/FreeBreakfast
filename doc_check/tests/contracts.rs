@@ -39,6 +39,16 @@
 //!   `||`, in a closure or as an operand, any of which can leave a false
 //!   check's values for the thread's next panic.
 //!
+//! - **A postcondition or an invariant is debug-only, and none is
+//!   test-only.** `#[ensures]` and `#[invariant]`, the always-on forms,
+//!   are not written: a failure is the function's own bug, and a bound an
+//!   `unsafe` block trusts is a `#[requires]` where it is trusted. Nor are
+//!   `#[test_requires]`, `#[test_ensures]` or `#[test_invariant]`, which
+//!   fire only in their own crate's unit tests (`tests/test_contracts.rs`);
+//!   the experiment's probe, `doc_check/src/contract_modes.rs`, is the one
+//!   file that writes one (`docs/testing.md`, "Postconditions and
+//!   invariants").
+//!
 //! clippy's `disallowed_macros` cannot hold the second rule: a
 //! `#[debug_requires]` expands to a `debug_assert!` spanned at the
 //! contract, so the lint flags every contract in the tree.
@@ -700,6 +710,108 @@ fn buried_value_checks(path: &str, source: &str) -> Vec<String> {
     failures
 }
 
+// ------------------------------------------- postconditions and invariants
+
+/// The `contracts` crate's test-only attributes, which the tree does not
+/// write.
+const TEST_ONLY: [&str; 3] = ["test_requires", "test_ensures", "test_invariant"];
+/// The always-on postcondition and invariant, which the tree does not write.
+const ALWAYS_ON_PROMISES: [&str; 2] = ["ensures", "invariant"];
+/// The one file that writes a test-only contract: the experiment's probe.
+const PROBE: &str = "doc_check/src/contract_modes.rs";
+
+/// The last segment of an attribute's path, `test_ensures` for
+/// `#[contracts::test_ensures(…)]`, read from the code of `[start, end)`.
+fn leaf(code: &str, start: usize, end: usize) -> String {
+    let text = &code[start..end];
+    let open = text.find('[').map_or(0, |j| j + 1);
+    let path: String = text[open..]
+        .chars()
+        .take_while(|&c| c != '(' && c != ']' && c != '=')
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    path.rsplit("::").next().unwrap_or("").to_string()
+}
+
+/// Every attribute of one file whose path ends in one of `names`, as a
+/// failure saying `why`.
+fn attributes_named(path: &str, source: &str, names: &[&str], why: &str) -> Vec<String> {
+    let code = code_only(source);
+    attributes(&code)
+        .iter()
+        .filter_map(|a| {
+            let name = leaf(&code, a.start, a.end);
+            names
+                .contains(&name.as_str())
+                .then(|| format!("{path}:{}: #[{name}]: {why}", a.line))
+        })
+        .collect()
+}
+
+/// Why a `test_*` contract is refused.
+const TEST_ONLY_WHY: &str = "a test-only contract fires only in its own crate's unit tests \
+                             (tests/test_contracts.rs); write a debug_* one";
+/// Why an always-on postcondition or invariant is refused.
+const ALWAYS_ON_WHY: &str = "a postcondition or an invariant is debug-only; a bound an unsafe \
+                             block trusts is a #[requires] where it is trusted";
+
+#[test]
+fn no_contract_is_test_only() {
+    let sources = workspace_sources();
+    let probe = sources.iter().find(|(p, _)| p == PROBE);
+    assert!(
+        probe.is_some_and(|(p, s)| !attributes_named(p, s, &TEST_ONLY, "").is_empty()),
+        "{PROBE} no longer holds the experiment's #[test_ensures]; drop PROBE"
+    );
+    let failures: Vec<String> = sources
+        .iter()
+        .filter(|(p, _)| p != PROBE)
+        .flat_map(|(p, s)| attributes_named(p, s, &TEST_ONLY, TEST_ONLY_WHY))
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} test-only contract(s):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn no_postcondition_or_invariant_is_always_on() {
+    let failures: Vec<String> = workspace_sources()
+        .iter()
+        .flat_map(|(p, s)| attributes_named(p, s, &ALWAYS_ON_PROMISES, ALWAYS_ON_WHY))
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} always-on postcondition(s) or invariant(s):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn a_test_only_or_always_on_promise_is_found_by_its_path() {
+    let src = concat!(
+        "#[test_ensures(ret > 0, \"a\")]\nfn a() -> u32 { 1 }\n",
+        "#[contracts::test_requires(n > 0)]\nfn b(n: u32) {}\n",
+        "#[ensures(ret > 0)]\nfn c() -> u32 { 1 }\n",
+        "#[contracts :: invariant(self.n > 0)]\nimpl S {}\n",
+        "#[debug_ensures(ret > 0, \"ensures\")]\nfn d() -> u32 { 1 }\n",
+        "#[debug_invariant(self.n > 0)]\nimpl T {}\n",
+        "// #[ensures(x)]\nconst S: &str = \"#[test_invariant(x)]\";\n",
+    );
+    let test_only = attributes_named("a.rs", src, &TEST_ONLY, "");
+    assert_eq!(test_only.len(), 2, "{test_only:#?}");
+    assert!(
+        test_only[1].starts_with("a.rs:3: #[test_requires]"),
+        "{test_only:#?}"
+    );
+    let always = attributes_named("a.rs", src, &ALWAYS_ON_PROMISES, "");
+    assert_eq!(always.len(), 2, "{always:#?}");
+    assert!(always[1].starts_with("a.rs:7: #[invariant]"), "{always:#?}");
+}
+
 #[test]
 fn a_value_check_is_only_in_a_contract() {
     let failures: Vec<String> = workspace_sources()
@@ -968,6 +1080,29 @@ fn a_restatement_is_found_by_its_phrase_or_its_message() {
     let clean = "/// A matrix of at least one row.\nfn g() {}\n\n/// Other.\n\
                  #[debug_requires(n > 0, \"a matrix of at least one row\")]\nfn f(n: usize) {}\n\
                  #[debug_requires(n > 0, \"other\")]\nfn h(n: usize) {}\n";
+    assert_eq!(restated("a.rs", clean), Vec::<String>::new());
+}
+
+#[test]
+fn a_restated_postcondition_is_found() {
+    // A postcondition is rendered as a precondition is, so its doc comment
+    // restating it fails the same way, `old(…)` and `ret` aside.
+    let ensures = "/// Stage the records; the runs tile\n/// the records.\n\
+                   #[debug_ensures(\n    tiles(&ret, old(records.len())),\n    \
+                   \"the runs tile the records\"\n)]\npub fn stage(records: &[u32]) -> Runs {}\n";
+    let f = restated("a.rs", ensures);
+    assert_eq!(f.len(), 1, "{f:#?}");
+    assert!(f[0].starts_with("a.rs:7:"), "{f:#?}");
+    assert!(f[0].contains("the runs tile the records"), "{f:#?}");
+
+    let invariant = "/// Every tenant is inside the charge.\n\
+                     #[debug_invariant(self.inside(), \"every tenant is inside the charge\")]\n\
+                     impl Ledger {}\n";
+    assert_eq!(restated("a.rs", invariant).len(), 1);
+
+    let clean = "/// Stage the records.\n\
+                 #[debug_ensures(tiles(&ret), \"the runs tile the records\")]\n\
+                 pub fn stage(records: &[u32]) -> Runs {}\n";
     assert_eq!(restated("a.rs", clean), Vec::<String>::new());
 }
 

@@ -37,8 +37,10 @@ The rules already in the crate carry over:
 - **A contract is debug-only unless memory safety rests on it.** A
   `debug_*` contract costs a release build nothing, and
   `cargo test --release` skips the tests that exist only to trip one. Its
-  always-on form, `#[requires]`, `#[ensures]`, `#[invariant]`, is an
-  `assert!` in every build, and its failing test runs in release too.
+  always-on form, `#[requires]`, is an `assert!` in every build, and its
+  failing test runs in release too. A postcondition and an invariant
+  have no always-on form, and no contract has a test-only one
+  ("Postconditions and invariants", below).
 - **The outcome of a GPU call is not a contract.** If a GPU call can fail, it
   returns a status or a `Result`, and failure is an expected result, not a
   broken promise. Making it a contract would turn it into a panic.
@@ -48,6 +50,8 @@ The rules already in the crate carry over:
   |---|---|---|
   | A caller's precondition only correctness rests on (a basis has shells, a matrix has a row, a predecessor is in the plan) | `#[debug_requires]` | `§ Contracts`, as `Pre-condition - debug` |
   | A caller's precondition memory safety rests on, a condition on the arguments (the length an `unsafe` copy trusts, an `n²` that must fit a kernel's or BLAS's 32-bit index), its values printed through the value checks | `#[requires]` | `§ Contracts`, as `Pre-condition`; not repeated under `# Panics` |
+  | A promise about host-side state the function built, which its callers or the kernels rely on (a staging's runs tile its records) | `#[debug_ensures]` | `§ Contracts`, as `Post-condition - debug` |
+  | A relation every method of a type keeps among its fields (a ledger's tenants sum to its charge) | `#[debug_invariant]` on the `impl` | `§ Contracts` of each method |
   | A safety check on state the body produces partway through, one whose recomputation in an attribute would be long, or a private helper's called once per operand whose message names that operand | a body `assert!` | `# Panics` |
   | An invariant no caller can break | `debug_assert!` under an `// INVARIANT:` comment | the source alone |
   | The outcome of a GPU call | a status or a `Result` | `# Errors` |
@@ -124,14 +128,79 @@ A contract's reach is every caller, but its strength is only as good as the
 inputs those callers happen to pass. It complements a dedicated test; it does
 not replace one.
 
-A postcondition, `#[debug_ensures]`, earns its place where a function
-promises something about host-side state that its callers or the kernels
-rely on, and no test pins the promise in general, only on the inputs it
-happens to build: a staging's runs tile its records, a push keeps every
-per-shell array in step. It is debug-only, since its failure is a bug in the
-function itself, not a caller's mistake, and it costs one pass over what the
-function built. A device result is not one: the host cannot read it without
-a copy, and its check is a test against a reference.
+### Postconditions and invariants
+
+A postcondition, `#[debug_ensures]`, says what a function promises about
+what it returns or leaves behind; an invariant, `#[debug_invariant]` on an
+`impl` block, a relation among a type's fields that every method of the
+block keeps, checked on entry to each and on exit. One is owed where all
+three of these hold, and not elsewhere:
+
+- **Something relies on the promise, and no test pins it in general**, only
+  on the inputs it happens to build: a staging's runs tile its records, a
+  push keeps every per-shell array in step, a plan's carves tile its
+  layout, a ledger's tenants sum to what it charged.
+- **The property is much cheaper to check than to compute.** The check
+  reads what the function built and tests a relation on it, a tiling, a
+  sum, an order, a length kept through a round trip, with `old(…)` for a
+  before-and-after relation. A check that redoes the function's work is a
+  second implementation, wrong where the first is, and is not written.
+- **The state is the host's.** A device result is not one: the host cannot
+  read it without a copy, which a check does not make, and its check is a
+  test against a reference. Nor is the outcome of a GPU call, which is a
+  status or a `Result`.
+
+**Its cost is no dearer than the function's own order** in the size of
+what the function is given or builds: an `O(n)` function's postcondition
+reads its result in `O(n)`, and never sorts it or compares every pair. An
+invariant is checked around every method of its `impl`, so it is held to
+the cheapest of them; a relation dearer than that is a postcondition of
+the methods that change it instead.
+
+**Both are debug-only.** A broken one is a bug in the function, not a
+caller's mistake, and memory safety never rests on one: a bound an
+`unsafe` block trusts is checked where it is trusted, by a `#[requires]` of
+the function that holds the block or by a type, which guards every
+producer at once. So `#[ensures]` and `#[invariant]` are not written.
+
+**The `test_*` forms are not written either.** `#[test_requires]`,
+`#[test_ensures]` and `#[test_invariant]` expand to a `debug_assert!` under
+`#[cfg(test)]`, and a `cfg` is decided in the crate that defines the
+function. The experiment, `fb_doc_check::contract_modes`, settles where
+that leaves a library's: its `#[test_ensures]` fires in the library's own
+unit tests and nowhere else. From its `tests/` integration test
+(`doc_check/tests/test_contracts.rs`) and from its doctest, each a crate
+of its own linking the library built without `cfg(test)`, as another
+crate's tests are, the broken promise passes unchecked, where the same
+promise as a `#[debug_ensures]` fires. The tree's integration tests and
+device cases live in `tests/`, so a `test_*` contract would be off where
+most of its checking runs; a promise worth checking is a `debug_*` one,
+on in every debug build.
+
+A doc comment does not restate a postcondition or an invariant, as it
+does not restate a precondition: rustdoc renders each in `§ Contracts`.
+`fb-doc-check`'s `tests/contracts.rs` holds that, and that no
+`#[ensures]`, `#[invariant]` or `test_*` contract is written.
+`#[contract_trait]` holds every implementor of a trait to the trait's
+contracts, under the same rules.
+
+### Trip cases
+
+A trip case is a `#[should_panic(expected = …)]` test that breaks a
+contract on purpose. A contract runs in every test that reaches it, so a
+case that only trips it pins that the attribute was written, which
+rustdoc's `§ Contracts` already shows. A trip case is therefore kept only
+where a rule rests on the contract firing, as that rule's check, named by
+its row of [`rules.md`](rules.md): a bound memory safety rests on (a part
+past a slice's end, a carve past a run's declaration), a trait's contract
+that must reach each implementor (one implementor's case), the experiment
+above. A postcondition or an invariant has none: a correct function
+cannot break its own promise, and a case that makes it would need a seam
+in the function for the test's sake. A case tripping a debug contract is
+`#[cfg(debug_assertions)]`, and one tripping an always-on contract is not.
+`fb-doc-check`'s `tests/source_rules.rs` holds that every contract-tripping
+case is named by a row, the ones that predate the rule listed until each
+is cited or deleted.
 
 ## Tiers: where a check lives
 
@@ -147,6 +216,15 @@ Push each check to the cheapest tier that can express it:
 
 Each tier down costs more and runs less often. A check that can move up a tier
 should.
+
+**A missing check is the first of these that can hold it:** a type, so the
+misuse does not build; a contract, so every test that reaches the code
+checks it on whatever that test passes; a property test, which drives the
+function over generated inputs and checks a relation of the result
+(`proptest`, as `fb_core::pack`'s tests do); an example test, one input
+and its answer, last. Each later one sees less of the input space for more
+test code. A line no test reaches is closed in the same order, and a line
+nothing can reach is deleted.
 
 Moving down a tier does not mean a host copy of every kernel. The tree is
 GPU-first. Tier 3 is for code that never needed a device in the first place,

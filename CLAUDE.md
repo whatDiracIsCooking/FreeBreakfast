@@ -59,6 +59,17 @@ rule below, fix the counter-example (or file an issue) rather than copy it.
   a contract or a panic.
 - `debug_assert!` is only for an invariant no caller can break, with an
   `// INVARIANT:` comment above it saying why.
+- A postcondition or an invariant (`docs/testing.md`, "Postconditions and
+  invariants") is a `#[debug_ensures]` or `#[debug_invariant]`, owed where
+  something relies on a promise about host-side state and checking it is
+  much cheaper than computing it, never dearer than the function's own
+  order; never on a device result. No `#[ensures]`, `#[invariant]` or
+  `test_*` contract is written: a `test_*` one fires only in its own
+  crate's unit tests (`doc_check/tests/test_contracts.rs`).
+- A `should_panic` trip case is kept only as a rule's check, named by its
+  row in `docs/rules.md` (`docs/testing.md`, "Trip cases"). A missing
+  check is a type, else a contract, else a property test, else an example
+  test.
 
 **`unsafe`** lives only in the crates and modules `docs/programming_model.md`
 ("Capabilities are enforced by lints") lists; every other crate root

@@ -288,6 +288,7 @@ version = "0.1.0"
 name = "fb-doc-check"
 version = "0.1.0"
 dependencies = [
+ "contracts",
  "guppy",
  "toml",
 ]

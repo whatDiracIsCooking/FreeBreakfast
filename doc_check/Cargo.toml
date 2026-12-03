@@ -9,6 +9,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# `contract_modes`: the test_* experiment's probes, a library's contracts.
+contracts.workspace = true
 # The manifests, parsed: `items`' crate roots, and tests/git_dependencies.rs.
 toml.workspace = true
 # `graph`: the package graph, read through cargo metadata.
