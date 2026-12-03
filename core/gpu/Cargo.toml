@@ -47,6 +47,9 @@ rustflow.workspace = true
 wwr-sys = { workspace = true, features = ["blas", "solver", "ccl"] }
 
 [dev-dependencies]
+# device::fault's tests: a launch status of a runtime code,
+# `LaunchStatus::from_code`, to stand in for a launch.
+fb-kernel-abi = { workspace = true, features = ["test-support"] }
 # tests/budget_properties.rs: random plans and tenancies, the contracts the
 # oracle (docs/testing.md, "Fuzzing").
 proptest.workspace = true

@@ -607,7 +607,10 @@ GPUs onto one of them.
   (`fb_inverse_sqrt`, `fb_pm_populations`, the part of the error's name
   before its class): `launch_status` takes the launch as a closure and
   makes it only when no fault stands in, a `LaunchStatus` of the
-  header's. So does a collective, named as its error names it (`ccl
+  header's or, for a launch error, one of a runtime code, which
+  `LaunchStatus::from_code` makes behind `fb-kernel-abi`'s own
+  `test-support` feature, turned on by `fb-core-gpu`'s dev-dependency
+  alone and held out of every other build the same way. So does a collective, named as its error names it (`ccl
   reduce`, `ccl group_start`). A test's own fixtures call the runtime
   directly, so they never take a fault meant for the code under test.
 - **The slices are the layer above's, again.** `DeviceSlice` and
