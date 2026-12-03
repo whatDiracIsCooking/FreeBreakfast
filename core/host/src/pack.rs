@@ -148,6 +148,14 @@ pub struct Packed {
     regions.iter().try_fold(0u64, |s, r| s.checked_add(r.bytes)).is_some(),
     "the declarations' sum fits a u64, so no offset or end overflows"
 )]
+#[debug_ensures(
+    apart(reach, regions, &ret),
+    "two regions share a byte only if the DAG orders their steps, and each ends by the peak"
+)]
+#[debug_ensures(
+    ret.bound <= ret.peak && ret.peak <= ret.sum,
+    "the peak lies between the bound and the sum"
+)]
 #[must_use]
 pub fn pack(reach: &[Reach], regions: &[Region]) -> Packed {
     let order = largest_first(regions);
@@ -188,6 +196,34 @@ pub fn pack(reach: &[Reach], regions: &[Region]) -> Packed {
     }
 }
 
+/// Whether `packed` places one offset per region, each region ending by
+/// the peak, and no two regions whose steps the DAG leaves unordered share
+/// a byte: [`pack`]'s promise, read off what it built in its own order.
+fn apart(reach: &[Reach], regions: &[Region], packed: &Packed) -> bool {
+    let span = |i: usize| (packed.offsets[i], packed.offsets[i] + regions[i].bytes);
+    packed.offsets.len() == regions.len()
+        && (0..regions.len()).all(|i| span(i).1 <= packed.peak)
+        && (0..regions.len()).all(|i| {
+            let (bi, ei) = span(i);
+            (i + 1..regions.len()).all(|j| {
+                let (bj, ej) = span(j);
+                !(bi < ej && bj < ei) || ordered(reach, regions[i].step, regions[j].step)
+            })
+        })
+}
+
+/// Whether `(bound, set)` is a sorted set of regions no two of which the
+/// DAG orders, weighing `bound`: [`lower_bound`]'s promise.
+fn antichain(reach: &[Reach], regions: &[Region], (bound, set): &(u64, Vec<usize>)) -> bool {
+    set.is_sorted()
+        && set.iter().map(|&r| regions[r].bytes).sum::<u64>() == *bound
+        && set.iter().enumerate().all(|(k, &a)| {
+            set[k + 1..]
+                .iter()
+                .all(|&b| !ordered(reach, regions[a].step, regions[b].step))
+        })
+}
+
 /// The regions' indices, largest first and then by step name.
 fn largest_first(regions: &[Region]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..regions.len()).collect();
@@ -207,6 +243,10 @@ fn largest_first(regions: &[Region]) -> Vec<usize> {
 #[debug_requires(
     regions.iter().try_fold(0u64, |s, r| s.checked_add(r.bytes)).is_some(),
     "the declarations' sum fits a u64"
+)]
+#[debug_ensures(
+    antichain(reach, regions, &ret),
+    "the bound's regions are sorted, no two ordered, and weigh the bound"
 )]
 #[must_use]
 pub fn lower_bound(reach: &[Reach], regions: &[Region]) -> (u64, Vec<usize>) {

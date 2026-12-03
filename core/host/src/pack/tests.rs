@@ -1,7 +1,7 @@
 //! The packer against reachability found by a plain search, and against
 //! the dummy DAG `DUMMY` of `experimental/dag_transitive_closure/model.py`.
 
-use super::{Region, closure, lower_bound, ordered, pack};
+use super::{Region, closure, lower_bound, pack};
 use proptest::prelude::*;
 
 /// Whether a path leads from `from` to `to` in the DAG of `preds`, by a
@@ -64,10 +64,11 @@ fn arb_dag() -> impl Strategy<Value = (Vec<Vec<usize>>, Vec<Region>)> {
 }
 
 proptest! {
-    /// Over random DAGs: the closure is reachability, two regions sharing
-    /// a byte belong to steps the DAG orders, the bound's set is an
-    /// antichain weighing the bound, and the peak lies between the bound
-    /// and the sum.
+    /// Over random DAGs: the closure is reachability, and the packing is
+    /// the same packed twice; what it promises of each packing (two regions
+    /// sharing a byte belong to steps the DAG orders, the bound's set is
+    /// an antichain weighing the bound, the peak between the bound and the
+    /// sum) is checked by its postconditions on every input drawn.
     #[test]
     fn random_packings_overlap_only_ordered_steps((preds, regions) in arb_dag()) {
         let reach = closure(&preds);
@@ -76,29 +77,8 @@ proptest! {
                 prop_assert_eq!(of.has(b), reaches(&preds, a, b), "{} -> {}", a, b);
             }
         }
+        // `pack`'s and `lower_bound`'s postconditions check the packing.
         let packed = pack(&reach, &regions);
-        for (i, ri) in regions.iter().enumerate() {
-            let (bi, ei) = (packed.offsets[i], packed.offsets[i] + ri.bytes);
-            prop_assert!(ei <= packed.peak);
-            for (j, rj) in regions.iter().enumerate().skip(i + 1) {
-                let (bj, ej) = (packed.offsets[j], packed.offsets[j] + rj.bytes);
-                if bi < ej && bj < ei {
-                    prop_assert!(
-                        reaches(&preds, ri.step, rj.step) || reaches(&preds, rj.step, ri.step),
-                        "{} [{}, {}) and {} [{}, {}) overlap unordered",
-                        ri.name, bi, ei, rj.name, bj, ej
-                    );
-                }
-            }
-        }
-        let set = &packed.bound_set;
-        for (k, &a) in set.iter().enumerate() {
-            for &b in &set[k + 1..] {
-                prop_assert!(!ordered(&reach, regions[a].step, regions[b].step));
-            }
-        }
-        prop_assert_eq!(set.iter().map(|&r| regions[r].bytes).sum::<u64>(), packed.bound);
-        prop_assert!(packed.bound <= packed.peak && packed.peak <= packed.sum);
         prop_assert_eq!(pack(&reach, &regions), packed);
     }
 }

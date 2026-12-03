@@ -11,7 +11,7 @@ use std::any::Any;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-use contracts::debug_requires;
+use contracts::{debug_ensures, debug_invariant, debug_requires};
 use fb_core::eq;
 use fb_core::error_handling::{Error, Status};
 use fb_core::pack::{self, Packed, Region};
@@ -66,6 +66,10 @@ struct Remainder {
     buf: Option<RawBuf>,
 }
 
+#[debug_invariant(
+    self.granted <= self.most && (self.steps.is_empty() || self.most == self.steps.len() as u64),
+    "a claim is granted at most its most, which counts its unequal units"
+)]
 impl Remainder {
     /// The device bytes of its first `n` units.
     fn bytes(&self, n: u64) -> u64 {
@@ -473,22 +477,23 @@ impl Ledger {
         );
     }
 
-    /// Count `bytes` against the column's cap. Whether to allocate.
+    /// Count `bytes` against the column's cap. Whether to allocate. The
+    /// row, the counter and the flag move under the rows' lock, so a
+    /// reader holding it on another worker sees them agree.
+    #[debug_ensures(self.tallies(column), "the column's counter is its rows' sum")]
     fn charge(&self, step: &'static str, column: Column, bytes: u64) -> bool {
         self.assert_open(step);
+        let mut rows = locked(&self.rows);
+        match rows
+            .iter_mut()
+            .find(|r| r.step == step && r.column == column)
         {
-            let mut rows = locked(&self.rows);
-            match rows
-                .iter_mut()
-                .find(|r| r.step == step && r.column == column)
-            {
-                Some(row) => row.bytes += bytes,
-                None => rows.push(Row {
-                    step,
-                    column,
-                    bytes,
-                }),
-            }
+            Some(row) => row.bytes += bytes,
+            None => rows.push(Row {
+                step,
+                column,
+                bytes,
+            }),
         }
         let over = match column {
             Column::Device(c) => {
@@ -508,7 +513,60 @@ impl Ledger {
         if over {
             self.over.store(true, Ordering::Release);
         }
+        drop(rows);
         !self.over() && self.backing.allocates() && bytes > 0
+    }
+
+    /// The counter of `column`.
+    fn counter(&self, column: Column) -> u64 {
+        match column {
+            Column::Device(c) => self.device_total(c),
+            Column::Pinned(c) => self.pinned_total(c),
+            Column::Heap => self.heap_total(),
+        }
+    }
+
+    /// Whether `column`'s counter is what its rows charged and, once the
+    /// final node has made its slabs, what it added: the column's packed
+    /// scratch and, on a gpu's device column, the handle workspace and
+    /// the remainder granted. Read under the rows' lock, which every
+    /// charge holds.
+    fn tallies(&self, column: Column) -> bool {
+        let rows = locked(&self.rows);
+        let charged: u64 = (rows.iter())
+            .filter(|r| r.column == column)
+            .map(|r| r.bytes)
+            .sum();
+        let added = self.slabs.get().map_or(0, |slabs| {
+            let (gpu, kind) = match column {
+                Column::Device(c) => (c, Kind::Device),
+                Column::Pinned(c) => (c, Kind::Pinned),
+                Column::Heap => return 0,
+            };
+            let packed: u64 = (slabs.iter())
+                .filter(|s| s.gpu == gpu && s.kind == kind)
+                .map(|s| s.packed.peak)
+                .sum();
+            match kind {
+                Kind::Device => packed + WORKSPACE + self.remainder(gpu),
+                Kind::Pinned => packed,
+            }
+        });
+        self.counter(column) == charged + added
+    }
+
+    /// Every column of the ledger.
+    fn columns(&self) -> impl Iterator<Item = Column> {
+        (0..self.gpus())
+            .flat_map(|c| [Column::Device(c), Column::Pinned(c)])
+            .chain([Column::Heap])
+    }
+
+    /// Whether every gpu's device counter is within its cap, and the host
+    /// total within the host's.
+    fn within(&self) -> bool {
+        (0..self.gpus()).all(|c| self.device_total(c) <= self.caps.device[c].used)
+            && self.host_total() <= self.caps.host.used
     }
 
     fn mem(&self, gpu: usize, kind: Kind) -> Mem {
@@ -547,6 +605,11 @@ impl Ledger {
     /// If called twice, if a step outside `names` declared scratch, or if
     /// the packer placed a region past its slab.
     #[debug_requires(eq!(names.len(), preds.len()), "one predecessor list per step")]
+    #[debug_ensures(
+        self.columns().all(|c| self.tallies(c)),
+        "every counter is its rows' sum, its packed scratch, its workspace and its grant"
+    )]
+    #[debug_ensures(self.over() || self.within(), "an accepted plan is within every cap")]
     #[track_caller]
     pub fn finish(&self, names: &[&'static str], preds: &[Vec<usize>]) -> Status {
         let reach = pack::closure(preds);
