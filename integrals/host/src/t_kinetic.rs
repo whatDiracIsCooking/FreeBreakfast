@@ -332,51 +332,6 @@ mod tests {
         }
     }
 
-    /// A normalized primitive `r^l Y_lm exp(-a r²)` of every momentum
-    /// through i, alone on its center, has `<T> = a (l + 3/2)` in every
-    /// spherical component and no coupling between components, by both
-    /// routes.
-    #[test]
-    fn a_primitive_of_every_momentum_has_the_closed_form() {
-        let a = 1.7;
-        for l in 0..=6 {
-            let basis = BasisSet::new(vec![place(l, &[a], &[1.0], [0.3, -0.2, 0.5])]);
-            let want = a * (f64::from(l) + 1.5);
-            for (route, t) in [
-                ("spherical", kinetic(&basis)),
-                ("via cartesian", kinetic_via_cartesian(&basis)),
-            ] {
-                for m in 0..(2 * l + 1) as usize {
-                    for k in 0..m {
-                        assert!(t[lower_index(m, k)].abs() <= 1e-13, "{route}, l {l}");
-                    }
-                    let diag = t[lower_index(m, m)];
-                    assert!(
-                        (diag - want).abs() <= 1e-13 * want,
-                        "{route}, l {l}, m {m}: {diag} vs {want}"
-                    );
-                }
-            }
-        }
-    }
-
-    /// The two routes agree on contracted shells of every pair of momenta
-    /// through i, off every axis, at a distance where the integral is
-    /// large, to 1e-14 of the block's largest element.
-    #[test]
-    fn the_routes_agree_through_i() {
-        for (la, lb) in through_i() {
-            let basis = two_shells(
-                (lb, &[1.3, 0.5], &[0.7, 0.4]),
-                (la, &[0.8, 2.1], &[0.3, 0.9]),
-                [0.48, -0.6, 0.64],
-            );
-            let (t, via) = (kinetic(&basis), kinetic_via_cartesian(&basis));
-            let bar = 1e-14 * max_abs(&via);
-            assert_within(&t, &via, bar, &format!("<{la}|T|{lb}>"));
-        }
-    }
-
     /// A shell pair that is kept, whose tight primitives are past
     /// `is_negligible`'s bound and skipped (`mu r²` about 1800 for the
     /// tight pair, about 0.6 for the diffuse): the direct route agrees

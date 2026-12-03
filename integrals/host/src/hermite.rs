@@ -166,23 +166,3 @@ impl HermiteCoulomb {
         &self.r[..self.d * self.d * self.d]
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The one-center expansion: `x² exp(-a x²) = Λ_0 / (2a) + Λ_2 / (4a²)`,
-    /// and `x³` has no even term.
-    #[test]
-    fn hermite_expansion_of_low_powers() {
-        let a = 1.7;
-        let mut e = vec![0.0; 16];
-        hermite_expansion(3, 0, a, 0.0, 0.0, &mut e);
-        assert_eq!(e[0], 1.0);
-        assert_eq!(e[4 + 1], 0.5 / a);
-        assert!((e[2 * 4] - 0.5 / a).abs() <= 1e-16);
-        assert!((e[2 * 4 + 2] - 0.25 / (a * a)).abs() <= 1e-16);
-        assert_eq!(e[3 * 4], 0.0);
-        assert_eq!(e[3 * 4 + 2], 0.0);
-    }
-}

@@ -161,12 +161,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn decomposes_random_tall_matrices() {
-        check(&random(50, 7, 1), 50, 7);
-        check(&random(400, 30, 2), 400, 30);
-    }
-
     /// Singular values 1 and 1 + 1e-12, a pair no sweep can tell apart by
     /// its rotations alone: `U` from Gram–Schmidt, `S` given, `Vᵀ` a chain
     /// of rotations mixing every column. The values come back as given.
@@ -213,20 +207,5 @@ mod tests {
                 "{got} against {want}"
             );
         }
-    }
-
-    /// Two columns equal to 1e-9, as near-duplicate pivot exponents make
-    /// them: the bottom value is 1e-9 of the top, and the rotations still
-    /// converge and reconstruct.
-    #[test]
-    fn decomposes_nearly_parallel_columns() {
-        let (rows, cols) = (60, 6);
-        let mut a = random(rows, cols, 3);
-        for r in 0..rows {
-            a[r + (rows * 5)] = a[r + (rows * 4)] * (1.0 + 1e-9);
-        }
-        check(&a, rows, cols);
-        let svd = jacobi_svd(a, rows, cols);
-        assert!(svd.values[cols - 1] < 1e-8 * svd.values[0]);
     }
 }

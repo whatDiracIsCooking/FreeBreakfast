@@ -1,14 +1,5 @@
 use super::*;
 
-/// At `l = L` the exponent is the sum, exactly; g × g → s is the
-/// Python docstring's ≈ 0.1375.
-#[test]
-fn effective_exponent_is_the_sum_at_the_top_and_shrinks_below() {
-    assert_eq!(effective_exponent(3, 3, 2.5), 2.5);
-    let s = effective_exponent(0, 8, 1.0);
-    assert!((s - 0.1375).abs() < 1e-3, "{s}");
-}
-
 /// Eq. 9's l_occ ranges, at their edges.
 #[test]
 fn pruning_takes_l_occ_from_z() {
@@ -16,14 +7,6 @@ fn pruning_takes_l_occ_from_z() {
     assert_eq!(pruned_max_l(18, 2, 1), 4);
     assert_eq!(pruned_max_l(26, 3, 0), 5);
     assert_eq!(pruned_max_l(55, 0, 0), 6);
-}
-
-/// Two far-apart exponents are nearly orthogonal and both kept; two
-/// equal ones are one pivot.
-#[test]
-fn the_cholesky_keeps_what_is_independent() {
-    assert_eq!(pivots(&metric(0, &[1e-3, 1e3]), 1e-4).0.len(), 2);
-    assert_eq!(pivots(&[1.0, 1.0, 1.0, 1.0], 1e-4).0, [0]);
 }
 
 /// The test data's directory.

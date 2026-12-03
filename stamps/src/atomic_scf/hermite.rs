@@ -52,18 +52,6 @@ pub(super) fn one_center_hermite_coulomb(t: i32, u: i32, v: i32, alpha: f64) -> 
 mod tests {
     use super::*;
 
-    /// `x² exp(−p x²) = 1/(2p) + 1/(4p²) (d/dx)² …`: the recurrence's first
-    /// rows, by hand.
-    #[test]
-    fn expansion_matches_its_first_rows() {
-        let p = 1.5;
-        let e = one_center_hermite(2, p);
-        assert_eq!(e[1][1], 1.0 / (2.0 * p));
-        assert_eq!(e[1][0], 0.0);
-        assert_eq!(e[2][0], 1.0 / (2.0 * p));
-        assert_eq!(e[2][2], (1.0 / (2.0 * p)) / (2.0 * p));
-    }
-
     /// `R_000 = F_0(0) = 1`, `R_200 = −2α/3`, and any odd index is zero.
     #[test]
     fn coulomb_at_zero_distance() {

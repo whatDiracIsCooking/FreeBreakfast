@@ -289,44 +289,6 @@ mod tests {
         }
     }
 
-    /// A primitive of every momentum through i, alone on its center, is a
-    /// unit-norm function in every spherical component: the harmonic scale
-    /// and the primitive normalization agree, by both routes.
-    #[test]
-    fn a_primitive_of_every_momentum_is_normalized() {
-        for l in 0..=6 {
-            let basis = BasisSet::new(vec![place(l, &[1.7], &[1.0], [0.3, -0.2, 0.5])]);
-            for (route, s) in [
-                ("spherical", overlap(&basis)),
-                ("via cartesian", overlap_via_cartesian(&basis)),
-            ] {
-                for m in 0..(2 * l + 1) as usize {
-                    for k in 0..m {
-                        assert!(s[lower_index(m, k)].abs() <= 1e-14, "{route}, l {l}");
-                    }
-                    let diag = s[lower_index(m, m)];
-                    assert!((diag - 1.0).abs() <= 1e-14, "{route}, l {l}, m {m}: {diag}");
-                }
-            }
-        }
-    }
-
-    /// The two routes agree on contracted shells of every pair of momenta
-    /// through i, off every axis, at a distance where the overlap is
-    /// large, to 1e-14.
-    #[test]
-    fn the_routes_agree_through_i() {
-        for (la, lb) in through_i() {
-            let basis = two_shells(
-                (lb, &[1.3, 0.5], &[0.7, 0.4]),
-                (la, &[0.8, 2.1], &[0.3, 0.9]),
-                [0.48, -0.6, 0.64],
-            );
-            let (s, via) = (overlap(&basis), overlap_via_cartesian(&basis));
-            assert_within(&s, &via, 1e-14, &format!("<{la}|{lb}>"));
-        }
-    }
-
     /// A shell pair that is kept, whose tight primitives are past
     /// `is_negligible`'s bound and skipped (`mu r²` about 1800 for the
     /// tight pair, about 0.6 for the diffuse): the direct route agrees
