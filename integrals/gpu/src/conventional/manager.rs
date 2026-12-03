@@ -172,8 +172,9 @@ fn widest_rectangle(
 ///   run, kept as their rectangles back to back in one device buffer a
 ///   slab, as many as `[eri] mem_per_gpu` leaves beside the ERI buffer,
 ///   split evenly between the slabs, so both hold the same rows; with the
-///   key unset, as many as the GPU's remainder holds, which the final node
-///   grants ([`Budget::remainder_steps`]) and the first build takes. The
+///   key unset, as many whole shell row blocks as the GPU's remainder
+///   holds, which the final node grants ([`Budget::remainder_steps`]) and
+///   the first build takes, ending inside a batch it then cuts. The
 ///   rest are on the host.
 /// - **The ERI buffer on every GPU** and its pinned staging, which the
 ///   slabs share: per ring buffer a batch's rectangle and its launches'
@@ -195,9 +196,11 @@ fn widest_rectangle(
 /// the resident batches from what the buffer leaves, half of it a slab
 /// when there are two. Unset, the batch widths are
 /// [`DEFAULT_MEM_PER_GPU`]'s and the resident rows are not inside it:
-/// each GPU claims its remainder in its batches, in order, a batch's unit
-/// its rectangle in every slab on the device and home to its packed rows
-/// on the host, and keeps the leading batches the grant holds. The least is the ring with each
+/// each GPU claims its remainder in its shell row blocks, in order, a
+/// block's unit what it grows its batch's rectangle by in every slab on
+/// the device and home to its packed rows on the host, and keeps the
+/// leading blocks the grant holds, the batch the last ends inside cut
+/// there, its first part resident and the rest streamed. The least is the ring with each
 /// buffer holding the shell row block whose rectangle is largest
 /// ([`Self::least_mem_per_gpu`]); under it [`Self::new`] refuses the plan,
 /// naming the key, its value and the least.
@@ -278,6 +281,9 @@ pub struct ConventionalManager {
     /// Whether its resident rows are each GPU's remainder, `[eri]
     /// mem_per_gpu` unset: the first build takes them.
     pub(super) claimed: bool,
+    /// Where each shell's row block starts, `n_pp` last (`shell_rows`):
+    /// a remainder's units.
+    cuts: Vec<usize>,
     /// Whether it keeps each slab's fp32 copy, `[eri] fp32_copy`.
     pub(super) fp32: bool,
     /// Each GPU's ERI buffer and pinned staging, bytes.
@@ -416,15 +422,16 @@ impl ConventionalManager {
             })
             .collect();
         let sl = build_scratch(d, most, depth);
-        // With the key unset each GPU claims its remainder in its batches,
-        // in order: a batch's rectangle in every slab on the device, both
-        // precisions with the fp32 copy, home to its packed rows, as
-        // elements of each slab past its placed rows on one GPU, as the
-        // bytes of every slab's given back on several.
+        // With the key unset each GPU claims its remainder in its shell row
+        // blocks, in order: what a block grows its batch's rectangle by in
+        // every slab on the device, both precisions with the fp32 copy,
+        // home to its packed rows, as elements of each slab past its
+        // placed rows on one GPU, as the bytes of every slab's given back
+        // on several.
         if mem_per_gpu.is_none() {
             for (gpu, r) in rows.iter().enumerate() {
-                let units: Vec<(usize, usize)> = (r.batches.iter())
-                    .map(|b| {
+                let units: Vec<(usize, usize)> = (r.blocks(&cuts).into_iter())
+                    .map(|(b, grows)| {
                         let packed = pidx(b.end, 0) - pidx(b.start, 0);
                         // With the slabs whole the host holds every row,
                         // and a unit is home to nothing there.
@@ -435,7 +442,7 @@ impl ConventionalManager {
                         } else {
                             element * packed * held.len()
                         };
-                        (element * rectangle(b) * held.len(), home)
+                        (element * grows * held.len(), home)
                     })
                     .collect();
                 if !units.is_empty() {
@@ -513,6 +520,7 @@ impl ConventionalManager {
             depth,
             most,
             claimed: mem_per_gpu.is_none(),
+            cuts,
             fp32,
             room: (buf_bytes, pinned_bytes),
             threshold: schwarz_threshold,
@@ -702,9 +710,11 @@ impl ConventionalManager {
     }
 
     /// Each GPU's resident rows from its remainder, on the first build of
-    /// a manager made with `[eri] mem_per_gpu` unset: the leading batches
-    /// whose rectangles in every slab, in both precisions with the fp32
-    /// copies, the grant holds, the buffer cut where each slab's ends
+    /// a manager made with `[eri] mem_per_gpu` unset: the leading shell row
+    /// blocks whose rectangles in every slab, in both precisions with the
+    /// fp32 copies, the grant holds, the batch the last of them ends inside
+    /// cut there into a resident part and a streamed rest
+    /// ([`GpuRows::keep_rows`]), the buffer cut where each slab's ends
     /// ([`DeviceBuf::split_at`]), every slab's f64 rows first and then
     /// every slab's f32 ones, so each part starts aligned. The remainder is
     /// taken once, so a later build keeps the rows it has.
@@ -715,12 +725,14 @@ impl ConventionalManager {
                 continue;
             };
             let mut held = 0;
-            r.resident = (r.batches.iter())
-                .take_while(|b| {
-                    held += element * rectangle(b) * n_slabs;
+            let end = (r.blocks(&self.cuts).into_iter())
+                .take_while(|(_, grows)| {
+                    held += element * grows * n_slabs;
                     held <= rest.len()
                 })
-                .count();
+                .last()
+                .map_or(r.run().start, |(b, _)| b.end);
+            r.keep_rows(end);
             let each = r.resident_len();
             for home in &mut self.slabs {
                 let resident = home
@@ -946,7 +958,9 @@ impl ConventionalManager {
         self.slabs.iter().any(|h| h.slab == slab)
     }
 
-    /// Each GPU's row batches, each slab's.
+    /// Each GPU's row batches, each slab's: with `[eri] mem_per_gpu` unset,
+    /// after the first build one more where its resident rows end inside
+    /// a batch, which it cuts.
     #[must_use]
     pub fn batches(&self) -> Vec<usize> {
         self.rows.iter().map(|r| r.batches.len()).collect()

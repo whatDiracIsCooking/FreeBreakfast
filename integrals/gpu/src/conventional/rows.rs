@@ -7,6 +7,7 @@ use std::ops::Range;
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
+use fb_core::le;
 
 use super::pidx;
 
@@ -147,6 +148,42 @@ impl GpuRows {
     /// The elements of its resident rows' rectangles, back to back.
     pub(crate) fn resident_len(&self) -> usize {
         self.batches[..self.resident].iter().map(rectangle).sum()
+    }
+
+    /// Its shell row blocks in order, `cuts` each block's first row, each
+    /// with the elements its batch's rectangle grows by when the block
+    /// joins the batch's blocks before it: `(e − s) e − (p − s) p` for
+    /// the block `p..e` of the batch from `s`. The leading blocks' growths
+    /// are so the rectangles of the batches they fill and of the part of
+    /// the next they begin, the resident rows they would be.
+    pub(crate) fn blocks(&self, cuts: &[usize]) -> Vec<(Range<usize>, usize)> {
+        let mut blocks = Vec::new();
+        for b in &self.batches {
+            let mut prev = b.start;
+            for c in cuts.iter().copied().filter(|&c| b.start < c && c <= b.end) {
+                let grows = rectangle(&(b.start..c)) - rectangle(&(b.start..prev));
+                blocks.push((prev..c, grows));
+                prev = c;
+            }
+        }
+        blocks
+    }
+
+    /// Keep its rows before `end`, a block's first row in its run or the
+    /// run's end, resident: the batches that end by it, the batch `end`
+    /// falls inside cut there into a resident first part and a streamed
+    /// rest, each a narrower rectangle than the batch.
+    #[debug_requires(
+        le!(self.run().start, end) && le!(end, self.run().end),
+        "the kept rows end inside the run"
+    )]
+    pub(crate) fn keep_rows(&mut self, end: usize) {
+        if let Some(i) = (self.batches.iter()).position(|b| b.start < end && end < b.end) {
+            let b = self.batches[i].clone();
+            self.batches[i] = b.start..end;
+            self.batches.insert(i + 1, end..b.end);
+        }
+        self.resident = (self.batches.iter()).take_while(|b| b.end <= end).count();
     }
 }
 

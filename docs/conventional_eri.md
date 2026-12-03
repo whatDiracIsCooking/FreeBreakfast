@@ -212,7 +212,8 @@ passed a batch at a time and never required resident.
   mem_per_gpu`**, as B's: the batch rectangles' buffer and its pinned
   staging, the widths chosen within the limit, and as many resident
   rows, the first of its run, as the limit leaves beside them, or with
-  the key unset the remainder the final node grants
+  the key unset the whole shell row blocks the remainder the final node
+  grants holds, the batch they end inside cut there
   ([`memory.md`](memory.md), "The final node"). Two slabs share the
   buffer, the ring and the limit, and their resident rows are split
   between them. The vectors and fragments are O(n_pp) each.
