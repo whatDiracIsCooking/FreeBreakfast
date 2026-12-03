@@ -1,6 +1,7 @@
 //! The triangle pass (`docs/conventional_eri.md`, "The pass"): `y = S x`
 //! for a symmetric slab `S` over packed pairs, stored as its lower
-//! triangle, and one packed vector or several, a row batch at a time.
+//! triangle, and one packed vector or several, a row batch at a time; or
+//! `y = G x_G + X x_X`, both slabs in one pass into one `y`.
 //!
 //! A row batch `start..end` on a GPU is its `(end − start) × end`
 //! rectangle, row `r` at `(r − start) · end` ("The layout"): read
@@ -14,14 +15,6 @@
 //! y[0..start]   += Lᵀ x[start..end]    gemv (gemm)
 //! y[start..end] += Q x[start..end]     symv over Q's upper half as stored (symm)
 //! ```
-
-#![cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "its callers are the products (#2329); its tests call it now"
-    )
-)]
 
 use std::ops::Range;
 
@@ -41,7 +34,10 @@ use crate::df_eri::{Fragment, GPU0, GpuState, Regions, broadcast, reduce, rotate
 
 /// A pass's tenants of each GPU's ERI buffer and pinned staging: its
 /// vectors' copy and its fragment, their host ends for the broadcast and
-/// the reduce, and each ring buffer's rectangle and its pinned end.
+/// the reduce, and each ring buffer's rectangle and its pinned end; and
+/// after them on every GPU, read on gpu0 alone, a product's own: the two
+/// `n_ao × n_ao` matrices a density is combined and packed in, the packed
+/// vectors and the packed products (`ConventionalManager::build_jk`).
 pub(crate) struct PassLayout {
     pub(crate) r: Regions,
     pub(crate) p: Regions,
@@ -51,22 +47,48 @@ pub(crate) struct PassLayout {
     h_y: usize,
     ring: Vec<usize>,
     h_ring: Vec<usize>,
-    /// The vectors' length, `n_pp`, and their count.
-    n_pp: usize,
-    k: usize,
+    /// The product's matrices, its vectors and its products, on gpu0.
+    pub(crate) dense: [usize; 2],
+    pub(crate) xs: usize,
+    pub(crate) ys: usize,
+    /// The vectors' length, `n_pp`, their count a slab, and the slabs.
+    pub(crate) n_pp: usize,
+    pub(crate) k: usize,
+    pub(crate) slabs: usize,
     /// The elements of the largest streamed rectangle.
     most: usize,
 }
 
-/// A pass's layout over `k` vectors of `n_pp`, at a ring of `depth`
-/// buffers each holding a rectangle of `most` elements.
-pub(crate) fn pass_layout(n_pp: usize, k: usize, most: usize, depth: usize) -> PassLayout {
+impl PassLayout {
+    /// The elements of every slab's vectors, `x`: `slabs · k · n_pp`.
+    pub(crate) fn x_len(&self) -> usize {
+        self.slabs * self.y_len()
+    }
+
+    /// The elements of the products, `y`: `k · n_pp`.
+    pub(crate) fn y_len(&self) -> usize {
+        self.k * self.n_pp
+    }
+}
+
+/// A pass's layout through `slabs` slabs, `k` vectors each, over the
+/// `n_ao (n_ao + 1) / 2` packed pairs of `n_ao` functions, at a ring of
+/// `depth` buffers each holding a rectangle of `most` elements.
+pub(crate) fn pass_layout(
+    n_ao: usize,
+    (slabs, k): (usize, usize),
+    most: usize,
+    depth: usize,
+) -> PassLayout {
     let (mut r, mut p) = (Regions::default(), Regions::default());
-    let len = n_pp * k;
-    let (x, y) = (r.add::<f64>(len), r.add::<f64>(len));
-    let (h_x, h_y) = (p.add::<f64>(len), p.add::<f64>(len));
+    let n_pp = pidx(n_ao, 0);
+    let (x_len, y_len) = (slabs * k * n_pp, k * n_pp);
+    let (x, y) = (r.add::<f64>(x_len), r.add::<f64>(y_len));
+    let (h_x, h_y) = (p.add::<f64>(x_len), p.add::<f64>(y_len));
     let ring = (0..depth).map(|_| r.add::<f64>(most)).collect();
     let h_ring = (0..depth).map(|_| p.add::<f64>(most)).collect();
+    let dense = [r.add::<f64>(n_ao * n_ao), r.add::<f64>(n_ao * n_ao)];
+    let (xs, ys) = (r.add::<f64>(x_len), r.add::<f64>(y_len));
     PassLayout {
         r,
         p,
@@ -76,24 +98,32 @@ pub(crate) fn pass_layout(n_pp: usize, k: usize, most: usize, depth: usize) -> P
         h_y,
         ring,
         h_ring,
+        dense,
+        xs,
+        ys,
         n_pp,
         k,
+        slabs,
         most,
     }
 }
 
-/// `y = S x` over every GPU, `S` the slab of `l.n_pp` rows whose packed
-/// rows are `host` and whose resident rows on each GPU are `resident`'s,
-/// the slab's two homes
-/// (`docs/conventional_eri.md`, "The layout"), `x` and `y`
-/// on gpu0, each `l.k` vectors of `l.n_pp`, column-major. Each GPU passes
-/// over its `rows` into a whole fragment of `y` in its ERI buffer, its
-/// resident batches where they lie and the rest through its ring
-/// ([`gpu_pass`]); `x` crosses to the other GPUs through the host first
+/// One slab's two homes, as a pass reads them: its resident rows on each
+/// GPU and its packed rows on the host.
+pub(crate) type Homes<'a> = (&'a [DeviceBuf<f64>], &'a [f64]);
+
+/// `y = Σ_s S_s x_s` over every GPU, each `S_s` a slab of `l.n_pp` rows
+/// whose packed rows and resident rows on each GPU are `slabs[s]`, its
+/// two homes (`docs/conventional_eri.md`, "The layout"), `x` and `y` on
+/// gpu0, `x` each slab's `l.k` vectors of `l.n_pp` back to back and `y`
+/// `l.k` such vectors, column-major. Each GPU passes over its `rows`, the
+/// same for every slab, into a whole fragment of `y` in its ERI buffer,
+/// each slab's resident batches where they lie and the rest through its
+/// ring ([`gpu_pass`]); `x` crosses to the other GPUs through the host first
 /// ([`broadcast`]), and the fragments are summed onto `y` ([`reduce`]): a
 /// copy on one GPU, the collectives' sum over a clique, a host sum for
-/// logical GPUs sharing a device. Only the rows `host` streams are read
-/// from it. On return every copy of the manager's streams has run; the
+/// logical GPUs sharing a device. Only the rows a GPU streams are read
+/// from a slab's host rows. On return every copy of the manager's streams has run; the
 /// products are on gpu0's stream, `y` ready behind them.
 ///
 /// The batches' order, their cuts and resident against streamed rows move
@@ -102,21 +132,25 @@ pub(crate) fn pass_layout(n_pp: usize, k: usize, most: usize, depth: usize) -> P
 /// # Errors
 /// A copy's failure or the library's refusal.
 #[debug_requires(eq!(gpus.len(), state.len()), "one state a GPU")]
-#[debug_requires(eq!(gpus.len(), resident.len()), "one slab's resident rows a GPU")]
+#[debug_requires(
+    slabs.iter().all(|s| s.0.len() == gpus.len()),
+    "each slab's resident rows on every GPU"
+)]
+#[debug_requires(eq!(slabs.len(), l.slabs), "the slabs the layout is for")]
 #[debug_requires(eq!(gpus.len(), rows.len()), "one set of rows a GPU")]
-#[debug_requires(eq!(x.len(), l.n_pp * l.k), "x holds k vectors")]
-#[debug_requires(eq!(y.len(), l.n_pp * l.k), "y holds k vectors")]
+#[debug_requires(eq!(x.len(), l.x_len()), "x holds k vectors a slab")]
+#[debug_requires(eq!(y.len(), l.y_len()), "y holds k vectors")]
 #[debug_requires(lt!(0, l.k), "at least one vector")]
 pub(crate) fn pass(
     gpus: &mut [&mut GpuResources],
     state: &mut [GpuState],
-    (resident, host): (&[DeviceBuf<f64>], &[f64]),
+    slabs: &[Homes<'_>],
     rows: &[GpuRows],
     l: &PassLayout,
     x: Part<'_, f64>,
     y: &mut PartMut<'_, f64>,
 ) -> Status {
-    let len = l.n_pp * l.k;
+    let (x_len, y_len) = (l.x_len(), l.y_len());
     // The ring's first use on each GPU: its streams.
     for (gpu, st) in gpus.iter().zip(state.iter_mut()) {
         if st.ring.len() < l.ring.len() {
@@ -136,23 +170,33 @@ pub(crate) fn pass(
         }
     }
     if gpus.len() > 1 {
-        broadcast(state, &x, &l.r.span(l.x, len), &l.p.span(l.h_x, len))?;
+        broadcast(state, &x, &l.r.span(l.x, x_len), &l.p.span(l.h_x, x_len))?;
     }
     let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
-        .zip(resident.iter().zip(rows))
+        .zip(rows)
+        .enumerate()
+        .map(|(g, w)| {
+            let mine: Vec<_> = slabs.iter().map(|&(res, host)| (&res[g], host)).collect();
+            (w, mine)
+        })
         .collect();
-    fan_out(work, |((gpu, st), (resident, rows))| {
+    fan_out(work, |(((gpu, st), rows), mine)| {
         let here = (gpu.gpu() == GPU0).then_some(x);
-        gpu_pass(gpu, st, resident, host, rows, l, here)
+        gpu_pass(gpu, st, &mine, rows, l, here)
     })?;
-    let mut fragment = [Fragment::new(l.r.span(l.y, len), l.p.span(l.h_y, len), y)];
+    let mut fragment = [Fragment::new(
+        l.r.span(l.y, y_len),
+        l.p.span(l.h_y, y_len),
+        y,
+    )];
     reduce(gpus, state, &mut fragment)
 }
 
 /// One GPU's part of [`pass`]: its fragment of `y` zeroed, then each of its
-/// batches applied to it on the GPU's stream ([`apply`]), `here` the
-/// caller's `x` on gpu0 and the broadcast's copy on every other GPU. A
-/// resident batch is read where it lies. A streamed one is expanded from
+/// batches of each slab of `slabs`, its resident rows and the host's
+/// packed rows, applied to it with that slab's vectors on the GPU's stream
+/// ([`apply`]), `here` the caller's `x` on gpu0 and the broadcast's copy
+/// on every other GPU. A resident batch is read where it lies. A streamed one is expanded from
 /// the host's packed rows into its ring buffer's pinned end, row `r` at
 /// `(r − start) · end`, the square's upper half left as it was, uploaded on
 /// the ring buffer's stream, joined into the GPU's stream for its
@@ -166,22 +210,27 @@ pub(crate) fn pass(
 fn gpu_pass(
     gpu: &mut GpuResources,
     st: &mut GpuState,
-    resident: &DeviceBuf<f64>,
-    host: &[f64],
+    slabs: &[(&DeviceBuf<f64>, &[f64])],
     rows: &GpuRows,
     l: &PassLayout,
     here: Option<Part<'_, f64>>,
 ) -> Status {
-    let len = l.n_pp * l.k;
-    let copy = st.buf.tenant(&l.r.span::<f64>(l.x, len));
-    let x = here.unwrap_or_else(|| part(&copy, 0, len));
-    let mut y = st.buf.tenant(&l.r.span::<f64>(l.y, len));
+    let (x_len, y_len) = (l.x_len(), l.y_len());
+    let copy = st.buf.tenant(&l.r.span::<f64>(l.x, x_len));
+    let x = here.unwrap_or_else(|| part(&copy, 0, x_len));
+    // Each slab's vectors.
+    let xs: Vec<Part<'_, f64>> = (0..slabs.len())
+        .map(|s| part(&x, s * y_len, y_len))
+        .collect();
+    let mut y = st.buf.tenant(&l.r.span::<f64>(l.y, y_len));
     gpu.stream().zero(&mut y)?;
     let (on_gpu, streamed) = rows.batches.split_at(rows.resident);
     let mut at = 0;
     for b in on_gpu {
-        let t = part(resident, at, rectangle(b));
-        apply(gpu, &t, b, l, &x, &mut y)?;
+        for (&(resident, _), x) in slabs.iter().zip(&xs) {
+            let t = part(resident, at, rectangle(b));
+            apply(gpu, &t, b, l, x, &mut y)?;
+        }
         at += rectangle(b);
     }
     let mut buffers: Vec<DeviceTenant<f64>> = (l.ring.iter())
@@ -191,11 +240,14 @@ fn gpu_pass(
         .map(|&at| Some(st.pinned.tenant(&l.p.span::<f64>(at, l.most))))
         .collect();
     let ring = &st.ring;
+    // Each streamed batch of each slab in turn.
+    let turns = (streamed.iter()).flat_map(|b| (0..slabs.len()).map(move |k| (k, b)));
     rotate(
         ring.len(),
-        streamed,
+        turns,
         &mut homes,
-        |homes, s, b| {
+        |homes, s, (k, b)| {
+            let host = slabs[k].1;
             let fork = &ring[s];
             let n = rectangle(b);
             // INVARIANT: the ring lands a buffer's last copy, bringing its
@@ -210,7 +262,7 @@ fn gpu_pass(
                 .upload(&mut part_mut(&mut buffers[s], 0, n), h)?;
             fork.record_join()?;
             fork.join_into(gpu.stream())?;
-            apply(gpu, &part(&buffers[s], 0, n), b, l, &x, &mut y)?;
+            apply(gpu, &part(&buffers[s], 0, n), b, l, &xs[k], &mut y)?;
             fork.fork_from(gpu.stream())?;
             Ok(up)
         },

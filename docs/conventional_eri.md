@@ -216,6 +216,14 @@ passed a batch at a time and never required resident.
   ([`memory.md`](memory.md), "The final node"). Two slabs share the
   buffer, the ring and the limit, and their resident rows are split
   between them. The vectors and fragments are O(n_pp) each.
+- **The buffer holds the plan's widest product.** A product's packed
+  vectors, one a slab a matrix it fills, its fragments and their host
+  ends, and on gpu0 the two `n_ao × n_ao` matrices a density is combined
+  and packed in, are tenants of the ERI buffer beside the ring, sized at
+  planning for the widest product the plan asks for: through `G` and `X`
+  into two matrices with an open shell, through `G` into one without. The
+  least limit is taken at that product, so a product allocates nothing
+  and the dry budget's table is the run's.
 - **The width is bytes, not rows.** A batch's rectangle grows with its
   `end`, so at one limit the batches narrow along the triangle. The least
   limit is the ring's buffers each holding the shell row block whose

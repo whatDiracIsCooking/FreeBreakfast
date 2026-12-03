@@ -2,21 +2,25 @@
 //! slabs' build across the GPUs.
 
 use std::sync::{Mutex, PoisonError, RwLock};
+use std::time::{Duration, Instant};
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
-use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut};
-use fb_core_gpu::flow::{StepStreams, fan_out};
+use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease, LockId, ManagerId};
+use fb_core_gpu::device::{DeviceSlice, part, part_mut};
+use fb_core_gpu::flow::{Held, StepStreams, fan_out};
 use fb_integrals_sys::{FB_CONVENTIONAL_MAX_MOMENTUM, G_PASSES, Pass, X_PASSES};
 
 use super::build::{GpuSlab, PASSES, build_layout, build_scratch, gpu_build, spherical_factors};
-use super::pass::{pass, pass_layout};
+use super::pack::{combine, pack, unpack};
+use super::pass::{Homes, pass, pass_layout};
 use super::pidx;
 use super::rows::{GpuRows, cut_batches, largest_block, rectangle, runs_by_area, shell_rows};
-use crate::df_eri::{DEFAULT_MEM_PER_GPU, EriDims, GPU0, GpuState, PASS_STAGING_BYTES, Regions};
+use crate::df_eri::{
+    DEFAULT_MEM_PER_GPU, Density, EriDims, GPU0, GpuState, JkSum, PASS_STAGING_BYTES, PassTimes,
+};
 
 /// A slab the manager holds (`docs/conventional_eri.md`, "The tensors",
 /// "What a plan holds"), each a symmetric `n_pp × n_pp` matrix over the
@@ -58,32 +62,44 @@ pub(super) struct Home {
     dropped: [(usize, f64); PASSES],
 }
 
+/// The widest product a plan asks for, `(with_x, sums)`, as its slabs and
+/// sums: through both slabs with `X`, through `G` alone without it, and
+/// into `sums` matrices.
+fn widest_product((with_x, sums): (bool, usize)) -> (usize, usize) {
+    (if with_x { 2 } else { 1 }, sums)
+}
+
 /// The bytes of one GPU's ERI buffer and of its pinned staging,
 /// `(device, pinned)`, at rectangles of `most` elements and a ring of
-/// `depth`: the build's ring, or a pass of one packed vector over the same
-/// ring (its vector and product beside the rectangles), whichever is
-/// larger.
-fn buffer_bytes(d: &EriDims, n_pp: usize, most: usize, depth: usize) -> (usize, usize) {
+/// `depth`: the build's ring, or the plan's widest product over the same
+/// ring (`(slabs, sums)`: its vectors, products and gpu0's matrices beside
+/// the rectangles), whichever is larger.
+fn buffer_bytes(d: &EriDims, product: (usize, usize), most: usize, depth: usize) -> (usize, usize) {
     let build = build_layout(d, most, depth);
-    let mut pass = Regions::default();
-    let _ = (pass.add::<f64>(n_pp), pass.add::<f64>(n_pp));
-    for _ in 0..depth {
-        let _ = pass.add::<f64>(most);
-    }
-    let pass = pass.bytes();
-    (build.r.bytes().max(pass), build.p.bytes().max(pass))
+    let pass = pass_layout(d.n_ao, product, most, depth);
+    (
+        build.r.bytes().max(pass.r.bytes()),
+        build.p.bytes().max(pass.p.bytes()),
+    )
 }
 
 /// The widest rectangle a ring buffer holds at `limit` bytes a GPU: the
 /// largest whose buffer fits the limit, never under the largest shell
 /// row block's (`least`), nor past the whole triangle's square, what one
 /// pinned buffer of a pass holds, or an `i32`.
-fn widest_rectangle(d: &EriDims, n_pp: usize, least: usize, depth: usize, limit: u64) -> usize {
+fn widest_rectangle(
+    d: &EriDims,
+    product: (usize, usize),
+    least: usize,
+    depth: usize,
+    limit: u64,
+) -> usize {
+    let n_pp = pidx(d.n_ao, 0);
     let most = (n_pp * n_pp)
         .min(PASS_STAGING_BYTES / size_of::<f64>())
         .min(i32::MAX as usize)
         .max(least);
-    let fits = |m: usize| buffer_bytes(d, n_pp, m, depth).0 as u64 <= limit;
+    let fits = |m: usize| buffer_bytes(d, product, m, depth).0 as u64 <= limit;
     let (mut lo, mut hi) = (least, most);
     while lo < hi {
         let mid = lo + (hi - lo).div_ceil(2);
@@ -128,8 +144,11 @@ fn widest_rectangle(d: &EriDims, n_pp: usize, least: usize, depth: usize, limit:
 /// - **The ERI buffer on every GPU** and its pinned staging, which the
 ///   slabs share: per ring buffer a batch's rectangle and its launches'
 ///   tables, and on the host the rectangle's end and the tables of every
-///   pass of a batch. It also holds a pass of one packed vector at the
-///   same rectangles.
+///   pass of a batch. It also holds the plan's widest product at the same
+///   rectangles ([`Self::new`]'s `products`): through each slab it holds,
+///   a packed vector a matrix it fills, those matrices' packed products,
+///   their copies' host ends, and on gpu0 the two `n_ao × n_ao` matrices a
+///   density is combined and packed in ([`Self::build_jk`]).
 ///
 /// # Sizing
 ///
@@ -160,10 +179,13 @@ fn widest_rectangle(d: &EriDims, n_pp: usize, least: usize, depth: usize, limit:
 /// within it, the sum of the passes' scales' magnitudes. The slabs stay at
 /// the unscreened size, and 0 is the unscreened build.
 pub struct ConventionalManager {
+    n_ao: usize,
     n_pp: usize,
     depth: usize,
     /// A ring buffer's rectangle, elements.
     most: usize,
+    /// Each GPU's ERI buffer and pinned staging, bytes.
+    room: (usize, usize),
     threshold: f64,
     /// Each class's factor carrying a pair's bound to its spherical
     /// functions.
@@ -181,19 +203,27 @@ pub struct ConventionalManager {
 
 impl ConventionalManager {
     /// The least `[eri] mem_per_gpu` holds a batch at, bytes, at a ring of
-    /// `ring`: the ERI buffer with each ring buffer holding the shell row
-    /// block of `basis` whose rectangle is largest, near the triangle's
-    /// end.
+    /// `ring` and the plan's `products` ([`Self::new`]): the ERI buffer
+    /// with each ring buffer holding the shell row block of `basis` whose
+    /// rectangle is largest, near the triangle's end.
     #[debug_requires(eq!(dims.n_ao, basis.nao_sphe() as usize), "dims are the basis's")]
+    #[debug_requires(le!(1, products.1), "a product of a sum at least")]
     #[must_use]
-    pub fn least_mem_per_gpu(dims: &EriDims, basis: &BasisSet, ring: usize) -> u64 {
+    pub fn least_mem_per_gpu(
+        dims: &EriDims,
+        basis: &BasisSet,
+        ring: usize,
+        products: (bool, usize),
+    ) -> u64 {
         let cuts = shell_rows(basis);
-        let n_pp = pidx(dims.n_ao, 0);
-        buffer_bytes(dims, n_pp, largest_block(&cuts), ring).0 as u64
+        buffer_bytes(dims, widest_product(products), largest_block(&cuts), ring).0 as u64
     }
 
     /// The manager of `basis`, `dims` its counts, holding [`Slab::G`] and,
-    /// when `with_x`, [`Slab::X`], all of it allocated through `budget` on
+    /// when `with_x`, [`Slab::X`], its ERI buffer holding products into at
+    /// most `sums` matrices (`products` is `(with_x, sums)`: a closed
+    /// shell's Fock matrix is one, an open shell's two, J and K apart two;
+    /// [`Self::build_jk`]), all of it allocated through `budget` on
     /// every GPU of it: each slab on the host heap, each GPU's ERI buffer
     /// and pinned staging and each slab's resident rows within
     /// `mem_per_gpu` bytes ([`DEFAULT_MEM_PER_GPU`] unset), and the
@@ -213,13 +243,14 @@ impl ConventionalManager {
         schwarz_threshold >= 0.0 && schwarz_threshold.is_finite(),
         "the screen's threshold is a finite number at least 0"
     )]
+    #[debug_requires(le!(1, products.1), "a product of a sum at least")]
     pub fn new(
         dims: &EriDims,
         basis: &BasisSet,
         ring: usize,
         mem_per_gpu: Option<u64>,
         schwarz_threshold: f64,
-        with_x: bool,
+        products: (bool, usize),
         budget: &Budget<'_>,
     ) -> Result<ConventionalManager> {
         if let Some((s, shell)) = (basis.shells().iter().enumerate())
@@ -234,7 +265,7 @@ impl ConventionalManager {
         let (d, depth) = (dims, ring);
         let cuts = shell_rows(basis);
         let n_pp = pidx(d.n_ao, 0);
-        let least = Self::least_mem_per_gpu(d, basis, depth);
+        let least = Self::least_mem_per_gpu(d, basis, depth, products);
         let limit = mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU);
         if limit < least {
             return Err(Error::config(format!(
@@ -242,13 +273,14 @@ impl ConventionalManager {
                  at the largest shell row block's rectangle needs {least} bytes"
             )));
         }
-        let held: &[Slab] = if with_x {
+        let held: &[Slab] = if products.0 {
             &[Slab::G, Slab::X]
         } else {
             &[Slab::G]
         };
-        let most = widest_rectangle(d, n_pp, largest_block(&cuts), depth, limit);
-        let (buf_bytes, pinned_bytes) = buffer_bytes(d, n_pp, most, depth);
+        let widest = widest_product(products);
+        let most = widest_rectangle(d, widest, largest_block(&cuts), depth, limit);
+        let (buf_bytes, pinned_bytes) = buffer_bytes(d, widest, most, depth);
         // Each slab's resident rectangles' room: what the limit less the
         // buffer holds, split evenly between the slabs.
         let room = (limit as usize - buf_bytes) / size_of::<f64>() / held.len();
@@ -310,9 +342,11 @@ impl ConventionalManager {
             budget.give_back(size_of::<f64>() * given * held.len());
         }
         Ok(ConventionalManager {
+            n_ao: d.n_ao,
             n_pp,
             depth,
             most,
+            room: (buf_bytes, pinned_bytes),
             threshold: schwarz_threshold,
             factors: spherical_factors(d),
             rows,
@@ -458,48 +492,183 @@ impl ConventionalManager {
         Ok(())
     }
 
-    /// `y = S x` over the built slab `S`, `x` and `y` one packed vector of
-    /// [`Self::n_pp`] each on gpu0: the triangle pass (`pass.rs`) over each
-    /// GPU's rows, its resident rectangles of `slab` where the build left
-    /// them and the rest streamed from the slab's packed rows on the host,
-    /// through the ERI buffer, which holds a pass of one vector at the
-    /// build's rectangles.
+    /// The density-fitted manager's J/K call over the slabs
+    /// (`docs/conventional_eri.md`, "What a plan holds"): each of `sums`,
+    /// `into = Σ_i j[i] J_i + k[i] K_i` over the densities `d` on gpu0
+    /// ([`JkSum`], [`Density`]), through `J = (G + ½ X) Dp` and
+    /// `K = X Dp`:
+    ///
+    /// ```text
+    /// into = G Dp(Σ_i j[i] D_i) + X Dp(Σ_i (½ j[i] + k[i]) D_i)
+    /// ```
+    ///
+    /// so a closed shell's `J − K/2` (`j = [1]`, `k = [−½]`) is `G Dp(D)`
+    /// alone; an open shell's spin Fock matrices, `J(Da + Db) − K(Da)` and
+    /// `J(Da + Db) − K(Db)`, are `G Dp(Dt) ∓ ½ X Dp(Ds)`; K apart is
+    /// `X Dp(D)`. A slab no sum weighs is not passed.
+    ///
+    /// On gpu0's stream each sum's combination of the densities through
+    /// each slab is formed, a factor's D by gemm, and packed; then one
+    /// triangle pass over every GPU takes every sum's vectors through every
+    /// slab weighed, `y = G x_G + X x_X` into one fragment a sum, each GPU
+    /// over its rows, resident or streamed, the fragments summed onto gpu0
+    /// (`pass.rs`); and each packed product is unpacked into its `into`,
+    /// exactly symmetric. Its tenants are the ERI buffer's, which
+    /// [`Self::new`] sized for the plan's widest product: it allocates
+    /// nothing. `basis` is not read: the call is
+    /// [`EriManager::build_jk`](crate::df_eri::EriManager::build_jk)'s, so a
+    /// step calls either manager alike. Timed into `times`, every GPU's
+    /// stream synced at its end, the call whole is its `contract`, the
+    /// broadcast and the reduce inside it.
     ///
     /// # Errors
-    /// A copy's failure or the library's refusal.
+    /// `Unsupported` before anything is enqueued: for a sum that weighs `X`
+    /// (K apart, J apart, or an open shell's spin term) on a manager made
+    /// without it, naming `X` and that the plan holds `G` alone; for an
+    /// fp32 pass, naming `[eri] fp32_copy`; and for more sums than the ERI
+    /// buffer holds, naming `[eri] mem_per_gpu`. A copy's failure or the
+    /// library's refusal.
     ///
     /// # Panics
-    /// If the manager's state or the slab's resident rows are held
-    /// elsewhere.
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "its callers are the products (#2329); its tests call it now"
-        )
+    /// If the manager's state or a slab's resident rows are held
+    /// elsewhere: the caller did not declare the manager's lock.
+    #[debug_requires(le!(1, d.len()), "a density at least")]
+    #[debug_requires(le!(1, sums.len()), "a sum at least")]
+    #[debug_requires(
+        sums.iter().all(|s| s.j.len() == d.len() && s.k.len() == d.len()),
+        "a weight on each density's J and K"
     )]
-    #[debug_requires(self.holds(slab), "the manager holds the slab")]
-    #[debug_requires(eq!(gpus.len(), self.rows.len()), "the GPUs it was made on")]
-    #[debug_requires(eq!(x.len(), self.n_pp), "x is one packed vector")]
-    #[debug_requires(eq!(y.len(), self.n_pp), "y is one packed vector")]
-    pub(crate) fn product(
+    #[debug_requires(
+        sums.iter().all(|s| s.j.iter().chain(s.k).any(|&w| w != 0.0)),
+        "every sum weighs a J or a K"
+    )]
+    #[debug_requires(
+        sums.iter().all(|s| s.into.len() == self.n_ao * self.n_ao),
+        "every sum is an n_ao × n_ao matrix"
+    )]
+    #[debug_requires(eq!(dims.n_ao, self.n_ao), "dims are the manager's")]
+    #[debug_requires(
+        held.taken().contains(&LockId::Manager(ManagerId::Eri)),
+        "the caller declared the manager's lock"
+    )]
+    #[track_caller]
+    pub fn build_jk(
         &self,
-        slab: Slab,
-        gpus: &mut [&mut GpuResources],
-        x: Part<'_, f64>,
-        y: &mut PartMut<'_, f64>,
+        dims: &EriDims,
+        _basis: &BasisSet,
+        held: &mut Held<'_>,
+        (d, fp32): (&[Density<'_>], bool),
+        sums: &mut [JkSum<'_, '_>],
+        times: Option<&mut PassTimes>,
     ) -> Status {
-        let l = pass_layout(self.n_pp, 1, self.most, self.depth);
-        // INVARIANT: the contract holds the slab.
-        let home = (self.slabs.iter().find(|h| h.slab == slab)).expect("the slab is held");
-        let host = home.host.read().unwrap_or_else(PoisonError::into_inner);
-        let resident = (home.resident.try_lock())
-            .expect("a slab's resident rows are reached under the manager's lock alone");
+        if fp32 {
+            return Err(Error::unsupported(
+                "[eri] fp32_copy: an fp32 pass reads the slabs' fp32 copies, which the \
+                 conventional ERI does not keep",
+            ));
+        }
+        let clock = times.is_some().then(Instant::now);
+        // Each sum's weights on each density through each slab: `G` takes
+        // J's, `X` half J's and all of K's.
+        let through_g: Vec<Vec<f64>> = sums.iter().map(|s| s.j.to_vec()).collect();
+        let through_x: Vec<Vec<f64>> = (sums.iter())
+            .map(|s| s.j.iter().zip(s.k).map(|(j, k)| 0.5 * j + k).collect())
+            .collect();
+        let weighs = |w: &[Vec<f64>]| w.iter().flatten().any(|&w| w != 0.0);
+        let mut slabs = Vec::new();
+        if weighs(&through_g) {
+            slabs.push((Slab::G, &through_g));
+        }
+        if weighs(&through_x) {
+            if !self.holds(Slab::X) {
+                return Err(Error::unsupported(
+                    "eri: K, or J apart from it, or an open shell's spin term reads the \
+                     conventional ERI's X, and the plan holds G alone: it builds X for an open \
+                     shell",
+                ));
+            }
+            slabs.push((Slab::X, &through_x));
+        }
+        let (n, n_pp, k) = (self.n_ao, self.n_pp, sums.len());
+        let l = pass_layout(n, (slabs.len(), k), self.most, self.depth);
+        if l.r.bytes() > self.room.0 || l.p.bytes() > self.room.1 {
+            return Err(Error::unsupported(format!(
+                "[eri] mem_per_gpu: a product into {k} matrices through {} slab(s) needs {} \
+                 bytes of the conventional ERI's buffer and {} of its staging, which the plan \
+                 sized at {} and {} for its widest product",
+                slabs.len(),
+                l.r.bytes(),
+                l.p.bytes(),
+                self.room.0,
+                self.room.1
+            )));
+        }
+        let mut gpus = held.all_gpus();
         let mut state = self
             .state
             .try_lock()
             .expect("the manager's state is reached under the manager's lock alone");
-        pass(gpus, &mut state, (&resident, &host), &self.rows, &l, x, y)
+        let st0 = &mut state[GPU0];
+        let mut m = st0.buf.tenant(&l.r.span::<f64>(l.dense[0], n * n));
+        let mut t = st0.buf.tenant(&l.r.span::<f64>(l.dense[1], n * n));
+        let mut x = st0.buf.tenant(&l.r.span::<f64>(l.xs, l.x_len()));
+        let mut y = st0.buf.tenant(&l.r.span::<f64>(l.ys, l.y_len()));
+        // Each slab's vector of each sum, slab by slab, on gpu0's stream.
+        let gpu0 = &mut *gpus[GPU0];
+        for (s, (_, weights)) in slabs.iter().enumerate() {
+            for (i, w) in weights.iter().enumerate() {
+                let mut col = part_mut(&mut x, (s * k + i) * n_pp, n_pp);
+                if w.iter().all(|&w| w == 0.0) {
+                    gpu0.stream().zero(&mut col)?;
+                } else {
+                    combine(gpu0, n, (d, w), &mut m, &mut t)?;
+                    pack(gpu0, n, &m, &mut t, &mut col)?;
+                }
+            }
+        }
+        let guards: Vec<_> = (slabs.iter())
+            .map(|&(slab, _)| {
+                // INVARIANT: a slab is weighed only if held, `G` always.
+                let home = (self.slabs.iter().find(|h| h.slab == slab)).expect("the slab is held");
+                let resident = (home.resident.try_lock())
+                    .expect("a slab's resident rows are reached under the manager's lock alone");
+                let host = home.host.read().unwrap_or_else(PoisonError::into_inner);
+                (resident, host)
+            })
+            .collect();
+        let homes: Vec<Homes<'_>> = (guards.iter()).map(|(r, h)| (&r[..], &h[..])).collect();
+        let (x_len, y_len) = (l.x_len(), l.y_len());
+        let mut y_all = part_mut(&mut y, 0, y_len);
+        pass(
+            &mut gpus,
+            &mut state,
+            &homes,
+            &self.rows,
+            &l,
+            part(&x, 0, x_len),
+            &mut y_all,
+        )?;
+        drop((y_all, homes));
+        drop(guards);
+        let gpu0 = &mut *gpus[GPU0];
+        for (i, sum) in sums.iter_mut().enumerate() {
+            unpack(gpu0, n, &part(&y, i * n_pp, n_pp), &mut sum.into)?;
+        }
+        if let (Some(times), Some(start)) = (times, clock) {
+            for gpu in &gpus {
+                #[allow(
+                    clippy::disallowed_methods,
+                    reason = "[scf] stage_sync, a measurement off by default, syncs each GPU's stream where the pass ends, so its time is the device's (docs/gpu_layer.md, \"The runtime\")"
+                )]
+                gpu.stream().sync()?;
+            }
+            *times = PassTimes {
+                broadcast: Duration::ZERO,
+                contract: start.elapsed(),
+                reduce: Duration::ZERO,
+            };
+        }
+        Ok(())
     }
 
     /// The packed pairs, `n_ao (n_ao + 1) / 2`: a slab's rows.

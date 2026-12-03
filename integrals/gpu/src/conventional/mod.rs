@@ -8,22 +8,26 @@
 //!   each GPU's ERI buffer the slabs share, allocated through a `Budget`
 //!   within [`ConventionalManager::least_mem_per_gpu`] and `[eri]
 //!   mem_per_gpu` ([`ConventionalManager::new`]), and the slabs' build by
-//!   their scatter passes ([`ConventionalManager::build`]).
+//!   their scatter passes ([`ConventionalManager::build`]), and its
+//!   products through the density-fitted manager's J/K call
+//!   ([`ConventionalManager::build_jk`]): a closed shell's Fock matrix
+//!   `G Dp(D)`, an open shell's `G Dp(Dt) ∓ ½ X Dp(Ds)`, J and K apart.
 //! - A slab's rows (`rows.rs`): each shell's row block, each GPU's run cut
 //!   by the triangle's area, a run's row batches.
 //! - One GPU's build (`build.rs`): its records and their bounds carried to
 //!   the spherical functions, its pair tables and each slab's batches
 //!   through the ring.
-//! - The packing (`pack.rs`): a symmetric `n_ao × n_ao` density to its
-//!   packed vector `Dp` over pairs `m >= n` and a packed product back to
-//!   its symmetric matrix, on gpu0, outside the pass ("The packing").
+//! - The packing (`pack.rs`): a product's densities combined into one
+//!   symmetric `n_ao × n_ao` matrix, that matrix packed into its vector
+//!   `Dp` over pairs `m >= n`, and a packed product back to its symmetric
+//!   matrix, on gpu0, outside the pass ("The packing").
 //! - The triangle pass (`pass.rs`): `y = S x` for a slab `S` held as its
-//!   lower triangle, one packed vector or several, a row batch at a time,
-//!   each GPU over its own rows, resident ones where the build left them
-//!   and the rest streamed through its ring from the host's packed rows,
-//!   the vectors broadcast from gpu0 and the fragments summed onto it by
-//!   `df_eri`'s broadcast and reduce ("The pass"). Its callers are the
-//!   products (#2329); until they land, its tests are its one caller.
+//!   lower triangle, or `y = G x_G + X x_X` through both, one packed
+//!   vector or several, a row batch at a time, each GPU over its own rows,
+//!   resident ones where the build left them and the rest streamed through
+//!   its ring from the host's packed rows, the vectors broadcast from gpu0
+//!   and the fragments summed onto it by `df_eri`'s broadcast and reduce
+//!   ("The pass").
 //!
 //! Each slab's home holds its host rows and each GPU's resident rows of
 //! it; each GPU's ERI buffer, pinned staging and pass ring are the
