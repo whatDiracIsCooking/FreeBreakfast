@@ -20,8 +20,9 @@
 //! | `:reader`: `read_npy(path)` | [`read_npy`]`(path)` |
 //! | nothing: the C++ reads a whole file | [`read_npy_shape`]`(path)`, a file's shape from its header alone |
 //! | nothing: the C++ returns a new array | [`read_npy_into`]`(path, shape, out)`, a file of a known shape into a buffer already held |
+//! | nothing | [`read_npy_lower_into`]`(path, n, out)`, a square file's lower triangle packed row by row into a buffer already held (a step's pinned staging), no square copy held |
 //! | nothing | [`read_npy_c_into`]`(path, shape, out)` and [`write_npy_c`]`(path, shape, data)`, the pair for a row-major array (`b.npy`): a buffer in C order, read into and written as it is |
-//! | nothing | the private `header_bounds` and `header_fields`, the header's checks, which [`parse_npy`], [`read_npy_shape`] and the readers into a buffer share; `read_into`, `header_of` and `write_payload`, each pair's body |
+//! | nothing | the private `header_bounds` and `header_fields`, the header's checks, which [`parse_npy`], [`read_npy_shape`] and the readers into a buffer share, the last through `open_payload`; `read_into`, `header_of` and `write_payload`, each pair's body |
 //! | `:writer`: `npy_header(shape)`, a `std::string` | [`npy_header`]`(shape)`, a `Vec<u8>` |
 //! | `:writer`: `npy_to_bytes(array)`, a `std::string` | [`npy_to_bytes`]`(array)`, a `Vec<u8>` |
 //! | `:writer`: `write_npy(path, array)` | [`write_npy`]`(path, shape, data)`, the data borrowed, so a CPU node writes a row of its view in place, under a temporary name then renamed |
@@ -347,6 +348,116 @@ pub fn read_npy_c_into(path: &Path, shape: &[usize], out: &mut [f64]) -> Status 
     read_into(path, shape, out, false)
 }
 
+/// Read the `.npy` file at `path`, a square array of order `n`, into
+/// `out` as its packed lower triangle: element (p, q), `q <= p`, at
+/// `p (p + 1) / 2 + q`, row by row, the layout a step's pinned staging
+/// takes. The payload is streamed through a small stack buffer in the
+/// header's order, C or Fortran, each lower element placed as it passes
+/// and the upper ones skipped, so no square copy is held. For a load into
+/// the buffer the build fills (`docs/step_files.md`, "Loading").
+///
+/// [`read_npy_into`]'s refusals, of the same kinds, against the shape
+/// `[n, n]`; an `out` that is not `n (n + 1) / 2` long is
+/// [`ErrorKind::InvalidConfig`].
+pub fn read_npy_lower_into(path: &Path, n: usize, out: &mut [f64]) -> Status {
+    let len = n
+        .checked_add(1)
+        .and_then(|m| m.checked_mul(n))
+        .ok_or_else(|| Error::config("NPY shape element count overflows"))?
+        / 2;
+    if len != out.len() {
+        return Err(Error::config(format!(
+            "the lower triangle of order {n} is {len} elements but the buffer holds {}",
+            out.len()
+        )));
+    }
+    let shape = [n, n];
+    let (mut file, file_fortran) = open_payload(path, &shape)?;
+    let count = n * n;
+    // (row, col) of the element read, the file's fastest axis stepped.
+    let (mut row, mut col) = (0, 0);
+    let mut chunk = [0_u8; 4096];
+    let mut read = 0;
+    while read < count {
+        let take = (count - read).min(chunk.len() / ELEMENT_BYTES);
+        let bytes = &mut chunk[..take * ELEMENT_BYTES];
+        file.read_exact(bytes).map_err(|_| short(path, count))?;
+        for &element in bytes.as_chunks::<ELEMENT_BYTES>().0 {
+            if col <= row {
+                out[row * (row + 1) / 2 + col] = f64::from_le_bytes(element);
+            }
+            let (fast, slow) = if file_fortran {
+                (&mut row, &mut col)
+            } else {
+                (&mut col, &mut row)
+            };
+            *fast += 1;
+            if *fast == n {
+                *fast = 0;
+                *slow += 1;
+            }
+        }
+        read += take;
+    }
+    Ok(())
+}
+
+/// `e` with its message prefixed by `path`.
+fn named(path: &Path, mut e: Error) -> Error {
+    e.message = format!("'{}': {}", path.display(), e.message);
+    e
+}
+
+/// The refusal of a payload of `path` shorter than its `count` elements.
+fn short(path: &Path, count: usize) -> Error {
+    named(
+        path,
+        Error::io(format!(
+            "NPY payload is shorter than the shape's {count} elements"
+        )),
+    )
+}
+
+/// The file at `path` opened at its payload, its header checked and its
+/// shape `shape`, and whether the payload is in Fortran order: the
+/// readers into a buffer share it. Their header refusals, each naming
+/// `path`.
+fn open_payload(path: &Path, shape: &[usize]) -> Result<(std::fs::File, bool)> {
+    let cannot = |e: std::io::Error| Error::io(format!("cannot read '{}': {e}", path.display()));
+    let mut file = std::fs::File::open(path).map_err(cannot)?;
+    // The magic, the version and the longest length field, then the rest
+    // of the dict, which NumPy pads to 64 bytes: a few lines at most.
+    let mut header = Vec::new();
+    (&mut file)
+        .take(12)
+        .read_to_end(&mut header)
+        .map_err(cannot)?;
+    let (header_start, data_offset) = header_bounds(&header).map_err(|e| named(path, e))?;
+    if data_offset > header.len() {
+        let rest = (data_offset - header.len()) as u64;
+        (&mut file)
+            .take(rest)
+            .read_to_end(&mut header)
+            .map_err(cannot)?;
+    }
+    if data_offset > header.len() {
+        return Err(named(path, Error::io("truncated NPY header")));
+    }
+    let (file_fortran, file_shape, _) =
+        header_fields(&header[header_start..data_offset]).map_err(|e| named(path, e))?;
+    if file_shape != shape {
+        return Err(named(
+            path,
+            Error::config(format!(
+                "the array is {}, not {}",
+                format_shape(&file_shape),
+                format_shape(shape)
+            )),
+        ));
+    }
+    Ok((file, file_fortran))
+}
+
 /// [`read_npy_into`]'s body, into `out` in Fortran order when `fortran`,
 /// else in C order.
 fn read_into(path: &Path, shape: &[usize], out: &mut [f64], fortran: bool) -> Status {
@@ -358,39 +469,7 @@ fn read_into(path: &Path, shape: &[usize], out: &mut [f64], fortran: bool) -> St
             out.len()
         )));
     }
-    let named = |mut e: Error| {
-        e.message = format!("'{}': {}", path.display(), e.message);
-        e
-    };
-    let cannot = |e: std::io::Error| Error::io(format!("cannot read '{}': {e}", path.display()));
-    let mut file = std::fs::File::open(path).map_err(cannot)?;
-    // The magic, the version and the longest length field, then the rest
-    // of the dict, which NumPy pads to 64 bytes: a few lines at most.
-    let mut header = Vec::new();
-    (&mut file)
-        .take(12)
-        .read_to_end(&mut header)
-        .map_err(cannot)?;
-    let (header_start, data_offset) = header_bounds(&header).map_err(named)?;
-    if data_offset > header.len() {
-        let rest = (data_offset - header.len()) as u64;
-        (&mut file)
-            .take(rest)
-            .read_to_end(&mut header)
-            .map_err(cannot)?;
-    }
-    if data_offset > header.len() {
-        return Err(named(Error::io("truncated NPY header")));
-    }
-    let (file_fortran, file_shape, _) =
-        header_fields(&header[header_start..data_offset]).map_err(named)?;
-    if file_shape != shape {
-        return Err(named(Error::config(format!(
-            "the array is {}, not {}",
-            format_shape(&file_shape),
-            format_shape(shape)
-        ))));
-    }
+    let (mut file, file_fortran) = open_payload(path, shape)?;
     // The payload walks its own order's fastest axis first (C the last,
     // Fortran the first): an odometer over the multi-index carries the
     // element's offset in `out`'s order.
@@ -418,11 +497,7 @@ fn read_into(path: &Path, shape: &[usize], out: &mut [f64], fortran: bool) -> St
     while filled < count {
         let take = (count - filled).min(chunk.len() / ELEMENT_BYTES);
         let bytes = &mut chunk[..take * ELEMENT_BYTES];
-        file.read_exact(bytes).map_err(|_| {
-            named(Error::io(format!(
-                "NPY payload is shorter than the shape's {count} elements"
-            )))
-        })?;
+        file.read_exact(bytes).map_err(|_| short(path, count))?;
         for &element in bytes.as_chunks::<ELEMENT_BYTES>().0 {
             let value = f64::from_le_bytes(element);
             if !reorder {

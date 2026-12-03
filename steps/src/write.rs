@@ -40,8 +40,9 @@
 //! | `hessian.npy` | with `[hessian]` (by default), at the step's end | `d²E/dx dy`, `3 n_atom × 3 n_atom` float64 in hartree/bohr², `x = 3 A + k` in the xyz file's atom order, exactly symmetric, so its Fortran order is its rows'; a loaded step's the bytes it read |
 //! | `hessian.json` | with `[hessian]` (by default), at the step's end | `asymmetry` (the largest `\|H − Hᵀ\|` symmetrizing discards), `sum_rule` (the largest `\|Σ_A H[3 A + k][y]\|`), `cphf` (`sweeps`, the most a batch took, `passes`, its J/K passes, `residual`, the largest column's), `frequencies` (cm⁻¹, ascending, an imaginary one negative), `gradient_max_abs`, and under `[hessian] terms` `terms`: `one_electron`, `nuclear_repulsion`, `coulomb`, `exchange` and `response`, each `3 n_atom` rows; a load reads `asymmetry`, `sum_rule` and `gradient_max_abs` |
 //!
-//! A host copy a step writes from exists only for a step that writes it,
-//! or loads it ([`host_copy`]).
+//! A host copy a step writes from exists only for a step that writes it
+//! ([`host_copy`]); a load that does not write reads into the buffer the
+//! build fills.
 //!
 //! [`Run::table`]: crate::Run::table
 //! [`Config::output`]: crate::Config::output

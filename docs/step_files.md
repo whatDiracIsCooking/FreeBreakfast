@@ -189,7 +189,9 @@ budget alike.
 - **All or nothing.** A loading step needs every one of its files, or
   setup refuses.
 - **`run` does the load**, filling the same buffers the work fills. No
-  wrapper change.
+  wrapper change. A host step's square file is read into its packed
+  staging as the build fills it, with no square copy unless the step
+  writes ("Rules that change").
 - **A loaded `Output` equals the one that ran, field for field.** The one
   exception is a step's timing meter, which is zero: it measures this
   execution.
@@ -295,8 +297,13 @@ What this design changed in the rules before it.
   disk.** The rule that no step's `run` allocates or waits on the disk
   for its products is retired: `Run::write` writes the run's record
   alone, `timing.json`.
-- **`host_copy` exists for a step that writes its files or loads them**
-  (a load reads into the copy), no longer for the calculation alone.
+- **`host_copy` exists for a step that writes its files**, no longer for
+  the calculation alone, nor for a load. A load that does not write reads
+  into the buffer the build fills: the overlap, the core Hamiltonian and
+  the metric stream their square file's lower triangle straight into
+  their packed pinned staging (`fb_io::npy::read_npy_lower_into`), with
+  no `n²` heap copy. A load that writes reads into the copy, so it writes
+  the bytes it read.
   `steps/tests/write_device.rs` holds the record and the chain;
   `steps/tests/write_host.rs` holds the output directory with no device:
   the keys, setup's refusals, and no directory from a failed setup or a

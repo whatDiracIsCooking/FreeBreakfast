@@ -11,7 +11,7 @@ mod common;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
-use fb_steps::{Config, OverlapStep, run};
+use fb_steps::{Config, CoreHamiltonianStep, OverlapStep, run};
 
 /// Water in cc-pVDZ, the overlap alone, its table last.
 const OVERLAP: &str = "calculation = \"overlap\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
@@ -97,4 +97,70 @@ fn overlap_npy_is_written_at_the_steps_end() {
     assert!(!dir.join("overlap.npy.tmp").exists(), "renamed");
     assert!(!ran.loaded("overlap"));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A load that does not write holds no host copy: under
+/// `[<step>] load = true, write = false` the overlap, the core
+/// Hamiltonian and the metric each read their square file's lower
+/// triangle straight into the staging the build fills, so the heap's dry
+/// budget is exactly that of the step that neither loads nor writes; with
+/// `write = true` the load reads into the host copy, and the heap is
+/// exactly one `order²` copy of doubles more (`host_copy`'s condition is
+/// that the step writes). Water's DF chain in cc-pVDZ, the files zeros of
+/// the right shapes: a dry budget reads their headers alone.
+#[test]
+fn a_load_that_does_not_write_holds_no_host_copy() {
+    let dry = |extra: &str, input: Option<&std::path::Path>| {
+        let mut config = common::chain_with("h2o.xyz", extra);
+        config.input = input.map(std::path::Path::to_path_buf);
+        run(config, Backing::Dry).unwrap()
+    };
+    let base = dry("", None);
+    let dims = &base.plan.bus().shared().dims;
+    let (n, q) = (dims.n_ao, dims.eri.n_aux);
+    let input = common::fresh_output("step_files_host_load_no_write");
+    std::fs::create_dir(&input).unwrap();
+    for (file, order) in [
+        ("overlap.npy", n),
+        ("core_hamiltonian.npy", n),
+        ("metric.npy", q),
+    ] {
+        let zeros: Vec<f64> = std::iter::repeat_n(0.0, order * order).collect();
+        fb_io::npy::write_npy(&input.join(file), &[order, order], &zeros).unwrap();
+    }
+    let heap = base.plan.bus().ledger().heap_total();
+    for (step, order) in [("overlap", n), ("core_hamiltonian", n), ("metric", q)] {
+        let copy = u64::try_from(order * order * std::mem::size_of::<f64>()).unwrap();
+        let loads = |write: bool| {
+            dry(
+                &format!("[{step}]\nload = true\nwrite = {write}\n"),
+                Some(&input),
+            )
+        };
+        let (read, kept) = (loads(false), loads(true));
+        assert_eq!(
+            read.plan.bus().ledger().heap_total(),
+            heap,
+            "[{step}] load, no write: no host copy"
+        );
+        assert_eq!(
+            kept.plan.bus().ledger().heap_total(),
+            heap + copy,
+            "[{step}] load and write: the {order}² host copy, {copy} bytes"
+        );
+        assert_eq!(
+            read.plan.bus().ledger().device_total(0),
+            kept.plan.bus().ledger().device_total(0),
+            "[{step}]: gpu0's budget"
+        );
+        if step == "overlap" {
+            assert!(read.plan.output(OverlapStep).s_host().is_none());
+            assert!(kept.plan.output(OverlapStep).s_host().is_some());
+        }
+        if step == "core_hamiltonian" {
+            assert!(read.plan.output(CoreHamiltonianStep).h_host().is_none());
+            assert!(kept.plan.output(CoreHamiltonianStep).h_host().is_some());
+        }
+    }
+    std::fs::remove_dir_all(&input).unwrap();
 }

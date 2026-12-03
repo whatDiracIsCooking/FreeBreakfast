@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use fb_core::error_handling::ErrorKind;
 use fb_io::npy::{
     NpyArray, element_count, npy_to_bytes, parse_npy, read_npy, read_npy_c_into, read_npy_into,
-    read_npy_shape, write_npy, write_npy_c,
+    read_npy_lower_into, read_npy_shape, write_npy, write_npy_c,
 };
 
 /// Hand-assemble a `.npy` document: any version, any header dict, any
@@ -712,4 +712,52 @@ fn a_c_order_write_reads_back_as_it_is() {
     let error = read_npy_c_into(&path, &[3, 2], &mut [0.0; 6]).unwrap_err();
     assert_eq!(error.kind, ErrorKind::InvalidConfig);
     assert!(error.message.contains("c.npy"), "{}", error.message);
+}
+
+/// [`read_npy_lower_into`]: the packed lower triangle, (p, q) with
+/// `q <= p` at `p (p + 1) / 2 + q`, read from a C-order and from a
+/// Fortran-order file of the same matrix, is the triangle packed from the
+/// full matrix, bitwise. The matrix is not symmetric, so an upper element
+/// taken anywhere shows, and of order 37, so its 1369 elements cross the
+/// reader's chunks; a negative zero and a NaN's payload are kept. A buffer
+/// of the wrong length, a file of another shape and a short payload are
+/// refused, the last two naming the path.
+#[test]
+fn the_lower_triangle_reads_packed_from_either_order() {
+    let dir = scratch("the_lower_triangle_reads_packed_from_either_order");
+    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    let n = 37;
+    let a = |i: usize, j: usize| match (i, j) {
+        (3, 1) => -0.0,
+        (5, 2) => f64::from_bits(0x7ff8_0000_dead_beef),
+        _ => (i * 1000 + j) as f64 + 0.25,
+    };
+    let c: Vec<f64> = (0..n * n).map(|k| a(k / n, k % n)).collect();
+    let f: Vec<f64> = (0..n * n).map(|k| a(k % n, k / n)).collect();
+    let mut want = Vec::new();
+    for p in 0..n {
+        for q in 0..=p {
+            want.push(a(p, q));
+        }
+    }
+    let (c_path, f_path) = (dir.join("c.npy"), dir.join("f.npy"));
+    write_npy_c(&c_path, &[n, n], &c).unwrap();
+    write_npy(&f_path, &[n, n], &f).unwrap();
+    for path in [&c_path, &f_path] {
+        let mut out = vec![f64::NAN; n * (n + 1) / 2];
+        read_npy_lower_into(path, n, &mut out).unwrap();
+        assert_eq!(bits(&out), bits(&want), "{}", path.display());
+    }
+
+    let error = read_npy_lower_into(&c_path, n, &mut vec![0.0; n * n]).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::InvalidConfig);
+    let error = read_npy_lower_into(&c_path, n - 1, &mut vec![0.0; n * (n - 1) / 2]).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::InvalidConfig);
+    assert!(error.message.contains("c.npy"), "{}", error.message);
+    let bytes = std::fs::read(&f_path).unwrap();
+    let cut = dir.join("cut.npy");
+    std::fs::write(&cut, &bytes[..bytes.len() - 8]).unwrap();
+    let error = read_npy_lower_into(&cut, n, &mut vec![0.0; n * (n + 1) / 2]).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Io);
+    assert!(error.message.contains("cut.npy"), "{}", error.message);
 }

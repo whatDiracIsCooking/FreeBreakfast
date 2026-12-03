@@ -54,7 +54,7 @@ use std::path::Path;
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core::le;
+use fb_core::{eq, le};
 use fb_core_gpu::budget::{
     Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, LockId, ManagerId, PinnedScratch, Span,
 };
@@ -163,18 +163,19 @@ pub(crate) fn reporters(plan: &Plan<MainBus>) -> impl Iterator<Item = &'static R
 }
 
 /// The host copy of a host step's product, `len` doubles on the heap, for
-/// a step that writes its files or loads them (`[<step>] write`, `load`;
-/// [`Config::writes`](crate::Config::writes)); `None` for any other. The
-/// one place a host copy is decided: the step writes its file from the
-/// copy at its end, and a load reads its file into it
+/// a step that writes its files (`[<step>] write`;
+/// [`Config::writes`](crate::Config::writes)); `None` for any other, a
+/// load that does not write among them. The one place a host copy is
+/// decided: the step writes its file from the copy at its end, and a load
+/// that writes reads its file into it, so it writes the bytes it read; a
+/// load that does not reads into the buffer the build fills
 /// (`docs/step_files.md`, "Writing").
 pub(crate) fn host_copy<S: Step<MainBus>>(
     shared: &Shared,
     budget: &Budget<'_>,
     len: usize,
 ) -> Option<HeapSlab<f64>> {
-    let config = &shared.config;
-    (config.writes(S::NAME) || config.loads(S::NAME)).then(|| budget.heap(len))
+    shared.config.writes(S::NAME).then(|| budget.heap(len))
 }
 
 /// A step's files (`docs/step_files.md`, "Files"): what it writes into
@@ -277,12 +278,51 @@ pub(crate) fn read_file<S: Step<MainBus>>(
     shape: &[usize],
     out: &mut [f64],
 ) -> Status {
-    let input = shared
+    fb_io::npy::read_npy_into(&input::<S>(shared)?.join(file), shape, out)
+}
+
+/// Step `S`'s square file `file` of order `n` from `input`, loaded as its
+/// packed lower triangle into `staged`, the staging a host step's build
+/// fills ([`upload_triangle`]); setup checked the file's shape
+/// ([`check_load`]). With a host copy (the step writes, [`host_copy`]) the
+/// file is read into it whole, so the step writes the bytes it read, and
+/// the triangle packed from it; with none it is read straight into
+/// `staged` ([`fb_io::npy::read_npy_lower_into`]), no square copy held.
+///
+/// # Errors
+/// [`read_file`]'s.
+#[debug_requires(eq!(staged.len(), triangle_len(n)), "staged is the triangle")]
+pub(crate) fn read_triangle<S: Step<MainBus>>(
+    shared: &Shared,
+    file: &str,
+    n: usize,
+    host: Option<&mut [f64]>,
+    staged: &mut [f64],
+) -> Status {
+    let Some(host) = host else {
+        return fb_io::npy::read_npy_lower_into(&input::<S>(shared)?.join(file), n, staged);
+    };
+    read_file::<S>(shared, file, &[n, n], host)?;
+    // Element (p, q), q <= p, of the column-major copy, row by row.
+    for p in 0..n {
+        let at = p * (p + 1) / 2;
+        for (q, packed) in staged[at..=at + p].iter_mut().enumerate() {
+            *packed = host[p + q * n];
+        }
+    }
+    Ok(())
+}
+
+/// The directory step `S`'s load reads from, `input`.
+///
+/// # Errors
+/// `InvalidConfig` with no `input`, which setup refuses first.
+fn input<S: Step<MainBus>>(shared: &Shared) -> Result<&Path> {
+    shared
         .config
         .input
-        .as_ref()
-        .ok_or_else(|| Error::config(format!("[{}] load = true with no input", S::NAME)))?;
-    fb_io::npy::read_npy_into(&input.join(file), shape, out)
+        .as_deref()
+        .ok_or_else(|| Error::config(format!("[{}] load = true with no input", S::NAME)))
 }
 
 /// The locks of a step that reaches the ERI manager on every GPU: the
