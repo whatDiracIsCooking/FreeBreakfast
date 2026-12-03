@@ -175,15 +175,18 @@ impl<'a> Loop<'a> {
     /// sums it fills, and with `[scf] stage_sync` the pass's stage times),
     /// the rest of the turn on gpu0, and the turn's read on the host
     /// through `scratch`'s pinned tenants, its energy logged with `e_nuc`
-    /// added. Its record is kept in `out` as it goes; once converged, the
-    /// orbitals of F as built and their density are on gpu0 and in
-    /// `hosts`, C, ε and D in that order. An open shell's published Fock
-    /// matrix's host end, read, when the layout kept one.
+    /// added; with `[scf] algorithm` other than `"diis"`, GDM's turns from
+    /// the hand-off on (the crate doc's "`[scf] algorithm`"). Its record is
+    /// kept in `out` as it goes; once converged, the orbitals of F as
+    /// built and their density are on gpu0 and in `hosts`, C, ε and D in
+    /// that order. An open shell's published Fock matrix's host end, read,
+    /// when the layout kept one.
     ///
     /// # Errors
     /// An enqueue's, a read's or `jk`'s failure; `Numerical` for a failed
-    /// eigensolve or a guess with no positive eigenvalue;
-    /// `MaxIterationsExceeded` at `[scf] max_iterations`.
+    /// eigensolve, a guess with no positive eigenvalue, or GDM's line
+    /// search finding no lower energy; `MaxIterationsExceeded` at `[scf]
+    /// max_iterations`.
     #[allow(clippy::too_many_arguments, reason = "the loop's inputs, each its own")]
     pub fn run<'p, F>(
         self,
