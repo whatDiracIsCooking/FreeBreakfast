@@ -264,8 +264,9 @@ Miri all run thousands of times per case, and only a case that never touches a
 card can afford that. The more of the layer stays device-free, the more
 of it those tools can reach: `fb_core::pack`, `fb_core_gpu::flow` and a dry
 budget need no card. Miri runs weekly over the link-free crates that fit
-its budget ("The weekly run", under "Sanitizers" below); `fb_core_gpu`'s
-are out of its reach while their crate links. It needs the pinned nightly
+its budget and over the budget's host-only cases, where they are in
+`fb-core-gpu` ("The weekly run", under "Sanitizers" below); the rest of
+`fb_core_gpu` is out of its reach while its crate links. It needs the pinned nightly
 toolchain, which the image carries beside the stable one
 (`docker/README.md`, "Rust").
 
@@ -1674,8 +1675,9 @@ neither on a schedule. Here they are weekly ("What runs when", above):
   cross FFI, so every wwr call is out of its reach, and that is the right
   division: Miri for the budget's and the device wrappers' host-side unsafe code, ASan for the C++ side,
   compute-sanitizer for the device. Miri runs over the link-free crates
-  alone (the weekly's Miri leg, below), so today it reaches less than that
-  division asks; "The weekly run", below, says what it does not reach.
+  and the budget's host-only cases (the weekly's Miri leg, below), so it
+  reaches the budget's unsafe code and not yet the device wrappers'; "The
+  weekly run", below, says what it does not reach.
 
 ### The weekly run
 
@@ -1773,14 +1775,22 @@ the card lock is the gates', so the two runs take the card in turn.
    `tests/planted_ub.rs` reads a byte of a vector's capacity that was never
    written, built only by the `planted-ub` feature, which no gate passes;
    the leg is refused unless Miri reports it as undefined behaviour and
-   the run exits non-zero. Miri stops a test binary at its first finding
+   the run exits non-zero. Then the host-only cases of the crates that
+   link which `MIRI_LINKED` names, where they are: `fb-core-gpu`'s
+   `budget::` unit cases and its `tests/budget_properties.rs`, on the
+   plain heap or dry, built with `FB_RUST_DOC_ONLY=1`, which links
+   nothing, since Miri never links and stops only at a foreign call
+   (#2448). The budget's one call Miri cannot make, `madvise` in
+   `give_back`, is a write of the zeros it leaves under `cfg(miri)`, and
+   its huge-page advice is none there. Miri stops a test binary at its first finding
    (undefined behaviour, an operation it cannot do, a leak at exit), so
    each finding names its binary and fails the leg; the cases after it in
    that binary do not run. Every case the leg did not run is listed with
    its reason: a case Miri cannot run carries
    `#[cfg_attr(miri, ignore = "miri: …")]` with why (a case that re-runs
-   its own binary as a child, which Miri cannot spawn), the doc-tests,
-   and each case of a crate left out.
+   its own binary as a child, which Miri cannot spawn, or one that reaches
+   wwr), the doc-tests, each case of a crate left out, and each case of a
+   crate that links that its selections do not reach.
 8. **The mutant round**, with the card free again: `cargo mutants` over
    every link-free crate, each crate's kill matrix a `metrics` record
    ("The mutant round", under "Redundancy" below). A surviving mutant is

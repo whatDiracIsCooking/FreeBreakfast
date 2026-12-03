@@ -110,8 +110,10 @@ weekly: what the weekly timer runs (docs/testing.md "Sanitizers"). The
   (core/host/tests/planted_ub.rs, built by fb-core's planted-ub feature
   alone, must fail with undefined behaviour reported) and then `cargo
   +$FB_RUST_NIGHTLY miri test` over the test binaries of every link-free
-  crate but those MIRI_LEFT_OUT names, in target/miri. Every case Miri did
-  not run is listed with its reason. Then the mutant round: cargo mutants
+  crate but those MIRI_LEFT_OUT names, in target/miri, then, built with
+  FB_RUST_DOC_ONLY=1, the host-only cases of the crates that link
+  MIRI_LINKED names (fb-core-gpu's budget). Every case Miri did not run is
+  listed with its reason. Then the mutant round: cargo mutants
   over every link-free crate (devtools/mutants.py), each crate's kill
   matrix appended to `metrics` as mutants/YYYY-MM.jsonl. A surviving
   mutant is measured, not failed.
@@ -754,6 +756,9 @@ TIER5_PREFIX = "tier5_"
 TIER5_REASON = "tier 5: needs two GPUs"
 # One case of libtest's --list output.
 TEST_LISTED = re.compile(r"^(.+): test$")
+# A case libtest started, whatever followed: under Miri a warning can come
+# between the name and the outcome, which then lands on a line of its own.
+TEST_STARTED = re.compile(r"^test (.+?) \.\.\. ")
 TEST_IGNORED = re.compile(r"^test (.+?) \.\.\. ignored(?:, (.*))?$")
 # One case's outcome in libtest's human output, with its time when libtest
 # was asked for it (--report-time, which case_runner.py passes).
@@ -892,6 +897,19 @@ def cargo_skips(lines: list[str]) -> list[str]:
         elif m := TEST_IGNORED.match(line):
             skips.append(f"{name}: {m.group(1)} -- {m.group(2) or 'no reason given'}")
     return skips
+
+
+def cargo_lines_by_binary(lines: list[str]) -> list[tuple[str, str]]:
+    """Each line of a cargo test run or listing beside the test binary it
+    falls under, named as cargo_binary names it; a binary's own `Running`
+    line is kept, under itself."""
+    out = []
+    name = "?"
+    for line in lines:
+        if m := CARGO_RUNNING.match(line):
+            name = cargo_binary(m)
+        out.append((name, line))
+    return out
 
 
 def cargo_listed(lines: list[str], reason: str) -> list[str]:
@@ -2865,6 +2883,19 @@ MIRI_LEFT_OUT: dict[str, str] = {
     "fb-tools-stamps": "not in the Miri subset: each case runs one of its"
     " binaries as a child, which Miri cannot spawn",
 }
+# The crates that link whose host-only cases the leg runs where they are,
+# each as the test selections that reach them (#2448): Miri never links and
+# stops only at a foreign call, so they are built with FB_RUST_DOC_ONLY=1,
+# which links nothing. fb-core-gpu's budget on the plain heap
+# (`Backing::Host`) and dry: its unit cases and its property file. Every
+# other case of the crate is listed as not run, with MIRI_LINKED_WHY.
+MIRI_LINKED: dict[str, list[list[str]]] = {
+    "fb-core-gpu": [["--lib", "--", "budget::"], ["--test", "budget_properties"]],
+}
+MIRI_LINKED_WHY = (
+    "not in the Miri subset: the crate links, and Miri runs its"
+    " budget's host-only cases alone"
+)
 
 
 class MiriLeg(NamedTuple):
@@ -2956,8 +2987,9 @@ def weekly_miri(tag: str, jobs: str, log: Path) -> MiriLeg:
     no card, the slow cases returning at once (FREE_BREAKFAST_FAST_TESTS)
     and each property test at MIRI_PROPTEST_CASES. First the self-check:
     the planted case (MIRI_PLANTED_TEST) must fail with undefined behaviour
-    reported, or the leg is refused. Every tier-3 case Miri did not run is
-    listed with its reason."""
+    reported, or the leg is refused. Then the host-only cases of the crates
+    that link MIRI_LINKED names, built with FB_RUST_DOC_ONLY=1. Every case
+    Miri did not run is listed with its reason."""
     fail = MiriLeg(1, [0, 0, 0], [], [])
     nightly = rust_nightly()
     if why := miri_unavailable(nightly):
@@ -2990,6 +3022,15 @@ def weekly_miri(tag: str, jobs: str, log: Path) -> MiriLeg:
     start = time.monotonic()
     cmd = miri_cmd(nightly, *jflag, "--no-fail-fast", *selected, *targets)
     rc, lines = run_captured(cmd, env, log)
+    # The crates that link, linking nothing: Miri stops only at a call.
+    linked_env = dict(env, FB_RUST_DOC_ONLY="1")
+    for crate, selections in MIRI_LINKED.items():
+        for sel in selections:
+            lrc, more = run_captured(
+                miri_cmd(nightly, *jflag, "-p", crate, *sel), linked_env, log
+            )
+            rc = rc or lrc
+            lines += more
     rows, counts = cargo_counts(lines)
     for row in rows:
         say(f"{tag}:   {row}", log=log)
@@ -3009,6 +3050,28 @@ def weekly_miri(tag: str, jobs: str, log: Path) -> MiriLeg:
             say(f"{tag}: miri: FAILED to list the cases it did not run", err=True)
             return MiriLeg(lrc, counts, findings, unrun)
         unrun += cargo_listed(listed, why)
+    # A linked crate's cases the selections did not reach: its test
+    # binaries listed under Miri, which links nothing either, less each
+    # case the run reported; its doc-tests listed as the others'.
+    reached = {
+        (binary, m.group(1))
+        for binary, line in cargo_lines_by_binary(lines)
+        if (m := TEST_STARTED.match(line))
+    }
+    for crate in MIRI_LINKED:
+        whole = miri_cmd(nightly, "-p", crate, *targets)
+        lrc, listed = cargo_listing([], [], linked_env, log, test=whole)
+        drc, docs = cargo_listing(["-p", crate, "--doc"], [], linked_env, log)
+        if lrc or drc:
+            say(f"{tag}: miri: FAILED to list the cases it did not run", err=True)
+            return MiriLeg(lrc or drc, counts, findings, unrun)
+        kept = [
+            line
+            for binary, line in cargo_lines_by_binary(listed)
+            if not ((m := TEST_LISTED.match(line)) and (binary, m.group(1)) in reached)
+        ]
+        unrun += cargo_listed(kept, MIRI_LINKED_WHY)
+        unrun += cargo_listed(docs, "doc-test: not interpreted by the Miri leg")
     say(
         f"{tag}:   miri: {counts[0]} passed, {counts[1]} failed,"
         f" {counts[2]} ignored, {len(findings)} finding(s)"
@@ -3188,7 +3251,11 @@ def weekly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         f"{MIRI_FLAGS} PROPTEST_CASES={MIRI_PROPTEST_CASES}: the self-check"
         f" ({MIRI_PLANTED_CRATE} --features {MIRI_PLANTED_FEATURE} --test"
         f" {MIRI_PLANTED_TEST}, which must fail), then every link-free"
-        " crate's test binaries",
+        " crate's test binaries, then with FB_RUST_DOC_ONLY=1 "
+        + "; ".join(
+            f"{crate} " + ", ".join(" ".join(sel) for sel in sels)
+            for crate, sels in MIRI_LINKED.items()
+        ),
         f"   left out: doc-tests, cfg_attr(miri, ignore) cases, {miri_skips};"
         " each listed",
         "5. mutants: cargo mutants "
