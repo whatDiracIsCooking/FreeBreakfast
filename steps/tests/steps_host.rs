@@ -916,6 +916,7 @@ fn execute_heap<const BYTES: usize>() -> (Result<()>, Arc<HeapBus>) {
     let cap = Cap {
         written: None,
         used: 1 << 30,
+        reading: None,
     };
     let bus = Arc::new(HeapBus {
         ledger: Ledger::new(

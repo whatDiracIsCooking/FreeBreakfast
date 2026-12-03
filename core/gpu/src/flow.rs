@@ -79,7 +79,7 @@
 //!     }
 //! }
 //!
-//! let cap = Cap { written: None, used: 1 << 30 };
+//! let cap = Cap { written: None, used: 1 << 30, reading: None };
 //! let caps = Caps { device: vec![cap], host: cap };
 //! let bus = Arc::new(Run {
 //!     ledger: Ledger::new(caps, Backing::Host, vec![0], false),

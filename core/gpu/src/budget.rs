@@ -25,7 +25,7 @@
 //! ```
 //! use fb_core_gpu::budget::{Backing, Cap, Caps, Kind, Layout, Ledger};
 //!
-//! let cap = |bytes| Cap { written: Some(bytes), used: bytes };
+//! let cap = |bytes| Cap { written: Some(bytes), used: bytes, reading: None };
 //! let caps = Caps { device: vec![cap(1 << 30)], host: cap(1 << 30) };
 //! let ledger = Ledger::new(caps, Backing::Host, vec![0], false);
 //!
@@ -137,6 +137,10 @@ pub struct Cap {
     pub written: Option<u64>,
     /// What the plan is held against.
     pub used: u64,
+    /// The machine's reading it was resolved against, `None` with no
+    /// reading: what a test holds a defaulted cap's arithmetic to, since a
+    /// second reading moves with every other tenant of the card.
+    pub reading: Option<u64>,
 }
 
 impl Cap {
@@ -161,7 +165,11 @@ impl Cap {
             (None, Some(r)) => r.saturating_sub(margin),
             (None, None) => u64::MAX,
         };
-        Cap { written, used }
+        Cap {
+            written,
+            used,
+            reading,
+        }
     }
 }
 

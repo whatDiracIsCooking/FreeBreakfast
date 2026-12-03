@@ -715,11 +715,15 @@ card OOMed it. So:
   cases run serially, in one process, on one card that the run holds whole.
   That is the C++ gates' model since PR #499: one gtest process per GPU
   binary, because a process per case paid the device's context init on every
-  case, and that was most of the batch's wall clock. A case may rest on it:
-  the default cap's case reads the card's free memory twice and takes
-  nothing of its own process to have allocated in between. So a by-hand run
+  case, and that was most of the batch's wall clock. So a by-hand run
   passes `--test-threads=1` as the gates do; without it a binary's cases
-  share the card and such a case fails (#1988).
+  share the card. A case that reads this process's device memory twice and
+  takes nothing else of its process to have allocated in between does not
+  rest on the flag: its binary's device cases each hold
+  `steps/tests/common/mod.rs::hold_the_card`, one at a time, so it passes on
+  libtest's parallel threads too (#1988, #2341). No case reads the card's
+  free memory twice: other processes move it, and no lock of the
+  process keeps them off the card.
 - **Threads within a case are the case's own.** A tier-4 test's plan
   starts its executor and host pool itself, and they are joined when the
   plan drops

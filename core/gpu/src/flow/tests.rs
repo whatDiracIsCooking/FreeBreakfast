@@ -232,6 +232,7 @@ fn bus_with(spec: Spec, backing: Backing, nan_fill: bool) -> Arc<TestBus> {
     let cap = Cap {
         written: Some(ROOMY),
         used: ROOMY,
+        reading: None,
     };
     Arc::new(TestBus {
         spec,

@@ -459,6 +459,7 @@ fn on_two_caps(dims: &Dims, device: [u64; 2], host: u64) -> (bool, u64, Vec<u64>
     let cap = |bytes: u64| Cap {
         written: Some(bytes),
         used: bytes,
+        reading: None,
     };
     let caps = Caps {
         device: device.iter().map(|&bytes| cap(bytes)).collect(),
@@ -509,13 +510,15 @@ fn two_gpus_give_back_the_rows_each_holds() {
             device: vec![
                 Cap {
                     written: Some(roomy),
-                    used: roomy
+                    used: roomy,
+                    reading: None,
                 };
                 2
             ],
             host: Cap {
                 written: Some(roomy),
                 used: roomy,
+                reading: None,
             },
         };
         let ledger = Ledger::new(caps, Backing::Dry, vec![0, 1], false);
@@ -606,6 +609,7 @@ fn water_plan(
         device: vec![Cap {
             written: Some(device),
             used: device,
+            reading: None,
         }],
         host: Cap::resolve(host, None, 0),
     };
@@ -658,6 +662,7 @@ fn on_one_gpu_the_host_cap_holds_the_streamed_rows_alone() {
                 device: vec![Cap {
                     written: Some(1 << 40),
                     used: 1 << 40,
+                    reading: None,
                 }],
                 host: Cap::resolve(None, None, 0),
             };

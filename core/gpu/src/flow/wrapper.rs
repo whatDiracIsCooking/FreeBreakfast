@@ -371,6 +371,7 @@ pub mod controls {
         let cap = Cap {
             written: None,
             used: u64::MAX,
+            reading: None,
         };
         for &p in physical {
             let caps = Caps {

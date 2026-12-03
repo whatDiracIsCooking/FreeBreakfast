@@ -152,7 +152,6 @@ fn x_against_the_host(xyz: &str, aux: Option<&str>, unordered: usize) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_x_matches_the_hosts_inverse_square_root_of_s() {
-    let _card = common::hold_the_card();
     // Pinned: the guess, H, the metric and the ERI are unordered with it;
     // device: the ERI, and H's and the metric's triangles.
     x_against_the_host("h2o.xyz", Some("cc-pvdz-jkfit"), 7);
@@ -163,7 +162,6 @@ fn waters_x_matches_the_hosts_inverse_square_root_of_s() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn benzenes_x_matches_the_hosts_inverse_square_root_of_s() {
-    let _card = common::hold_the_card();
     if fast_tests() {
         return;
     }
@@ -216,7 +214,6 @@ fn the_metric_reaches_every_gpu(devices: &str) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_metric_reaches_two_gpus_of_one_card() {
-    let _card = common::hold_the_card();
     the_metric_reaches_every_gpu("[0, 0]");
 }
 
@@ -224,42 +221,29 @@ fn the_metric_reaches_two_gpus_of_one_card() {
 #[test]
 #[ignore = "tier 5: needs two GPUs"]
 fn tier5_the_metric_reaches_two_devices() {
-    let _card = common::hold_the_card();
     the_metric_reaches_every_gpu("[0, 1]");
 }
 
-/// The most the card's free memory may move between setup's reading and
-/// the test's, through other processes alone: the RTX 3080's display
-/// clients move it (#1573, #1589), and nothing of this process allocates
-/// between the two reads. That holds on one test thread, tier 4's process
-/// model (`docs/testing.md`, "Running on a card: the process model"), and
-/// on libtest's default parallel threads too, since each case of this
-/// binary holds the card whole (`common::hold_the_card`): before it, this
-/// binary's other cases set up their own handles and buffers on device 0
-/// between the two reads, 4 or 8 MiB of them on an A100 (#1988) and
-/// 192 MiB on a GH200 (#2341), and no bar covers what a sibling case
-/// allocates.
-const DRIFT: u64 = 2 << 20;
-
-/// The default device cap is read after the handles exist: water set up
-/// with no cap written, device 0's free memory then read by hand, the cap
-/// is that reading less the margin, up to what other processes took
-/// between the two reads.
+/// The default device cap is the free memory setup read less the margin:
+/// water set up with no cap written, its cap exactly the reading it
+/// records ([`Cap::reading`](fb_core_gpu::budget::Cap::reading)) less
+/// [`device_margin`] of the total. That setup reads it after the handles
+/// exist (`Caps::read`) is not asserted: only a second reading of the
+/// card's free memory could show it, and that moves with every other
+/// tenant of the card, 70 MiB once on a GH200 under the gate's card lock
+/// (#2341), and nothing on CUDA counts this process's device memory alone.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_device_cap_is_the_free_memory_after_setup_less_the_margin() {
-    let _card = common::hold_the_card();
     let bus = MainBus::setup(common::config("h2o.xyz", "cc-pvdz", None), Backing::Real).unwrap();
-    let (free, total) = fb_core_gpu::device::memory(0).unwrap();
+    let total = fb_core_gpu::device::memory(0).unwrap().1;
     let cap = &bus.ledger().caps().device[0];
-    let want = free.saturating_sub(device_margin(total));
+    let reading = cap.reading.unwrap();
     println!(
-        "free after setup {free} B of {total} B, margin {} B: cap {} B, by hand {want} B, \
-         |Δ| = {} B",
+        "setup read {reading} B free of {total} B, margin {} B: cap {} B",
         device_margin(total),
-        cap.used,
-        cap.used.abs_diff(want)
+        cap.used
     );
     assert_eq!(cap.written, None);
-    assert!(cap.used.abs_diff(want) <= DRIFT);
+    assert_eq!(cap.used, reading.saturating_sub(device_margin(total)));
 }
