@@ -21,23 +21,20 @@ density from there instead of running its atomic SCF.
   count. It is what `sad_density` computes for that atom alone. Load one with
   a plain `np.load`.
 
-Every element of every `data/basis` set is here, but one row: 379 files,
-about 3.8 MB. The exception is aug-cc-pVTZ's Sc–Zn, at 119 Cartesian AOs
-each, past the 96 the atomic SCF holds its n⁴ tensor for (`fb-stamps`, `stamps`).
-The generator skips them because the runtime refuses them the same way, so a
-molecule with one of them fails its Guess step in aug-cc-pVTZ, stamp or no
-stamp.
+Every element of every `data/basis` set is here: 389 files, about 3.7 MB.
 
 ## Why
 
-The atomic SCF holds its whole n⁴ two-electron tensor and has no screening.
-Until #2138 it took minutes for a 3d element in cc-pVDZ or cc-pVTZ, nearly all
-of it the two-electron integrals (Fe: 152 s and 423 s on one GH200 core); since
-it computes each primitive pair once over the spherical functions, Fe takes
-0.46 s and 0.88 s. On the commit that added this directory, FeO in cc-pVDZ
-took 2 min 17 s end to end with the SCF, and 0.43 s with the stamp. The
-densities depend only on the element and its shells, so they are computed
-once here, not on every run.
+Until #2138 the atomic SCF took minutes for a 3d element in cc-pVDZ or
+cc-pVTZ, nearly all of it the two-electron integrals (Fe: 152 s and 423 s on
+one GH200 core); #2138 computed each primitive pair once over the spherical
+functions (Fe/cc-pVTZ 0.50 s on one x86-64 core), and since #2139 the SCF
+builds its Fock matrix from per-l radial integrals rather than the n⁴
+tensor (0.053 s), which also lifted the 96-Cartesian-AO cap that kept
+aug-cc-pVTZ's Sc–Zn out. On the commit that added this directory, FeO in
+cc-pVDZ took 2 min 17 s end to end with the SCF, and 0.43 s with the stamp.
+The densities depend only on the element and its shells, so they are
+computed once here, not on every run.
 
 ## When it is used, and when it is not
 
@@ -67,7 +64,7 @@ since then the Rust atomic SCF builds its Fock matrix in its own order, and
 since #2138 its two-electron integrals another way (`fb-stamps`'
 `one_center`), so the stamps agree with the C++ tree's to roundoff, not to
 the bit: #2138's regeneration moved no element of any stamp by more than
-2.7e-10.
+2.7e-10, and #2139's radial Fock build no element by more than 2.1e-11.
 
 Its `--all` takes each `data/basis` document by its BSE `name`,
 not its file name, since a file name is not always a spelling `resolve_basis`
@@ -83,8 +80,8 @@ the binary does not carry yet is refused with "not compiled into this binary".
 It removes each regenerated set's directory before writing, so an element that
 is gone leaves nothing behind, and leaves the other sets' directories alone.
 `--all` removes every subdirectory here, so a set that is gone leaves nothing
-behind either. On a 64-core GH200, `--all` takes 2 s
-of wall time (#2138; the slowest element, a 3d one in cc-pVTZ, about 1 s).
+behind either. On six x86-64 cores, `--all` takes 0.8 s
+of wall time (#2139; the slowest element, a 3d one in aug-cc-pVTZ, 0.07 s).
 
 The files are binary, so `git diff` shows only that they changed. The review
 is `fb-stamps`' `baked_matches_computed_for_hco` (`stamps/tests/baked_stamps.rs`):

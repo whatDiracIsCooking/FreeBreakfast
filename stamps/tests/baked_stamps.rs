@@ -16,7 +16,6 @@
 
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::{BasisSet, BasisStamp, Shell};
-use fb_core::error_handling::ErrorKind;
 use fb_core::types::Double3;
 use fb_io::basis::resolve_basis;
 use fb_io::sad::builtin_sad_density;
@@ -115,23 +114,13 @@ fn every_element_of_every_compiled_in_set_is_baked() {
     for name in COMPILED_IN_SETS {
         let stamp = resolve_basis(name).unwrap_or_else(|e| panic!("{name}: {}", e.message));
         assert_eq!(stamp.name(), name);
-        let normalized = stamp.primitive_normalized();
         for (&z, element) in stamp.element_shells() {
             let n: usize = element
                 .iter()
                 .map(|shell| shell.function_count_sphe() as usize)
                 .sum();
-            let Some(baked) = builtin_sad_density(name, z) else {
-                // The one exemption: an atom too large for the atomic SCF,
-                // which the generator skips because the runtime refuses it
-                // the same way (the 3d row of aug-cc-pVTZ). Anything else
-                // unbaked is a stale data/sad.
-                let computed = sad_density(&atom_basis(&normalized, z), &lone_atom(z), None);
-                let error =
-                    computed.expect_err(&format!("{name} Z={z} is not baked; regenerate data/sad"));
-                assert_eq!(error.kind, ErrorKind::Unsupported, "{name} Z={z}");
-                continue;
-            };
+            let baked = builtin_sad_density(name, z)
+                .unwrap_or_else(|| panic!("{name} Z={z} is not baked; regenerate data/sad"));
             assert_eq!(baked.len(), n * n, "{name} Z={z}");
         }
     }

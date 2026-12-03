@@ -423,22 +423,6 @@ fn refuses_a_basis_that_cannot_seat_the_atom() {
     assert_eq!(error.kind, ErrorKind::InvalidConfig);
 }
 
-/// An atom past 96 Cartesian AOs: ten f shells are 100, refused before any
-/// integral is evaluated.
-#[test]
-fn refuses_an_atom_past_96_cartesian_aos() {
-    let f = Shell::new(
-        3,
-        vec![Primitive {
-            exponent: 1.0,
-            coefficient: 1.0,
-        }],
-        ORIGIN,
-    );
-    let error = atom_density(Element::C, vec![f; 10]).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Unsupported);
-}
-
 /// One atom's shells on two centers are not an atom's: a basis grouped by
 /// hand can say so, where `place` never would.
 #[test]

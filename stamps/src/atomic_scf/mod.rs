@@ -8,6 +8,7 @@ mod gemm;
 mod hermite;
 mod integrals;
 mod one_electron;
+mod radial;
 
 use fb_basis::Shell;
 use fb_core::error_handling::{Error, Result};
@@ -16,6 +17,7 @@ use angular_block::{angular_blocks, angular_density};
 use diis::AtomicDiis;
 use gemm::gemm_nn;
 use integrals::atomic_integrals;
+use radial::TwoElectron;
 
 /// The DIIS history length, `kDiisDepth`.
 const DIIS_DEPTH: usize = 8;
@@ -25,43 +27,6 @@ const DIIS_DEPTH: usize = 8;
 /// before giving up.
 const TOLERANCE: f64 = 1e-9;
 const MAX_ITERATIONS: i32 = 128;
-
-/// The two-electron part of the Fock matrix as one `n² × n²` column-major
-/// matrix, `G[(ij), (kl)] = (ij|kl) − ½ (ik|jl)` at `i + n(j + n(k + n l))`:
-/// [`rhf_fock`]'s operand. `eri` is `(ij|kl)` at that same index, so the
-/// Coulomb half is a copy, and the exchange half is the tensor with its two
-/// middle indices swapped, built here once per SCF rather than read at that
-/// stride on every Fock build.
-fn two_electron_matrix(eri: &[f64], nao: usize) -> Vec<f64> {
-    let mut g = vec![0.0; eri.len()];
-    for l in 0..nao {
-        for k in 0..nao {
-            for j in 0..nao {
-                for i in 0..nao {
-                    g[i + (nao * (j + (nao * (k + (nao * l)))))] = eri
-                        [i + (nao * (j + (nao * (k + (nao * l)))))]
-                        - (0.5 * eri[i + (nao * (k + (nao * (j + (nao * l)))))]);
-                }
-            }
-        }
-    }
-    g
-}
-
-/// `F = H + J − K/2` over the spin-summed density, `J_ij = (ij|kl) D_kl`,
-/// `K_ij = (ik|jl) D_kl`, as `vec(F) = vec(H) + G vec(D)` with `G` from
-/// [`two_electron_matrix`]: one unit-stride pass over `G`, each column
-/// `(kl)` scaled by `D_kl` into all of `vec(F)`: `rhf_fock`.
-fn rhf_fock(hcore: &[f64], g: &[f64], density: &[f64]) -> Vec<f64> {
-    let mut fock = hcore.to_vec();
-    let rows = fock.len();
-    for (column, &d) in g.chunks_exact(rows).zip(density) {
-        for (f, &x) in fock.iter_mut().zip(column) {
-            *f += x * d;
-        }
-    }
-    fock
-}
 
 /// A converged atomic SCF: `AtomicScf`, without the orbital energies no
 /// caller reads.
@@ -91,9 +56,8 @@ pub(crate) fn atomic_scf(z: i32, shells: &[Shell]) -> Result<AtomicScf> {
 ///
 /// `InvalidConfig` as `atomic_integrals`, or if some l has more occupied
 /// subshells than linearly independent orbitals to seat them (an SCF over
-/// the rest would be of a different ion); `Unsupported` as
-/// `atomic_integrals`; `MaxIterationsExceeded` if it has not converged by
-/// then.
+/// the rest would be of a different ion); `MaxIterationsExceeded` if it has
+/// not converged by then.
 fn atomic_scf_to(
     z: i32,
     shells: &[Shell],
@@ -110,34 +74,38 @@ fn atomic_scf_to(
         .zip(&ints.nuclear)
         .map(|(t, v)| t + v)
         .collect();
-    for block in &mut blocks {
+    let hcore: Vec<Vec<f64>> = blocks
+        .iter()
+        .map(|block| block.average(&hcore, nao))
+        .collect();
+    for (block, h) in blocks.iter_mut().zip(&hcore) {
         if block.m > 0 {
-            let h = block.average(&hcore, nao);
-            block.diagonalize(&h);
+            block.diagonalize(h);
         }
     }
 
-    let two_electron = two_electron_matrix(&ints.eri, nao);
-    drop(ints.eri);
+    let two_electron = TwoElectron::new(shells);
 
     let mut diis = AtomicDiis::new(DIIS_DEPTH);
     let mut previous_energy = 0.0;
     for iteration in 1..=max_iterations {
-        let density = angular_density(&blocks, nao);
-        let fock = rhf_fock(&hcore, &two_electron, &density);
-        let mut energy = 0.0;
-        for i in 0..nao * nao {
-            energy += 0.5 * density[i] * (hcore[i] + fock[i]);
-        }
+        let densities: Vec<&[f64]> = blocks.iter().map(|b| b.density.as_slice()).collect();
+        let g = two_electron.apply(&densities);
 
-        // Per block: the averaged Fock matrix and its commutator with P
-        // against S.
+        // Per block: the Fock matrix, its share of `½ tr D (H + F)` over
+        // all 2l+1 m, and its commutator with P against S.
+        let mut energy = 0.0;
         let mut stacked_fock = Vec::new();
         let mut stacked_error = Vec::new();
         let mut max_error: f64 = 0.0;
-        for block in &blocks {
+        for ((block, h), g) in blocks.iter().zip(&hcore).zip(g) {
             let n = block.n;
-            let f = block.average(&fock, nao);
+            let f: Vec<f64> = h.iter().zip(&g).map(|(h, g)| h + g).collect();
+            let mut block_energy = 0.0;
+            for ((p, h), f) in block.density.iter().zip(h).zip(&f) {
+                block_energy += 0.5 * p * (h + f);
+            }
+            energy += f64::from(2 * block.l + 1) * block_energy;
             let fp = gemm_nn(&f, &block.density, n, n, n);
             let fps = gemm_nn(&fp, &block.overlap, n, n, n);
             for j in 0..n {
@@ -155,7 +123,7 @@ fn atomic_scf_to(
             return Ok(AtomicScf {
                 energy,
                 iterations: iteration,
-                density,
+                density: angular_density(&blocks, nao),
             });
         }
         previous_energy = energy;
@@ -224,31 +192,6 @@ mod tests {
             atomic_scf(1, &shells).err().map(|e| e.kind),
             Some(ErrorKind::InvalidConfig)
         );
-    }
-
-    /// The one-pass Fock build is the definition's sums, on a tensor with
-    /// no symmetry, so a swapped index shows.
-    #[test]
-    fn the_fock_build_is_h_plus_j_minus_half_k() {
-        let n = 3;
-        let value = |x: usize| ((x * 37 + 11) % 101) as f64 / 101.0 - 0.5;
-        let eri: Vec<f64> = (0..n * n * n * n).map(value).collect();
-        let density: Vec<f64> = (0..n * n).map(|x| value(x + 7)).collect();
-        let hcore: Vec<f64> = (0..n * n).map(|x| value(x + 3)).collect();
-        let at = |i: usize, j: usize, k: usize, l: usize| i + (n * (j + (n * (k + (n * l)))));
-        let fock = rhf_fock(&hcore, &two_electron_matrix(&eri, n), &density);
-        for j in 0..n {
-            for i in 0..n {
-                let mut expected = hcore[i + (n * j)];
-                for l in 0..n {
-                    for k in 0..n {
-                        let d = density[k + (n * l)];
-                        expected += (eri[at(i, j, k, l)] - (0.5 * eri[at(i, k, j, l)])) * d;
-                    }
-                }
-                assert!((fock[i + (n * j)] - expected).abs() < 1e-14, "F[{i}, {j}]");
-            }
-        }
     }
 
     /// An SCF given one Fock build cannot have converged.
