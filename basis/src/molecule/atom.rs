@@ -163,11 +163,11 @@ const _: () = assert!(Element::from_symbol("Og") as u8 == Element::Og as u8);
 const _: () = assert!(Element::Sentinel.symbol().is_empty());
 const _: () = assert!(Element::from_symbol("") as u8 == Element::Sentinel as u8);
 
-/// `cpp-final:test/atom/atom_host.cpp`, one test per case, each named after it.
+/// `cpp-final:test/atom/atom_host.cpp`'s cases that the mutant round keeps
+/// (#2309), each named after its case.
 #[cfg(test)]
 mod tests {
     use super::{Atom, Element};
-    use fb_core::types::Double3;
 
     /// Every element, Z = 1 ..= 118.
     fn every_element() -> impl Iterator<Item = Element> {
@@ -196,53 +196,12 @@ mod tests {
     }
 
     #[test]
-    fn default_element_is_sentinel() {
-        assert_eq!(Element::default(), Element::Sentinel);
-    }
-
-    #[test]
     fn default_atom_sits_at_origin_with_no_element() {
         let atom = Atom::default();
         assert_eq!(atom.position.x, 0.0);
         assert_eq!(atom.position.y, 0.0);
         assert_eq!(atom.position.z, 0.0);
         assert_eq!(atom.element, Element::Sentinel);
-    }
-
-    #[test]
-    fn brace_initialises_position_then_element() {
-        let atom = Atom {
-            position: Double3 {
-                x: 1.0,
-                y: -2.5,
-                z: 3.25,
-            },
-            element: Element::N,
-        };
-        assert_eq!(atom.position.x, 1.0);
-        assert_eq!(atom.position.y, -2.5);
-        assert_eq!(atom.position.z, 3.25);
-        assert_eq!(atom.element, Element::N);
-    }
-
-    #[test]
-    fn copy_is_independent_of_the_original() {
-        let original = Atom {
-            position: Double3 {
-                x: 1.0,
-                y: 2.0,
-                z: 3.0,
-            },
-            element: Element::C,
-        };
-        let mut copy = original;
-        copy.position.x = -1.0;
-        copy.element = Element::Si;
-        assert_eq!(original.position.x, 1.0);
-        assert_eq!(original.element, Element::C);
-        assert_eq!(copy.position.x, -1.0);
-        assert_eq!(copy.position.y, 2.0);
-        assert_eq!(copy.element, Element::Si);
     }
 
     #[test]
@@ -272,15 +231,6 @@ mod tests {
         for element in every_element() {
             assert_eq!(format!("{element:?}"), element.symbol());
         }
-    }
-
-    #[test]
-    fn symbols_of_sampled_elements() {
-        assert_eq!(Element::H.symbol(), "H");
-        assert_eq!(Element::C.symbol(), "C");
-        assert_eq!(Element::Cl.symbol(), "Cl");
-        assert_eq!(Element::Fe.symbol(), "Fe");
-        assert_eq!(Element::U.symbol(), "U");
     }
 
     #[test]

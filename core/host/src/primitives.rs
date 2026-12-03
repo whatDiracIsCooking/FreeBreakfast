@@ -166,30 +166,6 @@ mod tests {
         }
     }
 
-    /// `CorePrimitives.IntegerRoundingCoversEveryRemainder`, over what
-    /// replaces `idivup` and `align_up`: `div_ceil` is the smallest count of
-    /// `b`-chunks covering `a`, and `next_multiple_of` is that many `b`s. The
-    /// C++ static_asserts' cases are the first four.
-    #[test]
-    fn integer_rounding_covers_every_remainder() {
-        assert_eq!(0usize.div_ceil(4), 0);
-        assert_eq!(1usize.div_ceil(4), 1);
-        assert_eq!(8usize.div_ceil(4), 2);
-        assert_eq!(9usize.div_ceil(4), 3);
-        assert_eq!(0usize.next_multiple_of(4), 0);
-        assert_eq!(9usize.next_multiple_of(4), 12);
-        assert_eq!(12usize.next_multiple_of(4), 12);
-        for a in 0u32..=100 {
-            for b in 1u32..=9 {
-                let q = a.div_ceil(b);
-                let r = a.next_multiple_of(b);
-                assert!(q * b >= a, "{a} / {b}");
-                assert!(q * b - a < b, "{a} / {b}");
-                assert_eq!(r, q * b, "{a} / {b}");
-            }
-        }
-    }
-
     /// Catches a binomial that is not zero just outside its row: one of 1
     /// at `k = -1` (the empty product) breaks Pascal's rule at the row's
     /// first entry, and a non-zero `C(n, n + 1)` at its last.

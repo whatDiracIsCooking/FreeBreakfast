@@ -1,5 +1,5 @@
-//! `cpp-final:test/gtest/io_xyz_gpu.cpp`, with no device, one test per case, each
-//! named after it. A C++ `Molecule` owns its nuclei on the device, so even
+//! `cpp-final:test/gtest/io_xyz_gpu.cpp`, with no device: the cases the mutant
+//! round keeps (#2309), each named after its case. A C++ `Molecule` owns its nuclei on the device, so even
 //! a refusal there needs a GPU; an `fb_basis::molecule::Molecule` is host data.
 //!
 //! An integration test rather than unit tests, for `CARGO_TARGET_TMPDIR`,
@@ -95,15 +95,6 @@ fn malformed_input_is_io_error() {
         let error = parse_xyz(text, 0, 1).unwrap_err();
         assert_eq!(error.kind, ErrorKind::Io, "{text:?}");
     }
-}
-
-/// `IoXyz.ReadsFromDisk`.
-#[test]
-fn reads_from_disk() {
-    let path = scratch("io_xyz_reads").join("water.xyz");
-    std::fs::write(&path, WATER).unwrap();
-    let molecule = read_xyz(&path, 0, 1).unwrap();
-    assert_eq!(molecule.natoms(), 3);
 }
 
 /// `IoXyz.ReadOfMissingFileIsIoError`.

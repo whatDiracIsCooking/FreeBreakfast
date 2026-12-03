@@ -229,8 +229,7 @@ test's own implementor that breaks it is no seam. A case tripping a
 debug contract is `#[cfg(debug_assertions)]`, and one tripping an
 always-on contract is not.
 `fb-doc-check`'s `tests/source_rules.rs` holds that every contract-tripping
-case is named by a row, the ones that predate the rule listed until each
-is cited or deleted.
+case is named by a row.
 
 ## Tiers: where a check lives
 

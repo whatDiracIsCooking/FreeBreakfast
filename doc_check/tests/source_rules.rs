@@ -47,9 +47,7 @@
 //! - **A trip case is a rule's check**: a `#[should_panic(expected = …)]`
 //!   test whose text is a contract's message, any of the six, is named
 //!   `path::name` by a row of `docs/rules.md`, the rule that rests on the
-//!   contract firing; one that predates the rule is listed in
-//!   [`UNCITED_TRIPS`], which only shrinks (`docs/testing.md`, "Trip
-//!   cases").
+//!   contract firing (`docs/testing.md`, "Trip cases").
 //!
 //! Each is a text scan, so each sees only the spelling it looks for; the
 //! register's row says what that misses. Tier 3: it reads files and
@@ -1181,17 +1179,6 @@ fn needlessly_debug(
         .collect()
 }
 
-/// The contract-tripping tests no row of the register names, kept from
-/// before the rule that a trip case is a rule's check (#2294), as
-/// `path::name`. Each is cited by the row of the rule it holds or deleted;
-/// an entry that is cited, or whose test is gone, fails, so the list only
-/// shrinks.
-const UNCITED_TRIPS: &[&str] = &[
-    "basis/src/basis_set.rs::a_transform_into_a_slice_of_another_size_is_refused",
-    "core/gpu/src/device/tests.rs::an_upload_past_the_host_end_panics",
-    "integrals/host/tests/metric.rs::an_aux_shell_past_the_boys_order_trips_the_contract",
-];
-
 /// Every contract-tripping test of one file, as `(path::name, line, the
 /// message it trips)`.
 fn trip_cases(
@@ -1208,17 +1195,11 @@ fn trip_cases(
         .collect()
 }
 
-/// The trip cases `register` does not name and `uncited` does not list,
-/// and every entry of `uncited` that is named or names no trip case.
-fn uncited_trips(
-    trips: &[(String, usize, String)],
-    register: &str,
-    uncited: &[&str],
-) -> Vec<String> {
-    let cited = |key: &str| register.contains(&format!("`{key}`"));
-    let mut failures: Vec<String> = trips
+/// The trip cases `register` does not name.
+fn uncited_trips(trips: &[(String, usize, String)], register: &str) -> Vec<String> {
+    trips
         .iter()
-        .filter(|(key, _, _)| !cited(key) && !uncited.contains(&key.as_str()))
+        .filter(|(key, _, _)| !register.contains(&format!("`{key}`")))
         .map(|(key, line, m)| {
             format!(
                 "{key} (line {line}): trips the contract \"{m}\" and no row of docs/rules.md \
@@ -1226,19 +1207,7 @@ fn uncited_trips(
                  contract firing, so cite it there or delete it"
             )
         })
-        .collect();
-    for &key in uncited {
-        if cited(key) {
-            failures.push(format!(
-                "{key}: in UNCITED_TRIPS but a row names it; drop the entry"
-            ));
-        } else if !trips.iter().any(|(k, _, _)| k == key) {
-            failures.push(format!(
-                "{key}: in UNCITED_TRIPS but trips no contract; drop the entry"
-            ));
-        }
-    }
-    failures
+        .collect()
 }
 
 #[test]
@@ -1256,7 +1225,7 @@ fn a_trip_case_is_a_rules_check() {
         .collect();
     assert!(trips.len() > 3, "only {} trip cases found", trips.len());
     let register = std::fs::read_to_string(workspace_root().join("docs/rules.md")).unwrap();
-    let failures = uncited_trips(&trips, &register, UNCITED_TRIPS);
+    let failures = uncited_trips(&trips, &register);
     assert!(
         failures.is_empty(),
         "{} trip case(s) no rule names:\n{}",
@@ -1279,24 +1248,10 @@ fn a_trip_case_is_found_by_its_message_and_cited_by_its_path() {
     let keys: Vec<&str> = trips.iter().map(|(k, _, _)| k.as_str()).collect();
     assert_eq!(keys, ["t.rs::cited", "t.rs::kept", "t.rs::bare"]);
     let register = "| a rule | stated | `t.rs::cited` (the cut) |\n| other | | t.rs::bare |\n";
-    let f = uncited_trips(&trips, register, &["t.rs::kept"]);
-    assert_eq!(f.len(), 1, "{f:#?}");
-    assert!(f[0].starts_with("t.rs::bare (line 10)"), "{f:#?}");
-    // A listed entry that a row names, or that trips nothing, is stale.
-    let f = uncited_trips(
-        &trips,
-        register,
-        &["t.rs::kept", "t.rs::bare", "t.rs::cited", "t.rs::gone"],
-    );
+    let f = uncited_trips(&trips, register);
     assert_eq!(f.len(), 2, "{f:#?}");
-    assert!(
-        f[0].starts_with("t.rs::cited: in UNCITED_TRIPS but a row names it"),
-        "{f:#?}"
-    );
-    assert!(
-        f[1].starts_with("t.rs::gone: in UNCITED_TRIPS but trips no contract"),
-        "{f:#?}"
-    );
+    assert!(f[0].starts_with("t.rs::kept (line 7)"), "{f:#?}");
+    assert!(f[1].starts_with("t.rs::bare (line 10)"), "{f:#?}");
 }
 
 #[test]

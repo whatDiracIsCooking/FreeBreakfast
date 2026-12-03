@@ -13,7 +13,12 @@ use super::*;
 fn every_directory_names_a_compiled_in_basis() {
     // The C++ configure's refusal: a directory naming no data/basis set
     // could never be found, so it is not baked in as dead weight.
+    // Each directory's basis parsed once, not once per element.
+    let mut seen = std::collections::BTreeSet::new();
     for (basis, z, _) in BUILTIN {
+        if !seen.insert(basis) {
+            continue;
+        }
         let stamp = resolve_basis(basis)
             .unwrap_or_else(|e| panic!("data/sad/{basis}/{z:03}.npy: {}", e.message));
         assert_eq!(

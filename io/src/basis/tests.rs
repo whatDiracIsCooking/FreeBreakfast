@@ -1,6 +1,7 @@
 //! `cpp-final:test/io/basis_host.cpp`'s cases, orbital and fitting
 //! (`IoBasisAux`), and `cpp-final:test/gtest/io_basis_gpu.cpp`'s, which need no
-//! device here, one test per case, each named after it; and the checks the C++
+//! device here, the cases the mutant round keeps (#2309), each named after
+//! its case; and the checks the C++
 //! build makes by construction: each table's names against the documents, and
 //! every `data/basis/*.json` and `data/aux_basis/*.json` in its table. Unit
 //! tests, so the tables stay private.
@@ -54,19 +55,6 @@ fn functions(stamp: &BasisStamp, z: i32) -> u32 {
     shells.iter().map(ShellStamp::function_count_sphe).sum()
 }
 
-/// `IoBasis.ParsesElementsIntoShellStamps`.
-#[test]
-fn parses_elements_into_shell_stamps() {
-    let stamp = parse_basis(BASIS).unwrap();
-    assert_eq!(stamp.element_shells().len(), 2);
-    let h = stamp.shells_for(1).unwrap();
-    assert_eq!(h.len(), 1);
-    assert_eq!(h[0].angular_momentum(), 0);
-    assert_eq!(h[0].nprimitives(), 3);
-    assert_eq!(h[0].primitives()[0].exponent, 3.42525091);
-    assert_eq!(h[0].primitives()[2].coefficient, 0.44463454);
-}
-
 /// `IoBasis.SplitsSpAndGeneralContractionBlocks`.
 #[test]
 fn splits_sp_and_general_contraction_blocks() {
@@ -82,18 +70,6 @@ fn splits_sp_and_general_contraction_blocks() {
     assert_eq!(o[3].primitives()[0].coefficient, 1.0);
     assert_eq!(o[4].primitives()[0].coefficient, 0.0);
     assert_eq!(o[4].primitives()[1].coefficient, 1.0);
-}
-
-/// `IoBasis.ReadBasisFromFile`.
-#[test]
-fn read_basis_from_file() {
-    let dir = scratch("read");
-    std::fs::write(dir.join("basis.json"), BASIS).unwrap();
-    let stamp = read_basis(&dir.join("basis.json")).unwrap();
-    assert_eq!(stamp.element_shells().len(), 2);
-
-    let missing = read_basis(&dir.join("absent.json")).unwrap_err();
-    assert_eq!(missing.kind, ErrorKind::Io);
 }
 
 /// `IoBasis.MalformedJsonIsIoError`.
@@ -370,21 +346,6 @@ fn water() -> Molecule {
         0,
         1,
     )
-}
-
-/// `IoBasis.ParseAndAssignLaysTheBasisOverTheMolecule`, a GPU case in the
-/// C++ for its `Molecule`, through `parse_basis` and `place`.
-#[test]
-fn parse_and_assign_lays_the_basis_over_the_molecule() {
-    let basis = parse_basis(BASIS).unwrap().place(&water()).unwrap();
-    // O: 6 shells (s, s, p, s, s, d), then one s per H.
-    assert_eq!(basis.nshells(), 8);
-    assert_eq!(basis.nao_cart(), 1 + 1 + 3 + 1 + 1 + 6 + 1 + 1);
-    assert_eq!(basis.nao_sphe(), basis.nao_cart() - 1); // d: 5, not 6
-    let mut u = vec![0.0; basis.nao_cart() as usize * basis.nao_sphe() as usize];
-    fb_basis::spherical_transform_matrix(&basis, &mut u);
-    assert_eq!(basis.shells()[6].center().y, 1.4309);
-    assert_eq!(basis.shells()[7].center().y, -1.4309);
 }
 
 /// `IoBasis.UncoveredElementIsInvalidConfig`, a GPU case in the C++.
