@@ -25,6 +25,8 @@
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex};
 
+use contracts::debug_invariant;
+
 use crate::device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut};
 
 use crate::budget::buffers::Plain;
@@ -39,6 +41,7 @@ pub(crate) struct Tenancy {
     carved: Mutex<Vec<(usize, usize)>>,
 }
 
+#[debug_invariant(self.inside(), "every record is a run of the allocation's bytes")]
 impl Tenancy {
     /// `raw`, nothing carved.
     pub(crate) fn new(raw: RawBuf) -> Arc<Tenancy> {
@@ -93,6 +96,15 @@ impl Tenancy {
         if let Some(i) = carved.iter().position(|&r| r == range) {
             carved.swap_remove(i);
         }
+    }
+}
+
+impl Tenancy {
+    /// Whether every record is a non-empty run of the allocation's bytes:
+    /// what `base` and `carve` offset its pointer by. Outside the
+    /// invariant's `impl`, which would check it around itself.
+    fn inside(&self) -> bool {
+        (locked(&self.carved).iter()).all(|&(b, e)| b < e && e <= self.raw.bytes)
     }
 }
 

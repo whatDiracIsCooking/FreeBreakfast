@@ -594,7 +594,6 @@ fn the_remainder_is_the_whole_units_the_cap_leaves_after_every_other_charge() {
                 let granted = units * unit as u64;
                 assert_eq!(ledger.remainder(0), granted, "cap {cap}, {backing:?}");
                 assert_eq!(ledger.device_total(0), BEFORE_REMAINDER + granted);
-                assert!(ledger.device_total(0) <= cap, "never past the cap");
                 tables.push(ledger.table());
                 // The memory is the claimant's, once, and only on a plan
                 // with bytes behind it.

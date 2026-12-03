@@ -307,7 +307,11 @@ already placed, so the offsets are the same every run. Its quality is not
 its safety: any placement that keeps unordered regions apart is safe, and
 a poorer one costs bytes. Beside the peak it reports the plain sum and the
 lower bound, the heaviest set of regions no two of which the DAG orders,
-so a DAG that packs badly shows itself.
+so a DAG that packs badly shows itself. That every packing keeps unordered
+regions apart, ends each region by the peak and lies between the bound
+and the sum are `pack`'s postconditions, and that the bound's set is such
+a set weighing it `lower_bound`'s, checked on every packing a debug build
+makes.
 
 **The step-end sync carries memory safety.** Pinned scratch needs it
 whole: the host writes pinned bytes inside `run`, and the device reads
@@ -363,6 +367,11 @@ call takes) panics. A device buffer split at a byte offset
 whole and carved apart from the other: a reach panics only while a carve
 meets its own bytes.
 
+**Every record is a run of the allocation's bytes**, never empty, an
+invariant of the records checked around each carve, reach and release in
+a debug build. The always-on carve check above is what keeps two
+records apart.
+
 ## The final node
 
 `Ledger::finish` is the budget DAG's last node, over the steps and what
@@ -388,6 +397,16 @@ whose first rows a device holds the rest of it, before the host check
 ("Heap past the placed rows"), and decides which declared heap bytes
 the runs give back ("Heap given back"), a decision that moves no
 counter. Step 4 makes the former slabs on an accepted plan.
+
+**What it leaves is its postconditions.** Once it has run, every counter
+is its table rows' sum and what the node added to it (its packed
+scratch, and on a gpu's device column the handle workspace and the
+remainder granted), and an accepted plan has every counter within its
+cap; a remainder's grant is at most its claim's most, the claim's
+invariant. Each charge keeps its own column's sum: the row, the counter
+and the `over` flag move under one lock, so a worker reading them under
+it sees them agree. All are debug contracts of the ledger
+([`testing.md`](testing.md), "Postconditions and invariants").
 
 **The remainder is granted last, and refuses nothing.** A step whose
 `Output` can use any amount of device memory and needs none of it (the
