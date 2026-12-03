@@ -338,6 +338,15 @@ unsafe impl<T: Plain> HostSliceMut<T> for PinnedBuf<T> {
 /// taken by value as a [`PinnedBuf`] is.
 pub struct HeapSlab<T>(pub(crate) Box<[T]>);
 
+/// A slab is uncounted from the live bytes when it goes, in a test build
+/// alone ([`live_bytes`](crate::budget::live_bytes)).
+#[cfg(any(test, feature = "test-support"))]
+impl<T> Drop for HeapSlab<T> {
+    fn drop(&mut self) {
+        crate::budget::raw::live::freed(crate::budget::raw::Mem::Host, size_of_val::<[T]>(&self.0));
+    }
+}
+
 impl<T> Deref for HeapSlab<T> {
     type Target = [T];
     fn deref(&self) -> &[T] {
