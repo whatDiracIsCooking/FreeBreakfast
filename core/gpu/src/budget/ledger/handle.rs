@@ -114,7 +114,7 @@ impl Budget<'_> {
     /// ```
     /// use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger};
     ///
-    /// let cap = |bytes| Cap { written: Some(bytes), used: bytes };
+    /// let cap = |bytes| Cap { written: Some(bytes), used: bytes, reading: None };
     /// // The workspace's 128 MiB and three rows of a MiB.
     /// let caps = Caps { device: vec![cap(131 << 20)], host: cap(1 << 30) };
     /// let ledger = Ledger::new(caps, Backing::Host, vec![0], false);
@@ -202,7 +202,7 @@ impl Budget<'_> {
     /// ```
     /// use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger};
     ///
-    /// let cap = |bytes| Cap { written: Some(bytes), used: bytes };
+    /// let cap = |bytes| Cap { written: Some(bytes), used: bytes, reading: None };
     /// // 200 MiB of device cap, of which the handle workspace takes 128.
     /// let caps = Caps { device: vec![cap(200 << 20)], host: cap(1 << 30) };
     /// let ledger = Ledger::new(caps, Backing::Dry, vec![0], false);
@@ -258,7 +258,7 @@ impl Budget<'_> {
     /// ```
     /// use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger};
     ///
-    /// let cap = |bytes| Cap { written: Some(bytes), used: bytes };
+    /// let cap = |bytes| Cap { written: Some(bytes), used: bytes, reading: None };
     /// let plan = |device: u64| {
     ///     let caps = Caps { device: vec![cap(device)], host: cap(1 << 30) };
     ///     let ledger = Ledger::new(caps, Backing::Dry, vec![0], false);

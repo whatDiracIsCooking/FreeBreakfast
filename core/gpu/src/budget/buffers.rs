@@ -365,7 +365,7 @@ impl<T: Plain> HeapSlab<T> {
     /// ```
     /// use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger};
     ///
-    /// let cap = Cap { written: Some(1 << 30), used: 1 << 30 };
+    /// let cap = Cap { written: Some(1 << 30), used: 1 << 30, reading: None };
     /// let caps = Caps { device: vec![cap], host: cap };
     /// let ledger = Ledger::new(caps, Backing::Host, vec![0], false);
     /// let mut slab = ledger.budget("a").heap::<f64>(1 << 20);

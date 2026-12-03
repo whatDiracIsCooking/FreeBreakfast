@@ -21,6 +21,7 @@ fn cap(used: u64) -> Cap {
     Cap {
         written: Some(used),
         used,
+        reading: None,
     }
 }
 
@@ -388,6 +389,7 @@ fn a_dry_budget_counts_and_allocates_nothing() {
             device: vec![Cap {
                 written: None,
                 used: ROOMY,
+                reading: None,
             }],
             host: cap(ROOMY),
         },

@@ -282,7 +282,7 @@ impl Ledger {
     /// static RECORD: fb_core_gpu::budget::AllocationRecord = fb_core_gpu::budget::AllocationRecord;
     ///
     /// let ledger = || {
-    ///     let cap = Cap { written: Some(1 << 30), used: 1 << 30 };
+    ///     let cap = Cap { written: Some(1 << 30), used: 1 << 30, reading: None };
     ///     Ledger::new(Caps { device: vec![cap], host: cap }, Backing::Host, vec![0], false)
     /// };
     /// let (first, second) = (ledger(), ledger());
