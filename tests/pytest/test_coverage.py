@@ -341,17 +341,23 @@ def test_the_nightly_records_its_run_and_skips_it_after_a_failed_cargo_half(
         "PRIMARY_ROOT": str(tmp_path),
         "METRICS_WORKTREE": "m",
     }
+    floors = tmp_path / "floor.toml"
+    floors.write_text("[total]\nfloor = 75.0\n[crates]\nfb-core = { floor = 75.0 }\n")
+    monkeypatch.setattr(gates, "COVERAGE_FLOOR", floors)
     log = tmp_path / "n.log"
     assert gates.nightly_coverage("nightly", cfg, "default", "8", log, 1) == (
         0,
         "  coverage=none",
+        [],
     )
     assert not calls
-    rc, field = gates.nightly_coverage("nightly", cfg, "default", "8", log, 0)
+    rc, field, under = gates.nightly_coverage("nightly", cfg, "default", "8", log, 0)
     # Every crate's tier 4.
     assert calls == [None]
-    assert rc == 0
-    assert field == f"  coverage=75.0%  coverage-metrics={'c' * 12}"
+    assert rc == 0 and under == []
+    assert field == (
+        f"  coverage=75.0%  coverage-floor=pass  coverage-metrics={'c' * 12}"
+    )
     (record,) = recorder.records
     assert list(record) == list(metrics.COVERAGE_FIELDS)
     assert record["lines"] == {"count": 4, "covered": 3}

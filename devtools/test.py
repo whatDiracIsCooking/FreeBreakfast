@@ -68,8 +68,9 @@ nightly: what the timer runs (docs/testing.md "The nightly"). Fetch origin,
   as `pr --only cargo --all` runs it but with the slow cases (no
   FREE_BREAKFAST_FAST_TESTS; tier 4 under the card lock), and a `nightly`
   record appended to `metrics`; then the coverage run (below), its table
-  appended to `metrics` as coverage/YYYY-MM.jsonl. CUDA (--preset default)
-  by design.
+  held to devtools/coverage_floor.toml's floors (a number under its floor
+  fails the night) and appended to `metrics` as coverage/YYYY-MM.jsonl.
+  CUDA (--preset default) by design.
   Each cargo test binary runs under devtools/case_runner.py, which times
   each case (libtest's --report-time) and measures each process's peak
   RSS; each card's memory is sampled while tier 4's tests run. The record
@@ -106,12 +107,15 @@ coverage: line coverage (docs/testing.md "Coverage"). `cargo llvm-cov` over
   runs' profiles merged into one LCOV report, the files
   devtools/coverage_exclude.toml lists (each with its reason) left out.
   Prints the per-crate table and every case that did not run, with its
-  reason. Logged to <report>/coverage-<stamp>-<rev>-<preset>.log, the report
-  in <log>.coverage/. Records nothing; the nightly's run is the series.
+  reason, then the table against devtools/coverage_floor.toml (a crate or
+  the total under its floor fails the run; a floor the run would raise is
+  printed). Logged to <report>/coverage-<stamp>-<rev>-<preset>.log, the
+  report in <log>.coverage/. Records nothing; the nightly's run is the
+  series.
   Exit 2 when it cannot run (no cargo-llvm-cov, no cmake).
     --preset NAME  the card tier 4 runs on (default: default, the CUDA card)
     --crate NAME   tier 4 over this crate alone (repeatable; by hand, a
-                   partial measure)
+                   partial measure, held to no floor)
 
 slow-cases: the slow-case check (docs/testing.md "Slow cases") over this
   host's latest nightly record on `metrics`: every gate-set cargo case (one
@@ -1896,7 +1900,8 @@ def nightly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         " times, peak RSS), the cards' memory sampled while tier 4's tests run",
         "3. coverage: cargo llvm-cov over tiers 1 to 3 and every crate's tier 4"
         f" under the {backend} card lock, fast cases, merged; the per-crate"
-        " table appended to metrics (coverage/YYYY-MM.jsonl)",
+        " table held to devtools/coverage_floor.toml and appended to metrics"
+        " (coverage/YYYY-MM.jsonl)",
         "4. the metrics record (with the case times and the peaks), the"
         " slow-case check's list, the night's issue",
     ]
@@ -1939,10 +1944,11 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         failed.append(f"pytest (rc={prc})")
     if cargo.rc:
         failed.append(f"cargo half (rc={cargo.rc})")
-    cov_rc, cov_field = nightly_coverage(tag, cfg, preset, jobs, log, cargo.rc)
+    cov_rc, cov_field, under = nightly_coverage(tag, cfg, preset, jobs, log, cargo.rc)
     rc = rc or cov_rc
     if cov_rc:
         failed.append(f"coverage (rc={cov_rc})")
+    failed += [f"coverage floor: {u}" for u in under]
 
     # 2. The record, pass or fail.
     verdict = "PASS" if rc == 0 else f"FAIL(rc={rc})"
@@ -2094,20 +2100,25 @@ def cmd_slow_cases(args: argparse.Namespace, cfg: dict[str, str]) -> int:
 
 def nightly_coverage(
     tag: str, cfg: dict[str, str], preset: str, jobs: str, log: Path, cargo_rc: int
-) -> tuple[int, str]:
+) -> tuple[int, str, list[str]]:
     """The night's coverage run (coverage_run, every crate), once the cargo
-    half has passed, and its `coverage` record appended to `metrics`. Its
-    status (a failed run, or a record not written, fails the night) and its
-    summary-line fields: `coverage=NN.N%` and the record's
-    `coverage-metrics=` commit."""
+    half has passed, held to the committed floors (coverage_floor_report)
+    and its `coverage` record appended to `metrics`. Its status (a failed
+    run, a number under its floor, or a record not written, fails the
+    night), its summary-line fields (`coverage=NN.N%`,
+    `coverage-floor=`, and the record's `coverage-metrics=` commit), and
+    each floor failure, for the night's issue."""
     if cargo_rc:
         say(f"{tag}: coverage not run -- the cargo half failed", log=log)
-        return 0, "  coverage=none"
+        return 0, "  coverage=none", []
     started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     run = coverage_run(tag, cfg, preset, None, jobs, log)
     field = coverage_summary(run)
     if not run.crates:
-        return run.rc or 1, field
+        return run.rc or 1, field, []
+    under, floor_field = coverage_floor_report(tag, run.crates, log)
+    field += floor_field
+    rc = run.rc or (1 if under else 0)
     metrics = load_metrics()
     try:
         record = coverage_record(
@@ -2124,12 +2135,12 @@ def nightly_coverage(
         )
     except (metrics.MetricsError, NightlyError, OSError, ValueError) as e:
         say(f"{tag}: coverage: FAILED to record: {e}", err=True, log=log)
-        return run.rc or 1, field + "  coverage-metrics=FAILED"
+        return rc or 1, field + "  coverage-metrics=FAILED", under
     say(
         f"{tag}: coverage: {len(record['crates'])} crate(s) -> {where} @ {sha[:12]}",
         log=log,
     )
-    return run.rc, field + f"  coverage-metrics={sha[:12]}"
+    return rc, field + f"  coverage-metrics={sha[:12]}", under
 
 
 def nightly_issue_body(
@@ -2955,6 +2966,140 @@ def coverage_summary(run: CoverageRun) -> str:
     return f"  coverage={percent(total)}"
 
 
+# The committed floors (docs/testing.md, "Coverage"): each crate's line
+# coverage and the total's, at most one decimal, raised by the PR that
+# raises the number and lowered only with a reason on the entry.
+COVERAGE_FLOOR = REPO_ROOT / "devtools" / "coverage_floor.toml"
+
+
+def floor_entry(where: str, entry: object) -> dict:
+    """One floor entry, checked: a `floor` from 0 to 100 with at most one
+    decimal, and an optional non-empty `reason`. Raises ValueError."""
+    if not isinstance(entry, dict) or not set(entry) <= {"floor", "reason"}:
+        raise ValueError(f"{where}: {entry!r} is not a floor and its reason")
+    floor = entry.get("floor")
+    if (
+        isinstance(floor, bool)
+        or not isinstance(floor, int | float)
+        or not 0 <= floor <= 100
+        or abs(floor * 10 - round(floor * 10)) > 1e-9
+    ):
+        raise ValueError(f"{where}: floor {floor!r} is not 0 to 100, one decimal")
+    reason = entry.get("reason")
+    if reason is not None and not (isinstance(reason, str) and reason.strip()):
+        raise ValueError(f"{where}: an empty reason")
+    return entry
+
+
+def coverage_floors(text: str, where: str = "coverage_floor.toml") -> dict:
+    """The floors file's text, read and checked: `{"total": entry,
+    "crates": {name: entry}}`, each entry a `floor` and an optional
+    `reason`. Raises ValueError on anything else."""
+    try:
+        doc = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise ValueError(f"{where}: {e}") from e
+    if set(doc) != {"total", "crates"} or not isinstance(doc["crates"], dict):
+        raise ValueError(f"{where}: a [total] and a [crates] table, and nothing else")
+    return {
+        "total": floor_entry(f"{where}: total", doc["total"]),
+        "crates": {
+            name: floor_entry(f"{where}: {name}", e)
+            for name, e in doc["crates"].items()
+        },
+    }
+
+
+def under_floor(row: dict[str, int], floor: float) -> bool:
+    """Whether a row's line coverage is under `floor`, exactly: covered /
+    count against the floor's tenths, in integers. A row with no line to
+    count is under no floor."""
+    return (
+        bool(row["count"]) and row["covered"] * 1000 < round(floor * 10) * row["count"]
+    )
+
+
+def floor_of(row: dict[str, int]) -> float:
+    """The floor a row would set: its coverage rounded down to 0.1 %."""
+    return row["covered"] * 1000 // row["count"] / 10 if row["count"] else 0.0
+
+
+def coverage_floor_check(
+    crates: dict[str, dict[str, int]], floors: dict
+) -> tuple[list[str], list[str]]:
+    """A run's table against the floors: what fails (a crate or the total
+    under its floor, a measured crate with no floor, a floor with no crate
+    measured) and, apart, each floor the run would raise (its number
+    rounded down to 0.1 % above the floor), which fails nothing."""
+    under: list[str] = []
+    raise_: list[str] = []
+    total = {k: sum(c[k] for c in crates.values()) for k in ("count", "covered")}
+    rows = [("total", total, floors["total"])]
+    for name, row in crates.items():
+        if name not in floors["crates"]:
+            under.append(f"{name} has no floor ({percent(row)} measured)")
+            continue
+        rows.append((name, row, floors["crates"][name]))
+    under += [
+        f"{name} has a floor and was not measured: no such crate"
+        for name in sorted(set(floors["crates"]) - set(crates))
+    ]
+    for name, row, entry in rows:
+        tally = f"{percent(row)} ({row['covered']}/{row['count']})"
+        if under_floor(row, entry["floor"]):
+            under.append(f"{name} {tally} is under its floor {entry['floor']:.1f}%")
+        elif floor_of(row) > entry["floor"]:
+            raise_.append(
+                f"{name} {tally}: its floor {entry['floor']:.1f}% can rise to"
+                f" {floor_of(row):.1f}%"
+            )
+    return under, raise_
+
+
+def coverage_floor_report(
+    tag: str, crates: dict[str, dict[str, int]], log: Path | None
+) -> tuple[list[str], str]:
+    """A run's table held to COVERAGE_FLOOR, printed: every failure, then
+    every floor the run would raise. The failures, and the summary-line
+    field `coverage-floor=pass` or `coverage-floor=FAIL(N)`."""
+    try:
+        floors = coverage_floors(COVERAGE_FLOOR.read_text(), str(COVERAGE_FLOOR))
+    except (OSError, ValueError) as e:
+        under, raise_ = [str(e)], []
+    else:
+        under, raise_ = coverage_floor_check(crates, floors)
+    say(
+        f"{tag}: coverage floor: {len(under)} under ({COVERAGE_FLOOR.name})",
+        err=bool(under),
+        log=log,
+    )
+    for u in under:
+        say(f"{tag}:   UNDER {u}", err=True, log=log)
+    for r in raise_:
+        say(f"{tag}:   raise {r}", log=log)
+    return under, (
+        f"  coverage-floor=FAIL({len(under)})" if under else "  coverage-floor=pass"
+    )
+
+
+def floor_lowerings(old: dict, new: dict) -> list[str]:
+    """Every floor `new` (coverage_floors) lowers from `old` without a
+    reason: a lowered entry needs a `reason`, and not the one it already
+    had. An entry gone or added is no lowering (the nightly holds the
+    entries to the workspace's members)."""
+    pairs = [("total", old["total"], new["total"])] + [
+        (name, old["crates"][name], e)
+        for name, e in new["crates"].items()
+        if name in old["crates"]
+    ]
+    return [
+        f"{name}: floor {was['floor']:.1f} -> {now['floor']:.1f} with no new reason"
+        for name, was, now in pairs
+        if round(now["floor"] * 10) < round(was["floor"] * 10)
+        and (not now.get("reason") or now.get("reason") == was.get("reason"))
+    ]
+
+
 def cmd_coverage(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     """`test.py coverage` by hand: the run, logged to
     <report>/coverage-<stamp>-<rev>-<preset>.log with its report beside it,
@@ -2972,10 +3117,14 @@ def cmd_coverage(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     say(f"{tag}: {REPO_ROOT} @ {rev}  preset={preset} -> {log}")
     tree_rev_header(tag, log)
     run = coverage_run(tag, cfg, preset, args.crate, jobs, log)
-    verdict = "PASS" if run.rc == 0 else f"FAIL(rc={run.rc})"
+    rc, floor_field = run.rc, ""
+    if run.crates and not args.crate:
+        under, floor_field = coverage_floor_report(tag, run.crates, log)
+        rc = rc or (1 if under else 0)
+    verdict = "PASS" if rc == 0 else f"FAIL(rc={rc})"
     summary = (
         f"test.py coverage {verdict}  rev={rev}  preset={preset}  stamp={stamp}"
-        f"{coverage_summary(run)}  skipped={len(run.skipped)}"
+        f"{coverage_summary(run)}{floor_field}  skipped={len(run.skipped)}"
     )
     if args.crate:
         summary += f"  tier4={','.join(sorted(args.crate))}"
@@ -2984,7 +3133,7 @@ def cmd_coverage(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     say(summary, log=log)
     with (report / "summary.log").open("a") as f:
         f.write(summary + "\n")
-    return run.rc
+    return rc
 
 
 # --- arguments -------------------------------------------------------------
