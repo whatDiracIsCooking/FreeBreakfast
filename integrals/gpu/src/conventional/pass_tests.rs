@@ -4,8 +4,9 @@
 //! and three symmetric random densities whose exact J is PySCF's `get_jk`
 //! (`tests/data/conventional_reference.py`; `docs/conventional_eri.md`,
 //! "The pass"). The same pass over the slab [`ConventionalManager::build`]
-//! makes is [`product_is_pyscfs_j`], which `build_tests.rs` runs on every
-//! plan it builds.
+//! makes is [`product_is_pyscfs_j`], `J = (G + ½ X) Dp` through the
+//! built `G` and `X`, which `build_tests.rs` runs on every plan it builds
+//! holding both.
 //!
 //! Each density is packed on gpu0, passed through the slab as `J = A Dp`,
 //! unpacked and held to PySCF's J at 1e-10 of its largest element, the
@@ -32,14 +33,14 @@
 use std::ops::Range;
 use std::path::Path;
 
-use fb_core_gpu::budget::{Backing, Budget, Caps, Ledger};
+use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 
-use super::ConventionalManager;
 use super::pack::{pack, unpack};
 use super::pass::{pass, pass_layout};
 use super::pidx;
 use super::rows::{GpuRows, cut_batches, largest_block, runs_by_area, shell_rows};
+use super::{ConventionalManager, Slab};
 use crate::df_eri::GPU0;
 use crate::df_eri::GpuState;
 
@@ -121,9 +122,9 @@ fn the_pass_is_pyscfs_j(n_gpus: usize) {
                     batches: b.clone(),
                 })
                 .collect();
-            let mut state: Vec<GpuState> = (rows.iter().enumerate())
+            let (mut state, resident): (Vec<GpuState>, Vec<_>) = (rows.iter().enumerate())
                 .map(|(g, r)| gpu_state(&budget, g, r, &slab, (l.r.bytes(), l.p.bytes())))
-                .collect();
+                .unzip();
             let gpu0 = &mut *held[GPU0];
 
             // Each density packed on gpu0 into its column of x.
@@ -142,7 +143,16 @@ fn the_pass_is_pyscfs_j(n_gpus: usize) {
             let mut refs: Vec<&mut GpuResources> = held.iter_mut().map(|g| &mut **g).collect();
             let x_all = part(&x, 0, k * n_pp);
             let mut y_all = part_mut(&mut y, 0, k * n_pp);
-            pass(&mut refs, &mut state, &slab, &rows, &l, x_all, &mut y_all).unwrap();
+            pass(
+                &mut refs,
+                &mut state,
+                (&resident, &slab),
+                &rows,
+                &l,
+                x_all,
+                &mut y_all,
+            )
+            .unwrap();
 
             // Each product unpacked on gpu0 and read back.
             let gpu0 = &mut *held[GPU0];
@@ -167,9 +177,12 @@ fn the_pass_is_pyscfs_j(n_gpus: usize) {
     }
 }
 
-/// `manager`'s [`ConventionalManager::product`] of the first density,
-/// packed on gpu0, against PySCF's J at [`BAR`]: the pass over the built
-/// slab, its resident rectangles where the build left them. `devices` are
+/// `manager`'s [`ConventionalManager::product`]s of the first density,
+/// packed on gpu0, through `G` and `X`, as `J = (G + ½ X) Dp` against
+/// PySCF's J at [`BAR`]: the pass over each built slab, its resident
+/// rectangles where the build left them, the two products unpacked on
+/// gpu0 and summed on the host, each element of J two of the pass's sums,
+/// its bar the pass's. `devices` are
 /// the plan's, one GPU each; `budget` lends the vectors.
 pub(super) fn product_is_pyscfs_j(
     what: &str,
@@ -193,14 +206,20 @@ pub(super) fn product_is_pyscfs_j(
     let mut x = budget.device::<f64>(GPU0, n_pp);
     let mut y = budget.device::<f64>(GPU0, n_pp);
     pack(gpu0, n, &d, &mut w, &mut x).unwrap();
-    let mut refs: Vec<&mut GpuResources> = held.iter_mut().map(|g| &mut **g).collect();
-    let mut y_all = part_mut(&mut y, 0, n_pp);
-    (manager.product(&mut refs, part(&x, 0, n_pp), &mut y_all)).unwrap();
-    let gpu0 = &mut *held[GPU0];
-    let mut f = budget.device::<f64>(GPU0, n * n);
-    unpack(gpu0, n, &y, &mut f).unwrap();
-    let back = budget.pinned::<f64>(GPU0, n * n);
-    let got = gpu0.stream().download(back, &f).unwrap().sync().unwrap();
+    let mut got = vec![0.0; n * n];
+    for (slab, scale) in [(Slab::G, 1.0), (Slab::X, 0.5)] {
+        let mut refs: Vec<&mut GpuResources> = held.iter_mut().map(|g| &mut **g).collect();
+        let mut y_all = part_mut(&mut y, 0, n_pp);
+        (manager.product(slab, &mut refs, part(&x, 0, n_pp), &mut y_all)).unwrap();
+        let gpu0 = &mut *held[GPU0];
+        let mut f = budget.device::<f64>(GPU0, n * n);
+        unpack(gpu0, n, &y, &mut f).unwrap();
+        let back = budget.pinned::<f64>(GPU0, n * n);
+        let product = gpu0.stream().download(back, &f).unwrap().sync().unwrap();
+        for (j, p) in got.iter_mut().zip(product.iter()) {
+            *j += scale * p;
+        }
+    }
     let want = &js[..n * n];
     let largest = want.iter().fold(0f64, |m, v| m.max(v.abs()));
     let error = (got.iter().zip(want)).fold(0f64, |m, (g, w)| m.max((g - w).abs()));
@@ -211,17 +230,18 @@ pub(super) fn product_is_pyscfs_j(
     );
 }
 
-/// GPU `g`'s state for a pass of `rows`: its ERI buffer and pinned staging
-/// of `bytes`, and its resident batches' rectangles uploaded from `slab`'s
-/// packed rows, as the build will leave them (the square's unread half
-/// NaN, so a read of it shows).
+/// GPU `g`'s state for a pass of `rows`, its ERI buffer and pinned staging
+/// of `bytes`, and beside it the slab's resident rows on the GPU, its
+/// resident batches' rectangles uploaded from `slab`'s packed rows, as the
+/// build leaves them (the square's unread half NaN, so a read of it
+/// shows).
 fn gpu_state(
     budget: &Budget<'_>,
     g: usize,
     rows: &GpuRows,
     slab: &[f64],
     bytes: (usize, usize),
-) -> GpuState {
+) -> (GpuState, DeviceBuf<f64>) {
     let resident = &rows.batches[..rows.resident];
     let len: usize = resident.iter().map(|b| b.len() * b.end).sum();
     let mut host = budget.pinned::<f64>(g, len.max(1));
@@ -238,13 +258,14 @@ fn gpu_state(
     let stream = fb_core_gpu::device::Stream::new(0);
     drop(stream.upload(&mut on, host).unwrap().sync().unwrap());
     assert_eq!(on.len(), len.max(1));
-    GpuState {
+    let state = GpuState {
         buf: budget.device::<u8>(g, bytes.0),
         pinned: budget.pinned::<u8>(g, bytes.1),
-        resident: on,
+        resident: budget.device::<f64>(g, 0),
         resident32: budget.device::<f32>(g, 0),
         ring: Vec::new(),
-    }
+    };
+    (state, on)
 }
 
 /// One GPU: J for each layout, one vector and three.

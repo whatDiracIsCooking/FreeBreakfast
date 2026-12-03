@@ -7,8 +7,8 @@
 //! - [`df_eri`]: the density-fitted ERI's method code, the `EriManager`
 //!   that `fb-steps`' `eri` step outputs.
 //! - [`conventional`]: the conventional ERI's method code, the
-//!   `ConventionalManager`, its slab's build and the triangle pass over
-//!   it.
+//!   `ConventionalManager`, its slabs' build and the triangle pass over
+//!   them.
 //!
 //! Beside it, crate-private, `records`: the shell-pair records an
 //! integral family over bra records reads first (the shell and pair
