@@ -17,6 +17,22 @@
 //! - A stray table entry, or a batch one element short, is refused before
 //!   anything is enqueued, naming the kernel: the batch still holds its
 //!   fill.
+//!
+//! And `conventional_eri_pass`, the scatter passes of `G` and `X`
+//! (`docs/conventional_eri.md`, "The build"):
+//!
+//! - `pass_tasks`' staging, on the host: in hydrogen fluoride's def2-TZVP,
+//!   for each term and batch, every element of the batch's lower triangle
+//!   is written by exactly one element of one task, with the term's
+//!   integral, and nothing above the diagonal.
+//! - Hydrogen fluoride's `X` and `G` (every class through (ff|ff)), built
+//!   by their passes into the whole triangle and into three batches,
+//!   against a host gather of the A pass's whole triangle,
+//!   `X = ½ ((ml|ns) + (ms|nl))` and `G = A − ½ X`, at 1e-10 of each
+//!   slab's largest element; every lower element written, the upper half of
+//!   each diagonal square still the sentinel.
+//! - A stray role is refused before anything is enqueued, naming the
+//!   kernel.
 
 #![allow(
     clippy::disallowed_methods,
@@ -32,13 +48,17 @@ use fb_basis::BasisSet;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::Stream;
 use fb_integrals_sys::{
-    FB_CONVENTIONAL_PAIR_FIELDS, FB_CONVENTIONAL_TASK_FIELDS, PairIndex, RECORD_F64_FIELDS,
-    RECORD_I32_FIELDS, ao_offset_at, bra_at, centre_at, check_library, conventional_eri_class,
-    ket_at, mmd_records, pair_index, rank_at, rec_begin_at, row_tasks, shells_len, tables_len,
+    FB_CONVENTIONAL_PAIR_FIELDS, FB_CONVENTIONAL_ROLE_FIELDS, FB_CONVENTIONAL_TASK_FIELDS,
+    G_PASSES, PairIndex, Pass, RECORD_F64_FIELDS, RECORD_I32_FIELDS, Term, X_PASSES, ao_offset_at,
+    bra_at, centre_at, check_library, conventional_eri_class, conventional_eri_pass, ket_at,
+    mmd_records, pair_index, pass_tasks, rank_at, rec_begin_at, row_tasks, shells_len, tables_len,
 };
 
 const PAIR: usize = FB_CONVENTIONAL_PAIR_FIELDS as usize;
 const TASK: usize = FB_CONVENTIONAL_TASK_FIELDS as usize;
+const ROLE: usize = FB_CONVENTIONAL_ROLE_FIELDS as usize;
+/// The most target blocks a quartet holds for one term.
+const BLOCKS: usize = 4;
 
 fn data(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -75,6 +95,32 @@ struct Class {
     pairs: Vec<i32>,
 }
 
+/// A pair class's shell pairs, the shell of `la` first.
+type Pairs = Vec<(usize, usize)>;
+
+/// The shell pairs of `basis` by pair class, `(la, lb)` ascending, each
+/// unordered shell pair once with the shell of `la` first.
+fn by_class(basis: &BasisSet) -> Vec<((i32, i32), Pairs)> {
+    let shells = basis.shells();
+    let mut by_class: Vec<((i32, i32), Pairs)> = Vec::new();
+    for i in 0..shells.len() {
+        for j in i..shells.len() {
+            let (li, lj) = (shells[i].angular_momentum(), shells[j].angular_momentum());
+            let (l, pair) = if li > lj {
+                ((lj, li), (j, i))
+            } else {
+                ((li, lj), (i, j))
+            };
+            match by_class.iter_mut().find(|(c, _)| *c == l) {
+                Some((_, pairs)) => pairs.push(pair),
+                None => by_class.push((l, vec![pair])),
+            }
+        }
+    }
+    by_class.sort_by_key(|(l, _)| *l);
+    by_class
+}
+
 /// Every pair class of `basis`, `(la, lb)` ascending, each unordered shell
 /// pair once with the shell of `la` first, and each class's records formed
 /// by `mmd_records`.
@@ -98,23 +144,6 @@ fn classes(budget: &Budget<'_>, stream: &Stream, basis: &BasisSet) -> Vec<Class>
         }
     }
     let d_shells = device(budget, stream, &doubles);
-    type Pairs = Vec<(usize, usize)>;
-    let mut by_class: Vec<((i32, i32), Pairs)> = Vec::new();
-    for i in 0..n_shell {
-        for j in i..n_shell {
-            let (li, lj) = (shells[i].angular_momentum(), shells[j].angular_momentum());
-            let (l, pair) = if li > lj {
-                ((lj, li), (j, i))
-            } else {
-                ((li, lj), (i, j))
-            };
-            match by_class.iter_mut().find(|(c, _)| *c == l) {
-                Some((_, pairs)) => pairs.push(pair),
-                None => by_class.push((l, vec![pair])),
-            }
-        }
-    }
-    by_class.sort_by_key(|(l, _)| *l);
     let mut rank_of_l = [0i32; 8];
     let mut rank = Vec::new();
     for shell in shells {
@@ -122,7 +151,7 @@ fn classes(budget: &Budget<'_>, stream: &Stream, basis: &BasisSet) -> Vec<Class>
         rank.push(rank_of_l[l]);
         rank_of_l[l] += 1;
     }
-    by_class
+    by_class(basis)
         .into_iter()
         .map(|(l, pairs)| {
             let n_pairs = pairs.len();
@@ -397,4 +426,340 @@ fn a_stray_entry_or_a_short_batch_is_refused_before_anything_is_enqueued() {
             "{what} was written"
         );
     }
+}
+
+/// The shell pairs of `basis` as `classes` groups them, `(la, lb)`
+/// ascending, each class's pair table with its two shells' first
+/// spherical AOs (the record ranges, which the staging does not read,
+/// left 0): the host's half of `classes`.
+fn pair_tables(basis: &BasisSet) -> Vec<((i32, i32), Vec<i32>)> {
+    by_class(basis)
+        .into_iter()
+        .map(|(l, pairs)| {
+            let n = pairs.len();
+            let mut table = vec![0i32; PAIR * n];
+            for (k, &(a, b)) in pairs.iter().enumerate() {
+                table[2 * n + k] = basis.ao_offset_sphe(a as u32) as i32;
+                table[3 * n + k] = basis.ao_offset_sphe(b as u32) as i32;
+            }
+            (l, table)
+        })
+        .collect()
+}
+
+/// `pidx(m, n)` for any order.
+fn pidx(m: usize, n: usize) -> usize {
+    tri(m.max(n)) + m.min(n)
+}
+
+/// The packed pair `r` as `(m, n)`, `m >= n`.
+fn unpair(r: usize) -> (usize, usize) {
+    let m = ((8 * r + 1).isqrt() - 1) / 2;
+    (m, r - tri(m))
+}
+
+/// The integral `(p q|r t)` up to its eight-fold symmetry.
+fn label([p, q, r, t]: [usize; 4]) -> [usize; 4] {
+    let (x, y) = ((p.max(q), p.min(q)), (r.max(t), r.min(t)));
+    let (hi, lo) = (x.max(y), x.min(y));
+    [hi.0, hi.1, lo.0, lo.1]
+}
+
+/// The integral `term` gives the target `((m n), (l s))`.
+fn term_label(term: Term, [m, n, l, s]: [usize; 4]) -> [usize; 4] {
+    label(match term {
+        Term::Coulomb => [m, n, l, s],
+        Term::ExchangeL => [m, l, n, s],
+        Term::ExchangeS => [m, s, n, l],
+    })
+}
+
+/// The shell run cuts of `basis`: the whole triangle, then three runs cut at
+/// a third and two thirds of the shells, as AO bounds.
+fn batches(basis: &BasisSet) -> Vec<(usize, usize)> {
+    let n_ao = basis.nao_sphe() as usize;
+    let n_shell = basis.nshells();
+    let cuts = [
+        0,
+        basis.ao_offset_sphe(n_shell / 3) as usize,
+        basis.ao_offset_sphe(2 * n_shell / 3) as usize,
+        n_ao,
+    ];
+    let mut out = vec![(0, tri(n_ao))];
+    out.extend(cuts.windows(2).map(|w| (tri(w[0]), tri(w[1]))));
+    out
+}
+
+/// Hydrogen fluoride in def2-TZVP: an s, p, d and f on fluorine, hydrogen
+/// first.
+fn hydrogen_fluoride() -> BasisSet {
+    basis(&data("hf.xyz"), "def2-tzvp")
+}
+
+#[test]
+fn each_pass_stages_one_owner_for_every_element_of_a_batch() {
+    let hf = hydrogen_fluoride();
+    let n_ao = hf.nao_sphe() as usize;
+    let width: Vec<usize> = (0..n_ao)
+        .map(|ao| {
+            let s = (0..hf.nshells())
+                .rev()
+                .find(|&s| hf.ao_offset_sphe(s) as usize <= ao)
+                .expect("a shell");
+            2 * hf.shells()[s as usize].angular_momentum() as usize + 1
+        })
+        .collect();
+    let first: Vec<usize> = (0..n_ao)
+        .map(|ao| {
+            (0..hf.nshells())
+                .map(|s| hf.ao_offset_sphe(s) as usize)
+                .filter(|&o| o <= ao)
+                .max()
+                .expect("a shell")
+        })
+        .collect();
+    let tables = pair_tables(&hf);
+    for term in [Term::Coulomb, Term::ExchangeL, Term::ExchangeS] {
+        for (start, end) in batches(&hf) {
+            // Each element's writes and the integral each wrote.
+            let mut wrote: Vec<Vec<[usize; 4]>> = vec![Vec::new(); (end - start) * end];
+            for (i, (lx, x)) in tables.iter().enumerate() {
+                for (ly, y) in &tables[i..] {
+                    let l = (lx.0, lx.1, ly.0, ly.1);
+                    let (n_b, n_k) = (x.len() / PAIR, y.len() / PAIR);
+                    let mut out = vec![0i32; (TASK + ROLE) * BLOCKS * n_b * n_k];
+                    let n_task = pass_tasks(term, l, x, y, (start, end), &mut out);
+                    for t in 0..n_task {
+                        let (b, k) = (out[t] as usize, out[n_task + t] as usize);
+                        let role = &out[TASK * n_task + ROLE * t..][..ROLE];
+                        let off = [
+                            x[2 * n_b + b],
+                            x[3 * n_b + b],
+                            y[2 * n_k + k],
+                            y[3 * n_k + k],
+                        ]
+                        .map(|o| o as usize);
+                        let w = off.map(|o| width[o]);
+                        assert_eq!(
+                            off.map(|o| first[o]),
+                            off,
+                            "a pair's shells start their blocks"
+                        );
+                        for fa in off[0]..off[0] + w[0] {
+                            for fb in off[1]..off[1] + w[1] {
+                                for fc in off[2]..off[2] + w[2] {
+                                    for fd in off[3]..off[3] + w[3] {
+                                        let f = [fa, fb, fc, fd];
+                                        let [m, n, l, s] =
+                                            [0, 1, 2, 3].map(|r| f[role[r] as usize]);
+                                        if n > m || s > l {
+                                            continue;
+                                        }
+                                        let (pr, pc) = (pidx(m, n), pidx(l, s));
+                                        if role[4] == 1 && pc > pr {
+                                            continue;
+                                        }
+                                        let (r, c) = (pr.max(pc), pr.min(pc));
+                                        if r < start || r >= end {
+                                            continue;
+                                        }
+                                        wrote[(r - start) * end + c].push(label(f));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for r in start..end {
+                for c in 0..end {
+                    let got = &wrote[(r - start) * end + c];
+                    if c > r {
+                        assert!(got.is_empty(), "{term:?}: ({r}, {c}) above the diagonal");
+                        continue;
+                    }
+                    let ((m, n), (l, s)) = (unpair(r), unpair(c));
+                    assert_eq!(
+                        got,
+                        &vec![term_label(term, [m, n, l, s])],
+                        "{term:?}, batch [{start}, {end}): ({r}, {c}) is written once with its term"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// `passes` of the slab built into the batch `[start, end)` of a rectangle
+/// filled with the sentinel, in order on one stream, every class pair of
+/// each, and read back.
+fn slab<D: fb_core_gpu::device::DeviceSlice<i32>>(
+    budget: &Budget<'_>,
+    stream: &Stream,
+    pidx: &PairIndex<'_, D>,
+    classes: &[Class],
+    passes: &[Pass],
+    (start, end): (usize, usize),
+) -> Vec<f64> {
+    let mut eri = filled::<f64>(budget, stream, (end - start) * end);
+    let mut pending = Vec::new();
+    for &pass in passes {
+        for (i, x) in classes.iter().enumerate() {
+            for y in &classes[i..] {
+                let l = (x.l.0, x.l.1, y.l.0, y.l.1);
+                let (n_b, n_k) = (x.pairs.len() / PAIR, y.pairs.len() / PAIR);
+                let mut tasks = vec![0i32; (TASK + ROLE) * BLOCKS * n_b * n_k];
+                let n_task = pass_tasks(pass.term, l, &x.pairs, &y.pairs, (start, end), &mut tasks);
+                if n_task == 0 {
+                    continue;
+                }
+                let mut tables = x.pairs.clone();
+                tables.extend_from_slice(&y.pairs);
+                tables.extend_from_slice(&tasks[..(TASK + ROLE) * n_task]);
+                let mut t_dev = budget.device::<i32>(0, tables.len());
+                pending.push((
+                    conventional_eri_pass(
+                        pidx,
+                        pass,
+                        l,
+                        (x.n_rec, &x.records),
+                        (y.n_rec, &y.records),
+                        (n_b, n_k, n_task),
+                        pinned(budget, &tables),
+                        &mut t_dev,
+                        (start, end),
+                        &mut eri,
+                    )
+                    .expect("the launch"),
+                    t_dev,
+                ));
+            }
+        }
+    }
+    for (p, t_dev) in pending {
+        drop(p.sync().expect("the sync"));
+        drop(t_dev);
+    }
+    read(budget, stream, &eri)
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_passes_build_x_and_g_of_hydrogen_fluoride_in_one_batch_and_several() {
+    check_library().expect("the library is the bindings'");
+    let hf = hydrogen_fluoride();
+    let n_ao = hf.nao_sphe() as usize;
+    let n_pp = tri(n_ao);
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let stream = Stream::new(0);
+    let (pidx_dev, classes) = setup(&budget, &stream, &hf);
+    assert_eq!(
+        classes.iter().map(|c| c.l).max(),
+        Some((3, 3)),
+        "every class through (ff|ff)"
+    );
+    // The A pass's whole triangle, gathered on the host.
+    let whole = batch(&budget, &stream, &pidx_dev, &classes, (0, n_pp));
+    let a = |r: usize, c: usize| whole[r.max(c) * n_pp + r.min(c)];
+    let x = |r: usize, c: usize| {
+        let ((m, n), (l, s)) = (unpair(r), unpair(c));
+        0.5 * (a(pidx(m, l), pidx(n, s)) + a(pidx(m, s), pidx(n, l)))
+    };
+    let g = |r: usize, c: usize| a(r, c) - 0.5 * x(r, c);
+    let sentinel = f64::from_ne_bytes([SENTINEL; 8]).to_bits();
+    type Host<'f> = &'f dyn Fn(usize, usize) -> f64;
+    for (what, passes, host) in [
+        ("X", &X_PASSES[..], &x as Host<'_>),
+        ("G", &G_PASSES[..], &g as Host<'_>),
+    ] {
+        let max = (0..n_pp)
+            .flat_map(|r| (0..=r).map(move |c| (r, c)))
+            .fold(0.0f64, |m, (r, c)| m.max(host(r, c).abs()));
+        assert!(max > 0.5, "{what}: the reference is not empty: max {max:e}");
+        for (start, end) in batches(&hf) {
+            let rect = slab(&budget, &stream, &pidx_dev, &classes, passes, (start, end));
+            let mut worst = 0.0f64;
+            for r in start..end {
+                for c in 0..end {
+                    let got = rect[(r - start) * end + c];
+                    if c > r {
+                        assert_eq!(got.to_bits(), sentinel, "{what}: ({r}, {c}) was written");
+                        continue;
+                    }
+                    let err = (got - host(r, c)).abs();
+                    assert!(err.is_finite(), "{what}: ({r}, {c}) is {got}, unwritten");
+                    worst = worst.max(err);
+                }
+            }
+            println!(
+                "{what}, rows [{start}, {end}): largest difference {worst:e}, max |{what}| = {max:e}"
+            );
+            assert!(
+                worst <= 1e-10 * max,
+                "{what}, rows [{start}, {end}): largest difference {worst:e} over 1e-10 of {max:e}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_stray_role_is_refused_before_anything_is_enqueued() {
+    let water = basis(&water_xyz(), "cc-pvdz");
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let stream = Stream::new(0);
+    let (pidx, classes) = setup(&budget, &stream, &water);
+    let x = &classes[0];
+    let n = x.pairs.len() / PAIR;
+    let rows = (0, pidx.n_pp());
+    let mut tasks = vec![0i32; (TASK + ROLE) * BLOCKS * n * n];
+    let n_task = pass_tasks(
+        Term::ExchangeL,
+        (0, 0, 0, 0),
+        &x.pairs,
+        &x.pairs,
+        rows,
+        &mut tasks,
+    );
+    let mut tables = x.pairs.clone();
+    tables.extend_from_slice(&x.pairs);
+    tables.extend_from_slice(&tasks[..(TASK + ROLE) * n_task]);
+    let role0 = 2 * PAIR * n + TASK * n_task;
+    let mut eri = filled::<f64>(&budget, &stream, rows.1 * rows.1);
+    let mut t_dev = budget.device::<i32>(0, tables.len());
+    stream.sync().expect("the sync");
+    let mut messages = Vec::new();
+    for (at, value) in [(role0, 4), (role0 + 4, 2)] {
+        let mut stray = tables.clone();
+        stray[at] = value;
+        messages.push(refusal(|| {
+            drop(conventional_eri_pass(
+                &pidx,
+                X_PASSES[0],
+                (0, 0, 0, 0),
+                (x.n_rec, &x.records),
+                (x.n_rec, &x.records),
+                (n, n, n_task),
+                pinned(&budget, &stray),
+                &mut t_dev,
+                rows,
+                &mut eri,
+            ));
+        }));
+    }
+    for m in &messages {
+        assert!(
+            m.contains("fb_conventional_eri_pass") && m.contains("roles"),
+            "a refusal that does not name the kernel and the roles: {m}"
+        );
+    }
+    let sentinel = f64::from_ne_bytes([SENTINEL; 8]).to_bits();
+    assert!(
+        read(&budget, &stream, &eri)
+            .iter()
+            .all(|v| v.to_bits() == sentinel),
+        "eri was written"
+    );
 }

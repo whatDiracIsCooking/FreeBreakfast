@@ -1,6 +1,7 @@
-/* The conventional ERI's launch wrapper: one class of the full four-index
+/* The conventional ERI's launch wrappers: one class of the full four-index
  * (mn|ls), spherical on all four indices, into a row batch of the packed
- * lower triangle (docs/conventional_eri.md, "The packing", "The layout").
+ * lower triangle, and one class of a scatter pass of G or X into one
+ * (docs/conventional_eri.md, "The packing", "The layout", "The build").
  * No C++ bridge to fork: the C++ tree has no conventional mode, so this
  * header and conventional_launch.cu are the workspace's own, over
  * FelizJueves's eri/full_eri units (tools/emit/conventional_kernels.py).
@@ -85,6 +86,44 @@ fb_launch_status fb_conventional_eri_class(wwr_stream stream,
                                            const int32_t *ket_pairs, int32_t n_task,
                                            const int32_t *tasks, int32_t n_ao, const int32_t *pidx,
                                            int32_t row0, int32_t n_row, int32_t n_col, double *eri);
+
+/// The roles of one task of a scatter pass, task-major, FB_CONVENTIONAL_ROLE_FIELDS
+/// int32s a task, in this order: the block position (0..3: the bra pair's
+/// shell of la, its shell of lb, the ket pair's of lc, its of ld) of the
+/// target's m, n, l and s, and diag, 1 when the target's row block is its
+/// column block and 0 otherwise.
+#define FB_CONVENTIONAL_ROLE_FIELDS ((int32_t)5)
+
+/// One scatter pass of class (bra->la, bra->lb | ket->la, ket->lb) into the
+/// row batch [row0, row0 + n_row) of eri, n_row x n_col doubles, on stream:
+/// the generated sxeri<la, lb, lc, ld> (FelizJueves#772). Each task's whole
+/// shell-quartet block is evaluated, every index a real solid harmonic, and
+/// its element (a, b, c, d) goes to the target ((m n), (l s)) its roles
+/// name, at (max, min) of (pidx(m, n), pidx(l, s)), when m >= n, l >= s,
+/// on a diag task pidx(m, n) >= pidx(l, s), and its row is in the batch:
+/// scale times the integral, stored when add is 0 and added onto the
+/// batch's earlier passes otherwise. The tasks a pass's staging lists (one
+/// per target block) own every element of the batch once, so its classes
+/// need no ordering among them; the passes of a slab run in order.
+///
+/// bra, ket, bra_pairs, ket_pairs, the tasks' two index segments, pidx and
+/// the batch are fb_conventional_eri_class's; roles is
+/// FB_CONVENTIONAL_ROLE_FIELDS int32s per task, task-major. Every array is
+/// device memory.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT and FB_LAUNCH_UNSUPPORTED as
+/// fb_conventional_eri_class does, a null roles and an add other than 0 or
+/// 1 among the first, each enqueueing nothing; otherwise the launch status.
+/// Launch errors only: the kernel's own faults surface at the next
+/// synchronization.
+fb_launch_status fb_conventional_eri_pass(wwr_stream stream,
+                                          const fb_primitive_pair_class_view *bra,
+                                          const fb_primitive_pair_class_view *ket, int32_t n_bpair,
+                                          const int32_t *bra_pairs, int32_t n_kpair,
+                                          const int32_t *ket_pairs, int32_t n_task,
+                                          const int32_t *tasks, const int32_t *roles, int32_t n_ao,
+                                          const int32_t *pidx, int32_t row0, int32_t n_row,
+                                          int32_t n_col, double scale, int32_t add, double *eri);
 
 #ifdef __cplusplus
 }
