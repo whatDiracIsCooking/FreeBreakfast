@@ -1250,8 +1250,10 @@ From a record: a surviving mutant is a `missed` row; a test is redundant
 when the set of rows whose `killed_by` holds it is a subset of another
 test's; a contract is trivial when no row names it.
 
-**The first round** (#2298, at a9907081, 2026-12-03, this box, eight
-threads), six of the eight link-free crates, 1,752 mutants in 43 minutes:
+**The first round** (2026-12-03, this box, eight threads), every
+link-free crate with a mutant, 6,456 mutants: six at a9907081 (#2298),
+1,752 in 43 minutes, and `fb-stamps` and `fb-integrals-host` at afa863c5
+(#2430), 4,704 in 2 hours 37 minutes:
 
 | Crate | Mutants | Caught | Missed | Timeout | Unviable | Kill rate | Wall |
 |---|---|---|---|---|---|---|---|
@@ -1261,12 +1263,13 @@ threads), six of the eight link-free crates, 1,752 mutants in 43 minutes:
 | `fb-io` | 348 | 289 | 33 | 9 | 17 | 0.873 | 8.5 min |
 | `fb-basis` | 548 | 492 | 27 | 0 | 29 | 0.948 | 5.5 min |
 | `fb-doc-check` | 549 | 398 | 104 | 36 | 11 | 0.740 | 26 min |
+| `fb-stamps` | 1,739 | 1,615 | 77 | 0 | 47 | 0.954 | 25 min |
+| `fb-integrals-host` | 2,965 | 2,862 | 83 | 0 | 20 | 0.972 | 2 h 12 min |
 
-`fb-stamps` (1,739 mutants) and `fb-integrals-host` (2,965) were not yet
-run, and `fb-device-check` has none. At the measured 0.6 to 2.8 s a mutant
-they add an estimated one to three and a half hours, so the whole round
-fits the weekly beside memcheck; it is the weekly's first run that
-measures them. The round's per-crate wall time is on the weekly's log.
+`fb-device-check` has none. The whole round is some three hours and
+twenty minutes of eight threads, 0.6 to 2.8 s a mutant, so it fits the
+weekly beside memcheck. The round's per-crate wall time is on the
+weekly's log.
 
 
 ### Coverage
@@ -1817,8 +1820,8 @@ binary are ignored under Miri. Of the tree's own `unsafe`, the leg reaches
   module is added?
 - **The mutant bar.** What kill rate does a crate need, and is a surviving
   mutant a test to add or code to delete? Proposed from the first round
-  ("The mutant round", above; six crates, 1,622 viable mutants, 0.846
-  over all, 0.740 to 0.948 per crate, median 0.88): **a kill rate of 0.90
+  ("The mutant round", above; eight crates, 6,259 viable mutants, 0.935
+  over all, 0.740 to 0.972 per crate, median 0.91): **a kill rate of 0.90
   per crate**, reached by triage, not by a gate today. Below the bar a
   crate's rate is a ratchet: no round may record it lower than the last.
   A survivor is a test to add when a caller could see the change; an
