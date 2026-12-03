@@ -563,6 +563,48 @@ def test_no_miri_refuses_the_leg(
     assert gates.weekly_miri("weekly", "4", tmp_path / "w.log").rc == 2
 
 
+def test_a_miri_crate_with_flags_of_its_own_runs_alone_with_them_added(
+    miri: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        gates, "link_free_crates", lambda: ["fb-core", "fb-doc-check", "fb-ints"]
+    )
+    monkeypatch.setattr(
+        gates, "MIRI_OWN_FLAGS", {"fb-ints": ("-Zmiri-tree-borrows", "why")}
+    )
+    got = gates.weekly_miri("weekly", "4", tmp_path / "w.log")
+    assert got.rc == 0
+    calls = [c for c in miri.read_text().splitlines() if " miri test " in f" {c}"]
+    runs = [c for c in calls if "--list" not in c and "fb-core-gpu" not in c]
+    # The shared run without it, then its own with its flags added.
+    assert "-p fb-core " in runs[1] and "fb-ints" not in runs[1]
+    assert runs[1].endswith(f"MIRIFLAGS={gates.MIRI_FLAGS} FB_RUST_DOC_ONLY=")
+    assert "--no-fail-fast -p fb-ints --lib --bins --tests" in runs[2]
+    assert f"MIRIFLAGS={gates.MIRI_FLAGS} -Zmiri-tree-borrows " in runs[2]
+    assert "fb-ints with -Zmiri-tree-borrows: why" in capsys.readouterr().out
+    # Its doc-tests are listed as the others' are.
+    docs = [c for c in miri.read_text().splitlines() if "--doc" in c]
+    assert "-p fb-ints" in docs[0]
+
+
+def test_each_crate_the_miri_leg_runs_with_its_own_flags_says_why() -> None:
+    # A crate under its own flags is in the leg, not left out, and its
+    # reason names the upstream report it waits on; a renamed member would
+    # leave a stale entry that flags nothing.
+    members = tomllib.loads((_ROOT / "Cargo.toml").read_text())["workspace"]["members"]
+    names = {
+        tomllib.loads((_ROOT / m / "Cargo.toml").read_text())["package"]["name"]
+        for m in members
+    }
+    for crate, (flags, why) in gates.MIRI_OWN_FLAGS.items():
+        assert crate in names and crate not in gates.MIRI_LEFT_OUT, crate
+        assert flags.startswith("-Zmiri-"), flags
+        assert "https://github.com/" in why, why
+
+
 def test_each_crate_the_miri_leg_leaves_out_is_a_member_with_its_reason() -> None:
     # A crate brought into the leg leaves the table; a renamed or removed
     # member would otherwise leave a stale entry that excludes nothing.

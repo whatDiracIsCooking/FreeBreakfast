@@ -26,16 +26,28 @@ fn check(stem: &str, xyz: &str, basis_name: &str) {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): water's S in STO-3G against PySCF"
+)]
 fn water_in_sto_3g_matches_pyscf() {
     check("h2o_sto-3g", "h2o.xyz", "sto-3g");
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): water's S in cc-pVDZ against PySCF"
+)]
 fn water_in_cc_pvdz_matches_pyscf() {
     check("h2o_cc-pvdz", "h2o.xyz", "cc-pvdz");
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): CO's S in cc-pVTZ against PySCF"
+)]
 fn carbon_monoxide_in_cc_pvtz_matches_pyscf() {
     check("co_cc-pvtz", "co.xyz", "cc-pvtz");
 }
@@ -43,6 +55,10 @@ fn carbon_monoxide_in_cc_pvtz_matches_pyscf() {
 /// The triangle carries the same bits on one thread as on eight: a shell
 /// pair's block depends on nothing another task computes.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): S on one thread and on eight"
+)]
 fn the_thread_count_does_not_change_a_bit() {
     let basis = basis("co.xyz", "cc-pvtz");
     assert!(same_bits_on_one_and_eight_threads(|| overlap(&basis)));

@@ -100,6 +100,10 @@ fn max_abs(v: &[f64]) -> f64 {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): the metric's Hessian against its gradient's central difference"
+)]
 fn the_metric_hessian_is_the_gradients_central_difference() {
     let m = water();
     let at: Vec<[f64; 3]> = m
@@ -143,6 +147,10 @@ fn the_metric_hessian_is_the_gradients_central_difference() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): M1 contracted against the metric's gradient"
+)]
 fn m1_contracted_is_the_metric_gradient() {
     let m = water();
     for name in SETS {
@@ -197,6 +205,10 @@ fn m1_contracted_is_the_metric_gradient() {
 /// its own atom's pairs or its own shell's columns, and the Hessian's
 /// diagonal blocks are summed in the atoms' order.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): the metric's Hessian on one thread and on eight"
+)]
 fn the_thread_count_does_not_change_a_bit() {
     let basis = aux(SETS[0], &water());
     let n = basis.nao_sphe() as usize;

@@ -141,6 +141,10 @@ fn check(what: &str, got: &[f64], want: &[f64]) {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): S's gradient against its central difference"
+)]
 fn the_overlap_gradient_is_its_central_difference() {
     let m = water();
     let n = orbital(&m).nao_sphe() as usize;
@@ -150,6 +154,10 @@ fn the_overlap_gradient_is_its_central_difference() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): T's gradient against its central difference"
+)]
 fn the_kinetic_gradient_is_its_central_difference() {
     let m = water();
     let n = orbital(&m).nao_sphe() as usize;
@@ -159,6 +167,10 @@ fn the_kinetic_gradient_is_its_central_difference() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): V's gradient against its central difference"
+)]
 fn the_potential_gradient_is_its_central_difference() {
     let m = water();
     let n = orbital(&m).nao_sphe() as usize;
@@ -171,6 +183,10 @@ fn the_potential_gradient_is_its_central_difference() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): the metric's gradient against its central difference"
+)]
 fn the_metric_gradient_is_its_central_difference() {
     let m = water();
     let n = aux(&m).nao_sphe() as usize;
@@ -183,6 +199,10 @@ fn the_metric_gradient_is_its_central_difference() {
 /// task folds its own atom's pairs, and the tasks' sums are added in the
 /// atoms' order.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): each gradient on one thread and on eight"
+)]
 fn the_thread_count_does_not_change_a_bit() {
     let m = water();
     let (basis, aux) = (orbital(&m), aux(&m));

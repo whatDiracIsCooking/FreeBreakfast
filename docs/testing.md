@@ -1771,7 +1771,9 @@ the card lock is the gates', so the two runs take the card in turn.
    (the cases write files and read the clock and the environment; Miri's
    default noise on transcendental functions fails a case that pins a
    result exactly, which is no undefined behaviour), `PROPTEST_CASES=16`
-   and `FREE_BREAKFAST_FAST_TESTS`. First its self-check: `fb-core`'s
+   and `FREE_BREAKFAST_FAST_TESTS`; each crate `MIRI_OWN_FLAGS` names runs
+   on its own with its flags added, `fb-integrals-host` under Tree Borrows
+   (below). First its self-check: `fb-core`'s
    `tests/planted_ub.rs` reads a byte of a vector's capacity that was never
    written, built only by the `planted-ub` feature, which no gate passes;
    the leg is refused unless Miri reports it as undefined behaviour and
@@ -1888,15 +1890,38 @@ rest of each, 46, 21, 98 and 3 cases, run. The whole leg, its
 self-check, seven crates' test binaries and the listing of what it did
 not run, then took 764 s, 13 minutes, single process with nothing beside
 it (260 cases run, 89 ignored under Miri, no finding), so the week is about four hours
-and eight minutes. Two crates stay out by name (`MIRI_LEFT_OUT`), each
-case listed by every run: `fb-integrals-host`, whose 35 cases past 60 s
-are its Gaussian integrals and 12 of whose 13 library cases (about 6 s
-each) stop at crossbeam-epoch's Stacked Borrows violation under rayon,
-undefined behaviour in a dependency (#2471); and `fb-tools-stamps`, whose 11 cases each run one of its binaries as a child,
+and eight minutes. One crate stays out by name (`MIRI_LEFT_OUT`), each
+case listed by every run: `fb-tools-stamps`, whose 11 cases each run one of its binaries as a child,
 which Miri cannot spawn (`posix_spawnattr_init` is a foreign call), so
-none would run. Each of those two forbids `unsafe_code`, so all Miri
-could find there is undefined behaviour in a dependency's `unsafe`, as
-#2471 is. Within the leg, the cases that re-run their own
+none would run. It forbids `unsafe_code`, so all Miri could find there
+is undefined behaviour in a dependency's `unsafe`.
+
+**`fb-integrals-host` runs under Tree Borrows** (#2471), the one entry of
+`MIRI_OWN_FLAGS`, in a run of its own with `-Zmiri-tree-borrows
+-Zmiri-ignore-leaks` added. Every case of it that reaches rayon stops
+under Stacked Borrows in crossbeam-epoch 0.9.21, the latest release
+(2026-12-03): `<Local as IsElement<Local>>::element_of` casts a
+reference to `Local`'s first field, whose tag covers those 8 bytes, to a
+pointer to the whole `Local` and reborrows it. Its maintainers hold the
+crate compatible with Tree Borrows and not with Stacked Borrows
+([crossbeam-rs/crossbeam#545](https://github.com/crossbeam-rs/crossbeam/issues/545),
+[#993](https://github.com/crossbeam-rs/crossbeam/issues/993)), and no
+release fixes it, so the crate's cases run under the model it is written
+to: Tree Borrows still reports a use after free, an out-of-bounds or an
+uninitialised read, and an aliasing violation of its own rules. Leaks are
+ignored there alone: rayon's global pool outlives `main`, which Miri
+otherwise stops at exit. The crate forbids `unsafe_code`, so what Miri
+can find there is in a dependency. Its cases were timed one a process
+under those flags (2026-12-03, 120 s cap, eight in flight): the five
+closed-form and `l_max` cases take about 2 s each, and `cc-pVTZ`'s
+potential Hessian returns at once under `FREE_BREAKFAST_FAST_TESTS`; the
+other 43, its Gaussian integrals over every pair of momenta through i
+and over whole molecules, its gradients, Hessians and thread-count
+cases, and the Boys function against quadrature, are each past 60 s
+(past 120 s for the nine library cases; the 34 `tests/` cases timed out
+at 60 s in #2449 before reaching rayon) and ignored under Miri. Its run
+in the leg, by `weekly_miri` narrowed to it, took 17 s (6 cases run, 43
+ignored, 15 doc-tests listed, no finding). Within the leg, the cases that re-run their own
 binary are ignored under Miri. Of the tree's own `unsafe`, the leg reaches
 `fb_core::log`'s `gettid`, through the cases that install the logger
 (#2447), and not the rest:
