@@ -88,7 +88,7 @@ tags_of() {
 # which is why these are per-file rather than one list.
 build_args_of() {
   case $1 in
-    base)         echo "UBUNTU_TAG LLVM_VERSION CMAKE_VERSION CMAKE_MAJOR_MINOR NINJA_VERSION" ;;
+    base)         echo "UBUNTU_TAG LLVM_VERSION CMAKE_VERSION CMAKE_MAJOR_MINOR NINJA_VERSION RUST_VERSION RUST_NIGHTLY CARGO_LLVM_COV_VERSION CARGO_MUTANTS_VERSION" ;;
     cuda)         echo "CUDA_VERSION CUDA_ARCH CLAUDE_CODE_VERSION" ;;
     hip)          echo "ROCM_VERSION GPU_TARGETS ROCM_PRUNE CLAUDE_CODE_VERSION" ;;
     combined)     echo "ROCM_VERSION GPU_TARGETS CLAUDE_CODE_VERSION" ;;

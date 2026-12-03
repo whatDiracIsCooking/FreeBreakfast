@@ -449,6 +449,14 @@ gates for the crates a diff affects that link (above): `cargo clippy
 --all-targets -- -D warnings` over them in `target/<backend>`, the one
 gate of the workspace lints on those crates, then their tests on a card.
 
+Every gate builds with the image's pinned stable toolchain (`RUST_VERSION`).
+The same toolchain carries `cargo llvm-cov` and `cargo mutants` for the
+coverage run and the mutants round. The image also carries the pinned
+nightly toolchain, `$FB_RUST_NIGHTLY`, for the two things stable cannot do:
+`cargo +$FB_RUST_NIGHTLY miri test` and `-Zsanitizer=address`. It is never
+the default, and no gate uses it ([`docker/README.md`](docker/README.md),
+"Rust").
+
 ## Design
 
 `docs/` holds the design. [`design.md`](docs/design.md) is the questions a

@@ -224,6 +224,26 @@ directory. The tree is owned by uid 1000, so `rustup component add` and
 the writable layer: put a component you need every time in the Dockerfile.
 `devtools/doctor.sh` lists `cargo` as an optional tool.
 
+The stable toolchain also carries `llvm-tools`, with `cargo-llvm-cov` and
+`cargo-mutants` built `--locked` at `CARGO_LLVM_COV_VERSION` and
+`CARGO_MUTANTS_VERSION`. Neither needs nightly, and coverage and mutants
+should measure the compiler that builds the release.
+
+Beside it sits **the pinned nightly toolchain**, `RUST_NIGHTLY` (a dated
+`nightly-YYYY-MM-DD`, named in the container by `FB_RUST_NIGHTLY`), with
+`miri` and `rust-src`. It exists for the two things stable cannot do: Miri,
+and `-Zsanitizer=address` for the weekly ASan leg. It is never the default
+and no gate uses it: `cargo +$FB_RUST_NIGHTLY miri test`. Call it "the
+pinned nightly toolchain", never bare "nightly": `devtools/test.py nightly`
+is a test run, on stable. Move the date on purpose, to one that ships every
+component (rustup fails the build if one is missing), and check both
+consumers still run on it.
+
+Miri's sysroot is built in the image at `MIRI_SYSROOT=/opt/rust/miri-sysroot`.
+`cargo miri` would otherwise build one into `~/.cache/miri` at first use, in
+the writable layer. `devtools/doctor.sh` reports `cargo llvm-cov`,
+`cargo mutants` and Miri on the pinned nightly toolchain.
+
 ## Requirements
 
 - Docker with BuildKit support

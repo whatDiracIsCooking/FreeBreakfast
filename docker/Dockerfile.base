@@ -97,6 +97,13 @@ ARG NINJA_VERSION=1.13.1
 ARG SCCACHE_VERSION=0.18.0
 # Pinned like the C++ toolchain, so a rebuild cannot float to a new compiler.
 ARG RUST_VERSION=1.99.1
+# The pinned nightly toolchain: Miri and -Zsanitizer=address, the two things
+# stable cannot do (docker/README.md "Rust"). Never the default, never a gate's.
+# A date is moved on purpose, and only to one that ships every component below.
+ARG RUST_NIGHTLY=nightly-2026-12-01
+# The coverage and mutation tools, on the stable toolchain.
+ARG CARGO_LLVM_COV_VERSION=0.9.2
+ARG CARGO_MUTANTS_VERSION=27.1.0
 
 # ============================================================================
 # Stage 1: base-system -- OS packages every later stage shares
@@ -250,13 +257,23 @@ RUN cd /tmp && ./cmake-installer.sh --skip-license --prefix=/usr/local && rm cma
 # UV_PYTHON_INSTALL_DIR is below: a toolchain installed into the build user's
 # home is unreachable for uid 1000. The tree is chowned to 1000 so `cargo
 # install` and `rustup component add` work as the container user.
+#
+# Two toolchains, each for what only it can do. The stable one is the default
+# and the gates': it also carries llvm-tools, cargo-llvm-cov and cargo-mutants,
+# so coverage and mutants measure the compiler that builds the release. The
+# pinned nightly toolchain carries miri and rust-src, for the weekly run's Miri
+# and Rust-side ASan legs; it is reached only by `cargo +$FB_RUST_NIGHTLY`.
 FROM base-system AS rust
 
 ARG RUST_VERSION
+ARG RUST_NIGHTLY
+ARG CARGO_LLVM_COV_VERSION
+ARG CARGO_MUTANTS_VERSION
 ARG TARGETARCH
 
 ENV RUSTUP_HOME=/opt/rust/rustup \
-    CARGO_HOME=/opt/rust/cargo
+    CARGO_HOME=/opt/rust/cargo \
+    MIRI_SYSROOT=/opt/rust/miri-sysroot
 
 RUN set -e; \
     case "$TARGETARCH" in \
@@ -269,10 +286,31 @@ RUN set -e; \
     chmod +x /tmp/rustup-init; \
     /tmp/rustup-init -y --no-modify-path --profile minimal \
       --default-toolchain "${RUST_VERSION}" \
-      --component rustfmt,clippy,rust-src,rust-analyzer; \
+      --component rustfmt,clippy,rust-src,rust-analyzer,llvm-tools; \
     rm /tmp/rustup-init; \
     "${CARGO_HOME}/bin/rustc" --version | grep -q "${RUST_VERSION}"; \
-    "${CARGO_HOME}/bin/cargo" --version; \
+    "${CARGO_HOME}/bin/cargo" --version
+
+# rustup refuses a toolchain missing a named component, so a date without miri
+# fails here, at build, and not at the weekly run.
+RUN "${CARGO_HOME}/bin/rustup" toolchain install "${RUST_NIGHTLY}" \
+      --profile minimal --component miri,rust-src && \
+    "${CARGO_HOME}/bin/rustup" default | grep -q "^${RUST_VERSION}" && \
+    "${CARGO_HOME}/bin/cargo" "+${RUST_NIGHTLY}" miri --version
+
+# Miri's sysroot, built here rather than at first use: cargo-miri builds it
+# into ~/.cache/miri by default, the writable layer a rebuild wipes -- the
+# reason the toolchains live under /opt. `cargo miri setup` writes it where
+# MIRI_SYSROOT points, and every later `cargo miri` takes it from there as is.
+RUN "${CARGO_HOME}/bin/cargo" "+${RUST_NIGHTLY}" miri setup && \
+    test -d "${MIRI_SYSROOT}/lib/rustlib"
+
+# Built from source with --locked, so the versions above are the whole pin.
+RUN "${CARGO_HOME}/bin/cargo" install --locked \
+      cargo-llvm-cov --version "${CARGO_LLVM_COV_VERSION}" && \
+    "${CARGO_HOME}/bin/cargo" install --locked \
+      cargo-mutants --version "${CARGO_MUTANTS_VERSION}" && \
+    rm -rf "${CARGO_HOME}/registry" "${CARGO_HOME}/git" && \
     chown -R 1000:1000 /opt/rust
 
 # ============================================================================
@@ -289,6 +327,7 @@ FROM compilers AS base
 
 ARG CMAKE_MAJOR_MINOR
 ARG LLVM_VERSION
+ARG RUST_NIGHTLY
 
 # This label is what scopes `devtools/worktree.sh gc` to this project's build
 # images, so it cannot delete another repo's. Must match PROJECT_NAME in
@@ -371,6 +410,8 @@ ENV SCCACHE_DIR=/home/ubuntu/.sccache \
     SCCACHE_CACHE_SIZE=20G \
     RUSTUP_HOME=/opt/rust/rustup \
     CARGO_HOME=/opt/rust/cargo \
+    MIRI_SYSROOT=/opt/rust/miri-sysroot \
+    FB_RUST_NIGHTLY=${RUST_NIGHTLY} \
     PATH=/opt/venv/bin:/opt/rust/cargo/bin:/usr/local/bin:${PATH}
 
 WORKDIR /workspace
@@ -392,6 +433,8 @@ USER ubuntu
 RUN python3 -c "import json, sys; print(sys.version.split()[0], sys.executable)" && \
     pre-commit --version && \
     pytest --version && \
-    cargo --version && cargo clippy --version && rustfmt --version
+    cargo --version && cargo clippy --version && rustfmt --version && \
+    cargo llvm-cov --version && cargo mutants --version && \
+    cargo "+${FB_RUST_NIGHTLY}" miri --version
 
 CMD ["/bin/bash"]
