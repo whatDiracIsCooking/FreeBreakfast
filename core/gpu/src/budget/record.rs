@@ -20,8 +20,14 @@ pub const RECORD_THRESHOLD: usize = 1 << 20;
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 /// The bytes the record has handed out and not had back.
 static LIVE: AtomicUsize = AtomicUsize::new(0);
-/// The most `LIVE` has been since the last [`growth`] began.
-static PEAK: AtomicUsize = AtomicUsize::new(0);
+/// The least `LIVE` has been just before an allocation, since the last
+/// [`growth`] began.
+static LOW: AtomicUsize = AtomicUsize::new(0);
+/// The largest rise of `LIVE` above `LOW` since the last [`growth`]
+/// began: an allocation's rise is measured from the least `LIVE` was
+/// before it, its own value just before it included, so it is always
+/// at least that allocation's size.
+static RISE: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
     /// Whether this thread is inside a [`AllocationRecord::watch`].
@@ -72,13 +78,21 @@ impl AllocationRecord {
         (value, (largest > RECORD_THRESHOLD).then_some(largest))
     }
 
-    /// Note an allocation of `size` bytes the system made.
-    fn note(size: usize) {
+    /// Note an allocation of `size` bytes the system made, which grew
+    /// the heap by `grown` (`size` but for a reallocation's growth).
+    fn note(size: usize, grown: usize) {
         if !INSTALLED.load(Ordering::Relaxed) {
             INSTALLED.store(true, Ordering::Relaxed);
         }
-        let live = LIVE.fetch_add(size, Ordering::Relaxed).wrapping_add(size);
-        PEAK.fetch_max(live, Ordering::Relaxed);
+        // `before` is a value `LIVE` held, the read-modify-write's own,
+        // so the low is at most it and the rise at least `grown`, whatever
+        // another thread frees meanwhile.
+        let before = LIVE.fetch_add(grown, Ordering::Relaxed);
+        let low = LOW.fetch_min(before, Ordering::Relaxed).min(before);
+        RISE.fetch_max(
+            before.wrapping_add(grown).saturating_sub(low),
+            Ordering::Relaxed,
+        );
         // `try_with`: neither cell has a destructor, so neither is ever
         // gone, but nothing here may panic.
         let _ = WATCHED.try_with(|watched| {
@@ -97,7 +111,7 @@ unsafe impl GlobalAlloc for AllocationRecord {
         // SAFETY: the caller's contract for `layout`, passed on.
         let p = unsafe { System.alloc(layout) };
         if !p.is_null() {
-            Self::note(layout.size());
+            Self::note(layout.size(), layout.size());
         }
         p
     }
@@ -106,7 +120,7 @@ unsafe impl GlobalAlloc for AllocationRecord {
         // SAFETY: the caller's contract for `layout`, passed on.
         let p = unsafe { System.alloc_zeroed(layout) };
         if !p.is_null() {
-            Self::note(layout.size());
+            Self::note(layout.size(), layout.size());
         }
         p
     }
@@ -123,26 +137,34 @@ unsafe impl GlobalAlloc for AllocationRecord {
         // `layout`, and `new_size` is the caller's to keep valid.
         let p = unsafe { System.realloc(ptr, layout, new_size) };
         if !p.is_null() {
-            LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
-            Self::note(new_size);
+            // One step each way, so the rise is the growth alone and a
+            // reallocation in place of what was there is no new peak.
+            if let Some(grown) = new_size.checked_sub(layout.size()) {
+                Self::note(new_size, grown);
+            } else {
+                LIVE.fetch_sub(layout.size() - new_size, Ordering::Relaxed);
+                Self::note(new_size, 0);
+            }
         }
         p
     }
 }
 
 /// How many [`growth`] measures are running. The first of a run of
-/// overlapping ones resets `PEAK`, under this lock, and no later one does
-/// until every one has ended, so no measure lowers the peak another is
-/// reading.
+/// overlapping ones resets `LOW` and `RISE`, under this lock, and no
+/// later one does until every one has ended, so no measure lowers the
+/// rise another is reading.
 static MEASURES: Mutex<usize> = Mutex::new(0);
 
 /// Run `f` and return its value with the peak growth of the heap the
-/// record saw during it, `None` without the record installed. Process
-/// wide: another thread's allocations and frees meanwhile, a second
-/// plan's included, count too. A measure overlapping another neither
-/// resets nor lowers the other's peak: each reads the peak since the
-/// first of the overlapping ones began, less its own start, so an
-/// allocation made during it is never missed for a concurrent execute.
+/// record saw during it, `None` without the record installed: the
+/// largest rise of the heap above the least it was before that rise,
+/// so at least the largest single allocation made during `f`, on any
+/// thread. Process wide: another thread's allocations meanwhile, a
+/// second plan's included, add to it, but its frees cannot pull an
+/// allocation's rise under that allocation. A measure overlapping
+/// another neither resets nor lowers the other's rise: each reads the
+/// largest since the first of the overlapping ones began.
 pub(crate) fn growth<R>(f: impl FnOnce() -> R) -> (R, Option<u64>) {
     /// Ends the measure, `f` returning or not.
     struct End;
@@ -151,20 +173,18 @@ pub(crate) fn growth<R>(f: impl FnOnce() -> R) -> (R, Option<u64>) {
             *MEASURES.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
         }
     }
-    let base = {
+    {
         let mut running = MEASURES.lock().unwrap_or_else(PoisonError::into_inner);
         if *running == 0 {
-            PEAK.store(LIVE.load(Ordering::Relaxed), Ordering::Relaxed);
+            LOW.store(LIVE.load(Ordering::Relaxed), Ordering::Relaxed);
+            RISE.store(0, Ordering::Relaxed);
         }
         *running += 1;
-        LIVE.load(Ordering::Relaxed)
-    };
+    }
     let end = End;
     let value = f();
-    let peak = PEAK.load(Ordering::Relaxed);
+    let rise = RISE.load(Ordering::Relaxed);
     drop(end);
-    let grown = INSTALLED
-        .load(Ordering::Relaxed)
-        .then(|| peak.saturating_sub(base) as u64);
+    let grown = INSTALLED.load(Ordering::Relaxed).then_some(rise as u64);
     (value, grown)
 }
