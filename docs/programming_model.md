@@ -986,11 +986,17 @@ a rule and names the blocks that lack one, and
 `multiple_unsafe_ops_per_block` keeps each block to one operation so the
 comment justifies exactly one thing. Miri covers what a lint cannot,
 where it can run: the weekly's Miri leg interprets the link-free crates'
-tests, so it reaches neither listed core module of `fb-core-gpu`, whose
-crate links, nor `fb_core::log`'s `atexit`, a foreign call Miri cannot
+tests and `fb-core-gpu`'s budget's host-only cases where they are, so it
+reaches the budget's `unsafe` but not `device`'s, nor `fb_core::log`'s
+`atexit`, a foreign call Miri cannot
 make, which is compiled out under Miri; it does reach the logger's
 `gettid`, through the cases that install the logger
-([`testing.md`](testing.md), "Sanitizers").
+([`testing.md`](testing.md), "Sanitizers"). The budget is not split out
+of `fb-core-gpu` into a link-free crate for Miri (decided 2026-12-03,
+#2448): `RawBuf` holds the device, pinned and host arms in one type and
+the buffers implement `device`'s slice traits, so the seam is not clean,
+and Miri never links, so it runs the budget's host-only cases in the
+crate that links.
 
 A library call reaches the crates above `core` through a safe wrapper, not
 `wwr-sys`: `fb_core_gpu::device::GpuResources`' `gemm`, `dgmm` and `syevd`,

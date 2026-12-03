@@ -181,23 +181,38 @@ pub(crate) mod live {
 /// s and 0.5 s, by a one-off touch probe. Advice only:
 /// where the kernel gives none the slab is touched a small page at a time.
 pub(crate) fn huge_pages(ptr: *mut u8, bytes: usize) {
-    #[cfg(target_os = "linux")]
+    // Miri cannot make the call, and the advice changes nothing a program
+    // can read, so under Miri there is none.
+    #[cfg(all(target_os = "linux", not(miri)))]
     {
         const HUGE: usize = 2 << 20;
         const MADV_HUGEPAGE: i32 = 14;
         unsafe extern "C" {
             fn madvise(addr: *mut c_void, len: usize, advice: i32) -> i32;
         }
-        let first = (ptr as usize).next_multiple_of(HUGE);
-        let end = (ptr as usize + bytes) / HUGE * HUGE;
-        if end > first {
+        let (first, len) = whole_pages(ptr, bytes, HUGE);
+        if len > 0 {
             // SAFETY: the range is whole pages inside the slab's allocation,
             // and the advice changes nothing a program can read.
-            unsafe { madvise(first as *mut c_void, end - first, MADV_HUGEPAGE) };
+            unsafe { madvise(first.cast(), len, MADV_HUGEPAGE) };
         }
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(all(target_os = "linux", not(miri))))]
     let _ = (ptr, bytes);
+}
+
+/// The whole pages of `page` bytes inside `bytes` at `ptr`: the first's
+/// address, derived from `ptr` so it keeps its provenance, and their length,
+/// zero where the range holds no whole page.
+#[cfg(target_os = "linux")]
+fn whole_pages(ptr: *mut u8, bytes: usize, page: usize) -> (*mut u8, usize) {
+    let first = ptr.addr().next_multiple_of(page);
+    let end = (ptr.addr() + bytes) / page * page;
+    if end > first {
+        (ptr.wrapping_add(first - ptr.addr()), end - first)
+    } else {
+        (ptr, 0)
+    }
 }
 
 /// The system's base page size in bytes: `sysconf(_SC_PAGESIZE)`, 4 KiB on
@@ -230,24 +245,12 @@ fn page_size() -> usize {
 pub(crate) unsafe fn give_back(ptr: *mut u8, bytes: usize) -> usize {
     #[cfg(target_os = "linux")]
     {
-        const MADV_DONTNEED: i32 = 4;
-        unsafe extern "C" {
-            fn madvise(addr: *mut c_void, len: usize, advice: i32) -> i32;
-        }
         // The system's base page, not 4 KiB: madvise refuses an address
         // off it, so on a 64 KiB-page kernel (aarch64, a GH200) a 4 KiB
         // rounding gave nothing back at all.
-        let page = page_size();
-        let first = (ptr as usize).next_multiple_of(page);
-        let end = (ptr as usize + bytes) / page * page;
-        if end > first {
-            // SAFETY: the range is whole pages inside the caller's
-            // allocation, which nothing else reaches; zeros are values of
-            // its type.
-            let code = unsafe { madvise(first as *mut c_void, end - first, MADV_DONTNEED) };
-            if code == 0 {
-                return end - first;
-            }
+        let (first, len) = whole_pages(ptr, bytes, page_size());
+        if len > 0 && advise_dont_need(first, len) {
+            return len;
         }
         0
     }
@@ -256,4 +259,29 @@ pub(crate) unsafe fn give_back(ptr: *mut u8, bytes: usize) -> usize {
         let _ = (ptr, bytes);
         0
     }
+}
+
+/// `madvise(MADV_DONTNEED)` over `len` bytes of whole pages at `first`,
+/// which `give_back`'s caller alone reaches and whose every bit pattern is
+/// a value: whether the system took the advice.
+#[cfg(all(target_os = "linux", not(miri)))]
+fn advise_dont_need(first: *mut u8, len: usize) -> bool {
+    const MADV_DONTNEED: i32 = 4;
+    unsafe extern "C" {
+        fn madvise(addr: *mut c_void, len: usize, advice: i32) -> i32;
+    }
+    // SAFETY: the range is whole pages inside the caller's allocation,
+    // which nothing else reaches; zeros are values of its type.
+    unsafe { madvise(first.cast(), len, MADV_DONTNEED) == 0 }
+}
+
+/// Under Miri, which cannot make the call: the zeros the advice leaves,
+/// written, so a case reads what it would on the machine and Miri checks
+/// the range is the caller's.
+#[cfg(all(target_os = "linux", miri))]
+fn advise_dont_need(first: *mut u8, len: usize) -> bool {
+    // SAFETY: the range is whole pages inside the caller's allocation,
+    // which nothing else reaches; zeros are values of its type.
+    unsafe { std::ptr::write_bytes(first, 0, len) };
+    true
 }

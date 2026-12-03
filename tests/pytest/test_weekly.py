@@ -334,10 +334,39 @@ _FAKE_MIRI_CARGO = """
 import os, sys
 args = sys.argv[1:]
 with open(os.environ["FAKE_CARGO_LOG"], "a") as f:
-    f.write(" ".join(args) + " MIRIFLAGS=" + os.environ.get("MIRIFLAGS", "") + "\\n")
+    f.write(" ".join(args) + " MIRIFLAGS=" + os.environ.get("MIRIFLAGS", "")
+            + " FB_RUST_DOC_ONLY=" + os.environ.get("FB_RUST_DOC_ONLY", "") + "\\n")
 miri = len(args) > 1 and args[0].startswith("+") and args[1] == "miri"
 if miri and "--version" in args:
     sys.exit(0 if not os.environ.get("FAKE_NO_MIRI") else 1)
+gpu = "fb-core-gpu" in args
+if gpu and "--list" in args:
+    if "--doc" in args:
+        print("   Doc-tests fb_core_gpu")
+        print("core/gpu/src/budget.rs - budget (line 9): test")
+    else:
+        print("     Running unittests src/lib.rs (/t/deps/fb_core_gpu-0123abcd)")
+        print("budget::tests::a: test")
+        print("budget::tests::on_a_card: test")
+        print("device::tests::d: test")
+        print("     Running tests/budget_properties.rs (/t/deps/budget_properties-0a)")
+        print("a_plan_keeps_its_counters_and_its_caps: test")
+        print("     Running tests/flow_device.rs (/t/deps/flow_device-0b)")
+        print("fans_out: test")
+    sys.exit(0)
+if gpu:
+    if "--lib" in args:
+        print("     Running unittests src/lib.rs (/t/deps/fb_core_gpu-0123abcd)")
+        # Miri's warning between a case's name and its outcome.
+        print("test budget::tests::a ... warning: files in `/proc` can bypass")
+        print("ok")
+        print("test budget::tests::on_a_card ... ignored, tier 4: needs a GPU")
+        print("test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured")
+    else:
+        print("     Running tests/budget_properties.rs (/t/deps/budget_properties-0a)")
+        print("test a_plan_keeps_its_counters_and_its_caps ... ok")
+        print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured")
+    sys.exit(0)
 if "--list" in args:
     if "--doc" in args:
         print("   Doc-tests fb_core")
@@ -432,25 +461,69 @@ def test_the_miri_leg_runs_the_link_free_binaries_after_the_self_check(
     miri: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     got = gates.weekly_miri("weekly", "4", tmp_path / "w.log")
-    assert got.rc == 0 and got.findings == [] and got.counts == [1, 0, 1]
+    assert got.rc == 0 and got.findings == [] and got.counts == [3, 0, 2]
     calls = [c for c in miri.read_text().splitlines() if " miri test " in f" {c}"]
+    runs = [c for c in calls if "--list" not in c]
     # The planted case first, then the crates Miri runs, each interpreted.
-    assert "--features planted-ub --test planted_ub" in calls[0]
-    assert calls[1].startswith("+nightly-2000-01-01 miri test --locked -j 4")
-    assert "-p fb-core" in calls[1] and "fb-doc-check" not in calls[1]
-    assert "--lib --bins --tests" in calls[1]
-    assert f"MIRIFLAGS={gates.MIRI_FLAGS}" in calls[1]
-    assert len(calls) == 2
+    assert "--features planted-ub --test planted_ub" in runs[0]
+    assert runs[1].startswith("+nightly-2000-01-01 miri test --locked -j 4")
+    assert "-p fb-core " in runs[1] and "fb-doc-check" not in runs[1]
+    assert "--lib --bins --tests" in runs[1]
+    assert f"MIRIFLAGS={gates.MIRI_FLAGS}" in runs[1]
+    assert runs[1].endswith("FB_RUST_DOC_ONLY=")
+    assert len(runs) == 2 + sum(len(s) for s in gates.MIRI_LINKED.values())
     out = capsys.readouterr().out
     assert "self-check: the planted read failed the run" in out
     # Every case Miri did not run, with its reason.
-    assert "miri did not run 3 case(s):" in out
+    assert "miri did not run 7 case(s):" in out
     assert (
         "not run fb_core unittests src/lib.rs: log::tests::spawns"
         " -- miri: re-runs its own binary" in out
     )
     assert "not run doc-tests fb_core: core/host/src/lib.rs - pack (line 3)" in out
     assert "not run rules tests/rules.rs: rules_hold -- too slow" in out
+
+
+def test_the_miri_leg_runs_the_budgets_host_only_cases_linking_nothing(
+    miri: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    got = gates.weekly_miri("weekly", "4", tmp_path / "w.log")
+    assert got.rc == 0
+    calls = miri.read_text().splitlines()
+    gpu = [c for c in calls if "-p fb-core-gpu" in c]
+    # Its budget's unit cases and its property file, then its listings,
+    # each built linking nothing.
+    assert "miri test --locked -j 4 -p fb-core-gpu --lib -- budget::" in gpu[0]
+    assert "-p fb-core-gpu --test budget_properties" in gpu[1]
+    assert all(c.endswith("FB_RUST_DOC_ONLY=1") for c in gpu), gpu
+    out = capsys.readouterr().out
+    why = gates.MIRI_LINKED_WHY
+    # The cases its selections did not reach, the ignored one with its own
+    # reason, and none the run reported, a warning between name and outcome
+    # included.
+    assert f"not run fb_core_gpu unittests src/lib.rs: device::tests::d -- {why}" in out
+    assert f"not run flow_device tests/flow_device.rs: fans_out -- {why}" in out
+    assert (
+        "not run fb_core_gpu unittests src/lib.rs: budget::tests::on_a_card"
+        " -- tier 4: needs a GPU" in out
+    )
+    assert "not run doc-tests fb_core_gpu: core/gpu/src/budget.rs - budget" in out
+    assert "budget::tests::a --" not in out
+    assert "a_plan_keeps_its_counters_and_its_caps --" not in out
+
+
+def test_each_crate_the_miri_leg_runs_where_it_links_is_a_member_that_links() -> None:
+    # A crate that stopped linking belongs with the link-free ones, and a
+    # renamed member would leave a stale entry the leg cannot build.
+    members = tomllib.loads((_ROOT / "Cargo.toml").read_text())["workspace"]["members"]
+    manifests = {
+        (m := tomllib.loads((_ROOT / d / "Cargo.toml").read_text()))["package"][
+            "name"
+        ]: m
+        for d in members
+    }
+    for crate in gates.MIRI_LINKED:
+        assert "wwr-sys" in manifests[crate].get("dependencies", {}), crate
 
 
 def test_undefined_behaviour_fails_the_miri_leg_and_is_named(
