@@ -28,15 +28,15 @@
 # reason. Going exempt, or from exempt to a floor, is no lowering.
 
 [total]
-floor = 96.2
+floor = 97.3
 
 [crates]
 fb-basis = { floor = 97.1 }
 fb-core = { floor = 97.5 }
-fb-core-gpu = { floor = 95.4 }
+fb-core-gpu = { floor = 95.5 }
 fb-device-check = { exempt = "its library target is empty (its checks are its tests): no line to count" }
 fb-diis = { floor = 95.0 }
-fb-doc-check = { floor = 97.5 }
+fb-doc-check = { floor = 97.7 }
 fb-integrals = { floor = 97.7 }
 fb-integrals-host = { floor = 99.4 }
 fb-integrals-sys = { floor = 98.1 }
