@@ -15,7 +15,11 @@ The record is read from what the run already wrote:
                 configured with
 
 and make_record puts them together, with the cargo cases test.py reads from
-cargo test's own output, under the documented field names; append writes it.
+cargo test's own output (each timed by libtest, under case_runner.py) and
+the run's peaks (device_memory samples each card), under the documented
+field names; append writes it. over_bar reads a record back against
+docs/testing.md's "Slow cases" list (slow_case_list), test.py slow-cases's
+check.
 The nightly (#985) is its caller. append_mutants writes a crate's kill
 matrix from the mutant round (devtools/mutants.py) to mutants/YYYY-MM.jsonl
 on the same branch, through the same worktree and lock, and
@@ -37,7 +41,8 @@ import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-SCHEMA = 1
+# 2 (#2293): cargo cases carry their time, and the run its peaks.
+SCHEMA = 2
 BRANCH = "metrics"
 # The series also holds the C++ tree's `weekly` and `manual` records; only a
 # nightly writes one now.
@@ -59,8 +64,15 @@ FIELDS = (
     "toolchain",
     "build",
     "cases",
+    "peak_rss",
+    "peak_device",
     "result",
 )
+
+# A gate-set case's share of the gate: about 1.5 s on the 3080, past which a
+# case is nightly-only unless its family's representative (docs/testing.md,
+# "What runs when").
+SLOW_BAR = 1.5
 
 # A crate's kill matrix (devtools/mutants.py), in mutants/YYYY-MM.jsonl: its
 # own schema, held to docs/testing.md's table ("The mutant round") as FIELDS
@@ -249,6 +261,53 @@ def gpu_info(backend: str) -> dict:
     return info
 
 
+def device_memory(backend: str) -> list[dict]:
+    """One sample of every card's memory: `index`, `name`, `used_mib` and
+    `total_mib`, the card's whole use, every process's. [] where the
+    vendor tool cannot say."""
+    cards = []
+    if backend == "cuda":
+        out = _run(
+            [
+                "nvidia-smi",
+                "--query-gpu=index,name,memory.used,memory.total",
+                "--format=csv,noheader,nounits",
+            ]
+        )
+        for line in (out or "").splitlines():
+            fields = [f.strip() for f in line.split(",")]
+            if len(fields) == 4 and all(f.isdigit() for f in fields[::2] + [fields[3]]):
+                index, name, used, total = fields
+                cards.append(
+                    {
+                        "index": int(index),
+                        "name": name or None,
+                        "used_mib": int(used),
+                        "total_mib": int(total),
+                    }
+                )
+        return cards
+    out = _run(["rocm-smi", "--showmeminfo", "vram", "--showproductname", "--json"])
+    try:
+        doc = json.loads(out or "")
+    except ValueError:
+        return cards
+    for key, card in sorted(doc.items()):
+        used = str(card.get("VRAM Total Used Memory (B)", ""))
+        total = str(card.get("VRAM Total Memory (B)", ""))
+        if not (re.fullmatch(r"card[0-9]+", key) and used.isdigit()):
+            continue
+        cards.append(
+            {
+                "index": int(key[4:]),
+                "name": card.get("Card Series") or card.get("Card series"),
+                "used_mib": int(used) // (1024 * 1024),
+                "total_mib": int(total) // (1024 * 1024) if total.isdigit() else None,
+            }
+        )
+    return cards
+
+
 def toolchain(build_dir: Path, backend: str) -> dict:
     """clang, CMake and nvcc (CUDA) or hipcc (HIP) versions. The compilers'
     are the build directory's own, read from its configure."""
@@ -325,10 +384,15 @@ def make_record(
     cases: list[dict],
     result: str,
     host: str | None = None,
+    peak_rss: dict | None = None,
+    peak_device: list[dict] | None = None,
 ) -> dict:
-    """One record, schema 1, with docs/testing.md's fields in its order.
+    """One record, schema 2, with docs/testing.md's fields in its order.
     `build` is null: the C++ tree's records carried its build, and no run
-    now builds one. `host` defaults to host_name()."""
+    now builds one. `host` defaults to host_name(). `peak_rss` is the
+    largest test process's `{mib, binary}`, `peak_device` each card's
+    `{index, name, peak_mib, total_mib}`; null where the run measured
+    none."""
     if kind not in KINDS:
         raise MetricsError(f"kind {kind!r} is not one of {', '.join(KINDS)}")
     if result not in ("pass", "fail"):
@@ -338,6 +402,22 @@ def make_record(
     for case in cases:
         if case.get("status") not in STATUSES:
             raise MetricsError(f"case {case.get('name')!r} has no valid status")
+    if peak_rss is not None and not (
+        list(peak_rss) == ["mib", "binary"]
+        and isinstance(peak_rss["mib"], (int, float))
+        and peak_rss["mib"] >= 0
+    ):
+        raise MetricsError(f"peak_rss {peak_rss!r} is not {{mib, binary}}")
+    if peak_device is not None and not all(
+        list(card) == ["index", "name", "peak_mib", "total_mib"]
+        and isinstance(card["index"], int)
+        and isinstance(card["peak_mib"], int)
+        for card in peak_device
+    ):
+        raise MetricsError(
+            f"peak_device {peak_device!r} is not a list of"
+            " {index, name, peak_mib, total_mib}"
+        )
     return {
         "schema": SCHEMA,
         "kind": kind,
@@ -351,8 +431,72 @@ def make_record(
         "toolchain": toolchain,
         "build": None,
         "cases": cases,
+        "peak_rss": peak_rss,
+        "peak_device": peak_device,
         "result": result,
     }
+
+
+# --- the slow-case bar --------------------------------------------------------
+
+# A case named in docs/testing.md's "Slow cases" list: a function name in
+# backticks (a crate, a path or a config key never is one).
+_CASE_NAME = re.compile(r"`([a-z_][a-z0-9_]*)`")
+
+
+def slow_case_list(testing_md: str) -> tuple[set[str], set[str]]:
+    """docs/testing.md's "Slow cases" list read as (the nightly-only cases,
+    their families' representatives), each a case's function name. An
+    item's first case name is its slow case; the case named last before
+    each `representative` in it is that family's representative."""
+    section = testing_md.split("\n## Slow cases\n", 1)[1].split("\n## ", 1)[0]
+    slow: set[str] = set()
+    representatives: set[str] = set()
+    for item in section.split("\n- ")[1:]:
+        item = item.split("\n\n", 1)[0]
+        names = [(m.start(), m.group(1)) for m in _CASE_NAME.finditer(item)]
+        if not names:
+            continue
+        slow.add(names[0][1])
+        for rep in re.finditer(r"\brepresentative\b", item):
+            before = [name for at, name in names if at < rep.start()]
+            if before:
+                representatives.add(before[-1])
+    return slow, representatives
+
+
+def over_bar(record: dict, testing_md: str, bar: float = SLOW_BAR) -> list[dict]:
+    """The record's gate-set cargo cases timed over `bar` seconds that are
+    not their family's representative, slowest first. A gate-set case is a
+    cargo case the "Slow cases" list does not name as nightly-only (the
+    gates return those at once); a case is matched to the list by its
+    function name, the libtest path's last part. A case with no time (a
+    doc-test, a skipped one, a schema-1 record's) is never over."""
+    slow, representatives = slow_case_list(testing_md)
+    out = [
+        case
+        for case in record.get("cases", [])
+        if str(case.get("binary", "")).startswith("cargo ")
+        and isinstance(case.get("seconds"), (int, float))
+        and case["seconds"] > bar
+        and case["name"].rsplit("::", 1)[-1] not in slow | representatives
+    ]
+    return sorted(out, key=lambda c: -c["seconds"])
+
+
+def latest_record(worktree: Path, host: str | None = None) -> dict | None:
+    """The newest `nightly` record in runs/ of the `metrics` worktree, of
+    `host` when given (only one host's records are a timing series); None
+    when there is none."""
+    for path in sorted((Path(worktree) / "runs").glob("*.jsonl"), reverse=True):
+        for line in reversed(path.read_text().splitlines()):
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if record.get("kind") == "nightly" and host in (None, record.get("host")):
+                return record
+    return None
 
 
 # --- the metrics branch -----------------------------------------------------

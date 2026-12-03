@@ -94,7 +94,7 @@ def test_imports_under_isolated_python() -> None:
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.strip() == "1"
+    assert proc.stdout.strip() == "2"
 
 
 # --- the documented schema ---------------------------------------------------
@@ -103,10 +103,10 @@ def test_imports_under_isolated_python() -> None:
 def _doc_fields() -> list[str]:
     """The `Field` column of docs/testing.md's record table, in order."""
     text = (_ROOT / "docs" / "testing.md").read_text()
-    table = text.split("A record, schema version 1:", 1)[1].split("\n\n", 2)[1]
+    table = text.split("A record, schema version 2", 1)[1].split("\n\n", 2)[1]
     fields = []
     for row in table.splitlines()[2:]:
-        fields += re.findall(r"`([a-z]+)`", row.split("|")[1])
+        fields += re.findall(r"`([a-z_]+)`", row.split("|")[1])
     return fields
 
 
@@ -175,6 +175,53 @@ def test_gpu_info_reads_rocm_smi(monkeypatch: pytest.MonkeyPatch) -> None:
     }
 
 
+def test_device_memory_reads_nvidia_smi(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        metrics,
+        "_run",
+        lambda cmd: (
+            "0, NVIDIA GeForce RTX 3080, 648, 10240\n1, NVIDIA RTX A6000, 3, 49140\n"
+        ),
+    )
+    assert metrics.device_memory("cuda") == [
+        {
+            "index": 0,
+            "name": "NVIDIA GeForce RTX 3080",
+            "used_mib": 648,
+            "total_mib": 10240,
+        },
+        {"index": 1, "name": "NVIDIA RTX A6000", "used_mib": 3, "total_mib": 49140},
+    ]
+
+
+def test_device_memory_reads_rocm_smi(monkeypatch: pytest.MonkeyPatch) -> None:
+    doc = {
+        "card0": {
+            "VRAM Total Memory (B)": "17095983104",
+            "VRAM Total Used Memory (B)": str(57 * 1024**2),
+            "Card Series": "AMD Radeon RX 9060 XT",
+        },
+        "system": {"Driver version": "6.12.12"},
+    }
+    monkeypatch.setattr(metrics, "_run", lambda cmd: json.dumps(doc))
+    assert metrics.device_memory("hip") == [
+        {
+            "index": 0,
+            "name": "AMD Radeon RX 9060 XT",
+            "used_mib": 57,
+            "total_mib": 16304,
+        }
+    ]
+
+
+def test_device_memory_without_a_tool_is_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(metrics, "_run", lambda cmd: None)
+    assert metrics.device_memory("cuda") == []
+    assert metrics.device_memory("hip") == []
+
+
 def test_gpu_info_without_a_tool_is_null(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(metrics, "_run", lambda cmd: None)
     for backend in ("cuda", "hip"):
@@ -208,6 +255,15 @@ def _fixture_record() -> dict:
         cases=gates.run_cases(metrics, results),
         result="fail",
         host="box",
+        peak_rss={"mib": 2417.3, "binary": "hessian_device"},
+        peak_device=[
+            {
+                "index": 0,
+                "name": "NVIDIA GeForce RTX 3080",
+                "peak_mib": 8822,
+                "total_mib": 10240,
+            }
+        ],
     )
 
 
@@ -236,6 +292,17 @@ def test_run_cases_of_an_empty_directory(tmp_path: Path) -> None:
         ({"result": "ok"}, "result"),
         ({"commit": "0123abc"}, "full SHA"),
         ({"cases": [{"name": "X.Y", "status": "flaky"}]}, "status"),
+        ({"peak_rss": {"mib": -1, "binary": "x"}}, "peak_rss"),
+        ({"peak_rss": {"kib": 1}}, "peak_rss"),
+        ({"peak_device": [{"index": 0, "peak_mib": 1}]}, "peak_device"),
+        (
+            {
+                "peak_device": [
+                    {"index": 0, "name": None, "peak_mib": 1.5, "total_mib": 2}
+                ]
+            },
+            "peak_device",
+        ),
     ],
 )
 def test_make_record_refuses(change: dict, why: str) -> None:
@@ -254,6 +321,89 @@ def test_make_record_refuses(change: dict, why: str) -> None:
     kw.update(change)
     with pytest.raises(metrics.MetricsError, match=why):
         metrics.make_record(**kw)
+
+
+# --- the slow-case bar (#2293) --------------------------------------------------
+
+_SLOW_DOC = """# T
+
+## Slow cases
+
+A paragraph naming `not_a_list_item`.
+
+- `fb-x`' `slow_one` (`tests/a.rs`), a case;
+  `fast_one` is its fast representative.
+- `fb_y::m`'s `slow_two`, another; `fast_two`, whose panels are
+  transposed, is its family's representative.
+
+libtest has no skipped state, `nor_this`.
+
+## Next
+
+- `not_this_either`
+"""
+
+
+def _case(name: str, seconds: float | None, binary: str = "cargo fb-x src/lib.rs"):
+    return {"name": name, "binary": binary, "status": "pass", "seconds": seconds}
+
+
+def test_slow_case_list_reads_each_items_case_and_representative() -> None:
+    assert metrics.slow_case_list(_SLOW_DOC) == (
+        {"slow_one", "slow_two"},
+        {"fast_one", "fast_two"},
+    )
+
+
+def test_the_documented_list_marks_trsms_family() -> None:
+    """docs/testing.md's own list, read: an item's case is nightly-only, the
+    one before "representative" is its family's, and none is both."""
+    slow, reps = metrics.slow_case_list((_ROOT / "docs" / "testing.md").read_text())
+    assert "trsm_matches_a_host_solve" in slow
+    assert "cholesky_matches_a_host_factor" in reps
+    assert len(slow) >= 10 and len(reps) >= 9
+    assert not slow & reps
+
+
+def test_over_bar_names_each_gate_set_case_over_the_bar_but_representatives() -> None:
+    record = {
+        "cases": [
+            _case("fb-x src/lib.rs::tests::quick", 0.2),
+            _case("fb-x src/lib.rs::tests::sluggish", 1.6),
+            _case("fb-x tests/a.rs::slowest", 9.0),
+            _case("fb-x tests/a.rs::slow_one", 40.0),  # nightly-only
+            _case("fb-x tests/a.rs::fast_one", 3.0),  # its representative
+            _case("fb-x tests/a.rs::at_the_bar", 1.5),
+            _case("fb-x tests/a.rs::untimed", None),
+            _case("x.py::test_slow", 5.0, binary="pytest"),
+        ]
+    }
+    over = metrics.over_bar(record, _SLOW_DOC)
+    assert [c["name"] for c in over] == [
+        "fb-x tests/a.rs::slowest",
+        "fb-x src/lib.rs::tests::sluggish",
+    ]
+    assert metrics.over_bar(record, _SLOW_DOC, bar=5.0)[0]["seconds"] == 9.0
+    assert metrics.over_bar({"cases": []}, _SLOW_DOC) == []
+
+
+def test_latest_record_is_the_hosts_newest_nightly(tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    lines = {
+        "2026-11.jsonl": [{"kind": "nightly", "host": "box", "n": 1}],
+        "2026-12.jsonl": [
+            {"kind": "nightly", "host": "box", "n": 2},
+            {"kind": "manual", "host": "box", "n": 3},
+            {"kind": "nightly", "host": "vm", "n": 4},
+        ],
+    }
+    for name, records in lines.items():
+        (runs / name).write_text("".join(json.dumps(r) + "\n" for r in records))
+    assert metrics.latest_record(tmp_path, "box")["n"] == 2
+    assert metrics.latest_record(tmp_path)["n"] == 4
+    assert metrics.latest_record(tmp_path, "other") is None
+    assert metrics.latest_record(tmp_path / "none", "box") is None
 
 
 # --- the metrics branch -------------------------------------------------------

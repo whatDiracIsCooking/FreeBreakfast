@@ -10,6 +10,7 @@
                         [--issue-title TITLE] [--dry-run]
   devtools/test.py coverage [--preset NAME] [--crate NAME]... [-j N]
                         [--report DIR]
+  devtools/test.py slow-cases [--bar SECONDS]
   devtools/test.py cargo-lint
 
 The gates test the Rust workspace and the Python tooling. The C++ tree is no longer
@@ -69,6 +70,11 @@ nightly: what the timer runs (docs/testing.md "The nightly"). Fetch origin,
   record appended to `metrics`; then the coverage run (below), its table
   appended to `metrics` as coverage/YYYY-MM.jsonl. CUDA (--preset default)
   by design.
+  Each cargo test binary runs under devtools/case_runner.py, which times
+  each case (libtest's --report-time) and measures each process's peak
+  RSS; each card's memory is sampled while tier 4's tests run. The record
+  carries the case times, the peak RSS and each card's peak, and the log
+  the slow-case check's list (slow-cases, below).
   Logged to <report>/nightly-<stamp>-<rev>-<preset>.log under the primary
   checkout. A failed night of origin/main opens a GitHub issue labelled
   `nightly`, or comments on the open one with its title; a green one after
@@ -107,6 +113,12 @@ coverage: line coverage (docs/testing.md "Coverage"). `cargo llvm-cov` over
     --crate NAME   tier 4 over this crate alone (repeatable; by hand, a
                    partial measure)
 
+slow-cases: the slow-case check (docs/testing.md "Slow cases") over this
+  host's latest nightly record on `metrics`: every gate-set cargo case (one
+  the "Slow cases" list does not name as nightly-only) timed over the bar,
+  1.5 s, that the list does not name as its family's representative. Exit
+  1 when it names any, 2 when no record carries case times.
+
 cargo-lint: what the commit hook runs for a commit touching the workspace,
   and CI's lint job: `cargo fmt --check`, and `cargo clippy --all-targets
   -D warnings` over the link-free members. Reads no config.sh.
@@ -135,8 +147,10 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import tomllib
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import NamedTuple
 
@@ -619,6 +633,7 @@ def cargo_half(
     fast: bool = True,
     counts: list[int] | None = None,
     cases: list[dict] | None = None,
+    peaks: Peaks | None = None,
 ) -> int:
     """The cargo half of the gates, tiers 1 to 3 (docs/testing.md, "What
     runs when"): `cargo test` over link_free_crates, in debug so every
@@ -631,7 +646,9 @@ def cargo_half(
     return at once (docs/testing.md, "Slow cases"); the nightly clears
     it. With `counts`, the [passed, failed, ignored] totals are added to it;
     with `cases`, the cargo test passes CARGO_RECORD_FLAG and every case it
-    ran is appended to it (cargo_cases), for the nightly's record."""
+    ran is appended to it (cargo_cases), for the nightly's record; with
+    `peaks`, the cargo test runs each binary under its runner
+    (case_runner.py), which times each case and measures each process."""
     if shutil.which("cargo") is None:
         say(f"{tag}: cargo not found -- the Rust toolchain lives in the container")
         say(f"{tag}: skipping the cargo half")
@@ -652,7 +669,8 @@ def cargo_half(
             + [a for c in tested for a in ("-p", c)],
             # The slow cases return at once (docs/testing.md, "Slow
             # cases").
-            {"FREE_BREAKFAST_FAST_TESTS": "1"} if fast else {},
+            ({"FREE_BREAKFAST_FAST_TESTS": "1"} if fast else {})
+            | (peaks.runner() if peaks else {}),
         ),
         (
             "cargo doc",
@@ -717,8 +735,11 @@ TIER5_REASON = "tier 5: needs two GPUs"
 # One case of libtest's --list output.
 TEST_LISTED = re.compile(r"^(.+): test$")
 TEST_IGNORED = re.compile(r"^test (.+?) \.\.\. ignored(?:, (.*))?$")
-# One case's outcome in libtest's human output.
-TEST_OUTCOME = re.compile(r"^test (.+?) \.\.\. (ok|FAILED|ignored)(?:, .*)?$")
+# One case's outcome in libtest's human output, with its time when libtest
+# was asked for it (--report-time, which case_runner.py passes).
+TEST_OUTCOME = re.compile(
+    r"^test (.+?) \.\.\. (ok|FAILED|ignored)(?:, .*?)?(?: <([0-9.]+)s>)?$"
+)
 # What a recorded cargo test passes beside its arguments: each test
 # executable's compiler-artifact message on stdout, which names its package,
 # and the diagnostics rendered as cargo prints them anyway.
@@ -880,8 +901,9 @@ def cargo_cases(lines: list[str]) -> list[dict]:
     arguments), as a metrics record's case: `binary` the package and the
     target's source (`cargo fb-core-gpu tests/budget_device.rs`; a doc-test's
     `cargo <crate> doc-tests`), `name` that and the case, `status` from
-    libtest's outcome (an ignored case is `skip`), and `seconds` null:
-    libtest's stable output times no case. The package comes from the
+    libtest's outcome (an ignored case is `skip`), and `seconds` the time
+    libtest printed beside it (--report-time, which the nightly's runner
+    passes, case_runner.py), else null. The package comes from the
     compiler-artifact message that names the binary's executable; an
     executable no message names is `?`."""
     packages: dict[str, str] = {}
@@ -916,7 +938,7 @@ def cargo_cases(lines: list[str]) -> list[dict]:
                     "status": {"ok": "pass", "FAILED": "fail", "ignored": "skip"}[
                         m.group(2)
                     ],
-                    "seconds": None,
+                    "seconds": float(m.group(3)) if m.group(3) else None,
                 }
             )
     return cases
@@ -933,6 +955,7 @@ def cargo_tier4(
     counts: list[int] | None = None,
     cases: list[dict] | None = None,
     skips: list[str] | None = None,
+    peaks: Peaks | None = None,
 ) -> int:
     """Tier 4 of the cargo half (docs/testing.md, "What runs when"):
     every test of the affected crates (affected_crates) that link the
@@ -952,7 +975,9 @@ def cargo_tier4(
     devices; with one it is skipped by name and listed in that list.
     Skips, exit 0, where cmake is absent: the libraries cannot be built.
     `fast`, `counts` and `cases` as cargo_half's; with `skips`, every
-    case the test run reported ignored is appended to it (cargo_skips)."""
+    case the test run reported ignored is appended to it (cargo_skips);
+    with `peaks`, the test run is under its runner, as cargo_half's, and
+    the cards are sampled while it runs (tier4_tests)."""
     backend = backend_of_preset(preset, cfg)
     if why := toolchain_unavailable():
         say(f"{tag}: {why}")
@@ -1022,6 +1047,7 @@ def cargo_tier4(
         cargo_cmd("test", *jflag, *selected),
         env,
         log,
+        peaks,
     )
     lines, ignored_cases, seen = run.lines, run.ignored, run.seen
     rows, totals = cargo_counts(lines)
@@ -1075,6 +1101,94 @@ class Tier4Run(NamedTuple):
     seconds: float
 
 
+# The nightly's runner (case_runner.py): each test binary's case times and
+# peak RSS. How often Peaks samples the cards' memory while tier 4's tests
+# hold the card: a peak shorter than this can fall between two samples.
+CASE_RUNNER = REPO_ROOT / "devtools" / "case_runner.py"
+CASE_RUNNER_LOG = "FB_CASE_RUNNER_LOG"
+SAMPLE_SECONDS = 1.0
+
+
+class Peaks:
+    """The nightly's peaks, for its record (docs/testing.md, "Metrics"):
+    the largest resident set of any test process, which case_runner.py
+    (cargo's runner, `runner()`) writes one line per process for to
+    `rss_log`, and each card's largest memory use, sampled every
+    SAMPLE_SECONDS by `sampling()` (metrics.device_memory) while tier 4's
+    tests hold the card. A card's use is the card's, every process's: the
+    tests hold their card whole, and a card no run holds shows what else
+    uses it."""
+
+    def __init__(self, backend: str, rss_log: Path, metrics) -> None:
+        self.backend = backend
+        self.rss_log = rss_log
+        self.metrics = metrics
+        self.cards: dict[int, dict] = {}
+
+    def runner(self) -> dict[str, str]:
+        """The environment that runs each test binary under case_runner.py.
+        Cargo splits a runner on spaces, and quotes nothing."""
+        return {
+            runner_var(host_triple()): f"{sys.executable} {CASE_RUNNER}",
+            CASE_RUNNER_LOG: str(self.rss_log),
+        }
+
+    def sample(self) -> None:
+        for card in self.metrics.device_memory(self.backend):
+            seen = self.cards.setdefault(
+                card["index"],
+                {
+                    "index": card["index"],
+                    "name": card["name"],
+                    "peak_mib": 0,
+                    "total_mib": card["total_mib"],
+                },
+            )
+            seen["peak_mib"] = max(seen["peak_mib"], card["used_mib"])
+
+    @contextmanager
+    def sampling(self):
+        """Sample the cards from entry to exit, from a thread."""
+        stop = threading.Event()
+
+        def loop() -> None:
+            self.sample()
+            while not stop.wait(SAMPLE_SECONDS):
+                self.sample()
+
+        thread = threading.Thread(target=loop, daemon=True)
+        thread.start()
+        try:
+            yield self
+        finally:
+            stop.set()
+            thread.join()
+
+    def device(self) -> list[dict] | None:
+        """Each card's peak, by index; None when no sample read a card."""
+        return [self.cards[i] for i in sorted(self.cards)] or None
+
+    def rss(self) -> dict | None:
+        """The largest test process's `{mib, binary}`; None when the runner
+        wrote no line."""
+        best = None
+        try:
+            lines = self.rss_log.read_text().splitlines()
+        except OSError:
+            return None
+        for line in lines:
+            try:
+                row = json.loads(line)
+                kib = int(row["maxrss_kib"])
+            except (ValueError, KeyError, TypeError):
+                continue
+            if best is None or kib > best[0]:
+                best = (kib, str(row.get("binary", "?")))
+        if best is None:
+            return None
+        return {"mib": round(best[0] / 1024, 1), "binary": best[1]}
+
+
 def tier4_tests(
     tag: str,
     cfg: dict[str, str],
@@ -1083,6 +1197,7 @@ def tier4_tests(
     listing: list[str],
     env: dict[str, str],
     log: Path,
+    peaks: Peaks | None = None,
 ) -> Tier4Run:
     """Tier 4's test run, the gates' and the coverage run's: `test` (a cargo
     test command with its crates, no `--` yet) with one test thread on the
@@ -1090,7 +1205,8 @@ def tier4_tests(
     device there and tier-5 cases skipped by name when it sees one; then,
     with one, those tier-5 cases named by `listing -- --list` (a second
     build-free call), since libtest does not name what --skip filtered
-    out. Every line to `log`."""
+    out. Every line to `log`. With `peaks`, the test run is under its
+    runner, and the cards are sampled while it runs."""
     build = Path(env["FB_RUST_BUILD_DIR"])
     cmd = [*test, "--", "--test-threads=1"]
     with Card(backend, cfg):
@@ -1103,15 +1219,16 @@ def tier4_tests(
         start = time.monotonic()
         with log.open("a") as f:
             f.write(f"--- tier 4: {' '.join(cmd)} ---\n")
-            proc = subprocess.run(
-                cmd,
-                cwd=REPO_ROOT,
-                env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                check=False,
-            )
+            with peaks.sampling() if peaks else nullcontext():
+                proc = subprocess.run(
+                    cmd,
+                    cwd=REPO_ROOT,
+                    env=env | (peaks.runner() if peaks else {}),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    check=False,
+                )
             f.write(proc.stdout)
         seconds = time.monotonic() - start
     lines = proc.stdout.splitlines()
@@ -1728,14 +1845,20 @@ def cargo_summary(cargo: CargoNight, tag: str, log: Path) -> str:
 
 
 def nightly_cargo(
-    tag: str, cfg: dict[str, str], preset: str, jobs: str, log: Path
+    tag: str,
+    cfg: dict[str, str],
+    preset: str,
+    jobs: str,
+    log: Path,
+    peaks: Peaks | None = None,
 ) -> CargoNight:
     """The nightly's cargo half: `pr --only cargo --all`'s, tiers 1 to 3 and
     then every crate's tier 4 on `preset`'s card under its lock, with no
     FREE_BREAKFAST_FAST_TESTS, so the slow cases run, each cargo test
-    recorded (cargo_cases)."""
+    recorded (cargo_cases), and with `peaks` each under its runner and
+    tier 4's cards sampled (Peaks)."""
     counts, cases, skips = [0, 0, 0], [], []
-    rc = cargo_half(tag, jobs, log, fast=False, counts=counts, cases=cases)
+    rc = cargo_half(tag, jobs, log, fast=False, counts=counts, cases=cases, peaks=peaks)
     if rc == 0:
         rc = cargo_tier4(
             tag,
@@ -1748,6 +1871,7 @@ def nightly_cargo(
             counts=counts,
             cases=cases,
             skips=skips,
+            peaks=peaks,
         )
     else:
         say(f"{tag}: tier 4 not run -- tiers 1 to 3 failed", log=log)
@@ -1768,11 +1892,13 @@ def nightly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         "2. cargo half: tiers 1 to 3 (cargo test over the"
         " link-free crates, cargo doc), then tier 4 of every crate (clippy,"
         f" rustdoc, then the tests under the {backend} card lock); slow cases"
-        " included",
+        " included; each test binary under devtools/case_runner.py (case"
+        " times, peak RSS), the cards' memory sampled while tier 4's tests run",
         "3. coverage: cargo llvm-cov over tiers 1 to 3 and every crate's tier 4"
         f" under the {backend} card lock, fast cases, merged; the per-crate"
         " table appended to metrics (coverage/YYYY-MM.jsonl)",
-        "4. the metrics record, the night's issue",
+        "4. the metrics record (with the case times and the peaks), the"
+        " slow-case check's list, the night's issue",
     ]
 
 
@@ -1806,7 +1932,8 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     os.environ.pop("FREE_BREAKFAST_FAST_TESTS", None)
     results.mkdir(parents=True, exist_ok=True)
     prc = python_half(tag, cfg, log, results / "pytest.xml", select=[])
-    cargo = nightly_cargo(tag, cfg, preset, jobs, log)
+    peaks = Peaks(backend, results / "rss.jsonl", metrics)
+    cargo = nightly_cargo(tag, cfg, preset, jobs, log, peaks)
     rc = prc or cargo.rc
     if prc:
         failed.append(f"pytest (rc={prc})")
@@ -1839,6 +1966,8 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
             toolchain=tools,
             cases=run_cases(metrics, results) + cargo.cases,
             result="pass" if rc == 0 else "fail",
+            peak_rss=peaks.rss(),
+            peak_device=peaks.device(),
         )
         root = Path(cfg["PRIMARY_ROOT"] or REPO_ROOT)
         sha, where = metrics.append(record, REPO_ROOT, root / cfg["METRICS_WORKTREE"])
@@ -1849,6 +1978,8 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         )
         summary += f"  metrics={sha[:12]}"
         recorded = True
+        report_peaks(record, tag, log)
+        slow_report(record, tag, log)
     except (metrics.MetricsError, NightlyError, OSError, ValueError, SyntaxError) as e:
         say(f"{tag}: metrics: FAILED to record the run: {e}", err=True, log=log)
         summary += "  metrics=FAILED"
@@ -1887,6 +2018,78 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     with (report / "summary.log").open("a") as f:
         f.write(summary + "\n")
     return rc
+
+
+def report_peaks(record: dict, tag: str, log: Path) -> None:
+    """The record's peaks, one line: the largest test process's RSS and
+    each card's peak memory."""
+    rss = record["peak_rss"]
+    cards = record["peak_device"] or []
+    say(
+        f"{tag}: peaks: rss "
+        + (f"{rss['mib']} MiB ({rss['binary']})" if rss else "none")
+        + "; device "
+        + (
+            ", ".join(
+                f"card {c['index']} {c['peak_mib']}/{c['total_mib']} MiB" for c in cards
+            )
+            or "none"
+        ),
+        log=log,
+    )
+
+
+def slow_lines(record: dict, bar: float) -> list[str]:
+    """The slow-case check over `record` (metrics.over_bar, against this
+    checkout's docs/testing.md): one line per gate-set cargo case over
+    `bar` seconds that is not its family's representative."""
+    metrics = load_metrics()
+    text = (REPO_ROOT / "docs" / "testing.md").read_text()
+    return [
+        f"{c['seconds']:8.2f}s  {c['name']}"
+        for c in metrics.over_bar(record, text, bar)
+    ]
+
+
+def slow_report(record: dict, tag: str, log: Path) -> None:
+    """The night's slow-case check, printed: it flags, and fails nothing."""
+    lines = slow_lines(record, load_metrics().SLOW_BAR)
+    say(
+        f"{tag}: slow cases: {len(lines)} gate-set case(s) over"
+        f" {load_metrics().SLOW_BAR} s not their family's representative",
+        log=log,
+    )
+    for line in lines:
+        say(f"{tag}:   {line}", log=log)
+
+
+def cmd_slow_cases(args: argparse.Namespace, cfg: dict[str, str]) -> int:
+    """The slow-case check over this host's latest nightly record: every
+    gate-set cargo case over the bar that is not its family's
+    representative (docs/testing.md, "Slow cases"). Exit 1 when it names
+    any, 2 when no record of this host carries case times."""
+    tag = "slow-cases"
+    metrics = load_metrics()
+    root = Path(cfg["PRIMARY_ROOT"] or REPO_ROOT)
+    host = metrics.host_name(cfg["METRICS_HOST"])
+    record = metrics.latest_record(root / cfg["METRICS_WORKTREE"], host)
+    if record is None or record.get("schema", 1) < 2:
+        say(
+            f"{tag}: no nightly record of host {host!r} carries case times"
+            f" (schema 2) in {root / cfg['METRICS_WORKTREE']}",
+            err=True,
+        )
+        return 2
+    bar = args.bar if args.bar is not None else metrics.SLOW_BAR
+    lines = slow_lines(record, bar)
+    say(
+        f"{tag}: the {record['started']} night of {record['commit'][:12]}"
+        f" ({record['preset']}, {host}): {len(lines)} gate-set case(s) over"
+        f" {bar} s not their family's representative"
+    )
+    for line in lines:
+        say(f"{tag}:   {line}")
+    return 1 if lines else 0
 
 
 def nightly_coverage(
@@ -2007,11 +2210,16 @@ def host_triple() -> str:
     )
 
 
+def runner_var(triple: str) -> str:
+    """CARGO_TARGET_<TRIPLE>_RUNNER, the variable that names the runner cargo
+    runs each test binary under for `triple`."""
+    return "CARGO_TARGET_" + re.sub(r"[^A-Z0-9]", "_", triple.upper()) + "_RUNNER"
+
+
 def runner_env(tool: str, triple: str) -> dict[str, str]:
     """CARGO_TARGET_<TRIPLE>_RUNNER set to memcheck: cargo runs each test
     binary under it, as CMAKE_TEST_LAUNCHER ran each ctest one."""
-    var = "CARGO_TARGET_" + re.sub(r"[^A-Z0-9]", "_", triple.upper()) + "_RUNNER"
-    return {var: shlex.join([tool, *MEMCHECK_FLAGS])}
+    return {runner_var(triple): shlex.join([tool, *MEMCHECK_FLAGS])}
 
 
 def memcheck_errors(lines: list[str]) -> list[str]:
@@ -2793,7 +3001,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     gates = parser.add_subparsers(
         dest="gate",
         required=True,
-        metavar="{push,pr,nightly,weekly,coverage,cargo-lint}",
+        metavar="{push,pr,nightly,weekly,coverage,slow-cases,cargo-lint}",
     )
     push = gates.add_parser("push", help="what the pre-push hook runs")
     pr = gates.add_parser("pr", help="the gate before opening a PR")
@@ -2804,6 +3012,15 @@ def parse(argv: list[str]) -> argparse.Namespace:
     )
     coverage = gates.add_parser(
         "coverage", help="line coverage over tiers 1 to 4, per crate"
+    )
+    slow = gates.add_parser(
+        "slow-cases",
+        help="the latest nightly's gate-set cases over the bar, not representatives",
+    )
+    slow.add_argument(
+        "--bar",
+        type=float,
+        help="the bar, in seconds (default: metrics.py's SLOW_BAR, 1.5)",
     )
     gates.add_parser(
         "cargo-lint", help="cargo fmt --check and clippy (the commit hook's, CI's)"
@@ -2894,6 +3111,8 @@ def main(argv: list[str]) -> int:
         return cmd_nightly(args, cfg)
     if args.gate == "coverage":
         return cmd_coverage(args, cfg)
+    if args.gate == "slow-cases":
+        return cmd_slow_cases(args, cfg)
     if args.gate == "push":
         rc = cmd_push(args, cfg)
     else:

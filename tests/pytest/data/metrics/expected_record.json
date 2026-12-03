@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "kind": "nightly",
   "started": "2026-11-01T03:00:00Z",
   "finished": "2026-11-01T04:10:00Z",
@@ -48,6 +48,18 @@
       "binary": "pytest",
       "status": "fail",
       "seconds": 0.0
+    }
+  ],
+  "peak_rss": {
+    "mib": 2417.3,
+    "binary": "hessian_device"
+  },
+  "peak_device": [
+    {
+      "index": 0,
+      "name": "NVIDIA GeForce RTX 3080",
+      "peak_mib": 8822,
+      "total_mib": 10240
     }
   ],
   "result": "fail"
