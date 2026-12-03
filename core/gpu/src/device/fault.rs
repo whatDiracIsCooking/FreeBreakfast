@@ -8,9 +8,13 @@
 //! A call is named as its error names it: a runtime call by its C ABI
 //! function (`wwr_memcpy_async`, `wwr_malloc`, `wwr_event_record`), a
 //! BLAS, solver or collective call by the name its wrapper gives it
-//! (`gemm`, `syevd`, `ccl reduce`). Every status the crate's wrappers read
+//! (`gemm`, `syevd`, `ccl reduce`), a kernel launch by its wrapper's C ABI
+//! function (`fb_inverse_sqrt`). Every status the crate's wrappers read
 //! from the runtime, BLAS, the dense solver and the collectives passes
-//! through it; a kernel launch's does not.
+//! through it, and every launch's, through `launch_status`: a launch's
+//! fault is a `LaunchStatus`, a header's refusal or, through
+//! `fb-kernel-abi`'s `test-support` feature, any code
+//! (`LaunchStatus::from_code`).
 
 use std::any::Any;
 use std::sync::{Mutex, PoisonError};

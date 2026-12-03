@@ -8,7 +8,7 @@
 use std::os::unix::process::ExitStatusExt;
 
 use fb_core::error_handling::{Error, ErrorKind};
-use fb_kernel_abi::FB_LAUNCH_INVALID_ARGUMENT;
+use fb_kernel_abi::{FB_LAUNCH_INVALID_ARGUMENT, LaunchStatus};
 use wwr_sys::{wwr_blas_operation, wwr_blas_status, wwr_solver_status, wwr_status};
 
 use super::inject;
@@ -139,6 +139,38 @@ fn a_refused_launch_is_the_callers_result_and_launches_nothing() {
     assert_eq!(error.message, "fb_inverse_sqrt: refused its arguments");
     let back = held.stream().download(Pinned::from(&[0.0; 2][..]), &buf);
     assert_eq!(back.unwrap().sync().unwrap().read(), [4.0; 2]);
+}
+
+/// A launch that fails in the runtime is the caller's `Err`, a runtime
+/// error naming the runtime's status with the launch wrapper as its
+/// context, at the caller's line; a positive code the runtime does not
+/// know is one naming the code. Catches `launch_status`'s bridge from a
+/// launch's positive range to the runtime's statuses dropping the code,
+/// the wrapper or the caller's line, or taking an unknown code for a
+/// known one.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_failed_launch_is_the_callers_result_naming_the_launch_and_the_code() {
+    let gpu = GpuResources::new(0, 0);
+    let mut held = gpu.lock().unwrap();
+    let mut buf = DeviceBuf::<f64>::new(2);
+    let code = LaunchStatus::from_code(wwr_status::WWR_STATUS_NOT_READY as i32);
+    inject("fb_inverse_sqrt", code);
+    let Err(error) = held.inverse_sqrt(&mut buf, 0.0) else {
+        panic!("the injected launch succeeded");
+    };
+    names(&error, "WWR_STATUS_NOT_READY");
+    assert_eq!(error.context, ["fb_inverse_sqrt"]);
+    assert_eq!(error.to_string(), "WWR_STATUS_NOT_READY [fb_inverse_sqrt]");
+    inject("fb_inverse_sqrt", LaunchStatus::from_code(i32::MAX));
+    let Err(error) = held.inverse_sqrt(&mut buf, 0.0) else {
+        panic!("the injected launch succeeded");
+    };
+    let unknown = format!("fb_inverse_sqrt: unknown launch status {}", i32::MAX);
+    assert_eq!(
+        (error.kind, error.message),
+        (ErrorKind::GpuRuntime, unknown)
+    );
 }
 
 /// A failed solver call is the caller's `Err`, naming the call and the

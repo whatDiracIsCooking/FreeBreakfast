@@ -8,5 +8,12 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# For a dependent's tests alone, which its dev-dependency turns on
+# (fb-core-gpu's): `LaunchStatus::from_code`, a launch status of any code,
+# so the fault seam can stand a runtime error in for a launch. No build but
+# a test build has it: `tests/test_support.rs`.
+test-support = []
+
 [dependencies]
 fb-core.workspace = true

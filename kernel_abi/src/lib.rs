@@ -57,7 +57,8 @@ use fb_core::error_handling::{Error, Status};
 /// ```
 ///
 /// Nor is one made from a number outside this crate; the header's values
-/// are the only ones a caller names:
+/// are the only ones a caller names, but a test's
+/// (`LaunchStatus::from_code`, behind the `test-support` feature):
 ///
 /// ```compile_fail,E0423
 /// let status = fb_kernel_abi::LaunchStatus(0);
@@ -66,6 +67,19 @@ use fb_core::error_handling::{Error, Status};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use = "a launch wrapper reports a refusal or a launch error only here"]
 pub struct LaunchStatus(i32);
+
+#[cfg(feature = "test-support")]
+impl LaunchStatus {
+    /// The launch status `code`, as the C side would return it: a test's,
+    /// to stand a launch error (a positive `wwr_status`) or an unknown
+    /// status in for a launch through `fb_core_gpu::device::fault`
+    /// (`docs/gpu_layer.md`, "The runtime"). In a test build alone, the
+    /// `test-support` feature that only a dependent's dev-dependency turns
+    /// on; every other caller names the header's values.
+    pub const fn from_code(code: i32) -> Self {
+        Self(code)
+    }
+}
 
 // launch_status reads FB_LAUNCH_SUCCESS as 0 and the refusals as negative,
 // leaving the positive range to wwr_status: the header's values must sit
