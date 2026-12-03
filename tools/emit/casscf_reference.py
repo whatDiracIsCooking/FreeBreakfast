@@ -100,17 +100,17 @@ singly occupied orbital. It has no casscf.json counterpart, until the Scf
 step runs an integral-direct ROHF.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/casscf_reference.py [--only exact|df] [--append]
+        tools/emit/casscf_reference.py [--only exact|df] [--append] --out DIR
 
-writes cpp-final:test/gtest/data/casscf/casscf.json (the exact cases) and
-casscf_df.json (the density-fitted ones), or the one `--only` names. Re-run
-it to regenerate; the files are never hand-edited. `--append` keeps every
-case a file already has byte for byte and computes only the ones CASES adds
-(the description and provenance are the run's), since a full rerun moves
-the recorded cases by the drift below. BLAS and OpenMP are
-pinned to THREADS, so a run does not depend on the machine's core count; the
-output is still not bit-for-bit reproducible (threaded reductions), only to
-the drift the data READMEs state.
+writes DIR/casscf/casscf.json (the exact cases) and casscf_df.json (the
+density-fitted ones), or the one `--only` names. Re-run it to regenerate; the
+files are never hand-edited. `--append` keeps every case a file already has
+byte for byte and computes only the ones CASES adds (the description and
+provenance are the run's), since a full rerun moves the recorded cases by the
+drift below. BLAS and OpenMP are pinned to THREADS, so a run does not depend on
+the machine's core count; the output is still not bit-for-bit reproducible
+(threaded reductions), only to the drift the data READMEs state. DIR stands for
+cpp-final:test/gtest/data/, where the C++ tree kept it.
 """
 
 from __future__ import annotations
@@ -146,7 +146,7 @@ from scf_reference import BASES as SCF_BASES  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 # fci_step_reference.py's pattern: scf_reference's sets, and 6-31G.
 BASES = {**SCF_BASES, "6-31g": "6-31g.json"}
-OUT = ROOT / "test" / "gtest" / "data" / "casscf" / "casscf.json"
+OUT = pathlib.Path("casscf", "casscf.json")
 OUT_DF = OUT.with_name("casscf_df.json")
 
 # Formaldehyde in the yz plane, C=O along z: C=O 1.203 A, C-H 1.101 A,
@@ -717,7 +717,17 @@ def main() -> None:
         action="store_true",
         help="keep each file's cases as written; compute only the ones it lacks",
     )
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
     args = parser.parse_args()
+    global OUT, OUT_DF
+    OUT = args.out / OUT
+    OUT_DF = args.out / OUT_DF
     lib.num_threads(THREADS)
     for kind, out, build in (("exact", OUT, exact), ("df", OUT_DF, fitted)):
         if args.only not in (None, kind):

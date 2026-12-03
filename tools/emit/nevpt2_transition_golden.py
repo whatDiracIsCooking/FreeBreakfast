@@ -40,10 +40,11 @@ Every array is a '<f8' Fortran-order .npy (the layout `cpp-final:src/io/npy` rea
 are pinned to one thread, so a rerun regenerates every file byte for byte.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/nevpt2_transition_golden.py
+        tools/emit/nevpt2_transition_golden.py --out DIR --source SRC
 
-writes cpp-final:test/gtest/data/nevpt2_transition/. Re-run it to regenerate; the
-files are never hand-edited.
+writes DIR/nevpt2_transition/. Re-run it to regenerate; the files are never
+hand-edited. DIR stands for cpp-final:test/gtest/data/, where the C++ tree kept
+it, and SRC for a copy of it holding the fixtures this reads.
 """
 
 from __future__ import annotations
@@ -63,8 +64,8 @@ from pyscf import fci  # noqa: E402
 from pyscf.mrpt import nevpt2  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "test" / "gtest" / "data" / "nevpt2"
-OUT = ROOT / "test" / "gtest" / "data" / "nevpt2_transition"
+SOURCE = pathlib.Path("nevpt2")
+OUT = pathlib.Path("nevpt2_transition")
 
 # Each case: the nevpt2/ golden whose h2e it reads, the active orbitals it
 # keeps (a contiguous block), (n_alpha, n_beta), and the seed of its random
@@ -204,8 +205,24 @@ def convert(name: str, out: pathlib.Path) -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--out", type=pathlib.Path, default=OUT)
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    parser.add_argument(
+        "--source",
+        type=pathlib.Path,
+        required=True,
+        help="a copy of cpp-final:test/gtest/data/, where the C++ tree kept "
+        "the fixtures this reads",
+    )
     args = parser.parse_args()
+    args.out = args.out / OUT
+    global SOURCE
+    SOURCE = args.source / SOURCE
     total = sum(convert(name, args.out / name) for name in CASES)
     print(f"total {total} bytes")
     over = [p for p in args.out.rglob("*.npy") if p.stat().st_size > LIMIT]

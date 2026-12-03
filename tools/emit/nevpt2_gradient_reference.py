@@ -63,10 +63,10 @@ BLAS and OpenMP run on one thread and nothing run-dependent (date, host) is
 written, so a rerun on the same PySCF, block2 and numpy is byte-identical:
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/nevpt2_gradient_reference.py
+        tools/emit/nevpt2_gradient_reference.py --out DIR
 
-writes cpp-final:test/gtest/data/nevpt2_gradient/nevpt2_gradient.json. Never
-hand-edited.
+writes DIR/nevpt2_gradient/nevpt2_gradient.json. Never hand-edited. DIR stands
+for cpp-final:test/gtest/data/, where the C++ tree kept it.
 """
 
 from __future__ import annotations
@@ -127,7 +127,7 @@ from pyscf.mcscf import mc1step  # noqa: E402
 from pyscf.mcscf.df import _DFCAS  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "nevpt2_gradient" / "nevpt2_gradient.json"
+OUT = pathlib.Path("nevpt2_gradient", "nevpt2_gradient.json")
 COMMAND = (
     "UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools "
     "tools/emit/nevpt2_gradient_reference.py"
@@ -606,11 +606,13 @@ def main() -> None:
     parser.add_argument(
         "--out",
         type=pathlib.Path,
-        default=OUT,
-        help="where to write (default: the tree's)",
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
     )
     parser.add_argument("--only", nargs="+", help="these cases alone (development)")
     args = parser.parse_args()
+    args.out = args.out / OUT
     lib.num_threads(1)
     assert lib.num_threads() == 1
     cases = [c for c in CASES if not args.only or c["name"] in args.only]

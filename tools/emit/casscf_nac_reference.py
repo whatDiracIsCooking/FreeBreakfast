@@ -31,12 +31,14 @@ largest is positive; the tool refuses a vector with a coefficient between
 orbitals' signs are PySCF's, as in casscf_gradient/.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/casscf_nac_reference.py
+        tools/emit/casscf_nac_reference.py --out DIR --source SRC
 
-writes cpp-final:test/gtest/data/casscf_nac/casscf_nac.json. Re-run it to regenerate;
-the file is never hand-edited. BLAS and OpenMP are pinned to one thread and
-nothing run-dependent (date, host) is written, so a rerun on the same PySCF
-and numpy regenerates the file byte for byte.
+writes DIR/casscf_nac/casscf_nac.json. Re-run it to regenerate; the file is
+never hand-edited. BLAS and OpenMP are pinned to one thread and nothing
+run-dependent (date, host) is written, so a rerun on the same PySCF and numpy
+regenerates the file byte for byte. DIR stands for cpp-final:test/gtest/data/,
+where the C++ tree kept it, and SRC for a copy of it holding the fixtures this
+reads.
 """
 
 from __future__ import annotations
@@ -48,6 +50,7 @@ import os
 for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[variable] = "1"
 
+import argparse  # noqa: E402
 import itertools  # noqa: E402
 import json  # noqa: E402
 import pathlib  # noqa: E402
@@ -85,7 +88,7 @@ from pyscf.grad import casscf as casscf_grad  # noqa: E402
 from pyscf.nac import sacasscf as nac_sacasscf  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "casscf_nac" / "casscf_nac.json"
+OUT = pathlib.Path("casscf_nac", "casscf_nac.json")
 
 COMMAND = (
     "UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools "
@@ -507,6 +510,25 @@ def case_reference(case: dict) -> dict:
 
 
 def main() -> None:
+    global OUT, OUT_DF
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    parser.add_argument(
+        "--source",
+        type=pathlib.Path,
+        required=True,
+        help="a copy of cpp-final:test/gtest/data/, where the C++ tree kept "
+        "the fixtures this reads",
+    )
+    args = parser.parse_args()
+    OUT = args.out / OUT
+    OUT_DF = args.source / OUT_DF
     lib.num_threads(1)
     doc = {
         "description": "PySCF analytic nonadiabatic couplings of the "

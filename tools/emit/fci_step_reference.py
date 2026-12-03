@@ -22,14 +22,16 @@ two SCFs' convergence nor the orbitals' signs. A root of a degenerate level is
 flagged: its 1-RDM depends on the solver's rotation within the level.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/fci_step_reference.py
+        tools/emit/fci_step_reference.py --out DIR
 
-writes cpp-final:test/gtest/data/fci/fci.json. Re-run it to regenerate; the file is
-never hand-edited. H2O 6-31G (1.66M determinants) takes some minutes.
+writes DIR/fci/fci.json. Re-run it to regenerate; the file is never
+hand-edited. H2O 6-31G (1.66M determinants) takes some minutes. DIR stands for
+cpp-final:test/gtest/data/, where the C++ tree kept it.
 """
 
 from __future__ import annotations
 
+import argparse
 import datetime
 import json
 import pathlib
@@ -43,7 +45,7 @@ from pyscf import ao2mo, fci, gto, scf
 from scf_reference import BASES, WATER, pyscf_basis
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "fci" / "fci.json"
+OUT = pathlib.Path("fci", "fci.json")
 
 # This tree's builtin basis name, and its file.
 BASIS_FILES = {**BASES, "6-31g": "6-31g.json"}
@@ -199,6 +201,17 @@ def case_reference(case: dict) -> dict:
 
 
 def main() -> None:
+    global OUT
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    args = parser.parse_args()
+    OUT = args.out / OUT
     doc = {
         "description": "PySCF closed-shell RHF (spherical, conv_tol 1e-14, "
         "conv_tol_grad 1e-11) over this tree's data/basis files, and PySCF "

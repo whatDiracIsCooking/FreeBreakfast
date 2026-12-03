@@ -47,10 +47,10 @@ and OpenMP are pinned to one thread, and nothing run-dependent (date, host,
 timing) is written, so a rerun regenerates every file byte for byte.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/cis_reference.py
+        tools/emit/cis_reference.py --out DIR
 
-writes cpp-final:test/gtest/data/cis/. Re-run it to regenerate; the files are never
-hand-edited.
+writes DIR/cis/. Re-run it to regenerate; the files are never hand-edited. DIR
+stands for cpp-final:test/gtest/data/, where the C++ tree kept it.
 """
 
 from __future__ import annotations
@@ -62,6 +62,7 @@ import os
 for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[variable] = "1"
 
+import argparse  # noqa: E402
 import json  # noqa: E402
 import math  # noqa: E402
 import pathlib  # noqa: E402
@@ -72,7 +73,7 @@ from pyscf import ao2mo, df, gto, lib, scf  # noqa: E402
 from scf_reference import WATER, pyscf_basis  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "cis"
+OUT = pathlib.Path("cis")
 MANIFEST = OUT / "cis.json"
 
 BASES = {
@@ -427,6 +428,18 @@ def cis_case(case: dict, write: bool = True) -> dict:
 
 
 def main() -> None:
+    global OUT, MANIFEST
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    args = parser.parse_args()
+    OUT = args.out / OUT
+    MANIFEST = args.out / MANIFEST
     lib.num_threads(1)
     OUT.mkdir(parents=True, exist_ok=True)
     doc = {

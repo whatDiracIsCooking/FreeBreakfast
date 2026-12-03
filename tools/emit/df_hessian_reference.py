@@ -29,10 +29,11 @@ one thread and nothing run-dependent is written, so a rerun regenerates the
 file byte for byte.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/df_hessian_reference.py
+        tools/emit/df_hessian_reference.py --out DIR
 
-writes cpp-final:test/gtest/data/hessian/df_hessian.json. Re-run it to regenerate; the
-file is never hand-edited.
+writes DIR/hessian/df_hessian.json. Re-run it to regenerate; the file is never
+hand-edited. DIR stands for cpp-final:test/gtest/data/, where the C++ tree kept
+it.
 """
 
 from __future__ import annotations
@@ -44,6 +45,7 @@ import os
 for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[variable] = "1"
 
+import argparse  # noqa: E402
 import json  # noqa: E402
 import pathlib  # noqa: E402
 
@@ -54,7 +56,7 @@ from gradient_reference import DF_INTEGRAL_CASES, atoms_out, molecules  # noqa: 
 from pyscf import df, gto, lib  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "hessian" / "df_hessian.json"
+OUT = pathlib.Path("hessian", "df_hessian.json")
 
 FD_STEP = 1e-3
 # Of max(1, max|H|): the fourth-order difference's O(h^4) error and its
@@ -247,6 +249,17 @@ def df_hessian_case(case: dict) -> dict:
 
 
 def main() -> None:
+    global OUT
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    args = parser.parse_args()
+    OUT = args.out / OUT
     lib.num_threads(1)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     doc = {

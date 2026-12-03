@@ -28,7 +28,7 @@ pruned classes assume. BLAS and OpenMP are pinned to one thread and nothing
 run-dependent (date, host) is written, so a rerun regenerates every file byte
 for byte at the same PySCF and numpy.
 
-    uv run --group tools tools/emit/nonsymmetric_jk_golden.py
+    uv run --group tools tools/emit/nonsymmetric_jk_golden.py --out DIR --source SRC
 
 (in the devcontainer with UV_PROJECT_ENVIRONMENT=$PWD/.venv). Run
 tools/extract_integral_golden.py first after bumping deps/FelizJueves.
@@ -43,6 +43,7 @@ if __name__ == "__main__":
     for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
         os.environ[variable] = "1"
 
+import argparse  # noqa: E402
 import json  # noqa: E402
 import sys  # noqa: E402
 from pathlib import Path  # noqa: E402
@@ -52,7 +53,7 @@ import pyscf  # noqa: E402
 from pyscf import gto, scf  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-DIR = ROOT / "test/gtest/data/exchange"
+DIR = Path("exchange")
 # H2O in STO-3G (O's p shell before the H s shells, the la > lb swap) and in
 # cc-pVDZ (every class through (dd|dd)), the issue's two (#194).
 MOLECULES = ("h2o_sto3g", "h2o_ccpvdz")
@@ -167,10 +168,30 @@ def emit(stem: str) -> dict:
 
 
 def main() -> int:
+    global DIR
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    parser.add_argument(
+        "--source",
+        type=Path,
+        required=True,
+        help="a copy of cpp-final:test/gtest/data/, where the C++ tree kept "
+        "the fixtures this reads",
+    )
+    args = parser.parse_args()
+    out = args.out / DIR
+    DIR = args.source / DIR
+    out.mkdir(parents=True, exist_ok=True)
     for stem in MOLECULES:
-        path = DIR / f"{stem}_nonsymmetric.json"
+        path = out / f"{stem}_nonsymmetric.json"
         path.write_text(json.dumps(emit(stem), indent=1) + "\n")
-        print(path.relative_to(ROOT))
+        print(path)
     return 0
 
 

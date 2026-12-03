@@ -37,11 +37,12 @@ freely, so each tuple's overlap is its norm over the class's lifted modes.
 Needs the `tools` dependency group (PySCF):
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/nevpt2_hessian/qd_coupling_analysis.py [--only CASE ...]
+        tools/nevpt2_hessian/qd_coupling_analysis.py [--only CASE ...] --out DIR
 
-writes cpp-final:test/gtest/data/qd_nevpt2_hessian/<case>.analysis.json, then
-qd_nevpt2_hessian.py (on a GPU) writes <case>.json from it. One BLAS
-thread, so a rerun is byte-identical. Never hand-edited.
+writes DIR/qd_nevpt2_hessian/<case>.analysis.json, then qd_nevpt2_hessian.py
+(on a GPU) writes <case>.json from it. One BLAS thread, so a rerun is
+byte-identical. Never hand-edited. DIR stands for cpp-final:test/gtest/data/,
+where the C++ tree kept it.
 """
 
 from __future__ import annotations
@@ -411,9 +412,16 @@ def analyse(case: dict) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--out", type=pathlib.Path, default=generator.OUT)
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
     parser.add_argument("--only", nargs="+", help="these cases alone")
     args = parser.parse_args()
+    args.out = args.out / generator.OUT
     for case in generator.COUPLING_CASES:
         if args.only and case["name"] not in args.only:
             continue

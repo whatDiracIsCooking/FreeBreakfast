@@ -64,13 +64,14 @@ by casscf_nac/'s rule (each vector's first coefficient, row-major, within
 1e-8 of its largest magnitude, positive), so h_01's sign is fixed.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/meci_reference.py
+        tools/emit/meci_reference.py --out DIR
 
-writes cpp-final:test/gtest/data/casscf_meci/casscf_meci.json (`--out` writes
-elsewhere, for comparing a rerun). Re-run it to regenerate; the file is never
-hand-edited. PySCF's OpenMP is pinned to THREADS and BLAS to one thread, so
-a run does not depend on the machine's core count; threaded reductions make
-a rerun agree to the precision the fixture's README states, not bit for bit.
+writes DIR/casscf_meci/casscf_meci.json. Re-run it to regenerate; the file
+is never hand-edited.
+PySCF's OpenMP is pinned to THREADS and BLAS to one thread, so a run does not
+depend on the machine's core count; threaded reductions make a rerun agree to
+the precision the fixture's README states, not bit for bit. DIR stands for
+cpp-final:test/gtest/data/, where the C++ tree kept it.
 """
 
 from __future__ import annotations
@@ -121,7 +122,7 @@ from pyscf.mcscf import mc1step  # noqa: E402
 lib.num_threads(THREADS)
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "casscf_meci" / "casscf_meci.json"
+OUT = pathlib.Path("casscf_meci", "casscf_meci.json")
 
 COMMAND = (
     "UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools "
@@ -412,8 +413,15 @@ def atoms_out(coords: numpy.ndarray) -> list[dict]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--out", type=pathlib.Path, default=OUT)
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
     args = parser.parse_args()
+    args.out = args.out / OUT
 
     start = numpy.array([coord for _, coord in CASE["atoms"]], dtype=float)
     coords = start.copy()

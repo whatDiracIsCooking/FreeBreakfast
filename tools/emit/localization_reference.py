@@ -24,24 +24,28 @@ functional over the IAO populations, every IBO's Mulliken population on every
 atom (as above, the convention-free match), and the IAO partial charges of
 eq 3, Z_A - 2 sum_i sum_{r in A} (A^T S C)_ri^2, which check the IAOs alone.
 
-Open shells, in rohf.json: PySCF's DF-ROHF (as df_reference.py runs it, over
-the same orbital and fitting sets) of a doublet and a triplet, whose doubly
-and singly occupied orbitals are localized each within its own space, by both
-methods at both exponents. The IAOs are those of all the occupied orbitals,
-doubly and singly together, so that they span both spaces; each space is then
-localized over them. Recorded per space: the functional and the populations,
-as above; and the IAO charges, Z_A minus twice the doubly occupied orbitals'
-IAO population on A and once the singly occupied ones'.
+Open shells, in localization_rohf.json: PySCF's DF-ROHF (as df_reference.py
+runs it, over the same orbital and fitting sets) of a doublet and a triplet,
+whose doubly and singly occupied orbitals are localized each within its own
+space, by both methods at both exponents. The IAOs are those of all the
+occupied orbitals, doubly and singly together, so that they span both spaces;
+each space is then localized over them. Recorded per space: the functional and
+the populations, as above; and the IAO charges, Z_A minus twice the doubly
+occupied orbitals' IAO population on A and once the singly occupied ones'.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/localization_reference.py
+        tools/emit/localization_reference.py --out DIR
 
-writes cpp-final:test/gtest/data/localization/pipek_mezey.json, ibo.json and rohf.json.
-Re-run it to regenerate; the files are never hand-edited.
+writes DIR/localization/pipek_mezey.json and ibo.json, and the open shells to
+fb-steps' steps/tests/data/localization_rohf.json (the C++ tree's rohf.json,
+which `tests/open_localization_device.rs` reads). Re-run it to regenerate; the
+files are never hand-edited. DIR stands for cpp-final:test/gtest/data/, where
+the C++ tree kept localization/.
 """
 
 from __future__ import annotations
 
+import argparse
 import datetime
 import json
 import pathlib
@@ -54,9 +58,10 @@ from pyscf import gto, lo, scf
 from scf_reference import AMMONIUM, BASES, WATER, pyscf_basis
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "localization" / "pipek_mezey.json"
+OUT = pathlib.Path("localization", "pipek_mezey.json")
 OUT_IBO = OUT.with_name("ibo.json")
-OUT_ROHF = OUT.with_name("rohf.json")
+# fb-steps reads the open shells (tests/open_localization_device.rs).
+OUT_ROHF = ROOT / "steps" / "tests" / "data" / "localization_rohf.json"
 
 CASES = [
     {"name": "h2o_sto3g", "atoms": WATER, "basis": "sto-3g", "charge": 0},
@@ -253,6 +258,18 @@ def rohf_case(case: dict) -> dict:
 
 
 def main() -> None:
+    global OUT, OUT_IBO
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    args = parser.parse_args()
+    OUT = args.out / OUT
+    OUT_IBO = args.out / OUT_IBO
     provenance = {
         "pyscf": pyscf.__version__,
         "numpy": numpy.__version__,

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Write the degenerate-inactive-pair references of the analytic PC-NEVPT2
 Hessian (#1268) and of the PC-QD-NEVPT2 state Hessian (#1277):
-cpp-final:test/gtest/data/pc_nevpt2_degenerate/<case>.json.
+OUT/pc_nevpt2_degenerate/<case>.json, OUT standing for
+cpp-final:test/gtest/data/, where the C++ tree kept them.
 
 Each case is this tree's own numerical `[hessian]` (method "numerical", the
 h, h/2, h/4 ladder of central differences of the analytic PC gradient, the
@@ -39,7 +40,7 @@ start, and its `pc` the same keys.
 
 Standard library only; needs a GPU and a build:
 
-    tools/nevpt2_hessian/degenerate_pair_ladder.py \
+    tools/nevpt2_hessian/degenerate_pair_ladder.py --out OUT \
         [--binary build/src/free-breakfast] [--only CASE ...] [--work DIR]
 
 `--work` keeps each case's run directory (DIR/<case>); a directory that
@@ -65,7 +66,7 @@ import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-OUT = ROOT / "test" / "gtest" / "data" / "pc_nevpt2_degenerate"
+OUT = pathlib.Path("pc_nevpt2_degenerate")
 # The tree's kAngstromPerBohr (cpp-final:src/core/constants/constants.h).
 ANGSTROM_PER_BOHR = 0.529177210903
 
@@ -330,7 +331,16 @@ def main() -> None:
         "--only", nargs="*", choices=sorted(CASES), default=sorted(CASES)
     )
     parser.add_argument("--work", type=pathlib.Path)
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
     args = parser.parse_args()
+    global OUT
+    OUT = args.out / OUT
     binary = args.binary.resolve()
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:

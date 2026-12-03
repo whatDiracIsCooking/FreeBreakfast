@@ -62,9 +62,11 @@ thread, and nothing run-dependent (date, host) is written, so a rerun is
 byte-identical:
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/nevpt2_reference.py
+        tools/emit/nevpt2_reference.py --out DIR --source SRC
 
-writes cpp-final:test/gtest/data/nevpt2/nevpt2_df.json. Never hand-edited.
+writes DIR/nevpt2/nevpt2_df.json. Never hand-edited. DIR stands for
+cpp-final:test/gtest/data/, where the C++ tree kept it, and SRC for a copy of
+it holding the fixtures this reads.
 
 **Frozen core** (#859), with `--frozen-core`: the cases of FROZEN_CASES
 polished and gated exactly as above, then each root's SC- and PC-NEVPT2
@@ -85,14 +87,16 @@ recorded, its Sijrs gated against SC's and its active-rotation
 invariance to INVARIANCE as above:
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/nevpt2_reference.py --frozen-core
+        tools/emit/nevpt2_reference.py --frozen-core --out DIR --source SRC
 
-writes cpp-final:test/gtest/data/nevpt2/nevpt2_df_frozen_core.json, and leaves
-nevpt2_df.json alone.
+writes DIR/nevpt2/nevpt2_df_frozen_core.json, and leaves nevpt2_df.json alone.
+DIR stands for cpp-final:test/gtest/data/, where the C++ tree kept it, and SRC
+for a copy of it holding the fixtures this reads.
 """
 
 from __future__ import annotations
 
+import argparse
 import os
 
 # Before numpy loads its BLAS: one thread, so every reduction runs in one
@@ -103,7 +107,6 @@ for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
 import copy  # noqa: E402
 import json  # noqa: E402
 import pathlib  # noqa: E402
-import sys  # noqa: E402
 import types  # noqa: E402
 from importlib.metadata import version  # noqa: E402
 
@@ -137,9 +140,9 @@ from casscf_reference import (  # noqa: E402
 from scf_reference import pyscf_basis  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "nevpt2" / "nevpt2_df.json"
+OUT = pathlib.Path("nevpt2", "nevpt2_df.json")
 COMMAND = "uv run --group tools tools/emit/nevpt2_reference.py"
-OUT_FROZEN = ROOT / "test" / "gtest" / "data" / "nevpt2" / "nevpt2_df_frozen_core.json"
+OUT_FROZEN = pathlib.Path("nevpt2", "nevpt2_df_frozen_core.json")
 
 # The frozen-core cases (--frozen-core): case name -> the frozen_core values
 # recorded, each as the [nevpt2] key spells it. H2O freezes its O 1s by
@@ -757,7 +760,7 @@ def main_frozen() -> None:
             "numpy": numpy.__version__,
             "threads": 1,
             "command": COMMAND + " --frozen-core",
-            "casscf": str(OUT_DF.relative_to(ROOT)),
+            "casscf": str(pathlib.Path(OUT_DF.parent.name, OUT_DF.name)),
         },
         "checks": {
             "zero": "the frozen class functions at n_frozen = 0 against "
@@ -806,7 +809,7 @@ def main() -> None:
             "numpy": numpy.__version__,
             "threads": 1,
             "command": COMMAND,
-            "casscf": str(OUT_DF.relative_to(ROOT)),
+            "casscf": str(pathlib.Path(OUT_DF.parent.name, OUT_DF.name)),
         },
         "invariance": {
             "check": "every root again with cas_natorb=False (core and "
@@ -831,8 +834,28 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--frozen-core"]:
-        main_frozen()
-    else:
-        assert not sys.argv[1:], f"unknown arguments {sys.argv[1:]}"
-        main()
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--frozen-core",
+        action="store_true",
+        help="write nevpt2_df_frozen_core.json, not nevpt2_df.json",
+    )
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    parser.add_argument(
+        "--source",
+        type=pathlib.Path,
+        required=True,
+        help="a copy of cpp-final:test/gtest/data/, where the C++ tree kept "
+        "the fixtures this reads",
+    )
+    args = parser.parse_args()
+    OUT = args.out / OUT
+    OUT_FROZEN = args.out / OUT_FROZEN
+    OUT_DF = args.source / OUT_DF
+    main_frozen() if args.frozen_core else main()

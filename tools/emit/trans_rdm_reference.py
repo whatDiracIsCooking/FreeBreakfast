@@ -23,14 +23,16 @@ trans_rdm12s summed over the spins is trans_rdm12, and that a singlet-triplet
 pair's spin-summed transition RDMs vanish.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/trans_rdm_reference.py
+        tools/emit/trans_rdm_reference.py --out DIR
 
-writes cpp-final:test/gtest/data/ci/trans_rdm.json. Re-run it to regenerate; the file
-is never hand-edited.
+writes DIR/ci/trans_rdm.json. Re-run it to regenerate; the file is never
+hand-edited. DIR stands for cpp-final:test/gtest/data/, where the C++ tree kept
+it.
 """
 
 from __future__ import annotations
 
+import argparse
 import datetime
 import json
 import pathlib
@@ -42,7 +44,7 @@ from pyscf import ao2mo, fci, gto, mcscf, scf
 from scf_reference import WATER
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "ci" / "trans_rdm.json"
+OUT = pathlib.Path("ci", "trans_rdm.json")
 
 # Formaldehyde, as fci_reference.py's (bohr).
 FORMALDEHYDE = [
@@ -213,6 +215,17 @@ def case_reference(case: dict) -> dict:
 
 
 def main() -> None:
+    global OUT
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    args = parser.parse_args()
+    OUT = args.out / OUT
     check_trans_rdm1_order()
     doc = {
         "description": "PySCF RHF in PySCF's own basis, CASCI active-space "

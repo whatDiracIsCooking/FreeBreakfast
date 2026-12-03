@@ -71,14 +71,17 @@ Everything is deterministic: BLAS and OpenMP run on one thread, so a rerun
 writes the same bytes.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/qd_nevpt2_nac_reference.py [case ...]
+        tools/emit/qd_nevpt2_nac_reference.py [case ...] --out DIR --source SRC
 
-writes cpp-final:test/gtest/data/qd_nevpt2_nac/brute_force/ (every case, or those
-named). Never hand-edited; qd_nevpt2_nac/README.md has the layouts.
+writes DIR/qd_nevpt2_nac/brute_force/ (every case, or those named). Never
+hand-edited; qd_nevpt2_nac/README.md has the layouts. DIR stands for
+cpp-final:test/gtest/data/, where the C++ tree kept it, and SRC for a copy of
+it holding the fixtures this reads.
 """
 
 from __future__ import annotations
 
+import argparse
 import os
 
 # Before numpy loads its BLAS: one thread, so every reduction runs in one
@@ -90,7 +93,6 @@ import itertools  # noqa: E402
 import json  # noqa: E402
 import pathlib  # noqa: E402
 import shutil  # noqa: E402
-import sys  # noqa: E402
 
 import numpy  # noqa: E402
 import pyscf  # noqa: E402
@@ -127,8 +129,8 @@ from qd_nevpt2_reference import (  # noqa: E402
 from qd_nevpt2_reference import OUT as QD_OUT  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "qd_nevpt2_nac" / "brute_force"
-GRADIENT = ROOT / "test" / "gtest" / "data" / "qd_nevpt2_gradient"
+OUT = pathlib.Path("qd_nevpt2_nac", "brute_force")
+GRADIENT = pathlib.Path("qd_nevpt2_gradient")
 COMMAND = (
     "UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools "
     "tools/emit/qd_nevpt2_nac_reference.py"
@@ -817,9 +819,30 @@ def run_case(entry: dict) -> dict:
 
 
 def main() -> None:
+    global OUT, GRADIENT, QD_OUT
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("names", nargs="*", help="these cases alone")
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    parser.add_argument(
+        "--source",
+        type=pathlib.Path,
+        required=True,
+        help="a copy of cpp-final:test/gtest/data/, where the C++ tree kept "
+        "the fixtures this reads",
+    )
+    args = parser.parse_args()
+    OUT = args.out / OUT
+    GRADIENT = args.source / GRADIENT
+    QD_OUT = args.source / QD_OUT
     lib.num_threads(1)
     assert lib.num_threads() == 1
-    names = sys.argv[1:] or list(FD)
+    names = args.names or list(FD)
     assert set(names) <= set(FD), f"no such case: {set(names) - set(FD)}"
     OUT.mkdir(parents=True, exist_ok=True)
     for entry in CASES:

@@ -39,10 +39,10 @@ every file byte for byte. The data README has the conventions.
     git clone https://github.com/whatDiracIsCooking/nevpt2-gpu-demo /tmp/demo
     git -C /tmp/demo checkout <commit in cpp-final:test/gtest/data/nevpt2/README.md>
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/nevpt2_golden.py /tmp/demo
+        tools/emit/nevpt2_golden.py /tmp/demo --out DIR
 
-writes cpp-final:test/gtest/data/nevpt2/. Re-run it to regenerate; the files are never
-hand-edited.
+writes DIR/nevpt2/. Re-run it to regenerate; the files are never hand-edited.
+DIR stands for cpp-final:test/gtest/data/, where the C++ tree kept it.
 """
 
 from __future__ import annotations
@@ -64,7 +64,7 @@ from pyscf import fci  # noqa: E402
 from pyscf.mrpt import nevpt2  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "nevpt2"
+OUT = pathlib.Path("nevpt2")
 
 # Each converted case: its golden's sha256 (the file at the demo commit the
 # data README names; a different file is refused), the aux basis it was
@@ -280,13 +280,20 @@ def convert(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("demo", type=pathlib.Path, help="nevpt2-gpu-demo checkout")
-    parser.add_argument("--out", type=pathlib.Path, default=OUT)
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
     parser.add_argument(
         "--all-rdms",
         action="store_true",
         help="write dm3, f3ca and f3ac for every case, not only the committed ones",
     )
     args = parser.parse_args()
+    args.out = args.out / OUT
     total = sum(
         convert(
             args.demo / "golden" / f"{case}.nevpt2gold",

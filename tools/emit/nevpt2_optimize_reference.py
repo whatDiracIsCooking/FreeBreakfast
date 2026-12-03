@@ -36,11 +36,12 @@ BLAS and OpenMP run on one thread and nothing run-dependent is written, so a
 rerun on the same PySCF and numpy is byte-identical:
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/nevpt2_optimize_reference.py
+        tools/emit/nevpt2_optimize_reference.py --out DIR
 
-writes cpp-final:test/gtest/data/nevpt2_gradient/nevpt2_optimize.json. Never
-hand-edited: a change to the optimizer that moves the optimum past the
-test's tolerance re-runs this with the new OPTIMUM.
+writes DIR/nevpt2_gradient/nevpt2_optimize.json. Never hand-edited: a change to
+the optimizer that moves the optimum past the test's tolerance re-runs this
+with the new OPTIMUM. DIR stands for cpp-final:test/gtest/data/, where the C++
+tree kept it.
 """
 
 from __future__ import annotations
@@ -78,7 +79,7 @@ from pyscf import fci, gto, lib, mcscf  # noqa: E402
 from pyscf.mcscf.df import _DFCAS  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "nevpt2_gradient" / "nevpt2_optimize.json"
+OUT = pathlib.Path("nevpt2_gradient", "nevpt2_optimize.json")
 COMMAND = (
     "UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools "
     "tools/emit/nevpt2_optimize_reference.py"
@@ -132,10 +133,12 @@ def main() -> None:
     parser.add_argument(
         "--out",
         type=pathlib.Path,
-        default=OUT,
-        help="where to write (default: the tree's)",
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
     )
     args = parser.parse_args()
+    args.out = args.out / OUT
     lib.num_threads(1)
     assert lib.num_threads() == 1
     name = CASE["name"]

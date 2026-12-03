@@ -103,10 +103,11 @@ timings) is written: a rerun on the same PySCF, block2 and numpy is
 byte-identical.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/nevpt2_hessian/nevpt2_hessian.py [--jobs N]
+        tools/nevpt2_hessian/nevpt2_hessian.py [--jobs N] --out DIR
 
 (N worker processes of one thread each, at most and by default JOBS, 8)
-writes cpp-final:test/gtest/data/nevpt2_hessian/<case>.json. Never hand-edited.
+writes DIR/nevpt2_hessian/<case>.json. Never hand-edited. DIR stands for
+cpp-final:test/gtest/data/, where the C++ tree kept it.
 """
 
 from __future__ import annotations
@@ -158,7 +159,7 @@ from pyscf.mcscf import mc1step  # noqa: E402
 from pyscf.mrpt import dfnevpt2, nevpt2  # noqa: E402
 from scf_reference import pyscf_basis  # noqa: E402
 
-OUT = ROOT / "test" / "gtest" / "data" / "nevpt2_hessian"
+OUT = pathlib.Path("nevpt2_hessian")
 COMMAND = (
     "UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools "
     "tools/nevpt2_hessian/nevpt2_hessian.py"
@@ -1034,7 +1035,13 @@ def record(case: dict, ref: Reference, sigma: dict, analysis: dict) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--out", type=pathlib.Path, default=OUT, help="directory")
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
     parser.add_argument("--only", nargs="+", help="these cases alone")
     parser.add_argument(
         "--jobs",
@@ -1043,6 +1050,7 @@ def main() -> None:
         help=f"worker processes, one thread each (default and cap {JOBS})",
     )
     args = parser.parse_args()
+    args.out = args.out / OUT
     assert 1 <= args.jobs <= JOBS, f"--jobs {args.jobs}: 1 to {JOBS}"
     lib.num_threads(1)
     assert lib.num_threads() == 1
