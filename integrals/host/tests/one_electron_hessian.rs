@@ -215,18 +215,40 @@ fn the_kinetic_hessian_is_the_gradients_central_difference() {
 
 #[test]
 fn the_potential_hessian_is_the_gradients_central_difference() {
-    let m = water();
-    for name in SETS {
-        let basis = orbital(name, &m);
-        let n = basis.nao_sphe() as usize;
-        let w = random_symmetric(n);
-        let charges = point_charges(&m);
-        let scale = v_terms_scale(&basis, &charges, &w);
-        let got = potential_en_hessian(&basis, &charges, &w);
-        let gradient =
-            |x: &Molecule| potential_en_gradient(&orbital(name, x), &point_charges(x), &w);
-        check(&format!("{name} d²V"), &m, n, scale, &got, gradient);
+    check_potential(SETS[0]);
+}
+
+/// V's in cc-pVTZ, f on O: the five-point difference's 36 gradients in
+/// the larger set are most of its time, past the gate's bar in a debug
+/// build, so it is a slow case and the cc-pVDZ one its family's
+/// representative (`docs/testing.md`, "Slow cases").
+#[test]
+fn the_potential_hessian_is_the_gradients_central_difference_in_cc_pvtz() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
     }
+    check_potential(SETS[1]);
+}
+
+/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
+/// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
+fn fast_tests() -> bool {
+    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
+}
+
+/// V's Hessian in the orbital set `name` against the central difference of
+/// its gradient, the nuclei moving with the atoms.
+fn check_potential(name: &str) {
+    let m = water();
+    let basis = orbital(name, &m);
+    let n = basis.nao_sphe() as usize;
+    let w = random_symmetric(n);
+    let charges = point_charges(&m);
+    let scale = v_terms_scale(&basis, &charges, &w);
+    let got = potential_en_hessian(&basis, &charges, &w);
+    let gradient = |x: &Molecule| potential_en_gradient(&orbital(name, x), &point_charges(x), &w);
+    check(&format!("{name} d²V"), &m, n, scale, &got, gradient);
 }
 
 /// Each Hessian carries the same bits on one thread as on eight: each

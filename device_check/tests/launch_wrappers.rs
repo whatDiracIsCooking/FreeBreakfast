@@ -60,48 +60,86 @@ const SNAKE: &[&str] = &[
 /// Profiler ranges, NVTX's and rocTX's and wwr's.
 const RANGES: &[&str] = &["nvtxRange", "roctxRange", "wwrTxRange", "wwr_tx_range"];
 
-/// `source` with `//` and `/* */` comments blanked, newlines kept.
+/// `source` with `//` and `/* */` comments blanked, newlines kept. It
+/// copies whole spans up to the next `/` or `"`, each found by std's
+/// search for one character, so the walk over the emitted kernels' tens of
+/// megabytes is not a loop per character in a debug build.
 fn strip_comments(source: &str) -> String {
+    // The offset of the next `c` in `source` at or after `from`, else its
+    // end.
+    let next = |c: char, from: usize| source[from..].find(c).map_or(source.len(), |e| from + e);
     let mut out = String::with_capacity(source.len());
-    let mut rest = source;
-    while !rest.is_empty() {
-        if let Some(r) = rest.strip_prefix("//") {
-            let end = r.find('\n').unwrap_or(r.len());
-            rest = &r[end..];
+    let (mut at, mut slash, mut quote) = (0, next('/', 0), next('"', 0));
+    loop {
+        if slash < at {
+            slash = next('/', at);
+        }
+        if quote < at {
+            quote = next('"', at);
+        }
+        let stop = slash.min(quote);
+        out.push_str(&source[at..stop]);
+        let rest = &source[stop..];
+        let taken = if let Some(r) = rest.strip_prefix("//") {
+            2 + r.find('\n').unwrap_or(r.len())
         } else if let Some(r) = rest.strip_prefix("/*") {
             let end = r.find("*/").map_or(r.len(), |e| e + 2);
-            out.extend(r[..end].chars().filter(|&c| c == '\n'));
-            rest = &r[end..];
-        } else if rest.starts_with('"') {
+            out.extend(std::iter::repeat_n('\n', r[..end].matches('\n').count()));
+            2 + end
+        } else if let Some(r) = rest.strip_prefix('"') {
             // A string literal is kept whole, so a "//" inside one is not a
             // comment.
-            let end = rest[1..].find(['"', '\n']).map_or(rest.len(), |e| e + 2);
+            let end = r.find(['"', '\n']).map_or(rest.len(), |e| e + 2);
             out.push_str(&rest[..end]);
-            rest = &rest[end..];
+            end
+        } else if rest.is_empty() {
+            return out;
         } else {
-            let c = rest.chars().next().unwrap();
-            out.push(c);
-            rest = &rest[c.len_utf8()..];
-        }
+            out.push('/');
+            1
+        };
+        at = stop + taken;
     }
-    out
 }
 
-/// Each forbidden call in `source`, with its line number.
+/// Whether `c` continues an identifier.
+fn word_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// Whether the identifier `word` is a forbidden call.
+fn forbidden(word: &str) -> bool {
+    let camel = ["cuda", "hip", "wwr"].iter().any(|p| {
+        word.strip_prefix(p)
+            .is_some_and(|rest| CAMEL.iter().any(|n| rest.starts_with(n)))
+    });
+    let snake = word
+        .strip_prefix("wwr_")
+        .is_some_and(|rest| SNAKE.iter().any(|n| rest.starts_with(n)));
+    camel || snake || RANGES.iter().any(|r| word.starts_with(r))
+}
+
+/// Each forbidden call in `source`, with its line number, in the order they
+/// appear. Every forbidden word starts with one of five prefixes, so only
+/// the identifiers std's substring search finds starting with one are
+/// read.
 fn violations(source: &str) -> Vec<(usize, String)> {
+    let text = strip_comments(source);
+    let mut starts: Vec<usize> = ["cuda", "hip", "wwr", "nvtx", "roctx"]
+        .iter()
+        .flat_map(|p| text.match_indices(p).map(|(at, _)| at))
+        .filter(|&at| !text[..at].ends_with(word_char))
+        .collect();
+    starts.sort_unstable();
+    let (mut line, mut counted) = (1, 0);
     let mut found = Vec::new();
-    for (i, line) in strip_comments(source).lines().enumerate() {
-        for word in line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
-            let camel = ["cuda", "hip", "wwr"].iter().any(|p| {
-                word.strip_prefix(p)
-                    .is_some_and(|rest| CAMEL.iter().any(|n| rest.starts_with(n)))
-            });
-            let snake = word
-                .strip_prefix("wwr_")
-                .is_some_and(|rest| SNAKE.iter().any(|n| rest.starts_with(n)));
-            if camel || snake || RANGES.iter().any(|r| word.starts_with(r)) {
-                found.push((i + 1, word.to_owned()));
-            }
+    for at in starts {
+        let rest = &text[at..];
+        let word = &rest[..rest.find(|c| !word_char(c)).unwrap_or(rest.len())];
+        if forbidden(word) {
+            line += text[counted..at].matches('\n').count();
+            counted = at;
+            found.push((line, word.to_owned()));
         }
     }
     found
