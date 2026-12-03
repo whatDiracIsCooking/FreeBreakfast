@@ -72,6 +72,7 @@ fn screened(
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn b_from_the_ring_of_two_equals_the_ring_of_one_on_water() {
+    let _card = common::hold_the_card();
     let config = common::config("h2o.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
     let dims = MainBus::setup(config, Backing::Dry)
         .unwrap()
@@ -99,6 +100,7 @@ fn b_from_the_ring_of_two_equals_the_ring_of_one_on_water() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_screen_zeroes_only_columns_under_the_threshold_on_benzene() {
+    let _card = common::hold_the_card();
     const THRESHOLD: f64 = 1e-4;
     const XYZ: &str = "benzene.xyz";
     let (all, _, none, n_col) = screened(XYZ, 2, None, 0.0);
@@ -142,6 +144,7 @@ fn the_screen_zeroes_only_columns_under_the_threshold_on_benzene() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_one_gpu_build_places_the_resident_rows_on_the_card() {
+    let _card = common::hold_the_card();
     let built = |mem_per_gpu: Option<u64>| {
         let mut config = common::config("h2o.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
         config.eri.as_mut().unwrap().mem_per_gpu = mem_per_gpu;
@@ -192,6 +195,7 @@ fn a_one_gpu_build_places_the_resident_rows_on_the_card() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn with_no_key_water_is_fully_resident_and_the_dry_budget_says_so() {
+    let _card = common::hold_the_card();
     let budgeted = |backing: Backing| {
         let config = common::chain("h2o.xyz");
         assert_eq!(config.eri.as_ref().unwrap().mem_per_gpu, None, "no key");
@@ -237,6 +241,7 @@ fn with_no_key_water_is_fully_resident_and_the_dry_budget_says_so() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn with_rows_streamed_the_host_copy_stays_and_the_dry_budget_says_so() {
+    let _card = common::hold_the_card();
     let budgeted = |backing: Backing| {
         let mut config = common::chain("h2o.xyz");
         let dims = MainBus::setup(config.clone(), Backing::Dry)
@@ -280,6 +285,7 @@ fn with_rows_streamed_the_host_copy_stays_and_the_dry_budget_says_so() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn under_a_written_cap_the_run_keeps_the_rows_the_dry_budget_granted() {
+    let _card = common::hold_the_card();
     let budgeted = |backing: Backing, cap_mib: Option<u64>| {
         let mut config = common::config("benzene.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
         config.resources.device_cap_mib = cap_mib;
@@ -337,6 +343,7 @@ fn under_a_written_cap_the_run_keeps_the_rows_the_dry_budget_granted() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn with_part_of_b_resident_the_heap_holds_the_rest_and_the_dry_budget_says_so() {
+    let _card = common::hold_the_card();
     let at = |mem_per_gpu: u64| {
         let mut config = common::chain("h2o.xyz");
         config.eri.as_mut().unwrap().mem_per_gpu = Some(mem_per_gpu);
@@ -419,6 +426,7 @@ fn with_part_of_b_resident_the_heap_holds_the_rest_and_the_dry_budget_says_so() 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_dry_budget_on_the_card_is_the_runs_table_and_allocates_nothing() {
+    let _card = common::hold_the_card();
     let budgeted = |backing: Backing, cap_mib: Option<u64>| {
         let mut config = common::chain("benzene.xyz");
         config.resources.device_cap_mib = cap_mib;
@@ -428,9 +436,13 @@ fn a_dry_budget_on_the_card_is_the_runs_table_and_allocates_nothing() {
         let before = (backing == Backing::Cards).then(|| free(0));
         plan.budget(&Executor::new(4)).unwrap();
         if let Some(before) = before {
-            // Not equal: memory another case or the driver frees during the
-            // window raises it (#2275, +384 KiB once on a GH200). Budget
-            // mode allocating anything would lower it.
+            // No sibling case of this binary runs in the window: each holds
+            // the card whole (`common::hold_the_card`), so on libtest's
+            // parallel threads too nothing of this process but budget mode
+            // moves it (#2341, -32 MiB on a GH200 before). Not equal:
+            // memory the driver frees during the window raises it (#2275,
+            // +384 KiB once on a GH200). Budget mode allocating anything
+            // would lower it.
             let after = free(0);
             assert!(
                 after >= before,

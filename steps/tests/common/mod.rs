@@ -4,7 +4,7 @@
 //! run to convergence and its energy, the recorded energies and their bar,
 //! the bohr, the largest element and the largest difference, a step's
 //! round trip through its files,
-//! the gates' fast switch, a buffer brought back to the host, a packed
+//! the gates' fast switch, the card held by one case at a time, a buffer brought back to the host, a packed
 //! triangle unpacked, the check that the orthogonalizer, gpu0's lock
 //! holder, shares no scratch byte with a step the DAG leaves unordered with
 //! it, this process's VRAM on an AMD card, and the stretched water dimer
@@ -319,6 +319,21 @@ pub fn max_abs_difference(a: &[f64], b: &[f64]) -> f64 {
 /// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
 pub fn fast_tests() -> bool {
     std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
+}
+
+/// The card, held by one case of this binary at a time: a device case
+/// takes it first and keeps the guard to its end, so its plan has dropped
+/// and given its memory back before a sibling's starts. Tier 4 runs a
+/// binary on one test thread (`docs/testing.md`, "Running on a card: the
+/// process model"), where this never waits; on libtest's default parallel
+/// threads it is what keeps a case that reads the card's free memory twice
+/// from seeing a sibling's handles and buffers in between (#1988, #2341). A
+/// case that panicked holding it leaves nothing on the card to guard, so
+/// the next one takes it anyway.
+pub fn hold_the_card() -> std::sync::MutexGuard<'static, ()> {
+    static CARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    CARD.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// `buf`, on `device`, brought back on a stream of the test's own into a
