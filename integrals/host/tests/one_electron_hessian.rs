@@ -3,23 +3,34 @@
 //! random symmetric M.
 //!
 //! **Against a central difference**, at h = 1e-4 bohr, of the crate's own
-//! gradient at that M. The three-point difference's truncation,
-//! `h² g‴ / 6`, is about 2e-9 times the gradient's third derivative, which
-//! reaches 1e1 to 1e3 here (the case prints the three-point error, 3e-8 to
-//! 2e-6), above the rounding bar below, so the five-point one at the same
-//! h is taken,
-//! `(8 (g(+h) - g(-h)) - (g(+2h) - g(-2h))) / 12h`. Its truncation is
-//! `h⁴ g⁽⁵⁾ / 30`, under 1e-12 for any fifth derivative below 1e2 times the
-//! third's, a tenth of the smallest bar, and what is left is rounding: each gradient's absolute
-//! rounding `ε` reaches the difference as at most `18 ε / 12h`. A gradient
-//! entry is a sum over the `n²` entries of M, each meeting its pair's
-//! derivative, so `ε <= sqrt(n²) u G`, `u` the unit roundoff and `G` the
-//! largest a gradient entry's terms reach together, and the bar is
-//! `1.5 n u G / h`. For S and T, `G` is `max |g|`. V's gradient is the
-//! sum of the basis centers' terms and the nuclei's, which cancel: `G` is
-//! the largest entry of its terms apart, the gradient with every nucleus's
-//! row taken alone, which [`v_terms_scale`] bounds by the gradient of each
-//! single nucleus's attraction, summed in magnitude.
+//! gradient at that M, along two seeded random unit directions v of all
+//! the atoms at once: `H v` against the difference of the gradient along
+//! v. The three-point difference's truncation, `h² g‴ / 6`, is about 2e-9
+//! times the gradient's third derivative, which reaches 1e1 to 1e3 here
+//! (3e-8 to 2e-6 per coordinate, when it was taken so), above the
+//! rounding bar below, so the five-point one at the same h is taken,
+//! `(8 (g(+h v) - g(-h v)) - (g(+2h v) - g(-2h v))) / 12h`. Its truncation
+//! is `h⁴ g⁽⁵⁾ / 30`, under 1e-12 for any fifth derivative below 1e2 times
+//! the third's, a tenth of the smallest bar, and what is left is rounding:
+//! each gradient's absolute rounding `ε` reaches the difference as at most
+//! `18 ε / 12h`. A gradient entry is a sum over the `n²` entries of M,
+//! each meeting its pair's derivative, so `ε <= sqrt(n²) u G`, `u` the
+//! unit roundoff and `G` the largest a gradient entry's terms reach
+//! together, and the bar is `1.5 n u G / h`. For S and T, `G` is
+//! `max |g|`. V's gradient is the sum of the basis centers' terms and the
+//! nuclei's, which cancel: `G` is the largest entry of its terms apart,
+//! the gradient with every nucleus's row taken alone, which
+//! [`v_terms_scale`] bounds by the gradient of each single nucleus's
+//! attraction, summed in magnitude. Along a unit direction the same
+//! analysis holds: the moved coordinates' third and fifth derivatives
+//! along v are bounded by the per-coordinate ones it combines.
+//!
+//! The difference is not taken here: `writes_the_difference_references`
+//! takes it once and commits it, with the gradient at the undisplaced
+//! geometry beside it, to `tests/data/one_electron_hessian_fd.json`
+//! (`docs/testing.md`, "Finite-difference references are generated, not
+//! recomputed"). Each check holds the gradient to that copy first, the
+//! guard, within its rounding `ε = n u G` above.
 //!
 //! **Symmetric** to 1e-13 of the largest element: S's and T's to the
 //! bit, by construction, and V's to the rounding of the two triangles'
@@ -27,10 +38,11 @@
 
 mod common;
 
-use common::same_bits_on_one_and_eight_threads;
+use std::collections::BTreeMap;
+
+use common::{displaced, fd, random_symmetric, same_bits_on_one_and_eight_threads, skew_water};
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
-use fb_core::types::Double3;
 use fb_integrals_host::s_overlap_gradient::overlap_gradient;
 use fb_integrals_host::s_overlap_hessian::overlap_hessian;
 use fb_integrals_host::t_kinetic_gradient::kinetic_gradient;
@@ -45,33 +57,65 @@ const H: f64 = 1e-4;
 const SYMMETRY_BAR: f64 = 1e-13;
 /// The orbital sets.
 const SETS: [&str; 2] = ["cc-pvdz", "cc-pvtz"];
+/// The seed of M.
+const SEED: u64 = 0x2144;
+/// The seeds of the two directions the difference is taken along.
+const DIRECTIONS: [u64; 2] = [0x2506_0001, 0x2506_0002];
+/// This file's reference, `tests/data/one_electron_hessian_fd.json`.
+const TEST: &str = "one_electron_hessian";
+/// What the reference was taken at.
+const TAKEN: fd::Taken = fd::Taken {
+    h: H,
+    seed: SEED,
+    directions: DIRECTIONS,
+};
 
-/// A water with no symmetry, bohr.
-fn water() -> Molecule {
-    let m = fb_io::xyz::parse_xyz("3\n\nO 0 0 0\nH 0 0 1\nH 0 1 0\n", 0, 1).expect("an XYZ");
-    moved(
-        &m,
-        &[[0.0, 0.0, 0.0], [1.43, 0.21, -1.07], [-1.38, 0.35, -1.12]],
-    )
+/// The three integrals, each with its key into the reference.
+#[derive(Clone, Copy)]
+enum Integral {
+    S,
+    T,
+    V,
 }
 
-/// `m` with its atoms at `at`, bohr.
-fn moved(m: &Molecule, at: &[[f64; 3]]) -> Molecule {
-    let atoms = m
-        .atoms()
-        .iter()
-        .zip(at)
-        .map(|(atom, p)| {
-            let mut atom = *atom;
-            atom.position = Double3 {
-                x: p[0],
-                y: p[1],
-                z: p[2],
-            };
-            atom
-        })
-        .collect();
-    Molecule::new(atoms, m.charge(), m.multiplicity())
+impl Integral {
+    /// Its key in the reference for the set `name`.
+    fn key(self, name: &str) -> String {
+        let what = match self {
+            Self::S => "d²S",
+            Self::T => "d²T",
+            Self::V => "d²V",
+        };
+        format!("{name} {what}")
+    }
+
+    /// Its gradient in the set `name` at `m`, the nuclei with the atoms.
+    fn gradient(self, name: &str, m: &Molecule, w: &[f64]) -> Vec<f64> {
+        let basis = orbital(name, m);
+        match self {
+            Self::S => overlap_gradient(&basis, w),
+            Self::T => kinetic_gradient(&basis, w),
+            Self::V => potential_en_gradient(&basis, &point_charges(m), w),
+        }
+    }
+
+    /// Its Hessian in the set `name` at `m`.
+    fn hessian(self, name: &str, m: &Molecule, w: &[f64]) -> Vec<f64> {
+        let basis = orbital(name, m);
+        match self {
+            Self::S => overlap_hessian(&basis, w),
+            Self::T => kinetic_hessian(&basis, w),
+            Self::V => potential_en_hessian(&basis, &point_charges(m), w),
+        }
+    }
+
+    /// `G`, the scale of its gradient's rounding (module docs).
+    fn scale(self, name: &str, m: &Molecule, w: &[f64]) -> f64 {
+        match self {
+            Self::V => v_terms_scale(&orbital(name, m), &point_charges(m), w),
+            _ => max_abs(&self.gradient(name, m, w)),
+        }
+    }
 }
 
 /// The orbital set `name` on `m`, primitive-normalized as the pipeline does.
@@ -81,29 +125,6 @@ fn orbital(name: &str, m: &Molecule) -> BasisSet {
         .primitive_normalized()
         .place(m)
         .expect("the basis covers the molecule")
-}
-
-/// A symmetric `n × n` matrix of uniform entries in [-1, 1), from a fixed
-/// seed (splitmix64).
-fn random_symmetric(n: usize) -> Vec<f64> {
-    let mut state: u64 = 0x2144;
-    let mut next = || {
-        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^= z >> 31;
-        2.0 * (z >> 11) as f64 / (1_u64 << 53) as f64 - 1.0
-    };
-    let mut w = vec![0.0; n * n];
-    for j in 0..n {
-        for i in 0..=j {
-            let v = next();
-            w[i + n * j] = v;
-            w[j + n * i] = v;
-        }
-    }
-    w
 }
 
 /// The largest magnitude of `v`.
@@ -129,53 +150,42 @@ fn v_terms_scale(basis: &BasisSet, charges: &[PointCharge], m: &[f64]) -> f64 {
     max_abs(&sum)
 }
 
-/// `got`, `3 n_atom × 3 n_atom`, against the five-point difference of
-/// `gradient` at `m`'s atoms within `1.5 n u scale / h`, and symmetric
-/// within [`SYMMETRY_BAR`] of its largest element; each printed.
-fn check(
-    what: &str,
-    m: &Molecule,
-    n: usize,
-    scale: f64,
-    got: &[f64],
-    gradient: impl Fn(&Molecule) -> Vec<f64>,
-) {
-    let at: Vec<[f64; 3]> = m
-        .atoms()
-        .iter()
-        .map(|a| [a.position.x, a.position.y, a.position.z])
-        .collect();
-    let n3 = 3 * at.len();
+/// `integral`'s Hessian in the set `name`, `3 n_atom × 3 n_atom`, after
+/// its guard, against the committed five-point difference of its gradient
+/// along each direction within `1.5 n u G / h`, and symmetric within
+/// [`SYMMETRY_BAR`] of its largest element; each printed.
+fn check(integral: Integral, name: &str) {
+    let what = integral.key(name);
+    let reference = fd::read(TEST, &TAKEN, &what);
+    let m = skew_water();
+    let n = orbital(name, &m).nao_sphe() as usize;
+    let w = random_symmetric(SEED, n);
+    let scale = integral.scale(name, &m, &w);
+    let unit = n as f64 * f64::EPSILON / 2.0 * scale;
+    let moved_by = fd::guard(TEST, &reference, &integral.gradient(name, &m, &w), unit);
+    let got = integral.hessian(name, &m, &w);
+    let n3 = 3 * m.atoms().len();
     assert_eq!(got.len(), n3 * n3, "{what}: the length");
-    let gradient_at = |c: usize, step: f64| {
-        let mut p = at.clone();
-        p[c / 3][c % 3] += step;
-        gradient(&moved(m, &p))
-    };
-    let bar = 1.5 * n as f64 * f64::EPSILON / 2.0 * scale / H;
-    let (mut worst, mut three_point) = (0.0_f64, 0.0_f64);
-    for c in 0..n3 {
-        let (plus, minus) = (gradient_at(c, H), gradient_at(c, -H));
-        let (plus2, minus2) = (gradient_at(c, 2.0 * H), gradient_at(c, -2.0 * H));
+    let bar = 1.5 * unit / H;
+    let mut worst = 0.0_f64;
+    for (&seed, want) in DIRECTIONS.iter().zip(&reference.difference) {
+        let v = fd::direction(seed, n3);
         for r in 0..n3 {
-            let five = (8.0 * (plus[r] - minus[r]) - (plus2[r] - minus2[r])) / (12.0 * H);
-            let three = (plus[r] - minus[r]) / (2.0 * H);
             // Column c is the derivative by coordinate c.
-            let analytic = got[r * n3 + c];
-            worst = worst.max((analytic - five).abs());
-            three_point = three_point.max((analytic - three).abs());
+            let hv: f64 = (0..n3).map(|c| got[r * n3 + c] * v[c]).sum();
+            worst = worst.max((hv - want[r]).abs());
         }
     }
-    let largest = max_abs(got);
+    let largest = max_abs(&got);
     let asymmetry = (0..n3)
         .flat_map(|r| (0..n3).map(move |c| (r, c)))
         .fold(0.0_f64, |w, (r, c)| {
             w.max((got[r * n3 + c] - got[c * n3 + r]).abs())
         });
     println!(
-        "{what}: n {n}, max |H| {largest:.3e}, max |analytic - five-point| = {worst:.2e}, \
-         bar {bar:.2e}; the three-point difference's {three_point:.2e}; \
-         asymmetry / max |H| = {:.2e}",
+        "{what}: n {n}, seed {SEED:#x}, directions {DIRECTIONS:#x?}, guard moved \
+         {moved_by:.2e} of {unit:.2e}, max |H| {largest:.3e}, max |H v - five-point| = \
+         {worst:.2e}, bar {bar:.2e}; asymmetry / max |H| = {:.2e}",
         asymmetry / largest
     );
     assert!(worst <= bar, "{what}: {worst:e} > {bar:e}");
@@ -191,15 +201,8 @@ fn check(
     ignore = "miri: over 60 s interpreted (2026-12-03): S's Hessian against its gradient's central difference"
 )]
 fn the_overlap_hessian_is_the_gradients_central_difference() {
-    let m = water();
     for name in SETS {
-        let basis = orbital(name, &m);
-        let n = basis.nao_sphe() as usize;
-        let w = random_symmetric(n);
-        let scale = max_abs(&overlap_gradient(&basis, &w));
-        let got = overlap_hessian(&basis, &w);
-        let gradient = |x: &Molecule| overlap_gradient(&orbital(name, x), &w);
-        check(&format!("{name} d²S"), &m, n, scale, &got, gradient);
+        check(Integral::S, name);
     }
 }
 
@@ -209,15 +212,8 @@ fn the_overlap_hessian_is_the_gradients_central_difference() {
     ignore = "miri: over 60 s interpreted (2026-12-03): T's Hessian against its gradient's central difference"
 )]
 fn the_kinetic_hessian_is_the_gradients_central_difference() {
-    let m = water();
     for name in SETS {
-        let basis = orbital(name, &m);
-        let n = basis.nao_sphe() as usize;
-        let w = random_symmetric(n);
-        let scale = max_abs(&kinetic_gradient(&basis, &w));
-        let got = kinetic_hessian(&basis, &w);
-        let gradient = |x: &Molecule| kinetic_gradient(&orbital(name, x), &w);
-        check(&format!("{name} d²T"), &m, n, scale, &got, gradient);
+        check(Integral::T, name);
     }
 }
 
@@ -227,40 +223,64 @@ fn the_kinetic_hessian_is_the_gradients_central_difference() {
     ignore = "miri: over 60 s interpreted (2026-12-03): V's Hessian against its gradient's central difference"
 )]
 fn the_potential_hessian_is_the_gradients_central_difference() {
-    check_potential(SETS[0]);
+    check(Integral::V, SETS[0]);
 }
 
-/// V's in cc-pVTZ, f on O: the five-point difference's 36 gradients in
-/// the larger set are most of its time, past the gate's bar in a debug
-/// build, so it is a slow case and the cc-pVDZ one its family's
-/// representative (`docs/testing.md`, "Slow cases").
+/// V's in cc-pVTZ, f on O.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): V's cc-pVTZ Hessian against its gradient's central difference"
+)]
 fn the_potential_hessian_is_the_gradients_central_difference_in_cc_pvtz() {
-    if fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+    check(Integral::V, SETS[1]);
+}
+
+/// The generator (`docs/testing.md`, "Finite-difference references are
+/// generated, not recomputed"): for each integral and set, the gradient at
+/// the skew water, the guard's value, and its five-point central
+/// difference along each direction,
+/// `(8 (g(+h v) - g(-h v)) - (g(+2h v) - g(-2h v))) / 12h`, written to
+/// `tests/data/one_electron_hessian_fd.json`. It runs only under
+/// `FB_WRITE_FD_REFERENCES=1` (`fd::command`); otherwise it returns at
+/// once, so no gate takes a difference.
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: writes its references only under FB_WRITE_FD_REFERENCES=1, never interpreted"
+)]
+fn writes_the_difference_references() {
+    if !fd::writing() {
+        eprintln!("skipped: writes its references only under {}=1", fd::WRITE);
         return;
     }
-    check_potential(SETS[1]);
-}
-
-/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
-/// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
-fn fast_tests() -> bool {
-    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
-}
-
-/// V's Hessian in the orbital set `name` against the central difference of
-/// its gradient, the nuclei moving with the atoms.
-fn check_potential(name: &str) {
-    let m = water();
-    let basis = orbital(name, &m);
-    let n = basis.nao_sphe() as usize;
-    let w = random_symmetric(n);
-    let charges = point_charges(&m);
-    let scale = v_terms_scale(&basis, &charges, &w);
-    let got = potential_en_hessian(&basis, &charges, &w);
-    let gradient = |x: &Molecule| potential_en_gradient(&orbital(name, x), &point_charges(x), &w);
-    check(&format!("{name} d²V"), &m, n, scale, &got, gradient);
+    let m = skew_water();
+    let mut cases = BTreeMap::new();
+    for name in SETS {
+        let w = random_symmetric(SEED, orbital(name, &m).nao_sphe() as usize);
+        for integral in [Integral::S, Integral::T, Integral::V] {
+            let g = |by: f64, v: &[f64]| integral.gradient(name, &displaced(&m, by, v), &w);
+            let difference = DIRECTIONS
+                .iter()
+                .map(|&seed| {
+                    let v = fd::direction(seed, 3 * m.atoms().len());
+                    let (plus, minus) = (g(H, &v), g(-H, &v));
+                    let (plus2, minus2) = (g(2.0 * H, &v), g(-2.0 * H, &v));
+                    (0..plus.len())
+                        .map(|r| (8.0 * (plus[r] - minus[r]) - (plus2[r] - minus2[r])) / (12.0 * H))
+                        .collect()
+                })
+                .collect();
+            cases.insert(
+                integral.key(name),
+                fd::Case {
+                    value: integral.gradient(name, &m, &w),
+                    difference,
+                },
+            );
+        }
+    }
+    fd::write(TEST, &TAKEN, &cases);
 }
 
 /// Each Hessian carries the same bits on one thread as on eight: each
@@ -272,9 +292,9 @@ fn check_potential(name: &str) {
     ignore = "miri: over 60 s interpreted (2026-12-03): each Hessian on one thread and on eight"
 )]
 fn the_thread_count_does_not_change_a_bit() {
-    let m = water();
+    let m = skew_water();
     let basis = orbital(SETS[0], &m);
-    let w = random_symmetric(basis.nao_sphe() as usize);
+    let w = random_symmetric(SEED, basis.nao_sphe() as usize);
     let charges = point_charges(&m);
     assert!(same_bits_on_one_and_eight_threads(|| {
         let mut h = overlap_hessian(&basis, &w);

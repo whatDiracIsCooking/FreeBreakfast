@@ -316,6 +316,7 @@ dependencies = [
  "fb-io",
  "libm",
  "rayon",
+ "serde_json",
 ]
 
 [[package]]

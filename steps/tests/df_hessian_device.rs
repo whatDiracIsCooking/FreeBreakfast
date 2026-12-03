@@ -17,13 +17,23 @@
 //!   bohr) of the gradient's three-center term `Σ Γ d(mn|P)/dR` at the
 //!   same fixed Γ inputs (C and the pairs), which the pass leaves beside
 //!   its own (`HessianInto::gradient`), the manager built again at each
-//!   displaced geometry: within 1e-7 hartree/bohr². The second-order
-//!   difference's truncation is `h² g‴ / 6`, about 2e-9 at an O(10) third
-//!   derivative of the gradient (the gradient's own case measured its
-//!   energy's at this C and found the second-order difference within
-//!   1.6e-9); its rounding, about `ε |g| / h`, is 1e-11, and the analytic
-//!   side's far below. So the bar holds the second-order difference with
-//!   room: no truncation to remove. Measured (RTX 3080): 4.1e-9.
+//!   displaced geometry, along two seeded random unit directions v of all
+//!   the atoms at once, `H v` against the difference of the gradient along
+//!   v: within 1e-7 hartree/bohr². The second-order difference's
+//!   truncation is `h² g‴(v, v) / 6`, about 2e-9 at an O(10) third
+//!   derivative of the gradient along a unit direction (the gradient's own
+//!   case measured its energy's at this C and found the second-order
+//!   difference within 1.6e-9); its rounding, about `ε |g| / h`, is 1e-11,
+//!   and the analytic side's far below. So the bar holds the second-order
+//!   difference with room: no truncation to remove. Measured per
+//!   coordinate (RTX 3080): 4.1e-9. The difference is not taken here:
+//!   `writes_the_difference_references` takes it once and commits it,
+//!   with the gradient's term at the undisplaced geometry beside it, to
+//!   `tests/data/df_hessian_device_fd.json` (`docs/testing.md`,
+//!   "Finite-difference references are generated, not recomputed"). The
+//!   check holds that term to the copy first, the guard, within 1e-11 of
+//!   its largest element: the same arithmetic but for the order of the
+//!   kernel's atomic adds, `√N ε`, as below.
 //! - **Narrowest and split against widest and fused.** The same pass at
 //!   the narrowest aux batches a limit gives, the least `[eri]
 //!   mem_per_gpu` (a J/K width of a few rows, which caps the pass's), and
@@ -75,6 +85,11 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+// The references alone, not `common`: its allocation record would watch
+// the probes' `run`, which stage on the heap as a test's may.
+#[path = "common/fd.rs"]
+mod fd;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -95,6 +110,19 @@ use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessia
 
 /// The step of the central difference, bohr.
 const H: f64 = 1e-4;
+/// The seeds of the two directions the difference is taken along.
+const DIRECTIONS: [u64; 2] = [0x2506_0001, 0x2506_0002];
+/// This file's reference, `tests/data/df_hessian_device_fd.json`.
+const TEST: &str = "df_hessian_device";
+/// What the reference was taken at: no random Γ, the C is [`c_of`]'s and
+/// the pairs the gradient pass leaves at it.
+const TAKEN: fd::Taken = fd::Taken {
+    h: H,
+    seed: 0,
+    directions: DIRECTIONS,
+};
+/// The reference's one case.
+const KEY: &str = "h2o/cc-pvdz/cc-pvdz-jkfit";
 /// The bar against the difference, hartree/bohr².
 const BAR: f64 = 1e-7;
 /// The bar of the narrowest, split and two-GPU passes against the widest
@@ -407,14 +435,14 @@ fn water() -> Molecule {
     )
 }
 
-/// `m` with coordinate `x = 3 A + k` moved by `step` bohr.
-fn displaced(m: &Molecule, x: usize, step: f64) -> Molecule {
+/// The atoms of `m` moved by `by` along `v`, `3 A + k`, bohr.
+fn displaced(m: &Molecule, by: f64, v: &[f64]) -> Molecule {
     let mut atoms = m.atoms().to_vec();
-    let p = &mut atoms[x / 3].position;
-    match x % 3 {
-        0 => p.x += step,
-        1 => p.y += step,
-        _ => p.z += step,
+    for (a, atom) in atoms.iter_mut().enumerate() {
+        let p = &mut atom.position;
+        p.x += by * v[3 * a];
+        p.y += by * v[3 * a + 1];
+        p.z += by * v[3 * a + 2];
     }
     Molecule::new(atoms, m.charge(), m.multiplicity())
 }
@@ -540,51 +568,75 @@ fn least(m: &Molecule) -> u64 {
     EriManager::least_mem_per_gpu(&EriDims::count(&basis, Some(&aux)), 1, 2)
 }
 
-/// The pass's term against the central difference of the gradient's
-/// three-center term at the same C and pairs, within 1e-7 hartree/bohr².
+/// The explicit pass alone, fused, at the pairs `pairs` on `m`.
+const EXPLICIT: Job = Job::Hessian {
+    split: false,
+    cross: None,
+};
+
+/// The pass's term along each direction against the committed central
+/// difference of the gradient's three-center term at the same C and
+/// pairs, within 1e-7 hartree/bohr², after that term's guard.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_pass_matches_the_gradients_difference_on_a_skew_water() {
+    let reference = fd::read(TEST, &TAKEN, KEY);
     let m = water();
     let pairs = pairs_of(&m);
-    let plain = run(
-        &m,
-        None,
-        Job::Hessian {
-            split: false,
-            cross: None,
-        },
-        &pairs,
-    );
-    let n3 = plain.gradient.len();
-    let mut want = vec![0.0; n3 * n3];
-    for x in 0..n3 {
-        let up = run(
-            &displaced(&m, x, H),
-            None,
-            Job::Hessian {
-                split: false,
-                cross: None,
-            },
-            &pairs,
-        );
-        let down = run(
-            &displaced(&m, x, -H),
-            None,
-            Job::Hessian {
-                split: false,
-                cross: None,
-            },
-            &pairs,
-        );
-        for y in 0..n3 {
-            want[x * n3 + y] = (up.gradient[y] - down.gradient[y]) / (2.0 * H);
-        }
+    let plain = run(&m, None, EXPLICIT, &pairs);
+    let guard_bar = SAME_BAR * worst(&plain.gradient, &plain.gradient).1;
+    let moved_by = fd::guard(TEST, &reference, &plain.gradient, guard_bar);
+    let mut off = 0.0_f64;
+    for (&seed, want) in DIRECTIONS.iter().zip(&reference.difference) {
+        let v = fd::direction(seed, plain.gradient.len());
+        off = off.max(worst(&fd::along(&plain.hessian, &v), want).0);
     }
-    let (off, largest) = worst(&plain.hessian, &want);
-    println!("max |H| = {largest:.3e}, max |H − difference| = {off:.2e}");
+    let largest = worst(&plain.hessian, &plain.hessian).1;
+    println!(
+        "directions {DIRECTIONS:#x?}: guard moved {moved_by:.2e} of {guard_bar:.2e}; max |H| = \
+         {largest:.3e}, max |H v − difference| = {off:.2e}"
+    );
     assert!(largest > 1e-1, "the term is not empty");
-    assert!(off <= BAR, "{:?} against {want:?}", plain.hessian);
+    assert!(
+        off <= BAR,
+        "H v misses the difference by {off:e}: {:?}",
+        plain.hessian
+    );
+}
+
+/// The generator (`docs/testing.md`, "Finite-difference references are
+/// generated, not recomputed"): the gradient's three-center term at the
+/// skew water, the guard's value, and its central difference along each
+/// direction at the undisplaced geometry's pairs,
+/// `(g(+h v) - g(-h v)) / 2h`, written to
+/// `tests/data/df_hessian_device_fd.json`. It runs only under
+/// `FB_WRITE_FD_REFERENCES=1` (`fd::command`); otherwise it returns at
+/// once, so no gate takes a difference.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn writes_the_difference_references() {
+    if !fd::writing() {
+        eprintln!("skipped: writes its references only under {}=1", fd::WRITE);
+        return;
+    }
+    let m = water();
+    let pairs = pairs_of(&m);
+    let g = |by: f64, v: &[f64]| run(&displaced(&m, by, v), None, EXPLICIT, &pairs).gradient;
+    let value = run(&m, None, EXPLICIT, &pairs).gradient;
+    let difference = DIRECTIONS
+        .iter()
+        .map(|&seed| {
+            let v = fd::direction(seed, value.len());
+            let (up, down) = (g(H, &v), g(-H, &v));
+            up.iter()
+                .zip(&down)
+                .map(|(u, d)| (u - d) / (2.0 * H))
+                .collect()
+        })
+        .collect();
+    let cases =
+        std::collections::BTreeMap::from([(KEY.to_owned(), fd::Case { value, difference })]);
+    fd::write(TEST, &TAKEN, &cases);
 }
 
 /// The pass at the narrowest batches the ERI buffer admits, and split into

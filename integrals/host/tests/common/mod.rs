@@ -1,7 +1,9 @@
 //! What the host integrals' tests share: a file of a fixture directory of
 //! `tests/data`, a geometry of the workspace's `tests/data`, a basis
-//! or an aux basis placed on it, and the comparison of a packed lower
-//! triangle with a PySCF reference at the bar.
+//! or an aux basis placed on it, the comparison of a packed lower
+//! triangle with a PySCF reference at the bar, and for the derivatives'
+//! tests a skew water, its atoms moved, a random symmetric `Γ`, and their
+//! finite-difference references ([`fd`]).
 
 #![allow(
     dead_code,
@@ -11,6 +13,8 @@
 use std::path::{Path, PathBuf};
 
 use fb_core::primitives::lower_index;
+
+pub mod fd;
 
 /// The bar, relative to the reference's largest magnitude.
 pub const BAR: f64 = 1e-12;
@@ -98,4 +102,74 @@ pub fn compare(label: &str, got: &[f64], reference: &Path, n: usize) {
         "{label}: max |got - ref| = {worst:e} > {:e}",
         BAR * scale
     );
+}
+
+/// A symmetric `n × n` matrix of uniform entries in [-1, 1) from `seed`
+/// (splitmix64): the `Γ` a derivative is contracted with, no structure to
+/// hide a term.
+pub fn random_symmetric(seed: u64, n: usize) -> Vec<f64> {
+    let mut state = seed;
+    let mut next = || {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^= z >> 31;
+        2.0 * (z >> 11) as f64 / (1_u64 << 53) as f64 - 1.0
+    };
+    let mut w = vec![0.0; n * n];
+    for j in 0..n {
+        for i in 0..=j {
+            let v = next();
+            w[i + n * j] = v;
+            w[j + n * i] = v;
+        }
+    }
+    w
+}
+
+/// A water with no symmetry, bohr: the derivatives' tests' own.
+pub fn skew_water() -> fb_basis::molecule::Molecule {
+    let m = fb_io::xyz::parse_xyz("3\n\nO 0 0 0\nH 0 0 1\nH 0 1 0\n", 0, 1).expect("an XYZ");
+    moved(
+        &m,
+        &[[0.0, 0.0, 0.0], [1.43, 0.21, -1.07], [-1.38, 0.35, -1.12]],
+    )
+}
+
+/// `m` with its atoms at `at`, bohr.
+pub fn moved(m: &fb_basis::molecule::Molecule, at: &[[f64; 3]]) -> fb_basis::molecule::Molecule {
+    let atoms = m
+        .atoms()
+        .iter()
+        .zip(at)
+        .map(|(atom, p)| {
+            let mut atom = *atom;
+            atom.position = fb_core::types::Double3 {
+                x: p[0],
+                y: p[1],
+                z: p[2],
+            };
+            atom
+        })
+        .collect();
+    fb_basis::molecule::Molecule::new(atoms, m.charge(), m.multiplicity())
+}
+
+/// The atoms of `m` moved by `by` along `v`, `3 A + k`, bohr.
+pub fn displaced(
+    m: &fb_basis::molecule::Molecule,
+    by: f64,
+    v: &[f64],
+) -> fb_basis::molecule::Molecule {
+    let at: Vec<[f64; 3]> = m
+        .atoms()
+        .iter()
+        .enumerate()
+        .map(|(a, atom)| {
+            let p = [atom.position.x, atom.position.y, atom.position.z];
+            std::array::from_fn(|k| p[k] + by * v[3 * a + k])
+        })
+        .collect();
+    moved(m, &at)
 }

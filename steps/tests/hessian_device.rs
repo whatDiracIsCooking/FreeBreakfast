@@ -13,7 +13,7 @@
 //! (`tests/common`). The SCF is loaded from the case's run directory under
 //! `tests/data/runs`, written at those tolerances (`common::loaded`), but
 //! for the skew water in cc-pVDZ, the family's representative, and the
-//! central difference's displaced gradients, which run the whole chain.
+//! difference's generator's gradients, which run the whole chain.
 //!
 //! **The bars, one run, by analysis** (`docs/hessian.md`, "The bars").
 //!
@@ -56,19 +56,28 @@
 //!
 //! - **The skew water's Hessian against a central difference of
 //!   `calculation = "gradient"` within 1e-5 hartree/bohr²**, at h = 1e-3
-//!   bohr, each of the 18 displaced gradients a full SCF at the same
-//!   tolerances, run here: the step model has no nested rerun. The
-//!   difference's truncation is `h²/6` times the gradient's third
-//!   derivative, the energy's fourth, along the coordinate: water's
-//!   largest is its O–H stretch's, `14 D a⁴` of a Morse curve at D ≈ 0.2
-//!   Eh and a ≈ 1.2 bohr⁻¹, about 6 hartree/bohr⁴, and the bar allows ten
-//!   times that, 60, for the cross derivatives the Morse curve does not
-//!   see: `1e-6 / 6 · 60 = 1e-5`. Each gradient moves at first order in its
+//!   bohr, along two seeded random unit directions v of all the atoms at
+//!   once, `H v` against `(g(+h v) - g(-h v)) / 2h`, each displaced
+//!   gradient a full SCF at the same tolerances: the step model has no
+//!   nested rerun. The difference's truncation is `h²/6` times the
+//!   gradient's third derivative, the energy's fourth, along v: water's
+//!   largest along a coordinate is its O–H stretch's, `14 D a⁴` of a Morse
+//!   curve at D ≈ 0.2 Eh and a ≈ 1.2 bohr⁻¹, about 6 hartree/bohr⁴, and
+//!   the bar allows ten times that, 60, for the cross derivatives the
+//!   Morse curve does not see and a unit direction mixes in:
+//!   `1e-6 / 6 · 60 = 1e-5`. Each gradient moves at first order in its
 //!   SCF's commutator, 1e-10, through derivative integrals of a few
 //!   hartree/bohr, so the difference carries a few 1e-10 over `2h`, about
-//!   1e-7, far under it. A slow case (`docs/testing.md`, "Slow cases"):
-//!   nineteen calculations; `the_skew_water_in_cc_pvdz_matches_pyscf` is
-//!   its family's representative.
+//!   1e-7, far under it. The difference is not taken here:
+//!   `writes_the_difference_references` takes it once, five gradient
+//!   calculations, and commits it with the gradient at the undisplaced
+//!   geometry beside it to `tests/data/hessian_device_fd.json`
+//!   (`docs/testing.md`, "Finite-difference references are generated, not
+//!   recomputed"). The check holds the Hessian run's own gradient, its SCF
+//!   loaded, to that copy first, the guard, within 1e-8 hartree/bohr, the
+//!   gradient's own bar against PySCF: two SCFs at these tolerances along
+//!   different paths give gradients a few 1e-10 apart, and a change to the
+//!   chain past that is one the reference has not seen.
 //! - **Water's frequencies at its DF-RHF/cc-pVDZ minimum within 1e-3
 //!   cm⁻¹ of PySCF's** (`data/frequencies.json`, `thermo.harmonic_analysis`
 //!   at `COMMON_ISOTOPE_MASSES`): the Hessian's 1e-7 hartree/bohr² against
@@ -110,7 +119,7 @@ use common::dimer::{
     AtDefaults, REDUCED_EXPONENT, at_defaults, column_sensitivities, largest_distance,
     orbital_hessian_bounds,
 };
-use common::{fast_tests, max_abs, max_abs_difference};
+use common::{fast_tests, fd, max_abs, max_abs_difference};
 
 /// The bar on each element of a term and of the total, hartree/bohr².
 const TERM_BAR: f64 = 1e-7;
@@ -125,6 +134,18 @@ const SAME_BAR: f64 = 1e-10;
 const STEP: f64 = 1e-3;
 /// The bar of the Hessian against the central difference, hartree/bohr².
 const DIFFERENCE_BAR: f64 = 1e-5;
+/// The guard's bar on the gradient against the reference's, hartree/bohr.
+const GUARD_BAR: f64 = 1e-8;
+/// The seeds of the two directions the difference is taken along.
+const DIRECTIONS: [u64; 2] = [0x2506_0001, 0x2506_0002];
+/// This file's reference, `tests/data/hessian_device_fd.json`.
+const TEST: &str = "hessian_device";
+/// What the reference was taken at: no Γ, the whole calculation.
+const TAKEN: fd::Taken = fd::Taken {
+    h: STEP,
+    seed: 0,
+    directions: DIRECTIONS,
+};
 /// The bar on each frequency against PySCF's, cm⁻¹.
 const FREQUENCY_BAR: f64 = 1e-3;
 /// The bar on each rigid motion's mass-weighted eigenvalue, of the bend's.
@@ -185,6 +206,7 @@ fn array(case: &Value, key: &str) -> Vec<f64> {
 /// What a Hessian calculation left.
 struct Found {
     total: Vec<f64>,
+    gradient: Vec<f64>,
     terms: Vec<(&'static str, Vec<f64>)>,
     asymmetry: f64,
     sum_rule: f64,
@@ -257,6 +279,7 @@ fn hessian_on(
     let out = run.plan.output(HessianStep);
     let found = Found {
         total: out.total().to_vec(),
+        gradient: run.plan.output(GradientStep).total().to_vec(),
         terms: out.terms().map(|(name, t)| (name, t.to_vec())).collect(),
         asymmetry: out.asymmetry(),
         sum_rule: out.sum_rule(),
@@ -437,40 +460,87 @@ fn gradient(case: &Value) -> Vec<f64> {
     run.plan.output(GradientStep).total().to_vec()
 }
 
-/// The skew water in cc-pVDZ / cc-pVDZ-JKFIT against a central difference
-/// of `calculation = "gradient"` at h = [`STEP`], within
-/// [`DIFFERENCE_BAR`]. Slow: nineteen calculations.
+/// `case` with its atoms moved by `by` along `v`, bohr, named `name`.
+fn displaced(case: &Value, by: f64, v: &[f64], name: &str) -> Value {
+    let mut moved = case.clone();
+    for (x, step) in v.iter().enumerate() {
+        let coord = &mut moved["atoms"][x / 3]["coord"][x % 3];
+        *coord = (coord.as_f64().unwrap() + by * step).into();
+    }
+    moved["name"] = name.into();
+    moved
+}
+
+/// The skew water in cc-pVDZ / cc-pVDZ-JKFIT along each direction against
+/// the committed central difference of `calculation = "gradient"` at
+/// h = [`STEP`], within [`DIFFERENCE_BAR`], after the gradient's guard.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_skew_water_matches_a_central_difference_of_the_gradient() {
-    if fast_tests() {
-        return;
-    }
     let case = case("h2o");
-    let analytic = hessian(&case, false).total;
+    let reference = fd::read(TEST, &TAKEN, "h2o");
+    let found = hessian(&case, false);
+    let moved_by = fd::guard(TEST, &reference, &found.gradient, GUARD_BAR);
     let n = 3 * case["atoms"].as_array().unwrap().len();
-    assert_eq!(analytic.len(), n * n, "3 n_atom square");
+    assert_eq!(found.total.len(), n * n, "3 n_atom square");
     let mut worst = 0.0_f64;
-    for x in 0..n {
-        let [plus, minus] = [1.0, -1.0].map(|sign: f64| {
-            let mut displaced = case.clone();
-            let coord = &mut displaced["atoms"][x / 3]["coord"][x % 3];
-            *coord = (coord.as_f64().unwrap() + sign * STEP).into();
-            displaced["name"] =
-                format!("h2o_{x}_{}", if sign > 0.0 { "plus" } else { "minus" }).into();
-            gradient(&displaced)
-        });
-        for y in 0..n {
-            let difference = (plus[y] - minus[y]) / (2.0 * STEP);
-            worst = worst.max((analytic[x * n + y] - difference).abs());
-        }
+    for (&seed, want) in DIRECTIONS.iter().zip(&reference.difference) {
+        let v = fd::direction(seed, n);
+        worst = worst.max(max_abs_difference(&fd::along(&found.total, &v), want));
     }
     let report = format!(
-        "h2o against the central difference at h = {STEP:e}: {worst:.1e} hartree/bohr², max |H| {:.4}",
-        max_abs(&analytic)
+        "h2o along {DIRECTIONS:#x?} against the central difference at h = {STEP:e}: guard moved \
+         {moved_by:.1e} of {GUARD_BAR:e}, {worst:.1e} hartree/bohr², max |H| {:.4}",
+        max_abs(&found.total)
     );
     println!("{report}");
     assert!(worst <= DIFFERENCE_BAR, "{report}");
+}
+
+/// The generator (`docs/testing.md`, "Finite-difference references are
+/// generated, not recomputed"): `calculation = "gradient"` at the skew
+/// water, the guard's value, and its central difference along each
+/// direction, `(g(+h v) - g(-h v)) / 2h`, each displaced gradient the
+/// whole chain, written to `tests/data/hessian_device_fd.json`. It runs
+/// only under `FB_WRITE_FD_REFERENCES=1` (`fd::command`); otherwise it
+/// returns at once, so no gate takes a difference.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn writes_the_difference_references() {
+    if !fd::writing() {
+        eprintln!("skipped: writes its references only under {}=1", fd::WRITE);
+        return;
+    }
+    let case = case("h2o");
+    let n = 3 * case["atoms"].as_array().unwrap().len();
+    let difference = DIRECTIONS
+        .iter()
+        .enumerate()
+        .map(|(d, &seed)| {
+            let v = fd::direction(seed, n);
+            let [plus, minus] = [1.0, -1.0].map(|sign: f64| {
+                let side = if sign > 0.0 { "plus" } else { "minus" };
+                gradient(&displaced(
+                    &case,
+                    sign * STEP,
+                    &v,
+                    &format!("h2o_{d}_{side}"),
+                ))
+            });
+            plus.iter()
+                .zip(&minus)
+                .map(|(p, m)| (p - m) / (2.0 * STEP))
+                .collect()
+        })
+        .collect();
+    let cases = std::collections::BTreeMap::from([(
+        "h2o".to_owned(),
+        fd::Case {
+            value: gradient(&case),
+            difference,
+        },
+    )]);
+    fd::write(TEST, &TAKEN, &cases);
 }
 
 /// The eigenvalues of the symmetric `n × n` `a`, column-major, by cyclic

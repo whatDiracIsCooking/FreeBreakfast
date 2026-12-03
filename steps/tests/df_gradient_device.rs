@@ -9,14 +9,22 @@
 //!
 //! - **Against the energy's difference.** The pass's three-center term
 //!   plus the host's `Σ W d(P|Q)/dR` (`fb_integrals_host`'s
-//!   `metric_gradient`) against a central difference (h = 1e-4 bohr) of
-//!   `E = ½ tr(D J) − ¼ tr(D K)` from `build_jk` at the same D, the
-//!   manager built again at each displaced geometry: within 1e-7
-//!   hartree/bohr, the difference's truncation error `h² E‴ / 6` at an
-//!   O(10) third derivative. Its rounding, about `ε |E| / h`, and the
-//!   analytic side's are far below it. Measured (RTX A6000): 1.6e-9, and
+//!   `metric_gradient`), along two seeded random unit directions v of all
+//!   the atoms at once, `g · v`, against a central difference (h = 1e-4
+//!   bohr) along v of `E = ½ tr(D J) − ¼ tr(D K)` from `build_jk` at the
+//!   same D, the manager built again at each displaced geometry: within
+//!   1e-7 hartree/bohr, the difference's truncation error
+//!   `h² E‴(v, v, v) / 6` at an O(10) third derivative along a unit
+//!   direction. Its rounding, about `ε |E| / h`, and the analytic side's
+//!   are far below it. Measured per coordinate (RTX A6000): 1.6e-9, and
 //!   the fourth-order difference's 2.7e-11, so the bar holds the
-//!   second-order one with room: no truncation to remove.
+//!   second-order one with room: no truncation to remove. The difference
+//!   is not taken here: `writes_the_difference_references` takes it once
+//!   and commits it, with E at the undisplaced geometry beside it, to
+//!   `tests/data/df_gradient_device_fd.json` (`docs/testing.md`,
+//!   "Finite-difference references are generated, not recomputed"). The
+//!   check holds E to that copy first, the guard, within 1e-11 of |E|:
+//!   the same arithmetic but for the order of its sums, `√N ε`, as below.
 //! - **Narrowest and split against widest and fused.** The same pass at
 //!   the narrowest aux batches a limit gives, the least `[eri]
 //!   mem_per_gpu`, whose J/K width of three rows caps the batches of pass
@@ -81,6 +89,12 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+// The references alone, not `common`: its allocation record would watch
+// the probes' `run`, which stage on the heap as a test's may.
+#[path = "common/fd.rs"]
+mod fd;
+
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use fb_basis::BasisSet;
@@ -100,6 +114,18 @@ use fb_integrals_host::df_metric_gradient::metric_gradient;
 
 /// The step of the central difference, bohr.
 const H: f64 = 1e-4;
+/// The seeds of the two directions the difference is taken along.
+const DIRECTIONS: [u64; 2] = [0x2506_0001, 0x2506_0002];
+/// This file's reference, `tests/data/df_gradient_device_fd.json`.
+const TEST: &str = "df_gradient_device";
+/// What the reference was taken at: no random Γ, the C is [`c_of`]'s.
+const TAKEN: fd::Taken = fd::Taken {
+    h: H,
+    seed: 0,
+    directions: DIRECTIONS,
+};
+/// The reference's one case.
+const KEY: &str = "h2o/cc-pvdz/cc-pvdz-jkfit";
 /// The bar against the difference, hartree/bohr.
 const BAR: f64 = 1e-7;
 /// The bar of the narrowest, split and resident passes against the
@@ -552,35 +578,87 @@ fn worst(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).fold(0.0, |m, (x, y)| m.max((x - y).abs()))
 }
 
-/// The pass's gradient against the central difference of the energy
-/// from `build_jk`, within 1e-7 hartree/bohr.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_pass_matches_the_energys_difference_on_a_skew_water() {
-    let m = water();
-    let (out, aux) = run(&m, None, Job::Gradient { split: false }).unwrap();
-    let got = gradient(&out, &aux, false);
+/// The atoms of `m` moved by `by` along `v`, `3 A + k`, bohr.
+fn displaced(m: &Molecule, by: f64, v: &[f64]) -> Molecule {
     let at: Vec<[f64; 3]> = m
         .atoms()
         .iter()
-        .map(|a| [a.position.x, a.position.y, a.position.z])
+        .enumerate()
+        .map(|(a, atom)| {
+            let p = [atom.position.x, atom.position.y, atom.position.z];
+            std::array::from_fn(|k| p[k] + by * v[3 * a + k])
+        })
         .collect();
-    let mut want = Vec::new();
-    for a in 0..at.len() {
-        for k in 0..3 {
-            let energy = |by: f64| {
-                let mut at = at.clone();
-                at[a][k] += by;
-                run(&moved(&m, &at), None, Job::Energy).unwrap().0.energy
-            };
-            want.push((energy(H) - energy(-H)) / (2.0 * H));
-        }
+    moved(m, &at)
+}
+
+/// The pass's gradient along each direction against the committed central
+/// difference of the energy from `build_jk`, within 1e-7 hartree/bohr,
+/// after the energy's guard.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_pass_matches_the_energys_difference_on_a_skew_water() {
+    let reference = fd::read(TEST, &TAKEN, KEY);
+    let m = water();
+    let energy = run(&m, None, Job::Energy).unwrap().0.energy;
+    let guard_bar = SAME_BAR * energy.abs();
+    let moved_by = fd::guard(TEST, &reference, &[energy], guard_bar);
+    let (out, aux) = run(&m, None, Job::Gradient { split: false }).unwrap();
+    let got = gradient(&out, &aux, false);
+    let mut off = 0.0_f64;
+    for (&seed, want) in DIRECTIONS.iter().zip(&reference.difference) {
+        let v = fd::direction(seed, got.len());
+        let along: f64 = got.iter().zip(&v).map(|(g, x)| g * x).sum();
+        off = off.max((along - want[0]).abs());
     }
     let largest = got.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
-    let off = worst(&got, &want);
-    println!("max |g| = {largest:.3e}; max |analytic - difference| = {off:.2e}");
+    println!(
+        "directions {DIRECTIONS:#x?}: guard moved {moved_by:.2e} of {guard_bar:.2e}; max |g| = \
+         {largest:.3e}; max |g · v - difference| = {off:.2e}"
+    );
     assert!(largest > 1e-2, "the gradient is not empty: {got:?}");
-    assert!(off <= BAR, "{got:?} against {want:?}");
+    assert!(
+        off <= BAR,
+        "g · v misses the difference by {off:e}: {got:?}"
+    );
+}
+
+/// The generator (`docs/testing.md`, "Finite-difference references are
+/// generated, not recomputed"): E at the skew water, the guard's value,
+/// and its central difference along each direction,
+/// `(E(+h v) - E(-h v)) / 2h`, written to
+/// `tests/data/df_gradient_device_fd.json`. It runs only under
+/// `FB_WRITE_FD_REFERENCES=1` (`fd::command`); otherwise it returns at
+/// once, so no gate takes a difference.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn writes_the_difference_references() {
+    if !fd::writing() {
+        eprintln!("skipped: writes its references only under {}=1", fd::WRITE);
+        return;
+    }
+    let m = water();
+    let energy = |by: f64, v: &[f64]| {
+        run(&displaced(&m, by, v), None, Job::Energy)
+            .unwrap()
+            .0
+            .energy
+    };
+    let difference = DIRECTIONS
+        .iter()
+        .map(|&seed| {
+            let v = fd::direction(seed, 3 * m.atoms().len());
+            Vec::from([(energy(H, &v) - energy(-H, &v)) / (2.0 * H)])
+        })
+        .collect();
+    let cases = BTreeMap::from([(
+        KEY.to_owned(),
+        fd::Case {
+            value: Vec::from([run(&m, None, Job::Energy).unwrap().0.energy]),
+            difference,
+        },
+    )]);
+    fd::write(TEST, &TAKEN, &cases);
 }
 
 /// The pass at the narrowest batches the ERI buffer admits, and split into
