@@ -506,9 +506,14 @@ fn an_impossible_multiplicity_and_an_unknown_key_name_the_file_and_line() {
     assert!(error.message.starts_with(&at), "{}", error.message);
 }
 
-/// Setup refuses a value of `[eri]`, `[scf]` or `[localization]` out of
-/// range, each refusal naming the file and its table's line, whatever line
-/// the key is on.
+/// Setup refuses a value of `[eri]`, `[scf]`, `[localization]` or
+/// `[hessian]` out of range, each refusal naming the file and its table's
+/// line, whatever line the key is on; and `[metric] write` beside the
+/// conventional mode, whose metric holds nothing, naming `[eri]`'s line.
+/// The rows past the first four each alone catch a check dropped from
+/// setup: a localization of no sweep, a negative localization tolerance, a
+/// CPHF of no iteration, and a conventional run asked to write a metric
+/// file it never fills, each set up rather than refused.
 #[test]
 fn an_optional_tables_refusal_names_the_file_and_the_tables_line() {
     let water = "[molecule]\nxyz = \"@data/h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
@@ -541,6 +546,34 @@ fn an_optional_tables_refusal_names_the_file_and_the_tables_line() {
             8,
             ErrorKind::Unsupported,
             "[localization] mode = \"ibo\"",
+        ),
+        (
+            "localization_sweeps.toml",
+            format!("{eri}[scf]\n[localization]\nmax_sweeps = 0\n"),
+            8,
+            ErrorKind::InvalidConfig,
+            "[localization] max_sweeps is at least 1",
+        ),
+        (
+            "localization_tolerance.toml",
+            format!("{eri}[scf]\n[localization]\nfunctional_tolerance = -1e-8\n"),
+            8,
+            ErrorKind::InvalidConfig,
+            "[localization] functional_tolerance and rotation_gain_threshold",
+        ),
+        (
+            "hessian_iterations.toml",
+            format!("{eri}[scf]\n[hessian]\nmax_iterations = 0\n"),
+            8,
+            ErrorKind::InvalidConfig,
+            "[hessian] max_iterations is at least 1",
+        ),
+        (
+            "metric_conventional.toml",
+            "[eri]\nmode = \"conventional\"\n[scf]\n[metric]\nwrite = true\n".to_owned(),
+            5,
+            ErrorKind::InvalidConfig,
+            "[metric] load or write beside [eri] mode = \"conventional\"",
         ),
     ] {
         let (path, config) = read_config(name, &format!("{water}{tables}"));

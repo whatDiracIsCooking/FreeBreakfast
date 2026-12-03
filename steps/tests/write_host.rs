@@ -98,17 +98,26 @@ fn a_failed_setup_makes_no_output() {
     );
 }
 
+/// A dry budget writes nothing, twice in a row against one config, and
+/// reports nothing: no step ran, so [`fb_steps::Run::report`] reads no
+/// `Output` (it alone catches a report that reads the unexecuted plan's
+/// outputs). With `output` unset, [`fb_steps::Run::write`] writes nothing
+/// either and is no error (a third turn).
 #[test]
 fn a_dry_budget_writes_nothing_twice_in_a_row() {
     let dir = config_dir("directories_dry");
-    for turn in 0..2 {
-        let config = read(&dir, "[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n");
+    for turn in 0..3 {
+        let mut config = read(&dir, "[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n");
+        if turn == 2 {
+            config.output = None;
+        }
         let run = run(config, Backing::Dry).unwrap_or_else(|e| panic!("turn {turn}: {e}"));
         assert!(
             run.table.starts_with("memory budget: accepted\n"),
             "{}",
             run.table
         );
+        assert!(run.report().is_empty(), "turn {turn} reported");
         run.write().unwrap();
         assert!(!dir.join("fbf_output").exists(), "turn {turn} wrote output");
     }

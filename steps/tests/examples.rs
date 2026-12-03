@@ -835,6 +835,33 @@ fn budget_only_with_no_card_visible_reads_none() {
     }
 }
 
+/// `--budget-only` with the card visible reads it: the binary picks
+/// [`Backing::Cards`](fb_core_gpu::budget::Backing::Cards) when the runtime
+/// counts a device, and the table says the cards were read, with nothing
+/// run or written. It alone catches the binary's choice of backing going
+/// wrong where a card is seen (a dry table printed as though no card were
+/// there, or a real run started), which the no-card case above cannot
+/// see. Budget mode alone, well under a second.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn budget_only_with_a_card_visible_reads_it() {
+    let cwd = examples_copy("budget_only_card");
+    let out = Command::new(env!("CARGO_BIN_EXE_free-breakfast"))
+        .arg(cwd.join("rhf.toml"))
+        .arg("--budget-only")
+        .current_dir(&cwd)
+        .output()
+        .expect("free-breakfast starts");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    println!("{stdout}");
+    eprintln!("{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(out.status.code(), Some(0), "exits 0");
+    assert!(stdout.contains("completed: 0 errors"), "{stdout}");
+    assert!(stdout.contains("\ncards: read,"), "{stdout}");
+    assert!(!stdout.contains("execute mode"), "{stdout}");
+    assert!(!cwd.join("fbf_output").exists(), "nothing written");
+}
+
 /// A config refused in setup, after it was read, makes no output
 /// directory: water's ten electrons are no doublet.
 #[test]
