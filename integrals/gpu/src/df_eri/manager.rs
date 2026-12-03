@@ -2,21 +2,16 @@
 //! J/K pass across them.
 
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError, RwLock, RwLockReadGuard};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError, RwLockReadGuard};
 use std::time::{Duration, Instant};
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_core::error_handling::{Error, Result, Status};
+use fb_core::error_handling::{Error, Status};
 use fb_core::le;
-use fb_core_gpu::budget::{
-    Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, LockId, ManagerId, PinnedBuf, PinnedTenant,
-    Plain,
-};
-#[cfg(feature = "test-support")]
-use fb_core_gpu::device::part;
-use fb_core_gpu::device::{DeviceSlice, ForkStream, Pending, Stream, part_mut};
+use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease, LockId, ManagerId, PinnedBuf};
+use fb_core_gpu::device::{DeviceSlice, ForkStream};
 use fb_core_gpu::flow::{Held, StepStreams, fan_out};
 
 use super::builder::{gpu_build, gpu_load};
@@ -25,6 +20,7 @@ use super::layout::{
     PassShape, batches, jk_layout, ring_layout, scratch_layout, share, staging_layout, widest,
 };
 use super::pass::gpu_pass;
+use super::slab::{Slab, row_bytes};
 use super::{
     BUILD_STAGING_BYTES, DEFAULT_MEM_PER_GPU, Density, EriDims, GPU0, JkSum, PASS_STAGING_BYTES,
 };
@@ -109,13 +105,7 @@ pub(super) fn sized(d: &EriDims, densities: usize) -> PassShape {
     PassShape::uniform(d.n_ao, None, densities, 2)
 }
 
-/// The host and device bytes of one element of a row of B: 8, or 12 with
-/// the fp32 copy beside it.
-fn row_bytes(fp32: bool) -> usize {
-    if fp32 { 12 } else { 8 }
-}
-
-/// The most rows an fp32 pass's aux batch has at an fp64 pass's
+/// The most rows an fp32 pass's batch has at an fp64 pass's
 /// `jk_width` over `n_gpus` GPUs: twice it, never past a share, and its
 /// squares counted in an `i32` as an fp64 batch's are.
 fn fp32_width(d: &EriDims, jk_width: usize, n_gpus: usize) -> usize {
@@ -182,93 +172,6 @@ fn lap(clock: &mut Option<Instant>) -> Duration {
         let now = Instant::now();
         now.duration_since(std::mem::replace(last, now))
     })
-}
-
-/// `out.len()` elements of `src` into `out` through `pinned`, a run at a
-/// time on `stream`, each waited on.
-///
-/// # Errors
-/// A copy's failure.
-#[cfg(feature = "test-support")]
-fn fetch<T: Plain>(
-    stream: &Stream,
-    pinned: &mut PinnedBuf<u8>,
-    src: &impl DeviceSlice<T>,
-    out: &mut [T],
-) -> Status {
-    let step = (pinned.len() / size_of::<T>()).max(1);
-    for at in (0..out.len()).step_by(step) {
-        let n = step.min(out.len() - at);
-        let h = pinned.tenant(&Layout::new().span::<T>(n));
-        let h = ring_wait!(stream.download(h, &part(src, at, n))?)?;
-        out[at..at + n].copy_from_slice(&h);
-    }
-    Ok(())
-}
-
-/// Rows `rows` of B's slab `host` (`n_col` a row), all but their columns
-/// `own`, uploaded on `up` into their places in `dst`, a GPU's resident
-/// rows from `rows.start` on, at the same columns: each row's run before
-/// `own` and its run after, a tenant of `pinned` each, the tenants laid
-/// out from its first byte and uploaded as they are written; when the
-/// next does not fit, every upload in flight is waited on and the
-/// layout starts again, and the last are waited on before it returns.
-/// A run longer than `pinned` holds goes in parts. Returns the bytes
-/// uploaded.
-///
-/// # Errors
-/// A copy's failure.
-///
-/// # Panics
-/// If `pinned` does not hold one element (a tenant's contract).
-#[debug_requires(
-    le!(own.end, n_col) && le!(n_col * rows.end, host.len()),
-    "the columns are within a row and the rows within the slab"
-)]
-#[debug_requires(
-    le!(n_col * rows.len(), dst.len()),
-    "the resident rows hold the rows"
-)]
-fn fill_rows<T: Plain>(
-    up: &Stream,
-    pinned: &mut PinnedBuf<u8>,
-    host: &[T],
-    dst: &mut DeviceBuf<T>,
-    rows: &Range<usize>,
-    own: &Range<usize>,
-    n_col: usize,
-) -> Result<usize> {
-    let room = pinned.len();
-    let mut layout = Layout::new();
-    let mut flight: Vec<Pending<'_, PinnedTenant<T>>> = Vec::new();
-    let wait = |flight: &mut Vec<Pending<'_, PinnedTenant<T>>>| -> Status {
-        if let Some(first) = flight.pop() {
-            drop(ring_wait!(first.join_all(std::mem::take(flight))?)?);
-        }
-        Ok(())
-    };
-    let mut bytes = 0;
-    let runs = (0..rows.len()).flat_map(|r| [(r, 0..own.start), (r, own.end..n_col)]);
-    for (r, cols) in runs {
-        let mut at = cols.start;
-        while at < cols.end {
-            let free = room.saturating_sub(layout.bytes().next_multiple_of(64)) / size_of::<T>();
-            if free == 0 && !flight.is_empty() {
-                wait(&mut flight)?;
-                layout = Layout::new();
-                continue;
-            }
-            let n = free.min(cols.end - at).max(1);
-            let mut h = pinned.tenant(&layout.span::<T>(n));
-            let from = n_col * (rows.start + r) + at;
-            h.copy_from_slice(&host[from..from + n]);
-            flight.push(up.upload(&mut part_mut(dst, n_col * r + at, n), h)?);
-            bytes += n * size_of::<T>();
-            at += n;
-        }
-    }
-    wait(&mut flight)?;
-    Ok(bytes)
 }
 
 /// The density-fitted integrals and what builds J and K from them: the
@@ -542,8 +445,6 @@ fn fill_rows<T: Plain>(
 /// `remainder` row; a dry budget with a defaulted cap has no card to read
 /// and reports every row.
 pub struct EriManager {
-    n_aux: usize,
-    n_col: usize,
     width: usize,
     batches: usize,
     depth: usize,
@@ -551,41 +452,12 @@ pub struct EriManager {
     /// The bytes of each GPU's ERI buffer and of its pinned staging,
     /// `(device, pinned)`: what a pass's layout must fit.
     buffer: (usize, usize),
-    /// Each GPU's resident rows of B.
-    pub(super) resident: Vec<usize>,
     /// `[eri] schwarz_threshold`: the screen's.
     pub(super) threshold: f64,
     pub(super) l: Vec<DeviceBuf<f64>>,
-    /// B's slab. Written by the build; read by a pass under the manager's
-    /// lock; its resident rows' pages given back by the build on one GPU
-    /// and under the write half by the fill on several.
-    pub(super) b: RwLock<HeapSlab<f64>>,
-    /// B's fp32 copy's slab, with `[eri] fp32_copy`: written by the build
-    /// beside B, read and given back as B's is.
-    b32: Option<RwLock<HeapSlab<f32>>>,
-    /// Whether the slab holds all of B: from a build with no resident row
-    /// until the next build.
-    pub(super) on_host: AtomicBool,
-    /// Each GPU's pair columns of B, those it builds and places: set by
-    /// the build; empty on every GPU with the slab whole and after a load.
-    columns: Vec<Range<usize>>,
-    /// Whether every GPU's resident rows are whole on it: from the build
-    /// on one GPU without the whole slab, otherwise from the fill
-    /// ([`Self::fill`]).
-    placed: AtomicBool,
-    /// The bytes the last fill uploaded to each GPU, and its columns,
-    /// which no fill uploads (feature `test-support`).
-    #[cfg(feature = "test-support")]
-    filled: Mutex<Vec<(usize, Range<usize>)>>,
-    /// Whether the slab holds all of B whenever B touches the disk (`[eri]
-    /// write` or `load`, "The whole slab", on [`EriManager`]): charged
-    /// whole on every GPU count, the build placing nothing on the device,
-    /// none of its pages given back.
-    whole: bool,
-    /// The budget's decision, read from the lease by the first build:
-    /// whether the build (one GPU) or the fill (several) gives the
-    /// resident rows' pages of the host copy back.
-    gives_back: bool,
+    /// B, `n_aux` rows of the pair columns: its host copy, its fp32
+    /// copy's, and each GPU's resident rows.
+    pub(super) b: Slab,
     pub(super) state: Mutex<Vec<GpuState>>,
     /// The J/K passes made since B was built: zeroed by `eri`'s run,
     /// counted by [`Self::build_jk`] under the manager's lock.
@@ -731,9 +603,13 @@ impl EriManager {
             // in both precisions are one allocation, cut where the f64
             // rows end.
             let (buf, pinned) = (budget.device(gpu, buf_bytes), budget.pinned(gpu, buffer.1));
-            let (resident, resident32) = budget
-                .device::<u8>(gpu, rows * row)
-                .split_at(8 * rows * d.n_col);
+            let (resident, resident32) = Slab::resident_on(
+                budget,
+                gpu,
+                (q, d.n_col, n_gpus),
+                rows,
+                (fp32, mem_per_gpu.is_some()),
+            );
             gpus.push(GpuState {
                 buf,
                 pinned,
@@ -741,61 +617,24 @@ impl EriManager {
                 resident32,
                 ring: Vec::new(),
             });
-            let most = share(q, gpu, n_gpus).len();
-            if mem_per_gpu.is_none() && most > 0 && d.n_col > 0 {
-                budget.remainder(gpu, row, most);
-            }
         }
-        // B's home: one slab on the host heap, at the unscreened bound,
-        // and its fp32 copy's beside it. On one GPU the build places the
-        // resident rows, the slabs' first, on the device, so the host never
-        // holds them: a limit says how many here, the final node by the
-        // GPU's grant, and each slab is charged and touched past them
-        // alone. On several the build lands every row on the host, and
-        // the first pass gives the resident rows' pages back: a limit's
-        // rows here, or all of B's of which the final node keeps the
-        // rows no GPU's remainder was granted.
-        // With the slab whole (B's file), it is charged whole and nothing
-        // of it is given back, on any GPU count.
-        let (b, b32) = if whole {
-            let b32 = fp32.then(|| RwLock::new(budget.heap(d.n_col * q)));
-            (budget.heap(d.n_col * q), b32)
-        } else if n_gpus == 1 {
-            let rows = (d.n_col, resident[GPU0]);
-            let b32 = fp32.then(|| RwLock::new(budget.heap_past(d.n_col * q, rows)));
-            (budget.heap_past(d.n_col * q, rows), b32)
-        } else {
-            let b = budget.heap(d.n_col * q);
-            let b32 = fp32.then(|| RwLock::new(budget.heap(d.n_col * q)));
-            let given = match mem_per_gpu {
-                Some(_) => resident.iter().sum::<usize>(),
-                None => q,
-            };
-            if d.n_col * given > 0 {
-                budget.give_back(row * given);
-            }
-            (b, b32)
-        };
+        // B's home: one slab on the host heap, and its fp32 copy's beside
+        // it ("The host copy", on [`EriManager`]).
+        let b = Slab::new(
+            (q, d.n_col),
+            resident,
+            (fp32, whole, mem_per_gpu.is_some()),
+            budget,
+        );
         EriManager {
-            n_aux: q,
-            n_col: d.n_col,
             width,
             batches: batches(d, width).len(),
             depth,
             jk_width,
             buffer,
-            resident,
             threshold: schwarz_threshold,
             l,
-            b: RwLock::new(b),
-            b32,
-            on_host: AtomicBool::new(true),
-            columns: Vec::new(),
-            placed: AtomicBool::new(true),
-            #[cfg(feature = "test-support")]
-            filled: Mutex::new(Vec::new()),
-            whole,
-            gives_back: false,
+            b,
             state: Mutex::new(gpus),
             passes: AtomicUsize::new(0),
             dropped: (0, 0.0),
@@ -943,43 +782,34 @@ impl EriManager {
         let runs: Vec<Range<usize>> = (0..n_gpus).map(|g| share(all.len(), g, n_gpus)).collect();
         let col_of = |i: usize| all.get(i).map_or(d.n_col, |b| b.first_col);
         let (width, depth, threshold) = (self.width, self.depth, self.threshold);
-        self.take_lease(d, n_gpus, scratch);
-        let fp32 = self.b32.is_some();
+        self.take_lease(n_gpus, scratch);
         let state = self.state.get_mut().unwrap_or_else(|e| e.into_inner());
+        let b = &mut self.b;
         // Each GPU's resident rows, the first of its share, and its
         // columns: it places its columns of its resident rows on the
         // device as it fits them, and that part of the slab is never
         // written, so the slab is all of B only when no row is resident.
         // On several GPUs the rest of each GPU's resident rows, the other
         // GPUs' columns, land on the host and the fill uploads them
-        // (`Self::fill`); pages it gave back are taken as they are
+        // (`Slab::fill`); pages it gave back are taken as they are
         // written. With the slab whole it places nothing: every row lands
         // on the host and the state is a load's, no GPU's columns on it
         // ("The whole slab", on [`EriManager`]).
-        let whole = self.whole;
+        let whole = b.whole;
         let placed: Vec<Range<usize>> = (0..n_gpus)
             .map(|g| {
-                let start = share(d.n_aux, g, n_gpus).start;
-                start..start + if whole { 0 } else { self.resident[g] }
+                let start = b.share(g, n_gpus).start;
+                start..start + if whole { 0 } else { b.resident[g] }
             })
             .collect();
-        self.columns = if whole {
-            (0..n_gpus).map(|_| 0..0).collect()
-        } else {
+        b.written(
+            n_gpus,
             runs.iter()
                 .map(|r| col_of(r.start)..col_of(r.end))
-                .collect()
-        };
-        let none = self.resident.iter().all(|&rows| rows == 0);
-        *self.on_host.get_mut() = none || whole;
-        *self.placed.get_mut() = (n_gpus == 1 && !whole) || none;
-        #[cfg(feature = "test-support")]
-        self.filled
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
+                .collect(),
+        );
         let filled = if n_gpus == 1 && !whole {
-            self.resident[GPU0]
+            b.resident[GPU0]
         } else {
             0
         };
@@ -987,35 +817,15 @@ impl EriManager {
             log::info!(
                 "step 'eri': {filled} of {} rows of B are resident, placed on the device by the \
                  build; the host holds none of them",
-                self.n_aux
+                b.n_row
             );
         }
-        // B's rows cut at the GPUs' column boundaries: each GPU's slices
-        // are its own columns of every row.
-        let mut rows: Vec<Vec<&mut [f64]>> = (0..n_gpus).map(|_| Vec::new()).collect();
-        let mut rows32: Vec<Option<Vec<&mut [f32]>>> =
-            (0..n_gpus).map(|_| fp32.then(Vec::new)).collect();
-        let b = self.b.get_mut().unwrap_or_else(PoisonError::into_inner);
-        for row in b.chunks_mut(d.n_col.max(1)) {
-            let mut rest = row;
-            for (g, run) in runs.iter().enumerate() {
-                let (mine, after) = rest.split_at_mut(col_of(run.end) - col_of(run.start));
-                rows[g].push(mine);
-                rest = after;
-            }
-        }
-        // The fp32 copy's rows, cut at the same columns.
-        if let Some(b32) = self.b32.as_mut() {
-            let b32 = b32.get_mut().unwrap_or_else(PoisonError::into_inner);
-            for row in b32.chunks_mut(d.n_col.max(1)) {
-                let mut rest = row;
-                for (g, run) in runs.iter().enumerate() {
-                    let (mine, after) = rest.split_at_mut(col_of(run.end) - col_of(run.start));
-                    rows32[g].as_mut().expect("the fp32 copy's rows").push(mine);
-                    rest = after;
-                }
-            }
-        }
+        // B's rows cut at the GPUs' column boundaries.
+        let widths: Vec<usize> = runs
+            .iter()
+            .map(|r| col_of(r.end) - col_of(r.start))
+            .collect();
+        let (rows, rows32) = b.cut(&widths);
         let work: Vec<_> = held
             .all_gpus()
             .into_iter()
@@ -1054,46 +864,12 @@ impl EriManager {
     }
 
     /// What a build or a load takes from `scratch`, its lease, on `n_gpus`
-    /// GPUs, as [`Self::build`] says: the granted remainders as the
-    /// resident rows, the first time; on one GPU the slabs the final node
-    /// made; and the budget's decision on giving the resident rows' host
-    /// bytes back. No pass has read B since, so [`Self::passes`] is zero.
-    fn take_lease(&mut self, d: &EriDims, n_gpus: usize, scratch: &Lease<'_>) {
+    /// GPUs, as [`Self::build`] says ([`Slab::take_lease`]). No pass has
+    /// read B since, so [`Self::passes`] is zero.
+    fn take_lease(&mut self, n_gpus: usize, scratch: &Lease<'_>) {
         *self.passes.get_mut() = 0;
-        let state = self.state.get_mut().unwrap_or_else(|e| e.into_inner());
-        // The rows the final node granted from each GPU's remainder, in
-        // both precisions with the fp32 copy: this manager's from its
-        // first build on.
-        let row = row_bytes(self.b32.is_some()) * d.n_col;
-        for (gpu, st) in state.iter_mut().enumerate() {
-            if let Some(granted) = scratch.remainder::<u8>(gpu) {
-                let rows = granted.len() / row;
-                self.resident[gpu] = rows;
-                (st.resident, st.resident32) = granted.split_at(8 * rows * d.n_col);
-            }
-        }
-        // On one GPU the slabs the final node made, the resident rows'
-        // pages never touched: this manager's from its first build on.
-        if let Some(b) = scratch.heap::<f64>() {
-            *self.b.get_mut().unwrap_or_else(PoisonError::into_inner) = b;
-        }
-        if let (Some(b32), Some(made)) = (self.b32.as_mut(), scratch.heap::<f32>()) {
-            *b32.get_mut().unwrap_or_else(PoisonError::into_inner) = made;
-        }
-        let given = scratch.given_back();
-        let rows_bytes = if n_gpus == 1 || self.whole {
-            0
-        } else {
-            row * self.resident.iter().sum::<usize>()
-        };
-        assert!(
-            given == rows_bytes as u64,
-            "the budget gives back {given} bytes of B's host copy, its resident rows {:?} of {} \
-             on {n_gpus} GPUs hold {rows_bytes}",
-            self.resident,
-            self.n_aux
-        );
-        self.gives_back = given > 0;
+        let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
+        self.b.take_lease(state, n_gpus, scratch);
     }
 
     /// Load B: `read` fills its slab with all of B, `n_aux` rows of `n_col`
@@ -1117,7 +893,7 @@ impl EriManager {
     /// # Panics
     /// As [`Self::build`]: the ledger and the manager disagree on the host
     /// bytes given back.
-    #[debug_requires(self.whole, "the manager was made with its slab whole")]
+    #[debug_requires(self.b.whole, "the manager was made with its slab whole")]
     #[debug_requires(
         le!(1, streams.gpus().len()) && le!(streams.gpus().len(), metric.len()),
         "the load runs on a device, the metric on every GPU of it"
@@ -1133,10 +909,14 @@ impl EriManager {
     ) -> Status {
         let (d, depth) = (dims, self.depth);
         let n_gpus = streams.gpus().len();
-        self.take_lease(d, n_gpus, scratch);
-        let b = self.b.get_mut().unwrap_or_else(PoisonError::into_inner);
+        self.take_lease(n_gpus, scratch);
+        let b = self
+            .b
+            .host
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
         read(&mut b[..])?;
-        if let Some(b32) = self.b32.as_mut() {
+        if let Some(b32) = self.b.host32.as_mut() {
             let b32 = b32.get_mut().unwrap_or_else(PoisonError::into_inner);
             for (x, y) in b.iter().zip(b32.iter_mut()) {
                 *y = *x as f32;
@@ -1144,16 +924,8 @@ impl EriManager {
         }
         // No GPU's columns are on it: every reader's fill uploads each
         // GPU's resident rows whole.
-        self.columns = (0..n_gpus).map(|_| 0..0).collect();
-        let none = self.resident.iter().all(|&rows| rows == 0);
-        *self.on_host.get_mut() = true;
-        *self.placed.get_mut() = none;
+        self.b.written(n_gpus, Vec::new());
         self.dropped = (0, 0.0);
-        #[cfg(feature = "test-support")]
-        self.filled
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
         let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
         let work: Vec<_> = held
             .all_gpus()
@@ -1181,13 +953,13 @@ impl EriManager {
     /// The aux functions: B's rows.
     #[must_use]
     pub fn n_aux(&self) -> usize {
-        self.n_aux
+        self.b.n_row
     }
 
     /// The spherical pair columns: B's row length.
     #[must_use]
     pub fn n_col(&self) -> usize {
-        self.n_col
+        self.b.n_col
     }
 
     /// B on the host, `n_aux` rows of `n_col`, pair-fastest, behind the
@@ -1197,8 +969,7 @@ impl EriManager {
     /// not held across [`Self::build_jk`].
     #[must_use]
     pub fn b(&self) -> Option<RwLockReadGuard<'_, HeapSlab<f64>>> {
-        let b = self.b.read().unwrap_or_else(PoisonError::into_inner);
-        self.on_host.load(Ordering::Acquire).then_some(b)
+        self.b.on_host()
     }
 
     /// B's fp32 copy on the host, as [`Self::b`] hands out B: each element
@@ -1207,12 +978,7 @@ impl EriManager {
     /// [`Self::b`] is `None` ("The fp32 copy", on [`EriManager`]).
     #[must_use]
     pub fn b32(&self) -> Option<RwLockReadGuard<'_, HeapSlab<f32>>> {
-        let b = self
-            .b32
-            .as_ref()?
-            .read()
-            .unwrap_or_else(PoisonError::into_inner);
-        self.on_host.load(Ordering::Acquire).then_some(b)
+        self.b.on_host32()
     }
 
     /// B and its fp32 copy whole, as [`Self::b`] and [`Self::b32`] hand
@@ -1230,149 +996,7 @@ impl EriManager {
     /// If the manager's state is held elsewhere.
     #[cfg(feature = "test-support")]
     pub fn b_whole(&self) -> fb_core::error_handling::Result<(Vec<f64>, Option<Vec<f32>>)> {
-        let mut b = self
-            .b
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .to_vec();
-        let mut b32 =
-            (self.b32.as_ref()).map(|h| h.read().unwrap_or_else(PoisonError::into_inner).to_vec());
-        if self.on_host.load(Ordering::Acquire) {
-            return Ok((b, b32));
-        }
-        let mut state = self
-            .state
-            .try_lock()
-            .expect("the manager's state is reached by one caller");
-        let (n_gpus, n_col) = (state.len(), self.n_col);
-        let whole = self.placed.load(Ordering::Acquire);
-        for (g, st) in state.iter_mut().enumerate() {
-            let first = share(self.n_aux, g, n_gpus).start;
-            // The resident rows whole, one run, or each row's own columns
-            // before the fill.
-            let (runs, cols) = if whole {
-                (1, 0..n_col * self.resident[g])
-            } else {
-                (self.resident[g], self.columns[g].clone())
-            };
-            let stream = st.ring[0].stream();
-            for r in 0..runs {
-                let (at, to) = (n_col * r + cols.start, n_col * (first + r) + cols.start);
-                let len = cols.len();
-                let src = part(&st.resident, at, len);
-                fetch(stream, &mut st.pinned, &src, &mut b[to..to + len])?;
-                if let Some(b32) = b32.as_mut() {
-                    let src = part(&st.resident32, at, len);
-                    fetch(stream, &mut st.pinned, &src, &mut b32[to..to + len])?;
-                }
-            }
-        }
-        Ok((b, b32))
-    }
-
-    /// Every GPU's resident rows made whole on it, once after a build on
-    /// several GPUs: each GPU placed its own columns of them in the build,
-    /// and the columns the other GPUs built, a run before its own and one
-    /// after in each row, are uploaded from the host copy on its first
-    /// manager stream, through its pinned staging, a tenant a run, and
-    /// waited on whenever the staging is full and at the end. Then, where
-    /// the budget gives the resident rows' host bytes back, their pages of
-    /// both slabs go ("The host copy", on [`EriManager`]). After a load
-    /// ([`Self::load`]), or a build with the slab whole, no GPU has a
-    /// column of them, so every column is uploaded, on one GPU too.
-    /// Nothing on one GPU after any other build, which placed them whole,
-    /// nor once filled: every
-    /// reader of the resident rows calls it first, under the manager's
-    /// lock, with `state` its state.
-    ///
-    /// # Errors
-    /// A copy's failure.
-    ///
-    /// # Panics
-    /// If a guard of [`Self::b`] or [`Self::b32`] is held across it.
-    pub(super) fn fill(&self, state: &mut [GpuState]) -> Status {
-        if self.placed.load(Ordering::Acquire) {
-            return Ok(());
-        }
-        let (n_col, n_gpus) = (self.n_col, state.len());
-        let shares: Vec<Range<usize>> = (0..n_gpus).map(|g| share(self.n_aux, g, n_gpus)).collect();
-        let rows: Vec<Range<usize>> = (self.resident.iter().zip(&shares))
-            .map(|(&rows, s)| s.start..s.start + rows)
-            .collect();
-        {
-            let host = self.b.read().unwrap_or_else(PoisonError::into_inner);
-            let host32 =
-                (self.b32.as_ref()).map(|b| b.read().unwrap_or_else(PoisonError::into_inner));
-            let (b, b32): (&[f64], Option<&[f32]>) = (&host, host32.as_deref().map(|h| &h[..]));
-            let work: Vec<_> = state
-                .iter_mut()
-                .zip(rows.iter().zip(&self.columns))
-                .collect();
-            let bytes = fan_out(work, |(st, (rows, own))| {
-                let up = st.ring[GPU0].stream();
-                let mut bytes =
-                    fill_rows(up, &mut st.pinned, b, &mut st.resident, rows, own, n_col)?;
-                if let Some(b32) = b32 {
-                    bytes += fill_rows(
-                        up,
-                        &mut st.pinned,
-                        b32,
-                        &mut st.resident32,
-                        rows,
-                        own,
-                        n_col,
-                    )?;
-                }
-                Ok(bytes)
-            })?;
-            log::info!(
-                "step 'eri': each GPU's resident rows filled with the other GPUs' columns, {bytes:?}                  bytes uploaded"
-            );
-            #[cfg(feature = "test-support")]
-            {
-                *self.filled.lock().unwrap_or_else(PoisonError::into_inner) = bytes
-                    .into_iter()
-                    .zip(self.columns.iter().cloned())
-                    .collect();
-            }
-        }
-        self.placed.store(true, Ordering::Release);
-        if self.gives_back {
-            // Every resident row is on its GPU: nothing reads those rows
-            // of the host copy until the next build. Each GPU's are one run
-            // of the slab, and with every row resident the runs are the
-            // whole slab.
-            let mut host = self
-                .b
-                .try_write()
-                .expect("no guard of B's host copy is held across the fill");
-            let mut host32 = (self.b32.as_ref()).map(|b| {
-                b.try_write()
-                    .expect("no guard of B's fp32 copy is held across the fill")
-            });
-            let streams = (self.resident.iter().zip(&shares)).any(|(&rows, s)| rows < s.len());
-            let runs: Vec<Range<usize>> = if streams {
-                rows.iter()
-                    .map(|r| n_col * r.start..n_col * r.end)
-                    .collect()
-            } else {
-                std::iter::once(0..host.len()).collect()
-            };
-            let mut given = 0;
-            for run in runs {
-                given += host.give_back(run.clone());
-                if let Some(host32) = host32.as_mut() {
-                    given += host32.give_back(run);
-                }
-            }
-            let rows: usize = self.resident.iter().sum();
-            log::info!(
-                "step 'eri': {rows} of {} rows of B are resident; {given} bytes of its host copy \
-                 given back",
-                self.n_aux
-            );
-        }
-        Ok(())
+        self.b.whole_copy(&self.state)
     }
 
     /// The bytes the fill uploaded to each GPU since the last build, and
@@ -1382,10 +1006,7 @@ impl EriManager {
     #[cfg(feature = "test-support")]
     #[must_use]
     pub fn filled(&self) -> Vec<(usize, Range<usize>)> {
-        self.filled
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.b.filled()
     }
 
     /// The pair batch width `[eri] mem_per_gpu` gave, in pair columns.
@@ -1431,7 +1052,7 @@ impl EriManager {
     fn width_of(&self, dims: &EriDims, shape: &PassShape, fp32: bool) -> Option<usize> {
         let fits = |w| pass_fits(dims, shape, (w, fp32), self.depth, self.buffer);
         let most = if fp32 {
-            fp32_width(dims, self.jk_width, self.resident.len())
+            fp32_width(dims, self.jk_width, self.b.resident.len())
         } else {
             self.jk_width
         };
@@ -1454,7 +1075,7 @@ impl EriManager {
     /// ([`Ledger::remainder`](fb_core_gpu::budget::Ledger::remainder)).
     #[must_use]
     pub fn resident_rows(&self) -> &[usize] {
-        &self.resident
+        &self.b.resident
     }
 
     /// The shell pairs `[eri] schwarz_threshold` dropped from B's build:
@@ -1669,7 +1290,7 @@ impl EriManager {
         sums: &mut [JkSum<'_, '_>],
         times: Option<&mut PassTimes>,
     ) -> Status {
-        if fp32 && self.b32.is_none() {
+        if fp32 && self.b.host32.is_none() {
             return Err(Error::unsupported(
                 "[eri] fp32_copy: an fp32 J/K pass reads B's fp32 copy, which the plan does not \
                  keep; set it",
@@ -1699,7 +1320,7 @@ impl EriManager {
         );
         let mut gpus = held.all_gpus();
         let n_gpus = gpus.len();
-        let shares: Vec<Range<usize>> = (0..n_gpus).map(|g| share(self.n_aux, g, n_gpus)).collect();
+        let shares: Vec<Range<usize>> = (0..n_gpus).map(|g| self.b.share(g, n_gpus)).collect();
         // A pass's layout follows its densities and sums, so its tenants
         // can lie where the last call's did, which the GPU's stream may
         // still read (the last pass's sums on their way to the caller):
@@ -1712,7 +1333,7 @@ impl EriManager {
         }
         // The resident rows whole on every GPU, the first pass since a
         // build on several GPUs.
-        self.fill(&mut state)?;
+        self.b.fill(&mut state)?;
 
         // Each density, or its factor, and the shared right factor reach
         // the other GPUs through the host: a download from gpu0 on the
@@ -1734,15 +1355,16 @@ impl EriManager {
         let broadcast = lap(&mut clock);
         // The host copy while it holds a row a batch reads, a streamed
         // one: with every row resident no batch reads the host.
-        let host = self.b.read().unwrap_or_else(PoisonError::into_inner);
-        let host32 = (self.b32.as_ref()).map(|b| b.read().unwrap_or_else(PoisonError::into_inner));
-        let streams = (self.resident.iter().zip(&shares)).any(|(&rows, s)| rows < s.len());
+        let host = self.b.host.read().unwrap_or_else(PoisonError::into_inner);
+        let host32 =
+            (self.b.host32.as_ref()).map(|h| h.read().unwrap_or_else(PoisonError::into_inner));
+        let streams = self.b.streams(n_gpus);
         let b = if streams { &host[..] } else { &[] };
         let b32 = host32.as_ref().map(|h| if streams { &h[..] } else { &[] });
         let weights: Vec<(&[f64], &[f64])> = sums.iter().map(|s| (s.j, s.k)).collect();
         let work: Vec<_> = gpus.iter_mut().zip(state.iter_mut()).zip(&shares).collect();
         let l = &layout;
-        let resident = &self.resident;
+        let resident = &self.b.resident;
         fan_out(work, |((gpu, st), share)| {
             // gpu0 reads the caller's densities, every other GPU its copies.
             let source = (gpu.gpu() == GPU0).then_some(d);
