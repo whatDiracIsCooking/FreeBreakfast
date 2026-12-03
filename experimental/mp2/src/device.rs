@@ -170,6 +170,10 @@ fn upload(mem: &Mem, stream: &Stream, data: &[f64], what: &str) -> Result<Device
     let mut host = pinned::<f64>(mem, data.len(), what)?;
     host.copy_from_slice(data);
     let mut dev = device::<f64>(mem, data.len(), what)?;
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "an experimental host-driven program, not a step: the pinned source is freed on return, so the upload is waited for (docs/gpu_layer.md, \"The runtime\")"
+    )]
     drop(stream.upload(&mut dev, host)?.sync()?);
     Ok(dev)
 }
@@ -240,6 +244,10 @@ pub fn transform(
     let side = ForkStream::new(gpu.physical());
     side.fork_from(gpu.stream())?;
     let (gather, tables) = gather_tables(side.stream(), (n, n_col), tables, tables_dev)?;
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the gather's pinned tables are freed here, so their upload is waited for before the batches start"
+    )]
     drop(tables.sync()?);
 
     let (ni, oi, vi) = (i32_of(n, "nao")?, i32_of(o, "nocc")?, i32_of(v, "nvir")?);
@@ -251,10 +259,15 @@ pub fn transform(
         let r = rows.min(naux - q0);
         let ri = i32_of(r, "a batch's rows")?;
         stage[..r * n_col].copy_from_slice(&b_packed[q0 * n_col..][..r * n_col]);
-        stage = gpu
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the one pinned staging buffer is refilled on the host for the next download, so its upload is waited for"
+        )]
+        let back = gpu
             .stream()
             .upload(&mut part_mut(&mut packed_dev, 0, r * n_col), stage)?
             .sync()?;
+        stage = back;
         side.fork_from(gpu.stream())?;
         packed_gather(
             &gather,
@@ -305,10 +318,15 @@ pub fn transform(
             i64::from(oi) * i64::from(vi),
             ri,
         )?;
-        stage = gpu
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the host scatters the batch's B_ia rows out of the staging buffer right after this download"
+        )]
+        let back = gpu
             .stream()
             .download(stage, &part(&ov, 0, r * o * v))?
             .sync()?;
+        stage = back;
         let y = &stage[..r * o * v];
         bia.par_chunks_mut(naux).enumerate().for_each(|(col, dst)| {
             let (a, i) = (col % v, col / v);
@@ -484,11 +502,15 @@ pub fn pair_energies(
                 let len = naux * nr * v;
                 let mut st = stage.take().expect("the staging is back");
                 st[..len].copy_from_slice(&bia[naux * v * r0..][..len]);
-                *stage = Some(
-                    gpu.stream()
-                        .upload(&mut part_mut(dst, 0, len), st)?
-                        .sync()?,
-                );
+                #[allow(
+                    clippy::disallowed_methods,
+                    reason = "the one pinned staging buffer is refilled on the host for the next block, so its upload is waited for"
+                )]
+                let back = gpu
+                    .stream()
+                    .upload(&mut part_mut(dst, 0, len), st)?
+                    .sync()?;
+                *stage = Some(back);
                 Ok(())
             };
             if loaded_i != t.i0 {
@@ -539,6 +561,10 @@ pub fn pair_energies(
         ));
         // The block pair before, reduced while this one's gemm runs.
         if let Some((tp, p)) = pending[1 - s].take() {
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "the host reduces the block pair before while this one's gemm runs: its V is read right after its download"
+            )]
             let buf = p.sync()?;
             add(tp, &buf, &mut host);
             vhost[1 - s] = Some(buf);
@@ -546,6 +572,10 @@ pub fn pair_energies(
     }
     for p in &mut pending {
         if let Some((tp, p)) = p.take() {
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "the host reduces the last block pairs' V right after their downloads"
+            )]
             let buf = p.sync()?;
             add(tp, &buf, &mut host);
         }
