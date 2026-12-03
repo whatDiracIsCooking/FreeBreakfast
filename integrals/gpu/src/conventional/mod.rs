@@ -56,6 +56,8 @@ mod pass;
 #[cfg(test)]
 mod pass_tests;
 mod rows;
+#[cfg(test)]
+mod screen_tests;
 
 pub use manager::{ConventionalManager, Slab};
 
