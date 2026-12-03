@@ -275,6 +275,19 @@ of one atom, no pass of three densities at one aux shell, or no cross
 terms' batch of one column, is refused when the step is budgeted,
 `Unsupported` naming the key and its value.
 
+With the key unset the widths are sized within the larger of the 2 GiB
+default and the least the Hessian runs at: a derivative J/K run of one
+atom and a cross terms' batch of one column. That is a function of the
+plan, so the widths and accept or refuse still need no device, and a
+plan whose batches 2 GiB holds is the plan it was. Past 2 GiB it raises
+only the ERI buffer, which the device cap then admits or refuses as any
+charge: the plan runs on a card with room for it and is refused by the
+budget on one without. B's resident rows stay the remainder the cap
+leaves ([`memory.md`](memory.md), "The final node"). The buffer is not
+the remainder's: a width is a function of the step's own limit, never
+of what is left ([`memory.md`](memory.md), "Batched only"), and `eri`
+claims each GPU's remainder for B's rows. A set key keeps its refusal.
+
 ### Every GPU
 
 - The explicit pass spans the GPUs as the gradient pass does: aux
@@ -618,8 +631,10 @@ At gly10 the widest is 17 atoms at every `mem_per_gpu` from 6 to 32
 GiB: the ERI buffer is sized to the derivative J/K run of the batch
 (`EriManager::jk_derivative_least`, 6.4 GB at 17 atoms), and that
 buffer holds 52 densities at one aux row, so a larger limit does not
-widen the batch. 4 GiB and the unset default, 2 GiB, hold no batch of
-one atom and are refused.
+widen the batch. 2 GiB and 4 GiB, set, hold no batch of one atom and are
+refused; with the key unset the batches are sized within the least the
+Hessian runs at ("What it holds"), and the plan holds a batch of an atom
+or more on a card with room for it (#2397).
 
 ## Open
 

@@ -1,0 +1,83 @@
+//! The Hessian's plan with no device (tier 3, `docs/hessian.md`, "What it
+//! holds"): with `[eri] mem_per_gpu` unset the batches are sized within
+//! the larger of the 2 GiB default and the least the Hessian's steps run
+//! at, so gly10 in cc-pVDZ / cc-pVDZ-JKFIT, where 2 GiB holds no atom
+//! batch, plans a `hessian` whose response holds a batch of an atom or
+//! more on a card with room for it, and is refused by the device cap on a
+//! card a MiB short of it; the same plan with the key set to 2 or 4 GiB
+//! keeps its refusal, naming the key. Where 2 GiB holds the batches,
+//! water's, the unset key plans the atom batch the 2 GiB key does.
+
+mod common;
+
+use fb_core::error_handling::{ErrorKind, Result};
+use fb_core_gpu::budget::Backing;
+use fb_core_gpu::flow::{Bus, Executor, Plan};
+use fb_steps::{Config, DEFAULT_MEM_PER_GPU, HessianResponseStep, MainBus, plan};
+
+/// `calculation = "hessian"` over `xyz` in cc-pVDZ / cc-pVDZ-JKFIT on one
+/// GPU, `[eri] mem_per_gpu` as given, the device cap `cap_mib`, budgeted
+/// dry.
+fn hessian(xyz: &str, mem_per_gpu: Option<u64>, cap_mib: Option<u64>) -> Result<Plan<MainBus>> {
+    let text = format!(
+        "calculation = \"hessian\"\n[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \"cc-pvdz\"\n\
+         [eri]\naux_basis = \"cc-pvdz-jkfit\"\n"
+    );
+    let mut config = Config::parse(&text, &common::geometry("")).unwrap();
+    config.output = None;
+    config.eri.as_mut().unwrap().mem_per_gpu = mem_per_gpu;
+    config.resources.device_cap_mib = cap_mib;
+    let plan = plan(MainBus::setup(config, Backing::Dry)?)?;
+    plan.budget(&Executor::new(2))?;
+    Ok(plan)
+}
+
+/// gly10 with the key unset holds a batch of an atom or more on the least
+/// card with room for the plan, the device cap at its charges rounded up
+/// to a MiB, and is refused by the final node a MiB under it; with the key
+/// set to 2 or 4 GiB it is refused when budgeted, `Unsupported` naming the
+/// key and its value.
+#[test]
+fn gly10s_hessian_holds_an_atom_batch_with_the_key_unset() {
+    let roomy = hessian("gly10.xyz", None, None).expect("gly10's Hessian, the key unset");
+    let atoms = roomy.output(HessianResponseStep).atoms();
+    let ledger = roomy.bus().ledger();
+    // What the plan charges gpu0, the remainder granted to B's rows aside.
+    let charges = ledger.device_total(0) - ledger.remainder(0);
+    println!("gly10, the key unset: {atoms} atom(s) a batch, {charges} B charged to gpu0");
+    assert!(atoms >= 1, "no atom batch");
+
+    let mib = 1 << 20;
+    let room = charges.div_ceil(mib);
+    let fits = hessian("gly10.xyz", None, Some(room)).expect("a card with room for the plan");
+    assert_eq!(fits.output(HessianResponseStep).atoms(), atoms);
+    let Err(error) = hessian("gly10.xyz", None, Some(room - 1)) else {
+        panic!("gly10's Hessian on a card a MiB short of it");
+    };
+    assert_eq!(error.kind, ErrorKind::Allocation, "{}", error.message);
+    assert!(error.message.contains("memory budget: REFUSED"), "{error}");
+
+    for limit in [DEFAULT_MEM_PER_GPU, 2 * DEFAULT_MEM_PER_GPU] {
+        let Err(error) = hessian("gly10.xyz", Some(limit), None) else {
+            panic!("gly10's Hessian at [eri] mem_per_gpu = {limit}");
+        };
+        println!("{limit}: {error}");
+        assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+        let text = error.to_string();
+        assert!(
+            text.contains(&format!("[eri] mem_per_gpu = {limit}: the ERI buffer")),
+            "{text}"
+        );
+    }
+}
+
+/// Water, whose batches 2 GiB holds, plans the same atom batch with the
+/// key unset as with it set to 2 GiB.
+#[test]
+fn where_the_default_holds_the_batches_the_unset_key_keeps_them() {
+    let atoms = |mem_per_gpu| {
+        let plan = hessian("h2o.xyz", mem_per_gpu, None).expect("water's Hessian");
+        plan.output(HessianResponseStep).atoms()
+    };
+    assert_eq!(atoms(None), atoms(Some(DEFAULT_MEM_PER_GPU)));
+}
