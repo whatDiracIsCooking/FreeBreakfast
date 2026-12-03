@@ -4,10 +4,11 @@
 //! `fb_integrals_sys::mmd_records` takes (its `shells_len`, `centre_at`,
 //! `tables_len` and the table offsets); each class's records, formed on
 //! the device from them; and the screen's verdict on each shell pair,
-//! from the records' summed bounds. Every count comes in as an argument,
-//! none from a family's own dimensions.
+//! from the records' summed bounds carried to the spherical functions.
+//! Every count comes in as an argument, none from a family's own
+//! dimensions.
 
-use fb_basis::BasisSet;
+use fb_basis::{BasisSet, SolidHarmonics};
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::Stream;
@@ -15,7 +16,7 @@ use fb_integrals_sys::{
     ao_offset_at, bra_at, centre_at, ket_at, mmd_records, rank_at, rec_begin_at, record_bound,
 };
 
-use crate::df_eri::{ClassDim, for_each_pair};
+use crate::df_eri::{ClassDim, EriDims, for_each_pair};
 
 /// The records' scratch: the shell table, each class's records tables,
 /// records and record bounds, and the pair prefixes and diagonal flags.
@@ -42,7 +43,8 @@ pub(crate) struct BraRecords<'a> {
     pub(crate) diagonal: PinnedScratch<'a, i32>,
     pub(crate) rec_f: Vec<DeviceScratch<'a, f64>>,
     pub(crate) kept: Vec<bool>,
-    /// Each dropped pair's summed bound times its spherical columns,
+    /// Each dropped pair's summed bound, carried to its spherical
+    /// functions ([`spherical_factor`]), times its spherical columns,
     /// summed: at least the 2-norms of the columns of B the screen zeroes,
     /// a fitted column's norm at most its `sqrt((mn|mn))`. 0 when nothing
     /// is dropped.
@@ -60,6 +62,51 @@ pub(crate) fn class_of(classes: &[ClassDim], la: i32, lb: i32) -> usize {
         .iter()
         .position(|c| (c.la, c.lb) == (la, lb))
         .expect("every pair's class was counted")
+}
+
+/// The factor carrying a pair's Cartesian bound to its spherical
+/// functions, for each of `d`'s classes `(la, lb)`
+/// ([`spherical_factor`]).
+pub(crate) fn spherical_factors(d: &EriDims) -> Vec<f64> {
+    d.classes.iter().map(spherical_factor).collect()
+}
+
+/// The factor carrying a pair of class `c`'s Cartesian bound to its
+/// spherical functions: the largest absolute row sum of `la`'s
+/// harmonics' coefficients over its Cartesians, times the largest
+/// absolute coefficient of `lb`'s.
+///
+/// A record's bound is `max_{i ∈ a} Σ_{k ∈ b} Σ_p |s E^{ik}_p| I_p`, the
+/// max over the bra shell's Cartesians `χ_i` of a sum over the ket's
+/// `χ_k` ([`fb_integrals_sys::record_bound`]), and the product of
+/// spherical functions `φ_m = Σ_i c_{mi} χ_i`, `ψ_n = Σ_k d_{nk} χ_k` is
+/// `Σ_{ik} c_{mi} d_{nk} χ_i χ_k`, so by the triangle inequality its
+/// Coulomb norm is at most `Σ_i |c_{mi}| · max_k |d_{nk}|` times the
+/// record's bound, summed over the pair's records: the pair's bound times
+/// this factor is at least `sqrt((φψ|φψ))` for every spherical `φ`, `ψ`
+/// of the pair. B's screen drops a pair by it, so a dropped column's
+/// 2-norm, at most its `sqrt((φψ|φψ))` (the fit a projection), is under
+/// the threshold; the conventional slabs' screen carries its bound
+/// products by it, so `|(mn|ls)| <= Q_mn Q_ls` for the spherical
+/// functions they hold (the Cauchy-Schwarz inequality of the Coulomb
+/// metric). The coefficients are [`SolidHarmonics`]', the tree's
+/// Cartesian normalization folded in, as the kernels transform. 1 through
+/// p; above 1 from d.
+fn spherical_factor(c: &ClassDim) -> f64 {
+    let h = |l: i32| SolidHarmonics::new(l);
+    let row_sum = |l: i32| {
+        let h = h(l);
+        (0..h.nsph())
+            .map(|m| h.column(m).iter().map(|t| t.c.abs()).sum::<f64>())
+            .fold(0.0, f64::max)
+    };
+    let largest = |l: i32| {
+        let h = h(l);
+        (0..h.nsph())
+            .flat_map(|m| h.column(m).iter().map(|t| t.c.abs()))
+            .fold(0.0, f64::max)
+    };
+    row_sum(c.la) * largest(c.lb)
 }
 
 /// The shell table, `shells`' host end: each primitive's exponent and
@@ -215,10 +262,11 @@ impl<'a> BraRecords<'a> {
 
     /// The screen: each record's bound on the first stream, after its
     /// records, read on the host and summed per shell pair, before any
-    /// batch's cells are written. At 0 nothing is formed or read. Returns
-    /// whether each shell pair is kept, the dropped pairs' bound
-    /// ([`BraRecords::dropped_bound`]), and each pair's summed bound
-    /// ([`BraRecords::bounds`]).
+    /// batch's cells are written; a pair is kept when its sum times its
+    /// class's [`spherical_factor`] is at least `threshold`. At 0 nothing
+    /// is formed or read. Returns whether each shell pair is kept, the
+    /// dropped pairs' bound ([`BraRecords::dropped_bound`]), and each
+    /// pair's summed bound ([`BraRecords::bounds`]).
     fn screen(
         &self,
         classes: &[ClassDim],
@@ -272,6 +320,7 @@ impl<'a> BraRecords<'a> {
             };
             for (c, bound) in bounds.into_iter().enumerate() {
                 let base = self.first_pair[c] + c;
+                let factor = spherical_factor(&classes[c]);
                 for k in 0..classes[c].n_pair {
                     let (r0, r1) = (
                         self.prefix[base + k] as usize,
@@ -279,11 +328,12 @@ impl<'a> BraRecords<'a> {
                     );
                     let sum: f64 = bound[r0..r1].iter().sum();
                     sums[self.first_pair[c] + k] = sum;
+                    let spherical = sum * factor;
                     // A NaN bound keeps its pair.
-                    let keep = sum.is_nan() || sum >= threshold;
+                    let keep = spherical.is_nan() || spherical >= threshold;
                     kept[self.first_pair[c] + k] = keep;
                     if !keep {
-                        dropped_bound += sum * classes[c].sph() as f64;
+                        dropped_bound += spherical * classes[c].sph() as f64;
                     }
                 }
             }

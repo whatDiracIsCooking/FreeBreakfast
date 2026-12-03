@@ -4,8 +4,9 @@
 //! convergence through the chain.
 //!
 //! **The bar, one run: `|E(default) - E(0)| <= 1e-10` Eh**, the old
-//! path's. A dropped pair's columns of B have 2-norm under the threshold (the fit a
-//! projection, the pair's bound at least its largest `sqrt((mn|mn))`), so
+//! path's. A dropped pair's columns of B have 2-norm under the threshold
+//! (the fit a projection, the pair's bound, carried to the spherical
+//! functions by its class's factor, at least its largest `sqrt((mn|mn))`), so
 //! the energy moves by about the threshold times the density's elements,
 //! well under the bar at 1e-12; the two runs take the same path, and each
 //! one's convergence error is second order in its commutator, under 1e-7.
