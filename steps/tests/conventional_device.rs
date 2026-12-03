@@ -114,3 +114,51 @@ fn both_on_two_gpus_are_pyscfs() {
     matches_pyscf("h2o_ccpvdz", &[0, 0]);
     matches_pyscf("h2o_cation_ccpvdz", &[0, 0]);
 }
+
+/// With `[eri] fp32_copy`, water's RHF and the cation's ROHF over the
+/// mode take their first turns by the fp32 pass, `scf`'s switch rule as
+/// the density-fitted mode's (`[scf] fp32_until` at its default 1e-3,
+/// `[scf] max_fp32_iterations` at 20), and converge to the energy of the
+/// same run without the key within [`ENERGY_BAR`], 1e-9 hartree: the
+/// loop is never declared converged on an fp32 turn, so both energies are
+/// the fp64 loop's at a residual under 1e-7, second order in it. The
+/// switch comes by the bar, before the cap: the fp32 pass's error is at
+/// most `γ_{n_pp + 2} ≈ 1.8e-5` of each element's terms' magnitudes
+/// (`fb-integrals`' `build_tests.rs`), so the residual's fp32 floor is
+/// under the bar. Without the key no turn is fp32.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_fp32_early_iterations_give_the_fp64_energies() {
+    let _card = common::hold_the_card();
+    for name in ["h2o_ccpvdz", "h2o_cation_ccpvdz"] {
+        let config = |fp32: bool| {
+            let mut config = common::reference_config(&case(name), "conventional_");
+            config.resources.devices = vec![0];
+            config.eri.as_mut().unwrap().fp32_copy = fp32;
+            config
+        };
+        let plain = run(config(false), Backing::Real).expect("the chain runs");
+        let plain = plain.plan.output(ScfStep);
+        let mixed = run(config(true), Backing::Real).expect("the chain runs");
+        let mixed = mixed.plan.output(ScfStep);
+        assert!(plain.converged() && mixed.converged(), "{name}: converged");
+        let (fp32, n) = (mixed.fp32_iterations(), mixed.iterations());
+        let miss = (mixed.energy() - plain.energy()).abs();
+        println!(
+            "{name}: {fp32} fp32 and {} fp64 iterations against {} fp64 alone; E = {:.12}, \
+             |E - fp64 run| = {miss:.1e}",
+            n - fp32,
+            plain.iterations(),
+            mixed.energy()
+        );
+        assert_eq!(
+            plain.fp32_iterations(),
+            0,
+            "{name}: no fp32 turn without the key"
+        );
+        let cap = ScfTable::default().max_fp32_iterations;
+        assert!(0 < fp32 && fp32 < n, "{name}: {fp32} fp32 turns of {n}");
+        assert!(fp32 < cap, "{name}: switched by the bar, {fp32} fp32 turns");
+        assert!(miss <= ENERGY_BAR, "{name}: |E - fp64 run| = {miss:e}");
+    }
+}

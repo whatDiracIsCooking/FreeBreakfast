@@ -41,10 +41,17 @@ fn a_shell_past_the_kernels_momentum_is_refused_naming_it() {
     let caps = Caps::read(&[0], &[None], None, Backing::Dry).unwrap();
     let ledger = Ledger::new(caps, Backing::Dry, vec![0], false);
     let budget = ledger.budget("eri");
-    let refused =
-        ConventionalManager::new(&dims, &basis, 2, None, (0.0, false), (false, 1), &budget)
-            .err()
-            .expect("a shell past g is refused");
+    let refused = ConventionalManager::new(
+        &dims,
+        &basis,
+        2,
+        None,
+        (0.0, false, false),
+        (false, 1),
+        &budget,
+    )
+    .err()
+    .expect("a shell past g is refused");
     println!("{}", refused.message);
     assert_eq!(refused.kind, ErrorKind::Unsupported, "{}", refused.message);
     for part in ["l = 4", "shell 1", "l = 5"] {

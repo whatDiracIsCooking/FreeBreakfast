@@ -832,8 +832,11 @@ pub struct EriTable {
     /// and B's host copy is 1.5 times as large; `mem_per_gpu` and the
     /// device cap hold fewer rows. With it the SCF's first turns build J
     /// and K by the fp32 pass, until `[scf] fp32_until` or `[scf]
-    /// max_fp32_iterations`. Default false: no
-    /// copy, the plan as without the key, and an fp64 SCF.
+    /// max_fp32_iterations`. In the conventional mode it is an fp32 copy
+    /// of each slab, `G` and, with an open shell, `X`, kept the same way:
+    /// each streamed row cast as it lands, each resident one on the GPU.
+    /// Default false: no copy, the plan as without the key, and an fp64
+    /// SCF.
     #[serde(default)]
     pub fp32_copy: bool,
     /// Whether the `eri` step reads `b.npy` from the run's input instead
@@ -855,11 +858,10 @@ pub struct EriTable {
 impl EriTable {
     /// Refuse an `aux_basis` beside [`EriMode::Conventional`] and none
     /// beside [`EriMode::Df`]; a ring of neither 1 nor 2, a threshold that
-    /// is not a finite number at least 0; in the density-fitted mode a
+    /// is not a finite number at least 0; and in the density-fitted mode a
     /// `mem_per_gpu`, or unset its default, under
     /// [`EriStep::least_mem_per_gpu`] at `dims` (the conventional manager
-    /// refuses its own least when the budget makes it); and in the
-    /// conventional mode the key it does not keep yet, `fp32_copy`.
+    /// refuses its own least when the budget makes it).
     ///
     /// [`EriStep::least_mem_per_gpu`]: crate::EriStep::least_mem_per_gpu
     fn check(&self, dims: &Dims) -> Result<()> {
@@ -878,15 +880,6 @@ impl EriTable {
                 )));
             }
             _ => {}
-        }
-        if self.mode == EriMode::Conventional {
-            let unkept = [("fp32_copy", self.fp32_copy)];
-            if let Some((key, _)) = unkept.iter().find(|(_, set)| *set) {
-                return Err(Error::unsupported(format!(
-                    "{at}: [eri] {key} = true beside mode = \"conventional\", which keeps no \
-                     {key} yet"
-                )));
-            }
         }
         let depth = self.ring;
         if !(1..=2).contains(&depth) {

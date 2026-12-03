@@ -3,14 +3,16 @@
 //! holds"): with `[eri] write` or `load` each slab is whole on the host,
 //! its resident rows too, so the step writes `g.npy` and `x.npy` from the
 //! packed rows as they are, and a load reads them there and uploads each
-//! GPU's resident rows from them.
+//! GPU's resident rows from them. The fp32 copies have no file: a load
+//! recasts each from its slab, as B's is (`docs/step_files.md`,
+//! "Postponed"), and uploads their resident rows beside the slab's.
 
 use std::sync::{PoisonError, RwLockReadGuard};
 
 use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::Status;
-use fb_core_gpu::budget::{DeviceBuf, HeapSlab, Lease};
+use fb_core_gpu::budget::{DeviceBuf, HeapSlab, Lease, Plain};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{GpuStreams, StepStreams, fan_out};
 
@@ -48,7 +50,12 @@ impl ConventionalManager {
     /// load uploads them from there. Both leave one state, each GPU's
     /// resident rows the same doubles as their places on the host, so a
     /// pass after a load reads what it read after the build that wrote the
-    /// file, and gives the same J and K. Nothing is built, so
+    /// file, and gives the same J and K. With the fp32 copies (`[eri]
+    /// fp32_copy`) each copy is whole on the host too: the build casts the
+    /// downloaded resident rows into it, and a load casts every row of the
+    /// slab it read into it, each element the slab's `f32` cast as the
+    /// build's, and uploads its resident rows beside the slab's, so an
+    /// fp32 pass after a load reads the same copy. Nothing is built, so
     /// [`Self::dropped`] stays zero.
     ///
     /// # Errors
@@ -64,6 +71,10 @@ impl ConventionalManager {
         for home in &mut self.slabs {
             let host = home.host.get_mut().unwrap_or_else(PoisonError::into_inner);
             read(home.slab, &mut host[..])?;
+            if let Some(h32) = home.host32.as_mut() {
+                let h32 = h32.get_mut().unwrap_or_else(PoisonError::into_inner);
+                cast(&host[..], &mut h32[..]);
+            }
         }
         if self.claimed {
             self.take_remainders(scratch);
@@ -73,32 +84,16 @@ impl ConventionalManager {
 
     /// Each GPU's resident rows of each slab and their places in the
     /// slab's packed rows on the host: downloaded into them when `down`,
-    /// uploaded from them otherwise, every GPU at once.
+    /// uploaded from them otherwise, every GPU at once. With the fp32
+    /// copies, a download casts the rows it brought into their places in
+    /// the copy's packed rows, and an upload uploads the copy's resident
+    /// rows from them after the slab's.
     ///
     /// # Errors
     /// A copy's failure.
     pub(super) fn copy_resident(&mut self, streams: &StepStreams, down: bool) -> Status {
-        // Each GPU's resident rows of each slab, and their packed rows on
-        // the host: the first of its run, the runs in order.
-        let mut parts: Vec<Vec<(&mut DeviceBuf<f64>, &mut [f64])>> =
-            self.rows.iter().map(|_| Vec::new()).collect();
-        for home in &mut self.slabs {
-            let host = home.host.get_mut().unwrap_or_else(PoisonError::into_inner);
-            let resident = (home.resident.get_mut()).unwrap_or_else(PoisonError::into_inner);
-            let (mut rest, mut at): (&mut [f64], usize) = (host, 0);
-            for ((r, resident), part) in self.rows.iter().zip(resident).zip(&mut parts) {
-                let rows = r.resident_rows();
-                if rows.is_empty() {
-                    part.push((resident, &mut []));
-                    continue;
-                }
-                let (start, end) = (pidx(rows.start, 0), pidx(rows.end, 0));
-                let (_, after) = rest.split_at_mut(start - at);
-                let (mine, after) = after.split_at_mut(end - start);
-                (rest, at) = (after, end);
-                part.push((resident, mine));
-            }
-        }
+        let homes = (self.slabs.iter_mut()).map(|h| (&mut h.host, &mut h.resident));
+        let parts = resident_parts(&self.rows, homes);
         let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
         let most = self.most;
         let work: Vec<_> = (streams.gpus().iter())
@@ -108,8 +103,83 @@ impl ConventionalManager {
         fan_out(work, |((streams, st), (rows, slabs))| {
             gpu_copy(streams, st, most, rows, slabs, down)
         })?;
+        if !self.fp32 {
+            return Ok(());
+        }
+        if down {
+            // The resident rows just downloaded, cast into the copy's.
+            for home in &mut self.slabs {
+                let host = home.host.get_mut().unwrap_or_else(PoisonError::into_inner);
+                // INVARIANT: every slab has its copy with `fp32`.
+                let h32 = (home.host32.as_mut()).expect("the fp32 copies are kept");
+                let h32 = h32.get_mut().unwrap_or_else(PoisonError::into_inner);
+                for r in &self.rows {
+                    let rows = r.resident_rows();
+                    let at = pidx(rows.start, 0)..pidx(rows.end, 0);
+                    cast(&host[at.clone()], &mut h32[at]);
+                }
+            }
+            return Ok(());
+        }
+        let homes =
+            (self.slabs.iter_mut()).filter_map(|h| Some((h.host32.as_mut()?, &mut h.resident32)));
+        let parts = resident_parts(&self.rows, homes);
+        let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let work: Vec<_> = (streams.gpus().iter())
+            .zip(state.iter_mut())
+            .zip(self.rows.iter().zip(parts))
+            .collect();
+        fan_out(work, |((streams, st), (rows, slabs))| {
+            gpu_copy(streams, st, most, rows, slabs, false)
+        })?;
         Ok(())
     }
+}
+
+/// Each element of `from` cast to `f32` into `to`, to nearest, ties to
+/// even, as the GPU's cast rounds.
+fn cast(from: &[f64], to: &mut [f32]) {
+    for (to, &x) in to.iter_mut().zip(from) {
+        *to = x as f32;
+    }
+}
+
+/// Each GPU's resident rows of each of `homes` (a slab's packed rows on
+/// the host and its resident rows on every GPU, in one precision) beside
+/// their packed rows on the host: the first of its run, the runs in order.
+#[allow(
+    clippy::type_complexity,
+    reason = "a GPU's resident rows and their host places, a slab each"
+)]
+fn resident_parts<'a, T: Plain>(
+    rows: &[GpuRows],
+    homes: impl Iterator<
+        Item = (
+            &'a mut std::sync::RwLock<HeapSlab<T>>,
+            &'a mut std::sync::Mutex<Vec<DeviceBuf<T>>>,
+        ),
+    >,
+) -> Vec<Vec<(&'a mut DeviceBuf<T>, &'a mut [T])>> {
+    let mut parts: Vec<Vec<(&mut DeviceBuf<T>, &mut [T])>> =
+        rows.iter().map(|_| Vec::new()).collect();
+    for (host, resident) in homes {
+        let host = host.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let resident = (resident.get_mut()).unwrap_or_else(PoisonError::into_inner);
+        let (mut rest, mut at): (&mut [T], usize) = (host, 0);
+        for ((r, resident), part) in rows.iter().zip(resident).zip(&mut parts) {
+            let rows = r.resident_rows();
+            if rows.is_empty() {
+                part.push((resident, &mut []));
+                continue;
+            }
+            let (start, end) = (pidx(rows.start, 0), pidx(rows.end, 0));
+            let (_, after) = rest.split_at_mut(start - at);
+            let (mine, after) = after.split_at_mut(end - start);
+            (rest, at) = (after, end);
+            part.push((resident, mine));
+        }
+    }
+    parts
 }
 
 /// One GPU's part of [`ConventionalManager::copy_resident`]: on its first
@@ -122,12 +192,12 @@ impl ConventionalManager {
 ///
 /// # Errors
 /// A copy's failure.
-fn gpu_copy(
+fn gpu_copy<T: Plain + Default>(
     streams: &GpuStreams,
     st: &mut GpuState,
     most: usize,
     rows: &GpuRows,
-    slabs: Vec<(&mut DeviceBuf<f64>, &mut [f64])>,
+    slabs: Vec<(&mut DeviceBuf<T>, &mut [T])>,
     down: bool,
 ) -> Status {
     let ring = streams.streams();
@@ -138,8 +208,8 @@ fn gpu_copy(
     }
     let stream = ring[0].stream();
     let mut p = Regions::default();
-    let at = p.add::<f64>(most);
-    let span = p.span::<f64>(at, most);
+    let at = p.add::<T>(most);
+    let span = p.span::<T>(at, most);
     let first = pidx(rows.run().start, 0);
     for (resident, host) in slabs {
         let mut at = 0;
@@ -155,7 +225,7 @@ fn gpu_copy(
                 }
             } else {
                 // The square's unread half zero, as the build leaves it.
-                h[..n].fill(0.0);
+                h[..n].fill(T::default());
                 for r in b.clone() {
                     let to = (r - b.start) * b.end;
                     h[to..=to + r].copy_from_slice(&host[pidx(r, 0) - first..=pidx(r, r) - first]);

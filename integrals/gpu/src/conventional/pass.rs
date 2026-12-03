@@ -15,15 +15,22 @@
 //! y[0..start]   += Lᵀ x[start..end]    gemv (gemm)
 //! y[start..end] += Q x[start..end]     symv over Q's upper half as stored (symm)
 //! ```
+//!
+//! An fp32 pass ([`Element`] `f32`) reads the slabs' fp32 copies through
+//! the same lines in `f32`, its vectors cast once on each GPU; each
+//! batch's products are formed apart, at `beta = 0`, and folded into the
+//! fp64 fragment by the mixed-precision axpy, so an `f32` sum spans one
+//! batch of one slab at most and the rest is fp64, as the density-fitted
+//! fp32 pass's ("The fp32 copy").
 
 use std::ops::Range;
 
 use contracts::debug_requires;
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, le, lt};
-use fb_core_gpu::budget::{DeviceBuf, DeviceTenant, PinnedTenant};
+use fb_core_gpu::budget::{DeviceBuf, DeviceTenant, PinnedTenant, Plain};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, Part, PartMut, part, part_mut,
+    Blas, DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, Part, PartMut, part, part_mut,
     wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
 };
 use fb_core_gpu::flow::fan_out;
@@ -37,7 +44,9 @@ use crate::df_eri::{Fragment, GPU0, GpuState, Regions, broadcast, reduce, rotate
 /// the reduce, and each ring buffer's rectangle and its pinned end; and
 /// after them on every GPU, read on gpu0 alone, a product's own: the two
 /// `n_ao × n_ao` matrices a density is combined and packed in, the packed
-/// vectors and the packed products (`ConventionalManager::build_jk`).
+/// vectors and the packed products (`ConventionalManager::build_jk`); and
+/// last, for a plan with the fp32 copies, an fp32 pass's vectors and one
+/// batch's products in `f32` on every GPU.
 pub(crate) struct PassLayout {
     pub(crate) r: Regions,
     pub(crate) p: Regions,
@@ -57,6 +66,10 @@ pub(crate) struct PassLayout {
     pub(crate) slabs: usize,
     /// The elements of the largest streamed rectangle.
     most: usize,
+    /// An fp32 pass's vectors and a batch's products, `f32`: with the
+    /// fp32 copies alone.
+    x32: Option<usize>,
+    y32: Option<usize>,
 }
 
 impl PassLayout {
@@ -73,12 +86,16 @@ impl PassLayout {
 
 /// A pass's layout through `slabs` slabs, `k` vectors each, over the
 /// `n_ao (n_ao + 1) / 2` packed pairs of `n_ao` functions, at a ring of
-/// `depth` buffers each holding a rectangle of `most` elements.
+/// `depth` buffers each holding a rectangle of `most` elements, and with
+/// `fp32` an fp32 pass's tenants after them; without it the layout is the
+/// one a plan without the fp32 copies has. An fp32 pass's ring holds its
+/// `f32` rectangles in the same regions.
 pub(crate) fn pass_layout(
     n_ao: usize,
     (slabs, k): (usize, usize),
     most: usize,
     depth: usize,
+    fp32: bool,
 ) -> PassLayout {
     let (mut r, mut p) = (Regions::default(), Regions::default());
     let n_pp = pidx(n_ao, 0);
@@ -89,6 +106,11 @@ pub(crate) fn pass_layout(
     let h_ring = (0..depth).map(|_| p.add::<f64>(most)).collect();
     let dense = [r.add::<f64>(n_ao * n_ao), r.add::<f64>(n_ao * n_ao)];
     let (xs, ys) = (r.add::<f64>(x_len), r.add::<f64>(y_len));
+    let (x32, y32) = if fp32 {
+        (Some(r.add::<f32>(x_len)), Some(r.add::<f32>(y_len)))
+    } else {
+        (None, None)
+    };
     PassLayout {
         r,
         p,
@@ -105,14 +127,137 @@ pub(crate) fn pass_layout(
         k,
         slabs,
         most,
+        x32,
+        y32,
     }
 }
 
-/// One slab's two homes, as a pass reads them: its resident rows on each
-/// GPU and its packed rows on the host.
-pub(crate) type Homes<'a> = (&'a [DeviceBuf<f64>], &'a [f64]);
+/// One slab's two homes in one precision, as a pass reads them: its
+/// resident rows on each GPU and its packed rows on the host.
+pub(crate) type Homes<'a, T> = (&'a [DeviceBuf<T>], &'a [T]);
 
-/// `y = Σ_s S_s x_s` over every GPU, each `S_s` a slab of `l.n_pp` rows
+/// The precision a pass reads its slabs in: `f64`, each batch's products
+/// onto the fp64 fragment, or `f32`, the fp32 copies, each batch's
+/// products formed apart in `f32` and folded into the fp64 fragment.
+pub(crate) trait Element: Blas + Plain {
+    /// `0` and `1` in the precision: BLAS's `beta` and `alpha`.
+    const ZERO: Self;
+    const ONE: Self;
+
+    /// The pass's vectors on a GPU in the precision: `x` itself in `f64`,
+    /// and in `f32` its cast into the layout's `x32` tenant of `buf`, on
+    /// `gpu`'s stream.
+    ///
+    /// # Errors
+    /// The cast's failure.
+    fn vectors<'a>(
+        gpu: &mut GpuResources,
+        x: Part<'a, f64>,
+        buf: &mut DeviceBuf<u8>,
+        l: &PassLayout,
+    ) -> Result<VectorsIn<'a, Self>>;
+
+    /// One batch `b`'s products through one slab, `t` its rectangle and
+    /// `x` the slab's vectors, onto the fp64 fragment `y` on `gpu`'s
+    /// stream: in `f64` straight onto it ([`apply`]); in `f32` into the
+    /// layout's `y32` tenant of `buf` at `beta = 0`, then each vector's
+    /// first `b.end` elements of it folded into `y` by the mixed-precision
+    /// axpy, each `f32` widened exactly and added once.
+    ///
+    /// # Errors
+    /// The library's refusal or a launch's failure.
+    fn onto(
+        gpu: &mut GpuResources,
+        batch: (&Part<'_, Self>, &Range<usize>),
+        l: &PassLayout,
+        x: &Part<'_, Self>,
+        buf: &mut DeviceBuf<u8>,
+        y: &mut DeviceTenant<f64>,
+    ) -> Status;
+}
+
+/// A pass's vectors in its precision: the caller's or the broadcast's in
+/// `f64`, or their `f32` cast, which owns its tenant.
+pub(crate) enum VectorsIn<'a, T> {
+    Wide(Part<'a, T>),
+    Cast(DeviceTenant<T>),
+}
+
+impl<T> VectorsIn<'_, T> {
+    /// The vectors.
+    fn part(&self) -> Part<'_, T> {
+        match self {
+            VectorsIn::Wide(x) => part(x, 0, x.len()),
+            VectorsIn::Cast(x) => part(x, 0, x.len()),
+        }
+    }
+}
+
+impl Element for f64 {
+    const ZERO: f64 = 0.0;
+    const ONE: f64 = 1.0;
+
+    fn vectors<'a>(
+        _: &mut GpuResources,
+        x: Part<'a, f64>,
+        _: &mut DeviceBuf<u8>,
+        _: &PassLayout,
+    ) -> Result<VectorsIn<'a, f64>> {
+        Ok(VectorsIn::Wide(x))
+    }
+
+    fn onto(
+        gpu: &mut GpuResources,
+        (t, b): (&Part<'_, f64>, &Range<usize>),
+        l: &PassLayout,
+        x: &Part<'_, f64>,
+        _: &mut DeviceBuf<u8>,
+        y: &mut DeviceTenant<f64>,
+    ) -> Status {
+        apply(gpu, t, b, l, x, y, f64::ONE)
+    }
+}
+
+impl Element for f32 {
+    const ZERO: f32 = 0.0;
+    const ONE: f32 = 1.0;
+
+    fn vectors<'a>(
+        gpu: &mut GpuResources,
+        x: Part<'a, f64>,
+        buf: &mut DeviceBuf<u8>,
+        l: &PassLayout,
+    ) -> Result<VectorsIn<'a, f32>> {
+        // INVARIANT: an fp32 pass runs only on a layout made with `fp32`
+        // (`ConventionalManager::build_jk`).
+        let at = l.x32.expect("an fp32 pass's layout");
+        let mut x32 = buf.tenant(&l.r.span::<f32>(at, l.x_len()));
+        gpu.cast(&x, &mut x32)?;
+        Ok(VectorsIn::Cast(x32))
+    }
+
+    fn onto(
+        gpu: &mut GpuResources,
+        (t, b): (&Part<'_, f32>, &Range<usize>),
+        l: &PassLayout,
+        x: &Part<'_, f32>,
+        buf: &mut DeviceBuf<u8>,
+        y: &mut DeviceTenant<f64>,
+    ) -> Status {
+        // INVARIANT: as `vectors`'.
+        let at = l.y32.expect("an fp32 pass's layout");
+        let mut y32 = buf.tenant(&l.r.span::<f32>(at, l.y_len()));
+        apply(gpu, t, b, l, x, &mut y32, f32::ZERO)?;
+        for v in 0..l.k {
+            let (at, n) = (v * l.n_pp, b.end);
+            gpu.axpy(1.0, &part(&y32, at, n), &mut part_mut(y, at, n))?;
+        }
+        Ok(())
+    }
+}
+
+/// `y = Σ_s S_s x_s` over every GPU in the precision `T` ([`Element`]),
+/// each `S_s` a slab of `l.n_pp` rows
 /// whose packed rows and resident rows on each GPU are `slabs[s]`, its
 /// two homes (`docs/conventional_eri.md`, "The layout"), `x` and `y` on
 /// gpu0, `x` each slab's `l.k` vectors of `l.n_pp` back to back and `y`
@@ -141,10 +286,10 @@ pub(crate) type Homes<'a> = (&'a [DeviceBuf<f64>], &'a [f64]);
 #[debug_requires(eq!(x.len(), l.x_len()), "x holds k vectors a slab")]
 #[debug_requires(eq!(y.len(), l.y_len()), "y holds k vectors")]
 #[debug_requires(lt!(0, l.k), "at least one vector")]
-pub(crate) fn pass(
+pub(crate) fn pass<T: Element>(
     gpus: &mut [&mut GpuResources],
     state: &mut [GpuState],
-    slabs: &[Homes<'_>],
+    slabs: &[Homes<'_, T>],
     rows: &[GpuRows],
     l: &PassLayout,
     x: Part<'_, f64>,
@@ -195,8 +340,10 @@ pub(crate) fn pass(
 /// One GPU's part of [`pass`]: its fragment of `y` zeroed, then each of its
 /// batches of each slab of `slabs`, its resident rows and the host's
 /// packed rows, applied to it with that slab's vectors on the GPU's stream
-/// ([`apply`]), `here` the caller's `x` on gpu0 and the broadcast's copy
-/// on every other GPU. A resident batch is read where it lies. A streamed one is expanded from
+/// ([`Element::onto`]), `here` the caller's `x` on gpu0 and the
+/// broadcast's copy on every other GPU, cast once in an fp32 pass
+/// ([`Element::vectors`]). A resident batch is read where it lies. A
+/// streamed one is expanded from
 /// the host's packed rows into its ring buffer's pinned end, row `r` at
 /// `(r − start) · end`, the square's upper half left as it was, uploaded on
 /// the ring buffer's stream, joined into the GPU's stream for its
@@ -207,39 +354,44 @@ pub(crate) fn pass(
 /// # Errors
 /// A copy's failure or the library's refusal.
 #[debug_requires(le!(rows.resident, rows.batches.len()), "the resident batches are batches")]
-fn gpu_pass(
+fn gpu_pass<T: Element>(
     gpu: &mut GpuResources,
     st: &mut GpuState,
-    slabs: &[(&DeviceBuf<f64>, &[f64])],
+    slabs: &[(&DeviceBuf<T>, &[T])],
     rows: &GpuRows,
     l: &PassLayout,
     here: Option<Part<'_, f64>>,
 ) -> Status {
     let (x_len, y_len) = (l.x_len(), l.y_len());
-    let copy = st.buf.tenant(&l.r.span::<f64>(l.x, x_len));
-    let x = here.unwrap_or_else(|| part(&copy, 0, x_len));
+    let GpuState {
+        buf, pinned, ring, ..
+    } = st;
+    let copy = buf.tenant(&l.r.span::<f64>(l.x, x_len));
+    let wide = here.unwrap_or_else(|| part(&copy, 0, x_len));
+    let vectors = T::vectors(gpu, wide, buf, l)?;
+    let x = vectors.part();
     // Each slab's vectors.
-    let xs: Vec<Part<'_, f64>> = (0..slabs.len())
+    let xs: Vec<Part<'_, T>> = (0..slabs.len())
         .map(|s| part(&x, s * y_len, y_len))
         .collect();
-    let mut y = st.buf.tenant(&l.r.span::<f64>(l.y, y_len));
+    let mut y = buf.tenant(&l.r.span::<f64>(l.y, y_len));
     gpu.stream().zero(&mut y)?;
     let (on_gpu, streamed) = rows.batches.split_at(rows.resident);
     let mut at = 0;
     for b in on_gpu {
         for (&(resident, _), x) in slabs.iter().zip(&xs) {
             let t = part(resident, at, rectangle(b));
-            apply(gpu, &t, b, l, x, &mut y)?;
+            T::onto(gpu, (&t, b), l, x, buf, &mut y)?;
         }
         at += rectangle(b);
     }
-    let mut buffers: Vec<DeviceTenant<f64>> = (l.ring.iter())
-        .map(|&at| st.buf.tenant(&l.r.span::<f64>(at, l.most)))
+    let mut buffers: Vec<DeviceTenant<T>> = (l.ring.iter())
+        .map(|&at| buf.tenant(&l.r.span::<T>(at, l.most)))
         .collect();
-    let mut homes: Vec<Option<PinnedTenant<f64>>> = (l.h_ring.iter())
-        .map(|&at| Some(st.pinned.tenant(&l.p.span::<f64>(at, l.most))))
+    let mut homes: Vec<Option<PinnedTenant<T>>> = (l.h_ring.iter())
+        .map(|&at| Some(pinned.tenant(&l.p.span::<T>(at, l.most))))
         .collect();
-    let ring = &st.ring;
+    let ring = &*ring;
     // Each streamed batch of each slab in turn.
     let turns = (streamed.iter()).flat_map(|b| (0..slabs.len()).map(move |k| (k, b)));
     rotate(
@@ -262,7 +414,8 @@ fn gpu_pass(
                 .upload(&mut part_mut(&mut buffers[s], 0, n), h)?;
             fork.record_join()?;
             fork.join_into(gpu.stream())?;
-            apply(gpu, &part(&buffers[s], 0, n), b, l, &xs[k], &mut y)?;
+            let t = part(&buffers[s], 0, n);
+            T::onto(gpu, (&t, b), l, &xs[k], buf, &mut y)?;
             fork.fork_from(gpu.stream())?;
             Ok(up)
         },
@@ -271,24 +424,27 @@ fn gpu_pass(
             Ok(())
         },
     )?;
-    st.ring[0].fork_from(gpu.stream())
+    ring[0].fork_from(gpu.stream())
 }
 
 /// One batch `b`'s products onto `y` on `gpu`'s stream, `t` its rectangle
 /// (the module's three lines): gemv and symv for one vector, gemm and symm
-/// for several. A batch at the first row has no `L`.
+/// for several. A batch at the first row has no `L`. `beta` scales what
+/// `y` held where the batch first writes it, rows `0..b.end` of each
+/// vector: `1` adds onto it, `0` overwrites it, whatever it held.
 ///
 /// # Errors
 /// The library's refusal.
 #[debug_requires(eq!(t.len(), rectangle(b)), "t is the batch's rectangle")]
 #[debug_requires(le!(b.end, l.n_pp), "the batch is inside the slab")]
-fn apply(
+fn apply<T: Element>(
     gpu: &mut GpuResources,
-    t: &Part<'_, f64>,
+    t: &Part<'_, T>,
     b: &Range<usize>,
     l: &PassLayout,
-    x: &impl DeviceSlice<f64>,
-    y: &mut impl DeviceSliceMut<f64>,
+    x: &impl DeviceSlice<T>,
+    y: &mut impl DeviceSliceMut<T>,
+    beta: T,
 ) -> Status {
     let (start, end) = (b.start, b.end);
     let (s, w, e) = (start as i32, b.len() as i32, end as i32);
@@ -298,6 +454,9 @@ fn apply(
         wwr_blas_operation::WWR_BLAS_OP_T,
     );
     let upper = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_UPPER;
+    let one = T::ONE;
+    // The square's `beta`: onto what `L x` wrote, when there is an `L`.
+    let square = if start > 0 { one } else { beta };
     // The square: Tᵀ's rows from `start` on.
     let q = part(t, start, t.len() - start);
     // x's and y's rows from `start` on, every column.
@@ -309,11 +468,11 @@ fn apply(
                 op_t,
                 s,
                 w,
-                1.0,
+                one,
                 t,
                 e,
                 &lower,
-                1.0,
+                beta,
                 &mut part_mut(y, start, b.len()),
             )?;
             let rows = part(x, start, b.len());
@@ -321,11 +480,11 @@ fn apply(
                 op_n,
                 s,
                 w,
-                1.0,
+                one,
                 t,
                 e,
                 &rows,
-                1.0,
+                beta,
                 &mut part_mut(y, 0, start),
             )?;
         }
@@ -333,11 +492,11 @@ fn apply(
         return gpu.symv(
             upper,
             w,
-            1.0,
+            one,
             &q,
             e,
             &rows,
-            1.0,
+            square,
             &mut part_mut(y, start, b.len()),
         );
     }
@@ -349,17 +508,17 @@ fn apply(
             w,
             k,
             s,
-            1.0,
+            one,
             t,
             e,
             x,
             n_pp,
-            1.0,
+            beta,
             &mut y_rows,
             n_pp,
         )?;
         let x_rows = part(x, start, tail);
-        gpu.gemm(op_n, op_n, s, k, w, 1.0, t, e, &x_rows, n_pp, 1.0, y, n_pp)?;
+        gpu.gemm(op_n, op_n, s, k, w, one, t, e, &x_rows, n_pp, beta, y, n_pp)?;
     }
     let left = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
     let x_rows = part(x, start, tail);
@@ -369,12 +528,12 @@ fn apply(
         upper,
         w,
         k,
-        1.0,
+        one,
         &q,
         e,
         &x_rows,
         n_pp,
-        1.0,
+        square,
         &mut y_rows,
         n_pp,
     )

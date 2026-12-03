@@ -2,7 +2,7 @@
 //! `docs/conventional_eri.md`, "What refuses the mode"): the key's
 //! refusals at setup, the derivative steps' at planning, and the dry
 //! budget of the mode's closed and open shells, which plans `metric` with
-//! nothing to hold. Its files (`docs/step_files.md`, "The conventional
+//! nothing to hold, with `[eri] fp32_copy` and without. Its files (`docs/step_files.md`, "The conventional
 //! slabs' layout"): a load's `g.npy` and `x.npy` checked at setup, each
 //! `n_pp (n_pp + 1) / 2` long, missing or of the wrong length a config
 //! error naming the file, `x.npy` asked of an open shell alone; and with
@@ -39,10 +39,9 @@ fn water(calculation: &str, cation: bool, eri: &str) -> Config {
 }
 
 /// Setup refuses an aux basis beside the mode and none without it, each
-/// `InvalidConfig` naming the key; and the key the mode keeps none of
-/// yet, `fp32_copy`, `Unsupported`.
+/// `InvalidConfig` naming the key.
 #[test]
-fn the_key_is_refused_beside_an_aux_basis_and_the_unkept_keys() {
+fn the_key_is_refused_beside_an_aux_basis() {
     let refused = |eri: &str| {
         let config = water("rhf", false, eri);
         MainBus::setup(config, Backing::Dry).err().expect("refused")
@@ -53,9 +52,32 @@ fn the_key_is_refused_beside_an_aux_basis_and_the_unkept_keys() {
     let e = refused("ring = 2");
     assert_eq!(e.kind, ErrorKind::InvalidConfig, "{}", e.message);
     assert!(e.message.contains("no aux_basis"), "{}", e.message);
-    let e = refused("mode = \"conventional\"\nfp32_copy = true");
-    assert_eq!(e.kind, ErrorKind::Unsupported, "{}", e.message);
-    assert!(e.message.contains("fp32_copy"), "{}", e.message);
+}
+
+/// `[eri] fp32_copy` beside the mode is kept, not refused: a closed and an
+/// open shell with it are budgeted dry, and the plan without it is the
+/// one it was, the table text for text but the host cap read at the call,
+/// while with it `eri`'s rows grow by the copies.
+#[test]
+fn the_fp32_copy_is_kept_beside_the_mode() {
+    for cation in [false, true] {
+        let table = |eri: &str| {
+            let config = water("rhf", cation, eri);
+            let table = run(config, Backing::Dry).expect("budgeted").table;
+            // Every line but the host's, whose cap is the free memory read
+            // at the call.
+            (table.lines())
+                .filter(|l| !l.starts_with("host:"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let plain = table("mode = \"conventional\"");
+        let off = table("mode = \"conventional\"\nfp32_copy = false");
+        let on = table("mode = \"conventional\"\nfp32_copy = true");
+        println!("{on}");
+        assert_eq!(plain, off, "the key off is the plan without it");
+        assert_ne!(plain, on, "the copies are charged");
+    }
 }
 
 /// A plan with the gradient or the Hessian beside the mode is refused at

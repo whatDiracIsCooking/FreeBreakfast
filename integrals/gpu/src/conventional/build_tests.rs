@@ -73,6 +73,7 @@ struct Shared {
     mem_per_gpu: Option<u64>,
     threshold: f64,
     with_x: bool,
+    fp32: bool,
 }
 
 struct Run {
@@ -120,7 +121,7 @@ impl Step<Run> for Eri {
             &s.basis,
             2,
             s.mem_per_gpu,
-            (s.threshold, false),
+            (s.threshold, s.fp32, false),
             products(s.with_x),
             budget,
         )?;
@@ -134,12 +135,12 @@ impl Step<Run> for Eri {
     fn run(
         out: &mut ConventionalManager,
         view: &View<'_, Run, Self>,
-        _: &mut Held<'_>,
+        held: &mut Held<'_>,
         streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
         let s = view.shared();
-        out.build(&s.dims, &s.basis, streams, scratch)
+        out.build(&s.dims, &s.basis, held, streams, scratch)
     }
 }
 
@@ -162,13 +163,15 @@ const OCC: usize = 5;
 /// densities, `D0`, `D1` and `D2`, a factor `C`, a right factor `R`, and
 /// `2 C Cᵀ` and `C Rᵀ + R Cᵀ` formed on the host, back to back, with
 /// their pinned upload; two matrices a call fills and their pinned
-/// read-back; and what each call left.
+/// read-back; and what each call left, and with the fp32 copies what
+/// each left as an fp32 pass.
 struct Products {
     inputs: DeviceBuf<f64>,
     up: Option<PinnedBuf<f64>>,
     into: [DeviceBuf<f64>; 2],
     back: [Option<PinnedBuf<f64>>; 2],
     found: Vec<Call>,
+    found32: Vec<Call>,
 }
 
 /// The step after `eri`: every product a plan of its slabs serves through
@@ -202,6 +205,7 @@ impl Step<Run> for Jk {
             into: [budget.device(GPU0, n2), budget.device(GPU0, n2)],
             back: [Some(budget.pinned(GPU0, n2)), Some(budget.pinned(GPU0, n2))],
             found: Vec::new(),
+            found32: Vec::new(),
         })
     }
 
@@ -246,6 +250,7 @@ impl Step<Run> for Jk {
             into,
             back,
             found,
+            found32,
             ..
         } = out;
         let at = |i: usize| part(inputs, i * n2, n2);
@@ -288,15 +293,19 @@ impl Step<Run> for Jk {
             ),
         ];
         let mut times = PassTimes::default();
-        for (k, (what, d, weights)) in calls.into_iter().enumerate() {
+        // Each call in fp64, and with the copies in fp32 as well.
+        let precisions: &[bool] = if s.fp32 { &[false, true] } else { &[false] };
+        let calls = (calls.iter().enumerate())
+            .flat_map(|(k, call)| precisions.iter().map(move |&fp32| (k, fp32, call)));
+        for (k, fp32, (what, d, weights)) in calls {
             let [a, b] = into;
             let mut sums: Vec<JkSum<'_, '_>> = (weights.iter())
                 .zip([part_mut(a, 0, n2), part_mut(b, 0, n2)])
                 .map(|(&(j, k), into)| JkSum { j, k, into })
                 .collect();
             // The closed shell's call timed, as `[scf] stage_sync` asks.
-            let timed = (k == 3).then_some(&mut times);
-            let result = eri.build_jk(&s.dims, &s.basis, held, (&d, false), &mut sums, timed);
+            let timed = (k == 3 && !fp32).then_some(&mut times);
+            let result = eri.build_jk(&s.dims, &s.basis, held, (&d[..], fp32), &mut sums, timed);
             let count = sums.len();
             drop(sums);
             let read = match result {
@@ -313,7 +322,11 @@ impl Step<Run> for Jk {
                     Ok(got)
                 }
             };
-            found.push((what, read));
+            if fp32 {
+                found32.push((*what, read));
+            } else {
+                found.push((*what, read));
+            }
         }
         assert!(
             times.contract > std::time::Duration::ZERO,
@@ -423,6 +436,10 @@ type Built = (Slab, Vec<f64>, Vec<(usize, f64)>);
 /// the same plan budgeted dry on the cards.
 struct Found {
     slabs: Vec<Built>,
+    /// Each slab's fp32 copy whole, in `slabs`' order, with the copies.
+    copies: Vec<Option<Vec<f32>>>,
+    /// The `jk` step's calls in fp64 and, with the copies, in fp32.
+    calls: (Vec<Call>, Vec<Call>),
     batches: Vec<usize>,
     resident: Vec<usize>,
     table: String,
@@ -441,6 +458,8 @@ struct Plan<'a> {
     mem_per_gpu: Option<u64>,
     threshold: f64,
     with_x: bool,
+    /// Whether it keeps the fp32 copies.
+    fp32: bool,
     /// Each GPU's written device cap: [`ROOMY`] where `None`.
     caps: Option<&'a [u64]>,
 }
@@ -469,6 +488,7 @@ fn bus(p: Plan<'_>, backing: Backing) -> Arc<Run> {
             mem_per_gpu: p.mem_per_gpu,
             threshold: p.threshold,
             with_x: p.with_x,
+            fp32: p.fp32,
         },
         eri: Slot::new(),
         jk: Slot::new(),
@@ -518,13 +538,16 @@ fn run_on(p: Plan<'_>) -> Found {
         );
         products_are_pyscfs(&what, p.with_x, &plan.output(Jk).found);
     }
+    let wholes: Vec<_> = (held.iter())
+        .map(|&slab| (slab, manager.whole(slab, devices, &read)))
+        .collect();
+    let jk = plan.output(Jk);
     Found {
-        slabs: (held.iter())
-            .map(|&slab| {
-                let whole = manager.whole(slab, devices, &read);
-                (slab, whole, manager.dropped(slab).to_vec())
-            })
+        slabs: (wholes.iter())
+            .map(|(slab, (whole, _))| (*slab, whole.clone(), manager.dropped(*slab).to_vec()))
             .collect(),
+        copies: wholes.into_iter().map(|(_, (_, copy))| copy).collect(),
+        calls: (jk.found.clone(), jk.found32.clone()),
         batches: manager.batches(),
         resident: manager.resident_rows(),
         table,
@@ -609,7 +632,8 @@ fn water_g_and_x_are_pyscfs_on_one_gpu_and_two_streamed_and_resident() {
         let n_gpus = devices.len();
         for with_x in [false, true] {
             let n_slabs = if with_x { 2 } else { 1 };
-            let least = ConventionalManager::least_mem_per_gpu(&dims, &basis, 2, products(with_x));
+            let least =
+                ConventionalManager::least_mem_per_gpu(&dims, &basis, 2, products(with_x), false);
             for (limit, resident) in [(least, false), (1 << 30, true)] {
                 let what = format!(
                     "water on {n_gpus} GPU(s), {n_slabs} slab(s), at mem_per_gpu = {limit}"
@@ -619,6 +643,7 @@ fn water_g_and_x_are_pyscfs_on_one_gpu_and_two_streamed_and_resident() {
                     mem_per_gpu: Some(limit),
                     threshold: 0.0,
                     with_x,
+                    fp32: false,
                     caps: None,
                 });
                 println!(
@@ -633,6 +658,10 @@ fn water_g_and_x_are_pyscfs_on_one_gpu_and_two_streamed_and_resident() {
                         "{what}, {slab:?}: nothing dropped unscreened, {dropped:?}"
                     );
                 }
+                assert!(
+                    found.copies.iter().all(Option::is_none) && found.calls.1.is_empty(),
+                    "{what}: no fp32 copy and no fp32 pass without the key"
+                );
                 assert_eq!(
                     found.table, found.dry_table,
                     "{what}: the dry table is the run's"
@@ -667,6 +696,258 @@ fn water_g_and_x_are_pyscfs_on_one_gpu_and_two_streamed_and_resident() {
     }
 }
 
+/// A call on the host: its densities and each sum's `(j, k)` weights.
+type HostCall = (Vec<Vec<f64>>, Vec<(Vec<f64>, Vec<f64>)>);
+
+/// The `jk` step's calls as dense densities and weights on the host, in
+/// [`Jk`]'s order: each call's densities, `n_ao × n_ao` column-major, and
+/// each sum's `(j, k)` weights on them.
+fn host_calls(n: usize) -> Vec<HostCall> {
+    let n2 = n * n;
+    let dms = npy("dm_h2o_cc-pvdz.npy");
+    let d = |i: usize| dms[i * n2..(i + 1) * n2].to_vec();
+    let (c, r) = (&dms[n2..n2 + n * OCC], &dms[2 * n2..2 * n2 + n * OCC]);
+    let outer = |a: &[f64], b: &[f64]| -> Vec<f64> {
+        (0..n2)
+            .map(|e| {
+                let (i, j) = (e % n, e / n);
+                (0..OCC).map(|o| a[i + o * n] * b[j + o * n]).sum::<f64>()
+            })
+            .collect()
+    };
+    let occupied: Vec<f64> = outer(c, c).iter().map(|v| 2.0 * v).collect();
+    let shared: Vec<f64> = (outer(c, r).iter().zip(outer(r, c)))
+        .map(|(a, b)| a + b)
+        .collect();
+    let w = |pairs: &[(&[f64], &[f64])]| -> Vec<(Vec<f64>, Vec<f64>)> {
+        (pairs.iter())
+            .map(|(j, k)| (j.to_vec(), k.to_vec()))
+            .collect()
+    };
+    let apart = w(&[(&[1.0], &[0.0]), (&[0.0], &[1.0])]);
+    let both = w(&[(&[1.0, 0.0], &[1.0, 0.0]), (&[0.0, 1.0], &[0.0, 1.0])]);
+    Vec::from([
+        (vec![d(0)], apart.clone()),
+        (vec![d(1)], apart.clone()),
+        (vec![d(2)], apart),
+        (vec![d(0)], w(&[(&[1.0], &[-0.5])])),
+        (
+            vec![d(1), d(2)],
+            w(&[(&[1.0, 1.0], &[-1.0, 0.0]), (&[1.0, 1.0], &[0.0, -1.0])]),
+        ),
+        (vec![occupied.clone(), occupied], both.clone()),
+        (vec![shared.clone(), shared], both),
+    ])
+}
+
+/// `γ_m = m u / (1 − m u)` at unit roundoff `u`.
+fn gamma(m: usize, u: f64) -> f64 {
+    m as f64 * u / (1.0 - m as f64 * u)
+}
+
+/// With `[eri] fp32_copy`, on one GPU and two logical GPUs of one card,
+/// `G` alone and `G` with `X`, streamed in several batches a GPU, every
+/// row resident by a limit, and every row resident by the remainder: each
+/// slab's fp32 copy is the slab's `f32` cast bit for bit (the build's
+/// host cast of the streamed rows and the GPU's of the resident ones,
+/// both to nearest, ties to even); the slabs are PySCF's at the path bar;
+/// the heap is each slab's packed rows held in both precisions, 12 bytes
+/// an element, past the resident ones on one GPU, and on two the resident
+/// ones given back at 12 bytes; the dry table is the run's; and every
+/// product of the `jk` step as an fp32 pass is within its bound of the
+/// same product as an fp64 pass, element by element.
+///
+/// **The bound, by analysis, one run.** An fp32 pass casts the slab and
+/// the packed vectors to `f32`, a relative rounding of at most `u = 2⁻²⁴`
+/// each, and forms each batch's product of each slab by one fp32 gemv,
+/// symv, gemm or symm at `beta = 0`: for an element `r`, a dot product
+/// over at most `n_pp` columns (the rows of a batch sum over `0..end`,
+/// gemv's `start` terms and symv's `end − start`; the rows above it over
+/// the batch's `end − start`), whose error in any order, with fused
+/// multiply-adds or without, is at most `γ_{n_pp}` of the sum of its
+/// terms' magnitudes (Higham, *Accuracy and Stability of Numerical
+/// Algorithms*, 2nd ed., Eq. 3.5). With the two casts, the batch's
+/// `f32` partial is within `γ_{n_pp + 2} Σ_c |S[r, c]| |x[c]|` over its
+/// columns, `γ` at `u`. Each partial is widened exactly and added once
+/// into the fp64 fragment; an element takes at most one partial from
+/// each batch of each slab, at most `2 n_pp`, and the reduce adds one
+/// fragment a GPU, so the fp64 sums add at most `γ'_{2 n_pp + n_gpus}`
+/// of the sum, `γ'` at `ε = 2⁻⁵³`. The fp64 pass is held to the same
+/// fp64 term, its products and its sums each at most that many roundings
+/// deep. So
+///
+/// ```text
+/// |y32[r] − y64[r]| <= (γ_{n_pp + 2} + 2 γ'_{2 n_pp + n_gpus}) Σ_s Σ_c |S_s[r, c]| |x_s[c]|
+/// ```
+///
+/// with `S_s` each slab the call weighs and `x_s` its packed vector,
+/// formed here from the built slabs and the call's densities and weights
+/// (`ConventionalManager::build_jk`'s combination: `G` of `Σ j_i D_i`,
+/// `X` of `Σ (½ j_i + k_i) D_i`). For water's `n_pp = 300` the `f32` term
+/// is `1.8e-5` and the `f64` one `7e-14`. The unpacking copies `y[r]`
+/// into both of its matrix elements. Every product must also differ from
+/// the fp64 one somewhere, or the pass did not run in fp32.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_fp32_copies_are_the_casts_and_their_products_are_within_the_bound() {
+    let basis = water();
+    let dims = EriDims::count(&basis, None);
+    let n = dims.n_ao;
+    let n_pp = pidx(n, 0);
+    let len = pidx(n_pp, 0) as u64;
+    let want = [reference(Slab::G), reference(Slab::X)];
+    let calls = host_calls(n);
+    let p = |m: usize, k: usize| pidx(m.max(k), m.min(k));
+    // `Dp` of a symmetric `n × n` matrix.
+    let packed = |d: &[f64]| -> Vec<f64> {
+        (0..n_pp)
+            .map(|r| {
+                let m = (0..n).rev().find(|&m| pidx(m, 0) <= r).unwrap();
+                let k = r - pidx(m, 0);
+                if m == k {
+                    d[m + m * n]
+                } else {
+                    d[m + k * n] + d[k + m * n]
+                }
+            })
+            .collect()
+    };
+    for devices in [&[0][..], &[0, 0][..]] {
+        let n_gpus = devices.len();
+        for with_x in [false, true] {
+            let n_slabs = if with_x { 2 } else { 1 };
+            let least =
+                ConventionalManager::least_mem_per_gpu(&dims, &basis, 2, products(with_x), true);
+            for limit in [Some(least), Some(1 << 30), None] {
+                let what = format!(
+                    "water on {n_gpus} GPU(s), {n_slabs} slab(s), fp32 copies, at mem_per_gpu = \
+                     {limit:?}"
+                );
+                let found = run_on(Plan {
+                    devices,
+                    mem_per_gpu: limit,
+                    threshold: 0.0,
+                    with_x,
+                    fp32: true,
+                    caps: None,
+                });
+                let rows: usize = found.resident.iter().sum();
+                println!(
+                    "{what}: batches {:?}, resident rows {:?}, heap {} B, given back {} B",
+                    found.batches, found.resident, found.heap, found.given
+                );
+                match limit {
+                    Some(l) if l == least => {
+                        assert_eq!(rows, 0, "{what}: no row resident");
+                        assert!(found.batches.iter().all(|&b| b > 1), "{what}: batches");
+                    }
+                    _ => assert_eq!(rows, n_pp, "{what}: every row resident"),
+                }
+                assert_eq!(found.table, found.dry_table, "{what}: the dry table");
+                // Both precisions' packed rows, past the resident ones on
+                // one GPU; whole on two, the resident ones given back.
+                let held = if n_gpus == 1 {
+                    len - pidx(found.resident[0], 0) as u64
+                } else {
+                    len
+                };
+                let slabs = n_slabs as u64;
+                assert_eq!(found.heap, 12 * held * slabs, "{what}: the heap");
+                let given = if n_gpus > 1 && rows == n_pp {
+                    12 * len
+                } else {
+                    0
+                };
+                assert_eq!(found.given, given * slabs, "{what}: given back");
+                // Each copy the slab's cast, bit for bit.
+                let mut wholes = Vec::new();
+                for ((slab, got, _), copy) in found.slabs.iter().zip(&found.copies) {
+                    check(&format!("{what}, {slab:?}"), got, &want[*slab as usize]);
+                    let copy = copy.as_ref().expect("the fp32 copy");
+                    assert_eq!(copy.len(), got.len(), "{what}, {slab:?}: the copy's length");
+                    for (k, (c, g)) in copy.iter().zip(got).enumerate() {
+                        assert_eq!(
+                            c.to_bits(),
+                            (*g as f32).to_bits(),
+                            "{what}, {slab:?}: element {k} of the copy is {c:e}, the cast of {g:e}"
+                        );
+                    }
+                    wholes.push(got);
+                }
+                // Each product, fp32 against fp64, within its bound.
+                let bar = gamma(n_pp + 2, f64::from(f32::EPSILON) / 2.0)
+                    + 2.0 * gamma(2 * n_pp + n_gpus, f64::EPSILON / 2.0);
+                let (wide, narrow) = &found.calls;
+                assert_eq!(
+                    (wide.len(), narrow.len()),
+                    (7, 7),
+                    "{what}: every call twice"
+                );
+                for (((name, r64), (_, r32)), (ds, weights)) in wide.iter().zip(narrow).zip(&calls)
+                {
+                    let (y64, y32) = match (r64, r32) {
+                        (Ok(a), Ok(b)) => (a, b),
+                        (Err(a), Err(b)) => {
+                            assert!(!with_x, "{what}, {name}: refused, {}", a.message);
+                            assert_eq!(a.kind, b.kind, "{what}, {name}: refused alike");
+                            continue;
+                        }
+                        _ => panic!("{what}, {name}: one precision refused and not the other"),
+                    };
+                    let mut worst: f64 = 0.0;
+                    for (m, ((y64, y32), (j, k))) in y64.iter().zip(y32).zip(weights).enumerate() {
+                        // Each slab's packed vector, as `build_jk` combines.
+                        let combined = |w: &dyn Fn(usize) -> f64| -> Vec<f64> {
+                            let mut d = vec![0.0; n * n];
+                            for (i, di) in ds.iter().enumerate() {
+                                for (to, v) in d.iter_mut().zip(di) {
+                                    *to += w(i) * v;
+                                }
+                            }
+                            packed(&d)
+                        };
+                        let xs = [combined(&|i| j[i]), combined(&|i| 0.5 * j[i] + k[i])];
+                        // Σ_s Σ_c |S_s[r, c]| |x_s[c]| over the slabs held.
+                        let terms: Vec<f64> = (0..n_pp)
+                            .map(|r| {
+                                (wholes.iter().zip(&xs))
+                                    .map(|(s, x)| {
+                                        (0..n_pp)
+                                            .map(|c| (s[pidx(r.max(c), r.min(c))] * x[c]).abs())
+                                            .sum::<f64>()
+                                    })
+                                    .sum()
+                            })
+                            .collect();
+                        let mut differs = false;
+                        for a in 0..n {
+                            for b in 0..n {
+                                let (g, w) = (y32[a + b * n], y64[a + b * n]);
+                                let bound = bar * terms[p(a, b)];
+                                let off = (g - w).abs();
+                                differs |= off > 0.0;
+                                assert!(
+                                    off <= bound,
+                                    "{what}, {name}, matrix {m}: ({a}, {b}) is {g:e} in fp32 \
+                                     and {w:e} in fp64, off by {off:e} over its bound {bound:e}"
+                                );
+                                if bound > 0.0 {
+                                    worst = worst.max(off / bound);
+                                }
+                            }
+                        }
+                        assert!(
+                            differs,
+                            "{what}, {name}, matrix {m}: the pass did not run in fp32"
+                        );
+                    }
+                    println!("{what}, {name}: at most {worst:.3} of the bound");
+                }
+            }
+        }
+    }
+}
+
 /// With `[eri] mem_per_gpu` unset, on one GPU and two logical GPUs of
 /// one card, `G` alone and `G` with `X`: each GPU's resident rows are
 /// every row its remainder holds. The batch widths are 2 GiB's, so each
@@ -694,6 +975,7 @@ fn with_no_key_the_resident_rows_are_every_row_the_remainder_holds() {
                 mem_per_gpu: None,
                 threshold: 0.0,
                 with_x,
+                fp32: false,
                 caps,
             };
             let roomy = run_on(plan(None));
@@ -805,13 +1087,14 @@ fn with_no_key_the_resident_rows_are_every_row_the_remainder_holds() {
 fn the_screened_slabs_are_within_the_reported_bound_of_the_unscreened() {
     let basis = water();
     let dims = EriDims::count(&basis, None);
-    let least = ConventionalManager::least_mem_per_gpu(&dims, &basis, 2, products(true));
+    let least = ConventionalManager::least_mem_per_gpu(&dims, &basis, 2, products(true), false);
     for devices in [&[0][..], &[0, 0][..]] {
         let plan = |threshold| Plan {
             devices,
             mem_per_gpu: Some(least),
             threshold,
             with_x: true,
+            fp32: false,
             caps: None,
         };
         let exact = run_on(plan(0.0));
@@ -861,7 +1144,7 @@ fn the_screened_slabs_are_within_the_reported_bound_of_the_unscreened() {
 fn a_limit_under_the_least_is_refused_naming_the_key_its_value_and_the_least() {
     let basis = water();
     let dims = EriDims::count(&basis, None);
-    let least = ConventionalManager::least_mem_per_gpu(&dims, &basis, 2, products(true));
+    let least = ConventionalManager::least_mem_per_gpu(&dims, &basis, 2, products(true), false);
     let caps = Caps::read(&[0], &[None], None, Backing::Dry).unwrap();
     let ledger = Ledger::new(caps, Backing::Dry, vec![0], false);
     let budget = ledger.budget("eri");
@@ -870,7 +1153,7 @@ fn a_limit_under_the_least_is_refused_naming_the_key_its_value_and_the_least() {
         &basis,
         2,
         Some(least - 1),
-        (0.0, false),
+        (0.0, false, false),
         products(true),
         &budget,
     )
@@ -896,7 +1179,7 @@ fn a_limit_under_the_least_is_refused_naming_the_key_its_value_and_the_least() {
             &basis,
             2,
             Some(least),
-            (0.0, false),
+            (0.0, false, false),
             products(true),
             &budget
         )
