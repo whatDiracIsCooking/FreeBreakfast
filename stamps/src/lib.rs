@@ -63,12 +63,14 @@
 //! `U = spherical_transform_matrix(basis)`: density transforms the opposite
 //! way to the `Uᵀ M U` of Fock and overlap matrices.
 //!
-//! **The C++ operation order is kept, everywhere.** Every loop here runs in
-//! the C++ order, every expression groups as the C++ one does, and `pow`,
-//! `sqrt` and `hypot` are the C library's, so the stamps this crate computes
-//! can be compared bitwise with the C++ generator's (`data/sad/`), by the
-//! stamp issue. Each module says where that is relied on. Two places cannot
-//! promise it by construction and say so: the eigenvalue sort's ties
+//! **The C++ operation order is kept, but in the Fock build.** Every loop
+//! here runs in the C++ order, every expression groups as the C++ one does,
+//! and `pow`, `sqrt` and `hypot` are the C library's, except the Fock
+//! build, which is one unit-stride pass over `(ij|kl) − ½(ik|jl)` rather
+//! than the C++ strided sums (#2137). So the stamps agree with the C++
+//! generator's to roundoff, not to the bit, and `data/sad/` is checked at
+//! the SCF's stopping tolerance. Two places cannot promise the C++ order by
+//! construction and say so: the eigenvalue sort's ties
 //! (`atomic_scf::eigen`), and floating-point contraction, which neither tree
 //! asks for and which the C++ build gets only on a target with FMA when the
 //! compiler contracts (Rust never contracts).

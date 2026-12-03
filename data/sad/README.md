@@ -58,10 +58,11 @@ cargo run --release --manifest-path Cargo.toml --bin free-breakfast-sad-stamps -
 cargo run --release --manifest-path Cargo.toml --bin free-breakfast-sad-stamps -- data --all
 ```
 
-Its STO-3G output is compared with `STO-3G/` here, byte for byte, by its own
-test (`tools/stamps/tests/stamps.rs`). The C++ tree's generator
-(`cpp-final:tools/sad/main.cpp`) wrote the same files, and these stamps are
-both trees' output.
+Its STO-3G output is compared with `STO-3G/` here, element by element at
+1e-9, by its own test (`tools/stamps/tests/stamps.rs`). The C++ tree's
+generator (`cpp-final:tools/sad/main.cpp`) wrote the stamps before #2137;
+since then the Rust atomic SCF builds its Fock matrix in its own order, so
+the stamps agree with the C++ tree's to roundoff, not to the bit.
 
 Its `--all` takes each `data/basis` document by its BSE `name`,
 not its file name, since a file name is not always a spelling `resolve_basis`
@@ -86,12 +87,10 @@ Ga–Kr at about three minutes each.
 The files are binary, so `git diff` shows only that they changed. The review
 is `fb-stamps`' `baked_matches_computed_for_hco` (`stamps/tests/baked_stamps.rs`):
 it recomputes H, C and O of every set, and `baked_matches_computed_through_argon` every element through
-argon, both **bitwise** on x86-64, where the stamps are baked, and on this
-toolchain they match. A build with different floating-point flags would
-converge to the same density only to within roundoff, and those tests would
-say so. On any other architecture libm's `exp` and `sqrt` need not round
-the same, so there both tests, and `fb-tools-stamps`' check of the
-generator's STO-3G output, hold each element to 1e-9 instead, the atomic
-SCF's own stopping tolerance: on aarch64 (a GH200) every element through
-argon of every set is within 1.7e-12. A stale stamp moves far more than
-that.
+argon. Both, and `fb-tools-stamps`' check of the generator's STO-3G output,
+hold each element to 1e-9, the atomic SCF's own stopping tolerance, on
+every architecture, not to the bit: the stamps may be generated on x86-64
+or aarch64, and libm's `exp` and `sqrt` need not round the same on the two.
+Stamps baked on x86-64 and recomputed on aarch64 (a GH200) agree to 1.7e-12
+for every element through argon of every set. A stale stamp moves far more
+than that.
