@@ -35,7 +35,7 @@
    "nao": 24,
    "naux": 116,
    "nocc": 5,
-   "energy": -76.02674469539527,
+   "energy": -76.02674469539535,
    "total": "hessian_h2o_total.npy",
    "one_electron": "hessian_h2o_one_electron.npy",
    "nuclear_repulsion": "hessian_h2o_nuclear_repulsion.npy",
@@ -86,7 +86,7 @@
    "nao": 38,
    "naux": 186,
    "nocc": 8,
-   "energy": -113.87173775314506,
+   "energy": -113.8717377531452,
    "total": "hessian_h2co_total.npy",
    "one_electron": "hessian_h2co_one_electron.npy",
    "nuclear_repulsion": "hessian_h2co_nuclear_repulsion.npy",
@@ -129,13 +129,56 @@
    "nao": 58,
    "naux": 139,
    "nocc": 5,
-   "energy": -76.05704607647176,
+   "energy": -76.05704607647185,
    "total": "hessian_h2o_tz_total.npy",
    "one_electron": "hessian_h2o_tz_one_electron.npy",
    "nuclear_repulsion": "hessian_h2o_tz_nuclear_repulsion.npy",
    "coulomb": "hessian_h2o_tz_coulomb.npy",
    "exchange": "hessian_h2o_tz_exchange.npy",
    "response": "hessian_h2o_tz_response.npy"
+  },
+  {
+   "name": "znh2_tz",
+   "atoms": [
+    {
+     "symbol": "Zn",
+     "coord": [
+      0.04,
+      -0.06,
+      0.03
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      0.7,
+      0.95,
+      2.76
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      -0.55,
+      -0.62,
+      -2.78
+     ]
+    }
+   ],
+   "basis": "cc-pvtz",
+   "aux_basis": "cc-pvtz-accd-6-6",
+   "charge": 0,
+   "multiplicity": 1,
+   "nao": 96,
+   "naux": 680,
+   "nocc": 16,
+   "energy": -1778.9699361814235,
+   "total": "hessian_znh2_tz_total.npy",
+   "one_electron": "hessian_znh2_tz_one_electron.npy",
+   "nuclear_repulsion": "hessian_znh2_tz_nuclear_repulsion.npy",
+   "coulomb": "hessian_znh2_tz_coulomb.npy",
+   "exchange": "hessian_znh2_tz_exchange.npy",
+   "response": "hessian_znh2_tz_response.npy"
   }
  ]
 }
