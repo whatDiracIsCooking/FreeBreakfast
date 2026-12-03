@@ -177,21 +177,39 @@ impl HessianResponseOutput {
     }
 }
 
-/// The atoms a batch of `hessian_response` takes: the most, `s`, whose
-/// derivative J/K run ([`EriManager::jk_derivative_least`] at `s`) is
-/// within the Hessian's limit ([`eri_limit`]: the key, or unset at least
-/// a run of one atom) and whose pass of `3 s` response densities at one
-/// aux row
-/// ([`EriManager::jk_densities`], each a left factor of `n_occ` columns
-/// with its own sum) the ERI buffer holds when the manager is made with
-/// that run as its `least`, every extent of the batch a 32-bit index; 0
-/// when no batch of one atom fits, which the step refuses. The `eri` step
-/// makes the manager at this batch's run, so the two agree. The widest is
-/// the fastest: a response pass costs by its densities, not by itself,
-/// and the derivative J/K walks the aux atoms once a batch
-/// (`docs/hessian.md`, "The atom batch's width").
+/// The `(device, pinned)` bytes of a `hessian_response` batch of `s`
+/// atoms at aux batches of one row, what the `eri` step hands
+/// [`EriManager::new`] as its `least`: the larger, each, of the batch's
+/// derivative J/K run ([`EriManager::jk_derivative_least`]) and its pass
+/// of `3 s` response densities ([`EriManager::jk_least`], each a left
+/// factor of `n_occ` columns with its own sum). So the buffer's staging is
+/// sized to the pass too, and a larger `[eri] mem_per_gpu` widens the
+/// batch (`docs/hessian.md`, "The atom batch's width").
 ///
+/// [`EriManager::new`]: crate::EriManager::new
 /// [`EriManager::jk_derivative_least`]: crate::EriManager::jk_derivative_least
+/// [`EriManager::jk_least`]: crate::EriManager::jk_least
+pub(crate) fn batch_least(shared: &Shared, aux: &fb_basis::BasisSet, s: usize) -> (usize, usize) {
+    let dims = &shared.dims;
+    let ring = shared.config.eri.as_ref().map_or(2, |eri| eri.ring);
+    let run = EriManager::jk_derivative_least(&dims.eri, aux, dims.n_beta, s);
+    let pass = EriManager::jk_least(&dims.eri, (Some(dims.n_beta), 1), (3 * s, ring));
+    (run.0.max(pass.0), run.1.max(pass.1))
+}
+
+/// The atoms a batch of `hessian_response` takes: the most, `s`, whose
+/// [`batch_least`], its derivative J/K run and its pass of `3 s` response
+/// densities at one aux row, is within the Hessian's limit
+/// ([`eri_limit`]: the key, or unset at least a batch of one atom), device
+/// and pinned, and whose pass the ERI buffer holds when the manager is
+/// made with it as its `least` ([`EriManager::jk_densities`]), every
+/// extent of the batch a 32-bit index; 0 when no batch of one atom fits,
+/// which the step refuses. The `eri` step makes the manager at this
+/// batch's least, so the two agree. The widest is the fastest: a response
+/// pass costs by its densities, not by itself, and the derivative J/K
+/// walks the aux atoms once a batch (`docs/hessian.md`, "The atom batch's
+/// width").
+///
 /// [`EriManager::jk_densities`]: crate::EriManager::jk_densities
 pub(crate) fn atom_batch(shared: &Shared, n_gpus: usize) -> usize {
     let (Some(aux), Some(eri)) = (shared.aux.as_ref(), shared.config.eri.as_ref()) else {
@@ -205,11 +223,12 @@ pub(crate) fn atom_batch(shared: &Shared, n_gpus: usize) -> usize {
     (1..=dims.n_atom)
         .filter(|&s| {
             let w = 3 * s;
-            let least = EriManager::jk_derivative_least(&dims.eri, aux, o, s);
+            let least = batch_least(shared, aux, s);
             fits_i32(w.checked_mul(n * n))
                 && fits_i32(coordinates.checked_mul(coordinates))
                 && fits_i32(w.checked_mul(n * o.max(v)))
                 && least.0 as u64 <= limit
+                && least.1 as u64 <= limit
                 && EriManager::jk_densities(
                     &dims.eri,
                     (Some(o), 1),

@@ -516,6 +516,24 @@ impl EriManager {
         if fits(k) { k } else { 0 }
     }
 
+    /// The `(device, pinned)` bytes of a J/K pass of `densities` densities
+    /// at aux batches of one row and a ring of `ring`, `(factor, each)` as
+    /// for [`Self::jk_densities`]: what a plan that calls such a pass hands
+    /// [`Self::new`] as its `least`, so the ERI buffer and its staging hold
+    /// it and [`Self::jk_densities`] is at least `densities`. A
+    /// `hessian_response` batch's pass of its response densities is one
+    /// (`docs/hessian.md`, "What it holds").
+    #[must_use]
+    pub fn jk_least(
+        dims: &EriDims,
+        (factor, each): (Option<usize>, usize),
+        (densities, ring): (usize, usize),
+    ) -> (usize, usize) {
+        let shape = PassShape::uniform(dims.n_ao, factor, densities, each);
+        let l = jk_layout(dims, &shape, 1, ring, false);
+        (l.r.bytes(), l.p.bytes())
+    }
+
     /// The manager of `dims`, all of it allocated through `budget`, on
     /// every GPU of it: L, B's slab on the host heap, each GPU's ERI
     /// buffer and resident rows of B within `mem_per_gpu` bytes, its pinned
@@ -537,8 +555,9 @@ impl EriManager {
     /// slab is whole for B's file (`[eri] write` or `load`, "The whole
     /// slab", on [`EriManager`]). `least` is the
     /// `(device, pinned)` bytes a later call of the plan needs at its least
-    /// (a derivative J/K run of one atom, [`Self::jk_derivative_least`]),
-    /// `(0, 0)` for none: the buffer and its staging are never smaller. The
+    /// (a derivative J/K run, [`Self::jk_derivative_least`], or a pass of
+    /// more densities than `densities`, [`Self::jk_least`]), `(0, 0)` for
+    /// none: the buffer and its staging are never smaller. The
     /// two batch widths are picked here ("Sizing", on [`EriManager`]); a
     /// width of one is logged at `warn`. It declares no lock: the step
     /// that owns it does.
@@ -1501,6 +1520,25 @@ mod tests {
                     assert!(width(&shape(most)).is_some(), "{what}: {most}");
                     assert_eq!(width(&shape(most + 1)), None, "{what}: {most} + 1");
                 }
+            }
+        }
+    }
+
+    /// A manager given a pass's [`EriManager::jk_least`] as its `least`
+    /// holds that pass at one row and no wider than its J/K width: water's
+    /// left factors of five columns, each with a sum, at the least limit
+    /// and unset, for passes of one density to past what the buffer holds
+    /// without it.
+    #[test]
+    fn a_pass_s_least_makes_a_buffer_that_holds_it() {
+        let d = &water();
+        let least = EriManager::least_mem_per_gpu(d, 1, 2);
+        for mem in [Some(least), None] {
+            let alone = EriManager::jk_densities(d, (Some(5), 1), (1, 2), mem, (0, 0), 1);
+            for k in [1, alone + 1, 4 * alone] {
+                let later = EriManager::jk_least(d, (Some(5), 1), (k, 2));
+                let most = EriManager::jk_densities(d, (Some(5), 1), (1, 2), mem, later, 1);
+                assert!(most >= k, "mem_per_gpu {mem:?}: {k} densities, {most} held");
             }
         }
     }

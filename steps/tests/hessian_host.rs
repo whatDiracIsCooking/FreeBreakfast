@@ -6,7 +6,10 @@
 //! more on a card with room for it, and is refused by the device cap on a
 //! card a MiB short of it; the same plan with the key set to 2 or 4 GiB
 //! keeps its refusal, naming the key. Where 2 GiB holds the batches,
-//! water's, the unset key plans the atom batch the 2 GiB key does.
+//! water's, the unset key plans the atom batch the 2 GiB key does. A set
+//! key past the derivative J/K run's least widens gly10's atom batch,
+//! the buffer's staging sized to the batch's pass of response densities
+//! too (`docs/hessian.md`, "The atom batch's width").
 
 mod common;
 
@@ -80,4 +83,24 @@ fn where_the_default_holds_the_batches_the_unset_key_keeps_them() {
         plan.output(HessianResponseStep).atoms()
     };
     assert_eq!(atoms(None), atoms(Some(DEFAULT_MEM_PER_GPU)));
+}
+
+/// gly10's atom batch widens with `[eri] mem_per_gpu` past the 17 atoms
+/// a buffer sized to the derivative J/K run alone held at every limit
+/// from 6 to 32 GiB, to all 73 atoms in one batch at 12 GiB: the buffer's
+/// staging is sized to the batch's pass of response densities too
+/// (`docs/hessian.md`, "The atom batch's width").
+#[test]
+fn gly10s_atom_batch_widens_with_the_limit() {
+    let gib = 1 << 30;
+    let atoms: Vec<usize> = [7, 8, 12]
+        .map(|limit| {
+            let plan = hessian("gly10.xyz", Some(limit * gib), Some(64 * 1024))
+                .expect("gly10's Hessian on a 64 GiB card");
+            plan.output(HessianResponseStep).atoms()
+        })
+        .into();
+    println!("gly10 at 7, 8 and 12 GiB: {atoms:?} atoms a batch");
+    assert!(17 < atoms[0] && atoms[0] < atoms[1], "{atoms:?}");
+    assert_eq!(atoms[2], 73, "{atoms:?}");
 }
