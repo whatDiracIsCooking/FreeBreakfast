@@ -724,6 +724,69 @@ fn diis_then_gdm_converges_at_meci_ethylene_and_stretched_f2() {
     }
 }
 
+/// `[scf] follow_instability`'s case: F2 stretched to 3.0 Å from SAD,
+/// whose default loop converges to a saddle point 24 mEh above the
+/// solution `"ediis+cdiis"` reaches (`ediis_finds_stretched_f2s_lower_solution`,
+/// and `stability_device.rs`, whose check finds its negative eigenvalue).
+/// With the option and the default accelerator the loop follows the
+/// orbital Hessian's negative eigenvalue at least once and converges to
+/// `"ediis+cdiis"`'s energy within `energy_tolerance`: one stationary
+/// point, each run converged to it to the loop's own tolerance. Each
+/// follow's eigenvalue (below `−[stability] tolerance`) and energy drop
+/// (above `energy_tolerance`, or the follows would have ended at it) are
+/// printed beside the energies.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn following_stretched_f2s_instability_reaches_ediiss_energy() {
+    let xyz = "f2_stretched.xyz";
+    let mut config = common::chain(xyz);
+    config.scf.as_mut().unwrap().accelerator = Accelerator::EdiisCdiis;
+    let (ediis, n_ediis) = energy(&converged(config));
+    let mut config = common::chain(xyz);
+    let table = config.scf.as_mut().unwrap();
+    table.follow_instability = true;
+    let tolerance = table.energy_tolerance;
+    let run = converged(config);
+    let (e, n) = energy(&run);
+    let follows = run.plan.output(ScfStep).follows().to_vec();
+    println!(
+        "{xyz}: follow_instability {e:.10} in {n} iterations, follows (eigenvalue, energy drop) \
+         {follows:?}; ediis+cdiis {ediis:.10} in {n_ediis}; |E - ediis| = {:.1e}",
+        (e - ediis).abs()
+    );
+    assert!(!follows.is_empty(), "no follow");
+    assert!(
+        follows
+            .iter()
+            .all(|&(l, drop)| l < -1e-5 && drop > tolerance),
+        "{follows:?}"
+    );
+    assert!((e - ediis).abs() < tolerance, "{e} against {ediis}");
+}
+
+/// Water with `[scf] follow_instability`: its RHF solution is stable, so
+/// the loop makes no follow and converges to the default loop's energy
+/// within `energy_tolerance` (the same turns, the Davidson after them).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn water_with_the_follow_makes_none() {
+    let (e0, n0) = energy(&converged(common::chain(WATER.0)));
+    let mut config = common::chain(WATER.0);
+    let table = config.scf.as_mut().unwrap();
+    table.follow_instability = true;
+    let tolerance = table.energy_tolerance;
+    let run = converged(config);
+    let (e, n) = energy(&run);
+    let follows = run.plan.output(ScfStep).follows().len();
+    println!(
+        "{}: follow_instability {e:.12} in {n} iterations, {follows} follows; default \
+         {e0:.12} in {n0}",
+        WATER.0
+    );
+    assert_eq!(follows, 0, "water's solution is stable");
+    assert!((e - e0).abs() < tolerance, "{e} against {e0}");
+}
+
 /// ZnH2's DF-RHF energy in cc-pVTZ, whose Zn has a g shell, over
 /// `tests/data/def2-universal-jkfit-l8.json`, def2-universal-JKFIT with one
 /// shell more at each of l = 7 and l = 8 on Zn, read by path: every

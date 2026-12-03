@@ -12,7 +12,10 @@ use fb_diis::{Diis, DiisRing, EnergyRing};
 use fb_integrals::df_eri::{Density, JkSum, PassTimes};
 
 use crate::diis::drop_the_guess;
-use crate::gdm::{Decision, GdmHost, GdmTenants, Minimiser};
+use crate::follow::{FollowSpans, MAX_FOLLOWS};
+use crate::gdm::{
+    Decision, GdmHost, GdmTenants, MAX_BACKTRACKS, MAX_ROTATION, Minimiser, rise_bar, shortened,
+};
 use crate::layout::{HostEnds, ScfLayout};
 use crate::meter::{LoopMeter, StageTimes};
 use crate::open::{Open, Pass, spin_densities};
@@ -73,6 +76,14 @@ pub struct Outcome {
     /// converged one, hartree: at most the J/K pass's rounding for an
     /// accepted one; 0 without GDM.
     pub largest_rise: f64,
+    /// The follows of the last run (`[scf] follow_instability`), at most
+    /// [`MAX_FOLLOWS`]: rotations along a negative eigenvalue of the
+    /// orbital Hessian that the line search took.
+    pub follows: usize,
+    /// Each follow's lowest eigenvalue of the orbital Hessian, hartree,
+    /// and the energy it lowered the converged solution by, the first
+    /// `follows`.
+    pub followed: [(f64, f64); MAX_FOLLOWS],
     /// The last run's loop, timed.
     pub meter: LoopMeter,
 }
@@ -85,6 +96,8 @@ pub struct Loop<'a> {
     host: HostEnds,
     /// With GDM, its pinned spans.
     gdm_host: Option<GdmHost>,
+    /// With `[scf] follow_instability`, its spans.
+    follow: Option<FollowSpans>,
     /// The AOs, and the alpha and beta electrons.
     dims: (usize, usize, usize),
     options: Options,
@@ -165,6 +178,7 @@ impl<'a> Loop<'a> {
             tenants,
             host: l.host,
             gdm_host,
+            follow: l.follow,
             dims: l.dims,
             options,
         })
@@ -209,7 +223,8 @@ impl<'a> Loop<'a> {
         let Loop {
             tenants: mut lp,
             host,
-            mut gdm_host,
+            gdm_host,
+            follow,
             dims,
             options,
         } = self;
@@ -244,7 +259,7 @@ impl<'a> Loop<'a> {
         // first `n_beta`; a closed shell's `n_alpha` is `n_beta`.
         let mut cols = n_alpha;
         let after_roothaan = if n_beta > 0 { Pass::Both } else { Pass::Alpha };
-        let from_factor = matches!(start, Start::Density(_));
+        let mut from_factor = matches!(start, Start::Density(_));
         match start {
             Start::Orbitals(c) => {
                 held.gpu(GPU0).stream().copy_device(&mut *lp.c, c)?;
@@ -278,184 +293,401 @@ impl<'a> Loop<'a> {
         let mut stage_clock = start;
         out.gdm_iterations = 0;
         out.largest_rise = 0.0;
-        let (turn, mut g, gdm_host) = loop {
-            let diis_turn = diis.advance();
-            // J and K of the carried D, from its factor: the manager's, into
-            // this step's scratch on gpu0.
-            let mut pass_times = PassTimes::default();
-            let times = stages.is_some().then_some(&mut pass_times);
-            jk_pass(&mut jk, held, &mut lp, dims, (pass, cols, fp32), times)?;
-            let after_pass = stages.is_some().then(Instant::now);
-            // The rest of the turn, on gpu0.
-            let turn = Turn {
-                n,
-                n_alpha,
-                n_beta,
-                pass,
-                diis: diis_turn,
-                since: after_pass,
-            };
-            let turn_times = lp.turn(held.gpu(GPU0), &turn)?;
-            (cols, pass) = (n_alpha, after_roothaan);
-
-            let h = (h_scalars, h_singular, h_info);
-            (h_scalars, h_singular, h_info) = read_turn(held, &lp, h, iteration)?;
-            if let (Some(s), Some(after_pass), Some(end)) =
-                (stages.as_mut(), after_pass, turn_times.end)
-            {
-                s.add_turn(&pass_times, after_pass, end, &turn_times, &mut stage_clock);
-            }
-            let energy = h_scalars[0] + e_nuc;
-            let norm = h_scalars[1].sqrt();
-            let change = energy - last_energy;
-            log::info!(
-                "scf: iteration {iteration:3}  E = {energy:.12}  dE = {change:+.3e}  |e| = \
-                 {norm:.3e}"
-            );
-            if ediis {
-                // The blend's weight on EDIIS, from the norm the device read
-                // off the Gram: the same ‖e‖.
-                let w = match norm {
-                    e if e > options.ediis_above => 1.0,
-                    e if e < options.cdiis_below => 0.0,
-                    e => e / options.ediis_above,
-                };
-                log::debug!("scf: iteration {iteration:3}  EDIIS weight {w:.3}");
-            }
-            // Never on an fp32 pass: the converged loop's are fp64.
-            let converged = !fp32
-                && iteration >= 1
-                && change.abs() < options.energy_tolerance
-                && norm < options.commutator_tolerance;
-            (out.energy, out.residual, last_energy) = (energy, norm, energy);
-            iteration += 1;
-            out.iterations = iteration;
-            out.fp32_iterations += usize::from(fp32);
-
-            if converged {
-                let published = ([h_c, h_epsilon, h_d], h_open_info, h_fock);
-                let fock = publish(held, &mut lp, &turn, scratch, published, h_info, hosts)?;
-                out.converged = true;
-                out.meter = LoopMeter::since(start, (syncs, blocked), stages, stage_clock);
-                return Ok(fock);
-            }
-            if iteration >= options.max_iterations {
-                return Err(not_converged(&options, iteration, change, norm));
-            }
-            // GDM's hand-off: after the guess's Roothaan step, or at the
-            // bar or the cap; never back.
-            let switch = match options.algorithm {
-                Algorithm::Diis => None,
-                Algorithm::Gdm => Some("[scf] algorithm = \"gdm\""),
-                Algorithm::DiisGdm if norm < options.switch_below => {
-                    Some("the bar, [scf] switch_below")
-                }
-                Algorithm::DiisGdm if iteration >= options.max_diis_iterations => {
-                    Some("the cap, [scf] max_diis_iterations")
-                }
-                Algorithm::DiisGdm => None,
-            };
-            if let Some(rule) = switch
-                && let (Some(g), Some(host)) = (lp.gdm.take(), gdm_host.take())
-            {
-                log::info!(
-                    "scf: GDM from iteration {iteration}, after {iteration} DIIS turns, by \
-                         {rule}: |e| = {norm:.3e}{}",
-                    if fp32 { "; the fp32 passes end" } else { "" }
-                );
-                break (turn, g, host);
-            }
-            let rule = match fp32 {
-                true if norm < options.fp32_until => Some("the bar, [scf] fp32_until"),
-                true if out.fp32_iterations >= options.max_fp32_iterations => {
-                    Some("the cap, [scf] max_fp32_iterations")
-                }
-                _ => None,
-            };
-            // With EDIIS, the guess's pair dropped; a reset below supersedes it.
-            drop_the_guess(&mut diis, ediis, from_factor, iteration);
-            if let Some(rule) = rule {
-                // The switch: the subspace's fp32 builds dropped, at the
-                // residual's scale as a singular restart is.
-                log::info!(
-                    "scf: fp32 passes end after iteration {} by {rule}: |e| = {norm:.3e} against \
-                     {:.1e}, {} fp32 turns of at most {}; DIIS reset, fp64 passes from \
-                     iteration {iteration}",
-                    iteration - 1,
-                    options.fp32_until,
-                    out.fp32_iterations,
-                    options.max_fp32_iterations
-                );
-                fp32 = false;
-                diis.reset(1.0 / norm);
-            } else if h_singular[0] != 0 {
-                // The solve's pivot test is absolute and the Gram is
-                // squares of the residuals: restart at the residual's
-                // scale.
-                log::info!("scf: DIIS subspace singular at iteration {iteration}; restarting");
-                diis.reset(1.0 / norm);
-            }
-        };
-
-        // GDM to convergence (the module `gdm`): fp64 passes, at C's
-        // occupied columns, the line search's trials among the turns.
-        let mut m = Minimiser::new(held.gpu(GPU0), &mut g, scratch, gdm_host, (n, n_beta))?;
-        let gdm_from = iteration;
-        loop {
-            m.start(
+        (out.follows, out.followed) = (0, [(0.0, 0.0); MAX_FOLLOWS]);
+        // GDM's tenants and host side, made once a run: the rotation's
+        // constants uploaded, its flags zeroed. Under `[scf] algorithm`
+        // other than `"diis"` the minimisation runs in them; with `[scf]
+        // follow_instability` the follow rotates by them.
+        let mut g = lp.gdm.take();
+        let mut minimiser = match (g.as_mut(), gdm_host) {
+            (Some(g), Some(host)) => Some(Minimiser::new(
                 held.gpu(GPU0),
-                &mut g,
-                &mut *lp.c,
-                &mut lp.work,
-                [&mut lp.t1, &mut lp.t2],
-            )?;
-            closed_density(held.gpu(GPU0), n, n_beta, &*lp.c, &mut *lp.d)?;
-            jk_pass(
-                &mut jk,
-                held,
-                &mut lp,
-                dims,
-                (after_roothaan, n_alpha, false),
-                None,
-            )?;
-            let gpu = held.gpu(GPU0);
-            lp.fock(gpu, n, after_roothaan)?;
-            m.after_pass(gpu, &mut g, (&lp.f, &*lp.c), &mut lp.t1, &mut lp.work)?;
-            (m, h_scalars) = m.read(gpu, &g, (h_scalars, &lp.scalars))?;
-            let energy = h_scalars[0] + e_nuc;
-            let norm = h_scalars[1].sqrt();
-            // Against the last accepted turn's, or the DIIS phase's last.
-            let reference = m.reference();
-            let change = energy - reference.unwrap_or(last_energy);
-            log::info!(
-                "scf: iteration {iteration:3}  E = {energy:.12}  dE = {change:+.3e}  |e| = \
-                 {norm:.3e}  (GDM)"
-            );
-            (out.energy, out.residual) = (energy, norm);
-            iteration += 1;
-            out.iterations = iteration;
-            out.gdm_iterations = iteration - gdm_from;
-            if change.abs() < options.energy_tolerance && norm < options.commutator_tolerance {
-                let rise = reference.map_or(0.0, |_| change);
-                out.largest_rise = m.largest_rise.max(rise);
+                g,
+                scratch,
+                host,
+                (n, n_beta),
+            )?),
+            _ => None,
+        };
+        // `[scf] follow_instability`: its tenants, the descent's first
+        // iteration, and a follow taken, its eigenvalue and the energy it
+        // was taken from, until the loop converges after it.
+        let mut follower = follow.map(|f| f.carve(scratch));
+        let mut since = 0;
+        let mut taken: Option<(f64, f64)> = None;
+        // After a follow, the converged turn it left from: the descent
+        // resumes by GDM from the rotated orbitals, with no DIIS turn.
+        let mut resumed: Option<Turn> = None;
+        loop {
+            let turn = 'converged: {
+                let turn = if let Some(turn) = resumed.take() {
+                    turn
+                } else {
+                    loop {
+                        let diis_turn = diis.advance();
+                        // J and K of the carried D, from its factor: the
+                        // manager's, into this step's scratch on gpu0.
+                        let mut pass_times = PassTimes::default();
+                        let times = stages.is_some().then_some(&mut pass_times);
+                        jk_pass(&mut jk, held, &mut lp, dims, (pass, cols, fp32), times)?;
+                        let after_pass = stages.is_some().then(Instant::now);
+                        // The rest of the turn, on gpu0.
+                        let turn = Turn {
+                            n,
+                            n_alpha,
+                            n_beta,
+                            pass,
+                            diis: diis_turn,
+                            since: after_pass,
+                        };
+                        let turn_times = lp.turn(held.gpu(GPU0), &turn)?;
+                        (cols, pass) = (n_alpha, after_roothaan);
+
+                        let h = (h_scalars, h_singular, h_info);
+                        (h_scalars, h_singular, h_info) = read_turn(held, &lp, h, iteration)?;
+                        if let (Some(s), Some(after_pass), Some(end)) =
+                            (stages.as_mut(), after_pass, turn_times.end)
+                        {
+                            s.add_turn(&pass_times, after_pass, end, &turn_times, &mut stage_clock);
+                        }
+                        let energy = h_scalars[0] + e_nuc;
+                        let norm = h_scalars[1].sqrt();
+                        let change = energy - last_energy;
+                        log::info!(
+                            "scf: iteration {iteration:3}  E = {energy:.12}  dE = {change:+.3e}  \
+                         |e| = {norm:.3e}"
+                        );
+                        if ediis {
+                            // The blend's weight on EDIIS, from the norm the
+                            // device read off the Gram: the same ‖e‖.
+                            let w = match norm {
+                                e if e > options.ediis_above => 1.0,
+                                e if e < options.cdiis_below => 0.0,
+                                e => e / options.ediis_above,
+                            };
+                            log::debug!("scf: iteration {iteration:3}  EDIIS weight {w:.3}");
+                        }
+                        // Never on an fp32 pass: the converged loop's are fp64;
+                        // and never on a descent's first turn.
+                        let converged = !fp32
+                            && iteration > since
+                            && change.abs() < options.energy_tolerance
+                            && norm < options.commutator_tolerance;
+                        (out.energy, out.residual, last_energy) = (energy, norm, energy);
+                        iteration += 1;
+                        out.iterations = iteration;
+                        out.fp32_iterations += usize::from(fp32);
+
+                        if converged {
+                            break 'converged turn;
+                        }
+                        if iteration >= options.max_iterations {
+                            return Err(not_converged(&options, iteration, change, norm));
+                        }
+                        // GDM's hand-off: after the guess's Roothaan step, or
+                        // at the bar or the cap; never back.
+                        let switch = match options.algorithm {
+                            Algorithm::Diis => None,
+                            Algorithm::Gdm => Some("[scf] algorithm = \"gdm\""),
+                            Algorithm::DiisGdm if norm < options.switch_below => {
+                                Some("the bar, [scf] switch_below")
+                            }
+                            Algorithm::DiisGdm
+                                if iteration - since >= options.max_diis_iterations =>
+                            {
+                                Some("the cap, [scf] max_diis_iterations")
+                            }
+                            Algorithm::DiisGdm => None,
+                        };
+                        if let Some(rule) = switch {
+                            log::info!(
+                                "scf: GDM from iteration {iteration}, after {} DIIS turns, by \
+                             {rule}: |e| = {norm:.3e}{}",
+                                iteration - since,
+                                if fp32 { "; the fp32 passes end" } else { "" }
+                            );
+                            break turn;
+                        }
+                        let rule = match fp32 {
+                            true if norm < options.fp32_until => Some("the bar, [scf] fp32_until"),
+                            true if out.fp32_iterations >= options.max_fp32_iterations => {
+                                Some("the cap, [scf] max_fp32_iterations")
+                            }
+                            _ => None,
+                        };
+                        // With EDIIS, the guess's pair dropped; a reset below
+                        // supersedes it.
+                        drop_the_guess(&mut diis, ediis, from_factor, iteration);
+                        if let Some(rule) = rule {
+                            // The switch: the subspace's fp32 builds dropped, at
+                            // the residual's scale as a singular restart is.
+                            log::info!(
+                                "scf: fp32 passes end after iteration {} by {rule}: |e| = {norm:.3e} \
+                             against {:.1e}, {} fp32 turns of at most {}; DIIS reset, fp64 \
+                             passes from iteration {iteration}",
+                                iteration - 1,
+                                options.fp32_until,
+                                out.fp32_iterations,
+                                options.max_fp32_iterations
+                            );
+                            fp32 = false;
+                            diis.reset(1.0 / norm);
+                        } else if h_singular[0] != 0 {
+                            // The solve's pivot test is absolute and the Gram is
+                            // squares of the residuals: restart at the
+                            // residual's scale.
+                            log::info!(
+                                "scf: DIIS subspace singular at iteration {iteration}; restarting"
+                            );
+                            diis.reset(1.0 / norm);
+                        }
+                    }
+                };
+                fp32 = false;
+
+                // GDM to convergence (the module `gdm`): fp64 passes, at C's
+                // occupied columns, the line search's trials among the
+                // turns. The layout holds GDM's tenants under any
+                // `algorithm` but `"diis"`.
+                let (Some(g), Some(mut m)) = (g.as_mut(), minimiser.take()) else {
+                    return Err(Error::numerical(
+                        "scf: GDM's hand-off without its tenants".to_owned(),
+                    ));
+                };
+                m.restart();
+                loop {
+                    m.start(
+                        held.gpu(GPU0),
+                        g,
+                        &mut *lp.c,
+                        &mut lp.work,
+                        [&mut lp.t1, &mut lp.t2],
+                    )?;
+                    closed_density(held.gpu(GPU0), n, n_beta, &*lp.c, &mut *lp.d)?;
+                    jk_pass(
+                        &mut jk,
+                        held,
+                        &mut lp,
+                        dims,
+                        (after_roothaan, n_alpha, false),
+                        None,
+                    )?;
+                    let gpu = held.gpu(GPU0);
+                    lp.fock(gpu, n, after_roothaan)?;
+                    m.after_pass(gpu, g, (&lp.f, &*lp.c), &mut lp.t1, &mut lp.work)?;
+                    (m, h_scalars) = m.read(gpu, g, (h_scalars, &lp.scalars))?;
+                    let energy = h_scalars[0] + e_nuc;
+                    let norm = h_scalars[1].sqrt();
+                    // Against the last accepted turn's, or the DIIS phase's
+                    // last.
+                    let reference = m.reference();
+                    let change = energy - reference.unwrap_or(last_energy);
+                    log::info!(
+                        "scf: iteration {iteration:3}  E = {energy:.12}  dE = {change:+.3e}  \
+                         |e| = {norm:.3e}  (GDM)"
+                    );
+                    (out.energy, out.residual) = (energy, norm);
+                    iteration += 1;
+                    out.iterations = iteration;
+                    out.gdm_iterations += 1;
+                    if change.abs() < options.energy_tolerance
+                        && norm < options.commutator_tolerance
+                    {
+                        let rise = reference.map_or(0.0, |_| change);
+                        out.largest_rise = m.largest_rise.max(rise);
+                        log::info!(
+                            "scf: GDM converged: {} turns accepted, {} trials rejected",
+                            m.accepted + 1,
+                            m.rejected
+                        );
+                        minimiser = Some(m);
+                        break 'converged turn;
+                    }
+                    if iteration >= options.max_iterations {
+                        return Err(not_converged(&options, iteration, change, norm));
+                    }
+                    if m.decide(held.gpu(GPU0), g, energy)? == Decision::Rejected {
+                        log::info!("scf: iteration {} rejected: its energy rose", iteration - 1);
+                    }
+                    out.largest_rise = m.largest_rise;
+                }
+            };
+
+            // `[scf] follow_instability` (the crate doc's): a follow
+            // converged after is recorded, and ends the follows unless it
+            // lowered the energy.
+            if let Some((lambda, before)) = taken.take() {
+                let lowered = before - out.energy;
+                out.followed[out.follows] = (lambda, lowered);
+                out.follows += 1;
                 log::info!(
-                    "scf: GDM converged: {} turns accepted, {} trials rejected",
-                    m.accepted + 1,
-                    m.rejected
+                    "scf: follow {}: converged at E = {:.12}, {lowered:.3e} Eh under the saddle \
+                     point's",
+                    out.follows,
+                    out.energy
                 );
-                let published = ([h_c, h_epsilon, h_d], h_open_info, h_fock);
-                let fock = publish(held, &mut lp, &turn, scratch, published, h_info, hosts)?;
-                out.converged = true;
-                out.meter = LoopMeter::since(start, (syncs, blocked), stages, stage_clock);
-                return Ok(fock);
+                if lowered <= options.energy_tolerance {
+                    log::info!(
+                        "scf: the follow did not lower the energy by more than [scf] \
+                         energy_tolerance; the follows end"
+                    );
+                    follower = None;
+                }
             }
-            if iteration >= options.max_iterations {
-                return Err(not_converged(&options, iteration, change, norm));
+            if out.follows == MAX_FOLLOWS && follower.is_some() {
+                log::info!(
+                    "scf: {MAX_FOLLOWS} follows made, the most; the solution's stability is not \
+                     checked again"
+                );
+                follower = None;
             }
-            if m.decide(held.gpu(GPU0), &mut g, energy)? == Decision::Rejected {
-                log::info!("scf: iteration {} rejected: its energy rose", iteration - 1);
+            if let (Some(f), Some(g)) = (follower.as_mut(), g.as_mut()) {
+                // The converged orbitals on gpu0, canonical in F as built,
+                // and the orbital Hessian's lowest pairs there.
+                lp.publish(held.gpu(GPU0), &turn)?;
+                let tolerance = f.follow.tolerance;
+                let (values, largest, iterations, h) =
+                    f.lowest(held, &mut jk, (&*lp.c, &*lp.epsilon, &lp.info), h_info)?;
+                h_info = h;
+                let lambda = values[0];
+                log::info!(
+                    "scf: the orbital Hessian's lowest eigenvalues {values:.8?} Eh, largest \
+                     residual {largest:.2e}, {iterations} Davidson iterations"
+                );
+                if lambda < -tolerance {
+                    // The line search along x, from the converged
+                    // orbitals, kept in F*'s tenant: GDM's rotation and
+                    // backtracking, in u = t².
+                    let e0 = out.energy;
+                    held.gpu(GPU0)
+                        .stream()
+                        .copy_device(&mut lp.f_star, &*lp.c)?;
+                    let mut t = MAX_ROTATION;
+                    // The lowest trial so far, its t and energy; the last
+                    // trial's t.
+                    let mut lower: Option<(f64, f64)> = None;
+                    let mut last = t;
+                    for _ in 0..MAX_BACKTRACKS {
+                        let gpu = held.gpu(GPU0);
+                        g.rotate_along(
+                            gpu,
+                            (n, n_beta),
+                            (t, &f.vectors),
+                            &lp.f_star,
+                            [&mut lp.t1, &mut lp.t2],
+                            &mut lp.work,
+                            &mut *lp.c,
+                        )?;
+                        closed_density(gpu, n, n_beta, &*lp.c, &mut *lp.d)?;
+                        let trial = (after_roothaan, n_alpha, false);
+                        jk_pass(&mut jk, held, &mut lp, dims, trial, None)?;
+                        let gpu = held.gpu(GPU0);
+                        lp.fock(gpu, n, after_roothaan)?;
+                        let on = gpu.stream();
+                        let read = on
+                            .download(h_scalars, &lp.scalars)?
+                            .join(on.download(h_info, &part(g.info(), 0, 1))?)?;
+                        (h_scalars, h_info) = turn_read!(read)?;
+                        if h_info[0] != 0 {
+                            return Err(Error::numerical(format!(
+                                "scf: [scf] follow_instability's rotation: the syevd of κᵀκ: \
+                                 info = {}",
+                                h_info[0]
+                            )));
+                        }
+                        let energy = h_scalars[0] + e_nuc;
+                        let rise = energy - e0;
+                        log::info!(
+                            "scf: iteration {iteration:3}  E = {energy:.12}  dE = {rise:+.3e}  \
+                             (follow {} along λ = {lambda:.6e}, t = {t:.4})",
+                            out.follows + 1
+                        );
+                        (out.energy, out.residual) = (energy, h_scalars[1].sqrt());
+                        iteration += 1;
+                        out.iterations = iteration;
+                        last = t;
+                        if iteration >= options.max_iterations {
+                            return Err(not_converged(&options, iteration, rise, out.residual));
+                        }
+                        let bar = rise_bar(n, e0);
+                        match lower {
+                            // Lower than the best by more than the
+                            // rounding: kept, and the step doubled while
+                            // it stays under the largest follow.
+                            Some((_, best)) if energy >= best - bar => break,
+                            _ if rise < -bar => {
+                                lower = Some((t, energy));
+                                if 2.0 * t > MAX_FOLLOW_ROTATION {
+                                    break;
+                                }
+                                t *= 2.0;
+                            }
+                            // E(u) = E₀ + 2λ t² u + c u² through the trial
+                            // at u = 1: its minimum, between a tenth and a
+                            // half.
+                            _ => t *= shortened(rise, 2.0 * lambda * t * t).sqrt(),
+                        }
+                    }
+                    // The lowest trial's orbitals, if the last was not it.
+                    if let Some((best, _)) = lower.filter(|&(best, _)| best != last) {
+                        let gpu = held.gpu(GPU0);
+                        g.rotate_along(
+                            gpu,
+                            (n, n_beta),
+                            (best, &f.vectors),
+                            &lp.f_star,
+                            [&mut lp.t1, &mut lp.t2],
+                            &mut lp.work,
+                            &mut *lp.c,
+                        )?;
+                        closed_density(gpu, n, n_beta, &*lp.c, &mut *lp.d)?;
+                    }
+                    match lower {
+                        Some((_, energy)) => {
+                            // GDM from the rotated orbitals: an energy
+                            // descent, which cannot climb back to the
+                            // saddle point it left, as DIIS can.
+                            log::info!(
+                                "scf: follow {}: E = {energy:.12}, {:.3e} Eh under the saddle \
+                                 point's; GDM from here",
+                                out.follows + 1,
+                                e0 - energy
+                            );
+                            taken = Some((lambda, e0));
+                            resumed = Some(turn);
+                            last_energy = energy;
+                        }
+                        None => {
+                            // No lower energy along x: the converged
+                            // orbitals back, and the loop converges again
+                            // from them to publish.
+                            log::info!(
+                                "scf: [scf] follow_instability: no energy under {e0:.12} along \
+                                 the eigenvector in {MAX_BACKTRACKS} trials; the follows end"
+                            );
+                            follower = None;
+                            let gpu = held.gpu(GPU0);
+                            gpu.stream().copy_device(&mut *lp.c, &lp.f_star)?;
+                            closed_density(gpu, n, n_beta, &*lp.c, &mut *lp.d)?;
+                            last_energy = e0;
+                        }
+                    }
+                    // The loop resumes from C, the DIIS ring and GDM's
+                    // history reset.
+                    diis = Diis::new(cap);
+                    (cols, pass, from_factor, since) = (n_alpha, after_roothaan, false, iteration);
+                    continue;
+                }
+                log::info!(
+                    "scf: stable: the orbital Hessian's lowest eigenvalue {lambda:.6e} is above \
+                     -{tolerance:.1e}"
+                );
             }
-            out.largest_rise = m.largest_rise;
+            let published = ([h_c, h_epsilon, h_d], h_open_info, h_fock);
+            let fock = publish(held, &mut lp, &turn, scratch, published, h_info, hosts)?;
+            out.converged = true;
+            out.meter = LoopMeter::since(start, (syncs, blocked), stages, stage_clock);
+            return Ok(fock);
         }
     }
 
@@ -802,6 +1034,12 @@ fn read_loaded<H>(read: Pending<'_, H, false>) -> Result<H> {
     let host = read.sync();
     host
 }
+
+/// A follow's largest rotation, radians: the line search doubles a step
+/// that lowered the energy while it stays at or under it. At π/2 along x
+/// the occupied orbital it moves is the virtual one, and past it the
+/// rotation turns back.
+const MAX_FOLLOW_ROTATION: f64 = std::f64::consts::FRAC_PI_2;
 
 /// The loop's failure at `[scf] max_iterations`: its last `change` in
 /// the energy and residual `norm`, against the tolerances.

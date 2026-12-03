@@ -317,6 +317,37 @@ stays in its module's crate.
   at #865's MECI geometry in 37 under `"diis+gdm"` against the default's
   52, and F2 at 3.0 Å in 17
   (`diis_then_gdm_converges_at_meci_ethylene_and_stretched_f2`).
+- **`[scf] follow_instability` follows an internal instability to the
+  lower solution.** Off by default (the loop unchanged), RHF only, over
+  the fitted ERI. A converged loop publishes its orbitals on gpu0 and
+  finds the lowest eigenpairs of the orbital Hessian M there by the
+  stability check's Davidson over `fb_scf::OrbitalHessian`'s product, at
+  `[stability]`'s `roots`, `tolerance` and `max_iterations` (their
+  defaults with no table; `fb-scf`'s `follow::Follower::lowest`, the
+  hook a second-order loop calls for M's lowest pairs). A lowest
+  eigenvalue λ under `−tolerance` is followed: the orbitals are rotated
+  along its eigenvector x by GDM's exact rotation, `C = C_conv exp(t
+  K(x))`, one J/K pass a trial, and GDM's backtracking line search runs
+  in `u = t²`, where the energy at a stationary point is the quadratic
+  `E₀ + 2λ t² u` to second order (the energy's Hessian in κ is `4M`),
+  from `t` at GDM's 0.5 rad: a trial lower than the converged energy by
+  more than the pass's rounding is kept and the step doubled while the
+  energy falls (to π/2), any other shortened by the quadratic's minimum.
+  From the lowest trial the loop resumes by GDM, its history reset,
+  whatever `[scf] algorithm`: an energy descent cannot climb back to the
+  saddle point it left, and DIIS does (F2 at 3.0 Å falls 6 mEh under the
+  saddle point's energy by DIIS, then climbs back to it). At most three
+  follows; a line search that finds nothing lower (the loop then resumes
+  by `[scf] algorithm` from the converged orbitals), or a follow whose
+  converged energy is not lower by more than `energy_tolerance`, ends
+  them. Each follow, its eigenvalue and its energy drop are logged
+  and written to `scf.json`'s `follows`. Its state, the Davidson's
+  vectors, the product's left factors and sums at the pass's width and
+  GDM's rotation tenants, is counted only with the option on. On the
+  GH200, cc-pVDZ over cc-pVDZ-JKFIT, F2 at 3.0 Å from SAD under the
+  default accelerator reaches `"ediis+cdiis"`'s solution
+  (`following_stretched_f2s_instability_reaches_ediiss_energy`), and
+  water makes no follow (`water_with_the_follow_makes_none`).
 - **The SCF's turn is gpu0's; there is one clique path.** A turn's J/K
   sums are reduced onto gpu0, which builds F, takes the DIIS step, solves
   and forms the next density, and the next pass broadcasts the occupied

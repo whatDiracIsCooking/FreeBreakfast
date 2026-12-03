@@ -1,8 +1,8 @@
 //! The chain with no device: the whole plan budgeted dry through
 //! [`fb_steps::run`], with the SCF's row, locks and edges; the SCF refused
-//! without the ERI it reads, and its options out of range; EDIIS's and
-//! GDM's state budgeted only with their options; and the run as the
-//! layer's one maker of an executor.
+//! without the ERI it reads, and its options out of range; EDIIS's,
+//! GDM's and the instability follow's state budgeted only with their
+//! options; and the run as the layer's one maker of an executor.
 
 #![allow(
     clippy::disallowed_macros,
@@ -17,7 +17,7 @@ use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
 use fb_scf::{Accelerator, Algorithm};
-use fb_steps::{MainBus, ScfTable, plan, run};
+use fb_steps::{EriMode, MainBus, ScfTable, plan, run};
 
 /// The dry budget on two GPUs is accepted, its table has every step's row and
 /// the SCF's locks, and the SCF reads exactly the five steps it declares.
@@ -203,6 +203,119 @@ fn the_gdm_state_is_budgeted_only_with_the_option() {
                 "{algorithm:?}, {kind}: {more} bytes more, GDM's {state}"
             );
         }
+    }
+}
+
+/// `[scf] follow_instability` is the closed shell's, through the fitted
+/// ERI: refused `Unsupported` at a triplet, naming the key and the
+/// multiplicity's line, and beside `[eri] mode = "conventional"`, naming
+/// the mode; water's singlet over the fitted ERI is accepted.
+#[test]
+fn the_follow_is_refused_at_a_triplet_and_beside_the_conventional_eri() {
+    let follow = |triplet: bool, conventional: bool| {
+        let mut config = common::chain("h2o.xyz");
+        if triplet {
+            config.molecule.multiplicity = 3;
+        }
+        if conventional {
+            let eri = config.eri.as_mut().unwrap();
+            (eri.mode, eri.aux_basis) = (EriMode::Conventional, None);
+        }
+        config.scf.as_mut().unwrap().follow_instability = true;
+        run(config, Backing::Dry)
+    };
+    for (triplet, conventional, key) in [
+        (true, false, "multiplicity = 3: [scf] follow_instability"),
+        (
+            false,
+            true,
+            "follow_instability applies the orbital Hessian through the fitted ERI",
+        ),
+    ] {
+        let error = follow(triplet, conventional).err().expect("refused");
+        assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+        assert!(error.to_string().contains(key), "{key}: {error}");
+    }
+    follow(false, false).expect("the singlet over the fitted ERI is accepted");
+}
+
+/// The follow's state is in the SCF's scratch only with `[scf]
+/// follow_instability`: water's dry budget (24 AOs, 5 occupied, 19
+/// virtual) with it declares gpu0's device scratch larger than the default
+/// loop's by GDM's tenants (the rotation's, as
+/// `the_gdm_state_is_budgeted_only_with_the_option` counts them) and the
+/// follow's: the Davidson's at `[stability] roots` = 3 and a subspace of
+/// 24 (V and AV, `n_vir n_occ × 24` each, X's products, the residuals and
+/// the corrections, `n_vir n_occ × 3` each, the projection's `24 × 3`, the
+/// scalars, the Ritz pairs, Z and a 1.0), the gaps and the
+/// preconditioner, the product's left factors and `G C_o` blocks, `n n_occ
+/// × 3` each, its three `n²` sums (the ERI buffer holds a pass of three)
+/// and the three Ritz vectors; and the pinned scratch by GDM's host ends
+/// and the follow's (the Davidson's scalars, Ritz pairs and 1.0, ε, the
+/// gaps, the eigenvalues, the residuals and the pass's `2 × 3²` weights),
+/// each at its layout's 64-byte boundary, within the region's 256-byte
+/// rounding.
+#[test]
+fn the_follow_state_is_budgeted_only_with_the_option() {
+    let scratch = |follow: bool| {
+        let mut config = common::chain("h2o.xyz");
+        config.scf.as_mut().unwrap().follow_instability = follow;
+        let run = run(config, Backing::Dry).expect("the plan is accepted");
+        let dims = &run.plan.bus().shared().dims;
+        let (n, o) = (dims.n_ao, dims.n_beta);
+        let regions = run.plan.bus().ledger().regions();
+        let bytes = |kind| -> u64 {
+            (regions.iter())
+                .filter(|r| r.step == "scf" && r.gpu == 0 && r.kind == kind)
+                .map(|r| r.bytes)
+                .sum()
+        };
+        ((n, o), bytes(Kind::Device), bytes(Kind::Pinned))
+    };
+    let at_64 = |doubles: usize| (doubles * 8).next_multiple_of(64) as u64;
+    let ((n, o), device, pinned) = scratch(false);
+    let v = n - o;
+    let (n2, o2, vo, constants) = (n * n, o * o, v * o, n + 33);
+    let gdm_device = 2 * at_64(n2)
+        + at_64(o2)
+        + at_64(v * v)
+        + at_64(n)
+        + 2 * at_64(vo)
+        + 3 * at_64(18 * vo)
+        + at_64(vo)
+        + at_64(o2)
+        + at_64(o)
+        + at_64(constants)
+        + 2 * at_64(3 * o)
+        + 4 * at_64(o2)
+        + 64;
+    let gdm_pinned = 2 * at_64(18 * vo) + at_64(vo) + 3 * at_64(n) + at_64(constants) + 64;
+    let (k, s, w) = (3, 24, 3);
+    let scalars = s * s + 2 * k + k * k;
+    let davidson_device = 2 * at_64(vo * s)
+        + 3 * at_64(vo * k)
+        + at_64(s * k)
+        + at_64(scalars)
+        + at_64(k + s * k)
+        + at_64(k * k)
+        + at_64(1);
+    let davidson_pinned = at_64(scalars) + at_64(k + s * k) + at_64(1);
+    let follow_device = davidson_device
+        + at_64(2 * vo)
+        + 2 * at_64(n * o * w)
+        + w as u64 * at_64(n2)
+        + at_64(vo * k);
+    let follow_pinned =
+        davidson_pinned + at_64(n) + at_64(2 * vo) + 2 * at_64(k) + at_64(2 * w * w);
+    let (_, more_device, more_pinned) = scratch(true);
+    for (kind, more, state) in [
+        ("device", more_device - device, gdm_device + follow_device),
+        ("pinned", more_pinned - pinned, gdm_pinned + follow_pinned),
+    ] {
+        assert!(
+            (state - 255..state + 256).contains(&more),
+            "{kind}: {more} bytes more, the follow's {state}"
+        );
     }
 }
 

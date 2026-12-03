@@ -981,6 +981,7 @@ fn default_schwarz_threshold() -> f64 {
 ///             [scf]\nalgorithm = \"diis+gdm\"\n";
 /// let scf = Config::parse(text, Path::new(".")).unwrap().scf.unwrap();
 /// assert_eq!(scf.algorithm, Algorithm::DiisGdm);
+/// assert!(!scf.follow_instability);
 /// ```
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -1028,6 +1029,21 @@ pub struct ScfTable {
     /// With `algorithm = "diis+gdm"`, the most DIIS turns before GDM,
     /// whatever the residual. At least 1. Default 50.
     pub max_diis_iterations: usize,
+    /// Follow an RHF → RHF internal instability to the lower solution
+    /// (`fb_scf`'s crate doc, "`[scf] follow_instability`"). Default
+    /// false, the loop unchanged. With it, the converged loop finds the
+    /// orbital Hessian's lowest eigenvalues by the stability check's
+    /// Davidson at `[stability]`'s `roots`, `tolerance` and
+    /// `max_iterations` (their defaults with no table); a lowest one below
+    /// `−tolerance` is followed: the orbitals rotated along its
+    /// eigenvector by GDM's rotation and line search, and the loop resumed
+    /// from them by GDM, its history reset, whatever `algorithm` (an
+    /// energy descent, which cannot climb back to the saddle point as DIIS
+    /// can), at most `fb_scf::MAX_FOLLOWS` times, until a follow does not
+    /// lower the energy. Each follow is logged and kept in `scf.json`'s `follows`.
+    /// The closed shell's, through the fitted ERI: refused `Unsupported` at
+    /// a multiplicity above 1 and beside `[eri] mode = "conventional"`.
+    pub follow_instability: bool,
     /// A measurement, off by default: time the turn by stage. Each stage
     /// (the J/K pass's broadcast, contractions and reduce, F with its
     /// energy and residual, the DIIS step, the Roothaan step, the next
@@ -1082,6 +1098,7 @@ impl Default for ScfTable {
             algorithm: Algorithm::Diis,
             switch_below: 1e-2,
             max_diis_iterations: 50,
+            follow_instability: false,
             stage_sync: false,
             fp32_until: 1e-3,
             max_fp32_iterations: 20,
@@ -1094,10 +1111,25 @@ impl Default for ScfTable {
 
 impl ScfTable {
     /// Refuse a value out of range, `InvalidConfig` naming the key, and GDM
-    /// beside `[eri] fp32_copy` or at an open shell (`dims`), `Unsupported`
-    /// naming the key and, for the spin, `[molecule]`'s line.
+    /// beside `[eri] fp32_copy` or at an open shell (`dims`), and
+    /// `follow_instability` at an open shell or beside `[eri] mode =
+    /// "conventional"`, `Unsupported` naming the key and, for the spin,
+    /// `[molecule]`'s line.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
         let at = &self.at;
+        if self.follow_instability && dims.n_alpha != dims.n_beta {
+            return Err(Error::unsupported(format!(
+                "{}: [molecule] multiplicity = {}: [scf] follow_instability follows the closed \
+                 shell's RHF → RHF instability",
+                config.molecule.at, config.molecule.multiplicity
+            )));
+        }
+        if self.follow_instability && config.conventional() {
+            return Err(Error::unsupported(format!(
+                "{at}: [scf] follow_instability applies the orbital Hessian through the fitted \
+                 ERI, which [eri] mode = \"conventional\" has not"
+            )));
+        }
         if self.algorithm.minimises() && dims.n_alpha != dims.n_beta {
             let name = match self.algorithm {
                 Algorithm::Gdm => "gdm",

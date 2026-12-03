@@ -165,6 +165,34 @@
 //! DIIS run's, from F as built. GDM turns are fp64: the switch ends an
 //! fp32 phase, and GDM's are not timed by stage. RHF only; its tenants
 //! are in the [`layout`] only with the option on.
+//!
+//! **`[scf] follow_instability`: from a saddle point to the lower
+//! solution.** Off by default (the loop unchanged). With it, a converged
+//! loop publishes its orbitals on gpu0 and finds the lowest eigenpairs of
+//! the [`OrbitalHessian`] there by the [`Davidson`], as the stability
+//! check does ([`Follow`] has its settings, `[stability]`'s). A lowest
+//! eigenvalue λ below `−tolerance` is a rotation that lowers the energy:
+//! the orbitals are rotated along its eigenvector x by GDM's exact
+//! rotation, `C = C_conv exp(t K(x))`, one J/K pass a trial, and the
+//! line search is GDM's backtracking on `½ tr D (H + F)` in `u = t²`, the
+//! variable in which the energy along x is a quadratic at a stationary
+//! point, `E(u) ≈ E₀ + 2λu` (the energy's Hessian in κ is `4M`), from `t`
+//! at GDM's largest rotation: a trial lower than the converged energy by
+//! more than the pass's rounding is kept and the step doubled while the
+//! energy falls (to π/2), any other shortened by the quadratic's minimum.
+//! From the lowest trial the loop resumes by GDM, its history reset,
+//! whatever `[scf] algorithm`: an energy descent, which cannot climb back
+//! to the saddle point it left; DIIS can, and does at F2 at 3.0 Å (6 mEh
+//! under the saddle point's energy, then back up to it). Its convergence
+//! tests are the loop's. At most [`MAX_FOLLOWS`] follows; a line search
+//! that finds no lower energy ends them (the loop resumes by `[scf]
+//! algorithm` from the converged orbitals and publishes them), and so
+//! does a follow whose converged energy is not lower by more than
+//! `energy_tolerance`. Each follow, its eigenvalue and its energy drop
+//! are logged and kept in [`Outcome`]. RHF only; its tenants, the
+//! Davidson's at `[stability] roots` and the product's at the pass's
+//! width, and GDM's for the rotation and the descent, are in the
+//! [`layout`] only with the option on.
 
 #![forbid(unsafe_code)]
 
@@ -199,6 +227,7 @@ macro_rules! solver_flag {
 mod davidson;
 mod diis;
 mod driver;
+mod follow;
 mod gdm;
 mod layout;
 mod meter;
@@ -213,6 +242,7 @@ use serde::Deserialize;
 pub use davidson::{Davidson, Eigensolver};
 pub use diis::{DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
 pub use driver::{Loop, Outcome, Start};
+pub use follow::{Follow, MAX_FOLLOWS};
 pub use gdm::Algorithm;
 pub use layout::{ScfLayout, layout};
 pub use meter::{LoopMeter, StageTimes};
@@ -273,6 +303,8 @@ pub struct Options {
     /// `[scf] max_diis_iterations`: under `"diis+gdm"`, the most DIIS
     /// turns.
     pub max_diis_iterations: usize,
+    /// `[scf] follow_instability`: with it, the follow's Davidson.
+    pub follow: Option<Follow>,
 }
 
 /// `[scf] accelerator`: which solves over the DIIS history extrapolate the
