@@ -393,10 +393,6 @@ pub(crate) fn four_center(shells: &[Shell]) -> Vec<f64> {
 /// `(ab|P)` over `orbital`'s spherical functions and `aux`'s, every shell
 /// on one center: `n² naux` values, `(ab|P)` at `a + n(b + n P)`, exactly
 /// symmetric in `a` and `b`.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the acCD contraction (#2140) takes it")
-)]
 pub(crate) fn three_center(orbital: &[Shell], aux: &[Shell]) -> Vec<f64> {
     let (first, n) = firsts(orbital);
     let (aux_first, naux) = firsts(aux);
@@ -421,10 +417,6 @@ pub(crate) fn three_center(orbital: &[Shell], aux: &[Shell]) -> Vec<f64> {
 
 /// `(P|Q)` over `aux`'s spherical functions, every shell on one center:
 /// `naux²` values, `(P|Q)` at `P + naux Q`, exactly symmetric.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the acCD contraction (#2140) takes it")
-)]
 pub(crate) fn two_center(aux: &[Shell]) -> Vec<f64> {
     let (first, n) = firsts(aux);
     let fitting = classes(&singles(aux, &first));

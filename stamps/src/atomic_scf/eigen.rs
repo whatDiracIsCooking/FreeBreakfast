@@ -1,11 +1,11 @@
 //! `:eigen`: a symmetric eigensolver for the SCF's l blocks, cyclic Jacobi.
 
 /// The eigendecomposition of a symmetric n × n matrix: `SymmetricEigen`.
-pub(super) struct SymmetricEigen {
+pub(crate) struct SymmetricEigen {
     /// Ascending.
-    pub(super) values: Vec<f64>,
+    pub(crate) values: Vec<f64>,
     /// n × n, column-major, column j for `values[j]`.
-    pub(super) vectors: Vec<f64>,
+    pub(crate) vectors: Vec<f64>,
 }
 
 /// The eigendecomposition of the symmetric `n × n` column-major `a`, by
@@ -18,7 +18,7 @@ pub(super) struct SymmetricEigen {
 /// the C++ `std::ranges::sort` is not stable: the two agree unless two
 /// eigenvalues are exactly equal, which the radial blocks of distinct shells
 /// do not produce.
-pub(super) fn jacobi_eigen(mut a: Vec<f64>, n: usize) -> SymmetricEigen {
+pub(crate) fn jacobi_eigen(mut a: Vec<f64>, n: usize) -> SymmetricEigen {
     let mut v = vec![0.0; n * n];
     for i in 0..n {
         v[i + (n * i)] = 1.0;

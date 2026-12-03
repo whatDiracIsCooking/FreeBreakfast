@@ -9,6 +9,7 @@ mod hermite;
 mod integrals;
 mod one_electron;
 mod radial;
+pub(crate) mod svd;
 
 use fb_basis::Shell;
 use fb_core::error_handling::{Error, Result};

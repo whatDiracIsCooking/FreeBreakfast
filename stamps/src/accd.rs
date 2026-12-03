@@ -1,7 +1,10 @@
-//! `tools/atomic_cd`'s integral-free half: acCD's selection of an element's
-//! auxiliary (density-fitting) shells from its orbital shells alone, the
-//! uncontracted set (Lehtola, J. Chem. Theory Comput. 17, 6886 (2021),
-//! Sec. 3). Host code that links nothing and reads no integral.
+//! `tools/atomic_cd`: acCD's auxiliary (density-fitting) shells for an
+//! element from its orbital shells, the uncontracted selection (Lehtola,
+//! J. Chem. Theory Comput. 17, 6886 (2021), Sec. 3) and its SVD contraction
+//! against the atom's own orbital products (Lehtola, J. Chem. Theory
+//! Comput. 19, 6242 (2023), after Kállay's natural auxiliary functions).
+//! Host code that links nothing; the contraction's integrals are
+//! `one_center`'s.
 //!
 //! **Candidates.** The orbital shells are uncontracted to their distinct
 //! `(l, exponent)` primitives; contraction coefficients play no role. Every
@@ -26,6 +29,26 @@
 //! from 0 to `2 l_obs` is decomposed (`l_obs` the element's highest orbital
 //! l), unless `max_l` or Lehtola 2023's Eq. 9 cap `prune_l` lowers it.
 //!
+//! **The contraction.** The pivots fit every candidate product, but the
+//! atom's actual orbital products use little of that span. Over the atom's
+//! own orbital functions, each contraction normalized exactly, take
+//! `I[μν, P] = (μν|P)` for every orbital pair and the pivots `P` of one l,
+//! Coulomb-orthonormalize the aux side, `J = I X` with `Xᵀ V X = 1`,
+//! `V = (P|Q)`, and keep the right singular vectors `w` of `J` whose
+//! `s² ≥ contraction_threshold`: dropping a direction of `JᵀJ` changes a
+//! fitted `(μν|κλ)` by at most its `s²`. On one center `V` and `JᵀJ` couple
+//! only one `(l, m)`, the same block for every m, so the first component of
+//! each pivot is the whole problem, and each l becomes one general
+//! contraction, `X w` per kept vector, over normalized primitives.
+//! `JᵀJ` is never formed: the SVD is one-sided Jacobi on `J`. `X` is taken
+//! from `V` scaled to unit diagonal: near-duplicate pivots (Fe p: 4.334e6
+//! and 4.316e6) push `V`'s condition number to 1e14, which leaves
+//! `contract.py`'s unscaled `V^{-1/2}` good to about 1e-3; any `X` with
+//! `Xᵀ V X = 1` gives the same functions. Both decompositions sweep in a
+//! fixed order on one thread, and each function's largest-magnitude
+//! coefficient is made positive, so the output is the same bytes on every
+//! run.
+//!
 //! | Python (`tools/atomic_cd`) | Here |
 //! |---|---|
 //! | `cli.build_aux_shells(element, basis, threshold, max_l, prune_l)`, no contraction, unscreened (`--no-contract`) | [`uncontracted_shells`], `--threshold` named `primitive_candidate_threshold` |
@@ -34,21 +57,35 @@
 //! | `compact.build_candidates`, `coulomb_metric`, `pruned_max_l` | the private functions `candidates`, `metric`, `pruned_max_l` |
 //! | `cholesky.pivoted_cholesky` | `pivots` |
 //! | `compact.to_aux_shells` | each l's pivots as one-primitive [`ShellStamp`]s, tightest first |
+//! | `cli.build_aux_shells(..., contract_threshold)`, unscreened | [`contracted_shells`], `--contract-threshold` named `contraction_threshold` |
+//! | `contract.contract` | `contraction`, with `V` scaled to unit diagonal before its eigendecomposition and the sign fixed |
+//! | `contract._inverse_sqrt` (`numpy.linalg.eigh`), `numpy.linalg.svd` | `atomic_scf::svd`'s `jacobi_eigen` (the atomic SCF's) and `jacobi_svd` |
 //! | `--screen` (`eri_quartet.screen_pairs`, aCD) | not ported: it never shrank the contracted set and cost accuracy (`tools/atomic_cd/README.md`) |
 //! | `compact.reconstruction_error`, `AccdResult.vectors` | nothing: a diagnostic no caller reads |
 
+use std::f64::consts::{PI, SQRT_2};
+
 use contracts::debug_requires;
-use fb_basis::{Primitive, ShellStamp};
+use fb_basis::{Primitive, Shell, ShellStamp};
+use fb_core::primitives::double_factorial_odd;
+use fb_core::types::Double3;
+
+use crate::atomic_scf::svd::{jacobi_eigen, jacobi_svd};
+use crate::one_center::{three_center, two_center};
 
 /// Two candidate exponents closer than this, relative, are one candidate.
 const DUPLICATE_RTOL: f64 = 1e-12;
+
+/// Eigenvalues of the unit-diagonal metric below this, relative to the
+/// largest, leave `V^{-1/2}`: `contract.py`'s `_METRIC_RCOND`.
+const METRIC_RCOND: f64 = 1e-14;
 
 /// The uncontracted acCD auxiliary shells of element `z` with orbital
 /// `shells` (one element's, as [`fb_basis::BasisStamp::shells_for`] gives
 /// them): per target l ascending, the pivots of that l's candidate metric at
 /// `primitive_candidate_threshold`, each a one-primitive shell of coefficient
-/// 1 over the raw (unnormalized) Gaussian, as a basis file's coefficients
-/// are, tightest first.
+/// 1 over the normalized primitive, as a basis file's coefficients are,
+/// tightest first.
 ///
 /// The target l run from 0 to `max_l`, default `2 l_obs` with `l_obs` the
 /// highest l of `shells`; `prune_l = Some(l_inc)` caps them further at
@@ -66,6 +103,60 @@ pub fn uncontracted_shells(
     max_l: Option<i32>,
     prune_l: Option<i32>,
 ) -> Vec<ShellStamp> {
+    selection(z, shells, primitive_candidate_threshold, max_l, prune_l)
+        .0
+        .into_iter()
+        .flat_map(|(l, exponents)| {
+            exponents.into_iter().map(move |exponent| {
+                ShellStamp::new(
+                    l,
+                    vec![Primitive {
+                        exponent,
+                        coefficient: 1.0,
+                    }],
+                )
+            })
+        })
+        .collect()
+}
+
+/// The contracted acCD auxiliary shells of element `z` with orbital
+/// `shells`: [`uncontracted_shells`]' pivots at
+/// `primitive_candidate_threshold`, `max_l` and `prune_l`, then per l one
+/// general contraction over that l's pivots (module doc), one shell per
+/// singular value `s` of `J` with `s² ≥ contraction_threshold`, largest
+/// first, each over the l's exponents tightest first with coefficients over
+/// normalized primitives, as a basis file's are, and its largest-magnitude
+/// coefficient positive (the first such, on a tie). An l whose every `s²`
+/// falls below `contraction_threshold` gives no shell.
+#[debug_requires(!shells.is_empty(), "the element has orbital shells")]
+#[debug_requires(primitive_candidate_threshold > 0.0, "the threshold is positive")]
+#[debug_requires(contraction_threshold > 0.0, "the contraction threshold is positive")]
+#[debug_requires(max_l.is_none_or(|l| l >= 0), "max_l is not negative")]
+#[debug_requires(prune_l.is_none_or(|l| l >= 0), "prune_l is not negative")]
+pub fn contracted_shells(
+    z: i32,
+    shells: &[ShellStamp],
+    primitive_candidate_threshold: f64,
+    contraction_threshold: f64,
+    max_l: Option<i32>,
+    prune_l: Option<i32>,
+) -> Vec<ShellStamp> {
+    let (pivots, _) = selection(z, shells, primitive_candidate_threshold, max_l, prune_l);
+    contraction(shells, &pivots, contraction_threshold).0
+}
+
+/// Per target l with a pivot, the pivots' exponents, tightest first, and
+/// the smallest relative margin `|d − τ| / τ` of a diagonal residual the
+/// stopping test read: each pivot's, and the largest left when it stopped
+/// ([`uncontracted_shells`]).
+fn selection(
+    z: i32,
+    shells: &[ShellStamp],
+    primitive_candidate_threshold: f64,
+    max_l: Option<i32>,
+    prune_l: Option<i32>,
+) -> (Vec<(i32, Vec<f64>)>, f64) {
     let primitives = primitives(shells);
     let l_obs = primitives.iter().map(|&(l, _)| l).max().unwrap_or(0);
     let mut top = max_l.unwrap_or(2 * l_obs);
@@ -73,14 +164,129 @@ pub fn uncontracted_shells(
         top = top.min(pruned_max_l(z, l_obs, l_inc));
     }
     let mut out = Vec::new();
+    let mut margin = f64::INFINITY;
     for l in 0..=top {
         let exponents = candidates(&primitives, l);
-        let mut kept: Vec<f64> = pivots(&metric(l, &exponents), primitive_candidate_threshold)
-            .into_iter()
-            .map(|p| exponents[p])
-            .collect();
+        let (picked, m) = pivots(&metric(l, &exponents), primitive_candidate_threshold);
+        margin = margin.min(m);
+        let mut kept: Vec<f64> = picked.into_iter().map(|p| exponents[p]).collect();
+        if kept.is_empty() {
+            continue;
+        }
         kept.sort_by(|a, b| b.total_cmp(a));
-        out.extend(kept.into_iter().map(|exponent| {
+        out.push((l, kept));
+    }
+    (out, margin)
+}
+
+/// The contracted shells of each `(l, exponents)` of `pivots` against the
+/// orbital `shells` at `threshold` ([`contracted_shells`]), and the
+/// smallest relative margin `|s² − ε| / ε` of a singular value.
+///
+/// Per l: `V = (P|Q)` and `I = (μν|P)` over the first spherical component
+/// of each normalized primitive and every orbital function pair, the
+/// orbital contractions normalized exactly; `V` scaled to unit diagonal,
+/// `D^{-1/2} V D^{-1/2} = U Λ Uᵀ` by Jacobi, eigenvalues past
+/// [`METRIC_RCOND`] of the largest kept, so `X = D^{-1/2} U Λ^{-1/2}` has
+/// `Xᵀ V X = 1`; the one-sided Jacobi SVD of `J = I X`; each kept right
+/// singular vector `w` the coefficients `X w`. Any `X` with `Xᵀ V X = 1`
+/// gives the same coefficients; this one's conditioning is the scaled
+/// metric's, not `V`'s, which near-duplicate pivots push to 1e14.
+fn contraction(
+    shells: &[ShellStamp],
+    pivots: &[(i32, Vec<f64>)],
+    threshold: f64,
+) -> (Vec<ShellStamp>, f64) {
+    let origin = Double3::default();
+    let orbital: Vec<Shell> = shells
+        .iter()
+        .map(|s| normalized(&s.primitive_normalized()).place(origin))
+        .collect();
+    let mut out = Vec::new();
+    let mut margin = f64::INFINITY;
+    for (l, exponents) in pivots {
+        let (l, k) = (*l, exponents.len());
+        let width = (2 * l as usize) + 1;
+        let aux = pivot_shells(l, exponents);
+        let naux = k * width;
+        let v = first_component_metric(&aux);
+        let d: Vec<f64> = (0..k).map(|p| 1.0 / v[p + (k * p)].sqrt()).collect();
+        let scaled: Vec<f64> = (0..k * k).map(|at| d[at % k] * v[at] * d[at / k]).collect();
+        let eig = jacobi_eigen(scaled, k);
+        let largest = eig.values.iter().copied().fold(0.0, f64::max);
+        // X, k × r column-major.
+        let mut x = Vec::new();
+        for (j, &w) in eig.values.iter().enumerate() {
+            if w > METRIC_RCOND * largest {
+                let scale = 1.0 / w.sqrt();
+                x.extend((0..k).map(|p| d[p] * eig.vectors[p + (k * j)] * scale));
+            }
+        }
+        let r = x.len() / k;
+        // J = I X over the AO pairs a ≥ b, a pair off the diagonal weighted
+        // √2 (it stands for both orders), rows that are zero dropped.
+        let three = three_center(&orbital, &aux);
+        let n = (three.len() / naux).isqrt();
+        let mut j = Vec::new();
+        let mut rows = 0;
+        for a in 0..n {
+            for b in 0..=a {
+                let weight = if a == b { 1.0 } else { SQRT_2 };
+                let row: Vec<f64> = (0..k)
+                    .map(|p| weight * three[a + (n * (b + (n * p * width)))])
+                    .collect();
+                if row.iter().all(|&e| e == 0.0) {
+                    continue;
+                }
+                j.push(row);
+                rows += 1;
+            }
+        }
+        let mut jx = vec![0.0; rows * r];
+        for (row, values) in j.iter().enumerate() {
+            for c in 0..r {
+                jx[row + (rows * c)] = values
+                    .iter()
+                    .zip(&x[k * c..k * (c + 1)])
+                    .map(|(e, w)| e * w)
+                    .sum();
+            }
+        }
+        let svd = jacobi_svd(jx, rows, r);
+        for (c, &s) in svd.values.iter().enumerate() {
+            let s2 = s * s;
+            margin = margin.min((s2 - threshold).abs() / threshold);
+            if s2 < threshold {
+                continue;
+            }
+            let mut coefficients: Vec<f64> = (0..k)
+                .map(|p| {
+                    (0..r)
+                        .map(|q| x[p + (k * q)] * svd.right[q + (r * c)])
+                        .sum()
+                })
+                .collect();
+            let mut top = 0;
+            for (p, value) in coefficients.iter().enumerate() {
+                if value.abs() > coefficients[top].abs() {
+                    top = p;
+                }
+            }
+            if coefficients[top] < 0.0 {
+                coefficients.iter_mut().for_each(|value| *value = -*value);
+            }
+            out.push(ShellStamp::zipped(l, exponents, &coefficients));
+        }
+    }
+    (out, margin)
+}
+
+/// One shell per exponent of momentum `l`, each a normalized primitive at
+/// the origin.
+fn pivot_shells(l: i32, exponents: &[f64]) -> Vec<Shell> {
+    exponents
+        .iter()
+        .map(|&exponent| {
             ShellStamp::new(
                 l,
                 vec![Primitive {
@@ -88,9 +294,52 @@ pub fn uncontracted_shells(
                     coefficient: 1.0,
                 }],
             )
-        }));
+            .primitive_normalized()
+            .place(Double3::default())
+        })
+        .collect()
+}
+
+/// `(P|Q)` over the first spherical component of each of `aux`, shells of
+/// one momentum: `k × k`, column-major.
+fn first_component_metric(aux: &[Shell]) -> Vec<f64> {
+    let k = aux.len();
+    let width = aux.first().map_or(1, |s| s.function_count_sphe() as usize);
+    let full = two_center(aux);
+    (0..k * k)
+        .map(|at| full[((at % k) * width) + (k * width * (at / k) * width)])
+        .collect()
+}
+
+/// `shell`, whose coefficients multiply its unnormalized primitives, with
+/// its contraction scaled to unit overlap: under the tree's harmonics two
+/// primitives of one shell overlap `(2l−1)!! (π/p)^{3/2} / (2p)^l`,
+/// `p` their exponent sum.
+fn normalized(shell: &ShellStamp) -> ShellStamp {
+    let l = shell.angular_momentum();
+    let primitives = shell.primitives();
+    let mut overlap = 0.0;
+    for a in primitives {
+        for b in primitives {
+            let p = a.exponent + b.exponent;
+            overlap += a.coefficient
+                * b.coefficient
+                * double_factorial_odd((2 * l) - 1)
+                * (PI / p).powf(1.5)
+                / (2.0 * p).powi(l);
+        }
     }
-    out
+    let scale = 1.0 / overlap.sqrt();
+    ShellStamp::new(
+        l,
+        primitives
+            .iter()
+            .map(|p| Primitive {
+                exponent: p.exponent,
+                coefficient: p.coefficient * scale,
+            })
+            .collect(),
+    )
 }
 
 /// `shells` uncontracted: their distinct `(l, exponent)`, sorted.
@@ -157,13 +406,15 @@ fn metric(l: i32, exponents: &[f64]) -> Vec<f64> {
 
 /// The pivots, in pivot order, of a pivoted Cholesky of the symmetric
 /// positive semidefinite `n × n` row-major `m`, stopping once every diagonal
-/// residual is below `threshold`. A pivot's own residual is set to zero, so
-/// rounding never picks it twice.
-fn pivots(m: &[f64], threshold: f64) -> Vec<usize> {
+/// residual is below `threshold`, and the smallest `|d − threshold| /
+/// threshold` of a residual `d` the stopping test read. A pivot's own
+/// residual is set to zero, so rounding never picks it twice.
+fn pivots(m: &[f64], threshold: f64) -> (Vec<usize>, f64) {
     let n = m.len().isqrt();
     let mut d: Vec<f64> = (0..n).map(|k| m[k * n + k]).collect();
     let mut vectors: Vec<Vec<f64>> = Vec::new();
     let mut pivots = Vec::new();
+    let mut margin = f64::INFINITY;
     while pivots.len() < n {
         let mut p = 0;
         for k in 1..n {
@@ -171,6 +422,7 @@ fn pivots(m: &[f64], threshold: f64) -> Vec<usize> {
                 p = k;
             }
         }
+        margin = margin.min((d[p] - threshold).abs() / threshold);
         if d[p] < threshold {
             break;
         }
@@ -190,7 +442,7 @@ fn pivots(m: &[f64], threshold: f64) -> Vec<usize> {
         vectors.push(col);
         pivots.push(p);
     }
-    pivots
+    (pivots, margin)
 }
 
 /// Lehtola 2023's Eq. 9 cap on the target l, `max(2 l_occ, l_occ + l_obs +
@@ -207,32 +459,4 @@ fn pruned_max_l(z: i32, l_obs: i32, l_inc: i32) -> i32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// At `l = L` the exponent is the sum, exactly; g × g → s is the
-    /// Python docstring's ≈ 0.1375.
-    #[test]
-    fn effective_exponent_is_the_sum_at_the_top_and_shrinks_below() {
-        assert_eq!(effective_exponent(3, 3, 2.5), 2.5);
-        let s = effective_exponent(0, 8, 1.0);
-        assert!((s - 0.1375).abs() < 1e-3, "{s}");
-    }
-
-    /// Eq. 9's l_occ ranges, at their edges.
-    #[test]
-    fn pruning_takes_l_occ_from_z() {
-        assert_eq!(pruned_max_l(2, 1, 1), 2);
-        assert_eq!(pruned_max_l(18, 2, 1), 4);
-        assert_eq!(pruned_max_l(26, 3, 0), 5);
-        assert_eq!(pruned_max_l(55, 0, 0), 6);
-    }
-
-    /// Two far-apart exponents are nearly orthogonal and both kept; two
-    /// equal ones are one pivot.
-    #[test]
-    fn the_cholesky_keeps_what_is_independent() {
-        assert_eq!(pivots(&metric(0, &[1e-3, 1e3]), 1e-4).len(), 2);
-        assert_eq!(pivots(&[1.0, 1.0, 1.0, 1.0], 1e-4), [0]);
-    }
-}
+mod tests;
