@@ -46,7 +46,7 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
 use crate::steps::gradient::{DfGradientStep, GradientStep};
 use crate::steps::harmonic::Harmonic;
-use crate::steps::hessian_response::HessianResponseStep;
+use crate::steps::hessian_response::{HessianResponseStep, batch_least};
 use crate::steps::one_electron_hessian::OneElectronHessianStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
@@ -136,9 +136,10 @@ impl DfHessianOutput {
 
 /// The bytes the Hessian's batches are sized within, a GPU's: `[eri]
 /// mem_per_gpu` when it is set; unset, the larger of
-/// [`DEFAULT_MEM_PER_GPU`] and the least its steps run at, a derivative
-/// J/K run of one atom ([`EriManager::jk_derivative_least`]) and a cross
-/// terms' batch of one occupied column ([`EriManager::hessian_least`]).
+/// [`DEFAULT_MEM_PER_GPU`] and the least its steps run at, a response
+/// batch of one atom, its derivative J/K run and its pass, device or
+/// pinned ([`batch_least`]), and a cross terms' batch of one occupied
+/// column ([`EriManager::hessian_least`]).
 /// So the unset key never refuses a Hessian for its batches: the `eri`
 /// step makes the manager's buffer at least that run and that batch, and
 /// the plan is accepted or refused on the device cap, as any charge is
@@ -147,7 +148,6 @@ impl DfHessianOutput {
 /// or past the derivative kernels, which the steps refuse, the key or the
 /// default.
 ///
-/// [`EriManager::jk_derivative_least`]: crate::EriManager::jk_derivative_least
 /// [`EriManager::hessian_least`]: crate::EriManager::hessian_least
 pub(crate) fn eri_limit(shared: &Shared) -> u64 {
     let set = shared.config.eri.as_ref().and_then(|eri| eri.mem_per_gpu);
@@ -155,9 +155,9 @@ pub(crate) fn eri_limit(shared: &Shared) -> u64 {
     match (set, shared.aux.as_ref()) {
         (Some(limit), _) => limit,
         (None, Some(aux)) if EriManager::derivatives_reach(&dims.eri).is_ok() => {
-            let run = EriManager::jk_derivative_least(&dims.eri, aux, dims.n_beta, 1).0;
+            let run = batch_least(shared, aux, 1);
             let cross = EriManager::hessian_least(&dims.eri, aux, dims.n_beta, 1).0;
-            DEFAULT_MEM_PER_GPU.max(run.max(cross) as u64)
+            DEFAULT_MEM_PER_GPU.max(run.0.max(run.1).max(cross) as u64)
         }
         (None, _) => DEFAULT_MEM_PER_GPU,
     }

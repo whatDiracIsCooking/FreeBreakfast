@@ -37,7 +37,7 @@ use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum, PassTimes};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::hessian::cross_columns;
-use crate::steps::hessian_response::atom_batch;
+use crate::steps::hessian_response::{atom_batch, batch_least};
 use crate::steps::metric::MetricStep;
 use crate::steps::{Files, Report, aux_basis, lock_eri_and_every_gpu, table};
 
@@ -164,18 +164,17 @@ impl Step<MainBus> for EriStep {
             lock_eri_and_every_gpu(budget);
             return Ok(Eri::Conventional(manager));
         }
-        // With [hessian], the buffer holds `hessian_response`'s batch, its
-        // derivative J/K run and its pass of response densities, and
-        // `df_hessian`'s cross terms' batch of columns: the larger of the two.
+        // With [hessian], the buffer and its staging hold `hessian_response`'s
+        // batch, its derivative J/K run and its pass of `3 s` response
+        // densities at one aux row (`batch_least`), and `df_hessian`'s cross
+        // terms' batch of columns: the larger of the two, each.
         // A basis past the derivative kernels has neither: the Hessian's
         // steps refuse it (`EriManager::derivatives_reach`).
         let least = match (&shared.config.hessian, &shared.aux) {
             (Some(_), Some(aux)) if EriManager::derivatives_reach(&d.eri).is_ok() => {
                 let run = Some(atom_batch(shared, budget.gpus()))
                     .filter(|&s| s > 0)
-                    .map_or((0, 0), |s| {
-                        EriManager::jk_derivative_least(&d.eri, aux, d.n_beta, s)
-                    });
+                    .map_or((0, 0), |s| batch_least(shared, aux, s));
                 let cross = Some(cross_columns(shared))
                     .filter(|&s| s > 0)
                     .map_or((0, 0), |s| {

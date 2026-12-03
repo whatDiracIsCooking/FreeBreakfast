@@ -269,8 +269,11 @@ no new limit is added: the atom batch is the widest whose derivative J/K
 run and pass of its `3 s` response densities at one aux row fit the ERI
 buffer, which is the fastest ("The atom batch's width"), the cross terms' batch the widest run of occupied columns that
 fits, and a response pass's aux width is the widest beside its
-densities. The `eri` step makes the manager at the larger of that run
-and that batch, so its buffer holds both. A buffer that holds no batch
+densities. The `eri` step makes the manager at the larger of that batch
+and the cross terms', the batch's taken as the larger, device and
+pinned each, of its derivative J/K run and its pass of `3 s` response
+densities at one aux row (`EriManager::jk_least`), so its buffer and
+staging hold all three and the batch widens with the limit. A buffer that holds no batch
 of one atom, no pass of three densities at one aux shell, or no cross
 terms' batch of one column, is refused when the step is budgeted,
 `Unsupported` naming the key and its value.
@@ -627,11 +630,14 @@ batches, and the widest batch wins by that alone. The rest of the run
 did not move: the SCF 10.4 s, `df_hessian` 71.2 s, 470 s in all at the
 widest.
 
-At gly10 the widest is 17 atoms at every `mem_per_gpu` from 6 to 32
-GiB: the ERI buffer is sized to the derivative J/K run of the batch
-(`EriManager::jk_derivative_least`, 6.4 GB at 17 atoms), and that
-buffer holds 52 densities at one aux row, so a larger limit does not
-widen the batch. 2 GiB and 4 GiB, set, hold no batch of one atom and are
+The rows above ran when the ERI buffer was sized to the derivative J/K
+run of the batch alone (`EriManager::jk_derivative_least`, 6.4 GB at
+17 atoms): its pinned staging, 48 MB at every width, held the host
+ends of 52 response densities at one aux row, so 17 atoms was the
+widest at every `mem_per_gpu` from 6 to 32 GiB. The buffer and its
+staging now hold the batch's pass too ("What it holds"), so the batch
+widens with the limit: 38, 58 and all 73 atoms at 7, 8 and 12 GiB
+(#2398). 2 GiB and 4 GiB, set, hold no batch of one atom and are
 refused; with the key unset the batches are sized within the least the
 Hessian runs at ("What it holds"), and the plan holds a batch of an atom
 or more on a card with room for it (#2397).
