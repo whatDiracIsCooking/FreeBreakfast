@@ -1,8 +1,8 @@
 //! The chain with no device: the whole plan budgeted dry through
 //! [`fb_steps::run`], with the SCF's row, locks and edges; the SCF refused
 //! without the ERI it reads, and its options out of range; EDIIS's,
-//! GDM's and the instability follow's state budgeted only with their
-//! options; and the run as the layer's one maker of an executor.
+//! GDM's, TRAH's and the instability follow's state budgeted only with
+//! their options; and the run as the layer's one maker of an executor.
 
 #![allow(
     clippy::disallowed_macros,
@@ -71,10 +71,10 @@ fn the_scf_without_the_eri_is_refused() {
 }
 
 /// Each `[scf]` key out of range is refused at setup, naming it, and
-/// `accelerator = "ediis+cdiis"` past a history of 16; GDM beside `[eri]
-/// fp32_copy` (`"gdm"`, not `"diis+gdm"`, which ends the fp32 passes at its
-/// switch) and at a triplet, `Unsupported`, naming the key and the
-/// multiplicity's line.
+/// `accelerator = "ediis+cdiis"` past a history of 16; GDM and TRAH beside
+/// `[eri] fp32_copy` (`"gdm"` and `"trah"`, not `"diis+gdm"` or
+/// `"diis+trah"`, which end the fp32 passes at their switch) and at a
+/// triplet, `Unsupported`, naming the key and the multiplicity's line.
 #[test]
 fn scf_options_out_of_range_are_refused() {
     type Set = fn(&mut ScfTable);
@@ -128,6 +128,24 @@ fn scf_options_out_of_range_are_refused() {
             true,
             "multiplicity = 3: [scf] algorithm = \"diis+gdm\"",
         ),
+        (
+            Algorithm::Trah,
+            true,
+            false,
+            "algorithm = \"trah\" beside [eri] fp32_copy",
+        ),
+        (
+            Algorithm::Trah,
+            false,
+            true,
+            "multiplicity = 3: [scf] algorithm = \"trah\"",
+        ),
+        (
+            Algorithm::DiisTrah,
+            false,
+            true,
+            "multiplicity = 3: [scf] algorithm = \"diis+trah\"",
+        ),
     ] {
         let mut config = common::chain("h2o.xyz");
         config.eri.as_mut().unwrap().fp32_copy = fp32;
@@ -139,10 +157,33 @@ fn scf_options_out_of_range_are_refused() {
         assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
         assert!(error.to_string().contains(key), "{key}: {error}");
     }
-    let mut config = common::chain("h2o.xyz");
-    config.eri.as_mut().unwrap().fp32_copy = true;
-    config.scf.as_mut().unwrap().algorithm = Algorithm::DiisGdm;
-    run(config, Backing::Dry).expect("\"diis+gdm\" beside fp32_copy is accepted");
+    for algorithm in [Algorithm::DiisGdm, Algorithm::DiisTrah] {
+        let mut config = common::chain("h2o.xyz");
+        config.eri.as_mut().unwrap().fp32_copy = true;
+        config.scf.as_mut().unwrap().algorithm = algorithm;
+        run(config, Backing::Dry).expect("the DIIS phase's fp32 passes are accepted");
+    }
+}
+
+/// TRAH applies the orbital Hessian through the fitted ERI: `"trah"` and
+/// `"diis+trah"` beside `[eri] mode = "conventional"` are refused
+/// `Unsupported`, naming the key and the mode.
+#[test]
+fn trah_is_refused_beside_the_conventional_eri() {
+    for (algorithm, name) in [
+        (Algorithm::Trah, "trah"),
+        (Algorithm::DiisTrah, "diis+trah"),
+    ] {
+        let mut config = common::chain("h2o.xyz");
+        let eri = config.eri.as_mut().unwrap();
+        (eri.mode, eri.aux_basis) = (EriMode::Conventional, None);
+        config.scf.as_mut().unwrap().algorithm = algorithm;
+        let error = run(config, Backing::Dry).err().expect("refused");
+        assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+        let key =
+            format!("algorithm = \"{name}\" applies the orbital Hessian through the fitted ERI");
+        assert!(error.to_string().contains(&key), "{key}: {error}");
+    }
 }
 
 /// GDM's state is in the SCF's scratch only with `algorithm` other than
@@ -156,7 +197,15 @@ fn scf_options_out_of_range_are_refused() {
 /// scratch by its host ends (the two rings' copies, the
 /// gradient, three `n` vectors, the constants and the flags), each at its
 /// layout's 64-byte boundary, within the region's 256-byte rounding; the
-/// work buffer is the loop's, every GDM order under n.
+/// work buffer is the loop's, every GDM order under n. `"trah"` and
+/// `"diis+trah"` add TRAH's to GDM's (whose rotation TRAH takes): the
+/// Davidson's at one root over the `n_vir n_occ + 1` augmented vector in
+/// a subspace of 16 (V and AV, X's products, the residuals and the
+/// corrections, the projection's, the scalars, the Ritz pair, Z and a
+/// 1.0), the eigenvector, the gaps, the preconditioner, the product's
+/// left factor and `G C_o` block, `n n_occ` each, and its `n²` sum; and
+/// pinned, the Davidson's scalars, Ritz pair and 1.0, the eigenvalue, v₀,
+/// the pass's two weights and three flags.
 #[test]
 fn the_gdm_state_is_budgeted_only_with_the_option() {
     let scratch = |algorithm| {
@@ -192,15 +241,42 @@ fn the_gdm_state_is_budgeted_only_with_the_option() {
         + 4 * at_64(o2)
         + 64;
     let pinned_state = 2 * at_64(18 * vo) + at_64(vo) + 3 * at_64(n) + at_64(constants) + 64;
-    for algorithm in [Algorithm::Gdm, Algorithm::DiisGdm] {
+    let (order, s) = (vo + 1, 16);
+    let scalars = s * s + 2 + 1;
+    let trah_device = 2 * at_64(order * s)
+        + 3 * at_64(order)
+        + at_64(s)
+        + at_64(scalars)
+        + at_64(1 + s)
+        + 2 * at_64(1)
+        + 2 * at_64(order)
+        + at_64(vo)
+        + 2 * at_64(n * o)
+        + at_64(n2);
+    let trah_pinned = at_64(scalars) + at_64(1 + s) + 3 * at_64(1) + at_64(2) + 64;
+    for algorithm in [
+        Algorithm::Gdm,
+        Algorithm::DiisGdm,
+        Algorithm::Trah,
+        Algorithm::DiisTrah,
+    ] {
         let (_, gdm_device, gdm_pinned) = scratch(algorithm);
+        let trah = u64::from(algorithm.trah());
         for (kind, more, state) in [
-            ("device", gdm_device - device, device_state),
-            ("pinned", gdm_pinned - pinned, pinned_state),
+            (
+                "device",
+                gdm_device - device,
+                device_state + trah * trah_device,
+            ),
+            (
+                "pinned",
+                gdm_pinned - pinned,
+                pinned_state + trah * trah_pinned,
+            ),
         ] {
             assert!(
                 (state - 255..state + 256).contains(&more),
-                "{algorithm:?}, {kind}: {more} bytes more, GDM's {state}"
+                "{algorithm:?}, {kind}: {more} bytes more, GDM's and TRAH's {state}"
             );
         }
     }

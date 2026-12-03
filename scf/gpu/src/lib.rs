@@ -166,6 +166,24 @@
 //! fp32 phase, and GDM's are not timed by stage. RHF only; its tenants
 //! are in the [`layout`] only with the option on.
 //!
+//! **`"trah"` and `"diis+trah"`: the trust-region augmented Hessian**
+//! (Helmich-Paris, J. Chem. Phys. 154, 164104 (2021); the module
+//! `trah`) in GDM's place, after the same hand-off. A macro-iteration at
+//! a reference, GDM's pseudo-canonical orbitals of its Fock build, finds
+//! the lowest eigenpair of the augmented Hessian `[[0, fᵀ], [f, M]]`,
+//! `f = F_ai` and M the [`OrbitalHessian`] there, by the [`Davidson`]
+//! (each product one J/K pass; its tolerance a tenth of the turn's
+//! `‖e‖`, at most 16 products), and takes the step it gives, scaled into
+//! the trust radius, by GDM's exact rotation: one J/K pass a trial. A
+//! trial whose energy rises above the reference's by more than the pass's
+//! rounding is rejected and the same step shortened; an accepted one sets
+//! the radius by the ratio of the actual to the model's energy change and
+//! is the next reference. The convergence tests are the loop's, and the
+//! converged orbitals are published as GDM's. Its macro-iterations are
+//! kept in [`Outcome::macro_iterations`], and every run's J/K passes in
+//! [`Outcome::jk_passes`]. fp64, RHF only; its tenants, GDM's and the
+//! augmented Davidson's, are in the [`layout`] only with the option on.
+//!
 //! **`[scf] follow_instability`: from a saddle point to the lower
 //! solution.** Off by default (the loop unchanged). With it, a converged
 //! loop publishes its orbitals on gpu0 and finds the lowest eigenpairs of
@@ -234,6 +252,7 @@ mod meter;
 mod open;
 mod orbital_hessian;
 mod roothaan;
+mod trah;
 mod turn;
 
 use fb_core_gpu::device::{wwr_blas_operation, wwr_blas_side_mode};

@@ -27,7 +27,7 @@ mod common;
 use fb_core_gpu::budget::{Backing, LockId};
 use fb_core_gpu::flow::Bus;
 use fb_scf::{Accelerator, Algorithm};
-use fb_steps::{Config, EriStep, MainBus, ScfStep, for_each_pair, run};
+use fb_steps::{Config, EriStep, MainBus, ScfStep, StabilityStep, for_each_pair, run};
 
 use common::{BENZENE_ENERGY, ENERGY_BAR, ETHYLENE_ENERGY, WATER_ENERGY, converged, energy};
 
@@ -721,6 +721,97 @@ fn diis_then_gdm_converges_at_meci_ethylene_and_stretched_f2() {
             scf.gdm_iterations()
         );
         assert!(scf.converged() && scf.gdm_iterations() > 0, "{xyz}");
+    }
+}
+
+/// `"trah"` and `"diis+trah"` from SAD: water and benzene converge to the
+/// default loop's energy within `energy_tolerance` (one stationary point,
+/// each loop converged to it), every accepted TRAH step's energy, and the
+/// converged one's, is at most its reference's plus the J/K pass's
+/// rounding, `n_ao ε |E|` (GDM's bar, 4e-13 Eh for water and 6e-12 Eh for
+/// benzene), and the passes the step counts are the ERI step's (exact).
+/// The macro-iterations and J/K passes are printed beside the default's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn trah_converges_to_the_default_loops_energy() {
+    for xyz in [WATER.0, BENZENE.0] {
+        let plain = converged(common::chain(xyz));
+        let (e0, n0) = energy(&plain);
+        drop(plain);
+        for algorithm in [Algorithm::Trah, Algorithm::DiisTrah] {
+            let mut config = common::chain(xyz);
+            let table = config.scf.as_mut().unwrap();
+            table.algorithm = algorithm;
+            let tolerance = table.energy_tolerance;
+            let run = converged(config);
+            let (e, n) = energy(&run);
+            let scf = run.plan.output(ScfStep);
+            let n_ao = run.plan.bus().shared().dims.n_ao;
+            let bar = n_ao as f64 * f64::EPSILON * e.abs();
+            println!(
+                "{xyz}, {algorithm:?}: E = {e:.12} in {n} iterations, {} macro-iterations, {} \
+                 J/K passes, against the default's {n0}; |E - default| = {:.1e}; largest rise \
+                 {:.1e} against {bar:.1e}",
+                scf.macro_iterations(),
+                scf.jk_passes(),
+                (e - e0).abs(),
+                scf.largest_rise()
+            );
+            assert_eq!(
+                run.plan.output(EriStep).fitted().unwrap().passes(),
+                scf.jk_passes(),
+                "{xyz}: the passes counted"
+            );
+            assert!(scf.macro_iterations() > 0, "{xyz}: TRAH's macro-iterations");
+            assert!((e - e0).abs() < tolerance, "{xyz}: {e} against {e0}");
+            assert!(
+                scf.largest_rise() <= bar,
+                "{xyz}: a rise of {}",
+                scf.largest_rise()
+            );
+        }
+    }
+}
+
+/// The cases TRAH is for, under `"trah"` from SAD: ethylene at #865's
+/// MECI geometry and F2 stretched to 3.0 Å converge, no accepted step
+/// rises above its reference by more than the pass's rounding (as
+/// `trah_converges_to_the_default_loops_energy`), and the stability check
+/// at the result finds no eigenvalue of the orbital Hessian below
+/// `−[stability] tolerance`: TRAH reaches a minimum, where the default
+/// loop's F2 is a saddle point (`stability_device.rs`). The energies,
+/// macro-iterations, J/K passes and lowest eigenvalues are printed.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn trah_reaches_a_minimum_at_meci_ethylene_and_stretched_f2() {
+    for xyz in [ETHYLENE.0, "f2_stretched.xyz"] {
+        let config = common::chain_with(xyz, "[scf]\nalgorithm = \"trah\"\n[stability]\n");
+        let tolerance = config.stability.as_ref().unwrap().tolerance;
+        let run = converged(config);
+        let (e, n) = energy(&run);
+        let scf = run.plan.output(ScfStep);
+        let stability = run.plan.output(StabilityStep);
+        let n_ao = run.plan.bus().shared().dims.n_ao;
+        let bar = n_ao as f64 * f64::EPSILON * e.abs();
+        println!(
+            "{xyz}, trah: E = {e:.10} in {n} iterations, {} macro-iterations, {} J/K passes; \
+             largest rise {:.1e} against {bar:.1e}; lowest eigenvalues {:?}",
+            scf.macro_iterations(),
+            scf.jk_passes(),
+            scf.largest_rise(),
+            stability.eigenvalues()
+        );
+        assert!(scf.macro_iterations() > 0, "{xyz}: TRAH's macro-iterations");
+        assert!(
+            scf.largest_rise() <= bar,
+            "{xyz}: a rise of {}",
+            scf.largest_rise()
+        );
+        assert!(
+            stability.eigenvalues()[0] > -tolerance && stability.stable(),
+            "{xyz}: {:?}",
+            stability.eigenvalues()
+        );
     }
 }
 

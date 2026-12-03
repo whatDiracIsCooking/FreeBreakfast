@@ -982,6 +982,11 @@ fn default_schwarz_threshold() -> f64 {
 /// let scf = Config::parse(text, Path::new(".")).unwrap().scf.unwrap();
 /// assert_eq!(scf.algorithm, Algorithm::DiisGdm);
 /// assert!(!scf.follow_instability);
+///
+/// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+///             [scf]\nalgorithm = \"diis+trah\"\n";
+/// let scf = Config::parse(text, Path::new(".")).unwrap().scf.unwrap();
+/// assert!(scf.algorithm.trah() && scf.algorithm.minimises());
 /// ```
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -1016,18 +1021,24 @@ pub struct ScfTable {
     /// `"diis"`, the Roothaan step on the DIIS extrapolation, the default;
     /// `"gdm"`, geometric direct minimisation after the guess's Roothaan
     /// step; or `"diis+gdm"`, DIIS until `switch_below` or
-    /// `max_diis_iterations`, then GDM, never back. `accelerator` picks
-    /// the DIIS phase's flavour. GDM's turns are fp64, so setup refuses
-    /// `"gdm"` beside `[eri] fp32_copy` and `"diis+gdm"` ends the fp32
-    /// passes at its switch; it is the closed shell's, refused at a
-    /// multiplicity above 1, both `Unsupported`.
+    /// `max_diis_iterations`, then GDM, never back; `"trah"` and
+    /// `"diis+trah"` likewise with the trust-region augmented Hessian
+    /// (`fb_scf`'s crate doc, "`[scf] algorithm`") in GDM's place, which
+    /// records its macro-iterations in `scf.json`. `accelerator` picks
+    /// the DIIS phase's flavour. GDM's and TRAH's turns are fp64, so setup
+    /// refuses `"gdm"` and `"trah"` beside `[eri] fp32_copy`, and the
+    /// `"diis+"` forms end the fp32 passes at their switch; they are the
+    /// closed shell's, refused at a multiplicity above 1, and TRAH applies
+    /// the orbital Hessian through the fitted ERI, refused beside `[eri]
+    /// mode = "conventional"`, each `Unsupported`.
     pub algorithm: Algorithm,
-    /// With `algorithm = "diis+gdm"`, the residual `‖e‖` (Frobenius, as
-    /// `commutator_tolerance`) under which the DIIS phase ends: the first
+    /// With `algorithm = "diis+gdm"` or `"diis+trah"`, the residual `‖e‖`
+    /// (Frobenius, as `commutator_tolerance`) under which the DIIS phase
+    /// ends: the first
     /// turn under it is the last DIIS turn. Positive. Default 1e-2.
     pub switch_below: f64,
-    /// With `algorithm = "diis+gdm"`, the most DIIS turns before GDM,
-    /// whatever the residual. At least 1. Default 50.
+    /// With `algorithm = "diis+gdm"` or `"diis+trah"`, the most DIIS turns
+    /// before GDM or TRAH, whatever the residual. At least 1. Default 50.
     pub max_diis_iterations: usize,
     /// Follow an RHF → RHF internal instability to the lower solution
     /// (`fb_scf`'s crate doc, "`[scf] follow_instability`"). Default
@@ -1111,10 +1122,10 @@ impl Default for ScfTable {
 
 impl ScfTable {
     /// Refuse a value out of range, `InvalidConfig` naming the key, and GDM
-    /// beside `[eri] fp32_copy` or at an open shell (`dims`), and
-    /// `follow_instability` at an open shell or beside `[eri] mode =
-    /// "conventional"`, `Unsupported` naming the key and, for the spin,
-    /// `[molecule]`'s line.
+    /// or TRAH beside `[eri] fp32_copy` or at an open shell (`dims`), and
+    /// TRAH and `follow_instability` at an open shell or beside `[eri]
+    /// mode = "conventional"`, `Unsupported` naming the key and, for the
+    /// spin, `[molecule]`'s line.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
         let at = &self.at;
         if self.follow_instability && dims.n_alpha != dims.n_beta {
@@ -1130,11 +1141,20 @@ impl ScfTable {
                  ERI, which [eri] mode = \"conventional\" has not"
             )));
         }
+        let name = match self.algorithm {
+            Algorithm::Diis => "diis",
+            Algorithm::Gdm => "gdm",
+            Algorithm::DiisGdm => "diis+gdm",
+            Algorithm::Trah => "trah",
+            Algorithm::DiisTrah => "diis+trah",
+        };
+        if self.algorithm.trah() && config.conventional() {
+            return Err(Error::unsupported(format!(
+                "{at}: [scf] algorithm = \"{name}\" applies the orbital Hessian through the \
+                 fitted ERI, which [eri] mode = \"conventional\" has not"
+            )));
+        }
         if self.algorithm.minimises() && dims.n_alpha != dims.n_beta {
-            let name = match self.algorithm {
-                Algorithm::Gdm => "gdm",
-                _ => "diis+gdm",
-            };
             return Err(Error::unsupported(format!(
                 "{}: [molecule] multiplicity = {}: [scf] algorithm = \"{name}\" is the closed \
                  shell's",
@@ -1142,10 +1162,10 @@ impl ScfTable {
             )));
         }
         let fp32 = config.eri.as_ref().is_some_and(|e| e.fp32_copy);
-        if self.algorithm == Algorithm::Gdm && fp32 {
+        if matches!(self.algorithm, Algorithm::Gdm | Algorithm::Trah) && fp32 {
             return Err(Error::unsupported(format!(
-                "{at}: [scf] algorithm = \"gdm\" beside [eri] fp32_copy: GDM's turns are \
-                 fp64, and \"diis+gdm\" ends the fp32 passes at its switch"
+                "{at}: [scf] algorithm = \"{name}\" beside [eri] fp32_copy: its turns are \
+                 fp64, and \"diis+{name}\" ends the fp32 passes at its switch"
             )));
         }
         if !(self.switch_below > 0.0 && self.switch_below.is_finite()) {

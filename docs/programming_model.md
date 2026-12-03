@@ -317,6 +317,44 @@ stays in its module's crate.
   at #865's MECI geometry in 37 under `"diis+gdm"` against the default's
   52, and F2 at 3.0 Å in 17
   (`diis_then_gdm_converges_at_meci_ethylene_and_stretched_f2`).
+- **`[scf] algorithm = "trah"` or `"diis+trah"` is the trust-region
+  augmented Hessian** (Helmich-Paris, J. Chem. Phys. 154, 164104
+  (2021)) in GDM's place, after the same hand-off (`"diis+trah"`'s by
+  `switch_below` and `max_diis_iterations`), RHF only, over the fitted
+  ERI. A macro-iteration at a reference, GDM's pseudo-canonical orbitals
+  of its Fock build, finds the lowest eigenpair `(μ, (v₀, v))` of the
+  augmented Hessian `[[0, fᵀ], [f, M]]`, `f = F_ai` (the gradient `4 f`)
+  and M `fb_scf::OrbitalHessian` there (the Hessian in κ `4M`), by the
+  stability check's Davidson, its operator one J/K pass a column plus the
+  gradient's row and column, preconditioned by `[1, (ε_a − ε_i)⁻¹]`, to a
+  residual of a tenth of the turn's `‖e‖` in at most 16 products (the
+  micro-iterations; at the cap the last Ritz pair's step). The step
+  `x = v / v₀` is scaled into the trust radius h, `κ = x / α` with
+  `α = max(1, ‖x‖ / h)`, and the model's change `4 (μ/α + μ (‖x‖² − 1) /
+  2α²)` is read off μ and v₀ with no further product; the paper rescales
+  α inside the Davidson's subspace instead. The trial, `C_ref exp(K)` by
+  GDM's rotation, is one J/K pass: one rising above the reference by more
+  than the pass's rounding is rejected and the same eigenvector's step
+  shortened to 0.7 of its length; an accepted one moves h by the ratio of
+  the actual to the predicted change (0.7 of the step under 0.25, 1.2
+  times above 0.75, at most 1 rad; 0.4 at first) and is the next
+  reference. Its constants are constants, not keys. A trial keeps the
+  turn's one host read; a macro-iteration adds the Davidson's two an
+  iteration and one of v₀, before the rotation it scales. fp64: `"trah"`
+  is refused beside `[eri] fp32_copy`, `"diis+trah"`'s switch ends the
+  fp32 passes, and both beside `[eri] mode = "conventional"`. Its state,
+  GDM's and the Davidson's at one root over `n_vir n_occ + 1` with the
+  product's left factor and sum, is counted only with the option on.
+  `scf.json` records its `macro_iterations` and every run's `jk_passes`.
+  On the GH200, cc-pVDZ over cc-pVDZ-JKFIT from SAD
+  (`trah_converges_to_the_default_loops_energy`): water in 10 Fock
+  builds, 8 macro-iterations and 33 J/K passes under `"trah"` (12, 6 and
+  28 under `"diis+trah"`) against the default's 11 builds; benzene in 9,
+  7 and 27 (11, 5 and 23) against 11. Ethylene at #865's MECI geometry
+  converges under `"trah"` in 30 builds, 21 macro-iterations and 118
+  passes, and F2 at 3.0 Å in 10, 8 and 27 to the lower solution, whose
+  orbital Hessian has no negative eigenvalue
+  (`trah_reaches_a_minimum_at_meci_ethylene_and_stretched_f2`).
 - **`[scf] follow_instability` follows an internal instability to the
   lower solution.** Off by default (the loop unchanged), RHF only, over
   the fitted ERI. A converged loop publishes its orbitals on gpu0 and
