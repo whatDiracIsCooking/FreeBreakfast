@@ -98,6 +98,23 @@ set(WWR_WITH_CCL
     CACHE BOOL "" FORCE
 )
 
+# AddressSanitizer over the libraries' host C++, for the weekly's ASan leg
+# (docs/testing.md, "Sanitizers"): the cuda-asan preset sets it, into
+# build-cuda-asan, never a gate's build directory. Mirrored onto wwr's own
+# switch here, as the backend is, which instruments its C ABI's C++; the
+# kernel libraries' C++ take the same flags (fb_add_kernel_library). Their
+# .cu under CUDA are nvcc's and stay uninstrumented. Release, as the other
+# presets: a kernel object's flags are unchanged, so the object cache
+# serves it.
+option(FREE_BREAKFAST_ASAN
+       "AddressSanitizer over the host C++ of the libraries the crates link"
+       OFF
+)
+set(WWR_ENABLE_ASAN
+    ${FREE_BREAKFAST_ASAN}
+    CACHE BOOL "WarpWraps ASan (follows FREE_BREAKFAST_ASAN)" FORCE
+)
+
 set(_fb_wwr "${CMAKE_CURRENT_SOURCE_DIR}/deps/WarpWraps")
 if(NOT EXISTS "${_fb_wwr}/CMakeLists.txt")
   message(
@@ -209,6 +226,15 @@ function(fb_add_kernel_library module)
   )
   target_link_libraries(${name} PRIVATE wwr::device wwr::capi::runtime_api)
   set_target_properties(${name} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  if(FREE_BREAKFAST_ASAN)
+    target_compile_options(
+      ${name} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fsanitize=address>
+                      $<$<COMPILE_LANGUAGE:CXX>:-fno-omit-frame-pointer>
+    )
+    target_link_options(
+      ${name} PRIVATE $<$<LINK_LANGUAGE:CXX>:-fsanitize=address>
+    )
+  endif()
 
   if(FREE_BREAKFAST_GPU_BACKEND STREQUAL "CUDA")
     # Separable compilation with the device link resolved inside the .so, so

@@ -1,7 +1,9 @@
 """devtools/test.py weekly: its arguments and plan, the memcheck leg over a
 stand-in cargo (the runner it sets, the self-check on the planted write,
-the errors and the unwrapped cases it reports), the week's issue through a
-stand-in gh, the planted case's gating, and the systemd units. Nothing
+the errors and the unwrapped cases it reports), the ASan leg over another
+(its flags, both self-checks, its findings and the suppressions file), the
+week's issue through a stand-in gh, the planted cases' gating, and the
+systemd units. Nothing
 here builds, needs a GPU, or files a real issue."""
 
 from __future__ import annotations
@@ -67,6 +69,9 @@ def test_dry_run_names_the_runner_the_self_check_and_what_is_left_out(
     assert "left out: doc-tests, tier5_*, fb-steps" in out
     assert "--features planted-ub --test planted_ub" in out
     assert "miri test, no card" in out
+    assert "--features planted-asan --test planted_overflow / planted_leak" in out
+    assert "RUSTFLAGS=-Zsanitizer=address -C target-feature=+fma" in out
+    assert "ASAN_OPTIONS=protect_shadow_gap=0" in out
 
 
 def test_the_weekly_files_under_a_title_of_its_own() -> None:
@@ -461,6 +466,275 @@ def test_no_miri_refuses_the_leg(
     assert gates.weekly_miri("weekly", "4", tmp_path / "w.log").rc == 2
 
 
+# --- the ASan leg over a stand-in cargo -------------------------------------
+
+_FAKE_ASAN_CARGO = """
+import os, sys
+args = sys.argv[1:]
+flags = os.environ.get("RUSTFLAGS", "")
+with open(os.environ["FAKE_CARGO_LOG"], "a") as f:
+    f.write(" ".join(args) + " RUSTFLAGS=" + flags
+            + " ASAN_OPTIONS=" + os.environ.get("ASAN_OPTIONS", "")
+            + " LSAN_OPTIONS=" + os.environ.get("LSAN_OPTIONS", "") + "\\n")
+sanitized = "-Zsanitizer=address" in flags and not os.environ.get("FAKE_PLAIN")
+if "--no-run" in args:
+    sys.exit(0)
+if "--list" in args:
+    if "--doc" in args:
+        print("   Doc-tests fb_core_gpu")
+        print("core/gpu/src/lib.rs - Stream (line 3): test")
+    elif "fb-steps" in args:
+        print("     Running tests/examples.rs (/t/deps/examples-0123abcd)")
+        print("examples_run: test")
+    elif "tier5_" in args:
+        print("     Running unittests src/lib.rs (/t/deps/fb_core_gpu-0123abcd)")
+        print("flow::tests::tier5_two: test")
+    sys.exit(0)
+if "planted_overflow" in args:
+    print("     Running tests/planted_overflow.rs (/t/deps/planted_overflow-01)")
+    if sanitized:
+        print("==1==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x1")
+        print("SUMMARY: AddressSanitizer: heap-buffer-overflow ptr.rs:1 in read")
+        sys.exit(1)
+    print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured")
+    sys.exit(0)
+if "planted_leak" in args:
+    print("     Running tests/planted_leak.rs (/t/deps/planted_leak-01)")
+    print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured")
+    if sanitized and not os.environ.get("FAKE_NO_LEAKS"):
+        print("==1==ERROR: LeakSanitizer: detected memory leaks")
+        print("SUMMARY: AddressSanitizer: 4242 byte(s) leaked in 1 allocation(s).")
+        sys.exit(1)
+    sys.exit(0)
+print("     Running unittests src/lib.rs (/t/deps/fb_core_gpu-0123abcd)")
+print("test device::tests::copies ... ok")
+print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured")
+if os.environ.get("FAKE_ASAN_LEAK"):
+    print("SUMMARY: AddressSanitizer: 64 byte(s) leaked in 1 allocation(s).")
+    sys.exit(101)
+sys.exit(0)
+"""
+
+
+# The build_library calls the ASan leg made, each its arguments.
+_BUILT: list[tuple] = []
+
+
+@pytest.fixture
+def asan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The ASan leg's world: a stand-in cargo first on PATH, the card,
+    probe, build and graph stubbed. Returns cargo's argument log."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    cargo = bindir / "cargo"
+    cargo.write_text(f"#!{sys.executable}\n{_FAKE_ASAN_CARGO}")
+    cargo.chmod(0o755)
+    calls = tmp_path / "cargo-calls.log"
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_CARGO_LOG", str(calls))
+    monkeypatch.setenv("FB_RUST_NIGHTLY", "nightly-2000-01-01")
+    monkeypatch.delenv("RUSTFLAGS", raising=False)
+    monkeypatch.setattr(gates, "toolchain_unavailable", lambda: None)
+    monkeypatch.setattr(gates, "host_triple", lambda: "x86_64-unknown-linux-gnu")
+    _BUILT.clear()
+    monkeypatch.setattr(gates, "build_library", lambda *a: _BUILT.append(a) or 0)
+    monkeypatch.setattr(gates, "tier4_crates", lambda _f: ["fb-core-gpu", "fb-steps"])
+    monkeypatch.setattr(gates, "Card", _HeldCard)
+    monkeypatch.setattr(gates, "asan_device_probe", lambda: (1, "1 device(s)"))
+    monkeypatch.setattr(gates, "ASAN_LEFT_OUT", {"fb-steps": "too slow"})
+    monkeypatch.setattr(gates, "ASAN_SKIPS", {})
+    return calls
+
+
+def test_the_asan_leg_runs_the_tier4_binaries_after_both_self_checks(
+    asan: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    got = gates.weekly_asan("weekly", _CFG, "default", "4", tmp_path / "w.log")
+    assert got.rc == 0 and got.findings == [] and got.counts == [1, 0, 0]
+    assert _HeldCard.taken[-1] == "cuda"
+    # The sanitized CMake build, not the gates'.
+    assert _BUILT[-1][-1] == gates.ASAN_PRESET == "cuda-asan"
+    runs = [c for c in asan.read_text().splitlines() if "--no-run" not in c]
+    runs = [c for c in runs if "--list" not in c]
+    # The planted cases first, each alone, then the subset.
+    assert "--features planted-asan --test planted_overflow" in runs[0]
+    assert "--features planted-asan --test planted_leak" in runs[1]
+    main = runs[2]
+    assert main.startswith(
+        "+nightly-2000-01-01 test --locked --target x86_64-unknown-linux-gnu -j 4"
+    )
+    assert "-p fb-core-gpu" in main and "fb-steps" not in main.split("RUSTFLAGS")[0]
+    assert "--include-ignored --skip tier5_" in main
+    # A RUSTFLAGS replaces .cargo/config.toml's: +fma is carried beside it.
+    assert "RUSTFLAGS=-Zsanitizer=address -C target-feature=+fma" in main
+    assert "ASAN_OPTIONS=protect_shadow_gap=0:detect_leaks=1" in main
+    assert f"suppressions={gates.LSAN_SUPPRESSIONS}" in main
+    assert len(runs) == 3
+    out = capsys.readouterr().out
+    assert "self-check: the planted overflow and leak failed" in out
+    assert "asan did not run 3 case(s):" in out
+    assert "not run doc-tests fb_core_gpu: core/gpu/src/lib.rs - Stream" in out
+    assert "not run fb_core_gpu unittests src/lib.rs: flow::tests::tier5_two" in out
+    assert "not run examples tests/examples.rs: examples_run -- too slow" in out
+
+
+def test_a_leak_fails_the_asan_leg_and_is_named(
+    asan: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_ASAN_LEAK", "1")
+    got = gates.weekly_asan("weekly", _CFG, "default", "4", tmp_path / "w.log")
+    assert got.rc == 101
+    assert got.findings == [
+        "fb_core_gpu unittests src/lib.rs: 64 byte(s) leaked in 1 allocation(s)."
+    ]
+
+
+@pytest.mark.parametrize(
+    ("switch", "why"),
+    [
+        ("FAKE_PLAIN", "planted_overflow: passed: the build is not instrumented"),
+        ("FAKE_NO_LEAKS", "planted_leak: passed"),
+    ],
+)
+def test_a_build_that_checks_nothing_refuses_the_asan_leg(
+    asan: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    switch: str,
+    why: str,
+) -> None:
+    monkeypatch.setenv(switch, "1")
+    got = gates.weekly_asan("weekly", _CFG, "default", "4", tmp_path / "w.log")
+    assert got.rc == 1
+    assert why in capsys.readouterr().err
+    # The crates never ran: a leg that cannot fail is no evidence.
+    runs = [c for c in asan.read_text().splitlines() if "--no-run" not in c]
+    assert not [c for c in runs if "-p fb-core-gpu" in c and "--list" not in c]
+
+
+def test_the_asan_leg_refuses_hip(asan: Path, tmp_path: Path) -> None:
+    assert gates.weekly_asan("weekly", _CFG, "hip", "4", tmp_path / "w.log").rc == 2
+
+
+def test_asan_findings_names_each_binary_with_its_summary() -> None:
+    lines = [
+        "     Running unittests src/lib.rs (/t/deps/fb_core_gpu-0123abcd)",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured",
+        "SUMMARY: AddressSanitizer: 392 byte(s) leaked in 3 allocation(s).",
+        "     Running tests/planted_overflow.rs (/t/deps/planted_overflow-01)",
+        "SUMMARY: AddressSanitizer: heap-buffer-overflow ptr.rs:1 in read ",
+    ]
+    assert gates.asan_findings(lines) == [
+        "fb_core_gpu unittests src/lib.rs: 392 byte(s) leaked in 3 allocation(s).",
+        "planted_overflow tests/planted_overflow.rs: heap-buffer-overflow ptr.rs:1"
+        " in read",
+    ]
+
+
+_LEAK_OK = [
+    "     Running tests/planted_leak.rs (/t/deps/planted_leak-01)",
+    "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured",
+    "SUMMARY: AddressSanitizer: 4242 byte(s) leaked in 1 allocation(s).",
+]
+
+
+@pytest.mark.parametrize(
+    ("test", "rc", "lines", "why"),
+    [
+        ("planted_leak", 1, _LEAK_OK, None),
+        ("planted_leak", 0, _LEAK_OK, "reported but the run exited 0"),
+        ("planted_leak", 0, _LEAK_OK[:2], "LSan is off"),
+        # A suppression that swallowed the planted leak.
+        ("planted_leak", 1, _LEAK_OK[:2], "without reporting"),
+        (
+            "planted_leak",
+            1,
+            [_LEAK_OK[0], "test result: FAILED. 0 passed; 1 failed", _LEAK_OK[2]],
+            "its failure is not LSan's",
+        ),
+        (
+            "planted_overflow",
+            1,
+            ["SUMMARY: AddressSanitizer: heap-buffer-overflow x.rs:1 in f"],
+            None,
+        ),
+        ("planted_overflow", 101, ["thread panicked"], "without reporting"),
+    ],
+)
+def test_each_asan_self_check_needs_its_own_report(
+    test: str, rc: int, lines: list[str], why: str | None
+) -> None:
+    got = gates.asan_planted_verdict(test, rc, lines)
+    assert got == why if why is None else why in got
+
+
+def test_every_suppression_names_its_owner_and_why() -> None:
+    entries = gates.lsan_suppressions()
+    for owner, why in entries:
+        # A library (lib<name>.so), or a case of the tree leaking on purpose.
+        library = owner.startswith("lib") and ".so" in owner
+        assert library or "on purpose" in why or "by design" in why, (owner, why)
+    # The planted leak is never suppressed: its self-check would refuse.
+    assert not [o for o, _ in entries if "planted" in o]
+
+
+@pytest.mark.parametrize(
+    ("text", "why"),
+    [
+        ("leak:libcuda.so\n", "no comment saying why"),
+        ("# why\nleak:*\n", "is not leak:lib"),
+        ("# why\nleak:fb_core::*\n", "is not leak:lib"),
+        ("# why\ninterceptor_via_lib:libcuda.so\n", "is not leak:lib"),
+        # A blank line ends a reason: it does not carry to the next entry.
+        ("# why\n\nleak:libcuda.so\n", "no comment saying why"),
+    ],
+)
+def test_a_suppression_without_an_owner_or_a_reason_is_refused(
+    tmp_path: Path, text: str, why: str
+) -> None:
+    path = tmp_path / "lsan.supp"
+    path.write_text(text)
+    with pytest.raises(ValueError, match=why):
+        gates.lsan_suppressions(path)
+
+
+def test_a_library_suppression_with_its_reason_is_read(tmp_path: Path) -> None:
+    path = tmp_path / "lsan.supp"
+    path.write_text("# The driver's init.\n# Never freed.\nleak:libcuda.so.1\n")
+    assert gates.lsan_suppressions(path) == [
+        ("libcuda.so.1", "The driver's init. Never freed.")
+    ]
+
+
+def test_only_its_feature_builds_the_planted_asan_cases() -> None:
+    manifest = tomllib.loads((_ROOT / "recipes" / "sys" / "Cargo.toml").read_text())
+    assert manifest["package"]["name"] == gates.ASAN_PLANTED_CRATE
+    for name in gates.ASAN_PLANTED:
+        (target,) = [t for t in manifest["test"] if t["name"] == name]
+        assert target["required-features"] == [gates.ASAN_PLANTED_FEATURE]
+        assert (_ROOT / "recipes" / "sys" / "tests" / f"{name}.rs").is_file()
+    assert gates.ASAN_PLANTED_FEATURE not in manifest["features"].get("default", [])
+    members = tomllib.loads((_ROOT / "Cargo.toml").read_text())["workspace"]
+    manifests = [_ROOT / m / "Cargo.toml" for m in members["members"]]
+    users = [p for p in manifests if gates.ASAN_PLANTED_FEATURE in p.read_text()]
+    assert users == [_ROOT / "recipes" / "sys" / "Cargo.toml"]
+
+
+def test_the_asan_preset_is_the_cuda_one_with_the_sanitizer_alone() -> None:
+    import json
+
+    presets = json.loads((_ROOT / "CMakePresets.json").read_text())
+    (preset,) = [
+        p for p in presets["configurePresets"] if p["name"] == gates.ASAN_PRESET
+    ]
+    assert preset["inherits"] == "cuda"
+    assert preset["binaryDir"] == "${sourceDir}/build-cuda-asan"
+    # No WWR_* here: CMakeLists.txt mirrors FREE_BREAKFAST_ASAN onto wwr's.
+    assert preset["cacheVariables"] == {"FREE_BREAKFAST_ASAN": "ON"}
+    assert gates.ASAN_BUILD.name == "build-cuda-asan"
+
+
 # --- the week's run and its issue -------------------------------------------
 
 
@@ -490,12 +764,15 @@ def _week(
     leg_result,
     mutants_result=None,
     miri_result=None,
+    asan_result=None,
 ) -> tuple[int, _FakeGh, str]:
     gh = _FakeGh()
     monkeypatch.setattr(ni, "gh_runner", lambda cwd: gh)
     monkeypatch.setattr(gates, "load_nightly_issue", lambda: ni)
     monkeypatch.setattr(gates, "tree_rev", lambda: ("abc1234", ""))
     monkeypatch.setattr(gates, "weekly_memcheck", lambda *a: leg_result)
+    asan_result = asan_result or gates.AsanLeg(0, [7, 0, 0], [], ["a: b -- c"])
+    monkeypatch.setattr(gates, "weekly_asan", lambda *a: asan_result)
     miri_result = miri_result or gates.MiriLeg(0, [9, 0, 1], [], ["a: b -- miri: c"])
     monkeypatch.setattr(gates, "weekly_miri", lambda *a: miri_result)
     # The mutant round is test_mutants.py's; here it is a result.
@@ -536,6 +813,7 @@ def test_a_green_week_with_no_open_issue_files_nothing(
     ]
     assert "test.py weekly PASS" in summary and "unwrapped=1" in summary
     assert "miri=9/0/1  miri-findings=0  miri-unrun=1" in summary
+    assert "asan=7/0/0  asan-findings=0  asan-unrun=1" in summary
     # Survivors are measured, not failed.
     assert "mutants=5/1/0/2" in summary
 
@@ -563,6 +841,18 @@ def test_a_miri_finding_fails_the_week_and_is_named_in_its_issue(
     assert "miri (rc=1)" in gh.bodies[-1] and finding in gh.bodies[-1]
 
 
+def test_an_asan_finding_fails_the_week_and_is_named_in_its_issue(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    leg = gates.WeeklyLeg(0, [3, 0, 0], [], [])
+    finding = "fb_x unittests src/lib.rs: 64 byte(s) leaked in 1 allocation(s)."
+    asan_leg = gates.AsanLeg(101, [4, 0, 0], [finding], [])
+    rc, gh, summary = _week(monkeypatch, tmp_path, leg, asan_result=asan_leg)
+    assert rc == 101
+    assert "test.py weekly FAIL(rc=101)" in summary and "asan-findings=1" in summary
+    assert "asan (rc=101)" in gh.bodies[-1] and finding in gh.bodies[-1]
+
+
 # --- the planted case is the weekly's alone ----------------------------------
 
 
@@ -583,8 +873,8 @@ def test_no_manifest_and_no_gate_but_the_weekly_turns_the_feature_on() -> None:
     users = [p for p in manifests if gates.PLANTED_FEATURE in p.read_text()]
     assert users == [_ROOT / "recipes" / "sys" / "Cargo.toml"]
     source = (_ROOT / "devtools" / "test.py").read_text()
-    # One for each leg's self-check, memcheck's and Miri's.
-    assert source.count('"--features"') == 2
+    # One for each leg's self-check, memcheck's, ASan's and Miri's.
+    assert source.count('"--features"') == 3
 
 
 def test_only_its_feature_builds_the_planted_ub_case() -> None:

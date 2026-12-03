@@ -29,6 +29,16 @@
       }
     },
     {
+      "name": "cuda-asan",
+      "displayName": "CUDA, AddressSanitizer",
+      "description": "The cuda libraries with their host C++ under AddressSanitizer (FREE_BREAKFAST_ASAN), into build-cuda-asan/: the weekly's ASan leg's alone.",
+      "inherits": "cuda",
+      "binaryDir": "${sourceDir}/build-cuda-asan",
+      "cacheVariables": {
+        "FREE_BREAKFAST_ASAN": "ON"
+      }
+    },
+    {
       "name": "hip",
       "displayName": "HIP (ROCm)",
       "description": "The libraries the crates link, for HIP, into build-hip/.",
@@ -43,6 +53,10 @@
     {
       "name": "cuda",
       "configurePreset": "cuda"
+    },
+    {
+      "name": "cuda-asan",
+      "configurePreset": "cuda-asan"
     },
     {
       "name": "hip",

@@ -1,0 +1,25 @@
+# LeakSanitizer suppressions for the weekly's ASan leg (devtools/test.py
+# weekly; docs/testing.md, "Sanitizers"), read through LSAN_OPTIONS. Each
+# entry is one `leak:` line under the comment saying why, and names what
+# owns the allocation: a GPU library that allocates at init and never frees
+# (`leak:lib<name>.so`), or a case of the tree that leaks on purpose, by its
+# function's or test step's path. Nothing else goes here: a leak of the tree's own code is
+# a finding, filed as an issue, never suppressed.
+#
+# On the 3080 (CUDA 13, 2026-12-03, every tier-4 crate) the driver, the
+# runtime, cuBLAS, cuSOLVER and NCCL reported no leak at exit, so no library
+# is named yet.
+
+# fb-core-gpu's budget: a pinned tenant moved into an upload whose Pending
+# is dropped unsynced is leaked with it, by design, so the host cannot
+# reuse bytes the copy may still read; this case drops one to prove it.
+leak:a_tenant_leaked_with_its_pending_keeps_its_record
+
+# fb-core-gpu's budget: as above, the unit case that leaks a tenant on
+# purpose to show its record kept and the whole buffer never reached.
+leak:a_leaked_tenant_keeps_its_record_and_the_whole_is_not_reached
+
+# fb-steps' leak cases: the planted step of a_planted_leak_fails_the_check
+# forgets a device buffer, a pinned buffer and a heap slab on purpose, to
+# show the steps' own leak check fails it.
+leak:leak_device::Leak

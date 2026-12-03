@@ -92,7 +92,15 @@ weekly: what the weekly timer runs (docs/testing.md "Sanitizers"). The
   and then the test binaries of every tier-4 crate but those
   MEMCHECK_LEFT_OUT names, under CARGO_TARGET_<triple>_RUNNER set to
   compute-sanitizer memcheck with --error-exitcode=1, on the card under its
-  lock. Every tier-4 case not wrapped is listed with its reason. Logged to
+  lock. Every tier-4 case not wrapped is listed with its reason. Then the
+  ASan leg: the cuda-asan CMake preset (build-cuda-asan, the libraries'
+  host C++ under -fsanitize=address), then `cargo +$FB_RUST_NIGHTLY test
+  --target <host>` with RUSTFLAGS=-Zsanitizer=address (and +fma) in
+  target/asan-cuda, leak detection on, devtools/lsan.supp the driver's
+  leaks; its self-checks (recipes/sys/tests/planted_overflow.rs and
+  planted_leak.rs, built by the planted-asan feature alone, must each fail
+  with its report) and then every tier-4 crate's test binaries on the card
+  under its lock, each case not run listed with its reason. Logged to
   <report>/weekly-<stamp>-<rev>-<preset>.log; a failed week of origin/main
   opens or comments on "Weekly fails on origin/main", as the nightly's.
   Then, with no card, the Miri leg: its self-check
@@ -843,13 +851,14 @@ def tier4_crates(files: list[str] | None) -> list[str]:
     return sorted(affected_crates(files, meta) - set(link_free_crates()))
 
 
-def device_probe(build: Path) -> tuple[int, str]:
-    """How many devices wwr sees from this environment, and a line saying
-    so, or 0 and why not."""
+def device_probe(build: Path, env: dict[str, str] | None = None) -> tuple[int, str]:
+    """How many devices wwr sees from this environment (`env`, else the
+    caller's), and a line saying so, or 0 and why not."""
     lib_path = build / CAPI_LIB
     try:
         proc = subprocess.run(
             [sys.executable, "-I", "-c", DEVICE_PROBE, str(lib_path)],
+            env=env,
             capture_output=True,
             text=True,
             timeout=120,
@@ -1266,13 +1275,18 @@ def tier4_tests(
     return Tier4Run(proc.returncode, lines, ignored, seen, 0, seconds)
 
 
-def build_library(tag: str, backend: str, jobs: str, log: Path) -> int:
-    """The root CMake project built for `backend` (build-<backend>),
-    configured first where it has no cache; the output to `log`."""
-    build = REPO_ROOT / f"build-{backend}"
-    steps = [["cmake", "--build", "--preset", backend] + (["-j", jobs] if jobs else [])]
+def build_library(
+    tag: str, backend: str, jobs: str, log: Path, preset: str | None = None
+) -> int:
+    """The root CMake project built for `backend` (build-<backend>), or by
+    the CMake preset `preset` into build-<preset> (the ASan leg's
+    cuda-asan), configured first where it has no cache; the output to
+    `log`."""
+    preset = preset or backend
+    build = REPO_ROOT / f"build-{preset}"
+    steps = [["cmake", "--build", "--preset", preset] + (["-j", jobs] if jobs else [])]
     if not (build / "CMakeCache.txt").is_file():
-        steps.insert(0, ["cmake", "--preset", backend])
+        steps.insert(0, ["cmake", "--preset", preset])
     for cmd in steps:
         with log.open("a") as f:
             f.write(f"--- tier 4: {' '.join(cmd)} ---\n")
@@ -2274,11 +2288,16 @@ def planted_verdict(rc: int, lines: list[str]) -> str | None:
 
 
 def cargo_listing(
-    selected: list[str], args: list[str], env: dict[str, str], log: Path
+    selected: list[str],
+    args: list[str],
+    env: dict[str, str],
+    log: Path,
+    test: list[str] | None = None,
 ) -> tuple[int, list[str]]:
     """`cargo test <selected> -- --list <args>`'s lines, unwrapped: a
-    listing runs no case under the tool."""
-    cmd = cargo_cmd("test", *selected, "--", "--list", *args)
+    listing runs no case under the tool. `test` replaces `cargo test
+    --locked` (the ASan leg's nightly command)."""
+    cmd = [*(test or cargo_cmd("test")), *selected, "--", "--list", *args]
     with log.open("a") as f:
         f.write(f"--- weekly listing: {' '.join(cmd)} ---\n")
         proc = subprocess.run(
@@ -2418,6 +2437,295 @@ def weekly_memcheck(
     if rc:
         say(f"{tag}: memcheck FAILED: cargo test exited {rc}", err=True)
     return WeeklyLeg(rc, counts, errors, unwrapped)
+
+
+# The weekly's ASan leg (docs/testing.md, "Sanitizers"): tier 4's test
+# binaries built with -Zsanitizer=address on the pinned nightly toolchain,
+# against the libraries of the cuda-asan preset (their host C++ under
+# -fsanitize=address), run with leak detection on. CUDA, as the weekly.
+ASAN_PRESET = "cuda-asan"
+ASAN_BUILD = REPO_ROOT / f"build-{ASAN_PRESET}"
+# Its own target directory: sanitized artifacts are not the gates'.
+ASAN_TARGET = REPO_ROOT / "target" / "asan-cuda"
+# A RUSTFLAGS in the environment replaces .cargo/config.toml's, so +fma is
+# repeated here, or fb-integrals-host refuses to compile. Cargo applies it
+# to the --target artifacts alone, never to build scripts or proc macros.
+ASAN_RUSTFLAGS = "-Zsanitizer=address -C target-feature=+fma"
+# protect_shadow_gap=0: the CUDA driver's address reservation collides with
+# ASan's shadow gap, and the first runtime call fails without it (the C++
+# tree's lesson). Leak detection is on by default on x86-64 Linux; said
+# here, so the run's environment shows it.
+ASAN_OPTIONS = "protect_shadow_gap=0:detect_leaks=1"
+# The leaks LSan does not report, one `leak:<owner>` line each under a
+# comment saying why: a GPU library that allocates at init and never frees,
+# or a case of the tree that leaks on purpose, by its function's or test
+# step's path.
+LSAN_SUPPRESSIONS = REPO_ROOT / "devtools" / "lsan.supp"
+LSAN_ENTRY = re.compile(r"leak:(lib[\w.+-]*\.so[\w.]*|[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)")
+# The leg's self-checks: one host heap overflow and one leak, each its own
+# test binary (a leak is reported at a process's exit), in cases only their
+# feature builds, which no gate passes (recipes/sys/tests/planted_*.rs).
+# Each must fail the run with its report, or the leg is refused.
+ASAN_PLANTED_CRATE = "fb-recipes-sys"
+ASAN_PLANTED_FEATURE = "planted-asan"
+ASAN_PLANTED: dict[str, str] = {
+    "planted_overflow": "heap-buffer-overflow",
+    "planted_leak": "4242 byte(s) leaked in 1 allocation(s)",
+}
+# What ASan and LSan end every report with.
+ASAN_SUMMARY = re.compile(r"^SUMMARY: AddressSanitizer: (.*?)\s*$")
+# The tier-4 crates the leg leaves out whole, and the cases it leaves out of
+# the rest as libtest filters, each with why. Every case left out is
+# listed, with its reason, by each run.
+ASAN_LEFT_OUT: dict[str, str] = {}
+ASAN_SKIPS: dict[str, str] = {}
+
+
+class AsanLeg(NamedTuple):
+    """What the ASan leg brings back for the summary line."""
+
+    rc: int
+    # [passed, failed, ignored] of the sanitized run.
+    counts: list[int]
+    # One `<binary>: <ASan's SUMMARY>` per report.
+    findings: list[str]
+    # Every tier-4 case the leg did not run, as `<binary>: <case> -- why`.
+    unrun: list[str]
+
+
+def asan_env(build: Path = ASAN_BUILD) -> dict[str, str]:
+    """The leg's environment: the gates' fast set, its own target
+    directory, the sanitized libraries, the flags, and the options ASan
+    and LSan read at start, a symbolizer among them where one is found."""
+    env = dict(
+        fast_env(),
+        CARGO_TARGET_DIR=str(ASAN_TARGET),
+        FB_RUST_BUILD_DIR=str(build),
+        RUSTFLAGS=ASAN_RUSTFLAGS,
+        ASAN_OPTIONS=ASAN_OPTIONS,
+        LSAN_OPTIONS=f"suppressions={LSAN_SUPPRESSIONS}:print_suppressions=1",
+    )
+    for name in ("llvm-symbolizer", *(f"llvm-symbolizer-{v}" for v in (24, 23, 22))):
+        if found := shutil.which(name):
+            env["ASAN_SYMBOLIZER_PATH"] = found
+            break
+    return env
+
+
+def asan_device_probe(build: Path = ASAN_BUILD) -> tuple[int, str]:
+    """device_probe over the sanitized library: Python is not instrumented,
+    so clang's ASan runtime is preloaded for the library's __asan_*
+    symbols, leak detection off (the interpreter's own exit is no finding)."""
+    runtime = subprocess.run(
+        ["clang++", "-print-file-name=libclang_rt.asan-x86_64.so"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    if not Path(runtime).is_absolute():
+        return 0, "no device visible: clang's ASan runtime not found to probe with"
+    env = dict(
+        os.environ,
+        LD_PRELOAD=runtime,
+        ASAN_OPTIONS="protect_shadow_gap=0:detect_leaks=0",
+    )
+    return device_probe(build, env)
+
+
+def lsan_suppressions(path: Path = LSAN_SUPPRESSIONS) -> list[tuple[str, str]]:
+    """The suppressions file's entries, each `(owner, reason)`: a
+    `leak:lib<name>.so` line (a library) or a `leak:<path>` line (the
+    function or test step of a case that leaks on purpose) under the
+    comment lines that say why. Raises ValueError on an entry with no
+    reason, a pattern that names neither, or any other kind of line."""
+    entries = []
+    reason: list[str] = []
+    for n, line in enumerate(path.read_text().splitlines(), 1):
+        if line.startswith("#"):
+            reason.append(line.lstrip("# ").strip())
+            continue
+        if not line.strip():
+            reason = []
+            continue
+        m = re.fullmatch(LSAN_ENTRY, line.strip())
+        if not m:
+            raise ValueError(
+                f"{path}:{n}: {line!r} is not leak:lib<name>.so or leak:<path>"
+            )
+        why = " ".join(r for r in reason if r)
+        if not why:
+            raise ValueError(f"{path}:{n}: {line!r} has no comment saying why")
+        entries.append((m.group(1), why))
+        reason = []
+    return entries
+
+
+def asan_findings(lines: list[str]) -> list[str]:
+    """One `<binary>: <summary>` for each report ASan or LSan ended a test
+    binary with, the binary named as cargo_counts names it."""
+    found = []
+    name = "?"
+    for line in lines:
+        if m := CARGO_RUNNING.match(line):
+            name = cargo_binary(m)
+        elif m := ASAN_SUMMARY.match(line.strip()):
+            found.append(f"{name}: {m.group(1)}")
+    return found
+
+
+def asan_planted_verdict(test: str, rc: int, lines: list[str]) -> str | None:
+    """None when the planted case `test` failed as its self-check needs:
+    its report (ASAN_PLANTED) in the output and the run exited non-zero.
+    The leak's case must also pass by itself, so that only LSan fails it.
+    Else why the leg cannot be trusted."""
+    want = ASAN_PLANTED[test]
+    reported = any(want in f for f in asan_findings(lines))
+    if rc == 0:
+        if reported:
+            return f"{test}: reported but the run exited 0"
+        return f"{test}: passed: the build is not instrumented or LSan is off"
+    if not reported:
+        return f"{test}: failed (exit {rc}) without reporting {want!r}"
+    if test == "planted_leak" and not any(
+        (m := CARGO_RESULT.match(line)) and m.group(1) == "1" for line in lines
+    ):
+        return f"{test}: the case itself failed: its failure is not LSan's"
+    return None
+
+
+def asan_cmd(nightly: str, triple: str, *args: str) -> list[str]:
+    """`cargo +<nightly> test --locked --target <triple> <args>`: the
+    explicit target keeps the sanitizer off build scripts and proc macros."""
+    return ["cargo", f"+{nightly}", "test", "--locked", "--target", triple, *args]
+
+
+def weekly_asan(
+    tag: str, cfg: dict[str, str], preset: str, jobs: str, log: Path
+) -> AsanLeg:
+    """The ASan leg: every crate tier 4 tests but those ASAN_LEFT_OUT
+    names, its test binaries -- the libraries', binaries' and tests/
+    targets', not the doc-tests -- built on the pinned nightly toolchain
+    with -Zsanitizer=address against the cuda-asan libraries, in
+    ASAN_TARGET, and run with leak detection on, on the CUDA card under its
+    lock, device cases included, one test thread, the slow cases returning
+    at once (FREE_BREAKFAST_FAST_TESTS). First the self-checks: each
+    planted case (ASAN_PLANTED) must fail the run with its report, or the
+    leg is refused. Every tier-4 case not run is listed with its reason."""
+    fail = AsanLeg(1, [0, 0, 0], [], [])
+    if backend_of_preset(preset, cfg) != "cuda":
+        say(f"{tag}: the ASan leg is CUDA only; preset {preset} is not", err=True)
+        return fail._replace(rc=2)
+    nightly = rust_nightly()
+    if not nightly:
+        say(f"{tag}: asan: no pinned nightly toolchain", err=True)
+        return fail._replace(rc=2)
+    if why := toolchain_unavailable():
+        say(f"{tag}: {why}", err=True)
+        return fail._replace(rc=2)
+    try:
+        suppressed = lsan_suppressions()
+        every = tier4_crates(None)
+    except (CargoError, ValueError, KeyError, OSError) as e:
+        say(f"{tag}: asan: {e}", err=True)
+        return fail
+    crates = [c for c in every if c not in ASAN_LEFT_OUT]
+    left_out = [c for c in every if c in ASAN_LEFT_OUT]
+    say(f"{tag}: asan over {len(crates)} crate(s): {' '.join(crates)}", log=log)
+    say(
+        f"{tag}: asan on {nightly}, RUSTFLAGS={ASAN_RUSTFLAGS},"
+        f" ASAN_OPTIONS={ASAN_OPTIONS}, {len(suppressed)} suppression(s)"
+        f" ({', '.join(lib for lib, _ in suppressed) or 'none'})",
+        log=log,
+    )
+    if rc := build_library(tag, "cuda", jobs, log, ASAN_PRESET):
+        return fail._replace(rc=rc)
+    env = asan_env()
+    triple = host_triple()
+    jflag = ["-j", jobs] if jobs else []
+    selected = [a for c in crates for a in ("-p", c)]
+    targets = ["--lib", "--bins", "--tests"]
+    planted = {
+        test: asan_cmd(
+            nightly,
+            triple,
+            *jflag,
+            *("-p", ASAN_PLANTED_CRATE, "--features", ASAN_PLANTED_FEATURE),
+            *("--test", test),
+        )
+        for test in ASAN_PLANTED
+    }
+    cmd = asan_cmd(nightly, triple, *jflag, "--no-fail-fast", *selected, *targets)
+    cmd += ["--", "--test-threads=1", "--include-ignored"]
+    for pattern in [TIER5_PREFIX, *ASAN_SKIPS]:
+        cmd += ["--skip", pattern]
+    # Built before the card is taken: the build needs no device.
+    for build_cmd in (
+        [*c, "--no-run"] for c in [*planted.values(), cmd[: cmd.index("--")]]
+    ):
+        if rc := run_logged(build_cmd, env, log):
+            say(f"{tag}: asan: FAILED to build: {' '.join(build_cmd)}", err=True)
+            return fail._replace(rc=rc)
+    with Card("cuda", cfg):
+        count, seen = asan_device_probe()
+        say(f"{tag}:   {seen}", log=log)
+        if not count:
+            say(f"{tag}: asan: no device, so nothing to check", err=True)
+            return fail
+        for test, planted_cmd in planted.items():
+            rc, lines = run_captured(planted_cmd, env, log)
+            if why := asan_planted_verdict(test, rc, lines):
+                say(f"{tag}: asan self-check FAILED: {why}", err=True, log=log)
+                return fail
+        say(f"{tag}:   self-check: the planted overflow and leak failed, as they must")
+        start = time.monotonic()
+        rc, lines = run_captured(cmd, env, log)
+    rows, counts = cargo_counts(lines)
+    for row in rows:
+        say(f"{tag}:   {row}", log=log)
+    say(f"{tag}:   {slow_line(True)}", log=log)
+    findings = asan_findings(lines)
+    unrun = cargo_skips(lines)
+    # Listed by the leg's own build: a listing runs no case.
+    listings = [
+        ([*selected, "--doc"], [], "doc-test: not built by the ASan leg"),
+        (
+            [*selected, *targets],
+            ["--include-ignored", TIER5_PREFIX],
+            f"{TIER5_REASON}, and the weekly sees one",
+        ),
+        *(
+            ([*selected, *targets], ["--include-ignored", p], why)
+            for p, why in ASAN_SKIPS.items()
+        ),
+        *(
+            (["-p", c, *targets], ["--include-ignored"], ASAN_LEFT_OUT[c])
+            for c in left_out
+        ),
+    ]
+    listing_cmd = asan_cmd(nightly, triple, *jflag)
+    for sel, args, why in listings:
+        lrc, listed = cargo_listing(sel, args, env, log, listing_cmd)
+        if lrc != 0:
+            say(f"{tag}: asan: FAILED to list the cases it did not run", err=True)
+            return AsanLeg(lrc, counts, findings, unrun)
+        unrun += cargo_listed(listed, why)
+    say(
+        f"{tag}:   asan: {counts[0]} passed, {counts[1]} failed,"
+        f" {counts[2]} ignored, {len(findings)} finding(s)"
+        f" ({time.monotonic() - start:.0f}s)",
+        log=log,
+    )
+    for f in findings:
+        say(f"{tag}:   {f}", log=log)
+    if unrun:
+        say(f"{tag}: asan did not run {len(unrun)} case(s):", log=log)
+        for u in unrun:
+            say(f"{tag}:   not run {u}", log=log)
+    else:
+        say(f"{tag}: asan did not run: none", log=log)
+    if rc:
+        say(f"{tag}: asan FAILED: cargo test exited {rc}", err=True)
+    return AsanLeg(rc, counts, findings, unrun)
 
 
 # The weekly's Miri leg (docs/testing.md, "Sanitizers"): tier 3's test
@@ -2767,6 +3075,7 @@ def weekly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
     preset = args.preset or "default"
     skips = ", ".join([*MEMCHECK_LEFT_OUT, *MEMCHECK_SKIPS]) or "nothing else"
     miri_skips = ", ".join(MIRI_LEFT_OUT) or "no crate"
+    asan_skips = ", ".join([*ASAN_LEFT_OUT, *ASAN_SKIPS]) or "nothing else"
     return [
         f"{args.rev} checked out clean in {cfg['WEEKLY_WORKTREE']}, then its"
         " own test.py",
@@ -2776,25 +3085,32 @@ def weekly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         f" {PLANTED_TEST}, which must fail), then every tier-4 crate's test"
         " binaries under compute-sanitizer " + " ".join(MEMCHECK_FLAGS),
         f"   left out: doc-tests, {TIER5_PREFIX}*, {skips}; each listed",
-        f"2. miri: cargo +{rust_nightly()} miri test, no card, MIRIFLAGS="
+        f"2. asan: the {ASAN_PRESET} CMake project, then cargo +{rust_nightly()}"
+        f" test --target <host> with RUSTFLAGS={ASAN_RUSTFLAGS},"
+        f" ASAN_OPTIONS={ASAN_OPTIONS}, LSan suppressions"
+        f" {LSAN_SUPPRESSIONS.relative_to(REPO_ROOT)}; under the card lock the"
+        f" self-checks ({ASAN_PLANTED_CRATE} --features {ASAN_PLANTED_FEATURE}"
+        f" --test {' / '.join(ASAN_PLANTED)}, which must fail), then every"
+        " tier-4 crate's test binaries",
+        f"   left out: doc-tests, {TIER5_PREFIX}*, {asan_skips}; each listed",
+        f"3. miri: cargo +{rust_nightly()} miri test, no card, MIRIFLAGS="
         f"{MIRI_FLAGS} PROPTEST_CASES={MIRI_PROPTEST_CASES}: the self-check"
         f" ({MIRI_PLANTED_CRATE} --features {MIRI_PLANTED_FEATURE} --test"
         f" {MIRI_PLANTED_TEST}, which must fail), then every link-free"
         " crate's test binaries",
         f"   left out: doc-tests, cfg_attr(miri, ignore) cases, {miri_skips};"
         " each listed",
-        "3. mutants: cargo mutants "
+        "4. mutants: cargo mutants "
         + " ".join(load_mutants().ROUND_ARGS)
         + " over every link-free crate, no card; each crate's kill matrix"
         " appended to metrics (mutants/YYYY-MM.jsonl)",
-        "4. the week's issue",
+        "5. the week's issue",
     ]
 
 
 def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
-    """The inner half, in the weekly checkout: the memcheck leg, the Miri
-    leg, the mutant round, then the issue. The later leg (ASan) plugs in
-    beside memcheck."""
+    """The inner half, in the weekly checkout: the memcheck leg, the ASan
+    leg, the Miri leg, the mutant round, then the issue."""
     tag = "weekly"
     preset = args.preset or "default"
     jobs = args.jobs or cfg["BUILD_JOBS"]
@@ -2811,6 +3127,10 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     say(f"{tag}: {REPO_ROOT} @ {rev}  preset={preset} -> {log}")
     leg = weekly_memcheck(tag, cfg, preset, jobs, log)
     failed = [f"memcheck (rc={leg.rc})"] if leg.rc else []
+    # The card in turn: each leg takes it and gives it back.
+    asan = weekly_asan(tag, cfg, preset, jobs, log)
+    if asan.rc:
+        failed.append(f"asan (rc={asan.rc})")
     # The card is free again: Miri and the round need none.
     miri = weekly_miri(tag, jobs, log)
     if miri.rc:
@@ -2818,13 +3138,15 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     mut = weekly_mutants(tag, cfg, log)
     if mut.rc:
         failed.append(f"mutants (rc={mut.rc})")
-    rc = leg.rc or miri.rc or mut.rc
+    rc = leg.rc or asan.rc or miri.rc or mut.rc
     verdict = "PASS" if rc == 0 else f"FAIL(rc={rc})"
     summary = (
         f"test.py weekly {verdict}  rev={rev}  preset={preset}  mode=weekly"
         f"  stamp={stamp}{run_fields(args)}"
         f"  memcheck={'/'.join(map(str, leg.counts))}"
         f"  memcheck-errors={len(leg.errors)}  unwrapped={len(leg.unwrapped)}"
+        f"  asan={'/'.join(map(str, asan.counts))}"
+        f"  asan-findings={len(asan.findings)}  asan-unrun={len(asan.unrun)}"
         f"  miri={'/'.join(map(str, miri.counts))}"
         f"  miri-findings={len(miri.findings)}  miri-unrun={len(miri.unrun)}"
         f"  mutants={'/'.join(map(str, mut.counts))}"
@@ -2845,7 +3167,13 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         text = log.read_text(errors="replace") if log.is_file() else ""
         cases = [
             {"name": e, "binary": "memcheck", "status": "fail"} for e in leg.errors
-        ] + [{"name": f, "binary": "miri", "status": "fail"} for f in miri.findings]
+        ]
+        cases += [
+            {"name": f, "binary": "asan", "status": "fail"} for f in asan.findings
+        ]
+        cases += [
+            {"name": f, "binary": "miri", "status": "fail"} for f in miri.findings
+        ]
         return gate_body(tag, ni.failure_body(week, failed, cases, ni.excerpt(text)))
 
     field = file_issue(args.issue_title, rc == 0, week, body, log, tag)
@@ -3391,8 +3719,8 @@ def parse(argv: list[str]) -> argparse.Namespace:
     nightly = gates.add_parser("nightly", help="what the timer runs")
     weekly = gates.add_parser(
         "weekly",
-        help="what the weekly timer runs: memcheck over tier 4, Miri and the"
-        " mutant round over tier 3",
+        help="what the weekly timer runs: memcheck and ASan over tier 4, Miri and"
+        " the mutant round over tier 3",
     )
     coverage = gates.add_parser(
         "coverage", help="line coverage over tiers 1 to 4, per crate"

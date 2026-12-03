@@ -363,14 +363,14 @@ buffer reached beside its tenant.
 |---|---|---|
 | **PR** (`test.py push`, `test.py pr`) | 1, 2, 3 in full; 4 for the affected crates | `cargo test` of every link-free crate in debug, so every contract is on, and `cargo doc`. Then, over the affected crates that link a library, `cargo clippy --all-targets -D warnings`, `cargo doc --no-deps` with `RUSTDOCFLAGS=-D warnings`, and every test, on the gate's card ("Selecting GPU tiers in cargo", below). |
 | **Nightly** | 4 in full; coverage; performance | Every GPU case. Line coverage merged over tiers 1 to 4 ("Coverage", below). A release build, so the timings it records are real ("Performance", below). |
-| **Weekly** | sanitizers, fuzz, mutants, 5 | compute-sanitizer `memcheck` over tier 4, all but `fb-steps` ("Sanitizers", below). Miri over tier 3, the crates that fit its budget ("Sanitizers", below). ASan over tier 3. The fuzzers and property tests with their large case counts. `cargo-mutants` over tier 3. Tier 5 on a multi-GPU VM. |
+| **Weekly** | sanitizers, fuzz, mutants, 5 | compute-sanitizer `memcheck` over tier 4, all but `fb-steps` ("Sanitizers", below). Miri over tier 3, the crates that fit its budget ("Sanitizers", below). ASan and LSan over tier 4 on the pinned nightly toolchain ("Sanitizers", below). The fuzzers and property tests with their large case counts. `cargo-mutants` over tier 3. Tier 5 on a multi-GPU VM. |
 
 The PR row is what the gates run today. The nightly runs the PR row with
 every crate's tier 4 and the slow cases ("Slow cases", below), in debug on
 the nightly's card (#1459; "The nightly", below); its release
 build and timings are the finished shape. Of the weekly row,
-`devtools/test.py weekly` (#2291) runs the memcheck leg today ("Sanitizers",
-below) and the mutant round over tier 3 (#2298; "The mutant round",
+`devtools/test.py weekly` (#2291) runs the memcheck, ASan (#2296) and Miri
+legs today ("Sanitizers", below) and the mutant round over tier 3 (#2298; "The mutant round",
 below); the rest of the row is the finished shape. Rules that go with the
 table:
 
@@ -1557,8 +1557,8 @@ tested at the cheapest tier that can see each of its promises:
 
 The C++ tree had both sanitizers in `cpp-final:docker/compose.yaml` and
 neither on a schedule. Here they are weekly ("What runs when", above):
-`devtools/test.py weekly` (#2291) runs the memcheck leg and the Miri leg
-(#2297) today, and ASan is a leg still to plug into it.
+`devtools/test.py weekly` (#2291) runs the memcheck leg, the ASan leg
+(#2296) and the Miri leg (#2297).
 
 - **compute-sanitizer is a launcher**, so it wraps a cargo test binary as it
   wraps a ctest one. `CARGO_TARGET_<triple>_RUNNER` is the counterpart of
@@ -1569,16 +1569,25 @@ neither on a schedule. Here they are weekly ("What runs when", above):
   sees only shared-memory races and is far slower, so it and `initcheck` and
   `synccheck` run on demand over a named case. HIP has no counterpart; the
   cross-backend compile check stays its cover, as today.
-- **ASan on Rust is not yet stable.** `-Zsanitizer=address` is nightly only,
-  so the weekly leg builds on the image's pinned nightly toolchain;
-  a Tier 2 target that lets a stable compiler use it has merged, and the
-  [stabilization](https://github.com/rust-lang/rust/pull/123617) is open.
-  Its reach also shrinks by design: the C++ launch wrappers never allocate
-  ([`gpu_layer.md`](gpu_layer.md)), so host-side memory errors can
-  only be in their argument handling, and device-side errors are
-  compute-sanitizer's. `ASAN_OPTIONS=protect_shadow_gap=0` carries over,
-  because the shadow gap's collision with the driver's address reservation
-  is the driver's, not the language's.
+- **ASan runs on the pinned nightly toolchain, until `-Zsanitizer`
+  stabilizes** (#2296, deciding what was the open question "ASan on
+  stable"). `-Zsanitizer=address` is nightly only; the weekly already
+  carries the image's pinned nightly for Miri (`FB_RUST_NIGHTLY`, else
+  `docker/Dockerfile.base`'s `ARG RUST_NIGHTLY`), so the leg costs no
+  second toolchain, and a pin moves only when the Dockerfile does. The
+  Tier 2 target that lets a stable compiler use it is a second target
+  triple to install and select for one leg, and is not taken; when the
+  [stabilization](https://github.com/rust-lang/rust/pull/123617) lands,
+  the leg moves to stable by dropping the `+nightly`. The nightly's LLVM
+  is clang's (23), so the Rust runtime and the C ABI's
+  `-fsanitize=address` objects agree. Its reach shrinks by design: the C++
+  launch wrappers never allocate ([`gpu_layer.md`](gpu_layer.md)), so
+  host-side memory errors can only be in their argument handling, and
+  device-side errors are compute-sanitizer's. LSan, on by default with
+  ASan on x86-64 Linux, is the host half of the leak question.
+  `ASAN_OPTIONS=protect_shadow_gap=0` carries over, because the shadow
+  gap's collision with the driver's address reservation is the driver's,
+  not the language's.
 - **Miri is the sanitizer for unsafe Rust.** It runs tier-3 tests under an
   interpreter that catches undefined behaviour in `unsafe` code. It cannot
   cross FFI, so every wwr call is out of its reach, and that is the right
@@ -1618,7 +1627,43 @@ the card lock is the gates', so the two runs take the card in turn.
 4. **Every tier-4 case it did not wrap is listed**, with why: doc-tests
    (rustdoc runs them without cargo's runner), `tier5_` cases (one card),
    and `fb-steps`' cases.
-5. **The Miri leg**, with the card free again: `cargo
+5. **The ASan leg**, the card taken again in turn. The CMake project is
+   built by the `cuda-asan` preset into `build-cuda-asan`, its own
+   directory: `FREE_BREAKFAST_ASAN=ON`, which `CMakeLists.txt` mirrors
+   onto wwr's `WWR_ENABLE_ASAN` (set there and nowhere else, as the
+   backend is), puts the C ABI libraries' C++ and the kernel libraries'
+   C++ under `-fsanitize=address`; under CUDA the kernel libraries' `.cu`
+   are nvcc's and stay uninstrumented, and Release is kept so the kernel
+   object cache serves them. The test binaries of every tier-4 crate
+   (libraries', binaries' and `tests/` targets') are built by `cargo
+   +$FB_RUST_NIGHTLY test --target <host>` in `target/asan-cuda` with
+   `RUSTFLAGS=-Zsanitizer=address -C target-feature=+fma` (a `RUSTFLAGS`
+   replaces `.cargo/config.toml`'s, and `fb-integrals-host` refuses to
+   compile without FMA; the explicit target keeps the sanitizer off build
+   scripts and proc macros) and `FB_RUST_BUILD_DIR=build-cuda-asan`, then
+   run on the card under its lock, device cases included, one test
+   thread, `--no-fail-fast`, `FREE_BREAKFAST_FAST_TESTS` set, with
+   `ASAN_OPTIONS=protect_shadow_gap=0:detect_leaks=1` and LSan reading
+   `devtools/lsan.supp`. First its two self-checks, `fb-recipes-sys`'s
+   `tests/planted_overflow.rs` (a read one byte past an eight-byte
+   vector) and `tests/planted_leak.rs` (4,242 bytes forgotten), built only
+   by the `planted-asan` feature, which no gate passes, each its own
+   process: the leg is refused unless ASan reports the heap-buffer-overflow
+   and LSan the 4,242 bytes, each run exiting non-zero, and the leak's case
+   itself passing. Each `SUMMARY: AddressSanitizer:` line names its binary
+   and fails the leg; every case it did not run (doc-tests, `tier5_`
+   cases) is listed with its reason. The suppressions file holds one
+   `leak:` line per owner under a comment saying why: a GPU library that
+   allocates at init and never frees, by its `lib<name>.so`, or a case of
+   the tree that leaks on purpose, by its function's or test step's path.
+   On the 3080 the driver, the runtime, cuBLAS, cuSOLVER and NCCL leaked
+   nothing LSan reports over every tier-4 crate, so the file names no
+   library; its three entries are `fb-core-gpu`'s two budget cases that
+   drop a `Pending` unsynced, which leaks its tenant by design, and
+   `fb-steps`' planted leak step (`leak_device.rs`), which forgets a
+   buffer of each kind to fail the steps' own leak check. A leak in the
+   tree's own code is a finding, never a suppression.
+6. **The Miri leg**, with the card free again: `cargo
    +$FB_RUST_NIGHTLY miri test` (the toolchain the image names, else
    `docker/Dockerfile.base`'s `ARG RUST_NIGHTLY`) over the libraries',
    binaries' and `tests/` targets' test binaries of every link-free crate
@@ -1640,25 +1685,27 @@ the card lock is the gates', so the two runs take the card in turn.
    its own binary as a child, which Miri cannot spawn, or one that
    installs the logger, below), the doc-tests, and each case of a crate
    left out.
-6. **The mutant round**, with the card free again: `cargo mutants` over
+7. **The mutant round**, with the card free again: `cargo mutants` over
    every link-free crate, each crate's kill matrix a `metrics` record
    ("The mutant round", under "Redundancy" below). A surviving mutant is
    measured, not failed; the leg fails when a crate's unmutated tree
    fails or a matrix cannot be recorded.
-7. **The week's issue**, as the nightly's ("Failures open an issue",
+8. **The week's issue**, as the nightly's ("Failures open an issue",
    above), labelled `nightly` and titled `Weekly fails on origin/main`: a
    failure opens or comments on it, the next green week closes it. Each
-   binary with memcheck errors, and each Miri finding, is a failing case
-   in its body.
+   binary with memcheck errors, each ASan or LSan report, and each Miri
+   finding, is a failing case in its body.
 
-It is CUDA only (`--preset default`, the 3080): HIP has no memcheck. It
+It is CUDA only (`--preset default`, the 3080): HIP has no memcheck, and
+the ASan leg follows the week's card. It
 logs to `<primary>/.slow-tier-reports/weekly-<stamp>-<rev>-default.log` and
 appends `test.py weekly PASS  rev=…  preset=default  mode=weekly  stamp=…
-memcheck=P/F/I  memcheck-errors=N  unwrapped=N  miri=P/F/I  miri-findings=N
+memcheck=P/F/I  memcheck-errors=N  unwrapped=N  asan=P/F/I  asan-findings=N
+asan-unrun=N  miri=P/F/I  miri-findings=N
 miri-unrun=N  mutants=C/M/T/U  metrics=…`
 to `summary.log`, `mutants=` the round's caught, missed, timed-out and
 unviable mutants over every crate and `metrics=` its last record's commit.
-Memcheck writes no `metrics` record: a time under memcheck is no timing. `--dry-run` prints
+Memcheck and ASan write no `metrics` record: a time under either is no timing. `--dry-run` prints
 the plan. Installing the timer is the nightly's recipe ("Installing the
 timer (host only)", above) with `weekly` for `nightly`; the service file
 has the commands.
@@ -1679,6 +1726,16 @@ cases launch at smaller sizes (the binding crates, `fb-core-gpu`'s BLAS
 and solver calls with their workspace queries, `fb-integrals`'
 managers), so it is the family whose loss costs least. Timing `fb-steps`
 under memcheck, to bring it or its cheap families back, is a follow-up.
+
+**ASan takes all of tier 4.** ASan instruments the host code at compile
+time and costs about twice a plain run; it does not instrument kernels, so
+it pays nothing per kernel family as memcheck does. On the 3080
+(2026-12-03) the leg ran every tier-4 crate, `fb-steps` included, in
+about 300 s (402 cases, the slow ones returning at once; 290 s and 301 s
+in two runs), after its two self-checks; `fb-core-gpu`'s 98 cases took
+17 s. So `ASAN_LEFT_OUT` and
+`ASAN_SKIPS` are empty, and the leg leaves out only the doc-tests and the
+`tier5_` cases.
 
 **What Miri reaches.** Timed on this box (2026-12-03, one crate a
 process, with the leg's flags): `fb-core` runs whole in 10 s, `fb-basis`
@@ -1719,8 +1776,7 @@ reaches none yet:
   tier. Nothing server-side builds the CMake project or runs a device
   test: getting the toolchain image and a card onto a runner is its own
   project.
-- **A HIP nightly**, and the weekly's later leg, ASan ("Sanitizers",
-  above).
+- **A HIP nightly.**
 ## Open questions
 
 - **Tier 5 on this box.** The two cards here run different backends, so no
@@ -1731,8 +1787,6 @@ reaches none yet:
   catches a stale one (a `kernels/` no rule covers or no `-sys` crate wraps,
   a rule naming a file or crate that is gone); who regenerates them when a
   module is added?
-- **ASan on stable.** Adopt the Tier 2 target now, or wait for the
-  stabilization and run ASan on nightly Rust until then?
 - **The mutant bar.** What kill rate does a crate need, and is a surviving
   mutant a test to add or code to delete? Proposed from the first round
   ("The mutant round", above; six crates, 1,622 viable mutants, 0.846
