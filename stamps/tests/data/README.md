@@ -1,6 +1,6 @@
 # The reference data
 
-Golden reference data `tests/sad.rs` and `tests/accd.rs` read, never
+Golden reference data `tests/sad.rs`, `tests/accd.rs` and `src/accd/tests.rs` read, never
 hand-edited: each file names the tool that wrote it. `atomic_scf.json` is a
 copy of the C++ tree's `cpp-final:test/sad/data/atomic_scf.json`, byte for
 byte, and names the source it came from.
@@ -45,6 +45,31 @@ Regenerate, from the repo root, with:
 
 ```sh
 uv run --group tools python -m tools.emit.accd_reference
+```
+
+## `accd_contraction.json`
+
+`tools/atomic_cd`'s SVD-contracted acCD shells for C, Fe and Zn in cc-pVTZ,
+aug-cc-pVTZ and def2-TZVP at the `*-acCD-6-6` settings (`--threshold` 1e-6,
+`--contract-threshold` 1e-6, `--max-l` 6, unscreened), over this tree's
+`data/basis/` documents, with one change to `contract.py`: each l's metric is
+scaled to unit diagonal before its `eigh`. Unscaled, near-duplicate pivots
+leave the committed sets' coefficients good to about 1e-3 in the Coulomb
+norm, too coarse to test against. Written by
+`tools/emit/accd_contraction_reference.py`, which writes the same bytes on a
+rerun; `fb_stamps::accd`'s contraction is tested against it.
+
+| Key | Meaning |
+|---|---|
+| `provenance` | PySCF and numpy versions, the command that wrote it |
+| `threshold`, `contraction_threshold`, `max_l` | the settings every case ran at |
+| `cases` | One per (basis, element): `basis`, `element` and `by_l` |
+| `by_l` | Per kept l: `l`, `exponents` (the pivots, tightest first) and `coefficients`, one list per contracted function over normalized primitives, largest singular value first, each signed so its largest-magnitude entry is positive; all as Python `repr` strings |
+
+Regenerate, from the repo root, with:
+
+```sh
+OMP_NUM_THREADS=6 uv run --group tools python -m tools.emit.accd_contraction_reference
 ```
 
 ## `one_center_integrals.json`
