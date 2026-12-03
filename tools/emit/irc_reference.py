@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Write the references the `[irc]` tests read (#1269).
 
-Two files under cpp-final:test/gtest/data/irc/, both over this tree's own data/basis
-(and data/aux_basis) files handed to PySCF as explicit shells:
+Two files under `--out`'s irc/ (cpp-final:test/gtest/data/irc/ in the C++
+tree), both over this tree's own data/basis (and data/aux_basis) files handed
+to PySCF as explicit shells:
 
 **hcn_rhf.json: an independent IRC.** HCN <-> HNC at RHF/STO-3G, exact
 (integral-direct) ERIs. The transition state is found by Newton's method on
@@ -61,7 +62,7 @@ does not; nothing in the AO basis is written here, and energies, gradients,
 Hessians and geometries are invariant to the AO scaling.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/irc_reference.py
+        tools/emit/irc_reference.py --out DIR
 
 writes both files. Re-run it to regenerate; they are never hand-edited. BLAS
 and OpenMP run at one thread; nothing run-dependent (date, host) is written.
@@ -75,6 +76,7 @@ import os
 for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[variable] = "1"
 
+import argparse  # noqa: E402
 import json  # noqa: E402
 import pathlib  # noqa: E402
 
@@ -90,7 +92,7 @@ from scf_reference import pyscf_basis  # noqa: E402
 from scipy import optimize  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT_DIR = ROOT / "test" / "gtest" / "data" / "irc"
+OUT_DIR = pathlib.Path("irc")
 
 COMMAND = (
     "UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools tools/emit/irc_reference.py"
@@ -518,6 +520,17 @@ def nh3() -> dict:
 
 
 def main() -> None:
+    global OUT_DIR
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    args = parser.parse_args()
+    OUT_DIR = args.out / OUT_DIR
     lib.num_threads(1)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     for name, make in (("hcn_rhf.json", hcn), ("nh3_casscf.json", nh3)):

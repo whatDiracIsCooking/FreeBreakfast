@@ -28,13 +28,14 @@ mmd.hermite.e_block forms them, and its unsigned table. Per class
 e_table(..., sign=True), is the unsigned one with exactly those negated, which
 this asserts of every record before writing.
 
-    uv run --group tools tools/emit/e_table_golden.py
+    uv run --group tools tools/emit/e_table_golden.py --out DIR --source SRC
 
 (in the devcontainer, with UV_PROJECT_ENVIRONMENT=$PWD/.venv).
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import subprocess
 import sys
@@ -49,8 +50,8 @@ from felizjueves.ao.shell import Shell, cartesians  # noqa: E402
 from felizjueves.eri.k_exchange.launch_kblock import e_table  # noqa: E402
 from felizjueves.mmd.hermite import hermite_order  # noqa: E402
 
-SOURCE = ROOT / "test/gtest/data/exchange"
-OUT = ROOT / "test/gtest/data/e_table"
+SOURCE = Path("exchange")
+OUT = Path("e_table")
 # H2O/cc-pVDZ reaches d; CO/cc-pVTZ reaches f, every class through (ff).
 MOLECULES = ("h2o_ccpvdz", "co_ccpvtz")
 
@@ -144,12 +145,31 @@ def emit(stem: str, commit: str) -> dict:
 
 
 def main() -> int:
+    global OUT, SOURCE
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    parser.add_argument(
+        "--source",
+        type=Path,
+        required=True,
+        help="a copy of cpp-final:test/gtest/data/, where the C++ tree kept "
+        "the fixtures this reads",
+    )
+    args = parser.parse_args()
+    OUT = args.out / OUT
+    SOURCE = args.source / SOURCE
     commit = felizjueves_commit()
     OUT.mkdir(parents=True, exist_ok=True)
     for stem in MOLECULES:
         path = OUT / f"{stem}.json"
         path.write_text(json.dumps(emit(stem, commit), indent=1) + "\n")
-        print(path.relative_to(ROOT))
+        print(path)
     return 0
 
 

@@ -28,10 +28,11 @@ unit-normalised ones. BLAS and OpenMP are pinned to one thread and nothing
 run-dependent is written, so a rerun is byte-identical.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/one_electron_derivative_reference.py
+        tools/emit/one_electron_derivative_reference.py --out DIR
 
-writes cpp-final:test/gtest/data/one_electron_derivative/. Re-run it to regenerate; the
-files are never hand-edited.
+writes DIR/one_electron_derivative/. Re-run it to regenerate; the files are
+never hand-edited. DIR stands for cpp-final:test/gtest/data/, where the C++
+tree kept it.
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ import os
 for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[variable] = "1"
 
+import argparse  # noqa: E402
 import json  # noqa: E402
 import pathlib  # noqa: E402
 
@@ -57,7 +59,7 @@ from pyscf import lib  # noqa: E402
 from pyscf.grad import rhf as rhf_grad  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "one_electron_derivative"
+OUT = pathlib.Path("one_electron_derivative")
 MANIFEST = OUT / "one_electron_derivative.json"
 
 # The finite-difference check: fourth-order central difference at this step
@@ -174,6 +176,18 @@ def case_entry(case: dict) -> dict:
 
 
 def main() -> None:
+    global OUT, MANIFEST
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    args = parser.parse_args()
+    OUT = args.out / OUT
+    MANIFEST = args.out / MANIFEST
     lib.num_threads(1)
     OUT.mkdir(parents=True, exist_ok=True)
     for stale in OUT.glob("*.npy"):

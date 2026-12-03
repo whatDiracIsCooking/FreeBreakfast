@@ -101,9 +101,11 @@ one thread, and nothing run-dependent is written, so a rerun is
 byte-identical:
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/qd_nevpt2_reference.py
+        tools/emit/qd_nevpt2_reference.py --out DIR --source SRC
 
-writes cpp-final:test/gtest/data/qd_nevpt2/. Never hand-edited.
+writes DIR/qd_nevpt2/. Never hand-edited. DIR stands for
+cpp-final:test/gtest/data/, where the C++ tree kept it, and SRC for a copy of
+it holding the fixtures this reads.
 
 The case setup (`State`), the transition RDMs and the integral blocks are
 method-independent: the PC part reads them as the SC part does.
@@ -124,11 +126,12 @@ qd_nevpt2/qd_nevpt2_frozen_core.json; qd_nevpt2.json and the arrays are
 left alone:
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/qd_nevpt2_reference.py --frozen-core
+        tools/emit/qd_nevpt2_reference.py --frozen-core --out DIR --source SRC
 """
 
 from __future__ import annotations
 
+import argparse
 import os
 
 # Before numpy loads its BLAS: one thread, so every reduction runs in one
@@ -143,7 +146,6 @@ import itertools  # noqa: E402
 import json  # noqa: E402
 import pathlib  # noqa: E402
 import shutil  # noqa: E402
-import sys  # noqa: E402
 import types  # noqa: E402
 
 import numpy  # noqa: E402
@@ -186,7 +188,7 @@ from nevpt2_reference import (  # noqa: E402
 from scf_reference import pyscf_basis  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "qd_nevpt2"
+OUT = pathlib.Path("qd_nevpt2")
 COMMAND = (
     "UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools "
     "tools/emit/qd_nevpt2_reference.py"
@@ -537,7 +539,9 @@ def build_state(entry: dict) -> State:
     blocks = integral_blocks(name, casci, mo, eris)
     record = {
         "name": name,
-        "source": None if source is None else str(source["file"].relative_to(ROOT)),
+        "source": None
+        if source is None
+        else str(pathlib.Path(source["file"].parent.name, source["file"].name)),
         "basis": case["basis"],
         "aux_basis": provenance,
         "atoms": [[s, list(c)] for s, c in case["atoms"]],
@@ -1997,8 +2001,29 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--frozen-core"]:
-        main_frozen()
-    else:
-        assert not sys.argv[1:], f"unknown arguments {sys.argv[1:]}"
-        main()
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--frozen-core",
+        action="store_true",
+        help="write qd_nevpt2_frozen_core.json alone",
+    )
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    parser.add_argument(
+        "--source",
+        type=pathlib.Path,
+        required=True,
+        help="a copy of cpp-final:test/gtest/data/, where the C++ tree kept "
+        "the fixtures this reads",
+    )
+    args = parser.parse_args()
+    OUT = args.out / OUT
+    OUT_FROZEN = args.out / OUT_FROZEN
+    OUT_DF = args.source / OUT_DF
+    NAC_OUT = args.source / NAC_OUT
+    main_frozen() if args.frozen_core else main()

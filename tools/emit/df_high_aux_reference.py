@@ -39,11 +39,11 @@ are pinned to one thread and nothing run-dependent is written, so a rerun
 regenerates every file byte for byte.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/df_high_aux_reference.py
+        tools/emit/df_high_aux_reference.py --out DIR
 
-writes cpp-final:test/gtest/data/df_high_aux/. Re-run it after changing the shells
-here, or AUX_MAX_L in tools/emit/df_kernels.py; the files are never
-hand-edited.
+writes DIR/df_high_aux/. Re-run it after changing the shells here, or AUX_MAX_L
+in tools/emit/df_kernels.py; the files are never hand-edited. DIR stands for
+cpp-final:test/gtest/data/, where the C++ tree kept it.
 """
 
 from __future__ import annotations
@@ -55,6 +55,7 @@ import os
 for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[variable] = "1"
 
+import argparse  # noqa: E402
 import json  # noqa: E402
 import math  # noqa: E402
 import pathlib  # noqa: E402
@@ -65,7 +66,7 @@ import pyscf  # noqa: E402
 from pyscf import df, gto  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "df_high_aux"
+OUT = pathlib.Path("df_high_aux")
 MANIFEST = OUT / "df_high_aux.json"
 
 # Under FelizJueves's pre-commit large-file hook, which this tree's data
@@ -207,6 +208,18 @@ def save_by_aux(name: str, array: numpy.ndarray) -> list[dict]:
 
 
 def main() -> None:
+    global OUT, MANIFEST
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    args = parser.parse_args()
+    OUT = args.out / OUT
+    MANIFEST = args.out / MANIFEST
     OUT.mkdir(parents=True, exist_ok=True)
     orbital_shells = basis_shells(ORBITAL_EXPONENTS)
     aux_shells = basis_shells(AUX_EXPONENTS)
@@ -253,7 +266,7 @@ def main() -> None:
         "int3c2e": save_by_aux("int3c2e", eri3),
     }
     MANIFEST.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-    print(MANIFEST.relative_to(ROOT))
+    print(MANIFEST)
     print(
         f"  nao {mol.nao} naux {auxmol.nao}  max|M| {numpy.abs(metric).max():.4f}"
         f"  max|(mn|P)| {numpy.abs(eri3).max():.4f}"

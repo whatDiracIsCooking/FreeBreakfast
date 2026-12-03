@@ -31,10 +31,11 @@ rule. BLAS and OpenMP are pinned to one thread, and nothing run-dependent
 (date, host) is written, so a rerun regenerates the file byte for byte.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/one_electron_hessian_reference.py
+        tools/emit/one_electron_hessian_reference.py --out DIR
 
-writes cpp-final:test/gtest/data/hessian/one_electron.json. Re-run it to regenerate; the
-file is never hand-edited.
+writes DIR/hessian/one_electron.json. Re-run it to regenerate; the file is
+never hand-edited. DIR stands for cpp-final:test/gtest/data/, where the C++
+tree kept it.
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ import os
 for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[variable] = "1"
 
+import argparse  # noqa: E402
 import json  # noqa: E402
 import pathlib  # noqa: E402
 
@@ -57,7 +59,7 @@ from pyscf import gto, scf  # noqa: E402
 from pyscf.hessian import rhf as rhf_hessian  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "hessian" / "one_electron.json"
+OUT = pathlib.Path("hessian", "one_electron.json")
 
 CASES = [
     {"name": "h2o_ccpvdz", "atoms": WATER_SKEW, "basis": "cc-pvdz", "max_l": 2},
@@ -174,6 +176,17 @@ def hessian_case(case: dict) -> dict:
 
 
 def main() -> None:
+    global OUT
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    args = parser.parse_args()
+    OUT = args.out / OUT
     doc = {
         "generator": COMMAND,
         "pyscf": pyscf.__version__,
@@ -184,7 +197,7 @@ def main() -> None:
     }
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(doc, indent=1) + "\n")
-    print(OUT.relative_to(ROOT))
+    print(OUT)
 
 
 if __name__ == "__main__":

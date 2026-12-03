@@ -31,11 +31,12 @@ its zeta, so it does not depend on either side's record order.
 FelizJueves's reference Boys function needs numpy, so this runs in the `tools`
 group (in the devcontainer, with UV_PROJECT_ENVIRONMENT=$PWD/.venv):
 
-    uv run --group tools tools/emit/record_bound_golden.py
+    uv run --group tools tools/emit/record_bound_golden.py --out DIR --source SRC
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import subprocess
 import sys
@@ -50,8 +51,8 @@ from felizjueves.ao.shell import Shell  # noqa: E402
 from felizjueves.eri.k_exchange.k import record_bounds  # noqa: E402
 from felizjueves.reference.pq import pq  # noqa: E402
 
-SOURCE = ROOT / "test/gtest/data/exchange"
-OUT = ROOT / "test/gtest/data/record_bound"
+SOURCE = Path("exchange")
+OUT = Path("record_bound")
 # H2O/cc-pVDZ reaches d, and has the records whose dressed bound is above
 # mmd's undressed one; the H10 chain (five H2 4 bohr apart) has the far pairs
 # whose bound decays toward zero.
@@ -109,12 +110,31 @@ def emit(stem: str, commit: str) -> dict:
 
 
 def main() -> int:
+    global OUT, SOURCE
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    parser.add_argument(
+        "--source",
+        type=Path,
+        required=True,
+        help="a copy of cpp-final:test/gtest/data/, where the C++ tree kept "
+        "the fixtures this reads",
+    )
+    args = parser.parse_args()
+    OUT = args.out / OUT
+    SOURCE = args.source / SOURCE
     commit = felizjueves_commit()
     OUT.mkdir(parents=True, exist_ok=True)
     for stem in MOLECULES:
         path = OUT / f"{stem}.json"
         path.write_text(json.dumps(emit(stem, commit), indent=1) + "\n")
-        print(path.relative_to(ROOT))
+        print(path)
     return 0
 
 

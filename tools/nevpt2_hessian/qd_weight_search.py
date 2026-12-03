@@ -28,10 +28,11 @@ entry is the reference point that case's `reference.agreement` is held to.
 Needs the `tools` dependency group (PySCF):
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/nevpt2_hessian/qd_weight_search.py
+        tools/nevpt2_hessian/qd_weight_search.py --out DIR
 
-writes cpp-final:test/gtest/data/qd_nevpt2_hessian/qd_weight_search.json. One BLAS
-thread, so a rerun is byte-identical. Never hand-edited.
+writes DIR/qd_nevpt2_hessian/qd_weight_search.json. One BLAS thread, so a rerun
+is byte-identical. Never hand-edited. DIR stands for
+cpp-final:test/gtest/data/, where the C++ tree kept it.
 """
 
 from __future__ import annotations
@@ -158,8 +159,15 @@ def screen(weights: list[float]) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--out", type=pathlib.Path, default=generator.OUT)
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
     args = parser.parse_args()
+    args.out = args.out / generator.OUT
     sys_ = chosen_case()["system"]
     record = {
         "description": "Screening of SC-QD-NEVPT2 unequal-weight C1 SA3 "

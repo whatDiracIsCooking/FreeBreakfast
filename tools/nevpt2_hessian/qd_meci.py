@@ -13,13 +13,14 @@ checks them again on the last evaluation of `optimize.json`, and that the
 third state stays more than mcscf::kRootGapFloor above the pair, and refuses
 (STUCK, nothing written) otherwise.
 
-It writes cpp-final:test/gtest/data/qd_nevpt2_hessian/ethylene_meci.json: per variant
-the config, the step count, the criteria and the last evaluation's values,
-the final geometry (bohr, from `final.xyz`'s twelve decimals in Angstrom by
-the tree's kBohrPerAngstrom) and the request `system` qd_nevpt2_hessian.py's
-crossing cases read. Standard library only; needs a GPU and a build:
+It writes DIR/qd_nevpt2_hessian/ethylene_meci.json: per variant the config, the
+step count, the criteria and the last evaluation's values, the final geometry
+(bohr, from `final.xyz`'s twelve decimals in Angstrom by the tree's
+kBohrPerAngstrom) and the request `system` qd_nevpt2_hessian.py's crossing
+cases read. DIR stands for cpp-final:test/gtest/data/, where the C++ tree
+kept it. Standard library only; needs a GPU and a build:
 
-    tools/nevpt2_hessian/qd_meci.py [--binary build/src/free-breakfast]
+    tools/nevpt2_hessian/qd_meci.py [--binary build/src/free-breakfast] --out DIR
 
 About a minute per variant on the RTX 3080. Not byte for byte: the GPU sums
 reassociate run to run, and the walk with them.
@@ -37,7 +38,7 @@ import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-OUT = ROOT / "test" / "gtest" / "data" / "qd_nevpt2_hessian" / "ethylene_meci.json"
+OUT = pathlib.Path("qd_nevpt2_hessian", "ethylene_meci.json")
 BINARY = ROOT / "build" / "src" / "free-breakfast"
 START = ROOT / "examples" / "ethylene.xyz"
 # cpp-final:src/core/constants/constants.h's kBohrPerAngstrom.
@@ -197,8 +198,15 @@ def run(binary: pathlib.Path, variant: str) -> dict | None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--binary", type=pathlib.Path, default=BINARY)
-    parser.add_argument("--out", type=pathlib.Path, default=OUT)
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
     args = parser.parse_args()
+    args.out = args.out / OUT
     entries = []
     for variant in VARIANTS:
         entry = run(args.binary, variant)

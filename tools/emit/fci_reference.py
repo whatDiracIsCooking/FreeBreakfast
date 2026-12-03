@@ -22,14 +22,16 @@ the CI vectors they were read from, so a test reads the RDMs of exactly those
 vectors and never depends on a solver's sign or rotation.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/fci_reference.py
+        tools/emit/fci_reference.py --out DIR
 
-writes cpp-final:test/gtest/data/ci/direct_spin1.json. Re-run it to regenerate; the file
-is never hand-edited.
+writes DIR/ci/direct_spin1.json. Re-run it to regenerate; the file is never
+hand-edited. DIR stands for cpp-final:test/gtest/data/, where the C++ tree kept
+it.
 """
 
 from __future__ import annotations
 
+import argparse
 import datetime
 import json
 import pathlib
@@ -41,7 +43,7 @@ from pyscf import ao2mo, fci, gto, mcscf, scf
 from scf_reference import WATER
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "ci" / "direct_spin1.json"
+OUT = pathlib.Path("ci", "direct_spin1.json")
 
 # N2 at 1.0977 A, and formaldehyde (C2v in the yz plane: C=O 1.205 A,
 # C-H 1.111 A, HCH 116.1 deg). Bohr.
@@ -250,6 +252,17 @@ def case_reference(case: dict) -> dict:
 
 
 def main() -> None:
+    global OUT
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    args = parser.parse_args()
+    OUT = args.out / OUT
     doc = {
         "description": "PySCF RHF in PySCF's own basis, CASCI active-space "
         "integrals in its MO basis (E_core and h_eff from get_h1eff, (tu|vw) "

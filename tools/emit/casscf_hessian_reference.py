@@ -86,14 +86,16 @@ thread and nothing run-dependent is written, so a rerun regenerates every
 file byte for byte.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/casscf_hessian_reference.py
+        tools/emit/casscf_hessian_reference.py --out DIR
 
-writes cpp-final:test/gtest/data/casscf_hessian/. Re-run it to regenerate; the files
-are never hand-edited.
+writes DIR/casscf_hessian/. Re-run it to regenerate; the files are never
+hand-edited. DIR stands for cpp-final:test/gtest/data/, where the C++ tree kept
+it.
 """
 
 from __future__ import annotations
 
+import argparse
 import os
 
 # Before numpy loads its BLAS: one thread, so every reduction runs in one
@@ -104,7 +106,6 @@ for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
 import json  # noqa: E402
 import math  # noqa: E402
 import pathlib  # noqa: E402
-import sys  # noqa: E402
 import time  # noqa: E402
 
 import numpy  # noqa: E402
@@ -118,7 +119,7 @@ from scf_reference import pyscf_basis  # noqa: E402
 from scipy.linalg import expm, expm_frechet, solve_triangular  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "casscf_hessian"
+OUT = pathlib.Path("casscf_hessian")
 MANIFEST = OUT / "casscf_hessian.json"
 
 COMMAND = (
@@ -1513,8 +1514,21 @@ def save(name: str, array: numpy.ndarray) -> str:
 
 
 def main() -> None:
+    global OUT, MANIFEST
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("names", nargs="*", help="these cases alone, written nowhere")
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    args = parser.parse_args()
+    OUT = args.out / OUT
+    MANIFEST = args.out / MANIFEST
     lib.num_threads(1)
-    names = sys.argv[1:]
+    names = args.names
     cases = [c for c in CASES if not names or c["name"] in names]
     OUT.mkdir(parents=True, exist_ok=True)
     out = []

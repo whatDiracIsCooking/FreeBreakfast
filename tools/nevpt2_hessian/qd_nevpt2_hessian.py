@@ -114,10 +114,12 @@ start from the first NOISE_COLUMNS columns that are not a rigid motion
 and nothing is written. Its worst values are recorded.
 
     tools/nevpt2_hessian/qd_nevpt2_hessian.py [--only CASE ...] \\
-        [--binary build/tools/qd_nevpt2_hessian/free-breakfast-qd-nevpt2-hessian]
+        [--binary build/tools/qd_nevpt2_hessian/free-breakfast-qd-nevpt2-hessian] \\
+        --out DIR --source SRC
 
-on a GPU, from a build of the tree, writes
-cpp-final:test/gtest/data/qd_nevpt2_hessian/<case>.json. Never hand-edited. The tree's
+on a GPU, from a build of the tree, writes DIR/qd_nevpt2_hessian/<case>.json,
+reading SRC/qd_nevpt2/qd_nevpt2.json. DIR stands for cpp-final:test/gtest/data/,
+where the C++ tree kept them, and SRC for a copy of it. Never hand-edited. The tree's
 GPU sums reassociate run to run, so a rerun reproduces every number to its
 noise, not byte for byte.
 """
@@ -142,8 +144,8 @@ sys.path.insert(0, str(HERE))
 import degenerate_pair_ladder  # noqa: E402
 import stencil  # noqa: E402
 
-OUT = ROOT / "test" / "gtest" / "data" / "qd_nevpt2_hessian"
-SOURCE = ROOT / "test" / "gtest" / "data" / "qd_nevpt2" / "qd_nevpt2.json"
+OUT = pathlib.Path("qd_nevpt2_hessian")
+SOURCE = pathlib.Path("qd_nevpt2", "qd_nevpt2.json")
 # qd_weight_search.py's screening: the reference point of a case with its
 # own `system`.
 SEARCH = OUT / "qd_weight_search.json"
@@ -1546,8 +1548,15 @@ def write_coupling(case: dict, args) -> bool:
 
 
 def main() -> None:
+    global OUT, SOURCE, SEARCH, MECI
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--out", type=pathlib.Path, default=OUT, help="directory")
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
     parser.add_argument("--only", nargs="+", help="these cases alone")
     parser.add_argument("--binary", type=pathlib.Path, default=BINARY)
     parser.add_argument(
@@ -1559,7 +1568,19 @@ def main() -> None:
     parser.add_argument(
         "--keep", action="store_true", help="run, and keep the points in --points"
     )
+    parser.add_argument(
+        "--source",
+        type=pathlib.Path,
+        required=True,
+        help="a copy of cpp-final:test/gtest/data/, where the C++ tree kept "
+        "the fixtures this reads",
+    )
     args = parser.parse_args()
+    args.out = args.out / OUT
+    OUT = args.out
+    SEARCH = args.out / SEARCH.name
+    MECI = args.out / MECI.name
+    SOURCE = args.source / SOURCE
     status = 0
     for case in CASES + CROSSING_CASES + SYMMETRIC_CASES + DEGENERATE_CASES:
         if args.only and case["name"] not in args.only:

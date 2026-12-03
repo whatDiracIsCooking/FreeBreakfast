@@ -49,13 +49,13 @@ space, so each active space keeps every degenerate set of orbitals whole; the
 tool refuses one that splits a set.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/casci_reference.py [--append]
+        tools/emit/casci_reference.py [--append] --out DIR
 
-writes cpp-final:test/gtest/data/casci/casci.json. Re-run it to regenerate; the file is
-never hand-edited. A rerun moves the recorded cases in their last digits
-(threaded BLAS), so `--append` keeps every case the file already has byte for
-byte and computes only the ones CASES adds; the description and provenance
-are the run's.
+writes DIR/casci/casci.json. Re-run it to regenerate; the file is never
+hand-edited. A rerun moves the recorded cases in their last digits (threaded
+BLAS), so `--append` keeps every case the file already has byte for byte and
+computes only the ones CASES adds; the description and provenance are the
+run's. DIR stands for cpp-final:test/gtest/data/, where the C++ tree kept it.
 """
 
 from __future__ import annotations
@@ -76,7 +76,7 @@ from pyscf.mcscf import avas
 from scf_reference import AMIDOGEN, BASES, METHYLENE, WATER, pyscf_basis
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "casci" / "casci.json"
+OUT = pathlib.Path("casci", "casci.json")
 
 # `active` is None for the frontier orbitals: the ncas above the
 # (N - nelecas) / 2 lowest. N2's frontier CAS(6,6) is 3sigma_g, the 1pi_u and
@@ -413,7 +413,17 @@ def main() -> None:
         action="store_true",
         help="keep the file's cases as written; compute only the ones it lacks",
     )
-    kept = json.loads(OUT.read_text())["cases"] if parser.parse_args().append else []
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    args = parser.parse_args()
+    global OUT
+    OUT = args.out / OUT
+    kept = json.loads(OUT.read_text())["cases"] if args.append else []
     written = {case["name"] for case in kept}
     doc = {
         "description": "PySCF closed-shell RHF (spherical, conv_tol 1e-14, "

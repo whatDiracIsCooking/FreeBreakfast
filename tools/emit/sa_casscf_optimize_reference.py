@@ -45,13 +45,14 @@ the SA-CASSCF is rerun from a fresh RHF and must reach the same root-1
 energy (to FRESH_AGREEMENT).
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/sa_casscf_optimize_reference.py
+        tools/emit/sa_casscf_optimize_reference.py --out DIR
 
-writes cpp-final:test/gtest/data/casscf_gradient/sa_casscf_optimize.json. Re-run it to
-regenerate; the file is never hand-edited. OpenMP and MKL run at THREADS
-threads and OpenBLAS at one (its own pool otherwise oversubscribes OpenMP's),
-so a rerun agrees to threaded rounding, not bit for bit; nothing
-run-dependent (date, host) is written.
+writes DIR/casscf_gradient/sa_casscf_optimize.json. Re-run it to regenerate;
+the file is never hand-edited. OpenMP and MKL run at THREADS threads and
+OpenBLAS at one (its own pool otherwise oversubscribes OpenMP's), so a rerun
+agrees to threaded rounding, not bit for bit; nothing run-dependent (date,
+host) is written. DIR stands for cpp-final:test/gtest/data/, where the C++ tree
+kept it.
 """
 
 from __future__ import annotations
@@ -64,6 +65,7 @@ os.environ["OMP_NUM_THREADS"] = str(THREADS)
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 os.environ["MKL_NUM_THREADS"] = str(THREADS)
 
+import argparse  # noqa: E402
 import json  # noqa: E402
 import pathlib  # noqa: E402
 
@@ -77,7 +79,7 @@ from gradient_reference import internal_projector  # noqa: E402
 from pyscf import gto, lib, scf  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "casscf_gradient" / "sa_casscf_optimize.json"
+OUT = pathlib.Path("casscf_gradient", "sa_casscf_optimize.json")
 
 COMMAND = (
     "UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools "
@@ -241,6 +243,17 @@ def atoms_out(coords: numpy.ndarray) -> list[dict]:
 
 
 def main() -> None:
+    global OUT
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    args = parser.parse_args()
+    OUT = args.out / OUT
     lib.num_threads(THREADS)
     start = numpy.array([coord for _, coord in CASE["atoms"]], dtype=float)
     coords = start.copy()

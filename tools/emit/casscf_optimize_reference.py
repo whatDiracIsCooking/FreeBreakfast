@@ -26,11 +26,12 @@ fresh RHF and sort_mo, and must reach the same energy (to 1e-9): the minimum
 is the one a calculation started there finds.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/casscf_optimize_reference.py
+        tools/emit/casscf_optimize_reference.py --out DIR
 
-writes cpp-final:test/gtest/data/casscf_gradient/casscf_optimize.json. Re-run it to
-regenerate; the file is never hand-edited. BLAS and OpenMP run at one thread
-and nothing run-dependent is written.
+writes DIR/casscf_gradient/casscf_optimize.json. Re-run it to regenerate; the
+file is never hand-edited. BLAS and OpenMP run at one thread and nothing
+run-dependent is written. DIR stands for cpp-final:test/gtest/data/, where the
+C++ tree kept it.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ import os
 for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[variable] = "1"
 
+import argparse  # noqa: E402
 import json  # noqa: E402
 import pathlib  # noqa: E402
 
@@ -54,7 +56,7 @@ from gradient_reference import internal_projector  # noqa: E402
 from pyscf import gto, lib, scf  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "casscf_gradient" / "casscf_optimize.json"
+OUT = pathlib.Path("casscf_gradient", "casscf_optimize.json")
 
 COMMAND = (
     "UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools "
@@ -134,6 +136,17 @@ def atoms_out(coords: numpy.ndarray) -> list[dict]:
 
 
 def main() -> None:
+    global OUT
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    args = parser.parse_args()
+    OUT = args.out / OUT
     lib.num_threads(1)
     start = numpy.array([coord for _, coord in CASE["atoms"]], dtype=float)
     coords = start.copy()

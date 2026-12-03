@@ -47,10 +47,11 @@ pinned to one thread and nothing run-dependent is written, so a rerun
 regenerates the file byte for byte.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/dipole_derivative_reference.py
+        tools/emit/dipole_derivative_reference.py --out DIR
 
-writes cpp-final:test/gtest/data/dipole_derivative/dipole_derivative.json. Re-run it to
-regenerate; the file is never hand-edited.
+writes DIR/dipole_derivative/dipole_derivative.json. Re-run it to regenerate;
+the file is never hand-edited. DIR stands for cpp-final:test/gtest/data/, where
+the C++ tree kept it.
 """
 
 from __future__ import annotations
@@ -62,6 +63,7 @@ import os
 for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[variable] = "1"
 
+import argparse  # noqa: E402
 import functools  # noqa: E402
 import json  # noqa: E402
 import pathlib  # noqa: E402
@@ -83,7 +85,7 @@ from rhf_hessian_reference import (  # noqa: E402
 )
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "dipole_derivative" / "dipole_derivative.json"
+OUT = pathlib.Path("dipole_derivative", "dipole_derivative.json")
 # Water at its DF-RHF minimum in cc-pVDZ / cc-pVDZ-JKFIT, the harmonic
 # analysis's reference (steps/tests/data/frequencies_reference.py).
 MINIMUM_MANIFEST = ROOT / "steps" / "tests" / "data" / "frequencies.json"
@@ -274,6 +276,17 @@ def rhf_case(name: str, minimum_doc: dict) -> dict:
 
 
 def main() -> None:
+    global OUT
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    args = parser.parse_args()
+    OUT = args.out / OUT
     lib.num_threads(1)
     lib.krylov = functools.partial(lib.krylov, lindep=KRYLOV_LINDEP)
     minimum_doc = json.loads(MINIMUM_MANIFEST.read_text())

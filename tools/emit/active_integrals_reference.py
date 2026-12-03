@@ -24,14 +24,16 @@ summed over p's degenerate set and u's, which is invariant under both
 rotations (a trace of J[C_u C_u^T] or K[C_u C_u^T] over p's set, summed over
 u's), and is the element itself where both sets are single orbitals.
 
-    uv run --group tools tools/emit/active_integrals_reference.py
+    uv run --group tools tools/emit/active_integrals_reference.py --out DIR
 
-writes cpp-final:test/gtest/data/active_space/active_space.json. Re-run it
-to regenerate; the file is never hand-edited.
+writes DIR/active_space/active_space.json. Re-run it to regenerate; the file is
+never hand-edited. DIR stands for cpp-final:test/gtest/data/, where the C++
+tree kept it.
 """
 
 from __future__ import annotations
 
+import argparse
 import datetime
 import json
 import pathlib
@@ -43,7 +45,7 @@ from pyscf import ao2mo, gto, mcscf, scf
 from scf_reference import BASES, WATER, pyscf_basis
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "active_space" / "active_space.json"
+OUT = pathlib.Path("active_space", "active_space.json")
 
 # N2 near its equilibrium bond (2.074 bohr), along z. Bohr.
 NITROGEN = [
@@ -199,6 +201,17 @@ def case_reference(case: dict) -> dict:
 
 
 def main() -> None:
+    global OUT
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    args = parser.parse_args()
+    OUT = args.out / OUT
     doc = {
         "description": "PySCF closed-shell RHF (spherical, conv_tol 1e-14, "
         "conv_tol_grad 1e-11) over this tree's data/basis files, and PySCF "

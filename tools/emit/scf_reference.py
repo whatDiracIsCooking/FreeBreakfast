@@ -19,10 +19,11 @@ PySCF's second-order solver (localized_hole_rohf), in a file of its own.
 BLAS and OpenMP are pinned to one thread, and nothing run-dependent (date,
 host) is written, so a rerun regenerates every file byte for byte.
 
-    uv run --group tools tools/emit/scf_reference.py
+    uv run --group tools tools/emit/scf_reference.py --out DIR
 
-writes cpp-final:test/gtest/data/scf/rhf.json, rohf.json and rohf_localized_hole.json.
-Re-run it to regenerate; the files are never hand-edited.
+writes DIR/scf/rhf.json, rohf.json and rohf_localized_hole.json. Re-run it to
+regenerate; the files are never hand-edited. DIR stands for
+cpp-final:test/gtest/data/, where the C++ tree kept it.
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ if __name__ == "__main__":
     for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
         os.environ[variable] = "1"
 
+import argparse  # noqa: E402
 import json  # noqa: E402
 import pathlib  # noqa: E402
 
@@ -45,7 +47,7 @@ from pyscf import gto, lib, scf  # noqa: E402
 from pyscf.scf import rohf as pyscf_rohf  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "scf" / "rhf.json"
+OUT = pathlib.Path("scf", "rhf.json")
 ROHF_OUT = OUT.with_name("rohf.json")
 LOCALIZED_HOLE_OUT = OUT.with_name("rohf_localized_hole.json")
 
@@ -383,6 +385,19 @@ def rohf(case: dict, localized_hole: bool = False) -> dict:
 
 
 def main() -> None:
+    global OUT, ROHF_OUT, LOCALIZED_HOLE_OUT
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    args = parser.parse_args()
+    OUT = args.out / OUT
+    ROHF_OUT = args.out / ROHF_OUT
+    LOCALIZED_HOLE_OUT = args.out / LOCALIZED_HOLE_OUT
     lib.num_threads(1)
     provenance = {
         "pyscf": pyscf.__version__,

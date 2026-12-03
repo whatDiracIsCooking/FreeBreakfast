@@ -7,10 +7,11 @@ push gate.
 
 Most `emit/*_reference.py` and `*_golden.py` scripts, `extract_integral_golden.py`
 and `nevpt2_hessian/` wrote the C++ tree's gtest fixtures, which stayed with it
-at tag `cpp-final` (`cpp-final:test/gtest/data/`). Each writes its fixture at
-that path under the checkout it runs in, so regenerate one in a `cpp-final`
-checkout (the root README's "Building the C++ tree"). The ones the
-workspace reads (`sad_reference.py` among them) write into it, and say so. The C++
+at tag `cpp-final` (`cpp-final:test/gtest/data/`). Each takes a required
+`--out DIR`, DIR standing for that directory, and writes its fixture under DIR
+where the C++ tree kept it; one that reads another fixture takes
+`--source SRC`, a copy of the same directory. The ones the workspace reads
+(`sad_reference.py` among them) write into it, and say so. The C++
 generators that sat here (`sad`, `mmd_records`, `qd_nevpt2_gradient`,
 `qd_nevpt2_hessian`) are at `cpp-final:tools/`; `data/sad/`'s generator is now
 `tools/stamps`.
@@ -91,9 +92,10 @@ emit/scf_reference.py
 emit/df_reference.py
                   Write cpp-final:test/gtest/data/density_fitting/: libcint's spherical
                   (P|Q) and (mn|P), PySCF's DF vj/vk of one density and its
-                  DF-RHF and DF-ROHF energies, over this tree's data/basis and
+                  DF-RHF energies, over this tree's data/basis and
                   data/aux_basis files, the reference density fitting is
-                  tested against. Needs PySCF.
+                  tested against; and its DF-ROHF energies into
+                  steps/tests/data/df_rohf.json. Needs PySCF.
 emit/rhf_hessian_reference.py
                   Writes nothing: the DF-RHF Hessian's shared pieces the
                   other Hessian scripts here import (the cases'
@@ -120,7 +122,8 @@ emit/cis_reference.py
                   the reference the CIS sigma is tested against. Needs
                   PySCF.
 emit/localization_reference.py
-                  Write cpp-final:test/gtest/data/localization/{pipek_mezey,ibo,rohf}.json:
+                  Write cpp-final:test/gtest/data/localization/{pipek_mezey,ibo}.json
+                  and steps/tests/data/localization_rohf.json:
                   PySCF's Mulliken Pipek-Mezey and IBOs of those RHF orbitals, both
                   exponents, as the functional and per-orbital atomic
                   populations, and of two DF-ROHF references per occupied

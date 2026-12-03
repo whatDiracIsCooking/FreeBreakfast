@@ -20,7 +20,8 @@ explicit shells (not its library's copies), spherical throughout:
   NH4+ in cc-pVDZ / cc-pVDZ-JKFIT, H2O in cc-pVTZ / cc-pVTZ-JKFIT and H2O in
   cc-pVDZ / cc-pVDZ-acCD-6-6 (general-contracted fitting shells), at
   `scf/rhf.json`'s geometries.
-- DF-ROHF (`conv_tol` 1e-12, internally stable), in `df_rohf.json`: total
+- DF-ROHF (`conv_tol` 1e-12, internally stable), in fb-steps'
+  `steps/tests/data/df_rohf.json`, which `tests/rohf_device.rs` reads: total
   energy, orbital energies (PySCF's default Roothaan effective Fock), spin
   and n_alpha / n_beta for every `scf/rohf.json` case whose orbital basis
   has a JKFIT pairing here (all but STO-3G), at its geometry.
@@ -32,10 +33,11 @@ OpenMP are pinned to one thread, and nothing run-dependent (date, host) is
 written, so a rerun regenerates every file byte for byte.
 
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/df_reference.py
+        tools/emit/df_reference.py --out DIR
 
-writes cpp-final:test/gtest/data/density_fitting/. Re-run it to regenerate; the files
-are never hand-edited.
+writes DIR/density_fitting/ and steps/tests/data/df_rohf.json. Re-run it to
+regenerate; the files are never hand-edited. DIR stands for
+cpp-final:test/gtest/data/, where the C++ tree kept density_fitting/.
 """
 
 from __future__ import annotations
@@ -47,6 +49,7 @@ import os
 for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[variable] = "1"
 
+import argparse  # noqa: E402
 import json  # noqa: E402
 import math  # noqa: E402
 import pathlib  # noqa: E402
@@ -64,9 +67,10 @@ from scf_reference import (  # noqa: E402
 )
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "test" / "gtest" / "data" / "density_fitting"
+OUT = pathlib.Path("density_fitting")
 MANIFEST = OUT / "density_fitting.json"
-ROHF_MANIFEST = OUT / "df_rohf.json"
+# fb-steps reads the DF-ROHF cases (tests/rohf_device.rs).
+ROHF_MANIFEST = ROOT / "steps" / "tests" / "data" / "df_rohf.json"
 
 # Under FelizJueves's pre-commit large-file hook, which this tree's data
 # follows.
@@ -340,6 +344,18 @@ def rohf_case(case: dict) -> dict:
 
 
 def main() -> None:
+    global OUT, MANIFEST
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        required=True,
+        help="the directory that stands for cpp-final:test/gtest/data/: "
+        "the fixture goes under it where the C++ tree kept it",
+    )
+    args = parser.parse_args()
+    OUT = args.out / OUT
+    MANIFEST = args.out / MANIFEST
     lib.num_threads(1)
     OUT.mkdir(parents=True, exist_ok=True)
     for stale in OUT.glob("*.npy"):
