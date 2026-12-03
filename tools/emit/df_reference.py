@@ -18,7 +18,7 @@ explicit shells (not its library's copies), spherical throughout:
   occ-virt-occ-virt, occ^4 and virt^4 blocks of (pq|rs).
 - DF-RHF (`conv_tol` 1e-12): total energy and orbital energies for H2O and
   NH4+ in cc-pVDZ / cc-pVDZ-JKFIT, H2O in cc-pVTZ / cc-pVTZ-JKFIT and H2O in
-  cc-pVDZ / cc-pVDZ-acCD (general-contracted fitting shells), at
+  cc-pVDZ / cc-pVDZ-acCD-6-6 (general-contracted fitting shells), at
   `scf/rhf.json`'s geometries.
 - DF-ROHF (`conv_tol` 1e-12, internally stable), in `df_rohf.json`: total
   energy, orbital energies (PySCF's default Roothaan effective Fock), spin
@@ -80,7 +80,7 @@ NPY_HEADER = 128
 AUX_FILES = {
     "cc-pvdz-jkfit": "../aux_basis/cc-pVDZ-JKFIT.json",
     "cc-pvtz-jkfit": "../aux_basis/cc-pVTZ-JKFIT.json",
-    "cc-pvdz-accd": "../aux_basis/cc-pVDZ-acCD.json",
+    "cc-pvdz-accd-6-6": "../aux_basis/cc-pVDZ-acCD-6-6.json",
 }
 AUX_BASES = {"cc-pvdz": "cc-pvdz-jkfit", "cc-pvtz": "cc-pvtz-jkfit"}
 
@@ -104,12 +104,12 @@ SCF_CASES = [
     {"name": "h2o_ccpvdz", "atoms": WATER, "basis": "cc-pvdz", "charge": 0},
     {"name": "nh4_ccpvdz", "atoms": AMMONIUM, "basis": "cc-pvdz", "charge": 1},
     {"name": "h2o_ccpvtz", "atoms": WATER, "basis": "cc-pvtz", "charge": 0},
-    # tools/atomic_cd's set: general contractions of up to 22 primitives
+    # free-breakfast-accd's set: general contractions over many primitives
     {
         "name": "h2o_ccpvdz_accd",
         "atoms": WATER,
         "basis": "cc-pvdz",
-        "aux_basis": "cc-pvdz-accd",
+        "aux_basis": "cc-pvdz-accd-6-6",
         "charge": 0,
     },
 ]

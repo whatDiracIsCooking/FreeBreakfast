@@ -35,14 +35,12 @@ jkfit_from_pyscf.py
                   converted from PySCF's pyscf/gto/basis/*-jkfit.dat, since
                   the Basis Set Exchange has no cc-pVDZ-JKFIT and PySCF is
                   the oracle. Needs PySCF.
-atomic_cd/        Generate an auxiliary basis for any orbital basis: aCD /
-                  acCD atomic Cholesky decomposition plus SVD contraction
-                  (Lehtola 2021, 2023) over PySCF integrals; writes BSE
-                  JSON, one element (cli) or a whole named set (aux_set,
-                  which wrote data/aux_basis/cc-pVDZ-acCD.json and the
-                  *-acCD-6-6.json sets).
-                  atomic_cd/README.md has the method, measured accuracy
-                  and references.
+atomic_cd/        The PySCF side of the acCD sets' checks: a BSE document's
+                  shells as PySCF's (eri_quartet.basis_from_bse) and how
+                  well an aux set fits (df_check). The generator is Rust
+                  now, tools/stamps' free-breakfast-accd; the Python one
+                  was retired (#2141). atomic_cd/README.md has the measured
+                  accuracy and the references.
 emit/one_electron_kernels.py, emit/coulomb_kernels.py, emit/exchange_kernels.py
                   Regenerate what integrals/kernels/ carries of each
                   (the Boys routine, the dressed record bound) from the
@@ -136,9 +134,18 @@ emit/fci_reference.py
                   make_rdm12 1- and 2-RDMs), the reference cpp-final:src/ci is tested
                   against. Needs PySCF.
 emit/accd_reference.py
-                  Write stamps/tests/data/accd_selection.json: atomic_cd's
-                  uncontracted acCD pivots for C/cc-pVTZ and Fe/cc-pVDZ, the
-                  reference fb_stamps::accd is tested against. Needs PySCF.
+                  Write stamps/tests/data/accd_selection.json: the retired
+                  Python tool's uncontracted acCD pivots for C/cc-pVTZ and
+                  Fe/cc-pVDZ, the reference fb_stamps::accd is tested
+                  against. Needs PySCF.
+emit/accd_contraction_reference.py
+                  Write stamps/tests/data/accd_contraction.json: the same
+                  tool's contraction, its metric scaled to unit diagonal,
+                  for C, Fe and Zn in three TZ sets. Needs PySCF.
+emit/accd_method.py
+                  The retired Python acCD generator's method, which the two
+                  above run: the independent implementation, not a
+                  generator (tools/stamps' free-breakfast-accd is).
 emit/active_integrals_reference.py
                   Write cpp-final:test/gtest/data/active_space/active_space.json:
                   PySCF CASCI's E_core and the sign-invariant elements of
@@ -244,22 +251,17 @@ uv run --group tools tools/emit/nevpt2_gradient_reference.py
 uv run --group tools tools/emit/nevpt2_golden.py <demo clone>
 uv run --group tools tools/emit/record_bound_golden.py
 uv run --group tools tools/emit/nonsymmetric_jk_golden.py
-uv run --group tools python -m tools.atomic_cd.cli C sto-3g
-uv run --group tools python -m tools.atomic_cd.cli C cc-pVDZ \
-    --bse-out c_ccpvdz_accd.bse.json --df-check
-uv run --group tools python -m tools.atomic_cd.aux_set \
-    data/basis/cc-pVDZ.json cc-pVDZ-acCD --max-l 4
+uv run --group tools pytest -rs test/pytest/test_atomic_cd.py
 ```
 
-The two compose: an orbital basis fetched by `bse_download.py` can be fed back
-in with `--bse-in`, which makes the positional basis name a display label only.
+An acCD set is written by `tools/stamps`' Rust bin, over a compiled-in
+orbital set or a BSE document's path, `bse_download.py`'s output among them
+(`data/aux_basis/README.md`, "Regenerating"):
 
 ```sh
-tools/basis/bse_download.py cc-pVDZ --elements C -o /tmp/basis
-uv run --group tools python -m tools.atomic_cd.cli C cc-pVDZ \
-    --bse-in /tmp/basis/cc-pVDZ.json
+cargo run --release -p fb-tools-stamps --bin free-breakfast-accd -- \
+    cc-pVDZ cc-pVDZ-acCD-6-6 -o data/aux_basis/cc-pVDZ-acCD-6-6.json
 ```
 
-`atomic_cd/README.md` covers the method, options and measured accuracy, with
-the literature; each module's docstring carries the derivation and
-conventions, and `atomic_cd/__init__.py` lists them in dependency order.
+`atomic_cd/README.md` covers what is left of the Python tool, its measured
+accuracy and the literature.

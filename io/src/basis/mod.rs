@@ -119,7 +119,7 @@ const BUILTIN: [(&str, &str); 11] = [
 /// The aux bases compiled into this crate, from `data/aux_basis/`, in
 /// [`BUILTIN`]'s shape: `kBuiltinAuxBases`.
 /// Reached through [`resolve_aux_basis`] alone; disjoint from [`BUILTIN`].
-const BUILTIN_AUX: [(&str, &str); 13] = [
+const BUILTIN_AUX: [(&str, &str); 12] = [
     (
         "6-31G**-acCD-6-6",
         include_str!("../../../data/aux_basis/6-31gstarstar-acCD-6-6.json"),
@@ -143,10 +143,6 @@ const BUILTIN_AUX: [(&str, &str); 13] = [
     (
         "cc-pVDZ-JKFIT",
         include_str!("../../../data/aux_basis/cc-pVDZ-JKFIT.json"),
-    ),
-    (
-        "cc-pVDZ-acCD",
-        include_str!("../../../data/aux_basis/cc-pVDZ-acCD.json"),
     ),
     (
         "cc-pVDZ-acCD-6-6",

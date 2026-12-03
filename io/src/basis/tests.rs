@@ -463,19 +463,10 @@ fn covers(aux: &BasisStamp, orbital: &str, lmax: i32) {
     }
 }
 
-/// `IoBasisAux.TheAccdSetCoversCcPvdzAndStopsAtG`:
-/// `tools/atomic_cd/aux_set.py` over `data/basis/cc-pVDZ.json`, `--max-l
-/// 4`.
-#[test]
-fn the_accd_set_covers_cc_pvdz_and_stops_at_g() {
-    let aux = resolve_aux_basis("cc-pvdz-accd").unwrap();
-    assert_eq!(aux.name(), "cc-pVDZ-acCD");
-    covers(&aux, "cc-pvdz", 4);
-}
-
 /// `IoBasisAux.EveryAccdSixSixSetCoversItsOrbitalSetAndStopsAtI`:
-/// `tools/atomic_cd/aux_set.py` at `--threshold 1e-6 --contract-threshold
-/// 1e-6 --max-l 6`.
+/// `tools/stamps`' `free-breakfast-accd` at its defaults, the thresholds
+/// 1e-6 and 1e-6 and the target l capped at i. `cc-pVDZ-acCD`, the one set
+/// at another setting, was retired (#2141): no name resolves to it.
 #[test]
 fn every_accd_six_six_set_covers_its_orbital_set_and_stops_at_i() {
     for (aux_name, orbital) in [
@@ -491,6 +482,7 @@ fn every_accd_six_six_set_covers_its_orbital_set_and_stops_at_i() {
         assert_eq!(aux.name(), aux_name);
         covers(&aux, orbital, 6);
     }
+    assert!(!is_builtin_aux_basis("cc-pvdz-accd"));
 }
 
 /// `IoBasisAux.TheDef2SetIsUniversalJkfitOverHToKr`: PySCF's

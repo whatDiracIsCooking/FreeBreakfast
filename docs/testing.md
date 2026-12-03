@@ -849,10 +849,10 @@ item's case its first name after the crate, which `fb-doc-check`'s
   every element through argon of every set `fb_io::sad` compiles in
   against the atomic SCF;
   `baked_matches_computed_for_hco` is its fast representative.
-- `fb-stamps`' `contraction_matches_every_committed_set` (`src/accd/tests.rs`),
-  every element of the eight committed acCD sets regenerated against their
-  function counts and exponents; `contraction_matches_the_scaled_reference`
-  is its fast representative.
+- `fb-stamps`' `every_committed_set_is_the_generator_at_its_defaults`
+  (`src/accd/tests.rs`), every element of the seven committed acCD sets
+  against the generator at its defaults, function for function;
+  `contraction_matches_the_scaled_reference` is its fast representative.
 - `fb_core_gpu::device`'s `trsm_matches_a_host_solve`, the guard's triangular
   solve at order 512 in four side, triangle and operation cases against
   substitution on the host, most of its time the library's first load of

@@ -1,81 +1,42 @@
 # `tools/atomic_cd/`
 
-Generates a **density-fitting (auxiliary) basis for any orbital basis**, one
-element at a time, from nothing but the orbital basis itself: no training
-set, no fitted exponents. It is the atomic Cholesky family of methods
-(aCD/acCD, Aquilante, Lindh and coworkers) in the form Lehtola made
-automatic, including his 2023 contraction step.
+What is left of the Python acCD generator: the PySCF side of the checks on
+the acCD sets it used to write. **The generator is Rust now**:
+`fb_stamps::accd` (`stamps/src/accd.rs`, its module doc the method at
+length) computes one element's set, and `tools/stamps`' `free-breakfast-accd`
+writes every element of an orbital set as one BSE document
+(`data/aux_basis/README.md`, "Regenerating", has the commands; `README.md`'s
+`fb_tools_stamps` row, the options). The Python modules that generated
+(`cli.py`, `aux_set.py`, `compact.py`, `contract.py`, `cholesky.py` and
+`eri_quartet.py`'s pairs and screen) were retired by #2141; the tag
+`cpp-final:tools/atomic_cd` keeps them. The method they ran is kept, as an
+independent reference for `fb_stamps::accd`'s tests, in
+`tools/emit/accd_method.py`.
 
-Everything here is Python over PySCF's integrals. There is no C++
-counterpart: `cpp-final:src/integrals/eri/density_fitting` fits over a ready-made set
-(`data/aux_basis/`) and does not generate one. `data/aux_basis/cc-pVDZ-acCD.json`
-and the seven `*-acCD-6-6.json` sets are ones this tool generated.
+| Module | What it does |
+|---|---|
+| `eri_quartet` | `build_mol`, a PySCF Mole over a basis; `basis_from_bse`, one element's shells out of a BSE document (an orbital set of `data/basis/` or an acCD set of `data/aux_basis/`); `PackedSymmetric`, a packed symmetric matrix. The integral references under `integrals/host/tests/data/` read `data/basis/` through `basis_from_bse` too. |
+| `df_check` | How well an aux set fits: the one-centre ERI error over one atom, and E(DF-RHF) - E(RHF) for CO and CH4. |
 
-## The pipeline
+## Tests
 
-| Step | Module | What it does |
-|---|---|---|
-| 1. Uncontract | `eri_quartet.primitives` | The orbital basis becomes its distinct `(l, exponent)` primitives; contraction coefficients play no role in which products a fit can need. |
-| 2. Pool (opt-in screening) | `eri_quartet.screen_pairs` | Every primitive pair is a candidate, or, with `--screen`, only the pairs a pivoted Cholesky of the atom's own primitive ERIs (aCD) pivots on. |
-| 3. Select (acCD) | `compact` | Per target l, each pair coupling to l (Gaunt rule) gives one pure spherical Gaussian candidate (Lehtola's Eq. 16 effective exponent); a pivoted Cholesky of their unit-diagonal Coulomb metric keeps the pivots. |
-| 4. Contract | `contract` | Per l, the pivots are contracted against the atom's own orbital products: the singular vectors of J = (mu nu\|P) V^-1/2 with s^2 >= epsilon, one general contraction per l (Lehtola 2023, after Kallay's natural auxiliary functions). |
-| (optional) Prune | `compact.pruned_max_l` | Drops target l above Lehtola's Eq. 9 cap, max(2 l_occ, l_occ + l_obs + l_inc). |
-
-`cholesky.pivoted_cholesky` is the one decomposition both Cholesky stages
-run. `df_check` measures a result; `cli` drives it all for one element, and
-`aux_set` runs `cli`'s pipeline over every element of an orbital document.
-
-## Running it
-
-PySCF is in the opt-in `tools` dependency group (`pyproject.toml`), not
-`dev`. From the repo root, and inside the devcontainer with
-`UV_PROJECT_ENVIRONMENT=$PWD/.venv` so the group does not land in the
-image's `/opt/venv` (`tools/README.md`):
+`test/pytest/test_atomic_cd.py` checks the committed `*-acCD-6-6` sets
+against PySCF: each covers its orbital set and stops at i, with carbon's
+function count `data/aux_basis/README.md`'s; each l's functions are
+Coulomb-orthogonal (PySCF's `int2c2e`, 2e-8); the contraction problem is one
+block per (l, m), the same for every m; and cc-pVDZ-acCD-6-6 fits CO and CH4
+within 1e-4 Eh. It skips without the `tools` group (and so on the push gate):
 
 ```sh
-uv run --group tools python -m tools.atomic_cd.cli C cc-pVTZ --df-check
-uv run --group tools python -m tools.atomic_cd.cli C cc-pVTZ --bse-out c.json
-uv run --group tools python -m tools.atomic_cd.cli C label --bse-in orbital.json
+uv run --group tools pytest -rs test/pytest/test_atomic_cd.py
 ```
-
-`--bse-out` writes Basis Set Exchange JSON, spherical, general-contracted,
-coefficients over normalized primitives -- the format `cpp-final:src/io/basis` reads.
-
-A whole set, every element of an orbital document at the defaults, as one
-named document `resolve_aux_basis` finds:
-
-```sh
-uv run --group tools python -m tools.atomic_cd.aux_set \
-    data/basis/cc-pVDZ.json cc-pVDZ-acCD --max-l 4
-```
-
-writes `data/aux_basis/cc-pVDZ-acCD.json` (`-o` elsewhere), in about two
-seconds for cc-pVDZ's 35 elements, the same bytes every run. `--max-l 4` was
-for the C++ kernels' old g ceiling; it binds only on Sc-Zn, whose cc-pVDZ has
-f. `--threshold` and `--contract-threshold` take `cli`'s defaults and are
-recorded in the document's `revision_description`; the `*-acCD-6-6` sets are
-both at 1e-6 with `--max-l 6`, the kernels' i (`data/aux_basis/README.md`
-has their commands and measurements).
-`--df-check` prints the one-centre ERI fitting error and DF-RHF minus
-conventional RHF for the built-in molecules (CO, CH4) that contain the
-element.
-
-## Options and their defaults
-
-| Option | Default | Why |
-|---|---|---|
-| `--contract` / `--no-contract` | on | About 40% fewer functions at equal or better accuracy (table below). |
-| `--contract-threshold EPS` | `1e-5` | Lehtola's "large" epsilon. Absolute, on eigenvalues of J^T J, so it bites harder for heavy atoms; tested on C/H/O only. |
-| `--threshold TAU` | `1e-7` contracted, `1e-4` not | Both Cholesky stages. Tight under contraction, which then sizes the set (Lehtola 2023's recipe, measured better per function than contracting a 1e-4 set); without it, 1e-7 would mean ~400 functions on C/cc-pVTZ. |
-| `--screen` | off | Never shrinks the contracted set, and cost accuracy where the difference was above noise (C/cc-pVTZ CO: 1.0e-6 Eh against 1.1e-7). Buys ~28% fewer primitives and ~18% faster (mu nu\|P) in PySCF, paid back on every run. A speed knob. |
-| `--prune-l [L_INC]` | off; bare flag `1` | Fine for global-fit HF/MP2 energies, but it gives up the threshold's integral-error guarantee for the dropped l (below). |
-| `--max-l L` | `2 * l_obs` | Every l the atom's shells reach, as the papers do. The C++ fitting kernels stop at g, so a set meant for them needs `--max-l 4` (or pruning) today. |
-
-Non-positive thresholds, negative `--max-l`/`--prune-l`, and
-`--contract-threshold` with `--no-contract` are rejected by name. A
-negative exponent-form value needs `=`: `--threshold=-1e-6`.
 
 ## How good is it
+
+Measured with the retired Python tool at its own defaults (1e-7 Cholesky,
+1e-5 contraction, no cap), before the `*-acCD-6-6` setting became the
+default; the `*-acCD-6-6` sets' own measurements are in
+`data/aux_basis/README.md`.
 
 C/H/O with cc-pVTZ, functions per C atom; dE is E(DF-RHF) - E(RHF):
 
@@ -92,7 +53,7 @@ papers describe: no method-specific fitting, tunable accuracy, more
 functions as the orbital basis grows. At cc-pVDZ the CO error floors near 3e-5 at any threshold --
 the one-centre-product limit, since no one-centre function exactly
 represents a two-centre orbital product. Generation is under a second even
-for cc-pV5Z (0.7 s, ~600 MB); `--df-check` at 5Z is a minute, nearly all
+for cc-pV5Z (0.7 s, ~600 MB); its `--df-check` at 5Z was a minute, nearly all
 of it PySCF's conventional reference RHF.
 
 **Pruning trades integrals for energies.** On C/cc-pVTZ (uncontracted),
@@ -100,6 +61,12 @@ of it PySCF's conventional reference RHF.
 energies by under 1e-6 Eh at l_inc = 1 (about 1e-5 at l_inc = 0). That is Eq. 9 working as designed for HF and
 MP2, but integrals involving virtual products -- a CASSCF orbital Hessian,
 CCSD's particle-particle terms -- have not been checked.
+
+**Capping at g costs integrals, not much energy.** On Fe/cc-pVDZ
+`--max-l 4` drops the l = 5, 6 functions that f x f products need: the
+one-centre ERI error goes from 1.1e-6 to 1.1e-2. DF-RHF barely notices: on
+the Zn atom dE is +7.6e-6 Eh either way, on ZnH2 (r = 1.535 A) +1.9e-5
+uncapped against +6.0e-5 capped.
 
 ## Things that were derived or decided here, not copied
 
@@ -121,34 +88,6 @@ CCSD's particle-particle terms -- have not been checked.
   unique-pair matrix (`eri_quartet.PackedSymmetric`), read only through a
   diagonal, a row gather and lower-row blocks.
 
-## Tests
-
-`test/pytest/test_atomic_cd.py`, which skips without the `tools` group (and
-so on the push gate):
-
-```sh
-uv run --group tools pytest -rs test/pytest/test_atomic_cd.py
-```
-
-**Capping at g costs integrals, not much energy.** On Fe/cc-pVDZ
-`--max-l 4` drops the l = 5, 6 functions that f x f products need: the
-one-centre ERI error goes from 1.1e-6 to 1.1e-2. DF-RHF barely notices: on
-the Zn atom dE is +7.6e-6 Eh either way, on ZnH2 (r = 1.535 A) +1.9e-5
-uncapped against +6.0e-5 capped.
-
-## Checked against the C++ side
-
-`cc-pVDZ-acCD` is read by `cpp-final:src/io/basis` (`IoBasisAux.TheAccdSetCoversCcPvdzAndStopsAtG`)
-and fit by the GPU DF-RHF (`DfRhf/PipelineDfScf.MatchesPyscf/h2o_ccpvdz_accd`,
-against PySCF over the same file, `tools/emit/df_reference.py`). The reader
-splits each general contraction into one shell per contracted function,
-every one carrying the full primitive list, so an acCD shell costs its
-primitive count in every three-centre integral (up to 22 on O, 40 on the 3d
-metals), against JKFIT's mostly single-primitive shells.
-
-On H2O, against conventional RHF (-76.026772 Eh): cc-pVDZ-acCD, 101
-functions, dE = +1.8e-5 Eh; cc-pVDZ-JKFIT, 116 functions, +2.1e-5.
-
 ## Not done
 
 - **The acCD-6-6 sets were measured on DF-RHF energies only** (CO, CH4,
@@ -166,7 +105,7 @@ functions, dE = +1.8e-5 Eh; cc-pVDZ-JKFIT, 116 functions, +2.1e-5.
 1. N. H. F. Beebe and J. Linderberg, "Simplifications in the generation and
    transformation of two-electron integrals in molecular calculations",
    *Int. J. Quantum Chem.* **12**, 683 (1977). -- Cholesky decomposition of
-   the ERI matrix; the bound `cholesky.py` relies on.
+   the ERI matrix; the bound the pivoted Cholesky relies on.
 2. H. Koch, A. Sanchez de Meras and T. B. Pedersen, "Reduced scaling in
    electronic structure calculations using Cholesky decompositions",
    *J. Chem. Phys.* **118**, 9481 (2003), doi:10.1063/1.1578621. -- Full
@@ -183,12 +122,12 @@ functions, dE = +1.8e-5 Eh; cc-pVDZ-JKFIT, 116 functions, +2.1e-5.
 5. S. Lehtola, "Straightforward and accurate automatic auxiliary basis set
    generation for molecular calculations with atomic orbital basis sets",
    *J. Chem. Theory Comput.* **17**, 6886 (2021), arXiv:2106.11081. -- The
-   procedure `compact` and `eri_quartet.screen_pairs` follow: primitive
+   procedure `fb_stamps::accd` follows (the screen, `--screen`, was not ported): primitive
    pair candidates, Eq. 16 effective exponents, unit-normalized metric.
 6. S. Lehtola, "Automatic generation of accurate and cost-efficient
    auxiliary basis sets", *J. Chem. Theory Comput.* **19**, 6242 (2023),
    arXiv:2306.11039. -- SVD contraction (`contract`) and Eq. 9 pruning
-   (`compact.pruned_max_l`).
+   (`fb_stamps::accd`'s `prune_l`).
 7. M. Kallay, "A systematic way for the cost reduction of density fitting
    methods", *J. Chem. Phys.* **141**, 244113 (2014),
    doi:10.1063/1.4905005. -- Natural auxiliary functions, the SVD behind

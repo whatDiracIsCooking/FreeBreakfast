@@ -27,7 +27,18 @@
 //! residual is below `primitive_candidate_threshold`, a relative residual
 //! since the diagonal is 1; the pivots are that l's shells. Every target l
 //! from 0 to `2 l_obs` is decomposed (`l_obs` the element's highest orbital
-//! l), unless `max_l` or Lehtola 2023's Eq. 9 cap `prune_l` lowers it.
+//! l), capped at [`MAX_L`], the aux ceiling of the derivative kernels,
+//! unless `max_l` says otherwise or Lehtola 2023's Eq. 9 cap `prune_l`
+//! lowers it. The cap binds only where the orbital set has g (Sc–Zn in the
+//! triple-zeta cc sets), and each element it binds on is logged at `info`,
+//! `Fe: aux truncated at l=6 (full span 8)`.
+//!
+//! **The defaults.** [`contracted_shells`] at
+//! [`PRIMITIVE_CANDIDATE_THRESHOLD`] and [`CONTRACTION_THRESHOLD`], with no
+//! `max_l` and no `prune_l`, is the one per-element generator of the
+//! `*-acCD-6-6` sets: `tools/stamps`' `free-breakfast-accd` writes each
+//! committed set with it, so a carried orbital set's generated aux set is
+//! its committed one, shell for shell.
 //!
 //! **The contraction.** The pivots fit every candidate product, but the
 //! atom's actual orbital products use little of that span. Over the atom's
@@ -58,6 +69,9 @@
 //! | `cholesky.pivoted_cholesky` | `pivots` |
 //! | `compact.to_aux_shells` | each l's pivots as one-primitive [`ShellStamp`]s, tightest first |
 //! | `cli.build_aux_shells(..., contract_threshold)`, unscreened | [`contracted_shells`], `--contract-threshold` named `contraction_threshold` |
+//! | `cli.THRESHOLD`, `cli.CONTRACT_THRESHOLD` (1e-7 and 1e-5) | [`PRIMITIVE_CANDIDATE_THRESHOLD`] and [`CONTRACTION_THRESHOLD`], both 1e-6, the `*-acCD-6-6` sets' setting |
+//! | `aux_set.py`'s `--max-l 6` | [`MAX_L`], the default cap, read from the derivative kernels' header |
+//! | `aux_set.aux_set`, every element of a document | `tools/stamps`' `free-breakfast-accd` |
 //! | `contract.contract` | `contraction`, with `V` scaled to unit diagonal before its eigendecomposition and the sign fixed |
 //! | `contract._inverse_sqrt` (`numpy.linalg.eigh`), `numpy.linalg.svd` | `atomic_scf::svd`'s `jacobi_eigen` (the atomic SCF's) and `jacobi_svd` |
 //! | `--screen` (`eri_quartet.screen_pairs`, aCD) | not ported: it never shrank the contracted set and cost accuracy (`tools/atomic_cd/README.md`) |
@@ -66,12 +80,63 @@
 use std::f64::consts::{PI, SQRT_2};
 
 use contracts::debug_requires;
+use fb_basis::molecule::atom::Element;
 use fb_basis::{Primitive, Shell, ShellStamp};
 use fb_core::primitives::double_factorial_odd;
 use fb_core::types::Double3;
 
 use crate::atomic_scf::svd::{jacobi_eigen, jacobi_svd};
 use crate::one_center::{three_center, two_center};
+
+/// The default `primitive_candidate_threshold`, the `*-acCD-6-6` sets' first
+/// `6`.
+pub const PRIMITIVE_CANDIDATE_THRESHOLD: f64 = 1e-6;
+
+/// The default `contraction_threshold`, the `*-acCD-6-6` sets' second `6`.
+pub const CONTRACTION_THRESHOLD: f64 = 1e-6;
+
+/// The highest target l when no `max_l` is given, i: the derivative kernels'
+/// aux ceiling, `FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`, read from
+/// `integrals/kernels/eri/density_fitting/gradient/gradient.h` as this crate
+/// compiles, since a crate that links nothing cannot take it from
+/// `fb-integrals-sys`. A set within it serves the energy, whose kernels reach
+/// l = 8, and the gradient and Hessian alike.
+///
+/// ```
+/// assert_eq!(fb_stamps::accd::MAX_L, 6);
+/// ```
+pub const MAX_L: i32 = header_value(
+    include_str!("../../integrals/kernels/eri/density_fitting/gradient/gradient.h"),
+    b"#define FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM ((int32_t)",
+);
+
+/// The decimal that follows `prefix` in `header`, up to its `)`: a C
+/// header's `#define NAME ((int32_t)N)`, read at compile time, so a header
+/// that lost the define fails the build.
+const fn header_value(header: &str, prefix: &[u8]) -> i32 {
+    let text = header.as_bytes();
+    let mut at = 0;
+    while at + prefix.len() <= text.len() {
+        let mut k = 0;
+        while k < prefix.len() && text[at + k] == prefix[k] {
+            k += 1;
+        }
+        if k == prefix.len() {
+            let mut value = 0;
+            let mut digit = at + k;
+            while digit < text.len() && text[digit].is_ascii_digit() {
+                value = (value * 10) + (text[digit] - b'0') as i32;
+                digit += 1;
+            }
+            if digit > at + k && digit < text.len() && text[digit] == b')' {
+                return value;
+            }
+            break;
+        }
+        at += 1;
+    }
+    panic!("the header has no such #define of an integer")
+}
 
 /// Two candidate exponents closer than this, relative, are one candidate.
 const DUPLICATE_RTOL: f64 = 1e-12;
@@ -88,7 +153,8 @@ const METRIC_RCOND: f64 = 1e-14;
 /// tightest first.
 ///
 /// The target l run from 0 to `max_l`, default `2 l_obs` with `l_obs` the
-/// highest l of `shells`; `prune_l = Some(l_inc)` caps them further at
+/// highest l of `shells`, capped at [`MAX_L`] and logged where the cap binds
+/// (module doc); `prune_l = Some(l_inc)` caps them further at
 /// Lehtola 2023's Eq. 9, `max(2 l_occ, l_occ + l_obs + l_inc)`, `l_occ` the
 /// neutral atom's highest occupied l. A target l with no candidate gives no
 /// shell.
@@ -122,13 +188,33 @@ pub fn uncontracted_shells(
 
 /// The contracted acCD auxiliary shells of element `z` with orbital
 /// `shells`: [`uncontracted_shells`]' pivots at
-/// `primitive_candidate_threshold`, `max_l` and `prune_l`, then per l one
+/// `primitive_candidate_threshold`, `max_l` (default `2 l_obs` capped at
+/// [`MAX_L`]) and `prune_l`, then per l one
 /// general contraction over that l's pivots (module doc), one shell per
 /// singular value `s` of `J` with `s² ≥ contraction_threshold`, largest
 /// first, each over the l's exponents tightest first with coefficients over
 /// normalized primitives, as a basis file's are, and its largest-magnitude
 /// coefficient positive (the first such, on a tie). An l whose every `s²`
 /// falls below `contraction_threshold` gives no shell.
+///
+/// At the defaults this is the element's `*-acCD-6-6` set, the one
+/// `tools/stamps`' `free-breakfast-accd` writes:
+///
+/// ```
+/// use fb_stamps::accd::{CONTRACTION_THRESHOLD, PRIMITIVE_CANDIDATE_THRESHOLD, contracted_shells};
+///
+/// let orbital = fb_io::basis::resolve_basis("cc-pvdz").unwrap();
+/// let aux = contracted_shells(
+///     1,
+///     orbital.shells_for(1).unwrap(),
+///     PRIMITIVE_CANDIDATE_THRESHOLD,
+///     CONTRACTION_THRESHOLD,
+///     None,
+///     None,
+/// );
+/// let committed = fb_io::basis::resolve_aux_basis("cc-pvdz-accd-6-6").unwrap();
+/// assert_eq!(aux, committed.shells_for(1).unwrap());
+/// ```
 #[debug_requires(!shells.is_empty(), "the element has orbital shells")]
 #[debug_requires(primitive_candidate_threshold > 0.0, "the threshold is positive")]
 #[debug_requires(contraction_threshold > 0.0, "the contraction threshold is positive")]
@@ -159,7 +245,15 @@ fn selection(
 ) -> (Vec<(i32, Vec<f64>)>, f64) {
     let primitives = primitives(shells);
     let l_obs = primitives.iter().map(|&(l, _)| l).max().unwrap_or(0);
-    let mut top = max_l.unwrap_or(2 * l_obs);
+    let span = 2 * l_obs;
+    let mut top = max_l.unwrap_or_else(|| {
+        if span > MAX_L {
+            let symbol = u8::try_from(z).ok().and_then(Element::from_z);
+            let symbol = symbol.map_or_else(|| format!("Z={z}"), |e| e.symbol().to_string());
+            log::info!("{symbol}: aux truncated at l={MAX_L} (full span {span})");
+        }
+        span.min(MAX_L)
+    });
     if let Some(l_inc) = prune_l {
         top = top.min(pruned_max_l(z, l_obs, l_inc));
     }

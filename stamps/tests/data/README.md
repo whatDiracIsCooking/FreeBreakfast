@@ -29,8 +29,9 @@ uv run --group tools tools/emit/sad_reference.py
 
 ## `accd_selection.json`
 
-`tools/atomic_cd`'s uncontracted acCD pivots (its CLI's `--no-contract`,
-unscreened, no `--max-l` or `--prune-l`) for C in cc-pVTZ and Fe in cc-pVDZ
+The retired Python `tools/atomic_cd`'s uncontracted acCD pivots (its CLI's
+`--no-contract`, unscreened, no `--max-l` or `--prune-l`; the method kept in
+`tools/emit/accd_method.py`) for C in cc-pVTZ and Fe in cc-pVDZ
 at `--threshold` 1e-4 and 1e-7, over this tree's `data/basis/` documents
 (read by `eri_quartet.basis_from_bse`, not PySCF's library copies). Written
 by `tools/emit/accd_reference.py`; `fb_stamps::accd` is tested against it.
@@ -49,10 +50,11 @@ uv run --group tools python -m tools.emit.accd_reference
 
 ## `accd_contraction.json`
 
-`tools/atomic_cd`'s SVD-contracted acCD shells for C, Fe and Zn in cc-pVTZ,
+The retired Python `tools/atomic_cd`'s SVD-contracted acCD shells
+(`tools/emit/accd_method.py`) for C, Fe and Zn in cc-pVTZ,
 aug-cc-pVTZ and def2-TZVP at the `*-acCD-6-6` settings (`--threshold` 1e-6,
 `--contract-threshold` 1e-6, `--max-l` 6, unscreened), over this tree's
-`data/basis/` documents, with one change to `contract.py`: each l's metric is
+`data/basis/` documents, with one change to its contraction: each l's metric is
 scaled to unit diagonal before its `eigh`. Unscaled, near-duplicate pivots
 leave the committed sets' coefficients good to about 1e-3 in the Coulomb
 norm, too coarse to test against. Written by

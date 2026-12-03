@@ -98,7 +98,7 @@ const REASONS: &[(&str, Reason)] = &[
     (
         "fb-tools-stamps",
         Reason::Dependents(
-            "the stamp generator, a binary nothing depends on, over crates the run reads \
+            "the stamp and acCD set generators, binaries nothing depends on, over crates the run reads \
              too",
         ),
     ),

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Write the reference data `fb_stamps::accd`'s tests read.
 
-For each (orbital basis, element, threshold) below, `tools/atomic_cd`'s
-uncontracted pipeline (`cli.build_aux_shells` with no contraction threshold,
-no screening, `--max-l` and `--prune-l` unset: the CLI's `--no-contract` at
-that `--threshold`) is run over the element's shells in this tree's own
+For each (orbital basis, element, threshold) below, the retired Python
+tool's uncontracted pipeline (`accd_method.aux_shells` with no contraction
+threshold and no `max_l`: the old CLI's `--no-contract` at that
+`--threshold`, unscreened, unpruned) is run over the element's shells in this tree's own
 `data/basis/<basis>.json`, read by `eri_quartet.basis_from_bse` (not
 PySCF's library copy), and its pivots are recorded per target l: the
 exponents, tightest first, as `repr` strings, with the l's candidate count.
@@ -23,7 +23,8 @@ import pathlib
 import numpy
 import pyscf
 
-from tools.atomic_cd import cli, eri_quartet
+from tools.atomic_cd import eri_quartet
+from tools.emit import accd_method
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CASES = [
@@ -39,7 +40,7 @@ def main() -> None:
     cases = []
     for basis, element, threshold in CASES:
         document = json.loads((ROOT / "data" / "basis" / f"{basis}.json").read_text())
-        shells, summary = cli.build_aux_shells(
+        shells, counts = accd_method.aux_shells(
             element, eri_quartet.basis_from_bse(document, element), threshold
         )
         cases.append(
@@ -50,7 +51,7 @@ def main() -> None:
                 "by_l": [
                     {
                         "l": ell,
-                        "candidates": summary["acCD"][ell]["candidates"],
+                        "candidates": counts[ell],
                         "pivots": [repr(s.exponents[0]) for s in shells[ell]],
                     }
                     for ell in sorted(shells)

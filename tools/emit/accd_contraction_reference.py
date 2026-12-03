@@ -2,19 +2,20 @@
 """Write the coefficient reference `fb_stamps::accd`'s contraction is tested
 against.
 
-For each (orbital basis, element) below, `tools/atomic_cd`'s pipeline at the
-`*-acCD-6-6` settings (`cli.build_aux_shells` at `--threshold` 1e-6,
-`--contract-threshold` 1e-6, `--max-l` 6, unscreened, no `--prune-l`) is run
+For each (orbital basis, element) below, the retired Python tool's pipeline
+at the `*-acCD-6-6` settings (`accd_method.aux_shells` at threshold 1e-6,
+contraction threshold 1e-6, max l 6, unscreened, unpruned) is run
 over the element's shells in this tree's own `data/basis/<basis>.json`
 (read by `eri_quartet.basis_from_bse`, not PySCF's library copy), with ONE
-change to `contract.py`'s method: the l block of the metric V is scaled to
+change to its contraction (`accd_method.contract`, the retired
+`tools/atomic_cd/contract.py`): the l block of the metric V is scaled to
 unit diagonal before its `eigh`, X = D^-1/2 (D^-1/2 V D^-1/2)^-1/2 in place
 of V^-1/2. Any X with X^T V X = 1 gives the same contracted functions, but
 near-duplicate pivot exponents push V's condition number to about 1e14, so
 the unscaled `eigh` leaves the committed sets' coefficients good to only
 about 1e-3 in the Coulomb norm; scaled, the condition number is the unit
-diagonal metric's. The scaling is made by wrapping `contract._inverse_sqrt`,
-so the rest of the method is `contract.py` as it stands.
+diagonal metric's. The scaling is made by wrapping `accd_method._inverse_sqrt`,
+so the rest of the method is as the Python tool had it.
 
 Each contracted function's coefficients are then signed so their
 largest-magnitude entry is positive (the first such on a tie), the
@@ -35,7 +36,8 @@ import pathlib
 import numpy
 import pyscf
 
-from tools.atomic_cd import cli, contract, eri_quartet
+from tools.atomic_cd import eri_quartet
+from tools.emit import accd_method
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 BASES = ["cc-pVTZ", "aug-cc-pVTZ", "def2-TZVP"]
@@ -49,7 +51,7 @@ COMMAND = (
     "python -m tools.emit.accd_contraction_reference"
 )
 
-_unscaled_inverse_sqrt = contract._inverse_sqrt
+_unscaled_inverse_sqrt = accd_method._inverse_sqrt
 
 
 def _scaled_inverse_sqrt(v: numpy.ndarray) -> numpy.ndarray:
@@ -67,12 +69,12 @@ def _signed(row: tuple[float, ...]) -> list[float]:
 
 
 def main() -> None:
-    contract._inverse_sqrt = _scaled_inverse_sqrt
+    accd_method._inverse_sqrt = _scaled_inverse_sqrt
     cases = []
     for basis in BASES:
         document = json.loads((ROOT / "data" / "basis" / f"{basis}.json").read_text())
         for element in ELEMENTS:
-            shells, _summary = cli.build_aux_shells(
+            shells, _counts = accd_method.aux_shells(
                 element,
                 eri_quartet.basis_from_bse(document, element),
                 THRESHOLD,
