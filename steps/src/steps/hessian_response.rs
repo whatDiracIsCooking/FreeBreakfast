@@ -32,7 +32,7 @@ use fb_core_gpu::budget::{Budget, DeviceScratch, HeapSlab, Kind, Layout, Lease, 
 use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::EriManager;
+use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
@@ -129,6 +129,8 @@ pub struct HessianResponseOutput {
     /// the `3 s` identity, then it times −½.
     weights: HeapSlab<f64>,
     atoms: usize,
+    /// [`HessianResponseOutput::batch`].
+    batch: String,
     sweeps: usize,
     passes: usize,
 }
@@ -175,6 +177,20 @@ impl HessianResponseOutput {
     #[must_use]
     pub fn atoms(&self) -> usize {
         self.atoms
+    }
+
+    /// The line the run logs at `info` before its first batch, made with
+    /// the plan: the atoms a batch of the molecule's, the bytes the batch
+    /// was sized within, the key's value or, unset, the larger of the
+    /// 2 GiB default and the plan's least, and, short of every atom, that
+    /// a larger `[eri] mem_per_gpu` widens the batch and the value that
+    /// holds every atom in one (`docs/hessian.md`, "The atom batch's
+    /// width"). The width is never read off what the
+    /// card has left (`docs/memory.md`, "Batched only"), so an unset key
+    /// runs a large molecule at the narrowest batch, and this line says so.
+    #[must_use]
+    pub fn batch(&self) -> &str {
+        &self.batch
     }
 }
 
@@ -426,6 +442,7 @@ impl Step<MainBus> for HessianResponseStep {
             b: budget.heap(vo * x),
             weights: budget.heap(2 * w * w),
             atoms,
+            batch: batch_line(shared, atoms),
             sweeps: 0,
             passes: 0,
         })
@@ -472,10 +489,7 @@ impl Step<MainBus> for HessianResponseStep {
         // In range: `atom_batch` held every extent of a batch to i32.
         let (ni, oi, vi, vo_i, xi) = (n as i32, o as i32, v as i32, vo as i32, x as i32);
 
-        progress(format_args!(
-            "{} coordinates in batches of {} atoms",
-            x, out.atoms
-        ));
+        progress(format_args!("{}", out.batch));
         let t = Tenants::new(shared, out.atoms);
         let mut m1 = scratch.device(GPU0, t.m1);
         let mut h_m1 = scratch.pinned(GPU0, t.h_m1);
@@ -1017,14 +1031,6 @@ impl Files for HessianResponseStep {
     }
 }
 
-/// The step's stream on gpu0, which its copies run on: forked from gpu0's
-/// stream behind the work a copy must follow, and joined into it ahead of
-/// the work that reads an upload, so a copy's `Pending` borrows no BLAS
-/// handle's stream.
-///
-/// # Errors
-/// `InvalidConfig` when the step has no stream on gpu0: a plan with no
-/// device.
 /// One line of the step's progress at `info`, flushed at once, so a run
 /// stopped part way (a time cap's SIGTERM skips the logger's flush at
 /// exit) says how far it got.
@@ -1033,6 +1039,46 @@ fn progress(args: std::fmt::Arguments<'_>) {
     fb_core::log::flush();
 }
 
+/// [`HessianResponseOutput::batch`] at batches of `atoms` atoms. The
+/// bytes that hold every atom are the larger, device or pinned, of a batch
+/// of them all's [`batch_least`], the least `[eri] mem_per_gpu` at which
+/// [`atom_batch`] takes one batch.
+fn batch_line(shared: &Shared, atoms: usize) -> String {
+    let n_atom = shared.dims.n_atom;
+    let set = shared.config.eri.as_ref().and_then(|eri| eri.mem_per_gpu);
+    let key = match set {
+        Some(_) => String::from("[eri] mem_per_gpu"),
+        None => format!(
+            "[eri] mem_per_gpu unset: the larger of {} GiB and the plan's least",
+            DEFAULT_MEM_PER_GPU >> 30
+        ),
+    };
+    let wider = match shared.aux.as_ref() {
+        Some(aux) if atoms < n_atom => {
+            let whole = batch_least(shared, aux, n_atom);
+            format!(
+                "; a larger [eri] mem_per_gpu widens the batch, and {} holds every atom",
+                whole.0.max(whole.1)
+            )
+        }
+        _ => String::new(),
+    };
+    format!(
+        "{} coordinates in batches of {atoms} of the {n_atom} atoms, the widest the ERI buffer \
+         holds within {} B ({key}){wider}",
+        3 * n_atom,
+        eri_limit(shared)
+    )
+}
+
+/// The step's stream on gpu0, which its copies run on: forked from gpu0's
+/// stream behind the work a copy must follow, and joined into it ahead of
+/// the work that reads an upload, so a copy's `Pending` borrows no BLAS
+/// handle's stream.
+///
+/// # Errors
+/// `InvalidConfig` when the step has no stream on gpu0: a plan with no
+/// device.
 fn side(streams: &StepStreams) -> Result<&ForkStream> {
     streams
         .gpus()

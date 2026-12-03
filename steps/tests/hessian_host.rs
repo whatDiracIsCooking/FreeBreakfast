@@ -9,7 +9,9 @@
 //! water's, the unset key plans the atom batch the 2 GiB key does. A set
 //! key past the derivative J/K run's least widens gly10's atom batch,
 //! the buffer's staging sized to the batch's pass of response densities
-//! too (`docs/hessian.md`, "The atom batch's width").
+//! too (`docs/hessian.md`, "The atom batch's width"). The line the run
+//! logs names the width it chose and, short of every atom, that `[eri]
+//! mem_per_gpu` widens it.
 
 mod common;
 
@@ -39,7 +41,8 @@ fn hessian(xyz: &str, mem_per_gpu: Option<u64>, cap_mib: Option<u64>) -> Result<
 /// card with room for the plan, the device cap at its charges rounded up
 /// to a MiB, and is refused by the final node a MiB under it; with the key
 /// set to 2 or 4 GiB it is refused when budgeted, `Unsupported` naming the
-/// key and its value.
+/// key and its value. The line the run logs names its batch of the 73
+/// atoms, the unset key's bytes and that the key widens the batch.
 #[test]
 fn gly10s_hessian_holds_an_atom_batch_with_the_key_unset() {
     let roomy = hessian("gly10.xyz", None, None).expect("gly10's Hessian, the key unset");
@@ -49,6 +52,22 @@ fn gly10s_hessian_holds_an_atom_batch_with_the_key_unset() {
     let charges = ledger.device_total(0) - ledger.remainder(0);
     println!("gly10, the key unset: {atoms} atom(s) a batch, {charges} B charged to gpu0");
     assert!(atoms >= 1, "no atom batch");
+    let line = roomy.output(HessianResponseStep).batch().to_owned();
+    println!("gly10, the key unset: {line}");
+    assert!(atoms < 73, "{line}");
+    let within = line
+        .split_once("holds within ")
+        .and_then(|(_, rest)| rest.split_once(" B ("))
+        .and_then(|(bytes, _)| bytes.parse::<u64>().ok())
+        .unwrap_or_else(|| panic!("no bytes named: {line}"));
+    assert!(within > DEFAULT_MEM_PER_GPU, "{line}");
+    for named in [
+        format!("219 coordinates in batches of {atoms} of the 73 atoms"),
+        String::from("[eri] mem_per_gpu unset: the larger of 2 GiB and the plan's least"),
+        String::from("; a larger [eri] mem_per_gpu widens the batch, and "),
+    ] {
+        assert!(line.contains(&named), "{line}");
+    }
 
     let mib = 1 << 20;
     let room = charges.div_ceil(mib);
@@ -103,4 +122,42 @@ fn gly10s_atom_batch_widens_with_the_limit() {
     println!("gly10 at 7, 8 and 12 GiB: {atoms:?} atoms a batch");
     assert!(17 < atoms[0] && atoms[0] < atoms[1], "{atoms:?}");
     assert_eq!(atoms[2], 73, "{atoms:?}");
+}
+
+/// At 7 GiB, short of every atom, the line the run logs names its batch,
+/// the key's bytes and that the key widens the batch, with the bytes that
+/// hold every atom: at them gly10 plans one batch of all 73, a byte under
+/// fewer. At 12 GiB, one batch, it names the key's bytes and no widening.
+#[test]
+fn the_logged_line_names_the_batch_and_the_key_that_widens_it() {
+    let gib = 1 << 30;
+    let line = |limit: u64| {
+        let plan = hessian("gly10.xyz", Some(limit * gib), Some(64 * 1024))
+            .expect("gly10's Hessian on a 64 GiB card");
+        let out = plan.output(HessianResponseStep);
+        (out.atoms(), out.batch().to_owned())
+    };
+    let (atoms, narrow) = line(7);
+    println!("7 GiB: {narrow}");
+    let within = format!("holds within {} B ([eri] mem_per_gpu)", 7 * gib);
+    assert!(
+        narrow.contains(&format!("batches of {atoms} of the 73 atoms")),
+        "{narrow}"
+    );
+    assert!(narrow.contains(&within), "{narrow}");
+    let whole: u64 = narrow
+        .split_once("; a larger [eri] mem_per_gpu widens the batch, and ")
+        .and_then(|(_, rest)| rest.strip_suffix(" holds every atom"))
+        .and_then(|bytes| bytes.parse().ok())
+        .unwrap_or_else(|| panic!("no widening named: {narrow}"));
+    assert!(7 * gib < whole && whole <= 12 * gib, "{narrow}");
+    let plan = hessian("gly10.xyz", Some(whole), Some(64 * 1024)).expect("at the named bytes");
+    assert_eq!(plan.output(HessianResponseStep).atoms(), 73, "{narrow}");
+    let plan = hessian("gly10.xyz", Some(whole - 1), Some(64 * 1024)).expect("a byte under");
+    assert!(plan.output(HessianResponseStep).atoms() < 73, "{narrow}");
+    let (_, whole) = line(12);
+    println!("12 GiB: {whole}");
+    let within = format!("holds within {} B ([eri] mem_per_gpu)", 12 * gib);
+    assert!(whole.contains("batches of 73 of the 73 atoms"), "{whole}");
+    assert!(whole.ends_with(&within), "{whole}");
 }
