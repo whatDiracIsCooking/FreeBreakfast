@@ -143,7 +143,7 @@ fn a_second_workspace_panics() {
 #[should_panic(expected = "gemm: C is 2 × 2 at leading dimension 2, 4 elements")]
 fn a_short_gemm_operand_panics_before_anything_is_enqueued() {
     let gpu = gpu0();
-    let mut held = gpu.lock().unwrap();
+    let held = gpu.lock().unwrap();
     let a = DeviceBuf::<f64>::new(4);
     let mut c = DeviceBuf::<f64>::new(3);
     let _ = held.gemm(N, N, 2, 2, 2, 1.0, &a, 2, &a, 2, 0.0, &mut c, 2);
@@ -155,7 +155,7 @@ fn a_short_gemm_operand_panics_before_anything_is_enqueued() {
 #[ignore = "tier 4: needs a GPU"]
 fn syevd_with_its_queried_work_diagonalizes() {
     let gpu = gpu0();
-    let mut held = gpu.lock().unwrap();
+    let held = gpu.lock().unwrap();
     let lwork = held.syevd_lwork(3).unwrap();
     let mut a = device(
         held.stream(),
@@ -187,7 +187,7 @@ const SHORT: usize = 64;
 fn a_short_syevd_work_buffer_panics() {
     as_child();
     let gpu = gpu0();
-    let mut held = gpu.lock().unwrap();
+    let held = gpu.lock().unwrap();
     let need = held.syevd_lwork(SHORT).unwrap();
     let (mut a, mut w) = (DeviceBuf::new(SHORT * SHORT), DeviceBuf::new(SHORT));
     let (mut work, mut info) = (DeviceBuf::new(need - 1), DeviceBuf::new(1));
@@ -241,7 +241,7 @@ fn a_short_syevd_work_buffer_panics_at_its_caller() {
 #[ignore = "tier 4: needs a GPU"]
 fn a_short_syevd_work_buffer_enqueues_nothing() {
     let gpu = gpu0();
-    let mut held = gpu.lock().unwrap();
+    let held = gpu.lock().unwrap();
     let need = held.syevd_lwork(SHORT).unwrap();
     let mut state = 7;
     let before: Vec<f64> = (0..SHORT * SHORT).map(|_| uniform(&mut state)).collect();
@@ -319,7 +319,7 @@ fn trsm_matches_a_host_solve() {
     }
     let (k, rhs, alpha) = (ORDER, 77, 1.5);
     let gpu = gpu0();
-    let mut held = gpu.lock().unwrap();
+    let held = gpu.lock().unwrap();
     let mut state = 1808;
     let l = dominant_lower(k, &mut state);
     let lt = |i: usize, j: usize| l[j + i * k];
@@ -465,7 +465,7 @@ fn cholesky_matches_a_host_factor() {
 fn inverse_sqrt_matches_the_host() {
     const FLOOR: f64 = 1e-10;
     let gpu = gpu0();
-    let mut held = gpu.lock().unwrap();
+    let held = gpu.lock().unwrap();
     let mut state = 7;
     let mut values: Vec<f64> = (0..1000)
         .map(|_| 10f64.powf(6.0 * uniform(&mut state)))
@@ -494,7 +494,7 @@ fn inverse_sqrt_matches_the_host() {
 fn a_syrk_mirrored_is_the_symmetric_product() {
     let (n, k) = (37usize, 64usize);
     let gpu = gpu0();
-    let mut held = gpu.lock().unwrap();
+    let held = gpu.lock().unwrap();
     let mut state = 11;
     let a: Vec<f64> = (0..n * k).map(|_| uniform(&mut state)).collect();
     let c0: Vec<f64> = (0..n * n)
@@ -543,7 +543,7 @@ fn a_syrk_mirrored_is_the_symmetric_product() {
 fn symv_and_symm_read_one_triangle() {
     let (n, k, lda) = (29usize, 3usize, 33usize);
     let gpu = gpu0();
-    let mut held = gpu.lock().unwrap();
+    let held = gpu.lock().unwrap();
     let mut state = 23;
     // The symmetric A, whole, column-major n × n.
     let mut a = vec![0.0; n * n];
@@ -738,7 +738,7 @@ fn half_value(bits: u16) -> f64 {
 #[ignore = "tier 4: needs a GPU"]
 fn cast_f64_to_f32_rounds_to_nearest_even() {
     let gpu = gpu0();
-    let mut held = gpu.lock().unwrap();
+    let held = gpu.lock().unwrap();
     let mut state = 11;
     let mut values: Vec<f64> = (0..1000)
         .map(|_| uniform(&mut state) * 10f64.powf(30.0 * uniform(&mut state)))
@@ -773,7 +773,7 @@ fn cast_f64_to_f32_rounds_to_nearest_even() {
 #[ignore = "tier 4: needs a GPU"]
 fn cast_f32_to_f64_is_exact() {
     let gpu = gpu0();
-    let mut held = gpu.lock().unwrap();
+    let held = gpu.lock().unwrap();
     let mut state = 13;
     let mut values: Vec<f32> = (0..1000)
         .map(|_| (uniform(&mut state) * 10f64.powf(30.0 * uniform(&mut state))) as f32)
@@ -815,7 +815,7 @@ fn cast_f64_to_f16_rounds_once_to_nearest_even() {
         assert_eq!(half_bits(x), bits, "the reference's half of {x:e}");
     }
     let gpu = gpu0();
-    let mut held = gpu.lock().unwrap();
+    let held = gpu.lock().unwrap();
     let mut state = 17;
     let mut values: Vec<f64> = (0..1000)
         .map(|_| uniform(&mut state) * 2f64.powf(30.0 * uniform(&mut state) - 10.0))
@@ -841,7 +841,7 @@ fn cast_f64_to_f16_rounds_once_to_nearest_even() {
 #[ignore = "tier 4: needs a GPU"]
 fn cast_f16_to_f64_is_exact_for_every_half() {
     let gpu = gpu0();
-    let mut held = gpu.lock().unwrap();
+    let held = gpu.lock().unwrap();
     let values: Vec<wwr_half> = (0..=u16::MAX).map(|bits| wwr_half { bits }).collect();
     let src = device(held.stream(), &values);
     let mut dst = DeviceBuf::<f64>::new(values.len());
@@ -866,7 +866,7 @@ fn cast_f16_to_f64_is_exact_for_every_half() {
 #[ignore = "tier 4: needs a GPU"]
 fn axpy_is_the_hosts_fma_for_every_element() {
     let gpu = gpu0();
-    let mut held = gpu.lock().unwrap();
+    let held = gpu.lock().unwrap();
     let mut state = 17;
     let len = 1 << 16;
     let x: Vec<f32> = (0..len)

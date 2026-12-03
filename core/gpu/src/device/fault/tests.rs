@@ -127,7 +127,7 @@ fn allocation_child() {
 #[ignore = "tier 4: needs a GPU"]
 fn a_refused_launch_is_the_callers_result_and_launches_nothing() {
     let gpu = GpuResources::new(0, 0);
-    let mut held = gpu.lock().unwrap();
+    let held = gpu.lock().unwrap();
     let mut buf = DeviceBuf::<f64>::new(2);
     let staged = held.stream().upload(&mut buf, Pinned::from(&[4.0; 2][..]));
     drop(staged.unwrap().sync().unwrap());
@@ -152,7 +152,7 @@ fn a_refused_launch_is_the_callers_result_and_launches_nothing() {
 #[ignore = "tier 4: needs a GPU"]
 fn a_failed_launch_is_the_callers_result_naming_the_launch_and_the_code() {
     let gpu = GpuResources::new(0, 0);
-    let mut held = gpu.lock().unwrap();
+    let held = gpu.lock().unwrap();
     let mut buf = DeviceBuf::<f64>::new(2);
     let code = LaunchStatus::from_code(wwr_status::WWR_STATUS_NOT_READY as i32);
     inject("fb_inverse_sqrt", code);

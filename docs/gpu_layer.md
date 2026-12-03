@@ -735,7 +735,15 @@ GPUs onto one of them.
   more before it has read them (`fb_steps::ScfStep`'s convergence read:
   its energy, residual norm, DIIS flag and syevd flag; and, before its
   first turn, the guess's eigenvalues and syevd flag, whose count above
-  the floor is the first J/K pass's width). `[scf]
+  the floor is the first J/K pass's width). An upload a turn's calls
+  read is no wait of its own: it is enqueued on the GPU's stream ahead of
+  them, which orders it, and its `Pending` is joined with the turn's
+  downloads, so the turn's one read hands back its host end too (`fb_scf`'s
+  Davidson: two turns an iteration, G with the new block's transform,
+  the norms and S with the Ritz pairs). It stays open across the BLAS
+  calls because they take the guard's resources shared ("One handle set
+  per GPU, under its lock"); a call that takes the guards mutably, such as
+  a J/K pass, ends it, so a loop puts such a call between turns. `[scf]
   stage_sync`, a measurement off by default, syncs the stream of each GPU
   a stage of the turn ran on where that stage ends, and times the stages:
   every GPU's behind the J/K pass's contractions and behind its reduce
@@ -747,8 +755,14 @@ GPUs onto one of them.
 - **One handle set per GPU, under its lock.** `GpuResources` is a GPU's
   stream, a BLAS and a dense-solver handle made on that stream, and the
   handle workspace; `GpuResources::new` returns it inside a `Mutex`, so
-  every call is a method reached through the guard, `&mut` for the length
-  of the hold. `SetStream` is called once, when the handles are made, and
+  every call is a method reached through the guard, held for the length
+  of the hold. A call that only enqueues, every BLAS, solver and recipes
+  call, takes `&self`: the type is not `Sync`, so a shared borrow keeps
+  the handles to one thread as a mutable one would, and a copy's
+  `Pending`, which borrows the GPU's stream, stays open across the calls
+  that read the copy (a `no_run` doctest on the type). A call that
+  changes a handle's lasting state, `emulate_fp64` and the workspace's
+  bind, takes `&mut`. `SetStream` is called once, when the handles are made, and
   the workspace, `HANDLE_WORKSPACE_BYTES` (128 MiB) of the budget's, is
   bound once and kept until the handles are destroyed, since the library
   keeps its pointer; no handle manages memory of its own. The order is

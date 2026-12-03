@@ -71,7 +71,7 @@ impl GpuResources {
     /// sync.
     #[requires(le!(data.len(), u32::MAX as usize), "data's length fits the launch's u32")]
     #[track_caller]
-    pub fn inverse_sqrt(&mut self, data: &mut impl DeviceSliceMut<f64>, floor: f64) -> Status {
+    pub fn inverse_sqrt(&self, data: &mut impl DeviceSliceMut<f64>, floor: f64) -> Status {
         let _current = self.current();
         let count = data.len() as u32;
         let data = write_address(data);
@@ -114,7 +114,7 @@ impl GpuResources {
     #[requires(le!(src.len(), u32::MAX as usize), "src's length fits the launch's u32")]
     #[track_caller]
     pub fn cast<S: Cast<D>, D>(
-        &mut self,
+        &self,
         src: &impl DeviceSlice<S>,
         dst: &mut impl DeviceSliceMut<D>,
     ) -> Status {
@@ -144,7 +144,7 @@ impl GpuResources {
     #[requires(le!(x.len(), u32::MAX as usize), "x's length fits the launch's u32")]
     #[track_caller]
     pub fn axpy(
-        &mut self,
+        &self,
         alpha: f64,
         x: &impl DeviceSlice<f32>,
         y: &mut impl DeviceSliceMut<f64>,
@@ -180,7 +180,7 @@ impl GpuResources {
     /// that, before anything is enqueued.
     #[track_caller]
     pub fn mirror_triangle(
-        &mut self,
+        &self,
         fill: wwr_blas_fill_mode,
         n: i32,
         a: &mut impl DeviceSliceMut<f64>,
@@ -270,7 +270,7 @@ impl GpuResources {
     )]
     #[track_caller]
     pub fn trsm(
-        &mut self,
+        &self,
         side: wwr_blas_side_mode,
         fill: wwr_blas_fill_mode,
         op: wwr_blas_operation,
@@ -432,7 +432,7 @@ impl GpuResources {
     #[requires(le!(1, flag.len()), "flag holds the flag")]
     #[track_caller]
     pub fn cholesky(
-        &mut self,
+        &self,
         n: usize,
         a: &mut impl DeviceSliceMut<f64>,
         tile: &mut impl DeviceSliceMut<f64>,
