@@ -250,8 +250,8 @@ pub fn mmd_records<'s, H: HostSlice<i32>>(
     // i32_fields and tables_dev have no other user until the enqueued work
     // finishes (DeviceSliceMut's promise); both structs are host values read
     // before the call returns, which only enqueues.
-    let status = unsafe { fb_mmd_records(stream.raw(), n_rec as i32, &src, &out) };
-    launch_status(KERNEL, status)?;
+    let launch = || unsafe { fb_mmd_records(stream.raw(), n_rec as i32, &src, &out) };
+    launch_status(KERNEL, launch)?;
     Ok(uploaded)
 }
 
@@ -346,8 +346,8 @@ pub fn record_bound(
     // no index; bound has no other user until the enqueued work finishes
     // (DeviceSliceMut's promise); the view is a host value read before the
     // call returns, which only enqueues.
-    let status = unsafe { fb_ordered_pair_bound(stream.raw(), &view, bound.as_mut_ptr()) };
-    launch_status(&format!("fb_ordered_pair_bound ({la}, {lb})"), status)
+    let launch = || unsafe { fb_ordered_pair_bound(stream.raw(), &view, bound.as_mut_ptr()) };
+    launch_status(&format!("fb_ordered_pair_bound ({la}, {lb})"), launch)
 }
 
 /// Asserts that `tables`, laid out as [`mmd_records`] takes them, holds a

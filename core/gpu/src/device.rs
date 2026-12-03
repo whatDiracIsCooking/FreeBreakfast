@@ -37,8 +37,9 @@
 //! - [`Range`]: a profiler range on this thread, behind the crate's `tx`
 //!   feature, the device view of a [`scope!`](crate::scope).
 //! - `fault`, in a test build alone (`cfg(test)`, or the crate's
-//!   `test-support` feature): a named runtime, BLAS or solver call made
-//!   to return a chosen status without being made.
+//!   `test-support` feature): a named runtime, BLAS, solver or collective
+//!   call, or kernel launch, made to return a chosen status without being
+//!   made.
 //!
 //! **Each call makes its stream's device current.** A stream and an event
 //! remember their device, and every method holds a [`ScopedDevice`] on it
@@ -116,17 +117,20 @@ pub(crate) fn runtime_status(call: &str, make: impl FnOnce() -> wwr_status) -> S
     }
 }
 
-/// A kernel library's launch status as a [`Status`] naming `what`, the
-/// wrapper and whatever the caller adds: the one bridge from
-/// [`fb_kernel_abi::launch_status`]'s positive range to the runtime's
-/// statuses, which every safe launch calls (`docs/gpu_layer.md`,
-/// "Statuses"). A launch error is named as every other runtime call's is,
-/// at the caller, and out of memory names the kernel stack beside it.
+/// The launch `launch` makes, its status as a [`Status`] naming `what`,
+/// the wrapper and whatever the caller adds after it (`fb_ordered_pair_bound
+/// (1, 2)`): the one bridge from [`fb_kernel_abi::launch_status`]'s
+/// positive range to the runtime's statuses, which every safe launch calls
+/// (`docs/gpu_layer.md`, "Statuses"). A launch error is named as every
+/// other runtime call's is, at the caller, and out of memory names the
+/// kernel stack beside it. In a test build a fault injected for the
+/// wrapper's name, `what` before its first `" ("`, stands in for the
+/// launch's status, `launch` never called (`fault`).
 ///
 /// # Errors
 /// Every status but success, as [`fb_kernel_abi::launch_status`] maps it.
 #[track_caller]
-pub fn launch_status(what: &str, status: LaunchStatus) -> Status {
+pub fn launch_status(what: &str, launch: impl FnOnce() -> LaunchStatus) -> Status {
     use wwr_status::{
         WWR_STATUS_INVALID_DEVICE, WWR_STATUS_INVALID_VALUE, WWR_STATUS_MEMORY_ALLOCATION,
         WWR_STATUS_NO_DEVICE, WWR_STATUS_NOT_READY, WWR_STATUS_NOT_SUPPORTED, WWR_STATUS_UNKNOWN,
@@ -141,6 +145,8 @@ pub fn launch_status(what: &str, status: LaunchStatus) -> Status {
         WWR_STATUS_UNKNOWN,
     ];
     let out_of_memory = WWR_STATUS_MEMORY_ALLOCATION as i32;
+    let wrapper = what.split_once(" (").map_or(what, |(name, _)| name);
+    let status = fault::status(wrapper, launch);
     fb_kernel_abi::launch_status(what, status, out_of_memory, |code, at| {
         let known = ERRORS.into_iter().find(|s| *s as i32 == code)?;
         Some(Err(Error {

@@ -1016,7 +1016,7 @@ And to measure or verify:
   on, `libwwr_capi_ccl.so` builds against `librccl.so.1`, the test
   binaries link it, and the gate's tier 4 passes over every linking crate
   on the one device, which makes no communicator
-  (`core/gpu/src/device/ccl.rs::one_device_has_no_clique`); every
+  (`core/gpu/src/device/ccl/tests.rs::one_device_has_no_clique`); every
   `tier5_` case is listed as not run.
 - **Idle workers**: what rustflow's parking costs while a run waits on the
   device.

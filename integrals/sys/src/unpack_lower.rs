@@ -42,7 +42,7 @@ pub fn unpack_lower(
     // exact); full has no other user until the enqueued work finishes
     // (DeviceSliceMut's promise), so it is apart from packed; the call only
     // enqueues, on the stream whose device is current.
-    let status =
-        unsafe { fb_unpack_lower(stream.raw(), n as i32, packed.as_ptr(), full.as_mut_ptr()) };
-    launch_status("fb_unpack_lower", status)
+    let launch =
+        || unsafe { fb_unpack_lower(stream.raw(), n as i32, packed.as_ptr(), full.as_mut_ptr()) };
+    launch_status("fb_unpack_lower", launch)
 }

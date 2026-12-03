@@ -77,10 +77,10 @@ impl GpuResources {
         // user until the work enqueued here finishes (DeviceSliceMut's
         // promise), on the guard's live stream; the floor's scale is null,
         // which the kernel reads as none.
-        let status = unsafe {
+        let launch = || unsafe {
             fb_recipes_sys::fb_inverse_sqrt(self.stream.raw(), count, data, floor, std::ptr::null())
         };
-        launch_status("fb_inverse_sqrt", status)
+        launch_status("fb_inverse_sqrt", launch)
     }
 
     /// Each element of `src` converted to `D` into the same place of `dst`
@@ -124,8 +124,8 @@ impl GpuResources {
         // `src`, until the work enqueued here finishes (DeviceSliceMut's
         // promise), on the guard's live stream; the wrapper is the one
         // `S::LAUNCH` names for these two element types.
-        let status = unsafe { S::LAUNCH(self.stream.raw(), count, src.as_ptr(), dst) };
-        launch_status(S::NAME, status)
+        let launch = || unsafe { S::LAUNCH(self.stream.raw(), count, src.as_ptr(), dst) };
+        launch_status(S::NAME, launch)
     }
 
     /// `y ← alpha x + y` on the GPU's stream, `x` an `f32`: the recipes'
@@ -154,10 +154,10 @@ impl GpuResources {
         // the contracts, `y` with no other user, so apart from `x`, until
         // the work enqueued here finishes (DeviceSliceMut's promise), on the
         // guard's live stream.
-        let status = unsafe {
+        let launch = || unsafe {
             fb_recipes_sys::fb_axpy_f32_f64(self.stream.raw(), count, alpha, x.as_ptr(), y)
         };
-        launch_status("fb_axpy_f32_f64", status)
+        launch_status("fb_axpy_f32_f64", launch)
     }
 
     /// The strict triangle opposite `fill` of the column-major n × n block
@@ -191,9 +191,10 @@ impl GpuResources {
         // SAFETY: the guard's stream is live; `a` holds the n × n block at
         // lda, checked above, with no other user until the enqueued work
         // finishes (DeviceSliceMut's promise).
-        let status =
-            unsafe { fb_recipes_sys::fb_mirror_triangle(self.stream.raw(), from_lower, n, a, lda) };
-        launch_status("fb_mirror_triangle", status)
+        let launch = || unsafe {
+            fb_recipes_sys::fb_mirror_triangle(self.stream.raw(), from_lower, n, a, lda)
+        };
+        launch_status("fb_mirror_triangle", launch)
     }
 
     /// BLAS's triangular solve on the GPU's stream, the tree's own and never
@@ -334,7 +335,7 @@ impl GpuResources {
                 // checked extents, which stay valid with B's only user this
                 // call until the enqueued work finishes. jb is 1 to the tile;
                 // ncols, lda and ldb are the caller's i32s.
-                let status = unsafe {
+                let launch = || unsafe {
                     fb_trsm_diagonal_f64(
                         self.stream.raw(),
                         jb as i32,
@@ -350,7 +351,7 @@ impl GpuResources {
                         !left,
                     )
                 };
-                launch_status("fb_trsm_diagonal_f64", status)?;
+                launch_status("fb_trsm_diagonal_f64", launch)?;
             }
             // alpha = 0 zeroed this block without reading it, and zeroes the
             // rest block by block the same way: no gemm, which would read A.
@@ -449,10 +450,10 @@ impl GpuResources {
                 // `tile` a whole tile and `flag` one int (the cut and the
                 // contracts), each its memory's only user until the enqueued
                 // work finishes, so the three are apart.
-                let status = unsafe {
+                let launch = || unsafe {
                     fb_cholesky_diagonal(self.stream.raw(), jb as i32, j as i32, d, ni, t, f)
                 };
-                launch_status("fb_cholesky_diagonal", status)?;
+                launch_status("fb_cholesky_diagonal", launch)?;
             }
             let rest = n - j - jb;
             if rest == 0 {

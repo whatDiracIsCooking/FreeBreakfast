@@ -167,7 +167,7 @@ pub fn three_center_gradient_class<'s, H: HostSlice<i32>>(
     // kernel follows; g and cells_dev have no other user until the enqueued
     // work finishes (DeviceSliceMut's promise); the view is a host value
     // read before the call returns, which only enqueues.
-    let status = unsafe {
+    let launch = || unsafe {
         fb_three_center_gradient_class(
             stream.raw(),
             &view,
@@ -183,7 +183,7 @@ pub fn three_center_gradient_class<'s, H: HostSlice<i32>>(
             g.as_mut_ptr(),
         )
     };
-    launch_status(&format!("{KERNEL} ({la}, {lb}, {lp})"), status)?;
+    launch_status(&format!("{KERNEL} ({la}, {lb}, {lp})"), launch)?;
     Ok(uploaded)
 }
 

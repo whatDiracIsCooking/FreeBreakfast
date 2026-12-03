@@ -161,7 +161,7 @@ where
     // its wait; pops and offsets_dev have no other user until
     // the enqueued work finishes (DeviceSliceMut's promise); the launch
     // only enqueues.
-    let status = unsafe {
+    let launch = || unsafe {
         fb_pm_populations(
             stream.raw(),
             n_atoms as i32,
@@ -173,7 +173,7 @@ where
             pops.as_mut_ptr(),
         )
     };
-    launch_status("fb_pm_populations", status)?;
+    launch_status("fb_pm_populations", launch)?;
     Ok(uploaded)
 }
 
@@ -259,7 +259,7 @@ pub fn pm_sweep<D: DeviceSliceMut<i32>>(
         // bytes the Schedule alone holds, so every orbital is in exactly
         // one pair and every index is below n_occ or the padding the kernel
         // sits out; the launch only enqueues.
-        let status = unsafe {
+        let launch = || unsafe {
             fb_pm_pair_angles(
                 stream.raw(),
                 exponent,
@@ -274,11 +274,11 @@ pub fn pm_sweep<D: DeviceSliceMut<i32>>(
                 partner,
             )
         };
-        launch_status("fb_pm_pair_angles", status)?;
+        launch_status("fb_pm_pair_angles", launch)?;
         // SAFETY: the launch above wrote every orbital's partner, each
         // below n_occ, before this one on the stream; the two tensors are
         // distinct slices of n_atoms n_occ² doubles.
-        let status = unsafe {
+        let launch = || unsafe {
             fb_pm_rotate_populations(
                 stream.raw(),
                 n_atoms_i,
@@ -290,11 +290,12 @@ pub fn pm_sweep<D: DeviceSliceMut<i32>>(
                 q_out,
             )
         };
-        launch_status("fb_pm_rotate_populations", status)?;
+        launch_status("fb_pm_rotate_populations", launch)?;
         // SAFETY: as above, over the two n_occ² slices of U.
-        let status =
-            unsafe { fb_pm_rotate_columns(stream.raw(), n_occ_i, u_in, cos, sin, partner, u_out) };
-        launch_status("fb_pm_rotate_columns", status)?;
+        let launch = || unsafe {
+            fb_pm_rotate_columns(stream.raw(), n_occ_i, u_in, cos, sin, partner, u_out)
+        };
+        launch_status("fb_pm_rotate_columns", launch)?;
         std::mem::swap(&mut q_in, &mut q_out);
         std::mem::swap(&mut u_in, &mut u_out);
     }
@@ -336,7 +337,7 @@ pub fn pm_functional(
     let _current = ScopedDevice::new(stream.physical());
     // SAFETY: pops holds n_atoms n_occ² doubles and out one (the
     // contracts, the product an i32); the launch only enqueues.
-    let status = unsafe {
+    let launch = || unsafe {
         fb_pm_functional(
             stream.raw(),
             exponent,
@@ -346,7 +347,7 @@ pub fn pm_functional(
             out.as_mut_ptr(),
         )
     };
-    launch_status("fb_pm_functional", status)
+    launch_status("fb_pm_functional", launch)
 }
 
 /// The `n × n` identity into `u`, column-major, on `stream`
@@ -363,8 +364,8 @@ pub fn pm_functional(
 pub fn pm_identity(stream: &Stream, n: usize, u: &mut impl DeviceSliceMut<f64>) -> Status {
     let _current = ScopedDevice::new(stream.physical());
     // SAFETY: u is n² doubles (the contracts); the launch only enqueues.
-    let status = unsafe { fb_pm_identity(stream.raw(), n as i32, u.as_mut_ptr()) };
-    launch_status("fb_pm_identity", status)
+    let launch = || unsafe { fb_pm_identity(stream.raw(), n as i32, u.as_mut_ptr()) };
+    launch_status("fb_pm_identity", launch)
 }
 
 #[cfg(test)]
