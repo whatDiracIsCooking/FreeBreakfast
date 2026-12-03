@@ -585,6 +585,25 @@ GPUs onto one of them.
   status as a `Status`, a `GpuRuntime` error naming it, out of memory
   included, since an `Allocation` error is a value only where the budget
   refuses a plan.
+- **A failed call names itself, and a test can make one fail.** The
+  error of a runtime, BLAS or dense-solver call is `<call>: <status>`:
+  a runtime call named by its C ABI function (`wwr_memcpy_async: …`,
+  `wwr_malloc: …`, with the bytes as its context), a library call by
+  its wrapper's name (`gemm: …`, `syevd: …`). No healthy card takes
+  those arms, so each such call passes through one seam,
+  `fb_core_gpu::device::fault`: `fault::inject(call, status)` makes the
+  next call of that name, on any thread, return `status` without being
+  made, nothing enqueued, allocated or created, as when the library
+  refuses; the fault is the process's and taken once. The seam is in a
+  test build alone: `cfg(test)` for the crate's own tests, and
+  `fb-core-gpu`'s `test-support` feature, which only a dependent's
+  dev-dependency turns on (`fb-steps`'), for theirs. Every other build
+  has the plain call in its place and no item of the seam, which a
+  test holds over the feature graph of every member's build without
+  its dev-dependencies, the binary's release build among them. A kernel
+  launch's status (`launch_status`) and a collective's do not pass
+  through it, and a test's own fixtures call the runtime directly, so
+  they never take a fault meant for the code under test.
 - **The slices are the layer above's, again.** `DeviceSlice` and
   `DeviceSliceMut` carry the same promise; `part` and `part_mut` cut
   runs (`Part`, `PartMut`) from them, and the crate's own recipes

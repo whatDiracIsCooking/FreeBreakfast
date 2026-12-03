@@ -27,7 +27,7 @@ use wwr_sys::{
 use crate::device::ccl::Rank;
 use crate::device::slice::DeviceSliceMut;
 use crate::device::stream::Stream;
-use crate::device::{ScopedDevice, log_destroy};
+use crate::device::{ScopedDevice, fault, log_destroy};
 
 /// The handle workspace's size: the device memory every BLAS call on a GPU
 /// draws on, bound once (`GpuResources::bind_workspace`).
@@ -40,21 +40,24 @@ pub const CHOLESKY_TILE: usize = FB_CHOLESKY_TILE as usize;
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
-/// A BLAS call's status as a [`Status`] naming `what`.
+/// The status of the BLAS call `what`, made by `make`, as a [`Status`]
+/// naming it; in a test build a fault injected for `what` stands in for
+/// it (`device::fault`).
 #[track_caller]
-fn blas_status(what: &str, code: wwr_blas_status) -> Status {
-    match code {
+fn blas_status(what: &str, make: impl FnOnce() -> wwr_blas_status) -> Status {
+    match fault::status(what, make) {
         wwr_blas_status::WWR_BLAS_STATUS_SUCCESS => Ok(()),
-        _ => Err(Error::gpu(format!("{what}: {code:?}"))),
+        code => Err(Error::gpu(format!("{what}: {code:?}"))),
     }
 }
 
-/// A dense-solver call's status as a [`Status`] naming `what`.
+/// The status of the dense-solver call `what`, made by `make`, as a
+/// [`Status`] naming it, through the fault seam as [`blas_status`].
 #[track_caller]
-fn solver_status(what: &str, code: wwr_solver_status) -> Status {
-    match code {
+fn solver_status(what: &str, make: impl FnOnce() -> wwr_solver_status) -> Status {
+    match fault::status(what, make) {
         wwr_solver_status::WWR_SOLVER_STATUS_SUCCESS => Ok(()),
-        _ => Err(Error::gpu(format!("{what}: {code:?}"))),
+        code => Err(Error::gpu(format!("{what}: {code:?}"))),
     }
 }
 
@@ -187,20 +190,20 @@ impl GpuResources {
         let mut blas: wwr_blas_handle = std::ptr::null_mut();
         // SAFETY: writes one handle through a valid local, with the device
         // current.
-        check_or_abort(blas_status("blas create", unsafe {
+        check_or_abort(blas_status("blas create", || unsafe {
             wwr_sys::wwr_blas_create(&mut blas)
         }));
         // SAFETY: a live handle and a live stream of its device.
-        check_or_abort(blas_status("blas set_stream", unsafe {
+        check_or_abort(blas_status("blas set_stream", || unsafe {
             wwr_sys::wwr_blas_set_stream(blas, stream.raw())
         }));
         let mut solver: wwr_solver_handle = std::ptr::null_mut();
         // SAFETY: as the BLAS create.
-        check_or_abort(solver_status("solver create", unsafe {
+        check_or_abort(solver_status("solver create", || unsafe {
             wwr_sys::wwr_solver_dn_create(&mut solver)
         }));
         // SAFETY: as the BLAS set_stream.
-        check_or_abort(solver_status("solver set_stream", unsafe {
+        check_or_abort(solver_status("solver set_stream", || unsafe {
             wwr_sys::wwr_solver_dn_set_stream(solver, stream.raw())
         }));
         Mutex::new(GpuResources {
@@ -280,12 +283,12 @@ impl GpuResources {
         let _current = self.current();
         // SAFETY: a live handle, nothing in flight on it (`&mut self`), and
         // no mantissa-bit pointer for the library to keep.
-        let code = unsafe {
+        let code = fault::status("blas set_fp64_emulation", || unsafe {
             wwr_sys::wwr_blas_set_fp64_emulation(self.blas, i32::from(bits), std::ptr::null_mut())
-        };
+        });
         match code {
             wwr_blas_status::WWR_BLAS_STATUS_NOT_SUPPORTED if bits > 0 => Ok(false),
-            code => blas_status("blas set_fp64_emulation", code).map(|()| true),
+            code => blas_status("blas set_fp64_emulation", || code).map(|()| true),
         }
     }
 
@@ -318,7 +321,7 @@ impl GpuResources {
         // until the drop, which syncs the stream and destroys the handle
         // before releasing it; nothing is in flight on the handle, which
         // `&mut self` holds.
-        blas_status("blas set_workspace", unsafe {
+        blas_status("blas set_workspace", || unsafe {
             wwr_sys::wwr_blas_set_workspace(self.blas, ptr, workspace.len())
         })?;
         self.workspace = Some(Box::new(workspace));
@@ -342,15 +345,15 @@ impl Drop for GpuResources {
         log_destroy("gpu resources destroy", &current, location);
         // SAFETY: created in `new` and destroyed once, here, with nothing in
         // flight.
-        let solver = unsafe { wwr_sys::wwr_solver_dn_destroy(self.solver) };
-        log_destroy(
-            "solver destroy",
-            &solver_status("solver destroy", solver),
-            location,
-        );
+        let solver = solver_status("solver destroy", || unsafe {
+            wwr_sys::wwr_solver_dn_destroy(self.solver)
+        });
+        log_destroy("solver destroy", &solver, location);
         // SAFETY: as above.
-        let blas = unsafe { wwr_sys::wwr_blas_destroy(self.blas) };
-        log_destroy("blas destroy", &blas_status("blas destroy", blas), location);
+        let blas = blas_status("blas destroy", || unsafe {
+            wwr_sys::wwr_blas_destroy(self.blas)
+        });
+        log_destroy("blas destroy", &blas, location);
         if let Some(rank) = self.rank.take() {
             rank.destroy(location);
         }

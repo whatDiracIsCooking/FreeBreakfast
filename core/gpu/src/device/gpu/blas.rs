@@ -263,7 +263,7 @@ impl GpuResources {
         // its memory's only user, so apart from A and B. The handle is
         // live and on the stream, the scalars host values in its default
         // pointer mode.
-        blas_status("gemm", unsafe {
+        blas_status("gemm", || unsafe {
             T::GEMM(
                 self.blas,
                 op_a,
@@ -310,7 +310,7 @@ impl GpuResources {
         let _current = self.current();
         // SAFETY: the caller's; the handle is live and on the stream, the
         // scalars host values in its default pointer mode.
-        blas_status("gemm", unsafe {
+        blas_status("gemm", || unsafe {
             wwr_sys::wwr_blas_dgemm(
                 self.blas, op_a, op_b, m, n, k, &alpha, a, lda, b, ldb, &beta, c, ldc,
             )
@@ -362,7 +362,7 @@ impl GpuResources {
         // SAFETY: each batch covers its extent, checked above, the C
         // operands apart from one another by their stride, and stays so
         // until the enqueued work finishes; C is its memory's only user.
-        blas_status(routine, unsafe {
+        blas_status(routine, || unsafe {
             T::GEMM_STRIDED_BATCHED(
                 self.blas,
                 op_a,
@@ -416,7 +416,7 @@ impl GpuResources {
         let _current = self.current();
         let y = y.as_mut_ptr();
         // SAFETY: as `gemm`'s, the vectors at stride 1.
-        blas_status("gemv", unsafe {
+        blas_status("gemv", || unsafe {
             T::GEMV(
                 self.blas,
                 op,
@@ -463,7 +463,7 @@ impl GpuResources {
         let _current = self.current();
         let y = y.as_mut_ptr();
         // SAFETY: as `gemm`'s, the vectors at stride 1.
-        blas_status("symv", unsafe {
+        blas_status("symv", || unsafe {
             T::SYMV(
                 self.blas,
                 fill,
@@ -515,7 +515,7 @@ impl GpuResources {
         let _current = self.current();
         let c = c.as_mut_ptr();
         // SAFETY: as `gemm`'s.
-        blas_status("symm", unsafe {
+        blas_status("symm", || unsafe {
             T::SYMM(
                 self.blas,
                 side,
@@ -568,7 +568,7 @@ impl GpuResources {
         let _current = self.current();
         let c = c.as_mut_ptr();
         // SAFETY: as `gemm`'s.
-        blas_status("geam", unsafe {
+        blas_status("geam", || unsafe {
             wwr_sys::wwr_blas_dgeam(
                 self.blas,
                 op_a,
@@ -617,7 +617,7 @@ impl GpuResources {
         let _current = self.current();
         let c = c.as_mut_ptr();
         // SAFETY: as `gemm`'s, `x` at stride 1.
-        blas_status("dgmm", unsafe {
+        blas_status("dgmm", || unsafe {
             wwr_sys::wwr_blas_ddgmm(
                 self.blas,
                 side,
@@ -703,7 +703,7 @@ impl GpuResources {
         let _current = self.current();
         let c = c.as_mut_ptr();
         // SAFETY: as `gemm`'s.
-        blas_status("syrk", unsafe {
+        blas_status("syrk", || unsafe {
             T::SYRK(
                 self.blas,
                 fill,

@@ -365,8 +365,9 @@ impl Stream {
         let mut raw: wwr_stream = std::ptr::null_mut();
         // SAFETY: writes one handle through a valid local, with the device
         // current.
-        let status = unsafe { wwr_sys::wwr_stream_create_with_flags(&mut raw, NON_BLOCKING) };
-        check_or_abort(runtime_status(status));
+        check_or_abort(runtime_status("wwr_stream_create_with_flags", || unsafe {
+            wwr_sys::wwr_stream_create_with_flags(&mut raw, NON_BLOCKING)
+        }));
         Stream { raw, physical }
     }
 
@@ -394,9 +395,11 @@ impl Stream {
             reason = "the step wrapper's sync after `run`, the step layer's edge (docs/gpu_layer.md, \"The runtime\")"
         )]
         // SAFETY: a live stream.
-        let status = unsafe { wwr_sys::wwr_stream_synchronize(self.raw) };
+        let status = runtime_status("wwr_stream_synchronize", || unsafe {
+            wwr_sys::wwr_stream_synchronize(self.raw)
+        });
         waited(start);
-        runtime_status(status)
+        status
     }
 
     /// Make everything enqueued after this wait for `event`'s recorded
@@ -409,7 +412,9 @@ impl Stream {
     pub(crate) fn wait(&self, event: &Event) -> Status {
         let _current = ScopedDevice::new(self.physical);
         // SAFETY: a live stream and a live event.
-        runtime_status(unsafe { wwr_sys::wwr_stream_wait_event(self.raw, event.raw, 0) })
+        runtime_status("wwr_stream_wait_event", || unsafe {
+            wwr_sys::wwr_stream_wait_event(self.raw, event.raw, 0)
+        })
     }
 
     /// Enqueue the zeroing of `dst`.
@@ -437,7 +442,7 @@ impl Stream {
         // SAFETY: `dst` is `bytes` of device memory with no other user
         // until the work enqueued during its borrow finishes
         // (`DeviceSliceMut`'s promise); the stream is live.
-        runtime_status(unsafe {
+        runtime_status("wwr_memset_async", || unsafe {
             wwr_sys::wwr_memset_async(dst.as_mut_ptr().cast(), i32::from(byte), bytes, self.raw)
         })
     }
@@ -575,7 +580,9 @@ impl Stream {
         }
         let _current = ScopedDevice::new(self.physical);
         // SAFETY: the caller's promise for both ends; the stream is live.
-        runtime_status(unsafe { wwr_sys::wwr_memcpy_async(dst, src, bytes, kind, self.raw) })
+        runtime_status("wwr_memcpy_async", || unsafe {
+            wwr_sys::wwr_memcpy_async(dst, src, bytes, kind, self.raw)
+        })
     }
 }
 
@@ -586,8 +593,10 @@ impl Drop for Stream {
         log_destroy("stream destroy", &current, location);
         // SAFETY: created by `wwr_stream_create_with_flags` in `new`, and
         // destroyed once, here; work still enqueued completes first.
-        let status = unsafe { wwr_sys::wwr_stream_destroy(self.raw) };
-        log_destroy("stream destroy", &runtime_status(status), location);
+        let status = runtime_status("wwr_stream_destroy", || unsafe {
+            wwr_sys::wwr_stream_destroy(self.raw)
+        });
+        log_destroy("stream destroy", &status, location);
     }
 }
 
@@ -600,8 +609,9 @@ impl Event {
         let mut raw: wwr_event = std::ptr::null_mut();
         // SAFETY: writes one handle through a valid local, with the device
         // current.
-        let status = unsafe { wwr_sys::wwr_event_create_with_flags(&mut raw, DISABLE_TIMING) };
-        check_or_abort(runtime_status(status));
+        check_or_abort(runtime_status("wwr_event_create_with_flags", || unsafe {
+            wwr_sys::wwr_event_create_with_flags(&mut raw, DISABLE_TIMING)
+        }));
         Event { raw, physical }
     }
 
@@ -614,7 +624,9 @@ impl Event {
     pub fn record(&self, stream: &Stream) -> Status {
         let _current = ScopedDevice::new(self.physical);
         // SAFETY: a live event and a live stream.
-        runtime_status(unsafe { wwr_sys::wwr_event_record(self.raw, stream.raw) })
+        runtime_status("wwr_event_record", || unsafe {
+            wwr_sys::wwr_event_record(self.raw, stream.raw)
+        })
     }
 
     /// Block the host until the recorded point has run, counted and timed
@@ -631,9 +643,11 @@ impl Event {
             reason = "the host's wait on one point of a stream, not all of it (docs/gpu_layer.md, \"The runtime\")"
         )]
         // SAFETY: a live event.
-        let status = unsafe { wwr_sys::wwr_event_synchronize(self.raw) };
+        let status = runtime_status("wwr_event_synchronize", || unsafe {
+            wwr_sys::wwr_event_synchronize(self.raw)
+        });
         waited(start);
-        runtime_status(status)
+        status
     }
 }
 
@@ -644,7 +658,9 @@ impl Drop for Event {
         log_destroy("event destroy", &current, location);
         // SAFETY: created by `wwr_event_create_with_flags` in `new`, and destroyed
         // once, here.
-        let status = unsafe { wwr_sys::wwr_event_destroy(self.raw) };
-        log_destroy("event destroy", &runtime_status(status), location);
+        let status = runtime_status("wwr_event_destroy", || unsafe {
+            wwr_sys::wwr_event_destroy(self.raw)
+        });
+        log_destroy("event destroy", &status, location);
     }
 }
