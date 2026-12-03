@@ -1295,18 +1295,20 @@ has the commands.
 
 **Why not `fb-steps`.** Memcheck instruments each kernel at its first
 launch in a process, and every test binary is a process, so a binary
-pays for every kernel family it touches: on the 3080, `fb-core-gpu`'s
-four binaries took 18 s, and `fb-integrals`' unit tests 40 to 90 s for
-each device case that reaches a new kernel family. Tier 4 has about 400
-cases, `fb-steps`' among them 24 whole example calculations, the
-Hessians and the chains, each reaching most of the ERI ladder in a
-process of its own: the whole tier is hours, past a weekly budget of two
-on a card the nightly and the working day share. The cases `fb-steps`
-holds launch the kernels the wrapped crates' cases launch at smaller
-sizes (the binding crates, `fb-core-gpu`'s BLAS and solver calls with
-their workspace queries, `fb-integrals`' managers), so it is the family
-whose loss costs least. Timing `fb-steps` family by family under
-memcheck, to bring the cheap ones back, is a follow-up.
+pays for every kernel family it touches. On the 3080 (2026-12-03), the
+wrapped crates' test binaries took 130 s for `fb-core-gpu` and the three
+binding crates and about 8 minutes for `fb-integrals`' 26 cases, 40 to 90
+s for each device case that reaches a new kernel family, where the gate
+runs all of tier 4, `fb-steps` included, in about 3 minutes. `fb-steps`
+holds 235 of tier 4's cases in about 45 binaries, 24 of them whole
+example calculations and the rest steps, chains, gradients and Hessians,
+each binary reaching most of the ERI ladder afresh: at that rate an
+estimated hour or more, not yet measured, on a card the nightly and the
+working day share. Its cases launch the kernels the wrapped crates'
+cases launch at smaller sizes (the binding crates, `fb-core-gpu`'s BLAS
+and solver calls with their workspace queries, `fb-integrals`'
+managers), so it is the family whose loss costs least. Timing `fb-steps`
+under memcheck, to bring it or its cheap families back, is a follow-up.
 
 ## What stays out of scope
 

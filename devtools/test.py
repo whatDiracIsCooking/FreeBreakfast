@@ -1850,7 +1850,8 @@ PLANTED_TEST = "planted_oob"
 # Every case left out is listed, with its reason, by each run.
 MEMCHECK_LEFT_OUT: dict[str, str] = {
     "fb-steps": "not in the memcheck subset: whole steps and calculations,"
-    " hours under memcheck, whose kernels the wrapped crates' cases launch",
+    " an hour or more under memcheck, whose kernels the wrapped crates' cases"
+    " launch",
 }
 MEMCHECK_SKIPS: dict[str, str] = {}
 
