@@ -42,7 +42,7 @@ use fb_integrals_host::v_potential_en::point_charges;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::bus::{Dims, MainBus, Shared};
+use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::{EriStep, densities};
 use crate::steps::pcg::Pcg;
 use crate::steps::scf::ScfStep;
@@ -1027,7 +1027,7 @@ fn write_files(out: &mut HessianResponseOutput, shared: &Shared) -> Status {
 /// `hessian_response.json` and the seven arrays' files (the module doc's
 /// "Its files").
 impl Files for HessianResponseStep {
-    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         std::iter::once((RECORD, Vec::new()))
             .chain(array_files(dims))
             .collect()

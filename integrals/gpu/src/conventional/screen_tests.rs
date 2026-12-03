@@ -104,7 +104,7 @@ impl Step<Run> for Eri {
             &s.basis,
             2,
             Some(s.mem_per_gpu),
-            s.threshold,
+            (s.threshold, false),
             PRODUCTS,
             budget,
         )?;

@@ -281,9 +281,8 @@ closed-shell and one open-shell config, run by `fb-steps`' tests.
 
 The mode's plan keeps `metric`, which holds nothing there: `eri` reads it
 by type (`Step::Reads`), so the DAG is the same in both modes, and
-`[metric]`'s `load` or `write` beside the mode is refused. Until
-`g.npy` and `x.npy` land, and the fp32 copies, `[eri]`'s `load`, `write`
-and `fp32_copy` beside the mode are refused at setup.
+`[metric]`'s `load` or `write` beside the mode is refused. Until the fp32
+copies land, `[eri] fp32_copy` beside the mode is refused at setup.
 
 ### Files
 
@@ -291,7 +290,8 @@ and `fp32_copy` beside the mode are refused at setup.
 rows as float64, `n_pp (n_pp + 1) / 2` long, a shape the basis alone
 fixes. A load into a plan that needs `X` from a directory without
 `x.npy` is refused, naming the file. The table's row is
-[`step_files.md`](step_files.md)'s ("Files"), added with them.
+[`step_files.md`](step_files.md)'s ("Files"), and the layout and the
+whole slabs its "The conventional slabs' layout".
 
 ### Where each piece is built
 

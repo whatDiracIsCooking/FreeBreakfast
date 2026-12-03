@@ -30,7 +30,7 @@ use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_io::sad::builtin_sad_density;
 use fb_stamps::SadStampLookup;
 
-use crate::bus::{Dims, GuessType, MainBus, Shared};
+use crate::bus::{Config, Dims, GuessType, MainBus, Shared};
 use crate::steps::roothaan::closed_density;
 use crate::steps::scf::ORBITALS;
 use crate::steps::scf_open::{Open, OpenSpans, spin_densities};
@@ -260,7 +260,7 @@ impl Step<MainBus> for GuessStep {
 
 /// `guess.npy`.
 impl Files for GuessStep {
-    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::from([(FILE, Vec::from([dims.n_ao, dims.n_ao]))])
     }
 }

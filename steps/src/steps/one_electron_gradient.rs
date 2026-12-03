@@ -20,7 +20,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 
-use crate::bus::{Dims, MainBus, Shared};
+use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::gradient::{read_rows, write_rows};
 use crate::steps::scf::ScfStep;
 use crate::steps::{Files, GPU0, staging};
@@ -198,7 +198,7 @@ fn write_files(out: &OneElectronGradientOutput, shared: &Shared) -> Status {
 
 /// The four terms' files (the module doc's "Its files").
 impl Files for OneElectronGradientStep {
-    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         FILES
             .into_iter()
             .map(|file| (file, Vec::from([dims.n_atom, 3])))

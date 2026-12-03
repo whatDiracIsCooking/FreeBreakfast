@@ -3,7 +3,11 @@
 //! the SCF downstream of the loaded B, with B's fp32 copy and without; and
 //! `b.npy`'s shape at two `[eri] schwarz_threshold`s (`docs/step_files.md`,
 //! "B's layout", "The round-trip tests"), and that a build with B on disk
-//! leaves the state a load does.
+//! leaves the state a load does. The conventional mode's files the same
+//! way: `g.npy` for water's RHF, `g.npy` and `x.npy` for its cation's
+//! ROHF (`docs/step_files.md`, "The conventional slabs' layout"), each
+//! slab's host rows bitwise after the load and the SCF energy at the
+//! chain's bar.
 //!
 //! The bars are fixed by analysis, one run each. B's slab and its fp32 copy
 //! are bitwise: the loaded B is the bytes the first run wrote, `b.npy` the
@@ -27,7 +31,8 @@ mod common;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
-use fb_steps::{EriStep, Run, ScfStep};
+use fb_integrals::conventional::Slab;
+use fb_steps::{Eri, EriStep, Run, ScfStep};
 
 use common::ENERGY_BAR;
 
@@ -200,4 +205,78 @@ fn b_npys_shape_is_the_same_at_two_thresholds() {
         std::fs::remove_dir_all(&dir).unwrap();
     }
     assert_eq!(shapes[0], shapes[1], "the shape is the bases' alone");
+}
+
+/// The conventional mode's round trip through `common::round_trip`, which
+/// holds its refusals (no `input`, each file missing and one element
+/// longer): water's closed shell writes and loads `g.npy` alone, its
+/// cation's open shell `g.npy` and `x.npy`. Each file is
+/// `[n_pp (n_pp + 1) / 2]` and the slab's host rows, which hold every row
+/// with the key on, the resident ones too; the loaded slabs' host rows are
+/// the run's bitwise; and the SCF energy from the loaded slabs is the
+/// run's at the chain's bar.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_conventional_slabs_round_trip() {
+    for (what, spin, files) in [
+        ("water", "", &["g.npy"][..]),
+        (
+            "the water cation",
+            "charge = 1\nmultiplicity = 2\n",
+            &["g.npy", "x.npy"][..],
+        ),
+    ] {
+        let text = format!(
+            "[molecule]\nxyz = \"h2o.xyz\"\n{spin}[basis]\nname = \"cc-pvdz\"\n[scf]\n\
+             [resources]\nnan_fill = true\n[eri]\nmode = \"conventional\"\n"
+        );
+        let (ran, loaded) = common::round_trip::<EriStep>(
+            &text,
+            Backing::Real,
+            &format!("eri_files_device_conventional_{}", files.len()),
+            files,
+        );
+        let (Eri::Conventional(a), Eri::Conventional(c)) =
+            (&*ran.plan.output(EriStep), &*loaded.plan.output(EriStep))
+        else {
+            panic!("{what}: the conventional manager");
+        };
+        let n_pp = a.n_pp();
+        let len = n_pp * (n_pp + 1) / 2;
+        let dir = ran.plan.bus().shared().config.output.clone().unwrap();
+        println!(
+            "{what}: {files:?}, {len} doubles each, {:?} rows resident",
+            a.resident_rows()
+        );
+        for (file, slab) in files.iter().zip([Slab::G, Slab::X]) {
+            let host = a
+                .host(slab)
+                .expect("with the key the slab is whole")
+                .to_vec();
+            assert!(
+                host.iter().all(|v| v.is_finite()),
+                "{what}: {file} is whole"
+            );
+            let path = dir.join(file);
+            assert_eq!(fb_io::npy::read_npy_shape(&path).unwrap(), [len]);
+            let mut read = vec![f64::NAN; len];
+            fb_io::npy::read_npy_c_into(&path, &[len], &mut read).unwrap();
+            assert!(bitwise(&read, &host), "{what}: {file} is the slab");
+            let got = c.host(slab).expect("a loaded slab is whole").to_vec();
+            assert!(
+                bitwise(&got, &host),
+                "{what}: the loaded {file} is the run's"
+            );
+        }
+        assert_eq!(a.holds(Slab::X), files.len() == 2, "{what}: X");
+        let (want, got) = (ran.plan.output(ScfStep), loaded.plan.output(ScfStep));
+        assert!(want.converged() && got.converged());
+        let error = (got.energy() - want.energy()).abs();
+        println!(
+            "{what}: E = {:.12}, from the loaded slabs {:.12} ({error:.1e}, bar {ENERGY_BAR:e})",
+            want.energy(),
+            got.energy()
+        );
+        assert!(error <= ENERGY_BAR, "{what}: {error:e} > {ENERGY_BAR:e}");
+    }
 }

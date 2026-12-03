@@ -859,8 +859,7 @@ impl EriTable {
     /// `mem_per_gpu`, or unset its default, under
     /// [`EriStep::least_mem_per_gpu`] at `dims` (the conventional manager
     /// refuses its own least when the budget makes it); and in the
-    /// conventional mode the keys it does not keep yet, `fp32_copy`,
-    /// `load` and `write`.
+    /// conventional mode the key it does not keep yet, `fp32_copy`.
     ///
     /// [`EriStep::least_mem_per_gpu`]: crate::EriStep::least_mem_per_gpu
     fn check(&self, dims: &Dims) -> Result<()> {
@@ -881,11 +880,7 @@ impl EriTable {
             _ => {}
         }
         if self.mode == EriMode::Conventional {
-            let unkept = [
-                ("fp32_copy", self.fp32_copy),
-                ("load", self.load),
-                ("write", self.write == Some(true)),
-            ];
+            let unkept = [("fp32_copy", self.fp32_copy)];
             if let Some((key, _)) = unkept.iter().find(|(_, set)| *set) {
                 return Err(Error::unsupported(format!(
                     "{at}: [eri] {key} = true beside mode = \"conventional\", which keeps no \

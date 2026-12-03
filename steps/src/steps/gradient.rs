@@ -37,7 +37,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::bus::{Dims, MainBus, Shared};
+use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::{EriStep, densities};
 use crate::steps::one_electron_gradient::OneElectronGradientStep;
 use crate::steps::scf::ScfStep;
@@ -330,7 +330,7 @@ impl Step<MainBus> for DfGradientStep {
 /// `df_gradient.json`, `three_center_gradient.npy`, `metric_weight.npy`
 /// and `fitted_pairs.npy` (the module doc's "Their files").
 impl Files for DfGradientStep {
-    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         let (q, n_occ) = (dims.eri.n_aux, dims.n_beta);
         Vec::from([
             (DF_RECORD, Vec::new()),
@@ -509,7 +509,7 @@ impl Step<MainBus> for GradientStep {
 
 /// `gradient.json` and `gradient.npy` (the module doc's "Their files").
 impl Files for GradientStep {
-    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::from([(RECORD, Vec::new()), (FILE, Vec::from([dims.n_atom, 3]))])
     }
 }

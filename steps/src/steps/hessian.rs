@@ -37,7 +37,7 @@ use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessia
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::bus::{Dims, MainBus, Shared};
+use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
 use crate::steps::gradient::{DfGradientStep, GradientStep};
 use crate::steps::harmonic::Harmonic;
@@ -316,7 +316,7 @@ fn write_df_files(out: &DfHessianOutput, shared: &Shared) -> Status {
 /// `three_center_hessian.npy`, `coulomb_cross_hessian.npy` and
 /// `exchange_cross_hessian.npy` (the module doc's "Their files").
 impl Files for DfHessianStep {
-    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         let x = 3 * dims.n_atom;
         std::iter::once(THREE_CENTER)
             .chain(CROSS)
@@ -651,7 +651,7 @@ fn sum_terms(out: &mut HessianOutput, view: &View<'_, MainBus, HessianStep>) -> 
 
 /// `hessian.json` and `hessian.npy` (the module doc's "Their files").
 impl Files for HessianStep {
-    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         let x = 3 * dims.n_atom;
         Vec::from([(RECORD, Vec::new()), (FILE, Vec::from([x, x]))])
     }

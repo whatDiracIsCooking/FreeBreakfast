@@ -16,7 +16,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 
-use crate::bus::{Dims, MainBus, Shared};
+use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::overlap::OverlapStep;
 use crate::steps::{Files, GPU0, OP_N, OP_T, RIGHT, read_file, syevd_lwork, write_file};
 
@@ -179,7 +179,7 @@ impl Step<MainBus> for OrthogonalizerStep {
 
 /// `orthogonalizer.npy`.
 impl Files for OrthogonalizerStep {
-    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::from([(FILE, Vec::from([dims.n_ao, dims.n_ao]))])
     }
 }

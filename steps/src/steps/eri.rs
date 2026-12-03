@@ -19,8 +19,14 @@
 //! (`[eri] load = true`) reads it into the slab and does the rest of the
 //! build's work beside B ([`EriManager::load`]); a loaded step writes the
 //! bytes it read. With either key the slab is whole ("The whole slab", on
-//! [`EriManager`]). The conventional mode writes and loads nothing yet:
-//! setup refuses either key beside it.
+//! [`EriManager`]).
+//!
+//! The conventional mode's files are `g.npy` and, with an open shell,
+//! `x.npy`, each slab's packed rows as float64, `n_pp (n_pp + 1) / 2`
+//! long (`docs/step_files.md`, "The conventional slabs' layout"), written
+//! from the host rows as they are and loaded into them
+//! ([`ConventionalManager::load`]); with either key the slabs are whole
+//! ("The whole slabs", on [`ConventionalManager::load`]).
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
@@ -29,7 +35,7 @@ use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::conventional::{ConventionalManager, Slab};
 use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum, PassTimes};
 
-use crate::bus::{Dims, MainBus, Shared};
+use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::hessian::cross_columns;
 use crate::steps::hessian_response::atom_batch;
 use crate::steps::metric::MetricStep;
@@ -46,8 +52,10 @@ use crate::steps::{Files, Report, aux_basis, lock_eri_and_every_gpu, table};
 /// and building the fitted tensor B, and that page is the build's spec;
 /// or, with `[eri] load`, `b.npy` from `input` and the metric:
 /// [`EriManager::load`]. It writes `b.npy` at its end with `[eri] write`.
-/// The conventional manager's slabs by [`ConventionalManager::build`],
-/// the metric unread.
+/// The conventional manager's slabs by [`ConventionalManager::build`], or
+/// with `[eri] load` from `g.npy` and `x.npy` by
+/// [`ConventionalManager::load`], the metric unread; it writes them at its
+/// end with `[eri] write`.
 /// One stream per buffer of the build's ring.
 #[derive(Clone, Copy)]
 pub struct EriStep;
@@ -145,7 +153,10 @@ impl Step<MainBus> for EriStep {
                 &shared.basis,
                 table.ring,
                 table.mem_per_gpu,
-                table.schwarz_threshold,
+                (
+                    table.schwarz_threshold,
+                    shared.config.writes(Self::NAME) || shared.config.loads(Self::NAME),
+                ),
                 (d.n_alpha > d.n_beta, densities(d)),
                 budget,
             )?;
@@ -205,17 +216,7 @@ impl Step<MainBus> for EriStep {
         }
         let out = match out {
             Eri::Df(m) => m,
-            Eri::Conventional(m) => {
-                m.build(&shared.dims.eri, &shared.basis, streams, scratch)?;
-                log::info!(
-                    "step 'eri': the conventional ERI's {} of {} pair rows resident on the GPUs, \
-                     {:?}",
-                    m.resident_rows().iter().sum::<usize>(),
-                    m.n_pp(),
-                    m.resident_rows()
-                );
-                return Ok(());
-            }
+            Eri::Conventional(m) => return run_conventional(m, shared, streams, scratch),
         };
         let metric = view.read(MetricStep);
         let d = &shared.dims.eri;
@@ -271,13 +272,88 @@ impl Step<MainBus> for EriStep {
     }
 }
 
+/// The conventional mode's `run`: the slabs built, or with `[eri] load`
+/// read from `input`'s files ([`ConventionalManager::load`]), then with
+/// `[eri] write` each written from its host rows in one sequential write.
+///
+/// # Errors
+/// The build's or the load's; a file's read or write.
+fn run_conventional(
+    m: &mut ConventionalManager,
+    shared: &Shared,
+    streams: &StepStreams,
+    scratch: &Lease<'_>,
+) -> Status {
+    let len = slab_len(&shared.dims);
+    if shared.loads(EriStep::NAME) {
+        let input = shared.config.input.as_ref().ok_or_else(|| {
+            Error::config(format!("[{}] load = true with no input", EriStep::NAME))
+        })?;
+        m.load(streams, scratch, |slab, host| {
+            fb_io::npy::read_npy_c_into(&input.join(slab_file(slab)), &[len], host)
+        })?;
+    } else {
+        m.build(&shared.dims.eri, &shared.basis, streams, scratch)?;
+    }
+    log::info!(
+        "step 'eri': the conventional ERI's {} of {} pair rows resident on the GPUs, {:?}",
+        m.resident_rows().iter().sum::<usize>(),
+        m.n_pp(),
+        m.resident_rows()
+    );
+    match &shared.config.output {
+        Some(dir) if shared.config.writes(EriStep::NAME) => {
+            for slab in [Slab::G, Slab::X].into_iter().filter(|&s| m.holds(s)) {
+                // Whole with `[eri] write` (`new`'s `whole`).
+                let host = m.host(slab).ok_or_else(|| {
+                    Error::unsupported(
+                        "eri: [eri] write = true and a conventional slab is not whole",
+                    )
+                })?;
+                fb_io::npy::write_npy_c(&dir.join(slab_file(slab)), &[len], &host)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// The file's name.
 const FILE: &str = "b.npy";
 
-/// `b.npy`, `n_aux × n_col`: the two bases' alone.
+/// A conventional slab's file: `g.npy` or `x.npy`.
+fn slab_file(slab: Slab) -> &'static str {
+    match slab {
+        Slab::G => "g.npy",
+        Slab::X => "x.npy",
+    }
+}
+
+/// A conventional slab's packed rows, `n_pp (n_pp + 1) / 2` doubles,
+/// `n_pp = n_ao (n_ao + 1) / 2`: the orbital basis's alone.
+fn slab_len(dims: &Dims) -> usize {
+    let n_pp = dims.n_ao * (dims.n_ao + 1) / 2;
+    n_pp * (n_pp + 1) / 2
+}
+
+/// `b.npy`, `n_aux × n_col`: the two bases' alone. In the conventional
+/// mode `g.npy` and, with an open shell, `x.npy`, each `n_pp (n_pp + 1) /
+/// 2` long: the orbital basis's and the occupations' alone, so a load
+/// into an open shell from a directory without `x.npy` is refused naming
+/// it.
 impl Files for EriStep {
-    fn files(dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        Vec::from([(FILE, Vec::from([dims.eri.n_aux, dims.eri.n_col]))])
+    fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        if !config.conventional() {
+            return Vec::from([(FILE, Vec::from([dims.eri.n_aux, dims.eri.n_col]))]);
+        }
+        let held: &[Slab] = if dims.n_alpha > dims.n_beta {
+            &[Slab::G, Slab::X]
+        } else {
+            &[Slab::G]
+        };
+        (held.iter())
+            .map(|&s| (slab_file(s), Vec::from([slab_len(dims)])))
+            .collect()
     }
 }
 
