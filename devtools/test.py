@@ -758,7 +758,8 @@ TIER5_REASON = "tier 5: needs two GPUs"
 TEST_LISTED = re.compile(r"^(.+): test$")
 # A case libtest started, whatever followed: under Miri a warning can come
 # between the name and the outcome, which then lands on a line of its own.
-TEST_STARTED = re.compile(r"^test (.+?) \.\.\. ")
+# A `#[should_panic]` case is printed with ` - should panic` after its name.
+TEST_STARTED = re.compile(r"^test (.+?)(?: - should panic)? \.\.\. ")
 TEST_IGNORED = re.compile(r"^test (.+?) \.\.\. ignored(?:, (.*))?$")
 # One case's outcome in libtest's human output, with its time when libtest
 # was asked for it (--report-time, which case_runner.py passes).

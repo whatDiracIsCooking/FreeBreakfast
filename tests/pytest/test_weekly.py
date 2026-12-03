@@ -347,6 +347,7 @@ if gpu and "--list" in args:
     else:
         print("     Running unittests src/lib.rs (/t/deps/fb_core_gpu-0123abcd)")
         print("budget::tests::a: test")
+        print("budget::tests::p: test")
         print("budget::tests::on_a_card: test")
         print("device::tests::d: test")
         print("     Running tests/budget_properties.rs (/t/deps/budget_properties-0a)")
@@ -360,8 +361,9 @@ if gpu:
         # Miri's warning between a case's name and its outcome.
         print("test budget::tests::a ... warning: files in `/proc` can bypass")
         print("ok")
+        print("test budget::tests::p - should panic ... ok")
         print("test budget::tests::on_a_card ... ignored, tier 4: needs a GPU")
-        print("test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured")
+        print("test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured")
     else:
         print("     Running tests/budget_properties.rs (/t/deps/budget_properties-0a)")
         print("test a_plan_keeps_its_counters_and_its_caps ... ok")
@@ -461,7 +463,7 @@ def test_the_miri_leg_runs_the_link_free_binaries_after_the_self_check(
     miri: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     got = gates.weekly_miri("weekly", "4", tmp_path / "w.log")
-    assert got.rc == 0 and got.findings == [] and got.counts == [3, 0, 2]
+    assert got.rc == 0 and got.findings == [] and got.counts == [4, 0, 2]
     calls = [c for c in miri.read_text().splitlines() if " miri test " in f" {c}"]
     runs = [c for c in calls if "--list" not in c]
     # The planted case first, then the crates Miri runs, each interpreted.
@@ -500,7 +502,7 @@ def test_the_miri_leg_runs_the_budgets_host_only_cases_linking_nothing(
     why = gates.MIRI_LINKED_WHY
     # The cases its selections did not reach, the ignored one with its own
     # reason, and none the run reported, a warning between name and outcome
-    # included.
+    # or a should-panic mark included.
     assert f"not run fb_core_gpu unittests src/lib.rs: device::tests::d -- {why}" in out
     assert f"not run flow_device tests/flow_device.rs: fans_out -- {why}" in out
     assert (
@@ -509,6 +511,7 @@ def test_the_miri_leg_runs_the_budgets_host_only_cases_linking_nothing(
     )
     assert "not run doc-tests fb_core_gpu: core/gpu/src/budget.rs - budget" in out
     assert "budget::tests::a --" not in out
+    assert "budget::tests::p --" not in out
     assert "a_plan_keeps_its_counters_and_its_caps --" not in out
 
 
