@@ -20,6 +20,10 @@ fn child_entry() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: re-runs its own binary as a child, a process Miri cannot spawn"
+)]
 fn aborts_with_no_atoms() {
     let out = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "child_entry", "--nocapture", "--test-threads=1"])

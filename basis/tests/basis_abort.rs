@@ -91,6 +91,10 @@ fn expect_abort(case: &str, message: &str) {
 
 /// `BasisShellDeathTest.ShellAbortsOnBadShape`.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: re-runs its own binary as a child, a process Miri cannot spawn"
+)]
 fn shell_aborts_on_bad_shape() {
     expect_abort(
         "shell_negative_l",
@@ -108,6 +112,10 @@ fn shell_aborts_on_bad_shape() {
 
 /// `BasisShellStampDeathTest.AbortsOnBadShape`.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: re-runs its own binary as a child, a process Miri cannot spawn"
+)]
 fn shell_stamp_aborts_on_bad_shape() {
     expect_abort(
         "stamp_negative_l",
@@ -125,6 +133,10 @@ fn shell_stamp_aborts_on_bad_shape() {
 
 /// `BasisSetDeathTest.AtomShellOffsetsAbortOnBadPartition`.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: re-runs its own binary as a child, a process Miri cannot spawn"
+)]
 fn atom_shell_offsets_abort_on_bad_partition() {
     let partition = "BasisSet: atom shell offsets do not partition the shells";
     for case in [
@@ -147,6 +159,10 @@ fn atom_shell_offsets_abort_on_bad_partition() {
 
 /// `BasisSetDeathTest.AoOffsetAbortsOutOfRange`, with its in-range read.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: re-runs its own binary as a child, a process Miri cannot spawn"
+)]
 fn ao_offset_aborts_out_of_range() {
     let basis = BasisSet::new(vec![Shell::new(0, vec![UNIT], Double3::default())]);
     assert_eq!(basis.ao_offset_cart(0), 0);

@@ -24,6 +24,10 @@ fn line_of(needle: &str) -> u32 {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: installs the logger, whose exit flush is registered by atexit, a foreign call Miri cannot make"
+)]
 fn levels_format_counter_and_file_sink() {
     let dir = std::env::temp_dir().join(format!("fb-core-sinks-{}", std::process::id()));
     let path = dir.join("nested/run.log");
@@ -149,6 +153,10 @@ fn run_child(what: &str) -> (std::process::ExitStatus, String) {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: re-runs its own binary as a child, a process Miri cannot spawn"
+)]
 fn a_normal_exit_flushes_the_buffered_tail() {
     let (status, stdout) = run_child("exit");
     assert!(status.success());
@@ -159,6 +167,10 @@ fn a_normal_exit_flushes_the_buffered_tail() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: re-runs its own binary as a child, a process Miri cannot spawn"
+)]
 fn check_or_abort_logs_at_critical_and_aborts() {
     use std::os::unix::process::ExitStatusExt;
     let (status, stdout) = run_child("check_or_abort");

@@ -916,7 +916,11 @@ allowed, clippy's `undocumented_unsafe_blocks` requires a `// SAFETY:`
 comment on every block, which turns the comment the crate already writes into
 a rule and names the blocks that lack one, and
 `multiple_unsafe_ops_per_block` keeps each block to one operation so the
-comment justifies exactly one thing. Miri covers what a lint cannot
+comment justifies exactly one thing. Miri covers what a lint cannot,
+where it can run: the weekly's Miri leg interprets the link-free crates'
+tests, so it reaches neither listed core module of `fb-core-gpu`, whose
+crate links, nor `fb_core::log`'s two calls, since the logger registers
+its exit flush with `atexit`, a foreign call Miri cannot make
 ([`testing.md`](testing.md), "Sanitizers").
 
 A library call reaches the crates above `core` through a safe wrapper, not

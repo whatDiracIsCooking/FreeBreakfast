@@ -11,6 +11,16 @@ workspace = true
 # Link-free: nothing here names wwr-sys or a handle crate, so every
 # link-free crate above it stays link-free
 # (docs/testing.md, "Selection: the workspace graph is the selection graph").
+[features]
+# Builds tests/planted_ub.rs, the planted uninitialised read the weekly
+# Miri leg's self-check runs (docs/testing.md, "Sanitizers"). No gate
+# passes it, so no gate builds or runs that case.
+planted-ub = []
+
+[[test]]
+name = "planted_ub"
+required-features = ["planted-ub"]
+
 [dependencies]
 # pack's debug contracts, and the check macros' doc examples.
 contracts.workspace = true

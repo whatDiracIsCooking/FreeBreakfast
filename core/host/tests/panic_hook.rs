@@ -145,6 +145,10 @@ fn run_child(name: &str, what: &str) -> (ExitStatus, String, String, String) {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: re-runs its own binary as a child, a process Miri cannot spawn"
+)]
 fn a_panic_is_a_critical_line_in_the_file_sink_before_the_abort() {
     let (status, sink, output, stderr) = run_child("child_entry", "abort");
     assert_eq!(status.signal(), Some(libc::SIGABRT), "{status:?}\n{output}");
@@ -175,6 +179,10 @@ fn a_panic_is_a_critical_line_in_the_file_sink_before_the_abort() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: re-runs its own binary as a child, a process Miri cannot spawn"
+)]
 fn at_level_off_a_panic_is_still_written_to_stderr() {
     let (status, sink, output, stderr) = run_child("child_entry", "off");
     assert_eq!(status.signal(), Some(libc::SIGABRT), "{status:?}\n{output}");
@@ -191,6 +199,10 @@ fn at_level_off_a_panic_is_still_written_to_stderr() {
 /// harness, it is a plain `#[should_panic]` test; run as a child, its panic
 /// is also written to the child's sink.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: installs the logger, whose exit flush is registered by atexit, a foreign call Miri cannot make"
+)]
 #[should_panic(expected = "a basis has shells")]
 fn a_should_panic_test_through_the_hook() {
     log::init();
@@ -201,6 +213,10 @@ fn a_should_panic_test_through_the_hook() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: re-runs its own binary as a child, a process Miri cannot spawn"
+)]
 fn the_hook_leaves_should_panic_tests_passing() {
     let (status, sink, output, _) =
         run_child("a_should_panic_test_through_the_hook", "should_panic");
@@ -225,6 +241,10 @@ const TRIPPED: [&str; 4] = [
 ];
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: re-runs its own binary as a child, a process Miri cannot spawn"
+)]
 fn a_tripped_check_ends_the_critical_line_with_its_operands() {
     let (status, sink, output, _) = run_child("child_entry", "values");
     assert!(status.success(), "{status:?}\n{output}");
@@ -246,6 +266,10 @@ fn a_tripped_check_ends_the_critical_line_with_its_operands() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: re-runs its own binary as a child, a process Miri cannot spawn"
+)]
 fn at_level_off_a_tripped_check_has_its_operands_on_stderr() {
     let (status, sink, output, stderr) = run_child("child_entry", "values_off");
     assert!(status.success(), "{status:?}\n{output}");
@@ -275,6 +299,10 @@ fn square_u32(n: u32) -> u32 {
 /// it and 46,341² = 2,147,488,281 does not; a product that wrapped, `None`,
 /// never fits.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: installs the logger, whose exit flush is registered by atexit, a foreign call Miri cannot make"
+)]
 fn fits_i32_holds_at_i32s_limit() {
     log::init();
     assert_eq!(square(46_340), 2_147_395_600);

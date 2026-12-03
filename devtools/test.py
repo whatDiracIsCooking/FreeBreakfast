@@ -95,10 +95,15 @@ weekly: what the weekly timer runs (docs/testing.md "Sanitizers"). The
   lock. Every tier-4 case not wrapped is listed with its reason. Logged to
   <report>/weekly-<stamp>-<rev>-<preset>.log; a failed week of origin/main
   opens or comments on "Weekly fails on origin/main", as the nightly's.
-  Then, with no card, the mutant round: cargo mutants over every link-free
-  crate (devtools/mutants.py), each crate's kill matrix appended to
-  `metrics` as mutants/YYYY-MM.jsonl. A surviving mutant is measured, not
-  failed.
+  Then, with no card, the Miri leg: its self-check
+  (core/host/tests/planted_ub.rs, built by fb-core's planted-ub feature
+  alone, must fail with undefined behaviour reported) and then `cargo
+  +$FB_RUST_NIGHTLY miri test` over the test binaries of every link-free
+  crate but those MIRI_LEFT_OUT names, in target/miri. Every case Miri did
+  not run is listed with its reason. Then the mutant round: cargo mutants
+  over every link-free crate (devtools/mutants.py), each crate's kill
+  matrix appended to `metrics` as mutants/YYYY-MM.jsonl. A surviving
+  mutant is measured, not failed.
 
 coverage: line coverage (docs/testing.md "Coverage"). `cargo llvm-cov` over
   tiers 1 to 3, then tier 4 of every crate that links on the preset's card
@@ -2415,6 +2420,222 @@ def weekly_memcheck(
     return WeeklyLeg(rc, counts, errors, unwrapped)
 
 
+# The weekly's Miri leg (docs/testing.md, "Sanitizers"): tier 3's test
+# binaries interpreted by Miri, on the pinned nightly toolchain, no card.
+# Isolation off: the cases write temporary files, read the clock and read
+# FREE_BREAKFAST_FAST_TESTS and PROPTEST_CASES, none of which an isolated
+# interpreter allows. Deterministic floats: by default Miri adds a few ulps
+# of noise to every transcendental function, as a platform's libm may, and a
+# case that pins a result exactly then fails, which is no undefined
+# behaviour.
+MIRI_FLAGS = "-Zmiri-disable-isolation -Zmiri-deterministic-floats"
+# A property test's case count under Miri: proptest's 256 cost minutes a
+# case in the interpreter, and the leg looks for undefined behaviour on the
+# paths a case takes, not for the input that breaks a relation, which the
+# gates' tier 3 runs at full count.
+MIRI_PROPTEST_CASES = "16"
+# Its own target directory: Miri's artifacts are not the gates'.
+MIRI_TARGET = REPO_ROOT / "target" / "miri"
+# The leg's self-check: one read of uninitialised memory, in a case only its
+# feature builds, which no gate passes (core/host/tests/planted_ub.rs).
+MIRI_PLANTED_CRATE = "fb-core"
+MIRI_PLANTED_FEATURE = "planted-ub"
+MIRI_PLANTED_TEST = "planted_ub"
+# What Miri stops a test binary for: undefined behaviour, an operation the
+# interpreter cannot do (a foreign call, a process spawn), a leak at exit,
+# a deadlock. Each ends the binary there, so the cases after it in that
+# binary do not run. Its line starts the error, or follows the case's own
+# `test <name> ... `, which libtest printed before the case ran.
+MIRI_FINDING = re.compile(
+    r"(?:^|^test .* \.\.\. )(error: (?:Undefined Behavior|unsupported operation"
+    r"|memory leaked|deadlock|the main thread terminated).*)$"
+)
+# The link-free crates the leg leaves out whole, each with why. Every case
+# left out is listed, with its reason, by each run; a case left out within a
+# crate carries `#[cfg_attr(miri, ignore = "miri: …")]`, which libtest
+# prints with its reason.
+# Timed 2026-12-03 (docs/testing.md, "The weekly run"); each left-out crate
+# forbids unsafe_code.
+_MIRI_NUMERICS = (
+    "not in the Miri subset: numerics, minutes a case interpreted and over"
+    " 15 minutes for one"
+)
+_MIRI_SCANS = (
+    "not in the Miri subset: scans of the tree's sources, over 15 minutes"
+    " for one interpreted"
+)
+MIRI_LEFT_OUT: dict[str, str] = {
+    "fb-device-check": _MIRI_SCANS,
+    "fb-doc-check": _MIRI_SCANS,
+    "fb-integrals-host": _MIRI_NUMERICS,
+    "fb-io": _MIRI_NUMERICS,
+    "fb-stamps": _MIRI_NUMERICS,
+    "fb-tools-stamps": "not in the Miri subset: each case runs one of its"
+    " binaries as a child, which Miri cannot spawn",
+}
+
+
+class MiriLeg(NamedTuple):
+    """What the Miri leg brings back for the summary line."""
+
+    rc: int
+    # [passed, failed, ignored] of the interpreted run.
+    counts: list[int]
+    # One `<binary>: <Miri's error line>` per binary Miri stopped.
+    findings: list[str]
+    # Every tier-3 case Miri did not run, as `<binary>: <case> -- why`.
+    unrun: list[str]
+
+
+def rust_nightly() -> str | None:
+    """The pinned nightly toolchain Miri runs on: FB_RUST_NIGHTLY, which
+    the image sets, else docker/Dockerfile.base's ARG RUST_NIGHTLY, the
+    one place it is written down (as doctor.sh reads it)."""
+    if name := os.environ.get("FB_RUST_NIGHTLY"):
+        return name
+    try:
+        text = (REPO_ROOT / "docker" / "Dockerfile.base").read_text()
+    except OSError:
+        return None
+    m = re.search(r"^ARG RUST_NIGHTLY=(\S+)$", text, re.MULTILINE)
+    return m.group(1) if m else None
+
+
+def miri_unavailable(nightly: str | None) -> str | None:
+    """Why `cargo +<nightly> miri` cannot run here, or None."""
+    if not nightly:
+        return "no pinned nightly toolchain (FB_RUST_NIGHTLY, docker/Dockerfile.base)"
+    proc = subprocess.run(
+        ["cargo", f"+{nightly}", "miri", "--version"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return f"miri on {nightly} not found -- it lives in the container"
+    return None
+
+
+def miri_cmd(nightly: str, *args: str) -> list[str]:
+    """`cargo +<nightly> miri test --locked <args>`."""
+    return ["cargo", f"+{nightly}", "miri", "test", "--locked", *args]
+
+
+def miri_env() -> dict[str, str]:
+    """The leg's environment: the gates' fast set, Miri's own target
+    directory, its flags and the property tests' count."""
+    return dict(
+        fast_env(),
+        CARGO_TARGET_DIR=str(MIRI_TARGET),
+        MIRIFLAGS=MIRI_FLAGS,
+        PROPTEST_CASES=MIRI_PROPTEST_CASES,
+    )
+
+
+def miri_findings(lines: list[str]) -> list[str]:
+    """One `<binary>: <error line>` for each error Miri stopped a test
+    binary with, the binary named as cargo_counts names it."""
+    found = []
+    name = "?"
+    for line in lines:
+        if m := CARGO_RUNNING.match(line):
+            name = cargo_binary(m)
+        elif m := MIRI_FINDING.match(line.strip()):
+            found.append(f"{name}: {m.group(1)}")
+    return found
+
+
+def miri_planted_verdict(rc: int, lines: list[str]) -> str | None:
+    """None when the planted case failed as the self-check needs: Miri
+    reported its read as undefined behaviour and the run exited non-zero.
+    Else why the leg cannot be trusted."""
+    ub = [f for f in miri_findings(lines) if "Undefined Behavior" in f]
+    if rc == 0:
+        return "the planted read passed: the run did not go through Miri"
+    if not ub:
+        return f"the planted case failed (exit {rc}) with no undefined behaviour"
+    return None
+
+
+def weekly_miri(tag: str, jobs: str, log: Path) -> MiriLeg:
+    """The Miri leg: every link-free crate's test binaries -- the
+    libraries', binaries' and tests/ targets', not the doc-tests -- under
+    `cargo miri test` on the pinned nightly toolchain, in MIRI_TARGET, with
+    no card, the slow cases returning at once (FREE_BREAKFAST_FAST_TESTS)
+    and each property test at MIRI_PROPTEST_CASES. First the self-check:
+    the planted case (MIRI_PLANTED_TEST) must fail with undefined behaviour
+    reported, or the leg is refused. Every tier-3 case Miri did not run is
+    listed with its reason."""
+    fail = MiriLeg(1, [0, 0, 0], [], [])
+    nightly = rust_nightly()
+    if why := miri_unavailable(nightly):
+        say(f"{tag}: {why}", err=True)
+        return fail._replace(rc=2)
+    try:
+        every = link_free_crates()
+    except (CargoError, ValueError, KeyError) as e:
+        say(f"{tag}: miri: cannot list the link-free crates: {e}", err=True)
+        return fail
+    crates = [c for c in every if c not in MIRI_LEFT_OUT]
+    left_out = [c for c in every if c in MIRI_LEFT_OUT]
+    say(f"{tag}: miri over {len(crates)} crate(s): {' '.join(crates)}", log=log)
+    say(f"{tag}: miri on {nightly}, MIRIFLAGS={MIRI_FLAGS}", log=log)
+    env = miri_env()
+    jflag = ["-j", jobs] if jobs else []
+    selected = [a for c in crates for a in ("-p", c)]
+    targets = ["--lib", "--bins", "--tests"]
+    planted = miri_cmd(
+        nightly,
+        *jflag,
+        *("-p", MIRI_PLANTED_CRATE, "--features", MIRI_PLANTED_FEATURE),
+        *("--test", MIRI_PLANTED_TEST),
+    )
+    rc, lines = run_captured(planted, env, log)
+    if why := miri_planted_verdict(rc, lines):
+        say(f"{tag}: miri self-check FAILED: {why}", err=True, log=log)
+        return fail
+    say(f"{tag}:   self-check: the planted read failed the run, as it must")
+    start = time.monotonic()
+    cmd = miri_cmd(nightly, *jflag, "--no-fail-fast", *selected, *targets)
+    rc, lines = run_captured(cmd, env, log)
+    rows, counts = cargo_counts(lines)
+    for row in rows:
+        say(f"{tag}:   {row}", log=log)
+    say(f"{tag}:   {slow_line(True)}", log=log)
+    findings = miri_findings(lines)
+    unrun = cargo_skips(lines)
+    # Listed by the stable toolchain in the gates' own target directory:
+    # a listing runs no case. A crate left out is listed whole, with no
+    # target filter: `--lib` refuses a crate that has only binaries.
+    listings = [
+        ([*selected, "--doc"], "doc-test: not interpreted by the Miri leg"),
+        *((["-p", c], MIRI_LEFT_OUT[c]) for c in left_out),
+    ]
+    for sel, why in listings:
+        lrc, listed = cargo_listing(sel, [], cargo_env(), log)
+        if lrc != 0:
+            say(f"{tag}: miri: FAILED to list the cases it did not run", err=True)
+            return MiriLeg(lrc, counts, findings, unrun)
+        unrun += cargo_listed(listed, why)
+    say(
+        f"{tag}:   miri: {counts[0]} passed, {counts[1]} failed,"
+        f" {counts[2]} ignored, {len(findings)} finding(s)"
+        f" ({time.monotonic() - start:.0f}s)",
+        log=log,
+    )
+    for f in findings:
+        say(f"{tag}:   {f}", log=log)
+    if unrun:
+        say(f"{tag}: miri did not run {len(unrun)} case(s):", log=log)
+        for u in unrun:
+            say(f"{tag}:   not run {u}", log=log)
+    else:
+        say(f"{tag}: miri did not run: none", log=log)
+    if rc:
+        say(f"{tag}: miri FAILED: cargo miri test exited {rc}", err=True)
+    return MiriLeg(rc, counts, findings, unrun)
+
+
 def load_mutants():
     """devtools/mutants.py, by path, as load_metrics."""
     spec = importlib.util.spec_from_file_location(
@@ -2545,6 +2766,7 @@ def weekly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
     order. Nothing is fetched or run."""
     preset = args.preset or "default"
     skips = ", ".join([*MEMCHECK_LEFT_OUT, *MEMCHECK_SKIPS]) or "nothing else"
+    miri_skips = ", ".join(MIRI_LEFT_OUT) or "no crate"
     return [
         f"{args.rev} checked out clean in {cfg['WEEKLY_WORKTREE']}, then its"
         " own test.py",
@@ -2554,18 +2776,25 @@ def weekly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         f" {PLANTED_TEST}, which must fail), then every tier-4 crate's test"
         " binaries under compute-sanitizer " + " ".join(MEMCHECK_FLAGS),
         f"   left out: doc-tests, {TIER5_PREFIX}*, {skips}; each listed",
-        "2. mutants: cargo mutants "
+        f"2. miri: cargo +{rust_nightly()} miri test, no card, MIRIFLAGS="
+        f"{MIRI_FLAGS} PROPTEST_CASES={MIRI_PROPTEST_CASES}: the self-check"
+        f" ({MIRI_PLANTED_CRATE} --features {MIRI_PLANTED_FEATURE} --test"
+        f" {MIRI_PLANTED_TEST}, which must fail), then every link-free"
+        " crate's test binaries",
+        f"   left out: doc-tests, cfg_attr(miri, ignore) cases, {miri_skips};"
+        " each listed",
+        "3. mutants: cargo mutants "
         + " ".join(load_mutants().ROUND_ARGS)
         + " over every link-free crate, no card; each crate's kill matrix"
         " appended to metrics (mutants/YYYY-MM.jsonl)",
-        "3. the week's issue",
+        "4. the week's issue",
     ]
 
 
 def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
-    """The inner half, in the weekly checkout: the memcheck leg, the mutant
-    round, then the issue. The later legs (ASan, Miri) plug in beside
-    memcheck."""
+    """The inner half, in the weekly checkout: the memcheck leg, the Miri
+    leg, the mutant round, then the issue. The later leg (ASan) plugs in
+    beside memcheck."""
     tag = "weekly"
     preset = args.preset or "default"
     jobs = args.jobs or cfg["BUILD_JOBS"]
@@ -2582,17 +2811,22 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     say(f"{tag}: {REPO_ROOT} @ {rev}  preset={preset} -> {log}")
     leg = weekly_memcheck(tag, cfg, preset, jobs, log)
     failed = [f"memcheck (rc={leg.rc})"] if leg.rc else []
-    # The card is free again: the round needs none.
+    # The card is free again: Miri and the round need none.
+    miri = weekly_miri(tag, jobs, log)
+    if miri.rc:
+        failed.append(f"miri (rc={miri.rc})")
     mut = weekly_mutants(tag, cfg, log)
     if mut.rc:
         failed.append(f"mutants (rc={mut.rc})")
-    rc = leg.rc or mut.rc
+    rc = leg.rc or miri.rc or mut.rc
     verdict = "PASS" if rc == 0 else f"FAIL(rc={rc})"
     summary = (
         f"test.py weekly {verdict}  rev={rev}  preset={preset}  mode=weekly"
         f"  stamp={stamp}{run_fields(args)}"
         f"  memcheck={'/'.join(map(str, leg.counts))}"
         f"  memcheck-errors={len(leg.errors)}  unwrapped={len(leg.unwrapped)}"
+        f"  miri={'/'.join(map(str, miri.counts))}"
+        f"  miri-findings={len(miri.findings)}  miri-unrun={len(miri.unrun)}"
         f"  mutants={'/'.join(map(str, mut.counts))}"
     )
     if mut.sha:
@@ -2611,7 +2845,7 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         text = log.read_text(errors="replace") if log.is_file() else ""
         cases = [
             {"name": e, "binary": "memcheck", "status": "fail"} for e in leg.errors
-        ]
+        ] + [{"name": f, "binary": "miri", "status": "fail"} for f in miri.findings]
         return gate_body(tag, ni.failure_body(week, failed, cases, ni.excerpt(text)))
 
     field = file_issue(args.issue_title, rc == 0, week, body, log, tag)
@@ -3157,7 +3391,8 @@ def parse(argv: list[str]) -> argparse.Namespace:
     nightly = gates.add_parser("nightly", help="what the timer runs")
     weekly = gates.add_parser(
         "weekly",
-        help="what the weekly timer runs: memcheck over tier 4, the mutant round",
+        help="what the weekly timer runs: memcheck over tier 4, Miri and the"
+        " mutant round over tier 3",
     )
     coverage = gates.add_parser(
         "coverage", help="line coverage over tiers 1 to 4, per crate"
