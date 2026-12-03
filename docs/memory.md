@@ -72,8 +72,9 @@ step's first `run` takes it (`Lease::heap`), as it takes its remainder.
   and the fill, once it has uploaded those columns, gives the resident
   rows' pages back ("Heap given back").
 - **Not with B on disk.** With `[eri] write` or `load` the slab is
-  declared whole with `Budget::heap` on any GPU count, so `b.npy` is
-  written from it and a load reads it there
+  declared whole with `Budget::heap` on any GPU count and the build
+  places nothing on the device, so `b.npy` is written from it and a load
+  reads it there
   ([`step_files.md`](step_files.md), "B's layout").
 - **Only the step's own rows.** The rows are a slab's first, and a unit
   of the step's claims is one of them; a step whose rows are elsewhere
