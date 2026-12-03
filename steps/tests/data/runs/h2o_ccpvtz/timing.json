@@ -1,0 +1,107 @@
+{
+  "budget": 6568657,
+  "execute": 344374143,
+  "profile": "release",
+  "setup": 147110000,
+  "steps": [
+    {
+      "began": 20890,
+      "ended": 195027334,
+      "held": 24930,
+      "loaded": false,
+      "locks": [],
+      "name": "overlap",
+      "released": 195025794,
+      "run": 194992583,
+      "scopes": [],
+      "sync": 8351,
+      "waited": false
+    },
+    {
+      "began": 19860,
+      "ended": 195032994,
+      "held": 23410,
+      "loaded": false,
+      "locks": [],
+      "name": "core_hamiltonian",
+      "released": 195032144,
+      "run": 195004134,
+      "scopes": [],
+      "sync": 4600,
+      "waited": false
+    },
+    {
+      "began": 14640,
+      "ended": 126252,
+      "held": 17920,
+      "loaded": false,
+      "locks": [],
+      "name": "guess",
+      "released": 125732,
+      "run": 101782,
+      "scopes": [],
+      "sync": 5990,
+      "waited": false
+    },
+    {
+      "began": 195032704,
+      "ended": 240542514,
+      "held": 195042764,
+      "loaded": false,
+      "locks": [
+        "Gpu(0)"
+      ],
+      "name": "orthogonalizer",
+      "released": 240539474,
+      "run": 45488010,
+      "scopes": [],
+      "sync": 10770,
+      "waited": false
+    },
+    {
+      "began": 22160,
+      "ended": 195203777,
+      "held": 26780,
+      "loaded": false,
+      "locks": [],
+      "name": "metric",
+      "released": 195202947,
+      "run": 195020584,
+      "scopes": [],
+      "sync": 155583,
+      "waited": false
+    },
+    {
+      "began": 195205557,
+      "ended": 286620355,
+      "held": 240553984,
+      "loaded": false,
+      "locks": [
+        "Manager(Eri)",
+        "Gpu(0)"
+      ],
+      "name": "eri",
+      "released": 286618495,
+      "run": 46059181,
+      "scopes": [],
+      "sync": 5580,
+      "waited": true
+    },
+    {
+      "began": 286623655,
+      "ended": 344334233,
+      "held": 286626515,
+      "loaded": false,
+      "locks": [
+        "Manager(Eri)",
+        "Gpu(0)"
+      ],
+      "name": "scf",
+      "released": 344332883,
+      "run": 57699518,
+      "scopes": [],
+      "sync": 7030,
+      "waited": false
+    }
+  ]
+}

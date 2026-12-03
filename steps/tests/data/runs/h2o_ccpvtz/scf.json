@@ -1,0 +1,10 @@
+{
+  "converged": true,
+  "energy": -76.05712185099874,
+  "fp32_iterations": 0,
+  "guess_rank": 7,
+  "iterations": 18,
+  "n_alpha": 5,
+  "n_beta": 5,
+  "residual": 5.410079347633788e-12
+}

@@ -10,7 +10,10 @@
 //! terms = true`, the SCF converged to 1e-12 Eh and a commutator of 1e-10,
 //! no Schwarz screen, `[eri]` otherwise at its defaults, NaN-filled, under
 //! the allocation record every test binary of the steps installs
-//! (`tests/common`).
+//! (`tests/common`). The SCF is loaded from the case's run directory under
+//! `tests/data/runs`, written at those tolerances (`common::loaded`), but
+//! for the skew water in cc-pVDZ, the family's representative, and the
+//! central difference's displaced gradients, which run the whole chain.
 //!
 //! **The bars, one run, by analysis** (`docs/hessian.md`, "The bars").
 //!
@@ -191,33 +194,57 @@ struct Found {
     de: f64,
 }
 
-/// The Hessian calculation of `case`, its terms apart when `terms`, run.
-fn hessian(case: &Value, terms: bool) -> Found {
-    hessian_on(case, terms, &[0], None, 2).0
+/// The run directory of the reference case `case`, under `tests/data/runs`.
+fn fixture(case: &Value) -> &'static str {
+    match case["name"].as_str().unwrap() {
+        "h2o" => "h2o_skew_ccpvdz",
+        "h2co" => "h2co_skew_ccpvdz",
+        "h2o_tz" => "h2o_skew_ccpvtz",
+        "h2o_minimum" => "h2o_minimum_ccpvdz",
+        name => panic!("{name} has no run directory"),
+    }
 }
 
-/// [`hessian`] on `devices`, at `[eri] mem_per_gpu` `mem` (unset for
-/// `None`) and `ring`; and the atoms a batch of `hessian_response`.
+/// The Hessian calculation's config of `case`: its SCF loaded from the
+/// case's run directory ([`common::loaded`]), or with `full` the whole
+/// chain at [`tight`]'s tolerances, the run directory's.
+fn config(case: &Value, full: bool) -> Config {
+    if !full {
+        return common::loaded(fixture(case), Calculation::Hessian);
+    }
+    // FULL CHAIN: the family's representative, the Hessian on the chain
+    // from the SAD guess.
+    let mut config = common::reference_config(case, "hessian_");
+    config.calculation = Some(Calculation::Hessian);
+    config.hessian = Some(HessianTable::default());
+    config.gradient = Some(GradientTable::default());
+    tight(&mut config);
+    config
+}
+
+/// The Hessian calculation of `case`, its terms apart when `terms`, its
+/// SCF loaded, run.
+fn hessian(case: &Value, terms: bool) -> Found {
+    hessian_on(config(case, false), case, terms, &[0], None, 2).0
+}
+
+/// [`hessian`] of `config`, `case`'s, on `devices`, at `[eri]
+/// mem_per_gpu` `mem` (unset for `None`) and `ring`; and the atoms a batch
+/// of `hessian_response`.
 fn hessian_on(
+    mut config: Config,
     case: &Value,
     terms: bool,
     devices: &[i32],
     mem: Option<u64>,
     ring: usize,
 ) -> (Found, usize) {
-    let mut config = common::reference_config(case, "hessian_");
     config.resources.devices = devices.to_vec();
     let eri = config.eri.as_mut().unwrap();
     eri.mem_per_gpu = mem;
     eri.ring = ring;
-    config.calculation = Some(Calculation::Hessian);
-    let mut table = HessianTable::default();
-    table.terms = terms;
-    config.hessian = Some(table);
-    let mut gradient = GradientTable::default();
-    gradient.terms = terms;
-    config.gradient = Some(gradient);
-    tight(&mut config);
+    config.hessian.as_mut().unwrap().terms = terms;
+    config.gradient.as_mut().unwrap().terms = terms;
     let run = run(config, Backing::Real).expect("the Hessian calculation runs");
     for line in run.report() {
         println!("{line}");
@@ -254,10 +281,11 @@ fn tight(config: &mut Config) {
 /// `name`'s total and five terms against PySCF's within [`TERM_BAR`], its
 /// asymmetry within [`ASYMMETRY_BAR`] of the largest element, its sum rule
 /// within [`SUM_RULE_BAR`], and its frequencies one per internal mode; with
-/// `fused`, the fused run's total at the same bar too.
-fn check(name: &str, fused: bool) {
+/// `fused`, the fused run's total at the same bar too; each run the whole
+/// chain with `full`, else its SCF loaded.
+fn check(name: &str, fused: bool, full: bool) {
     let case = case(name);
-    let found = hessian(&case, true);
+    let found = hessian_on(config(&case, full), &case, true, &[0], None, 2).0;
     let n_atom = case["atoms"].as_array().unwrap().len();
     let x = 3 * n_atom;
     assert_eq!(found.total.len(), x * x, "3 n_atom square");
@@ -275,7 +303,9 @@ fn check(name: &str, fused: bool) {
     if fused {
         held.push((
             "total (fused)",
-            hessian(&case, false).total,
+            hessian_on(config(&case, full), &case, false, &[0], None, 2)
+                .0
+                .total,
             array(&case, "total"),
         ));
     }
@@ -310,11 +340,12 @@ fn check(name: &str, fused: bool) {
     assert_eq!(found.frequencies.len(), x - 6, "{report}");
 }
 
-/// The skew water in cc-pVDZ / cc-pVDZ-JKFIT, split and fused.
+/// The skew water in cc-pVDZ / cc-pVDZ-JKFIT, split and fused: the
+/// family's representative, the whole chain.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_skew_water_in_cc_pvdz_matches_pyscf() {
-    check("h2o", true);
+    check("h2o", true, true);
 }
 
 /// The skew formaldehyde in cc-pVDZ / cc-pVDZ-JKFIT: two heavy atoms,
@@ -322,7 +353,7 @@ fn the_skew_water_in_cc_pvdz_matches_pyscf() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_skew_formaldehyde_in_cc_pvdz_matches_pyscf() {
-    check("h2co", false);
+    check("h2co", false, false);
 }
 
 /// The skew water in cc-pVTZ / cc-pVTZ-JKFIT: f shells, g in the fitting
@@ -333,7 +364,7 @@ fn the_skew_water_in_cc_pvtz_matches_pyscf() {
     if fast_tests() {
         return;
     }
-    check("h2o_tz", false);
+    check("h2o_tz", false, false);
 }
 
 /// The least `[eri] mem_per_gpu` the skew water's calculation runs at on a
@@ -358,7 +389,7 @@ fn forced(case: &Value, ring: usize) -> u64 {
 /// largest element; the forced runs one atom a batch.
 fn across(devices: &[i32]) {
     let case = case("h2o");
-    let (plain, _) = hessian_on(&case, false, &[0], None, 2);
+    let (plain, _) = hessian_on(config(&case, false), &case, false, &[0], None, 2);
     let largest = max_abs(&plain.total);
     let mem = forced(&case, 1);
     let mut report = format!("h2o on {devices:?}, against one GPU of max |H| {largest:.4}:");
@@ -367,7 +398,7 @@ fn across(devices: &[i32]) {
         ("forced, ring 1", devices, Some(mem), 1),
         ("forced on one GPU, ring 1", &[0][..], Some(mem), 1),
     ] {
-        let (found, atoms) = hessian_on(&case, false, on, mem, ring);
+        let (found, atoms) = hessian_on(config(&case, false), &case, false, on, mem, ring);
         let off = max_abs_difference(&found.total, &plain.total);
         report += &format!(" {what} ({atoms} atoms a batch) {:.1e};", off / largest);
         assert!(off <= SAME_BAR * largest, "{report}");
@@ -396,6 +427,7 @@ fn tier5_two_devices_give_one_gpus_hessian() {
 /// The gradient calculation of `case`, at [`tight`]'s tolerances, run: its
 /// total, `n_atom × 3`.
 fn gradient(case: &Value) -> Vec<f64> {
+    // FULL CHAIN: a displaced geometry, which no run directory holds.
     let mut config = common::reference_config(case, "hessian_difference_");
     config.calculation = Some(Calculation::Gradient);
     config.gradient = Some(GradientTable::default());

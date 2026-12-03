@@ -41,6 +41,7 @@ const SAME_BAR: f64 = 1e-10;
 const FREQUENCY_BAR: f64 = 1e-3;
 
 /// Water's Hessian calculation, every table but the step's.
+// FULL CHAIN: a round trip, which runs the chain to write its files.
 const WATER: &str = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
                      [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
                      [resources]\nnan_fill = true\n";

@@ -8,7 +8,10 @@
 //! cc-pVDZ / cc-pVDZ-acCD-6-6 and in cc-pVTZ / cc-pVTZ-JKFIT. Each runs the
 //! calculation's plan, `[gradient] terms = true`, the SCF converged to
 //! 1e-12 Eh and a commutator of 1e-10, no Schwarz screen
-//! (`schwarz_threshold = 0`), `[eri]` otherwise at its defaults.
+//! (`schwarz_threshold = 0`), `[eri]` otherwise at its defaults: loaded
+//! from the case's run directory under `tests/data/runs`, written at those
+//! tolerances (`common::loaded`), but for water in cc-pVDZ, the family's
+//! representative, which runs the whole chain.
 //!
 //! **The bars, one run, the C++ `df_rhf` test's.** Every component of
 //! each of the six terms and of the total within 1e-8 hartree/bohr of
@@ -47,7 +50,7 @@
 mod common;
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{Calculation, GradientStep, GradientTable, ScfStep, ScfTable, run};
+use fb_steps::{Calculation, Config, GradientStep, GradientTable, ScfStep, ScfTable, run};
 use serde_json::Value;
 
 use common::dimer::{
@@ -95,18 +98,32 @@ struct Found {
     de: f64,
 }
 
-/// The gradient calculation of `case`, its terms apart when `terms`, run.
-fn gradient(case: &Value, terms: bool) -> Found {
+/// The gradient calculation's config of `case`: its SCF loaded from the
+/// case's run directory ([`common::loaded`]), or with `full` the whole
+/// chain, the SCF converged to 1e-12 Eh and a commutator of 1e-10, as the
+/// run directory's was.
+fn config(case: &Value, full: bool) -> Config {
+    if !full {
+        return common::loaded(case["name"].as_str().unwrap(), Calculation::Gradient);
+    }
+    // FULL CHAIN: the family's representative, the gradient on the chain
+    // from the SAD guess.
     let mut config = common::reference_config(case, "gradient_");
     config.calculation = Some(Calculation::Gradient);
-    let mut table = GradientTable::default();
-    table.terms = terms;
-    config.gradient = Some(table);
+    config.gradient = Some(GradientTable::default());
     config.eri.as_mut().unwrap().schwarz_threshold = 0.0;
     let scf = config.scf.as_mut().unwrap();
     scf.max_iterations = 200;
     scf.energy_tolerance = 1e-12;
     scf.commutator_tolerance = 1e-10;
+    config
+}
+
+/// The gradient calculation of `case`, its terms apart when `terms`, run:
+/// the whole chain with `full`, else its SCF loaded.
+fn gradient(case: &Value, terms: bool, full: bool) -> Found {
+    let mut config = config(case, full);
+    config.gradient.as_mut().unwrap().terms = terms;
     let run = run(config, Backing::Real).expect("the gradient calculation runs");
     let scf = run.plan.output(ScfStep);
     assert!(scf.converged());
@@ -122,10 +139,11 @@ fn gradient(case: &Value, terms: bool) -> Found {
 
 /// `case`'s six terms and total against PySCF's within [`TERM_BAR`], and
 /// the total's sum over the atoms within [`SUM_BAR`]; with `fused`, the
-/// fused pass's total at the same bar too.
-fn check(name: &str, fused: bool) {
+/// fused pass's total at the same bar too; each run the whole chain with
+/// `full`, else its SCF loaded.
+fn check(name: &str, fused: bool, full: bool) {
     let case = case(name);
-    let Found { total, terms, de } = gradient(&case, true);
+    let Found { total, terms, de } = gradient(&case, true, full);
     let n_atom = case["atoms"].as_array().unwrap().len();
     assert_eq!(total.len(), 3 * n_atom, "n_atom × 3");
     assert!(total.iter().all(|g| g.is_finite()), "{total:?}");
@@ -139,7 +157,7 @@ fn check(name: &str, fused: bool) {
     if fused {
         held.push((
             "total (fused)",
-            gradient(&case, false).total,
+            gradient(&case, false, full).total,
             rows(&case["total"]),
         ));
     }
@@ -158,18 +176,19 @@ fn check(name: &str, fused: bool) {
     assert!(drift <= SUM_BAR, "{report}");
 }
 
-/// Water in cc-pVDZ / cc-pVDZ-JKFIT, split and fused.
+/// Water in cc-pVDZ / cc-pVDZ-JKFIT, split and fused: the family's
+/// representative, the whole chain.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_in_cc_pvdz_matches_pyscf() {
-    check("h2o_ccpvdz", true);
+    check("h2o_ccpvdz", true, true);
 }
 
 /// The ammonium cation in cc-pVDZ / cc-pVDZ-JKFIT: a charge, five atoms.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ammonium_in_cc_pvdz_matches_pyscf() {
-    check("nh4_ccpvdz", false);
+    check("nh4_ccpvdz", false, false);
 }
 
 /// A distorted water in cc-pVDZ / cc-pVDZ-JKFIT: no symmetry to hide a
@@ -177,7 +196,7 @@ fn ammonium_in_cc_pvdz_matches_pyscf() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn distorted_water_in_cc_pvdz_matches_pyscf() {
-    check("h2o_distorted_ccpvdz", false);
+    check("h2o_distorted_ccpvdz", false, false);
 }
 
 /// Water in cc-pVDZ over the generated cc-pVDZ-acCD-6-6 aux set, general
@@ -185,14 +204,14 @@ fn distorted_water_in_cc_pvdz_matches_pyscf() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_over_cc_pvdz_accd_matches_pyscf() {
-    check("h2o_ccpvdz_accd", false);
+    check("h2o_ccpvdz_accd", false, false);
 }
 
 /// Water in cc-pVTZ / cc-pVTZ-JKFIT: f orbital shells.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_in_cc_pvtz_matches_pyscf() {
-    check("h2o_ccpvtz", false);
+    check("h2o_ccpvtz", false, false);
 }
 
 /// The default screen against none, each SCF at the tight commutator, the

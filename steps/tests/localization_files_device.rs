@@ -25,6 +25,7 @@ use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, LocalizationStep, run};
 
 /// Water's localization, its table last.
+// FULL CHAIN: a round trip, which runs the chain to write its files.
 const LOCALIZATION: &str = "calculation = \"localization\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
                             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
                             [resources]\nnan_fill = true\n[localization]\n";

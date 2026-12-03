@@ -1,0 +1,107 @@
+{
+  "budget": 2499375,
+  "execute": 266071068,
+  "profile": "release",
+  "setup": 154886037,
+  "steps": [
+    {
+      "began": 14601,
+      "ended": 181062784,
+      "held": 16831,
+      "loaded": false,
+      "locks": [],
+      "name": "overlap",
+      "released": 181061244,
+      "run": 181037913,
+      "scopes": [],
+      "sync": 6340,
+      "waited": false
+    },
+    {
+      "began": 13250,
+      "ended": 181097295,
+      "held": 18491,
+      "loaded": false,
+      "locks": [],
+      "name": "core_hamiltonian",
+      "released": 181095835,
+      "run": 181067394,
+      "scopes": [],
+      "sync": 9790,
+      "waited": false
+    },
+    {
+      "began": 10340,
+      "ended": 82072,
+      "held": 12720,
+      "loaded": false,
+      "locks": [],
+      "name": "guess",
+      "released": 81302,
+      "run": 61372,
+      "scopes": [],
+      "sync": 7310,
+      "waited": false
+    },
+    {
+      "began": 181066694,
+      "ended": 222849049,
+      "held": 181074705,
+      "loaded": false,
+      "locks": [
+        "Gpu(0)"
+      ],
+      "name": "orthogonalizer",
+      "released": 222845419,
+      "run": 41762884,
+      "scopes": [],
+      "sync": 10480,
+      "waited": false
+    },
+    {
+      "began": 15871,
+      "ended": 181112605,
+      "held": 18361,
+      "loaded": false,
+      "locks": [],
+      "name": "metric",
+      "released": 181111155,
+      "run": 181087954,
+      "scopes": [],
+      "sync": 4880,
+      "waited": false
+    },
+    {
+      "began": 181114845,
+      "ended": 236007203,
+      "held": 222859519,
+      "loaded": false,
+      "locks": [
+        "Manager(Eri)",
+        "Gpu(0)"
+      ],
+      "name": "eri",
+      "released": 236005983,
+      "run": 13142734,
+      "scopes": [],
+      "sync": 4110,
+      "waited": true
+    },
+    {
+      "began": 236009733,
+      "ended": 266044348,
+      "held": 236012063,
+      "loaded": false,
+      "locks": [
+        "Manager(Eri)",
+        "Gpu(0)"
+      ],
+      "name": "scf",
+      "released": 266043828,
+      "run": 30026815,
+      "scopes": [],
+      "sync": 5000,
+      "waited": false
+    }
+  ]
+}

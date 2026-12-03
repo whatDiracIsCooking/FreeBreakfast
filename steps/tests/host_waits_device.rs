@@ -30,6 +30,7 @@ use fb_steps::{EriStep, LocalizationTable, MainBus, ScfStep, run};
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn each_read_of_several_copies_is_one_host_wait() {
+    // FULL CHAIN: the SCF loop's host waits are what is counted.
     let ring = 2;
     let mut config = common::chain("h2o.xyz");
     let at = {

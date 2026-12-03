@@ -1,6 +1,7 @@
 //! The `one_electron_hessian` step on a card (tier 4): the skew water in
 //! cc-pVDZ over cc-pVDZ-JKFIT, the DF-RHF converged to 1e-12 Eh and a
-//! commutator of 1e-10 with no Schwarz screen, then the step's one-electron
+//! commutator of 1e-10 with no Schwarz screen, loaded from the case's run
+//! directory under `tests/data/runs` (`common::loaded`), then the step's one-electron
 //! term (its kinetic, potential and overlap terms summed) and its nuclear
 //! term against PySCF's `df.hessian.rhf` over the same documents and
 //! geometry: `_partial_hess_ejk`'s `e1` and `hess_nuc`, in
@@ -37,8 +38,8 @@ mod common;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Dag, Executor};
 use fb_steps::{
-    CoreHamiltonianStep, EriStep, GuessStep, MainBus, MetricStep, OneElectronHessianStep,
-    OrthogonalizerStep, OverlapStep, ScfStep,
+    Calculation, CoreHamiltonianStep, EriStep, GuessStep, MainBus, MetricStep,
+    OneElectronHessianStep, OrthogonalizerStep, OverlapStep, ScfStep,
 };
 use serde_json::Value;
 
@@ -65,12 +66,7 @@ fn the_skew_waters_one_electron_hessian_matches_pyscfs() {
         &std::fs::read_to_string(common::data("one_electron_hessian.json")).unwrap(),
     )
     .unwrap();
-    let mut config = common::reference_config(&case, "one_electron_hessian_");
-    config.eri.as_mut().unwrap().schwarz_threshold = 0.0;
-    let scf = config.scf.as_mut().unwrap();
-    scf.max_iterations = 200;
-    scf.energy_tolerance = 1e-12;
-    scf.commutator_tolerance = 1e-10;
+    let config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
 
     let mut dag = Dag::new();
     dag.add(OverlapStep)

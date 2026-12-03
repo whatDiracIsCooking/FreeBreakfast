@@ -1,0 +1,17 @@
+# The SCF of gradient.json's nh4_ccpvdz, written into nh4_ccpvdz/ by
+#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/nh4_ccpvdz.toml
+# (provenance.json beside it has the card and the revision).
+output = "nh4_ccpvdz"
+[molecule]
+xyz = "nh4_ccpvdz.xyz"
+charge = 1
+multiplicity = 1
+[basis]
+name = "cc-pvdz"
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+schwarz_threshold = 0.0
+[scf]
+max_iterations = 200
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10

@@ -295,6 +295,25 @@ real GPUs is named `tier5_*` ("Selecting GPU tiers in cargo").
 | The executor's width | `[resources] host_task_threads` at 2 and at 8 | The same energy, and no starvation with workers waiting on locks |
 | A round trip | `steps/tests/common/mod.rs::round_trip` ([`step_files.md`](step_files.md), "The round-trip tests"): one helper, used by one test per step, every step (the overlap's first). It runs the calculation with the step's `write` on into a directory, keeping the step's host bytes, then loads the step in a fresh plan with `input` set to that directory | The loaded `Output` against the run's bitwise wherever it is read from a file, since both sides are one run's bytes; what a load rebuilds (the SCF's D) at the step's own bar; one downstream product at its own bar, which shows every reader is satisfied (none for a step nothing reads, `gradient` and `hessian`); a missing file and a wrong shape each a config error at setup |
 | A leak case | `steps/tests/leak_device.rs`: one chain, water in STO-3G fitted over STO-3G, run four times in one process, each pass a whole run made and torn down, and what the process holds read after the first complete pass, which pays for the context, the libraries' code and any static cache, and after the last. The budget's live bytes are `fb_core_gpu::budget::live_bytes`, on the host and per device, counted as each buffer is made and dropped, in a test build alone (`fb-core-gpu`'s `test-support` feature) | Tier 4. That a run torn down gives back every byte its budget allocated, exactly, on the host and every device; that this process's VRAM (amdgpu's fdinfo, unread on CUDA) grows at most the driver's 2 MiB allocation granularity, and its resident set at most glibc's 64 MiB retained-arena bound; and that a planted leak, a test-only step forgetting a buffer of each kind, fails the same check. A cache that keeps a run's memory, #1248's, fails it. A leak case is an ordinary assertion, not a trip case, and its chain stays under the gates' 1.5 s |
+| Loaded upstream | `steps/tests/data/runs/<case>/`: one run directory per reference case, written by the tree's own binary from `<case>.toml` beside it at the tight convergence the references take (1e-12 Eh, a commutator of 1e-10), its card and revision in `provenance.json`; `steps/tests/common/mod.rs::loaded(case, calculation)` builds a case's config from it, `input` the directory and `load = true` on every step upstream of the one tested whose files it holds | A downstream step's numbers without its upstream's card time: the gradient's, the Hessian's and the localization's cases load the SCF. `steps/tests/runs_device.rs` guards each directory against the tree: an SCF seeded from its `orbitals.npy` converges within 2 iterations to its recorded energy at 1e-9 Eh, and a planted copy with one coefficient moved is found stale, an ordinary assertion |
+
+**A case that tests a step loads every step upstream of it that has
+files**, from its run directory, through `common::loaded`: today the SCF,
+for the gradient's, the Hessian's and the localization's cases; an MP2
+case would load the SCF, a CCSD case the SCF and the MP2. The ERI is never
+loaded: `b.npy` is larger than the rest, and a load of it changes the host
+slab's budget ([`step_files.md`](step_files.md), "B's layout"), so the B
+build runs in every case. What runs the chain says why, with a
+`// FULL CHAIN: <reason>` comment: one representative a family, the
+finite-difference cases (displaced geometries no directory holds), the
+round trips, the cases whose subject is the SCF itself (its screen, its
+tolerances, its GPUs, its host waits) and the examples.
+`doc_check/tests/full_chain.rs` fails a downstream step's device case that
+plans the step with neither. A new step with files ships its run
+directories and their guards in the PR that adds it; a change to the basis
+sets, the integrals or the SCF that moves a directory's orbitals fails its
+guard, whose message is the command that writes it again
+([`step_files.md`](step_files.md), "The tests' run directories").
 
 **The bars are fixed by analysis and compared in one run**, as everywhere
 ("Correctness"): 1e-9 Eh between two converged energies

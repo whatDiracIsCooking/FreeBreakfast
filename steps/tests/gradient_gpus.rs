@@ -57,6 +57,8 @@ fn water() -> Value {
 /// SCF's iterations; `df_gradient`'s scratch held to
 /// [`EriManager::gradient_scratch`]'s bytes on every GPU of the run.
 fn gradient_on(devices: &[i32]) -> (Vec<f64>, usize) {
+    // FULL CHAIN: the SCF on several GPUs, its J/K reduction and its
+    // iterations, is part of what is compared.
     let mut config = common::reference_config(&water(), "gradient_gpus_");
     config.calculation = Some(Calculation::Gradient);
     config.gradient = Some(GradientTable::default());

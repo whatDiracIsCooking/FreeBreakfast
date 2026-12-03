@@ -1,0 +1,17 @@
+# The SCF of gradient.json's h2o_ccpvdz_accd, written into h2o_ccpvdz_accd/ by
+#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/h2o_ccpvdz_accd.toml
+# (provenance.json beside it has the card and the revision).
+output = "h2o_ccpvdz_accd"
+[molecule]
+xyz = "h2o_ccpvdz_accd.xyz"
+charge = 0
+multiplicity = 1
+[basis]
+name = "cc-pvdz"
+[eri]
+aux_basis = "cc-pvdz-accd-6-6"
+schwarz_threshold = 0.0
+[scf]
+max_iterations = 200
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10

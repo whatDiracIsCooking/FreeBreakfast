@@ -31,7 +31,7 @@ use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Caps, DeviceBuf, Kind, Ledger};
 use fb_core_gpu::device::{DeviceSlice, Stream};
 use fb_core_gpu::flow::Step;
-use fb_steps::{Config, MainBus, Run, ScfStep, ScfTable, run};
+use fb_steps::{Calculation, Config, MainBus, Run, ScfStep, ScfTable, run};
 
 pub mod dimer;
 
@@ -161,6 +161,107 @@ pub fn reference_config(case: &serde_json::Value, prefix: &str) -> Config {
     config.resources.nan_fill = true;
     config.output = None;
     config
+}
+
+/// `tests/data/runs`, the committed run directories of the reference
+/// cases, each `<case>/` written by the binary from `<case>.toml` beside
+/// it (`provenance.json` there has the command, the card and the
+/// revision).
+pub fn runs() -> PathBuf {
+    data("runs")
+}
+
+/// The fixture `case`'s config, `runs/<case>.toml`, read with `top`
+/// (top-level keys) before its tables and `tables` after them: its
+/// `output` unset, NaN-filled.
+fn fixture_config(case: &str, top: &str, tables: &str) -> Config {
+    let path = runs().join(format!("{case}.toml"));
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mut config = Config::parse(&format!("{top}{text}{tables}"), &runs()).unwrap();
+    config.output = None;
+    config.resources.nan_fill = true;
+    config
+}
+
+/// The config of `calculation` over the reference case `case`, every step
+/// upstream of it with files loaded from the case's committed run
+/// directory, `runs/<case>` (`docs/testing.md`, "The steps' tests"): its
+/// geometry, charge, multiplicity, sets and `[eri]` the fixture's, `input`
+/// the directory and `[scf] load = true`; `output` unset, NaN-filled. The
+/// fixtures hold the SCF's files, so the SCF is the step loaded; the
+/// steps before it run, and so does the ERI, whose `b.npy` is not
+/// committed (`docs/step_files.md`, "B's layout"). A downstream step's
+/// device case builds its config here, or says why it runs the chain
+/// (`// FULL CHAIN: <reason>`), which `fb-doc-check`'s
+/// `tests/full_chain.rs` holds.
+///
+/// # Panics
+/// If `calculation` is not downstream of the SCF, or the fixture's config
+/// cannot be read or parsed.
+pub fn loaded(case: &str, calculation: Calculation) -> Config {
+    assert!(
+        matches!(
+            calculation,
+            Calculation::Localization | Calculation::Gradient | Calculation::Hessian
+        ),
+        "{calculation:?} is downstream of no step a fixture holds"
+    );
+    // Each variant's config name is its own, lower-cased.
+    let name = format!("{calculation:?}").to_ascii_lowercase();
+    let mut config = fixture_config(
+        case,
+        &format!("calculation = \"{name}\"\ninput = \"{case}\"\n"),
+        "",
+    );
+    config
+        .scf
+        .as_mut()
+        .expect("a fixture's config has [scf]")
+        .load = true;
+    config
+}
+
+/// The regeneration command of the fixture `case`.
+pub fn rewrite_command(case: &str) -> String {
+    format!(
+        "rm -r steps/tests/data/runs/{case} && cargo run --locked -p fb-steps --release --bin \
+         free-breakfast -- steps/tests/data/runs/{case}.toml"
+    )
+}
+
+/// The most SCF iterations an SCF seeded from a converged fixture's
+/// `orbitals.npy` takes: the first build's energy is the fixture's, and
+/// the loop's energy test needs a second build to compare it with.
+pub const SEEDED_ITERATIONS: usize = 2;
+
+/// Why the run directory `dir`, `case`'s or a copy of it, is stale
+/// against the tree, or `None` when it is not: an SCF over `case`'s config,
+/// seeded from `dir`'s `orbitals.npy` (`[guess] type = "orbitals"`),
+/// takes more than [`SEEDED_ITERATIONS`], or ends off `dir`'s `scf.json`
+/// energy by more than [`ENERGY_BAR`]. A change to the basis sets, the
+/// integrals or the SCF moves one or the other; the message names the
+/// regeneration command.
+pub fn stale(case: &str, dir: &Path) -> Option<String> {
+    let top = format!("input = \"{}\"\n", dir.display());
+    let config = fixture_config(case, &top, "[guess]\ntype = \"orbitals\"\n");
+    let seeded = run(config, Backing::Real).expect("the seeded SCF runs");
+    let scf = seeded.plan.output(ScfStep);
+    let recorded: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("scf.json")).unwrap()).unwrap();
+    let recorded = recorded["energy"].as_f64().unwrap();
+    let (energy, iterations) = (scf.energy(), scf.iterations());
+    let off = (energy - recorded).abs();
+    println!("{case}: seeded, {iterations} iterations, {off:.1e} Eh off the recorded energy");
+    (iterations > SEEDED_ITERATIONS || off > ENERGY_BAR).then(|| {
+        format!(
+            "{}: the fixture is stale: seeded from its orbitals the SCF took {iterations} \
+             iterations (at most {SEEDED_ITERATIONS}) and ended {off:.1e} Eh off its energy \
+             (at most {ENERGY_BAR:e}); regenerate it with `{}` and record the card and the \
+             revision in runs/provenance.json",
+            dir.display(),
+            rewrite_command(case)
+        )
+    })
 }
 
 /// A fresh output directory `name` in the target's scratch directory, its
