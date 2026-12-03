@@ -186,7 +186,7 @@ sync, and an owned buffer is never freed.
 ### Caps and margins
 
 - **A defaulted device cap** is the gpu's free memory, read once after its
-  handles exist, less the larger of 2 GiB and 5% of its total
+  handles exist, less the larger of 4 GiB and 5% of its total
   (`device_margin`); gpus sharing one device split both evenly.
 - **A defaulted host cap** is the host's available memory, read once in
   setup, less the larger of 1 GiB and 5% (`host_margin`). The reading is
@@ -205,7 +205,7 @@ sync, and an owned buffer is never freed.
   modules, the kernels' stack, the collectives library's own buffers on a
   run with a clique and small host allocations such as the geometry and
   the basis. An explicit cap leaves those to the user.
-- **The clique's device memory is measured, and a tenth of the margin.**
+- **The clique's device memory is measured, and a twentieth of the margin.**
   A run makes one clique, in a fresh process, and pays 126 MiB a rank
   when the clique is made, with the handles and before the cap is read,
   so in the reading, and 76 MiB more at its first `reduce`, which the
@@ -221,8 +221,8 @@ sync, and an owned buffer is never freed.
   #2108). Nothing grows after the first collectives. The tier 5 case
   `core/gpu/src/device/ccl/tests.rs::tier5_the_cliques_device_memory_is_a_small_part_of_the_margin`
   reproduces the fresh-process figures, measuring in a child process of
-  its own whatever ran before it, and holds the two together under a
-  quarter of the 2 GiB floor on every visible device.
+  its own whatever ran before it, and holds the two together under an
+  eighth of the 4 GiB floor on every visible device.
 - **The kernel stack is not in the budget; the device margin absorbs
   it.** The runtime gives every kernel a per-thread stack for its locals
   (ROCm calls it scratch, CUDA local memory), sized at the kernel's bytes
@@ -263,26 +263,33 @@ sync, and an owned buffer is never freed.
     For water that is 17,428 bytes per lane, 544.6 MiB a queue and
     2.1 GiB on four (`steps/tests/chain_vram.rs` asserts it of the
     first execute and a replay together).
-  - **What the 2 GiB floor of `device_margin` covers**: every figure
-    measured above, and the estimate for CUDA at f, about 1.3 GiB in
-    one allocation on an RTX 3080 (nvcc's local sizes were not read).
+  - **What the 4 GiB floor of `device_margin` covers**: every figure
+    measured above, the estimate for CUDA at f, about 1.3 GiB in one
+    allocation on an RTX 3080 (nvcc's local sizes were not read), and
+    the derivative kernels' stack at g orbitals with an aux shell of
+    l = 7 or 8: `ssgeri3` and `ssxeri3` at `<4, 4, 7>` and `<4, 4, 8>`
+    take 21,120 to 24,496 bytes a lane on sm_86 in every form
+    FelizJueves offers, at most about 2.38 GiB on an RTX 3080, under
+    the floor's 41,120 bytes a lane there (4 GiB over 104,448 resident
+    lanes) and past the 2 GiB it was before (20,560; #2473,
+    [`hessian.md`](hessian.md), "The kernels").
     It is not sized for the bound, and it does not cover an f-shell
     plan on HIP in which every queue ends up holding the full range of
     classes: about 3.8 GiB from the one-stream figure, about 15 GiB in
     the classes' order on all four queues. `GPU_MAX_HW_QUEUES` in the
     environment lowers the queue count. An explicit cap takes no
     margin, so its user leaves the room.
-  - **g orbitals with an aux shell of l = 8 take most of the floor on
-    CUDA, or pass it, a known limit of such runs.** The energy's `ssperi3` reaches `(gg|8)`,
+  - **g orbitals with an aux shell of l = 8 take about half the floor
+    on CUDA, or pass it on the largest cards, a known limit of such
+    runs.** The energy's `ssperi3` reaches `(gg|8)`,
     and its frames grow with the class: nvcc `-O3` for sm_86 gives
     7,888 bytes a lane at `<3, 3, 6>`, 11,136 at `<3, 4, 6>`, 15,648 at
     `<4, 4, 6>` and 19,144 at `<4, 4, 8>` (7,032 of them spills), and
     sm_90 about the same (18,872 at `<4, 4, 8>`). One allocation sized
     for `<4, 4, 8>` is about 1.86 GiB on an RTX 3080 (104,448 resident
-    lanes), under the 2 GiB floor but leaving 0.14 GiB of it for the
-    rest; 2.30 GiB on an A6000 (129,024), past the floor but under the
-    card's 5% (2.4 GiB); and 4.82 GiB on an H100 or GH200 (270,336),
-    past the floor. A run whose aux set stops at i (every carried set
+    lanes) and 2.30 GiB on an A6000 (129,024), under the 4 GiB floor
+    with 1.7 to 2.1 GiB of it left for the rest; and 4.82 GiB on an
+    H100 or GH200 (270,336), past the floor. A run whose aux set stops at i (every carried set
     does) holds `<4, 4, 6>`'s 15,648 bytes, about 1.52 GiB on a 3080.
     Nothing here makes room for it; such a run lowers its device cap by
     the figure above. On HIP the g classes' stack is not measured.
