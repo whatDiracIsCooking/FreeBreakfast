@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Backing, Budget, Caps, Lease, Ledger, LockId, ManagerId};
+use fb_core_gpu::budget::{Backing, Budget, Cap, Caps, Lease, Ledger, LockId, ManagerId};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
@@ -134,11 +134,20 @@ type Built = (Slab, Vec<f64>, Vec<(usize, f64)>);
 /// `G` and `X` of the dimer built on `devices` at `mem_per_gpu` and
 /// `threshold`, each read back whole with what the screen dropped, and
 /// the budget's table.
+///
+/// The caps are fixed, 8 GiB a GPU and 64 GiB of host, resolved against
+/// no reading: a cap read from the card is clamped to its free memory,
+/// which moves with every other tenant between two builds, and its
+/// `cap used` line with it, so two tables compared text for text must
+/// read nothing. The charges are what they would be under a read cap;
+/// only the cap the plan is held to is no longer the card's.
 fn built(devices: &[i32], mem_per_gpu: u64, threshold: f64) -> (Vec<Built>, String) {
     let basis = dimer();
     let dims = EriDims::count(&basis, None);
-    let written = vec![Some(8 << 30); devices.len()];
-    let caps = Caps::read(devices, &written, Some(64 << 30), Backing::Real).unwrap();
+    let caps = Caps {
+        device: vec![Cap::resolve(Some(8 << 30), None, 0); devices.len()],
+        host: Cap::resolve(Some(64 << 30), None, 0),
+    };
     let bus = Arc::new(Run {
         ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
         locks: Locks::new(devices),
