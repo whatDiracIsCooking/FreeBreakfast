@@ -15,9 +15,10 @@
 //! turn's orbitals so rotated become the next reference, κ = 0 about it.
 //! The rotation is within the occupied and within the virtual space, so
 //! the density and the energy are unchanged, and the L-BFGS initial
-//! inverse Hessian is the diagonal `1 / 4(ε_a − ε_i)` of those orbitals,
-//! a pair at or under [`DENOMINATOR_FLOOR`] left unscaled, as the CPHF
-//! preconditioner leaves one.
+//! inverse Hessian is the diagonal `1 / 4(ε_a − ε_i)` of those orbitals
+//! ([`preconditioner`]), a pair at or under [`DENOMINATOR_FLOOR`], the
+//! CPHF's pair floor, given 0: the recipes' inverse square root's floor,
+//! which a pair of an aufbau reference never reaches.
 //!
 //! **The history is moved with the frame.** A vector of κ's space at the
 //! reference, carried along the geodesic `C_ref exp(tK)`, keeps its
@@ -27,8 +28,9 @@
 //! entries. The new reference then differs from the transported frame by
 //! the pseudo-canonical rotations `U_o` and `U_v` alone, so each history
 //! vector `X` becomes `U_vᵀ X U_o` ([`transport`]): the last step, the last
-//! gradient and the [`HISTORY`] pairs, on gpu0, every turn, read back with
-//! the turn's scalars and kept only when the turn is accepted.
+//! gradient and the [`HISTORY`] pairs, on gpu0, every turn, from the
+//! reference's ring into the trial's, which gains the trial's pair and
+//! becomes the reference's when the turn is accepted.
 //!
 //! **The line search** is backtracking on the energy `½ tr D (H + F)`: a
 //! trial whose energy rises above its reference's by more than the J/K
@@ -40,12 +42,14 @@
 //! the history is dropped and the step is the preconditioned gradient's;
 //! after as many more, the loop fails.
 //!
-//! **One host read a turn**: the turn's energy and residual norm, the
-//! eigensolves' flags, the pseudo-canonical gradient and orbital
-//! energies, and the transported history, every copy joined; the L-BFGS
-//! two-loop recursion, the cap and the line search's decision on the host
-//! over those pinned copies, `O(HISTORY · n_vir n_occ)`, and the next κ
-//! uploaded with the history.
+//! **One host read a turn, and no upload**: the turn's energy and
+//! residual norm, the eigensolves' flags, the pseudo-canonical gradient
+//! and orbital energies, and the trial's ring, every copy joined. The
+//! history lives on gpu0. The line search's decision, the L-BFGS two-loop
+//! recursion's coefficients and the cap are found on the host over the
+//! read copies; gpu0 then forms the step from its own vectors, each
+//! coefficient a host scalar of a BLAS call, and the preconditioner from
+//! its own orbital energies, so nothing goes back up.
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
@@ -130,12 +134,12 @@ pub(crate) fn shortened(rise: f64, slope: f64) -> f64 {
     }
 }
 
-/// The rotation's constants on the host: the ones vector of the series'
-/// broadcast, then the series, `(ORDER + 1) × 3` column-major: `cos √λ`'s
+/// GDM's constants on the host: `n` ones, the series' broadcast and the
+/// preconditioner's rank-one terms, then the rotation's series, `(ORDER + 1) × 3` column-major: `cos √λ`'s
 /// `(−1)^k / (2k)!`, `sin √λ / √λ`'s `(−1)^k / (2k + 1)!` and
 /// `(cos √λ − 1) / λ`'s `(−1)^(k+1) / (2k + 2)!`.
-fn constants(o: usize, into: &mut [f64]) {
-    let (ones, series) = into.split_at_mut(o);
+fn constants(n: usize, into: &mut [f64]) {
+    let (ones, series) = into.split_at_mut(n);
     ones.fill(1.0);
     // 1/m! for m = 0..=2·ORDER + 2.
     let mut inverse = [0.0; 2 * ORDER + 3];
@@ -212,7 +216,7 @@ where
     // The three series at once by Horner, over the `o × 3` turns:
     // f ← diag(λ) f + 1 c_kᵀ, from c_ORDER down.
     let ones = part(constants, 0, o);
-    let row = |k: usize| part(constants, o + k, 2 * (ORDER + 1) + 1);
+    let row = |k: usize| part(constants, n + k, 2 * (ORDER + 1) + 1);
     let [mut f, mut next] = values;
     gpu.gemm(
         OP_N,
@@ -435,15 +439,15 @@ where
     )
 }
 
-/// Each of the `b` `v × o` matrices `X_j` of `ring`, side by side, to
-/// `U_vᵀ X_j U_o` in place, through `product`, as long, on the GPU's
+/// Each of the `b` `v × o` matrices `X_j` of `from`, side by side, to
+/// `U_vᵀ X_j U_o` into `into`, through `product`, as long, on the GPU's
 /// stream: the history carried into the pseudo-canonical frame (the
 /// module doc's "The history is moved with the frame").
 pub(crate) fn transport(
     gpu: &mut GpuResources,
     (v, o, b): (usize, usize, usize),
     (u_v, u_o): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-    ring: &mut impl DeviceSliceMut<f64>,
+    (from, into): (&impl DeviceSlice<f64>, &mut impl DeviceSliceMut<f64>),
     product: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     // In range: the layout refused a ring past i32.
@@ -457,24 +461,55 @@ pub(crate) fn transport(
         1.0,
         u_v,
         vi,
-        &*ring,
+        from,
         vi,
         0.0,
         product,
         vi,
     )?;
     gpu.gemm_strided_batched(
-        OP_N, OP_N, vi, oi, oi, 1.0, &*product, vi, vo, u_o, oi, 0, 0.0, ring, vi, vo, bi,
+        OP_N, OP_N, vi, oi, oi, 1.0, &*product, vi, vo, u_o, oi, 0, 0.0, into, vi, vo, bi,
+    )
+}
+
+/// The L-BFGS initial inverse Hessian's diagonal into `into`, `v × o`, from
+/// the orbital energies `epsilon` (occupied, then virtual) on the GPU's
+/// stream: `ε_a − ε_i` by two rank-one gemms against the ones of
+/// `constants`' head, then `1 / 4(ε_a − ε_i)` as the square of the
+/// recipes' inverse square root, 0 at a pair at or under
+/// [`DENOMINATOR_FLOOR`], through `product`, as long.
+pub(crate) fn preconditioner(
+    gpu: &mut GpuResources,
+    (v, o): (usize, usize),
+    (epsilon, constants): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    into: &mut impl DeviceSliceMut<f64>,
+    product: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    // In range: the layout refused a ring past i32.
+    let (vi, oi, voi) = (v as i32, o as i32, (v * o) as i32);
+    let (e_o, e_v) = (part(epsilon, 0, o), part(epsilon, o, v));
+    let (ones_o, ones_v) = (part(constants, 0, o), part(constants, 0, v));
+    gpu.gemm(
+        OP_N, OP_T, vi, oi, 1, 1.0, &e_v, vi, &ones_o, oi, 0.0, into, vi,
+    )?;
+    gpu.gemm(
+        OP_N, OP_T, vi, oi, 1, -1.0, &ones_v, vi, &e_o, oi, 1.0, into, vi,
+    )?;
+    gpu.inverse_sqrt(into, DENOMINATOR_FLOOR)?;
+    gpu.dgmm(LEFT, voi, 1, &*into, voi, &*into, product, voi)?;
+    gpu.geam(
+        OP_N, OP_N, voi, 1, 0.25, &*product, voi, 0.0, &*product, voi, into, voi,
     )
 }
 
 /// GDM's tenants of the loop's layout: on gpu0 the reference and the
 /// trial's pseudo-canonical orbitals, the rotations and orbital energies,
-/// the gradient and its product, the history ring and its product, the
-/// rotation's scratch ([`Rotation`]) and the three syevd flags; pinned,
-/// the history and its transported copy, the gradient, the orbital
-/// energies and the reference's, a power iteration's two vectors and the
-/// rotation's constants.
+/// the gradient and its product, the two history rings (the reference's
+/// and the trial's) and their product, the preconditioner, the rotation's
+/// scratch ([`Rotation`]) and the three syevd flags; pinned, the
+/// history's host copies (the reference's and the trial's), the gradient,
+/// the orbital energies and the reference's, a power iteration's two
+/// vectors and the constants.
 pub(crate) struct GdmSpans {
     c_ref: Span<f64>,
     c_pc: Span<f64>,
@@ -483,8 +518,9 @@ pub(crate) struct GdmSpans {
     epsilon: Span<f64>,
     gradient: Span<f64>,
     product: Span<f64>,
-    ring: Span<f64>,
+    rings: [Span<f64>; 2],
     ring_product: Span<f64>,
+    precondition: Span<f64>,
     gram: Span<f64>,
     lambda: Span<f64>,
     constants: Span<f64>,
@@ -532,7 +568,7 @@ impl GdmSpans {
             )));
         }
         let (n2, o2) = (n * n, o * o);
-        let constants = o + 3 * (ORDER + 1);
+        let constants = n + 3 * (ORDER + 1);
         Ok(GdmSpans {
             c_ref: dev.span(n2),
             c_pc: dev.span(n2),
@@ -541,8 +577,9 @@ impl GdmSpans {
             epsilon: dev.span(n),
             gradient: dev.span(vo),
             product: dev.span(vo),
-            ring: dev.span(SLOTS * vo),
+            rings: [dev.span(SLOTS * vo), dev.span(SLOTS * vo)],
             ring_product: dev.span(SLOTS * vo),
+            precondition: dev.span(vo),
             gram: dev.span(o2),
             lambda: dev.span(o),
             constants: dev.span(constants),
@@ -566,6 +603,7 @@ impl GdmSpans {
     /// The device tenants, carved from `scratch`.
     pub(crate) fn carve<'a>(self, scratch: &'a Lease<'_>) -> (GdmTenants<'a>, GdmHost) {
         let dev = |span| scratch.device(GPU0, span);
+        let [r0, r1] = self.rings;
         let [v0, v1] = self.values;
         let [f0, f1, f2] = self.functions;
         (
@@ -577,8 +615,9 @@ impl GdmSpans {
                 epsilon: dev(self.epsilon),
                 gradient: dev(self.gradient),
                 product: dev(self.product),
-                ring: dev(self.ring),
+                rings: [dev(r0), dev(r1)],
                 ring_product: dev(self.ring_product),
+                precondition: dev(self.precondition),
                 gram: dev(self.gram),
                 lambda: dev(self.lambda),
                 constants: dev(self.constants),
@@ -601,8 +640,9 @@ pub(crate) struct GdmTenants<'a> {
     epsilon: DeviceScratch<'a, f64>,
     gradient: DeviceScratch<'a, f64>,
     product: DeviceScratch<'a, f64>,
-    ring: DeviceScratch<'a, f64>,
+    rings: [DeviceScratch<'a, f64>; 2],
     ring_product: DeviceScratch<'a, f64>,
+    precondition: DeviceScratch<'a, f64>,
     gram: DeviceScratch<'a, f64>,
     lambda: DeviceScratch<'a, f64>,
     constants: DeviceScratch<'a, f64>,
@@ -613,14 +653,19 @@ pub(crate) struct GdmTenants<'a> {
 }
 
 /// The minimisation's host side: its pinned ends and the line search's
-/// state.
+/// state. The history's authoritative copy is gpu0's: ring `current` the
+/// reference's, the other the trial's, carried into its frame with its
+/// new pair; the host's copies are read with the turn and drive the
+/// coefficients of the step, which gpu0 forms from its own vectors.
 pub(crate) struct Minimiser<'p> {
     n: usize,
     o: usize,
-    /// The history, in the reference's frame: the trial's step, the
+    /// The reference's ring on gpu0, 0 or 1.
+    current: usize,
+    /// The host's copy of the reference's ring: the trial's step, the
     /// reference's gradient, the steps and the gradient differences.
     ring: PinnedScratch<'p, f64>,
-    /// Its copy carried into the trial's frame, read each turn.
+    /// The trial's ring, read each turn.
     moved: PinnedScratch<'p, f64>,
     gradient: PinnedScratch<'p, f64>,
     epsilon: PinnedScratch<'p, f64>,
@@ -632,8 +677,7 @@ pub(crate) struct Minimiser<'p> {
     /// The ring's oldest pair and the pairs held.
     oldest: usize,
     held: usize,
-    /// Rejected trials since the last accepted one, and whether the
-    /// history was dropped among them.
+    /// Rejected trials since the last accepted one.
     backtracks: usize,
     /// The accepted turns, the rejected ones, and the largest rise of an
     /// accepted one over its reference's energy.
@@ -653,8 +697,9 @@ pub(crate) enum Decision {
 
 impl<'p> Minimiser<'p> {
     /// The host side at `n` AOs and `o` occupied orbitals, its spans
-    /// carved from `scratch`, the rotation's constants uploaded into `g`
-    /// and its flags zeroed on `gpu`'s stream.
+    /// carved from `scratch`, the constants uploaded into `g` (once a run,
+    /// the copy's host end a tenant nothing writes again) and its flags
+    /// zeroed on `gpu`'s stream.
     ///
     /// # Errors
     /// The enqueues' failure.
@@ -667,9 +712,7 @@ impl<'p> Minimiser<'p> {
     ) -> Result<Self> {
         let pin = |span| scratch.pinned(GPU0, span);
         let mut h_constants = pin(host.constants);
-        constants(o, &mut h_constants);
-        // The copy is dropped: its host end is a tenant of the lease, and
-        // nothing writes it again.
+        constants(n, &mut h_constants);
         drop(gpu.stream().upload(&mut g.constants, h_constants)?);
         // The rotation's flag before the first rotation: none failed.
         gpu.stream().zero(&mut g.info)?;
@@ -678,6 +721,7 @@ impl<'p> Minimiser<'p> {
         Ok(Minimiser {
             n,
             o,
+            current: 0,
             ring,
             moved: pin(host.moved),
             gradient: pin(host.gradient),
@@ -700,39 +744,40 @@ impl<'p> Minimiser<'p> {
         self.reference
     }
 
+    /// The pair slot the next accepted turn fills: the next free one, or
+    /// the oldest once the ring is full.
+    fn next_slot(&self) -> usize {
+        if self.held < HISTORY {
+            (self.oldest + self.held) % HISTORY
+        } else {
+            self.oldest
+        }
+    }
+
     /// The turn's start on `gpu`'s stream: about an accepted reference,
-    /// the history uploaded, waited for (a copy on a stream holding no
-    /// other work but the reference's copy, and no read), and the trial's
-    /// orbitals `C_ref exp(K)` into `c` from the step in its first slot
-    /// ([`rotate`]), with `w`, two `n × n_occ` products, and syevd's
-    /// `work`; before the first, `c` is the orbitals the DIIS phase left.
-    /// The host side, handed back.
+    /// the trial's orbitals `C_ref exp(K)` into `c` from the step in the
+    /// reference's ring's first slot ([`rotate`]), with `w`, two
+    /// `n × n_occ` products, and syevd's `work`; before the first, `c` is
+    /// the orbitals the DIIS phase left.
     ///
     /// # Errors
-    /// An enqueue's or the wait's failure.
+    /// An enqueue's failure.
     pub(crate) fn start<'a>(
-        mut self,
+        &self,
         gpu: &mut GpuResources,
         g: &mut GdmTenants<'a>,
         c: &mut impl DeviceSliceMut<f64>,
         work: &mut DeviceScratch<'a, f64>,
         w: [&mut DeviceScratch<'a, f64>; 2],
-    ) -> Result<Self> {
+    ) -> Status {
         if self.reference.is_none() {
-            return Ok(self);
+            return Ok(());
         }
         let (n, o) = (self.n, self.o);
-        let upload = gpu.stream().upload(&mut g.ring, self.ring)?;
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "GDM's history uploaded before the turn's first enqueue, on a stream holding no other work but the reference's copy; the turn's one read is after its last enqueue (docs/gpu_layer.md, \"The runtime\")"
-        )]
-        let ring = upload.sync()?;
-        self.ring = ring;
         let vo = (n - o) * o;
         let GdmTenants {
             c_ref,
-            ring: d_ring,
+            rings,
             gram,
             lambda,
             constants,
@@ -748,7 +793,7 @@ impl<'p> Minimiser<'p> {
             gpu,
             (n, o),
             &*c_ref,
-            &part(&*d_ring, 0, vo),
+            &part(&rings[self.current], 0, vo),
             Rotation {
                 gram,
                 lambda,
@@ -762,16 +807,16 @@ impl<'p> Minimiser<'p> {
                 info: &mut part_mut(info, 0, 1),
             },
             c,
-        )?;
-        Ok(self)
+        )
     }
-}
 
-impl<'p> Minimiser<'p> {
     /// The turn after its J/K pass and its Fock matrix `f` at the trial's
     /// orbitals `c`, on `gpu`'s stream: the pseudo-canonical orbitals and
     /// gradient ([`pseudo_canonical`], through `fc`, `n × n`, and syevd's
-    /// `work`) and the history carried into their frame ([`transport`]).
+    /// `work`); about an accepted reference, the history carried into
+    /// their frame ([`transport`]) as the trial's ring, given the pair the
+    /// trial would add in the slot it would take: the step, carried, and
+    /// `4 F_ai` less the reference's gradient, carried.
     ///
     /// # Errors
     /// An enqueue's failure.
@@ -784,6 +829,7 @@ impl<'p> Minimiser<'p> {
         work: &mut DeviceScratch<'a, f64>,
     ) -> Status {
         let (n, o) = (self.n, self.o);
+        let vo = (n - o) * o;
         pseudo_canonical(
             gpu,
             (n, o),
@@ -804,18 +850,47 @@ impl<'p> Minimiser<'p> {
         if self.reference.is_none() {
             return Ok(());
         }
+        let [r0, r1] = &mut g.rings;
+        let (from, into) = if self.current == 0 {
+            (r0, r1)
+        } else {
+            (r1, r0)
+        };
         transport(
             gpu,
             (n - o, o, SLOTS),
             (&g.u_v, &g.u_o),
-            &mut g.ring,
+            (&*from, &mut *into),
             &mut g.ring_product,
+        )?;
+        let slot = self.next_slot();
+        let voi = vo as i32;
+        let on = gpu.stream();
+        on.copy_device(&mut g.product, &part(&*into, 0, vo))?;
+        on.copy_device(&mut part_mut(into, (2 + slot) * vo, vo), &g.product)?;
+        gpu.geam(
+            OP_N,
+            OP_N,
+            voi,
+            1,
+            4.0,
+            &g.gradient,
+            voi,
+            -1.0,
+            &part(&*into, vo, vo),
+            voi,
+            &mut g.product,
+            voi,
+        )?;
+        gpu.stream().copy_device(
+            &mut part_mut(into, (2 + HISTORY + slot) * vo, vo),
+            &g.product,
         )
     }
 
     /// The turn's one read, after its last enqueue: the loop's `scalars`
     /// into `h_scalars`, E and `‖e‖²`, and GDM's flags, gradient, orbital
-    /// energies and transported history into their pinned ends, every copy
+    /// energies and the trial's ring into their pinned ends, every copy
     /// joined, one wait. The host side and `h_scalars`, handed back.
     ///
     /// # Errors
@@ -833,7 +908,7 @@ impl<'p> Minimiser<'p> {
             .join(on.download(self.info, &g.info)?)?
             .join(on.download(self.gradient, &g.gradient)?)?
             .join(on.download(self.epsilon, &g.epsilon)?)?
-            .join(on.download(self.moved, &g.ring)?)?;
+            .join(on.download(self.moved, &g.rings[1 - self.current])?)?;
         let ((((h_scalars, info), gradient), epsilon), moved) = turn_read!(read)?;
         let failed = info.iter().position(|&i| i != 0).map(|at| (at, info[at]));
         (self.info, self.gradient, self.epsilon, self.moved) = (info, gradient, epsilon, moved);
@@ -853,14 +928,16 @@ impl<'p> Minimiser<'p> {
     /// The line search's decision on the turn just read, its `energy`
     /// (electronic or total, as the reference's): a trial no more than
     /// [`rise_bar`] above its reference's energy, or the first, is
-    /// accepted, its pseudo-canonical orbitals copied into the reference
-    /// on `gpu`'s stream, the history moved into its frame and given the
-    /// new pair, and the next step is the L-BFGS one, capped; any other is
-    /// rejected and its step [`shortened`].
+    /// accepted: its pseudo-canonical orbitals copied into the reference,
+    /// its ring the reference's, its gradient and preconditioner kept, and
+    /// the next step the L-BFGS one, capped; any other is rejected and its
+    /// step [`shortened`]. The host decides and finds the step's
+    /// coefficients on its copies; gpu0 forms the step from its own, on
+    /// `gpu`'s stream.
     ///
     /// # Errors
-    /// The copy's enqueue; `Numerical` when [`MAX_BACKTRACKS`] trials from
-    /// a step with no history all rise.
+    /// An enqueue's failure; `Numerical` when [`MAX_BACKTRACKS`] trials
+    /// from a step with no history all rise.
     pub(crate) fn decide(
         &mut self,
         gpu: &mut GpuResources,
@@ -875,7 +952,6 @@ impl<'p> Minimiser<'p> {
             if rise > rise_bar(n, reference) {
                 self.rejected += 1;
                 self.backtracks += 1;
-                let ring = &mut self.ring;
                 if self.backtracks >= MAX_BACKTRACKS {
                     if self.held == 0 {
                         return Err(Error::numerical(format!(
@@ -888,10 +964,9 @@ impl<'p> Minimiser<'p> {
                          preconditioned gradient's step"
                     );
                     (self.held, self.oldest, self.backtracks) = (0, 0, 0);
-                    direction(ring, (v, o), (0, 0), &self.epsilon_ref);
-                    cap(ring, (v, o), &mut self.vectors);
+                    self.step(gpu, g)?;
                 } else {
-                    let (kappa, rest) = ring.split_at_mut(vo);
+                    let (kappa, rest) = self.ring.split_at_mut(vo);
                     let slope = dot(kappa, &rest[..vo]);
                     let t = shortened(rise, slope);
                     log::debug!(
@@ -899,49 +974,142 @@ impl<'p> Minimiser<'p> {
                          step shortened by {t:.3}"
                     );
                     kappa.iter_mut().for_each(|k| *k *= t);
+                    let voi = vo as i32;
+                    let ring = &mut g.rings[self.current];
+                    gpu.geam(
+                        OP_N,
+                        OP_N,
+                        voi,
+                        1,
+                        t,
+                        &part(&*ring, 0, vo),
+                        voi,
+                        0.0,
+                        &part(&*ring, 0, vo),
+                        voi,
+                        &mut g.product,
+                        voi,
+                    )?;
+                    gpu.stream()
+                        .copy_device(&mut part_mut(ring, 0, vo), &g.product)?;
                 }
                 return Ok(Decision::Rejected);
             }
             self.largest_rise = self.largest_rise.max(rise);
-            // The history in the trial's frame, and the new pair: the step
-            // and the gradient's change, both carried into it.
+            // The trial's ring, with the new pair in the slot it took, is
+            // the reference's.
             std::mem::swap(&mut self.ring, &mut self.moved);
-        }
-        let (ring, gradient) = (&mut self.ring, &self.gradient);
-        if self.reference.is_some() {
-            let slot = if self.held < HISTORY {
-                self.held += 1;
-                (self.oldest + self.held - 1) % HISTORY
-            } else {
-                let slot = self.oldest;
-                self.oldest = (self.oldest + 1) % HISTORY;
-                slot
-            };
-            let (head, pairs) = ring.split_at_mut(2 * vo);
-            let (steps, differences) = pairs.split_at_mut(HISTORY * vo);
-            let s = &mut steps[slot * vo..(slot + 1) * vo];
-            let y = &mut differences[slot * vo..(slot + 1) * vo];
-            s.copy_from_slice(&head[..vo]);
-            for ((y, &g_new), &g_old) in y.iter_mut().zip(gradient.iter()).zip(&head[vo..]) {
-                *y = 4.0 * g_new - g_old;
-            }
+            self.current = 1 - self.current;
+            let slot = self.next_slot();
+            let s = &self.ring[(2 + slot) * vo..(3 + slot) * vo];
+            let y = &self.ring[(2 + HISTORY + slot) * vo..(3 + HISTORY + slot) * vo];
             // Curvature: a pair with sᵀy ≤ 0 would make the inverse
             // Hessian indefinite; the history starts again from it.
             if dot(s, y) <= 0.0 {
                 log::debug!("scf: GDM: a pair of non-positive curvature; the history dropped");
                 (self.held, self.oldest) = (0, 0);
+            } else if self.held < HISTORY {
+                self.held += 1;
+            } else {
+                self.oldest = (self.oldest + 1) % HISTORY;
             }
         }
-        for (g_ref, &g_new) in ring[vo..2 * vo].iter_mut().zip(gradient.iter()) {
+        // The reference's gradient, 4 F_ai, and preconditioner, both sides.
+        for (g_ref, &g_new) in self.ring[vo..2 * vo].iter_mut().zip(self.gradient.iter()) {
             *g_ref = 4.0 * g_new;
         }
         self.epsilon_ref.copy_from_slice(&self.epsilon);
-        direction(ring, (v, o), (self.oldest, self.held), &self.epsilon_ref);
-        cap(ring, (v, o), &mut self.vectors);
+        let voi = vo as i32;
+        let ring = &mut g.rings[self.current];
+        gpu.geam(
+            OP_N,
+            OP_N,
+            voi,
+            1,
+            4.0,
+            &g.gradient,
+            voi,
+            0.0,
+            &g.gradient,
+            voi,
+            &mut part_mut(ring, vo, vo),
+            voi,
+        )?;
+        preconditioner(
+            gpu,
+            (v, o),
+            (&g.epsilon, &g.constants),
+            &mut g.precondition,
+            &mut g.product,
+        )?;
         gpu.stream().copy_device(&mut g.c_ref, &g.c_pc)?;
+        self.step(gpu, g)?;
         (self.reference, self.backtracks) = (Some(energy), 0);
         self.accepted += 1;
         Ok(Decision::Accepted)
+    }
+
+    /// The next step into the reference's ring's first slot, both sides:
+    /// the L-BFGS step `−H g` of the held pairs, capped at
+    /// [`MAX_ROTATION`]. The host runs the two-loop recursion over its copy
+    /// ([`direction`]), which gives the step as a combination of the
+    /// preconditioned gradient and differences and the steps, and caps it
+    /// ([`cap`]); gpu0 forms the same combination of its own vectors, each
+    /// coefficient a host scalar of a `geam`, through the gradient and
+    /// product tenants.
+    ///
+    /// # Errors
+    /// An enqueue's failure.
+    fn step(&mut self, gpu: &mut GpuResources, g: &mut GdmTenants<'_>) -> Status {
+        let (v, o) = (self.n - self.o, self.o);
+        let vo = v * o;
+        let voi = vo as i32;
+        let pairs = (self.oldest, self.held);
+        let (alpha, beta) = direction(&mut self.ring, (v, o), pairs, &self.epsilon_ref);
+        let t = cap(&mut self.ring, (v, o), &mut self.vectors);
+        let slot = |j: usize| (self.oldest + j) % HISTORY;
+        let GdmTenants {
+            rings,
+            gradient,
+            product,
+            precondition,
+            ..
+        } = g;
+        let ring = &mut rings[self.current];
+        // q = g − Σ α_j y_j, newest first, between the two tenants.
+        let (mut a, mut b) = (gradient, product);
+        gpu.stream().copy_device(&mut *a, &part(&*ring, vo, vo))?;
+        for j in (0..self.held).rev() {
+            let y = part(&*ring, (2 + HISTORY + slot(j)) * vo, vo);
+            gpu.geam(
+                OP_N, OP_N, voi, 1, 1.0, &*a, voi, -alpha[j], &y, voi, &mut *b, voi,
+            )?;
+            std::mem::swap(&mut a, &mut b);
+        }
+        // r = P q, then r + Σ (α_j − β_j) s_j, oldest first.
+        gpu.dgmm(LEFT, voi, 1, &*a, voi, &*precondition, &mut *b, voi)?;
+        std::mem::swap(&mut a, &mut b);
+        for j in 0..self.held {
+            let s = part(&*ring, (2 + slot(j)) * vo, vo);
+            let c = alpha[j] - beta[j];
+            gpu.geam(OP_N, OP_N, voi, 1, 1.0, &*a, voi, c, &s, voi, &mut *b, voi)?;
+            std::mem::swap(&mut a, &mut b);
+        }
+        // κ = −t r.
+        gpu.geam(
+            OP_N,
+            OP_N,
+            voi,
+            1,
+            -t,
+            &*a,
+            voi,
+            0.0,
+            &*a,
+            voi,
+            &mut part_mut(ring, 0, vo),
+            voi,
+        )
     }
 }
 
@@ -954,13 +1122,16 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 /// reference's gradient in its second and the `held` pairs from `oldest`
 /// (Nocedal's two-loop recursion), the initial inverse Hessian the
 /// diagonal `1 / 4(ε_a − ε_i)` of the reference's orbital energies
-/// `epsilon`, a pair at or under [`DENOMINATOR_FLOOR`] left unscaled.
+/// `epsilon`, 0 at a pair at or under [`DENOMINATOR_FLOOR`], as
+/// [`preconditioner`]'s. The recursion's coefficients, `α_j` and `β_j` by
+/// pair from the oldest: the step is
+/// `−(P (g − Σ α_j y_j) + Σ (α_j − β_j) s_j)`.
 fn direction(
     ring: &mut [f64],
     (v, o): (usize, usize),
     (oldest, held): (usize, usize),
     epsilon: &[f64],
-) {
+) -> ([f64; HISTORY], [f64; HISTORY]) {
     let vo = v * o;
     let (head, pairs) = ring.split_at_mut(2 * vo);
     let (q, gradient) = head.split_at_mut(vo);
@@ -973,7 +1144,7 @@ fn direction(
         )
     };
     q.copy_from_slice(gradient);
-    let mut alpha = [0.0; HISTORY];
+    let (mut alpha, mut beta) = ([0.0; HISTORY], [0.0; HISTORY]);
     for j in (0..held).rev() {
         let (s, y) = pair(j);
         alpha[j] = dot(s, q) / dot(y, s);
@@ -982,25 +1153,27 @@ fn direction(
     for i in 0..o {
         for a in 0..v {
             let gap = epsilon[o + a] - epsilon[i];
-            if gap > DENOMINATOR_FLOOR {
-                q[a + v * i] /= 4.0 * gap;
-            }
+            q[a + v * i] = if gap > DENOMINATOR_FLOOR {
+                q[a + v * i] / (4.0 * gap)
+            } else {
+                0.0
+            };
         }
     }
-    for (j, &alpha) in alpha.iter().enumerate().take(held) {
+    for j in 0..held {
         let (s, y) = pair(j);
-        let beta = dot(y, q) / dot(y, s);
-        q.iter_mut()
-            .zip(s)
-            .for_each(|(q, s)| *q += (alpha - beta) * s);
+        beta[j] = dot(y, q) / dot(y, s);
+        let c = alpha[j] - beta[j];
+        q.iter_mut().zip(s).for_each(|(q, s)| *q += c * s);
     }
     q.iter_mut().for_each(|q| *q = -*q);
+    (alpha, beta)
 }
 
 /// The ring's first slot, a `v × o` step, scaled to a largest singular
 /// value of at most [`MAX_ROTATION`], the value found by a power iteration
-/// on κᵀκ through `vectors`, at least `v + o` long.
-fn cap(ring: &mut [f64], (v, o): (usize, usize), vectors: &mut [f64]) {
+/// on κᵀκ through `vectors`, at least `v + o` long. The scale, at most 1.
+fn cap(ring: &mut [f64], (v, o): (usize, usize), vectors: &mut [f64]) -> f64 {
     let kappa = &mut ring[..v * o];
     let (x, rest) = vectors.split_at_mut(o);
     let y = &mut rest[..v];
@@ -1015,7 +1188,7 @@ fn cap(ring: &mut [f64], (v, o): (usize, usize), vectors: &mut [f64]) {
         }
         let norm = dot(x, x).sqrt();
         if norm == 0.0 {
-            return;
+            return 1.0;
         }
         x.iter_mut().for_each(|x| *x /= norm);
         let converged = (norm - sigma2).abs() <= 1e-10 * norm;
@@ -1028,6 +1201,9 @@ fn cap(ring: &mut [f64], (v, o): (usize, usize), vectors: &mut [f64]) {
     if sigma > MAX_ROTATION {
         let t = MAX_ROTATION / sigma;
         kappa.iter_mut().for_each(|k| *k *= t);
+        t
+    } else {
+        1.0
     }
 }
 
@@ -1121,8 +1297,8 @@ mod tests {
         let m: Vec<f64> = symmetric(n, 2).iter().map(|x| 0.2 * x.abs()).collect();
         let kappa: Vec<f64> = (0..v * o).map(|at| 0.2 * entry(3, at)).collect();
         let zeros = |len: usize| vec![0.0; len];
-        let mut constants_host = zeros(o + 3 * (ORDER + 1));
-        constants(o, &mut constants_host);
+        let mut constants_host = zeros(n + 3 * (ORDER + 1));
+        constants(n, &mut constants_host);
 
         // C_ref: the eigenvectors of a fixed symmetric matrix.
         let stream = held.stream();

@@ -294,10 +294,14 @@ stays in its module's crate.
   energy and residual as a DIIS turn's, then F's occupied and virtual
   blocks diagonalised: the pseudo-canonical orbitals, the gradient
   `4 F_ai` in them, and the L-BFGS initial inverse Hessian
-  `1 / 4(ε_a − ε_i)`, with the CPHF's pair floor. The history (8 pairs)
-  is carried into each new frame on gpu0, `U_vᵀ X U_o`, and read with the
-  turn's scalars: one host read a turn, the two-loop recursion and the
-  line search's decision on the host. The line search backtracks on
+  `1 / 4(ε_a − ε_i)`, formed on gpu0 from those energies, a pair under
+  the CPHF's floor given 0. The history (8 pairs) lives on gpu0 and is
+  carried into each new frame there, `U_vᵀ X U_o`, with the trial's new
+  pair; the turn's one host read takes it with the energy, and the host
+  finds the line search's decision, the two-loop recursion's
+  coefficients and the cap on those copies, after which gpu0 forms the
+  step from its own vectors, each coefficient a host scalar of a `geam`:
+  nothing is uploaded and nothing else waits. The line search backtracks on
   `½ tr D (H + F)`: a trial more than the pass's rounding (`n_ao ε |E|`)
   above its reference is rejected and its step shortened, each trial one
   J/K pass, and a step's largest rotation is at most 0.5 rad. The
