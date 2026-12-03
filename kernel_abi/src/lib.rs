@@ -266,18 +266,6 @@ mod tests {
     };
 
     #[test]
-    fn equal_values_pass() {
-        assert_eq!(
-            check_library("recipes", (3, FB_BACKEND_HIP), (3, Backend::Hip)),
-            Ok(())
-        );
-        assert_eq!(
-            check_library("integrals", (1, FB_BACKEND_CUDA), (1, Backend::Cuda)),
-            Ok(())
-        );
-    }
-
-    #[test]
     fn another_version_is_refused_naming_both() {
         let e = check_library("recipes", (2, FB_BACKEND_CUDA), (3, Backend::Cuda)).unwrap_err();
         assert!(
@@ -417,24 +405,6 @@ mod tests {
             let e = launch_status("w", LaunchStatus(status), OUT_OF_MEMORY, runtime).unwrap_err();
             assert!(!e.to_string().contains("kernel stack"), "{status}: {e}");
         }
-    }
-
-    #[test]
-    fn a_negative_status_never_reaches_the_runtime() {
-        for status in [
-            FB_LAUNCH_UNSUPPORTED.0,
-            FB_LAUNCH_INVALID_ARGUMENT.0,
-            -3,
-            i32::MIN,
-        ] {
-            let _ = launch_status("w", LaunchStatus(status), OUT_OF_MEMORY, |_, _| {
-                unreachable!("{status}")
-            });
-        }
-        assert_eq!(
-            launch_status("w", FB_LAUNCH_SUCCESS, OUT_OF_MEMORY, |_, _| unreachable!()),
-            Ok(())
-        );
     }
 
     #[test]

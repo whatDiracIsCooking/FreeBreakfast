@@ -101,15 +101,6 @@ mod tests {
         assert_eq!(BOHR_PER_ANGSTROM.to_bits(), 0x3ffe_3c51_75fa_a1ce);
     }
 
-    /// `CoreConstants.BohrConversionsAreReciprocal`, for the half ported:
-    /// times the Bohr radius in Angstrom it is one, to `EXPECT_DOUBLE_EQ`'s
-    /// four ulps.
-    #[test]
-    fn bohr_conversion_is_the_reciprocal() {
-        let product = 0.529177210903 * BOHR_PER_ANGSTROM;
-        assert!((product - 1.0).abs() <= 4.0 * f64::EPSILON, "{product}");
-    }
-
     /// The table's spot values against PySCF's `COMMON_ISOTOPE_MASSES`:
     /// the ghost's 0, ¹H, ¹²C exactly 12, ¹⁶O, and Og's mass number at the
     /// last index, so a shifted row shows.

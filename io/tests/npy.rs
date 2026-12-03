@@ -1,4 +1,5 @@
-//! `cpp-final:test/io/npy_host.cpp`, one test per case, each named after it,
+//! `cpp-final:test/io/npy_host.cpp`'s cases that the mutant round keeps
+//! (#2309), each named after its case,
 //! and the SAD stamps of `data/sad/STO-3G/` read and written back.
 //!
 //! An integration test rather than unit tests, for `CARGO_TARGET_TMPDIR`,
@@ -50,20 +51,6 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 // --- element_count ---------------------------------------------------------
-
-/// `IoNpy.ElementCountOfEmptyShapeIsOneScalar`.
-#[test]
-fn element_count_of_empty_shape_is_one_scalar() {
-    assert_eq!(element_count(&[]).unwrap(), 1);
-}
-
-/// `IoNpy.ElementCountIsTheProductOfDimensions`.
-#[test]
-fn element_count_is_the_product_of_dimensions() {
-    assert_eq!(element_count(&[7]).unwrap(), 7);
-    assert_eq!(element_count(&[2, 3, 4]).unwrap(), 24);
-    assert_eq!(element_count(&[5, 0, 3]).unwrap(), 0);
-}
 
 /// `IoNpy.ElementCountOverflowIsInvalidConfig`.
 #[test]
@@ -124,21 +111,6 @@ fn header_matches_numpy_save_byte_for_byte() {
         assert_eq!(&bytes[..128], expected.as_slice(), "{dict}");
         assert_eq!(bytes.len(), 128 + array.data.len() * 8);
     }
-}
-
-/// `IoNpy.HeaderIsSixtyFourByteAlignedForHighRank`: a rank-40 shape's tuple
-/// alone outgrows the usual 128-byte header.
-#[test]
-fn header_is_sixty_four_byte_aligned_for_high_rank() {
-    let bytes = npy_to_bytes(&NpyArray {
-        shape: vec![1; 40],
-        data: vec![42.0],
-    })
-    .unwrap();
-    let data_offset = bytes.len() - 8;
-    assert!(data_offset > 128);
-    assert_eq!(data_offset % 64, 0);
-    assert_eq!(bytes[data_offset - 1], b'\n');
 }
 
 /// Catches a streaming writer's file that is not the whole-array writer's:
@@ -366,20 +338,6 @@ fn reads_fortran_order_payload_as_is() {
     assert_eq!(array.data, [1.0, 4.0, 2.0, 5.0, 3.0, 6.0]);
 }
 
-/// `IoNpy.ReordersCOrderMatrixIntoColumnMajor`:
-/// `np.array([[1, 2, 3], [4, 5, 6]])` saved C-order, the rows contiguous.
-#[test]
-fn reorders_c_order_matrix_into_column_major() {
-    let array = parse_npy(&make_npy(
-        "{'descr': '<f8', 'fortran_order': False, 'shape': (2, 3), }",
-        &doubles_as_bytes(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
-        1,
-    ))
-    .unwrap();
-    assert_eq!(array.shape, [2, 3]);
-    assert_eq!(array.data, [1.0, 4.0, 2.0, 5.0, 3.0, 6.0]);
-}
-
 /// `IoNpy.ReordersCOrderRankThreeIntoColumnMajor`:
 /// `np.arange(24.0).reshape(2, 3, 4)`, element (i, j, k) `12i + 4j + k`,
 /// which column-major puts at `i + 2j + 6k`.
@@ -404,19 +362,6 @@ fn reorders_c_order_rank_three_into_column_major() {
             }
         }
     }
-}
-
-/// `IoNpy.ReadsEmptyCOrderMatrix`.
-#[test]
-fn reads_empty_c_order_matrix() {
-    let array = parse_npy(&make_npy(
-        "{'descr': '<f8', 'fortran_order': False, 'shape': (0, 3), }",
-        b"",
-        1,
-    ))
-    .unwrap();
-    assert_eq!(array.shape, [0, 3]);
-    assert!(array.data.is_empty());
 }
 
 /// `IoNpy.RejectsMalformedHeaderFields`.

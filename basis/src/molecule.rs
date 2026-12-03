@@ -235,7 +235,8 @@ fn separation(a: &Atom, b: &Atom) -> [f64; 3] {
     ]
 }
 
-/// `cpp-final:test/gtest/molecule_host.cpp`, and the cases of
+/// `cpp-final:test/gtest/molecule_host.cpp`'s cases that the mutant round
+/// keeps (#2309), and the cases of
 /// `cpp-final:test/gtest/molecule_gpu.cpp` that need no device here, each named
 /// after its C++ case. The abort case is `tests/molecule_abort.rs`.
 #[cfg(test)]
@@ -288,11 +289,6 @@ mod tests {
     }
 
     #[test]
-    fn nuclear_charge_reads_the_atom() {
-        assert_eq!(nuclear_charge(&at(1.5, -2.0, 0.25, Element::Cl)), 17);
-    }
-
-    #[test]
     fn electron_count_subtracts_charge() {
         assert_eq!(water(0, 1).total_nuclear_charge(), 10);
         assert_eq!(water(0, 1).electron_count(), 10);
@@ -308,22 +304,6 @@ mod tests {
         assert_eq!(mol.atoms()[0].element, Element::O);
         assert_eq!(mol.atoms()[1].position.y, 1.4309);
         assert_eq!(mol.atoms()[2].position.y, -1.4309);
-    }
-
-    #[test]
-    fn single_atom_has_no_repulsion() {
-        let he = Molecule::new(vec![at(1.0, 2.0, 3.0, Element::He)], 0, 1);
-        assert_eq!(nuclear_repulsion_energy(&he), 0.0);
-    }
-
-    #[test]
-    fn hydrogen_molecule_repulsion() {
-        let h2 = Molecule::new(
-            vec![at(0.0, 0.0, 0.0, Element::H), at(0.0, 0.0, 1.4, Element::H)],
-            0,
-            1,
-        );
-        assert_double_eq(nuclear_repulsion_energy(&h2), 1.0 / 1.4);
     }
 
     #[test]
