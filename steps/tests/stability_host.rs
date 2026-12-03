@@ -91,7 +91,7 @@ fn the_tables_values_out_of_range_and_a_triplet_are_refused() {
 /// dry budget holds the step's scratch on gpu0 exactly: the gaps and the
 /// preconditioner, the product's left factors, `G C_o` blocks and sums at
 /// the pass's width, the Ritz vectors and the Davidson's tenants at a
-/// subspace of eight a root; and their pinned ends.
+/// subspace of eight a root and at least 24; and their pinned ends.
 #[test]
 fn the_steps_scratch_is_budgeted_exactly() {
     let dir = common::geometry("");
@@ -130,8 +130,15 @@ fn the_steps_scratch_is_budgeted_exactly() {
     for _ in 0..w {
         let _ = device.span::<f64>(n * n);
     }
-    let _ = device.span::<f64>(vo * roots);
-    let _ = Davidson::new(&mut device, &mut pinned, vo, roots, (8 * roots).min(vo));
+    let block = fb_scf::davidson_block(vo, roots);
+    let _ = device.span::<f64>(vo * block);
+    let _ = Davidson::new(
+        &mut device,
+        &mut pinned,
+        vo,
+        block,
+        (8 * roots).max(24).min(vo),
+    );
     let aligned = |bytes: usize| (bytes as u64).div_ceil(ALIGN) * ALIGN;
     let ledger = plan.bus().ledger();
     let region = |kind: Kind| {

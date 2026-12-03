@@ -1046,9 +1046,9 @@ pub struct ScfTable {
     /// Follow an RHF → RHF internal instability to the lower solution
     /// (`fb_scf`'s crate doc, "`[scf] follow_instability`"). Default
     /// false, the loop unchanged. With it, the converged loop finds the
-    /// orbital Hessian's lowest eigenvalues by the stability check's
-    /// Davidson at `[stability]`'s `roots`, `tolerance` and
-    /// `max_iterations` (their defaults with no table); a lowest one below
+    /// orbital Hessian's lowest eigenvalue by the stability check's
+    /// Davidson at one root, `[stability]`'s `tolerance` and
+    /// `max_iterations` (their defaults with no table); one below
     /// `−tolerance` is followed: the orbitals rotated along its
     /// eigenvector by GDM's rotation and line search, and the loop resumed
     /// from them by GDM, its history reset, whatever `algorithm` (an
@@ -1347,11 +1347,13 @@ impl LocalizationTable {
 #[serde(deny_unknown_fields, default)]
 pub struct StabilityTable {
     /// The lowest eigenvalues found, at least 1 and at most the rotations
-    /// `n_vir n_occ`. Default 3.
+    /// `n_vir n_occ`. Default 1: the verdict rests on the lowest alone.
     pub roots: usize,
     /// The Davidson's absolute tolerance on each eigenpair's residual
     /// norm `‖M x − λ x‖`, and the stability bar: the solution is stable
-    /// when the lowest eigenvalue is above `−tolerance`. Positive. Default
+    /// when the lowest eigenvalue is above `−tolerance`, and unstable at
+    /// once when a Ritz value is under it (an upper bound on the lowest
+    /// eigenvalue). Positive. Default
     /// 1e-5, so each eigenvalue is within `1e-10 / gap` hartree.
     pub tolerance: f64,
     /// The most Davidson iterations, at least 1; a pair still above the
@@ -1372,7 +1374,7 @@ pub struct StabilityTable {
 impl Default for StabilityTable {
     fn default() -> Self {
         StabilityTable {
-            roots: 3,
+            roots: 1,
             tolerance: 1e-5,
             max_iterations: 100,
             load: false,

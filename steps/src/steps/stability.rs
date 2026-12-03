@@ -15,7 +15,7 @@ use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::EriManager;
-use fb_scf::{DENOMINATOR_FLOOR, Davidson, OrbitalHessian, davidson_start};
+use fb_scf::{DENOMINATOR_FLOOR, Davidson, OrbitalHessian, davidson_block, davidson_start};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -36,12 +36,16 @@ use crate::write::write_json;
 /// ```
 ///
 /// by [`fb_scf::Davidson`], preconditioned by `(ε_a − ε_i)⁻¹` (a pair at or
-/// under [`fb_scf::DENOMINATOR_FLOOR`] unscaled), from the unit vectors of
-/// the `roots` smallest gaps, until each residual `‖M x − λ x‖` is at or
-/// under `[stability] tolerance`. The solution is **stable** when the
-/// lowest eigenvalue is above `−tolerance`: a negative one is a rotation
-/// that lowers the energy, so the SCF found a saddle point, and the step
-/// says so at `warn`. PySCF's `stability.rhf_internal` Hessian is `2 M`.
+/// under [`fb_scf::DENOMINATOR_FLOOR`] unscaled), from
+/// [`fb_scf::davidson_start`]'s block (the smallest gaps' unit vectors and
+/// one all-pairs vector, which no symmetry block misses; its extra pairs
+/// carried in the subspace, never reported), until each residual `‖M x − λ x‖` is at or
+/// under `[stability] tolerance`, or until the lowest Ritz value is under
+/// `−tolerance`: a Ritz value bounds the lowest eigenvalue from above
+/// (Cauchy interlacing), so that decides the verdict at once. The solution
+/// is **stable** when the lowest eigenvalue is above `−tolerance`: a
+/// negative one is a rotation that lowers the energy, so the SCF found a
+/// saddle point, and the step says so at `warn`. PySCF's `stability.rhf_internal` Hessian is `2 M`.
 ///
 /// **Its product in blocks of the pass's width.** Each product of the
 /// Davidson is a block of at most `roots` columns, applied a pass at a
@@ -53,7 +57,8 @@ use crate::write::write_json;
 /// **What it holds.** On gpu0, its scratch: the gaps and the
 /// preconditioner, the product's left factors, `G C_o` blocks and sums at
 /// the pass's width, the Ritz vectors, and the Davidson's vectors at a
-/// subspace of `8 roots` (at most `n_vir n_occ`); and their pinned ends.
+/// subspace of `8 roots`, at least 24 (at most `n_vir n_occ`); and their
+/// pinned ends.
 /// On the heap, the eigenvalues and residuals, and the pass's J/K weights.
 #[derive(Clone, Copy)]
 pub struct StabilityStep;
@@ -80,7 +85,8 @@ impl StabilityOutput {
     }
 
     /// Each eigenpair's residual norm `‖M x − λ x‖`, at or under `[stability]
-    /// tolerance`.
+    /// tolerance`, unless a Ritz value under `−tolerance` stopped the
+    /// Davidson first (the solution unstable).
     #[must_use]
     pub fn residuals(&self) -> &[f64] {
         &self.residuals
@@ -141,7 +147,8 @@ struct Tenants {
     left: Span<f64>,
     half: Span<f64>,
     sums: Vec<Span<f64>>,
-    /// The Ritz vectors, `n_vir n_occ × roots`.
+    /// The Ritz vectors, `n_vir n_occ` × the Davidson's block
+    /// ([`fb_scf::davidson_block`]).
     vectors: Span<f64>,
     davidson: Davidson,
 }
@@ -157,8 +164,9 @@ impl Tenants {
         let (constants, h_constants) = (device.span(2 * vo), pinned.span(2 * vo));
         let (left, half) = (device.span(n * o * w), device.span(n * o * w));
         let sums = (0..w).map(|_| device.span(n * n)).collect();
-        let vectors = device.span(vo * roots);
-        let davidson = Davidson::new(&mut device, &mut pinned, vo, roots, subspace(vo, roots));
+        let block = davidson_block(vo, roots);
+        let vectors = device.span(vo * block);
+        let davidson = Davidson::new(&mut device, &mut pinned, vo, block, subspace(vo, roots));
         Tenants {
             device,
             pinned,
@@ -174,9 +182,12 @@ impl Tenants {
 }
 
 /// The Davidson's subspace at `roots` pairs of an operator of order `vo`:
-/// eight vectors a root, at most the operator's order.
+/// eight vectors a root and at least 24, at most the operator's order (the
+/// stability check's and the follow's). At one root from three unit
+/// vectors, gly10's lowest converged in 71 iterations at 24 against 93 at
+/// 8, of the default 100 (#2502).
 fn subspace(vo: usize, roots: usize) -> usize {
-    (8 * roots).min(vo)
+    (8 * roots).max(24).min(vo)
 }
 
 impl Step<MainBus> for StabilityStep {
@@ -309,7 +320,7 @@ impl Step<MainBus> for StabilityStep {
         // The gaps ε_a − ε_i and their floored inverse, uploaded once from
         // a tenant nothing rewrites, so the `Pending` is dropped (the bytes
         // stay carved to the step-end sync); and the start, the unit
-        // vectors of the k smallest gaps.
+        // block ([`davidson_start`]).
         let start = {
             let (gaps, inverse) = h_constants.split_at_mut(vo);
             for i in 0..o {
@@ -319,7 +330,7 @@ impl Step<MainBus> for StabilityStep {
                     inverse[a + v * i] = if d > DENOMINATOR_FLOOR { 1.0 / d } else { 1.0 };
                 }
             }
-            davidson_start(gaps, k)
+            davidson_start(gaps, inverse, k)
         };
         drop(
             held.gpu(GPU0)
@@ -337,8 +348,12 @@ impl Step<MainBus> for StabilityStep {
             held,
             Self::NAME,
             &prec,
-            &start,
-            (options.tolerance, options.max_iterations),
+            (&start.0, start.1),
+            (
+                options.tolerance,
+                options.max_iterations,
+                -options.tolerance,
+            ),
             (&mut out.eigenvalues[..], &mut out.residuals[..]),
             &mut vectors,
             |held, input, output| {

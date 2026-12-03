@@ -15,8 +15,9 @@ name = "cc-pvdz"
 aux_basis = "cc-pvdz-jkfit"
 
 [stability]            # every key optional; these are the defaults
-roots = 3              # the lowest eigenvalues found
-tolerance = 1e-5       # each pair's residual |M x - l x|; stable above -tolerance
+roots = 1              # the lowest eigenvalues found; the verdict needs one
+tolerance = 1e-5       # each pair's residual |M x - l x|; stable above -tolerance,
+                       # a Ritz value under it unstable at once
 max_iterations = 100   # Davidson iterations before MaxIterationsExceeded
 load = false           # load: read stability.json from the input; write: it, on by default
 write = true

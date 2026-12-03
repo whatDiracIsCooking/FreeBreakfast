@@ -211,8 +211,7 @@
 //! never ends a converged loop in an error: the follow is skipped with a
 //! warning and the converged solution published, its stability unchecked
 //! ([`Outcome::follow_unconverged`]). RHF only; its tenants, the
-//! Davidson's at `[stability] roots` and the product's at the pass's
-//! width, and GDM's for the rotation and the descent, are in the
+//! Davidson's at one root and the product's at one left factor, and GDM's for the rotation and the descent, are in the
 //! [`layout`] only with the option on.
 
 #![forbid(unsafe_code)]
@@ -264,7 +263,7 @@ use serde::Deserialize;
 pub use davidson::{Davidson, Eigensolver};
 pub use diis::{DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
 pub use driver::{Loop, Outcome, Start};
-pub use follow::{Follow, MAX_FOLLOWS, davidson_start};
+pub use follow::{Follow, MAX_FOLLOWS, davidson_block, davidson_start};
 pub use gdm::Algorithm;
 pub use layout::{ScfLayout, layout};
 pub use meter::{LoopMeter, StageTimes};
