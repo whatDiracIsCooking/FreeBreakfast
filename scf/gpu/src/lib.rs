@@ -207,7 +207,10 @@
 //! algorithm` from the converged orbitals and publishes them), and so
 //! does a follow whose converged energy is not lower by more than
 //! `energy_tolerance`. Each follow, its eigenvalue and its energy drop
-//! are logged and kept in [`Outcome`]. RHF only; its tenants, the
+//! are logged and kept in [`Outcome`]. A Davidson that does not converge
+//! never ends a converged loop in an error: the follow is skipped with a
+//! warning and the converged solution published, its stability unchecked
+//! ([`Outcome::follow_unconverged`]). RHF only; its tenants, the
 //! Davidson's at `[stability] roots` and the product's at the pass's
 //! width, and GDM's for the rotation and the descent, are in the
 //! [`layout`] only with the option on.

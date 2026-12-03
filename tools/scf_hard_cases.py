@@ -135,6 +135,7 @@ def read_run(directory: Path, log: str, status: int) -> dict:
             jk_passes=record["jk_passes"],
             macro_iterations=record["macro_iterations"],
             follows=len(record["follows"]),
+            follow_unconverged=record.get("follow_unconverged", False),
             energy=record["energy"],
             seconds=loop_seconds(log),
         )
@@ -179,6 +180,8 @@ def cell(row: dict) -> list[str]:
         turns += f" ({row['macro_iterations']} macro)"
     if row["follows"]:
         turns += f" ({row['follows']} follow{'s' * (row['follows'] > 1)})"
+    if row["follow_unconverged"]:
+        turns += " (follow's Davidson unconverged)"
     if "lowest" in row:
         stable = "stable" if row["stable"] else "unstable"
         check = f"{row['lowest']:+.2e} {stable}"

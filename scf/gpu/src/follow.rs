@@ -10,7 +10,7 @@
 //! the gaps and the preconditioner, and runs the Davidson, its vectors in
 //! the loop's scratch.
 
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::Held;
@@ -142,6 +142,10 @@ impl FollowSpans {
     }
 }
 
+/// [`Follower::lowest`]'s Davidson: the eigenvalues ascending, the
+/// largest residual and the iterations, or its failure to converge.
+pub(crate) type Lowest<'s> = Result<(&'s [f64], f64, usize)>;
+
 /// The follow's tenants for one run ([`FollowSpans::carve`]).
 pub(crate) struct Follower<'a> {
     dims: (usize, usize),
@@ -170,13 +174,16 @@ impl Follower<'_> {
     /// [`DENOMINATOR_FLOOR`] unscaled) formed on the host and uploaded, read
     /// alone; then the Davidson from the unit vectors of the smallest gaps,
     /// each product a J/K pass by `jk` of at most the pass's width. The
-    /// eigenvalues ascending, the largest residual and the iterations; the
-    /// eigenvectors in [`Follower::vectors`]; and `h_info`, handed back.
+    /// eigenvalues ascending, the largest residual and the iterations, the
+    /// eigenvectors in [`Follower::vectors`], or the Davidson's failure to
+    /// converge as a value, its `MaxIterationsExceeded` at the cap or its
+    /// `Numerical` when it stagnates, each naming `[scf]
+    /// follow_instability`: the caller's converged solution stands, its
+    /// stability unchecked. And `h_info`, handed back.
     ///
     /// # Errors
     /// An enqueue's, a read's or `jk`'s failure; `Numerical` for a failed
-    /// eigensolve and the Davidson's stagnation, `MaxIterationsExceeded`
-    /// for its cap, each naming `[scf] follow_instability`.
+    /// eigensolve.
     ///
     /// # Panics
     /// If an earlier call's read failed, which took a host end with it.
@@ -186,7 +193,7 @@ impl Follower<'_> {
         jk: &mut F,
         (c, epsilon, info): (&DeviceBuf<f64>, &DeviceBuf<f64>, &DeviceScratch<'_, i32>),
         h_info: PinnedScratch<'p, i32>,
-    ) -> Result<(&[f64], f64, usize, PinnedScratch<'p, i32>)>
+    ) -> Result<(Lowest<'_>, PinnedScratch<'p, i32>)>
     where
         F: FnMut(
             &mut Held<'_>,
@@ -244,7 +251,7 @@ impl Follower<'_> {
         let c_v = part(c, no, n * v);
         let hessian = OrbitalHessian::new((n, o), (c_o, c_v), gap, &self.h_weights);
         let (left, half, sums) = (&mut self.left, &mut self.half, &mut self.sums[..]);
-        let iterations = self.solver.solve(
+        let solved = self.solver.solve(
             held,
             "[scf] follow_instability",
             &prec,
@@ -266,9 +273,21 @@ impl Follower<'_> {
                 }
                 Ok(())
             },
-        )?;
+        );
+        let iterations = match solved {
+            Ok(iterations) => iterations,
+            Err(e)
+                if matches!(
+                    e.kind,
+                    ErrorKind::MaxIterationsExceeded | ErrorKind::Numerical
+                ) =>
+            {
+                return Ok((Err(e), h_info));
+            }
+            Err(e) => return Err(e),
+        };
         let largest = self.h_residuals[..k].iter().fold(0.0_f64, |m, r| m.max(*r));
-        Ok((&self.h_values[..k], largest, iterations, h_info))
+        Ok((Ok((&self.h_values[..k], largest, iterations)), h_info))
     }
 }
 

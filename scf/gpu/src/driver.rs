@@ -94,6 +94,10 @@ pub struct Outcome {
     /// and the energy it lowered the converged solution by, the first
     /// `follows`.
     pub followed: [(f64, f64); MAX_FOLLOWS],
+    /// Whether a follow's Davidson did not converge in the last run (its
+    /// cap or its stagnation, logged at `warn`): the follow was skipped and
+    /// the converged solution published, its stability unchecked.
+    pub follow_unconverged: bool,
     /// The last run's loop, timed.
     pub meter: LoopMeter,
 }
@@ -313,6 +317,7 @@ impl<'a> Loop<'a> {
         (out.gdm_iterations, out.macro_iterations) = (0, 0);
         out.largest_rise = 0.0;
         (out.follows, out.followed) = (0, [(0.0, 0.0); MAX_FOLLOWS]);
+        out.follow_unconverged = false;
         // GDM's tenants and host side, made once a run: the rotation's
         // constants uploaded, its flags zeroed. Under `[scf] algorithm`
         // other than `"diis"` the minimisation runs in them; with `[scf]
@@ -694,15 +699,30 @@ impl<'a> Loop<'a> {
                 // and the orbital Hessian's lowest pairs there.
                 lp.publish(held.gpu(GPU0), &turn)?;
                 let tolerance = f.follow.tolerance;
-                let (values, largest, iterations, h) =
+                let (solved, h) =
                     f.lowest(held, &mut jk, (&*lp.c, &*lp.epsilon, &lp.info), h_info)?;
                 h_info = h;
-                let lambda = values[0];
-                log::info!(
-                    "scf: the orbital Hessian's lowest eigenvalues {values:.8?} Eh, largest \
-                     residual {largest:.2e}, {iterations} Davidson iterations"
-                );
-                if lambda < -tolerance {
+                // A Davidson that did not converge leaves the converged
+                // solution standing, its stability unchecked.
+                let lambda = match solved {
+                    Ok((values, largest, iterations)) => {
+                        log::info!(
+                            "scf: the orbital Hessian's lowest eigenvalues {values:.8?} Eh, \
+                             largest residual {largest:.2e}, {iterations} Davidson iterations"
+                        );
+                        Some(values[0])
+                    }
+                    Err(e) => {
+                        log::warn!(
+                            "{}; the follow is skipped and the converged solution stands, its \
+                             stability unchecked",
+                            e.message
+                        );
+                        out.follow_unconverged = true;
+                        None
+                    }
+                };
+                if let Some(lambda) = lambda.filter(|&lambda| lambda < -tolerance) {
                     // The line search along x, from the converged
                     // orbitals, kept in F*'s tenant: GDM's rotation and
                     // backtracking, in u = t².
@@ -826,10 +846,12 @@ impl<'a> Loop<'a> {
                     (cols, pass, from_factor, since) = (n_alpha, after_roothaan, false, iteration);
                     continue;
                 }
-                log::info!(
-                    "scf: stable: the orbital Hessian's lowest eigenvalue {lambda:.6e} is above \
-                     -{tolerance:.1e}"
-                );
+                if let Some(lambda) = lambda {
+                    log::info!(
+                        "scf: stable: the orbital Hessian's lowest eigenvalue {lambda:.6e} is \
+                         above -{tolerance:.1e}"
+                    );
+                }
             }
             let published = ([h_c, h_epsilon, h_d], h_open_info, h_fock);
             let fock = publish(held, &mut lp, &turn, scratch, published, h_info, hosts)?;
