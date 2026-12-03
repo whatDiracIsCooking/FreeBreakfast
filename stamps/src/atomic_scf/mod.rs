@@ -4,7 +4,6 @@
 mod angular_block;
 mod diis;
 mod eigen;
-mod eri;
 mod gemm;
 mod hermite;
 mod integrals;

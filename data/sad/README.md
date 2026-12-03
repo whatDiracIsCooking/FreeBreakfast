@@ -30,9 +30,11 @@ stamp.
 
 ## Why
 
-The atomic SCF holds its whole n⁴ two-electron tensor and has no screening. It
-runs in milliseconds for the first rows, but takes minutes for a 3d element in
-cc-pVDZ or cc-pVTZ. On the commit that added this directory, FeO in cc-pVDZ
+The atomic SCF holds its whole n⁴ two-electron tensor and has no screening.
+Until #2138 it took minutes for a 3d element in cc-pVDZ or cc-pVTZ, nearly all
+of it the two-electron integrals (Fe: 152 s and 423 s on one GH200 core); since
+it computes each primitive pair once over the spherical functions, Fe takes
+0.46 s and 0.88 s. On the commit that added this directory, FeO in cc-pVDZ
 took 2 min 17 s end to end with the SCF, and 0.43 s with the stamp. The
 densities depend only on the element and its shells, so they are computed
 once here, not on every run.
@@ -61,8 +63,11 @@ cargo run --release --manifest-path Cargo.toml --bin free-breakfast-sad-stamps -
 Its STO-3G output is compared with `STO-3G/` here, element by element at
 1e-9, by its own test (`tools/stamps/tests/stamps.rs`). The C++ tree's
 generator (`cpp-final:tools/sad/main.cpp`) wrote the stamps before #2137;
-since then the Rust atomic SCF builds its Fock matrix in its own order, so
-the stamps agree with the C++ tree's to roundoff, not to the bit.
+since then the Rust atomic SCF builds its Fock matrix in its own order, and
+since #2138 its two-electron integrals another way (`fb-stamps`'
+`one_center`), so the stamps agree with the C++ tree's to roundoff, not to
+the bit: #2138's regeneration moved no element of any stamp by more than
+2.7e-10.
 
 Its `--all` takes each `data/basis` document by its BSE `name`,
 not its file name, since a file name is not always a spelling `resolve_basis`
@@ -78,11 +83,8 @@ the binary does not carry yet is refused with "not compiled into this binary".
 It removes each regenerated set's directory before writing, so an element that
 is gone leaves nothing behind, and leaves the other sets' directories alone.
 `--all` removes every subdirectory here, so a set that is gone leaves nothing
-behind either. On a 24-thread machine the C++ generator's `--all` took 9.5
-minutes when it covered five sets, nearly all of it the cc-pVDZ and cc-pVTZ 3d
-elements; the Pople sets, STO-3G, def2-SVP or MINAO alone take seconds. The
-six sets added after that, run on their own, were dominated by aug-cc-pVTZ's
-Ga–Kr at about three minutes each.
+behind either. On a 64-core GH200, `--all` takes 2 s
+of wall time (#2138; the slowest element, a 3d one in cc-pVTZ, about 1 s).
 
 The files are binary, so `git diff` shows only that they changed. The review
 is `fb-stamps`' `baked_matches_computed_for_hco` (`stamps/tests/baked_stamps.rs`):

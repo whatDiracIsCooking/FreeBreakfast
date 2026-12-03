@@ -4,12 +4,13 @@
 use fb_basis::{BasisSet, Shell, spherical_transform_matrix};
 use fb_core::error_handling::{Error, Result};
 
-use super::eri::one_center_eri;
+use crate::one_center::four_center;
+
 use super::one_electron::{one_center_kinetic, one_center_nuclear, one_center_overlap};
 
 /// The most Cartesian AOs an atom may have, `kMaxAtomicAoCart`: the n⁴
-/// two-electron tensor is held whole, over the Cartesian layout first, and
-/// 96⁴ doubles is 680 MB. An atom in a triple-zeta basis is well inside it.
+/// two-electron tensor is held whole, and 96⁴ doubles is 680 MB (the
+/// bound is on the Cartesian count, as the C++ one was). An atom in a triple-zeta basis is well inside it.
 pub(super) const MAX_ATOMIC_AO_CART: usize = 96;
 
 /// The rank-agnostic change of one index, `rotate_transform`: contracts the
@@ -63,8 +64,9 @@ pub(crate) struct AtomicIntegrals {
 /// S, T, V and the two-electron integrals of one atom's `shells`, over
 /// their spherical layout: `atomic_integrals`.
 ///
-/// Computed over the Cartesian components and brought to the spherical
-/// layout with [`spherical_transform_matrix`] of the shells, so the
+/// S, T and V are computed over the Cartesian components and brought to
+/// the spherical layout with [`spherical_transform_matrix`] of the shells;
+/// `(ij|kl)` is [`four_center`]'s, over the same functions. So the
 /// convention is the tree's: coefficients multiply unnormalized Cartesian
 /// primitives, and the spherical columns run `m = −l..+l`. `z` is the
 /// nuclear charge V attracts to; the shells are all on one center (which
@@ -102,6 +104,6 @@ pub(crate) fn atomic_integrals(z: i32, shells: &[Shell]) -> Result<AtomicIntegra
         overlap: to_spherical(one_center_overlap(&basis), &u, ncart, nsph, 2),
         kinetic: to_spherical(one_center_kinetic(&basis), &u, ncart, nsph, 2),
         nuclear: to_spherical(one_center_nuclear(z, &basis), &u, ncart, nsph, 2),
-        eri: to_spherical(one_center_eri(&basis), &u, ncart, nsph, 4),
+        eri: four_center(shells),
     })
 }
