@@ -329,7 +329,7 @@ def test_the_nightly_records_its_run_and_skips_it_after_a_failed_cargo_half(
 ) -> None:
     calls = []
     good = gates.CoverageRun(
-        0, ["fb-core-gpu"], {"fb-core": {"count": 4, "covered": 3}}, ["x"], None
+        0, ["fb-core-gpu"], {"fb-core": {"count": 20, "covered": 19}}, ["x"], None
     )
     monkeypatch.setattr(gates, "coverage_run", lambda *a: calls.append(a[3]) or good)
     recorder = _Recorder()
@@ -342,7 +342,7 @@ def test_the_nightly_records_its_run_and_skips_it_after_a_failed_cargo_half(
         "METRICS_WORKTREE": "m",
     }
     floors = tmp_path / "floor.toml"
-    floors.write_text("[total]\nfloor = 75.0\n[crates]\nfb-core = { floor = 75.0 }\n")
+    floors.write_text("[total]\nfloor = 95.0\n[crates]\nfb-core = { floor = 95.0 }\n")
     monkeypatch.setattr(gates, "COVERAGE_FLOOR", floors)
     log = tmp_path / "n.log"
     assert gates.nightly_coverage("nightly", cfg, "default", "8", log, 1) == (
@@ -356,11 +356,11 @@ def test_the_nightly_records_its_run_and_skips_it_after_a_failed_cargo_half(
     assert calls == [None]
     assert rc == 0 and under == []
     assert field == (
-        f"  coverage=75.0%  coverage-floor=pass  coverage-metrics={'c' * 12}"
+        f"  coverage=95.0%  coverage-floor=pass  coverage-metrics={'c' * 12}"
     )
     (record,) = recorder.records
     assert list(record) == list(metrics.COVERAGE_FIELDS)
-    assert record["lines"] == {"count": 4, "covered": 3}
+    assert record["lines"] == {"count": 20, "covered": 19}
     assert record["commit"] == _SHA and record["result"] == "pass"
 
 
