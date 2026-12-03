@@ -12,7 +12,7 @@ use fb_core::{eq, le};
 use wwr_sys::{wwr_event, wwr_memcpy_kind, wwr_stream};
 
 use crate::device::fork::ForkStream;
-use crate::device::slice::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut};
+use crate::device::slice::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, write_address};
 use crate::device::{ScopedDevice, log_destroy, runtime_status};
 
 /// `cudaStreamNonBlocking` / `hipStreamNonBlocking`: the stream does not
@@ -215,7 +215,7 @@ impl<'s, H> Pending<'s, H> {
         // (`DeviceSliceMut`'s).
         unsafe {
             side.stream().copy(
-                dst.as_mut_ptr().cast(),
+                write_address(dst).cast(),
                 self.host.as_ptr().cast(),
                 bytes,
                 wwr_memcpy_kind::WWR_MEMCPY_HOST_TO_DEVICE,
@@ -436,6 +436,8 @@ impl Stream {
         if dst.is_empty() {
             return Ok(());
         }
+        // Taken here, not in the closure, which is not `#[track_caller]`.
+        let ptr = write_address(dst).cast();
         let _current = ScopedDevice::new(self.physical);
         // No overflow: the slice promises `len()` elements of memory.
         let bytes = dst.len() * size_of::<T>();
@@ -443,7 +445,7 @@ impl Stream {
         // until the work enqueued during its borrow finishes
         // (`DeviceSliceMut`'s promise); the stream is live.
         runtime_status("wwr_memset_async", || unsafe {
-            wwr_sys::wwr_memset_async(dst.as_mut_ptr().cast(), i32::from(byte), bytes, self.raw)
+            wwr_sys::wwr_memset_async(ptr, i32::from(byte), bytes, self.raw)
         })
     }
 
@@ -472,7 +474,7 @@ impl Stream {
         // work enqueued here finishes (`DeviceSliceMut`'s).
         unsafe {
             self.copy(
-                dst.as_mut_ptr().cast(),
+                write_address(dst).cast(),
                 src.as_ptr().cast(),
                 bytes,
                 wwr_memcpy_kind::WWR_MEMCPY_HOST_TO_DEVICE,
@@ -552,7 +554,7 @@ impl Stream {
         // both until the work enqueued here finishes (the traits' promises).
         unsafe {
             self.copy(
-                dst.as_mut_ptr().cast(),
+                write_address(dst).cast(),
                 src.as_ptr().cast(),
                 bytes,
                 wwr_memcpy_kind::WWR_MEMCPY_DEVICE_TO_DEVICE,

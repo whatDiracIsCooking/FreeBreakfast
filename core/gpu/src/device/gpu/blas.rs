@@ -6,7 +6,7 @@ use fb_core::error_handling::Status;
 use wwr_sys::{wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode};
 
 use crate::device::gpu::{GpuResources, OP_N, OP_T, blas_status, check_matrix, extent, order};
-use crate::device::slice::{DeviceSlice, DeviceSliceMut};
+use crate::device::slice::{DeviceSlice, DeviceSliceMut, write_address};
 
 /// The elements [`GpuResources::gemm`], [`GpuResources::gemm_strided_batched`],
 /// [`GpuResources::gemv`], [`GpuResources::symv`], [`GpuResources::symm`]
@@ -257,7 +257,7 @@ impl GpuResources {
         check_matrix("gemm", "B", b.len(), rb, cb, ldb);
         check_matrix("gemm", "C", c.len(), m, n, ldc);
         let _current = self.current();
-        let c = c.as_mut_ptr();
+        let c = write_address(c);
         // SAFETY: each operand covers its extent, checked above, and stays
         // so until the enqueued work finishes (the slices' promise); C is
         // its memory's only user, so apart from A and B. The handle is
@@ -358,7 +358,7 @@ impl GpuResources {
         check_batch(routine, "B", b.len(), rb, cb, ldb, stride_b, batch, false);
         check_batch(routine, "C", c.len(), m, n, ldc, stride_c, batch, true);
         let _current = self.current();
-        let c = c.as_mut_ptr();
+        let c = write_address(c);
         // SAFETY: each batch covers its extent, checked above, the C
         // operands apart from one another by their stride, and stays so
         // until the enqueued work finishes; C is its memory's only user.
@@ -414,7 +414,7 @@ impl GpuResources {
         check_matrix("gemv", "x", x.len(), nx, 1, nx.max(1));
         check_matrix("gemv", "y", y.len(), ny, 1, ny.max(1));
         let _current = self.current();
-        let y = y.as_mut_ptr();
+        let y = write_address(y);
         // SAFETY: as `gemm`'s, the vectors at stride 1.
         blas_status("gemv", || unsafe {
             T::GEMV(
@@ -461,7 +461,7 @@ impl GpuResources {
         check_matrix("symv", "x", x.len(), n, 1, n.max(1));
         check_matrix("symv", "y", y.len(), n, 1, n.max(1));
         let _current = self.current();
-        let y = y.as_mut_ptr();
+        let y = write_address(y);
         // SAFETY: as `gemm`'s, the vectors at stride 1.
         blas_status("symv", || unsafe {
             T::SYMV(
@@ -513,7 +513,7 @@ impl GpuResources {
         check_matrix("symm", "B", b.len(), m, n, ldb);
         check_matrix("symm", "C", c.len(), m, n, ldc);
         let _current = self.current();
-        let c = c.as_mut_ptr();
+        let c = write_address(c);
         // SAFETY: as `gemm`'s.
         blas_status("symm", || unsafe {
             T::SYMM(
@@ -566,7 +566,7 @@ impl GpuResources {
         check_matrix("geam", "B", b.len(), rb, cb, ldb);
         check_matrix("geam", "C", c.len(), m, n, ldc);
         let _current = self.current();
-        let c = c.as_mut_ptr();
+        let c = write_address(c);
         // SAFETY: as `gemm`'s.
         blas_status("geam", || unsafe {
             wwr_sys::wwr_blas_dgeam(
@@ -615,7 +615,7 @@ impl GpuResources {
         check_matrix("dgmm", "x", x.len(), nx, 1, nx.max(1));
         check_matrix("dgmm", "C", c.len(), m, n, ldc);
         let _current = self.current();
-        let c = c.as_mut_ptr();
+        let c = write_address(c);
         // SAFETY: as `gemm`'s, `x` at stride 1.
         blas_status("dgmm", || unsafe {
             wwr_sys::wwr_blas_ddgmm(
@@ -701,7 +701,7 @@ impl GpuResources {
         check_matrix("syrk", "A", a.len(), ra, ca, lda);
         check_matrix("syrk", "C", c.len(), n, n, ldc);
         let _current = self.current();
-        let c = c.as_mut_ptr();
+        let c = write_address(c);
         // SAFETY: as `gemm`'s.
         blas_status("syrk", || unsafe {
             T::SYRK(

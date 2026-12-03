@@ -508,9 +508,11 @@ fn a_leaked_tenant_keeps_its_record_and_the_whole_is_not_reached() {
         ),
         "{message}"
     );
-    let (message, _) = panic_at(|| {
+    let line = line!() + 2;
+    let (message, at) = panic_at(|| {
         let _ = pinned.len();
     });
+    assert_eq!(at, line, "the panic is at the caller's line: {message}");
     assert!(
         message.contains("a pinned buffer is reached whole while its bytes 0..32 are a tenant's"),
         "{message}"
@@ -524,6 +526,60 @@ fn a_device_buffer_with_a_live_tenant_is_not_reached_whole() {
     let (_, mut device) = tenanted(&ledger);
     let _tenant = device.tenant(&Layout::new().span::<f64>(1));
     let _ = crate::device::DeviceSlice::as_ptr(&device);
+}
+
+/// `DeviceSliceMut::as_mut_ptr` is reached through its contract's wrapper,
+/// which is not `#[track_caller]`; `write_address` meets the refusal in
+/// `as_ptr` first, so it is located at the caller's line, and the
+/// wrapper's own refusal is never the one raised.
+#[test]
+fn a_device_buffer_with_a_live_tenant_is_refused_at_the_writers_line() {
+    let ledger = ledger(ROOMY, ROOMY);
+    let (_, mut device) = tenanted(&ledger);
+    let _tenant = device.tenant(&Layout::new().span::<f64>(1));
+    let line = line!() + 2;
+    let (message, at) = panic_at(|| {
+        let _ = crate::device::write_address(&mut device);
+    });
+    assert_eq!(at, line, "the panic is at the caller's line: {message}");
+    assert!(
+        message.contains("a device buffer is reached whole while its bytes 0..8 are a tenant's"),
+        "{message}"
+    );
+}
+
+/// The same refusal through each of `Stream`'s writes to a device end,
+/// located at the line that called it.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn each_stream_write_to_a_carved_buffer_panics_at_its_caller() {
+    use crate::device::Stream;
+    let ledger = ledger(ROOMY, ROOMY);
+    let (pinned, mut device) = tenanted(&ledger);
+    let (_, other) = tenanted(&ledger);
+    let _tenant = device.tenant(&Layout::new().span::<f64>(1));
+    let stream = Stream::new(0);
+    let zero_at = line!() + 1;
+    let zero = panic_at(|| drop(stream.zero(&mut device)));
+    let fill_at = line!() + 1;
+    let fill = panic_at(|| drop(stream.fill(&mut device, 0xFF)));
+    let upload_at = line!() + 1;
+    let upload = panic_at(|| drop(stream.upload(&mut device, pinned)));
+    let copy_at = line!() + 1;
+    let copy = panic_at(|| drop(stream.copy_device(&mut device, &other)));
+    let lines = [
+        (zero_at, zero),
+        (fill_at, fill),
+        (upload_at, upload),
+        (copy_at, copy),
+    ];
+    for (line, (message, at)) in lines {
+        assert_eq!(at, line, "the panic is at the caller's line: {message}");
+        assert!(
+            message.contains("a device buffer is reached whole while its bytes 0..8"),
+            "{message}"
+        );
+    }
 }
 
 /// A ledger over `caps`, one gpu each, and the plan of the remainder's

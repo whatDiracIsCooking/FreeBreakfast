@@ -24,7 +24,7 @@ use std::sync::Mutex;
 use wwr_sys::{wwr_ccl_comm, wwr_ccl_data_type, wwr_ccl_red_op, wwr_ccl_result};
 
 use crate::device::gpu::GpuResources;
-use crate::device::slice::{DeviceSlice, DeviceSliceMut};
+use crate::device::slice::{DeviceSlice, DeviceSliceMut, write_address};
 use crate::device::stream::Stream;
 use crate::device::{ScopedDevice, fault, log_destroy};
 
@@ -167,7 +167,7 @@ fn reduce_on(
     // Fits: a rank is under the clique's size, which `join_clique` held
     // to an i32.
     let root_i32 = i32::try_from(root).unwrap_or(i32::MAX);
-    let (count, recv) = (recv.len(), recv.as_mut_ptr());
+    let (count, recv) = (recv.len(), write_address(recv));
     in_group(ranks, |r, rank, stream| {
         // Only the root is handed the receive buffer.
         let recv = if r == root {

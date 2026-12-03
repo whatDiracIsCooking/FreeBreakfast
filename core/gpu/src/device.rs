@@ -83,6 +83,7 @@ pub use gpu::{Blas, CHOLESKY_TILE, Cast, GpuResources, HANDLE_WORKSPACE_BYTES};
 pub use range::Range;
 pub use slice::{
     DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Part, PartMut, part, part_mut,
+    write_address,
 };
 pub use stream::{Event, Pending, Stream, sync_meter, upload_each};
 /// The BLAS mode enums [`GpuResources`]' calls take (`gemm`'s operations,

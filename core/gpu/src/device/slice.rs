@@ -37,9 +37,51 @@ pub unsafe trait DeviceSlice<T> {
 /// # Safety
 /// [`DeviceSlice`]'s promise, and: for that same span nothing else reads or
 /// writes the memory, so a call handed this slice is its only user.
+///
+/// A call bounds its writes by `len()`, which describes the memory at
+/// `as_ptr()`, so the address it writes through must be that one. The
+/// trait's contract holds each implementor to it, its `impl` written under
+/// `#[contract_trait]` as the trait is, as [`HostSliceMut`]'s are. The
+/// wrapper the attribute makes is not `#[track_caller]`, so a call takes
+/// the address through [`write_address`], which keeps a refusal at its
+/// caller's line.
+#[contract_trait]
 pub unsafe trait DeviceSliceMut<T>: DeviceSlice<T> {
     /// The first element, on the device, to write through.
+    #[debug_ensures(ret.cast_const() == self.as_ptr(), "the write address is the read address")]
     fn as_mut_ptr(&mut self) -> *mut T;
+}
+
+/// `of`'s write address, [`DeviceSliceMut::as_mut_ptr`], with a refusal
+/// to reach it located at the caller's line: how a call takes the address
+/// of a slice it writes.
+///
+/// A [`DeviceBuf`](crate::budget::DeviceBuf) refuses to be reached whole
+/// while a tenant is carved from it, in `as_ptr` and in `as_mut_ptr`
+/// alike. `as_mut_ptr` is reached through the wrapper of the trait's
+/// contract, which drops `#[track_caller]`, so its refusal would be
+/// located at the trait; `as_ptr` is under no contract, so it is asked
+/// first, and its refusal is located at the caller of the
+/// `#[track_caller]` chain that reached it.
+///
+/// ```
+/// use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, write_address};
+///
+/// /// The address one past the last element of `a`, to write.
+/// fn end(a: &mut impl DeviceSliceMut<f64>) -> *mut f64 {
+///     let n = a.len();
+///     write_address(a).wrapping_add(n)
+/// }
+/// ```
+///
+/// # Panics
+/// If `of` refuses to be reached now: a `DeviceBuf` with a tenant carved.
+#[track_caller]
+pub fn write_address<T>(of: &mut impl DeviceSliceMut<T>) -> *mut T {
+    // The refusal, at the caller's line; `as_mut_ptr` then finds the same
+    // state, since `&mut` holds it.
+    let _ = of.as_ptr();
+    of.as_mut_ptr()
 }
 
 /// Host memory a copy reads: `len()` elements of `T` from `as_ptr()`,
@@ -196,6 +238,7 @@ unsafe impl<T> DeviceSlice<T> for PartMut<'_, T> {
 // SAFETY: the parent is borrowed exclusively for `'a`, so nothing uses it
 // while the part lives, and the two parts of one split cover disjoint
 // elements.
+#[contract_trait]
 unsafe impl<T> DeviceSliceMut<T> for PartMut<'_, T> {
     fn as_mut_ptr(&mut self) -> *mut T {
         self.ptr
@@ -247,7 +290,7 @@ pub fn part<T>(of: &impl DeviceSlice<T>, offset: usize, len: usize) -> Part<'_, 
 pub fn part_mut<T>(of: &mut impl DeviceSliceMut<T>, offset: usize, len: usize) -> PartMut<'_, T> {
     PartMut {
         // `wrapping_add`, as in `part`.
-        ptr: of.as_mut_ptr().wrapping_add(offset),
+        ptr: write_address(of).wrapping_add(offset),
         len,
         life: PhantomData,
     }
@@ -263,7 +306,7 @@ pub(crate) fn split_at_mut<T>(
     mid: usize,
 ) -> (PartMut<'_, T>, PartMut<'_, T>) {
     let len = of.len();
-    let ptr = of.as_mut_ptr();
+    let ptr = write_address(of);
     let cut = |ptr, len| PartMut {
         ptr,
         len,

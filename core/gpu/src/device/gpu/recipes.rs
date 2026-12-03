@@ -13,7 +13,9 @@ use wwr_sys::{
 
 use crate::device::gpu::{CHOLESKY_TILE, GpuResources, OP_N, OP_T, check_matrix, extent, order};
 use crate::device::launch_status;
-use crate::device::slice::{DeviceSlice, DeviceSliceMut, part, part_mut, split_at_mut};
+use crate::device::slice::{
+    DeviceSlice, DeviceSliceMut, part, part_mut, split_at_mut, write_address,
+};
 
 /// The precisions [`GpuResources::cast`] converts `Self` to: `f64` to and
 /// from `f32` and [`wwr_half`], an IEEE half as its bits. Sealed: each
@@ -72,7 +74,7 @@ impl GpuResources {
     pub fn inverse_sqrt(&mut self, data: &mut impl DeviceSliceMut<f64>, floor: f64) -> Status {
         let _current = self.current();
         let count = data.len() as u32;
-        let data = data.as_mut_ptr();
+        let data = write_address(data);
         // SAFETY: `data` is `count` doubles of device memory with no other
         // user until the work enqueued here finishes (DeviceSliceMut's
         // promise), on the guard's live stream; the floor's scale is null,
@@ -118,7 +120,7 @@ impl GpuResources {
     ) -> Status {
         let _current = self.current();
         let count = src.len() as u32;
-        let dst = dst.as_mut_ptr();
+        let dst = write_address(dst);
         // SAFETY: `src` and `dst` are `count` elements of device memory
         // each, by the contracts, `dst` with no other user, so apart from
         // `src`, until the work enqueued here finishes (DeviceSliceMut's
@@ -149,7 +151,7 @@ impl GpuResources {
     ) -> Status {
         let _current = self.current();
         let count = x.len() as u32;
-        let y = y.as_mut_ptr();
+        let y = write_address(y);
         // SAFETY: `x` and `y` are `count` elements of device memory each, by
         // the contracts, `y` with no other user, so apart from `x`, until
         // the work enqueued here finishes (DeviceSliceMut's promise), on the
@@ -187,7 +189,7 @@ impl GpuResources {
         check_matrix("mirror_triangle", "A", a.len(), n, n, lda);
         let from_lower = fill == wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
         let _current = self.current();
-        let a = a.as_mut_ptr();
+        let a = write_address(a);
         // SAFETY: the guard's stream is live; `a` holds the n × n block at
         // lda, checked above, with no other user until the enqueued work
         // finishes (DeviceSliceMut's promise).
@@ -310,7 +312,7 @@ impl GpuResources {
         );
         let ncols = if left { n } else { m };
         let blocks = order.div_ceil(block);
-        let (pa, pb) = (a.as_ptr(), b.as_mut_ptr());
+        let (pa, pb) = (a.as_ptr(), write_address(b));
         for step in 0..blocks {
             let k0 = block * if lower { step } else { blocks - 1 - step };
             let jb = block.min(order - k0);
@@ -445,7 +447,11 @@ impl GpuResources {
             {
                 let mut diagonal = part_mut(a, j * (n + 1), span(jb, jb));
                 let _current = self.current();
-                let (d, t, f) = (diagonal.as_mut_ptr(), tile.as_mut_ptr(), flag.as_mut_ptr());
+                let (d, t, f) = (
+                    write_address(&mut diagonal),
+                    write_address(tile),
+                    write_address(flag),
+                );
                 // SAFETY: `diagonal` is the jb × jb tile at (j, j) at lda n,
                 // `tile` a whole tile and `flag` one int (the cut and the
                 // contracts), each its memory's only user until the enqueued

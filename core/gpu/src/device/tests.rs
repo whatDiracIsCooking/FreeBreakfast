@@ -70,6 +70,7 @@ unsafe impl<T> DeviceSlice<T> for DeviceBuf<T> {
 }
 
 // SAFETY: as above; a test hands it to one call at a time.
+#[contract_trait]
 unsafe impl<T> DeviceSliceMut<T> for DeviceBuf<T> {
     fn as_mut_ptr(&mut self) -> *mut T {
         self.ptr
@@ -490,6 +491,7 @@ unsafe impl DeviceSlice<f64> for Fake {
 }
 
 // SAFETY: as above.
+#[contract_trait]
 unsafe impl DeviceSliceMut<f64> for Fake {
     fn as_mut_ptr(&mut self) -> *mut f64 {
         self.0.as_mut_ptr()
@@ -586,6 +588,41 @@ unsafe impl HostSliceMut<f64> for Skewed {
 )]
 fn a_host_end_writing_elsewhere_trips_the_traits_contract() {
     let _ = Skewed(vec![0.0; 2]).as_mut_ptr();
+}
+
+/// A device slice writing one element past its read address, as `Skewed`
+/// is a host end.
+struct SkewedDevice(Vec<f64>);
+
+// SAFETY: never handed to a call that dereferences it; only its addresses
+// are compared.
+unsafe impl DeviceSlice<f64> for SkewedDevice {
+    fn as_ptr(&self) -> *const f64 {
+        self.0.as_ptr()
+    }
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
+// SAFETY: as above.
+#[contract_trait]
+unsafe impl DeviceSliceMut<f64> for SkewedDevice {
+    fn as_mut_ptr(&mut self) -> *mut f64 {
+        self.0.as_mut_ptr().wrapping_add(1)
+    }
+}
+
+/// `DeviceSliceMut`'s contract reaches an implementor as `HostSliceMut`'s
+/// does: one whose write address is not its read address panics where a
+/// call takes it, before a kernel or a copy could write past `len()`.
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(
+    expected = "Post-condition of as_mut_ptr violated: the write address is the read address"
+)]
+fn a_device_slice_writing_elsewhere_trips_the_traits_contract() {
+    let _ = write_address(&mut SkewedDevice(vec![0.0; 2]));
 }
 
 /// Each cut's panic is located at the caller's line, `#[track_caller]`
