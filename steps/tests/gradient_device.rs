@@ -26,10 +26,12 @@
 //! keep their defaults, on a stretched water dimer whose default screen
 //! drops shell pairs: at the default `schwarz_threshold` against 0, the SCF
 //! tight in both, and at the default `[scf]` tolerances against the tight
-//! ones, the screen at its default in both. Each bar is derived at its
-//! constant, its inputs the threshold, the dropped pairs' count, the
-//! commutator tolerances and the SCF's own HOMO-LUMO gap, and both
-//! measured differences are in `docs/gradient.md`, "The screen".
+//! ones, the screen at its default in both. Each bar is an analytic bound
+//! from the runs' own quantities, each SCF's final commutator and HOMO-LUMO
+//! gap, the dropped columns' bound the build measures and the molecule's
+//! extent, through two estimated magnitudes, [`DERIVATIVE_SCALE`] and
+//! [`COLUMN_SENSITIVITY`], argued where they are set; both measured
+//! differences are in `docs/gradient.md`, "The screen".
 //!
 //! NaN-filled, under the allocation record every test binary of the steps
 //! installs (`tests/common`).
@@ -189,7 +191,12 @@ fn water_in_cc_pvtz_matches_pyscf() {
 /// The scale of a skeleton derivative matrix's occupied-virtual block,
 /// hartree/bohr, per component, in the Frobenius norm: the derivative
 /// integrals of a few hartree/bohr the term bars above stand on, taken at
-/// 10.
+/// 10. An estimate, not read from the run: no step forms the skeleton
+/// derivative Fock matrix but the Hessian's response, whose CPHF is a
+/// Hessian's cost, and the gradient contracts its integrals with D
+/// without one. The water terms PySCF checks above, those integrals
+/// contracted with D, reach 8.5 hartree/bohr a component (the nuclear
+/// attraction's): the scale the block's integrals are taken at.
 const DERIVATIVE_SCALE: f64 = 10.0;
 
 /// The tight commutator, the PySCF cases' above.
@@ -198,7 +205,10 @@ const TIGHT_COMMUTATOR: f64 = 1e-10;
 /// A spherical column's sensitivity, `‖∂E/∂B_{:,mn}‖₂`, hartree: Coulomb's
 /// `2 γ_Q D_mn`, `‖γ‖ = sqrt(2 E_J)` about 14 for the dimer and the
 /// density's elements at most 2, and exchange's `(D B_Q D)_mn`, smaller,
-/// bounded together by 100.
+/// bounded together by 100. An estimate, not read from the run: E_J is
+/// not an output of the SCF, and a dropped pair's `D_mn`, across the gap
+/// and far smaller than 2, would need the dropped pairs themselves, which
+/// the build counts and bounds but does not list.
 const COLUMN_SENSITIVITY: f64 = 100.0;
 /// The largest reduced exponent `ab / (a + b)` of the most diffuse
 /// primitives of two cc-pVDZ shells that can fall under the screen, 1/bohr²:
@@ -206,8 +216,6 @@ const COLUMN_SENSITIVITY: f64 = 100.0;
 /// polarization ones, H's p at 0.727 and O's d at 1.185, whose own pair is
 /// 0.59; taken at 0.6.
 const REDUCED_EXPONENT: f64 = 0.6;
-/// The spherical columns of a cc-pVDZ shell pair, at most: d × d.
-const COLUMNS_PER_PAIR: f64 = 25.0;
 
 /// A stretched water dimer in cc-pVDZ / cc-pVDZ-JKFIT, bohr: the PySCF
 /// water beside the distorted water moved by (1.3, 5.2, 7.6), its O 9.3
@@ -237,12 +245,14 @@ fn stretched_dimer() -> Value {
 
 /// The dimer's gradient at the default `[eri]` and `[scf]` but for an
 /// explicit `schwarz` threshold and the tight commutator when `tight`: its
-/// total, the threshold it ran at and the pairs it dropped, the SCF's
+/// total, the pairs the build dropped and their bound
+/// (`EriManager::dropped_bound`), the SCF's final commutator, its
 /// HOMO-LUMO gap and its energy.
 struct AtDefaults {
     total: Vec<f64>,
-    threshold: f64,
     dropped: usize,
+    dropped_bound: f64,
+    residual: f64,
     gap: f64,
     energy: f64,
 }
@@ -256,7 +266,6 @@ fn at_defaults(schwarz: Option<f64>, tight: bool) -> AtDefaults {
     if let Some(t) = schwarz {
         eri.schwarz_threshold = t;
     }
-    let threshold = eri.schwarz_threshold;
     if tight {
         let scf = config.scf.as_mut().unwrap();
         scf.max_iterations = 200;
@@ -270,13 +279,30 @@ fn at_defaults(schwarz: Option<f64>, tight: bool) -> AtDefaults {
     let eps = scf.epsilon();
     let total = run.plan.output(GradientStep).total().to_vec();
     assert!(total.iter().all(|g| g.is_finite()), "{total:?}");
+    let eri = run.plan.output(EriStep);
     AtDefaults {
         total,
-        threshold,
-        dropped: run.plan.output(EriStep).dropped_pairs(),
+        dropped: eri.dropped_pairs(),
+        dropped_bound: eri.dropped_bound(),
+        residual: scf.residual(),
         gap: eps[n_occ] - eps[n_occ - 1],
         energy: scf.energy(),
     }
+}
+
+/// The stretched dimer's largest distance between two of its atoms, bohr:
+/// the farthest a shell pair's centres lie apart.
+fn largest_distance() -> f64 {
+    let atoms = stretched_dimer()["atoms"].as_array().unwrap().clone();
+    let at = |a: &Value| -> Vec<f64> { (0..3).map(|k| a["coord"][k].as_f64().unwrap()).collect() };
+    let mut r = 0.0_f64;
+    for a in &atoms {
+        for b in &atoms {
+            let (a, b) = (at(a), at(b));
+            r = r.max((0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt());
+        }
+    }
+    r
 }
 
 /// The convergence error of a gradient whose SCF stopped at a commutator
@@ -293,18 +319,17 @@ fn convergence_error(r: f64, gap: f64) -> f64 {
 
 /// The default screen against none, each SCF at the tight commutator.
 ///
-/// **The bar,** per component: the two runs' convergence errors,
-/// `2 convergence_error(1e-10)`, and the screen's own. `n` dropped pairs
-/// leave at most `25 n` spherical columns of B zero, each of 2-norm under
-/// the threshold τ (the fit a projection, the pair's bound at least its
-/// largest `sqrt((mn|mn))`). The gradient moves by their explicit
-/// derivative, `‖∂B/∂x‖ <= 2 μR ‖B‖` from the Gaussian product
-/// `exp(-μR²)`, whose decay past the screen puts `μR² = ln(1/τ)` and so
-/// `2 μR <= 2 sqrt(μ ln(1/τ))`, μ at most [`REDUCED_EXPONENT`]; and by the
-/// orbitals' response to the dropped columns, the Fock matrix moved by up
-/// to [`COLUMN_SENSITIVITY`] τ a column, `‖κ‖ <= that / gap`, through the
-/// derivative Fock block, `4 scale ‖κ‖`. Together,
-/// `25 n τ S (2 sqrt(μ ln(1/τ)) + 4 scale / gap)`.
+/// **The bar,** per component: the two runs' convergence errors, each
+/// `convergence_error` at its own final commutator, and the screen's own.
+/// The dropped columns of B are zero, their 2-norms summing to at most the
+/// build's measured `dropped_bound` `β` (the fit a projection, each pair's
+/// bound at least its every `sqrt((mn|mn))`). The gradient moves by their
+/// explicit derivative, `‖∂B/∂x‖ <= 2 μR ‖B‖` from the Gaussian product
+/// `exp(-μR²)`, μ at most [`REDUCED_EXPONENT`] and R at most the dimer's
+/// largest interatomic distance; and by the orbitals' response to the
+/// dropped columns, the Fock matrix moved by up to [`COLUMN_SENSITIVITY`]
+/// times a column's norm, `‖κ‖ <= that / gap`, through the derivative Fock
+/// block, `4 scale ‖κ‖`. Together, `β S (2 μ R + 4 scale / gap)`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_screen_keeps_the_gradient() {
@@ -312,18 +337,22 @@ fn the_default_screen_keeps_the_gradient() {
     let screened = at_defaults(None, true);
     assert_eq!(none.dropped, 0, "threshold 0 drops nothing");
     assert!(screened.dropped >= 1, "the default screen drops a pair");
-    let tau = screened.threshold;
+    assert_eq!(none.dropped_bound, 0.0, "nothing dropped, nothing bound");
     let gap = none.gap.min(screened.gap);
-    let columns = COLUMNS_PER_PAIR * screened.dropped as f64;
-    let explicit = 2.0 * (REDUCED_EXPONENT * (1.0 / tau).ln()).sqrt();
+    let explicit = 2.0 * REDUCED_EXPONENT * largest_distance();
     let response = 4.0 * DERIVATIVE_SCALE / gap;
-    let bar = columns * tau * COLUMN_SENSITIVITY * (explicit + response)
-        + 2.0 * convergence_error(TIGHT_COMMUTATOR, gap);
+    let bar = screened.dropped_bound * COLUMN_SENSITIVITY * (explicit + response)
+        + convergence_error(none.residual, gap)
+        + convergence_error(screened.residual, gap);
     let miss = max_abs_difference(&screened.total, &none.total);
     println!(
-        "water dimer: the default screen drops {} shell pairs; gap {gap:.3} Eh; \
-         |ΔE| = {:.1e}; max |Δg| = {miss:.1e} hartree/bohr, bar {bar:.1e}",
+        "water dimer: the default screen drops {} shell pairs, their columns' bound \
+         {:.1e}; commutators {:.1e} and {:.1e}; gap {gap:.3} Eh; |ΔE| = {:.1e}; \
+         max |Δg| = {miss:.1e} hartree/bohr, bar {bar:.1e}",
         screened.dropped,
+        screened.dropped_bound,
+        none.residual,
+        screened.residual,
         (screened.energy - none.energy).abs()
     );
     assert!(miss <= bar, "max |Δg| = {miss:e} over {bar:e}");
@@ -332,22 +361,26 @@ fn the_default_screen_keeps_the_gradient() {
 /// The default `[scf]` tolerances against the tight ones, the screen at its
 /// default in both.
 ///
-/// **The bar,** per component: the two runs' convergence errors,
-/// `convergence_error(1e-7) + convergence_error(1e-10)`, the gap the
-/// conditioning estimate of the orbital response; the energy tolerance,
-/// 1e-10 between builds, binds the orbitals less than the commutator does.
+/// **The bar,** per component: the two runs' convergence errors, each
+/// `convergence_error` at its own final commutator (at most 1e-7 and
+/// 1e-10), the gap the conditioning estimate of the orbital response; the
+/// energy tolerance, 1e-10 between builds, binds the orbitals less than
+/// the commutator does.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_scf_tolerances_keep_the_gradient() {
     let tight = at_defaults(None, true);
     let default = at_defaults(None, false);
     let gap = tight.gap.min(default.gap);
-    let bar = convergence_error(ScfTable::default().commutator_tolerance, gap)
-        + convergence_error(TIGHT_COMMUTATOR, gap);
+    assert!(default.residual <= ScfTable::default().commutator_tolerance);
+    assert!(tight.residual <= TIGHT_COMMUTATOR);
+    let bar = convergence_error(default.residual, gap) + convergence_error(tight.residual, gap);
     let miss = max_abs_difference(&default.total, &tight.total);
     println!(
-        "water dimer: default [scf] against tight; gap {gap:.3} Eh; |ΔE| = {:.1e}; \
-         max |Δg| = {miss:.1e} hartree/bohr, bar {bar:.1e}",
+        "water dimer: default [scf] against tight; commutators {:.1e} and {:.1e}; \
+         gap {gap:.3} Eh; |ΔE| = {:.1e}; max |Δg| = {miss:.1e} hartree/bohr, bar {bar:.1e}",
+        default.residual,
+        tight.residual,
         (default.energy - tight.energy).abs()
     );
     assert!(miss <= bar, "max |Δg| = {miss:e} over {bar:e}");

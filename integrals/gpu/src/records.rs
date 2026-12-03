@@ -34,13 +34,19 @@ pub(crate) struct RecordsLayout {
 
 /// The bra records once formed: each class's first pair, the record
 /// prefix and diagonal flag of every pair, each class's records on the
-/// device, and whether the screen keeps each shell pair.
+/// device, whether the screen keeps each shell pair, and the dropped
+/// pairs' bound.
 pub(crate) struct BraRecords<'a> {
     pub(crate) first_pair: Vec<usize>,
     pub(crate) prefix: PinnedScratch<'a, i32>,
     pub(crate) diagonal: PinnedScratch<'a, i32>,
     pub(crate) rec_f: Vec<DeviceScratch<'a, f64>>,
     pub(crate) kept: Vec<bool>,
+    /// Each dropped pair's summed bound times its spherical columns,
+    /// summed: at least the 2-norms of the columns of B the screen zeroes,
+    /// a fitted column's norm at most its `sqrt((mn|mn))`. 0 when nothing
+    /// is dropped.
+    pub(crate) dropped_bound: f64,
 }
 
 /// The index of class `(la, lb)` in `classes`.
@@ -194,8 +200,9 @@ impl<'a> BraRecords<'a> {
             diagonal,
             rec_f,
             kept: Vec::new(),
+            dropped_bound: 0.0,
         };
-        records.kept =
+        (records.kept, records.dropped_bound) =
             records.screen(classes, threshold, s0, scratch, g, (sl.bounds, sl.h_bounds))?;
         Ok(records)
     }
@@ -203,7 +210,8 @@ impl<'a> BraRecords<'a> {
     /// The screen: each record's bound on the first stream, after its
     /// records, read on the host and summed per shell pair, before any
     /// batch's cells are written. At 0 nothing is formed or read. Returns
-    /// whether each shell pair is kept.
+    /// whether each shell pair is kept, and the dropped pairs' bound
+    /// ([`BraRecords::dropped_bound`]).
     fn screen(
         &self,
         classes: &[ClassDim],
@@ -212,13 +220,14 @@ impl<'a> BraRecords<'a> {
         scratch: &Lease<'_>,
         g: usize,
         (bounds, h_bounds): (Vec<Span<f64>>, Vec<Span<f64>>),
-    ) -> Result<Vec<bool>> {
+    ) -> Result<(Vec<bool>, f64)> {
         let n_shell_pair = classes.iter().map(|c| c.n_pair).sum();
         #[allow(
             clippy::disallowed_macros,
             reason = "small scratch: one flag per shell pair, a byte each, the size of the records' tables beside it"
         )]
         let mut kept = vec![true; n_shell_pair];
+        let mut dropped_bound = 0.0;
         if threshold > 0.0 {
             let mut downs = Vec::new();
             for (c, (span, h_span)) in bounds.into_iter().zip(h_bounds).enumerate() {
@@ -255,10 +264,14 @@ impl<'a> BraRecords<'a> {
                     );
                     let sum: f64 = bound[r0..r1].iter().sum();
                     // A NaN bound keeps its pair.
-                    kept[self.first_pair[c] + k] = sum.is_nan() || sum >= threshold;
+                    let keep = sum.is_nan() || sum >= threshold;
+                    kept[self.first_pair[c] + k] = keep;
+                    if !keep {
+                        dropped_bound += sum * classes[c].sph() as f64;
+                    }
                 }
             }
         }
-        Ok(kept)
+        Ok((kept, dropped_bound))
     }
 }

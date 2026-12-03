@@ -590,8 +590,9 @@ pub struct EriManager {
     /// The J/K passes made since B was built: zeroed by `eri`'s run,
     /// counted by [`Self::build_jk`] under the manager's lock.
     passes: AtomicUsize,
-    /// The shell pairs the screen dropped in the last build.
-    dropped: usize,
+    /// The shell pairs the screen dropped in the last build, and their
+    /// bound (`BraRecords::dropped_bound`).
+    dropped: (usize, f64),
     /// The aux batch width the last gradient pass ran at, 0 before one.
     pub(super) gradient_width: AtomicUsize,
 }
@@ -797,7 +798,7 @@ impl EriManager {
             gives_back: false,
             state: Mutex::new(gpus),
             passes: AtomicUsize::new(0),
-            dropped: 0,
+            dropped: (0, 0.0),
             gradient_width: AtomicUsize::new(0),
         }
     }
@@ -1147,7 +1148,7 @@ impl EriManager {
         let none = self.resident.iter().all(|&rows| rows == 0);
         *self.on_host.get_mut() = true;
         *self.placed.get_mut() = none;
-        self.dropped = 0;
+        self.dropped = (0, 0.0);
         #[cfg(feature = "test-support")]
         self.filled
             .get_mut()
@@ -1460,7 +1461,18 @@ impl EriManager {
     /// their columns are zero.
     #[must_use]
     pub fn dropped_pairs(&self) -> usize {
-        self.dropped
+        self.dropped.0
+    }
+
+    /// The dropped pairs' columns of B, bounded: each pair's screen bound,
+    /// at least `sqrt((mn|mn))` of each of its functions, times its
+    /// spherical columns, summed over the pairs [`Self::dropped_pairs`]
+    /// counts. A fitted column's 2-norm is at most its `sqrt((mn|mn))`, so
+    /// this is at least the zeroed columns' 2-norms summed: a measurement,
+    /// 0 when nothing is dropped.
+    #[must_use]
+    pub fn dropped_bound(&self) -> f64 {
+        self.dropped.1
     }
 
     /// The J/K passes [`Self::build_jk`] has finished since B was last
