@@ -31,7 +31,7 @@
 //! | nothing: the C++ tree compiles its kernels into the binary | [`check_library`], the library's [`fb_integrals_abi_version`] and [`fb_integrals_backend`] against the bindings' |
 //! | nothing: the C++ B is square and resident | [`fb_packed_gather`], the workspace's own gather of packed columns of density fitting's packed shell-pair map back into the square, and [`fb_packed_gather_f32`], the same over floats; the safe call is [`packed_gather`], either element ([`Gathered`]), over [`gather_tables`]' [`GatherTables`] |
 //! | nothing: the C++ tree builds S, T, V and the metric square on the device | [`fb_unpack_lower`], the workspace's own unpack of the host integrals' packed lower triangle into the full symmetric matrix; the safe call is [`unpack_lower`] |
-//! | nothing: the C++ tree has no conventional mode | [`fb_conventional_eri_class`], the workspace's own launcher over FelizJueves's `seri<la, lb, lc, ld>` (#768, #770), one class of the full (mn\|ls), spherical on all four indices, into a row batch of the packed lower triangle, [`FB_CONVENTIONAL_MAX_MOMENTUM`] (f), [`FB_CONVENTIONAL_PAIR_FIELDS`] and [`FB_CONVENTIONAL_TASK_FIELDS`]; the safe call is [`conventional_eri_class`] |
+//! | nothing: the C++ tree has no conventional mode | [`fb_conventional_eri_class`], the workspace's own launcher over FelizJueves's `seri<la, lb, lc, ld>` (#768, #770), one class of the full (mn\|ls), spherical on all four indices, into a row batch of the packed lower triangle, and [`fb_conventional_eri_pass`] over its `sxeri<la, lb, lc, ld>` (#772), one class of a scatter pass of `G` or `X` into one, [`FB_CONVENTIONAL_MAX_MOMENTUM`] (f), [`FB_CONVENTIONAL_PAIR_FIELDS`], [`FB_CONVENTIONAL_TASK_FIELDS`] and [`FB_CONVENTIONAL_ROLE_FIELDS`]; the safe calls are [`conventional_eri_class`] and [`conventional_eri_pass`] |
 //! | the one-electron families (the overlap, the kinetic energy and the nuclear attraction, formed on the host; the dipole, the mixed overlap, the derivatives), J, K, density fitting past the metric and (mn\|P), and the rest | not forked yet |
 //!
 //! **The safe layer.** What a caller uses (`docs/gpu_layer.md`, "The safe
@@ -75,7 +75,12 @@
 //!   row batch through [`fb_conventional_eri_class`] (`seri<la, lb, lc,
 //!   ld>`), every pair and task checked inside what it indexes, over the
 //!   [`PairIndex`] that [`pair_index`] wrote and uploaded, and the tasks
-//!   of a batch of whole shell row blocks staged by [`row_tasks`].
+//!   of a batch of whole shell row blocks staged by [`row_tasks`];
+//!   [`conventional_eri_pass`], one class of a [`Pass`] of `G` or `X`
+//!   ([`G_PASSES`], [`X_PASSES`]) into one through
+//!   [`fb_conventional_eri_pass`] (`sxeri<la, lb, lc, ld>`), on the tasks
+//!   and roles [`pass_tasks`] stages for its [`Term`], one per target
+//!   block.
 //! - [`unpack_lower`], a packed lower triangle written out as the full
 //!   symmetric matrix through [`fb_unpack_lower`], which follows no index
 //!   from device memory.
@@ -99,7 +104,10 @@ mod three_center_spherical;
 mod unpack_lower;
 
 pub use bindings::*;
-pub use conventional::{PairIndex, conventional_eri_class, pair_index, row_tasks};
+pub use conventional::{
+    G_PASSES, PairIndex, Pass, Term, X_PASSES, conventional_eri_class, conventional_eri_pass,
+    pair_index, pass_tasks, row_tasks,
+};
 pub use mmd_records::{
     RECORD_F64_FIELDS, RECORD_I32_FIELDS, ao_offset_at, bra_at, centre_at, ket_at, mmd_records,
     rank_at, rec_begin_at, record_bound, shells_len, tables_len,
