@@ -324,13 +324,19 @@ class _FakeGh:
 
 
 def _week(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, leg_result
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    leg_result,
+    mutants_result=None,
 ) -> tuple[int, _FakeGh, str]:
     gh = _FakeGh()
     monkeypatch.setattr(ni, "gh_runner", lambda cwd: gh)
     monkeypatch.setattr(gates, "load_nightly_issue", lambda: ni)
     monkeypatch.setattr(gates, "tree_rev", lambda: ("abc1234", ""))
     monkeypatch.setattr(gates, "weekly_memcheck", lambda *a: leg_result)
+    # The mutant round is test_mutants.py's; here it is a result.
+    mutants_result = mutants_result or gates.MutantsLeg(0, [5, 1, 0, 2], [], None)
+    monkeypatch.setattr(gates, "weekly_mutants", lambda *a: mutants_result)
     args = gates.parse(
         ["weekly", "--in-checkout", "--report", str(tmp_path), "--issue-title", "[t]"]
     )
@@ -365,6 +371,19 @@ def test_a_green_week_with_no_open_issue_files_nothing(
         c for c in gh.calls if c[:2] in (["issue", "create"], ["issue", "close"])
     ]
     assert "test.py weekly PASS" in summary and "unwrapped=1" in summary
+    # Survivors are measured, not failed.
+    assert "mutants=5/1/0/2" in summary
+
+
+def test_a_mutant_round_that_could_not_run_fails_the_week(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    leg = gates.WeeklyLeg(0, [3, 0, 0], [], [])
+    round_ = gates.MutantsLeg(1, [0, 0, 0, 0], [], None)
+    rc, gh, summary = _week(monkeypatch, tmp_path, leg, round_)
+    assert rc == 1
+    assert "test.py weekly FAIL(rc=1)" in summary
+    assert "mutants (rc=1)" in gh.bodies[-1]
 
 
 # --- the planted case is the weekly's alone ----------------------------------

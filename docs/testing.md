@@ -368,6 +368,7 @@ every crate's tier 4 and the slow cases ("Slow cases", below), in debug on
 the nightly's card (#1459; "The nightly", below); its release
 build and timings are the finished shape. Of the weekly row,
 `devtools/test.py weekly` (#2291) runs the memcheck leg today ("Sanitizers",
+below) and the mutant round over tier 3 (#2298; "The mutant round",
 below); the rest of the row is the finished shape. Rules that go with the
 table:
 
@@ -1135,6 +1136,79 @@ A test earns its place by catching a defect no other test catches. The rules:
   test reaches, which is where to point the mutants first. A coverage
   percentage as a gate buys tests that reach lines without checking them.
 
+### The mutant round
+
+**Today (#2298):** the weekly's mutant leg ("The weekly run", under
+"Sanitizers" below), `devtools/test.py weekly` driving
+`devtools/mutants.py`.
+
+- **Which code:** every link-free crate (tier 3, found from `cargo tree` as
+  the gates find them), one crate at a time, each mutant tested against
+  that crate's own tests, `cargo-mutants`' default: a mutant only a
+  dependent crate's test would kill counts as missed in its own crate.
+- **How it runs:** `cargo mutants -p <crate> --jobs 2
+  --cargo-arg=--locked --cargo-test-arg=--no-fail-fast`, with
+  `CARGO_BUILD_JOBS=4` and `RUST_TEST_THREADS=4`, eight threads in all, in
+  debug so every contract is on, with `FREE_BREAKFAST_FAST_TESTS` set as in
+  the gates' tier 3, so a slow case's kills are not in the matrix.
+  `cargo-mutants` sets each crate's test timeout from its unmutated run.
+- **Which test kills which mutant:** `--no-fail-fast` runs every test
+  binary to its end under every mutant, so libtest names every case that
+  failed; a mutant's killers are those cases, read from its log, and no
+  test is rerun. A contract's panic is a failed case like any other, so it
+  counts as a kill, and the contracts a mutant tripped are named beside its
+  killers. A caught mutant with no failed case named killed its binary
+  outright (an abort, a stack overflow), which is named instead.
+- **The kill rate** is caught over caught, missed and timed out. An
+  unviable mutant (one that does not build) is no code a test could check;
+  a timed-out one is counted surviving, since no case failed.
+- **The record:** each crate's matrix is one JSON line on the `metrics`
+  branch, in `mutants/YYYY-MM.jsonl` (the month its round started), beside
+  the runs' `runs/` and through the same worktree and lock ("Metrics",
+  below). A round's per-mutant logs are deleted once its matrix is
+  recorded; the unmutated tree's stays. A round run by hand is recorded by
+  `devtools/mutants.py record DIR…`.
+
+A mutants record, schema version 1:
+
+| Field | Meaning |
+| --- | --- |
+| `schema` | `1` |
+| `kind` | `mutants` |
+| `started`, `finished` | UTC, ISO 8601, of the crate's round |
+| `host` | the machine, as a run's |
+| `commit` | the full SHA that was mutated |
+| `crate` | the package |
+| `tool` | `cargo-mutants` and its version |
+| `args` | what the round passed `cargo mutants` beside `-p`, `--jobs` and `-o` |
+| `counts` | `caught`, `missed`, `timeout`, `unviable` |
+| `tests` | every case the unmutated tree ran or ignored, sorted: the target's source and the libtest path (`src/lib.rs::tests::case`, `tests/plan.rs::case`), a doc-test `doc-tests::` and rustdoc's name without its `(line N)`, which a mutant shortening a body above it moves (a second example of one item `#2`) |
+| `mutants` | per mutant: `name` (`cargo-mutants`' own), `file`, `line`, `function`, `genre`, `replacement`, `outcome` (`caught`, `missed`, `timeout`, `unviable`), `killed_by` (indices into `tests`), `killed_by_unlisted` (a failed case the unmutated tree did not run, by name), `died` (a test binary that printed no result), `contracts` (each contract whose panic a failed case's captured output names, its values left out; the panic hook's own line is uncaptured, and an expected panic is no kill) |
+| `result` | `complete`; `partial` when fewer mutants were tested than found; `baseline-failed` when the unmutated tree failed, and nothing was tested |
+
+From a record: a surviving mutant is a `missed` row; a test is redundant
+when the set of rows whose `killed_by` holds it is a subset of another
+test's; a contract is trivial when no row names it.
+
+**The first round** (#2298, at a9907081, 2026-12-03, this box, eight
+threads), six of the eight link-free crates, 1,752 mutants in 43 minutes:
+
+| Crate | Mutants | Caught | Missed | Timeout | Unviable | Kill rate | Wall |
+|---|---|---|---|---|---|---|---|
+| `fb-kernel-abi` | 17 | 8 | 1 | 0 | 8 | 0.889 | 8 s |
+| `fb-tools-stamps` | 49 | 39 | 3 | 0 | 7 | 0.929 | 37 s |
+| `fb-core` | 241 | 147 | 35 | 1 | 58 | 0.803 | 2 min |
+| `fb-io` | 348 | 289 | 33 | 9 | 17 | 0.873 | 8.5 min |
+| `fb-basis` | 548 | 492 | 27 | 0 | 29 | 0.948 | 5.5 min |
+| `fb-doc-check` | 549 | 398 | 104 | 36 | 11 | 0.740 | 26 min |
+
+`fb-stamps` (1,739 mutants) and `fb-integrals-host` (2,965) were not yet
+run, and `fb-device-check` has none. At the measured 0.6 to 2.8 s a mutant
+they add an estimated one to three and a half hours, so the whole round
+fits the weekly beside memcheck; it is the weekly's first run that
+measures them. The round's per-crate wall time is on the weekly's log.
+
+
 ### What the C++ tree teaches
 
 The numbers at the commit this document was written against (a66eeffc,
@@ -1326,7 +1400,12 @@ the card lock is the gates', so the two runs take the card in turn.
 4. **Every tier-4 case it did not wrap is listed**, with why: doc-tests
    (rustdoc runs them without cargo's runner), `tier5_` cases (one card),
    and `fb-steps`' cases.
-5. **The week's issue**, as the nightly's ("Failures open an issue",
+5. **The mutant round**, with the card free again: `cargo mutants` over
+   every link-free crate, each crate's kill matrix a `metrics` record
+   ("The mutant round", under "Redundancy" below). A surviving mutant is
+   measured, not failed; the leg fails when a crate's unmutated tree
+   fails or a matrix cannot be recorded.
+6. **The week's issue**, as the nightly's ("Failures open an issue",
    above), labelled `nightly` and titled `Weekly fails on origin/main`: a
    failure opens or comments on it, the next green week closes it. Each
    binary with memcheck errors is a failing case in its body.
@@ -1334,8 +1413,10 @@ the card lock is the gates', so the two runs take the card in turn.
 It is CUDA only (`--preset default`, the 3080): HIP has no memcheck. It
 logs to `<primary>/.slow-tier-reports/weekly-<stamp>-<rev>-default.log` and
 appends `test.py weekly PASS  rev=…  preset=default  mode=weekly  stamp=…
-memcheck=P/F/I  memcheck-errors=N  unwrapped=N` to `summary.log`. It writes
-no `metrics` record: a time under memcheck is no timing. `--dry-run` prints
+memcheck=P/F/I  memcheck-errors=N  unwrapped=N  mutants=C/M/T/U  metrics=…`
+to `summary.log`, `mutants=` the round's caught, missed, timed-out and
+unviable mutants over every crate and `metrics=` its last record's commit.
+Memcheck writes no `metrics` record: a time under memcheck is no timing. `--dry-run` prints
 the plan. Installing the timer is the nightly's recipe ("Installing the
 timer (host only)", above) with `weekly` for `nightly`; the service file
 has the commands.
@@ -1378,4 +1459,15 @@ under memcheck, to bring it or its cheap families back, is a follow-up.
 - **ASan on stable.** Adopt the Tier 2 target now, or wait for the
   stabilization and run ASan on nightly Rust until then?
 - **The mutant bar.** What kill rate does a crate need, and is a surviving
-  mutant a test to add or code to delete? The first mutant rounds decide.
+  mutant a test to add or code to delete? Proposed from the first round
+  ("The mutant round", above; six crates, 1,622 viable mutants, 0.846
+  over all, 0.740 to 0.948 per crate, median 0.88): **a kill rate of 0.90
+  per crate**, reached by triage, not by a gate today. Below the bar a
+  crate's rate is a ratchet: no round may record it lower than the last.
+  A survivor is a test to add when a caller could see the change; an
+  equivalent mutant (no caller can, a `>` against `>=` at a value never
+  reached) is excluded in `.cargo/mutants.toml` with its reason, so it
+  leaves the denominator in the open; code no caller needs is deleted.
+  A timeout counts as surviving until a test bounds it. Still open:
+  whether the bar becomes a gate on the weekly once every crate has
+  crossed it (#2305, #2309 are the triage).
