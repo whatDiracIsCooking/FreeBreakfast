@@ -26,12 +26,14 @@
 //! keep their defaults, on a stretched water dimer whose default screen
 //! drops shell pairs: at the default `schwarz_threshold` against 0, the SCF
 //! tight in both, and at the default `[scf]` tolerances against the tight
-//! ones, the screen at its default in both. Each bar is an analytic bound
-//! from the runs' own quantities, each SCF's final commutator and HOMO-LUMO
-//! gap, the dropped columns' bound the build measures and the molecule's
-//! extent, through two estimated magnitudes, [`DERIVATIVE_SCALE`] and
-//! [`COLUMN_SENSITIVITY`], argued where they are set; both measured
-//! differences are in `docs/gradient.md`, "The screen".
+//! ones, the screen at its default in both. Each bar is an analytic bound,
+//! first order in what moves, from the runs' own quantities: each SCF's
+//! final commutator, the CPHF's U of the tight run, a Hessian
+//! ([`AtDefaults::u`]), the dropped columns' bound the build measures, the
+//! energy's and the Fock matrix's sensitivity to those columns formed from
+//! the unscreened run's B and D ([`column_sensitivities`]), C's norms and
+//! the molecule's extent. Both measured differences are in
+//! `docs/gradient.md`, "The screen".
 //!
 //! NaN-filled, under the allocation record every test binary of the steps
 //! installs (`tests/common`).
@@ -45,7 +47,11 @@ mod common;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
-use fb_steps::{Calculation, EriStep, GradientStep, GradientTable, ScfStep, ScfTable, run};
+use fb_integrals::df_eri::{EriDims, pair_columns};
+use fb_steps::{
+    Calculation, EriStep, GradientStep, GradientTable, HessianResponseStep, HessianTable, ScfStep,
+    ScfTable, run,
+};
 use serde_json::{Value, json};
 
 use common::max_abs_difference;
@@ -188,28 +194,9 @@ fn water_in_cc_pvtz_matches_pyscf() {
     check("h2o_ccpvtz", false);
 }
 
-/// The scale of a skeleton derivative matrix's occupied-virtual block,
-/// hartree/bohr, per component, in the Frobenius norm: the derivative
-/// integrals of a few hartree/bohr the term bars above stand on, taken at
-/// 10. An estimate, not read from the run: no step forms the skeleton
-/// derivative Fock matrix but the Hessian's response, whose CPHF is a
-/// Hessian's cost, and the gradient contracts its integrals with D
-/// without one. The water terms PySCF checks above, those integrals
-/// contracted with D, reach 8.5 hartree/bohr a component (the nuclear
-/// attraction's): the scale the block's integrals are taken at.
-const DERIVATIVE_SCALE: f64 = 10.0;
-
 /// The tight commutator, the PySCF cases' above.
 const TIGHT_COMMUTATOR: f64 = 1e-10;
 
-/// A spherical column's sensitivity, `‖∂E/∂B_{:,mn}‖₂`, hartree: Coulomb's
-/// `2 γ_Q D_mn`, `‖γ‖ = sqrt(2 E_J)` about 14 for the dimer and the
-/// density's elements at most 2, and exchange's `(D B_Q D)_mn`, smaller,
-/// bounded together by 100. An estimate, not read from the run: E_J is
-/// not an output of the SCF, and a dropped pair's `D_mn`, across the gap
-/// and far smaller than 2, would need the dropped pairs themselves, which
-/// the build counts and bounds but does not list.
-const COLUMN_SENSITIVITY: f64 = 100.0;
 /// The largest reduced exponent `ab / (a + b)` of the most diffuse
 /// primitives of two cc-pVDZ shells that can fall under the screen, 1/bohr²:
 /// every contracted shell of H and O carries a diffuse primitive but the
@@ -246,22 +233,40 @@ fn stretched_dimer() -> Value {
 /// The dimer's gradient at the default `[eri]` and `[scf]` but for an
 /// explicit `schwarz` threshold and the tight commutator when `tight`: its
 /// total, the pairs the build dropped and their bound
-/// (`EriManager::dropped_bound`), the SCF's final commutator, its
-/// HOMO-LUMO gap and its energy.
+/// (`EriManager::dropped_bound`), the SCF's final commutator and its
+/// energy; B (`n_aux` rows of `n_col`), each of its columns' AO pair and
+/// weight ([`pair_columns`]), D, and C's occupied and virtual blocks'
+/// spectral norms, bounded; and, from a Hessian run, U's largest column.
 struct AtDefaults {
     total: Vec<f64>,
     dropped: usize,
     dropped_bound: f64,
     residual: f64,
-    gap: f64,
     energy: f64,
+    b: Vec<f64>,
+    columns: Vec<(usize, usize, f64)>,
+    d: Vec<f64>,
+    /// `‖C_o‖₂ ‖C_v‖₂`, each `‖C_p‖₂² = λ_max(C_pᵀ C_p)` at most its
+    /// largest absolute row sum (Gershgorin).
+    c_norms: f64,
+    /// The largest Frobenius norm over the coordinates x of the CPHF's
+    /// `U^x` (`HessianResponseOutput::u`), the run a Hessian; 0 otherwise.
+    u: f64,
 }
 
-/// [`AtDefaults`] of the stretched dimer, run.
-fn at_defaults(schwarz: Option<f64>, tight: bool) -> AtDefaults {
+/// [`AtDefaults`] of the stretched dimer, run, a Hessian when `hessian`
+/// (its gradient the same step's) and a gradient otherwise.
+fn at_defaults(schwarz: Option<f64>, tight: bool, hessian: bool) -> AtDefaults {
     let mut config = common::reference_config(&stretched_dimer(), "gradient_");
-    config.calculation = Some(Calculation::Gradient);
+    config.calculation = Some(if hessian {
+        Calculation::Hessian
+    } else {
+        Calculation::Gradient
+    });
     config.gradient = Some(GradientTable::default());
+    if hessian {
+        config.hessian = Some(HessianTable::default());
+    }
     let eri = config.eri.as_mut().unwrap();
     if let Some(t) = schwarz {
         eri.schwarz_threshold = t;
@@ -276,18 +281,135 @@ fn at_defaults(schwarz: Option<f64>, tight: bool) -> AtDefaults {
     let scf = run.plan.output(ScfStep);
     assert!(scf.converged());
     let n_occ = run.plan.bus().shared().dims.n_beta;
-    let eps = scf.epsilon();
     let total = run.plan.output(GradientStep).total().to_vec();
     assert!(total.iter().all(|g| g.is_finite()), "{total:?}");
     let eri = run.plan.output(EriStep);
+    let shared = run.plan.bus().shared();
+    let dims = EriDims::count(&shared.basis, shared.aux.as_ref());
+    let mut columns = vec![(0, 0, 0.0); eri.n_col()];
+    pair_columns(&dims, &shared.basis, |c, m, n, w| {
+        columns[c] = (m as usize, n as usize, w);
+    });
+    let c = scf.c();
+    let n = scf.epsilon().len();
+    let gershgorin = |cols: std::ops::Range<usize>| -> f64 {
+        cols.clone()
+            .map(|p| {
+                cols.clone()
+                    .map(|q| {
+                        (0..n)
+                            .map(|k| c[k + n * p] * c[k + n * q])
+                            .sum::<f64>()
+                            .abs()
+                    })
+                    .sum::<f64>()
+            })
+            .fold(0.0, f64::max)
+    };
+    let c_norms = (gershgorin(0..n_occ) * gershgorin(n_occ..n)).sqrt();
+    let u = if hessian {
+        let response = run.plan.output(HessianResponseStep);
+        let rows = (n - n_occ) * n_occ;
+        response
+            .u()
+            .chunks(rows)
+            .map(|x| x.iter().map(|v| v * v).sum::<f64>().sqrt())
+            .fold(0.0, f64::max)
+    } else {
+        0.0
+    };
     AtDefaults {
         total,
         dropped: eri.dropped_pairs(),
         dropped_bound: eri.dropped_bound(),
         residual: scf.residual(),
-        gap: eps[n_occ] - eps[n_occ - 1],
         energy: scf.energy(),
+        b: eri.b_whole().expect("B is read back").0,
+        columns,
+        d: scf.d().to_vec(),
+        c_norms,
+        u,
     }
+}
+
+/// The largest sensitivities, over the columns of B the screen zeroes, of
+/// the energy and of the Fock matrix to a column, at the unscreened run's
+/// B and D (`none`), each per unit 2-norm of the column, hartree; the
+/// zeroed columns are those all zero in `screened`'s B and not in `none`'s.
+///
+/// Every zeroed column is an off-diagonal pair's, weight 2: with `B_Q` row
+/// `Q` of B as a symmetric square matrix (each column at `(m, n)` and
+/// `(n, m)`), zeroing column `b` moves each `B_Q` by `-b_Q E`,
+/// `E = e_m e_nᵀ + e_n e_mᵀ`. In `E = ½ Σ γ_Q² - ¼ Σ tr(B_Q D B_Q D)`,
+/// `γ_Q = tr(B_Q D)`, the energy's derivative in the column is
+/// `2 γ_Q D_mn - (D B_Q D)_mn`, whose 2-norm over Q is the first, read
+/// whole. In `F = h + J - ½ K`, `J = Σ B_Q γ_Q` moves by
+/// `-E (b · γ) - 2 D_mn Σ b_Q B_Q`, at most `‖b‖ (√2 ‖γ‖ + 2 |D_mn| ‖B‖_F)`
+/// in the Frobenius norm, `‖B‖_F² = Σ_Q ‖B_Q‖_F²`; and `K = Σ B_Q D B_Q`
+/// by `-Σ b_Q (E D B_Q + B_Q D E)`, each `‖E D B_Q‖_F` at most the 2-norms
+/// of rows m and n of `D B_Q`, so `½ K` by at most `‖b‖ (R_m + R_n)`,
+/// `R_m² = Σ_Q ‖(D B_Q)_{m,:}‖²`: the second, their sum.
+fn column_sensitivities(none: &AtDefaults, screened: &AtDefaults) -> (f64, f64) {
+    let n_col = none.columns.len();
+    let n_aux = none.b.len() / n_col;
+    let n = (none.d.len() as f64).sqrt().round() as usize;
+    assert_eq!(n * n, none.d.len());
+    let zero = |b: &[f64], c: usize| (0..n_aux).all(|q| b[q * n_col + c] == 0.0);
+    let zeroed: Vec<usize> = (0..n_col)
+        .filter(|&c| zero(&screened.b, c) && !zero(&none.b, c))
+        .collect();
+    assert!(!zeroed.is_empty(), "the screen zeroes a column");
+    let d = |i: usize, j: usize| none.d[i + n * j];
+    // Each B_Q square, γ, ‖B‖_F and, for each zeroed column's m and n,
+    // D B_Q's rows.
+    let mut b_q = vec![0.0; n * n];
+    let mut gamma = vec![0.0; n_aux];
+    let mut b_f2 = 0.0;
+    let mut rows = vec![0.0; n_aux * n * n];
+    for q in 0..n_aux {
+        b_q.fill(0.0);
+        for (c, &(m, k, w)) in none.columns.iter().enumerate() {
+            let v = none.b[q * n_col + c];
+            b_q[m + n * k] = v;
+            b_q[k + n * m] = v;
+            gamma[q] += w * v * d(m, k);
+        }
+        b_f2 += b_q.iter().map(|v| v * v).sum::<f64>();
+        // D B_Q, row-major: rows[q][i][l].
+        for i in 0..n {
+            for l in 0..n {
+                rows[(q * n + i) * n + l] = (0..n).map(|k| d(i, k) * b_q[k + n * l]).sum();
+            }
+        }
+    }
+    let gamma_norm = gamma.iter().map(|g| g * g).sum::<f64>().sqrt();
+    let r = |i: usize| -> f64 {
+        (0..n_aux)
+            .map(|q| {
+                (0..n)
+                    .map(|l| rows[(q * n + i) * n + l].powi(2))
+                    .sum::<f64>()
+            })
+            .sum::<f64>()
+            .sqrt()
+    };
+    let (mut energy, mut fock) = (0.0_f64, 0.0_f64);
+    for &c in &zeroed {
+        let (m, k, w) = none.columns[c];
+        assert_eq!(w, 2.0, "a zeroed column is an off-diagonal pair's");
+        let de: f64 = (0..n_aux)
+            .map(|q| {
+                let dbd: f64 = (0..n).map(|l| rows[(q * n + m) * n + l] * d(l, k)).sum();
+                (2.0 * gamma[q] * d(m, k) - dbd).powi(2)
+            })
+            .sum::<f64>()
+            .sqrt();
+        energy = energy.max(de);
+        fock = fock.max(
+            std::f64::consts::SQRT_2 * gamma_norm + 2.0 * d(m, k).abs() * b_f2.sqrt() + r(m) + r(k),
+        );
+    }
+    (energy, fock)
 }
 
 /// The stretched dimer's largest distance between two of its atoms, bohr:
@@ -306,18 +428,21 @@ fn largest_distance() -> f64 {
 }
 
 /// The convergence error of a gradient whose SCF stopped at a commutator
-/// `r = ‖Xᵀ(FDS - SDF)X‖_F`, per component, hartree/bohr. The analytic
-/// formula omits the orbital response, so it moves at first order in the
-/// orbitals' distance κ from the stationary point. In the orthonormal MO
-/// basis `r = 2√2 ‖F_ov‖_F`, the orbital Hessian is about `4(ε_a - ε_i)`,
-/// at least `4 gap`, against a gradient of `4 F_ai`, so `‖κ‖_F <=
-/// r / (2√2 gap)`; the gradient's derivative in κ is `4` times a skeleton
-/// derivative Fock block, [`DERIVATIVE_SCALE`]: `√2 · scale · r / gap`.
-fn convergence_error(r: f64, gap: f64) -> f64 {
-    std::f64::consts::SQRT_2 * DERIVATIVE_SCALE * r / gap
+/// `r = ‖Xᵀ(FDS - SDF)X‖_F`, per component, hartree/bohr, `u` the largest
+/// `‖U^x‖_F` ([`AtDefaults::u`]). The analytic formula omits the orbital
+/// response, so it moves at first order in the orbitals' distance κ from
+/// the stationary point, `δg_x = (∂²E/∂x∂κ) · κ`. The energy's orbital
+/// gradient is `w = 4 F_ov`, in the MO basis, its Hessian `4 M` (M the
+/// CPHF's, `docs/hessian.md`, "The equations"), so `κ = (4 M)⁻¹ w`;
+/// and `∂²E/∂x∂κ = -4 B^x = -4 M U^x`. M symmetric, `δg_x = -U^x · w`,
+/// with no gap and no derivative scale: at most `‖U^x‖_F ‖w‖_F`, and
+/// `r = 2√2 ‖F_ov‖_F`, so `‖w‖_F = √2 r`: `√2 u r`.
+fn convergence_error(r: f64, u: f64) -> f64 {
+    std::f64::consts::SQRT_2 * u * r
 }
 
-/// The default screen against none, each SCF at the tight commutator.
+/// The default screen against none, each SCF at the tight commutator, the
+/// unscreened run a Hessian for its U.
 ///
 /// **The bar,** per component: the two runs' convergence errors, each
 /// `convergence_error` at its own final commutator, and the screen's own.
@@ -326,31 +451,38 @@ fn convergence_error(r: f64, gap: f64) -> f64 {
 /// bound at least its every `sqrt((mn|mn))`). The gradient moves by their
 /// explicit derivative, `‖∂B/∂x‖ <= 2 μR ‖B‖` from the Gaussian product
 /// `exp(-μR²)`, μ at most [`REDUCED_EXPONENT`] and R at most the dimer's
-/// largest interatomic distance; and by the orbitals' response to the
-/// dropped columns, the Fock matrix moved by up to [`COLUMN_SENSITIVITY`]
-/// times a column's norm, `‖κ‖ <= that / gap`, through the derivative Fock
-/// block, `4 scale ‖κ‖`. Together, `β S (2 μ R + 4 scale / gap)`.
+/// largest interatomic distance, through the energy's sensitivity to a
+/// column `S_E`; and by the orbitals' response to the dropped columns, the
+/// Fock matrix moved by up to `S_F` times a column's norm in the AO basis,
+/// its MO block `C_vᵀ δF C_o` by at most `‖C_o‖₂ ‖C_v‖₂` times that, the
+/// orbital gradient `4` times it, and so, as [`convergence_error`] has it,
+/// the gradient by `‖U^x‖_F` times that; `S_E` and `S_F` the largest over
+/// the zeroed columns ([`column_sensitivities`]). Together,
+/// `β (2 μ R S_E + 4 u ‖C_o‖₂ ‖C_v‖₂ S_F)`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_screen_keeps_the_gradient() {
-    let none = at_defaults(Some(0.0), true);
-    let screened = at_defaults(None, true);
+    let none = at_defaults(Some(0.0), true, true);
+    let screened = at_defaults(None, true, false);
     assert_eq!(none.dropped, 0, "threshold 0 drops nothing");
     assert!(screened.dropped >= 1, "the default screen drops a pair");
     assert_eq!(none.dropped_bound, 0.0, "nothing dropped, nothing bound");
-    let gap = none.gap.min(screened.gap);
-    let explicit = 2.0 * REDUCED_EXPONENT * largest_distance();
-    let response = 4.0 * DERIVATIVE_SCALE / gap;
-    let bar = screened.dropped_bound * COLUMN_SENSITIVITY * (explicit + response)
-        + convergence_error(none.residual, gap)
-        + convergence_error(screened.residual, gap);
+    let u = none.u;
+    let (s_e, s_f) = column_sensitivities(&none, &screened);
+    let explicit = 2.0 * REDUCED_EXPONENT * largest_distance() * s_e;
+    let response = 4.0 * u * none.c_norms * s_f;
+    let bar = screened.dropped_bound * (explicit + response)
+        + convergence_error(none.residual, u)
+        + convergence_error(screened.residual, u);
     let miss = max_abs_difference(&screened.total, &none.total);
     println!(
         "water dimer: the default screen drops {} shell pairs, their columns' bound \
-         {:.1e}; commutators {:.1e} and {:.1e}; gap {gap:.3} Eh; |ΔE| = {:.1e}; \
-         max |Δg| = {miss:.1e} hartree/bohr, bar {bar:.1e}",
+         {:.1e}; sensitivities {s_e:.1e} (energy) and {s_f:.1e} (Fock) Eh; \
+         ‖C_o‖‖C_v‖ {:.1e}; commutators {:.1e} and {:.1e}; max ‖U^x‖ {u:.2e}; \
+         |ΔE| = {:.1e}; max |Δg| = {miss:.1e} hartree/bohr, bar {bar:.1e}",
         screened.dropped,
         screened.dropped_bound,
+        none.c_norms,
         none.residual,
         screened.residual,
         (screened.energy - none.energy).abs()
@@ -359,26 +491,25 @@ fn the_default_screen_keeps_the_gradient() {
 }
 
 /// The default `[scf]` tolerances against the tight ones, the screen at its
-/// default in both.
+/// default in both, the tight run a Hessian for its U.
 ///
 /// **The bar,** per component: the two runs' convergence errors, each
 /// `convergence_error` at its own final commutator (at most 1e-7 and
-/// 1e-10), the gap the conditioning estimate of the orbital response; the
-/// energy tolerance, 1e-10 between builds, binds the orbitals less than
-/// the commutator does.
+/// 1e-10) through the tight run's U; the energy tolerance, 1e-10 between
+/// builds, binds the orbitals less than the commutator does.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_scf_tolerances_keep_the_gradient() {
-    let tight = at_defaults(None, true);
-    let default = at_defaults(None, false);
-    let gap = tight.gap.min(default.gap);
+    let tight = at_defaults(None, true, true);
+    let default = at_defaults(None, false, false);
+    let u = tight.u;
     assert!(default.residual <= ScfTable::default().commutator_tolerance);
     assert!(tight.residual <= TIGHT_COMMUTATOR);
-    let bar = convergence_error(default.residual, gap) + convergence_error(tight.residual, gap);
+    let bar = convergence_error(default.residual, u) + convergence_error(tight.residual, u);
     let miss = max_abs_difference(&default.total, &tight.total);
     println!(
         "water dimer: default [scf] against tight; commutators {:.1e} and {:.1e}; \
-         gap {gap:.3} Eh; |ΔE| = {:.1e}; max |Δg| = {miss:.1e} hartree/bohr, bar {bar:.1e}",
+         max ‖U^x‖ {u:.2e}; |ΔE| = {:.1e}; max |Δg| = {miss:.1e} hartree/bohr, bar {bar:.1e}",
         default.residual,
         tight.residual,
         (default.energy - tight.energy).abs()

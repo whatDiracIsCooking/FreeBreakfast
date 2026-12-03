@@ -18,8 +18,11 @@ use super::{Density, EriDims, for_each_pair};
 
 /// Every pair column of B in order: `f(column, row m, column n, weight)`,
 /// `(m, n)` its spherical AOs, the weight 1 on a diagonal pair and 2 on any
-/// other. What a pass's gather tables and weights are written from.
-pub(crate) fn pair_columns(d: &EriDims, basis: &BasisSet, mut f: impl FnMut(usize, i32, i32, f64)) {
+/// other. What a pass's gather tables and weights are written from, and
+/// what reads B's columns as the AO pairs they hold
+/// ([`EriManager::b`](super::EriManager::b)): `γ_Q = Σ w B_{Q,col} D_mn`.
+/// `d` and `basis` are the ones the manager was built for.
+pub fn pair_columns(d: &EriDims, basis: &BasisSet, mut f: impl FnMut(usize, i32, i32, f64)) {
     let first_col: Vec<usize> = d
         .classes
         .iter()

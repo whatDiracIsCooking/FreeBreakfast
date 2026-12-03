@@ -248,29 +248,31 @@ Two cases of `steps/tests/gradient_device.rs` hold the gradient where
 `[eri]` and `[scf]` keep their defaults, on a stretched water dimer in
 cc-pVDZ / cc-pVDZ-JKFIT (the PySCF water beside the distorted one, 9.3
 bohr apart) whose default screen, 1e-12, drops 8 shell pairs. Each bar is
-derived from what the analytic formula leaves out: it omits the orbital
-response, so a gradient moves at first order in the orbitals' distance
-from the stationary point, about the commutator over `2√2` times the
-HOMO-LUMO gap (the conditioning estimate), through derivative integrals
-of a few hartree/bohr. Each bar reads its run's own quantities: each
-SCF's final commutator (`ScfOutput::residual`), not its tolerance, and
-for the screen the dropped columns' bound the build measures
-(`EriManager::dropped_bound`, each dropped pair's screen bound times its
-spherical columns, summed) and the dimer's largest interatomic distance.
-Two magnitudes stay estimates, argued where the test sets them: the
-derivative Fock block's scale, which only a Hessian's response forms,
-and a column's sensitivity, which needs E_J and the dropped pairs'
-density.
+derived from what the analytic formula leaves out, at first order in what
+moves, and reads its runs' own quantities, with no estimated magnitude.
+The formula omits the orbital response, so a gradient moves by
+`δg_x = U^x · w`, w the orbital gradient (`√2` times the SCF's final
+commutator, `ScfOutput::residual`, in norm) and U^x the CPHF's solution
+(`HessianResponseOutput::u`): the tight run of each case is a Hessian,
+about two seconds of the dimer on the card, for its U. For the screen the
+dropped columns' bound the build measures (`EriManager::dropped_bound`,
+each dropped pair's screen bound times its spherical columns, summed)
+goes through their explicit derivative, over the dimer's largest
+interatomic distance, and through the orbitals' response to the Fock
+matrix they move; the energy's and the Fock matrix's sensitivity to a
+column are formed from the unscreened run's B and D, its columns' AO
+pairs read by `df_eri::pair_columns`, and C's norms carry the Fock
+matrix's change into the MO basis.
 
 | Held | Measured, max \|Δg\| | Bar | Derived from |
 |---|---|---|---|
-| The default screen against none, the SCF at 1e-12 Eh and a commutator of 1e-10 in both | 1.1e-14 | 2.5e-8 | the dropped columns' measured bound, 3.2e-12, through their explicit derivative and the orbitals' response; the two runs' convergence at commutators of 1.8e-11 |
-| The default `[scf]` tolerances against the tight ones, the screen at its default in both | 4.7e-9 | 8.9e-7 | commutators of 4.0e-8 and 1.8e-11, over the gap, 0.638 Eh |
+| The default screen against none, the SCF at 1e-12 Eh and a commutator of 1e-10 in both | 1.2e-14 | 1.1e-9 | the dropped columns' measured bound, 3.2e-12, through their explicit derivative (the energy's sensitivity 9.7e-4 Eh) and the orbitals' response (the Fock matrix's 25 Eh, `‖C_o‖ ‖C_v‖` 13, `‖U^x‖` at most 0.25); the two runs' convergence at commutators of 1.8e-11 |
+| The default `[scf]` tolerances against the tight ones, the screen at its default in both | 4.7e-9 | 1.4e-8 | commutators of 4.0e-8 and 1.8e-11, through `‖U^x‖` at most 0.25 |
 
 Both in hartree/bohr, one run on an RTX 3080. The screen moves the
 gradient by less than the two runs' rounding: they take the same path, and
 the dropped columns lie far under the threshold. The default `[scf]`
-moves it by 5e-9, well inside the first-order estimate.
+moves it by 5e-9, a third of the first-order bound.
 
 ## The gradient's landing
 

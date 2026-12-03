@@ -15,7 +15,8 @@
 //!
 //! - [`EriDims`]: the dimensions the manager is sized from, counted by
 //!   [`EriDims::count`] over [`for_each_pair`], a walk that builds no
-//!   array; its shell-pair classes are [`ClassDim`]s.
+//!   array; its shell-pair classes are [`ClassDim`]s; [`pair_columns`]
+//!   names the AO pair each column of B holds.
 //! - [`EriManager::new`] allocates all of the manager through a `Budget`,
 //!   within [`EriManager::least_mem_per_gpu`] and the limit it is given
 //!   (with `[eri] mem_per_gpu` unset, [`DEFAULT_MEM_PER_GPU`] for the ERI
@@ -105,6 +106,7 @@ pub use dims::{ClassDim, EriDims, for_each_pair};
 pub use gradient::{ExchangeFactor, GradientInto};
 pub use hessian::HessianInto;
 pub use manager::{EriManager, PassTimes};
+pub use pass::pair_columns;
 
 /// The privileged GPU.
 pub(crate) const GPU0: usize = 0;
