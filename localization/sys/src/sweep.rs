@@ -22,7 +22,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, HostSliceMut, Pending, ScopedDevice, Stream, launch_status,
-    part_mut,
+    part_mut, write_address,
 };
 
 use crate::{
@@ -170,7 +170,7 @@ where
             c.as_ptr(),
             w.as_ptr(),
             offsets_dev.as_ptr(),
-            pops.as_mut_ptr(),
+            write_address(pops),
         )
     };
     launch_status("fb_pm_populations", launch)?;
@@ -242,12 +242,12 @@ pub fn pm_sweep<D: DeviceSliceMut<i32>>(
     let n_occ = schedule.n_occ;
     let m = padded(n_occ);
     let (n_atoms_i, n_occ_i) = (n_atoms as i32, n_occ as i32);
-    let (mut q_in, mut q_out) = (pops.as_mut_ptr(), pops_pong.as_mut_ptr());
-    let (mut u_in, mut u_out) = (u.as_mut_ptr(), u_pong.as_mut_ptr());
+    let (mut q_in, mut q_out) = (write_address(pops), write_address(pops_pong));
+    let (mut u_in, mut u_out) = (write_address(u), write_address(u_pong));
     let (cos, sin, partner) = (
-        angles.cos.as_mut_ptr(),
-        angles.sin.as_mut_ptr(),
-        angles.partner.as_mut_ptr(),
+        write_address(angles.cos),
+        write_address(angles.sin),
+        write_address(angles.partner),
     );
     let _current = ScopedDevice::new(stream.physical());
     for round in 0..m - 1 {
@@ -344,7 +344,7 @@ pub fn pm_functional(
             n_atoms as i32,
             n_occ as i32,
             pops.as_ptr(),
-            out.as_mut_ptr(),
+            write_address(out),
         )
     };
     launch_status("fb_pm_functional", launch)
@@ -364,7 +364,7 @@ pub fn pm_functional(
 pub fn pm_identity(stream: &Stream, n: usize, u: &mut impl DeviceSliceMut<f64>) -> Status {
     let _current = ScopedDevice::new(stream.physical());
     // SAFETY: u is n² doubles (the contracts); the launch only enqueues.
-    let launch = || unsafe { fb_pm_identity(stream.raw(), n as i32, u.as_mut_ptr()) };
+    let launch = || unsafe { fb_pm_identity(stream.raw(), n as i32, write_address(u)) };
     launch_status("fb_pm_identity", launch)
 }
 

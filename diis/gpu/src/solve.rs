@@ -5,7 +5,9 @@
 use contracts::requires;
 use fb_core::error_handling::Status;
 use fb_core::le;
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, ScopedDevice, launch_status};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, ScopedDevice, launch_status, write_address,
+};
 
 use crate::{FB_DIIS_SOLVE_MAX_DIM, FB_EDIIS_SOLVE_MAX_HISTORY, fb_diis_solve, fb_ediis_solve};
 
@@ -56,7 +58,7 @@ pub fn diis_solve(
     let (m, ld, newest) = (m.min(bound), ld.min(bound), newest.min(bound));
     let stream = gpu.stream();
     let _current = ScopedDevice::new(stream.physical());
-    let (coeff, singular) = (coeff.as_mut_ptr(), singular.as_mut_ptr());
+    let (coeff, singular) = (write_address(coeff), write_address(singular));
     // SAFETY: the guard's stream is live; gram covers the m × m Gram at
     // ld, coeff m doubles and singular one flag, by the contracts, each
     // until the enqueued work finishes and the two written ones their
@@ -129,7 +131,11 @@ pub fn ediis_solve(
     let (m, ld, newest) = (m.min(bound), ld.min(bound), newest.min(bound));
     let stream = gpu.stream();
     let _current = ScopedDevice::new(stream.physical());
-    let (coeff, ediis, model) = (coeff.as_mut_ptr(), ediis.as_mut_ptr(), model.as_mut_ptr());
+    let (coeff, ediis, model) = (
+        write_address(coeff),
+        write_address(ediis),
+        write_address(model),
+    );
     // SAFETY: the guard's stream is live; energies covers m doubles,
     // traces and gram the m × m at ld, coeff and ediis m doubles and model
     // one, by the contracts, each until the enqueued work finishes and the
