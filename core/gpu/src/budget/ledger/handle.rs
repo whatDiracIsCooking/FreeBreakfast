@@ -240,7 +240,10 @@ impl Budget<'_> {
     /// and whose device holds them in another layout than the heap's
     /// states each unit's device bytes and its heap rows or bytes apart.
     /// [`Ledger::remainder`] is the granted units' bytes, and the step's
-    /// first `run` takes them as one buffer ([`Lease::remainder`]).
+    /// first `run` takes them as one buffer ([`Lease::remainder`]). An
+    /// empty `units` claims nothing: no unit is granted, no other step's
+    /// claim on `gpu` is refused for it, and the step's give-backs are
+    /// those of a step with no claim there.
     ///
     /// ```
     /// use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger};
@@ -273,6 +276,12 @@ impl Budget<'_> {
     )]
     #[debug_requires(lt!(gpu, self.gpus()), "the gpu is in the run")]
     pub fn remainder_steps(&self, gpu: usize, units: &[(usize, usize)]) {
+        if units.is_empty() {
+            // No claim: an empty `steps` is the record of a claim in equal
+            // units, whose zero unit the final node would divide by.
+            self.ledger.assert_open(self.step);
+            return;
+        }
         let steps: Vec<(u64, u64)> = (units.iter()).map(|&(b, h)| (b as u64, h as u64)).collect();
         self.claim(gpu, (0, steps.len() as u64), steps);
     }

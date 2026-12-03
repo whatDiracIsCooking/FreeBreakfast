@@ -445,9 +445,7 @@ impl ConventionalManager {
                         (element * grows * held.len(), home)
                     })
                     .collect();
-                if !units.is_empty() {
-                    budget.remainder_steps(gpu, &units);
-                }
+                budget.remainder_steps(gpu, &units);
             }
         }
         let mut gpus = Vec::new();

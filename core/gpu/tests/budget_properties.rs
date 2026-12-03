@@ -77,9 +77,8 @@ fn call() -> impl Strategy<Value = Call> {
         (gpu(), 1..16 * MIB, 0usize..64).prop_map(|(g, u, m)| Call::Remainder(g, u, m)),
         (
             gpu(),
-            // At least one unit: an empty list divides by zero at the final
-            // node (#2445).
-            proptest::collection::vec((1..16 * MIB, 0usize..1000), 1..8)
+            // An empty list among them: it claims nothing.
+            proptest::collection::vec((1..16 * MIB, 0usize..1000), 0..8)
         )
             .prop_map(|(g, u)| Call::RemainderSteps(g, u)),
         (0u8..=100).prop_map(Call::GiveBack),
