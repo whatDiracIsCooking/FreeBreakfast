@@ -229,6 +229,10 @@ fn manifest(member: &Path) -> (String, Vec<PathBuf>) {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn unsafe_is_only_in_the_crates_the_doc_lists() {
     let root = workspace_root();
     let crates: Vec<Crate> = workspace_members()

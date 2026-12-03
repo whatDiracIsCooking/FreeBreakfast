@@ -2855,23 +2855,16 @@ MIRI_FINDING = re.compile(
 # The link-free crates the leg leaves out whole, each with why. Every case
 # left out is listed, with its reason, by each run; a case left out within a
 # crate carries `#[cfg_attr(miri, ignore = "miri: …")]`, which libtest
-# prints with its reason.
-# Timed 2026-12-03 (docs/testing.md, "The weekly run"); each left-out crate
-# forbids unsafe_code.
-_MIRI_NUMERICS = (
-    "not in the Miri subset: numerics, minutes a case interpreted and over"
-    " 15 minutes for one"
-)
-_MIRI_SCANS = (
-    "not in the Miri subset: scans of the tree's sources, over 15 minutes"
-    " for one interpreted"
-)
+# prints with its reason: one over 60 s interpreted, or one that spawns a
+# process. Timed case by case 2026-12-03 (docs/testing.md, "The weekly
+# run", #2449); each left-out crate forbids unsafe_code.
 MIRI_LEFT_OUT: dict[str, str] = {
-    "fb-device-check": _MIRI_SCANS,
-    "fb-doc-check": _MIRI_SCANS,
-    "fb-integrals-host": _MIRI_NUMERICS,
-    "fb-io": _MIRI_NUMERICS,
-    "fb-stamps": _MIRI_NUMERICS,
+    "fb-device-check": "not in the Miri subset: 2 of its 8 cases over 60 s"
+    " interpreted, one of them #2438's, and 3 run a script as a child,"
+    " which Miri cannot spawn",
+    "fb-integrals-host": "not in the Miri subset: 35 of its 48 cases over"
+    " 60 s interpreted, and the cheap ones stopped by crossbeam-epoch's"
+    " Stacked Borrows violation under rayon (#2471)",
     "fb-tools-stamps": "not in the Miri subset: each case runs one of its"
     " binaries as a child, which Miri cannot spawn",
 }

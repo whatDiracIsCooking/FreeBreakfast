@@ -309,6 +309,10 @@ fn check_reasons(
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: runs cargo as a child, a process Miri cannot spawn"
+)]
 fn every_member_states_the_reason_for_its_boundary() {
     let root = workspace_root();
     let g = read_graph();
@@ -444,6 +448,10 @@ fn a_member_without_an_entry_or_an_entry_without_a_member_fails() {
 /// and `Paths` for a member something depends on, one that depends on a
 /// member, or one no path rule names.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn a_claim_the_graph_or_the_sources_do_not_bear_out_fails() {
     let chain = |g: &mut Graph| move_edge(g, "fb-z", "fb-x", "fb-y");
     /// A member, the claim it makes, the edit to the fake tree, and the

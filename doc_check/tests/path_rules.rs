@@ -180,6 +180,10 @@ fn cross_links(module: &str, cmake: &str) -> Vec<String> {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: runs cargo as a child, a process Miri cannot spawn"
+)]
 fn the_path_rules_match_the_layout() {
     let root = workspace_root();
     let test_py = std::fs::read_to_string(root.join("devtools/test.py")).expect("devtools/test.py");

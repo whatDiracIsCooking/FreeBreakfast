@@ -299,12 +299,20 @@ fn check_umbrella(crates: &[Sources], libs: &BTreeMap<String, String>) -> Vec<St
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: runs cargo as a child, a process Miri cannot spawn"
+)]
 fn no_member_passes_the_reverse_dependents_bar() {
     let failures = check_bar(read_graph());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: runs cargo as a child, a process Miri cannot spawn"
+)]
 fn a_crate_that_only_logs_reaches_no_handle_crate() {
     let g = read_graph();
     let facades = logging_facades(&read_sources(g));
@@ -313,6 +321,10 @@ fn a_crate_that_only_logs_reaches_no_handle_crate() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: runs cargo as a child, a process Miri cannot spawn"
+)]
 fn no_member_is_an_umbrella() {
     let g = read_graph();
     let libs: BTreeMap<String, String> = g

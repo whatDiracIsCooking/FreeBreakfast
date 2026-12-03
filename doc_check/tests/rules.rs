@@ -283,6 +283,10 @@ fn workspace_rust() -> Vec<String> {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn every_check_the_register_names_exists() {
     let root = workspace_root();
     let text = std::fs::read_to_string(root.join(REGISTER)).unwrap();

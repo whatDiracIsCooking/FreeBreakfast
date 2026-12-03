@@ -164,6 +164,10 @@ fn only_spherical_function_types_are_accepted() {
 /// element counts pin `data/basis/`: a set whose range silently changed, or
 /// one re-downloaded with Cartesian shells the reader refuses, fails here.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+)]
 fn every_compiled_in_set_parses_and_covers_its_elements() {
     for (name, elements) in [
         ("sto-3g", 36),
@@ -254,12 +258,20 @@ fn check_table(table: &[(&str, &str)], dir: &str) {
 
 /// [`check_table`] over `data/basis/`.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+)]
 fn the_table_is_data_basis() {
     check_table(&BUILTIN, "basis");
 }
 
 /// `IoBasisBuiltins.NamesIgnoreCaseHyphensAndUnderscores`.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+)]
 fn names_ignore_case_hyphens_and_underscores() {
     for spelling in ["STO-3G", "sto-3g", "sto3g", "STO_3G", "s t o-3 g"] {
         assert!(is_builtin_basis(spelling), "{spelling}");
@@ -316,6 +328,10 @@ fn only_a_compiled_in_set_is_named() {
 /// with no device: a compiled-in set placed onto a molecule with an element it
 /// lacks (potassium in cc-pVDZ) is `InvalidConfig`, naming the Z.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+)]
 fn an_element_the_set_lacks_is_invalid_config() {
     let k = Molecule::new(
         vec![Atom {
@@ -380,6 +396,10 @@ fn uncovered_element_is_invalid_config() {
 
 /// [`check_table`] over `data/aux_basis/`.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+)]
 fn the_aux_table_is_data_aux_basis() {
     check_table(&BUILTIN_AUX, "aux_basis");
 }
@@ -387,6 +407,10 @@ fn the_aux_table_is_data_aux_basis() {
 /// The issue's second acceptance line: every set of `data/aux_basis/`
 /// resolves by its name, parses, and comes back named with it.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+)]
 fn every_compiled_in_aux_basis_resolves_by_name_and_parses() {
     for (name, _) in BUILTIN_AUX {
         let stamp = resolve_aux_basis(name).unwrap_or_else(|e| panic!("{name}: {}", e.message));
@@ -408,6 +432,10 @@ fn top_momentum(shells: &[ShellStamp]) -> i32 {
 /// `tools/jkfit_from_pyscf.py`'s, PySCF's 19 elements, H, B-Ne, Al-Ar,
 /// Ga-Kr.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+)]
 fn both_jkfit_sets_resolve_by_any_spelling() {
     for (spec, canonical) in [
         ("cc-pVDZ-JKFIT", "cc-pVDZ-JKFIT"),
@@ -440,6 +468,10 @@ fn covers(aux: &BasisStamp, orbital: &str, lmax: i32) {
 /// ceiling, l = 8. `cc-pVDZ-acCD`, the one set
 /// at another setting, was retired (#2141): no name resolves to it.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+)]
 fn every_accd_six_six_set_covers_its_orbital_set_and_stops_at_l8() {
     for (aux_name, orbital) in [
         ("cc-pVDZ-acCD-6-6", "cc-pVDZ"),
@@ -461,6 +493,10 @@ fn every_accd_six_six_set_covers_its_orbital_set_and_stops_at_l8() {
 /// def2-universal-jkfit, the one aux basis it pairs with every def2
 /// orbital basis.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+)]
 fn the_def2_set_is_universal_jkfit_over_h_to_kr() {
     let aux = resolve_aux_basis("def2-universal-jkfit").unwrap();
     assert_eq!(aux.name(), "def2-universal-JKFIT");
@@ -530,6 +566,10 @@ fn an_aux_path_is_still_read_and_unnamed() {
 /// Molpro's cc-pVDZ-JKFIT is cc-pVTZ-JKFIT with each element's highest
 /// angular momentum dropped (`data/aux_basis/README.md`).
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+)]
 fn the_triple_zeta_set_is_the_double_zeta_set_plus_its_top_momentum() {
     let dz = resolve_aux_basis("cc-pvdz-jkfit").unwrap();
     let tz = resolve_aux_basis("cc-pvtz-jkfit").unwrap();
@@ -558,6 +598,10 @@ fn the_triple_zeta_set_is_the_double_zeta_set_plus_its_top_momentum() {
 /// most diffuse exponents already there, or `e1/2.5` where there is one
 /// (`data/aux_basis/README.md`). Checked on H and C, as in the C++.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+)]
 fn each_aug_jkfit_set_is_its_cc_set_plus_diffuse_functions() {
     // An element's uncontracted exponents at momentum `l`, ascending.
     let exponents = |shells: &[ShellStamp], l: i32| {
@@ -617,6 +661,10 @@ fn each_aug_jkfit_set_is_its_cc_set_plus_diffuse_functions() {
 /// for H2O, 116 and 139. O: 10s 7p 5d 2f in DZ, one g more in TZ; H: 4s 3p
 /// 2d, one f more in TZ.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+)]
 fn a_jkfit_set_places_over_water() {
     for (name, nshells, nao_sphe, oxygen_lmax) in [
         ("cc-pVDZ-JKFIT", 24 + 2 * 9, 70 + 2 * 23, 3),
@@ -642,6 +690,10 @@ fn a_jkfit_set_places_over_water() {
 /// `IoBasisAux.AnElementTheSetLacksIsInvalidConfig`, a GPU case in the C++:
 /// the JKFIT sets have H, then B onward, so Li is refused naming its Z.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+)]
 fn an_element_the_aux_basis_lacks_is_invalid_config() {
     let lih = Molecule::new(
         vec![

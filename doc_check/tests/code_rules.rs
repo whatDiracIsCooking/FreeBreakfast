@@ -409,24 +409,40 @@ fn allocation_failures(files: &[(String, String)]) -> Vec<String> {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn nothing_but_the_boundary_logs_an_error() {
     let failures = error_log_failures(&sources());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn no_rust_source_names_a_warp_width_or_a_launch_shape() {
     let failures = launch_shape_failures(&sources());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn allocation_is_a_value_only_at_admission() {
     let failures = allocation_failures(&sources());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn ranges_are_push_and_pop_only() {
     let mut failures = Vec::new();
     for (path, src) in sources()
@@ -448,6 +464,10 @@ fn ranges_are_push_and_pop_only() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn no_scope_is_bound_to_the_wildcard() {
     let failures = wildcard_scope_failures(&sources());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -472,6 +492,10 @@ fn the_wildcard_scope_scan_sees_each_form() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn only_scope_opens_a_scope_or_a_range() {
     let failures = guard_constructor_failures(&sources());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -510,6 +534,10 @@ fn the_guard_constructor_scan_sees_each_form() {
 /// The files the guard scan allows exist, so a moved one fails rather
 /// than letting every name through.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
 fn the_guard_files_exist() {
     let files = sources();
     for file in GUARD_FILES {
