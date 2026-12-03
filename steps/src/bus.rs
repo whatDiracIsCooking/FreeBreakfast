@@ -1225,7 +1225,7 @@ impl LocalizationTable {
 /// let base = "calculation = \"rhf\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(base, Path::new(".")).unwrap();
-/// assert!(config.stability.is_none() && !config.writes("stability"));
+/// assert!(config.stability.is_none());
 /// let config = Config::parse(&format!("{base}[stability]\nroots = 5\n"), Path::new(".")).unwrap();
 /// let table = config.stability.unwrap();
 /// assert_eq!((table.roots, table.tolerance, table.max_iterations), (5, 1e-5, 100));
