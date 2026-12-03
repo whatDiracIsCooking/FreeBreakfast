@@ -642,12 +642,44 @@ refused; with the key unset the batches are sized within the least the
 Hessian runs at ("What it holds"), and the plan holds a batch of an atom
 or more on a card with room for it (#2397).
 
+#### The constants phase
+
+`hessian_response`'s first scope, "constants", is M¹ on the host pool,
+the constants filled on the step's thread, and their two uploads. Its
+own work is small; its time is a wait for the host pool (#2399).
+`one_electron_hessian` reads the SCF alone, so it starts beside
+`hessian_response` as the SCF ends, and its V second derivative holds
+every pool thread. rayon's workers take a job installed from outside
+the pool, M¹ here, only when no task of the running one is left to
+steal, so M¹ starts as V ends. gly5 as above, at ccffdea2, with the
+phase's parts in trace scopes of a local edit; and a host-only bench
+on a pool of 4 threads, the one-electron terms installed first and M¹
+20 ms later:
+
+| | gly5 | gly10 |
+|---|---|---|
+| M¹ alone, the bench | 0.025 s | 0.09 s |
+| V's second derivative alone, the bench (T, S) | 2.9 s (0.06 s, 0.03 s) | 18.7 s (0.2 s, 0.09 s) |
+| M¹ beside the one-electron terms, the bench | 3.07 s | 19.5 s |
+| The run: `one_electron_hessian`'s integrals; the phase, its M¹ | 3.91 s; 3.93 s, 3.93 s | not run |
+| The run: the fill; the uploads, enqueued | 34 µs; 42 µs | |
+
+So #2182's 17 s at gly10 is V's second derivative on the GH200's four
+pool threads. Taking M¹ off the pool would not remove it: the
+derivative J/K's S^x, T^x and V^x builds are on the same pool and would
+wait for V instead. The fix is where the one-electron Hessian runs, or
+what V costs (#2457).
+
 ## Open
 
 - **The wall time at molecule scale.** gly5 takes 933 s on the RTX
   3080 ("What a run measured"), 833 s of it the CPHF's passes, each
   `build_jk`'s per-density exchange cost over 114 densities (#2188).
   gly10's row waits for that.
+- **The host pool on the response's path** (#2457).
+  `one_electron_hessian`'s V second derivative holds the host pool as
+  `hessian_response` starts, and the response waits it out: 3.9 s at
+  gly5 on the 3080, 17 s at gly10 on the GH200 ("The constants phase").
 - **The derivative J/K's walk on every GPU** (#2184). Its sums over B's
   rows span the GPUs; its walk over the aux atoms stays on gpu0, and is
   dealt only if it bounds a run on several devices.
