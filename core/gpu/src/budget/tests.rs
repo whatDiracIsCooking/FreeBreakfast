@@ -837,3 +837,67 @@ fn a_slab_past_its_placed_rows_is_charged_the_rest_by_the_final_node() {
         }
     }
 }
+
+/// A claim in unequal units ([`Budget::remainder_steps`]) is granted its
+/// leading units whose bytes the cap holds, never a later one past a
+/// unit that does not fit; what the granted units are home to is the
+/// rows placed of a slab past them and the heap bytes given back, and
+/// the table names the units granted of the claim's.
+#[test]
+fn a_claim_in_unequal_units_is_granted_its_leading_units_and_their_home() {
+    // The workspace's 128 MiB, then units of 2, 4 and 1 MiB: 5 MiB holds
+    // the first alone, the third fitting but behind the second.
+    let units = [
+        (2 * MIB as usize, 10),
+        (4 * MIB as usize, 20),
+        (MIB as usize, 30),
+    ];
+    for (left, granted, rows) in [(MIB, 0, 0), (5 * MIB, 1, 10), (7 * MIB, 3, 60)] {
+        for backing in [Backing::Host, Backing::Dry] {
+            let plan = |past: bool| {
+                let ledger = Ledger::new(
+                    Caps {
+                        device: vec![cap(128 * MIB + left)],
+                        host: cap(ROOMY),
+                    },
+                    backing,
+                    vec![0],
+                    false,
+                );
+                let a = ledger.budget("a");
+                a.remainder_steps(0, &units);
+                if past {
+                    let _ = a.heap_past::<f64>(100, (1, 0));
+                } else {
+                    let _ = a.heap::<u8>(100);
+                    a.give_back(100);
+                }
+                ledger.finish(&["a"], &[vec![]]).unwrap();
+                ledger
+            };
+            let what = format!("{left} bytes left, {backing:?}");
+            let bytes: u64 = units[..granted].iter().map(|u| u.0 as u64).sum();
+            let ledger = plan(true);
+            assert_eq!(ledger.remainder(0), bytes, "{what}: the grant");
+            assert_eq!(ledger.device_total(0), 128 * MIB + bytes, "{what}");
+            assert_eq!(ledger.heap_total(), 8 * (100 - rows), "{what}: the heap");
+            assert!(
+                ledger.table().contains(&format!(
+                    "remainder device 0: a takes {granted} of 3 units, "
+                )),
+                "{what}: {}",
+                ledger.table()
+            );
+            if backing == Backing::Host && granted > 0 {
+                let buf = ledger.lease("a").remainder::<f64>(0).expect("granted");
+                assert_eq!(
+                    crate::device::DeviceSlice::len(&buf) as u64 * 8,
+                    bytes,
+                    "{what}: the lease's take"
+                );
+            }
+            let ledger = plan(false);
+            assert_eq!(ledger.given_back("a"), rows, "{what}: given back");
+        }
+    }
+}

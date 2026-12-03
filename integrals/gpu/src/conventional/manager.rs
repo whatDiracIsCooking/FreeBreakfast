@@ -140,8 +140,10 @@ fn widest_rectangle(
 /// - **Each GPU's resident rows of each slab**: the first batches of its
 ///   run, kept as their rectangles back to back in one device buffer a
 ///   slab, as many as `[eri] mem_per_gpu` leaves beside the ERI buffer,
-///   split evenly between the slabs, so both hold the same rows. The rest
-///   are on the host.
+///   split evenly between the slabs, so both hold the same rows; with the
+///   key unset, as many as the GPU's remainder holds, which the final node
+///   grants ([`Budget::remainder_steps`]) and the first build takes. The
+///   rest are on the host.
 /// - **The ERI buffer on every GPU** and its pinned staging, which the
 ///   slabs share: per ring buffer a batch's rectangle and its launches'
 ///   tables, and on the host the rectangle's end and the tables of every
@@ -160,8 +162,11 @@ fn widest_rectangle(
 /// rectangle whose buffer fits it is picked first, never past what one
 /// pinned buffer of 128 MiB holds nor the whole triangle's square, then
 /// the resident batches from what the buffer leaves, half of it a slab
-/// when there are two. Unset, the limit is
-/// [`DEFAULT_MEM_PER_GPU`] for both. The least is the ring with each
+/// when there are two. Unset, the batch widths are
+/// [`DEFAULT_MEM_PER_GPU`]'s and the resident rows are not inside it:
+/// each GPU claims its remainder in its batches, in order, a batch's unit
+/// its rectangle in every slab on the device and home to its packed rows
+/// on the host, and keeps the leading batches the grant holds. The least is the ring with each
 /// buffer holding the shell row block whose rectangle is largest
 /// ([`Self::least_mem_per_gpu`]); under it [`Self::new`] refuses the plan,
 /// naming the key, its value and the least.
@@ -185,6 +190,9 @@ pub struct ConventionalManager {
     depth: usize,
     /// A ring buffer's rectangle, elements.
     most: usize,
+    /// Whether its resident rows are each GPU's remainder, `[eri]
+    /// mem_per_gpu` unset: the first build takes them.
+    claimed: bool,
     /// Each GPU's ERI buffer and pinned staging, bytes.
     room: (usize, usize),
     threshold: f64,
@@ -227,7 +235,9 @@ impl ConventionalManager {
     /// [`Self::build_jk`]), all of it allocated through `budget` on
     /// every GPU of it: each slab on the host heap, each GPU's ERI buffer
     /// and pinned staging and each slab's resident rows within
-    /// `mem_per_gpu` bytes ([`DEFAULT_MEM_PER_GPU`] unset), and the
+    /// `mem_per_gpu` bytes, or unset the buffer within
+    /// [`DEFAULT_MEM_PER_GPU`] and the resident rows each GPU's remainder,
+    /// claimed here and taken by the first build, and the
     /// build's step scratch declared ("Sizing", on
     /// [`ConventionalManager`]). `ring` is the depth of the build's ring,
     /// and `schwarz_threshold` its screen. It declares no lock: the step
@@ -283,8 +293,12 @@ impl ConventionalManager {
         let most = widest_rectangle(d, widest, largest_block(&cuts), depth, limit);
         let (buf_bytes, pinned_bytes) = buffer_bytes(d, widest, most, depth);
         // Each slab's resident rectangles' room: what the limit less the
-        // buffer holds, split evenly between the slabs.
-        let room = (limit as usize - buf_bytes) / size_of::<f64>() / held.len();
+        // buffer holds, split evenly between the slabs; none within a
+        // limit with the key unset, whose rows are the remainder's.
+        let room = match mem_per_gpu {
+            Some(_) => (limit as usize - buf_bytes) / size_of::<f64>() / held.len(),
+            None => 0,
+        };
         let n_gpus = budget.gpus();
         let rows: Vec<GpuRows> = runs_by_area(&cuts, n_gpus)
             .into_iter()
@@ -303,6 +317,30 @@ impl ConventionalManager {
             })
             .collect();
         let sl = build_scratch(d, most, depth);
+        // With the key unset each GPU claims its remainder in its batches,
+        // in order: a batch's rectangle in every slab on the device, home
+        // to its packed rows, as elements of each slab past its placed
+        // rows on one GPU, as the bytes of every slab's given back on
+        // several.
+        if mem_per_gpu.is_none() {
+            let f64s = size_of::<f64>();
+            for (gpu, r) in rows.iter().enumerate() {
+                let units: Vec<(usize, usize)> = (r.batches.iter())
+                    .map(|b| {
+                        let packed = pidx(b.end, 0) - pidx(b.start, 0);
+                        let home = if n_gpus == 1 {
+                            packed
+                        } else {
+                            f64s * packed * held.len()
+                        };
+                        (f64s * rectangle(b) * held.len(), home)
+                    })
+                    .collect();
+                if !units.is_empty() {
+                    budget.remainder_steps(gpu, &units);
+                }
+            }
+        }
         let mut gpus = Vec::new();
         for gpu in 0..n_gpus {
             budget.scratch(gpu, Kind::Device, sl.device.bytes());
@@ -319,7 +357,12 @@ impl ConventionalManager {
         // GPU, whose are its first; whole on several, the resident rows'
         // bytes given back.
         let len = pidx(n_pp, 0);
-        let given: usize = rows.iter().map(resident_elements).sum();
+        // The packed elements of every slab's resident rows: those within
+        // the limit, or every row's, the most the remainders can hold.
+        let given: usize = match mem_per_gpu {
+            Some(_) => rows.iter().map(resident_elements).sum(),
+            None => len,
+        };
         let slabs: Vec<Home> = (held.iter())
             .map(|&slab| {
                 let resident = (rows.iter().enumerate())
@@ -347,6 +390,7 @@ impl ConventionalManager {
             n_pp,
             depth,
             most,
+            claimed: mem_per_gpu.is_none(),
             room: (buf_bytes, pinned_bytes),
             threshold: schwarz_threshold,
             factors: spherical_factors(d),
@@ -371,7 +415,8 @@ impl ConventionalManager {
     ///
     /// `scratch` is the step's lease, declared by [`Self::new`]; the first
     /// build on one GPU takes the slabs the final node made from it
-    /// ([`Lease::heap`]). On several GPUs, where the budget gives the
+    /// ([`Lease::heap`]), and, with `[eri] mem_per_gpu` unset, each GPU's
+    /// resident rows from its remainder ([`Lease::remainder`]). On several GPUs, where the budget gives the
     /// resident rows' host bytes back ([`Lease::given_back`]), their pages
     /// go once every GPU's batches are built. It takes no lock: the step
     /// that owns the manager declares its lock and every GPU's, and the
@@ -403,6 +448,9 @@ impl ConventionalManager {
             if let Some(made) = scratch.heap::<f64>() {
                 *home.host.get_mut().unwrap_or_else(PoisonError::into_inner) = made;
             }
+        }
+        if self.claimed {
+            self.take_remainders(scratch);
         }
         let given = scratch.given_back();
         let resident: usize = self.rows.iter().map(resident_elements).sum();
@@ -491,6 +539,44 @@ impl ConventionalManager {
             );
         }
         Ok(())
+    }
+
+    /// Each GPU's resident rows from its remainder, on the first build of
+    /// a manager made with `[eri] mem_per_gpu` unset: the leading batches
+    /// whose rectangles in every slab the grant holds, the buffer cut
+    /// between the slabs where they end ([`DeviceBuf::split_at`]). The
+    /// remainder is taken once, so a later build keeps the rows it has.
+    fn take_remainders(&mut self, scratch: &Lease<'_>) {
+        let n_slabs = self.slabs.len();
+        for (gpu, r) in self.rows.iter_mut().enumerate() {
+            let Some(buf) = scratch.remainder::<f64>(gpu) else {
+                continue;
+            };
+            let mut held = 0;
+            r.resident = (r.batches.iter())
+                .take_while(|b| {
+                    held += rectangle(b) * n_slabs;
+                    held <= buf.len()
+                })
+                .count();
+            let each = r.resident_len();
+            let mut rest = Some(buf);
+            for (k, home) in self.slabs.iter_mut().enumerate() {
+                let resident = home
+                    .resident
+                    .get_mut()
+                    .unwrap_or_else(PoisonError::into_inner);
+                // INVARIANT: each slab but the last leaves the rest.
+                let all = rest.take().expect("the rest of the grant");
+                if k + 1 == n_slabs {
+                    resident[gpu] = all;
+                } else {
+                    let (mine, after) = all.split_at::<f64, f64>(each * size_of::<f64>());
+                    resident[gpu] = mine;
+                    rest = Some(after);
+                }
+            }
+        }
     }
 
     /// The density-fitted manager's J/K call over the slabs

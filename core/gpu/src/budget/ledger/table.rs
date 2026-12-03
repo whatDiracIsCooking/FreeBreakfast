@@ -107,7 +107,7 @@ impl Ledger {
                     Column::Device(gpu) => claims
                         .iter()
                         .find(|r| r.gpu == gpu)
-                        .map_or_else(|| "-".to_owned(), |r| bytes(r.granted * r.unit)),
+                        .map_or_else(|| "-".to_owned(), |r| bytes(r.bytes(r.granted))),
                     _ => "-".to_owned(),
                 });
             }
@@ -192,14 +192,18 @@ impl Ledger {
         if sealed {
             for gpu in 0..n {
                 if let Some(r) = claims.iter().find(|r| r.gpu == gpu) {
+                    let unit = if r.steps.is_empty() {
+                        format!(" of {} bytes", r.unit)
+                    } else {
+                        String::new()
+                    };
                     let _ = writeln!(
                         out,
-                        "remainder device {gpu}: {} takes {} of {} units of {} bytes, {}",
+                        "remainder device {gpu}: {} takes {} of {} units{unit}, {}",
                         r.step,
                         r.granted,
                         r.most,
-                        r.unit,
-                        bytes(r.granted * r.unit)
+                        bytes(r.bytes(r.granted))
                     );
                 }
             }
