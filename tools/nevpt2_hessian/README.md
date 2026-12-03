@@ -14,7 +14,7 @@ here writes its fixture under the checkout it runs in: regenerate one in a
   `casscf_reference`, `nevpt2_reference`, `nevpt2_gradient_reference` and
   `qd_nevpt2_reference` (PC by the C++ step's cut).
 - `stencil.py` is its arithmetic, standard library only:
-  `test/pytest/test_nevpt2_hessian.py` checks it, and the QD driver's pure
+  `tests/pytest/test_nevpt2_hessian.py` checks it, and the QD driver's pure
   helpers, on the push gate. The checks that recomputed every fixture from its
   recorded gradients went with the fixtures (`cpp-final:test/pytest/`).
 

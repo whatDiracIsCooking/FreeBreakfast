@@ -20,31 +20,31 @@
   "build": null,
   "cases": [
     {
-      "name": "test/pytest/test_a.py::test_ok[x-1]",
+      "name": "tests/pytest/test_a.py::test_ok[x-1]",
       "binary": "pytest",
       "status": "pass",
       "seconds": 0.11
     },
     {
-      "name": "test/pytest/test_a.py::TestGroup::test_in_class",
+      "name": "tests/pytest/test_a.py::TestGroup::test_in_class",
       "binary": "pytest",
       "status": "pass",
       "seconds": 0.002
     },
     {
-      "name": "test/pytest/test_a.py::test_skipped",
+      "name": "tests/pytest/test_a.py::test_skipped",
       "binary": "pytest",
       "status": "skip",
       "seconds": 0.0
     },
     {
-      "name": "test/pytest/sub/test_b.py::test_broken",
+      "name": "tests/pytest/sub/test_b.py::test_broken",
       "binary": "pytest",
       "status": "fail",
       "seconds": 1.5
     },
     {
-      "name": "test/pytest/sub/test_b.py::test_errors",
+      "name": "tests/pytest/sub/test_b.py::test_errors",
       "binary": "pytest",
       "status": "fail",
       "seconds": 0.0

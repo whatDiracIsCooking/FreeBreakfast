@@ -126,7 +126,10 @@ def test_cargo_lint_takes_nothing() -> None:
 @pytest.mark.parametrize(
     ("files", "expected"),
     [
-        (["test/pytest/test_x.py"], (True, False)),
+        # One test root, two halves: the Python tests fire the Python half,
+        # the geometries the crates share the cargo half.
+        (["tests/pytest/test_x.py"], (True, False)),
+        (["tests/data/h2o.xyz"], (False, True)),
         # The C++ tree fires nothing: the gates no longer test it.
         (["src/core/a.cppm", "src/x/k.cu", "cmake/x.cmake"], (False, False)),
         (["devtools/test.py", "src/a.cpp"], (True, False)),

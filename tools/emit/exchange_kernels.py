@@ -9,7 +9,7 @@ so a build never runs Python. Run this after bumping that submodule:
 
 A bare run writes what the workspace carries from this tool and nothing else: the
 record bound, under integrals/kernels/mmd/kernels/record_bound/, byte
-for byte the committed copy (test/pytest/test_emit_defaults.py).
+for byte the committed copy (tests/pytest/test_emit_defaults.py).
 `--out-root DIR` writes the whole tree under DIR instead, each file at its
 path relative to the C++ tree's cpp-final:src/integrals/, the K
 kernels under eri/integral_direct/exchange/kernels/: the workspace carries none of

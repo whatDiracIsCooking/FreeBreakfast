@@ -18,7 +18,7 @@
 # header names those). The paths are the workspace's that rustdoc or the
 # design pages read (devtools/test.py's WORKSPACE_PATHS, less the CMake
 # project, the shared device headers, the examples, the tests' data and the
-# Markdown at the root); test/pytest/test_test_py.py holds every member's
+# Markdown at the root); tests/pytest/test_test_py.py holds every member's
 # directory among them.
 name: docs
 

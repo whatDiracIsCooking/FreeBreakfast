@@ -20,7 +20,7 @@ independent reference for `fb_stamps::accd`'s tests, in
 
 ## Tests
 
-`test/pytest/test_atomic_cd.py` checks the committed `*-acCD-6-6` sets
+`tests/pytest/test_atomic_cd.py` checks the committed `*-acCD-6-6` sets
 against PySCF: each covers its orbital set and stops at i, with carbon's
 function count `data/aux_basis/README.md`'s; each l's functions are
 Coulomb-orthogonal (PySCF's `int2c2e`, 2e-8); the contraction problem is one
@@ -28,7 +28,7 @@ block per (l, m), the same for every m; and cc-pVDZ-acCD-6-6 fits CO and CH4
 within 1e-4 Eh. It skips without the `tools` group (and so on the push gate):
 
 ```sh
-uv run --group tools pytest -rs test/pytest/test_atomic_cd.py
+uv run --group tools pytest -rs tests/pytest/test_atomic_cd.py
 ```
 
 ## How good is it

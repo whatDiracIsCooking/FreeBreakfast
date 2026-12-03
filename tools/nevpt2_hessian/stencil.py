@@ -1,7 +1,7 @@
 """The host-side arithmetic of nevpt2_hessian.py: the stencils, the step
 ladder and its judgement, the symmetry and bilinearity checks.
 
-Standard library only, so test/pytest/test_nevpt2_hessian.py checks it on the
+Standard library only, so tests/pytest/test_nevpt2_hessian.py checks it on the
 push gate. Matrices
 are lists of rows; H[i][j] = dg_i / dR_j, column j the derivative of the
 gradient along coordinate (or direction) j.

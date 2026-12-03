@@ -211,7 +211,7 @@ emit/ci_bench_integrals.py
 ```
 
 Re-run the `emit/*_kernels.py` that write the workspace's trees by default after
-bumping `deps/FelizJueves`; `test/pytest/test_emit_defaults.py` holds each bare
+bumping `deps/FelizJueves`; `tests/pytest/test_emit_defaults.py` holds each bare
 run to the committed copy. `extract_integral_golden.py`,
 `emit/record_bound_golden.py` and `emit/nonsymmetric_jk_golden.py` (both read
 the exchange goldens' shells) regenerate C++ fixtures, in a `cpp-final`
@@ -251,7 +251,7 @@ uv run --group tools tools/emit/nevpt2_gradient_reference.py
 uv run --group tools tools/emit/nevpt2_golden.py <demo clone>
 uv run --group tools tools/emit/record_bound_golden.py
 uv run --group tools tools/emit/nonsymmetric_jk_golden.py
-uv run --group tools pytest -rs test/pytest/test_atomic_cd.py
+uv run --group tools pytest -rs tests/pytest/test_atomic_cd.py
 ```
 
 An acCD set is written by `tools/stamps`' Rust bin, over a compiled-in

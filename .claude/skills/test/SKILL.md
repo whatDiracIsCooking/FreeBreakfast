@@ -20,7 +20,7 @@ lives in the GPU image.
 
 ## Two suites, and neither covers the other
 
-| | the workspace (cargo) | `test/pytest/` |
+| | the workspace (cargo) | `tests/pytest/` |
 |---|---|---|
 | Runner | `cargo test` via `devtools/test.py` (the cargo half) | `pytest` |
 | Tests | each crate's cases; device cases `#[ignore = "tier 4: needs a GPU"]` | the Python-side suite: tooling, references, the live BSE download test |
