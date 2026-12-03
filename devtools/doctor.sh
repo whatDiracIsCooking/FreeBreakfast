@@ -860,6 +860,32 @@ elif [ "$capi_built" -eq 2 ]; then
   note "both backends built: cargo needs FB_RUST_BUILD_DIR to pick one"
 fi
 
+# The weekly run's and the coverage run's tools (docker/README.md "Rust"):
+# cargo-llvm-cov and cargo-mutants on the stable toolchain, Miri on the pinned
+# nightly toolchain. The image carries all three and names the nightly in
+# FB_RUST_NIGHTLY; elsewhere the pin is read from Dockerfile.base. Missing on a
+# bare host is the expected state, as for the optional tools above.
+if cargo_bin=$(find_tool cargo); then
+  for entry in "llvm-cov:the coverage run" "mutants:the mutants round"; do
+    sub=${entry%%:*}
+    if ver=$("$cargo_bin" "$sub" --version 2>/dev/null | head -1) && [ -n "$ver" ]; then
+      ok "cargo $sub: $ver"
+    else
+      warn "cargo $sub not found -- lost: ${entry#*:}"
+    fi
+  done
+  nightly=${FB_RUST_NIGHTLY:-$(sed -n 's/^ARG RUST_NIGHTLY=//p' "$TOP/docker/Dockerfile.base" 2>/dev/null)}
+  if [ -z "$nightly" ]; then
+    warn "no pinned nightly toolchain named (FB_RUST_NIGHTLY, or ARG RUST_NIGHTLY in docker/Dockerfile.base)"
+  elif ver=$("$cargo_bin" "+$nightly" miri --version 2>/dev/null | head -1) && [ -n "$ver" ]; then
+    ok "miri on the pinned nightly toolchain $nightly: $ver"
+  else
+    warn "miri on the pinned nightly toolchain $nightly not found -- lost: the weekly Miri and ASan legs"
+  fi
+else
+  note "cargo not found: cargo llvm-cov, cargo mutants and miri not checked"
+fi
+
 # --- docker hygiene (report-only) -----------------------------------------
 # Worktree containers/volumes/images leak when a worktree is removed with plain
 # `git worktree remove` (bypassing worktree.sh rm), or via an agent's worktrees

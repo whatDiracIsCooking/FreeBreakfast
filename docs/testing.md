@@ -156,8 +156,9 @@ Tier 3 is also where the expensive tools pay: fuzzing, mutation testing and
 Miri all run thousands of times per case, and only a case that never touches a
 card can afford that. The more of the layer stays device-free, the more
 of it those tools can reach: `fb_core::pack`, `fb_core_gpu::flow` and a dry
-budget need no card. Miri has not been run on them yet: it needs a
-nightly toolchain the image does not carry.
+budget need no card. Miri has not been run on them yet. It needs the
+pinned nightly toolchain, which the image carries beside the stable one
+(`docker/README.md`, "Rust").
 
 ## Levels: how much of the DAG a test covers
 
@@ -1142,7 +1143,8 @@ neither on a schedule. Here they are to be weekly; no weekly run exists yet
   sees only shared-memory races and is far slower, so it and `initcheck` and
   `synccheck` run on demand over a named case. HIP has no counterpart; the
   cross-backend compile check stays its cover, as today.
-- **ASan on Rust is not yet stable.** `-Zsanitizer=address` is nightly only;
+- **ASan on Rust is not yet stable.** `-Zsanitizer=address` is nightly only,
+  so the weekly leg builds on the image's pinned nightly toolchain;
   a Tier 2 target that lets a stable compiler use it has merged, and the
   [stabilization](https://github.com/rust-lang/rust/pull/123617) is open.
   Its reach also shrinks by design: the C++ launch wrappers never allocate
