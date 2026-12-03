@@ -170,8 +170,8 @@ neither, and the devcontainer's `--device=` lines then make `docker run` fail.
   never fuses a multiply and an add on its own, so the arithmetic is the
   same; glibc's libm on aarch64 is not guaranteed to round `exp` and `sqrt`
   identically, and does not: the atomic SCF lands up to 1.7e-12 from the
-  x86-built stamps. So off x86-64 `fb-sad`'s `baked_matches_computed_for_hco`
-  and `fb-tools-sad`'s stamp checks hold each element to 1e-9, the atomic
+  x86-built stamps. So off x86-64 `fb-stamps`' `baked_matches_computed_for_hco`
+  and `fb-tools-stamps`' stamp checks hold each element to 1e-9, the atomic
   SCF's stopping tolerance, rather than to the bit
   (`data/sad/README.md`). Grace's 72 cores and large memory take a much higher `BUILD_JOBS`
   than the H100 VMs.

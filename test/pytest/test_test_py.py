@@ -146,8 +146,8 @@ def test_cargo_lint_takes_nothing() -> None:
         (["device_headers/a.h", ".cargo/config.toml"], (False, True)),
         (["README.md", "Cargo.toml"], (False, True)),
         (["docs/md2html.py"], (False, True)),
-        (["tools/sad/src/main.rs", "data/sad/STO-3G/1.npy"], (False, True)),
-        # tools/ beside tools/sad is the Python tools'.
+        (["tools/stamps/src/main.rs", "data/sad/STO-3G/1.npy"], (False, True)),
+        # tools/ beside tools/stamps is the Python tools'.
         (["tools/emit/coulomb_kernels.py"], (True, False)),
         # fb-device-check runs the bindings generator.
         (["devtools/rust-bindings.py"], (True, True)),
@@ -181,7 +181,7 @@ def test_every_member_directory_fires_the_cargo_half() -> None:
     # The rule is read from the real manifest, so a new member is covered
     # without being named; tools/ itself stays the Python tools'.
     dirs = gates.workspace_dirs(gates.REPO_ROOT / "Cargo.toml")
-    assert "steps/" in dirs and "tools/sad/" in dirs and "tools/" not in dirs
+    assert "steps/" in dirs and "tools/stamps/" in dirs and "tools/" not in dirs
     assert all(gates.CARGO_FILES.match(d + "x") for d in dirs)
 
 
@@ -1223,8 +1223,10 @@ def test_a_night_with_every_tier4_case_run_says_none_skipped(
 
 def test_cargo_package_reads_every_package_id_spelling() -> None:
     assert gates.cargo_package("path+file:///ws/core/host#fb-core@0.1.0") == ("fb-core")
-    assert gates.cargo_package("path+file:///ws/fb-sad#0.1.0") == "fb-sad"
-    assert gates.cargo_package("fb-sad 0.1.0 (path+file:///ws/sad)") == "fb-sad"
+    assert gates.cargo_package("path+file:///ws/fb-stamps#0.1.0") == "fb-stamps"
+    assert (
+        gates.cargo_package("fb-stamps 0.1.0 (path+file:///ws/stamps)") == "fb-stamps"
+    )
 
 
 def test_nightly_dry_run_lists_a_cargo_half_without_the_fast_switch(

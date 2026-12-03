@@ -824,7 +824,7 @@ the list below names every case that calls it and nothing else, each
 item's case its first name after the crate, which `fb-doc-check`'s
 `doc_lists.rs` holds both ways:
 
-- `fb-sad`'s `baked_matches_computed_through_argon` (`tests/baked_stamps.rs`),
+- `fb-stamps`' `baked_matches_computed_through_argon` (`tests/baked_stamps.rs`),
   every element through argon of every set `fb_io::sad` compiles in
   against the atomic SCF;
   `baked_matches_computed_for_hco` is its fast representative.

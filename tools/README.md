@@ -13,7 +13,7 @@ checkout (the root README's "Building the C++ tree"). The ones the
 workspace reads (`sad_reference.py` among them) write into it, and say so. The C++
 generators that sat here (`sad`, `mmd_records`, `qd_nevpt2_gradient`,
 `qd_nevpt2_hessian`) are at `cpp-final:tools/`; `data/sad/`'s generator is now
-`tools/sad`.
+`tools/stamps`.
 
 ```
 basis/bse_download.py
@@ -72,9 +72,9 @@ emit/record_bound_golden.py
                   exchange goldens' bases. Needs numpy (FelizJueves's
                   reference Boys).
 emit/sad_reference.py
-                  Write sad/tests/data/atomic_scf.json: PySCF's
+                  Write stamps/tests/data/atomic_scf.json: PySCF's
                   spherically averaged atomic RHF densities, the reference
-                  fb-sad's guess is tested against. Needs PySCF.
+                  fb-stamps' guess is tested against. Needs PySCF.
 emit/scf_reference.py
                   Write cpp-final:test/gtest/data/scf/rhf.json and rohf.json: PySCF's
                   closed-shell RHF and open-shell ROHF energies and orbital
@@ -125,6 +125,10 @@ emit/fci_reference.py
                   1-RDMs, and state averages (CI vectors with their weighted
                   make_rdm12 1- and 2-RDMs), the reference cpp-final:src/ci is tested
                   against. Needs PySCF.
+emit/accd_reference.py
+                  Write stamps/tests/data/accd_selection.json: atomic_cd's
+                  uncontracted acCD pivots for C/cc-pVTZ and Fe/cc-pVDZ, the
+                  reference fb_stamps::accd is tested against. Needs PySCF.
 emit/active_integrals_reference.py
                   Write cpp-final:test/gtest/data/active_space/active_space.json:
                   PySCF CASCI's E_core and the sign-invariant elements of

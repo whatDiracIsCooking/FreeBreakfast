@@ -23,7 +23,7 @@ density from there instead of running its atomic SCF.
 
 Every element of every `data/basis` set is here, but one row: 379 files,
 about 3.8 MB. The exception is aug-cc-pVTZ's Sc–Zn, at 119 Cartesian AOs
-each, past the 96 the atomic SCF holds its n⁴ tensor for (`fb-sad`, `sad`).
+each, past the 96 the atomic SCF holds its n⁴ tensor for (`fb-stamps`, `stamps`).
 The generator skips them because the runtime refuses them the same way, so a
 molecule with one of them fails its Guess step in aug-cc-pVTZ, stamp or no
 stamp.
@@ -48,8 +48,8 @@ no file here is computed too.
 ## Regenerating
 
 After a change to a `data/basis/` set, regenerate that set; after a change to
-the atomic SCF in `fb-sad` (`sad`), regenerate them all. The generator is
-`tools/sad` (`fb-tools-sad`, the `free-breakfast-sad-stamps` binary). It
+the atomic SCF in `fb-stamps` (`stamps`), regenerate them all. The generator is
+`tools/stamps` (`fb-tools-stamps`, the `free-breakfast-sad-stamps` binary). It
 resolves each set through the sets `fb_io::basis` compiles in, and `fb_io::sad`
 picks the new files up at the next `cargo build` with no other step:
 
@@ -59,7 +59,7 @@ cargo run --release --manifest-path Cargo.toml --bin free-breakfast-sad-stamps -
 ```
 
 Its STO-3G output is compared with `STO-3G/` here, byte for byte, by its own
-test (`tools/sad/tests/stamps.rs`). The C++ tree's generator
+test (`tools/stamps/tests/stamps.rs`). The C++ tree's generator
 (`cpp-final:tools/sad/main.cpp`) wrote the same files, and these stamps are
 both trees' output.
 
@@ -84,13 +84,13 @@ six sets added after that, run on their own, were dominated by aug-cc-pVTZ's
 Ga–Kr at about three minutes each.
 
 The files are binary, so `git diff` shows only that they changed. The review
-is `fb-sad`'s `baked_matches_computed_for_hco` (`sad/tests/baked_stamps.rs`):
+is `fb-stamps`' `baked_matches_computed_for_hco` (`stamps/tests/baked_stamps.rs`):
 it recomputes H, C and O of every set, and `baked_matches_computed_through_argon` every element through
 argon, both **bitwise** on x86-64, where the stamps are baked, and on this
 toolchain they match. A build with different floating-point flags would
 converge to the same density only to within roundoff, and those tests would
 say so. On any other architecture libm's `exp` and `sqrt` need not round
-the same, so there both tests, and `fb-tools-sad`'s check of the
+the same, so there both tests, and `fb-tools-stamps`' check of the
 generator's STO-3G output, hold each element to 1e-9 instead, the atomic
 SCF's own stopping tolerance: on aarch64 (a GH200) every element through
 argon of every set is within 1.7e-12. A stale stamp moves far more than

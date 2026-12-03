@@ -1,6 +1,6 @@
 [package]
-name = "fb-sad"
-description = "sad: the SAD initial guess, each atom's spherically averaged atomic SCF density on its block"
+name = "fb-stamps"
+description = "stamps: every per-element thing derived from an orbital basis, the SAD guess's atomic densities and the acCD aux shells"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

@@ -365,7 +365,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "fb-sad"
+name = "fb-stamps"
 version = "0.1.0"
 dependencies = [
  "contracts",
@@ -390,7 +390,7 @@ dependencies = [
  "fb-io",
  "fb-localization-sys",
  "fb-recipes-sys",
- "fb-sad",
+ "fb-stamps",
  "log",
  "serde",
  "serde_json",
@@ -398,13 +398,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "fb-tools-sad"
+name = "fb-tools-stamps"
 version = "0.1.0"
 dependencies = [
  "fb-basis",
  "fb-core",
  "fb-io",
- "fb-sad",
+ "fb-stamps",
  "serde_json",
 ]
 

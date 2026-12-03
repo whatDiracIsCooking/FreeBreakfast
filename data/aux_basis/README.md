@@ -11,8 +11,8 @@ so a fitting set this build does not carry needs no rebuild.
 
 **They are kept apart from `data/basis/` on purpose.** They go into a table of
 their own, which only `resolve_aux_basis` looks in. Every set in `data/basis/`
-is one the SAD guess carries baked densities for (`tools/sad`, `data/sad/`,
-checked by `fb-sad`'s `baked_matches_computed_for_hco`), and a SAD density in a fitting basis
+is one the SAD guess carries baked densities for (`tools/stamps`, `data/sad/`,
+checked by `fb-stamps`' `baked_matches_computed_for_hco`), and a SAD density in a fitting basis
 means nothing. `is_builtin_basis` and `resolve_basis` never see these names.
 
 ## What is here

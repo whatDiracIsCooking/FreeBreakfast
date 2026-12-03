@@ -1,5 +1,5 @@
 //! The factor against the density it factors: `2 L Lᵀ` is
-//! `fb_sad::sad_density` to rounding, each stamp's rank is its atom's count
+//! `fb_stamps::sad_density` to rounding, each stamp's rank is its atom's count
 //! of occupied orbitals with a clear gap below it, and L's width is the
 //! atoms' ranks summed.
 
@@ -35,7 +35,7 @@ fn check(xyz: &str, basis_name: &str) {
         .primitive_normalized()
         .place(&molecule)
         .expect("the basis covers the molecule");
-    let baked = Some(fb_io::sad::builtin_sad_density as fb_sad::SadStampLookup);
+    let baked = Some(fb_io::sad::builtin_sad_density as fb_stamps::SadStampLookup);
     let factor = sad_factor(&basis, molecule.atoms(), baked).expect("the factor");
     let n = factor.n_ao;
 
@@ -55,7 +55,7 @@ fn check(xyz: &str, basis_name: &str) {
     assert_eq!(factor.rank, rank, "{xyz}: L's width");
     assert_eq!(factor.columns.len(), n * rank);
 
-    let want = fb_sad::sad_density(&basis, molecule.atoms(), baked).expect("the density");
+    let want = fb_stamps::sad_density(&basis, molecule.atoms(), baked).expect("the density");
     let got = density_of(&factor.columns, n, rank);
     let worst = got
         .iter()

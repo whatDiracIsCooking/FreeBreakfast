@@ -217,15 +217,18 @@ by decision. Check the harmonic types before adding a set; `data/basis/README.md
 has the detail and the regeneration commands.
 
 **So are the SAD stamps.** `data/sad/<basis>/<Z>.npy` is every element's atomic
-density in every carried set, written by `tools/sad`
+density in every carried set, written by `tools/stamps`
 (`free-breakfast-sad-stamps`) and compiled in by `fb_io::sad` the same way.
 Each 3d element's SCF takes minutes in cc-pVDZ/TZ. The guess takes a stamp
 only for a basis resolved by name from the compiled-in table; a path-read
 basis computes every element, even if its document claims a carried name.
 **Changing `data/basis/` or the atomic SCF means regenerating `data/sad/`**;
-`fb-sad`'s `baked_matches_computed_for_hco` (bitwise on x86-64, 1e-9
+`fb-stamps`' `baked_matches_computed_for_hco` (bitwise on x86-64, 1e-9
 elsewhere) fails until you do. The
-commands are in `data/sad/README.md`.
+commands are in `data/sad/README.md`. `fb-stamps` is every per-element
+thing derived from an orbital basis: the atomic SCF behind these stamps,
+and the acCD aux shells (`fb_stamps::accd`, the Rust port of
+`tools/atomic_cd`'s selection).
 
 ## The two languages, and what verifies which
 

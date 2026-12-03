@@ -1,7 +1,11 @@
-//! `cpp-final:src/sad` (module `free_breakfast.sad`): the
-//! Superposition-of-Atomic-Densities initial guess, each atom's spherically
-//! averaged atomic SCF density on its block of the molecular density matrix,
-//! in the spherical AO layout. Host code that links nothing.
+//! Every per-element thing derived from an orbital basis: the
+//! Superposition-of-Atomic-Densities initial guess here, and in [`accd`] an
+//! element's acCD auxiliary shells.
+//!
+//! The SAD guess is `cpp-final:src/sad` (module `free_breakfast.sad`): each
+//! atom's spherically averaged atomic SCF density on its block of the
+//! molecular density matrix, in the spherical AO layout. Host code that links
+//! nothing.
 //!
 //! **The model.** One restricted Hartree–Fock per atom, with fractional
 //! occupations, over the atom's own shells. Its Z electrons (the neutral
@@ -95,6 +99,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod accd;
 mod atomic_scf;
 mod aufbau;
 

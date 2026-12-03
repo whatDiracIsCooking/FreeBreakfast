@@ -14,7 +14,7 @@ contracts.workspace = true
 fb-basis.workspace = true
 fb-io.workspace = true
 # The guess's SAD density and its compiled-in stamps.
-fb-sad.workspace = true
+fb-stamps.workspace = true
 # The ledger, the buffers a step's Output owns, its lease (budget); a
 # step's copies and each GPU's guarded calls (device); steps, slots, Views
 # and the two-mode DAG, and the executor it runs on (flow).

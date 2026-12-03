@@ -83,7 +83,7 @@ Knizia's paper and names PySCF as the carrier. `data/basis/README.md` has the
 regeneration command and the reasoning.
 
 `data/sad/MINAO/*.npy` is computed **over** this basis by this project's own
-generator (`tools/sad`, `free-breakfast-sad-stamps`); those stamps are
+generator (`tools/stamps`, `free-breakfast-sad-stamps`); those stamps are
 free-breakfast's output, not PySCF content.
 
 ### 2. `data/aux_basis/*-JKFIT.json` (data)
