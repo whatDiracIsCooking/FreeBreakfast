@@ -1475,10 +1475,47 @@ even where every reduce is ordered. That promise is a test here:
 
 The best fuzz target in the tree is the packing (`fb_core::pack`). It is
 pure, CPU-only, and its invariant is short to state: two steps' scratch
-regions share bytes only if the DAG orders them. Its tests draw random
-DAGs and check every overlapping pair against reachability, a
-[`proptest`](https://crates.io/crates/proptest)-shaped property: a few
-hundred cases per PR, and many more weekly once a weekly run exists.
+regions share bytes only if the DAG orders them. Beside it are the
+budget's ledger and an `Output` buffer's tenant records, whose promises
+are contracts too ("Postconditions and invariants", above). Each is
+driven by a [`proptest`](https://crates.io/crates/proptest) property that
+draws random shapes and sequences of calls and asserts little itself:
+the contracts on the path are the oracle.
+
+| Property | Draws | Its oracle |
+|---|---|---|
+| `core/host/tests/pack_properties.rs::a_packing_keeps_unordered_regions_apart` | DAGs of up to 40 steps, up to one region each, empty, a few bytes or up to a TiB | `pack`'s postconditions: unordered regions apart, each inside the peak, the peak between the bound and the sum |
+| `core/host/tests/pack_properties.rs::the_bound_is_an_antichain_weighing_the_bound` | the same, denser in edges | `lower_bound`'s postcondition: its set an antichain weighing the bound |
+| `core/gpu/tests/budget_properties.rs::a_plan_keeps_its_counters_and_its_caps` | a dry ledger over one to three gpus and their caps, each of up to eight steps making up to six `mem_budget` calls of every kind, then the final node over a random DAG | each charge's and the final node's postconditions (every counter its rows' sum and what the node added, an accepted plan within every cap), the remainder claim's invariant, the packer's postconditions |
+| `core/gpu/tests/budget_properties.rs::a_buffers_tenants_stay_inside_it` | a host-backed device or pinned buffer, a layout of up to a dozen spans over it, some empty, and up to 40 carves, drops and reaches of the whole | the tenant records' invariant: every record a run of the allocation's bytes |
+
+Each fails under a hand mutation of the code its contract holds (the
+packer's filter of unordered regions negated, the bound's search
+skipping its order check, the remainder granted 8 MiB past what the cap
+leaves, an empty carve recorded), shown in the PR that added them. Each
+file is `#![cfg(debug_assertions)]`, since with the contracts off it
+checks nothing, and the ledger's needs no device, though its crate's
+tests run in tier 4 because the crate links.
+
+**Seeds are fixed and printed.** The runner, `core/host/tests/common/property.rs`'s
+`check`, included by path in both files, runs each property from seed
+2306 over 1024 cases, each property under half a second in a debug build
+on this box, well inside the 1.5 s bar ("Slow cases"). proptest's own
+`PROPTEST_RNG_SEED` and `PROPTEST_CASES` override them. It prints the
+seed, the count and the command running the property alone before the
+first case, and a failure panics with them and the shrunk input:
+
+```text
+a_packing_keeps_unordered_regions_apart failed from seed 2306 over 1024 cases: Test failed: Post-condition of pack violated: ...
+reproduce alone: PROPTEST_RNG_SEED=2306 PROPTEST_CASES=1024 cargo test --locked -p fb-core --test pack_properties -- a_packing_keeps_unordered_regions_apart --exact
+```
+
+No regression file is written: the seed and the count reproduce a
+failure, and the same seed draws the same cases in every run
+(`the_seed_draws_the_same_cases_every_time`). The weekly runs the
+properties at `PROPTEST_CASES=100000`, about 30 s a property here, and may
+set a seed of its own, which the failure then names. Follow-up: wire the
+weekly's large case count in `devtools/test.py`.
 
 [`cargo-fuzz`](https://rust-fuzz.github.io/book/) (libFuzzer, nightly only)
 fits the parsers: the TOML config, the basis JSON, the status `TryFrom`, and

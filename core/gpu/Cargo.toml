@@ -45,3 +45,8 @@ rustflow.workspace = true
 # collectives between the run's GPUs (`ccl`);
 # budget: the raw allocations, wwr_malloc, wwr_host_alloc and their frees.
 wwr-sys = { workspace = true, features = ["blas", "solver", "ccl"] }
+
+[dev-dependencies]
+# tests/budget_properties.rs: random plans and tenancies, the contracts the
+# oracle (docs/testing.md, "Fuzzing").
+proptest.workspace = true

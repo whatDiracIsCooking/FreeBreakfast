@@ -276,6 +276,7 @@ dependencies = [
  "fb-recipes-sys",
  "libc",
  "log",
+ "proptest",
  "rustflow",
  "wwr-sys",
 ]
