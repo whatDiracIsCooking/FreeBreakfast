@@ -5,7 +5,9 @@
 //! apart from every step unordered with it, the config's refusals (an
 //! unknown key, an impossible multiplicity and a value of an optional
 //! table out of range naming the file and the
-//! line), `[resources] fp64_emulation_bits` off when absent and 0 refused, a relative basis path read against the config's directory, an
+//! line), `[resources] fp64_emulation_bits` off when absent and 0 refused, a relative basis path read against the config's directory,
+//! `[eri] aux_basis = "acCD"` generated from a path-read cc-pVDZ, never
+//! read as a path, and the committed cc-pVDZ-acCD-6-6 shell for shell, an
 //! open shell set up and its SCF's budget exact, a closed-shell
 //! ion's budget the neutral's, a localization's budget exact in the
 //! occupied block, the allocation record failing a step that allocates on the plain heap in its
@@ -290,6 +292,86 @@ fn a_relative_basis_path_is_read_against_the_configs_directory() {
     assert_eq!(carried.0, 7, "water in sto-3g");
     let paths = dims("paths.toml", "sets/orbital.json", "sets/fitting.json");
     assert_eq!(paths, carried);
+}
+
+/// `[eri] aux_basis = "acCD"` beside cc-pVDZ read by relative path is the
+/// set setup generates, never a file: a garbage file named `acCD` beside
+/// the config is not read, and the aux basis setup places is the committed
+/// cc-pVDZ-acCD-6-6's, shell for shell, unnamed. The bar, one run: each
+/// exponent and each coefficient within 1e-12 relative of the committed
+/// one's largest in its shell. The generator wrote the committed set from
+/// the same document's shells by the same serial arithmetic, so on the
+/// machine that wrote it the two are the same bytes; elsewhere they differ
+/// by the rounding of the libm's `ln`, `exp` and `sqrt` through H's and O's
+/// small, well-conditioned metrics (`fb_stamps::accd`'s
+/// `every_committed_set_is_the_generator_at_its_defaults` holds every
+/// element of the seven carried sets, its own bars).
+#[test]
+fn accd_is_generated_from_a_path_read_basis_and_never_read_as_a_path() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data");
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("accd");
+    std::fs::create_dir_all(dir.join("sets")).unwrap();
+    std::fs::copy(common::geometry("h2o.xyz"), dir.join("h2o.xyz")).unwrap();
+    std::fs::copy(
+        root.join("basis/cc-pVDZ.json"),
+        dir.join("sets/orbital.json"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("acCD"), "not a basis").unwrap();
+    let path = dir.join("accd.toml");
+    std::fs::write(
+        &path,
+        "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"sets/orbital.json\"\n\
+         [eri]\naux_basis = \"acCD\"\n",
+    )
+    .unwrap();
+    let config = fb_steps::Config::read(&path).unwrap();
+    assert_eq!(
+        config.eri.as_ref().unwrap().aux_basis,
+        "acCD",
+        "passed on, not joined"
+    );
+    let bus = MainBus::setup(config, Backing::Dry).expect("acCD is generated");
+    let aux = bus.shared().aux.as_ref().unwrap();
+    assert_eq!(aux.name(), "", "a generated set is unnamed");
+    let committed = fb_io::basis::resolve_aux_basis("cc-pvdz-acCD-6-6")
+        .unwrap()
+        .primitive_normalized()
+        .place(&bus.shared().molecule)
+        .unwrap();
+    assert_eq!(aux.nshells(), committed.nshells(), "shell count");
+    let mut worst: f64 = 0.0;
+    for (k, (mine, theirs)) in aux.shells().iter().zip(committed.shells()).enumerate() {
+        assert_eq!(
+            mine.angular_momentum(),
+            theirs.angular_momentum(),
+            "shell {k}: l"
+        );
+        assert_eq!(mine.center(), theirs.center(), "shell {k}: centre");
+        assert_eq!(
+            mine.nprimitives(),
+            theirs.nprimitives(),
+            "shell {k}: primitives"
+        );
+        let largest = theirs
+            .primitives()
+            .iter()
+            .fold(0.0_f64, |m, p| m.max(p.coefficient.abs()));
+        for (p, q) in mine.primitives().iter().zip(theirs.primitives()) {
+            let exponent = (p.exponent - q.exponent).abs() / q.exponent;
+            let coefficient = (p.coefficient - q.coefficient).abs() / largest;
+            worst = worst.max(exponent).max(coefficient);
+            assert!(
+                exponent <= 1e-12 && coefficient <= 1e-12,
+                "shell {k}: ({:e}, {:e}) against ({:e}, {:e})",
+                p.exponent,
+                p.coefficient,
+                q.exponent,
+                q.coefficient
+            );
+        }
+    }
+    println!("water, acCD against cc-pVDZ-acCD-6-6: largest relative difference {worst:.1e}");
 }
 
 /// The SCF's scratch, dry, as its layout places it: the closed shell's

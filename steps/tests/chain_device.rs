@@ -1,5 +1,6 @@
 //! The DF-RHF chain on a card (tier 4): every step of `fb-steps` through
-//! [`fb_steps::run`], cc-pVDZ over cc-pVDZ-JKFIT.
+//! [`fb_steps::run`], cc-pVDZ over cc-pVDZ-JKFIT, and over the acCD set
+//! setup generates (`[eri] aux_basis = "acCD"`).
 //!
 //! The energies are the ones `experimental/rust/v0.0.2/README.md` recorded
 //! (the prototype is removed; `git show b0935805:<path>` has it), each within 1.2e-12 of PySCF's DF-RHF over the same documents,
@@ -158,6 +159,39 @@ fn the_water_dications_energy_matches_pyscfs() {
         (e - PYSCF).abs()
     );
     assert!((e - PYSCF).abs() < ENERGY_BAR, "{e} against {PYSCF}");
+}
+
+/// `[eri] aux_basis = "acCD"` over cc-pVDZ read from a path, the aux set
+/// generated in setup, gives water the energy of compiled-in cc-pVDZ over
+/// the committed cc-pVDZ-acCD-6-6 within 1e-10 Eh, `[scf]
+/// energy_tolerance`: the two runs fit over the same aux shells
+/// (`steps_host.rs`'
+/// `accd_is_generated_from_a_path_read_basis_and_never_read_as_a_path`)
+/// and the same orbital ones, and differ only in the guess, the path-read
+/// set's SAD computed where the named one's is baked (the two within the
+/// stamps' 1e-9), so both loops converge to one stationary point, each a
+/// few 1e-11 from it (the module's bar), not along different batches.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_generated_aux_basis_gives_the_committed_sets_energy() {
+    let orbital =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/basis/cc-pVDZ.json");
+    let water = |basis: &str, aux: &str| {
+        let mut config = common::config("h2o.xyz", basis, Some(aux));
+        config.scf.get_or_insert_with(Default::default);
+        energy(&converged(config))
+    };
+    let (generated, n_generated) = water(&orbital.display().to_string(), "acCD");
+    let (committed, n_committed) = water("cc-pvdz", "cc-pvdz-acCD-6-6");
+    println!(
+        "water, acCD: E = {generated:.12} in {n_generated} iterations, cc-pVDZ-acCD-6-6 \
+         {committed:.12} in {n_committed}, |dE| = {:.1e}",
+        (generated - committed).abs()
+    );
+    assert!(
+        (generated - committed).abs() < 1e-10,
+        "{generated} against {committed}"
+    );
 }
 
 /// Benzene and ethylene, whose DIIS subspace goes singular and restarts.

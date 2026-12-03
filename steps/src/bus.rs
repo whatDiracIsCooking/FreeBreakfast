@@ -9,19 +9,22 @@
 //! ([`fb_integrals::df_eri::for_each_pair`]). Each `mem_budget` is then a
 //! function of the dimensions, the step's options and the caps.
 
+use std::collections::BTreeMap;
 use std::num::NonZeroU8;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use fb_basis::BasisSet;
-use fb_basis::molecule::Molecule;
+use fb_basis::molecule::atom::Element;
+use fb_basis::molecule::{Molecule, nuclear_charge};
+use fb_basis::{BasisSet, BasisStamp, ShellStamp};
 use fb_core::error_handling::{Error, Result};
 use fb_core::log::LogLevel;
 use fb_core_gpu::budget::{Backing, Budget, Caps, Ledger};
 use fb_core_gpu::flow::{Bus, Locks, Slot};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_integrals_host::pool::HostPool;
+use fb_stamps::accd::{CONTRACTION_THRESHOLD, PRIMITIVE_CANDIDATE_THRESHOLD, contracted_shells};
 use serde::Deserialize;
 
 use crate::steps::core_hamiltonian::CoreHamiltonianOutput;
@@ -724,13 +727,60 @@ impl GuessTable {
     }
 }
 
+/// `[eri] aux_basis`'s one value that is neither a name nor a path: the
+/// aux basis generated from the orbital one ([`EriTable::aux_basis`]).
+const ACCD: &str = "acCD";
+
+/// The acCD aux basis of `molecule`'s elements from their `orbital` shells
+/// ([`EriTable::aux_basis`]): each element through
+/// [`fb_stamps::accd::contracted_shells`] at its defaults, its size logged
+/// at `info`. Unnamed, as a path-read set is, since no compiled-in document
+/// stands behind it. An element `orbital` lacks is left out, for `place` to
+/// refuse.
+fn accd(orbital: &BasisStamp, molecule: &Molecule) -> BasisStamp {
+    let elements: BTreeMap<i32, Element> = molecule
+        .atoms()
+        .iter()
+        .map(|atom| (nuclear_charge(atom), atom.element))
+        .collect();
+    let element_shells = elements
+        .into_iter()
+        .filter_map(|(z, element)| {
+            let aux = contracted_shells(
+                z,
+                orbital.shells_for(z)?,
+                PRIMITIVE_CANDIDATE_THRESHOLD,
+                CONTRACTION_THRESHOLD,
+                None,
+                None,
+            );
+            let functions: u32 = aux.iter().map(ShellStamp::function_count_sphe).sum();
+            log::info!(
+                "[eri] aux_basis = \"{ACCD}\": {}, {} shells, {functions} functions",
+                element.symbol(),
+                aux.len()
+            );
+            Some((z, aux))
+        })
+        .collect();
+    BasisStamp::new(element_shells, "")
+}
+
 /// `[eri]`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EriTable {
-    /// The aux basis: a compiled-in name
-    /// ([`fb_io::basis::is_builtin_aux_basis`]), passed on unchanged, or else
-    /// a BSE JSON path, relative to the config's directory.
+    /// The aux basis: `"acCD"`, that spelling alone, generated from the
+    /// orbital basis in hand, compiled in or read from a path, for each
+    /// element of the molecule; else a compiled-in name
+    /// ([`fb_io::basis::is_builtin_aux_basis`]), passed on unchanged; else a
+    /// BSE JSON path, relative to the config's directory. `"acCD"` is
+    /// [`fb_stamps::accd::contracted_shells`] at its defaults, the generator
+    /// of the compiled-in `*-acCD-6-6` sets, so a carried orbital set's is
+    /// that set, shell for shell; each element's shells and functions are
+    /// logged at `info`, and its l capped at
+    /// [`fb_stamps::accd::MAX_L`], each element the cap binds on logged too.
+    /// A file named `acCD` is reached as `./acCD`.
     pub aux_basis: String,
     /// Each GPU's ERI buffer and resident rows of B, bytes: the step limit
     /// the pair and aux batch widths are chosen within, and what it leaves
@@ -1379,8 +1429,9 @@ impl Config {
         {
             *path = dir.join(&*path);
         }
-        // A compiled-in name is passed on; anything else is a path, joined
-        // to the config's directory as `xyz` is.
+        // A compiled-in name, and `[eri] aux_basis = "acCD"`, are passed
+        // on; anything else is a path, joined to the config's directory as
+        // `xyz` is.
         let join = |spec: &mut String| {
             if Path::new(spec.as_str()).is_relative() {
                 *spec = dir.join(spec.as_str()).to_string_lossy().into_owned();
@@ -1392,7 +1443,7 @@ impl Config {
         if let Some(eri) = config
             .eri
             .as_mut()
-            .filter(|e| !fb_io::basis::is_builtin_aux_basis(&e.aux_basis))
+            .filter(|e| e.aux_basis != ACCD && !fb_io::basis::is_builtin_aux_basis(&e.aux_basis))
         {
             join(&mut eri.aux_basis);
         }
@@ -1627,15 +1678,17 @@ impl MainBus {
         let spin = &config.molecule;
         let molecule = fb_io::xyz::read_xyz(&spin.xyz, spin.charge, spin.multiplicity)?;
         let occupations = spin.occupations(molecule.electron_count())?;
-        let basis = fb_io::basis::resolve_basis(&config.basis.name)?
-            .primitive_normalized()
-            .place(&molecule)?;
+        let orbital = fb_io::basis::resolve_basis(&config.basis.name)?;
+        let basis = orbital.primitive_normalized().place(&molecule)?;
         let aux = match &config.eri {
-            Some(eri) => Some(
-                fb_io::basis::resolve_aux_basis(&eri.aux_basis)?
-                    .primitive_normalized()
-                    .place(&molecule)?,
-            ),
+            Some(eri) => {
+                let stamp = if eri.aux_basis == ACCD {
+                    accd(&orbital, &molecule)
+                } else {
+                    fb_io::basis::resolve_aux_basis(&eri.aux_basis)?
+                };
+                Some(stamp.primitive_normalized().place(&molecule)?)
+            }
             None => None,
         };
         let dims = Dims::count(&basis, aux.as_ref(), occupations);

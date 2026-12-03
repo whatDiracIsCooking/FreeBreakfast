@@ -133,7 +133,11 @@ stays in its module's crate.
   A relative path a key names (`[molecule] xyz`, and a
   `[basis] name` or `[eri] aux_basis` that is not a compiled-in set's
   name) is read against the config file's directory, never the working
-  directory; a compiled-in name is passed on unchanged. The top-level
+  directory; a compiled-in name is passed on unchanged, and so is
+  `[eri] aux_basis = "acCD"`, which is no file: setup generates that aux
+  basis from the orbital one, element by element, through `fb-stamps`'
+  acCD generator at its defaults, the one that wrote the compiled-in
+  `*-acCD-6-6` sets. The top-level
   `input` and `output` are read the same way: `output`, default
   `fbf_output`, is the directory the run writes into, refused at setup if
   it exists or is `input`, and made only once setup and budget mode have
