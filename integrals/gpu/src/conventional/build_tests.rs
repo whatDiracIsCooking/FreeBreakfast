@@ -17,7 +17,8 @@
 //! Each plan is also budgeted dry on the card (`Backing::Cards`), whose
 //! table must be the run's, text for text, and the run's host heap and
 //! given-back bytes are the slab's packed rows past or less the resident
-//! ones. The screened slabs are within the bound the build reports of the
+//! ones. With the key unset, each GPU's resident rows are every row its
+//! remainder holds. The screened slabs are within the bound the build reports of the
 //! unscreened ones. A limit a byte under the least is refused, naming the key, its
 //! value and the least (tier 3: a dry budget, no device).
 //!
@@ -427,6 +428,8 @@ struct Found {
     table: String,
     heap: u64,
     given: u64,
+    /// Each GPU's device total and the remainder granted in it.
+    device: Vec<(u64, u64)>,
     dry_table: String,
 }
 
@@ -438,7 +441,13 @@ struct Plan<'a> {
     mem_per_gpu: Option<u64>,
     threshold: f64,
     with_x: bool,
+    /// Each GPU's written device cap: [`ROOMY`] where `None`.
+    caps: Option<&'a [u64]>,
 }
+
+/// The device cap a plan writes unless it says another: room for every
+/// row.
+const ROOMY: u64 = 8 << 30;
 
 /// The plan's bus at `backing`.
 fn bus(p: Plan<'_>, backing: Backing) -> Arc<Run> {
@@ -446,7 +455,10 @@ fn bus(p: Plan<'_>, backing: Backing) -> Arc<Run> {
     let basis = water();
     let dims = EriDims::count(&basis, None);
     // Written caps, so the dry table and the run's read the same.
-    let written = vec![Some(8 << 30); devices.len()];
+    let written: Vec<Option<u64>> = match p.caps {
+        Some(caps) => caps.iter().map(|&c| Some(c)).collect(),
+        None => vec![Some(ROOMY); devices.len()],
+    };
     let caps = Caps::read(devices, &written, Some(64 << 30), backing).unwrap();
     Arc::new(Run {
         ledger: Ledger::new(caps, backing, devices.to_vec(), false),
@@ -518,6 +530,9 @@ fn run_on(p: Plan<'_>) -> Found {
         table,
         heap: ledger.heap_total(),
         given: ledger.given_back("eri"),
+        device: (0..devices.len())
+            .map(|g| (ledger.device_total(g), ledger.remainder(g)))
+            .collect(),
         dry_table: dry,
     }
 }
@@ -604,6 +619,7 @@ fn water_g_and_x_are_pyscfs_on_one_gpu_and_two_streamed_and_resident() {
                     mem_per_gpu: Some(limit),
                     threshold: 0.0,
                     with_x,
+                    caps: None,
                 });
                 println!(
                     "{what}: batches {:?}, resident rows {:?}, heap {} B, given back {} B",
@@ -651,6 +667,120 @@ fn water_g_and_x_are_pyscfs_on_one_gpu_and_two_streamed_and_resident() {
     }
 }
 
+/// With `[eri] mem_per_gpu` unset, on one GPU and two logical GPUs of
+/// one card, `G` alone and `G` with `X`: each GPU's resident rows are
+/// every row its remainder holds. The batch widths are 2 GiB's, so each
+/// GPU's run of water is one batch, a unit of its claim of `8 · slabs ·
+/// (end − start) · end` bytes. Under a roomy cap every row is resident;
+/// under a cap that leaves a GPU its batch's bytes exactly it holds it,
+/// and a byte fewer, none, the rows streamed. Each plan's slabs are
+/// PySCF's within the path bar, its dry table is the run's, text for
+/// text, and its heap and the bytes given back are the packed rows the
+/// grant left on the host or took off it.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn with_no_key_the_resident_rows_are_every_row_the_remainder_holds() {
+    let basis = water();
+    let dims = EriDims::count(&basis, None);
+    let n_pp = pidx(dims.n_ao, 0);
+    let len = pidx(n_pp, 0) as u64;
+    let want = [reference(Slab::G), reference(Slab::X)];
+    for devices in [&[0][..], &[0, 0][..]] {
+        let n_gpus = devices.len();
+        for with_x in [false, true] {
+            let n_slabs = if with_x { 2 } else { 1 };
+            let plan = |caps| Plan {
+                devices,
+                mem_per_gpu: None,
+                threshold: 0.0,
+                with_x,
+                caps,
+            };
+            let roomy = run_on(plan(None));
+            assert!(
+                roomy.batches.iter().all(|&b| b == 1),
+                "one batch a GPU at 2 GiB's widths, {:?}",
+                roomy.batches
+            );
+            // Each GPU's run, from its rows all resident, its unit's bytes,
+            // and what its device holds beside the remainder.
+            let mut start = 0;
+            let units: Vec<(usize, u64, u64)> = (roomy.resident.iter().zip(&roomy.device))
+                .map(|(&rows, &(total, granted))| {
+                    let end = start + rows;
+                    let unit = (8 * n_slabs * rows * end) as u64;
+                    let r = (start, unit, total - granted);
+                    start = end;
+                    r
+                })
+                .collect();
+            assert_eq!(start, n_pp, "under a roomy cap every row is resident");
+            // GPU 0 is left its batch exactly; the last, a byte less.
+            let tight: Vec<u64> = (units.iter().enumerate())
+                .map(|(g, &(_, unit, base))| {
+                    if g + 1 == n_gpus {
+                        base + unit - 1
+                    } else {
+                        base + unit
+                    }
+                })
+                .collect();
+            for (caps, found) in [
+                (None, roomy),
+                (Some(&tight[..]), run_on(plan(Some(&tight)))),
+            ] {
+                let what = format!(
+                    "water on {n_gpus} GPU(s), {n_slabs} slab(s), no mem_per_gpu, caps {caps:?}"
+                );
+                println!(
+                    "{what}: resident rows {:?}, device (total, granted) {:?}, heap {} B, given \
+                     back {} B",
+                    found.resident, found.device, found.heap, found.given
+                );
+                for (g, (&(_, unit, base), &(_, granted))) in
+                    units.iter().zip(&found.device).enumerate()
+                {
+                    let fits = caps.is_none_or(|c: &[u64]| c[g] - base >= unit);
+                    let rows = if g + 1 < n_gpus {
+                        units[g + 1].0 - units[g].0
+                    } else {
+                        n_pp - units[g].0
+                    };
+                    assert_eq!(
+                        (found.resident[g], granted),
+                        if fits { (rows, unit) } else { (0, 0) },
+                        "{what}: GPU {g}'s resident rows and grant"
+                    );
+                }
+                assert_eq!(found.slabs.len(), n_slabs, "{what}: the slabs held");
+                for (slab, got, _) in &found.slabs {
+                    check(&format!("{what}, {slab:?}"), got, &want[*slab as usize]);
+                }
+                assert_eq!(
+                    found.table, found.dry_table,
+                    "{what}: the dry table is the run's"
+                );
+                // The resident rows' packed elements, each GPU's from its
+                // run's start.
+                let resident: u64 = (units.iter().zip(&found.resident))
+                    .map(|(&(s, _, _), &r)| (pidx(s + r, 0) - pidx(s, 0)) as u64)
+                    .sum();
+                let (heap, given) = if n_gpus == 1 {
+                    (len - resident, 0)
+                } else {
+                    (len, resident)
+                };
+                assert_eq!(found.heap, 8 * heap * n_slabs as u64, "{what}: the heap");
+                assert_eq!(
+                    found.given,
+                    8 * given * n_slabs as u64,
+                    "{what}: given back"
+                );
+            }
+        }
+    }
+}
+
 /// With the screen on, at the default `[eri] schwarz_threshold` of 1e-12
 /// and at 1e-2 and 1e-1, `G` and `X` on one GPU and two are the
 /// unscreened slabs within what the build reports dropped. Water in
@@ -682,6 +812,7 @@ fn the_screened_slabs_are_within_the_reported_bound_of_the_unscreened() {
             mem_per_gpu: Some(least),
             threshold,
             with_x: true,
+            caps: None,
         };
         let exact = run_on(plan(0.0));
         for threshold in [1e-12, 1e-2, 1e-1] {

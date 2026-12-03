@@ -99,7 +99,8 @@ impl Budget<'_> {
     /// `len` elements of host heap whose first rows a device holds, so the
     /// host never does: `rows` rows of `row` elements, and one more for
     /// each unit the final node grants the step's remainder claims
-    /// ([`Budget::remainder`]), each unit a row. Only the rest is charged,
+    /// ([`Budget::remainder`]), each unit a row, or those its granted
+    /// units are home to ([`Budget::remainder_steps`]). Only the rest is charged,
     /// and only by the final node, which knows the grants: the step's heap
     /// cell and the host's total are those bytes alone, held against the
     /// host cap with the rest. The final node then makes the slab whole,
@@ -224,6 +225,61 @@ impl Budget<'_> {
     )]
     #[debug_requires(lt!(gpu, self.gpus()), "the gpu is in the run")]
     pub fn remainder(&self, gpu: usize, unit: usize, most: usize) {
+        self.claim(gpu, (unit as u64, most as u64), Vec::new());
+    }
+
+    /// Claim `gpu`'s remainder as [`Budget::remainder`] does, in units of
+    /// unequal size taken in order: `units[i]` is unit `i`'s bytes and
+    /// what it is home to on the step's heap, and the final node grants
+    /// the most leading units whose bytes together the cap still holds.
+    /// What a unit is home to is counted as the step's heap declarations
+    /// count it: rows past a slab's placed rows ([`Budget::heap_past`]),
+    /// where a [`Budget::remainder`] unit is one row, and bytes its `run`
+    /// gives back ([`Budget::give_back`]), where a [`Budget::remainder`]
+    /// unit is its own bytes. So a step whose rows are of unequal length
+    /// and whose device holds them in another layout than the heap's
+    /// states each unit's device bytes and its heap rows or bytes apart.
+    /// [`Ledger::remainder`] is the granted units' bytes, and the step's
+    /// first `run` takes them as one buffer ([`Lease::remainder`]).
+    ///
+    /// ```
+    /// use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger};
+    ///
+    /// let cap = |bytes| Cap { written: Some(bytes), used: bytes, reading: None };
+    /// // The workspace's 128 MiB and 7 MiB beside it.
+    /// let caps = Caps { device: vec![cap(135 << 20)], host: cap(1 << 30) };
+    /// let ledger = Ledger::new(caps, Backing::Dry, vec![0], false);
+    /// let a = ledger.budget("a");
+    /// // A slab of 100 elements whose rows are 10, 20 and 30 elements on
+    /// // the heap and 2, 4 and 8 MiB on the device.
+    /// a.remainder_steps(0, &[(2 << 20, 10), (4 << 20, 20), (8 << 20, 30)]);
+    /// assert!(a.heap_past::<f64>(100, (1, 0)).is_empty());
+    /// ledger.finish(&["a"], &[vec![]]).unwrap();
+    /// // The first two fit: 6 MiB on the device, 30 elements placed.
+    /// assert_eq!(ledger.remainder(0), 6 << 20);
+    /// assert_eq!(ledger.heap_total(), 8 * 70);
+    /// ```
+    ///
+    /// [`Lease::remainder`]: crate::budget::Lease::remainder
+    ///
+    /// # Panics
+    /// After the final node, or if `gpu`'s remainder is already claimed.
+    #[requires(
+        le!(
+            (units.iter()).try_fold(0usize, |s, u| s.checked_add(u.0)).unwrap_or(usize::MAX),
+            isize::MAX as usize
+        ),
+        "the units' bytes fit an allocation"
+    )]
+    #[debug_requires(lt!(gpu, self.gpus()), "the gpu is in the run")]
+    pub fn remainder_steps(&self, gpu: usize, units: &[(usize, usize)]) {
+        let steps: Vec<(u64, u64)> = (units.iter()).map(|&(b, h)| (b as u64, h as u64)).collect();
+        self.claim(gpu, (0, steps.len() as u64), steps);
+    }
+
+    /// Record the step's claim on `gpu`'s remainder: equal units of
+    /// `unit` bytes, at most `most`, or the unequal `steps`.
+    fn claim(&self, gpu: usize, (unit, most): (u64, u64), steps: Vec<(u64, u64)>) {
         self.ledger.assert_open(self.step);
         let mut claims = locked(&self.ledger.remainders);
         if let Some(first) = claims.iter().find(|r| r.gpu == gpu) {
@@ -235,8 +291,9 @@ impl Budget<'_> {
         claims.push(Remainder {
             step: self.step,
             gpu,
-            unit: unit as u64,
-            most: most as u64,
+            unit,
+            most,
+            steps,
             granted: 0,
             buf: None,
         });

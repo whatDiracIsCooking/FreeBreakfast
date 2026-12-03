@@ -55,11 +55,70 @@ struct Remainder {
     /// The bytes of one unit, and the most units the step can use.
     unit: u64,
     most: u64,
+    /// A claim in unequal units ([`Budget::remainder_steps`]): each
+    /// unit's bytes and what it is home to, in order; empty for one in
+    /// equal units of `unit` bytes.
+    steps: Vec<(u64, u64)>,
     /// The units granted: none before the final node.
     granted: u64,
     /// Their memory, on an accepted plan that is not dry, until the step's
     /// lease takes it.
     buf: Option<RawBuf>,
+}
+
+impl Remainder {
+    /// The device bytes of its first `n` units.
+    fn bytes(&self, n: u64) -> u64 {
+        if self.steps.is_empty() {
+            n * self.unit
+        } else {
+            self.steps[..n as usize].iter().map(|s| s.0).sum()
+        }
+    }
+
+    /// The rows of a slab past its placed rows its first `n` units are
+    /// home to ([`Budget::heap_past`]): a row an equal unit.
+    fn rows(&self, n: u64) -> u64 {
+        if self.steps.is_empty() {
+            n
+        } else {
+            self.steps[..n as usize].iter().map(|s| s.1).sum()
+        }
+    }
+
+    /// The heap bytes given back its first `n` units are home to
+    /// ([`Budget::give_back`]): an equal unit's own bytes.
+    fn home(&self, n: u64) -> u64 {
+        if self.steps.is_empty() {
+            self.bytes(n)
+        } else {
+            self.rows(n)
+        }
+    }
+
+    /// The whole units `left` bytes hold, at most its most: the leading
+    /// ones in order where they are unequal.
+    fn fits(&self, left: u64) -> u64 {
+        if self.steps.is_empty() {
+            return (left / self.unit).min(self.most);
+        }
+        let mut sum = 0u64;
+        (self.steps.iter())
+            .take_while(|s| {
+                sum = sum.saturating_add(s.0);
+                sum <= left
+            })
+            .count() as u64
+    }
+
+    /// Whether every unit's bytes are whole elements of `size` bytes.
+    fn whole_in(&self, size: u64) -> bool {
+        if self.steps.is_empty() {
+            self.unit.is_multiple_of(size)
+        } else {
+            self.steps.iter().all(|s| s.0.is_multiple_of(size))
+        }
+    }
 }
 
 /// Heap bytes a step declared its `run` gives back, and how many of them
@@ -352,7 +411,7 @@ impl Ledger {
         locked(&self.remainders)
             .iter()
             .find(|r| r.gpu == gpu)
-            .map_or(0, |r| r.granted * r.unit)
+            .map_or(0, |r| r.bytes(r.granted))
     }
 
     /// `step`'s remainder on `gpu`, moved out for its `Output` to own:
@@ -364,10 +423,14 @@ impl Ledger {
         let mut claims = locked(&self.remainders);
         let claim = claims.iter_mut().find(|r| r.step == step && r.gpu == gpu)?;
         assert!(
-            claim.unit % size_of::<T>() as u64 == 0,
+            claim.whole_in(size_of::<T>() as u64),
             "step '{step}' takes its remainder on gpu {gpu}, units of {} bytes, as elements of \
              {} bytes",
-            claim.unit,
+            if claim.steps.is_empty() {
+                format!("{}", claim.unit)
+            } else {
+                format!("{:?}", claim.steps.iter().map(|s| s.0).collect::<Vec<_>>())
+            },
             size_of::<T>()
         );
         let raw = claim.buf.take()?;
@@ -546,8 +609,8 @@ impl Ledger {
             // take the gpu over it.
             if let Some(claim) = locked(&self.remainders).iter_mut().find(|r| r.gpu == gpu) {
                 let left = self.caps.device[gpu].used.saturating_sub(total);
-                claim.granted = (left / claim.unit).min(claim.most);
-                self.device[gpu].fetch_add(claim.granted * claim.unit, Ordering::AcqRel);
+                claim.granted = claim.fits(left);
+                self.device[gpu].fetch_add(claim.bytes(claim.granted), Ordering::AcqRel);
             }
         }
         // A slab whose first rows a device holds is charged the rest, by
@@ -559,7 +622,7 @@ impl Ledger {
                 .iter_mut()
                 .map(|p| {
                     let units: u64 = (claims.iter().filter(|r| r.step == p.step))
-                        .map(|r| r.granted)
+                        .map(|r| r.rows(r.granted))
                         .sum();
                     let rows = (p.rows as u64).saturating_add(units);
                     let placed = (p.row as u64).saturating_mul(rows).min(p.len as u64);
@@ -586,7 +649,7 @@ impl Ledger {
                 let step = gives[i].step;
                 let mut home = if claims.iter().any(|r| r.step == step) {
                     (claims.iter().filter(|r| r.step == step))
-                        .map(|r| r.granted * r.unit)
+                        .map(|r| r.home(r.granted))
                         .sum()
                 } else {
                     u64::MAX
@@ -621,7 +684,7 @@ impl Ledger {
             for claim in locked(&self.remainders).iter_mut() {
                 // Fits: `Budget::remainder` held `most` units to an
                 // allocation's bytes.
-                let granted = (claim.granted * claim.unit) as usize;
+                let granted = claim.bytes(claim.granted) as usize;
                 if granted > 0 {
                     claim.buf = Some(self.take(self.mem(claim.gpu, Kind::Device), granted));
                 }

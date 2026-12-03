@@ -51,7 +51,8 @@ size the final node decides is touched there, still before any run
 final node.** `Budget::heap_past` declares a slab of `len` elements
 whose first rows are at home on a device: `rows` rows of `row` elements
 known at the call, and one more for each unit the final node grants the
-step's remainder claims, each unit a row. It charges nothing at the
+step's remainder claims, each unit a row (an unequal unit, the rows it
+states). It charges nothing at the
 call and hands back an empty slab to stand in. The final node, with the
 remainders granted, charges the step's heap cell the elements past those
 rows, before it holds the host total against the host cap, so the cell,
@@ -400,7 +401,12 @@ holds, at most the claim's, and adds them to the counter, which so never
 passes the cap. One step claims a gpu's remainder; a second claim panics,
 naming both. The memory is allocated with the slabs and moved out by the
 claimant's first `run` (`Lease::remainder`), as a GPU's handles take
-their workspace; `Ledger::remainder` is the grant.
+their workspace; `Ledger::remainder` is the grant. A claim whose units
+are of unequal size (`Budget::remainder_steps`, the conventional ERI's
+row batches, each its rectangles' bytes) is granted its leading units in
+order, as many as the cap holds, and states for each what it is home to
+on the step's heap: rows past a slab's placed rows, or bytes given back,
+where an equal unit is one row and its own bytes.
 
 - **It is exact at plan time.** The grant is a function of the cap used
   and the other charges, so it is the same under any budget order, and a
