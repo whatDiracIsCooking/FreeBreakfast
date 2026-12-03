@@ -126,6 +126,37 @@ const DIFFERENCE_BAR: f64 = 1e-5;
 const FREQUENCY_BAR: f64 = 1e-3;
 /// The bar on each rigid motion's mass-weighted eigenvalue, of the bend's.
 const RIGID_BAR: f64 = 1e-6;
+/// The bar on each element of the dipole derivative against PySCF's, e.
+const DIPOLE_BAR: f64 = 1e-8;
+/// The bar on each IR intensity against PySCF's, km/mol.
+const INTENSITY_BAR: f64 = 1e-2;
+
+/// The case `name` of `data/dipole_derivative.json`.
+fn dipole_case(name: &str) -> Value {
+    let json: Value = serde_json::from_str(
+        &std::fs::read_to_string(common::data("dipole_derivative.json")).unwrap(),
+    )
+    .unwrap();
+    json["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == name)
+        .unwrap_or_else(|| panic!("{name} is in the dipole reference"))
+        .clone()
+}
+
+/// The floats of a JSON array, its rows' flattened.
+fn flattened(v: &Value) -> Vec<f64> {
+    v.as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|x| match x.as_array() {
+            Some(row) => row.iter().map(|e| e.as_f64().unwrap()).collect(),
+            None => Vec::from([x.as_f64().unwrap()]),
+        })
+        .collect()
+}
 
 /// The case `name` of `data/hessian.json`.
 fn case(name: &str) -> Value {
@@ -155,6 +186,8 @@ struct Found {
     asymmetry: f64,
     sum_rule: f64,
     frequencies: Vec<f64>,
+    dipole_derivative: Vec<f64>,
+    intensities: Vec<f64>,
     de: f64,
 }
 
@@ -201,6 +234,8 @@ fn hessian_on(
         asymmetry: out.asymmetry(),
         sum_rule: out.sum_rule(),
         frequencies: out.frequencies().to_vec(),
+        dipole_derivative: out.dipole_derivative().to_vec(),
+        intensities: out.intensities().to_vec(),
         de,
     };
     (found, atoms)
@@ -258,7 +293,17 @@ fn check(name: &str, fused: bool) {
         found.sum_rule,
         found.frequencies.len()
     );
+    // The dipole derivative, where the dipole reference has the case.
+    let dipole = (name != "h2o_tz").then(|| {
+        let want = flattened(&dipole_case(name)["dipole_derivative"]);
+        assert_eq!(found.dipole_derivative.len(), want.len(), "3 n_atom × 3");
+        max_abs_difference(&found.dipole_derivative, &want)
+    });
+    if let Some(worst) = dipole {
+        report += &format!(", ∂μ/∂x {worst:.1e} off PySCF's");
+    }
     println!("{report}");
+    assert!(dipole.is_none_or(|w| w <= DIPOLE_BAR), "{report}");
     assert!(worst_all <= TERM_BAR, "{report}");
     assert!(found.asymmetry <= ASYMMETRY_BAR * largest, "{report}");
     assert!(found.sum_rule <= SUM_RULE_BAR, "{report}");
@@ -486,6 +531,19 @@ fn waters_frequencies_at_its_minimum_match_pyscfs() {
         max_abs_difference(&found.total, &floats(&reference["hessian"]))
     );
     assert_eq!(found.frequencies.len(), want.len(), "{report}");
+    let dipole = dipole_case("h2o_minimum");
+    let dipole_worst = max_abs_difference(
+        &found.dipole_derivative,
+        &flattened(&dipole["dipole_derivative"]),
+    );
+    let intensities = flattened(&dipole["intensities"]);
+    let intensity_worst = max_abs_difference(&found.intensities, &intensities);
+    report += &format!(
+        "; ∂μ/∂x {dipole_worst:.1e} off PySCF's; intensities {:?} km/mol, {intensity_worst:.1e} off \
+         PySCF's",
+        found.intensities
+    );
+    assert_eq!(found.intensities.len(), intensities.len(), "{report}");
 
     // The rigid motions, orthonormal in mass-weighted coordinates: the
     // translations √m e_k, then the rotations √m (e_k × r) about the centre
@@ -555,6 +613,8 @@ fn waters_frequencies_at_its_minimum_match_pyscfs() {
     println!("{report}");
     assert!(worst <= FREQUENCY_BAR, "{report}");
     assert!(largest <= RIGID_BAR * bend, "{report}");
+    assert!(dipole_worst <= DIPOLE_BAR, "{report}");
+    assert!(intensity_worst <= INTENSITY_BAR, "{report}");
 }
 
 /// The default screen against none on the stretched water dimer of

@@ -124,7 +124,7 @@ Names are fixed by the step, which is why a load needs no path.
 | `gradient` | `gradient.json`, `gradient.npy` | yes | C | `gradient.npy` is `n_atom × 3`. A load reads `residual` from `gradient.json`; `sum_over_atoms`, `max_abs`, `rms` and `terms` are a report's. A load beside `[gradient] terms` is refused |
 | `one_electron_hessian` | `kinetic_hessian.npy`, `potential_hessian.npy`, `overlap_hessian.npy`, `nuclear_repulsion_hessian.npy` | no | C | The four terms, each `3 n_atom × 3 n_atom` in C order, element `(x, y)` at `x 3 n_atom + y` as the `Output` holds it |
 | `df_hessian` | `three_center_hessian.npy`, `coulomb_cross_hessian.npy`, `exchange_cross_hessian.npy` | no | C | The explicit pass's three-center term and the two cross terms, each `3 n_atom × 3 n_atom` in C order. Under `[hessian] terms` the three-center term is Coulomb's alone, exchange's apart, so a write beside the key is refused at setup (a later load would read it as the fused one), and a load beside it too |
-| `hessian` | `hessian.json`, `hessian.npy` | yes | Fortran (symmetric, so its rows' order too) | `hessian.npy` is `3 n_atom × 3 n_atom`. A load reads `asymmetry`, `sum_rule` and `gradient_max_abs` from `hessian.json`; `cphf`, `frequencies` and `terms` are a report's: a loaded step takes the CPHF's record from `hessian_response`, which still runs, and runs the harmonic analysis again on the total it read. A load beside `[hessian] terms` is refused |
+| `hessian` | `hessian.json`, `hessian.npy` | yes | Fortran (symmetric, so its rows' order too) | `hessian.npy` is `3 n_atom × 3 n_atom`. A load reads `asymmetry`, `sum_rule` and `gradient_max_abs` from `hessian.json`; `cphf`, `frequencies`, `intensities`, `dipole_derivative` and `terms` are a report's: a loaded step takes the CPHF's record and U from `hessian_response`, which still runs, forms the dipole derivative and runs the harmonic analysis again on the total it read. A load beside `[hessian] terms` is refused |
 | `hessian_response` | `hessian_response.json`, `response_hessian.npy`, `orbital_response.npy`, `cphf_residuals.npy`, `cphf_right_hand_side.npy`, `overlap_derivative_mo.npy`, `fock_derivative_mo.npy`, `overlap_density_two_electron_mo.npy` | no | C | Each in C order with the coordinate `x = 3 A + k` slowest, as the `Output` holds it: the response part, `3 n_atom × 3 n_atom`; the CPHF's solutions U and its right-hand side B, each `3 n_atom × n_occ × n_vir`; each column's residual, `3 n_atom`; the MO stacks `C_pᵀ X C_o` of S^x, F^(x) and G(D_S^x), each `3 n_atom × n_occ × n_ao`. `hessian_response.json` holds `sweeps` and `passes`, which a load reads and the Hessian reports. The batch width and the J/K weights are rebuilt. No option changes what the files hold beyond a stale config's load, so nothing is refused beside one |
 
 - **Each `.npy` is in the order its `Output` holds it**, the table's
@@ -135,7 +135,7 @@ Names are fixed by the step, which is why a load needs no path.
   as `numpy.load` gets the array either way.
 - **A load reads from the JSON only the fields its `Output` holds**;
   doubles are written in shortest round-trip form, so they come back
-  exact. Report-only fields (`terms`, `cphf`, `frequencies`) stay in the
+  exact. Report-only fields (`terms`, `cphf`, `frequencies`, `intensities`, `dipole_derivative`) stay in the
   JSON and are never read back.
 - **Open shells keep the closed shell's shapes.** The open shell is ROHF:
   one C, one ε. `n_alpha` and `n_beta` in `scf.json` give the column

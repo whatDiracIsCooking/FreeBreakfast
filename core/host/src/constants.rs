@@ -43,6 +43,17 @@ pub const ELECTRON_MASSES_PER_DALTON: f64 = 1822.888486209;
 /// angular frequency in atomic units times this is its wavenumber.
 pub const WAVENUMBERS_PER_HARTREE: f64 = 219474.6313632;
 
+/// An IR intensity in km/mol per squared dipole derivative along a normal
+/// coordinate, (e/√Da)²: `N_A e² / (12 ε₀ c² m_u)` over 1000 m/km, about
+/// 974.88, from CODATA 2018's Avogadro constant 6.02214076e23 mol⁻¹, vacuum
+/// permittivity 8.8541878128e-12 F/m, speed of light 299792458 m/s,
+/// elementary charge 1.602176634e-19 C and dalton 1.66053906660e-27 kg. The
+/// harmonic analysis's intensities are this times `|∂μ/∂Q|²`
+/// (`docs/hessian.md`, "Intensities").
+pub const KM_PER_MOL_PER_E2_DALTON: f64 = 6.02214076e23 * 1.602176634e-19 * 1.602176634e-19
+    / (12.0 * 8.8541878128e-12 * 299792458.0 * 299792458.0 * 1.66053906660e-27)
+    / 1000.0;
+
 /// The most abundant isotope's mass in daltons, indexed by Z from 1 to 118;
 /// `ISOTOPE_MASSES[0]` is 0, a ghost's. The harmonic analysis mass-weights
 /// with it (`docs/hessian.md`, "Frequencies").

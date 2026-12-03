@@ -23,6 +23,9 @@
 //!   `3 n_atom × 3 n_atom` Hessian.
 //! - [`one_electron_derivative`]: the first derivatives of S, T and V as
 //!   spherical matrices for a run of atoms, the CPHF's right-hand sides'.
+//! - [`mu_dipole`], [`mu_dipole_gradient`]: the dipole integrals about a
+//!   fixed origin as spherical matrices, and their nuclear derivative
+//!   contracted with a caller's matrix, the IR intensities'.
 //!
 //! Each integral is a loop over shell pairs, one rayon task per center
 //! writing a disjoint run of rows of a packed lower
@@ -64,6 +67,8 @@ pub mod df_metric_gradient;
 pub mod df_metric_hessian;
 mod gradients;
 mod hermite;
+pub mod mu_dipole;
+pub mod mu_dipole_gradient;
 pub mod one_electron_derivative;
 pub mod pool;
 pub mod s_overlap;
