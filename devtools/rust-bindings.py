@@ -6,7 +6,9 @@
     devtools/rust-bindings.py --root D  # the same over the tree at D, not this one
 
 A kernel library's one C header is <module>/kernels/fb_<module>.h, and
-its bindings are <module>/sys/src/bindings.rs, committed
+its bindings are <module>/sys/src/bindings.rs, committed, or
+<module>/gpu/src/bindings.rs for a module with no sys/, whose one crate
+holds its bindings and its safe layer together (fb-diis)
 (docs/gpu_layer.md, "Build"). The tier-3 test in device_check runs
 this with --check, so a header changed without its bindings fails there.
 
@@ -442,7 +444,10 @@ def modules() -> list[tuple[Path, Path]]:
         name = kernels.parent.name
         header = kernels / f"fb_{name}.h"
         if header.is_file():
-            found.append((header, kernels.parent / "sys" / "src" / "bindings.rs"))
+            crate = kernels.parent / "sys"
+            if not crate.is_dir():
+                crate = kernels.parent / "gpu"
+            found.append((header, crate / "src" / "bindings.rs"))
     return found
 
 

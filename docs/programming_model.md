@@ -853,7 +853,7 @@ graph is the selection graph"), and the rest of the merged crate still
 forbids it. The list is in two tiers:
 
 - **Core:** `fb-core::log`, `fb-core-gpu::device`, `fb-core-gpu::budget`.
-- **Bindings:** `fb-integrals-sys`, `fb-localization-sys`, `fb-recipes-sys`.
+- **Bindings:** `fb-diis`, `fb-integrals-sys`, `fb-localization-sys`, `fb-recipes-sys`.
 
 The core modules hold the wrappers: `fb_core_gpu::device` over the `wwr-sys`
 runtime, BLAS, dense-solver and collectives bindings, with the `unsafe impl Send` of the

@@ -8,7 +8,6 @@
 #include "blas_env/blas_env.h"
 #include "cast/cast.h"
 #include "cholesky/cholesky.h"
-#include "diis/diis_solve.h"
 #include "orthogonalize/inverse_sqrt.h"
 #include "symmetrize/symmetrize.h"
 #include "trsm/trsm.h"
@@ -24,7 +23,7 @@ extern "C" {
 /// The version of this header's ABI. Bump it with any change to a
 /// declaration here or in a header this one includes, so that fb-recipes-sys
 /// refuses a library built from another version of them.
-#define FB_RECIPES_ABI_VERSION ((uint32_t)12)
+#define FB_RECIPES_ABI_VERSION ((uint32_t)13)
 
 /// FB_RECIPES_ABI_VERSION as this library was compiled. A plain host
 /// function: it calls no runtime and needs no device.

@@ -61,7 +61,8 @@ fn backticked(text: &str) -> Vec<&str> {
 
 /// Each kernel library: its module (`recipes`), and the functions and
 /// constants its committed bindings declare, read from
-/// `<module>/sys/src/bindings.rs`.
+/// `<module>/sys/src/bindings.rs`, or `<module>/gpu/src/bindings.rs` for a
+/// module whose one crate is `gpu/` (`fb-diis`).
 struct Library {
     module: String,
     functions: Vec<String>,
@@ -69,7 +70,7 @@ struct Library {
 }
 
 /// The kernel libraries, one per member directory holding a
-/// `sys/src/bindings.rs` beside a `kernels/`.
+/// `sys/src/bindings.rs` or a `gpu/src/bindings.rs` beside a `kernels/`.
 fn libraries(root: &Path) -> Vec<Library> {
     let mut out = Vec::new();
     let mut dirs: Vec<_> = std::fs::read_dir(root)
@@ -78,8 +79,14 @@ fn libraries(root: &Path) -> Vec<Library> {
         .collect();
     dirs.sort();
     for dir in dirs {
-        let bindings = dir.join("sys/src/bindings.rs");
-        if !dir.join("kernels").is_dir() || !bindings.is_file() {
+        let Some(bindings) = ["sys", "gpu"]
+            .map(|c| dir.join(c).join("src/bindings.rs"))
+            .into_iter()
+            .find(|b| b.is_file())
+        else {
+            continue;
+        };
+        if !dir.join("kernels").is_dir() {
             continue;
         }
         let module = dir.file_name().unwrap().to_string_lossy().into_owned();
@@ -120,7 +127,7 @@ fn check_libraries(libs: &[Library], port: &str, build: &str) -> Vec<String> {
                 if !port.contains(&stated) {
                     failures.push(format!(
                         "gpu_layer.md, \"What the port changes\": does not say {stated}, \
-                         the value {}/sys/src/bindings.rs carries",
+                         the value {}'s bindings carry",
                         lib.module
                     ));
                 }

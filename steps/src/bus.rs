@@ -1788,6 +1788,7 @@ impl MainBus {
         let real = backing.reads_cards();
         if real {
             fb_recipes_sys::check_library().map_err(Error::gpu)?;
+            fb_diis::check_library().map_err(Error::gpu)?;
             if config.eri.is_some() {
                 fb_integrals_sys::check_library().map_err(Error::gpu)?;
             }

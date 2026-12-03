@@ -15,6 +15,7 @@ members = [
     "stamps",
     "tools/stamps",
     "localization/sys",
+    "diis/gpu",
     "core/gpu",
     "integrals/host",
     "integrals/gpu",
@@ -43,6 +44,7 @@ fb-integrals-sys = { path = "integrals/sys" }
 fb-stamps = { path = "stamps" }
 fb-tools-stamps = { path = "tools/stamps" }
 fb-localization-sys = { path = "localization/sys" }
+fb-diis = { path = "diis/gpu" }
 fb-core-gpu = { path = "core/gpu" }
 fb-integrals-host = { path = "integrals/host" }
 fb-integrals = { path = "integrals/gpu" }

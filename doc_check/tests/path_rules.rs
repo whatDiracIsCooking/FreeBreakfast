@@ -126,7 +126,13 @@ fn check_rules(
                          the rule does not cover"
                     ));
                 }
-                let sys = format!("{}sys/", dir.trim_end_matches("kernels/"));
+                // The crate beside the kernels that links them: `sys/`, or
+                // `gpu/` for a module with no `-sys` crate (`fb-diis`).
+                let module = dir.trim_end_matches("kernels/");
+                let sys = [format!("{module}sys/"), format!("{module}gpu/")]
+                    .into_iter()
+                    .find(|d| member_dirs.contains_key(d))
+                    .unwrap_or_else(|| format!("{module}sys/"));
                 match member_dirs.get(&sys) {
                     Some(name) if g.members[*name].1 => {}
                     Some(name) => failures.push(format!(
