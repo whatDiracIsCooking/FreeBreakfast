@@ -1698,9 +1698,8 @@ the card lock is the gates', so the two runs take the card in turn.
    that binary do not run. Every case the leg did not run is listed with
    its reason: a case Miri cannot run carries
    `#[cfg_attr(miri, ignore = "miri: …")]` with why (a case that re-runs
-   its own binary as a child, which Miri cannot spawn, or one that
-   installs the logger, below), the doc-tests, and each case of a crate
-   left out.
+   its own binary as a child, which Miri cannot spawn), the doc-tests,
+   and each case of a crate left out.
 8. **The mutant round**, with the card free again: `cargo mutants` over
    every link-free crate, each crate's kill matrix a `metrics` record
    ("The mutant round", under "Redundancy" below). A surviving mutant is
@@ -1770,14 +1769,14 @@ acCD contraction or Boys quadrature case; `fb-doc-check` and
 binaries as a child, which Miri cannot spawn. Each of them forbids
 `unsafe_code`, so all Miri could find there is undefined behaviour in a
 dependency's `unsafe`. Within the three, the cases that re-run their own
-binary and those that install the logger are ignored under Miri. Of the tree's own `unsafe`, the leg so
-reaches none yet:
+binary are ignored under Miri. Of the tree's own `unsafe`, the leg reaches
+`fb_core::log`'s `gettid`, through the cases that install the logger
+(#2447), and not the rest:
 
-- **`fb_core::log`'s two calls.** The logger registers its exit flush
-  with `atexit` at first use, a foreign call Miri cannot make, so every
-  case that installs the logger is ignored under Miri and neither call,
-  nor `gettid`, is interpreted. Registering the flush under
-  `cfg(not(miri))` would let it reach them: a follow-up.
+- **`fb_core::log`'s `atexit`.** The logger registers its exit flush with
+  `atexit` at first use, a foreign call Miri cannot make, so the
+  registration is `cfg(not(miri))`: under Miri nothing flushes the
+  buffered tail at exit, and the call is not interpreted.
 - **`fb_core_gpu::budget` and `fb_core_gpu::device`.** Their crate links
   `wwr-sys`, and the leg runs the link-free crates. The budget's host-side
   `unsafe` (the allocation record's `GlobalAlloc`, the host buffers' raw

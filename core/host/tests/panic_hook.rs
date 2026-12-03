@@ -199,10 +199,6 @@ fn at_level_off_a_panic_is_still_written_to_stderr() {
 /// harness, it is a plain `#[should_panic]` test; run as a child, its panic
 /// is also written to the child's sink.
 #[test]
-#[cfg_attr(
-    miri,
-    ignore = "miri: installs the logger, whose exit flush is registered by atexit, a foreign call Miri cannot make"
-)]
 #[should_panic(expected = "a basis has shells")]
 fn a_should_panic_test_through_the_hook() {
     log::init();
@@ -299,10 +295,6 @@ fn square_u32(n: u32) -> u32 {
 /// it and 46,341² = 2,147,488,281 does not; a product that wrapped, `None`,
 /// never fits.
 #[test]
-#[cfg_attr(
-    miri,
-    ignore = "miri: installs the logger, whose exit flush is registered by atexit, a foreign call Miri cannot make"
-)]
 fn fits_i32_holds_at_i32s_limit() {
     log::init();
     assert_eq!(square(46_340), 2_147_395_600);

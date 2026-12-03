@@ -45,7 +45,9 @@
 //!   when `main` returned, where the C++ runtime flushes `stdout` and closes
 //!   the file. The handler runs on a normal exit and on
 //!   [`std::process::exit`]; an abort skips it, which is why error and
-//!   critical flush at once.
+//!   critical flush at once. Under Miri, which cannot call `atexit`, the
+//!   flush is not registered, so an interpreted run does not flush its tail
+//!   at exit.
 //!
 //! **The warning counter counts warnings that were written.** It is bumped in
 //! the backend, and `log::warn!` never reaches the backend when warn is
@@ -312,8 +314,14 @@ fn installed() -> &'static Logger {
         if ::log::set_logger(lg).is_ok() {
             ::log::set_max_level(LogLevel::Info.filter());
         }
+        // Miri cannot make the foreign `atexit` call, so under Miri the
+        // flush is not registered and the buffered tail is not flushed at
+        // exit; the rest of the logger is interpreted as it runs.
+        #[cfg(not(miri))]
         // SAFETY: `flush_at_exit` is an `extern "C" fn()` that never unwinds.
-        unsafe { libc::atexit(flush_at_exit) };
+        unsafe {
+            libc::atexit(flush_at_exit)
+        };
     }
     // `set_hook` panics on a panicking thread, so a logger first touched by
     // a `Drop` during an unwind leaves the hook to the next call.
@@ -377,6 +385,7 @@ fn panic_hook(info: &PanicHookInfo<'_>) {
 
 /// Flush the sinks as the process exits. `try_lock`, not `lock`: a thread
 /// still holding the sinks would otherwise hang the exit.
+#[cfg(not(miri))]
 extern "C" fn flush_at_exit() {
     if let Some(lg) = LOGGER.get()
         && let Ok(mut sinks) = lg.sinks.try_lock()
