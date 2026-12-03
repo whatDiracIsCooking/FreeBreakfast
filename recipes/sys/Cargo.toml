@@ -14,10 +14,22 @@ workspace = true
 # memcheck leg's self-check runs (docs/testing.md, "Sanitizers"). No gate
 # passes it, so no gate builds or runs that case.
 planted-oob = []
+# Builds tests/planted_overflow.rs and tests/planted_leak.rs, the planted
+# host heap overflow and leak the weekly ASan leg's self-checks run
+# (docs/testing.md, "Sanitizers"). No gate passes it either.
+planted-asan = []
 
 [[test]]
 name = "planted_oob"
 required-features = ["planted-oob"]
+
+[[test]]
+name = "planted_overflow"
+required-features = ["planted-asan"]
+
+[[test]]
+name = "planted_leak"
+required-features = ["planted-asan"]
 
 [dependencies]
 # The shared launch vocabulary the bindings re-export, and the load check.
