@@ -83,7 +83,7 @@
 //! fp64 turns converge.
 //!
 //! **`[scf] accelerator = "ediis+cdiis"`: EDIIS blended with CDIIS.** Off
-//! by default (`"cdiis"`), and RHF alone. The DIIS ring gains an energy
+//! by default (`"cdiis"`), RHF and ROHF. The DIIS ring gains an energy
 //! half ([`EnergyRing`]): beside each pair the density its F was built
 //! from, its electronic energy and the new row and column of `tr(F_i D_j)`,
 //! and each turn the EDIIS solve minimises the model energy
@@ -102,6 +102,22 @@
 //! solve's `2^m − 1` faces; its energy half is `cap × n²` doubles more,
 //! counted by `mem_budget` only with the option on. It is orthogonal to
 //! `[eri] fp32_copy`: the switch's reset empties the one ring.
+//!
+//! **EDIIS at an open shell** takes its model energy over the spin
+//! densities and the UHF-like spin Fock matrices of each build,
+//! `Fσ = H + J − K(Dσ)`, not over the Roothaan matrix the ring
+//! extrapolates: `E = ½ tr(D H + Dα Fα + Dβ Fβ)` is quadratic in
+//! `(Dα, Dβ)` with gradient `(Fα, Fβ)`, so
+//! `E(c) = Σ cᵢEᵢ − ¼ Σ cᵢcⱼ tr[(Fαᵢ−Fαⱼ)(Dαᵢ−Dαⱼ) + (Fβᵢ−Fβⱼ)(Dβᵢ−Dβⱼ)]`
+//! is the energy of `(Σ cᵢDαᵢ, Σ cᵢDβᵢ)` exactly (Kudin, Scuseria and
+//! Cancès 2002's model, its quadratic expansion, over the stacked pair; at
+//! `Dα = Dβ = D/2` and `Fα = Fβ = F` it is the closed shell's). The
+//! Roothaan matrix is no gradient of E (its projectors are the build's
+//! own), so the one EDIIS solve reads `tr(Fαᵢ Dαⱼ) + tr(Fβᵢ Dβⱼ)` and the
+//! half keeps the four matrices a build, `4 cap × n²` doubles. The blended
+//! coefficients then extrapolate the ring's iterates, the Roothaan matrix,
+//! as CDIIS's alone do: `F* = Σ cᵢ Fᵢ` of the effective Fock matrices, the
+//! Roothaan step on it unchanged.
 //!
 //! **A replay** starts from the orbitals the last run left: C and D carry
 //! over in the `Output`, and nothing in scratch does (v0.0.2's reset mode).
@@ -131,7 +147,7 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, Pinn
 use fb_core_gpu::device::{GpuResources, Pending, part, part_mut, sync_meter};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_diis::{
-    Diis, DiisRing, DiisTurn, EnergyRing, FB_DIIS_SOLVE_MAX_DIM, FB_EDIIS_SOLVE_MAX_HISTORY,
+    Diis, DiisRing, DiisTurn, EnergyRing, FB_DIIS_SOLVE_MAX_DIM, FB_EDIIS_SOLVE_MAX_HISTORY, Spins,
 };
 use fb_integrals::df_eri::{Density, JkSum, PassTimes};
 use serde::{Deserialize, Serialize};
@@ -501,6 +517,8 @@ struct ScfLayout {
 /// The tenants of the DIIS ring's energy half ([`EnergyRing`]).
 struct EnergySpans {
     densities: Span<f64>,
+    /// An open shell's spin Fock matrices.
+    spin_focks: Option<Span<f64>>,
     energies: Span<f64>,
     traces: Span<f64>,
     coefficients: Span<f64>,
@@ -508,7 +526,8 @@ struct EnergySpans {
 }
 
 /// The layout at `n` AOs, a DIIS ring of `cap`, with `ediis` its energy
-/// half, a work buffer of `lwork` and, for an open shell, `m` singly
+/// half (an open shell's both spins' densities and Fock matrices), a work
+/// buffer of `lwork` and, for an open shell, `m` singly
 /// occupied orbitals, whose tenants follow the closed shell's, and with
 /// `files` (the step writes or loads its files) the host end of its Fock
 /// matrix.
@@ -522,6 +541,8 @@ fn layout(
     let n2 = n * n;
     let (mut dev, mut pin) = (Layout::new(), Layout::new());
     let h_identity = open.map(|_| pin.span(n2));
+    // One spin's densities, or both spins' with their Fock matrices.
+    let spins = if open.is_some() { 2 } else { 1 };
     ScfLayout {
         j: dev.span(n2),
         k: dev.span(n2),
@@ -539,7 +560,8 @@ fn layout(
         coefficients: dev.span(cap),
         singular: dev.span(1),
         energy: ediis.then(|| EnergySpans {
-            densities: dev.span(n2 * cap),
+            densities: dev.span(spins * n2 * cap),
+            spin_focks: open.map(|_| dev.span(spins * n2 * cap)),
             energies: dev.span(cap),
             traces: dev.span(cap * cap),
             coefficients: dev.span(cap),
@@ -760,14 +782,26 @@ impl Loop<'_> {
         let fock = stage_end(gpu, &mut clock)?;
 
         // The DIIS step: F* from F and the residual.
-        diis.extrapolate(
-            gpu,
-            n,
-            t.diis,
-            (&*f, &*error),
-            (&*d, &part(scalars, 0, 1)),
-            f_star,
-        )?;
+        let energy = part(scalars, 0, 1);
+        match open.as_ref() {
+            // The energy half's: the spin densities and Fock matrices.
+            Some(o) => diis.extrapolate(
+                gpu,
+                n,
+                t.diis,
+                (&*f, &*error),
+                (Spins::Open([&o.da, &o.db], [&o.fa, &o.fb]), &energy),
+                f_star,
+            ),
+            None => diis.extrapolate(
+                gpu,
+                n,
+                t.diis,
+                (&*f, &*error),
+                (Spins::Closed(&*d), &energy),
+                f_star,
+            ),
+        }?;
         let diis_time = stage_end(gpu, &mut clock)?;
 
         // The Roothaan step on the extrapolation: the next D.
@@ -944,6 +978,11 @@ impl Step<MainBus> for ScfStep {
             )));
         }
         let m = open_width(&shared.dims);
+        if m.is_some() && ring(options).1 && n * n > i32::MAX as usize / 2 {
+            return Err(Error::unsupported(format!(
+                "scf: {n} AOs, whose 2n², an open shell's EDIIS column, is past the BLAS's i32"
+            )));
+        }
         let lwork = syevd_lwork(eigensolve_orders(&shared.dims), |n| {
             shared.syevd_lwork(budget, n)
         })?;
@@ -1274,6 +1313,7 @@ impl<'a> Loop<'a> {
                 singular: scratch.device(GPU0, l.singular),
                 energy: l.energy.map(|e| EnergyRing {
                     densities: dev(e.densities),
+                    spin_focks: e.spin_focks.map(dev),
                     energies: dev(e.energies),
                     traces: dev(e.traces),
                     coefficients: dev(e.coefficients),

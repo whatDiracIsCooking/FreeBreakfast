@@ -239,8 +239,8 @@ stays in its module's crate.
   `Run::replay` execute mode again in the same buffers: the SCF's orbitals
   carry over in its `Output`, nothing in scratch does.
 - **`[scf] accelerator = "ediis+cdiis"` blends EDIIS into the DIIS
-  step.** Off by default (`"cdiis"`, Pulay's alone) and RHF alone (the
-  ROHF effective Fock matrix is not linear in D). The DIIS ring gains an
+  step.** Off by default (`"cdiis"`, Pulay's alone), RHF and ROHF. The
+  DIIS ring gains an
   energy half on gpu0, beside each `(F, e)` pair the density F was built
   from and its electronic energy, and the `tr(FᵢDⱼ)` matrix, one row and
   column a turn; `fb_diis::ediis_solve`, one block after the bordered
@@ -261,6 +261,15 @@ stays in its module's crate.
   an RHF solution 24 mEh above the one the option reaches in 10
   (`ediis_finds_stretched_f2s_lower_solution`). It is not free: ethylene
   at #865's MECI geometry takes 61 turns against the default's 52.
+  At an open shell the ROHF loop extrapolates the Roothaan effective
+  Fock matrix, which is no gradient of the energy, so the energy half
+  keeps each build's spin densities and UHF-like spin Fock matrices
+  `Fσ = H + J − K(Dσ)` instead, and the one EDIIS solve minimises
+  `E(c) = Σ cᵢEᵢ − ¼ Σ cᵢcⱼ tr[(Fαᵢ−Fαⱼ)(Dαᵢ−Dαⱼ) + (Fβᵢ−Fβⱼ)(Dβᵢ−Dβⱼ)]`,
+  exact at `(Σ cᵢDαᵢ, Σ cᵢDβᵢ)` since the energy is quadratic in the two
+  spin densities with gradient `(Fα, Fβ)`; the blended coefficients
+  extrapolate the Roothaan matrices, as CDIIS's do. Its half is
+  `4 cap × n²` doubles.
 - **The SCF's turn is gpu0's; there is one clique path.** A turn's J/K
   sums are reduced onto gpu0, which builds F, takes the DIIS step, solves
   and forms the next density, and the next pass broadcasts the occupied

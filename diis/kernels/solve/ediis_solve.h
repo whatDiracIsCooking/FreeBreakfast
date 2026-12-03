@@ -25,15 +25,18 @@ extern "C" {
 /// in one block.
 ///
 /// EDIIS (Kudin, Scuseria and Cances 2002) minimises the model energy of
-/// a closed shell's history of m densities D_i, their Fock matrices F_i
-/// and electronic energies E_i,
+/// a history of m densities D_i, their Fock matrices F_i and electronic
+/// energies E_i,
 ///
 ///   E(c) = sum_i c_i E_i - 1/4 sum_ij c_i c_j tr[(F_i - F_j)(D_i - D_j)],
 ///
 /// over the simplex c_i >= 0, sum_i c_i = 1: exact for RHF at
 /// D = sum_i c_i D_i, whose energy is quadratic in D (D = 2 C C^T,
-/// E = tr D (H + F) / 2). energies holds the m E_i; traces the m x m
-/// tr(F_i D_j) at traces[i + j ld], column-major. The minimum is found
+/// E = tr D (H + F) / 2), and for spin densities and their Fock matrices
+/// stacked, D_i = (Da_i, Db_i) and F_i = (Fa_i, Fb_i) with each F the
+/// energy's gradient in its spin's D, the trace summed over the spins.
+/// energies holds the m E_i; traces the m x m tr(F_i D_j) at
+/// traces[i + j ld], column-major. The minimum is found
 /// exactly, by solving the stationary point of every face of the simplex
 /// (2^m - 1 bordered systems, each face's coefficients summing to 1) and
 /// keeping the least E(c) of those inside it; a vertex is always inside,

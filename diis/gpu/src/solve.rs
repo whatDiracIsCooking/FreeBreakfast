@@ -79,12 +79,13 @@ pub fn diis_solve(
 
 /// The EDIIS coefficients of `m` pairs into `ediis`, and their blend with
 /// the CDIIS coefficients `coeff` holds into `coeff`, on `gpu`'s stream:
-/// [`fb_ediis_solve`], one block minimising the closed-shell model energy
+/// [`fb_ediis_solve`], one block minimising the model energy
 ///
 /// ```text
 /// E(c) = Σ_i c_i E_i − ¼ Σ_ij c_i c_j tr[(F_i − F_j)(D_i − D_j)]
 /// ```
 ///
+/// (an open shell's traces summed over its spins, [`Spins`](crate::Spins))
 /// over the simplex `c_i ≥ 0`, `Σ c_i = 1` exactly, by the stationary
 /// point of each of its `2^m − 1` faces, its least `E(c)` into `model[0]`.
 /// `energies` holds the `E_i`, `traces` `tr(F_i D_j)` at `i + j ld` and
