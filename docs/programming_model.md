@@ -257,19 +257,32 @@ stays in its module's crate.
   `E(c) = Σ cᵢEᵢ − ¼ Σ cᵢcⱼ tr[(Fᵢ−Fⱼ)(Dᵢ−Dⱼ)]` (`D = 2CCᵀ`,
   `E = ½ tr D(H+F)`; exact for RHF at `D̃ = Σ cᵢDᵢ`) over the simplex
   by enumerating its faces, then blends by the turn's Frobenius `‖e‖`:
-  EDIIS's above `[scf] ediis_above` (1e-1), CDIIS's below
-  `[scf] cdiis_below` (1e-4), `w c^E + (1 − w) c^C` at
-  `w = ‖e‖ / ediis_above` between (Garza and Scuseria 2012). The SAD
+  EDIIS's above `[scf] ediis_above` (1), CDIIS's below
+  `[scf] cdiis_below` (1e-5), `w c^E + (1 − w) c^C` at
+  `w = ‖e‖ / ediis_above` between (Garza and Scuseria 2012, whose 1e-1
+  and 1e-4 are on the largest element; the Frobenius norm exceeds it by
+  up to `n_ao`). The two defaults are the sweep's choice below: of nine
+  pairs, `cdiis_below` 1e-5 to 1e-3 by `ediis_above` 1e-2 to 1, every
+  one reaches the same solution on every hard case, and this pair takes
+  the fewest J/K passes over them. The SAD
   guess's pair leaves the history after the first turn (its energy is no
   upper bound), the history is at most 16 (`2^m − 1` faces), and the new
   state is counted only with the option on. Water and benzene from SAD
-  converge to the default loop's energy in 12 and 11 turns against 11
-  (GH200, `ediis_converges_to_the_default_loops_energy`), and gly10 in 19
-  against 19, 21 against 21 with `[eri] fp32_copy`. The case it is for:
+  converge to the default loop's energy in 11 and 11 turns against 11
+  (GH200, `ediis_converges_to_the_default_loops_energy`), and gly10 in 20
+  against 19. The case it is for:
   F2 stretched to 3.0 Å, where the default loop converges in 15 turns to
   an RHF solution 24 mEh above the one the option reaches in 10
-  (`ediis_finds_stretched_f2s_lower_solution`). It is not free: ethylene
-  at #865's MECI geometry takes 61 turns against the default's 52.
+  (`ediis_finds_stretched_f2s_lower_solution`). Ethylene at #865's MECI
+  geometry takes 52 turns, as the default loop does; at the papers'
+  thresholds it took 61, a difference made in the loop's tail, where the
+  blend is CDIIS's: both loops stall at `‖e‖ ≈ 1.3e-6`, 1.5e-7 Eh above
+  the minimum along a soft mode (the orbital Hessian's lowest eigenvalue
+  3.4e-6 Eh), until the DIIS subspace turns singular and restarts, and
+  then wander 30 to 40 turns with `‖e‖` up to 6e-3, where the EDIIS
+  weight is at most 0.06. Over the sweep's nine pairs ethylene takes 52
+  to 67 turns with no trend in either threshold: the count is the
+  wander's, not the blend's.
   At an open shell the ROHF loop extrapolates the Roothaan effective
   Fock matrix, which is no gradient of the energy, so the energy half
   keeps each build's spin densities and UHF-like spin Fock matrices
@@ -386,6 +399,90 @@ stays in its module's crate.
   default accelerator reaches `"ediis+cdiis"`'s solution
   (`following_stretched_f2s_instability_reaches_ediiss_energy`), and
   water makes no follow (`water_with_the_follow_makes_none`).
+- **Which path for which case.** `tools/scf_hard_cases.py` runs every
+  path over the hard cases through the release binary, cc-pVDZ over
+  cc-pVDZ-JKFIT from SAD, every other key at its default and `[stability]`
+  after the SCF, and prints the table below (one GH200, CUDA; wall times
+  are this card's, the loop's from the guess's factor to convergence).
+  Turns are Fock builds; TRAH's macro-iterations and the follows are in
+  brackets, and the J/K passes count every product (a follow's and TRAH's
+  Davidson included). The cases: `tests/data`'s water, benzene, gly10,
+  F2, N2 and C2 stretched to 3.0 Å, and ethylene at #865's MECI geometry.
+
+  | case | path | turns | J/K passes | SCF s | E (Eh) | lowest λ |
+  |---|---|---|---|---|---|---|
+  | water | cdiis | 11 | 11 | 0.01 | -76.026751141 | +3.50e-01 stable |
+  | water | ediis+cdiis | 11 | 11 | 0.08 | -76.026751141 | +3.50e-01 stable |
+  | water | gdm | 13 | 13 | 0.02 | -76.026751141 | +3.50e-01 stable |
+  | water | diis+gdm | 13 | 13 | 0.02 | -76.026751141 | +3.50e-01 stable |
+  | water | trah | 10 (8 macro) | 33 | 0.02 | -76.026751141 | +3.50e-01 stable |
+  | water | diis+trah | 12 (6 macro) | 28 | 0.02 | -76.026751141 | +3.50e-01 stable |
+  | water | cdiis+follow | 11 | 21 | 0.02 | -76.026751141 | +3.50e-01 stable |
+  | benzene | cdiis | 11 | 11 | 0.03 | -230.721729271 | +1.74e-01 stable |
+  | benzene | ediis+cdiis | 11 | 11 | 0.10 | -230.721729271 | +1.74e-01 stable |
+  | benzene | gdm | 12 | 12 | 0.04 | -230.721729271 | +1.74e-01 stable |
+  | benzene | diis+gdm | 12 | 12 | 0.04 | -230.721729271 | +1.74e-01 stable |
+  | benzene | trah | 9 (7 macro) | 27 | 0.05 | -230.721729271 | +1.74e-01 stable |
+  | benzene | diis+trah | 11 (5 macro) | 23 | 0.05 | -230.721729271 | +1.74e-01 stable |
+  | benzene | cdiis+follow | 11 | 23 | 0.05 | -230.721729271 | +1.74e-01 stable |
+  | gly10 | cdiis | 19 | 19 | 1.81 | -2144.284111689 | check failed: stability: 2 of 3 eigenpairs above the tolerance 1.0e-5 after 100 iterations, the largest \|r\| 4.422e-4 |
+  | gly10 | ediis+cdiis | 20 | 20 | 1.97 | -2144.284111689 | check failed: stability: 2 of 3 eigenpairs above the tolerance 1.0e-5 after 100 iterations, the largest \|r\| 4.423e-4 |
+  | gly10 | gdm | 18 | 18 | 1.83 | -2144.284111689 | check failed: stability: 2 of 3 eigenpairs above the tolerance 1.0e-5 after 100 iterations, the largest \|r\| 4.422e-4 |
+  | gly10 | diis+gdm | 19 | 19 | 1.87 | -2144.284111689 | check failed: stability: 2 of 3 eigenpairs above the tolerance 1.0e-5 after 100 iterations, the largest \|r\| 4.422e-4 |
+  | gly10 | trah | 14 (12 macro) | 49 | 5.48 | -2144.284111689 | check failed: stability: 2 of 3 eigenpairs above the tolerance 1.0e-5 after 100 iterations, the largest \|r\| 4.423e-4 |
+  | gly10 | diis+trah | 16 (7 macro) | 37 | 4.01 | -2144.284111689 | check failed: stability: 2 of 3 eigenpairs above the tolerance 1.0e-5 after 100 iterations, the largest \|r\| 4.422e-4 |
+  | gly10 | cdiis+follow | 19 | — | — | failed: [scf] follow_instability: 2 of 3 eigenpairs above the tolerance 1.0e-5 after 100 iterations, the largest \|r\| 4.422e-4 | — |
+  | f2 | cdiis | 15 | 15 | 0.02 | -198.380349697 | -1.17e-02 unstable |
+  | f2 | ediis+cdiis | 10 | 10 | 0.07 | -198.404167576 | +1.19e-02 stable |
+  | f2 | gdm | 10 | 10 | 0.02 | -198.404167576 | +1.19e-02 stable |
+  | f2 | diis+gdm | 17 | 17 | 0.02 | -198.380349697 | -1.17e-02 unstable |
+  | f2 | trah | 10 (8 macro) | 27 | 0.02 | -198.404167576 | +1.19e-02 stable |
+  | f2 | diis+trah | 15 (5 macro) | 28 | 0.02 | -198.380349697 | -1.17e-02 unstable |
+  | f2 | cdiis+follow | 44 (1 follow) | 60 | 0.05 | -198.404167576 | +1.19e-02 stable |
+  | ethylene | cdiis | 52 | 52 | 0.06 | -77.867545824 | +3.44e-06 stable |
+  | ethylene | ediis+cdiis | 52 | 52 | 0.12 | -77.867545824 | +3.44e-06 stable |
+  | ethylene | gdm | 37 | 37 | 0.05 | -77.867545824 | +3.44e-06 stable |
+  | ethylene | diis+gdm | 37 | 37 | 0.05 | -77.867545824 | +3.44e-06 stable |
+  | ethylene | trah | 30 (21 macro) | 118 | 0.07 | -77.867545824 | +3.44e-06 stable |
+  | ethylene | diis+trah | 32 (19 macro) | 114 | 0.07 | -77.867545824 | +3.44e-06 stable |
+  | ethylene | cdiis+follow | 52 | 65 | 0.06 | -77.867545824 | +3.44e-06 stable |
+  | n2 | cdiis | 11 | 11 | 0.01 | -107.994041490 | -3.24e-01 unstable |
+  | n2 | ediis+cdiis | 11 | 11 | 0.08 | -107.994041490 | -3.24e-01 unstable |
+  | n2 | gdm | 13 | 13 | 0.02 | -107.994041490 | -3.24e-01 unstable |
+  | n2 | diis+gdm | 12 | 12 | 0.02 | -107.994041490 | -3.24e-01 unstable |
+  | n2 | trah | 9 (7 macro) | 29 | 0.03 | -107.994041490 | -3.24e-01 unstable |
+  | n2 | diis+trah | 11 (5 macro) | 24 | 0.02 | -107.994041490 | -3.24e-01 unstable |
+  | n2 | cdiis+follow | 23 (1 follow) | 38 | 0.04 | -108.310026029 | +2.62e-02 stable |
+  | c2 | cdiis | 10 | 10 | 0.01 | -75.054252564 | -1.80e-01 unstable |
+  | c2 | ediis+cdiis | 9 | 9 | 0.08 | -75.054252564 | -1.80e-01 unstable |
+  | c2 | gdm | 10 | 10 | 0.02 | -75.054252564 | -1.80e-01 unstable |
+  | c2 | diis+gdm | 10 | 10 | 0.02 | -75.054252564 | -1.80e-01 unstable |
+  | c2 | trah | 9 (7 macro) | 26 | 0.02 | -75.054252564 | -1.80e-01 unstable |
+  | c2 | diis+trah | 10 (4 macro) | 19 | 0.02 | -75.054252564 | -1.80e-01 unstable |
+  | c2 | cdiis+follow | 58 (2 follows) | 78 | 0.06 | -75.198574425 | -1.89e-09 stable |
+
+  What it recommends, the defaults unchanged (`algorithm` and
+  `accelerator` are the user's to change):
+  - **A well-behaved closed shell** (water, benzene, gly10): the default
+    `"cdiis"`. Every path reaches the same solution; GDM costs a turn or
+    two, `"ediis+cdiis"` up to one and a few ms a turn for its solve, and
+    TRAH about two to three times the passes.
+  - **A soft mode** (ethylene at the MECI, the orbital Hessian's lowest
+    eigenvalue 3.4e-6 Eh): `"diis+gdm"`, 37 passes against DIIS's 52 by
+    either accelerator; TRAH takes the fewest builds, 30, but 118 passes.
+  - **More than one RHF solution** (the stretched bonds): a first-order
+    path converges to whichever stationary point its start leads to, so
+    only `follow_instability` is sure of a minimum. On F2 `"ediis+cdiis"`,
+    `"gdm"` and `"trah"` reach the lower one directly, in 10 builds; on N2
+    and C2 every other path from SAD lands on one saddle point
+    (eigenvalues −0.32 and −0.18 Eh) and only the follow reaches the
+    minimum, 316 and 144 mEh lower. Where the lowest RHF solution matters,
+    turn the follow on; `"ediis+cdiis"` alone is not enough.
+  - **gly10's stability check** does not converge at `[stability]`'s
+    defaults (two of three roots at a residual of 4.4e-4 after 100
+    iterations), so `follow_instability` fails there with the same
+    error; the stretched C2's followed solution keeps a zero mode
+    (−1.9e-9 Eh), under the tolerance.
 - **The SCF's turn is gpu0's; there is one clique path.** A turn's J/K
   sums are reduced onto gpu0, which builds F, takes the DIIS step, solves
   and forms the next density, and the next pass broadcasts the occupied

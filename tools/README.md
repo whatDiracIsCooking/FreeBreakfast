@@ -66,6 +66,16 @@ emit/df_kernels.py and the *_gradient_kernels.py, *_hessian_kernels.py
                   Regenerate families the workspace does not carry, laid out as
                   cpp-final:src/integrals/ under the required --out-root.
                   Standard library only.
+scf_hard_cases.py
+                  Run the release free-breakfast binary over the SCF's paths
+                  (cdiis, ediis+cdiis, gdm, diis+gdm, trah, diis+trah,
+                  cdiis with follow_instability) and the hard cases
+                  (tests/data/'s water, benzene, gly10, stretched F2, N2
+                  and C2, ethylene at its MECI), from generated configs
+                  under the required --out DIR, and print the table
+                  docs/programming_model.md carries; --sweep runs
+                  ediis+cdiis at threshold pairs instead. Needs a card.
+                  Standard library only.
 extract_integral_golden.py
                   Copy the libcint golden data cpp-final:test/gtest/data/{one_electron,
                   coulomb,exchange,overlap_mixed}/ hold out of FelizJueves's

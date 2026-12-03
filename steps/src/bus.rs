@@ -968,7 +968,7 @@ fn default_schwarz_threshold() -> f64 {
 /// assert!(!scf.stage_sync);
 /// assert_eq!((scf.fp32_until, scf.max_fp32_iterations), (1e-3, 20));
 /// assert_eq!(scf.accelerator, Accelerator::Cdiis);
-/// assert_eq!((scf.cdiis_below, scf.ediis_above), (1e-4, 1e-1));
+/// assert_eq!((scf.cdiis_below, scf.ediis_above), (1e-5, 1.0));
 ///
 /// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
 ///             [scf]\naccelerator = \"ediis+cdiis\"\n";
@@ -1009,13 +1009,16 @@ pub struct ScfTable {
     pub accelerator: Accelerator,
     /// With `accelerator = "ediis+cdiis"`, the residual `‖e‖` (Frobenius,
     /// as `commutator_tolerance`) under which the coefficients are CDIIS's
-    /// alone. Positive and at most `ediis_above`. Default 1e-4, Garza and
-    /// Scuseria's.
+    /// alone. Positive and at most `ediis_above`. Default 1e-5, chosen
+    /// with `ediis_above` by `tools/scf_hard_cases.py`'s sweep over the
+    /// hard cases (`docs/programming_model.md`, "The MainBus and its
+    /// steps").
     pub cdiis_below: f64,
     /// With `accelerator = "ediis+cdiis"`, the residual `‖e‖` above which
     /// the coefficients are EDIIS's alone; between the two they are
-    /// `w c^E + (1 − w) c^C` at `w = ‖e‖ / ediis_above`. Default 1e-1,
-    /// Garza and Scuseria's, read on the Frobenius norm.
+    /// `w c^E + (1 − w) c^C` at `w = ‖e‖ / ediis_above`. Default 1, ten
+    /// times Garza and Scuseria's max-element 1e-1, which the Frobenius
+    /// norm the blend reads exceeds by up to `n_ao`; by the same sweep.
     pub ediis_above: f64,
     /// What moves the orbitals between Fock builds ([`Algorithm`]):
     /// `"diis"`, the Roothaan step on the DIIS extrapolation, the default;
@@ -1104,8 +1107,8 @@ impl Default for ScfTable {
             commutator_tolerance: 1e-7,
             diis_history: 8,
             accelerator: Accelerator::Cdiis,
-            cdiis_below: 1e-4,
-            ediis_above: 1e-1,
+            cdiis_below: 1e-5,
+            ediis_above: 1.0,
             algorithm: Algorithm::Diis,
             switch_below: 1e-2,
             max_diis_iterations: 50,
