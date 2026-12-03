@@ -149,10 +149,11 @@ fn scf_options_out_of_range_are_refused() {
 /// `"diis"`: water's dry budget (24 AOs, 5 occupied, 19 virtual) under
 /// `"gdm"` and `"diis+gdm"` declares gpu0's device scratch larger than the
 /// default loop's by GDM's tenants (two `n²` orbital sets, `U_o` and `U_v`,
-/// the orbital energies, the gradient and its product, the history ring of
-/// 18 `n_vir × n_occ` matrices and its product, the rotation's `o²` Gram,
-/// λ, constants, two `3o` turns, four `o²` matrices and three flags), and
-/// the pinned scratch by its host ends (the ring and its moved copy, the
+/// the orbital energies, the gradient and its product, the two history
+/// rings of 18 `n_vir × n_occ` matrices and their product, the
+/// preconditioner, the rotation's `o²` Gram, λ, `n + 33` constants, two
+/// `3o` turns, four `o²` matrices and three flags), and the pinned
+/// scratch by its host ends (the two rings' copies, the
 /// gradient, three `n` vectors, the constants and the flags), each at its
 /// layout's 64-byte boundary, within the region's 256-byte rounding; the
 /// work buffer is the loop's, every GDM order under n.
@@ -176,13 +177,14 @@ fn the_gdm_state_is_budgeted_only_with_the_option() {
     let at_64 = |doubles: usize| (doubles * 8).next_multiple_of(64) as u64;
     let ((n, o), device, pinned) = scratch(Algorithm::Diis);
     let v = n - o;
-    let (n2, o2, vo, constants) = (n * n, o * o, v * o, o + 33);
+    let (n2, o2, vo, constants) = (n * n, o * o, v * o, n + 33);
     let device_state = 2 * at_64(n2)
         + at_64(o2)
         + at_64(v * v)
         + at_64(n)
         + 2 * at_64(vo)
-        + 2 * at_64(18 * vo)
+        + 3 * at_64(18 * vo)
+        + at_64(vo)
         + at_64(o2)
         + at_64(o)
         + at_64(constants)

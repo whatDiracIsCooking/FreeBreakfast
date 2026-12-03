@@ -402,7 +402,7 @@ impl<'a> Loop<'a> {
         let mut m = Minimiser::new(held.gpu(GPU0), &mut g, scratch, gdm_host, (n, n_beta))?;
         let gdm_from = iteration;
         loop {
-            m = m.start(
+            m.start(
                 held.gpu(GPU0),
                 &mut g,
                 &mut *lp.c,
