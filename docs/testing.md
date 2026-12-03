@@ -1196,6 +1196,22 @@ A test earns its place by catching a defect no other test catches. The rules:
   that only goes up (#2301). A percentage alone buys tests that reach lines without
   checking them; the guard against that hollow coverage is the mutant
   round: a reached line no test checks is a surviving mutant.
+- **A prune reads the matrix for what mutants can say.** A test whose
+  killed set is a subset of a kept test's is deleted, the cheaper kept of
+  two equal sets, and so is a test that kills nothing and checks only
+  what another test or the language already holds. `cargo-mutants`
+  replaces bodies and operators; it never changes a string, a literal
+  constant or table, a macro's arguments, an attribute or a committed
+  file, so a test is kept, whatever its set, when it alone pins one of
+  those: a refusal's kind and message, a parser's tolerance, compiled-in
+  data, a `#[track_caller]` location, a derived trait. A doc-test, a test
+  a doc or a row of [`rules.md`](rules.md) names, a child process's entry
+  and a test the round cannot see (a slow case, the scanners
+  `fb-doc-check`'s `tests/` files hold) are kept too. A `debug_*`
+  contract no mutant trips is deleted only when every caller of its
+  function is in the crate the round mutated: a caller in a crate that
+  links is never mutated, so the matrix is silent about it, not proof.
+  A trip case is judged by its rule ("Trip cases", above), not by its set.
 
 ### The mutant round
 

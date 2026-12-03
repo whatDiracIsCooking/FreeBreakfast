@@ -161,10 +161,6 @@ const METRIC_RCOND: f64 = 1e-14;
 /// Lehtola 2023's Eq. 9, `max(2 l_occ, l_occ + l_obs + l_inc)`, `l_occ` the
 /// neutral atom's highest occupied l. A target l with no candidate gives no
 /// shell.
-#[debug_requires(!shells.is_empty(), "the element has orbital shells")]
-#[debug_requires(primitive_candidate_threshold > 0.0, "the threshold is positive")]
-#[debug_requires(max_l.is_none_or(|l| l >= 0), "max_l is not negative")]
-#[debug_requires(prune_l.is_none_or(|l| l >= 0), "prune_l is not negative")]
 pub fn uncontracted_shells(
     z: i32,
     shells: &[ShellStamp],
