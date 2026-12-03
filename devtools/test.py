@@ -140,7 +140,8 @@ EXCLUDED = re.compile(r"^(vendor/|third_party/|deps/WarpWraps/|deps/FelizJueves/
 # directory (its first path component, which holds its kernels and its -sys
 # crate too; a member under tools/, beside the Python tools, its own
 # directory), and the workspace's files beside them, its docs, examples,
-# shared test data and the compiled-in data/ among them. Such a path fires
+# shared test data (tests/data/, not tests/pytest/ beside it, which is the
+# Python half's) and the compiled-in data/ among them. Such a path fires
 # the cargo half and nothing else, whatever it is -- Rust, a .cu, the CMake
 # project, docs, docs/md2html.py (docs.yml runs it): none of it is Python
 # the tree tests.
@@ -156,7 +157,7 @@ WORKSPACE_FILES = (
     "device_headers/",
     "docs/",
     "examples/",
-    "tests/",
+    "tests/data/",
     "data/",
     "README.md",
     "CLAUDE.md",

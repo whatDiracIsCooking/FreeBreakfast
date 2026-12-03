@@ -10,7 +10,7 @@
 //!
 //! That the emitted units are the generator's is not checked here: a bare
 //! run of each `tools/emit` generator with a default writes exactly what
-//! the workspace carries, and `test/pytest/test_emit_defaults.py` runs them and
+//! the workspace carries, and `tests/pytest/test_emit_defaults.py` runs them and
 //! compares byte for byte (`docs/gpu_layer.md`, "Build").
 
 use std::path::{Path, PathBuf};

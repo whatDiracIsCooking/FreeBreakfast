@@ -323,8 +323,12 @@ its own directory alone), read from the workspace manifest so a new member
 is covered unnamed, and the files beside them: `Cargo.toml`, `Cargo.lock`,
 `.cargo/`, `clippy.toml`, `CMakeLists.txt`, `CMakePresets.json`,
 `capi_dir.rs`, `kernel_lib.rs`, `device_headers/`, `docs/`, `examples/`,
-`tests/`, `data/` (the compiled-in bases and stamps), `README.md` and
-`CLAUDE.md`. None of it is Python the tree tests.
+`tests/data/` (the geometries the crates' tests share), `data/` (the
+compiled-in bases and stamps), `README.md` and `CLAUDE.md`. None of it is
+Python the tree tests. `tests/` is the one test root: `tests/pytest/`, the
+Python suite beside `tests/data/`, fires the Python half, and nothing is
+tracked under a root `test/` or cites the suite there
+(`tests/pytest/test_test_root.py`).
 `devtools/rust-bindings.py` fires the cargo half too, beside the Python
 half, since `fb-device-check` runs it (`CARGO_FILES`). Both gates print
 the first path that fired it: `cargo half: yes (<path> and N more)`. The

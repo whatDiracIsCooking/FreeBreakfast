@@ -4,7 +4,7 @@ There are two suites in this repo and they answer different questions:
 
   the crates    the cargo tests of each workspace member, run by `cargo test`
                 and the gates' cargo half.
-  test/pytest/  this suite -- Python-level checks over the tooling and the
+  tests/pytest/  this suite -- Python-level checks over the tooling and the
                 generators: validation against a reference implementation,
                 anything easier to express in numpy than in Rust.
 

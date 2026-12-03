@@ -232,7 +232,7 @@ file to its orbital set's elements and to l <= 6; `fb-stamps`'
 `every_committed_set_is_the_generator_at_its_defaults` (a slow case) to
 `fb_stamps::accd::contracted_shells` at the defaults, function for function;
 `fb-tools-stamps`' `tests/accd.rs` the bin's cc-pVDZ output to its file; and
-`test/pytest/test_atomic_cd.py` each set, through PySCF, to Coulomb-orthogonal
+`tests/pytest/test_atomic_cd.py` each set, through PySCF, to Coulomb-orthogonal
 functions per l and to the CO and CH4 fit. By hand, `free-breakfast`'s
 GPU DF-RHF on H2O over each of the seven, and over def2-TZVP /
 def2-universal-JKFIT, matched PySCF's DF-RHF over the same files to the 1e-10

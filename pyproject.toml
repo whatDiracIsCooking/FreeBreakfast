@@ -76,12 +76,12 @@ tools = [
 # commit the result -- never hand-install with `uv pip install`.
 
 [tool.pytest.ini_options]
-# One pytest root: test/pytest/, beside the crates' cargo tests. The
-# hazard the template warns of is a second *config* under test/ -- a stray
+# One pytest root: tests/pytest/, beside the crates' cargo tests. The
+# hazard the template warns of is a second *config* under tests/ -- a stray
 # pytest.ini/conftest.py next to the tests wins over this file for anything run
-# from that directory -- so the config stays here in pyproject and test/pytest/
+# from that directory -- so the config stays here in pyproject and tests/pytest/
 # is kept config-free.
-testpaths = ["test/pytest"]
+testpaths = ["tests/pytest"]
 markers = [
     # The fast/slow split the whole of devtools/ is built around: the push gate
     # and the iteration loop run `-m "not slow"`; `devtools/test.py nightly`

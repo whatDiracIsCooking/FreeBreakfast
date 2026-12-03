@@ -9,7 +9,7 @@ so a build never runs Python. Run this after bumping that submodule:
 
 A bare run writes what the workspace carries from this tool and nothing else: the
 Boys routine, under integrals/kernels/shared/, byte for byte the
-committed copy (test/pytest/test_emit_defaults.py). `--out-root DIR` writes
+committed copy (tests/pytest/test_emit_defaults.py). `--out-root DIR` writes
 the whole tree under DIR instead, each file at its path relative to the C++
 tree's cpp-final:src/integrals/: the families below that the workspace does
 not carry yet are emitted there, for the C++ tree or for a port to start

@@ -9,7 +9,7 @@ so a build never runs Python. Run this after bumping that submodule:
     tools/emit/df_hessian_kernels.py
 
 A bare run writes what the workspace carries from this tool and nothing else,
-byte for byte the committed copy (test/pytest/test_emit_defaults.py): the
+byte for byte the committed copy (tests/pytest/test_emit_defaults.py): the
 fully spherical `ssd2eri3<la, lb, lP>`, FelizJueves's
 `build_d2eri3_kernel(cls, spherical=True)`, `d2eri3` below with Gamma read
 in real solid harmonics on all three indices, as

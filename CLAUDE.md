@@ -6,7 +6,7 @@ free-breakfast is a GPU-first quantum-chemistry codebase in Rust, targeting
 **either CUDA or HIP** from one source tree. The repository root is the Cargo
 workspace (`README.md` has every crate and what it ports, "Working on the
 crates" below how it is worked on, `docs/` the design; `docs/design.md`
-indexes the design docs); `test/pytest/`, `tools/` and `devtools/` are a
+indexes the design docs); `tests/pytest/`, `tools/` and `devtools/` are a
 Python tooling layer around it, not a shippable package. `examples/` holds
 one config per calculation for the `free-breakfast` binary, each run through
 it by `fb-steps`' tests.
@@ -235,8 +235,8 @@ Python `tools/atomic_cd`, whose `data/aux_basis/*-acCD-6-6.json` sets
 
 | | Rust | Python |
 |---|---|---|
-| Source | the workspace (its crates, kernels and CMake project, `devtools/test.py`'s `WORKSPACE_PATHS`) | `test/pytest/`, `devtools/hooks/*.py`, `tools/` |
-| Tests | each crate's `cargo test` cases, device ones `#[ignore = "tier 4: needs a GPU"]` (`docs/testing.md`) | `test/pytest/`, run by pytest |
+| Source | the workspace (its crates, kernels and CMake project, `devtools/test.py`'s `WORKSPACE_PATHS`) | `tests/pytest/`, `devtools/hooks/*.py`, `tools/` |
+| Tests | each crate's `cargo test` cases, device ones `#[ignore = "tier 4: needs a GPU"]` (`docs/testing.md`) | `tests/pytest/`, run by pytest |
 | Driver | `devtools/test.py push` / `pr` / `nightly` (the cargo half) | `devtools/test.py push` / `pr` / `nightly`, `pytest` |
 | Lint | `devtools/test.py cargo-lint` (commit hook + CI), tier 4's clippy on the crates that link | `ruff check`, `ruff format --check` (commit hook + CI) |
 | Gated by | `test.py push`'s and `pr`'s cargo half; on the server `cargo-lint` only | `test.py push`'s Python half + CI |
@@ -252,7 +252,7 @@ There are two gates, both `devtools/test.py` (`docs/testing.md` "Gates").
 tier when the push touches a `.py`.
 Any workspace path (`devtools/test.py`'s `WORKSPACE_PATHS`: each member's
 module directory, `Cargo.*`, `.cargo/`, the CMake project, the kernel
-sources, `docs/`, `examples/`, `tests/`, `data/`, `README.md` and this
+sources, `docs/`, `examples/`, `tests/data/`, `data/`, `README.md` and this
 file) fires the **cargo half** and not the Python one, even its `.cu`,
 CMake and `.py`, and the gate's line names the first such path:
 tiers 1 to 3, `cargo test` over the workspace members whose graph declares

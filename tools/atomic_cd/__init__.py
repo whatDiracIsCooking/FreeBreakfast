@@ -18,7 +18,7 @@ Needs PySCF and numpy, which live in the opt-in ``tools`` dependency group of
 devcontainer, prefix ``UV_PROJECT_ENVIRONMENT=$PWD/.venv``;
 ``tools/README.md``)::
 
-    uv run --group tools pytest -rs test/pytest/test_atomic_cd.py
+    uv run --group tools pytest -rs tests/pytest/test_atomic_cd.py
 """
 
 from __future__ import annotations

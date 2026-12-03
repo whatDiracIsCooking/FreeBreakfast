@@ -111,7 +111,7 @@ data/aux_basis/       The density-fitting sets, likewise
 data/sad/             Per-element SAD densities for each orbital set, likewise
 tools/                BSE download, the FelizJueves kernel emitters and the
                       PySCF reference generators (tools/README.md)
-test/pytest/          The Python tests: the tooling and the generators
+tests/pytest/         The Python tests: the tooling and the generators
 experimental/         Prototypes, each built by hand (experimental/README.md)
 docs/                 The design, testing, the kernel style, notes and studies
 docker/ .devcontainer/  The image and the containers over it
@@ -422,7 +422,7 @@ tools/emit/df_gradient_kernels.py         # eri/density_fitting/gradient/kernels
 tools/emit/conventional_kernels.py        # eri/conventional/kernels/
 ```
 
-`test/pytest/test_emit_defaults.py`, a slow case, runs them in a scratch
+`tests/pytest/test_emit_defaults.py`, a slow case, runs them in a scratch
 tree and compares what they write with every emitted unit here.
 
 `fb-doc-check`'s checks are listed in one place, its crate doc
@@ -479,7 +479,7 @@ its device code with it, and the fork is the workspace's alone
 ## Tests
 
 The workspace's cargo tests, tiered by what they need (no library, the
-library, a card), and the Python suite under `test/pytest/`. The gates are
+library, a card), and the Python suite under `tests/pytest/`. The gates are
 `devtools/test.py push` (what `git push` runs) and `devtools/test.py pr`
 (the gate before a PR); [`testing.md`](docs/testing.md) is how they select,
 how to read a run, and what the nightly adds.

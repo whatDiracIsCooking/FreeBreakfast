@@ -120,11 +120,11 @@ def test_fields_are_the_documented_ones() -> None:
 def test_pytest_junit_cases_are_node_ids() -> None:
     cases = metrics.junit_cases(_DATA / "pytest.xml")
     assert [(c["name"], c["binary"], c["status"], c["seconds"]) for c in cases] == [
-        ("test/pytest/test_a.py::test_ok[x-1]", "pytest", "pass", 0.11),
-        ("test/pytest/test_a.py::TestGroup::test_in_class", "pytest", "pass", 0.002),
-        ("test/pytest/test_a.py::test_skipped", "pytest", "skip", 0.0),
-        ("test/pytest/sub/test_b.py::test_broken", "pytest", "fail", 1.5),
-        ("test/pytest/sub/test_b.py::test_errors", "pytest", "fail", 0.0),
+        ("tests/pytest/test_a.py::test_ok[x-1]", "pytest", "pass", 0.11),
+        ("tests/pytest/test_a.py::TestGroup::test_in_class", "pytest", "pass", 0.002),
+        ("tests/pytest/test_a.py::test_skipped", "pytest", "skip", 0.0),
+        ("tests/pytest/sub/test_b.py::test_broken", "pytest", "fail", 1.5),
+        ("tests/pytest/sub/test_b.py::test_errors", "pytest", "fail", 0.0),
     ]
 
 

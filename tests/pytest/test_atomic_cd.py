@@ -8,7 +8,7 @@ PySCF lives in the opt-in ``tools`` dependency group, not ``dev``, so this
 whole module skips (with a reason) wherever that group is not installed --
 the push gate among them. Run it with the group::
 
-    uv run --group tools pytest -rs test/pytest/test_atomic_cd.py
+    uv run --group tools pytest -rs tests/pytest/test_atomic_cd.py
 """
 
 from __future__ import annotations
