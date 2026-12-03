@@ -49,6 +49,19 @@
 //!   file that writes one (`docs/testing.md`, "Postconditions and
 //!   invariants").
 //!
+//! - **A trait's contract is on a required method, over no tracked
+//!   caller.** `#[contract_trait]` renames each method of the trait and
+//!   of every `impl` under it to a hidden name, and calls that through a provided wrapper carrying the
+//!   contract. An `impl` written without the attribute then lacks the
+//!   hidden name of a required method and does not compile (`E0046`), but
+//!   one that overrides a provided method's wrapper compiles, skipping its
+//!   contract. So in a `#[contract_trait]` trait no method with a contract
+//!   has a default body. The wrapper keeps only the method's doc and
+//!   contracts, so an implementor's `#[track_caller]` stops at it and its
+//!   panic is located at the trait: no method of an `impl` under the
+//!   attribute is `#[track_caller]` (`docs/testing.md`, "Postconditions
+//!   and invariants").
+//!
 //! clippy's `disallowed_macros` cannot hold the second rule: a
 //! `#[debug_requires]` expands to a `debug_assert!` spanned at the
 //! contract, so the lint flags every contract in the tree.
@@ -1118,4 +1131,112 @@ fn a_debug_assert_needs_the_marker_directly_above() {
     let not_calls =
         "// debug_assert!(x)\nlet s = \"debug_assert!(x)\";\n#[cfg(debug_assertions)]\nfn f() {}\n";
     assert_eq!(unmarked("a.rs", not_calls), Vec::<String>::new());
+}
+
+/// The body of each item under a `#[contract_trait]` in `code`
+/// ([`code_only`]), from its `{` to its `}`, and whether the item is the
+/// trait (not an `impl` of it).
+fn contract_trait_items(code: &str, attrs: &[fb_doc_check::Attr]) -> Vec<(usize, usize, bool)> {
+    let mut out = Vec::new();
+    for a in attrs
+        .iter()
+        .filter(|a| leaf(code, a.start, a.end) == "contract_trait")
+    {
+        // The item under it, past any further attributes.
+        let mut rest = a.end;
+        for b in attrs.iter().filter(|b| b.start >= a.end) {
+            if !code[rest..b.start].trim().is_empty() {
+                break;
+            }
+            rest = b.end;
+        }
+        let Some(open) = code[rest..].find('{').map(|j| rest + j) else {
+            continue;
+        };
+        let head = words(&code[rest..open]);
+        let is_trait = !head.iter().any(|(_, w)| *w == "impl");
+        if is_trait && !head.iter().any(|(_, w)| *w == "trait") {
+            continue;
+        }
+        let close = closing(code, open + 1).unwrap_or(code.len());
+        out.push((open, close, is_trait));
+    }
+    out
+}
+
+/// Each method of a `#[contract_trait]` trait in one file that carries a
+/// contract and a default body, and each `#[track_caller]` in an `impl`
+/// under the attribute, as a failure.
+fn trait_contract_failures(path: &str, source: &str) -> Vec<String> {
+    let code = code_only(source);
+    let attrs = attributes(&code);
+    let fns = fn_items(&code);
+    let mut out = Vec::new();
+    for (open, close, is_trait) in contract_trait_items(&code, &attrs) {
+        let inside = attrs.iter().filter(|c| c.start > open && c.end < close);
+        for c in inside {
+            let name = leaf(&code, c.start, c.end);
+            let next = fns.iter().find(|f| f.at > c.end && f.at < close);
+            if is_trait && CONTRACTS.contains(&name.as_str()) {
+                if let Some(f) = next.filter(|f| f.body.is_some()) {
+                    out.push(format!(
+                        "{path}:{}: fn {}: a #[contract_trait] trait's contract is on a \
+                         provided method, which an impl without the attribute overrides \
+                         unchecked; make it required",
+                        line_of(&code, f.at),
+                        f.name
+                    ));
+                }
+            } else if !is_trait && name == "track_caller" {
+                out.push(format!(
+                    "{path}:{}: fn {}: #[track_caller] in a #[contract_trait] impl stops at \
+                     the trait's wrapper, which drops it, so its panic is located at the \
+                     trait; leave the relation off the trait",
+                    c.line,
+                    next.map_or("?", |f| f.name)
+                ));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn every_trait_contract_reaches_its_implementors() {
+    let failures: Vec<String> = workspace_sources()
+        .iter()
+        .flat_map(|(p, s)| trait_contract_failures(p, s))
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} trait contract(s) on a provided method or over a #[track_caller]:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn a_provided_trait_contract_or_a_tracked_impl_is_found() {
+    let src = concat!(
+        "#[contract_trait]\n#[allow(x)]\npub unsafe trait A<T>: B<T> {\n",
+        "    #[debug_ensures(ret > 0, \"a\")]\n    fn f(&self) -> u32;\n",
+        "    #[contracts::debug_requires(n > 0, \"b\")]\n    fn g(&self, n: u32) {}\n",
+        "    #[track_caller]\n    fn h(&self) {}\n}\n",
+        "#[contract_trait]\nunsafe impl A<u8> for C {\n",
+        "    #[debug_ensures(true)]\n    fn f(&self) -> u32 { 1 }\n",
+        "    #[track_caller]\n    fn g(&self, n: u32) {}\n}\n",
+        "trait D {\n    #[debug_ensures(true)]\n    fn k(&self) {}\n}\n",
+        "impl D for C {\n    #[track_caller]\n    fn k(&self) {}\n}\n",
+        "// #[contract_trait]\nconst S: &str = \"#[contract_trait] trait E { fn x() {} }\";\n",
+    );
+    let found = trait_contract_failures("a.rs", src);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    assert!(
+        found[0].starts_with("a.rs:7: fn g: a #[contract_trait] trait's"),
+        "{found:#?}"
+    );
+    assert!(
+        found[1].starts_with("a.rs:15: fn g: #[track_caller]"),
+        "{found:#?}"
+    );
 }

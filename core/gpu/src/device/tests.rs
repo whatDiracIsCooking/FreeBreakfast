@@ -9,6 +9,8 @@
 use super::stream::THREAD_WAITS;
 use super::*;
 
+use contracts::contract_trait;
+
 use crate::device::slice::split_at_mut;
 
 /// Device memory from `wwr_malloc`, freed on drop: a test's buffer, since
@@ -145,6 +147,7 @@ unsafe impl<T> HostSlice<T> for Pinned<T> {
 }
 
 // SAFETY: as above.
+#[contract_trait]
 unsafe impl<T> HostSliceMut<T> for Pinned<T> {
     fn as_mut_ptr(&mut self) -> *mut T {
         self.ptr
@@ -549,6 +552,40 @@ fn a_split_past_the_end_panics() {
     as_child();
     let mut slice = Fake(vec![0.0; 10]);
     let _ = split_at_mut(&mut slice, 11); // MARK split_at_mut
+}
+
+/// A host end that writes through another address than it reads: what
+/// [`HostSliceMut`]'s contract refuses in every implementor.
+struct Skewed(Vec<f64>);
+
+// SAFETY: never handed to a copy; only its addresses are compared.
+unsafe impl HostSlice<f64> for Skewed {
+    fn as_ptr(&self) -> *const f64 {
+        self.0.as_ptr()
+    }
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
+// SAFETY: as above.
+#[contract_trait]
+unsafe impl HostSliceMut<f64> for Skewed {
+    fn as_mut_ptr(&mut self) -> *mut f64 {
+        self.0.as_mut_ptr().wrapping_add(1)
+    }
+}
+
+/// The trait's contract reaches an implementor: one whose write address
+/// is not its read address panics where a copy asks for it, before the
+/// copy could write past what `len()` describes.
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(
+    expected = "Post-condition of as_mut_ptr violated: the write address is the read address"
+)]
+fn a_host_end_writing_elsewhere_trips_the_traits_contract() {
+    let _ = Skewed(vec![0.0; 2]).as_mut_ptr();
 }
 
 /// Each cut's panic is located at the caller's line, `#[track_caller]`

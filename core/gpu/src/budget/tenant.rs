@@ -25,7 +25,7 @@
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex};
 
-use contracts::debug_invariant;
+use contracts::{contract_trait, debug_invariant};
 
 use crate::device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut};
 
@@ -220,6 +220,7 @@ unsafe impl<U: Plain> HostSlice<U> for PinnedTenant<U> {
 }
 
 // SAFETY: as above, and `&mut self` is the one user.
+#[contract_trait]
 unsafe impl<U: Plain> HostSliceMut<U> for PinnedTenant<U> {
     fn as_mut_ptr(&mut self) -> *mut U {
         self.0.ptr
