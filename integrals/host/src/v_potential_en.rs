@@ -686,6 +686,10 @@ mod tests {
     /// tends to `-Z / |C - A|` and the off-diagonal to 0, to the cloud's
     /// quadrupole, which falls as `|C - A|^-3`.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "miri: over 60 s interpreted (2026-12-03): V of every momentum through i against a far point charge"
+    )]
     fn a_far_nucleus_sees_a_unit_charge() {
         let distance = 400.0;
         let nucleus = PointCharge {
@@ -719,6 +723,10 @@ mod tests {
     /// through i, off every axis, in the field of three nuclei, to 1e-13 of
     /// the largest element.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "miri: over 60 s interpreted (2026-12-03): V's two routes on every pair of momenta through i"
+    )]
     fn the_routes_agree_through_i() {
         let charges = three_nuclei();
         for (la, lb) in through_i() {
@@ -741,6 +749,10 @@ mod tests {
     /// every axis, nuclei on both shells and between them, with no
     /// screening.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "miri: over 60 s interpreted (2026-12-03): V's full block of every pair of momenta through i"
+    )]
     fn negligible_pairs_are_below_1e_15() {
         let (ea, eb) = ([0.8, 2.1], [1.3, 0.5]);
         let (ca, cb): ([f64; 2], [f64; 2]) = ([0.3, 0.9], [0.7, 0.4]);

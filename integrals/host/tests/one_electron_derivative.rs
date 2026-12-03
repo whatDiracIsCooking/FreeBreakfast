@@ -142,16 +142,28 @@ fn check(
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): S's derivative contracted against its gradient"
+)]
 fn the_overlap_derivative_contracted_is_its_gradient() {
     check("S^x", overlap_derivative_into, overlap_gradient);
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): T's derivative contracted against its gradient"
+)]
 fn the_kinetic_derivative_contracted_is_its_gradient() {
     check("T^x", kinetic_derivative_into, kinetic_gradient);
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): V's derivative contracted against its gradient"
+)]
 fn the_potential_derivative_contracted_is_its_gradient() {
     let charges = point_charges(&water());
     check(
@@ -164,6 +176,10 @@ fn the_potential_derivative_contracted_is_its_gradient() {
 /// The three carry the same bits on one thread as on eight: each value is
 /// written once, by the task of its column's shell.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): each derivative on one thread and on eight"
+)]
 fn the_thread_count_does_not_change_a_bit() {
     let m = water();
     let basis = orbital(SETS[0], &m);

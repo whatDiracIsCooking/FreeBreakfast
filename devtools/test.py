@@ -110,7 +110,9 @@ weekly: what the weekly timer runs (docs/testing.md "Sanitizers"). The
   (core/host/tests/planted_ub.rs, built by fb-core's planted-ub feature
   alone, must fail with undefined behaviour reported) and then `cargo
   +$FB_RUST_NIGHTLY miri test` over the test binaries of every link-free
-  crate but those MIRI_LEFT_OUT names, in target/miri, then, built with
+  crate but those MIRI_LEFT_OUT names, in target/miri, each crate
+  MIRI_OWN_FLAGS names in a run of its own with its flags added (Tree
+  Borrows for fb-integrals-host, #2471), then, built with
   FB_RUST_DOC_ONLY=1, the host-only cases of the crates that link
   MIRI_LINKED names (fb-core-gpu's budget). Every case Miri did not run is
   listed with its reason. Then the mutant round: cargo mutants
@@ -2878,11 +2880,26 @@ MIRI_FINDING = re.compile(
 # process. Timed case by case 2026-12-03 (docs/testing.md, "The weekly
 # run", #2449); each left-out crate forbids unsafe_code.
 MIRI_LEFT_OUT: dict[str, str] = {
-    "fb-integrals-host": "not in the Miri subset: 35 of its 48 cases over"
-    " 60 s interpreted, and the cheap ones stopped by crossbeam-epoch's"
-    " Stacked Borrows violation under rayon (#2471)",
     "fb-tools-stamps": "not in the Miri subset: each case runs one of its"
     " binaries as a child, which Miri cannot spawn",
+}
+# The link-free crates the leg runs on their own, each with the flags it
+# adds to MIRI_FLAGS and why. fb-integrals-host reaches rayon, whose
+# crossbeam-epoch 0.9.21 (the latest release, 2026-12-03) breaks Stacked
+# Borrows in `<Local as IsElement<Local>>::element_of`: it reborrows the
+# whole `Local` through a pointer cast from a reference to its first
+# field. The crate's maintainers hold it compatible with Tree Borrows
+# alone (crossbeam-rs/crossbeam#545, #993), so the crate runs under Tree
+# Borrows, which still reports a use after free, an out-of-bounds or an
+# uninitialised read in the tree's code (none, since the crate forbids
+# unsafe_code) and in its dependencies'. Leaks are ignored there: rayon's
+# global pool outlives main, which Miri otherwise stops at exit (#2471).
+MIRI_OWN_FLAGS: dict[str, tuple[str, str]] = {
+    "fb-integrals-host": (
+        "-Zmiri-tree-borrows -Zmiri-ignore-leaks",
+        "crossbeam-epoch breaks Stacked Borrows under rayon,"
+        " https://github.com/crossbeam-rs/crossbeam/issues/545 (#2471)",
+    ),
 }
 # The crates that link whose host-only cases the leg runs where they are,
 # each as the test selections that reach them (#2448): Miri never links and
@@ -2988,9 +3005,10 @@ def weekly_miri(tag: str, jobs: str, log: Path) -> MiriLeg:
     no card, the slow cases returning at once (FREE_BREAKFAST_FAST_TESTS)
     and each property test at MIRI_PROPTEST_CASES. First the self-check:
     the planted case (MIRI_PLANTED_TEST) must fail with undefined behaviour
-    reported, or the leg is refused. Then the host-only cases of the crates
-    that link MIRI_LINKED names, built with FB_RUST_DOC_ONLY=1. Every case
-    Miri did not run is listed with its reason."""
+    reported, or the leg is refused. Each crate MIRI_OWN_FLAGS names runs
+    on its own, its flags added to MIRI_FLAGS. Then the host-only cases of
+    the crates that link MIRI_LINKED names, built with FB_RUST_DOC_ONLY=1.
+    Every case Miri did not run is listed with its reason."""
     fail = MiriLeg(1, [0, 0, 0], [], [])
     nightly = rust_nightly()
     if why := miri_unavailable(nightly):
@@ -3008,6 +3026,8 @@ def weekly_miri(tag: str, jobs: str, log: Path) -> MiriLeg:
     env = miri_env()
     jflag = ["-j", jobs] if jobs else []
     selected = [a for c in crates for a in ("-p", c)]
+    shared = [a for c in crates if c not in MIRI_OWN_FLAGS for a in ("-p", c)]
+    own = [c for c in crates if c in MIRI_OWN_FLAGS]
     targets = ["--lib", "--bins", "--tests"]
     planted = miri_cmd(
         nightly,
@@ -3021,8 +3041,20 @@ def weekly_miri(tag: str, jobs: str, log: Path) -> MiriLeg:
         return fail
     say(f"{tag}:   self-check: the planted read failed the run, as it must")
     start = time.monotonic()
-    cmd = miri_cmd(nightly, *jflag, "--no-fail-fast", *selected, *targets)
-    rc, lines = run_captured(cmd, env, log)
+    # No `-p` at all would be the whole workspace, so no crates, no run.
+    cmd = miri_cmd(nightly, *jflag, "--no-fail-fast", *shared, *targets)
+    rc, lines = run_captured(cmd, env, log) if shared else (0, [])
+    # The crates with flags of their own, each its own run.
+    for crate in own:
+        flags, why = MIRI_OWN_FLAGS[crate]
+        say(f"{tag}:   {crate} with {flags}: {why}", log=log)
+        orc, more = run_captured(
+            miri_cmd(nightly, *jflag, "--no-fail-fast", "-p", crate, *targets),
+            dict(env, MIRIFLAGS=f"{MIRI_FLAGS} {flags}"),
+            log,
+        )
+        rc = rc or orc
+        lines += more
     # The crates that link, linking nothing: Miri stops only at a call.
     linked_env = dict(env, FB_RUST_DOC_ONLY="1")
     for crate, selections in MIRI_LINKED.items():

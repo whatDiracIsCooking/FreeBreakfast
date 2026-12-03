@@ -401,6 +401,10 @@ mod tests {
     /// the same pair with the Boys function and no far field; the bar is
     /// 1e-13 of the block's largest element.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "miri: over 60 s interpreted (2026-12-03): every pair of momenta through i against the full integral"
+    )]
     fn far_field_matches_the_full_integral_at_its_bound() {
         let (ea, eb) = ([0.8, 2.1], [1.3, 0.5]);
         let alpha_min = 0.8 * 0.5 / 1.3;

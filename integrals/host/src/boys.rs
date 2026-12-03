@@ -87,6 +87,10 @@ mod tests {
     /// tables cover: at zero, inside the series, on either side of that
     /// order's switch at `M + 8`, and far out.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "miri: over 60 s interpreted (2026-12-03): both branches against quadrature at every order"
+    )]
     fn boys_matches_quadrature() {
         for top in 0..=MAX_ORDER {
             let switch = (top + 8) as f64;

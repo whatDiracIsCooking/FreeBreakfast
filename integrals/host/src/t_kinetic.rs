@@ -338,6 +338,10 @@ mod tests {
     /// with the unscreened Cartesian one through i, to 1e-14 of the
     /// block's largest element.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "miri: over 60 s interpreted (2026-12-03): T's two routes on every pair of momenta through i"
+    )]
     fn skipped_primitive_pairs_change_nothing() {
         let r = [0.96, -1.2, 1.28];
         let r2: f64 = r.iter().map(|x| x * x).sum();
@@ -361,6 +365,10 @@ mod tests {
     /// shells, off every axis; diffuse exponents, and tight ones, where the
     /// block's `mu` is large.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "miri: over 60 s interpreted (2026-12-03): T's full block of every pair of momenta through i"
+    )]
     fn negligible_pairs_are_below_1e_15() {
         for (ea, eb) in [([0.8, 2.1], [1.3, 0.5]), ([800.0, 2100.0], [1300.0, 500.0])] {
             let (a_min, b_min) = (ea[0], eb[1]);

@@ -186,6 +186,10 @@ fn check(
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): S's Hessian against its gradient's central difference"
+)]
 fn the_overlap_hessian_is_the_gradients_central_difference() {
     let m = water();
     for name in SETS {
@@ -200,6 +204,10 @@ fn the_overlap_hessian_is_the_gradients_central_difference() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): T's Hessian against its gradient's central difference"
+)]
 fn the_kinetic_hessian_is_the_gradients_central_difference() {
     let m = water();
     for name in SETS {
@@ -214,6 +222,10 @@ fn the_kinetic_hessian_is_the_gradients_central_difference() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): V's Hessian against its gradient's central difference"
+)]
 fn the_potential_hessian_is_the_gradients_central_difference() {
     check_potential(SETS[0]);
 }
@@ -255,6 +267,10 @@ fn check_potential(name: &str) {
 /// task folds its own atom's pairs, and the tasks' accumulators are folded
 /// in the atoms' order.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): each Hessian on one thread and on eight"
+)]
 fn the_thread_count_does_not_change_a_bit() {
     let m = water();
     let basis = orbital(SETS[0], &m);

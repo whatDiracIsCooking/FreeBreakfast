@@ -83,16 +83,28 @@ fn check(xyz: &str, basis_name: &str, stem: &str) {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): water's dipole integrals in cc-pVDZ against PySCF"
+)]
 fn water_in_cc_pvdz_matches_pyscf() {
     check("h2o.xyz", "cc-pvdz", "h2o_cc-pvdz");
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): CO's dipole integrals in cc-pVTZ against PySCF"
+)]
 fn co_in_cc_pvtz_matches_pyscf() {
     check("co.xyz", "cc-pvtz", "co_cc-pvtz");
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): the dipole integrals on one thread and on eight"
+)]
 fn the_thread_count_does_not_change_a_bit() {
     let basis = basis("co.xyz", "cc-pvtz");
     let n = basis.nao_sphe() as usize;
