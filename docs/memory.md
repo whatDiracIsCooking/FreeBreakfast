@@ -458,15 +458,17 @@ back in that order, for the wrapper to take ascending.
 
 ## Batched only
 
-Every step over an O(N³) tensor has a batched path and no other. The
-unbatched case is the batched one with a single batch on a single GPU.
+Every step over an O(N³) or O(N⁴) tensor has a batched path and no
+other. The unbatched case is the batched one with a single batch on a
+single GPU.
 
 | What a step holds | Rule |
 |---|---|
 | Everything O(N²): the n_ao² matrices, the metric and its factor, the records | Resident whole on the GPUs it needs. It fits or the plan is refused: a dense eigensolve at n_ao cannot be batched |
 | The O(N³) tensors: (μν\|P), B, a derivative of B | Built and contracted a batch at a time, and never required resident: every size runs with B on the host heap alone. A GPU keeps rows of B resident only inside the step limit, as many as it leaves beside the batches, or, the limit unset, in the remainder of its device cap; a pass streams the rest |
+| The O(N⁴) slabs of the conventional ERI: `G`, and `X` with an open shell, each a symmetric triangle over AO pairs, about n_ao⁴ bytes in fp64 | As B: on the host heap in packed rows, built and passed a batch of rows at a time, never required resident. A GPU keeps resident only rows it built itself, inside the step limit, or, the limit unset, in the remainder of its device cap; a pass streams the rest. No GPU's resident rows need another's columns, so nothing is filled ([`conventional_eri.md`](conventional_eri.md), "What it holds") |
 | The batch width | The widest whose bytes fit the step limit, and no wider than its staging buffer holds; none fits: refuse, naming the step's key, its value and its least bytes |
-| The step limit | Covers the batches and their rings and the resident rows of B, not the O(N²) residents, which the cap admits or refuses. A fixed constant by default, for the batches alone; the config overrides it, which is also how a test forces many batches on a small molecule. For `eri`, `[eri] mem_per_gpu`: unset, the batch widths are 2 GiB's and the resident rows are the remainder's ("The final node") |
+| The step limit | Covers the batches and their rings and the resident rows of B or of the conventional slabs, not the O(N²) residents, which the cap admits or refuses. A fixed constant by default, for the batches alone; the config overrides it, which is also how a test forces many batches on a small molecule. For `eri`, `[eri] mem_per_gpu`: unset, the batch widths are 2 GiB's and the resident rows are the remainder's ("The final node") |
 | What is charged | What is used, never the limit. Limits need not sum to the cap |
 
 - **Every GPU step is built batched and for every GPU, or not built.** A
@@ -504,7 +506,7 @@ unbatched case is the batched one with a single batch on a single GPU.
   bound too large is refused in budget mode, before anything runs.
 
 What can still be refused: a plan whose O(N²) data does not fit its GPUs,
-whose B does not fit the host, whose step limit holds no batch, or whose
+whose B or conventional slabs do not fit the host, whose step limit holds no batch, or whose
 `Output`s, each fitting alone, do not fit summed down a chain. The last
 is the sum's price; the remedy is a narrower batch in the step concerned,
 and past that `Output`s packed by the closure, built when a chain is

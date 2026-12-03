@@ -30,7 +30,11 @@ files, load and write, is a design of the same kind, for the step layer
 rather than a method: what each step writes, how a later run loads a step
 from its files in place of running it, and the `input`, `output`, `load`
 and `write` keys, with the issue that builds each part. None of it is
-built yet.
+built yet. [`conventional_eri.md`](conventional_eri.md), the full
+four-index ERI under `[eri] mode = "conventional"`, is a method's design
+written before its milestone: the packing, the slabs `G` and `X` and
+their build, the triangle pass, the split over GPUs, what it holds and
+what refuses it, with the issue that builds each piece.
 
 A new feature is a step, or part of one
 ([`programming_model.md`](programming_model.md), "Steps on rustflow"), and
@@ -68,7 +72,7 @@ module's crate, and the questions below are asked of that step.
 | What it computes | Its `Output`, the `Output`s it reads, and nothing else it touches; the reference computing the same approximation, and the bar, fixed by analysis | `Step::Reads`, the tuple the DAG's edges are made from, and the `Output` type | `View::read` builds only for a declared read; one run against the reference at the bar ([`testing.md`](testing.md), "The steps' tests", "Correctness") |
 | Where it runs | The host (it builds on rayon's threads and uploads, taking no lock), gpu0 alone, or every GPU; whether it calls a library, and so takes a GPU's lock; how many streams of its own it has per GPU | `Step::placement`, `Step::STREAMS`, and `Budget::locks` in `mem_budget` | A declared lock the step does not run on is refused in budget mode; `run` reaches a handle only through a guard the wrapper took |
 | What it holds | Per kind, device, pinned and heap: what its `Output` owns, and its scratch, each a function of `Dims`, its options and the caps. A solver's work buffer is scratch, sized by its query. A length setup must count is added to `Dims` | `mem_budget`, which allocates the `Output` through the `Budget` and declares scratch as one `Layout`; `run` carves the same layout from its `Lease` ([`memory.md`](memory.md), "The budget", "Step scratch") | Only a `Budget` allocates; a carve past the declaration panics; the allocation record fails a `run` that takes 1 MiB from the plain heap; a dry budget of gly10 pins the lengths |
-| Whether it splits | Every step over an O(N³) tensor is batched and spans every GPU, with no other path: the batch axis, the step limit that picks the width, the least bytes that hold one batch, and how the GPUs' fragments are reduced onto gpu0 ([`memory.md`](memory.md), "Batched only") | The step's limit, a config key with a constant default; the width in `mem_budget` | The limit a byte under the least refused; forced batches, a ring of one, and two GPUs against one, each at the bar |
+| Whether it splits | Every step over an O(N³) or O(N⁴) tensor is batched and spans every GPU, with no other path: the batch axis, the step limit that picks the width, the least bytes that hold one batch, and how the GPUs' fragments are reduced onto gpu0 ([`memory.md`](memory.md), "Batched only") | The step's limit, a config key with a constant default; the width in `mem_budget` | The limit a byte under the least refused; forced batches, a ring of one, and two GPUs against one, each at the bar |
 | What it depends on, and what depends on it | Which `Output`s it reads and which steps will read its own, which decides `Output` against scratch. A product with state of its own that several steps call into is a manager, with a lock its callers declare ([`programming_model.md`](programming_model.md), "The EriManager"). In the workspace: the method code stays in its module's crate, and `fb-steps` holds the step | `Step::Reads`; the lock's `LockId`; `Cargo.toml` | `Dag::build` refuses a read of a step the config left out, a step added twice and a cycle; the workspace-graph test |
 | What already exists | As below, "What already exists": a library call bound on `GpuResources`, a recipe that takes the guard, a kernel's binding in its `-sys` crate, a host integral's `_into` form | `Cargo.toml` | Review |
 | What it says about itself | Usually nothing: the wrapper times it, records its locks, and names it on any error ([`diagnostics.md`](diagnostics.md), "What a step says"). A width of one, slow convergence, at `warn`; its result at `info` | The log lines in `mem_budget` and `run`, each naming the step | A test that expects a failure asserts on the `Error` value |
@@ -147,8 +151,8 @@ why.
 
 ## Whether it splits
 
-**Answers.** Every step over an O(N³) tensor is batched and spans every
-GPU: along which axis, recombined onto gpu0 by which reduce, in which
+**Answers.** Every step over an O(N³) or O(N⁴) tensor is batched and
+spans every GPU: along which axis, recombined onto gpu0 by which reduce, in which
 order ([`memory.md`](memory.md), "Batched only"). Either kind of reduce is
 held, one GPU against many, to a tolerance the acceptance rule fixes by
 analysis, and bitwise across GPU counts is not promised.
