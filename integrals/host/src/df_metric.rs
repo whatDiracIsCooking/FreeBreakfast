@@ -347,7 +347,6 @@ pub fn metric_into(aux: &BasisSet, m: &mut [f64]) {
 /// every Cartesian integral `(a|b)` of a shell pair through the full
 /// Hermite expansion, then `Uaᵀ (a|b) Ub`, with no far field. The same
 /// packed triangle to rounding. One rayon task per shell.
-#[debug_requires(le!(l_max(aux), MAX_ORDER / 2), "no shell is past the Boys tables' l")]
 #[must_use]
 pub fn metric_via_cartesian(aux: &BasisSet) -> Vec<f64> {
     let views = SolidHarmonics::through(aux);

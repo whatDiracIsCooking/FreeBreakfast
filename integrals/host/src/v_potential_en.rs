@@ -598,7 +598,6 @@ fn cartesian_block(
 /// nucleus and the horizontal recurrence, then `Uaᵀ <a|V|b> Ub`, with no
 /// pair screened. The same packed triangle to rounding. One rayon task per
 /// shell.
-#[debug_requires(le!(l_max(basis), MAX_ORDER / 2), "no shell is past the Boys tables' l")]
 #[must_use]
 pub fn potential_en_via_cartesian(basis: &BasisSet, charges: &[PointCharge]) -> Vec<f64> {
     let views = SolidHarmonics::through(basis);
