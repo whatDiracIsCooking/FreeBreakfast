@@ -1,5 +1,6 @@
 """The conventional ERI's reference data, for fb-integrals' triangle pass
-test (`integrals/gpu/src/conventional/pass_tests.rs`): water in cc-pVDZ as
+and product tests (`integrals/gpu/src/conventional/pass_tests.rs`,
+`build_tests.rs`): water in cc-pVDZ as
 `steps/tests/data/molecule.py`'s `named` reads it, so the molecule, the BSE
 document, the CODATA 2018 bohr and the contraction norms D are the ones
 free_breakfast reads (the aux set it also asks for is unused).
@@ -12,16 +13,19 @@ Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
 The slab itself, `A[(mn),(ls)] = (mn|ls)` in packed rows, is
 `integrals/sys/tests/data/h2o_cc-pvdz_eri.npy`, written by that directory's
-`conventional_reference.py`. This script writes two float64 .npy files:
+`conventional_reference.py`. This script writes three float64 .npy files:
 
 - `dm_h2o_cc-pvdz.npy`: three symmetric random densities, entries uniform
   in [-1, 1) from a fixed seed, shape `(n_ao, n_ao, 3)`, Fortran order.
 - `j_h2o_cc-pvdz.npy`: each density's J from PySCF's exact
   `scf.hf.get_jk` (no fitting), in the same normalization, the same shape.
+- `k_h2o_cc-pvdz.npy`: each density's K from the same call, the same
+  shape.
 
 In free_breakfast's normalization `(mn|ls)_fb = D_m D_n D_l D_s
-(mn|ls)_pyscf`, so `J_fb(D) = D_m D_n J_pyscf(D_l D_s D)`: the density is
-scaled in, the result out. It prints the shapes and max |J|.
+(mn|ls)_pyscf`, so `J_fb(D) = D_m D_n J_pyscf(D_l D_s D)` and `K_fb(D) =
+D_m D_l K_pyscf(D_n D_s D)`: the density is scaled in, the result out. It
+prints the shapes and max |J| and |K|.
 """
 
 from __future__ import annotations
@@ -58,15 +62,19 @@ def main() -> None:
     dms = rng.uniform(-1.0, 1.0, size=(3, n, n))
     dms = 0.5 * (dms + dms.transpose(0, 2, 1))
     scale = np.outer(d, d)
-    js = np.stack(
-        [scf.hf.get_jk(mol, dm * scale, with_k=False)[0] * scale for dm in dms], axis=-1
-    )
+    jks = [scf.hf.get_jk(mol, dm * scale) for dm in dms]
+    js = np.stack([j * scale for j, _ in jks], axis=-1)
+    ks = np.stack([k * scale for _, k in jks], axis=-1)
     dms = np.moveaxis(dms, 0, -1)
 
     name = f"{xyz.stem}_{basis}"
     np.save(out / f"dm_{name}.npy", np.asfortranarray(dms))
     np.save(out / f"j_{name}.npy", np.asfortranarray(js))
-    print(f"D and J {js.shape}, max |J| = {np.abs(js).max():.6f}")
+    np.save(out / f"k_{name}.npy", np.asfortranarray(ks))
+    print(
+        f"D, J and K {js.shape}, max |J| = {np.abs(js).max():.6f}, "
+        f"max |K| = {np.abs(ks).max():.6f}"
+    )
 
 
 if __name__ == "__main__":

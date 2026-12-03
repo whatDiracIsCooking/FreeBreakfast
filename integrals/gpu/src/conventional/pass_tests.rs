@@ -3,10 +3,11 @@
 //! (`integrals/sys/tests/data/h2o_cc-pvdz_eri.npy`, libcint's `int2e_sph`),
 //! and three symmetric random densities whose exact J is PySCF's `get_jk`
 //! (`tests/data/conventional_reference.py`; `docs/conventional_eri.md`,
-//! "The pass"). The same pass over the slab [`ConventionalManager::build`]
-//! makes is [`product_is_pyscfs_j`], `J = (G + ½ X) Dp` through the
-//! built `G` and `X`, which `build_tests.rs` runs on every plan it builds
-//! holding both.
+//! "The pass"). The same pass over the slabs [`ConventionalManager::build`]
+//! makes, through [`ConventionalManager::build_jk`], is `build_tests.rs`'s.
+//!
+//! [`ConventionalManager::build`]: super::ConventionalManager::build
+//! [`ConventionalManager::build_jk`]: super::ConventionalManager::build_jk
 //!
 //! Each density is packed on gpu0, passed through the slab as `J = A Dp`,
 //! unpacked and held to PySCF's J at 1e-10 of its largest element, the
@@ -40,7 +41,6 @@ use super::pack::{pack, unpack};
 use super::pass::{pass, pass_layout};
 use super::pidx;
 use super::rows::{GpuRows, cut_batches, largest_block, runs_by_area, shell_rows};
-use super::{ConventionalManager, Slab};
 use crate::df_eri::GPU0;
 use crate::df_eri::GpuState;
 
@@ -110,7 +110,7 @@ fn the_pass_is_pyscfs_j(n_gpus: usize) {
     let budget = ledger.budget("test");
 
     for k in [1, 3] {
-        let l = pass_layout(n_pp, k, most, DEPTH);
+        let l = pass_layout(n, (1, k), most, DEPTH);
         for layout in [Rows::Streamed, Rows::Half, Rows::Resident] {
             let rows: Vec<GpuRows> = (batches.iter())
                 .map(|b| GpuRows {
@@ -146,7 +146,7 @@ fn the_pass_is_pyscfs_j(n_gpus: usize) {
             pass(
                 &mut refs,
                 &mut state,
-                (&resident, &slab),
+                &[(&resident[..], &slab[..])],
                 &rows,
                 &l,
                 x_all,
@@ -175,59 +175,6 @@ fn the_pass_is_pyscfs_j(n_gpus: usize) {
             }
         }
     }
-}
-
-/// `manager`'s [`ConventionalManager::product`]s of the first density,
-/// packed on gpu0, through `G` and `X`, as `J = (G + ½ X) Dp` against
-/// PySCF's J at [`BAR`]: the pass over each built slab, its resident
-/// rectangles where the build left them, the two products unpacked on
-/// gpu0 and summed on the host, each element of J two of the pass's sums,
-/// its bar the pass's. `devices` are
-/// the plan's, one GPU each; `budget` lends the vectors.
-pub(super) fn product_is_pyscfs_j(
-    what: &str,
-    manager: &ConventionalManager,
-    devices: &[i32],
-    budget: &Budget<'_>,
-) {
-    let (dms, js) = (npy("dm_h2o_cc-pvdz.npy"), npy("j_h2o_cc-pvdz.npy"));
-    let n_pp = manager.n_pp();
-    let n = (1..).find(|&n| pidx(n, 0) == n_pp).unwrap();
-    let gpus: Vec<_> = (devices.iter().enumerate())
-        .map(|(g, &p)| GpuResources::new(g, p))
-        .collect();
-    let mut held: Vec<_> = gpus.iter().map(|g| g.lock().unwrap()).collect();
-    let gpu0 = &mut *held[GPU0];
-    let mut d = budget.device::<f64>(GPU0, n * n);
-    let mut up = budget.pinned::<f64>(GPU0, n * n);
-    up.copy_from_slice(&dms[..n * n]);
-    drop(gpu0.stream().upload(&mut d, up).unwrap().sync().unwrap());
-    let mut w = budget.device::<f64>(GPU0, n * n);
-    let mut x = budget.device::<f64>(GPU0, n_pp);
-    let mut y = budget.device::<f64>(GPU0, n_pp);
-    pack(gpu0, n, &d, &mut w, &mut x).unwrap();
-    let mut got = vec![0.0; n * n];
-    for (slab, scale) in [(Slab::G, 1.0), (Slab::X, 0.5)] {
-        let mut refs: Vec<&mut GpuResources> = held.iter_mut().map(|g| &mut **g).collect();
-        let mut y_all = part_mut(&mut y, 0, n_pp);
-        (manager.product(slab, &mut refs, part(&x, 0, n_pp), &mut y_all)).unwrap();
-        let gpu0 = &mut *held[GPU0];
-        let mut f = budget.device::<f64>(GPU0, n * n);
-        unpack(gpu0, n, &y, &mut f).unwrap();
-        let back = budget.pinned::<f64>(GPU0, n * n);
-        let product = gpu0.stream().download(back, &f).unwrap().sync().unwrap();
-        for (j, p) in got.iter_mut().zip(product.iter()) {
-            *j += scale * p;
-        }
-    }
-    let want = &js[..n * n];
-    let largest = want.iter().fold(0f64, |m, v| m.max(v.abs()));
-    let error = (got.iter().zip(want)).fold(0f64, |m, (g, w)| m.max((g - w).abs()));
-    println!("{what}: the pass's J off by {error:e} of largest {largest:e}");
-    assert!(
-        error <= BAR * largest,
-        "{what}: the pass's J is off by {error:e} of largest {largest:e}"
-    );
 }
 
 /// GPU `g`'s state for a pass of `rows`, its ERI buffer and pinned staging

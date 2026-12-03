@@ -21,9 +21,11 @@
 //! unscreened ones. A limit a byte under the least is refused, naming the key, its
 //! value and the least (tier 3: a dry budget, no device).
 //!
-//! On every unscreened plan holding both slabs, the triangle pass's J of a random
-//! density, `(G + ½ X) Dp`, is held to PySCF's exact one (`pass_tests.rs`,
-//! `product_is_pyscfs_j`).
+//! On every unscreened plan, a second step, `jk`, takes its products
+//! through [`ConventionalManager::build_jk`], the call the steps make of
+//! the density-fitted manager (`docs/conventional_eri.md`, "What a plan
+//! holds"), each held to PySCF's exact `get_jk` at the same path bar
+//! ([`products_are_pyscfs`]).
 
 #![allow(
     clippy::disallowed_methods,
@@ -38,14 +40,17 @@ use std::path::Path;
 use std::sync::Arc;
 
 use fb_basis::BasisSet;
-use fb_core::error_handling::{ErrorKind, Result, Status};
-use fb_core_gpu::budget::{Backing, Budget, Caps, Lease, Ledger, LockId, ManagerId};
+use fb_core::error_handling::{Error, ErrorKind, Result, Status};
+use fb_core_gpu::budget::{
+    Backing, Budget, Caps, DeviceBuf, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+};
+use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 
 use super::{ConventionalManager, Slab, pidx};
-use crate::df_eri::EriDims;
+use crate::df_eri::{Density, EriDims, GPU0, JkSum, PassTimes};
 
 /// The bar, relative to the slab's largest element.
 const BAR: f64 = 1e-10;
@@ -74,6 +79,7 @@ struct Run {
     locks: Locks,
     shared: Shared,
     eri: Slot<ConventionalManager>,
+    jk: Slot<Products>,
 }
 
 impl Bus for Run {
@@ -114,7 +120,7 @@ impl Step<Run> for Eri {
             2,
             s.mem_per_gpu,
             s.threshold,
-            s.with_x,
+            products(s.with_x),
             budget,
         )?;
         budget.locks(
@@ -133,6 +139,276 @@ impl Step<Run> for Eri {
     ) -> Status {
         let s = view.shared();
         out.build(&s.dims, &s.basis, streams, scratch)
+    }
+}
+
+/// A plan's widest product: an open shell's two Fock matrices, or J and K
+/// apart, with `X`; a closed shell's one Fock matrix without.
+fn products(with_x: bool) -> (bool, usize) {
+    (with_x, if with_x { 2 } else { 1 })
+}
+
+/// A call's name and the matrices it left, or its refusal.
+type Call = (&'static str, std::result::Result<Vec<Vec<f64>>, Error>);
+
+/// A call's weights on each density's J and K, a pair a sum.
+type Weights<'a> = &'a [(&'a [f64], &'a [f64])];
+
+/// The occupied columns of the factor forms the `jk` step passes.
+const OCC: usize = 5;
+
+/// What the `jk` step passes and reads back: on gpu0 the reference
+/// densities, `D0`, `D1` and `D2`, a factor `C`, a right factor `R`, and
+/// `2 C Cᵀ` and `C Rᵀ + R Cᵀ` formed on the host, back to back, with
+/// their pinned upload; two matrices a call fills and their pinned
+/// read-back; and what each call left.
+struct Products {
+    inputs: DeviceBuf<f64>,
+    up: Option<PinnedBuf<f64>>,
+    into: [DeviceBuf<f64>; 2],
+    back: [Option<PinnedBuf<f64>>; 2],
+    found: Vec<Call>,
+}
+
+/// The step after `eri`: every product a plan of its slabs serves through
+/// [`ConventionalManager::build_jk`], in one `run`, each read back.
+#[derive(Clone, Copy)]
+struct Jk;
+
+impl Step<Run> for Jk {
+    const NAME: &'static str = "jk";
+    type Output = Products;
+    type Reads = (Eri,);
+
+    fn slot(bus: &Run) -> &Slot<Products> {
+        &bus.jk
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Products> {
+        let n2 = s.dims.n_ao * s.dims.n_ao;
+        let len = 5 * n2 + 2 * s.dims.n_ao * OCC;
+        budget.locks(
+            std::iter::once(LockId::Manager(ManagerId::Eri))
+                .chain((0..budget.gpus()).map(LockId::Gpu)),
+        );
+        Ok(Products {
+            inputs: budget.device(GPU0, len),
+            up: Some(budget.pinned(GPU0, len)),
+            into: [budget.device(GPU0, n2), budget.device(GPU0, n2)],
+            back: [Some(budget.pinned(GPU0, n2)), Some(budget.pinned(GPU0, n2))],
+            found: Vec::new(),
+        })
+    }
+
+    fn run(
+        out: &mut Products,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let eri = view.read(Eri);
+        let n = s.dims.n_ao;
+        let n2 = n * n;
+        // The densities, a factor of D1's first columns and a right factor
+        // of D2's, and the two dense forms they stand for.
+        let dms = npy("dm_h2o_cc-pvdz.npy");
+        let (c, r) = (&dms[n2..n2 + n * OCC], &dms[2 * n2..2 * n2 + n * OCC]);
+        // `a bᵀ`, each `n × OCC`.
+        let outer = |a: &[f64], b: &[f64]| -> Vec<f64> {
+            (0..n2)
+                .map(|e| {
+                    let (i, j) = (e % n, e / n);
+                    (0..OCC).map(|o| a[i + o * n] * b[j + o * n]).sum::<f64>()
+                })
+                .collect()
+        };
+        let occupied: Vec<f64> = outer(c, c).iter().map(|v| 2.0 * v).collect();
+        let shared: Vec<f64> = (outer(c, r).iter().zip(outer(r, c)))
+            .map(|(a, b)| a + b)
+            .collect();
+        let mut up = out.up.take().expect("the upload's pinned end is home");
+        let host = (dms.iter().chain(c).chain(r).chain(&occupied).chain(&shared)).copied();
+        for (to, v) in up.iter_mut().zip(host) {
+            *to = v;
+        }
+        let stream = held.gpu(GPU0).stream();
+        out.up = Some(stream.upload(&mut out.inputs, up)?.sync()?);
+
+        let Products {
+            inputs,
+            into,
+            back,
+            found,
+            ..
+        } = out;
+        let at = |i: usize| part(inputs, i * n2, n2);
+        let (c, r) = (
+            part(inputs, 3 * n2, n * OCC),
+            part(inputs, 3 * n2 + n * OCC, n * OCC),
+        );
+        let factors = 3 * n2 + 2 * n * OCC;
+        let (occupied, shared) = (part(inputs, factors, n2), part(inputs, factors + n2, n2));
+        let (d0, d1, d2) = (
+            Density::Dense(at(0)),
+            Density::Dense(at(1)),
+            Density::Dense(at(2)),
+        );
+        let apart: &[(&[f64], &[f64])] = &[(&[1.0], &[0.0]), (&[0.0], &[1.0])];
+        let both: &[(&[f64], &[f64])] = &[(&[1.0, 0.0], &[1.0, 0.0]), (&[0.0, 1.0], &[0.0, 1.0])];
+        let calls: [(&'static str, Vec<Density<'_>>, Weights<'_>); 7] = [
+            ("J and K of D0", vec![d0], apart),
+            ("J and K of D1", vec![d1], apart),
+            ("J and K of D2", vec![d2], apart),
+            (
+                "the closed shell's J - K/2 of D0",
+                vec![d0],
+                &[(&[1.0], &[-0.5])],
+            ),
+            (
+                "the spin Fock terms of D1 and D2",
+                vec![d1, d2],
+                &[(&[1.0, 1.0], &[-1.0, 0.0]), (&[1.0, 1.0], &[0.0, -1.0])],
+            ),
+            (
+                "J + K from C and from 2 C C^T",
+                vec![Density::Occupied(c, OCC), Density::Dense(occupied)],
+                both,
+            ),
+            (
+                "J + K from C against R and from C R^T + R C^T",
+                vec![Density::Shared(c, r, OCC), Density::Dense(shared)],
+                both,
+            ),
+        ];
+        let mut times = PassTimes::default();
+        for (k, (what, d, weights)) in calls.into_iter().enumerate() {
+            let [a, b] = into;
+            let mut sums: Vec<JkSum<'_, '_>> = (weights.iter())
+                .zip([part_mut(a, 0, n2), part_mut(b, 0, n2)])
+                .map(|(&(j, k), into)| JkSum { j, k, into })
+                .collect();
+            // The closed shell's call timed, as `[scf] stage_sync` asks.
+            let timed = (k == 3).then_some(&mut times);
+            let result = eri.build_jk(&s.dims, &s.basis, held, (&d, false), &mut sums, timed);
+            let count = sums.len();
+            drop(sums);
+            let read = match result {
+                Err(e) => Err(e),
+                Ok(()) => {
+                    let stream = held.gpu(GPU0).stream();
+                    let mut got = Vec::new();
+                    for (m, h) in into.iter().zip(back.iter_mut()).take(count) {
+                        let pinned = h.take().expect("the read-back's pinned end is home");
+                        let pinned = stream.download(pinned, m)?.sync()?;
+                        got.push(pinned.to_vec());
+                        *h = Some(pinned);
+                    }
+                    Ok(got)
+                }
+            };
+            found.push((what, read));
+        }
+        assert!(
+            times.contract > std::time::Duration::ZERO,
+            "the timed call is timed"
+        );
+        Ok(())
+    }
+}
+
+/// A file of the test data, Fortran order.
+fn npy(name: &str) -> Vec<f64> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    fb_io::npy::read_npy(&dir.join(name)).unwrap().data
+}
+
+/// Each product of the `jk` step on the plan `what` against PySCF's exact
+/// J and K of water's three random densities (`tests/data`,
+/// `conventional_reference.py`), each element within [`BAR`] of the
+/// reference's largest: J and K of each apart, `K = X Dp` and `J = (G +
+/// ½ X) Dp`; the closed shell's `J − K/2 = G Dp` of `D0`; the open
+/// shell's `J(D1 + D2) − K(D1)` and `J(D1 + D2) − K(D2)`, `G Dp(Dt) ∓ ½ X
+/// Dp(Ds)`, with `D1` and `D2` the alpha and beta densities. A factor's
+/// `J + K` is its dense form's within the same bar, each through both
+/// slabs. Without `X` the closed shell's is PySCF's and J and K apart
+/// are refused `Unsupported`, naming `X`, and every other call with them.
+///
+/// Each element is a sum through one slab or two of at most `n_pp = 300`
+/// products of O(1) terms, plus the packing's and the combination's
+/// roundings, all far under the bar (`pass_tests.rs`); the reference's
+/// libcint integrals are good to ~1e-14.
+fn products_are_pyscfs(what: &str, with_x: bool, found: &[Call]) {
+    let n2 = 24 * 24;
+    let (js, ks) = (npy("j_h2o_cc-pvdz.npy"), npy("k_h2o_cc-pvdz.npy"));
+    let (j, k) = (
+        |i: usize| &js[i * n2..][..n2],
+        |i: usize| &ks[i * n2..][..n2],
+    );
+    let comb = |terms: &[(f64, &[f64])]| -> Vec<f64> {
+        (0..n2)
+            .map(|e| terms.iter().map(|(w, m)| w * m[e]).sum())
+            .collect()
+    };
+    let close = |call: &str, got: &[f64], want: &[f64]| {
+        let largest = want.iter().fold(0f64, |m, v| m.max(v.abs()));
+        let error = (got.iter().zip(want)).fold(0f64, |m, (g, w)| m.max((g - w).abs()));
+        println!("{what}, {call}: off by {error:e} of largest {largest:e}");
+        assert!(largest > 0.1, "{what}, {call}: the reference is not empty");
+        assert!(
+            error <= BAR * largest,
+            "{what}, {call}: off by {error:e} of largest {largest:e}"
+        );
+    };
+    let wants: [Option<Vec<Vec<f64>>>; 5] = [
+        Some(vec![j(0).to_vec(), k(0).to_vec()]),
+        Some(vec![j(1).to_vec(), k(1).to_vec()]),
+        Some(vec![j(2).to_vec(), k(2).to_vec()]),
+        Some(vec![comb(&[(1.0, j(0)), (-0.5, k(0))])]),
+        Some(vec![
+            comb(&[(1.0, j(1)), (1.0, j(2)), (-1.0, k(1))]),
+            comb(&[(1.0, j(1)), (1.0, j(2)), (-1.0, k(2))]),
+        ]),
+    ];
+    assert_eq!(found.len(), 7, "{what}: every call");
+    for (i, (call, result)) in found.iter().enumerate() {
+        // Without X, only the closed shell's product reads G alone.
+        if !with_x && i != 3 {
+            let e = result
+                .as_ref()
+                .err()
+                .unwrap_or_else(|| panic!("{what}, {call}: not refused"));
+            println!("{what}, {call}: refused, {}", e.message);
+            assert_eq!(
+                e.kind,
+                ErrorKind::Unsupported,
+                "{what}, {call}: {}",
+                e.message
+            );
+            assert!(
+                e.message.contains("X") && e.message.contains("G alone"),
+                "{what}, {call}: {}",
+                e.message
+            );
+            continue;
+        }
+        let got = result
+            .as_ref()
+            .unwrap_or_else(|e| panic!("{what}, {call}: {}", e.message));
+        match wants.get(i) {
+            Some(Some(want)) => {
+                assert_eq!(got.len(), want.len(), "{what}, {call}: the matrices");
+                for (g, w) in got.iter().zip(want) {
+                    close(call, g, w);
+                }
+            }
+            _ => close(call, &got[0], &got[1]),
+        }
     }
 }
 
@@ -183,6 +459,7 @@ fn bus(p: Plan<'_>, backing: Backing) -> Arc<Run> {
             with_x: p.with_x,
         },
         eri: Slot::new(),
+        jk: Slot::new(),
     })
 }
 
@@ -193,13 +470,13 @@ fn run_on(p: Plan<'_>) -> Found {
     let executor = Executor::new(2);
     let dry = {
         let mut dag = Dag::new();
-        dag.add(Eri);
+        dag.add(Jk).add(Eri);
         let plan = dag.build(bus(p, Backing::Cards)).unwrap();
         plan.budget(&executor).unwrap();
         plan.bus().ledger().table()
     };
     let mut dag = Dag::new();
-    dag.add(Eri);
+    dag.add(Jk).add(Eri);
     let plan = dag.build(bus(p, Backing::Real)).unwrap();
     plan.budget(&executor).unwrap();
     let table = plan.bus().ledger().table();
@@ -219,15 +496,15 @@ fn run_on(p: Plan<'_>) -> Found {
         &[Slab::G][..]
     };
     assert!(manager.holds(Slab::G) && manager.holds(Slab::X) == p.with_x);
-    // The triangle pass over the slabs just built unscreened, J = (G + ½
-    // X) Dp against PySCF's.
-    if p.with_x && p.threshold == 0.0 {
+    // The products of the slabs just built unscreened, against PySCF's.
+    if p.threshold == 0.0 {
         let what = format!(
-            "{} GPU(s) at mem_per_gpu = {:?}",
+            "{} GPU(s), X {}, at mem_per_gpu = {:?}",
             devices.len(),
+            p.with_x,
             p.mem_per_gpu
         );
-        super::pass_tests::product_is_pyscfs_j(&what, &manager, devices, &reader.budget("pass"));
+        products_are_pyscfs(&what, p.with_x, &plan.output(Jk).found);
     }
     Found {
         slabs: (held.iter())
@@ -310,7 +587,6 @@ fn check(what: &str, got: &[f64], want: &[f64]) {
 fn water_g_and_x_are_pyscfs_on_one_gpu_and_two_streamed_and_resident() {
     let basis = water();
     let dims = EriDims::count(&basis, None);
-    let least = ConventionalManager::least_mem_per_gpu(&dims, &basis, 2);
     let n_pp = pidx(dims.n_ao, 0);
     let len = pidx(n_pp, 0) as u64;
     let want = [reference(Slab::G), reference(Slab::X)];
@@ -318,6 +594,7 @@ fn water_g_and_x_are_pyscfs_on_one_gpu_and_two_streamed_and_resident() {
         let n_gpus = devices.len();
         for with_x in [false, true] {
             let n_slabs = if with_x { 2 } else { 1 };
+            let least = ConventionalManager::least_mem_per_gpu(&dims, &basis, 2, products(with_x));
             for (limit, resident) in [(least, false), (1 << 30, true)] {
                 let what = format!(
                     "water on {n_gpus} GPU(s), {n_slabs} slab(s), at mem_per_gpu = {limit}"
@@ -398,7 +675,7 @@ fn water_g_and_x_are_pyscfs_on_one_gpu_and_two_streamed_and_resident() {
 fn the_screened_slabs_are_within_the_reported_bound_of_the_unscreened() {
     let basis = water();
     let dims = EriDims::count(&basis, None);
-    let least = ConventionalManager::least_mem_per_gpu(&dims, &basis, 2);
+    let least = ConventionalManager::least_mem_per_gpu(&dims, &basis, 2, products(true));
     for devices in [&[0][..], &[0, 0][..]] {
         let plan = |threshold| Plan {
             devices,
@@ -453,13 +730,21 @@ fn the_screened_slabs_are_within_the_reported_bound_of_the_unscreened() {
 fn a_limit_under_the_least_is_refused_naming_the_key_its_value_and_the_least() {
     let basis = water();
     let dims = EriDims::count(&basis, None);
-    let least = ConventionalManager::least_mem_per_gpu(&dims, &basis, 2);
+    let least = ConventionalManager::least_mem_per_gpu(&dims, &basis, 2, products(true));
     let caps = Caps::read(&[0], &[None], None, Backing::Dry).unwrap();
     let ledger = Ledger::new(caps, Backing::Dry, vec![0], false);
     let budget = ledger.budget("eri");
-    let refused = ConventionalManager::new(&dims, &basis, 2, Some(least - 1), 0.0, true, &budget)
-        .err()
-        .expect("a limit under the least is refused");
+    let refused = ConventionalManager::new(
+        &dims,
+        &basis,
+        2,
+        Some(least - 1),
+        0.0,
+        products(true),
+        &budget,
+    )
+    .err()
+    .expect("a limit under the least is refused");
     println!("{}", refused.message);
     assert_eq!(
         refused.kind,
@@ -475,7 +760,8 @@ fn a_limit_under_the_least_is_refused_naming_the_key_its_value_and_the_least() {
         assert!(refused.message.contains(&part), "{}", refused.message);
     }
     assert!(
-        ConventionalManager::new(&dims, &basis, 2, Some(least), 0.0, true, &budget).is_ok(),
+        ConventionalManager::new(&dims, &basis, 2, Some(least), 0.0, products(true), &budget)
+            .is_ok(),
         "the least itself is accepted"
     );
 }
