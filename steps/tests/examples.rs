@@ -52,7 +52,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 12] = [
+const EXAMPLES: [&str; 13] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -61,6 +61,7 @@ const EXAMPLES: [&str; 12] = [
     "conventional_rhf.toml",
     "conventional_rohf.toml",
     "localization.toml",
+    "stability.toml",
     "gradient.toml",
     "hessian.toml",
     "resources.toml",
@@ -384,6 +385,33 @@ fn localization_example() {
     assert!((1..=64).contains(&sweeps), "{text}");
     let c_local = fb_io::npy::read_npy(&dir.join("localized_orbitals.npy")).unwrap();
     assert_eq!(c_local.shape, [24, 5], "water's AOs by its occupied");
+}
+
+/// The stability example: the SCF's products at the DF-RHF's bar, then
+/// `stability.json`: water's three lowest orbital Hessian eigenvalues,
+/// ascending and positive, each residual within the tolerance, and the
+/// solution stable.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn stability_example() {
+    let dir = ran("example_stability", "stability.toml");
+    energy_at_bar(&dir, WATER_ENERGY);
+    let text = std::fs::read_to_string(dir.join("stability.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("stability.json parses");
+    let values: Vec<f64> = (json["eigenvalues"].as_array().unwrap().iter())
+        .map(|e| e.as_f64().unwrap())
+        .collect();
+    assert_eq!(values.len(), 3, "{text}");
+    assert!(
+        values[0] > 0.0 && values.windows(2).all(|p| p[0] <= p[1]),
+        "{text}"
+    );
+    let tolerance = json["tolerance"].as_f64().unwrap();
+    assert!(
+        (json["residuals"].as_array().unwrap().iter()).all(|r| r.as_f64().unwrap() <= tolerance),
+        "{text}"
+    );
+    assert_eq!(json["stable"], true, "{text}");
 }
 
 /// The gradient example: the SCF's products at the DF-RHF's bar, then

@@ -45,6 +45,7 @@ pub mod orthogonalizer;
 pub mod overlap;
 mod pcg;
 pub mod scf;
+pub mod stability;
 
 use std::path::Path;
 
@@ -142,10 +143,11 @@ fn timing_of<S: Report>(plan: &Plan<MainBus>, timing: &mut Value) {
 /// The steps that say something: a step's row here is all
 /// [`Run::report`](crate::Run::report) and `timing.json`
 /// ([`Run::write`](crate::Run::write)) know of it.
-static REPORTS: [Reporter; 7] = [
+static REPORTS: [Reporter; 8] = [
     Reporter::of::<eri::EriStep>(),
     Reporter::of::<scf::ScfStep>(),
     Reporter::of::<localization::LocalizationStep>(),
+    Reporter::of::<stability::StabilityStep>(),
     Reporter::of::<gradient::DfGradientStep>(),
     Reporter::of::<gradient::GradientStep>(),
     Reporter::of::<hessian_response::HessianResponseStep>(),

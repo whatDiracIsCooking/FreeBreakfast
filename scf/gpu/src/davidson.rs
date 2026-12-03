@@ -1,0 +1,734 @@
+//! A block Davidson on gpu0: the lowest k eigenpairs of a symmetric
+//! operator known only as the caller's function, its preconditioner a
+//! diagonal on the device. The stability check's eigensolver, over the
+//! orbital Hessian's product.
+//!
+//! From k unit vectors, the subspace V (orthonormal, `n × m`) and its
+//! products `AV`, an iteration:
+//!
+//! 1. forms `G = Vᵀ A V` (`m × m`) and reads it; the host diagonalizes it
+//!    by cyclic Jacobi, symmetrized, and keeps its lowest k pairs `(λ, y)`;
+//! 2. uploads them and forms the Ritz vectors `X = V Y`, their products
+//!    `AX = AV Y`, the residuals `r = AX − X diag(λ)` and their norms, the
+//!    corrections `t = P r` (`P` the preconditioner's diagonal),
+//!    projected off V twice, and their Gram matrix `S = Tᵀ T`; reads the
+//!    norms and S. A pair whose `‖r‖` is at or under the tolerance has
+//!    converged; when all k have, X is the caller's;
+//! 3. orthonormalizes the unconverged corrections on the host from S
+//!    (`S̃ = D^(-1/2) S D^(-1/2) = U σ Uᵀ`, `D = diag(S)`, the directions of
+//!    σ above `KEEP` kept, so the new block is orthonormal to round-off
+//!    over σ's smallest), dropping a correction the projection left under
+//!    `KEEP` of its norm (it lies in V already); uploads the transform Z
+//!    and appends `T Z` to V, collapsing V to X first when the subspace is
+//!    full, and applies the operator to the new block.
+//!
+//! **Four turns an iteration**, each ending in one host read after its
+//! last enqueue (`turn_read!`, `docs/gpu_layer.md`, "The runtime"): G;
+//! the Ritz pairs' upload; the norms and S; and Z's upload. An upload is
+//! read alone, at a stream the turn before left idle, before the BLAS
+//! calls that read it, which take gpu0's resources mutably. Every scalar a
+//! BLAS call takes is a host value; λ reaches the residual as a device
+//! diagonal.
+//!
+//! **Its vectors are the caller's step scratch**, laid out by
+//! [`Davidson::new`] in `mem_budget` and again in `run`, and carved once a
+//! run ([`Davidson::carve`]); the [`Eigensolver`] it gets solves as often
+//! as the caller asks, in them. The Ritz vectors are the caller's buffer.
+//! The operator, a function, may be any symmetric one: the orbital
+//! Hessian's product, or an augmented Hessian over it.
+
+use contracts::{debug_requires, requires};
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core::{eq, fits_i32, le};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut,
+};
+use fb_core_gpu::flow::Held;
+
+use crate::{GPU0, LEFT, OP_N, OP_T, RIGHT};
+
+/// The kept share: an eigenvalue of the corrections' normalized Gram
+/// matrix at or under it is dropped, and so is a correction whose norm
+/// the projection off V cut under it. At 1e-3 the new block is
+/// orthonormal to `ε / 1e-3`, about 2e-13, so the Rayleigh–Ritz step's
+/// `VᵀV = 1` holds to round-off.
+const KEEP: f64 = 1e-3;
+
+/// The solve's tenants of the caller's scratch, for k pairs of an
+/// operator of order n in a subspace of at most `subspace` vectors: the
+/// one layout `mem_budget` declares and `run` carves.
+pub struct Davidson {
+    n: usize,
+    k: usize,
+    subspace: usize,
+    v: Span<f64>,
+    av: Span<f64>,
+    ax: Span<f64>,
+    w: Span<f64>,
+    t: Span<f64>,
+    projection: Span<f64>,
+    scalars: Span<f64>,
+    ritz: Span<f64>,
+    z: Span<f64>,
+    one: Span<f64>,
+    h_scalars: Span<f64>,
+    h_ritz: Span<f64>,
+    h_one: Span<f64>,
+}
+
+/// The solve's tenants carved from a lease for one `run`
+/// ([`Davidson::carve`]): it solves as often as asked in them.
+pub struct Eigensolver<'a> {
+    n: usize,
+    k: usize,
+    subspace: usize,
+    v: DeviceScratch<'a, f64>,
+    av: DeviceScratch<'a, f64>,
+    ax: DeviceScratch<'a, f64>,
+    w: DeviceScratch<'a, f64>,
+    t: DeviceScratch<'a, f64>,
+    projection: DeviceScratch<'a, f64>,
+    scalars: DeviceScratch<'a, f64>,
+    ritz: DeviceScratch<'a, f64>,
+    z: DeviceScratch<'a, f64>,
+    one: DeviceScratch<'a, f64>,
+    /// The host ends, home between turns; `None` once a read has failed,
+    /// which ends the solver.
+    h: Option<PinnedScratch<'a, f64>>,
+    h_ritz: Option<PinnedScratch<'a, f64>>,
+    h_one: Option<PinnedScratch<'a, f64>>,
+}
+
+impl Davidson {
+    /// The solve's tenants, after what `device` and `pinned` already hold:
+    /// on gpu0 V and AV, `n × subspace` each, X's products, the residuals
+    /// and the corrections, `n × k` each, the projection's coefficients,
+    /// `subspace × k`, the scalars (G, the norms and S), the Ritz pairs,
+    /// Z and a device 1.0; pinned, the scalars', the Ritz pairs' and the
+    /// 1.0's host ends.
+    #[requires(fits_i32!(n.checked_mul(subspace)), "the subspace's vectors fit a 32-bit index")]
+    #[debug_requires(
+        le!(1, k) && le!(k, subspace) && le!(subspace, n),
+        "a pair, a subspace that holds k, an operator that holds the subspace"
+    )]
+    #[must_use]
+    pub fn new(
+        device: &mut Layout,
+        pinned: &mut Layout,
+        n: usize,
+        k: usize,
+        subspace: usize,
+    ) -> Davidson {
+        let (s, scalars) = (subspace, subspace * subspace + 2 * k + k * k);
+        Davidson {
+            n,
+            k,
+            subspace,
+            v: device.span(n * s),
+            av: device.span(n * s),
+            ax: device.span(n * k),
+            w: device.span(n * k),
+            t: device.span(n * k),
+            projection: device.span(s * k),
+            scalars: device.span(scalars),
+            ritz: device.span(k + s * k),
+            z: device.span(k * k),
+            one: device.span(1),
+            h_scalars: pinned.span(scalars),
+            h_ritz: pinned.span(k + s * k),
+            h_one: pinned.span(1),
+        }
+    }
+
+    /// The tenants carved from `scratch` on gpu0, once for the `run`.
+    ///
+    /// # Panics
+    /// If a span meets a tenant already carved from `scratch`: the layout
+    /// is carved twice in one run.
+    #[must_use]
+    pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> Eigensolver<'a> {
+        let dev = |span| scratch.device(GPU0, span);
+        Eigensolver {
+            n: self.n,
+            k: self.k,
+            subspace: self.subspace,
+            v: dev(self.v),
+            av: dev(self.av),
+            ax: dev(self.ax),
+            w: dev(self.w),
+            t: dev(self.t),
+            projection: dev(self.projection),
+            scalars: dev(self.scalars),
+            ritz: dev(self.ritz),
+            z: dev(self.z),
+            one: dev(self.one),
+            h: Some(scratch.pinned(GPU0, self.h_scalars)),
+            h_ritz: Some(scratch.pinned(GPU0, self.h_ritz)),
+            h_one: Some(scratch.pinned(GPU0, self.h_one)),
+        }
+    }
+}
+
+impl Eigensolver<'_> {
+    /// The lowest `values.len()` eigenpairs of the operator, at most the
+    /// layout's k: the eigenvalues ascending into `values`, each pair's
+    /// residual norm `‖A x − λ x‖` into `residuals`, the eigenvectors
+    /// (orthonormal) into `vectors`, `n` each side by side; and the
+    /// iterations run. It starts from the unit vectors at the indices
+    /// `start`, one a pair, distinct, and stops when every residual is at
+    /// or below `tolerance`; an eigenvalue is then within `‖r‖² / gap` of
+    /// the operator's, `gap` its distance to the rest of the spectrum.
+    ///
+    /// `op(held, input, output)` is `output = A input`, both `n × m` on
+    /// gpu0 side by side, `m` at most k; `diagonal` the preconditioner's,
+    /// `n` long. Everything is on gpu0's stream; the operator orders
+    /// whatever else it runs before its output's last write there.
+    ///
+    /// # Errors
+    /// `MaxIterationsExceeded`, naming `step`, when a pair is still above
+    /// the tolerance after `max_iterations` iterations; `Numerical`, naming
+    /// `step`, when every correction of an unconverged pair lies in the
+    /// subspace already (it has stagnated); or the operator's, an
+    /// enqueue's or a read's failure.
+    ///
+    /// # Panics
+    /// If an earlier solve's read failed, which took a host end with it.
+    #[debug_requires(
+        le!(1, values.len())
+            && le!(values.len(), self.k)
+            && eq!(values.len(), residuals.len())
+            && eq!(values.len(), start.len())
+            && le!(self.n * values.len(), vectors.len())
+            && le!(self.n, diagonal.len()),
+        "a pair and at most k, a start and a residual each, vectors and diagonal hold them"
+    )]
+    #[debug_requires(
+        start.iter().all(|&i| i < self.n)
+            && start.iter().enumerate().all(|(j, i)| !start[..j].contains(i)),
+        "the start's indices are distinct and within the operator"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the problem, its start, its stop, its results and its operator"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the iteration, turn for turn")]
+    pub fn solve(
+        &mut self,
+        held: &mut Held<'_>,
+        step: &str,
+        diagonal: &impl DeviceSlice<f64>,
+        start: &[usize],
+        (tolerance, max_iterations): (f64, usize),
+        (values, residuals): (&mut [f64], &mut [f64]),
+        vectors: &mut impl DeviceSliceMut<f64>,
+        mut op: impl FnMut(&mut Held<'_>, &Part<'_, f64>, &mut PartMut<'_, f64>) -> Status,
+    ) -> Result<usize> {
+        let Eigensolver {
+            n,
+            k: layout_k,
+            subspace,
+            v,
+            av,
+            ax,
+            w,
+            t,
+            projection,
+            scalars,
+            ritz,
+            z,
+            one,
+            h: home,
+            h_ritz: home_ritz,
+            h_one: home_one,
+        } = self;
+        let (n, s, k, lk) = (*n, *subspace, values.len(), *layout_k);
+        // The scalars' layout: G, `s × s`, the residuals' and corrections'
+        // squared norms, `lk` each, and S, `lk × lk`.
+        let (at_r, at_t, at_s) = (s * s, s * s + lk, s * s + 2 * lk);
+        let mut h = home
+            .take()
+            .expect("the scalars' host end is home: no earlier read failed");
+        let mut h_ritz = home_ritz
+            .take()
+            .expect("the Ritz pairs' host end is home: no earlier read failed");
+        let mut h_one = home_one
+            .take()
+            .expect("the 1.0's host end is home: no earlier read failed");
+        // In range: `new` refused an n × subspace past i32, and k, m and the
+        // new block are at most the subspace.
+        let (ni, ki, nk) = (n as i32, k as i32, n * k);
+        #[allow(
+            clippy::disallowed_macros,
+            reason = "the projected problem and its transforms, subspace² doubles each"
+        )]
+        let (mut g, mut y, mut gram, mut basis) = (
+            vec![0.0; s * s],
+            vec![0.0; s * s],
+            vec![0.0; k * k],
+            vec![0.0; k * k],
+        );
+        #[allow(
+            clippy::disallowed_macros,
+            reason = "per pair, its λ, ‖r‖² and ‖t‖²: 3 k doubles"
+        )]
+        let (mut lambda, mut r2, mut t2) = (vec![0.0; k], vec![0.0; k], vec![0.0; k]);
+
+        // V = the start's unit vectors, through the device 1.0; their
+        // products.
+        let gpu = held.gpu(GPU0);
+        h_one[0] = 1.0;
+        let staged = gpu.stream().upload(one, h_one)?;
+        gpu.stream().zero(&mut part_mut(v, 0, nk))?;
+        for (j, &i) in start.iter().enumerate() {
+            gpu.stream()
+                .copy_device(&mut part_mut(v, i + n * j, 1), &part(&*one, 0, 1))?;
+        }
+        *home_one = Some(turn_read!(staged)?);
+        op(held, &part(&*v, 0, nk), &mut part_mut(av, 0, nk))?;
+        let mut m = k;
+
+        let mut iterations = 0;
+        loop {
+            // 1. G = Vᵀ AV, read and diagonalized on the host.
+            let (mi, mm) = (m as i32, m * m);
+            let gpu = held.gpu(GPU0);
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                mi,
+                mi,
+                ni,
+                1.0,
+                &part(&*v, 0, n * m),
+                ni,
+                &part(&*av, 0, n * m),
+                ni,
+                0.0,
+                &mut part_mut(scalars, 0, mm),
+                mi,
+            )?;
+            h = turn_read!(gpu.stream().download(h, &part(&*scalars, 0, mm))?)?;
+            for c in 0..m {
+                for r in 0..m {
+                    g[r + m * c] = 0.5 * (h[r + m * c] + h[c + m * r]);
+                }
+            }
+            jacobi(&mut g[..mm], &mut y[..mm], m);
+            iterations += 1;
+
+            // 2. The Ritz pairs up, X, AX, the residuals, the corrections
+            // projected off V, and their norms and Gram matrix read.
+            let order = ascending(&g[..mm], m);
+            for (j, &e) in order.iter().take(k).enumerate() {
+                lambda[j] = g[e + m * e];
+                h_ritz[j] = lambda[j];
+                h_ritz[k + m * j..k + m * (j + 1)].copy_from_slice(&y[m * e..m * (e + 1)]);
+            }
+            let gpu = held.gpu(GPU0);
+            h_ritz = turn_read!(
+                gpu.stream()
+                    .upload(&mut part_mut(ritz, 0, k + m * k), h_ritz)?
+            )?;
+            let (lambda_dev, y_dev) = (part(&*ritz, 0, k), part(&*ritz, k, m * k));
+            let (v_m, av_m) = (part(&*v, 0, n * m), part(&*av, 0, n * m));
+            let x = &mut part_mut(vectors, 0, nk);
+            gpu.gemm(
+                OP_N, OP_N, ni, ki, mi, 1.0, &v_m, ni, &y_dev, mi, 0.0, x, ni,
+            )?;
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                ni,
+                ki,
+                mi,
+                1.0,
+                &av_m,
+                ni,
+                &y_dev,
+                mi,
+                0.0,
+                &mut part_mut(ax, 0, nk),
+                ni,
+            )?;
+            gpu.dgmm(
+                RIGHT,
+                ni,
+                ki,
+                &*x,
+                ni,
+                &lambda_dev,
+                &mut part_mut(w, 0, nk),
+                ni,
+            )?;
+            gpu.geam(
+                OP_N,
+                OP_N,
+                ni,
+                ki,
+                1.0,
+                &part(&*ax, 0, nk),
+                ni,
+                -1.0,
+                &part(&*w, 0, nk),
+                ni,
+                &mut part_mut(t, 0, nk),
+                ni,
+            )?;
+            dots(gpu, n, k, &*t, &mut part_mut(scalars, at_r, k))?;
+            gpu.dgmm(
+                LEFT,
+                ni,
+                ki,
+                &part(&*t, 0, nk),
+                ni,
+                diagonal,
+                &mut part_mut(w, 0, nk),
+                ni,
+            )?;
+            dots(gpu, n, k, &*w, &mut part_mut(scalars, at_t, k))?;
+            for _ in 0..2 {
+                gpu.gemm(
+                    OP_T,
+                    OP_N,
+                    mi,
+                    ki,
+                    ni,
+                    1.0,
+                    &v_m,
+                    ni,
+                    &part(&*w, 0, nk),
+                    ni,
+                    0.0,
+                    &mut part_mut(projection, 0, m * k),
+                    mi,
+                )?;
+                gpu.gemm(
+                    OP_N,
+                    OP_N,
+                    ni,
+                    ki,
+                    mi,
+                    -1.0,
+                    &v_m,
+                    ni,
+                    &part(&*projection, 0, m * k),
+                    mi,
+                    1.0,
+                    &mut part_mut(w, 0, nk),
+                    ni,
+                )?;
+            }
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                ki,
+                ki,
+                ni,
+                1.0,
+                &part(&*w, 0, nk),
+                ni,
+                &part(&*w, 0, nk),
+                ni,
+                0.0,
+                &mut part_mut(scalars, at_s, k * k),
+                ki,
+            )?;
+            let read = gpu
+                .stream()
+                .download(h, &part(&*scalars, at_r, at_s + k * k - at_r))?;
+            h = turn_read!(read)?;
+            for j in 0..k {
+                (r2[j], t2[j]) = (h[j], h[lk + j]);
+                residuals[j] = r2[j].max(0.0).sqrt();
+                values[j] = lambda[j];
+            }
+            let corrections = 2 * lk;
+            for c in 0..k {
+                gram[k * c..k * (c + 1)]
+                    .copy_from_slice(&h[corrections + k * c..corrections + k * (c + 1)]);
+            }
+            // A NaN residual is not at or below the tolerance: its pair
+            // stays unconverged, and stagnates.
+            let open: usize = residuals
+                .iter()
+                .filter(|&&r| r > tolerance || r.is_nan())
+                .count();
+            if open == 0 {
+                *home = Some(h);
+                *home_ritz = Some(h_ritz);
+                return Ok(iterations);
+            }
+            if iterations == max_iterations {
+                let largest = residuals.iter().fold(0.0_f64, |l, &r| l.max(r));
+                *home = Some(h);
+                *home_ritz = Some(h_ritz);
+                return Err(Error::max_iterations_exceeded(format!(
+                    "{step}: {open} of {k} eigenpairs above the tolerance {tolerance:.1e} after \
+                     {max_iterations} iterations, the largest |r| {largest:.3e}"
+                )));
+            }
+
+            // 3. The new block: the unconverged corrections orthonormalized
+            // on the host into Z, uploaded, V's next columns T Z.
+            let kept = new_block(
+                (&gram, &t2, &*residuals),
+                (tolerance, k),
+                &mut basis,
+                &mut h_ritz[..k * k],
+            );
+            if m + kept > s {
+                // The subspace is full: collapse it to X and AX.
+                let gpu = held.gpu(GPU0);
+                gpu.stream()
+                    .copy_device(&mut part_mut(v, 0, nk), &part(&*vectors, 0, nk))?;
+                gpu.stream()
+                    .copy_device(&mut part_mut(av, 0, nk), &part(&*ax, 0, nk))?;
+                m = k;
+            }
+            let b = kept.min(s - m);
+            if b == 0 {
+                *home = Some(h);
+                *home_ritz = Some(h_ritz);
+                return Err(Error::numerical(format!(
+                    "{step}: the Davidson stagnated at iteration {iterations}: {open} of {k} \
+                     eigenpairs above the tolerance {tolerance:.1e} and no correction outside \
+                     the subspace"
+                )));
+            }
+            let (bi, nb) = (b as i32, n * b);
+            let gpu = held.gpu(GPU0);
+            h_ritz = turn_read!(gpu.stream().upload(&mut part_mut(z, 0, k * b), h_ritz)?)?;
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                ni,
+                bi,
+                ki,
+                1.0,
+                &part(&*w, 0, nk),
+                ni,
+                &part(&*z, 0, k * b),
+                ki,
+                0.0,
+                &mut part_mut(v, n * m, nb),
+                ni,
+            )?;
+            op(held, &part(&*v, n * m, nb), &mut part_mut(av, n * m, nb))?;
+            m += b;
+        }
+    }
+}
+
+/// The new block's transform into `z`, `k × b` column-major, and `b`: the
+/// corrections of the pairs whose residual `residuals` is above
+/// `tolerance` and whose projection off V kept more than [`KEEP`] of its
+/// norm (`gram`'s diagonal, `S`, against `t2`, its squared norm before),
+/// normalized, then orthonormalized through the eigenvectors of their
+/// normalized Gram matrix above [`KEEP`], into `basis`'s space. Rows of
+/// the other pairs are zero.
+fn new_block(
+    (gram, t2, residuals): (&[f64], &[f64], &[f64]),
+    (tolerance, k): (f64, usize),
+    basis: &mut [f64],
+    z: &mut [f64],
+) -> usize {
+    let mut candidates = Vec::new();
+    for j in 0..k {
+        let open = residuals[j] > tolerance || residuals[j].is_nan();
+        let s = gram[j + k * j];
+        if open && s > KEEP * KEEP * t2[j] && s > 0.0 {
+            candidates.push(j);
+        }
+    }
+    let c = candidates.len();
+    if c == 0 {
+        return 0;
+    }
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "the candidates' Gram matrix, at most k²"
+    )]
+    let mut normalized = vec![0.0; c * c];
+    for (q, &jq) in candidates.iter().enumerate() {
+        for (p, &jp) in candidates.iter().enumerate() {
+            let scale = (gram[jp + k * jp] * gram[jq + k * jq]).sqrt();
+            normalized[p + c * q] = 0.5 * (gram[jp + k * jq] + gram[jq + k * jp]) / scale;
+        }
+    }
+    jacobi(&mut normalized, &mut basis[..c * c], c);
+    z.fill(0.0);
+    let mut b = 0;
+    for l in ascending(&normalized, c).into_iter().rev() {
+        let sigma = normalized[l + c * l];
+        if sigma <= KEEP {
+            continue;
+        }
+        for (p, &jp) in candidates.iter().enumerate() {
+            z[jp + k * b] = basis[p + c * l] / (gram[jp + k * jp] * sigma).sqrt();
+        }
+        b += 1;
+    }
+    b
+}
+
+/// The indices of the diagonal of the `n × n` `a` in ascending order of
+/// value, a stable sort.
+fn ascending(a: &[f64], n: usize) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&p, &q| a[p + n * p].total_cmp(&a[q + n * q]));
+    order
+}
+
+/// The eigendecomposition of the symmetric `n × n` column-major `a` in
+/// place by cyclic Jacobi, to round-off: its diagonal the eigenvalues,
+/// unordered, and `vectors`' column j the eigenvector of `a[j + n j]`.
+/// The projected problem is a few tens of vectors, where Jacobi needs no
+/// LAPACK; the rotations are `fb-stamps`' atomic SCF's.
+#[debug_requires(eq!(a.len(), n * n) && eq!(vectors.len(), n * n), "a and vectors are n × n")]
+fn jacobi(a: &mut [f64], vectors: &mut [f64], n: usize) {
+    vectors.fill(0.0);
+    for i in 0..n {
+        vectors[i + n * i] = 1.0;
+    }
+    let scale: f64 = a.iter().map(|e| e * e).sum::<f64>().max(f64::MIN_POSITIVE);
+    for _sweep in 0..100 {
+        let mut off = 0.0;
+        for j in 0..n {
+            for i in 0..j {
+                off += a[i + n * j] * a[i + n * j];
+            }
+        }
+        if off <= 1e-32 * scale {
+            break;
+        }
+        for p in 0..n {
+            for q in p + 1..n {
+                let apq = a[p + n * q];
+                if apq.abs() < 1e-300 {
+                    continue;
+                }
+                let theta = (a[q + n * q] - a[p + n * p]) / (2.0 * apq);
+                let t = 1.0_f64.copysign(theta) / (theta.abs() + theta.hypot(1.0));
+                let c = 1.0 / t.hypot(1.0);
+                let s = t * c;
+                for r in 0..n {
+                    let (arp, arq) = (a[r + n * p], a[r + n * q]);
+                    a[r + n * p] = c * arp - s * arq;
+                    a[r + n * q] = s * arp + c * arq;
+                }
+                for r in 0..n {
+                    let (apr, aqr) = (a[p + n * r], a[q + n * r]);
+                    a[p + n * r] = c * apr - s * aqr;
+                    a[q + n * r] = s * apr + c * aqr;
+                }
+                for r in 0..n {
+                    let (vrp, vrq) = (vectors[r + n * p], vectors[r + n * q]);
+                    vectors[r + n * p] = c * vrp - s * vrq;
+                    vectors[r + n * q] = s * vrp + c * vrq;
+                }
+            }
+        }
+    }
+}
+
+/// `into[i] = u_i · u_i` for the `m` columns of order `n` of `u`, side by
+/// side: one batched GEMM of `1 × 1` products.
+fn dots(
+    gpu: &mut GpuResources,
+    n: usize,
+    m: usize,
+    u: &impl DeviceSlice<f64>,
+    into: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    // In range: `new` refused an n × subspace past i32, and m is at most k.
+    let (ni, mi, stride) = (n as i32, m as i32, n as i64);
+    gpu.gemm_strided_batched(
+        OP_T, OP_N, 1, 1, ni, 1.0, u, ni, stride, u, ni, stride, 0.0, into, 1, 1, mi,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Jacobi's eigenpairs of a small symmetric matrix: `A v = λ v` for
+    /// each, to round-off, and the vectors orthonormal.
+    #[test]
+    fn jacobi_diagonalizes_a_symmetric_matrix() {
+        let n = 5;
+        let mut a = [0.0; 25];
+        for c in 0..n {
+            for r in 0..n {
+                a[r + n * c] = 1.0 / (1.0 + r as f64 + c as f64) + f64::from(u8::from(r == c));
+            }
+        }
+        let original = a;
+        let mut v = [0.0; 25];
+        jacobi(&mut a, &mut v, n);
+        for j in 0..n {
+            let lambda = a[j + n * j];
+            for r in 0..n {
+                let av: f64 = (0..n).map(|c| original[r + n * c] * v[c + n * j]).sum();
+                assert!(
+                    (av - lambda * v[r + n * j]).abs() < 1e-14,
+                    "pair {j}, row {r}"
+                );
+            }
+            for q in 0..n {
+                let dot: f64 = (0..n).map(|r| v[r + n * j] * v[r + n * q]).sum();
+                let want = f64::from(u8::from(j == q));
+                assert!((dot - want).abs() < 1e-14, "columns {j} and {q}");
+            }
+        }
+        let order = ascending(&a, n);
+        assert!(
+            order
+                .windows(2)
+                .all(|p| a[p[0] * (n + 1)] <= a[p[1] * (n + 1)])
+        );
+    }
+
+    /// The new block keeps the unconverged pairs' corrections, normalized
+    /// and orthonormal in their Gram metric, and drops a converged pair's,
+    /// one the projection emptied, and the dependent one of a near pair.
+    #[test]
+    fn the_new_block_is_orthonormal_and_drops_what_it_should() {
+        let k = 4;
+        // Corrections 0 and 1 independent, 2 nearly 1, 3 converged.
+        let gram = [
+            4.0,
+            0.2,
+            0.2,
+            0.0, //
+            0.2,
+            1.0,
+            1.0,
+            0.0, //
+            0.2,
+            1.0,
+            1.0 + 1e-12,
+            0.0, //
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+        ];
+        let t2 = [4.0, 1.0, 1.0, 1.0];
+        let residuals = [1.0, 1.0, 1.0, 1e-9];
+        let (mut basis, mut z) = ([0.0; 16], [0.0; 16]);
+        let b = new_block((&gram, &t2, &residuals), (1e-6, k), &mut basis, &mut z);
+        assert_eq!(b, 2, "the near-dependent pair gives one direction");
+        for p in 0..b {
+            for q in 0..b {
+                let zsz: f64 = (0..k)
+                    .flat_map(|i| (0..k).map(move |j| (i, j)))
+                    .map(|(i, j)| z[i + k * p] * gram[i + k * j] * z[j + k * q])
+                    .sum();
+                let want = f64::from(u8::from(p == q));
+                assert!((zsz - want).abs() < 1e-9, "({p}, {q}): {zsz}");
+            }
+            assert_eq!(z[3 + k * p], 0.0, "the converged pair is not in the block");
+        }
+    }
+}

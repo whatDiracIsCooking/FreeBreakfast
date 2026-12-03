@@ -134,6 +134,17 @@
 //! coefficients then extrapolate the ring's iterates, the Roothaan matrix,
 //! as CDIIS's alone do: `F* = Σ cᵢ Fᵢ` of the effective Fock matrices, the
 //! Roothaan step on it unchanged.
+//!
+//! **The orbital Hessian, and a Davidson over it.** Beside the loop, the
+//! closed shell's orbital Hessian M at converged orbitals, applied to a
+//! block of `n_vir × n_occ` columns by one J/K pass over their left
+//! factors ([`OrbitalHessian`], the pass a function of the same shape as
+//! the loop's), and a block Davidson for the lowest eigenpairs of any
+//! symmetric operator given as a function, preconditioned by a device
+//! diagonal ([`Davidson`], its vectors the caller's step scratch). The
+//! Hessian's CPHF and the stability check of `fb-steps` both apply M
+//! through it; the check runs the Davidson on it, preconditioned by
+//! `(ε_a − ε_i)⁻¹` above [`DENOMINATOR_FLOOR`].
 
 #![forbid(unsafe_code)]
 
@@ -165,22 +176,26 @@ macro_rules! solver_flag {
     }};
 }
 
+mod davidson;
 mod diis;
 mod driver;
 mod layout;
 mod meter;
 mod open;
+mod orbital_hessian;
 mod roothaan;
 mod turn;
 
 use fb_core_gpu::device::{wwr_blas_operation, wwr_blas_side_mode};
 use serde::Deserialize;
 
+pub use davidson::{Davidson, Eigensolver};
 pub use diis::{DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
 pub use driver::{Loop, Outcome, Start};
 pub use layout::{ScfLayout, layout};
 pub use meter::{LoopMeter, StageTimes};
 pub use open::{Open, OpenSpans, spin_densities};
+pub use orbital_hessian::{DENOMINATOR_FLOOR, OrbitalHessian};
 pub use roothaan::closed_density;
 
 /// The GPU the loop runs on, but for its J/K passes: the privileged one.
