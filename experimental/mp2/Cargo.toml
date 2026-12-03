@@ -15,11 +15,13 @@ path = "src/main.rs"
 
 # The rebuild's crates. fb-steps runs the DF-RHF and holds B; fb-core-gpu is
 # the device layer (buffers, streams, BLAS); fb-integrals-sys unpacks B's
-# packed rows into squares on the GPU (packed_gather).
+# packed rows into squares on the GPU (packed_gather), with the tables
+# fb-integrals' pair_columns names B's columns by.
 [dependencies]
 fb-basis = { path = "../../basis" }
 fb-core = { path = "../../core/host" }
 fb-core-gpu = { path = "../../core/gpu" }
+fb-integrals = { path = "../../integrals/gpu" }
 fb-integrals-sys = { path = "../../integrals/sys" }
 fb-steps = { path = "../../steps" }
 rayon = "1.12"

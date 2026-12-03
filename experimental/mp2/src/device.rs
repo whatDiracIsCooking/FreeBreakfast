@@ -35,8 +35,9 @@ use fb_core_gpu::budget::{Backing, Caps, DeviceBuf, Ledger, PinnedBuf, Plain};
 use fb_core_gpu::device::{
     DeviceSlice, ForkStream, GpuResources, Pending, Stream, part, part_mut, wwr_blas_operation,
 };
+use fb_integrals::df_eri::pair_columns;
 use fb_integrals_sys::{gather_tables, packed_gather};
-use fb_steps::{EriDims, for_each_pair};
+use fb_steps::EriDims;
 use rayon::prelude::*;
 
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
@@ -178,54 +179,6 @@ fn i32_of(n: usize, what: &str) -> Result<i32> {
     i32::try_from(n).map_err(|_| Error::unsupported(format!("{what} = {n} exceeds i32")))
 }
 
-/// The gather's tables over B's pair columns, as `fb-integrals`' J/K pass
-/// writes them (its `pair_columns`): each column's row `m`, then its column
-/// `n`; and its weight, 1 on a diagonal shell pair's column (whose
-/// upper-triangle twin the gather skips) and 2 on any other. Classes in
-/// order, each class's pairs in `for_each_pair`'s order, each pair's
-/// `(a, b)` a-major. Every shell pair `i <= j` is mapped, screened ones
-/// too (their columns are zero), so a gather writes every element.
-fn pair_tables(basis: &BasisSet, dims: &EriDims) -> Result<(Vec<i32>, Vec<f64>)> {
-    let n_col = dims.n_col;
-    let mut first_col = Vec::with_capacity(dims.classes.len());
-    let mut at = 0;
-    for c in &dims.classes {
-        first_col.push(at);
-        at += c.n_pair * c.sph();
-    }
-    if at != n_col {
-        return Err(Error::numerical(format!(
-            "the classes' {at} columns are not B's {n_col}"
-        )));
-    }
-    let mut filled = vec![0usize; dims.classes.len()];
-    let mut tables = vec![0i32; 2 * n_col];
-    let mut weights = vec![0.0; n_col];
-    let mut missing = false;
-    for_each_pair(basis, |la, lb, bra, ket| {
-        let Some(c) = dims.classes.iter().position(|k| (k.la, k.lb) == (la, lb)) else {
-            missing = true;
-            return;
-        };
-        let oa = basis.ao_offset_sphe(bra) as i32;
-        let ob = basis.ao_offset_sphe(ket) as i32;
-        let mut col = first_col[c] + filled[c] * dims.classes[c].sph();
-        for ia in 0..2 * la + 1 {
-            for ib in 0..2 * lb + 1 {
-                tables[col] = oa + ia;
-                tables[n_col + col] = ob + ib;
-                weights[col] = if bra == ket { 1.0 } else { 2.0 };
-                col += 1;
-            }
-        }
-        filled[c] += 1;
-    });
-    if missing {
-        return Err(Error::numerical("a shell pair's class is not in B's"));
-    }
-    Ok((tables, weights))
-}
-
 /// The occupied and virtual counts `x` correlates.
 fn active(x: &Inputs<'_>) -> (usize, usize) {
     (x.nocc - x.frozen, x.dims.n_ao - x.nocc)
@@ -255,7 +208,15 @@ pub fn transform(
         )));
     }
     let c = upload(mem, gpu.stream(), x.c, "the orbitals")?;
-    let (h_tables, h_weights) = pair_tables(x.basis, x.dims)?;
+    // The gather's tables over B's pair columns, as the J/K pass writes
+    // them: each column's row `m`, then its column `n`; and its weight.
+    let mut h_tables = vec![0i32; 2 * n_col];
+    let mut h_weights = vec![0.0; n_col];
+    pair_columns(x.dims, x.basis, |col, m, nn, w| {
+        h_tables[col] = m;
+        h_tables[n_col + col] = nn;
+        h_weights[col] = w;
+    });
     let weights = upload(mem, gpu.stream(), &h_weights, "the gather's weights")?;
     let tables_dev = device::<i32>(mem, 2 * n_col, "the gather's tables")?;
 
