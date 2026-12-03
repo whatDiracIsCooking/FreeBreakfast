@@ -573,6 +573,13 @@ fn waters_frequencies_at_its_minimum_match_pyscfs() {
 /// `λ_min`, `λ_max` the floor and the ceiling of the CPHF's M
 /// (`orbital_hessian_bounds`).
 ///
+/// The bar is an estimate, not a proven bound. Like the gradient's, it
+/// leaves out the kept columns' term,
+/// `T_x = Σ_Q tr(ω_Q · C_oᵀ Bˣ_Q C_o)` one derivative on, which needs the
+/// fitted Bˣ's occupied-occupied block and `‖B^{xy}‖`, neither read back;
+/// and its `2 μ R` and `4 μ² R²` factors leave out the Gaussian's own
+/// shift.
+///
 /// - **The dropped columns' second derivative** through the energy's
 ///   sensitivity: `∂²/∂x∂y` of the Gaussian product `exp(−μR²)` is
 ///   `(4 μ² R_x R_y − 2 μ δ)` of it, so `S_E (4 μ² R² + 2 μ) β`.
@@ -592,7 +599,7 @@ fn waters_frequencies_at_its_minimum_match_pyscfs() {
 ///   each explicit term a product of at most four orbital factors, each
 ///   moved by `‖κ‖` of itself, and the response part `−2 B^x M⁻¹ B^y`
 ///   four in its two B and `M⁻¹`'s turn, at most `4 ‖κ‖ λ_max / λ_min`.
-///   That scale is the one estimate the bar holds.
+///   That scale is an estimate too.
 ///
 /// **The bar on U's sum over the atoms**, per axis k, in the Frobenius
 /// norm: the right-hand sides' sum `Σ_A B^(3A+k)` is zero by translational
