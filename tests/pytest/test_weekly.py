@@ -65,6 +65,8 @@ def test_dry_run_names_the_runner_the_self_check_and_what_is_left_out(
     assert "--tool memcheck --error-exitcode=1" in out
     assert "--features planted-oob --test planted_oob" in out
     assert "left out: doc-tests, tier5_*, fb-steps" in out
+    assert "--features planted-ub --test planted_ub" in out
+    assert "miri test, no card" in out
 
 
 def test_the_weekly_files_under_a_title_of_its_own() -> None:
@@ -300,6 +302,165 @@ def test_no_device_fails_the_leg(
     assert got.rc == 1
 
 
+# --- the Miri leg over a stand-in cargo -------------------------------------
+
+_FAKE_MIRI_CARGO = """
+import os, sys
+args = sys.argv[1:]
+with open(os.environ["FAKE_CARGO_LOG"], "a") as f:
+    f.write(" ".join(args) + " MIRIFLAGS=" + os.environ.get("MIRIFLAGS", "") + "\\n")
+miri = len(args) > 1 and args[0].startswith("+") and args[1] == "miri"
+if miri and "--version" in args:
+    sys.exit(0 if not os.environ.get("FAKE_NO_MIRI") else 1)
+if "--list" in args:
+    if "--doc" in args:
+        print("   Doc-tests fb_core")
+        print("core/host/src/lib.rs - pack (line 3): test")
+    elif "fb-doc-check" in args:
+        print("     Running tests/rules.rs (/t/deps/rules-0123abcd)")
+        print("rules_hold: test")
+    sys.exit(0)
+if "planted_ub" in args:
+    print("     Running tests/planted_ub.rs (/t/deps/planted_ub-0123abcd)")
+    if miri and not os.environ.get("FAKE_NOT_INTERPRETED"):
+        print("test planted_uninitialised_read ... error: Undefined Behavior:"
+              " reading memory at alloc1[0x5..0x6], but memory is uninitialized")
+        sys.exit(1)
+    print("test planted_uninitialised_read ... ok")
+    print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured")
+    sys.exit(0)
+print("     Running unittests src/lib.rs (/t/deps/fb_core-0123abcd)")
+print("test log::tests::a ... ok")
+print("test log::tests::spawns ... ignored, miri: re-runs its own binary")
+if os.environ.get("FAKE_MIRI_UB"):
+    print("test pack::tests::b ... error: Undefined Behavior: out-of-bounds"
+          " pointer use")
+    sys.exit(101)
+print("test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured")
+sys.exit(0)
+"""
+
+
+@pytest.fixture
+def miri(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The Miri leg's world: a stand-in cargo first on PATH and the
+    link-free crates stubbed. Returns cargo's argument log."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    cargo = bindir / "cargo"
+    cargo.write_text(f"#!{sys.executable}\n{_FAKE_MIRI_CARGO}")
+    cargo.chmod(0o755)
+    calls = tmp_path / "cargo-calls.log"
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_CARGO_LOG", str(calls))
+    monkeypatch.setenv("FB_RUST_NIGHTLY", "nightly-2000-01-01")
+    monkeypatch.setattr(gates, "link_free_crates", lambda: ["fb-core", "fb-doc-check"])
+    monkeypatch.setattr(gates, "MIRI_LEFT_OUT", {"fb-doc-check": "too slow"})
+    return calls
+
+
+def test_the_nightly_is_read_from_the_image_or_the_dockerfile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FB_RUST_NIGHTLY", "nightly-2000-01-01")
+    assert gates.rust_nightly() == "nightly-2000-01-01"
+    monkeypatch.delenv("FB_RUST_NIGHTLY")
+    text = (_ROOT / "docker" / "Dockerfile.base").read_text()
+    assert f"ARG RUST_NIGHTLY={gates.rust_nightly()}\n" in text
+
+
+def test_miri_findings_names_each_binary_it_stopped() -> None:
+    lines = [
+        "     Running unittests src/lib.rs (/t/deps/fb_core-0123abcd)",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured",
+        "     Running tests/log.rs (/t/deps/log-0123abcd)",
+        "error: unsupported operation: can't call foreign function `x`",
+        "error: test failed, to rerun pass `-p fb-core --test log`",
+        "     Running tests/planted_ub.rs (/t/deps/planted_ub-0123abcd)",
+        # libtest printed the case's name before Miri stopped it.
+        "test planted_uninitialised_read ... error: Undefined Behavior: reading",
+    ]
+    assert gates.miri_findings(lines) == [
+        "log tests/log.rs: error: unsupported operation: can't call foreign"
+        " function `x`",
+        "planted_ub tests/planted_ub.rs: error: Undefined Behavior: reading",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("rc", "lines", "why"),
+    [
+        (101, ["error: Undefined Behavior: reading uninitialized memory"], None),
+        (0, [], "did not go through Miri"),
+        (101, ["error: unsupported operation: x"], "no undefined behaviour"),
+    ],
+)
+def test_the_self_check_needs_miri_to_report_the_planted_read(
+    rc: int, lines: list[str], why: str | None
+) -> None:
+    got = gates.miri_planted_verdict(rc, lines)
+    assert got == why if why is None else why in got
+
+
+def test_the_miri_leg_runs_the_link_free_binaries_after_the_self_check(
+    miri: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    got = gates.weekly_miri("weekly", "4", tmp_path / "w.log")
+    assert got.rc == 0 and got.findings == [] and got.counts == [1, 0, 1]
+    calls = [c for c in miri.read_text().splitlines() if " miri test " in f" {c}"]
+    # The planted case first, then the crates Miri runs, each interpreted.
+    assert "--features planted-ub --test planted_ub" in calls[0]
+    assert calls[1].startswith("+nightly-2000-01-01 miri test --locked -j 4")
+    assert "-p fb-core" in calls[1] and "fb-doc-check" not in calls[1]
+    assert "--lib --bins --tests" in calls[1]
+    assert f"MIRIFLAGS={gates.MIRI_FLAGS}" in calls[1]
+    assert len(calls) == 2
+    out = capsys.readouterr().out
+    assert "self-check: the planted read failed the run" in out
+    # Every case Miri did not run, with its reason.
+    assert "miri did not run 3 case(s):" in out
+    assert (
+        "not run fb_core unittests src/lib.rs: log::tests::spawns"
+        " -- miri: re-runs its own binary" in out
+    )
+    assert "not run doc-tests fb_core: core/host/src/lib.rs - pack (line 3)" in out
+    assert "not run rules tests/rules.rs: rules_hold -- too slow" in out
+
+
+def test_undefined_behaviour_fails_the_miri_leg_and_is_named(
+    miri: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_MIRI_UB", "1")
+    got = gates.weekly_miri("weekly", "4", tmp_path / "w.log")
+    assert got.rc == 101
+    assert got.findings == [
+        "fb_core unittests src/lib.rs: error: Undefined Behavior:"
+        " out-of-bounds pointer use"
+    ]
+
+
+def test_a_run_miri_did_not_interpret_refuses_the_leg(
+    miri: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("FAKE_NOT_INTERPRETED", "1")
+    got = gates.weekly_miri("weekly", "4", tmp_path / "w.log")
+    assert got.rc == 1
+    assert "did not go through Miri" in capsys.readouterr().err
+    # The crates never ran: a leg that cannot fail is no evidence.
+    calls = [c for c in miri.read_text().splitlines() if " miri test " in f" {c}"]
+    assert len(calls) == 1
+
+
+def test_no_miri_refuses_the_leg(
+    miri: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_NO_MIRI", "1")
+    assert gates.weekly_miri("weekly", "4", tmp_path / "w.log").rc == 2
+
+
 # --- the week's run and its issue -------------------------------------------
 
 
@@ -328,12 +489,15 @@ def _week(
     tmp_path: Path,
     leg_result,
     mutants_result=None,
+    miri_result=None,
 ) -> tuple[int, _FakeGh, str]:
     gh = _FakeGh()
     monkeypatch.setattr(ni, "gh_runner", lambda cwd: gh)
     monkeypatch.setattr(gates, "load_nightly_issue", lambda: ni)
     monkeypatch.setattr(gates, "tree_rev", lambda: ("abc1234", ""))
     monkeypatch.setattr(gates, "weekly_memcheck", lambda *a: leg_result)
+    miri_result = miri_result or gates.MiriLeg(0, [9, 0, 1], [], ["a: b -- miri: c"])
+    monkeypatch.setattr(gates, "weekly_miri", lambda *a: miri_result)
     # The mutant round is test_mutants.py's; here it is a result.
     mutants_result = mutants_result or gates.MutantsLeg(0, [5, 1, 0, 2], [], None)
     monkeypatch.setattr(gates, "weekly_mutants", lambda *a: mutants_result)
@@ -371,6 +535,7 @@ def test_a_green_week_with_no_open_issue_files_nothing(
         c for c in gh.calls if c[:2] in (["issue", "create"], ["issue", "close"])
     ]
     assert "test.py weekly PASS" in summary and "unwrapped=1" in summary
+    assert "miri=9/0/1  miri-findings=0  miri-unrun=1" in summary
     # Survivors are measured, not failed.
     assert "mutants=5/1/0/2" in summary
 
@@ -384,6 +549,18 @@ def test_a_mutant_round_that_could_not_run_fails_the_week(
     assert rc == 1
     assert "test.py weekly FAIL(rc=1)" in summary
     assert "mutants (rc=1)" in gh.bodies[-1]
+
+
+def test_a_miri_finding_fails_the_week_and_is_named_in_its_issue(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    leg = gates.WeeklyLeg(0, [3, 0, 0], [], [])
+    finding = "fb_x unittests src/lib.rs: error: Undefined Behavior: reading"
+    miri = gates.MiriLeg(1, [4, 1, 0], [finding], [])
+    rc, gh, summary = _week(monkeypatch, tmp_path, leg, miri_result=miri)
+    assert rc == 1
+    assert "test.py weekly FAIL(rc=1)" in summary and "miri-findings=1" in summary
+    assert "miri (rc=1)" in gh.bodies[-1] and finding in gh.bodies[-1]
 
 
 # --- the planted case is the weekly's alone ----------------------------------
@@ -406,7 +583,25 @@ def test_no_manifest_and_no_gate_but_the_weekly_turns_the_feature_on() -> None:
     users = [p for p in manifests if gates.PLANTED_FEATURE in p.read_text()]
     assert users == [_ROOT / "recipes" / "sys" / "Cargo.toml"]
     source = (_ROOT / "devtools" / "test.py").read_text()
-    assert source.count('"--features"') == 1
+    # One for each leg's self-check, memcheck's and Miri's.
+    assert source.count('"--features"') == 2
+
+
+def test_only_its_feature_builds_the_planted_ub_case() -> None:
+    manifest = tomllib.loads((_ROOT / "core" / "host" / "Cargo.toml").read_text())
+    (target,) = [t for t in manifest["test"] if t["name"] == gates.MIRI_PLANTED_TEST]
+    assert target["required-features"] == [gates.MIRI_PLANTED_FEATURE]
+    assert gates.MIRI_PLANTED_FEATURE not in manifest["features"].get("default", [])
+    assert manifest["package"]["name"] == gates.MIRI_PLANTED_CRATE
+    case = _ROOT / "core" / "host" / "tests" / f"{gates.MIRI_PLANTED_TEST}.rs"
+    assert case.is_file()
+
+
+def test_no_manifest_but_fb_cores_names_the_planted_ub_feature() -> None:
+    members = tomllib.loads((_ROOT / "Cargo.toml").read_text())["workspace"]
+    manifests = [_ROOT / m / "Cargo.toml" for m in members["members"]]
+    users = [p for p in manifests if gates.MIRI_PLANTED_FEATURE in p.read_text()]
+    assert users == [_ROOT / "core" / "host" / "Cargo.toml"]
 
 
 # --- the systemd units ---------------------------------------------------------

@@ -262,8 +262,10 @@ Tier 3 is also where the expensive tools pay: fuzzing, mutation testing and
 Miri all run thousands of times per case, and only a case that never touches a
 card can afford that. The more of the layer stays device-free, the more
 of it those tools can reach: `fb_core::pack`, `fb_core_gpu::flow` and a dry
-budget need no card. Miri has not been run on them yet. It needs the
-pinned nightly toolchain, which the image carries beside the stable one
+budget need no card. Miri runs weekly over the link-free crates that fit
+its budget ("The weekly run", under "Sanitizers" below); `fb_core_gpu`'s
+are out of its reach while their crate links. It needs the pinned nightly
+toolchain, which the image carries beside the stable one
 (`docker/README.md`, "Rust").
 
 ## Levels: how much of the DAG a test covers
@@ -361,7 +363,7 @@ buffer reached beside its tenant.
 |---|---|---|
 | **PR** (`test.py push`, `test.py pr`) | 1, 2, 3 in full; 4 for the affected crates | `cargo test` of every link-free crate in debug, so every contract is on, and `cargo doc`. Then, over the affected crates that link a library, `cargo clippy --all-targets -D warnings`, `cargo doc --no-deps` with `RUSTDOCFLAGS=-D warnings`, and every test, on the gate's card ("Selecting GPU tiers in cargo", below). |
 | **Nightly** | 4 in full; coverage; performance | Every GPU case. Line coverage merged over tiers 1 to 4 ("Coverage", below). A release build, so the timings it records are real ("Performance", below). |
-| **Weekly** | sanitizers, fuzz, mutants, 5 | compute-sanitizer `memcheck` over tier 4, all but `fb-steps` ("Sanitizers", below). Miri and ASan over tier 3. The fuzzers and property tests with their large case counts. `cargo-mutants` over tier 3. Tier 5 on a multi-GPU VM. |
+| **Weekly** | sanitizers, fuzz, mutants, 5 | compute-sanitizer `memcheck` over tier 4, all but `fb-steps` ("Sanitizers", below). Miri over tier 3, the crates that fit its budget ("Sanitizers", below). ASan over tier 3. The fuzzers and property tests with their large case counts. `cargo-mutants` over tier 3. Tier 5 on a multi-GPU VM. |
 
 The PR row is what the gates run today. The nightly runs the PR row with
 every crate's tier 4 and the slow cases ("Slow cases", below), in debug on
@@ -950,7 +952,10 @@ reason, so no runner, feature or harness is needed to see it:
   rest. A case that needs a second device says
   `#[ignore = "tier 5: needs two GPUs"]` instead, and its name starts
   `tier5_`, the name the gates skip it by (below). A doc block that is not a test is fenced `text`, not `ignore`, and a
-  slow case uses the switch of "Slow cases", below.
+  slow case uses the switch of "Slow cases", below. The one other ignore
+  is `#[cfg_attr(miri, ignore = "miri: …")]`, a case the weekly's Miri
+  leg cannot run, with why ("Sanitizers", below): it ignores the case
+  under Miri alone, which no gate runs.
 - **The gate decides whether a device is there, not each case.** Tier 4
   (`devtools/test.py push` and `pr`) builds the libraries
   ([`README.md`](../README.md), "Build and test") for the backend of the
@@ -1515,8 +1520,8 @@ tested at the cheapest tier that can see each of its promises:
 
 The C++ tree had both sanitizers in `cpp-final:docker/compose.yaml` and
 neither on a schedule. Here they are weekly ("What runs when", above):
-`devtools/test.py weekly` (#2291) runs the memcheck leg today, and ASan and
-Miri are legs still to plug into it.
+`devtools/test.py weekly` (#2291) runs the memcheck leg and the Miri leg
+(#2297) today, and ASan is a leg still to plug into it.
 
 - **compute-sanitizer is a launcher**, so it wraps a cargo test binary as it
   wraps a ctest one. `CARGO_TARGET_<triple>_RUNNER` is the counterpart of
@@ -1541,7 +1546,9 @@ Miri are legs still to plug into it.
   interpreter that catches undefined behaviour in `unsafe` code. It cannot
   cross FFI, so every wwr call is out of its reach, and that is the right
   division: Miri for the budget's and the device wrappers' host-side unsafe code, ASan for the C++ side,
-  compute-sanitizer for the device.
+  compute-sanitizer for the device. Miri runs over the link-free crates
+  alone (the weekly's Miri leg, below), so today it reaches less than that
+  division asks; "The weekly run", below, says what it does not reach.
 
 ### The weekly run
 
@@ -1574,20 +1581,44 @@ the card lock is the gates', so the two runs take the card in turn.
 4. **Every tier-4 case it did not wrap is listed**, with why: doc-tests
    (rustdoc runs them without cargo's runner), `tier5_` cases (one card),
    and `fb-steps`' cases.
-5. **The mutant round**, with the card free again: `cargo mutants` over
+5. **The Miri leg**, with the card free again: `cargo
+   +$FB_RUST_NIGHTLY miri test` (the toolchain the image names, else
+   `docker/Dockerfile.base`'s `ARG RUST_NIGHTLY`) over the libraries',
+   binaries' and `tests/` targets' test binaries of every link-free crate
+   but those `MIRI_LEFT_OUT` names, in `target/miri`, with
+   `MIRIFLAGS=-Zmiri-disable-isolation -Zmiri-deterministic-floats`
+   (the cases write files and read the clock and the environment; Miri's
+   default noise on transcendental functions fails a case that pins a
+   result exactly, which is no undefined behaviour), `PROPTEST_CASES=16`
+   and `FREE_BREAKFAST_FAST_TESTS`. First its self-check: `fb-core`'s
+   `tests/planted_ub.rs` reads a byte of a vector's capacity that was never
+   written, built only by the `planted-ub` feature, which no gate passes;
+   the leg is refused unless Miri reports it as undefined behaviour and
+   the run exits non-zero. Miri stops a test binary at its first finding
+   (undefined behaviour, an operation it cannot do, a leak at exit), so
+   each finding names its binary and fails the leg; the cases after it in
+   that binary do not run. Every case the leg did not run is listed with
+   its reason: a case Miri cannot run carries
+   `#[cfg_attr(miri, ignore = "miri: …")]` with why (a case that re-runs
+   its own binary as a child, which Miri cannot spawn, or one that
+   installs the logger, below), the doc-tests, and each case of a crate
+   left out.
+6. **The mutant round**, with the card free again: `cargo mutants` over
    every link-free crate, each crate's kill matrix a `metrics` record
    ("The mutant round", under "Redundancy" below). A surviving mutant is
    measured, not failed; the leg fails when a crate's unmutated tree
    fails or a matrix cannot be recorded.
-6. **The week's issue**, as the nightly's ("Failures open an issue",
+7. **The week's issue**, as the nightly's ("Failures open an issue",
    above), labelled `nightly` and titled `Weekly fails on origin/main`: a
    failure opens or comments on it, the next green week closes it. Each
-   binary with memcheck errors is a failing case in its body.
+   binary with memcheck errors, and each Miri finding, is a failing case
+   in its body.
 
 It is CUDA only (`--preset default`, the 3080): HIP has no memcheck. It
 logs to `<primary>/.slow-tier-reports/weekly-<stamp>-<rev>-default.log` and
 appends `test.py weekly PASS  rev=…  preset=default  mode=weekly  stamp=…
-memcheck=P/F/I  memcheck-errors=N  unwrapped=N  mutants=C/M/T/U  metrics=…`
+memcheck=P/F/I  memcheck-errors=N  unwrapped=N  miri=P/F/I  miri-findings=N
+miri-unrun=N  mutants=C/M/T/U  metrics=…`
 to `summary.log`, `mutants=` the round's caught, missed, timed-out and
 unviable mutants over every crate and `metrics=` its last record's commit.
 Memcheck writes no `metrics` record: a time under memcheck is no timing. `--dry-run` prints
@@ -1612,14 +1643,47 @@ and solver calls with their workspace queries, `fb-integrals`'
 managers), so it is the family whose loss costs least. Timing `fb-steps`
 under memcheck, to bring it or its cheap families back, is a follow-up.
 
+**What Miri reaches.** Timed on this box (2026-12-03, one crate a
+process, with the leg's flags): `fb-core` runs whole in 10 s, `fb-basis`
+in 100 s and `fb-kernel-abi` in 9 s, so the three are the leg, 116 s
+with its build and self-check (87 cases run, 16 ignored under Miri). The rest
+are left out by name (`MIRI_LEFT_OUT`), each case listed by every run:
+`fb-io`, `fb-stamps` and `fb-integrals-host` are numerics, a minute or
+more a case interpreted (`fb-io` ran 10 of its 69 cases in 20 minutes,
+its basis placements 67 to 129 s each) and over 15 minutes for one
+acCD contraction or Boys quadrature case; `fb-doc-check` and
+`fb-device-check` scan the tree's sources, over 15 minutes for one scan; `fb-tools-stamps`' cases each run one of its
+binaries as a child, which Miri cannot spawn. Each of them forbids
+`unsafe_code`, so all Miri could find there is undefined behaviour in a
+dependency's `unsafe`. Within the three, `fb-core`'s random packings (a
+property test with every postcondition on, its 16 cases not done in 5
+minutes)
+is ignored under Miri, as are the cases that re-run their own binary and
+those that install the logger. Of the tree's own `unsafe`, the leg so
+reaches none yet:
+
+- **`fb_core::log`'s two calls.** The logger registers its exit flush
+  with `atexit` at first use, a foreign call Miri cannot make, so every
+  case that installs the logger is ignored under Miri and neither call,
+  nor `gettid`, is interpreted. Registering the flush under
+  `cfg(not(miri))` would let it reach them: a follow-up.
+- **`fb_core_gpu::budget` and `fb_core_gpu::device`.** Their crate links
+  `wwr-sys`, and the leg runs the link-free crates. The budget's host-side
+  `unsafe` (the allocation record's `GlobalAlloc`, the host buffers' raw
+  allocation, the pinned tenants' slices) would have a boundary's reason
+  to move into a link-free crate, a different link footprint ("Selection:
+  the workspace graph is the selection graph", above), but its raw buffer
+  holds device and host allocations in one type, so the split is a design
+  of its own, left to its own issue.
+
 ## What stays out of scope
 
 - **`.github/workflows/ci.yml`** runs lint, `cargo-lint` and the fast pytest
   tier. Nothing server-side builds the CMake project or runs a device
   test: getting the toolchain image and a card onto a runner is its own
   project.
-- **A HIP nightly**, and the weekly's later legs, ASan and Miri
-  ("Sanitizers", above).
+- **A HIP nightly**, and the weekly's later leg, ASan ("Sanitizers",
+  above).
 ## Open questions
 
 - **Tier 5 on this box.** The two cards here run different backends, so no

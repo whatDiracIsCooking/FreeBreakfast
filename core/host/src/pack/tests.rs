@@ -70,6 +70,10 @@ proptest! {
     /// an antichain weighing the bound, the peak between the bound and the
     /// sum) is checked by its postconditions on every input drawn.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "miri: random DAGs packed with every postcondition on, 16 cases not done in 5 minutes interpreted; pack holds no unsafe"
+    )]
     fn random_packings_overlap_only_ordered_steps((preds, regions) in arb_dag()) {
         let reach = closure(&preds);
         for (a, of) in reach.iter().enumerate() {

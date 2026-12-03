@@ -5,7 +5,9 @@
 //!   attribute is `ignore = "tier 4: needs a GPU"`, or `ignore = "tier 5:
 //!   needs two GPUs"` on a case whose name starts `tier5_`, and a case so
 //!   named carries that reason (`docs/testing.md`, "Selecting GPU tiers in
-//!   cargo").
+//!   cargo"). The one other: `#[cfg_attr(miri, ignore = "miri: …")]`, a
+//!   case the weekly's Miri leg cannot run, with why, which no other run
+//!   sees (`docs/testing.md`, "Sanitizers").
 //! - **A case that re-runs its own binary checks the child ran one test**:
 //!   from each `current_exe` in the code to the end of the block holding
 //!   it, the text names `"running 1 test"`, what libtest prints when the
@@ -70,6 +72,11 @@ const DEVICE_REASON: &str = "tier 4: needs a GPU";
 const TWO_DEVICE_REASON: &str = "tier 5: needs two GPUs";
 /// The name a tier-5 case starts with, and no other function.
 const TWO_DEVICE_PREFIX: &str = "tier5_";
+/// The one `cfg_attr` an ignore with [`MIRI_REASON`] may sit in, squeezed:
+/// it ignores a case under Miri alone, which no gate runs.
+const MIRI_CFG: &str = "#[cfg_attr(miri,ignore=";
+/// What the reason of a case the Miri leg cannot run starts with.
+const MIRI_REASON: &str = "miri: ";
 /// The contract attributes compiled out of a release build.
 const DEBUG_CONTRACTS: [&str; 3] = ["debug_requires", "debug_ensures", "debug_invariant"];
 /// The contract attributes checked in every build.
@@ -116,14 +123,26 @@ fn next_fn(code: &str, from: usize) -> &str {
 
 /// Every `ignore` in an attribute of one file that is neither
 /// `ignore = "tier 4: needs a GPU"` nor `ignore = "tier 5: needs two
-/// GPUs"` on a `tier5_` function, `cfg_attr` included; and every
-/// `tier5_` function without the tier-5 reason.
+/// GPUs"` on a `tier5_` function, `cfg_attr` included, nor `miri: …` as
+/// the whole of a `cfg_attr(miri, …)`; and every `tier5_` function without
+/// the tier-5 reason.
 fn bad_ignores(path: &str, source: &str) -> Vec<String> {
     let code = code_only(source);
     let squeeze = |r: &str| format!("=\"{}\"", r.replace(' ', ""));
     let mut failures = Vec::new();
     let mut tier5 = Vec::new();
     for a in attributes(&code) {
+        let whole: String = source[a.start..a.end]
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        if whole.starts_with(MIRI_CFG)
+            && whole.ends_with("\")]")
+            && whole[MIRI_CFG.len()..].starts_with(&format!("\"{}", MIRI_REASON.trim_end()))
+            && whole.matches("ignore").count() == 1
+        {
+            continue;
+        }
         for (at, w) in words(&code[a.start..a.end]) {
             if w != "ignore" {
                 continue;
@@ -206,6 +225,21 @@ fn an_ignore_needs_the_device_reason() {
     // In a comment or a string it is no attribute.
     let not_attrs = "// #[ignore]\nlet s = \"#[ignore]\";\n";
     assert_eq!(bad_ignores("a.rs", not_attrs), Vec::<String>::new());
+}
+
+#[test]
+fn a_miri_ignore_is_one_under_miri_alone_with_its_reason() {
+    let good = "#[test]\n#[cfg_attr(miri, ignore = \"miri: spawns a process\")]\nfn f() {}\n\
+                #[cfg_attr(\n    miri,\n    ignore = \"miri: an hour interpreted\"\n)]\nfn g() {}\n";
+    assert_eq!(bad_ignores("a.rs", good), Vec::<String>::new());
+    // Not under Miri alone, no reason, a reason not Miri's, and the
+    // reason on a bare ignore every run would skip by.
+    let bad = "#[cfg_attr(not(miri), ignore = \"miri: x\")]\nfn f() {}\n\
+               #[cfg_attr(miri, ignore)]\nfn g() {}\n\
+               #[cfg_attr(miri, ignore = \"slow\")]\nfn h() {}\n\
+               #[ignore = \"miri: x\"]\nfn i() {}\n";
+    let f = bad_ignores("a.rs", bad);
+    assert_eq!(f.len(), 4, "{f:#?}");
 }
 
 // --------------------------------------------------------- child re-runs
