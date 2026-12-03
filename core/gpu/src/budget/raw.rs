@@ -218,7 +218,7 @@ fn whole_pages(ptr: *mut u8, bytes: usize, page: usize) -> (*mut u8, usize) {
 /// The system's base page size in bytes: `sysconf(_SC_PAGESIZE)`, 4 KiB on
 /// x86-64 and 4 or 64 KiB on aarch64, or 4 KiB should the call fail.
 #[cfg(target_os = "linux")]
-fn page_size() -> usize {
+pub(crate) fn page_size() -> usize {
     // glibc's and musl's value on every Linux architecture.
     const SC_PAGESIZE: i32 = 30;
     unsafe extern "C" {
