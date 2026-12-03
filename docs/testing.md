@@ -462,9 +462,10 @@ devtools/test.py pr --only cargo --all       # the cargo half, every crate's tie
 - **lib.sh's functions are called, not copied:** `gpu_auto_preset`,
   `tree_rev` and `gpu_card_mem` run in bash.
 - **The card lock is shared with the shell tools.** `with_gpu_card` in
-  `devtools/lib.sh` holds `flock(1)` locks under `GPU_LOCK_DIR`. `test.py`
-  takes the same files with `fcntl.flock`, which is the same kernel lock, so a
-  `test.py` run and a `kernel-compile-watchdog.sh` run still exclude each other.
+  `devtools/lib.sh` holds `flock(1)` locks under `GPU_LOCK_DIR`, and the
+  one shared with FelizJueves at `GPU_LOCK_PATH`. `test.py` takes the same
+  files with `fcntl.flock`, which is the same kernel lock, so a `test.py` run
+  and a `kernel-compile-watchdog.sh` run still exclude each other.
 
 ## Reading a gate's run
 
@@ -501,6 +502,22 @@ rather than climbing to it with `../`. A gate waits, saying so, while
 another run holds the card, and then while the card's VRAM is at or above
 `GPU_FOREIGN_VRAM_PCT`, which is memory held by something that takes no lock.
 Compute load never makes it wait. The two cards never block each other.
+
+**The card lock is shared with FelizJueves** (#2342): beside the files under
+`GPU_LOCK_DIR`, both take `GPU_LOCK_PATH`
+(`/tmp/fj-gpu-{backend}.{index}.lock`), which is FelizJueves' own card lock,
+with its default and placeholders (`gpu_shared_lock` in `devtools/lib.sh`
+fills `{index}` as FJ does: the first entry of `CUDA_VISIBLE_DEVICES`, or of
+`HIP_VISIBLE_DEVICES` read through `ROCR_VISIBLE_DEVICES`; 0 when unset). So
+a FelizJueves `pytest -m gpu`, run as this tree's submodule or from a
+standalone clone, waits for tier 4 (`card lock: cuda -- waiting for
+/tmp/fj-gpu-cuda.0.lock ..., held by pid ... (... devtools/test.py pr ...)`),
+and tier 4 waits for it (`devtools: waiting for the cuda card -- another run
+holds it (<GPU_LOCK_DIR>, /tmp/fj-gpu-cuda.0.lock)`), with no change on FJ's
+side. Set `GPU_LOCK_PATH` in the environment and one value reaches both. Like
+FJ's, it is only as shared as `/tmp`, which a container does not share with
+the host. The gates also run with no core files (`RLIMIT_CORE` 0), so a case
+that aborts on purpose leaves no `core` in its crate's directory.
 
 ## The nightly
 

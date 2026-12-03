@@ -331,14 +331,43 @@ version_ge() {
   [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$2" ]
 }
 
-# Whether another run holds the card: any of its lock files is locked. Probes
-# each with a non-blocking flock that is released at once.
+# The card's lock shared with FelizJueves (#2342): GPU_LOCK_PATH (config.sh)
+# with `{backend}` and `{index}` filled in exactly as FJ's lib.sh and
+# test/conftest.py fill them, so both projects name the same file. {index} is
+# the physical card a run launches on: the first entry of CUDA_VISIBLE_DEVICES
+# (cuda) or HIP_VISIBLE_DEVICES read through ROCR_VISIBLE_DEVICES (hip), 0
+# when unset, made safe for a file name.
+gpu_shared_lock() {
+  local sel outer first list
+  case "$1" in
+    cuda) sel=${CUDA_VISIBLE_DEVICES:-} outer= ;;
+    *) sel=${HIP_VISIBLE_DEVICES:-} outer=${ROCR_VISIBLE_DEVICES:-} ;;
+  esac
+  sel=${sel//[[:space:]]/} outer=${outer//[[:space:]]/}
+  first=${sel%%,*}
+  [ -n "$first" ] || first=0
+  if [ -n "$outer" ] && [[ $first =~ ^[0-9]+$ ]]; then
+    IFS=, read -ra list <<<"$outer"
+    if ((10#$first < ${#list[@]})) && [ -n "${list[10#$first]}" ]; then
+      first=${list[10#$first]}
+    fi
+  fi
+  first=${first//[^A-Za-z0-9-]/_}
+  local path=${GPU_LOCK_PATH//\{backend\}/$1}
+  printf '%s\n' "${path//\{index\}/$first}"
+}
+
+# Whether another run holds the card: any of its lock files, or the lock it
+# shares with FelizJueves, is locked. Probes each with a non-blocking flock
+# that is released at once.
 gpu_card_held() {
-  local dir i fd
+  local dir path fd i paths=()
   dir=$(gpu_lock_dir)
   mkdir -p "$dir"
-  for i in $GPU_CARD_LOCKS; do
-    exec {fd}>"$dir/$1.$i.lock"
+  for i in $GPU_CARD_LOCKS; do paths+=("$dir/$1.$i.lock"); done
+  paths+=("$(gpu_shared_lock "$1")")
+  for path in "${paths[@]}"; do
+    exec {fd}>>"$path"
     if flock -n "$fd"; then
       flock -u "$fd"
       exec {fd}>&-
@@ -394,18 +423,21 @@ gpu_auto_preset() {
   echo "$best"
 }
 
-# Take every lock file of a card, non-blocking. Sets GPU_HELD_FDS to what it
+# Take every lock file of a card, and the lock it shares with FelizJueves
+# (gpu_shared_lock), non-blocking. Sets GPU_HELD_FDS to what it
 # got and returns 0 only when it got them all; on failure the caller drops
 # what it has. A lock belongs to the open file DESCRIPTION, so a second open
 # of the same file does not share it -- which is what lets gpu_card_held see
 # our own lock alongside everyone else's.
 gpu_take_card() {
-  local dir fd i
+  local dir fd path i paths=()
   dir=$(gpu_lock_dir)
   mkdir -p "$dir"
   GPU_HELD_FDS=()
-  for i in $GPU_CARD_LOCKS; do
-    exec {fd}>"$dir/$1.$i.lock"
+  for i in $GPU_CARD_LOCKS; do paths+=("$dir/$1.$i.lock"); done
+  paths+=("$(gpu_shared_lock "$1")")
+  for path in "${paths[@]}"; do
+    exec {fd}>>"$path"
     flock -n "$fd" || { exec {fd}>&-; return 1; }
     GPU_HELD_FDS+=("$fd")
   done
@@ -443,7 +475,7 @@ with_gpu_card() {
   dir=$(gpu_lock_dir)
   until gpu_take_card "$backend"; do
     gpu_drop_card
-    [ -n "$said" ] || echo "devtools: waiting for the $backend card -- another run holds it ($dir)" >&2
+    [ -n "$said" ] || echo "devtools: waiting for the $backend card -- another run holds it ($dir, $(gpu_shared_lock "$backend"))" >&2
     said=held
     sleep "$GPU_POLL_SECONDS"
   done
