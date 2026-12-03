@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -27,11 +28,17 @@ def _load(name: str, path: Path):
 
 gates = _load("devtools_test_py_for_peaks", _ROOT / "devtools" / "test.py")
 
-# A stand-in test binary: prints what it was given, holds ~64 MiB, and exits
-# with the status its first argument names (a negative one, by that signal).
+# A stand-in test binary: prints what it was given, holds _HELD bytes with
+# every page written, and exits with the status its first argument names (a
+# negative one, by that signal). It pins itself to one CPU first, so every
+# page of the held block is faulted, and counted, on that CPU (see _rss_bar).
+_HELD = 64 * 1024 * 1024
 _BINARY = """
 import json, os, signal, sys
-held = bytearray(64 * 1024 * 1024)
+os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
+page = os.sysconf("SC_PAGE_SIZE")
+held = bytearray(HELD)
+held[::page] = b"\\x01" * len(range(0, HELD, page))
 print(json.dumps({
     "args": sys.argv[1:],
     "bootstrap": os.environ.get("RUSTC_BOOTSTRAP"),
@@ -43,7 +50,7 @@ code = int(sys.argv[1])
 if code < 0:
     os.kill(os.getpid(), -code)
 sys.exit(code)
-"""
+""".replace("HELD", str(_HELD))
 
 
 def _binary(path: Path) -> Path:
@@ -81,7 +88,28 @@ def test_a_cargo_test_target_is_timed_and_measured(tmp_path: Path) -> None:
     assert seen["log"] is None
     [line] = [json.loads(x) for x in log.read_text().splitlines()]
     assert line["binary"] == "hessian_device"
-    assert line["maxrss_kib"] > 64 * 1024
+    assert line["maxrss_kib"] >= _rss_bar()
+
+
+def _rss_bar() -> int:
+    """The least peak, in KiB, the kernel can report for a process that held
+    _HELD bytes, every page written on one CPU.
+
+    ru_maxrss is the mm's resident count, and Linux keeps that count per
+    CPU: since 6.2 a percpu_counter that folds a CPU's delta into the total
+    once it reaches the batch, max(32, 2 * online CPUs) pages, and before
+    6.2 a per-task cache flushed every 64 faults. A reading therefore lags
+    the truth by less than one batch on the CPU that faulted the pages, and
+    the interpreter's own pages, faulted across CPUs, may not show at all:
+    on a 64-CPU, 64 KiB-page box (the GH200) the batch is 128 pages, 8 MiB,
+    a bare interpreter reads 0 and this stand-in reads exactly 65536 KiB,
+    a multiple of the batch (#2476). So the bar is the held size less one
+    batch short of a page; on x86-64 (4 KiB pages) that is at most
+    max(64, 2 * CPUs) * 4 KiB under 64 MiB, which the interpreter's ~10 MiB
+    covers anyway."""
+    page_kib = os.sysconf("SC_PAGE_SIZE") // 1024
+    batch = max(64, 2 * (os.cpu_count() or 1))
+    return _HELD // 1024 - (batch - 1) * page_kib
 
 
 def test_a_doc_test_runs_as_given_each_case_in_its_own_process(
