@@ -430,3 +430,25 @@ pub(crate) fn assert_within(got: &[f64], want: &[f64], bar: f64, label: &str) {
         assert!((g - w).abs() <= bar, "{label} [{k}]: {g:e} vs {w:e}");
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{l_max, two_shells};
+    use fb_basis::BasisSet;
+
+    /// Catches an `l_max` that is not the highest momentum, which only the
+    /// Boys-order contracts read: the prune of #2309 took the trip case
+    /// that alone killed its mutants.
+    #[test]
+    fn l_max_is_the_highest_momentum_and_zero_for_none() {
+        assert_eq!(l_max(&BasisSet::default()), 0);
+        assert_eq!(
+            l_max(&two_shells(
+                (3, &[1.0], &[1.0]),
+                (2, &[1.0], &[1.0]),
+                [1.0, 0.0, 0.0]
+            )),
+            3
+        );
+    }
+}

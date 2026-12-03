@@ -1288,6 +1288,26 @@ twenty minutes of eight threads, 0.6 to 2.8 s a mutant, so it fits the
 weekly beside memcheck. The round's per-crate wall time is on the
 weekly's log.
 
+**The prune and its second round** (#2309, this box, eight threads): a
+fresh round of the six crates that had changed since, at f62906e4 (the
+`fb-stamps` and `fb-integrals-host` rounds at afa863c5 standing, their
+sources unchanged), read by "Redundancy" above, deleted 55 tests and 6
+debug contracts and kept every crate's caught set. The round again over
+the pruned tree, every crate, caught every mutant it caught before:
+
+| Crate | Tests before | Tests after | Kill rate before | Kill rate after |
+|---|---|---|---|---|
+| `fb-kernel-abi` | 14 | 12 | 0.889 | 0.889 |
+| `fb-tools-stamps` | 11 | 11 | 1.000 | 1.000 |
+| `fb-core` | 42 | 40 | 0.837 | 0.837 |
+| `fb-io` | 71 | 62 | 0.885 | 0.885 |
+| `fb-basis` | 66 | 49 | 0.948 | 0.948 |
+| `fb-doc-check` | 146 | 144 | 0.740 | 0.740 |
+| `fb-stamps` | 44 | 29 | 0.954 | 0.954 |
+| `fb-integrals-host` | 70 | IH_AFTER | 0.972 | IH_RATE |
+
+The tests counted are the round's, doc-tests included.
+
 
 ### Coverage
 
