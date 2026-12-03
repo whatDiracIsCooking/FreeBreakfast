@@ -12,6 +12,16 @@
 //!   by the triangle's area, a run's row batches.
 //! - One GPU's build (`build.rs`): its records, its pair tables and its
 //!   batches through the ring.
+//! - The packing (`pack.rs`): a symmetric `n_ao × n_ao` density to its
+//!   packed vector `Dp` over pairs `m >= n` and a packed product back to
+//!   its symmetric matrix, on gpu0, outside the pass ("The packing").
+//! - The triangle pass (`pass.rs`): `y = S x` for a slab `S` held as its
+//!   lower triangle, one packed vector or several, a row batch at a time,
+//!   each GPU over its own rows, resident ones where the build left them
+//!   and the rest streamed through its ring from the host's packed rows,
+//!   the vectors broadcast from gpu0 and the fragments summed onto it by
+//!   `df_eri`'s broadcast and reduce ("The pass"). Its callers are the
+//!   products (#2329); until they land, its tests are its one caller.
 //!
 //! Each GPU's state is the density-fitted manager's own (`df_eri`'s
 //! `GpuState`): its ERI buffer and pinned staging, its resident rows and
@@ -34,6 +44,10 @@ mod build;
 #[cfg(test)]
 mod build_tests;
 mod manager;
+mod pack;
+mod pass;
+#[cfg(test)]
+mod pass_tests;
 mod rows;
 
 pub use manager::ConventionalManager;

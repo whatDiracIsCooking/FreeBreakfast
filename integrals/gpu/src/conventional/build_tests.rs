@@ -19,6 +19,9 @@
 //! given-back bytes are the slab's packed rows past or less the resident
 //! ones. A limit a byte under the least is refused, naming the key, its
 //! value and the least (tier 3: a dry budget, no device).
+//!
+//! On every slab built, the triangle pass's J of a random density is held
+//! to PySCF's exact one (`pass_tests.rs`, `product_is_pyscfs_j`).
 
 #![allow(
     clippy::disallowed_methods,
@@ -181,6 +184,9 @@ fn run_on(devices: &[i32], mem_per_gpu: Option<u64>) -> Found {
         false,
     );
     let manager = plan.output(Eri);
+    // The triangle pass over the slab just built, J against PySCF's.
+    let what = format!("{} GPU(s) at mem_per_gpu = {mem_per_gpu:?}", devices.len());
+    super::pass_tests::product_is_pyscfs_j(&what, &manager, devices, &reader.budget("pass"));
     Found {
         slab: manager.whole(devices, &reader.budget("read")),
         batches: manager.batches(),

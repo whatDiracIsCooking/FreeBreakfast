@@ -730,8 +730,9 @@ GPUs onto one of them.
   right on both. Nothing the guard
   lends outlives it, a `compile_fail` doctest on the type.
 - **A call takes slices and checks them before it enqueues.** The BLAS
-  calls (`gemm`, `gemm_strided_batched`, `gemv`, `geam`, `dgmm`, `syrk`;
-  the first four over `f64` or `f32`, the pair a sealed trait, `Blas`)
+  calls (`gemm`, `gemm_strided_batched`, `gemv`, `symv`, `symm`, `syrk`,
+  `geam`, `dgmm`; the first six over `f64` or `f32`, the pair a sealed
+  trait, `Blas`)
   hold each operand to its extent, the private `check_*` helpers' asserts,
   one per operand; a solver call repeats its size query at the same
   arguments and panics at the caller's line (`#[track_caller]`) on a

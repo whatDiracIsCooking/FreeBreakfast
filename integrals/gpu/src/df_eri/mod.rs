@@ -112,6 +112,9 @@ pub(crate) use manager::GpuState;
 pub(crate) use rotation::rotate;
 
 pub use dims::{ClassDim, EriDims, for_each_pair};
+// The conventional ERI's pass crosses its vectors and sums its fragments as
+// a J/K pass does (`crate::conventional`).
+pub(crate) use fragments::{Fragment, broadcast, reduce};
 pub use gradient::{ExchangeFactor, GradientInto};
 pub use hessian::HessianInto;
 pub use manager::{EriManager, PassTimes};
