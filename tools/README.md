@@ -54,7 +54,7 @@ emit/packed_three_center_kernels.py
                   under integrals/kernels/. Standard library only.
 emit/conventional_kernels.py
                   Regenerate the workspace's conventional-ERI kernels, seri
-                  and its scatter passes' sxeri through f, under
+                  and its scatter passes' sxeri through g, under
                   integrals/kernels/. Standard library only.
 emit/df_kernels.py and the *_gradient_kernels.py, *_hessian_kernels.py
                   Regenerate families the workspace does not carry, laid out as

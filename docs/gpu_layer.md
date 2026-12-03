@@ -119,7 +119,7 @@ merge sort and that block's `float` entry left, which nothing called, then
 as the average `(A + Aᵀ)/2`'s launcher left, which nothing called, then
 as the precision casts joined, then as the mixed-precision axpy joined,
 then as the hipBLASLt routing's query joined;
-`FB_INTEGRALS_ABI_VERSION` is 23, bumped as the kinetic and
+`FB_INTEGRALS_ABI_VERSION` is 24, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
 order left (`fb_mmd_order` and its query removed, `fb_mmd_records` taking
@@ -149,7 +149,7 @@ keeping f and i under limits of their own, so an older library would
 refuse a class the bindings promise, then as the conventional ERI's
 `fb_conventional_eri_class` joined again, over a row batch of the
 spherical packed triangle, then as its scatter passes'
-`fb_conventional_eri_pass` joined;
+`fb_conventional_eri_pass` joined, then as both reached g;
 `FB_LOCALIZATION_ABI_VERSION` is 1, the Pipek-Mezey launchers; `fb-doc-check`'s
 `doc_lists.rs` holds these numbers to the headers). The bump is held:
 `devtools/rust-bindings.py` records in each module's bindings, beside the
