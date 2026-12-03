@@ -26,7 +26,10 @@ mod common;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Step};
-use fb_steps::{MainBus, MetricStep, OrthogonalizerStep, Run, ScfStep};
+use fb_steps::{
+    Config, CoreHamiltonianStep, MainBus, MetricStep, OrthogonalizerStep, OverlapStep, Run,
+    ScfStep, run,
+};
 
 use common::ENERGY_BAR;
 
@@ -129,4 +132,63 @@ fn waters_loaded_metric_gives_the_same_energy() {
         );
     }
     downstream("metric", &ran, &loaded);
+}
+
+/// Water's chain with S, H and (P|Q) written, then all three loaded with
+/// `write = false`: each read straight into the staging the build fills,
+/// with no host copy (`host_copy`), S and H on gpu0 and (P|Q) on every GPU
+/// the run's bitwise, and the SCF energy the run's at the chain's bar.
+/// Under the NaN fill, so a triangle element the load did not place would
+/// show.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_loads_without_a_write_read_into_the_staging() {
+    let steps = ["overlap", "core_hamiltonian", "metric"];
+    let parse = |keys: &str| {
+        let tables: String = steps.iter().map(|s| format!("[{s}]\n{keys}")).collect();
+        let text = text("overlap").replace("[overlap]\n", &tables);
+        Config::parse(&text, &common::geometry("")).unwrap()
+    };
+    let dir = common::fresh_output("load_no_write_device");
+    let mut config = parse("write = true\n");
+    config.output = Some(dir.clone());
+    let ran = run(config, Backing::Real).expect("the run writing S, H and (P|Q)");
+    let mut config = parse("load = true\nwrite = false\n");
+    config.input = Some(dir.clone());
+    config.output = None;
+    let loaded = run(config, Backing::Real).expect("the run loading them");
+    for step in steps {
+        assert!(loaded.loaded(step), "{step} loaded");
+    }
+    assert!(
+        loaded.plan.output(OverlapStep).s_host().is_none(),
+        "no S copy"
+    );
+    let h_host = loaded.plan.output(CoreHamiltonianStep).h_host().is_none();
+    assert!(h_host, "no H copy");
+
+    let s = |run: &Run| common::download(0, run.plan.output(OverlapStep).s());
+    let h = |run: &Run| common::download(0, run.plan.output(CoreHamiltonianStep).h());
+    for (what, want, got) in [("S", s(&ran), s(&loaded)), ("H", h(&ran), h(&loaded))] {
+        assert!(want.iter().all(|v| v.is_finite()), "{what} is whole");
+        assert!(bitwise(&got, &want), "the loaded {what} on gpu0");
+    }
+    let (want, got) = (ran.plan.output(MetricStep), loaded.plan.output(MetricStep));
+    for (gpu, (a, b)) in (0..).zip(want.gpus().iter().zip(got.gpus())) {
+        let a = common::download(gpu, a);
+        assert!(a.iter().all(|v| v.is_finite()), "gpu{gpu}: (P|Q) is whole");
+        let b = common::download(gpu, b);
+        assert!(bitwise(&b, &a), "gpu{gpu}: the loaded (P|Q)");
+    }
+
+    let (want, got) = (ran.plan.output(ScfStep), loaded.plan.output(ScfStep));
+    assert!(want.converged() && got.converged(), "converged");
+    let error = (got.energy() - want.energy()).abs();
+    println!(
+        "water, S, H and (P|Q) loaded without a write: E = {:.12}, loaded {:.12} ({error:.1e}, bar {ENERGY_BAR:e})",
+        want.energy(),
+        got.energy()
+    );
+    assert!(error <= ENERGY_BAR, "{error:e} > {ENERGY_BAR:e}");
+    std::fs::remove_dir_all(&dir).unwrap();
 }

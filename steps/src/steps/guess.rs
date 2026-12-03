@@ -56,8 +56,8 @@ impl GuessOutput {
     }
 
     /// D on the host, `n_ao × n_ao`, for a guess that writes
-    /// `guess.npy` or loads it (`[guess] write`, `load`); `None` for any
-    /// other.
+    /// `guess.npy` (`[guess] write`); `None` for any other, a load that
+    /// does not write among them.
     #[must_use]
     pub fn d_host(&self) -> Option<&[f64]> {
         self.d_host.as_deref()

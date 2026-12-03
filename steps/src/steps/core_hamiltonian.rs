@@ -7,9 +7,11 @@
 //! Its file is `core_hamiltonian.npy`, H square, `n_ao × n_ao` float64
 //! (`docs/step_files.md`, "Files"); T and V are not written apart. It is
 //! written at the step's end from its host copy when the step writes. A
-//! load reads it into that copy and packs its lower triangle into the
-//! staging's front, where the build sums H, so the upload is the one a run
-//! makes; a loaded step writes the bytes it read.
+//! load packs its lower triangle into the staging's front, where the build
+//! sums H, so the upload is the one a run makes: straight from the file
+//! when the step does not write, through the host copy when it does, so a
+//! loaded step writes the bytes it read
+//! ([`read_triangle`](super::read_triangle)).
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
@@ -17,7 +19,7 @@ use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 
 use crate::bus::{Dims, MainBus, Shared};
 use crate::steps::{
-    Files, GPU0, declare_triangles, host_copy, read_file, staging, triangle_len,
+    Files, GPU0, declare_triangles, host_copy, read_triangle, staging, triangle_len,
     unpack_lower_in_place, upload_triangle, write_file,
 };
 
@@ -39,8 +41,8 @@ impl CoreHamiltonianOutput {
     }
 
     /// H on the host, `n_ao × n_ao`, for a step that writes
-    /// `core_hamiltonian.npy` or loads it (`[core_hamiltonian] write`,
-    /// `load`); `None` for any other.
+    /// `core_hamiltonian.npy` (`[core_hamiltonian] write`); `None` for
+    /// any other, a load that does not write among them.
     #[must_use]
     pub fn h_host(&self) -> Option<&[f64]> {
         self.h_host.as_deref()
@@ -104,16 +106,9 @@ impl Step<MainBus> for CoreHamiltonianStep {
         let shared = view.shared();
         let n = shared.dims.n_ao;
         let mut staged = scratch.pinned(GPU0, staging(staging_len(n)).1);
-        match out.h_host.as_mut() {
-            // A loading step has its host copy (`host_copy`).
-            Some(host) if shared.loads(Self::NAME) => {
-                read_file::<Self>(shared, FILE, &[n, n], host)?;
-                // Row p's first p + 1 entries, the lower triangle the build
-                // sums: H is symmetric, so either order reads it.
-                for p in 0..n {
-                    let at = p * (p + 1) / 2;
-                    staged[at..=at + p].copy_from_slice(&host[p * n..=p * n + p]);
-                }
+        match out.h_host.as_deref_mut() {
+            host if shared.loads(Self::NAME) => {
+                read_triangle::<Self>(shared, FILE, n, host, &mut staged[..triangle_len(n)])?;
             }
             host => {
                 core_hamiltonian_host(shared, &mut staged);
