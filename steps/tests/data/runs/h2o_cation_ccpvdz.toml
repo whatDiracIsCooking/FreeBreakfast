@@ -1,0 +1,16 @@
+# The SCF of localization_rohf.json's h2o_cation_ccpvdz, written into h2o_cation_ccpvdz/ by
+#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/h2o_cation_ccpvdz.toml
+# (provenance.json beside it has the card and the revision).
+output = "h2o_cation_ccpvdz"
+[molecule]
+xyz = "h2o_cation_ccpvdz.xyz"
+charge = 1
+multiplicity = 2
+[basis]
+name = "cc-pvdz"
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+[scf]
+max_iterations = 200
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10

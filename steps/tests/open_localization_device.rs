@@ -1,7 +1,9 @@
 //! The localization step on an open shell (tier 4, one run per case):
 //! ROHF's doubly and singly occupied blocks each localized among itself
 //! by Pipek-Mezey over Mulliken populations, through [`fb_steps::run`]
-//! from the SAD guess, against PySCF's localization of the same spaces of
+//! with the SCF loaded from the case's run directory under
+//! `tests/data/runs` (`common::loaded`), converged there to a commutator of
+//! 1e-10, inside the bars' `τ_c`, against PySCF's localization of the same spaces of
 //! its DF-ROHF over the same documents and geometry:
 //! `tests/data/localization_rohf.json`, the C++ tree's
 //! `cpp-final:test/gtest/data/localization/rohf.json` copied byte for byte, its
@@ -51,7 +53,7 @@ mod common;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
-use fb_steps::{Config, LocalizationStep, LocalizationTable, ScfStep, run};
+use fb_steps::{Calculation, Config, LocalizationStep, ScfStep, run};
 use serde_json::Value;
 
 use common::{max_abs, max_abs_difference};
@@ -93,14 +95,13 @@ fn at_exponent(list: &Value, exponent: i32) -> &Value {
         .unwrap_or_else(|| panic!("exponent {exponent} is in the reference"))
 }
 
-/// The chain's config of `case` at `exponent`: [`common::reference_config`]'s,
-/// its XYZ file `open_localization_<name>.xyz`, with `[localization]` at
+/// The localization's config of `case` at `exponent`, its SCF loaded from
+/// the case's run directory ([`common::loaded`]), with `[localization]` at
 /// its defaults but the exponent.
 fn config(case: &Value, exponent: i32) -> Config {
-    let mut config = common::reference_config(case, "open_localization_");
-    let mut localization = LocalizationTable::default();
-    localization.exponent = exponent;
-    config.localization = Some(localization);
+    let name = case["name"].as_str().unwrap();
+    let mut config = common::loaded(name, Calculation::Localization);
+    config.localization.as_mut().unwrap().exponent = exponent;
     config
 }
 

@@ -107,6 +107,8 @@ pub struct AtDefaults {
 /// [`AtDefaults`] of the stretched dimer, run, a Hessian when `hessian`
 /// (its gradient the same step's) and a gradient otherwise.
 pub fn at_defaults(schwarz: Option<f64>, tight: bool, hessian: bool) -> AtDefaults {
+    // FULL CHAIN: the screen and the SCF's tolerances are what these cases
+    // compare, so each run converges its own SCF under them.
     let mut config = super::reference_config(&stretched_dimer(), "dimer_");
     config.calculation = Some(if hessian {
         Calculation::Hessian

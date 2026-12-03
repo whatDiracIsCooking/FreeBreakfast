@@ -724,6 +724,7 @@ fn an_unknown_log_level_is_refused() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_trace_run_writes_each_scope_as_it_drops() {
+    // FULL CHAIN: the examples' level, the binary on a whole config.
     let cwd = workdir("trace_scopes");
     std::fs::copy(example("water.xyz"), cwd.join("water.xyz")).unwrap();
     let path = cwd.join("config.toml");

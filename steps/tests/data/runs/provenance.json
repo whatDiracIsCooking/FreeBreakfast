@@ -1,0 +1,9 @@
+{
+  "description": "Run directories of the steps' reference cases, each the record and the SCF's files of one run of the tree's own binary on <case>.toml beside it, as written but for the final newline the commit hook adds to budget.txt (docs/testing.md, \"The steps' tests\"). The device cases of a step downstream of the SCF load it from here (tests/common/mod.rs, loaded); runs_device.rs guards each against the tree that reads it. Each config is the reference's geometry (its bohr at CODATA 2018 in Angstrom, the XYZ reader's), charge, multiplicity and sets, the SCF converged to 1e-12 Eh and a commutator of 1e-10, no Schwarz screen but for the open-shell localization cases', which keep the default as their reference cases do.",
+  "writer": "for t in steps/tests/data/runs/*.toml; do rm -rf \"${t%.toml}\"; cargo run --locked -p fb-steps --release --bin free-breakfast -- \"$t\"; done",
+  "card": "NVIDIA GeForce RTX 3080",
+  "backend": "CUDA",
+  "rev": "8b8fddcd",
+  "profile": "release",
+  "date": "2026-12-03"
+}

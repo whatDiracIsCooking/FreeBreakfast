@@ -90,6 +90,7 @@ fn loaded_equals_ran(name: &str, ran: &Run, loaded: &Run) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_scf_gives_the_same_gradient() {
+    // FULL CHAIN: a round trip, which runs the chain to write its files.
     let text = "calculation = \"gradient\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
                 [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
                 [resources]\nnan_fill = true\n[scf]\n";

@@ -324,6 +324,29 @@ third's SCF `Output` is the first's, bitwise where read from a file. And
 the orbitals guess: an SCF seeded from a converged run's `orbitals.npy`
 reaches the same energy in a few iterations.
 
+## The tests' run directories
+
+The steps' tests use the mechanism as a user resumes a run
+([`testing.md`](testing.md), "The steps' tests"). Each reference case of a
+downstream step has a run directory committed under
+`steps/tests/data/runs/<case>/`, the output of the `free-breakfast` binary
+on `<case>.toml` beside it, written whole as a run writes it: the record
+(`budget.txt`, `config.toml`, the xyz file, `timing.json`) and the files of
+every step that writes by default, today the SCF's. `provenance.json`
+there names the command, the card and the revision. Each config is the
+reference's geometry, charge, multiplicity and sets, the SCF at the tight
+tolerances the references take; PySCF's orbitals are no source, its
+built-in contractions differing from the tree's documents.
+
+A case loads from it: `input` the directory and `load = true` on every
+step upstream of the one tested whose files it holds. A load reads sizes
+alone ("Loading"), so the directory is guarded: an SCF over its config
+seeded from its `orbitals.npy` (`[guess] type = "orbitals"`) converges
+within 2 iterations to the energy in its `scf.json`, at 1e-9 Eh, or the
+guard fails naming the command. The ERI writes nothing there: `b.npy` is
+the largest file of a run and its load changes the host slab's budget
+("B's layout").
+
 ## Rules that change
 
 What this design changed in the rules before it.

@@ -4,8 +4,10 @@
 //! `partial_hess_elec` and `hess_nuc`, its CPHF column by column to 1e-12),
 //! on a skew water and a skew formaldehyde (no symmetry to hide a sign) in
 //! cc-pVDZ / cc-pVDZ-JKFIT. Each runs the chain to the SCF and the step,
-//! the SCF converged to 1e-12 Eh and a commutator of 1e-10, no Schwarz
-//! screen, NaN-filled, under the allocation record (`tests/common`).
+//! the SCF loaded from the case's run directory under `tests/data/runs`,
+//! converged to 1e-12 Eh and a commutator of 1e-10 (`common::loaded`), no
+//! Schwarz screen, NaN-filled, under the allocation record
+//! (`tests/common`).
 //!
 //! **The bars, one run, by analysis.**
 //!
@@ -43,8 +45,8 @@ mod common;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor};
 use fb_steps::{
-    CoreHamiltonianStep, EriManager, EriStep, GuessStep, HessianResponseStep, HessianTable,
-    MainBus, MetricStep, OrthogonalizerStep, OverlapStep, ScfStep,
+    Calculation, CoreHamiltonianStep, EriManager, EriStep, GuessStep, HessianResponseStep, MainBus,
+    MetricStep, OrthogonalizerStep, OverlapStep, ScfStep,
 };
 use serde_json::Value;
 
@@ -95,15 +97,9 @@ struct Found {
 /// step, since `calculation = "hessian"` runs the gradient and the rest of
 /// the Hessian beside it.
 fn response(case: &Value, mem: Option<u64>) -> Found {
-    let mut config = common::reference_config(case, "hessian_response_");
-    config.hessian = Some(HessianTable::default());
-    let eri = config.eri.as_mut().unwrap();
-    eri.schwarz_threshold = 0.0;
-    eri.mem_per_gpu = mem;
-    let scf = config.scf.as_mut().unwrap();
-    scf.max_iterations = 200;
-    scf.energy_tolerance = 1e-12;
-    scf.commutator_tolerance = 1e-10;
+    let name = case["name"].as_str().unwrap();
+    let mut config = common::loaded(&format!("{name}_skew_ccpvdz"), Calculation::Hessian);
+    config.eri.as_mut().unwrap().mem_per_gpu = mem;
     let mut dag = Dag::new();
     dag.add(OverlapStep)
         .add(CoreHamiltonianStep)

@@ -1,6 +1,7 @@
 //! The `one_electron_gradient` step on a card (tier 4): water in cc-pVDZ
 //! over cc-pVDZ-JKFIT, the DF-RHF converged to 1e-12 Eh and a commutator
-//! of 1e-10 with no Schwarz screen, then the step's kinetic, potential,
+//! of 1e-10 with no Schwarz screen, loaded from the case's run directory
+//! under `tests/data/runs` (`common::loaded`), then the step's kinetic, potential,
 //! overlap and nuclear-repulsion terms against PySCF's `df.grad.rhf` over
 //! the same documents and geometry: the `df_rhf` section of
 //! `tests/data/gradient.json`, the C++ tree's reference
@@ -33,8 +34,8 @@ mod common;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Dag, Executor};
 use fb_steps::{
-    CoreHamiltonianStep, EriStep, GuessStep, MainBus, MetricStep, OneElectronGradientStep,
-    OrthogonalizerStep, OverlapStep, ScfStep,
+    Calculation, CoreHamiltonianStep, EriStep, GuessStep, MainBus, MetricStep,
+    OneElectronGradientStep, OrthogonalizerStep, OverlapStep, ScfStep,
 };
 use serde_json::Value;
 
@@ -71,15 +72,8 @@ fn rows(v: &Value) -> Vec<f64> {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_one_electron_terms_match_pyscfs() {
-    let mut case = case("h2o_ccpvdz");
-    // The closed shell the reference does not write.
-    case["multiplicity"] = 1.into();
-    let mut config = common::reference_config(&case, "one_electron_gradient_");
-    config.eri.as_mut().unwrap().schwarz_threshold = 0.0;
-    let scf = config.scf.as_mut().unwrap();
-    scf.max_iterations = 200;
-    scf.energy_tolerance = 1e-12;
-    scf.commutator_tolerance = 1e-10;
+    let case = case("h2o_ccpvdz");
+    let config = common::loaded("h2o_ccpvdz", Calculation::Gradient);
 
     let mut dag = Dag::new();
     dag.add(OverlapStep)

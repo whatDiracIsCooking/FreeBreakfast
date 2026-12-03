@@ -64,6 +64,8 @@ fn transpose(a: &[f64], r: usize, c: usize) -> Vec<f64> {
 /// Water localized at `exponent`, written into a directory of its own,
 /// and its products checked against the module's bars.
 fn water_at(exponent: i32) {
+    // FULL CHAIN: the family's representative, the localization on the
+    // chain from the SAD guess.
     let mut config = common::chain("h2o.xyz");
     let mut localization = LocalizationTable::default();
     localization.exponent = exponent;

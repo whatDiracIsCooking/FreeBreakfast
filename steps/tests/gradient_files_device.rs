@@ -35,6 +35,7 @@ use common::max_abs_difference;
 const GRADIENT_BAR: f64 = 1e-8;
 
 /// Water's gradient calculation, every table but the step's.
+// FULL CHAIN: a round trip, which runs the chain to write its files.
 const WATER: &str = "calculation = \"gradient\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
                      [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
                      [resources]\nnan_fill = true\n";

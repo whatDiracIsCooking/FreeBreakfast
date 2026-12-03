@@ -1,0 +1,17 @@
+# The SCF of hessian.json's h2o_tz, written into h2o_skew_ccpvtz/ by
+#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/h2o_skew_ccpvtz.toml
+# (provenance.json beside it has the card and the revision).
+output = "h2o_skew_ccpvtz"
+[molecule]
+xyz = "h2o_skew_ccpvtz.xyz"
+charge = 0
+multiplicity = 1
+[basis]
+name = "cc-pvtz"
+[eri]
+aux_basis = "cc-pvtz-jkfit"
+schwarz_threshold = 0.0
+[scf]
+max_iterations = 200
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10

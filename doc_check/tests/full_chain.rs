@@ -1,0 +1,314 @@
+//! A downstream step's device case loads its upstream from a committed run
+//! directory, or says why it runs the chain (`docs/testing.md`, "The
+//! steps' tests").
+//!
+//! In `fb-steps`' test sources that hold a device case (an `#[ignore]`
+//! whose reason starts `tier 4` or `tier 5`) and in their shared
+//! `tests/common/`, every `fn` whose body plans a step downstream of the
+//! SCF, the one step whose files the run directories under
+//! `steps/tests/data/runs` hold, either builds its config through
+//! `common::loaded` (a call of `loaded` in the body) or carries a
+//! `// FULL CHAIN: <reason>` comment, in its body or among the comment and
+//! attribute lines directly above it, the reason not empty. A spelling
+//! outside every `fn` (a config's text in a `const`) is held the same way
+//! by the comment lines directly above its line. The marker is the shape of
+//! `// SAFETY:` and `// RELEASE:`. `common::loaded` itself, which names the
+//! calculations it takes, is the one body passed by name.
+//!
+//! A body plans a downstream step when it spells one of [`MARKERS`]:
+//! `Calculation::Localization`, `Gradient` or `Hessian`; a config's text
+//! with `calculation = "localization"`, `"gradient"` or `"hessian"`; one of
+//! those calculations' tables built (`GradientTable::default()`, `…Table {`);
+//! or a downstream step added to a `Dag` (`.add(GradientStep)`). It is a
+//! text scan, and sees only those spellings: a config built by a helper of
+//! another file, a table parsed from a string that names no
+//! calculation, or a calculation in a raw string, is not seen; and a body that calls `loaded` on one path and
+//! runs the chain on another passes, so its `FULL CHAIN` comment is the
+//! reader's, not this check's.
+
+#![forbid(unsafe_code)]
+
+use std::collections::BTreeSet;
+
+use fb_doc_check::{code_only, files_under, fn_items, line_of, without_comments, workspace_root};
+
+/// The marker comment, followed by the reason.
+const FULL_CHAIN: &str = "// FULL CHAIN:";
+
+/// What spells a step downstream of the SCF.
+const MARKERS: [&str; 17] = [
+    "Calculation::Localization",
+    "Calculation::Gradient",
+    "Calculation::Hessian",
+    "calculation = \\\"localization\\\"",
+    "calculation = \\\"gradient\\\"",
+    "calculation = \\\"hessian\\\"",
+    "LocalizationTable::",
+    "GradientTable::",
+    "HessianTable::",
+    ".add(LocalizationStep)",
+    ".add(OneElectronGradientStep)",
+    ".add(DfGradientStep)",
+    ".add(GradientStep)",
+    ".add(OneElectronHessianStep)",
+    ".add(DfHessianStep)",
+    ".add(HessianResponseStep)",
+    ".add(HessianStep)",
+];
+
+/// The downstream steps [`MARKERS`] names, each a type `fb-steps` declares.
+const STEPS: [&str; 8] = [
+    "LocalizationStep",
+    "OneElectronGradientStep",
+    "DfGradientStep",
+    "GradientStep",
+    "OneElectronHessianStep",
+    "DfHessianStep",
+    "HessianResponseStep",
+    "HessianStep",
+];
+
+/// Whether `lines` (an item's, or a line's leading block) hold the marker
+/// with a reason.
+fn marked<'a>(lines: impl IntoIterator<Item = &'a str>) -> bool {
+    lines.into_iter().any(|l| {
+        l.trim_start()
+            .strip_prefix(FULL_CHAIN)
+            .is_some_and(|reason| !reason.trim().is_empty())
+    })
+}
+
+/// The comment and attribute lines directly above line `first` (from 0).
+fn leading<'a>(lines: &[&'a str], first: usize) -> Vec<&'a str> {
+    lines[..first]
+        .iter()
+        .rev()
+        .take_while(|l| {
+            let l = l.trim_start();
+            l.starts_with("//") || l.starts_with("#[")
+        })
+        .copied()
+        .collect()
+}
+
+/// The spellings of a downstream step in `source` with neither a `loaded`
+/// call nor a `FULL CHAIN` reason, each as `path:line: …`.
+fn unmarked(path: &str, source: &str) -> Vec<String> {
+    let lines: Vec<&str> = source.lines().collect();
+    let code = code_only(source);
+    let text = without_comments(source);
+    let fns = fn_items(&code);
+    let mut failures = Vec::new();
+    let mut seen = BTreeSet::new();
+    for marker in MARKERS {
+        for (at, _) in text.match_indices(marker) {
+            // A whole name: `Calculation::Gradient` is not `…::GradientStep`.
+            let end = at + marker.len();
+            if marker.ends_with(|c: char| c.is_ascii_alphanumeric())
+                && text[end..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+            {
+                continue;
+            }
+            let holder = fns
+                .iter()
+                .filter(|f| f.body.is_some_and(|(open, close)| open < at && at < close))
+                .max_by_key(|f| f.at);
+            let line = line_of(source, at);
+            // The helper itself names the calculations it takes.
+            if holder.is_some_and(|f| f.name == "loaded") && path.contains("/common/") {
+                continue;
+            }
+            let ok = match holder {
+                Some(f) => {
+                    let (open, close) = f.body.unwrap();
+                    let first = line_of(source, f.at) - 1;
+                    let last = line_of(source, close);
+                    let calls = code[open..close].match_indices("loaded").any(|(i, _)| {
+                        let after = code[open + i + 6..].trim_start();
+                        let before = code[..open + i].chars().next_back();
+                        !before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+                            && (after.starts_with('(') || after.starts_with("::<"))
+                    });
+                    calls
+                        || marked(lines[first..last].iter().copied())
+                        || marked(leading(&lines, first))
+                }
+                None => marked(leading(&lines, line - 1)),
+            };
+            if !ok && seen.insert(line) {
+                let within = holder.map_or_else(String::new, |f| format!(" in fn {}", f.name));
+                failures.push(format!(
+                    "{path}:{line}: `{marker}`{within} plans a step downstream of the SCF with \
+                     neither common::loaded nor a `{FULL_CHAIN} <reason>` comment"
+                ));
+            }
+        }
+    }
+    failures.sort_by_key(|f| {
+        f.split(':')
+            .nth(1)
+            .and_then(|l| l.parse::<usize>().ok())
+            .unwrap_or(0)
+    });
+    failures
+}
+
+/// `fb-steps`' test sources the rule reads: each that holds a device case,
+/// and `tests/common/`.
+fn sources() -> Vec<(String, String)> {
+    let root = workspace_root();
+    let mut files = BTreeSet::new();
+    files_under(&root.join("steps/tests"), &["rs"], &mut files);
+    files
+        .into_iter()
+        .map(|p| {
+            let rel = p.strip_prefix(&root).unwrap().display().to_string();
+            (rel, std::fs::read_to_string(&p).unwrap())
+        })
+        .filter(|(rel, text)| {
+            rel.starts_with("steps/tests/common/")
+                || text.contains("#[ignore = \"tier 4")
+                || text.contains("#[ignore = \"tier 5")
+        })
+        .collect()
+}
+
+#[test]
+fn a_downstream_steps_device_case_loads_or_says_why_it_runs_the_chain() {
+    let sources = sources();
+    let mut failures = Vec::new();
+    let mut spelled = 0;
+    for (path, text) in &sources {
+        failures.extend(unmarked(path, text));
+        let plain = without_comments(text);
+        spelled += MARKERS
+            .iter()
+            .map(|m| plain.matches(m).count())
+            .sum::<usize>();
+    }
+    assert!(
+        sources.len() > 10 && spelled > 10,
+        "the scan reads the device cases: {} files, {spelled} spellings",
+        sources.len()
+    );
+    assert!(
+        failures.is_empty(),
+        "build the config with common::loaded, or say why the case runs the chain \
+         (docs/testing.md, \"The steps' tests\"):\n{}",
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn every_downstream_step_named_is_one_of_fb_steps() {
+    let mut files = BTreeSet::new();
+    files_under(&workspace_root().join("steps/src"), &["rs"], &mut files);
+    let source: String = files
+        .iter()
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .collect();
+    for step in STEPS {
+        assert!(
+            source.contains(&format!("pub struct {step};")),
+            "{step} is no step of fb-steps"
+        );
+        assert!(
+            MARKERS.contains(&format!(".add({step})").as_str()),
+            "{step} is a marker"
+        );
+    }
+}
+
+/// Every run directory's config under `steps/tests/data/runs`, `<case>.toml`,
+/// has its directory and its guard, a `holds("<case>")` of
+/// `steps/tests/runs_device.rs`, and every guard its config.
+#[test]
+fn every_run_directory_has_its_guard() {
+    let root = workspace_root();
+    let runs = root.join("steps/tests/data/runs");
+    let guards = std::fs::read_to_string(root.join("steps/tests/runs_device.rs")).unwrap();
+    let guarded: BTreeSet<String> = guards
+        .match_indices("holds(\"")
+        .map(|(i, m)| {
+            let from = i + m.len();
+            guards[from..from + guards[from..].find('"').unwrap()].to_owned()
+        })
+        .collect();
+    let mut configs = BTreeSet::new();
+    files_under(&runs, &["toml"], &mut configs);
+    let cases: BTreeSet<String> = configs
+        .iter()
+        .filter(|p| p.parent() == Some(runs.as_path()))
+        .map(|p| p.file_stem().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert!(!cases.is_empty(), "the run directories' configs are read");
+    for case in &cases {
+        assert!(
+            runs.join(case).join("scf.json").is_file(),
+            "{case}.toml's run directory is committed"
+        );
+    }
+    assert_eq!(
+        cases, guarded,
+        "each run directory has a guard and each guard a directory"
+    );
+}
+
+/// A source of one `fn` whose body is `body`, with `above` over it.
+fn fixture(above: &str, body: &str) -> String {
+    format!("{above}\n#[test]\n#[ignore = \"tier 4: needs a GPU\"]\nfn case() {{\n{body}\n}}\n")
+}
+
+#[test]
+fn a_planted_case_running_the_chain_unmarked_fails() {
+    let chain = "    let mut config = common::reference_config(&case, \"x_\");\n    \
+                 config.calculation = Some(Calculation::Hessian);";
+    let f = unmarked("a.rs", &fixture("/// A case.", chain));
+    assert_eq!(f.len(), 1, "{f:#?}");
+    assert!(
+        f[0].starts_with("a.rs:6:") && f[0].contains("in fn case"),
+        "{f:#?}"
+    );
+
+    // A marker with no reason is none.
+    let empty = fixture("// FULL CHAIN:", chain);
+    assert_eq!(unmarked("a.rs", &empty).len(), 1);
+
+    // A custom plan, and a config's text outside any fn.
+    let dag = fixture(
+        "",
+        "    let mut dag = Dag::new();\n    dag.add(ScfStep).add(HessianResponseStep);",
+    );
+    assert_eq!(unmarked("a.rs", &dag).len(), 1);
+    let text = "const WATER: &str = \"calculation = \\\"gradient\\\"\\n\";\n";
+    assert_eq!(unmarked("a.rs", text).len(), 1);
+}
+
+#[test]
+fn a_loaded_or_marked_case_passes() {
+    let cases = [
+        fixture(
+            "",
+            "    let config = common::loaded(\"h2o_skew_ccpvdz\", Calculation::Hessian);",
+        ),
+        fixture(
+            "/// A case.\n// FULL CHAIN: displaced geometries.",
+            "    config.calculation = Some(Calculation::Gradient);",
+        ),
+        fixture(
+            "",
+            "    // FULL CHAIN: the round trip.\n    config.calculation = Some(Calculation::Gradient);",
+        ),
+        "// FULL CHAIN: the round trip.\nconst WATER: &str = \"calculation = \\\"hessian\\\"\\n\";\n"
+            .to_owned(),
+        // Neither a downstream step nor a calculation, and one in a comment.
+        fixture(
+            "// config.calculation = Some(Calculation::Hessian);",
+            "    let s = run.plan.output(GradientStep);\n    config.calculation = \
+             Some(Calculation::Rhf);",
+        ),
+    ];
+    for c in &cases {
+        assert_eq!(unmarked("a.rs", c), Vec::<String>::new(), "{c}");
+    }
+}

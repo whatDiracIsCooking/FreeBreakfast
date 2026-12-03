@@ -61,6 +61,9 @@
 //!   `experimental/` names the same commit.
 //! - `tests/test_contracts.rs`: a library's `#[test_ensures]` does not
 //!   fire from an integration test, where its `#[debug_ensures]` does.
+//! - `tests/full_chain.rs`: a downstream step's device case builds its
+//!   config through `common::loaded` or says why it runs the chain, and
+//!   every committed run directory has its guard.
 //!
 //! A crate of its own so that it builds and runs without the wwr library:
 //! `cargo test -p fb-doc-check` needs neither card nor library. It finds the
