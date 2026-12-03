@@ -56,7 +56,7 @@ use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut};
 use serde::Deserialize;
 
-use crate::{GPU0, LEFT, OP_N, OP_T, RIGHT};
+use crate::{DENOMINATOR_FLOOR, GPU0, LEFT, OP_N, OP_T, RIGHT};
 
 /// `[scf] algorithm`: what moves the orbitals from one Fock build to the
 /// next.
@@ -94,10 +94,6 @@ pub(crate) const MAX_ROTATION: f64 = 0.5;
 /// The rejected trials, with and then without the history, before the
 /// line search gives up.
 const MAX_BACKTRACKS: usize = 8;
-
-/// The CPHF preconditioner's pair floor; replaced by fb-scf's shared const
-/// when #2422 lands.
-const DENOMINATOR_FLOOR: f64 = 1e-8;
 
 /// The rotation's series: `cos √λ`, `sin √λ / √λ` and `(cos √λ − 1) / λ`
 /// of κᵀκ's eigenvalues, each to `λ^ORDER`. At [`MAX_ROTATION`], λ ≤ 0.25,
