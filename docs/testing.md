@@ -1304,9 +1304,13 @@ the pruned tree, every crate, caught every mutant it caught before:
 | `fb-basis` | 66 | 49 | 0.948 | 0.948 |
 | `fb-doc-check` | 146 | 144 | 0.740 | 0.740 |
 | `fb-stamps` | 44 | 29 | 0.954 | 0.954 |
-| `fb-integrals-host` | 70 | IH_AFTER | 0.972 | IH_RATE |
+| `fb-integrals-host` | 70 | 63 | 0.972 | 0.972 |
 
-The tests counted are the round's, doc-tests included.
+The tests counted are the round's, doc-tests included. The round over
+`fb-integrals-host` first found 0.971: `l_max`'s two constant mutants had
+been killed only by the Boys-order trip case the prune deleted, so an
+ordinary case of `l_max` replaced it, and `shells.rs` alone, mutated again,
+caught all 248 it caught before.
 
 
 ### Coverage
