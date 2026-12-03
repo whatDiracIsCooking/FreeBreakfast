@@ -300,7 +300,7 @@ fn normalize(p: &Path) -> PathBuf {
 
 /// The workspace's documents and Rust sources: its own files, every
 /// member's `build.rs`, `src/` and `tests/`, and the agent definition
-/// written from the documents (`.claude/agents/rust-rebuild.md`).
+/// written from the documents (`.claude/agents/rust.md`).
 fn workspace_sources(root: &Path) -> Vec<(PathBuf, String)> {
     let walk = |p: &Path, out: &mut Vec<PathBuf>| {
         let mut found = BTreeSet::new();
@@ -311,7 +311,7 @@ fn workspace_sources(root: &Path) -> Vec<(PathBuf, String)> {
     for top in ["README.md", "CLAUDE.md", "capi_dir.rs", "docs"] {
         walk(&root.join(top), &mut paths);
     }
-    let agent = root.join(".claude/agents/rust-rebuild.md");
+    let agent = root.join(".claude/agents/rust.md");
     assert!(agent.is_file(), "the agent definition is gone: {agent:?}");
     paths.push(agent);
     for member in workspace_members() {

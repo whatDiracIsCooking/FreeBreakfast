@@ -29,8 +29,8 @@ and what a run of it measured. [`step_files.md`](step_files.md), a step's
 files, load and write, is a design of the same kind, for the step layer
 rather than a method: what each step writes, how a later run loads a step
 from its files in place of running it, and the `input`, `output`, `load`
-and `write` keys, with the issue that builds each part. None of it is
-built yet. [`conventional_eri.md`](conventional_eri.md), the full
+and `write` keys, with the issue that built each part.
+[`conventional_eri.md`](conventional_eri.md), the full
 four-index ERI under `[eri] mode = "conventional"`, is a method's design
 written before its milestone: the packing, the slabs `G` and `X` and
 their build, the triangle pass, the split over GPUs, what it holds and

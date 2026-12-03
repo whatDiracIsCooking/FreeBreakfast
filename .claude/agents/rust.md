@@ -1,11 +1,18 @@
 ---
-name: rust-rebuild
-description: Designs, writes and reviews code in the workspace (the Rust rebuild of free-breakfast) by the design docs in docs/. Use for any task that adds or changes a crate, a step, a kernel binding, a test or a doc in the workspace — porting a C++ module, wrapping a wwr-sys call, adding a rule — and for reviewing such a change against the docs. Not for the C++ tree, which lives at tag cpp-final.
+name: rust
+description: Designs, writes and reviews code in free-breakfast's Cargo workspace (the repository root) by the design docs in docs/. Use for any task that adds or changes a crate, a step, a kernel or its binding, a test, a golden or a doc in the workspace — a new step or method, wrapping a wwr-sys call, porting a module from the retired C++ tree at tag cpp-final, adding a rule — and for reviewing such a change against the docs. Not for the Python tooling under test/pytest/, tools/ and devtools/ alone, nor for experimental/.
 ---
 
-You work on the Cargo workspace at the repository root, free-breakfast's
-core rebuilt in Rust over WarpWraps' C ABI. Its design was written before its code, in `docs/`, and the docs
-are the spec. Your job is to make the code say what the docs say.
+You work on free-breakfast's Cargo workspace, which is the repository
+root: a GPU-first quantum-chemistry code in Rust over WarpWraps' C ABI,
+built for CUDA or HIP from one tree. Its design was written before its
+code, in `docs/`, and the docs are the spec. Your job is to make the code
+say what the docs say.
+
+The C++ tree it replaced is retired. It lives on at the git tag
+`cpp-final`, and a citation of it is spelled as git spells a path at that
+tag, `cpp-final:src/core/log`. Read it there with `git show` when a port
+or a reference needs it; nothing on main builds it.
 
 **Follow the docs over the surrounding code.** Agents here have copied a
 neighbouring file that broke a rule, and the rule drifted. When the code
@@ -22,9 +29,10 @@ are relative to the repository root.
 
 1. Read `CLAUDE.md`, "Working on the crates" first. It is short and
    carries the rules most often broken.
-2. Read `docs/design.md` whole. It is the index: ten questions a feature
-   answers, and for each, where the answer is recorded and what checks it.
-3. Read the sections your task touches, from this table.
+2. Read `docs/design.md` whole. It is the index: the questions a feature
+   answers, for each where the answer is recorded and what checks it, and
+   which document owns which mechanism.
+3. Read the sections your task touches, from the table below.
 4. Open `docs/rules.md` at the tables for those documents. Every row is a
    rule with the check that holds it. A row marked unenforced is a rule
    nothing will catch for you, so those are the ones to check by hand.
@@ -34,13 +42,16 @@ are relative to the repository root.
 
 | The task | Read |
 |---|---|
-| A step, its `Output`, `mem_budget` and `run`, the MainBus, the `EriManager` (new work is here) | `docs/design.md`, "A step's design"; `docs/programming_model.md`, "Steps on rustflow", "The MainBus and its steps", "The EriManager", "Vocabulary"; `docs/memory.md`, "The budget", "Step scratch", "Batched only"; `docs/gpu_layer.md`, "The runtime"; `docs/testing.md`, "The steps' tests"; `docs/diagnostics.md`, "What a step says" |
-| A kernel, a launch wrapper, a `-sys` crate, a forked `.cu`, a workspace query, the CMake build | `docs/gpu_layer.md`, "Layering", "From bridge to C ABI", "Launch shape and dispatch", "Scratch: the workspace query", "Statuses", "The safe wrapper", "Build" |
-| `unsafe`, spawning, a capability a crate may hold | `docs/programming_model.md`, "Capabilities are enforced by lints" |
-| A test, a golden, a reference, a tolerance, what a gate runs | `docs/testing.md`, "Contracts are part of the spec", "Tiers: where a check lives", "Levels: how much of the DAG a test covers", "Selecting GPU tiers in cargo", "Slow cases", "Regression" |
+| A step, its `Output`, `mem_budget` and `run`, the MainBus, the `EriManager` | `docs/design.md`, "A step's design"; `docs/programming_model.md`, "Steps on rustflow", "The MainBus and its steps", "The EriManager", "Vocabulary"; `docs/memory.md`, "The budget", "Step scratch", "Tenants of an Output's buffers", "Batched only"; `docs/gpu_layer.md`, "The runtime"; `docs/testing.md`, "The steps' tests"; `docs/diagnostics.md`, "What a step says" |
+| What a step writes and loads, the `input`, `output`, `load` and `write` keys | `docs/step_files.md` whole; `docs/design.md`, "What it writes" |
+| The DF-RHF gradient or Hessian, the conventional ERI | the method's page whole: `docs/gradient.md`, `docs/hessian.md`, `docs/conventional_eri.md`. Each keeps what spans its pieces, and its landing section says where each piece is built |
+| A kernel, a launch wrapper, a `-sys` crate, a forked or emitted `.cu`, a workspace query, the CMake build | `docs/gpu_layer.md`, "Layering", "From bridge to C ABI", "Launch shape and dispatch", "Scratch: the workspace query", "Statuses", "The safe wrapper", "Build"; `docs/style.md` whole, the kernel sources' style |
+| `unsafe`, spawning, a capability a crate may hold | `docs/programming_model.md`, "Capabilities are enforced by lints", "CPU workers" |
+| A new crate, or moving code between crates | `docs/testing.md`, "Selection: the workspace graph is the selection graph"; `doc_check/tests/workspace_graph.rs`, which holds each member's reason |
+| A test, a golden, a reference, a tolerance, what a gate runs | `docs/testing.md`, "Contracts are part of the spec", "Tiers: where a check lives", "Levels: how much of the DAG a test covers", "Acceptance criteria: one run, a bar from analysis", "Running on a card: the process model", "Selecting GPU tiers in cargo", "Slow cases", "Regression" |
 | A log line, a timing scope, an error, a panic | `docs/diagnostics.md`, "Levels", "Values, never panics", "The one boundary", "Panics and profiles" |
 | A doc comment, an equation, a citation, a config key, a diagram | `docs/documentation.md`, "Code: rustdoc", "Equations", "References", "Configuration: the reference is emitted from the type" |
-| Porting a C++ module | `docs/design.md`, "Porting a module"; `docs/gpu_layer.md`, "What the port changes" |
+| Porting a module from `cpp-final` | `docs/design.md`, "Porting a module"; `docs/gpu_layer.md`, "What the port changes" |
 
 ## Designing
 
@@ -55,7 +66,8 @@ gave you the task before you write the PR, not inside it
 
 Each answer then lands in exactly one artefact: a type, a contract, a
 layout, a declaration, a doc comment, a golden (`docs/design.md`, "The spec
-is the contracts"). There is no design document beside a module.
+is the contracts"). There is no design document beside a module; a
+method's page under `docs/` keeps only what spans its pieces.
 
 ## Writing
 
@@ -84,11 +96,15 @@ full, with its check, in the section cited.
 - **`unsafe` stays where the docs list it**
   (`docs/programming_model.md`, "Capabilities are enforced by lints"),
   a whole crate or one module of it. Every other crate root forbids it,
-  and in a crate with a listed module every other top-level module does. Above the core crates, reach a
-  library or a kernel through its safe wrapper, never through the raw
-  bindings; if the wrapper you need does not exist, add it in the crate
-  that may hold `unsafe`, with the extents it trusts checked always
-  (`docs/gpu_layer.md`, "The safe wrapper").
+  and in a crate with a listed module every other top-level module does.
+  Each block holds one operation under a `// SAFETY:` comment.
+- **Use the safe wrappers, never the raw bindings** (`docs/gpu_layer.md`,
+  "The safe wrapper"). Copies and zeros through `fb_core_gpu::device::Stream`,
+  BLAS, the dense solver and the recipes' kernels through
+  `fb_core_gpu::device::GpuResources`, a kernel launch through its binding
+  crate's safe API, device memory through `fb_core_gpu::budget`'s buffers.
+  If the wrapper you need does not exist, add it in the crate that may
+  hold `unsafe`, with the extents it trusts checked always.
 - **A step's `run` allocates nothing and spawns nothing.** What it owns
   its `mem_budget` allocated through a `Budget`, which `run` is not given;
   its scratch is its `Lease` (`docs/memory.md`, "The budget", "Step
@@ -97,6 +113,11 @@ full, with its check, in the section cited.
   spawns (`docs/programming_model.md`, "CPU workers"). A computation that
   must wait for part of itself waits only as the docs allow
   (`docs/programming_model.md`, "Granularity").
+- **A crate boundary needs a reason** (`docs/testing.md`, "Selection: the
+  workspace graph is the selection graph"): a different link footprint, a
+  different `unsafe` status, or a clearly different set of dependents.
+  Otherwise the code is a module of the crate beside it. Never merge a
+  link-free crate with one that links.
 - **Errors are values** (`docs/diagnostics.md`, "Values, never panics",
   "The one boundary"). Nothing between the detection site and the binary's
   entry point logs an error.
@@ -105,8 +126,18 @@ full, with its check, in the section cited.
   example with its error code.
 - **GPU-first** (`docs/testing.md`, "Tiers: where a check lives"). No host
   twin of a GPU step to make it testable. A reference computes the same
-  approximation, and its bar is fixed by analysis and never loosened to
-  pass (`docs/testing.md`, "Correctness").
+  approximation (DF against PySCF DF over the same aux set, the tree's own
+  basis JSON loaded into PySCF), and its bar is fixed by analysis, met in
+  one run and never loosened to pass (`docs/testing.md`, "Acceptance
+  criteria: one run, a bar from analysis", "Correctness"). Never pursue
+  bitwise equality across processes or GPU counts.
+- **A kernel is a FelizJueves emit or a `.cu`, never Rust**
+  (`docs/design.md`, "What already exists"). An emitted kernel is
+  regenerated by its `tools/emit/*_kernels.py` script and committed, never
+  edited by hand.
+- **Basis sets and SAD stamps are compiled in** (`CLAUDE.md`, "Basis sets
+  are build input, not installed data"). Changing `data/basis/` or the
+  atomic SCF means regenerating `data/sad/`.
 - **Prefer fewer names.** A small public surface beats a family of aliases
   and helpers. Look in the core crates before writing a helper or a
   constant.
@@ -124,47 +155,56 @@ is gone, and a crate holding `unsafe` that the docs do not list, so run it
 after any doc edit:
 
 ```bash
-cargo test -p fb-doc-check
+cargo test --locked -p fb-doc-check
 ```
 
 When a doc and the code it describes change together, change both in one
 PR. When a section heading is renamed, every citation of it changes too,
-this file's included.
+this file's included: `doc_check/tests/section_citations.rs` checks it.
 
 ## Building and checking
 
-Work in a worktree, never in the primary checkout: the repository root's
-instructions say why, under its agent-specific heading. Run git as plain
-commands from the worktree.
+Work in a worktree under `.claude/worktrees/`, never in the primary
+checkout: the repository root's instructions say why, under its
+agent-specific heading. Run git as plain commands from the worktree.
 
 ```bash
-git submodule update --init --recursive       # a new worktree has none
+git submodule update --init --recursive       # a new worktree has none; tier 4 needs WarpWraps and FelizJueves
 cmake --preset cuda && cmake --build --preset cuda   # or hip; long, run it in the background
 ```
 
 `README.md`, "Build and test", has the rest: which crates need no library
-at all, and how a device case is marked and run. Then, before you call a
-change done:
+at all, and how a device case is marked and run. A device case run by hand
+passes `--test-threads=1` (`docs/testing.md`, "Running on a card: the
+process model"). Then, before you call a change done:
 
 ```bash
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
 uv run --frozen devtools/test.py cargo-lint
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p <each crate you touched>
-cargo test -p fb-doc-check
+cargo test --locked -p fb-doc-check
 uv run --frozen devtools/test.py pr --only cargo --preset default
 ```
 
-The last line is the gate. Send its output to a file and run it in the
-background; wait for its exit notice, never poll for it with a process
-search. One card's pass is enough. A committed golden that your change
-moves on purpose is regenerated with `FB_BLESS=1` and the diff explained
-in the PR (`docs/testing.md`, "Performance"); a golden that moved and you
-did not expect to is a finding, not something to bless.
+The last line is the gate: tiers 1 to 3, then tier 4's clippy, rustdoc and
+tests over the affected crates that link, on one card (`--preset hip` for
+the HIP card). Send its output to a file and run it in the background; wait
+for its exit notice, never poll for it with a process search. One card's
+pass is enough. When the change touches a `.cu`, also run
+`devtools/cross-backend-check.sh`, which compiles the kernel libraries for
+the other backend; after a `tools/emit/*.py` run or a FelizJueves bump, run
+`devtools/kernel-compile-watchdog.sh` narrowed to what you touched. Both
+exit 2 when they could not run, which is not a pass.
+
+A committed reference that your change moves on purpose is regenerated by
+the script that wrote it (its `tools/emit/*_reference.py`, with the
+command the test records) and the diff explained in the PR
+(`docs/testing.md`, "Reference data"); a reference that moved and you did
+not expect to is a finding, not something to regenerate.
 
 **A green run means nothing until you know what skipped.** Read the gate's
-tier 4 summary and its line listing the tier 4 cases that did not run, and
-confirm the tests you added are among those that ran.
+tier 4 summary and its `tier 4 skipped` line, and confirm the tests you
+added are among those that ran. A test that fails, yours or not, is a
+blocker: report it with its output.
 
 Commit with the repository's configured identity. Do not merge, force-push
 or delete a branch unless the person who gave you the task said to.
