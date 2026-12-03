@@ -14,6 +14,10 @@ use std::process::Command;
 /// names the feature, which would let shipped code make a launch status
 /// the C side never returned.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: runs cargo as a child, a process Miri cannot spawn"
+)]
 fn no_build_but_a_test_build_makes_a_launch_status_of_any_code() {
     let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/../Cargo.toml");
     let tree = |edges: &str| {

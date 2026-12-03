@@ -139,6 +139,10 @@ fn library_headers(root: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the kernel headers"
+)]
 fn no_header_the_bindings_read_names_a_launch_shape() {
     let root = workspace_root();
     let headers = library_headers(&root);
