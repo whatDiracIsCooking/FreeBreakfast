@@ -40,6 +40,8 @@ struct Spec {
     on_gpu0: Vec<usize>,
     /// The steps whose `run` opens scopes ([`scoped_work`]).
     scoped: Vec<usize>,
+    /// The steps whose `run` panics.
+    panics: Vec<usize>,
 }
 
 struct Out {
@@ -114,6 +116,7 @@ fn bump(now: &AtomicUsize, most: &AtomicUsize) {
 }
 
 fn run_of(i: usize, out: &mut Out, bus: &TestBus, held: &Held<'_>, scratch: &Lease<'_>) -> Status {
+    assert!(!bus.spec.panics.contains(&i), "told to panic");
     locked(&bus.order).push(i);
     bump(&bus.running, &bus.most);
     let holds = held.taken().contains(&LockId::Manager(ManagerId::Eri));
@@ -392,6 +395,23 @@ fn a_failed_step_fails_its_successors_and_nothing_else() {
     plan.budget(&executor).unwrap();
     plan.execute(&executor).expect_err("a fails");
     assert_eq!(runs(&plan), [1, 0, 0, 0, 1]);
+}
+
+/// A step whose `run` panics is the execute's error, its message the
+/// panic's, and the caller's thread does not unwind. Catches a task's
+/// panic lost by the executor's wait, or raised again on the caller.
+#[test]
+fn a_panicking_step_is_the_executes_error() {
+    let plan = plan(bus(Spec {
+        panics: vec![4],
+        ..Spec::default()
+    }));
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    let error = plan.execute(&executor).expect_err("e panics");
+    assert_eq!(error.kind, ErrorKind::InvalidConfig);
+    assert!(error.message.starts_with("a task panicked: "), "{error}");
+    assert!(error.message.contains("told to panic"), "{error}");
 }
 
 #[test]

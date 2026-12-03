@@ -260,7 +260,8 @@ Panics are never caught for control flow.
 `fb_core_gpu::device`'s statuses into an `Error`, its message the call's
 name and the status's (`wwr_memcpy_async: WWR_STATUS_INVALID_VALUE`,
 `gemm: WWR_BLAS_STATUS_EXECUTION_FAILED`). No healthy card fails those
-calls, so a test reaches the failure arms through the fault seam
+calls, so a test reaches the failure arms, a kernel launch's and a
+collective's among them, through the fault seam
 ([`gpu_layer.md`](gpu_layer.md), "The runtime"), which makes a named call
 return a chosen status in a test build and exists in no other. The design
 keeps the backend's code itself too, not just its text:

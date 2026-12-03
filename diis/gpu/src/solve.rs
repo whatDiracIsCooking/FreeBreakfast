@@ -63,7 +63,7 @@ pub fn diis_solve(
     // memory's only users (DeviceSliceMut's promise); m, ld and newest
     // are at most the bound, an i32, and the launcher refuses any the
     // kernel cannot take before it reads a pointer.
-    let status = unsafe {
+    let launch = || unsafe {
         fb_diis_solve(
             stream.raw(),
             m as i32,
@@ -74,7 +74,7 @@ pub fn diis_solve(
             singular,
         )
     };
-    launch_status("fb_diis_solve", status)
+    launch_status("fb_diis_solve", launch)
 }
 
 /// The EDIIS coefficients of `m` pairs into `ediis`, and their blend with
@@ -137,7 +137,7 @@ pub fn ediis_solve(
     // promise); m, ld and newest are at most the bound, an i32, and the
     // launcher refuses any the kernel cannot take before it reads a
     // pointer.
-    let status = unsafe {
+    let launch = || unsafe {
         fb_ediis_solve(
             stream.raw(),
             m as i32,
@@ -154,5 +154,5 @@ pub fn ediis_solve(
             model,
         )
     };
-    launch_status("fb_ediis_solve", status)
+    launch_status("fb_ediis_solve", launch)
 }

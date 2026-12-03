@@ -603,9 +603,13 @@ GPUs onto one of them.
   has the plain call in its place and no item of the seam, which a
   test holds over the feature graph of every member's build without
   its dev-dependencies, the binary's release build among them. A kernel
-  launch's status (`launch_status`) and a collective's do not pass
-  through it, and a test's own fixtures call the runtime directly, so
-  they never take a fault meant for the code under test.
+  launch passes through it too, named by its wrapper's C ABI function
+  (`fb_inverse_sqrt`, `fb_pm_populations`, the part of the error's name
+  before its class): `launch_status` takes the launch as a closure and
+  makes it only when no fault stands in, a `LaunchStatus` of the
+  header's. So does a collective, named as its error names it (`ccl
+  reduce`, `ccl group_start`). A test's own fixtures call the runtime
+  directly, so they never take a fault meant for the code under test.
 - **The slices are the layer above's, again.** `DeviceSlice` and
   `DeviceSliceMut` carry the same promise; `part` and `part_mut` cut
   runs (`Part`, `PartMut`) from them, and the crate's own recipes

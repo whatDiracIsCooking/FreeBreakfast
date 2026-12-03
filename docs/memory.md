@@ -219,7 +219,7 @@ sync, and an owned buffer is never freed.
   at its first `reduce` (NCCL 2.32.6 on A6000s: two ranks on an NVLink
   pair, by direct pointer; four with shared memory between the pairs;
   #2108). Nothing grows after the first collectives. The tier 5 case
-  `core/gpu/src/device/ccl.rs::tier5_the_cliques_device_memory_is_a_small_part_of_the_margin`
+  `core/gpu/src/device/ccl/tests.rs::tier5_the_cliques_device_memory_is_a_small_part_of_the_margin`
   reproduces the fresh-process figures, measuring in a child process of
   its own whatever ran before it, and holds the two together under a
   quarter of the 2 GiB floor on every visible device.

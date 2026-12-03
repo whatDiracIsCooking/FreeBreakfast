@@ -231,7 +231,7 @@ pub fn packed_gather<D: DeviceSlice<i32>, T: Gathered>(
     // are exact); slab has no other user until the enqueued work finishes
     // (DeviceSliceMut's promise), so apart from packed and weights; the
     // call only enqueues; the wrapper is the one T::LAUNCH names for T.
-    let status = unsafe {
+    let launch = || unsafe {
         T::LAUNCH(
             stream.raw(),
             n_ao as i32,
@@ -244,7 +244,7 @@ pub fn packed_gather<D: DeviceSlice<i32>, T: Gathered>(
             slab.as_mut_ptr(),
         )
     };
-    launch_status(T::NAME, status)
+    launch_status(T::NAME, launch)
 }
 
 /// Every `m` and `n` inside `[0, nao)`: what the kernel's stores rest on.

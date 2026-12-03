@@ -240,3 +240,22 @@ fn ediis_solve_blends_by_the_residuals_norm() {
     );
     assert!(refused.is_err());
 }
+
+/// An empty subspace is the launcher's refusal, an error before anything
+/// is read, with no Gram to hold. Catches a solve of no pair handed to
+/// the kernel, or a Gram's extent at no pair taken as one column's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn diis_solve_refuses_an_empty_subspace() {
+    fb_diis::check_library().unwrap();
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let mut held = gpu.lock().unwrap();
+    let stream = held.stream();
+    let mut coeff = device(&budget, stream, &[0.0]);
+    let mut flag = device(&budget, stream, &[-1i32]);
+    let none = budget.device::<f64>(0, 0);
+    let refused = diis_solve(&mut held, 0, 1, 0, &none, &mut coeff, &mut flag);
+    assert!(refused.is_err(), "an empty subspace was solved");
+}

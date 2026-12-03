@@ -569,7 +569,7 @@ pub fn conventional_eri_class<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
     // tables_dev have no other user until the enqueued work finishes
     // (DeviceSliceMut's promise); the views are host values read before the
     // call returns, which only enqueues.
-    let status = unsafe {
+    let launch = || unsafe {
         fb_conventional_eri_class(
             stream.raw(),
             &bra_view,
@@ -588,7 +588,7 @@ pub fn conventional_eri_class<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
             eri.as_mut_ptr(),
         )
     };
-    launch_status(&format!("{KERNEL} ({la}, {lb} | {lc}, {ld})"), status)?;
+    launch_status(&format!("{KERNEL} ({la}, {lb} | {lc}, {ld})"), launch)?;
     Ok(uploaded)
 }
 
@@ -721,7 +721,7 @@ pub fn conventional_eri_pass<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
     // other user until the enqueued work finishes (DeviceSliceMut's
     // promise); the views are host values read before the call returns,
     // which only enqueues.
-    let status = unsafe {
+    let launch = || unsafe {
         fb_conventional_eri_pass(
             stream.raw(),
             &bra_view,
@@ -743,7 +743,7 @@ pub fn conventional_eri_pass<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
             eri.as_mut_ptr(),
         )
     };
-    launch_status(&format!("{PASS_KERNEL} ({la}, {lb} | {lc}, {ld})"), status)?;
+    launch_status(&format!("{PASS_KERNEL} ({la}, {lb} | {lc}, {ld})"), launch)?;
     Ok(uploaded)
 }
 

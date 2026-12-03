@@ -900,3 +900,19 @@ fn a_claim_in_unequal_units_is_granted_its_leading_units_and_their_home() {
         }
     }
 }
+
+/// A span's length is its tenant's elements, never its bytes, and a
+/// buffer's, through the slice trait every copy takes, its own elements.
+/// Catches a span or a slice that reports its bytes, or calls an empty
+/// tenant full, which every caller sizing a copy by them would trust.
+#[test]
+fn a_spans_and_a_buffers_length_are_their_elements() {
+    let mut layout = Layout::new();
+    let (three, none) = (layout.span::<f64>(3), layout.span::<f64>(0));
+    assert_eq!((three.len(), three.is_empty()), (3, false));
+    assert_eq!((none.len(), none.is_empty()), (0, true));
+    let ledger = ledger(ROOMY, ROOMY);
+    let buf = ledger.budget("a").device::<f64>(0, 2);
+    let slice: &dyn crate::device::DeviceSlice<f64> = &buf;
+    assert_eq!((slice.len(), slice.is_empty()), (2, false));
+}
