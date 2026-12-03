@@ -28,6 +28,7 @@ mod common;
 
 use std::sync::Arc;
 
+use fb_basis::{Shell, ShellStamp};
 use fb_core::error_handling::{ErrorKind, Result, Status};
 use fb_core_gpu::budget::{
     Backing, Budget, Cap, Caps, Kind, Layout, Lease, Ledger, RECORD_THRESHOLD,
@@ -38,6 +39,7 @@ use fb_core_gpu::flow::{
 };
 
 use common::fast_tests;
+use fb_stamps::accd::coulomb_distance;
 use fb_steps::{
     CoreHamiltonianStep, DEFAULT_MEM_PER_GPU, DfHessianStep, EriManager, EriStep, GradientStep,
     GuessStep, HessianResponseStep, HessianStep, MainBus, MetricStep, OneElectronGradientStep,
@@ -298,14 +300,15 @@ fn a_relative_basis_path_is_read_against_the_configs_directory() {
 /// set setup generates, never a file: a garbage file named `acCD` beside
 /// the config is not read, and the aux basis setup places is the committed
 /// cc-pVDZ-acCD-6-6's, shell for shell, unnamed. The bar, one run: each
-/// exponent and each coefficient within 1e-12 relative of the committed
-/// one's largest in its shell. The generator wrote the committed set from
-/// the same document's shells by the same serial arithmetic, so on the
-/// machine that wrote it the two are the same bytes; elsewhere they differ
-/// by the rounding of the libm's `ln`, `exp` and `sqrt` through H's and O's
-/// small, well-conditioned metrics (`fb_stamps::accd`'s
+/// exponent within 1e-12 relative of the committed one's, and each
+/// contracted function within 1e-8 of the committed one in the Coulomb norm
+/// (`fb_stamps::accd::coulomb_distance`), the bar
 /// `every_committed_set_is_the_generator_at_its_defaults` holds every
-/// element of the seven carried sets, its own bars).
+/// element of the seven carried sets to, by #2140's analysis. On the machine
+/// that wrote the set the two are the same bytes; elsewhere the libm's
+/// rounding moves them, and the ill-conditioned contraction moves a
+/// coefficient by more than its function (2e-9 relative in O's first s on
+/// aarch64, #2373), so coefficients are not compared one by one.
 #[test]
 fn accd_is_generated_from_a_path_read_basis_and_never_read_as_a_path() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data");
@@ -353,25 +356,40 @@ fn accd_is_generated_from_a_path_read_basis_and_never_read_as_a_path() {
             theirs.nprimitives(),
             "shell {k}: primitives"
         );
-        let largest = theirs
-            .primitives()
-            .iter()
-            .fold(0.0_f64, |m, p| m.max(p.coefficient.abs()));
         for (p, q) in mine.primitives().iter().zip(theirs.primitives()) {
-            let exponent = (p.exponent - q.exponent).abs() / q.exponent;
-            let coefficient = (p.coefficient - q.coefficient).abs() / largest;
-            worst = worst.max(exponent).max(coefficient);
             assert!(
-                exponent <= 1e-12 && coefficient <= 1e-12,
-                "shell {k}: ({:e}, {:e}) against ({:e}, {:e})",
+                (p.exponent - q.exponent).abs() <= 1e-12 * q.exponent,
+                "shell {k}: exponent {:e} against {:e}",
                 p.exponent,
-                p.coefficient,
-                q.exponent,
-                q.coefficient
+                q.exponent
             );
         }
+        let distance = coulomb_distance(&over_normalized(mine), &over_normalized(theirs));
+        worst = worst.max(distance);
+        assert!(
+            distance <= 1e-8,
+            "shell {k}: Coulomb-norm difference {distance:e}"
+        );
     }
-    println!("water, acCD against cc-pVDZ-acCD-6-6: largest relative difference {worst:.1e}");
+    println!("water, acCD against cc-pVDZ-acCD-6-6: largest Coulomb-norm difference {worst:.1e}");
+}
+
+/// `shell`'s contraction over normalized primitives, as a basis file gives
+/// it: each coefficient over its primitive's `primitive_normalized` scale.
+fn over_normalized(shell: &Shell) -> ShellStamp {
+    let l = shell.angular_momentum();
+    let (exponents, coefficients): (Vec<f64>, Vec<f64>) = shell
+        .primitives()
+        .iter()
+        .map(|p| {
+            let scale = ShellStamp::zipped(l, &[p.exponent], &[1.0]).primitive_normalized();
+            (
+                p.exponent,
+                p.coefficient / scale.primitives()[0].coefficient,
+            )
+        })
+        .unzip();
+    ShellStamp::zipped(l, &exponents, &coefficients)
 }
 
 /// The SCF's scratch, dry, as its layout places it: the closed shell's
