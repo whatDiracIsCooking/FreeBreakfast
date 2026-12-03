@@ -38,7 +38,7 @@ use crate::steps::one_electron_gradient::OneElectronGradientOutput;
 use crate::steps::one_electron_hessian::OneElectronHessianOutput;
 use crate::steps::orthogonalizer::OrthogonalizerOutput;
 use crate::steps::overlap::OverlapOutput;
-use crate::steps::scf::{DIIS_HISTORY_MAX, ScfOutput};
+use crate::steps::scf::{DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX, ScfOutput};
 
 /// The config file: the calculation, one table per step family, plus the
 /// run's resources. With no `calculation`, a step whose table is absent is
@@ -434,7 +434,7 @@ const OPTIONAL_TABLES: [OptionalTable; 15] = [
         span: |s| s.scf.as_ref().map(toml::Spanned::span),
         at: |c| c.scf.as_mut().map(|t| &mut t.at),
         absent: Absent::Default(|c| c.scf = Some(ScfTable::default())),
-        check: |c, _| c.scf.as_ref().map_or(Ok(()), ScfTable::check),
+        check: |c, _| c.scf.as_ref().map_or(Ok(()), |t| t.check(&c.molecule)),
     },
     OptionalTable {
         name: "localization",
@@ -937,13 +937,20 @@ fn default_schwarz_threshold() -> f64 {
 ///
 /// ```
 /// use std::path::Path;
-/// use fb_steps::Config;
+/// use fb_steps::{Accelerator, Config};
 ///
 /// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[scf]\n";
 /// let scf = Config::parse(text, Path::new(".")).unwrap().scf.unwrap();
 /// assert_eq!((scf.max_iterations, scf.diis_history), (100, 8));
 /// assert!(!scf.stage_sync);
 /// assert_eq!((scf.fp32_until, scf.max_fp32_iterations), (1e-3, 20));
+/// assert_eq!(scf.accelerator, Accelerator::Cdiis);
+/// assert_eq!((scf.cdiis_below, scf.ediis_above), (1e-4, 1e-1));
+///
+/// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+///             [scf]\naccelerator = \"ediis+cdiis\"\n";
+/// let scf = Config::parse(text, Path::new(".")).unwrap().scf.unwrap();
+/// assert_eq!(scf.accelerator, Accelerator::EdiisCdiis);
 /// ```
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -957,8 +964,23 @@ pub struct ScfTable {
     /// `‖Xᵀ (F D S - S D F) X‖_F` under which the density has converged,
     /// positive. Default 1e-7.
     pub commutator_tolerance: f64,
-    /// The DIIS subspace's size, 1 to 64 pairs. Default 8.
+    /// The DIIS subspace's size, 1 to 64 pairs, to 16 with
+    /// `accelerator = "ediis+cdiis"`. Default 8.
     pub diis_history: usize,
+    /// Which solves extrapolate the Fock matrix over the one history
+    /// ([`Accelerator`]): `"cdiis"`, Pulay's, the default, or
+    /// `"ediis+cdiis"`, EDIIS blended with it by the residual's norm.
+    pub accelerator: Accelerator,
+    /// With `accelerator = "ediis+cdiis"`, the residual `‖e‖` (Frobenius,
+    /// as `commutator_tolerance`) under which the coefficients are CDIIS's
+    /// alone. Positive and at most `ediis_above`. Default 1e-4, Garza and
+    /// Scuseria's.
+    pub cdiis_below: f64,
+    /// With `accelerator = "ediis+cdiis"`, the residual `‖e‖` above which
+    /// the coefficients are EDIIS's alone; between the two they are
+    /// `w c^E + (1 − w) c^C` at `w = ‖e‖ / ediis_above`. Default 1e-1,
+    /// Garza and Scuseria's, read on the Frobenius norm.
+    pub ediis_above: f64,
     /// A measurement, off by default: time the turn by stage. Each stage
     /// (the J/K pass's broadcast, contractions and reduce, F with its
     /// energy and residual, the DIIS step, the Roothaan step, the next
@@ -1007,6 +1029,9 @@ impl Default for ScfTable {
             energy_tolerance: 1e-10,
             commutator_tolerance: 1e-7,
             diis_history: 8,
+            accelerator: Accelerator::Cdiis,
+            cdiis_below: 1e-4,
+            ediis_above: 1e-1,
             stage_sync: false,
             fp32_until: 1e-3,
             max_fp32_iterations: 20,
@@ -1018,9 +1043,37 @@ impl Default for ScfTable {
 }
 
 impl ScfTable {
-    /// Refuse a value out of range, `InvalidConfig` naming the key.
-    fn check(&self) -> Result<()> {
+    /// Refuse a value out of range, `InvalidConfig` naming the key, and
+    /// EDIIS at an open shell of `molecule`, `Unsupported`.
+    fn check(&self, molecule: &MoleculeTable) -> Result<()> {
         let at = &self.at;
+        if self.accelerator == Accelerator::EdiisCdiis {
+            if molecule.multiplicity > 1 {
+                return Err(Error::unsupported(format!(
+                    "{at}: [scf] accelerator = \"ediis+cdiis\" at multiplicity {}: the ROHF \
+                     loop's effective Fock matrix is not linear in D, so it stays on \"cdiis\"",
+                    molecule.multiplicity
+                )));
+            }
+            if self.diis_history > EDIIS_HISTORY_MAX {
+                return Err(Error::config(format!(
+                    "{at}: [scf] diis_history is {}, past {EDIIS_HISTORY_MAX}, the most \
+                     accelerator = \"ediis+cdiis\" solves over",
+                    self.diis_history
+                )));
+            }
+        }
+        if !(self.cdiis_below > 0.0
+            && self.cdiis_below.is_finite()
+            && self.ediis_above.is_finite()
+            && self.cdiis_below <= self.ediis_above)
+        {
+            return Err(Error::config(format!(
+                "{at}: [scf] cdiis_below = {} and ediis_above = {}: positive, finite and \
+                 ordered",
+                self.cdiis_below, self.ediis_above
+            )));
+        }
         if self.max_iterations == 0 {
             return Err(Error::config(format!(
                 "{at}: [scf] max_iterations is at least 1"
@@ -1050,6 +1103,23 @@ impl ScfTable {
         }
         Ok(())
     }
+}
+
+/// `[scf] accelerator`: which solves over the DIIS history extrapolate the
+/// SCF's Fock matrix.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum Accelerator {
+    /// `"cdiis"`: Pulay's DIIS, minimising the extrapolated residual.
+    #[default]
+    #[serde(rename = "cdiis")]
+    Cdiis,
+    /// `"ediis+cdiis"`: EDIIS (Kudin, Scuseria and Cancès 2002), minimising
+    /// the closed shell's model energy over the simplex, blended with
+    /// CDIIS by the residual's norm (Garza and Scuseria 2012) between
+    /// `[scf] cdiis_below` and `ediis_above`. RHF alone: setup refuses it
+    /// at a multiplicity above 1, and a `diis_history` past 16.
+    #[serde(rename = "ediis+cdiis")]
+    EdiisCdiis,
 }
 
 /// `[localization]`: Pipek-Mezey localization of the SCF's occupied

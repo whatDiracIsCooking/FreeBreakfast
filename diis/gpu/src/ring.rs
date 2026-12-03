@@ -1,13 +1,17 @@
 //! Pulay DIIS on a Fock matrix, the extrapolation of `fb_steps::ScfStep`'s
-//! loop: the host's cursor over the ring of held pairs, and the device
-//! half, the ring itself, a tenant of a step's scratch.
+//! loop, and with an [`EnergyRing`] EDIIS blended with it: the host's
+//! cursor over the ring of held pairs, and the device half, the ring
+//! itself, a tenant of a step's scratch.
 //!
 //! One step, on the GPU's stream: F and its residual, scaled, into the
 //! ring's column the cursor names; the Gram of the held residuals; the
 //! bordered solve for the coefficients; and `F* = Σ c_i F_i`. Under two
 //! pairs it is F itself. The solve's flag says whether the subspace was
 //! singular; the host reads it and restarts the cursor at the residual's
-//! scale.
+//! scale. With the energy half, the same step also files the turn's D and
+//! E beside F, the new row and column of `tr(F_i D_j)`, and the EDIIS
+//! solve over the same history, which blends its coefficients into the
+//! CDIIS ones before `F*` is formed: solves over one history, one cursor.
 
 #![forbid(unsafe_code)]
 
@@ -19,7 +23,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut, wwr_blas_operation,
 };
 
-use crate::{FB_DIIS_SOLVE_MAX_DIM, diis_solve};
+use crate::{FB_DIIS_SOLVE_MAX_DIM, diis_solve, ediis_solve};
 
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
@@ -101,23 +105,50 @@ pub struct DiisRing<'a> {
     pub coefficients: DeviceScratch<'a, f64>,
     /// The solve's singular flag, one.
     pub singular: DeviceScratch<'a, i32>,
+    /// With EDIIS, the history's energy half; `None`, CDIIS alone.
+    pub energy: Option<EnergyRing<'a>>,
+}
+
+/// The ring's energy half, which EDIIS solves over: beside each pair the
+/// density its F was built from and its electronic energy, the `cap × cap`
+/// `tr(F_i D_j)` at `i + j cap`, the EDIIS coefficients and model energy,
+/// and the blend's thresholds on the residual's Frobenius norm.
+pub struct EnergyRing<'a> {
+    /// The `cap` densities, `n²` each, column by column.
+    pub densities: DeviceScratch<'a, f64>,
+    /// Their `cap` electronic energies.
+    pub energies: DeviceScratch<'a, f64>,
+    /// `tr(F_i D_j)`, `cap × cap`.
+    pub traces: DeviceScratch<'a, f64>,
+    /// The EDIIS solve's `cap` coefficients.
+    pub coefficients: DeviceScratch<'a, f64>,
+    /// The EDIIS solve's model energy, one.
+    pub model: DeviceScratch<'a, f64>,
+    /// Under this `‖e‖` the coefficients are CDIIS's.
+    pub cdiis_below: f64,
+    /// Above this `‖e‖` the coefficients are EDIIS's.
+    pub ediis_above: f64,
 }
 
 impl DiisRing<'_> {
     /// The DIIS step at `n` AOs, on the GPU's stream: `f` and the scaled
     /// `error` into the ring's column, the Gram of the held residuals, the
-    /// bordered solve, and `F* = Σ c_i F_i` into `f_star`.
+    /// bordered solve, and `F* = Σ c_i F_i` into `f_star`. With the energy
+    /// half, `d`, the density `f` was built from, and `energy[0]`, its
+    /// electronic energy, into the column too, `tr(F_i D_j)`'s new row and
+    /// column, and the EDIIS solve's blend into the coefficients before
+    /// `F*`; without it the two are not read.
     ///
     /// # Errors
-    /// A copy's, a BLAS call's or the solve's failure.
+    /// A copy's, a BLAS call's or a solve's failure.
     #[debug_requires(fits_i32!(n.checked_mul(n)), "n² is an i32")]
     pub fn extrapolate(
         &mut self,
         gpu: &mut GpuResources,
         n: usize,
         t: DiisTurn,
-        f: &impl DeviceSlice<f64>,
-        error: &impl DeviceSlice<f64>,
+        (f, error): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        (d, energy): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
         f_star: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
         // In range: the contract; a step's mem_budget refuses an n² past i32.
@@ -145,6 +176,9 @@ impl DiisRing<'_> {
             &mut part_mut(&mut self.residuals, slot * n2, n2),
             n2i,
         )?;
+        if let Some(e) = self.energy.as_mut() {
+            e.file(gpu, n, t, &self.iterates, d, energy)?;
+        }
         if held_pairs >= 2 {
             // In range: held_pairs and cap are under the solve's 65.
             let (m, ld) = (held_pairs as i32, cap as i32);
@@ -172,6 +206,21 @@ impl DiisRing<'_> {
                 &mut self.coefficients,
                 &mut self.singular,
             )?;
+            if let Some(e) = self.energy.as_mut() {
+                ediis_solve(
+                    gpu,
+                    held_pairs,
+                    cap,
+                    slot,
+                    &e.energies,
+                    &e.traces,
+                    &self.gram,
+                    (scale, e.cdiis_below, e.ediis_above),
+                    &mut self.coefficients,
+                    &mut e.coefficients,
+                    &mut e.model,
+                )?;
+            }
             gpu.gemv(
                 OP_N,
                 n2i,
@@ -187,5 +236,65 @@ impl DiisRing<'_> {
             gpu.stream().copy_device(f_star, f)?;
             gpu.stream().zero(&mut self.singular)
         }
+    }
+}
+
+impl EnergyRing<'_> {
+    /// The turn's `d` and `energy[0]` into the ring's column, and the
+    /// column's row and column of `tr(F_i D_j)` over the held pairs, F
+    /// from `iterates`, whose column already holds the turn's.
+    fn file(
+        &mut self,
+        gpu: &mut GpuResources,
+        n: usize,
+        t: DiisTurn,
+        iterates: &impl DeviceSlice<f64>,
+        d: &impl DeviceSlice<f64>,
+        energy: &impl DeviceSlice<f64>,
+    ) -> Status {
+        let n2 = n * n;
+        // In range: extrapolate's contract; held_pairs and cap are under the
+        // EDIIS solve's 16.
+        let (n2i, m, ld) = (n2 as i32, t.held_pairs as i32, t.cap as i32);
+        let (slot, held, cap) = (t.slot, t.held_pairs, t.cap);
+        gpu.stream()
+            .copy_device(&mut part_mut(&mut self.densities, slot * n2, n2), d)?;
+        gpu.stream().copy_device(
+            &mut part_mut(&mut self.energies, slot, 1),
+            &part(energy, 0, 1),
+        )?;
+        // tr(F_i D_slot), the column, and tr(F_slot D_j), the row at
+        // stride cap: F and D symmetric, so each trace is a dot of two n²
+        // vectors.
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            m,
+            1,
+            n2i,
+            1.0,
+            &part(iterates, 0, n2 * held),
+            n2i,
+            &part(&self.densities, slot * n2, n2),
+            n2i,
+            0.0,
+            &mut part_mut(&mut self.traces, slot * cap, held),
+            ld,
+        )?;
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            1,
+            m,
+            n2i,
+            1.0,
+            &part(iterates, slot * n2, n2),
+            n2i,
+            &part(&self.densities, 0, n2 * held),
+            n2i,
+            0.0,
+            &mut part_mut(&mut self.traces, slot, (held - 1) * cap + 1),
+            ld,
+        )
     }
 }

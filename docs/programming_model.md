@@ -238,6 +238,29 @@ stays in its module's crate.
   is setup, budget mode and execute mode over the run's one executor, and
   `Run::replay` execute mode again in the same buffers: the SCF's orbitals
   carry over in its `Output`, nothing in scratch does.
+- **`[scf] accelerator = "ediis+cdiis"` blends EDIIS into the DIIS
+  step.** Off by default (`"cdiis"`, Pulay's alone) and RHF alone (the
+  ROHF effective Fock matrix is not linear in D). The DIIS ring gains an
+  energy half on gpu0, beside each `(F, e)` pair the density F was built
+  from and its electronic energy, and the `tr(FᵢDⱼ)` matrix, one row and
+  column a turn; `fb_diis::ediis_solve`, one block after the bordered
+  CDIIS solve, minimises the closed shell's model energy
+  `E(c) = Σ cᵢEᵢ − ¼ Σ cᵢcⱼ tr[(Fᵢ−Fⱼ)(Dᵢ−Dⱼ)]` (`D = 2CCᵀ`,
+  `E = ½ tr D(H+F)`; exact for RHF at `D̃ = Σ cᵢDᵢ`) over the simplex
+  by enumerating its faces, then blends by the turn's Frobenius `‖e‖`:
+  EDIIS's above `[scf] ediis_above` (1e-1), CDIIS's below
+  `[scf] cdiis_below` (1e-4), `w c^E + (1 − w) c^C` at
+  `w = ‖e‖ / ediis_above` between (Garza and Scuseria 2012). The SAD
+  guess's pair leaves the history after the first turn (its energy is no
+  upper bound), the history is at most 16 (`2^m − 1` faces), and the new
+  state is counted only with the option on. Water and benzene from SAD
+  converge to the default loop's energy in 12 and 11 turns against 11
+  (GH200, `ediis_converges_to_the_default_loops_energy`), and gly10 in 19
+  against 19, 21 against 21 with `[eri] fp32_copy`. The case it is for:
+  F2 stretched to 3.0 Å, where the default loop converges in 15 turns to
+  an RHF solution 24 mEh above the one the option reaches in 10
+  (`ediis_finds_stretched_f2s_lower_solution`). It is not free: ethylene
+  at #865's MECI geometry takes 61 turns against the default's 52.
 - **The SCF's turn is gpu0's; there is one clique path.** A turn's J/K
   sums are reduced onto gpu0, which builds F, takes the DIIS step, solves
   and forms the next density, and the next pass broadcasts the occupied

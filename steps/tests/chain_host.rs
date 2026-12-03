@@ -14,7 +14,7 @@ use std::path::Path;
 
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
-use fb_steps::{MainBus, ScfTable, plan, run};
+use fb_steps::{Accelerator, MainBus, ScfTable, plan, run};
 
 /// The dry budget on two GPUs is accepted, its table has every step's row and
 /// the SCF's locks, and the SCF reads exactly the five steps it declares.
@@ -67,11 +67,12 @@ fn the_scf_without_the_eri_is_refused() {
     );
 }
 
-/// Each `[scf]` key out of range is refused at setup, naming it.
+/// Each `[scf]` key out of range is refused at setup, naming it, and
+/// `accelerator = "ediis+cdiis"` past a history of 16 or at an open shell.
 #[test]
 fn scf_options_out_of_range_are_refused() {
     type Set = fn(&mut ScfTable);
-    let cases: [(Set, &str); 7] = [
+    let cases: [(Set, &str); 10] = [
         (|t| t.max_iterations = 0, "max_iterations"),
         (|t| t.energy_tolerance = 0.0, "energy_tolerance"),
         (|t| t.diis_history = 0, "diis_history"),
@@ -79,6 +80,18 @@ fn scf_options_out_of_range_are_refused() {
         (|t| t.fp32_until = 0.0, "fp32_until = 0"),
         (|t| t.fp32_until = f64::NAN, "fp32_until = NaN"),
         (|t| t.max_fp32_iterations = 0, "max_fp32_iterations"),
+        (
+            |t| {
+                t.accelerator = Accelerator::EdiisCdiis;
+                t.diis_history = 17;
+            },
+            "diis_history is 17, past 16",
+        ),
+        (|t| t.cdiis_below = 0.0, "cdiis_below = 0"),
+        (
+            |t| t.cdiis_below = 0.5,
+            "cdiis_below = 0.5 and ediis_above = 0.1",
+        ),
     ];
     for (set, key) in cases {
         let mut config = common::chain("h2o.xyz");
@@ -87,6 +100,13 @@ fn scf_options_out_of_range_are_refused() {
         assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
         assert!(error.to_string().contains(key), "{key}: {error}");
     }
+    // EDIIS is the closed shell's: a triplet's is refused, naming the key.
+    let mut config = common::chain("h2o.xyz");
+    config.molecule.multiplicity = 3;
+    config.scf.as_mut().unwrap().accelerator = Accelerator::EdiisCdiis;
+    let error = run(config, Backing::Dry).err().expect("refused");
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+    assert!(error.to_string().contains("accelerator"), "{error}");
 }
 
 /// The layer's executor is the run's: in `fb-steps`' sources and its
