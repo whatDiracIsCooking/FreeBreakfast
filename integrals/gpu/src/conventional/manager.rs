@@ -13,7 +13,7 @@ use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Held, StepStreams, fan_out};
 use fb_integrals_sys::{FB_CONVENTIONAL_MAX_MOMENTUM, G_PASSES, Pass, X_PASSES};
 
-use super::build::{GpuSlab, PASSES, build_layout, build_scratch, gpu_build, spherical_factors};
+use super::build::{GpuSlab, PASSES, build_layout, build_scratch, gpu_build};
 use super::pack::{combine, pack, unpack};
 use super::pass::{Homes, pass, pass_layout};
 use super::pidx;
@@ -21,6 +21,7 @@ use super::rows::{GpuRows, cut_batches, largest_block, rectangle, runs_by_area, 
 use crate::df_eri::{
     DEFAULT_MEM_PER_GPU, Density, EriDims, GPU0, GpuState, JkSum, PASS_STAGING_BYTES, PassTimes,
 };
+use crate::records::spherical_factors;
 
 /// A slab the manager holds (`docs/conventional_eri.md`, "The tensors",
 /// "What a plan holds"), each a symmetric `n_pp × n_pp` matrix over the

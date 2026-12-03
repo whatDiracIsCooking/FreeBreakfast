@@ -660,7 +660,7 @@ fn water_g_and_x_are_pyscfs_on_one_gpu_and_two_streamed_and_resident() {
 ///
 /// Each pair's bound is carried from the Cartesian functions the record
 /// bound is for to the spherical ones the slabs hold by its class's factor
-/// (`build.rs`, `spherical_factors`), so every integral of a dropped block
+/// (`records.rs`, `spherical_factors`), so every integral of a dropped block
 /// is at most its task's product, under the threshold. An element takes
 /// one term from each pass, so its error is at most the threshold times
 /// the sum of its slab's passes' scales' magnitudes, 1.5 for `G` and 1

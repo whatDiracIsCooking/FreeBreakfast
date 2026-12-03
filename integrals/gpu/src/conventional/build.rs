@@ -28,7 +28,6 @@ use fb_integrals_sys::{
 use super::pidx;
 use super::rows::{GpuRows, rectangle};
 use crate::df_eri::{EriDims, GpuState, Regions, for_each_pair, rotate};
-pub(super) use crate::records::spherical_factors;
 use crate::records::{BraRecords, RecordsLayout, class_of};
 
 /// The fields of one shell pair, and of one task: its two pair indices
@@ -196,7 +195,7 @@ type Flight<'s> = (
 /// zeroed, then each of its slab's passes in order, for each class pair,
 /// largest momentum first, the tasks [`pass_tasks`] stages for the batch,
 /// each kept when its two pairs' bounds' product, carried to the
-/// spherical functions by `factors` ([`spherical_factors`]), is at least
+/// spherical functions by `factors` ([`spherical_factors`](crate::records::spherical_factors)), is at least
 /// `threshold` (all at 0), written with the two pair tables into the
 /// buffer's pinned tables and launched ([`conventional_eri_pass`]); then,
 /// when it streams, the rectangle's download, landed when the buffer comes
