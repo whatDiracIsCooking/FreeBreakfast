@@ -29,8 +29,12 @@ the uncontracted `ssxeri3<la, lb, lP>`, FelizJueves's
 `X[k, m, n, P] = (nabla_k m n|P)` in real solid harmonics on all three
 indices, which the Hessian reads (docs/hessian.md), in the forms
 tools/emit/lowstack.py forces for `xeri3`; gradient_launch.cu checks its
-table against `ssgeri3`'s. No `gmetric` is written by default: the
-metric's derivative is not the workspace's yet.
+table against `ssgeri3`'s. lowstack.py already places both families' top
+g classes, `<3,4,8>`, `<4,4,7>` and `<4,4,8>`, compact (#2384), ahead of the
+ladder reaching them; the last two stay over the RTX 3080's device margin
+in every form (docs/hessian.md, "The kernels"; FelizJueves#779). No
+`gmetric` is written by default: the metric's derivative is not the
+workspace's yet.
 
 `--out-root DIR` writes the C++ tree's four families below under DIR instead,
 laid out as cpp-final:src/integrals/, whose families the crates port from;

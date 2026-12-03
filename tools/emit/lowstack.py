@@ -67,6 +67,22 @@ built binary (`cuobjdump --dump-resource-usage`, sm_86) at FelizJueves
   a run at (2,1) and (7,0), which keep the literal kernel. The RTX 3080 is
   not timed (#1336).
 
+AT G (#2384): the top classes of the derivative families at g orbitals
+and aux l = 8, emitted at FelizJueves f328749 and read off the same way
+(sm_86, each object device-linked alone; gfx1200, the code object's
+private segment), before #2385 raises the ladder. Every form of every one
+is over the target, so each takes the lowest-stack form offered: COMPACT
+for `geri3` / `xeri3` at `<3,4,8>`, `<4,4,7>`, `<4,4,8>` (`ssgeri3<4,4,8>`
+28,832 -> 24,496 B, `ssxeri3` 28,128 -> 23,536 B), and SPAN for
+`d2eri3` there (`ssd2eri3<4,4,8>` 40,736 B compact, 16,272 B warp-shared,
+16,208 B spanning). Only stack picked them: none was timed, and the
+warp-shared tower is within 1% of SPAN's stack at `<4,4,8>` with half its
+shared memory. `ssgeri3` / `ssxeri3` at `<4,4,7>` and `<4,4,8>` stay over
+2 GiB / 104,448 threads = 20,560 B, the 3080's device margin, in every
+form (FelizJueves#779); docs/hessian.md, "The kernels", has the table.
+The rest of the g ladder is not read here: #2385 reads each class it adds
+off its build and places it by the same rule.
+
 The classes over the target that no form brings under it (the per-item
 `d2eri3`s above, the low-stack `geri3` / `xeri3` / `gk` /
 `d2v` at f, `kb<2,2,2,*>`, `d2metric<6,6>`, `eri3<3,3,6>`) keep their form;
@@ -96,11 +112,14 @@ LOWSTACK: dict[str, frozenset[tuple[int, ...]]] = {
 
 # family -> the classes emitted with compact=True (low-stack by default).
 _F_ERI3 = frozenset({(3, 3, lP) for lP in range(7)} | {(2, 3, 5), (2, 3, 6)})
+# The top (gg|8) classes measured at #2384 (module docstring, AT G).
+_G_ERI3 = frozenset({(3, 4, 8), (4, 4, 7), (4, 4, 8)})
 COMPACT: dict[str, frozenset[tuple[int, ...]]] = {
     "potential_hessian": frozenset({(1, 3), (2, 3)}),
-    "geri3": _F_ERI3,
-    "xeri3": _F_ERI3,
-    "d2eri3": frozenset(
+    "geri3": _F_ERI3 | _G_ERI3,
+    "xeri3": _F_ERI3 | _G_ERI3,
+    "d2eri3": _G_ERI3
+    | frozenset(
         {(0, 3, lP) for lP in (5, 6)}
         | {(1, 2, lP) for lP in (4, 5, 6)}
         | {(1, 3, lP) for lP in range(7)}
@@ -127,6 +146,7 @@ SPAN: dict[str, frozenset[tuple[int, ...]]] = {
         {(0, 3, 5), (0, 3, 6), (1, 2, 6), (1, 3, 6), (2, 2, 6)}
         | {(2, 3, lP) for lP in (3, 4, 6)}
         | {(3, 3, lP) for lP in range(7)}
+        | _G_ERI3
     ),
 }
 

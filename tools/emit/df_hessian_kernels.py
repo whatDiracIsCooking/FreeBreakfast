@@ -17,7 +17,10 @@ tools/emit/df_gradient_kernels.py's `ssgeri3` is `geri3`'s. Its classes are
 `d2eri3`'s below, every one, in the low-stack form (the spherical input has
 no other) with the levers tools/emit/lowstack.py forces for `d2eri3`
 (compact tables, the warp-shared tower, the spanning windows), launched
-with the same `block_dim`, one cell a warp. Its limits are the packed
+with the same `block_dim`, one cell a warp. lowstack.py already places its
+top g classes, `<3,4,8>`, `<4,4,7>` and `<4,4,8>`, in the spanning windows
+(#2384), ahead of the ladder reaching them (docs/hessian.md, "The
+kernels"). Its limits are the packed
 three-center integrals', which hessian/hessian_launch.cu checks its table
 against at compile time, as gradient/gradient_launch.cu does `ssgeri3`'s.
 No `d2metric` is written by default: the metric's second derivative is the
