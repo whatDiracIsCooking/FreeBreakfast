@@ -410,6 +410,38 @@ memory). Six (d·|·) classes over the target in their compact form reach
 stack is not budgeted, and the device margin absorbs it
 ([`memory.md`](memory.md), "Caps and margins").
 
+**Stack at g** (#2384), the top classes at g orbitals and aux l = 8,
+measured before #2385 emits the ladder: each emitted at FelizJueves
+f328749 in the form `lowstack.py` now picks for it, compiled alone under
+`devtools/kernel-compile-watchdog.sh` with the kernel library's own
+compile line, its sm_86 stack read off the object device-linked alone
+(the f classes read the same way give the library's 11,920, 11,280 and
+5,104 B), its gfx1200 scratch off the code object's private segment.
+
+| Class | Form | sm_86 stack | × 104,448 | gfx1200 scratch | Compile, CUDA / HIP |
+|---|---|---|---|---|---|
+| `ssgeri3⟨3,4,8⟩` | compact | 18,744 B | 1.96 GB | 17,520 B | 7.6 / 5.6 s |
+| `ssgeri3⟨4,4,7⟩` | compact | 22,256 B | 2.32 GB | 19,200 B | 6.5 / 5.6 s |
+| `ssgeri3⟨4,4,8⟩` | compact | 24,496 B | 2.56 GB | 21,392 B | 7.1 / 6.6 s |
+| `ssxeri3⟨3,4,8⟩` | compact | 17,896 B | 1.87 GB | 16,768 B | 4.5 / 7.3 s |
+| `ssxeri3⟨4,4,7⟩` | compact | 21,120 B | 2.21 GB | 18,256 B | 5.3 / 5.6 s |
+| `ssxeri3⟨4,4,8⟩` | compact | 23,536 B | 2.46 GB | 20,640 B | 6.0 / 6.7 s |
+| `ssd2eri3⟨3,4,8⟩` | spanning | 12,544 B | 1.31 GB | 8,256 B | 19.7 / 14.6 s |
+| `ssd2eri3⟨4,4,7⟩` | spanning | 13,008 B | 1.36 GB | 9,248 B | 22.4 / 15.0 s |
+| `ssd2eri3⟨4,4,8⟩` | spanning | 16,208 B | 1.69 GB | 9,424 B | 22.3 / 18.6 s |
+
+Every one is over the 8,192 B target in every form FelizJueves offers
+(the low-stack `ssgeri3⟨4,4,8⟩` 28,832 B, the compact `ssd2eri3⟨4,4,8⟩`
+40,736 B, its warp-shared tower 16,272 B), and compiles in seconds.
+The bar is the RTX 3080's: CUDA holds one stack a context, sized for the
+largest kernel run times its 104,448 resident threads, and the 2 GiB
+device margin is 20,560 B a thread. A (gg|8) run already launches the
+energy's `ssperi3⟨4,4,8⟩`, 19,152 B (2.00 GB). `ssd2eri3` and the (fg|8)
+pair fit under both; `ssgeri3` and `ssxeri3` at ⟨4,4,7⟩ and ⟨4,4,8⟩ do
+not, by up to 0.41 GB past the margin, and no lever FelizJueves has
+brings them under (FelizJueves#779). The spanning windows hold 31 to
+38 KB of shared memory a warp at these classes.
+
 ### Frequencies
 
 The mass-weighted Hessian with translations and rotations projected out,
