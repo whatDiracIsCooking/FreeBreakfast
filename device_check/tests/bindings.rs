@@ -12,6 +12,10 @@ use std::path::Path;
 use std::process::Command;
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: runs devtools/rust-bindings.py as a child, a process Miri cannot spawn"
+)]
 fn committed_bindings_match_their_headers() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let out = Command::new("python3")
@@ -174,6 +178,10 @@ fn bump(root: &Path) {
 /// the port changes"): one in the module's own header, one in a header it
 /// inlines, and one in the shared `fb_launch.h`, which reaches every module.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: runs devtools/rust-bindings.py as a child, a process Miri cannot spawn"
+)]
 fn a_declaration_changed_without_a_bump_is_refused() {
     let changes = [
         ("own", RECIPES_H),
@@ -210,6 +218,10 @@ fn a_declaration_changed_without_a_bump_is_refused() {
 /// version bumped regenerates, and then checks clean; a comment-only change
 /// regenerates with the version left alone.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: runs devtools/rust-bindings.py as a child, a process Miri cannot spawn"
+)]
 fn a_bump_or_a_comment_only_change_regenerates() {
     let root = recipes_copy("bumped");
     append(

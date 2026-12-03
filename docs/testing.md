@@ -1859,25 +1859,27 @@ flags, capped at 60 s, every case past the cap timed again at 120 s with
 seven in flight): a case over 60 s interpreted is
 `#[cfg_attr(miri, ignore = "miri: over 60 s interpreted …")]` with what
 it does, and one that runs `cargo` or a script as a child is ignored with
-why, so `fb-io`, `fb-stamps` and `fb-doc-check` joined the leg. Ignored
+why, so `fb-io`, `fb-stamps`, `fb-doc-check` and `fb-device-check` joined
+the leg. Ignored
 under Miri: `fb-io`'s 14 cases that read every compiled-in basis set (63 s
 to past 120 s each), `fb-stamps`' 8 atomic SCFs and acCD contractions
-(past 120 s), and `fb-doc-check`'s 41 scans of the tree's sources (60 s to
+(past 120 s), `fb-doc-check`'s 41 scans of the tree's sources (60 s to
 past 120 s) and 8 cases that run `cargo` (its graph, `cargo metadata` or
-`cargo tree`); the rest of each, 46, 21 and 98 cases, run. The whole leg,
-its self-check, six crates' test binaries and the listing of what it did
-not run, then took 768 s, 13 minutes, single process with nothing beside
-it (257 cases run, 83 ignored under Miri), so the week is about four hours
-and eight minutes. Three crates stay out by name (`MIRI_LEFT_OUT`), each
+`cargo tree`), `fb-device-check`'s two scans (`no_header_the_bindings_read_names_a_launch_shape`
+72 s, `launch_wrappers_only_enqueue` past 120 s) and three cases that
+run `devtools/rust-bindings.py`, and `fb-kernel-abi`'s `cargo tree` case
+(`tests/test_support.rs`, #2443, which stopped the leg until marked); the
+rest of each, 46, 21, 98 and 3 cases, run. The whole leg, its
+self-check, seven crates' test binaries and the listing of what it did
+not run, then took 764 s, 13 minutes, single process with nothing beside
+it (260 cases run, 89 ignored under Miri, no finding), so the week is about four hours
+and eight minutes. Two crates stay out by name (`MIRI_LEFT_OUT`), each
 case listed by every run: `fb-integrals-host`, whose 35 cases past 60 s
 are its Gaussian integrals and 12 of whose 13 library cases (about 6 s
 each) stop at crossbeam-epoch's Stacked Borrows violation under rayon,
-undefined behaviour in a dependency (#2471); `fb-device-check`, two of
-whose 8 cases are past 60 s, one of them `launch_wrappers_only_enqueue`,
-which #2438 changes, and three run a script as a child, leaving three; and
-`fb-tools-stamps`, whose 11 cases each run one of its binaries as a child,
+undefined behaviour in a dependency (#2471); and `fb-tools-stamps`, whose 11 cases each run one of its binaries as a child,
 which Miri cannot spawn (`posix_spawnattr_init` is a foreign call), so
-none would run. Each of those three forbids `unsafe_code`, so all Miri
+none would run. Each of those two forbids `unsafe_code`, so all Miri
 could find there is undefined behaviour in a dependency's `unsafe`, as
 #2471 is. Within the leg, the cases that re-run their own
 binary are ignored under Miri. Of the tree's own `unsafe`, the leg reaches
