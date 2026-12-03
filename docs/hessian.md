@@ -291,6 +291,16 @@ the remainder's: a width is a function of the step's own limit, never
 of what is left ([`memory.md`](memory.md), "Batched only"), and `eri`
 claims each GPU's remainder for B's rows. A set key keeps its refusal.
 
+So with the key unset the ERI buffer is the larger of 2 GiB and the
+plan's least, and a large molecule runs at the narrowest atom batch:
+gly10 in cc-pVDZ / cc-pVDZ-JKFIT at one atom a batch. Decided (#2428):
+the unset key is not widened from the card, and the question is
+reopened only by a timing that shows a wider batch gains wall time.
+`hessian_response` logs at `info`, once a run before its first batch,
+the atoms a batch it chose, the bytes it was sized within and, short of
+every atom, that a larger `[eri] mem_per_gpu` widens the batch and the
+value that holds every atom in one (`HessianResponseOutput::batch`).
+
 ### Every GPU
 
 - The explicit pass spans the GPUs as the gradient pass does: aux
@@ -642,7 +652,11 @@ widens with the limit: 38, 58 and all 73 atoms at 7, 8 and 12 GiB
 (#2398). 2 GiB and 4 GiB, set, hold no batch of one atom and are
 refused; with the key unset the batches are sized within the least the
 Hessian runs at ("What it holds"), and the plan holds a batch of an atom
-or more on a card with room for it (#2397).
+or more on a card with room for it (#2397): one atom, the narrowest, in
+a buffer of 5,596,120,848 bytes, which the unset key keeps (#2428). The
+run's `info` line names the batch and the `[eri] mem_per_gpu` that
+widens it: 9,326,233,488 bytes hold all 73 atoms in one batch, and a
+byte under them does not (`steps/tests/hessian_host.rs`).
 
 #### The constants phase
 

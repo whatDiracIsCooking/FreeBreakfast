@@ -528,6 +528,16 @@ single GPU.
   cap the 2 GiB plan did not fit is accepted with the rows it does leave,
   down to none.
 - **A width of one is logged at `warn`**; the user raises the limit.
+- **The unset key widens no batch from the card.** With `[eri]
+  mem_per_gpu` unset the Hessian's ERI buffer is the larger of 2 GiB and
+  the plan's least ([`hessian.md`](hessian.md), "What it holds"), never
+  the remainder, so a large molecule runs at the narrowest atom batch
+  however much the card leaves; the run logs at `info` the batch it
+  chose and that the key widens it, with the value that holds every atom.
+  Widening it from the remainder was decided against (#2428): it is a
+  width read off what is left, which the rule above forbids, and the rule
+  takes no exception. Reopen it only with a timing that shows a wider
+  batch gains wall time.
 - **A size fixed only by an earlier step's run is allocated at the bound
   `Dims` gives**: a screened pair count, the orbital count after dropping
   linear dependencies. B's pair count is the count in the tree's own pair
