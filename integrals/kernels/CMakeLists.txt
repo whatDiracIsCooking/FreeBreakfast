@@ -1,8 +1,9 @@
 # libfb_integrals_kernels.so: the integrals launch wrappers the workspace has
 # forked from cpp-final:src/integrals -- mmd's records and dressed bound, the
 # workspace's own packed three-center integrals (the fully spherical ssperi3),
-# the gather over density fitting's packed shell-pair map and the unpack of a
-# host-built packed lower triangle, with no C++ launcher behind them -- with the
+# the gather over density fitting's packed shell-pair map, the unpack of a
+# host-built packed lower triangle and the conventional ERI's row batches, with
+# no C++ launcher behind them -- with the
 # FelizJueves units they launch, one shared object with its own device link,
 # which fb-integrals-sys (../sys) links (docs/gpu_layer.md, "Build"). Built from
 # these forked sources, device_headers and FelizJueves's include/ alone: nothing
@@ -11,14 +12,15 @@
 # The emitted units (mmd/kernels/record_bound/,
 # eri/density_fitting/three_center/spherical/kernels/,
 # eri/density_fitting/gradient/kernels/, eri/density_fitting/hessian/kernels/,
-# and shared/'s Boys routine) are tools/emit/exchange_kernels.py's,
-# tools/emit/packed_three_center_kernels.py's,
-# tools/emit/df_gradient_kernels.py's, tools/emit/df_hessian_kernels.py's and
-# tools/emit/one_electron_kernels.py's,
+# eri/conventional/kernels/ and shared/'s Boys routine) are
+# tools/emit/exchange_kernels.py's, tools/emit/packed_three_center_kernels.py's,
+# tools/emit/df_gradient_kernels.py's, tools/emit/df_hessian_kernels.py's,
+# tools/emit/conventional_kernels.py's and tools/emit/one_electron_kernels.py's,
 # copied here byte for byte (README.md, "Build and test"). The gradient's
 # ssgeri3 units are launched by eri/density_fitting/gradient/gradient_launch.cu,
 # the second derivative's ssd2eri3 units by
-# eri/density_fitting/hessian/hessian_launch.cu.
+# eri/density_fitting/hessian/hessian_launch.cu, the conventional ERI's seri
+# units by eri/conventional/conventional_launch.cu.
 #
 # The density-fitting patterns are relative, to fit 80 columns: GLOB reads
 # them from this directory and returns absolute paths, as for the rest.
@@ -33,6 +35,7 @@ file(GLOB _fb_integrals_units CONFIGURE_DEPENDS
      eri/density_fitting/three_center/spherical/kernels/*.cu
      eri/density_fitting/gradient/kernels/*.cu
      eri/density_fitting/hessian/kernels/*.cu
+     eri/conventional/kernels/*.cu
 )
 fb_add_kernel_library(
   integrals mmd/mmd_launch.cu
@@ -40,7 +43,8 @@ fb_add_kernel_library(
   eri/density_fitting/gradient/gradient_launch.cu
   eri/density_fitting/packed/packed_launch.cu
   triangle/unpack_lower_launch.cu
-  eri/density_fitting/hessian/hessian_launch.cu ${_fb_integrals_units}
+  eri/density_fitting/hessian/hessian_launch.cu
+  eri/conventional/conventional_launch.cu ${_fb_integrals_units}
 )
 
 # FelizJueves's runtime.h, which every emitted unit includes, and the warp

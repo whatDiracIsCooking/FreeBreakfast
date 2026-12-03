@@ -36,3 +36,41 @@ done
 A change to either basis file, to the record formula or to the class
 leaves the test comparing old inputs with old outputs, still valid; a
 change to the kernels (a `deps/FelizJueves` bump) wants it written again.
+
+## The conventional ERI
+
+PySCF's spherical four-index ERI, `int2e_sph`, as rows of the packed lower
+triangle, for `tests/conventional.rs`, which holds
+`conventional_eri_class`'s row batches to them at 1e-10 of the largest
+element. Row `r` of the triangle is its `r + 1` elements
+`A[r, 0..=r]`, `A[pidx(m, n), pidx(l, s)] = (mn|ls)`,
+`pidx(m, n) = m (m + 1) / 2 + n` for `m >= n`, rows one after another
+(the host's packed rows, `docs/conventional_eri.md`, "The layout").
+
+| File | What |
+|---|---|
+| `h2o_cc-pvdz_eri.npy` | Water (`tests/data/h2o.xyz` at the repository root) in cc-pVDZ, 24 AOs, through d: the whole triangle, rows `[0, 300)`, 45,150 elements |
+| `hf.xyz` | Hydrogen fluoride, hydrogen first and the bond off every axis, in Angstrom: fluorine's f shell is the last shell in def2-TZVP, so its row block holds every task with that f in it |
+| `hf_def2-tzvp_eri.npy` | `hf.xyz` in def2-TZVP, 37 AOs, through f: the f shell's row block, AOs `[30, 37)`, rows `[465, 703)`, 139,111 elements |
+| `conventional_reference.py` | The script that wrote them |
+
+The script pins what `integrals/host/tests/data/README.md` says the host
+integrals' references pin, by the same means: the basis is the BSE JSON of
+`data/basis/` the binary compiles in, the coordinates are converted to bohr
+with CODATA 2018's radius, and each of the four indices is scaled by its
+published contraction's norm, since the basis never renormalizes a
+contraction (up to 0.76 off 1 in def2-TZVP). From the checkout root, with
+PySCF in the `tools` dependency group:
+
+```bash
+export OMP_NUM_THREADS=16
+D=integrals/sys/tests/data
+uv run --group tools python $D/conventional_reference.py \
+    tests/data/h2o.xyz cc-pvdz 0 24 $D/h2o_cc-pvdz_eri.npy
+uv run --group tools python $D/conventional_reference.py \
+    $D/hf.xyz def2-tzvp 30 37 $D/hf_def2-tzvp_eri.npy
+```
+
+Written 2026-12-03 with PySCF from `uv.lock`. A change to a basis file
+wants them written again; a `deps/FelizJueves` bump does not, since they
+are the integrals, not a kernel's output.

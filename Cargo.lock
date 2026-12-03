@@ -322,6 +322,7 @@ name = "fb-integrals-sys"
 version = "0.1.0"
 dependencies = [
  "contracts",
+ "fb-basis",
  "fb-core",
  "fb-core-gpu",
  "fb-io",
