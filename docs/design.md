@@ -324,7 +324,12 @@ contract's reach is every caller, but its strength is the inputs those
 callers happen to pass, so it complements a dedicated test and never
 replaces one. rustdoc renders each contract as its item's `§ Contracts`
 section, so the doc comment never restates one
-([`documentation.md`](documentation.md), "Code: rustdoc").
+([`documentation.md`](documentation.md), "Code: rustdoc"). A postcondition
+or an invariant is owed only where something relies on the promise and
+checking it is much cheaper than computing it, at no dearer an order than
+the function's own, on host-side state; it is debug-only, and no contract
+is test-only ([`testing.md`](testing.md), "Postconditions and
+invariants").
 
 The capabilities a step may not have are contracts the manifest holds:
 `unsafe_code` forbidden outside the core wrappers and the `-sys` bindings

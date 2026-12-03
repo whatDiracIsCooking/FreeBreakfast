@@ -59,6 +59,8 @@
 //! - `tests/git_dependencies.rs`: a git dependency is pinned by a full
 //!   commit in `[workspace.dependencies]` alone, and a prototype under
 //!   `experimental/` names the same commit.
+//! - `tests/test_contracts.rs`: a library's `#[test_ensures]` does not
+//!   fire from an integration test, where its `#[debug_ensures]` does.
 //!
 //! A crate of its own so that it builds and runs without the wwr library:
 //! `cargo test -p fb-doc-check` needs neither card nor library. It finds the
@@ -68,10 +70,13 @@
 //! literals blanked, words, attributes, the bracket matcher [`closing`],
 //! the `fn` items, what is test code), the walk of the workspace's files,
 //! `items`, the walk of a crate's modules and exports, and `graph`, the
-//! package graph and the path rules the graph checks read.
+//! package graph and the path rules the graph checks read. And
+//! `contract_modes`, the probes `tests/test_contracts.rs` calls, which only
+//! a library can hold: the experiment is about a library's contracts.
 
 #![forbid(unsafe_code)]
 
+pub mod contract_modes;
 pub mod graph;
 pub mod items;
 
