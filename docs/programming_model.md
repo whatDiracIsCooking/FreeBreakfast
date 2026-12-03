@@ -919,8 +919,9 @@ a rule and names the blocks that lack one, and
 comment justifies exactly one thing. Miri covers what a lint cannot,
 where it can run: the weekly's Miri leg interprets the link-free crates'
 tests, so it reaches neither listed core module of `fb-core-gpu`, whose
-crate links, nor `fb_core::log`'s two calls, since the logger registers
-its exit flush with `atexit`, a foreign call Miri cannot make
+crate links, nor `fb_core::log`'s `atexit`, a foreign call Miri cannot
+make, which is compiled out under Miri; it does reach the logger's
+`gettid`, through the cases that install the logger
 ([`testing.md`](testing.md), "Sanitizers").
 
 A library call reaches the crates above `core` through a safe wrapper, not
