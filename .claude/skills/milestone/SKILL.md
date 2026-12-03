@@ -475,7 +475,7 @@ While any issue is ready or in flight:
      count instead (say 8), pass it whole: `BUILD_JOBS=8` and `-j 8`.
 
    Then spawn a **background** subagent with the prompt in "Subagent prompt"
-   below: `subagent_type: "rust-rebuild"` for an issue in the workspace (its
+   below: `subagent_type: "rust"` for an issue in the workspace (its
    own instructions are the crates' rules and gate, so the prompt does not
    restate them), `general-purpose` for a Python or tooling one. Record
    `issue → {wt, agent id, files}`, and the backend once the agent reports it.
