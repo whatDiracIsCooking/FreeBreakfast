@@ -534,10 +534,13 @@ single GPU.
   the remainder, so a large molecule runs at the narrowest atom batch
   however much the card leaves; the run logs at `info` the batch it
   chose and that the key widens it, with the value that holds every atom.
-  Widening it from the remainder was decided against (#2428): it is a
-  width read off what is left, which the rule above forbids, and the rule
-  takes no exception. Reopen it only with a timing that shows a wider
-  batch gains wall time.
+  The rule takes no exception (#2428): widening from the remainder would
+  be a width read off what is left. Its premise, that width stops
+  mattering early, does not hold for the derivative J/K today: each run
+  of atoms repeats a fixed amount of work, about 5.5 s a batch at gly10
+  on the GH200 ([`hessian.md`](hessian.md), "The atom batch's width"),
+  so a one-atom batch costs that once an atom. #2428 tracks removing
+  that per-run cost.
 - **A size fixed only by an earlier step's run is allocated at the bound
   `Dims` gives**: a screened pair count, the orbital count after dropping
   linear dependencies. B's pair count is the count in the tree's own pair

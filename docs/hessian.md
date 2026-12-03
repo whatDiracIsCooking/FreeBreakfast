@@ -293,9 +293,11 @@ claims each GPU's remainder for B's rows. A set key keeps its refusal.
 
 So with the key unset the ERI buffer is the larger of 2 GiB and the
 plan's least, and a large molecule runs at the narrowest atom batch:
-gly10 in cc-pVDZ / cc-pVDZ-JKFIT at one atom a batch. Decided (#2428):
-the unset key is not widened from the card, and the question is
-reopened only by a timing that shows a wider batch gains wall time.
+gly10 in cc-pVDZ / cc-pVDZ-JKFIT at one atom a batch. The unset key is
+not widened from the card: "Batched only" takes no exception (#2428).
+A one-atom batch currently pays about one run's fixed derivative J/K
+work per atom ("The atom batch's width"), and #2428 tracks removing
+that per-run cost.
 `hessian_response` logs at `info`, once a run before its first batch,
 the atoms a batch it chose, the bytes it was sized within and, short of
 every atom, that a larger `[eri] mem_per_gpu` widens the batch and the
@@ -653,7 +655,9 @@ widens with the limit: 38, 58 and all 73 atoms at 7, 8 and 12 GiB
 refused; with the key unset the batches are sized within the least the
 Hessian runs at ("What it holds"), and the plan holds a batch of an atom
 or more on a card with room for it (#2397): one atom, the narrowest, in
-a buffer of 5,596,120,848 bytes, which the unset key keeps (#2428). The
+a buffer of 5,596,120,848 bytes, which the unset key keeps. At the
+table's about 5.5 s a batch that is several hundred seconds of derivative
+J/K, the per-run cost #2428 tracks removing. The
 run's `info` line names the batch and the `[eri] mem_per_gpu` that
 widens it: 9,326,233,488 bytes hold all 73 atoms in one batch, and a
 byte under them does not (`steps/tests/hessian_host.rs`).
