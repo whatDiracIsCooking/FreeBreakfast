@@ -15,7 +15,7 @@ use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::EriManager;
-use fb_scf::{DENOMINATOR_FLOOR, Davidson, OrbitalHessian};
+use fb_scf::{DENOMINATOR_FLOOR, Davidson, OrbitalHessian, davidson_start};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -319,7 +319,7 @@ impl Step<MainBus> for StabilityStep {
                     inverse[a + v * i] = if d > DENOMINATOR_FLOOR { 1.0 / d } else { 1.0 };
                 }
             }
-            smallest(gaps, k)
+            davidson_start(gaps, k)
         };
         drop(
             held.gpu(GPU0)
@@ -362,21 +362,6 @@ impl Step<MainBus> for StabilityStep {
         say(out);
         write_file(out, shared)
     }
-}
-
-/// The indices of the `k` smallest of `values`, ascending in value, the
-/// earlier index first among equals: the Davidson's start.
-fn smallest(values: &[f64], k: usize) -> Vec<usize> {
-    #[allow(clippy::disallowed_methods, reason = "the start's indices, k of them")]
-    let mut best: Vec<usize> = Vec::with_capacity(k + 1);
-    for (i, &value) in values.iter().enumerate() {
-        let at = best.partition_point(|&j| values[j] <= value);
-        if at < k {
-            best.insert(at, i);
-            best.truncate(k);
-        }
-    }
-    best
 }
 
 /// The verdict at `info`, and an unstable one at `warn` too.
@@ -497,20 +482,5 @@ impl Report for StabilityStep {
 
     fn lines(out: &StabilityOutput, _: &Shared) -> Vec<String> {
         Vec::from([line(out)])
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The start is the k smallest values' indices, ascending, the earlier
-    /// first among equals, and all of them when k is the length.
-    #[test]
-    fn the_start_is_the_smallest_gaps() {
-        let values = [3.0, 1.0, 2.0, 1.0, 5.0, 0.5];
-        assert_eq!(smallest(&values, 3), [5, 1, 3]);
-        assert_eq!(smallest(&values, 6), [5, 1, 3, 2, 0, 4]);
-        assert_eq!(smallest(&values, 1), [5]);
     }
 }

@@ -242,7 +242,7 @@ use serde::Deserialize;
 pub use davidson::{Davidson, Eigensolver};
 pub use diis::{DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
 pub use driver::{Loop, Outcome, Start};
-pub use follow::{Follow, MAX_FOLLOWS};
+pub use follow::{Follow, MAX_FOLLOWS, davidson_start};
 pub use gdm::Algorithm;
 pub use layout::{ScfLayout, layout};
 pub use meter::{LoopMeter, StageTimes};
