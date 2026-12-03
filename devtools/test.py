@@ -90,7 +90,8 @@ weekly: what the weekly timer runs (docs/testing.md "Sanitizers"). The
   leg: the self-check (recipes/sys/tests/planted_oob.rs, built by its
   planted-oob feature alone, must fail under the runner by memcheck's count)
   and then the test binaries of every tier-4 crate but those
-  MEMCHECK_LEFT_OUT names, under CARGO_TARGET_<triple>_RUNNER set to
+  MEMCHECK_LEFT_OUT names, and their doc-tests, each its own process
+  (RUSTDOC_DOCTEST_BIN_PATH), under CARGO_TARGET_<triple>_RUNNER set to
   compute-sanitizer memcheck with --error-exitcode=1, on the card under its
   lock. Every tier-4 case not wrapped is listed with its reason. Then the
   ASan leg: the cuda-asan CMake preset (build-cuda-asan, the libraries'
@@ -2199,15 +2200,17 @@ PLANTED_CRATE = "fb-recipes-sys"
 PLANTED_FEATURE = "planted-oob"
 PLANTED_TEST = "planted_oob"
 # The tier-4 crates the leg leaves out whole, and the cases it leaves out of
-# the rest as libtest filters, each with why: the whole tier does not fit a
-# week (docs/testing.md, "Sanitizers", has the timing behind the choice).
-# Every case left out is listed, with its reason, by each run.
-MEMCHECK_LEFT_OUT: dict[str, str] = {
-    "fb-steps": "not in the memcheck subset: whole steps and calculations,"
-    " an hour or more under memcheck, whose kernels the wrapped crates' cases"
-    " launch",
-}
+# the rest as libtest filters, each with why. Both are empty: the whole tier
+# fits the week (docs/testing.md, "The weekly run", has the timing). Every
+# case left out is listed, with its reason, by each run.
+MEMCHECK_LEFT_OUT: dict[str, str] = {}
 MEMCHECK_SKIPS: dict[str, str] = {}
+# rustdoc sets RUSTDOC_DOCTEST_BIN_PATH only for a merged doc-test binary it
+# runs itself; under a runner it leaves it unset, and the binary then runs
+# every doc-test in one process (devtools/case_runner.py, the nightly's
+# runner, says the same). Set to /proc/self/exe, the merged binary runs each
+# doc-test as a child of its own, which memcheck follows.
+DOCTEST_BIN = {"RUSTDOC_DOCTEST_BIN_PATH": "/proc/self/exe"}
 
 
 class WeeklyLeg(NamedTuple):
@@ -2320,13 +2323,14 @@ def weekly_memcheck(
 ) -> WeeklyLeg:
     """The memcheck leg: every crate tier 4 tests (every one that links the
     library), its test binaries -- the libraries', binaries' and tests/
-    targets', not the doc-tests -- run under compute-sanitizer memcheck
-    through cargo's runner, on the CUDA card under its lock, device cases
-    included, one test thread, the slow cases returning at once
-    (FREE_BREAKFAST_FAST_TESTS). First the self-check: the planted case
-    (PLANTED_TEST) must fail under the same runner by memcheck's count
-    alone, or the leg is refused. Every tier-4 case not wrapped is listed
-    with its reason."""
+    targets' -- and its doc-tests, each doc-test its own process
+    (DOCTEST_BIN), but the crates MEMCHECK_LEFT_OUT names, run under
+    compute-sanitizer memcheck through cargo's runner, on the CUDA card
+    under its lock, device cases included, one test thread, the slow cases
+    returning at once (FREE_BREAKFAST_FAST_TESTS). First the self-check:
+    the planted case (PLANTED_TEST) must fail under the same runner by
+    memcheck's count alone, or the leg is refused. Every tier-4 case not
+    wrapped is listed with its reason."""
     fail = WeeklyLeg(1, [0, 0, 0], [], [])
     if backend_of_preset(preset, cfg) != "cuda":
         say(f"{tag}: memcheck is CUDA only; preset {preset} is not", err=True)
@@ -2369,6 +2373,7 @@ def weekly_memcheck(
     cmd += ["--", "--test-threads=1", "--include-ignored"]
     for pattern in [TIER5_PREFIX, *MEMCHECK_SKIPS]:
         cmd += ["--skip", pattern]
+    docs = cargo_cmd("test", *jflag, "--no-fail-fast", *selected, "--doc")
     # Built before the card is taken: the build needs no device.
     for build_cmd in (
         [*planted, "--no-run"],
@@ -2390,6 +2395,9 @@ def weekly_memcheck(
         say(f"{tag}:   self-check: the planted write failed the run, as it must")
         start = time.monotonic()
         rc, lines = run_captured(cmd, wrapped, log)
+        doc_rc, doc_lines = run_captured(docs, wrapped | DOCTEST_BIN, log)
+        rc = rc or doc_rc
+        lines += doc_lines
     rows, counts = cargo_counts(lines)
     for row in rows:
         say(f"{tag}:   {row}", log=log)
@@ -2397,11 +2405,6 @@ def weekly_memcheck(
     errors = memcheck_errors(lines)
     unwrapped = cargo_skips(lines)
     listings = [
-        (
-            [*selected, "--doc"],
-            [],
-            "doc-test: rustdoc runs it without cargo's runner",
-        ),
         (
             [*selected, *targets],
             ["--include-ignored", TIER5_PREFIX],
@@ -2412,8 +2415,9 @@ def weekly_memcheck(
             for p, why in MEMCHECK_SKIPS.items()
         ),
         *(
-            (["-p", c, *targets], ["--include-ignored"], MEMCHECK_LEFT_OUT[c])
+            (["-p", c, *sel], ["--include-ignored"], MEMCHECK_LEFT_OUT[c])
             for c in left_out
+            for sel in (targets, ["--doc"])
         ),
     ]
     for sel, args, why in listings:
@@ -3173,8 +3177,9 @@ def weekly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         "1. memcheck: the CMake project, then under the card lock the"
         f" self-check ({PLANTED_CRATE} --features {PLANTED_FEATURE} --test"
         f" {PLANTED_TEST}, which must fail), then every tier-4 crate's test"
-        " binaries under compute-sanitizer " + " ".join(MEMCHECK_FLAGS),
-        f"   left out: doc-tests, {TIER5_PREFIX}*, {skips}; each listed",
+        " binaries and doc-tests (RUSTDOC_DOCTEST_BIN_PATH=/proc/self/exe,"
+        " a process each) under compute-sanitizer " + " ".join(MEMCHECK_FLAGS),
+        f"   left out: {TIER5_PREFIX}*, {skips}; each listed",
         f"2. asan: the {ASAN_PRESET} CMake project, then cargo +{rust_nightly()}"
         f" test --target <host> with RUSTFLAGS={ASAN_RUSTFLAGS},"
         f" ASAN_OPTIONS={ASAN_OPTIONS}, LSan suppressions"

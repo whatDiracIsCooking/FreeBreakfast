@@ -363,7 +363,7 @@ buffer reached beside its tenant.
 |---|---|---|
 | **PR** (`test.py push`, `test.py pr`) | 1, 2, 3 in full; 4 for the affected crates | `cargo test` of every link-free crate in debug, so every contract is on, and `cargo doc`. Then, over the affected crates that link a library, `cargo clippy --all-targets -D warnings`, `cargo doc --no-deps` with `RUSTDOCFLAGS=-D warnings`, and every test, on the gate's card ("Selecting GPU tiers in cargo", below). |
 | **Nightly** | 4 in full; coverage; performance | Every GPU case. Line coverage merged over tiers 1 to 4 ("Coverage", below). A release build, so the timings it records are real ("Performance", below). |
-| **Weekly** | sanitizers, fuzz, mutants, 5 | compute-sanitizer `memcheck` over tier 4, all but `fb-steps` ("Sanitizers", below). Miri over tier 3, the crates that fit its budget ("Sanitizers", below). ASan and LSan over tier 4 on the pinned nightly toolchain ("Sanitizers", below). The fuzzers and property tests with their large case counts. `cargo-mutants` over tier 3. Tier 5 on a multi-GPU VM. |
+| **Weekly** | sanitizers, fuzz, mutants, 5 | compute-sanitizer `memcheck` over tier 4, doc-tests included ("Sanitizers", below). Miri over tier 3, the crates that fit its budget ("Sanitizers", below). ASan and LSan over tier 4 on the pinned nightly toolchain ("Sanitizers", below). The fuzzers and property tests with their large case counts. `cargo-mutants` over tier 3. Tier 5 on a multi-GPU VM. |
 
 The PR row is what the gates run today. The nightly runs the PR row with
 every crate's tier 4 and the slow cases ("Slow cases", below), in debug on
@@ -1639,17 +1639,25 @@ the card lock is the gates', so the two runs take the card in turn.
    itself passes, and the run exits non-zero: the proof that the runner
    wraps the binary and that `--error-exitcode=1` is not ignored.
 3. **The memcheck leg**: the test binaries (libraries', binaries' and
-   `tests/` targets') of every tier-4 crate but `fb-steps`, under
+   `tests/` targets') of every tier-4 crate, `fb-steps` included, under
    `CARGO_TARGET_<triple>_RUNNER` set to `compute-sanitizer --tool memcheck
    --error-exitcode=1 --require-cuda-init=no`, device cases included, one
    test thread, `--no-fail-fast`, with `FREE_BREAKFAST_FAST_TESTS` set so
    the slow cases return at once. `--require-cuda-init=no` because a
    binary that never calls the runtime (one that reads cargo's graph)
-   is otherwise an error. A binary whose `ERROR SUMMARY` counts any error
-   is named.
-4. **Every tier-4 case it did not wrap is listed**, with why: doc-tests
-   (rustdoc runs them without cargo's runner), `tier5_` cases (one card),
-   and `fb-steps`' cases.
+   is otherwise an error. Then the same crates' doc-tests, under the
+   same runner (cargo hands rustdoc its runner, and rustdoc runs the
+   merged doc-test binary under it), with `RUSTDOC_DOCTEST_BIN_PATH` set
+   to `/proc/self/exe`: rustdoc sets that variable only for a merged
+   binary it runs itself, and without it the binary runs every doc-test
+   in one process, where a panic in one takes the rest (the nightly's
+   `devtools/case_runner.py` sets it for the same reason); with it the
+   binary runs each doc-test as a child of its own, which memcheck
+   follows. A binary whose `ERROR SUMMARY` counts any error is named.
+4. **Every tier-4 case it did not wrap is listed**, with why: the
+   `tier5_` cases (one card), and each case of a crate in
+   `MEMCHECK_LEFT_OUT` or filtered by `MEMCHECK_SKIPS`, both empty
+   today.
 5. **The ASan leg**, the card taken again in turn. The CMake project is
    built by the `cuda-asan` preset into `build-cuda-asan`, its own
    directory: `FREE_BREAKFAST_ASAN=ON`, which `CMakeLists.txt` mirrors
@@ -1740,22 +1748,34 @@ the plan. Installing the timer is the nightly's recipe ("Installing the
 timer (host only)", above) with `weekly` for `nightly`; the service file
 has the commands.
 
-**Why not `fb-steps`.** Memcheck instruments each kernel at its first
-launch in a process, and every test binary is a process, so a binary
-pays for every kernel family it touches. On the 3080 (2026-12-03), the
-wrapped crates' test binaries took 130 s for `fb-core-gpu` and the three
-binding crates and about 8 minutes for `fb-integrals`' 26 cases, 40 to 90
-s for each device case that reaches a new kernel family, where the gate
-runs all of tier 4, `fb-steps` included, in about 3 minutes. `fb-steps`
-holds 235 of tier 4's cases in about 45 binaries, 24 of them whole
-example calculations and the rest steps, chains, gradients and Hessians,
-each binary reaching most of the ERI ladder afresh: at that rate an
-estimated hour or more, not yet measured, on a card the nightly and the
-working day share. Its cases launch the kernels the wrapped crates'
-cases launch at smaller sizes (the binding crates, `fb-core-gpu`'s BLAS
-and solver calls with their workspace queries, `fb-integrals`'
-managers), so it is the family whose loss costs least. Timing `fb-steps`
-under memcheck, to bring it or its cheap families back, is a follow-up.
+**Memcheck takes all of tier 4.** Memcheck instruments each kernel at
+its first launch in a process, and every test binary is a process, so a
+binary pays for every kernel family it touches. On the 3080
+(2026-12-03), before `fb-steps` was timed, the wrapped crates' test
+binaries took 130 s for `fb-core-gpu` and the three binding crates and
+about 8 minutes for `fb-integrals`' 26 cases, 40 to 90 s for each device
+case that reaches a new kernel family, and `fb-steps` was left out on an
+estimate of an hour or more. Timed (#2405, the 3080, 2026-12-03, one
+binary a process under the leg's flags and `FREE_BREAKFAST_FAST_TESTS`,
+each capped at 10 minutes), its 54 test binaries took 1,092 s together,
+none near the cap and none with a memcheck error: `df_hessian_device`
+244 s, `hessian_device` 145 s, `gradient_device` 90 s, `chain_device`
+88 s, `jk_derivative_device` 84 s, `examples` (the 24 example
+calculations) 76 s, `hessian_files_device` 61 s, `df_gradient_device`
+42 s, `conventional_device` 40 s, and the other 45 under 30 s each, 18 of
+them host-only and under 6 s. So the crate is wrapped whole, and
+`MEMCHECK_LEFT_OUT` and `MEMCHECK_SKIPS` are empty. The whole leg, its
+self-check, every tier-4 crate's test binaries and doc-tests and the
+listing of what it did not wrap, ran in 1,749 s, 29 minutes on the card
+(446 cases, 0 errors; 13 cases unwrapped, all `tier5_`). The doc-tests
+cost seconds: they touch no device ([`documentation.md`](documentation.md),
+"Code: rustdoc"), so memcheck sees no CUDA call
+in them, and the run is the proof that a doc-test which ever does is
+wrapped. The week is then about four hours, the 29 minutes beside the
+ASan leg's five, the property leg's two, the Miri leg's five and the
+mutant round's three hours and twenty: inside the service's 16-hour
+`TimeoutStartSec` and done long before the next night's 02:30 timer,
+with the card held for some 35 minutes of it.
 
 **ASan takes all of tier 4.** ASan instruments the host code at compile
 time and costs about twice a plain run; it does not instrument kernels, so

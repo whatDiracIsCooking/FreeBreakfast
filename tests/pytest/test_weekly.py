@@ -66,7 +66,8 @@ def test_dry_run_names_the_runner_the_self_check_and_what_is_left_out(
     assert "preset=default  card=cuda" in out
     assert "--tool memcheck --error-exitcode=1" in out
     assert "--features planted-oob --test planted_oob" in out
-    assert "left out: doc-tests, tier5_*, fb-steps" in out
+    assert "left out: tier5_*, nothing else; each listed" in out
+    assert "doc-tests (RUSTDOC_DOCTEST_BIN_PATH=/proc/self/exe, a process each)" in out
     assert "--features planted-ub --test planted_ub" in out
     assert "miri test, no card" in out
     assert "--features planted-asan --test planted_overflow / planted_leak" in out
@@ -158,15 +159,17 @@ import os, sys
 args = sys.argv[1:]
 with open(os.environ["FAKE_CARGO_LOG"], "a") as f:
     runner = any(k.endswith("_RUNNER") for k in os.environ)
-    f.write(("RUNNER " if runner else "") + " ".join(args) + "\\n")
+    docbin = os.environ.get("RUSTDOC_DOCTEST_BIN_PATH")
+    f.write(("RUNNER " if runner else "") + " ".join(args)
+            + (f" DOCBIN={docbin}" if docbin else "") + "\\n")
 runner = next((v for k, v in os.environ.items() if k.endswith("_RUNNER")), "")
 wraps = "--error-exitcode=1" in runner and not os.environ.get("FAKE_RUNNER_IGNORED")
 if "--no-run" in args:
     sys.exit(0)
 if "--list" in args:
-    if "--doc" in args:
-        print("   Doc-tests fb_core_gpu")
-        print("core/gpu/src/lib.rs - Stream (line 3): test")
+    if "--doc" in args and "fb-steps" in args:
+        print("   Doc-tests fb_steps")
+        print("steps/src/lib.rs - Config (line 9): test")
     elif "fb-steps" in args:
         print("     Running tests/examples.rs (/t/deps/examples-0123abcd)")
         print("examples_run: test")
@@ -183,6 +186,12 @@ if "planted_oob" in args:
         sys.exit(1 if wraps else 0)
     sys.exit(0)
 errors = int(os.environ.get("FAKE_MEMCHECK_ERRORS", "0"))
+if "--doc" in args:
+    print("   Doc-tests fb_core_gpu")
+    print("test core/gpu/src/lib.rs - Stream (line 3) ... ok")
+    print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured")
+    print("========= ERROR SUMMARY: 0 errors")
+    sys.exit(0)
 print("     Running unittests src/lib.rs (/t/deps/fb_core_gpu-0123abcd)")
 print("test device::tests::copies ... ok")
 print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured")
@@ -238,23 +247,33 @@ def test_the_leg_wraps_the_tier4_binaries_after_the_self_check(
     leg: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     got = gates.weekly_memcheck("weekly", _CFG, "default", "4", tmp_path / "w.log")
-    assert got.rc == 0 and got.errors == [] and got.counts == [1, 0, 0]
+    assert got.rc == 0 and got.errors == [] and got.counts == [2, 0, 0]
     assert _HeldCard.taken[-1] == "cuda"
     calls = leg.read_text().splitlines()
     wrapped = [c for c in calls if c.startswith("RUNNER")]
-    # The planted case first, then the subset, both under the runner.
+    # The planted case first, then the test binaries, then the doc-tests,
+    # all under the runner, the crate left out in none of them.
     assert "--features planted-oob --test planted_oob" in wrapped[0]
     assert wrapped[1].startswith("RUNNER test --locked -j 4 --no-fail-fast")
-    assert "-p fb-core-gpu" in wrapped[1] and "fb-steps" not in wrapped[1]
+    assert "-p fb-core-gpu --lib --bins --tests" in wrapped[1]
     assert "--include-ignored --skip tier5_" in wrapped[1]
-    assert len(wrapped) == 2
+    assert wrapped[2].startswith("RUNNER test --locked -j 4 --no-fail-fast")
+    assert "-p fb-core-gpu --doc" in wrapped[2]
+    assert not any("fb-steps" in c for c in wrapped)
+    assert len(wrapped) == 3
+    # Each doc-test its own process: rustdoc leaves the path unset for a
+    # runner, and the merged binary then runs them all in one.
+    assert wrapped[2].endswith("DOCBIN=/proc/self/exe")
+    assert not any("DOCBIN" in c for c in wrapped[:2])
     out = capsys.readouterr().out
     assert "self-check: the planted write failed the run" in out
-    # Every tier-4 case not wrapped, with its reason.
+    # Every tier-4 case not wrapped, with its reason: a crate left out
+    # lists its doc-tests too.
     assert "memcheck did not wrap 3 case(s):" in out
+    assert "doc-test: rustdoc runs it without" not in out
     assert (
-        "unwrapped doc-tests fb_core_gpu: core/gpu/src/lib.rs - Stream (line 3)"
-        " -- doc-test: rustdoc runs it without cargo's runner" in out
+        "unwrapped doc-tests fb_steps: steps/src/lib.rs - Config (line 9)"
+        " -- too slow" in out
     )
     assert "unwrapped fb_core_gpu unittests src/lib.rs: flow::tests::tier5_two" in out
     assert "unwrapped examples tests/examples.rs: examples_run -- too slow" in out
