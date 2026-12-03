@@ -9,6 +9,16 @@ links = "fb_recipes_kernels"
 [lints]
 workspace = true
 
+[features]
+# Builds tests/planted_oob.rs, the planted out-of-bounds write the weekly
+# memcheck leg's self-check runs (docs/testing.md, "Sanitizers"). No gate
+# passes it, so no gate builds or runs that case.
+planted-oob = []
+
+[[test]]
+name = "planted_oob"
+required-features = ["planted-oob"]
+
 [dependencies]
 # The shared launch vocabulary the bindings re-export, and the load check.
 fb-kernel-abi.workspace = true

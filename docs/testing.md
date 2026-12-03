@@ -314,13 +314,15 @@ buffer reached beside its tenant.
 |---|---|---|
 | **PR** (`test.py push`, `test.py pr`) | 1, 2, 3 in full; 4 for the affected crates | `cargo test` of every link-free crate in debug, so every contract is on, and `cargo doc`. Then, over the affected crates that link a library, `cargo clippy --all-targets -D warnings`, `cargo doc --no-deps` with `RUSTDOCFLAGS=-D warnings`, and every test, on the gate's card ("Selecting GPU tiers in cargo", below). |
 | **Nightly** | 4 in full; performance | Every GPU case. A release build, so the timings it records are real ("Performance", below). |
-| **Weekly** | sanitizers, fuzz, mutants, 5 | compute-sanitizer over tier 4. Miri and ASan over tier 3. The fuzzers and property tests with their large case counts. `cargo-mutants` over tier 3. Tier 5 on a multi-GPU VM. |
+| **Weekly** | sanitizers, fuzz, mutants, 5 | compute-sanitizer `memcheck` over tier 4, all but `fb-steps` ("Sanitizers", below). Miri and ASan over tier 3. The fuzzers and property tests with their large case counts. `cargo-mutants` over tier 3. Tier 5 on a multi-GPU VM. |
 
 The PR row is what the gates run today. The nightly runs the PR row with
 every crate's tier 4 and the slow cases ("Slow cases", below), in debug on
 the nightly's card (#1459; "The nightly", below); its release
-build and timings, and the weekly row, are the finished shape. Rules that
-go with the table:
+build and timings are the finished shape. Of the weekly row,
+`devtools/test.py weekly` (#2291) runs the memcheck leg today ("Sanitizers",
+below); the rest of the row is the finished shape. Rules that go with the
+table:
 
 - **The PR gates keep the C++ rule: under five minutes on a busy card.**
   Tiers 1 to 3 are seconds, so the budget is spent on tier 4, and selection
@@ -606,7 +608,9 @@ that aborts on purpose leaves no `core` in its crate's directory.
 ## The nightly
 
 **Today (#985):** `devtools/test.py nightly`, run on this box by a systemd user
-timer, `devtools/systemd/free-breakfast-nightly@.timer`.
+timer, `devtools/systemd/free-breakfast-nightly@.timer`. The weekly,
+`devtools/test.py weekly`, is built the same way, its checkout, card lock,
+issue and timer the nightly's pattern ("Sanitizers", below).
 
 1. **Check out `origin/main` clean** in `NIGHTLY_WORKTREE`
    (`.claude/worktrees/nightly` under the primary checkout), after a
@@ -1215,8 +1219,9 @@ tested at the cheapest tier that can see each of its promises:
 ## Sanitizers
 
 The C++ tree had both sanitizers in `cpp-final:docker/compose.yaml` and
-neither on a schedule. Here they are to be weekly; no weekly run exists yet
-("What runs when", above).
+neither on a schedule. Here they are weekly ("What runs when", above):
+`devtools/test.py weekly` (#2291) runs the memcheck leg today, and ASan and
+Miri are legs still to plug into it.
 
 - **compute-sanitizer is a launcher**, so it wraps a cargo test binary as it
   wraps a ctest one. `CARGO_TARGET_<triple>_RUNNER` is the counterpart of
@@ -1243,14 +1248,74 @@ neither on a schedule. Here they are to be weekly; no weekly run exists yet
   division: Miri for the budget's and the device wrappers' host-side unsafe code, ASan for the C++ side,
   compute-sanitizer for the device.
 
+### The weekly run
+
+`devtools/test.py weekly`, on this box, by a systemd user timer beside the
+nightly's (`devtools/systemd/free-breakfast-weekly@.timer`, Sundays at 06:00).
+It runs as the nightly does ("The nightly", above): `git fetch origin`,
+`origin/main` checked out clean, then that checkout's own `test.py`. Its
+checkout is `WEEKLY_WORKTREE` (`.claude/worktrees/weekly`), not the
+nightly's, so a week that overlaps a night never resets the tree under it;
+the card lock is the gates', so the two runs take the card in turn.
+
+1. **Build** the CMake project (`build-cuda`) and the test binaries,
+   before the card is taken.
+2. **The self-check, under the card lock.** `fb-recipes-sys`'s
+   `tests/planted_oob.rs` casts 64 floats into an allocation one double
+   short. Only its `planted-oob` feature builds it, and no gate passes
+   that feature, so no gate selects it. It runs under the same runner as
+   the leg, and the leg is refused unless memcheck counts errors, the case
+   itself passes, and the run exits non-zero: the proof that the runner
+   wraps the binary and that `--error-exitcode=1` is not ignored.
+3. **The memcheck leg**: the test binaries (libraries', binaries' and
+   `tests/` targets') of every tier-4 crate but `fb-steps`, under
+   `CARGO_TARGET_<triple>_RUNNER` set to `compute-sanitizer --tool memcheck
+   --error-exitcode=1 --require-cuda-init=no`, device cases included, one
+   test thread, `--no-fail-fast`, with `FREE_BREAKFAST_FAST_TESTS` set so
+   the slow cases return at once. `--require-cuda-init=no` because a
+   binary that never calls the runtime (one that reads cargo's graph)
+   is otherwise an error. A binary whose `ERROR SUMMARY` counts any error
+   is named.
+4. **Every tier-4 case it did not wrap is listed**, with why: doc-tests
+   (rustdoc runs them without cargo's runner), `tier5_` cases (one card),
+   and `fb-steps`' cases.
+5. **The week's issue**, as the nightly's ("Failures open an issue",
+   above), labelled `nightly` and titled `Weekly fails on origin/main`: a
+   failure opens or comments on it, the next green week closes it. Each
+   binary with memcheck errors is a failing case in its body.
+
+It is CUDA only (`--preset default`, the 3080): HIP has no memcheck. It
+logs to `<primary>/.slow-tier-reports/weekly-<stamp>-<rev>-default.log` and
+appends `test.py weekly PASS  rev=…  preset=default  mode=weekly  stamp=…
+memcheck=P/F/I  memcheck-errors=N  unwrapped=N` to `summary.log`. It writes
+no `metrics` record: a time under memcheck is no timing. `--dry-run` prints
+the plan. Installing the timer is the nightly's recipe ("Installing the
+timer (host only)", above) with `weekly` for `nightly`; the service file
+has the commands.
+
+**Why not `fb-steps`.** Memcheck instruments each kernel at its first
+launch in a process, and every test binary is a process, so a binary
+pays for every kernel family it touches: on the 3080, `fb-core-gpu`'s
+four binaries took 18 s, and `fb-integrals`' unit tests 40 to 90 s for
+each device case that reaches a new kernel family. Tier 4 has about 400
+cases, `fb-steps`' among them 24 whole example calculations, the
+Hessians and the chains, each reaching most of the ERI ladder in a
+process of its own: the whole tier is hours, past a weekly budget of two
+on a card the nightly and the working day share. The cases `fb-steps`
+holds launch the kernels the wrapped crates' cases launch at smaller
+sizes (the binding crates, `fb-core-gpu`'s BLAS and solver calls with
+their workspace queries, `fb-integrals`' managers), so it is the family
+whose loss costs least. Timing `fb-steps` family by family under
+memcheck, to bring the cheap ones back, is a follow-up.
+
 ## What stays out of scope
 
 - **`.github/workflows/ci.yml`** runs lint, `cargo-lint` and the fast pytest
   tier. Nothing server-side builds the CMake project or runs a device
   test: getting the toolchain image and a card onto a runner is its own
   project.
-- **A HIP nightly**, and the sanitizers on a schedule ("What runs when" and
-  "Sanitizers", above, have the planned weekly run).
+- **A HIP nightly**, and the weekly's later legs, ASan and Miri
+  ("Sanitizers", above).
 ## Open questions
 
 - **Tier 5 on this box.** The two cards here run different backends, so no
