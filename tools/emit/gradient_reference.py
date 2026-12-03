@@ -12,7 +12,9 @@ order written:
   total and each term, for H2O and NH4+ in cc-pVDZ / cc-pVDZ-JKFIT, a
   distorted H2O in the same, H2O in cc-pVTZ / cc-pVTZ-JKFIT and H2O in
   cc-pVDZ / cc-pVDZ-acCD-6-6 (the set `free-breakfast-accd` writes, so
-  regenerate this after regenerating it).
+  regenerate this after regenerating it), and a skew ZnH2 in cc-pVTZ /
+  cc-pVTZ-acCD-6-6, the first case with g orbitals (on Zn) and aux shells
+  at l = 7 and 8 (Zn's in that set).
 
 The C++ tree's file (`cpp-final:test/gtest/data/gradient/gradient.json`) also
 held libcint's derivative integrals against fixed matrices, the
@@ -60,6 +62,7 @@ AUX_FILES = {
     "cc-pvdz-jkfit": "../aux_basis/cc-pVDZ-JKFIT.json",
     "cc-pvtz-jkfit": "../aux_basis/cc-pVTZ-JKFIT.json",
     "cc-pvdz-accd-6-6": "../aux_basis/cc-pVDZ-acCD-6-6.json",
+    "cc-pvtz-accd-6-6": "../aux_basis/cc-pVTZ-acCD-6-6.json",
 }
 
 # Water far from its minimum: one bond stretched to 2.25 bohr, the other
@@ -69,6 +72,18 @@ WATER_DISTORTED = [
     ("O", (0.1, -0.05, 0.02)),
     ("H", (2.2, 0.45, -0.6)),
     ("H", (-1.1, 0.5, -1.0)),
+]
+
+# ZnH2 bent to 171 degrees, its bonds 2.98 and 2.93 bohr (the minimum's are
+# 2.89), Zn off the origin and the molecule on no axis or plane, so no
+# gradient component is near zero (the least is 4e-4 hartree/bohr): the
+# linear molecule's x and y components, and Zn's whole row, vanish by
+# symmetry, and with them the sign of every term in them. Closed shell
+# (Zn 3d10 4s2), internally stable. Bohr.
+ZINC_HYDRIDE_SKEW = [
+    ("Zn", (0.04, -0.06, 0.03)),
+    ("H", (0.70, 0.95, 2.76)),
+    ("H", (-0.55, -0.62, -2.78)),
 ]
 
 
@@ -106,6 +121,13 @@ DF_RHF_CASES = [
         "atoms": WATER,
         "basis": "cc-pvdz",
         "aux_basis": "cc-pvdz-accd-6-6",
+        "charge": 0,
+    },
+    {
+        "name": "znh2_ccpvtz_accd",
+        "atoms": ZINC_HYDRIDE_SKEW,
+        "basis": "cc-pvtz",
+        "aux_basis": "cc-pvtz-accd-6-6",
         "charge": 0,
     },
 ]
