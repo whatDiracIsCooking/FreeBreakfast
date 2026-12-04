@@ -18,6 +18,13 @@
 extern "C" {
 #endif
 
+/// The sub-cells one ssd2eri3 launch is cut toward, one warp a sub-cell: 3,125
+/// warps, the same ~100,000 threads as FB_THREE_CENTER_GRADIENT_CELL_TARGET.
+/// A caller cuts a launch's deep cells as that constant says
+/// (docs/gpu_layer.md, "Deep contractions"); the kernel adds, so a cell's
+/// sub-cells sum to it.
+#define FB_THREE_CENTER_HESSIAN_CELL_TARGET ((int32_t)3125)
+
 /// Adds class (cls->la, cls->lb, lp)'s share of
 /// sum_mnP gamma_mnP d2(mn|P)/dR_x dR_y into h, 3 n_atom x 3 n_atom at
 /// x 3 n_atom + y with x = 3 A + k, on stream: the generated

@@ -52,19 +52,14 @@ use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger, Plain};
 use fb_core_gpu::device::{DeviceSlice, Stream};
 use fb_integrals::df_eri::for_each_pair;
 use fb_integrals_sys::{
-    FB_THREE_CENTER_AUX_FIELDS, RECORD_F64_FIELDS, RECORD_I32_FIELDS, ao_offset_at, bra_at,
-    centre_at, check_library, ket_at, mmd_records, rank_at, rec_begin_at, shells_len, tables_len,
-    three_center_derivative_class, three_center_gradient_class, three_center_hessian_class,
-    three_center_spherical_class,
+    FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_GRADIENT_CELL_TARGET,
+    FB_THREE_CENTER_HESSIAN_CELL_TARGET, RECORD_F64_FIELDS, RECORD_I32_FIELDS, ao_offset_at,
+    bra_at, centre_at, check_library, ket_at, mmd_records, rank_at, rec_begin_at, shells_len,
+    tables_len, three_center_derivative_class, three_center_gradient_class,
+    three_center_hessian_class, three_center_spherical_class,
 };
 
 const AUX_FIELDS: usize = FB_THREE_CENTER_AUX_FIELDS as usize;
-/// The cells a launch of a thread-a-cell family is split toward ("time at
-/// molecule scale": a launch of ~100k threads fills the RTX 3080).
-const THREAD_TARGET: usize = 100_000;
-/// The cells a launch of `ssd2eri3`, a warp a cell, is split toward: the
-/// same ~100k threads on the RTX 3080.
-const D2_TARGET: usize = 3_125;
 /// The most cells a probe launch is made with.
 const MAX_CELLS: i64 = 16_000_000;
 
@@ -357,8 +352,10 @@ impl Family {
 
     fn target(self) -> usize {
         match self {
-            Family::Ssd2eri3 => D2_TARGET,
-            _ => THREAD_TARGET,
+            // The launcher headers' targets: a thread-a-cell family's is
+            // the gradient's, `ssd2eri3`'s its own.
+            Family::Ssd2eri3 => FB_THREE_CENTER_HESSIAN_CELL_TARGET as usize,
+            _ => FB_THREE_CENTER_GRADIENT_CELL_TARGET as usize,
         }
     }
 

@@ -121,7 +121,7 @@ as the precision casts joined, then as the mixed-precision axpy joined,
 then as the hipBLASLt routing's query joined, then as the DIIS solve left
 for a library of its own; `FB_DIIS_ABI_VERSION` is 2, the bordered DIIS
 solve, bumped as the EDIIS solve and blend joined it;
-`FB_INTEGRALS_ABI_VERSION` is 25, bumped as the kinetic and
+`FB_INTEGRALS_ABI_VERSION` is 26, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
 order left (`fb_mmd_order` and its query removed, `fb_mmd_records` taking
@@ -153,7 +153,9 @@ refuse a class the bindings promise, then as the conventional ERI's
 spherical packed triangle, then as its scatter passes'
 `fb_conventional_eri_pass` joined, then as both reached g, then as
 `ssxeri3` began adding into its slots and its launcher's sub-cell target
-`FB_THREE_CENTER_DERIVATIVE_CELL_TARGET` joined;
+`FB_THREE_CENTER_DERIVATIVE_CELL_TARGET` joined, then as the gradient's
+and the Hessian's (`FB_THREE_CENTER_GRADIENT_CELL_TARGET`,
+`FB_THREE_CENTER_HESSIAN_CELL_TARGET`) joined;
 `FB_LOCALIZATION_ABI_VERSION` is 1, the Pipek-Mezey launchers; `fb-doc-check`'s
 `doc_lists.rs` holds these numbers to the headers). The bump is held:
 `devtools/rust-bindings.py` records in each module's bindings, beside the
@@ -434,13 +436,17 @@ there), since its cells are shallow and its launches already wide.
    range into `k_b = min(n_bra, ⌈n_bra ⌈n_aux / k_a⌉ / W⌉)`, every other
    field copied. `n_bra` is the kept pair's record count (its `[i32; 6]`'s
    first two fields), `n_aux` the aux shell's (`aux_rec[s + 1] -
-   aux_rec[s]`). The count is a host function of those two and `W`, so
-   `gradient.rs`'s `launches`, which sizes `cells` and `h_cells` through
-   `cell_bytes` and `batch_fits`, returns sub-cells rather than
-   `pairs × shells`: a launch's sub-cells are at most `n_cell + 4 T`
-   (measured under `n_cell + T`), so the largest launch's device cells
-   and each split launch's pinned span grow by at most 16 MB at ten
-   fields, and only where a cell is deep. `T` is the kernel's,
+   aux_rec[s]`). The count is a host function of those two and `W`, and
+   a launch's sub-cells are at most `n_cell + 4 T` (measured under
+   `n_cell + T`), up to 16 MB of cells at ten fields. Built (#2534) in
+   `df_eri/split.rs`, which the other families' splits share, the cells
+   do not size the batch: the aux batch width is cut to hold the whole
+   cells, as before, and a launch's sub-cells go up and launch in runs of
+   as many as the room left at that width holds, up to the largest
+   launch's, one after the other on the stream: a small molecule's ERI
+   staging is small (water's pinned staging in cc-pVDZ is 0.6 MB, its
+   largest launch split 0.8 MB), and a kernel that adds is exact over any
+   runs. `T` is the kernel's,
    not Rust's: the launch shape stays with the kernel ("Launch shape and
    dispatch"), so each launcher's header exports its target as a constant
    beside its momentum limits (`FB_THREE_CENTER_GRADIENT_CELL_TARGET`,
