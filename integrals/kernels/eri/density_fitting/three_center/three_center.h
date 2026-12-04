@@ -22,7 +22,7 @@ extern "C" {
 /// fb_three_center_spherical_class has a kernel for, g: the la and lb extents
 /// of the ssperi3 table tools/emit/packed_three_center_kernels.py writes,
 /// which three_center_launch.cu static_asserts against it and against the
-/// orbital basis's limit. The derivatives' limits are their own and lower
+/// orbital basis's limit. The derivatives' limits are their own and equal
 /// (FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM, gradient/gradient.h).
 #define FB_THREE_CENTER_MAX_MOMENTUM ((int32_t)4)
 

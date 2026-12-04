@@ -53,9 +53,8 @@ it.
 **No set here passes l = 8, the DF energy's ceiling.** The energy's
 `(mn|P)` carries aux shells through l = 8 (`FB_THREE_CENTER_AUX_MAX_MOMENTUM`)
 and its metric, on the host, through l = 10; the gradient's and the
-Hessian's through **i** (`FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`),
-which only the triple-zeta acCD-6-6 sets' Sc–Zn pass, elements whose g
-orbital shells the derivatives refuse first.
+Hessian's as far (`FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`), so the
+triple-zeta acCD-6-6 sets' Sc–Zn, which carry l = 7 and 8, have both.
 The aux ladder is a separate, higher knob from the orbital
 `kMaxAngularMomentum` (g), because a fitting set is expected to run past the
 set it fits. The JKFIT cc sets stop at g;
@@ -219,9 +218,8 @@ three orders at triple zeta for 2.5-3x the functions.
 whose g shells reach l = 8, reach it exactly: their l = 7 and 8 shells add
 about 47 functions per atom in cc-pVTZ (Fe 486 to 533) and 126 in
 aug-cc-pVTZ (Fe 606 to 732) over the derivative kernels' i, where the
-generator capped them until #2383. A DF energy takes them; a DF gradient or
-Hessian refuses those elements on their g orbital shells anyway
-(`EriManager::derivatives_reach`). The generator logs each element the cap
+generator capped them until #2383. A DF energy takes them, and since #2385
+a DF gradient and Hessian too (`EriManager::derivatives_reach`). The generator logs each element the cap
 binds on, `Fe: aux truncated at l=8 (full span 10)` for an orbital set with
 h. aug-cc-pVTZ's Sc–Zn have no SAD stamp either
 (`data/sad/README.md`), so no molecule with one runs in that set yet.

@@ -42,8 +42,8 @@
 #include "eri/density_fitting/gradient/kernels/ssxeri3.h"
 
 // The emitter reads no limit of its own: the table it wrote is held to the
-// derivative limits here, below the energy's (FB_THREE_CENTER_MAX_MOMENTUM):
-// the gradient covers f orbitals and i aux, and a g basis has no gradient.
+// derivative limits here, g orbitals and l = 8 aux, the energy's
+// (FB_THREE_CENTER_MAX_MOMENTUM, FB_THREE_CENTER_AUX_MAX_MOMENTUM).
 static_assert(std::extent_v<decltype(ssgeri3_kernels), 0> ==
                       FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM + 1 &&
                   std::extent_v<decltype(ssgeri3_kernels), 1> ==

@@ -81,8 +81,14 @@ shared memory. `ssgeri3` / `ssxeri3` at `<4,4,7>` and `<4,4,8>` stay over
 2 GiB / 104,448 threads = 20,560 B in every form (FelizJueves#779), and
 fit the 3080's device margin since its floor became 4 GiB, 41,120 B
 (#2473); docs/hessian.md, "The kernels", has the table.
-The rest of the g ladder is not read here: #2385 reads each class it adds
-off its build and places it by the same rule.
+#2385 read every other class the g ladder adds (`lb = 4` or `lP` = 7, 8)
+the same way, in every form, and placed it by the same rule: a class
+within the target in its default form keeps it, every other takes its
+lowest-stack form. That is COMPACT for 40 `geri3` and the same 40 `xeri3`
+classes (`_G_ERI3`), up to `<4,4,8>`'s 24,496 B, and SPAN for every
+`d2eri3` class it adds but `<0,0,7>`, `<0,0,8>`, `<0,1,7>`, `<0,1,8>`
+(`_G_D2ERI3`), up to 16,208 B, where the per-item default reaches
+45,408 B at `<4,4,8>`, past the 3080's 41,120 B bar.
 
 The classes over the target that no form brings under it (the per-item
 `d2eri3`s above, the low-stack `geri3` / `xeri3` / `gk` /
@@ -113,13 +119,27 @@ LOWSTACK: dict[str, frozenset[tuple[int, ...]]] = {
 
 # family -> the classes emitted with compact=True (low-stack by default).
 _F_ERI3 = frozenset({(3, 3, lP) for lP in range(7)} | {(2, 3, 5), (2, 3, 6)})
-# The top (gg|8) classes measured at #2384 (module docstring, AT G).
-_G_ERI3 = frozenset({(3, 4, 8), (4, 4, 7), (4, 4, 8)})
+# The g and l = 7, 8 classes over the target in their default form (module
+# docstring, AT G), read off the build at #2385: geri3's and xeri3's are the
+# same 40, compact the lowest-stack form of each.
+_G_ERI3 = frozenset(
+    {(la, 4, lP) for la in (2, 3, 4) for lP in range(9)}
+    | {(1, 4, lP) for lP in (5, 6, 7, 8)}
+    | {(0, 4, 8)}
+    | {(la, lb, lP) for la, lb in ((1, 3), (2, 2), (2, 3), (3, 3)) for lP in (7, 8)}
+)
+# d2eri3's: every class #2385 adds but (00|7), (00|8), (01|7), (01|8), the
+# spanning windows the lowest-stack form of each.
+_G_D2ERI3 = frozenset(
+    {(la, lb, lP) for la in range(5) for lb in range(la, 5) for lP in range(9)}
+    - {(la, lb, lP) for la in range(4) for lb in range(la, 4) for lP in range(7)}
+    - {(0, 0, 7), (0, 0, 8), (0, 1, 7), (0, 1, 8)}
+)
 COMPACT: dict[str, frozenset[tuple[int, ...]]] = {
     "potential_hessian": frozenset({(1, 3), (2, 3)}),
     "geri3": _F_ERI3 | _G_ERI3,
     "xeri3": _F_ERI3 | _G_ERI3,
-    "d2eri3": _G_ERI3
+    "d2eri3": _G_D2ERI3
     | frozenset(
         {(0, 3, lP) for lP in (5, 6)}
         | {(1, 2, lP) for lP in (4, 5, 6)}
@@ -147,7 +167,7 @@ SPAN: dict[str, frozenset[tuple[int, ...]]] = {
         {(0, 3, 5), (0, 3, 6), (1, 2, 6), (1, 3, 6), (2, 2, 6)}
         | {(2, 3, lP) for lP in (3, 4, 6)}
         | {(3, 3, lP) for lP in range(7)}
-        | _G_ERI3
+        | _G_D2ERI3
     ),
 }
 

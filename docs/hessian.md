@@ -423,8 +423,8 @@ In `fb-integrals`, `integrals/gpu/src/df_eri/`:
 
 | Kernel | What it does | Status |
 |---|---|---|
-| `ssd2eri3<la, lb, lP>`, `la <= lb <= 3`, `lP <= 6`, 70 classes | `Σ Γ d²(mn\|P)` at a spherical Γ, one cell a warp, into the `(3 n_atom)²` accumulator | Built (#2151): FelizJueves's `ssd2eri3_` (FelizJueves#761), emitted by `tools/emit/df_hessian_kernels.py` into `integrals/kernels/eri/density_fitting/hessian/kernels/`, launched by `fb_three_center_hessian_class` |
-| The uncontracted first derivative `ssxeri3<la, lb, lP>`, `(∇_k m n\|P)` for one aux atom's rows, the same 70 classes | The blocks the cross terms and the derivative J/K read: whole spherical squares, `[3, n_ao, n_ao, n_blk]`, not B's packed columns, the aux centre's derivative left to the caller | Built (#2152): FelizJueves's `ssxeri3_`, writing spherical blocks (FelizJueves#763), emitted beside `ssgeri3` by `tools/emit/df_gradient_kernels.py`, whose classes and directory it shares, launched by `fb_three_center_derivative_class` |
+| `ssd2eri3<la, lb, lP>`, `la <= lb <= 4`, `lP <= 8`, 135 classes | `Σ Γ d²(mn\|P)` at a spherical Γ, one cell a warp, into the `(3 n_atom)²` accumulator | Built (#2151; to g and l = 8, #2385): FelizJueves's `ssd2eri3_` (FelizJueves#761), emitted by `tools/emit/df_hessian_kernels.py` into `integrals/kernels/eri/density_fitting/hessian/kernels/`, launched by `fb_three_center_hessian_class` |
+| The uncontracted first derivative `ssxeri3<la, lb, lP>`, `(∇_k m n\|P)` for one aux atom's rows, the same 135 classes | The blocks the cross terms and the derivative J/K read: whole spherical squares, `[3, n_ao, n_ao, n_blk]`, not B's packed columns, the aux centre's derivative left to the caller | Built (#2152; to g and l = 8, #2385): FelizJueves's `ssxeri3_`, writing spherical blocks (FelizJueves#763), emitted beside `ssgeri3` by `tools/emit/df_gradient_kernels.py`, whose classes and directory it shares, launched by `fb_three_center_derivative_class` |
 | `d²(P\|Q)` and `d(P\|Q)` | The metric's derivatives | Host, not a kernel: `fb-integrals-host`'s `df_metric_hessian` |
 
 Both ladders are emitted in the low-stack forms `tools/emit/lowstack.py`
@@ -481,6 +481,73 @@ margin's floor was 2 GiB, 20,560 B a thread, when these were read, and
 0.41 GB in every form FelizJueves has (FelizJueves#779); the floor was
 raised to 4 GiB for them (#2473). The spanning windows hold 31 to
 38 KB of shared memory a warp at these classes.
+
+**The g ladder** (#2385): every class the ladder adds, `lb = 4` or
+`lP` = 7 or 8, 65 a family, emitted at FelizJueves f328749 in every
+form FelizJueves offers and read off as the table above was. A class
+within the 8,192 B target in its default form keeps it; every other
+takes its lowest-stack form, which `lowstack.py` lists: compact for 40
+classes of `ssgeri3` and the same 40 of `ssxeri3`, the spanning windows
+for every class of `ssd2eri3` but ⟨0,0,7⟩, ⟨0,0,8⟩, ⟨0,1,7⟩ and
+⟨0,1,8⟩. The default, per-item `ssd2eri3⟨4,4,7⟩` and `⟨4,4,8⟩`, 41,392
+and 45,408 B, would pass the 41,120 B bar; in the spanning windows they
+hold 13,008 and 16,208 B, with 8.7 to 37.7 KB of shared memory a warp
+over the family's new classes. The largest stack of the three families
+is `ssgeri3⟨4,4,8⟩`'s, 24,496 B; the built library (`cuobjdump
+--dump-resource-usage`) gives the same numbers, and its largest stays
+the conventional ERI's `sxeri⟨4,4,4,4⟩`, 30,976 B, under the bar.
+
+| New classes | Form | sm_86 stack, B, by `lP` |
+|---|---|---|
+| `ssgeri3⟨0,0,lP⟩`, lP = 7–8 | default | 2,864, 3,792 |
+| `ssgeri3⟨0,1,lP⟩`, lP = 7–8 | default | 3,984, 5,008 |
+| `ssgeri3⟨0,2,lP⟩`, lP = 7–8 | default | 5,072, 6,112 |
+| `ssgeri3⟨0,3,lP⟩`, lP = 7–8 | default | 6,304, 7,456 |
+| `ssgeri3⟨0,4,lP⟩`, lP = 8 | compact | 8,672 |
+| `ssgeri3⟨0,4,lP⟩`, lP = 0–7 | default | 3,488, 3,312, 3,728, 4,256, 4,992, 5,776, 6,720, 7,808 |
+| `ssgeri3⟨1,1,lP⟩`, lP = 7–8 | default | 5,216, 6,256 |
+| `ssgeri3⟨1,2,lP⟩`, lP = 7–8 | default | 6,656, 7,808 |
+| `ssgeri3⟨1,3,lP⟩`, lP = 7–8 | compact | 7,360, 8,848 |
+| `ssgeri3⟨1,4,lP⟩`, lP = 5–8 | compact | 7,008, 8,096, 9,360, 10,912 |
+| `ssgeri3⟨1,4,lP⟩`, lP = 0–4 | default | 4,784, 5,728, 6,192, 6,816, 7,664 |
+| `ssgeri3⟨2,2,lP⟩`, lP = 7–8 | compact | 7,504, 8,976 |
+| `ssgeri3⟨2,3,lP⟩`, lP = 7–8 | compact | 9,840, 11,344 |
+| `ssgeri3⟨2,4,lP⟩`, lP = 0–8 | compact | 6,768, 7,168, 7,712, 8,480, 9,264, 10,368, 11,552, 12,928, 14,624 |
+| `ssgeri3⟨3,3,lP⟩`, lP = 7–8 | compact | 13,312, 15,040 |
+| `ssgeri3⟨3,4,lP⟩`, lP = 0–8 | compact | 9,632, 10,912, 11,328, 12,416, 12,408, 14,624, 15,744, 17,280, 18,744 |
+| `ssgeri3⟨4,4,lP⟩`, lP = 0–8 | compact | 14,560, 15,280, 15,600, 16,608, 17,616, 19,152, 20,608, 22,256, 24,496 |
+| `ssxeri3⟨0,0,lP⟩`, lP = 7–8 | default | 2,864, 3,712 |
+| `ssxeri3⟨0,1,lP⟩`, lP = 7–8 | default | 3,952, 4,896 |
+| `ssxeri3⟨0,2,lP⟩`, lP = 7–8 | default | 4,944, 6,048 |
+| `ssxeri3⟨0,3,lP⟩`, lP = 7–8 | default | 6,240, 7,376 |
+| `ssxeri3⟨0,4,lP⟩`, lP = 8 | compact | 8,096 |
+| `ssxeri3⟨0,4,lP⟩`, lP = 0–7 | default | 2,464, 3,232, 3,648, 4,224, 4,896, 5,680, 6,624, 7,712 |
+| `ssxeri3⟨1,1,lP⟩`, lP = 7–8 | default | 5,072, 6,160 |
+| `ssxeri3⟨1,2,lP⟩`, lP = 7–8 | default | 6,528, 7,664 |
+| `ssxeri3⟨1,3,lP⟩`, lP = 7–8 | compact | 7,136, 8,384 |
+| `ssxeri3⟨1,4,lP⟩`, lP = 5–8 | compact | 6,672, 7,744, 8,928, 10,512 |
+| `ssxeri3⟨1,4,lP⟩`, lP = 0–4 | default | 4,256, 5,328, 5,824, 6,416, 7,360 |
+| `ssxeri3⟨2,2,lP⟩`, lP = 7–8 | compact | 7,232, 8,480 |
+| `ssxeri3⟨2,3,lP⟩`, lP = 7–8 | compact | 9,312, 10,896 |
+| `ssxeri3⟨2,4,lP⟩`, lP = 0–8 | compact | 6,160, 6,640, 7,216, 7,872, 8,752, 9,776, 10,976, 12,304, 14,000 |
+| `ssxeri3⟨3,3,lP⟩`, lP = 7–8 | compact | 12,672, 14,368 |
+| `ssxeri3⟨3,4,lP⟩`, lP = 0–8 | compact | 8,840, 10,224, 10,928, 11,664, 11,784, 13,808, 15,248, 16,720, 17,896 |
+| `ssxeri3⟨4,4,lP⟩`, lP = 0–8 | compact | 13,888, 14,336, 14,880, 15,984, 16,960, 18,096, 19,504, 21,120, 23,536 |
+| `ssd2eri3⟨0,0,lP⟩`, lP = 7–8 | default | 3,424, 4,432 |
+| `ssd2eri3⟨0,1,lP⟩`, lP = 7–8 | default | 6,336, 7,520 |
+| `ssd2eri3⟨0,2,lP⟩`, lP = 7–8 | spanning | 2,624, 3,192 |
+| `ssd2eri3⟨0,3,lP⟩`, lP = 7–8 | spanning | 3,184, 4,000 |
+| `ssd2eri3⟨0,4,lP⟩`, lP = 0–8 | spanning | 2,816, 2,640, 2,880, 3,200, 3,632, 4,016, 4,352, 5,280, 5,952 |
+| `ssd2eri3⟨1,1,lP⟩`, lP = 7–8 | spanning | 2,768, 3,304 |
+| `ssd2eri3⟨1,2,lP⟩`, lP = 7–8 | spanning | 3,360, 4,128 |
+| `ssd2eri3⟨1,3,lP⟩`, lP = 7–8 | spanning | 4,048, 4,736 |
+| `ssd2eri3⟨1,4,lP⟩`, lP = 0–8 | spanning | 2,400, 2,512, 2,624, 2,816, 3,072, 3,472, 4,128, 4,784, 5,984 |
+| `ssd2eri3⟨2,2,lP⟩`, lP = 7–8 | spanning | 4,064, 4,720 |
+| `ssd2eri3⟨2,3,lP⟩`, lP = 7–8 | spanning | 4,832, 5,984 |
+| `ssd2eri3⟨2,4,lP⟩`, lP = 0–8 | spanning | 3,032, 3,168, 3,192, 3,472, 3,800, 4,480, 5,016, 6,144, 8,920 |
+| `ssd2eri3⟨3,3,lP⟩`, lP = 7–8 | spanning | 6,160, 8,928 |
+| `ssd2eri3⟨3,4,lP⟩`, lP = 0–8 | spanning | 3,776, 3,904, 4,048, 4,352, 4,928, 5,456, 6,544, 9,008, 12,544 |
+| `ssd2eri3⟨4,4,lP⟩`, lP = 0–8 | spanning | 4,608, 4,816, 5,008, 5,568, 6,048, 7,104, 9,472, 13,008, 16,208 |
 
 ### Deep contractions
 

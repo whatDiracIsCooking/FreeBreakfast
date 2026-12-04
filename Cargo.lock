@@ -316,6 +316,7 @@ dependencies = [
  "fb-integrals-sys",
  "fb-io",
  "log",
+ "serde_json",
 ]
 
 [[package]]

@@ -17,12 +17,12 @@ tools/emit/df_gradient_kernels.py's `ssgeri3` is `geri3`'s. Its classes are
 `d2eri3`'s below, every one, in the low-stack form (the spherical input has
 no other) with the levers tools/emit/lowstack.py forces for `d2eri3`
 (compact tables, the warp-shared tower, the spanning windows), launched
-with the same `block_dim`, one cell a warp. lowstack.py already places its
-top g classes, `<3,4,8>`, `<4,4,7>` and `<4,4,8>`, in the spanning windows
-(#2384), ahead of the ladder reaching them (docs/hessian.md, "The
-kernels"). Its limits are the packed
-three-center integrals', which hessian/hessian_launch.cu checks its table
-against at compile time, as gradient/gradient_launch.cu does `ssgeri3`'s.
+with the same `block_dim`, one cell a warp; lowstack.py places every g and
+l = 7, 8 class over its stack target (#2384, #2385; docs/hessian.md, "The
+kernels"). Its classes and limits are df_gradient_kernels.py's CLASSES, g
+and l = 8, the packed three-center integrals', which
+hessian/hessian_launch.cu checks its table against at compile time, as
+gradient/gradient_launch.cu does `ssgeri3`'s.
 No `d2metric` is written by default: the metric's second derivative is the
 host's (docs/hessian.md, "The kernels").
 
@@ -38,14 +38,14 @@ specializations of two templates rather than as free kernels:
 - `d2metric<lP, lQ>`, FelizJueves's `Target.METRIC` at derivative order 2
   (`hessian/kernel_d2metric.py`): SUM_PQ W_PQ d2(P|Q)/dR dR, one thread per
   aux shell pair, staged as the metric's energy kernel is. Every `lP <= lQ`
-  with both at most AUX_MAX_L (i), 28 classes, the top one (i|i).
+  with both at most CPP_AUX_MAX_L (i), 28 classes, the top one (i|i).
 - `d2eri3<la, lb, lP>`, `Target.ERI3` at order 2
   (`hessian/kernel_d2eri3.py`): SUM_mnP Gam_mnP d2(mn|P)/dR dR, one warp
   per (AO shell pair, aux shell) cell (#632), staged as the three-center
   energy kernel is; emitted with `block_dim=(1, WAVEFRONT)`, so its header's
   `d2eri3_block_dim` is the block to launch it with, {1, FJ_WAVEFRONT}.
-  Every `la <= lb` with both at most MAX_L (f), against every `lP` at most
-  AUX_MAX_L (i), 70 classes, the top one (ff|i).
+  Every `la <= lb` with both at most CPP_MAX_L (f), against every `lP` at
+  most CPP_AUX_MAX_L (i), 70 classes, the top one (ff|i).
 
 Each kernel's parameter block is its first-derivative twin's
 (tools/emit/df_gradient_kernels.py), the n_atom x 3 G replaced by the
@@ -63,13 +63,14 @@ in that form, are emitted in a lower one instead (#1263): `d2metric<4,4>`
 low-stack, and every `d2eri3` class there with COMPACT bra tables.
 
 Every [n, 3] record vector is split into three flat arrays
-(`ir.passes.split_axes`), named as df_gradient_kernels.py names them. The
-limits are the gradient's, f and i, the C++ tree's energy kernels', read
-from the bridge headers as that tool reads them; hessian/hessian_launch.cu
-checks the emitted tables against the derivatives' own
+(`ir.passes.split_axes`), named as df_gradient_kernels.py names them.
+Under `--out-root` the limits are that tool's CPP_MAX_L and CPP_AUX_MAX_L,
+f and i, the C++ tree's energy kernels', read from the bridge headers as it
+reads them. A bare run's are its MAX_L and AUX_MAX_L, g and l = 8, which
+hessian/hessian_launch.cu checks the emitted table against
 (`FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM` and
 `FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`, gradient/gradient.h) at
-compile time; the workspace's energy reaches further. The device Boys
+compile time. The device Boys
 routine the units include is shared/eval_boys.h, written by the
 one-electron and Coulomb tools; this one writes nothing there.
 
@@ -90,11 +91,12 @@ sys.path.insert(0, str(ROOT / "tools/emit"))
 from df_gradient_kernels import (  # noqa: E402
     ARCH,
     AUX_AXES,
-    AUX_MAX_L,
     BRA_AXES,
+    CLASSES,
+    CPP_AUX_MAX_L,
+    CPP_MAX_L,
     DF,
     KERNELS,
-    MAX_L,
     check_limits,
     write,
 )
@@ -147,17 +149,16 @@ def main() -> int:
     )
     out_root = parser.parse_args().out_root
     arch = by_name(ARCH)
-    eri3_classes = hess_eri3_classes(MAX_L, AUX_MAX_L)
     if out_root is None:
         out = KERNELS / OUT
-        families = (("ssd2eri3", eri3_classes, ssd2eri3, WARP_CELL),)
+        families = (("ssd2eri3", CLASSES, ssd2eri3, WARP_CELL),)
     else:
         root = out_root.resolve()
         check_limits(root)
         out = root / OUT
         families = (
-            ("d2metric", hess_metric_classes(AUX_MAX_L), d2metric, {}),
-            ("d2eri3", eri3_classes, d2eri3, WARP_CELL),
+            ("d2metric", hess_metric_classes(CPP_AUX_MAX_L), d2metric, {}),
+            ("d2eri3", hess_eri3_classes(CPP_MAX_L, CPP_AUX_MAX_L), d2eri3, WARP_CELL),
         )
     out.mkdir(parents=True, exist_ok=True)
     for family, classes, build, options in families:

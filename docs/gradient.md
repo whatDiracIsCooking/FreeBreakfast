@@ -120,8 +120,8 @@ n_col B's kept packed columns, and r (n_col + nocc²) of its pinned
 staging, plus its cells: the squares are reused for Γ and for a column
 chunk of the fit, X for Y, and A's rows for their fitted ones. The
 host holds, besides the SCF's B, the fitted occupied pairs,
-`naux × nocc²`. The `ssgeri3` ladder is orbital shells through f and aux
-shells through i, below the energy's g and l = 8, so a basis past it is
+`naux × nocc²`. The `ssgeri3` ladder is orbital shells through g and aux
+shells through l = 8, the energy's, so a basis past it is
 refused before the SCF (`EriManager::derivatives_reach`), and a batch's
 r nao² must fit the kernels' 32-bit index.
 

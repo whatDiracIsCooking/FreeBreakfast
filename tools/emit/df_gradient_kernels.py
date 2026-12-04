@@ -19,23 +19,25 @@ is: the C++ tree has no such kernels. Its classes and forms are `geri3`'s
 below, every one, in the forms tools/emit/lowstack.py forces for `geri3`;
 the spherical form adds the cell's spherical weights to the unrolled
 kernels and one (2la+1)(2lb+1) block to the low-stack ones. Its limits are
-the derivatives' own, f and i (`FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM` and
-`FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`, gradient/gradient.h), below
-the packed three-center energy's g and l = 8, which gradient_launch.cu
-checks its table against at compile time, as three_center_launch.cu does
-`ssperi3`'s. Beside it, over the same classes,
+the derivatives' own, g and l = 8 (`FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM`
+and `FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`, gradient/gradient.h), the
+packed three-center energy's, which gradient_launch.cu checks its table
+against at compile time, as three_center_launch.cu does `ssperi3`'s: 135
+classes, the top one (gg|8). FelizJueves's own ladder
+(`emit.__main__.grad_df_classes`) stops at its validated f and i, so the
+classes are spelled here (CLASSES), in its order. Beside it, over the same
+classes,
 the uncontracted `ssxeri3<la, lb, lP>`, FelizJueves's
 `build_xeri3_kernel(cls, spherical=True)`, `xeri3` below writing
 `X[k, m, n, P] = (nabla_k m n|P)` in real solid harmonics on all three
 indices, which the Hessian reads (docs/hessian.md), in the forms
 tools/emit/lowstack.py forces for `xeri3`; gradient_launch.cu checks its
-table against `ssgeri3`'s. lowstack.py already places both families' top
-g classes, `<3,4,8>`, `<4,4,7>` and `<4,4,8>`, compact (#2384), ahead of the
-ladder reaching them; the last two stay over 20,560 B a thread in every
-form (FelizJueves#779), under the RTX 3080's device margin since its
-floor became 4 GiB (docs/hessian.md, "The kernels"; #2473). No
-`gmetric` is written by default: the metric's derivative is not the
-workspace's yet.
+table against `ssgeri3`'s. lowstack.py places every g and l = 7, 8 class
+over its stack target in the lowest-stack form (#2384, #2385); the top
+ones, `<4,4,7>` and `<4,4,8>`, stay over 20,560 B a thread in every form
+(FelizJueves#779), under the RTX 3080's device margin since its floor
+became 4 GiB (docs/hessian.md, "The kernels"; #2473). No `gmetric` is
+written by default: the metric's derivative is not the workspace's yet.
 
 `--out-root DIR` writes the C++ tree's four families below under DIR instead,
 laid out as cpp-final:src/integrals/, whose families the crates port from;
@@ -49,12 +51,12 @@ free kernels:
 - `gmetric<lP, lQ>`, FelizJueves's `Target.METRIC` at derivative order 1
   (`gradient/kernel_gmetric.py`): SUM_PQ W_PQ d(P|Q)/dR, one thread per aux
   shell pair, staged as the metric's energy kernel is. Every `lP <= lQ` with
-  both at most AUX_MAX_L (i), 28 classes, the top one (i|i).
+  both at most CPP_AUX_MAX_L (i), 28 classes, the top one (i|i).
 - `geri3<la, lb, lP>`, `Target.ERI3` at order 1
   (`gradient/kernel_geri3.py`): SUM_mnP Gam_mnP d(mn|P)/dR, one thread per
   (AO shell pair, aux shell), staged as the three-center energy kernel is.
-  Every `la <= lb` with both at most MAX_L (f), against every `lP` at most
-  AUX_MAX_L (i), 70 classes, the top one (ff|i).
+  Every `la <= lb` with both at most CPP_MAX_L (f), against every `lP` at
+  most CPP_AUX_MAX_L (i), 70 classes, the top one (ff|i).
 
 Each builder picks its own form per class: from FelizJueves's measured `L`
 floors (`kernel_gmetric.LOWSTACK_MIN_L`, `kernel_geri3.LOWSTACK_MIN_L`) the
@@ -63,14 +65,15 @@ low-stack one, which holds no density and keeps (ff|i) under its stack budget
 tools/emit/lowstack.py's classes, over the stack target in their default form,
 are emitted low-stack instead (#1263): `gmetric<3,6>`, `<4,5>`, `geri3<1,2,1>`,
 `<2,2,0>`. Its COMPACT classes, the low-stack `geri3` and `xeri3` over the target
-at f, keep only the reachable bra tables (#1265): bitwise the same values.
+at f and g, keep only the reachable bra tables (#1265): bitwise the same values.
 
 Every [n, 3] record vector is split into three flat arrays
 (`ir.passes.split_axes`), named as tools/emit/df_kernels.py names the energy
 kernels': the bra's `p_*`, `pa_*`, `pb_*`, the aux record's centre `a_*`.
 
-Under `--out-root` the limits are the energy kernels': MAX_L must equal
-`kThreeCenterMaxMomentum` (three_center/three_center_bridge.h), AUX_MAX_L
+Under `--out-root` the limits are the C++ tree's energy kernels', f and i
+(CPP_MAX_L, CPP_AUX_MAX_L): CPP_MAX_L must equal
+`kThreeCenterMaxMomentum` (three_center/three_center_bridge.h), CPP_AUX_MAX_L
 `kThreeCenterAuxMaxMomentum` there and `kMetricMaxMomentum`
 (metric/metric_bridge.h). This tool reads the three from those headers and
 refuses to write a ladder that disagrees with them;
@@ -114,11 +117,28 @@ from felizjueves.ir.passes import split_axes  # noqa: E402
 from felizjueves.performance.device import by_name  # noqa: E402
 from lowstack import forced  # noqa: E402
 
-# The orbital limit, f: kThreeCenterMaxMomentum (module docstring).
-MAX_L = 3
-# The aux limit, i: kThreeCenterAuxMaxMomentum and kMetricMaxMomentum, above
-# the orbital one on purpose (tools/emit/df_kernels.py).
-AUX_MAX_L = 6
+# The orbital limit, g: FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM, the
+# energy's FB_THREE_CENTER_MAX_MOMENTUM (module docstring).
+MAX_L = 4
+# The aux limit, l = 8: FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM, the
+# energy's FB_THREE_CENTER_AUX_MAX_MOMENTUM, above the orbital one on purpose
+# (tools/emit/df_kernels.py). The acCD sets' cap (`fb_stamps::accd::MAX_L`)
+# reads the energy's, which this now equals.
+AUX_MAX_L = 8
+# The three-center classes a bare run writes, `(la, lb, lP)` with
+# `la <= lb <= MAX_L` and `lP <= AUX_MAX_L`, in `grad_df_classes`' order.
+CLASSES = [
+    (la, lb, lP)
+    for la in range(MAX_L + 1)
+    for lb in range(MAX_L + 1)
+    for lP in range(AUX_MAX_L + 1)
+    if la <= lb
+]
+# The C++ tree's limits, f and i: kThreeCenterMaxMomentum, and
+# kThreeCenterAuxMaxMomentum and kMetricMaxMomentum, which `--out-root`
+# writes its ladder through.
+CPP_MAX_L = 3
+CPP_AUX_MAX_L = 6
 # With no shuffle the arch fixes nothing in the text; the gpu backend still
 # takes one.
 ARCH = "sm_86"
@@ -186,13 +206,13 @@ def main() -> int:
     )
     out_root = parser.parse_args().out_root
     arch = by_name(ARCH)
-    metric_classes, eri3_classes = grad_df_classes(MAX_L, AUX_MAX_L)
     if out_root is None:
-        emit_family(arch, KERNELS / OUT, "ssgeri3", eri3_classes, ssgeri3)
-        emit_family(arch, KERNELS / OUT, "ssxeri3", eri3_classes, ssxeri3)
+        emit_family(arch, KERNELS / OUT, "ssgeri3", CLASSES, ssgeri3)
+        emit_family(arch, KERNELS / OUT, "ssxeri3", CLASSES, ssxeri3)
         return 0
     root = out_root.resolve()
     check_limits(root)
+    metric_classes, eri3_classes = grad_df_classes(CPP_MAX_L, CPP_AUX_MAX_L)
     for family, classes, build in (
         ("gmetric", metric_classes, gmetric),
         ("geri3", eri3_classes, geri3),
@@ -216,9 +236,9 @@ def emit_family(arch, out: Path, family: str, classes, build) -> None:
 def check_limits(root: Path) -> None:
     """Refuse a ladder the bridge headers under `root` disagree with."""
     wanted = {
-        (METRIC_BRIDGE, "kMetricMaxMomentum"): AUX_MAX_L,
-        (THREE_CENTER_BRIDGE, "kThreeCenterMaxMomentum"): MAX_L,
-        (THREE_CENTER_BRIDGE, "kThreeCenterAuxMaxMomentum"): AUX_MAX_L,
+        (METRIC_BRIDGE, "kMetricMaxMomentum"): CPP_AUX_MAX_L,
+        (THREE_CENTER_BRIDGE, "kThreeCenterMaxMomentum"): CPP_MAX_L,
+        (THREE_CENTER_BRIDGE, "kThreeCenterAuxMaxMomentum"): CPP_AUX_MAX_L,
     }
     for (rel, name), value in wanted.items():
         path = root / rel

@@ -286,8 +286,7 @@ impl EriManager {
     /// when it holds no batch of one occupied column: raise `[eri]
     /// mem_per_gpu`.
     /// `Unsupported`, before anything is launched, for an orbital shell past
-    /// f or an aux shell past i: the energy reaches g and l = 8, its
-    /// derivatives do not.
+    /// g or an aux shell past l = 8 ([`Self::derivatives_reach`]).
     ///
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare

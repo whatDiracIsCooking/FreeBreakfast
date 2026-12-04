@@ -1,7 +1,9 @@
 //! `fb_integrals_sys::three_center_derivative_class`, the uncontracted
 //! first derivative `X[k][m][n][P] = (∇_k m n|P)` (tier 4), on a skew
 //! water (no symmetry to hide a sign) in cc-pVDZ / cc-pVDZ-JKFIT and in
-//! cc-pVTZ / cc-pVTZ-JKFIT (f shells), spherical on all three indices.
+//! cc-pVTZ / cc-pVTZ-JKFIT (f shells), and on a skew ZnH2 in cc-pVTZ /
+//! cc-pVTZ-acCD-6-6 (g orbital shells, aux shells to l = 8), spherical on
+//! all three indices.
 //!
 //! Each aux atom's block, added into a zeroed buffer by its cells, each
 //! cut in two over its bra records where it has two or more (the kernel
@@ -13,12 +15,19 @@
 //! and the sum over the blocks is held to
 //! `three_center_gradient_class`'s `Σ Γ_mnP d(mn|P)/dR` at the same `Γ`:
 //! the same integrals, contracted in another order. Both sides sum the
-//! same `N` products of `Γ` with integrals of the same size, so they differ
-//! by the rounding of those sums and of the kernels' own arithmetic, a
-//! few `ε` of the gradient's scale with `√N` growth (`N` about `10⁵` in
-//! cc-pVDZ and `10⁶` in cc-pVTZ): the bar is 1e-11 of the largest
-//! component, three orders above that and far below any wrong slot,
-//! sign or centre, each of which moves a component by its own size.
+//! same `N = n_ao² n_aux` products `Γ_mnP X_k,mnP` per component, and the
+//! aux centre's term on this side is the bra's and the ket's with the sign
+//! turned, so they differ by the rounding of those sums and by the
+//! kernels' own error in each integral, which translational invariance
+//! exposes: a few `ε` of the largest product `p`, with `√N` growth. The
+//! bar is `16 ε √N p`, one formula for every case, printed with the
+//! difference in units of `ε √N p`: water 0.33 (cc-pVDZ) and 1.62
+//! (cc-pVTZ), where `16 ε √N p` is 2.1e-11, tighter than the 1e-11 of
+//! max |g| (6.6e-10) it replaces; ZnH2 9.72, Zn's tight primitives
+//! cancelling inside each `(gg|8)`-reach integral (and inside the f
+//! classes this PR leaves unchanged), passing with a factor of 1.6. Any
+//! wrong slot, sign or centre moves a component by a product's own size,
+//! `10¹¹` units over.
 
 #![allow(
     clippy::disallowed_macros,
@@ -33,14 +42,15 @@ use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger, Plain};
 use fb_core_gpu::device::{DeviceSlice, Stream};
 use fb_integrals::df_eri::for_each_pair;
 use fb_integrals_sys::{
-    FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_DERIVATIVE_CELL_FIELDS,
-    FB_THREE_CENTER_GRADIENT_CELL_FIELDS, RECORD_F64_FIELDS, RECORD_I32_FIELDS, ao_offset_at,
-    bra_at, centre_at, check_library, ket_at, mmd_records, rank_at, rec_begin_at, shells_len,
-    tables_len, three_center_derivative_class, three_center_gradient_class,
+    FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM,
+    FB_THREE_CENTER_DERIVATIVE_CELL_FIELDS, FB_THREE_CENTER_GRADIENT_CELL_FIELDS,
+    RECORD_F64_FIELDS, RECORD_I32_FIELDS, ao_offset_at, bra_at, centre_at, check_library, ket_at,
+    mmd_records, rank_at, rec_begin_at, shells_len, tables_len, three_center_derivative_class,
+    three_center_gradient_class,
 };
 
-/// The bar, relative to the largest gradient component.
-const BAR: f64 = 1e-11;
+/// The bar, in `ε √N` of the largest product (module docs).
+const FACTOR: f64 = 16.0;
 /// The seed of `Γ`.
 const SEED: u64 = 0x2152;
 
@@ -51,7 +61,25 @@ const GRADIENT_CELL_FIELDS: usize = FB_THREE_CENTER_GRADIENT_CELL_FIELDS as usiz
 /// A water with no symmetry, bohr: `fb-integrals-host`'s gradients' own.
 fn water() -> Molecule {
     let m = fb_io::xyz::parse_xyz("3\n\nO 0 0 0\nH 0 0 1\nH 0 1 0\n", 0, 1).expect("an XYZ");
-    let at = [[0.0, 0.0, 0.0], [1.43, 0.21, -1.07], [-1.38, 0.35, -1.12]];
+    moved(
+        &m,
+        &[[0.0, 0.0, 0.0], [1.43, 0.21, -1.07], [-1.38, 0.35, -1.12]],
+    )
+}
+
+/// A zinc dihydride with no symmetry, bohr: the water's frame stretched to
+/// Zn–H bonds of about 2.9 bohr. Zn's cc-pVTZ shells reach g and its
+/// cc-pVTZ-acCD-6-6 shells l = 8, the derivative kernels' top classes.
+fn zinc_hydride() -> Molecule {
+    let m = fb_io::xyz::parse_xyz("3\n\nZn 0 0 0\nH 0 0 1\nH 0 1 0\n", 0, 1).expect("an XYZ");
+    moved(
+        &m,
+        &[[0.0, 0.0, 0.0], [2.29, 0.34, -1.71], [-2.21, 0.56, -1.79]],
+    )
+}
+
+/// `m` with its atoms at `at`, bohr.
+fn moved(m: &Molecule, at: &[[f64; 3]]) -> Molecule {
     let atoms = m
         .atoms()
         .iter()
@@ -157,8 +185,8 @@ struct Geometry {
 }
 
 impl Geometry {
-    fn new(budget: &Budget<'_>, stream: &Stream, names: (&str, &str)) -> Self {
-        let (basis, aux) = bases(&water(), names);
+    fn new(budget: &Budget<'_>, stream: &Stream, m: &Molecule, names: (&str, &str)) -> Self {
+        let (basis, aux) = bases(m, names);
         let shells = basis.shells();
         let n_shell = shells.len();
         let n_prim: usize = shells.iter().map(|s| s.nprimitives() as usize).sum();
@@ -309,7 +337,7 @@ impl Geometry {
             pairs,
         } in &self.classes
         {
-            for lp in 0..=6 {
+            for lp in 0..=FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM {
                 let shells: Vec<_> = self.aux_shells.iter().filter(|s| s.l == lp).collect();
                 if shells.is_empty() {
                     continue;
@@ -385,7 +413,7 @@ impl Geometry {
             pairs,
         } in &self.classes
         {
-            for lp in 0..=6 {
+            for lp in 0..=FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM {
                 let shells: Vec<_> = mine.iter().filter(|s| s.l == lp).collect();
                 if shells.is_empty() {
                     continue;
@@ -449,10 +477,12 @@ impl Geometry {
     }
 
     /// `Σ_mnP Γ_mnP d(mn|P)/dR`, `n_atom × 3`, assembled on the host from
-    /// each aux atom's block over the three centres.
-    fn assembled(&self, budget: &Budget<'_>, stream: &Stream, gamma: &[f64]) -> Vec<f64> {
+    /// each aux atom's block over the three centres, and the largest of
+    /// its products `|Γ_mnP X_k,mnP|`.
+    fn assembled(&self, budget: &Budget<'_>, stream: &Stream, gamma: &[f64]) -> (Vec<f64>, f64) {
         let (n_ao, n_aux) = (self.n_ao, self.n_aux);
         let mut g = vec![0.0; 3 * self.n_atom];
+        let mut largest = 0.0_f64;
         for b in 0..self.n_atom {
             let (x, aux0, n_blk) = self.block(budget, stream, b as i32);
             let at =
@@ -463,6 +493,7 @@ impl Geometry {
                         for p in 0..n_blk {
                             let w = gamma[(m * n_ao + n) * n_aux + aux0 + p];
                             let (mn, nm) = (at(k, m, n, p), at(k, n, m, p));
+                            largest = largest.max((w * mn).abs()).max((w * nm).abs());
                             g[3 * self.ao_atom[m] + k] -= w * mn;
                             g[3 * self.ao_atom[n] + k] -= w * nm;
                             g[3 * b + k] += w * (mn + nm);
@@ -471,7 +502,7 @@ impl Geometry {
                 }
             }
         }
-        g
+        (g, largest)
     }
 }
 
@@ -492,47 +523,56 @@ fn gamma(len: usize) -> Vec<f64> {
 }
 
 /// The blocks assembled over the three centres against the contracted
-/// gradient, for the sets `names` on the skew water.
-fn check(names: (&str, &str)) {
+/// gradient, for the sets `names` on `m`.
+fn check(m: &Molecule, names: (&str, &str)) {
     check_library().expect("the library is the bindings'");
     let ledger = ledger();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
-    let here = Geometry::new(&budget, &stream, names);
+    let here = Geometry::new(&budget, &stream, m, names);
     let gamma = gamma(here.n_ao * here.n_ao * here.n_aux);
     let want = here.gradient(&budget, &stream, &gamma);
-    let got = here.assembled(&budget, &stream, &gamma);
+    let (got, product) = here.assembled(&budget, &stream, &gamma);
 
     let largest = want.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
     let worst = got
         .iter()
         .zip(&want)
         .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+    let terms = (here.n_ao * here.n_ao * here.n_aux) as f64;
+    let unit = f64::EPSILON * terms.sqrt() * product;
     println!(
-        "{} / {}: seed {SEED:#x}, max |g| = {largest:.3e}, max |assembled - contracted| / max |g| \
-         = {:.2e}",
+        "{} / {}: seed {SEED:#x}, max |g| = {largest:.3e}, max |assembled - contracted| = \
+         {worst:.2e}, largest product {product:.3e}, ε √N of it {unit:.2e}, the difference in \
+         it {:.2}",
         names.0,
         names.1,
-        worst / largest
+        worst / unit
     );
     assert!(largest > 1e-2, "the gradient is not empty: {want:?}");
     assert!(
         got.iter().all(|v| v.is_finite()),
         "every slot of every block is written: {got:?}"
     );
-    assert!(worst <= BAR * largest, "{got:?} against {want:?}");
+    assert!(worst <= FACTOR * unit, "{got:?} against {want:?}");
 }
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn assembled_blocks_match_the_contracted_gradient_in_cc_pvdz() {
-    check(("cc-pvdz", "cc-pvdz-jkfit"));
+    check(&water(), ("cc-pvdz", "cc-pvdz-jkfit"));
 }
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn assembled_blocks_match_the_contracted_gradient_in_cc_pvtz() {
-    check(("cc-pvtz", "cc-pvtz-jkfit"));
+    check(&water(), ("cc-pvtz", "cc-pvtz-jkfit"));
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn assembled_blocks_match_the_contracted_gradient_at_g_and_l_8() {
+    check(&zinc_hydride(), ("cc-pvtz", "cc-pvtz-accd-6-6"));
 }
 
 /// A cell whose aux shell lies past the block is refused before anything
@@ -544,7 +584,7 @@ fn an_aux_shell_past_the_block_is_refused_before_anything_is_enqueued() {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
-    let here = Geometry::new(&budget, &stream, ("cc-pvdz", "cc-pvdz-jkfit"));
+    let here = Geometry::new(&budget, &stream, &water(), ("cc-pvdz", "cc-pvdz-jkfit"));
     let Class {
         l: (la, lb),
         n_rec,

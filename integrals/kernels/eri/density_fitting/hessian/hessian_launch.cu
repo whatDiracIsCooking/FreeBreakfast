@@ -38,7 +38,7 @@
 
 // The emitter reads no limit of its own: the table it wrote is held to the
 // derivative limits here (gradient/gradient.h), so the second derivative
-// covers every class the gradient does. The energy's reach further.
+// covers every class the gradient does, and the energy's.
 static_assert(std::extent_v<decltype(ssd2eri3_kernels), 0> ==
                       FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM + 1 &&
                   std::extent_v<decltype(ssd2eri3_kernels), 1> ==

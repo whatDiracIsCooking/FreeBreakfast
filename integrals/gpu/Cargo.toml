@@ -34,3 +34,5 @@ log.workspace = true
 [dev-dependencies]
 # Water's dimensions, for the layouts' tests and the doctest.
 fb-io.workspace = true
+# The kernel tests' committed finite-difference references (tests/common/fd.rs).
+serde_json.workspace = true
