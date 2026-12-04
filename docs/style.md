@@ -178,7 +178,7 @@ something that is not there, add it there rather than writing a second copy.
 whose extent is a `constexpr` or a template parameter, never
 `extern __shared__` with the size passed at launch. When the size depends on the
 problem, bound it and size for the bound, as `diis_solve` in
-`diis/kernels/solve/diis_solve.cu` does for the largest DIIS history.
+`recipes/kernels/diis/diis_solve.cu` does for the largest DIIS history.
 
 The size is then something the compiler knows. The resource report and the
 occupancy calculation include it, an oversized array fails the build instead of

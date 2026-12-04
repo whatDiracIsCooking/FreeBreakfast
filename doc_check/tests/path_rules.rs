@@ -127,7 +127,7 @@ fn check_rules(
                     ));
                 }
                 // The crate beside the kernels that links them: `sys/`, or
-                // `gpu/` for a module with no `-sys` crate (`fb-diis`,
+                // `gpu/` for a module with no `-sys` crate (`fb-recipes`,
                 // `fb-core-gpu`).
                 let module = dir.trim_end_matches("kernels/");
                 let sys = [format!("{module}sys/"), format!("{module}gpu/")]

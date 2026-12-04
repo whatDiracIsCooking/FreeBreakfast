@@ -8,7 +8,7 @@
 A kernel library's one C header is <module>/kernels/fb_<module>.h, and
 its bindings are <module>/sys/src/bindings.rs, committed, or
 <module>/gpu/src/bindings.rs for a module with no sys/, whose one crate
-holds its bindings and its safe layer together (fb-diis, fb-recipes, and
+holds its bindings and its safe layer together (fb-recipes, and
 fb-core-gpu over the runtime's own core/kernels/)
 (docs/gpu_layer.md, "Build"). The tier-3 test in device_check runs
 this with --check, so a header changed without its bindings fails there.

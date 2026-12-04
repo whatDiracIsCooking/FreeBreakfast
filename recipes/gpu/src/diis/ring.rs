@@ -26,7 +26,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut, wwr_blas_operation,
 };
 
-use crate::{FB_DIIS_SOLVE_MAX_DIM, diis_solve, ediis_solve};
+use super::{FB_DIIS_SOLVE_MAX_DIM, diis_solve, ediis_solve};
 
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
@@ -184,7 +184,7 @@ impl DiisRing<'_> {
     )]
     pub fn extrapolate<D: DeviceSlice<f64>>(
         &mut self,
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         n: usize,
         t: DiisTurn,
         (f, error): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
@@ -286,7 +286,7 @@ impl EnergyRing<'_> {
     /// closed shell, and from `spin_focks` for an open one.
     fn file<D: DeviceSlice<f64>>(
         &mut self,
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         n: usize,
         t: DiisTurn,
         iterates: &impl DeviceSlice<f64>,
@@ -310,7 +310,7 @@ impl EnergyRing<'_> {
             Spins::Open(ds, fs) => {
                 let Some(focks) = self.spin_focks.as_mut() else {
                     return Err(Error::unsupported(
-                        "fb_diis: an open shell's EDIIS pair at a ring with no spin Fock \
+                        "fb_recipes::diis: an open shell's EDIIS pair at a ring with no spin Fock \
                          matrices",
                     ));
                 };
@@ -332,7 +332,7 @@ impl EnergyRing<'_> {
 /// F and D is symmetric, so each trace is a dot of two `w` vectors, summed
 /// over the spins a column stacks.
 fn traces(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     w: usize,
     t: DiisTurn,
     focks: &impl DeviceSlice<f64>,

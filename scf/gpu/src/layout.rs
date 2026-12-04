@@ -74,7 +74,7 @@ pub(crate) struct HostEnds {
 }
 
 /// The tenants of the DIIS ring's energy half
-/// ([`EnergyRing`](fb_diis::EnergyRing)).
+/// ([`EnergyRing`](fb_recipes::diis::EnergyRing)).
 pub(crate) struct EnergySpans {
     pub(crate) densities: Span<f64>,
     /// An open shell's spin Fock matrices.

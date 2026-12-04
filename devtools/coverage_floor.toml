@@ -36,7 +36,6 @@ fb-basis = { floor = 97.2 }
 fb-core = { floor = 97.8 }
 fb-core-gpu = { floor = 95.5, reason = "the patched contracts (#2539) counts the bodies of functions with a contract, which upstream's expansion hid from llvm-cov; measured at 3ad1714d with the patch on the RTX 3080, against 2660/2774 with upstream's at the same commit: 3337/3494" }
 fb-device-check = { exempt = "its library target is empty (its checks are its tests): no line to count" }
-fb-diis = { floor = 95.9 }
 fb-doc-check = { floor = 97.6, reason = "the patched contracts (#2539) counts the bodies of functions with a contract, which upstream's expansion hid from llvm-cov; measured at 3ad1714d with the patch on the RTX 3080, against 991/1014 with upstream's at the same commit: 996/1020" }
 fb-integrals = { floor = 96.8, reason = "the patched contracts (#2539) counts the bodies of functions with a contract, which upstream's expansion hid from llvm-cov; measured at 3ad1714d with the patch on the RTX 3080, against 5533/5662 with upstream's at the same commit: 7027/7258" }
 fb-integrals-host = { floor = 99.4 }

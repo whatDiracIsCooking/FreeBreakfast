@@ -12,7 +12,7 @@ use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Layout, Ledger};
 use fb_core_gpu::device::fault::inject;
 use fb_core_gpu::device::{GpuResources, Stream};
-use fb_diis::{Diis, DiisRing, EnergyRing, Spins};
+use fb_recipes::diis::{Diis, DiisRing, EnergyRing, Spins};
 use wwr_sys::wwr_blas_status;
 
 /// The AOs: each matrix `N²` doubles.
@@ -64,7 +64,7 @@ fn trace(f: &[f64], d: &[f64]) -> f64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn an_open_shells_traces_sum_both_spins() {
-    fb_diis::check_library().unwrap();
+    fb_recipes::check_library().unwrap();
     let n2 = N * N;
     let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
     let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
@@ -89,7 +89,7 @@ fn an_open_shells_traces_sum_both_spins() {
     budget.scratch(0, Kind::Device, layout.bytes());
 
     let gpu = GpuResources::new(0, 0);
-    let mut held = gpu.lock().unwrap();
+    let held = gpu.lock().unwrap();
     let stream = held.stream();
     // Per turn t: F (the pair's), its residual, Dα, Dβ, Fα, Fβ, E.
     let host: Vec<[Vec<f64>; 6]> = (0..TURNS)
@@ -131,15 +131,8 @@ fn an_open_shells_traces_sum_both_spins() {
     for (t, [f, e, da, db, fa, fb]) in inputs.iter().enumerate() {
         let turn = cursor.advance();
         let spins = Spins::Open([da, db], [fa, fb]);
-        ring.extrapolate(
-            &mut held,
-            N,
-            turn,
-            (f, e),
-            (spins, &energies[t]),
-            &mut f_star,
-        )
-        .unwrap();
+        ring.extrapolate(&held, N, turn, (f, e), (spins, &energies[t]), &mut f_star)
+            .unwrap();
     }
     let stream = held.stream();
     let energy = ring.energy.as_ref().unwrap();
@@ -162,14 +155,7 @@ fn an_open_shells_traces_sum_both_spins() {
     let [f, e, da, db, fa, fb] = &inputs[1];
     let turn = cursor.advance();
     let spins = Spins::Open([da, db], [fa, fb]);
-    let failed = ring.extrapolate(
-        &mut held,
-        N,
-        turn,
-        (f, e),
-        (spins, &energies[1]),
-        &mut f_star,
-    );
+    let failed = ring.extrapolate(&held, N, turn, (f, e), (spins, &energies[1]), &mut f_star);
     let error = failed.expect_err("the injected trace succeeded");
     assert_eq!(error.message, "gemm: WWR_BLAS_STATUS_EXECUTION_FAILED");
 
@@ -177,14 +163,7 @@ fn an_open_shells_traces_sum_both_spins() {
     let [f, e, da, db, fa, fb] = &inputs[0];
     let turn = cursor.advance();
     let spins = Spins::Open([da, db], [fa, fb]);
-    let refused = ring.extrapolate(
-        &mut held,
-        N,
-        turn,
-        (f, e),
-        (spins, &energies[0]),
-        &mut f_star,
-    );
+    let refused = ring.extrapolate(&held, N, turn, (f, e), (spins, &energies[0]), &mut f_star);
     let error = refused.expect_err("an open shell at a closed shell's half");
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
 }

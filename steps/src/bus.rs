@@ -2108,7 +2108,6 @@ impl MainBus {
         if real {
             fb_core_gpu::check_library().map_err(Error::gpu)?;
             fb_recipes::check_library().map_err(Error::gpu)?;
-            fb_diis::check_library().map_err(Error::gpu)?;
             if config.eri.is_some() {
                 fb_integrals_sys::check_library().map_err(Error::gpu)?;
             }

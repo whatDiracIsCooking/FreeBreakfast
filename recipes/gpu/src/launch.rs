@@ -14,6 +14,8 @@ use fb_core_gpu::device::{
     wwr_blas_side_mode, wwr_half,
 };
 
+pub mod diis;
+
 use crate::{
     FB_CHOLESKY_TILE, FB_JACOBI_MAX_ORDER, FB_TRSM_TILE, fb_axpy_f32_f64, fb_cholesky_diagonal,
     fb_inverse_sqrt, fb_jacobi, fb_mirror_triangle, fb_trsm_diagonal_f64,

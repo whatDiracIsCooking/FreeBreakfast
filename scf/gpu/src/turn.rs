@@ -6,7 +6,7 @@ use fb_core::error_handling::Status;
 use fb_core_gpu::budget::DeviceBuf;
 use fb_core_gpu::device::{GpuResources, part, part_mut};
 use fb_core_gpu::scope;
-use fb_diis::{DiisTurn, Spins};
+use fb_recipes::diis::{DiisTurn, Spins};
 
 use crate::driver::Tenants;
 use crate::open::{

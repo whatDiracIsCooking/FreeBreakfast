@@ -3,7 +3,7 @@
 //! cc-pVDZ / cc-pVDZ-JKFIT, `M` fixed densities `D_i = 2 C_i C_iᵀ` (each
 //! `C_i` `n_ao × 5` of fixed pseudo-random entries, scaled to one
 //! two-electron energy) and a fixed symmetric H, `F_i = H + J_i − K_i/2`
-//! by one J/K pass and `E_i = ½ tr D_i (H + F_i)`; [`fb_diis::ediis_solve`]
+//! by one J/K pass and `E_i = ½ tr D_i (H + F_i)`; [`fb_recipes::diis::ediis_solve`]
 //! minimises `E(c) = Σ cᵢEᵢ − ¼ Σ cᵢcⱼ tr[(Fᵢ−Fⱼ)(Dᵢ−Dⱼ)]` over the
 //! simplex at a residual above `ediis_above`, so its blend is EDIIS's
 //! alone, bitwise. Then `D̃ = Σ cᵢDᵢ` at the solve's c and at a fixed
@@ -39,8 +39,8 @@ use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-use fb_diis::{Diis, DiisRing, EnergyRing, Spins};
 use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum};
+use fb_recipes::diis::{Diis, DiisRing, EnergyRing, Spins};
 
 /// The densities of the history.
 const M: usize = 4;
@@ -370,7 +370,7 @@ impl Step<Run> for Probe {
         h_m2 = up(held, &mut out.traces, &t, h_m2)?;
         h_m2 = up(held, &mut out.gram, &gram, h_m2)?;
         h_m2 = up(held, &mut out.coeff, &[0.25; M], h_m2)?;
-        fb_diis::ediis_solve(
+        fb_recipes::diis::ediis_solve(
             held.gpu(0),
             M,
             M,
@@ -487,7 +487,7 @@ fn bus() -> Arc<Run> {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_ediis_model_is_the_built_densitys_energy() {
-    fb_diis::check_library().unwrap();
+    fb_recipes::check_library().unwrap();
     let mut dag = Dag::new();
     dag.add(EriS).add(Probe);
     let plan = dag.build(bus()).unwrap();
@@ -848,8 +848,8 @@ impl Step<Run> for OpenProbe {
 /// 4 columns of a fixed pseudo-random `C_i`, each pair scaled to one
 /// two-electron energy) and a fixed symmetric H, `Fσ_i = H + J(Dα_i +
 /// Dβ_i) − K(Dσ_i)` by one J/K pass a pair and `E_i = ½ tr(D_i H + Dα_i
-/// Fα_i + Dβ_i Fβ_i)`, are filed through [`fb_diis::DiisRing::extrapolate`]
-/// as the SCF files an open shell's ([`fb_diis::Spins::Open`]), at
+/// Fα_i + Dβ_i Fβ_i)`, are filed through [`fb_recipes::diis::DiisRing::extrapolate`]
+/// as the SCF files an open shell's ([`fb_recipes::diis::Spins::Open`]), at
 /// residuals above `ediis_above`, so its blend is EDIIS's alone, bitwise.
 /// Its solve minimises `E(c) = Σ cᵢEᵢ − ¼ Σ cᵢcⱼ tr[(Fαᵢ−Fαⱼ)(Dαᵢ−Dαⱼ) +
 /// (Fβᵢ−Fβⱼ)(Dβᵢ−Dβⱼ)]` over the device's spin-summed traces. Then the
@@ -871,7 +871,7 @@ impl Step<Run> for OpenProbe {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_open_shell_ediis_model_is_the_built_pairs_energy() {
-    fb_diis::check_library().unwrap();
+    fb_recipes::check_library().unwrap();
     let mut dag = Dag::new();
     dag.add(EriS).add(OpenProbe);
     let plan = dag.build(bus()).unwrap();

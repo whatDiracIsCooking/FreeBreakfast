@@ -87,7 +87,6 @@ const REASONS: &[(&str, Reason)] = &[
     ("fb-recipes", Reason::Links),
     ("fb-integrals-sys", Reason::Links),
     ("fb-localization-sys", Reason::Links),
-    ("fb-diis", Reason::Links),
     (
         "fb-stamps",
         Reason::Dependents(

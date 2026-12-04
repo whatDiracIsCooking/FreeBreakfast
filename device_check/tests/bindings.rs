@@ -65,7 +65,7 @@ fn the_shared_vocabulary_is_bound_once() {
     assert!(names.contains(&"FB_LAUNCH_SUCCESS"), "{names:?}");
     let mut libraries = 0;
     // A module's bindings are in its `-sys` crate, or in its one crate
-    // `gpu/` where it has none (`fb-diis`, `fb-core-gpu`).
+    // `gpu/` where it has none (`fb-recipes`, `fb-core-gpu`).
     let dirs = std::fs::read_dir(&repo).unwrap().map(|e| e.unwrap().path());
     for file in dirs.flat_map(|d| ["sys", "gpu"].map(|c| d.join(c).join("src/bindings.rs"))) {
         let Ok(text) = std::fs::read_to_string(&file) else {

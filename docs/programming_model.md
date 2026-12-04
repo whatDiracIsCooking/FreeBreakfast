@@ -252,7 +252,7 @@ stays in its module's crate.
   DIIS ring gains an
   energy half on gpu0, beside each `(F, e)` pair the density F was built
   from and its electronic energy, and the `tr(FᵢDⱼ)` matrix, one row and
-  column a turn; `fb_diis::ediis_solve`, one block after the bordered
+  column a turn; `fb_recipes::diis::ediis_solve`, one block after the bordered
   CDIIS solve, minimises the closed shell's model energy
   `E(c) = Σ cᵢEᵢ − ¼ Σ cᵢcⱼ tr[(Fᵢ−Fⱼ)(Dᵢ−Dⱼ)]` (`D = 2CCᵀ`,
   `E = ½ tr D(H+F)`; exact for RHF at `D̃ = Σ cᵢDᵢ`) over the simplex
@@ -1165,7 +1165,7 @@ graph is the selection graph"), and the rest of the merged crate still
 forbids it. The list is in two tiers:
 
 - **Core:** `fb-core::log`, `fb-core-gpu::device`, `fb-core-gpu::budget`, `fb-core-gpu::bindings`.
-- **Bindings:** `fb-diis`, `fb-integrals-sys`, `fb-localization-sys`, `fb-recipes::bindings`, `fb-recipes::launch`.
+- **Bindings:** `fb-integrals-sys`, `fb-localization-sys`, `fb-recipes::bindings`, `fb-recipes::launch`.
 
 The core modules hold the wrappers: `fb_core_gpu::device` over the `wwr-sys`
 runtime, BLAS, dense-solver and collectives bindings, with the `unsafe impl Send` of the
@@ -1183,7 +1183,10 @@ launches safely beside the bindings, over `fb_core_gpu::device`'s stream and
 slices, each call uploading the indices its kernel trusts itself; the
 recipes' are `fb-recipes`' `launch` module, functions over the guard
 beside its generated `bindings`, the crate's two modules that hold
-`unsafe` ([`gpu_layer.md`](gpu_layer.md), "The runtime"). There
+`unsafe` ([`gpu_layer.md`](gpu_layer.md), "The runtime"); the DIIS
+solves' launches are a submodule of it, `launch::diis`, and the cursor
+and ring over them, `fb_recipes::diis`, forbid `unsafe` as every other
+top-level module does. There
 was a third tier, the method crates, whose `unsafe` was a direct call into
 their kernels' launchers, the BLAS or the solver; each such call has moved
 into a safe wrapper in the core and binding crates, and a method crate that

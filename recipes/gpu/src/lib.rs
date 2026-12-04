@@ -23,6 +23,9 @@
 //! `fb_recipes::trsm(gpu, …)`, and a new one lands in `launch`, the one
 //! module beside the bindings that holds `unsafe`
 //! (`docs/programming_model.md`, "Capabilities are enforced by lints").
+//! An algorithm over the launches is a module of its own that forbids
+//! `unsafe`, its launches in a submodule of `launch`: [`diis`], the DIIS
+//! cursor and ring, over `launch::diis`'s two solves.
 //!
 //! | C++ (`cpp-final:src/recipes`) | Here |
 //! |---|---|
@@ -30,7 +33,7 @@
 //! | `mirror_triangle(stream, from_lower, n, a, lda)` (`cpp-final:src/recipes/symmetrize`), `lda` an `int64_t` | [`fb_mirror_triangle`], `lda` the module's `int32_t`, the module's argument checks moved in as refusals; the safe call is [`mirror_triangle`] |
 //! | `symmetrize(stream, n, a, lda)`, the average `(A + Aᵀ)/2` | nothing: no Rust caller wanted it, and its launcher and kernel are not carried |
 //! | `cholesky_diagonal_block(stream, jb, first, a, lda, info)` (the C++ `cpp-final:src/recipes`), `lda` an `int64_t`, `kCholeskyBlock` | [`fb_cholesky_diagonal`]`(stream, jb, first, a, lda, l11, info)`, `lda` the module's `int32_t`, the factored tile also written packed into `l11` for the panel's trsm, null pointers refused too; [`FB_CHOLESKY_TILE`]; the blocked driver over it is [`cholesky`], its tile's order [`CHOLESKY_TILE`] |
-//! | `diis_solve(stream, m, ld, newest, gram, coeff, singular_out)` (`cpp-final:src/recipes/diis`) | not here: `fb-diis`'s own library, `libfb_diis_kernels.so` |
+//! | `diis_solve(stream, m, ld, newest, gram, coeff, singular_out)` (`cpp-final:src/recipes/diis`) | [`fb_diis_solve`] and, new here, [`fb_ediis_solve`]; the safe calls, the cursor and the ring are the module [`diis`], which has its own table |
 //! | `trsm_diagonal_block(stream, jb, ncols, s, a, lda, a_trans, upper, unit, b, ldb, b_trans)` (`cpp-final:src/recipes/trsm`), overloaded on `float` and `double`, `lda` and `ldb` `int64_t`s, `kTrsmBlock` | [`fb_trsm_diagonal_f64`], `double` alone, the one element type a caller solves in, `lda` and `ldb` the module's `int32_t`, a leading dimension under its column and null pointers refused too; [`FB_TRSM_TILE`]; the blocked driver over it is [`trsm`] |
 //! | nothing: the C++ tree has no precision cast (its `complex_cast` splits and joins complex planes) | [`fb_cast_f64_f32`], [`fb_cast_f32_f64`], [`fb_cast_f64_f16`] and [`fb_cast_f16_f64`], one kernel template's four instantiations, a half `wwr-sys`'s [`wwr_half`]; the safe call is [`cast`], over the pairs of [`Cast`] |
 //! | nothing: the C++ tree diagonalizes a small matrix on the host or with the vendor's solver | [`fb_jacobi`], the eigenpairs of a symmetric matrix of order at most [`FB_JACOBI_MAX_ORDER`] by cyclic Jacobi in one block of one warp, the matrix in shared memory; the safe call is [`jacobi`], with [`JACOBI_MAX_ORDER`] |
@@ -45,6 +48,7 @@
 #[rustfmt::skip]
 mod bindings;
 pub mod davidson;
+pub mod diis;
 mod launch;
 
 pub use bindings::*;

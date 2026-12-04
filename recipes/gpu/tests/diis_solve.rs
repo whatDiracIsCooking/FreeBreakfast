@@ -8,7 +8,7 @@
 
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger, Plain};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream};
-use fb_diis::diis_solve;
+use fb_recipes::diis::diis_solve;
 
 /// A real ledger on device 0, for the buffers.
 fn ledger() -> Ledger {
@@ -39,17 +39,17 @@ fn read<T: Plain>(budget: &Budget<'_>, stream: &Stream, d: &DeviceBuf<T>) -> Vec
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn diis_solve_weighs_residuals_by_their_inverse_norms() {
-    fb_diis::check_library().unwrap();
+    fb_recipes::check_library().unwrap();
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
-    let mut held = gpu.lock().unwrap();
+    let held = gpu.lock().unwrap();
     let stream = held.stream();
     // The Gram at leading dimension 3, of which two columns are read.
     let gram = device(&budget, stream, &[1.0, 0.0, 0.0, 0.0, 4.0, 0.0]);
     let mut coeff = device(&budget, stream, &[f64::NAN; 2]);
     let mut flag = device(&budget, stream, &[-1i32]);
-    diis_solve(&mut held, 2, 3, 1, &gram, &mut coeff, &mut flag).unwrap();
+    diis_solve(&held, 2, 3, 1, &gram, &mut coeff, &mut flag).unwrap();
     let stream = held.stream();
     let (c, singular) = (read(&budget, stream, &coeff), read(&budget, stream, &flag));
     assert_eq!(singular, [0]);
@@ -59,7 +59,7 @@ fn diis_solve_weighs_residuals_by_their_inverse_norms() {
     );
 
     let zero = device(&budget, stream, &[0.0; 6]);
-    diis_solve(&mut held, 2, 3, 1, &zero, &mut coeff, &mut flag).unwrap();
+    diis_solve(&held, 2, 3, 1, &zero, &mut coeff, &mut flag).unwrap();
     let stream = held.stream();
     let (c, singular) = (read(&budget, stream, &coeff), read(&budget, stream, &flag));
     assert_eq!((c, singular), (vec![0.0, 1.0], vec![1]));
@@ -120,7 +120,7 @@ fn solve(e: &[f64], t: &[f64], eps: f64, cdiis: &[f64]) -> (Vec<f64>, Vec<f64>, 
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
-    let mut held = gpu.lock().unwrap();
+    let held = gpu.lock().unwrap();
     let stream = held.stream();
     let mut gram = vec![0.0; m * m];
     gram[(m - 1) * m + m - 1] = eps * eps;
@@ -132,8 +132,8 @@ fn solve(e: &[f64], t: &[f64], eps: f64, cdiis: &[f64]) -> (Vec<f64>, Vec<f64>, 
     let mut coeff = device(&budget, stream, cdiis);
     let mut ediis = device(&budget, stream, &vec![f64::NAN; m]);
     let mut value = device(&budget, stream, &[f64::NAN]);
-    fb_diis::ediis_solve(
-        &mut held,
+    fb_recipes::diis::ediis_solve(
+        &held,
         m,
         m,
         m - 1,
@@ -164,7 +164,7 @@ fn solve(e: &[f64], t: &[f64], eps: f64, cdiis: &[f64]) -> (Vec<f64>, Vec<f64>, 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ediis_solve_finds_the_least_model_energy_on_the_simplex() {
-    fb_diis::check_library().unwrap();
+    fb_recipes::check_library().unwrap();
     for seed in 0..3 {
         let (e, t) = history(4, seed);
         let (c, _, value) = solve(&e, &t, 1.0, &[0.25; 4]);
@@ -199,7 +199,7 @@ fn ediis_solve_finds_the_least_model_energy_on_the_simplex() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ediis_solve_blends_by_the_residuals_norm() {
-    fb_diis::check_library().unwrap();
+    fb_recipes::check_library().unwrap();
     let (e, t) = history(4, 1);
     let cdiis = [0.7, -0.4, 0.2, 0.5];
     let (ce, above, _) = solve(&e, &t, 0.5, &cdiis);
@@ -219,14 +219,14 @@ fn ediis_solve_blends_by_the_residuals_norm() {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
-    let mut held = gpu.lock().unwrap();
+    let held = gpu.lock().unwrap();
     let stream = held.stream();
     let big = device(&budget, stream, &[0.0; 17 * 17]);
     let mut out = device(&budget, stream, &[0.0; 17]);
     let mut out2 = device(&budget, stream, &[0.0; 17]);
     let mut one = device(&budget, stream, &[0.0]);
-    let refused = fb_diis::ediis_solve(
-        &mut held,
+    let refused = fb_recipes::diis::ediis_solve(
+        &held,
         17,
         17,
         0,
@@ -247,15 +247,15 @@ fn ediis_solve_blends_by_the_residuals_norm() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn diis_solve_refuses_an_empty_subspace() {
-    fb_diis::check_library().unwrap();
+    fb_recipes::check_library().unwrap();
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
-    let mut held = gpu.lock().unwrap();
+    let held = gpu.lock().unwrap();
     let stream = held.stream();
     let mut coeff = device(&budget, stream, &[0.0]);
     let mut flag = device(&budget, stream, &[-1i32]);
     let none = budget.device::<f64>(0, 0);
-    let refused = diis_solve(&mut held, 0, 1, 0, &none, &mut coeff, &mut flag);
+    let refused = diis_solve(&held, 0, 1, 0, &none, &mut coeff, &mut flag);
     assert!(refused.is_err(), "an empty subspace was solved");
 }

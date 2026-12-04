@@ -293,8 +293,8 @@ def test_without_cargo_llvm_cov_it_cannot_run(
 
 
 def test_the_subcommand_parses() -> None:
-    args = gates.parse(["coverage", "--crate", "fb-steps", "--crate", "fb-diis"])
-    assert args.gate == "coverage" and args.crate == ["fb-steps", "fb-diis"]
+    args = gates.parse(["coverage", "--crate", "fb-steps", "--crate", "fb-recipes"])
+    assert args.gate == "coverage" and args.crate == ["fb-steps", "fb-recipes"]
     assert args.preset is None
 
 
