@@ -33,7 +33,8 @@ required-features = ["planted-asan"]
 
 [dependencies]
 contracts.workspace = true
-# The guard, its stream, slices and BLAS, which the recipes take
+# The guard, its stream, slices and BLAS, which the recipes take, and the
+# Davidson's step scratch, guards and turn read
 # (docs/gpu_layer.md, "The runtime").
 fb-core-gpu.workspace = true
 # The status, and the value checks of the always-on contracts.

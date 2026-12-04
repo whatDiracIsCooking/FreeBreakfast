@@ -346,8 +346,8 @@ stays in its module's crate.
   the trust radius h the shift is searched inside the Davidson's
   subspace, as the paper does: the gradient scaled by α in the augmented
   Hessian, `[[0, α fᵀ], [α f, M]]`, projected onto the subspace from the
-  Davidson's G and its vectors' head row (crate-private hooks of the
-  Davidson, read in G's turn), and α bisected on the host until
+  Davidson's G and its vectors' head row (`fb_recipes::davidson`'s
+  `Eigensolver::projected`, read in G's turn), and α bisected on the host until
   `‖x‖ = h`; the step is the Ritz vector at that α, formed on gpu0 by
   host scalars, and the model's change is the subspace's, with no
   further product (on every hard case below, the same macro-iterations
@@ -594,7 +594,8 @@ stays in its module's crate.
   Coulomb term (a spin density has no Coulomb field), PySCF's
   `stability(external=True)` RHF → UHF product; `"both"` each in turn,
   the singlet's first, one Davidson after the other in the same scratch.
-  It finds each one's lowest `roots` eigenvalues by `fb_scf::Davidson`:
+  It finds each one's lowest `roots` eigenvalues by
+  `fb_recipes::davidson::Davidson`:
   M's product a block of `n_vir × n_occ` columns through one J/K pass
   over their left factors `2 C_v U` against C_o, at most the densities
   the ERI buffer holds a pass (the fitted manager's, every GPU over its

@@ -16,7 +16,7 @@
 //! each `2 ‖κ‖ ‖M‖`), `‖M‖` its largest eigenvalue. Each eigenvalue is
 //! held to `‖r‖² / gap + 4 ‖M‖ (κ + κ_PySCF)`. A lowest Ritz value θ under
 //! `−tolerance` stops the Davidson before its residual converges
-//! (`fb_scf::Davidson`'s early exit); θ still bounds the lowest eigenvalue
+//! (`fb_recipes::davidson::Davidson`'s early exit); θ still bounds the lowest eigenvalue
 //! λ from above (Cauchy interlacing) and is within `‖r‖² / (λ_2 − θ)` of
 //! it (Kato–Temple, `λ_2` the next eigenvalue), so an unstable check is
 //! held to `−4 ‖M‖ (κ + κ_PySCF) ≤ θ − λ ≤ ‖r‖² / (λ_2 − θ) + 4 ‖M‖ (κ +
@@ -34,7 +34,8 @@ use fb_core_gpu::device::{DeviceSlice, sync_meter, wwr_blas_operation};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-use fb_scf::{Accelerator, Davidson};
+use fb_recipes::davidson::Davidson;
+use fb_scf::Accelerator;
 use fb_steps::{Config, ScfStep, StabilityCheck, StabilityStep};
 
 use common::converged;
@@ -445,7 +446,7 @@ impl Step<Waits> for WaitsProbe {
 
 /// The Davidson's host waits are two an iteration, by construction: G's
 /// read joined with the new block's transform's upload, and the norms'
-/// and S's joined with the Ritz pairs' (`fb_scf::Davidson`'s module doc,
+/// and S's joined with the Ritz pairs' (`fb_recipes::davidson`'s module doc,
 /// `docs/gpu_layer.md`, "The runtime"); the 1.0 the start is cut from goes
 /// up once a run and is no wait. Two solves in one run, so the second
 /// has the 1.0 resident. Each takes several iterations, so the new

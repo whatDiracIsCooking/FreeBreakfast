@@ -17,7 +17,8 @@ use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::EriManager;
-use fb_scf::{DENOMINATOR_FLOOR, Davidson, OrbitalHessian, davidson_block, davidson_start};
+use fb_recipes::davidson::Davidson;
+use fb_scf::{DENOMINATOR_FLOOR, OrbitalHessian, davidson_block, davidson_start};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -41,7 +42,7 @@ use crate::write::write_json;
 /// (M_T U)_ai = (ε_a − ε_i) U_ai + [C_vᵀ (−½ K)(D_U) C_o]_ai
 /// ```
 ///
-/// by [`fb_scf::Davidson`], preconditioned by `(ε_a − ε_i)⁻¹` (a pair at or
+/// by [`fb_recipes::davidson::Davidson`], preconditioned by `(ε_a − ε_i)⁻¹` (a pair at or
 /// under [`fb_scf::DENOMINATOR_FLOOR`] unscaled), from
 /// [`fb_scf::davidson_start`]'s block (the smallest gaps' unit vectors and
 /// one all-pairs vector, which no symmetry block misses; its extra pairs

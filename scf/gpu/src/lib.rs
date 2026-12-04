@@ -220,6 +220,8 @@
 //! ([`Outcome::follow_unconverged`]). RHF only; its tenants, the
 //! Davidson's at one root and the product's at one left factor, and GDM's for the rotation and the descent, are in the
 //! [`layout()`] only with the option on.
+//!
+//! [`Davidson`]: fb_recipes::davidson::Davidson
 
 #![forbid(unsafe_code)]
 
@@ -238,7 +240,6 @@ macro_rules! solver_flag {
     }};
 }
 
-mod davidson;
 mod diis;
 mod driver;
 mod follow;
@@ -253,7 +254,6 @@ mod turn;
 use fb_core_gpu::device::{wwr_blas_operation, wwr_blas_side_mode};
 use serde::Deserialize;
 
-pub use davidson::{Davidson, Eigensolver};
 pub use diis::{DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
 pub use driver::{Loop, Outcome, Start};
 pub use follow::{Follow, MAX_FOLLOWS, davidson_block, davidson_start};

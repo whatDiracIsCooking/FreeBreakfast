@@ -18,9 +18,9 @@ use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{Density, JkSum};
+use fb_recipes::davidson::{Davidson, Eigensolver};
 
 use crate::GPU0;
-use crate::davidson::{Davidson, Eigensolver};
 use crate::orbital_hessian::{DENOMINATOR_FLOOR, OrbitalHessian};
 
 /// The most follows a run makes: a constant, not a key. Each is a

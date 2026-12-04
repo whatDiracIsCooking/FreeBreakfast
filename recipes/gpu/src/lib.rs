@@ -5,7 +5,9 @@
 //! the kernel launches [`inverse_sqrt`], [`mirror_triangle`], [`cast`] and
 //! [`axpy`], and the tree's blocked [`trsm`] and [`cholesky`] over its
 //! diagonal kernels and the guard's BLAS (`docs/gpu_layer.md`, "The
-//! runtime").
+//! runtime"). Beside them, [`davidson`]: the block Davidson on gpu0, the
+//! lowest eigenpairs of a symmetric operator known only as the caller's
+//! function, written from the safe wrappers alone.
 //!
 //! The bindings are generated from `recipes/kernels/fb_recipes.h` by
 //! `devtools/rust-bindings.py` and committed; `fb-device-check` regenerates
@@ -41,6 +43,7 @@
 
 #[rustfmt::skip]
 mod bindings;
+pub mod davidson;
 mod launch;
 
 pub use bindings::*;

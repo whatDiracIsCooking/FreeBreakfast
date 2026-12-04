@@ -10,7 +10,7 @@ mod common;
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Kind, Layout};
 use fb_core_gpu::flow::{Bus, Executor};
-use fb_scf::Davidson;
+use fb_recipes::davidson::Davidson;
 use fb_steps::{Config, EriManager, MainBus, plan};
 
 /// The ledger's alignment of a region.
