@@ -39,14 +39,14 @@ use fb_integrals_host::one_electron_derivative::{
 };
 use fb_integrals_host::v_potential_en::point_charges;
 
-use fb_scf::{DENOMINATOR_FLOOR, OrbitalHessian};
+use fb_scf::OrbitalHessian;
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::steps::cphf::Cphf;
 use crate::steps::eri::{EriStep, densities};
 use crate::steps::hessian::eri_limit;
-use crate::steps::pcg::Pcg;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
     Files, GPU0, LEFT, OP_N, OP_T, RIGHT, Report, aux_basis, lock_eri_and_every_gpu, table,
@@ -269,23 +269,18 @@ struct Tenants {
     /// M¹, `3 n_aux²`, and its host end.
     m1: Span<f64>,
     h_m1: Span<f64>,
-    /// The run's constants side by side ([`SMALL`]'s order): ε_o tiled
-    /// `w` times, `ε_a − ε_i` and its floored inverse at `a + n_vir i`, and
-    /// `E_ij = ε_i + ε_j`; and their host end.
+    /// The run's constants side by side ([`small`]'s order): ε_o tiled
+    /// `w` times and `E_ij = ε_i + ε_j`; and their host end.
     small: Span<f64>,
     h_small: Span<f64>,
     /// A batch's AO stacks S^x and h^x → F^(x), `w n_ao²` each.
     sx: Span<f64>,
     hx: Span<f64>,
-    /// A pass's sums, `n_ao²` each, one per density.
-    sums: Vec<Span<f64>>,
-    /// A batch's MO blocks, `n_ao n_occ w` each: S_po, F_po, G_po, the
-    /// half-transformed `X C_o`, and the left factors.
+    /// A batch's MO blocks, `n_ao n_occ w` each: S_po, F_po and G_po; the
+    /// half-transformed `X C_o` and the left factors are the CPHF's.
     s_mo: Span<f64>,
     f_mo: Span<f64>,
     g_mo: Span<f64>,
-    half: Span<f64>,
-    left: Span<f64>,
     /// A batch's B and U, `n_vir n_occ w` each.
     b: Span<f64>,
     u: Span<f64>,
@@ -300,15 +295,16 @@ struct Tenants {
     /// phases' MO blocks reuse, and one block of `n_ao n_occ w`.
     stage: [Span<f64>; 3],
     stage_mo: Span<f64>,
-    /// The solver's vectors.
-    pcg: Pcg,
+    /// The CPHF's system: its product's left factors, half-transformed
+    /// block and a pass's sums, `n_ao²` each, one per density, which the
+    /// other phases borrow; its diagonal; and the solver's vectors.
+    cphf: Cphf,
 }
 
 /// The lengths of the run's constants in [`Tenants`]' `small`, in order,
-/// at `n_occ`, `n_vir` and `w`: ε_o tiled, `ε_a − ε_i`, its floored
-/// inverse, E.
-fn small(o: usize, v: usize, w: usize) -> [usize; 4] {
-    [o * w, v * o, v * o, o * o]
+/// at `n_occ` and `w`: ε_o tiled, E.
+fn small(o: usize, w: usize) -> [usize; 2] {
+    [o * w, o * o]
 }
 
 impl Tenants {
@@ -323,20 +319,19 @@ impl Tenants {
         let (records, h_records) = EriManager::gradient_scratch(&dims.eri, dims.n_atom);
         let _: Span<u8> = device.span(records);
         let _: Span<u8> = pinned.span(h_records);
-        let constants: usize = small(o, v, w).iter().sum();
+        let constants: usize = small(o, w).iter().sum();
         let (m1, h_m1) = (device.span(3 * q * q), pinned.span(3 * q * q));
         let (small, h_small) = (device.span(constants), pinned.span(constants));
         let (sx, hx) = (device.span(w * n2), device.span(w * n2));
-        let sums = (0..w).map(|_| device.span(n2)).collect();
         let mut mo = || device.span(n * o * w);
-        let (s_mo, f_mo, g_mo, half, left) = (mo(), mo(), mo(), mo(), mo());
+        let (s_mo, f_mo, g_mo) = (mo(), mo(), mo());
         let (b, u) = (device.span(v * o * w), device.span(v * o * w));
         let oo = std::array::from_fn(|_| device.span(o * o * w));
         let products = std::array::from_fn(|_| device.span(x * x));
         let h_products = pinned.span(x * x);
         let stage = std::array::from_fn(|_| pinned.span(w * n2));
         let stage_mo = pinned.span(n * o * w);
-        let pcg = Pcg::new(&mut device, &mut pinned, v * o, w);
+        let cphf = Cphf::new(&mut device, &mut pinned, (n, o), w);
         Tenants {
             device,
             pinned,
@@ -346,12 +341,9 @@ impl Tenants {
             h_small,
             sx,
             hx,
-            sums,
             s_mo,
             f_mo,
             g_mo,
-            half,
-            left,
             b,
             u,
             oo,
@@ -359,7 +351,7 @@ impl Tenants {
             h_products,
             stage,
             stage_mo,
-            pcg,
+            cphf,
         }
     }
 }
@@ -497,16 +489,9 @@ impl Step<MainBus> for HessianResponseStep {
         let mut h_small = scratch.pinned(GPU0, t.h_small);
         let mut sx = scratch.device(GPU0, t.sx);
         let mut hx = scratch.device(GPU0, t.hx);
-        let mut sums: Vec<DeviceScratch<'_, f64>> = t
-            .sums
-            .into_iter()
-            .map(|s| scratch.device(GPU0, s))
-            .collect();
         let mut s_mo = scratch.device(GPU0, t.s_mo);
         let mut f_mo = scratch.device(GPU0, t.f_mo);
         let mut g_mo = scratch.device(GPU0, t.g_mo);
-        let mut half = scratch.device(GPU0, t.half);
-        let mut left = scratch.device(GPU0, t.left);
         let mut b_dev = scratch.device(GPU0, t.b);
         let mut u_dev = scratch.device(GPU0, t.u);
         let [oo_sa, oo_sc, oo_fc, oo_gc, oo_t, oo_wc] = t.oo.map(|s| scratch.device(GPU0, s));
@@ -518,29 +503,21 @@ impl Step<MainBus> for HessianResponseStep {
         let [s0, s1, s2] = t.stage.map(|s| scratch.pinned(GPU0, s));
         let mut stage = [Some(s0), Some(s1), Some(s2)];
         let mut stage_mo = Some(scratch.pinned(GPU0, t.stage_mo));
-        let mut solver = t.pcg.carve(scratch);
 
         let constants_scope = scope!("constants");
-        // The run's constants: M¹, ε_o tiled, ε_a − ε_i and its floored
-        // inverse, E; uploaded once from tenants nothing rewrites, so their
-        // `Pending`s are dropped (the bytes stay carved to the step-end
-        // sync).
+        // The run's constants: M¹, ε_o tiled and E, then the CPHF's
+        // diagonal (`Cphf::carve`); uploaded once from tenants nothing
+        // rewrites, so their `Pending`s are dropped (the bytes stay carved
+        // to the step-end sync).
         shared
             .host_pool()
             .install(|| metric_derivative_into(aux, &mut h_m1));
         {
-            let (tiled, rest) = h_small.split_at_mut(o * w);
-            let (gaps, rest) = rest.split_at_mut(vo);
-            let (inverse, weights) = rest.split_at_mut(vo);
+            let (tiled, weights) = h_small.split_at_mut(o * w);
             for (j, value) in tiled.iter_mut().enumerate() {
                 *value = eps[j % o];
             }
             for i in 0..o {
-                for a in 0..v {
-                    let d = eps[o + a] - eps[i];
-                    gaps[a + v * i] = d;
-                    inverse[a + v * i] = if d > DENOMINATOR_FLOOR { 1.0 / d } else { 1.0 };
-                }
                 for j in 0..o {
                     weights[i + o * j] = eps[i] + eps[j];
                 }
@@ -549,12 +526,12 @@ impl Step<MainBus> for HessianResponseStep {
         let gpu = held.gpu(GPU0);
         drop(gpu.stream().upload(&mut m1, h_m1)?);
         drop(gpu.stream().upload(&mut constants, h_small)?);
-        let [l_eps, l_gap, l_prec, l_e] = small(o, v, w);
+        let mut cphf = t.cphf.carve(scratch, gpu, eps)?;
+        let [l_eps, l_e] = small(o, w);
         let d_eps = part(&constants, 0, l_eps);
-        let gap = part(&constants, l_eps, l_gap);
-        let prec = part(&constants, l_eps + l_gap, l_prec);
-        let e = part(&constants, l_eps + l_gap + l_prec, l_e);
-        let hessian = OrbitalHessian::new((n, o), (c_o, c_v), gap, &out.weights);
+        let e = part(&constants, l_eps, l_e);
+        // What the CPHF's products read beside the diagonal.
+        let orbitals = (c_o, c_v, &out.weights[..]);
         drop(constants_scope);
 
         // 1. S_po and F_po, a run of atoms at a time, inside the one
@@ -595,7 +572,7 @@ impl Step<MainBus> for HessianResponseStep {
                 side.join_into(gpu.stream())?;
                 // F^(x) = h^x + J^(x) − ½ K^(x), a coordinate at a time
                 // through a sum's space.
-                for (c, tmp) in sums.iter_mut().enumerate().take(len) {
+                for (c, tmp) in cphf.sums.iter_mut().enumerate().take(len) {
                     let at = c * n2;
                     gpu.geam(
                         OP_N,
@@ -626,8 +603,22 @@ impl Step<MainBus> for HessianResponseStep {
                         ni,
                     )?;
                 }
-                to_mo(gpu, (n, o, len), &c_all, (&sx, n2), &mut half, &mut s_mo)?;
-                to_mo(gpu, (n, o, len), &c_all, (&hx, n2), &mut half, &mut f_mo)?;
+                to_mo(
+                    gpu,
+                    (n, o, len),
+                    &c_all,
+                    (&sx, n2),
+                    &mut cphf.half,
+                    &mut s_mo,
+                )?;
+                to_mo(
+                    gpu,
+                    (n, o, len),
+                    &c_all,
+                    (&hx, n2),
+                    &mut cphf.half,
+                    &mut f_mo,
+                )?;
                 side.fork_from(gpu.stream())?;
                 let down_s = side.stream().download(h_v, &part(&s_mo, 0, nob))?;
                 let mo_f = stage_mo.take().expect("staged");
@@ -676,16 +667,27 @@ impl Step<MainBus> for HessianResponseStep {
             side.join_into(gpu.stream())?;
             // The left factors C_o S^x_oo.
             gpu.gemm_strided_batched(
-                OP_N, OP_N, ni, oi, oi, 1.0, &c_o, ni, 0, &s_mo, ni, no as i64, 0.0, &mut left, ni,
-                no as i64, li,
+                OP_N,
+                OP_N,
+                ni,
+                oi,
+                oi,
+                1.0,
+                &c_o,
+                ni,
+                0,
+                &s_mo,
+                ni,
+                no as i64,
+                0.0,
+                &mut cphf.left,
+                ni,
+                no as i64,
+                li,
             )?;
-            hessian.two_electron(
-                held,
-                &mut |held, d, sums| manager.build_jk(&dims.eri, basis, held, d, sums),
-                (&left, len),
-                &mut sums,
-            )?;
+            cphf.two_electron(held, (manager, shared), orbitals, len)?;
             let gpu = held.gpu(GPU0);
+            let (half, sums) = (&mut cphf.half, &cphf.sums);
             for (c, sum) in sums.iter().take(len).enumerate() {
                 gpu.gemm(
                     OP_N,
@@ -699,7 +701,7 @@ impl Step<MainBus> for HessianResponseStep {
                     &c_o,
                     ni,
                     0.0,
-                    &mut part_mut(&mut half, c * no, no),
+                    &mut part_mut(half, c * no, no),
                     ni,
                 )?;
             }
@@ -712,7 +714,7 @@ impl Step<MainBus> for HessianResponseStep {
                 1.0,
                 &c_all,
                 ni,
-                &half,
+                &*half,
                 ni,
                 0.0,
                 &mut g_mo,
@@ -731,7 +733,7 @@ impl Step<MainBus> for HessianResponseStep {
                 1.0,
                 &part(&g_mo, o, nob - o),
                 ni,
-                &mut half,
+                half,
                 vi,
             )?;
             gpu.dgmm(
@@ -750,7 +752,7 @@ impl Step<MainBus> for HessianResponseStep {
                 vi,
                 oi * li,
                 1.0,
-                &part(&half, 0, vob),
+                &part(&*half, 0, vob),
                 vi,
                 1.0,
                 &part(&u_dev, 0, vob),
@@ -769,27 +771,18 @@ impl Step<MainBus> for HessianResponseStep {
 
             drop(g_and_b);
             let _cphf = scope!("cphf");
-            // The batch's CPHF: M's product (`fb_scf::OrbitalHessian`) is
-            // (ε_a − ε_i) ∘ U plus C_vᵀ G(D_U) C_o, D_U against C_o with the
-            // left factor 2 C_v U.
+            // The batch's CPHF (`Cphf`): M's product is (ε_a − ε_i) ∘ U plus
+            // C_vᵀ G(D_U) C_o, D_U against C_o with the left factor 2 C_v U.
             let residuals = &mut out.residuals[x0..x0 + len];
-            let sweeps = solver
+            let sweeps = cphf
                 .solve(
                     held,
                     Self::NAME,
-                    (&part(&b_dev, 0, vob), &prec),
-                    &mut part_mut(&mut u_dev, 0, vob),
+                    (manager, shared),
+                    orbitals,
+                    (&part(&b_dev, 0, vob), &mut part_mut(&mut u_dev, 0, vob)),
                     (options.tolerance, options.max_iterations),
                     residuals,
-                    |held, columns, input, output| {
-                        hessian.apply(
-                            held,
-                            &mut |held, d, sums| manager.build_jk(&dims.eri, basis, held, d, sums),
-                            (&mut left, &mut half, &mut sums),
-                            (input, columns.len()),
-                            output,
-                        )
-                    },
                 )
                 .map_err(unstable_reference)?;
             out.sweeps = out.sweeps.max(sweeps);
