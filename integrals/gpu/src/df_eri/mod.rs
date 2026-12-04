@@ -28,7 +28,6 @@
 //!   rows).
 //! - [`Density`]: what a pass contracts, D or a factor of it; [`JkSum`]:
 //!   what it leaves, a weighted sum of J and K.
-//! - [`PassTimes`]: a timed pass's stages, a measurement.
 //! - [`EriManager::gradient`]: the gradient pass at a Coulomb density and
 //!   exchange factors ([`ExchangeFactor`]), its terms left in a
 //!   [`GradientInto`] (`docs/gradient.md`, "The manager's call").
@@ -83,18 +82,6 @@ macro_rules! ring_wait {
     }};
 }
 
-/// The reason a timed pass's stage-end syncs carry.
-macro_rules! stage_wait {
-    ($gpu:expr) => {{
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "[scf] stage_sync, a measurement off by default, syncs a GPU's stream where a stage of the turn ends, so the stage's time is the device's (docs/gpu_layer.md, \"The runtime\")"
-        )]
-        let status = $gpu.stream().sync();
-        status
-    }};
-}
-
 mod builder;
 mod dims;
 mod fragments;
@@ -117,7 +104,7 @@ pub use dims::{ClassDim, EriDims, for_each_pair};
 pub(crate) use fragments::{Fragment, broadcast, reduce};
 pub use gradient::{ExchangeFactor, GradientInto};
 pub use hessian::HessianInto;
-pub use manager::{EriManager, PassTimes};
+pub use manager::EriManager;
 pub use pass::pair_columns;
 
 /// The privileged GPU.

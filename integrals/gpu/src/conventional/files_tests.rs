@@ -242,7 +242,7 @@ impl Step<Run> for Jk {
                         into: part_mut(b, 0, n2),
                     },
                 ];
-                eri.build_jk(&s.dims, &s.basis, held, (&density, fp32), &mut sums, None)?;
+                eri.build_jk(&s.dims, &s.basis, held, (&density, fp32), &mut sums)?;
             }
             let stream = held.gpu(GPU0).stream();
             for (m, h) in into.iter().zip(back.iter_mut()) {

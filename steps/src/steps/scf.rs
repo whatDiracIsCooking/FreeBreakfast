@@ -44,11 +44,10 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Held, Placement, ScopeTime, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
-use fb_scf::{Follow, LoopMeter, MAX_FOLLOWS, Options, Outcome, Start};
+use fb_scf::{Follow, MAX_FOLLOWS, Options, Outcome, Start};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 
 use crate::bus::{Config, Dims, MainBus, ScfTable, Shared};
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
@@ -168,12 +167,6 @@ impl ScfOutput {
     #[must_use]
     pub fn converged(&self) -> bool {
         self.outcome.converged
-    }
-
-    /// The last run's loop, timed.
-    #[must_use]
-    pub fn meter(&self) -> LoopMeter {
-        self.outcome.meter
     }
 
     /// The orbital energies on the host, ascending.
@@ -332,10 +325,10 @@ fn write_files(
     write_json(&dir.join(RECORD), &value)
 }
 
-/// The energy, the mixed loop's fp32 and fp64 turns, the loop's meter
-/// and, with `[scf] stage_sync`, its stages' means; with `[scf]
-/// stage_sync`, `timing.json`'s `scf_stages`. Its files the step writes
-/// at its own end ([`Files`]).
+/// The energy and the mixed loop's fp32 and fp64 turns; from its scope
+/// rows, the loop's time and host waits and, with `sync_stages`, each of
+/// its stages' mean. Its files the step writes at its own end
+/// ([`Files`]).
 impl Report for ScfStep {
     const STEP: Self = ScfStep;
 
@@ -378,42 +371,42 @@ impl Report for ScfStep {
                 scf.iterations() - scf.fp32_iterations()
             ));
         }
-        let meter = scf.meter();
-        let builds = u32::try_from(scf.iterations().max(1)).unwrap_or(u32::MAX);
-        lines.push(format!(
-            "scf: the loop took {:.3?}, {:.3?} per iteration; {} stream syncs, {:.3?} blocked \
-             in them",
-            meter.wall,
-            meter.wall / builds,
-            meter.syncs,
-            meter.blocked
-        ));
-        if let Some(stages) = meter.stages {
-            // `[scf] stage_sync`: each stage's mean over the turns, and
-            // the converged orbitals', once a loop.
-            let turn: Vec<String> = stages
-                .each()
-                .iter()
-                .filter(|(name, _)| *name != "publish")
-                .map(|(name, time)| format!("{name} {:.3?}", *time / builds))
-                .collect();
-            lines.push(format!(
-                "scf: the turn by stage, the mean of {builds}: {}; publish {:.3?}, once",
-                turn.join(", "),
-                stages.publish
-            ));
-        }
         lines
     }
 
-    fn timing(scf: &ScfOutput, shared: &Shared, timing: &mut Value) {
-        let stage_sync = shared.config.scf.as_ref().is_some_and(|t| t.stage_sync);
-        if let (true, Some(stages)) = (stage_sync, scf.meter().stages) {
-            let each: serde_json::Map<String, Value> = (stages.each().iter())
-                .map(|(name, time)| ((*name).to_owned(), json!(time.as_nanos())))
+    fn timed(scf: &ScfOutput, shared: &Shared, scopes: &[ScopeTime]) -> Vec<String> {
+        // The loop's row, at the top of the step's tree; a load has none.
+        let Some((at, lp)) =
+            (scopes.iter().enumerate()).find(|(_, r)| r.parent.is_none() && r.name == "loop")
+        else {
+            return Vec::new();
+        };
+        let builds = u32::try_from(scf.iterations().max(1)).unwrap_or(u32::MAX);
+        let mut lines = Vec::new();
+        lines.push(format!(
+            "scf: the loop took {:.3?}, {:.3?} per iteration; {} stream syncs, {:.3?} blocked \
+             in them",
+            lp.total,
+            lp.total / builds,
+            lp.syncs,
+            lp.blocked
+        ));
+        if shared.config.sync_stages {
+            // Each stage's mean over its closes: a turn's once a turn, the
+            // converged orbitals' once a loop.
+            let stages: Vec<String> = (scopes.iter())
+                .filter(|r| r.parent == Some(at) && r.count > 0)
+                .map(|r| {
+                    let count = u32::try_from(r.count).unwrap_or(u32::MAX);
+                    format!("{} {:.3?} ×{}", r.name, r.total / count, r.count)
+                })
                 .collect();
-            timing["scf_stages"] = json!({ "turns": scf.iterations(), "stages": each });
+            lines.push(format!(
+                "scf: the loop by stage, each its mean: {}",
+                stages.join(", ")
+            ));
         }
+        lines
     }
 }
 
@@ -552,7 +545,6 @@ impl Step<MainBus> for ScfStep {
                 macro_iterations: record.macro_iterations,
                 jk_passes: record.jk_passes,
                 follow_unconverged: record.follow_unconverged,
-                meter: LoopMeter::default(),
             };
             return Ok(());
         }
@@ -572,7 +564,7 @@ impl Step<MainBus> for ScfStep {
             held,
             scratch,
             start,
-            |held, d, sums, times| eri.build_jk(&dims.eri, &shared.basis, held, d, sums, times),
+            |held, d, sums| eri.build_jk(&dims.eri, &shared.basis, held, d, sums),
             shared.e_nuc,
             o,
             hosts,
@@ -706,7 +698,6 @@ fn options_of(table: &ScfTable, shared: &Shared, follow: Option<Follow>) -> Opti
         accelerator: table.accelerator,
         cdiis_below: table.cdiis_below,
         ediis_above: table.ediis_above,
-        stage_sync: table.stage_sync,
         fp32_until: table.fp32_until,
         max_fp32_iterations: table.max_fp32_iterations,
         fp32: shared.config.eri.as_ref().is_some_and(|e| e.fp32_copy),

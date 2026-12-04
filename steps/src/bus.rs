@@ -89,6 +89,27 @@ pub struct Config {
     /// ```
     #[serde(default = "default_log_level", deserialize_with = "log_level")]
     pub log_level: LogLevel,
+    /// `sync_stages`, a measurement off by default: each scope a step
+    /// ends as a stage syncs the streams it ran on, so its row's time in
+    /// `timing.json` is the device's, not its enqueueing's
+    /// (`docs/diagnostics.md`, "Scopes"): the J/K pass's `broadcast`,
+    /// `contract` and `reduce`, every GPU's, and the SCF turn's `fock`,
+    /// `diis`, `eigensolve` and `density`, gpu0's. The syncs end the
+    /// overlap a turn otherwise has, so the run measured is slower than
+    /// one without it. With it the binary also prints the SCF's turn by
+    /// stage.
+    ///
+    /// ```
+    /// use std::path::Path;
+    /// use fb_steps::Config;
+    ///
+    /// let base = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
+    /// assert!(!Config::parse(base, Path::new(".")).unwrap().sync_stages);
+    /// let text = format!("sync_stages = true\n{base}");
+    /// assert!(Config::parse(&text, Path::new(".")).unwrap().sync_stages);
+    /// ```
+    #[serde(default)]
+    pub sync_stages: bool,
     /// `input`: the one directory a loading step reads its files from,
     /// relative to the config's directory (`docs/step_files.md`,
     /// "Config"); absent, none. Setup refuses one that does not exist, or
@@ -968,7 +989,6 @@ fn default_schwarz_threshold() -> f64 {
 /// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[scf]\n";
 /// let scf = Config::parse(text, Path::new(".")).unwrap().scf.unwrap();
 /// assert_eq!((scf.max_iterations, scf.diis_history), (100, 8));
-/// assert!(!scf.stage_sync);
 /// assert_eq!((scf.fp32_until, scf.max_fp32_iterations), (1e-3, 20));
 /// assert_eq!(scf.accelerator, Accelerator::Cdiis);
 /// assert_eq!((scf.cdiis_below, scf.ediis_above), (1e-5, 1.0));
@@ -1061,15 +1081,6 @@ pub struct ScfTable {
     /// The closed shell's, through the fitted ERI: refused `Unsupported` at
     /// a multiplicity above 1 and beside `[eri] mode = "conventional"`.
     pub follow_instability: bool,
-    /// A measurement, off by default: time the turn by stage. Each stage
-    /// (the J/K pass's broadcast, contractions and reduce, F with its
-    /// energy and residual, the DIIS step, the Roothaan step, the next
-    /// density, the turn's read) ends in a sync of the streams it ran on,
-    /// as the wrapper syncs at a step's end, and the run reports the
-    /// loop's wall time by stage (`StageTimes`): a line of the binary's
-    /// and `timing.json`'s `scf_stages`. The pass's stages are every
-    /// GPU's; the rest are gpu0's.
-    pub stage_sync: bool,
     /// With `[eri] fp32_copy`, the DIIS error `‖e‖` under which the loop
     /// leaves its fp32 J/K passes: the turns before it build J and K by
     /// the fp32 pass, and the first turn whose residual is under the bar,
@@ -1116,7 +1127,6 @@ impl Default for ScfTable {
             switch_below: 1e-2,
             max_diis_iterations: 50,
             follow_instability: false,
-            stage_sync: false,
             fp32_until: 1e-3,
             max_fp32_iterations: 20,
             load: false,
@@ -2213,6 +2223,10 @@ impl Bus for MainBus {
 
     fn locks(&self) -> &Locks {
         &self.shared.locks
+    }
+
+    fn sync_stages(&self) -> bool {
+        self.shared.config.sync_stages
     }
 }
 

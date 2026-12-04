@@ -29,20 +29,20 @@ says so. `fb_steps::Run` keeps them beside the wall time of setup, of
 budget mode and of execute mode. These are host times: a step's `run`
 enqueues, so its `run` time is its enqueueing and whatever host waits it
 makes, and the device's share shows in the wrapper's sync. A step whose
-loop decides on the host carries its own meter in its `Output` (the SCF's
-`LoopMeter`: the loop's wall time, its host syncs and the time blocked in
-them, read from `Stream::sync_meter`; and, with `[scf] stage_sync`, that
-wall time by stage, `StageTimes`, each stage ended by a sync so its time is
-the device's, the J/K pass's stages every GPU's and the rest gpu0's:
-the binary prints each stage's mean over the turns, and `timing.json`
-carries their sums as `scf_stages`). `Run::write` puts them on disk
+loop decides on the host times it as any step times anything, by scopes
+("Scopes", below): the SCF's loop is its `loop` scope, whose row has its
+host waits, and its turn's stages are the loop's children, which under
+the run's `sync_stages` are the device's time; the binary prints the
+loop's line and, with the switch, each stage's mean from those rows.
+`Run::write` puts them on disk
 after the run as `timing.json`, beside the steps' files, which each step
 wrote at its end: the profile that
 built the binary, setup's, budget mode's and execute mode's times, and
 each step's `StepTime` with its scopes ("Scopes", below), every time
 integer nanoseconds and each lock by its rank's name; its rustdoc is the
 schema. A step says where its `run` time went with `scope!`, which needs
-no hook of its own. There is no stream scope in this layer yet.
+no hook of its own, and there is no other timing mechanism inside a step:
+no fixed struct of a step's stages, no second clock.
 
 **Ran or loaded.** A step that loads its files from a previous run
 skips its work, so the record says which it did
@@ -112,21 +112,43 @@ let _scope = scope!(info, "response");    // a phase the user should see
 ```
 
 **A host scope.** It times the wall time between creation and drop, two
-`Instant` reads, at stage granularity. No scope ends in a sync: a step's
-`run` has no internal host sync, a sync per scope would time a slower run
-than the one users get, and a sync's failure cannot be returned from a
-drop. A scope around GPU work therefore reads as its enqueueing plus the
-host waits the step makes; the device's share is the wrapper's sync ("What
-a step says", above), and the device view is the profiler ranges below.
-A stream scope, an event pair resolved at a later sync, is deferred until
-a case shows the ranges are not enough.
+`Instant` reads, at stage granularity, and the host waits over its life,
+the difference of `sync_meter`'s count and blocked time, which are the
+process's, so a concurrent step's waits count too. No scope ends in a sync
+by default: a step's `run` has no internal host sync, a sync per scope
+would time a slower run than the one users get, and a sync's failure
+cannot be returned from a drop. A scope around GPU work therefore reads
+as its enqueueing plus the host waits the step makes; the device's share
+is the wrapper's sync ("What a step says", above), and the device view is
+the profiler ranges below.
+
+**A stage: the synced mode.** A scope closed by `Scope::end(streams)`
+rather than by its drop is a stage, and the run's `sync_stages`, a
+top-level config key off by default (`Bus::sync_stages`, which the step
+wrapper hands to the step's context), makes that end sync each of the
+streams it is given first, so the stage's time is the device's, not its
+enqueueing's; `end` returns the sync's failure. Only a stage syncs, never
+a scope that drops: a `trace` scope in an inner loop synced would measure
+a different program. Without the switch `end` is a drop and a run takes no
+sync a stage would (`steps/tests/host_waits_device.rs` pins the SCF's
+count). The stages are consecutive scopes under one parent, so they sum
+to its time less the host code between them, the bar
+`steps/tests/chain_device.rs::sync_stages_times_the_loop_by_stage`
+states: the J/K pass's `broadcast`, `contract` and `reduce` (every GPU's
+stream, so each runs to the slowest GPU's end), and the SCF turn's
+`fock`, `diis`, `eigensolve` and `density` (gpu0's), with its `read` and
+`publish`, plain scopes, between them under the `loop`. The syncs end the
+overlap a run otherwise has, so a measured run is slower than an
+unmeasured one; a stream scope, an event pair resolved at a later sync,
+is deferred until a case shows the switch and the ranges are not
+enough.
 
 **The collector.** A scope's drop records into its step's scope tree, not
 into a log line. The step wrapper sets a thread-local step context around
 `run`, and `fb_core_gpu::flow::fan_out` carries it across: each of its
 threads gets the caller's context with the scope open at the call as its
 parent, tagged with the GPU's index, on one GPU as on several. The same
-name under the same parent is one row, a count and a total, so a scope in
+name under the same parent is one row, a count, a total and its host waits, so a scope in
 a loop is one row. A scope on a thread with no step context (the host
 integrals' pool, a test calling a manager directly) records nothing; its
 range still pushes. The tree reaches the step's `StepTime` as its `scopes`,

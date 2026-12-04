@@ -2,7 +2,8 @@
 //! copies at once is one host wait, counted by `sync_meter`
 //! (`docs/gpu_layer.md`, "The runtime").
 //!
-//! The SCF loop's count is exact, by its sites: each iteration makes one
+//! The SCF loop's count, its `loop` scope's, is exact, by its sites, and
+//! without `sync_stages` (the default) its stages add none: each iteration makes one
 //! turn read (its energy, residual and two flags, three copies) and one
 //! J/K pass, whose ring waits on each GPU once per aux batch that made a
 //! copy: a streamed batch's rows, every batch's on the pass that fills
@@ -45,6 +46,10 @@ fn each_read_of_several_copies_is_one_host_wait() {
         let one = run(config, Backing::Real).expect("the chain runs");
         let (after, _) = sync_meter();
         let scf = one.plan.output(ScfStep);
+        let syncs = common::scope(&one, "scf", "loop")
+            .expect("the loop")
+            .1
+            .syncs;
         let eri = one.plan.output(EriStep);
         let eri = eri.fitted().unwrap();
         assert!(scf.converged());
@@ -68,11 +73,11 @@ fn each_read_of_several_copies_is_one_host_wait() {
             "one GPU: {iterations} iterations, {batches} aux batches a pass, {} pair batches: \
          {} host waits in the SCF loop, {} in the run",
             eri.batches(),
-            scf.meter().syncs,
+            syncs,
             after - before
         );
         assert_eq!(
-            scf.meter().syncs,
+            syncs,
             iterations + batches + (iterations - 1) * later + 1,
             "one GPU: a turn read each iteration, a wait per aux batch that made a copy, and the \
              orbitals' read"
@@ -86,6 +91,10 @@ fn each_read_of_several_copies_is_one_host_wait() {
         let two = run(config, Backing::Real).expect("the chain runs");
         let (after, _) = sync_meter();
         let scf = two.plan.output(ScfStep);
+        let syncs = common::scope(&two, "scf", "loop")
+            .expect("the loop")
+            .1
+            .syncs;
         let eri = two.plan.output(EriStep);
         let eri = eri.fitted().unwrap();
         assert!(scf.converged());
@@ -100,7 +109,7 @@ fn each_read_of_several_copies_is_one_host_wait() {
         println!(
             "two GPUs of the card: {iterations} iterations: {} host waits in the SCF loop, {} in \
          the run",
-            scf.meter().syncs,
+            syncs,
             after - before
         );
         // The turn read, the density's read and broadcast, one pass wait per
@@ -114,7 +123,7 @@ fn each_read_of_several_copies_is_one_host_wait() {
             0
         };
         assert_eq!(
-            scf.meter().syncs,
+            syncs,
             iterations * per_iteration + fill + 1,
             "two GPUs: {per_iteration} waits each iteration, the fill's {fill}, and the \
              orbitals' read"

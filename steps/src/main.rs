@@ -32,7 +32,7 @@
 //!
 //! That is the whole command line: every option of a calculation is a key
 //! of the config (`[resources] devices` and `host_task_threads`, `[eri]
-//! mem_per_gpu` in bytes, `[scf] stage_sync`, ...), so the config is the
+//! mem_per_gpu` in bytes, `sync_stages`, ...), so the config is the
 //! full record of a run, its verbosity included (`log_level`, set as the
 //! config is read, before setup). Any other argument, a second path or an
 //! unknown flag, is refused with the usage line (`InvalidConfig`).

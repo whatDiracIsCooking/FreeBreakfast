@@ -377,7 +377,6 @@ impl Step<Run> for Probe {
                         k: &[-0.5],
                         into: part_mut(&mut out.jk, 0, n2),
                     }],
-                    None,
                 )?;
                 out.given_back = eri.manager.b().is_none();
                 most

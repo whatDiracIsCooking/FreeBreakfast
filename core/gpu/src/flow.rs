@@ -246,6 +246,13 @@ pub trait Bus: Send + Sync + Sized + 'static {
     fn ledger(&self) -> &Ledger;
     /// Each GPU's resources and each manager's lock, for the wrapper.
     fn locks(&self) -> &Locks;
+    /// Whether a scope ended as a stage ([`Scope::end`]) syncs the streams
+    /// it is given, so its time is the device's: a measurement for the
+    /// whole run, off by default (`docs/diagnostics.md`, "Scopes"). With
+    /// it off a run takes no sync a stage would.
+    fn sync_stages(&self) -> bool {
+        false
+    }
 }
 
 /// One step's place in the bus: its `Output` behind a lock used plainly,

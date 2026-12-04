@@ -3,6 +3,7 @@
 # writes.
 calculation = "rhf"
 log_level = "info"     # the default: trace, debug, info, warn, error, critical or off
+sync_stages = false    # a measurement, off by default: end each stage (the J/K pass's broadcast, contract and reduce; the SCF turn's fock, diis, eigensolve and density) in a sync, so its scope row in timing.json is the device's time
 
 [molecule]
 xyz = "water.xyz"
@@ -14,9 +15,6 @@ name = "cc-pvdz"
 aux_basis = "cc-pvdz-jkfit"
 mem_per_gpu = 268435456  # each GPU's ERI buffer and resident rows of B, bytes; absent, the batches of 2 GiB and every row the device cap leaves; under the least the plan needs it is refused
 ring = 2                 # pair batches in flight per GPU, and J/K passes' depth: 2 (the default) or 1
-
-[scf]
-stage_sync = false     # a measurement, off by default: end each stage of the turn in a sync and report the turn's time by stage (the J/K pass, its reduce, F, DIIS, the eigensolve, the density; gpu0's)
 
 [resources]            # every key optional
 devices = [0]          # the run's GPUs by device, the first gpu0; default [0]

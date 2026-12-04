@@ -33,7 +33,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::conventional::{ConventionalManager, Slab};
-use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum, PassTimes};
+use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::hessian::cross_columns;
@@ -100,11 +100,10 @@ impl Eri {
         held: &mut Held<'_>,
         d: (&[Density<'_>], bool),
         sums: &mut [JkSum<'_, '_>],
-        times: Option<&mut PassTimes>,
     ) -> Status {
         match self {
-            Eri::Df(m) => m.build_jk(dims, basis, held, d, sums, times),
-            Eri::Conventional(m) => m.build_jk(dims, basis, held, d, sums, times),
+            Eri::Df(m) => m.build_jk(dims, basis, held, d, sums),
+            Eri::Conventional(m) => m.build_jk(dims, basis, held, d, sums),
         }
     }
 }
@@ -536,7 +535,6 @@ pub(crate) mod tests {
                                 into: part_mut(k, 0, n * n),
                             },
                         ],
-                        None,
                     )?;
                 }
             }
@@ -557,7 +555,6 @@ pub(crate) mod tests {
                         into: part_mut(kc, 0, n * n),
                     },
                 ],
-                None,
             )?;
             eri.build_jk(
                 &shared.dims.eri,
@@ -576,7 +573,6 @@ pub(crate) mod tests {
                         into: part_mut(kd, 0, n * n),
                     },
                 ],
-                None,
             )?;
             eri.build_jk(
                 &shared.dims.eri,
@@ -600,7 +596,6 @@ pub(crate) mod tests {
                         into: part_mut(g, 0, n * n),
                     },
                 ],
-                None,
             )
         }
     }

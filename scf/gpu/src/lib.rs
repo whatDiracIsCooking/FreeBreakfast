@@ -25,7 +25,7 @@
 //! localization's library, and from `fb-integrals`', which does not reach
 //! DIIS's. Its modules are the loop's pieces: the driver (the loop and its
 //! turn's host decisions), the turn on gpu0, the open shell's equations,
-//! the Roothaan step, the DIIS wiring, the layout and the meter.
+//! the Roothaan step, the DIIS wiring and the layout.
 //!
 //! One iteration, a plain loop inside [`Loop::run`]: J and K of the carried D by
 //! the manager, `F = H + J - K/2`, `E = tr(D (H + F))/2`, the residual
@@ -37,13 +37,15 @@
 //! convergence it solves once more on F as built, so the orbitals are
 //! those of the density the energy belongs to.
 //!
-//! **`[scf] stage_sync`: the turn, timed by stage.** A measurement, off by
-//! default: each stage of the turn (the pass's broadcast, contractions and
-//! reduce, F with its energy and residual, the DIIS step, the Roothaan
-//! step, the next density, the turn's read) ends in a sync of the streams
-//! it ran on, and the loop's wall time is reported by stage
-//! ([`StageTimes`], in [`LoopMeter::stages`]). Without it the loop adds no
-//! sync and keeps no stage clock.
+//! **The turn, timed by stage.** The loop is a scope of the step,
+//! `loop`, and a DIIS turn's stages are its children, consecutive
+//! (`docs/diagnostics.md`, "Scopes"): the pass's `broadcast`, `contract`
+//! and `reduce`, `fock` (F with its energy and residual), `diis`,
+//! `eigensolve` (the Roothaan step), `density` (the next one), `read` (the
+//! turn's read and the host's decisions on it), and once a loop
+//! `publish`. Under the run's `sync_stages`, a measurement off by
+//! default, each stage on the GPUs ends in a sync of the streams it ran
+//! on, so its time is the device's; without it the loop adds no sync.
 //!
 //! **K from a factor, every pass.** Every Roothaan step leaves the
 //! orbitals C of its `D = 2 C Cᵀ`, so every J/K pass is given C's occupied
@@ -255,7 +257,6 @@ mod driver;
 mod follow;
 mod gdm;
 mod layout;
-mod meter;
 mod open;
 mod orbital_hessian;
 mod roothaan;
@@ -271,7 +272,6 @@ pub use driver::{Loop, Outcome, Start};
 pub use follow::{Follow, MAX_FOLLOWS, davidson_block, davidson_start};
 pub use gdm::Algorithm;
 pub use layout::{ScfLayout, layout};
-pub use meter::{LoopMeter, StageTimes};
 pub use open::{Open, OpenSpans, spin_densities};
 pub use orbital_hessian::{DENOMINATOR_FLOOR, OrbitalHessian};
 pub use roothaan::closed_density;
@@ -312,8 +312,6 @@ pub struct Options {
     /// `[scf] ediis_above`: the residual above which the blend is EDIIS's
     /// alone.
     pub ediis_above: f64,
-    /// `[scf] stage_sync`: time the turn by stage ([`StageTimes`]).
-    pub stage_sync: bool,
     /// `[scf] fp32_until`: the residual under which the fp32 passes end.
     pub fp32_until: f64,
     /// `[scf] max_fp32_iterations`: the most fp32 turns.

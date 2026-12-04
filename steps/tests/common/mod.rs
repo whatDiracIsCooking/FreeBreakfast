@@ -3,6 +3,7 @@
 //! PySCF reference case, a file of `tests/data` and a geometry, the chain
 //! run to convergence and its energy, the recorded energies and their bar,
 //! the bohr, the largest element and the largest difference, a step's
+//! scope row by its name,
 //! round trip through its files,
 //! the gates' fast switch, the card held by one case at a time, a buffer brought back to the host, a packed
 //! triangle unpacked, the check that the orthogonalizer, gpu0's lock
@@ -30,7 +31,7 @@ use std::path::{Path, PathBuf};
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Caps, DeviceBuf, Kind, Ledger};
 use fb_core_gpu::device::{DeviceSlice, Stream};
-use fb_core_gpu::flow::Step;
+use fb_core_gpu::flow::{ScopeTime, Step};
 use fb_steps::{Calculation, Config, MainBus, Run, ScfStep, ScfTable, run};
 
 pub mod dimer;
@@ -407,6 +408,13 @@ pub fn converged(config: Config) -> Run {
 pub fn energy(run: &Run) -> (f64, usize) {
     let scf = run.plan.output(ScfStep);
     (scf.energy(), scf.iterations())
+}
+
+/// Step `step`'s first scope row named `name` in `run`'s last execute,
+/// and its index among the step's rows; `None` for neither.
+pub fn scope<'r>(run: &'r Run, step: &str, name: &str) -> Option<(usize, &'r ScopeTime)> {
+    let rows = &run.steps.iter().find(|t| t.name == step)?.scopes;
+    rows.iter().enumerate().find(|(_, r)| r.name == name)
 }
 
 /// The largest `|a_i|`, 0 for none; a NaN is passed over, as by

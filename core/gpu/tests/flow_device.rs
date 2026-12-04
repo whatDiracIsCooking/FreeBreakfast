@@ -37,6 +37,8 @@ struct Card {
     locks: Locks,
     x: Slot<Out>,
     y: Slot<Out>,
+    /// [`Bus::sync_stages`].
+    sync_stages: bool,
 }
 
 #[derive(Default)]
@@ -57,6 +59,9 @@ impl Bus for Card {
     }
     fn locks(&self) -> &Locks {
         &self.locks
+    }
+    fn sync_stages(&self) -> bool {
+        self.sync_stages
     }
 }
 
@@ -104,9 +109,10 @@ impl Step<Card> for X {
         out.found.push(host[0]);
         out.found.push(host[N - 1]);
         // Something of its own for the next run to find under the fill,
-        // on gpu0's stream, which the wrapper syncs too.
+        // on gpu0's stream, which the wrapper syncs too: a stage.
+        let stage = fb_core_gpu::scope!("stage");
         held.gpu(0).stream().fill(&mut device, 0)?;
-        Ok(())
+        stage.end([held.gpu(0).stream()])
     }
 }
 
@@ -164,6 +170,7 @@ fn the_wrapper_takes_the_locks_by_rank_and_fills_device_scratch_with_nan() {
         locks: Locks::new(&[0]),
         x: Slot::new(),
         y: Slot::new(),
+        sync_stages: false,
     });
     let mut dag = Dag::new();
     dag.add(X);
@@ -206,6 +213,7 @@ fn the_wrapper_waits_once_per_gpu_and_never_before_run() {
         locks: Locks::new(&[0]),
         x: Slot::new(),
         y: Slot::new(),
+        sync_stages: false,
     });
     let mut dag = Dag::new();
     dag.add(Y);
@@ -225,4 +233,45 @@ fn the_wrapper_waits_once_per_gpu_and_never_before_run() {
     let y = plan.output(Y);
     assert_eq!(y.found.len(), 4);
     assert!(y.found.iter().all(|v| v.is_nan()), "{:?}", y.found);
+}
+
+/// A stage's end syncs only under the run's `sync_stages`: X's `stage`
+/// row, ended over gpu0's stream, counts no host wait without it, so the
+/// execute's are X's read and the wrapper's, and one with it, its own.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_stage_syncs_at_its_end_only_under_sync_stages() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    for sync_stages in [false, true] {
+        let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
+        let bus = Arc::new(Card {
+            ledger: Ledger::new(caps, Backing::Real, vec![0], false),
+            locks: Locks::new(&[0]),
+            x: Slot::new(),
+            y: Slot::new(),
+            sync_stages,
+        });
+        let mut dag = Dag::new();
+        dag.add(X);
+        let plan = dag.build(bus).unwrap();
+        let executor = Executor::new(2);
+        plan.budget(&executor).unwrap();
+        let (before, _) = sync_meter();
+        let times = plan.execute(&executor).unwrap();
+        let (after, _) = sync_meter();
+        let stage = (times[0].scopes.iter())
+            .find(|r| r.name == "stage")
+            .unwrap();
+        let own = u64::from(sync_stages);
+        assert_eq!(
+            (stage.count, stage.syncs),
+            (1, own),
+            "sync_stages {sync_stages}"
+        );
+        assert_eq!(
+            after - before,
+            2 + own,
+            "X's read, the wrapper's, and the stage's"
+        );
+    }
 }

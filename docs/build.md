@@ -132,9 +132,10 @@ budget table and writes nothing, and nothing else: every option of a run,
 its output directory among them, is a key of its config. Two logical GPUs
 on device 0 with 512 MiB each for the ERI buffer and resident rows of B are `[resources] devices = [0, 0]` and
 `[eri] mem_per_gpu = 536870912` (bytes); the executor's width is
-`[resources] host_task_threads`, and the SCF's turn timed by stage `[scf]
-stage_sync = true` (`examples/resources.toml` sets each), which prints
-`scf: the turn by stage` and writes `scf_stages` to `timing.json`.
+`[resources] host_task_threads`, and the stages timed on the device
+`sync_stages = true` (`examples/resources.toml` sets each), which prints
+`scf: the loop by stage` and makes the stage rows of `timing.json` the
+device's time.
 
 `steps/tests/chain_device.rs` holds the chain to the v0.0.2 prototype's recorded DF-RHF
 energies (water, benzene, ethylene), at forced batches and rings of one, on

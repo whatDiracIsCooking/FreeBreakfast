@@ -4,7 +4,6 @@
 use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError, RwLockReadGuard};
-use std::time::{Duration, Instant};
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
@@ -13,6 +12,7 @@ use fb_core::le;
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease, LockId, ManagerId, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, ForkStream};
 use fb_core_gpu::flow::{Held, StepStreams, fan_out};
+use fb_core_gpu::scope;
 
 use super::builder::{gpu_build, gpu_load};
 use super::fragments::{Fragment, broadcast, reduce};
@@ -146,32 +146,6 @@ pub(crate) struct GpuState {
     /// forked from and joined into the GPU's stream. Made on the first
     /// run.
     pub(crate) ring: Vec<ForkStream>,
-}
-
-/// What one J/K pass took, stage by stage: a measurement, filled by
-/// [`EriManager::build_jk`] when it is handed one. The pass then syncs
-/// every GPU's stream where a stage ends, so each time is the device's and
-/// no stage overlaps the next. The three are consecutive, from the call's
-/// first statement to its last sync.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct PassTimes {
-    /// The densities' crossing from gpu0 to the other GPUs through the
-    /// host; next to nothing on one GPU.
-    pub broadcast: Duration,
-    /// Every GPU's share of B, resident or through its ring, contracted
-    /// into its fragments: to the slowest GPU's last contraction.
-    pub contract: Duration,
-    /// The fragments' sum onto gpu0, to the last GPU's
-    /// part of it; on one GPU the fragments' copy.
-    pub reduce: Duration,
-}
-
-/// The time since `clock`, and `clock` moved to now; zero with no clock.
-fn lap(clock: &mut Option<Instant>) -> Duration {
-    clock.as_mut().map_or(Duration::ZERO, |last| {
-        let now = Instant::now();
-        now.duration_since(std::mem::replace(last, now))
-    })
 }
 
 /// The density-fitted integrals and what builds J and K from them: the
@@ -1177,11 +1151,12 @@ impl EriManager {
     /// The pass joins the manager's streams before it returns: the wrapper
     /// does not know them.
     ///
-    /// **Timed**, with `times` given (`[scf] stage_sync`, a measurement):
-    /// each GPU's stream is synced behind its last contraction, in its
-    /// thread of the fan-out, and every GPU's again behind the reduction,
-    /// and `times` is left the three stages' wall times. Without it the
-    /// pass adds no sync and reads no clock.
+    /// **Its stages** are three scopes of the caller's step, `broadcast`,
+    /// `contract` and `reduce`, consecutive from the call's first
+    /// statement to its last, each ended as a stage over every GPU's
+    /// stream ([`Scope::end`](fb_core_gpu::flow::Scope::end)): under the
+    /// run's `sync_stages`, a measurement, each runs to the slowest GPU's
+    /// end of it; without it the pass adds no sync.
     ///
     /// # The pass's ring
     ///
@@ -1315,16 +1290,14 @@ impl EriManager {
         held: &mut Held<'_>,
         (d, fp32): (&[Density<'_>], bool),
         sums: &mut [JkSum<'_, '_>],
-        times: Option<&mut PassTimes>,
     ) -> Status {
+        let stage = scope!("broadcast");
         if fp32 && self.b.host32.is_none() {
             return Err(Error::unsupported(
                 "[eri] fp32_copy: an fp32 J/K pass reads B's fp32 copy, which the plan does not \
                  keep; set it",
             ));
         }
-        let timed = times.is_some();
-        let mut clock = timed.then(Instant::now);
         let mut state = self
             .state
             .try_lock()
@@ -1379,7 +1352,8 @@ impl EriManager {
                 broadcast(&mut state, &m, &device, &host)?;
             }
         }
-        let broadcast = lap(&mut clock);
+        stage.end(gpus.iter().map(|g| g.stream()))?;
+        let stage = scope!("contract");
         // The host copy while it holds a row a batch reads, a streamed
         // one: with every row resident no batch reads the host.
         let host = self.b.host.read().unwrap_or_else(PoisonError::into_inner);
@@ -1413,14 +1387,11 @@ impl EriManager {
                 source,
                 d,
                 &weights,
-            )?;
-            if timed {
-                stage_wait!(gpu)?;
-            }
-            Ok(())
+            )
         })?;
-        let contract = lap(&mut clock);
+        stage.end(gpus.iter().map(|g| g.stream()))?;
         drop((host, host32));
+        let stage = scope!("reduce");
 
         // The reduction onto gpu0: every sum in one call, so the host
         // sum's waits are shared.
@@ -1431,16 +1402,7 @@ impl EriManager {
             .collect();
         reduce(&mut gpus, &mut state, &mut fragments)?;
         drop(fragments);
-        if let Some(times) = times {
-            for gpu in &gpus {
-                stage_wait!(gpu)?;
-            }
-            *times = PassTimes {
-                broadcast,
-                contract,
-                reduce: lap(&mut clock),
-            };
-        }
+        stage.end(gpus.iter().map(|g| g.stream()))?;
         self.passes.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }

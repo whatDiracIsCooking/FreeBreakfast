@@ -8,7 +8,7 @@ use fb_core::le;
 use fb_core_gpu::budget::DeviceScratch;
 use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::{Density, JkSum, PassTimes};
+use fb_integrals::df_eri::{Density, JkSum};
 
 use crate::{GPU0, LEFT, OP_N, OP_T};
 
@@ -51,7 +51,7 @@ pub const DENOMINATOR_FLOOR: f64 = 1e-8;
 /// It borrows what the product reads; the buffers it writes are the
 /// caller's, so one caller may lend them to other work between products.
 /// The J/K pass is a function with `Eri::build_jk`'s shape (densities,
-/// whether fp32, sums, stage times), the caller's manager.
+/// whether fp32, sums), the caller's manager.
 pub struct OrbitalHessian<'a> {
     n: usize,
     o: usize,
@@ -147,12 +147,7 @@ impl<'a> OrbitalHessian<'a> {
         output: &mut PartMut<'_, f64>,
     ) -> Status
     where
-        F: FnMut(
-            &mut Held<'_>,
-            (&[Density<'_>], bool),
-            &mut [JkSum<'_, '_>],
-            Option<&mut PassTimes>,
-        ) -> Status,
+        F: FnMut(&mut Held<'_>, (&[Density<'_>], bool), &mut [JkSum<'_, '_>]) -> Status,
     {
         let (n, o) = (self.n, self.o);
         let (v, no) = (n - o, n * o);
@@ -234,12 +229,7 @@ impl<'a> OrbitalHessian<'a> {
         sums: &mut [DeviceScratch<'_, f64>],
     ) -> Status
     where
-        F: FnMut(
-            &mut Held<'_>,
-            (&[Density<'_>], bool),
-            &mut [JkSum<'_, '_>],
-            Option<&mut PassTimes>,
-        ) -> Status,
+        F: FnMut(&mut Held<'_>, (&[Density<'_>], bool), &mut [JkSum<'_, '_>]) -> Status,
     {
         let (n, o, w) = (self.n, self.o, sums.len());
         let no = n * o;
@@ -258,7 +248,7 @@ impl<'a> OrbitalHessian<'a> {
                 into: part_mut(sum, 0, n * n),
             })
             .collect();
-        jk(held, (&densities, false), &mut into, None)
+        jk(held, (&densities, false), &mut into)
     }
 }
 

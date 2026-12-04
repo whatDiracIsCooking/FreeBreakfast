@@ -743,13 +743,12 @@ GPUs onto one of them.
   the norms and S with the Ritz pairs). It stays open across the BLAS
   calls because they take the guard's resources shared ("One handle set
   per GPU, under its lock"); a call that takes the guards mutably, such as
-  a J/K pass, ends it, so a loop puts such a call between turns. `[scf]
-  stage_sync`, a measurement off by default, syncs the stream of each GPU
-  a stage of the turn ran on where that stage ends, and times the stages:
-  every GPU's behind the J/K pass's contractions and behind its reduce
-  (`EriManager::build_jk` handed a `PassTimes`), and gpu0's behind F and
-  the residual, the DIIS step, the Roothaan step and the next density.
-  Each
+  a J/K pass, ends it, so a loop puts such a call between turns.
+  `sync_stages`, a run-wide measurement off by default, syncs the
+  streams a stage ran on where that stage ends (`Scope::end`,
+  `docs/diagnostics.md`, "Scopes"): every GPU's behind the J/K pass's
+  broadcast, contractions and reduce, and gpu0's behind F and the
+  residual, the DIIS step, the Roothaan step and the next density. Each
   such call carries an `allow` naming it; the SCF's read of its converged
   orbitals after its last enqueue is the solver-flag site.
 - **One handle set per GPU, under its lock.** `GpuResources` is a GPU's
