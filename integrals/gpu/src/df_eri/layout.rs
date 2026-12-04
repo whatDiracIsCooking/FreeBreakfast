@@ -49,7 +49,8 @@ pub(crate) struct RingBuffer {
     pub(crate) cells: usize,
     pub(crate) batch: usize,
     pub(crate) h_batch: usize,
-    /// One pinned region per aux momentum: that momentum's cells.
+    /// One pinned region per aux momentum: that momentum's cells, or a run
+    /// of its launch's sub-cells.
     pub(crate) h_cells: Vec<usize>,
 }
 
@@ -74,12 +75,27 @@ fn batch_columns(d: &EriDims, w: usize) -> usize {
         .unwrap_or(0)
 }
 
-pub(crate) fn ring_layout(d: &EriDims, w: usize, depth: usize) -> RingLayout {
+/// The build's ring at a pair batch width of `w`, a ring of `depth`, each
+/// launch's cells held in runs of at least `slot` (`docs/gpu_layer.md`,
+/// "Deep contractions"): every momentum's pinned region, and the device
+/// region every launch's run goes up into, hold the larger of a launch's
+/// whole cells and `slot`. The width is chosen at a `slot` of 0, the whole
+/// cells alone, so the sub-cells never size the batch; the build then
+/// takes as large a `slot` as the buffers it was given hold
+/// ([`build_slot`]).
+pub(crate) fn ring_layout(d: &EriDims, w: usize, depth: usize, slot: usize) -> RingLayout {
     let per = |c: usize| pairs_per_batch(d, c, w);
     let classes = 0..d.classes.len();
     let columns = batch_columns(d, w);
-    let cells_of = |n_shells: usize| classes.clone().map(|c| per(c) * n_shells).max();
-    let all_cells = cells_of(d.n_aux_shell).unwrap_or(0);
+    let cells_of = |n_shells: usize| {
+        let whole = classes
+            .clone()
+            .map(|c| per(c) * n_shells)
+            .max()
+            .unwrap_or(0);
+        if whole == 0 { 0 } else { whole.max(slot) }
+    };
+    let all_cells = cells_of(d.n_aux_shell);
     let (mut r, mut p) = (Regions::default(), Regions::default());
     let buffers = (0..depth)
         .map(|_| RingBuffer {
@@ -89,11 +105,32 @@ pub(crate) fn ring_layout(d: &EriDims, w: usize, depth: usize) -> RingLayout {
             h_cells: d
                 .aux_shells_of_l
                 .iter()
-                .map(|&n| p.add::<i32>(CELL_FIELDS * cells_of(n).unwrap_or(0)))
+                .map(|&n| p.add::<i32>(CELL_FIELDS * cells_of(n)))
                 .collect(),
         })
         .collect();
     RingLayout { r, p, buffers }
+}
+
+/// The largest run of sub-cells the build's ring holds in `buffer`, the
+/// ERI buffer's and its pinned staging's bytes, at a pair batch width of
+/// `w` and a ring of `depth`: at most a launch's whole cells and `4 T`
+/// more, the most sub-cells a launch is cut into (`split.rs`), and never
+/// below its whole cells, which the width was cut to hold.
+pub(crate) fn build_slot(
+    d: &EriDims,
+    (w, depth): (usize, usize),
+    target: usize,
+    buffer: (usize, usize),
+) -> usize {
+    let whole = (0..d.classes.len())
+        .map(|c| pairs_per_batch(d, c, w) * d.n_aux_shell)
+        .max()
+        .unwrap_or(0);
+    widest(0, whole + 4 * target, &|slot| {
+        let l = ring_layout(d, w, depth, slot);
+        l.r.bytes() <= buffer.0 && l.p.bytes() <= buffer.1
+    })
 }
 
 /// What a J/K pass's layout is sized by: each density's matrix, in
@@ -487,6 +524,38 @@ mod tests {
             message.contains("eri: pair batch 1 opens at column"),
             "{message}"
         );
+    }
+
+    /// The build's run of sub-cells (`build_slot`): a slot of 0 is the
+    /// whole cells' ring, the run never below a launch's whole cells nor
+    /// past them and `4 T`, and its ring fits the buffer it was taken
+    /// from; a buffer with no room past the whole cells' ring gives the
+    /// whole cells, and every momentum region holds the run.
+    #[test]
+    fn the_build_slot_fills_the_room_and_never_shrinks_the_cells() {
+        let d = &water();
+        let (w, depth, target) = (25, 2, 1_000);
+        let whole_ring = ring_layout(d, w, depth, 0);
+        let whole = (0..d.classes.len())
+            .map(|c| pairs_per_batch(d, c, w) * d.n_aux_shell)
+            .max()
+            .unwrap();
+        let tight = (whole_ring.r.bytes(), whole_ring.p.bytes());
+        assert!(build_slot(d, (w, depth), target, tight) <= whole);
+        for extra in [1usize << 10, 1 << 16, 1 << 30] {
+            let room = (tight.0 + extra, tight.1 + extra);
+            let slot = build_slot(d, (w, depth), target, room);
+            assert!(slot <= whole + 4 * target, "extra {extra}");
+            let ring = ring_layout(d, w, depth, slot);
+            assert!(ring.r.bytes() <= room.0 && ring.p.bytes() <= room.1);
+            for (&n, &at) in d.aux_shells_of_l.iter().zip(&ring.buffers[0].h_cells) {
+                if n > 0 {
+                    assert!(ring.p.0[at] >= CELL_FIELDS * size_of::<i32>() * slot.max(1));
+                }
+            }
+        }
+        let wide = (usize::MAX / 2, usize::MAX / 2);
+        assert_eq!(build_slot(d, (w, depth), target, wide), whole + 4 * target);
     }
 
     /// `ssperi3<la, lb, lp>`'s kernel stack per lane, bytes: each class's

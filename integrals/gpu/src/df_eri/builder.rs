@@ -18,19 +18,23 @@ use fb_core_gpu::budget::{
     DeviceBuf, DeviceScratch, DeviceTenant, Lease, PinnedBuf, PinnedScratch, PinnedTenant, Span,
 };
 use fb_core_gpu::device::{
-    ForkStream, GpuResources, Pending, Stream, part, part_mut, wwr_blas_diag_type,
+    DeviceSlice, ForkStream, GpuResources, Pending, Stream, part, part_mut, wwr_blas_diag_type,
     wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
 };
 use fb_core_gpu::flow::GpuStreams;
-use fb_integrals_sys::three_center_spherical_class;
+use fb_integrals_sys::{FB_THREE_CENTER_PACKED_CELL_TARGET, three_center_spherical_class};
 
 use super::layout::{
-    Batch, Regions, jk_layout, ring_layout, scratch_layout, stack_rank, staging_layout,
+    Batch, Regions, build_slot, jk_layout, ring_layout, scratch_layout, stack_rank, staging_layout,
 };
 use super::manager::{GpuState, sized};
 use super::pass::pair_columns;
 use super::rotation::rotate;
+use super::split::Split;
 use super::{CELL_FIELDS, EriDims};
+
+/// The sub-cells one `ssperi3` launch is cut toward, the launcher's.
+const TARGET: usize = FB_THREE_CENTER_PACKED_CELL_TARGET as usize;
 use crate::records::{BraRecords, RecordsLayout};
 
 /// What a GPU's batches read once the records are formed: the aux
@@ -349,7 +353,11 @@ fn ring<'l>(
 ) -> Result<()> {
     let (d, depth) = (records.d, streams.len());
     let (q, n_col) = (d.n_aux, d.n_col);
-    let ring = ring_layout(d, width, depth);
+    // The ring at this width, each launch's sub-cells in runs of as many as
+    // the buffers the manager was given hold (`docs/gpu_layer.md`, "Deep
+    // contractions").
+    let room = (st.buf.len(), st.pinned.len());
+    let ring = ring_layout(d, width, depth, build_slot(d, (width, depth), TARGET, room));
     // Each ring buffer's staging on the device, and the fp32 copy's host
     // end.
     let (mut staged, mut h_casts): (Vec<_>, Vec<_>) = staging
@@ -524,11 +532,17 @@ fn ring<'l>(
 }
 
 /// One batch's cells and kernels, on its ring buffer's `stream`: the
-/// batch's pairs the screen keeps crossed with every aux shell of one
-/// momentum, each destination relative to the batch, written into an
-/// exact-length tenant of that momentum's pinned region (`h_cells`, of
-/// `pinned`), then uploaded into `cells` and launched into `tensor`, one
-/// launch per momentum from the highest. Returns the cells' uploads.
+/// batch zeroed, then the batch's pairs the screen keeps crossed with every
+/// aux shell of one momentum, one launch per momentum from the highest,
+/// each destination relative to the batch. A launch's cells are cut into
+/// sub-cells at the kernel's target ([`Split`], `docs/gpu_layer.md`, "Deep
+/// contractions") and made as kernel launches of as many as that
+/// momentum's pinned region of `h_cells` (of `pinned`) and `cells` hold,
+/// one after the other: each run written into an exact-length tenant of
+/// the region once the run before it has gone up, uploaded into `cells`
+/// and launched into `tensor`. The kernel adds into the zeroed batch, so a
+/// cell's sub-cells, in any runs, sum to it. Returns each momentum's last
+/// upload.
 fn launch<'s>(
     records: &Records<'_>,
     batch: &Batch,
@@ -546,53 +560,76 @@ fn launch<'s>(
     let first = bra.first_pair[batch.class];
     let pairs = &bra.prefix[first + batch.class..first + batch.class + class.n_pair + 1];
     let diag = &bra.diagonal[first..first + class.n_pair];
-    // A dropped pair has no cells, so its block is not written: the batch
-    // is zeroed first, on the buffer's stream after its last download.
+    let (aux_rec, aux_sph) = (&records.aux_rec, &records.aux_sph);
+    // The kernel adds, so the batch is zeroed first, on the buffer's
+    // stream after its last download; a dropped pair has no cells, and its
+    // block stays zero.
+    stream.zero(&mut part_mut(tensor, 0, q * cols))?;
     let mine: Vec<usize> = (0..batch.n_pair)
         .filter(|&i| bra.kept[first + batch.first_pair + i])
         .collect();
-    if mine.len() < batch.n_pair {
-        stream.zero(&mut part_mut(tensor, 0, q * cols))?;
-    }
+    let device_room = DeviceSlice::len(cells) / CELL_FIELDS;
     let mut uploads = Vec::new();
     for (lp, shells_l) in records.aux_of_l.iter().enumerate().rev() {
-        let n_cell = mine.len() * shells_l.len();
-        if n_cell == 0 {
+        if mine.is_empty() || shells_l.is_empty() {
             continue;
         }
-        let span = regions.span::<i32>(h_cells[lp], CELL_FIELDS * n_cell);
-        let mut h = pinned.tenant(&span);
-        let mut k = 0;
-        for &i in &mine {
+        let n_bra = |i: usize| {
             let p = batch.first_pair + i;
-            for &sh in shells_l {
-                let fields = [
-                    pairs[p],
-                    pairs[p + 1],
-                    records.aux_rec[sh],
-                    records.aux_rec[sh + 1],
-                    (i * ns * q) as i32 + records.aux_sph[sh],
-                    diag[p],
-                ];
+            (pairs[p + 1] - pairs[p]) as usize
+        };
+        let n_aux = |sh: usize| (aux_rec[sh + 1] - aux_rec[sh]) as usize;
+        let work = mine.iter().map(|&i| n_bra(i)).sum::<usize>()
+            * shells_l.iter().map(|&sh| n_aux(sh)).sum::<usize>();
+        let split = Split::over(work, TARGET);
+        let mut left: usize = (mine.iter())
+            .map(|&i| {
+                shells_l
+                    .iter()
+                    .map(|&sh| split.count(n_bra(i), n_aux(sh)))
+                    .sum::<usize>()
+            })
+            .sum();
+        // Every sub-cell's six fields, pair by pair, shell by shell.
+        let mut sub = mine.iter().flat_map(|&i| {
+            let p = batch.first_pair + i;
+            shells_l.iter().flat_map(move |&sh| {
+                let dst = (i * ns * q) as i32 + aux_sph[sh];
+                (split.cut(pairs[p]..pairs[p + 1], aux_rec[sh]..aux_rec[sh + 1]))
+                    .map(move |(b, a)| [b.start, b.end, a.start, a.end, dst, diag[p]])
+            })
+        });
+        let slot = (regions.0[h_cells[lp]] / (size_of::<i32>() * CELL_FIELDS)).min(device_room);
+        let mut flight: Option<Pending<'s, PinnedTenant<i32>>> = None;
+        while left > 0 {
+            let n_cell = left.min(slot);
+            left -= n_cell;
+            // The region is written once its last upload has run.
+            if let Some(up) = flight.take() {
+                drop(ring_wait!(up)?);
+            }
+            let span = regions.span::<i32>(h_cells[lp], CELL_FIELDS * n_cell);
+            let mut h = pinned.tenant(&span);
+            for (k, fields) in sub.by_ref().take(n_cell).enumerate() {
                 for (f, v) in fields.into_iter().enumerate() {
                     h[f * n_cell + k] = v;
                 }
-                k += 1;
             }
+            flight = Some(three_center_spherical_class(
+                stream,
+                (class.la, class.lb, lp as i32),
+                class.n_rec,
+                &bra.rec_f[batch.class],
+                d.n_aux_prim,
+                &records.aux,
+                n_cell,
+                h,
+                cells,
+                (cols, q),
+                tensor,
+            )?);
         }
-        uploads.push(three_center_spherical_class(
-            stream,
-            (class.la, class.lb, lp as i32),
-            class.n_rec,
-            &bra.rec_f[batch.class],
-            d.n_aux_prim,
-            &records.aux,
-            n_cell,
-            h,
-            cells,
-            (cols, q),
-            tensor,
-        )?);
+        uploads.extend(flight);
     }
     Ok(uploads)
 }

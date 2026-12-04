@@ -65,19 +65,20 @@ __global__ void ssperi3<0, 0, 6>(
         int32_t differ = (dg < 1);
         // LOW-STACK (#606): per-axis E tables for the bra and the aux record in place
         // of both E blocks, [r]^(0) into a local R as it forms, the contraction as
-        // loops through U[t] of one aux row, and the elements accumulated in place in
-        // the cell's own packed slots, a diagonal pair's mirrored at the end: no nA nB
+        // loops through U[t] of one aux row, and the elements added into the cell's
+        // packed slots by AtomicAdd, a diagonal pair's mirror with each add: no nA nB
         // nP accumulators
-        // the cell's own elements, zeroed: no other cell writes them
-        for (int32_t i = 0; i < 1; i += 1) {
-            for (int32_t j = 0; j < 1; j += 1) {
-                for (int32_t k = 0; k < 13; k += 1) {
-                    eri3[(od + ((n_aux * ((i * 1) + j)) + k))] = 0.0;
-                }
-            }
-        }
+        // PACKED_ADDS (FreeBreakfast#2537): every write into eri3 is an AtomicAdd into
+        // an output the CALLER ZEROES; the kernel never zeroes it. A cell may be
+        // launched as SUB-CELLS, sub-ranges of its bra records (ab_rec0 .. ab_rec1)
+        // and of its aux records (p_rec0 .. p_rec1) with dst and diag copied: the
+        // record sums are linear, and each sub-cell adds its share, a diagonal pair's
+        // mirror included
         double R[84];
         double U[1];
+        // diagonal AO shell pair (diag): a >= b formed, each added into both (a, b)
+        // and (b, a) of the full square block -- the square kernel's values, bitwise,
+        // when the cell is launched whole
         // the bra records of the cell's shell pair, serially
         for (int32_t ib = b0; ib < b1; ib += 1) {
             double ze = zeta_ab[ib];
@@ -360,7 +361,12 @@ __global__ void ssperi3<0, 0, 6>(
                                         }
                                         v = (v + (Ex[(e_bx + e_tx)] * e_sy));
                                     }
-                                    eri3[(od + ((n_aux * ((ra * 1) + rb)) + 0))] = (eri3[(od + ((n_aux * ((ra * 1) + rb)) + 0))] + (w * v));
+                                    atomicAdd(&eri3[(od + ((n_aux * ((ra * 1) + rb)) + 0))], (w * v));
+                                    if (0 < dg) {
+                                        if (rb < ra) {
+                                            atomicAdd(&eri3[(od + ((n_aux * ((rb * 1) + ra)) + 0))], (w * v));
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -406,7 +412,12 @@ __global__ void ssperi3<0, 0, 6>(
                                         }
                                         v = (v + (Ex[(e_bx + e_tx)] * e_sy));
                                     }
-                                    eri3[(od + ((n_aux * ((ra * 1) + rb)) + 1))] = (eri3[(od + ((n_aux * ((ra * 1) + rb)) + 1))] + (w * v));
+                                    atomicAdd(&eri3[(od + ((n_aux * ((ra * 1) + rb)) + 1))], (w * v));
+                                    if (0 < dg) {
+                                        if (rb < ra) {
+                                            atomicAdd(&eri3[(od + ((n_aux * ((rb * 1) + ra)) + 1))], (w * v));
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -452,7 +463,12 @@ __global__ void ssperi3<0, 0, 6>(
                                         }
                                         v = (v + (Ex[(e_bx + e_tx)] * e_sy));
                                     }
-                                    eri3[(od + ((n_aux * ((ra * 1) + rb)) + 2))] = (eri3[(od + ((n_aux * ((ra * 1) + rb)) + 2))] + (w * v));
+                                    atomicAdd(&eri3[(od + ((n_aux * ((ra * 1) + rb)) + 2))], (w * v));
+                                    if (0 < dg) {
+                                        if (rb < ra) {
+                                            atomicAdd(&eri3[(od + ((n_aux * ((rb * 1) + ra)) + 2))], (w * v));
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -498,7 +514,12 @@ __global__ void ssperi3<0, 0, 6>(
                                         }
                                         v = (v + (Ex[(e_bx + e_tx)] * e_sy));
                                     }
-                                    eri3[(od + ((n_aux * ((ra * 1) + rb)) + 3))] = (eri3[(od + ((n_aux * ((ra * 1) + rb)) + 3))] + (w * v));
+                                    atomicAdd(&eri3[(od + ((n_aux * ((ra * 1) + rb)) + 3))], (w * v));
+                                    if (0 < dg) {
+                                        if (rb < ra) {
+                                            atomicAdd(&eri3[(od + ((n_aux * ((rb * 1) + ra)) + 3))], (w * v));
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -544,7 +565,12 @@ __global__ void ssperi3<0, 0, 6>(
                                         }
                                         v = (v + (Ex[(e_bx + e_tx)] * e_sy));
                                     }
-                                    eri3[(od + ((n_aux * ((ra * 1) + rb)) + 4))] = (eri3[(od + ((n_aux * ((ra * 1) + rb)) + 4))] + (w * v));
+                                    atomicAdd(&eri3[(od + ((n_aux * ((ra * 1) + rb)) + 4))], (w * v));
+                                    if (0 < dg) {
+                                        if (rb < ra) {
+                                            atomicAdd(&eri3[(od + ((n_aux * ((rb * 1) + ra)) + 4))], (w * v));
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -590,7 +616,12 @@ __global__ void ssperi3<0, 0, 6>(
                                         }
                                         v = (v + (Ex[(e_bx + e_tx)] * e_sy));
                                     }
-                                    eri3[(od + ((n_aux * ((ra * 1) + rb)) + 5))] = (eri3[(od + ((n_aux * ((ra * 1) + rb)) + 5))] + (w * v));
+                                    atomicAdd(&eri3[(od + ((n_aux * ((ra * 1) + rb)) + 5))], (w * v));
+                                    if (0 < dg) {
+                                        if (rb < ra) {
+                                            atomicAdd(&eri3[(od + ((n_aux * ((rb * 1) + ra)) + 5))], (w * v));
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -636,7 +667,12 @@ __global__ void ssperi3<0, 0, 6>(
                                         }
                                         v = (v + (Ex[(e_bx + e_tx)] * e_sy));
                                     }
-                                    eri3[(od + ((n_aux * ((ra * 1) + rb)) + 6))] = (eri3[(od + ((n_aux * ((ra * 1) + rb)) + 6))] + (w * v));
+                                    atomicAdd(&eri3[(od + ((n_aux * ((ra * 1) + rb)) + 6))], (w * v));
+                                    if (0 < dg) {
+                                        if (rb < ra) {
+                                            atomicAdd(&eri3[(od + ((n_aux * ((rb * 1) + ra)) + 6))], (w * v));
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -682,7 +718,12 @@ __global__ void ssperi3<0, 0, 6>(
                                         }
                                         v = (v + (Ex[(e_bx + e_tx)] * e_sy));
                                     }
-                                    eri3[(od + ((n_aux * ((ra * 1) + rb)) + 7))] = (eri3[(od + ((n_aux * ((ra * 1) + rb)) + 7))] + (w * v));
+                                    atomicAdd(&eri3[(od + ((n_aux * ((ra * 1) + rb)) + 7))], (w * v));
+                                    if (0 < dg) {
+                                        if (rb < ra) {
+                                            atomicAdd(&eri3[(od + ((n_aux * ((rb * 1) + ra)) + 7))], (w * v));
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -728,7 +769,12 @@ __global__ void ssperi3<0, 0, 6>(
                                         }
                                         v = (v + (Ex[(e_bx + e_tx)] * e_sy));
                                     }
-                                    eri3[(od + ((n_aux * ((ra * 1) + rb)) + 8))] = (eri3[(od + ((n_aux * ((ra * 1) + rb)) + 8))] + (w * v));
+                                    atomicAdd(&eri3[(od + ((n_aux * ((ra * 1) + rb)) + 8))], (w * v));
+                                    if (0 < dg) {
+                                        if (rb < ra) {
+                                            atomicAdd(&eri3[(od + ((n_aux * ((rb * 1) + ra)) + 8))], (w * v));
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -774,7 +820,12 @@ __global__ void ssperi3<0, 0, 6>(
                                         }
                                         v = (v + (Ex[(e_bx + e_tx)] * e_sy));
                                     }
-                                    eri3[(od + ((n_aux * ((ra * 1) + rb)) + 9))] = (eri3[(od + ((n_aux * ((ra * 1) + rb)) + 9))] + (w * v));
+                                    atomicAdd(&eri3[(od + ((n_aux * ((ra * 1) + rb)) + 9))], (w * v));
+                                    if (0 < dg) {
+                                        if (rb < ra) {
+                                            atomicAdd(&eri3[(od + ((n_aux * ((rb * 1) + ra)) + 9))], (w * v));
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -820,7 +871,12 @@ __global__ void ssperi3<0, 0, 6>(
                                         }
                                         v = (v + (Ex[(e_bx + e_tx)] * e_sy));
                                     }
-                                    eri3[(od + ((n_aux * ((ra * 1) + rb)) + 10))] = (eri3[(od + ((n_aux * ((ra * 1) + rb)) + 10))] + (w * v));
+                                    atomicAdd(&eri3[(od + ((n_aux * ((ra * 1) + rb)) + 10))], (w * v));
+                                    if (0 < dg) {
+                                        if (rb < ra) {
+                                            atomicAdd(&eri3[(od + ((n_aux * ((rb * 1) + ra)) + 10))], (w * v));
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -866,7 +922,12 @@ __global__ void ssperi3<0, 0, 6>(
                                         }
                                         v = (v + (Ex[(e_bx + e_tx)] * e_sy));
                                     }
-                                    eri3[(od + ((n_aux * ((ra * 1) + rb)) + 11))] = (eri3[(od + ((n_aux * ((ra * 1) + rb)) + 11))] + (w * v));
+                                    atomicAdd(&eri3[(od + ((n_aux * ((ra * 1) + rb)) + 11))], (w * v));
+                                    if (0 < dg) {
+                                        if (rb < ra) {
+                                            atomicAdd(&eri3[(od + ((n_aux * ((rb * 1) + ra)) + 11))], (w * v));
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -912,21 +973,15 @@ __global__ void ssperi3<0, 0, 6>(
                                         }
                                         v = (v + (Ex[(e_bx + e_tx)] * e_sy));
                                     }
-                                    eri3[(od + ((n_aux * ((ra * 1) + rb)) + 12))] = (eri3[(od + ((n_aux * ((ra * 1) + rb)) + 12))] + (w * v));
+                                    atomicAdd(&eri3[(od + ((n_aux * ((ra * 1) + rb)) + 12))], (w * v));
+                                    if (0 < dg) {
+                                        if (rb < ra) {
+                                            atomicAdd(&eri3[(od + ((n_aux * ((rb * 1) + ra)) + 12))], (w * v));
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
-                }
-            }
-        }
-        // diagonal AO shell pair (diag): a >= b formed, each mirrored once into the
-        // full square block -- the square kernel's values, bitwise
-        if (0 < dg) {
-            for (int32_t i = 0; i < 1; i += 1) {
-                for (int32_t j = 0; j < i; j += 1) {
-                    for (int32_t k = 0; k < 13; k += 1) {
-                        eri3[(od + ((n_aux * ((j * 1) + i)) + k))] = eri3[(od + ((n_aux * ((i * 1) + j)) + k))];
                     }
                 }
             }

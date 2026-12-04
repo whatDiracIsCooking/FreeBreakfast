@@ -477,7 +477,8 @@ Every one is over the 8,192 B target in every form FelizJueves offers
 The bar is the RTX 3080's: CUDA holds one stack a context, sized for the
 largest kernel run times its 104,448 resident threads, and the 4 GiB
 device margin is 41,120 B a thread. A (gg|8) run already launches the
-energy's `ssperi3⟨4,4,8⟩`, 19,152 B (2.00 GB). Every class above fits
+energy's `ssperi3⟨4,4,8⟩`, 18,792 B (1.96 GB) since it accumulates
+(#2537; 19,152 B before). Every class above fits
 under it, the largest, `ssgeri3⟨4,4,8⟩`, with 1.74 GB to spare. The
 margin's floor was 2 GiB, 20,560 B a thread, when these were read, and
 `ssgeri3` and `ssxeri3` at ⟨4,4,7⟩ and ⟨4,4,8⟩ passed it by up to

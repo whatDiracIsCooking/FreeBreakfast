@@ -65,17 +65,15 @@ __global__ void ssperi3<0, 3, 1>(
         int32_t od = dst[cell];
         // LOW-STACK (#606): per-axis E tables for the bra and the aux record in place
         // of both E blocks, [r]^(0) into a local R as it forms, the contraction as
-        // loops through U[t] of one aux row, and the elements accumulated in place in
-        // the cell's own packed slots, a diagonal pair's mirrored at the end: no nA nB
+        // loops through U[t] of one aux row, and the elements added into the cell's
+        // packed slots by AtomicAdd, a diagonal pair's mirror with each add: no nA nB
         // nP accumulators
-        // the cell's own elements, zeroed: no other cell writes them
-        for (int32_t i = 0; i < 1; i += 1) {
-            for (int32_t j = 0; j < 7; j += 1) {
-                for (int32_t k = 0; k < 3; k += 1) {
-                    eri3[(od + ((n_aux * ((i * 7) + j)) + k))] = 0.0;
-                }
-            }
-        }
+        // PACKED_ADDS (FreeBreakfast#2537): every write into eri3 is an AtomicAdd into
+        // an output the CALLER ZEROES; the kernel never zeroes it. A cell may be
+        // launched as SUB-CELLS, sub-ranges of its bra records (ab_rec0 .. ab_rec1)
+        // and of its aux records (p_rec0 .. p_rec1) with dst and diag copied: the
+        // record sums are linear, and each sub-cell adds its share, a diagonal pair's
+        // mirror included
         double R[35];
         double U[20];
         double Vab[10];
@@ -290,7 +288,7 @@ __global__ void ssperi3<0, 3, 1>(
                 // center tables; E^m_tau = (2 alpha)^-lP c[m][tau] at |tau| = lP, the factor
                 // folded into w
                 double hq = (0.5 / aq);
-                double w = ((sb * s_aux[ik]) * hq);
+                double w = (0.0 - ((sb * s_aux[ik]) * hq));
                 // aux column m = -1: U[t] = SUM_tau c[m][tau] [t+tau]^(0) over its 1 nonzero
                 // |tau| = 1 (aux_harmonics), for every |t| <= la + lb
                 for (int32_t h_x = 0; h_x < 4; h_x += 1) {
@@ -340,13 +338,13 @@ __global__ void ssperi3<0, 3, 1>(
                 for (int32_t tb = 0; tb < 10; tb += 1) {
                     Tmu[tb] = (1.0 * Vab[((0 * 10) + tb)]);
                 }
-                eri3[(od + ((n_aux * ((0 * 7) + 0)) + 0))] = (eri3[(od + ((n_aux * ((0 * 7) + 0)) + 0))] - (w * ((2.3717082451262845 * Tmu[1]) + ((-0.7905694150420948) * Tmu[6]))));
-                eri3[(od + ((n_aux * ((0 * 7) + 1)) + 0))] = (eri3[(od + ((n_aux * ((0 * 7) + 1)) + 0))] - (w * (3.8729833462074166 * Tmu[4])));
-                eri3[(od + ((n_aux * ((0 * 7) + 2)) + 0))] = (eri3[(od + ((n_aux * ((0 * 7) + 2)) + 0))] - (w * ((((-0.6123724356957946) * Tmu[1]) + ((-0.6123724356957946) * Tmu[6])) + (2.4494897427831783 * Tmu[8]))));
-                eri3[(od + ((n_aux * ((0 * 7) + 3)) + 0))] = (eri3[(od + ((n_aux * ((0 * 7) + 3)) + 0))] - (w * ((((-1.5) * Tmu[2]) + ((-1.5) * Tmu[7])) + (0.9999999999999999 * Tmu[9]))));
-                eri3[(od + ((n_aux * ((0 * 7) + 4)) + 0))] = (eri3[(od + ((n_aux * ((0 * 7) + 4)) + 0))] - (w * ((((-0.6123724356957946) * Tmu[0]) + ((-0.6123724356957946) * Tmu[3])) + (2.4494897427831783 * Tmu[5]))));
-                eri3[(od + ((n_aux * ((0 * 7) + 5)) + 0))] = (eri3[(od + ((n_aux * ((0 * 7) + 5)) + 0))] - (w * ((1.9364916731037083 * Tmu[2]) + ((-1.9364916731037083) * Tmu[7]))));
-                eri3[(od + ((n_aux * ((0 * 7) + 6)) + 0))] = (eri3[(od + ((n_aux * ((0 * 7) + 6)) + 0))] - (w * ((0.7905694150420948 * Tmu[0]) + ((-2.3717082451262845) * Tmu[3]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 7) + 0)) + 0))], (w * ((2.3717082451262845 * Tmu[1]) + ((-0.7905694150420948) * Tmu[6]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 7) + 1)) + 0))], (w * (3.8729833462074166 * Tmu[4])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 7) + 2)) + 0))], (w * ((((-0.6123724356957946) * Tmu[1]) + ((-0.6123724356957946) * Tmu[6])) + (2.4494897427831783 * Tmu[8]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 7) + 3)) + 0))], (w * ((((-1.5) * Tmu[2]) + ((-1.5) * Tmu[7])) + (0.9999999999999999 * Tmu[9]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 7) + 4)) + 0))], (w * ((((-0.6123724356957946) * Tmu[0]) + ((-0.6123724356957946) * Tmu[3])) + (2.4494897427831783 * Tmu[5]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 7) + 5)) + 0))], (w * ((1.9364916731037083 * Tmu[2]) + ((-1.9364916731037083) * Tmu[7]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 7) + 6)) + 0))], (w * ((0.7905694150420948 * Tmu[0]) + ((-2.3717082451262845) * Tmu[3]))));
                 // aux column m = 0: U[t] = SUM_tau c[m][tau] [t+tau]^(0) over its 1 nonzero
                 // |tau| = 1 (aux_harmonics), for every |t| <= la + lb
                 for (int32_t h_x = 0; h_x < 4; h_x += 1) {
@@ -396,13 +394,13 @@ __global__ void ssperi3<0, 3, 1>(
                 for (int32_t tb = 0; tb < 10; tb += 1) {
                     Tmu[tb] = (1.0 * Vab[((0 * 10) + tb)]);
                 }
-                eri3[(od + ((n_aux * ((0 * 7) + 0)) + 1))] = (eri3[(od + ((n_aux * ((0 * 7) + 0)) + 1))] - (w * ((2.3717082451262845 * Tmu[1]) + ((-0.7905694150420948) * Tmu[6]))));
-                eri3[(od + ((n_aux * ((0 * 7) + 1)) + 1))] = (eri3[(od + ((n_aux * ((0 * 7) + 1)) + 1))] - (w * (3.8729833462074166 * Tmu[4])));
-                eri3[(od + ((n_aux * ((0 * 7) + 2)) + 1))] = (eri3[(od + ((n_aux * ((0 * 7) + 2)) + 1))] - (w * ((((-0.6123724356957946) * Tmu[1]) + ((-0.6123724356957946) * Tmu[6])) + (2.4494897427831783 * Tmu[8]))));
-                eri3[(od + ((n_aux * ((0 * 7) + 3)) + 1))] = (eri3[(od + ((n_aux * ((0 * 7) + 3)) + 1))] - (w * ((((-1.5) * Tmu[2]) + ((-1.5) * Tmu[7])) + (0.9999999999999999 * Tmu[9]))));
-                eri3[(od + ((n_aux * ((0 * 7) + 4)) + 1))] = (eri3[(od + ((n_aux * ((0 * 7) + 4)) + 1))] - (w * ((((-0.6123724356957946) * Tmu[0]) + ((-0.6123724356957946) * Tmu[3])) + (2.4494897427831783 * Tmu[5]))));
-                eri3[(od + ((n_aux * ((0 * 7) + 5)) + 1))] = (eri3[(od + ((n_aux * ((0 * 7) + 5)) + 1))] - (w * ((1.9364916731037083 * Tmu[2]) + ((-1.9364916731037083) * Tmu[7]))));
-                eri3[(od + ((n_aux * ((0 * 7) + 6)) + 1))] = (eri3[(od + ((n_aux * ((0 * 7) + 6)) + 1))] - (w * ((0.7905694150420948 * Tmu[0]) + ((-2.3717082451262845) * Tmu[3]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 7) + 0)) + 1))], (w * ((2.3717082451262845 * Tmu[1]) + ((-0.7905694150420948) * Tmu[6]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 7) + 1)) + 1))], (w * (3.8729833462074166 * Tmu[4])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 7) + 2)) + 1))], (w * ((((-0.6123724356957946) * Tmu[1]) + ((-0.6123724356957946) * Tmu[6])) + (2.4494897427831783 * Tmu[8]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 7) + 3)) + 1))], (w * ((((-1.5) * Tmu[2]) + ((-1.5) * Tmu[7])) + (0.9999999999999999 * Tmu[9]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 7) + 4)) + 1))], (w * ((((-0.6123724356957946) * Tmu[0]) + ((-0.6123724356957946) * Tmu[3])) + (2.4494897427831783 * Tmu[5]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 7) + 5)) + 1))], (w * ((1.9364916731037083 * Tmu[2]) + ((-1.9364916731037083) * Tmu[7]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 7) + 6)) + 1))], (w * ((0.7905694150420948 * Tmu[0]) + ((-2.3717082451262845) * Tmu[3]))));
                 // aux column m = 1: U[t] = SUM_tau c[m][tau] [t+tau]^(0) over its 1 nonzero
                 // |tau| = 1 (aux_harmonics), for every |t| <= la + lb
                 for (int32_t h_x = 0; h_x < 4; h_x += 1) {
@@ -452,13 +450,13 @@ __global__ void ssperi3<0, 3, 1>(
                 for (int32_t tb = 0; tb < 10; tb += 1) {
                     Tmu[tb] = (1.0 * Vab[((0 * 10) + tb)]);
                 }
-                eri3[(od + ((n_aux * ((0 * 7) + 0)) + 2))] = (eri3[(od + ((n_aux * ((0 * 7) + 0)) + 2))] - (w * ((2.3717082451262845 * Tmu[1]) + ((-0.7905694150420948) * Tmu[6]))));
-                eri3[(od + ((n_aux * ((0 * 7) + 1)) + 2))] = (eri3[(od + ((n_aux * ((0 * 7) + 1)) + 2))] - (w * (3.8729833462074166 * Tmu[4])));
-                eri3[(od + ((n_aux * ((0 * 7) + 2)) + 2))] = (eri3[(od + ((n_aux * ((0 * 7) + 2)) + 2))] - (w * ((((-0.6123724356957946) * Tmu[1]) + ((-0.6123724356957946) * Tmu[6])) + (2.4494897427831783 * Tmu[8]))));
-                eri3[(od + ((n_aux * ((0 * 7) + 3)) + 2))] = (eri3[(od + ((n_aux * ((0 * 7) + 3)) + 2))] - (w * ((((-1.5) * Tmu[2]) + ((-1.5) * Tmu[7])) + (0.9999999999999999 * Tmu[9]))));
-                eri3[(od + ((n_aux * ((0 * 7) + 4)) + 2))] = (eri3[(od + ((n_aux * ((0 * 7) + 4)) + 2))] - (w * ((((-0.6123724356957946) * Tmu[0]) + ((-0.6123724356957946) * Tmu[3])) + (2.4494897427831783 * Tmu[5]))));
-                eri3[(od + ((n_aux * ((0 * 7) + 5)) + 2))] = (eri3[(od + ((n_aux * ((0 * 7) + 5)) + 2))] - (w * ((1.9364916731037083 * Tmu[2]) + ((-1.9364916731037083) * Tmu[7]))));
-                eri3[(od + ((n_aux * ((0 * 7) + 6)) + 2))] = (eri3[(od + ((n_aux * ((0 * 7) + 6)) + 2))] - (w * ((0.7905694150420948 * Tmu[0]) + ((-2.3717082451262845) * Tmu[3]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 7) + 0)) + 2))], (w * ((2.3717082451262845 * Tmu[1]) + ((-0.7905694150420948) * Tmu[6]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 7) + 1)) + 2))], (w * (3.8729833462074166 * Tmu[4])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 7) + 2)) + 2))], (w * ((((-0.6123724356957946) * Tmu[1]) + ((-0.6123724356957946) * Tmu[6])) + (2.4494897427831783 * Tmu[8]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 7) + 3)) + 2))], (w * ((((-1.5) * Tmu[2]) + ((-1.5) * Tmu[7])) + (0.9999999999999999 * Tmu[9]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 7) + 4)) + 2))], (w * ((((-0.6123724356957946) * Tmu[0]) + ((-0.6123724356957946) * Tmu[3])) + (2.4494897427831783 * Tmu[5]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 7) + 5)) + 2))], (w * ((1.9364916731037083 * Tmu[2]) + ((-1.9364916731037083) * Tmu[7]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 7) + 6)) + 2))], (w * ((0.7905694150420948 * Tmu[0]) + ((-2.3717082451262845) * Tmu[3]))));
             }
         }
     }
