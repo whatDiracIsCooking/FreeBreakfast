@@ -32,9 +32,9 @@
 //!   `n_atom + A`, the aux shell's at `2 n_atom + A`), the gradient their
 //!   sum per atom. The bar is
 //!   `4 ε √N t`, one formula for both cases, printed with the sum in units
-//!   of `ε √N t`: water 0.02 (4.1e-12 against the 1e-11 it replaces), ZnH2
-//!   2.52, Zn's tight primitives cancelling inside each integral (the f
-//!   classes as much as the g ones), passing with a factor of 1.6.
+//!   of `ε √N t`: water 0.13 (1.3e-13), ZnH2 2.17, Zn's tight primitives
+//!   cancelling inside each integral (the f classes as much as the g
+//!   ones), passing with a factor of 1.8.
 //! - The guard: the contracted (mn|P) at the undisplaced geometry against
 //!   the committed one. The two are one sum of `N` products on another run
 //!   or card, so they differ by the kernels' rounding, a few `ε` of the
@@ -43,9 +43,11 @@
 //!   that moves the difference past its bar moves this by more, and fails
 //!   naming the command that writes the reference again.
 //!
-//! The ZnH2 case is a slow case (`docs/testing.md`, "Slow cases"): its
-//! ladder's (mn|P) contracted on the host, the guard, takes about a minute;
-//! the water's is its family's representative.
+//! The gradient's cells are cut toward the kernel's target as the steps
+//! cut them (`common/cut.rs`). The ZnH2 case is a slow case
+//! (`docs/testing.md`, "Slow cases"), 31 s in release on the RTX 3080,
+//! most of it the guard's (mn|P) contracted on the host; the water's,
+//! 0.6 s, is its family's representative.
 
 #![allow(
     clippy::disallowed_macros,
