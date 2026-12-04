@@ -24,6 +24,16 @@
 //!   sum, whose worst-case rounding is `o² v² ε |E_corr|`, 4e-13 Eh on
 //!   water. The bar sits above that; it is no bitwise check.
 //!
+//! - **Between GPU counts, 1e-11 Eh** on E_os, E_ss and every pair energy,
+//!   the pair phase dealt over two GPUs against the one-GPU run at the same
+//!   `[mp2] mem_per_gpu`: two logical GPUs of one card (tier 4) and two
+//!   devices (tier 5). The deal moves a block pair to another GPU and
+//!   changes nothing in it, and the host adds the gathered pair energies
+//!   in one order by pair index, so the total is independent of the deal
+//!   by construction; what differs is the transform's B_ia, whose rows
+//!   part across the GPUs, at rounding, under the same worst case of the
+//!   pair sum. It is no bitwise check.
+//!
 //! `frozen_core = true` is the count it resolves to and nothing else
 //! (`Mp2Table::frozen`, which `mp2_host.rs` holds), so the run under `true`
 //! and the run under water's `1` are one plan; they are compared here at
@@ -39,7 +49,7 @@
 
 mod common;
 
-use fb_core_gpu::budget::Backing;
+use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Calculation, Config, EriStep, Mp2PairsStep, Mp2Step, Run, ScfStep, run};
 use serde_json::Value;
@@ -314,6 +324,79 @@ fn pair_blocks_of_two_resident_and_streamed_give_one_energy() {
             &widest,
         );
     }
+}
+
+/// Water, every electron correlated, on `devices` with the pair phase cut
+/// from `[mp2] mem_per_gpu = limit` (`None` the default): its energies, its
+/// pair energies and the phase's block width and regime. The `mp2` step's
+/// scratch is held to one declaration on every GPU of the run: device and
+/// pinned bytes on each, gpu0's on every other.
+fn pair_phase_on(devices: &[i32], limit: Option<u64>) -> ([f64; 4], Vec<f64>, (usize, bool)) {
+    let mut config = mp2("h2o_ccpvdz", Some(0));
+    config.resources.devices = devices.to_vec();
+    config.mp2.as_mut().unwrap().mem_per_gpu = limit;
+    let run = ran(config);
+    let mut regions: Vec<_> = (run.plan.bus().ledger().regions().into_iter())
+        .filter(|r| r.step == "mp2")
+        .map(|r| (r.gpu, r.kind == Kind::Pinned, r.bytes))
+        .collect();
+    regions.sort_unstable();
+    let want: Vec<_> = (0..devices.len())
+        .flat_map(|g| [(g, false, regions[0].2), (g, true, regions[1].2)])
+        .collect();
+    assert_eq!(regions, want, "the pair phase's scratch on every GPU");
+    assert!(regions[0].2 > 0 && regions[1].2 > 0, "{regions:?}");
+    let out = run.plan.output(Mp2Step);
+    (
+        energies(&run),
+        out.pair_energies().to_vec(),
+        (out.block_width(), out.resident()),
+    )
+}
+
+/// The pair phase dealt over `devices` against the one-GPU run, E_os, E_ss,
+/// E_corr and every pair energy at [`PLACEMENT_BAR`], at three limits: the
+/// default, one block pair, which leaves every GPU past gpu0 no share;
+/// and pair blocks of two occupied orbitals with B_ia resident and
+/// streamed, six block pairs of water's five orbitals dealt in turn,
+/// the ragged last block's among them.
+fn against_one_gpu(devices: &[i32]) {
+    let (q, o, v) = water();
+    let block = (2 * v) * (2 * v);
+    let limits = [
+        (None, (o, true)),
+        (Some(8 * (q * o * v + block) as u64), (2, true)),
+        (Some(8 * (4 * q * v + block) as u64), (2, false)),
+    ];
+    for (limit, cut) in limits {
+        let (one, one_pairs, one_cut) = pair_phase_on(&[0], limit);
+        let (many, many_pairs, many_cut) = pair_phase_on(devices, limit);
+        assert_eq!(one_cut, cut, "the phase on one GPU at {limit:?}");
+        assert_eq!(many_cut, cut, "one phase for every GPU on {devices:?}");
+        let what = format!("{devices:?}, pair blocks of {}, resident {}", cut.0, cut.1);
+        same(&what, &many, &one);
+        let off = common::max_abs_difference(&many_pairs, &one_pairs);
+        println!("{what}: max |pair energy against one GPU| = {off:.1e}");
+        assert!(off <= PLACEMENT_BAR, "{what}: a pair energy off by {off:e}");
+    }
+}
+
+/// The pair phase on two logical GPUs of one card against one GPU.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn two_logical_gpus_give_one_gpus_pair_energies() {
+    let _card = common::hold_the_card();
+    against_one_gpu(&[0, 0]);
+}
+
+/// Needs two GPUs. The pair phase on devices 0 and 1 against one GPU.
+#[test]
+#[ignore = "tier 5: needs two GPUs"]
+fn tier5_two_devices_give_one_gpus_pair_energies() {
+    let _card = common::hold_the_card();
+    let n = fb_core_gpu::device::device_count().unwrap();
+    assert!(n >= 2, "{n} devices");
+    against_one_gpu(&[0, 1]);
 }
 
 /// The round trips of the two steps through their files

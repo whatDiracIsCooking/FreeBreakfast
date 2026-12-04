@@ -2,7 +2,8 @@
 //! `mp2_pairs`, the [`EriManager`]'s orbital-block transform of B at the
 //! SCF's C into the (active occupied, virtual) block, on every GPU, its
 //! `Output` B_ia on the host heap; and `mp2`, `fb-mp2`'s pair phase over
-//! B_ia on gpu0, its `Output` the pair energies and their sums.
+//! B_ia, its block pairs dealt across every GPU, its `Output` the pair
+//! energies and their sums.
 //!
 //! **Their files** (`docs/step_files.md`, "Files"), each written at the
 //! step's end when it writes, under a temporary name then renamed, and
@@ -22,7 +23,7 @@
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::device::part;
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out};
 use fb_integrals::df_eri::EriManager;
 use fb_mp2::PairPhase;
 use serde::Deserialize;
@@ -33,7 +34,7 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Files, GPU0, Report, aux_basis, lock_eri_and_every_gpu, read_file, table, write_file,
+    Files, Report, aux_basis, lock_eri_and_every_gpu, read_file, table, write_file,
 };
 use crate::write::write_json;
 
@@ -258,7 +259,7 @@ impl Report for Mp2PairsStep {
     }
 }
 
-/// The `mp2` step: on gpu0, reading B_ia and the SCF's orbital energies.
+/// The `mp2` step: all-GPU, reading B_ia and the SCF's orbital energies.
 #[derive(Clone, Copy)]
 pub struct Mp2Step;
 
@@ -337,8 +338,8 @@ impl Mp2Output {
         self.phase.width()
     }
 
-    /// Whether B_ia is held whole on gpu0 through the pair phase; otherwise
-    /// two blocks of it are uploaded in turn.
+    /// Whether B_ia is held whole on each GPU through the pair phase;
+    /// otherwise two blocks of it are uploaded in turn.
     #[must_use]
     pub fn resident(&self) -> bool {
         self.phase.resident()
@@ -365,8 +366,8 @@ fn pairs_shape(config: &Config, dims: &Dims) -> Vec<usize> {
     Vec::from([o, o, 2])
 }
 
-/// The step's scratch on gpu0, one layout for `mem_budget`'s declaration
-/// and `run`'s carving: the active orbital energies, the phase's scratch
+/// The step's scratch on each GPU, the same on every one, one layout for
+/// `mem_budget`'s declaration and `run`'s carving: the active orbital energies, the phase's scratch
 /// and the pair energies on the device; pinned, the energies' and the pair
 /// energies' host ends and the phase's staging.
 struct Tenants {
@@ -437,7 +438,8 @@ fn write_files(out: &Mp2Output, shared: &Shared) -> Status {
 
 impl Step<MainBus> for Mp2Step {
     const NAME: &'static str = "mp2";
-    /// The ring stream the pair phase uploads B_ia's blocks on.
+    /// The ring stream a GPU's share of the pair phase uploads B_ia's
+    /// blocks on.
     const STREAMS: usize = 1;
     type Output = Mp2Output;
     type Reads = (ScfStep, Mp2PairsStep);
@@ -447,14 +449,15 @@ impl Step<MainBus> for Mp2Step {
     }
 
     fn placement(_: &Shared) -> Placement {
-        Placement::Gpu0
+        Placement::AllGpus
     }
 
-    /// The pair phase cut from `[mp2] mem_per_gpu` ([`PairPhase::new`]):
-    /// its device scratch on gpu0, B_ia whole or two blocks of it and V,
-    /// declared at what the phase takes, with the orbital energies and the
-    /// pair energies beside it and their pinned ends; gpu0's lock; the
-    /// pair energies on the heap.
+    /// The pair phase cut from `[mp2] mem_per_gpu` ([`PairPhase::new`]),
+    /// the one limit every GPU is granted, so its block is the narrowest
+    /// any GPU's grant allows: on every GPU its device scratch, B_ia whole
+    /// or two blocks of it and V, declared at what the phase takes, with
+    /// the orbital energies and that GPU's pair energies beside it and
+    /// their pinned ends; every GPU's lock; the pair energies on the heap.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[mp2]`, for a limit that holds no pair
@@ -477,9 +480,11 @@ impl Step<MainBus> for Mp2Step {
             ))
         })?;
         let t = tenants(&phase, o, v);
-        budget.scratch(GPU0, Kind::Device, t.device.bytes());
-        budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
-        budget.locks([LockId::Gpu(GPU0)]);
+        for gpu in 0..budget.gpus() {
+            budget.scratch(gpu, Kind::Device, t.device.bytes());
+            budget.scratch(gpu, Kind::Pinned, t.pinned.bytes());
+        }
+        budget.locks((0..budget.gpus()).map(LockId::Gpu));
         Ok(Mp2Output {
             pairs: budget.heap(2 * o * o),
             opposite_spin: 0.0,
@@ -490,13 +495,17 @@ impl Step<MainBus> for Mp2Step {
         })
     }
 
-    /// The pair phase over B_ia at the SCF's orbital energies, its pair
-    /// energies read once after the step's last enqueue and summed on the
-    /// host; or, loading, the step's files in its place.
+    /// The pair phase over B_ia at the SCF's orbital energies, its block
+    /// pairs dealt across the GPUs ([`PairPhase::run_share`]), each GPU's
+    /// share enqueued on its thread of the fan-out and its pair energies
+    /// read once after its last enqueue; the host gathers them by pair
+    /// ([`PairPhase::gather`]) and sums them in the one order
+    /// ([`fb_mp2::sum`]), whatever the GPU count. Or, loading, the step's
+    /// files in its place.
     ///
     /// # Errors
-    /// The phase's ([`PairPhase::run`]) or a copy's failure;
-    /// `InvalidConfig` with no device. A file's `Io`.
+    /// A share's ([`PairPhase::run_share`]) or a copy's failure, the first
+    /// GPU's in GPU order; `InvalidConfig` with no device. A file's `Io`.
     fn run(
         out: &mut Mp2Output,
         view: &View<'_, MainBus, Self>,
@@ -518,41 +527,56 @@ impl Step<MainBus> for Mp2Step {
             );
             return write_files(out, shared);
         }
-        let ring = (streams.gpus().iter())
-            .find(|g| g.gpu() == GPU0)
-            .and_then(|g| g.streams().first())
-            .ok_or_else(|| Error::config("the mp2 step runs on a device"))?;
+        if streams.gpus().is_empty() {
+            return Err(Error::config("the mp2 step runs on a device"));
+        }
         let scf = view.read(ScfStep);
         let pairs = view.read(Mp2PairsStep);
-        let gpu = &*held.gpu(GPU0);
-        let t = tenants(&out.phase, o, v);
-        // The active orbital energies, from the SCF's host copy; the
-        // `Pending` is dropped, its pinned end a tenant of the lease.
-        let mut staged = scratch.pinned(GPU0, t.h_eps);
-        staged.copy_from_slice(&scf.epsilon()[frozen..frozen + o + v]);
-        let mut eps = scratch.device(GPU0, t.eps);
-        drop(gpu.stream().upload(&mut eps, staged)?);
-        let mut on_device = scratch.device(GPU0, t.pairs);
-        // The staging comes home, its last copy waited for by the phase.
-        out.phase.run(
-            gpu,
-            ring,
-            scratch.pinned(GPU0, t.staging),
-            pairs.b(),
-            &part(&eps, 0, o),
-            &part(&eps, o, v),
-            &mut scratch.device(GPU0, t.scratch),
-            &mut on_device,
-        )?;
-        let read = gpu
-            .stream()
-            .download(scratch.pinned(GPU0, t.h_pairs), &on_device)?;
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "the mp2 step reads its pair energies on the host, to sum and write them, after the step's last enqueue (docs/gpu_layer.md, \"The runtime\")"
-        )]
-        let host = read.sync()?;
-        out.pairs.copy_from_slice(&host[..2 * o * o]);
+        let b_ia = pairs.b();
+        let eps_host = &scf.epsilon()[frozen..frozen + o + v];
+        let phase = out.phase;
+        // A GPU's resources and its ring stream, in GPU order.
+        let work: Vec<_> = held.all_gpus().into_iter().zip(streams.gpus()).collect();
+        let n = work.len();
+        let shares = fan_out(work, |(gpu, its)| {
+            let k = gpu.gpu();
+            // The layout is every GPU's; a lease carves a span once.
+            let t = tenants(&phase, o, v);
+            let ring = (its.streams().first())
+                .ok_or_else(|| Error::config("the mp2 step has a ring stream a GPU"))?;
+            // The active orbital energies, from the SCF's host copy; the
+            // `Pending` is dropped, its pinned end a tenant of the lease.
+            let mut staged = scratch.pinned(k, t.h_eps);
+            staged.copy_from_slice(eps_host);
+            let mut eps = scratch.device(k, t.eps);
+            drop(gpu.stream().upload(&mut eps, staged)?);
+            let mut on_device = scratch.device(k, t.pairs);
+            // The staging comes home, its last copy waited for by the phase.
+            phase.run_share(
+                (k, n),
+                gpu,
+                ring,
+                scratch.pinned(k, t.staging),
+                b_ia,
+                &part(&eps, 0, o),
+                &part(&eps, o, v),
+                &mut scratch.device(k, t.scratch),
+                &mut on_device,
+            )?;
+            let read = gpu
+                .stream()
+                .download(scratch.pinned(k, t.h_pairs), &on_device)?;
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "the mp2 step reads each GPU's pair energies on the host, to gather, sum and write them, after that GPU's last enqueue (docs/gpu_layer.md, \"The runtime\")"
+            )]
+            let host = read.sync();
+            host
+        })?;
+        // Every pair from the GPU that ran its block pair, laid out by
+        // pair: the sum's order holds no trace of the deal.
+        let shares: Vec<&[f64]> = shares.iter().map(|host| &host[..2 * o * o]).collect();
+        phase.gather(&shares, &mut out.pairs);
         [out.opposite_spin, out.same_spin] = fb_mp2::sum(&out.pairs, o);
         // The phase leaves i ≥ j; the pair energies are symmetric.
         for spin in [0, o * o] {

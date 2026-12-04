@@ -25,6 +25,6 @@ write = false
 
 [mp2]                  # optional
 frozen_core = true     # default true: the chemical core by element; false: all electrons; N: the lowest N occupied
-mem_per_gpu = 2147483648   # bytes of gpu0 the pair phase is cut within; default the larger of 2 GiB and its least
+mem_per_gpu = 2147483648   # bytes of each GPU the pair phase is cut within; default the larger of 2 GiB and its least
 load = false           # load: read mp2.json and pair_energies.npy from the input; write: them, on by default
 write = true
