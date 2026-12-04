@@ -351,6 +351,10 @@ impl ConventionalManager {
     /// momentum, naming the shell; `InvalidConfig` for a limit under
     /// [`Self::least_mem_per_gpu`], naming `[eri] mem_per_gpu`, its value
     /// and the least.
+    ///
+    /// # Panics
+    /// If a shell row block's rectangle is over the batch width chosen,
+    /// which is at least the largest block's: never.
     #[debug_requires(le!(1, ring) && le!(ring, 2), "a ring of one or two")]
     #[debug_requires(eq!(dims.n_ao, basis.nao_sphe() as usize), "dims are the basis's")]
     #[debug_requires(
