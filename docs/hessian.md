@@ -718,7 +718,11 @@ binary (`calculation = "gradient"`, the `df_gradient` step's run in
 2026-12-04): ZnH₂ in cc-pVDZ / cc-pVDZ-acCD-6-6, 146.3 s to 2.00 s, the
 probe's 2.04 s for the kernels alone; gly5 in cc-pVDZ / cc-pVDZ-JKFIT,
 1.80 s to 1.61 s. The gradients agree to 1.8e-13 and 1.3e-12
-hartree/bohr, against largest components of 0.013 and 0.069.
+hartree/bohr, against largest components of 0.013 and 0.069. The kernel tests (`integrals/gpu/tests/three_center_*.rs`) cut their
+launches by the same rule (`tests/common/cut.rs`): ZnH₂ in cc-pVTZ /
+cc-pVTZ-acCD-6-6, through `(gg|8)`, takes its gradient case from about
+340 s a gradient to 31 s a case, and its Hessian case from 549 s to 109 s,
+in release on the RTX 3080 (#2385).
 
 ### Frequencies
 
