@@ -89,6 +89,9 @@ fn go() -> Status {
     };
     let run = run(config, backing)?;
     run.write()?;
+    // The run's buffered lines first, so the summary follows them on
+    // stdout rather than landing among them.
+    log::flush();
     if let Some(output) = run.plan.bus().shared().config.output.as_ref()
         && !args.budget_only
     {

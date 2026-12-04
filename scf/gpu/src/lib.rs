@@ -5,7 +5,7 @@
 //! `fb-steps` is a thin wrapper over it, as `core_hamiltonian` is over
 //! `fb-integrals-host` (`docs/programming_model.md`, "The MainBus and its
 //! steps"): the step reads its table into [`Options`], declares the
-//! [`layout`]'s bytes in its `mem_budget`, and in its `run` carves a
+//! [`layout()`]'s bytes in its `mem_budget`, and in its `run` carves a
 //! [`Loop`] from its scratch and runs it; this crate knows nothing of the
 //! bus, the config or another step.
 //!
@@ -116,7 +116,7 @@
 //! −2164.2 Eh against a converged −2144.3 Eh), and EDIIS would weigh that
 //! vertex and stall. The ring's history is at most 16 with it, the EDIIS
 //! solve's `2^m − 1` faces; its energy half is `cap × n²` doubles more,
-//! counted by the [`layout`] only with the option on. It is orthogonal to
+//! counted by the [`layout()`] only with the option on. It is orthogonal to
 //! `[eri] fp32_copy`: the switch's reset empties the one ring.
 //!
 //! **EDIIS at an open shell** takes its model energy over the spin
@@ -144,7 +144,12 @@
 //! diagonal ([`Davidson`], its vectors the caller's step scratch). The
 //! Hessian's CPHF and the stability check of `fb-steps` both apply M
 //! through it; the check runs the Davidson on it, preconditioned by
-//! `(ε_a − ε_i)⁻¹` above [`DENOMINATOR_FLOOR`].
+//! `(ε_a − ε_i)⁻¹` above [`DENOMINATOR_FLOOR`]. At
+//! [`OrbitalHessian::triplet_weights`] the same product is the real
+//! triplet Hessian `M_T`, the RHF → UHF instability operator, whose G has
+//! no Coulomb term (`G_T = −½ K`); the check's `[stability] kind =
+//! "triplet"` (or `"both"`) runs the Davidson on that, by the same
+//! preconditioner.
 
 //! **`[scf] algorithm`: GDM, from the guess or after DIIS.** Off by
 //! default (`"diis"`, the loop above, unchanged). `"diis+gdm"` runs the
@@ -164,7 +169,7 @@
 //! last accepted energy, and the converged orbitals are published as a
 //! DIIS run's, from F as built. GDM turns are fp64: the switch ends an
 //! fp32 phase, and GDM's are not timed by stage. RHF only; its tenants
-//! are in the [`layout`] only with the option on.
+//! are in the [`layout()`] only with the option on.
 //!
 //! **`"trah"` and `"diis+trah"`: the trust-region augmented Hessian**
 //! (Helmich-Paris, J. Chem. Phys. 154, 164104 (2021); the module
@@ -182,7 +187,7 @@
 //! converged orbitals are published as GDM's. Its macro-iterations are
 //! kept in [`Outcome::macro_iterations`], and every run's J/K passes in
 //! [`Outcome::jk_passes`]. fp64, RHF only; its tenants, GDM's and the
-//! augmented Davidson's, are in the [`layout`] only with the option on.
+//! augmented Davidson's, are in the [`layout()`] only with the option on.
 //!
 //! **`[scf] follow_instability`: from a saddle point to the lower
 //! solution.** Off by default (the loop unchanged). With it, a converged
@@ -212,7 +217,7 @@
 //! warning and the converged solution published, its stability unchecked
 //! ([`Outcome::follow_unconverged`]). RHF only; its tenants, the
 //! Davidson's at one root and the product's at one left factor, and GDM's for the rotation and the descent, are in the
-//! [`layout`] only with the option on.
+//! [`layout()`] only with the option on.
 
 #![forbid(unsafe_code)]
 

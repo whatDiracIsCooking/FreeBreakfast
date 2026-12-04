@@ -101,18 +101,19 @@ def config(xyz: Path, scf: dict, log_level: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def loop_seconds(log: str) -> float | None:
+def loop_seconds(log: str) -> float:
     """The SCF loop's wall time off ``log``'s stamps: from the guess's
     factor to the converged line, a follow's Davidson and its turns among
-    it, the stability step after it not."""
+    it, the stability step after it not. A converged run logs both."""
     stamps = {}
     for line in log.splitlines():
         stamp = STAMP.match(line)
         for key in (LOOP_OPEN, LOOP_CLOSE):
             if stamp and key in line:
                 stamps[key] = datetime.fromisoformat(stamp.group(1))
-    if len(stamps) < 2:
-        return None
+    missing = [key for key in (LOOP_OPEN, LOOP_CLOSE) if key not in stamps]
+    if missing:
+        raise ValueError(f"the log has no stamped {missing[0]!r} line")
     return (stamps[LOOP_CLOSE] - stamps[LOOP_OPEN]).total_seconds()
 
 
@@ -149,7 +150,14 @@ def read_run(directory: Path, log: str, status: int) -> dict:
     stability = out / "stability.json"
     if stability.exists():
         record = json.loads(stability.read_text())
-        row.update(lowest=min(record["eigenvalues"]), stable=record["stable"])
+        # Each kind checked, `singlet` and `triplet`, keeps its own.
+        lowest = min(
+            value
+            for kind in ("singlet", "triplet")
+            if kind in record
+            for value in record[kind]["eigenvalues"]
+        )
+        row.update(lowest=lowest, stable=record["stable"])
     return row
 
 
@@ -190,7 +198,7 @@ def cell(row: dict) -> list[str]:
     return [
         turns,
         f"{row['jk_passes']}",
-        "—" if row["seconds"] is None else f"{row['seconds']:.2f}",
+        f"{row['seconds']:.2f}",
         f"{row['energy']:.9f}",
         check,
     ]

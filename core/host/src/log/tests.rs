@@ -2,7 +2,9 @@
 //! it, which need no logger installed: nothing here moves the process's
 //! level or writes a line.
 
-use super::{LogLevel, Tag};
+use std::io::{self, BufWriter, Write};
+
+use super::{LogLevel, Tag, put};
 
 const LEVELS: [LogLevel; 7] = [
     LogLevel::Trace,
@@ -62,4 +64,50 @@ fn a_tag_is_spdlogs_name_in_its_colour_only_when_coloured() {
             "{level:?}"
         );
     }
+}
+
+/// Every write a [`BufWriter`] passes on, kept apart.
+struct Chunks(Vec<Vec<u8>>);
+
+impl Write for Chunks {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.push(bytes.to_vec());
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Catches a line written in pieces, which a buffer that fills between
+/// them flushes split: the stamp of gly10's `scf: converged in` on one
+/// line of the binary's stdout and its message after the binary's own
+/// lines (#2510). Through a small buffer, every write it passes on ends
+/// at a line's end, the lines of every length about its capacity.
+#[test]
+fn a_full_buffer_flushes_between_lines_never_inside_one() {
+    let mut sink = BufWriter::with_capacity(64, Chunks(Vec::new()));
+    let mut lines = String::new();
+    for len in (1..100).step_by(7) {
+        let line = format!("[stamp] [{len}] {}", "x".repeat(len));
+        put(
+            &mut sink,
+            format_args!("[stamp] [{len}] {}", "x".repeat(len)),
+        )
+        .unwrap();
+        lines += &line;
+        lines.push('\n');
+    }
+    let chunks = sink.into_inner().map_err(|e| e.into_error()).unwrap().0;
+    assert!(chunks.len() > 1, "the buffer never filled");
+    for chunk in &chunks {
+        assert_eq!(
+            chunk.last(),
+            Some(&b'\n'),
+            "{}",
+            String::from_utf8_lossy(chunk)
+        );
+    }
+    assert_eq!(chunks.concat(), lines.into_bytes());
 }
