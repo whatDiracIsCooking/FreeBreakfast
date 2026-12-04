@@ -65,21 +65,21 @@ __global__ void ssperi3<2, 2, 0>(
         int32_t differ = (dg < 1);
         // LOW-STACK (#606): per-axis E tables for the bra and the aux record in place
         // of both E blocks, [r]^(0) into a local R as it forms, the contraction as
-        // loops through U[t] of one aux row, and the elements accumulated in place in
-        // the cell's own packed slots, a diagonal pair's mirrored at the end: no nA nB
+        // loops through U[t] of one aux row, and the elements added into the cell's
+        // packed slots by AtomicAdd, a diagonal pair's mirror with each add: no nA nB
         // nP accumulators
-        // the cell's own elements, zeroed: no other cell writes them
-        for (int32_t i = 0; i < 5; i += 1) {
-            for (int32_t j = 0; j < 5; j += 1) {
-                for (int32_t k = 0; k < 1; k += 1) {
-                    eri3[(od + ((n_aux * ((i * 5) + j)) + k))] = 0.0;
-                }
-            }
-        }
+        // PACKED_ADDS (FreeBreakfast#2537): every write into eri3 is an AtomicAdd into
+        // an output the CALLER ZEROES; the kernel never zeroes it. A cell may be
+        // launched as SUB-CELLS, sub-ranges of its bra records (ab_rec0 .. ab_rec1)
+        // and of its aux records (p_rec0 .. p_rec1) with dst and diag copied: the
+        // record sums are linear, and each sub-cell adds its share, a diagonal pair's
+        // mirror included
         double R[35];
         double U[35];
         double Vab[36];
         double Tmu[6];
+        // diagonal AO shell pair (diag): mu >= nu formed, each mirrored once into the
+        // full square spherical block
         // the bra records of the cell's shell pair, serially
         for (int32_t ib = b0; ib < b1; ib += 1) {
             double ze = zeta_ab[ib];
@@ -449,74 +449,93 @@ __global__ void ssperi3<2, 2, 0>(
                 for (int32_t tb = 0; tb < 6; tb += 1) {
                     Tmu[tb] = (1.7320508075688772 * Vab[((1 * 6) + tb)]);
                 }
-                eri3[(od + ((n_aux * ((0 * 5) + 0)) + 0))] = (eri3[(od + ((n_aux * ((0 * 5) + 0)) + 0))] + (w * (1.7320508075688772 * Tmu[1])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 0)) + 0))], (w * (1.7320508075688772 * Tmu[1])));
                 if (differ) {
-                    eri3[(od + ((n_aux * ((0 * 5) + 1)) + 0))] = (eri3[(od + ((n_aux * ((0 * 5) + 1)) + 0))] + (w * (1.7320508075688772 * Tmu[4])));
+                    atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 1)) + 0))], (w * (1.7320508075688772 * Tmu[4])));
                 }
                 if (differ) {
-                    eri3[(od + ((n_aux * ((0 * 5) + 2)) + 0))] = (eri3[(od + ((n_aux * ((0 * 5) + 2)) + 0))] + (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
+                    atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 2)) + 0))], (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
                 }
                 if (differ) {
-                    eri3[(od + ((n_aux * ((0 * 5) + 3)) + 0))] = (eri3[(od + ((n_aux * ((0 * 5) + 3)) + 0))] + (w * (1.7320508075688772 * Tmu[2])));
+                    atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 3)) + 0))], (w * (1.7320508075688772 * Tmu[2])));
                 }
                 if (differ) {
-                    eri3[(od + ((n_aux * ((0 * 5) + 4)) + 0))] = (eri3[(od + ((n_aux * ((0 * 5) + 4)) + 0))] + (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
+                    atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 4)) + 0))], (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
                 }
                 for (int32_t tb = 0; tb < 6; tb += 1) {
                     Tmu[tb] = (1.7320508075688772 * Vab[((4 * 6) + tb)]);
                 }
-                eri3[(od + ((n_aux * ((1 * 5) + 0)) + 0))] = (eri3[(od + ((n_aux * ((1 * 5) + 0)) + 0))] + (w * (1.7320508075688772 * Tmu[1])));
-                eri3[(od + ((n_aux * ((1 * 5) + 1)) + 0))] = (eri3[(od + ((n_aux * ((1 * 5) + 1)) + 0))] + (w * (1.7320508075688772 * Tmu[4])));
+                atomicAdd(&eri3[(od + ((n_aux * ((1 * 5) + 0)) + 0))], (w * (1.7320508075688772 * Tmu[1])));
+                if (0 < dg) {
+                    atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 1)) + 0))], (w * (1.7320508075688772 * Tmu[1])));
+                }
+                atomicAdd(&eri3[(od + ((n_aux * ((1 * 5) + 1)) + 0))], (w * (1.7320508075688772 * Tmu[4])));
                 if (differ) {
-                    eri3[(od + ((n_aux * ((1 * 5) + 2)) + 0))] = (eri3[(od + ((n_aux * ((1 * 5) + 2)) + 0))] + (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
+                    atomicAdd(&eri3[(od + ((n_aux * ((1 * 5) + 2)) + 0))], (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
                 }
                 if (differ) {
-                    eri3[(od + ((n_aux * ((1 * 5) + 3)) + 0))] = (eri3[(od + ((n_aux * ((1 * 5) + 3)) + 0))] + (w * (1.7320508075688772 * Tmu[2])));
+                    atomicAdd(&eri3[(od + ((n_aux * ((1 * 5) + 3)) + 0))], (w * (1.7320508075688772 * Tmu[2])));
                 }
                 if (differ) {
-                    eri3[(od + ((n_aux * ((1 * 5) + 4)) + 0))] = (eri3[(od + ((n_aux * ((1 * 5) + 4)) + 0))] + (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
+                    atomicAdd(&eri3[(od + ((n_aux * ((1 * 5) + 4)) + 0))], (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
                 }
                 for (int32_t tb = 0; tb < 6; tb += 1) {
                     Tmu[tb] = ((((-0.5) * Vab[((0 * 6) + tb)]) + ((-0.5) * Vab[((3 * 6) + tb)])) + (1.0 * Vab[((5 * 6) + tb)]));
                 }
-                eri3[(od + ((n_aux * ((2 * 5) + 0)) + 0))] = (eri3[(od + ((n_aux * ((2 * 5) + 0)) + 0))] + (w * (1.7320508075688772 * Tmu[1])));
-                eri3[(od + ((n_aux * ((2 * 5) + 1)) + 0))] = (eri3[(od + ((n_aux * ((2 * 5) + 1)) + 0))] + (w * (1.7320508075688772 * Tmu[4])));
-                eri3[(od + ((n_aux * ((2 * 5) + 2)) + 0))] = (eri3[(od + ((n_aux * ((2 * 5) + 2)) + 0))] + (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((2 * 5) + 0)) + 0))], (w * (1.7320508075688772 * Tmu[1])));
+                if (0 < dg) {
+                    atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 2)) + 0))], (w * (1.7320508075688772 * Tmu[1])));
+                }
+                atomicAdd(&eri3[(od + ((n_aux * ((2 * 5) + 1)) + 0))], (w * (1.7320508075688772 * Tmu[4])));
+                if (0 < dg) {
+                    atomicAdd(&eri3[(od + ((n_aux * ((1 * 5) + 2)) + 0))], (w * (1.7320508075688772 * Tmu[4])));
+                }
+                atomicAdd(&eri3[(od + ((n_aux * ((2 * 5) + 2)) + 0))], (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
                 if (differ) {
-                    eri3[(od + ((n_aux * ((2 * 5) + 3)) + 0))] = (eri3[(od + ((n_aux * ((2 * 5) + 3)) + 0))] + (w * (1.7320508075688772 * Tmu[2])));
+                    atomicAdd(&eri3[(od + ((n_aux * ((2 * 5) + 3)) + 0))], (w * (1.7320508075688772 * Tmu[2])));
                 }
                 if (differ) {
-                    eri3[(od + ((n_aux * ((2 * 5) + 4)) + 0))] = (eri3[(od + ((n_aux * ((2 * 5) + 4)) + 0))] + (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
+                    atomicAdd(&eri3[(od + ((n_aux * ((2 * 5) + 4)) + 0))], (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
                 }
                 for (int32_t tb = 0; tb < 6; tb += 1) {
                     Tmu[tb] = (1.7320508075688772 * Vab[((2 * 6) + tb)]);
                 }
-                eri3[(od + ((n_aux * ((3 * 5) + 0)) + 0))] = (eri3[(od + ((n_aux * ((3 * 5) + 0)) + 0))] + (w * (1.7320508075688772 * Tmu[1])));
-                eri3[(od + ((n_aux * ((3 * 5) + 1)) + 0))] = (eri3[(od + ((n_aux * ((3 * 5) + 1)) + 0))] + (w * (1.7320508075688772 * Tmu[4])));
-                eri3[(od + ((n_aux * ((3 * 5) + 2)) + 0))] = (eri3[(od + ((n_aux * ((3 * 5) + 2)) + 0))] + (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
-                eri3[(od + ((n_aux * ((3 * 5) + 3)) + 0))] = (eri3[(od + ((n_aux * ((3 * 5) + 3)) + 0))] + (w * (1.7320508075688772 * Tmu[2])));
+                atomicAdd(&eri3[(od + ((n_aux * ((3 * 5) + 0)) + 0))], (w * (1.7320508075688772 * Tmu[1])));
+                if (0 < dg) {
+                    atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 3)) + 0))], (w * (1.7320508075688772 * Tmu[1])));
+                }
+                atomicAdd(&eri3[(od + ((n_aux * ((3 * 5) + 1)) + 0))], (w * (1.7320508075688772 * Tmu[4])));
+                if (0 < dg) {
+                    atomicAdd(&eri3[(od + ((n_aux * ((1 * 5) + 3)) + 0))], (w * (1.7320508075688772 * Tmu[4])));
+                }
+                atomicAdd(&eri3[(od + ((n_aux * ((3 * 5) + 2)) + 0))], (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
+                if (0 < dg) {
+                    atomicAdd(&eri3[(od + ((n_aux * ((2 * 5) + 3)) + 0))], (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
+                }
+                atomicAdd(&eri3[(od + ((n_aux * ((3 * 5) + 3)) + 0))], (w * (1.7320508075688772 * Tmu[2])));
                 if (differ) {
-                    eri3[(od + ((n_aux * ((3 * 5) + 4)) + 0))] = (eri3[(od + ((n_aux * ((3 * 5) + 4)) + 0))] + (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
+                    atomicAdd(&eri3[(od + ((n_aux * ((3 * 5) + 4)) + 0))], (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
                 }
                 for (int32_t tb = 0; tb < 6; tb += 1) {
                     Tmu[tb] = ((0.8660254037844386 * Vab[((0 * 6) + tb)]) + ((-0.8660254037844386) * Vab[((3 * 6) + tb)]));
                 }
-                eri3[(od + ((n_aux * ((4 * 5) + 0)) + 0))] = (eri3[(od + ((n_aux * ((4 * 5) + 0)) + 0))] + (w * (1.7320508075688772 * Tmu[1])));
-                eri3[(od + ((n_aux * ((4 * 5) + 1)) + 0))] = (eri3[(od + ((n_aux * ((4 * 5) + 1)) + 0))] + (w * (1.7320508075688772 * Tmu[4])));
-                eri3[(od + ((n_aux * ((4 * 5) + 2)) + 0))] = (eri3[(od + ((n_aux * ((4 * 5) + 2)) + 0))] + (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
-                eri3[(od + ((n_aux * ((4 * 5) + 3)) + 0))] = (eri3[(od + ((n_aux * ((4 * 5) + 3)) + 0))] + (w * (1.7320508075688772 * Tmu[2])));
-                eri3[(od + ((n_aux * ((4 * 5) + 4)) + 0))] = (eri3[(od + ((n_aux * ((4 * 5) + 4)) + 0))] + (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
-            }
-        }
-        // diagonal AO shell pair (diag): mu >= nu formed, each mirrored once into the
-        // full square spherical block
-        if (0 < dg) {
-            for (int32_t i = 0; i < 5; i += 1) {
-                for (int32_t j = 0; j < i; j += 1) {
-                    for (int32_t k = 0; k < 1; k += 1) {
-                        eri3[(od + ((n_aux * ((j * 5) + i)) + k))] = eri3[(od + ((n_aux * ((i * 5) + j)) + k))];
-                    }
+                atomicAdd(&eri3[(od + ((n_aux * ((4 * 5) + 0)) + 0))], (w * (1.7320508075688772 * Tmu[1])));
+                if (0 < dg) {
+                    atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 4)) + 0))], (w * (1.7320508075688772 * Tmu[1])));
                 }
+                atomicAdd(&eri3[(od + ((n_aux * ((4 * 5) + 1)) + 0))], (w * (1.7320508075688772 * Tmu[4])));
+                if (0 < dg) {
+                    atomicAdd(&eri3[(od + ((n_aux * ((1 * 5) + 4)) + 0))], (w * (1.7320508075688772 * Tmu[4])));
+                }
+                atomicAdd(&eri3[(od + ((n_aux * ((4 * 5) + 2)) + 0))], (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
+                if (0 < dg) {
+                    atomicAdd(&eri3[(od + ((n_aux * ((2 * 5) + 4)) + 0))], (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
+                }
+                atomicAdd(&eri3[(od + ((n_aux * ((4 * 5) + 3)) + 0))], (w * (1.7320508075688772 * Tmu[2])));
+                if (0 < dg) {
+                    atomicAdd(&eri3[(od + ((n_aux * ((3 * 5) + 4)) + 0))], (w * (1.7320508075688772 * Tmu[2])));
+                }
+                atomicAdd(&eri3[(od + ((n_aux * ((4 * 5) + 4)) + 0))], (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
             }
         }
     }

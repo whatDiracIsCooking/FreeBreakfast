@@ -30,6 +30,7 @@ use super::gradient::{aux_funcs, launches};
 use super::layout::{Regions, scratch_layout, widest};
 use super::manager::GpuState;
 use super::pass::pair_columns;
+use super::split::Split;
 use super::{DEFAULT_MEM_PER_GPU, EriDims, EriManager, GPU0, for_each_pair};
 use crate::records::{BraRecords, class_of};
 
@@ -286,68 +287,6 @@ fn sum_onto_gpu0(
     Ok(())
 }
 
-/// One `ssxeri3` launch's split (`docs/gpu_layer.md`, "Deep
-/// contractions", items 1 and 2): `W = max(1, ⌈work / T⌉)` record
-/// products a sub-cell, `work` the launch's `Σ n_bra n_aux` and `T`
-/// [`CELL_TARGET`]. A cell of at most `W` stays whole; otherwise its aux
-/// records are cut into `k_a = min(n_aux, ⌈n_bra n_aux / W⌉)` near-equal
-/// ranges, then its bra records into
-/// `k_b = min(n_bra, ⌈n_bra ⌈n_aux / k_a⌉ / W⌉)`, every other field
-/// copied; `ssxeri3` adds, so the sub-cells sum to the cell. A cut cell of
-/// `x > W` record products is at most `4 x / W` sub-cells, so a launch of
-/// `n_cell` cells is at most `n_cell + 4 T`.
-#[derive(Clone, Copy, Debug)]
-struct Split {
-    w: usize,
-}
-
-impl Split {
-    /// The split of a launch of `work` record products.
-    fn over(work: usize) -> Split {
-        Split {
-            w: work.div_ceil(CELL_TARGET).max(1),
-        }
-    }
-
-    /// A cell's cut, `(k_a, k_b)`, `(1, 1)` for a cell of at most `W`.
-    fn ways(self, n_bra: usize, n_aux: usize) -> (usize, usize) {
-        let x = n_bra * n_aux;
-        if x <= self.w {
-            return (1, 1);
-        }
-        let k_a = x.div_ceil(self.w).min(n_aux);
-        let k_b = (n_bra * n_aux.div_ceil(k_a)).div_ceil(self.w).min(n_bra);
-        (k_a, k_b)
-    }
-
-    /// The sub-cells of a cell of `n_bra` bra and `n_aux` aux records.
-    fn count(self, n_bra: usize, n_aux: usize) -> usize {
-        let (k_a, k_b) = self.ways(n_bra, n_aux);
-        k_a * k_b
-    }
-
-    /// A cell's sub-cells as `(bra, aux)` record ranges: [`Self::count`]
-    /// of them, none empty, tiling the cell.
-    fn cut(
-        self,
-        bra: Range<i32>,
-        aux: Range<i32>,
-    ) -> impl Iterator<Item = (Range<i32>, Range<i32>)> {
-        let (k_a, k_b) = self.ways(bra.len(), aux.len());
-        (0..k_b).flat_map(move |i| {
-            let (b, aux) = (near_equal(&bra, k_b, i), aux.clone());
-            (0..k_a).map(move |j| (b.clone(), near_equal(&aux, k_a, j)))
-        })
-    }
-}
-
-/// The `i`-th of `k` near-equal ranges of `r`, `k` at most its length.
-fn near_equal(r: &Range<i32>, k: usize, i: usize) -> Range<i32> {
-    let n = r.len();
-    let at = |j: usize| r.start + (n * j / k) as i32;
-    at(i)..at(i + 1)
-}
-
 /// The aux records of `shells`' shells of momentum `lp`, one a primitive
 /// (`upload_aux`'s records).
 fn aux_work(aux: &BasisSet, shells: &Range<usize>, lp: i32) -> usize {
@@ -398,7 +337,7 @@ fn sub_launches(
             let pairs: Vec<usize> = kept.iter().map(Vec::len).collect();
             (launches(aux, &pairs, shells).into_iter())
                 .map(|(c, lp, _)| {
-                    let split = Split::over(work[c] * aux_work(aux, shells, lp));
+                    let split = Split::over(work[c] * aux_work(aux, shells, lp), CELL_TARGET);
                     let n = (shells.clone())
                         .map(|s| &aux.shells()[s])
                         .filter(|sh| sh.angular_momentum() == lp)
@@ -490,7 +429,7 @@ pub(super) fn derivative_block(
             .clone()
             .filter(|&sh| aux.shells()[sh].angular_momentum() == lp)
             .collect();
-        let split = Split::over(work[cl] * aux_work(aux, shells, lp));
+        let split = Split::over(work[cl] * aux_work(aux, shells, lp), CELL_TARGET);
         let mut at = 0;
         for pair in &kept[cl] {
             for &sh in &of_l {

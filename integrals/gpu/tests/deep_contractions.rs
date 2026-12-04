@@ -16,9 +16,10 @@
 //! probe compares the split pass with the whole one. `ssxeri3` adds into
 //! X atomically too (#2535), so its split is exact as well, but the probe
 //! writes every launch into one X it never zeroes and times it alone;
-//! `jk_derivative_device` holds its values. `ssperi3` zeroes its cell's
-//! block and adds into it in place, so a split is wrong for it as it is:
-//! its split rows time the work alone, the result discarded.
+//! `jk_derivative_device` holds its values. `ssperi3` adds into B
+//! atomically too (#2537), and the probe likewise writes every launch into
+//! one batch it never zeroes and times it alone; the DF energy's device
+//! tests hold the build's values.
 //!
 //! Each launch is timed from its cells' upload to its end, the stream
 //! synced before and after. It is a device case that returns at once
@@ -55,10 +56,10 @@ use fb_core_gpu::device::{DeviceSlice, Stream};
 use fb_integrals::df_eri::for_each_pair;
 use fb_integrals_sys::{
     FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_GRADIENT_CELL_TARGET,
-    FB_THREE_CENTER_HESSIAN_CELL_TARGET, RECORD_F64_FIELDS, RECORD_I32_FIELDS, ao_offset_at,
-    bra_at, centre_at, check_library, ket_at, mmd_records, rank_at, rec_begin_at, shells_len,
-    tables_len, three_center_derivative_class, three_center_gradient_class,
-    three_center_hessian_class, three_center_spherical_class,
+    FB_THREE_CENTER_HESSIAN_CELL_TARGET, FB_THREE_CENTER_PACKED_CELL_TARGET, RECORD_F64_FIELDS,
+    RECORD_I32_FIELDS, ao_offset_at, bra_at, centre_at, check_library, ket_at, mmd_records,
+    rank_at, rec_begin_at, shells_len, tables_len, three_center_derivative_class,
+    three_center_gradient_class, three_center_hessian_class, three_center_spherical_class,
 };
 
 const AUX_FIELDS: usize = FB_THREE_CENTER_AUX_FIELDS as usize;
@@ -355,8 +356,9 @@ impl Family {
     fn target(self) -> usize {
         match self {
             // The launcher headers' targets: a thread-a-cell family's is
-            // the gradient's, `ssd2eri3`'s its own.
+            // the gradient's, `ssperi3`'s and `ssd2eri3`'s their own.
             Family::Ssd2eri3 => FB_THREE_CENTER_HESSIAN_CELL_TARGET as usize,
+            Family::Ssperi3 => FB_THREE_CENTER_PACKED_CELL_TARGET as usize,
             _ => FB_THREE_CENTER_GRADIENT_CELL_TARGET as usize,
         }
     }

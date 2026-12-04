@@ -65,17 +65,15 @@ __global__ void ssperi3<0, 2, 7>(
         int32_t od = dst[cell];
         // LOW-STACK (#606): per-axis E tables for the bra and the aux record in place
         // of both E blocks, [r]^(0) into a local R as it forms, the contraction as
-        // loops through U[t] of one aux row, and the elements accumulated in place in
-        // the cell's own packed slots, a diagonal pair's mirrored at the end: no nA nB
+        // loops through U[t] of one aux row, and the elements added into the cell's
+        // packed slots by AtomicAdd, a diagonal pair's mirror with each add: no nA nB
         // nP accumulators
-        // the cell's own elements, zeroed: no other cell writes them
-        for (int32_t i = 0; i < 1; i += 1) {
-            for (int32_t j = 0; j < 5; j += 1) {
-                for (int32_t k = 0; k < 15; k += 1) {
-                    eri3[(od + ((n_aux * ((i * 5) + j)) + k))] = 0.0;
-                }
-            }
-        }
+        // PACKED_ADDS (FreeBreakfast#2537): every write into eri3 is an AtomicAdd into
+        // an output the CALLER ZEROES; the kernel never zeroes it. A cell may be
+        // launched as SUB-CELLS, sub-ranges of its bra records (ab_rec0 .. ab_rec1)
+        // and of its aux records (p_rec0 .. p_rec1) with dst and diag copied: the
+        // record sums are linear, and each sub-cell adds its share, a diagonal pair's
+        // mirror included
         double R[220];
         double U[10];
         double Vab[6];
@@ -879,7 +877,7 @@ __global__ void ssperi3<0, 2, 7>(
                 // center tables; E^m_tau = (2 alpha)^-lP c[m][tau] at |tau| = lP, the factor
                 // folded into w
                 double hq = (0.5 / aq);
-                double w = ((((((((sb * s_aux[ik]) * hq) * hq) * hq) * hq) * hq) * hq) * hq);
+                double w = (0.0 - ((((((((sb * s_aux[ik]) * hq) * hq) * hq) * hq) * hq) * hq) * hq));
                 // aux column m = -7: U[t] = SUM_tau c[m][tau] [t+tau]^(0) over its 4 nonzero
                 // |tau| = 7 (aux_harmonics), for every |t| <= la + lb
                 for (int32_t h_x = 0; h_x < 3; h_x += 1) {
@@ -929,11 +927,11 @@ __global__ void ssperi3<0, 2, 7>(
                 for (int32_t tb = 0; tb < 6; tb += 1) {
                     Tmu[tb] = (1.0 * Vab[((0 * 6) + tb)]);
                 }
-                eri3[(od + ((n_aux * ((0 * 5) + 0)) + 0))] = (eri3[(od + ((n_aux * ((0 * 5) + 0)) + 0))] - (w * (1.7320508075688772 * Tmu[1])));
-                eri3[(od + ((n_aux * ((0 * 5) + 1)) + 0))] = (eri3[(od + ((n_aux * ((0 * 5) + 1)) + 0))] - (w * (1.7320508075688772 * Tmu[4])));
-                eri3[(od + ((n_aux * ((0 * 5) + 2)) + 0))] = (eri3[(od + ((n_aux * ((0 * 5) + 2)) + 0))] - (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
-                eri3[(od + ((n_aux * ((0 * 5) + 3)) + 0))] = (eri3[(od + ((n_aux * ((0 * 5) + 3)) + 0))] - (w * (1.7320508075688772 * Tmu[2])));
-                eri3[(od + ((n_aux * ((0 * 5) + 4)) + 0))] = (eri3[(od + ((n_aux * ((0 * 5) + 4)) + 0))] - (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 0)) + 0))], (w * (1.7320508075688772 * Tmu[1])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 1)) + 0))], (w * (1.7320508075688772 * Tmu[4])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 2)) + 0))], (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 3)) + 0))], (w * (1.7320508075688772 * Tmu[2])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 4)) + 0))], (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
                 // aux column m = -6: U[t] = SUM_tau c[m][tau] [t+tau]^(0) over its 3 nonzero
                 // |tau| = 7 (aux_harmonics), for every |t| <= la + lb
                 for (int32_t h_x = 0; h_x < 3; h_x += 1) {
@@ -983,11 +981,11 @@ __global__ void ssperi3<0, 2, 7>(
                 for (int32_t tb = 0; tb < 6; tb += 1) {
                     Tmu[tb] = (1.0 * Vab[((0 * 6) + tb)]);
                 }
-                eri3[(od + ((n_aux * ((0 * 5) + 0)) + 1))] = (eri3[(od + ((n_aux * ((0 * 5) + 0)) + 1))] - (w * (1.7320508075688772 * Tmu[1])));
-                eri3[(od + ((n_aux * ((0 * 5) + 1)) + 1))] = (eri3[(od + ((n_aux * ((0 * 5) + 1)) + 1))] - (w * (1.7320508075688772 * Tmu[4])));
-                eri3[(od + ((n_aux * ((0 * 5) + 2)) + 1))] = (eri3[(od + ((n_aux * ((0 * 5) + 2)) + 1))] - (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
-                eri3[(od + ((n_aux * ((0 * 5) + 3)) + 1))] = (eri3[(od + ((n_aux * ((0 * 5) + 3)) + 1))] - (w * (1.7320508075688772 * Tmu[2])));
-                eri3[(od + ((n_aux * ((0 * 5) + 4)) + 1))] = (eri3[(od + ((n_aux * ((0 * 5) + 4)) + 1))] - (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 0)) + 1))], (w * (1.7320508075688772 * Tmu[1])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 1)) + 1))], (w * (1.7320508075688772 * Tmu[4])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 2)) + 1))], (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 3)) + 1))], (w * (1.7320508075688772 * Tmu[2])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 4)) + 1))], (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
                 // aux column m = -5: U[t] = SUM_tau c[m][tau] [t+tau]^(0) over its 7 nonzero
                 // |tau| = 7 (aux_harmonics), for every |t| <= la + lb
                 for (int32_t h_x = 0; h_x < 3; h_x += 1) {
@@ -1037,11 +1035,11 @@ __global__ void ssperi3<0, 2, 7>(
                 for (int32_t tb = 0; tb < 6; tb += 1) {
                     Tmu[tb] = (1.0 * Vab[((0 * 6) + tb)]);
                 }
-                eri3[(od + ((n_aux * ((0 * 5) + 0)) + 2))] = (eri3[(od + ((n_aux * ((0 * 5) + 0)) + 2))] - (w * (1.7320508075688772 * Tmu[1])));
-                eri3[(od + ((n_aux * ((0 * 5) + 1)) + 2))] = (eri3[(od + ((n_aux * ((0 * 5) + 1)) + 2))] - (w * (1.7320508075688772 * Tmu[4])));
-                eri3[(od + ((n_aux * ((0 * 5) + 2)) + 2))] = (eri3[(od + ((n_aux * ((0 * 5) + 2)) + 2))] - (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
-                eri3[(od + ((n_aux * ((0 * 5) + 3)) + 2))] = (eri3[(od + ((n_aux * ((0 * 5) + 3)) + 2))] - (w * (1.7320508075688772 * Tmu[2])));
-                eri3[(od + ((n_aux * ((0 * 5) + 4)) + 2))] = (eri3[(od + ((n_aux * ((0 * 5) + 4)) + 2))] - (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 0)) + 2))], (w * (1.7320508075688772 * Tmu[1])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 1)) + 2))], (w * (1.7320508075688772 * Tmu[4])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 2)) + 2))], (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 3)) + 2))], (w * (1.7320508075688772 * Tmu[2])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 4)) + 2))], (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
                 // aux column m = -4: U[t] = SUM_tau c[m][tau] [t+tau]^(0) over its 4 nonzero
                 // |tau| = 7 (aux_harmonics), for every |t| <= la + lb
                 for (int32_t h_x = 0; h_x < 3; h_x += 1) {
@@ -1091,11 +1089,11 @@ __global__ void ssperi3<0, 2, 7>(
                 for (int32_t tb = 0; tb < 6; tb += 1) {
                     Tmu[tb] = (1.0 * Vab[((0 * 6) + tb)]);
                 }
-                eri3[(od + ((n_aux * ((0 * 5) + 0)) + 3))] = (eri3[(od + ((n_aux * ((0 * 5) + 0)) + 3))] - (w * (1.7320508075688772 * Tmu[1])));
-                eri3[(od + ((n_aux * ((0 * 5) + 1)) + 3))] = (eri3[(od + ((n_aux * ((0 * 5) + 1)) + 3))] - (w * (1.7320508075688772 * Tmu[4])));
-                eri3[(od + ((n_aux * ((0 * 5) + 2)) + 3))] = (eri3[(od + ((n_aux * ((0 * 5) + 2)) + 3))] - (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
-                eri3[(od + ((n_aux * ((0 * 5) + 3)) + 3))] = (eri3[(od + ((n_aux * ((0 * 5) + 3)) + 3))] - (w * (1.7320508075688772 * Tmu[2])));
-                eri3[(od + ((n_aux * ((0 * 5) + 4)) + 3))] = (eri3[(od + ((n_aux * ((0 * 5) + 4)) + 3))] - (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 0)) + 3))], (w * (1.7320508075688772 * Tmu[1])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 1)) + 3))], (w * (1.7320508075688772 * Tmu[4])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 2)) + 3))], (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 3)) + 3))], (w * (1.7320508075688772 * Tmu[2])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 4)) + 3))], (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
                 // aux column m = -3: U[t] = SUM_tau c[m][tau] [t+tau]^(0) over its 9 nonzero
                 // |tau| = 7 (aux_harmonics), for every |t| <= la + lb
                 for (int32_t h_x = 0; h_x < 3; h_x += 1) {
@@ -1145,11 +1143,11 @@ __global__ void ssperi3<0, 2, 7>(
                 for (int32_t tb = 0; tb < 6; tb += 1) {
                     Tmu[tb] = (1.0 * Vab[((0 * 6) + tb)]);
                 }
-                eri3[(od + ((n_aux * ((0 * 5) + 0)) + 4))] = (eri3[(od + ((n_aux * ((0 * 5) + 0)) + 4))] - (w * (1.7320508075688772 * Tmu[1])));
-                eri3[(od + ((n_aux * ((0 * 5) + 1)) + 4))] = (eri3[(od + ((n_aux * ((0 * 5) + 1)) + 4))] - (w * (1.7320508075688772 * Tmu[4])));
-                eri3[(od + ((n_aux * ((0 * 5) + 2)) + 4))] = (eri3[(od + ((n_aux * ((0 * 5) + 2)) + 4))] - (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
-                eri3[(od + ((n_aux * ((0 * 5) + 3)) + 4))] = (eri3[(od + ((n_aux * ((0 * 5) + 3)) + 4))] - (w * (1.7320508075688772 * Tmu[2])));
-                eri3[(od + ((n_aux * ((0 * 5) + 4)) + 4))] = (eri3[(od + ((n_aux * ((0 * 5) + 4)) + 4))] - (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 0)) + 4))], (w * (1.7320508075688772 * Tmu[1])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 1)) + 4))], (w * (1.7320508075688772 * Tmu[4])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 2)) + 4))], (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 3)) + 4))], (w * (1.7320508075688772 * Tmu[2])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 4)) + 4))], (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
                 // aux column m = -2: U[t] = SUM_tau c[m][tau] [t+tau]^(0) over its 6 nonzero
                 // |tau| = 7 (aux_harmonics), for every |t| <= la + lb
                 for (int32_t h_x = 0; h_x < 3; h_x += 1) {
@@ -1199,11 +1197,11 @@ __global__ void ssperi3<0, 2, 7>(
                 for (int32_t tb = 0; tb < 6; tb += 1) {
                     Tmu[tb] = (1.0 * Vab[((0 * 6) + tb)]);
                 }
-                eri3[(od + ((n_aux * ((0 * 5) + 0)) + 5))] = (eri3[(od + ((n_aux * ((0 * 5) + 0)) + 5))] - (w * (1.7320508075688772 * Tmu[1])));
-                eri3[(od + ((n_aux * ((0 * 5) + 1)) + 5))] = (eri3[(od + ((n_aux * ((0 * 5) + 1)) + 5))] - (w * (1.7320508075688772 * Tmu[4])));
-                eri3[(od + ((n_aux * ((0 * 5) + 2)) + 5))] = (eri3[(od + ((n_aux * ((0 * 5) + 2)) + 5))] - (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
-                eri3[(od + ((n_aux * ((0 * 5) + 3)) + 5))] = (eri3[(od + ((n_aux * ((0 * 5) + 3)) + 5))] - (w * (1.7320508075688772 * Tmu[2])));
-                eri3[(od + ((n_aux * ((0 * 5) + 4)) + 5))] = (eri3[(od + ((n_aux * ((0 * 5) + 4)) + 5))] - (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 0)) + 5))], (w * (1.7320508075688772 * Tmu[1])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 1)) + 5))], (w * (1.7320508075688772 * Tmu[4])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 2)) + 5))], (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 3)) + 5))], (w * (1.7320508075688772 * Tmu[2])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 4)) + 5))], (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
                 // aux column m = -1: U[t] = SUM_tau c[m][tau] [t+tau]^(0) over its 10 nonzero
                 // |tau| = 7 (aux_harmonics), for every |t| <= la + lb
                 for (int32_t h_x = 0; h_x < 3; h_x += 1) {
@@ -1253,11 +1251,11 @@ __global__ void ssperi3<0, 2, 7>(
                 for (int32_t tb = 0; tb < 6; tb += 1) {
                     Tmu[tb] = (1.0 * Vab[((0 * 6) + tb)]);
                 }
-                eri3[(od + ((n_aux * ((0 * 5) + 0)) + 6))] = (eri3[(od + ((n_aux * ((0 * 5) + 0)) + 6))] - (w * (1.7320508075688772 * Tmu[1])));
-                eri3[(od + ((n_aux * ((0 * 5) + 1)) + 6))] = (eri3[(od + ((n_aux * ((0 * 5) + 1)) + 6))] - (w * (1.7320508075688772 * Tmu[4])));
-                eri3[(od + ((n_aux * ((0 * 5) + 2)) + 6))] = (eri3[(od + ((n_aux * ((0 * 5) + 2)) + 6))] - (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
-                eri3[(od + ((n_aux * ((0 * 5) + 3)) + 6))] = (eri3[(od + ((n_aux * ((0 * 5) + 3)) + 6))] - (w * (1.7320508075688772 * Tmu[2])));
-                eri3[(od + ((n_aux * ((0 * 5) + 4)) + 6))] = (eri3[(od + ((n_aux * ((0 * 5) + 4)) + 6))] - (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 0)) + 6))], (w * (1.7320508075688772 * Tmu[1])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 1)) + 6))], (w * (1.7320508075688772 * Tmu[4])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 2)) + 6))], (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 3)) + 6))], (w * (1.7320508075688772 * Tmu[2])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 4)) + 6))], (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
                 // aux column m = 0: U[t] = SUM_tau c[m][tau] [t+tau]^(0) over its 10 nonzero
                 // |tau| = 7 (aux_harmonics), for every |t| <= la + lb
                 for (int32_t h_x = 0; h_x < 3; h_x += 1) {
@@ -1307,11 +1305,11 @@ __global__ void ssperi3<0, 2, 7>(
                 for (int32_t tb = 0; tb < 6; tb += 1) {
                     Tmu[tb] = (1.0 * Vab[((0 * 6) + tb)]);
                 }
-                eri3[(od + ((n_aux * ((0 * 5) + 0)) + 7))] = (eri3[(od + ((n_aux * ((0 * 5) + 0)) + 7))] - (w * (1.7320508075688772 * Tmu[1])));
-                eri3[(od + ((n_aux * ((0 * 5) + 1)) + 7))] = (eri3[(od + ((n_aux * ((0 * 5) + 1)) + 7))] - (w * (1.7320508075688772 * Tmu[4])));
-                eri3[(od + ((n_aux * ((0 * 5) + 2)) + 7))] = (eri3[(od + ((n_aux * ((0 * 5) + 2)) + 7))] - (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
-                eri3[(od + ((n_aux * ((0 * 5) + 3)) + 7))] = (eri3[(od + ((n_aux * ((0 * 5) + 3)) + 7))] - (w * (1.7320508075688772 * Tmu[2])));
-                eri3[(od + ((n_aux * ((0 * 5) + 4)) + 7))] = (eri3[(od + ((n_aux * ((0 * 5) + 4)) + 7))] - (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 0)) + 7))], (w * (1.7320508075688772 * Tmu[1])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 1)) + 7))], (w * (1.7320508075688772 * Tmu[4])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 2)) + 7))], (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 3)) + 7))], (w * (1.7320508075688772 * Tmu[2])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 4)) + 7))], (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
                 // aux column m = 1: U[t] = SUM_tau c[m][tau] [t+tau]^(0) over its 10 nonzero
                 // |tau| = 7 (aux_harmonics), for every |t| <= la + lb
                 for (int32_t h_x = 0; h_x < 3; h_x += 1) {
@@ -1361,11 +1359,11 @@ __global__ void ssperi3<0, 2, 7>(
                 for (int32_t tb = 0; tb < 6; tb += 1) {
                     Tmu[tb] = (1.0 * Vab[((0 * 6) + tb)]);
                 }
-                eri3[(od + ((n_aux * ((0 * 5) + 0)) + 8))] = (eri3[(od + ((n_aux * ((0 * 5) + 0)) + 8))] - (w * (1.7320508075688772 * Tmu[1])));
-                eri3[(od + ((n_aux * ((0 * 5) + 1)) + 8))] = (eri3[(od + ((n_aux * ((0 * 5) + 1)) + 8))] - (w * (1.7320508075688772 * Tmu[4])));
-                eri3[(od + ((n_aux * ((0 * 5) + 2)) + 8))] = (eri3[(od + ((n_aux * ((0 * 5) + 2)) + 8))] - (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
-                eri3[(od + ((n_aux * ((0 * 5) + 3)) + 8))] = (eri3[(od + ((n_aux * ((0 * 5) + 3)) + 8))] - (w * (1.7320508075688772 * Tmu[2])));
-                eri3[(od + ((n_aux * ((0 * 5) + 4)) + 8))] = (eri3[(od + ((n_aux * ((0 * 5) + 4)) + 8))] - (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 0)) + 8))], (w * (1.7320508075688772 * Tmu[1])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 1)) + 8))], (w * (1.7320508075688772 * Tmu[4])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 2)) + 8))], (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 3)) + 8))], (w * (1.7320508075688772 * Tmu[2])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 4)) + 8))], (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
                 // aux column m = 2: U[t] = SUM_tau c[m][tau] [t+tau]^(0) over its 8 nonzero
                 // |tau| = 7 (aux_harmonics), for every |t| <= la + lb
                 for (int32_t h_x = 0; h_x < 3; h_x += 1) {
@@ -1415,11 +1413,11 @@ __global__ void ssperi3<0, 2, 7>(
                 for (int32_t tb = 0; tb < 6; tb += 1) {
                     Tmu[tb] = (1.0 * Vab[((0 * 6) + tb)]);
                 }
-                eri3[(od + ((n_aux * ((0 * 5) + 0)) + 9))] = (eri3[(od + ((n_aux * ((0 * 5) + 0)) + 9))] - (w * (1.7320508075688772 * Tmu[1])));
-                eri3[(od + ((n_aux * ((0 * 5) + 1)) + 9))] = (eri3[(od + ((n_aux * ((0 * 5) + 1)) + 9))] - (w * (1.7320508075688772 * Tmu[4])));
-                eri3[(od + ((n_aux * ((0 * 5) + 2)) + 9))] = (eri3[(od + ((n_aux * ((0 * 5) + 2)) + 9))] - (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
-                eri3[(od + ((n_aux * ((0 * 5) + 3)) + 9))] = (eri3[(od + ((n_aux * ((0 * 5) + 3)) + 9))] - (w * (1.7320508075688772 * Tmu[2])));
-                eri3[(od + ((n_aux * ((0 * 5) + 4)) + 9))] = (eri3[(od + ((n_aux * ((0 * 5) + 4)) + 9))] - (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 0)) + 9))], (w * (1.7320508075688772 * Tmu[1])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 1)) + 9))], (w * (1.7320508075688772 * Tmu[4])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 2)) + 9))], (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 3)) + 9))], (w * (1.7320508075688772 * Tmu[2])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 4)) + 9))], (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
                 // aux column m = 3: U[t] = SUM_tau c[m][tau] [t+tau]^(0) over its 9 nonzero
                 // |tau| = 7 (aux_harmonics), for every |t| <= la + lb
                 for (int32_t h_x = 0; h_x < 3; h_x += 1) {
@@ -1469,11 +1467,11 @@ __global__ void ssperi3<0, 2, 7>(
                 for (int32_t tb = 0; tb < 6; tb += 1) {
                     Tmu[tb] = (1.0 * Vab[((0 * 6) + tb)]);
                 }
-                eri3[(od + ((n_aux * ((0 * 5) + 0)) + 10))] = (eri3[(od + ((n_aux * ((0 * 5) + 0)) + 10))] - (w * (1.7320508075688772 * Tmu[1])));
-                eri3[(od + ((n_aux * ((0 * 5) + 1)) + 10))] = (eri3[(od + ((n_aux * ((0 * 5) + 1)) + 10))] - (w * (1.7320508075688772 * Tmu[4])));
-                eri3[(od + ((n_aux * ((0 * 5) + 2)) + 10))] = (eri3[(od + ((n_aux * ((0 * 5) + 2)) + 10))] - (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
-                eri3[(od + ((n_aux * ((0 * 5) + 3)) + 10))] = (eri3[(od + ((n_aux * ((0 * 5) + 3)) + 10))] - (w * (1.7320508075688772 * Tmu[2])));
-                eri3[(od + ((n_aux * ((0 * 5) + 4)) + 10))] = (eri3[(od + ((n_aux * ((0 * 5) + 4)) + 10))] - (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 0)) + 10))], (w * (1.7320508075688772 * Tmu[1])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 1)) + 10))], (w * (1.7320508075688772 * Tmu[4])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 2)) + 10))], (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 3)) + 10))], (w * (1.7320508075688772 * Tmu[2])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 4)) + 10))], (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
                 // aux column m = 4: U[t] = SUM_tau c[m][tau] [t+tau]^(0) over its 7 nonzero
                 // |tau| = 7 (aux_harmonics), for every |t| <= la + lb
                 for (int32_t h_x = 0; h_x < 3; h_x += 1) {
@@ -1523,11 +1521,11 @@ __global__ void ssperi3<0, 2, 7>(
                 for (int32_t tb = 0; tb < 6; tb += 1) {
                     Tmu[tb] = (1.0 * Vab[((0 * 6) + tb)]);
                 }
-                eri3[(od + ((n_aux * ((0 * 5) + 0)) + 11))] = (eri3[(od + ((n_aux * ((0 * 5) + 0)) + 11))] - (w * (1.7320508075688772 * Tmu[1])));
-                eri3[(od + ((n_aux * ((0 * 5) + 1)) + 11))] = (eri3[(od + ((n_aux * ((0 * 5) + 1)) + 11))] - (w * (1.7320508075688772 * Tmu[4])));
-                eri3[(od + ((n_aux * ((0 * 5) + 2)) + 11))] = (eri3[(od + ((n_aux * ((0 * 5) + 2)) + 11))] - (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
-                eri3[(od + ((n_aux * ((0 * 5) + 3)) + 11))] = (eri3[(od + ((n_aux * ((0 * 5) + 3)) + 11))] - (w * (1.7320508075688772 * Tmu[2])));
-                eri3[(od + ((n_aux * ((0 * 5) + 4)) + 11))] = (eri3[(od + ((n_aux * ((0 * 5) + 4)) + 11))] - (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 0)) + 11))], (w * (1.7320508075688772 * Tmu[1])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 1)) + 11))], (w * (1.7320508075688772 * Tmu[4])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 2)) + 11))], (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 3)) + 11))], (w * (1.7320508075688772 * Tmu[2])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 4)) + 11))], (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
                 // aux column m = 5: U[t] = SUM_tau c[m][tau] [t+tau]^(0) over its 7 nonzero
                 // |tau| = 7 (aux_harmonics), for every |t| <= la + lb
                 for (int32_t h_x = 0; h_x < 3; h_x += 1) {
@@ -1577,11 +1575,11 @@ __global__ void ssperi3<0, 2, 7>(
                 for (int32_t tb = 0; tb < 6; tb += 1) {
                     Tmu[tb] = (1.0 * Vab[((0 * 6) + tb)]);
                 }
-                eri3[(od + ((n_aux * ((0 * 5) + 0)) + 12))] = (eri3[(od + ((n_aux * ((0 * 5) + 0)) + 12))] - (w * (1.7320508075688772 * Tmu[1])));
-                eri3[(od + ((n_aux * ((0 * 5) + 1)) + 12))] = (eri3[(od + ((n_aux * ((0 * 5) + 1)) + 12))] - (w * (1.7320508075688772 * Tmu[4])));
-                eri3[(od + ((n_aux * ((0 * 5) + 2)) + 12))] = (eri3[(od + ((n_aux * ((0 * 5) + 2)) + 12))] - (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
-                eri3[(od + ((n_aux * ((0 * 5) + 3)) + 12))] = (eri3[(od + ((n_aux * ((0 * 5) + 3)) + 12))] - (w * (1.7320508075688772 * Tmu[2])));
-                eri3[(od + ((n_aux * ((0 * 5) + 4)) + 12))] = (eri3[(od + ((n_aux * ((0 * 5) + 4)) + 12))] - (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 0)) + 12))], (w * (1.7320508075688772 * Tmu[1])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 1)) + 12))], (w * (1.7320508075688772 * Tmu[4])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 2)) + 12))], (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 3)) + 12))], (w * (1.7320508075688772 * Tmu[2])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 4)) + 12))], (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
                 // aux column m = 6: U[t] = SUM_tau c[m][tau] [t+tau]^(0) over its 4 nonzero
                 // |tau| = 7 (aux_harmonics), for every |t| <= la + lb
                 for (int32_t h_x = 0; h_x < 3; h_x += 1) {
@@ -1631,11 +1629,11 @@ __global__ void ssperi3<0, 2, 7>(
                 for (int32_t tb = 0; tb < 6; tb += 1) {
                     Tmu[tb] = (1.0 * Vab[((0 * 6) + tb)]);
                 }
-                eri3[(od + ((n_aux * ((0 * 5) + 0)) + 13))] = (eri3[(od + ((n_aux * ((0 * 5) + 0)) + 13))] - (w * (1.7320508075688772 * Tmu[1])));
-                eri3[(od + ((n_aux * ((0 * 5) + 1)) + 13))] = (eri3[(od + ((n_aux * ((0 * 5) + 1)) + 13))] - (w * (1.7320508075688772 * Tmu[4])));
-                eri3[(od + ((n_aux * ((0 * 5) + 2)) + 13))] = (eri3[(od + ((n_aux * ((0 * 5) + 2)) + 13))] - (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
-                eri3[(od + ((n_aux * ((0 * 5) + 3)) + 13))] = (eri3[(od + ((n_aux * ((0 * 5) + 3)) + 13))] - (w * (1.7320508075688772 * Tmu[2])));
-                eri3[(od + ((n_aux * ((0 * 5) + 4)) + 13))] = (eri3[(od + ((n_aux * ((0 * 5) + 4)) + 13))] - (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 0)) + 13))], (w * (1.7320508075688772 * Tmu[1])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 1)) + 13))], (w * (1.7320508075688772 * Tmu[4])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 2)) + 13))], (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 3)) + 13))], (w * (1.7320508075688772 * Tmu[2])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 4)) + 13))], (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
                 // aux column m = 7: U[t] = SUM_tau c[m][tau] [t+tau]^(0) over its 4 nonzero
                 // |tau| = 7 (aux_harmonics), for every |t| <= la + lb
                 for (int32_t h_x = 0; h_x < 3; h_x += 1) {
@@ -1685,11 +1683,11 @@ __global__ void ssperi3<0, 2, 7>(
                 for (int32_t tb = 0; tb < 6; tb += 1) {
                     Tmu[tb] = (1.0 * Vab[((0 * 6) + tb)]);
                 }
-                eri3[(od + ((n_aux * ((0 * 5) + 0)) + 14))] = (eri3[(od + ((n_aux * ((0 * 5) + 0)) + 14))] - (w * (1.7320508075688772 * Tmu[1])));
-                eri3[(od + ((n_aux * ((0 * 5) + 1)) + 14))] = (eri3[(od + ((n_aux * ((0 * 5) + 1)) + 14))] - (w * (1.7320508075688772 * Tmu[4])));
-                eri3[(od + ((n_aux * ((0 * 5) + 2)) + 14))] = (eri3[(od + ((n_aux * ((0 * 5) + 2)) + 14))] - (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
-                eri3[(od + ((n_aux * ((0 * 5) + 3)) + 14))] = (eri3[(od + ((n_aux * ((0 * 5) + 3)) + 14))] - (w * (1.7320508075688772 * Tmu[2])));
-                eri3[(od + ((n_aux * ((0 * 5) + 4)) + 14))] = (eri3[(od + ((n_aux * ((0 * 5) + 4)) + 14))] - (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 0)) + 14))], (w * (1.7320508075688772 * Tmu[1])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 1)) + 14))], (w * (1.7320508075688772 * Tmu[4])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 2)) + 14))], (w * ((((-0.5) * Tmu[0]) + ((-0.5) * Tmu[3])) + (1.0 * Tmu[5]))));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 3)) + 14))], (w * (1.7320508075688772 * Tmu[2])));
+                atomicAdd(&eri3[(od + ((n_aux * ((0 * 5) + 4)) + 14))], (w * ((0.8660254037844386 * Tmu[0]) + ((-0.8660254037844386) * Tmu[3]))));
             }
         }
     }

@@ -44,6 +44,15 @@ extern "C" {
 /// diagonal flag diag, 1 for a shell's pair with itself and 0 otherwise.
 #define FB_THREE_CENTER_PACKED_CELL_FIELDS ((int32_t)6)
 
+/// The sub-cells one ssperi3 launch is cut toward, one thread a sub-cell: about
+/// the RTX 3080's 104,448 resident threads, as FB_THREE_CENTER_GRADIENT_CELL_TARGET.
+/// A caller cuts a launch's deep cells into sub-cells of at most
+/// W = max(1, ceil(sum n_bra n_aux / T)) record products, the aux record range
+/// first, then the bra range, dst and diag copied (docs/gpu_layer.md, "Deep
+/// contractions"); the kernel adds, so a cell's sub-cells sum to it. The launch
+/// shape stays here, with the kernel.
+#define FB_THREE_CENTER_PACKED_CELL_TARGET ((int32_t)100000)
+
 /// Writes class (cls->la, cls->lb, lp) of the (mu nu|Q) into the packed eri3,
 /// all three indices real solid harmonics, n_col spherical bra columns of
 /// n_aux doubles, n_aux the aux basis's spherical functions, on stream: the
@@ -55,17 +64,21 @@ extern "C" {
 /// block of l, transposed). A pair whose block opens at spherical column c,
 /// crossed with an aux shell whose first spherical function is off_p, has
 /// dst = c n_aux + off_p. A diagonal cell (diag = 1, read only when
-/// la == lb) stores its full square block; any other stores its block once,
-/// with no (mu, nu) mirror.
+/// la == lb) adds its full square block, each mu > nu element into its
+/// (nu, mu) mirror with the same add; any other adds its block once, with no
+/// (mu, nu) mirror.
 ///
 /// The bra records are cls's, read in place: its zeta, p_*, pa_*, pb_* and
 /// s, each cls->n_rec long. aux is FB_THREE_CENTER_AUX_FIELDS segments of
 /// n_aux_rec doubles, and cells FB_THREE_CENTER_PACKED_CELL_FIELDS segments
 /// of n_cell int32s, each cell a shell pair of cls's class, its bra record
 /// range inside [0, cls->n_rec), with an aux shell of lp, its block inside
-/// eri3. Each element is a plain store: cells whose blocks do not overlap
-/// need no ordering among them and no zeroing before the first, and a run is
-/// bit-reproducible. Every array is device memory.
+/// eri3. Each element is an atomicAdd into eri3, which the caller zeroes first
+/// (FelizJueves's THE PACKED ACCUMULATION): a cell may be launched as sub-cells,
+/// sub-ranges of its bra and aux record ranges with dst and diag copied, in one
+/// launch or several, and they sum to it (FB_THREE_CENTER_PACKED_CELL_TARGET).
+/// A cell launched whole is one thread's adds onto zero, so a run of whole
+/// cells is bit-reproducible. Every array is device memory.
 ///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT for a null cls, a null array (one of
 /// cls's eleven it reads among them), a count not positive (cls->n_rec among

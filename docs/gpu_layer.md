@@ -121,7 +121,7 @@ as the precision casts joined, then as the mixed-precision axpy joined,
 then as the hipBLASLt routing's query joined, then as the DIIS solve left
 for a library of its own; `FB_DIIS_ABI_VERSION` is 2, the bordered DIIS
 solve, bumped as the EDIIS solve and blend joined it;
-`FB_INTEGRALS_ABI_VERSION` is 28, bumped as the kinetic and
+`FB_INTEGRALS_ABI_VERSION` is 29, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
 order left (`fb_mmd_order` and its query removed, `fb_mmd_records` taking
@@ -158,7 +158,9 @@ and the Hessian's (`FB_THREE_CENTER_GRADIENT_CELL_TARGET`,
 `FB_THREE_CENTER_HESSIAN_CELL_TARGET`) joined, then as
 the conventional pass's `add` left, its kernels adding atomically, and
 `FB_CONVENTIONAL_SPLIT_TARGET` joined (#2538), then as the
-derivatives' tables reached g and l = 8 with the energy's;
+derivatives' tables reached g and l = 8 with the energy's, then as
+`ssperi3` began adding into its slots and
+`FB_THREE_CENTER_PACKED_CELL_TARGET` joined (#2537);
 `FB_LOCALIZATION_ABI_VERSION` is 1, the Pipek-Mezey launchers; `fb-doc-check`'s
 `doc_lists.rs` holds these numbers to the headers). The bump is held:
 `devtools/rust-bindings.py` records in each module's bindings, beside the
@@ -381,8 +383,8 @@ recommendation. The J/K pass reads B through BLAS and has no cell, so
 the cost does not reach it.
 
 **The energy's B build, `ssperi3`**, every class's launch over every
-shell pair, unscreened, on the RTX 3080; time only, since a split is
-wrong for the kernel as it is (below):
+shell pair, unscreened, on the RTX 3080; time only, measured before the
+kernel accumulated (below):
 
 | System | Whole | Budget | Slowest launch whole | Its budget |
 |---|---|---|---|---|
@@ -411,7 +413,7 @@ cannot have two sub-cells on one slot.
 | `ssgeri3` | `atomicAdd` into G's `3 n_atom` | exact |
 | `ssd2eri3` | `atomicAdd` into H's `(3 n_atom)²`, lane 0 after the warp's reduction | exact |
 | `ssxeri3` | `atomicAdd` into its `(m, n)` and `(n, m)` slots over its aux columns, which the caller zeroes (#2535) | exact |
-| `ssperi3` | zeroes its packed slots, plain `+=` over its records, a diagonal pair's mirrored at its end | wrong |
+| `ssperi3` | `atomicAdd` into its packed slots, a diagonal pair's mirror with each add, which the caller zeroes (#2537) | exact |
 | `seri` | `atomicAdd` into the packed rows, which the caller zeroes (#2538) | exact |
 | `sxeri` | the same, each pass adding onto the batch zeroed before its slab's first | exact |
 
@@ -488,7 +490,16 @@ there), since its cells are shallow and its launches already wide.
    dropped pair, and splits as item 1; `layout.rs`'s `ring_layout` sizes
    each momentum's `h_cells` region by the sub-cells. Measured, time only:
    ZnH₂'s B kernels 9.6 s to 0.22 s, Zn(gly)₂'s 12.2 s to 2.1 s, once a
-   calculation.
+   calculation. Built (#2537, FelizJueves#785): every packed form adds,
+   and the launcher exports `FB_THREE_CENTER_PACKED_CELL_TARGET`. As in
+   item 1, the cells do not size the batch: the pair batch width is cut
+   to hold the whole cells (`ring_layout` at a slot of 0), and the build
+   then takes the largest run of sub-cells the ERI buffer and its pinned
+   staging hold at that width (`build_slot`). Each momentum's launch goes
+   in runs of at most that many, its pinned region rewritten once the
+   run before it has gone up. On the RTX 3080 the `eri` step's run takes
+   9.3 s → 0.30 s for ZnH₂ and 1.03 s → 1.00 s for gly5, and the
+   energies agree to 1e-12 hartree.
 4. **`ssd2eri3`'s mapping: measured, no gain** (#2536). Neither lever
    moves it: the lanes forming a bra record's E tables an axis a lane
    gains 5% at the seven warp-shared classes and nothing on a pass, and

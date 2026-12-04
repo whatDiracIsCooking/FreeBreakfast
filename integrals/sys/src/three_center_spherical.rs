@@ -46,14 +46,17 @@ const KERNEL: &str = "fb_three_center_spherical_class";
 /// - `cells` is [`FB_THREE_CENTER_PACKED_CELL_FIELDS`] fields of `n_cell`,
 ///   field-major: each cell's bra record range among `records`, its aux
 ///   record range among `aux`, its destination `dst` and its diagonal flag.
-///   Element `(μ, ν, q)` of a cell is stored at
+///   Element `(μ, ν, q)` of a cell is added at
 ///   `dst + n_aux (μ (2 lb + 1) + ν) + q`.
 /// - `eri3` is the batch, `n_col` spherical bra columns of `n_aux` aux
 ///   functions, aux fastest.
 ///
-/// Every element of a cell's block is a plain store, the block zeroed by
-/// its own cell first, so the batch needs no zeroing and cells whose blocks
-/// do not overlap need no ordering.
+/// Every element of a cell's block is an `atomicAdd` into `eri3`, which the
+/// caller zeroes first: a cell may be launched as sub-cells, sub-ranges of
+/// its bra and aux record ranges with its other fields copied, in one launch
+/// or several, and they sum to it
+/// ([`FB_THREE_CENTER_PACKED_CELL_TARGET`](crate::FB_THREE_CENTER_PACKED_CELL_TARGET),
+/// the sub-cells a launch is cut toward).
 ///
 /// # Errors
 /// The upload's failure, or the launch's, as

@@ -50,7 +50,7 @@ pub(super) fn batch_widths(
         .min(BUILD_STAGING_BYTES / (8 * q.max(1)))
         .max(least);
     let width = widest(least, most, &|w| {
-        ring_layout(d, w, depth).r.bytes() as u64 <= limit
+        ring_layout(d, w, depth, 0).r.bytes() as u64 <= limit
     });
     let longest = (0..n_gpus).map(|g| share(q, g, n_gpus).len()).max();
     let most_p = longest
@@ -85,7 +85,7 @@ fn buffer_bytes(
     let (width, jk_width, _) = batch_widths(d, densities, depth, limit, n_gpus);
     let shape = sized(d, densities);
     let (ring, jk) = (
-        ring_layout(d, width, depth),
+        ring_layout(d, width, depth, 0),
         jk_layout(d, &shape, jk_width, depth, false),
     );
     let mut bytes = (
@@ -451,7 +451,7 @@ impl EriManager {
     #[must_use]
     pub fn least_mem_per_gpu(dims: &EriDims, densities: usize, ring: usize) -> u64 {
         let least = dims.classes.iter().map(|c| c.sph()).max().unwrap_or(1);
-        (ring_layout(dims, least, ring).r.bytes()).max(
+        (ring_layout(dims, least, ring, 0).r.bytes()).max(
             jk_layout(dims, &sized(dims, densities), 1, ring, false)
                 .r
                 .bytes(),

@@ -539,7 +539,7 @@ impl EriManager {
         let limit = mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU);
         let (width, jk_width, _) = batch_widths(d, densities, ring, limit, n_gpus);
         let (pair, jk) = (
-            ring_layout(d, width, ring),
+            ring_layout(d, width, ring, 0),
             jk_layout(d, &sized(d, densities), jk_width, ring, false),
         );
         let kept: Vec<usize> = d.classes.iter().map(|c| c.n_pair).collect();
