@@ -1,7 +1,8 @@
 //! `fb_scf::Loop` over a model J/K pass, on the card: the branches a
 //! molecule's chain does not reach (the follow's line search, GDM's and
-//! TRAH's backtracking caps, TRAH's Davidson stagnating) driven by a pass
-//! whose energy surface and Hessian products the test sets
+//! TRAH's backtracking caps, TRAH's Davidson stagnating and at its cap,
+//! GDM's history dropped at negative curvature) driven by a pass whose
+//! energy surface and Hessian products the test sets
 //! (`docs/testing.md`, "Levels": a node's inputs from a fixture, not the
 //! sub-DAG upstream of it).
 //!
@@ -16,6 +17,9 @@
 //! no gradient: the test's lever on which trials rise and fall. A pass
 //! counts as a trial of the follow's line search when it follows a
 //! Hessian product, the follow's Davidson, with no energy pass between.
+//! A fixed symmetric A, the model's `kernel`, adds `A D A` terms to J: to
+//! a Hessian product's, a spectrum spread over many decades, or to every
+//! pass's, a concave surface.
 
 mod common;
 
@@ -39,6 +43,8 @@ const O: usize = 3;
 const S: f64 = 0.2;
 /// A shift's step, hartree on `c`: `O` times it on the energy.
 const DELTA: f64 = 100.0;
+/// The spread products' weight on `A D A`.
+const SPREAD: f64 = 1e-4;
 /// GDM's and the follow's trials before they give up (`fb_scf`'s
 /// `MAX_BACKTRACKS`).
 const MAX_BACKTRACKS: usize = 8;
@@ -67,12 +73,19 @@ enum Trials {
 struct Model {
     options: fb_scf::Options,
     hessian: f64,
-    /// With a positive value, each Hessian product's J is `hessian P D P`
-    /// at a scale that varies call to call between 1 and 1 plus it, P a
-    /// fixed coupling of every AO: no fixed operator, and no diagonal one,
-    /// so the Davidson's products disagree and its preconditioner is not
-    /// exact.
+    /// With a positive value, each Hessian product's J is `hessian A D A`
+    /// at a scale that varies call to call between 1 and 1 plus it, A
+    /// [`coupled`]'s, a fixed coupling of every AO: no fixed operator, and
+    /// no diagonal one, so the Davidson's products disagree and its
+    /// preconditioner is not exact.
     vary: f64,
+    /// The first `spread` Hessian products' J is `SPREAD A D A` alone.
+    spread: usize,
+    /// Each pass's J adds `concave A D A`, a Hessian product's as its
+    /// energy's, unless `spread` or `vary` sets it.
+    concave: f64,
+    /// A, uploaded: the coupling of `vary`, `spread` and `concave`.
+    kernel: fn() -> [f64; N * N],
     rise_after: Option<usize>,
     trials: Trials,
     /// Every syevd's work, doubles: gpu0's query at the largest of the
@@ -146,6 +159,9 @@ struct ModelOutput {
     layout: Option<ScfLayout>,
     outcome: Outcome,
     error: Option<Error>,
+    /// The Hessian products before the first energy pass after one: TRAH's
+    /// first Davidson's.
+    first_solve: Option<usize>,
 }
 
 /// The model's loop, run once.
@@ -159,11 +175,35 @@ fn identity() -> [f64; N * N] {
     a
 }
 
-/// P, the varying product's coupling: the identity and 0.3 between
-/// every pair of AOs, symmetric.
+/// The varying products' A: the identity and 0.3 between every pair of
+/// AOs, symmetric.
 fn coupled() -> [f64; N * N] {
     let mut a = [0.3; N * N];
     (0..N).for_each(|i| a[i * (N + 1)] = 1.0);
+    a
+}
+
+/// The spread A: `U diag(8ᵏ) Uᵀ`, U the sine transform.
+fn spread() -> [f64; N * N] {
+    let u = |j: usize, k: usize| {
+        (2.0 / (N + 1) as f64).sqrt()
+            * (std::f64::consts::PI * ((j + 1) * (k + 1)) as f64 / (N + 1) as f64).sin()
+    };
+    let mut a = [0.0; N * N];
+    for j in 0..N {
+        for i in 0..N {
+            a[i + N * j] = (0..N)
+                .map(|k| u(i, k) * 8f64.powi(k as i32) * u(j, k))
+                .sum();
+        }
+    }
+    a
+}
+
+/// The concave A: `diag(1.5ᵏ⁻⁸)`.
+fn graded() -> [f64; N * N] {
+    let mut a = [0.0; N * N];
+    (0..N).for_each(|i| a[i * (N + 1)] = 1.5f64.powi(i as i32 - 8));
     a
 }
 
@@ -228,6 +268,7 @@ impl Step<ModelBus> for ModelProbe {
             layout: Some(l),
             outcome: Outcome::default(),
             error: None,
+            first_solve: None,
         })
     }
 
@@ -260,13 +301,14 @@ impl Step<ModelBus> for ModelProbe {
             layout: l,
             outcome,
             error,
+            first_solve,
         } = out;
         let mut pinned = staging.take().expect("the staging is home");
         for (into, from) in [
             (&mut *s, identity()),
             (&mut *x, identity()),
             (&mut *eye, identity()),
-            (&mut *coupling, coupled()),
+            (&mut *coupling, (model.kernel)()),
             (&mut *h, core_hamiltonian()),
             (&mut *g, guess()),
         ] {
@@ -296,6 +338,7 @@ impl Step<ModelBus> for ModelProbe {
             [&mut hc[..], &mut he[..], &mut hd[..]],
         );
         *error = run.err();
+        *first_solve = pass.first_solve;
         Ok(())
     }
 }
@@ -308,6 +351,7 @@ struct Pass {
     since_product: Option<usize>,
     shift: f64,
     products: usize,
+    first_solve: Option<usize>,
 }
 
 impl Pass {
@@ -318,6 +362,7 @@ impl Pass {
             since_product: None,
             shift: 0.0,
             products: 0,
+            first_solve: None,
         }
     }
 
@@ -361,14 +406,23 @@ impl Pass {
         );
         let n = N as i32;
         let product = matches!(densities.first(), Some(Density::Shared(..)));
-        let (scale, shift) = if product {
+        let (scale, coupled, shift) = if product {
             self.since_product = Some(0);
             self.products += 1;
             let at = (self.products as f64 * 0.618_034).fract();
             let vary = 1.0 + self.model.vary * at;
-            (self.model.hessian * vary, 0.0)
+            if self.products <= self.model.spread {
+                (0.0, SPREAD, 0.0)
+            } else if self.model.vary > 0.0 {
+                (0.0, self.model.hessian * vary, 0.0)
+            } else {
+                (self.model.hessian, self.model.concave, 0.0)
+            }
         } else {
-            (S, self.next_shift())
+            if self.since_product == Some(0) && self.first_solve.is_none() {
+                self.first_solve = Some(self.products);
+            }
+            (S, self.model.concave, self.next_shift())
         };
         for into in sums.iter_mut() {
             gpu.stream().zero(&mut into.into)?;
@@ -391,13 +445,15 @@ impl Pass {
                         gpu.gemm(op_n, op_t, n, n, k, 1.0, &r, n, &l, n, 1.0, density, n)?;
                     }
                 }
-                if product && self.model.vary > 0.0 {
+                let mut weight = scale;
+                if coupled != 0.0 {
                     gpu.gemm(
                         op_n, op_n, n, n, n, 1.0, coupling, n, &*density, n, 0.0, sum, n,
                     )?;
                     gpu.gemm(
-                        op_n, op_n, n, n, n, 1.0, &*sum, n, coupling, n, 0.0, density, n,
+                        op_n, op_n, n, n, n, coupled, &*sum, n, coupling, n, scale, density, n,
                     )?;
+                    weight = 1.0;
                 }
                 gpu.geam(
                     op_n,
@@ -407,7 +463,7 @@ impl Pass {
                     1.0,
                     &into.into,
                     n,
-                    w * scale,
+                    w * weight,
                     &*density,
                     n,
                     sum,
@@ -434,7 +490,12 @@ impl Pass {
 }
 
 /// The model's loop run once on the card: its outcome, or its error.
-fn run(mut model: Model) -> std::result::Result<Outcome, Error> {
+fn run(model: Model) -> std::result::Result<Outcome, Error> {
+    solved(model).0
+}
+
+/// [`run`], and the products of TRAH's first Davidson.
+fn solved(mut model: Model) -> (std::result::Result<Outcome, Error>, Option<usize>) {
     let _card = common::hold_the_card();
     let gpu = GpuResources::new(0, 0);
     let query = gpu.lock().unwrap();
@@ -458,10 +519,11 @@ fn run(mut model: Model) -> std::result::Result<Outcome, Error> {
     plan.budget(&executor).unwrap();
     plan.execute(&executor).unwrap();
     let out = plan.output(ModelProbe);
-    match &out.error {
+    let result = match &out.error {
         Some(e) => Err(e.clone()),
         None => Ok(out.outcome),
-    }
+    };
+    (result, out.first_solve)
 }
 
 /// The model's own run, DIIS and no follow: converged, its energy and
@@ -471,6 +533,9 @@ fn plain() -> Outcome {
         options: options(Algorithm::Diis, false, 100),
         hessian: S,
         vary: 0.0,
+        spread: 0,
+        concave: 0.0,
+        kernel: coupled,
         rise_after: None,
         trials: Trials::Model,
         lwork: 0,
@@ -486,6 +551,9 @@ fn followed(trials: Trials, max_iterations: usize) -> std::result::Result<Outcom
         options: options(Algorithm::Diis, true, max_iterations),
         hessian: -10.0,
         vary: 0.0,
+        spread: 0,
+        concave: 0.0,
+        kernel: coupled,
         rise_after: None,
         trials,
         lwork: 0,
@@ -582,6 +650,9 @@ fn gdm_and_trah_give_up_when_every_trial_rises() {
             options: options(algorithm, false, 200),
             hessian: S,
             vary: 0.0,
+            spread: 0,
+            concave: 0.0,
+            kernel: coupled,
             rise_after: Some(4),
             trials: Trials::Model,
             lwork: 0,
@@ -601,6 +672,9 @@ fn varied(vary: f64) -> std::result::Result<Outcome, Error> {
         options: options(Algorithm::Trah, false, 300),
         hessian: 2.0,
         vary,
+        spread: 0,
+        concave: 0.0,
+        kernel: coupled,
         rise_after: None,
         trials: Trials::Model,
         lwork: 0,
@@ -619,4 +693,67 @@ fn a_stagnating_trah_davidson_ends_the_run() {
     assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
     assert!(e.message.contains("TRAH's micro-iterations"), "{e}");
     assert!(e.message.contains("stagnated"), "{e}");
+}
+
+/// TRAH's micro-iterations' cap (`fb_scf`'s `MAX_MICRO`).
+const MAX_MICRO: usize = 16;
+
+/// A Davidson that makes slow, steady progress stops at its cap and the
+/// step comes from its last Ritz pair: the first macro-iteration's
+/// products are `SPREAD A D A`, A [`spread`]'s, a fixed operator whose
+/// spectrum spans many decades, so its residual stays above the tolerance
+/// for all `MAX_MICRO` products of the subspace of 19. The trust region
+/// keeps that step, and the loop, its later products the model's own,
+/// converges to the model's energy.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_trah_davidson_at_its_cap_steps_from_its_last_ritz_pair() {
+    let e0 = plain().energy;
+    let (o, first) = solved(Model {
+        options: options(Algorithm::Trah, false, 300),
+        hessian: S,
+        vary: 0.0,
+        spread: MAX_MICRO,
+        concave: 0.0,
+        kernel: spread,
+        rise_after: None,
+        trials: Trials::Model,
+        lwork: 0,
+    });
+    let o = o.expect("TRAH converges after the cap");
+    println!(
+        "E = {:.12} in {} macro-iterations, the first Davidson's products {first:?}",
+        o.energy, o.macro_iterations
+    );
+    assert_eq!(first, Some(MAX_MICRO));
+    assert!(o.converged);
+    assert!(o.macro_iterations > 1, "{}", o.macro_iterations);
+    assert!((o.energy - e0).abs() < 1e-9, "{} against {e0}", o.energy);
+}
+
+/// GDM on a concave surface: each energy pass's J adds `−20 A D A`, A
+/// [`graded`]'s, so the descent from the guess's Roothaan step meets
+/// pairs whose curvature `sᵀy` is negative (the first −0.037), and GDM
+/// drops its history at each and steps along the preconditioned gradient.
+/// It still converges, and to a minimum: the follow's stability check,
+/// over the same J, finds no negative eigenvalue there.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn gdm_drops_its_history_at_negative_curvature() {
+    let o = run(Model {
+        options: options(Algorithm::Gdm, true, 300),
+        hessian: S,
+        vary: 0.0,
+        spread: 0,
+        concave: -20.0,
+        kernel: graded,
+        rise_after: None,
+        trials: Trials::Model,
+        lwork: 0,
+    })
+    .expect("GDM converges");
+    println!("E = {:.12} in {} GDM turns", o.energy, o.gdm_iterations);
+    assert!(o.converged);
+    assert_eq!(o.follows, 0);
+    assert!(!o.follow_unconverged);
 }

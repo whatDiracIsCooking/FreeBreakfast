@@ -312,16 +312,14 @@ impl<'a> Loop<'a> {
         // GDM's tenants and host side, made once a run: the rotation's
         // constants uploaded, its flags zeroed. Under `[scf] algorithm`
         // other than `"diis"` the minimisation runs in them; with `[scf]
-        // follow_instability` the follow rotates by them.
-        let mut g = lp.gdm.take();
-        let mut minimiser = match (g.as_mut(), gdm_host) {
-            (Some(g), Some(host)) => Some(Minimiser::new(
-                held.gpu(GPU0),
-                g,
-                scratch,
-                host,
-                (n, n_beta),
-            )?),
+        // follow_instability` the follow rotates by them. Taken by the
+        // phase that runs in them, DIIS's hand-off or a follow, and put
+        // back when it converges.
+        let mut gdm = match (lp.gdm.take(), gdm_host) {
+            (Some(mut g), Some(host)) => {
+                let m = Minimiser::new(held.gpu(GPU0), &mut g, scratch, host, (n, n_beta))?;
+                Some((g, m))
+            }
             _ => None,
         };
         // `[scf] follow_instability`: its tenants, the descent's first
@@ -331,13 +329,16 @@ impl<'a> Loop<'a> {
         let mut trah = trah.map(|t| t.carve(scratch));
         let mut since = 0;
         let mut taken: Option<(f64, f64)> = None;
-        // After a follow, the converged turn it left from: the descent
-        // resumes by GDM from the rotated orbitals, with no DIIS turn.
-        let mut resumed: Option<Turn> = None;
+        // After a follow, the converged turn it left from and GDM's: the
+        // descent resumes by GDM from the rotated orbitals, with no DIIS
+        // turn.
+        let mut resumed = None;
         loop {
             let turn = 'converged: {
-                let (turn, after_follow) = if let Some(turn) = resumed.take() {
-                    (turn, true)
+                let (turn, after_follow, (mut tenants, mut m)) = if let Some((turn, x)) =
+                    resumed.take()
+                {
+                    (turn, true, x)
                 } else {
                     loop {
                         let diis_turn = diis.advance();
@@ -412,7 +413,9 @@ impl<'a> Loop<'a> {
                             }
                             Algorithm::DiisGdm | Algorithm::DiisTrah => None,
                         };
-                        if let Some(rule) = switch {
+                        if let Some(rule) = switch
+                            && let Some(x) = gdm.take()
+                        {
                             log::info!(
                                 "scf: {} from iteration {iteration}, after {} DIIS turns, by \
                              {rule}: |e| = {norm:.3e}{}",
@@ -424,7 +427,7 @@ impl<'a> Loop<'a> {
                                 iteration - since,
                                 if fp32 { "; the fp32 passes end" } else { "" }
                             );
-                            break (turn, false);
+                            break (turn, false, x);
                         }
                         let rule = match fp32 {
                             true if norm < options.fp32_until => Some("the bar, [scf] fp32_until"),
@@ -466,12 +469,10 @@ impl<'a> Loop<'a> {
                 // TRAH to convergence (the module `trah`): fp64 passes, at
                 // C's occupied columns; after a follow, GDM's descent
                 // whatever the algorithm (the crate doc's).
-                if let (true, false, Some(g), Some(t)) = (
-                    options.algorithm.trah(),
-                    after_follow,
-                    g.as_mut(),
-                    trah.as_mut(),
-                ) {
+                if let (true, false, Some(t)) =
+                    (options.algorithm.trah(), after_follow, trah.as_mut())
+                {
+                    let g = &mut tenants;
                     // The reference's energy and eigenpair, the step taken
                     // from it, the radius, and the trials rejected in a row.
                     let mut reference: Option<(f64, Newton)> = None;
@@ -508,6 +509,7 @@ impl<'a> Loop<'a> {
                                 out.macro_iterations,
                                 passes.get()
                             );
+                            gdm = Some((tenants, m));
                             break 'converged turn;
                         }
                         if iteration >= options.max_iterations {
@@ -585,13 +587,8 @@ impl<'a> Loop<'a> {
 
                 // GDM to convergence (the module `gdm`): fp64 passes, at C's
                 // occupied columns, the line search's trials among the
-                // turns. The layout holds GDM's tenants under any
-                // `algorithm` but `"diis"`.
-                let (Some(g), Some(mut m)) = (g.as_mut(), minimiser.take()) else {
-                    return Err(Error::numerical(
-                        "scf: GDM's hand-off without its tenants".to_owned(),
-                    ));
-                };
+                // turns, in the tenants the hand-off or the follow brought.
+                let g = &mut tenants;
                 m.restart();
                 loop {
                     m.start(
@@ -637,7 +634,7 @@ impl<'a> Loop<'a> {
                             m.accepted + 1,
                             m.rejected
                         );
-                        minimiser = Some(m);
+                        gdm = Some((tenants, m));
                         break 'converged turn;
                     }
                     if iteration >= options.max_iterations {
@@ -678,7 +675,10 @@ impl<'a> Loop<'a> {
                 );
                 follower = None;
             }
-            if let (Some(f), Some(g)) = (follower.as_mut(), g.as_mut()) {
+            if let Some(f) = follower.as_mut()
+                && let Some((mut tenants, m)) = gdm.take()
+            {
+                let g = &mut tenants;
                 // The converged orbitals on gpu0, canonical in F as built,
                 // and the orbital Hessian's lowest pairs there.
                 lp.publish(held.gpu(GPU0), &turn)?;
@@ -806,7 +806,7 @@ impl<'a> Loop<'a> {
                                 e0 - energy
                             );
                             taken = Some((lambda, e0));
-                            resumed = Some(turn);
+                            resumed = Some((turn, (tenants, m)));
                             last_energy = energy;
                         }
                         None => {
@@ -818,6 +818,7 @@ impl<'a> Loop<'a> {
                                  the eigenvector in {MAX_BACKTRACKS} trials; the follows end"
                             );
                             follower = None;
+                            gdm = Some((tenants, m));
                             let gpu = held.gpu(GPU0);
                             gpu.stream().copy_device(&mut *lp.c, &lp.f_star)?;
                             closed_density(gpu, n, n_beta, &*lp.c, &mut *lp.d)?;
