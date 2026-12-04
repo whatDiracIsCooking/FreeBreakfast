@@ -482,6 +482,128 @@ margin's floor was 2 GiB, 20,560 B a thread, when these were read, and
 raised to 4 GiB for them (#2473). The spanning windows hold 31 to
 38 KB of shared memory a warp at these classes.
 
+### Deep contractions
+
+A probe (#2527), not a decision: what one thread or one warp a cell
+costs when a cell's contractions are deep, for the three derivative
+families. The energy's `ssperi3`, the conventional ERI, the families'
+writes and the split's rule are [`gpu_layer.md`](gpu_layer.md), "Deep
+contractions", which is where the recommendation is.
+
+A cell is one shell pair against one aux shell, and its kernel loops
+over the pair's primitive pairs (its bra records) and the aux shell's
+primitives (its aux records). Zn's cc-pVDZ s shells are a general
+contraction of 20 primitives, so a Zn s–s pair has 400 bra records, and
+an acCD aux shell on Zn contracts up to 33 primitives. A JKFIT aux shell
+has one, and a carbon s–s pair 81. `ssgeri3` and `ssxeri3` give a cell to
+one thread in blocks of four warps; `ssd2eri3` gives it to one warp, a
+block a cell.
+
+The probe is `integrals/gpu/tests/deep_contractions.rs` (`#[ignore]`d,
+run by hand): one launch a class `⟨la, lb, lP⟩`, every shell pair
+unscreened, a random Γ, each launch timed alone from its cells' upload to
+its end, in release on the RTX 3080 (sm_86, 68 SMs, driver 580.126.20)
+under the card lock with no other process on the card, 2026-12-04, at
+d0237faf. `ssxeri3` is launched one aux atom's block at a time, as
+`jk_derivative.rs` does. Three systems: ZnH₂ (`tests/data/znh2.xyz`) in
+cc-pVDZ / cc-pVDZ-acCD-6-6, 53 AOs, 347 aux functions; Zn(gly)₂
+(`integrals/gpu/tests/data/zn_gly2.xyz`, 19 atoms) in the same sets,
+223 AOs, 1,227 aux functions; and gly5 in cc-pVDZ / cc-pVDZ-JKFIT, 379
+AOs, 1,861 aux functions, the control.
+
+A sub-cell is a sub-range of a cell's bra records and of its aux records.
+Four splits: **whole**, the launch as the code makes it; **aux**, one aux
+record a sub-cell; **aux+bra**, one aux and one bra record a sub-cell;
+and **budget**, each cell cut into sub-cells of at most
+`W = ⌈Σ_cells n_bra n_aux / T⌉` record products, the aux range first,
+then the bra range, with `T` 100,000 cells for a thread-a-cell family
+and 3,125 for `ssd2eri3` (the same ~100k threads). Only a cell heavier
+than `W` is cut, so a launch of many shallow cells, gly5's, stays whole,
+and in a launch of many cells only its deep ones are cut.
+
+**The passes**, every launch of the family summed:
+
+| Family | System | Launches | Whole | Budget | Budget against whole |
+|---|---|---|---|---|---|
+| `ssgeri3` | ZnH₂ | 70 | 151.6 s | 2.04 s | 6.3e-13 |
+| `ssgeri3` | Zn(gly)₂ | 70 | 158.6 s, 162.2 s | 10.8 s, 10.4 s | 6.8e-13 |
+| `ssgeri3` | gly5 | 24 | 1.51 s | 1.48 s | 7.1e-15 |
+| `ssxeri3` | ZnH₂ | 130 | 203.8 s | 1.98 s | time only |
+| `ssxeri3` | Zn(gly)₂ | 810 | 484.6 s | 15.4 s | time only |
+| `ssxeri3` | gly5 | 810 | 5.77 s | 2.96 s | time only |
+| `ssd2eri3` | ZnH₂ | 70 | 80.4 s | 25.5 s | 2.3e-10 |
+| `ssd2eri3` | Zn(gly)₂ | 70 | 206.7 s | 154.5 s | 2.8e-11 |
+| `ssd2eri3` | gly5 | 24 | 18.2 s | 18.3 s | 2.7e-15 |
+
+The last column is the largest difference of G or H over its largest
+element. The whole pass run twice differs by 1.2e-15 (`ssgeri3`) and
+1.5e-13 (`ssd2eri3`) on ZnH₂; the aux split by 3.8e-12 and 2.1e-10,
+H's largest element 3.2. The split reorders sums of large, cancelling
+terms (Zn's tight primitives), which is what moves them: 7e-10
+hartree/bohr² in H, under a hundredth of the 1e-7 finite-difference bar.
+`ssxeri3`'s rows are time only: it zeroes its cell's block and stores
+into it ([`gpu_layer.md`](gpu_layer.md), "Deep contractions"), so its
+split's result is wrong as the kernel stands.
+
+**The slowest launches**, ZnH₂ (cells, time):
+
+| Launch | Whole | Aux | Aux+bra | Budget |
+|---|---|---|---|---|
+| `ssgeri3⟨2,2,4⟩` | 48, 9.52 s | 1,104, 0.50 s | 70,656, 0.060 s | 70,656, 0.063 s |
+| `ssgeri3⟨2,2,3⟩` | 60, 8.88 s | 1,920, 0.34 s | 122,880, 0.068 s | 61,440, 0.069 s |
+| `ssgeri3⟨1,2,4⟩` | 168, 7.76 s | 3,864, 0.37 s | 362,112, 0.10 s | 90,528, 0.11 s |
+| `ssxeri3⟨2,2,4⟩`, Zn's block | 48, 13.6 s | 1,104, 0.59 s | 70,656, 0.048 s | 70,656, 0.048 s |
+| `ssxeri3⟨2,2,3⟩`, Zn's block | 60, 12.0 s | 1,920, 0.37 s | 122,880, 0.052 s | 61,440, 0.055 s |
+| `ssxeri3⟨1,2,4⟩`, Zn's block | 168, 10.6 s | 3,864, 0.45 s | 362,112, 0.10 s | 90,528, 0.11 s |
+| `ssd2eri3⟨2,2,4⟩` | 48, 4.73 s | 1,104, 1.49 s | 70,656, 1.24 s | 3,312, 1.31 s |
+| `ssd2eri3⟨2,2,3⟩` | 60, 4.27 s | 1,920, 1.54 s | 122,880, 1.43 s | 3,840, 1.48 s |
+| `ssd2eri3⟨1,2,3⟩` | 210, 3.71 s | 6,720, 1.73 s | 629,760, 1.83 s | 4,920, 1.79 s |
+
+Zn(gly)₂ (cells, time):
+
+| Launch | Whole | Aux | Aux+bra | Budget |
+|---|---|---|---|---|
+| `ssgeri3⟨2,2,4⟩` | 1,638, 9.58 s | 17,654, 0.52 s | 131,726, 0.11 s | 66,358, 0.11 s |
+| `ssgeri3⟨2,2,3⟩` | 2,730, 9.52 s | 36,400, 0.51 s | 271,600, 0.14 s | 97,050, 0.15 s |
+| `ssxeri3⟨2,2,4⟩`, Zn's block | 728, 13.9 s | 16,744, 0.61 s | 124,936, 0.10 s | 62,688, 0.10 s |
+| `ssxeri3⟨0,1,4⟩`, Zn's block, the budget's slowest | 13,728, 2.94 s | | | 176,720, 0.47 s |
+| `ssd2eri3⟨1,1,2⟩` | 46,002, 13.6 s | 748,374, 13.1 s | not launched (19.9 M) | 46,212, 13.3 s |
+| `ssgeri3⟨1,2,2⟩`, the budget's slowest | 35,178, 5.34 s | | | 150,956, 0.93 s |
+
+gly5's slowest launches already have 10⁵ to 10⁶ cells of shallow
+contractions (`ssgeri3⟨0,1,2⟩`, 795,497 cells, 0.13 s), which the budget
+leaves whole; aux+bra would make 18 to 69 million and was not launched.
+
+What the tables say, family by family:
+
+- **`ssgeri3`** is starved by its cell count alone. Whole, the slowest
+  ZnH₂ launch is 48 threads, under one block on a card of 68 SMs, each
+  thread running 400 × 33 record products. Split to ~10⁵ sub-cells it
+  runs 75 to 150 times faster, the whole pass 74 times (ZnH₂) and 15
+  times (Zn(gly)₂), and gly5 is unchanged. Zn(gly)₂'s split pass is held
+  by launches that mix a few Zn cells into many shallow ones
+  (`⟨1,2,2⟩`, 0.93 s): the budget's `W` there is the launch's average,
+  so a Zn cell's sub-cells are still the slowest threads. It adds into G atomically, so
+  the split is exact up to the order of the sums.
+- **`ssxeri3`** is starved the same way and gains the same (13.6 s to
+  0.048 s; its passes 204 s to 2.0 s on ZnH₂ and 485 s to 15 s on
+  Zn(gly)₂), and on gly5 too (5.8 s to 3.0 s: a block's launches are one
+  aux atom's, few cells each). It cannot be split as it is: its cells
+  zero and overwrite their slots.
+- **`ssd2eri3`** gains 3 times on ZnH₂ and 1.3 on Zn(gly)₂, and no
+  more: every split of a ZnH₂ launch lands at 1.2 to 1.8 s, gly5's whole
+  launches of 246,030 and 795,497 cells take the same 1.7 s, and
+  Zn(gly)₂'s `⟨1,1,2⟩`, 46,002 cells with Zn's p shells in them, takes
+  13.6 s whole, 13.3 s under the budget and 13.1 s at one aux record a
+  sub-cell (748,374). The kernel is bound by its own shape, not by
+  the cell count: lane 0 alone forms the bra record's E tables in shared
+  memory while the other 31 lanes wait at the barrier, once a bra record,
+  and a block is one warp, so an SM holds at most 16 of them, a third of
+  its 48 warps. A split moves that serial work across more warps but does
+  not remove it, and one bra record a sub-cell (aux+bra) is no faster than
+  one aux record. It is the one warp-a-cell kernel, and it starves when
+  split.
+
 ### Frequencies
 
 The mass-weighted Hessian with translations and rotations projected out,
