@@ -39,6 +39,11 @@ what refuses it, with the issue that builds each piece.
 `calculation = "mp2"`, is a method's page of the same kind: the
 transform and the pair phase, the two steps, the `[mp2]` table, what it
 holds in each regime, and the bars.
+[`mp2_gradient.md`](mp2_gradient.md), the DF-MP2 gradient under
+`calculation = "mp2_gradient"`, is written before its milestone as the
+conventional ERI's was: the densities, the Lagrangian, the Z-vector and
+the store with every factor fixed, the five steps and what each holds,
+the bars, and the issue that builds each piece.
 
 Two more documents are reference, not design: [`crates.md`](crates.md),
 every crate and module with what it ports and what it exports, and

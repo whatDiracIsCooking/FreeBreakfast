@@ -6,6 +6,8 @@ equations and two phases, the steps, the config, what it holds and the
 bars its tests hold it to. It keeps what spans the pieces; each piece's
 spec is its own rustdoc page. Each rule it states has a row in
 [`rules.md`](rules.md), "The DF-MP2 energy", naming its check.
+Its analytic gradient, `calculation = "mp2_gradient"`, is designed in
+[`mp2_gradient.md`](mp2_gradient.md).
 
 ## The energy
 

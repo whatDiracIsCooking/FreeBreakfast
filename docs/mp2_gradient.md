@@ -1,0 +1,413 @@
+# Rust rebuild: the DF-MP2 gradient
+
+This page is the design of record for `calculation = "mp2_gradient"`, the
+analytic nuclear gradient of the closed-shell DF-MP2 energy
+([`mp2.md`](mp2.md)) at a converged DF-RHF, frozen core included, over
+the SCF's own fit. It is written before the code: it fixes every
+normalisation the pieces share, the steps and what each holds, and the
+bars, and names the issue that builds each piece. It keeps what spans the
+pieces; each piece's spec is its own rustdoc page. Each rule it states
+has a row in [`rules.md`](rules.md), "The DF-MP2 gradient".
+
+## The decisions
+
+| Question | Decision | Why |
+|---|---|---|
+| The config | `calculation = "mp2_gradient"`, reading the `[mp2]` table (`frozen_core`, `mem_per_gpu`, and the Z-vector's `response_tolerance`) and `[gradient]`'s `terms`, `load` and `write` | No new table and no new aux set: the steps read the SCF's `EriManager` ([`mp2.md`](mp2.md), "The energy") |
+| The three-center term | One pass two over the total Γ, no HF fast path beside a general one. Pass two's store is `n_aux × n_occ × k` against a right factor of k columns, with a list of Coulomb pairs. The DF-RHF gradient is k = `n_occ` with one pair; this chain is k = `n_mo` with two | The gradient is linear in Γ, so `ssgeri3` is swept once. `df_gradient` as a step does not run in this chain |
+| The density phase's walk | By occupied block I over every active orbital, not `I ≥ J` | Each Γ_I is one task's and written once, so the result does not depend on the GPU count by construction. The price is 4/3 of the symmetric walk's gemms: two a block pair (V and Γ_I) over `n²` ordered pairs against three (V, Γ_I, Γ_J) over `n²/2` |
+| What the Lagrangian reads | AO B, in two passes of one call, with no `(ab\|Q)` store and not #2490's MO store | Reading the MO store where a run has built it is a later change |
+| The reference | A central difference of PySCF's DF-RHF + `DFMP2` energy over the same fit, generated and committed; PySCF's unrelaxed and relaxed densities are the intermediates' references | It computes the same approximation ([`testing.md`](testing.md), "Correctness") |
+
+## The equations
+
+### Conventions
+
+Everything is in the tree's conventions, those of
+[`gradient.md`](gradient.md), "The equations", and [`mp2.md`](mp2.md),
+"The energy": the metric M = (P|Q) = L Lᵀ, the fitted tensor
+B = L⁻¹ (P|mn) with (mn|ls) = Σ_Q B_Q,mn B_Q,ls, the HF density
+D = 2 C_occ C_occᵀ, and G(X) = J(X) − ½ K(X) over the fit for a symmetric
+AO matrix X, `build_jk`'s.
+
+The orbitals are the canonical DF-RHF ones in the order frozen, active
+occupied, virtual. Indices: c a frozen orbital; i, j, k active occupied;
+o, o′ any occupied, frozen or active; a, b virtual; p, q any orbital;
+m, n AO; P, Q aux. The counts: `n_frz`, `n_act`, `n_occ = n_frz + n_act`,
+`n_vir`, `n_mo = n_occ + n_vir`, `n_ao`, `n_aux`. **`n_occ` here counts
+the frozen orbitals**, as it does in [`gradient.md`](gradient.md);
+the `n_occ` of `B_ia`'s shape in [`mp2.md`](mp2.md) is this page's
+`n_act`. C_frz, C_act, C_occ, C_vir and C are the matching column blocks.
+
+A one-particle density P below is the **correction to D**, in the MO
+basis unless it carries AO indices, normalised as D is: the energy's
+first-order change with a one-electron operator h is `Σ_pq P_pq h_pq`,
+and the total density of the MP2 state is D + C P Cᵀ. PySCF's
+`make_rdm1` returns the same matrices plus the HF 2 on each occupied
+diagonal element.
+
+### The amplitudes and the densities
+
+With `B_Q,ia = (C_actᵀ B_Q C_vir)_ia`, the slab `mp2_pairs` holds
+([`mp2.md`](mp2.md), "The two phases"):
+
+```text
+(ia|jb) = Σ_Q B_Q,ia B_Q,jb            Δ_ij^ab = ε_i + ε_j − ε_a − ε_b
+t_ij^ab = (ia|jb) / Δ_ij^ab            T̃_ij^ab = 2 t_ij^ab − t_ij^ba
+E_corr  = Σ_ijab T̃_ij^ab (ia|jb)
+
+P_ij = −2 Σ_kab t_ik^ab T̃_jk^ab        P_ab = 2 Σ_ijc t_ij^ac T̃_ij^bc
+Γ_Q,ia = Σ_jb T̃_ij^ab B_Q,jb
+```
+
+- **Γ's identity with the energy has the factor 1**:
+  `Σ_Qia Γ_Q,ia B_Q,ia = E_corr`. Γ is contracted with the unfitted B
+  here, and it is unfitted itself: `L⁻ᵀ` is applied to it only in the
+  gradient's store ("The store").
+- **Γ is laid out as `B_ia`**: `n_aux × n_vir × n_act`, element
+  `(Q, a, i)` at `Q + n_aux (a + n_vir i)`.
+- **The unrelaxed density is P_ij and P_ab alone**: `n_act × n_act` and
+  `n_vir × n_vir`, both symmetric, P_ij negative and P_ab positive
+  semidefinite, and `tr P_ij + tr P_ab = 0`. It has no block between a
+  frozen and an active orbital and none between occupied and virtual.
+  That is PySCF's `make_rdm1_unrelaxed`.
+- **t follows from T̃**: `t_ij^ab = (2 T̃_ij^ab + T̃_ij^ba) / 3`, so a
+  phase that turns V into T̃ in place keeps what P needs.
+- **P_ij is not a block pair's share.** P_ab and Γ_I are sums over one
+  tile `V_IJ` at a time. P_ij carries three occupied indices: with the
+  row block's orbital the summed one,
+  `P_jj′ −= 2 Σ_{k ∈ I} Σ_ab t_kj^ab T̃_kj′^ab`, j and j′ over every
+  active orbital, which needs the tiles of row I against j's block and
+  against j′'s together. So block I's task holds its row,
+  `V_I = B_Iᵀ B`, `(w n_vir) × (n_act n_vir)`, formed a column block at a
+  time where `B_ia` is streamed, and its shares of P_ij, P_ab and Γ_I
+  are all reductions of that row ("What it holds").
+
+### The Lagrangian
+
+Γ is contracted with every block of B it meets through one call, two
+passes over AO B, each back-transforming one index of Γ:
+
+```text
+Λ°_mi = Σ_Q Σ_n B_Q,mn (Σ_a Γ_Q,ia C_na)      n_ao × n_act
+Λᵛ_ma = Σ_Q Σ_n B_Q,mn (Σ_j Γ_Q,ja C_nj)      n_ao × n_vir
+
+Y^vo_ai = (C_virᵀ Λ°)_ai = Σ_bQ B_Q,ab Γ_Q,ib      n_vir × n_act
+Y^oo_oi = (C_occᵀ Λ°)_oi = Σ_aQ B_Q,oa Γ_Q,ia      n_occ × n_act
+Y^ov_oa = (C_occᵀ Λᵛ)_oa = Σ_jQ B_Q,oj Γ_Q,ja      n_occ × n_vir
+Y^vv_ba = (C_virᵀ Λᵛ)_ba = Σ_jQ B_Q,bj Γ_Q,ja      n_vir × n_vir
+```
+
+**One pass is not enough.** Λ° gives the `(ab|Q)` term and the
+occupied-occupied one, but the term of Γ against `(ij|Q)`, Y^ov, has
+Γ's virtual index free and cannot be read off Λ°. Λᵛ is the same call
+with the two blocks exchanged: a slab `n_aux × n_r × n_l`, the factor of
+its `n_r` columns that are back-transformed, and `n_ao × n_l` out. For
+Λᵛ the slab is Γ with its indices exchanged, element `(Q, j, a)` at
+`Q + n_aux (j + n_act a)`, a transposed host copy.
+
+**The frozen-active block** of the density follows from Y^oo's frozen
+rows, and is zero with no frozen orbital:
+
+```text
+P_cj = P_jc = 2 Y^oo_cj / (ε_j − ε_c)
+```
+
+Let P⁰ be the unrelaxed density with this block added, its
+occupied-occupied part `n_occ × n_occ`, and `P⁰_AO = C P⁰ Cᵀ`. **The
+Lagrangian is the Z-vector's right-hand side**, `n_vir × n_occ`:
+
+```text
+ℓ_ai = −2 Y^vo_ai + 2 Y^ov_ia − 2 [C_virᵀ G(P⁰_AO) C_occ]_ai
+```
+
+Its three-index part is the first two terms, its separable part the
+third, one `build_jk` over P⁰_AO. **The frozen-core rows** are the
+columns i = c: Y^vo has no such column, so
+`ℓ_ac = 2 Y^ov_ca − 2 [C_virᵀ G(P⁰_AO) C_frz]_ac`.
+
+`P⁰_AO` is passed to `build_jk` by factors: `C_vir P_ab C_virᵀ` is
+positive semidefinite, and the whole occupied-occupied part, the
+frozen-active block included, is `L C_occᵀ + C_occ Lᵀ` with
+`L = ½ C_occ P⁰_oo`, the shared-factor form of
+[`hessian.md`](hessian.md), "Both response densities are one factor
+against C_o".
+
+Two identities hold at exact amplitudes and are checks, not definitions:
+`2 (Y^oo_ij − Y^oo_ji) = −(ε_i − ε_j) P_ij` among the active orbitals,
+and `2 (Y^vv_ab − Y^vv_ba) = −(ε_a − ε_b) P_ab`. Neither is used to form
+P: both divide by a gap that a degenerate pair makes zero.
+
+### The Z-vector
+
+One right-hand side against the CPHF's operator
+([`hessian.md`](hessian.md), "The equations", "The solver"), unchanged:
+
+```text
+M z = ℓ
+(M z)_ai = (ε_a − ε_i) z_ai + [C_virᵀ G(D_z) C_occ]_ai
+D_z = 2 (X + Xᵀ),   X = C_vir z C_occᵀ
+```
+
+z is `n_vir × n_occ`, over every occupied orbital, the frozen ones
+included. **The relaxed density** P is P⁰ plus the occupied-virtual
+block, with the factor 1:
+
+```text
+P_ai = P_ia = z_ai          P_AO = C P Cᵀ          D_rel = D + P_AO
+```
+
+That is PySCF's `make_rdm1_relaxed` less the HF part, and
+`tr(P_AO S) = 0`.
+
+### The energy-weighted density
+
+The MP2 part X of the energy-weighted density, symmetric, in the MO
+basis, with Y^oo read as `n_occ × n_occ`, its frozen columns zero:
+
+```text
+X_oo′ = Y^oo_oo′ + Y^oo_o′o + ½ (ε_o + ε_o′) P_oo′ + 2 [C_occᵀ G(P_AO) C_occ]_oo′
+X_ab  = Y^vv_ab + Y^vv_ba + ½ (ε_a + ε_b) P_ab
+X_ai  = X_ia = 2 Y^ov_ia + ε_i z_ai
+
+W = 2 C_occ diag(ε_occ) C_occᵀ + C X Cᵀ
+```
+
+W is the total: its first term is the HF gradient's W. `G(P_AO)` is at
+the **relaxed** density, so it is `G(P⁰_AO)`, which the Lagrangian
+formed, plus one more `build_jk` over z's block,
+`C_vir z C_occᵀ + C_occ zᵀ C_virᵀ`, one left factor `C_vir z` against
+C_occ.
+
+### The gradient
+
+Six terms, each `n_atom × 3` in hartree/bohr, the DF-RHF gradient's
+with the densities replaced:
+
+```text
+dE/dR = Σ D_rel dT + Σ D_rel dV − Σ W dS
+      + Σ Γ d(mn|P)/dR + Σ W_PQ d(P|Q)/dR + dV_nn
+```
+
+The one-electron terms are `fb-integrals-host`'s at D_rel and W, and
+dV_nn is unchanged. The two-electron terms go through the store.
+
+### The store
+
+`n_occ` is every occupied orbital and k = `n_mo`; the right factor is C,
+the left one C_occ. With the fitted occupied-by-orbital slab
+`c_Q,ip = (L⁻ᵀ T)_Q,ip`, `T_Q,ip = (C_occᵀ B_Q C)_ip`, and
+`D̄ = ½ D_rel` in the MO basis, the unit matrix on the occupied block
+plus P:
+
+```text
+S_Q,ip = Σ_q c_Q,iq D̄_qp − 2 (L⁻ᵀ Γ)_Q,ip        the last term for i active, p virtual
+
+its occupied block   S_Q,io = c_Q,io + Σ_o′ c_Q,io′ P_o′o + Σ_a c_Q,ia z_ao
+its virtual block    S_Q,ia = −2 (L⁻ᵀ Γ)_Q,ia + Σ_o c_Q,io z_ao + Σ_b c_Q,ib P_ba
+
+Γᴷ_P,mn = −2 Σ_i Σ_p S_P,ip C_mi C_np
+Wᴷ = ½ (S cᵀ + c Sᵀ),   (S cᵀ)_PQ = Σ_ip S_P,ip c_Q,ip
+```
+
+- **The layout**: `n_aux × n_occ × k`, element `(Q, i, p)` at
+  `Q + n_aux (i + n_occ p)`, the occupied index inner, as the fitted
+  pairs' store is today. Γ_ia goes into it transposed.
+- **The scale is the HF gradient's**: Γᴷ is the store against the two
+  factors times −2, `2 s` at s = −1. Γᴷ need not be symmetric in m and
+  n: `ssgeri3` reads both orders of a cell.
+- **The DF-RHF gradient is the case k = `n_occ`**: P = 0 and Γ = 0 leave
+  `S = c_Q,ij`, the fitted occupied pairs, `Γᴷ` and `Wᴷ = c cᵀ` of
+  [`gradient.md`](gradient.md), "The equations".
+- **The fit is linear, so the store is fitted once.** With
+  `S⁰_Q,ip = Σ_q T_Q,iq D̄_qp − 2 Γ_Q,ip`, the store is `S = L⁻ᵀ S⁰` and
+
+  ```text
+  Wᴷ = W[S⁰, T],     W[A, B] = ½ L⁻ᵀ (A Bᵀ + B Aᵀ) L⁻¹
+  ```
+
+  `W[A, B]` is the weight the fit over a caller's store leaves, a store
+  A and a partner B of the same shape, with no other factor; the
+  caller's scale is in A. By linearity the MP2 part alone is
+  `W[−2 Γ_ia, B_ia]`, over `n_act n_vir` columns.
+- **`S⁰`'s first term and T are two calls of `EriManager::transform`**,
+  the k-column factor on the left and C_occ on the right, which is this
+  layout: `C D̄` for the first, C for T. `mp2_pairs`' `B_ia` cannot
+  stand in: it has no frozen rows.
+
+**The Coulomb pairs** are two, each a fitted vector against a density.
+With `d = L⁻ᵀ B vec D`, the HF gradient's, and `d_rel = L⁻ᵀ B vec D_rel`:
+
+```text
+Γᴶ = d ⊗ vec D_rel + (d_rel − d) ⊗ vec D
+Wᴶ = ½ d dᵀ − ½ (d_rel dᵀ + d d_relᵀ)
+
+Γ = Γᴷ + Γᴶ          W_PQ = Wᴷ + Wᴶ
+```
+
+`u = B vec D_rel` needs AO B, since D_rel has a virtual-virtual block:
+it is pass one's gemv at a second Coulomb density. `d` is also
+`2 Σ_o c_Q,oo`.
+
+With `[gradient] terms`, the pass is split as the HF gradient's is and
+the names keep their meaning by where a term is launched: `coulomb` is
+Γᴶ's three-center term plus `Σ Wᴶ d(P|Q)`, `exchange` the store's plus
+`Σ Wᴷ d(P|Q)`, the MP2's Γ in it; `kinetic`, `potential` and `overlap`
+are at D_rel and W.
+
+## Steps
+
+After the SCF, `mp2_pairs` and `mp2` ([`mp2.md`](mp2.md), "Steps"), whose
+energy is reported:
+
+```text
+scf ─ mp2_pairs ─┬─ mp2
+                 └─ mp2_density ─ mp2_lagrangian ─ mp2_response ─ mp2_df_gradient ─ mp2_gradient
+```
+
+| Step | What it does | Its `Output` | Built by |
+|---|---|---|---|
+| `mp2_density` | The density phase of `fb-mp2` on every GPU, under every GPU's lock, cut from `[mp2] mem_per_gpu`: the blocks I dealt as `PairPhase::run_share` deals block pairs, P_ij and P_ab added on the host in block order | Γ_ia, P_ij, P_ab | #2593, #2597 |
+| `mp2_lagrangian` | Λ° and Λᵛ under the manager's lock, the four Y, the frozen-active block, one `build_jk` over P⁰_AO, ℓ | ℓ, P⁰, `G(P⁰_AO)`, Y^oo, Y^ov, Y^vv | #2594, #2597 |
+| `mp2_response` | `M z = ℓ` on gpu0 under the manager's lock by `pcg.rs` and the CPHF's operator, one column from zero; one `build_jk` over z's block; P_AO and W | z, P_AO, W, the true residual, the sweeps | #2592, #2598 |
+| `mp2_df_gradient` | The two transforms, S⁰, the fit and `W[S⁰, T]`, d and d_rel, pass two once over the total Γ | The three-center term, W_PQ | #2595, #2596, #2599 |
+| `mp2_gradient` | A host step: the one-electron terms at D_rel and W, `Σ W_PQ d(P\|Q)`, dV_nn, the sum | The gradient, its terms | #2599 |
+
+`one_electron_gradient` and `df_gradient` do not run in this chain: the
+first reads the SCF's D and W, the second is the k = `n_occ` case.
+
+## Config
+
+`calculation = "mp2_gradient"` is the chain above; with `[stability]`,
+the SCF's stability check too. It reads `[mp2]` ([`mp2.md`](mp2.md),
+"Config") with one more key, and `[gradient]`'s `terms`, `load` and
+`write` ([`gradient.md`](gradient.md), "Config"):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `[mp2] response_tolerance` | 1e-10 | The Z-vector's stopping rule, an absolute bound on the recurrence's residual norm, as the CPHF's is |
+
+Setup refuses what `"mp2"` and `"gradient"` refuse, and a
+`response_tolerance` that is not positive, `InvalidConfig` naming the
+key. Each of the five steps has its `[<step>]` table of `load` and
+`write`; `mp2_gradient` writes `gradient.npy` and `gradient.json` as the
+RHF gradient does ([`gradient.md`](gradient.md), "What a run writes"),
+with the response's residual beside the SCF's, and the other four
+steps' files are off by default.
+
+## What it holds
+
+In doubles, of 8 bytes. `w` is the density phase's block width and `r` an
+aux batch's rows.
+
+| Step | On the host | On a GPU |
+|---|---|---|
+| `mp2_density` | Γ_ia, `n_aux n_act n_vir`, charged whole and refused past the host cap as `B_ia` is; P_ij `n_act²`, P_ab `n_vir²` | Within `[mp2] mem_per_gpu`, the same on every GPU: `B_ia` whole or two blocks of it; Γ_I, `n_aux w n_vir`; the row `V_I`, `w n_act n_vir²`; P_ij and P_ab; the orbital energies. The least is `fb-mp2`'s own function, at w = 1 |
+| `mp2_lagrangian` | Γ transposed, `n_aux n_act n_vir`, for Λᵛ's pass; Λ° `n_ao n_act` and Λᵛ `n_ao n_vir`; P⁰ and `G(P⁰_AO)`, `n_ao²` each; ℓ `n_vir n_occ` | The pass's batches, tenants of the ERI buffer: `r (n_col + n_ao² + n_r n_l + n_ao n_l)`, widest at Λᵛ, `n_l = n_vir`; the `build_jk`'s |
+| `mp2_response` | z, P_AO, W, `n_ao²` each | On gpu0: the solver's four vectors and the operator's scratch at one column, `n_vir n_occ` each |
+| `mp2_df_gradient` | S⁰, then the store, and T: `n_aux n_occ n_mo` each, charged and refused past the host cap; W_PQ `n_aux²` | The transforms' and pass two's batches in the ERI buffer, a batch of pass two `r (n_col + n_ao² + n_ao n_mo + n_occ n_mo)`; the fit's chunk; what `gradient_scratch` gives at k = `n_mo` |
+| `mp2_gradient` | The terms, `3 n_atom` each | Nothing |
+
+The `eri` step makes the ERI buffer at the largest least of the plan's
+calls: the transform at the blocks `n_mo` by `n_occ`, the Lagrangian's
+pass at `n_l = n_vir`, and pass two at k = `n_mo`. A set
+`[eri] mem_per_gpu` under any of them is refused when its step is
+budgeted, `Unsupported` naming the key.
+
+## What the HF gradient's issues leave open
+
+Three changes to the DF-RHF gradient are in flight beside this
+milestone. Each keeps the general store reachable:
+
+- **#2582, the fit over packed occupied pairs.** The packed fit is the
+  HF block's alone: only at k = `n_occ` is the store symmetric in its
+  two orbital indices. The fit over a caller's store stays over
+  rectangular columns.
+- **#2583, A and u from the MO store.** This chain reads neither A nor
+  an occupied u: T comes from the transform and u is taken at D_rel,
+  whose virtual-virtual block no occupied store holds. Pass one's gemv
+  over AO B stays callable at a caller's density.
+- **#2584, pass two's cells screened by Γ.** A bound on Γ is written
+  over the store's columns, `Y_P,in = Σ_p S_P,ip R_np` against C_occ,
+  and over each Coulomb pair, not over `c`'s `n_occ²`.
+
+## The bars
+
+Fixed by analysis, each met in one run ([`testing.md`](testing.md),
+"Acceptance criteria: one run, a bar from analysis"). The cases are the
+energy's four of water in cc-pVDZ with every electron and with its core
+frozen, the ammonium cation, and carbon monoxide in cc-pVTZ with both
+cores frozen, the SCF at 1e-12 Eh and a commutator of 1e-10.
+
+| Held | Bar | From | Issue |
+|---|---|---|---|
+| The references: the central energies against `mp2.json`'s; the two plain differences, h = 1e-3 and 2e-3 bohr, against each other; the Richardson gradient's sum over atoms, per axis | 1e-9 Eh; 2e-6 hartree/bohr; 1e-8 | that file's bar; the second-order truncation between the two steps, `h² \|f‴\| / 2` at h = 1e-3 bohr with carbon monoxide's third derivative of 2.12 Eh/bohr³, about 1.1e-6; the energy's noise over h times the atom count | #2591 |
+| Γ, P_ij and P_ab on a seeded `B_ia` against the host's sums, and `Σ Γ B` against `PairPhase`'s E_corr, in every regime and on two logical GPUs | `o² v² ε` times each array's largest element | the pair sum's worst-case rounding | #2593 |
+| Λ against the host's sum, at every placement | `n_aux n_ao ε` times its largest element | the two gemms' rounding over the aux sum | #2594 |
+| The three-center term at a seeded store of k = `n_mo` and two Coulomb pairs against the sum of its pieces; the narrowest batch; two logical GPUs | 1e-11 hartree/bohr | `√N ε` of the atomic adds | #2595 |
+| The fitted store against the host's solve; `W[A, B]` against the host's product | `n_aux ε κ(L)` times its largest element; the same times the columns | the triangular solve's conditioning | #2596 |
+| The unrelaxed density in the AO basis against PySCF's; `tr P_ij + tr P_ab`; ℓ against the host's dense formula | 1e-8; 1e-10; `n_aux n_ao ε` times its largest element | the orbitals' first-order error over a denominator of order 0.1 Eh | #2597 |
+| The relaxed density in the AO basis against PySCF's; the true residual | 1e-8; 1e-9 | the unrelaxed one's bar, the solve's 1e-10 under it; ten times the tolerance | #2598 |
+| The gradient against the Richardson references; its sum over atoms, per axis; the six terms against the total; the narrowest batches and two logical GPUs against the plain run | 1e-7 hartree/bohr; 1e-8; 1e-13; 1e-11 | the references' own error; translational invariance by the arithmetic alone ([`gradient.md`](gradient.md), "Which centre is derived"); the adds' rounding | #2599 |
+
+**PySCF's relaxed density needs its solver's floor lowered.** Its CPHF
+goes through `lib.krylov`, which stops when a new direction's squared
+norm is under `lib_linalg_helper_dsolve_lindep`, 1e-13 by default,
+whatever `cphf_tol` asks: on water the occupied-virtual block is then
+1.2e-7 off at every `cphf_tol` from 1e-8 to 1e-14, above the 1e-8 bar.
+With the floor lowered (1e-26 here, read from the file
+`PYSCF_CONFIG_FILE` names; the generator passes `lindep = 1e-30`) and
+`cphf_tol` at 1e-12, it is this page's z to 6e-13. The reference's
+generator sets both.
+
+**The installed PySCF has no analytic DF-MP2 gradient** (2.14.0: both
+`nuc_grad_method`s raise `NotImplementedError`), so the Richardson
+central difference is the only gradient reference.
+
+**The committed densities are this page's `C P Cᵀ`, factor 1, same
+sign.** The generator writes the MP2 correction alone, PySCF's total
+less the 2 on each occupied diagonal element, spin-summed and symmetric,
+in the AO basis in the tree's normalisation (PySCF's divided by the
+contraction norms `d_m d_n`):
+
+- the unrelaxed array is `C_act P_ij C_actᵀ + C_vir P_ab C_virᵀ`, with
+  no frozen-active and no occupied-virtual block;
+- the relaxed array is `P_AO = C P Cᵀ`: that, plus the frozen-active
+  block, plus z. PySCF adds half its `zvo` to each triangle and half its
+  `L_fi / (ε_f − ε_i)` to each: `z_ai` here is that half, the element
+  itself, and `P_cj` likewise.
+
+## What the equations were checked against
+
+Before any code, every equation above was evaluated literally by a dense
+NumPy script over PySCF's integrals, on a skew water in cc-pVDZ over
+cc-pVDZ-JKFIT with no, one and two orbitals frozen. One run each:
+
+| Checked | Found |
+|---|---|
+| `Σ Γ B − E_corr`; `tr P_ij + tr P_ab`; E_corr against PySCF's `DFRMP2` | 1e-16; 4e-17; 4e-16 Eh |
+| The four Y from Λ° and Λᵛ against the dense MO formula; the two identities | 4e-16; 7e-16 |
+| The unrelaxed density against `make_rdm1_unrelaxed`; the relaxed one against `make_rdm1_relaxed` with the solver's floor lowered | 2e-16; 4e-14 |
+| The store's blocks against the one fit; Wᴷ against its HF, separable and MP2 parts | 2e-14; 2e-14 |
+| The k = `n_occ` case against PySCF's `df.grad.rhf` | 4e-15 hartree/bohr |
+| The gradient against a Richardson central difference, h = 1e-3 and 2e-3 bohr, of the DF-RHF + DF-MP2 energy over the same fit; its sum over atoms | 1.4e-10, 1.8e-10 and 2.5e-10 hartree/bohr at no, one and two frozen; 1e-14 |
+
+Not checked by it: anything about batches, blocks, layouts in memory or
+GPUs, and the `terms` split, which are the pieces' own cases.
+
+## What a run measured
+
+Nothing yet: gly5 and gly10 by step and by scope are #2600's.
+
+## Where the code goes
+
+| Piece | Where | Issue |
+|---|---|---|
+| The references and their generator | `steps/tests/data/mp2_gradient_reference.py`, `mp2_gradient.json` | #2591 |
+| The CPHF's operator as one function | `fb-steps`, beside `steps/src/steps/pcg.rs` | #2592 |
+| The density phase and its kernel | `fb-mp2` (`mp2/gpu`, `mp2/kernels/`) | #2593 |
+| Λ, a three-index density against AO B | `fb-integrals`, `integrals/gpu/src/df_eri/`, beside `transform.rs` | #2594 |
+| Pass two over a store of k columns and Coulomb pairs | `fb-integrals`, `integrals/gpu/src/df_eri/gradient.rs` | #2595 |
+| The fit over a caller's store and `W[A, B]` | `fb-integrals`, `integrals/gpu/src/df_eri/gradient.rs` | #2596 |
+| The five steps, the config, the example | `fb-steps`, `steps/src/steps/mp2_gradient.rs`, `bus.rs`; `examples/mp2_gradient.toml` | #2597, #2598, #2599 |
+| The timings | this page, "What a run measured" | #2600 |
