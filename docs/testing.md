@@ -1025,8 +1025,8 @@ tier 3): each changed file's crate and its reverse dependents through any
 edge, read from `cargo metadata`, in debug and on one test thread. The
 hand-written path rules of "Selection" below are in `devtools/test.py`:
 a module's `kernels/` affect the crate beside them that links them
-(`<module>/sys/`, or `<module>/gpu/` for `fb-recipes` and `fb-core-gpu`,
-which have no `-sys` crate) and so that crate's reverse dependents, `docs/` and
+(`<module>/sys/`, or `<module>/gpu/` for `fb-recipes`, `fb-mp2` and
+`fb-core-gpu`, which have no `-sys` crate) and so that crate's reverse dependents, `docs/` and
 `README.md` only `fb-doc-check`, `examples/` only `fb-steps`
 (whose tests run them through the binary), and any other file outside
 every crate the whole workspace (`clippy.toml` and `Cargo.toml` among

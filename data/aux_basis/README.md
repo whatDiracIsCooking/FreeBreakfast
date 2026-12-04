@@ -231,8 +231,7 @@ aug-cc-pVTZ (Fe 606 to 732) over the derivative kernels' i, where the
 generator capped them until #2383. A DF energy takes them, and since #2385
 a DF gradient and Hessian too (`EriManager::derivatives_reach`). The generator logs each element the cap
 binds on, `Fe: aux truncated at l=8 (full span 10)` for an orbital set with
-h. aug-cc-pVTZ's Sc–Zn have no SAD stamp either
-(`data/sad/README.md`), so no molecule with one runs in that set yet.
+h.
 
 **6-31G and 6-31G\* are left out on purpose.** Their H has only s
 functions, so its acCD set is three s functions, and no one-centre function
