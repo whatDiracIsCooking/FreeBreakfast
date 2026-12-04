@@ -108,7 +108,7 @@ nothing outside the workspace to keep working.
 Committed bindings and a separately built `.so` can drift at run time, not
 only in review. Each library exports two entries,
 `fb_<module>_abi_version()` and `fb_<module>_backend()`, defined in
-`kernel_abi/abi.cu`, the one source every library compiles with its
+`core/kernel_abi/abi.cu`, the one source every library compiles with its
 module's names as definitions: the first returns the `FB_<MODULE>_ABI_VERSION` its C
 header defines, bumped by hand with any change to a declaration the header
 reaches (`FB_RECIPES_ABI_VERSION` is 13, bumped as the inverse square root,

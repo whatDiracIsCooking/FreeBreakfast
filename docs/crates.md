@@ -100,14 +100,14 @@ One more crate holds no port:
 graph, which its crate doc lists. There is no umbrella crate. The crate graph is the selection graph
 ([`testing.md`](testing.md), "Selection: the workspace graph is the
 selection graph"): `core/host` at the bottom, linking nothing, and
-`core/gpu` on it and on `kernel_abi` and `recipes/sys`, its `flow` module
+`core/gpu` on it and on `core/kernel_abi` and `recipes/sys`, its `flow` module
 on its `budget` and `device`, and `budget` on `device`; `log`'s macros are
 imported from `log` directly and `critical!` lives in `fb-core`. Above
 `core`, `basis` (its `molecule` module, and that module's `atom`,
 included) stands on `core/host`, and `io` on `basis` and `core/host`;
-`recipes/sys` on `kernel_abi`, and `integrals/sys` and
-`localization/sys` and `diis/gpu` on `kernel_abi`, `core/gpu` and `core/host`, and
-`kernel_abi` on `core/host`; `stamps` on `basis` and `core/host`;
+`recipes/sys` on `core/kernel_abi`, and `integrals/sys` and
+`localization/sys` and `diis/gpu` on `core/kernel_abi`, `core/gpu` and `core/host`, and
+`core/kernel_abi` on `core/host`; `stamps` on `basis` and `core/host`;
 `tools/stamps` on `stamps`, `io`, `basis` and `core/host`; `integrals/host` on
 `basis`, `core/host`, `libm` and rayon; `integrals/gpu` on `basis`, `core/gpu`,
 `integrals/sys` and `core/host`; and `scf/gpu` on `core/gpu`, `core/host`,

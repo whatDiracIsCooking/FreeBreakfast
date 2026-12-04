@@ -2,7 +2,7 @@
  * library in the workspace shares (docs/gpu_layer.md, "Statuses", "Scratch:
  * the workspace query" and "What the port changes"). Plain C:
  * devtools/rust-bindings.py binds it once, in fb-kernel-abi
- * (kernel_abi/src/bindings.rs), and each module's -sys bindings, whose
+ * (core/kernel_abi/src/bindings.rs), and each module's -sys bindings, whose
  * header includes it, re-export its names from there. */
 #pragma once
 

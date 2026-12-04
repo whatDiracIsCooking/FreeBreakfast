@@ -19,7 +19,7 @@ use std::process::Command;
     ignore = "miri: runs cargo as a child, a process Miri cannot spawn"
 )]
 fn no_build_but_a_test_build_makes_a_launch_status_of_any_code() {
-    let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/../Cargo.toml");
+    let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml");
     let tree = |edges: &str| {
         let out = Command::new(env!("CARGO"))
             .args(["tree", "--locked", "--offline", "--workspace"])

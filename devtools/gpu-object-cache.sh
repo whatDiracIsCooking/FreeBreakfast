@@ -128,7 +128,7 @@ real_compile() {
 declare -A visited
 header_hashes=()
 # Set when a scanned file includes through a macro (`#include FB_ABI_HEADER`,
-# as kernel_abi/abi.cu does): the header it names is in no literal this scan
+# as core/kernel_abi/abi.cu does): the header it names is in no literal this scan
 # can read, so its content cannot enter the key, and the source is compiled
 # for real and never stored. Keyed anyway, an edit to that header (an ABI
 # version bump) hit the old object.

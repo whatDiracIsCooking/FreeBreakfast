@@ -198,8 +198,8 @@ set(FB_RUST_CAPI_GEN "${_fb_wwr}/src/capi/gen")
 #
 # libfb_<module>_kernels.so, target fb_<module>_kernels, from the sources
 # given (relative to the calling kernels/ directory, or absolute) and
-# kernel_abi/abi.cu, the two ABI entries every library exports, compiled with
-# the module's names: FB_ABI_MODULE, FB_ABI_HEADER (fb_<module>.h, in the
+# core/kernel_abi/abi.cu, the two ABI entries every library exports, compiled
+# with the module's names: FB_ABI_MODULE, FB_ABI_HEADER (fb_<module>.h, in the
 # calling directory) and FB_ABI_VERSION (FB_<MODULE>_ABI_VERSION). Called
 # from each <module>/kernels/CMakeLists.txt, which adds what is its own
 # after it (integrals' FelizJueves include, say).
@@ -213,7 +213,8 @@ set(FB_RUST_CAPI_GEN "${_fb_wwr}/src/capi/gen")
 # error. A library links no other (docs/gpu_layer.md, "Build").
 function(fb_add_kernel_library module)
   set(name fb_${module}_kernels)
-  set(sources ${ARGN} "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/kernel_abi/abi.cu")
+  set(abi "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/core/kernel_abi/abi.cu")
+  set(sources ${ARGN} "${abi}")
   add_library(${name} SHARED ${sources})
   string(TOUPPER "${module}" module_upper)
   target_compile_definitions(
