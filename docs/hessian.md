@@ -208,11 +208,21 @@ J comes from γ_Q = 2 tr(Lᵀ X_Q) and K from Y_Q X_Qᵀ and its transpose, at t
    `J^(x) = T^x d + T M⁻¹ (u^x − M^x d)` and exchange's analogue with
    c_ij (notes, section rhf-df), from the same uncontracted derivative
    blocks and B's rows. Its output is carried to the MO block
-   `Cᵀ X C_o` before the next batch. Each atom A's K terms with the
-   derivative on an orbital centre contract over A's own rows of X and
-   Z (`Z_P,ln = Σ_i C_li c_P,in`), the C++ loop's order, so its K costs
-   about `12 n_ao³ n_aux` flops over every coordinate however the atoms
-   are split; a run repeats only the walk's X blocks and B's rows of Z.
+   `Cᵀ X C_o` before the next batch. A batch builds only what it reads:
+   for an aux atom B in the batch its whole block, and Z
+   (`Z_P,ln = Σ_i C_li c_P,in`) over B's rows, for the `[P on A]` terms;
+   for every other B only the cells of the shell pairs with a shell on a
+   batch atom, and the batch atoms' rows of X. Each atom A's terms with
+   the derivative on an orbital centre contract over A's own rows of X,
+   against C and then c for `[m on A]` and against Z over A's rows of C
+   for `[l on A]`. Summed over the batches the walk's work is fixed
+   however the atoms are split, but for its kernel's cells: each pair's
+   twice, once for each shell's atom, and each block's whole once, about
+   three walks at one atom a batch against one at a batch of every atom.
+   Its launches are not fewer, and a launch of few cells costs about what
+   a full one does, so a batch still costs about a walk's launches ("The
+   atom batch's width"). A batch also repeats its pass over B's rows for
+   `Σ_Q B_Q G_Q` (#2428).
 
 The response part's own arithmetic is BLAS on gpu0: the MO carries, B as
 one geam, one dgmm and one axpy over a batch, and the closing products
@@ -295,9 +305,9 @@ So with the key unset the ERI buffer is the larger of 2 GiB and the
 plan's least, and a large molecule runs at the narrowest atom batch:
 gly10 in cc-pVDZ / cc-pVDZ-JKFIT at one atom a batch. The unset key is
 not widened from the card: "Batched only" takes no exception (#2428).
-A one-atom batch currently pays about one run's fixed derivative J/K
-work per atom ("The atom batch's width"), and #2428 tracks removing
-that per-run cost.
+A one-atom batch builds only its own cells of the derivative J/K's
+walk, but still pays about a walk's launches per atom ("The atom batch's
+width").
 `hessian_response` logs at `info`, once a run before its first batch,
 the atoms a batch it chose, the bytes it was sized within and, short of
 every atom, that a larger `[eri] mem_per_gpu` widens the batch and the
@@ -655,12 +665,40 @@ widens with the limit: 38, 58 and all 73 atoms at 7, 8 and 12 GiB
 refused; with the key unset the batches are sized within the least the
 Hessian runs at ("What it holds"), and the plan holds a batch of an atom
 or more on a card with room for it (#2397): one atom, the narrowest, in
-a buffer of 5,596,120,848 bytes, which the unset key keeps. At the
-table's about 5.5 s a batch that is several hundred seconds of derivative
-J/K, the per-run cost #2428 tracks removing. The
+a buffer of 5,596,120,848 bytes, which the unset key keeps. The table
+above ran before #2428, at about 5.5 s a batch; a batch now launches only
+its own cells, but still costs about a walk's launches (below). The
 run's `info` line names the batch and the `[eri] mem_per_gpu` that
 widens it: 9,326,233,488 bytes hold all 73 atoms in one batch, and a
 byte under them does not (`steps/tests/hessian_host.rs`).
+
+Since #2428 a batch builds only the cells it reads ("The passes", item
+3): summed over the batches, each shell pair's cells twice and each aux
+block's whole once, 2.91 walks of cells at one atom a batch against one
+at the widest for gly5 (2.90 weighted by each cell's functions), counted
+unscreened from the basis before the run. gly5 in cc-pVDZ /
+cc-pVDZ-JKFIT, the derivative J/K alone (`EriManager::jk_derivative`
+called by a local harness at a fixed C, not committed), release, on the
+RTX 3080 under the card lock with no other process on the card, B
+streamed, one run a row on 2026-12-04:
+
+| Code | One atom a batch (38 batches) | Every atom in one | Ratio |
+|---|---|---|---|
+| before #2428 (3a27d126) | 231.9 s | 21.4 s | 10.9 |
+| #2428 | 86.7 s | 18.5 s | 4.7 |
+
+The ratio is not the cells' 2.9. `ssxeri3` runs one thread a cell, and
+an aux block's launch, a few hundred to ten thousand cells, is about one
+wave on the card, so it takes about as long whatever its cells: under
+`nsys` the one-atom run's 1444 blocks' launches took 1 to 9 ms each, as
+the widest's 38 did, and the kernel was about 80 % of the GPU's time. A
+batch therefore still costs about a walk's launches, 1.8 s a batch here.
+The pass over B's rows a batch repeats was 1.4 s over all 38 batches
+streamed, against 0.9 s for the widest's one, so holding every batch's
+G to take the passes together would save under 1 s, and is not done.
+Fewer launches a batch need a launch that takes several aux blocks, or a
+block held over the batch's rows alone, which the kernel's layout does
+not allow (#2528).
 
 #### The constants phase
 
