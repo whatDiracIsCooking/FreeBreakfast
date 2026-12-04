@@ -120,9 +120,10 @@ selected.
 ## Basis sets
 
 The basis sets are compiled into the binary, so a run needs no data
-directory: `cc-pVDZ`, `cc-pVTZ`, their `aug-` forms, `def2-SVP`,
-`def2-TZVP`, `6-31G`, `6-31G*`, `6-31G**`, `STO-3G` and `MINAO`, with JKFIT
-and atomic-Cholesky (acCD) fitting sets. `[basis] name` also takes the path
+directory: `cc-pVDZ`, `cc-pVTZ`, their `aug-` forms, the core-valence
+`cc-pCVDZ` and `cc-pCVTZ`, `def2-SVP`, `def2-TZVP`, `6-31G`, `6-31G*`,
+`6-31G**`, `STO-3G` and `MINAO`, with JKFIT and atomic-Cholesky (acCD)
+fitting sets. `[basis] name` also takes the path
 of a Basis Set Exchange JSON file, read from disk with no rebuild.
 
 Only spherical sets are read. The three Pople sets are carried relabelled

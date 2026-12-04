@@ -32,6 +32,11 @@ basis/cartesian_to_spherical.py
                   gto_spherical (5D), in place, exponents and coefficients
                   untouched, so fb_io::basis reads it: how data/basis/
                   carries the Pople sets. Standard library only.
+basis/add_elements.py
+                  Copy elements a BSE JSON document lacks from another one,
+                  in place, never overwriting: how data/basis/'s cc-pCVDZ
+                  and cc-pCVTZ, which BSE starts at Li, take H and He from
+                  cc-pVDZ and cc-pVTZ. Standard library only.
 minao_from_pyscf.py
                   Write data/basis/minao.json: the MINAO free-atom minimal
                   basis (the IAOs' B2), converted from PySCF's

@@ -21,7 +21,7 @@ density from there instead of running its atomic SCF.
   count. It is what `sad_density` computes for that atom alone. Load one with
   a plain `np.load`.
 
-Every element of every `data/basis` set is here: 389 files, about 3.7 MB.
+Every element of every `data/basis` set is here: 427 files, about 4.1 MB.
 
 ## Why
 

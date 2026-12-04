@@ -87,7 +87,7 @@ use serde_json::Value;
 /// each set's canonical BSE name, and its document's bytes verbatim.
 /// `kBuiltinBases`. Reached through [`resolve_basis`] alone, which takes a
 /// path too.
-const BUILTIN: [(&str, &str); 11] = [
+const BUILTIN: [(&str, &str); 13] = [
     ("6-31G", include_str!("../../../data/basis/6-31g.json")),
     ("6-31G*", include_str!("../../../data/basis/6-31gstar.json")),
     (
@@ -101,6 +101,14 @@ const BUILTIN: [(&str, &str); 11] = [
     (
         "aug-cc-pVTZ",
         include_str!("../../../data/basis/aug-cc-pVTZ.json"),
+    ),
+    (
+        "cc-pCVDZ",
+        include_str!("../../../data/basis/cc-pCVDZ.json"),
+    ),
+    (
+        "cc-pCVTZ",
+        include_str!("../../../data/basis/cc-pCVTZ.json"),
     ),
     ("cc-pVDZ", include_str!("../../../data/basis/cc-pVDZ.json")),
     ("cc-pVTZ", include_str!("../../../data/basis/cc-pVTZ.json")),
@@ -119,7 +127,7 @@ const BUILTIN: [(&str, &str); 11] = [
 /// The aux bases compiled into this crate, from `data/aux_basis/`, in
 /// [`BUILTIN`]'s shape: `kBuiltinAuxBases`.
 /// Reached through [`resolve_aux_basis`] alone; disjoint from [`BUILTIN`].
-const BUILTIN_AUX: [(&str, &str); 12] = [
+const BUILTIN_AUX: [(&str, &str); 14] = [
     (
         "6-31G**-acCD-6-6",
         include_str!("../../../data/aux_basis/6-31gstarstar-acCD-6-6.json"),
@@ -139,6 +147,14 @@ const BUILTIN_AUX: [(&str, &str); 12] = [
     (
         "aug-cc-pVTZ-acCD-6-6",
         include_str!("../../../data/aux_basis/aug-cc-pVTZ-acCD-6-6.json"),
+    ),
+    (
+        "cc-pCVDZ-acCD-6-6",
+        include_str!("../../../data/aux_basis/cc-pCVDZ-acCD-6-6.json"),
+    ),
+    (
+        "cc-pCVTZ-acCD-6-6",
+        include_str!("../../../data/aux_basis/cc-pCVTZ-acCD-6-6.json"),
     ),
     (
         "cc-pVDZ-JKFIT",

@@ -25,7 +25,7 @@ Everything below is one of four kinds:
 
 Copyright (c) 2020 The Molecular Sciences Software Institute, Virginia Tech
 
-Ten of the eleven documents in `data/basis/` are Basis Set Exchange JSON,
+Twelve of the thirteen documents in `data/basis/` are Basis Set Exchange JSON,
 downloaded by `tools/basis/bse_download.py` from
 <https://www.basissetexchange.org/> and compiled into the binary:
 
@@ -41,16 +41,21 @@ downloaded by `tools/basis/bse_download.py` from
 | `cc-pVTZ.json` | cc-pVTZ | 2018-10-03 |
 | `aug-cc-pVDZ.json` | aug-cc-pVDZ | 2018-10-03 |
 | `aug-cc-pVTZ.json` | aug-cc-pVTZ | 2018-10-03 |
+| `cc-pCVDZ.json` | cc-pCVDZ | 2007-01-15 |
+| `cc-pCVTZ.json` | cc-pCVTZ | 2007-01-15 |
 
 Each document keeps its own BSE header, including the per-element
 `references` and the revision metadata, so the provenance of every shell
-travels in the file itself. No exponent or coefficient was edited. One
-modification was made, to the three Pople sets: the `gto_cartesian` d shells
+travels in the file itself. No exponent or coefficient was edited. Two
+modifications were made. To the three Pople sets: the `gto_cartesian` d shells
 (K–Kr in `6-31g.json`, Li–Kr in the two starred sets) are relabelled
 `gto_spherical` by `tools/basis/cartesian_to_spherical.py`, which also updates
 each header's `function_types` and appends a note saying so to its
-`revision_description`. `data/basis/README.md` records the exact
-commands and the element ranges.
+`revision_description`. To the two core-valence sets, which BSE defines from
+Li: `tools/basis/add_elements.py` copies H and He, shells and `references`,
+from `cc-pVDZ.json` and `cc-pVTZ.json` (also BSE documents), and appends a
+note saying so to each `revision_description`. `data/basis/README.md` records
+the exact commands and the element ranges.
 
 Full licence text: [Appendix B](#appendix-b-bsd-3-clause-licence). Clause 1
 (source form) and clause 2 (binary form) are both engaged — the data is in the
