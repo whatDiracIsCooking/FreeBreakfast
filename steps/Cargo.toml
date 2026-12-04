@@ -23,7 +23,7 @@ fb-core-gpu.workspace = true
 # and the binary's logger and its counts.
 fb-core.workspace = true
 # The recipes' check_library, before the first launch of a real run, and
-# the orthogonalizer's inverse square root.
+# the orthogonalizer's inverse square root; the stability check's Davidson.
 fb-recipes.workspace = true
 # The integrals' check_library, before the first launch of a real run.
 fb-integrals-sys.workspace = true

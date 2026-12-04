@@ -61,8 +61,8 @@ use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{Density, JkSum};
+use fb_recipes::davidson::{Davidson, Eigensolver, ascending, jacobi};
 
-use crate::davidson::{Davidson, Eigensolver, ascending, jacobi};
 use crate::gdm::{GdmTenants, preconditioner};
 use crate::orbital_hessian::OrbitalHessian;
 use crate::{GPU0, OP_N, OP_T};

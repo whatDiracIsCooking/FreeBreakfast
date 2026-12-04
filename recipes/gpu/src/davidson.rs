@@ -46,10 +46,15 @@
 //!
 //! **The projected problem stays on the host** after a solve: G of its
 //! last iteration, symmetrized, and V's head row, its first entry of each
-//! vector, read in G's turn (the crate's hook for TRAH's search of the
-//! level shift inside the subspace, [`Eigensolver::projected`]); and
+//! vector, read in G's turn (the hook for a search of a level shift
+//! inside the subspace, `fb-scf`'s TRAH's, [`Eigensolver::projected`]); and
 //! [`Eigensolver::combine`] forms `V y` for the caller's coefficients y,
-//! host scalars, while V is still the last solve's.
+//! host scalars, while V is still the last solve's. The host's own
+//! pieces of the projected problem are public for such a caller too:
+//! [`jacobi`], the cyclic Jacobi on the host (not the device recipe of
+//! the crate's root), and [`ascending`], the order of its eigenvalues.
+
+#![forbid(unsafe_code)]
 
 use contracts::{debug_requires, requires};
 use fb_core::error_handling::{Error, Result, Status};
@@ -631,7 +636,8 @@ impl Eigensolver<'_> {
     /// Ritz pairs. With V's first column the unit vector of index 0 and no
     /// collapse, `Vᵀ A e₀ = G h`, h the head row: the operator's first
     /// column, projected.
-    pub(crate) fn projected(&self) -> (usize, &[f64], &[f64]) {
+    #[must_use]
+    pub fn projected(&self) -> (usize, &[f64], &[f64]) {
         let (m, mm) = (self.m, self.m * self.m);
         (m, &self.projected[..mm], &self.projected[mm..mm + m])
     }
@@ -647,7 +653,7 @@ impl Eigensolver<'_> {
         le!(y.len(), self.m) && le!(self.n, out.len()),
         "a coefficient a vector of the last subspace, out holds one vector"
     )]
-    pub(crate) fn combine(
+    pub fn combine(
         &self,
         gpu: &GpuResources,
         y: &[f64],
@@ -732,7 +738,9 @@ fn new_block(
 
 /// The indices of the diagonal of the `n × n` `a` in ascending order of
 /// value, a stable sort.
-pub(crate) fn ascending(a: &[f64], n: usize) -> Vec<usize> {
+#[debug_requires(eq!(a.len(), n * n), "a is n × n")]
+#[must_use]
+pub fn ascending(a: &[f64], n: usize) -> Vec<usize> {
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by(|&p, &q| a[p + n * p].total_cmp(&a[q + n * q]));
     order
@@ -744,7 +752,7 @@ pub(crate) fn ascending(a: &[f64], n: usize) -> Vec<usize> {
 /// The projected problem is a few tens of vectors, where Jacobi needs no
 /// LAPACK; the rotations are `fb-stamps`' atomic SCF's.
 #[debug_requires(eq!(a.len(), n * n) && eq!(vectors.len(), n * n), "a and vectors are n × n")]
-pub(crate) fn jacobi(a: &mut [f64], vectors: &mut [f64], n: usize) {
+pub fn jacobi(a: &mut [f64], vectors: &mut [f64], n: usize) {
     vectors.fill(0.0);
     for i in 0..n {
         vectors[i + n * i] = 1.0;
