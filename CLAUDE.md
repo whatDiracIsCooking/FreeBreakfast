@@ -4,8 +4,9 @@
 
 free-breakfast is a GPU-first quantum-chemistry codebase in Rust, targeting
 **either CUDA or HIP** from one source tree. The repository root is the Cargo
-workspace (`README.md` has every crate and what it ports, "Working on the
-crates" below how it is worked on, `docs/` the design; `docs/design.md`
+workspace (`README.md` is the front page, `docs/crates.md` has every crate
+and what it ports, `docs/build.md` how it is built by hand, "Working on
+the crates" below how it is worked on, `docs/` the design; `docs/design.md`
 indexes the design docs); `tests/pytest/`, `tools/` and `devtools/` are a
 Python tooling layer around it, not a shippable package. `examples/` holds
 one config per calculation for the `free-breakfast` binary, each run through
@@ -13,8 +14,8 @@ it by `fb-steps`' tests.
 
 It is the rebuild of a C++23 named-module tree, which is retired: that tree
 lives on at the git tag `cpp-final` (cut at 0284a648), and every citation of
-it is spelled as git spells a path at that tag, `cpp-final:src/core/log`. The
-root README's "Building the C++ tree" is how to build it; no gate does.
+it is spelled as git spells a path at that tag, `cpp-final:src/core/log`. `docs/build.md`,
+"Building the C++ tree", is how to build it; no gate does.
 `experimental/` holds prototypes, each built by hand.
 
 ## Working on the crates
@@ -127,7 +128,7 @@ container and the host cannot drift. After editing `pyproject.toml`, run
 `uv lock` and commit the result. Do not hand-install with `uv pip install`.
 `Cargo.lock` is tracked the same way: every cargo call of the gates and
 `cargo-lint` passes `--locked`, so a `Cargo.toml` edit committed without its
-lock fails them (`README.md`, "Build and test").
+lock fails them (`docs/build.md`, "Build and test").
 
 `devtools/doctor.sh` reports what is degraded. Run it first when something
 behaves oddly — **and run it on both sides**, because this repo has a host half
@@ -165,7 +166,7 @@ They are wired differently and the difference matters.
 
 And `deps/FelizJueves`, a submodule that is **not built**: it is the Python
 generator the `tools/emit/*_kernels.py` scripts run by hand, their kernels
-committed under the kernel libraries' trees (`README.md`, "Build and test");
+committed under the kernel libraries' trees (`docs/build.md`, "Build and test");
 re-run them after bumping it. The build takes only its `include/`: the
 vendor-neutral `felizjueves/runtime.h` every generated kernel includes, with
 `FJ_WAVEFRONT` mirrored from `WWR_WARP_SIZE`.
@@ -259,7 +260,7 @@ Python `tools/atomic_cd`, whose `data/aux_basis/*-acCD-6-6.json` sets
 
 **The C++ tree is not on main** (#2074). It lives on at the `cpp-final` tag,
 and that tag's own `devtools/test.py pr --cpp` is how it is built and tested
-(README.md, "Building the C++ tree"). Say which suite you ran.
+(docs/build.md, "Building the C++ tree"). Say which suite you ran.
 
 ### What is gated, and what is not
 
@@ -305,7 +306,7 @@ nightly").
 `deps/WarpWraps` alone and
 builds the wwr C ABI library and the forked kernel libraries the crates
 link, with presets `cuda` and `hip` into `build-cuda` and
-`build-hip` (`README.md` "Build and test"). The push gate's tier 4
+`build-hip` (`docs/build.md` "Build and test"). The push gate's tier 4
 builds it, for the gate's card.
 
 Nothing on the server builds the CMake project or runs a device test:
@@ -346,7 +347,7 @@ peer path they will take (NVLink pairs joined by a PCIe host bridge) through
 `WWR_CCL_RESULT_SYSTEM_ERROR`. A container made before the flag keeps 64 MiB
 until `devtools/devcontainer.sh rebuild` on the host; `devtools/doctor.sh`
 warns about it, and `NCCL_P2P_LEVEL=SYS` is the stopgap until then, not the
-fix (`README.md`, "Build and test"). The CMake project builds
+fix (`docs/build.md`, "Build and test"). The CMake project builds
 `wwr.capi.ccl`, and `fb-core-gpu` reduces a J/K pass's fragments onto gpu0
 through it on a run over two or more devices; a run on one GPU makes no
 communicator.

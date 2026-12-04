@@ -39,8 +39,8 @@
 //! - `tests/doc_lists.rs`: the docs' lists of what the tree holds are the
 //!   tree's: the kernel libraries' ABI versions and functions in
 //!   `docs/gpu_layer.md`, the slow cases in `docs/testing.md`, which
-//!   members link the library in `README.md`, and that each module row of
-//!   its "What is here" names every export of its module.
+//!   members link the library in `docs/build.md`, and that each module row
+//!   of `docs/crates.md` names every export of its module.
 //! - `tests/figures.rs`: every `.svg` under a member's `src/` is a doc
 //!   comment's figure: included on a page, one HTML block with no blank
 //!   line, balanced, labelled, inked by the theme, with ids of its own.

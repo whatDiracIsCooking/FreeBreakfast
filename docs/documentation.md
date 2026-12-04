@@ -94,9 +94,11 @@ built and the README is what a reader finds. rustdoc renders the module doc
 comment, so a `README.md` beside a module would be a second copy of the same
 spec, and the two would drift. No member has Markdown under `src/`. What the C++ README said about a module goes
 in the module's doc comment, which is also where `missing_docs` can see it.
-The workspace's own `README.md`, "What is here", has one row for each crate
+[`crates.md`](crates.md), "What is here", has one row for each crate
 or module, and that row names every export of it, so a reader finds every
-public name there before opening the reference.
+public name there before opening the reference. The root `README.md` is
+the front page and holds none of it: what the tree is, what it can run,
+and the shortest path to a build.
 
 **A contract appears in the reference, and only once.** The testing document
 makes contracts part of the spec ([`testing.md`](testing.md), "Contracts are
@@ -119,8 +121,8 @@ paragraph per change (card, test counts, clippy and rustdoc clean) is a
 changelog, and it does not scale past a few modules. The nightly writes
 what ran, where and how long to the metrics branch
 ([`testing.md`](testing.md), "Performance"), so that branch is the record
-and the site reads it. The README says what the crate is and how it is
-built and tested, and carries no log of runs or of the order work landed
+and the site reads it. The README says what the tree is and how it is
+built and run, and carries no log of runs or of the order work landed
 in; a PR's own run is in its description.
 
 ## The C header

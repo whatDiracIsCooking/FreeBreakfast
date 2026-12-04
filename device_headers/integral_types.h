@@ -3,8 +3,8 @@
 /// declared into namespace free_breakfast.
 ///
 /// Forked from cpp-final:src/core/types/integral_types.h, unchanged: the workspace's
-/// launch wrappers include this copy and never the C++ tree's (README.md,
-/// "What is here").
+/// launch wrappers include this copy and never the C++ tree's
+/// (docs/crates.md, "What it depends on").
 #pragma once
 
 #include <cstddef>

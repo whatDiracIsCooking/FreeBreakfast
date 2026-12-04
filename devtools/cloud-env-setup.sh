@@ -26,7 +26,7 @@
 # indexes. With no card nothing ever makes a communicator; the library is
 # there to be found and linked.
 #
-# What that buys, for the Rust rebuild (README.md, "Build and test"):
+# What that buys, for the Rust rebuild (docs/build.md, "Build and test"):
 # tiers 1 to 3 need none of this, only cargo, which this script does NOT
 # install -- tier 4 and `link-free` skip themselves where the session has
 # none. Tier 4 builds the workspace's libraries, then runs clippy, rustdoc and the

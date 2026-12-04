@@ -1,0 +1,237 @@
+# Building and testing
+
+How the workspace is built, linked and tested by hand: the CMake project
+and what the crates link from it, the `free-breakfast` binary, the emitted
+kernels, and what each gate runs. The root [`README.md`](../README.md) has
+the quick start, [`testing.md`](testing.md) the gates and how to read a
+run, and [`crates.md`](crates.md) what each crate is.
+
+## Build and test
+
+```bash
+cmake --preset cuda                    # or hip; the backend has no default
+cmake --build --preset cuda            # libwwr_capi_{runtime_api,blas,solver,ccl}.so and the kernel libraries
+cargo test --workspace -- --include-ignored --test-threads=1  # debug, device cases (one at a time) and contract tests
+cargo test --workspace --release       # the debug contracts' tests are skipped
+cargo test -p fb-core-gpu              # one crate
+```
+
+`Cargo.lock` is tracked, as the repository's `uv.lock` is: it is the one
+place the crates' versions are written down, and every cargo call of the
+gates and the commit hook passes `--locked`, so a manifest edit that leaves
+the lock behind fails there instead of resolving whatever crates.io serves
+that day ([`testing.md`](testing.md), "What runs when"). After
+changing a requirement in a `Cargo.toml`, run any cargo command without
+`--locked` (`cargo metadata` is the quickest) and commit the lock with it.
+A `[workspace.dependencies]` requirement is a plain caret one; the lock,
+not an `=` pin, holds the exact version. A git dependency (rustflow) is the
+exception: it is pinned there alone by its full commit `rev`, and a
+prototype under `experimental/` names the same one
+([`testing.md`](testing.md), "What runs when").
+
+A device case is `#[ignore = "tier 4: needs a GPU"]`, so a plain `cargo
+test` lists it as ignored, and `-- --include-ignored` runs it; `#[ignore]`
+means nothing else here ([`testing.md`](testing.md), "Selecting GPU
+tiers in cargo"). Run by hand, device cases take `--test-threads=1` as the
+gates pass it: a case may assume it has the card to itself
+([`testing.md`](testing.md), "Running on a card: the process model").
+The push gate runs it for the crates a diff affects, on the
+card it holds, and prints every case that did not run.
+
+Tier 3, everything that needs neither card nor library, builds with no
+CMake step at all. Its crates are not listed by hand: `devtools/test.py
+link-free`, from the repository root, finds them in the graph and runs
+them (below).
+
+`CMakeLists.txt` is the tree's only CMake project: it configures `deps/WarpWraps` alone (its
+tests, examples and install rules off, its collectives on) and builds
+`wwr.capi.runtime_api`, `wwr.capi.blas`, `wwr.capi.solver` and
+`wwr.capi.ccl`, which needs NCCL on CUDA and RCCL on HIP to configure,
+so building what the crates link configures nothing of the C++ tree. Its
+presets are `cuda` and `hip`, into `build-cuda/` and `build-hip/` at the root,
+with WarpWraps' sm_80 floor checked. It also builds the kernel shared
+objects, one per module from sources forked into the workspace (nothing of the
+C++ tree is compiled or included): `libfb_recipes_kernels.so`, from
+`recipes/kernels/` and the trimmed device headers in `device_headers/`, at
+`<build>/recipes/kernels`, with its own device link and the shared vendor
+runtime, `libfb_integrals_kernels.so`, from `integrals/kernels/`, at
+`<build>/integrals/kernels`, which links the first, and
+`libfb_localization_kernels.so`, from `localization/kernels/`, at
+`<build>/localization/kernels`, and `libfb_diis_kernels.so`, from
+`diis/kernels/`, at `<build>/diis/kernels`. The crate that declares its
+`links` key (its `-sys` crate, or `fb-diis`) has a `build.rs` that includes `kernel_lib.rs`, which links
+it from the same `<build>` `capi_dir.rs` chose, and hands the crate that
+build's backend from its `CMakeCache.txt` for the load check. After editing a kernel
+library's C header, run `devtools/rust-bindings.py` (stdlib Python, no
+bindgen: it reads the header's small plain-C grammar as text, as WarpWraps'
+C ABI generator does) and commit the bindings; `fb-device-check` fails
+until then. `devtools/cross-backend-check.sh` compiles this project for the
+other backend too. `capi_dir.rs`, which each linking crate's `build.rs`
+includes, finds `libwwr_capi_runtime_api.so` under
+`<build>/deps/WarpWraps/src/capi`, where `<build>` is whichever of the two
+holds it. With both built it refuses to choose: set `FB_RUST_BUILD_DIR` to
+one, which also takes any other CMake build directory. `devtools/doctor.sh` reports which are
+built. Only the `runtime_api`, `blas`, `solver` and `ccl` surfaces of
+`wwr-sys` are linked: `blas`, `solver` and `ccl` are asked for by
+`fb-core-gpu` (each GPU's BLAS and dense-solver handles, and the
+collectives between the run's GPUs), and a workspace build unifies
+features, so every crate linking `wwr-sys` in it links against
+`libwwr_capi_blas.so`, `libwwr_capi_solver.so` and `libwwr_capi_ccl.so`
+(only a binary that calls one keeps it under `NEEDED`).
+
+The GPU tests (the ignored ones) use device 0 and need room on it for a
+context; a tier-5 case (`tier 5: needs two GPUs`, named `tier5_*`) uses
+devices 0 and 1, or every device it sees, and the gates run it only where
+wwr sees two (`docs/testing.md`, "Selecting GPU tiers in cargo"). A run
+over two or more distinct devices makes a clique of the collectives
+library (NCCL on CUDA, RCCL on HIP), which reduces the J/K sums' fragments
+onto gpu0; a run on one GPU makes none and calls nothing of it. A
+collective between two cards with no peer path the library will take, as
+PCIe through a host bridge, goes through shared memory, a `/dev/shm`
+segment of tens of MiB per pair; docker's default 64 MiB is too small,
+and the clique's first collective fails with `WWR_CCL_RESULT_SYSTEM_ERROR`,
+which the error names `/dev/shm` beside.
+The devcontainers start the container with
+`--shm-size=1g`, which a container made before that carries only after
+`devtools/devcontainer.sh rebuild` on the host; `devtools/doctor.sh` warns
+when more than one card is visible and `/dev/shm` is under 512 MiB.
+Until the rebuild, `NCCL_P2P_LEVEL=SYS` is the stopgap: it lets NCCL take
+the peer path over the bridge, overriding its own judgment of the
+topology for every run, so it is not the fix. The host-only
+tests (the fake handle kind, error codes and contracts) need no GPU, and
+`fb-core`, `fb-basis`, `fb-io`, `fb-doc-check`, `fb-kernel-abi`,
+`fb-device-check`, `fb-stamps`, `fb-tools-stamps` and
+`fb-integrals-host` do not link the library at all: they build and pass
+with it missing.
+Only `fb-recipes-sys`, `fb-integrals-sys`, `fb-localization-sys`, `fb-diis`,
+`fb-core-gpu`, `fb-integrals`, `fb-scf` and `fb-steps` always
+link (`fb-doc-check`'s `doc_lists.rs` holds these two lists to the package
+graph). Use a separate `CARGO_TARGET_DIR` per backend: each `build.rs`
+bakes the library's path into the rpath.
+
+The chain runs from a config through the `free-breakfast` binary,
+`fb-steps`' own: setup, budget mode and execute mode, the SCF's energy and
+its loop's times printed, and the run's record and each step's files
+written into the config's `output`, a fresh directory (default
+`fbf_output` beside the config; an `output` that exists is refused at
+setup). A step writes its files at its own end, and a later run whose
+`input` is that directory loads them in place of the step's work with
+`load = true` in the step's table (`docs/step_files.md`).
+`steps/tests/write_device.rs` reads the record back and loads the SCF
+through a chain of runs, and `steps/tests/examples.rs` runs every
+`examples/` config through the binary, in a copy of `examples/`:
+
+```bash
+cargo run -p fb-steps --release --bin free-breakfast -- examples/rhf.toml
+cargo run -p fb-steps --release --bin free-breakfast -- steps/examples/gly10.toml
+cargo run -p fb-steps --bin free-breakfast -- steps/examples/gly10.toml --budget-only
+```
+
+The command line is the config and `--budget-only`, which prints the
+budget table and writes nothing, and nothing else: every option of a run,
+its output directory among them, is a key of its config. Two logical GPUs
+on device 0 with 512 MiB each for the ERI buffer and resident rows of B are `[resources] devices = [0, 0]` and
+`[eri] mem_per_gpu = 536870912` (bytes); the executor's width is
+`[resources] host_task_threads`, and the SCF's turn timed by stage `[scf]
+stage_sync = true` (`examples/resources.toml` sets each), which prints
+`scf: the turn by stage` and writes `scf_stages` to `timing.json`.
+
+`steps/tests/chain_device.rs` holds the chain to the v0.0.2 prototype's recorded DF-RHF
+energies (water, benzene, ethylene), at forced batches and rings of one, on
+two logical GPUs, on one worker and on eight, through a replay, and water's
+B to PySCF's (`steps/tests/data/b_reference.py`).
+`steps/tests/recorded_device.rs` holds the steps to the old Rust path's
+results, recorded once on an RTX 3080 and committed with their provenance
+(`steps/tests/data/old_path.json`, water's S, H and metric as
+`old_path_h2o_*.npy`), so `fb-steps` names no old-layer crate. Their writer,
+the old `pipeline/scf`'s `tests/steps_reference.rs`, went with that crate
+(#1873): `old_path.json` names it and the revision it ran at, and nothing
+rewrites them now.
+
+The logger is process-global, so `core/host/tests/log.rs` is a
+binary of its own too,
+and its in-process checks are one test. Its abort and exit cases re-run
+that binary as a child and read the child's stdout: what they check (the
+critical line flushed before `abort`, the buffered tail flushed at exit) is
+what survives the process ending.
+
+The mmd wrappers' refusals and the library's load check are
+`integrals/sys/tests/mmd.rs`. S, T and V have no kernel here: the host
+crates form them, and the forked overlap, kinetic and nuclear-attraction
+launchers left with their tests, as the metric's, the spherical-aux packed
+three-center one's and the undressed bound's did (#2027). The steps' calls
+are
+`integrals/sys/tests/{records_and_gather,record_bound,three_center_spherical}.rs`.
+The FelizJueves units in
+`integrals/kernels/` are emitted, not written: after bumping
+`deps/FelizJueves`, a bare run of each generator with a default writes
+exactly what this library carries there, and nothing else
+([`gpu_layer.md`](gpu_layer.md), "Build"):
+
+```bash
+# from the repository root
+export OMP_NUM_THREADS=8
+tools/emit/one_electron_kernels.py        # shared/, the Boys routine
+tools/emit/coulomb_kernels.py             # shared/ again, the same text
+tools/emit/exchange_kernels.py            # mmd/kernels/record_bound/
+tools/emit/packed_three_center_kernels.py # eri/density_fitting/three_center/spherical/kernels/
+tools/emit/df_gradient_kernels.py         # eri/density_fitting/gradient/kernels/
+tools/emit/conventional_kernels.py        # eri/conventional/kernels/
+```
+
+`tests/pytest/test_emit_defaults.py`, a slow case, runs them in a scratch
+tree and compares what they write with every emitted unit here.
+
+`fb-doc-check`'s checks are listed in one place, its crate doc
+(`doc_check/src/lib.rs`), a line per test file, and each rule they hold is
+a row of [`rules.md`](rules.md) naming its test. Its crate links
+nothing, so `cargo test -p fb-doc-check` needs neither card nor library.
+
+Tests run in parallel, so a capture test must not use global capture mode.
+A global capture forbids other threads' unsafe calls, and on the 3080 it
+made a neighbouring pool's create abort or its destroy segfault.
+
+Each tier has one gate ([`testing.md`](testing.md), "Gates"). CI's
+`link-free` job, `devtools/test.py link-free`, runs tiers 1 to 3 on every
+PR: `cargo test` over every member whose graph declares no `links` (found
+from `cargo tree`, so a new link-free crate is gated without being named),
+then `RUSTDOCFLAGS='-D warnings' cargo doc --no-deps` over the same
+members, in `target/link-free`. One feature set serves: no member links a
+library only through a default feature. CI's `lint` job runs
+`devtools/test.py cargo-lint`, `cargo fmt --check` and clippy with
+warnings denied, over the link-free members; a commit touching the
+workspace mirrors its `cargo fmt --check`. Tier 4 is the push gate,
+`devtools/test.py push`, for a push that touches the workspace
+(`devtools/test.py`'s `WORKSPACE_PATHS`), over the crates it affects that
+link (above): `cargo clippy --all-targets -- -D warnings` over them in
+`target/<backend>`, the one gate of the workspace lints on those crates,
+then their rustdoc, then their tests on a card. `devtools/test.py pr` is
+the same tier 4 by hand, over the uncommitted tree; no gate requires it.
+
+Every gate builds with the image's pinned stable toolchain (`RUST_VERSION`).
+The same toolchain carries `cargo llvm-cov` and `cargo mutants` for the
+coverage run and the mutants round. The image also carries the pinned
+nightly toolchain, `$FB_RUST_NIGHTLY`, for the two things stable cannot do:
+`cargo +$FB_RUST_NIGHTLY miri test` and `-Zsanitizer=address`. It is never
+the default, and no gate uses it ([`docker/README.md`](../docker/README.md),
+"Rust").
+
+## Building the C++ tree
+
+The C++ tree under `src/` is retired in favour of the workspace. Its
+last state is the tag **`cpp-final`**, which
+carries its own `docker/`, `deps/` pins and presets, so it stays buildable after
+later image bumps. Building and testing it is **manual only**: no gate and no
+nightly runs it.
+
+```sh
+git worktree add ../cpp-final cpp-final
+cd ../cpp-final && git submodule update --init --recursive
+IMAGE_TAG_SUFFIX=-cpp docker/build.sh cuda      # host side; free-breakfast:cuda-cpp, leaves the current images alone
+devtools/test.py pr --cpp --preset default      # in that checkout, inside that image
+```
+
+The image step is **host-only** (it drives docker, which the container does
+not have) and is not run by any gate. `IMAGE_TAG_SUFFIX` suffixes every tag in
+the chain (`base-cpp`, `cuda-cpp`), so the current `free-breakfast:*` images are
+untouched.

@@ -98,8 +98,8 @@ the generator's: after a `deps/FelizJueves` bump the workspace's are
 emitted again from it, by default ("Build"); its `--out-root` writes the
 C++ tree's layout, which only a build of the tag reads.
 
-**Nothing crosses from Rust back into C.** The workspace stands alone, as
-its README says: it exports no function to C, so no C or C++ caller can
+**Nothing crosses from Rust back into C.** The workspace stands alone
+([`crates.md`](crates.md), "What it depends on"): it exports no function to C, so no C or C++ caller can
 grow against the Rust and become a second boundary to keep. A port is
 therefore "done" when its Rust passes its tiers at its references, with
 nothing outside the workspace to keep working.
@@ -816,7 +816,7 @@ GPUs onto one of them.
   (`GpuResources::in_clique`). One GPU, and logical GPUs sharing a
   device, have none. A failure is a `Status` naming the library's result,
   and a system error names `/dev/shm`, which a collective between cards
-  with no peer path goes through ([`README.md`](../README.md), "Build and test").
+  with no peer path goes through ([`build.md`](build.md), "Build and test").
 - **A kernel launch on this layer is its library's `-sys` crate's.**
   `fb_integrals_sys::three_center_spherical_class` is the first: one class
   of the fully spherical (μν|P) (`ssperi3<la, lb, lP>`) over a `Stream`
@@ -905,7 +905,7 @@ from the launchers and kernels forked into the workspace and the device headers
 in `device_headers/`. It configures nothing of the C++ tree, and no
 change to the C++ tree's CMake precedes a port. Its only inputs from outside
 the workspace are `deps/WarpWraps` and FelizJueves' `include/` from
-`deps/FelizJueves` ([`README.md`](../README.md), "What it depends on").
+`deps/FelizJueves` ([`crates.md`](crates.md), "What it depends on").
 
 **The backend is chosen once.** The project's two presets, `cuda` and `hip`,
 build into `build-cuda/` and `build-hip/`, and
@@ -1030,7 +1030,7 @@ spherical Γ, the C++ tree's `geri3` directory), and the conventional ERI's
 FelizJueves #768's and #770's row batches of the spherical packed
 triangle and #772's passes, which the C++ tree does not have). After a
 `deps/FelizJueves` bump a bare run of each regenerates the workspace's copy
-([`README.md`](../README.md), "Build and test", has the commands), and
+([`build.md`](build.md), "Build and test", has the commands), and
 `tests/pytest/test_emit_defaults.py` runs them in a scratch tree and
 compares what they write with every emitted unit of the workspace, byte for
 byte, both ways. `--out-root DIR` writes a generator's whole tree under

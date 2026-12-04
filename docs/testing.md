@@ -17,7 +17,7 @@ them come from a cost the C++ tree's `test/` paid ("What the C++ tree
 teaches", below).
 
 **The C++ tree is not tested from here.** It lives on at the `cpp-final` tag
-(README.md, "Building the C++ tree"), and that tag's own `devtools/test.py pr
+(docs/build.md, "Building the C++ tree"), and that tag's own `devtools/test.py pr
 --cpp`, configs and containers build and test it, as they did on the day it
 was frozen. Main's gates have no C++ half (#2075): `--cpp` and the options
 that acted on the C++ build are argparse errors, not flags that do nothing.
@@ -1001,7 +1001,7 @@ reason, so no runner, feature or harness is needed to see it:
   under Miri alone, which no gate runs.
 - **The gate decides whether a device is there, not each case.** Tier 4
   (`devtools/test.py push`, and `pr` by hand) builds the libraries
-  ([`README.md`](../README.md), "Build and test") for the backend of the
+  ([`build.md`](build.md), "Build and test") for the backend of the
   card it holds, then, under that card's lock, asks wwr
   itself (`wwr_get_device_count`, in a child process) whether it sees a
   device. Only then does it pass `--include-ignored`. Either way it prints
@@ -1187,7 +1187,7 @@ decision is written down here:
   declaration lives in a `.rs`, so adding a file touches no build file.
   Adding a dependency touches one `Cargo.toml`. A `Cargo.lock` change
   affects everything, which is honest. The tree is that workspace, its
-  directories mirroring the C++ tree's `cpp-final:src/` ([`README.md`](../README.md), "What is
+  directories mirroring the C++ tree's `cpp-final:src/` ([`crates.md`](crates.md), "What is
   here").
 - **No umbrella crate.** No prelude, no crate that re-exports the tree. `core`
   is split so that a crate which only logs does not depend on the handle

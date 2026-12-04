@@ -16,7 +16,7 @@
 # tools/emit/exchange_kernels.py's, tools/emit/packed_three_center_kernels.py's,
 # tools/emit/df_gradient_kernels.py's, tools/emit/df_hessian_kernels.py's,
 # tools/emit/conventional_kernels.py's and tools/emit/one_electron_kernels.py's,
-# copied here byte for byte (README.md, "Build and test"). The gradient's
+# copied here byte for byte (docs/build.md, "Build and test"). The gradient's
 # ssgeri3 units are launched by eri/density_fitting/gradient/gradient_launch.cu,
 # the second derivative's ssd2eri3 units by
 # eri/density_fitting/hessian/hessian_launch.cu, the conventional ERI's seri

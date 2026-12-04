@@ -11,7 +11,7 @@ never runs Python. Run this after bumping that submodule:
 `--out-root DIR` writes the same tree under DIR instead of
 integrals/kernels/, each file at its path relative to it. The C++ tree has
 no such kernels: this tool writes the workspace's alone
-(README.md, "Build and test").
+(docs/build.md, "Build and test").
 
 Two families over the same classes, both FelizJueves's `Target.ERI` built
 `spherical=True` (FelizJueves#768, #770). `seri<la, lb, lc, ld>`, the A

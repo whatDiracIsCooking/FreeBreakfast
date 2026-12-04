@@ -36,6 +36,11 @@ written before its milestone: the packing, the slabs `G` and `X` and
 their build, the triangle pass, the split over GPUs, what it holds and
 what refuses it, with the issue that builds each piece.
 
+Two more documents are reference, not design: [`crates.md`](crates.md),
+every crate and module with what it ports and what it exports, and
+[`build.md`](build.md), how the workspace is built, linked and tested by
+hand. The root `README.md` is the front page over all of them.
+
 A new feature is a step, or part of one
 ([`programming_model.md`](programming_model.md), "Steps on rustflow"), and
 "A step's design" below is each question as a step answers it. The
