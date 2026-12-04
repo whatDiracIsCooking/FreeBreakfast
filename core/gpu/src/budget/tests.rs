@@ -280,6 +280,20 @@ fn a_heap_slab_cannot_grow_and_an_over_cap_one_is_never_touched() {
     assert_eq!(slab.len(), MIB as usize / 8);
     assert_eq!(ledger.heap_total(), MIB);
 
+    // The touch writes each page's first element and reads none: what it
+    // writes is the element's own value, a default that is not zero too.
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    struct Seven(u64);
+    impl Default for Seven {
+        fn default() -> Self {
+            Seven(7)
+        }
+    }
+    let sevens = ledger.budget("b").heap::<Seven>(3 * 4096 / 8 + 1);
+    assert!(sevens.iter().all(|&s| s == Seven(7)));
+    let zeros = ledger.budget("c").heap::<f64>(3 * 4096 / 8 + 1);
+    assert!(zeros.iter().all(|&z| z.to_bits() == 0));
+
     // The host cap is checked at the call, before the slab exists: a heap
     // past the cap is charged, flagged, and never allocated.
     let refused = self::ledger(ROOMY, MIB - 1);

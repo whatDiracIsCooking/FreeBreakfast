@@ -40,7 +40,11 @@ step crossed the cap first.
 `Budget` makes a `HeapSlab`. Huge pages are asked for first (`madvise`,
 advice only), then every page is touched: zeroed memory is handed out
 lazily, and an untouched slab would "succeed" and fail at first touch
-mid-run. The host cap is checked at the call, before the slab exists, so a
+mid-run. **The touch is a write with no read before it.** A read of a page
+that is not there yet maps the kernel's shared zero page, the huge one
+under the advice, and the write behind it then takes the memory 4 KiB at
+a time: a slab touched by a read and a write gets no huge page at all
+("What the budget measured"). The host cap is checked at the call, before the slab exists, so a
 slab past it is counted, sets the flag and is never touched. A slab whose
 size the final node decides is touched there, still before any run
 ("Heap past the placed rows").
@@ -609,20 +613,46 @@ mode alone, the solver work buffers added from the default run).
 **Budget mode and the staging**, at gly10 (734 AOs, 3606 aux), where B
 is 7.27 GiB:
 
-- **Budget mode is B's pages.** At gly10, 5.7 s on one GPU and 6.5 s on
-  four. Touching B's 7.27 GiB takes 5.3 s with huge pages (7.6 s without),
-  about 1.4 GiB/s. The rest is page-locking each GPU's 272 MiB of staging,
-  about 0.3 s a GPU.
-- **That touch is the VM's, not the rule's.** The same touch of a fresh
-  7.27 GiB slab on bare metal (a Ryzen 9 5900X, kernel 6.8,
-  the prototype's `experimental/rust/v0.0.4/examples/touch_probe.rs`, removed by
-  `0eeaf1b1`) takes 0.52 s with huge pages, 14 GiB/s, and
-  2.67 s without. More threads help there: 0.39 s on sixteen at 4 KiB,
-  where on the VM sixteen took 12.8 s against 7.6 s on one. A 10× gap that
-  threads widen points at the hypervisor backing guest memory on its first
-  touch. On bare metal, budget mode at gly10 would be about 1 s. Whether a
-  second slab in the same process on the VM touches at bare-metal speed is
-  open ("Open questions", below).
+- **Budget mode was B's pages, and they were small ones.** At gly10, 5.7 s
+  on one GPU and 6.5 s on four: touching B's 7.27 GiB took 5.3 s with huge
+  pages asked for (7.6 s without), about 1.4 GiB/s, and the rest was
+  page-locking each GPU's 272 MiB of staging, about 0.3 s a GPU. The touch
+  then read each page's first element and wrote it back, and the read is
+  what cost the huge pages ("The budget"): the slab was backed 4 KiB at a
+  time whatever the advice (#2589). The same touch on bare metal (a Ryzen
+  9 5900X, kernel 6.8, the prototype's
+  `experimental/rust/v0.0.4/examples/touch_probe.rs`, removed by
+  `0eeaf1b1`) took 0.52 s with huge pages, 14 GiB/s, and 2.67 s without,
+  which read as the VM's cost; it was the touch's.
+- **Written first, B's touch is 0.7 s.** On a 2×A100-40GB VM (kernel 6.8,
+  huge pages `madvise`, 2026-12-04, a one-off probe of a fresh 7.27 GiB
+  slab, twice in one process, the second as the first): 5.0 s read then
+  written with the advice (no huge page granted, `AnonHugePages` 0) and
+  6.8 s without it; 0.73 s written alone with the advice (the whole slab
+  in huge pages, 10 GiB/s) and 4.4 s without it. Threads do not recover
+  what the read loses: 6.6 s on four and 3.4 s on twelve, read then
+  written.
+- **Setup and budget mode on one GPU and two**, the same VM, gly10, one
+  run each, each stage timed by hand, before the touch was a write alone
+  and after:
+
+  | | DF-RHF, one GPU | DF-RHF, two | DF-MP2, one GPU | DF-MP2, two |
+  |---|---|---|---|---|
+  | Setup | 0.29 s, 0.20 s | 0.95 s, 1.08 s | 0.31 s, 0.29 s | 1.12 s, 0.97 s |
+  | Budget mode | 0.35 s, 0.35 s | 6.12 s, 1.33 s | 1.88 s, 0.62 s | 7.85 s, 1.73 s |
+  | of it, B's touch | none | 5.49 s, 0.70 s | none | 5.67 s, 0.71 s |
+  | of it, B_ia's touch (1.77 GiB) | | | 1.42 s, 0.18 s | 1.34 s, 0.18 s |
+
+  On one 40 GB card every row of B is resident, so the host holds none of
+  it and budget mode touches none ("Heap past the placed rows"); on two
+  the slab is whole on the host for the build ("Heap given back"), which
+  is why the touch showed as a cost of the second GPU. What a second GPU
+  still adds is the libraries': its context and handles, 0.13 to 0.18 s;
+  the collectives library's communicator over the two devices, 0.50 to
+  0.58 s, made in setup
+  ([`gpu_layer.md`](gpu_layer.md), "The runtime"); and page-locking its
+  272 MiB of staging and its pinned scratch, about 1 GiB/s, 0.25 to
+  0.3 s and 0.01 to 0.14 s.
 - **Staging is bounded: 64 MiB a buffer of the build's ring, 128 MiB a
   buffer of the pass's.** A GPU page-locks two of each, and the larger pair
   is what its pinned buffer holds. The build's time does not move with its
@@ -642,12 +672,5 @@ is 7.27 GiB:
   2 GiB placeholder, now the batches' alone.
 - **Packing quality** on real configs: the table's lower-bound row answers
   it on each.
-- **First touch on a VM**: whether the 1.4 GiB/s of B's touch ("What the
-  budget measured", above) is paid once per process or by every slab. The
-  prototype's `touch_probe.rs` touched the same size twice in one
-  process: if the second is fast, the host was backing guest memory, and a
-  replay or a long-lived process pays it once. If both are slow, the cost
-  is the guest's own zeroing. Either way, it is not a reason to stop
-  touching the pages up front.
 - **Pinned pages and NUMA**: a pinned buffer is touched by whichever
   worker runs its step's `mem_budget`.

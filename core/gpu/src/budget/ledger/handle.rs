@@ -380,10 +380,10 @@ impl Budget<'_> {
     }
 }
 
-/// `len` zeroed elements, huge pages asked for and every page from
-/// element `from` on touched: zeroed memory is handed out lazily, so an
-/// untouched slab would "succeed" without existing and fail at first touch
-/// mid-run.
+/// `len` elements, each `T::default()`, huge pages asked for and every
+/// page from element `from` on touched, by a write alone: zeroed memory is
+/// handed out lazily, so an untouched slab would "succeed" without
+/// existing and fail at first touch mid-run.
 fn touched<T: Copy + Default>(len: usize, from: usize) -> Box<[T]> {
     let mut slab = vec![T::default(); len].into_boxed_slice();
     #[cfg(any(test, feature = "test-support"))]
@@ -393,12 +393,15 @@ fn touched<T: Copy + Default>(len: usize, from: usize) -> Box<[T]> {
     let stride = (4096 / size_of::<T>().max(1)).max(1);
     for i in (from..len).step_by(stride) {
         let p: *mut T = &raw mut slab[i];
+        // A write with no read before it. A read of a page not yet there
+        // maps the kernel's shared zero page, the huge one under the
+        // advice, and the write behind it then takes the page 4 KiB at a
+        // time, so the slab never got a huge page: gly10's 7.27 GiB B
+        // took 5.7 s so, and 0.7 s written first (#2589).
         // SAFETY: `p` is element `i` of the slab, in range; the write
-        // is of the value already there, volatile so the page is
-        // really touched.
-        let value = unsafe { std::ptr::read(p) };
-        // SAFETY: as above.
-        unsafe { std::ptr::write_volatile(p, value) };
+        // is of the value already there, every element's, volatile so
+        // the page is really touched.
+        unsafe { std::ptr::write_volatile(p, T::default()) };
     }
     slab
 }
