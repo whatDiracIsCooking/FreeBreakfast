@@ -431,7 +431,10 @@ Both ladders are emitted in the low-stack forms `tools/emit/lowstack.py`
 picks, and their compile times were measured with
 `devtools/kernel-compile-watchdog.sh` before the classes were committed:
 `ssd2eri3`'s 70 in 565 s on CUDA, the slowest 15.7 s; `ssxeri3`'s in
-194 s on HIP. Each `.cu` went through `devtools/cross-backend-check.sh`.
+194 s on HIP. At g and l = 8 (#2385), all 405 units of the three
+families at six jobs on CUDA: `ssd2eri3`'s 135 in 1,461 s, the slowest
+`⟨4,4,8⟩` at 22.3 s; `ssgeri3`'s in 447 s and `ssxeri3`'s in 389 s. Each
+`.cu` went through `devtools/cross-backend-check.sh`.
 
 The spherical families' CSR tables are in global memory (`__device__
 const`), not `__constant__` (FelizJueves#766): `ssgeri3`, `ssxeri3` and
@@ -496,6 +499,9 @@ over the family's new classes. The largest stack of the three families
 is `ssgeri3⟨4,4,8⟩`'s, 24,496 B; the built library (`cuobjdump
 --dump-resource-usage`) gives the same numbers, and its largest stays
 the conventional ERI's `sxeri⟨4,4,4,4⟩`, 30,976 B, under the bar.
+
+Only stack picked the spanning windows over the warp-shared tower here;
+timing the two at g is #2481.
 
 | New classes | Form | sm_86 stack, B, by `lP` |
 |---|---|---|
