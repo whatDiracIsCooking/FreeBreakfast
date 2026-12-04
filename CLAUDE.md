@@ -117,7 +117,9 @@ devtools/devcontainer.sh rebuild          # the Rust and GPU toolchains live in 
 ```
 
 A fresh single-GPU cloud VM (1× A100/H100/A10) is set up by
-`devtools/gpu-vm-setup.sh` instead; `docs/gpu-vm.md` has the walkthrough. CUDA
+`devtools/vm.sh up <vm>` from the workstation host instead, which runs
+`devtools/gpu-vm-setup.sh` there (`devtools/vm.sh down <vm>` before
+terminating); `docs/gpu-vm.md` has the walkthrough. CUDA
 only, one card, sm_80 and up.
 
 `uv` is the only assumed host tool. **`uv.lock` is tracked, and it is the only

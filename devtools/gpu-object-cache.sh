@@ -41,7 +41,7 @@
 # (hip_VERSION) into the key. Under CUDA the salt is the host processor, plus
 # the card's resolved arch when the preset says `native`: nvcc sees a literal
 # `-arch=native` there, the same on every card, and a store copied to another
-# machine (devtools/vm-cache-push.sh) must not hand an H100 a 3080's objects.
+# machine (devtools/vm.sh cache) must not hand an H100 a 3080's objects.
 #
 # Usage (as a compiler launcher):
 #   this script [--salt=<text>] <compiler> <the real compiler args...>
