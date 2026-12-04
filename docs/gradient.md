@@ -229,9 +229,101 @@ one card 5345 of B's 7096 rows were resident and the rest streamed from
 the host copy; on two and four every row was resident. The pass's
 accumulators and Wᴷ are summed on the host in GPU order, while the SCF's
 J/K fragments reduce onto gpu0 through NCCL ("The manager's call"). The
-step does not report its three phases. The three gradients agree within
+step's three phases are its scopes ("What the landed pass measures",
+below). The three gradients agree within
 6.6e-12 hartree/bohr. `steps/tests/gradient_gpus.rs` holds water's on two
 devices and on every visible device up to four against one GPU at 1e-11.
+
+### What the landed pass measures
+
+`EriManager::gradient` says where its time went as scopes of
+`df_gradient` ([`diagnostics.md`](diagnostics.md), "Scopes"), so
+`timing.json` has them with no struct of stage times and no second
+clock: `pass one`, `fit` and `pass two`, each a stage over every GPU's
+stream, and under each, on a GPU's thread, its stages of one batch or
+one column chunk, each ended over that GPU's stream and its first ring
+stream. Under pass two's `launches` a plain scope, `cells`, times the
+host's write of one kernel launch's cells, so its count is the pass's
+kernel launches. Without `sync_stages` a stage's row is its enqueueing
+and the host waits the pass makes anyway; with it each stage runs to the
+device's end, which ends the overlap of a batch's copies with the
+compute before it. `steps/tests/df_gradient_device.rs` holds the rows on
+water. The Hessian's explicit pass runs the same second pass, so
+`df_hessian` has pass two's three rows too.
+
+gly10 and gly20 in cc-pVDZ / cc-pVDZ-JKFIT, `calculation = "gradient"`
+with `sync_stages = true`, the release binary on one A100-PCIE-40GB
+(`devices = [0]`, sm_80, 40 GB) and 12 host compute threads, one run
+each, on 2026-12-04; not held to a bar. `[eri]` at its defaults and
+`[scf]` loosened as in the across-cards table above (gly10 stopped after
+3 iterations, gly20 after 4). All of gly10's 3606 rows of B were
+resident and 4100 of gly20's 7096. The pass's width is the J/K pass's in
+both.
+
+| | gly10 | gly20 |
+|---|---|---|
+| Card | A100-PCIE-40GB | A100-PCIE-40GB |
+| `eri` / SCF turn (`contract`) | 3.05 s / 0.24 s | 20.9 s / 2.73 s |
+| `df_gradient` | 6.98 s | 40.30 s |
+| `one_electron_gradient`, beside it | 2.87 s | 18.10 s |
+| Width, rows a batch at most | 62 | 16 |
+| Batches, pass one / pass two | 59 / 60 | 444 / 489 |
+| Column chunks of the fit | 6 | 40 |
+| `ssgeri3` launches (a batch) | 1356 (22.6) | 5016 (10.3) |
+
+Each stage's time and its share of `df_gradient`:
+
+| Stage | gly10 | | gly20 | |
+|---|---|---|---|---|
+| **`pass one`** | 0.392 s | 5.6 % | 7.229 s | 17.9 % |
+| `rows`: B's rows up and the gather | 0.115 s | 1.6 % | 3.383 s | 8.4 % |
+| `gemv`: u | 0.016 s | 0.2 % | 0.124 s | 0.3 % |
+| `gemms`: X and A | 0.062 s | 0.9 % | 1.192 s | 3.0 % |
+| `download`: A into the host's pairs | 0.198 s | 2.8 % | 2.522 s | 6.3 % |
+| **`fit`** | 0.240 s | 3.4 % | 2.438 s | 6.0 % |
+| `d`: u up and its trsm | 0.003 s | 0.0 % | 0.005 s | 0.0 % |
+| `upload`, a column chunk | 0.071 s | 1.0 % | 0.524 s | 1.3 % |
+| `trsm` | 0.059 s | 0.8 % | 0.808 s | 2.0 % |
+| `product`: into Wᴷ | 0.035 s | 0.5 % | 0.527 s | 1.3 % |
+| `download` | 0.071 s | 1.0 % | 0.573 s | 1.4 % |
+| **`pass two`** | 6.323 s | 90.6 % | 30.551 s | 75.8 % |
+| `rows`: c's rows up | 0.172 s | 2.5 % | 2.814 s | 7.0 % |
+| `gamma`: the gemms that form Γ | 0.117 s | 1.7 % | 3.545 s | 8.8 % |
+| `launches`: the cells and `ssgeri3` | 6.029 s | 86.4 % | 24.172 s | 60.0 % |
+| of which `cells`, the host's write | 4.031 s | 57.8 % | 16.072 s | 39.9 % |
+| of which the rest: uploads, kernel, waits | 1.998 s | 28.6 % | 8.100 s | 20.1 % |
+| outside the three | 0.023 s | 0.3 % | 0.082 s | 0.2 % |
+
+The syncs cost little here: gly10 unmeasured took 6.54 s, pass two 5.90 s
+of it and `cells` 4.03 s again.
+
+**The host bounds the pass on this card.** `cells` is the host writing
+ten fields a sub-cell, every kept shell pair against every aux shell of
+the batch, on the GPU's one thread: the same cells whatever the width,
+and written again by every pass. With it, the host's copies between its
+`n_aux × n_occ²` store and a batch's staging are most of pass one's
+`download` and pass two's `rows` (2.3 s and 2.5 s at gly20, their time
+less their waits). At gly20 that is about 21 s of the 40.3 s.
+
+Under `nsys` (gly10 again, `sync_stages` off, one trace; pass two taken
+as the first `ssgeri3` kernel's start to the last one's end, 5.93 s):
+1356 `ssgeri3` launches of 0.11 to 4.95 ms each, median 1.07 ms, a
+tenth under 0.50 ms and a tenth over 2.81 ms, 1.94 s together, which is
+94.8 % of the GPU's kernel time in the pass; the gemms that form Γ are
+0.09 s. The GPU ran a kernel for 34.5 % of the pass and waited for the
+host's cells for the rest; its 1414 copies moved 4.41 GB in 0.24 s. So
+`launches` less `cells` is the kernel, 1.94 s of its 2.0 s, and a launch
+costs the host next to nothing beside its cells.
+
+What each follow-on can remove at most, read off the table as shares of
+`df_gradient`:
+
+| Lever | gly10 | gly20 | Read from |
+|---|---|---|---|
+| A wider batch (#2581) | 38.4 % | 53.8 % | `launches` less `cells`, with all of pass one and of pass two's `rows` and `gamma`: every row a batch's count can move. The bound counts the kernel's own work and the gemms' flops, which a width leaves unless fuller launches run the kernel faster: at gly10 the kernel is 27.8 % of the 38.4 %; `cells` and the fit are not in it |
+| The fit over packed pairs (#2582) | 1.7 % | 3.0 % | half the `fit` but `d`; the product under emulation alone at most `product`, 0.5 % and 1.3 % |
+| Cells screened by Γ (#2584) | 86.4 % | 60.0 % | `launches`, where a screened cell is neither written nor launched; 28.6 % and 20.1 % if the host still writes it |
+| No pass one, from the MO store (#2583) | 5.6 % | 17.9 % | `pass one` |
 
 ## The screen
 

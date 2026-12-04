@@ -24,6 +24,7 @@ use fb_core_gpu::device::{
     wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
 };
 use fb_core_gpu::flow::{Held, fan_out};
+use fb_core_gpu::scope;
 use fb_integrals_sys::{
     FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM, FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM,
     FB_THREE_CENTER_GRADIENT_CELL_FIELDS, FB_THREE_CENTER_GRADIENT_CELL_TARGET,
@@ -739,6 +740,27 @@ impl EriManager {
     ///    and its download would, without a receive buffer of `n_aux²` on
     ///    gpu0. On one GPU they are its own.
     ///
+    /// **Its stages** are scopes of the caller's step
+    /// (`docs/diagnostics.md`, "Scopes"): `pass one`, `fit` and `pass two`,
+    /// each ended as a stage over every GPU's stream
+    /// ([`Scope::end`](fb_core_gpu::flow::Scope::end)), and under each, on
+    /// every GPU's thread, its own stages at `trace`, consecutive in a
+    /// batch or a column chunk and ended over that GPU's stream and its
+    /// first ring stream. Pass one's, a batch each: `rows` (B's rows up
+    /// and the gather), `gemv` (u), `gemms` (X and A) and `download` (A
+    /// into `pairs`). The fit's: `d` (u up and its trsm), then a column
+    /// chunk each `upload`, `trsm`, `product` (into `Wᴷ`) and `download`.
+    /// Pass two's, a batch each (twice a batch when split): `rows` (c's
+    /// rows up), `gamma` (the gemms that form Γ) and `launches` (the
+    /// cells and `ssgeri3`), and under `launches` a plain scope `cells`,
+    /// the host's write of one kernel launch's cells, so its count is the
+    /// pass's kernel launches. Under the run's `sync_stages`, a
+    /// measurement, each stage runs to the device's end of it, which ends
+    /// the overlap of a batch's copies with the compute before it; without
+    /// it the pass adds no sync. The Hessian's explicit pass
+    /// ([`Self::hessian`]) runs the same second pass, so pass two's three
+    /// rows are in its step's times too.
+    ///
     /// **Resident rows.** A batch's rows are the same doubles on its GPU
     /// whether they lay there or went up, and pass one's work on a row is
     /// that row's alone, so the pass's terms do not depend on which rows
@@ -847,6 +869,7 @@ impl EriManager {
         copy_out(&mut state, gpus[GPU0], &p.gl, coulomb, exchange)?;
 
         // Pass one, every GPU over its share of B's rows; A into `pairs`.
+        let stage = scope!("pass one");
         let store = Mutex::new(&mut *pairs);
         let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
             .zip(ons.iter_mut())
@@ -866,6 +889,7 @@ impl EriManager {
                 &store,
             )
         })?;
+        stage.end(gpus.iter().map(|g| g.stream()))?;
         drop(host);
         // u summed over the GPUs on the host, each GPU's rows its own and
         // the rest zero, and handed back to every GPU.
@@ -885,6 +909,7 @@ impl EriManager {
         }
 
         // The fit, every GPU over its share of the occupied pairs' columns.
+        let stage = scope!("fit");
         let mut cols: Vec<(Range<usize>, &mut [f64])> = Vec::new();
         let mut rest: &mut [f64] = pairs;
         for g in 0..n_gpus {
@@ -901,8 +926,10 @@ impl EriManager {
         fan_out(work, |((((gpu, st), on), l), cols)| {
             fit(&p, exchange, gpu, st, l, on, cols)
         })?;
+        stage.end(gpus.iter().map(|g| g.stream()))?;
 
         // Pass two, every GPU over its run of the aux batches.
+        let stage = scope!("pass two");
         let pairs: &[f64] = pairs;
         let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
             .zip(ons.iter_mut())
@@ -914,6 +941,7 @@ impl EriManager {
             let mine = inputs(&copies, coulomb, exchange);
             pass_two(&p, run, gpu, st, on, mine, pairs)
         })?;
+        stage.end(gpus.iter().map(|g| g.stream()))?;
 
         // The sums over the GPUs in GPU order, on the host; Wᴶ from d.
         let (gj, gk) = (0..3 * n_atom, 3 * n_atom..6 * n_atom);
@@ -1005,6 +1033,7 @@ fn pass_one(
     while p0 < share.end {
         let rows = rows_max.min(share.end - p0);
         let r = rows as i32;
+        let stage = scope!(trace, "rows");
         let here = (share.start + on_card).saturating_sub(p0).min(rows);
         if here > 0 {
             packed_gather(
@@ -1033,6 +1062,8 @@ fn pass_one(
         };
         ring.record_join()?;
         ring.join_into(gpu.stream())?;
+        stage.end([gpu.stream(), up])?;
+        let stage = scope!(trace, "gemv");
         let sq = part(&squares, 0, rows * n2);
         let (ni, n2i) = (n as i32, n2 as i32);
         gpu.gemv(
@@ -1046,6 +1077,8 @@ fn pass_one(
             0.0,
             &mut part_mut(&mut on.fitted, p0, rows),
         )?;
+        stage.end([gpu.stream()])?;
+        let stage = scope!(trace, "gemms");
         for (&(c, k, _), &at) in exchange.iter().zip(&p.at_pair) {
             let ki = k as i32;
             // X_Q = B_Q C, n × k per Q.
@@ -1089,8 +1122,10 @@ fn pass_one(
                 ki,
             )?;
         }
+        stage.end([gpu.stream()])?;
         // A down on the ring stream behind the compute; the next batch's
         // upload and gather after it too, so the room is free.
+        let stage = scope!(trace, "download");
         ring.fork_from(gpu.stream())?;
         let a_host = h_ab.take().expect("the occupied pairs' host end is home");
         let a_down = up.download(a_host, &part(&ab, 0, rows * all_pairs))?;
@@ -1112,6 +1147,7 @@ fn pass_one(
             }
         }
         h_ab = Some(a_host);
+        stage.end([up])?;
         p0 += rows;
     }
     drop(gather);
@@ -1153,6 +1189,7 @@ fn fit(
     );
     let qi = q as i32;
     // u up, then d = L⁻ᵀ u on the GPU's stream.
+    let stage = scope!(trace, "d");
     ring.fork_from(gpu.stream())?;
     let h_d = on.h_d.take().expect("u's host end is home");
     let u_up = up.upload(&mut on.fitted, h_d)?;
@@ -1173,6 +1210,7 @@ fn fit(
         qi,
     )?;
     on.h_d = Some(ring_wait!(u_up)?);
+    stage.end([gpu.stream()])?;
     let chunk = (sq_len / q).min((p.rows_max * n_col).max(q) / q).max(1);
     for (&(_, k, scale), &at) in exchange.iter().zip(&p.at_pair) {
         let (lo, hi) = (at.max(cols.start), (at + k * k).min(cols.end));
@@ -1181,26 +1219,34 @@ fn fit(
             let ci = count as i32;
             let len = q * count;
             let host_cols = &mut host[q * (c0 - cols.start)..][..len];
-            let mut stage = h_packed.take().expect("the staging's host end is home");
-            stage[..len].copy_from_slice(host_cols);
+            let stage = scope!(trace, "upload");
+            let mut staged = h_packed.take().expect("the staging's host end is home");
+            staged[..len].copy_from_slice(host_cols);
             ring.fork_from(gpu.stream())?;
-            let chunk_up = up.upload(&mut part_mut(&mut squares, 0, len), stage)?;
+            let chunk_up = up.upload(&mut part_mut(&mut squares, 0, len), staged)?;
             ring.record_join()?;
             ring.join_into(gpu.stream())?;
+            stage.end([gpu.stream(), up])?;
+            let stage = scope!(trace, "trsm");
             let mut cs = part_mut(&mut squares, 0, len);
             fb_recipes::trsm(
                 gpu, left, lower, OP_T, non_unit, qi, ci, 1.0, l, qi, &mut cs, qi,
             )?;
+            stage.end([gpu.stream()])?;
+            let stage = scope!(trace, "product");
             let cs = part(&squares, 0, len);
             gpu.gemm(
                 OP_N, OP_T, qi, qi, ci, -scale, &cs, qi, &cs, qi, 1.0, &mut on.wk, qi,
             )?;
+            stage.end([gpu.stream()])?;
+            let stage = scope!(trace, "download");
             ring.fork_from(gpu.stream())?;
-            let stage = ring_wait!(chunk_up)?;
-            let down = up.download(stage, &part(&squares, 0, len))?;
-            let stage = ring_wait!(down)?;
-            host_cols.copy_from_slice(&stage[..len]);
-            h_packed = Some(stage);
+            let staged = ring_wait!(chunk_up)?;
+            let down = up.download(staged, &part(&squares, 0, len))?;
+            let staged = ring_wait!(down)?;
+            host_cols.copy_from_slice(&staged[..len]);
+            h_packed = Some(staged);
+            stage.end([up])?;
         }
     }
     Ok(())
@@ -1332,6 +1378,7 @@ pub(super) fn three_center(
         let (p0, rows) = (rows_of.start, rows_of.len());
         let r = rows as i32;
         let (ni, n2i) = (n as i32, n2 as i32);
+        let stage = scope!(trace, "rows");
         let mut c_host = h_ab.take().expect("the occupied pairs' host end is home");
         for (&k, &at) in p.ks.iter().zip(&p.at_pair) {
             for col in 0..k * k {
@@ -1343,6 +1390,7 @@ pub(super) fn three_center(
         let c_up = up.upload(&mut part_mut(&mut ab, 0, rows * all_pairs), c_host)?;
         ring.record_join()?;
         ring.join_into(gpu.stream())?;
+        stage.end([gpu.stream(), up])?;
         let d_rows = part(fitted, p0, rows);
         let mut gamma = part_mut(&mut squares, 0, rows * n2);
         // Γᴷ: per factor Y_(Q i),n = Σ_j c_Q,ij C_nj, then for each n the
@@ -1397,9 +1445,12 @@ pub(super) fn three_center(
                 )
             };
         let mut uploads = Vec::new();
-        if p.split {
+        let stage = scope!(trace, "gamma");
+        let stage = if p.split {
             coulomb_term(gpu, &mut gamma, 0.0)?;
+            stage.end([gpu.stream()])?;
             // The launches read Γ: the ring stream forked behind it.
+            let stage = scope!(trace, "launches");
             ring.fork_from(gpu.stream())?;
             uploads.extend(launch_batch(
                 kernel,
@@ -1419,9 +1470,13 @@ pub(super) fn three_center(
             }
             ring.record_join()?;
             ring.join_into(gpu.stream())?;
+            stage.end([gpu.stream(), up])?;
+            let stage = scope!(trace, "gamma");
             let mut gamma = part_mut(&mut squares, 0, rows * n2);
             exchange_terms(gpu, &mut gamma, 0.0)?;
+            stage.end([gpu.stream()])?;
             // The launches read Γ: the ring stream forked behind it.
+            let stage = scope!(trace, "launches");
             ring.fork_from(gpu.stream())?;
             uploads.extend(launch_batch(
                 kernel,
@@ -1434,11 +1489,14 @@ pub(super) fn three_center(
                     &mut part_mut(acc, len, len),
                 ),
             )?);
+            stage
         } else {
             // Both kernels are linear in Γ: one pass over Γᴶ + Γᴷ.
             exchange_terms(gpu, &mut gamma, 0.0)?;
             coulomb_term(gpu, &mut gamma, if exchange.is_empty() { 0.0 } else { 1.0 })?;
+            stage.end([gpu.stream()])?;
             // The launches read Γ: the ring stream forked behind it.
+            let stage = scope!(trace, "launches");
             ring.fork_from(gpu.stream())?;
             uploads.extend(launch_batch(
                 kernel,
@@ -1451,7 +1509,8 @@ pub(super) fn three_center(
                     &mut part_mut(acc, 0, len),
                 ),
             )?);
-        }
+            stage
+        };
         // The batch's cells and rows of c home: every copy into the room
         // has run, so the next batch may write it.
         let c_host = ring_wait!(c_up)?;
@@ -1461,6 +1520,7 @@ pub(super) fn three_center(
         ring.record_join()?;
         ring.join_into(gpu.stream())?;
         h_ab = Some(c_host);
+        stage.end([gpu.stream(), up])?;
     }
     Ok(())
 }
@@ -1551,12 +1611,14 @@ fn launch_batch<'s>(
             if let Some(up) = flight.take() {
                 drop(ring_wait!(up)?);
             }
+            let cells_scope = scope!(trace, "cells");
             let mut h = pinned.tenant(&gl.p.span::<i32>(gl.h_cells, GRADIENT_CELL_FIELDS * n_cell));
             for (k, fields) in sub.by_ref().take(n_cell).enumerate() {
                 for (f, v) in fields.into_iter().enumerate() {
                     h[f * n_cell + k] = v;
                 }
             }
+            drop(cells_scope);
             let class_l = (class.la, class.lb, lp);
             let dims = (d.n_ao, rows, n_atom);
             let (n_rec, rec, n_aux_rec) = (class.n_rec, &bra.rec_f[c], d.n_aux_prim);
