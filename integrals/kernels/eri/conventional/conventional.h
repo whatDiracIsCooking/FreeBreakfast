@@ -46,6 +46,16 @@ extern "C" {
 /// among bra_pairs and the ket pair's among ket_pairs.
 #define FB_CONVENTIONAL_TASK_FIELDS ((int32_t)2)
 
+/// The sub-tasks a launch of a deep contraction is cut toward: a launch's
+/// pairs are split into sub-pairs until its tasks' work (bra records times
+/// ket records) is about this many sub-tasks' worth, and a split adds at
+/// most this many sub-tasks to it (docs/gpu_layer.md, "Deep
+/// contractions"). Measured on the RTX 3080, ZnH2 in cc-pVDZ (#2538): its
+/// Coulomb pass 34.6 s whole, 3.7 s at 10,000, 3.2 s at 30,000 and 3.1 s
+/// at 100,000; each sub-task the bound adds is staged in pinned memory
+/// beside every launch of a batch, so the bound is the knee.
+#define FB_CONVENTIONAL_SPLIT_TARGET ((int32_t)10000)
+
 /// Writes class (bra->la, bra->lb | ket->la, ket->lb) of the packed ERI,
 /// every index a real solid harmonic, into the row batch
 /// [row0, row0 + n_row) of eri, n_row x n_col doubles, on stream: the
@@ -60,13 +70,18 @@ extern "C" {
 /// ket_pairs likewise over ket. tasks is FB_CONVENTIONAL_TASK_FIELDS
 /// segments of n_task int32s, indices into the two pair tables. pidx is
 /// n_ao x n_ao int32s, element m n_ao + n holding pidx(m, n). Each element
-/// is a plain store, with no bra-ket mirror; a diagonal pair (off_a ==
-/// off_b) writes its lower triangle alone, and a task pairing a shell pair
-/// with itself each element once. A set of tasks that names every unordered
-/// pair of shell pairs once owns every element of the batch once, so
-/// classes launched into one batch need no ordering among them and a run is
-/// bit-reproducible; the elements no task owns are untouched. Every array
-/// is device memory.
+/// is added into atomically, with no bra-ket mirror, so the caller zeroes
+/// the batch first; a diagonal pair (off_a == off_b) writes its lower
+/// triangle alone, and a task pairing a shell pair with itself each element
+/// once. Ownership is by the pairs' offsets, never their record ranges, so a
+/// pair may be several rows of a table, each a sub-range of its records
+/// (a sub-pair), and a task named once per sub-pair of each side adds its
+/// share (FelizJueves's THE ACCUMULATION). A set of tasks that names every
+/// unordered pair of shell pairs once, whole or by its sub-pairs, owns every
+/// element of the batch once, so classes launched into one batch need no
+/// ordering among them; a launch of whole pairs is bit-reproducible, one of
+/// sub-pairs adds in the card's order. The elements no task owns are
+/// untouched. Every array is device memory.
 ///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT for a null bra, ket or array (one of
 /// the eleven record fields each side reads among them), a count not
@@ -101,10 +116,12 @@ fb_launch_status fb_conventional_eri_class(wwr_stream stream,
 /// its element (a, b, c, d) goes to the target ((m n), (l s)) its roles
 /// name, at (max, min) of (pidx(m, n), pidx(l, s)), when m >= n, l >= s,
 /// on a diag task pidx(m, n) >= pidx(l, s), and its row is in the batch:
-/// scale times the integral, stored when add is 0 and added onto the
-/// batch's earlier passes otherwise. The tasks a pass's staging lists (one
-/// per target block) own every element of the batch once, so its classes
-/// need no ordering among them; the passes of a slab run in order.
+/// scale times the integral, added atomically onto the batch, which the
+/// caller zeroes before a slab's first pass. The tasks a pass's staging
+/// lists (one per target block, whole or by sub-pairs as
+/// fb_conventional_eri_class takes them) own every element of the batch
+/// once, so its classes need no ordering among them; the passes of a slab
+/// add in order.
 ///
 /// bra, ket, bra_pairs, ket_pairs, the tasks' two index segments, pidx and
 /// the batch are fb_conventional_eri_class's; roles is
@@ -112,8 +129,8 @@ fb_launch_status fb_conventional_eri_class(wwr_stream stream,
 /// device memory.
 ///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT and FB_LAUNCH_UNSUPPORTED as
-/// fb_conventional_eri_class does, a null roles and an add other than 0 or
-/// 1 among the first, each enqueueing nothing; otherwise the launch status.
+/// fb_conventional_eri_class does, a null roles among the first, each
+/// enqueueing nothing; otherwise the launch status.
 /// Launch errors only: the kernel's own faults surface at the next
 /// synchronization.
 fb_launch_status fb_conventional_eri_pass(wwr_stream stream,
@@ -123,7 +140,7 @@ fb_launch_status fb_conventional_eri_pass(wwr_stream stream,
                                           const int32_t *ket_pairs, int32_t n_task,
                                           const int32_t *tasks, const int32_t *roles, int32_t n_ao,
                                           const int32_t *pidx, int32_t row0, int32_t n_row,
-                                          int32_t n_col, double scale, int32_t add, double *eri);
+                                          int32_t n_col, double scale, double *eri);
 
 #ifdef __cplusplus
 }

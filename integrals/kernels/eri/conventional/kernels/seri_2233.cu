@@ -1684,9 +1684,6 @@ __global__ void seri<2, 2, 3, 3>(
                     Ez[111] = Ez_3_3_6;
                 }
                 double w = (sb * s_cd[ik]);
-                // the first record pair stores (+-) w v, every later one adds it: the same
-                // value as a zeroed element's first add, bit for bit
-                int32_t first = ((ib < (b0 + 1)) * (ik < (k0 + 1)));
                 // the chunk's rows, serially
                 for (int32_t xr = r0; xr < (r0 + 1); xr += 1) {
                     int32_t ra = (xr / 5);
@@ -1789,11 +1786,7 @@ __global__ void seri<2, 2, 3, 3>(
                                     for (int32_t sv_k = seri_2233_hc3_off[sig]; sv_k < seri_2233_hc3_off[(sig + 1)]; sv_k += 1) {
                                         sv = (sv + (seri_2233_hc3_val[sv_k] * Tl[seri_2233_hc3_idx[sv_k]]));
                                     }
-                                    if (first) {
-                                        eri[(((pr + ((pr < pidx[((oc + lam) * n_ao + (od + sig))]) * (pidx[((oc + lam) * n_ao + (od + sig))] - pr))) - row0) * n_col + (pidx[((oc + lam) * n_ao + (od + sig))] - ((pr < pidx[((oc + lam) * n_ao + (od + sig))]) * (pidx[((oc + lam) * n_ao + (od + sig))] - pr))))] = (w * sv);
-                                    } else {
-                                        eri[(((pr + ((pr < pidx[((oc + lam) * n_ao + (od + sig))]) * (pidx[((oc + lam) * n_ao + (od + sig))] - pr))) - row0) * n_col + (pidx[((oc + lam) * n_ao + (od + sig))] - ((pr < pidx[((oc + lam) * n_ao + (od + sig))]) * (pidx[((oc + lam) * n_ao + (od + sig))] - pr))))] = (eri[(((pr + ((pr < pidx[((oc + lam) * n_ao + (od + sig))]) * (pidx[((oc + lam) * n_ao + (od + sig))] - pr))) - row0) * n_col + (pidx[((oc + lam) * n_ao + (od + sig))] - ((pr < pidx[((oc + lam) * n_ao + (od + sig))]) * (pidx[((oc + lam) * n_ao + (od + sig))] - pr))))] + (w * sv));
-                                    }
+                                    atomicAdd(&eri[(((pr + ((pr < pidx[((oc + lam) * n_ao + (od + sig))]) * (pidx[((oc + lam) * n_ao + (od + sig))] - pr))) - row0) * n_col + (pidx[((oc + lam) * n_ao + (od + sig))] - ((pr < pidx[((oc + lam) * n_ao + (od + sig))]) * (pidx[((oc + lam) * n_ao + (od + sig))] - pr))))], (w * sv));
                                 }
                             }
                         }

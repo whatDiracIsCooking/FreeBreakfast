@@ -459,9 +459,6 @@ __global__ void seri<0, 3, 1, 1>(
                     Ez[11] = Ez_1_1_2;
                 }
                 double w = (sb * s_cd[ik]);
-                // the first record pair stores (+-) w v, every later one adds it: the same
-                // value as a zeroed element's first add, bit for bit
-                int32_t first = ((ib < (b0 + 1)) * (ik < (k0 + 1)));
                 // the chunk's rows, serially
                 for (int32_t xr = r0; xr < (r0 + 1); xr += 1) {
                     int32_t ra = (xr / 7);
@@ -542,11 +539,7 @@ __global__ void seri<0, 3, 1, 1>(
                                             }
                                             v = (v + (Ekx[(f_bx + f_tx)] * f_sy));
                                         }
-                                        if (first) {
-                                            eri[(((pr + ((pr < pidx[((oc + (((c_u * (c_u + 1)) / 2) + c_w)) * n_ao + (od + (((d_u * (d_u + 1)) / 2) + d_w)))]) * (pidx[((oc + (((c_u * (c_u + 1)) / 2) + c_w)) * n_ao + (od + (((d_u * (d_u + 1)) / 2) + d_w)))] - pr))) - row0) * n_col + (pidx[((oc + (((c_u * (c_u + 1)) / 2) + c_w)) * n_ao + (od + (((d_u * (d_u + 1)) / 2) + d_w)))] - ((pr < pidx[((oc + (((c_u * (c_u + 1)) / 2) + c_w)) * n_ao + (od + (((d_u * (d_u + 1)) / 2) + d_w)))]) * (pidx[((oc + (((c_u * (c_u + 1)) / 2) + c_w)) * n_ao + (od + (((d_u * (d_u + 1)) / 2) + d_w)))] - pr))))] = (w * v);
-                                        } else {
-                                            eri[(((pr + ((pr < pidx[((oc + (((c_u * (c_u + 1)) / 2) + c_w)) * n_ao + (od + (((d_u * (d_u + 1)) / 2) + d_w)))]) * (pidx[((oc + (((c_u * (c_u + 1)) / 2) + c_w)) * n_ao + (od + (((d_u * (d_u + 1)) / 2) + d_w)))] - pr))) - row0) * n_col + (pidx[((oc + (((c_u * (c_u + 1)) / 2) + c_w)) * n_ao + (od + (((d_u * (d_u + 1)) / 2) + d_w)))] - ((pr < pidx[((oc + (((c_u * (c_u + 1)) / 2) + c_w)) * n_ao + (od + (((d_u * (d_u + 1)) / 2) + d_w)))]) * (pidx[((oc + (((c_u * (c_u + 1)) / 2) + c_w)) * n_ao + (od + (((d_u * (d_u + 1)) / 2) + d_w)))] - pr))))] = (eri[(((pr + ((pr < pidx[((oc + (((c_u * (c_u + 1)) / 2) + c_w)) * n_ao + (od + (((d_u * (d_u + 1)) / 2) + d_w)))]) * (pidx[((oc + (((c_u * (c_u + 1)) / 2) + c_w)) * n_ao + (od + (((d_u * (d_u + 1)) / 2) + d_w)))] - pr))) - row0) * n_col + (pidx[((oc + (((c_u * (c_u + 1)) / 2) + c_w)) * n_ao + (od + (((d_u * (d_u + 1)) / 2) + d_w)))] - ((pr < pidx[((oc + (((c_u * (c_u + 1)) / 2) + c_w)) * n_ao + (od + (((d_u * (d_u + 1)) / 2) + d_w)))]) * (pidx[((oc + (((c_u * (c_u + 1)) / 2) + c_w)) * n_ao + (od + (((d_u * (d_u + 1)) / 2) + d_w)))] - pr))))] + (w * v));
-                                        }
+                                        atomicAdd(&eri[(((pr + ((pr < pidx[((oc + (((c_u * (c_u + 1)) / 2) + c_w)) * n_ao + (od + (((d_u * (d_u + 1)) / 2) + d_w)))]) * (pidx[((oc + (((c_u * (c_u + 1)) / 2) + c_w)) * n_ao + (od + (((d_u * (d_u + 1)) / 2) + d_w)))] - pr))) - row0) * n_col + (pidx[((oc + (((c_u * (c_u + 1)) / 2) + c_w)) * n_ao + (od + (((d_u * (d_u + 1)) / 2) + d_w)))] - ((pr < pidx[((oc + (((c_u * (c_u + 1)) / 2) + c_w)) * n_ao + (od + (((d_u * (d_u + 1)) / 2) + d_w)))]) * (pidx[((oc + (((c_u * (c_u + 1)) / 2) + c_w)) * n_ao + (od + (((d_u * (d_u + 1)) / 2) + d_w)))] - pr))))], (w * v));
                                     }
                                 }
                             }

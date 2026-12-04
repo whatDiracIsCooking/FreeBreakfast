@@ -225,35 +225,35 @@ __global__ void seri<0, 1, 0, 1>(
         // elements (pr, pc) and (pc, pr) are both the task's, one place, and the one
         // with pc <= pr stores it
         int32_t other = (((oa < oc) + (oc < oa)) + ((ob < od) + (od < ob)));
-        // scatter: one plain store per owned element at (max, min) of its pair
-        // indices, in the launch's row range, no mirror, no atomics -- each element
-        // belongs to one task
+        // scatter: one AtomicAdd per owned element at (max, min) of its pair indices,
+        // in the launch's row range, no mirror -- each element belongs to one task's
+        // pairs, whose sub-pairs add their shares into a zeroed eri
         if (((row0 < ((pr0 + ((pr0 < pc0) * (pc0 - pr0))) + 1)) * ((pr0 + ((pr0 < pc0) * (pc0 - pr0))) < (row0 + n_row))) * (other + (pc0 < (pr0 + 1)))) {
-            eri[(((pr0 + ((pr0 < pc0) * (pc0 - pr0))) - row0) * n_col + (pc0 - ((pr0 < pc0) * (pc0 - pr0))))] = acc0_0;
+            atomicAdd(&eri[(((pr0 + ((pr0 < pc0) * (pc0 - pr0))) - row0) * n_col + (pc0 - ((pr0 < pc0) * (pc0 - pr0))))], acc0_0);
         }
         if (((row0 < ((pr0 + ((pr0 < pc1) * (pc1 - pr0))) + 1)) * ((pr0 + ((pr0 < pc1) * (pc1 - pr0))) < (row0 + n_row))) * (other + (pc1 < (pr0 + 1)))) {
-            eri[(((pr0 + ((pr0 < pc1) * (pc1 - pr0))) - row0) * n_col + (pc1 - ((pr0 < pc1) * (pc1 - pr0))))] = acc0_1;
+            atomicAdd(&eri[(((pr0 + ((pr0 < pc1) * (pc1 - pr0))) - row0) * n_col + (pc1 - ((pr0 < pc1) * (pc1 - pr0))))], acc0_1);
         }
         if (((row0 < ((pr0 + ((pr0 < pc2) * (pc2 - pr0))) + 1)) * ((pr0 + ((pr0 < pc2) * (pc2 - pr0))) < (row0 + n_row))) * (other + (pc2 < (pr0 + 1)))) {
-            eri[(((pr0 + ((pr0 < pc2) * (pc2 - pr0))) - row0) * n_col + (pc2 - ((pr0 < pc2) * (pc2 - pr0))))] = acc0_2;
+            atomicAdd(&eri[(((pr0 + ((pr0 < pc2) * (pc2 - pr0))) - row0) * n_col + (pc2 - ((pr0 < pc2) * (pc2 - pr0))))], acc0_2);
         }
         if (((row0 < ((pr1 + ((pr1 < pc0) * (pc0 - pr1))) + 1)) * ((pr1 + ((pr1 < pc0) * (pc0 - pr1))) < (row0 + n_row))) * (other + (pc0 < (pr1 + 1)))) {
-            eri[(((pr1 + ((pr1 < pc0) * (pc0 - pr1))) - row0) * n_col + (pc0 - ((pr1 < pc0) * (pc0 - pr1))))] = acc1_0;
+            atomicAdd(&eri[(((pr1 + ((pr1 < pc0) * (pc0 - pr1))) - row0) * n_col + (pc0 - ((pr1 < pc0) * (pc0 - pr1))))], acc1_0);
         }
         if (((row0 < ((pr1 + ((pr1 < pc1) * (pc1 - pr1))) + 1)) * ((pr1 + ((pr1 < pc1) * (pc1 - pr1))) < (row0 + n_row))) * (other + (pc1 < (pr1 + 1)))) {
-            eri[(((pr1 + ((pr1 < pc1) * (pc1 - pr1))) - row0) * n_col + (pc1 - ((pr1 < pc1) * (pc1 - pr1))))] = acc1_1;
+            atomicAdd(&eri[(((pr1 + ((pr1 < pc1) * (pc1 - pr1))) - row0) * n_col + (pc1 - ((pr1 < pc1) * (pc1 - pr1))))], acc1_1);
         }
         if (((row0 < ((pr1 + ((pr1 < pc2) * (pc2 - pr1))) + 1)) * ((pr1 + ((pr1 < pc2) * (pc2 - pr1))) < (row0 + n_row))) * (other + (pc2 < (pr1 + 1)))) {
-            eri[(((pr1 + ((pr1 < pc2) * (pc2 - pr1))) - row0) * n_col + (pc2 - ((pr1 < pc2) * (pc2 - pr1))))] = acc1_2;
+            atomicAdd(&eri[(((pr1 + ((pr1 < pc2) * (pc2 - pr1))) - row0) * n_col + (pc2 - ((pr1 < pc2) * (pc2 - pr1))))], acc1_2);
         }
         if (((row0 < ((pr2 + ((pr2 < pc0) * (pc0 - pr2))) + 1)) * ((pr2 + ((pr2 < pc0) * (pc0 - pr2))) < (row0 + n_row))) * (other + (pc0 < (pr2 + 1)))) {
-            eri[(((pr2 + ((pr2 < pc0) * (pc0 - pr2))) - row0) * n_col + (pc0 - ((pr2 < pc0) * (pc0 - pr2))))] = acc2_0;
+            atomicAdd(&eri[(((pr2 + ((pr2 < pc0) * (pc0 - pr2))) - row0) * n_col + (pc0 - ((pr2 < pc0) * (pc0 - pr2))))], acc2_0);
         }
         if (((row0 < ((pr2 + ((pr2 < pc1) * (pc1 - pr2))) + 1)) * ((pr2 + ((pr2 < pc1) * (pc1 - pr2))) < (row0 + n_row))) * (other + (pc1 < (pr2 + 1)))) {
-            eri[(((pr2 + ((pr2 < pc1) * (pc1 - pr2))) - row0) * n_col + (pc1 - ((pr2 < pc1) * (pc1 - pr2))))] = acc2_1;
+            atomicAdd(&eri[(((pr2 + ((pr2 < pc1) * (pc1 - pr2))) - row0) * n_col + (pc1 - ((pr2 < pc1) * (pc1 - pr2))))], acc2_1);
         }
         if (((row0 < ((pr2 + ((pr2 < pc2) * (pc2 - pr2))) + 1)) * ((pr2 + ((pr2 < pc2) * (pc2 - pr2))) < (row0 + n_row))) * (other + (pc2 < (pr2 + 1)))) {
-            eri[(((pr2 + ((pr2 < pc2) * (pc2 - pr2))) - row0) * n_col + (pc2 - ((pr2 < pc2) * (pc2 - pr2))))] = acc2_2;
+            atomicAdd(&eri[(((pr2 + ((pr2 < pc2) * (pc2 - pr2))) - row0) * n_col + (pc2 - ((pr2 < pc2) * (pc2 - pr2))))], acc2_2);
         }
     }
 }

@@ -153,30 +153,30 @@ __global__ void seri<0, 0, 0, 0>(
         // elements (pr, pc) and (pc, pr) are both the task's, one place, and the one
         // with pc <= pr stores it
         int32_t other = (((oa < oc) + (oc < oa)) + ((ob < od) + (od < ob)));
-        // scatter: one plain store per owned element at (max, min) of its pair
-        // indices, in the launch's row range, no mirror, no atomics -- each element
-        // belongs to one task
+        // scatter: one AtomicAdd per owned element at (max, min) of its pair indices,
+        // in the launch's row range, no mirror -- each element belongs to one task's
+        // pairs, whose sub-pairs add their shares into a zeroed eri
         if ((oa < ob) + (ob < oa)) {
             if ((oc < od) + (od < oc)) {
                 if (((row0 < ((pr0 + ((pr0 < pc0) * (pc0 - pr0))) + 1)) * ((pr0 + ((pr0 < pc0) * (pc0 - pr0))) < (row0 + n_row))) * (other + (pc0 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc0) * (pc0 - pr0))) - row0) * n_col + (pc0 - ((pr0 < pc0) * (pc0 - pr0))))] = acc0_0;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc0) * (pc0 - pr0))) - row0) * n_col + (pc0 - ((pr0 < pc0) * (pc0 - pr0))))], acc0_0);
                 }
             } else {
                 // diagonal ket shell pair: its lower triangle only
                 if (((row0 < ((pr0 + ((pr0 < pc0) * (pc0 - pr0))) + 1)) * ((pr0 + ((pr0 < pc0) * (pc0 - pr0))) < (row0 + n_row))) * (other + (pc0 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc0) * (pc0 - pr0))) - row0) * n_col + (pc0 - ((pr0 < pc0) * (pc0 - pr0))))] = acc0_0;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc0) * (pc0 - pr0))) - row0) * n_col + (pc0 - ((pr0 < pc0) * (pc0 - pr0))))], acc0_0);
                 }
             }
         } else {
             // diagonal bra shell pair: its lower triangle only
             if ((oc < od) + (od < oc)) {
                 if (((row0 < ((pr0 + ((pr0 < pc0) * (pc0 - pr0))) + 1)) * ((pr0 + ((pr0 < pc0) * (pc0 - pr0))) < (row0 + n_row))) * (other + (pc0 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc0) * (pc0 - pr0))) - row0) * n_col + (pc0 - ((pr0 < pc0) * (pc0 - pr0))))] = acc0_0;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc0) * (pc0 - pr0))) - row0) * n_col + (pc0 - ((pr0 < pc0) * (pc0 - pr0))))], acc0_0);
                 }
             } else {
                 // diagonal ket shell pair: its lower triangle only
                 if (((row0 < ((pr0 + ((pr0 < pc0) * (pc0 - pr0))) + 1)) * ((pr0 + ((pr0 < pc0) * (pc0 - pr0))) < (row0 + n_row))) * (other + (pc0 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc0) * (pc0 - pr0))) - row0) * n_col + (pc0 - ((pr0 < pc0) * (pc0 - pr0))))] = acc0_0;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc0) * (pc0 - pr0))) - row0) * n_col + (pc0 - ((pr0 < pc0) * (pc0 - pr0))))], acc0_0);
                 }
             }
         }
