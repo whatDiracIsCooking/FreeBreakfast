@@ -9,6 +9,7 @@
 //! | `element_symbol` | [`Element::symbol`] |
 //! | `element_from_symbol` | [`Element::from_symbol`] |
 //! | `atom.h`: `Atom` | [`Atom`] |
+//! | nothing: the C++ tree froze no core | [`Element::core_orbital_count`] and [`core_orbital_count`], the frozen-core default of the correlated methods |
 //! | the `free_breakfast::atom::headers` include path, and the re-export from the global module fragment | nothing: one module, one definition |
 //!
 //! **The header-and-module pair has no counterpart.** The C++ defines
@@ -139,6 +140,57 @@ impl Element {
         }
         Element::Sentinel
     }
+
+    /// The number of chemical-core orbitals, the spatial orbitals a
+    /// correlated method freezes by default: PySCF's
+    /// `pyscf.data.elements.chemcore_atm[Z]`, so a frozen-core reference
+    /// from PySCF freezes the same orbitals. 0 for [`Element::Sentinel`].
+    ///
+    /// | Z | Elements | Count | Frozen |
+    /// |---|---|---|---|
+    /// | 0 ..= 4 | none, H to Be | 0 | nothing |
+    /// | 5 ..= 12 | B to Mg | 1 | 1s |
+    /// | 13 ..= 30 | Al to Zn | 5 | through 2p |
+    /// | 31 ..= 38 | Ga to Sr | 9 | through 3p |
+    /// | 39 ..= 48 | Y to Cd | 14 | and 3d |
+    /// | 49 ..= 70 | In to Yb | 18 | and 4s, 4p |
+    /// | 71 ..= 80 | Lu to Hg | 23 | and 4d |
+    /// | 81 ..= 103 | Tl to Lr | 34 | and 4f, 5s, 5p |
+    /// | 104 ..= 112 | Rf to Cn | 50 | and 5d, 5f, 6s, 6p |
+    /// | 113 ..= 118 | Nh to Og | 55 | and 6d |
+    ///
+    /// **The count steps at the p block, not at the noble gas.** An
+    /// s-block or d-block element keeps the s and p shell below its
+    /// valence shell unfrozen: lithium and beryllium freeze nothing,
+    /// sodium and magnesium 1s alone, and potassium to zinc keep 3s and
+    /// 3p with the 3d shell in the valence. The rows are PySCF's table
+    /// as it stands, lawrencium with the actinides while lutetium is with
+    /// the 5d series.
+    ///
+    /// ```
+    /// use fb_basis::molecule::atom::Element;
+    ///
+    /// assert_eq!(Element::H.core_orbital_count(), 0);
+    /// assert_eq!(Element::O.core_orbital_count(), 1);
+    /// assert_eq!(Element::Mg.core_orbital_count(), 1);
+    /// assert_eq!(Element::Cl.core_orbital_count(), 5);
+    /// assert_eq!(Element::Zn.core_orbital_count(), 5);
+    /// assert_eq!(Element::Br.core_orbital_count(), 9);
+    /// ```
+    pub const fn core_orbital_count(self) -> u32 {
+        match self.z() {
+            0..=4 => 0,
+            5..=12 => 1,
+            13..=30 => 5,
+            31..=38 => 9,
+            39..=48 => 14,
+            49..=70 => 18,
+            71..=80 => 23,
+            81..=103 => 34,
+            104..=112 => 50,
+            113.. => 55,
+        }
+    }
 }
 
 /// One atom: a nucleus of a given element at a Cartesian position, in bohr:
@@ -153,6 +205,32 @@ pub struct Atom {
     pub position: Double3,
     /// The element, whose Z is the nucleus's charge.
     pub element: Element,
+}
+
+/// The chemical-core orbitals of `atoms`, the sum of each element's
+/// [`Element::core_orbital_count`]: the orbitals `frozen_core` freezes.
+///
+/// It takes a molecule's atoms and not the molecule, since the core is
+/// counted from the nuclei: an ion freezes what its neutral does, as
+/// PySCF's `chemcore` does of a molecule with no effective core potential.
+///
+/// ```
+/// use fb_basis::molecule::Molecule;
+/// use fb_basis::molecule::atom::{Atom, Element, core_orbital_count};
+///
+/// let atom = |element| Atom { element, ..Atom::default() };
+/// let hydronium = Molecule::new(
+///     vec![atom(Element::O), atom(Element::H), atom(Element::H), atom(Element::H)],
+///     1,
+///     1,
+/// );
+/// assert_eq!(core_orbital_count(hydronium.atoms()), 1);
+/// ```
+pub fn core_orbital_count(atoms: &[Atom]) -> u32 {
+    atoms
+        .iter()
+        .map(|atom| atom.element.core_orbital_count())
+        .sum()
 }
 
 // `atom_host.cpp`'s static_asserts that hold here: one byte, and the
