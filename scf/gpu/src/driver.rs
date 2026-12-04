@@ -1119,7 +1119,7 @@ fn read_turn<'p>(
     Ok((h_scalars, h_singular, h_info))
 }
 
-/// The converged turn's last work ([`Loop::publish`]), then its read on
+/// The converged turn's last work ([`Tenants::publish`]), then its read on
 /// the host, after the step's last enqueue: the solver flags with the
 /// orbitals they vouch for, every copy
 /// joined, one wait, into the pinned tenants `published`, C's, ε's and

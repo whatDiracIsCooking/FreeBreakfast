@@ -26,7 +26,9 @@
 //! [`std::thread::ThreadId`]), and the file's base name. The level name is
 //! coloured when stdout is a terminal, as spdlog's colour sink does; the file
 //! sink never is. Error and critical flush every sink at once; lower levels
-//! stay buffered until [`flush`], or the process exits.
+//! stay buffered until [`flush`], or the process exits. Each line is
+//! written whole, so a buffer that fills is flushed between lines, never
+//! inside one.
 //!
 //! Three things differ from the C++, each because Rust does it for free or
 //! cannot do it at all:
@@ -227,18 +229,33 @@ impl Logger {
             level,
             colour: *colour,
         };
-        let _ = writeln!(stdout, "[{time}] [{tid}] [{tag}] [{base}:{line}] {args}");
+        let _ = put(
+            stdout,
+            format_args!("[{time}] [{tid}] [{tag}] [{base}:{line}] {args}"),
+        );
         if let Some((_, f)) = file {
             let tag = Tag {
                 level,
                 colour: false,
             };
-            let _ = writeln!(f, "[{time}] [{tid}] [{tag}] [{base}:{line}] {args}");
+            let _ = put(
+                f,
+                format_args!("[{time}] [{tid}] [{tag}] [{base}:{line}] {args}"),
+            );
         }
         if level >= LogLevel::Error {
             sinks.flush();
         }
     }
+}
+
+/// `line` and its newline into `sink` by one `write_all`, so a buffered
+/// sink that fills flushes before the line, never inside it: `writeln!`
+/// writes a line in pieces, and a flush between them left a stamp on one
+/// line of the binary's stdout and its message lines later, past its
+/// `println!`s (#2510).
+fn put(sink: &mut impl Write, line: fmt::Arguments<'_>) -> io::Result<()> {
+    sink.write_all(format!("{line}\n").as_bytes())
 }
 
 /// [`WRITING`] set for the guard's lifetime.
