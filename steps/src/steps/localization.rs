@@ -84,6 +84,7 @@ use fb_core::le;
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::turn_read;
 use fb_localization_sys::{
     Angles, FB_PM_MAX_OCCUPIED, pm_functional, pm_identity, pm_populations, pm_schedule,
     pm_schedule_len, pm_sweep,

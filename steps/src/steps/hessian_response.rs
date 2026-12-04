@@ -31,7 +31,7 @@ use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceScratch, HeapSlab, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
-use fb_core_gpu::scope;
+use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::one_electron_derivative::{

@@ -16,6 +16,7 @@ use fb_core::lt;
 use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::Held;
+use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{Density, JkSum};
 
 use crate::GPU0;

@@ -179,6 +179,22 @@ pub struct Pending<'s, H, const UPLOAD: bool = true> {
     host: ManuallyDrop<H>,
 }
 
+/// A loop's turn read: the downloads' joined [`Pending`] synced, after the
+/// turn's last enqueue; the host copies, or the sync's failure. The one
+/// spelling of that read, its `allow` the expansion's, so a caller's
+/// crate carries none (`docs/gpu_layer.md`, "The runtime").
+#[macro_export]
+macro_rules! turn_read {
+    ($e:expr) => {{
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a loop deciding on the host reads its turn's results through their downloads' joined `Pending`, after the turn's last enqueue (docs/gpu_layer.md, \"The runtime\")"
+        )]
+        let host = $e.sync();
+        host
+    }};
+}
+
 impl<'s, H> Pending<'s, H> {
     /// Enqueue on `side`'s stream the upload of the head of the host end,
     /// its first `dst.len()` elements, into device `dst`, and join it to
