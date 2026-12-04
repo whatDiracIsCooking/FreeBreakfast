@@ -45,6 +45,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
+use fb_core_gpu::turn_read;
 
 use crate::steps::{GPU0, LEFT, OP_N, OP_T};
 

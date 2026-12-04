@@ -59,6 +59,7 @@ use fb_core::{eq, le, lt};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::flow::Held;
+use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{Density, JkSum};
 
 use crate::davidson::{Davidson, Eigensolver, ascending, jacobi};

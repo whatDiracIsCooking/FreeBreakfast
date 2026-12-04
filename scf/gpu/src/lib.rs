@@ -223,19 +223,6 @@
 
 #![forbid(unsafe_code)]
 
-/// A loop's turn read: the downloads' joined `Pending` synced, after the
-/// turn's last enqueue; the host copies, or the sync's failure.
-macro_rules! turn_read {
-    ($e:expr) => {{
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "a loop deciding on the host reads its turn's results through their downloads' joined `Pending`, after the turn's last enqueue (docs/gpu_layer.md, \"The runtime\")"
-        )]
-        let host = $e.sync();
-        host
-    }};
-}
-
 /// A solver's flag read: its download's `Pending` (joined with the
 /// results the flag vouches for) synced, after the step's last enqueue,
 /// which waits for no part of the step still to come; the host copies, or

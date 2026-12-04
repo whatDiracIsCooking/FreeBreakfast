@@ -54,6 +54,7 @@
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut};
+use fb_core_gpu::turn_read;
 use serde::Deserialize;
 
 use crate::{DENOMINATOR_FLOOR, GPU0, LEFT, OP_N, OP_T, RIGHT};

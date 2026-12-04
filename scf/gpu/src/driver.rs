@@ -8,7 +8,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{GpuResources, Pending, part, part_mut};
 use fb_core_gpu::flow::Held;
-use fb_core_gpu::scope;
+use fb_core_gpu::{scope, turn_read};
 use fb_diis::{Diis, DiisRing, EnergyRing};
 use fb_integrals::df_eri::{Density, JkSum};
 
