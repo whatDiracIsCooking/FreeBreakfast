@@ -104,21 +104,10 @@ __global__ void ssxeri3<0, 0, 6>(
         // a diagonal shell pair (oa == ob) writes the dA slot alone: over every (a, b)
         // of the shell that is every slot
         int32_t differ = ((oa < ob) + (ob < oa));
-        // a cell owns its (m, n) and (n, m) slots over its aux shell's columns and no
-        // other cell writes them: plain stores, no atomic; they accumulate over the
-        // records in X itself, zeroed here first
-        for (int32_t za = 0; za < 1; za += 1) {
-            for (int32_t zb = 0; zb < 1; zb += 1) {
-                for (int32_t zq = 0; zq < 13; zq += 1) {
-                    X[(((0 * n_ao + (oa + za)) * n_ao + (ob + zb)) * n_blk + (pc + zq))] = 0.0;
-                    X[(((0 * n_ao + (ob + zb)) * n_ao + (oa + za)) * n_blk + (pc + zq))] = 0.0;
-                    X[(((1 * n_ao + (oa + za)) * n_ao + (ob + zb)) * n_blk + (pc + zq))] = 0.0;
-                    X[(((1 * n_ao + (ob + zb)) * n_ao + (oa + za)) * n_blk + (pc + zq))] = 0.0;
-                    X[(((2 * n_ao + (oa + za)) * n_ao + (ob + zb)) * n_blk + (pc + zq))] = 0.0;
-                    X[(((2 * n_ao + (ob + zb)) * n_ao + (oa + za)) * n_blk + (pc + zq))] = 0.0;
-                }
-            }
-        }
+        // AtomicAdd: a cell's (m, n) and (n, m) slots over its aux shell's columns
+        // accumulate over its records in X itself, which the caller zeroes; a cell
+        // launched as sub-cells (sub-ranges of its bra and aux records) adds each sub-
+        // cell's share into the same slots
         double R[120];
         double U[4];
         // the bra records of the cell's shell pair, serially
@@ -700,7 +689,7 @@ __global__ void ssxeri3<0, 0, 6>(
                     Cz[46] = Cz_6_4;
                     Cz[48] = Cz_6_6;
                 }
-                double w = (sb * s_aux[ik]);
+                double w = (0.0 - (sb * s_aux[ik]));
                 for (int32_t q_u = 0; q_u < 7; q_u += 1) {
                     for (int32_t q_w = 0; q_w < (q_u + 1); q_w += 1) {
                         int32_t qx = (6 - q_u);
@@ -728,9 +717,10 @@ __global__ void ssxeri3<0, 0, 6>(
                                 }
                             }
                         }
-                        // per element (a, b, q): X[k, m, n] -= w SUM_t (dA_k E^{ab})_t U[t] (the
+                        // per element (a, b, q): X[k, m, n] += w SUM_t (dA_k E^{ab})_t U[t] (the
                         // Cartesian rule, 2 alpha E^{a+1_k,b} - a_k E^{a-1_k,b}), X[k, n, m] likewise
-                        // on b; X = -dA (nabla), (-1)^|tau| = (-1)^6 on every live tau
+                        // on b, by AtomicAdd; X = -dA (nabla), (-1)^|tau| = (-1)^6 on every live tau,
+                        // in w
                         for (int32_t a_u = 0; a_u < 1; a_u += 1) {
                             for (int32_t a_w = 0; a_w < (a_u + 1); a_w += 1) {
                                 int32_t ax = (0 - a_u);
@@ -781,7 +771,7 @@ __global__ void ssxeri3<0, 0, 6>(
                                         double xaA0 = xA0;
                                         double xbA0 = xaA0;
                                         for (int32_t sqA0_k = ssxeri3_006_sc6_off[rq]; sqA0_k < ssxeri3_006_sc6_off[(rq + 1)]; sqA0_k += 1) {
-                                            X[(((0 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + ssxeri3_006_sc6_idx[sqA0_k]))] = (X[(((0 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + ssxeri3_006_sc6_idx[sqA0_k]))] - (ssxeri3_006_sc6_val[sqA0_k] * xbA0));
+                                            atomicAdd(&X[(((0 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + ssxeri3_006_sc6_idx[sqA0_k]))], (ssxeri3_006_sc6_val[sqA0_k] * xbA0));
                                         }
                                         int32_t pA1_bx = (((ax * 2) + bx) * 3);
                                         int32_t pA1_by = ((((ay + 1) * 2) + by) * 3);
@@ -821,7 +811,7 @@ __global__ void ssxeri3<0, 0, 6>(
                                         double xaA1 = xA1;
                                         double xbA1 = xaA1;
                                         for (int32_t sqA1_k = ssxeri3_006_sc6_off[rq]; sqA1_k < ssxeri3_006_sc6_off[(rq + 1)]; sqA1_k += 1) {
-                                            X[(((1 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + ssxeri3_006_sc6_idx[sqA1_k]))] = (X[(((1 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + ssxeri3_006_sc6_idx[sqA1_k]))] - (ssxeri3_006_sc6_val[sqA1_k] * xbA1));
+                                            atomicAdd(&X[(((1 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + ssxeri3_006_sc6_idx[sqA1_k]))], (ssxeri3_006_sc6_val[sqA1_k] * xbA1));
                                         }
                                         int32_t pA2_bx = (((ax * 2) + bx) * 3);
                                         int32_t pA2_by = (((ay * 2) + by) * 3);
@@ -861,7 +851,7 @@ __global__ void ssxeri3<0, 0, 6>(
                                         double xaA2 = xA2;
                                         double xbA2 = xaA2;
                                         for (int32_t sqA2_k = ssxeri3_006_sc6_off[rq]; sqA2_k < ssxeri3_006_sc6_off[(rq + 1)]; sqA2_k += 1) {
-                                            X[(((2 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + ssxeri3_006_sc6_idx[sqA2_k]))] = (X[(((2 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + ssxeri3_006_sc6_idx[sqA2_k]))] - (ssxeri3_006_sc6_val[sqA2_k] * xbA2));
+                                            atomicAdd(&X[(((2 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + ssxeri3_006_sc6_idx[sqA2_k]))], (ssxeri3_006_sc6_val[sqA2_k] * xbA2));
                                         }
                                         if (differ) {
                                             int32_t pB0_bx = (((ax * 2) + (bx + 1)) * 3);
@@ -902,7 +892,7 @@ __global__ void ssxeri3<0, 0, 6>(
                                             double xaB0 = xB0;
                                             double xbB0 = xaB0;
                                             for (int32_t sqB0_k = ssxeri3_006_sc6_off[rq]; sqB0_k < ssxeri3_006_sc6_off[(rq + 1)]; sqB0_k += 1) {
-                                                X[(((0 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + ssxeri3_006_sc6_idx[sqB0_k]))] = (X[(((0 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + ssxeri3_006_sc6_idx[sqB0_k]))] - (ssxeri3_006_sc6_val[sqB0_k] * xbB0));
+                                                atomicAdd(&X[(((0 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + ssxeri3_006_sc6_idx[sqB0_k]))], (ssxeri3_006_sc6_val[sqB0_k] * xbB0));
                                             }
                                             int32_t pB1_bx = (((ax * 2) + bx) * 3);
                                             int32_t pB1_by = (((ay * 2) + (by + 1)) * 3);
@@ -942,7 +932,7 @@ __global__ void ssxeri3<0, 0, 6>(
                                             double xaB1 = xB1;
                                             double xbB1 = xaB1;
                                             for (int32_t sqB1_k = ssxeri3_006_sc6_off[rq]; sqB1_k < ssxeri3_006_sc6_off[(rq + 1)]; sqB1_k += 1) {
-                                                X[(((1 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + ssxeri3_006_sc6_idx[sqB1_k]))] = (X[(((1 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + ssxeri3_006_sc6_idx[sqB1_k]))] - (ssxeri3_006_sc6_val[sqB1_k] * xbB1));
+                                                atomicAdd(&X[(((1 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + ssxeri3_006_sc6_idx[sqB1_k]))], (ssxeri3_006_sc6_val[sqB1_k] * xbB1));
                                             }
                                             int32_t pB2_bx = (((ax * 2) + bx) * 3);
                                             int32_t pB2_by = (((ay * 2) + by) * 3);
@@ -982,7 +972,7 @@ __global__ void ssxeri3<0, 0, 6>(
                                             double xaB2 = xB2;
                                             double xbB2 = xaB2;
                                             for (int32_t sqB2_k = ssxeri3_006_sc6_off[rq]; sqB2_k < ssxeri3_006_sc6_off[(rq + 1)]; sqB2_k += 1) {
-                                                X[(((2 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + ssxeri3_006_sc6_idx[sqB2_k]))] = (X[(((2 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + ssxeri3_006_sc6_idx[sqB2_k]))] - (ssxeri3_006_sc6_val[sqB2_k] * xbB2));
+                                                atomicAdd(&X[(((2 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + ssxeri3_006_sc6_idx[sqB2_k]))], (ssxeri3_006_sc6_val[sqB2_k] * xbB2));
                                             }
                                         }
                                     }

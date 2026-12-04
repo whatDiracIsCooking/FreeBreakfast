@@ -53,10 +53,15 @@ const KERNEL: &str = "fb_three_center_derivative_class";
 ///   `(k, m, n, P)` at `((k n_ao + m) n_ao + n) n_blk + P`: the `n_blk`
 ///   columns of an aux block, one aux atom's say.
 ///
-/// A cell owns its `(m, n)` and `(n, m)` slots over its aux shell's
-/// columns and overwrites them; a shell's pair with itself writes its
-/// square block once. The `(n, m)` slot is the derivative on `n`'s centre,
-/// and the aux centre's, `-x[k][m][n][P] - x[k][n][m][P]`, is the
+/// A cell adds into its `(m, n)` and `(n, m)` slots over its aux shell's
+/// columns atomically and never zeroes them: the caller zeroes every slot
+/// it reads first. A shell's pair with itself adds into its square block
+/// once. A cell may be passed as sub-cells, sub-ranges of its bra and aux
+/// record ranges with its other fields copied, which sum to it, a launch
+/// cut toward
+/// [`FB_THREE_CENTER_DERIVATIVE_CELL_TARGET`](crate::FB_THREE_CENTER_DERIVATIVE_CELL_TARGET)
+/// (`docs/gpu_layer.md`, "Deep contractions"). The `(n, m)` slot is the
+/// derivative on `n`'s centre, and the aux centre's, `-x[k][m][n][P] - x[k][n][m][P]`, is the
 /// caller's to form. No slot outside the cells' is written.
 ///
 /// # Errors

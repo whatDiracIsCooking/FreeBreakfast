@@ -13,10 +13,12 @@
 //! aux shell); a sub-cell is a sub-range of its bra records (primitive
 //! pairs) and of its aux records (aux primitives). `ssgeri3` and
 //! `ssd2eri3` add into G and H atomically, so a split is exact, and the
-//! probe compares the split pass with the whole one. `ssperi3` and
-//! `ssxeri3` zero their cell's block and add into it in place, so a split
-//! is wrong for them as they are: their split rows time the work alone,
-//! the result discarded.
+//! probe compares the split pass with the whole one. `ssxeri3` adds into
+//! X atomically too (#2535), so its split is exact as well, but the probe
+//! writes every launch into one X it never zeroes and times it alone;
+//! `jk_derivative_device` holds its values. `ssperi3` zeroes its cell's
+//! block and adds into it in place, so a split is wrong for it as it is:
+//! its split rows time the work alone, the result discarded.
 //!
 //! Each launch is timed from its cells' upload to its end, the stream
 //! synced before and after. It is a device case that returns at once

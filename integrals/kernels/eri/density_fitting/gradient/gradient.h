@@ -89,6 +89,14 @@ fb_launch_status fb_three_center_gradient_class(wwr_stream stream,
 /// in its order (FB_THREE_CENTER_GRADIENT_CELL_FIELDS), with no atoms.
 #define FB_THREE_CENTER_DERIVATIVE_CELL_FIELDS ((int32_t)7)
 
+/// The sub-cells one ssxeri3 launch is cut toward, one thread a sub-cell:
+/// about the RTX 3080's 104,448 resident threads. A caller cuts a launch's
+/// deep cells into sub-cells of at most W = max(1, ceil(sum n_bra n_aux / T))
+/// record products, the aux record range first, then the bra range
+/// (docs/gpu_layer.md, "Deep contractions"); the kernel adds, so a cell's
+/// sub-cells sum to it. The launch shape stays here, with the kernel.
+#define FB_THREE_CENTER_DERIVATIVE_CELL_TARGET ((int32_t)100000)
+
 /// Writes class (cls->la, cls->lb, lp)'s first-derivative three-center
 /// integrals into x on stream, x(k, m, n, P) = (nabla_k m n|P), the
 /// derivative on m's centre (libcint's int3c2e_ip1, -d(mn|P)/dA_k), k the
@@ -99,11 +107,14 @@ fb_launch_status fb_three_center_gradient_class(wwr_stream stream,
 /// x is 3 x n_ao x n_ao x n_blk in real solid harmonics on all three
 /// indices, element (k, m, n, P) at ((k n_ao + m) n_ao + n) n_blk + P, n_ao
 /// the orbital basis's spherical functions and n_blk the aux block's
-/// columns, each cell's off_p relative to the block. A cell owns its
-/// (m, n) and (n, m) slots over its aux shell's columns and overwrites
-/// them, zeroed first; a shell's pair with itself writes its square block
-/// once. No slot outside the cells' is written, and no two cells of a sum
-/// may share a slot.
+/// columns, each cell's off_p relative to the block. A cell adds into its
+/// (m, n) and (n, m) slots over its aux shell's columns with atomicAdd and
+/// never zeroes them: the caller zeroes every slot it reads first. A
+/// shell's pair with itself adds into its square block once. A cell may be
+/// passed as sub-cells, sub-ranges of its bra and aux records with its
+/// other fields copied, which sum to it (FB_THREE_CENTER_DERIVATIVE_CELL_TARGET);
+/// whole cells sharing a slot would sum too. No slot outside the cells' is
+/// written.
 ///
 /// The bra records are cls's, read in place, and aux is
 /// FB_THREE_CENTER_AUX_FIELDS segments of n_aux_rec doubles, as for

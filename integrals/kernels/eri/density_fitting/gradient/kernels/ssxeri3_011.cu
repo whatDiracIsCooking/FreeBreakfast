@@ -69,21 +69,10 @@ __global__ void ssxeri3<0, 1, 1>(
         int32_t ob = off_b[cell];
         // the aux shell's first column in the block: off_p - aux0
         int32_t pc = (off_p[cell] - aux0);
-        // a cell owns its (m, n) and (n, m) slots over its aux shell's columns and no
-        // other cell writes them: plain stores, no atomic; they accumulate over the
-        // records in X itself, zeroed here first
-        for (int32_t za = 0; za < 1; za += 1) {
-            for (int32_t zb = 0; zb < 3; zb += 1) {
-                for (int32_t zq = 0; zq < 3; zq += 1) {
-                    X[(((0 * n_ao + (oa + za)) * n_ao + (ob + zb)) * n_blk + (pc + zq))] = 0.0;
-                    X[(((0 * n_ao + (ob + zb)) * n_ao + (oa + za)) * n_blk + (pc + zq))] = 0.0;
-                    X[(((1 * n_ao + (oa + za)) * n_ao + (ob + zb)) * n_blk + (pc + zq))] = 0.0;
-                    X[(((1 * n_ao + (ob + zb)) * n_ao + (oa + za)) * n_blk + (pc + zq))] = 0.0;
-                    X[(((2 * n_ao + (oa + za)) * n_ao + (ob + zb)) * n_blk + (pc + zq))] = 0.0;
-                    X[(((2 * n_ao + (ob + zb)) * n_ao + (oa + za)) * n_blk + (pc + zq))] = 0.0;
-                }
-            }
-        }
+        // AtomicAdd: a cell's (m, n) and (n, m) slots over its aux shell's columns
+        // accumulate over its records in X itself, which the caller zeroes; a cell
+        // launched as sub-cells (sub-ranges of its bra and aux records) adds each sub-
+        // cell's share into the same slots
         double R[20];
         double U[10];
         // the bra records of the cell's shell pair, serially
@@ -334,7 +323,8 @@ __global__ void ssxeri3<0, 1, 1>(
                         }
                         // per element (a, b, q): X[k, m, n] += w SUM_t (dA_k E^{ab})_t U[t] (the
                         // Cartesian rule, 2 alpha E^{a+1_k,b} - a_k E^{a-1_k,b}), X[k, n, m] likewise
-                        // on b; X = -dA (nabla), (-1)^|tau| = (-1)^1 on every live tau
+                        // on b, by AtomicAdd; X = -dA (nabla), (-1)^|tau| = (-1)^1 on every live tau,
+                        // in w
                         for (int32_t a_u = 0; a_u < 1; a_u += 1) {
                             for (int32_t a_w = 0; a_w < (a_u + 1); a_w += 1) {
                                 int32_t ax = (0 - a_u);
@@ -384,7 +374,7 @@ __global__ void ssxeri3<0, 1, 1>(
                                         double xA0 = (w * ((ea2 * hA0) - lA0));
                                         double xaA0 = xA0;
                                         double xbA0 = xaA0;
-                                        X[(((0 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + rq))] = (X[(((0 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + rq))] + xbA0);
+                                        atomicAdd(&X[(((0 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + rq))], xbA0);
                                         int32_t pA1_bx = (((ax * 3) + bx) * 4);
                                         int32_t pA1_by = ((((ay + 1) * 3) + by) * 4);
                                         int32_t pA1_bz = (((az * 3) + bz) * 4);
@@ -422,7 +412,7 @@ __global__ void ssxeri3<0, 1, 1>(
                                         double xA1 = (w * ((ea2 * hA1) - lA1));
                                         double xaA1 = xA1;
                                         double xbA1 = xaA1;
-                                        X[(((1 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + rq))] = (X[(((1 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + rq))] + xbA1);
+                                        atomicAdd(&X[(((1 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + rq))], xbA1);
                                         int32_t pA2_bx = (((ax * 3) + bx) * 4);
                                         int32_t pA2_by = (((ay * 3) + by) * 4);
                                         int32_t pA2_bz = ((((az + 1) * 3) + bz) * 4);
@@ -460,7 +450,7 @@ __global__ void ssxeri3<0, 1, 1>(
                                         double xA2 = (w * ((ea2 * hA2) - lA2));
                                         double xaA2 = xA2;
                                         double xbA2 = xaA2;
-                                        X[(((2 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + rq))] = (X[(((2 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + rq))] + xbA2);
+                                        atomicAdd(&X[(((2 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + rq))], xbA2);
                                         int32_t pB0_bx = (((ax * 3) + (bx + 1)) * 4);
                                         int32_t pB0_by = (((ay * 3) + by) * 4);
                                         int32_t pB0_bz = (((az * 3) + bz) * 4);
@@ -498,7 +488,7 @@ __global__ void ssxeri3<0, 1, 1>(
                                         double xB0 = (w * ((eb2 * hB0) - lB0));
                                         double xaB0 = xB0;
                                         double xbB0 = xaB0;
-                                        X[(((0 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + rq))] = (X[(((0 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + rq))] + xbB0);
+                                        atomicAdd(&X[(((0 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + rq))], xbB0);
                                         int32_t pB1_bx = (((ax * 3) + bx) * 4);
                                         int32_t pB1_by = (((ay * 3) + (by + 1)) * 4);
                                         int32_t pB1_bz = (((az * 3) + bz) * 4);
@@ -536,7 +526,7 @@ __global__ void ssxeri3<0, 1, 1>(
                                         double xB1 = (w * ((eb2 * hB1) - lB1));
                                         double xaB1 = xB1;
                                         double xbB1 = xaB1;
-                                        X[(((1 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + rq))] = (X[(((1 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + rq))] + xbB1);
+                                        atomicAdd(&X[(((1 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + rq))], xbB1);
                                         int32_t pB2_bx = (((ax * 3) + bx) * 4);
                                         int32_t pB2_by = (((ay * 3) + by) * 4);
                                         int32_t pB2_bz = (((az * 3) + (bz + 1)) * 4);
@@ -574,7 +564,7 @@ __global__ void ssxeri3<0, 1, 1>(
                                         double xB2 = (w * ((eb2 * hB2) - lB2));
                                         double xaB2 = xB2;
                                         double xbB2 = xaB2;
-                                        X[(((2 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + rq))] = (X[(((2 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + rq))] + xbB2);
+                                        atomicAdd(&X[(((2 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + rq))], xbB2);
                                     }
                                 }
                             }
