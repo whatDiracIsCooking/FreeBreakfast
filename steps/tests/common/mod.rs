@@ -298,6 +298,20 @@ pub fn round_trip<S: Step<MainBus>>(
     name: &str,
     files: &[&str],
 ) -> (Run, Run) {
+    round_trip_reporting::<S>(text, backing, name, files, &[])
+}
+
+/// [`round_trip`], with `reports` among `files` exempt from step 2's
+/// bytes: a file that also holds a report the loading run recomputes on
+/// the card (`hessian.json`'s CPHF record and dipole derivative), which
+/// is no read of a file. The caller compares such a file's read keys.
+pub fn round_trip_reporting<S: Step<MainBus>>(
+    text: &str,
+    backing: Backing,
+    name: &str,
+    files: &[&str],
+    reports: &[&str],
+) -> (Run, Run) {
     let step = S::NAME;
     let header = format!("[{step}]");
     let last = text.rfind("\n[").map_or(0, |i| i + 1);
@@ -340,7 +354,7 @@ pub fn round_trip<S: Step<MainBus>>(
             assert_eq!(run.loaded(at), want, "{}: Run::loaded({at})", dir.display());
         }
     }
-    for file in files {
+    for file in files.iter().filter(|f| !reports.contains(f)) {
         assert_eq!(
             std::fs::read(loaded_dir.join(file)).unwrap(),
             std::fs::read(ran_dir.join(file)).unwrap(),
