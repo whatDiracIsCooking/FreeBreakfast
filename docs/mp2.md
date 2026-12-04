@@ -265,9 +265,17 @@ What the rows say:
 - **The second card halves the MP2 of gly10 and not the run.** The
   pair phase's block pairs dealt over two cards take 0.90 s against
   1.56 s, and the transform 0.34 s against 0.62 s. gly5's pair phase is
-  three block pairs and does not move. The run to the SCF's end is
-  slower on two cards at this size, 19.2 s against 14.3 s: setup and the
-  budget take 8.7 s where one card's take 2.1 s.
+  three block pairs and does not move. In the rows above the run to
+  the SCF's end is slower on two cards, 19.2 s against 14.3 s, setup
+  and the budget taking 8.7 s where one card's took 2.1 s: that was the
+  budget's touch of the host slabs, B's whole on the host on two cards,
+  which read each page before writing it and so got no huge page, not
+  the second card (#2589). With the touch a write alone, setup and the
+  budget take 2.7 s on two cards and 0.9 s on one, and the whole
+  process 14.9 s on either (#2589's runs, one each; 21.7 s and 16.6 s
+  before); what a second card still costs is its context and the
+  collectives' communicator, about 0.8 s of setup
+  ([`memory.md`](memory.md), "What the budget measured").
 - **A wider pair block was not faster.** At the revision of the table
   above, `[mp2] mem_per_gpu` at its default, 2 GiB, cut gly10 into
   blocks of 9 occupied orbitals and took 1.56 s; at 8 GiB, blocks of
