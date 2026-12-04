@@ -98,6 +98,11 @@ emit/one_center_reference.py
                   cc-pVDZ, an even-tempered aux set through l = 10), sampled
                   per shell block, the reference fb_stamps' one_center is
                   tested against. Needs PySCF.
+emit/frozen_core_reference.py
+                  Write basis/tests/data/frozen_core.json: PySCF's
+                  chemcore_atm, the chemical-core orbital count by atomic
+                  number, the reference fb-basis' frozen-core count is
+                  tested against. Needs PySCF.
 emit/sad_reference.py
                   Write stamps/tests/data/atomic_scf.json: PySCF's
                   spherically averaged atomic RHF densities, the reference
