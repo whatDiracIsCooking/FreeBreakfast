@@ -46,9 +46,10 @@
 //! (`docs/programming_model.md`, "Capabilities are enforced by lints");
 //! the block walk forbids it.
 //!
-//! The kernel library has no C++ ancestor. `experimental/mp2` is the
-//! prototype: its gemm, block walk and two regimes are [`PairPhase::run`]'s,
-//! and its host reduction of every `(ia|jb)` is what the kernel replaces.
+//! The kernel library has no C++ ancestor. A one-GPU prototype, since
+//! deleted, came first (`docs/mp2.md`, "Measured"): its gemm, block walk
+//! and two regimes are [`PairPhase::run`]'s, and its host reduction of
+//! every `(ia|jb)` is what the kernel replaces.
 
 #![allow(non_camel_case_types, reason = "the C header's names, kept as written")]
 

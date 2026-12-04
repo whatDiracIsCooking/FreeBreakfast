@@ -168,11 +168,13 @@ Fixed by analysis, each met in one run
 analysis").
 
 - **Against PySCF's `DFMP2` over the same fit, 1e-9 Eh** on E_scf, E_os,
-  E_ss and E_corr, on four cases (`steps/tests/data/mp2.json`, written by
+  E_ss and E_corr, on five cases (`steps/tests/data/mp2.json`, written by
   `mp2_reference.py` beside it over the tree's own basis documents):
   water in cc-pVDZ with every electron and with its core frozen, the
-  ammonium cation, and carbon monoxide in cc-pVTZ, whose f shells are
-  reached, with both cores frozen. The SCF is converged to 1e-12 Eh and
+  ammonium cation, carbon monoxide in cc-pVTZ, whose f shells are
+  reached, with both cores frozen, and water in the core-valence
+  cc-pCVDZ over cc-pCVDZ-acCD-6-6 with every electron, the calculation
+  the set's tight functions are for. The SCF is converged to 1e-12 Eh and
   a commutator of 1e-10, which puts the orbital error, and so the
   first-order MP2 error, near 1e-10 Eh; the bar is ten times that. Each
   case loads its SCF from its committed run directory
@@ -195,6 +197,86 @@ analysis").
   differs at rounding, under the same worst case of the pair sum. It is
   not a bitwise check.
 
+## Measured
+
+gly5 and gly10 (`tests/data/`) in cc-pVDZ over cc-pVDZ-JKFIT with the 1s
+cores frozen (`frozen_core = true`: 21 and 41 orbitals), B unscreened
+(`[eri] schwarz_threshold = 0.0`), the SCF converged to 1e-12 Eh and a
+commutator of 1e-10; release builds, one run each, the card to itself.
+gly5 correlates 59 occupied orbitals with 299 virtuals over 1861 aux
+functions, gly10 114 with 579 over 3606. The timings are recorded, with
+the card and the build, and held to no bar.
+
+The prototype is the one-GPU study the steps were built from,
+`experimental/mp2`, deleted once these rows were taken. It ran outside
+the step layer: an `fb-steps` DF-RHF whose `[eri] mem_per_gpu` it set to
+the least, so that B stayed whole on the host; a transform that
+scattered each aux batch into a host B_ia on rayon; and a pair phase
+that brought every V down and reduced it on the host behind the next
+gemm.
+
+| Molecule | Code | Card | DF-RHF | transform | pair phase | MP2 total |
+|---|---|---|---|---|---|---|
+| gly5 | prototype | RTX 3080 | 11.5 s | 0.86 s | 2.2 s | 3.4 s |
+| gly5 | prototype | A100 | 10.2 s | 1.17 s | 0.97 s | 2.8 s |
+| gly5 | `calculation = "mp2"` | A100 | 3.2 s | 0.07 s | 0.10 s | 0.17 s |
+| gly5 | `calculation = "mp2"` | 2 × A100 | 5.2 s | 0.05 s | 0.10 s | 0.15 s |
+| gly10 | prototype | RTX 3080 | 94.6 s | 4.4 s | 41.4 s | 46.5 s |
+| gly10 | prototype | A100 | 42.8 s | 7.3 s | 4.9 s | 16.6 s |
+| gly10 | `calculation = "mp2"` | A100 | 14.3 s | 0.62 s | 1.56 s | 2.18 s |
+| gly10 | `calculation = "mp2"` | 2 × A100 | 19.2 s | 0.34 s | 0.90 s | 1.24 s |
+
+Each A100 is an A100-PCIE-40GB under CUDA 13.0, beside an EPYC 7H12 at
+12 host threads, the two-card rows `[resources] devices = [0, 1]`; the
+prototype's A100 rows are the tree at fb78ddac, the steps' at the
+revision that adds this section, `[mp2] mem_per_gpu` at its default. DF-RHF is everything up
+to the SCF's end, setup and the dry budget included; the steps' MP2
+total is `mp2_pairs` and `mp2` from `timing.json`, the prototype's also
+holds its teardown of the SCF run between the phases (4.4 s on gly10).
+On one A100 and on two the steps' E_corr is the prototype's within
+3e-12 Eh (gly5 -3.238269484278 Eh, gly10 -6.272225924354 Eh), SCFs
+converged separately, under the 1e-9 Eh of the PySCF cases by the same
+analysis.
+
+What the rows say:
+
+- **The reduction belongs on the device once the card has a full fp64
+  rate.** gly10's pair phase is 1.6e13 flops of gemm. On the RTX 3080 the
+  prototype took 41.4 s, 0.38 TFLOP/s, near that card's fp64 peak: the
+  phase was gemm-bound and the host's reduction (0.75 s) hid behind the
+  next gemm. On the A100 the same code took 4.9 s, 3.3 TFLOP/s, and the
+  gemm no longer hid the rest: every V still crossed to the host, about
+  17 GB of it, and the host reduction was 0.83 s. With the reduction a
+  kernel and nothing brought down, the steps take 1.56 s, about
+  10 TFLOP/s, three times the prototype on the same card. Until these
+  rows this was arithmetic from the flop count.
+- **The transform is no longer host-bound.** The prototype's scatter of
+  each batch into B_ia made it the larger MP2 phase on the A100 (7.3 s);
+  `EriManager::transform` reads the rows of B where the SCF left them,
+  resident on the card, and takes 0.62 s.
+- **The SCF is faster for a reason outside the MP2.** The prototype's
+  config kept B off the card, so each J/K pass streamed it; the steps'
+  run holds all 3606 rows resident.
+- **The second card halves the MP2 of gly10 and not the run.** The
+  pair phase's block pairs dealt over two cards take 0.90 s against
+  1.56 s, and the transform 0.34 s against 0.62 s. gly5's pair phase is
+  three block pairs and does not move. The run to the SCF's end is
+  slower on two cards at this size, 19.2 s against 14.3 s: setup and the
+  budget take 8.7 s where one card's take 2.1 s.
+- **A wider pair block is not faster.** `[mp2] mem_per_gpu` at its
+  default, 2 GiB, cuts gly10 into blocks of 9 occupied orbitals. At
+  30 GiB the blocks are 106 and 8, and the pair phase takes 3.08 s on
+  one card and 2.96 s on two, the one wide block pair being one GPU's.
+  On one card the MP2's declared bytes then also push 1692 of B's 3606
+  rows off the card, and the run to the SCF's end takes 22.7 s. On gly5
+  the default (blocks of 51) and 30 GiB (one block) are 0.10 s and
+  0.11 s. One run each: the default is not what limits the phase on a
+  40 GB card, and nothing here says where the best width lies.
+
+What the prototype left undone, and this page's steps with it: open
+shells (UMP2, RMP2), and an MP2 fitting set other than the SCF's, not
+carried by decision ("The energy").
+
 ## Where the code goes
 
 | Piece | Where |
@@ -203,7 +285,3 @@ analysis").
 | The orbital-block transform of B | `fb-integrals`, `integrals/gpu/src/df_eri/transform.rs`; its device cases `steps/tests/transform_device.rs` |
 | The pair phase: the pair energies' kernel, its launch, the block walk and the host's sum | `fb-mp2` (`mp2/gpu`, over `mp2/kernels/`) |
 | The two steps, the config, the files, the example | `fb-steps` (`steps/src/steps/mp2.rs`, `bus.rs`), `examples/mp2.toml`; the device cases `steps/tests/mp2_device.rs`, the host ones `steps/tests/mp2_host.rs` |
-
-`experimental/mp2` is the prototype the steps were built from: it ran
-the transform and the pair phase outside the step layer, after dropping
-the run. It stays until it is deleted by an issue of its own.

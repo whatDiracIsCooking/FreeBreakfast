@@ -84,6 +84,13 @@ fn carbon_monoxide_in_cc_pvtz_holds() {
     holds("co_ccpvtz");
 }
 
+/// Water in cc-pCVDZ / cc-pCVDZ-acCD-6-6, `mp2.json`'s all-electron case.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn water_in_cc_pcvdz_holds() {
+    holds("h2o_ccpcvdz_accd");
+}
+
 /// The skew water in cc-pVDZ, `hessian.json`'s `h2o`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
