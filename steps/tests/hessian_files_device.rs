@@ -16,7 +16,13 @@
 //! SCF, the gradient, the explicit pass and the CPHF again on the card. A
 //! loaded `hessian` runs the harmonic analysis again on the total it read,
 //! so its frequencies are held to `hessian_device.rs`'s 1e-3 cm⁻¹; nothing
-//! reads the Hessian, so its round trip is its whole test.
+//! reads the Hessian, so its round trip is its whole test. Its
+//! `hessian.json` is held key by key, not byte for byte: the keys a load
+//! reads bitwise, and the report's (`cphf`, `dipole_derivative`,
+//! `intensities`) not at all, since the loading run takes them from a
+//! `hessian_response` it runs again on the card (`docs/step_files.md`,
+//! "Files"), whose derivative J/K adds its split cells in
+//! the card's order (#2535).
 
 #![allow(
     clippy::disallowed_macros,
@@ -190,12 +196,27 @@ fn waters_loaded_df_hessian_gives_the_same_hessian() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_hessian_round_trips_through_its_files() {
-    let (ran, loaded) = common::round_trip::<HessianStep>(
+    // hessian.json's report is recomputed by the loading run: its read
+    // keys are compared below, not its bytes.
+    let (ran, loaded) = common::round_trip_reporting::<HessianStep>(
         &format!("{WATER}[hessian]\n"),
         Backing::Real,
         "hessian_files_device_hessian",
         &["hessian.json", "hessian.npy"],
+        &["hessian.json"],
     );
+    let json = |run: &Run| -> serde_json::Value {
+        let dir = run.plan.bus().shared().config.output.clone().unwrap();
+        serde_json::from_str(&std::fs::read_to_string(dir.join("hessian.json")).unwrap()).unwrap()
+    };
+    let (ran_json, loaded_json) = (json(&ran), json(&loaded));
+    for key in ["asymmetry", "sum_rule", "gradient_max_abs"] {
+        assert_eq!(
+            loaded_json[key].as_f64().map(f64::to_bits),
+            ran_json[key].as_f64().map(f64::to_bits),
+            "hessian.json's {key}, which a load reads"
+        );
+    }
     let (a, b) = (
         ran.plan.output(HessianStep),
         loaded.plan.output(HessianStep),
