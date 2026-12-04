@@ -13,7 +13,8 @@
 //!   energy is not stationary in the orbitals, so its error is first order
 //!   in theirs: a commutator of 1e-10 puts it near 1e-10 Eh, and the bar is
 //!   ten times that. The frozen counts are PySCF's `frozen`, reached here
-//!   as `frozen_core = false` (water, all electrons), `true` (water's and
+//!   as `frozen_core = false` (water, all electrons, in cc-pVDZ and in the
+//!   core-valence cc-pCVDZ over cc-pCVDZ-acCD-6-6), `true` (water's and
 //!   carbon monoxide's chemical cores, 1 and 2) and an integer (ammonium's
 //!   0).
 //! - **Between placements, 1e-11 Eh** on E_os, E_ss and E_corr, each
@@ -153,6 +154,15 @@ fn water_with_all_electrons_matches_pyscf() {
 #[ignore = "tier 4: needs a GPU"]
 fn water_with_its_core_frozen_matches_pyscf() {
     check("h2o_ccpvdz_fc", "h2o_ccpvdz", None);
+}
+
+/// Water in cc-pCVDZ over cc-pCVDZ-acCD-6-6, the core-valence set with
+/// every electron correlated: `frozen_core = false`, the oxygen 1s pairs
+/// the tight functions are there for.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn water_in_the_core_valence_set_with_all_electrons_matches_pyscf() {
+    check("h2o_ccpcvdz_ae", "h2o_ccpcvdz_accd", Some(0));
 }
 
 /// The ammonium cation in cc-pVDZ, `frozen_core = 0`.

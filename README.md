@@ -35,7 +35,7 @@ What a config can ask for today, each with a runnable example under
 What it does not do:
 
 - The gradient, the Hessian, the MP2 energy and the stability check are
-  closed-shell only; the MP2's pair phase runs on one GPU.
+  closed-shell only.
 - Basis sets are spherical only. The density-fitted energy takes orbital
   shells through g; its gradient and Hessian stop at f.
 - The CUDA backend needs an Ampere (sm_80) or newer card.

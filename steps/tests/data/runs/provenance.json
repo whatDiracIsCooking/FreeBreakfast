@@ -6,5 +6,6 @@
   "rev": "8b8fddcd",
   "profile": "release",
   "date": "2026-12-03",
-  "co_ccpvtz": "mp2.json's case, added later by the same command on its config alone: NVIDIA A100-PCIE-40GB, CUDA, release, 2026-12-04, at the revision that adds calculation = \"mp2\""
+  "co_ccpvtz": "mp2.json's case, added later by the same command on its config alone: NVIDIA A100-PCIE-40GB, CUDA, release, 2026-12-04, at the revision that adds calculation = \"mp2\"",
+  "h2o_ccpcvdz_accd": "mp2.json's all-electron core-valence case, added later by the same command on its config alone: NVIDIA A100-PCIE-40GB, CUDA, release, 2026-12-04, at 81ddacdf"
 }

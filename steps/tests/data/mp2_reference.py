@@ -4,11 +4,12 @@ Each case is a DF-RHF (`scf.RHF(mol).density_fit(auxbasis=...)`, converged
 to 1e-12 Eh) followed by `mp.dfmp2.DFMP2` over the SCF's own fit, as
 `calculation = "mp2"` is, with `frozen` the lowest occupied orbitals left
 out (water's 1 and CO's 2 are the chemical cores, `[mp2] frozen_core =
-true`'s). The orbital and fitting sets are this tree's BSE JSON
-(`data/basis`, `data/aux_basis`), read by `tools/emit/scf_reference.py`'s
-`pyscf_basis`, so both codes see the same contractions. Geometries are
-bohr. Usage (from the checkout root; PySCF is in the `tools` dependency
-group):
+true`'s; `h2o_ccpcvdz_ae` is the all-electron core-valence case, cc-pCVDZ
+over cc-pCVDZ-acCD-6-6, `frozen_core = false`). The orbital and fitting
+sets are this tree's BSE JSON (`data/basis`, `data/aux_basis`), read by
+`tools/emit/scf_reference.py`'s `pyscf_basis`, so both codes see the same
+contractions. Geometries are bohr. Usage (from the checkout root; PySCF is
+in the `tools` dependency group):
 
     OMP_NUM_THREADS=12 uv run --frozen --group tools python \\
         steps/tests/data/mp2_reference.py
@@ -35,6 +36,11 @@ OUT = pathlib.Path(__file__).resolve().parent / "mp2.json"
 BASES = {
     "cc-pvdz": ("cc-pVDZ.json", "cc-pvdz-jkfit", "../aux_basis/cc-pVDZ-JKFIT.json"),
     "cc-pvtz": ("cc-pVTZ.json", "cc-pvtz-jkfit", "../aux_basis/cc-pVTZ-JKFIT.json"),
+    "cc-pcvdz": (
+        "cc-pCVDZ.json",
+        "cc-pcvdz-accd-6-6",
+        "../aux_basis/cc-pCVDZ-acCD-6-6.json",
+    ),
 }
 
 CASES = [
@@ -65,6 +71,13 @@ CASES = [
         "basis": "cc-pvtz",
         "charge": 0,
         "frozen": 2,
+    },
+    {
+        "name": "h2o_ccpcvdz_ae",
+        "atoms": WATER,
+        "basis": "cc-pcvdz",
+        "charge": 0,
+        "frozen": 0,
     },
 ]
 
