@@ -154,6 +154,10 @@ def test_cargo_lint_and_link_free_take_no_files() -> None:
         (["tools/emit/coulomb_kernels.py"], False),
         # fb-device-check runs the bindings generator.
         (["devtools/rust-bindings.py"], True),
+        # The patched contracts crate every member builds is build input;
+        # the rest of vendor/ is pre-commit's exclude, and fires nothing.
+        (["vendor/contracts/src/implementation/codegen.rs"], True),
+        (["vendor/other/src/lib.rs"], False),
         (["src/rust.cpp", "devtools/rust.py"], False),
         (["experimental/s_overlap/src/lib.rs"], False),
         ([], False),
@@ -162,6 +166,14 @@ def test_cargo_lint_and_link_free_take_no_files() -> None:
 )
 def test_tier4_fires(files: list[str] | None, expected: bool) -> None:
     assert gates.tier4_fires(files) == expected
+
+
+def test_a_change_to_the_patched_contracts_affects_every_crate() -> None:
+    """vendor/contracts/ is in no member, and every member builds it: the
+    gate names it and runs every crate's tier 4."""
+    files = ["vendor/contracts/src/implementation/codegen.rs"]
+    assert gates.cargo_why(files) == files[0]
+    assert gates.affected_crates(files, _META) & _LINKING == _LINKING
 
 
 def test_the_gate_names_what_fired_the_cargo_half() -> None:
