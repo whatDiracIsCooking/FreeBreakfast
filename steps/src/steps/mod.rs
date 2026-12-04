@@ -57,8 +57,7 @@ use fb_core_gpu::budget::{
     Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, LockId, ManagerId, PinnedScratch, Span,
 };
 use fb_core_gpu::device::{ForkStream, upload_each, wwr_blas_operation, wwr_blas_side_mode};
-use fb_core_gpu::flow::{Bus, Plan, Step, StepStreams};
-use serde_json::Value;
+use fb_core_gpu::flow::{Bus, Plan, ScopeTime, Step, StepStreams, StepTime};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 
@@ -94,8 +93,9 @@ pub(crate) fn aux_basis<S: Step<MainBus>>(shared: &Shared) -> Result<&BasisSet> 
 }
 
 /// What a step says about itself after execute mode, beside its `Output`:
-/// each a function of the `Output` and [`Shared`], reached through the
-/// step's row of [`REPORTS`]. The default says nothing. A step's files are
+/// each a function of the `Output` and [`Shared`], and of its scope rows
+/// ([`StepTime::scopes`](fb_core_gpu::flow::StepTime::scopes)), reached
+/// through the step's row of [`REPORTS`]. The default says nothing. A step's files are
 /// its own `run`'s, at its end ([`Files`]).
 pub(crate) trait Report: Step<MainBus> {
     /// The step, for [`Plan::output`].
@@ -106,17 +106,18 @@ pub(crate) trait Report: Step<MainBus> {
         Vec::new()
     }
 
-    /// Its entries in `timing.json`'s object.
-    fn timing(_out: &Self::Output, _shared: &Shared, _timing: &mut Value) {}
+    /// Its lines from its scope rows, printed after [`Self::lines`].
+    fn timed(_out: &Self::Output, _shared: &Shared, _scopes: &[ScopeTime]) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// A row of [`REPORTS`]: a step's name and its [`Report`] over the plan.
 pub(crate) struct Reporter {
     name: &'static str,
-    /// [`Report::lines`].
-    pub(crate) lines: fn(&Plan<MainBus>) -> Vec<String>,
-    /// [`Report::timing`].
-    pub(crate) timing: fn(&Plan<MainBus>, &mut Value),
+    /// [`Report::lines`], then [`Report::timed`] of the step's rows
+    /// among the run's times.
+    pub(crate) lines: fn(&Plan<MainBus>, &[StepTime]) -> Vec<String>,
 }
 
 impl Reporter {
@@ -125,19 +126,18 @@ impl Reporter {
         Reporter {
             name: S::NAME,
             lines: lines_of::<S>,
-            timing: timing_of::<S>,
         }
     }
 }
 
-/// [`Report::lines`] of `S`'s `Output` in `plan`.
-fn lines_of<S: Report>(plan: &Plan<MainBus>) -> Vec<String> {
-    S::lines(&plan.output(S::STEP), plan.bus().shared())
-}
-
-/// [`Report::timing`] of `S`'s `Output` in `plan`.
-fn timing_of<S: Report>(plan: &Plan<MainBus>, timing: &mut Value) {
-    S::timing(&plan.output(S::STEP), plan.bus().shared(), timing);
+/// [`Report::lines`] of `S`'s `Output` in `plan`, then [`Report::timed`]
+/// of its rows in `times`, none when `times` has no row of `S`.
+fn lines_of<S: Report>(plan: &Plan<MainBus>, times: &[StepTime]) -> Vec<String> {
+    let (out, shared) = (plan.output(S::STEP), plan.bus().shared());
+    let scopes = (times.iter().find(|t| t.name == S::NAME)).map_or(&[][..], |t| &t.scopes[..]);
+    let mut lines = S::lines(&out, shared);
+    lines.extend(S::timed(&out, shared, scopes));
+    lines
 }
 
 /// The steps that say something: a step's row here is all

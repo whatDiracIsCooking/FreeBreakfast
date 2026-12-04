@@ -276,7 +276,7 @@ impl Probe {
                 into: part_mut(b, 0, n2),
             })
             .collect();
-        eri.build_jk(&s.dims, &s.basis, held, (&d, false), &mut sums, None)
+        eri.build_jk(&s.dims, &s.basis, held, (&d, false), &mut sums)
     }
 }
 
@@ -638,7 +638,7 @@ impl OpenProbe {
                     into: part_mut(gb, 0, n2),
                 },
             ];
-            eri.build_jk(&s.dims, &s.basis, held, (&d, false), &mut sums, None)?;
+            eri.build_jk(&s.dims, &s.basis, held, (&d, false), &mut sums)?;
         }
         Ok(())
     }

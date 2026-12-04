@@ -504,7 +504,8 @@ stays in its module's crate.
   ran that work on every GPU from each one's own S, H, X and guess and
   all-reduced the sums onto every GPU, was removed (#2092): #2003
   measured it no faster. Per-turn stage times, two RTX A6000s,
-  `stage_sync`, the J/K sums reduced as one matrix:
+  `[scf] stage_sync` (now `sync_stages`), the J/K sums reduced as one
+  matrix:
 
   | ms a turn | broadcast | reduce / all-reduce | fock | diis | eigensolve | publish | jk |
   |---|---|---|---|---|---|---|---|
@@ -849,8 +850,9 @@ what a 128 MiB staging buffer holds.
 - **Where it does not hide: a contraction faster than the copies.** On two
   A100s, K from C by syrk, the streamed pass is twice its contraction:
   each GPU's thread spends most of the pass in the host copy. Resident
-  rows of B take both copies out (`[scf] stage_sync`, release, the `jk`
-  stage a turn, the mean of the run's turns with the pass that fills the
+  rows of B take both copies out (`[scf] stage_sync`, now `sync_stages`,
+  release, the `jk` stage a turn, now `contract` and the host's turn
+  bookkeeping before it, the mean of the run's turns with the pass that fills the
   resident rows among them; gly30 from six turns' log times):
 
   | Molecule, GPUs | B per GPU | `mem_per_gpu` | Resident rows | `jk` a turn | `scf` |
@@ -894,16 +896,19 @@ what a 128 MiB staging buffer holds.
   buffer 881 MiB, at 2 GiB and at any limit above.
 
 **The step-end sync on the SCF iteration.** The loop is one step, so the
-wrapper syncs once after it. `[scf] stage_sync`, a measurement off by
-default, ends each stage of the turn in a sync of the streams it ran on and
-reports the loop's wall time by stage (`fb_scf::StageTimes`: the binary's
-`scf: the turn by stage` line, and `scf_stages` in `timing.json`): the J/K
-pass's broadcast of the densities, its contractions and its reduce, each to
-the slowest GPU's end; then F with its energy and residual, the DIIS step,
-the Roothaan step, the next density and the turn's read, on gpu0. The stages are consecutive laps of one clock, so
-they sum to the loop's wall time exactly. They do not see inside the pass,
+wrapper syncs once after it. `sync_stages`, a run-wide measurement off by
+default, ends each stage of the turn in a sync of the streams it ran on,
+so the stage scopes under the loop's `loop` scope are the device's time
+(`docs/diagnostics.md`, "Scopes"; the binary's `scf: the loop by stage`
+line, and the rows in `timing.json`): the J/K pass's broadcast of the
+densities, its contractions and its reduce, each to the slowest GPU's
+end; then F with its energy and residual, the DIIS step, the Roothaan
+step, the next density on gpu0, and the turn's read. The stages are
+consecutive scopes, so they sum to the loop's time less the host code
+between them. They do not see inside the pass,
 whose host copy, upload, gather and contraction overlap by design. The
-table below was measured when the key added three of these syncs, after the
+table below was measured when the key's predecessor, `[scf] stage_sync`,
+added three of these syncs, after the
 J/K build, after F with its energy and residual, and after the DIIS step:
 time per iteration, each run listed.
 

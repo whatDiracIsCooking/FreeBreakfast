@@ -3,14 +3,14 @@
 //! place of them ([`Loop::load`]).
 
 use std::cell::Cell;
-use std::time::Instant;
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{GpuResources, Pending, part, part_mut, sync_meter};
+use fb_core_gpu::device::{GpuResources, Pending, part, part_mut};
 use fb_core_gpu::flow::Held;
+use fb_core_gpu::scope;
 use fb_diis::{Diis, DiisRing, EnergyRing};
-use fb_integrals::df_eri::{Density, JkSum, PassTimes};
+use fb_integrals::df_eri::{Density, JkSum};
 
 use crate::diis::drop_the_guess;
 use crate::follow::{FollowSpans, MAX_FOLLOWS};
@@ -18,7 +18,6 @@ use crate::gdm::{
     Decision, GdmHost, GdmTenants, MAX_BACKTRACKS, MAX_ROTATION, Minimiser, rise_bar, shortened,
 };
 use crate::layout::{HostEnds, ScfLayout};
-use crate::meter::{LoopMeter, StageTimes};
 use crate::open::{Open, Pass, spin_densities};
 use crate::roothaan::closed_density;
 use crate::trah::{INITIAL_RADIUS, Newton, SHRINK, Scaled, TrahSpans, updated};
@@ -98,8 +97,6 @@ pub struct Outcome {
     /// cap or its stagnation, logged at `warn`): the follow was skipped and
     /// the converged solution published, its stability unchecked.
     pub follow_unconverged: bool,
-    /// The last run's loop, timed.
-    pub meter: LoopMeter,
 }
 
 /// The loop on gpu0, carved from the step's scratch at its [`ScfLayout`]
@@ -202,8 +199,8 @@ impl<'a> Loop<'a> {
     }
 
     /// The loop, from `start`, until it converges: each turn's J/K pass by
-    /// `jk` (the caller's manager: the densities and whether fp32, the
-    /// sums it fills, and with `[scf] stage_sync` the pass's stage times),
+    /// `jk` (the caller's manager: the densities and whether fp32, and the
+    /// sums it fills),
     /// the rest of the turn on gpu0, and the turn's read on the host
     /// through `scratch`'s pinned tenants, its energy logged with `e_nuc`
     /// added; with `[scf] algorithm` other than `"diis"`, GDM's or TRAH's
@@ -232,12 +229,7 @@ impl<'a> Loop<'a> {
         hosts: [&mut [f64]; 3],
     ) -> Result<Option<PinnedScratch<'p, f64>>>
     where
-        F: FnMut(
-            &mut Held<'_>,
-            (&[Density<'_>], bool),
-            &mut [JkSum<'_, '_>],
-            Option<&mut PassTimes>,
-        ) -> Status,
+        F: FnMut(&mut Held<'_>, (&[Density<'_>], bool), &mut [JkSum<'_, '_>]) -> Status,
     {
         let Loop {
             tenants: mut lp,
@@ -310,10 +302,9 @@ impl<'a> Loop<'a> {
         let mut diis = Diis::new(cap);
         let mut last_energy = 0.0;
         let mut iteration = 0;
-        let (start, (syncs, blocked)) = (Instant::now(), sync_meter());
-        // `[scf] stage_sync`: the stages' sums, and where the last ended.
-        let mut stages = options.stage_sync.then(StageTimes::default);
-        let mut stage_clock = start;
+        // The loop, its turns' stages its children ("The turn, timed by
+        // stage", in the crate doc).
+        let _loop = scope!("loop");
         (out.gdm_iterations, out.macro_iterations) = (0, 0);
         out.largest_rise = 0.0;
         (out.follows, out.followed) = (0, [(0.0, 0.0); MAX_FOLLOWS]);
@@ -352,10 +343,7 @@ impl<'a> Loop<'a> {
                         let diis_turn = diis.advance();
                         // J and K of the carried D, from its factor: the
                         // manager's, into this step's scratch on gpu0.
-                        let mut pass_times = PassTimes::default();
-                        let times = stages.is_some().then_some(&mut pass_times);
-                        jk_pass(&mut jk, held, &mut lp, dims, (pass, cols, fp32), times)?;
-                        let after_pass = stages.is_some().then(Instant::now);
+                        jk_pass(&mut jk, held, &mut lp, dims, (pass, cols, fp32))?;
                         // The rest of the turn, on gpu0.
                         let turn = Turn {
                             n,
@@ -363,18 +351,15 @@ impl<'a> Loop<'a> {
                             n_beta,
                             pass,
                             diis: diis_turn,
-                            since: after_pass,
                         };
-                        let turn_times = lp.turn(held.gpu(GPU0), &turn)?;
+                        lp.turn(held.gpu(GPU0), &turn)?;
                         (cols, pass) = (n_alpha, after_roothaan);
 
+                        // The turn's read and the host's decisions on it,
+                        // to the iteration's end.
+                        let _read = scope!("read");
                         let h = (h_scalars, h_singular, h_info);
                         (h_scalars, h_singular, h_info) = read_turn(held, &lp, h, iteration)?;
-                        if let (Some(s), Some(after_pass), Some(end)) =
-                            (stages.as_mut(), after_pass, turn_times.end)
-                        {
-                            s.add_turn(&pass_times, after_pass, end, &turn_times, &mut stage_clock);
-                        }
                         let energy = h_scalars[0] + e_nuc;
                         let norm = h_scalars[1].sqrt();
                         let change = energy - last_energy;
@@ -497,7 +482,7 @@ impl<'a> Loop<'a> {
                         let gpu = held.gpu(GPU0);
                         closed_density(gpu, n, n_beta, &*lp.c, &mut *lp.d)?;
                         let trial = (after_roothaan, n_alpha, false);
-                        jk_pass(&mut jk, held, &mut lp, dims, trial, None)?;
+                        jk_pass(&mut jk, held, &mut lp, dims, trial)?;
                         let gpu = held.gpu(GPU0);
                         lp.fock(gpu, n, after_roothaan)?;
                         g.canonical(gpu, (n, n_beta), (&lp.f, &*lp.c), &mut lp.t1, &mut lp.work)?;
@@ -623,7 +608,6 @@ impl<'a> Loop<'a> {
                         &mut lp,
                         dims,
                         (after_roothaan, n_alpha, false),
-                        None,
                     )?;
                     let gpu = held.gpu(GPU0);
                     lp.fock(gpu, n, after_roothaan)?;
@@ -748,7 +732,7 @@ impl<'a> Loop<'a> {
                         )?;
                         closed_density(gpu, n, n_beta, &*lp.c, &mut *lp.d)?;
                         let trial = (after_roothaan, n_alpha, false);
-                        jk_pass(&mut jk, held, &mut lp, dims, trial, None)?;
+                        jk_pass(&mut jk, held, &mut lp, dims, trial)?;
                         let gpu = held.gpu(GPU0);
                         lp.fock(gpu, n, after_roothaan)?;
                         let on = gpu.stream();
@@ -853,11 +837,11 @@ impl<'a> Loop<'a> {
                     );
                 }
             }
+            let _publish = scope!("publish");
             let published = ([h_c, h_epsilon, h_d], h_open_info, h_fock);
             let fock = publish(held, &mut lp, &turn, scratch, published, h_info, hosts)?;
             out.converged = true;
             out.jk_passes = passes.get();
-            out.meter = LoopMeter::since(start, (syncs, blocked), stages, stage_clock);
             return Ok(fock);
         }
     }
@@ -1029,8 +1013,7 @@ fn first_spin_densities(
 /// shell's `Fa - H` into J's tenant and `Fb - H` into K's, but after
 /// [`Pass::Spinless`], whose two are one, in J's alone ([`Pass`] has
 /// each), at `(n, n_alpha, n_beta)`. An fp32 pass with `fp32` ("Mixed
-/// precision"). Timed into `times` with `[scf] stage_sync`. The pass is
-/// `jk`'s, the caller's manager.
+/// precision"). The pass is `jk`'s, the caller's manager.
 ///
 /// # Errors
 /// The manager's failure.
@@ -1040,15 +1023,9 @@ fn jk_pass<F>(
     lp: &mut Tenants<'_>,
     (n, n_alpha, n_beta): (usize, usize, usize),
     (pass, cols, fp32): (Pass, usize, bool),
-    times: Option<&mut PassTimes>,
 ) -> Status
 where
-    F: FnMut(
-        &mut Held<'_>,
-        (&[Density<'_>], bool),
-        &mut [JkSum<'_, '_>],
-        Option<&mut PassTimes>,
-    ) -> Status,
+    F: FnMut(&mut Held<'_>, (&[Density<'_>], bool), &mut [JkSum<'_, '_>]) -> Status,
 {
     let n2 = n * n;
     let open = n_alpha > n_beta;
@@ -1076,7 +1053,7 @@ where
         .map(|(&(j, k), into)| JkSum { j, k, into })
         .collect();
     let d = &d[..densities];
-    jk(held, (d, fp32), &mut sums, times)
+    jk(held, (d, fp32), &mut sums)
 }
 
 /// The turn's read, after its last enqueue: gpu0's E and `‖e‖²`, the
@@ -1220,25 +1197,13 @@ const MAX_FOLLOW_ROTATION: f64 = std::f64::consts::FRAC_PI_2;
 fn counted<'c, F>(
     mut jk: F,
     passes: &'c Cell<usize>,
-) -> impl FnMut(
-    &mut Held<'_>,
-    (&[Density<'_>], bool),
-    &mut [JkSum<'_, '_>],
-    Option<&mut PassTimes>,
-) -> Status
-+ 'c
+) -> impl FnMut(&mut Held<'_>, (&[Density<'_>], bool), &mut [JkSum<'_, '_>]) -> Status + 'c
 where
-    F: FnMut(
-            &mut Held<'_>,
-            (&[Density<'_>], bool),
-            &mut [JkSum<'_, '_>],
-            Option<&mut PassTimes>,
-        ) -> Status
-        + 'c,
+    F: FnMut(&mut Held<'_>, (&[Density<'_>], bool), &mut [JkSum<'_, '_>]) -> Status + 'c,
 {
-    move |held, d, sums, times| {
+    move |held, d, sums| {
         passes.set(passes.get() + 1);
-        jk(held, d, sums, times)
+        jk(held, d, sums)
     }
 }
 

@@ -8,8 +8,8 @@
 //! is bitwise: C, ε, the open shell's Fock matrix and every scalar of
 //! `scf.json` are the bytes the first run wrote, read back with no
 //! arithmetic between them (serde_json writes each double in its shortest
-//! round-trip form and reads it back exactly). The loop's meter alone is
-//! zero. D, which a load rebuilds from C on gpu0 by the loop's routine, is
+//! round-trip form and reads it back exactly). The load runs no loop, so
+//! its step has no `loop` scope. D, which a load rebuilds from C on gpu0 by the loop's routine, is
 //! held to `rohf_device.rs`'s density bar, `1e-12 max|D|`: the closed
 //! shell's is the same product of the same C, and the open shell's is
 //! formed from the published C, whose open columns the canonicalization
@@ -46,7 +46,7 @@ fn bitwise(a: &[f64], b: &[f64]) -> bool {
 }
 
 /// The loaded SCF's `Output` against the one that ran: every field read
-/// from a file bitwise, the meter zero, and D at its bar. `name` labels
+/// from a file bitwise, no loop run, and D at its bar. `name` labels
 /// the report.
 fn loaded_equals_ran(name: &str, ran: &Run, loaded: &Run) {
     let (a, b) = (ran.plan.output(ScfStep), loaded.plan.output(ScfStep));
@@ -62,10 +62,9 @@ fn loaded_equals_ran(name: &str, ran: &Run, loaded: &Run) {
     assert_eq!(a.guess_rank(), b.guess_rank(), "{name}: guess_rank");
     assert!(bitwise(a.c(), b.c()), "{name}: C");
     assert!(bitwise(a.epsilon(), b.epsilon()), "{name}: ε");
-    let meter = b.meter();
     assert!(
-        meter.wall.is_zero() && meter.syncs == 0 && meter.blocked.is_zero(),
-        "{name}: the loaded meter is zero"
+        common::scope(loaded, "scf", "loop").is_none(),
+        "{name}: the load ran no loop"
     );
     let error = max_abs_difference(b.d(), a.d()) / max_abs(a.d());
     println!("{name}: max |D_loaded - D| / max |D| = {error:.2e} (bar {DENSITY_BAR:e})");

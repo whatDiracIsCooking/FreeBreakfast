@@ -1,7 +1,9 @@
 //! Scopes and their collector (`docs/diagnostics.md`, "Scopes"): a guard
 //! [`scope!`](crate::scope) opens, which reads the clock when made and
 //! records into the current step's tree when dropped, and pushes a
-//! profiler range ([`Range`]) for its life.
+//! profiler range ([`Range`]) for its life. A scope ended as a stage
+//! ([`Scope::end`]) syncs the streams it is given first, under the run's
+//! [`Bus::sync_stages`](crate::flow::Bus::sync_stages) alone.
 //!
 //! The step wrapper sets a thread-local step context around `run`
 //! ([`collect`]); [`fan_out`](crate::flow::fan_out) installs the caller's
@@ -17,8 +19,10 @@ use std::time::{Duration, Instant};
 
 use log::Level;
 
+use fb_core::error_handling::Status;
+
 use crate::budget::locked;
-use crate::device::Range;
+use crate::device::{Range, Stream, sync_meter};
 
 /// Open a scope: a guard that times from here to its drop into the current
 /// step's tree, and pushes a profiler range for that span when the crate's
@@ -92,21 +96,31 @@ pub struct ScopeTime {
     /// How many times it closed.
     pub count: u64,
     /// Its time over all of them, host wall time: for GPU work, the
-    /// enqueueing and the host waits the step makes.
+    /// enqueueing and the host waits the step makes, and for a stage
+    /// under [`Bus::sync_stages`](crate::flow::Bus::sync_stages) the
+    /// device's time to its end ([`Scope::end`]).
     pub total: Duration,
+    /// The host waits over its life, summed over its closes: the
+    /// difference of [`sync_meter`]'s count, which is the process's, so a
+    /// concurrent step's waits count too.
+    pub syncs: u64,
+    /// The time blocked in them, [`sync_meter`]'s, summed alike.
+    pub blocked: Duration,
 }
 
 /// A step's rows, shared by the threads of its fan-outs.
 type Tree = Arc<Mutex<Vec<ScopeTime>>>;
 
 /// A thread's step context: the step, its tree, the open scope a new one
-/// nests under, and the GPU index of a fan-out's thread.
+/// nests under, the GPU index of a fan-out's thread, and whether a stage
+/// syncs at its end ([`Bus::sync_stages`](crate::flow::Bus::sync_stages)).
 #[derive(Clone)]
 pub(crate) struct Context {
     step: &'static str,
     tree: Tree,
     current: Option<usize>,
     gpu: Option<usize>,
+    sync: bool,
 }
 
 thread_local! {
@@ -135,15 +149,21 @@ fn with_context<T>(context: Option<Context>, f: impl FnOnce() -> T) -> T {
 }
 
 /// Run a step's `run`, `f`, with a step context for `step` on this thread,
-/// and its rows when it returns, a parent before its children; and print
-/// them, a line per row at its level, indented under its parent.
-pub(crate) fn collect<T>(step: &'static str, f: impl FnOnce() -> T) -> (T, Vec<ScopeTime>) {
+/// its stages synced at their ends with `sync`, and its rows when it
+/// returns, a parent before its children; and print them, a line per row
+/// at its level, indented under its parent.
+pub(crate) fn collect<T>(
+    step: &'static str,
+    sync: bool,
+    f: impl FnOnce() -> T,
+) -> (T, Vec<ScopeTime>) {
     let tree: Tree = Arc::new(Mutex::new(Vec::with_capacity(ROWS)));
     let context = Context {
         step,
         tree: Arc::clone(&tree),
         current: None,
         gpu: None,
+        sync,
     };
     let out = with_context(Some(context), f);
     let rows = std::mem::take(&mut *locked(&tree));
@@ -158,11 +178,13 @@ fn print(step: &str, rows: &[ScopeTime], parent: Option<usize>, depth: usize) {
         let gpu = row.gpu.map(|g| format!(" (gpu{g})")).unwrap_or_default();
         log::log!(
             row.level,
-            "step '{step}': {:indent$}{}{gpu}: {} ×, {:.3?}",
+            "step '{step}': {:indent$}{}{gpu}: {} ×, {:.3?}; {} syncs, {:.3?} blocked",
             "",
             row.name,
             row.count,
             row.total,
+            row.syncs,
+            row.blocked,
             indent = 2 * depth
         );
         print(step, rows, Some(i), depth + 1);
@@ -185,12 +207,13 @@ pub(crate) fn on_gpu<T>(context: Option<&Context>, gpu: usize, f: impl FnOnce() 
     with_context(tagged, f)
 }
 
-/// Where a scope records when it drops.
+/// Where a scope records when it drops, and whether a stage end syncs.
 struct Record {
     step: &'static str,
     tree: Tree,
     row: usize,
     previous: Option<usize>,
+    sync: bool,
 }
 
 /// A scope, open from [`scope!`](crate::scope) to its drop. It records
@@ -201,6 +224,8 @@ pub struct Scope {
     name: &'static str,
     record: Option<Record>,
     start: Instant,
+    /// [`sync_meter`] when it opened.
+    waits: (u64, Duration),
     _range: Range,
     /// `!Send` without `tx` too, where the range is zero-sized.
     thread: PhantomData<*const ()>,
@@ -228,6 +253,8 @@ impl Scope {
                         gpu,
                         count: 0,
                         total: Duration::ZERO,
+                        syncs: 0,
+                        blocked: Duration::ZERO,
                     });
                     rows.len() - 1
                 });
@@ -238,15 +265,48 @@ impl Scope {
                 tree: Arc::clone(&context.tree),
                 row,
                 previous: parent,
+                sync: context.sync,
             })
         });
         Scope {
             name,
             record,
+            waits: sync_meter(),
             start: Instant::now(),
             _range: range,
             thread: PhantomData,
         }
+    }
+
+    /// Close the scope as a stage of its step: under the run's
+    /// [`Bus::sync_stages`](crate::flow::Bus::sync_stages), each of
+    /// `streams` synced first, so its row's time runs to the device's end
+    /// of the work enqueued on them, not to its enqueueing; otherwise, and
+    /// on a thread with no step context, closed as its drop closes it,
+    /// with no sync. A stage closed by a drop instead (an early return)
+    /// records its host time and syncs nothing.
+    ///
+    /// ```
+    /// use fb_core_gpu::scope;
+    ///
+    /// // A test's thread has no step context: nothing to sync.
+    /// let stage = scope!("fock");
+    /// stage.end([]).unwrap();
+    /// ```
+    ///
+    /// # Errors
+    /// A sync's: a fault of the enqueued work, surfaced here.
+    pub fn end<'s>(self, streams: impl IntoIterator<Item = &'s Stream>) -> Status {
+        if self.record.as_ref().is_some_and(|r| r.sync) {
+            for stream in streams {
+                #[allow(
+                    clippy::disallowed_methods,
+                    reason = "sync_stages, a measurement off by default, syncs the streams a stage ran on where it ends, so its time is the device's (docs/diagnostics.md, \"Scopes\")"
+                )]
+                stream.sync()?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -256,9 +316,12 @@ impl Drop for Scope {
         let Some(record) = self.record.take() else {
             return;
         };
+        let (syncs, blocked) = sync_meter();
         if let Some(row) = locked(&record.tree).get_mut(record.row) {
             row.count += 1;
             row.total += elapsed;
+            row.syncs += syncs.saturating_sub(self.waits.0);
+            row.blocked += blocked.saturating_sub(self.waits.1);
         }
         CONTEXT.with(|c| {
             if let Some(context) = c.borrow_mut().as_mut() {

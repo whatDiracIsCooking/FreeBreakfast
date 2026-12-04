@@ -19,8 +19,8 @@
 //! arithmetic between them (serde_json writes each double in its shortest
 //! round-trip form and reads it back exactly). D, which each load rebuilds
 //! from C on gpu0, is held to `rohf_device.rs`'s density bar, `1e-12
-//! max|D|`, as `scf_files_device.rs` holds one load's. The loaded meter is
-//! zero. Three SCFs of water, about 5 s in a debug build; it is its
+//! max|D|`, as `scf_files_device.rs` holds one load's. The load runs no
+//! loop. Three SCFs of water, about 5 s in a debug build; it is its
 //! family's representative, the one case of the chain, so it is no slow
 //! case (`docs/testing.md`, "Slow cases").
 
@@ -156,10 +156,9 @@ fn a_loaded_scf_writes_its_files_and_a_third_run_loads_them() {
     assert_eq!(a.guess_rank(), b.guess_rank(), "guess_rank");
     assert!(bitwise(a.c(), b.c()), "C");
     assert!(bitwise(a.epsilon(), b.epsilon()), "ε");
-    let meter = b.meter();
     assert!(
-        meter.wall.is_zero() && meter.syncs == 0 && meter.blocked.is_zero(),
-        "the loaded meter is zero"
+        common::scope(&third, "scf", "loop").is_none(),
+        "the load ran no loop"
     );
     let dims = &third.plan.bus().shared().dims;
     assert_eq!((dims.n_alpha, dims.n_beta), (5, 5), "water's closed shell");

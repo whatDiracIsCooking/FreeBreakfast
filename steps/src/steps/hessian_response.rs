@@ -681,9 +681,7 @@ impl Step<MainBus> for HessianResponseStep {
             )?;
             hessian.two_electron(
                 held,
-                &mut |held, d, sums, times| {
-                    manager.build_jk(&dims.eri, basis, held, d, sums, times)
-                },
+                &mut |held, d, sums| manager.build_jk(&dims.eri, basis, held, d, sums),
                 (&left, len),
                 &mut sums,
             )?;
@@ -786,9 +784,7 @@ impl Step<MainBus> for HessianResponseStep {
                     |held, columns, input, output| {
                         hessian.apply(
                             held,
-                            &mut |held, d, sums, times| {
-                                manager.build_jk(&dims.eri, basis, held, d, sums, times)
-                            },
+                            &mut |held, d, sums| manager.build_jk(&dims.eri, basis, held, d, sums),
                             (&mut left, &mut half, &mut sums),
                             (input, columns.len()),
                             output,

@@ -51,7 +51,7 @@ use fb_core_gpu::flow::{
 };
 
 use super::{ConventionalManager, Slab, pidx};
-use crate::df_eri::{Density, EriDims, GPU0, JkSum, PassTimes};
+use crate::df_eri::{Density, EriDims, GPU0, JkSum};
 
 /// The bar, relative to the slab's largest element.
 const BAR: f64 = 1e-10;
@@ -292,20 +292,18 @@ impl Step<Run> for Jk {
                 both,
             ),
         ];
-        let mut times = PassTimes::default();
         // Each call in fp64, and with the copies in fp32 as well.
         let precisions: &[bool] = if s.fp32 { &[false, true] } else { &[false] };
-        let calls = (calls.iter().enumerate())
-            .flat_map(|(k, call)| precisions.iter().map(move |&fp32| (k, fp32, call)));
-        for (k, fp32, (what, d, weights)) in calls {
+        let calls = calls
+            .iter()
+            .flat_map(|call| precisions.iter().map(move |&fp32| (fp32, call)));
+        for (fp32, (what, d, weights)) in calls {
             let [a, b] = into;
             let mut sums: Vec<JkSum<'_, '_>> = (weights.iter())
                 .zip([part_mut(a, 0, n2), part_mut(b, 0, n2)])
                 .map(|(&(j, k), into)| JkSum { j, k, into })
                 .collect();
-            // The closed shell's call timed, as `[scf] stage_sync` asks.
-            let timed = (k == 3 && !fp32).then_some(&mut times);
-            let result = eri.build_jk(&s.dims, &s.basis, held, (&d[..], fp32), &mut sums, timed);
+            let result = eri.build_jk(&s.dims, &s.basis, held, (&d[..], fp32), &mut sums);
             let count = sums.len();
             drop(sums);
             let read = match result {
@@ -328,10 +326,6 @@ impl Step<Run> for Jk {
                 found.push((*what, read));
             }
         }
-        assert!(
-            times.contract > std::time::Duration::ZERO,
-            "the timed call is timed"
-        );
         Ok(())
     }
 }

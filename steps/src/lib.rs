@@ -114,7 +114,7 @@ pub use fb_integrals::conventional::ConventionalManager;
 /// by default ([`Eri`]) and what it is sized from, in its own crate
 /// (`docs/design.md`, "A step's design").
 pub use fb_integrals::df_eri::{
-    ClassDim, DEFAULT_MEM_PER_GPU, Density, EriDims, EriManager, PassTimes, for_each_pair,
+    ClassDim, DEFAULT_MEM_PER_GPU, Density, EriDims, EriManager, for_each_pair,
 };
 pub use steps::core_hamiltonian::{CoreHamiltonianOutput, CoreHamiltonianStep};
 pub use steps::eri::{Eri, EriStep};
@@ -317,7 +317,7 @@ impl Run {
             return Vec::new();
         }
         steps::reporters(&self.plan)
-            .flat_map(|step| (step.lines)(&self.plan))
+            .flat_map(|step| (step.lines)(&self.plan, &self.steps))
             .collect()
     }
 }

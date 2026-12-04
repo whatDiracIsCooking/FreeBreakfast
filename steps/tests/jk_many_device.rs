@@ -344,7 +344,7 @@ impl Step<Run> for Probe {
                     into: part_mut(b, 0, n2),
                 })
                 .collect();
-            let refused = eri.build_jk(&s.dims, &s.basis, held, (&all, false), &mut sums, None);
+            let refused = eri.build_jk(&s.dims, &s.basis, held, (&all, false), &mut sums);
             out.refused = refused.err();
         }
         // Each sum one density's J or K alone, weights of the whole pass.
@@ -381,7 +381,7 @@ impl Step<Run> for Probe {
                     into: part_mut(&mut **b, 0, n2),
                 })
                 .collect();
-            eri.build_jk(&s.dims, &s.basis, held, (&d, false), &mut sums, None)?;
+            eri.build_jk(&s.dims, &s.basis, held, (&d, false), &mut sums)?;
         }
         drop(all);
         for b in &out.jk[..2 * K] {

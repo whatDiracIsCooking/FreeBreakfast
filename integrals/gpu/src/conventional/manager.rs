@@ -2,7 +2,6 @@
 //! slabs' build across the GPUs.
 
 use std::sync::{Mutex, PoisonError, RwLock};
-use std::time::{Duration, Instant};
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
@@ -11,6 +10,7 @@ use fb_core::{eq, le};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease, LockId, ManagerId};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::{Held, StepStreams, fan_out};
+use fb_core_gpu::scope;
 use fb_integrals_sys::{FB_CONVENTIONAL_MAX_MOMENTUM, G_PASSES, Pass, X_PASSES};
 
 use super::build::{GpuSlab, PASSES, build_layout, build_scratch, gpu_build};
@@ -19,7 +19,7 @@ use super::pass::{Element, Homes, PassLayout, pass, pass_layout};
 use super::pidx;
 use super::rows::{GpuRows, cut_batches, largest_block, rectangle, runs_by_area, shell_rows};
 use crate::df_eri::{
-    DEFAULT_MEM_PER_GPU, Density, EriDims, GPU0, GpuState, JkSum, PASS_STAGING_BYTES, PassTimes,
+    DEFAULT_MEM_PER_GPU, Density, EriDims, GPU0, GpuState, JkSum, PASS_STAGING_BYTES,
 };
 use crate::records::spherical_factors;
 
@@ -779,9 +779,10 @@ impl ConventionalManager {
     /// [`Self::new`] sized for the plan's widest product: it allocates
     /// nothing. `basis` is not read: the call is
     /// [`EriManager::build_jk`](crate::df_eri::EriManager::build_jk)'s, so a
-    /// step calls either manager alike. Timed into `times`, every GPU's
-    /// stream synced at its end, the call whole is its `contract`, the
-    /// broadcast and the reduce inside it.
+    /// step calls either manager alike. The call whole is one stage of the
+    /// caller's step, `contract`, the broadcast and the reduce inside it,
+    /// ended over every GPU's stream
+    /// ([`Scope::end`](fb_core_gpu::flow::Scope::end)).
     ///
     /// # Errors
     /// `Unsupported` before anything is enqueued: for a sum that weighs `X`
@@ -821,15 +822,14 @@ impl ConventionalManager {
         held: &mut Held<'_>,
         (d, fp32): (&[Density<'_>], bool),
         sums: &mut [JkSum<'_, '_>],
-        times: Option<&mut PassTimes>,
     ) -> Status {
+        let stage = scope!("contract");
         if fp32 && !self.fp32 {
             return Err(Error::unsupported(
                 "[eri] fp32_copy: an fp32 pass reads the slabs' fp32 copies, which the plan \
                  does not keep",
             ));
         }
-        let clock = times.is_some().then(Instant::now);
         // Each sum's weights on each density through each slab: `G` takes
         // J's, `X` half J's and all of K's.
         let through_g: Vec<Vec<f64>> = sums.iter().map(|s| s.j.to_vec()).collect();
@@ -920,21 +920,7 @@ impl ConventionalManager {
         for (i, sum) in sums.iter_mut().enumerate() {
             unpack(gpu0, n, &part(&y, i * n_pp, n_pp), &mut sum.into)?;
         }
-        if let (Some(times), Some(start)) = (times, clock) {
-            for gpu in &gpus {
-                #[allow(
-                    clippy::disallowed_methods,
-                    reason = "[scf] stage_sync, a measurement off by default, syncs each GPU's stream where the pass ends, so its time is the device's (docs/gpu_layer.md, \"The runtime\")"
-                )]
-                gpu.stream().sync()?;
-            }
-            *times = PassTimes {
-                broadcast: Duration::ZERO,
-                contract: start.elapsed(),
-                reduce: Duration::ZERO,
-            };
-        }
-        Ok(())
+        stage.end(gpus.iter().map(|g| g.stream()))
     }
 
     /// The packed pairs, `n_ao (n_ao + 1) / 2`: a slab's rows.

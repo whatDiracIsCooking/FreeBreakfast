@@ -2,15 +2,13 @@
 //! the DIIS step and the Roothaan step; the guess's factor before the
 //! first, and the converged turn's published orbitals after the last.
 
-use std::time::Instant;
-
-use fb_core::error_handling::{Result, Status};
+use fb_core::error_handling::Status;
 use fb_core_gpu::budget::DeviceBuf;
 use fb_core_gpu::device::{GpuResources, part, part_mut};
+use fb_core_gpu::scope;
 use fb_diis::{DiisTurn, Spins};
 
 use crate::driver::Tenants;
-use crate::meter::{TurnTimes, stage_end};
 use crate::open::{
     Pass, RoothaanScratch, canonical_open, pyscf_fock, roothaan_fock, spin_densities, spin_fock,
 };
@@ -27,9 +25,6 @@ pub(crate) struct Turn {
     pub(crate) pass: Pass,
     /// The DIIS step's column, held pairs and scale.
     pub(crate) diis: DiisTurn,
-    /// With `[scf] stage_sync`, where the turn's J/K pass ended: the clock
-    /// its stages are timed from.
-    pub(crate) since: Option<Instant>,
 }
 
 impl Tenants<'_> {
@@ -187,13 +182,15 @@ impl Tenants<'_> {
     /// The turn after its J/K pass, on gpu0's stream: F and its energy,
     /// the residual and its norm ([`Self::fock`]), the DIIS step, and the
     /// Roothaan step on the extrapolation, which leaves the next C and D.
-    /// With `[scf] stage_sync` each stage ends in a sync of gpu0's stream
-    /// and is timed.
-    pub(crate) fn turn(&mut self, gpu: &mut GpuResources, t: &Turn) -> Result<TurnTimes> {
+    /// Each is a stage of the caller's step, `fock`, `diis`, `eigensolve`
+    /// and `density`, ended over gpu0's stream
+    /// ([`Scope::end`](fb_core_gpu::flow::Scope::end)).
+    pub(crate) fn turn(&mut self, gpu: &mut GpuResources, t: &Turn) -> Status {
         let n = t.n;
-        let mut clock = t.since;
+        let stage = scope!("fock");
         self.fock(gpu, n, t.pass)?;
-        let fock = stage_end(gpu, &mut clock)?;
+        stage.end([gpu.stream()])?;
+        let stage = scope!("diis");
         let Tenants {
             x,
             c,
@@ -235,9 +232,10 @@ impl Tenants<'_> {
                 f_star,
             ),
         }?;
-        let diis_time = stage_end(gpu, &mut clock)?;
+        stage.end([gpu.stream()])?;
 
         // The Roothaan step on the extrapolation: the next D.
+        let stage = scope!("eigensolve");
         roothaan(
             gpu,
             n,
@@ -252,19 +250,13 @@ impl Tenants<'_> {
                 c,
             },
         )?;
-        let eigensolve = stage_end(gpu, &mut clock)?;
+        stage.end([gpu.stream()])?;
+        let stage = scope!("density");
         match open.as_mut() {
             Some(o) => spin_densities(gpu, n, (t.n_alpha, t.n_beta), &*c, o, d),
             None => closed_density(gpu, n, t.n_beta, &*c, d),
         }?;
-        let density = stage_end(gpu, &mut clock)?;
-        Ok(TurnTimes {
-            fock,
-            diis: diis_time,
-            eigensolve,
-            density,
-            end: clock,
-        })
+        stage.end([gpu.stream()])
     }
 
     /// The converged turn's last work, on gpu0's stream: the orbitals of F

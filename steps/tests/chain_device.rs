@@ -282,24 +282,54 @@ fn several_gpus_give_benzenes_energy_on_one() {
     }
 }
 
-/// `[scf] stage_sync` reports the loop by stage: water on one GPU, on two
-/// logical ones, and its cation's doublet (ROHF) on those, each run's `StageTimes` present and summing to the
-/// loop's wall time, and written to `timing.json` as `scf_stages`; without
-/// the key there is no report.
+/// `sync_stages` times the SCF's loop by stage: water on one GPU, on two
+/// logical ones, and its cation's doublet (ROHF) on those, each run's
+/// `loop` scope with the turn's stages as its children, every one closed
+/// once a pass or a turn and `publish` once, and the same rows in
+/// `timing.json` with their host waits; the binary's line gives each
+/// stage's mean. Without the switch the rows are there and the line is
+/// not.
 ///
-/// **The sum's bar is zero.** The stages are consecutive laps of one
-/// clock from the loop's start to its end (`StageTimes`): the turn's laps
-/// on gpu0's thread start where the pass's ended and the read's lap where
-/// they ended, so nothing of the wall time is outside a stage and nothing
-/// is counted twice; integer nanoseconds, so the sum is exact. The
-/// syncs move no number: each run's energy is the unmeasured run's at the
-/// energy bar. Each stage that enqueues device work every turn took some
-/// time; `broadcast` alone may be zero, on one GPU.
+/// **The bar on the stages' sum.** The stages are consecutive scopes on
+/// the step's thread, so they lie inside the loop's span and never
+/// overlap: their sum is at most the loop's total, exactly. What the sum
+/// misses is the host code between one stage's last clock read and the
+/// next one's first, one gap a boundary, `Σ count + 1` of them: the closed
+/// row's update and the next row's search over the step's few rows under
+/// the tree's uncontended lock, a `sync_meter` read, and the loop's
+/// statements between stages (the DIIS ring's advance, the pass's sums
+/// formed, a `Turn` built), a few microseconds each. The bar allows
+/// [`STAGE_GAP`] a boundary, at least ten times that, for a thread
+/// descheduled once on a shared box. The syncs move no number: each run's
+/// energy is the unmeasured run's at the energy bar.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn stage_sync_reports_the_turn_by_stage() {
+fn sync_stages_times_the_loop_by_stage() {
+    const STAGES: [&str; 9] = [
+        "broadcast",
+        "contract",
+        "reduce",
+        "fock",
+        "diis",
+        "eigensolve",
+        "density",
+        "read",
+        "publish",
+    ];
     let plain = converged(common::chain(WATER.0));
-    assert!(plain.plan.output(ScfStep).meter().stages.is_none());
+    let (at, _) = common::scope(&plain, "scf", "loop").expect("the loop is a scope");
+    let names = |run: &fb_steps::Run, at: usize| -> Vec<&'static str> {
+        let rows = &run.steps.iter().find(|t| t.name == "scf").unwrap().scopes;
+        rows.iter()
+            .filter(|r| r.parent == Some(at) && r.gpu.is_none())
+            .map(|r| r.name)
+            .collect()
+    };
+    assert_eq!(names(&plain, at), STAGES, "the unmeasured loop's stages");
+    let by_stage = |run: &fb_steps::Run| {
+        (run.report().iter()).any(|l| l.starts_with("scf: the loop by stage"))
+    };
+    assert!(!by_stage(&plain), "no stage line without sync_stages");
     let (closed, _) = energy(&plain);
     let cation = |config: &mut Config| {
         (config.molecule.charge, config.molecule.multiplicity) = (1, 2);
@@ -310,47 +340,76 @@ fn stage_sync_reports_the_turn_by_stage() {
     for (devices, doublet) in [(vec![0], false), (vec![0, 0], false), (vec![0, 0], true)] {
         let mut config = common::chain(WATER.0);
         config.resources.devices.clone_from(&devices);
-        let scf = config.scf.as_mut().unwrap();
-        scf.stage_sync = true;
+        config.sync_stages = true;
         if doublet {
             cation(&mut config);
         }
-        let dir = common::fresh_output(&format!("stage_sync_{}{doublet}", devices.len()));
+        let dir = common::fresh_output(&format!("sync_stages_{}{doublet}", devices.len()));
         config.output = Some(dir.clone());
         let run = converged(config);
         let scf = run.plan.output(ScfStep);
         let (e, expected) = (scf.energy(), if doublet { open } else { closed });
         assert!((e - expected).abs() < ENERGY_BAR, "{e} against {expected}");
-        let meter = scf.meter();
-        let stages = meter.stages.expect("stage_sync reports the stages");
-        let sum: std::time::Duration = stages.each().iter().map(|(_, time)| *time).sum();
-        println!(
-            "devices {devices:?}, doublet {doublet}: the loop took \
-             {:.3?} in {} turns: {:?}",
-            meter.wall,
-            scf.iterations(),
-            stages.each()
-        );
-        assert_eq!(sum, meter.wall, "the stages are the loop's wall time");
-        for (name, time) in stages.each() {
-            assert!(
-                name == "broadcast" || !time.is_zero(),
-                "stage '{name}' was timed"
+        let (at, lp) = common::scope(&run, "scf", "loop").expect("the loop is a scope");
+        let rows = &run.steps.iter().find(|t| t.name == "scf").unwrap().scopes;
+        let stages: Vec<_> = (rows.iter())
+            .filter(|r| r.parent == Some(at) && r.gpu.is_none())
+            .collect();
+        assert_eq!(names(&run, at), STAGES, "the stages, in the turn's order");
+        let (turns, passes) = (scf.iterations() as u64, scf.jk_passes() as u64);
+        for r in &stages {
+            let once = match r.name {
+                "publish" => 1,
+                "broadcast" | "contract" | "reduce" => passes,
+                _ => turns,
+            };
+            assert_eq!(
+                r.count, once,
+                "stage '{}' closes once a pass or a turn",
+                r.name
             );
         }
+        let sum: std::time::Duration = stages.iter().map(|r| r.total).sum();
+        let boundaries = stages.iter().map(|r| r.count).sum::<u64>() + 1;
+        let bar = STAGE_GAP * u32::try_from(boundaries).unwrap();
+        println!(
+            "devices {devices:?}, doublet {doublet}: the loop took {:.3?} in {turns} turns, its \
+             stages {sum:.3?}, {:.3?} outside them over {boundaries} boundaries (bar {bar:.3?}); \
+             {} syncs, {:.3?} blocked",
+            lp.total,
+            lp.total.saturating_sub(sum),
+            lp.syncs,
+            lp.blocked
+        );
+        assert!(sum <= lp.total, "the stages lie inside the loop");
+        assert!(lp.total - sum <= bar, "the stages are the loop's time");
+        assert!(by_stage(&run), "the binary's stage line");
 
         run.write().unwrap();
         let timing: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("timing.json")).unwrap())
                 .unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
-        let written = &timing["scf_stages"];
-        assert_eq!(written["turns"], scf.iterations());
-        for (name, time) in stages.each() {
-            assert_eq!(written["stages"][name], time.as_nanos() as u64, "{name}");
+        let step = (timing["steps"].as_array().unwrap().iter())
+            .find(|s| s["name"] == "scf")
+            .unwrap();
+        let written = (step["scopes"].as_array().unwrap().iter())
+            .find(|r| r["name"] == "loop")
+            .unwrap();
+        assert_eq!(written["total"], lp.total.as_nanos() as u64);
+        assert_eq!(written["syncs"], lp.syncs);
+        let children = written["scopes"].as_array().unwrap();
+        for r in &stages {
+            let w = children.iter().find(|c| c["name"] == r.name).unwrap();
+            assert_eq!(w["total"], r.total.as_nanos() as u64, "{}", r.name);
+            assert_eq!(w["count"], r.count, "{}", r.name);
         }
     }
 }
+
+/// The time a stage boundary may take outside every stage
+/// ([`sync_stages_times_the_loop_by_stage`]'s bar).
+const STAGE_GAP: std::time::Duration = std::time::Duration::from_micros(50);
 
 /// The executor's worker count moves no result: water on one worker and on
 /// eight, NaN-filled, gives the same energy, so a step that read a slot

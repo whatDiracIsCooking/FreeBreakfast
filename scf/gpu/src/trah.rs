@@ -59,7 +59,7 @@ use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::{Density, JkSum, PassTimes};
+use fb_integrals::df_eri::{Density, JkSum};
 
 use crate::davidson::{Davidson, Eigensolver, ascending, jacobi};
 use crate::gdm::{GdmTenants, preconditioner};
@@ -386,12 +386,7 @@ impl Trah<'_> {
         norm: f64,
     ) -> Result<Newton>
     where
-        F: FnMut(
-            &mut Held<'_>,
-            (&[Density<'_>], bool),
-            &mut [JkSum<'_, '_>],
-            Option<&mut PassTimes>,
-        ) -> Status,
+        F: FnMut(&mut Held<'_>, (&[Density<'_>], bool), &mut [JkSum<'_, '_>]) -> Status,
     {
         let (n, o) = self.dims;
         let v = n - o;

@@ -324,7 +324,6 @@ impl Step<Run> for Probe {
                     k: &[-0.5],
                     into: part_mut(&mut out.g, 0, n * n),
                 }],
-                None,
             )?;
             let h = out.h_n2.take().expect("the staging is home");
             let g = held.gpu(0).stream().download(h, &out.g)?.sync()?;

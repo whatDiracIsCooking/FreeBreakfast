@@ -16,7 +16,7 @@
 //! | `budget.txt` | when budget mode ends | the budget table, [`Run::table`]: what `--budget-only` prints |
 //! | `config.toml` | when budget mode ends | the config's text as it was read |
 //! | the xyz file, by its own name | when budget mode ends | a copy of `[molecule] xyz` |
-//! | `timing.json` | after execute | the run's times: `profile` (`debug` or `release`), `setup`, `budget` and `execute`, and per step of the last execute its [`StepTime`] and `loaded`, whether it loaded its files rather than ran ([`Run::loaded`]), each time integer nanoseconds, each lock its rank's name (`Manager(Eri)`, `Gpu(0)`), and its `scopes`, the step's [`ScopeTime`] rows as a tree: each `name`, `level` (`info`, `debug` or `trace`), `gpu` on a fan-out's thread alone, `count`, `total` and its own `scopes`; with `[scf] stage_sync`, `scf_stages`: the loop's `turns` and its `stages`, each stage of [`StageTimes`] by name, summed over the turns |
+//! | `timing.json` | after execute | the run's times: `profile` (`debug` or `release`), `setup`, `budget` and `execute`, and per step of the last execute its [`StepTime`] and `loaded`, whether it loaded its files rather than ran ([`Run::loaded`]), each time integer nanoseconds, each lock its rank's name (`Manager(Eri)`, `Gpu(0)`), and its `scopes`, the step's [`ScopeTime`] rows as a tree: each `name`, `level` (`info`, `debug` or `trace`), `gpu` on a fan-out's thread alone, `count`, `total`, `syncs` and `blocked` (the host waits over its life and the time blocked in them) and its own `scopes`; with `sync_stages`, a stage's `total` runs to the device's end of it |
 //! | `overlap.npy` | when the overlap writes (by default for `calculation = "overlap"`, else `[overlap] write = true`), at the step's end | S, `n_ao × n_ao` float64, a loaded step's the bytes it read |
 //! | `core_hamiltonian.npy` | when the core Hamiltonian writes (`[core_hamiltonian] write = true`), at the step's end | H = T + V, `n_ao × n_ao` float64, T and V not apart; a loaded step's the bytes it read |
 //! | `guess.npy` | when the guess writes (by default for `calculation = "guess"`, else `[guess] write = true`), at the step's end | the guess's density D, `n_ao × n_ao` float64, a loaded step's the bytes it read |
@@ -49,7 +49,6 @@
 //! [`run`]: crate::run
 //! [`StepTime`]: fb_core_gpu::flow::StepTime
 //! [`ScopeTime`]: fb_core_gpu::flow::ScopeTime
-//! [`StageTimes`]: fb_scf::StageTimes
 //! [`host_copy`]: crate::steps::host_copy
 //! [`Files`]: crate::steps::Files
 //! [`Run::loaded`]: crate::Run::loaded
@@ -62,7 +61,6 @@ use fb_core_gpu::flow::{Bus, ScopeTime};
 use serde_json::{Value, json};
 
 use crate::Run;
-use crate::steps::reporters;
 
 impl Run {
     /// Make [`Config::output`](crate::Config::output), when set, with its
@@ -155,19 +153,13 @@ impl Run {
                 })
             })
             .collect();
-        let mut timing = json!({
+        json!({
             "profile": if cfg!(debug_assertions) { "debug" } else { "release" },
             "setup": ns(self.setup),
             "budget": ns(self.budget),
             "execute": ns(self.execute),
             "steps": steps,
-        });
-        if !self.steps.is_empty() {
-            for step in reporters(&self.plan) {
-                (step.timing)(&self.plan, &mut timing);
-            }
-        }
-        timing
+        })
     }
 }
 
@@ -183,6 +175,8 @@ fn scopes(rows: &[ScopeTime], parent: Option<usize>) -> Vec<Value> {
                 "level": r.level.as_str().to_ascii_lowercase(),
                 "count": r.count,
                 "total": r.total.as_nanos(),
+                "syncs": r.syncs,
+                "blocked": r.blocked.as_nanos(),
                 "scopes": scopes(rows, Some(i)),
             });
             if let Some(gpu) = r.gpu {

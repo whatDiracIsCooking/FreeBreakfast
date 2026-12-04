@@ -14,7 +14,7 @@ use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::{Density, JkSum, PassTimes};
+use fb_integrals::df_eri::{Density, JkSum};
 
 use crate::GPU0;
 use crate::davidson::{Davidson, Eigensolver};
@@ -202,7 +202,6 @@ impl Follower<'_> {
             &mut Held<'_>,
             (&[Density<'_>], bool),
             &mut [JkSum<'_, '_>],
-            Option<&mut PassTimes>,
         ) -> fb_core::error_handling::Status,
     {
         let (n, o) = self.dims;

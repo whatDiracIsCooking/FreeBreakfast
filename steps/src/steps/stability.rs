@@ -427,9 +427,7 @@ impl Step<MainBus> for StabilityStep {
                         let mc = w.min(m - c0);
                         hessian.apply(
                             held,
-                            &mut |held, d, sums, times| {
-                                manager.build_jk(&dims.eri, basis, held, d, sums, times)
-                            },
+                            &mut |held, d, sums| manager.build_jk(&dims.eri, basis, held, d, sums),
                             (&mut left, &mut half, &mut sums),
                             (&part(input, c0 * vo, mc * vo), mc),
                             &mut part_mut(output, c0 * vo, mc * vo),
