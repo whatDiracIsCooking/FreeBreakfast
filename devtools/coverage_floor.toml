@@ -46,5 +46,5 @@ fb-localization-sys = { floor = 97.0 }
 fb-recipes-sys = { floor = 100.0 }
 fb-scf = { floor = 95.0 }
 fb-stamps = { floor = 97.5 }
-fb-steps = { floor = 96.3, reason = "the SCF loop moved to fb-scf (#2431) and milestone 52 added the stability step; measured 5677/5895 at 436cdf24 (#2480)" }
+fb-steps = { floor = 96.3, reason = "the SCF loop moved to fb-scf (#2431) and milestone 52 added the stability step; measured 5772/5988 at 85ccb3df on the RTX 3080 (#2480)" }
 fb-tools-stamps = { floor = 96.7 }
