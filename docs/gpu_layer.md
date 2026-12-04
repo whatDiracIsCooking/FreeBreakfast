@@ -413,11 +413,12 @@ cannot have two sub-cells on one slot.
 | `sxeri` | the same, stored or added by the launch's `add` | wrong |
 
 **Which starve when split.** `ssd2eri3` alone is a warp a cell, and it
-gains 3 times where the thread families gain 75 to 150: lane 0 forms each
-bra record's E tables in shared memory while 31 lanes wait, and its
-one-warp blocks fill a third of an SM ([`hessian.md`](hessian.md),
-"Deep contractions"). Its gly5 launches of 246,030 and 795,497 shallow cells
-take the 1.7 s a split ZnH₂ launch does.
+gains 3 times where the thread families gain 75 to 150: split, it is
+bound by the FP64 pipe, not starved. Every class holds 255 registers a
+thread, so an SM keeps 8 of its one-warp blocks (the register limit, not
+the 16-block one), and its FP64 pipe is 63 to 72% busy
+([`hessian.md`](hessian.md), "Deep contractions"). Its gly5 launches of
+246,030 and 795,497 shallow cells take the 1.7 s a split ZnH₂ launch does.
 
 **The recommendation.** For the user's scope decision, in the order
 that unblocks the most: item 1 is one workspace PR; items 2, 3 and 5 are
@@ -485,16 +486,17 @@ there), since its cells are shallow and its launches already wide.
    each momentum's `h_cells` region by the sub-cells. Measured, time only:
    ZnH₂'s B kernels 9.6 s to 0.22 s, Zn(gly)₂'s 12.2 s to 2.1 s, once a
    calculation.
-4. **`ssd2eri3`'s mapping** (FelizJueves). In
-   `felizjueves/hessian/kernel_d2eri3.py`'s warp-shared tower form, the
-   lanes form each bra record's E tables together (an entry a lane)
-   rather than lane 0 alone, and a block holds several cells' warps
-   (`ssd2eri3_block_dim`'s first extent past 1), so an SM is not capped at
-   16 warps; the target of item 1 is then re-measured. Item 1 cannot
-   reach this cost: Zn(gly)₂'s explicit Hessian kernels stay at 155 s
-   split, its `⟨1,1,2⟩` 13 s at any split, so on a molecule with a Zn the
-   Hessian's three-center term waits on this item. gly5 gains from it
-   too: its explicit Hessian kernels are 18 s.
+4. **`ssd2eri3`'s mapping: measured, no gain** (#2536). Neither lever
+   moves it: the lanes forming a bra record's E tables an axis a lane
+   gains 5% at the seven warp-shared classes and nothing on a pass, and
+   several cells a block cannot raise occupancy, which 255 registers a
+   thread hold at 8 warps an SM whatever the block. Every class in the
+   warp-shared tower or the spanning windows is slower
+   ([`hessian.md`](hessian.md), "Deep contractions"). Item 1 cannot
+   reach this cost either: Zn(gly)₂'s explicit Hessian kernels stay at
+   155 s split, its `⟨1,1,2⟩` 13 s at any split. What could is fewer
+   FP64 instructions a cell or fewer registers a thread, a register cap
+   against its spills (#2541).
 5. **The conventional ERI accumulates, then its pairs split**
    (FelizJueves, then the workspace). `felizjueves/eri/full_eri/`'s
    packed kernel `seri` (`kernel_eri.py`, through `packed.py`'s layout)
