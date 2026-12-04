@@ -79,7 +79,7 @@ module's crate, and the questions below are asked of that step.
 | What it holds | Per kind, device, pinned and heap: what its `Output` owns, and its scratch, each a function of `Dims`, its options and the caps. A solver's work buffer is scratch, sized by its query. A length setup must count is added to `Dims` | `mem_budget`, which allocates the `Output` through the `Budget` and declares scratch as one `Layout`; `run` carves the same layout from its `Lease` ([`memory.md`](memory.md), "The budget", "Step scratch") | Only a `Budget` allocates; a carve past the declaration panics; the allocation record fails a `run` that takes 1 MiB from the plain heap; a dry budget of gly10 pins the lengths |
 | Whether it splits | Every step over an O(N³) or O(N⁴) tensor is batched and spans every GPU, with no other path: the batch axis, the step limit that picks the width, the least bytes that hold one batch, and how the GPUs' fragments are reduced onto gpu0 ([`memory.md`](memory.md), "Batched only") | The step's limit, a config key with a constant default; the width in `mem_budget` | The limit a byte under the least refused; forced batches, a ring of one, and two GPUs against one, each at the bar |
 | What it depends on, and what depends on it | Which `Output`s it reads and which steps will read its own, which decides `Output` against scratch. A product with state of its own that several steps call into is a manager, with a lock its callers declare ([`programming_model.md`](programming_model.md), "The EriManager"). In the workspace: the method code stays in its module's crate, and `fb-steps` holds the step | `Step::Reads`; the lock's `LockId`; `Cargo.toml` | `Dag::build` refuses a read of a step the config left out, a step added twice and a cycle; the workspace-graph test |
-| What already exists | As below, "What already exists": a library call bound on `GpuResources`, a recipe that takes the guard, a kernel's binding in its `-sys` crate, a host integral's `_into` form | `Cargo.toml` | Review |
+| What already exists | As below, "What already exists": a library call bound on `GpuResources`, a recipe that takes the guard, a kernel's binding in its library's crate, a host integral's `_into` form | `Cargo.toml` | Review |
 | What it says about itself | Usually nothing: the wrapper times it, records its locks, and names it on any error ([`diagnostics.md`](diagnostics.md), "What a step says"). A width of one, slow convergence, at `warn`; its result at `info` | The log lines in `mem_budget` and `run`, each naming the step | A test that expects a failure asserts on the `Error` value |
 | What it writes | Its files, by [`step_files.md`](step_files.md)'s rule: what its `Output` holds and a load cannot rebuild, written at its own end, blocking it, each under a temporary name then renamed, under its table's `write`, into the config's `output`, a fresh directory made once budget mode is done; and its load, which reads them from `input` in place of its work under `load`, filling the same buffers. The run's record is beside them: `budget.txt` and copies of the config and the xyz file, written as the directory is made, and `timing.json` after execute ([`diagnostics.md`](diagnostics.md), "What a step says") | Its `impl Files` beside its `impl Step`, the files' names and shapes, which `plan` requires; the write and the load in its `run`; `Run::write` the record alone | The step's round trip through `common::round_trip`: its `Output` loaded from a run's files equal to that run's bitwise where read, one downstream product at its bar, the missing and wrong-shaped file refused at setup ([`step_files.md`](step_files.md), "The round-trip tests"); `steps/tests/write_device.rs` the record and a chain of three runs; `steps/tests/write_host.rs` the run directories with no device |
 | What it documents | As below, "What it documents": the equations, the config keys of its table, each with default and unit | The doc comments of the step and its `Output`, the items rustdoc gives a page (`fb-steps`' step modules are private, so a module header is on no page), and its options type | `missing_docs`, the doctests |
@@ -115,11 +115,11 @@ how much of the DAG a test covers"). The comparison is one run at the bar
 
 **Answers.** The host, gpu0 alone, or every GPU, and which library
 surfaces it reaches (BLAS, a solver) and which of the tree's own kernels it
-launches, since that fixes the `-sys` crates it links
+launches, since that fixes the binding crates it links
 ([`gpu_layer.md`](gpu_layer.md), "Layering", "The runtime").
 
 **Recorded.** `Step::placement` and the locks `mem_budget` declares; the
-`-sys` dependencies in `Cargo.toml`.
+binding crates among the dependencies in `Cargo.toml`.
 
 **Checks.** The tier the test lands in: code that touches no device is
 tier 3 and runs on every PR; a device case is tier 4 and runs when its
@@ -216,7 +216,7 @@ the design is settled:
 - **A ported crate**, and the tree's rule of looking in `core` before writing
   a helper or a constant.
 - **A forked kernel library** under `<module>/kernels/`, whose
-  wrapper may already be there, behind its C header and `-sys` crate.
+  wrapper may already be there, behind its C header and binding crate.
 - **A C++ bridge and its kernels to fork**, at `cpp-final`, hand-written or
   FelizJueves-emitted: copied into the workspace, the launcher rewritten as an
   `extern "C"` wrapper and the emitted units emitted again
@@ -231,7 +231,7 @@ A new kernel is a FelizJueves emit or a `.cu` in the workspace, never Rust
 ([`gpu_layer.md`](gpu_layer.md), "Launch shape and dispatch").
 
 **Recorded.** The dependencies the answer leaves: `Cargo.toml`, the
-`-sys` crate's header, the forked files under `<module>/kernels/` and
+binding crate's header, the forked files under `<module>/kernels/` and
 `device_headers/`.
 
 **Checks.** Nothing beyond the dependencies' own. A duplicate is caught in
@@ -317,7 +317,7 @@ a check lives"):
 | What a step holds | The budget table of a dry budget, its lengths pinned by a test |
 | The boundary and the bar | The reference comparison, one run |
 | The batch axis and its reduce | One GPU against many |
-| What a launch wrapper requires | The C header's `///` comment, carried into the `-sys` crate by `devtools/rust-bindings.py`. In the safe wrapper, every length or extent the launcher trusts is checked in every build, a `#[requires]` written with the value checks or, when the check is on state the body produces or its recomputation would be long, an `assert!` named in `# Panics`, and only the rules a launch's correctness alone rests on (`la <= lb`, a momentum within the table, the stream's device current) are `debug_requires` ([`gpu_layer.md`](gpu_layer.md), "The safe wrapper") |
+| What a launch wrapper requires | The C header's `///` comment, carried into the binding crate by `devtools/rust-bindings.py`. In the safe wrapper, every length or extent the launcher trusts is checked in every build, a `#[requires]` written with the value checks or, when the check is on state the body produces or its recomputation would be long, an `assert!` named in `# Panics`, and only the rules a launch's correctness alone rests on (`la <= lb`, a momentum within the table, the stream's device current) are `debug_requires` ([`gpu_layer.md`](gpu_layer.md), "The safe wrapper") |
 
 Three rules hold for all of them. A contract is debug-only, so a release
 build pays nothing and the PR gate, a debug build, has every one on, unless
@@ -341,7 +341,7 @@ is test-only ([`testing.md`](testing.md), "Postconditions and
 invariants").
 
 The capabilities a step may not have are contracts the manifest holds:
-`unsafe_code` forbidden outside the core wrappers and the `-sys` bindings
+`unsafe_code` forbidden outside the core wrappers and the binding crates
 with their safe launchers, spawning
 disallowed outside the modules that say why
 ([`programming_model.md`](programming_model.md), "Capabilities are enforced

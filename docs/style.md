@@ -1,8 +1,8 @@
 # Coding style
 
 The style of the kernel sources: the `.cu`, `.cuh` and `.h` of the kernel
-libraries (`integrals/kernels/`, `recipes/kernels/`, `localization/kernels/`)
-and of `device_headers/`, which they share. It is what is left of the C++
+libraries (`integrals/kernels/`, `recipes/kernels/`, `localization/kernels/`,
+`core/kernels/`) and of `device_headers/`, which they share. It is what is left of the C++
 tree's style guide; the rest went with that tree and reads on at
 `cpp-final:docs/style.md`. `docs/rules.md` is the Rust side, and the layer
 between the two (the C header, the launch wrapper, its statuses and its

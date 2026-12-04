@@ -173,10 +173,10 @@ declarations have moved from it while the version has not gone up; so
 `fb-device-check`'s `bindings.rs` fails, and nothing regenerates past it.
 The second entry returns `FB_BACKEND_CUDA` or `FB_BACKEND_HIP`
 (`fb_launch.h`), chosen by the compiler's own `__CUDACC__` or `__HIP__`
-rather than a definition the build passes. The `-sys` crate's
+rather than a definition the build passes. The binding crate's
 `check_library()` checks the version against the constant in its committed
 bindings and the backend against the CMake build whose C ABI library
-`wwr-sys` links. `kernel_lib.rs`, which every kernel `-sys` crate's
+`wwr-sys` links. `kernel_lib.rs`, which every binding crate's
 `build.rs` includes, reads that backend once from the build's
 `CMakeCache.txt`, since wwr's C ABI has no query naming its backend, and
 hands it to the crate as `FB_KERNELS_BACKEND`, which the crate reads as a
@@ -190,8 +190,8 @@ hook short of a linker section an `rlib` may drop, so `check_library()` is a
 plain function that a caller runs once before its first launch. The safe
 layer runs it at setup: `fb-steps`' bus calls each library's
 `check_library()` that the run's steps launch from before the plan is
-made, so a mismatch is setup's `GpuRuntime` error and nothing launches. Each `-sys` crate's tier 4 also runs it against the
-library built for its card. The comparison itself is
+made, so a mismatch is setup's `GpuRuntime` error and nothing launches. The binding crates' own device cases also run it against the
+library built for their card. The comparison itself is
 `fb_kernel_abi::check_library`, a function of values passed in, in `fb-kernel-abi`,
 a crate that links nothing, so its tests of a mismatched version and
 backend run in tier 3.
@@ -303,7 +303,7 @@ library shares, `fb_launch_status`, its values, `FB_DEVICE_ALIGNMENT` and
 `fb_backend`, is `device_headers/fb_launch.h`, and it has one Rust
 home: the script binds it once, into `fb-kernel-abi`'s generated
 `bindings.rs`, and does not inline it into a module's bindings, which open
-with a `pub use fb_kernel_abi::{…}` of its names instead, so each `-sys`
+with a `pub use fb_kernel_abi::{…}` of its names instead, so each binding
 crate still offers them and a new library adds no copy. There
 `fb_launch_status` is `LaunchStatus`, a newtype ("Statuses" below), and
 `fb_backend` stays the integer a library returns, read by value as
@@ -680,7 +680,7 @@ A `.cuh` that is C++ only (templates, device functions, `block_params.h`,
 
 ## The safe wrapper
 
-The `-sys` crate's functions are `unsafe` because the C side trusts its
+The generated bindings' functions are `unsafe` because the C side trusts its
 pointers and lengths. The safe wrapper above it is where the bridges' doc
 comments become checks, and which kind of check each becomes follows
 [`testing.md`](testing.md), "Contracts are part of the spec": what the
@@ -1014,7 +1014,7 @@ GPUs onto one of them.
   device, have none. A failure is a `Status` naming the library's result,
   and a system error names `/dev/shm`, which a collective between cards
   with no peer path goes through ([`build.md`](build.md), "Build and test").
-- **A kernel launch on this layer is its library's `-sys` crate's.**
+- **A kernel launch on this layer is its library's binding crate's.**
   `fb_integrals_sys::three_center_spherical_class` is the first: one class
   of the fully spherical (μν|P) (`ssperi3<la, lb, lP>`) over a `Stream`
   and device slices, each length an always-on contract naming the kernel.
@@ -1193,9 +1193,9 @@ include `kernel_lib.rs` after `capi_dir.rs`: `link_kernel_lib(module)`
 finds the library in the same `<build>` the C ABI library came from, links
 it and sets the rpaths: its own library's directory, the C ABI's, and every
 other kernel library's of that build, since a crate's link arguments reach
-its own targets alone and a test binary can NEED another `-sys` crate's
+its own targets alone and a test binary can NEED another binding crate's
 library through a dependency. A file under a module's `kernels/` re-runs the tier
-4 of that module's `-sys` crate and of every crate that depends on it
+4 of that module's binding crate and of every crate that depends on it
 ([`testing.md`](testing.md), "Selecting GPU tiers in cargo"); the push
 gate's tier 4 builds this project for its card's backend before it runs, so a
 broken device link fails there.
@@ -1209,7 +1209,7 @@ in none of that: its dependencies are the vendor runtime and the C ABI
 library, which the crates load already.
 
 **Bindings are committed.** `devtools/rust-bindings.py` generates each
-library's `-sys` bindings from its one C header and the output is checked
+library's bindings from its one C header and the output is checked
 in; `fb-device-check`'s `bindings.rs`, a tier-3 test, regenerates them and
 diffs. The script is stdlib Python with no bindgen and no libclang: it reads
 a small plain-C grammar (typed `#define`s, scalar `typedef`s, `typedef
