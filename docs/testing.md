@@ -479,7 +479,9 @@ is covered unnamed, and the files beside them: `Cargo.toml`, `Cargo.lock`,
 `.cargo/`, `clippy.toml`, `CMakeLists.txt`, `CMakePresets.json`,
 `capi_dir.rs`, `kernel_lib.rs`, `device_headers/`, `docs/`, `examples/`,
 `tests/data/` (the geometries the crates' tests share), `data/` (the
-compiled-in bases and stamps), `README.md` and `CLAUDE.md`.
+compiled-in bases and stamps), `vendor/contracts/` (the patched
+`contracts` every member builds, "Coverage"; the rest of `vendor/` is
+pre-commit's exclude and fires nothing), `README.md` and `CLAUDE.md`.
 `devtools/rust-bindings.py` fires it too, since `fb-device-check` runs it
 (`CARGO_FILES`). `tests/` is the one test root: `tests/pytest/`, the
 Python suite beside `tests/data/`, is CI's `test` job's, and nothing is

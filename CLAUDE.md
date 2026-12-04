@@ -283,8 +283,9 @@ runs too to save a CI round trip (ruff, the format checks, `cargo fmt
   range touches a workspace path (`devtools/test.py`'s `WORKSPACE_PATHS`:
   each member's module directory, `Cargo.*`, `.cargo/`, the CMake project,
   the kernel sources, `docs/`, `examples/`, `tests/data/`, `data/`,
-  `README.md` and this file); the gate's line names the first such path,
-  and any other push, a Python-only one among them, runs nothing. Tier 4:
+  `vendor/contracts/`, `README.md` and this file); the gate's line names
+  the first such path, and any other push, a Python-only one among them,
+  runs nothing. Tier 4:
   the CMake project built for the gate's card, `cargo clippy --all-targets
   -D warnings` and `cargo doc -D warnings` over the affected crates that
   link the library (each changed crate and its reverse dependents; the

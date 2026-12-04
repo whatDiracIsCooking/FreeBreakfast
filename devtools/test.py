@@ -206,15 +206,21 @@ CONFIG_VARS = (
 
 # What fires the push gate's tier 4. A submodule bump changes no path
 # under these patterns, and its own hooks are its repository's business; the
-# exclude is .pre-commit-config.yaml's.
-EXCLUDED = re.compile(r"^(vendor/|third_party/|deps/WarpWraps/|deps/FelizJueves/)")
+# exclude is .pre-commit-config.yaml's, but for vendor/contracts/: the
+# workspace builds the contracts crate from it ([patch.crates-io], #2539),
+# so it is build input and fires tier 4, while pre-commit's format hooks
+# still leave upstream's code alone.
+EXCLUDED = re.compile(
+    r"^(vendor/(?!contracts/)|third_party/|deps/WarpWraps/|deps/FelizJueves/)"
+)
 # The workspace and its CMake project are the repository root's, so what
 # fires tier 4 is a list of the root's paths: each member's module
 # directory (its first path component, which holds its kernels and its -sys
 # crate too; a member under tools/, beside the Python tools, its own
 # directory), and the workspace's files beside them, its docs, examples,
 # shared test data (tests/data/, not tests/pytest/ beside it, which is
-# CI's pytest's) and the compiled-in data/ among them, whatever it is --
+# CI's pytest's), the compiled-in data/ and the patched contracts crate
+# (vendor/contracts/) among them, whatever it is --
 # Rust, a .cu, the CMake project, docs, docs/md2html.py (docs.yml runs it).
 WORKSPACE_FILES = (
     "Cargo.toml",
@@ -230,6 +236,7 @@ WORKSPACE_FILES = (
     "examples/",
     "tests/data/",
     "data/",
+    "vendor/contracts/",
     "README.md",
     "CLAUDE.md",
 )
