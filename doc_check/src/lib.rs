@@ -56,6 +56,8 @@
 //! - `tests/workspace_graph.rs`: every member states the reason its crate
 //!   boundary exists, and the graph, the `unsafe` list and the path rules
 //!   bear it out.
+//! - `tests/core_self_contained.rs`: no member under `core/` depends on a
+//!   member outside it.
 //! - `tests/git_dependencies.rs`: a git dependency is pinned by a full
 //!   commit in `[workspace.dependencies]` alone, and a prototype under
 //!   `experimental/` names the same commit.
