@@ -446,10 +446,16 @@ global form of one `ssgeri3` class took 1.027× as long on the RTX 3080
 **Stack at f**, read off the built library (sm_86): every (ff|lP) class
 of `ssd2eri3` holds its stack within `lowstack.py`'s 8,192 B target in
 its spanning-windows form (3,008 to 5,104 B, with 15 to 21 KB of shared
-memory). Six (d·|·) classes over the target in their compact form reach
-12,496 B at (df|d), the size of `ssgeri3⟨3,3,6⟩`'s 11,920 B; the kernel
-stack is not budgeted, and the device margin absorbs it
-([`memory.md`](memory.md), "Caps and margins").
+memory). Six (d·|·) classes over the target in their compact form
+reached 12,496 B at (df|d), the size of `ssgeri3⟨3,3,6⟩`'s 11,920 B.
+Since #2541 the per-item classes with `la ≥ 1` or `lb = 0` hold both the
+per-item form and the record pair a lane ("Deep contractions"), 1.3 to
+1.9 times the stack: twenty classes of (pp|·), (pd|·), (pf|·), (dd|·)
+and (df|·) are over the target, up to 16,816 B at (df|d), the family's
+largest (the spanning `⟨4,4,8⟩` holds 16,208 B). The kernel stack is not
+budgeted, and the device margin absorbs it ([`memory.md`](memory.md),
+"Caps and margins"): 16,816 B is under the 41,120 B a thread below, and
+under `ssgeri3⟨4,4,8⟩`'s 24,496 B.
 
 **Stack at g** (#2384), the top classes at g orbitals and aux l = 8,
 measured before #2385 emits the ladder: each emitted at FelizJueves
@@ -706,7 +712,79 @@ classes they touch (`⟨2,2,3⟩` 1.46 to 1.39 s, `⟨2,2,4⟩` 1.29 to 1.21 s
 split), not shipped. The spanning windows gain 10 to 20% at ZnH₂'s
 `⟨1,1,3⟩`, `⟨1,1,4⟩`, `⟨0,1,3⟩`, `⟨0,1,4⟩` and lose 1.1 to 6 times on
 gly5. What is left is fewer FP64 instructions a cell or fewer registers
-a thread (#2541).
+a thread (#2541, next).
+
+**Fewer registers, fewer instructions** (#2541). The same probe, `ssd2eri3`
+alone, every launch summed, whole / budget, on the RTX 3080 under the
+card lock with no other process on the card, 2026-12-04, one run a
+system. The caps and the probe's pair-a-lane prototype at 3ad1714d with
+FelizJueves b33020d; the last row is the kernels as committed, at
+7bc30e79 with FelizJueves a3c6184. The stack is the largest of the 135
+units a thread, off the built library (sm_86).
+
+| Variant | ZnH₂ | Zn(gly)₂ | gly5 | Registers | Largest stack |
+|---|---|---|---|---|---|
+| As emitted before | 80.3 / 25.7 s | 203.7 / 152.7 s | 17.8 / 17.7 s | 255 | 16,208 B |
+| `-maxrregcount=192` | 84.5 / 26.6 s | 212.9 / 156.8 s | 18.1 / 18.3 s | 192 | 16,912 B |
+| `-maxrregcount=168` | 92.7 / 26.8 s | 217.2 / 155.0 s | 18.0 / 18.1 s | 168 | 16,704 B |
+| `-maxrregcount=128` | 95.3 / 29.2 s | 229.0 / 165.8 s | 19.1 / 19.2 s | 128 | 16,576 B |
+| A pair a lane, every per-item class | 56.6 / 16.8 s | 134.6 / 93.3 s | 18.0 / 18.0 s | 255 | 16,816 B |
+| A pair a lane, `la ≥ 1` or `lb = 0`, as committed | 59.3 / 17.9 s | 144.1 / 102.0 s | 17.3 / 17.3 s | 255 | 16,816 B |
+
+- **The register cap loses at every cap on every system**, 1 to 14%
+  split and up to 1.4 times whole. A cap of 192, 168 or 128 would hold
+  10, 12 or 16 warps an SM against 8, but the kernel spills at 255
+  already, so the cap buys the warps with local-memory traffic, and the
+  FP64 pipe, 63 to 72% busy, cannot use them. The cap was a probe-only
+  compile option on the `ssd2eri3` units and is not in the build.
+- **The repeated FP64 work was the lever.** The per-item form gives a
+  lane one item, (bra record, aux record, aux row q, bra row a), and
+  every item forms its pair's bra tables, Hermite tower and aux tables
+  again, up to 15 × 6 = 90 times a pair. In a cell of at least a warp's
+  worth of (bra record, aux record) pairs, `blockDim.y` read at run
+  time, a lane now takes whole pairs: it forms them once, then loops
+  the aux rows and the bra rows. A cell of fewer pairs runs the
+  per-item items, so no lane idles on a shallow cell. Both forms are in
+  the one kernel, FelizJueves's `d2eri3_pair_lane` (FelizJueves#786),
+  and the same terms in another order: the budget pass agrees with the
+  whole one to 5.9e-11 (ZnH₂), 1.4e-11 (Zn(gly)₂) and 2.4e-15 (gly5),
+  the split's own floor above.
+- **The emitter chooses by class**, `la ≥ 1` or `lb = 0`, among the
+  classes `lowstack.py` leaves per-item: 31 of the 135, `⟨0,0,0..8⟩`,
+  `⟨1,1,0..6⟩`, `⟨1,2,0..5⟩`, `⟨1,3,0..2⟩`, `⟨2,2,0..2⟩` and
+  `⟨2,3,0..2⟩`. The warp-shared and spanning classes are untouched.
+  `la = 0 < lb` keeps the per-item form: paired, gly5's `⟨0,1,1..3⟩` ran
+  1.20 to 1.25 times and ZnH₂'s `⟨0,3,1⟩`, `⟨0,3,2⟩`, `⟨0,3,6⟩` 1.16 to
+  1.33 times, a pair there having only its `n_q` aux rows to save. The
+  rule gives up what those classes gained on the Zn systems (Zn(gly)₂'s
+  `⟨0,1,2⟩`, 9.1 s per-item, 7.6 s paired), which is the difference of
+  the last two rows.
+
+The slowest budget launches before, whole / budget, and their stack:
+
+| Launch | Before | As committed | Stack |
+|---|---|---|---|
+| ZnH₂ `⟨1,2,3⟩` | 3.70 / 1.79 s | 1.59 / 0.85 s | 8,192 → 12,688 B |
+| ZnH₂ `⟨1,2,4⟩` | 3.68 / 1.72 s | 1.60 / 0.80 s | 7,120 → 11,664 B |
+| ZnH₂ `⟨1,1,3⟩` | 3.22 / 1.52 s | 1.39 / 0.69 s | 5,600 → 8,848 B |
+| ZnH₂ `⟨2,2,3⟩`, warp-shared | 4.30 / 1.50 s | 4.53 / 1.48 s | 4,160 B |
+| Zn(gly)₂ `⟨1,1,2⟩` | 13.55 / 13.33 s | 6.41 / 6.30 s | 5,152 → 8,240 B |
+| Zn(gly)₂ `⟨1,2,2⟩` | 12.92 / 12.81 s | 6.31 / 6.22 s | 7,680 → 13,120 B |
+| Zn(gly)₂ `⟨0,1,2⟩`, per-item | 9.19 / 9.14 s | 9.14 / 9.16 s | 3,088 B |
+| gly5 `⟨0,1,2⟩`, per-item | 1.71 / 1.70 s | 1.70 / 1.70 s | 3,088 B |
+| gly5 `⟨1,1,2⟩` | 1.64 / 1.64 s | 1.64 / 1.64 s | 5,152 → 8,240 B |
+| gly5 `⟨0,0,2⟩` | 0.76 / 0.76 s | 0.50 / 0.50 s | 592 → 800 B |
+
+The split pass falls 30% on ZnH₂ and 33% on Zn(gly)₂, and 2% on gly5,
+whose gain is its `⟨0,0,lP⟩` classes; no launch over 0.3 s is more than
+4% slower in any of the three. What is slowest now is what the rule
+leaves alone: ZnH₂'s warp-shared `⟨2,2,3⟩` and `⟨2,2,4⟩`, and Zn(gly)₂'s
+`⟨0,1,2⟩`. A class holding both forms has 1.3 to 1.9 times its per-item
+stack ("The kernels", stack at f) and about twice its text: the 31 units
+compile alone in 518 s on CUDA under
+`devtools/kernel-compile-watchdog.sh`, the slowest `⟨1,3,2⟩` at 31.2 s,
+and went through `devtools/cross-backend-check.sh`. Their gfx1200
+scratch is not read, and the form is not timed on that card.
 
 **The split, built** (#2534, [`gpu_layer.md`](gpu_layer.md), "Deep
 contractions", item 1): `gradient.rs`'s `launch_batch` cuts every

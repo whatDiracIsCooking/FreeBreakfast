@@ -428,6 +428,7 @@ thread, so an SM keeps 8 of its one-warp blocks (the register limit, not
 the 16-block one), and its FP64 pipe is 63 to 72% busy
 ([`hessian.md`](hessian.md), "Deep contractions"). Its gly5 launches of
 246,030 and 795,497 shallow cells take the 1.7 s a split ZnH₂ launch does.
+What moved it is fewer FP64 instructions a cell (item 4, #2541).
 
 **The recommendation.** For the user's scope decision, in the order
 that unblocks the most: item 1 is one workspace PR; items 2, 3 and 5 are
@@ -513,8 +514,24 @@ there), since its cells are shallow and its launches already wide.
    ([`hessian.md`](hessian.md), "Deep contractions"). Item 1 cannot
    reach this cost either: Zn(gly)₂'s explicit Hessian kernels stay at
    155 s split, its `⟨1,1,2⟩` 13 s at any split. What could is fewer
-   FP64 instructions a cell or fewer registers a thread, a register cap
-   against its spills (#2541).
+   FP64 instructions a cell or fewer registers a thread (#2541, built):
+   - **A register cap loses.** `-maxrregcount` 192, 168 or 128 on the
+     `ssd2eri3` units alone, for 10, 12 or 16 warps an SM against 8, is
+     1 to 14% slower split and up to 1.4 times whole, on every system:
+     the kernel spills at 255 already, and the cap trades the warps for
+     local-memory traffic the FP64 pipe cannot use. Not shipped, and no
+     unit of any family carries a register cap.
+   - **A record pair a lane wins** (FelizJueves#786, regenerated). The
+     per-item form repeats a (bra record, aux record) pair's bra tables
+     and tower in each of its `n_q n_a` items; in a cell of at least a
+     warp's worth of pairs a lane now takes whole pairs, forms them once
+     and loops the rows, and a shallower cell runs as before. The
+     emitter chooses by class, `la ≥ 1` or `lb = 0` among the per-item
+     classes, 31 of the 135; nothing in the workspace selects it, and
+     the kernels' interface and `FB_INTEGRALS_ABI_VERSION` are unchanged.
+     The split pass on the RTX 3080: ZnH₂ 25.7 s to 17.9 s, Zn(gly)₂
+     152.7 s to 102.0 s, gly5 17.7 s to 17.3 s; the stacks and the
+     classes are [`hessian.md`](hessian.md), "Deep contractions".
 5. **The conventional ERI accumulates, then its pairs split**
    (#2538, done). `felizjueves/eri/full_eri/kernel_eri.py`'s `seri` and
    its scatter `sxeri` add every term with `atomicAdd` (FelizJueves's
