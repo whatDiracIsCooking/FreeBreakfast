@@ -25,6 +25,7 @@ What a config can ask for today, each with a runnable example under
 | RHF and ROHF over the conventional four-index ERI | `conventional_rhf.toml`, `conventional_rohf.toml` |
 | Analytic DF-RHF nuclear gradient | `gradient.toml` |
 | Analytic DF-RHF Hessian and harmonic frequencies | `hessian.toml` |
+| Closed-shell DF-MP2 energy over the SCF's own fit, frozen core by default | `mp2.toml` |
 | RHF stability check, singlet and triplet | `stability.toml` |
 | Pipek-Mezey localization of the occupied orbitals | `localization.toml` |
 | Mixed-precision SCF: fp32 J/K passes first, then fp64 | `mixed.toml` |
@@ -33,7 +34,8 @@ What a config can ask for today, each with a runnable example under
 
 What it does not do:
 
-- The gradient, the Hessian and the stability check are closed-shell only.
+- The gradient, the Hessian, the MP2 energy and the stability check are
+  closed-shell only; the MP2's pair phase runs on one GPU.
 - Basis sets are spherical only. The density-fitted energy takes orbital
   shells through g; its gradient and Hessian stop at f.
 - The CUDA backend needs an Ampere (sm_80) or newer card.

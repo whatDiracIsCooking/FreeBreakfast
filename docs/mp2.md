@@ -1,0 +1,184 @@
+# Rust rebuild: the DF-MP2 energy
+
+This page is the design of record for `calculation = "mp2"`, the
+closed-shell DF-MP2 correlation energy at a converged DF-RHF: its
+equations and two phases, the steps, the config, what it holds and the
+bars its tests hold it to. It keeps what spans the pieces; each piece's
+spec is its own rustdoc page. Each rule it states has a row in
+[`rules.md`](rules.md), "The DF-MP2 energy", naming its check.
+
+## The energy
+
+With B the SCF's fitted tensor, `B = L⁻¹ (P|mn)`
+([`programming_model.md`](programming_model.md), "The EriManager"), in
+the block of the active occupied orbitals i, j and the virtuals a, b,
+
+```text
+B_Q,ia = (C_occᵀ B_Q C_vir)_ia          (ia|jb) = Σ_Q B_Q,ia B_Q,jb
+E_os = Σ_ij Σ_ab (ia|jb)² / Δ           Δ = ε_i + ε_j − ε_a − ε_b
+E_ss = Σ_ij Σ_ab (ia|jb) [(ia|jb) − (ib|ja)] / Δ
+E_corr = E_os + E_ss                    E = E_scf + E_corr
+```
+
+in hartree. The report also prints Grimme's spin-component-scaled
+energy, `6/5 E_os + 1/3 E_ss`, and the number of frozen orbitals.
+
+**Every correlated method uses the ERI of the preceding SCF.** There is
+no MP2 fitting set: the steps read the `eri` step's manager, so the aux
+set is the run's `[eri] aux_basis` and PySCF's `mp.dfmp2.DFMP2` over the
+SCF's own fit is the reference computing the same approximation. A
+fitting set of its own would be a second three-center build, which
+nothing here offers.
+
+## The two phases
+
+- **The transform.** `EriManager::transform` carries every aux row of B
+  into the two blocks of orbital columns, the active occupied ones on
+  the left (the smaller block) and the virtual ones on the right, and
+  leaves `B_ia` in a host slab, element `(Q, a, i)` at
+  `Q + n_aux (a + n_vir i)`: each occupied orbital's `n_aux × n_vir`
+  matrix is one contiguous run, so a block of occupied orbitals is one
+  slice. It walks B as a J/K pass does, on every GPU, the resident rows
+  where they lie and the rest streamed, an aux batch at a time.
+- **The pair phase.** `fb-mp2`'s `PairPhase` walks the block pairs
+  `I ≥ J` of the active occupied orbitals on gpu0. One gemm a block
+  pair, `V = B_Iᵀ B_J`, gives every `(ia|jb)` of it, and one kernel
+  launch reduces V to the block pair's pair energies, which stay on the
+  device. Nothing comes down until the step's one read of the pair
+  energies, `n_occ × n_occ × 2`, after its last enqueue; the host adds
+  them in one fixed order, an off-diagonal pair counted twice.
+
+Several GPUs in the pair phase are not built: the transform runs on
+every GPU and the pair phase on gpu0.
+
+## Steps
+
+Two steps of `fb-steps` after the SCF, both `steps/src/steps/mp2.rs`:
+
+- **`mp2_pairs`**: the manager's transform at the converged C, under the
+  manager's lock and every GPU's. Its `Output` holds `B_ia`, a heap slab
+  charged to the budget, and the aux batch the transform ran at. It has
+  no scratch of its own: the transform's batches are tenants of the ERI
+  buffer, which the `eri` step makes at `EriManager::transform_least`
+  when the plan holds the MP2.
+- **`mp2`**: the pair phase on gpu0, under gpu0's lock, with one ring
+  stream for the uploads of `B_ia`'s blocks. Its `Output` holds the pair
+  energies, E_os, E_ss, the SCF's energy and so E_corr and the total;
+  its report prints them with the SCS energy and the frozen count.
+
+The step makes one host wait of its own, the read of the pair energies
+after its last enqueue, beside the pair phase's ring, which waits on its
+one staging buffer's copy before it rewrites it
+([`gpu_layer.md`](gpu_layer.md), "The runtime").
+
+## Config
+
+`calculation = "mp2"` is the chain to the SCF, then the two steps; with
+`[stability]`, the SCF's stability check too. The optional `[mp2]` table:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `frozen_core` | `true` | `true` freezes the chemical core counted from the elements (`fb_basis::molecule::atom::core_orbital_count`, PySCF's `chemcore`: none for H to Be, one orbital for B to Mg, five for Al to Zn); `false` is the all-electron calculation; an integer N freezes the lowest N occupied orbitals |
+| `mem_per_gpu` | the larger of 2 GiB and the pair phase's least | Bytes of gpu0 the pair phase is cut within: the step limit that picks the regime and the occupied block's width |
+| `load`, `write` | `false`, `true` | As every step's ([`step_files.md`](step_files.md), "Config"); `[mp2_pairs]` holds the pair of them alone, its `write` false by default |
+
+`true` and `false` are nothing but their counts: the table resolves the
+key to a number of orbitals once (`Mp2Table::frozen`), and every step
+reads that number.
+
+Setup refuses, each before anything is allocated:
+
+- **A multiplicity above 1**, `Unsupported` at `[molecule]`'s spin line,
+  as the gradient refuses it: the energy is closed-shell.
+- **`[eri] mode = "conventional"`**, `Unsupported` naming that key: the
+  steps read the fitted ERI.
+- **A frozen count at or past the occupied orbitals**, `InvalidConfig`
+  naming `[mp2] frozen_core`, and a basis with no virtual orbital.
+- **A `[mp2] mem_per_gpu` under the pair phase's least**
+  (`PairPhase::least_bytes`), `InvalidConfig` naming the bytes.
+- **An unknown `[mp2]` key**, an `aux_basis` among them, as parsing
+  refuses one.
+
+**`[scf]` keeps its defaults.** The MP2 energy is not stationary in the
+orbitals, so its error is first order in theirs; a run that wants a
+tight E_corr sets `[scf] energy_tolerance` and `commutator_tolerance`,
+as `examples/mp2.toml` and the reference cases do.
+
+## What it holds
+
+- **`B_ia` on the host heap**, `n_aux × n_occ × n_vir` doubles, charged
+  whole by `mp2_pairs`. A `B_ia` past the host cap is refused in that
+  step's `mem_budget`, `Unsupported` naming its bytes and the cap's, so
+  `--budget-only` says so before the SCF. There is no disk-backed slab.
+- **The transform's batches in the ERI buffer.** The batch is the widest
+  the buffer holds beside the two blocks; a set `[eri] mem_per_gpu`
+  under the transform's least at one aux row is refused when `mp2_pairs`
+  is budgeted (`EriManager::transform_fits`), `Unsupported` naming the
+  key.
+- **The pair phase's device scratch on gpu0**, declared from `fb-mp2`'s
+  own functions at what the phase takes within `[mp2] mem_per_gpu`, in
+  one of two regimes:
+  - **resident**, when `B_ia` fits whole beside one orbital's V: `B_ia`
+    goes up once, each block is a slice of it, and the block is the
+    widest whose V, `(width n_vir)²` doubles, fits beside it;
+  - **streamed** otherwise: two blocks of `B_ia` and their V, block I
+    uploaded once a row of block pairs and block J once a block pair, at
+    the widest block that fits.
+
+  Beside it, the active orbital energies and the pair energies, and
+  pinned, one block of `B_ia` and their host ends.
+- **The SCF's resident rows of B stay held for the calculation.**
+  Nothing is released after the transform: the `eri` step's rows take
+  what each GPU's device cap leaves once every step is budgeted, the MP2
+  step's declared bytes among them
+  ([`memory.md`](memory.md), "The budget").
+
+## What a run writes
+
+`mp2` writes at its end, by default, `mp2.json`: `energy`, `scf_energy`,
+`correlation_energy`, `opposite_spin_energy`, `same_spin_energy`,
+`scs_correlation_energy`, `scs_energy`, `frozen_orbitals`,
+`active_occupied_orbitals`, `virtual_orbitals`, `block_width` and
+`resident`; and `pair_energies.npy`, `n_occ × n_occ × 2` over the active
+occupied orbitals, each spin part symmetric and summing to its energy.
+`mp2_pairs`' files, `b_occupied_virtual.npy` and `mp2_pairs.json`, are
+off by default ([`step_files.md`](step_files.md), "Files").
+`steps/tests/examples.rs` runs `examples/mp2.toml` and finds E_os + E_ss
+equal to E_corr in `mp2.json`.
+
+## The bars
+
+Fixed by analysis, each met in one run
+([`testing.md`](testing.md), "Acceptance criteria: one run, a bar from
+analysis").
+
+- **Against PySCF's `DFMP2` over the same fit, 1e-9 Eh** on E_scf, E_os,
+  E_ss and E_corr, on four cases (`steps/tests/data/mp2.json`, written by
+  `mp2_reference.py` beside it over the tree's own basis documents):
+  water in cc-pVDZ with every electron and with its core frozen, the
+  ammonium cation, and carbon monoxide in cc-pVTZ, whose f shells are
+  reached, with both cores frozen. The SCF is converged to 1e-12 Eh and
+  a commutator of 1e-10, which puts the orbital error, and so the
+  first-order MP2 error, near 1e-10 Eh; the bar is ten times that. Each
+  case loads its SCF from its committed run directory
+  ([`testing.md`](testing.md), "The steps' tests").
+- **Between placements, 1e-11 Eh** on water, each against the widest
+  one-GPU run: transform batches of a few aux rows; pair blocks of two
+  occupied orbitals, with `B_ia` resident and streamed; the SCF's rows
+  of B resident, half resident and streamed. A placement only
+  reassociates sums, and the bar sits above the worst-case rounding of
+  the pair sum, `o² v² ε |E_corr|`, about 4e-13 Eh on water. It is not a
+  bitwise check.
+
+## Where the code goes
+
+| Piece | Where |
+|---|---|
+| The frozen-core count by element | `fb-basis`, `basis/src/molecule/atom.rs` |
+| The orbital-block transform of B | `fb-integrals`, `integrals/gpu/src/df_eri/transform.rs`; its device cases `steps/tests/transform_device.rs` |
+| The pair phase: the pair energies' kernel, its launch, the block walk and the host's sum | `fb-mp2` (`mp2/gpu`, over `mp2/kernels/`) |
+| The two steps, the config, the files, the example | `fb-steps` (`steps/src/steps/mp2.rs`, `bus.rs`), `examples/mp2.toml`; the device cases `steps/tests/mp2_device.rs`, the host ones `steps/tests/mp2_host.rs` |
+
+`experimental/mp2` is the prototype the steps were built from: it ran
+the transform and the pair phase outside the step layer, after dropping
+the run. It stays until it is deleted by an issue of its own.

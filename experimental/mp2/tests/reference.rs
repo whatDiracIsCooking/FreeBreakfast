@@ -1,5 +1,5 @@
 //! The DF-MP2 energy against PySCF's `mp.dfmp2.DFMP2` over the SCF's own
-//! fit, `reference/mp2.json` (`reference/mp2_reference.py`). Each case's
+//! fit, `steps/tests/data/mp2.json` (`mp2_reference.py` beside it). Each case's
 //! DF-RHF runs through `fb-steps` to 1e-12 Eh and a commutator of 1e-10;
 //! the SCF energy and E_os, E_ss and their sum are held to 1e-9 Eh. MP2 is
 //! not stationary in the orbitals, so its error is first order in theirs,
@@ -20,7 +20,7 @@ use serde_json::Value;
 const BAR: f64 = 1e-9;
 
 fn case(name: &str) -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("reference/mp2.json");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../steps/tests/data/mp2.json");
     let all: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     all["cases"]
         .as_array()

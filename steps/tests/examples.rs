@@ -32,7 +32,12 @@
 //! PySCF's by `hessian_device.rs`; here its products are read back beside
 //! the gradient's, `hessian.npy` symmetric bitwise and `hessian.json`'s
 //! terms summed within half its asymmetry, which symmetrizing splits, and
-//! 1e-12 hartree/bohr² of the sum's reassociation.
+//! 1e-12 hartree/bohr² of the sum's reassociation. The MP2 energy is held
+//! to PySCF's by `mp2_device.rs`; here its products are read back, its SCF
+//! energy held to the DF-RHF's bar, `mp2.json`'s E_os + E_ss its E_corr
+//! and its total the SCF's plus that, each the same double sum, and each
+//! spin part of `pair_energies.npy` summed to its energy within 1e-12
+//! hartree, the reassociation of sixteen pair energies.
 
 mod common;
 
@@ -52,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 13] = [
+const EXAMPLES: [&str; 14] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -64,6 +69,7 @@ const EXAMPLES: [&str; 13] = [
     "stability.toml",
     "gradient.toml",
     "hessian.toml",
+    "mp2.toml",
     "resources.toml",
     "two_gpus.toml",
 ];
@@ -458,6 +464,43 @@ fn gradient_example() {
     assert_eq!(json["max_abs"].as_f64().unwrap(), max_abs(&g.data));
     assert!(json["max_abs"].as_f64().unwrap() > 1e-3, "{text}");
     assert_eq!(json["residual"], scf["residual"]);
+}
+
+/// The MP2 example: the SCF's products at the DF-RHF's bar, then
+/// `mp2.json`, its E_os + E_ss its E_corr and its total the SCF's energy
+/// plus that, oxygen's 1s frozen, and `pair_energies.npy`, the four active
+/// occupied orbitals' pairs in two spin parts, each summing to its energy.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn mp2_example() {
+    let dir = ran("example_mp2", "mp2.toml");
+    let scf = energy_at_bar(&dir, WATER_ENERGY);
+    let text = std::fs::read_to_string(dir.join("mp2.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("mp2.json parses");
+    let number = |key: &str| {
+        json[key]
+            .as_f64()
+            .unwrap_or_else(|| panic!("{key}: {text}"))
+    };
+    let (e_os, e_ss) = (number("opposite_spin_energy"), number("same_spin_energy"));
+    let e_corr = number("correlation_energy");
+    println!("mp2.json: {text}");
+    assert_eq!(e_os + e_ss, e_corr, "E_os + E_ss is E_corr");
+    assert!(e_os < -0.1 && e_ss < -0.01, "{text}");
+    assert_eq!(number("scf_energy") + e_corr, number("energy"), "{text}");
+    assert_eq!(json["scf_energy"], scf["energy"], "the SCF's energy");
+    assert_eq!(json["frozen_orbitals"], 1, "oxygen's 1s");
+    assert_eq!(json["active_occupied_orbitals"], 4, "{text}");
+    let pairs = fb_io::npy::read_npy(&dir.join("pair_energies.npy")).unwrap();
+    assert_eq!(pairs.shape, [4, 4, 2], "the active pairs, two spin parts");
+    for (spin, want) in [(0, e_os), (1, e_ss)] {
+        let sum: f64 = pairs.data[16 * spin..16 * (spin + 1)].iter().sum();
+        assert!(
+            (sum - want).abs() <= 1e-12,
+            "spin part {spin}: {sum} against {want}"
+        );
+    }
+    assert!(!dir.join("b_occupied_virtual.npy").exists(), "B_ia is off");
 }
 
 /// `timing.json`'s scopes of the Hessian example: each Hessian step's

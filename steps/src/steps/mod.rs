@@ -26,6 +26,7 @@ pub mod hessian;
 pub mod hessian_response;
 pub mod localization;
 pub mod metric;
+pub mod mp2;
 pub mod one_electron_gradient;
 pub mod one_electron_hessian;
 pub mod orthogonalizer;
@@ -130,7 +131,7 @@ fn lines_of<S: Report>(plan: &Plan<MainBus>, times: &[StepTime]) -> Vec<String> 
 /// The steps that say something: a step's row here is all
 /// [`Run::report`](crate::Run::report) and `timing.json`
 /// ([`Run::write`](crate::Run::write)) know of it.
-static REPORTS: [Reporter; 8] = [
+static REPORTS: [Reporter; 10] = [
     Reporter::of::<eri::EriStep>(),
     Reporter::of::<scf::ScfStep>(),
     Reporter::of::<localization::LocalizationStep>(),
@@ -139,6 +140,8 @@ static REPORTS: [Reporter; 8] = [
     Reporter::of::<gradient::GradientStep>(),
     Reporter::of::<hessian_response::HessianResponseStep>(),
     Reporter::of::<hessian::HessianStep>(),
+    Reporter::of::<mp2::Mp2PairsStep>(),
+    Reporter::of::<mp2::Mp2Step>(),
 ];
 
 /// The rows of [`REPORTS`] of the steps in `plan`, in the DAG's order.
@@ -558,7 +561,7 @@ mod tests {
                 steps += 1;
             }
         }
-        assert_eq!(steps, 16, "the steps");
+        assert_eq!(steps, 18, "the steps");
     }
 
     /// The triangle at the front, written out in place, is the symmetric

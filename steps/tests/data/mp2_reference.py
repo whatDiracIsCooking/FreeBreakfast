@@ -1,13 +1,17 @@
-"""PySCF's DF-MP2 references for experimental/mp2, written to mp2.json.
+"""PySCF's DF-MP2 references of `tests/mp2_device.rs`, written to mp2.json.
 
 Each case is a DF-RHF (`scf.RHF(mol).density_fit(auxbasis=...)`, converged
-to 1e-12 Eh) followed by `mp.dfmp2.DFMP2` over the SCF's own fit, as the
-crate's MP2 is. The orbital and fitting sets are this tree's BSE JSON
+to 1e-12 Eh) followed by `mp.dfmp2.DFMP2` over the SCF's own fit, as
+`calculation = "mp2"` is, with `frozen` the lowest occupied orbitals left
+out (water's 1 and CO's 2 are the chemical cores, `[mp2] frozen_core =
+true`'s). The orbital and fitting sets are this tree's BSE JSON
 (`data/basis`, `data/aux_basis`), read by `tools/emit/scf_reference.py`'s
 `pyscf_basis`, so both codes see the same contractions. Geometries are
-bohr. Run with the repository's venv from anywhere:
+bohr. Usage (from the checkout root; PySCF is in the `tools` dependency
+group):
 
-    .venv/bin/python experimental/mp2/reference/mp2_reference.py
+    OMP_NUM_THREADS=12 uv run --frozen --group tools python \\
+        steps/tests/data/mp2_reference.py
 """
 
 from __future__ import annotations

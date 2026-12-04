@@ -57,8 +57,8 @@ run writes nothing to disk and can be repeated beside the same xyz file.
 
 `tests/reference.rs` holds E_scf, E_os, E_ss and E_corr to 1e-9 Eh
 against PySCF's `mp.dfmp2.DFMP2` over the SCF's own fit
-(`reference/mp2.json`). The reference is written by
-`reference/mp2_reference.py`, which reads this tree's BSE JSON for both
+(`steps/tests/data/mp2.json`). The reference is written by
+`steps/tests/data/mp2_reference.py`, which reads this tree's BSE JSON for both
 sets through `tools/emit/scf_reference.py`'s `pyscf_basis`. MP2 is not
 stationary in the orbitals, so its error is first order in theirs. A
 1e-10 commutator puts that near 1e-10 Eh, and the bar is ten times that.
