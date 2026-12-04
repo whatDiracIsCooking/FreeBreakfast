@@ -55,7 +55,7 @@
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
-use fb_core::{eq, le};
+use fb_core::{eq, le, lt};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::flow::Held;
@@ -125,30 +125,19 @@ pub(crate) struct TrahSpans {
 
 impl TrahSpans {
     /// TRAH's spans at `n` AOs and `o` occupied orbitals, after the loop's
-    /// in `dev` and `pin`.
-    ///
-    /// # Errors
-    /// `Unsupported` for no virtual or no occupied orbital, and for a
-    /// subspace past the BLAS's i32.
-    pub(crate) fn new(dev: &mut Layout, pin: &mut Layout, (n, o): (usize, usize)) -> Result<Self> {
-        let v = n.saturating_sub(o);
-        if o == 0 || v == 0 {
-            return Err(Error::unsupported(format!(
-                "scf: TRAH rotates occupied into virtual orbitals, and {o} of {n} are occupied"
-            )));
-        }
+    /// in `dev` and `pin`. Its extents fit the BLAS's `i32` wherever GDM's
+    /// do, which [`layout`](crate::layout) lays out first: the subspace's
+    /// `16 (n_vir n_occ + 1)` is under GDM's history's `18 n_vir n_occ`
+    /// from 8 rotations on, and at most 64 below.
+    #[debug_requires(
+        lt!(0, o) && lt!(o, n),
+        "an occupied and a virtual orbital, as GDM's spans refused"
+    )]
+    pub(crate) fn new(dev: &mut Layout, pin: &mut Layout, (n, o): (usize, usize)) -> Self {
+        let v = n - o;
         let order = v * o + 1;
         let subspace = MAX_MICRO.min(order);
-        if order
-            .checked_mul(subspace)
-            .is_none_or(|e| i32::try_from(e).is_err())
-        {
-            return Err(Error::unsupported(format!(
-                "scf: TRAH's augmented Hessian of order {order} in a subspace of {subspace} is \
-                 past the BLAS's i32"
-            )));
-        }
-        Ok(TrahSpans {
+        TrahSpans {
             dims: (n, o),
             davidson: Davidson::new(dev, pin, order, 1, subspace),
             vectors: dev.span(order),
@@ -160,7 +149,7 @@ impl TrahSpans {
             h_values: pin.span(1),
             h_weights: pin.span(2),
             h_info: pin.span(3),
-        })
+        }
     }
 
     /// The tenants, carved from `scratch` once a run.
