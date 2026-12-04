@@ -1,7 +1,7 @@
 /* The inverse square root's launch wrapper: the C header forked from
  * cpp-final:src/recipes/orthogonalize/inverse_sqrt_bridge.h. inverse_sqrt.cu
  * defines it; fb_recipes.h includes this, and devtools/rust_bindings.py reads
- * it into fb-recipes-sys. Plain C: no templates, no vendor types. */
+ * it into fb-recipes. Plain C: no templates, no vendor types. */
 #pragma once
 
 #include <stdint.h>
