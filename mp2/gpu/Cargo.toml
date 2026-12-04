@@ -1,6 +1,6 @@
 [package]
 name = "fb-mp2"
-description = "mp2/gpu: the closed-shell DF-MP2 energy's pair phase on one GPU, from B_ia and the orbital energies it is handed: FFI bindings over libfb_mp2_kernels.so with its load check, the safe launch of the pair energies' kernel, and the block walk over it; under a step, which it knows nothing of"
+description = "mp2/gpu: the closed-shell DF-MP2 energy's pair phase on one GPU or dealt over several, from B_ia and the orbital energies it is handed: FFI bindings over libfb_mp2_kernels.so with its load check, the safe launch of the pair energies' kernel, the block walk over it, a GPU's share of it and the host's gather of the shares by pair; under a step, which it knows nothing of"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

@@ -1,7 +1,8 @@
 //! `fb_mp2::PairPhase` on GPU 0 (tier 4): the pair energies of a seeded
 //! `B_ia` against a host evaluation of the same sums, in both regimes and
-//! over a ragged last block; and, with no device, how the phase is cut
-//! from its grant.
+//! over a ragged last block; the phase dealt over two logical GPUs of one
+//! card against the one-GPU run; and, with no device, how the phase is cut
+//! from its grant and how a deal covers the block pairs.
 
 #![allow(
     clippy::disallowed_methods,
@@ -11,6 +12,7 @@
 
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
 use fb_core_gpu::device::{ForkStream, GpuResources, Stream};
+use fb_core_gpu::flow::fan_out;
 use fb_mp2::{PairPhase, sum};
 
 /// 140 auxiliary functions, 7 active occupied orbitals and 130 virtuals:
@@ -30,10 +32,10 @@ fn uniform(state: &mut u64) -> f64 {
     (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
 }
 
-/// `values` on the device, through `stream`, synced.
-fn device(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let mut buf = budget.device::<f64>(0, values.len());
-    let mut staged = budget.pinned::<f64>(0, values.len());
+/// `values` on GPU `gpu`'s device, through `stream`, synced.
+fn device_on(budget: &Budget<'_>, gpu: usize, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
+    let mut buf = budget.device::<f64>(gpu, values.len());
+    let mut staged = budget.pinned::<f64>(gpu, values.len());
     staged.copy_from_slice(values);
     drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
     buf
@@ -123,8 +125,8 @@ fn the_pair_energies_match_the_hosts_resident_streamed_and_ragged() {
     let gpu = GpuResources::new(0, 0);
     let held = gpu.lock().unwrap();
     let ring = ForkStream::new(0);
-    let d_occ = device(&budget, held.stream(), &eps_occ);
-    let d_vir = device(&budget, held.stream(), &eps_vir);
+    let d_occ = device_on(&budget, 0, held.stream(), &eps_occ);
+    let d_vir = device_on(&budget, 0, held.stream(), &eps_vir);
 
     let words = size_of::<f64>();
     let whole = q * o * v;
@@ -175,6 +177,153 @@ fn the_pair_energies_match_the_hosts_resident_streamed_and_ragged() {
         let [os, ss] = sum(&got, o);
         assert!((os - e_os).abs() <= bar, "{what}: E_os {os} against {e_os}");
         assert!((ss - e_ss).abs() <= bar, "{what}: E_ss {ss} against {e_ss}");
+    }
+}
+
+/// The phase dealt over two logical GPUs of one card (devices `[0, 0]`)
+/// against the one-GPU run of the same phase: every pair energy, `E_os`
+/// and `E_ss` within `1e-12 |E|`, at the three grants of the case above.
+/// At the first the walk is one block pair, so the second GPU's share is
+/// empty and its buffer is never read; at the others ten block pairs are
+/// dealt five a GPU, the ragged last block's among them.
+///
+/// The bar: a block pair is the same gemm and the same launch over the
+/// same numbers whichever GPU runs it, so the two runs differ by no more
+/// than a library's freedom to add a sum in another order, the rounding
+/// the case above bounds: `1.5e-14` relative expected, `1.9e-12` if every
+/// rounding of a tile went one way. The host's sum then adds the gathered
+/// pair energies in one order by pair index, so the deal adds nothing to
+/// it. A pair taken from the wrong GPU's buffer, or left out of the deal,
+/// reads NaN: every buffer starts as NaN bytes, the gathered one as NaN.
+///
+/// Each GPU's share is enqueued on its own thread, as a step's fan-out
+/// runs them.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn two_gpus_shares_gather_to_the_one_gpu_runs_pair_energies() {
+    let (q, o, v) = DIMS;
+    let (b_ia, eps_occ, eps_vir) = inputs();
+    let devices = [0, 0];
+    let caps = Caps::read(&devices, &[None, None], None, Backing::Real).unwrap();
+    let ledger = Ledger::new(caps, Backing::Real, devices.to_vec(), false);
+    let budget = ledger.budget("test");
+    fb_core_gpu::check_library().unwrap();
+    fb_mp2::check_library().unwrap();
+    let gpus = [GpuResources::new(0, 0), GpuResources::new(1, 0)];
+    // Each GPU's guard, its ring and its orbital energies, handed to its
+    // thread by `&mut`: a guard is one thread's at a time.
+    let mut cards: Vec<_> = (gpus.iter().enumerate())
+        .map(|(k, gpu)| {
+            let held = gpu.lock().unwrap();
+            let d_occ = device_on(&budget, k, held.stream(), &eps_occ);
+            let d_vir = device_on(&budget, k, held.stream(), &eps_vir);
+            (held, ForkStream::new(0), d_occ, d_vir)
+        })
+        .collect();
+
+    let words = size_of::<f64>();
+    let grants = [
+        usize::MAX,
+        words * (q * o * v + (2 * v) * (2 * v)),
+        words * (4 * q * v + (2 * v) * (2 * v)),
+    ];
+    for grant in grants {
+        let phase = PairPhase::new(q, o, v, grant).unwrap();
+        let what = format!("width {}, resident {}", phase.width(), phase.resident());
+        // The pair energies of the phase dealt over the first `n` GPUs.
+        let mut dealt = |n: usize| {
+            let work: Vec<_> = (cards.iter_mut().take(n).enumerate())
+                .map(|(k, (held, ring, d_occ, d_vir))| {
+                    let held = &mut **held;
+                    let mut scratch = budget.device::<f64>(k, phase.device_len());
+                    let mut pairs = budget.device::<f64>(k, 2 * o * o);
+                    held.stream().fill(&mut scratch, 0xFF).unwrap();
+                    held.stream().fill(&mut pairs, 0xFF).unwrap();
+                    let staging = budget.pinned::<f64>(k, phase.staging_len());
+                    let out = budget.pinned::<f64>(k, 2 * o * o);
+                    (k, (held, ring, d_occ, d_vir), scratch, pairs, staging, out)
+                })
+                .collect();
+            let b_ia = &b_ia;
+            let shares = fan_out(
+                work,
+                |(k, (held, ring, d_occ, d_vir), mut scratch, mut pairs, staging, out)| {
+                    let staging = phase.run_share(
+                        (k, n),
+                        held,
+                        ring,
+                        staging,
+                        b_ia,
+                        d_occ,
+                        d_vir,
+                        &mut scratch,
+                        &mut pairs,
+                    )?;
+                    drop(staging);
+                    let got = held.stream().download(out, &pairs)?.sync()?;
+                    Ok(got.to_vec())
+                },
+            )
+            .unwrap();
+            let mut gathered = vec![f64::NAN; 2 * o * o];
+            phase.gather(&shares, &mut gathered);
+            gathered
+        };
+        let (one, two) = (dealt(1), dealt(2));
+        let [e_os, e_ss] = sum(&one, o);
+        let bar = 1e-12 * (e_os + e_ss).abs();
+        assert!(e_os < -1.0 && e_ss < -1.0, "E_os = {e_os}, E_ss = {e_ss}");
+        for spin in 0..2 {
+            for j in 0..o {
+                for i in j..o {
+                    let at = spin * o * o + i + o * j;
+                    assert!(
+                        (two[at] - one[at]).abs() <= bar,
+                        "{what}: pair ({i}, {j}), spin part {spin}: {} on two GPUs against {}",
+                        two[at],
+                        one[at]
+                    );
+                }
+            }
+        }
+        let [os, ss] = sum(&two, o);
+        assert!((os - e_os).abs() <= bar, "{what}: E_os {os} against {e_os}");
+        assert!((ss - e_ss).abs() <= bar, "{what}: E_ss {ss} against {e_ss}");
+    }
+}
+
+/// A deal covers every block pair once, with no device: seven occupied
+/// orbitals in blocks of two are ten block pairs, and over one, two, three
+/// and eleven GPUs (one more than the block pairs) `gather` takes each
+/// pair `i ≥ j` from GPU `p mod n`, `p` its block pair's place in the walk
+/// (I ascending, J ascending within it), and writes nothing above the
+/// diagonal.
+#[test]
+fn a_deal_covers_every_block_pair_once() {
+    let (q, o, v) = DIMS;
+    let words = size_of::<f64>();
+    let phase = PairPhase::new(q, o, v, words * (4 * q * v + (2 * v) * (2 * v))).unwrap();
+    assert_eq!(phase.width(), 2);
+    for n in [1, 2, 3, 11] {
+        // GPU k's buffer holds k wherever it could have written.
+        let shares: Vec<_> = (0..n).map(|k| vec![k as f64; 2 * o * o]).collect();
+        let mut pairs = vec![f64::NAN; 2 * o * o];
+        phase.gather(&shares, &mut pairs);
+        for spin in 0..2 {
+            for j in 0..o {
+                for i in 0..o {
+                    let got = pairs[spin * o * o + i + o * j];
+                    if i < j {
+                        assert!(got.is_nan(), "{n} GPUs: ({i}, {j}) is above the diagonal");
+                        continue;
+                    }
+                    // Row I of the walk starts after 1 + 2 + … + I block pairs.
+                    let (block_i, block_j) = (i / 2, j / 2);
+                    let p = block_i * (block_i + 1) / 2 + block_j;
+                    assert_eq!(got, (p % n) as f64, "{n} GPUs: pair ({i}, {j})");
+                }
+            }
+        }
     }
 }
 

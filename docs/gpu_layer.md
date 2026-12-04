@@ -896,12 +896,15 @@ GPUs onto one of them.
   own, so the wait covers that ring buffer's copies alone and never a GPU's stream or the device, and it
   joins its streams before `run` (or a method such as `build_jk`, called
   from a reader's `run`) returns (`fb_integrals::df_eri::EriManager`, its build's ring
-  and a J/K pass's; `fb_mp2::PairPhase::run`, whose one pinned staging
+  and a J/K pass's; `fb_mp2::PairPhase::run_share`, whose one pinned staging
   buffer is a ring of one on the fork stream its caller hands it: each
   block of the host's `B_ia` is copied into it and uploaded there, forked
   from the GPU's stream behind the gemm that last read the block's device
   end and joined back before the next, and the host waits on that copy
-  alone before it rewrites the buffer or returns it). Between a ring buffer's stream and the GPU's the order
+  alone before it rewrites the buffer or returns it; over several GPUs
+  each GPU's share has a staging buffer and a fork stream of its own, and
+  nothing crosses between GPUs: the pair energies come down from each and
+  the host's `PairPhase::gather` lays them out by pair). Between a ring buffer's stream and the GPU's the order
   is the ring buffer's `ForkStream`, never a sync and never an event found
   by index: the build's fit runs after the ring buffer is joined into the
   GPU's stream behind the batch's kernels, and the ring buffer's download
