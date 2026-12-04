@@ -356,6 +356,152 @@ bindings carry it as a Rust `const`, and the safe wrapper can refuse an
 unsupported momentum before the call, at tier 2, with the same number the
 kernel was built from.
 
+## Deep contractions
+
+A probe (#2527), measured, not decided: the three-center families give a
+cell, one shell pair against one aux shell, to one thread (`ssperi3`,
+`ssgeri3`, `ssxeri3`) or one warp (`ssd2eri3`), and the conventional ERI
+gives a task, one bra pair against one ket pair, to one thread a
+spherical bra row (`seri`, `sxeri`). Each loops over its primitive
+products in that thread. A deep general contraction, Zn's cc-pVDZ s
+shells at 20 primitives against an acCD aux shell of up to 33, puts
+400 × 33 record products in one thread, and a molecule with one such atom
+has few such cells: the slowest launch is 48 threads on a card of 68 SMs.
+The derivative families' tables, the probe and its systems are
+[`hessian.md`](hessian.md), "Deep contractions"; the energy's and the
+conventional ERI's are here, with the families' writes and the
+recommendation. The J/K pass reads B through BLAS and has no cell, so
+the cost does not reach it.
+
+**The energy's B build, `ssperi3`**, every class's launch over every
+shell pair, unscreened, on the RTX 3080; time only, since a split is
+wrong for the kernel as it is (below):
+
+| System | Whole | Budget | Slowest launch whole | Its budget |
+|---|---|---|---|---|
+| ZnH₂, cc-pVDZ / cc-pVDZ-acCD-6-6 | 9.62 s | 0.22 s | `⟨2,2,4⟩`, 48 cells, 0.64 s | 70,656 cells, 0.0043 s |
+| Zn(gly)₂, the same sets | 12.2 s | 2.14 s | `⟨2,2,3⟩`, 2,730 cells, 0.67 s | 97,050 cells, 0.012 s |
+| gly5, cc-pVDZ / cc-pVDZ-JKFIT | 0.52 s | 0.50 s | `⟨0,0,0⟩`, 1,321,334 cells, 0.076 s | unchanged |
+
+**The conventional ERI**, timed through the binary (`calculation =
+"rhf"`, `[eri] mode = "conventional"`, the `eri` step's run in
+`timing.json`, which holds the build and its host packing), not a launch
+at a time: ZnH₂ in cc-pVDZ, 53 AOs, 90.7 s; Zn(gly)₂, 223 AOs, 628 s;
+benzene (`tests/data/benzene.xyz`), 114 AOs and no deep contraction,
+5.4 s, the control. A task is one bra pair against one ket pair, a thread
+a spherical bra row, and every thread runs the task's whole bra × ket
+record products: a Zn s–s pair against itself is one thread over
+160,000 primitive quartets. That one thread is a floor no batch width
+moves, which is why ZnH₂'s 231 shell pairs take seventeen times
+benzene's 1,485.
+
+**Which kernels overwrite.** A split is exact only where a cell adds into
+its output; a kernel whose cell zeroes its slots and stores into them
+cannot have two sub-cells on one slot.
+
+| Kernel | A cell's write | Split as it is |
+|---|---|---|
+| `ssgeri3` | `atomicAdd` into G's `3 n_atom` | exact |
+| `ssd2eri3` | `atomicAdd` into H's `(3 n_atom)²`, lane 0 after the warp's reduction | exact |
+| `ssxeri3` | zeroes its `(m, n)` and `(n, m)` slots over its aux columns, then plain `+=` over its records | wrong |
+| `ssperi3` | zeroes its packed slots, plain `+=` over its records, a diagonal pair's mirrored at its end | wrong |
+| `seri` | its first ket record stores `=`, the rest `+=`, into the packed rows | wrong |
+| `sxeri` | the same, stored or added by the launch's `add` | wrong |
+
+**Which starve when split.** `ssd2eri3` alone is a warp a cell, and it
+gains 3 times where the thread families gain 75 to 150: lane 0 forms each
+bra record's E tables in shared memory while 31 lanes wait, and its
+one-warp blocks fill a third of an SM ([`hessian.md`](hessian.md),
+"Deep contractions"). Its gly5 launches of 246,030 and 795,497 shallow cells
+take the 1.7 s a split ZnH₂ launch does.
+
+**The recommendation.** For the user's scope decision, in the order
+that unblocks the most: item 1 is one workspace PR; items 2, 3 and 5 are
+a FelizJueves PR each, then a workspace PR that regenerates the kernels
+and splits; item 4 is FelizJueves alone. gly5 loses nothing under the
+budget split in any family (within 3%, and `ssxeri3` gains 2 times
+there), since its cells are shallow and its launches already wide.
+
+1. **The split, in the workspace alone, for `ssgeri3` and `ssd2eri3`**
+   (the gradient's and the explicit Hessian's launches,
+   `integrals/gpu/src/df_eri/gradient.rs`'s `launch_batch`). Each cell
+   `(pair, aux shell)` is written as its sub-cells: over the launch,
+   `W = max(1, ⌈Σ n_bra n_aux / T⌉)`; a cell of `n_bra n_aux ≤ W` stays
+   whole; otherwise its aux record range is cut into
+   `k_a = min(n_aux, ⌈n_bra n_aux / W⌉)` near-equal ranges, then its bra
+   range into `k_b = min(n_bra, ⌈n_bra ⌈n_aux / k_a⌉ / W⌉)`, every other
+   field copied. `n_bra` is the kept pair's record count (its `[i32; 6]`'s
+   first two fields), `n_aux` the aux shell's (`aux_rec[s + 1] -
+   aux_rec[s]`). The count is a host function of those two and `W`, so
+   `gradient.rs`'s `launches`, which sizes `cells` and `h_cells` through
+   `cell_bytes` and `batch_fits`, returns sub-cells rather than
+   `pairs × shells`: a launch's sub-cells are at most `n_cell + 4 T`
+   (measured under `n_cell + T`), so the largest launch's device cells
+   and each split launch's pinned span grow by at most 16 MB at ten
+   fields, and only where a cell is deep. `T` is the kernel's,
+   not Rust's: the launch shape stays with the kernel ("Launch shape and
+   dispatch"), so each launcher's header exports its target as a constant
+   beside its momentum limits (`FB_THREE_CENTER_GRADIENT_CELL_TARGET`,
+   100,000, about the RTX 3080's 104,448 resident threads, and
+   `FB_THREE_CENTER_HESSIAN_CELL_TARGET`, 3,125 cells of a warp), and the
+   bindings carry it. Measured: the ZnH₂ gradient's kernels 151.6 s to
+   2.0 s, Zn(gly)₂'s 158.6 s to 10.8 s, agreeing with the whole cells to
+   6e-13 of the largest element; the Hessian's, ZnH₂'s 80 s to 25 s and
+   Zn(gly)₂'s 207 s to 155 s, to 2e-10. No FelizJueves change. PR 2530's
+   ZnH₂ cc-pVTZ gradient should fall from 340 s to tens of seconds (its
+   generator's one-aux-record cells already gave 34 s); its Hessian gains
+   at most the 3 times above until item 4.
+2. **`ssxeri3` accumulates** (FelizJueves, then the workspace).
+   `felizjueves/gradient/kernel_xeri3.py`'s `build_xeri3_kernel` drops
+   the cell's zeroing of its slots and stores with `atomicAdd`,
+   regenerated by `tools/emit/df_gradient_kernels.py`; its doc's "plain
+   stores, no atomic" goes. The caller already zeroes the block
+   (`jk_derivative.rs`'s `derivative_block`, `up.zero` over the block or
+   its rows), so the workspace adds only item 1's split there, through
+   `block_sizes`'s `launches` for its sizing, which reaches the
+   derivative J/K and the Hessian's cross terms (`hessian.rs`). Measured,
+   time only: ZnH₂'s blocks 204 s to 2.0 s, Zn(gly)₂'s 485 s to 15 s,
+   gly5's 5.8 s to 3.0 s; the atomics' cost on top is not measured.
+3. **`ssperi3` accumulates** (FelizJueves, then the workspace).
+   `felizjueves/eri/density_fit/kernel_eri3.py`'s packed kernel
+   (`_packed_kernel`, `_packed_body`) drops the cell's zeroing, adds with
+   `atomicAdd`, and moves a diagonal pair's mirror from the cell's end
+   into each sub-cell's own adds (a sub-cell writes both `(a, b)` and
+   `(b, a)` of its partial sum, `a > b`), regenerated by
+   `tools/emit/packed_three_center_kernels.py`. The build
+   (`builder.rs`'s `launch`) then zeroes every batch, not only one with a
+   dropped pair, and splits as item 1; `layout.rs`'s `ring_layout` sizes
+   each momentum's `h_cells` region by the sub-cells. Measured, time only:
+   ZnH₂'s B kernels 9.6 s to 0.22 s, Zn(gly)₂'s 12.2 s to 2.1 s, once a
+   calculation.
+4. **`ssd2eri3`'s mapping** (FelizJueves). In
+   `felizjueves/hessian/kernel_d2eri3.py`'s warp-shared tower form, the
+   lanes form each bra record's E tables together (an entry a lane)
+   rather than lane 0 alone, and a block holds several cells' warps
+   (`ssd2eri3_block_dim`'s first extent past 1), so an SM is not capped at
+   16 warps; the target of item 1 is then re-measured. Item 1 cannot
+   reach this cost: Zn(gly)₂'s explicit Hessian kernels stay at 155 s
+   split, its `⟨1,1,2⟩` 13 s at any split, so on a molecule with a Zn the
+   Hessian's three-center term waits on this item. gly5 gains from it
+   too: its explicit Hessian kernels are 18 s.
+5. **The conventional ERI accumulates, then its pairs split**
+   (FelizJueves, then the workspace). `felizjueves/eri/full_eri/`'s
+   packed kernel `seri` (`kernel_eri.py`, through `packed.py`'s layout)
+   stores its first ket record with `=` and the rest with `+=`, and its
+   scatter `sxeri` (`build_scatter_kernel`) stores or adds by `add`: both
+   become `atomicAdd`, regenerated by `tools/emit/conventional_kernels.py`,
+   and the workspace zeroes each row batch before its classes' launches
+   (`integrals/gpu/src/conventional/build.rs`) and each pass's target
+   before an `add = 0` scatter (`pass.rs`). Then the split goes into the
+   pair tables, not the tasks: a deep pair's record range is cut into
+   sub-pairs, each a pair-table row of `FB_CONVENTIONAL_PAIR_FIELDS` with
+   the pair's offsets and a sub-range of its records, under item 1's `W`
+   over a class's tasks; `fb-integrals-sys`'s `row_tasks` and
+   `pass_tasks` then name every sub-pair of each pair in a task, keeping
+   "each ket pair at or before the bra pair" at the level of whole pairs
+   so a sub-pair pair is neither lost nor named twice. Not measured split:
+   the probe of its tasks is this item's first step.
+
 ## Scratch: the workspace query
 
 **The C++ tree has no query.** A launcher that needs scratch takes it as
