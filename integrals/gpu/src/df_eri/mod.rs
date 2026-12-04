@@ -93,6 +93,7 @@ mod manager;
 mod pass;
 mod rotation;
 mod slab;
+mod split;
 
 pub(crate) use layout::Regions;
 pub(crate) use manager::GpuState;

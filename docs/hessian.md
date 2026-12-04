@@ -611,6 +611,19 @@ What the tables say, family by family:
   one aux record. It is the one warp-a-cell kernel, and it starves when
   split.
 
+**The split, built** (#2534, [`gpu_layer.md`](gpu_layer.md), "Deep
+contractions", item 1): `gradient.rs`'s `launch_batch` cuts every
+`ssgeri3` and `ssd2eri3` launch at its kernel's target, the launcher
+headers' `FB_THREE_CENTER_GRADIENT_CELL_TARGET` and
+`FB_THREE_CENTER_HESSIAN_CELL_TARGET`, by `df_eri/split.rs`, and makes a
+launch whose sub-cells outgrow the cells' room as several. Through the
+binary (`calculation = "gradient"`, the `df_gradient` step's run in
+`timing.json`, the RTX 3080 under the card lock with no other process,
+2026-12-04): ZnH₂ in cc-pVDZ / cc-pVDZ-acCD-6-6, 146.3 s to 2.00 s, the
+probe's 2.04 s for the kernels alone; gly5 in cc-pVDZ / cc-pVDZ-JKFIT,
+1.80 s to 1.61 s. The gradients agree to 1.8e-13 and 1.3e-12
+hartree/bohr, against largest components of 0.013 and 0.069.
+
 ### Frequencies
 
 The mass-weighted Hessian with translations and rotations projected out,

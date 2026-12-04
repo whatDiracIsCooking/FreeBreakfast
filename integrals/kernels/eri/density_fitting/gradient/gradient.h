@@ -44,6 +44,14 @@ extern "C" {
 /// shell.
 #define FB_THREE_CENTER_GRADIENT_CELL_FIELDS ((int32_t)10)
 
+/// The sub-cells one ssgeri3 launch is cut toward, one thread a sub-cell: about
+/// the RTX 3080's 104,448 resident threads. A caller cuts a launch's deep cells
+/// into sub-cells of at most W = max(1, ceil(sum n_bra n_aux / T)) record
+/// products, the aux record range first, then the bra range
+/// (docs/gpu_layer.md, "Deep contractions"); the kernel adds, so a cell's
+/// sub-cells sum to it. The launch shape stays here, with the kernel.
+#define FB_THREE_CENTER_GRADIENT_CELL_TARGET ((int32_t)100000)
+
 /// Adds class (cls->la, cls->lb, lp)'s share of
 /// sum_mnP gamma_mnP d(mn|P)/dR into g, n_atom x 3 at 3 A + k, on stream:
 /// the generated ssgeri3<la, lb, lp>, one thread per cell, each adding its

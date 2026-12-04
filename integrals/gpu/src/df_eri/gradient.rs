@@ -16,8 +16,8 @@ use fb_core::error_handling::Result;
 use fb_core::error_handling::{Error, Status};
 use fb_core::{eq, lt};
 use fb_core_gpu::budget::{
-    DeviceBuf, DeviceScratch, DeviceTenant, Layout, Lease, LockId, ManagerId, PinnedBuf,
-    PinnedScratch, PinnedTenant, Span,
+    DeviceBuf, DeviceScratch, DeviceTenant, Lease, LockId, ManagerId, PinnedBuf, PinnedScratch,
+    PinnedTenant, Span,
 };
 use fb_core_gpu::device::{
     DeviceSlice, ForkStream, GpuResources, Part, PartMut, Pending, part, part_mut,
@@ -26,8 +26,9 @@ use fb_core_gpu::device::{
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_integrals_sys::{
     FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM, FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM,
-    FB_THREE_CENTER_GRADIENT_CELL_FIELDS, gather_tables, packed_gather,
-    three_center_gradient_class, three_center_hessian_class,
+    FB_THREE_CENTER_GRADIENT_CELL_FIELDS, FB_THREE_CENTER_GRADIENT_CELL_TARGET,
+    FB_THREE_CENTER_HESSIAN_CELL_TARGET, gather_tables, packed_gather, three_center_gradient_class,
+    three_center_hessian_class,
 };
 
 use super::builder::upload_aux;
@@ -37,6 +38,7 @@ use super::layout::{
 };
 use super::manager::{GpuState, batch_widths, sized};
 use super::pass::pair_columns;
+use super::split::{Split, histogram, sub_cells};
 use super::{DEFAULT_MEM_PER_GPU, EriDims, EriManager, GPU0, for_each_pair};
 use crate::records::{BraRecords, class_of};
 
@@ -162,15 +164,36 @@ pub(super) fn launches(
     out
 }
 
+/// The most sub-cells of any launch of one aux batch `shells`: each
+/// class's kept pairs, `bra` the histogram of their bra record counts,
+/// against the batch's shells of one momentum, cut into sub-cells
+/// (`split.rs`) by either kernel ([`Kernel::target`]), since a pass may
+/// launch both over one plan.
+fn most_sub_cells(aux: &BasisSet, bra: &[Vec<(usize, usize)>], shells: &Range<usize>) -> usize {
+    let n: Vec<usize> = bra.iter().map(|h| h.iter().map(|x| x.1).sum()).collect();
+    (launches(aux, &n, shells).into_iter())
+        .flat_map(|(c, lp, _)| {
+            let a = histogram(
+                (shells.clone().map(|s| &aux.shells()[s]))
+                    .filter(|sh| sh.angular_momentum() == lp)
+                    .map(|sh| sh.nprimitives() as usize),
+            );
+            [Kernel::Gradient, Kernel::Hessian].map(|k| sub_cells(&bra[c], &a, k.target()))
+        })
+        .max()
+        .unwrap_or(0)
+}
+
 /// The ERI buffer and its staging during a gradient pass, at aux batches
 /// of at most `rows` rows: the gather weights (the J/K pass's first region,
 /// written by the build), the gather tables, one batch's packed rows, its
 /// squares (then Γ, then a column chunk of the fit), X (then Y), its
-/// occupied pairs of every factor (then their fitted rows), the cells of
-/// the largest launch, and on several GPUs a GPU's copies of D and of each
-/// factor; pinned, the tables, the packed rows (then a column chunk), the
-/// occupied pairs, every launch's cells of a batch, and on several GPUs
-/// gpu0's host end of the copies.
+/// occupied pairs of every factor (then their fitted rows), one launch's
+/// cells, and on several GPUs a GPU's copies of D and of each factor;
+/// pinned, the tables, the packed rows (then a column chunk), the occupied
+/// pairs, one launch's cells, and on several GPUs gpu0's host end of the
+/// copies. A launch of more sub-cells than the cells hold is made as
+/// several, one after the other (`launch_batch`).
 pub(super) struct GradientLayout {
     r: Regions,
     p: Regions,
@@ -192,14 +215,14 @@ pub(super) struct GradientLayout {
 }
 
 /// The layout at `rows`, with `pairs` occupied pairs a row over every
-/// factor, the widest factor `k`, the largest launch `cells` cells and a
-/// batch's cells `h_cells` bytes; with `copies` the lengths of D and of
-/// each factor on a GPU past gpu0, empty on one GPU.
+/// factor, the widest factor `k`, a launch's `cells` cells; with `copies`
+/// the lengths of D and of each factor on a GPU past gpu0, empty on one
+/// GPU.
 fn gradient_layout(
     d: &EriDims,
     rows: usize,
     (pairs, k): (usize, usize),
-    (cells, h_cells): (usize, usize),
+    cells: usize,
     copies: &[usize],
 ) -> GradientLayout {
     let (n2, n_col, q) = (d.n_ao * d.n_ao, d.n_col, d.n_aux);
@@ -216,33 +239,11 @@ fn gradient_layout(
         h_tables: p.add::<i32>(2 * n_col),
         h_packed: p.add::<f64>((rows * n_col).max(q)),
         h_ab: p.add::<f64>(rows * pairs),
-        h_cells: p.add::<u8>(h_cells),
+        h_cells: p.add::<i32>(GRADIENT_CELL_FIELDS * cells),
         h_copy: copies.iter().copied().max().map(|len| p.add::<f64>(len)),
         r,
         p,
     }
-}
-
-/// The launches' cells of one batch as pinned spans, one per launch, each
-/// at the next 64-byte boundary from `at`'s start; and their bytes.
-fn cell_spans(p: &Regions, at: usize, launches: &[(usize, i32, usize)]) -> Vec<Span<i32>> {
-    let mut l = Layout::new();
-    for &b in &p.0[..at] {
-        let _ = l.span::<u8>(b);
-    }
-    launches
-        .iter()
-        .map(|&(_, _, n)| l.span(GRADIENT_CELL_FIELDS * n))
-        .collect()
-}
-
-/// A batch's cells' pinned bytes, laid out as [`cell_spans`] lays them.
-fn cell_bytes(launches: &[(usize, i32, usize)]) -> usize {
-    let mut l = Layout::new();
-    for &(_, _, n) in launches {
-        let _ = l.span::<i32>(GRADIENT_CELL_FIELDS * n);
-    }
-    l.bytes()
 }
 
 /// Each shell's atom.
@@ -268,6 +269,9 @@ pub(super) struct Plan<'p> {
     pub(super) width: usize,
     pub(super) batches: Vec<Range<usize>>,
     launches: Vec<Vec<(usize, i32, usize)>>,
+    /// The cells one kernel launch holds: a launch of more sub-cells is
+    /// made as several.
+    slot: usize,
     /// Each class's kept pairs: record range, spherical offsets, atoms.
     kept: Vec<Vec<[i32; 6]>>,
     pub(super) aux_atom: Vec<i32>,
@@ -433,14 +437,13 @@ fn batch_fits(
     let pairs: usize = ks.iter().map(|k| k * k).sum();
     let kmax = ks.iter().copied().max().unwrap_or(0);
     let mut rows = 0;
-    let (mut cells, mut h_cells) = (0, 0);
+    let mut cells = 0;
     for b in &aux_batches(aux, w) {
         rows = rows.max(aux_funcs(aux, b).len());
         let ls = launches(aux, kept, b);
         cells = ls.iter().map(|l| l.2).fold(cells, usize::max);
-        h_cells = h_cells.max(cell_bytes(&ls));
     }
-    let l = gradient_layout(d, rows, (pairs, kmax), (cells, h_cells), copies);
+    let l = gradient_layout(d, rows, (pairs, kmax), cells, copies);
     l.r.bytes() <= buf && l.p.bytes() <= pinned
 }
 
@@ -627,25 +630,32 @@ impl EriManager {
             .map(|l| l.2)
             .max()
             .unwrap_or(0);
-        let h_cells_max = (all_launches.iter())
-            .map(|ls| cell_bytes(ls))
-            .max()
-            .unwrap_or(0);
         let kmax = ks.iter().copied().max().unwrap_or(0);
         let all_pairs: usize = ks.iter().map(|k| k * k).sum();
-        let gl = gradient_layout(
-            d,
-            rows_max,
-            (all_pairs, kmax),
-            (cells_max, h_cells_max),
-            &copies,
-        );
+        // The cells a launch is made of: the most sub-cells of any launch
+        // (`docs/gpu_layer.md`, "Deep contractions"), or as many as the
+        // room left at this width holds, never fewer than the whole cells
+        // of the largest launch, which the width was cut to hold.
+        let bra_recs: Vec<Vec<(usize, usize)>> = (kept.iter())
+            .map(|ps| histogram(ps.iter().map(|p| (p[1] - p[0]) as usize)))
+            .collect();
+        let most = (batches.iter())
+            .map(|s| most_sub_cells(aux, &bra_recs, s))
+            .max()
+            .unwrap_or(0);
+        let layout = |cells| gradient_layout(d, rows_max, (all_pairs, kmax), cells, &copies);
+        let slot = widest(cells_max, most, &|cells| {
+            let l = layout(cells);
+            l.r.bytes() <= room.0 && l.p.bytes() <= room.1
+        });
+        let gl = layout(slot);
         Some(Plan {
             d,
             bases,
             width,
             batches,
             launches: all_launches,
+            slot,
             kept,
             aux_atom: shell_atoms(aux),
             at_pair: ks
@@ -1253,6 +1263,16 @@ pub(super) enum Kernel {
 }
 
 impl Kernel {
+    /// The sub-cells one launch is cut toward, the launcher header's
+    /// (`FB_THREE_CENTER_GRADIENT_CELL_TARGET`,
+    /// `FB_THREE_CENTER_HESSIAN_CELL_TARGET`).
+    fn target(self) -> usize {
+        match self {
+            Kernel::Gradient => FB_THREE_CENTER_GRADIENT_CELL_TARGET as usize,
+            Kernel::Hessian => FB_THREE_CENTER_HESSIAN_CELL_TARGET as usize,
+        }
+    }
+
     /// The length of one term's accumulator at `n_atom` atoms.
     pub(super) fn len(self, n_atom: usize) -> usize {
         match self {
@@ -1298,11 +1318,7 @@ pub(super) fn three_center(
     let mut squares = buf.tenant(&gl.r.span::<f64>(gl.squares, (rows_max * n2).max(q)));
     let mut xy = buf.tenant(&gl.r.span::<f64>(gl.xy, rows_max * n * p.kmax));
     let mut ab = buf.tenant(&gl.r.span::<f64>(gl.ab, rows_max * all_pairs));
-    let cells_max = (p.launches.iter().flatten())
-        .map(|l| l.2)
-        .max()
-        .unwrap_or(0);
-    let mut cells_dev = buf.tenant(&gl.r.span::<i32>(gl.cells, GRADIENT_CELL_FIELDS * cells_max));
+    let mut cells_dev = buf.tenant(&gl.r.span::<i32>(gl.cells, GRADIENT_CELL_FIELDS * p.slot));
     let mut h_ab = Some(pinned.tenant(&gl.p.span::<f64>(gl.h_ab, rows_max * all_pairs)));
     let records = (
         d,
@@ -1387,7 +1403,7 @@ pub(super) fn three_center(
             uploads.extend(launch_batch(
                 kernel,
                 records,
-                (ring, pinned, gl, ls, s, &p.kept),
+                (ring, pinned, (gl, p.slot), ls, s, &p.kept),
                 (
                     &mut cells_dev,
                     &part(&squares, 0, rows * n2),
@@ -1409,7 +1425,7 @@ pub(super) fn three_center(
             uploads.extend(launch_batch(
                 kernel,
                 records,
-                (ring, pinned, gl, ls, s, &p.kept),
+                (ring, pinned, (gl, p.slot), ls, s, &p.kept),
                 (
                     &mut cells_dev,
                     &part(&squares, 0, rows * n2),
@@ -1426,7 +1442,7 @@ pub(super) fn three_center(
             uploads.extend(launch_batch(
                 kernel,
                 records,
-                (ring, pinned, gl, ls, s, &p.kept),
+                (ring, pinned, (gl, p.slot), ls, s, &p.kept),
                 (
                     &mut cells_dev,
                     &part(&squares, 0, rows * n2),
@@ -1461,17 +1477,21 @@ type Records<'r, 'a> = (
 /// One batch's launches of `kernel` on `ring`'s stream: each launch of
 /// `ls`, a class's kept pairs against the batch's aux shells `shells` of
 /// one momentum, adding its sum over the batch's `rows` of `gamma` into
-/// `acc`. Each launch's cells are written into a tenant of its own of the
-/// pinned staging (`gl`'s `h_cells`) and uploaded by the binding into
-/// `cells`, one after the other on the stream. Returns the uploads.
+/// `acc`. Each launch's cells are cut into sub-cells at the kernel's
+/// target ([`Split`], `docs/gpu_layer.md`, "Deep contractions"), and made
+/// as kernel launches of at most `slot` sub-cells each, one after the
+/// other on the stream: each written into the pinned staging (`gl`'s
+/// `h_cells`) once the one before it has gone up, and uploaded by the
+/// binding into `cells`. The kernels add, so a cell's sub-cells, in any
+/// launches, sum to it. Returns the upload still in flight.
 #[allow(clippy::type_complexity, reason = "a private helper's inputs, grouped")]
 fn launch_batch<'s>(
     kernel: Kernel,
     (d, (basis, aux), bra, (aux_dev, aux_rec, aux_sph, aux_atom)): Records<'_, '_>,
-    (ring, pinned, gl, ls, shells, kept): (
+    (ring, pinned, (gl, slot), ls, shells, kept): (
         &'s ForkStream,
         &mut PinnedBuf<u8>,
-        &GradientLayout,
+        (&GradientLayout, usize),
         &[(usize, i32, usize)],
         &Range<usize>,
         &[Vec<[i32; 6]>],
@@ -1482,51 +1502,75 @@ fn launch_batch<'s>(
         usize,
         &mut PartMut<'_, f64>,
     ),
-) -> Result<Vec<Pending<'s, PinnedTenant<i32>>>> {
+) -> Result<Option<Pending<'s, PinnedTenant<i32>>>> {
     let p0 = aux_funcs(aux, shells).start as i32;
     let n_atom = basis.natoms() as usize;
-    let spans = cell_spans(&gl.p, gl.h_cells, ls);
-    let mut flights = Vec::new();
-    for (&(c, lp, n_cell), span) in ls.iter().zip(spans) {
+    let mut flight: Option<Pending<'s, PinnedTenant<i32>>> = None;
+    for &(c, lp, _) in ls {
         let class = &d.classes[c];
-        let mut h = pinned.tenant(&span);
         let of_l: Vec<usize> = shells
             .clone()
             .filter(|&s| aux.shells()[s].angular_momentum() == lp)
             .collect();
-        let mut k = 0;
-        for pair in &kept[c] {
-            for &s in &of_l {
-                let fields = [
-                    pair[0],
-                    pair[1],
-                    aux_rec[s],
-                    aux_rec[s + 1],
-                    pair[2],
-                    pair[3],
-                    aux_sph[s] - p0,
-                    pair[4],
-                    pair[5],
-                    aux_atom[s],
-                ];
+        let n_bra = |p: &[i32; 6]| (p[1] - p[0]) as usize;
+        let n_aux = |s: usize| (aux_rec[s + 1] - aux_rec[s]) as usize;
+        let work = kept[c].iter().map(n_bra).sum::<usize>()
+            * of_l.iter().map(|&s| n_aux(s)).sum::<usize>();
+        let split = Split::over(work, kernel.target());
+        let mut left: usize = (kept[c].iter())
+            .map(|p| {
+                of_l.iter()
+                    .map(|&s| split.count(n_bra(p), n_aux(s)))
+                    .sum::<usize>()
+            })
+            .sum();
+        // Every sub-cell's ten fields, pair by pair, shell by shell.
+        let mut sub = kept[c].iter().flat_map(|pair| {
+            of_l.iter().flat_map(move |&s| {
+                (split.cut(pair[0]..pair[1], aux_rec[s]..aux_rec[s + 1])).map(move |(b, a)| {
+                    [
+                        b.start,
+                        b.end,
+                        a.start,
+                        a.end,
+                        pair[2],
+                        pair[3],
+                        aux_sph[s] - p0,
+                        pair[4],
+                        pair[5],
+                        aux_atom[s],
+                    ]
+                })
+            })
+        });
+        while left > 0 {
+            let n_cell = left.min(slot);
+            left -= n_cell;
+            // The staging is written once its last upload has run.
+            if let Some(up) = flight.take() {
+                drop(ring_wait!(up)?);
+            }
+            let mut h = pinned.tenant(&gl.p.span::<i32>(gl.h_cells, GRADIENT_CELL_FIELDS * n_cell));
+            for (k, fields) in sub.by_ref().take(n_cell).enumerate() {
                 for (f, v) in fields.into_iter().enumerate() {
                     h[f * n_cell + k] = v;
                 }
-                k += 1;
             }
+            let class_l = (class.la, class.lb, lp);
+            let dims = (d.n_ao, rows, n_atom);
+            let (n_rec, rec, n_aux_rec) = (class.n_rec, &bra.rec_f[c], d.n_aux_prim);
+            let stream = ring.stream();
+            flight = Some(match kernel {
+                Kernel::Gradient => three_center_gradient_class(
+                    stream, class_l, n_rec, rec, n_aux_rec, aux_dev, n_cell, h, cells, dims, gamma,
+                    acc,
+                )?,
+                Kernel::Hessian => three_center_hessian_class(
+                    stream, class_l, n_rec, rec, n_aux_rec, aux_dev, n_cell, h, cells, dims, gamma,
+                    acc,
+                )?,
+            });
         }
-        let class_l = (class.la, class.lb, lp);
-        let dims = (d.n_ao, rows, n_atom);
-        let (n_rec, rec, n_aux_rec) = (class.n_rec, &bra.rec_f[c], d.n_aux_prim);
-        let stream = ring.stream();
-        flights.push(match kernel {
-            Kernel::Gradient => three_center_gradient_class(
-                stream, class_l, n_rec, rec, n_aux_rec, aux_dev, n_cell, h, cells, dims, gamma, acc,
-            )?,
-            Kernel::Hessian => three_center_hessian_class(
-                stream, class_l, n_rec, rec, n_aux_rec, aux_dev, n_cell, h, cells, dims, gamma, acc,
-            )?,
-        });
     }
-    Ok(flights)
+    Ok(flight)
 }
