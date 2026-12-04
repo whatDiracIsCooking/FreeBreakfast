@@ -461,12 +461,13 @@ fn copy_lens(n_ao: usize, ks: &[usize], n_gpus: usize) -> Vec<usize> {
 
 impl EriManager {
     /// Refuse bases past the derivative kernels' tables, before any
-    /// launch: the energy's reach an orbital shell of g and an aux shell of
-    /// l = 8, the gradient's and the Hessian's ([`Self::gradient`],
-    /// [`Self::hessian`], [`Self::jk_derivative`], each of which asks this
-    /// first) only f and i (`FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM`,
-    /// `FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`). A step's `mem_budget`
-    /// asks it too, so a plan refuses what the pass would after the SCF.
+    /// launch: an orbital shell past g or an aux shell past l = 8
+    /// (`FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM`,
+    /// `FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`), the energy's reach,
+    /// so every basis with an energy passes. [`Self::gradient`],
+    /// [`Self::hessian`] and [`Self::jk_derivative`] each ask this first,
+    /// and a step's `mem_budget` asks it too, so a plan refuses what the
+    /// pass would after the SCF.
     ///
     /// ```
     /// use fb_integrals::df_eri::{EriDims, EriManager};
@@ -475,17 +476,15 @@ impl EriManager {
     /// let place = |stamp: fb_basis::BasisStamp| {
     ///     stamp.primitive_normalized().place(&molecule).unwrap()
     /// };
-    /// let jkfit = place(fb_io::basis::resolve_aux_basis("def2-universal-jkfit").unwrap());
-    /// // Zn's shells: through f in cc-pVDZ, through g in cc-pVTZ.
-    /// let dz = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    /// // Zn's shells: through g in cc-pVTZ, its acCD set's through l = 8.
     /// let tz = place(fb_io::basis::resolve_basis("cc-pvtz").unwrap());
-    /// assert!(EriManager::derivatives_reach(&EriDims::count(&dz, Some(&jkfit))).is_ok());
-    /// assert!(EriManager::derivatives_reach(&EriDims::count(&tz, Some(&jkfit))).is_err());
+    /// let accd = place(fb_io::basis::resolve_aux_basis("cc-pvtz-accd-6-6").unwrap());
+    /// assert!(EriManager::derivatives_reach(&EriDims::count(&tz, Some(&accd))).is_ok());
     /// ```
     ///
     /// # Errors
-    /// `Unsupported`, naming the momentum, for an orbital shell past f or
-    /// an aux shell past i.
+    /// `Unsupported`, naming the momentum, for an orbital shell past g or
+    /// an aux shell past l = 8.
     pub fn derivatives_reach(dims: &EriDims) -> Status {
         let lb = dims.classes.iter().map(|c| c.lb).max().unwrap_or(0);
         if lb > FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM {
@@ -758,8 +757,7 @@ impl EriManager {
     /// batch of one aux shell fits the ERI buffer: raise `[eri]
     /// mem_per_gpu`. [`Self::gradient_fits`] asks the same of a plan.
     /// `Unsupported`, before anything is launched, for an orbital shell past
-    /// f or an aux shell past i: the energy reaches g and l = 8, its
-    /// derivatives do not.
+    /// g or an aux shell past l = 8 ([`Self::derivatives_reach`]).
     ///
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare

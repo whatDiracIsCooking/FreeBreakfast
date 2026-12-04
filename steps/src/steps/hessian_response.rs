@@ -388,7 +388,7 @@ impl Step<MainBus> for HessianResponseStep {
     /// `InvalidConfig` with no `[hessian]` or no `[eri]`, and, loading,
     /// for a `hessian_response.json` that is not the record. `Unsupported`
     /// for a basis past the derivative kernels' momenta
-    /// ([`EriManager::derivatives_reach`]: f orbitals, i aux), with no
+    /// ([`EriManager::derivatives_reach`]: g orbitals, l = 8 aux), with no
     /// virtual orbital, and, naming `[eri] mem_per_gpu` and its value, when the
     /// ERI buffer it gives holds no batch of one atom, so
     /// `--budget-only` and the plan refuse what the run would refuse after

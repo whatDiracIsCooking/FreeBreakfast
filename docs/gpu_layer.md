@@ -121,7 +121,7 @@ as the precision casts joined, then as the mixed-precision axpy joined,
 then as the hipBLASLt routing's query joined, then as the DIIS solve left
 for a library of its own; `FB_DIIS_ABI_VERSION` is 2, the bordered DIIS
 solve, bumped as the EDIIS solve and blend joined it;
-`FB_INTEGRALS_ABI_VERSION` is 27, bumped as the kinetic and
+`FB_INTEGRALS_ABI_VERSION` is 28, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
 order left (`fb_mmd_order` and its query removed, `fb_mmd_records` taking
@@ -157,7 +157,8 @@ spherical packed triangle, then as its scatter passes'
 and the Hessian's (`FB_THREE_CENTER_GRADIENT_CELL_TARGET`,
 `FB_THREE_CENTER_HESSIAN_CELL_TARGET`) joined, then as
 the conventional pass's `add` left, its kernels adding atomically, and
-`FB_CONVENTIONAL_SPLIT_TARGET` joined (#2538);
+`FB_CONVENTIONAL_SPLIT_TARGET` joined (#2538), then as the
+derivatives' tables reached g and l = 8 with the energy's;
 `FB_LOCALIZATION_ABI_VERSION` is 1, the Pipek-Mezey launchers; `fb-doc-check`'s
 `doc_lists.rs` holds these numbers to the headers). The bump is held:
 `devtools/rust-bindings.py` records in each module's bindings, beside the
@@ -356,7 +357,7 @@ unit cannot include the `.cu`'s table. The forked C headers export it
 instead (`FB_RECORD_BOUND_MAX_MOMENTUM`, `FB_THREE_CENTER_MAX_MOMENTUM`,
 `FB_THREE_CENTER_AUX_MAX_MOMENTUM`, and the derivatives' own
 `FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM` and
-`FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`, lower than the energy's), each
+`FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`, equal to the energy's), each
 `.cu` asserts it against its table, the
 bindings carry it as a Rust `const`, and the safe wrapper can refuse an
 unsupported momentum before the call, at tier 2, with the same number the

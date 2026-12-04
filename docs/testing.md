@@ -1101,16 +1101,22 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `eri_device.rs`'s
   `the_screen_zeroes_only_columns_under_the_threshold_on_benzene` is its
   family's representative.
-- `fb-integrals`' `matches_the_difference_of_the_gradient_and_sums_to_zero_in_cc_pvtz`
+- `fb-integrals`' `matches_the_difference_of_the_gradient_and_sums_to_zero_at_g_and_l_8`
   (`tests/three_center_hessian.rs`), the three-center second derivative
-  of a water in cc-pVTZ / cc-pVTZ-JKFIT against a fourth-order central
-  difference of the gradient, 36 gradients over the whole ladder;
+  of a skew ZnH2 in cc-pVTZ / cc-pVTZ-acCD-6-6, the whole ladder through
+  `(gg|8)`, against its committed difference of the gradient;
   `matches_the_difference_of_the_gradient_and_sums_to_zero_in_cc_pvdz` is
   its family's representative.
 - `fb-steps`' `gly10s_check_converges_at_the_defaults`
   (`tests/stability_device.rs`), gly10's stability check at the
   `[stability]` defaults, about 15 s of SCF and Davidson; water's
   `waters_lowest_eigenvalues_match_pyscf` is its family's representative.
+- `fb-integrals`' `matches_the_difference_and_sums_to_zero_at_g_and_l_8`
+  (`tests/three_center_gradient.rs`), the same ZnH2's three-center
+  gradient against its committed difference, its guard the whole
+  ladder's (mn|P) contracted on the host;
+  `matches_the_difference_and_sums_to_zero_in_cc_pvdz` is its family's
+  representative.
 - `fb-steps`' `the_skew_water_in_cc_pvtz_matches_pyscf`
   (`tests/hessian_device.rs`), `calculation = "hessian"` on the skew water
   in cc-pVTZ / cc-pVTZ-JKFIT against PySCF's `df.hessian.rhf`, the whole
@@ -1552,6 +1558,38 @@ and the diff reviewed.
   through the overlap (D S D, not D). The constants are the tree's
   (CODATA 2018). Each of those cost the C++ tree a round of debugging a
   "wrong" result that was a different calculation.
+
+#### Finite-difference references are generated, not recomputed
+
+A derivative checked against a finite difference costs the difference:
+four displaced evaluations a direction, each the whole calculation the
+derivative is taken of. That difference changes only when the code it
+differences does, so a test does not take it again every run. Four parts
+hold it:
+
+1. **A generator** computes the difference and writes the reference: a
+   case of the test file, `writes_the_difference_references`, that runs
+   only under `FB_WRITE_FD_REFERENCES=1` and otherwise returns at once, so
+   no gate takes a difference.
+2. **A committed reference** it writes beside the crate that reads it,
+   `tests/data/<test>_fd.json`, with its provenance: the command that
+   wrote it, the card and the revision, and what it was taken at (the
+   step, the seeds of the data and of the directions).
+3. **The test compares against the committed data**, never recomputing
+   the difference: the analytic derivative, contracted with each direction,
+   against the stored difference at the bar its analysis fixed.
+4. **A staleness guard** in the same check: the quantity the difference
+   was taken of, at the undisplaced geometry, against a stored copy at a
+   bar fixed by analysis. When the code the reference was taken from
+   changes what it computes, the guard fails, naming the command that
+   writes the reference again.
+
+`fb-integrals`' kernel tests, `three_center_gradient.rs` and
+`three_center_hessian.rs`, are the first (#2385), through
+`integrals/gpu/tests/common/fd.rs`. `doc_check/tests/fd_references.rs`
+fails a committed reference without its command, provenance, generator
+case or guard. The tree's other finite-difference tests still take their
+differences each run until they move to it (#2506).
 
 ### Determinism and placements
 

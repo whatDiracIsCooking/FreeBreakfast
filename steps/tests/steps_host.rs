@@ -823,54 +823,68 @@ fn a_gradient_buffer_with_no_one_shell_batch_is_refused_when_budgeted() {
     fb_steps::run(config.unwrap(), Backing::Dry).expect("the SCF's plan at the same [eri]");
 }
 
-/// A gradient or a Hessian over a basis past the derivative kernels'
-/// momenta, refused by the dry plan before anything runs, `Unsupported`
-/// naming the momentum: ZnH2 in cc-pVTZ, whose Zn has a g shell, over
-/// def2-universal-JKFIT; and in cc-pVDZ, through f, over
-/// `def2-universal-jkfit-l8.json`, whose Zn has an aux shell of l = 8. The
-/// energy's plan over either is accepted: its kernels reach g and l = 8.
+/// A gradient or a Hessian reaches as far as the energy: ZnH2 in cc-pVTZ,
+/// whose Zn has a g shell, over def2-universal-JKFIT, and in cc-pVDZ over
+/// `def2-universal-jkfit-l8.json`, whose Zn has an aux shell of l = 8, are
+/// planned by the dry run. Past the derivative kernels' momenta it is
+/// refused before anything runs, `Unsupported` naming the momentum: the same
+/// aux set with that shell raised to l = 9, written beside the configs,
+/// whose energy's plan is still accepted (its kernels refuse it at launch).
 #[test]
 fn a_derivative_past_its_kernels_momenta_is_refused_when_planned() {
-    let l8 = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data/def2-universal-jkfit-l8.json")
-        .display()
-        .to_string();
-    for (basis, aux, why) in [
-        (
-            "cc-pvtz",
-            "def2-universal-jkfit".to_owned(),
-            "orbital shells up to l = 3, and the basis has one of l = 4",
-        ),
-        (
-            "cc-pvdz",
-            l8,
-            "aux shells up to l = 6, and the aux basis has one of l = 8",
-        ),
-    ] {
-        let body = format!(
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let l8 = data.join("def2-universal-jkfit-l8.json");
+    let mut doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&l8).unwrap()).unwrap();
+    let zinc = doc["elements"]["30"]["electron_shells"]
+        .as_array_mut()
+        .unwrap();
+    let top = &mut zinc.last_mut().unwrap()["angular_momentum"][0];
+    assert_eq!(top.as_u64(), Some(8), "l8's top shell");
+    *top = 9.into();
+    let l9 = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("def2-universal-jkfit-l9.json");
+    std::fs::write(&l9, serde_json::to_string(&doc).unwrap()).unwrap();
+    let body = |basis: &str, aux: &str| {
+        format!(
             "[molecule]\nxyz = \"@data/znh2.xyz\"\n[basis]\nname = \"{basis}\"\n\
              [eri]\naux_basis = \"{aux}\"\n"
-        );
+        )
+    };
+    for (basis, aux) in [
+        ("cc-pvtz", "def2-universal-jkfit".to_owned()),
+        ("cc-pvdz", l8.display().to_string()),
+    ] {
         for calculation in ["gradient", "hessian"] {
             let (_, config) = read_config(
                 &format!("znh2_{basis}_{calculation}.toml"),
-                &format!("calculation = \"{calculation}\"\n{body}"),
+                &format!("calculation = \"{calculation}\"\n{}", body(basis, &aux)),
             );
-            let Err(error) = fb_steps::run(config.unwrap(), Backing::Dry) else {
-                panic!("{basis}: a {calculation} plan past the derivative kernels");
-            };
-            assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
-            assert!(
-                error.to_string().contains(why),
-                "{basis}, {calculation}: {error}"
-            );
+            fb_steps::run(config.unwrap(), Backing::Dry)
+                .unwrap_or_else(|e| panic!("{basis}, {calculation}: {e}"));
         }
-        let (_, config) = read_config(
-            &format!("znh2_{basis}_rhf.toml"),
-            &format!("calculation = \"rhf\"\n{body}"),
-        );
-        fb_steps::run(config.unwrap(), Backing::Dry).expect("the energy's plan");
     }
+    let past = body("cc-pvdz", &l9.display().to_string());
+    for calculation in ["gradient", "hessian"] {
+        let (_, config) = read_config(
+            &format!("znh2_l9_{calculation}.toml"),
+            &format!("calculation = \"{calculation}\"\n{past}"),
+        );
+        let Err(error) = fb_steps::run(config.unwrap(), Backing::Dry) else {
+            panic!("a {calculation} plan past the derivative kernels");
+        };
+        assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+        assert!(
+            error
+                .to_string()
+                .contains("aux shells up to l = 8, and the aux basis has one of l = 9"),
+            "{calculation}: {error}"
+        );
+    }
+    let (_, config) = read_config(
+        "znh2_l9_rhf.toml",
+        &format!("calculation = \"rhf\"\n{past}"),
+    );
+    fb_steps::run(config.unwrap(), Backing::Dry).expect("the energy's plan");
 }
 
 /// The localization's scratch at `n` AOs, `n_atom` atoms and blocks of

@@ -716,8 +716,7 @@ impl EriManager {
     /// raise `[eri] mem_per_gpu`. [`Self::jk_derivative_fits`] asks the
     /// same of a plan. Whatever `carry` returns.
     /// `Unsupported`, before anything is launched, for an orbital shell past
-    /// f or an aux shell past i: the energy reaches g and l = 8, its
-    /// derivatives do not.
+    /// g or an aux shell past l = 8 ([`Self::derivatives_reach`]).
     ///
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare

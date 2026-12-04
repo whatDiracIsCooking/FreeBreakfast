@@ -1,30 +1,53 @@
 //! `fb_integrals_sys::three_center_hessian_class`, the three-center
 //! integrals' second derivative `Σ Γ_mnP d²(mn|P)/dR_x dR_y` (tier 4), on a
-//! skew water (no symmetry to hide a sign) in cc-pVDZ / cc-pVDZ-JKFIT and in
-//! cc-pVTZ / cc-pVTZ-JKFIT (f shells in the orbital set, g in the aux), at a
-//! fixed random `Γ`, spherical on all three indices.
+//! skew water (no symmetry to hide a sign) in cc-pVDZ / cc-pVDZ-JKFIT, and
+//! on a skew ZnH2 in cc-pVTZ / cc-pVTZ-acCD-6-6, whose ladder holds every
+//! class the kernels have, the f classes and Zn's g orbital and l = 7, 8
+//! aux ones (it replaces the cc-pVTZ water, #2385), at a fixed random `Γ`,
+//! spherical on all three indices.
 //!
-//! - Against a central difference (h = 1e-4 bohr) of the device's own
-//!   gradient at the same `Γ`, `three_center_gradient_class`'s: the
-//!   fourth-order one, `(8 (g(h) - g(-h)) - (g(2h) - g(-2h))) / 12h`. The
-//!   bar is 1e-7 hartree/bohr², the second-order difference's truncation
-//!   error `h² g‴ / 6` at an O(10) third derivative of the gradient. A
-//!   random `Γ` of O(1) entries has a far larger one in cc-pVTZ (the
-//!   gradient's own test found the energy's third derivative about 500
-//!   there), which would put the second-order difference over the bar
-//!   by its truncation alone, so the bar holds the fourth-order difference,
-//!   whose truncation, `h⁴ g⁽⁵⁾ / 30`, is far below it, as is its rounding,
-//!   about `ε |g| / h`, and the analytic side's.
+//! The finite-difference references are committed (`docs/testing.md`,
+//! "Finite-difference references are generated, not recomputed"):
+//! `tests/data/three_center_hessian_fd.json`, written by
+//! `writes_the_difference_references` (`common::fd::command`). Each case:
+//!
+//! - The second derivative along two seeded unit directions `v` over every
+//!   atom, `H v` (H symmetric), against the committed fourth-order central
+//!   difference (h = 1e-4 bohr) of the device's own gradient at the same
+//!   `Γ`, `three_center_gradient_class`'s,
+//!   `(8 (g(h v) - g(-h v)) - (g(2h v) - g(-2h v))) / 12h`. The bar is
+//!   1e-7 hartree/bohr², the second-order difference's truncation error
+//!   `h² g‴ / 6` at an O(10) third derivative of the gradient along a unit
+//!   direction. A random `Γ` of O(1) entries has a far larger one in
+//!   cc-pVTZ (the gradient's own test found the energy's third derivative
+//!   about 500 there), so the bar holds the fourth-order difference, whose
+//!   truncation `h⁴ g⁽⁵⁾ / 30` is far below it, as is its rounding, about
+//!   `ε |g| / h`, and the analytic side's. Taken at #2385: 4.1e-10
+//!   (water), 6.2e-8 (ZnH2, its derivatives larger by Zn's tight
+//!   primitives).
 //! - Each row's sum over the atoms, per axis: `Σ_A H[3 A + k][y]`. No
 //!   centre of (mn|P) is inferred from the others (`docs/hessian.md`, "What
-//!   the gradient's rules become"), so the sum is zero only to the rounding
-//!   of the kernel's atomic adds, about `√N ε` of the largest add over N of
-//!   them: under 1e-11. It is the kernel's own check of its aux centre,
-//!   which the difference sees only through the gradient's.
+//!   the gradient's rules become"), so the sum is zero only to the kernel's
+//!   error in each integral and the rounding of its atomic adds: a few `ε`
+//!   of the largest term it cancels, with `√N` growth over the
+//!   `N = n_ao² n_aux` products of an element. That term `t` is read off a
+//!   second launch with each centre's terms sent to an atom of its own (the
+//!   bra's at `A`, the ket's at `n_atom + A`, the aux shell's at
+//!   `2 n_atom + A`). The bar is `4 ε √N t`, the gradient's formula, one for
+//!   both cases, printed with the sum in units of `ε √N t`: water 0.03
+//!   (1.7e-11 against the 1e-11 it replaces), ZnH2 2.54, passing with a
+//!   factor of 1.6. It is the kernel's own check of its aux centre, which
+//!   the difference sees only through the gradient's.
+//! - The guard: the gradient at the undisplaced geometry against the
+//!   committed one, each element at the sum's bar, `4 ε √N t` with `t` the
+//!   gradient's own largest centre's term: the same sums on another run or
+//!   card. A change to the gradient kernels that moves the difference past
+//!   its bar moves this by more, and fails naming the command that writes
+//!   the reference again.
 //!
-//! The cc-pVTZ case is a slow case (`docs/testing.md`, "Slow cases"): 36
-//! gradients over the whole ladder of a cc-pVTZ water; the cc-pVDZ case is
-//! its family's representative.
+//! The ZnH2 case is a slow case (`docs/testing.md`, "Slow cases"); the
+//! water's is its family's representative. Taking the differences in the
+//! test, 36 gradients a case, it had run past 59 minutes on the RTX 3080.
 
 #![allow(
     clippy::disallowed_macros,
@@ -32,6 +55,9 @@
     reason = "a test's own ledger and host arrays, outside any step's run; it reads its result back, the harness waits"
 )]
 
+mod common;
+
+use common::fd;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::types::Double3;
@@ -39,20 +65,23 @@ use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger, Plain};
 use fb_core_gpu::device::{DeviceSlice, Stream};
 use fb_integrals::df_eri::for_each_pair;
 use fb_integrals_sys::{
-    FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_GRADIENT_CELL_FIELDS, RECORD_F64_FIELDS,
-    RECORD_I32_FIELDS, ao_offset_at, bra_at, centre_at, check_library, ket_at, mmd_records,
-    rank_at, rec_begin_at, shells_len, tables_len, three_center_gradient_class,
-    three_center_hessian_class,
+    FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM,
+    FB_THREE_CENTER_GRADIENT_CELL_FIELDS, RECORD_F64_FIELDS, RECORD_I32_FIELDS, ao_offset_at,
+    bra_at, centre_at, check_library, ket_at, mmd_records, rank_at, rec_begin_at, shells_len,
+    tables_len, three_center_gradient_class, three_center_hessian_class,
 };
 
 /// The step of the central difference, bohr.
 const H: f64 = 1e-4;
 /// The bar against the difference, hartree/bohr².
 const BAR: f64 = 1e-7;
-/// The bar on a row's sum over the atoms.
-const SUM_BAR: f64 = 1e-11;
+/// The bar on a row's sum over the atoms, and the guard's, in `ε √N` of the
+/// largest centres' term (module docs).
+const SUM_FACTOR: f64 = 4.0;
 /// The seed of `Γ`.
 const SEED: u64 = 0x2151;
+/// The seeds of the two directions the difference is taken along.
+const DIRECTIONS: [u64; 2] = [0x2385_0001, 0x2385_0002];
 
 const AUX_FIELDS: usize = FB_THREE_CENTER_AUX_FIELDS as usize;
 const CELL_FIELDS: usize = FB_THREE_CENTER_GRADIENT_CELL_FIELDS as usize;
@@ -69,6 +98,18 @@ fn water() -> Molecule {
     moved(
         &m,
         &[[0.0, 0.0, 0.0], [1.43, 0.21, -1.07], [-1.38, 0.35, -1.12]],
+    )
+}
+
+/// A zinc dihydride with no symmetry, bohr: the water's frame stretched to
+/// Zn–H bonds of about 2.9 bohr. Zn's cc-pVTZ shells reach g and its
+/// cc-pVTZ-acCD-6-6 shells l = 8, so its ladder holds every class the
+/// kernels have, the f classes and the new ones.
+fn zinc_hydride() -> Molecule {
+    let m = fb_io::xyz::parse_xyz("3\n\nZn 0 0 0\nH 0 0 1\nH 0 1 0\n", 0, 1).expect("an XYZ");
+    moved(
+        &m,
+        &[[0.0, 0.0, 0.0], [2.29, 0.34, -1.71], [-2.21, 0.56, -1.79]],
     )
 }
 
@@ -310,7 +351,9 @@ impl Geometry {
 
     /// The cells of class `class` against the aux shells of momentum `lp`,
     /// field-major, and their count: none when there is no such aux shell.
-    fn cells(&self, class: &Class, lp: i32) -> (usize, Vec<i32>) {
+    /// Each cell's ket atom is moved on by `step` and its aux atom by
+    /// `2 step`: with `step = n_atom`, each centre's terms land apart.
+    fn cells(&self, class: &Class, lp: i32, step: i32) -> (usize, Vec<i32>) {
         let shells = self.of_l(lp);
         let n_cell = class.pairs.len() * shells.len();
         let mut cells = vec![0; CELL_FIELDS * n_cell];
@@ -329,8 +372,8 @@ impl Geometry {
                 pair.off.1,
                 shell.off,
                 pair.atom.0,
-                pair.atom.1,
-                shell.atom,
+                pair.atom.1 + step,
+                shell.atom + 2 * step,
             ];
             for (f, v) in fields.into_iter().enumerate() {
                 cells[f * n_cell + k] = v;
@@ -340,13 +383,25 @@ impl Geometry {
     }
 
     /// `Σ_mnP Γ_mnP d(mn|P)/dR`, `n_atom × 3`, through
-    /// `three_center_gradient_class`, one launch per class.
-    fn gradient(&self, budget: &Budget<'_>, stream: &Stream, d_gamma: &DeviceBuf<f64>) -> Vec<f64> {
-        let mut g = budget.device::<f64>(0, 3 * self.n_atom);
+    /// `three_center_gradient_class`, one launch per class; with `split`,
+    /// `3 n_atom × 3`, each centre's terms apart, as [`Self::hessian`]'s.
+    fn gradient(
+        &self,
+        budget: &Budget<'_>,
+        stream: &Stream,
+        d_gamma: &DeviceBuf<f64>,
+        split: bool,
+    ) -> Vec<f64> {
+        let (roles, step) = if split {
+            (3, self.n_atom as i32)
+        } else {
+            (1, 0)
+        };
+        let mut g = budget.device::<f64>(0, 3 * roles * self.n_atom);
         stream.zero(&mut g).unwrap();
         for class in &self.classes {
-            for lp in 0..=6 {
-                let (n_cell, cells) = self.cells(class, lp);
+            for lp in 0..=FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM {
+                let (n_cell, cells) = self.cells(class, lp, step);
                 if n_cell == 0 {
                     continue;
                 }
@@ -364,7 +419,7 @@ impl Geometry {
                         n_cell,
                         h_cells,
                         &mut d_cells,
-                        (self.n_ao, self.n_aux, self.n_atom),
+                        (self.n_ao, self.n_aux, roles * self.n_atom),
                         d_gamma,
                         &mut g,
                     )
@@ -379,14 +434,28 @@ impl Geometry {
     }
 
     /// `Σ_mnP Γ_mnP d²(mn|P)/dR_x dR_y`, `3 n_atom × 3 n_atom`, through
-    /// `three_center_hessian_class`, one launch per class.
-    fn hessian(&self, budget: &Budget<'_>, stream: &Stream, d_gamma: &DeviceBuf<f64>) -> Vec<f64> {
-        let n = 3 * self.n_atom;
+    /// `three_center_hessian_class`, one launch per class; with `split`,
+    /// `9 n_atom × 9 n_atom`, each pair of centres' terms apart, the bra's
+    /// at atom `A`, the ket's at `n_atom + A`, the aux shell's at
+    /// `2 n_atom + A`.
+    fn hessian(
+        &self,
+        budget: &Budget<'_>,
+        stream: &Stream,
+        d_gamma: &DeviceBuf<f64>,
+        split: bool,
+    ) -> Vec<f64> {
+        let (roles, step) = if split {
+            (3, self.n_atom as i32)
+        } else {
+            (1, 0)
+        };
+        let n = 3 * roles * self.n_atom;
         let mut h = budget.device::<f64>(0, n * n);
         stream.zero(&mut h).unwrap();
         for class in &self.classes {
-            for lp in 0..=6 {
-                let (n_cell, cells) = self.cells(class, lp);
+            for lp in 0..=FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM {
+                let (n_cell, cells) = self.cells(class, lp, step);
                 if n_cell == 0 {
                     continue;
                 }
@@ -404,7 +473,7 @@ impl Geometry {
                         n_cell,
                         h_cells,
                         &mut d_cells,
-                        (self.n_ao, self.n_aux, self.n_atom),
+                        (self.n_ao, self.n_aux, roles * self.n_atom),
                         d_gamma,
                         &mut h,
                     )
@@ -419,10 +488,23 @@ impl Geometry {
     }
 }
 
-/// `Γ`, `n_ao × n_ao × n_aux` uniform in [-1, 1) from [`SEED`]
-/// (splitmix64), with no symmetry in `(m, n)`.
+/// `Γ`, `n_ao × n_ao × n_aux` uniform in [-1, 1) from [`SEED`], with no
+/// symmetry in `(m, n)`.
 fn gamma(len: usize) -> Vec<f64> {
-    let mut state = SEED;
+    uniform(SEED, len)
+}
+
+/// A unit direction over the `n` nuclear coordinates, uniform in [-1, 1)
+/// from `seed` before it is scaled: every atom moves, along a skew axis.
+fn direction(seed: u64, n: usize) -> Vec<f64> {
+    let v = uniform(seed, n);
+    let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+    v.into_iter().map(|x| x / norm).collect()
+}
+
+/// `len` numbers uniform in [-1, 1) from `seed` (splitmix64).
+fn uniform(seed: u64, len: usize) -> Vec<f64> {
+    let mut state = seed;
     (0..len)
         .map(|_| {
             state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -435,54 +517,97 @@ fn gamma(len: usize) -> Vec<f64> {
         .collect()
 }
 
-/// The analytic second derivative against the central difference of the
-/// gradient, and each row's sum over the atoms, for the sets `names` on the
-/// skew water.
-fn check(names: (&str, &str)) {
-    check_library().expect("the library is the bindings'");
-    let ledger = ledger();
-    let budget = ledger.budget("test");
-    let stream = Stream::new(0);
-    let m = water();
-    let here = Geometry::new(&budget, &stream, &m, names);
-    let gamma = gamma(here.n_ao * here.n_ao * here.n_aux);
-    let d_gamma = device(&budget, &stream, &gamma);
-    let got = here.hessian(&budget, &stream, &d_gamma);
-    let n = 3 * here.n_atom;
+/// This file's finite-difference reference (`tests/data/`).
+const TEST: &str = "three_center_hessian";
+/// What the reference was taken at.
+const TAKEN: fd::Taken = fd::Taken {
+    h: H,
+    seed: SEED,
+    directions: DIRECTIONS,
+};
 
+/// The cases, each a key into the reference, its molecule and its sets.
+type Case = (&'static str, fn() -> Molecule, (&'static str, &'static str));
+const CASES: [Case; 2] = [
+    ("water", water, ("cc-pvdz", "cc-pvdz-jkfit")),
+    ("znh2", zinc_hydride, ("cc-pvtz", "cc-pvtz-accd-6-6")),
+];
+
+/// `label`'s case.
+fn case(label: &str) -> Case {
+    *CASES.iter().find(|c| c.0 == label).expect("a case")
+}
+
+/// A case's key in the reference: its label and sets.
+fn key((label, _, names): Case) -> String {
+    format!("{label}/{}/{}", names.0, names.1)
+}
+
+/// The atoms of `m` moved by `by` along `v`, bohr.
+fn displaced(m: &Molecule, by: f64, v: &[f64]) -> Molecule {
     let at: Vec<[f64; 3]> = m
         .atoms()
         .iter()
-        .map(|a| [a.position.x, a.position.y, a.position.z])
+        .enumerate()
+        .map(|(a, atom)| {
+            let p = [atom.position.x, atom.position.y, atom.position.z];
+            std::array::from_fn(|k| p[k] + by * v[3 * a + k])
+        })
         .collect();
-    let value = |at: &[[f64; 3]]| {
-        Geometry::new(&budget, &stream, &moved(&m, at), names).gradient(&budget, &stream, &d_gamma)
-    };
-    // Row x of the difference is d g / dR_x; H is symmetric, so it is
-    // compared with row x of the kernel's.
-    let mut want = Vec::with_capacity(n * n);
-    for a in 0..at.len() {
-        for k in 0..3 {
-            let shifted = |by: f64| {
-                let mut at = at.clone();
-                at[a][k] += by;
-                value(&at)
-            };
-            let (plus, minus) = (shifted(H), shifted(-H));
-            let (far_plus, far_minus) = (shifted(2.0 * H), shifted(-2.0 * H));
-            want.extend(
-                (0..n).map(|y| {
-                    (8.0 * (plus[y] - minus[y]) - (far_plus[y] - far_minus[y])) / (12.0 * H)
-                }),
-            );
+    moved(m, &at)
+}
+
+/// The largest of `x`'s magnitudes.
+fn largest(x: &[f64]) -> f64 {
+    x.iter().fold(0.0_f64, |m, v| m.max(v.abs()))
+}
+
+/// The analytic second derivative along each direction against the
+/// committed difference of the gradient, each row's sum over the atoms,
+/// and the guard, for `label`'s case.
+fn check(label: &str) {
+    check_library().expect("the library is the bindings'");
+    let case = case(label);
+    let (_, molecule, names) = case;
+    let reference = fd::read(TEST, &TAKEN, &key(case));
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let stream = Stream::new(0);
+    let m = molecule();
+    let here = Geometry::new(&budget, &stream, &m, names);
+    let gamma = gamma(here.n_ao * here.n_ao * here.n_aux);
+    let d_gamma = device(&budget, &stream, &gamma);
+    let terms = (here.n_ao * here.n_ao * here.n_aux) as f64;
+    let n = 3 * here.n_atom;
+
+    let g = here.gradient(&budget, &stream, &d_gamma, false);
+    let g_unit =
+        f64::EPSILON * terms.sqrt() * largest(&here.gradient(&budget, &stream, &d_gamma, true));
+    let moved_by = g
+        .iter()
+        .zip(&reference.value)
+        .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+    assert!(
+        moved_by <= SUM_FACTOR * g_unit,
+        "the gradient moved by {moved_by:e} (bar {:e}) since the reference was taken: write \
+         it again with `{}`",
+        SUM_FACTOR * g_unit,
+        fd::command(TEST)
+    );
+
+    let got = here.hessian(&budget, &stream, &d_gamma, false);
+    let centres = here.hessian(&budget, &stream, &d_gamma, true);
+    // Along each direction v, H v (H symmetric) against the committed
+    // difference of the gradient along v.
+    let mut worst = 0.0_f64;
+    for (seed, want) in DIRECTIONS.iter().zip(&reference.difference) {
+        let v = direction(*seed, n);
+        for y in 0..n {
+            let hv: f64 = (0..n).map(|x| got[x * n + y] * v[x]).sum();
+            worst = worst.max((hv - want[y]).abs());
         }
     }
-
-    let worst = got
-        .iter()
-        .zip(&want)
-        .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
-    let largest = got.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let largest_h = largest(&got);
     let largest_sum = (0..n)
         .flat_map(|y| (0..3).map(move |k| (y, k)))
         .map(|(y, k)| {
@@ -492,15 +617,25 @@ fn check(names: (&str, &str)) {
                 .abs()
         })
         .fold(0.0_f64, f64::max);
+    let scale = largest(&centres);
+    let unit = f64::EPSILON * terms.sqrt() * scale;
     println!(
-        "{} / {}: seed {SEED:#x}, max |H| = {largest:.3e}, max |analytic - difference| = \
-         {worst:.2e}, max |Σ_A H[3A + k][y]| = {largest_sum:.2e}",
-        names.0, names.1
+        "{label} {} / {}: seed {SEED:#x}, directions {DIRECTIONS:#x?}, guard moved \
+         {moved_by:.2e} of {:.2e}, max |H| = {largest_h:.3e}, max |H v - difference| = \
+         {worst:.2e}, max |Σ_A H[3A + k][y]| = {largest_sum:.2e}, largest centres' term \
+         {scale:.3e}, ε √N of it {unit:.2e}, the sum in it {:.2}",
+        names.0,
+        names.1,
+        SUM_FACTOR * g_unit,
+        largest_sum / unit
     );
-    assert!(largest > 1e-2, "the Hessian is not empty: {got:?}");
-    assert!(worst <= BAR, "{got:?} against {want:?}");
+    assert!(largest_h > 1e-2, "the Hessian is not empty: {got:?}");
     assert!(
-        largest_sum <= SUM_BAR,
+        worst <= BAR,
+        "H v misses the difference by {worst:e}: {got:?}"
+    );
+    assert!(
+        largest_sum <= SUM_FACTOR * unit,
         "a row sums to {largest_sum:e} over the atoms"
     );
 }
@@ -508,17 +643,72 @@ fn check(names: (&str, &str)) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn matches_the_difference_of_the_gradient_and_sums_to_zero_in_cc_pvdz() {
-    check(("cc-pvdz", "cc-pvdz-jkfit"));
+    check("water");
 }
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn matches_the_difference_of_the_gradient_and_sums_to_zero_in_cc_pvtz() {
+fn matches_the_difference_of_the_gradient_and_sums_to_zero_at_g_and_l_8() {
     if fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    check(("cc-pvtz", "cc-pvtz-jkfit"));
+    check("znh2");
+}
+
+/// The generator (`docs/testing.md`, "Finite-difference references are
+/// generated, not recomputed"): for each case, the gradient at the
+/// molecule's geometry, the guard's value, and its fourth-order central
+/// difference along each direction,
+/// `(8 (g(h v) - g(-h v)) - (g(2h v) - g(-2h v))) / 12h`, written to
+/// `tests/data/three_center_hessian_fd.json`. It runs only under
+/// `FB_WRITE_FD_REFERENCES=1` (`fd::command`); otherwise it returns at
+/// once, so no gate takes a difference.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn writes_the_difference_references() {
+    if !fd::writing() {
+        eprintln!("skipped: writes its references only under {}=1", fd::WRITE);
+        return;
+    }
+    check_library().expect("the library is the bindings'");
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let stream = Stream::new(0);
+    let mut cases = std::collections::BTreeMap::new();
+    for case in CASES {
+        let (_, molecule, names) = case;
+        let m = molecule();
+        let here = Geometry::new(&budget, &stream, &m, names);
+        let gamma = gamma(here.n_ao * here.n_ao * here.n_aux);
+        let d_gamma = device(&budget, &stream, &gamma);
+        let value = |by: f64, v: &[f64]| {
+            Geometry::new(&budget, &stream, &displaced(&m, by, v), names)
+                .gradient(&budget, &stream, &d_gamma, false)
+        };
+        let n = 3 * here.n_atom;
+        let difference = DIRECTIONS
+            .iter()
+            .map(|&seed| {
+                let v = direction(seed, n);
+                let (plus, minus) = (value(H, &v), value(-H, &v));
+                let (far_plus, far_minus) = (value(2.0 * H, &v), value(-2.0 * H, &v));
+                (0..n)
+                    .map(|y| {
+                        (8.0 * (plus[y] - minus[y]) - (far_plus[y] - far_minus[y])) / (12.0 * H)
+                    })
+                    .collect()
+            })
+            .collect();
+        cases.insert(
+            key(case),
+            fd::Case {
+                value: here.gradient(&budget, &stream, &d_gamma, false),
+                difference,
+            },
+        );
+    }
+    fd::write(TEST, &TAKEN, &cases);
 }
 
 /// A cell naming an atom past `n_atom` is refused before anything is
@@ -534,7 +724,7 @@ fn a_stray_atom_is_refused_before_anything_is_enqueued() {
     let class = &here.classes[0];
     // The class's first cell alone, its last field, the aux shell's atom,
     // one past the molecule's.
-    let (n_cell, all) = here.cells(class, 0);
+    let (n_cell, all) = here.cells(class, 0, 0);
     let mut one: Vec<i32> = (0..CELL_FIELDS).map(|f| all[f * n_cell]).collect();
     one[CELL_FIELDS - 1] = here.n_atom as i32;
     let mut h_cells = budget.pinned::<i32>(0, one.len());

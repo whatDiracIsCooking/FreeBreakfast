@@ -17,8 +17,8 @@ namespace free_breakfast {
 /// kernels support (g).
 ///
 /// The density-fitting energy's three-center kernels and its screen cover L in
-/// [0, @ref kMaxAngularMomentum]; the derivative kernels stop lower, at f
-/// (FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM), and refuse a basis past it.
+/// [0, @ref kMaxAngularMomentum], and the derivative kernels as far
+/// (FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM), refusing a basis past it.
 /// Changed from the C++ tree's 3 when the energy reached g. @ref Shell itself
 /// imposes no such cap -- the host engines evaluate arbitrary L -- so this is
 /// the GPU-kernel limit, not a basis-wide invariant.

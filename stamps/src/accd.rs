@@ -100,10 +100,10 @@ pub const CONTRACTION_THRESHOLD: f64 = 1e-6;
 /// kernels' aux ceiling, `FB_THREE_CENTER_AUX_MAX_MOMENTUM`, read from
 /// `integrals/kernels/eri/density_fitting/three_center/three_center.h` as
 /// this crate compiles, since a crate that links nothing cannot take it from
-/// `fb-integrals-sys`. Every set within it serves the energy; the gradient
-/// and Hessian refuse one past their own, lower aux ceiling
-/// (`FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`), which a set over a g
-/// orbital basis passes, but they refuse that orbital g shell first.
+/// `fb-integrals-sys`. Every set within it serves the energy, and the
+/// gradient and Hessian too: their aux ceiling
+/// (`FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`) equals it, as their
+/// orbital one does the energy's g.
 ///
 /// ```
 /// assert_eq!(fb_stamps::accd::MAX_L, 8);

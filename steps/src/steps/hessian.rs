@@ -220,8 +220,8 @@ impl Step<MainBus> for DfHessianStep {
     /// `InvalidConfig` with no `[hessian]` or no `[eri]`, and for a write
     /// or a load beside `[hessian] terms`, whose three-center term no file
     /// tells from the fused one. `Unsupported` for a basis past the
-    /// derivative kernels' momenta ([`EriManager::derivatives_reach`]: f
-    /// orbitals, i aux), and,
+    /// derivative kernels' momenta ([`EriManager::derivatives_reach`]: g
+    /// orbitals, l = 8 aux), and,
     /// naming `[eri] mem_per_gpu` and its value, when it holds no batch of
     /// one occupied column of the cross terms, so `--budget-only` and the
     /// plan refuse what the pass would refuse after the gradient.

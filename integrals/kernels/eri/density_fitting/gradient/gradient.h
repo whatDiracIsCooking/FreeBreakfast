@@ -22,18 +22,18 @@ extern "C" {
 #endif
 
 /// The largest momentum of an orbital shell mu or nu the derivative kernels
-/// have a kernel for, f: the la and lb extents of the ssgeri3, ssxeri3 and
+/// have a kernel for, g: the la and lb extents of the ssgeri3, ssxeri3 and
 /// ssd2eri3 tables tools/emit/df_gradient_kernels.py and
 /// tools/emit/df_hessian_kernels.py write, which gradient_launch.cu and
-/// hessian_launch.cu static_assert against it. Below the energy's
-/// FB_THREE_CENTER_MAX_MOMENTUM (g): a g orbital basis has an energy and no
-/// gradient or Hessian.
-#define FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM ((int32_t)3)
+/// hessian_launch.cu static_assert against it. The energy's
+/// FB_THREE_CENTER_MAX_MOMENTUM: every basis with an energy has a gradient
+/// and a Hessian.
+#define FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM ((int32_t)4)
 
 /// The largest momentum of an auxiliary shell P the derivative kernels have a
-/// kernel for, i: the lP extent of the same tables, below the energy's
+/// kernel for, l = 8: the lP extent of the same tables, the energy's
 /// FB_THREE_CENTER_AUX_MAX_MOMENTUM.
-#define FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM ((int32_t)6)
+#define FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM ((int32_t)8)
 
 /// The fields of one gradient cell (an AO shell pair crossed with an aux
 /// shell), each a segment of n_cell int32s, in this order: the pair's bra
