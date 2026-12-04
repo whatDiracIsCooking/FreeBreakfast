@@ -360,6 +360,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fb-mp2"
+version = "0.1.0"
+dependencies = [
+ "contracts",
+ "fb-core",
+ "fb-core-gpu",
+ "fb-kernel-abi",
+ "wwr-sys",
+]
+
+[[package]]
 name = "fb-recipes"
 version = "0.1.0"
 dependencies = [

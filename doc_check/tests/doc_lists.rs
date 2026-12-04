@@ -67,7 +67,7 @@ fn backticked(text: &str) -> Vec<&str> {
 /// Each kernel library: its module (`recipes`), and the functions and
 /// constants its committed bindings declare, read from
 /// `<module>/sys/src/bindings.rs`, or `<module>/gpu/src/bindings.rs` for a
-/// module whose one crate is `gpu/` (`fb-recipes`, `fb-core-gpu`).
+/// module whose one crate is `gpu/` (`fb-recipes`, `fb-mp2`, `fb-core-gpu`).
 struct Library {
     module: String,
     functions: Vec<String>,

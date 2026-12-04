@@ -1,0 +1,77 @@
+//! The closed-shell DF-MP2 energy's pair phase on one GPU:
+//! `libfb_mp2_kernels.so`'s C ABI as raw FFI (`docs/gpu_layer.md`,
+//! "Layering"), the library's load check, the safe launch of its kernel on
+//! a GPU's guard ([`pair_energies`]), and the block walk over it
+//! ([`PairPhase`]), whose result the host adds ([`sum`]).
+//!
+//! With `B_ia` the fitted three-index integrals in the occupied-virtual
+//! block, `(ia|jb) = Σ_Q B_Q,ia B_Q,jb`, the correlation energy is, in its
+//! two spin parts,
+//!
+//! ```text
+//! E_os = Σ_ij e_os(i, j)      e_os(i, j) = Σ_ab (ia|jb)² / Δ
+//! E_ss = Σ_ij e_ss(i, j)      e_ss(i, j) = Σ_ab (ia|jb) [(ia|jb) − (ib|ja)] / Δ
+//! Δ = ε_i + ε_j − ε_a − ε_b
+//! ```
+//!
+//! over the active occupied orbitals i, j and the virtuals a, b. The pair
+//! energies are symmetric in i and j, so the phase computes `i ≥ j` and
+//! [`sum`] counts an off-diagonal pair twice. `E_os + E_ss` is the MP2
+//! correlation energy and `6/5 E_os + 1/3 E_ss` Grimme's SCS one; both are
+//! the caller's sums.
+//!
+//! Like `fb-scf` it takes its inputs as buffers and slices and knows
+//! nothing of steps: `B_ia` as a host slice, the orbital energies and its
+//! scratch as device slices, its staging as a pinned host end. It
+//! allocates nothing and reads no free memory: [`PairPhase::new`] cuts the
+//! phase from the device bytes its caller grants, and says what it takes.
+//!
+//! The bindings are generated from `mp2/kernels/fb_mp2.h` by
+//! `devtools/rust-bindings.py` and committed; `fb-device-check` regenerates
+//! and diffs them. The one launch wrapper is `unsafe`: the C side trusts
+//! its device pointers and lengths, and only enqueues on the stream it is
+//! given.
+//!
+//! One crate, not a `-sys` crate and a safe one, as `fb-recipes` is: it
+//! declares the library's `links` key, so a change under `mp2/kernels/`
+//! selects it and the crates above it and no other (`docs/testing.md`,
+//! "Selection: the workspace graph is the selection graph"). `bindings`
+//! and `launch` are the two modules that hold `unsafe`
+//! (`docs/programming_model.md`, "Capabilities are enforced by lints");
+//! the block walk forbids it.
+//!
+//! The kernel library has no C++ ancestor. `experimental/mp2` is the
+//! prototype: its gemm, block walk and two regimes are [`PairPhase::run`]'s,
+//! and its host reduction of every `(ia|jb)` is what the kernel replaces.
+
+#![allow(non_camel_case_types, reason = "the C header's names, kept as written")]
+
+#[rustfmt::skip]
+mod bindings;
+mod launch;
+mod pair_phase;
+
+pub use bindings::*;
+pub use launch::pair_energies;
+pub use pair_phase::{PairPhase, sum};
+
+use fb_kernel_abi::Backend;
+
+/// Checks that the `libfb_mp2_kernels.so` this process loaded is the one
+/// these bindings describe, [`fb_kernel_abi::check_library`] over its
+/// [`fb_mp2_abi_version`] and [`fb_mp2_backend`]: call it once, before the
+/// first launch. Needs no device.
+///
+/// # Errors
+///
+/// A mismatch, with a message naming the found and the expected values.
+pub fn check_library() -> Result<(), String> {
+    fb_kernel_abi::check_library(
+        "mp2",
+        (fb_mp2_abi_version(), fb_mp2_backend()),
+        (
+            FB_MP2_ABI_VERSION,
+            const { Backend::named(env!("FB_KERNELS_BACKEND")) },
+        ),
+    )
+}
