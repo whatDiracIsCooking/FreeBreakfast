@@ -35,6 +35,10 @@
 //!   pass's second pass at the second-derivative kernel over the pairs the
 //!   gradient pass left, and its cross terms over the fit, its terms left
 //!   in a [`HessianInto`] (`docs/hessian.md`, "The manager's calls").
+//! - [`EriManager::transform`]: B's rows carried into a left and a right
+//!   block of orbital columns, `(C_leftᵀ B_Q C_right)_pq`, left in the
+//!   caller's host slab, with [`EriManager::transform_least`] and
+//!   [`EriManager::transform_fits`] the plan's questions.
 //!
 //! It runs inside a step's `run`, so the crate carries `fb-steps`' lint
 //! list (its `clippy.toml`): no host sync but a ring's and the screen's,
@@ -94,6 +98,7 @@ mod pass;
 mod rotation;
 mod slab;
 mod split;
+mod transform;
 
 pub(crate) use layout::Regions;
 pub(crate) use manager::GpuState;
