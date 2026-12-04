@@ -838,6 +838,18 @@ mod tests {
     /// The new block keeps the unconverged pairs' corrections, normalized
     /// and orthonormal in their Gram metric, and drops a converged pair's,
     /// one the projection emptied, and the dependent one of a near pair.
+    /// With every pair converged the new block is empty: no candidate,
+    /// width 0, the transform untouched.
+    #[test]
+    fn a_converged_block_adds_nothing() {
+        let (gram, t2) = ([1.0, 0.0, 0.0, 1.0], [1.0, 1.0]);
+        let (mut basis, mut z) = ([0.0; 4], [7.0; 4]);
+        let (candidates, b) = new_block((&gram, &t2, &[1e-9, 0.0]), (1e-6, 2), &mut basis, &mut z);
+        assert!(candidates.is_empty());
+        assert_eq!(b, 0);
+        assert_eq!(z, [7.0; 4]);
+    }
+
     #[test]
     fn the_new_block_is_orthonormal_and_drops_what_it_should() {
         let k = 4;
