@@ -1117,6 +1117,12 @@ item's case its first name after the crate, which `fb-doc-check`'s
   ladder's (mn|P) contracted on the host;
   `matches_the_difference_and_sums_to_zero_in_cc_pvdz` is its family's
   representative.
+- `fb-integrals`' `assembled_blocks_match_the_contracted_gradient_at_g_and_l_8`
+  (`tests/three_center_derivative.rs`), the same ZnH2's uncontracted
+  first derivative, every aux atom's block assembled on the host against
+  the contracted gradient;
+  `assembled_blocks_match_the_contracted_gradient_in_cc_pvdz` is its
+  family's representative.
 - `fb-steps`' `the_skew_water_in_cc_pvtz_matches_pyscf`
   (`tests/hessian_device.rs`), `calculation = "hessian"` on the skew water
   in cc-pVTZ / cc-pVTZ-JKFIT against PySCF's `df.hessian.rhf`, the whole
