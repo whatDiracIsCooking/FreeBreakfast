@@ -10,7 +10,9 @@
 //! the gaps and the preconditioner, and runs the Davidson, its vectors in
 //! the loop's scratch.
 
+use contracts::debug_requires;
 use fb_core::error_handling::{Error, ErrorKind, Result};
+use fb_core::lt;
 use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::Held;
@@ -78,21 +80,19 @@ impl FollowSpans {
     /// loop's in `dev` and `pin`.
     ///
     /// # Errors
-    /// `Unsupported` for no virtual or no occupied orbital, and for a
-    /// subspace or a pass's left factors past the BLAS's i32.
+    /// `Unsupported` for a subspace or a pass's left factors past the
+    /// BLAS's i32.
+    #[debug_requires(
+        lt!(0, o) && lt!(o, n),
+        "an occupied and a virtual orbital, as GDM's spans refused"
+    )]
     pub(crate) fn new(
         dev: &mut Layout,
         pin: &mut Layout,
         (n, o): (usize, usize),
         follow: Follow,
     ) -> Result<Self> {
-        let v = n.saturating_sub(o);
-        if o == 0 || v == 0 {
-            return Err(Error::unsupported(format!(
-                "scf: [scf] follow_instability rotates occupied into virtual orbitals, and {o} \
-                 of {n} are occupied"
-            )));
-        }
+        let v = n - o;
         let vo = v * o;
         let (k, w) = (follow.roots.min(vo), follow.width);
         let (block, s) = (davidson_block(vo, k), subspace(vo, k));

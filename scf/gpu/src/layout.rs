@@ -104,7 +104,8 @@ pub(crate) struct EnergySpans {
 /// # Errors
 /// `Unsupported` for an `n²` past the BLAS's `i32`, for an open shell's
 /// EDIIS column, `2n²`, past it, for GDM, TRAH or the follow at an open
-/// shell and for the follow's or TRAH's subspace past the `i32`;
+/// shell, for a minimiser or the follow with no occupied or no virtual
+/// orbital, and for GDM's history or the follow's subspace past the `i32`;
 /// `lwork`'s failure.
 pub fn layout(
     n: usize,
@@ -194,7 +195,7 @@ pub fn layout(
             None => None,
         },
         trah: match options.algorithm.trah() {
-            true => Some(TrahSpans::new(&mut dev, &mut pin, (n, n_beta))?),
+            true => Some(TrahSpans::new(&mut dev, &mut pin, (n, n_beta))),
             false => None,
         },
         device_bytes: dev.bytes(),
