@@ -86,6 +86,12 @@ no dependents may instead be selected by different paths. Otherwise the
 code is a module of the crate beside it
 (`doc_check/tests/workspace_graph.rs` holds each member's reason).
 
+**`core/` is self-contained** (`docs/design.md`, "What it depends on, and
+what depends on it"): no workspace member under `core/` depends, by a
+normal, build or dev edge, on a member outside it; `wwr-sys` and the
+crates.io crates are no members and not its subject
+(`doc_check/tests/core_self_contained.rs`).
+
 **Use the safe wrappers, not `wwr-sys`:** copies through
 `fb_core_gpu::device::Stream`'s `upload`, `download` and `copy_device`, a device
 zero through `Stream::zero`, BLAS and the dense solver through

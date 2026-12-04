@@ -4,8 +4,8 @@
 //! and the path rules of `devtools/test.py` that give a crate the files
 //! that lie in none ([`Rule`]). Read by `tests/umbrella.rs`,
 //! `tests/path_rules.rs`, `tests/unused_dependencies.rs`,
-//! `tests/thread_pools.rs`, `tests/workspace_graph.rs` and
-//! `tests/doc_lists.rs`.
+//! `tests/thread_pools.rs`, `tests/workspace_graph.rs`,
+//! `tests/core_self_contained.rs` and `tests/doc_lists.rs`.
 
 use crate::{files_under, workspace_root};
 use guppy::graph::PackageGraph;

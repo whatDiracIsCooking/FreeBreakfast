@@ -192,7 +192,10 @@ name, in code or an intra-doc link: a normal one in `src/`, a build one in
 only the tests name is a dev-dependency, since every reverse dependent
 inherits a normal edge. An edge no source can show, a `links` crate kept so
 its link line reaches the binary or a feature switched on in another crate,
-is listed with its reason in the check.
+is listed with its reason in the check. And `core/` is self-contained: no
+member under it has an edge of any kind to a member outside it, so what
+every crate stands on never waits on a crate above it; `wwr-sys` and the
+crates.io crates, no members, are not the rule's subject.
 
 **Recorded.** `Step::Reads`; the crates and their edges in `Cargo.toml`.
 
@@ -200,7 +203,8 @@ is listed with its reason in the check.
 step added twice and a cycle. The workspace graph is read by a tier-3 test
 that fails when a crate's reverse dependents pass a bar, and when a crate
 declares a dependency its sources do not name, and holds each member's
-reason for its boundary against the graph and the sources.
+reason for its boundary against the graph and the sources, and when a
+member under `core/` depends on a member outside it.
 
 ## What already exists
 
