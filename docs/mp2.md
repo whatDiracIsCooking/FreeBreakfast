@@ -43,10 +43,12 @@ nothing here offers.
   slice. It walks B as a J/K pass does, on every GPU, the resident rows
   where they lie and the rest streamed, an aux batch at a time.
 - **The pair phase.** `fb-mp2`'s `PairPhase` walks the block pairs
-  `I ≥ J` of the active occupied orbitals. One gemm a block
-  pair, `V = B_Iᵀ B_J`, gives every `(ia|jb)` of it, and one kernel
-  launch reduces V to the block pair's pair energies, which stay on the
-  device. Nothing comes down until a GPU's one read of its pair
+  `I ≥ J` of the active occupied orbitals. One gemm an off-diagonal
+  block pair, `V = B_Iᵀ B_J`, gives every `(ia|jb)` of it; a diagonal
+  block pair is a gemm an orbital `j`, the block's `i ≥ j` against it,
+  so no tile above the diagonal is computed ("Measured" has why). One
+  kernel launch a block pair reduces V to its pair energies, which stay
+  on the device. Nothing comes down until a GPU's one read of its pair
   energies, `n_occ × n_occ × 2`, after its last enqueue; the host adds
   them in one fixed order, an off-diagonal pair counted twice.
 
@@ -136,7 +138,8 @@ as `examples/mp2.toml` and the reference cases do.
   each, declared from `fb-mp2`'s own functions at what the phase takes
   within `[mp2] mem_per_gpu`, in one of two regimes:
   - **resident**, when `B_ia` fits whole beside one orbital's V: `B_ia`
-    goes up once, each block is a slice of it, and the block is the
+    goes up once, a block ahead of the first row of block pairs that
+    reads it, each block is a slice of it, and the block is the
     widest whose V, `(width n_vir)²` doubles, fits beside it;
   - **streamed** otherwise: two blocks of `B_ia` and their V, block I
     uploaded once a row of block pairs and block J once a block pair, at
@@ -265,15 +268,92 @@ What the rows say:
   three block pairs and does not move. The run to the SCF's end is
   slower on two cards at this size, 19.2 s against 14.3 s: setup and the
   budget take 8.7 s where one card's take 2.1 s.
-- **A wider pair block is not faster.** `[mp2] mem_per_gpu` at its
-  default, 2 GiB, cuts gly10 into blocks of 9 occupied orbitals. At
-  30 GiB the blocks are 106 and 8, and the pair phase takes 3.08 s on
-  one card and 2.96 s on two, the one wide block pair being one GPU's.
-  On one card the MP2's declared bytes then also push 1692 of B's 3606
-  rows off the card, and the run to the SCF's end takes 22.7 s. On gly5
-  the default (blocks of 51) and 30 GiB (one block) are 0.10 s and
-  0.11 s. One run each: the default is not what limits the phase on a
-  40 GB card, and nothing here says where the best width lies.
+- **A wider pair block was not faster.** At the revision of the table
+  above, `[mp2] mem_per_gpu` at its default, 2 GiB, cut gly10 into
+  blocks of 9 occupied orbitals and took 1.56 s; at 8 GiB, blocks of
+  49, 1.85 s; at 30 GiB, blocks of 106 and 8, 3.08 s on one card and
+  2.96 s on two, the one wide block pair being one GPU's. On one card
+  the MP2's declared bytes at 30 GiB also push 1692 of B's 3606 rows
+  off the card, and the run to the SCF's end takes 22.7 s. On gly5 the
+  default (blocks of 51) and 30 GiB (one block) were 0.10 s and 0.11 s.
+  "The block's width" below is why, and what the walk does about it.
+
+### The block's width
+
+Why a wider block lost, timed in parts (#2575): the phase at gly10's
+dimensions (3606 aux functions, 114 occupied, 579 virtual) over a seeded
+`B_ia`, resident, on one A100 held to itself, a release build, one run
+each, every part waited for on its own. "Tiles" is the pairs of occupied
+orbitals a walk computes, of the 6555 with `i ≥ j`. The first three
+columns of seconds are the old walk's parts, a whole square a diagonal
+block and `B_ia` uploaded before the first gemm; "old" is that walk
+whole and "new" the walk as it now is.
+
+| Width | Block pairs | Tiles, old | Uploads | Gemms, old | Launches, old | Old | New |
+|---|---|---|---|---|---|---|---|
+| 2 | 1653 | 6612 | 0.19 s | 1.22 s | 2.02 s | 4.83 s | 4.65 s |
+| 4 | 435 | 6724 | 0.19 s | 1.15 s | 0.97 s | 2.18 s | 1.99 s |
+| 9 | 91 | 7002 | 0.19 s | 1.15 s | 0.29 s | 1.57 s | 1.35 s |
+| 19 | 21 | 7581 | 0.19 s | 1.18 s | 0.10 s | 1.46 s | 1.18 s |
+| 49 | 6 | 9027 | 0.19 s | 1.47 s | 0.23 s | 1.85 s | 1.42 s |
+| 80 | 3 | 10276 | 0.19 s | 1.96 s | 0.27 s | 2.38 s | 1.61 s |
+| 106 | 3 | 12148 | 0.19 s | 2.57 s | 0.31 s | 3.07 s | 1.66 s |
+
+The old walk's 80 and 106 are the sum of its parts, as the measured
+rows are within 0.02 s (106 took 3.08 s through the binary); 2 and 4
+are not, the gemms and launches taking longer in turn than apart.
+
+- **A wide block lost to the tiles it computed and nothing read.** A
+  diagonal block computed its whole square, the tiles above the
+  diagonal with it, and the host's sum read half: the tiles computed
+  grow from 6612 to 12148, 1.85 times the work at 106, and the gemms'
+  time with them. The gemm's own rate is flat up to blocks of 49, 155
+  to 171 µs a tile, about 10 TFLOP/s, and falls past it, 191 µs at 80
+  and 211 µs at 106, where one gemm's V is 17 and 30 GB: the smaller
+  part of the loss.
+- **The launch is bound by its latency on narrow blocks and by wasted
+  tiles on wide ones.** A launch of 4 tiles takes 1.2 ms and one of 361
+  takes 4.8 ms: a tile is one block of threads, and the card runs
+  hundreds beside each other, so a narrow block's launch leaves it
+  idle. From 13 µs a tile at 19 the launches no longer get cheaper, and
+  a wider diagonal block reduces more tiles nothing reads.
+- **The uploads of a resident `B_ia` overlapped nothing.** Every block
+  went up before the first gemm, 0.19 s at any width, a ring of one or
+  not: the copies were forked behind the GPU's stream, which held
+  nothing yet.
+
+What the walk does now, by those three: a diagonal block pair is a gemm
+an orbital `j`, the block's `i ≥ j` against it, into V's column `j`
+from the diagonal down, so the gemms compute the 6555 tiles at any
+width, and its one launch still covers the square (cutting the launch
+by column instead costs more in latency than the tiles save: 0.42 s of
+launches against 0.29 s at 9); and a resident block goes up ahead of
+the first row that reads it, beside the gemms of the rows before, only
+the first copy forked. The walk is faster at every width timed, and
+through the binary gly10's pair phase, `mp2` in `timing.json`, one run
+each on one A100, takes:
+
+| `[mp2] mem_per_gpu` | Blocks | Before | Now |
+|---|---|---|---|
+| default, 2 GiB | 9 | 1.56 s | 1.35 s |
+| 8 GiB | 49 | 1.85 s | 1.45 s |
+| 30 GiB | 106 and 8 | 3.08 s | 1.65 s |
+
+E_corr is -6.272225924357 Eh at the three, the value before within
+1e-12 Eh.
+
+**The width that is left.** Blocks of 19 are the fastest timed, 1.18 s,
+0.17 s under the default's 9: at 9 the launches are still latency
+bound. Past 19 a wider block loses again, more slowly than before,
+1.42 s at 49 and 1.66 s at 106: its first block is most of `B_ia`, so
+the uploads overlap little, the launch of a diagonal block reduces the
+tiles above the diagonal, and a gemm an orbital of a tall block runs a
+little under the rate. So a large `[mp2] mem_per_gpu` still buys
+nothing, and on one card it still takes B's resident rows from the SCF.
+The default is unchanged, and no width is capped: 19 is one molecule's
+optimum on one card, between two widths not timed (9 and 49), and what
+sets it, the tiles a launch must hold to fill the card, is the card's
+and not the molecule's.
 
 What the prototype left undone, and this page's steps with it: open
 shells (UMP2, RMP2), and an MP2 fitting set other than the SCF's, not

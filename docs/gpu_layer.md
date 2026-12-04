@@ -917,7 +917,9 @@ GPUs onto one of them.
   buffer is a ring of one on the fork stream its caller hands it: each
   block of the host's `B_ia` is copied into it and uploaded there, forked
   from the GPU's stream behind the gemm that last read the block's device
-  end and joined back before the next, and the host waits on that copy
+  end (a resident block's, written once, has no such gemm: the first is
+  forked and the rest go up beside the block pairs before them) and
+  joined back before the next, and the host waits on that copy
   alone before it rewrites the buffer or returns it; over several GPUs
   each GPU's share has a staging buffer and a fork stream of its own, and
   nothing crosses between GPUs: the pair energies come down from each and
