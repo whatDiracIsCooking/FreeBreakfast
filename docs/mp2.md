@@ -41,15 +41,29 @@ nothing here offers.
   slice. It walks B as a J/K pass does, on every GPU, the resident rows
   where they lie and the rest streamed, an aux batch at a time.
 - **The pair phase.** `fb-mp2`'s `PairPhase` walks the block pairs
-  `I ≥ J` of the active occupied orbitals on gpu0. One gemm a block
+  `I ≥ J` of the active occupied orbitals. One gemm a block
   pair, `V = B_Iᵀ B_J`, gives every `(ia|jb)` of it, and one kernel
   launch reduces V to the block pair's pair energies, which stay on the
-  device. Nothing comes down until the step's one read of the pair
+  device. Nothing comes down until a GPU's one read of its pair
   energies, `n_occ × n_occ × 2`, after its last enqueue; the host adds
   them in one fixed order, an off-diagonal pair counted twice.
 
-Several GPUs in the pair phase are not built: the transform runs on
-every GPU and the pair phase on gpu0.
+**Over several GPUs the block pairs are dealt, and nothing crosses
+between GPUs.** A block pair is an independent task: block pair `p` of
+the walk's order (I ascending, J ascending within it) is GPU `p mod n`'s
+of the run's `n` (`PairPhase::run_share`), with no balancing by card
+speed. Each GPU runs its share on its own thread of the step's fan-out
+with its own V, its own `B_ia` whole or two blocks of it from the host
+slab, and its own `n_occ × n_occ × 2` pair-energy buffer. One phase
+serves them all: it is cut from `[mp2] mem_per_gpu`, the one limit every
+GPU is granted, so the block is the narrowest any GPU's grant allows and
+the block pairs are the same on every GPU. Each buffer comes down from
+its GPU; the host takes every pair's energy from the GPU that ran its
+block pair into one buffer laid out by pair (`PairPhase::gather`) and
+adds that in the one fixed order, by pair index and not by GPU, so the
+sum's order depends neither on the GPU count nor on which GPU ran a
+pair. There is no collective and no communicator. A GPU the deal leaves
+no block pair, on a run of more GPUs than block pairs, enqueues nothing.
 
 ## Steps
 
@@ -61,14 +75,15 @@ Two steps of `fb-steps` after the SCF, both `steps/src/steps/mp2.rs`:
   no scratch of its own: the transform's batches are tenants of the ERI
   buffer, which the `eri` step makes at `EriManager::transform_least`
   when the plan holds the MP2.
-- **`mp2`**: the pair phase on gpu0, under gpu0's lock, with one ring
-  stream for the uploads of `B_ia`'s blocks. Its `Output` holds the pair
+- **`mp2`**: the pair phase on every GPU, under every GPU's lock, with
+  one ring stream a GPU for the uploads of `B_ia`'s blocks. Its `Output` holds the pair
   energies, E_os, E_ss, the SCF's energy and so E_corr and the total;
   its report prints them with the SCS energy and the frozen count.
 
-The step makes one host wait of its own, the read of the pair energies
-after its last enqueue, beside the pair phase's ring, which waits on its
-one staging buffer's copy before it rewrites it
+The step makes one host wait of its own a GPU, on that GPU's thread:
+the read of its pair energies after its last enqueue, beside the pair
+phase's ring, which waits on its one staging buffer's copy before it
+rewrites it
 ([`gpu_layer.md`](gpu_layer.md), "The runtime").
 
 ## Config
@@ -79,7 +94,7 @@ one staging buffer's copy before it rewrites it
 | Key | Default | Meaning |
 |---|---|---|
 | `frozen_core` | `true` | `true` freezes the chemical core counted from the elements (`fb_basis::molecule::atom::core_orbital_count`, PySCF's `chemcore`: none for H to Be, one orbital for B to Mg, five for Al to Zn); `false` is the all-electron calculation; an integer N freezes the lowest N occupied orbitals |
-| `mem_per_gpu` | the larger of 2 GiB and the pair phase's least | Bytes of gpu0 the pair phase is cut within: the step limit that picks the regime and the occupied block's width |
+| `mem_per_gpu` | the larger of 2 GiB and the pair phase's least | Bytes of each GPU the pair phase is cut within: the step limit that picks the regime and the occupied block's width, the same on every GPU |
 | `load`, `write` | `false`, `true` | As every step's ([`step_files.md`](step_files.md), "Config"); `[mp2_pairs]` holds the pair of them alone, its `write` false by default |
 
 `true` and `false` are nothing but their counts: the table resolves the
@@ -115,9 +130,9 @@ as `examples/mp2.toml` and the reference cases do.
   under the transform's least at one aux row is refused when `mp2_pairs`
   is budgeted (`EriManager::transform_fits`), `Unsupported` naming the
   key.
-- **The pair phase's device scratch on gpu0**, declared from `fb-mp2`'s
-  own functions at what the phase takes within `[mp2] mem_per_gpu`, in
-  one of two regimes:
+- **The pair phase's device scratch on every GPU**, the same bytes on
+  each, declared from `fb-mp2`'s own functions at what the phase takes
+  within `[mp2] mem_per_gpu`, in one of two regimes:
   - **resident**, when `B_ia` fits whole beside one orbital's V: `B_ia`
     goes up once, each block is a slice of it, and the block is the
     widest whose V, `(width n_vir)²` doubles, fits beside it;
@@ -169,6 +184,16 @@ analysis").
   reassociates sums, and the bar sits above the worst-case rounding of
   the pair sum, `o² v² ε |E_corr|`, about 4e-13 Eh on water. It is not a
   bitwise check.
+- **Between GPU counts, 1e-11 Eh** on water's E_os, E_ss and every pair
+  energy, the pair phase dealt over two GPUs against the one-GPU run at
+  the same `[mp2] mem_per_gpu`: one block pair, which leaves the second
+  GPU no share, and pair blocks of two with `B_ia` resident and
+  streamed; on two logical GPUs of one card (tier 4) and on two devices
+  (tier 5). The deal changes nothing in a block pair and the host's sum
+  runs by pair index, so the total is independent of the deal by
+  construction; the transform's `B_ia`, whose rows part across the GPUs,
+  differs at rounding, under the same worst case of the pair sum. It is
+  not a bitwise check.
 
 ## Where the code goes
 
