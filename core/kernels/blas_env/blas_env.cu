@@ -45,6 +45,6 @@ __attribute__((constructor)) void hipblaslt_routing_off() {
 
 } // namespace free_breakfast::device
 
-extern "C" bool fb_recipes_hipblaslt_off(void) {
+extern "C" bool fb_hipblaslt_off(void) {
   return free_breakfast::device::g_set_at_load;
 }

@@ -205,19 +205,22 @@ impl GpuResources {
     /// GPU `gpu` of the run, on device `physical`, inside its [`Mutex`]: a
     /// stream, and a BLAS and a dense-solver handle given that stream once,
     /// for their life. Aborts at the caller's line if the runtime or a
-    /// library refuses, as every create does.
+    /// library refuses, as every create does. It calls
+    /// [`fb_hipblaslt_off`](crate::fb_hipblaslt_off) before the BLAS
+    /// handle's create, so a binary that makes handles loads the library
+    /// that turns rocBLAS's hipBLASLt routing off on HIP.
     #[track_caller]
     pub fn new(gpu: usize, physical: i32) -> Mutex<GpuResources> {
         let stream = Stream::new(physical);
         let _current = ScopedDevice::new(physical);
         // On HIP, rocBLAS's hipBLASLt routing is off before the first
         // handle, since rocBLAS reads it at the create (#2231, #2233):
-        // `libfb_recipes_kernels.so` sets `ROCBLAS_USE_HIPBLASLT=0` at load,
+        // `libfb_core_kernels.so` sets `ROCBLAS_USE_HIPBLASLT=0` at load,
         // before `main`, unless the process already names a value. This
         // call is what makes every binary that creates handles need, and so
         // load, that library; its answer is the tests'.
         // SAFETY: a host function of no arguments that reads one static.
-        let _ = unsafe { fb_recipes_sys::fb_recipes_hipblaslt_off() };
+        let _ = unsafe { crate::fb_hipblaslt_off() };
         let mut blas: wwr_blas_handle = std::ptr::null_mut();
         // SAFETY: writes one handle through a valid local, with the device
         // current.

@@ -1158,7 +1158,7 @@ of a neighbour ([`testing.md`](testing.md), "Selection: the workspace
 graph is the selection graph"), and the rest of the merged crate still
 forbids it. The list is in two tiers:
 
-- **Core:** `fb-core::log`, `fb-core-gpu::device`, `fb-core-gpu::budget`.
+- **Core:** `fb-core::log`, `fb-core-gpu::device`, `fb-core-gpu::budget`, `fb-core-gpu::bindings`.
 - **Bindings:** `fb-diis`, `fb-integrals-sys`, `fb-localization-sys`, `fb-recipes-sys`.
 
 The core modules hold the wrappers: `fb_core_gpu::device` over the `wwr-sys`
@@ -1167,7 +1167,10 @@ handles a step carries between workers (`Stream` and `Event`, `Sync` as
 well, on the runtime's thread safety; `GpuResources`, `Send` but never
 `Sync`, since the libraries allow a handle on any thread one call at a
 time); `fb_core_gpu::budget` over the raw allocations, with the slices' and
-leases' marker impls; and the two `libc` calls in `fb_core::log`. Each impl
+leases' marker impls; `fb_core_gpu::bindings`, the generated `extern "C"`
+declarations of the runtime's own kernel library, `libfb_core_kernels.so`,
+which `device` calls ([`gpu_layer.md`](gpu_layer.md), "The runtime"); and
+the two `libc` calls in `fb_core::log`. Each impl
 states its argument beside it. The binding crates declare a kernel
 library's `extern "C"` functions, check its version at load, and wrap its
 launches safely beside the bindings, over `fb_core_gpu::device`'s stream and

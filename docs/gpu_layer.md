@@ -111,7 +111,7 @@ only in review. Each library exports two entries,
 `core/kernel_abi/abi.cu`, the one source every library compiles with its
 module's names as definitions: the first returns the `FB_<MODULE>_ABI_VERSION` its C
 header defines, bumped by hand with any change to a declaration the header
-reaches (`FB_RECIPES_ABI_VERSION` is 13, bumped as the inverse square root,
+reaches (`FB_RECIPES_ABI_VERSION` is 14, bumped as the inverse square root,
 the symmetrization, the Cholesky diagonal tile and the DIIS solve joined the
 merge sort, then as the inverse square root took its floor's factor from the
 device, then as the triangular solve's diagonal block joined, then as the
@@ -119,7 +119,9 @@ merge sort and that block's `float` entry left, which nothing called, then
 as the average `(A + Aᵀ)/2`'s launcher left, which nothing called, then
 as the precision casts joined, then as the mixed-precision axpy joined,
 then as the hipBLASLt routing's query joined, then as the DIIS solve left
-for a library of its own; `FB_DIIS_ABI_VERSION` is 2, the bordered DIIS
+for a library of its own, then as that query left for the runtime's own
+library; `FB_CORE_ABI_VERSION` is 1, that query, `fb_hipblaslt_off`;
+`FB_DIIS_ABI_VERSION` is 2, the bordered DIIS
 solve, bumped as the EDIIS solve and blend joined it;
 `FB_INTEGRALS_ABI_VERSION` is 29, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
@@ -1030,12 +1032,14 @@ GPUs onto one of them.
   gfx1200 usually a slow one (#1575, #2231). At `0` rocBLAS runs its own
   Tensile kernels, fast every time. rocBLAS reads the variable when a
   handle is created, and setting the environment races a read on another
-  thread, so `libfb_recipes_kernels.so` sets it at load, before `main`,
-  from a constructor its HIP build alone compiles
-  (`recipes/kernels/blas_env/blas_env.cu`), and only where the process
+  thread, so `libfb_core_kernels.so`, the runtime's own kernel library,
+  which `fb-core-gpu` links and which holds no device code, sets it at
+  load, before `main`, from a constructor its HIP build alone compiles
+  (`core/kernels/blas_env/blas_env.cu`), and only where the process
   names no value, so a user's `1` stands; `GpuResources::new` calls the
-  library's `fb_recipes_hipblaslt_off` before its BLAS handle's create, which
-  makes every binary that creates handles load it. It was measured on the
+  library's `fb_hipblaslt_off` before its BLAS handle's create, which
+  makes every binary that creates handles load it, and
+  `fb_core_gpu::check_library` is the library's load check. It was measured on the
   gfx1200 alone and applies on every HIP card, since the card is not known
   before the runtime starts.
 - **K's update in a J/K pass from C is a syrk** into the lower triangle,
@@ -1115,6 +1119,9 @@ from the bare line in `compile_commands.json`.
 
 **One shared object per module.** `<module>/kernels/` builds
 `libfb_<module>_kernels.so` at `<build>/<module>/kernels`:
+`libfb_core_kernels.so` (the runtime's own, with no device code: the
+load-time setting of rocBLAS's hipBLASLt routing, queried by
+`fb_hipblaslt_off`),
 `libfb_recipes_kernels.so` (the inverse square root, the
 triangle mirror, the Cholesky diagonal tile, the
 triangular solve's diagonal block, the precision casts and the
@@ -1122,8 +1129,7 @@ mixed-precision axpy:
 `fb_inverse_sqrt`, `fb_mirror_triangle`,
 `fb_cholesky_diagonal`, `fb_trsm_diagonal_f64`,
 `fb_cast_f64_f32`, `fb_cast_f32_f64`, `fb_cast_f64_f16`,
-`fb_cast_f16_f64` and `fb_axpy_f32_f64`, and the load-time setting
-of rocBLAS's hipBLASLt routing, queried by `fb_recipes_hipblaslt_off`)
+`fb_cast_f16_f64` and `fb_axpy_f32_f64`)
 and `libfb_integrals_kernels.so` (the
 primitive-pair records and their dressed bound, density fitting's fully
 spherical packed three-center integrals, their gradient, their
@@ -1164,8 +1170,10 @@ FelizJueves' runtime header with `FJ_WAVEFRONT` set to `WWR_WARP_SIZE`.
 One Rust crate per library declaring its `links` key: the `-sys` crates
 `fb-recipes-sys`, `fb-integrals-sys` and `fb-localization-sys`
 (`fb_core_gpu::device` linking the recipes' through `fb-recipes-sys`), and
-`fb-diis` at `diis/gpu`, one crate holding its bindings and its safe
-layer, the DIIS cursor and ring, together,
+two crates with no `-sys` crate, each holding its bindings and its safe
+layer together: `fb-diis` at `diis/gpu`, with the DIIS cursor and ring,
+and `fb-core-gpu` at `core/gpu`, over the runtime's own
+`libfb_core_kernels.so`,
 which is the workspace graph the test selection runs on. Their `build.rs`
 include `kernel_lib.rs` after `capi_dir.rs`: `link_kernel_lib(module)`
 finds the library in the same `<build>` the C ABI library came from, links
