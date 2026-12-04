@@ -28,7 +28,8 @@
 # reason. Going exempt, or from exempt to a floor, is no lowering.
 
 [total]
-floor = 97.3
+floor = 97.0
+reason = "fb-scf (95.0 %, 2,903 lines) joined the measured total for the first time; measured 25129/25897 at 406e93c7 on the RTX 3080, the nightly of 2026-12-04 (#2546). No crate fell under its own floor."
 
 [crates]
 fb-basis = { floor = 97.1 }
@@ -41,7 +42,7 @@ fb-integrals = { floor = 97.7 }
 fb-integrals-host = { floor = 99.4 }
 fb-integrals-sys = { floor = 98.1 }
 fb-io = { floor = 97.6 }
-fb-kernel-abi = { floor = 97.7 }
+fb-kernel-abi = { floor = 98.7 }
 fb-localization-sys = { floor = 97.0 }
 fb-recipes-sys = { floor = 100.0 }
 fb-scf = { floor = 95.0 }
