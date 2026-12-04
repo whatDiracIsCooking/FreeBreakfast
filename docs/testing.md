@@ -605,7 +605,7 @@ devtools/test.py push --dry-run              # whether this push runs tier 4, ov
 devtools/test.py nightly --dry-run           # the night's phases, nothing run
 devtools/test.py pr --preset hip             # pin a card
 devtools/test.py pr --all                    # every crate's tier 4
-devtools/test.py coverage --crate fb-diis    # line coverage, tier 4 over one crate
+devtools/test.py coverage --crate fb-recipes # line coverage, tier 4 over one crate
 ```
 
 - **`push` dispatches on the diff.** It reads the pushed range from
@@ -1025,7 +1025,7 @@ tier 3): each changed file's crate and its reverse dependents through any
 edge, read from `cargo metadata`, in debug and on one test thread. The
 hand-written path rules of "Selection" below are in `devtools/test.py`:
 a module's `kernels/` affect the crate beside them that links them
-(`<module>/sys/`, or `<module>/gpu/` for `fb-diis`, which has no `-sys`
+(`<module>/sys/`, or `<module>/gpu/` for `fb-recipes`, which has no `-sys`
 crate) and so that crate's reverse dependents, `docs/` and
 `README.md` only `fb-doc-check`, `examples/` only `fb-steps`
 (whose tests run them through the binary), and any other file outside

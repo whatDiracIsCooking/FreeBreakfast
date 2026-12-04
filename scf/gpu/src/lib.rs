@@ -102,7 +102,7 @@
 //!
 //! **`[scf] accelerator = "ediis+cdiis"`: EDIIS blended with CDIIS.** Off
 //! by default (`"cdiis"`), RHF and ROHF. The DIIS ring gains an energy
-//! half ([`EnergyRing`](fb_diis::EnergyRing)): beside each pair the density its F was built
+//! half ([`EnergyRing`](fb_recipes::diis::EnergyRing)): beside each pair the density its F was built
 //! from, its electronic energy and the new row and column of `tr(F_i D_j)`,
 //! and each turn the EDIIS solve minimises the model energy
 //! `E(c) = Σ cᵢEᵢ − ¼ Σ cᵢcⱼ tr[(Fᵢ−Fⱼ)(Dᵢ−Dⱼ)]` over the simplex, exact

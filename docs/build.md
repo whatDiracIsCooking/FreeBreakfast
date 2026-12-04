@@ -59,9 +59,8 @@ own, from `core/kernels/`, at `<build>/core/kernels`, with no device code,
 runtime, `libfb_integrals_kernels.so`, from `integrals/kernels/`, at
 `<build>/integrals/kernels`, which links the recipes', and
 `libfb_localization_kernels.so`, from `localization/kernels/`, at
-`<build>/localization/kernels`, and `libfb_diis_kernels.so`, from
-`diis/kernels/`, at `<build>/diis/kernels`. The crate that declares its
-`links` key (its `-sys` crate, or `fb-core-gpu`, `fb-recipes` or `fb-diis`) has a `build.rs` that includes `kernel_lib.rs`, which links
+`<build>/localization/kernels`. The crate that declares its
+`links` key (its `-sys` crate, or `fb-core-gpu` or `fb-recipes`) has a `build.rs` that includes `kernel_lib.rs`, which links
 it from the same `<build>` `capi_dir.rs` chose, and hands the crate that
 build's backend from its `CMakeCache.txt` for the load check. After editing a kernel
 library's C header, run `devtools/rust-bindings.py` (stdlib Python, no
@@ -105,7 +104,7 @@ tests (the fake handle kind, error codes and contracts) need no GPU, and
 `fb-device-check`, `fb-stamps`, `fb-tools-stamps` and
 `fb-integrals-host` do not link the library at all: they build and pass
 with it missing.
-Only `fb-recipes`, `fb-integrals-sys`, `fb-localization-sys`, `fb-diis`,
+Only `fb-recipes`, `fb-integrals-sys`, `fb-localization-sys`,
 `fb-core-gpu`, `fb-integrals`, `fb-scf` and `fb-steps` always
 link (`fb-doc-check`'s `doc_lists.rs` holds these two lists to the package
 graph). Use a separate `CARGO_TARGET_DIR` per backend: each `build.rs`

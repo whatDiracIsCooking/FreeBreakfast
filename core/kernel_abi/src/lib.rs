@@ -7,7 +7,7 @@
 //!   (`docs/gpu_layer.md`, "From bridge to C ABI"): [`fb_launch_status`] and
 //!   its values, [`FB_DEVICE_ALIGNMENT`], [`fb_backend`] and its values.
 //!   Each `-sys` crate's bindings re-export them, so a test may still write
-//!   `fb_recipes_sys::FB_LAUNCH_SUCCESS`.
+//!   `fb_recipes::FB_LAUNCH_SUCCESS`.
 //! - [`LaunchStatus`], the type a launch wrapper returns, and [`Backend`],
 //!   a library's `fb_backend` read by value.
 //! - [`check_library`], the kernel libraries' load check
@@ -150,15 +150,16 @@ impl fmt::Display for Backend {
     }
 }
 
-/// The load check of `libfb_<module>_kernels.so`, `module` naming it and
-/// its crate (`recipes` for `libfb_recipes_kernels.so` and
-/// `fb-recipes-sys`): `found`, the library's `(ABI version, fb_backend)` as
+/// The load check of `libfb_<module>_kernels.so`, `module` naming it
+/// (`recipes` for `libfb_recipes_kernels.so`, whose crate is `fb-recipes`;
+/// a library's crate need not be a `-sys` one, so the message names the
+/// library alone): `found`, the library's `(ABI version, fb_backend)` as
 /// its two exports `fb_<module>_abi_version()` and `fb_<module>_backend()`
 /// return them, against `expected`, the `(ABI version, backend)` of the
 /// crate's committed bindings and of the CMake build it linked
 /// (`docs/gpu_layer.md`, "What the port changes").
 ///
-/// Each `-sys` crate's `check_library()` reads the two exports and calls
+/// Each such crate's `check_library()` reads the two exports and calls
 /// this, its backend read at compile time from the name
 /// `kernel_lib.rs` hands it, `FB_KERNELS_BACKEND`; the caller runs that
 /// once, before the first launch, since a library built for the other
@@ -192,7 +193,7 @@ pub fn check_library(
     };
     Err(format!(
         "libfb_{module}_kernels.so is ABI version {} built for {backend}, but \
-         fb-{module}-sys expects ABI version {} built for {}: rebuild the library \
+         its crate's bindings expect ABI version {} built for {}: rebuild the library \
          from this tree for this backend (docs/build.md, \"Build and test\")",
         found.0, expected.0, expected.1
     ))
@@ -273,7 +274,7 @@ mod tests {
             "{e}"
         );
         assert!(
-            e.contains("fb-recipes-sys expects ABI version 3 built for CUDA:"),
+            e.contains("its crate's bindings expect ABI version 3 built for CUDA:"),
             "{e}"
         );
     }
@@ -286,7 +287,7 @@ mod tests {
             "{e}"
         );
         assert!(
-            e.contains("fb-integrals-sys expects ABI version 3 built for HIP:"),
+            e.contains("its crate's bindings expect ABI version 3 built for HIP:"),
             "{e}"
         );
         let e = check_library("integrals", (3, 7), (3, Backend::Hip)).unwrap_err();

@@ -17,10 +17,9 @@ contracts.workspace = true
 fb-core-gpu.workspace = true
 # The error value.
 fb-core.workspace = true
-# The DIIS cursor, its ring and its solves' ceilings.
-fb-diis.workspace = true
-# The recipes' inverse square root, on a GPU's guard, and the block
-# Davidson of the follow and of TRAH.
+# The recipes' inverse square root, on a GPU's guard, the block
+# Davidson of the follow and of TRAH, and the DIIS cursor, its ring and
+# its solves' ceilings.
 fb-recipes.workspace = true
 # What a J/K pass is given and fills: the densities, the sums, the
 # pass's stage times.

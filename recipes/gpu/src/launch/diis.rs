@@ -43,7 +43,7 @@ fn gram_extent(m: usize, ld: usize) -> usize {
 #[requires(le!(1, singular.len()), "singular holds the flag")]
 #[track_caller]
 pub fn diis_solve(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     m: usize,
     ld: usize,
     newest: usize,
@@ -87,7 +87,7 @@ pub fn diis_solve(
 /// E(c) = Σ_i c_i E_i − ¼ Σ_ij c_i c_j tr[(F_i − F_j)(D_i − D_j)]
 /// ```
 ///
-/// (an open shell's traces summed over its spins, [`Spins`](crate::Spins))
+/// (an open shell's traces summed over its spins, [`Spins`](crate::diis::Spins))
 /// over the simplex `c_i ≥ 0`, `Σ c_i = 1` exactly, by the stationary
 /// point of each of its `2^m − 1` faces, its least `E(c)` into `model[0]`.
 /// `energies` holds the `E_i`, `traces` `tr(F_i D_j)` at `i + j ld` and
@@ -112,7 +112,7 @@ pub fn diis_solve(
 #[requires(le!(1, model.len()), "model holds the model energy")]
 #[track_caller]
 pub fn ediis_solve(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     m: usize,
     ld: usize,
     newest: usize,

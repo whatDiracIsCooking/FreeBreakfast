@@ -1,7 +1,7 @@
 /* The DIIS coefficient solve's launch wrapper: the C header forked from
  * cpp-final:src/recipes/diis/diis_solve_bridge.h. diis_solve.cu defines it;
- * fb_diis.h includes this, and devtools/rust-bindings.py reads it into
- * fb-diis. Plain C: no templates, no vendor types. */
+ * fb_recipes.h includes this, and devtools/rust-bindings.py reads it into
+ * fb-recipes. Plain C: no templates, no vendor types. */
 #pragma once
 
 #include <stdint.h>

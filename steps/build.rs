@@ -1,5 +1,5 @@
-//! Point the link at `libfb_recipes_kernels.so`, the integrals', the
-//! localization's and DIIS's, and WarpWraps' C ABI
+//! Point the link at `libfb_recipes_kernels.so`, the integrals' and the
+//! localization's, and WarpWraps' C ABI
 //! libraries beside `libwwr_capi_runtime_api.so` (`kernel_lib.rs`):
 //! fb-recipes' and wwr-sys's rpaths reach their own targets only, so
 //! this crate's tests and binary carry their own. Under
@@ -12,5 +12,4 @@ fn main() {
     link_kernel_lib("recipes");
     link_kernel_lib("integrals");
     link_kernel_lib("localization");
-    link_kernel_lib("diis");
 }

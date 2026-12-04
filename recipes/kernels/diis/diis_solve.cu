@@ -17,7 +17,7 @@
 #include "block_params.h"
 #include "primitives.h"
 
-#include "solve/diis_solve.h"
+#include "diis/diis_solve.h"
 
 // wwr_get_last_error(): the launch status, already mapped onto wwr_status.
 #include "runtime_api/wwr_capi_runtime_api.h"

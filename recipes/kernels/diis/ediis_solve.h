@@ -1,7 +1,7 @@
 /* The EDIIS coefficient solve and its blend with CDIIS's: the launch
- * wrapper ediis_solve.cu defines; fb_diis.h includes this, and
- * devtools/rust-bindings.py reads it into fb-diis. Plain C: no templates,
- * no vendor types. */
+ * wrapper ediis_solve.cu defines; fb_recipes.h includes this, and
+ * devtools/rust-bindings.py reads it into fb-recipes. Plain C: no
+ * templates, no vendor types. */
 #pragma once
 
 #include <stdint.h>

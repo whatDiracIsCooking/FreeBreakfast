@@ -45,8 +45,8 @@ builds on. A port copies the bridges and kernels it needs into the workspace, an
 copy is what the Rust tree compiles; the counts above are the C++ tree's,
 and they say how much a full port forks. Forked so far: the inverse
 square root, the symmetrization, the Cholesky diagonal tile and the
-triangular solve's diagonal block (`recipes/kernels/`), the DIIS solve
-(`diis/kernels/`), the launchers and emitted units of the
+triangular solve's diagonal block and the DIIS solve
+(`recipes/kernels/`), the launchers and emitted units of the
 primitive-pair records and density fitting's metric and three-center
 integrals (`integrals/kernels/`, with the emitted Boys
 routine, `eval_boys.h` and its `eval_boys_<m>.h`, in `shared/` there; the
@@ -111,7 +111,7 @@ only in review. Each library exports two entries,
 `core/kernel_abi/abi.cu`, the one source every library compiles with its
 module's names as definitions: the first returns the `FB_<MODULE>_ABI_VERSION` its C
 header defines, bumped by hand with any change to a declaration the header
-reaches (`FB_RECIPES_ABI_VERSION` is 15, bumped as the inverse square root,
+reaches (`FB_RECIPES_ABI_VERSION` is 16, bumped as the inverse square root,
 the symmetrization, the Cholesky diagonal tile and the DIIS solve joined the
 merge sort, then as the inverse square root took its floor's factor from the
 device, then as the triangular solve's diagonal block joined, then as the
@@ -120,9 +120,9 @@ as the average `(A + Aᵀ)/2`'s launcher left, which nothing called, then
 as the precision casts joined, then as the mixed-precision axpy joined,
 then as the hipBLASLt routing's query joined, then as the DIIS solve left
 for a library of its own, then as that query left for the runtime's own
-library, then as the Jacobi eigensolve joined; `FB_CORE_ABI_VERSION` is 1, that query, `fb_hipblaslt_off`;
-`FB_DIIS_ABI_VERSION` is 2, the bordered DIIS
-solve, bumped as the EDIIS solve and blend joined it;
+library, then as the Jacobi eigensolve joined, then as the DIIS solve came
+back with the EDIIS solve and blend, its library folded in;
+`FB_CORE_ABI_VERSION` is 1, that query, `fb_hipblaslt_off`;
 `FB_INTEGRALS_ABI_VERSION` is 29, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
@@ -728,7 +728,7 @@ correctness rests on is a contract.
   slice's length and the wrapper's body holds the `unsafe` call, a
   `// RELEASE:` comment directly above it names what holds the bound in a
   release build: where a launcher refuses an argument out of range as
-  `FB_LAUNCH_INVALID_ARGUMENT`, as `fb-diis`'s `fb_diis_solve` does `m`,
+  `FB_LAUNCH_INVALID_ARGUMENT`, as `fb-recipes`' `fb_diis_solve` does `m`,
   `ld` and `newest` past `FB_DIIS_SOLVE_MAX_DIM`, the comment names that.
 - **The stream's device is current**, a `debug_requires` too.
 
@@ -991,9 +991,9 @@ GPUs onto one of them.
   `fb_recipes::cholesky` the blocked Cholesky in place of a vendor
   `potrf` (rocSOLVER's raced across processes, #410); their diagonal
   kernels and their gemms and syrks land on the one stream the guard has,
-  and so do `fb_diis::diis_solve` and `fb_diis::ediis_solve`, the
-  bordered DIIS solve and the EDIIS solve and blend of
-  `libfb_diis_kernels.so`, which take the guard too,
+  and so do `fb_recipes::diis::diis_solve` and
+  `fb_recipes::diis::ediis_solve`, the bordered DIIS solve and the EDIIS
+  solve and blend, which take the guard too,
   so a recipe cannot be handed another (a `compile_fail` doctest hands
   `trsm` a stream). No vendor `trsm`, `potrs` or `getrs` is bound, as
   "Layering" has it.
@@ -1144,7 +1144,8 @@ mixed-precision axpy:
 `fb_inverse_sqrt`, `fb_mirror_triangle`,
 `fb_cholesky_diagonal`, `fb_trsm_diagonal_f64`, `fb_jacobi`,
 `fb_cast_f64_f32`, `fb_cast_f32_f64`, `fb_cast_f64_f16`,
-`fb_cast_f16_f64` and `fb_axpy_f32_f64`)
+`fb_cast_f16_f64` and `fb_axpy_f32_f64`, and the bordered DIIS solve and
+the EDIIS solve and blend: `fb_diis_solve`, `fb_ediis_solve`)
 and `libfb_integrals_kernels.so` (the
 primitive-pair records and their dressed bound, density fitting's fully
 spherical packed three-center integrals, their gradient, their
@@ -1160,9 +1161,7 @@ floats, an fp32 J/K pass's),
 `fb_unpack_lower`, `fb_conventional_eri_class` and
 `fb_conventional_eri_pass`, the scatter passes of `G` and `X`) and
 `libfb_localization_kernels.so` (Pipek-Mezey's populations, pair angles,
-rotations, functional and identity: `fb_pm_*`) and
-`libfb_diis_kernels.so` (the bordered DIIS solve and the EDIIS solve and
-blend: `fb_diis_solve`, `fb_ediis_solve`)
+rotations, functional and identity: `fb_pm_*`)
 today, each beside
 its two ABI entries; `fb-doc-check`'s `doc_lists.rs` fails a function a
 library's bindings declare that this list does not name. Under CUDA each uses
@@ -1184,9 +1183,9 @@ FelizJueves' runtime header with `FJ_WAVEFRONT` set to `WWR_WARP_SIZE`.
 
 One Rust crate per library declaring its `links` key: the `-sys` crates
 `fb-integrals-sys` and `fb-localization-sys`, and
-three crates with no `-sys` crate, each holding its bindings and its safe
-layer together: `fb-recipes` at `recipes/gpu`, with the recipes,
-`fb-diis` at `diis/gpu`, with the DIIS cursor and ring,
+two crates with no `-sys` crate, each holding its bindings and its safe
+layer together: `fb-recipes` at `recipes/gpu`, with the recipes and the
+DIIS cursor and ring over them (`fb_recipes::diis`),
 and `fb-core-gpu` at `core/gpu`, over the runtime's own
 `libfb_core_kernels.so`,
 which is the workspace graph the test selection runs on. Their `build.rs`

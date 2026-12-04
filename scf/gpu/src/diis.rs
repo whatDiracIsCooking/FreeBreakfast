@@ -1,9 +1,9 @@
 //! The DIIS wiring of the loop: the history's ceilings, which the step's
 //! table is checked against, the ring's size and half, and the cursor's
-//! one departure from `fb-diis`' plain turn, the guess's pair dropped
+//! one departure from `fb_recipes::diis`' plain turn, the guess's pair dropped
 //! under EDIIS.
 
-use fb_diis::{Diis, FB_DIIS_SOLVE_MAX_DIM, FB_EDIIS_SOLVE_MAX_HISTORY};
+use fb_recipes::diis::{Diis, FB_DIIS_SOLVE_MAX_DIM, FB_EDIIS_SOLVE_MAX_HISTORY};
 
 use crate::{Accelerator, Options};
 
@@ -37,7 +37,7 @@ pub(crate) fn drop_the_guess(diis: &mut Diis, ediis: bool, from_factor: bool, it
 
 #[cfg(test)]
 mod tests {
-    use fb_diis::Diis;
+    use fb_recipes::diis::Diis;
 
     use super::drop_the_guess;
 
