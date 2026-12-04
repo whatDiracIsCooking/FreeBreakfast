@@ -20,6 +20,10 @@ pattern = 'deps/'
 reason = "the submodules: WarpWraps' wwr-sys and FelizJueves are other projects, tested by their own CI"
 
 [[exclude]]
+pattern = 'vendor/'
+reason = "the patched copies of published crates (vendor/contracts: a procedural macro, run in the compiler, so the instrumented build profiles it); upstream's code, not the workspace's (#2539)"
+
+[[exclude]]
 pattern = '.*/src/bindings\.rs$'
 reason = "the generated FFI declarations: devtools/rust-bindings.py writes every crate's bindings.rs from its C header, and fb-device-check's tier-3 test holds them to it"
 

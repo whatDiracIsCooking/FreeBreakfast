@@ -28,7 +28,8 @@ members = [
 # hand in their own directories (experimental/README.md).
 # And .claude/, where an agent's git worktrees live: each is a checkout
 # of this workspace whose own deps/ cargo would otherwise resolve here.
-exclude = ["deps", "experimental", ".claude"]
+# And vendor/, the patched copies of published crates (below).
+exclude = ["deps", "experimental", ".claude", "vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -52,6 +53,7 @@ fb-integrals = { path = "integrals/gpu" }
 fb-scf = { path = "scf/gpu" }
 fb-steps = { path = "steps" }
 
+# Built from vendor/contracts, the [patch.crates-io] below.
 contracts = "0.6.11"
 # fb_core::log: the line's local time, and the OS thread id (std has none).
 jiff = "0.2.43"
@@ -85,6 +87,12 @@ toml = "1"
 wwr-sys = { path = "deps/WarpWraps/src/capi/wwr-sys", default-features = false, features = [
     "runtime_api",
 ] }
+
+# contracts 0.6.11 with its expansion's body braces at the body: upstream
+# spans them at the attribute, which hides every function with a contract
+# from coverage (vendor/contracts/README.md, docs/testing.md "Coverage").
+[patch.crates-io]
+contracts = { path = "vendor/contracts" }
 
 [workspace.lints.rust]
 # Every public item carries a doc comment (docs/documentation.md,

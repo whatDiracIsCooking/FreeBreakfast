@@ -1419,8 +1419,9 @@ its cargo half.
   `cmake`), never a pass.
 - **Out of the denominator:** the files `devtools/coverage_exclude.toml`
   lists, one list, each entry a pattern and its reason: `experimental/`,
-  `deps/`, the generated FFI declarations (every `src/bindings.rs`,
-  `devtools/rust-bindings.py`'s output) and test code (`tests/`, and a
+  `deps/`, `vendor/` (the patched `contracts`, below), the generated FFI
+  declarations (every `src/bindings.rs`, `devtools/rust-bindings.py`'s
+  output) and test code (`tests/`, and a
   unit-test module in its own file, `tests.rs` or `*_tests.rs`). The run
   passes the list to llvm-cov as `--ignore-filename-regex`, so the report
   and the table agree. Two things it cannot leave out on stable: a
@@ -1428,6 +1429,17 @@ its cargo half.
   covered whenever it runs), and doc-tests do not run at all
   (`--doctests` is unstable), so a line only an example reaches counts
   as missed.
+- **A function with a contract counts (#2539).** The `contracts` crate
+  0.6.11 writes a function's new body, its checks around the original
+  block, inside braces spanned at the attribute, and rustc's coverage
+  instrumentation counts only what lies inside a function's body span: every
+  function with a contract left the count whole, its signature line
+  included. The workspace builds `contracts` from `vendor/contracts/`, a
+  `[patch.crates-io]` of the root `Cargo.toml`, whose expansion keeps the
+  original body's braces and leaves each check in the expansion's context,
+  so a lint still reads the check as the macro's
+  (`vendor/contracts/README.md`). A contract's own condition is in no
+  line's count.
 - **The record:** the night's table is one JSON line on the `metrics`
   branch, in `coverage/YYYY-MM.jsonl`, through the same worktree and lock
   as the runs' ("Metrics", below). The night's summary line carries

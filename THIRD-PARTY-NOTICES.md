@@ -6,7 +6,7 @@ attribution each one's licence asks for. It is not a dependency list: the
 build's own libraries are in the last section, and the reference codebases read
 during development are not here at all, because nothing was taken from them.
 
-Everything below is one of three kinds:
+Everything below is one of four kinds:
 
 - **Data compiled into the binary** — `data/basis/*.json`, which
   `fb_io::basis` (`io/src/basis/`) `include_str!`s verbatim into its tables.
@@ -15,6 +15,8 @@ Everything below is one of three kinds:
 - **Code derived from a third-party implementation** — one module, which
   stayed with the C++ tree at tag `cpp-final`: its entry covers that tag, and
   any binary built from it.
+- **A crate carried patched** — `vendor/contracts/`, the `contracts`
+  crate's source with one change, built in place of the published crate.
 - **Acknowledgements with no obligation attached**, kept so this file and the
   source comments agree. One of them, GPU4PySCF's, covers a table of published
   constants that is compiled into the binary.
@@ -194,6 +196,24 @@ T. Chakraborty, N. Islam and S. K. Rajak, J. Mol. Struct. THEOCHEM **865**,
 `cpp-final:src/cis/ris_basis/README.md` records the cross-check. Like the basis-set
 exponents, the numbers are data from the literature, not a copyrightable
 expression; GPU4PySCF is the carrier this tree read them from.
+
+## contracts — Mozilla Public License 2.0
+
+Copyright karroffel and the contracts contributors.
+
+`vendor/contracts/` is the source of the `contracts` crate 0.6.11
+(<https://github.com/x52dev/contracts>, as published on crates.io), the
+design-by-contract attributes every member's contracts are written with.
+The workspace's `Cargo.toml` builds it in place of the published crate with
+`[patch.crates-io]`. It is a procedural macro, so it runs in the compiler
+and no binary contains it.
+
+**Changes made:** `src/implementation/codegen.rs` keeps the original
+function body's braces around the new body and spans each check in the
+expansion's context (#2539); `vendor/contracts/README.md` says why. The
+manifest carries the library alone. The files stay under the MPL 2.0, whose
+full text is `vendor/contracts/LICENSE`; the modified file is available in
+source form here, as its section 3.1 asks.
 
 ## Build and link dependencies
 

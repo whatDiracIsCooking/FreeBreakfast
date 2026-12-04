@@ -62,6 +62,16 @@
 //!   attribute is `#[track_caller]` (`docs/testing.md`, "Postconditions
 //!   and invariants").
 //!
+//! - **A function with a contract is counted by coverage.** The
+//!   workspace builds `contracts` from `vendor/contracts/`, a
+//!   `[patch.crates-io]` of the root `Cargo.toml`, whose expansion keeps
+//!   the original body's braces (published 0.6.11 spans them at the
+//!   attribute, and rustc's coverage then counts none of the function) and
+//!   spans each check in the expansion's context (`docs/testing.md`,
+//!   "Coverage"; `vendor/contracts/README.md`). The patch, the lock's
+//!   entry and the two spans are checked here; the count itself is the
+//!   coverage run's.
+//!
 //! clippy's `disallowed_macros` cannot hold the second rule: a
 //! `#[debug_requires]` expands to a `debug_assert!` spanned at the
 //! contract, so the lint flags every contract in the tree.
@@ -1271,4 +1281,52 @@ fn a_provided_trait_contract_or_a_tracked_impl_is_found() {
         found[1].starts_with("a.rs:15: fn g: #[track_caller]"),
         "{found:#?}"
     );
+}
+
+/// The vendored expansion's two changes, each a line of its codegen.
+const PATCHED_SPANS: [&str; 2] = [
+    "new_block.set_span(func.function.block.brace_token.span.join());",
+    "let span = Span::call_site().located_at(display.span());",
+];
+
+#[test]
+fn the_contracts_crate_is_the_patched_copy() {
+    let root = fb_doc_check::workspace_root();
+    let read = |rel: &str| {
+        std::fs::read_to_string(root.join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
+    };
+    let manifest: toml::Table = toml::from_str(&read("Cargo.toml")).expect("Cargo.toml parses");
+    let patch = manifest
+        .get("patch")
+        .and_then(|p| p.get("crates-io"))
+        .and_then(|p| p.get("contracts"))
+        .and_then(|c| c.get("path"))
+        .and_then(toml::Value::as_str);
+    assert_eq!(
+        patch,
+        Some("vendor/contracts"),
+        "Cargo.toml's [patch.crates-io] builds contracts from vendor/contracts"
+    );
+    let lock = read("Cargo.lock");
+    let entries: Vec<&str> = lock
+        .split("[[package]]")
+        .filter(|p| p.lines().any(|l| l == "name = \"contracts\""))
+        .collect();
+    assert_eq!(
+        entries.len(),
+        1,
+        "one contracts in Cargo.lock: {entries:#?}"
+    );
+    assert!(
+        !entries[0].lines().any(|l| l.starts_with("source = ")),
+        "Cargo.lock's contracts is the registry's, not vendor/contracts:{}",
+        entries[0]
+    );
+    let codegen = read("vendor/contracts/src/implementation/codegen.rs");
+    for line in PATCHED_SPANS {
+        assert!(
+            codegen.lines().any(|l| l.trim() == line),
+            "vendor/contracts' codegen.rs lost its patch line `{line}`"
+        );
+    }
 }

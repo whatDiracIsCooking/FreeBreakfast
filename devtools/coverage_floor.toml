@@ -28,24 +28,24 @@
 # reason. Going exempt, or from exempt to a floor, is no lowering.
 
 [total]
-floor = 97.0
-reason = "fb-scf (95.0 %, 2,903 lines) joined the measured total for the first time; measured 25129/25897 at 406e93c7 on the RTX 3080, the nightly of 2026-12-04 (#2546). No crate fell under its own floor."
+floor = 96.7
+reason = "the patched contracts (#2539) counts the bodies of functions with a contract, which upstream's expansion hid from llvm-cov: 4,462 more lines, 4,248 of them covered; measured at 3ad1714d with the patch on the RTX 3080, against 25415/26191 (97.0 %) with upstream's at the same commit: 29663/30653 (96.8 %, rounded down 96.7)"
 
 [crates]
-fb-basis = { floor = 97.1 }
-fb-core = { floor = 97.5 }
-fb-core-gpu = { floor = 95.8 }
+fb-basis = { floor = 97.2 }
+fb-core = { floor = 97.8 }
+fb-core-gpu = { floor = 95.5, reason = "the patched contracts (#2539) counts the bodies of functions with a contract, which upstream's expansion hid from llvm-cov; measured at 3ad1714d with the patch on the RTX 3080, against 2660/2774 with upstream's at the same commit: 3337/3494" }
 fb-device-check = { exempt = "its library target is empty (its checks are its tests): no line to count" }
-fb-diis = { floor = 95.0 }
-fb-doc-check = { floor = 97.7 }
-fb-integrals = { floor = 97.7 }
+fb-diis = { floor = 95.9 }
+fb-doc-check = { floor = 97.6, reason = "the patched contracts (#2539) counts the bodies of functions with a contract, which upstream's expansion hid from llvm-cov; measured at 3ad1714d with the patch on the RTX 3080, against 991/1014 with upstream's at the same commit: 996/1020" }
+fb-integrals = { floor = 96.8, reason = "the patched contracts (#2539) counts the bodies of functions with a contract, which upstream's expansion hid from llvm-cov; measured at 3ad1714d with the patch on the RTX 3080, against 5533/5662 with upstream's at the same commit: 7027/7258" }
 fb-integrals-host = { floor = 99.4 }
-fb-integrals-sys = { floor = 98.1 }
+fb-integrals-sys = { floor = 98.5 }
 fb-io = { floor = 97.6 }
 fb-kernel-abi = { floor = 98.7 }
-fb-localization-sys = { floor = 97.0 }
+fb-localization-sys = { floor = 98.4 }
 fb-recipes-sys = { floor = 100.0 }
 fb-scf = { floor = 95.0 }
 fb-stamps = { floor = 97.5 }
-fb-steps = { floor = 96.3, reason = "the SCF loop moved to fb-scf (#2431) and milestone 52 added the stability step; measured 5772/5988 at 85ccb3df on the RTX 3080 (#2480)" }
+fb-steps = { floor = 96.1, reason = "the patched contracts (#2539) counts the bodies of functions with a contract, which upstream's expansion hid from llvm-cov; measured at 3ad1714d with the patch on the RTX 3080, against 5772/5988 with upstream's at the same commit: 6274/6523" }
 fb-tools-stamps = { floor = 96.7 }
