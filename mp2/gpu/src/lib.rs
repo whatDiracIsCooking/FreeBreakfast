@@ -1,8 +1,14 @@
-//! The closed-shell DF-MP2 energy's pair phase on one GPU:
+//! The closed-shell DF-MP2 energy's pair phase on one GPU, or dealt over
+//! a run's several:
 //! `libfb_mp2_kernels.so`'s C ABI as raw FFI (`docs/gpu_layer.md`,
 //! "Layering"), the library's load check, the safe launch of its kernel on
 //! a GPU's guard ([`pair_energies`]), and the block walk over it
-//! ([`PairPhase`]), whose result the host adds ([`sum`]).
+//! ([`PairPhase`]), whose result the host adds ([`sum`]). Over several
+//! GPUs each runs its share of the block pairs
+//! ([`PairPhase::run_share`]) and the host lays what comes down from each
+//! out by pair ([`PairPhase::gather`]) before the one sum: no collective,
+//! no communicator, and the crate spawns nothing, a share being enqueued
+//! from whatever thread its caller's fan-out gives its GPU.
 //!
 //! With `B_ia` the fitted three-index integrals in the occupied-virtual
 //! block, `(ia|jb) = Σ_Q B_Q,ia B_Q,jb`, the correlation energy is, in its

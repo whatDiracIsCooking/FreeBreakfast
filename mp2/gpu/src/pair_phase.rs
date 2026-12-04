@@ -1,5 +1,6 @@
-//! The pair phase's block walk on one GPU, and the host's sum of what it
-//! leaves: [`PairPhase`] and [`sum`]. Written from the safe wrappers alone.
+//! The pair phase's block walk on one GPU, a GPU's share of it on a run
+//! over several, and the host's sum of what they leave: [`PairPhase`] and
+//! [`sum`]. Written from the safe wrappers alone.
 
 #![forbid(unsafe_code)]
 
@@ -7,7 +8,7 @@ use std::ops::DerefMut;
 
 use contracts::debug_requires;
 use fb_core::error_handling::Result;
-use fb_core::{eq, fits_i32, le};
+use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, PartMut, Pending, part,
     part_mut, split_at_mut, wwr_blas_operation,
@@ -36,6 +37,20 @@ const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 /// blocks, I's uploaded once a row of block pairs and J's once a block
 /// pair, at the widest block the grant holds. Either way `B_ia` goes up
 /// through the one pinned staging buffer, a block at a time.
+///
+/// **Over several GPUs** the block pairs are independent tasks, dealt in
+/// the walk's order: block pair `p` is GPU `p mod n`'s, of a run's `n`
+/// ([`run_share`](PairPhase::run_share)). One phase serves them all, so
+/// the caller cuts it from the smallest grant any GPU has: the width, the
+/// regime and so the block pairs are the same on every GPU, and each
+/// takes [`device_len`](PairPhase::device_len) doubles of scratch, its
+/// own V and its own `B_ia` or two blocks of it, a
+/// [`staging_len`](PairPhase::staging_len) staging buffer and an
+/// `n_occ × n_occ × 2` pair-energy buffer of its own. Nothing crosses
+/// between GPUs: each buffer comes down from its GPU, and
+/// [`gather`](PairPhase::gather) takes every pair's energy from the GPU
+/// that ran its block pair into one host buffer, which [`sum`] adds in
+/// its one order, whatever the GPU count and the deal.
 ///
 /// ```
 /// use fb_mp2::PairPhase;
@@ -157,13 +172,76 @@ impl PairPhase {
         self.n_aux * self.n_vir * self.width
     }
 
-    /// Enqueue the phase on `gpu`'s stream: every block pair's gemm and
-    /// its pair energies, into `pairs`, `n_occ × n_occ × 2`:
-    /// `e_os(i, j)` at `i + n_occ j` and `e_ss(i, j)` at
-    /// `n_occ² + i + n_occ j`, unweighted, for every `i ≥ j`. What `pairs`
-    /// holds above the diagonal is not specified: a diagonal block writes
-    /// its own, no other is written. Nothing comes down: the caller
-    /// downloads `pairs` and [`sum`]s it.
+    /// The block pairs `I ≥ J` in the walk's order, I ascending and J
+    /// ascending within it, each with its index in that order, the one a
+    /// deal goes by, and its two blocks' first orbitals and widths: one
+    /// walk for [`run_share`](PairPhase::run_share) and
+    /// [`gather`](PairPhase::gather), so what a GPU writes is what the host
+    /// takes from it. None for a phase with no block.
+    fn block_pairs(&self) -> impl Iterator<Item = (usize, (usize, usize), (usize, usize))> {
+        let (o, w) = (self.n_occ, self.width.max(1));
+        let end = if self.width == 0 { 0 } else { o };
+        (0..end)
+            .step_by(w)
+            .flat_map(move |i0| {
+                (0..=i0)
+                    .step_by(w)
+                    .map(move |j0| ((i0, w.min(o - i0)), (j0, w.min(o - j0))))
+            })
+            .enumerate()
+            .map(|(p, (block_i, block_j))| (p, block_i, block_j))
+    }
+
+    /// Enqueue the whole phase on `gpu`'s stream, a run on one GPU:
+    /// [`run_share`](PairPhase::run_share) at share 0 of 1, every block
+    /// pair's gemm and its pair energies, so `pairs` holds every `i ≥ j`
+    /// and the caller downloads it and [`sum`]s it.
+    ///
+    /// # Errors
+    /// [`run_share`](PairPhase::run_share)'s.
+    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    pub fn run<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
+        &self,
+        gpu: &GpuResources,
+        ring: &ForkStream,
+        staging: H,
+        b_ia: &[f64],
+        eps_occ: &impl DeviceSlice<f64>,
+        eps_vir: &impl DeviceSlice<f64>,
+        scratch: &mut impl DeviceSliceMut<f64>,
+        pairs: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<H> {
+        self.run_share(
+            (0, 1),
+            gpu,
+            ring,
+            staging,
+            b_ia,
+            eps_occ,
+            eps_vir,
+            scratch,
+            pairs,
+        )
+    }
+
+    /// Enqueue one GPU's share of the phase on `gpu`'s stream: `share` is
+    /// `(k, n)`, GPU `k` of the `n` the phase is dealt over, and its block
+    /// pairs are those whose index in the walk's order is `k mod n`. Each
+    /// one's gemm and its pair energies go into `pairs`,
+    /// `n_occ × n_occ × 2`: `e_os(i, j)` at `i + n_occ j` and `e_ss(i, j)`
+    /// at `n_occ² + i + n_occ j`, unweighted, for every `i ≥ j` of the
+    /// share's block pairs. What `pairs` holds elsewhere is not specified:
+    /// a diagonal block writes its own elements above the diagonal, no
+    /// other is written, and a share with no block pair writes nothing.
+    /// Nothing comes down: the caller downloads each GPU's `pairs`,
+    /// [`gather`](PairPhase::gather)s them and [`sum`]s the result.
+    ///
+    /// Every argument but `b_ia` is this GPU's own: its orbital energies,
+    /// its scratch, its staging and its `pairs`. The shares are
+    /// independent, so one may be enqueued beside another, each from its
+    /// GPU's thread. Resident, a share with a block pair takes `B_ia`
+    /// whole; streamed, it uploads block I once a row it has a block pair
+    /// in, and block J once an off-diagonal block pair.
     ///
     /// `b_ia` is `n_aux × n_occ × n_vir`, each occupied orbital's
     /// `n_aux × n_vir` matrix contiguous: `B_Q,ia` at
@@ -180,12 +258,13 @@ impl PairPhase {
     /// host waits on that one copy before it rewrites the buffer, and on
     /// the last before it returns the buffer, never on the GPU's stream
     /// (`docs/gpu_layer.md`, "The runtime"). With no block, `pairs` is
-    /// zeroed.
+    /// zeroed, on every share.
     ///
     /// # Errors
     /// An enqueue's failure, or a fault a wait on the staging's copy
     /// surfaces; the staging is then leaked, since a copy of it may still
     /// run.
+    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
     #[debug_requires(
         eq!(b_ia.len(), self.n_aux * self.n_occ * self.n_vir),
         "B_ia is n_aux × n_occ × n_vir"
@@ -201,8 +280,9 @@ impl PairPhase {
         "the scratch, the staging and the pair energies hold what the phase declared"
     )]
     #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
-    pub fn run<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
+    pub fn run_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         &self,
+        share: (usize, usize),
         gpu: &GpuResources,
         ring: &ForkStream,
         staging: H,
@@ -213,6 +293,8 @@ impl PairPhase {
         pairs: &mut impl DeviceSliceMut<f64>,
     ) -> Result<H> {
         let (q, o, v, w) = (self.n_aux, self.n_occ, self.n_vir, self.width);
+        let (k, n_gpus) = share;
+        let mine = move |p: usize| p % n_gpus == k;
         if w == 0 {
             if o > 0 {
                 gpu.stream().zero(&mut part_mut(pairs, 0, 2 * o * o))?;
@@ -227,58 +309,111 @@ impl PairPhase {
         let b_len = self.device_len() - (w * v) * (w * v);
         let (mut b, mut v_buf) = split_at_mut(scratch, b_len);
         let mut staging = Staging::Home(staging);
-        if self.resident {
+        if self.resident && self.block_pairs().any(|(p, ..)| mine(p)) {
             for i0 in (0..o).step_by(w) {
                 let len = run * w.min(o - i0);
                 let dst = &mut part_mut(&mut b, run * i0, len);
                 staging = upload(gpu, ring, staging, &b_ia[run * i0..][..len], dst)?;
             }
         }
-        for i0 in (0..o).step_by(w) {
-            let ni = w.min(o - i0);
-            if !self.resident {
+        // Streamed, the block I the scratch's first slot holds.
+        let mut held_i = None;
+        for (_, (i0, ni), (j0, nj)) in self.block_pairs().filter(|&(p, ..)| mine(p)) {
+            if !self.resident && held_i != Some(i0) {
                 let dst = &mut part_mut(&mut b, 0, run * ni);
                 staging = upload(gpu, ring, staging, &b_ia[run * i0..][..run * ni], dst)?;
+                held_i = Some(i0);
             }
-            for j0 in (0..=i0).step_by(w) {
-                let nj = w.min(o - j0);
-                if !self.resident && j0 != i0 {
-                    let dst = &mut part_mut(&mut b, run * w, run * nj);
-                    staging = upload(gpu, ring, staging, &b_ia[run * j0..][..run * nj], dst)?;
-                }
-                // Where blocks I and J lie in the scratch: slices of B_ia,
-                // or the two streamed blocks, a diagonal pair's both I's.
-                let (at_i, at_j) = match (self.resident, j0 == i0) {
-                    (true, _) => (run * i0, run * j0),
-                    (false, true) => (0, 0),
-                    (false, false) => (0, run * w),
-                };
-                let (m, n) = ((ni * v) as i32, (nj * v) as i32);
-                let mut v_ij = part_mut(&mut v_buf, 0, ni * v * nj * v);
-                gpu.gemm(
-                    OP_T,
-                    OP_N,
-                    m,
-                    n,
-                    qi,
-                    1.0,
-                    &part(&b, at_i, run * ni),
-                    qi,
-                    &part(&b, at_j, run * nj),
-                    qi,
-                    0.0,
-                    &mut v_ij,
-                    m,
-                )?;
-                let (block_i, block_j) = ((i0 as i32, ni as i32), (j0 as i32, nj as i32));
-                pair_energies(
-                    gpu, oi, vi, block_i, block_j, &v_ij, eps_occ, eps_vir, pairs,
-                )?;
+            if !self.resident && j0 != i0 {
+                let dst = &mut part_mut(&mut b, run * w, run * nj);
+                staging = upload(gpu, ring, staging, &b_ia[run * j0..][..run * nj], dst)?;
             }
+            // Where blocks I and J lie in the scratch: slices of B_ia,
+            // or the two streamed blocks, a diagonal pair's both I's.
+            let (at_i, at_j) = match (self.resident, j0 == i0) {
+                (true, _) => (run * i0, run * j0),
+                (false, true) => (0, 0),
+                (false, false) => (0, run * w),
+            };
+            let (m, n) = ((ni * v) as i32, (nj * v) as i32);
+            let mut v_ij = part_mut(&mut v_buf, 0, ni * v * nj * v);
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                m,
+                n,
+                qi,
+                1.0,
+                &part(&b, at_i, run * ni),
+                qi,
+                &part(&b, at_j, run * nj),
+                qi,
+                0.0,
+                &mut v_ij,
+                m,
+            )?;
+            let (block_i, block_j) = ((i0 as i32, ni as i32), (j0 as i32, nj as i32));
+            pair_energies(
+                gpu, oi, vi, block_i, block_j, &v_ij, eps_occ, eps_vir, pairs,
+            )?;
         }
         match staging {
             Staging::Home(host) => Ok(host),
             Staging::Copy(copy) => wait(copy),
+        }
+    }
+
+    /// Every pair energy `i ≥ j` into `pairs`, `n_occ × n_occ × 2` on the
+    /// host, each from the buffer of the GPU that ran its block pair:
+    /// `shares[k]` is what GPU `k`'s [`run_share`](PairPhase::run_share)
+    /// left in its `pairs`, read back, of a phase dealt over
+    /// `shares.len()` GPUs. The elements above the diagonal are not
+    /// written; with no block, `pairs` is zeroed.
+    ///
+    /// The result is laid out by pair and holds no trace of the deal, so
+    /// [`sum`] adds it in the same order on any GPU count.
+    ///
+    /// ```
+    /// use fb_mp2::PairPhase;
+    ///
+    /// // Three occupied orbitals in blocks of one: six block pairs, in the
+    /// // walk's order (0,0), (1,0), (1,1), (2,0), (2,1), (2,2), dealt to
+    /// // two GPUs in turn.
+    /// let (q, o, v) = (5, 3, 4);
+    /// let phase = PairPhase::new(q, o, v, PairPhase::least_bytes(q, o, v)).unwrap();
+    /// assert_eq!(phase.width(), 1);
+    /// // Each GPU's buffer holds its own number wherever it could write.
+    /// let shares = [[0.0; 18], [1.0; 18]];
+    /// let mut pairs = [f64::NAN; 18];
+    /// phase.gather(&shares, &mut pairs);
+    /// // e_os(i, j) at i + 3 j: the column j = 0, then j = 1, then j = 2.
+    /// assert_eq!(pairs[0..3], [0.0, 1.0, 1.0]);
+    /// assert_eq!(pairs[4..6], [0.0, 0.0]);
+    /// assert_eq!(pairs[8], 1.0);
+    /// // Above the diagonal nothing is written.
+    /// assert!(pairs[3].is_nan() && pairs[6].is_nan() && pairs[7].is_nan());
+    /// ```
+    #[debug_requires(lt!(0, shares.len()), "a GPU's share at least")]
+    #[debug_requires(
+        eq!(pairs.len(), 2 * self.n_occ * self.n_occ)
+            && shares.iter().all(|s| s.as_ref().len() == pairs.len()),
+        "pairs and every share are n_occ × n_occ × 2"
+    )]
+    pub fn gather<S: AsRef<[f64]>>(&self, shares: &[S], pairs: &mut [f64]) {
+        let o = self.n_occ;
+        if self.width == 0 {
+            pairs.fill(0.0);
+        }
+        for (p, (i0, ni), (j0, nj)) in self.block_pairs() {
+            let from = shares[p % shares.len()].as_ref();
+            for spin in [0, o * o] {
+                for j in j0..j0 + nj {
+                    for i in (i0..i0 + ni).filter(|&i| i >= j) {
+                        let at = spin + i + o * j;
+                        pairs[at] = from[at];
+                    }
+                }
+            }
         }
     }
 }
@@ -317,7 +452,8 @@ fn wait<H>(copy: Pending<'_, H>) -> Result<H> {
 }
 
 /// `E_os` and `E_ss`, in that order, hartree, from the pair energies
-/// [`PairPhase::run`] left, read back to the host: `pairs` is
+/// [`PairPhase::run`] left, read back to the host, or every GPU's as
+/// [`PairPhase::gather`] laid them out: `pairs` is
 /// `n_occ × n_occ × 2`, and each spin part is added over `i ≥ j` in one
 /// fixed order, j ascending and i ascending within it, an off-diagonal
 /// pair counted twice. The elements above the diagonal are not read.
