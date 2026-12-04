@@ -20,8 +20,8 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_integrals_sys::{
-    FB_THREE_CENTER_DERIVATIVE_CELL_FIELDS, gather_tables, packed_gather,
-    three_center_derivative_class,
+    FB_THREE_CENTER_DERIVATIVE_CELL_FIELDS, FB_THREE_CENTER_DERIVATIVE_CELL_TARGET, gather_tables,
+    packed_gather, three_center_derivative_class,
 };
 
 use super::builder::upload_aux;
@@ -35,6 +35,8 @@ use crate::records::{BraRecords, class_of};
 
 /// The fields of one cell of `ssxeri3`.
 pub(super) const CELL_FIELDS: usize = FB_THREE_CENTER_DERIVATIVE_CELL_FIELDS as usize;
+/// The sub-cells one `ssxeri3` launch is cut toward, its launcher's.
+const CELL_TARGET: usize = FB_THREE_CENTER_DERIVATIVE_CELL_TARGET as usize;
 
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
@@ -284,6 +286,136 @@ fn sum_onto_gpu0(
     Ok(())
 }
 
+/// One `ssxeri3` launch's split (`docs/gpu_layer.md`, "Deep
+/// contractions", items 1 and 2): `W = max(1, ⌈work / T⌉)` record
+/// products a sub-cell, `work` the launch's `Σ n_bra n_aux` and `T`
+/// [`CELL_TARGET`]. A cell of at most `W` stays whole; otherwise its aux
+/// records are cut into `k_a = min(n_aux, ⌈n_bra n_aux / W⌉)` near-equal
+/// ranges, then its bra records into
+/// `k_b = min(n_bra, ⌈n_bra ⌈n_aux / k_a⌉ / W⌉)`, every other field
+/// copied; `ssxeri3` adds, so the sub-cells sum to the cell. A cut cell of
+/// `x > W` record products is at most `4 x / W` sub-cells, so a launch of
+/// `n_cell` cells is at most `n_cell + 4 T`.
+#[derive(Clone, Copy, Debug)]
+struct Split {
+    w: usize,
+}
+
+impl Split {
+    /// The split of a launch of `work` record products.
+    fn over(work: usize) -> Split {
+        Split {
+            w: work.div_ceil(CELL_TARGET).max(1),
+        }
+    }
+
+    /// A cell's cut, `(k_a, k_b)`, `(1, 1)` for a cell of at most `W`.
+    fn ways(self, n_bra: usize, n_aux: usize) -> (usize, usize) {
+        let x = n_bra * n_aux;
+        if x <= self.w {
+            return (1, 1);
+        }
+        let k_a = x.div_ceil(self.w).min(n_aux);
+        let k_b = (n_bra * n_aux.div_ceil(k_a)).div_ceil(self.w).min(n_bra);
+        (k_a, k_b)
+    }
+
+    /// The sub-cells of a cell of `n_bra` bra and `n_aux` aux records.
+    fn count(self, n_bra: usize, n_aux: usize) -> usize {
+        let (k_a, k_b) = self.ways(n_bra, n_aux);
+        k_a * k_b
+    }
+
+    /// A cell's sub-cells as `(bra, aux)` record ranges: [`Self::count`]
+    /// of them, none empty, tiling the cell.
+    fn cut(
+        self,
+        bra: Range<i32>,
+        aux: Range<i32>,
+    ) -> impl Iterator<Item = (Range<i32>, Range<i32>)> {
+        let (k_a, k_b) = self.ways(bra.len(), aux.len());
+        (0..k_b).flat_map(move |i| {
+            let (b, aux) = (near_equal(&bra, k_b, i), aux.clone());
+            (0..k_a).map(move |j| (b.clone(), near_equal(&aux, k_a, j)))
+        })
+    }
+}
+
+/// The `i`-th of `k` near-equal ranges of `r`, `k` at most its length.
+fn near_equal(r: &Range<i32>, k: usize, i: usize) -> Range<i32> {
+    let n = r.len();
+    let at = |j: usize| r.start + (n * j / k) as i32;
+    at(i)..at(i + 1)
+}
+
+/// The aux records of `shells`' shells of momentum `lp`, one a primitive
+/// (`upload_aux`'s records).
+fn aux_work(aux: &BasisSet, shells: &Range<usize>, lp: i32) -> usize {
+    (shells.clone().map(|s| &aux.shells()[s]))
+        .filter(|sh| sh.angular_momentum() == lp)
+        .map(|sh| sh.nprimitives() as usize)
+        .sum()
+}
+
+/// Each class's bra records over its kept pairs, the work a launch's
+/// [`Split`] is made over.
+pub(super) fn bra_work(kept: &[Vec<[i32; 4]>]) -> Vec<usize> {
+    (kept.iter())
+        .map(|ps| ps.iter().map(|p| (p[1] - p[0]) as usize).sum())
+        .collect()
+}
+
+/// What sizes a block's launches.
+pub(super) enum Sizing<'k> {
+    /// A plan's, which has each class's pairs and records and not each
+    /// pair's: a launch of `n_cell` cells at the most sub-cells it can be
+    /// cut into, `n_cell + 4 T` and at most one a record product.
+    Plan(&'k EriDims),
+    /// A call's: the kept pairs, and each class's bra records over every
+    /// kept pair ([`bra_work`]), which a launch over a subset of them is
+    /// split by too, so that it is never more sub-cells than the whole.
+    Kept(&'k [Vec<[i32; 4]>], &'k [usize]),
+}
+
+/// The launches of one aux atom's block `shells`, `(class, lp,
+/// sub-cells)`, as [`derivative_block`] makes them at `sizing`.
+fn sub_launches(
+    aux: &BasisSet,
+    sizing: &Sizing<'_>,
+    shells: &Range<usize>,
+) -> Vec<(usize, i32, usize)> {
+    match *sizing {
+        Sizing::Plan(d) => {
+            let pairs: Vec<usize> = d.classes.iter().map(|c| c.n_pair).collect();
+            (launches(aux, &pairs, shells).into_iter())
+                .map(|(c, lp, n)| {
+                    let work = d.classes[c].n_rec * aux_work(aux, shells, lp);
+                    (c, lp, (n + 4 * CELL_TARGET).min(work))
+                })
+                .collect()
+        }
+        Sizing::Kept(kept, work) => {
+            let pairs: Vec<usize> = kept.iter().map(Vec::len).collect();
+            (launches(aux, &pairs, shells).into_iter())
+                .map(|(c, lp, _)| {
+                    let split = Split::over(work[c] * aux_work(aux, shells, lp));
+                    let n = (shells.clone())
+                        .map(|s| &aux.shells()[s])
+                        .filter(|sh| sh.angular_momentum() == lp)
+                        .map(|sh| {
+                            let na = sh.nprimitives() as usize;
+                            (kept[c].iter())
+                                .map(|p| split.count((p[1] - p[0]) as usize, na))
+                                .sum::<usize>()
+                        })
+                        .sum();
+                    (c, lp, n)
+                })
+                .collect()
+        }
+    }
+}
+
 /// Each class's kept shell pairs as `ssxeri3`'s cells read them: the
 /// pair's record range and its two shells' first spherical functions.
 pub(super) fn kept_pairs(
@@ -314,20 +446,22 @@ pub(super) fn kept_pairs(
 /// `P + nb (n + n_ao (m + n_ao k))`, the derivative on m's centre, into
 /// the head of `x`, held on orbital `rows` m: on `ring`'s stream behind
 /// the GPU's work so far, those rows zeroed first so a dropped pair is
-/// zero, one launch per class and aux momentum over `kept`'s pairs
-/// (`n_kept` of each class), each launch's cells staged in `pinned` from
+/// zero, one launch per class and aux momentum over `kept`'s pairs, each
+/// deep cell cut into sub-cells at its launch's [`Split`] over `work`
+/// ([`Sizing::Kept`]), each launch's cells staged in `pinned` from
 /// region `at` of `p` on ([`cell_spans`]) and through `cells_dev`; then
 /// joined into the GPU's stream, every cell's host end free. `kept` holds
-/// every pair with a shell on `rows`, and a cell writes its `(m, n)` and
-/// `(n, m)` slots alone, so `rows` of X are whole; the rest are not
-/// zeroed and hold what the cells and the last block left. Every row,
-/// `0..n_ao`, with every kept pair, is the whole block.
+/// every pair with a shell on `rows`, and a cell adds into its `(m, n)` and
+/// `(n, m)` slots alone, so `rows` of X, zeroed first, are whole; the rest
+/// are not zeroed, hold what the cells added onto what the last block
+/// left, and are never read. Every row, `0..n_ao`, with every kept pair,
+/// is the whole block.
 #[allow(clippy::too_many_arguments, reason = "the block's inputs spelled out")]
 #[allow(clippy::type_complexity, reason = "the records and the aux's three")]
 pub(super) fn derivative_block(
     gpu: &GpuResources,
     ring: &ForkStream,
-    (d, aux, kept, n_kept): (&EriDims, &BasisSet, &[Vec<[i32; 4]>], &[usize]),
+    (d, aux, kept, work): (&EriDims, &BasisSet, &[Vec<[i32; 4]>], &[usize]),
     (bra, aux_dev, aux_rec, aux_sph): (&BraRecords<'_>, &DeviceScratch<'_, f64>, &[i32], &[i32]),
     (shells, funcs, rows): (&Range<usize>, &Range<usize>, Range<usize>),
     (pinned, p, at): (&mut PinnedBuf<u8>, &Regions, usize),
@@ -335,7 +469,7 @@ pub(super) fn derivative_block(
     x: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let (n, nb, p0) = (d.n_ao, funcs.len(), funcs.start);
-    let ls = launches(aux, n_kept, shells);
+    let ls = sub_launches(aux, &Sizing::Kept(kept, work), shells);
     ring.fork_from(gpu.stream())?;
     let up = ring.stream();
     let mut xb = part_mut(x, 0, 3 * n * n * nb);
@@ -356,24 +490,30 @@ pub(super) fn derivative_block(
             .clone()
             .filter(|&sh| aux.shells()[sh].angular_momentum() == lp)
             .collect();
+        let split = Split::over(work[cl] * aux_work(aux, shells, lp));
         let mut at = 0;
         for pair in &kept[cl] {
             for &sh in &of_l {
-                let fields = [
-                    pair[0],
-                    pair[1],
-                    aux_rec[sh],
-                    aux_rec[sh + 1],
-                    pair[2],
-                    pair[3],
-                    aux_sph[sh] - p0 as i32,
-                ];
-                for (f, v) in fields.into_iter().enumerate() {
-                    h[f * n_cell + at] = v;
+                for (b, a) in split.cut(pair[0]..pair[1], aux_rec[sh]..aux_rec[sh + 1]) {
+                    let fields = [
+                        b.start,
+                        b.end,
+                        a.start,
+                        a.end,
+                        pair[2],
+                        pair[3],
+                        aux_sph[sh] - p0 as i32,
+                    ];
+                    for (f, v) in fields.into_iter().enumerate() {
+                        h[f * n_cell + at] = v;
+                    }
+                    at += 1;
                 }
-                at += 1;
             }
         }
+        // INVARIANT: `sub_launches` counts each cell's `Split::cut` from
+        // the same records (an aux shell's records are its primitives).
+        debug_assert_eq!(at, n_cell, "the launch's sub-cells are its count");
         flights.push(three_center_derivative_class(
             up,
             (class.la, class.lb, lp),
@@ -398,13 +538,13 @@ pub(super) fn derivative_block(
 }
 
 /// What sizes a derivative J/K besides its widths: the largest aux atom's
-/// functions, and the largest launch's cells and block's cell bytes at
-/// `kept` pairs of each class.
-pub(super) fn block_sizes(aux: &BasisSet, kept: &[usize]) -> (usize, usize, usize) {
+/// functions, and the largest launch's sub-cells and block's cell bytes at
+/// `sizing`.
+pub(super) fn block_sizes(aux: &BasisSet, sizing: &Sizing<'_>) -> (usize, usize, usize) {
     let (mut nb, mut cells, mut h_cells) = (0, 0, 0);
     for (shells, funcs) in atom_blocks(aux) {
         nb = nb.max(funcs.len());
-        let ls = launches(aux, kept, &shells);
+        let ls = sub_launches(aux, sizing, &shells);
         cells = ls.iter().map(|l| l.2).fold(cells, usize::max);
         h_cells = h_cells.max(cell_bytes(&ls));
     }
@@ -448,8 +588,7 @@ impl EriManager {
         n_occ: usize,
         atoms: usize,
     ) -> (usize, usize) {
-        let kept: Vec<usize> = dims.classes.iter().map(|c| c.n_pair).collect();
-        let (nb, cells, h_cells) = block_sizes(aux, &kept);
+        let (nb, cells, h_cells) = block_sizes(aux, &Sizing::Plan(dims));
         let l = derivative_layout(dims, (1, atoms, n_occ, nb), (cells, h_cells));
         (l.r.bytes(), l.p.bytes())
     }
@@ -471,11 +610,10 @@ impl EriManager {
         _n_gpus: usize,
     ) -> bool {
         let (device, pinned) = Self::jk_derivative_least(dims, aux, n_occ, 1);
-        let kept: Vec<usize> = dims.classes.iter().map(|c| c.n_pair).collect();
         device as u64 <= mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU)
             && run_fits(
                 dims,
-                (n_occ, block_sizes(aux, &kept)),
+                (n_occ, block_sizes(aux, &Sizing::Plan(dims))),
                 (device, pinned),
                 (1, 1),
             )
@@ -660,10 +798,10 @@ impl EriManager {
             sl.records,
         )?;
         let kept = kept_pairs(d, basis, &bra);
-        let n_kept: Vec<usize> = kept.iter().map(Vec::len).collect();
+        let bra_recs = bra_work(&kept);
 
         // The widths: the widest run, then the widest batch beside it.
-        let sizes = block_sizes(aux, &n_kept);
+        let sizes = block_sizes(aux, &Sizing::Kept(&kept, &bra_recs));
         let room = (state[GPU0].buf.len(), state[GPU0].pinned.len());
         let fits = |rows: usize, atoms: usize| run_fits(d, (o, sizes), room, (rows, atoms));
         let atoms = widest(1, most.min(n_atom), &|s| fits(1, s));
@@ -842,7 +980,6 @@ impl EriManager {
                         .collect()
                 })
                 .collect();
-            let n_run_kept: Vec<usize> = run_kept.iter().map(Vec::len).collect();
             // 2. The run's terms on gpu0, through G = L⁻¹ (u^x − M^x d).
             {
                 let gpu: &mut GpuResources = &mut *gpus[GPU0];
@@ -924,15 +1061,15 @@ impl EriManager {
                     // [P on A] reads B's whole block, when B's atom is in
                     // the run; otherwise only the run's rows are read.
                     let whole = run.contains(&block_atom);
-                    let (bk, bn, br) = if whole {
-                        (&kept, &n_kept, 0..n)
+                    let (bk, br) = if whole {
+                        (&kept, 0..n)
                     } else {
-                        (&run_kept, &n_run_kept, rows.clone())
+                        (&run_kept, rows.clone())
                     };
                     derivative_block(
                         gpu,
                         ring,
-                        (d, aux, bk, bn),
+                        (d, aux, bk, &bra_recs),
                         (&bra, &aux_dev, &aux_rec, &aux_sph),
                         (shells, funcs, br),
                         (pinned, &l.p, l.h_cells),

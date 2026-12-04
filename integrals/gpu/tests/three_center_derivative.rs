@@ -3,8 +3,11 @@
 //! water (no symmetry to hide a sign) in cc-pVDZ / cc-pVDZ-JKFIT and in
 //! cc-pVTZ / cc-pVTZ-JKFIT (f shells), spherical on all three indices.
 //!
-//! Each aux atom's block, written over a buffer of NaNs (so a slot no cell
-//! writes poisons the sum), is contracted on the host with a fixed random
+//! Each aux atom's block, added into a zeroed buffer by its cells, each
+//! cut in two over its bra records where it has two or more (the kernel
+//! adds, #2535, so the two sub-cells sum to the cell; a slot no cell
+//! writes stays zero and moves its component by the slot's size), is
+//! contracted on the host with a fixed random
 //! spherical `Γ` and assembled over the three centres,
 //! `d(mn|P)/dA_k = −[m on A] X_mn − [n on A] X_nm + [P on A] (X_mn + X_nm)`,
 //! and the sum over the blocks is held to
@@ -363,7 +366,8 @@ impl Geometry {
 
     /// Aux atom `b`'s block, `3 × n_ao × n_ao × n_blk`, and its first
     /// column, through `three_center_derivative_class`, one launch per
-    /// class, over a buffer of NaNs.
+    /// class into a zeroed buffer, each cell as its two halves over its
+    /// bra records where it has two or more.
     fn block(&self, budget: &Budget<'_>, stream: &Stream, b: i32) -> (Vec<f64>, usize, usize) {
         let mine: Vec<&AuxShell> = self.aux_shells.iter().filter(|s| s.atom == b).collect();
         let aux0 = mine
@@ -373,7 +377,7 @@ impl Geometry {
             .expect("the atom has aux shells");
         let n_blk: usize = mine.iter().map(|s| (2 * s.l + 1) as usize).sum();
         let n_ao = self.n_ao;
-        let mut x = device(budget, stream, &vec![f64::NAN; 3 * n_ao * n_ao * n_blk]);
+        let mut x = device(budget, stream, &vec![0.0; 3 * n_ao * n_ao * n_blk]);
         for Class {
             l: (la, lb),
             n_rec,
@@ -386,16 +390,28 @@ impl Geometry {
                 if shells.is_empty() {
                     continue;
                 }
-                let n_cell = pairs.len() * shells.len();
+                // Each pair's bra records, in two halves where it has two.
+                let halves: Vec<(&_, (i32, i32))> = (pairs.iter())
+                    .flat_map(|p| {
+                        let (b0, b1) = p.rec;
+                        let mid = b0 + (b1 - b0) / 2;
+                        if b1 - b0 >= 2 {
+                            vec![(p, (b0, mid)), (p, (mid, b1))]
+                        } else {
+                            vec![(p, (b0, b1))]
+                        }
+                    })
+                    .collect();
+                let n_cell = halves.len() * shells.len();
                 let mut cells = vec![0; DERIVATIVE_CELL_FIELDS * n_cell];
-                for (k, (pair, shell)) in pairs
+                for (k, ((pair, rec), shell)) in halves
                     .iter()
-                    .flat_map(|p| shells.iter().map(move |s| (p, s)))
+                    .flat_map(|h| shells.iter().map(move |s| (h, s)))
                     .enumerate()
                 {
                     let fields = [
-                        pair.rec.0,
-                        pair.rec.1,
+                        rec.0,
+                        rec.1,
                         shell.rec.0,
                         shell.rec.1,
                         pair.off.0,

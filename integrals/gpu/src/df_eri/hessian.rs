@@ -22,7 +22,9 @@ use super::fragments::{Fragment, broadcast, reduce};
 use super::gradient::{
     ExchangeFactor, Kernel, Plan, copies_of, copy_out, inputs, records, three_center,
 };
-use super::jk_derivative::{CELL_FIELDS, atom_blocks, block_sizes, derivative_block, kept_pairs};
+use super::jk_derivative::{
+    CELL_FIELDS, Sizing, atom_blocks, block_sizes, bra_work, derivative_block, kept_pairs,
+};
 use super::layout::{Regions, ScratchLayout, scratch_layout, share, widest};
 use super::manager::GpuState;
 use super::{EriDims, EriManager, GPU0};
@@ -196,8 +198,7 @@ impl EriManager {
         n_occ: usize,
         columns: usize,
     ) -> (usize, usize) {
-        let kept: Vec<usize> = dims.classes.iter().map(|c| c.n_pair).collect();
-        let (nb, cells, h_cells) = block_sizes(aux, &kept);
+        let (nb, cells, h_cells) = block_sizes(aux, &Sizing::Plan(dims));
         let n_atom = aux.natoms() as usize;
         let l = cross_layout(dims, (n_occ, n_atom, columns, nb), (cells, h_cells));
         (l.r.bytes(), l.p.bytes())
@@ -642,8 +643,8 @@ fn cross_terms(
     let (q, n_atom) = (d.n_aux, basis.natoms() as usize);
     let (n3, n_gpus) = (3 * n_atom, gpus.len());
     let kept = kept_pairs(d, basis, &ons[GPU0].bra);
-    let n_kept: Vec<usize> = kept.iter().map(Vec::len).collect();
-    let sizes = block_sizes(aux, &n_kept);
+    let bra_recs = bra_work(&kept);
+    let sizes = block_sizes(aux, &Sizing::Kept(&kept, &bra_recs));
     let room = (state[GPU0].buf.len(), state[GPU0].pinned.len());
     let Some(columns) = cross_batches(d, (o, n_atom, sizes), room, n_gpus) else {
         return Err(Error::unsupported(
@@ -674,7 +675,7 @@ fn cross_terms(
         columns,
         sizes,
         kept: &kept,
-        n_kept: &n_kept,
+        bra_recs: &bra_recs,
     };
     fan_out(work, |(((gpu, st), l_fac), on)| {
         let mine = &batches[share(batches.len(), gpu.gpu(), n_gpus)];
@@ -749,14 +750,14 @@ fn cross_terms(
 }
 
 /// What every GPU's share of the cross terms reads of their cut: the
-/// layout, the occupied columns a batch, [`block_sizes`] and the kept
-/// pairs.
+/// layout, the occupied columns a batch, [`block_sizes`], the kept
+/// pairs and each class's bra records over them ([`bra_work`]).
 struct CrossPlan<'p> {
     l: &'p CrossLayout,
     columns: usize,
     sizes: (usize, usize, usize),
     kept: &'p [Vec<[i32; 4]>],
-    n_kept: &'p [usize],
+    bra_recs: &'p [usize],
 }
 
 /// One GPU's batches `mine`, each a run of occupied columns j, its C and
@@ -785,7 +786,7 @@ fn cross_columns(
         columns,
         sizes,
         kept,
-        n_kept,
+        bra_recs,
     } = *plan;
     let ring: &ForkStream = &st.ring[0];
     let (buf, pinned) = (&mut st.buf, &mut st.pinned);
@@ -858,7 +859,7 @@ fn cross_columns(
             derivative_block(
                 gpu,
                 ring,
-                (d, aux, kept, n_kept),
+                (d, aux, kept, bra_recs),
                 (&on.bra, &on.aux_dev, &on.aux_rec, &on.aux_sph),
                 (shells, funcs, 0..d.n_ao),
                 (pinned, &l.p, l.h_cells),
@@ -1126,8 +1127,7 @@ mod tests {
     fn the_least_holds_one_column_and_a_byte_less_is_refused() {
         let (d, aux) = &water();
         let (o, n_atom) = (5, 3);
-        let kept: Vec<usize> = d.classes.iter().map(|c| c.n_pair).collect();
-        let sizes = block_sizes(aux, &kept);
+        let sizes = block_sizes(aux, &Sizing::Plan(d));
         let least = |columns| EriManager::hessian_least(d, aux, o, columns);
         let batches = |room, n_gpus| cross_batches(d, (o, n_atom, sizes), room, n_gpus);
         let one = least(1);

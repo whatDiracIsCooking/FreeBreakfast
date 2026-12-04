@@ -121,7 +121,7 @@ as the precision casts joined, then as the mixed-precision axpy joined,
 then as the hipBLASLt routing's query joined, then as the DIIS solve left
 for a library of its own; `FB_DIIS_ABI_VERSION` is 2, the bordered DIIS
 solve, bumped as the EDIIS solve and blend joined it;
-`FB_INTEGRALS_ABI_VERSION` is 24, bumped as the kinetic and
+`FB_INTEGRALS_ABI_VERSION` is 25, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
 order left (`fb_mmd_order` and its query removed, `fb_mmd_records` taking
@@ -151,7 +151,9 @@ keeping f and i under limits of their own, so an older library would
 refuse a class the bindings promise, then as the conventional ERI's
 `fb_conventional_eri_class` joined again, over a row batch of the
 spherical packed triangle, then as its scatter passes'
-`fb_conventional_eri_pass` joined, then as both reached g;
+`fb_conventional_eri_pass` joined, then as both reached g, then as
+`ssxeri3` began adding into its slots and its launcher's sub-cell target
+`FB_THREE_CENTER_DERIVATIVE_CELL_TARGET` joined;
 `FB_LOCALIZATION_ABI_VERSION` is 1, the Pipek-Mezey launchers; `fb-doc-check`'s
 `doc_lists.rs` holds these numbers to the headers). The bump is held:
 `devtools/rust-bindings.py` records in each module's bindings, beside the
@@ -403,7 +405,7 @@ cannot have two sub-cells on one slot.
 |---|---|---|
 | `ssgeri3` | `atomicAdd` into G's `3 n_atom` | exact |
 | `ssd2eri3` | `atomicAdd` into H's `(3 n_atom)²`, lane 0 after the warp's reduction | exact |
-| `ssxeri3` | zeroes its `(m, n)` and `(n, m)` slots over its aux columns, then plain `+=` over its records | wrong |
+| `ssxeri3` | `atomicAdd` into its `(m, n)` and `(n, m)` slots over its aux columns, which the caller zeroes (#2535) | exact |
 | `ssperi3` | zeroes its packed slots, plain `+=` over its records, a diagonal pair's mirrored at its end | wrong |
 | `seri` | its first ket record stores `=`, the rest `+=`, into the packed rows | wrong |
 | `sxeri` | the same, stored or added by the launch's `add` | wrong |
@@ -461,7 +463,10 @@ there), since its cells are shallow and its launches already wide.
    `block_sizes`'s `launches` for its sizing, which reaches the
    derivative J/K and the Hessian's cross terms (`hessian.rs`). Measured,
    time only: ZnH₂'s blocks 204 s to 2.0 s, Zn(gly)₂'s 485 s to 15 s,
-   gly5's 5.8 s to 3.0 s; the atomics' cost on top is not measured.
+   gly5's 5.8 s to 3.0 s. Built (#2535, FelizJueves#783): the launcher
+   exports `FB_THREE_CENTER_DERIVATIVE_CELL_TARGET`, and with the atomics
+   ZnH₂'s blocks take 2.25 s split and gly5's 2.94 s
+   ([`hessian.md`](hessian.md), "Deep contractions").
 3. **`ssperi3` accumulates** (FelizJueves, then the workspace).
    `felizjueves/eri/density_fit/kernel_eri3.py`'s packed kernel
    (`_packed_kernel`, `_packed_body`) drops the cell's zeroing, adds with

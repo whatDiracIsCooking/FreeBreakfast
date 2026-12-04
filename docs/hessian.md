@@ -541,9 +541,15 @@ element. The whole pass run twice differs by 1.2e-15 (`ssgeri3`) and
 H's largest element 3.2. The split reorders sums of large, cancelling
 terms (Zn's tight primitives), which is what moves them: 7e-10
 hartree/bohr² in H, under a hundredth of the 1e-7 finite-difference bar.
-`ssxeri3`'s rows are time only: it zeroes its cell's block and stores
+`ssxeri3`'s rows are time only: it zeroed its cell's block and stored
 into it ([`gpu_layer.md`](gpu_layer.md), "Deep contractions"), so its
-split's result is wrong as the kernel stands.
+split's result was wrong. Since #2535 it adds into X and the caller
+zeroes it, and `jk_derivative.rs`'s `derivative_block` splits its
+launches by the budget's rule at `FB_THREE_CENTER_DERIVATIVE_CELL_TARGET`
+(100,000): the probe again with the atomics, at 487d9cdc and
+FelizJueves b821b92, ZnH₂'s pass 174.7 s whole and 2.25 s under the
+budget, gly5's 5.10 s and 2.94 s (no other process on the card; time
+only, `steps/tests/jk_derivative_device.rs` holding the values).
 
 **The slowest launches**, ZnH₂ (cells, time):
 
@@ -588,8 +594,9 @@ What the tables say, family by family:
 - **`ssxeri3`** is starved the same way and gains the same (13.6 s to
   0.048 s; its passes 204 s to 2.0 s on ZnH₂ and 485 s to 15 s on
   Zn(gly)₂), and on gly5 too (5.8 s to 3.0 s: a block's launches are one
-  aux atom's, few cells each). It cannot be split as it is: its cells
-  zero and overwrite their slots.
+  aux atom's, few cells each). It is split since #2535: its cells add
+  into slots the caller zeroes: ZnH₂'s budget pass 2.25 s with the
+  atomics against 1.98 s timed with plain stores, one run each.
 - **`ssd2eri3`** gains 3 times on ZnH₂ and 1.3 on Zn(gly)₂, and no
   more: every split of a ZnH₂ launch lands at 1.2 to 1.8 s, gly5's whole
   launches of 246,030 and 795,497 cells take the same 1.7 s, and
