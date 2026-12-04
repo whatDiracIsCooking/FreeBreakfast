@@ -36,7 +36,9 @@
 //! cc-pVDZ-JKFIT); `FB_PROBE_FAMILIES` a comma list of the four, all by
 //! default; `FB_PROBE_TOP` the slowest launches re-timed split, 3 by
 //! default; `FB_PROBE_FLOOR`, set, the exact families' whole pass again
-//! and their aux split's, for the agreement's noise floor.
+//! and their aux split's, for the agreement's noise floor; `FB_PROBE_ALL`,
+//! set, every launch whole and under the budget, to compare two builds
+//! class by class.
 
 #![allow(
     clippy::disallowed_macros,
@@ -780,6 +782,13 @@ fn deep_contractions_probe() {
                 rel(&whole_acc, &aux),
                 whole_acc.iter().fold(0.0f64, |m, x| m.max(x.abs()))
             );
+        }
+        // With FB_PROBE_ALL set, every launch whole and under the budget.
+        if std::env::var("FB_PROBE_ALL").is_ok() {
+            for (w, b) in whole.iter().zip(&budgeted) {
+                line(family, "whole", w);
+                line(family, "budget", b);
+            }
         }
         // The budget pass's own slowest launches, beside their whole time.
         let mut slow: Vec<usize> = (0..budgeted.len()).collect();

@@ -602,14 +602,37 @@ What the tables say, family by family:
   launches of 246,030 and 795,497 cells take the same 1.7 s, and
   Zn(gly)₂'s `⟨1,1,2⟩`, 46,002 cells with Zn's p shells in them, takes
   13.6 s whole, 13.3 s under the budget and 13.1 s at one aux record a
-  sub-cell (748,374). The kernel is bound by its own shape, not by
-  the cell count: lane 0 alone forms the bra record's E tables in shared
-  memory while the other 31 lanes wait at the barrier, once a bra record,
-  and a block is one warp, so an SM holds at most 16 of them, a third of
-  its 48 warps. A split moves that serial work across more warps but does
-  not remove it, and one bra record a sub-cell (aux+bra) is no faster than
-  one aux record. It is the one warp-a-cell kernel, and it starves when
-  split.
+  sub-cell (748,374). Split, it is bound by the FP64 pipe, not by the
+  cell count (below).
+
+**`ssd2eri3`'s bound** (#2536). Nsight Compute on two budget-split ZnH₂
+launches: `⟨2,2,4⟩` (the warp-shared tower), 3,312 blocks of one warp,
+and `⟨1,2,3⟩` (the per-item form). Both hold 255 registers a thread, so
+the register limit keeps 8 blocks an SM, 8 of its 48 warps (16.7%
+theoretical, 16.3 and 16.4% achieved), under the 16-block limit, and
+their FP64 pipe is 63.5% and 72.2% busy. On the RTX 3080's FP64 rate that
+is the bound. Several cells a block cannot help: k warps a block fit
+8 / k blocks. Nor can the lanes sharing the tables help much: only the
+warp-shared classes (`⟨1,3,3..5⟩`, `⟨2,2,3..5⟩`, `⟨2,3,5⟩`) form a bra
+record's tables on lane 0, and the per-item form, every other class, has
+each lane form its own. The probe, every launch summed, whole / budget,
+at 487d9cdc with FelizJueves at 7ad9720 for the variants (its later
+commits do not change `d2eri3`'s text), under the card lock with no
+other process on the card:
+
+| Variant | ZnH₂ | gly5 |
+|---|---|---|
+| As emitted | 78.6 / 24.9 s | 18.2 / 18.2 s |
+| Tables an axis a lane, the warp-shared classes | 78.1 / 24.9 s | 17.7 / 17.7 s |
+| Every class the warp-shared tower, its slots up to its shared room | 89.7 / 42.6 s | 85.2 / 84.3 s |
+| Every class the spanning windows | 81.3 / 26.7 s | 42.5 / 42.5 s |
+
+The axis-a-lane tables are bitwise the per-item form and gain 5% at the
+classes they touch (`⟨2,2,3⟩` 1.46 to 1.39 s, `⟨2,2,4⟩` 1.29 to 1.21 s
+split), not shipped. The spanning windows gain 10 to 20% at ZnH₂'s
+`⟨1,1,3⟩`, `⟨1,1,4⟩`, `⟨0,1,3⟩`, `⟨0,1,4⟩` and lose 1.1 to 6 times on
+gly5. What is left is fewer FP64 instructions a cell or fewer registers
+a thread (#2541).
 
 **The split, built** (#2534, [`gpu_layer.md`](gpu_layer.md), "Deep
 contractions", item 1): `gradient.rs`'s `launch_batch` cuts every
