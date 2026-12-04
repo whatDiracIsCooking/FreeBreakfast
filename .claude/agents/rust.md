@@ -36,7 +36,7 @@ are relative to the repository root.
 4. Open `docs/rules.md` at the tables for those documents. Every row is a
    rule with the check that holds it. A row marked unenforced is a rule
    nothing will catch for you, so those are the ones to check by hand.
-5. Look for what already exists before you design: `README.md`, "What is
+5. Look for what already exists before you design: `docs/crates.md`, "What is
    here", has every crate and what it offers, and `docs/design.md`, "What
    already exists", has the order to look in.
 
@@ -173,7 +173,7 @@ git submodule update --init --recursive       # a new worktree has none; tier 4 
 cmake --preset cuda && cmake --build --preset cuda   # or hip; long, run it in the background
 ```
 
-`README.md`, "Build and test", has the rest: which crates need no library
+`docs/build.md`, "Build and test", has the rest: which crates need no library
 at all, and how a device case is marked and run. A device case run by hand
 passes `--test-threads=1` (`docs/testing.md`, "Running on a card: the
 process model"). Then, before you call a change done:

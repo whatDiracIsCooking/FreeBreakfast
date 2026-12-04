@@ -31,8 +31,8 @@ use crate::device::{ScopedDevice, fault, log_destroy};
 /// A collective call's status as a [`Status`] naming `what`. A system
 /// error names `/dev/shm`: between two cards with no peer path the library
 /// will take, a collective goes through a shared-memory segment, which a
-/// container's default 64 MiB cannot hold (`README.md`, "Build and
-/// test"). In a test build a fault injected for `what` stands in for
+/// container's default 64 MiB cannot hold (`docs/build.md`, "Build
+/// and test"). In a test build a fault injected for `what` stands in for
 /// it, `make` never called (`fault`).
 #[track_caller]
 fn ccl_status(what: &str, make: impl FnOnce() -> wwr_ccl_result) -> Status {

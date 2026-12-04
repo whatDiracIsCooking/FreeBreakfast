@@ -1,7 +1,7 @@
 //! The items a crate's sources declare, found by walking its modules from
 //! its root, through their `pub use`s (groups, globs, renames) and their
 //! `impl`s: what a path in a `clippy.toml` names (`tests/lint_config.rs`)
-//! and what a module of `README.md`, "What is here", exports
+//! and what a module of `docs/crates.md`, "What is here", exports
 //! (`tests/doc_lists.rs`). It reads text, never `rustc`, so a macro that
 //! declares an item hides it.
 

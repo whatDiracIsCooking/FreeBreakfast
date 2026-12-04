@@ -15,7 +15,7 @@
 
 The gates test the Rust workspace and the Python tooling. The C++ tree is no longer
 tested from here: it lives on at the `cpp-final` tag, whose own test.py
-builds and tests it (README.md, "Building the C++ tree").
+builds and tests it (docs/build.md, "Building the C++ tree").
 
 Each check has one enforcing home (docs/testing.md, "Gates"): CI runs
 everything that needs no card (lint, cargo-lint, `link-free` and pytest),
@@ -264,7 +264,7 @@ WORKSPACE_PATHS = re.compile(
 CARGO_FILES = re.compile(WORKSPACE_PATHS.pattern + r"|^devtools/rust-bindings\.py$")
 # The cargo half's and cargo-lint's target directory. Only link-free crates
 # are built in it, so no build.rs bakes a library's path into an rpath, and a
-# backend's own target directory (README.md "Build and test") is left
+# backend's own target directory (docs/build.md "Build and test") is left
 # alone.
 CARGO_TARGET_DIR = REPO_ROOT / "target" / "link-free"
 CARGO_RUNNING = re.compile(r"^\s*(Running|Doc-tests) (.*)$")
@@ -541,7 +541,7 @@ def cargo_env() -> dict[str, str]:
 def cargo_cmd(sub: str, *args: str) -> list[str]:
     """`cargo <sub>` as every gate runs it: --locked, so a manifest whose
     Cargo.lock was not updated with it fails here, loudly, instead of
-    resolving whatever crates.io serves today (README.md, "Build and
+    resolving whatever crates.io serves today (docs/build.md, "Build and
     test"). `cargo fmt` alone is run bare: it resolves nothing and takes no
     --locked."""
     return ["cargo", sub, "--locked", *args]
@@ -575,7 +575,7 @@ def link_free_crates() -> list[str]:
     is resolved alone, as `cargo test -p` resolves it, so another member's
     features do not leak in. One feature set is enough: no member links a
     library only through a default feature (doc_check's
-    readme_sorts_every_member_by_what_it_links holds that)."""
+    build_doc_sorts_every_member_by_what_it_links holds that)."""
     meta = json.loads(cargo_query("metadata", "--format-version", "1"))
     # Path packages alone: a registry crate's `links` key names no native
     # library of this tree's (rayon-core's guards against two rayons).

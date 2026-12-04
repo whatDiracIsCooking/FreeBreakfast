@@ -12,12 +12,12 @@
 //! - **The slow cases**: `docs/testing.md`, "Slow cases", lists every
 //!   function that calls `fast_tests()` and no other name, and only a
 //!   function named `fast_tests` reads `FREE_BREAKFAST_FAST_TESTS`.
-//! - **What links the library**: `README.md`, "Build and test", sorts every
+//! - **What links the library**: `docs/build.md`, "Build and test", sorts every
 //!   member into two lists, by whether its graph reaches a package that
 //!   declares `links` (`wwr-sys`, a kernel `-sys` crate) never or always; a
 //!   member that links only through its default features fails, since the
 //!   gate tests and lints one feature set.
-//! - **What each module exports**: `README.md`, "What is here", gives a row
+//! - **What each module exports**: `docs/crates.md`, "What is here", gives a row
 //!   to a crate or a module of one (its first cell's first backticked
 //!   path), and the row backticks every name the module exports
 //!   (`fb_doc_check::items::exports`: its `pub` functions, types, traits,
@@ -41,6 +41,11 @@ use guppy::graph::DependencyDirection;
 use guppy::graph::feature::StandardFeatures;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+/// The document whose "Build and test" sorts the members by what they link.
+const BUILD_DOC: &str = "docs/build.md";
+/// The document whose "What is here" has a row per crate or module.
+const CRATES_DOC: &str = "docs/crates.md";
 
 /// The text of `## heading` in `doc`, up to the next `## `, with every run
 /// of whitespace one space, so a phrase matches across a line break.
@@ -381,7 +386,7 @@ fn link_classes() -> BTreeMap<String, Links> {
 fn listed(section: &str, marker: &str, members: &BTreeMap<String, Links>) -> BTreeSet<String> {
     let end = section
         .find(marker)
-        .unwrap_or_else(|| panic!("README.md, \"Build and test\": no \"{marker}\""));
+        .unwrap_or_else(|| panic!("docs/build.md, \"Build and test\": no \"{marker}\""));
     let start = section[..end].rfind(". ").map_or(0, |i| i + 2);
     backticked(&section[start..end])
         .into_iter()
@@ -390,7 +395,7 @@ fn listed(section: &str, marker: &str, members: &BTreeMap<String, Links>) -> BTr
         .collect()
 }
 
-/// What the README's two lists fail against `members`: a member in no
+/// What `docs/build.md`'s two lists fail against `members`: a member in no
 /// list or in two, or in the wrong one.
 fn check_link_lists(section: &str, members: &BTreeMap<String, Links>) -> Vec<String> {
     let lists = [
@@ -425,13 +430,13 @@ fn check_link_lists(section: &str, members: &BTreeMap<String, Links>) -> Vec<Str
     miri,
     ignore = "miri: runs cargo as a child, a process Miri cannot spawn"
 )]
-fn readme_sorts_every_member_by_what_it_links() {
+fn build_doc_sorts_every_member_by_what_it_links() {
     let root = workspace_root();
-    let readme = std::fs::read_to_string(root.join("README.md")).unwrap();
-    let failures = check_link_lists(&section(&readme, "Build and test"), &link_classes());
+    let doc = std::fs::read_to_string(root.join(BUILD_DOC)).unwrap();
+    let failures = check_link_lists(&section(&doc, "Build and test"), &link_classes());
     assert!(
         failures.is_empty(),
-        "README.md, \"Build and test\":\n{}",
+        "{BUILD_DOC}, \"Build and test\":\n{}",
         failures.join("\n")
     );
 }
@@ -478,7 +483,7 @@ fn a_member_missing_or_misfiled_fails() {
     );
 }
 
-/// Each row of `README.md`, "What is here", whose first cell's first
+/// Each row of `docs/crates.md`, "What is here", whose first cell's first
 /// backticked span is a module path (`fb_core_gpu::device`, `fb_steps`):
 /// that path, the first cell and the row's text.
 fn module_rows(section: &str) -> Vec<(&str, &str, &str)> {
@@ -538,20 +543,20 @@ fn check_module_rows(section: &str, crates: &Crates) -> Vec<String> {
     miri,
     ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
 )]
-fn readme_names_every_export_of_each_module_row() {
-    let readme = std::fs::read_to_string(workspace_root().join("README.md")).unwrap();
+fn crates_doc_names_every_export_of_each_module_row() {
+    let doc = std::fs::read_to_string(workspace_root().join(CRATES_DOC)).unwrap();
     let crates = items::crates();
-    let section = raw_section(&readme, "What is here");
+    let section = raw_section(&doc, "What is here");
     let rows = module_rows(section);
     assert!(
         rows.iter().any(|&(p, _, _)| p == "fb_core_gpu::device"),
-        "README.md, \"What is here\": no `fb_core_gpu::device` row among {:?}",
+        "{CRATES_DOC}, \"What is here\": no `fb_core_gpu::device` row among {:?}",
         rows.iter().map(|r| r.0).collect::<Vec<_>>()
     );
     let failures = check_module_rows(section, &crates);
     assert!(
         failures.is_empty(),
-        "README.md, \"What is here\":\n{}",
+        "{CRATES_DOC}, \"What is here\":\n{}",
         failures.join("\n")
     );
 }
@@ -566,9 +571,9 @@ fn readme_names_every_export_of_each_module_row() {
     ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
 )]
 fn a_row_missing_an_export_fails() {
-    let readme = std::fs::read_to_string(workspace_root().join("README.md")).unwrap();
+    let doc = std::fs::read_to_string(workspace_root().join(CRATES_DOC)).unwrap();
     let crates = items::crates();
-    let section = raw_section(&readme, "What is here");
+    let section = raw_section(&doc, "What is here");
     let (_, _, row) = module_rows(section)
         .into_iter()
         .find(|&(p, _, _)| p == "fb_core_gpu::device")

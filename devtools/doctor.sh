@@ -836,7 +836,7 @@ fi
 
 # --- rust -------------------------------------------------------------------
 # The library the crates' device tests link, built by the CMake project
-# (README.md, "Build and test") and found by capi_dir.rs. Its
+# (docs/build.md, "Build and test") and found by capi_dir.rs. Its
 # absence is a note, not a warning: tier 4 builds it for its card.
 echo "rust"
 capi_lib=deps/WarpWraps/src/capi/libwwr_capi_runtime_api.so

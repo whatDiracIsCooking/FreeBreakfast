@@ -10,7 +10,7 @@ so a build never runs Python. Run this after bumping that submodule:
 `--out-root DIR` writes the same tree under DIR instead of
 integrals/kernels/, each file at its path relative to it. The C++ tree
 has no such kernels: this tool writes the workspace's alone, and its default
-root is the workspace's (README.md, "Build and test").
+root is the workspace's (docs/build.md, "Build and test").
 
 One family: FelizJueves's `Target.ERI3` built `packed=True,
 spherical_aux=True, spherical_bra=True` (`eri/density_fit/kernel_eri3.py`,

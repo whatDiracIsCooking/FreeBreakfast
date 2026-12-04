@@ -193,7 +193,7 @@ pub fn check_library(
     Err(format!(
         "libfb_{module}_kernels.so is ABI version {} built for {backend}, but \
          fb-{module}-sys expects ABI version {} built for {}: rebuild the library \
-         from this tree for this backend (README.md, \"Build and test\")",
+         from this tree for this backend (docs/build.md, \"Build and test\")",
         found.0, expected.0, expected.1
     ))
 }

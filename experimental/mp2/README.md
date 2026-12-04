@@ -92,7 +92,7 @@ next lever is fp64 throughput, not data movement.
 Run on CUDA (the RTX 3080) and on HIP (gfx1200, where the tests pass
 6/6 in 2.8 s, energies within 5e-12 of PySCF); nothing in it names a
 backend. Cargo by hand, after the CMake project
-(`README.md`, "Build and test"):
+(`docs/build.md`, "Build and test"):
 
 ```bash
 cmake --preset cuda && cmake --build --preset cuda   # from the repository root; or hip
