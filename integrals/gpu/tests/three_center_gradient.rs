@@ -55,7 +55,7 @@
 
 mod common;
 
-use common::fd;
+use common::{cut, fd};
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::types::Double3;
@@ -64,10 +64,10 @@ use fb_core_gpu::device::{DeviceSlice, Stream};
 use fb_integrals::df_eri::for_each_pair;
 use fb_integrals_sys::{
     FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM,
-    FB_THREE_CENTER_GRADIENT_CELL_FIELDS, FB_THREE_CENTER_PACKED_CELL_FIELDS, RECORD_F64_FIELDS,
-    RECORD_I32_FIELDS, ao_offset_at, bra_at, centre_at, check_library, ket_at, mmd_records,
-    rank_at, rec_begin_at, shells_len, tables_len, three_center_gradient_class,
-    three_center_spherical_class,
+    FB_THREE_CENTER_GRADIENT_CELL_FIELDS, FB_THREE_CENTER_GRADIENT_CELL_TARGET,
+    FB_THREE_CENTER_PACKED_CELL_FIELDS, RECORD_F64_FIELDS, RECORD_I32_FIELDS, ao_offset_at, bra_at,
+    centre_at, check_library, ket_at, mmd_records, rank_at, rec_begin_at, shells_len, tables_len,
+    three_center_gradient_class, three_center_spherical_class,
 };
 
 /// The step of the central difference, bohr.
@@ -494,18 +494,22 @@ impl Geometry {
                 if shells.is_empty() {
                     continue;
                 }
-                let n_cell = pairs.len() * shells.len();
-                let mut cells = vec![0; GRADIENT_CELL_FIELDS * n_cell];
-                for (k, (pair, shell)) in pairs
+                // Cut toward the kernel's target as the steps cut them.
+                let whole: Vec<(&Pair, &AuxShell)> = pairs
                     .iter()
-                    .flat_map(|p| shells.iter().map(move |s| (p, s)))
-                    .enumerate()
-                {
+                    .flat_map(|p| shells.iter().map(move |s| (p, *s)))
+                    .collect();
+                let ranges: Vec<_> = whole.iter().map(|(p, s)| (p.rec, s.rec)).collect();
+                let subs = cut::cut(&ranges, FB_THREE_CENTER_GRADIENT_CELL_TARGET);
+                let n_cell = subs.len();
+                let mut cells = vec![0; GRADIENT_CELL_FIELDS * n_cell];
+                for (k, (c, bra, aux)) in subs.into_iter().enumerate() {
+                    let (pair, shell) = whole[c];
                     let fields = [
-                        pair.rec.0,
-                        pair.rec.1,
-                        shell.rec.0,
-                        shell.rec.1,
+                        bra.0,
+                        bra.1,
+                        aux.0,
+                        aux.1,
                         pair.off.0,
                         pair.off.1,
                         shell.off,
