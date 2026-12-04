@@ -48,77 +48,76 @@ fine-grained access to this repository only: contents, pull requests and
 issues read/write; actions and commit statuses read. A short expiry is fine,
 and you can revoke it without touching your workstation's token.
 
-On the VM:
+Then, from the workstation host (it needs `ssh` and `rsync`, which the
+image does not carry):
 
 ```bash
-git config --global user.name "<name>"
-git config --global user.email "<id>+<user>@users.noreply.github.com"
-read -rs GH_TOKEN && export GH_TOKEN   # paste; reaches the container at create
-git clone https://github.com/whatDiracIsCooking/FreeBreakfast.git ~/fb/main
-cd ~/fb/main
-devtools/gpu-vm-setup.sh     # host checks, node + uv, submodules, then the container
-devtools/devcontainer.sh shell
-```
-
-`devcontainer.sh` passes the host's git identity into the container, so set
-it on the VM. Clone to `<root>/main`, not straight into `<root>`:
-`devtools/worktree.sh` creates sibling worktrees next to `main/`.
-
-Claude Code's memory is stored per project path, so copy it from the
-workstation to the VM's path before the container is created:
-
-```bash
-ssh <vm> mkdir -p '~/.claude/projects/-home-ubuntu-fb-main'
-scp -r ~/.claude/projects/<workstation-path-key>/memory \
-    <vm>:'~/.claude/projects/-home-ubuntu-fb-main/'
-```
-
-Inside the container, everything works as it does on the workstation:
-
-```bash
-devtools/doctor.sh
+devtools/vm.sh up ubuntu@<vm-ip>      # asks for the VM's token
+devtools/vm.sh shell ubuntu@<vm-ip>   # into the VM's devcontainer
+devtools/doctor.sh                    # inside, as on the workstation
 devtools/test.py pr --preset default
 ```
 
+`up` writes this checkout's git identity into the VM's global config (a
+GitHub noreply address, or it refuses), clones to `~/fb/main`, copies this
+checkout's Claude Code memory to the VM's project key, sends the kernel
+object cache when the cards match (below), and runs
+`devtools/gpu-vm-setup.sh` there with the token in its environment, so the
+container is created with it. The script's header says how each step is
+done; to do one by hand, read it there. Claude Code keys its memory on the
+project path, every non-alphanumeric character a `-`, so the VM's checkout
+at `~/fb/main` is `-home-ubuntu-fb-main`.
+
+`up` is rerunnable, and so is the setup script alone, on the VM: after
+fixing whatever it stopped on, and after a reboot. The setup runs `rebuild`,
+which recreates the container and needs `GH_TOKEN` exported again (`up`
+asks for it). Once the container exists, `devtools/devcontainer.sh up` on
+the VM is enough. `--root` puts the checkout elsewhere; keep it a
+`<root>/main`, since `devtools/worktree.sh` makes sibling worktrees next to
+`main/`.
+
 The `default` preset compiles for `native`, so the binary targets whichever
 card the VM has. Neither `CUDA_ARCH` in the image nor anything else needs
-editing.
-
-The script is idempotent. Rerun it after fixing whatever it stopped on, and
-after a reboot. It runs `rebuild`, which recreates the container. Once the
-container exists, `devtools/devcontainer.sh up` is enough.
-
-Claude Code is in the image. Run `claude` inside the container and log in
-once; the login lives in the VM's `~/.claude`, which is bind-mounted.
+editing. Claude Code is in the image: run `claude` inside the container and
+log in once; the login lives in the VM's `~/.claude`, which is bind-mounted.
 
 ## Seeding the kernel object cache
 
-A fresh VM builds cold. To warm the kernel libraries' build from the
-workstation's object cache, run this on the workstation host (it needs
-`rsync`, which the image does not carry):
+A fresh VM builds cold. `devtools/vm.sh up` sends `.build-object-cache`,
+the kernel libraries' `.cu` objects (the slow half of a cold build, a few
+hundred MB), when the VM's processor and card arch are the workstation's;
+`devtools/vm.sh cache <vm>` sends it alone. Every `.cu` of a kernel library
+is compiled through `devtools/gpu-object-cache.sh`
+([`gpu_layer.md`](gpu_layer.md), "Build"), which keys an object on content,
+the nvcc version, the host processor and, under the `native` preset, the
+card's resolved arch (the salt in the root `CMakeLists.txt`), never on a
+path. So it hits wherever the checkout sits: a 3080 store serves an A10
+(both sm_86), and an A100, an H100 or a GH200 would miss every entry, so
+nothing is sent there. The crates' `target/` is rebuilt on the VM, and
+sccache is in no part of this tree's build.
+
+## Teardown
+
+Before terminating, from the workstation host:
 
 ```bash
-devtools/vm-cache-push.sh <vm> [<vm checkout>]   # default ~/fb/main
+devtools/vm.sh down ubuntu@<vm-ip>
 ```
 
-Run it after the VM has its clone, at any time before the build. It sends
-`.build-object-cache`, the kernel libraries' `.cu` objects: the slow half of a
-cold build, and a few hundred MB. Every `.cu` of a kernel library is compiled
-through `devtools/gpu-object-cache.sh` ([`gpu_layer.md`](gpu_layer.md),
-"Build"), which keys an object on content, the nvcc version, the host
-processor and, under the `native` preset, the card's resolved arch (the salt
-in the root `CMakeLists.txt`), never on a path. So it hits when the VM's card
-has the workstation's arch, wherever the checkout sits. A 3080 store serves an
-A10 (both sm_86); an A100 or H100 misses every entry and compiles its own.
+It lists what would be lost on the VM: uncommitted changes in any worktree
+(submodules included), branches with commits `origin/main` lacks (by `git
+cherry`, so a rebase-merged branch is not reported), submodule commits on no
+remote branch, and stashes. It copies every Claude memory directory on the VM
+into `.temp/vm-memory-<date>/` and lists how the VM's copy differs from this
+checkout's. It merges nothing: a VM file may be an older copy, and a file the
+host lacks may have been deleted on purpose. Then, by hand: `/logout` in the
+VM's Claude, terminate it (check the console shows no filesystem left
+attached, which bills), revoke its token, and `ssh-keygen -R <vm-ip>`.
 
-Nothing else is sent. The crates' `target/` is rebuilt on the VM, and sccache
-is in no part of this tree's build.
+## What the setup script handles
 
-A GH200 is refused: the store is x86-64 and nothing in it can hit there.
-
-## What the script handles
-
-Each of these is a way a fresh VM fails, and each one is checked in this order:
+`devtools/gpu-vm-setup.sh`, which `up` runs on the VM, checks each of
+these ways a fresh VM fails, in this order:
 
 1. **The card.** It must be present, at compute 8.0 or higher, and the only one.
 2. **The driver's CUDA ceiling** against `docker/Dockerfile.cuda`'s
