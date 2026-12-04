@@ -508,7 +508,7 @@ pub(crate) fn preconditioner(
     gpu.gemm(
         OP_N, OP_T, vi, oi, 1, -1.0, &ones_v, vi, &e_o, oi, 1.0, into, vi,
     )?;
-    gpu.inverse_sqrt(into, DENOMINATOR_FLOOR)?;
+    fb_recipes::inverse_sqrt(gpu, into, DENOMINATOR_FLOOR)?;
     gpu.dgmm(LEFT, voi, 1, &*into, voi, &*into, product, voi)?;
     gpu.geam(
         OP_N, OP_N, voi, 1, 0.25, &*product, voi, 0.0, &*product, voi, into, voi,

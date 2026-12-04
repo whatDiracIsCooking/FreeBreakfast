@@ -387,7 +387,7 @@ type Flight<'s> = (
 /// the fp32 copy cast to `f32` into the copy's, as the GPU's cast rounds
 /// (to nearest, ties to even). After the last batch, with the fp32 copy,
 /// the ring's streams are joined into `gpu`'s and each slab's resident
-/// rows are cast whole into the copy's on it ([`GpuResources::cast`]).
+/// rows are cast whole into the copy's on it ([`fb_recipes::cast`]).
 /// Returns,
 /// for each slab and each of its passes, the tasks the screen dropped and
 /// their bound: each dropped task's bound product times its block's
@@ -627,7 +627,8 @@ pub(super) fn gpu_build(
             let step = u32::MAX as usize;
             for at in (0..len).step_by(step) {
                 let n = step.min(len - at);
-                gpu.cast(
+                fb_recipes::cast(
+                    gpu,
                     &part(&**resident, at, n),
                     &mut part_mut(&mut **resident32, at, n),
                 )?;

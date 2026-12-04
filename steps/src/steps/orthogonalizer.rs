@@ -148,7 +148,7 @@ impl Step<MainBus> for OrthogonalizerStep {
 
         gpu.stream().copy_device(&mut vectors, overlap.s())?;
         gpu.syevd(n, &mut vectors, &mut values, &mut work, &mut info)?;
-        gpu.inverse_sqrt(&mut values, EIGENVALUE_FLOOR)?;
+        fb_recipes::inverse_sqrt(gpu, &mut values, EIGENVALUE_FLOOR)?;
         // scaled = V diag(w^(-1/2)); X = scaled Vᵀ.
         gpu.dgmm(RIGHT, ni, ni, &vectors, ni, &values, &mut scaled, ni)?;
         gpu.gemm(

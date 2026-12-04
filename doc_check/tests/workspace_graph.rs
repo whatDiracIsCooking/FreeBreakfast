@@ -84,7 +84,7 @@ const REASONS: &[(&str, Reason)] = &[
              `fb-core`'s many readers",
         ),
     ),
-    ("fb-recipes-sys", Reason::Links),
+    ("fb-recipes", Reason::Links),
     ("fb-integrals-sys", Reason::Links),
     ("fb-localization-sys", Reason::Links),
     ("fb-diis", Reason::Links),

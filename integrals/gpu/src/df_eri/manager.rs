@@ -274,7 +274,7 @@ pub(crate) struct GpuState {
 /// With `[eri] fp32_copy` the manager keeps a second B, each element B's
 /// cast to `f32`, for the calculation, for an fp32 J/K pass to read. It
 /// is made once, in the build, on the GPU
-/// ([`GpuResources::cast`](fb_core_gpu::device::GpuResources::cast)): the
+/// ([`fb_recipes::cast`]): the
 /// rows that stream are cast in each batch's staging behind their
 /// transpose, both precisions are downloaded, and each lands in its own
 /// slab on the host heap; the resident rows are cast once, after the
@@ -314,7 +314,7 @@ pub(crate) struct GpuState {
 /// pass, on each GPU's stream; each batch's J and K are formed once, at
 /// unit weight, and folded into every fp64 sum that weighs them by the
 /// mixed-precision axpy
-/// ([`GpuResources::axpy`](fb_core_gpu::device::GpuResources::axpy)), so
+/// ([`fb_recipes::axpy`]), so
 /// an fp32 sum spans one batch at most and the rest is fp64. The sums,
 /// the densities' crossing and the reduction are the fp64 pass's. No
 /// pass casts B.

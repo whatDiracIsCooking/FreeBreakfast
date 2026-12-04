@@ -82,7 +82,7 @@ nightly: what the timer runs (docs/testing.md "The nightly"). Fetch origin,
 
 weekly: what the weekly timer runs (docs/testing.md "Sanitizers"). The
   nightly's outer half, in WEEKLY_WORKTREE; then, CUDA only, the memcheck
-  leg: the self-check (recipes/sys/tests/planted_oob.rs, built by its
+  leg: the self-check (recipes/gpu/tests/planted_oob.rs, built by its
   planted-oob feature alone, must fail under the runner by memcheck's count)
   and then the test binaries of every tier-4 crate but those
   MEMCHECK_LEFT_OUT names, and their doc-tests, each its own process
@@ -93,7 +93,7 @@ weekly: what the weekly timer runs (docs/testing.md "Sanitizers"). The
   host C++ under -fsanitize=address), then `cargo +$FB_RUST_NIGHTLY test
   --target <host>` with RUSTFLAGS=-Zsanitizer=address (and +fma) in
   target/asan-cuda, leak detection on, devtools/lsan.supp the driver's
-  leaks; its self-checks (recipes/sys/tests/planted_overflow.rs and
+  leaks; its self-checks (recipes/gpu/tests/planted_overflow.rs and
   planted_leak.rs, built by the planted-asan feature alone, must each fail
   with its report) and then every tier-4 crate's test binaries on the card
   under its lock, each case not run listed with its reason. Then, with no
@@ -771,8 +771,8 @@ CARGO_RECORD_FLAG = "--message-format=json-render-diagnostics"
 # Files that lie in no crate but belong to one, determinator's path rules
 # (docs/testing.md, "Selection"): a module's forked kernels belong to
 # the crate beside them that declares `links` (<module>/sys/, or
-# <module>/gpu/ for a module with no -sys crate, fb-diis and fb-core-gpu,
-# whose core/kernels/ is the runtime's own library), and so to
+# <module>/gpu/ for a module with no -sys crate, fb-diis, fb-recipes and
+# fb-core-gpu, whose core/kernels/ is the runtime's own library), and so to
 # every crate that depends on it; no kernel library links another, which
 # fb-doc-check's path_rules.rs holds; docs/ is read
 # by fb-doc-check alone, examples/ by fb-steps (whose tests run them
@@ -797,8 +797,8 @@ DEVICE_PROBE = (
 def kernels_sys_dir(f: str) -> str:
     """The directory of the crate that links the module whose kernels/
     holds `f`: <module>/kernels/... gives <module>/sys/, or <module>/gpu/
-    where the module has no sys/ (fb-diis and fb-core-gpu, each one crate
-    over its library)."""
+    where the module has no sys/ (fb-diis, fb-recipes and fb-core-gpu, each
+    one crate over its library)."""
     module = f.split("/")[0]
     if (REPO_ROOT / module / "sys").is_dir():
         return f"{module}/sys/"
@@ -2210,8 +2210,8 @@ MEMCHECK_FLAGS = (
 MEMCHECK_TOOL = "/usr/local/cuda/bin/compute-sanitizer"
 MEMCHECK_SUMMARY = re.compile(r"^=+ ERROR SUMMARY: (\d+) errors?$")
 # The leg's self-check: one out-of-bounds device write, in a case only its
-# feature builds, which no gate passes (recipes/sys/tests/planted_oob.rs).
-PLANTED_CRATE = "fb-recipes-sys"
+# feature builds, which no gate passes (recipes/gpu/tests/planted_oob.rs).
+PLANTED_CRATE = "fb-recipes"
 PLANTED_FEATURE = "planted-oob"
 PLANTED_TEST = "planted_oob"
 # The tier-4 crates the leg leaves out whole, and the cases it leaves out of
@@ -2485,9 +2485,9 @@ LSAN_SUPPRESSIONS = REPO_ROOT / "devtools" / "lsan.supp"
 LSAN_ENTRY = re.compile(r"leak:(lib[\w.+-]*\.so[\w.]*|[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)")
 # The leg's self-checks: one host heap overflow and one leak, each its own
 # test binary (a leak is reported at a process's exit), in cases only their
-# feature builds, which no gate passes (recipes/sys/tests/planted_*.rs).
+# feature builds, which no gate passes (recipes/gpu/tests/planted_*.rs).
 # Each must fail the run with its report, or the leg is refused.
-ASAN_PLANTED_CRATE = "fb-recipes-sys"
+ASAN_PLANTED_CRATE = "fb-recipes"
 ASAN_PLANTED_FEATURE = "planted-asan"
 ASAN_PLANTED: dict[str, str] = {
     "planted_overflow": "heap-buffer-overflow",

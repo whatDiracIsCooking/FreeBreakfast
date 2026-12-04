@@ -271,7 +271,6 @@ dependencies = [
  "contracts",
  "fb-core",
  "fb-kernel-abi",
- "fb-recipes-sys",
  "libc",
  "log",
  "proptest",
@@ -313,6 +312,7 @@ dependencies = [
  "fb-core-gpu",
  "fb-integrals-sys",
  "fb-io",
+ "fb-recipes",
  "log",
  "serde_json",
 ]
@@ -371,9 +371,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "fb-recipes-sys"
+name = "fb-recipes"
 version = "0.1.0"
 dependencies = [
+ "contracts",
+ "fb-core",
+ "fb-core-gpu",
  "fb-kernel-abi",
  "wwr-sys",
 ]
@@ -387,6 +390,7 @@ dependencies = [
  "fb-core-gpu",
  "fb-diis",
  "fb-integrals",
+ "fb-recipes",
  "log",
  "serde",
 ]
@@ -417,7 +421,7 @@ dependencies = [
  "fb-integrals-sys",
  "fb-io",
  "fb-localization-sys",
- "fb-recipes-sys",
+ "fb-recipes",
  "fb-scf",
  "fb-stamps",
  "log",

@@ -29,7 +29,7 @@
 //!   `staticlib` crate (`docs/gpu_layer.md`, "What the port changes").
 //! - **The library's triangular solves are not called**: no identifier
 //!   in the workspace starts `wwr_` and holds `trsm`, `potrs` or `getrs`; a
-//!   triangular solve is `GpuResources::trsm` (`docs/gpu_layer.md`,
+//!   triangular solve is `fb_recipes::trsm` (`docs/gpu_layer.md`,
 //!   "Layering").
 //! - **The safe wrapper links down**: in a binding crate (a member whose
 //!   `src/bindings.rs` declares functions), every `pub fn` that calls a
@@ -673,7 +673,7 @@ fn library_triangular_solves(path: &str, source: &str) -> Vec<String> {
         .map(|(i, w)| {
             format!(
                 "{path}:{}: {w} is a library triangular solve, whose workspace grows with \
-                 its right-hand sides on ROCm; call GpuResources::trsm",
+                 its right-hand sides on ROCm; call fb_recipes::trsm",
                 line_of(source, i)
             )
         })

@@ -25,6 +25,9 @@ fb-basis.workspace = true
 fb-core-gpu.workspace = true
 # The error value, and the value checks of the contracts (eq!, le!).
 fb-core.workspace = true
+# The recipes on a GPU's guard: the metric's Cholesky and the fits' trsm,
+# the precision casts, the mixed-precision axpy and the mirror.
+fb-recipes.workspace = true
 # The launches: the records, their bounds, the three-centre integrals and
 # the gather.
 fb-integrals-sys.workspace = true

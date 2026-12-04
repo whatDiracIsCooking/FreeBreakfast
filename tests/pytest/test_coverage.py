@@ -64,7 +64,7 @@ def test_every_exclusion_carries_its_reason(tmp_path: Path) -> None:
         ("experimental/hip_comp/src/main.rs", True),
         ("deps/WarpWraps/src/capi/driver.rs", True),
         ("vendor/contracts/src/implementation/codegen.rs", True),
-        ("recipes/sys/src/bindings.rs", True),
+        ("recipes/gpu/src/bindings.rs", True),
         ("core/kernel_abi/src/bindings.rs", True),
         ("steps/tests/common/mod.rs", True),
         ("core/gpu/src/budget/tests.rs", True),

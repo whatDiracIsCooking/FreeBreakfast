@@ -970,17 +970,17 @@ def test_a_library_suppression_with_its_reason_is_read(tmp_path: Path) -> None:
 
 
 def test_only_its_feature_builds_the_planted_asan_cases() -> None:
-    manifest = tomllib.loads((_ROOT / "recipes" / "sys" / "Cargo.toml").read_text())
+    manifest = tomllib.loads((_ROOT / "recipes" / "gpu" / "Cargo.toml").read_text())
     assert manifest["package"]["name"] == gates.ASAN_PLANTED_CRATE
     for name in gates.ASAN_PLANTED:
         (target,) = [t for t in manifest["test"] if t["name"] == name]
         assert target["required-features"] == [gates.ASAN_PLANTED_FEATURE]
-        assert (_ROOT / "recipes" / "sys" / "tests" / f"{name}.rs").is_file()
+        assert (_ROOT / "recipes" / "gpu" / "tests" / f"{name}.rs").is_file()
     assert gates.ASAN_PLANTED_FEATURE not in manifest["features"].get("default", [])
     members = tomllib.loads((_ROOT / "Cargo.toml").read_text())["workspace"]
     manifests = [_ROOT / m / "Cargo.toml" for m in members["members"]]
     users = [p for p in manifests if gates.ASAN_PLANTED_FEATURE in p.read_text()]
-    assert users == [_ROOT / "recipes" / "sys" / "Cargo.toml"]
+    assert users == [_ROOT / "recipes" / "gpu" / "Cargo.toml"]
 
 
 def test_the_asan_preset_is_the_cuda_one_with_the_sanitizer_alone() -> None:
@@ -1135,11 +1135,11 @@ def test_a_failing_property_fails_the_week_and_is_named_in_its_issue(
 
 
 def test_only_its_feature_builds_the_planted_case() -> None:
-    manifest = tomllib.loads((_ROOT / "recipes" / "sys" / "Cargo.toml").read_text())
+    manifest = tomllib.loads((_ROOT / "recipes" / "gpu" / "Cargo.toml").read_text())
     (target,) = [t for t in manifest["test"] if t["name"] == gates.PLANTED_TEST]
     assert target["required-features"] == [gates.PLANTED_FEATURE]
     assert gates.PLANTED_FEATURE not in manifest["features"].get("default", [])
-    assert (_ROOT / "recipes" / "sys" / "tests" / f"{gates.PLANTED_TEST}.rs").is_file()
+    assert (_ROOT / "recipes" / "gpu" / "tests" / f"{gates.PLANTED_TEST}.rs").is_file()
 
 
 def test_no_manifest_and_no_gate_but_the_weekly_turns_the_feature_on() -> None:
@@ -1149,7 +1149,7 @@ def test_no_manifest_and_no_gate_but_the_weekly_turns_the_feature_on() -> None:
     members = tomllib.loads((_ROOT / "Cargo.toml").read_text())["workspace"]
     manifests = [_ROOT / m / "Cargo.toml" for m in members["members"]]
     users = [p for p in manifests if gates.PLANTED_FEATURE in p.read_text()]
-    assert users == [_ROOT / "recipes" / "sys" / "Cargo.toml"]
+    assert users == [_ROOT / "recipes" / "gpu" / "Cargo.toml"]
     source = (_ROOT / "devtools" / "test.py").read_text()
     # One for each leg's self-check, memcheck's, ASan's and Miri's.
     assert source.count('"--features"') == 3

@@ -297,11 +297,11 @@ pub fn part_mut<T>(of: &mut impl DeviceSliceMut<T>, offset: usize, len: usize) -
 }
 
 /// `of` cut at element `mid` into two writable parts, `[0, mid)` and
-/// `[mid, len)`, which do not meet, as `<[T]>::split_at_mut`: how the
-/// crate's own recipes reach two panels of one matrix at once.
+/// `[mid, len)`, which do not meet, as `<[T]>::split_at_mut`: how a
+/// recipe reaches two panels of one matrix at once.
 #[requires(le!(mid, of.len()), "mid is within the slice")]
 #[track_caller]
-pub(crate) fn split_at_mut<T>(
+pub fn split_at_mut<T>(
     of: &mut impl DeviceSliceMut<T>,
     mid: usize,
 ) -> (PartMut<'_, T>, PartMut<'_, T>) {

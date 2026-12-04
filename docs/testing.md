@@ -1795,7 +1795,7 @@ the card lock is the gates', so the two runs take the card in turn.
 
 1. **Build** the CMake project (`build-cuda`) and the test binaries,
    before the card is taken.
-2. **The self-check, under the card lock.** `fb-recipes-sys`'s
+2. **The self-check, under the card lock.** `fb-recipes`'
    `tests/planted_oob.rs` casts 64 floats into an allocation one double
    short. Only its `planted-oob` feature builds it, and no gate passes
    that feature, so no gate selects it. It runs under the same runner as
@@ -1839,7 +1839,7 @@ the card lock is the gates', so the two runs take the card in turn.
    run on the card under its lock, device cases included, one test
    thread, `--no-fail-fast`, `FREE_BREAKFAST_FAST_TESTS` set, with
    `ASAN_OPTIONS=protect_shadow_gap=0:detect_leaks=1` and LSan reading
-   `devtools/lsan.supp`. First its two self-checks, `fb-recipes-sys`'s
+   `devtools/lsan.supp`. First its two self-checks, `fb-recipes`'
    `tests/planted_overflow.rs` (a read one byte past an eight-byte
    vector) and `tests/planted_leak.rs` (4,242 bytes forgotten), built only
    by the `planted-asan` feature, which no gate passes, each its own

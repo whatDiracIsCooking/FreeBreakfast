@@ -1158,7 +1158,8 @@ fn fit(
     let u_up = up.upload(&mut on.fitted, h_d)?;
     ring.record_join()?;
     ring.join_into(gpu.stream())?;
-    gpu.trsm(
+    fb_recipes::trsm(
+        gpu,
         left,
         lower,
         OP_T,
@@ -1187,7 +1188,9 @@ fn fit(
             ring.record_join()?;
             ring.join_into(gpu.stream())?;
             let mut cs = part_mut(&mut squares, 0, len);
-            gpu.trsm(left, lower, OP_T, non_unit, qi, ci, 1.0, l, qi, &mut cs, qi)?;
+            fb_recipes::trsm(
+                gpu, left, lower, OP_T, non_unit, qi, ci, 1.0, l, qi, &mut cs, qi,
+            )?;
             let cs = part(&squares, 0, len);
             gpu.gemm(
                 OP_N, OP_T, qi, qi, ci, -scale, &cs, qi, &cs, qi, 1.0, &mut on.wk, qi,

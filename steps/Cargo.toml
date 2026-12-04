@@ -22,8 +22,9 @@ fb-core-gpu.workspace = true
 # The error value, the value checks of the always-on contracts (eq!, le!),
 # and the binary's logger and its counts.
 fb-core.workspace = true
-# check_library, before the first launch of a real run.
-fb-recipes-sys.workspace = true
+# The recipes' check_library, before the first launch of a real run, and
+# the orthogonalizer's inverse square root.
+fb-recipes.workspace = true
 # The integrals' check_library, before the first launch of a real run.
 fb-integrals-sys.workspace = true
 # The ERI step's Output, the EriManager: B's build and a J/K pass.

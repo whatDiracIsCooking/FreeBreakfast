@@ -7,7 +7,7 @@ members = [
     "core/host",
     "basis",
     "core/kernel_abi",
-    "recipes/sys",
+    "recipes/gpu",
     "integrals/sys",
     "device_check",
     "io",
@@ -40,7 +40,7 @@ publish = false
 fb-core = { path = "core/host" }
 fb-basis = { path = "basis" }
 fb-kernel-abi = { path = "core/kernel_abi" }
-fb-recipes-sys = { path = "recipes/sys" }
+fb-recipes = { path = "recipes/gpu" }
 fb-io = { path = "io" }
 fb-integrals-sys = { path = "integrals/sys" }
 fb-stamps = { path = "stamps" }

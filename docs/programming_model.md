@@ -1001,7 +1001,7 @@ documents.
 | **handle set** | One GPU's BLAS and solver handles |
 | **handle workspace** | The fixed 128 MiB per GPU the BLAS handle draws on, bound once |
 | **work buffer** | A solver call's `work` argument, sized by its query, a slice of the caller's scratch |
-| **recipe** | The tree's own dense routine in place of a vendor call (the blocked `trsm`, the Cholesky), from the recipes' kernel library |
+| **recipe** | The tree's own dense routine in place of a vendor call (the blocked `trsm`, the Cholesky), a function of `fb-recipes` over a GPU's guard and the recipes' kernel library |
 | **binding** | The layer's function over one C ABI call or kernel: it takes slices and checks their lengths before enqueueing |
 
 **Density fitting**
@@ -1159,7 +1159,7 @@ graph is the selection graph"), and the rest of the merged crate still
 forbids it. The list is in two tiers:
 
 - **Core:** `fb-core::log`, `fb-core-gpu::device`, `fb-core-gpu::budget`, `fb-core-gpu::bindings`.
-- **Bindings:** `fb-diis`, `fb-integrals-sys`, `fb-localization-sys`, `fb-recipes-sys`.
+- **Bindings:** `fb-diis`, `fb-integrals-sys`, `fb-localization-sys`, `fb-recipes::bindings`, `fb-recipes::launch`.
 
 The core modules hold the wrappers: `fb_core_gpu::device` over the `wwr-sys`
 runtime, BLAS, dense-solver and collectives bindings, with the `unsafe impl Send` of the
@@ -1175,9 +1175,9 @@ states its argument beside it. The binding crates declare a kernel
 library's `extern "C"` functions, check its version at load, and wrap its
 launches safely beside the bindings, over `fb_core_gpu::device`'s stream and
 slices, each call uploading the indices its kernel trusts itself; the
-recipes' safe calls are `fb_core_gpu::device`'s, which calls
-`fb-recipes-sys`'s bindings itself ([`gpu_layer.md`](gpu_layer.md), "The
-runtime"). There
+recipes' are `fb-recipes`' `launch` module, functions over the guard
+beside its generated `bindings`, the crate's two modules that hold
+`unsafe` ([`gpu_layer.md`](gpu_layer.md), "The runtime"). There
 was a third tier, the method crates, whose `unsafe` was a direct call into
 their kernels' launchers, the BLAS or the solver; each such call has moved
 into a safe wrapper in the core and binding crates, and a method crate that
@@ -1223,7 +1223,7 @@ binding crate, beside the generated bindings: `fb-integrals-sys`'s
 kernel follows on the host and upload it themselves (`packed_gather`'s
 through the `GatherTables` that `gather_tables` checks and uploads), and map the launch
 status through `fb_core_gpu::device::launch_status`; the recipes' launches are
-`GpuResources`' methods, on the same terms. The handle workspace, which
+`fb-recipes`' functions over the guard, on the same terms. The handle workspace, which
 the library keeps beyond any borrow, is handed over by value instead: the
 final node allocates it and `GpuResources::bind_workspace` owns it until
 the handles are destroyed ([`gpu_layer.md`](gpu_layer.md), "The

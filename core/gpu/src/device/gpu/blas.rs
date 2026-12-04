@@ -1,6 +1,6 @@
 //! [`GpuResources`]' checked BLAS calls: each holds its operands against
 //! the call's own extents before it enqueues, and `gemm_raw`, the gemm
-//! over pointers the recipes' blocked drivers call.
+//! over pointers `fb-recipes`' blocked drivers call.
 
 use fb_core::error_handling::Status;
 use wwr_sys::{wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode};
@@ -283,7 +283,9 @@ impl GpuResources {
         })
     }
 
-    /// [`Self::gemm`] over pointers, for the recipes' blocks of one matrix.
+    /// [`Self::gemm`] over pointers, for the blocks of one matrix a blocked
+    /// driver of `fb-recipes` solves and updates (its `trsm`), which no two
+    /// slices can name apart.
     ///
     /// # Safety
     /// Each pointer is device memory of this GPU covering its operand at
@@ -291,7 +293,7 @@ impl GpuResources {
     /// element of C is an element of A or B.
     #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
-    pub(super) unsafe fn gemm_raw(
+    pub unsafe fn gemm_raw(
         &self,
         op_a: wwr_blas_operation,
         op_b: wwr_blas_operation,
@@ -684,7 +686,7 @@ impl GpuResources {
     /// caller's to lose.
     #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
-    pub(super) fn native_syrk<T: Blas>(
+    pub fn native_syrk<T: Blas>(
         &self,
         fill: wwr_blas_fill_mode,
         op: wwr_blas_operation,
