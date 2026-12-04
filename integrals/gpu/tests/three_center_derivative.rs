@@ -5,10 +5,11 @@
 //! cc-pVTZ-acCD-6-6 (g orbital shells, aux shells to l = 8), spherical on
 //! all three indices.
 //!
-//! Each aux atom's block, added into a zeroed buffer by its cells, each
-//! cut in two over its bra records where it has two or more (the kernel
-//! adds, #2535, so the two sub-cells sum to the cell; a slot no cell
-//! writes stays zero and moves its component by the slot's size), is
+//! Each aux atom's block, added into a zeroed buffer by its cells, cut
+//! into sub-cells toward the launcher's target as the steps cut them
+//! (`common/cut.rs`; the kernel adds, #2535, so a cell's sub-cells sum to
+//! it; a slot no cell writes stays zero and moves its component by the
+//! slot's size), is
 //! contracted on the host with a fixed random
 //! spherical `Γ` and assembled over the three centres,
 //! `d(mn|P)/dA_k = −[m on A] X_mn − [n on A] X_nm + [P on A] (X_mn + X_nm)`,
@@ -35,6 +36,9 @@
     reason = "a test's own ledger and host arrays, outside any step's run; it reads its result back, the harness waits"
 )]
 
+#[path = "common/cut.rs"]
+mod cut;
+
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::types::Double3;
@@ -43,9 +47,10 @@ use fb_core_gpu::device::{DeviceSlice, Stream};
 use fb_integrals::df_eri::for_each_pair;
 use fb_integrals_sys::{
     FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM,
-    FB_THREE_CENTER_DERIVATIVE_CELL_FIELDS, FB_THREE_CENTER_GRADIENT_CELL_FIELDS,
-    RECORD_F64_FIELDS, RECORD_I32_FIELDS, ao_offset_at, bra_at, centre_at, check_library, ket_at,
-    mmd_records, rank_at, rec_begin_at, shells_len, tables_len, three_center_derivative_class,
+    FB_THREE_CENTER_DERIVATIVE_CELL_FIELDS, FB_THREE_CENTER_DERIVATIVE_CELL_TARGET,
+    FB_THREE_CENTER_GRADIENT_CELL_FIELDS, FB_THREE_CENTER_GRADIENT_CELL_TARGET, RECORD_F64_FIELDS,
+    RECORD_I32_FIELDS, ao_offset_at, bra_at, centre_at, check_library, ket_at, mmd_records,
+    rank_at, rec_begin_at, shells_len, tables_len, three_center_derivative_class,
     three_center_gradient_class,
 };
 
@@ -348,18 +353,21 @@ impl Geometry {
                 if shells.is_empty() {
                     continue;
                 }
-                let n_cell = pairs.len() * shells.len();
-                let mut cells = vec![0; GRADIENT_CELL_FIELDS * n_cell];
-                for (k, (pair, shell)) in pairs
+                let whole: Vec<(&Pair, &AuxShell)> = pairs
                     .iter()
-                    .flat_map(|p| shells.iter().map(move |s| (p, s)))
-                    .enumerate()
-                {
+                    .flat_map(|p| shells.iter().map(move |s| (p, *s)))
+                    .collect();
+                let ranges: Vec<_> = whole.iter().map(|(p, s)| (p.rec, s.rec)).collect();
+                let subs = cut::cut(&ranges, FB_THREE_CENTER_GRADIENT_CELL_TARGET);
+                let n_cell = subs.len();
+                let mut cells = vec![0; GRADIENT_CELL_FIELDS * n_cell];
+                for (k, (c, bra, aux)) in subs.into_iter().enumerate() {
+                    let (pair, shell) = whole[c];
                     let fields = [
-                        pair.rec.0,
-                        pair.rec.1,
-                        shell.rec.0,
-                        shell.rec.1,
+                        bra.0,
+                        bra.1,
+                        aux.0,
+                        aux.1,
                         pair.off.0,
                         pair.off.1,
                         shell.off,
@@ -400,8 +408,8 @@ impl Geometry {
 
     /// Aux atom `b`'s block, `3 × n_ao × n_ao × n_blk`, and its first
     /// column, through `three_center_derivative_class`, one launch per
-    /// class into a zeroed buffer, each cell as its two halves over its
-    /// bra records where it has two or more.
+    /// class into a zeroed buffer, its cells cut as the steps cut them
+    /// ([`cut::cut`]).
     fn block(&self, budget: &Budget<'_>, stream: &Stream, b: i32) -> (Vec<f64>, usize, usize) {
         let mine: Vec<&AuxShell> = self.aux_shells.iter().filter(|s| s.atom == b).collect();
         let aux0 = mine
@@ -424,30 +432,21 @@ impl Geometry {
                 if shells.is_empty() {
                     continue;
                 }
-                // Each pair's bra records, in two halves where it has two.
-                let halves: Vec<(&_, (i32, i32))> = (pairs.iter())
-                    .flat_map(|p| {
-                        let (b0, b1) = p.rec;
-                        let mid = b0 + (b1 - b0) / 2;
-                        if b1 - b0 >= 2 {
-                            vec![(p, (b0, mid)), (p, (mid, b1))]
-                        } else {
-                            vec![(p, (b0, b1))]
-                        }
-                    })
-                    .collect();
-                let n_cell = halves.len() * shells.len();
-                let mut cells = vec![0; DERIVATIVE_CELL_FIELDS * n_cell];
-                for (k, ((pair, rec), shell)) in halves
+                let whole: Vec<(&Pair, &AuxShell)> = pairs
                     .iter()
-                    .flat_map(|h| shells.iter().map(move |s| (h, s)))
-                    .enumerate()
-                {
+                    .flat_map(|p| shells.iter().map(move |s| (p, **s)))
+                    .collect();
+                let ranges: Vec<_> = whole.iter().map(|(p, s)| (p.rec, s.rec)).collect();
+                let subs = cut::cut(&ranges, FB_THREE_CENTER_DERIVATIVE_CELL_TARGET);
+                let n_cell = subs.len();
+                let mut cells = vec![0; DERIVATIVE_CELL_FIELDS * n_cell];
+                for (k, (c, bra, aux)) in subs.into_iter().enumerate() {
+                    let (pair, shell) = whole[c];
                     let fields = [
-                        rec.0,
-                        rec.1,
-                        shell.rec.0,
-                        shell.rec.1,
+                        bra.0,
+                        bra.1,
+                        aux.0,
+                        aux.1,
                         pair.off.0,
                         pair.off.1,
                         shell.off - aux0,
