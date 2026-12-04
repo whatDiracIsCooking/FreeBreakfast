@@ -578,6 +578,37 @@ mod tests {
     /// radius, and at the radius when it binds; and the step is
     /// `−(M − λ)⁻¹ f` for one λ under M's lowest eigenvalue, the paper's
     /// level-shifted step.
+    /// An accepted step's ratio sets the radius: under `POOR` it shrinks to
+    /// `SHRINK` of the step, above `GOOD` it grows by `GROW` to at most
+    /// `MAX_RADIUS`, and between it stays.
+    #[test]
+    fn the_ratio_sets_the_trust_radius() {
+        let step = Scaled {
+            t: 1.0,
+            length: 0.2,
+            predicted: -1e-3,
+        };
+        assert_eq!(updated(0.4, &step, 0.1), SHRINK * 0.2);
+        assert_eq!(updated(0.4, &step, 0.5), 0.4);
+        assert_eq!(updated(0.4, &step, 0.9), GROW * 0.4);
+        assert_eq!(updated(0.9, &step, 0.9), MAX_RADIUS);
+    }
+
+    /// A subspace whose lowest Ritz vector has no head, the gradient
+    /// orthogonal to it (f = 0 here, the augmented Hessian `diag(0, M)`
+    /// with M's lowest under 0), gives no step: `Numerical`, naming α.
+    #[test]
+    fn a_ritz_vector_with_no_head_gives_no_step() {
+        #[rustfmt::skip]
+        let a = [
+            0.0, 0.0,
+            0.0, -0.5,
+        ];
+        let e = step((2, &a, &[1.0, 0.0]), 1.0, &mut [0.0; 2]).expect_err("no step");
+        assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
+        assert!(e.message.contains("at α = 1.000e0 has head"), "{e}");
+    }
+
     #[test]
     fn the_level_shifted_steps_change_is_the_models() {
         let (m, f) = ([[0.5, 0.1], [0.1, -0.2]], [0.3, -0.4]);
