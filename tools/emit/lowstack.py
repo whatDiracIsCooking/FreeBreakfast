@@ -97,6 +97,12 @@ the largest of them all sets `kKernelStackBytes`, which ctest's
 `core_kernel_stack_bound` holds to the built binary.
 
 Every other class is emitted exactly as FelizJueves's default builds it.
+For a per-item `d2eri3` class with `la >= 1` or `lb = 0` that default now
+holds a second form in the same kernel, a record pair a lane where a cell
+is deep (FelizJueves's `d2eri3_pair_lane`, #2541), at 1.3-1.9x the stack:
+twenty such classes are over the target, up to `ssd2eri3<2,3,2>`'s
+16,816 B, by decision, for the speed (docs/hessian.md, "Deep
+contractions").
 """
 
 from __future__ import annotations

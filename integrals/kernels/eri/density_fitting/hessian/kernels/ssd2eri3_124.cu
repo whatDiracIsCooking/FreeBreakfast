@@ -160,1976 +160,3949 @@ __global__ void ssd2eri3<1, 2, 4>(
         double FAA[18];
         double FAB[18];
         double FBB[18];
-        // #632: the cell's items, (bra record, aux record, aux row q, bra row a) with
-        // a fastest, strided over the warp's lanes; each item forms its own bra
-        // tables, tower and U (the lanes on one record pair form the same ones in
-        // step) and adds its rows' terms into the lane's accumulators, which are
-        // summed over the warp once per cell
-        int32_t n_p = (p1 - p0);
-        int32_t n_it = (((b1 - b0) * n_p) * 45);
-        for (int32_t it = static_cast<int32_t>(threadIdx.y); it < n_it; it += static_cast<int32_t>(blockDim.y)) {
-            int32_t it_r = (it / 3);
-            int32_t it_a = (it - (it_r * 3));
-            int32_t it_s = (it_r / 15);
-            int32_t it_q = (it_r - (it_s * 15));
-            int32_t it_b = (it_s / n_p);
-            int32_t ib = (b0 + it_b);
-            int32_t ik = (p0 + (it_s - (it_b * n_p)));
-            double ze = zeta_ab[ib];
-            double P0 = p_x[ib];
-            double P1 = p_y[ib];
-            double P2 = p_z[ib];
-            double sb = s_ab[ib];
-            double ea2 = (2.0 * ea_bra[ib]);
-            double eb2 = (2.0 * eb_ket[ib]);
-            // the undressed per-axis E^{ij}_t, i <= 3, j <= 4: two indices above the class
-            // on each side, for the derivative rule applied twice
-            double Ex[90];
-            double Ey[90];
-            double Ez[90];
-            {
-                // fragment e_axis_tables_34_compact_Ex
-                const auto zeta = ze;
-                const auto half_inv_zeta = (0.5 / ze);
-                const auto PA_x = pa_x[ib];
-                const auto PB_x = pb_x[ib];
-                const auto PA_y = pa_y[ib];
-                const auto PB_y = pb_y[ib];
-                const auto PA_z = pa_z[ib];
-                const auto PB_z = pb_z[ib];
-                // McMurchie & Davidson report UCRL-13791 (docs/references.md entry 46), eqs.
-                // 2.20-2.21: E^{i+1,j}_t and E^{i,j+1}_t from E^{00}_0 = exp(zeta X_PA X_PB);
-                // undressed
-                // #586's low-stack E path: the per-axis E^{ij}_t stored into Ex, Ey, Ez [(i
-                // (lb+1) + j) (la+lb+1) + t]; the E^{ab}_t block is never formed
-                double Ex_0_0_0 = exp(((zeta * PA_x) * PB_x));
-                double Ex_0_1_0 = (PB_x * Ex_0_0_0);
-                double Ex_0_1_1 = (half_inv_zeta * Ex_0_0_0);
-                double Ex_0_2_0 = ((PB_x * Ex_0_1_0) + Ex_0_1_1);
-                double Ex_0_2_1 = ((half_inv_zeta * Ex_0_1_0) + (PB_x * Ex_0_1_1));
-                double Ex_0_2_2 = (half_inv_zeta * Ex_0_1_1);
-                double Ex_0_3_0 = ((PB_x * Ex_0_2_0) + Ex_0_2_1);
-                double Ex_0_3_1 = (((half_inv_zeta * Ex_0_2_0) + (PB_x * Ex_0_2_1)) + (2.0 * Ex_0_2_2));
-                double Ex_0_3_2 = ((half_inv_zeta * Ex_0_2_1) + (PB_x * Ex_0_2_2));
-                double Ex_0_3_3 = (half_inv_zeta * Ex_0_2_2);
-                double Ex_0_4_0 = ((PB_x * Ex_0_3_0) + Ex_0_3_1);
-                double Ex_0_4_1 = (((half_inv_zeta * Ex_0_3_0) + (PB_x * Ex_0_3_1)) + (2.0 * Ex_0_3_2));
-                double Ex_0_4_2 = (((half_inv_zeta * Ex_0_3_1) + (PB_x * Ex_0_3_2)) + (3.0 * Ex_0_3_3));
-                double Ex_0_4_3 = ((half_inv_zeta * Ex_0_3_2) + (PB_x * Ex_0_3_3));
-                double Ex_0_4_4 = (half_inv_zeta * Ex_0_3_3);
-                double Ex_1_0_0 = (PA_x * Ex_0_0_0);
-                double Ex_1_0_1 = (half_inv_zeta * Ex_0_0_0);
-                double Ex_1_1_0 = ((PB_x * Ex_1_0_0) + Ex_1_0_1);
-                double Ex_1_1_1 = ((half_inv_zeta * Ex_1_0_0) + (PB_x * Ex_1_0_1));
-                double Ex_1_1_2 = (half_inv_zeta * Ex_1_0_1);
-                double Ex_1_2_0 = ((PB_x * Ex_1_1_0) + Ex_1_1_1);
-                double Ex_1_2_1 = (((half_inv_zeta * Ex_1_1_0) + (PB_x * Ex_1_1_1)) + (2.0 * Ex_1_1_2));
-                double Ex_1_2_2 = ((half_inv_zeta * Ex_1_1_1) + (PB_x * Ex_1_1_2));
-                double Ex_1_2_3 = (half_inv_zeta * Ex_1_1_2);
-                double Ex_1_3_0 = ((PB_x * Ex_1_2_0) + Ex_1_2_1);
-                double Ex_1_3_1 = (((half_inv_zeta * Ex_1_2_0) + (PB_x * Ex_1_2_1)) + (2.0 * Ex_1_2_2));
-                double Ex_1_3_2 = (((half_inv_zeta * Ex_1_2_1) + (PB_x * Ex_1_2_2)) + (3.0 * Ex_1_2_3));
-                double Ex_1_3_3 = ((half_inv_zeta * Ex_1_2_2) + (PB_x * Ex_1_2_3));
-                double Ex_1_3_4 = (half_inv_zeta * Ex_1_2_3);
-                double Ex_1_4_0 = ((PB_x * Ex_1_3_0) + Ex_1_3_1);
-                double Ex_1_4_1 = (((half_inv_zeta * Ex_1_3_0) + (PB_x * Ex_1_3_1)) + (2.0 * Ex_1_3_2));
-                double Ex_1_4_2 = (((half_inv_zeta * Ex_1_3_1) + (PB_x * Ex_1_3_2)) + (3.0 * Ex_1_3_3));
-                double Ex_1_4_3 = (((half_inv_zeta * Ex_1_3_2) + (PB_x * Ex_1_3_3)) + (4.0 * Ex_1_3_4));
-                double Ex_1_4_4 = ((half_inv_zeta * Ex_1_3_3) + (PB_x * Ex_1_3_4));
-                double Ex_1_4_5 = (half_inv_zeta * Ex_1_3_4);
-                double Ex_2_0_0 = ((PA_x * Ex_1_0_0) + Ex_1_0_1);
-                double Ex_2_0_1 = ((half_inv_zeta * Ex_1_0_0) + (PA_x * Ex_1_0_1));
-                double Ex_2_0_2 = (half_inv_zeta * Ex_1_0_1);
-                double Ex_2_1_0 = ((PB_x * Ex_2_0_0) + Ex_2_0_1);
-                double Ex_2_1_1 = (((half_inv_zeta * Ex_2_0_0) + (PB_x * Ex_2_0_1)) + (2.0 * Ex_2_0_2));
-                double Ex_2_1_2 = ((half_inv_zeta * Ex_2_0_1) + (PB_x * Ex_2_0_2));
-                double Ex_2_1_3 = (half_inv_zeta * Ex_2_0_2);
-                double Ex_2_2_0 = ((PB_x * Ex_2_1_0) + Ex_2_1_1);
-                double Ex_2_2_1 = (((half_inv_zeta * Ex_2_1_0) + (PB_x * Ex_2_1_1)) + (2.0 * Ex_2_1_2));
-                double Ex_2_2_2 = (((half_inv_zeta * Ex_2_1_1) + (PB_x * Ex_2_1_2)) + (3.0 * Ex_2_1_3));
-                double Ex_2_2_3 = ((half_inv_zeta * Ex_2_1_2) + (PB_x * Ex_2_1_3));
-                double Ex_2_2_4 = (half_inv_zeta * Ex_2_1_3);
-                double Ex_2_3_0 = ((PB_x * Ex_2_2_0) + Ex_2_2_1);
-                double Ex_2_3_1 = (((half_inv_zeta * Ex_2_2_0) + (PB_x * Ex_2_2_1)) + (2.0 * Ex_2_2_2));
-                double Ex_2_3_2 = (((half_inv_zeta * Ex_2_2_1) + (PB_x * Ex_2_2_2)) + (3.0 * Ex_2_2_3));
-                double Ex_2_3_3 = (((half_inv_zeta * Ex_2_2_2) + (PB_x * Ex_2_2_3)) + (4.0 * Ex_2_2_4));
-                double Ex_2_3_4 = ((half_inv_zeta * Ex_2_2_3) + (PB_x * Ex_2_2_4));
-                double Ex_2_3_5 = (half_inv_zeta * Ex_2_2_4);
-                double Ex_2_4_0 = ((PB_x * Ex_2_3_0) + Ex_2_3_1);
-                double Ex_2_4_1 = (((half_inv_zeta * Ex_2_3_0) + (PB_x * Ex_2_3_1)) + (2.0 * Ex_2_3_2));
-                double Ex_2_4_2 = (((half_inv_zeta * Ex_2_3_1) + (PB_x * Ex_2_3_2)) + (3.0 * Ex_2_3_3));
-                double Ex_2_4_3 = (((half_inv_zeta * Ex_2_3_2) + (PB_x * Ex_2_3_3)) + (4.0 * Ex_2_3_4));
-                double Ex_2_4_4 = (((half_inv_zeta * Ex_2_3_3) + (PB_x * Ex_2_3_4)) + (5.0 * Ex_2_3_5));
-                double Ex_2_4_5 = ((half_inv_zeta * Ex_2_3_4) + (PB_x * Ex_2_3_5));
-                double Ex_2_4_6 = (half_inv_zeta * Ex_2_3_5);
-                double Ex_3_0_0 = ((PA_x * Ex_2_0_0) + Ex_2_0_1);
-                double Ex_3_0_1 = (((half_inv_zeta * Ex_2_0_0) + (PA_x * Ex_2_0_1)) + (2.0 * Ex_2_0_2));
-                double Ex_3_0_2 = ((half_inv_zeta * Ex_2_0_1) + (PA_x * Ex_2_0_2));
-                double Ex_3_0_3 = (half_inv_zeta * Ex_2_0_2);
-                double Ex_3_1_0 = ((PB_x * Ex_3_0_0) + Ex_3_0_1);
-                double Ex_3_1_1 = (((half_inv_zeta * Ex_3_0_0) + (PB_x * Ex_3_0_1)) + (2.0 * Ex_3_0_2));
-                double Ex_3_1_2 = (((half_inv_zeta * Ex_3_0_1) + (PB_x * Ex_3_0_2)) + (3.0 * Ex_3_0_3));
-                double Ex_3_1_3 = ((half_inv_zeta * Ex_3_0_2) + (PB_x * Ex_3_0_3));
-                double Ex_3_1_4 = (half_inv_zeta * Ex_3_0_3);
-                double Ex_3_2_0 = ((PB_x * Ex_3_1_0) + Ex_3_1_1);
-                double Ex_3_2_1 = (((half_inv_zeta * Ex_3_1_0) + (PB_x * Ex_3_1_1)) + (2.0 * Ex_3_1_2));
-                double Ex_3_2_2 = (((half_inv_zeta * Ex_3_1_1) + (PB_x * Ex_3_1_2)) + (3.0 * Ex_3_1_3));
-                double Ex_3_2_3 = (((half_inv_zeta * Ex_3_1_2) + (PB_x * Ex_3_1_3)) + (4.0 * Ex_3_1_4));
-                double Ex_3_2_4 = ((half_inv_zeta * Ex_3_1_3) + (PB_x * Ex_3_1_4));
-                double Ex_3_2_5 = (half_inv_zeta * Ex_3_1_4);
-                double Ex_3_3_0 = ((PB_x * Ex_3_2_0) + Ex_3_2_1);
-                double Ex_3_3_1 = (((half_inv_zeta * Ex_3_2_0) + (PB_x * Ex_3_2_1)) + (2.0 * Ex_3_2_2));
-                double Ex_3_3_2 = (((half_inv_zeta * Ex_3_2_1) + (PB_x * Ex_3_2_2)) + (3.0 * Ex_3_2_3));
-                double Ex_3_3_3 = (((half_inv_zeta * Ex_3_2_2) + (PB_x * Ex_3_2_3)) + (4.0 * Ex_3_2_4));
-                double Ex_3_3_4 = (((half_inv_zeta * Ex_3_2_3) + (PB_x * Ex_3_2_4)) + (5.0 * Ex_3_2_5));
-                double Ex_3_3_5 = ((half_inv_zeta * Ex_3_2_4) + (PB_x * Ex_3_2_5));
-                double Ex_3_3_6 = (half_inv_zeta * Ex_3_2_5);
-                double Ex_3_4_0 = ((PB_x * Ex_3_3_0) + Ex_3_3_1);
-                double Ex_3_4_1 = (((half_inv_zeta * Ex_3_3_0) + (PB_x * Ex_3_3_1)) + (2.0 * Ex_3_3_2));
-                double Ex_3_4_2 = (((half_inv_zeta * Ex_3_3_1) + (PB_x * Ex_3_3_2)) + (3.0 * Ex_3_3_3));
-                double Ex_3_4_3 = (((half_inv_zeta * Ex_3_3_2) + (PB_x * Ex_3_3_3)) + (4.0 * Ex_3_3_4));
-                double Ex_3_4_4 = (((half_inv_zeta * Ex_3_3_3) + (PB_x * Ex_3_3_4)) + (5.0 * Ex_3_3_5));
-                double Ex_3_4_5 = (((half_inv_zeta * Ex_3_3_4) + (PB_x * Ex_3_3_5)) + (6.0 * Ex_3_3_6));
-                double Ex_3_4_6 = ((half_inv_zeta * Ex_3_3_5) + (PB_x * Ex_3_3_6));
-                double Ex_3_4_7 = (half_inv_zeta * Ex_3_3_6);
-                double Ey_0_0_0 = exp(((zeta * PA_y) * PB_y));
-                double Ey_0_1_0 = (PB_y * Ey_0_0_0);
-                double Ey_0_1_1 = (half_inv_zeta * Ey_0_0_0);
-                double Ey_0_2_0 = ((PB_y * Ey_0_1_0) + Ey_0_1_1);
-                double Ey_0_2_1 = ((half_inv_zeta * Ey_0_1_0) + (PB_y * Ey_0_1_1));
-                double Ey_0_2_2 = (half_inv_zeta * Ey_0_1_1);
-                double Ey_0_3_0 = ((PB_y * Ey_0_2_0) + Ey_0_2_1);
-                double Ey_0_3_1 = (((half_inv_zeta * Ey_0_2_0) + (PB_y * Ey_0_2_1)) + (2.0 * Ey_0_2_2));
-                double Ey_0_3_2 = ((half_inv_zeta * Ey_0_2_1) + (PB_y * Ey_0_2_2));
-                double Ey_0_3_3 = (half_inv_zeta * Ey_0_2_2);
-                double Ey_0_4_0 = ((PB_y * Ey_0_3_0) + Ey_0_3_1);
-                double Ey_0_4_1 = (((half_inv_zeta * Ey_0_3_0) + (PB_y * Ey_0_3_1)) + (2.0 * Ey_0_3_2));
-                double Ey_0_4_2 = (((half_inv_zeta * Ey_0_3_1) + (PB_y * Ey_0_3_2)) + (3.0 * Ey_0_3_3));
-                double Ey_0_4_3 = ((half_inv_zeta * Ey_0_3_2) + (PB_y * Ey_0_3_3));
-                double Ey_0_4_4 = (half_inv_zeta * Ey_0_3_3);
-                double Ey_1_0_0 = (PA_y * Ey_0_0_0);
-                double Ey_1_0_1 = (half_inv_zeta * Ey_0_0_0);
-                double Ey_1_1_0 = ((PB_y * Ey_1_0_0) + Ey_1_0_1);
-                double Ey_1_1_1 = ((half_inv_zeta * Ey_1_0_0) + (PB_y * Ey_1_0_1));
-                double Ey_1_1_2 = (half_inv_zeta * Ey_1_0_1);
-                double Ey_1_2_0 = ((PB_y * Ey_1_1_0) + Ey_1_1_1);
-                double Ey_1_2_1 = (((half_inv_zeta * Ey_1_1_0) + (PB_y * Ey_1_1_1)) + (2.0 * Ey_1_1_2));
-                double Ey_1_2_2 = ((half_inv_zeta * Ey_1_1_1) + (PB_y * Ey_1_1_2));
-                double Ey_1_2_3 = (half_inv_zeta * Ey_1_1_2);
-                double Ey_1_3_0 = ((PB_y * Ey_1_2_0) + Ey_1_2_1);
-                double Ey_1_3_1 = (((half_inv_zeta * Ey_1_2_0) + (PB_y * Ey_1_2_1)) + (2.0 * Ey_1_2_2));
-                double Ey_1_3_2 = (((half_inv_zeta * Ey_1_2_1) + (PB_y * Ey_1_2_2)) + (3.0 * Ey_1_2_3));
-                double Ey_1_3_3 = ((half_inv_zeta * Ey_1_2_2) + (PB_y * Ey_1_2_3));
-                double Ey_1_3_4 = (half_inv_zeta * Ey_1_2_3);
-                double Ey_1_4_0 = ((PB_y * Ey_1_3_0) + Ey_1_3_1);
-                double Ey_1_4_1 = (((half_inv_zeta * Ey_1_3_0) + (PB_y * Ey_1_3_1)) + (2.0 * Ey_1_3_2));
-                double Ey_1_4_2 = (((half_inv_zeta * Ey_1_3_1) + (PB_y * Ey_1_3_2)) + (3.0 * Ey_1_3_3));
-                double Ey_1_4_3 = (((half_inv_zeta * Ey_1_3_2) + (PB_y * Ey_1_3_3)) + (4.0 * Ey_1_3_4));
-                double Ey_1_4_4 = ((half_inv_zeta * Ey_1_3_3) + (PB_y * Ey_1_3_4));
-                double Ey_1_4_5 = (half_inv_zeta * Ey_1_3_4);
-                double Ey_2_0_0 = ((PA_y * Ey_1_0_0) + Ey_1_0_1);
-                double Ey_2_0_1 = ((half_inv_zeta * Ey_1_0_0) + (PA_y * Ey_1_0_1));
-                double Ey_2_0_2 = (half_inv_zeta * Ey_1_0_1);
-                double Ey_2_1_0 = ((PB_y * Ey_2_0_0) + Ey_2_0_1);
-                double Ey_2_1_1 = (((half_inv_zeta * Ey_2_0_0) + (PB_y * Ey_2_0_1)) + (2.0 * Ey_2_0_2));
-                double Ey_2_1_2 = ((half_inv_zeta * Ey_2_0_1) + (PB_y * Ey_2_0_2));
-                double Ey_2_1_3 = (half_inv_zeta * Ey_2_0_2);
-                double Ey_2_2_0 = ((PB_y * Ey_2_1_0) + Ey_2_1_1);
-                double Ey_2_2_1 = (((half_inv_zeta * Ey_2_1_0) + (PB_y * Ey_2_1_1)) + (2.0 * Ey_2_1_2));
-                double Ey_2_2_2 = (((half_inv_zeta * Ey_2_1_1) + (PB_y * Ey_2_1_2)) + (3.0 * Ey_2_1_3));
-                double Ey_2_2_3 = ((half_inv_zeta * Ey_2_1_2) + (PB_y * Ey_2_1_3));
-                double Ey_2_2_4 = (half_inv_zeta * Ey_2_1_3);
-                double Ey_2_3_0 = ((PB_y * Ey_2_2_0) + Ey_2_2_1);
-                double Ey_2_3_1 = (((half_inv_zeta * Ey_2_2_0) + (PB_y * Ey_2_2_1)) + (2.0 * Ey_2_2_2));
-                double Ey_2_3_2 = (((half_inv_zeta * Ey_2_2_1) + (PB_y * Ey_2_2_2)) + (3.0 * Ey_2_2_3));
-                double Ey_2_3_3 = (((half_inv_zeta * Ey_2_2_2) + (PB_y * Ey_2_2_3)) + (4.0 * Ey_2_2_4));
-                double Ey_2_3_4 = ((half_inv_zeta * Ey_2_2_3) + (PB_y * Ey_2_2_4));
-                double Ey_2_3_5 = (half_inv_zeta * Ey_2_2_4);
-                double Ey_2_4_0 = ((PB_y * Ey_2_3_0) + Ey_2_3_1);
-                double Ey_2_4_1 = (((half_inv_zeta * Ey_2_3_0) + (PB_y * Ey_2_3_1)) + (2.0 * Ey_2_3_2));
-                double Ey_2_4_2 = (((half_inv_zeta * Ey_2_3_1) + (PB_y * Ey_2_3_2)) + (3.0 * Ey_2_3_3));
-                double Ey_2_4_3 = (((half_inv_zeta * Ey_2_3_2) + (PB_y * Ey_2_3_3)) + (4.0 * Ey_2_3_4));
-                double Ey_2_4_4 = (((half_inv_zeta * Ey_2_3_3) + (PB_y * Ey_2_3_4)) + (5.0 * Ey_2_3_5));
-                double Ey_2_4_5 = ((half_inv_zeta * Ey_2_3_4) + (PB_y * Ey_2_3_5));
-                double Ey_2_4_6 = (half_inv_zeta * Ey_2_3_5);
-                double Ey_3_0_0 = ((PA_y * Ey_2_0_0) + Ey_2_0_1);
-                double Ey_3_0_1 = (((half_inv_zeta * Ey_2_0_0) + (PA_y * Ey_2_0_1)) + (2.0 * Ey_2_0_2));
-                double Ey_3_0_2 = ((half_inv_zeta * Ey_2_0_1) + (PA_y * Ey_2_0_2));
-                double Ey_3_0_3 = (half_inv_zeta * Ey_2_0_2);
-                double Ey_3_1_0 = ((PB_y * Ey_3_0_0) + Ey_3_0_1);
-                double Ey_3_1_1 = (((half_inv_zeta * Ey_3_0_0) + (PB_y * Ey_3_0_1)) + (2.0 * Ey_3_0_2));
-                double Ey_3_1_2 = (((half_inv_zeta * Ey_3_0_1) + (PB_y * Ey_3_0_2)) + (3.0 * Ey_3_0_3));
-                double Ey_3_1_3 = ((half_inv_zeta * Ey_3_0_2) + (PB_y * Ey_3_0_3));
-                double Ey_3_1_4 = (half_inv_zeta * Ey_3_0_3);
-                double Ey_3_2_0 = ((PB_y * Ey_3_1_0) + Ey_3_1_1);
-                double Ey_3_2_1 = (((half_inv_zeta * Ey_3_1_0) + (PB_y * Ey_3_1_1)) + (2.0 * Ey_3_1_2));
-                double Ey_3_2_2 = (((half_inv_zeta * Ey_3_1_1) + (PB_y * Ey_3_1_2)) + (3.0 * Ey_3_1_3));
-                double Ey_3_2_3 = (((half_inv_zeta * Ey_3_1_2) + (PB_y * Ey_3_1_3)) + (4.0 * Ey_3_1_4));
-                double Ey_3_2_4 = ((half_inv_zeta * Ey_3_1_3) + (PB_y * Ey_3_1_4));
-                double Ey_3_2_5 = (half_inv_zeta * Ey_3_1_4);
-                double Ey_3_3_0 = ((PB_y * Ey_3_2_0) + Ey_3_2_1);
-                double Ey_3_3_1 = (((half_inv_zeta * Ey_3_2_0) + (PB_y * Ey_3_2_1)) + (2.0 * Ey_3_2_2));
-                double Ey_3_3_2 = (((half_inv_zeta * Ey_3_2_1) + (PB_y * Ey_3_2_2)) + (3.0 * Ey_3_2_3));
-                double Ey_3_3_3 = (((half_inv_zeta * Ey_3_2_2) + (PB_y * Ey_3_2_3)) + (4.0 * Ey_3_2_4));
-                double Ey_3_3_4 = (((half_inv_zeta * Ey_3_2_3) + (PB_y * Ey_3_2_4)) + (5.0 * Ey_3_2_5));
-                double Ey_3_3_5 = ((half_inv_zeta * Ey_3_2_4) + (PB_y * Ey_3_2_5));
-                double Ey_3_3_6 = (half_inv_zeta * Ey_3_2_5);
-                double Ey_3_4_0 = ((PB_y * Ey_3_3_0) + Ey_3_3_1);
-                double Ey_3_4_1 = (((half_inv_zeta * Ey_3_3_0) + (PB_y * Ey_3_3_1)) + (2.0 * Ey_3_3_2));
-                double Ey_3_4_2 = (((half_inv_zeta * Ey_3_3_1) + (PB_y * Ey_3_3_2)) + (3.0 * Ey_3_3_3));
-                double Ey_3_4_3 = (((half_inv_zeta * Ey_3_3_2) + (PB_y * Ey_3_3_3)) + (4.0 * Ey_3_3_4));
-                double Ey_3_4_4 = (((half_inv_zeta * Ey_3_3_3) + (PB_y * Ey_3_3_4)) + (5.0 * Ey_3_3_5));
-                double Ey_3_4_5 = (((half_inv_zeta * Ey_3_3_4) + (PB_y * Ey_3_3_5)) + (6.0 * Ey_3_3_6));
-                double Ey_3_4_6 = ((half_inv_zeta * Ey_3_3_5) + (PB_y * Ey_3_3_6));
-                double Ey_3_4_7 = (half_inv_zeta * Ey_3_3_6);
-                double Ez_0_0_0 = exp(((zeta * PA_z) * PB_z));
-                double Ez_0_1_0 = (PB_z * Ez_0_0_0);
-                double Ez_0_1_1 = (half_inv_zeta * Ez_0_0_0);
-                double Ez_0_2_0 = ((PB_z * Ez_0_1_0) + Ez_0_1_1);
-                double Ez_0_2_1 = ((half_inv_zeta * Ez_0_1_0) + (PB_z * Ez_0_1_1));
-                double Ez_0_2_2 = (half_inv_zeta * Ez_0_1_1);
-                double Ez_0_3_0 = ((PB_z * Ez_0_2_0) + Ez_0_2_1);
-                double Ez_0_3_1 = (((half_inv_zeta * Ez_0_2_0) + (PB_z * Ez_0_2_1)) + (2.0 * Ez_0_2_2));
-                double Ez_0_3_2 = ((half_inv_zeta * Ez_0_2_1) + (PB_z * Ez_0_2_2));
-                double Ez_0_3_3 = (half_inv_zeta * Ez_0_2_2);
-                double Ez_0_4_0 = ((PB_z * Ez_0_3_0) + Ez_0_3_1);
-                double Ez_0_4_1 = (((half_inv_zeta * Ez_0_3_0) + (PB_z * Ez_0_3_1)) + (2.0 * Ez_0_3_2));
-                double Ez_0_4_2 = (((half_inv_zeta * Ez_0_3_1) + (PB_z * Ez_0_3_2)) + (3.0 * Ez_0_3_3));
-                double Ez_0_4_3 = ((half_inv_zeta * Ez_0_3_2) + (PB_z * Ez_0_3_3));
-                double Ez_0_4_4 = (half_inv_zeta * Ez_0_3_3);
-                double Ez_1_0_0 = (PA_z * Ez_0_0_0);
-                double Ez_1_0_1 = (half_inv_zeta * Ez_0_0_0);
-                double Ez_1_1_0 = ((PB_z * Ez_1_0_0) + Ez_1_0_1);
-                double Ez_1_1_1 = ((half_inv_zeta * Ez_1_0_0) + (PB_z * Ez_1_0_1));
-                double Ez_1_1_2 = (half_inv_zeta * Ez_1_0_1);
-                double Ez_1_2_0 = ((PB_z * Ez_1_1_0) + Ez_1_1_1);
-                double Ez_1_2_1 = (((half_inv_zeta * Ez_1_1_0) + (PB_z * Ez_1_1_1)) + (2.0 * Ez_1_1_2));
-                double Ez_1_2_2 = ((half_inv_zeta * Ez_1_1_1) + (PB_z * Ez_1_1_2));
-                double Ez_1_2_3 = (half_inv_zeta * Ez_1_1_2);
-                double Ez_1_3_0 = ((PB_z * Ez_1_2_0) + Ez_1_2_1);
-                double Ez_1_3_1 = (((half_inv_zeta * Ez_1_2_0) + (PB_z * Ez_1_2_1)) + (2.0 * Ez_1_2_2));
-                double Ez_1_3_2 = (((half_inv_zeta * Ez_1_2_1) + (PB_z * Ez_1_2_2)) + (3.0 * Ez_1_2_3));
-                double Ez_1_3_3 = ((half_inv_zeta * Ez_1_2_2) + (PB_z * Ez_1_2_3));
-                double Ez_1_3_4 = (half_inv_zeta * Ez_1_2_3);
-                double Ez_1_4_0 = ((PB_z * Ez_1_3_0) + Ez_1_3_1);
-                double Ez_1_4_1 = (((half_inv_zeta * Ez_1_3_0) + (PB_z * Ez_1_3_1)) + (2.0 * Ez_1_3_2));
-                double Ez_1_4_2 = (((half_inv_zeta * Ez_1_3_1) + (PB_z * Ez_1_3_2)) + (3.0 * Ez_1_3_3));
-                double Ez_1_4_3 = (((half_inv_zeta * Ez_1_3_2) + (PB_z * Ez_1_3_3)) + (4.0 * Ez_1_3_4));
-                double Ez_1_4_4 = ((half_inv_zeta * Ez_1_3_3) + (PB_z * Ez_1_3_4));
-                double Ez_1_4_5 = (half_inv_zeta * Ez_1_3_4);
-                double Ez_2_0_0 = ((PA_z * Ez_1_0_0) + Ez_1_0_1);
-                double Ez_2_0_1 = ((half_inv_zeta * Ez_1_0_0) + (PA_z * Ez_1_0_1));
-                double Ez_2_0_2 = (half_inv_zeta * Ez_1_0_1);
-                double Ez_2_1_0 = ((PB_z * Ez_2_0_0) + Ez_2_0_1);
-                double Ez_2_1_1 = (((half_inv_zeta * Ez_2_0_0) + (PB_z * Ez_2_0_1)) + (2.0 * Ez_2_0_2));
-                double Ez_2_1_2 = ((half_inv_zeta * Ez_2_0_1) + (PB_z * Ez_2_0_2));
-                double Ez_2_1_3 = (half_inv_zeta * Ez_2_0_2);
-                double Ez_2_2_0 = ((PB_z * Ez_2_1_0) + Ez_2_1_1);
-                double Ez_2_2_1 = (((half_inv_zeta * Ez_2_1_0) + (PB_z * Ez_2_1_1)) + (2.0 * Ez_2_1_2));
-                double Ez_2_2_2 = (((half_inv_zeta * Ez_2_1_1) + (PB_z * Ez_2_1_2)) + (3.0 * Ez_2_1_3));
-                double Ez_2_2_3 = ((half_inv_zeta * Ez_2_1_2) + (PB_z * Ez_2_1_3));
-                double Ez_2_2_4 = (half_inv_zeta * Ez_2_1_3);
-                double Ez_2_3_0 = ((PB_z * Ez_2_2_0) + Ez_2_2_1);
-                double Ez_2_3_1 = (((half_inv_zeta * Ez_2_2_0) + (PB_z * Ez_2_2_1)) + (2.0 * Ez_2_2_2));
-                double Ez_2_3_2 = (((half_inv_zeta * Ez_2_2_1) + (PB_z * Ez_2_2_2)) + (3.0 * Ez_2_2_3));
-                double Ez_2_3_3 = (((half_inv_zeta * Ez_2_2_2) + (PB_z * Ez_2_2_3)) + (4.0 * Ez_2_2_4));
-                double Ez_2_3_4 = ((half_inv_zeta * Ez_2_2_3) + (PB_z * Ez_2_2_4));
-                double Ez_2_3_5 = (half_inv_zeta * Ez_2_2_4);
-                double Ez_2_4_0 = ((PB_z * Ez_2_3_0) + Ez_2_3_1);
-                double Ez_2_4_1 = (((half_inv_zeta * Ez_2_3_0) + (PB_z * Ez_2_3_1)) + (2.0 * Ez_2_3_2));
-                double Ez_2_4_2 = (((half_inv_zeta * Ez_2_3_1) + (PB_z * Ez_2_3_2)) + (3.0 * Ez_2_3_3));
-                double Ez_2_4_3 = (((half_inv_zeta * Ez_2_3_2) + (PB_z * Ez_2_3_3)) + (4.0 * Ez_2_3_4));
-                double Ez_2_4_4 = (((half_inv_zeta * Ez_2_3_3) + (PB_z * Ez_2_3_4)) + (5.0 * Ez_2_3_5));
-                double Ez_2_4_5 = ((half_inv_zeta * Ez_2_3_4) + (PB_z * Ez_2_3_5));
-                double Ez_2_4_6 = (half_inv_zeta * Ez_2_3_5);
-                double Ez_3_0_0 = ((PA_z * Ez_2_0_0) + Ez_2_0_1);
-                double Ez_3_0_1 = (((half_inv_zeta * Ez_2_0_0) + (PA_z * Ez_2_0_1)) + (2.0 * Ez_2_0_2));
-                double Ez_3_0_2 = ((half_inv_zeta * Ez_2_0_1) + (PA_z * Ez_2_0_2));
-                double Ez_3_0_3 = (half_inv_zeta * Ez_2_0_2);
-                double Ez_3_1_0 = ((PB_z * Ez_3_0_0) + Ez_3_0_1);
-                double Ez_3_1_1 = (((half_inv_zeta * Ez_3_0_0) + (PB_z * Ez_3_0_1)) + (2.0 * Ez_3_0_2));
-                double Ez_3_1_2 = (((half_inv_zeta * Ez_3_0_1) + (PB_z * Ez_3_0_2)) + (3.0 * Ez_3_0_3));
-                double Ez_3_1_3 = ((half_inv_zeta * Ez_3_0_2) + (PB_z * Ez_3_0_3));
-                double Ez_3_1_4 = (half_inv_zeta * Ez_3_0_3);
-                double Ez_3_2_0 = ((PB_z * Ez_3_1_0) + Ez_3_1_1);
-                double Ez_3_2_1 = (((half_inv_zeta * Ez_3_1_0) + (PB_z * Ez_3_1_1)) + (2.0 * Ez_3_1_2));
-                double Ez_3_2_2 = (((half_inv_zeta * Ez_3_1_1) + (PB_z * Ez_3_1_2)) + (3.0 * Ez_3_1_3));
-                double Ez_3_2_3 = (((half_inv_zeta * Ez_3_1_2) + (PB_z * Ez_3_1_3)) + (4.0 * Ez_3_1_4));
-                double Ez_3_2_4 = ((half_inv_zeta * Ez_3_1_3) + (PB_z * Ez_3_1_4));
-                double Ez_3_2_5 = (half_inv_zeta * Ez_3_1_4);
-                double Ez_3_3_0 = ((PB_z * Ez_3_2_0) + Ez_3_2_1);
-                double Ez_3_3_1 = (((half_inv_zeta * Ez_3_2_0) + (PB_z * Ez_3_2_1)) + (2.0 * Ez_3_2_2));
-                double Ez_3_3_2 = (((half_inv_zeta * Ez_3_2_1) + (PB_z * Ez_3_2_2)) + (3.0 * Ez_3_2_3));
-                double Ez_3_3_3 = (((half_inv_zeta * Ez_3_2_2) + (PB_z * Ez_3_2_3)) + (4.0 * Ez_3_2_4));
-                double Ez_3_3_4 = (((half_inv_zeta * Ez_3_2_3) + (PB_z * Ez_3_2_4)) + (5.0 * Ez_3_2_5));
-                double Ez_3_3_5 = ((half_inv_zeta * Ez_3_2_4) + (PB_z * Ez_3_2_5));
-                double Ez_3_3_6 = (half_inv_zeta * Ez_3_2_5);
-                double Ez_3_4_0 = ((PB_z * Ez_3_3_0) + Ez_3_3_1);
-                double Ez_3_4_1 = (((half_inv_zeta * Ez_3_3_0) + (PB_z * Ez_3_3_1)) + (2.0 * Ez_3_3_2));
-                double Ez_3_4_2 = (((half_inv_zeta * Ez_3_3_1) + (PB_z * Ez_3_3_2)) + (3.0 * Ez_3_3_3));
-                double Ez_3_4_3 = (((half_inv_zeta * Ez_3_3_2) + (PB_z * Ez_3_3_3)) + (4.0 * Ez_3_3_4));
-                double Ez_3_4_4 = (((half_inv_zeta * Ez_3_3_3) + (PB_z * Ez_3_3_4)) + (5.0 * Ez_3_3_5));
-                double Ez_3_4_5 = (((half_inv_zeta * Ez_3_3_4) + (PB_z * Ez_3_3_5)) + (6.0 * Ez_3_3_6));
-                double Ez_3_4_6 = ((half_inv_zeta * Ez_3_3_5) + (PB_z * Ez_3_3_6));
-                double Ez_3_4_7 = (half_inv_zeta * Ez_3_3_6);
-                Ex[0] = Ex_0_0_0;
-                Ex[1] = Ex_0_1_0;
-                Ex[2] = Ex_0_1_1;
-                Ex[3] = Ex_0_2_0;
-                Ex[4] = Ex_0_2_1;
-                Ex[5] = Ex_0_2_2;
-                Ex[6] = Ex_0_3_0;
-                Ex[7] = Ex_0_3_1;
-                Ex[8] = Ex_0_3_2;
-                Ex[9] = Ex_0_3_3;
-                Ex[10] = Ex_0_4_0;
-                Ex[11] = Ex_0_4_1;
-                Ex[12] = Ex_0_4_2;
-                Ex[13] = Ex_0_4_3;
-                Ex[14] = Ex_0_4_4;
-                Ex[15] = Ex_1_0_0;
-                Ex[16] = Ex_1_0_1;
-                Ex[17] = Ex_1_1_0;
-                Ex[18] = Ex_1_1_1;
-                Ex[19] = Ex_1_1_2;
-                Ex[20] = Ex_1_2_0;
-                Ex[21] = Ex_1_2_1;
-                Ex[22] = Ex_1_2_2;
-                Ex[23] = Ex_1_2_3;
-                Ex[24] = Ex_1_3_0;
-                Ex[25] = Ex_1_3_1;
-                Ex[26] = Ex_1_3_2;
-                Ex[27] = Ex_1_3_3;
-                Ex[28] = Ex_1_3_4;
-                Ex[29] = Ex_1_4_0;
-                Ex[30] = Ex_1_4_1;
-                Ex[31] = Ex_1_4_2;
-                Ex[32] = Ex_1_4_3;
-                Ex[33] = Ex_1_4_4;
-                Ex[34] = Ex_1_4_5;
-                Ex[35] = Ex_2_0_0;
-                Ex[36] = Ex_2_0_1;
-                Ex[37] = Ex_2_0_2;
-                Ex[38] = Ex_2_1_0;
-                Ex[39] = Ex_2_1_1;
-                Ex[40] = Ex_2_1_2;
-                Ex[41] = Ex_2_1_3;
-                Ex[42] = Ex_2_2_0;
-                Ex[43] = Ex_2_2_1;
-                Ex[44] = Ex_2_2_2;
-                Ex[45] = Ex_2_2_3;
-                Ex[46] = Ex_2_2_4;
-                Ex[47] = Ex_2_3_0;
-                Ex[48] = Ex_2_3_1;
-                Ex[49] = Ex_2_3_2;
-                Ex[50] = Ex_2_3_3;
-                Ex[51] = Ex_2_3_4;
-                Ex[52] = Ex_2_3_5;
-                Ex[53] = Ex_2_4_0;
-                Ex[54] = Ex_2_4_1;
-                Ex[55] = Ex_2_4_2;
-                Ex[56] = Ex_2_4_3;
-                Ex[57] = Ex_2_4_4;
-                Ex[58] = Ex_2_4_5;
-                Ex[59] = Ex_2_4_6;
-                Ex[60] = Ex_3_0_0;
-                Ex[61] = Ex_3_0_1;
-                Ex[62] = Ex_3_0_2;
-                Ex[63] = Ex_3_0_3;
-                Ex[64] = Ex_3_1_0;
-                Ex[65] = Ex_3_1_1;
-                Ex[66] = Ex_3_1_2;
-                Ex[67] = Ex_3_1_3;
-                Ex[68] = Ex_3_1_4;
-                Ex[69] = Ex_3_2_0;
-                Ex[70] = Ex_3_2_1;
-                Ex[71] = Ex_3_2_2;
-                Ex[72] = Ex_3_2_3;
-                Ex[73] = Ex_3_2_4;
-                Ex[74] = Ex_3_2_5;
-                Ex[75] = Ex_3_3_0;
-                Ex[76] = Ex_3_3_1;
-                Ex[77] = Ex_3_3_2;
-                Ex[78] = Ex_3_3_3;
-                Ex[79] = Ex_3_3_4;
-                Ex[80] = Ex_3_3_5;
-                Ex[81] = Ex_3_3_6;
-                Ex[82] = Ex_3_4_0;
-                Ex[83] = Ex_3_4_1;
-                Ex[84] = Ex_3_4_2;
-                Ex[85] = Ex_3_4_3;
-                Ex[86] = Ex_3_4_4;
-                Ex[87] = Ex_3_4_5;
-                Ex[88] = Ex_3_4_6;
-                Ex[89] = Ex_3_4_7;
-                Ey[0] = Ey_0_0_0;
-                Ey[1] = Ey_0_1_0;
-                Ey[2] = Ey_0_1_1;
-                Ey[3] = Ey_0_2_0;
-                Ey[4] = Ey_0_2_1;
-                Ey[5] = Ey_0_2_2;
-                Ey[6] = Ey_0_3_0;
-                Ey[7] = Ey_0_3_1;
-                Ey[8] = Ey_0_3_2;
-                Ey[9] = Ey_0_3_3;
-                Ey[10] = Ey_0_4_0;
-                Ey[11] = Ey_0_4_1;
-                Ey[12] = Ey_0_4_2;
-                Ey[13] = Ey_0_4_3;
-                Ey[14] = Ey_0_4_4;
-                Ey[15] = Ey_1_0_0;
-                Ey[16] = Ey_1_0_1;
-                Ey[17] = Ey_1_1_0;
-                Ey[18] = Ey_1_1_1;
-                Ey[19] = Ey_1_1_2;
-                Ey[20] = Ey_1_2_0;
-                Ey[21] = Ey_1_2_1;
-                Ey[22] = Ey_1_2_2;
-                Ey[23] = Ey_1_2_3;
-                Ey[24] = Ey_1_3_0;
-                Ey[25] = Ey_1_3_1;
-                Ey[26] = Ey_1_3_2;
-                Ey[27] = Ey_1_3_3;
-                Ey[28] = Ey_1_3_4;
-                Ey[29] = Ey_1_4_0;
-                Ey[30] = Ey_1_4_1;
-                Ey[31] = Ey_1_4_2;
-                Ey[32] = Ey_1_4_3;
-                Ey[33] = Ey_1_4_4;
-                Ey[34] = Ey_1_4_5;
-                Ey[35] = Ey_2_0_0;
-                Ey[36] = Ey_2_0_1;
-                Ey[37] = Ey_2_0_2;
-                Ey[38] = Ey_2_1_0;
-                Ey[39] = Ey_2_1_1;
-                Ey[40] = Ey_2_1_2;
-                Ey[41] = Ey_2_1_3;
-                Ey[42] = Ey_2_2_0;
-                Ey[43] = Ey_2_2_1;
-                Ey[44] = Ey_2_2_2;
-                Ey[45] = Ey_2_2_3;
-                Ey[46] = Ey_2_2_4;
-                Ey[47] = Ey_2_3_0;
-                Ey[48] = Ey_2_3_1;
-                Ey[49] = Ey_2_3_2;
-                Ey[50] = Ey_2_3_3;
-                Ey[51] = Ey_2_3_4;
-                Ey[52] = Ey_2_3_5;
-                Ey[53] = Ey_2_4_0;
-                Ey[54] = Ey_2_4_1;
-                Ey[55] = Ey_2_4_2;
-                Ey[56] = Ey_2_4_3;
-                Ey[57] = Ey_2_4_4;
-                Ey[58] = Ey_2_4_5;
-                Ey[59] = Ey_2_4_6;
-                Ey[60] = Ey_3_0_0;
-                Ey[61] = Ey_3_0_1;
-                Ey[62] = Ey_3_0_2;
-                Ey[63] = Ey_3_0_3;
-                Ey[64] = Ey_3_1_0;
-                Ey[65] = Ey_3_1_1;
-                Ey[66] = Ey_3_1_2;
-                Ey[67] = Ey_3_1_3;
-                Ey[68] = Ey_3_1_4;
-                Ey[69] = Ey_3_2_0;
-                Ey[70] = Ey_3_2_1;
-                Ey[71] = Ey_3_2_2;
-                Ey[72] = Ey_3_2_3;
-                Ey[73] = Ey_3_2_4;
-                Ey[74] = Ey_3_2_5;
-                Ey[75] = Ey_3_3_0;
-                Ey[76] = Ey_3_3_1;
-                Ey[77] = Ey_3_3_2;
-                Ey[78] = Ey_3_3_3;
-                Ey[79] = Ey_3_3_4;
-                Ey[80] = Ey_3_3_5;
-                Ey[81] = Ey_3_3_6;
-                Ey[82] = Ey_3_4_0;
-                Ey[83] = Ey_3_4_1;
-                Ey[84] = Ey_3_4_2;
-                Ey[85] = Ey_3_4_3;
-                Ey[86] = Ey_3_4_4;
-                Ey[87] = Ey_3_4_5;
-                Ey[88] = Ey_3_4_6;
-                Ey[89] = Ey_3_4_7;
-                Ez[0] = Ez_0_0_0;
-                Ez[1] = Ez_0_1_0;
-                Ez[2] = Ez_0_1_1;
-                Ez[3] = Ez_0_2_0;
-                Ez[4] = Ez_0_2_1;
-                Ez[5] = Ez_0_2_2;
-                Ez[6] = Ez_0_3_0;
-                Ez[7] = Ez_0_3_1;
-                Ez[8] = Ez_0_3_2;
-                Ez[9] = Ez_0_3_3;
-                Ez[10] = Ez_0_4_0;
-                Ez[11] = Ez_0_4_1;
-                Ez[12] = Ez_0_4_2;
-                Ez[13] = Ez_0_4_3;
-                Ez[14] = Ez_0_4_4;
-                Ez[15] = Ez_1_0_0;
-                Ez[16] = Ez_1_0_1;
-                Ez[17] = Ez_1_1_0;
-                Ez[18] = Ez_1_1_1;
-                Ez[19] = Ez_1_1_2;
-                Ez[20] = Ez_1_2_0;
-                Ez[21] = Ez_1_2_1;
-                Ez[22] = Ez_1_2_2;
-                Ez[23] = Ez_1_2_3;
-                Ez[24] = Ez_1_3_0;
-                Ez[25] = Ez_1_3_1;
-                Ez[26] = Ez_1_3_2;
-                Ez[27] = Ez_1_3_3;
-                Ez[28] = Ez_1_3_4;
-                Ez[29] = Ez_1_4_0;
-                Ez[30] = Ez_1_4_1;
-                Ez[31] = Ez_1_4_2;
-                Ez[32] = Ez_1_4_3;
-                Ez[33] = Ez_1_4_4;
-                Ez[34] = Ez_1_4_5;
-                Ez[35] = Ez_2_0_0;
-                Ez[36] = Ez_2_0_1;
-                Ez[37] = Ez_2_0_2;
-                Ez[38] = Ez_2_1_0;
-                Ez[39] = Ez_2_1_1;
-                Ez[40] = Ez_2_1_2;
-                Ez[41] = Ez_2_1_3;
-                Ez[42] = Ez_2_2_0;
-                Ez[43] = Ez_2_2_1;
-                Ez[44] = Ez_2_2_2;
-                Ez[45] = Ez_2_2_3;
-                Ez[46] = Ez_2_2_4;
-                Ez[47] = Ez_2_3_0;
-                Ez[48] = Ez_2_3_1;
-                Ez[49] = Ez_2_3_2;
-                Ez[50] = Ez_2_3_3;
-                Ez[51] = Ez_2_3_4;
-                Ez[52] = Ez_2_3_5;
-                Ez[53] = Ez_2_4_0;
-                Ez[54] = Ez_2_4_1;
-                Ez[55] = Ez_2_4_2;
-                Ez[56] = Ez_2_4_3;
-                Ez[57] = Ez_2_4_4;
-                Ez[58] = Ez_2_4_5;
-                Ez[59] = Ez_2_4_6;
-                Ez[60] = Ez_3_0_0;
-                Ez[61] = Ez_3_0_1;
-                Ez[62] = Ez_3_0_2;
-                Ez[63] = Ez_3_0_3;
-                Ez[64] = Ez_3_1_0;
-                Ez[65] = Ez_3_1_1;
-                Ez[66] = Ez_3_1_2;
-                Ez[67] = Ez_3_1_3;
-                Ez[68] = Ez_3_1_4;
-                Ez[69] = Ez_3_2_0;
-                Ez[70] = Ez_3_2_1;
-                Ez[71] = Ez_3_2_2;
-                Ez[72] = Ez_3_2_3;
-                Ez[73] = Ez_3_2_4;
-                Ez[74] = Ez_3_2_5;
-                Ez[75] = Ez_3_3_0;
-                Ez[76] = Ez_3_3_1;
-                Ez[77] = Ez_3_3_2;
-                Ez[78] = Ez_3_3_3;
-                Ez[79] = Ez_3_3_4;
-                Ez[80] = Ez_3_3_5;
-                Ez[81] = Ez_3_3_6;
-                Ez[82] = Ez_3_4_0;
-                Ez[83] = Ez_3_4_1;
-                Ez[84] = Ez_3_4_2;
-                Ez[85] = Ez_3_4_3;
-                Ez[86] = Ez_3_4_4;
-                Ez[87] = Ez_3_4_5;
-                Ez[88] = Ez_3_4_6;
-                Ez[89] = Ez_3_4_7;
-            }
-            double aq = alpha[ik];
-            double PQ_x = (P0 - a_x[ik]);
-            double PQ_y = (P1 - a_y[ik]);
-            double PQ_z = (P2 - a_z[ik]);
-            double theta = sqrt(((ze * aq) / (ze + aq)));
-            // [t+tau]^(0) by the plan's DAG for the quartet (3,2|4,0) at L + 2 = 9, the
-            // targets no U reads dropped, each live one stored into R as it forms
-            // [0]^(m) = (2/sqrt(pi)) theta (-2 theta^2)^m F_m(theta^2 |PQ|^2), j_engine.md
-            // 'Two defects in the source'
-            double t2 = (theta * theta);
-            double T = (t2 * (((PQ_x * PQ_x) + (PQ_y * PQ_y)) + (PQ_z * PQ_z)));
-            double s = ((-2.0) * t2);
-            double W0 = (1.1283791670955126 * theta);
-            double W1 = (W0 * s);
-            double W2 = (W1 * s);
-            double W3 = (W2 * s);
-            double W4 = (W3 * s);
-            double W5 = (W4 * s);
-            double W6 = (W5 * s);
-            double W7 = (W6 * s);
-            double W8 = (W7 * s);
-            double W9 = (W8 * s);
-            double boys[10];
-            eval_boys<9>(T, boys);
-            // [JEngine, v2, eqs. 10-12], reduction form
-            double R0_0_0_9 = (W9 * boys[9]);
-            double R0_0_0_8 = (W8 * boys[8]);
-            double R0_0_1_8 = (PQ_z * R0_0_0_9);
-            double R0_1_0_8 = (PQ_y * R0_0_0_9);
-            double R1_0_0_8 = (PQ_x * R0_0_0_9);
-            double R0_0_0_7 = (W7 * boys[7]);
-            double R0_0_1_7 = (PQ_z * R0_0_0_8);
-            double R0_1_0_7 = (PQ_y * R0_0_0_8);
-            double R1_0_0_7 = (PQ_x * R0_0_0_8);
-            double R0_0_2_7 = ((PQ_z * R0_0_1_8) + R0_0_0_8);
-            double R0_2_0_7 = ((PQ_y * R0_1_0_8) + R0_0_0_8);
-            double R2_0_0_7 = ((PQ_x * R1_0_0_8) + R0_0_0_8);
-            double R0_0_0_6 = (W6 * boys[6]);
-            double R0_0_1_6 = (PQ_z * R0_0_0_7);
-            double R0_1_0_6 = (PQ_y * R0_0_0_7);
-            double R1_0_0_6 = (PQ_x * R0_0_0_7);
-            double R0_0_2_6 = ((PQ_z * R0_0_1_7) + R0_0_0_7);
-            double R0_2_0_6 = ((PQ_y * R0_1_0_7) + R0_0_0_7);
-            double R2_0_0_6 = ((PQ_x * R1_0_0_7) + R0_0_0_7);
-            double R0_0_3_6 = ((PQ_z * R0_0_2_7) + (2.0 * R0_0_1_7));
-            double R0_3_0_6 = ((PQ_y * R0_2_0_7) + (2.0 * R0_1_0_7));
-            double R3_0_0_6 = ((PQ_x * R2_0_0_7) + (2.0 * R1_0_0_7));
-            double R0_0_0_5 = (W5 * boys[5]);
-            double R0_0_1_5 = (PQ_z * R0_0_0_6);
-            double R0_1_0_5 = (PQ_y * R0_0_0_6);
-            double R1_0_0_5 = (PQ_x * R0_0_0_6);
-            double R0_0_2_5 = ((PQ_z * R0_0_1_6) + R0_0_0_6);
-            double R0_2_0_5 = ((PQ_y * R0_1_0_6) + R0_0_0_6);
-            double R2_0_0_5 = ((PQ_x * R1_0_0_6) + R0_0_0_6);
-            double R0_0_3_5 = ((PQ_z * R0_0_2_6) + (2.0 * R0_0_1_6));
-            double R0_3_0_5 = ((PQ_y * R0_2_0_6) + (2.0 * R0_1_0_6));
-            double R3_0_0_5 = ((PQ_x * R2_0_0_6) + (2.0 * R1_0_0_6));
-            double R0_0_4_5 = ((PQ_z * R0_0_3_6) + (3.0 * R0_0_2_6));
-            double R0_4_0_5 = ((PQ_y * R0_3_0_6) + (3.0 * R0_2_0_6));
-            double R3_1_0_5 = (PQ_y * R3_0_0_6);
-            double R4_0_0_5 = ((PQ_x * R3_0_0_6) + (3.0 * R2_0_0_6));
-            double R0_0_0_4 = (W4 * boys[4]);
-            double R0_0_1_4 = (PQ_z * R0_0_0_5);
-            double R0_1_0_4 = (PQ_y * R0_0_0_5);
-            double R1_0_0_4 = (PQ_x * R0_0_0_5);
-            double R0_0_2_4 = ((PQ_z * R0_0_1_5) + R0_0_0_5);
-            double R0_2_0_4 = ((PQ_y * R0_1_0_5) + R0_0_0_5);
-            double R2_0_0_4 = ((PQ_x * R1_0_0_5) + R0_0_0_5);
-            double R0_0_3_4 = ((PQ_z * R0_0_2_5) + (2.0 * R0_0_1_5));
-            double R0_3_0_4 = ((PQ_y * R0_2_0_5) + (2.0 * R0_1_0_5));
-            double R3_0_0_4 = ((PQ_x * R2_0_0_5) + (2.0 * R1_0_0_5));
-            double R0_0_4_4 = ((PQ_z * R0_0_3_5) + (3.0 * R0_0_2_5));
-            double R0_3_1_4 = (PQ_z * R0_3_0_5);
-            double R0_4_0_4 = ((PQ_y * R0_3_0_5) + (3.0 * R0_2_0_5));
-            double R1_0_3_4 = (PQ_x * R0_0_3_5);
-            double R3_1_0_4 = (PQ_y * R3_0_0_5);
-            double R4_0_0_4 = ((PQ_x * R3_0_0_5) + (3.0 * R2_0_0_5));
-            double R0_0_5_4 = ((PQ_z * R0_0_4_5) + (4.0 * R0_0_3_5));
-            double R0_1_4_4 = (PQ_y * R0_0_4_5);
-            double R0_4_1_4 = (PQ_z * R0_4_0_5);
-            double R0_5_0_4 = ((PQ_y * R0_4_0_5) + (4.0 * R0_3_0_5));
-            double R1_0_4_4 = (PQ_x * R0_0_4_5);
-            double R3_2_0_4 = ((PQ_y * R3_1_0_5) + R3_0_0_5);
-            double R4_0_1_4 = (PQ_z * R4_0_0_5);
-            double R4_1_0_4 = (PQ_y * R4_0_0_5);
-            double R5_0_0_4 = ((PQ_x * R4_0_0_5) + (4.0 * R3_0_0_5));
-            double R0_0_0_3 = (W3 * boys[3]);
-            double R0_0_1_3 = (PQ_z * R0_0_0_4);
-            double R0_1_0_3 = (PQ_y * R0_0_0_4);
-            double R1_0_0_3 = (PQ_x * R0_0_0_4);
-            double R0_0_2_3 = ((PQ_z * R0_0_1_4) + R0_0_0_4);
-            double R0_2_0_3 = ((PQ_y * R0_1_0_4) + R0_0_0_4);
-            double R2_0_0_3 = ((PQ_x * R1_0_0_4) + R0_0_0_4);
-            double R0_0_3_3 = ((PQ_z * R0_0_2_4) + (2.0 * R0_0_1_4));
-            double R0_3_0_3 = ((PQ_y * R0_2_0_4) + (2.0 * R0_1_0_4));
-            double R2_1_0_3 = (PQ_y * R2_0_0_4);
-            double R3_0_0_3 = ((PQ_x * R2_0_0_4) + (2.0 * R1_0_0_4));
-            double R0_0_4_3 = ((PQ_z * R0_0_3_4) + (3.0 * R0_0_2_4));
-            double R0_3_1_3 = (PQ_z * R0_3_0_4);
-            double R0_4_0_3 = ((PQ_y * R0_3_0_4) + (3.0 * R0_2_0_4));
-            double R1_0_3_3 = (PQ_x * R0_0_3_4);
-            double R3_1_0_3 = (PQ_y * R3_0_0_4);
-            double R4_0_0_3 = ((PQ_x * R3_0_0_4) + (3.0 * R2_0_0_4));
-            double R0_0_5_3 = ((PQ_z * R0_0_4_4) + (4.0 * R0_0_3_4));
-            double R0_1_4_3 = (PQ_y * R0_0_4_4);
-            double R0_3_2_3 = ((PQ_z * R0_3_1_4) + R0_3_0_4);
-            double R0_4_1_3 = (PQ_z * R0_4_0_4);
-            double R0_5_0_3 = ((PQ_y * R0_4_0_4) + (4.0 * R0_3_0_4));
-            double R1_0_4_3 = (PQ_x * R0_0_4_4);
-            double R2_0_3_3 = ((PQ_x * R1_0_3_4) + R0_0_3_4);
-            double R3_2_0_3 = ((PQ_y * R3_1_0_4) + R3_0_0_4);
-            double R4_0_1_3 = (PQ_z * R4_0_0_4);
-            double R4_1_0_3 = (PQ_y * R4_0_0_4);
-            double R5_0_0_3 = ((PQ_x * R4_0_0_4) + (4.0 * R3_0_0_4));
-            double R0_0_6_3 = ((PQ_z * R0_0_5_4) + (5.0 * R0_0_4_4));
-            double R0_2_4_3 = ((PQ_y * R0_1_4_4) + R0_0_4_4);
-            double R0_4_2_3 = ((PQ_z * R0_4_1_4) + R0_4_0_4);
-            double R0_6_0_3 = ((PQ_y * R0_5_0_4) + (5.0 * R0_4_0_4));
-            double R2_0_4_3 = ((PQ_x * R1_0_4_4) + R0_0_4_4);
-            double R3_3_0_3 = ((PQ_y * R3_2_0_4) + (2.0 * R3_1_0_4));
-            double R4_0_2_3 = ((PQ_z * R4_0_1_4) + R4_0_0_4);
-            double R4_2_0_3 = ((PQ_y * R4_1_0_4) + R4_0_0_4);
-            double R6_0_0_3 = ((PQ_x * R5_0_0_4) + (5.0 * R4_0_0_4));
-            double R0_0_0_2 = (W2 * boys[2]);
-            double R0_0_1_2 = (PQ_z * R0_0_0_3);
-            double R0_1_0_2 = (PQ_y * R0_0_0_3);
-            double R1_0_0_2 = (PQ_x * R0_0_0_3);
-            double R0_0_2_2 = ((PQ_z * R0_0_1_3) + R0_0_0_3);
-            double R0_2_0_2 = ((PQ_y * R0_1_0_3) + R0_0_0_3);
-            double R2_0_0_2 = ((PQ_x * R1_0_0_3) + R0_0_0_3);
-            double R0_0_3_2 = ((PQ_z * R0_0_2_3) + (2.0 * R0_0_1_3));
-            double R0_2_1_2 = (PQ_z * R0_2_0_3);
-            double R0_3_0_2 = ((PQ_y * R0_2_0_3) + (2.0 * R0_1_0_3));
-            double R1_0_2_2 = (PQ_x * R0_0_2_3);
-            double R2_1_0_2 = (PQ_y * R2_0_0_3);
-            double R3_0_0_2 = ((PQ_x * R2_0_0_3) + (2.0 * R1_0_0_3));
-            double R0_0_4_2 = ((PQ_z * R0_0_3_3) + (3.0 * R0_0_2_3));
-            double R0_1_3_2 = (PQ_y * R0_0_3_3);
-            double R0_3_1_2 = (PQ_z * R0_3_0_3);
-            double R0_4_0_2 = ((PQ_y * R0_3_0_3) + (3.0 * R0_2_0_3));
-            double R1_0_3_2 = (PQ_x * R0_0_3_3);
-            double R2_2_0_2 = ((PQ_y * R2_1_0_3) + R2_0_0_3);
-            double R3_0_1_2 = (PQ_z * R3_0_0_3);
-            double R3_1_0_2 = (PQ_y * R3_0_0_3);
-            double R4_0_0_2 = ((PQ_x * R3_0_0_3) + (3.0 * R2_0_0_3));
-            double R0_0_5_2 = ((PQ_z * R0_0_4_3) + (4.0 * R0_0_3_3));
-            double R0_1_4_2 = (PQ_y * R0_0_4_3);
-            double R0_3_2_2 = ((PQ_z * R0_3_1_3) + R0_3_0_3);
-            double R0_4_1_2 = (PQ_z * R0_4_0_3);
-            double R0_5_0_2 = ((PQ_y * R0_4_0_3) + (4.0 * R0_3_0_3));
-            double R1_0_4_2 = (PQ_x * R0_0_4_3);
-            double R1_4_0_2 = (PQ_x * R0_4_0_3);
-            double R2_0_3_2 = ((PQ_x * R1_0_3_3) + R0_0_3_3);
-            double R3_2_0_2 = ((PQ_y * R3_1_0_3) + R3_0_0_3);
-            double R4_0_1_2 = (PQ_z * R4_0_0_3);
-            double R4_1_0_2 = (PQ_y * R4_0_0_3);
-            double R5_0_0_2 = ((PQ_x * R4_0_0_3) + (4.0 * R3_0_0_3));
-            double R0_0_6_2 = ((PQ_z * R0_0_5_3) + (5.0 * R0_0_4_3));
-            double R0_1_5_2 = (PQ_y * R0_0_5_3);
-            double R0_3_3_2 = ((PQ_z * R0_3_2_3) + (2.0 * R0_3_1_3));
-            double R0_4_2_2 = ((PQ_z * R0_4_1_3) + R0_4_0_3);
-            double R0_6_0_2 = ((PQ_y * R0_5_0_3) + (5.0 * R0_4_0_3));
-            double R1_5_0_2 = (PQ_x * R0_5_0_3);
-            double R2_0_4_2 = ((PQ_x * R1_0_4_3) + R0_0_4_3);
-            double R3_0_3_2 = ((PQ_x * R2_0_3_3) + (2.0 * R1_0_3_3));
-            double R3_3_0_2 = ((PQ_y * R3_2_0_3) + (2.0 * R3_1_0_3));
-            double R4_2_0_2 = ((PQ_y * R4_1_0_3) + R4_0_0_3);
-            double R5_0_1_2 = (PQ_z * R5_0_0_3);
-            double R6_0_0_2 = ((PQ_x * R5_0_0_3) + (5.0 * R4_0_0_3));
-            double R0_0_7_2 = ((PQ_z * R0_0_6_3) + (6.0 * R0_0_5_3));
-            double R0_1_6_2 = (PQ_y * R0_0_6_3);
-            double R0_3_4_2 = ((PQ_y * R0_2_4_3) + (2.0 * R0_1_4_3));
-            double R0_4_3_2 = ((PQ_z * R0_4_2_3) + (2.0 * R0_4_1_3));
-            double R0_5_2_2 = ((PQ_y * R0_4_2_3) + (4.0 * R0_3_2_3));
-            double R0_7_0_2 = ((PQ_y * R0_6_0_3) + (6.0 * R0_5_0_3));
-            double R1_6_0_2 = (PQ_x * R0_6_0_3);
-            double R2_0_5_2 = ((PQ_z * R2_0_4_3) + (4.0 * R2_0_3_3));
-            double R3_0_4_2 = ((PQ_x * R2_0_4_3) + (2.0 * R1_0_4_3));
-            double R3_3_1_2 = (PQ_z * R3_3_0_3);
-            double R3_4_0_2 = ((PQ_y * R3_3_0_3) + (3.0 * R3_2_0_3));
-            double R4_0_3_2 = ((PQ_z * R4_0_2_3) + (2.0 * R4_0_1_3));
-            double R4_3_0_2 = ((PQ_y * R4_2_0_3) + (2.0 * R4_1_0_3));
-            double R5_2_0_2 = ((PQ_x * R4_2_0_3) + (4.0 * R3_2_0_3));
-            double R6_0_1_2 = (PQ_z * R6_0_0_3);
-            double R7_0_0_2 = ((PQ_x * R6_0_0_3) + (6.0 * R5_0_0_3));
-            double R0_0_0_1 = (W1 * boys[1]);
-            double R0_0_1_1 = (PQ_z * R0_0_0_2);
-            double R0_1_0_1 = (PQ_y * R0_0_0_2);
-            double R1_0_0_1 = (PQ_x * R0_0_0_2);
-            double R0_0_2_1 = ((PQ_z * R0_0_1_2) + R0_0_0_2);
-            double R0_2_0_1 = ((PQ_y * R0_1_0_2) + R0_0_0_2);
-            double R1_1_0_1 = (PQ_y * R1_0_0_2);
-            double R2_0_0_1 = ((PQ_x * R1_0_0_2) + R0_0_0_2);
-            double R0_0_3_1 = ((PQ_z * R0_0_2_2) + (2.0 * R0_0_1_2));
-            double R0_2_1_1 = (PQ_z * R0_2_0_2);
-            double R0_3_0_1 = ((PQ_y * R0_2_0_2) + (2.0 * R0_1_0_2));
-            double R1_0_2_1 = (PQ_x * R0_0_2_2);
-            double R2_1_0_1 = (PQ_y * R2_0_0_2);
-            double R3_0_0_1 = ((PQ_x * R2_0_0_2) + (2.0 * R1_0_0_2));
-            double R0_0_4_1 = ((PQ_z * R0_0_3_2) + (3.0 * R0_0_2_2));
-            double R0_2_2_1 = ((PQ_z * R0_2_1_2) + R0_2_0_2);
-            double R0_3_1_1 = (PQ_z * R0_3_0_2);
-            double R0_4_0_1 = ((PQ_y * R0_3_0_2) + (3.0 * R0_2_0_2));
-            double R1_0_3_1 = (PQ_x * R0_0_3_2);
-            double R2_0_2_1 = ((PQ_x * R1_0_2_2) + R0_0_2_2);
-            double R2_2_0_1 = ((PQ_y * R2_1_0_2) + R2_0_0_2);
-            double R3_1_0_1 = (PQ_y * R3_0_0_2);
-            double R4_0_0_1 = ((PQ_x * R3_0_0_2) + (3.0 * R2_0_0_2));
-            double R0_0_5_1 = ((PQ_z * R0_0_4_2) + (4.0 * R0_0_3_2));
-            double R0_1_4_1 = (PQ_y * R0_0_4_2);
-            double R0_2_3_1 = ((PQ_y * R0_1_3_2) + R0_0_3_2);
-            double R0_3_2_1 = ((PQ_z * R0_3_1_2) + R0_3_0_2);
-            double R0_4_1_1 = (PQ_z * R0_4_0_2);
-            double R0_5_0_1 = ((PQ_y * R0_4_0_2) + (4.0 * R0_3_0_2));
-            double R2_0_3_1 = ((PQ_x * R1_0_3_2) + R0_0_3_2);
-            double R2_2_1_1 = (PQ_z * R2_2_0_2);
-            double R2_3_0_1 = ((PQ_y * R2_2_0_2) + (2.0 * R2_1_0_2));
-            double R3_0_2_1 = ((PQ_z * R3_0_1_2) + R3_0_0_2);
-            double R3_2_0_1 = ((PQ_y * R3_1_0_2) + R3_0_0_2);
-            double R4_0_1_1 = (PQ_z * R4_0_0_2);
-            double R5_0_0_1 = ((PQ_x * R4_0_0_2) + (4.0 * R3_0_0_2));
-            double R0_0_6_1 = ((PQ_z * R0_0_5_2) + (5.0 * R0_0_4_2));
-            double R0_1_5_1 = (PQ_y * R0_0_5_2);
-            double R0_2_4_1 = ((PQ_y * R0_1_4_2) + R0_0_4_2);
-            double R0_3_3_1 = ((PQ_z * R0_3_2_2) + (2.0 * R0_3_1_2));
-            double R0_4_2_1 = ((PQ_z * R0_4_1_2) + R0_4_0_2);
-            double R0_5_1_1 = (PQ_z * R0_5_0_2);
-            double R0_6_0_1 = ((PQ_y * R0_5_0_2) + (5.0 * R0_4_0_2));
-            double R1_3_2_1 = (PQ_x * R0_3_2_2);
-            double R2_0_4_1 = ((PQ_x * R1_0_4_2) + R0_0_4_2);
-            double R2_1_3_1 = (PQ_y * R2_0_3_2);
-            double R2_4_0_1 = ((PQ_x * R1_4_0_2) + R0_4_0_2);
-            double R3_0_3_1 = ((PQ_x * R2_0_3_2) + (2.0 * R1_0_3_2));
-            double R3_2_1_1 = (PQ_z * R3_2_0_2);
-            double R3_3_0_1 = ((PQ_y * R3_2_0_2) + (2.0 * R3_1_0_2));
-            double R4_0_2_1 = ((PQ_z * R4_0_1_2) + R4_0_0_2);
-            double R4_2_0_1 = ((PQ_y * R4_1_0_2) + R4_0_0_2);
-            double R5_0_1_1 = (PQ_z * R5_0_0_2);
-            double R6_0_0_1 = ((PQ_x * R5_0_0_2) + (5.0 * R4_0_0_2));
-            double R0_0_7_1 = ((PQ_z * R0_0_6_2) + (6.0 * R0_0_5_2));
-            double R0_1_6_1 = (PQ_y * R0_0_6_2);
-            double R0_2_5_1 = ((PQ_y * R0_1_5_2) + R0_0_5_2);
-            double R0_3_4_1 = ((PQ_z * R0_3_3_2) + (3.0 * R0_3_2_2));
-            double R0_4_3_1 = ((PQ_z * R0_4_2_2) + (2.0 * R0_4_1_2));
-            double R0_5_2_1 = ((PQ_y * R0_4_2_2) + (4.0 * R0_3_2_2));
-            double R0_6_1_1 = (PQ_z * R0_6_0_2);
-            double R0_7_0_1 = ((PQ_y * R0_6_0_2) + (6.0 * R0_5_0_2));
-            double R1_3_3_1 = (PQ_x * R0_3_3_2);
-            double R1_4_2_1 = (PQ_x * R0_4_2_2);
-            double R2_0_5_1 = ((PQ_z * R2_0_4_2) + (4.0 * R2_0_3_2));
-            double R2_1_4_1 = (PQ_y * R2_0_4_2);
-            double R2_5_0_1 = ((PQ_x * R1_5_0_2) + R0_5_0_2);
-            double R3_0_4_1 = ((PQ_x * R2_0_4_2) + (2.0 * R1_0_4_2));
-            double R3_1_3_1 = (PQ_y * R3_0_3_2);
-            double R3_3_1_1 = (PQ_z * R3_3_0_2);
-            double R3_4_0_1 = ((PQ_y * R3_3_0_2) + (3.0 * R3_2_0_2));
-            double R4_0_3_1 = ((PQ_x * R3_0_3_2) + (3.0 * R2_0_3_2));
-            double R4_2_1_1 = (PQ_z * R4_2_0_2);
-            double R4_3_0_1 = ((PQ_y * R4_2_0_2) + (2.0 * R4_1_0_2));
-            double R5_0_2_1 = ((PQ_z * R5_0_1_2) + R5_0_0_2);
-            double R5_2_0_1 = ((PQ_x * R4_2_0_2) + (4.0 * R3_2_0_2));
-            double R6_0_1_1 = (PQ_z * R6_0_0_2);
-            double R7_0_0_1 = ((PQ_x * R6_0_0_2) + (6.0 * R5_0_0_2));
-            double R0_0_8_1 = ((PQ_z * R0_0_7_2) + (7.0 * R0_0_6_2));
-            double R0_2_6_1 = ((PQ_y * R0_1_6_2) + R0_0_6_2);
-            double R0_3_5_1 = ((PQ_z * R0_3_4_2) + (4.0 * R0_3_3_2));
-            double R0_5_3_1 = ((PQ_y * R0_4_3_2) + (4.0 * R0_3_3_2));
-            double R0_7_1_1 = (PQ_z * R0_7_0_2);
-            double R0_8_0_1 = ((PQ_y * R0_7_0_2) + (7.0 * R0_6_0_2));
-            double R1_0_7_1 = (PQ_x * R0_0_7_2);
-            double R1_3_4_1 = (PQ_x * R0_3_4_2);
-            double R1_4_3_1 = (PQ_x * R0_4_3_2);
-            double R1_5_2_1 = (PQ_x * R0_5_2_2);
-            double R2_1_5_1 = (PQ_y * R2_0_5_2);
-            double R2_6_0_1 = ((PQ_x * R1_6_0_2) + R0_6_0_2);
-            double R3_0_5_1 = ((PQ_z * R3_0_4_2) + (4.0 * R3_0_3_2));
-            double R3_1_4_1 = (PQ_y * R3_0_4_2);
-            double R3_3_2_1 = ((PQ_z * R3_3_1_2) + R3_3_0_2);
-            double R3_4_1_1 = (PQ_z * R3_4_0_2);
-            double R3_5_0_1 = ((PQ_y * R3_4_0_2) + (4.0 * R3_3_0_2));
-            double R4_0_4_1 = ((PQ_x * R3_0_4_2) + (3.0 * R2_0_4_2));
-            double R4_1_3_1 = (PQ_y * R4_0_3_2);
-            double R4_3_1_1 = (PQ_z * R4_3_0_2);
-            double R5_2_1_1 = (PQ_z * R5_2_0_2);
-            double R5_3_0_1 = ((PQ_x * R4_3_0_2) + (4.0 * R3_3_0_2));
-            double R6_0_2_1 = ((PQ_z * R6_0_1_2) + R6_0_0_2);
-            double R6_2_0_1 = ((PQ_x * R5_2_0_2) + (5.0 * R4_2_0_2));
-            double R7_0_1_1 = (PQ_z * R7_0_0_2);
-            double R8_0_0_1 = ((PQ_x * R7_0_0_2) + (7.0 * R6_0_0_2));
-            double R0_0_0_0 = (W0 * boys[0]);
-            R[0] = R0_0_0_0;
-            double R0_0_1_0 = (PQ_z * R0_0_0_1);
-            R[3] = R0_0_1_0;
-            double R0_1_0_0 = (PQ_y * R0_0_0_1);
-            R[2] = R0_1_0_0;
-            double R1_0_0_0 = (PQ_x * R0_0_0_1);
-            R[1] = R1_0_0_0;
-            double R0_0_2_0 = ((PQ_z * R0_0_1_1) + R0_0_0_1);
-            R[9] = R0_0_2_0;
-            double R0_1_1_0 = (PQ_z * R0_1_0_1);
-            R[8] = R0_1_1_0;
-            double R0_2_0_0 = ((PQ_y * R0_1_0_1) + R0_0_0_1);
-            R[7] = R0_2_0_0;
-            double R1_0_1_0 = (PQ_x * R0_0_1_1);
-            R[6] = R1_0_1_0;
-            double R1_1_0_0 = (PQ_y * R1_0_0_1);
-            R[5] = R1_1_0_0;
-            double R2_0_0_0 = ((PQ_x * R1_0_0_1) + R0_0_0_1);
-            R[4] = R2_0_0_0;
-            double R0_0_3_0 = ((PQ_z * R0_0_2_1) + (2.0 * R0_0_1_1));
-            R[19] = R0_0_3_0;
-            double R0_1_2_0 = (PQ_y * R0_0_2_1);
-            R[18] = R0_1_2_0;
-            double R0_2_1_0 = (PQ_z * R0_2_0_1);
-            R[17] = R0_2_1_0;
-            double R0_3_0_0 = ((PQ_y * R0_2_0_1) + (2.0 * R0_1_0_1));
-            R[16] = R0_3_0_0;
-            double R1_0_2_0 = (PQ_x * R0_0_2_1);
-            R[15] = R1_0_2_0;
-            double R1_1_1_0 = (PQ_z * R1_1_0_1);
-            R[14] = R1_1_1_0;
-            double R1_2_0_0 = (PQ_x * R0_2_0_1);
-            R[13] = R1_2_0_0;
-            double R2_0_1_0 = (PQ_z * R2_0_0_1);
-            R[12] = R2_0_1_0;
-            double R2_1_0_0 = (PQ_y * R2_0_0_1);
-            R[11] = R2_1_0_0;
-            double R3_0_0_0 = ((PQ_x * R2_0_0_1) + (2.0 * R1_0_0_1));
-            R[10] = R3_0_0_0;
-            double R0_0_4_0 = ((PQ_z * R0_0_3_1) + (3.0 * R0_0_2_1));
-            R[34] = R0_0_4_0;
-            double R0_1_3_0 = (PQ_y * R0_0_3_1);
-            R[33] = R0_1_3_0;
-            double R0_2_2_0 = ((PQ_z * R0_2_1_1) + R0_2_0_1);
-            R[32] = R0_2_2_0;
-            double R0_3_1_0 = (PQ_z * R0_3_0_1);
-            R[31] = R0_3_1_0;
-            double R0_4_0_0 = ((PQ_y * R0_3_0_1) + (3.0 * R0_2_0_1));
-            R[30] = R0_4_0_0;
-            double R1_0_3_0 = (PQ_x * R0_0_3_1);
-            R[29] = R1_0_3_0;
-            double R1_1_2_0 = (PQ_y * R1_0_2_1);
-            R[28] = R1_1_2_0;
-            double R1_2_1_0 = (PQ_x * R0_2_1_1);
-            R[27] = R1_2_1_0;
-            double R1_3_0_0 = (PQ_x * R0_3_0_1);
-            R[26] = R1_3_0_0;
-            double R2_0_2_0 = ((PQ_x * R1_0_2_1) + R0_0_2_1);
-            R[25] = R2_0_2_0;
-            double R2_1_1_0 = (PQ_z * R2_1_0_1);
-            R[24] = R2_1_1_0;
-            double R2_2_0_0 = ((PQ_y * R2_1_0_1) + R2_0_0_1);
-            R[23] = R2_2_0_0;
-            double R3_0_1_0 = (PQ_z * R3_0_0_1);
-            R[22] = R3_0_1_0;
-            double R3_1_0_0 = (PQ_y * R3_0_0_1);
-            R[21] = R3_1_0_0;
-            double R4_0_0_0 = ((PQ_x * R3_0_0_1) + (3.0 * R2_0_0_1));
-            R[20] = R4_0_0_0;
-            double R0_0_5_0 = ((PQ_z * R0_0_4_1) + (4.0 * R0_0_3_1));
-            R[55] = R0_0_5_0;
-            double R0_1_4_0 = (PQ_y * R0_0_4_1);
-            R[54] = R0_1_4_0;
-            double R0_2_3_0 = ((PQ_z * R0_2_2_1) + (2.0 * R0_2_1_1));
-            R[53] = R0_2_3_0;
-            double R0_3_2_0 = ((PQ_z * R0_3_1_1) + R0_3_0_1);
-            R[52] = R0_3_2_0;
-            double R0_4_1_0 = (PQ_z * R0_4_0_1);
-            R[51] = R0_4_1_0;
-            double R0_5_0_0 = ((PQ_y * R0_4_0_1) + (4.0 * R0_3_0_1));
-            R[50] = R0_5_0_0;
-            double R1_0_4_0 = (PQ_x * R0_0_4_1);
-            R[49] = R1_0_4_0;
-            double R1_1_3_0 = (PQ_y * R1_0_3_1);
-            R[48] = R1_1_3_0;
-            double R1_2_2_0 = (PQ_x * R0_2_2_1);
-            R[47] = R1_2_2_0;
-            double R1_3_1_0 = (PQ_x * R0_3_1_1);
-            R[46] = R1_3_1_0;
-            double R1_4_0_0 = (PQ_x * R0_4_0_1);
-            R[45] = R1_4_0_0;
-            double R2_0_3_0 = ((PQ_x * R1_0_3_1) + R0_0_3_1);
-            R[44] = R2_0_3_0;
-            double R2_1_2_0 = (PQ_y * R2_0_2_1);
-            R[43] = R2_1_2_0;
-            double R2_2_1_0 = (PQ_z * R2_2_0_1);
-            R[42] = R2_2_1_0;
-            double R2_3_0_0 = ((PQ_y * R2_2_0_1) + (2.0 * R2_1_0_1));
-            R[41] = R2_3_0_0;
-            double R3_0_2_0 = ((PQ_x * R2_0_2_1) + (2.0 * R1_0_2_1));
-            R[40] = R3_0_2_0;
-            double R3_1_1_0 = (PQ_z * R3_1_0_1);
-            R[39] = R3_1_1_0;
-            double R3_2_0_0 = ((PQ_y * R3_1_0_1) + R3_0_0_1);
-            R[38] = R3_2_0_0;
-            double R4_0_1_0 = (PQ_z * R4_0_0_1);
-            R[37] = R4_0_1_0;
-            double R4_1_0_0 = (PQ_y * R4_0_0_1);
-            R[36] = R4_1_0_0;
-            double R5_0_0_0 = ((PQ_x * R4_0_0_1) + (4.0 * R3_0_0_1));
-            R[35] = R5_0_0_0;
-            double R0_0_6_0 = ((PQ_z * R0_0_5_1) + (5.0 * R0_0_4_1));
-            R[83] = R0_0_6_0;
-            double R0_1_5_0 = (PQ_y * R0_0_5_1);
-            R[82] = R0_1_5_0;
-            double R0_2_4_0 = ((PQ_y * R0_1_4_1) + R0_0_4_1);
-            R[81] = R0_2_4_0;
-            double R0_3_3_0 = ((PQ_z * R0_3_2_1) + (2.0 * R0_3_1_1));
-            R[80] = R0_3_3_0;
-            double R0_4_2_0 = ((PQ_z * R0_4_1_1) + R0_4_0_1);
-            R[79] = R0_4_2_0;
-            double R0_5_1_0 = (PQ_z * R0_5_0_1);
-            R[78] = R0_5_1_0;
-            double R0_6_0_0 = ((PQ_y * R0_5_0_1) + (5.0 * R0_4_0_1));
-            R[77] = R0_6_0_0;
-            double R1_0_5_0 = (PQ_x * R0_0_5_1);
-            R[76] = R1_0_5_0;
-            double R1_1_4_0 = (PQ_x * R0_1_4_1);
-            R[75] = R1_1_4_0;
-            double R1_2_3_0 = (PQ_x * R0_2_3_1);
-            R[74] = R1_2_3_0;
-            double R1_3_2_0 = (PQ_x * R0_3_2_1);
-            R[73] = R1_3_2_0;
-            double R1_4_1_0 = (PQ_x * R0_4_1_1);
-            R[72] = R1_4_1_0;
-            double R1_5_0_0 = (PQ_x * R0_5_0_1);
-            R[71] = R1_5_0_0;
-            double R2_0_4_0 = ((PQ_z * R2_0_3_1) + (3.0 * R2_0_2_1));
-            R[70] = R2_0_4_0;
-            double R2_1_3_0 = (PQ_y * R2_0_3_1);
-            R[69] = R2_1_3_0;
-            double R2_2_2_0 = ((PQ_z * R2_2_1_1) + R2_2_0_1);
-            R[68] = R2_2_2_0;
-            double R2_3_1_0 = (PQ_z * R2_3_0_1);
-            R[67] = R2_3_1_0;
-            double R2_4_0_0 = ((PQ_y * R2_3_0_1) + (3.0 * R2_2_0_1));
-            R[66] = R2_4_0_0;
-            double R3_0_3_0 = ((PQ_x * R2_0_3_1) + (2.0 * R1_0_3_1));
-            R[65] = R3_0_3_0;
-            double R3_1_2_0 = (PQ_y * R3_0_2_1);
-            R[64] = R3_1_2_0;
-            double R3_2_1_0 = (PQ_z * R3_2_0_1);
-            R[63] = R3_2_1_0;
-            double R3_3_0_0 = ((PQ_y * R3_2_0_1) + (2.0 * R3_1_0_1));
-            R[62] = R3_3_0_0;
-            double R4_0_2_0 = ((PQ_z * R4_0_1_1) + R4_0_0_1);
-            R[61] = R4_0_2_0;
-            double R4_1_1_0 = (PQ_y * R4_0_1_1);
-            R[60] = R4_1_1_0;
-            double R4_2_0_0 = ((PQ_x * R3_2_0_1) + (3.0 * R2_2_0_1));
-            R[59] = R4_2_0_0;
-            double R5_0_1_0 = (PQ_z * R5_0_0_1);
-            R[58] = R5_0_1_0;
-            double R5_1_0_0 = (PQ_y * R5_0_0_1);
-            R[57] = R5_1_0_0;
-            double R6_0_0_0 = ((PQ_x * R5_0_0_1) + (5.0 * R4_0_0_1));
-            R[56] = R6_0_0_0;
-            double R0_0_7_0 = ((PQ_z * R0_0_6_1) + (6.0 * R0_0_5_1));
-            R[119] = R0_0_7_0;
-            double R0_1_6_0 = (PQ_y * R0_0_6_1);
-            R[118] = R0_1_6_0;
-            double R0_2_5_0 = ((PQ_y * R0_1_5_1) + R0_0_5_1);
-            R[117] = R0_2_5_0;
-            double R0_3_4_0 = ((PQ_y * R0_2_4_1) + (2.0 * R0_1_4_1));
-            R[116] = R0_3_4_0;
-            double R0_4_3_0 = ((PQ_z * R0_4_2_1) + (2.0 * R0_4_1_1));
-            R[115] = R0_4_3_0;
-            double R0_5_2_0 = ((PQ_z * R0_5_1_1) + R0_5_0_1);
-            R[114] = R0_5_2_0;
-            double R0_6_1_0 = (PQ_z * R0_6_0_1);
-            R[113] = R0_6_1_0;
-            double R0_7_0_0 = ((PQ_y * R0_6_0_1) + (6.0 * R0_5_0_1));
-            R[112] = R0_7_0_0;
-            double R1_0_6_0 = (PQ_x * R0_0_6_1);
-            R[111] = R1_0_6_0;
-            double R1_1_5_0 = (PQ_x * R0_1_5_1);
-            R[110] = R1_1_5_0;
-            double R1_2_4_0 = (PQ_x * R0_2_4_1);
-            R[109] = R1_2_4_0;
-            double R1_3_3_0 = (PQ_x * R0_3_3_1);
-            R[108] = R1_3_3_0;
-            double R1_4_2_0 = (PQ_x * R0_4_2_1);
-            R[107] = R1_4_2_0;
-            double R1_5_1_0 = (PQ_x * R0_5_1_1);
-            R[106] = R1_5_1_0;
-            double R1_6_0_0 = (PQ_x * R0_6_0_1);
-            R[105] = R1_6_0_0;
-            double R2_0_5_0 = ((PQ_z * R2_0_4_1) + (4.0 * R2_0_3_1));
-            R[104] = R2_0_5_0;
-            double R2_1_4_0 = (PQ_y * R2_0_4_1);
-            R[103] = R2_1_4_0;
-            double R2_2_3_0 = ((PQ_y * R2_1_3_1) + R2_0_3_1);
-            R[102] = R2_2_3_0;
-            double R2_3_2_0 = ((PQ_x * R1_3_2_1) + R0_3_2_1);
-            R[101] = R2_3_2_0;
-            double R2_4_1_0 = (PQ_z * R2_4_0_1);
-            R[100] = R2_4_1_0;
-            double R2_5_0_0 = ((PQ_y * R2_4_0_1) + (4.0 * R2_3_0_1));
-            R[99] = R2_5_0_0;
-            double R3_0_4_0 = ((PQ_z * R3_0_3_1) + (3.0 * R3_0_2_1));
-            R[98] = R3_0_4_0;
-            double R3_1_3_0 = (PQ_y * R3_0_3_1);
-            R[97] = R3_1_3_0;
-            double R3_2_2_0 = ((PQ_z * R3_2_1_1) + R3_2_0_1);
-            R[96] = R3_2_2_0;
-            double R3_3_1_0 = (PQ_z * R3_3_0_1);
-            R[95] = R3_3_1_0;
-            double R3_4_0_0 = ((PQ_y * R3_3_0_1) + (3.0 * R3_2_0_1));
-            R[94] = R3_4_0_0;
-            double R4_0_3_0 = ((PQ_z * R4_0_2_1) + (2.0 * R4_0_1_1));
-            R[93] = R4_0_3_0;
-            double R4_1_2_0 = (PQ_y * R4_0_2_1);
-            R[92] = R4_1_2_0;
-            double R4_2_1_0 = (PQ_z * R4_2_0_1);
-            R[91] = R4_2_1_0;
-            double R4_3_0_0 = ((PQ_x * R3_3_0_1) + (3.0 * R2_3_0_1));
-            R[90] = R4_3_0_0;
-            double R5_0_2_0 = ((PQ_z * R5_0_1_1) + R5_0_0_1);
-            R[89] = R5_0_2_0;
-            double R5_1_1_0 = (PQ_y * R5_0_1_1);
-            R[88] = R5_1_1_0;
-            double R5_2_0_0 = ((PQ_x * R4_2_0_1) + (4.0 * R3_2_0_1));
-            R[87] = R5_2_0_0;
-            double R6_0_1_0 = (PQ_z * R6_0_0_1);
-            R[86] = R6_0_1_0;
-            double R6_1_0_0 = (PQ_y * R6_0_0_1);
-            R[85] = R6_1_0_0;
-            double R7_0_0_0 = ((PQ_x * R6_0_0_1) + (6.0 * R5_0_0_1));
-            R[84] = R7_0_0_0;
-            double R0_0_8_0 = ((PQ_z * R0_0_7_1) + (7.0 * R0_0_6_1));
-            R[164] = R0_0_8_0;
-            double R0_1_7_0 = (PQ_y * R0_0_7_1);
-            R[163] = R0_1_7_0;
-            double R0_2_6_0 = ((PQ_y * R0_1_6_1) + R0_0_6_1);
-            R[162] = R0_2_6_0;
-            double R0_3_5_0 = ((PQ_y * R0_2_5_1) + (2.0 * R0_1_5_1));
-            R[161] = R0_3_5_0;
-            double R0_4_4_0 = ((PQ_z * R0_4_3_1) + (3.0 * R0_4_2_1));
-            R[160] = R0_4_4_0;
-            double R0_5_3_0 = ((PQ_z * R0_5_2_1) + (2.0 * R0_5_1_1));
-            R[159] = R0_5_3_0;
-            double R0_6_2_0 = ((PQ_z * R0_6_1_1) + R0_6_0_1);
-            R[158] = R0_6_2_0;
-            double R0_7_1_0 = (PQ_z * R0_7_0_1);
-            R[157] = R0_7_1_0;
-            double R0_8_0_0 = ((PQ_y * R0_7_0_1) + (7.0 * R0_6_0_1));
-            R[156] = R0_8_0_0;
-            double R1_0_7_0 = (PQ_x * R0_0_7_1);
-            R[155] = R1_0_7_0;
-            double R1_1_6_0 = (PQ_x * R0_1_6_1);
-            R[154] = R1_1_6_0;
-            double R1_2_5_0 = (PQ_x * R0_2_5_1);
-            R[153] = R1_2_5_0;
-            double R1_3_4_0 = (PQ_x * R0_3_4_1);
-            R[152] = R1_3_4_0;
-            double R1_4_3_0 = (PQ_x * R0_4_3_1);
-            R[151] = R1_4_3_0;
-            double R1_5_2_0 = (PQ_x * R0_5_2_1);
-            R[150] = R1_5_2_0;
-            double R1_6_1_0 = (PQ_x * R0_6_1_1);
-            R[149] = R1_6_1_0;
-            double R1_7_0_0 = (PQ_x * R0_7_0_1);
-            R[148] = R1_7_0_0;
-            double R2_0_6_0 = ((PQ_z * R2_0_5_1) + (5.0 * R2_0_4_1));
-            R[147] = R2_0_6_0;
-            double R2_1_5_0 = (PQ_y * R2_0_5_1);
-            R[146] = R2_1_5_0;
-            double R2_2_4_0 = ((PQ_y * R2_1_4_1) + R2_0_4_1);
-            R[145] = R2_2_4_0;
-            double R2_3_3_0 = ((PQ_x * R1_3_3_1) + R0_3_3_1);
-            R[144] = R2_3_3_0;
-            double R2_4_2_0 = ((PQ_x * R1_4_2_1) + R0_4_2_1);
-            R[143] = R2_4_2_0;
-            double R2_5_1_0 = (PQ_z * R2_5_0_1);
-            R[142] = R2_5_1_0;
-            double R2_6_0_0 = ((PQ_y * R2_5_0_1) + (5.0 * R2_4_0_1));
-            R[141] = R2_6_0_0;
-            double R3_0_5_0 = ((PQ_z * R3_0_4_1) + (4.0 * R3_0_3_1));
-            R[140] = R3_0_5_0;
-            double R3_1_4_0 = (PQ_y * R3_0_4_1);
-            R[139] = R3_1_4_0;
-            double R3_2_3_0 = ((PQ_y * R3_1_3_1) + R3_0_3_1);
-            R[138] = R3_2_3_0;
-            double R3_3_2_0 = ((PQ_z * R3_3_1_1) + R3_3_0_1);
-            R[137] = R3_3_2_0;
-            double R3_4_1_0 = (PQ_z * R3_4_0_1);
-            R[136] = R3_4_1_0;
-            double R3_5_0_0 = ((PQ_y * R3_4_0_1) + (4.0 * R3_3_0_1));
-            R[135] = R3_5_0_0;
-            double R4_0_4_0 = ((PQ_x * R3_0_4_1) + (3.0 * R2_0_4_1));
-            R[134] = R4_0_4_0;
-            double R4_1_3_0 = (PQ_y * R4_0_3_1);
-            R[133] = R4_1_3_0;
-            double R4_2_2_0 = ((PQ_z * R4_2_1_1) + R4_2_0_1);
-            R[132] = R4_2_2_0;
-            double R4_3_1_0 = (PQ_z * R4_3_0_1);
-            R[131] = R4_3_1_0;
-            double R4_4_0_0 = ((PQ_y * R4_3_0_1) + (3.0 * R4_2_0_1));
-            R[130] = R4_4_0_0;
-            double R5_0_3_0 = ((PQ_z * R5_0_2_1) + (2.0 * R5_0_1_1));
-            R[129] = R5_0_3_0;
-            double R5_1_2_0 = (PQ_y * R5_0_2_1);
-            R[128] = R5_1_2_0;
-            double R5_2_1_0 = (PQ_z * R5_2_0_1);
-            R[127] = R5_2_1_0;
-            double R5_3_0_0 = ((PQ_x * R4_3_0_1) + (4.0 * R3_3_0_1));
-            R[126] = R5_3_0_0;
-            double R6_0_2_0 = ((PQ_z * R6_0_1_1) + R6_0_0_1);
-            R[125] = R6_0_2_0;
-            double R6_1_1_0 = (PQ_y * R6_0_1_1);
-            R[124] = R6_1_1_0;
-            double R6_2_0_0 = ((PQ_x * R5_2_0_1) + (5.0 * R4_2_0_1));
-            R[123] = R6_2_0_0;
-            double R7_0_1_0 = (PQ_z * R7_0_0_1);
-            R[122] = R7_0_1_0;
-            double R7_1_0_0 = (PQ_y * R7_0_0_1);
-            R[121] = R7_1_0_0;
-            double R8_0_0_0 = ((PQ_x * R7_0_0_1) + (7.0 * R6_0_0_1));
-            R[120] = R8_0_0_0;
-            double R0_0_9_0 = ((PQ_z * R0_0_8_1) + (8.0 * R0_0_7_1));
-            R[219] = R0_0_9_0;
-            double R0_1_8_0 = (PQ_y * R0_0_8_1);
-            R[218] = R0_1_8_0;
-            double R0_2_7_0 = ((PQ_z * R0_2_6_1) + (6.0 * R0_2_5_1));
-            R[217] = R0_2_7_0;
-            double R0_3_6_0 = ((PQ_y * R0_2_6_1) + (2.0 * R0_1_6_1));
-            R[216] = R0_3_6_0;
-            double R0_4_5_0 = ((PQ_y * R0_3_5_1) + (3.0 * R0_2_5_1));
-            R[215] = R0_4_5_0;
-            double R0_5_4_0 = ((PQ_z * R0_5_3_1) + (3.0 * R0_5_2_1));
-            R[214] = R0_5_4_0;
-            double R0_6_3_0 = ((PQ_y * R0_5_3_1) + (5.0 * R0_4_3_1));
-            R[213] = R0_6_3_0;
-            double R0_7_2_0 = ((PQ_z * R0_7_1_1) + R0_7_0_1);
-            R[212] = R0_7_2_0;
-            double R0_8_1_0 = (PQ_z * R0_8_0_1);
-            R[211] = R0_8_1_0;
-            double R0_9_0_0 = ((PQ_y * R0_8_0_1) + (8.0 * R0_7_0_1));
-            R[210] = R0_9_0_0;
-            double R1_0_8_0 = (PQ_x * R0_0_8_1);
-            R[209] = R1_0_8_0;
-            double R1_1_7_0 = (PQ_y * R1_0_7_1);
-            R[208] = R1_1_7_0;
-            double R1_2_6_0 = (PQ_x * R0_2_6_1);
-            R[207] = R1_2_6_0;
-            double R1_3_5_0 = (PQ_x * R0_3_5_1);
-            R[206] = R1_3_5_0;
-            double R1_4_4_0 = ((PQ_z * R1_4_3_1) + (3.0 * R1_4_2_1));
-            R[205] = R1_4_4_0;
-            double R1_5_3_0 = (PQ_x * R0_5_3_1);
-            R[204] = R1_5_3_0;
-            double R1_6_2_0 = ((PQ_y * R1_5_2_1) + (5.0 * R1_4_2_1));
-            R[203] = R1_6_2_0;
-            double R1_7_1_0 = (PQ_x * R0_7_1_1);
-            R[202] = R1_7_1_0;
-            double R1_8_0_0 = (PQ_x * R0_8_0_1);
-            R[201] = R1_8_0_0;
-            double R2_0_7_0 = ((PQ_x * R1_0_7_1) + R0_0_7_1);
-            R[200] = R2_0_7_0;
-            double R2_1_6_0 = ((PQ_z * R2_1_5_1) + (5.0 * R2_1_4_1));
-            R[199] = R2_1_6_0;
-            double R2_2_5_0 = ((PQ_y * R2_1_5_1) + R2_0_5_1);
-            R[198] = R2_2_5_0;
-            double R2_3_4_0 = ((PQ_x * R1_3_4_1) + R0_3_4_1);
-            R[197] = R2_3_4_0;
-            double R2_4_3_0 = ((PQ_x * R1_4_3_1) + R0_4_3_1);
-            R[196] = R2_4_3_0;
-            double R2_5_2_0 = ((PQ_x * R1_5_2_1) + R0_5_2_1);
-            R[195] = R2_5_2_0;
-            double R2_6_1_0 = (PQ_z * R2_6_0_1);
-            R[194] = R2_6_1_0;
-            double R2_7_0_0 = ((PQ_y * R2_6_0_1) + (6.0 * R2_5_0_1));
-            R[193] = R2_7_0_0;
-            double R3_0_6_0 = ((PQ_z * R3_0_5_1) + (5.0 * R3_0_4_1));
-            R[192] = R3_0_6_0;
-            double R3_1_5_0 = (PQ_y * R3_0_5_1);
-            R[191] = R3_1_5_0;
-            double R3_2_4_0 = ((PQ_y * R3_1_4_1) + R3_0_4_1);
-            R[190] = R3_2_4_0;
-            double R3_3_3_0 = ((PQ_z * R3_3_2_1) + (2.0 * R3_3_1_1));
-            R[189] = R3_3_3_0;
-            double R3_4_2_0 = ((PQ_z * R3_4_1_1) + R3_4_0_1);
-            R[188] = R3_4_2_0;
-            double R3_5_1_0 = (PQ_z * R3_5_0_1);
-            R[187] = R3_5_1_0;
-            double R3_6_0_0 = ((PQ_y * R3_5_0_1) + (5.0 * R3_4_0_1));
-            R[186] = R3_6_0_0;
-            double R4_0_5_0 = ((PQ_x * R3_0_5_1) + (3.0 * R2_0_5_1));
-            R[185] = R4_0_5_0;
-            double R4_1_4_0 = (PQ_y * R4_0_4_1);
-            R[184] = R4_1_4_0;
-            double R4_2_3_0 = ((PQ_y * R4_1_3_1) + R4_0_3_1);
-            R[183] = R4_2_3_0;
-            double R4_3_2_0 = ((PQ_z * R4_3_1_1) + R4_3_0_1);
-            R[182] = R4_3_2_0;
-            double R4_4_1_0 = ((PQ_y * R4_3_1_1) + (3.0 * R4_2_1_1));
-            R[181] = R4_4_1_0;
-            double R4_5_0_0 = ((PQ_x * R3_5_0_1) + (3.0 * R2_5_0_1));
-            R[180] = R4_5_0_0;
-            double R5_0_4_0 = ((PQ_x * R4_0_4_1) + (4.0 * R3_0_4_1));
-            R[179] = R5_0_4_0;
-            double R5_1_3_0 = ((PQ_x * R4_1_3_1) + (4.0 * R3_1_3_1));
-            R[178] = R5_1_3_0;
-            double R5_2_2_0 = ((PQ_z * R5_2_1_1) + R5_2_0_1);
-            R[177] = R5_2_2_0;
-            double R5_3_1_0 = (PQ_z * R5_3_0_1);
-            R[176] = R5_3_1_0;
-            double R5_4_0_0 = ((PQ_y * R5_3_0_1) + (3.0 * R5_2_0_1));
-            R[175] = R5_4_0_0;
-            double R6_0_3_0 = ((PQ_z * R6_0_2_1) + (2.0 * R6_0_1_1));
-            R[174] = R6_0_3_0;
-            double R6_1_2_0 = (PQ_y * R6_0_2_1);
-            R[173] = R6_1_2_0;
-            double R6_2_1_0 = (PQ_z * R6_2_0_1);
-            R[172] = R6_2_1_0;
-            double R6_3_0_0 = ((PQ_x * R5_3_0_1) + (5.0 * R4_3_0_1));
-            R[171] = R6_3_0_0;
-            double R7_0_2_0 = ((PQ_z * R7_0_1_1) + R7_0_0_1);
-            R[170] = R7_0_2_0;
-            double R7_1_1_0 = (PQ_y * R7_0_1_1);
-            R[169] = R7_1_1_0;
-            double R7_2_0_0 = ((PQ_x * R6_2_0_1) + (6.0 * R5_2_0_1));
-            R[168] = R7_2_0_0;
-            double R8_0_1_0 = (PQ_z * R8_0_0_1);
-            R[167] = R8_0_1_0;
-            double R8_1_0_0 = (PQ_y * R8_0_0_1);
-            R[166] = R8_1_0_0;
-            double R9_0_0_0 = ((PQ_x * R8_0_0_1) + (8.0 * R7_0_0_1));
-            R[165] = R9_0_0_0;
-            // the aux record's single-center E, per axis:
-            // e_fragment.center_tables_fragment, inlined
-            double Cx[25];
-            double Cy[25];
-            double Cz[25];
-            {
-                // fragment e_center_tables_4
-                const auto half_inv_zeta = (0.5 / aq);
-                // McMurchie & Davidson report UCRL-13791 (docs/references.md entry 46), eq.
-                // 2.20 at X_PA = 0 (a single-center primitive, zeta = alpha, P = A): E^{i+1}_t
-                // from E^0_0 = 1; undressed; i - t odd entries absent
-                // #606's low-stack single-center E path: the live E^{i}_t of each axis stored
-                // into Cx, Cy, Cz [i (l+1) + t]; the E^{a}_tau block is never formed
-                double Cx_0_0 = 1.0;
-                double Cx_1_1 = (half_inv_zeta * Cx_0_0);
-                double Cx_2_0 = Cx_1_1;
-                double Cx_2_2 = (half_inv_zeta * Cx_1_1);
-                double Cx_3_1 = ((half_inv_zeta * Cx_2_0) + (2.0 * Cx_2_2));
-                double Cx_3_3 = (half_inv_zeta * Cx_2_2);
-                double Cx_4_0 = Cx_3_1;
-                double Cx_4_2 = ((half_inv_zeta * Cx_3_1) + (3.0 * Cx_3_3));
-                double Cx_4_4 = (half_inv_zeta * Cx_3_3);
-                double Cy_0_0 = 1.0;
-                double Cy_1_1 = (half_inv_zeta * Cy_0_0);
-                double Cy_2_0 = Cy_1_1;
-                double Cy_2_2 = (half_inv_zeta * Cy_1_1);
-                double Cy_3_1 = ((half_inv_zeta * Cy_2_0) + (2.0 * Cy_2_2));
-                double Cy_3_3 = (half_inv_zeta * Cy_2_2);
-                double Cy_4_0 = Cy_3_1;
-                double Cy_4_2 = ((half_inv_zeta * Cy_3_1) + (3.0 * Cy_3_3));
-                double Cy_4_4 = (half_inv_zeta * Cy_3_3);
-                double Cz_0_0 = 1.0;
-                double Cz_1_1 = (half_inv_zeta * Cz_0_0);
-                double Cz_2_0 = Cz_1_1;
-                double Cz_2_2 = (half_inv_zeta * Cz_1_1);
-                double Cz_3_1 = ((half_inv_zeta * Cz_2_0) + (2.0 * Cz_2_2));
-                double Cz_3_3 = (half_inv_zeta * Cz_2_2);
-                double Cz_4_0 = Cz_3_1;
-                double Cz_4_2 = ((half_inv_zeta * Cz_3_1) + (3.0 * Cz_3_3));
-                double Cz_4_4 = (half_inv_zeta * Cz_3_3);
-                Cx[0] = Cx_0_0;
-                Cx[6] = Cx_1_1;
-                Cx[10] = Cx_2_0;
-                Cx[12] = Cx_2_2;
-                Cx[16] = Cx_3_1;
-                Cx[18] = Cx_3_3;
-                Cx[20] = Cx_4_0;
-                Cx[22] = Cx_4_2;
-                Cx[24] = Cx_4_4;
-                Cy[0] = Cy_0_0;
-                Cy[6] = Cy_1_1;
-                Cy[10] = Cy_2_0;
-                Cy[12] = Cy_2_2;
-                Cy[16] = Cy_3_1;
-                Cy[18] = Cy_3_3;
-                Cy[20] = Cy_4_0;
-                Cy[22] = Cy_4_2;
-                Cy[24] = Cy_4_4;
-                Cz[0] = Cz_0_0;
-                Cz[6] = Cz_1_1;
-                Cz[10] = Cz_2_0;
-                Cz[12] = Cz_2_2;
-                Cz[16] = Cz_3_1;
-                Cz[18] = Cz_3_3;
-                Cz[20] = Cz_4_0;
-                Cz[22] = Cz_4_2;
-                Cz[24] = Cz_4_4;
-            }
-            double w = (sb * s_aux[ik]);
-            int32_t q_u = ((((0 + (0 < it_q)) + (2 < it_q)) + (5 < it_q)) + (9 < it_q));
-            int32_t q_w = (it_q - ((q_u * (q_u + 1)) / 2));
-            int32_t qx = (4 - q_u);
-            int32_t qy = (q_u - q_w);
-            int32_t qz = q_w;
-            int32_t rq = (((q_u * (q_u + 1)) / 2) + q_w);
-            // SPHERICAL GAMMA: Mq[mu, nu] = SUM_m c^lP[m][q] Ms[mu, nu, m], this aux row's
-            // spherical bra weights
-            for (int32_t smu = 0; smu < 3; smu += 1) {
-                for (int32_t snu = 0; snu < 5; snu += 1) {
-                    double mqs = 0.0;
-                    for (int32_t kq_k = ssd2eri3_124_sc4_off[rq]; kq_k < ssd2eri3_124_sc4_off[(rq + 1)]; kq_k += 1) {
-                        mqs = (mqs + (ssd2eri3_124_sc4_val[kq_k] * (M[(((oa + smu) * n_ao + (ob + snu)) * n_aux + (op + ssd2eri3_124_sc4_idx[kq_k]))] + M[(((ob + snu) * n_ao + (oa + smu)) * n_aux + (op + ssd2eri3_124_sc4_idx[kq_k]))])));
-                    }
-                    Mq[((smu * 5) + snu)] = mqs;
+        // a record pair a lane (FreeBreakfast#2541): a cell of at least a warp's worth
+        // of (bra record, aux record) pairs gives each lane whole pairs, its bra
+        // tables and tower formed once and its aux rows q and bra rows a looped in the
+        // lane; a cell of fewer takes the per-item items below
+        if (((b1 - b0) * (p1 - p0)) < static_cast<int32_t>(blockDim.y)) {
+            int32_t n_p = (p1 - p0);
+            int32_t n_it = (((b1 - b0) * n_p) * 45);
+            for (int32_t it = static_cast<int32_t>(threadIdx.y); it < n_it; it += static_cast<int32_t>(blockDim.y)) {
+                int32_t it_r = (it / 3);
+                int32_t it_a = (it - (it_r * 3));
+                int32_t it_s = (it_r / 15);
+                int32_t it_q = (it_r - (it_s * 15));
+                int32_t it_b = (it_s / n_p);
+                int32_t ib = (b0 + it_b);
+                int32_t ik = (p0 + (it_s - (it_b * n_p)));
+                double ze = zeta_ab[ib];
+                double P0 = p_x[ib];
+                double P1 = p_y[ib];
+                double P2 = p_z[ib];
+                double sb = s_ab[ib];
+                double ea2 = (2.0 * ea_bra[ib]);
+                double eb2 = (2.0 * eb_ket[ib]);
+                // the undressed per-axis E^{ij}_t, i <= 3, j <= 4: two indices above the class
+                // on each side, for the derivative rule applied twice
+                double Ex[90];
+                double Ey[90];
+                double Ez[90];
+                {
+                    // fragment e_axis_tables_34_compact_Ex
+                    const auto zeta = ze;
+                    const auto half_inv_zeta = (0.5 / ze);
+                    const auto PA_x = pa_x[ib];
+                    const auto PB_x = pb_x[ib];
+                    const auto PA_y = pa_y[ib];
+                    const auto PB_y = pb_y[ib];
+                    const auto PA_z = pa_z[ib];
+                    const auto PB_z = pb_z[ib];
+                    // McMurchie & Davidson report UCRL-13791 (docs/references.md entry 46), eqs.
+                    // 2.20-2.21: E^{i+1,j}_t and E^{i,j+1}_t from E^{00}_0 = exp(zeta X_PA X_PB);
+                    // undressed
+                    // #586's low-stack E path: the per-axis E^{ij}_t stored into Ex, Ey, Ez [(i
+                    // (lb+1) + j) (la+lb+1) + t]; the E^{ab}_t block is never formed
+                    double Ex_0_0_0 = exp(((zeta * PA_x) * PB_x));
+                    double Ex_0_1_0 = (PB_x * Ex_0_0_0);
+                    double Ex_0_1_1 = (half_inv_zeta * Ex_0_0_0);
+                    double Ex_0_2_0 = ((PB_x * Ex_0_1_0) + Ex_0_1_1);
+                    double Ex_0_2_1 = ((half_inv_zeta * Ex_0_1_0) + (PB_x * Ex_0_1_1));
+                    double Ex_0_2_2 = (half_inv_zeta * Ex_0_1_1);
+                    double Ex_0_3_0 = ((PB_x * Ex_0_2_0) + Ex_0_2_1);
+                    double Ex_0_3_1 = (((half_inv_zeta * Ex_0_2_0) + (PB_x * Ex_0_2_1)) + (2.0 * Ex_0_2_2));
+                    double Ex_0_3_2 = ((half_inv_zeta * Ex_0_2_1) + (PB_x * Ex_0_2_2));
+                    double Ex_0_3_3 = (half_inv_zeta * Ex_0_2_2);
+                    double Ex_0_4_0 = ((PB_x * Ex_0_3_0) + Ex_0_3_1);
+                    double Ex_0_4_1 = (((half_inv_zeta * Ex_0_3_0) + (PB_x * Ex_0_3_1)) + (2.0 * Ex_0_3_2));
+                    double Ex_0_4_2 = (((half_inv_zeta * Ex_0_3_1) + (PB_x * Ex_0_3_2)) + (3.0 * Ex_0_3_3));
+                    double Ex_0_4_3 = ((half_inv_zeta * Ex_0_3_2) + (PB_x * Ex_0_3_3));
+                    double Ex_0_4_4 = (half_inv_zeta * Ex_0_3_3);
+                    double Ex_1_0_0 = (PA_x * Ex_0_0_0);
+                    double Ex_1_0_1 = (half_inv_zeta * Ex_0_0_0);
+                    double Ex_1_1_0 = ((PB_x * Ex_1_0_0) + Ex_1_0_1);
+                    double Ex_1_1_1 = ((half_inv_zeta * Ex_1_0_0) + (PB_x * Ex_1_0_1));
+                    double Ex_1_1_2 = (half_inv_zeta * Ex_1_0_1);
+                    double Ex_1_2_0 = ((PB_x * Ex_1_1_0) + Ex_1_1_1);
+                    double Ex_1_2_1 = (((half_inv_zeta * Ex_1_1_0) + (PB_x * Ex_1_1_1)) + (2.0 * Ex_1_1_2));
+                    double Ex_1_2_2 = ((half_inv_zeta * Ex_1_1_1) + (PB_x * Ex_1_1_2));
+                    double Ex_1_2_3 = (half_inv_zeta * Ex_1_1_2);
+                    double Ex_1_3_0 = ((PB_x * Ex_1_2_0) + Ex_1_2_1);
+                    double Ex_1_3_1 = (((half_inv_zeta * Ex_1_2_0) + (PB_x * Ex_1_2_1)) + (2.0 * Ex_1_2_2));
+                    double Ex_1_3_2 = (((half_inv_zeta * Ex_1_2_1) + (PB_x * Ex_1_2_2)) + (3.0 * Ex_1_2_3));
+                    double Ex_1_3_3 = ((half_inv_zeta * Ex_1_2_2) + (PB_x * Ex_1_2_3));
+                    double Ex_1_3_4 = (half_inv_zeta * Ex_1_2_3);
+                    double Ex_1_4_0 = ((PB_x * Ex_1_3_0) + Ex_1_3_1);
+                    double Ex_1_4_1 = (((half_inv_zeta * Ex_1_3_0) + (PB_x * Ex_1_3_1)) + (2.0 * Ex_1_3_2));
+                    double Ex_1_4_2 = (((half_inv_zeta * Ex_1_3_1) + (PB_x * Ex_1_3_2)) + (3.0 * Ex_1_3_3));
+                    double Ex_1_4_3 = (((half_inv_zeta * Ex_1_3_2) + (PB_x * Ex_1_3_3)) + (4.0 * Ex_1_3_4));
+                    double Ex_1_4_4 = ((half_inv_zeta * Ex_1_3_3) + (PB_x * Ex_1_3_4));
+                    double Ex_1_4_5 = (half_inv_zeta * Ex_1_3_4);
+                    double Ex_2_0_0 = ((PA_x * Ex_1_0_0) + Ex_1_0_1);
+                    double Ex_2_0_1 = ((half_inv_zeta * Ex_1_0_0) + (PA_x * Ex_1_0_1));
+                    double Ex_2_0_2 = (half_inv_zeta * Ex_1_0_1);
+                    double Ex_2_1_0 = ((PB_x * Ex_2_0_0) + Ex_2_0_1);
+                    double Ex_2_1_1 = (((half_inv_zeta * Ex_2_0_0) + (PB_x * Ex_2_0_1)) + (2.0 * Ex_2_0_2));
+                    double Ex_2_1_2 = ((half_inv_zeta * Ex_2_0_1) + (PB_x * Ex_2_0_2));
+                    double Ex_2_1_3 = (half_inv_zeta * Ex_2_0_2);
+                    double Ex_2_2_0 = ((PB_x * Ex_2_1_0) + Ex_2_1_1);
+                    double Ex_2_2_1 = (((half_inv_zeta * Ex_2_1_0) + (PB_x * Ex_2_1_1)) + (2.0 * Ex_2_1_2));
+                    double Ex_2_2_2 = (((half_inv_zeta * Ex_2_1_1) + (PB_x * Ex_2_1_2)) + (3.0 * Ex_2_1_3));
+                    double Ex_2_2_3 = ((half_inv_zeta * Ex_2_1_2) + (PB_x * Ex_2_1_3));
+                    double Ex_2_2_4 = (half_inv_zeta * Ex_2_1_3);
+                    double Ex_2_3_0 = ((PB_x * Ex_2_2_0) + Ex_2_2_1);
+                    double Ex_2_3_1 = (((half_inv_zeta * Ex_2_2_0) + (PB_x * Ex_2_2_1)) + (2.0 * Ex_2_2_2));
+                    double Ex_2_3_2 = (((half_inv_zeta * Ex_2_2_1) + (PB_x * Ex_2_2_2)) + (3.0 * Ex_2_2_3));
+                    double Ex_2_3_3 = (((half_inv_zeta * Ex_2_2_2) + (PB_x * Ex_2_2_3)) + (4.0 * Ex_2_2_4));
+                    double Ex_2_3_4 = ((half_inv_zeta * Ex_2_2_3) + (PB_x * Ex_2_2_4));
+                    double Ex_2_3_5 = (half_inv_zeta * Ex_2_2_4);
+                    double Ex_2_4_0 = ((PB_x * Ex_2_3_0) + Ex_2_3_1);
+                    double Ex_2_4_1 = (((half_inv_zeta * Ex_2_3_0) + (PB_x * Ex_2_3_1)) + (2.0 * Ex_2_3_2));
+                    double Ex_2_4_2 = (((half_inv_zeta * Ex_2_3_1) + (PB_x * Ex_2_3_2)) + (3.0 * Ex_2_3_3));
+                    double Ex_2_4_3 = (((half_inv_zeta * Ex_2_3_2) + (PB_x * Ex_2_3_3)) + (4.0 * Ex_2_3_4));
+                    double Ex_2_4_4 = (((half_inv_zeta * Ex_2_3_3) + (PB_x * Ex_2_3_4)) + (5.0 * Ex_2_3_5));
+                    double Ex_2_4_5 = ((half_inv_zeta * Ex_2_3_4) + (PB_x * Ex_2_3_5));
+                    double Ex_2_4_6 = (half_inv_zeta * Ex_2_3_5);
+                    double Ex_3_0_0 = ((PA_x * Ex_2_0_0) + Ex_2_0_1);
+                    double Ex_3_0_1 = (((half_inv_zeta * Ex_2_0_0) + (PA_x * Ex_2_0_1)) + (2.0 * Ex_2_0_2));
+                    double Ex_3_0_2 = ((half_inv_zeta * Ex_2_0_1) + (PA_x * Ex_2_0_2));
+                    double Ex_3_0_3 = (half_inv_zeta * Ex_2_0_2);
+                    double Ex_3_1_0 = ((PB_x * Ex_3_0_0) + Ex_3_0_1);
+                    double Ex_3_1_1 = (((half_inv_zeta * Ex_3_0_0) + (PB_x * Ex_3_0_1)) + (2.0 * Ex_3_0_2));
+                    double Ex_3_1_2 = (((half_inv_zeta * Ex_3_0_1) + (PB_x * Ex_3_0_2)) + (3.0 * Ex_3_0_3));
+                    double Ex_3_1_3 = ((half_inv_zeta * Ex_3_0_2) + (PB_x * Ex_3_0_3));
+                    double Ex_3_1_4 = (half_inv_zeta * Ex_3_0_3);
+                    double Ex_3_2_0 = ((PB_x * Ex_3_1_0) + Ex_3_1_1);
+                    double Ex_3_2_1 = (((half_inv_zeta * Ex_3_1_0) + (PB_x * Ex_3_1_1)) + (2.0 * Ex_3_1_2));
+                    double Ex_3_2_2 = (((half_inv_zeta * Ex_3_1_1) + (PB_x * Ex_3_1_2)) + (3.0 * Ex_3_1_3));
+                    double Ex_3_2_3 = (((half_inv_zeta * Ex_3_1_2) + (PB_x * Ex_3_1_3)) + (4.0 * Ex_3_1_4));
+                    double Ex_3_2_4 = ((half_inv_zeta * Ex_3_1_3) + (PB_x * Ex_3_1_4));
+                    double Ex_3_2_5 = (half_inv_zeta * Ex_3_1_4);
+                    double Ex_3_3_0 = ((PB_x * Ex_3_2_0) + Ex_3_2_1);
+                    double Ex_3_3_1 = (((half_inv_zeta * Ex_3_2_0) + (PB_x * Ex_3_2_1)) + (2.0 * Ex_3_2_2));
+                    double Ex_3_3_2 = (((half_inv_zeta * Ex_3_2_1) + (PB_x * Ex_3_2_2)) + (3.0 * Ex_3_2_3));
+                    double Ex_3_3_3 = (((half_inv_zeta * Ex_3_2_2) + (PB_x * Ex_3_2_3)) + (4.0 * Ex_3_2_4));
+                    double Ex_3_3_4 = (((half_inv_zeta * Ex_3_2_3) + (PB_x * Ex_3_2_4)) + (5.0 * Ex_3_2_5));
+                    double Ex_3_3_5 = ((half_inv_zeta * Ex_3_2_4) + (PB_x * Ex_3_2_5));
+                    double Ex_3_3_6 = (half_inv_zeta * Ex_3_2_5);
+                    double Ex_3_4_0 = ((PB_x * Ex_3_3_0) + Ex_3_3_1);
+                    double Ex_3_4_1 = (((half_inv_zeta * Ex_3_3_0) + (PB_x * Ex_3_3_1)) + (2.0 * Ex_3_3_2));
+                    double Ex_3_4_2 = (((half_inv_zeta * Ex_3_3_1) + (PB_x * Ex_3_3_2)) + (3.0 * Ex_3_3_3));
+                    double Ex_3_4_3 = (((half_inv_zeta * Ex_3_3_2) + (PB_x * Ex_3_3_3)) + (4.0 * Ex_3_3_4));
+                    double Ex_3_4_4 = (((half_inv_zeta * Ex_3_3_3) + (PB_x * Ex_3_3_4)) + (5.0 * Ex_3_3_5));
+                    double Ex_3_4_5 = (((half_inv_zeta * Ex_3_3_4) + (PB_x * Ex_3_3_5)) + (6.0 * Ex_3_3_6));
+                    double Ex_3_4_6 = ((half_inv_zeta * Ex_3_3_5) + (PB_x * Ex_3_3_6));
+                    double Ex_3_4_7 = (half_inv_zeta * Ex_3_3_6);
+                    double Ey_0_0_0 = exp(((zeta * PA_y) * PB_y));
+                    double Ey_0_1_0 = (PB_y * Ey_0_0_0);
+                    double Ey_0_1_1 = (half_inv_zeta * Ey_0_0_0);
+                    double Ey_0_2_0 = ((PB_y * Ey_0_1_0) + Ey_0_1_1);
+                    double Ey_0_2_1 = ((half_inv_zeta * Ey_0_1_0) + (PB_y * Ey_0_1_1));
+                    double Ey_0_2_2 = (half_inv_zeta * Ey_0_1_1);
+                    double Ey_0_3_0 = ((PB_y * Ey_0_2_0) + Ey_0_2_1);
+                    double Ey_0_3_1 = (((half_inv_zeta * Ey_0_2_0) + (PB_y * Ey_0_2_1)) + (2.0 * Ey_0_2_2));
+                    double Ey_0_3_2 = ((half_inv_zeta * Ey_0_2_1) + (PB_y * Ey_0_2_2));
+                    double Ey_0_3_3 = (half_inv_zeta * Ey_0_2_2);
+                    double Ey_0_4_0 = ((PB_y * Ey_0_3_0) + Ey_0_3_1);
+                    double Ey_0_4_1 = (((half_inv_zeta * Ey_0_3_0) + (PB_y * Ey_0_3_1)) + (2.0 * Ey_0_3_2));
+                    double Ey_0_4_2 = (((half_inv_zeta * Ey_0_3_1) + (PB_y * Ey_0_3_2)) + (3.0 * Ey_0_3_3));
+                    double Ey_0_4_3 = ((half_inv_zeta * Ey_0_3_2) + (PB_y * Ey_0_3_3));
+                    double Ey_0_4_4 = (half_inv_zeta * Ey_0_3_3);
+                    double Ey_1_0_0 = (PA_y * Ey_0_0_0);
+                    double Ey_1_0_1 = (half_inv_zeta * Ey_0_0_0);
+                    double Ey_1_1_0 = ((PB_y * Ey_1_0_0) + Ey_1_0_1);
+                    double Ey_1_1_1 = ((half_inv_zeta * Ey_1_0_0) + (PB_y * Ey_1_0_1));
+                    double Ey_1_1_2 = (half_inv_zeta * Ey_1_0_1);
+                    double Ey_1_2_0 = ((PB_y * Ey_1_1_0) + Ey_1_1_1);
+                    double Ey_1_2_1 = (((half_inv_zeta * Ey_1_1_0) + (PB_y * Ey_1_1_1)) + (2.0 * Ey_1_1_2));
+                    double Ey_1_2_2 = ((half_inv_zeta * Ey_1_1_1) + (PB_y * Ey_1_1_2));
+                    double Ey_1_2_3 = (half_inv_zeta * Ey_1_1_2);
+                    double Ey_1_3_0 = ((PB_y * Ey_1_2_0) + Ey_1_2_1);
+                    double Ey_1_3_1 = (((half_inv_zeta * Ey_1_2_0) + (PB_y * Ey_1_2_1)) + (2.0 * Ey_1_2_2));
+                    double Ey_1_3_2 = (((half_inv_zeta * Ey_1_2_1) + (PB_y * Ey_1_2_2)) + (3.0 * Ey_1_2_3));
+                    double Ey_1_3_3 = ((half_inv_zeta * Ey_1_2_2) + (PB_y * Ey_1_2_3));
+                    double Ey_1_3_4 = (half_inv_zeta * Ey_1_2_3);
+                    double Ey_1_4_0 = ((PB_y * Ey_1_3_0) + Ey_1_3_1);
+                    double Ey_1_4_1 = (((half_inv_zeta * Ey_1_3_0) + (PB_y * Ey_1_3_1)) + (2.0 * Ey_1_3_2));
+                    double Ey_1_4_2 = (((half_inv_zeta * Ey_1_3_1) + (PB_y * Ey_1_3_2)) + (3.0 * Ey_1_3_3));
+                    double Ey_1_4_3 = (((half_inv_zeta * Ey_1_3_2) + (PB_y * Ey_1_3_3)) + (4.0 * Ey_1_3_4));
+                    double Ey_1_4_4 = ((half_inv_zeta * Ey_1_3_3) + (PB_y * Ey_1_3_4));
+                    double Ey_1_4_5 = (half_inv_zeta * Ey_1_3_4);
+                    double Ey_2_0_0 = ((PA_y * Ey_1_0_0) + Ey_1_0_1);
+                    double Ey_2_0_1 = ((half_inv_zeta * Ey_1_0_0) + (PA_y * Ey_1_0_1));
+                    double Ey_2_0_2 = (half_inv_zeta * Ey_1_0_1);
+                    double Ey_2_1_0 = ((PB_y * Ey_2_0_0) + Ey_2_0_1);
+                    double Ey_2_1_1 = (((half_inv_zeta * Ey_2_0_0) + (PB_y * Ey_2_0_1)) + (2.0 * Ey_2_0_2));
+                    double Ey_2_1_2 = ((half_inv_zeta * Ey_2_0_1) + (PB_y * Ey_2_0_2));
+                    double Ey_2_1_3 = (half_inv_zeta * Ey_2_0_2);
+                    double Ey_2_2_0 = ((PB_y * Ey_2_1_0) + Ey_2_1_1);
+                    double Ey_2_2_1 = (((half_inv_zeta * Ey_2_1_0) + (PB_y * Ey_2_1_1)) + (2.0 * Ey_2_1_2));
+                    double Ey_2_2_2 = (((half_inv_zeta * Ey_2_1_1) + (PB_y * Ey_2_1_2)) + (3.0 * Ey_2_1_3));
+                    double Ey_2_2_3 = ((half_inv_zeta * Ey_2_1_2) + (PB_y * Ey_2_1_3));
+                    double Ey_2_2_4 = (half_inv_zeta * Ey_2_1_3);
+                    double Ey_2_3_0 = ((PB_y * Ey_2_2_0) + Ey_2_2_1);
+                    double Ey_2_3_1 = (((half_inv_zeta * Ey_2_2_0) + (PB_y * Ey_2_2_1)) + (2.0 * Ey_2_2_2));
+                    double Ey_2_3_2 = (((half_inv_zeta * Ey_2_2_1) + (PB_y * Ey_2_2_2)) + (3.0 * Ey_2_2_3));
+                    double Ey_2_3_3 = (((half_inv_zeta * Ey_2_2_2) + (PB_y * Ey_2_2_3)) + (4.0 * Ey_2_2_4));
+                    double Ey_2_3_4 = ((half_inv_zeta * Ey_2_2_3) + (PB_y * Ey_2_2_4));
+                    double Ey_2_3_5 = (half_inv_zeta * Ey_2_2_4);
+                    double Ey_2_4_0 = ((PB_y * Ey_2_3_0) + Ey_2_3_1);
+                    double Ey_2_4_1 = (((half_inv_zeta * Ey_2_3_0) + (PB_y * Ey_2_3_1)) + (2.0 * Ey_2_3_2));
+                    double Ey_2_4_2 = (((half_inv_zeta * Ey_2_3_1) + (PB_y * Ey_2_3_2)) + (3.0 * Ey_2_3_3));
+                    double Ey_2_4_3 = (((half_inv_zeta * Ey_2_3_2) + (PB_y * Ey_2_3_3)) + (4.0 * Ey_2_3_4));
+                    double Ey_2_4_4 = (((half_inv_zeta * Ey_2_3_3) + (PB_y * Ey_2_3_4)) + (5.0 * Ey_2_3_5));
+                    double Ey_2_4_5 = ((half_inv_zeta * Ey_2_3_4) + (PB_y * Ey_2_3_5));
+                    double Ey_2_4_6 = (half_inv_zeta * Ey_2_3_5);
+                    double Ey_3_0_0 = ((PA_y * Ey_2_0_0) + Ey_2_0_1);
+                    double Ey_3_0_1 = (((half_inv_zeta * Ey_2_0_0) + (PA_y * Ey_2_0_1)) + (2.0 * Ey_2_0_2));
+                    double Ey_3_0_2 = ((half_inv_zeta * Ey_2_0_1) + (PA_y * Ey_2_0_2));
+                    double Ey_3_0_3 = (half_inv_zeta * Ey_2_0_2);
+                    double Ey_3_1_0 = ((PB_y * Ey_3_0_0) + Ey_3_0_1);
+                    double Ey_3_1_1 = (((half_inv_zeta * Ey_3_0_0) + (PB_y * Ey_3_0_1)) + (2.0 * Ey_3_0_2));
+                    double Ey_3_1_2 = (((half_inv_zeta * Ey_3_0_1) + (PB_y * Ey_3_0_2)) + (3.0 * Ey_3_0_3));
+                    double Ey_3_1_3 = ((half_inv_zeta * Ey_3_0_2) + (PB_y * Ey_3_0_3));
+                    double Ey_3_1_4 = (half_inv_zeta * Ey_3_0_3);
+                    double Ey_3_2_0 = ((PB_y * Ey_3_1_0) + Ey_3_1_1);
+                    double Ey_3_2_1 = (((half_inv_zeta * Ey_3_1_0) + (PB_y * Ey_3_1_1)) + (2.0 * Ey_3_1_2));
+                    double Ey_3_2_2 = (((half_inv_zeta * Ey_3_1_1) + (PB_y * Ey_3_1_2)) + (3.0 * Ey_3_1_3));
+                    double Ey_3_2_3 = (((half_inv_zeta * Ey_3_1_2) + (PB_y * Ey_3_1_3)) + (4.0 * Ey_3_1_4));
+                    double Ey_3_2_4 = ((half_inv_zeta * Ey_3_1_3) + (PB_y * Ey_3_1_4));
+                    double Ey_3_2_5 = (half_inv_zeta * Ey_3_1_4);
+                    double Ey_3_3_0 = ((PB_y * Ey_3_2_0) + Ey_3_2_1);
+                    double Ey_3_3_1 = (((half_inv_zeta * Ey_3_2_0) + (PB_y * Ey_3_2_1)) + (2.0 * Ey_3_2_2));
+                    double Ey_3_3_2 = (((half_inv_zeta * Ey_3_2_1) + (PB_y * Ey_3_2_2)) + (3.0 * Ey_3_2_3));
+                    double Ey_3_3_3 = (((half_inv_zeta * Ey_3_2_2) + (PB_y * Ey_3_2_3)) + (4.0 * Ey_3_2_4));
+                    double Ey_3_3_4 = (((half_inv_zeta * Ey_3_2_3) + (PB_y * Ey_3_2_4)) + (5.0 * Ey_3_2_5));
+                    double Ey_3_3_5 = ((half_inv_zeta * Ey_3_2_4) + (PB_y * Ey_3_2_5));
+                    double Ey_3_3_6 = (half_inv_zeta * Ey_3_2_5);
+                    double Ey_3_4_0 = ((PB_y * Ey_3_3_0) + Ey_3_3_1);
+                    double Ey_3_4_1 = (((half_inv_zeta * Ey_3_3_0) + (PB_y * Ey_3_3_1)) + (2.0 * Ey_3_3_2));
+                    double Ey_3_4_2 = (((half_inv_zeta * Ey_3_3_1) + (PB_y * Ey_3_3_2)) + (3.0 * Ey_3_3_3));
+                    double Ey_3_4_3 = (((half_inv_zeta * Ey_3_3_2) + (PB_y * Ey_3_3_3)) + (4.0 * Ey_3_3_4));
+                    double Ey_3_4_4 = (((half_inv_zeta * Ey_3_3_3) + (PB_y * Ey_3_3_4)) + (5.0 * Ey_3_3_5));
+                    double Ey_3_4_5 = (((half_inv_zeta * Ey_3_3_4) + (PB_y * Ey_3_3_5)) + (6.0 * Ey_3_3_6));
+                    double Ey_3_4_6 = ((half_inv_zeta * Ey_3_3_5) + (PB_y * Ey_3_3_6));
+                    double Ey_3_4_7 = (half_inv_zeta * Ey_3_3_6);
+                    double Ez_0_0_0 = exp(((zeta * PA_z) * PB_z));
+                    double Ez_0_1_0 = (PB_z * Ez_0_0_0);
+                    double Ez_0_1_1 = (half_inv_zeta * Ez_0_0_0);
+                    double Ez_0_2_0 = ((PB_z * Ez_0_1_0) + Ez_0_1_1);
+                    double Ez_0_2_1 = ((half_inv_zeta * Ez_0_1_0) + (PB_z * Ez_0_1_1));
+                    double Ez_0_2_2 = (half_inv_zeta * Ez_0_1_1);
+                    double Ez_0_3_0 = ((PB_z * Ez_0_2_0) + Ez_0_2_1);
+                    double Ez_0_3_1 = (((half_inv_zeta * Ez_0_2_0) + (PB_z * Ez_0_2_1)) + (2.0 * Ez_0_2_2));
+                    double Ez_0_3_2 = ((half_inv_zeta * Ez_0_2_1) + (PB_z * Ez_0_2_2));
+                    double Ez_0_3_3 = (half_inv_zeta * Ez_0_2_2);
+                    double Ez_0_4_0 = ((PB_z * Ez_0_3_0) + Ez_0_3_1);
+                    double Ez_0_4_1 = (((half_inv_zeta * Ez_0_3_0) + (PB_z * Ez_0_3_1)) + (2.0 * Ez_0_3_2));
+                    double Ez_0_4_2 = (((half_inv_zeta * Ez_0_3_1) + (PB_z * Ez_0_3_2)) + (3.0 * Ez_0_3_3));
+                    double Ez_0_4_3 = ((half_inv_zeta * Ez_0_3_2) + (PB_z * Ez_0_3_3));
+                    double Ez_0_4_4 = (half_inv_zeta * Ez_0_3_3);
+                    double Ez_1_0_0 = (PA_z * Ez_0_0_0);
+                    double Ez_1_0_1 = (half_inv_zeta * Ez_0_0_0);
+                    double Ez_1_1_0 = ((PB_z * Ez_1_0_0) + Ez_1_0_1);
+                    double Ez_1_1_1 = ((half_inv_zeta * Ez_1_0_0) + (PB_z * Ez_1_0_1));
+                    double Ez_1_1_2 = (half_inv_zeta * Ez_1_0_1);
+                    double Ez_1_2_0 = ((PB_z * Ez_1_1_0) + Ez_1_1_1);
+                    double Ez_1_2_1 = (((half_inv_zeta * Ez_1_1_0) + (PB_z * Ez_1_1_1)) + (2.0 * Ez_1_1_2));
+                    double Ez_1_2_2 = ((half_inv_zeta * Ez_1_1_1) + (PB_z * Ez_1_1_2));
+                    double Ez_1_2_3 = (half_inv_zeta * Ez_1_1_2);
+                    double Ez_1_3_0 = ((PB_z * Ez_1_2_0) + Ez_1_2_1);
+                    double Ez_1_3_1 = (((half_inv_zeta * Ez_1_2_0) + (PB_z * Ez_1_2_1)) + (2.0 * Ez_1_2_2));
+                    double Ez_1_3_2 = (((half_inv_zeta * Ez_1_2_1) + (PB_z * Ez_1_2_2)) + (3.0 * Ez_1_2_3));
+                    double Ez_1_3_3 = ((half_inv_zeta * Ez_1_2_2) + (PB_z * Ez_1_2_3));
+                    double Ez_1_3_4 = (half_inv_zeta * Ez_1_2_3);
+                    double Ez_1_4_0 = ((PB_z * Ez_1_3_0) + Ez_1_3_1);
+                    double Ez_1_4_1 = (((half_inv_zeta * Ez_1_3_0) + (PB_z * Ez_1_3_1)) + (2.0 * Ez_1_3_2));
+                    double Ez_1_4_2 = (((half_inv_zeta * Ez_1_3_1) + (PB_z * Ez_1_3_2)) + (3.0 * Ez_1_3_3));
+                    double Ez_1_4_3 = (((half_inv_zeta * Ez_1_3_2) + (PB_z * Ez_1_3_3)) + (4.0 * Ez_1_3_4));
+                    double Ez_1_4_4 = ((half_inv_zeta * Ez_1_3_3) + (PB_z * Ez_1_3_4));
+                    double Ez_1_4_5 = (half_inv_zeta * Ez_1_3_4);
+                    double Ez_2_0_0 = ((PA_z * Ez_1_0_0) + Ez_1_0_1);
+                    double Ez_2_0_1 = ((half_inv_zeta * Ez_1_0_0) + (PA_z * Ez_1_0_1));
+                    double Ez_2_0_2 = (half_inv_zeta * Ez_1_0_1);
+                    double Ez_2_1_0 = ((PB_z * Ez_2_0_0) + Ez_2_0_1);
+                    double Ez_2_1_1 = (((half_inv_zeta * Ez_2_0_0) + (PB_z * Ez_2_0_1)) + (2.0 * Ez_2_0_2));
+                    double Ez_2_1_2 = ((half_inv_zeta * Ez_2_0_1) + (PB_z * Ez_2_0_2));
+                    double Ez_2_1_3 = (half_inv_zeta * Ez_2_0_2);
+                    double Ez_2_2_0 = ((PB_z * Ez_2_1_0) + Ez_2_1_1);
+                    double Ez_2_2_1 = (((half_inv_zeta * Ez_2_1_0) + (PB_z * Ez_2_1_1)) + (2.0 * Ez_2_1_2));
+                    double Ez_2_2_2 = (((half_inv_zeta * Ez_2_1_1) + (PB_z * Ez_2_1_2)) + (3.0 * Ez_2_1_3));
+                    double Ez_2_2_3 = ((half_inv_zeta * Ez_2_1_2) + (PB_z * Ez_2_1_3));
+                    double Ez_2_2_4 = (half_inv_zeta * Ez_2_1_3);
+                    double Ez_2_3_0 = ((PB_z * Ez_2_2_0) + Ez_2_2_1);
+                    double Ez_2_3_1 = (((half_inv_zeta * Ez_2_2_0) + (PB_z * Ez_2_2_1)) + (2.0 * Ez_2_2_2));
+                    double Ez_2_3_2 = (((half_inv_zeta * Ez_2_2_1) + (PB_z * Ez_2_2_2)) + (3.0 * Ez_2_2_3));
+                    double Ez_2_3_3 = (((half_inv_zeta * Ez_2_2_2) + (PB_z * Ez_2_2_3)) + (4.0 * Ez_2_2_4));
+                    double Ez_2_3_4 = ((half_inv_zeta * Ez_2_2_3) + (PB_z * Ez_2_2_4));
+                    double Ez_2_3_5 = (half_inv_zeta * Ez_2_2_4);
+                    double Ez_2_4_0 = ((PB_z * Ez_2_3_0) + Ez_2_3_1);
+                    double Ez_2_4_1 = (((half_inv_zeta * Ez_2_3_0) + (PB_z * Ez_2_3_1)) + (2.0 * Ez_2_3_2));
+                    double Ez_2_4_2 = (((half_inv_zeta * Ez_2_3_1) + (PB_z * Ez_2_3_2)) + (3.0 * Ez_2_3_3));
+                    double Ez_2_4_3 = (((half_inv_zeta * Ez_2_3_2) + (PB_z * Ez_2_3_3)) + (4.0 * Ez_2_3_4));
+                    double Ez_2_4_4 = (((half_inv_zeta * Ez_2_3_3) + (PB_z * Ez_2_3_4)) + (5.0 * Ez_2_3_5));
+                    double Ez_2_4_5 = ((half_inv_zeta * Ez_2_3_4) + (PB_z * Ez_2_3_5));
+                    double Ez_2_4_6 = (half_inv_zeta * Ez_2_3_5);
+                    double Ez_3_0_0 = ((PA_z * Ez_2_0_0) + Ez_2_0_1);
+                    double Ez_3_0_1 = (((half_inv_zeta * Ez_2_0_0) + (PA_z * Ez_2_0_1)) + (2.0 * Ez_2_0_2));
+                    double Ez_3_0_2 = ((half_inv_zeta * Ez_2_0_1) + (PA_z * Ez_2_0_2));
+                    double Ez_3_0_3 = (half_inv_zeta * Ez_2_0_2);
+                    double Ez_3_1_0 = ((PB_z * Ez_3_0_0) + Ez_3_0_1);
+                    double Ez_3_1_1 = (((half_inv_zeta * Ez_3_0_0) + (PB_z * Ez_3_0_1)) + (2.0 * Ez_3_0_2));
+                    double Ez_3_1_2 = (((half_inv_zeta * Ez_3_0_1) + (PB_z * Ez_3_0_2)) + (3.0 * Ez_3_0_3));
+                    double Ez_3_1_3 = ((half_inv_zeta * Ez_3_0_2) + (PB_z * Ez_3_0_3));
+                    double Ez_3_1_4 = (half_inv_zeta * Ez_3_0_3);
+                    double Ez_3_2_0 = ((PB_z * Ez_3_1_0) + Ez_3_1_1);
+                    double Ez_3_2_1 = (((half_inv_zeta * Ez_3_1_0) + (PB_z * Ez_3_1_1)) + (2.0 * Ez_3_1_2));
+                    double Ez_3_2_2 = (((half_inv_zeta * Ez_3_1_1) + (PB_z * Ez_3_1_2)) + (3.0 * Ez_3_1_3));
+                    double Ez_3_2_3 = (((half_inv_zeta * Ez_3_1_2) + (PB_z * Ez_3_1_3)) + (4.0 * Ez_3_1_4));
+                    double Ez_3_2_4 = ((half_inv_zeta * Ez_3_1_3) + (PB_z * Ez_3_1_4));
+                    double Ez_3_2_5 = (half_inv_zeta * Ez_3_1_4);
+                    double Ez_3_3_0 = ((PB_z * Ez_3_2_0) + Ez_3_2_1);
+                    double Ez_3_3_1 = (((half_inv_zeta * Ez_3_2_0) + (PB_z * Ez_3_2_1)) + (2.0 * Ez_3_2_2));
+                    double Ez_3_3_2 = (((half_inv_zeta * Ez_3_2_1) + (PB_z * Ez_3_2_2)) + (3.0 * Ez_3_2_3));
+                    double Ez_3_3_3 = (((half_inv_zeta * Ez_3_2_2) + (PB_z * Ez_3_2_3)) + (4.0 * Ez_3_2_4));
+                    double Ez_3_3_4 = (((half_inv_zeta * Ez_3_2_3) + (PB_z * Ez_3_2_4)) + (5.0 * Ez_3_2_5));
+                    double Ez_3_3_5 = ((half_inv_zeta * Ez_3_2_4) + (PB_z * Ez_3_2_5));
+                    double Ez_3_3_6 = (half_inv_zeta * Ez_3_2_5);
+                    double Ez_3_4_0 = ((PB_z * Ez_3_3_0) + Ez_3_3_1);
+                    double Ez_3_4_1 = (((half_inv_zeta * Ez_3_3_0) + (PB_z * Ez_3_3_1)) + (2.0 * Ez_3_3_2));
+                    double Ez_3_4_2 = (((half_inv_zeta * Ez_3_3_1) + (PB_z * Ez_3_3_2)) + (3.0 * Ez_3_3_3));
+                    double Ez_3_4_3 = (((half_inv_zeta * Ez_3_3_2) + (PB_z * Ez_3_3_3)) + (4.0 * Ez_3_3_4));
+                    double Ez_3_4_4 = (((half_inv_zeta * Ez_3_3_3) + (PB_z * Ez_3_3_4)) + (5.0 * Ez_3_3_5));
+                    double Ez_3_4_5 = (((half_inv_zeta * Ez_3_3_4) + (PB_z * Ez_3_3_5)) + (6.0 * Ez_3_3_6));
+                    double Ez_3_4_6 = ((half_inv_zeta * Ez_3_3_5) + (PB_z * Ez_3_3_6));
+                    double Ez_3_4_7 = (half_inv_zeta * Ez_3_3_6);
+                    Ex[0] = Ex_0_0_0;
+                    Ex[1] = Ex_0_1_0;
+                    Ex[2] = Ex_0_1_1;
+                    Ex[3] = Ex_0_2_0;
+                    Ex[4] = Ex_0_2_1;
+                    Ex[5] = Ex_0_2_2;
+                    Ex[6] = Ex_0_3_0;
+                    Ex[7] = Ex_0_3_1;
+                    Ex[8] = Ex_0_3_2;
+                    Ex[9] = Ex_0_3_3;
+                    Ex[10] = Ex_0_4_0;
+                    Ex[11] = Ex_0_4_1;
+                    Ex[12] = Ex_0_4_2;
+                    Ex[13] = Ex_0_4_3;
+                    Ex[14] = Ex_0_4_4;
+                    Ex[15] = Ex_1_0_0;
+                    Ex[16] = Ex_1_0_1;
+                    Ex[17] = Ex_1_1_0;
+                    Ex[18] = Ex_1_1_1;
+                    Ex[19] = Ex_1_1_2;
+                    Ex[20] = Ex_1_2_0;
+                    Ex[21] = Ex_1_2_1;
+                    Ex[22] = Ex_1_2_2;
+                    Ex[23] = Ex_1_2_3;
+                    Ex[24] = Ex_1_3_0;
+                    Ex[25] = Ex_1_3_1;
+                    Ex[26] = Ex_1_3_2;
+                    Ex[27] = Ex_1_3_3;
+                    Ex[28] = Ex_1_3_4;
+                    Ex[29] = Ex_1_4_0;
+                    Ex[30] = Ex_1_4_1;
+                    Ex[31] = Ex_1_4_2;
+                    Ex[32] = Ex_1_4_3;
+                    Ex[33] = Ex_1_4_4;
+                    Ex[34] = Ex_1_4_5;
+                    Ex[35] = Ex_2_0_0;
+                    Ex[36] = Ex_2_0_1;
+                    Ex[37] = Ex_2_0_2;
+                    Ex[38] = Ex_2_1_0;
+                    Ex[39] = Ex_2_1_1;
+                    Ex[40] = Ex_2_1_2;
+                    Ex[41] = Ex_2_1_3;
+                    Ex[42] = Ex_2_2_0;
+                    Ex[43] = Ex_2_2_1;
+                    Ex[44] = Ex_2_2_2;
+                    Ex[45] = Ex_2_2_3;
+                    Ex[46] = Ex_2_2_4;
+                    Ex[47] = Ex_2_3_0;
+                    Ex[48] = Ex_2_3_1;
+                    Ex[49] = Ex_2_3_2;
+                    Ex[50] = Ex_2_3_3;
+                    Ex[51] = Ex_2_3_4;
+                    Ex[52] = Ex_2_3_5;
+                    Ex[53] = Ex_2_4_0;
+                    Ex[54] = Ex_2_4_1;
+                    Ex[55] = Ex_2_4_2;
+                    Ex[56] = Ex_2_4_3;
+                    Ex[57] = Ex_2_4_4;
+                    Ex[58] = Ex_2_4_5;
+                    Ex[59] = Ex_2_4_6;
+                    Ex[60] = Ex_3_0_0;
+                    Ex[61] = Ex_3_0_1;
+                    Ex[62] = Ex_3_0_2;
+                    Ex[63] = Ex_3_0_3;
+                    Ex[64] = Ex_3_1_0;
+                    Ex[65] = Ex_3_1_1;
+                    Ex[66] = Ex_3_1_2;
+                    Ex[67] = Ex_3_1_3;
+                    Ex[68] = Ex_3_1_4;
+                    Ex[69] = Ex_3_2_0;
+                    Ex[70] = Ex_3_2_1;
+                    Ex[71] = Ex_3_2_2;
+                    Ex[72] = Ex_3_2_3;
+                    Ex[73] = Ex_3_2_4;
+                    Ex[74] = Ex_3_2_5;
+                    Ex[75] = Ex_3_3_0;
+                    Ex[76] = Ex_3_3_1;
+                    Ex[77] = Ex_3_3_2;
+                    Ex[78] = Ex_3_3_3;
+                    Ex[79] = Ex_3_3_4;
+                    Ex[80] = Ex_3_3_5;
+                    Ex[81] = Ex_3_3_6;
+                    Ex[82] = Ex_3_4_0;
+                    Ex[83] = Ex_3_4_1;
+                    Ex[84] = Ex_3_4_2;
+                    Ex[85] = Ex_3_4_3;
+                    Ex[86] = Ex_3_4_4;
+                    Ex[87] = Ex_3_4_5;
+                    Ex[88] = Ex_3_4_6;
+                    Ex[89] = Ex_3_4_7;
+                    Ey[0] = Ey_0_0_0;
+                    Ey[1] = Ey_0_1_0;
+                    Ey[2] = Ey_0_1_1;
+                    Ey[3] = Ey_0_2_0;
+                    Ey[4] = Ey_0_2_1;
+                    Ey[5] = Ey_0_2_2;
+                    Ey[6] = Ey_0_3_0;
+                    Ey[7] = Ey_0_3_1;
+                    Ey[8] = Ey_0_3_2;
+                    Ey[9] = Ey_0_3_3;
+                    Ey[10] = Ey_0_4_0;
+                    Ey[11] = Ey_0_4_1;
+                    Ey[12] = Ey_0_4_2;
+                    Ey[13] = Ey_0_4_3;
+                    Ey[14] = Ey_0_4_4;
+                    Ey[15] = Ey_1_0_0;
+                    Ey[16] = Ey_1_0_1;
+                    Ey[17] = Ey_1_1_0;
+                    Ey[18] = Ey_1_1_1;
+                    Ey[19] = Ey_1_1_2;
+                    Ey[20] = Ey_1_2_0;
+                    Ey[21] = Ey_1_2_1;
+                    Ey[22] = Ey_1_2_2;
+                    Ey[23] = Ey_1_2_3;
+                    Ey[24] = Ey_1_3_0;
+                    Ey[25] = Ey_1_3_1;
+                    Ey[26] = Ey_1_3_2;
+                    Ey[27] = Ey_1_3_3;
+                    Ey[28] = Ey_1_3_4;
+                    Ey[29] = Ey_1_4_0;
+                    Ey[30] = Ey_1_4_1;
+                    Ey[31] = Ey_1_4_2;
+                    Ey[32] = Ey_1_4_3;
+                    Ey[33] = Ey_1_4_4;
+                    Ey[34] = Ey_1_4_5;
+                    Ey[35] = Ey_2_0_0;
+                    Ey[36] = Ey_2_0_1;
+                    Ey[37] = Ey_2_0_2;
+                    Ey[38] = Ey_2_1_0;
+                    Ey[39] = Ey_2_1_1;
+                    Ey[40] = Ey_2_1_2;
+                    Ey[41] = Ey_2_1_3;
+                    Ey[42] = Ey_2_2_0;
+                    Ey[43] = Ey_2_2_1;
+                    Ey[44] = Ey_2_2_2;
+                    Ey[45] = Ey_2_2_3;
+                    Ey[46] = Ey_2_2_4;
+                    Ey[47] = Ey_2_3_0;
+                    Ey[48] = Ey_2_3_1;
+                    Ey[49] = Ey_2_3_2;
+                    Ey[50] = Ey_2_3_3;
+                    Ey[51] = Ey_2_3_4;
+                    Ey[52] = Ey_2_3_5;
+                    Ey[53] = Ey_2_4_0;
+                    Ey[54] = Ey_2_4_1;
+                    Ey[55] = Ey_2_4_2;
+                    Ey[56] = Ey_2_4_3;
+                    Ey[57] = Ey_2_4_4;
+                    Ey[58] = Ey_2_4_5;
+                    Ey[59] = Ey_2_4_6;
+                    Ey[60] = Ey_3_0_0;
+                    Ey[61] = Ey_3_0_1;
+                    Ey[62] = Ey_3_0_2;
+                    Ey[63] = Ey_3_0_3;
+                    Ey[64] = Ey_3_1_0;
+                    Ey[65] = Ey_3_1_1;
+                    Ey[66] = Ey_3_1_2;
+                    Ey[67] = Ey_3_1_3;
+                    Ey[68] = Ey_3_1_4;
+                    Ey[69] = Ey_3_2_0;
+                    Ey[70] = Ey_3_2_1;
+                    Ey[71] = Ey_3_2_2;
+                    Ey[72] = Ey_3_2_3;
+                    Ey[73] = Ey_3_2_4;
+                    Ey[74] = Ey_3_2_5;
+                    Ey[75] = Ey_3_3_0;
+                    Ey[76] = Ey_3_3_1;
+                    Ey[77] = Ey_3_3_2;
+                    Ey[78] = Ey_3_3_3;
+                    Ey[79] = Ey_3_3_4;
+                    Ey[80] = Ey_3_3_5;
+                    Ey[81] = Ey_3_3_6;
+                    Ey[82] = Ey_3_4_0;
+                    Ey[83] = Ey_3_4_1;
+                    Ey[84] = Ey_3_4_2;
+                    Ey[85] = Ey_3_4_3;
+                    Ey[86] = Ey_3_4_4;
+                    Ey[87] = Ey_3_4_5;
+                    Ey[88] = Ey_3_4_6;
+                    Ey[89] = Ey_3_4_7;
+                    Ez[0] = Ez_0_0_0;
+                    Ez[1] = Ez_0_1_0;
+                    Ez[2] = Ez_0_1_1;
+                    Ez[3] = Ez_0_2_0;
+                    Ez[4] = Ez_0_2_1;
+                    Ez[5] = Ez_0_2_2;
+                    Ez[6] = Ez_0_3_0;
+                    Ez[7] = Ez_0_3_1;
+                    Ez[8] = Ez_0_3_2;
+                    Ez[9] = Ez_0_3_3;
+                    Ez[10] = Ez_0_4_0;
+                    Ez[11] = Ez_0_4_1;
+                    Ez[12] = Ez_0_4_2;
+                    Ez[13] = Ez_0_4_3;
+                    Ez[14] = Ez_0_4_4;
+                    Ez[15] = Ez_1_0_0;
+                    Ez[16] = Ez_1_0_1;
+                    Ez[17] = Ez_1_1_0;
+                    Ez[18] = Ez_1_1_1;
+                    Ez[19] = Ez_1_1_2;
+                    Ez[20] = Ez_1_2_0;
+                    Ez[21] = Ez_1_2_1;
+                    Ez[22] = Ez_1_2_2;
+                    Ez[23] = Ez_1_2_3;
+                    Ez[24] = Ez_1_3_0;
+                    Ez[25] = Ez_1_3_1;
+                    Ez[26] = Ez_1_3_2;
+                    Ez[27] = Ez_1_3_3;
+                    Ez[28] = Ez_1_3_4;
+                    Ez[29] = Ez_1_4_0;
+                    Ez[30] = Ez_1_4_1;
+                    Ez[31] = Ez_1_4_2;
+                    Ez[32] = Ez_1_4_3;
+                    Ez[33] = Ez_1_4_4;
+                    Ez[34] = Ez_1_4_5;
+                    Ez[35] = Ez_2_0_0;
+                    Ez[36] = Ez_2_0_1;
+                    Ez[37] = Ez_2_0_2;
+                    Ez[38] = Ez_2_1_0;
+                    Ez[39] = Ez_2_1_1;
+                    Ez[40] = Ez_2_1_2;
+                    Ez[41] = Ez_2_1_3;
+                    Ez[42] = Ez_2_2_0;
+                    Ez[43] = Ez_2_2_1;
+                    Ez[44] = Ez_2_2_2;
+                    Ez[45] = Ez_2_2_3;
+                    Ez[46] = Ez_2_2_4;
+                    Ez[47] = Ez_2_3_0;
+                    Ez[48] = Ez_2_3_1;
+                    Ez[49] = Ez_2_3_2;
+                    Ez[50] = Ez_2_3_3;
+                    Ez[51] = Ez_2_3_4;
+                    Ez[52] = Ez_2_3_5;
+                    Ez[53] = Ez_2_4_0;
+                    Ez[54] = Ez_2_4_1;
+                    Ez[55] = Ez_2_4_2;
+                    Ez[56] = Ez_2_4_3;
+                    Ez[57] = Ez_2_4_4;
+                    Ez[58] = Ez_2_4_5;
+                    Ez[59] = Ez_2_4_6;
+                    Ez[60] = Ez_3_0_0;
+                    Ez[61] = Ez_3_0_1;
+                    Ez[62] = Ez_3_0_2;
+                    Ez[63] = Ez_3_0_3;
+                    Ez[64] = Ez_3_1_0;
+                    Ez[65] = Ez_3_1_1;
+                    Ez[66] = Ez_3_1_2;
+                    Ez[67] = Ez_3_1_3;
+                    Ez[68] = Ez_3_1_4;
+                    Ez[69] = Ez_3_2_0;
+                    Ez[70] = Ez_3_2_1;
+                    Ez[71] = Ez_3_2_2;
+                    Ez[72] = Ez_3_2_3;
+                    Ez[73] = Ez_3_2_4;
+                    Ez[74] = Ez_3_2_5;
+                    Ez[75] = Ez_3_3_0;
+                    Ez[76] = Ez_3_3_1;
+                    Ez[77] = Ez_3_3_2;
+                    Ez[78] = Ez_3_3_3;
+                    Ez[79] = Ez_3_3_4;
+                    Ez[80] = Ez_3_3_5;
+                    Ez[81] = Ez_3_3_6;
+                    Ez[82] = Ez_3_4_0;
+                    Ez[83] = Ez_3_4_1;
+                    Ez[84] = Ez_3_4_2;
+                    Ez[85] = Ez_3_4_3;
+                    Ez[86] = Ez_3_4_4;
+                    Ez[87] = Ez_3_4_5;
+                    Ez[88] = Ez_3_4_6;
+                    Ez[89] = Ez_3_4_7;
                 }
-            }
-            // U[t] = SUM_tau [t+tau]^(0) E^q_tau over the live tau of this aux row, for
-            // every |t| <= la + lb + 2
-            for (int32_t h_x = 0; h_x < 6; h_x += 1) {
-                for (int32_t h_y = 0; h_y < ((5 - h_x) + 1); h_y += 1) {
-                    for (int32_t h_z = 0; h_z < (((5 - h_x) - h_y) + 1); h_z += 1) {
-                        double u = 0.0;
-                        for (int32_t c_tx = (qx - (2 * (qx / 2))); c_tx < (qx + 1); c_tx += 2) {
-                            double c_sy = 0.0;
-                            for (int32_t c_ty = (qy - (2 * (qy / 2))); c_ty < (qy + 1); c_ty += 2) {
-                                double c_sz = 0.0;
-                                for (int32_t c_tz = (qz - (2 * (qz / 2))); c_tz < (qz + 1); c_tz += 2) {
-                                    c_sz = (c_sz + (Cz[((qz * 5) + c_tz)] * R[(((((((h_x + c_tx) + ((h_y + c_ty) + (h_z + c_tz))) * (((h_x + c_tx) + ((h_y + c_ty) + (h_z + c_tz))) + 1)) * (((h_x + c_tx) + ((h_y + c_ty) + (h_z + c_tz))) + 2)) / 6) + ((((h_y + c_ty) + (h_z + c_tz)) * (((h_y + c_ty) + (h_z + c_tz)) + 1)) / 2)) + (h_z + c_tz))]));
+                double aq = alpha[ik];
+                double PQ_x = (P0 - a_x[ik]);
+                double PQ_y = (P1 - a_y[ik]);
+                double PQ_z = (P2 - a_z[ik]);
+                double theta = sqrt(((ze * aq) / (ze + aq)));
+                // [t+tau]^(0) by the plan's DAG for the quartet (3,2|4,0) at L + 2 = 9, the
+                // targets no U reads dropped, each live one stored into R as it forms
+                // [0]^(m) = (2/sqrt(pi)) theta (-2 theta^2)^m F_m(theta^2 |PQ|^2), j_engine.md
+                // 'Two defects in the source'
+                double t2 = (theta * theta);
+                double T = (t2 * (((PQ_x * PQ_x) + (PQ_y * PQ_y)) + (PQ_z * PQ_z)));
+                double s = ((-2.0) * t2);
+                double W0 = (1.1283791670955126 * theta);
+                double W1 = (W0 * s);
+                double W2 = (W1 * s);
+                double W3 = (W2 * s);
+                double W4 = (W3 * s);
+                double W5 = (W4 * s);
+                double W6 = (W5 * s);
+                double W7 = (W6 * s);
+                double W8 = (W7 * s);
+                double W9 = (W8 * s);
+                double boys[10];
+                eval_boys<9>(T, boys);
+                // [JEngine, v2, eqs. 10-12], reduction form
+                double R0_0_0_9 = (W9 * boys[9]);
+                double R0_0_0_8 = (W8 * boys[8]);
+                double R0_0_1_8 = (PQ_z * R0_0_0_9);
+                double R0_1_0_8 = (PQ_y * R0_0_0_9);
+                double R1_0_0_8 = (PQ_x * R0_0_0_9);
+                double R0_0_0_7 = (W7 * boys[7]);
+                double R0_0_1_7 = (PQ_z * R0_0_0_8);
+                double R0_1_0_7 = (PQ_y * R0_0_0_8);
+                double R1_0_0_7 = (PQ_x * R0_0_0_8);
+                double R0_0_2_7 = ((PQ_z * R0_0_1_8) + R0_0_0_8);
+                double R0_2_0_7 = ((PQ_y * R0_1_0_8) + R0_0_0_8);
+                double R2_0_0_7 = ((PQ_x * R1_0_0_8) + R0_0_0_8);
+                double R0_0_0_6 = (W6 * boys[6]);
+                double R0_0_1_6 = (PQ_z * R0_0_0_7);
+                double R0_1_0_6 = (PQ_y * R0_0_0_7);
+                double R1_0_0_6 = (PQ_x * R0_0_0_7);
+                double R0_0_2_6 = ((PQ_z * R0_0_1_7) + R0_0_0_7);
+                double R0_2_0_6 = ((PQ_y * R0_1_0_7) + R0_0_0_7);
+                double R2_0_0_6 = ((PQ_x * R1_0_0_7) + R0_0_0_7);
+                double R0_0_3_6 = ((PQ_z * R0_0_2_7) + (2.0 * R0_0_1_7));
+                double R0_3_0_6 = ((PQ_y * R0_2_0_7) + (2.0 * R0_1_0_7));
+                double R3_0_0_6 = ((PQ_x * R2_0_0_7) + (2.0 * R1_0_0_7));
+                double R0_0_0_5 = (W5 * boys[5]);
+                double R0_0_1_5 = (PQ_z * R0_0_0_6);
+                double R0_1_0_5 = (PQ_y * R0_0_0_6);
+                double R1_0_0_5 = (PQ_x * R0_0_0_6);
+                double R0_0_2_5 = ((PQ_z * R0_0_1_6) + R0_0_0_6);
+                double R0_2_0_5 = ((PQ_y * R0_1_0_6) + R0_0_0_6);
+                double R2_0_0_5 = ((PQ_x * R1_0_0_6) + R0_0_0_6);
+                double R0_0_3_5 = ((PQ_z * R0_0_2_6) + (2.0 * R0_0_1_6));
+                double R0_3_0_5 = ((PQ_y * R0_2_0_6) + (2.0 * R0_1_0_6));
+                double R3_0_0_5 = ((PQ_x * R2_0_0_6) + (2.0 * R1_0_0_6));
+                double R0_0_4_5 = ((PQ_z * R0_0_3_6) + (3.0 * R0_0_2_6));
+                double R0_4_0_5 = ((PQ_y * R0_3_0_6) + (3.0 * R0_2_0_6));
+                double R3_1_0_5 = (PQ_y * R3_0_0_6);
+                double R4_0_0_5 = ((PQ_x * R3_0_0_6) + (3.0 * R2_0_0_6));
+                double R0_0_0_4 = (W4 * boys[4]);
+                double R0_0_1_4 = (PQ_z * R0_0_0_5);
+                double R0_1_0_4 = (PQ_y * R0_0_0_5);
+                double R1_0_0_4 = (PQ_x * R0_0_0_5);
+                double R0_0_2_4 = ((PQ_z * R0_0_1_5) + R0_0_0_5);
+                double R0_2_0_4 = ((PQ_y * R0_1_0_5) + R0_0_0_5);
+                double R2_0_0_4 = ((PQ_x * R1_0_0_5) + R0_0_0_5);
+                double R0_0_3_4 = ((PQ_z * R0_0_2_5) + (2.0 * R0_0_1_5));
+                double R0_3_0_4 = ((PQ_y * R0_2_0_5) + (2.0 * R0_1_0_5));
+                double R3_0_0_4 = ((PQ_x * R2_0_0_5) + (2.0 * R1_0_0_5));
+                double R0_0_4_4 = ((PQ_z * R0_0_3_5) + (3.0 * R0_0_2_5));
+                double R0_3_1_4 = (PQ_z * R0_3_0_5);
+                double R0_4_0_4 = ((PQ_y * R0_3_0_5) + (3.0 * R0_2_0_5));
+                double R1_0_3_4 = (PQ_x * R0_0_3_5);
+                double R3_1_0_4 = (PQ_y * R3_0_0_5);
+                double R4_0_0_4 = ((PQ_x * R3_0_0_5) + (3.0 * R2_0_0_5));
+                double R0_0_5_4 = ((PQ_z * R0_0_4_5) + (4.0 * R0_0_3_5));
+                double R0_1_4_4 = (PQ_y * R0_0_4_5);
+                double R0_4_1_4 = (PQ_z * R0_4_0_5);
+                double R0_5_0_4 = ((PQ_y * R0_4_0_5) + (4.0 * R0_3_0_5));
+                double R1_0_4_4 = (PQ_x * R0_0_4_5);
+                double R3_2_0_4 = ((PQ_y * R3_1_0_5) + R3_0_0_5);
+                double R4_0_1_4 = (PQ_z * R4_0_0_5);
+                double R4_1_0_4 = (PQ_y * R4_0_0_5);
+                double R5_0_0_4 = ((PQ_x * R4_0_0_5) + (4.0 * R3_0_0_5));
+                double R0_0_0_3 = (W3 * boys[3]);
+                double R0_0_1_3 = (PQ_z * R0_0_0_4);
+                double R0_1_0_3 = (PQ_y * R0_0_0_4);
+                double R1_0_0_3 = (PQ_x * R0_0_0_4);
+                double R0_0_2_3 = ((PQ_z * R0_0_1_4) + R0_0_0_4);
+                double R0_2_0_3 = ((PQ_y * R0_1_0_4) + R0_0_0_4);
+                double R2_0_0_3 = ((PQ_x * R1_0_0_4) + R0_0_0_4);
+                double R0_0_3_3 = ((PQ_z * R0_0_2_4) + (2.0 * R0_0_1_4));
+                double R0_3_0_3 = ((PQ_y * R0_2_0_4) + (2.0 * R0_1_0_4));
+                double R2_1_0_3 = (PQ_y * R2_0_0_4);
+                double R3_0_0_3 = ((PQ_x * R2_0_0_4) + (2.0 * R1_0_0_4));
+                double R0_0_4_3 = ((PQ_z * R0_0_3_4) + (3.0 * R0_0_2_4));
+                double R0_3_1_3 = (PQ_z * R0_3_0_4);
+                double R0_4_0_3 = ((PQ_y * R0_3_0_4) + (3.0 * R0_2_0_4));
+                double R1_0_3_3 = (PQ_x * R0_0_3_4);
+                double R3_1_0_3 = (PQ_y * R3_0_0_4);
+                double R4_0_0_3 = ((PQ_x * R3_0_0_4) + (3.0 * R2_0_0_4));
+                double R0_0_5_3 = ((PQ_z * R0_0_4_4) + (4.0 * R0_0_3_4));
+                double R0_1_4_3 = (PQ_y * R0_0_4_4);
+                double R0_3_2_3 = ((PQ_z * R0_3_1_4) + R0_3_0_4);
+                double R0_4_1_3 = (PQ_z * R0_4_0_4);
+                double R0_5_0_3 = ((PQ_y * R0_4_0_4) + (4.0 * R0_3_0_4));
+                double R1_0_4_3 = (PQ_x * R0_0_4_4);
+                double R2_0_3_3 = ((PQ_x * R1_0_3_4) + R0_0_3_4);
+                double R3_2_0_3 = ((PQ_y * R3_1_0_4) + R3_0_0_4);
+                double R4_0_1_3 = (PQ_z * R4_0_0_4);
+                double R4_1_0_3 = (PQ_y * R4_0_0_4);
+                double R5_0_0_3 = ((PQ_x * R4_0_0_4) + (4.0 * R3_0_0_4));
+                double R0_0_6_3 = ((PQ_z * R0_0_5_4) + (5.0 * R0_0_4_4));
+                double R0_2_4_3 = ((PQ_y * R0_1_4_4) + R0_0_4_4);
+                double R0_4_2_3 = ((PQ_z * R0_4_1_4) + R0_4_0_4);
+                double R0_6_0_3 = ((PQ_y * R0_5_0_4) + (5.0 * R0_4_0_4));
+                double R2_0_4_3 = ((PQ_x * R1_0_4_4) + R0_0_4_4);
+                double R3_3_0_3 = ((PQ_y * R3_2_0_4) + (2.0 * R3_1_0_4));
+                double R4_0_2_3 = ((PQ_z * R4_0_1_4) + R4_0_0_4);
+                double R4_2_0_3 = ((PQ_y * R4_1_0_4) + R4_0_0_4);
+                double R6_0_0_3 = ((PQ_x * R5_0_0_4) + (5.0 * R4_0_0_4));
+                double R0_0_0_2 = (W2 * boys[2]);
+                double R0_0_1_2 = (PQ_z * R0_0_0_3);
+                double R0_1_0_2 = (PQ_y * R0_0_0_3);
+                double R1_0_0_2 = (PQ_x * R0_0_0_3);
+                double R0_0_2_2 = ((PQ_z * R0_0_1_3) + R0_0_0_3);
+                double R0_2_0_2 = ((PQ_y * R0_1_0_3) + R0_0_0_3);
+                double R2_0_0_2 = ((PQ_x * R1_0_0_3) + R0_0_0_3);
+                double R0_0_3_2 = ((PQ_z * R0_0_2_3) + (2.0 * R0_0_1_3));
+                double R0_2_1_2 = (PQ_z * R0_2_0_3);
+                double R0_3_0_2 = ((PQ_y * R0_2_0_3) + (2.0 * R0_1_0_3));
+                double R1_0_2_2 = (PQ_x * R0_0_2_3);
+                double R2_1_0_2 = (PQ_y * R2_0_0_3);
+                double R3_0_0_2 = ((PQ_x * R2_0_0_3) + (2.0 * R1_0_0_3));
+                double R0_0_4_2 = ((PQ_z * R0_0_3_3) + (3.0 * R0_0_2_3));
+                double R0_1_3_2 = (PQ_y * R0_0_3_3);
+                double R0_3_1_2 = (PQ_z * R0_3_0_3);
+                double R0_4_0_2 = ((PQ_y * R0_3_0_3) + (3.0 * R0_2_0_3));
+                double R1_0_3_2 = (PQ_x * R0_0_3_3);
+                double R2_2_0_2 = ((PQ_y * R2_1_0_3) + R2_0_0_3);
+                double R3_0_1_2 = (PQ_z * R3_0_0_3);
+                double R3_1_0_2 = (PQ_y * R3_0_0_3);
+                double R4_0_0_2 = ((PQ_x * R3_0_0_3) + (3.0 * R2_0_0_3));
+                double R0_0_5_2 = ((PQ_z * R0_0_4_3) + (4.0 * R0_0_3_3));
+                double R0_1_4_2 = (PQ_y * R0_0_4_3);
+                double R0_3_2_2 = ((PQ_z * R0_3_1_3) + R0_3_0_3);
+                double R0_4_1_2 = (PQ_z * R0_4_0_3);
+                double R0_5_0_2 = ((PQ_y * R0_4_0_3) + (4.0 * R0_3_0_3));
+                double R1_0_4_2 = (PQ_x * R0_0_4_3);
+                double R1_4_0_2 = (PQ_x * R0_4_0_3);
+                double R2_0_3_2 = ((PQ_x * R1_0_3_3) + R0_0_3_3);
+                double R3_2_0_2 = ((PQ_y * R3_1_0_3) + R3_0_0_3);
+                double R4_0_1_2 = (PQ_z * R4_0_0_3);
+                double R4_1_0_2 = (PQ_y * R4_0_0_3);
+                double R5_0_0_2 = ((PQ_x * R4_0_0_3) + (4.0 * R3_0_0_3));
+                double R0_0_6_2 = ((PQ_z * R0_0_5_3) + (5.0 * R0_0_4_3));
+                double R0_1_5_2 = (PQ_y * R0_0_5_3);
+                double R0_3_3_2 = ((PQ_z * R0_3_2_3) + (2.0 * R0_3_1_3));
+                double R0_4_2_2 = ((PQ_z * R0_4_1_3) + R0_4_0_3);
+                double R0_6_0_2 = ((PQ_y * R0_5_0_3) + (5.0 * R0_4_0_3));
+                double R1_5_0_2 = (PQ_x * R0_5_0_3);
+                double R2_0_4_2 = ((PQ_x * R1_0_4_3) + R0_0_4_3);
+                double R3_0_3_2 = ((PQ_x * R2_0_3_3) + (2.0 * R1_0_3_3));
+                double R3_3_0_2 = ((PQ_y * R3_2_0_3) + (2.0 * R3_1_0_3));
+                double R4_2_0_2 = ((PQ_y * R4_1_0_3) + R4_0_0_3);
+                double R5_0_1_2 = (PQ_z * R5_0_0_3);
+                double R6_0_0_2 = ((PQ_x * R5_0_0_3) + (5.0 * R4_0_0_3));
+                double R0_0_7_2 = ((PQ_z * R0_0_6_3) + (6.0 * R0_0_5_3));
+                double R0_1_6_2 = (PQ_y * R0_0_6_3);
+                double R0_3_4_2 = ((PQ_y * R0_2_4_3) + (2.0 * R0_1_4_3));
+                double R0_4_3_2 = ((PQ_z * R0_4_2_3) + (2.0 * R0_4_1_3));
+                double R0_5_2_2 = ((PQ_y * R0_4_2_3) + (4.0 * R0_3_2_3));
+                double R0_7_0_2 = ((PQ_y * R0_6_0_3) + (6.0 * R0_5_0_3));
+                double R1_6_0_2 = (PQ_x * R0_6_0_3);
+                double R2_0_5_2 = ((PQ_z * R2_0_4_3) + (4.0 * R2_0_3_3));
+                double R3_0_4_2 = ((PQ_x * R2_0_4_3) + (2.0 * R1_0_4_3));
+                double R3_3_1_2 = (PQ_z * R3_3_0_3);
+                double R3_4_0_2 = ((PQ_y * R3_3_0_3) + (3.0 * R3_2_0_3));
+                double R4_0_3_2 = ((PQ_z * R4_0_2_3) + (2.0 * R4_0_1_3));
+                double R4_3_0_2 = ((PQ_y * R4_2_0_3) + (2.0 * R4_1_0_3));
+                double R5_2_0_2 = ((PQ_x * R4_2_0_3) + (4.0 * R3_2_0_3));
+                double R6_0_1_2 = (PQ_z * R6_0_0_3);
+                double R7_0_0_2 = ((PQ_x * R6_0_0_3) + (6.0 * R5_0_0_3));
+                double R0_0_0_1 = (W1 * boys[1]);
+                double R0_0_1_1 = (PQ_z * R0_0_0_2);
+                double R0_1_0_1 = (PQ_y * R0_0_0_2);
+                double R1_0_0_1 = (PQ_x * R0_0_0_2);
+                double R0_0_2_1 = ((PQ_z * R0_0_1_2) + R0_0_0_2);
+                double R0_2_0_1 = ((PQ_y * R0_1_0_2) + R0_0_0_2);
+                double R1_1_0_1 = (PQ_y * R1_0_0_2);
+                double R2_0_0_1 = ((PQ_x * R1_0_0_2) + R0_0_0_2);
+                double R0_0_3_1 = ((PQ_z * R0_0_2_2) + (2.0 * R0_0_1_2));
+                double R0_2_1_1 = (PQ_z * R0_2_0_2);
+                double R0_3_0_1 = ((PQ_y * R0_2_0_2) + (2.0 * R0_1_0_2));
+                double R1_0_2_1 = (PQ_x * R0_0_2_2);
+                double R2_1_0_1 = (PQ_y * R2_0_0_2);
+                double R3_0_0_1 = ((PQ_x * R2_0_0_2) + (2.0 * R1_0_0_2));
+                double R0_0_4_1 = ((PQ_z * R0_0_3_2) + (3.0 * R0_0_2_2));
+                double R0_2_2_1 = ((PQ_z * R0_2_1_2) + R0_2_0_2);
+                double R0_3_1_1 = (PQ_z * R0_3_0_2);
+                double R0_4_0_1 = ((PQ_y * R0_3_0_2) + (3.0 * R0_2_0_2));
+                double R1_0_3_1 = (PQ_x * R0_0_3_2);
+                double R2_0_2_1 = ((PQ_x * R1_0_2_2) + R0_0_2_2);
+                double R2_2_0_1 = ((PQ_y * R2_1_0_2) + R2_0_0_2);
+                double R3_1_0_1 = (PQ_y * R3_0_0_2);
+                double R4_0_0_1 = ((PQ_x * R3_0_0_2) + (3.0 * R2_0_0_2));
+                double R0_0_5_1 = ((PQ_z * R0_0_4_2) + (4.0 * R0_0_3_2));
+                double R0_1_4_1 = (PQ_y * R0_0_4_2);
+                double R0_2_3_1 = ((PQ_y * R0_1_3_2) + R0_0_3_2);
+                double R0_3_2_1 = ((PQ_z * R0_3_1_2) + R0_3_0_2);
+                double R0_4_1_1 = (PQ_z * R0_4_0_2);
+                double R0_5_0_1 = ((PQ_y * R0_4_0_2) + (4.0 * R0_3_0_2));
+                double R2_0_3_1 = ((PQ_x * R1_0_3_2) + R0_0_3_2);
+                double R2_2_1_1 = (PQ_z * R2_2_0_2);
+                double R2_3_0_1 = ((PQ_y * R2_2_0_2) + (2.0 * R2_1_0_2));
+                double R3_0_2_1 = ((PQ_z * R3_0_1_2) + R3_0_0_2);
+                double R3_2_0_1 = ((PQ_y * R3_1_0_2) + R3_0_0_2);
+                double R4_0_1_1 = (PQ_z * R4_0_0_2);
+                double R5_0_0_1 = ((PQ_x * R4_0_0_2) + (4.0 * R3_0_0_2));
+                double R0_0_6_1 = ((PQ_z * R0_0_5_2) + (5.0 * R0_0_4_2));
+                double R0_1_5_1 = (PQ_y * R0_0_5_2);
+                double R0_2_4_1 = ((PQ_y * R0_1_4_2) + R0_0_4_2);
+                double R0_3_3_1 = ((PQ_z * R0_3_2_2) + (2.0 * R0_3_1_2));
+                double R0_4_2_1 = ((PQ_z * R0_4_1_2) + R0_4_0_2);
+                double R0_5_1_1 = (PQ_z * R0_5_0_2);
+                double R0_6_0_1 = ((PQ_y * R0_5_0_2) + (5.0 * R0_4_0_2));
+                double R1_3_2_1 = (PQ_x * R0_3_2_2);
+                double R2_0_4_1 = ((PQ_x * R1_0_4_2) + R0_0_4_2);
+                double R2_1_3_1 = (PQ_y * R2_0_3_2);
+                double R2_4_0_1 = ((PQ_x * R1_4_0_2) + R0_4_0_2);
+                double R3_0_3_1 = ((PQ_x * R2_0_3_2) + (2.0 * R1_0_3_2));
+                double R3_2_1_1 = (PQ_z * R3_2_0_2);
+                double R3_3_0_1 = ((PQ_y * R3_2_0_2) + (2.0 * R3_1_0_2));
+                double R4_0_2_1 = ((PQ_z * R4_0_1_2) + R4_0_0_2);
+                double R4_2_0_1 = ((PQ_y * R4_1_0_2) + R4_0_0_2);
+                double R5_0_1_1 = (PQ_z * R5_0_0_2);
+                double R6_0_0_1 = ((PQ_x * R5_0_0_2) + (5.0 * R4_0_0_2));
+                double R0_0_7_1 = ((PQ_z * R0_0_6_2) + (6.0 * R0_0_5_2));
+                double R0_1_6_1 = (PQ_y * R0_0_6_2);
+                double R0_2_5_1 = ((PQ_y * R0_1_5_2) + R0_0_5_2);
+                double R0_3_4_1 = ((PQ_z * R0_3_3_2) + (3.0 * R0_3_2_2));
+                double R0_4_3_1 = ((PQ_z * R0_4_2_2) + (2.0 * R0_4_1_2));
+                double R0_5_2_1 = ((PQ_y * R0_4_2_2) + (4.0 * R0_3_2_2));
+                double R0_6_1_1 = (PQ_z * R0_6_0_2);
+                double R0_7_0_1 = ((PQ_y * R0_6_0_2) + (6.0 * R0_5_0_2));
+                double R1_3_3_1 = (PQ_x * R0_3_3_2);
+                double R1_4_2_1 = (PQ_x * R0_4_2_2);
+                double R2_0_5_1 = ((PQ_z * R2_0_4_2) + (4.0 * R2_0_3_2));
+                double R2_1_4_1 = (PQ_y * R2_0_4_2);
+                double R2_5_0_1 = ((PQ_x * R1_5_0_2) + R0_5_0_2);
+                double R3_0_4_1 = ((PQ_x * R2_0_4_2) + (2.0 * R1_0_4_2));
+                double R3_1_3_1 = (PQ_y * R3_0_3_2);
+                double R3_3_1_1 = (PQ_z * R3_3_0_2);
+                double R3_4_0_1 = ((PQ_y * R3_3_0_2) + (3.0 * R3_2_0_2));
+                double R4_0_3_1 = ((PQ_x * R3_0_3_2) + (3.0 * R2_0_3_2));
+                double R4_2_1_1 = (PQ_z * R4_2_0_2);
+                double R4_3_0_1 = ((PQ_y * R4_2_0_2) + (2.0 * R4_1_0_2));
+                double R5_0_2_1 = ((PQ_z * R5_0_1_2) + R5_0_0_2);
+                double R5_2_0_1 = ((PQ_x * R4_2_0_2) + (4.0 * R3_2_0_2));
+                double R6_0_1_1 = (PQ_z * R6_0_0_2);
+                double R7_0_0_1 = ((PQ_x * R6_0_0_2) + (6.0 * R5_0_0_2));
+                double R0_0_8_1 = ((PQ_z * R0_0_7_2) + (7.0 * R0_0_6_2));
+                double R0_2_6_1 = ((PQ_y * R0_1_6_2) + R0_0_6_2);
+                double R0_3_5_1 = ((PQ_z * R0_3_4_2) + (4.0 * R0_3_3_2));
+                double R0_5_3_1 = ((PQ_y * R0_4_3_2) + (4.0 * R0_3_3_2));
+                double R0_7_1_1 = (PQ_z * R0_7_0_2);
+                double R0_8_0_1 = ((PQ_y * R0_7_0_2) + (7.0 * R0_6_0_2));
+                double R1_0_7_1 = (PQ_x * R0_0_7_2);
+                double R1_3_4_1 = (PQ_x * R0_3_4_2);
+                double R1_4_3_1 = (PQ_x * R0_4_3_2);
+                double R1_5_2_1 = (PQ_x * R0_5_2_2);
+                double R2_1_5_1 = (PQ_y * R2_0_5_2);
+                double R2_6_0_1 = ((PQ_x * R1_6_0_2) + R0_6_0_2);
+                double R3_0_5_1 = ((PQ_z * R3_0_4_2) + (4.0 * R3_0_3_2));
+                double R3_1_4_1 = (PQ_y * R3_0_4_2);
+                double R3_3_2_1 = ((PQ_z * R3_3_1_2) + R3_3_0_2);
+                double R3_4_1_1 = (PQ_z * R3_4_0_2);
+                double R3_5_0_1 = ((PQ_y * R3_4_0_2) + (4.0 * R3_3_0_2));
+                double R4_0_4_1 = ((PQ_x * R3_0_4_2) + (3.0 * R2_0_4_2));
+                double R4_1_3_1 = (PQ_y * R4_0_3_2);
+                double R4_3_1_1 = (PQ_z * R4_3_0_2);
+                double R5_2_1_1 = (PQ_z * R5_2_0_2);
+                double R5_3_0_1 = ((PQ_x * R4_3_0_2) + (4.0 * R3_3_0_2));
+                double R6_0_2_1 = ((PQ_z * R6_0_1_2) + R6_0_0_2);
+                double R6_2_0_1 = ((PQ_x * R5_2_0_2) + (5.0 * R4_2_0_2));
+                double R7_0_1_1 = (PQ_z * R7_0_0_2);
+                double R8_0_0_1 = ((PQ_x * R7_0_0_2) + (7.0 * R6_0_0_2));
+                double R0_0_0_0 = (W0 * boys[0]);
+                R[0] = R0_0_0_0;
+                double R0_0_1_0 = (PQ_z * R0_0_0_1);
+                R[3] = R0_0_1_0;
+                double R0_1_0_0 = (PQ_y * R0_0_0_1);
+                R[2] = R0_1_0_0;
+                double R1_0_0_0 = (PQ_x * R0_0_0_1);
+                R[1] = R1_0_0_0;
+                double R0_0_2_0 = ((PQ_z * R0_0_1_1) + R0_0_0_1);
+                R[9] = R0_0_2_0;
+                double R0_1_1_0 = (PQ_z * R0_1_0_1);
+                R[8] = R0_1_1_0;
+                double R0_2_0_0 = ((PQ_y * R0_1_0_1) + R0_0_0_1);
+                R[7] = R0_2_0_0;
+                double R1_0_1_0 = (PQ_x * R0_0_1_1);
+                R[6] = R1_0_1_0;
+                double R1_1_0_0 = (PQ_y * R1_0_0_1);
+                R[5] = R1_1_0_0;
+                double R2_0_0_0 = ((PQ_x * R1_0_0_1) + R0_0_0_1);
+                R[4] = R2_0_0_0;
+                double R0_0_3_0 = ((PQ_z * R0_0_2_1) + (2.0 * R0_0_1_1));
+                R[19] = R0_0_3_0;
+                double R0_1_2_0 = (PQ_y * R0_0_2_1);
+                R[18] = R0_1_2_0;
+                double R0_2_1_0 = (PQ_z * R0_2_0_1);
+                R[17] = R0_2_1_0;
+                double R0_3_0_0 = ((PQ_y * R0_2_0_1) + (2.0 * R0_1_0_1));
+                R[16] = R0_3_0_0;
+                double R1_0_2_0 = (PQ_x * R0_0_2_1);
+                R[15] = R1_0_2_0;
+                double R1_1_1_0 = (PQ_z * R1_1_0_1);
+                R[14] = R1_1_1_0;
+                double R1_2_0_0 = (PQ_x * R0_2_0_1);
+                R[13] = R1_2_0_0;
+                double R2_0_1_0 = (PQ_z * R2_0_0_1);
+                R[12] = R2_0_1_0;
+                double R2_1_0_0 = (PQ_y * R2_0_0_1);
+                R[11] = R2_1_0_0;
+                double R3_0_0_0 = ((PQ_x * R2_0_0_1) + (2.0 * R1_0_0_1));
+                R[10] = R3_0_0_0;
+                double R0_0_4_0 = ((PQ_z * R0_0_3_1) + (3.0 * R0_0_2_1));
+                R[34] = R0_0_4_0;
+                double R0_1_3_0 = (PQ_y * R0_0_3_1);
+                R[33] = R0_1_3_0;
+                double R0_2_2_0 = ((PQ_z * R0_2_1_1) + R0_2_0_1);
+                R[32] = R0_2_2_0;
+                double R0_3_1_0 = (PQ_z * R0_3_0_1);
+                R[31] = R0_3_1_0;
+                double R0_4_0_0 = ((PQ_y * R0_3_0_1) + (3.0 * R0_2_0_1));
+                R[30] = R0_4_0_0;
+                double R1_0_3_0 = (PQ_x * R0_0_3_1);
+                R[29] = R1_0_3_0;
+                double R1_1_2_0 = (PQ_y * R1_0_2_1);
+                R[28] = R1_1_2_0;
+                double R1_2_1_0 = (PQ_x * R0_2_1_1);
+                R[27] = R1_2_1_0;
+                double R1_3_0_0 = (PQ_x * R0_3_0_1);
+                R[26] = R1_3_0_0;
+                double R2_0_2_0 = ((PQ_x * R1_0_2_1) + R0_0_2_1);
+                R[25] = R2_0_2_0;
+                double R2_1_1_0 = (PQ_z * R2_1_0_1);
+                R[24] = R2_1_1_0;
+                double R2_2_0_0 = ((PQ_y * R2_1_0_1) + R2_0_0_1);
+                R[23] = R2_2_0_0;
+                double R3_0_1_0 = (PQ_z * R3_0_0_1);
+                R[22] = R3_0_1_0;
+                double R3_1_0_0 = (PQ_y * R3_0_0_1);
+                R[21] = R3_1_0_0;
+                double R4_0_0_0 = ((PQ_x * R3_0_0_1) + (3.0 * R2_0_0_1));
+                R[20] = R4_0_0_0;
+                double R0_0_5_0 = ((PQ_z * R0_0_4_1) + (4.0 * R0_0_3_1));
+                R[55] = R0_0_5_0;
+                double R0_1_4_0 = (PQ_y * R0_0_4_1);
+                R[54] = R0_1_4_0;
+                double R0_2_3_0 = ((PQ_z * R0_2_2_1) + (2.0 * R0_2_1_1));
+                R[53] = R0_2_3_0;
+                double R0_3_2_0 = ((PQ_z * R0_3_1_1) + R0_3_0_1);
+                R[52] = R0_3_2_0;
+                double R0_4_1_0 = (PQ_z * R0_4_0_1);
+                R[51] = R0_4_1_0;
+                double R0_5_0_0 = ((PQ_y * R0_4_0_1) + (4.0 * R0_3_0_1));
+                R[50] = R0_5_0_0;
+                double R1_0_4_0 = (PQ_x * R0_0_4_1);
+                R[49] = R1_0_4_0;
+                double R1_1_3_0 = (PQ_y * R1_0_3_1);
+                R[48] = R1_1_3_0;
+                double R1_2_2_0 = (PQ_x * R0_2_2_1);
+                R[47] = R1_2_2_0;
+                double R1_3_1_0 = (PQ_x * R0_3_1_1);
+                R[46] = R1_3_1_0;
+                double R1_4_0_0 = (PQ_x * R0_4_0_1);
+                R[45] = R1_4_0_0;
+                double R2_0_3_0 = ((PQ_x * R1_0_3_1) + R0_0_3_1);
+                R[44] = R2_0_3_0;
+                double R2_1_2_0 = (PQ_y * R2_0_2_1);
+                R[43] = R2_1_2_0;
+                double R2_2_1_0 = (PQ_z * R2_2_0_1);
+                R[42] = R2_2_1_0;
+                double R2_3_0_0 = ((PQ_y * R2_2_0_1) + (2.0 * R2_1_0_1));
+                R[41] = R2_3_0_0;
+                double R3_0_2_0 = ((PQ_x * R2_0_2_1) + (2.0 * R1_0_2_1));
+                R[40] = R3_0_2_0;
+                double R3_1_1_0 = (PQ_z * R3_1_0_1);
+                R[39] = R3_1_1_0;
+                double R3_2_0_0 = ((PQ_y * R3_1_0_1) + R3_0_0_1);
+                R[38] = R3_2_0_0;
+                double R4_0_1_0 = (PQ_z * R4_0_0_1);
+                R[37] = R4_0_1_0;
+                double R4_1_0_0 = (PQ_y * R4_0_0_1);
+                R[36] = R4_1_0_0;
+                double R5_0_0_0 = ((PQ_x * R4_0_0_1) + (4.0 * R3_0_0_1));
+                R[35] = R5_0_0_0;
+                double R0_0_6_0 = ((PQ_z * R0_0_5_1) + (5.0 * R0_0_4_1));
+                R[83] = R0_0_6_0;
+                double R0_1_5_0 = (PQ_y * R0_0_5_1);
+                R[82] = R0_1_5_0;
+                double R0_2_4_0 = ((PQ_y * R0_1_4_1) + R0_0_4_1);
+                R[81] = R0_2_4_0;
+                double R0_3_3_0 = ((PQ_z * R0_3_2_1) + (2.0 * R0_3_1_1));
+                R[80] = R0_3_3_0;
+                double R0_4_2_0 = ((PQ_z * R0_4_1_1) + R0_4_0_1);
+                R[79] = R0_4_2_0;
+                double R0_5_1_0 = (PQ_z * R0_5_0_1);
+                R[78] = R0_5_1_0;
+                double R0_6_0_0 = ((PQ_y * R0_5_0_1) + (5.0 * R0_4_0_1));
+                R[77] = R0_6_0_0;
+                double R1_0_5_0 = (PQ_x * R0_0_5_1);
+                R[76] = R1_0_5_0;
+                double R1_1_4_0 = (PQ_x * R0_1_4_1);
+                R[75] = R1_1_4_0;
+                double R1_2_3_0 = (PQ_x * R0_2_3_1);
+                R[74] = R1_2_3_0;
+                double R1_3_2_0 = (PQ_x * R0_3_2_1);
+                R[73] = R1_3_2_0;
+                double R1_4_1_0 = (PQ_x * R0_4_1_1);
+                R[72] = R1_4_1_0;
+                double R1_5_0_0 = (PQ_x * R0_5_0_1);
+                R[71] = R1_5_0_0;
+                double R2_0_4_0 = ((PQ_z * R2_0_3_1) + (3.0 * R2_0_2_1));
+                R[70] = R2_0_4_0;
+                double R2_1_3_0 = (PQ_y * R2_0_3_1);
+                R[69] = R2_1_3_0;
+                double R2_2_2_0 = ((PQ_z * R2_2_1_1) + R2_2_0_1);
+                R[68] = R2_2_2_0;
+                double R2_3_1_0 = (PQ_z * R2_3_0_1);
+                R[67] = R2_3_1_0;
+                double R2_4_0_0 = ((PQ_y * R2_3_0_1) + (3.0 * R2_2_0_1));
+                R[66] = R2_4_0_0;
+                double R3_0_3_0 = ((PQ_x * R2_0_3_1) + (2.0 * R1_0_3_1));
+                R[65] = R3_0_3_0;
+                double R3_1_2_0 = (PQ_y * R3_0_2_1);
+                R[64] = R3_1_2_0;
+                double R3_2_1_0 = (PQ_z * R3_2_0_1);
+                R[63] = R3_2_1_0;
+                double R3_3_0_0 = ((PQ_y * R3_2_0_1) + (2.0 * R3_1_0_1));
+                R[62] = R3_3_0_0;
+                double R4_0_2_0 = ((PQ_z * R4_0_1_1) + R4_0_0_1);
+                R[61] = R4_0_2_0;
+                double R4_1_1_0 = (PQ_y * R4_0_1_1);
+                R[60] = R4_1_1_0;
+                double R4_2_0_0 = ((PQ_x * R3_2_0_1) + (3.0 * R2_2_0_1));
+                R[59] = R4_2_0_0;
+                double R5_0_1_0 = (PQ_z * R5_0_0_1);
+                R[58] = R5_0_1_0;
+                double R5_1_0_0 = (PQ_y * R5_0_0_1);
+                R[57] = R5_1_0_0;
+                double R6_0_0_0 = ((PQ_x * R5_0_0_1) + (5.0 * R4_0_0_1));
+                R[56] = R6_0_0_0;
+                double R0_0_7_0 = ((PQ_z * R0_0_6_1) + (6.0 * R0_0_5_1));
+                R[119] = R0_0_7_0;
+                double R0_1_6_0 = (PQ_y * R0_0_6_1);
+                R[118] = R0_1_6_0;
+                double R0_2_5_0 = ((PQ_y * R0_1_5_1) + R0_0_5_1);
+                R[117] = R0_2_5_0;
+                double R0_3_4_0 = ((PQ_y * R0_2_4_1) + (2.0 * R0_1_4_1));
+                R[116] = R0_3_4_0;
+                double R0_4_3_0 = ((PQ_z * R0_4_2_1) + (2.0 * R0_4_1_1));
+                R[115] = R0_4_3_0;
+                double R0_5_2_0 = ((PQ_z * R0_5_1_1) + R0_5_0_1);
+                R[114] = R0_5_2_0;
+                double R0_6_1_0 = (PQ_z * R0_6_0_1);
+                R[113] = R0_6_1_0;
+                double R0_7_0_0 = ((PQ_y * R0_6_0_1) + (6.0 * R0_5_0_1));
+                R[112] = R0_7_0_0;
+                double R1_0_6_0 = (PQ_x * R0_0_6_1);
+                R[111] = R1_0_6_0;
+                double R1_1_5_0 = (PQ_x * R0_1_5_1);
+                R[110] = R1_1_5_0;
+                double R1_2_4_0 = (PQ_x * R0_2_4_1);
+                R[109] = R1_2_4_0;
+                double R1_3_3_0 = (PQ_x * R0_3_3_1);
+                R[108] = R1_3_3_0;
+                double R1_4_2_0 = (PQ_x * R0_4_2_1);
+                R[107] = R1_4_2_0;
+                double R1_5_1_0 = (PQ_x * R0_5_1_1);
+                R[106] = R1_5_1_0;
+                double R1_6_0_0 = (PQ_x * R0_6_0_1);
+                R[105] = R1_6_0_0;
+                double R2_0_5_0 = ((PQ_z * R2_0_4_1) + (4.0 * R2_0_3_1));
+                R[104] = R2_0_5_0;
+                double R2_1_4_0 = (PQ_y * R2_0_4_1);
+                R[103] = R2_1_4_0;
+                double R2_2_3_0 = ((PQ_y * R2_1_3_1) + R2_0_3_1);
+                R[102] = R2_2_3_0;
+                double R2_3_2_0 = ((PQ_x * R1_3_2_1) + R0_3_2_1);
+                R[101] = R2_3_2_0;
+                double R2_4_1_0 = (PQ_z * R2_4_0_1);
+                R[100] = R2_4_1_0;
+                double R2_5_0_0 = ((PQ_y * R2_4_0_1) + (4.0 * R2_3_0_1));
+                R[99] = R2_5_0_0;
+                double R3_0_4_0 = ((PQ_z * R3_0_3_1) + (3.0 * R3_0_2_1));
+                R[98] = R3_0_4_0;
+                double R3_1_3_0 = (PQ_y * R3_0_3_1);
+                R[97] = R3_1_3_0;
+                double R3_2_2_0 = ((PQ_z * R3_2_1_1) + R3_2_0_1);
+                R[96] = R3_2_2_0;
+                double R3_3_1_0 = (PQ_z * R3_3_0_1);
+                R[95] = R3_3_1_0;
+                double R3_4_0_0 = ((PQ_y * R3_3_0_1) + (3.0 * R3_2_0_1));
+                R[94] = R3_4_0_0;
+                double R4_0_3_0 = ((PQ_z * R4_0_2_1) + (2.0 * R4_0_1_1));
+                R[93] = R4_0_3_0;
+                double R4_1_2_0 = (PQ_y * R4_0_2_1);
+                R[92] = R4_1_2_0;
+                double R4_2_1_0 = (PQ_z * R4_2_0_1);
+                R[91] = R4_2_1_0;
+                double R4_3_0_0 = ((PQ_x * R3_3_0_1) + (3.0 * R2_3_0_1));
+                R[90] = R4_3_0_0;
+                double R5_0_2_0 = ((PQ_z * R5_0_1_1) + R5_0_0_1);
+                R[89] = R5_0_2_0;
+                double R5_1_1_0 = (PQ_y * R5_0_1_1);
+                R[88] = R5_1_1_0;
+                double R5_2_0_0 = ((PQ_x * R4_2_0_1) + (4.0 * R3_2_0_1));
+                R[87] = R5_2_0_0;
+                double R6_0_1_0 = (PQ_z * R6_0_0_1);
+                R[86] = R6_0_1_0;
+                double R6_1_0_0 = (PQ_y * R6_0_0_1);
+                R[85] = R6_1_0_0;
+                double R7_0_0_0 = ((PQ_x * R6_0_0_1) + (6.0 * R5_0_0_1));
+                R[84] = R7_0_0_0;
+                double R0_0_8_0 = ((PQ_z * R0_0_7_1) + (7.0 * R0_0_6_1));
+                R[164] = R0_0_8_0;
+                double R0_1_7_0 = (PQ_y * R0_0_7_1);
+                R[163] = R0_1_7_0;
+                double R0_2_6_0 = ((PQ_y * R0_1_6_1) + R0_0_6_1);
+                R[162] = R0_2_6_0;
+                double R0_3_5_0 = ((PQ_y * R0_2_5_1) + (2.0 * R0_1_5_1));
+                R[161] = R0_3_5_0;
+                double R0_4_4_0 = ((PQ_z * R0_4_3_1) + (3.0 * R0_4_2_1));
+                R[160] = R0_4_4_0;
+                double R0_5_3_0 = ((PQ_z * R0_5_2_1) + (2.0 * R0_5_1_1));
+                R[159] = R0_5_3_0;
+                double R0_6_2_0 = ((PQ_z * R0_6_1_1) + R0_6_0_1);
+                R[158] = R0_6_2_0;
+                double R0_7_1_0 = (PQ_z * R0_7_0_1);
+                R[157] = R0_7_1_0;
+                double R0_8_0_0 = ((PQ_y * R0_7_0_1) + (7.0 * R0_6_0_1));
+                R[156] = R0_8_0_0;
+                double R1_0_7_0 = (PQ_x * R0_0_7_1);
+                R[155] = R1_0_7_0;
+                double R1_1_6_0 = (PQ_x * R0_1_6_1);
+                R[154] = R1_1_6_0;
+                double R1_2_5_0 = (PQ_x * R0_2_5_1);
+                R[153] = R1_2_5_0;
+                double R1_3_4_0 = (PQ_x * R0_3_4_1);
+                R[152] = R1_3_4_0;
+                double R1_4_3_0 = (PQ_x * R0_4_3_1);
+                R[151] = R1_4_3_0;
+                double R1_5_2_0 = (PQ_x * R0_5_2_1);
+                R[150] = R1_5_2_0;
+                double R1_6_1_0 = (PQ_x * R0_6_1_1);
+                R[149] = R1_6_1_0;
+                double R1_7_0_0 = (PQ_x * R0_7_0_1);
+                R[148] = R1_7_0_0;
+                double R2_0_6_0 = ((PQ_z * R2_0_5_1) + (5.0 * R2_0_4_1));
+                R[147] = R2_0_6_0;
+                double R2_1_5_0 = (PQ_y * R2_0_5_1);
+                R[146] = R2_1_5_0;
+                double R2_2_4_0 = ((PQ_y * R2_1_4_1) + R2_0_4_1);
+                R[145] = R2_2_4_0;
+                double R2_3_3_0 = ((PQ_x * R1_3_3_1) + R0_3_3_1);
+                R[144] = R2_3_3_0;
+                double R2_4_2_0 = ((PQ_x * R1_4_2_1) + R0_4_2_1);
+                R[143] = R2_4_2_0;
+                double R2_5_1_0 = (PQ_z * R2_5_0_1);
+                R[142] = R2_5_1_0;
+                double R2_6_0_0 = ((PQ_y * R2_5_0_1) + (5.0 * R2_4_0_1));
+                R[141] = R2_6_0_0;
+                double R3_0_5_0 = ((PQ_z * R3_0_4_1) + (4.0 * R3_0_3_1));
+                R[140] = R3_0_5_0;
+                double R3_1_4_0 = (PQ_y * R3_0_4_1);
+                R[139] = R3_1_4_0;
+                double R3_2_3_0 = ((PQ_y * R3_1_3_1) + R3_0_3_1);
+                R[138] = R3_2_3_0;
+                double R3_3_2_0 = ((PQ_z * R3_3_1_1) + R3_3_0_1);
+                R[137] = R3_3_2_0;
+                double R3_4_1_0 = (PQ_z * R3_4_0_1);
+                R[136] = R3_4_1_0;
+                double R3_5_0_0 = ((PQ_y * R3_4_0_1) + (4.0 * R3_3_0_1));
+                R[135] = R3_5_0_0;
+                double R4_0_4_0 = ((PQ_x * R3_0_4_1) + (3.0 * R2_0_4_1));
+                R[134] = R4_0_4_0;
+                double R4_1_3_0 = (PQ_y * R4_0_3_1);
+                R[133] = R4_1_3_0;
+                double R4_2_2_0 = ((PQ_z * R4_2_1_1) + R4_2_0_1);
+                R[132] = R4_2_2_0;
+                double R4_3_1_0 = (PQ_z * R4_3_0_1);
+                R[131] = R4_3_1_0;
+                double R4_4_0_0 = ((PQ_y * R4_3_0_1) + (3.0 * R4_2_0_1));
+                R[130] = R4_4_0_0;
+                double R5_0_3_0 = ((PQ_z * R5_0_2_1) + (2.0 * R5_0_1_1));
+                R[129] = R5_0_3_0;
+                double R5_1_2_0 = (PQ_y * R5_0_2_1);
+                R[128] = R5_1_2_0;
+                double R5_2_1_0 = (PQ_z * R5_2_0_1);
+                R[127] = R5_2_1_0;
+                double R5_3_0_0 = ((PQ_x * R4_3_0_1) + (4.0 * R3_3_0_1));
+                R[126] = R5_3_0_0;
+                double R6_0_2_0 = ((PQ_z * R6_0_1_1) + R6_0_0_1);
+                R[125] = R6_0_2_0;
+                double R6_1_1_0 = (PQ_y * R6_0_1_1);
+                R[124] = R6_1_1_0;
+                double R6_2_0_0 = ((PQ_x * R5_2_0_1) + (5.0 * R4_2_0_1));
+                R[123] = R6_2_0_0;
+                double R7_0_1_0 = (PQ_z * R7_0_0_1);
+                R[122] = R7_0_1_0;
+                double R7_1_0_0 = (PQ_y * R7_0_0_1);
+                R[121] = R7_1_0_0;
+                double R8_0_0_0 = ((PQ_x * R7_0_0_1) + (7.0 * R6_0_0_1));
+                R[120] = R8_0_0_0;
+                double R0_0_9_0 = ((PQ_z * R0_0_8_1) + (8.0 * R0_0_7_1));
+                R[219] = R0_0_9_0;
+                double R0_1_8_0 = (PQ_y * R0_0_8_1);
+                R[218] = R0_1_8_0;
+                double R0_2_7_0 = ((PQ_z * R0_2_6_1) + (6.0 * R0_2_5_1));
+                R[217] = R0_2_7_0;
+                double R0_3_6_0 = ((PQ_y * R0_2_6_1) + (2.0 * R0_1_6_1));
+                R[216] = R0_3_6_0;
+                double R0_4_5_0 = ((PQ_y * R0_3_5_1) + (3.0 * R0_2_5_1));
+                R[215] = R0_4_5_0;
+                double R0_5_4_0 = ((PQ_z * R0_5_3_1) + (3.0 * R0_5_2_1));
+                R[214] = R0_5_4_0;
+                double R0_6_3_0 = ((PQ_y * R0_5_3_1) + (5.0 * R0_4_3_1));
+                R[213] = R0_6_3_0;
+                double R0_7_2_0 = ((PQ_z * R0_7_1_1) + R0_7_0_1);
+                R[212] = R0_7_2_0;
+                double R0_8_1_0 = (PQ_z * R0_8_0_1);
+                R[211] = R0_8_1_0;
+                double R0_9_0_0 = ((PQ_y * R0_8_0_1) + (8.0 * R0_7_0_1));
+                R[210] = R0_9_0_0;
+                double R1_0_8_0 = (PQ_x * R0_0_8_1);
+                R[209] = R1_0_8_0;
+                double R1_1_7_0 = (PQ_y * R1_0_7_1);
+                R[208] = R1_1_7_0;
+                double R1_2_6_0 = (PQ_x * R0_2_6_1);
+                R[207] = R1_2_6_0;
+                double R1_3_5_0 = (PQ_x * R0_3_5_1);
+                R[206] = R1_3_5_0;
+                double R1_4_4_0 = ((PQ_z * R1_4_3_1) + (3.0 * R1_4_2_1));
+                R[205] = R1_4_4_0;
+                double R1_5_3_0 = (PQ_x * R0_5_3_1);
+                R[204] = R1_5_3_0;
+                double R1_6_2_0 = ((PQ_y * R1_5_2_1) + (5.0 * R1_4_2_1));
+                R[203] = R1_6_2_0;
+                double R1_7_1_0 = (PQ_x * R0_7_1_1);
+                R[202] = R1_7_1_0;
+                double R1_8_0_0 = (PQ_x * R0_8_0_1);
+                R[201] = R1_8_0_0;
+                double R2_0_7_0 = ((PQ_x * R1_0_7_1) + R0_0_7_1);
+                R[200] = R2_0_7_0;
+                double R2_1_6_0 = ((PQ_z * R2_1_5_1) + (5.0 * R2_1_4_1));
+                R[199] = R2_1_6_0;
+                double R2_2_5_0 = ((PQ_y * R2_1_5_1) + R2_0_5_1);
+                R[198] = R2_2_5_0;
+                double R2_3_4_0 = ((PQ_x * R1_3_4_1) + R0_3_4_1);
+                R[197] = R2_3_4_0;
+                double R2_4_3_0 = ((PQ_x * R1_4_3_1) + R0_4_3_1);
+                R[196] = R2_4_3_0;
+                double R2_5_2_0 = ((PQ_x * R1_5_2_1) + R0_5_2_1);
+                R[195] = R2_5_2_0;
+                double R2_6_1_0 = (PQ_z * R2_6_0_1);
+                R[194] = R2_6_1_0;
+                double R2_7_0_0 = ((PQ_y * R2_6_0_1) + (6.0 * R2_5_0_1));
+                R[193] = R2_7_0_0;
+                double R3_0_6_0 = ((PQ_z * R3_0_5_1) + (5.0 * R3_0_4_1));
+                R[192] = R3_0_6_0;
+                double R3_1_5_0 = (PQ_y * R3_0_5_1);
+                R[191] = R3_1_5_0;
+                double R3_2_4_0 = ((PQ_y * R3_1_4_1) + R3_0_4_1);
+                R[190] = R3_2_4_0;
+                double R3_3_3_0 = ((PQ_z * R3_3_2_1) + (2.0 * R3_3_1_1));
+                R[189] = R3_3_3_0;
+                double R3_4_2_0 = ((PQ_z * R3_4_1_1) + R3_4_0_1);
+                R[188] = R3_4_2_0;
+                double R3_5_1_0 = (PQ_z * R3_5_0_1);
+                R[187] = R3_5_1_0;
+                double R3_6_0_0 = ((PQ_y * R3_5_0_1) + (5.0 * R3_4_0_1));
+                R[186] = R3_6_0_0;
+                double R4_0_5_0 = ((PQ_x * R3_0_5_1) + (3.0 * R2_0_5_1));
+                R[185] = R4_0_5_0;
+                double R4_1_4_0 = (PQ_y * R4_0_4_1);
+                R[184] = R4_1_4_0;
+                double R4_2_3_0 = ((PQ_y * R4_1_3_1) + R4_0_3_1);
+                R[183] = R4_2_3_0;
+                double R4_3_2_0 = ((PQ_z * R4_3_1_1) + R4_3_0_1);
+                R[182] = R4_3_2_0;
+                double R4_4_1_0 = ((PQ_y * R4_3_1_1) + (3.0 * R4_2_1_1));
+                R[181] = R4_4_1_0;
+                double R4_5_0_0 = ((PQ_x * R3_5_0_1) + (3.0 * R2_5_0_1));
+                R[180] = R4_5_0_0;
+                double R5_0_4_0 = ((PQ_x * R4_0_4_1) + (4.0 * R3_0_4_1));
+                R[179] = R5_0_4_0;
+                double R5_1_3_0 = ((PQ_x * R4_1_3_1) + (4.0 * R3_1_3_1));
+                R[178] = R5_1_3_0;
+                double R5_2_2_0 = ((PQ_z * R5_2_1_1) + R5_2_0_1);
+                R[177] = R5_2_2_0;
+                double R5_3_1_0 = (PQ_z * R5_3_0_1);
+                R[176] = R5_3_1_0;
+                double R5_4_0_0 = ((PQ_y * R5_3_0_1) + (3.0 * R5_2_0_1));
+                R[175] = R5_4_0_0;
+                double R6_0_3_0 = ((PQ_z * R6_0_2_1) + (2.0 * R6_0_1_1));
+                R[174] = R6_0_3_0;
+                double R6_1_2_0 = (PQ_y * R6_0_2_1);
+                R[173] = R6_1_2_0;
+                double R6_2_1_0 = (PQ_z * R6_2_0_1);
+                R[172] = R6_2_1_0;
+                double R6_3_0_0 = ((PQ_x * R5_3_0_1) + (5.0 * R4_3_0_1));
+                R[171] = R6_3_0_0;
+                double R7_0_2_0 = ((PQ_z * R7_0_1_1) + R7_0_0_1);
+                R[170] = R7_0_2_0;
+                double R7_1_1_0 = (PQ_y * R7_0_1_1);
+                R[169] = R7_1_1_0;
+                double R7_2_0_0 = ((PQ_x * R6_2_0_1) + (6.0 * R5_2_0_1));
+                R[168] = R7_2_0_0;
+                double R8_0_1_0 = (PQ_z * R8_0_0_1);
+                R[167] = R8_0_1_0;
+                double R8_1_0_0 = (PQ_y * R8_0_0_1);
+                R[166] = R8_1_0_0;
+                double R9_0_0_0 = ((PQ_x * R8_0_0_1) + (8.0 * R7_0_0_1));
+                R[165] = R9_0_0_0;
+                // the aux record's single-center E, per axis:
+                // e_fragment.center_tables_fragment, inlined
+                double Cx[25];
+                double Cy[25];
+                double Cz[25];
+                {
+                    // fragment e_center_tables_4
+                    const auto half_inv_zeta = (0.5 / aq);
+                    // McMurchie & Davidson report UCRL-13791 (docs/references.md entry 46), eq.
+                    // 2.20 at X_PA = 0 (a single-center primitive, zeta = alpha, P = A): E^{i+1}_t
+                    // from E^0_0 = 1; undressed; i - t odd entries absent
+                    // #606's low-stack single-center E path: the live E^{i}_t of each axis stored
+                    // into Cx, Cy, Cz [i (l+1) + t]; the E^{a}_tau block is never formed
+                    double Cx_0_0 = 1.0;
+                    double Cx_1_1 = (half_inv_zeta * Cx_0_0);
+                    double Cx_2_0 = Cx_1_1;
+                    double Cx_2_2 = (half_inv_zeta * Cx_1_1);
+                    double Cx_3_1 = ((half_inv_zeta * Cx_2_0) + (2.0 * Cx_2_2));
+                    double Cx_3_3 = (half_inv_zeta * Cx_2_2);
+                    double Cx_4_0 = Cx_3_1;
+                    double Cx_4_2 = ((half_inv_zeta * Cx_3_1) + (3.0 * Cx_3_3));
+                    double Cx_4_4 = (half_inv_zeta * Cx_3_3);
+                    double Cy_0_0 = 1.0;
+                    double Cy_1_1 = (half_inv_zeta * Cy_0_0);
+                    double Cy_2_0 = Cy_1_1;
+                    double Cy_2_2 = (half_inv_zeta * Cy_1_1);
+                    double Cy_3_1 = ((half_inv_zeta * Cy_2_0) + (2.0 * Cy_2_2));
+                    double Cy_3_3 = (half_inv_zeta * Cy_2_2);
+                    double Cy_4_0 = Cy_3_1;
+                    double Cy_4_2 = ((half_inv_zeta * Cy_3_1) + (3.0 * Cy_3_3));
+                    double Cy_4_4 = (half_inv_zeta * Cy_3_3);
+                    double Cz_0_0 = 1.0;
+                    double Cz_1_1 = (half_inv_zeta * Cz_0_0);
+                    double Cz_2_0 = Cz_1_1;
+                    double Cz_2_2 = (half_inv_zeta * Cz_1_1);
+                    double Cz_3_1 = ((half_inv_zeta * Cz_2_0) + (2.0 * Cz_2_2));
+                    double Cz_3_3 = (half_inv_zeta * Cz_2_2);
+                    double Cz_4_0 = Cz_3_1;
+                    double Cz_4_2 = ((half_inv_zeta * Cz_3_1) + (3.0 * Cz_3_3));
+                    double Cz_4_4 = (half_inv_zeta * Cz_3_3);
+                    Cx[0] = Cx_0_0;
+                    Cx[6] = Cx_1_1;
+                    Cx[10] = Cx_2_0;
+                    Cx[12] = Cx_2_2;
+                    Cx[16] = Cx_3_1;
+                    Cx[18] = Cx_3_3;
+                    Cx[20] = Cx_4_0;
+                    Cx[22] = Cx_4_2;
+                    Cx[24] = Cx_4_4;
+                    Cy[0] = Cy_0_0;
+                    Cy[6] = Cy_1_1;
+                    Cy[10] = Cy_2_0;
+                    Cy[12] = Cy_2_2;
+                    Cy[16] = Cy_3_1;
+                    Cy[18] = Cy_3_3;
+                    Cy[20] = Cy_4_0;
+                    Cy[22] = Cy_4_2;
+                    Cy[24] = Cy_4_4;
+                    Cz[0] = Cz_0_0;
+                    Cz[6] = Cz_1_1;
+                    Cz[10] = Cz_2_0;
+                    Cz[12] = Cz_2_2;
+                    Cz[16] = Cz_3_1;
+                    Cz[18] = Cz_3_3;
+                    Cz[20] = Cz_4_0;
+                    Cz[22] = Cz_4_2;
+                    Cz[24] = Cz_4_4;
+                }
+                double w = (sb * s_aux[ik]);
+                int32_t q_u = ((((0 + (0 < it_q)) + (2 < it_q)) + (5 < it_q)) + (9 < it_q));
+                int32_t q_w = (it_q - ((q_u * (q_u + 1)) / 2));
+                int32_t qx = (4 - q_u);
+                int32_t qy = (q_u - q_w);
+                int32_t qz = q_w;
+                int32_t rq = (((q_u * (q_u + 1)) / 2) + q_w);
+                // SPHERICAL GAMMA: Mq[mu, nu] = SUM_m c^lP[m][q] Ms[mu, nu, m], this aux row's
+                // spherical bra weights
+                for (int32_t smu = 0; smu < 3; smu += 1) {
+                    for (int32_t snu = 0; snu < 5; snu += 1) {
+                        double mqs = 0.0;
+                        for (int32_t kq_k = ssd2eri3_124_sc4_off[rq]; kq_k < ssd2eri3_124_sc4_off[(rq + 1)]; kq_k += 1) {
+                            mqs = (mqs + (ssd2eri3_124_sc4_val[kq_k] * (M[(((oa + smu) * n_ao + (ob + snu)) * n_aux + (op + ssd2eri3_124_sc4_idx[kq_k]))] + M[(((ob + snu) * n_ao + (oa + smu)) * n_aux + (op + ssd2eri3_124_sc4_idx[kq_k]))])));
+                        }
+                        Mq[((smu * 5) + snu)] = mqs;
+                    }
+                }
+                // U[t] = SUM_tau [t+tau]^(0) E^q_tau over the live tau of this aux row, for
+                // every |t| <= la + lb + 2
+                for (int32_t h_x = 0; h_x < 6; h_x += 1) {
+                    for (int32_t h_y = 0; h_y < ((5 - h_x) + 1); h_y += 1) {
+                        for (int32_t h_z = 0; h_z < (((5 - h_x) - h_y) + 1); h_z += 1) {
+                            double u = 0.0;
+                            for (int32_t c_tx = (qx - (2 * (qx / 2))); c_tx < (qx + 1); c_tx += 2) {
+                                double c_sy = 0.0;
+                                for (int32_t c_ty = (qy - (2 * (qy / 2))); c_ty < (qy + 1); c_ty += 2) {
+                                    double c_sz = 0.0;
+                                    for (int32_t c_tz = (qz - (2 * (qz / 2))); c_tz < (qz + 1); c_tz += 2) {
+                                        c_sz = (c_sz + (Cz[((qz * 5) + c_tz)] * R[(((((((h_x + c_tx) + ((h_y + c_ty) + (h_z + c_tz))) * (((h_x + c_tx) + ((h_y + c_ty) + (h_z + c_tz))) + 1)) * (((h_x + c_tx) + ((h_y + c_ty) + (h_z + c_tz))) + 2)) / 6) + ((((h_y + c_ty) + (h_z + c_tz)) * (((h_y + c_ty) + (h_z + c_tz)) + 1)) / 2)) + (h_z + c_tz))]));
+                                    }
+                                    c_sy = (c_sy + (Cy[((qy * 5) + c_ty)] * c_sz));
                                 }
-                                c_sy = (c_sy + (Cy[((qy * 5) + c_ty)] * c_sz));
+                                u = (u + (Cx[((qx * 5) + c_tx)] * c_sy));
                             }
-                            u = (u + (Cx[((qx * 5) + c_tx)] * c_sy));
+                            U[((((((h_x + (h_y + h_z)) * ((h_x + (h_y + h_z)) + 1)) * ((h_x + (h_y + h_z)) + 2)) / 6) + (((h_y + h_z) * ((h_y + h_z) + 1)) / 2)) + h_z)] = u;
                         }
-                        U[((((((h_x + (h_y + h_z)) * ((h_x + (h_y + h_z)) + 1)) * ((h_x + (h_y + h_z)) + 2)) / 6) + (((h_y + h_z) * ((h_y + h_z) + 1)) / 2)) + h_z)] = u;
+                    }
+                }
+                int32_t a_u = (0 + (0 < it_a));
+                int32_t a_w = (it_a - ((a_u * (a_u + 1)) / 2));
+                int32_t ax = (1 - a_u);
+                int32_t ay = (a_u - a_w);
+                int32_t az = a_w;
+                int32_t ra = (((a_u * (a_u + 1)) / 2) + a_w);
+                for (int32_t b_u = 0; b_u < 3; b_u += 1) {
+                    for (int32_t b_w = 0; b_w < (b_u + 1); b_w += 1) {
+                        int32_t bx = (2 - b_u);
+                        int32_t by = (b_u - b_w);
+                        int32_t bz = b_w;
+                        int32_t rb = (((b_u * (b_u + 1)) / 2) + b_w);
+                        double wt = 0.0;
+                        for (int32_t kb_k = ssd2eri3_124_sc2_off[rb]; kb_k < ssd2eri3_124_sc2_off[(rb + 1)]; kb_k += 1) {
+                            wt = (wt + (ssd2eri3_124_sc2_val[kb_k] * Mq[((ra * 5) + ssd2eri3_124_sc2_idx[kb_k])]));
+                        }
+                        double wr = (w * wt);
+                        // F{op}[d, t] = (op E)^{a_d b_d}_t on each axis, kernel_h1e.operated's rule
+                        // with the element's indices at run time
+                        for (int32_t q_t = 0; q_t < ((ax + bx) + 1); q_t += 1) {
+                            double o = Ex[(((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + (bx * (ax + 1))) + ((bx * (bx - 1)) / 2)) + q_t)];
+                            Fn[(0 + q_t)] = o;
+                        }
+                        for (int32_t q_t = 0; q_t < ((ay + by) + 1); q_t += 1) {
+                            double o = Ey[(((((5 * ((ay * (ay + 1)) / 2)) + (ay * 10)) + (by * (ay + 1))) + ((by * (by - 1)) / 2)) + q_t)];
+                            Fn[(6 + q_t)] = o;
+                        }
+                        for (int32_t q_t = 0; q_t < ((az + bz) + 1); q_t += 1) {
+                            double o = Ez[(((((5 * ((az * (az + 1)) / 2)) + (az * 10)) + (bz * (az + 1))) + ((bz * (bz - 1)) / 2)) + q_t)];
+                            Fn[(12 + q_t)] = o;
+                        }
+                        for (int32_t q_t = 0; q_t < ((ax + bx) + 2); q_t += 1) {
+                            double ou = Ex[(((((5 * (((ax + 1) * ((ax + 1) + 1)) / 2)) + ((ax + 1) * 10)) + (bx * ((ax + 1) + 1))) + ((bx * (bx - 1)) / 2)) + q_t)];
+                            double o = (ea2 * ou);
+                            if ((0 < ax) * (q_t < (((ax - 1) + bx) + 1))) {
+                                double ol = Ex[(((((5 * (((ax - 1) * ((ax - 1) + 1)) / 2)) + ((ax - 1) * 10)) + (bx * ((ax - 1) + 1))) + ((bx * (bx - 1)) / 2)) + q_t)];
+                                o = (o - (ax * ol));
+                            }
+                            FA[(0 + q_t)] = o;
+                        }
+                        for (int32_t q_t = 0; q_t < ((ay + by) + 2); q_t += 1) {
+                            double ou = Ey[(((((5 * (((ay + 1) * ((ay + 1) + 1)) / 2)) + ((ay + 1) * 10)) + (by * ((ay + 1) + 1))) + ((by * (by - 1)) / 2)) + q_t)];
+                            double o = (ea2 * ou);
+                            if ((0 < ay) * (q_t < (((ay - 1) + by) + 1))) {
+                                double ol = Ey[(((((5 * (((ay - 1) * ((ay - 1) + 1)) / 2)) + ((ay - 1) * 10)) + (by * ((ay - 1) + 1))) + ((by * (by - 1)) / 2)) + q_t)];
+                                o = (o - (ay * ol));
+                            }
+                            FA[(6 + q_t)] = o;
+                        }
+                        for (int32_t q_t = 0; q_t < ((az + bz) + 2); q_t += 1) {
+                            double ou = Ez[(((((5 * (((az + 1) * ((az + 1) + 1)) / 2)) + ((az + 1) * 10)) + (bz * ((az + 1) + 1))) + ((bz * (bz - 1)) / 2)) + q_t)];
+                            double o = (ea2 * ou);
+                            if ((0 < az) * (q_t < (((az - 1) + bz) + 1))) {
+                                double ol = Ez[(((((5 * (((az - 1) * ((az - 1) + 1)) / 2)) + ((az - 1) * 10)) + (bz * ((az - 1) + 1))) + ((bz * (bz - 1)) / 2)) + q_t)];
+                                o = (o - (az * ol));
+                            }
+                            FA[(12 + q_t)] = o;
+                        }
+                        for (int32_t q_t = 0; q_t < ((ax + bx) + 2); q_t += 1) {
+                            double ou = Ex[(((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + ((bx + 1) * (ax + 1))) + (((bx + 1) * ((bx + 1) - 1)) / 2)) + q_t)];
+                            double o = (eb2 * ou);
+                            if ((0 < bx) * (q_t < ((ax + (bx - 1)) + 1))) {
+                                double ol = Ex[(((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + ((bx - 1) * (ax + 1))) + (((bx - 1) * ((bx - 1) - 1)) / 2)) + q_t)];
+                                o = (o - (bx * ol));
+                            }
+                            FB[(0 + q_t)] = o;
+                        }
+                        for (int32_t q_t = 0; q_t < ((ay + by) + 2); q_t += 1) {
+                            double ou = Ey[(((((5 * ((ay * (ay + 1)) / 2)) + (ay * 10)) + ((by + 1) * (ay + 1))) + (((by + 1) * ((by + 1) - 1)) / 2)) + q_t)];
+                            double o = (eb2 * ou);
+                            if ((0 < by) * (q_t < ((ay + (by - 1)) + 1))) {
+                                double ol = Ey[(((((5 * ((ay * (ay + 1)) / 2)) + (ay * 10)) + ((by - 1) * (ay + 1))) + (((by - 1) * ((by - 1) - 1)) / 2)) + q_t)];
+                                o = (o - (by * ol));
+                            }
+                            FB[(6 + q_t)] = o;
+                        }
+                        for (int32_t q_t = 0; q_t < ((az + bz) + 2); q_t += 1) {
+                            double ou = Ez[(((((5 * ((az * (az + 1)) / 2)) + (az * 10)) + ((bz + 1) * (az + 1))) + (((bz + 1) * ((bz + 1) - 1)) / 2)) + q_t)];
+                            double o = (eb2 * ou);
+                            if ((0 < bz) * (q_t < ((az + (bz - 1)) + 1))) {
+                                double ol = Ez[(((((5 * ((az * (az + 1)) / 2)) + (az * 10)) + ((bz - 1) * (az + 1))) + (((bz - 1) * ((bz - 1) - 1)) / 2)) + q_t)];
+                                o = (o - (bz * ol));
+                            }
+                            FB[(12 + q_t)] = o;
+                        }
+                        for (int32_t q_t = 0; q_t < ((ax + bx) + 3); q_t += 1) {
+                            double ouu = Ex[(((((5 * ((((ax + 1) + 1) * (((ax + 1) + 1) + 1)) / 2)) + (((ax + 1) + 1) * 10)) + (bx * (((ax + 1) + 1) + 1))) + ((bx * (bx - 1)) / 2)) + q_t)];
+                            double ou = (ea2 * ouu);
+                            if ((0 < (ax + 1)) * (q_t < ((((ax + 1) - 1) + bx) + 1))) {
+                                double oul = Ex[(((((5 * ((((ax + 1) - 1) * (((ax + 1) - 1) + 1)) / 2)) + (((ax + 1) - 1) * 10)) + (bx * (((ax + 1) - 1) + 1))) + ((bx * (bx - 1)) / 2)) + q_t)];
+                                ou = (ou - ((ax + 1) * oul));
+                            }
+                            double o = (ea2 * ou);
+                            if ((0 < ax) * (q_t < (((ax - 1) + bx) + 2))) {
+                                double olu = Ex[(((((5 * ((((ax - 1) + 1) * (((ax - 1) + 1) + 1)) / 2)) + (((ax - 1) + 1) * 10)) + (bx * (((ax - 1) + 1) + 1))) + ((bx * (bx - 1)) / 2)) + q_t)];
+                                double ol = (ea2 * olu);
+                                if ((0 < (ax - 1)) * (q_t < ((((ax - 1) - 1) + bx) + 1))) {
+                                    double oll = Ex[(((((5 * ((((ax - 1) - 1) * (((ax - 1) - 1) + 1)) / 2)) + (((ax - 1) - 1) * 10)) + (bx * (((ax - 1) - 1) + 1))) + ((bx * (bx - 1)) / 2)) + q_t)];
+                                    ol = (ol - ((ax - 1) * oll));
+                                }
+                                o = (o - (ax * ol));
+                            }
+                            FAA[(0 + q_t)] = o;
+                        }
+                        for (int32_t q_t = 0; q_t < ((ay + by) + 3); q_t += 1) {
+                            double ouu = Ey[(((((5 * ((((ay + 1) + 1) * (((ay + 1) + 1) + 1)) / 2)) + (((ay + 1) + 1) * 10)) + (by * (((ay + 1) + 1) + 1))) + ((by * (by - 1)) / 2)) + q_t)];
+                            double ou = (ea2 * ouu);
+                            if ((0 < (ay + 1)) * (q_t < ((((ay + 1) - 1) + by) + 1))) {
+                                double oul = Ey[(((((5 * ((((ay + 1) - 1) * (((ay + 1) - 1) + 1)) / 2)) + (((ay + 1) - 1) * 10)) + (by * (((ay + 1) - 1) + 1))) + ((by * (by - 1)) / 2)) + q_t)];
+                                ou = (ou - ((ay + 1) * oul));
+                            }
+                            double o = (ea2 * ou);
+                            if ((0 < ay) * (q_t < (((ay - 1) + by) + 2))) {
+                                double olu = Ey[(((((5 * ((((ay - 1) + 1) * (((ay - 1) + 1) + 1)) / 2)) + (((ay - 1) + 1) * 10)) + (by * (((ay - 1) + 1) + 1))) + ((by * (by - 1)) / 2)) + q_t)];
+                                double ol = (ea2 * olu);
+                                if ((0 < (ay - 1)) * (q_t < ((((ay - 1) - 1) + by) + 1))) {
+                                    double oll = Ey[(((((5 * ((((ay - 1) - 1) * (((ay - 1) - 1) + 1)) / 2)) + (((ay - 1) - 1) * 10)) + (by * (((ay - 1) - 1) + 1))) + ((by * (by - 1)) / 2)) + q_t)];
+                                    ol = (ol - ((ay - 1) * oll));
+                                }
+                                o = (o - (ay * ol));
+                            }
+                            FAA[(6 + q_t)] = o;
+                        }
+                        for (int32_t q_t = 0; q_t < ((az + bz) + 3); q_t += 1) {
+                            double ouu = Ez[(((((5 * ((((az + 1) + 1) * (((az + 1) + 1) + 1)) / 2)) + (((az + 1) + 1) * 10)) + (bz * (((az + 1) + 1) + 1))) + ((bz * (bz - 1)) / 2)) + q_t)];
+                            double ou = (ea2 * ouu);
+                            if ((0 < (az + 1)) * (q_t < ((((az + 1) - 1) + bz) + 1))) {
+                                double oul = Ez[(((((5 * ((((az + 1) - 1) * (((az + 1) - 1) + 1)) / 2)) + (((az + 1) - 1) * 10)) + (bz * (((az + 1) - 1) + 1))) + ((bz * (bz - 1)) / 2)) + q_t)];
+                                ou = (ou - ((az + 1) * oul));
+                            }
+                            double o = (ea2 * ou);
+                            if ((0 < az) * (q_t < (((az - 1) + bz) + 2))) {
+                                double olu = Ez[(((((5 * ((((az - 1) + 1) * (((az - 1) + 1) + 1)) / 2)) + (((az - 1) + 1) * 10)) + (bz * (((az - 1) + 1) + 1))) + ((bz * (bz - 1)) / 2)) + q_t)];
+                                double ol = (ea2 * olu);
+                                if ((0 < (az - 1)) * (q_t < ((((az - 1) - 1) + bz) + 1))) {
+                                    double oll = Ez[(((((5 * ((((az - 1) - 1) * (((az - 1) - 1) + 1)) / 2)) + (((az - 1) - 1) * 10)) + (bz * (((az - 1) - 1) + 1))) + ((bz * (bz - 1)) / 2)) + q_t)];
+                                    ol = (ol - ((az - 1) * oll));
+                                }
+                                o = (o - (az * ol));
+                            }
+                            FAA[(12 + q_t)] = o;
+                        }
+                        for (int32_t q_t = 0; q_t < ((ax + bx) + 3); q_t += 1) {
+                            double ouu = Ex[(((((5 * (((ax + 1) * ((ax + 1) + 1)) / 2)) + ((ax + 1) * 10)) + ((bx + 1) * ((ax + 1) + 1))) + (((bx + 1) * ((bx + 1) - 1)) / 2)) + q_t)];
+                            double ou = (ea2 * ouu);
+                            if ((0 < ax) * (q_t < (((ax - 1) + (bx + 1)) + 1))) {
+                                double oul = Ex[(((((5 * (((ax - 1) * ((ax - 1) + 1)) / 2)) + ((ax - 1) * 10)) + ((bx + 1) * ((ax - 1) + 1))) + (((bx + 1) * ((bx + 1) - 1)) / 2)) + q_t)];
+                                ou = (ou - (ax * oul));
+                            }
+                            double o = (eb2 * ou);
+                            if ((0 < bx) * (q_t < ((ax + (bx - 1)) + 2))) {
+                                double olu = Ex[(((((5 * (((ax + 1) * ((ax + 1) + 1)) / 2)) + ((ax + 1) * 10)) + ((bx - 1) * ((ax + 1) + 1))) + (((bx - 1) * ((bx - 1) - 1)) / 2)) + q_t)];
+                                double ol = (ea2 * olu);
+                                if ((0 < ax) * (q_t < (((ax - 1) + (bx - 1)) + 1))) {
+                                    double oll = Ex[(((((5 * (((ax - 1) * ((ax - 1) + 1)) / 2)) + ((ax - 1) * 10)) + ((bx - 1) * ((ax - 1) + 1))) + (((bx - 1) * ((bx - 1) - 1)) / 2)) + q_t)];
+                                    ol = (ol - (ax * oll));
+                                }
+                                o = (o - (bx * ol));
+                            }
+                            FAB[(0 + q_t)] = o;
+                        }
+                        for (int32_t q_t = 0; q_t < ((ay + by) + 3); q_t += 1) {
+                            double ouu = Ey[(((((5 * (((ay + 1) * ((ay + 1) + 1)) / 2)) + ((ay + 1) * 10)) + ((by + 1) * ((ay + 1) + 1))) + (((by + 1) * ((by + 1) - 1)) / 2)) + q_t)];
+                            double ou = (ea2 * ouu);
+                            if ((0 < ay) * (q_t < (((ay - 1) + (by + 1)) + 1))) {
+                                double oul = Ey[(((((5 * (((ay - 1) * ((ay - 1) + 1)) / 2)) + ((ay - 1) * 10)) + ((by + 1) * ((ay - 1) + 1))) + (((by + 1) * ((by + 1) - 1)) / 2)) + q_t)];
+                                ou = (ou - (ay * oul));
+                            }
+                            double o = (eb2 * ou);
+                            if ((0 < by) * (q_t < ((ay + (by - 1)) + 2))) {
+                                double olu = Ey[(((((5 * (((ay + 1) * ((ay + 1) + 1)) / 2)) + ((ay + 1) * 10)) + ((by - 1) * ((ay + 1) + 1))) + (((by - 1) * ((by - 1) - 1)) / 2)) + q_t)];
+                                double ol = (ea2 * olu);
+                                if ((0 < ay) * (q_t < (((ay - 1) + (by - 1)) + 1))) {
+                                    double oll = Ey[(((((5 * (((ay - 1) * ((ay - 1) + 1)) / 2)) + ((ay - 1) * 10)) + ((by - 1) * ((ay - 1) + 1))) + (((by - 1) * ((by - 1) - 1)) / 2)) + q_t)];
+                                    ol = (ol - (ay * oll));
+                                }
+                                o = (o - (by * ol));
+                            }
+                            FAB[(6 + q_t)] = o;
+                        }
+                        for (int32_t q_t = 0; q_t < ((az + bz) + 3); q_t += 1) {
+                            double ouu = Ez[(((((5 * (((az + 1) * ((az + 1) + 1)) / 2)) + ((az + 1) * 10)) + ((bz + 1) * ((az + 1) + 1))) + (((bz + 1) * ((bz + 1) - 1)) / 2)) + q_t)];
+                            double ou = (ea2 * ouu);
+                            if ((0 < az) * (q_t < (((az - 1) + (bz + 1)) + 1))) {
+                                double oul = Ez[(((((5 * (((az - 1) * ((az - 1) + 1)) / 2)) + ((az - 1) * 10)) + ((bz + 1) * ((az - 1) + 1))) + (((bz + 1) * ((bz + 1) - 1)) / 2)) + q_t)];
+                                ou = (ou - (az * oul));
+                            }
+                            double o = (eb2 * ou);
+                            if ((0 < bz) * (q_t < ((az + (bz - 1)) + 2))) {
+                                double olu = Ez[(((((5 * (((az + 1) * ((az + 1) + 1)) / 2)) + ((az + 1) * 10)) + ((bz - 1) * ((az + 1) + 1))) + (((bz - 1) * ((bz - 1) - 1)) / 2)) + q_t)];
+                                double ol = (ea2 * olu);
+                                if ((0 < az) * (q_t < (((az - 1) + (bz - 1)) + 1))) {
+                                    double oll = Ez[(((((5 * (((az - 1) * ((az - 1) + 1)) / 2)) + ((az - 1) * 10)) + ((bz - 1) * ((az - 1) + 1))) + (((bz - 1) * ((bz - 1) - 1)) / 2)) + q_t)];
+                                    ol = (ol - (az * oll));
+                                }
+                                o = (o - (bz * ol));
+                            }
+                            FAB[(12 + q_t)] = o;
+                        }
+                        for (int32_t q_t = 0; q_t < ((ax + bx) + 3); q_t += 1) {
+                            double ouu = Ex[(((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + (((bx + 1) + 1) * (ax + 1))) + ((((bx + 1) + 1) * (((bx + 1) + 1) - 1)) / 2)) + q_t)];
+                            double ou = (eb2 * ouu);
+                            if ((0 < (bx + 1)) * (q_t < ((ax + ((bx + 1) - 1)) + 1))) {
+                                double oul = Ex[(((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + (((bx + 1) - 1) * (ax + 1))) + ((((bx + 1) - 1) * (((bx + 1) - 1) - 1)) / 2)) + q_t)];
+                                ou = (ou - ((bx + 1) * oul));
+                            }
+                            double o = (eb2 * ou);
+                            if ((0 < bx) * (q_t < ((ax + (bx - 1)) + 2))) {
+                                double olu = Ex[(((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + (((bx - 1) + 1) * (ax + 1))) + ((((bx - 1) + 1) * (((bx - 1) + 1) - 1)) / 2)) + q_t)];
+                                double ol = (eb2 * olu);
+                                if ((0 < (bx - 1)) * (q_t < ((ax + ((bx - 1) - 1)) + 1))) {
+                                    double oll = Ex[(((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + (((bx - 1) - 1) * (ax + 1))) + ((((bx - 1) - 1) * (((bx - 1) - 1) - 1)) / 2)) + q_t)];
+                                    ol = (ol - ((bx - 1) * oll));
+                                }
+                                o = (o - (bx * ol));
+                            }
+                            FBB[(0 + q_t)] = o;
+                        }
+                        for (int32_t q_t = 0; q_t < ((ay + by) + 3); q_t += 1) {
+                            double ouu = Ey[(((((5 * ((ay * (ay + 1)) / 2)) + (ay * 10)) + (((by + 1) + 1) * (ay + 1))) + ((((by + 1) + 1) * (((by + 1) + 1) - 1)) / 2)) + q_t)];
+                            double ou = (eb2 * ouu);
+                            if ((0 < (by + 1)) * (q_t < ((ay + ((by + 1) - 1)) + 1))) {
+                                double oul = Ey[(((((5 * ((ay * (ay + 1)) / 2)) + (ay * 10)) + (((by + 1) - 1) * (ay + 1))) + ((((by + 1) - 1) * (((by + 1) - 1) - 1)) / 2)) + q_t)];
+                                ou = (ou - ((by + 1) * oul));
+                            }
+                            double o = (eb2 * ou);
+                            if ((0 < by) * (q_t < ((ay + (by - 1)) + 2))) {
+                                double olu = Ey[(((((5 * ((ay * (ay + 1)) / 2)) + (ay * 10)) + (((by - 1) + 1) * (ay + 1))) + ((((by - 1) + 1) * (((by - 1) + 1) - 1)) / 2)) + q_t)];
+                                double ol = (eb2 * olu);
+                                if ((0 < (by - 1)) * (q_t < ((ay + ((by - 1) - 1)) + 1))) {
+                                    double oll = Ey[(((((5 * ((ay * (ay + 1)) / 2)) + (ay * 10)) + (((by - 1) - 1) * (ay + 1))) + ((((by - 1) - 1) * (((by - 1) - 1) - 1)) / 2)) + q_t)];
+                                    ol = (ol - ((by - 1) * oll));
+                                }
+                                o = (o - (by * ol));
+                            }
+                            FBB[(6 + q_t)] = o;
+                        }
+                        for (int32_t q_t = 0; q_t < ((az + bz) + 3); q_t += 1) {
+                            double ouu = Ez[(((((5 * ((az * (az + 1)) / 2)) + (az * 10)) + (((bz + 1) + 1) * (az + 1))) + ((((bz + 1) + 1) * (((bz + 1) + 1) - 1)) / 2)) + q_t)];
+                            double ou = (eb2 * ouu);
+                            if ((0 < (bz + 1)) * (q_t < ((az + ((bz + 1) - 1)) + 1))) {
+                                double oul = Ez[(((((5 * ((az * (az + 1)) / 2)) + (az * 10)) + (((bz + 1) - 1) * (az + 1))) + ((((bz + 1) - 1) * (((bz + 1) - 1) - 1)) / 2)) + q_t)];
+                                ou = (ou - ((bz + 1) * oul));
+                            }
+                            double o = (eb2 * ou);
+                            if ((0 < bz) * (q_t < ((az + (bz - 1)) + 2))) {
+                                double olu = Ez[(((((5 * ((az * (az + 1)) / 2)) + (az * 10)) + (((bz - 1) + 1) * (az + 1))) + ((((bz - 1) + 1) * (((bz - 1) + 1) - 1)) / 2)) + q_t)];
+                                double ol = (eb2 * olu);
+                                if ((0 < (bz - 1)) * (q_t < ((az + ((bz - 1) - 1)) + 1))) {
+                                    double oll = Ez[(((((5 * ((az * (az + 1)) / 2)) + (az * 10)) + (((bz - 1) - 1) * (az + 1))) + ((((bz - 1) - 1) * (((bz - 1) - 1) - 1)) / 2)) + q_t)];
+                                    ol = (ol - ((bz - 1) * oll));
+                                }
+                                o = (o - (bz * ol));
+                            }
+                            FBB[(12 + q_t)] = o;
+                        }
+                        // q += wr SUM_t PROD_d F{o_d}[d, t_d] U[t + up], rolled over t per axis
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 3); q_tx += 1) {
+                            double q_ex = (wr * FAA[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                    double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                    qAA_00 = (qAA_00 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
+                            double q_ex = (wr * FA[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
+                                double q_exy = (q_ex * FA[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                    double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                    qAA_01 = (qAA_01 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
+                            double q_ex = (wr * FA[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
+                                    double q_e = (q_exy * FA[(12 + q_tz)]);
+                                    qAA_02 = (qAA_02 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                            double q_ex = (wr * Fn[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 3); q_ty += 1) {
+                                double q_exy = (q_ex * FAA[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                    double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                    qAA_11 = (qAA_11 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                            double q_ex = (wr * Fn[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
+                                double q_exy = (q_ex * FA[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
+                                    double q_e = (q_exy * FA[(12 + q_tz)]);
+                                    qAA_12 = (qAA_12 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                            double q_ex = (wr * Fn[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 3); q_tz += 1) {
+                                    double q_e = (q_exy * FAA[(12 + q_tz)]);
+                                    qAA_22 = (qAA_22 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 3); q_tx += 1) {
+                            double q_ex = (wr * FBB[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                    double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                    qBB_00 = (qBB_00 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
+                            double q_ex = (wr * FB[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
+                                double q_exy = (q_ex * FB[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                    double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                    qBB_01 = (qBB_01 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
+                            double q_ex = (wr * FB[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
+                                    double q_e = (q_exy * FB[(12 + q_tz)]);
+                                    qBB_02 = (qBB_02 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                            double q_ex = (wr * Fn[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 3); q_ty += 1) {
+                                double q_exy = (q_ex * FBB[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                    double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                    qBB_11 = (qBB_11 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                            double q_ex = (wr * Fn[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
+                                double q_exy = (q_ex * FB[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
+                                    double q_e = (q_exy * FB[(12 + q_tz)]);
+                                    qBB_12 = (qBB_12 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                            double q_ex = (wr * Fn[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 3); q_tz += 1) {
+                                    double q_e = (q_exy * FBB[(12 + q_tz)]);
+                                    qBB_22 = (qBB_22 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 3); q_tx += 1) {
+                            double q_ex = (wr * FAB[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                    double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                    qAB_00 = (qAB_00 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
+                            double q_ex = (wr * FA[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
+                                double q_exy = (q_ex * FB[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                    double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                    qAB_01 = (qAB_01 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
+                            double q_ex = (wr * FA[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
+                                    double q_e = (q_exy * FB[(12 + q_tz)]);
+                                    qAB_02 = (qAB_02 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
+                            double q_ex = (wr * FB[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
+                                double q_exy = (q_ex * FA[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                    double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                    qAB_10 = (qAB_10 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                            double q_ex = (wr * Fn[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 3); q_ty += 1) {
+                                double q_exy = (q_ex * FAB[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                    double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                    qAB_11 = (qAB_11 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                            double q_ex = (wr * Fn[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
+                                double q_exy = (q_ex * FA[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
+                                    double q_e = (q_exy * FB[(12 + q_tz)]);
+                                    qAB_12 = (qAB_12 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
+                            double q_ex = (wr * FB[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
+                                    double q_e = (q_exy * FA[(12 + q_tz)]);
+                                    qAB_20 = (qAB_20 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                            double q_ex = (wr * Fn[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
+                                double q_exy = (q_ex * FB[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
+                                    double q_e = (q_exy * FA[(12 + q_tz)]);
+                                    qAB_21 = (qAB_21 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                            double q_ex = (wr * Fn[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 3); q_tz += 1) {
+                                    double q_e = (q_exy * FAB[(12 + q_tz)]);
+                                    qAB_22 = (qAB_22 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
+                            double q_ex = (wr * FA[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                    double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                    qA_00 = (qA_00 + (q_e * U[(((((((q_tx + 1) + (q_ty + q_tz)) * (((q_tx + 1) + (q_ty + q_tz)) + 1)) * (((q_tx + 1) + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                    qA_01 = (qA_01 + (q_e * U[((((((q_tx + ((q_ty + 1) + q_tz)) * ((q_tx + ((q_ty + 1) + q_tz)) + 1)) * ((q_tx + ((q_ty + 1) + q_tz)) + 2)) / 6) + ((((q_ty + 1) + q_tz) * (((q_ty + 1) + q_tz) + 1)) / 2)) + q_tz)]));
+                                    qA_02 = (qA_02 + (q_e * U[((((((q_tx + (q_ty + (q_tz + 1))) * ((q_tx + (q_ty + (q_tz + 1))) + 1)) * ((q_tx + (q_ty + (q_tz + 1))) + 2)) / 6) + (((q_ty + (q_tz + 1)) * ((q_ty + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                            double q_ex = (wr * Fn[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
+                                double q_exy = (q_ex * FA[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                    double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                    qA_10 = (qA_10 + (q_e * U[(((((((q_tx + 1) + (q_ty + q_tz)) * (((q_tx + 1) + (q_ty + q_tz)) + 1)) * (((q_tx + 1) + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                    qA_11 = (qA_11 + (q_e * U[((((((q_tx + ((q_ty + 1) + q_tz)) * ((q_tx + ((q_ty + 1) + q_tz)) + 1)) * ((q_tx + ((q_ty + 1) + q_tz)) + 2)) / 6) + ((((q_ty + 1) + q_tz) * (((q_ty + 1) + q_tz) + 1)) / 2)) + q_tz)]));
+                                    qA_12 = (qA_12 + (q_e * U[((((((q_tx + (q_ty + (q_tz + 1))) * ((q_tx + (q_ty + (q_tz + 1))) + 1)) * ((q_tx + (q_ty + (q_tz + 1))) + 2)) / 6) + (((q_ty + (q_tz + 1)) * ((q_ty + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                            double q_ex = (wr * Fn[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
+                                    double q_e = (q_exy * FA[(12 + q_tz)]);
+                                    qA_20 = (qA_20 + (q_e * U[(((((((q_tx + 1) + (q_ty + q_tz)) * (((q_tx + 1) + (q_ty + q_tz)) + 1)) * (((q_tx + 1) + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                    qA_21 = (qA_21 + (q_e * U[((((((q_tx + ((q_ty + 1) + q_tz)) * ((q_tx + ((q_ty + 1) + q_tz)) + 1)) * ((q_tx + ((q_ty + 1) + q_tz)) + 2)) / 6) + ((((q_ty + 1) + q_tz) * (((q_ty + 1) + q_tz) + 1)) / 2)) + q_tz)]));
+                                    qA_22 = (qA_22 + (q_e * U[((((((q_tx + (q_ty + (q_tz + 1))) * ((q_tx + (q_ty + (q_tz + 1))) + 1)) * ((q_tx + (q_ty + (q_tz + 1))) + 2)) / 6) + (((q_ty + (q_tz + 1)) * ((q_ty + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
+                            double q_ex = (wr * FB[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                    double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                    qB_00 = (qB_00 + (q_e * U[(((((((q_tx + 1) + (q_ty + q_tz)) * (((q_tx + 1) + (q_ty + q_tz)) + 1)) * (((q_tx + 1) + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                    qB_01 = (qB_01 + (q_e * U[((((((q_tx + ((q_ty + 1) + q_tz)) * ((q_tx + ((q_ty + 1) + q_tz)) + 1)) * ((q_tx + ((q_ty + 1) + q_tz)) + 2)) / 6) + ((((q_ty + 1) + q_tz) * (((q_ty + 1) + q_tz) + 1)) / 2)) + q_tz)]));
+                                    qB_02 = (qB_02 + (q_e * U[((((((q_tx + (q_ty + (q_tz + 1))) * ((q_tx + (q_ty + (q_tz + 1))) + 1)) * ((q_tx + (q_ty + (q_tz + 1))) + 2)) / 6) + (((q_ty + (q_tz + 1)) * ((q_ty + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                            double q_ex = (wr * Fn[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
+                                double q_exy = (q_ex * FB[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                    double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                    qB_10 = (qB_10 + (q_e * U[(((((((q_tx + 1) + (q_ty + q_tz)) * (((q_tx + 1) + (q_ty + q_tz)) + 1)) * (((q_tx + 1) + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                    qB_11 = (qB_11 + (q_e * U[((((((q_tx + ((q_ty + 1) + q_tz)) * ((q_tx + ((q_ty + 1) + q_tz)) + 1)) * ((q_tx + ((q_ty + 1) + q_tz)) + 2)) / 6) + ((((q_ty + 1) + q_tz) * (((q_ty + 1) + q_tz) + 1)) / 2)) + q_tz)]));
+                                    qB_12 = (qB_12 + (q_e * U[((((((q_tx + (q_ty + (q_tz + 1))) * ((q_tx + (q_ty + (q_tz + 1))) + 1)) * ((q_tx + (q_ty + (q_tz + 1))) + 2)) / 6) + (((q_ty + (q_tz + 1)) * ((q_ty + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                            double q_ex = (wr * Fn[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
+                                    double q_e = (q_exy * FB[(12 + q_tz)]);
+                                    qB_20 = (qB_20 + (q_e * U[(((((((q_tx + 1) + (q_ty + q_tz)) * (((q_tx + 1) + (q_ty + q_tz)) + 1)) * (((q_tx + 1) + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                    qB_21 = (qB_21 + (q_e * U[((((((q_tx + ((q_ty + 1) + q_tz)) * ((q_tx + ((q_ty + 1) + q_tz)) + 1)) * ((q_tx + ((q_ty + 1) + q_tz)) + 2)) / 6) + ((((q_ty + 1) + q_tz) * (((q_ty + 1) + q_tz) + 1)) / 2)) + q_tz)]));
+                                    qB_22 = (qB_22 + (q_e * U[((((((q_tx + (q_ty + (q_tz + 1))) * ((q_tx + (q_ty + (q_tz + 1))) + 1)) * ((q_tx + (q_ty + (q_tz + 1))) + 2)) / 6) + (((q_ty + (q_tz + 1)) * ((q_ty + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
+                                }
+                            }
+                        }
+                        for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                            double q_ex = (wr * Fn[(0 + q_tx)]);
+                            for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                    double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                    qC_00 = (qC_00 + (q_e * U[(((((((q_tx + 2) + (q_ty + q_tz)) * (((q_tx + 2) + (q_ty + q_tz)) + 1)) * (((q_tx + 2) + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                    qC_01 = (qC_01 + (q_e * U[(((((((q_tx + 1) + ((q_ty + 1) + q_tz)) * (((q_tx + 1) + ((q_ty + 1) + q_tz)) + 1)) * (((q_tx + 1) + ((q_ty + 1) + q_tz)) + 2)) / 6) + ((((q_ty + 1) + q_tz) * (((q_ty + 1) + q_tz) + 1)) / 2)) + q_tz)]));
+                                    qC_02 = (qC_02 + (q_e * U[(((((((q_tx + 1) + (q_ty + (q_tz + 1))) * (((q_tx + 1) + (q_ty + (q_tz + 1))) + 1)) * (((q_tx + 1) + (q_ty + (q_tz + 1))) + 2)) / 6) + (((q_ty + (q_tz + 1)) * ((q_ty + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
+                                    qC_11 = (qC_11 + (q_e * U[((((((q_tx + ((q_ty + 2) + q_tz)) * ((q_tx + ((q_ty + 2) + q_tz)) + 1)) * ((q_tx + ((q_ty + 2) + q_tz)) + 2)) / 6) + ((((q_ty + 2) + q_tz) * (((q_ty + 2) + q_tz) + 1)) / 2)) + q_tz)]));
+                                    qC_12 = (qC_12 + (q_e * U[((((((q_tx + ((q_ty + 1) + (q_tz + 1))) * ((q_tx + ((q_ty + 1) + (q_tz + 1))) + 1)) * ((q_tx + ((q_ty + 1) + (q_tz + 1))) + 2)) / 6) + ((((q_ty + 1) + (q_tz + 1)) * (((q_ty + 1) + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
+                                    qC_22 = (qC_22 + (q_e * U[((((((q_tx + (q_ty + (q_tz + 2))) * ((q_tx + (q_ty + (q_tz + 2))) + 1)) * ((q_tx + (q_ty + (q_tz + 2))) + 2)) / 6) + (((q_ty + (q_tz + 2)) * ((q_ty + (q_tz + 2)) + 1)) / 2)) + (q_tz + 2))]));
+                                }
+                            }
+                        }
                     }
                 }
             }
-            int32_t a_u = (0 + (0 < it_a));
-            int32_t a_w = (it_a - ((a_u * (a_u + 1)) / 2));
-            int32_t ax = (1 - a_u);
-            int32_t ay = (a_u - a_w);
-            int32_t az = a_w;
-            int32_t ra = (((a_u * (a_u + 1)) / 2) + a_w);
-            for (int32_t b_u = 0; b_u < 3; b_u += 1) {
-                for (int32_t b_w = 0; b_w < (b_u + 1); b_w += 1) {
-                    int32_t bx = (2 - b_u);
-                    int32_t by = (b_u - b_w);
-                    int32_t bz = b_w;
-                    int32_t rb = (((b_u * (b_u + 1)) / 2) + b_w);
-                    double wt = 0.0;
-                    for (int32_t kb_k = ssd2eri3_124_sc2_off[rb]; kb_k < ssd2eri3_124_sc2_off[(rb + 1)]; kb_k += 1) {
-                        wt = (wt + (ssd2eri3_124_sc2_val[kb_k] * Mq[((ra * 5) + ssd2eri3_124_sc2_idx[kb_k])]));
-                    }
-                    double wr = (w * wt);
-                    // F{op}[d, t] = (op E)^{a_d b_d}_t on each axis, kernel_h1e.operated's rule
-                    // with the element's indices at run time
-                    for (int32_t q_t = 0; q_t < ((ax + bx) + 1); q_t += 1) {
-                        double o = Ex[(((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + (bx * (ax + 1))) + ((bx * (bx - 1)) / 2)) + q_t)];
-                        Fn[(0 + q_t)] = o;
-                    }
-                    for (int32_t q_t = 0; q_t < ((ay + by) + 1); q_t += 1) {
-                        double o = Ey[(((((5 * ((ay * (ay + 1)) / 2)) + (ay * 10)) + (by * (ay + 1))) + ((by * (by - 1)) / 2)) + q_t)];
-                        Fn[(6 + q_t)] = o;
-                    }
-                    for (int32_t q_t = 0; q_t < ((az + bz) + 1); q_t += 1) {
-                        double o = Ez[(((((5 * ((az * (az + 1)) / 2)) + (az * 10)) + (bz * (az + 1))) + ((bz * (bz - 1)) / 2)) + q_t)];
-                        Fn[(12 + q_t)] = o;
-                    }
-                    for (int32_t q_t = 0; q_t < ((ax + bx) + 2); q_t += 1) {
-                        double ou = Ex[(((((5 * (((ax + 1) * ((ax + 1) + 1)) / 2)) + ((ax + 1) * 10)) + (bx * ((ax + 1) + 1))) + ((bx * (bx - 1)) / 2)) + q_t)];
-                        double o = (ea2 * ou);
-                        if ((0 < ax) * (q_t < (((ax - 1) + bx) + 1))) {
-                            double ol = Ex[(((((5 * (((ax - 1) * ((ax - 1) + 1)) / 2)) + ((ax - 1) * 10)) + (bx * ((ax - 1) + 1))) + ((bx * (bx - 1)) / 2)) + q_t)];
-                            o = (o - (ax * ol));
-                        }
-                        FA[(0 + q_t)] = o;
-                    }
-                    for (int32_t q_t = 0; q_t < ((ay + by) + 2); q_t += 1) {
-                        double ou = Ey[(((((5 * (((ay + 1) * ((ay + 1) + 1)) / 2)) + ((ay + 1) * 10)) + (by * ((ay + 1) + 1))) + ((by * (by - 1)) / 2)) + q_t)];
-                        double o = (ea2 * ou);
-                        if ((0 < ay) * (q_t < (((ay - 1) + by) + 1))) {
-                            double ol = Ey[(((((5 * (((ay - 1) * ((ay - 1) + 1)) / 2)) + ((ay - 1) * 10)) + (by * ((ay - 1) + 1))) + ((by * (by - 1)) / 2)) + q_t)];
-                            o = (o - (ay * ol));
-                        }
-                        FA[(6 + q_t)] = o;
-                    }
-                    for (int32_t q_t = 0; q_t < ((az + bz) + 2); q_t += 1) {
-                        double ou = Ez[(((((5 * (((az + 1) * ((az + 1) + 1)) / 2)) + ((az + 1) * 10)) + (bz * ((az + 1) + 1))) + ((bz * (bz - 1)) / 2)) + q_t)];
-                        double o = (ea2 * ou);
-                        if ((0 < az) * (q_t < (((az - 1) + bz) + 1))) {
-                            double ol = Ez[(((((5 * (((az - 1) * ((az - 1) + 1)) / 2)) + ((az - 1) * 10)) + (bz * ((az - 1) + 1))) + ((bz * (bz - 1)) / 2)) + q_t)];
-                            o = (o - (az * ol));
-                        }
-                        FA[(12 + q_t)] = o;
-                    }
-                    for (int32_t q_t = 0; q_t < ((ax + bx) + 2); q_t += 1) {
-                        double ou = Ex[(((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + ((bx + 1) * (ax + 1))) + (((bx + 1) * ((bx + 1) - 1)) / 2)) + q_t)];
-                        double o = (eb2 * ou);
-                        if ((0 < bx) * (q_t < ((ax + (bx - 1)) + 1))) {
-                            double ol = Ex[(((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + ((bx - 1) * (ax + 1))) + (((bx - 1) * ((bx - 1) - 1)) / 2)) + q_t)];
-                            o = (o - (bx * ol));
-                        }
-                        FB[(0 + q_t)] = o;
-                    }
-                    for (int32_t q_t = 0; q_t < ((ay + by) + 2); q_t += 1) {
-                        double ou = Ey[(((((5 * ((ay * (ay + 1)) / 2)) + (ay * 10)) + ((by + 1) * (ay + 1))) + (((by + 1) * ((by + 1) - 1)) / 2)) + q_t)];
-                        double o = (eb2 * ou);
-                        if ((0 < by) * (q_t < ((ay + (by - 1)) + 1))) {
-                            double ol = Ey[(((((5 * ((ay * (ay + 1)) / 2)) + (ay * 10)) + ((by - 1) * (ay + 1))) + (((by - 1) * ((by - 1) - 1)) / 2)) + q_t)];
-                            o = (o - (by * ol));
-                        }
-                        FB[(6 + q_t)] = o;
-                    }
-                    for (int32_t q_t = 0; q_t < ((az + bz) + 2); q_t += 1) {
-                        double ou = Ez[(((((5 * ((az * (az + 1)) / 2)) + (az * 10)) + ((bz + 1) * (az + 1))) + (((bz + 1) * ((bz + 1) - 1)) / 2)) + q_t)];
-                        double o = (eb2 * ou);
-                        if ((0 < bz) * (q_t < ((az + (bz - 1)) + 1))) {
-                            double ol = Ez[(((((5 * ((az * (az + 1)) / 2)) + (az * 10)) + ((bz - 1) * (az + 1))) + (((bz - 1) * ((bz - 1) - 1)) / 2)) + q_t)];
-                            o = (o - (bz * ol));
-                        }
-                        FB[(12 + q_t)] = o;
-                    }
-                    for (int32_t q_t = 0; q_t < ((ax + bx) + 3); q_t += 1) {
-                        double ouu = Ex[(((((5 * ((((ax + 1) + 1) * (((ax + 1) + 1) + 1)) / 2)) + (((ax + 1) + 1) * 10)) + (bx * (((ax + 1) + 1) + 1))) + ((bx * (bx - 1)) / 2)) + q_t)];
-                        double ou = (ea2 * ouu);
-                        if ((0 < (ax + 1)) * (q_t < ((((ax + 1) - 1) + bx) + 1))) {
-                            double oul = Ex[(((((5 * ((((ax + 1) - 1) * (((ax + 1) - 1) + 1)) / 2)) + (((ax + 1) - 1) * 10)) + (bx * (((ax + 1) - 1) + 1))) + ((bx * (bx - 1)) / 2)) + q_t)];
-                            ou = (ou - ((ax + 1) * oul));
-                        }
-                        double o = (ea2 * ou);
-                        if ((0 < ax) * (q_t < (((ax - 1) + bx) + 2))) {
-                            double olu = Ex[(((((5 * ((((ax - 1) + 1) * (((ax - 1) + 1) + 1)) / 2)) + (((ax - 1) + 1) * 10)) + (bx * (((ax - 1) + 1) + 1))) + ((bx * (bx - 1)) / 2)) + q_t)];
-                            double ol = (ea2 * olu);
-                            if ((0 < (ax - 1)) * (q_t < ((((ax - 1) - 1) + bx) + 1))) {
-                                double oll = Ex[(((((5 * ((((ax - 1) - 1) * (((ax - 1) - 1) + 1)) / 2)) + (((ax - 1) - 1) * 10)) + (bx * (((ax - 1) - 1) + 1))) + ((bx * (bx - 1)) / 2)) + q_t)];
-                                ol = (ol - ((ax - 1) * oll));
+        } else {
+            int32_t n_p = (p1 - p0);
+            int32_t n_it = ((b1 - b0) * n_p);
+            for (int32_t it = static_cast<int32_t>(threadIdx.y); it < n_it; it += static_cast<int32_t>(blockDim.y)) {
+                int32_t it_b = (it / n_p);
+                int32_t ib = (b0 + it_b);
+                int32_t ik = (p0 + (it - (it_b * n_p)));
+                double ze = zeta_ab[ib];
+                double P0 = p_x[ib];
+                double P1 = p_y[ib];
+                double P2 = p_z[ib];
+                double sb = s_ab[ib];
+                double ea2 = (2.0 * ea_bra[ib]);
+                double eb2 = (2.0 * eb_ket[ib]);
+                // the undressed per-axis E^{ij}_t, i <= 3, j <= 4: two indices above the class
+                // on each side, for the derivative rule applied twice
+                double Ex[90];
+                double Ey[90];
+                double Ez[90];
+                {
+                    // fragment e_axis_tables_34_compact_Ex
+                    const auto zeta = ze;
+                    const auto half_inv_zeta = (0.5 / ze);
+                    const auto PA_x = pa_x[ib];
+                    const auto PB_x = pb_x[ib];
+                    const auto PA_y = pa_y[ib];
+                    const auto PB_y = pb_y[ib];
+                    const auto PA_z = pa_z[ib];
+                    const auto PB_z = pb_z[ib];
+                    // McMurchie & Davidson report UCRL-13791 (docs/references.md entry 46), eqs.
+                    // 2.20-2.21: E^{i+1,j}_t and E^{i,j+1}_t from E^{00}_0 = exp(zeta X_PA X_PB);
+                    // undressed
+                    // #586's low-stack E path: the per-axis E^{ij}_t stored into Ex, Ey, Ez [(i
+                    // (lb+1) + j) (la+lb+1) + t]; the E^{ab}_t block is never formed
+                    double Ex_0_0_0 = exp(((zeta * PA_x) * PB_x));
+                    double Ex_0_1_0 = (PB_x * Ex_0_0_0);
+                    double Ex_0_1_1 = (half_inv_zeta * Ex_0_0_0);
+                    double Ex_0_2_0 = ((PB_x * Ex_0_1_0) + Ex_0_1_1);
+                    double Ex_0_2_1 = ((half_inv_zeta * Ex_0_1_0) + (PB_x * Ex_0_1_1));
+                    double Ex_0_2_2 = (half_inv_zeta * Ex_0_1_1);
+                    double Ex_0_3_0 = ((PB_x * Ex_0_2_0) + Ex_0_2_1);
+                    double Ex_0_3_1 = (((half_inv_zeta * Ex_0_2_0) + (PB_x * Ex_0_2_1)) + (2.0 * Ex_0_2_2));
+                    double Ex_0_3_2 = ((half_inv_zeta * Ex_0_2_1) + (PB_x * Ex_0_2_2));
+                    double Ex_0_3_3 = (half_inv_zeta * Ex_0_2_2);
+                    double Ex_0_4_0 = ((PB_x * Ex_0_3_0) + Ex_0_3_1);
+                    double Ex_0_4_1 = (((half_inv_zeta * Ex_0_3_0) + (PB_x * Ex_0_3_1)) + (2.0 * Ex_0_3_2));
+                    double Ex_0_4_2 = (((half_inv_zeta * Ex_0_3_1) + (PB_x * Ex_0_3_2)) + (3.0 * Ex_0_3_3));
+                    double Ex_0_4_3 = ((half_inv_zeta * Ex_0_3_2) + (PB_x * Ex_0_3_3));
+                    double Ex_0_4_4 = (half_inv_zeta * Ex_0_3_3);
+                    double Ex_1_0_0 = (PA_x * Ex_0_0_0);
+                    double Ex_1_0_1 = (half_inv_zeta * Ex_0_0_0);
+                    double Ex_1_1_0 = ((PB_x * Ex_1_0_0) + Ex_1_0_1);
+                    double Ex_1_1_1 = ((half_inv_zeta * Ex_1_0_0) + (PB_x * Ex_1_0_1));
+                    double Ex_1_1_2 = (half_inv_zeta * Ex_1_0_1);
+                    double Ex_1_2_0 = ((PB_x * Ex_1_1_0) + Ex_1_1_1);
+                    double Ex_1_2_1 = (((half_inv_zeta * Ex_1_1_0) + (PB_x * Ex_1_1_1)) + (2.0 * Ex_1_1_2));
+                    double Ex_1_2_2 = ((half_inv_zeta * Ex_1_1_1) + (PB_x * Ex_1_1_2));
+                    double Ex_1_2_3 = (half_inv_zeta * Ex_1_1_2);
+                    double Ex_1_3_0 = ((PB_x * Ex_1_2_0) + Ex_1_2_1);
+                    double Ex_1_3_1 = (((half_inv_zeta * Ex_1_2_0) + (PB_x * Ex_1_2_1)) + (2.0 * Ex_1_2_2));
+                    double Ex_1_3_2 = (((half_inv_zeta * Ex_1_2_1) + (PB_x * Ex_1_2_2)) + (3.0 * Ex_1_2_3));
+                    double Ex_1_3_3 = ((half_inv_zeta * Ex_1_2_2) + (PB_x * Ex_1_2_3));
+                    double Ex_1_3_4 = (half_inv_zeta * Ex_1_2_3);
+                    double Ex_1_4_0 = ((PB_x * Ex_1_3_0) + Ex_1_3_1);
+                    double Ex_1_4_1 = (((half_inv_zeta * Ex_1_3_0) + (PB_x * Ex_1_3_1)) + (2.0 * Ex_1_3_2));
+                    double Ex_1_4_2 = (((half_inv_zeta * Ex_1_3_1) + (PB_x * Ex_1_3_2)) + (3.0 * Ex_1_3_3));
+                    double Ex_1_4_3 = (((half_inv_zeta * Ex_1_3_2) + (PB_x * Ex_1_3_3)) + (4.0 * Ex_1_3_4));
+                    double Ex_1_4_4 = ((half_inv_zeta * Ex_1_3_3) + (PB_x * Ex_1_3_4));
+                    double Ex_1_4_5 = (half_inv_zeta * Ex_1_3_4);
+                    double Ex_2_0_0 = ((PA_x * Ex_1_0_0) + Ex_1_0_1);
+                    double Ex_2_0_1 = ((half_inv_zeta * Ex_1_0_0) + (PA_x * Ex_1_0_1));
+                    double Ex_2_0_2 = (half_inv_zeta * Ex_1_0_1);
+                    double Ex_2_1_0 = ((PB_x * Ex_2_0_0) + Ex_2_0_1);
+                    double Ex_2_1_1 = (((half_inv_zeta * Ex_2_0_0) + (PB_x * Ex_2_0_1)) + (2.0 * Ex_2_0_2));
+                    double Ex_2_1_2 = ((half_inv_zeta * Ex_2_0_1) + (PB_x * Ex_2_0_2));
+                    double Ex_2_1_3 = (half_inv_zeta * Ex_2_0_2);
+                    double Ex_2_2_0 = ((PB_x * Ex_2_1_0) + Ex_2_1_1);
+                    double Ex_2_2_1 = (((half_inv_zeta * Ex_2_1_0) + (PB_x * Ex_2_1_1)) + (2.0 * Ex_2_1_2));
+                    double Ex_2_2_2 = (((half_inv_zeta * Ex_2_1_1) + (PB_x * Ex_2_1_2)) + (3.0 * Ex_2_1_3));
+                    double Ex_2_2_3 = ((half_inv_zeta * Ex_2_1_2) + (PB_x * Ex_2_1_3));
+                    double Ex_2_2_4 = (half_inv_zeta * Ex_2_1_3);
+                    double Ex_2_3_0 = ((PB_x * Ex_2_2_0) + Ex_2_2_1);
+                    double Ex_2_3_1 = (((half_inv_zeta * Ex_2_2_0) + (PB_x * Ex_2_2_1)) + (2.0 * Ex_2_2_2));
+                    double Ex_2_3_2 = (((half_inv_zeta * Ex_2_2_1) + (PB_x * Ex_2_2_2)) + (3.0 * Ex_2_2_3));
+                    double Ex_2_3_3 = (((half_inv_zeta * Ex_2_2_2) + (PB_x * Ex_2_2_3)) + (4.0 * Ex_2_2_4));
+                    double Ex_2_3_4 = ((half_inv_zeta * Ex_2_2_3) + (PB_x * Ex_2_2_4));
+                    double Ex_2_3_5 = (half_inv_zeta * Ex_2_2_4);
+                    double Ex_2_4_0 = ((PB_x * Ex_2_3_0) + Ex_2_3_1);
+                    double Ex_2_4_1 = (((half_inv_zeta * Ex_2_3_0) + (PB_x * Ex_2_3_1)) + (2.0 * Ex_2_3_2));
+                    double Ex_2_4_2 = (((half_inv_zeta * Ex_2_3_1) + (PB_x * Ex_2_3_2)) + (3.0 * Ex_2_3_3));
+                    double Ex_2_4_3 = (((half_inv_zeta * Ex_2_3_2) + (PB_x * Ex_2_3_3)) + (4.0 * Ex_2_3_4));
+                    double Ex_2_4_4 = (((half_inv_zeta * Ex_2_3_3) + (PB_x * Ex_2_3_4)) + (5.0 * Ex_2_3_5));
+                    double Ex_2_4_5 = ((half_inv_zeta * Ex_2_3_4) + (PB_x * Ex_2_3_5));
+                    double Ex_2_4_6 = (half_inv_zeta * Ex_2_3_5);
+                    double Ex_3_0_0 = ((PA_x * Ex_2_0_0) + Ex_2_0_1);
+                    double Ex_3_0_1 = (((half_inv_zeta * Ex_2_0_0) + (PA_x * Ex_2_0_1)) + (2.0 * Ex_2_0_2));
+                    double Ex_3_0_2 = ((half_inv_zeta * Ex_2_0_1) + (PA_x * Ex_2_0_2));
+                    double Ex_3_0_3 = (half_inv_zeta * Ex_2_0_2);
+                    double Ex_3_1_0 = ((PB_x * Ex_3_0_0) + Ex_3_0_1);
+                    double Ex_3_1_1 = (((half_inv_zeta * Ex_3_0_0) + (PB_x * Ex_3_0_1)) + (2.0 * Ex_3_0_2));
+                    double Ex_3_1_2 = (((half_inv_zeta * Ex_3_0_1) + (PB_x * Ex_3_0_2)) + (3.0 * Ex_3_0_3));
+                    double Ex_3_1_3 = ((half_inv_zeta * Ex_3_0_2) + (PB_x * Ex_3_0_3));
+                    double Ex_3_1_4 = (half_inv_zeta * Ex_3_0_3);
+                    double Ex_3_2_0 = ((PB_x * Ex_3_1_0) + Ex_3_1_1);
+                    double Ex_3_2_1 = (((half_inv_zeta * Ex_3_1_0) + (PB_x * Ex_3_1_1)) + (2.0 * Ex_3_1_2));
+                    double Ex_3_2_2 = (((half_inv_zeta * Ex_3_1_1) + (PB_x * Ex_3_1_2)) + (3.0 * Ex_3_1_3));
+                    double Ex_3_2_3 = (((half_inv_zeta * Ex_3_1_2) + (PB_x * Ex_3_1_3)) + (4.0 * Ex_3_1_4));
+                    double Ex_3_2_4 = ((half_inv_zeta * Ex_3_1_3) + (PB_x * Ex_3_1_4));
+                    double Ex_3_2_5 = (half_inv_zeta * Ex_3_1_4);
+                    double Ex_3_3_0 = ((PB_x * Ex_3_2_0) + Ex_3_2_1);
+                    double Ex_3_3_1 = (((half_inv_zeta * Ex_3_2_0) + (PB_x * Ex_3_2_1)) + (2.0 * Ex_3_2_2));
+                    double Ex_3_3_2 = (((half_inv_zeta * Ex_3_2_1) + (PB_x * Ex_3_2_2)) + (3.0 * Ex_3_2_3));
+                    double Ex_3_3_3 = (((half_inv_zeta * Ex_3_2_2) + (PB_x * Ex_3_2_3)) + (4.0 * Ex_3_2_4));
+                    double Ex_3_3_4 = (((half_inv_zeta * Ex_3_2_3) + (PB_x * Ex_3_2_4)) + (5.0 * Ex_3_2_5));
+                    double Ex_3_3_5 = ((half_inv_zeta * Ex_3_2_4) + (PB_x * Ex_3_2_5));
+                    double Ex_3_3_6 = (half_inv_zeta * Ex_3_2_5);
+                    double Ex_3_4_0 = ((PB_x * Ex_3_3_0) + Ex_3_3_1);
+                    double Ex_3_4_1 = (((half_inv_zeta * Ex_3_3_0) + (PB_x * Ex_3_3_1)) + (2.0 * Ex_3_3_2));
+                    double Ex_3_4_2 = (((half_inv_zeta * Ex_3_3_1) + (PB_x * Ex_3_3_2)) + (3.0 * Ex_3_3_3));
+                    double Ex_3_4_3 = (((half_inv_zeta * Ex_3_3_2) + (PB_x * Ex_3_3_3)) + (4.0 * Ex_3_3_4));
+                    double Ex_3_4_4 = (((half_inv_zeta * Ex_3_3_3) + (PB_x * Ex_3_3_4)) + (5.0 * Ex_3_3_5));
+                    double Ex_3_4_5 = (((half_inv_zeta * Ex_3_3_4) + (PB_x * Ex_3_3_5)) + (6.0 * Ex_3_3_6));
+                    double Ex_3_4_6 = ((half_inv_zeta * Ex_3_3_5) + (PB_x * Ex_3_3_6));
+                    double Ex_3_4_7 = (half_inv_zeta * Ex_3_3_6);
+                    double Ey_0_0_0 = exp(((zeta * PA_y) * PB_y));
+                    double Ey_0_1_0 = (PB_y * Ey_0_0_0);
+                    double Ey_0_1_1 = (half_inv_zeta * Ey_0_0_0);
+                    double Ey_0_2_0 = ((PB_y * Ey_0_1_0) + Ey_0_1_1);
+                    double Ey_0_2_1 = ((half_inv_zeta * Ey_0_1_0) + (PB_y * Ey_0_1_1));
+                    double Ey_0_2_2 = (half_inv_zeta * Ey_0_1_1);
+                    double Ey_0_3_0 = ((PB_y * Ey_0_2_0) + Ey_0_2_1);
+                    double Ey_0_3_1 = (((half_inv_zeta * Ey_0_2_0) + (PB_y * Ey_0_2_1)) + (2.0 * Ey_0_2_2));
+                    double Ey_0_3_2 = ((half_inv_zeta * Ey_0_2_1) + (PB_y * Ey_0_2_2));
+                    double Ey_0_3_3 = (half_inv_zeta * Ey_0_2_2);
+                    double Ey_0_4_0 = ((PB_y * Ey_0_3_0) + Ey_0_3_1);
+                    double Ey_0_4_1 = (((half_inv_zeta * Ey_0_3_0) + (PB_y * Ey_0_3_1)) + (2.0 * Ey_0_3_2));
+                    double Ey_0_4_2 = (((half_inv_zeta * Ey_0_3_1) + (PB_y * Ey_0_3_2)) + (3.0 * Ey_0_3_3));
+                    double Ey_0_4_3 = ((half_inv_zeta * Ey_0_3_2) + (PB_y * Ey_0_3_3));
+                    double Ey_0_4_4 = (half_inv_zeta * Ey_0_3_3);
+                    double Ey_1_0_0 = (PA_y * Ey_0_0_0);
+                    double Ey_1_0_1 = (half_inv_zeta * Ey_0_0_0);
+                    double Ey_1_1_0 = ((PB_y * Ey_1_0_0) + Ey_1_0_1);
+                    double Ey_1_1_1 = ((half_inv_zeta * Ey_1_0_0) + (PB_y * Ey_1_0_1));
+                    double Ey_1_1_2 = (half_inv_zeta * Ey_1_0_1);
+                    double Ey_1_2_0 = ((PB_y * Ey_1_1_0) + Ey_1_1_1);
+                    double Ey_1_2_1 = (((half_inv_zeta * Ey_1_1_0) + (PB_y * Ey_1_1_1)) + (2.0 * Ey_1_1_2));
+                    double Ey_1_2_2 = ((half_inv_zeta * Ey_1_1_1) + (PB_y * Ey_1_1_2));
+                    double Ey_1_2_3 = (half_inv_zeta * Ey_1_1_2);
+                    double Ey_1_3_0 = ((PB_y * Ey_1_2_0) + Ey_1_2_1);
+                    double Ey_1_3_1 = (((half_inv_zeta * Ey_1_2_0) + (PB_y * Ey_1_2_1)) + (2.0 * Ey_1_2_2));
+                    double Ey_1_3_2 = (((half_inv_zeta * Ey_1_2_1) + (PB_y * Ey_1_2_2)) + (3.0 * Ey_1_2_3));
+                    double Ey_1_3_3 = ((half_inv_zeta * Ey_1_2_2) + (PB_y * Ey_1_2_3));
+                    double Ey_1_3_4 = (half_inv_zeta * Ey_1_2_3);
+                    double Ey_1_4_0 = ((PB_y * Ey_1_3_0) + Ey_1_3_1);
+                    double Ey_1_4_1 = (((half_inv_zeta * Ey_1_3_0) + (PB_y * Ey_1_3_1)) + (2.0 * Ey_1_3_2));
+                    double Ey_1_4_2 = (((half_inv_zeta * Ey_1_3_1) + (PB_y * Ey_1_3_2)) + (3.0 * Ey_1_3_3));
+                    double Ey_1_4_3 = (((half_inv_zeta * Ey_1_3_2) + (PB_y * Ey_1_3_3)) + (4.0 * Ey_1_3_4));
+                    double Ey_1_4_4 = ((half_inv_zeta * Ey_1_3_3) + (PB_y * Ey_1_3_4));
+                    double Ey_1_4_5 = (half_inv_zeta * Ey_1_3_4);
+                    double Ey_2_0_0 = ((PA_y * Ey_1_0_0) + Ey_1_0_1);
+                    double Ey_2_0_1 = ((half_inv_zeta * Ey_1_0_0) + (PA_y * Ey_1_0_1));
+                    double Ey_2_0_2 = (half_inv_zeta * Ey_1_0_1);
+                    double Ey_2_1_0 = ((PB_y * Ey_2_0_0) + Ey_2_0_1);
+                    double Ey_2_1_1 = (((half_inv_zeta * Ey_2_0_0) + (PB_y * Ey_2_0_1)) + (2.0 * Ey_2_0_2));
+                    double Ey_2_1_2 = ((half_inv_zeta * Ey_2_0_1) + (PB_y * Ey_2_0_2));
+                    double Ey_2_1_3 = (half_inv_zeta * Ey_2_0_2);
+                    double Ey_2_2_0 = ((PB_y * Ey_2_1_0) + Ey_2_1_1);
+                    double Ey_2_2_1 = (((half_inv_zeta * Ey_2_1_0) + (PB_y * Ey_2_1_1)) + (2.0 * Ey_2_1_2));
+                    double Ey_2_2_2 = (((half_inv_zeta * Ey_2_1_1) + (PB_y * Ey_2_1_2)) + (3.0 * Ey_2_1_3));
+                    double Ey_2_2_3 = ((half_inv_zeta * Ey_2_1_2) + (PB_y * Ey_2_1_3));
+                    double Ey_2_2_4 = (half_inv_zeta * Ey_2_1_3);
+                    double Ey_2_3_0 = ((PB_y * Ey_2_2_0) + Ey_2_2_1);
+                    double Ey_2_3_1 = (((half_inv_zeta * Ey_2_2_0) + (PB_y * Ey_2_2_1)) + (2.0 * Ey_2_2_2));
+                    double Ey_2_3_2 = (((half_inv_zeta * Ey_2_2_1) + (PB_y * Ey_2_2_2)) + (3.0 * Ey_2_2_3));
+                    double Ey_2_3_3 = (((half_inv_zeta * Ey_2_2_2) + (PB_y * Ey_2_2_3)) + (4.0 * Ey_2_2_4));
+                    double Ey_2_3_4 = ((half_inv_zeta * Ey_2_2_3) + (PB_y * Ey_2_2_4));
+                    double Ey_2_3_5 = (half_inv_zeta * Ey_2_2_4);
+                    double Ey_2_4_0 = ((PB_y * Ey_2_3_0) + Ey_2_3_1);
+                    double Ey_2_4_1 = (((half_inv_zeta * Ey_2_3_0) + (PB_y * Ey_2_3_1)) + (2.0 * Ey_2_3_2));
+                    double Ey_2_4_2 = (((half_inv_zeta * Ey_2_3_1) + (PB_y * Ey_2_3_2)) + (3.0 * Ey_2_3_3));
+                    double Ey_2_4_3 = (((half_inv_zeta * Ey_2_3_2) + (PB_y * Ey_2_3_3)) + (4.0 * Ey_2_3_4));
+                    double Ey_2_4_4 = (((half_inv_zeta * Ey_2_3_3) + (PB_y * Ey_2_3_4)) + (5.0 * Ey_2_3_5));
+                    double Ey_2_4_5 = ((half_inv_zeta * Ey_2_3_4) + (PB_y * Ey_2_3_5));
+                    double Ey_2_4_6 = (half_inv_zeta * Ey_2_3_5);
+                    double Ey_3_0_0 = ((PA_y * Ey_2_0_0) + Ey_2_0_1);
+                    double Ey_3_0_1 = (((half_inv_zeta * Ey_2_0_0) + (PA_y * Ey_2_0_1)) + (2.0 * Ey_2_0_2));
+                    double Ey_3_0_2 = ((half_inv_zeta * Ey_2_0_1) + (PA_y * Ey_2_0_2));
+                    double Ey_3_0_3 = (half_inv_zeta * Ey_2_0_2);
+                    double Ey_3_1_0 = ((PB_y * Ey_3_0_0) + Ey_3_0_1);
+                    double Ey_3_1_1 = (((half_inv_zeta * Ey_3_0_0) + (PB_y * Ey_3_0_1)) + (2.0 * Ey_3_0_2));
+                    double Ey_3_1_2 = (((half_inv_zeta * Ey_3_0_1) + (PB_y * Ey_3_0_2)) + (3.0 * Ey_3_0_3));
+                    double Ey_3_1_3 = ((half_inv_zeta * Ey_3_0_2) + (PB_y * Ey_3_0_3));
+                    double Ey_3_1_4 = (half_inv_zeta * Ey_3_0_3);
+                    double Ey_3_2_0 = ((PB_y * Ey_3_1_0) + Ey_3_1_1);
+                    double Ey_3_2_1 = (((half_inv_zeta * Ey_3_1_0) + (PB_y * Ey_3_1_1)) + (2.0 * Ey_3_1_2));
+                    double Ey_3_2_2 = (((half_inv_zeta * Ey_3_1_1) + (PB_y * Ey_3_1_2)) + (3.0 * Ey_3_1_3));
+                    double Ey_3_2_3 = (((half_inv_zeta * Ey_3_1_2) + (PB_y * Ey_3_1_3)) + (4.0 * Ey_3_1_4));
+                    double Ey_3_2_4 = ((half_inv_zeta * Ey_3_1_3) + (PB_y * Ey_3_1_4));
+                    double Ey_3_2_5 = (half_inv_zeta * Ey_3_1_4);
+                    double Ey_3_3_0 = ((PB_y * Ey_3_2_0) + Ey_3_2_1);
+                    double Ey_3_3_1 = (((half_inv_zeta * Ey_3_2_0) + (PB_y * Ey_3_2_1)) + (2.0 * Ey_3_2_2));
+                    double Ey_3_3_2 = (((half_inv_zeta * Ey_3_2_1) + (PB_y * Ey_3_2_2)) + (3.0 * Ey_3_2_3));
+                    double Ey_3_3_3 = (((half_inv_zeta * Ey_3_2_2) + (PB_y * Ey_3_2_3)) + (4.0 * Ey_3_2_4));
+                    double Ey_3_3_4 = (((half_inv_zeta * Ey_3_2_3) + (PB_y * Ey_3_2_4)) + (5.0 * Ey_3_2_5));
+                    double Ey_3_3_5 = ((half_inv_zeta * Ey_3_2_4) + (PB_y * Ey_3_2_5));
+                    double Ey_3_3_6 = (half_inv_zeta * Ey_3_2_5);
+                    double Ey_3_4_0 = ((PB_y * Ey_3_3_0) + Ey_3_3_1);
+                    double Ey_3_4_1 = (((half_inv_zeta * Ey_3_3_0) + (PB_y * Ey_3_3_1)) + (2.0 * Ey_3_3_2));
+                    double Ey_3_4_2 = (((half_inv_zeta * Ey_3_3_1) + (PB_y * Ey_3_3_2)) + (3.0 * Ey_3_3_3));
+                    double Ey_3_4_3 = (((half_inv_zeta * Ey_3_3_2) + (PB_y * Ey_3_3_3)) + (4.0 * Ey_3_3_4));
+                    double Ey_3_4_4 = (((half_inv_zeta * Ey_3_3_3) + (PB_y * Ey_3_3_4)) + (5.0 * Ey_3_3_5));
+                    double Ey_3_4_5 = (((half_inv_zeta * Ey_3_3_4) + (PB_y * Ey_3_3_5)) + (6.0 * Ey_3_3_6));
+                    double Ey_3_4_6 = ((half_inv_zeta * Ey_3_3_5) + (PB_y * Ey_3_3_6));
+                    double Ey_3_4_7 = (half_inv_zeta * Ey_3_3_6);
+                    double Ez_0_0_0 = exp(((zeta * PA_z) * PB_z));
+                    double Ez_0_1_0 = (PB_z * Ez_0_0_0);
+                    double Ez_0_1_1 = (half_inv_zeta * Ez_0_0_0);
+                    double Ez_0_2_0 = ((PB_z * Ez_0_1_0) + Ez_0_1_1);
+                    double Ez_0_2_1 = ((half_inv_zeta * Ez_0_1_0) + (PB_z * Ez_0_1_1));
+                    double Ez_0_2_2 = (half_inv_zeta * Ez_0_1_1);
+                    double Ez_0_3_0 = ((PB_z * Ez_0_2_0) + Ez_0_2_1);
+                    double Ez_0_3_1 = (((half_inv_zeta * Ez_0_2_0) + (PB_z * Ez_0_2_1)) + (2.0 * Ez_0_2_2));
+                    double Ez_0_3_2 = ((half_inv_zeta * Ez_0_2_1) + (PB_z * Ez_0_2_2));
+                    double Ez_0_3_3 = (half_inv_zeta * Ez_0_2_2);
+                    double Ez_0_4_0 = ((PB_z * Ez_0_3_0) + Ez_0_3_1);
+                    double Ez_0_4_1 = (((half_inv_zeta * Ez_0_3_0) + (PB_z * Ez_0_3_1)) + (2.0 * Ez_0_3_2));
+                    double Ez_0_4_2 = (((half_inv_zeta * Ez_0_3_1) + (PB_z * Ez_0_3_2)) + (3.0 * Ez_0_3_3));
+                    double Ez_0_4_3 = ((half_inv_zeta * Ez_0_3_2) + (PB_z * Ez_0_3_3));
+                    double Ez_0_4_4 = (half_inv_zeta * Ez_0_3_3);
+                    double Ez_1_0_0 = (PA_z * Ez_0_0_0);
+                    double Ez_1_0_1 = (half_inv_zeta * Ez_0_0_0);
+                    double Ez_1_1_0 = ((PB_z * Ez_1_0_0) + Ez_1_0_1);
+                    double Ez_1_1_1 = ((half_inv_zeta * Ez_1_0_0) + (PB_z * Ez_1_0_1));
+                    double Ez_1_1_2 = (half_inv_zeta * Ez_1_0_1);
+                    double Ez_1_2_0 = ((PB_z * Ez_1_1_0) + Ez_1_1_1);
+                    double Ez_1_2_1 = (((half_inv_zeta * Ez_1_1_0) + (PB_z * Ez_1_1_1)) + (2.0 * Ez_1_1_2));
+                    double Ez_1_2_2 = ((half_inv_zeta * Ez_1_1_1) + (PB_z * Ez_1_1_2));
+                    double Ez_1_2_3 = (half_inv_zeta * Ez_1_1_2);
+                    double Ez_1_3_0 = ((PB_z * Ez_1_2_0) + Ez_1_2_1);
+                    double Ez_1_3_1 = (((half_inv_zeta * Ez_1_2_0) + (PB_z * Ez_1_2_1)) + (2.0 * Ez_1_2_2));
+                    double Ez_1_3_2 = (((half_inv_zeta * Ez_1_2_1) + (PB_z * Ez_1_2_2)) + (3.0 * Ez_1_2_3));
+                    double Ez_1_3_3 = ((half_inv_zeta * Ez_1_2_2) + (PB_z * Ez_1_2_3));
+                    double Ez_1_3_4 = (half_inv_zeta * Ez_1_2_3);
+                    double Ez_1_4_0 = ((PB_z * Ez_1_3_0) + Ez_1_3_1);
+                    double Ez_1_4_1 = (((half_inv_zeta * Ez_1_3_0) + (PB_z * Ez_1_3_1)) + (2.0 * Ez_1_3_2));
+                    double Ez_1_4_2 = (((half_inv_zeta * Ez_1_3_1) + (PB_z * Ez_1_3_2)) + (3.0 * Ez_1_3_3));
+                    double Ez_1_4_3 = (((half_inv_zeta * Ez_1_3_2) + (PB_z * Ez_1_3_3)) + (4.0 * Ez_1_3_4));
+                    double Ez_1_4_4 = ((half_inv_zeta * Ez_1_3_3) + (PB_z * Ez_1_3_4));
+                    double Ez_1_4_5 = (half_inv_zeta * Ez_1_3_4);
+                    double Ez_2_0_0 = ((PA_z * Ez_1_0_0) + Ez_1_0_1);
+                    double Ez_2_0_1 = ((half_inv_zeta * Ez_1_0_0) + (PA_z * Ez_1_0_1));
+                    double Ez_2_0_2 = (half_inv_zeta * Ez_1_0_1);
+                    double Ez_2_1_0 = ((PB_z * Ez_2_0_0) + Ez_2_0_1);
+                    double Ez_2_1_1 = (((half_inv_zeta * Ez_2_0_0) + (PB_z * Ez_2_0_1)) + (2.0 * Ez_2_0_2));
+                    double Ez_2_1_2 = ((half_inv_zeta * Ez_2_0_1) + (PB_z * Ez_2_0_2));
+                    double Ez_2_1_3 = (half_inv_zeta * Ez_2_0_2);
+                    double Ez_2_2_0 = ((PB_z * Ez_2_1_0) + Ez_2_1_1);
+                    double Ez_2_2_1 = (((half_inv_zeta * Ez_2_1_0) + (PB_z * Ez_2_1_1)) + (2.0 * Ez_2_1_2));
+                    double Ez_2_2_2 = (((half_inv_zeta * Ez_2_1_1) + (PB_z * Ez_2_1_2)) + (3.0 * Ez_2_1_3));
+                    double Ez_2_2_3 = ((half_inv_zeta * Ez_2_1_2) + (PB_z * Ez_2_1_3));
+                    double Ez_2_2_4 = (half_inv_zeta * Ez_2_1_3);
+                    double Ez_2_3_0 = ((PB_z * Ez_2_2_0) + Ez_2_2_1);
+                    double Ez_2_3_1 = (((half_inv_zeta * Ez_2_2_0) + (PB_z * Ez_2_2_1)) + (2.0 * Ez_2_2_2));
+                    double Ez_2_3_2 = (((half_inv_zeta * Ez_2_2_1) + (PB_z * Ez_2_2_2)) + (3.0 * Ez_2_2_3));
+                    double Ez_2_3_3 = (((half_inv_zeta * Ez_2_2_2) + (PB_z * Ez_2_2_3)) + (4.0 * Ez_2_2_4));
+                    double Ez_2_3_4 = ((half_inv_zeta * Ez_2_2_3) + (PB_z * Ez_2_2_4));
+                    double Ez_2_3_5 = (half_inv_zeta * Ez_2_2_4);
+                    double Ez_2_4_0 = ((PB_z * Ez_2_3_0) + Ez_2_3_1);
+                    double Ez_2_4_1 = (((half_inv_zeta * Ez_2_3_0) + (PB_z * Ez_2_3_1)) + (2.0 * Ez_2_3_2));
+                    double Ez_2_4_2 = (((half_inv_zeta * Ez_2_3_1) + (PB_z * Ez_2_3_2)) + (3.0 * Ez_2_3_3));
+                    double Ez_2_4_3 = (((half_inv_zeta * Ez_2_3_2) + (PB_z * Ez_2_3_3)) + (4.0 * Ez_2_3_4));
+                    double Ez_2_4_4 = (((half_inv_zeta * Ez_2_3_3) + (PB_z * Ez_2_3_4)) + (5.0 * Ez_2_3_5));
+                    double Ez_2_4_5 = ((half_inv_zeta * Ez_2_3_4) + (PB_z * Ez_2_3_5));
+                    double Ez_2_4_6 = (half_inv_zeta * Ez_2_3_5);
+                    double Ez_3_0_0 = ((PA_z * Ez_2_0_0) + Ez_2_0_1);
+                    double Ez_3_0_1 = (((half_inv_zeta * Ez_2_0_0) + (PA_z * Ez_2_0_1)) + (2.0 * Ez_2_0_2));
+                    double Ez_3_0_2 = ((half_inv_zeta * Ez_2_0_1) + (PA_z * Ez_2_0_2));
+                    double Ez_3_0_3 = (half_inv_zeta * Ez_2_0_2);
+                    double Ez_3_1_0 = ((PB_z * Ez_3_0_0) + Ez_3_0_1);
+                    double Ez_3_1_1 = (((half_inv_zeta * Ez_3_0_0) + (PB_z * Ez_3_0_1)) + (2.0 * Ez_3_0_2));
+                    double Ez_3_1_2 = (((half_inv_zeta * Ez_3_0_1) + (PB_z * Ez_3_0_2)) + (3.0 * Ez_3_0_3));
+                    double Ez_3_1_3 = ((half_inv_zeta * Ez_3_0_2) + (PB_z * Ez_3_0_3));
+                    double Ez_3_1_4 = (half_inv_zeta * Ez_3_0_3);
+                    double Ez_3_2_0 = ((PB_z * Ez_3_1_0) + Ez_3_1_1);
+                    double Ez_3_2_1 = (((half_inv_zeta * Ez_3_1_0) + (PB_z * Ez_3_1_1)) + (2.0 * Ez_3_1_2));
+                    double Ez_3_2_2 = (((half_inv_zeta * Ez_3_1_1) + (PB_z * Ez_3_1_2)) + (3.0 * Ez_3_1_3));
+                    double Ez_3_2_3 = (((half_inv_zeta * Ez_3_1_2) + (PB_z * Ez_3_1_3)) + (4.0 * Ez_3_1_4));
+                    double Ez_3_2_4 = ((half_inv_zeta * Ez_3_1_3) + (PB_z * Ez_3_1_4));
+                    double Ez_3_2_5 = (half_inv_zeta * Ez_3_1_4);
+                    double Ez_3_3_0 = ((PB_z * Ez_3_2_0) + Ez_3_2_1);
+                    double Ez_3_3_1 = (((half_inv_zeta * Ez_3_2_0) + (PB_z * Ez_3_2_1)) + (2.0 * Ez_3_2_2));
+                    double Ez_3_3_2 = (((half_inv_zeta * Ez_3_2_1) + (PB_z * Ez_3_2_2)) + (3.0 * Ez_3_2_3));
+                    double Ez_3_3_3 = (((half_inv_zeta * Ez_3_2_2) + (PB_z * Ez_3_2_3)) + (4.0 * Ez_3_2_4));
+                    double Ez_3_3_4 = (((half_inv_zeta * Ez_3_2_3) + (PB_z * Ez_3_2_4)) + (5.0 * Ez_3_2_5));
+                    double Ez_3_3_5 = ((half_inv_zeta * Ez_3_2_4) + (PB_z * Ez_3_2_5));
+                    double Ez_3_3_6 = (half_inv_zeta * Ez_3_2_5);
+                    double Ez_3_4_0 = ((PB_z * Ez_3_3_0) + Ez_3_3_1);
+                    double Ez_3_4_1 = (((half_inv_zeta * Ez_3_3_0) + (PB_z * Ez_3_3_1)) + (2.0 * Ez_3_3_2));
+                    double Ez_3_4_2 = (((half_inv_zeta * Ez_3_3_1) + (PB_z * Ez_3_3_2)) + (3.0 * Ez_3_3_3));
+                    double Ez_3_4_3 = (((half_inv_zeta * Ez_3_3_2) + (PB_z * Ez_3_3_3)) + (4.0 * Ez_3_3_4));
+                    double Ez_3_4_4 = (((half_inv_zeta * Ez_3_3_3) + (PB_z * Ez_3_3_4)) + (5.0 * Ez_3_3_5));
+                    double Ez_3_4_5 = (((half_inv_zeta * Ez_3_3_4) + (PB_z * Ez_3_3_5)) + (6.0 * Ez_3_3_6));
+                    double Ez_3_4_6 = ((half_inv_zeta * Ez_3_3_5) + (PB_z * Ez_3_3_6));
+                    double Ez_3_4_7 = (half_inv_zeta * Ez_3_3_6);
+                    Ex[0] = Ex_0_0_0;
+                    Ex[1] = Ex_0_1_0;
+                    Ex[2] = Ex_0_1_1;
+                    Ex[3] = Ex_0_2_0;
+                    Ex[4] = Ex_0_2_1;
+                    Ex[5] = Ex_0_2_2;
+                    Ex[6] = Ex_0_3_0;
+                    Ex[7] = Ex_0_3_1;
+                    Ex[8] = Ex_0_3_2;
+                    Ex[9] = Ex_0_3_3;
+                    Ex[10] = Ex_0_4_0;
+                    Ex[11] = Ex_0_4_1;
+                    Ex[12] = Ex_0_4_2;
+                    Ex[13] = Ex_0_4_3;
+                    Ex[14] = Ex_0_4_4;
+                    Ex[15] = Ex_1_0_0;
+                    Ex[16] = Ex_1_0_1;
+                    Ex[17] = Ex_1_1_0;
+                    Ex[18] = Ex_1_1_1;
+                    Ex[19] = Ex_1_1_2;
+                    Ex[20] = Ex_1_2_0;
+                    Ex[21] = Ex_1_2_1;
+                    Ex[22] = Ex_1_2_2;
+                    Ex[23] = Ex_1_2_3;
+                    Ex[24] = Ex_1_3_0;
+                    Ex[25] = Ex_1_3_1;
+                    Ex[26] = Ex_1_3_2;
+                    Ex[27] = Ex_1_3_3;
+                    Ex[28] = Ex_1_3_4;
+                    Ex[29] = Ex_1_4_0;
+                    Ex[30] = Ex_1_4_1;
+                    Ex[31] = Ex_1_4_2;
+                    Ex[32] = Ex_1_4_3;
+                    Ex[33] = Ex_1_4_4;
+                    Ex[34] = Ex_1_4_5;
+                    Ex[35] = Ex_2_0_0;
+                    Ex[36] = Ex_2_0_1;
+                    Ex[37] = Ex_2_0_2;
+                    Ex[38] = Ex_2_1_0;
+                    Ex[39] = Ex_2_1_1;
+                    Ex[40] = Ex_2_1_2;
+                    Ex[41] = Ex_2_1_3;
+                    Ex[42] = Ex_2_2_0;
+                    Ex[43] = Ex_2_2_1;
+                    Ex[44] = Ex_2_2_2;
+                    Ex[45] = Ex_2_2_3;
+                    Ex[46] = Ex_2_2_4;
+                    Ex[47] = Ex_2_3_0;
+                    Ex[48] = Ex_2_3_1;
+                    Ex[49] = Ex_2_3_2;
+                    Ex[50] = Ex_2_3_3;
+                    Ex[51] = Ex_2_3_4;
+                    Ex[52] = Ex_2_3_5;
+                    Ex[53] = Ex_2_4_0;
+                    Ex[54] = Ex_2_4_1;
+                    Ex[55] = Ex_2_4_2;
+                    Ex[56] = Ex_2_4_3;
+                    Ex[57] = Ex_2_4_4;
+                    Ex[58] = Ex_2_4_5;
+                    Ex[59] = Ex_2_4_6;
+                    Ex[60] = Ex_3_0_0;
+                    Ex[61] = Ex_3_0_1;
+                    Ex[62] = Ex_3_0_2;
+                    Ex[63] = Ex_3_0_3;
+                    Ex[64] = Ex_3_1_0;
+                    Ex[65] = Ex_3_1_1;
+                    Ex[66] = Ex_3_1_2;
+                    Ex[67] = Ex_3_1_3;
+                    Ex[68] = Ex_3_1_4;
+                    Ex[69] = Ex_3_2_0;
+                    Ex[70] = Ex_3_2_1;
+                    Ex[71] = Ex_3_2_2;
+                    Ex[72] = Ex_3_2_3;
+                    Ex[73] = Ex_3_2_4;
+                    Ex[74] = Ex_3_2_5;
+                    Ex[75] = Ex_3_3_0;
+                    Ex[76] = Ex_3_3_1;
+                    Ex[77] = Ex_3_3_2;
+                    Ex[78] = Ex_3_3_3;
+                    Ex[79] = Ex_3_3_4;
+                    Ex[80] = Ex_3_3_5;
+                    Ex[81] = Ex_3_3_6;
+                    Ex[82] = Ex_3_4_0;
+                    Ex[83] = Ex_3_4_1;
+                    Ex[84] = Ex_3_4_2;
+                    Ex[85] = Ex_3_4_3;
+                    Ex[86] = Ex_3_4_4;
+                    Ex[87] = Ex_3_4_5;
+                    Ex[88] = Ex_3_4_6;
+                    Ex[89] = Ex_3_4_7;
+                    Ey[0] = Ey_0_0_0;
+                    Ey[1] = Ey_0_1_0;
+                    Ey[2] = Ey_0_1_1;
+                    Ey[3] = Ey_0_2_0;
+                    Ey[4] = Ey_0_2_1;
+                    Ey[5] = Ey_0_2_2;
+                    Ey[6] = Ey_0_3_0;
+                    Ey[7] = Ey_0_3_1;
+                    Ey[8] = Ey_0_3_2;
+                    Ey[9] = Ey_0_3_3;
+                    Ey[10] = Ey_0_4_0;
+                    Ey[11] = Ey_0_4_1;
+                    Ey[12] = Ey_0_4_2;
+                    Ey[13] = Ey_0_4_3;
+                    Ey[14] = Ey_0_4_4;
+                    Ey[15] = Ey_1_0_0;
+                    Ey[16] = Ey_1_0_1;
+                    Ey[17] = Ey_1_1_0;
+                    Ey[18] = Ey_1_1_1;
+                    Ey[19] = Ey_1_1_2;
+                    Ey[20] = Ey_1_2_0;
+                    Ey[21] = Ey_1_2_1;
+                    Ey[22] = Ey_1_2_2;
+                    Ey[23] = Ey_1_2_3;
+                    Ey[24] = Ey_1_3_0;
+                    Ey[25] = Ey_1_3_1;
+                    Ey[26] = Ey_1_3_2;
+                    Ey[27] = Ey_1_3_3;
+                    Ey[28] = Ey_1_3_4;
+                    Ey[29] = Ey_1_4_0;
+                    Ey[30] = Ey_1_4_1;
+                    Ey[31] = Ey_1_4_2;
+                    Ey[32] = Ey_1_4_3;
+                    Ey[33] = Ey_1_4_4;
+                    Ey[34] = Ey_1_4_5;
+                    Ey[35] = Ey_2_0_0;
+                    Ey[36] = Ey_2_0_1;
+                    Ey[37] = Ey_2_0_2;
+                    Ey[38] = Ey_2_1_0;
+                    Ey[39] = Ey_2_1_1;
+                    Ey[40] = Ey_2_1_2;
+                    Ey[41] = Ey_2_1_3;
+                    Ey[42] = Ey_2_2_0;
+                    Ey[43] = Ey_2_2_1;
+                    Ey[44] = Ey_2_2_2;
+                    Ey[45] = Ey_2_2_3;
+                    Ey[46] = Ey_2_2_4;
+                    Ey[47] = Ey_2_3_0;
+                    Ey[48] = Ey_2_3_1;
+                    Ey[49] = Ey_2_3_2;
+                    Ey[50] = Ey_2_3_3;
+                    Ey[51] = Ey_2_3_4;
+                    Ey[52] = Ey_2_3_5;
+                    Ey[53] = Ey_2_4_0;
+                    Ey[54] = Ey_2_4_1;
+                    Ey[55] = Ey_2_4_2;
+                    Ey[56] = Ey_2_4_3;
+                    Ey[57] = Ey_2_4_4;
+                    Ey[58] = Ey_2_4_5;
+                    Ey[59] = Ey_2_4_6;
+                    Ey[60] = Ey_3_0_0;
+                    Ey[61] = Ey_3_0_1;
+                    Ey[62] = Ey_3_0_2;
+                    Ey[63] = Ey_3_0_3;
+                    Ey[64] = Ey_3_1_0;
+                    Ey[65] = Ey_3_1_1;
+                    Ey[66] = Ey_3_1_2;
+                    Ey[67] = Ey_3_1_3;
+                    Ey[68] = Ey_3_1_4;
+                    Ey[69] = Ey_3_2_0;
+                    Ey[70] = Ey_3_2_1;
+                    Ey[71] = Ey_3_2_2;
+                    Ey[72] = Ey_3_2_3;
+                    Ey[73] = Ey_3_2_4;
+                    Ey[74] = Ey_3_2_5;
+                    Ey[75] = Ey_3_3_0;
+                    Ey[76] = Ey_3_3_1;
+                    Ey[77] = Ey_3_3_2;
+                    Ey[78] = Ey_3_3_3;
+                    Ey[79] = Ey_3_3_4;
+                    Ey[80] = Ey_3_3_5;
+                    Ey[81] = Ey_3_3_6;
+                    Ey[82] = Ey_3_4_0;
+                    Ey[83] = Ey_3_4_1;
+                    Ey[84] = Ey_3_4_2;
+                    Ey[85] = Ey_3_4_3;
+                    Ey[86] = Ey_3_4_4;
+                    Ey[87] = Ey_3_4_5;
+                    Ey[88] = Ey_3_4_6;
+                    Ey[89] = Ey_3_4_7;
+                    Ez[0] = Ez_0_0_0;
+                    Ez[1] = Ez_0_1_0;
+                    Ez[2] = Ez_0_1_1;
+                    Ez[3] = Ez_0_2_0;
+                    Ez[4] = Ez_0_2_1;
+                    Ez[5] = Ez_0_2_2;
+                    Ez[6] = Ez_0_3_0;
+                    Ez[7] = Ez_0_3_1;
+                    Ez[8] = Ez_0_3_2;
+                    Ez[9] = Ez_0_3_3;
+                    Ez[10] = Ez_0_4_0;
+                    Ez[11] = Ez_0_4_1;
+                    Ez[12] = Ez_0_4_2;
+                    Ez[13] = Ez_0_4_3;
+                    Ez[14] = Ez_0_4_4;
+                    Ez[15] = Ez_1_0_0;
+                    Ez[16] = Ez_1_0_1;
+                    Ez[17] = Ez_1_1_0;
+                    Ez[18] = Ez_1_1_1;
+                    Ez[19] = Ez_1_1_2;
+                    Ez[20] = Ez_1_2_0;
+                    Ez[21] = Ez_1_2_1;
+                    Ez[22] = Ez_1_2_2;
+                    Ez[23] = Ez_1_2_3;
+                    Ez[24] = Ez_1_3_0;
+                    Ez[25] = Ez_1_3_1;
+                    Ez[26] = Ez_1_3_2;
+                    Ez[27] = Ez_1_3_3;
+                    Ez[28] = Ez_1_3_4;
+                    Ez[29] = Ez_1_4_0;
+                    Ez[30] = Ez_1_4_1;
+                    Ez[31] = Ez_1_4_2;
+                    Ez[32] = Ez_1_4_3;
+                    Ez[33] = Ez_1_4_4;
+                    Ez[34] = Ez_1_4_5;
+                    Ez[35] = Ez_2_0_0;
+                    Ez[36] = Ez_2_0_1;
+                    Ez[37] = Ez_2_0_2;
+                    Ez[38] = Ez_2_1_0;
+                    Ez[39] = Ez_2_1_1;
+                    Ez[40] = Ez_2_1_2;
+                    Ez[41] = Ez_2_1_3;
+                    Ez[42] = Ez_2_2_0;
+                    Ez[43] = Ez_2_2_1;
+                    Ez[44] = Ez_2_2_2;
+                    Ez[45] = Ez_2_2_3;
+                    Ez[46] = Ez_2_2_4;
+                    Ez[47] = Ez_2_3_0;
+                    Ez[48] = Ez_2_3_1;
+                    Ez[49] = Ez_2_3_2;
+                    Ez[50] = Ez_2_3_3;
+                    Ez[51] = Ez_2_3_4;
+                    Ez[52] = Ez_2_3_5;
+                    Ez[53] = Ez_2_4_0;
+                    Ez[54] = Ez_2_4_1;
+                    Ez[55] = Ez_2_4_2;
+                    Ez[56] = Ez_2_4_3;
+                    Ez[57] = Ez_2_4_4;
+                    Ez[58] = Ez_2_4_5;
+                    Ez[59] = Ez_2_4_6;
+                    Ez[60] = Ez_3_0_0;
+                    Ez[61] = Ez_3_0_1;
+                    Ez[62] = Ez_3_0_2;
+                    Ez[63] = Ez_3_0_3;
+                    Ez[64] = Ez_3_1_0;
+                    Ez[65] = Ez_3_1_1;
+                    Ez[66] = Ez_3_1_2;
+                    Ez[67] = Ez_3_1_3;
+                    Ez[68] = Ez_3_1_4;
+                    Ez[69] = Ez_3_2_0;
+                    Ez[70] = Ez_3_2_1;
+                    Ez[71] = Ez_3_2_2;
+                    Ez[72] = Ez_3_2_3;
+                    Ez[73] = Ez_3_2_4;
+                    Ez[74] = Ez_3_2_5;
+                    Ez[75] = Ez_3_3_0;
+                    Ez[76] = Ez_3_3_1;
+                    Ez[77] = Ez_3_3_2;
+                    Ez[78] = Ez_3_3_3;
+                    Ez[79] = Ez_3_3_4;
+                    Ez[80] = Ez_3_3_5;
+                    Ez[81] = Ez_3_3_6;
+                    Ez[82] = Ez_3_4_0;
+                    Ez[83] = Ez_3_4_1;
+                    Ez[84] = Ez_3_4_2;
+                    Ez[85] = Ez_3_4_3;
+                    Ez[86] = Ez_3_4_4;
+                    Ez[87] = Ez_3_4_5;
+                    Ez[88] = Ez_3_4_6;
+                    Ez[89] = Ez_3_4_7;
+                }
+                double aq = alpha[ik];
+                double PQ_x = (P0 - a_x[ik]);
+                double PQ_y = (P1 - a_y[ik]);
+                double PQ_z = (P2 - a_z[ik]);
+                double theta = sqrt(((ze * aq) / (ze + aq)));
+                // [t+tau]^(0) by the plan's DAG for the quartet (3,2|4,0) at L + 2 = 9, the
+                // targets no U reads dropped, each live one stored into R as it forms
+                // [0]^(m) = (2/sqrt(pi)) theta (-2 theta^2)^m F_m(theta^2 |PQ|^2), j_engine.md
+                // 'Two defects in the source'
+                double t2 = (theta * theta);
+                double T = (t2 * (((PQ_x * PQ_x) + (PQ_y * PQ_y)) + (PQ_z * PQ_z)));
+                double s = ((-2.0) * t2);
+                double W0 = (1.1283791670955126 * theta);
+                double W1 = (W0 * s);
+                double W2 = (W1 * s);
+                double W3 = (W2 * s);
+                double W4 = (W3 * s);
+                double W5 = (W4 * s);
+                double W6 = (W5 * s);
+                double W7 = (W6 * s);
+                double W8 = (W7 * s);
+                double W9 = (W8 * s);
+                double boys[10];
+                eval_boys<9>(T, boys);
+                // [JEngine, v2, eqs. 10-12], reduction form
+                double R0_0_0_9 = (W9 * boys[9]);
+                double R0_0_0_8 = (W8 * boys[8]);
+                double R0_0_1_8 = (PQ_z * R0_0_0_9);
+                double R0_1_0_8 = (PQ_y * R0_0_0_9);
+                double R1_0_0_8 = (PQ_x * R0_0_0_9);
+                double R0_0_0_7 = (W7 * boys[7]);
+                double R0_0_1_7 = (PQ_z * R0_0_0_8);
+                double R0_1_0_7 = (PQ_y * R0_0_0_8);
+                double R1_0_0_7 = (PQ_x * R0_0_0_8);
+                double R0_0_2_7 = ((PQ_z * R0_0_1_8) + R0_0_0_8);
+                double R0_2_0_7 = ((PQ_y * R0_1_0_8) + R0_0_0_8);
+                double R2_0_0_7 = ((PQ_x * R1_0_0_8) + R0_0_0_8);
+                double R0_0_0_6 = (W6 * boys[6]);
+                double R0_0_1_6 = (PQ_z * R0_0_0_7);
+                double R0_1_0_6 = (PQ_y * R0_0_0_7);
+                double R1_0_0_6 = (PQ_x * R0_0_0_7);
+                double R0_0_2_6 = ((PQ_z * R0_0_1_7) + R0_0_0_7);
+                double R0_2_0_6 = ((PQ_y * R0_1_0_7) + R0_0_0_7);
+                double R2_0_0_6 = ((PQ_x * R1_0_0_7) + R0_0_0_7);
+                double R0_0_3_6 = ((PQ_z * R0_0_2_7) + (2.0 * R0_0_1_7));
+                double R0_3_0_6 = ((PQ_y * R0_2_0_7) + (2.0 * R0_1_0_7));
+                double R3_0_0_6 = ((PQ_x * R2_0_0_7) + (2.0 * R1_0_0_7));
+                double R0_0_0_5 = (W5 * boys[5]);
+                double R0_0_1_5 = (PQ_z * R0_0_0_6);
+                double R0_1_0_5 = (PQ_y * R0_0_0_6);
+                double R1_0_0_5 = (PQ_x * R0_0_0_6);
+                double R0_0_2_5 = ((PQ_z * R0_0_1_6) + R0_0_0_6);
+                double R0_2_0_5 = ((PQ_y * R0_1_0_6) + R0_0_0_6);
+                double R2_0_0_5 = ((PQ_x * R1_0_0_6) + R0_0_0_6);
+                double R0_0_3_5 = ((PQ_z * R0_0_2_6) + (2.0 * R0_0_1_6));
+                double R0_3_0_5 = ((PQ_y * R0_2_0_6) + (2.0 * R0_1_0_6));
+                double R3_0_0_5 = ((PQ_x * R2_0_0_6) + (2.0 * R1_0_0_6));
+                double R0_0_4_5 = ((PQ_z * R0_0_3_6) + (3.0 * R0_0_2_6));
+                double R0_4_0_5 = ((PQ_y * R0_3_0_6) + (3.0 * R0_2_0_6));
+                double R3_1_0_5 = (PQ_y * R3_0_0_6);
+                double R4_0_0_5 = ((PQ_x * R3_0_0_6) + (3.0 * R2_0_0_6));
+                double R0_0_0_4 = (W4 * boys[4]);
+                double R0_0_1_4 = (PQ_z * R0_0_0_5);
+                double R0_1_0_4 = (PQ_y * R0_0_0_5);
+                double R1_0_0_4 = (PQ_x * R0_0_0_5);
+                double R0_0_2_4 = ((PQ_z * R0_0_1_5) + R0_0_0_5);
+                double R0_2_0_4 = ((PQ_y * R0_1_0_5) + R0_0_0_5);
+                double R2_0_0_4 = ((PQ_x * R1_0_0_5) + R0_0_0_5);
+                double R0_0_3_4 = ((PQ_z * R0_0_2_5) + (2.0 * R0_0_1_5));
+                double R0_3_0_4 = ((PQ_y * R0_2_0_5) + (2.0 * R0_1_0_5));
+                double R3_0_0_4 = ((PQ_x * R2_0_0_5) + (2.0 * R1_0_0_5));
+                double R0_0_4_4 = ((PQ_z * R0_0_3_5) + (3.0 * R0_0_2_5));
+                double R0_3_1_4 = (PQ_z * R0_3_0_5);
+                double R0_4_0_4 = ((PQ_y * R0_3_0_5) + (3.0 * R0_2_0_5));
+                double R1_0_3_4 = (PQ_x * R0_0_3_5);
+                double R3_1_0_4 = (PQ_y * R3_0_0_5);
+                double R4_0_0_4 = ((PQ_x * R3_0_0_5) + (3.0 * R2_0_0_5));
+                double R0_0_5_4 = ((PQ_z * R0_0_4_5) + (4.0 * R0_0_3_5));
+                double R0_1_4_4 = (PQ_y * R0_0_4_5);
+                double R0_4_1_4 = (PQ_z * R0_4_0_5);
+                double R0_5_0_4 = ((PQ_y * R0_4_0_5) + (4.0 * R0_3_0_5));
+                double R1_0_4_4 = (PQ_x * R0_0_4_5);
+                double R3_2_0_4 = ((PQ_y * R3_1_0_5) + R3_0_0_5);
+                double R4_0_1_4 = (PQ_z * R4_0_0_5);
+                double R4_1_0_4 = (PQ_y * R4_0_0_5);
+                double R5_0_0_4 = ((PQ_x * R4_0_0_5) + (4.0 * R3_0_0_5));
+                double R0_0_0_3 = (W3 * boys[3]);
+                double R0_0_1_3 = (PQ_z * R0_0_0_4);
+                double R0_1_0_3 = (PQ_y * R0_0_0_4);
+                double R1_0_0_3 = (PQ_x * R0_0_0_4);
+                double R0_0_2_3 = ((PQ_z * R0_0_1_4) + R0_0_0_4);
+                double R0_2_0_3 = ((PQ_y * R0_1_0_4) + R0_0_0_4);
+                double R2_0_0_3 = ((PQ_x * R1_0_0_4) + R0_0_0_4);
+                double R0_0_3_3 = ((PQ_z * R0_0_2_4) + (2.0 * R0_0_1_4));
+                double R0_3_0_3 = ((PQ_y * R0_2_0_4) + (2.0 * R0_1_0_4));
+                double R2_1_0_3 = (PQ_y * R2_0_0_4);
+                double R3_0_0_3 = ((PQ_x * R2_0_0_4) + (2.0 * R1_0_0_4));
+                double R0_0_4_3 = ((PQ_z * R0_0_3_4) + (3.0 * R0_0_2_4));
+                double R0_3_1_3 = (PQ_z * R0_3_0_4);
+                double R0_4_0_3 = ((PQ_y * R0_3_0_4) + (3.0 * R0_2_0_4));
+                double R1_0_3_3 = (PQ_x * R0_0_3_4);
+                double R3_1_0_3 = (PQ_y * R3_0_0_4);
+                double R4_0_0_3 = ((PQ_x * R3_0_0_4) + (3.0 * R2_0_0_4));
+                double R0_0_5_3 = ((PQ_z * R0_0_4_4) + (4.0 * R0_0_3_4));
+                double R0_1_4_3 = (PQ_y * R0_0_4_4);
+                double R0_3_2_3 = ((PQ_z * R0_3_1_4) + R0_3_0_4);
+                double R0_4_1_3 = (PQ_z * R0_4_0_4);
+                double R0_5_0_3 = ((PQ_y * R0_4_0_4) + (4.0 * R0_3_0_4));
+                double R1_0_4_3 = (PQ_x * R0_0_4_4);
+                double R2_0_3_3 = ((PQ_x * R1_0_3_4) + R0_0_3_4);
+                double R3_2_0_3 = ((PQ_y * R3_1_0_4) + R3_0_0_4);
+                double R4_0_1_3 = (PQ_z * R4_0_0_4);
+                double R4_1_0_3 = (PQ_y * R4_0_0_4);
+                double R5_0_0_3 = ((PQ_x * R4_0_0_4) + (4.0 * R3_0_0_4));
+                double R0_0_6_3 = ((PQ_z * R0_0_5_4) + (5.0 * R0_0_4_4));
+                double R0_2_4_3 = ((PQ_y * R0_1_4_4) + R0_0_4_4);
+                double R0_4_2_3 = ((PQ_z * R0_4_1_4) + R0_4_0_4);
+                double R0_6_0_3 = ((PQ_y * R0_5_0_4) + (5.0 * R0_4_0_4));
+                double R2_0_4_3 = ((PQ_x * R1_0_4_4) + R0_0_4_4);
+                double R3_3_0_3 = ((PQ_y * R3_2_0_4) + (2.0 * R3_1_0_4));
+                double R4_0_2_3 = ((PQ_z * R4_0_1_4) + R4_0_0_4);
+                double R4_2_0_3 = ((PQ_y * R4_1_0_4) + R4_0_0_4);
+                double R6_0_0_3 = ((PQ_x * R5_0_0_4) + (5.0 * R4_0_0_4));
+                double R0_0_0_2 = (W2 * boys[2]);
+                double R0_0_1_2 = (PQ_z * R0_0_0_3);
+                double R0_1_0_2 = (PQ_y * R0_0_0_3);
+                double R1_0_0_2 = (PQ_x * R0_0_0_3);
+                double R0_0_2_2 = ((PQ_z * R0_0_1_3) + R0_0_0_3);
+                double R0_2_0_2 = ((PQ_y * R0_1_0_3) + R0_0_0_3);
+                double R2_0_0_2 = ((PQ_x * R1_0_0_3) + R0_0_0_3);
+                double R0_0_3_2 = ((PQ_z * R0_0_2_3) + (2.0 * R0_0_1_3));
+                double R0_2_1_2 = (PQ_z * R0_2_0_3);
+                double R0_3_0_2 = ((PQ_y * R0_2_0_3) + (2.0 * R0_1_0_3));
+                double R1_0_2_2 = (PQ_x * R0_0_2_3);
+                double R2_1_0_2 = (PQ_y * R2_0_0_3);
+                double R3_0_0_2 = ((PQ_x * R2_0_0_3) + (2.0 * R1_0_0_3));
+                double R0_0_4_2 = ((PQ_z * R0_0_3_3) + (3.0 * R0_0_2_3));
+                double R0_1_3_2 = (PQ_y * R0_0_3_3);
+                double R0_3_1_2 = (PQ_z * R0_3_0_3);
+                double R0_4_0_2 = ((PQ_y * R0_3_0_3) + (3.0 * R0_2_0_3));
+                double R1_0_3_2 = (PQ_x * R0_0_3_3);
+                double R2_2_0_2 = ((PQ_y * R2_1_0_3) + R2_0_0_3);
+                double R3_0_1_2 = (PQ_z * R3_0_0_3);
+                double R3_1_0_2 = (PQ_y * R3_0_0_3);
+                double R4_0_0_2 = ((PQ_x * R3_0_0_3) + (3.0 * R2_0_0_3));
+                double R0_0_5_2 = ((PQ_z * R0_0_4_3) + (4.0 * R0_0_3_3));
+                double R0_1_4_2 = (PQ_y * R0_0_4_3);
+                double R0_3_2_2 = ((PQ_z * R0_3_1_3) + R0_3_0_3);
+                double R0_4_1_2 = (PQ_z * R0_4_0_3);
+                double R0_5_0_2 = ((PQ_y * R0_4_0_3) + (4.0 * R0_3_0_3));
+                double R1_0_4_2 = (PQ_x * R0_0_4_3);
+                double R1_4_0_2 = (PQ_x * R0_4_0_3);
+                double R2_0_3_2 = ((PQ_x * R1_0_3_3) + R0_0_3_3);
+                double R3_2_0_2 = ((PQ_y * R3_1_0_3) + R3_0_0_3);
+                double R4_0_1_2 = (PQ_z * R4_0_0_3);
+                double R4_1_0_2 = (PQ_y * R4_0_0_3);
+                double R5_0_0_2 = ((PQ_x * R4_0_0_3) + (4.0 * R3_0_0_3));
+                double R0_0_6_2 = ((PQ_z * R0_0_5_3) + (5.0 * R0_0_4_3));
+                double R0_1_5_2 = (PQ_y * R0_0_5_3);
+                double R0_3_3_2 = ((PQ_z * R0_3_2_3) + (2.0 * R0_3_1_3));
+                double R0_4_2_2 = ((PQ_z * R0_4_1_3) + R0_4_0_3);
+                double R0_6_0_2 = ((PQ_y * R0_5_0_3) + (5.0 * R0_4_0_3));
+                double R1_5_0_2 = (PQ_x * R0_5_0_3);
+                double R2_0_4_2 = ((PQ_x * R1_0_4_3) + R0_0_4_3);
+                double R3_0_3_2 = ((PQ_x * R2_0_3_3) + (2.0 * R1_0_3_3));
+                double R3_3_0_2 = ((PQ_y * R3_2_0_3) + (2.0 * R3_1_0_3));
+                double R4_2_0_2 = ((PQ_y * R4_1_0_3) + R4_0_0_3);
+                double R5_0_1_2 = (PQ_z * R5_0_0_3);
+                double R6_0_0_2 = ((PQ_x * R5_0_0_3) + (5.0 * R4_0_0_3));
+                double R0_0_7_2 = ((PQ_z * R0_0_6_3) + (6.0 * R0_0_5_3));
+                double R0_1_6_2 = (PQ_y * R0_0_6_3);
+                double R0_3_4_2 = ((PQ_y * R0_2_4_3) + (2.0 * R0_1_4_3));
+                double R0_4_3_2 = ((PQ_z * R0_4_2_3) + (2.0 * R0_4_1_3));
+                double R0_5_2_2 = ((PQ_y * R0_4_2_3) + (4.0 * R0_3_2_3));
+                double R0_7_0_2 = ((PQ_y * R0_6_0_3) + (6.0 * R0_5_0_3));
+                double R1_6_0_2 = (PQ_x * R0_6_0_3);
+                double R2_0_5_2 = ((PQ_z * R2_0_4_3) + (4.0 * R2_0_3_3));
+                double R3_0_4_2 = ((PQ_x * R2_0_4_3) + (2.0 * R1_0_4_3));
+                double R3_3_1_2 = (PQ_z * R3_3_0_3);
+                double R3_4_0_2 = ((PQ_y * R3_3_0_3) + (3.0 * R3_2_0_3));
+                double R4_0_3_2 = ((PQ_z * R4_0_2_3) + (2.0 * R4_0_1_3));
+                double R4_3_0_2 = ((PQ_y * R4_2_0_3) + (2.0 * R4_1_0_3));
+                double R5_2_0_2 = ((PQ_x * R4_2_0_3) + (4.0 * R3_2_0_3));
+                double R6_0_1_2 = (PQ_z * R6_0_0_3);
+                double R7_0_0_2 = ((PQ_x * R6_0_0_3) + (6.0 * R5_0_0_3));
+                double R0_0_0_1 = (W1 * boys[1]);
+                double R0_0_1_1 = (PQ_z * R0_0_0_2);
+                double R0_1_0_1 = (PQ_y * R0_0_0_2);
+                double R1_0_0_1 = (PQ_x * R0_0_0_2);
+                double R0_0_2_1 = ((PQ_z * R0_0_1_2) + R0_0_0_2);
+                double R0_2_0_1 = ((PQ_y * R0_1_0_2) + R0_0_0_2);
+                double R1_1_0_1 = (PQ_y * R1_0_0_2);
+                double R2_0_0_1 = ((PQ_x * R1_0_0_2) + R0_0_0_2);
+                double R0_0_3_1 = ((PQ_z * R0_0_2_2) + (2.0 * R0_0_1_2));
+                double R0_2_1_1 = (PQ_z * R0_2_0_2);
+                double R0_3_0_1 = ((PQ_y * R0_2_0_2) + (2.0 * R0_1_0_2));
+                double R1_0_2_1 = (PQ_x * R0_0_2_2);
+                double R2_1_0_1 = (PQ_y * R2_0_0_2);
+                double R3_0_0_1 = ((PQ_x * R2_0_0_2) + (2.0 * R1_0_0_2));
+                double R0_0_4_1 = ((PQ_z * R0_0_3_2) + (3.0 * R0_0_2_2));
+                double R0_2_2_1 = ((PQ_z * R0_2_1_2) + R0_2_0_2);
+                double R0_3_1_1 = (PQ_z * R0_3_0_2);
+                double R0_4_0_1 = ((PQ_y * R0_3_0_2) + (3.0 * R0_2_0_2));
+                double R1_0_3_1 = (PQ_x * R0_0_3_2);
+                double R2_0_2_1 = ((PQ_x * R1_0_2_2) + R0_0_2_2);
+                double R2_2_0_1 = ((PQ_y * R2_1_0_2) + R2_0_0_2);
+                double R3_1_0_1 = (PQ_y * R3_0_0_2);
+                double R4_0_0_1 = ((PQ_x * R3_0_0_2) + (3.0 * R2_0_0_2));
+                double R0_0_5_1 = ((PQ_z * R0_0_4_2) + (4.0 * R0_0_3_2));
+                double R0_1_4_1 = (PQ_y * R0_0_4_2);
+                double R0_2_3_1 = ((PQ_y * R0_1_3_2) + R0_0_3_2);
+                double R0_3_2_1 = ((PQ_z * R0_3_1_2) + R0_3_0_2);
+                double R0_4_1_1 = (PQ_z * R0_4_0_2);
+                double R0_5_0_1 = ((PQ_y * R0_4_0_2) + (4.0 * R0_3_0_2));
+                double R2_0_3_1 = ((PQ_x * R1_0_3_2) + R0_0_3_2);
+                double R2_2_1_1 = (PQ_z * R2_2_0_2);
+                double R2_3_0_1 = ((PQ_y * R2_2_0_2) + (2.0 * R2_1_0_2));
+                double R3_0_2_1 = ((PQ_z * R3_0_1_2) + R3_0_0_2);
+                double R3_2_0_1 = ((PQ_y * R3_1_0_2) + R3_0_0_2);
+                double R4_0_1_1 = (PQ_z * R4_0_0_2);
+                double R5_0_0_1 = ((PQ_x * R4_0_0_2) + (4.0 * R3_0_0_2));
+                double R0_0_6_1 = ((PQ_z * R0_0_5_2) + (5.0 * R0_0_4_2));
+                double R0_1_5_1 = (PQ_y * R0_0_5_2);
+                double R0_2_4_1 = ((PQ_y * R0_1_4_2) + R0_0_4_2);
+                double R0_3_3_1 = ((PQ_z * R0_3_2_2) + (2.0 * R0_3_1_2));
+                double R0_4_2_1 = ((PQ_z * R0_4_1_2) + R0_4_0_2);
+                double R0_5_1_1 = (PQ_z * R0_5_0_2);
+                double R0_6_0_1 = ((PQ_y * R0_5_0_2) + (5.0 * R0_4_0_2));
+                double R1_3_2_1 = (PQ_x * R0_3_2_2);
+                double R2_0_4_1 = ((PQ_x * R1_0_4_2) + R0_0_4_2);
+                double R2_1_3_1 = (PQ_y * R2_0_3_2);
+                double R2_4_0_1 = ((PQ_x * R1_4_0_2) + R0_4_0_2);
+                double R3_0_3_1 = ((PQ_x * R2_0_3_2) + (2.0 * R1_0_3_2));
+                double R3_2_1_1 = (PQ_z * R3_2_0_2);
+                double R3_3_0_1 = ((PQ_y * R3_2_0_2) + (2.0 * R3_1_0_2));
+                double R4_0_2_1 = ((PQ_z * R4_0_1_2) + R4_0_0_2);
+                double R4_2_0_1 = ((PQ_y * R4_1_0_2) + R4_0_0_2);
+                double R5_0_1_1 = (PQ_z * R5_0_0_2);
+                double R6_0_0_1 = ((PQ_x * R5_0_0_2) + (5.0 * R4_0_0_2));
+                double R0_0_7_1 = ((PQ_z * R0_0_6_2) + (6.0 * R0_0_5_2));
+                double R0_1_6_1 = (PQ_y * R0_0_6_2);
+                double R0_2_5_1 = ((PQ_y * R0_1_5_2) + R0_0_5_2);
+                double R0_3_4_1 = ((PQ_z * R0_3_3_2) + (3.0 * R0_3_2_2));
+                double R0_4_3_1 = ((PQ_z * R0_4_2_2) + (2.0 * R0_4_1_2));
+                double R0_5_2_1 = ((PQ_y * R0_4_2_2) + (4.0 * R0_3_2_2));
+                double R0_6_1_1 = (PQ_z * R0_6_0_2);
+                double R0_7_0_1 = ((PQ_y * R0_6_0_2) + (6.0 * R0_5_0_2));
+                double R1_3_3_1 = (PQ_x * R0_3_3_2);
+                double R1_4_2_1 = (PQ_x * R0_4_2_2);
+                double R2_0_5_1 = ((PQ_z * R2_0_4_2) + (4.0 * R2_0_3_2));
+                double R2_1_4_1 = (PQ_y * R2_0_4_2);
+                double R2_5_0_1 = ((PQ_x * R1_5_0_2) + R0_5_0_2);
+                double R3_0_4_1 = ((PQ_x * R2_0_4_2) + (2.0 * R1_0_4_2));
+                double R3_1_3_1 = (PQ_y * R3_0_3_2);
+                double R3_3_1_1 = (PQ_z * R3_3_0_2);
+                double R3_4_0_1 = ((PQ_y * R3_3_0_2) + (3.0 * R3_2_0_2));
+                double R4_0_3_1 = ((PQ_x * R3_0_3_2) + (3.0 * R2_0_3_2));
+                double R4_2_1_1 = (PQ_z * R4_2_0_2);
+                double R4_3_0_1 = ((PQ_y * R4_2_0_2) + (2.0 * R4_1_0_2));
+                double R5_0_2_1 = ((PQ_z * R5_0_1_2) + R5_0_0_2);
+                double R5_2_0_1 = ((PQ_x * R4_2_0_2) + (4.0 * R3_2_0_2));
+                double R6_0_1_1 = (PQ_z * R6_0_0_2);
+                double R7_0_0_1 = ((PQ_x * R6_0_0_2) + (6.0 * R5_0_0_2));
+                double R0_0_8_1 = ((PQ_z * R0_0_7_2) + (7.0 * R0_0_6_2));
+                double R0_2_6_1 = ((PQ_y * R0_1_6_2) + R0_0_6_2);
+                double R0_3_5_1 = ((PQ_z * R0_3_4_2) + (4.0 * R0_3_3_2));
+                double R0_5_3_1 = ((PQ_y * R0_4_3_2) + (4.0 * R0_3_3_2));
+                double R0_7_1_1 = (PQ_z * R0_7_0_2);
+                double R0_8_0_1 = ((PQ_y * R0_7_0_2) + (7.0 * R0_6_0_2));
+                double R1_0_7_1 = (PQ_x * R0_0_7_2);
+                double R1_3_4_1 = (PQ_x * R0_3_4_2);
+                double R1_4_3_1 = (PQ_x * R0_4_3_2);
+                double R1_5_2_1 = (PQ_x * R0_5_2_2);
+                double R2_1_5_1 = (PQ_y * R2_0_5_2);
+                double R2_6_0_1 = ((PQ_x * R1_6_0_2) + R0_6_0_2);
+                double R3_0_5_1 = ((PQ_z * R3_0_4_2) + (4.0 * R3_0_3_2));
+                double R3_1_4_1 = (PQ_y * R3_0_4_2);
+                double R3_3_2_1 = ((PQ_z * R3_3_1_2) + R3_3_0_2);
+                double R3_4_1_1 = (PQ_z * R3_4_0_2);
+                double R3_5_0_1 = ((PQ_y * R3_4_0_2) + (4.0 * R3_3_0_2));
+                double R4_0_4_1 = ((PQ_x * R3_0_4_2) + (3.0 * R2_0_4_2));
+                double R4_1_3_1 = (PQ_y * R4_0_3_2);
+                double R4_3_1_1 = (PQ_z * R4_3_0_2);
+                double R5_2_1_1 = (PQ_z * R5_2_0_2);
+                double R5_3_0_1 = ((PQ_x * R4_3_0_2) + (4.0 * R3_3_0_2));
+                double R6_0_2_1 = ((PQ_z * R6_0_1_2) + R6_0_0_2);
+                double R6_2_0_1 = ((PQ_x * R5_2_0_2) + (5.0 * R4_2_0_2));
+                double R7_0_1_1 = (PQ_z * R7_0_0_2);
+                double R8_0_0_1 = ((PQ_x * R7_0_0_2) + (7.0 * R6_0_0_2));
+                double R0_0_0_0 = (W0 * boys[0]);
+                R[0] = R0_0_0_0;
+                double R0_0_1_0 = (PQ_z * R0_0_0_1);
+                R[3] = R0_0_1_0;
+                double R0_1_0_0 = (PQ_y * R0_0_0_1);
+                R[2] = R0_1_0_0;
+                double R1_0_0_0 = (PQ_x * R0_0_0_1);
+                R[1] = R1_0_0_0;
+                double R0_0_2_0 = ((PQ_z * R0_0_1_1) + R0_0_0_1);
+                R[9] = R0_0_2_0;
+                double R0_1_1_0 = (PQ_z * R0_1_0_1);
+                R[8] = R0_1_1_0;
+                double R0_2_0_0 = ((PQ_y * R0_1_0_1) + R0_0_0_1);
+                R[7] = R0_2_0_0;
+                double R1_0_1_0 = (PQ_x * R0_0_1_1);
+                R[6] = R1_0_1_0;
+                double R1_1_0_0 = (PQ_y * R1_0_0_1);
+                R[5] = R1_1_0_0;
+                double R2_0_0_0 = ((PQ_x * R1_0_0_1) + R0_0_0_1);
+                R[4] = R2_0_0_0;
+                double R0_0_3_0 = ((PQ_z * R0_0_2_1) + (2.0 * R0_0_1_1));
+                R[19] = R0_0_3_0;
+                double R0_1_2_0 = (PQ_y * R0_0_2_1);
+                R[18] = R0_1_2_0;
+                double R0_2_1_0 = (PQ_z * R0_2_0_1);
+                R[17] = R0_2_1_0;
+                double R0_3_0_0 = ((PQ_y * R0_2_0_1) + (2.0 * R0_1_0_1));
+                R[16] = R0_3_0_0;
+                double R1_0_2_0 = (PQ_x * R0_0_2_1);
+                R[15] = R1_0_2_0;
+                double R1_1_1_0 = (PQ_z * R1_1_0_1);
+                R[14] = R1_1_1_0;
+                double R1_2_0_0 = (PQ_x * R0_2_0_1);
+                R[13] = R1_2_0_0;
+                double R2_0_1_0 = (PQ_z * R2_0_0_1);
+                R[12] = R2_0_1_0;
+                double R2_1_0_0 = (PQ_y * R2_0_0_1);
+                R[11] = R2_1_0_0;
+                double R3_0_0_0 = ((PQ_x * R2_0_0_1) + (2.0 * R1_0_0_1));
+                R[10] = R3_0_0_0;
+                double R0_0_4_0 = ((PQ_z * R0_0_3_1) + (3.0 * R0_0_2_1));
+                R[34] = R0_0_4_0;
+                double R0_1_3_0 = (PQ_y * R0_0_3_1);
+                R[33] = R0_1_3_0;
+                double R0_2_2_0 = ((PQ_z * R0_2_1_1) + R0_2_0_1);
+                R[32] = R0_2_2_0;
+                double R0_3_1_0 = (PQ_z * R0_3_0_1);
+                R[31] = R0_3_1_0;
+                double R0_4_0_0 = ((PQ_y * R0_3_0_1) + (3.0 * R0_2_0_1));
+                R[30] = R0_4_0_0;
+                double R1_0_3_0 = (PQ_x * R0_0_3_1);
+                R[29] = R1_0_3_0;
+                double R1_1_2_0 = (PQ_y * R1_0_2_1);
+                R[28] = R1_1_2_0;
+                double R1_2_1_0 = (PQ_x * R0_2_1_1);
+                R[27] = R1_2_1_0;
+                double R1_3_0_0 = (PQ_x * R0_3_0_1);
+                R[26] = R1_3_0_0;
+                double R2_0_2_0 = ((PQ_x * R1_0_2_1) + R0_0_2_1);
+                R[25] = R2_0_2_0;
+                double R2_1_1_0 = (PQ_z * R2_1_0_1);
+                R[24] = R2_1_1_0;
+                double R2_2_0_0 = ((PQ_y * R2_1_0_1) + R2_0_0_1);
+                R[23] = R2_2_0_0;
+                double R3_0_1_0 = (PQ_z * R3_0_0_1);
+                R[22] = R3_0_1_0;
+                double R3_1_0_0 = (PQ_y * R3_0_0_1);
+                R[21] = R3_1_0_0;
+                double R4_0_0_0 = ((PQ_x * R3_0_0_1) + (3.0 * R2_0_0_1));
+                R[20] = R4_0_0_0;
+                double R0_0_5_0 = ((PQ_z * R0_0_4_1) + (4.0 * R0_0_3_1));
+                R[55] = R0_0_5_0;
+                double R0_1_4_0 = (PQ_y * R0_0_4_1);
+                R[54] = R0_1_4_0;
+                double R0_2_3_0 = ((PQ_z * R0_2_2_1) + (2.0 * R0_2_1_1));
+                R[53] = R0_2_3_0;
+                double R0_3_2_0 = ((PQ_z * R0_3_1_1) + R0_3_0_1);
+                R[52] = R0_3_2_0;
+                double R0_4_1_0 = (PQ_z * R0_4_0_1);
+                R[51] = R0_4_1_0;
+                double R0_5_0_0 = ((PQ_y * R0_4_0_1) + (4.0 * R0_3_0_1));
+                R[50] = R0_5_0_0;
+                double R1_0_4_0 = (PQ_x * R0_0_4_1);
+                R[49] = R1_0_4_0;
+                double R1_1_3_0 = (PQ_y * R1_0_3_1);
+                R[48] = R1_1_3_0;
+                double R1_2_2_0 = (PQ_x * R0_2_2_1);
+                R[47] = R1_2_2_0;
+                double R1_3_1_0 = (PQ_x * R0_3_1_1);
+                R[46] = R1_3_1_0;
+                double R1_4_0_0 = (PQ_x * R0_4_0_1);
+                R[45] = R1_4_0_0;
+                double R2_0_3_0 = ((PQ_x * R1_0_3_1) + R0_0_3_1);
+                R[44] = R2_0_3_0;
+                double R2_1_2_0 = (PQ_y * R2_0_2_1);
+                R[43] = R2_1_2_0;
+                double R2_2_1_0 = (PQ_z * R2_2_0_1);
+                R[42] = R2_2_1_0;
+                double R2_3_0_0 = ((PQ_y * R2_2_0_1) + (2.0 * R2_1_0_1));
+                R[41] = R2_3_0_0;
+                double R3_0_2_0 = ((PQ_x * R2_0_2_1) + (2.0 * R1_0_2_1));
+                R[40] = R3_0_2_0;
+                double R3_1_1_0 = (PQ_z * R3_1_0_1);
+                R[39] = R3_1_1_0;
+                double R3_2_0_0 = ((PQ_y * R3_1_0_1) + R3_0_0_1);
+                R[38] = R3_2_0_0;
+                double R4_0_1_0 = (PQ_z * R4_0_0_1);
+                R[37] = R4_0_1_0;
+                double R4_1_0_0 = (PQ_y * R4_0_0_1);
+                R[36] = R4_1_0_0;
+                double R5_0_0_0 = ((PQ_x * R4_0_0_1) + (4.0 * R3_0_0_1));
+                R[35] = R5_0_0_0;
+                double R0_0_6_0 = ((PQ_z * R0_0_5_1) + (5.0 * R0_0_4_1));
+                R[83] = R0_0_6_0;
+                double R0_1_5_0 = (PQ_y * R0_0_5_1);
+                R[82] = R0_1_5_0;
+                double R0_2_4_0 = ((PQ_y * R0_1_4_1) + R0_0_4_1);
+                R[81] = R0_2_4_0;
+                double R0_3_3_0 = ((PQ_z * R0_3_2_1) + (2.0 * R0_3_1_1));
+                R[80] = R0_3_3_0;
+                double R0_4_2_0 = ((PQ_z * R0_4_1_1) + R0_4_0_1);
+                R[79] = R0_4_2_0;
+                double R0_5_1_0 = (PQ_z * R0_5_0_1);
+                R[78] = R0_5_1_0;
+                double R0_6_0_0 = ((PQ_y * R0_5_0_1) + (5.0 * R0_4_0_1));
+                R[77] = R0_6_0_0;
+                double R1_0_5_0 = (PQ_x * R0_0_5_1);
+                R[76] = R1_0_5_0;
+                double R1_1_4_0 = (PQ_x * R0_1_4_1);
+                R[75] = R1_1_4_0;
+                double R1_2_3_0 = (PQ_x * R0_2_3_1);
+                R[74] = R1_2_3_0;
+                double R1_3_2_0 = (PQ_x * R0_3_2_1);
+                R[73] = R1_3_2_0;
+                double R1_4_1_0 = (PQ_x * R0_4_1_1);
+                R[72] = R1_4_1_0;
+                double R1_5_0_0 = (PQ_x * R0_5_0_1);
+                R[71] = R1_5_0_0;
+                double R2_0_4_0 = ((PQ_z * R2_0_3_1) + (3.0 * R2_0_2_1));
+                R[70] = R2_0_4_0;
+                double R2_1_3_0 = (PQ_y * R2_0_3_1);
+                R[69] = R2_1_3_0;
+                double R2_2_2_0 = ((PQ_z * R2_2_1_1) + R2_2_0_1);
+                R[68] = R2_2_2_0;
+                double R2_3_1_0 = (PQ_z * R2_3_0_1);
+                R[67] = R2_3_1_0;
+                double R2_4_0_0 = ((PQ_y * R2_3_0_1) + (3.0 * R2_2_0_1));
+                R[66] = R2_4_0_0;
+                double R3_0_3_0 = ((PQ_x * R2_0_3_1) + (2.0 * R1_0_3_1));
+                R[65] = R3_0_3_0;
+                double R3_1_2_0 = (PQ_y * R3_0_2_1);
+                R[64] = R3_1_2_0;
+                double R3_2_1_0 = (PQ_z * R3_2_0_1);
+                R[63] = R3_2_1_0;
+                double R3_3_0_0 = ((PQ_y * R3_2_0_1) + (2.0 * R3_1_0_1));
+                R[62] = R3_3_0_0;
+                double R4_0_2_0 = ((PQ_z * R4_0_1_1) + R4_0_0_1);
+                R[61] = R4_0_2_0;
+                double R4_1_1_0 = (PQ_y * R4_0_1_1);
+                R[60] = R4_1_1_0;
+                double R4_2_0_0 = ((PQ_x * R3_2_0_1) + (3.0 * R2_2_0_1));
+                R[59] = R4_2_0_0;
+                double R5_0_1_0 = (PQ_z * R5_0_0_1);
+                R[58] = R5_0_1_0;
+                double R5_1_0_0 = (PQ_y * R5_0_0_1);
+                R[57] = R5_1_0_0;
+                double R6_0_0_0 = ((PQ_x * R5_0_0_1) + (5.0 * R4_0_0_1));
+                R[56] = R6_0_0_0;
+                double R0_0_7_0 = ((PQ_z * R0_0_6_1) + (6.0 * R0_0_5_1));
+                R[119] = R0_0_7_0;
+                double R0_1_6_0 = (PQ_y * R0_0_6_1);
+                R[118] = R0_1_6_0;
+                double R0_2_5_0 = ((PQ_y * R0_1_5_1) + R0_0_5_1);
+                R[117] = R0_2_5_0;
+                double R0_3_4_0 = ((PQ_y * R0_2_4_1) + (2.0 * R0_1_4_1));
+                R[116] = R0_3_4_0;
+                double R0_4_3_0 = ((PQ_z * R0_4_2_1) + (2.0 * R0_4_1_1));
+                R[115] = R0_4_3_0;
+                double R0_5_2_0 = ((PQ_z * R0_5_1_1) + R0_5_0_1);
+                R[114] = R0_5_2_0;
+                double R0_6_1_0 = (PQ_z * R0_6_0_1);
+                R[113] = R0_6_1_0;
+                double R0_7_0_0 = ((PQ_y * R0_6_0_1) + (6.0 * R0_5_0_1));
+                R[112] = R0_7_0_0;
+                double R1_0_6_0 = (PQ_x * R0_0_6_1);
+                R[111] = R1_0_6_0;
+                double R1_1_5_0 = (PQ_x * R0_1_5_1);
+                R[110] = R1_1_5_0;
+                double R1_2_4_0 = (PQ_x * R0_2_4_1);
+                R[109] = R1_2_4_0;
+                double R1_3_3_0 = (PQ_x * R0_3_3_1);
+                R[108] = R1_3_3_0;
+                double R1_4_2_0 = (PQ_x * R0_4_2_1);
+                R[107] = R1_4_2_0;
+                double R1_5_1_0 = (PQ_x * R0_5_1_1);
+                R[106] = R1_5_1_0;
+                double R1_6_0_0 = (PQ_x * R0_6_0_1);
+                R[105] = R1_6_0_0;
+                double R2_0_5_0 = ((PQ_z * R2_0_4_1) + (4.0 * R2_0_3_1));
+                R[104] = R2_0_5_0;
+                double R2_1_4_0 = (PQ_y * R2_0_4_1);
+                R[103] = R2_1_4_0;
+                double R2_2_3_0 = ((PQ_y * R2_1_3_1) + R2_0_3_1);
+                R[102] = R2_2_3_0;
+                double R2_3_2_0 = ((PQ_x * R1_3_2_1) + R0_3_2_1);
+                R[101] = R2_3_2_0;
+                double R2_4_1_0 = (PQ_z * R2_4_0_1);
+                R[100] = R2_4_1_0;
+                double R2_5_0_0 = ((PQ_y * R2_4_0_1) + (4.0 * R2_3_0_1));
+                R[99] = R2_5_0_0;
+                double R3_0_4_0 = ((PQ_z * R3_0_3_1) + (3.0 * R3_0_2_1));
+                R[98] = R3_0_4_0;
+                double R3_1_3_0 = (PQ_y * R3_0_3_1);
+                R[97] = R3_1_3_0;
+                double R3_2_2_0 = ((PQ_z * R3_2_1_1) + R3_2_0_1);
+                R[96] = R3_2_2_0;
+                double R3_3_1_0 = (PQ_z * R3_3_0_1);
+                R[95] = R3_3_1_0;
+                double R3_4_0_0 = ((PQ_y * R3_3_0_1) + (3.0 * R3_2_0_1));
+                R[94] = R3_4_0_0;
+                double R4_0_3_0 = ((PQ_z * R4_0_2_1) + (2.0 * R4_0_1_1));
+                R[93] = R4_0_3_0;
+                double R4_1_2_0 = (PQ_y * R4_0_2_1);
+                R[92] = R4_1_2_0;
+                double R4_2_1_0 = (PQ_z * R4_2_0_1);
+                R[91] = R4_2_1_0;
+                double R4_3_0_0 = ((PQ_x * R3_3_0_1) + (3.0 * R2_3_0_1));
+                R[90] = R4_3_0_0;
+                double R5_0_2_0 = ((PQ_z * R5_0_1_1) + R5_0_0_1);
+                R[89] = R5_0_2_0;
+                double R5_1_1_0 = (PQ_y * R5_0_1_1);
+                R[88] = R5_1_1_0;
+                double R5_2_0_0 = ((PQ_x * R4_2_0_1) + (4.0 * R3_2_0_1));
+                R[87] = R5_2_0_0;
+                double R6_0_1_0 = (PQ_z * R6_0_0_1);
+                R[86] = R6_0_1_0;
+                double R6_1_0_0 = (PQ_y * R6_0_0_1);
+                R[85] = R6_1_0_0;
+                double R7_0_0_0 = ((PQ_x * R6_0_0_1) + (6.0 * R5_0_0_1));
+                R[84] = R7_0_0_0;
+                double R0_0_8_0 = ((PQ_z * R0_0_7_1) + (7.0 * R0_0_6_1));
+                R[164] = R0_0_8_0;
+                double R0_1_7_0 = (PQ_y * R0_0_7_1);
+                R[163] = R0_1_7_0;
+                double R0_2_6_0 = ((PQ_y * R0_1_6_1) + R0_0_6_1);
+                R[162] = R0_2_6_0;
+                double R0_3_5_0 = ((PQ_y * R0_2_5_1) + (2.0 * R0_1_5_1));
+                R[161] = R0_3_5_0;
+                double R0_4_4_0 = ((PQ_z * R0_4_3_1) + (3.0 * R0_4_2_1));
+                R[160] = R0_4_4_0;
+                double R0_5_3_0 = ((PQ_z * R0_5_2_1) + (2.0 * R0_5_1_1));
+                R[159] = R0_5_3_0;
+                double R0_6_2_0 = ((PQ_z * R0_6_1_1) + R0_6_0_1);
+                R[158] = R0_6_2_0;
+                double R0_7_1_0 = (PQ_z * R0_7_0_1);
+                R[157] = R0_7_1_0;
+                double R0_8_0_0 = ((PQ_y * R0_7_0_1) + (7.0 * R0_6_0_1));
+                R[156] = R0_8_0_0;
+                double R1_0_7_0 = (PQ_x * R0_0_7_1);
+                R[155] = R1_0_7_0;
+                double R1_1_6_0 = (PQ_x * R0_1_6_1);
+                R[154] = R1_1_6_0;
+                double R1_2_5_0 = (PQ_x * R0_2_5_1);
+                R[153] = R1_2_5_0;
+                double R1_3_4_0 = (PQ_x * R0_3_4_1);
+                R[152] = R1_3_4_0;
+                double R1_4_3_0 = (PQ_x * R0_4_3_1);
+                R[151] = R1_4_3_0;
+                double R1_5_2_0 = (PQ_x * R0_5_2_1);
+                R[150] = R1_5_2_0;
+                double R1_6_1_0 = (PQ_x * R0_6_1_1);
+                R[149] = R1_6_1_0;
+                double R1_7_0_0 = (PQ_x * R0_7_0_1);
+                R[148] = R1_7_0_0;
+                double R2_0_6_0 = ((PQ_z * R2_0_5_1) + (5.0 * R2_0_4_1));
+                R[147] = R2_0_6_0;
+                double R2_1_5_0 = (PQ_y * R2_0_5_1);
+                R[146] = R2_1_5_0;
+                double R2_2_4_0 = ((PQ_y * R2_1_4_1) + R2_0_4_1);
+                R[145] = R2_2_4_0;
+                double R2_3_3_0 = ((PQ_x * R1_3_3_1) + R0_3_3_1);
+                R[144] = R2_3_3_0;
+                double R2_4_2_0 = ((PQ_x * R1_4_2_1) + R0_4_2_1);
+                R[143] = R2_4_2_0;
+                double R2_5_1_0 = (PQ_z * R2_5_0_1);
+                R[142] = R2_5_1_0;
+                double R2_6_0_0 = ((PQ_y * R2_5_0_1) + (5.0 * R2_4_0_1));
+                R[141] = R2_6_0_0;
+                double R3_0_5_0 = ((PQ_z * R3_0_4_1) + (4.0 * R3_0_3_1));
+                R[140] = R3_0_5_0;
+                double R3_1_4_0 = (PQ_y * R3_0_4_1);
+                R[139] = R3_1_4_0;
+                double R3_2_3_0 = ((PQ_y * R3_1_3_1) + R3_0_3_1);
+                R[138] = R3_2_3_0;
+                double R3_3_2_0 = ((PQ_z * R3_3_1_1) + R3_3_0_1);
+                R[137] = R3_3_2_0;
+                double R3_4_1_0 = (PQ_z * R3_4_0_1);
+                R[136] = R3_4_1_0;
+                double R3_5_0_0 = ((PQ_y * R3_4_0_1) + (4.0 * R3_3_0_1));
+                R[135] = R3_5_0_0;
+                double R4_0_4_0 = ((PQ_x * R3_0_4_1) + (3.0 * R2_0_4_1));
+                R[134] = R4_0_4_0;
+                double R4_1_3_0 = (PQ_y * R4_0_3_1);
+                R[133] = R4_1_3_0;
+                double R4_2_2_0 = ((PQ_z * R4_2_1_1) + R4_2_0_1);
+                R[132] = R4_2_2_0;
+                double R4_3_1_0 = (PQ_z * R4_3_0_1);
+                R[131] = R4_3_1_0;
+                double R4_4_0_0 = ((PQ_y * R4_3_0_1) + (3.0 * R4_2_0_1));
+                R[130] = R4_4_0_0;
+                double R5_0_3_0 = ((PQ_z * R5_0_2_1) + (2.0 * R5_0_1_1));
+                R[129] = R5_0_3_0;
+                double R5_1_2_0 = (PQ_y * R5_0_2_1);
+                R[128] = R5_1_2_0;
+                double R5_2_1_0 = (PQ_z * R5_2_0_1);
+                R[127] = R5_2_1_0;
+                double R5_3_0_0 = ((PQ_x * R4_3_0_1) + (4.0 * R3_3_0_1));
+                R[126] = R5_3_0_0;
+                double R6_0_2_0 = ((PQ_z * R6_0_1_1) + R6_0_0_1);
+                R[125] = R6_0_2_0;
+                double R6_1_1_0 = (PQ_y * R6_0_1_1);
+                R[124] = R6_1_1_0;
+                double R6_2_0_0 = ((PQ_x * R5_2_0_1) + (5.0 * R4_2_0_1));
+                R[123] = R6_2_0_0;
+                double R7_0_1_0 = (PQ_z * R7_0_0_1);
+                R[122] = R7_0_1_0;
+                double R7_1_0_0 = (PQ_y * R7_0_0_1);
+                R[121] = R7_1_0_0;
+                double R8_0_0_0 = ((PQ_x * R7_0_0_1) + (7.0 * R6_0_0_1));
+                R[120] = R8_0_0_0;
+                double R0_0_9_0 = ((PQ_z * R0_0_8_1) + (8.0 * R0_0_7_1));
+                R[219] = R0_0_9_0;
+                double R0_1_8_0 = (PQ_y * R0_0_8_1);
+                R[218] = R0_1_8_0;
+                double R0_2_7_0 = ((PQ_z * R0_2_6_1) + (6.0 * R0_2_5_1));
+                R[217] = R0_2_7_0;
+                double R0_3_6_0 = ((PQ_y * R0_2_6_1) + (2.0 * R0_1_6_1));
+                R[216] = R0_3_6_0;
+                double R0_4_5_0 = ((PQ_y * R0_3_5_1) + (3.0 * R0_2_5_1));
+                R[215] = R0_4_5_0;
+                double R0_5_4_0 = ((PQ_z * R0_5_3_1) + (3.0 * R0_5_2_1));
+                R[214] = R0_5_4_0;
+                double R0_6_3_0 = ((PQ_y * R0_5_3_1) + (5.0 * R0_4_3_1));
+                R[213] = R0_6_3_0;
+                double R0_7_2_0 = ((PQ_z * R0_7_1_1) + R0_7_0_1);
+                R[212] = R0_7_2_0;
+                double R0_8_1_0 = (PQ_z * R0_8_0_1);
+                R[211] = R0_8_1_0;
+                double R0_9_0_0 = ((PQ_y * R0_8_0_1) + (8.0 * R0_7_0_1));
+                R[210] = R0_9_0_0;
+                double R1_0_8_0 = (PQ_x * R0_0_8_1);
+                R[209] = R1_0_8_0;
+                double R1_1_7_0 = (PQ_y * R1_0_7_1);
+                R[208] = R1_1_7_0;
+                double R1_2_6_0 = (PQ_x * R0_2_6_1);
+                R[207] = R1_2_6_0;
+                double R1_3_5_0 = (PQ_x * R0_3_5_1);
+                R[206] = R1_3_5_0;
+                double R1_4_4_0 = ((PQ_z * R1_4_3_1) + (3.0 * R1_4_2_1));
+                R[205] = R1_4_4_0;
+                double R1_5_3_0 = (PQ_x * R0_5_3_1);
+                R[204] = R1_5_3_0;
+                double R1_6_2_0 = ((PQ_y * R1_5_2_1) + (5.0 * R1_4_2_1));
+                R[203] = R1_6_2_0;
+                double R1_7_1_0 = (PQ_x * R0_7_1_1);
+                R[202] = R1_7_1_0;
+                double R1_8_0_0 = (PQ_x * R0_8_0_1);
+                R[201] = R1_8_0_0;
+                double R2_0_7_0 = ((PQ_x * R1_0_7_1) + R0_0_7_1);
+                R[200] = R2_0_7_0;
+                double R2_1_6_0 = ((PQ_z * R2_1_5_1) + (5.0 * R2_1_4_1));
+                R[199] = R2_1_6_0;
+                double R2_2_5_0 = ((PQ_y * R2_1_5_1) + R2_0_5_1);
+                R[198] = R2_2_5_0;
+                double R2_3_4_0 = ((PQ_x * R1_3_4_1) + R0_3_4_1);
+                R[197] = R2_3_4_0;
+                double R2_4_3_0 = ((PQ_x * R1_4_3_1) + R0_4_3_1);
+                R[196] = R2_4_3_0;
+                double R2_5_2_0 = ((PQ_x * R1_5_2_1) + R0_5_2_1);
+                R[195] = R2_5_2_0;
+                double R2_6_1_0 = (PQ_z * R2_6_0_1);
+                R[194] = R2_6_1_0;
+                double R2_7_0_0 = ((PQ_y * R2_6_0_1) + (6.0 * R2_5_0_1));
+                R[193] = R2_7_0_0;
+                double R3_0_6_0 = ((PQ_z * R3_0_5_1) + (5.0 * R3_0_4_1));
+                R[192] = R3_0_6_0;
+                double R3_1_5_0 = (PQ_y * R3_0_5_1);
+                R[191] = R3_1_5_0;
+                double R3_2_4_0 = ((PQ_y * R3_1_4_1) + R3_0_4_1);
+                R[190] = R3_2_4_0;
+                double R3_3_3_0 = ((PQ_z * R3_3_2_1) + (2.0 * R3_3_1_1));
+                R[189] = R3_3_3_0;
+                double R3_4_2_0 = ((PQ_z * R3_4_1_1) + R3_4_0_1);
+                R[188] = R3_4_2_0;
+                double R3_5_1_0 = (PQ_z * R3_5_0_1);
+                R[187] = R3_5_1_0;
+                double R3_6_0_0 = ((PQ_y * R3_5_0_1) + (5.0 * R3_4_0_1));
+                R[186] = R3_6_0_0;
+                double R4_0_5_0 = ((PQ_x * R3_0_5_1) + (3.0 * R2_0_5_1));
+                R[185] = R4_0_5_0;
+                double R4_1_4_0 = (PQ_y * R4_0_4_1);
+                R[184] = R4_1_4_0;
+                double R4_2_3_0 = ((PQ_y * R4_1_3_1) + R4_0_3_1);
+                R[183] = R4_2_3_0;
+                double R4_3_2_0 = ((PQ_z * R4_3_1_1) + R4_3_0_1);
+                R[182] = R4_3_2_0;
+                double R4_4_1_0 = ((PQ_y * R4_3_1_1) + (3.0 * R4_2_1_1));
+                R[181] = R4_4_1_0;
+                double R4_5_0_0 = ((PQ_x * R3_5_0_1) + (3.0 * R2_5_0_1));
+                R[180] = R4_5_0_0;
+                double R5_0_4_0 = ((PQ_x * R4_0_4_1) + (4.0 * R3_0_4_1));
+                R[179] = R5_0_4_0;
+                double R5_1_3_0 = ((PQ_x * R4_1_3_1) + (4.0 * R3_1_3_1));
+                R[178] = R5_1_3_0;
+                double R5_2_2_0 = ((PQ_z * R5_2_1_1) + R5_2_0_1);
+                R[177] = R5_2_2_0;
+                double R5_3_1_0 = (PQ_z * R5_3_0_1);
+                R[176] = R5_3_1_0;
+                double R5_4_0_0 = ((PQ_y * R5_3_0_1) + (3.0 * R5_2_0_1));
+                R[175] = R5_4_0_0;
+                double R6_0_3_0 = ((PQ_z * R6_0_2_1) + (2.0 * R6_0_1_1));
+                R[174] = R6_0_3_0;
+                double R6_1_2_0 = (PQ_y * R6_0_2_1);
+                R[173] = R6_1_2_0;
+                double R6_2_1_0 = (PQ_z * R6_2_0_1);
+                R[172] = R6_2_1_0;
+                double R6_3_0_0 = ((PQ_x * R5_3_0_1) + (5.0 * R4_3_0_1));
+                R[171] = R6_3_0_0;
+                double R7_0_2_0 = ((PQ_z * R7_0_1_1) + R7_0_0_1);
+                R[170] = R7_0_2_0;
+                double R7_1_1_0 = (PQ_y * R7_0_1_1);
+                R[169] = R7_1_1_0;
+                double R7_2_0_0 = ((PQ_x * R6_2_0_1) + (6.0 * R5_2_0_1));
+                R[168] = R7_2_0_0;
+                double R8_0_1_0 = (PQ_z * R8_0_0_1);
+                R[167] = R8_0_1_0;
+                double R8_1_0_0 = (PQ_y * R8_0_0_1);
+                R[166] = R8_1_0_0;
+                double R9_0_0_0 = ((PQ_x * R8_0_0_1) + (8.0 * R7_0_0_1));
+                R[165] = R9_0_0_0;
+                // the aux record's single-center E, per axis:
+                // e_fragment.center_tables_fragment, inlined
+                double Cx[25];
+                double Cy[25];
+                double Cz[25];
+                {
+                    // fragment e_center_tables_4
+                    const auto half_inv_zeta = (0.5 / aq);
+                    // McMurchie & Davidson report UCRL-13791 (docs/references.md entry 46), eq.
+                    // 2.20 at X_PA = 0 (a single-center primitive, zeta = alpha, P = A): E^{i+1}_t
+                    // from E^0_0 = 1; undressed; i - t odd entries absent
+                    // #606's low-stack single-center E path: the live E^{i}_t of each axis stored
+                    // into Cx, Cy, Cz [i (l+1) + t]; the E^{a}_tau block is never formed
+                    double Cx_0_0 = 1.0;
+                    double Cx_1_1 = (half_inv_zeta * Cx_0_0);
+                    double Cx_2_0 = Cx_1_1;
+                    double Cx_2_2 = (half_inv_zeta * Cx_1_1);
+                    double Cx_3_1 = ((half_inv_zeta * Cx_2_0) + (2.0 * Cx_2_2));
+                    double Cx_3_3 = (half_inv_zeta * Cx_2_2);
+                    double Cx_4_0 = Cx_3_1;
+                    double Cx_4_2 = ((half_inv_zeta * Cx_3_1) + (3.0 * Cx_3_3));
+                    double Cx_4_4 = (half_inv_zeta * Cx_3_3);
+                    double Cy_0_0 = 1.0;
+                    double Cy_1_1 = (half_inv_zeta * Cy_0_0);
+                    double Cy_2_0 = Cy_1_1;
+                    double Cy_2_2 = (half_inv_zeta * Cy_1_1);
+                    double Cy_3_1 = ((half_inv_zeta * Cy_2_0) + (2.0 * Cy_2_2));
+                    double Cy_3_3 = (half_inv_zeta * Cy_2_2);
+                    double Cy_4_0 = Cy_3_1;
+                    double Cy_4_2 = ((half_inv_zeta * Cy_3_1) + (3.0 * Cy_3_3));
+                    double Cy_4_4 = (half_inv_zeta * Cy_3_3);
+                    double Cz_0_0 = 1.0;
+                    double Cz_1_1 = (half_inv_zeta * Cz_0_0);
+                    double Cz_2_0 = Cz_1_1;
+                    double Cz_2_2 = (half_inv_zeta * Cz_1_1);
+                    double Cz_3_1 = ((half_inv_zeta * Cz_2_0) + (2.0 * Cz_2_2));
+                    double Cz_3_3 = (half_inv_zeta * Cz_2_2);
+                    double Cz_4_0 = Cz_3_1;
+                    double Cz_4_2 = ((half_inv_zeta * Cz_3_1) + (3.0 * Cz_3_3));
+                    double Cz_4_4 = (half_inv_zeta * Cz_3_3);
+                    Cx[0] = Cx_0_0;
+                    Cx[6] = Cx_1_1;
+                    Cx[10] = Cx_2_0;
+                    Cx[12] = Cx_2_2;
+                    Cx[16] = Cx_3_1;
+                    Cx[18] = Cx_3_3;
+                    Cx[20] = Cx_4_0;
+                    Cx[22] = Cx_4_2;
+                    Cx[24] = Cx_4_4;
+                    Cy[0] = Cy_0_0;
+                    Cy[6] = Cy_1_1;
+                    Cy[10] = Cy_2_0;
+                    Cy[12] = Cy_2_2;
+                    Cy[16] = Cy_3_1;
+                    Cy[18] = Cy_3_3;
+                    Cy[20] = Cy_4_0;
+                    Cy[22] = Cy_4_2;
+                    Cy[24] = Cy_4_4;
+                    Cz[0] = Cz_0_0;
+                    Cz[6] = Cz_1_1;
+                    Cz[10] = Cz_2_0;
+                    Cz[12] = Cz_2_2;
+                    Cz[16] = Cz_3_1;
+                    Cz[18] = Cz_3_3;
+                    Cz[20] = Cz_4_0;
+                    Cz[22] = Cz_4_2;
+                    Cz[24] = Cz_4_4;
+                }
+                double w = (sb * s_aux[ik]);
+                for (int32_t it_q = 0; it_q < 15; it_q += 1) {
+                    int32_t q_u = ((((0 + (0 < it_q)) + (2 < it_q)) + (5 < it_q)) + (9 < it_q));
+                    int32_t q_w = (it_q - ((q_u * (q_u + 1)) / 2));
+                    int32_t qx = (4 - q_u);
+                    int32_t qy = (q_u - q_w);
+                    int32_t qz = q_w;
+                    int32_t rq = (((q_u * (q_u + 1)) / 2) + q_w);
+                    // SPHERICAL GAMMA: Mq[mu, nu] = SUM_m c^lP[m][q] Ms[mu, nu, m], this aux row's
+                    // spherical bra weights
+                    for (int32_t smu = 0; smu < 3; smu += 1) {
+                        for (int32_t snu = 0; snu < 5; snu += 1) {
+                            double mqs = 0.0;
+                            for (int32_t kq_k = ssd2eri3_124_sc4_off[rq]; kq_k < ssd2eri3_124_sc4_off[(rq + 1)]; kq_k += 1) {
+                                mqs = (mqs + (ssd2eri3_124_sc4_val[kq_k] * (M[(((oa + smu) * n_ao + (ob + snu)) * n_aux + (op + ssd2eri3_124_sc4_idx[kq_k]))] + M[(((ob + snu) * n_ao + (oa + smu)) * n_aux + (op + ssd2eri3_124_sc4_idx[kq_k]))])));
                             }
-                            o = (o - (ax * ol));
+                            Mq[((smu * 5) + snu)] = mqs;
                         }
-                        FAA[(0 + q_t)] = o;
                     }
-                    for (int32_t q_t = 0; q_t < ((ay + by) + 3); q_t += 1) {
-                        double ouu = Ey[(((((5 * ((((ay + 1) + 1) * (((ay + 1) + 1) + 1)) / 2)) + (((ay + 1) + 1) * 10)) + (by * (((ay + 1) + 1) + 1))) + ((by * (by - 1)) / 2)) + q_t)];
-                        double ou = (ea2 * ouu);
-                        if ((0 < (ay + 1)) * (q_t < ((((ay + 1) - 1) + by) + 1))) {
-                            double oul = Ey[(((((5 * ((((ay + 1) - 1) * (((ay + 1) - 1) + 1)) / 2)) + (((ay + 1) - 1) * 10)) + (by * (((ay + 1) - 1) + 1))) + ((by * (by - 1)) / 2)) + q_t)];
-                            ou = (ou - ((ay + 1) * oul));
-                        }
-                        double o = (ea2 * ou);
-                        if ((0 < ay) * (q_t < (((ay - 1) + by) + 2))) {
-                            double olu = Ey[(((((5 * ((((ay - 1) + 1) * (((ay - 1) + 1) + 1)) / 2)) + (((ay - 1) + 1) * 10)) + (by * (((ay - 1) + 1) + 1))) + ((by * (by - 1)) / 2)) + q_t)];
-                            double ol = (ea2 * olu);
-                            if ((0 < (ay - 1)) * (q_t < ((((ay - 1) - 1) + by) + 1))) {
-                                double oll = Ey[(((((5 * ((((ay - 1) - 1) * (((ay - 1) - 1) + 1)) / 2)) + (((ay - 1) - 1) * 10)) + (by * (((ay - 1) - 1) + 1))) + ((by * (by - 1)) / 2)) + q_t)];
-                                ol = (ol - ((ay - 1) * oll));
-                            }
-                            o = (o - (ay * ol));
-                        }
-                        FAA[(6 + q_t)] = o;
-                    }
-                    for (int32_t q_t = 0; q_t < ((az + bz) + 3); q_t += 1) {
-                        double ouu = Ez[(((((5 * ((((az + 1) + 1) * (((az + 1) + 1) + 1)) / 2)) + (((az + 1) + 1) * 10)) + (bz * (((az + 1) + 1) + 1))) + ((bz * (bz - 1)) / 2)) + q_t)];
-                        double ou = (ea2 * ouu);
-                        if ((0 < (az + 1)) * (q_t < ((((az + 1) - 1) + bz) + 1))) {
-                            double oul = Ez[(((((5 * ((((az + 1) - 1) * (((az + 1) - 1) + 1)) / 2)) + (((az + 1) - 1) * 10)) + (bz * (((az + 1) - 1) + 1))) + ((bz * (bz - 1)) / 2)) + q_t)];
-                            ou = (ou - ((az + 1) * oul));
-                        }
-                        double o = (ea2 * ou);
-                        if ((0 < az) * (q_t < (((az - 1) + bz) + 2))) {
-                            double olu = Ez[(((((5 * ((((az - 1) + 1) * (((az - 1) + 1) + 1)) / 2)) + (((az - 1) + 1) * 10)) + (bz * (((az - 1) + 1) + 1))) + ((bz * (bz - 1)) / 2)) + q_t)];
-                            double ol = (ea2 * olu);
-                            if ((0 < (az - 1)) * (q_t < ((((az - 1) - 1) + bz) + 1))) {
-                                double oll = Ez[(((((5 * ((((az - 1) - 1) * (((az - 1) - 1) + 1)) / 2)) + (((az - 1) - 1) * 10)) + (bz * (((az - 1) - 1) + 1))) + ((bz * (bz - 1)) / 2)) + q_t)];
-                                ol = (ol - ((az - 1) * oll));
-                            }
-                            o = (o - (az * ol));
-                        }
-                        FAA[(12 + q_t)] = o;
-                    }
-                    for (int32_t q_t = 0; q_t < ((ax + bx) + 3); q_t += 1) {
-                        double ouu = Ex[(((((5 * (((ax + 1) * ((ax + 1) + 1)) / 2)) + ((ax + 1) * 10)) + ((bx + 1) * ((ax + 1) + 1))) + (((bx + 1) * ((bx + 1) - 1)) / 2)) + q_t)];
-                        double ou = (ea2 * ouu);
-                        if ((0 < ax) * (q_t < (((ax - 1) + (bx + 1)) + 1))) {
-                            double oul = Ex[(((((5 * (((ax - 1) * ((ax - 1) + 1)) / 2)) + ((ax - 1) * 10)) + ((bx + 1) * ((ax - 1) + 1))) + (((bx + 1) * ((bx + 1) - 1)) / 2)) + q_t)];
-                            ou = (ou - (ax * oul));
-                        }
-                        double o = (eb2 * ou);
-                        if ((0 < bx) * (q_t < ((ax + (bx - 1)) + 2))) {
-                            double olu = Ex[(((((5 * (((ax + 1) * ((ax + 1) + 1)) / 2)) + ((ax + 1) * 10)) + ((bx - 1) * ((ax + 1) + 1))) + (((bx - 1) * ((bx - 1) - 1)) / 2)) + q_t)];
-                            double ol = (ea2 * olu);
-                            if ((0 < ax) * (q_t < (((ax - 1) + (bx - 1)) + 1))) {
-                                double oll = Ex[(((((5 * (((ax - 1) * ((ax - 1) + 1)) / 2)) + ((ax - 1) * 10)) + ((bx - 1) * ((ax - 1) + 1))) + (((bx - 1) * ((bx - 1) - 1)) / 2)) + q_t)];
-                                ol = (ol - (ax * oll));
-                            }
-                            o = (o - (bx * ol));
-                        }
-                        FAB[(0 + q_t)] = o;
-                    }
-                    for (int32_t q_t = 0; q_t < ((ay + by) + 3); q_t += 1) {
-                        double ouu = Ey[(((((5 * (((ay + 1) * ((ay + 1) + 1)) / 2)) + ((ay + 1) * 10)) + ((by + 1) * ((ay + 1) + 1))) + (((by + 1) * ((by + 1) - 1)) / 2)) + q_t)];
-                        double ou = (ea2 * ouu);
-                        if ((0 < ay) * (q_t < (((ay - 1) + (by + 1)) + 1))) {
-                            double oul = Ey[(((((5 * (((ay - 1) * ((ay - 1) + 1)) / 2)) + ((ay - 1) * 10)) + ((by + 1) * ((ay - 1) + 1))) + (((by + 1) * ((by + 1) - 1)) / 2)) + q_t)];
-                            ou = (ou - (ay * oul));
-                        }
-                        double o = (eb2 * ou);
-                        if ((0 < by) * (q_t < ((ay + (by - 1)) + 2))) {
-                            double olu = Ey[(((((5 * (((ay + 1) * ((ay + 1) + 1)) / 2)) + ((ay + 1) * 10)) + ((by - 1) * ((ay + 1) + 1))) + (((by - 1) * ((by - 1) - 1)) / 2)) + q_t)];
-                            double ol = (ea2 * olu);
-                            if ((0 < ay) * (q_t < (((ay - 1) + (by - 1)) + 1))) {
-                                double oll = Ey[(((((5 * (((ay - 1) * ((ay - 1) + 1)) / 2)) + ((ay - 1) * 10)) + ((by - 1) * ((ay - 1) + 1))) + (((by - 1) * ((by - 1) - 1)) / 2)) + q_t)];
-                                ol = (ol - (ay * oll));
-                            }
-                            o = (o - (by * ol));
-                        }
-                        FAB[(6 + q_t)] = o;
-                    }
-                    for (int32_t q_t = 0; q_t < ((az + bz) + 3); q_t += 1) {
-                        double ouu = Ez[(((((5 * (((az + 1) * ((az + 1) + 1)) / 2)) + ((az + 1) * 10)) + ((bz + 1) * ((az + 1) + 1))) + (((bz + 1) * ((bz + 1) - 1)) / 2)) + q_t)];
-                        double ou = (ea2 * ouu);
-                        if ((0 < az) * (q_t < (((az - 1) + (bz + 1)) + 1))) {
-                            double oul = Ez[(((((5 * (((az - 1) * ((az - 1) + 1)) / 2)) + ((az - 1) * 10)) + ((bz + 1) * ((az - 1) + 1))) + (((bz + 1) * ((bz + 1) - 1)) / 2)) + q_t)];
-                            ou = (ou - (az * oul));
-                        }
-                        double o = (eb2 * ou);
-                        if ((0 < bz) * (q_t < ((az + (bz - 1)) + 2))) {
-                            double olu = Ez[(((((5 * (((az + 1) * ((az + 1) + 1)) / 2)) + ((az + 1) * 10)) + ((bz - 1) * ((az + 1) + 1))) + (((bz - 1) * ((bz - 1) - 1)) / 2)) + q_t)];
-                            double ol = (ea2 * olu);
-                            if ((0 < az) * (q_t < (((az - 1) + (bz - 1)) + 1))) {
-                                double oll = Ez[(((((5 * (((az - 1) * ((az - 1) + 1)) / 2)) + ((az - 1) * 10)) + ((bz - 1) * ((az - 1) + 1))) + (((bz - 1) * ((bz - 1) - 1)) / 2)) + q_t)];
-                                ol = (ol - (az * oll));
-                            }
-                            o = (o - (bz * ol));
-                        }
-                        FAB[(12 + q_t)] = o;
-                    }
-                    for (int32_t q_t = 0; q_t < ((ax + bx) + 3); q_t += 1) {
-                        double ouu = Ex[(((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + (((bx + 1) + 1) * (ax + 1))) + ((((bx + 1) + 1) * (((bx + 1) + 1) - 1)) / 2)) + q_t)];
-                        double ou = (eb2 * ouu);
-                        if ((0 < (bx + 1)) * (q_t < ((ax + ((bx + 1) - 1)) + 1))) {
-                            double oul = Ex[(((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + (((bx + 1) - 1) * (ax + 1))) + ((((bx + 1) - 1) * (((bx + 1) - 1) - 1)) / 2)) + q_t)];
-                            ou = (ou - ((bx + 1) * oul));
-                        }
-                        double o = (eb2 * ou);
-                        if ((0 < bx) * (q_t < ((ax + (bx - 1)) + 2))) {
-                            double olu = Ex[(((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + (((bx - 1) + 1) * (ax + 1))) + ((((bx - 1) + 1) * (((bx - 1) + 1) - 1)) / 2)) + q_t)];
-                            double ol = (eb2 * olu);
-                            if ((0 < (bx - 1)) * (q_t < ((ax + ((bx - 1) - 1)) + 1))) {
-                                double oll = Ex[(((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + (((bx - 1) - 1) * (ax + 1))) + ((((bx - 1) - 1) * (((bx - 1) - 1) - 1)) / 2)) + q_t)];
-                                ol = (ol - ((bx - 1) * oll));
-                            }
-                            o = (o - (bx * ol));
-                        }
-                        FBB[(0 + q_t)] = o;
-                    }
-                    for (int32_t q_t = 0; q_t < ((ay + by) + 3); q_t += 1) {
-                        double ouu = Ey[(((((5 * ((ay * (ay + 1)) / 2)) + (ay * 10)) + (((by + 1) + 1) * (ay + 1))) + ((((by + 1) + 1) * (((by + 1) + 1) - 1)) / 2)) + q_t)];
-                        double ou = (eb2 * ouu);
-                        if ((0 < (by + 1)) * (q_t < ((ay + ((by + 1) - 1)) + 1))) {
-                            double oul = Ey[(((((5 * ((ay * (ay + 1)) / 2)) + (ay * 10)) + (((by + 1) - 1) * (ay + 1))) + ((((by + 1) - 1) * (((by + 1) - 1) - 1)) / 2)) + q_t)];
-                            ou = (ou - ((by + 1) * oul));
-                        }
-                        double o = (eb2 * ou);
-                        if ((0 < by) * (q_t < ((ay + (by - 1)) + 2))) {
-                            double olu = Ey[(((((5 * ((ay * (ay + 1)) / 2)) + (ay * 10)) + (((by - 1) + 1) * (ay + 1))) + ((((by - 1) + 1) * (((by - 1) + 1) - 1)) / 2)) + q_t)];
-                            double ol = (eb2 * olu);
-                            if ((0 < (by - 1)) * (q_t < ((ay + ((by - 1) - 1)) + 1))) {
-                                double oll = Ey[(((((5 * ((ay * (ay + 1)) / 2)) + (ay * 10)) + (((by - 1) - 1) * (ay + 1))) + ((((by - 1) - 1) * (((by - 1) - 1) - 1)) / 2)) + q_t)];
-                                ol = (ol - ((by - 1) * oll));
-                            }
-                            o = (o - (by * ol));
-                        }
-                        FBB[(6 + q_t)] = o;
-                    }
-                    for (int32_t q_t = 0; q_t < ((az + bz) + 3); q_t += 1) {
-                        double ouu = Ez[(((((5 * ((az * (az + 1)) / 2)) + (az * 10)) + (((bz + 1) + 1) * (az + 1))) + ((((bz + 1) + 1) * (((bz + 1) + 1) - 1)) / 2)) + q_t)];
-                        double ou = (eb2 * ouu);
-                        if ((0 < (bz + 1)) * (q_t < ((az + ((bz + 1) - 1)) + 1))) {
-                            double oul = Ez[(((((5 * ((az * (az + 1)) / 2)) + (az * 10)) + (((bz + 1) - 1) * (az + 1))) + ((((bz + 1) - 1) * (((bz + 1) - 1) - 1)) / 2)) + q_t)];
-                            ou = (ou - ((bz + 1) * oul));
-                        }
-                        double o = (eb2 * ou);
-                        if ((0 < bz) * (q_t < ((az + (bz - 1)) + 2))) {
-                            double olu = Ez[(((((5 * ((az * (az + 1)) / 2)) + (az * 10)) + (((bz - 1) + 1) * (az + 1))) + ((((bz - 1) + 1) * (((bz - 1) + 1) - 1)) / 2)) + q_t)];
-                            double ol = (eb2 * olu);
-                            if ((0 < (bz - 1)) * (q_t < ((az + ((bz - 1) - 1)) + 1))) {
-                                double oll = Ez[(((((5 * ((az * (az + 1)) / 2)) + (az * 10)) + (((bz - 1) - 1) * (az + 1))) + ((((bz - 1) - 1) * (((bz - 1) - 1) - 1)) / 2)) + q_t)];
-                                ol = (ol - ((bz - 1) * oll));
-                            }
-                            o = (o - (bz * ol));
-                        }
-                        FBB[(12 + q_t)] = o;
-                    }
-                    // q += wr SUM_t PROD_d F{o_d}[d, t_d] U[t + up], rolled over t per axis
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 3); q_tx += 1) {
-                        double q_ex = (wr * FAA[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
-                            double q_exy = (q_ex * Fn[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
-                                double q_e = (q_exy * Fn[(12 + q_tz)]);
-                                qAA_00 = (qAA_00 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                    // U[t] = SUM_tau [t+tau]^(0) E^q_tau over the live tau of this aux row, for
+                    // every |t| <= la + lb + 2
+                    for (int32_t h_x = 0; h_x < 6; h_x += 1) {
+                        for (int32_t h_y = 0; h_y < ((5 - h_x) + 1); h_y += 1) {
+                            for (int32_t h_z = 0; h_z < (((5 - h_x) - h_y) + 1); h_z += 1) {
+                                double u = 0.0;
+                                for (int32_t c_tx = (qx - (2 * (qx / 2))); c_tx < (qx + 1); c_tx += 2) {
+                                    double c_sy = 0.0;
+                                    for (int32_t c_ty = (qy - (2 * (qy / 2))); c_ty < (qy + 1); c_ty += 2) {
+                                        double c_sz = 0.0;
+                                        for (int32_t c_tz = (qz - (2 * (qz / 2))); c_tz < (qz + 1); c_tz += 2) {
+                                            c_sz = (c_sz + (Cz[((qz * 5) + c_tz)] * R[(((((((h_x + c_tx) + ((h_y + c_ty) + (h_z + c_tz))) * (((h_x + c_tx) + ((h_y + c_ty) + (h_z + c_tz))) + 1)) * (((h_x + c_tx) + ((h_y + c_ty) + (h_z + c_tz))) + 2)) / 6) + ((((h_y + c_ty) + (h_z + c_tz)) * (((h_y + c_ty) + (h_z + c_tz)) + 1)) / 2)) + (h_z + c_tz))]));
+                                        }
+                                        c_sy = (c_sy + (Cy[((qy * 5) + c_ty)] * c_sz));
+                                    }
+                                    u = (u + (Cx[((qx * 5) + c_tx)] * c_sy));
+                                }
+                                U[((((((h_x + (h_y + h_z)) * ((h_x + (h_y + h_z)) + 1)) * ((h_x + (h_y + h_z)) + 2)) / 6) + (((h_y + h_z) * ((h_y + h_z) + 1)) / 2)) + h_z)] = u;
                             }
                         }
                     }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
-                        double q_ex = (wr * FA[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
-                            double q_exy = (q_ex * FA[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
-                                double q_e = (q_exy * Fn[(12 + q_tz)]);
-                                qAA_01 = (qAA_01 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
-                        double q_ex = (wr * FA[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
-                            double q_exy = (q_ex * Fn[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
-                                double q_e = (q_exy * FA[(12 + q_tz)]);
-                                qAA_02 = (qAA_02 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
-                        double q_ex = (wr * Fn[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 3); q_ty += 1) {
-                            double q_exy = (q_ex * FAA[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
-                                double q_e = (q_exy * Fn[(12 + q_tz)]);
-                                qAA_11 = (qAA_11 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
-                        double q_ex = (wr * Fn[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
-                            double q_exy = (q_ex * FA[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
-                                double q_e = (q_exy * FA[(12 + q_tz)]);
-                                qAA_12 = (qAA_12 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
-                        double q_ex = (wr * Fn[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
-                            double q_exy = (q_ex * Fn[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 3); q_tz += 1) {
-                                double q_e = (q_exy * FAA[(12 + q_tz)]);
-                                qAA_22 = (qAA_22 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 3); q_tx += 1) {
-                        double q_ex = (wr * FBB[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
-                            double q_exy = (q_ex * Fn[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
-                                double q_e = (q_exy * Fn[(12 + q_tz)]);
-                                qBB_00 = (qBB_00 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
-                        double q_ex = (wr * FB[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
-                            double q_exy = (q_ex * FB[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
-                                double q_e = (q_exy * Fn[(12 + q_tz)]);
-                                qBB_01 = (qBB_01 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
-                        double q_ex = (wr * FB[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
-                            double q_exy = (q_ex * Fn[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
-                                double q_e = (q_exy * FB[(12 + q_tz)]);
-                                qBB_02 = (qBB_02 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
-                        double q_ex = (wr * Fn[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 3); q_ty += 1) {
-                            double q_exy = (q_ex * FBB[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
-                                double q_e = (q_exy * Fn[(12 + q_tz)]);
-                                qBB_11 = (qBB_11 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
-                        double q_ex = (wr * Fn[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
-                            double q_exy = (q_ex * FB[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
-                                double q_e = (q_exy * FB[(12 + q_tz)]);
-                                qBB_12 = (qBB_12 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
-                        double q_ex = (wr * Fn[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
-                            double q_exy = (q_ex * Fn[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 3); q_tz += 1) {
-                                double q_e = (q_exy * FBB[(12 + q_tz)]);
-                                qBB_22 = (qBB_22 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 3); q_tx += 1) {
-                        double q_ex = (wr * FAB[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
-                            double q_exy = (q_ex * Fn[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
-                                double q_e = (q_exy * Fn[(12 + q_tz)]);
-                                qAB_00 = (qAB_00 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
-                        double q_ex = (wr * FA[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
-                            double q_exy = (q_ex * FB[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
-                                double q_e = (q_exy * Fn[(12 + q_tz)]);
-                                qAB_01 = (qAB_01 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
-                        double q_ex = (wr * FA[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
-                            double q_exy = (q_ex * Fn[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
-                                double q_e = (q_exy * FB[(12 + q_tz)]);
-                                qAB_02 = (qAB_02 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
-                        double q_ex = (wr * FB[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
-                            double q_exy = (q_ex * FA[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
-                                double q_e = (q_exy * Fn[(12 + q_tz)]);
-                                qAB_10 = (qAB_10 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
-                        double q_ex = (wr * Fn[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 3); q_ty += 1) {
-                            double q_exy = (q_ex * FAB[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
-                                double q_e = (q_exy * Fn[(12 + q_tz)]);
-                                qAB_11 = (qAB_11 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
-                        double q_ex = (wr * Fn[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
-                            double q_exy = (q_ex * FA[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
-                                double q_e = (q_exy * FB[(12 + q_tz)]);
-                                qAB_12 = (qAB_12 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
-                        double q_ex = (wr * FB[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
-                            double q_exy = (q_ex * Fn[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
-                                double q_e = (q_exy * FA[(12 + q_tz)]);
-                                qAB_20 = (qAB_20 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
-                        double q_ex = (wr * Fn[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
-                            double q_exy = (q_ex * FB[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
-                                double q_e = (q_exy * FA[(12 + q_tz)]);
-                                qAB_21 = (qAB_21 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
-                        double q_ex = (wr * Fn[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
-                            double q_exy = (q_ex * Fn[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 3); q_tz += 1) {
-                                double q_e = (q_exy * FAB[(12 + q_tz)]);
-                                qAB_22 = (qAB_22 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
-                        double q_ex = (wr * FA[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
-                            double q_exy = (q_ex * Fn[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
-                                double q_e = (q_exy * Fn[(12 + q_tz)]);
-                                qA_00 = (qA_00 + (q_e * U[(((((((q_tx + 1) + (q_ty + q_tz)) * (((q_tx + 1) + (q_ty + q_tz)) + 1)) * (((q_tx + 1) + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                                qA_01 = (qA_01 + (q_e * U[((((((q_tx + ((q_ty + 1) + q_tz)) * ((q_tx + ((q_ty + 1) + q_tz)) + 1)) * ((q_tx + ((q_ty + 1) + q_tz)) + 2)) / 6) + ((((q_ty + 1) + q_tz) * (((q_ty + 1) + q_tz) + 1)) / 2)) + q_tz)]));
-                                qA_02 = (qA_02 + (q_e * U[((((((q_tx + (q_ty + (q_tz + 1))) * ((q_tx + (q_ty + (q_tz + 1))) + 1)) * ((q_tx + (q_ty + (q_tz + 1))) + 2)) / 6) + (((q_ty + (q_tz + 1)) * ((q_ty + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
-                        double q_ex = (wr * Fn[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
-                            double q_exy = (q_ex * FA[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
-                                double q_e = (q_exy * Fn[(12 + q_tz)]);
-                                qA_10 = (qA_10 + (q_e * U[(((((((q_tx + 1) + (q_ty + q_tz)) * (((q_tx + 1) + (q_ty + q_tz)) + 1)) * (((q_tx + 1) + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                                qA_11 = (qA_11 + (q_e * U[((((((q_tx + ((q_ty + 1) + q_tz)) * ((q_tx + ((q_ty + 1) + q_tz)) + 1)) * ((q_tx + ((q_ty + 1) + q_tz)) + 2)) / 6) + ((((q_ty + 1) + q_tz) * (((q_ty + 1) + q_tz) + 1)) / 2)) + q_tz)]));
-                                qA_12 = (qA_12 + (q_e * U[((((((q_tx + (q_ty + (q_tz + 1))) * ((q_tx + (q_ty + (q_tz + 1))) + 1)) * ((q_tx + (q_ty + (q_tz + 1))) + 2)) / 6) + (((q_ty + (q_tz + 1)) * ((q_ty + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
-                        double q_ex = (wr * Fn[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
-                            double q_exy = (q_ex * Fn[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
-                                double q_e = (q_exy * FA[(12 + q_tz)]);
-                                qA_20 = (qA_20 + (q_e * U[(((((((q_tx + 1) + (q_ty + q_tz)) * (((q_tx + 1) + (q_ty + q_tz)) + 1)) * (((q_tx + 1) + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                                qA_21 = (qA_21 + (q_e * U[((((((q_tx + ((q_ty + 1) + q_tz)) * ((q_tx + ((q_ty + 1) + q_tz)) + 1)) * ((q_tx + ((q_ty + 1) + q_tz)) + 2)) / 6) + ((((q_ty + 1) + q_tz) * (((q_ty + 1) + q_tz) + 1)) / 2)) + q_tz)]));
-                                qA_22 = (qA_22 + (q_e * U[((((((q_tx + (q_ty + (q_tz + 1))) * ((q_tx + (q_ty + (q_tz + 1))) + 1)) * ((q_tx + (q_ty + (q_tz + 1))) + 2)) / 6) + (((q_ty + (q_tz + 1)) * ((q_ty + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
-                        double q_ex = (wr * FB[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
-                            double q_exy = (q_ex * Fn[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
-                                double q_e = (q_exy * Fn[(12 + q_tz)]);
-                                qB_00 = (qB_00 + (q_e * U[(((((((q_tx + 1) + (q_ty + q_tz)) * (((q_tx + 1) + (q_ty + q_tz)) + 1)) * (((q_tx + 1) + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                                qB_01 = (qB_01 + (q_e * U[((((((q_tx + ((q_ty + 1) + q_tz)) * ((q_tx + ((q_ty + 1) + q_tz)) + 1)) * ((q_tx + ((q_ty + 1) + q_tz)) + 2)) / 6) + ((((q_ty + 1) + q_tz) * (((q_ty + 1) + q_tz) + 1)) / 2)) + q_tz)]));
-                                qB_02 = (qB_02 + (q_e * U[((((((q_tx + (q_ty + (q_tz + 1))) * ((q_tx + (q_ty + (q_tz + 1))) + 1)) * ((q_tx + (q_ty + (q_tz + 1))) + 2)) / 6) + (((q_ty + (q_tz + 1)) * ((q_ty + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
-                        double q_ex = (wr * Fn[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
-                            double q_exy = (q_ex * FB[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
-                                double q_e = (q_exy * Fn[(12 + q_tz)]);
-                                qB_10 = (qB_10 + (q_e * U[(((((((q_tx + 1) + (q_ty + q_tz)) * (((q_tx + 1) + (q_ty + q_tz)) + 1)) * (((q_tx + 1) + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                                qB_11 = (qB_11 + (q_e * U[((((((q_tx + ((q_ty + 1) + q_tz)) * ((q_tx + ((q_ty + 1) + q_tz)) + 1)) * ((q_tx + ((q_ty + 1) + q_tz)) + 2)) / 6) + ((((q_ty + 1) + q_tz) * (((q_ty + 1) + q_tz) + 1)) / 2)) + q_tz)]));
-                                qB_12 = (qB_12 + (q_e * U[((((((q_tx + (q_ty + (q_tz + 1))) * ((q_tx + (q_ty + (q_tz + 1))) + 1)) * ((q_tx + (q_ty + (q_tz + 1))) + 2)) / 6) + (((q_ty + (q_tz + 1)) * ((q_ty + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
-                        double q_ex = (wr * Fn[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
-                            double q_exy = (q_ex * Fn[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
-                                double q_e = (q_exy * FB[(12 + q_tz)]);
-                                qB_20 = (qB_20 + (q_e * U[(((((((q_tx + 1) + (q_ty + q_tz)) * (((q_tx + 1) + (q_ty + q_tz)) + 1)) * (((q_tx + 1) + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                                qB_21 = (qB_21 + (q_e * U[((((((q_tx + ((q_ty + 1) + q_tz)) * ((q_tx + ((q_ty + 1) + q_tz)) + 1)) * ((q_tx + ((q_ty + 1) + q_tz)) + 2)) / 6) + ((((q_ty + 1) + q_tz) * (((q_ty + 1) + q_tz) + 1)) / 2)) + q_tz)]));
-                                qB_22 = (qB_22 + (q_e * U[((((((q_tx + (q_ty + (q_tz + 1))) * ((q_tx + (q_ty + (q_tz + 1))) + 1)) * ((q_tx + (q_ty + (q_tz + 1))) + 2)) / 6) + (((q_ty + (q_tz + 1)) * ((q_ty + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
-                            }
-                        }
-                    }
-                    for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
-                        double q_ex = (wr * Fn[(0 + q_tx)]);
-                        for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
-                            double q_exy = (q_ex * Fn[(6 + q_ty)]);
-                            for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
-                                double q_e = (q_exy * Fn[(12 + q_tz)]);
-                                qC_00 = (qC_00 + (q_e * U[(((((((q_tx + 2) + (q_ty + q_tz)) * (((q_tx + 2) + (q_ty + q_tz)) + 1)) * (((q_tx + 2) + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
-                                qC_01 = (qC_01 + (q_e * U[(((((((q_tx + 1) + ((q_ty + 1) + q_tz)) * (((q_tx + 1) + ((q_ty + 1) + q_tz)) + 1)) * (((q_tx + 1) + ((q_ty + 1) + q_tz)) + 2)) / 6) + ((((q_ty + 1) + q_tz) * (((q_ty + 1) + q_tz) + 1)) / 2)) + q_tz)]));
-                                qC_02 = (qC_02 + (q_e * U[(((((((q_tx + 1) + (q_ty + (q_tz + 1))) * (((q_tx + 1) + (q_ty + (q_tz + 1))) + 1)) * (((q_tx + 1) + (q_ty + (q_tz + 1))) + 2)) / 6) + (((q_ty + (q_tz + 1)) * ((q_ty + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
-                                qC_11 = (qC_11 + (q_e * U[((((((q_tx + ((q_ty + 2) + q_tz)) * ((q_tx + ((q_ty + 2) + q_tz)) + 1)) * ((q_tx + ((q_ty + 2) + q_tz)) + 2)) / 6) + ((((q_ty + 2) + q_tz) * (((q_ty + 2) + q_tz) + 1)) / 2)) + q_tz)]));
-                                qC_12 = (qC_12 + (q_e * U[((((((q_tx + ((q_ty + 1) + (q_tz + 1))) * ((q_tx + ((q_ty + 1) + (q_tz + 1))) + 1)) * ((q_tx + ((q_ty + 1) + (q_tz + 1))) + 2)) / 6) + ((((q_ty + 1) + (q_tz + 1)) * (((q_ty + 1) + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
-                                qC_22 = (qC_22 + (q_e * U[((((((q_tx + (q_ty + (q_tz + 2))) * ((q_tx + (q_ty + (q_tz + 2))) + 1)) * ((q_tx + (q_ty + (q_tz + 2))) + 2)) / 6) + (((q_ty + (q_tz + 2)) * ((q_ty + (q_tz + 2)) + 1)) / 2)) + (q_tz + 2))]));
+                    for (int32_t it_a = 0; it_a < 3; it_a += 1) {
+                        int32_t a_u = (0 + (0 < it_a));
+                        int32_t a_w = (it_a - ((a_u * (a_u + 1)) / 2));
+                        int32_t ax = (1 - a_u);
+                        int32_t ay = (a_u - a_w);
+                        int32_t az = a_w;
+                        int32_t ra = (((a_u * (a_u + 1)) / 2) + a_w);
+                        for (int32_t b_u = 0; b_u < 3; b_u += 1) {
+                            for (int32_t b_w = 0; b_w < (b_u + 1); b_w += 1) {
+                                int32_t bx = (2 - b_u);
+                                int32_t by = (b_u - b_w);
+                                int32_t bz = b_w;
+                                int32_t rb = (((b_u * (b_u + 1)) / 2) + b_w);
+                                double wt = 0.0;
+                                for (int32_t kb_k = ssd2eri3_124_sc2_off[rb]; kb_k < ssd2eri3_124_sc2_off[(rb + 1)]; kb_k += 1) {
+                                    wt = (wt + (ssd2eri3_124_sc2_val[kb_k] * Mq[((ra * 5) + ssd2eri3_124_sc2_idx[kb_k])]));
+                                }
+                                double wr = (w * wt);
+                                // F{op}[d, t] = (op E)^{a_d b_d}_t on each axis, kernel_h1e.operated's rule
+                                // with the element's indices at run time
+                                for (int32_t q_t = 0; q_t < ((ax + bx) + 1); q_t += 1) {
+                                    double o = Ex[(((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + (bx * (ax + 1))) + ((bx * (bx - 1)) / 2)) + q_t)];
+                                    Fn[(0 + q_t)] = o;
+                                }
+                                for (int32_t q_t = 0; q_t < ((ay + by) + 1); q_t += 1) {
+                                    double o = Ey[(((((5 * ((ay * (ay + 1)) / 2)) + (ay * 10)) + (by * (ay + 1))) + ((by * (by - 1)) / 2)) + q_t)];
+                                    Fn[(6 + q_t)] = o;
+                                }
+                                for (int32_t q_t = 0; q_t < ((az + bz) + 1); q_t += 1) {
+                                    double o = Ez[(((((5 * ((az * (az + 1)) / 2)) + (az * 10)) + (bz * (az + 1))) + ((bz * (bz - 1)) / 2)) + q_t)];
+                                    Fn[(12 + q_t)] = o;
+                                }
+                                for (int32_t q_t = 0; q_t < ((ax + bx) + 2); q_t += 1) {
+                                    double ou = Ex[(((((5 * (((ax + 1) * ((ax + 1) + 1)) / 2)) + ((ax + 1) * 10)) + (bx * ((ax + 1) + 1))) + ((bx * (bx - 1)) / 2)) + q_t)];
+                                    double o = (ea2 * ou);
+                                    if ((0 < ax) * (q_t < (((ax - 1) + bx) + 1))) {
+                                        double ol = Ex[(((((5 * (((ax - 1) * ((ax - 1) + 1)) / 2)) + ((ax - 1) * 10)) + (bx * ((ax - 1) + 1))) + ((bx * (bx - 1)) / 2)) + q_t)];
+                                        o = (o - (ax * ol));
+                                    }
+                                    FA[(0 + q_t)] = o;
+                                }
+                                for (int32_t q_t = 0; q_t < ((ay + by) + 2); q_t += 1) {
+                                    double ou = Ey[(((((5 * (((ay + 1) * ((ay + 1) + 1)) / 2)) + ((ay + 1) * 10)) + (by * ((ay + 1) + 1))) + ((by * (by - 1)) / 2)) + q_t)];
+                                    double o = (ea2 * ou);
+                                    if ((0 < ay) * (q_t < (((ay - 1) + by) + 1))) {
+                                        double ol = Ey[(((((5 * (((ay - 1) * ((ay - 1) + 1)) / 2)) + ((ay - 1) * 10)) + (by * ((ay - 1) + 1))) + ((by * (by - 1)) / 2)) + q_t)];
+                                        o = (o - (ay * ol));
+                                    }
+                                    FA[(6 + q_t)] = o;
+                                }
+                                for (int32_t q_t = 0; q_t < ((az + bz) + 2); q_t += 1) {
+                                    double ou = Ez[(((((5 * (((az + 1) * ((az + 1) + 1)) / 2)) + ((az + 1) * 10)) + (bz * ((az + 1) + 1))) + ((bz * (bz - 1)) / 2)) + q_t)];
+                                    double o = (ea2 * ou);
+                                    if ((0 < az) * (q_t < (((az - 1) + bz) + 1))) {
+                                        double ol = Ez[(((((5 * (((az - 1) * ((az - 1) + 1)) / 2)) + ((az - 1) * 10)) + (bz * ((az - 1) + 1))) + ((bz * (bz - 1)) / 2)) + q_t)];
+                                        o = (o - (az * ol));
+                                    }
+                                    FA[(12 + q_t)] = o;
+                                }
+                                for (int32_t q_t = 0; q_t < ((ax + bx) + 2); q_t += 1) {
+                                    double ou = Ex[(((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + ((bx + 1) * (ax + 1))) + (((bx + 1) * ((bx + 1) - 1)) / 2)) + q_t)];
+                                    double o = (eb2 * ou);
+                                    if ((0 < bx) * (q_t < ((ax + (bx - 1)) + 1))) {
+                                        double ol = Ex[(((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + ((bx - 1) * (ax + 1))) + (((bx - 1) * ((bx - 1) - 1)) / 2)) + q_t)];
+                                        o = (o - (bx * ol));
+                                    }
+                                    FB[(0 + q_t)] = o;
+                                }
+                                for (int32_t q_t = 0; q_t < ((ay + by) + 2); q_t += 1) {
+                                    double ou = Ey[(((((5 * ((ay * (ay + 1)) / 2)) + (ay * 10)) + ((by + 1) * (ay + 1))) + (((by + 1) * ((by + 1) - 1)) / 2)) + q_t)];
+                                    double o = (eb2 * ou);
+                                    if ((0 < by) * (q_t < ((ay + (by - 1)) + 1))) {
+                                        double ol = Ey[(((((5 * ((ay * (ay + 1)) / 2)) + (ay * 10)) + ((by - 1) * (ay + 1))) + (((by - 1) * ((by - 1) - 1)) / 2)) + q_t)];
+                                        o = (o - (by * ol));
+                                    }
+                                    FB[(6 + q_t)] = o;
+                                }
+                                for (int32_t q_t = 0; q_t < ((az + bz) + 2); q_t += 1) {
+                                    double ou = Ez[(((((5 * ((az * (az + 1)) / 2)) + (az * 10)) + ((bz + 1) * (az + 1))) + (((bz + 1) * ((bz + 1) - 1)) / 2)) + q_t)];
+                                    double o = (eb2 * ou);
+                                    if ((0 < bz) * (q_t < ((az + (bz - 1)) + 1))) {
+                                        double ol = Ez[(((((5 * ((az * (az + 1)) / 2)) + (az * 10)) + ((bz - 1) * (az + 1))) + (((bz - 1) * ((bz - 1) - 1)) / 2)) + q_t)];
+                                        o = (o - (bz * ol));
+                                    }
+                                    FB[(12 + q_t)] = o;
+                                }
+                                for (int32_t q_t = 0; q_t < ((ax + bx) + 3); q_t += 1) {
+                                    double ouu = Ex[(((((5 * ((((ax + 1) + 1) * (((ax + 1) + 1) + 1)) / 2)) + (((ax + 1) + 1) * 10)) + (bx * (((ax + 1) + 1) + 1))) + ((bx * (bx - 1)) / 2)) + q_t)];
+                                    double ou = (ea2 * ouu);
+                                    if ((0 < (ax + 1)) * (q_t < ((((ax + 1) - 1) + bx) + 1))) {
+                                        double oul = Ex[(((((5 * ((((ax + 1) - 1) * (((ax + 1) - 1) + 1)) / 2)) + (((ax + 1) - 1) * 10)) + (bx * (((ax + 1) - 1) + 1))) + ((bx * (bx - 1)) / 2)) + q_t)];
+                                        ou = (ou - ((ax + 1) * oul));
+                                    }
+                                    double o = (ea2 * ou);
+                                    if ((0 < ax) * (q_t < (((ax - 1) + bx) + 2))) {
+                                        double olu = Ex[(((((5 * ((((ax - 1) + 1) * (((ax - 1) + 1) + 1)) / 2)) + (((ax - 1) + 1) * 10)) + (bx * (((ax - 1) + 1) + 1))) + ((bx * (bx - 1)) / 2)) + q_t)];
+                                        double ol = (ea2 * olu);
+                                        if ((0 < (ax - 1)) * (q_t < ((((ax - 1) - 1) + bx) + 1))) {
+                                            double oll = Ex[(((((5 * ((((ax - 1) - 1) * (((ax - 1) - 1) + 1)) / 2)) + (((ax - 1) - 1) * 10)) + (bx * (((ax - 1) - 1) + 1))) + ((bx * (bx - 1)) / 2)) + q_t)];
+                                            ol = (ol - ((ax - 1) * oll));
+                                        }
+                                        o = (o - (ax * ol));
+                                    }
+                                    FAA[(0 + q_t)] = o;
+                                }
+                                for (int32_t q_t = 0; q_t < ((ay + by) + 3); q_t += 1) {
+                                    double ouu = Ey[(((((5 * ((((ay + 1) + 1) * (((ay + 1) + 1) + 1)) / 2)) + (((ay + 1) + 1) * 10)) + (by * (((ay + 1) + 1) + 1))) + ((by * (by - 1)) / 2)) + q_t)];
+                                    double ou = (ea2 * ouu);
+                                    if ((0 < (ay + 1)) * (q_t < ((((ay + 1) - 1) + by) + 1))) {
+                                        double oul = Ey[(((((5 * ((((ay + 1) - 1) * (((ay + 1) - 1) + 1)) / 2)) + (((ay + 1) - 1) * 10)) + (by * (((ay + 1) - 1) + 1))) + ((by * (by - 1)) / 2)) + q_t)];
+                                        ou = (ou - ((ay + 1) * oul));
+                                    }
+                                    double o = (ea2 * ou);
+                                    if ((0 < ay) * (q_t < (((ay - 1) + by) + 2))) {
+                                        double olu = Ey[(((((5 * ((((ay - 1) + 1) * (((ay - 1) + 1) + 1)) / 2)) + (((ay - 1) + 1) * 10)) + (by * (((ay - 1) + 1) + 1))) + ((by * (by - 1)) / 2)) + q_t)];
+                                        double ol = (ea2 * olu);
+                                        if ((0 < (ay - 1)) * (q_t < ((((ay - 1) - 1) + by) + 1))) {
+                                            double oll = Ey[(((((5 * ((((ay - 1) - 1) * (((ay - 1) - 1) + 1)) / 2)) + (((ay - 1) - 1) * 10)) + (by * (((ay - 1) - 1) + 1))) + ((by * (by - 1)) / 2)) + q_t)];
+                                            ol = (ol - ((ay - 1) * oll));
+                                        }
+                                        o = (o - (ay * ol));
+                                    }
+                                    FAA[(6 + q_t)] = o;
+                                }
+                                for (int32_t q_t = 0; q_t < ((az + bz) + 3); q_t += 1) {
+                                    double ouu = Ez[(((((5 * ((((az + 1) + 1) * (((az + 1) + 1) + 1)) / 2)) + (((az + 1) + 1) * 10)) + (bz * (((az + 1) + 1) + 1))) + ((bz * (bz - 1)) / 2)) + q_t)];
+                                    double ou = (ea2 * ouu);
+                                    if ((0 < (az + 1)) * (q_t < ((((az + 1) - 1) + bz) + 1))) {
+                                        double oul = Ez[(((((5 * ((((az + 1) - 1) * (((az + 1) - 1) + 1)) / 2)) + (((az + 1) - 1) * 10)) + (bz * (((az + 1) - 1) + 1))) + ((bz * (bz - 1)) / 2)) + q_t)];
+                                        ou = (ou - ((az + 1) * oul));
+                                    }
+                                    double o = (ea2 * ou);
+                                    if ((0 < az) * (q_t < (((az - 1) + bz) + 2))) {
+                                        double olu = Ez[(((((5 * ((((az - 1) + 1) * (((az - 1) + 1) + 1)) / 2)) + (((az - 1) + 1) * 10)) + (bz * (((az - 1) + 1) + 1))) + ((bz * (bz - 1)) / 2)) + q_t)];
+                                        double ol = (ea2 * olu);
+                                        if ((0 < (az - 1)) * (q_t < ((((az - 1) - 1) + bz) + 1))) {
+                                            double oll = Ez[(((((5 * ((((az - 1) - 1) * (((az - 1) - 1) + 1)) / 2)) + (((az - 1) - 1) * 10)) + (bz * (((az - 1) - 1) + 1))) + ((bz * (bz - 1)) / 2)) + q_t)];
+                                            ol = (ol - ((az - 1) * oll));
+                                        }
+                                        o = (o - (az * ol));
+                                    }
+                                    FAA[(12 + q_t)] = o;
+                                }
+                                for (int32_t q_t = 0; q_t < ((ax + bx) + 3); q_t += 1) {
+                                    double ouu = Ex[(((((5 * (((ax + 1) * ((ax + 1) + 1)) / 2)) + ((ax + 1) * 10)) + ((bx + 1) * ((ax + 1) + 1))) + (((bx + 1) * ((bx + 1) - 1)) / 2)) + q_t)];
+                                    double ou = (ea2 * ouu);
+                                    if ((0 < ax) * (q_t < (((ax - 1) + (bx + 1)) + 1))) {
+                                        double oul = Ex[(((((5 * (((ax - 1) * ((ax - 1) + 1)) / 2)) + ((ax - 1) * 10)) + ((bx + 1) * ((ax - 1) + 1))) + (((bx + 1) * ((bx + 1) - 1)) / 2)) + q_t)];
+                                        ou = (ou - (ax * oul));
+                                    }
+                                    double o = (eb2 * ou);
+                                    if ((0 < bx) * (q_t < ((ax + (bx - 1)) + 2))) {
+                                        double olu = Ex[(((((5 * (((ax + 1) * ((ax + 1) + 1)) / 2)) + ((ax + 1) * 10)) + ((bx - 1) * ((ax + 1) + 1))) + (((bx - 1) * ((bx - 1) - 1)) / 2)) + q_t)];
+                                        double ol = (ea2 * olu);
+                                        if ((0 < ax) * (q_t < (((ax - 1) + (bx - 1)) + 1))) {
+                                            double oll = Ex[(((((5 * (((ax - 1) * ((ax - 1) + 1)) / 2)) + ((ax - 1) * 10)) + ((bx - 1) * ((ax - 1) + 1))) + (((bx - 1) * ((bx - 1) - 1)) / 2)) + q_t)];
+                                            ol = (ol - (ax * oll));
+                                        }
+                                        o = (o - (bx * ol));
+                                    }
+                                    FAB[(0 + q_t)] = o;
+                                }
+                                for (int32_t q_t = 0; q_t < ((ay + by) + 3); q_t += 1) {
+                                    double ouu = Ey[(((((5 * (((ay + 1) * ((ay + 1) + 1)) / 2)) + ((ay + 1) * 10)) + ((by + 1) * ((ay + 1) + 1))) + (((by + 1) * ((by + 1) - 1)) / 2)) + q_t)];
+                                    double ou = (ea2 * ouu);
+                                    if ((0 < ay) * (q_t < (((ay - 1) + (by + 1)) + 1))) {
+                                        double oul = Ey[(((((5 * (((ay - 1) * ((ay - 1) + 1)) / 2)) + ((ay - 1) * 10)) + ((by + 1) * ((ay - 1) + 1))) + (((by + 1) * ((by + 1) - 1)) / 2)) + q_t)];
+                                        ou = (ou - (ay * oul));
+                                    }
+                                    double o = (eb2 * ou);
+                                    if ((0 < by) * (q_t < ((ay + (by - 1)) + 2))) {
+                                        double olu = Ey[(((((5 * (((ay + 1) * ((ay + 1) + 1)) / 2)) + ((ay + 1) * 10)) + ((by - 1) * ((ay + 1) + 1))) + (((by - 1) * ((by - 1) - 1)) / 2)) + q_t)];
+                                        double ol = (ea2 * olu);
+                                        if ((0 < ay) * (q_t < (((ay - 1) + (by - 1)) + 1))) {
+                                            double oll = Ey[(((((5 * (((ay - 1) * ((ay - 1) + 1)) / 2)) + ((ay - 1) * 10)) + ((by - 1) * ((ay - 1) + 1))) + (((by - 1) * ((by - 1) - 1)) / 2)) + q_t)];
+                                            ol = (ol - (ay * oll));
+                                        }
+                                        o = (o - (by * ol));
+                                    }
+                                    FAB[(6 + q_t)] = o;
+                                }
+                                for (int32_t q_t = 0; q_t < ((az + bz) + 3); q_t += 1) {
+                                    double ouu = Ez[(((((5 * (((az + 1) * ((az + 1) + 1)) / 2)) + ((az + 1) * 10)) + ((bz + 1) * ((az + 1) + 1))) + (((bz + 1) * ((bz + 1) - 1)) / 2)) + q_t)];
+                                    double ou = (ea2 * ouu);
+                                    if ((0 < az) * (q_t < (((az - 1) + (bz + 1)) + 1))) {
+                                        double oul = Ez[(((((5 * (((az - 1) * ((az - 1) + 1)) / 2)) + ((az - 1) * 10)) + ((bz + 1) * ((az - 1) + 1))) + (((bz + 1) * ((bz + 1) - 1)) / 2)) + q_t)];
+                                        ou = (ou - (az * oul));
+                                    }
+                                    double o = (eb2 * ou);
+                                    if ((0 < bz) * (q_t < ((az + (bz - 1)) + 2))) {
+                                        double olu = Ez[(((((5 * (((az + 1) * ((az + 1) + 1)) / 2)) + ((az + 1) * 10)) + ((bz - 1) * ((az + 1) + 1))) + (((bz - 1) * ((bz - 1) - 1)) / 2)) + q_t)];
+                                        double ol = (ea2 * olu);
+                                        if ((0 < az) * (q_t < (((az - 1) + (bz - 1)) + 1))) {
+                                            double oll = Ez[(((((5 * (((az - 1) * ((az - 1) + 1)) / 2)) + ((az - 1) * 10)) + ((bz - 1) * ((az - 1) + 1))) + (((bz - 1) * ((bz - 1) - 1)) / 2)) + q_t)];
+                                            ol = (ol - (az * oll));
+                                        }
+                                        o = (o - (bz * ol));
+                                    }
+                                    FAB[(12 + q_t)] = o;
+                                }
+                                for (int32_t q_t = 0; q_t < ((ax + bx) + 3); q_t += 1) {
+                                    double ouu = Ex[(((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + (((bx + 1) + 1) * (ax + 1))) + ((((bx + 1) + 1) * (((bx + 1) + 1) - 1)) / 2)) + q_t)];
+                                    double ou = (eb2 * ouu);
+                                    if ((0 < (bx + 1)) * (q_t < ((ax + ((bx + 1) - 1)) + 1))) {
+                                        double oul = Ex[(((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + (((bx + 1) - 1) * (ax + 1))) + ((((bx + 1) - 1) * (((bx + 1) - 1) - 1)) / 2)) + q_t)];
+                                        ou = (ou - ((bx + 1) * oul));
+                                    }
+                                    double o = (eb2 * ou);
+                                    if ((0 < bx) * (q_t < ((ax + (bx - 1)) + 2))) {
+                                        double olu = Ex[(((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + (((bx - 1) + 1) * (ax + 1))) + ((((bx - 1) + 1) * (((bx - 1) + 1) - 1)) / 2)) + q_t)];
+                                        double ol = (eb2 * olu);
+                                        if ((0 < (bx - 1)) * (q_t < ((ax + ((bx - 1) - 1)) + 1))) {
+                                            double oll = Ex[(((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + (((bx - 1) - 1) * (ax + 1))) + ((((bx - 1) - 1) * (((bx - 1) - 1) - 1)) / 2)) + q_t)];
+                                            ol = (ol - ((bx - 1) * oll));
+                                        }
+                                        o = (o - (bx * ol));
+                                    }
+                                    FBB[(0 + q_t)] = o;
+                                }
+                                for (int32_t q_t = 0; q_t < ((ay + by) + 3); q_t += 1) {
+                                    double ouu = Ey[(((((5 * ((ay * (ay + 1)) / 2)) + (ay * 10)) + (((by + 1) + 1) * (ay + 1))) + ((((by + 1) + 1) * (((by + 1) + 1) - 1)) / 2)) + q_t)];
+                                    double ou = (eb2 * ouu);
+                                    if ((0 < (by + 1)) * (q_t < ((ay + ((by + 1) - 1)) + 1))) {
+                                        double oul = Ey[(((((5 * ((ay * (ay + 1)) / 2)) + (ay * 10)) + (((by + 1) - 1) * (ay + 1))) + ((((by + 1) - 1) * (((by + 1) - 1) - 1)) / 2)) + q_t)];
+                                        ou = (ou - ((by + 1) * oul));
+                                    }
+                                    double o = (eb2 * ou);
+                                    if ((0 < by) * (q_t < ((ay + (by - 1)) + 2))) {
+                                        double olu = Ey[(((((5 * ((ay * (ay + 1)) / 2)) + (ay * 10)) + (((by - 1) + 1) * (ay + 1))) + ((((by - 1) + 1) * (((by - 1) + 1) - 1)) / 2)) + q_t)];
+                                        double ol = (eb2 * olu);
+                                        if ((0 < (by - 1)) * (q_t < ((ay + ((by - 1) - 1)) + 1))) {
+                                            double oll = Ey[(((((5 * ((ay * (ay + 1)) / 2)) + (ay * 10)) + (((by - 1) - 1) * (ay + 1))) + ((((by - 1) - 1) * (((by - 1) - 1) - 1)) / 2)) + q_t)];
+                                            ol = (ol - ((by - 1) * oll));
+                                        }
+                                        o = (o - (by * ol));
+                                    }
+                                    FBB[(6 + q_t)] = o;
+                                }
+                                for (int32_t q_t = 0; q_t < ((az + bz) + 3); q_t += 1) {
+                                    double ouu = Ez[(((((5 * ((az * (az + 1)) / 2)) + (az * 10)) + (((bz + 1) + 1) * (az + 1))) + ((((bz + 1) + 1) * (((bz + 1) + 1) - 1)) / 2)) + q_t)];
+                                    double ou = (eb2 * ouu);
+                                    if ((0 < (bz + 1)) * (q_t < ((az + ((bz + 1) - 1)) + 1))) {
+                                        double oul = Ez[(((((5 * ((az * (az + 1)) / 2)) + (az * 10)) + (((bz + 1) - 1) * (az + 1))) + ((((bz + 1) - 1) * (((bz + 1) - 1) - 1)) / 2)) + q_t)];
+                                        ou = (ou - ((bz + 1) * oul));
+                                    }
+                                    double o = (eb2 * ou);
+                                    if ((0 < bz) * (q_t < ((az + (bz - 1)) + 2))) {
+                                        double olu = Ez[(((((5 * ((az * (az + 1)) / 2)) + (az * 10)) + (((bz - 1) + 1) * (az + 1))) + ((((bz - 1) + 1) * (((bz - 1) + 1) - 1)) / 2)) + q_t)];
+                                        double ol = (eb2 * olu);
+                                        if ((0 < (bz - 1)) * (q_t < ((az + ((bz - 1) - 1)) + 1))) {
+                                            double oll = Ez[(((((5 * ((az * (az + 1)) / 2)) + (az * 10)) + (((bz - 1) - 1) * (az + 1))) + ((((bz - 1) - 1) * (((bz - 1) - 1) - 1)) / 2)) + q_t)];
+                                            ol = (ol - ((bz - 1) * oll));
+                                        }
+                                        o = (o - (bz * ol));
+                                    }
+                                    FBB[(12 + q_t)] = o;
+                                }
+                                // q += wr SUM_t PROD_d F{o_d}[d, t_d] U[t + up], rolled over t per axis
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 3); q_tx += 1) {
+                                    double q_ex = (wr * FAA[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                        double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                            double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                            qAA_00 = (qAA_00 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
+                                    double q_ex = (wr * FA[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
+                                        double q_exy = (q_ex * FA[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                            double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                            qAA_01 = (qAA_01 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
+                                    double q_ex = (wr * FA[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                        double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
+                                            double q_e = (q_exy * FA[(12 + q_tz)]);
+                                            qAA_02 = (qAA_02 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                                    double q_ex = (wr * Fn[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 3); q_ty += 1) {
+                                        double q_exy = (q_ex * FAA[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                            double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                            qAA_11 = (qAA_11 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                                    double q_ex = (wr * Fn[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
+                                        double q_exy = (q_ex * FA[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
+                                            double q_e = (q_exy * FA[(12 + q_tz)]);
+                                            qAA_12 = (qAA_12 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                                    double q_ex = (wr * Fn[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                        double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 3); q_tz += 1) {
+                                            double q_e = (q_exy * FAA[(12 + q_tz)]);
+                                            qAA_22 = (qAA_22 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 3); q_tx += 1) {
+                                    double q_ex = (wr * FBB[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                        double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                            double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                            qBB_00 = (qBB_00 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
+                                    double q_ex = (wr * FB[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
+                                        double q_exy = (q_ex * FB[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                            double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                            qBB_01 = (qBB_01 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
+                                    double q_ex = (wr * FB[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                        double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
+                                            double q_e = (q_exy * FB[(12 + q_tz)]);
+                                            qBB_02 = (qBB_02 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                                    double q_ex = (wr * Fn[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 3); q_ty += 1) {
+                                        double q_exy = (q_ex * FBB[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                            double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                            qBB_11 = (qBB_11 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                                    double q_ex = (wr * Fn[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
+                                        double q_exy = (q_ex * FB[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
+                                            double q_e = (q_exy * FB[(12 + q_tz)]);
+                                            qBB_12 = (qBB_12 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                                    double q_ex = (wr * Fn[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                        double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 3); q_tz += 1) {
+                                            double q_e = (q_exy * FBB[(12 + q_tz)]);
+                                            qBB_22 = (qBB_22 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 3); q_tx += 1) {
+                                    double q_ex = (wr * FAB[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                        double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                            double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                            qAB_00 = (qAB_00 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
+                                    double q_ex = (wr * FA[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
+                                        double q_exy = (q_ex * FB[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                            double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                            qAB_01 = (qAB_01 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
+                                    double q_ex = (wr * FA[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                        double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
+                                            double q_e = (q_exy * FB[(12 + q_tz)]);
+                                            qAB_02 = (qAB_02 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
+                                    double q_ex = (wr * FB[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
+                                        double q_exy = (q_ex * FA[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                            double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                            qAB_10 = (qAB_10 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                                    double q_ex = (wr * Fn[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 3); q_ty += 1) {
+                                        double q_exy = (q_ex * FAB[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                            double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                            qAB_11 = (qAB_11 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                                    double q_ex = (wr * Fn[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
+                                        double q_exy = (q_ex * FA[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
+                                            double q_e = (q_exy * FB[(12 + q_tz)]);
+                                            qAB_12 = (qAB_12 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
+                                    double q_ex = (wr * FB[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                        double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
+                                            double q_e = (q_exy * FA[(12 + q_tz)]);
+                                            qAB_20 = (qAB_20 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                                    double q_ex = (wr * Fn[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
+                                        double q_exy = (q_ex * FB[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
+                                            double q_e = (q_exy * FA[(12 + q_tz)]);
+                                            qAB_21 = (qAB_21 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                                    double q_ex = (wr * Fn[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                        double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 3); q_tz += 1) {
+                                            double q_e = (q_exy * FAB[(12 + q_tz)]);
+                                            qAB_22 = (qAB_22 + (q_e * U[((((((q_tx + (q_ty + q_tz)) * ((q_tx + (q_ty + q_tz)) + 1)) * ((q_tx + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
+                                    double q_ex = (wr * FA[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                        double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                            double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                            qA_00 = (qA_00 + (q_e * U[(((((((q_tx + 1) + (q_ty + q_tz)) * (((q_tx + 1) + (q_ty + q_tz)) + 1)) * (((q_tx + 1) + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                            qA_01 = (qA_01 + (q_e * U[((((((q_tx + ((q_ty + 1) + q_tz)) * ((q_tx + ((q_ty + 1) + q_tz)) + 1)) * ((q_tx + ((q_ty + 1) + q_tz)) + 2)) / 6) + ((((q_ty + 1) + q_tz) * (((q_ty + 1) + q_tz) + 1)) / 2)) + q_tz)]));
+                                            qA_02 = (qA_02 + (q_e * U[((((((q_tx + (q_ty + (q_tz + 1))) * ((q_tx + (q_ty + (q_tz + 1))) + 1)) * ((q_tx + (q_ty + (q_tz + 1))) + 2)) / 6) + (((q_ty + (q_tz + 1)) * ((q_ty + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                                    double q_ex = (wr * Fn[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
+                                        double q_exy = (q_ex * FA[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                            double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                            qA_10 = (qA_10 + (q_e * U[(((((((q_tx + 1) + (q_ty + q_tz)) * (((q_tx + 1) + (q_ty + q_tz)) + 1)) * (((q_tx + 1) + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                            qA_11 = (qA_11 + (q_e * U[((((((q_tx + ((q_ty + 1) + q_tz)) * ((q_tx + ((q_ty + 1) + q_tz)) + 1)) * ((q_tx + ((q_ty + 1) + q_tz)) + 2)) / 6) + ((((q_ty + 1) + q_tz) * (((q_ty + 1) + q_tz) + 1)) / 2)) + q_tz)]));
+                                            qA_12 = (qA_12 + (q_e * U[((((((q_tx + (q_ty + (q_tz + 1))) * ((q_tx + (q_ty + (q_tz + 1))) + 1)) * ((q_tx + (q_ty + (q_tz + 1))) + 2)) / 6) + (((q_ty + (q_tz + 1)) * ((q_ty + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                                    double q_ex = (wr * Fn[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                        double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
+                                            double q_e = (q_exy * FA[(12 + q_tz)]);
+                                            qA_20 = (qA_20 + (q_e * U[(((((((q_tx + 1) + (q_ty + q_tz)) * (((q_tx + 1) + (q_ty + q_tz)) + 1)) * (((q_tx + 1) + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                            qA_21 = (qA_21 + (q_e * U[((((((q_tx + ((q_ty + 1) + q_tz)) * ((q_tx + ((q_ty + 1) + q_tz)) + 1)) * ((q_tx + ((q_ty + 1) + q_tz)) + 2)) / 6) + ((((q_ty + 1) + q_tz) * (((q_ty + 1) + q_tz) + 1)) / 2)) + q_tz)]));
+                                            qA_22 = (qA_22 + (q_e * U[((((((q_tx + (q_ty + (q_tz + 1))) * ((q_tx + (q_ty + (q_tz + 1))) + 1)) * ((q_tx + (q_ty + (q_tz + 1))) + 2)) / 6) + (((q_ty + (q_tz + 1)) * ((q_ty + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 2); q_tx += 1) {
+                                    double q_ex = (wr * FB[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                        double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                            double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                            qB_00 = (qB_00 + (q_e * U[(((((((q_tx + 1) + (q_ty + q_tz)) * (((q_tx + 1) + (q_ty + q_tz)) + 1)) * (((q_tx + 1) + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                            qB_01 = (qB_01 + (q_e * U[((((((q_tx + ((q_ty + 1) + q_tz)) * ((q_tx + ((q_ty + 1) + q_tz)) + 1)) * ((q_tx + ((q_ty + 1) + q_tz)) + 2)) / 6) + ((((q_ty + 1) + q_tz) * (((q_ty + 1) + q_tz) + 1)) / 2)) + q_tz)]));
+                                            qB_02 = (qB_02 + (q_e * U[((((((q_tx + (q_ty + (q_tz + 1))) * ((q_tx + (q_ty + (q_tz + 1))) + 1)) * ((q_tx + (q_ty + (q_tz + 1))) + 2)) / 6) + (((q_ty + (q_tz + 1)) * ((q_ty + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                                    double q_ex = (wr * Fn[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 2); q_ty += 1) {
+                                        double q_exy = (q_ex * FB[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                            double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                            qB_10 = (qB_10 + (q_e * U[(((((((q_tx + 1) + (q_ty + q_tz)) * (((q_tx + 1) + (q_ty + q_tz)) + 1)) * (((q_tx + 1) + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                            qB_11 = (qB_11 + (q_e * U[((((((q_tx + ((q_ty + 1) + q_tz)) * ((q_tx + ((q_ty + 1) + q_tz)) + 1)) * ((q_tx + ((q_ty + 1) + q_tz)) + 2)) / 6) + ((((q_ty + 1) + q_tz) * (((q_ty + 1) + q_tz) + 1)) / 2)) + q_tz)]));
+                                            qB_12 = (qB_12 + (q_e * U[((((((q_tx + (q_ty + (q_tz + 1))) * ((q_tx + (q_ty + (q_tz + 1))) + 1)) * ((q_tx + (q_ty + (q_tz + 1))) + 2)) / 6) + (((q_ty + (q_tz + 1)) * ((q_ty + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                                    double q_ex = (wr * Fn[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                        double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 2); q_tz += 1) {
+                                            double q_e = (q_exy * FB[(12 + q_tz)]);
+                                            qB_20 = (qB_20 + (q_e * U[(((((((q_tx + 1) + (q_ty + q_tz)) * (((q_tx + 1) + (q_ty + q_tz)) + 1)) * (((q_tx + 1) + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                            qB_21 = (qB_21 + (q_e * U[((((((q_tx + ((q_ty + 1) + q_tz)) * ((q_tx + ((q_ty + 1) + q_tz)) + 1)) * ((q_tx + ((q_ty + 1) + q_tz)) + 2)) / 6) + ((((q_ty + 1) + q_tz) * (((q_ty + 1) + q_tz) + 1)) / 2)) + q_tz)]));
+                                            qB_22 = (qB_22 + (q_e * U[((((((q_tx + (q_ty + (q_tz + 1))) * ((q_tx + (q_ty + (q_tz + 1))) + 1)) * ((q_tx + (q_ty + (q_tz + 1))) + 2)) / 6) + (((q_ty + (q_tz + 1)) * ((q_ty + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
+                                        }
+                                    }
+                                }
+                                for (int32_t q_tx = 0; q_tx < ((ax + bx) + 1); q_tx += 1) {
+                                    double q_ex = (wr * Fn[(0 + q_tx)]);
+                                    for (int32_t q_ty = 0; q_ty < ((ay + by) + 1); q_ty += 1) {
+                                        double q_exy = (q_ex * Fn[(6 + q_ty)]);
+                                        for (int32_t q_tz = 0; q_tz < ((az + bz) + 1); q_tz += 1) {
+                                            double q_e = (q_exy * Fn[(12 + q_tz)]);
+                                            qC_00 = (qC_00 + (q_e * U[(((((((q_tx + 2) + (q_ty + q_tz)) * (((q_tx + 2) + (q_ty + q_tz)) + 1)) * (((q_tx + 2) + (q_ty + q_tz)) + 2)) / 6) + (((q_ty + q_tz) * ((q_ty + q_tz) + 1)) / 2)) + q_tz)]));
+                                            qC_01 = (qC_01 + (q_e * U[(((((((q_tx + 1) + ((q_ty + 1) + q_tz)) * (((q_tx + 1) + ((q_ty + 1) + q_tz)) + 1)) * (((q_tx + 1) + ((q_ty + 1) + q_tz)) + 2)) / 6) + ((((q_ty + 1) + q_tz) * (((q_ty + 1) + q_tz) + 1)) / 2)) + q_tz)]));
+                                            qC_02 = (qC_02 + (q_e * U[(((((((q_tx + 1) + (q_ty + (q_tz + 1))) * (((q_tx + 1) + (q_ty + (q_tz + 1))) + 1)) * (((q_tx + 1) + (q_ty + (q_tz + 1))) + 2)) / 6) + (((q_ty + (q_tz + 1)) * ((q_ty + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
+                                            qC_11 = (qC_11 + (q_e * U[((((((q_tx + ((q_ty + 2) + q_tz)) * ((q_tx + ((q_ty + 2) + q_tz)) + 1)) * ((q_tx + ((q_ty + 2) + q_tz)) + 2)) / 6) + ((((q_ty + 2) + q_tz) * (((q_ty + 2) + q_tz) + 1)) / 2)) + q_tz)]));
+                                            qC_12 = (qC_12 + (q_e * U[((((((q_tx + ((q_ty + 1) + (q_tz + 1))) * ((q_tx + ((q_ty + 1) + (q_tz + 1))) + 1)) * ((q_tx + ((q_ty + 1) + (q_tz + 1))) + 2)) / 6) + ((((q_ty + 1) + (q_tz + 1)) * (((q_ty + 1) + (q_tz + 1)) + 1)) / 2)) + (q_tz + 1))]));
+                                            qC_22 = (qC_22 + (q_e * U[((((((q_tx + (q_ty + (q_tz + 2))) * ((q_tx + (q_ty + (q_tz + 2))) + 1)) * ((q_tx + (q_ty + (q_tz + 2))) + 2)) / 6) + (((q_ty + (q_tz + 2)) * ((q_ty + (q_tz + 2)) + 1)) / 2)) + (q_tz + 2))]));
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
