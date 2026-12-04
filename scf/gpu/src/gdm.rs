@@ -71,8 +71,8 @@ pub enum Algorithm {
     #[serde(rename = "gdm")]
     Gdm,
     /// `"diis+gdm"`: DIIS until the residual is under `[scf]
-    /// switch_below` or for `[scf] max_diis_iterations` turns, then GDM,
-    /// never back. RHF only.
+    /// switch_below`, for `[scf] max_diis_iterations` turns or until it
+    /// stalls (the crate doc's), then GDM, never back. RHF only.
     #[serde(rename = "diis+gdm")]
     DiisGdm,
     /// `"trah"`: one Roothaan step on the guess's Fock matrix, then the
@@ -80,9 +80,9 @@ pub enum Algorithm {
     /// only.
     #[serde(rename = "trah")]
     Trah,
-    /// `"diis+trah"`: DIIS until `[scf] switch_below` or `[scf]
-    /// max_diis_iterations`, as `"diis+gdm"`, then TRAH, never back. RHF
-    /// only.
+    /// `"diis+trah"`: DIIS until `[scf] switch_below`, `[scf]
+    /// max_diis_iterations` or a stall, as `"diis+gdm"`, then TRAH, never
+    /// back. RHF only.
     #[serde(rename = "diis+trah")]
     DiisTrah,
 }

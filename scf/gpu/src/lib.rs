@@ -153,10 +153,15 @@
 
 //! **`[scf] algorithm`: GDM, from the guess or after DIIS.** Off by
 //! default (`"diis"`, the loop above, unchanged). `"diis+gdm"` runs the
-//! DIIS turns until the residual `‖e‖` is under `[scf] switch_below` or
-//! for `[scf] max_diis_iterations` turns, whichever comes first, and then
-//! geometric direct minimisation (the module `gdm`) to convergence, never
-//! back; `"gdm"` switches after the first turn, the guess's Roothaan step.
+//! DIIS turns until the residual `‖e‖` is under `[scf] switch_below`, for
+//! `[scf] max_diis_iterations` turns, or until it stalls, whichever comes
+//! first, and then geometric direct minimisation (the module `gdm`) to
+//! convergence, never back. A stall is three DIIS turns in a row, after
+//! the guess's, none of whose `‖e‖` is under 0.9 of the least before it
+//! (constants, not keys, read off the hard cases' traces: no healthy DIIS
+//! run goes two turns without such a cut, and ethylene at #865's MECI
+//! geometry sits on the plateau a soft mode makes from its turn 12).
+//! `"gdm"` switches after the first turn, the guess's Roothaan step.
 //! A GDM turn rotates the reference orbitals, `C = C_ref exp(K)` in the
 //! occupied-virtual rotation κ, and runs one J/K pass at C: F, its energy
 //! and residual as a DIIS turn's, then F's occupied and virtual blocks
@@ -323,11 +328,11 @@ pub struct Options {
     pub fp32: bool,
     /// `[scf] algorithm`: DIIS, GDM, or DIIS then GDM.
     pub algorithm: Algorithm,
-    /// `[scf] switch_below`: under `"diis+gdm"`, the residual under which
-    /// the DIIS phase ends.
+    /// `[scf] switch_below`: under `"diis+gdm"` and `"diis+trah"`, the
+    /// residual under which the DIIS phase ends, if no stall ends it first.
     pub switch_below: f64,
-    /// `[scf] max_diis_iterations`: under `"diis+gdm"`, the most DIIS
-    /// turns.
+    /// `[scf] max_diis_iterations`: under `"diis+gdm"` and `"diis+trah"`,
+    /// the most DIIS turns.
     pub max_diis_iterations: usize,
     /// `[scf] follow_instability`: with it, the follow's Davidson.
     pub follow: Option<Follow>,

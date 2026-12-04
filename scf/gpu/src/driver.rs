@@ -12,7 +12,7 @@ use fb_core_gpu::flow::Held;
 use fb_diis::{Diis, DiisRing, EnergyRing};
 use fb_integrals::df_eri::{Density, JkSum, PassTimes};
 
-use crate::diis::drop_the_guess;
+use crate::diis::{Stall, drop_the_guess};
 use crate::follow::{FollowSpans, MAX_FOLLOWS};
 use crate::gdm::{
     Decision, GdmHost, GdmTenants, MAX_BACKTRACKS, MAX_ROTATION, Minimiser, rise_bar, shortened,
@@ -308,6 +308,9 @@ impl<'a> Loop<'a> {
         let mut fp32 = options.fp32;
         out.fp32_iterations = 0;
         let mut diis = Diis::new(cap);
+        // The DIIS residual's stall, which also hands `"diis+gdm"` and
+        // `"diis+trah"` over.
+        let mut stall = Stall::new();
         let mut last_energy = 0.0;
         let mut iteration = 0;
         let (start, (syncs, blocked)) = (Instant::now(), sync_meter());
@@ -409,8 +412,11 @@ impl<'a> Loop<'a> {
                         if iteration >= options.max_iterations {
                             return Err(not_converged(&options, iteration, change, norm));
                         }
+                        // The residual's stall, from the turn after the
+                        // guess's: the guess's `‖e‖` is SAD's, not DIIS's.
+                        let stalled = iteration > since + 1 && stall.stalled(norm);
                         // GDM's hand-off: after the guess's Roothaan step, or
-                        // at the bar or the cap; never back.
+                        // at the bar, the cap or a stall; never back.
                         let switch = match options.algorithm {
                             Algorithm::Diis => None,
                             Algorithm::Gdm => Some("[scf] algorithm = \"gdm\""),
@@ -424,6 +430,9 @@ impl<'a> Loop<'a> {
                                 if iteration - since >= options.max_diis_iterations =>
                             {
                                 Some("the cap, [scf] max_diis_iterations")
+                            }
+                            Algorithm::DiisGdm | Algorithm::DiisTrah if stalled => {
+                                Some("a stall of the DIIS residual")
                             }
                             Algorithm::DiisGdm | Algorithm::DiisTrah => None,
                         };
@@ -465,6 +474,7 @@ impl<'a> Loop<'a> {
                             );
                             fp32 = false;
                             diis.reset(1.0 / norm);
+                            stall = Stall::new();
                         } else if h_singular[0] != 0 {
                             // The solve's pivot test is absolute and the Gram is
                             // squares of the residuals: restart at the

@@ -725,6 +725,40 @@ fn diis_then_gdm_converges_at_meci_ethylene_and_stretched_f2() {
     }
 }
 
+/// The stall's hand-over under `"diis+gdm"` from SAD, with `switch_below`
+/// at 1e-12 so neither the bar nor the cap (50) can fire first: water and
+/// benzene make no stall and run DIIS to convergence, in the default
+/// loop's turns and to its energy within `energy_tolerance`; ethylene at
+/// #865's MECI geometry stalls on its plateau and GDM converges it, in
+/// fewer turns than the default loop's 52 and to its energy within the
+/// same. The turns are printed beside the default's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_stall_hands_diis_over_at_meci_ethylene_alone() {
+    for xyz in [WATER.0, BENZENE.0, ETHYLENE.0] {
+        let plain = converged(common::chain(xyz));
+        let (e0, n0) = energy(&plain);
+        drop(plain);
+        let mut config = common::chain(xyz);
+        let table = config.scf.as_mut().unwrap();
+        (table.algorithm, table.switch_below) = (Algorithm::DiisGdm, 1e-12);
+        let (tolerance, cap) = (table.energy_tolerance, table.max_diis_iterations);
+        let run = converged(config);
+        let (e, n) = energy(&run);
+        let gdm = run.plan.output(ScfStep).gdm_iterations();
+        println!(
+            "{xyz}, diis+gdm below 1e-12: {n} iterations ({gdm} GDM) against the default's {n0}"
+        );
+        assert!((e - e0).abs() < tolerance, "{xyz}: {e} against {e0}");
+        if xyz == ETHYLENE.0 {
+            assert!(gdm > 0 && n - gdm < cap, "{xyz}: the stall hands over");
+            assert!(n < n0, "{xyz}: {n} iterations against {n0}");
+        } else {
+            assert_eq!((gdm, n), (0, n0), "{xyz}: no stall");
+        }
+    }
+}
+
 /// `"trah"` and `"diis+trah"` from SAD: water and benzene converge to the
 /// default loop's energy within `energy_tolerance` (one stationary point,
 /// each loop converged to it), every accepted TRAH step's energy, and the

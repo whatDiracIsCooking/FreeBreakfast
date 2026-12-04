@@ -1026,8 +1026,10 @@ pub struct ScfTable {
     /// What moves the orbitals between Fock builds ([`Algorithm`]):
     /// `"diis"`, the Roothaan step on the DIIS extrapolation, the default;
     /// `"gdm"`, geometric direct minimisation after the guess's Roothaan
-    /// step; or `"diis+gdm"`, DIIS until `switch_below` or
-    /// `max_diis_iterations`, then GDM, never back; `"trah"` and
+    /// step; or `"diis+gdm"`, DIIS until `switch_below`,
+    /// `max_diis_iterations` or a stall of the residual (three turns in a
+    /// row with no cut to 0.9 of its least; `fb_scf`'s crate doc), then
+    /// GDM, never back; `"trah"` and
     /// `"diis+trah"` likewise with the trust-region augmented Hessian
     /// (`fb_scf`'s crate doc, "`[scf] algorithm`") in GDM's place, which
     /// records its macro-iterations in `scf.json`. `accelerator` picks
@@ -1040,8 +1042,8 @@ pub struct ScfTable {
     pub algorithm: Algorithm,
     /// With `algorithm = "diis+gdm"` or `"diis+trah"`, the residual `‖e‖`
     /// (Frobenius, as `commutator_tolerance`) under which the DIIS phase
-    /// ends: the first
-    /// turn under it is the last DIIS turn. Positive. Default 1e-2.
+    /// ends, if a stall has not ended it: the first turn under it is the
+    /// last DIIS turn. Positive. Default 1e-2.
     pub switch_below: f64,
     /// With `algorithm = "diis+gdm"` or `"diis+trah"`, the most DIIS turns
     /// before GDM or TRAH, whatever the residual. At least 1. Default 50.
