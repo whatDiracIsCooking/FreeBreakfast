@@ -25,7 +25,7 @@ above O(N²) is never resident whole on a card
 |---|---|---|
 | What is stored | `G = A − ½ X` always, and `X` as well when the plan has an open shell; never `A`, J's tensor, on its own | A closed shell's Fock matrix needs `J − K/2` alone, which is one slab; an open shell's needs K of the spin density apart, which is `X`. J and K apart follow from the two ("What a plan holds") |
 | How a slab is stored | Its lower triangle, row pair at or after column pair, on the host heap in packed rows; a batch on a GPU as a rectangle | Each slab is symmetric, so the triangle is all of it; the packed rows are the basis's alone, so the slab, its file and the heap's budget do not move with the limit, and the rectangle is what BLAS reads |
-| How a slab is built | One FelizJueves class-kernel family (`eri/full_eri`) and a sequence of scatter passes over it per slab, each a pairing, a scale and a store or an add | Every target block has one owner in each pass, so a row batch is a set of tasks with no atomics, and no pass needs a tensor whole: the old mode's gather of `X` from a whole `A` is gone |
+| How a slab is built | One FelizJueves class-kernel family (`eri/full_eri`) and a sequence of scatter passes over it per slab, each a pairing and a scale added into the zeroed batch | Every target block has one owner in each pass, so a row batch is a set of tasks, and no pass needs a tensor whole: the old mode's gather of `X` from a whole `A` is gone |
 | How the GPUs split it | Rows: each GPU builds a contiguous run of rows, the runs cut by the triangle's area, and keeps resident only rows it built | A GPU's resident rows are whole from its own build, so there is no fill and no peer or host traffic beyond the rows that stream |
 | What a pass is | Plain BLAS over each row batch's rectangle: a gemv and its transpose for the part left of the batch's diagonal square, a symv for the square (gemm and symm for several vectors) | The pass is bandwidth-bound over `n_pp²/2` elements; nothing a kernel of the tree's own would do better, and no bitwise goal: tolerance bars |
 | Derivatives | Not built: the gradient and the Hessian refuse the mode | Their kernels are DF's; a conventional derivative is a family of its own, out of scope |
@@ -92,17 +92,19 @@ K, and the antisymmetric tensor it would need is out of scope.
 Each slab is built a row batch at a time by a sequence of scatter passes
 over the same class kernels, each pass a pairing (which two AO indices of
 the quartet form the row pair: `(mn)(ls)`, `(ml)(ns)` or `(ms)(nl)`), a
-scale, and a store or an add:
+and a scale, each added into a batch zeroed before the first:
 
 ```text
-G <- (mn|ls)        G += −¼ (ml|ns)        G += −¼ (ms|nl)
-X <- ½ (ml|ns)      X += ½ (ms|nl)
+G += (mn|ls)        G += −¼ (ml|ns)        G += −¼ (ms|nl)
+X += ½ (ml|ns)      X += ½ (ms|nl)
 ```
 
 - **Every target block has one owner in each pass.** The staging lists,
   for a row batch, the canonical shell quartets each pass needs, and each
-  block of the batch is written by one task of the pass, so there are no
-  atomics. A pass's diagonal cases (a shell pair with itself, a row block
+  block of the batch is written by one task of the pass. Its adds are
+  atomic all the same, so that a task whose pairs are deep contractions
+  is launched as sub-tasks over their records ([`gpu_layer.md`](gpu_layer.md),
+  "Deep contractions"). A pass's diagonal cases (a shell pair with itself, a row block
   equal to its column block, the two exchange terms coinciding) are the
   staging's skip rules, each with a test of its own in FelizJueves.
 - **No pass needs a tensor whole.** Every pass writes only the rows of
@@ -110,7 +112,7 @@ X <- ½ (ml|ns)      X += ½ (ms|nl)
   without `A` existing anywhere.
 - **Rows are cut between shells.** A row batch is the pairs `(m, n)`
   whose larger index `m` lies in a contiguous run of shells: every shell
-  pair's rows lie in one batch, so a task is never split, and the batch is
+  pair's rows lie in one batch, so a task never straddles two, and the batch is
   the contiguous rows `start..end` in `pidx` order.
 - **The screen.** `[eri] schwarz_threshold` drops a task of a pass whose
   pair bounds' product is under it, by that pass's own pairing:
@@ -324,7 +326,7 @@ whole slabs its "The conventional slabs' layout".
 | `EriManager`'s slab, staging, resident rows and reduce over a general row axis, a refactor that moves no number | #2319 |
 | Spherical output on four indices | FelizJueves, #2320 |
 | Classes through g, `ERI_L_MAX = 4` | FelizJueves, #2321 |
-| The scatter passes: pairing, scale, store or add | FelizJueves, #2322 |
+| The scatter passes: pairing, scale, an atomic add | FelizJueves, #2322, #2538 |
 | The kernels emitted through f and bound, the batch's `i32` checked in the binding | #2323 |
 | The scatter passes emitted and bound | #2324 |
 | The build of a slab by `G`'s first pass, rows by area, `mem_budget` | #2325 |

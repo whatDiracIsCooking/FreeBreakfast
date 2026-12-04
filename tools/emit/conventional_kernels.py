@@ -33,7 +33,8 @@ scatter pass (FelizJueves#772, `kernel_eri.build_scatter_kernel`): every
 element of each task's whole block placed by the task's roles
 (`task_role`, `[n_task, 5]`, task-major: the block positions of the
 target's m, n, l and s, and whether its row block is its column block),
-scaled by `scale` and stored or added (`add`), the passes of `G` and `X`
+scaled by `scale` and added atomically into a zeroed batch (`kernel_eri`,
+THE ACCUMULATION), the passes of `G` and `X`
 (docs/conventional_eri.md, "The build"); `sxeri.h` is its template and
 table, as `seri.h` is `seri`'s.
 

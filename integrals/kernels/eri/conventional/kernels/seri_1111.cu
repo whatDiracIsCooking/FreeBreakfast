@@ -591,693 +591,693 @@ __global__ void seri<1, 1, 1, 1>(
         // elements (pr, pc) and (pc, pr) are both the task's, one place, and the one
         // with pc <= pr stores it
         int32_t other = (((oa < oc) + (oc < oa)) + ((ob < od) + (od < ob)));
-        // scatter: one plain store per owned element at (max, min) of its pair
-        // indices, in the launch's row range, no mirror, no atomics -- each element
-        // belongs to one task
+        // scatter: one AtomicAdd per owned element at (max, min) of its pair indices,
+        // in the launch's row range, no mirror -- each element belongs to one task's
+        // pairs, whose sub-pairs add their shares into a zeroed eri
         if ((oa < ob) + (ob < oa)) {
             if ((oc < od) + (od < oc)) {
                 if (((row0 < ((pr0 + ((pr0 < pc0) * (pc0 - pr0))) + 1)) * ((pr0 + ((pr0 < pc0) * (pc0 - pr0))) < (row0 + n_row))) * (other + (pc0 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc0) * (pc0 - pr0))) - row0) * n_col + (pc0 - ((pr0 < pc0) * (pc0 - pr0))))] = acc0_0;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc0) * (pc0 - pr0))) - row0) * n_col + (pc0 - ((pr0 < pc0) * (pc0 - pr0))))], acc0_0);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc1) * (pc1 - pr0))) + 1)) * ((pr0 + ((pr0 < pc1) * (pc1 - pr0))) < (row0 + n_row))) * (other + (pc1 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc1) * (pc1 - pr0))) - row0) * n_col + (pc1 - ((pr0 < pc1) * (pc1 - pr0))))] = acc0_1;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc1) * (pc1 - pr0))) - row0) * n_col + (pc1 - ((pr0 < pc1) * (pc1 - pr0))))], acc0_1);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc2) * (pc2 - pr0))) + 1)) * ((pr0 + ((pr0 < pc2) * (pc2 - pr0))) < (row0 + n_row))) * (other + (pc2 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc2) * (pc2 - pr0))) - row0) * n_col + (pc2 - ((pr0 < pc2) * (pc2 - pr0))))] = acc0_2;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc2) * (pc2 - pr0))) - row0) * n_col + (pc2 - ((pr0 < pc2) * (pc2 - pr0))))], acc0_2);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc3) * (pc3 - pr0))) + 1)) * ((pr0 + ((pr0 < pc3) * (pc3 - pr0))) < (row0 + n_row))) * (other + (pc3 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc3) * (pc3 - pr0))) - row0) * n_col + (pc3 - ((pr0 < pc3) * (pc3 - pr0))))] = acc0_3;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc3) * (pc3 - pr0))) - row0) * n_col + (pc3 - ((pr0 < pc3) * (pc3 - pr0))))], acc0_3);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc4) * (pc4 - pr0))) + 1)) * ((pr0 + ((pr0 < pc4) * (pc4 - pr0))) < (row0 + n_row))) * (other + (pc4 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc4) * (pc4 - pr0))) - row0) * n_col + (pc4 - ((pr0 < pc4) * (pc4 - pr0))))] = acc0_4;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc4) * (pc4 - pr0))) - row0) * n_col + (pc4 - ((pr0 < pc4) * (pc4 - pr0))))], acc0_4);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc5) * (pc5 - pr0))) + 1)) * ((pr0 + ((pr0 < pc5) * (pc5 - pr0))) < (row0 + n_row))) * (other + (pc5 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc5) * (pc5 - pr0))) - row0) * n_col + (pc5 - ((pr0 < pc5) * (pc5 - pr0))))] = acc0_5;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc5) * (pc5 - pr0))) - row0) * n_col + (pc5 - ((pr0 < pc5) * (pc5 - pr0))))], acc0_5);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc6) * (pc6 - pr0))) + 1)) * ((pr0 + ((pr0 < pc6) * (pc6 - pr0))) < (row0 + n_row))) * (other + (pc6 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc6) * (pc6 - pr0))) - row0) * n_col + (pc6 - ((pr0 < pc6) * (pc6 - pr0))))] = acc0_6;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc6) * (pc6 - pr0))) - row0) * n_col + (pc6 - ((pr0 < pc6) * (pc6 - pr0))))], acc0_6);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc7) * (pc7 - pr0))) + 1)) * ((pr0 + ((pr0 < pc7) * (pc7 - pr0))) < (row0 + n_row))) * (other + (pc7 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc7) * (pc7 - pr0))) - row0) * n_col + (pc7 - ((pr0 < pc7) * (pc7 - pr0))))] = acc0_7;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc7) * (pc7 - pr0))) - row0) * n_col + (pc7 - ((pr0 < pc7) * (pc7 - pr0))))], acc0_7);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc8) * (pc8 - pr0))) + 1)) * ((pr0 + ((pr0 < pc8) * (pc8 - pr0))) < (row0 + n_row))) * (other + (pc8 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc8) * (pc8 - pr0))) - row0) * n_col + (pc8 - ((pr0 < pc8) * (pc8 - pr0))))] = acc0_8;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc8) * (pc8 - pr0))) - row0) * n_col + (pc8 - ((pr0 < pc8) * (pc8 - pr0))))], acc0_8);
                 }
                 if (((row0 < ((pr1 + ((pr1 < pc0) * (pc0 - pr1))) + 1)) * ((pr1 + ((pr1 < pc0) * (pc0 - pr1))) < (row0 + n_row))) * (other + (pc0 < (pr1 + 1)))) {
-                    eri[(((pr1 + ((pr1 < pc0) * (pc0 - pr1))) - row0) * n_col + (pc0 - ((pr1 < pc0) * (pc0 - pr1))))] = acc1_0;
+                    atomicAdd(&eri[(((pr1 + ((pr1 < pc0) * (pc0 - pr1))) - row0) * n_col + (pc0 - ((pr1 < pc0) * (pc0 - pr1))))], acc1_0);
                 }
                 if (((row0 < ((pr1 + ((pr1 < pc1) * (pc1 - pr1))) + 1)) * ((pr1 + ((pr1 < pc1) * (pc1 - pr1))) < (row0 + n_row))) * (other + (pc1 < (pr1 + 1)))) {
-                    eri[(((pr1 + ((pr1 < pc1) * (pc1 - pr1))) - row0) * n_col + (pc1 - ((pr1 < pc1) * (pc1 - pr1))))] = acc1_1;
+                    atomicAdd(&eri[(((pr1 + ((pr1 < pc1) * (pc1 - pr1))) - row0) * n_col + (pc1 - ((pr1 < pc1) * (pc1 - pr1))))], acc1_1);
                 }
                 if (((row0 < ((pr1 + ((pr1 < pc2) * (pc2 - pr1))) + 1)) * ((pr1 + ((pr1 < pc2) * (pc2 - pr1))) < (row0 + n_row))) * (other + (pc2 < (pr1 + 1)))) {
-                    eri[(((pr1 + ((pr1 < pc2) * (pc2 - pr1))) - row0) * n_col + (pc2 - ((pr1 < pc2) * (pc2 - pr1))))] = acc1_2;
+                    atomicAdd(&eri[(((pr1 + ((pr1 < pc2) * (pc2 - pr1))) - row0) * n_col + (pc2 - ((pr1 < pc2) * (pc2 - pr1))))], acc1_2);
                 }
                 if (((row0 < ((pr1 + ((pr1 < pc3) * (pc3 - pr1))) + 1)) * ((pr1 + ((pr1 < pc3) * (pc3 - pr1))) < (row0 + n_row))) * (other + (pc3 < (pr1 + 1)))) {
-                    eri[(((pr1 + ((pr1 < pc3) * (pc3 - pr1))) - row0) * n_col + (pc3 - ((pr1 < pc3) * (pc3 - pr1))))] = acc1_3;
+                    atomicAdd(&eri[(((pr1 + ((pr1 < pc3) * (pc3 - pr1))) - row0) * n_col + (pc3 - ((pr1 < pc3) * (pc3 - pr1))))], acc1_3);
                 }
                 if (((row0 < ((pr1 + ((pr1 < pc4) * (pc4 - pr1))) + 1)) * ((pr1 + ((pr1 < pc4) * (pc4 - pr1))) < (row0 + n_row))) * (other + (pc4 < (pr1 + 1)))) {
-                    eri[(((pr1 + ((pr1 < pc4) * (pc4 - pr1))) - row0) * n_col + (pc4 - ((pr1 < pc4) * (pc4 - pr1))))] = acc1_4;
+                    atomicAdd(&eri[(((pr1 + ((pr1 < pc4) * (pc4 - pr1))) - row0) * n_col + (pc4 - ((pr1 < pc4) * (pc4 - pr1))))], acc1_4);
                 }
                 if (((row0 < ((pr1 + ((pr1 < pc5) * (pc5 - pr1))) + 1)) * ((pr1 + ((pr1 < pc5) * (pc5 - pr1))) < (row0 + n_row))) * (other + (pc5 < (pr1 + 1)))) {
-                    eri[(((pr1 + ((pr1 < pc5) * (pc5 - pr1))) - row0) * n_col + (pc5 - ((pr1 < pc5) * (pc5 - pr1))))] = acc1_5;
+                    atomicAdd(&eri[(((pr1 + ((pr1 < pc5) * (pc5 - pr1))) - row0) * n_col + (pc5 - ((pr1 < pc5) * (pc5 - pr1))))], acc1_5);
                 }
                 if (((row0 < ((pr1 + ((pr1 < pc6) * (pc6 - pr1))) + 1)) * ((pr1 + ((pr1 < pc6) * (pc6 - pr1))) < (row0 + n_row))) * (other + (pc6 < (pr1 + 1)))) {
-                    eri[(((pr1 + ((pr1 < pc6) * (pc6 - pr1))) - row0) * n_col + (pc6 - ((pr1 < pc6) * (pc6 - pr1))))] = acc1_6;
+                    atomicAdd(&eri[(((pr1 + ((pr1 < pc6) * (pc6 - pr1))) - row0) * n_col + (pc6 - ((pr1 < pc6) * (pc6 - pr1))))], acc1_6);
                 }
                 if (((row0 < ((pr1 + ((pr1 < pc7) * (pc7 - pr1))) + 1)) * ((pr1 + ((pr1 < pc7) * (pc7 - pr1))) < (row0 + n_row))) * (other + (pc7 < (pr1 + 1)))) {
-                    eri[(((pr1 + ((pr1 < pc7) * (pc7 - pr1))) - row0) * n_col + (pc7 - ((pr1 < pc7) * (pc7 - pr1))))] = acc1_7;
+                    atomicAdd(&eri[(((pr1 + ((pr1 < pc7) * (pc7 - pr1))) - row0) * n_col + (pc7 - ((pr1 < pc7) * (pc7 - pr1))))], acc1_7);
                 }
                 if (((row0 < ((pr1 + ((pr1 < pc8) * (pc8 - pr1))) + 1)) * ((pr1 + ((pr1 < pc8) * (pc8 - pr1))) < (row0 + n_row))) * (other + (pc8 < (pr1 + 1)))) {
-                    eri[(((pr1 + ((pr1 < pc8) * (pc8 - pr1))) - row0) * n_col + (pc8 - ((pr1 < pc8) * (pc8 - pr1))))] = acc1_8;
+                    atomicAdd(&eri[(((pr1 + ((pr1 < pc8) * (pc8 - pr1))) - row0) * n_col + (pc8 - ((pr1 < pc8) * (pc8 - pr1))))], acc1_8);
                 }
                 if (((row0 < ((pr2 + ((pr2 < pc0) * (pc0 - pr2))) + 1)) * ((pr2 + ((pr2 < pc0) * (pc0 - pr2))) < (row0 + n_row))) * (other + (pc0 < (pr2 + 1)))) {
-                    eri[(((pr2 + ((pr2 < pc0) * (pc0 - pr2))) - row0) * n_col + (pc0 - ((pr2 < pc0) * (pc0 - pr2))))] = acc2_0;
+                    atomicAdd(&eri[(((pr2 + ((pr2 < pc0) * (pc0 - pr2))) - row0) * n_col + (pc0 - ((pr2 < pc0) * (pc0 - pr2))))], acc2_0);
                 }
                 if (((row0 < ((pr2 + ((pr2 < pc1) * (pc1 - pr2))) + 1)) * ((pr2 + ((pr2 < pc1) * (pc1 - pr2))) < (row0 + n_row))) * (other + (pc1 < (pr2 + 1)))) {
-                    eri[(((pr2 + ((pr2 < pc1) * (pc1 - pr2))) - row0) * n_col + (pc1 - ((pr2 < pc1) * (pc1 - pr2))))] = acc2_1;
+                    atomicAdd(&eri[(((pr2 + ((pr2 < pc1) * (pc1 - pr2))) - row0) * n_col + (pc1 - ((pr2 < pc1) * (pc1 - pr2))))], acc2_1);
                 }
                 if (((row0 < ((pr2 + ((pr2 < pc2) * (pc2 - pr2))) + 1)) * ((pr2 + ((pr2 < pc2) * (pc2 - pr2))) < (row0 + n_row))) * (other + (pc2 < (pr2 + 1)))) {
-                    eri[(((pr2 + ((pr2 < pc2) * (pc2 - pr2))) - row0) * n_col + (pc2 - ((pr2 < pc2) * (pc2 - pr2))))] = acc2_2;
+                    atomicAdd(&eri[(((pr2 + ((pr2 < pc2) * (pc2 - pr2))) - row0) * n_col + (pc2 - ((pr2 < pc2) * (pc2 - pr2))))], acc2_2);
                 }
                 if (((row0 < ((pr2 + ((pr2 < pc3) * (pc3 - pr2))) + 1)) * ((pr2 + ((pr2 < pc3) * (pc3 - pr2))) < (row0 + n_row))) * (other + (pc3 < (pr2 + 1)))) {
-                    eri[(((pr2 + ((pr2 < pc3) * (pc3 - pr2))) - row0) * n_col + (pc3 - ((pr2 < pc3) * (pc3 - pr2))))] = acc2_3;
+                    atomicAdd(&eri[(((pr2 + ((pr2 < pc3) * (pc3 - pr2))) - row0) * n_col + (pc3 - ((pr2 < pc3) * (pc3 - pr2))))], acc2_3);
                 }
                 if (((row0 < ((pr2 + ((pr2 < pc4) * (pc4 - pr2))) + 1)) * ((pr2 + ((pr2 < pc4) * (pc4 - pr2))) < (row0 + n_row))) * (other + (pc4 < (pr2 + 1)))) {
-                    eri[(((pr2 + ((pr2 < pc4) * (pc4 - pr2))) - row0) * n_col + (pc4 - ((pr2 < pc4) * (pc4 - pr2))))] = acc2_4;
+                    atomicAdd(&eri[(((pr2 + ((pr2 < pc4) * (pc4 - pr2))) - row0) * n_col + (pc4 - ((pr2 < pc4) * (pc4 - pr2))))], acc2_4);
                 }
                 if (((row0 < ((pr2 + ((pr2 < pc5) * (pc5 - pr2))) + 1)) * ((pr2 + ((pr2 < pc5) * (pc5 - pr2))) < (row0 + n_row))) * (other + (pc5 < (pr2 + 1)))) {
-                    eri[(((pr2 + ((pr2 < pc5) * (pc5 - pr2))) - row0) * n_col + (pc5 - ((pr2 < pc5) * (pc5 - pr2))))] = acc2_5;
+                    atomicAdd(&eri[(((pr2 + ((pr2 < pc5) * (pc5 - pr2))) - row0) * n_col + (pc5 - ((pr2 < pc5) * (pc5 - pr2))))], acc2_5);
                 }
                 if (((row0 < ((pr2 + ((pr2 < pc6) * (pc6 - pr2))) + 1)) * ((pr2 + ((pr2 < pc6) * (pc6 - pr2))) < (row0 + n_row))) * (other + (pc6 < (pr2 + 1)))) {
-                    eri[(((pr2 + ((pr2 < pc6) * (pc6 - pr2))) - row0) * n_col + (pc6 - ((pr2 < pc6) * (pc6 - pr2))))] = acc2_6;
+                    atomicAdd(&eri[(((pr2 + ((pr2 < pc6) * (pc6 - pr2))) - row0) * n_col + (pc6 - ((pr2 < pc6) * (pc6 - pr2))))], acc2_6);
                 }
                 if (((row0 < ((pr2 + ((pr2 < pc7) * (pc7 - pr2))) + 1)) * ((pr2 + ((pr2 < pc7) * (pc7 - pr2))) < (row0 + n_row))) * (other + (pc7 < (pr2 + 1)))) {
-                    eri[(((pr2 + ((pr2 < pc7) * (pc7 - pr2))) - row0) * n_col + (pc7 - ((pr2 < pc7) * (pc7 - pr2))))] = acc2_7;
+                    atomicAdd(&eri[(((pr2 + ((pr2 < pc7) * (pc7 - pr2))) - row0) * n_col + (pc7 - ((pr2 < pc7) * (pc7 - pr2))))], acc2_7);
                 }
                 if (((row0 < ((pr2 + ((pr2 < pc8) * (pc8 - pr2))) + 1)) * ((pr2 + ((pr2 < pc8) * (pc8 - pr2))) < (row0 + n_row))) * (other + (pc8 < (pr2 + 1)))) {
-                    eri[(((pr2 + ((pr2 < pc8) * (pc8 - pr2))) - row0) * n_col + (pc8 - ((pr2 < pc8) * (pc8 - pr2))))] = acc2_8;
+                    atomicAdd(&eri[(((pr2 + ((pr2 < pc8) * (pc8 - pr2))) - row0) * n_col + (pc8 - ((pr2 < pc8) * (pc8 - pr2))))], acc2_8);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc0) * (pc0 - pr3))) + 1)) * ((pr3 + ((pr3 < pc0) * (pc0 - pr3))) < (row0 + n_row))) * (other + (pc0 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc0) * (pc0 - pr3))) - row0) * n_col + (pc0 - ((pr3 < pc0) * (pc0 - pr3))))] = acc3_0;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc0) * (pc0 - pr3))) - row0) * n_col + (pc0 - ((pr3 < pc0) * (pc0 - pr3))))], acc3_0);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc1) * (pc1 - pr3))) + 1)) * ((pr3 + ((pr3 < pc1) * (pc1 - pr3))) < (row0 + n_row))) * (other + (pc1 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc1) * (pc1 - pr3))) - row0) * n_col + (pc1 - ((pr3 < pc1) * (pc1 - pr3))))] = acc3_1;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc1) * (pc1 - pr3))) - row0) * n_col + (pc1 - ((pr3 < pc1) * (pc1 - pr3))))], acc3_1);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc2) * (pc2 - pr3))) + 1)) * ((pr3 + ((pr3 < pc2) * (pc2 - pr3))) < (row0 + n_row))) * (other + (pc2 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc2) * (pc2 - pr3))) - row0) * n_col + (pc2 - ((pr3 < pc2) * (pc2 - pr3))))] = acc3_2;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc2) * (pc2 - pr3))) - row0) * n_col + (pc2 - ((pr3 < pc2) * (pc2 - pr3))))], acc3_2);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc3) * (pc3 - pr3))) + 1)) * ((pr3 + ((pr3 < pc3) * (pc3 - pr3))) < (row0 + n_row))) * (other + (pc3 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc3) * (pc3 - pr3))) - row0) * n_col + (pc3 - ((pr3 < pc3) * (pc3 - pr3))))] = acc3_3;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc3) * (pc3 - pr3))) - row0) * n_col + (pc3 - ((pr3 < pc3) * (pc3 - pr3))))], acc3_3);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc4) * (pc4 - pr3))) + 1)) * ((pr3 + ((pr3 < pc4) * (pc4 - pr3))) < (row0 + n_row))) * (other + (pc4 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc4) * (pc4 - pr3))) - row0) * n_col + (pc4 - ((pr3 < pc4) * (pc4 - pr3))))] = acc3_4;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc4) * (pc4 - pr3))) - row0) * n_col + (pc4 - ((pr3 < pc4) * (pc4 - pr3))))], acc3_4);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc5) * (pc5 - pr3))) + 1)) * ((pr3 + ((pr3 < pc5) * (pc5 - pr3))) < (row0 + n_row))) * (other + (pc5 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc5) * (pc5 - pr3))) - row0) * n_col + (pc5 - ((pr3 < pc5) * (pc5 - pr3))))] = acc3_5;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc5) * (pc5 - pr3))) - row0) * n_col + (pc5 - ((pr3 < pc5) * (pc5 - pr3))))], acc3_5);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc6) * (pc6 - pr3))) + 1)) * ((pr3 + ((pr3 < pc6) * (pc6 - pr3))) < (row0 + n_row))) * (other + (pc6 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc6) * (pc6 - pr3))) - row0) * n_col + (pc6 - ((pr3 < pc6) * (pc6 - pr3))))] = acc3_6;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc6) * (pc6 - pr3))) - row0) * n_col + (pc6 - ((pr3 < pc6) * (pc6 - pr3))))], acc3_6);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc7) * (pc7 - pr3))) + 1)) * ((pr3 + ((pr3 < pc7) * (pc7 - pr3))) < (row0 + n_row))) * (other + (pc7 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc7) * (pc7 - pr3))) - row0) * n_col + (pc7 - ((pr3 < pc7) * (pc7 - pr3))))] = acc3_7;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc7) * (pc7 - pr3))) - row0) * n_col + (pc7 - ((pr3 < pc7) * (pc7 - pr3))))], acc3_7);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc8) * (pc8 - pr3))) + 1)) * ((pr3 + ((pr3 < pc8) * (pc8 - pr3))) < (row0 + n_row))) * (other + (pc8 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc8) * (pc8 - pr3))) - row0) * n_col + (pc8 - ((pr3 < pc8) * (pc8 - pr3))))] = acc3_8;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc8) * (pc8 - pr3))) - row0) * n_col + (pc8 - ((pr3 < pc8) * (pc8 - pr3))))], acc3_8);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc0) * (pc0 - pr4))) + 1)) * ((pr4 + ((pr4 < pc0) * (pc0 - pr4))) < (row0 + n_row))) * (other + (pc0 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc0) * (pc0 - pr4))) - row0) * n_col + (pc0 - ((pr4 < pc0) * (pc0 - pr4))))] = acc4_0;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc0) * (pc0 - pr4))) - row0) * n_col + (pc0 - ((pr4 < pc0) * (pc0 - pr4))))], acc4_0);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc1) * (pc1 - pr4))) + 1)) * ((pr4 + ((pr4 < pc1) * (pc1 - pr4))) < (row0 + n_row))) * (other + (pc1 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc1) * (pc1 - pr4))) - row0) * n_col + (pc1 - ((pr4 < pc1) * (pc1 - pr4))))] = acc4_1;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc1) * (pc1 - pr4))) - row0) * n_col + (pc1 - ((pr4 < pc1) * (pc1 - pr4))))], acc4_1);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc2) * (pc2 - pr4))) + 1)) * ((pr4 + ((pr4 < pc2) * (pc2 - pr4))) < (row0 + n_row))) * (other + (pc2 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc2) * (pc2 - pr4))) - row0) * n_col + (pc2 - ((pr4 < pc2) * (pc2 - pr4))))] = acc4_2;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc2) * (pc2 - pr4))) - row0) * n_col + (pc2 - ((pr4 < pc2) * (pc2 - pr4))))], acc4_2);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc3) * (pc3 - pr4))) + 1)) * ((pr4 + ((pr4 < pc3) * (pc3 - pr4))) < (row0 + n_row))) * (other + (pc3 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc3) * (pc3 - pr4))) - row0) * n_col + (pc3 - ((pr4 < pc3) * (pc3 - pr4))))] = acc4_3;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc3) * (pc3 - pr4))) - row0) * n_col + (pc3 - ((pr4 < pc3) * (pc3 - pr4))))], acc4_3);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc4) * (pc4 - pr4))) + 1)) * ((pr4 + ((pr4 < pc4) * (pc4 - pr4))) < (row0 + n_row))) * (other + (pc4 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc4) * (pc4 - pr4))) - row0) * n_col + (pc4 - ((pr4 < pc4) * (pc4 - pr4))))] = acc4_4;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc4) * (pc4 - pr4))) - row0) * n_col + (pc4 - ((pr4 < pc4) * (pc4 - pr4))))], acc4_4);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc5) * (pc5 - pr4))) + 1)) * ((pr4 + ((pr4 < pc5) * (pc5 - pr4))) < (row0 + n_row))) * (other + (pc5 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc5) * (pc5 - pr4))) - row0) * n_col + (pc5 - ((pr4 < pc5) * (pc5 - pr4))))] = acc4_5;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc5) * (pc5 - pr4))) - row0) * n_col + (pc5 - ((pr4 < pc5) * (pc5 - pr4))))], acc4_5);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc6) * (pc6 - pr4))) + 1)) * ((pr4 + ((pr4 < pc6) * (pc6 - pr4))) < (row0 + n_row))) * (other + (pc6 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc6) * (pc6 - pr4))) - row0) * n_col + (pc6 - ((pr4 < pc6) * (pc6 - pr4))))] = acc4_6;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc6) * (pc6 - pr4))) - row0) * n_col + (pc6 - ((pr4 < pc6) * (pc6 - pr4))))], acc4_6);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc7) * (pc7 - pr4))) + 1)) * ((pr4 + ((pr4 < pc7) * (pc7 - pr4))) < (row0 + n_row))) * (other + (pc7 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc7) * (pc7 - pr4))) - row0) * n_col + (pc7 - ((pr4 < pc7) * (pc7 - pr4))))] = acc4_7;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc7) * (pc7 - pr4))) - row0) * n_col + (pc7 - ((pr4 < pc7) * (pc7 - pr4))))], acc4_7);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc8) * (pc8 - pr4))) + 1)) * ((pr4 + ((pr4 < pc8) * (pc8 - pr4))) < (row0 + n_row))) * (other + (pc8 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc8) * (pc8 - pr4))) - row0) * n_col + (pc8 - ((pr4 < pc8) * (pc8 - pr4))))] = acc4_8;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc8) * (pc8 - pr4))) - row0) * n_col + (pc8 - ((pr4 < pc8) * (pc8 - pr4))))], acc4_8);
                 }
                 if (((row0 < ((pr5 + ((pr5 < pc0) * (pc0 - pr5))) + 1)) * ((pr5 + ((pr5 < pc0) * (pc0 - pr5))) < (row0 + n_row))) * (other + (pc0 < (pr5 + 1)))) {
-                    eri[(((pr5 + ((pr5 < pc0) * (pc0 - pr5))) - row0) * n_col + (pc0 - ((pr5 < pc0) * (pc0 - pr5))))] = acc5_0;
+                    atomicAdd(&eri[(((pr5 + ((pr5 < pc0) * (pc0 - pr5))) - row0) * n_col + (pc0 - ((pr5 < pc0) * (pc0 - pr5))))], acc5_0);
                 }
                 if (((row0 < ((pr5 + ((pr5 < pc1) * (pc1 - pr5))) + 1)) * ((pr5 + ((pr5 < pc1) * (pc1 - pr5))) < (row0 + n_row))) * (other + (pc1 < (pr5 + 1)))) {
-                    eri[(((pr5 + ((pr5 < pc1) * (pc1 - pr5))) - row0) * n_col + (pc1 - ((pr5 < pc1) * (pc1 - pr5))))] = acc5_1;
+                    atomicAdd(&eri[(((pr5 + ((pr5 < pc1) * (pc1 - pr5))) - row0) * n_col + (pc1 - ((pr5 < pc1) * (pc1 - pr5))))], acc5_1);
                 }
                 if (((row0 < ((pr5 + ((pr5 < pc2) * (pc2 - pr5))) + 1)) * ((pr5 + ((pr5 < pc2) * (pc2 - pr5))) < (row0 + n_row))) * (other + (pc2 < (pr5 + 1)))) {
-                    eri[(((pr5 + ((pr5 < pc2) * (pc2 - pr5))) - row0) * n_col + (pc2 - ((pr5 < pc2) * (pc2 - pr5))))] = acc5_2;
+                    atomicAdd(&eri[(((pr5 + ((pr5 < pc2) * (pc2 - pr5))) - row0) * n_col + (pc2 - ((pr5 < pc2) * (pc2 - pr5))))], acc5_2);
                 }
                 if (((row0 < ((pr5 + ((pr5 < pc3) * (pc3 - pr5))) + 1)) * ((pr5 + ((pr5 < pc3) * (pc3 - pr5))) < (row0 + n_row))) * (other + (pc3 < (pr5 + 1)))) {
-                    eri[(((pr5 + ((pr5 < pc3) * (pc3 - pr5))) - row0) * n_col + (pc3 - ((pr5 < pc3) * (pc3 - pr5))))] = acc5_3;
+                    atomicAdd(&eri[(((pr5 + ((pr5 < pc3) * (pc3 - pr5))) - row0) * n_col + (pc3 - ((pr5 < pc3) * (pc3 - pr5))))], acc5_3);
                 }
                 if (((row0 < ((pr5 + ((pr5 < pc4) * (pc4 - pr5))) + 1)) * ((pr5 + ((pr5 < pc4) * (pc4 - pr5))) < (row0 + n_row))) * (other + (pc4 < (pr5 + 1)))) {
-                    eri[(((pr5 + ((pr5 < pc4) * (pc4 - pr5))) - row0) * n_col + (pc4 - ((pr5 < pc4) * (pc4 - pr5))))] = acc5_4;
+                    atomicAdd(&eri[(((pr5 + ((pr5 < pc4) * (pc4 - pr5))) - row0) * n_col + (pc4 - ((pr5 < pc4) * (pc4 - pr5))))], acc5_4);
                 }
                 if (((row0 < ((pr5 + ((pr5 < pc5) * (pc5 - pr5))) + 1)) * ((pr5 + ((pr5 < pc5) * (pc5 - pr5))) < (row0 + n_row))) * (other + (pc5 < (pr5 + 1)))) {
-                    eri[(((pr5 + ((pr5 < pc5) * (pc5 - pr5))) - row0) * n_col + (pc5 - ((pr5 < pc5) * (pc5 - pr5))))] = acc5_5;
+                    atomicAdd(&eri[(((pr5 + ((pr5 < pc5) * (pc5 - pr5))) - row0) * n_col + (pc5 - ((pr5 < pc5) * (pc5 - pr5))))], acc5_5);
                 }
                 if (((row0 < ((pr5 + ((pr5 < pc6) * (pc6 - pr5))) + 1)) * ((pr5 + ((pr5 < pc6) * (pc6 - pr5))) < (row0 + n_row))) * (other + (pc6 < (pr5 + 1)))) {
-                    eri[(((pr5 + ((pr5 < pc6) * (pc6 - pr5))) - row0) * n_col + (pc6 - ((pr5 < pc6) * (pc6 - pr5))))] = acc5_6;
+                    atomicAdd(&eri[(((pr5 + ((pr5 < pc6) * (pc6 - pr5))) - row0) * n_col + (pc6 - ((pr5 < pc6) * (pc6 - pr5))))], acc5_6);
                 }
                 if (((row0 < ((pr5 + ((pr5 < pc7) * (pc7 - pr5))) + 1)) * ((pr5 + ((pr5 < pc7) * (pc7 - pr5))) < (row0 + n_row))) * (other + (pc7 < (pr5 + 1)))) {
-                    eri[(((pr5 + ((pr5 < pc7) * (pc7 - pr5))) - row0) * n_col + (pc7 - ((pr5 < pc7) * (pc7 - pr5))))] = acc5_7;
+                    atomicAdd(&eri[(((pr5 + ((pr5 < pc7) * (pc7 - pr5))) - row0) * n_col + (pc7 - ((pr5 < pc7) * (pc7 - pr5))))], acc5_7);
                 }
                 if (((row0 < ((pr5 + ((pr5 < pc8) * (pc8 - pr5))) + 1)) * ((pr5 + ((pr5 < pc8) * (pc8 - pr5))) < (row0 + n_row))) * (other + (pc8 < (pr5 + 1)))) {
-                    eri[(((pr5 + ((pr5 < pc8) * (pc8 - pr5))) - row0) * n_col + (pc8 - ((pr5 < pc8) * (pc8 - pr5))))] = acc5_8;
+                    atomicAdd(&eri[(((pr5 + ((pr5 < pc8) * (pc8 - pr5))) - row0) * n_col + (pc8 - ((pr5 < pc8) * (pc8 - pr5))))], acc5_8);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc0) * (pc0 - pr6))) + 1)) * ((pr6 + ((pr6 < pc0) * (pc0 - pr6))) < (row0 + n_row))) * (other + (pc0 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc0) * (pc0 - pr6))) - row0) * n_col + (pc0 - ((pr6 < pc0) * (pc0 - pr6))))] = acc6_0;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc0) * (pc0 - pr6))) - row0) * n_col + (pc0 - ((pr6 < pc0) * (pc0 - pr6))))], acc6_0);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc1) * (pc1 - pr6))) + 1)) * ((pr6 + ((pr6 < pc1) * (pc1 - pr6))) < (row0 + n_row))) * (other + (pc1 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc1) * (pc1 - pr6))) - row0) * n_col + (pc1 - ((pr6 < pc1) * (pc1 - pr6))))] = acc6_1;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc1) * (pc1 - pr6))) - row0) * n_col + (pc1 - ((pr6 < pc1) * (pc1 - pr6))))], acc6_1);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc2) * (pc2 - pr6))) + 1)) * ((pr6 + ((pr6 < pc2) * (pc2 - pr6))) < (row0 + n_row))) * (other + (pc2 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc2) * (pc2 - pr6))) - row0) * n_col + (pc2 - ((pr6 < pc2) * (pc2 - pr6))))] = acc6_2;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc2) * (pc2 - pr6))) - row0) * n_col + (pc2 - ((pr6 < pc2) * (pc2 - pr6))))], acc6_2);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc3) * (pc3 - pr6))) + 1)) * ((pr6 + ((pr6 < pc3) * (pc3 - pr6))) < (row0 + n_row))) * (other + (pc3 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc3) * (pc3 - pr6))) - row0) * n_col + (pc3 - ((pr6 < pc3) * (pc3 - pr6))))] = acc6_3;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc3) * (pc3 - pr6))) - row0) * n_col + (pc3 - ((pr6 < pc3) * (pc3 - pr6))))], acc6_3);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc4) * (pc4 - pr6))) + 1)) * ((pr6 + ((pr6 < pc4) * (pc4 - pr6))) < (row0 + n_row))) * (other + (pc4 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc4) * (pc4 - pr6))) - row0) * n_col + (pc4 - ((pr6 < pc4) * (pc4 - pr6))))] = acc6_4;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc4) * (pc4 - pr6))) - row0) * n_col + (pc4 - ((pr6 < pc4) * (pc4 - pr6))))], acc6_4);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc5) * (pc5 - pr6))) + 1)) * ((pr6 + ((pr6 < pc5) * (pc5 - pr6))) < (row0 + n_row))) * (other + (pc5 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc5) * (pc5 - pr6))) - row0) * n_col + (pc5 - ((pr6 < pc5) * (pc5 - pr6))))] = acc6_5;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc5) * (pc5 - pr6))) - row0) * n_col + (pc5 - ((pr6 < pc5) * (pc5 - pr6))))], acc6_5);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc6) * (pc6 - pr6))) + 1)) * ((pr6 + ((pr6 < pc6) * (pc6 - pr6))) < (row0 + n_row))) * (other + (pc6 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc6) * (pc6 - pr6))) - row0) * n_col + (pc6 - ((pr6 < pc6) * (pc6 - pr6))))] = acc6_6;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc6) * (pc6 - pr6))) - row0) * n_col + (pc6 - ((pr6 < pc6) * (pc6 - pr6))))], acc6_6);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc7) * (pc7 - pr6))) + 1)) * ((pr6 + ((pr6 < pc7) * (pc7 - pr6))) < (row0 + n_row))) * (other + (pc7 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc7) * (pc7 - pr6))) - row0) * n_col + (pc7 - ((pr6 < pc7) * (pc7 - pr6))))] = acc6_7;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc7) * (pc7 - pr6))) - row0) * n_col + (pc7 - ((pr6 < pc7) * (pc7 - pr6))))], acc6_7);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc8) * (pc8 - pr6))) + 1)) * ((pr6 + ((pr6 < pc8) * (pc8 - pr6))) < (row0 + n_row))) * (other + (pc8 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc8) * (pc8 - pr6))) - row0) * n_col + (pc8 - ((pr6 < pc8) * (pc8 - pr6))))] = acc6_8;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc8) * (pc8 - pr6))) - row0) * n_col + (pc8 - ((pr6 < pc8) * (pc8 - pr6))))], acc6_8);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc0) * (pc0 - pr7))) + 1)) * ((pr7 + ((pr7 < pc0) * (pc0 - pr7))) < (row0 + n_row))) * (other + (pc0 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc0) * (pc0 - pr7))) - row0) * n_col + (pc0 - ((pr7 < pc0) * (pc0 - pr7))))] = acc7_0;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc0) * (pc0 - pr7))) - row0) * n_col + (pc0 - ((pr7 < pc0) * (pc0 - pr7))))], acc7_0);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc1) * (pc1 - pr7))) + 1)) * ((pr7 + ((pr7 < pc1) * (pc1 - pr7))) < (row0 + n_row))) * (other + (pc1 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc1) * (pc1 - pr7))) - row0) * n_col + (pc1 - ((pr7 < pc1) * (pc1 - pr7))))] = acc7_1;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc1) * (pc1 - pr7))) - row0) * n_col + (pc1 - ((pr7 < pc1) * (pc1 - pr7))))], acc7_1);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc2) * (pc2 - pr7))) + 1)) * ((pr7 + ((pr7 < pc2) * (pc2 - pr7))) < (row0 + n_row))) * (other + (pc2 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc2) * (pc2 - pr7))) - row0) * n_col + (pc2 - ((pr7 < pc2) * (pc2 - pr7))))] = acc7_2;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc2) * (pc2 - pr7))) - row0) * n_col + (pc2 - ((pr7 < pc2) * (pc2 - pr7))))], acc7_2);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc3) * (pc3 - pr7))) + 1)) * ((pr7 + ((pr7 < pc3) * (pc3 - pr7))) < (row0 + n_row))) * (other + (pc3 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc3) * (pc3 - pr7))) - row0) * n_col + (pc3 - ((pr7 < pc3) * (pc3 - pr7))))] = acc7_3;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc3) * (pc3 - pr7))) - row0) * n_col + (pc3 - ((pr7 < pc3) * (pc3 - pr7))))], acc7_3);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc4) * (pc4 - pr7))) + 1)) * ((pr7 + ((pr7 < pc4) * (pc4 - pr7))) < (row0 + n_row))) * (other + (pc4 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc4) * (pc4 - pr7))) - row0) * n_col + (pc4 - ((pr7 < pc4) * (pc4 - pr7))))] = acc7_4;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc4) * (pc4 - pr7))) - row0) * n_col + (pc4 - ((pr7 < pc4) * (pc4 - pr7))))], acc7_4);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc5) * (pc5 - pr7))) + 1)) * ((pr7 + ((pr7 < pc5) * (pc5 - pr7))) < (row0 + n_row))) * (other + (pc5 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc5) * (pc5 - pr7))) - row0) * n_col + (pc5 - ((pr7 < pc5) * (pc5 - pr7))))] = acc7_5;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc5) * (pc5 - pr7))) - row0) * n_col + (pc5 - ((pr7 < pc5) * (pc5 - pr7))))], acc7_5);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc6) * (pc6 - pr7))) + 1)) * ((pr7 + ((pr7 < pc6) * (pc6 - pr7))) < (row0 + n_row))) * (other + (pc6 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc6) * (pc6 - pr7))) - row0) * n_col + (pc6 - ((pr7 < pc6) * (pc6 - pr7))))] = acc7_6;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc6) * (pc6 - pr7))) - row0) * n_col + (pc6 - ((pr7 < pc6) * (pc6 - pr7))))], acc7_6);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc7) * (pc7 - pr7))) + 1)) * ((pr7 + ((pr7 < pc7) * (pc7 - pr7))) < (row0 + n_row))) * (other + (pc7 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc7) * (pc7 - pr7))) - row0) * n_col + (pc7 - ((pr7 < pc7) * (pc7 - pr7))))] = acc7_7;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc7) * (pc7 - pr7))) - row0) * n_col + (pc7 - ((pr7 < pc7) * (pc7 - pr7))))], acc7_7);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc8) * (pc8 - pr7))) + 1)) * ((pr7 + ((pr7 < pc8) * (pc8 - pr7))) < (row0 + n_row))) * (other + (pc8 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc8) * (pc8 - pr7))) - row0) * n_col + (pc8 - ((pr7 < pc8) * (pc8 - pr7))))] = acc7_8;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc8) * (pc8 - pr7))) - row0) * n_col + (pc8 - ((pr7 < pc8) * (pc8 - pr7))))], acc7_8);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc0) * (pc0 - pr8))) + 1)) * ((pr8 + ((pr8 < pc0) * (pc0 - pr8))) < (row0 + n_row))) * (other + (pc0 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc0) * (pc0 - pr8))) - row0) * n_col + (pc0 - ((pr8 < pc0) * (pc0 - pr8))))] = acc8_0;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc0) * (pc0 - pr8))) - row0) * n_col + (pc0 - ((pr8 < pc0) * (pc0 - pr8))))], acc8_0);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc1) * (pc1 - pr8))) + 1)) * ((pr8 + ((pr8 < pc1) * (pc1 - pr8))) < (row0 + n_row))) * (other + (pc1 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc1) * (pc1 - pr8))) - row0) * n_col + (pc1 - ((pr8 < pc1) * (pc1 - pr8))))] = acc8_1;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc1) * (pc1 - pr8))) - row0) * n_col + (pc1 - ((pr8 < pc1) * (pc1 - pr8))))], acc8_1);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc2) * (pc2 - pr8))) + 1)) * ((pr8 + ((pr8 < pc2) * (pc2 - pr8))) < (row0 + n_row))) * (other + (pc2 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc2) * (pc2 - pr8))) - row0) * n_col + (pc2 - ((pr8 < pc2) * (pc2 - pr8))))] = acc8_2;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc2) * (pc2 - pr8))) - row0) * n_col + (pc2 - ((pr8 < pc2) * (pc2 - pr8))))], acc8_2);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc3) * (pc3 - pr8))) + 1)) * ((pr8 + ((pr8 < pc3) * (pc3 - pr8))) < (row0 + n_row))) * (other + (pc3 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc3) * (pc3 - pr8))) - row0) * n_col + (pc3 - ((pr8 < pc3) * (pc3 - pr8))))] = acc8_3;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc3) * (pc3 - pr8))) - row0) * n_col + (pc3 - ((pr8 < pc3) * (pc3 - pr8))))], acc8_3);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc4) * (pc4 - pr8))) + 1)) * ((pr8 + ((pr8 < pc4) * (pc4 - pr8))) < (row0 + n_row))) * (other + (pc4 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc4) * (pc4 - pr8))) - row0) * n_col + (pc4 - ((pr8 < pc4) * (pc4 - pr8))))] = acc8_4;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc4) * (pc4 - pr8))) - row0) * n_col + (pc4 - ((pr8 < pc4) * (pc4 - pr8))))], acc8_4);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc5) * (pc5 - pr8))) + 1)) * ((pr8 + ((pr8 < pc5) * (pc5 - pr8))) < (row0 + n_row))) * (other + (pc5 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc5) * (pc5 - pr8))) - row0) * n_col + (pc5 - ((pr8 < pc5) * (pc5 - pr8))))] = acc8_5;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc5) * (pc5 - pr8))) - row0) * n_col + (pc5 - ((pr8 < pc5) * (pc5 - pr8))))], acc8_5);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc6) * (pc6 - pr8))) + 1)) * ((pr8 + ((pr8 < pc6) * (pc6 - pr8))) < (row0 + n_row))) * (other + (pc6 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc6) * (pc6 - pr8))) - row0) * n_col + (pc6 - ((pr8 < pc6) * (pc6 - pr8))))] = acc8_6;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc6) * (pc6 - pr8))) - row0) * n_col + (pc6 - ((pr8 < pc6) * (pc6 - pr8))))], acc8_6);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc7) * (pc7 - pr8))) + 1)) * ((pr8 + ((pr8 < pc7) * (pc7 - pr8))) < (row0 + n_row))) * (other + (pc7 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc7) * (pc7 - pr8))) - row0) * n_col + (pc7 - ((pr8 < pc7) * (pc7 - pr8))))] = acc8_7;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc7) * (pc7 - pr8))) - row0) * n_col + (pc7 - ((pr8 < pc7) * (pc7 - pr8))))], acc8_7);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc8) * (pc8 - pr8))) + 1)) * ((pr8 + ((pr8 < pc8) * (pc8 - pr8))) < (row0 + n_row))) * (other + (pc8 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc8) * (pc8 - pr8))) - row0) * n_col + (pc8 - ((pr8 < pc8) * (pc8 - pr8))))] = acc8_8;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc8) * (pc8 - pr8))) - row0) * n_col + (pc8 - ((pr8 < pc8) * (pc8 - pr8))))], acc8_8);
                 }
             } else {
                 // diagonal ket shell pair: its lower triangle only
                 if (((row0 < ((pr0 + ((pr0 < pc0) * (pc0 - pr0))) + 1)) * ((pr0 + ((pr0 < pc0) * (pc0 - pr0))) < (row0 + n_row))) * (other + (pc0 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc0) * (pc0 - pr0))) - row0) * n_col + (pc0 - ((pr0 < pc0) * (pc0 - pr0))))] = acc0_0;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc0) * (pc0 - pr0))) - row0) * n_col + (pc0 - ((pr0 < pc0) * (pc0 - pr0))))], acc0_0);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc3) * (pc3 - pr0))) + 1)) * ((pr0 + ((pr0 < pc3) * (pc3 - pr0))) < (row0 + n_row))) * (other + (pc3 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc3) * (pc3 - pr0))) - row0) * n_col + (pc3 - ((pr0 < pc3) * (pc3 - pr0))))] = acc0_3;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc3) * (pc3 - pr0))) - row0) * n_col + (pc3 - ((pr0 < pc3) * (pc3 - pr0))))], acc0_3);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc4) * (pc4 - pr0))) + 1)) * ((pr0 + ((pr0 < pc4) * (pc4 - pr0))) < (row0 + n_row))) * (other + (pc4 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc4) * (pc4 - pr0))) - row0) * n_col + (pc4 - ((pr0 < pc4) * (pc4 - pr0))))] = acc0_4;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc4) * (pc4 - pr0))) - row0) * n_col + (pc4 - ((pr0 < pc4) * (pc4 - pr0))))], acc0_4);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc6) * (pc6 - pr0))) + 1)) * ((pr0 + ((pr0 < pc6) * (pc6 - pr0))) < (row0 + n_row))) * (other + (pc6 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc6) * (pc6 - pr0))) - row0) * n_col + (pc6 - ((pr0 < pc6) * (pc6 - pr0))))] = acc0_6;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc6) * (pc6 - pr0))) - row0) * n_col + (pc6 - ((pr0 < pc6) * (pc6 - pr0))))], acc0_6);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc7) * (pc7 - pr0))) + 1)) * ((pr0 + ((pr0 < pc7) * (pc7 - pr0))) < (row0 + n_row))) * (other + (pc7 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc7) * (pc7 - pr0))) - row0) * n_col + (pc7 - ((pr0 < pc7) * (pc7 - pr0))))] = acc0_7;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc7) * (pc7 - pr0))) - row0) * n_col + (pc7 - ((pr0 < pc7) * (pc7 - pr0))))], acc0_7);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc8) * (pc8 - pr0))) + 1)) * ((pr0 + ((pr0 < pc8) * (pc8 - pr0))) < (row0 + n_row))) * (other + (pc8 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc8) * (pc8 - pr0))) - row0) * n_col + (pc8 - ((pr0 < pc8) * (pc8 - pr0))))] = acc0_8;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc8) * (pc8 - pr0))) - row0) * n_col + (pc8 - ((pr0 < pc8) * (pc8 - pr0))))], acc0_8);
                 }
                 if (((row0 < ((pr1 + ((pr1 < pc0) * (pc0 - pr1))) + 1)) * ((pr1 + ((pr1 < pc0) * (pc0 - pr1))) < (row0 + n_row))) * (other + (pc0 < (pr1 + 1)))) {
-                    eri[(((pr1 + ((pr1 < pc0) * (pc0 - pr1))) - row0) * n_col + (pc0 - ((pr1 < pc0) * (pc0 - pr1))))] = acc1_0;
+                    atomicAdd(&eri[(((pr1 + ((pr1 < pc0) * (pc0 - pr1))) - row0) * n_col + (pc0 - ((pr1 < pc0) * (pc0 - pr1))))], acc1_0);
                 }
                 if (((row0 < ((pr1 + ((pr1 < pc3) * (pc3 - pr1))) + 1)) * ((pr1 + ((pr1 < pc3) * (pc3 - pr1))) < (row0 + n_row))) * (other + (pc3 < (pr1 + 1)))) {
-                    eri[(((pr1 + ((pr1 < pc3) * (pc3 - pr1))) - row0) * n_col + (pc3 - ((pr1 < pc3) * (pc3 - pr1))))] = acc1_3;
+                    atomicAdd(&eri[(((pr1 + ((pr1 < pc3) * (pc3 - pr1))) - row0) * n_col + (pc3 - ((pr1 < pc3) * (pc3 - pr1))))], acc1_3);
                 }
                 if (((row0 < ((pr1 + ((pr1 < pc4) * (pc4 - pr1))) + 1)) * ((pr1 + ((pr1 < pc4) * (pc4 - pr1))) < (row0 + n_row))) * (other + (pc4 < (pr1 + 1)))) {
-                    eri[(((pr1 + ((pr1 < pc4) * (pc4 - pr1))) - row0) * n_col + (pc4 - ((pr1 < pc4) * (pc4 - pr1))))] = acc1_4;
+                    atomicAdd(&eri[(((pr1 + ((pr1 < pc4) * (pc4 - pr1))) - row0) * n_col + (pc4 - ((pr1 < pc4) * (pc4 - pr1))))], acc1_4);
                 }
                 if (((row0 < ((pr1 + ((pr1 < pc6) * (pc6 - pr1))) + 1)) * ((pr1 + ((pr1 < pc6) * (pc6 - pr1))) < (row0 + n_row))) * (other + (pc6 < (pr1 + 1)))) {
-                    eri[(((pr1 + ((pr1 < pc6) * (pc6 - pr1))) - row0) * n_col + (pc6 - ((pr1 < pc6) * (pc6 - pr1))))] = acc1_6;
+                    atomicAdd(&eri[(((pr1 + ((pr1 < pc6) * (pc6 - pr1))) - row0) * n_col + (pc6 - ((pr1 < pc6) * (pc6 - pr1))))], acc1_6);
                 }
                 if (((row0 < ((pr1 + ((pr1 < pc7) * (pc7 - pr1))) + 1)) * ((pr1 + ((pr1 < pc7) * (pc7 - pr1))) < (row0 + n_row))) * (other + (pc7 < (pr1 + 1)))) {
-                    eri[(((pr1 + ((pr1 < pc7) * (pc7 - pr1))) - row0) * n_col + (pc7 - ((pr1 < pc7) * (pc7 - pr1))))] = acc1_7;
+                    atomicAdd(&eri[(((pr1 + ((pr1 < pc7) * (pc7 - pr1))) - row0) * n_col + (pc7 - ((pr1 < pc7) * (pc7 - pr1))))], acc1_7);
                 }
                 if (((row0 < ((pr1 + ((pr1 < pc8) * (pc8 - pr1))) + 1)) * ((pr1 + ((pr1 < pc8) * (pc8 - pr1))) < (row0 + n_row))) * (other + (pc8 < (pr1 + 1)))) {
-                    eri[(((pr1 + ((pr1 < pc8) * (pc8 - pr1))) - row0) * n_col + (pc8 - ((pr1 < pc8) * (pc8 - pr1))))] = acc1_8;
+                    atomicAdd(&eri[(((pr1 + ((pr1 < pc8) * (pc8 - pr1))) - row0) * n_col + (pc8 - ((pr1 < pc8) * (pc8 - pr1))))], acc1_8);
                 }
                 if (((row0 < ((pr2 + ((pr2 < pc0) * (pc0 - pr2))) + 1)) * ((pr2 + ((pr2 < pc0) * (pc0 - pr2))) < (row0 + n_row))) * (other + (pc0 < (pr2 + 1)))) {
-                    eri[(((pr2 + ((pr2 < pc0) * (pc0 - pr2))) - row0) * n_col + (pc0 - ((pr2 < pc0) * (pc0 - pr2))))] = acc2_0;
+                    atomicAdd(&eri[(((pr2 + ((pr2 < pc0) * (pc0 - pr2))) - row0) * n_col + (pc0 - ((pr2 < pc0) * (pc0 - pr2))))], acc2_0);
                 }
                 if (((row0 < ((pr2 + ((pr2 < pc3) * (pc3 - pr2))) + 1)) * ((pr2 + ((pr2 < pc3) * (pc3 - pr2))) < (row0 + n_row))) * (other + (pc3 < (pr2 + 1)))) {
-                    eri[(((pr2 + ((pr2 < pc3) * (pc3 - pr2))) - row0) * n_col + (pc3 - ((pr2 < pc3) * (pc3 - pr2))))] = acc2_3;
+                    atomicAdd(&eri[(((pr2 + ((pr2 < pc3) * (pc3 - pr2))) - row0) * n_col + (pc3 - ((pr2 < pc3) * (pc3 - pr2))))], acc2_3);
                 }
                 if (((row0 < ((pr2 + ((pr2 < pc4) * (pc4 - pr2))) + 1)) * ((pr2 + ((pr2 < pc4) * (pc4 - pr2))) < (row0 + n_row))) * (other + (pc4 < (pr2 + 1)))) {
-                    eri[(((pr2 + ((pr2 < pc4) * (pc4 - pr2))) - row0) * n_col + (pc4 - ((pr2 < pc4) * (pc4 - pr2))))] = acc2_4;
+                    atomicAdd(&eri[(((pr2 + ((pr2 < pc4) * (pc4 - pr2))) - row0) * n_col + (pc4 - ((pr2 < pc4) * (pc4 - pr2))))], acc2_4);
                 }
                 if (((row0 < ((pr2 + ((pr2 < pc6) * (pc6 - pr2))) + 1)) * ((pr2 + ((pr2 < pc6) * (pc6 - pr2))) < (row0 + n_row))) * (other + (pc6 < (pr2 + 1)))) {
-                    eri[(((pr2 + ((pr2 < pc6) * (pc6 - pr2))) - row0) * n_col + (pc6 - ((pr2 < pc6) * (pc6 - pr2))))] = acc2_6;
+                    atomicAdd(&eri[(((pr2 + ((pr2 < pc6) * (pc6 - pr2))) - row0) * n_col + (pc6 - ((pr2 < pc6) * (pc6 - pr2))))], acc2_6);
                 }
                 if (((row0 < ((pr2 + ((pr2 < pc7) * (pc7 - pr2))) + 1)) * ((pr2 + ((pr2 < pc7) * (pc7 - pr2))) < (row0 + n_row))) * (other + (pc7 < (pr2 + 1)))) {
-                    eri[(((pr2 + ((pr2 < pc7) * (pc7 - pr2))) - row0) * n_col + (pc7 - ((pr2 < pc7) * (pc7 - pr2))))] = acc2_7;
+                    atomicAdd(&eri[(((pr2 + ((pr2 < pc7) * (pc7 - pr2))) - row0) * n_col + (pc7 - ((pr2 < pc7) * (pc7 - pr2))))], acc2_7);
                 }
                 if (((row0 < ((pr2 + ((pr2 < pc8) * (pc8 - pr2))) + 1)) * ((pr2 + ((pr2 < pc8) * (pc8 - pr2))) < (row0 + n_row))) * (other + (pc8 < (pr2 + 1)))) {
-                    eri[(((pr2 + ((pr2 < pc8) * (pc8 - pr2))) - row0) * n_col + (pc8 - ((pr2 < pc8) * (pc8 - pr2))))] = acc2_8;
+                    atomicAdd(&eri[(((pr2 + ((pr2 < pc8) * (pc8 - pr2))) - row0) * n_col + (pc8 - ((pr2 < pc8) * (pc8 - pr2))))], acc2_8);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc0) * (pc0 - pr3))) + 1)) * ((pr3 + ((pr3 < pc0) * (pc0 - pr3))) < (row0 + n_row))) * (other + (pc0 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc0) * (pc0 - pr3))) - row0) * n_col + (pc0 - ((pr3 < pc0) * (pc0 - pr3))))] = acc3_0;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc0) * (pc0 - pr3))) - row0) * n_col + (pc0 - ((pr3 < pc0) * (pc0 - pr3))))], acc3_0);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc3) * (pc3 - pr3))) + 1)) * ((pr3 + ((pr3 < pc3) * (pc3 - pr3))) < (row0 + n_row))) * (other + (pc3 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc3) * (pc3 - pr3))) - row0) * n_col + (pc3 - ((pr3 < pc3) * (pc3 - pr3))))] = acc3_3;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc3) * (pc3 - pr3))) - row0) * n_col + (pc3 - ((pr3 < pc3) * (pc3 - pr3))))], acc3_3);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc4) * (pc4 - pr3))) + 1)) * ((pr3 + ((pr3 < pc4) * (pc4 - pr3))) < (row0 + n_row))) * (other + (pc4 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc4) * (pc4 - pr3))) - row0) * n_col + (pc4 - ((pr3 < pc4) * (pc4 - pr3))))] = acc3_4;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc4) * (pc4 - pr3))) - row0) * n_col + (pc4 - ((pr3 < pc4) * (pc4 - pr3))))], acc3_4);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc6) * (pc6 - pr3))) + 1)) * ((pr3 + ((pr3 < pc6) * (pc6 - pr3))) < (row0 + n_row))) * (other + (pc6 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc6) * (pc6 - pr3))) - row0) * n_col + (pc6 - ((pr3 < pc6) * (pc6 - pr3))))] = acc3_6;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc6) * (pc6 - pr3))) - row0) * n_col + (pc6 - ((pr3 < pc6) * (pc6 - pr3))))], acc3_6);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc7) * (pc7 - pr3))) + 1)) * ((pr3 + ((pr3 < pc7) * (pc7 - pr3))) < (row0 + n_row))) * (other + (pc7 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc7) * (pc7 - pr3))) - row0) * n_col + (pc7 - ((pr3 < pc7) * (pc7 - pr3))))] = acc3_7;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc7) * (pc7 - pr3))) - row0) * n_col + (pc7 - ((pr3 < pc7) * (pc7 - pr3))))], acc3_7);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc8) * (pc8 - pr3))) + 1)) * ((pr3 + ((pr3 < pc8) * (pc8 - pr3))) < (row0 + n_row))) * (other + (pc8 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc8) * (pc8 - pr3))) - row0) * n_col + (pc8 - ((pr3 < pc8) * (pc8 - pr3))))] = acc3_8;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc8) * (pc8 - pr3))) - row0) * n_col + (pc8 - ((pr3 < pc8) * (pc8 - pr3))))], acc3_8);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc0) * (pc0 - pr4))) + 1)) * ((pr4 + ((pr4 < pc0) * (pc0 - pr4))) < (row0 + n_row))) * (other + (pc0 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc0) * (pc0 - pr4))) - row0) * n_col + (pc0 - ((pr4 < pc0) * (pc0 - pr4))))] = acc4_0;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc0) * (pc0 - pr4))) - row0) * n_col + (pc0 - ((pr4 < pc0) * (pc0 - pr4))))], acc4_0);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc3) * (pc3 - pr4))) + 1)) * ((pr4 + ((pr4 < pc3) * (pc3 - pr4))) < (row0 + n_row))) * (other + (pc3 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc3) * (pc3 - pr4))) - row0) * n_col + (pc3 - ((pr4 < pc3) * (pc3 - pr4))))] = acc4_3;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc3) * (pc3 - pr4))) - row0) * n_col + (pc3 - ((pr4 < pc3) * (pc3 - pr4))))], acc4_3);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc4) * (pc4 - pr4))) + 1)) * ((pr4 + ((pr4 < pc4) * (pc4 - pr4))) < (row0 + n_row))) * (other + (pc4 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc4) * (pc4 - pr4))) - row0) * n_col + (pc4 - ((pr4 < pc4) * (pc4 - pr4))))] = acc4_4;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc4) * (pc4 - pr4))) - row0) * n_col + (pc4 - ((pr4 < pc4) * (pc4 - pr4))))], acc4_4);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc6) * (pc6 - pr4))) + 1)) * ((pr4 + ((pr4 < pc6) * (pc6 - pr4))) < (row0 + n_row))) * (other + (pc6 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc6) * (pc6 - pr4))) - row0) * n_col + (pc6 - ((pr4 < pc6) * (pc6 - pr4))))] = acc4_6;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc6) * (pc6 - pr4))) - row0) * n_col + (pc6 - ((pr4 < pc6) * (pc6 - pr4))))], acc4_6);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc7) * (pc7 - pr4))) + 1)) * ((pr4 + ((pr4 < pc7) * (pc7 - pr4))) < (row0 + n_row))) * (other + (pc7 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc7) * (pc7 - pr4))) - row0) * n_col + (pc7 - ((pr4 < pc7) * (pc7 - pr4))))] = acc4_7;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc7) * (pc7 - pr4))) - row0) * n_col + (pc7 - ((pr4 < pc7) * (pc7 - pr4))))], acc4_7);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc8) * (pc8 - pr4))) + 1)) * ((pr4 + ((pr4 < pc8) * (pc8 - pr4))) < (row0 + n_row))) * (other + (pc8 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc8) * (pc8 - pr4))) - row0) * n_col + (pc8 - ((pr4 < pc8) * (pc8 - pr4))))] = acc4_8;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc8) * (pc8 - pr4))) - row0) * n_col + (pc8 - ((pr4 < pc8) * (pc8 - pr4))))], acc4_8);
                 }
                 if (((row0 < ((pr5 + ((pr5 < pc0) * (pc0 - pr5))) + 1)) * ((pr5 + ((pr5 < pc0) * (pc0 - pr5))) < (row0 + n_row))) * (other + (pc0 < (pr5 + 1)))) {
-                    eri[(((pr5 + ((pr5 < pc0) * (pc0 - pr5))) - row0) * n_col + (pc0 - ((pr5 < pc0) * (pc0 - pr5))))] = acc5_0;
+                    atomicAdd(&eri[(((pr5 + ((pr5 < pc0) * (pc0 - pr5))) - row0) * n_col + (pc0 - ((pr5 < pc0) * (pc0 - pr5))))], acc5_0);
                 }
                 if (((row0 < ((pr5 + ((pr5 < pc3) * (pc3 - pr5))) + 1)) * ((pr5 + ((pr5 < pc3) * (pc3 - pr5))) < (row0 + n_row))) * (other + (pc3 < (pr5 + 1)))) {
-                    eri[(((pr5 + ((pr5 < pc3) * (pc3 - pr5))) - row0) * n_col + (pc3 - ((pr5 < pc3) * (pc3 - pr5))))] = acc5_3;
+                    atomicAdd(&eri[(((pr5 + ((pr5 < pc3) * (pc3 - pr5))) - row0) * n_col + (pc3 - ((pr5 < pc3) * (pc3 - pr5))))], acc5_3);
                 }
                 if (((row0 < ((pr5 + ((pr5 < pc4) * (pc4 - pr5))) + 1)) * ((pr5 + ((pr5 < pc4) * (pc4 - pr5))) < (row0 + n_row))) * (other + (pc4 < (pr5 + 1)))) {
-                    eri[(((pr5 + ((pr5 < pc4) * (pc4 - pr5))) - row0) * n_col + (pc4 - ((pr5 < pc4) * (pc4 - pr5))))] = acc5_4;
+                    atomicAdd(&eri[(((pr5 + ((pr5 < pc4) * (pc4 - pr5))) - row0) * n_col + (pc4 - ((pr5 < pc4) * (pc4 - pr5))))], acc5_4);
                 }
                 if (((row0 < ((pr5 + ((pr5 < pc6) * (pc6 - pr5))) + 1)) * ((pr5 + ((pr5 < pc6) * (pc6 - pr5))) < (row0 + n_row))) * (other + (pc6 < (pr5 + 1)))) {
-                    eri[(((pr5 + ((pr5 < pc6) * (pc6 - pr5))) - row0) * n_col + (pc6 - ((pr5 < pc6) * (pc6 - pr5))))] = acc5_6;
+                    atomicAdd(&eri[(((pr5 + ((pr5 < pc6) * (pc6 - pr5))) - row0) * n_col + (pc6 - ((pr5 < pc6) * (pc6 - pr5))))], acc5_6);
                 }
                 if (((row0 < ((pr5 + ((pr5 < pc7) * (pc7 - pr5))) + 1)) * ((pr5 + ((pr5 < pc7) * (pc7 - pr5))) < (row0 + n_row))) * (other + (pc7 < (pr5 + 1)))) {
-                    eri[(((pr5 + ((pr5 < pc7) * (pc7 - pr5))) - row0) * n_col + (pc7 - ((pr5 < pc7) * (pc7 - pr5))))] = acc5_7;
+                    atomicAdd(&eri[(((pr5 + ((pr5 < pc7) * (pc7 - pr5))) - row0) * n_col + (pc7 - ((pr5 < pc7) * (pc7 - pr5))))], acc5_7);
                 }
                 if (((row0 < ((pr5 + ((pr5 < pc8) * (pc8 - pr5))) + 1)) * ((pr5 + ((pr5 < pc8) * (pc8 - pr5))) < (row0 + n_row))) * (other + (pc8 < (pr5 + 1)))) {
-                    eri[(((pr5 + ((pr5 < pc8) * (pc8 - pr5))) - row0) * n_col + (pc8 - ((pr5 < pc8) * (pc8 - pr5))))] = acc5_8;
+                    atomicAdd(&eri[(((pr5 + ((pr5 < pc8) * (pc8 - pr5))) - row0) * n_col + (pc8 - ((pr5 < pc8) * (pc8 - pr5))))], acc5_8);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc0) * (pc0 - pr6))) + 1)) * ((pr6 + ((pr6 < pc0) * (pc0 - pr6))) < (row0 + n_row))) * (other + (pc0 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc0) * (pc0 - pr6))) - row0) * n_col + (pc0 - ((pr6 < pc0) * (pc0 - pr6))))] = acc6_0;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc0) * (pc0 - pr6))) - row0) * n_col + (pc0 - ((pr6 < pc0) * (pc0 - pr6))))], acc6_0);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc3) * (pc3 - pr6))) + 1)) * ((pr6 + ((pr6 < pc3) * (pc3 - pr6))) < (row0 + n_row))) * (other + (pc3 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc3) * (pc3 - pr6))) - row0) * n_col + (pc3 - ((pr6 < pc3) * (pc3 - pr6))))] = acc6_3;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc3) * (pc3 - pr6))) - row0) * n_col + (pc3 - ((pr6 < pc3) * (pc3 - pr6))))], acc6_3);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc4) * (pc4 - pr6))) + 1)) * ((pr6 + ((pr6 < pc4) * (pc4 - pr6))) < (row0 + n_row))) * (other + (pc4 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc4) * (pc4 - pr6))) - row0) * n_col + (pc4 - ((pr6 < pc4) * (pc4 - pr6))))] = acc6_4;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc4) * (pc4 - pr6))) - row0) * n_col + (pc4 - ((pr6 < pc4) * (pc4 - pr6))))], acc6_4);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc6) * (pc6 - pr6))) + 1)) * ((pr6 + ((pr6 < pc6) * (pc6 - pr6))) < (row0 + n_row))) * (other + (pc6 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc6) * (pc6 - pr6))) - row0) * n_col + (pc6 - ((pr6 < pc6) * (pc6 - pr6))))] = acc6_6;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc6) * (pc6 - pr6))) - row0) * n_col + (pc6 - ((pr6 < pc6) * (pc6 - pr6))))], acc6_6);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc7) * (pc7 - pr6))) + 1)) * ((pr6 + ((pr6 < pc7) * (pc7 - pr6))) < (row0 + n_row))) * (other + (pc7 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc7) * (pc7 - pr6))) - row0) * n_col + (pc7 - ((pr6 < pc7) * (pc7 - pr6))))] = acc6_7;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc7) * (pc7 - pr6))) - row0) * n_col + (pc7 - ((pr6 < pc7) * (pc7 - pr6))))], acc6_7);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc8) * (pc8 - pr6))) + 1)) * ((pr6 + ((pr6 < pc8) * (pc8 - pr6))) < (row0 + n_row))) * (other + (pc8 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc8) * (pc8 - pr6))) - row0) * n_col + (pc8 - ((pr6 < pc8) * (pc8 - pr6))))] = acc6_8;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc8) * (pc8 - pr6))) - row0) * n_col + (pc8 - ((pr6 < pc8) * (pc8 - pr6))))], acc6_8);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc0) * (pc0 - pr7))) + 1)) * ((pr7 + ((pr7 < pc0) * (pc0 - pr7))) < (row0 + n_row))) * (other + (pc0 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc0) * (pc0 - pr7))) - row0) * n_col + (pc0 - ((pr7 < pc0) * (pc0 - pr7))))] = acc7_0;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc0) * (pc0 - pr7))) - row0) * n_col + (pc0 - ((pr7 < pc0) * (pc0 - pr7))))], acc7_0);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc3) * (pc3 - pr7))) + 1)) * ((pr7 + ((pr7 < pc3) * (pc3 - pr7))) < (row0 + n_row))) * (other + (pc3 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc3) * (pc3 - pr7))) - row0) * n_col + (pc3 - ((pr7 < pc3) * (pc3 - pr7))))] = acc7_3;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc3) * (pc3 - pr7))) - row0) * n_col + (pc3 - ((pr7 < pc3) * (pc3 - pr7))))], acc7_3);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc4) * (pc4 - pr7))) + 1)) * ((pr7 + ((pr7 < pc4) * (pc4 - pr7))) < (row0 + n_row))) * (other + (pc4 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc4) * (pc4 - pr7))) - row0) * n_col + (pc4 - ((pr7 < pc4) * (pc4 - pr7))))] = acc7_4;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc4) * (pc4 - pr7))) - row0) * n_col + (pc4 - ((pr7 < pc4) * (pc4 - pr7))))], acc7_4);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc6) * (pc6 - pr7))) + 1)) * ((pr7 + ((pr7 < pc6) * (pc6 - pr7))) < (row0 + n_row))) * (other + (pc6 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc6) * (pc6 - pr7))) - row0) * n_col + (pc6 - ((pr7 < pc6) * (pc6 - pr7))))] = acc7_6;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc6) * (pc6 - pr7))) - row0) * n_col + (pc6 - ((pr7 < pc6) * (pc6 - pr7))))], acc7_6);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc7) * (pc7 - pr7))) + 1)) * ((pr7 + ((pr7 < pc7) * (pc7 - pr7))) < (row0 + n_row))) * (other + (pc7 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc7) * (pc7 - pr7))) - row0) * n_col + (pc7 - ((pr7 < pc7) * (pc7 - pr7))))] = acc7_7;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc7) * (pc7 - pr7))) - row0) * n_col + (pc7 - ((pr7 < pc7) * (pc7 - pr7))))], acc7_7);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc8) * (pc8 - pr7))) + 1)) * ((pr7 + ((pr7 < pc8) * (pc8 - pr7))) < (row0 + n_row))) * (other + (pc8 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc8) * (pc8 - pr7))) - row0) * n_col + (pc8 - ((pr7 < pc8) * (pc8 - pr7))))] = acc7_8;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc8) * (pc8 - pr7))) - row0) * n_col + (pc8 - ((pr7 < pc8) * (pc8 - pr7))))], acc7_8);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc0) * (pc0 - pr8))) + 1)) * ((pr8 + ((pr8 < pc0) * (pc0 - pr8))) < (row0 + n_row))) * (other + (pc0 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc0) * (pc0 - pr8))) - row0) * n_col + (pc0 - ((pr8 < pc0) * (pc0 - pr8))))] = acc8_0;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc0) * (pc0 - pr8))) - row0) * n_col + (pc0 - ((pr8 < pc0) * (pc0 - pr8))))], acc8_0);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc3) * (pc3 - pr8))) + 1)) * ((pr8 + ((pr8 < pc3) * (pc3 - pr8))) < (row0 + n_row))) * (other + (pc3 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc3) * (pc3 - pr8))) - row0) * n_col + (pc3 - ((pr8 < pc3) * (pc3 - pr8))))] = acc8_3;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc3) * (pc3 - pr8))) - row0) * n_col + (pc3 - ((pr8 < pc3) * (pc3 - pr8))))], acc8_3);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc4) * (pc4 - pr8))) + 1)) * ((pr8 + ((pr8 < pc4) * (pc4 - pr8))) < (row0 + n_row))) * (other + (pc4 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc4) * (pc4 - pr8))) - row0) * n_col + (pc4 - ((pr8 < pc4) * (pc4 - pr8))))] = acc8_4;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc4) * (pc4 - pr8))) - row0) * n_col + (pc4 - ((pr8 < pc4) * (pc4 - pr8))))], acc8_4);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc6) * (pc6 - pr8))) + 1)) * ((pr8 + ((pr8 < pc6) * (pc6 - pr8))) < (row0 + n_row))) * (other + (pc6 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc6) * (pc6 - pr8))) - row0) * n_col + (pc6 - ((pr8 < pc6) * (pc6 - pr8))))] = acc8_6;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc6) * (pc6 - pr8))) - row0) * n_col + (pc6 - ((pr8 < pc6) * (pc6 - pr8))))], acc8_6);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc7) * (pc7 - pr8))) + 1)) * ((pr8 + ((pr8 < pc7) * (pc7 - pr8))) < (row0 + n_row))) * (other + (pc7 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc7) * (pc7 - pr8))) - row0) * n_col + (pc7 - ((pr8 < pc7) * (pc7 - pr8))))] = acc8_7;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc7) * (pc7 - pr8))) - row0) * n_col + (pc7 - ((pr8 < pc7) * (pc7 - pr8))))], acc8_7);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc8) * (pc8 - pr8))) + 1)) * ((pr8 + ((pr8 < pc8) * (pc8 - pr8))) < (row0 + n_row))) * (other + (pc8 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc8) * (pc8 - pr8))) - row0) * n_col + (pc8 - ((pr8 < pc8) * (pc8 - pr8))))] = acc8_8;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc8) * (pc8 - pr8))) - row0) * n_col + (pc8 - ((pr8 < pc8) * (pc8 - pr8))))], acc8_8);
                 }
             }
         } else {
             // diagonal bra shell pair: its lower triangle only
             if ((oc < od) + (od < oc)) {
                 if (((row0 < ((pr0 + ((pr0 < pc0) * (pc0 - pr0))) + 1)) * ((pr0 + ((pr0 < pc0) * (pc0 - pr0))) < (row0 + n_row))) * (other + (pc0 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc0) * (pc0 - pr0))) - row0) * n_col + (pc0 - ((pr0 < pc0) * (pc0 - pr0))))] = acc0_0;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc0) * (pc0 - pr0))) - row0) * n_col + (pc0 - ((pr0 < pc0) * (pc0 - pr0))))], acc0_0);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc1) * (pc1 - pr0))) + 1)) * ((pr0 + ((pr0 < pc1) * (pc1 - pr0))) < (row0 + n_row))) * (other + (pc1 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc1) * (pc1 - pr0))) - row0) * n_col + (pc1 - ((pr0 < pc1) * (pc1 - pr0))))] = acc0_1;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc1) * (pc1 - pr0))) - row0) * n_col + (pc1 - ((pr0 < pc1) * (pc1 - pr0))))], acc0_1);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc2) * (pc2 - pr0))) + 1)) * ((pr0 + ((pr0 < pc2) * (pc2 - pr0))) < (row0 + n_row))) * (other + (pc2 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc2) * (pc2 - pr0))) - row0) * n_col + (pc2 - ((pr0 < pc2) * (pc2 - pr0))))] = acc0_2;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc2) * (pc2 - pr0))) - row0) * n_col + (pc2 - ((pr0 < pc2) * (pc2 - pr0))))], acc0_2);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc3) * (pc3 - pr0))) + 1)) * ((pr0 + ((pr0 < pc3) * (pc3 - pr0))) < (row0 + n_row))) * (other + (pc3 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc3) * (pc3 - pr0))) - row0) * n_col + (pc3 - ((pr0 < pc3) * (pc3 - pr0))))] = acc0_3;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc3) * (pc3 - pr0))) - row0) * n_col + (pc3 - ((pr0 < pc3) * (pc3 - pr0))))], acc0_3);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc4) * (pc4 - pr0))) + 1)) * ((pr0 + ((pr0 < pc4) * (pc4 - pr0))) < (row0 + n_row))) * (other + (pc4 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc4) * (pc4 - pr0))) - row0) * n_col + (pc4 - ((pr0 < pc4) * (pc4 - pr0))))] = acc0_4;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc4) * (pc4 - pr0))) - row0) * n_col + (pc4 - ((pr0 < pc4) * (pc4 - pr0))))], acc0_4);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc5) * (pc5 - pr0))) + 1)) * ((pr0 + ((pr0 < pc5) * (pc5 - pr0))) < (row0 + n_row))) * (other + (pc5 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc5) * (pc5 - pr0))) - row0) * n_col + (pc5 - ((pr0 < pc5) * (pc5 - pr0))))] = acc0_5;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc5) * (pc5 - pr0))) - row0) * n_col + (pc5 - ((pr0 < pc5) * (pc5 - pr0))))], acc0_5);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc6) * (pc6 - pr0))) + 1)) * ((pr0 + ((pr0 < pc6) * (pc6 - pr0))) < (row0 + n_row))) * (other + (pc6 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc6) * (pc6 - pr0))) - row0) * n_col + (pc6 - ((pr0 < pc6) * (pc6 - pr0))))] = acc0_6;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc6) * (pc6 - pr0))) - row0) * n_col + (pc6 - ((pr0 < pc6) * (pc6 - pr0))))], acc0_6);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc7) * (pc7 - pr0))) + 1)) * ((pr0 + ((pr0 < pc7) * (pc7 - pr0))) < (row0 + n_row))) * (other + (pc7 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc7) * (pc7 - pr0))) - row0) * n_col + (pc7 - ((pr0 < pc7) * (pc7 - pr0))))] = acc0_7;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc7) * (pc7 - pr0))) - row0) * n_col + (pc7 - ((pr0 < pc7) * (pc7 - pr0))))], acc0_7);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc8) * (pc8 - pr0))) + 1)) * ((pr0 + ((pr0 < pc8) * (pc8 - pr0))) < (row0 + n_row))) * (other + (pc8 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc8) * (pc8 - pr0))) - row0) * n_col + (pc8 - ((pr0 < pc8) * (pc8 - pr0))))] = acc0_8;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc8) * (pc8 - pr0))) - row0) * n_col + (pc8 - ((pr0 < pc8) * (pc8 - pr0))))], acc0_8);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc0) * (pc0 - pr3))) + 1)) * ((pr3 + ((pr3 < pc0) * (pc0 - pr3))) < (row0 + n_row))) * (other + (pc0 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc0) * (pc0 - pr3))) - row0) * n_col + (pc0 - ((pr3 < pc0) * (pc0 - pr3))))] = acc3_0;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc0) * (pc0 - pr3))) - row0) * n_col + (pc0 - ((pr3 < pc0) * (pc0 - pr3))))], acc3_0);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc1) * (pc1 - pr3))) + 1)) * ((pr3 + ((pr3 < pc1) * (pc1 - pr3))) < (row0 + n_row))) * (other + (pc1 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc1) * (pc1 - pr3))) - row0) * n_col + (pc1 - ((pr3 < pc1) * (pc1 - pr3))))] = acc3_1;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc1) * (pc1 - pr3))) - row0) * n_col + (pc1 - ((pr3 < pc1) * (pc1 - pr3))))], acc3_1);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc2) * (pc2 - pr3))) + 1)) * ((pr3 + ((pr3 < pc2) * (pc2 - pr3))) < (row0 + n_row))) * (other + (pc2 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc2) * (pc2 - pr3))) - row0) * n_col + (pc2 - ((pr3 < pc2) * (pc2 - pr3))))] = acc3_2;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc2) * (pc2 - pr3))) - row0) * n_col + (pc2 - ((pr3 < pc2) * (pc2 - pr3))))], acc3_2);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc3) * (pc3 - pr3))) + 1)) * ((pr3 + ((pr3 < pc3) * (pc3 - pr3))) < (row0 + n_row))) * (other + (pc3 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc3) * (pc3 - pr3))) - row0) * n_col + (pc3 - ((pr3 < pc3) * (pc3 - pr3))))] = acc3_3;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc3) * (pc3 - pr3))) - row0) * n_col + (pc3 - ((pr3 < pc3) * (pc3 - pr3))))], acc3_3);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc4) * (pc4 - pr3))) + 1)) * ((pr3 + ((pr3 < pc4) * (pc4 - pr3))) < (row0 + n_row))) * (other + (pc4 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc4) * (pc4 - pr3))) - row0) * n_col + (pc4 - ((pr3 < pc4) * (pc4 - pr3))))] = acc3_4;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc4) * (pc4 - pr3))) - row0) * n_col + (pc4 - ((pr3 < pc4) * (pc4 - pr3))))], acc3_4);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc5) * (pc5 - pr3))) + 1)) * ((pr3 + ((pr3 < pc5) * (pc5 - pr3))) < (row0 + n_row))) * (other + (pc5 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc5) * (pc5 - pr3))) - row0) * n_col + (pc5 - ((pr3 < pc5) * (pc5 - pr3))))] = acc3_5;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc5) * (pc5 - pr3))) - row0) * n_col + (pc5 - ((pr3 < pc5) * (pc5 - pr3))))], acc3_5);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc6) * (pc6 - pr3))) + 1)) * ((pr3 + ((pr3 < pc6) * (pc6 - pr3))) < (row0 + n_row))) * (other + (pc6 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc6) * (pc6 - pr3))) - row0) * n_col + (pc6 - ((pr3 < pc6) * (pc6 - pr3))))] = acc3_6;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc6) * (pc6 - pr3))) - row0) * n_col + (pc6 - ((pr3 < pc6) * (pc6 - pr3))))], acc3_6);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc7) * (pc7 - pr3))) + 1)) * ((pr3 + ((pr3 < pc7) * (pc7 - pr3))) < (row0 + n_row))) * (other + (pc7 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc7) * (pc7 - pr3))) - row0) * n_col + (pc7 - ((pr3 < pc7) * (pc7 - pr3))))] = acc3_7;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc7) * (pc7 - pr3))) - row0) * n_col + (pc7 - ((pr3 < pc7) * (pc7 - pr3))))], acc3_7);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc8) * (pc8 - pr3))) + 1)) * ((pr3 + ((pr3 < pc8) * (pc8 - pr3))) < (row0 + n_row))) * (other + (pc8 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc8) * (pc8 - pr3))) - row0) * n_col + (pc8 - ((pr3 < pc8) * (pc8 - pr3))))] = acc3_8;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc8) * (pc8 - pr3))) - row0) * n_col + (pc8 - ((pr3 < pc8) * (pc8 - pr3))))], acc3_8);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc0) * (pc0 - pr4))) + 1)) * ((pr4 + ((pr4 < pc0) * (pc0 - pr4))) < (row0 + n_row))) * (other + (pc0 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc0) * (pc0 - pr4))) - row0) * n_col + (pc0 - ((pr4 < pc0) * (pc0 - pr4))))] = acc4_0;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc0) * (pc0 - pr4))) - row0) * n_col + (pc0 - ((pr4 < pc0) * (pc0 - pr4))))], acc4_0);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc1) * (pc1 - pr4))) + 1)) * ((pr4 + ((pr4 < pc1) * (pc1 - pr4))) < (row0 + n_row))) * (other + (pc1 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc1) * (pc1 - pr4))) - row0) * n_col + (pc1 - ((pr4 < pc1) * (pc1 - pr4))))] = acc4_1;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc1) * (pc1 - pr4))) - row0) * n_col + (pc1 - ((pr4 < pc1) * (pc1 - pr4))))], acc4_1);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc2) * (pc2 - pr4))) + 1)) * ((pr4 + ((pr4 < pc2) * (pc2 - pr4))) < (row0 + n_row))) * (other + (pc2 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc2) * (pc2 - pr4))) - row0) * n_col + (pc2 - ((pr4 < pc2) * (pc2 - pr4))))] = acc4_2;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc2) * (pc2 - pr4))) - row0) * n_col + (pc2 - ((pr4 < pc2) * (pc2 - pr4))))], acc4_2);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc3) * (pc3 - pr4))) + 1)) * ((pr4 + ((pr4 < pc3) * (pc3 - pr4))) < (row0 + n_row))) * (other + (pc3 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc3) * (pc3 - pr4))) - row0) * n_col + (pc3 - ((pr4 < pc3) * (pc3 - pr4))))] = acc4_3;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc3) * (pc3 - pr4))) - row0) * n_col + (pc3 - ((pr4 < pc3) * (pc3 - pr4))))], acc4_3);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc4) * (pc4 - pr4))) + 1)) * ((pr4 + ((pr4 < pc4) * (pc4 - pr4))) < (row0 + n_row))) * (other + (pc4 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc4) * (pc4 - pr4))) - row0) * n_col + (pc4 - ((pr4 < pc4) * (pc4 - pr4))))] = acc4_4;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc4) * (pc4 - pr4))) - row0) * n_col + (pc4 - ((pr4 < pc4) * (pc4 - pr4))))], acc4_4);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc5) * (pc5 - pr4))) + 1)) * ((pr4 + ((pr4 < pc5) * (pc5 - pr4))) < (row0 + n_row))) * (other + (pc5 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc5) * (pc5 - pr4))) - row0) * n_col + (pc5 - ((pr4 < pc5) * (pc5 - pr4))))] = acc4_5;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc5) * (pc5 - pr4))) - row0) * n_col + (pc5 - ((pr4 < pc5) * (pc5 - pr4))))], acc4_5);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc6) * (pc6 - pr4))) + 1)) * ((pr4 + ((pr4 < pc6) * (pc6 - pr4))) < (row0 + n_row))) * (other + (pc6 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc6) * (pc6 - pr4))) - row0) * n_col + (pc6 - ((pr4 < pc6) * (pc6 - pr4))))] = acc4_6;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc6) * (pc6 - pr4))) - row0) * n_col + (pc6 - ((pr4 < pc6) * (pc6 - pr4))))], acc4_6);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc7) * (pc7 - pr4))) + 1)) * ((pr4 + ((pr4 < pc7) * (pc7 - pr4))) < (row0 + n_row))) * (other + (pc7 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc7) * (pc7 - pr4))) - row0) * n_col + (pc7 - ((pr4 < pc7) * (pc7 - pr4))))] = acc4_7;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc7) * (pc7 - pr4))) - row0) * n_col + (pc7 - ((pr4 < pc7) * (pc7 - pr4))))], acc4_7);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc8) * (pc8 - pr4))) + 1)) * ((pr4 + ((pr4 < pc8) * (pc8 - pr4))) < (row0 + n_row))) * (other + (pc8 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc8) * (pc8 - pr4))) - row0) * n_col + (pc8 - ((pr4 < pc8) * (pc8 - pr4))))] = acc4_8;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc8) * (pc8 - pr4))) - row0) * n_col + (pc8 - ((pr4 < pc8) * (pc8 - pr4))))], acc4_8);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc0) * (pc0 - pr6))) + 1)) * ((pr6 + ((pr6 < pc0) * (pc0 - pr6))) < (row0 + n_row))) * (other + (pc0 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc0) * (pc0 - pr6))) - row0) * n_col + (pc0 - ((pr6 < pc0) * (pc0 - pr6))))] = acc6_0;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc0) * (pc0 - pr6))) - row0) * n_col + (pc0 - ((pr6 < pc0) * (pc0 - pr6))))], acc6_0);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc1) * (pc1 - pr6))) + 1)) * ((pr6 + ((pr6 < pc1) * (pc1 - pr6))) < (row0 + n_row))) * (other + (pc1 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc1) * (pc1 - pr6))) - row0) * n_col + (pc1 - ((pr6 < pc1) * (pc1 - pr6))))] = acc6_1;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc1) * (pc1 - pr6))) - row0) * n_col + (pc1 - ((pr6 < pc1) * (pc1 - pr6))))], acc6_1);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc2) * (pc2 - pr6))) + 1)) * ((pr6 + ((pr6 < pc2) * (pc2 - pr6))) < (row0 + n_row))) * (other + (pc2 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc2) * (pc2 - pr6))) - row0) * n_col + (pc2 - ((pr6 < pc2) * (pc2 - pr6))))] = acc6_2;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc2) * (pc2 - pr6))) - row0) * n_col + (pc2 - ((pr6 < pc2) * (pc2 - pr6))))], acc6_2);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc3) * (pc3 - pr6))) + 1)) * ((pr6 + ((pr6 < pc3) * (pc3 - pr6))) < (row0 + n_row))) * (other + (pc3 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc3) * (pc3 - pr6))) - row0) * n_col + (pc3 - ((pr6 < pc3) * (pc3 - pr6))))] = acc6_3;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc3) * (pc3 - pr6))) - row0) * n_col + (pc3 - ((pr6 < pc3) * (pc3 - pr6))))], acc6_3);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc4) * (pc4 - pr6))) + 1)) * ((pr6 + ((pr6 < pc4) * (pc4 - pr6))) < (row0 + n_row))) * (other + (pc4 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc4) * (pc4 - pr6))) - row0) * n_col + (pc4 - ((pr6 < pc4) * (pc4 - pr6))))] = acc6_4;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc4) * (pc4 - pr6))) - row0) * n_col + (pc4 - ((pr6 < pc4) * (pc4 - pr6))))], acc6_4);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc5) * (pc5 - pr6))) + 1)) * ((pr6 + ((pr6 < pc5) * (pc5 - pr6))) < (row0 + n_row))) * (other + (pc5 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc5) * (pc5 - pr6))) - row0) * n_col + (pc5 - ((pr6 < pc5) * (pc5 - pr6))))] = acc6_5;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc5) * (pc5 - pr6))) - row0) * n_col + (pc5 - ((pr6 < pc5) * (pc5 - pr6))))], acc6_5);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc6) * (pc6 - pr6))) + 1)) * ((pr6 + ((pr6 < pc6) * (pc6 - pr6))) < (row0 + n_row))) * (other + (pc6 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc6) * (pc6 - pr6))) - row0) * n_col + (pc6 - ((pr6 < pc6) * (pc6 - pr6))))] = acc6_6;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc6) * (pc6 - pr6))) - row0) * n_col + (pc6 - ((pr6 < pc6) * (pc6 - pr6))))], acc6_6);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc7) * (pc7 - pr6))) + 1)) * ((pr6 + ((pr6 < pc7) * (pc7 - pr6))) < (row0 + n_row))) * (other + (pc7 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc7) * (pc7 - pr6))) - row0) * n_col + (pc7 - ((pr6 < pc7) * (pc7 - pr6))))] = acc6_7;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc7) * (pc7 - pr6))) - row0) * n_col + (pc7 - ((pr6 < pc7) * (pc7 - pr6))))], acc6_7);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc8) * (pc8 - pr6))) + 1)) * ((pr6 + ((pr6 < pc8) * (pc8 - pr6))) < (row0 + n_row))) * (other + (pc8 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc8) * (pc8 - pr6))) - row0) * n_col + (pc8 - ((pr6 < pc8) * (pc8 - pr6))))] = acc6_8;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc8) * (pc8 - pr6))) - row0) * n_col + (pc8 - ((pr6 < pc8) * (pc8 - pr6))))], acc6_8);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc0) * (pc0 - pr7))) + 1)) * ((pr7 + ((pr7 < pc0) * (pc0 - pr7))) < (row0 + n_row))) * (other + (pc0 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc0) * (pc0 - pr7))) - row0) * n_col + (pc0 - ((pr7 < pc0) * (pc0 - pr7))))] = acc7_0;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc0) * (pc0 - pr7))) - row0) * n_col + (pc0 - ((pr7 < pc0) * (pc0 - pr7))))], acc7_0);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc1) * (pc1 - pr7))) + 1)) * ((pr7 + ((pr7 < pc1) * (pc1 - pr7))) < (row0 + n_row))) * (other + (pc1 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc1) * (pc1 - pr7))) - row0) * n_col + (pc1 - ((pr7 < pc1) * (pc1 - pr7))))] = acc7_1;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc1) * (pc1 - pr7))) - row0) * n_col + (pc1 - ((pr7 < pc1) * (pc1 - pr7))))], acc7_1);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc2) * (pc2 - pr7))) + 1)) * ((pr7 + ((pr7 < pc2) * (pc2 - pr7))) < (row0 + n_row))) * (other + (pc2 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc2) * (pc2 - pr7))) - row0) * n_col + (pc2 - ((pr7 < pc2) * (pc2 - pr7))))] = acc7_2;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc2) * (pc2 - pr7))) - row0) * n_col + (pc2 - ((pr7 < pc2) * (pc2 - pr7))))], acc7_2);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc3) * (pc3 - pr7))) + 1)) * ((pr7 + ((pr7 < pc3) * (pc3 - pr7))) < (row0 + n_row))) * (other + (pc3 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc3) * (pc3 - pr7))) - row0) * n_col + (pc3 - ((pr7 < pc3) * (pc3 - pr7))))] = acc7_3;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc3) * (pc3 - pr7))) - row0) * n_col + (pc3 - ((pr7 < pc3) * (pc3 - pr7))))], acc7_3);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc4) * (pc4 - pr7))) + 1)) * ((pr7 + ((pr7 < pc4) * (pc4 - pr7))) < (row0 + n_row))) * (other + (pc4 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc4) * (pc4 - pr7))) - row0) * n_col + (pc4 - ((pr7 < pc4) * (pc4 - pr7))))] = acc7_4;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc4) * (pc4 - pr7))) - row0) * n_col + (pc4 - ((pr7 < pc4) * (pc4 - pr7))))], acc7_4);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc5) * (pc5 - pr7))) + 1)) * ((pr7 + ((pr7 < pc5) * (pc5 - pr7))) < (row0 + n_row))) * (other + (pc5 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc5) * (pc5 - pr7))) - row0) * n_col + (pc5 - ((pr7 < pc5) * (pc5 - pr7))))] = acc7_5;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc5) * (pc5 - pr7))) - row0) * n_col + (pc5 - ((pr7 < pc5) * (pc5 - pr7))))], acc7_5);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc6) * (pc6 - pr7))) + 1)) * ((pr7 + ((pr7 < pc6) * (pc6 - pr7))) < (row0 + n_row))) * (other + (pc6 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc6) * (pc6 - pr7))) - row0) * n_col + (pc6 - ((pr7 < pc6) * (pc6 - pr7))))] = acc7_6;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc6) * (pc6 - pr7))) - row0) * n_col + (pc6 - ((pr7 < pc6) * (pc6 - pr7))))], acc7_6);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc7) * (pc7 - pr7))) + 1)) * ((pr7 + ((pr7 < pc7) * (pc7 - pr7))) < (row0 + n_row))) * (other + (pc7 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc7) * (pc7 - pr7))) - row0) * n_col + (pc7 - ((pr7 < pc7) * (pc7 - pr7))))] = acc7_7;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc7) * (pc7 - pr7))) - row0) * n_col + (pc7 - ((pr7 < pc7) * (pc7 - pr7))))], acc7_7);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc8) * (pc8 - pr7))) + 1)) * ((pr7 + ((pr7 < pc8) * (pc8 - pr7))) < (row0 + n_row))) * (other + (pc8 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc8) * (pc8 - pr7))) - row0) * n_col + (pc8 - ((pr7 < pc8) * (pc8 - pr7))))] = acc7_8;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc8) * (pc8 - pr7))) - row0) * n_col + (pc8 - ((pr7 < pc8) * (pc8 - pr7))))], acc7_8);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc0) * (pc0 - pr8))) + 1)) * ((pr8 + ((pr8 < pc0) * (pc0 - pr8))) < (row0 + n_row))) * (other + (pc0 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc0) * (pc0 - pr8))) - row0) * n_col + (pc0 - ((pr8 < pc0) * (pc0 - pr8))))] = acc8_0;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc0) * (pc0 - pr8))) - row0) * n_col + (pc0 - ((pr8 < pc0) * (pc0 - pr8))))], acc8_0);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc1) * (pc1 - pr8))) + 1)) * ((pr8 + ((pr8 < pc1) * (pc1 - pr8))) < (row0 + n_row))) * (other + (pc1 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc1) * (pc1 - pr8))) - row0) * n_col + (pc1 - ((pr8 < pc1) * (pc1 - pr8))))] = acc8_1;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc1) * (pc1 - pr8))) - row0) * n_col + (pc1 - ((pr8 < pc1) * (pc1 - pr8))))], acc8_1);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc2) * (pc2 - pr8))) + 1)) * ((pr8 + ((pr8 < pc2) * (pc2 - pr8))) < (row0 + n_row))) * (other + (pc2 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc2) * (pc2 - pr8))) - row0) * n_col + (pc2 - ((pr8 < pc2) * (pc2 - pr8))))] = acc8_2;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc2) * (pc2 - pr8))) - row0) * n_col + (pc2 - ((pr8 < pc2) * (pc2 - pr8))))], acc8_2);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc3) * (pc3 - pr8))) + 1)) * ((pr8 + ((pr8 < pc3) * (pc3 - pr8))) < (row0 + n_row))) * (other + (pc3 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc3) * (pc3 - pr8))) - row0) * n_col + (pc3 - ((pr8 < pc3) * (pc3 - pr8))))] = acc8_3;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc3) * (pc3 - pr8))) - row0) * n_col + (pc3 - ((pr8 < pc3) * (pc3 - pr8))))], acc8_3);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc4) * (pc4 - pr8))) + 1)) * ((pr8 + ((pr8 < pc4) * (pc4 - pr8))) < (row0 + n_row))) * (other + (pc4 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc4) * (pc4 - pr8))) - row0) * n_col + (pc4 - ((pr8 < pc4) * (pc4 - pr8))))] = acc8_4;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc4) * (pc4 - pr8))) - row0) * n_col + (pc4 - ((pr8 < pc4) * (pc4 - pr8))))], acc8_4);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc5) * (pc5 - pr8))) + 1)) * ((pr8 + ((pr8 < pc5) * (pc5 - pr8))) < (row0 + n_row))) * (other + (pc5 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc5) * (pc5 - pr8))) - row0) * n_col + (pc5 - ((pr8 < pc5) * (pc5 - pr8))))] = acc8_5;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc5) * (pc5 - pr8))) - row0) * n_col + (pc5 - ((pr8 < pc5) * (pc5 - pr8))))], acc8_5);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc6) * (pc6 - pr8))) + 1)) * ((pr8 + ((pr8 < pc6) * (pc6 - pr8))) < (row0 + n_row))) * (other + (pc6 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc6) * (pc6 - pr8))) - row0) * n_col + (pc6 - ((pr8 < pc6) * (pc6 - pr8))))] = acc8_6;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc6) * (pc6 - pr8))) - row0) * n_col + (pc6 - ((pr8 < pc6) * (pc6 - pr8))))], acc8_6);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc7) * (pc7 - pr8))) + 1)) * ((pr8 + ((pr8 < pc7) * (pc7 - pr8))) < (row0 + n_row))) * (other + (pc7 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc7) * (pc7 - pr8))) - row0) * n_col + (pc7 - ((pr8 < pc7) * (pc7 - pr8))))] = acc8_7;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc7) * (pc7 - pr8))) - row0) * n_col + (pc7 - ((pr8 < pc7) * (pc7 - pr8))))], acc8_7);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc8) * (pc8 - pr8))) + 1)) * ((pr8 + ((pr8 < pc8) * (pc8 - pr8))) < (row0 + n_row))) * (other + (pc8 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc8) * (pc8 - pr8))) - row0) * n_col + (pc8 - ((pr8 < pc8) * (pc8 - pr8))))] = acc8_8;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc8) * (pc8 - pr8))) - row0) * n_col + (pc8 - ((pr8 < pc8) * (pc8 - pr8))))], acc8_8);
                 }
             } else {
                 // diagonal ket shell pair: its lower triangle only
                 if (((row0 < ((pr0 + ((pr0 < pc0) * (pc0 - pr0))) + 1)) * ((pr0 + ((pr0 < pc0) * (pc0 - pr0))) < (row0 + n_row))) * (other + (pc0 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc0) * (pc0 - pr0))) - row0) * n_col + (pc0 - ((pr0 < pc0) * (pc0 - pr0))))] = acc0_0;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc0) * (pc0 - pr0))) - row0) * n_col + (pc0 - ((pr0 < pc0) * (pc0 - pr0))))], acc0_0);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc3) * (pc3 - pr0))) + 1)) * ((pr0 + ((pr0 < pc3) * (pc3 - pr0))) < (row0 + n_row))) * (other + (pc3 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc3) * (pc3 - pr0))) - row0) * n_col + (pc3 - ((pr0 < pc3) * (pc3 - pr0))))] = acc0_3;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc3) * (pc3 - pr0))) - row0) * n_col + (pc3 - ((pr0 < pc3) * (pc3 - pr0))))], acc0_3);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc4) * (pc4 - pr0))) + 1)) * ((pr0 + ((pr0 < pc4) * (pc4 - pr0))) < (row0 + n_row))) * (other + (pc4 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc4) * (pc4 - pr0))) - row0) * n_col + (pc4 - ((pr0 < pc4) * (pc4 - pr0))))] = acc0_4;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc4) * (pc4 - pr0))) - row0) * n_col + (pc4 - ((pr0 < pc4) * (pc4 - pr0))))], acc0_4);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc6) * (pc6 - pr0))) + 1)) * ((pr0 + ((pr0 < pc6) * (pc6 - pr0))) < (row0 + n_row))) * (other + (pc6 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc6) * (pc6 - pr0))) - row0) * n_col + (pc6 - ((pr0 < pc6) * (pc6 - pr0))))] = acc0_6;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc6) * (pc6 - pr0))) - row0) * n_col + (pc6 - ((pr0 < pc6) * (pc6 - pr0))))], acc0_6);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc7) * (pc7 - pr0))) + 1)) * ((pr0 + ((pr0 < pc7) * (pc7 - pr0))) < (row0 + n_row))) * (other + (pc7 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc7) * (pc7 - pr0))) - row0) * n_col + (pc7 - ((pr0 < pc7) * (pc7 - pr0))))] = acc0_7;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc7) * (pc7 - pr0))) - row0) * n_col + (pc7 - ((pr0 < pc7) * (pc7 - pr0))))], acc0_7);
                 }
                 if (((row0 < ((pr0 + ((pr0 < pc8) * (pc8 - pr0))) + 1)) * ((pr0 + ((pr0 < pc8) * (pc8 - pr0))) < (row0 + n_row))) * (other + (pc8 < (pr0 + 1)))) {
-                    eri[(((pr0 + ((pr0 < pc8) * (pc8 - pr0))) - row0) * n_col + (pc8 - ((pr0 < pc8) * (pc8 - pr0))))] = acc0_8;
+                    atomicAdd(&eri[(((pr0 + ((pr0 < pc8) * (pc8 - pr0))) - row0) * n_col + (pc8 - ((pr0 < pc8) * (pc8 - pr0))))], acc0_8);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc0) * (pc0 - pr3))) + 1)) * ((pr3 + ((pr3 < pc0) * (pc0 - pr3))) < (row0 + n_row))) * (other + (pc0 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc0) * (pc0 - pr3))) - row0) * n_col + (pc0 - ((pr3 < pc0) * (pc0 - pr3))))] = acc3_0;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc0) * (pc0 - pr3))) - row0) * n_col + (pc0 - ((pr3 < pc0) * (pc0 - pr3))))], acc3_0);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc3) * (pc3 - pr3))) + 1)) * ((pr3 + ((pr3 < pc3) * (pc3 - pr3))) < (row0 + n_row))) * (other + (pc3 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc3) * (pc3 - pr3))) - row0) * n_col + (pc3 - ((pr3 < pc3) * (pc3 - pr3))))] = acc3_3;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc3) * (pc3 - pr3))) - row0) * n_col + (pc3 - ((pr3 < pc3) * (pc3 - pr3))))], acc3_3);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc4) * (pc4 - pr3))) + 1)) * ((pr3 + ((pr3 < pc4) * (pc4 - pr3))) < (row0 + n_row))) * (other + (pc4 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc4) * (pc4 - pr3))) - row0) * n_col + (pc4 - ((pr3 < pc4) * (pc4 - pr3))))] = acc3_4;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc4) * (pc4 - pr3))) - row0) * n_col + (pc4 - ((pr3 < pc4) * (pc4 - pr3))))], acc3_4);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc6) * (pc6 - pr3))) + 1)) * ((pr3 + ((pr3 < pc6) * (pc6 - pr3))) < (row0 + n_row))) * (other + (pc6 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc6) * (pc6 - pr3))) - row0) * n_col + (pc6 - ((pr3 < pc6) * (pc6 - pr3))))] = acc3_6;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc6) * (pc6 - pr3))) - row0) * n_col + (pc6 - ((pr3 < pc6) * (pc6 - pr3))))], acc3_6);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc7) * (pc7 - pr3))) + 1)) * ((pr3 + ((pr3 < pc7) * (pc7 - pr3))) < (row0 + n_row))) * (other + (pc7 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc7) * (pc7 - pr3))) - row0) * n_col + (pc7 - ((pr3 < pc7) * (pc7 - pr3))))] = acc3_7;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc7) * (pc7 - pr3))) - row0) * n_col + (pc7 - ((pr3 < pc7) * (pc7 - pr3))))], acc3_7);
                 }
                 if (((row0 < ((pr3 + ((pr3 < pc8) * (pc8 - pr3))) + 1)) * ((pr3 + ((pr3 < pc8) * (pc8 - pr3))) < (row0 + n_row))) * (other + (pc8 < (pr3 + 1)))) {
-                    eri[(((pr3 + ((pr3 < pc8) * (pc8 - pr3))) - row0) * n_col + (pc8 - ((pr3 < pc8) * (pc8 - pr3))))] = acc3_8;
+                    atomicAdd(&eri[(((pr3 + ((pr3 < pc8) * (pc8 - pr3))) - row0) * n_col + (pc8 - ((pr3 < pc8) * (pc8 - pr3))))], acc3_8);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc0) * (pc0 - pr4))) + 1)) * ((pr4 + ((pr4 < pc0) * (pc0 - pr4))) < (row0 + n_row))) * (other + (pc0 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc0) * (pc0 - pr4))) - row0) * n_col + (pc0 - ((pr4 < pc0) * (pc0 - pr4))))] = acc4_0;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc0) * (pc0 - pr4))) - row0) * n_col + (pc0 - ((pr4 < pc0) * (pc0 - pr4))))], acc4_0);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc3) * (pc3 - pr4))) + 1)) * ((pr4 + ((pr4 < pc3) * (pc3 - pr4))) < (row0 + n_row))) * (other + (pc3 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc3) * (pc3 - pr4))) - row0) * n_col + (pc3 - ((pr4 < pc3) * (pc3 - pr4))))] = acc4_3;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc3) * (pc3 - pr4))) - row0) * n_col + (pc3 - ((pr4 < pc3) * (pc3 - pr4))))], acc4_3);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc4) * (pc4 - pr4))) + 1)) * ((pr4 + ((pr4 < pc4) * (pc4 - pr4))) < (row0 + n_row))) * (other + (pc4 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc4) * (pc4 - pr4))) - row0) * n_col + (pc4 - ((pr4 < pc4) * (pc4 - pr4))))] = acc4_4;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc4) * (pc4 - pr4))) - row0) * n_col + (pc4 - ((pr4 < pc4) * (pc4 - pr4))))], acc4_4);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc6) * (pc6 - pr4))) + 1)) * ((pr4 + ((pr4 < pc6) * (pc6 - pr4))) < (row0 + n_row))) * (other + (pc6 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc6) * (pc6 - pr4))) - row0) * n_col + (pc6 - ((pr4 < pc6) * (pc6 - pr4))))] = acc4_6;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc6) * (pc6 - pr4))) - row0) * n_col + (pc6 - ((pr4 < pc6) * (pc6 - pr4))))], acc4_6);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc7) * (pc7 - pr4))) + 1)) * ((pr4 + ((pr4 < pc7) * (pc7 - pr4))) < (row0 + n_row))) * (other + (pc7 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc7) * (pc7 - pr4))) - row0) * n_col + (pc7 - ((pr4 < pc7) * (pc7 - pr4))))] = acc4_7;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc7) * (pc7 - pr4))) - row0) * n_col + (pc7 - ((pr4 < pc7) * (pc7 - pr4))))], acc4_7);
                 }
                 if (((row0 < ((pr4 + ((pr4 < pc8) * (pc8 - pr4))) + 1)) * ((pr4 + ((pr4 < pc8) * (pc8 - pr4))) < (row0 + n_row))) * (other + (pc8 < (pr4 + 1)))) {
-                    eri[(((pr4 + ((pr4 < pc8) * (pc8 - pr4))) - row0) * n_col + (pc8 - ((pr4 < pc8) * (pc8 - pr4))))] = acc4_8;
+                    atomicAdd(&eri[(((pr4 + ((pr4 < pc8) * (pc8 - pr4))) - row0) * n_col + (pc8 - ((pr4 < pc8) * (pc8 - pr4))))], acc4_8);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc0) * (pc0 - pr6))) + 1)) * ((pr6 + ((pr6 < pc0) * (pc0 - pr6))) < (row0 + n_row))) * (other + (pc0 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc0) * (pc0 - pr6))) - row0) * n_col + (pc0 - ((pr6 < pc0) * (pc0 - pr6))))] = acc6_0;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc0) * (pc0 - pr6))) - row0) * n_col + (pc0 - ((pr6 < pc0) * (pc0 - pr6))))], acc6_0);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc3) * (pc3 - pr6))) + 1)) * ((pr6 + ((pr6 < pc3) * (pc3 - pr6))) < (row0 + n_row))) * (other + (pc3 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc3) * (pc3 - pr6))) - row0) * n_col + (pc3 - ((pr6 < pc3) * (pc3 - pr6))))] = acc6_3;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc3) * (pc3 - pr6))) - row0) * n_col + (pc3 - ((pr6 < pc3) * (pc3 - pr6))))], acc6_3);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc4) * (pc4 - pr6))) + 1)) * ((pr6 + ((pr6 < pc4) * (pc4 - pr6))) < (row0 + n_row))) * (other + (pc4 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc4) * (pc4 - pr6))) - row0) * n_col + (pc4 - ((pr6 < pc4) * (pc4 - pr6))))] = acc6_4;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc4) * (pc4 - pr6))) - row0) * n_col + (pc4 - ((pr6 < pc4) * (pc4 - pr6))))], acc6_4);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc6) * (pc6 - pr6))) + 1)) * ((pr6 + ((pr6 < pc6) * (pc6 - pr6))) < (row0 + n_row))) * (other + (pc6 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc6) * (pc6 - pr6))) - row0) * n_col + (pc6 - ((pr6 < pc6) * (pc6 - pr6))))] = acc6_6;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc6) * (pc6 - pr6))) - row0) * n_col + (pc6 - ((pr6 < pc6) * (pc6 - pr6))))], acc6_6);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc7) * (pc7 - pr6))) + 1)) * ((pr6 + ((pr6 < pc7) * (pc7 - pr6))) < (row0 + n_row))) * (other + (pc7 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc7) * (pc7 - pr6))) - row0) * n_col + (pc7 - ((pr6 < pc7) * (pc7 - pr6))))] = acc6_7;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc7) * (pc7 - pr6))) - row0) * n_col + (pc7 - ((pr6 < pc7) * (pc7 - pr6))))], acc6_7);
                 }
                 if (((row0 < ((pr6 + ((pr6 < pc8) * (pc8 - pr6))) + 1)) * ((pr6 + ((pr6 < pc8) * (pc8 - pr6))) < (row0 + n_row))) * (other + (pc8 < (pr6 + 1)))) {
-                    eri[(((pr6 + ((pr6 < pc8) * (pc8 - pr6))) - row0) * n_col + (pc8 - ((pr6 < pc8) * (pc8 - pr6))))] = acc6_8;
+                    atomicAdd(&eri[(((pr6 + ((pr6 < pc8) * (pc8 - pr6))) - row0) * n_col + (pc8 - ((pr6 < pc8) * (pc8 - pr6))))], acc6_8);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc0) * (pc0 - pr7))) + 1)) * ((pr7 + ((pr7 < pc0) * (pc0 - pr7))) < (row0 + n_row))) * (other + (pc0 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc0) * (pc0 - pr7))) - row0) * n_col + (pc0 - ((pr7 < pc0) * (pc0 - pr7))))] = acc7_0;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc0) * (pc0 - pr7))) - row0) * n_col + (pc0 - ((pr7 < pc0) * (pc0 - pr7))))], acc7_0);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc3) * (pc3 - pr7))) + 1)) * ((pr7 + ((pr7 < pc3) * (pc3 - pr7))) < (row0 + n_row))) * (other + (pc3 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc3) * (pc3 - pr7))) - row0) * n_col + (pc3 - ((pr7 < pc3) * (pc3 - pr7))))] = acc7_3;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc3) * (pc3 - pr7))) - row0) * n_col + (pc3 - ((pr7 < pc3) * (pc3 - pr7))))], acc7_3);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc4) * (pc4 - pr7))) + 1)) * ((pr7 + ((pr7 < pc4) * (pc4 - pr7))) < (row0 + n_row))) * (other + (pc4 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc4) * (pc4 - pr7))) - row0) * n_col + (pc4 - ((pr7 < pc4) * (pc4 - pr7))))] = acc7_4;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc4) * (pc4 - pr7))) - row0) * n_col + (pc4 - ((pr7 < pc4) * (pc4 - pr7))))], acc7_4);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc6) * (pc6 - pr7))) + 1)) * ((pr7 + ((pr7 < pc6) * (pc6 - pr7))) < (row0 + n_row))) * (other + (pc6 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc6) * (pc6 - pr7))) - row0) * n_col + (pc6 - ((pr7 < pc6) * (pc6 - pr7))))] = acc7_6;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc6) * (pc6 - pr7))) - row0) * n_col + (pc6 - ((pr7 < pc6) * (pc6 - pr7))))], acc7_6);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc7) * (pc7 - pr7))) + 1)) * ((pr7 + ((pr7 < pc7) * (pc7 - pr7))) < (row0 + n_row))) * (other + (pc7 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc7) * (pc7 - pr7))) - row0) * n_col + (pc7 - ((pr7 < pc7) * (pc7 - pr7))))] = acc7_7;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc7) * (pc7 - pr7))) - row0) * n_col + (pc7 - ((pr7 < pc7) * (pc7 - pr7))))], acc7_7);
                 }
                 if (((row0 < ((pr7 + ((pr7 < pc8) * (pc8 - pr7))) + 1)) * ((pr7 + ((pr7 < pc8) * (pc8 - pr7))) < (row0 + n_row))) * (other + (pc8 < (pr7 + 1)))) {
-                    eri[(((pr7 + ((pr7 < pc8) * (pc8 - pr7))) - row0) * n_col + (pc8 - ((pr7 < pc8) * (pc8 - pr7))))] = acc7_8;
+                    atomicAdd(&eri[(((pr7 + ((pr7 < pc8) * (pc8 - pr7))) - row0) * n_col + (pc8 - ((pr7 < pc8) * (pc8 - pr7))))], acc7_8);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc0) * (pc0 - pr8))) + 1)) * ((pr8 + ((pr8 < pc0) * (pc0 - pr8))) < (row0 + n_row))) * (other + (pc0 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc0) * (pc0 - pr8))) - row0) * n_col + (pc0 - ((pr8 < pc0) * (pc0 - pr8))))] = acc8_0;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc0) * (pc0 - pr8))) - row0) * n_col + (pc0 - ((pr8 < pc0) * (pc0 - pr8))))], acc8_0);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc3) * (pc3 - pr8))) + 1)) * ((pr8 + ((pr8 < pc3) * (pc3 - pr8))) < (row0 + n_row))) * (other + (pc3 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc3) * (pc3 - pr8))) - row0) * n_col + (pc3 - ((pr8 < pc3) * (pc3 - pr8))))] = acc8_3;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc3) * (pc3 - pr8))) - row0) * n_col + (pc3 - ((pr8 < pc3) * (pc3 - pr8))))], acc8_3);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc4) * (pc4 - pr8))) + 1)) * ((pr8 + ((pr8 < pc4) * (pc4 - pr8))) < (row0 + n_row))) * (other + (pc4 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc4) * (pc4 - pr8))) - row0) * n_col + (pc4 - ((pr8 < pc4) * (pc4 - pr8))))] = acc8_4;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc4) * (pc4 - pr8))) - row0) * n_col + (pc4 - ((pr8 < pc4) * (pc4 - pr8))))], acc8_4);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc6) * (pc6 - pr8))) + 1)) * ((pr8 + ((pr8 < pc6) * (pc6 - pr8))) < (row0 + n_row))) * (other + (pc6 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc6) * (pc6 - pr8))) - row0) * n_col + (pc6 - ((pr8 < pc6) * (pc6 - pr8))))] = acc8_6;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc6) * (pc6 - pr8))) - row0) * n_col + (pc6 - ((pr8 < pc6) * (pc6 - pr8))))], acc8_6);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc7) * (pc7 - pr8))) + 1)) * ((pr8 + ((pr8 < pc7) * (pc7 - pr8))) < (row0 + n_row))) * (other + (pc7 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc7) * (pc7 - pr8))) - row0) * n_col + (pc7 - ((pr8 < pc7) * (pc7 - pr8))))] = acc8_7;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc7) * (pc7 - pr8))) - row0) * n_col + (pc7 - ((pr8 < pc7) * (pc7 - pr8))))], acc8_7);
                 }
                 if (((row0 < ((pr8 + ((pr8 < pc8) * (pc8 - pr8))) + 1)) * ((pr8 + ((pr8 < pc8) * (pc8 - pr8))) < (row0 + n_row))) * (other + (pc8 < (pr8 + 1)))) {
-                    eri[(((pr8 + ((pr8 < pc8) * (pc8 - pr8))) - row0) * n_col + (pc8 - ((pr8 < pc8) * (pc8 - pr8))))] = acc8_8;
+                    atomicAdd(&eri[(((pr8 + ((pr8 < pc8) * (pc8 - pr8))) - row0) * n_col + (pc8 - ((pr8 < pc8) * (pc8 - pr8))))], acc8_8);
                 }
             }
         }

@@ -18,7 +18,7 @@
 //!   it indexes and uploaded by the call itself before the launch
 //!   (`docs/gpu_layer.md`, "The safe wrapper").
 //! - [`G_PASSES`] and [`X_PASSES`] are the slabs' scatter passes, each a
-//!   [`Pass`]: a [`Term`], a scale, and a store or an add. [`pass_tasks`]
+//!   [`Pass`]: a [`Term`] and a scale, added onto the batch. [`pass_tasks`]
 //!   stages one pass's tasks of a class pair in a batch, one per target
 //!   block, each with its roles, and [`conventional_eri_pass`] launches
 //!   them, checked and uploaded as [`conventional_eri_class`]'s are.
@@ -266,50 +266,43 @@ impl Term {
     }
 }
 
-/// One scatter pass over a row batch: `slab <- scale term` when `add` is
-/// false, `slab += scale term` when it is true.
+/// One scatter pass over a row batch: `slab += scale term`, onto a batch
+/// zeroed before its slab's first pass.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pass {
     /// The integral each target element receives.
     pub term: Term,
     /// Its factor.
     pub scale: f64,
-    /// Added onto the batch's earlier passes, or stored.
-    pub add: bool,
 }
 
-/// `G = A − ½ X`'s passes, in order: `G <- (mn|ls)`, `G += −¼ (ml|ns)`,
+/// `G = A − ½ X`'s passes, in order: `G += (mn|ls)`, `G += −¼ (ml|ns)`,
 /// `G += −¼ (ms|nl)`.
 pub const G_PASSES: [Pass; 3] = [
     Pass {
         term: Term::Coulomb,
         scale: 1.0,
-        add: false,
     },
     Pass {
         term: Term::ExchangeL,
         scale: -0.25,
-        add: true,
     },
     Pass {
         term: Term::ExchangeS,
         scale: -0.25,
-        add: true,
     },
 ];
 
-/// `X = ½ ((ml|ns) + (ms|nl))`'s passes, in order: `X <- ½ (ml|ns)`,
+/// `X = ½ ((ml|ns) + (ms|nl))`'s passes, in order: `X += ½ (ml|ns)`,
 /// `X += ½ (ms|nl)`.
 pub const X_PASSES: [Pass; 2] = [
     Pass {
         term: Term::ExchangeL,
         scale: 0.5,
-        add: false,
     },
     Pass {
         term: Term::ExchangeS,
         scale: 0.5,
-        add: true,
     },
 ];
 
@@ -459,9 +452,12 @@ pub fn pass_tasks(
 ///   [`row_tasks`] writes them.
 /// - `eri` is the batch's rectangle, `(end − start) × end` doubles.
 ///
-/// Every element of the batch a task owns is a plain store; elements no
-/// task owns, and the rows of a task outside the batch, are untouched, so
-/// a batch is zeroed first and classes launched into it need no ordering.
+/// Every element of the batch a task owns is added into atomically, so a
+/// batch is zeroed first and classes launched into it need no ordering;
+/// elements no task owns, and the rows of a task outside the batch, are
+/// untouched. A pair may be several rows of its table, each a sub-range
+/// of its records (a sub-pair), with a task named once per sub-pair of
+/// each side: each adds its share ([`fb_conventional_eri_class`]).
 ///
 /// # Errors
 /// The upload's failure, or the launch's, as
@@ -599,8 +595,8 @@ pub fn conventional_eri_class<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
 /// its wait.
 ///
 /// Every task's whole quartet block is evaluated and each element placed at
-/// the target its roles name, `pass.scale` times the integral stored, or
-/// added when `pass.add`, onto the batch's earlier passes. `bra`, `ket`,
+/// the target its roles name, `pass.scale` times the integral added onto
+/// the batch's earlier passes. `bra`, `ket`,
 /// the counts, `tables_dev` and the batch are [`conventional_eri_class`]'s;
 /// `tables` is the bra pairs' table, the ket pairs' and the tasks as
 /// [`pass_tasks`] writes them for `pass.term`: the two index fields of
@@ -739,7 +735,6 @@ pub fn conventional_eri_pass<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
             (end - start) as i32,
             end as i32,
             pass.scale,
-            i32::from(pass.add),
             write_address(eri),
         )
     };

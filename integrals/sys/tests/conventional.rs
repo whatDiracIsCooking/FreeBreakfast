@@ -10,10 +10,9 @@
 //!   every task whose last shell is that f, against PySCF's `int2e_sph`
 //!   over the same basis JSON (`integrals/sys/tests/data/README.md`, "The conventional
 //!   ERI"). The bar is the path bar, 1e-10 of the largest element
-//!   (`docs/testing.md`, "Acceptance criteria"). The rectangle is filled
-//!   with a sentinel first: every element of the triangle must be written
-//!   (one owner each), and the upper half of the diagonal square must still
-//!   hold the sentinel.
+//!   (`docs/testing.md`, "Acceptance criteria"). The kernels add into the
+//!   rectangle, so its lower triangle is zeroed first and the upper half of
+//!   its diagonal square filled with a sentinel, which it must still hold.
 //! - A stray table entry, or a batch one element short, is refused before
 //!   anything is enqueued, naming the kernel: the batch still holds its
 //!   fill.
@@ -29,14 +28,13 @@
 //!   by their passes into the whole triangle and into three batches,
 //!   against a host gather of the A pass's whole triangle,
 //!   `X = ½ ((ml|ns) + (ms|nl))` and `G = A − ½ X`, at 1e-10 of each
-//!   slab's largest element; every lower element written, the upper half of
-//!   each diagonal square still the sentinel.
+//!   slab's largest element; the upper half of each diagonal square still
+//!   the sentinel.
 //! - Water's `G` in a cc-pVQZ read from a path (every class through
 //!   (gg|gg)), built by its passes into oxygen's g shell's row block,
 //!   against PySCF's `int2e_sph` combination `A − ½ X` over the same basis
 //!   JSON, every fifth element of the batch, at 1e-10 of the largest of
-//!   them; every lower element written, the upper half of the diagonal
-//!   square still the sentinel.
+//!   them; the upper half of the diagonal square still the sentinel.
 //! - A stray role is refused before anything is enqueued, naming the
 //!   kernel.
 
@@ -206,8 +204,23 @@ fn classes(budget: &Budget<'_>, stream: &Stream, basis: &BasisSet) -> Vec<Class>
         .collect()
 }
 
-/// The batch `[start, end)` of every class pair launched into a rectangle
-/// filled with the sentinel, read back.
+/// The rectangle of the batch `[start, end)` as a build hands it to the
+/// kernels, which add into it: its lower triangle zeroed, and the upper
+/// half of its diagonal square the sentinel, which nothing may write.
+fn lower_zeroed(
+    budget: &Budget<'_>,
+    stream: &Stream,
+    (start, end): (usize, usize),
+) -> DeviceBuf<f64> {
+    let sentinel = f64::from_ne_bytes([SENTINEL; 8]);
+    let rect: Vec<f64> = (start..end)
+        .flat_map(|r| (0..end).map(move |c| if c > r { sentinel } else { 0.0 }))
+        .collect();
+    device(budget, stream, &rect)
+}
+
+/// The batch `[start, end)` of every class pair launched into its
+/// [`lower_zeroed`] rectangle, read back.
 fn batch<D: fb_core_gpu::device::DeviceSlice<i32>>(
     budget: &Budget<'_>,
     stream: &Stream,
@@ -215,7 +228,7 @@ fn batch<D: fb_core_gpu::device::DeviceSlice<i32>>(
     classes: &[Class],
     (start, end): (usize, usize),
 ) -> Vec<f64> {
-    let mut eri = filled::<f64>(budget, stream, (end - start) * end);
+    let mut eri = lower_zeroed(budget, stream, (start, end));
     let mut pending = Vec::new();
     for (i, x) in classes.iter().enumerate() {
         for y in &classes[i..] {
@@ -608,8 +621,8 @@ fn each_pass_stages_one_owner_for_every_element_of_a_batch() {
     }
 }
 
-/// `passes` of the slab built into the batch `[start, end)` of a rectangle
-/// filled with the sentinel, in order on one stream, every class pair of
+/// `passes` of the slab built into the batch `[start, end)` of its
+/// [`lower_zeroed`] rectangle, in order on one stream, every class pair of
 /// each, and read back.
 fn slab<D: fb_core_gpu::device::DeviceSlice<i32>>(
     budget: &Budget<'_>,
@@ -619,7 +632,7 @@ fn slab<D: fb_core_gpu::device::DeviceSlice<i32>>(
     passes: &[Pass],
     (start, end): (usize, usize),
 ) -> Vec<f64> {
-    let mut eri = filled::<f64>(budget, stream, (end - start) * end);
+    let mut eri = lower_zeroed(budget, stream, (start, end));
     let mut pending = Vec::new();
     for &pass in passes {
         for (i, x) in classes.iter().enumerate() {

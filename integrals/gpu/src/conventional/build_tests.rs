@@ -1197,3 +1197,103 @@ fn a_limit_under_the_least_is_refused_naming_the_key_its_value_and_the_least() {
         "the least itself is accepted"
     );
 }
+
+/// A launch's split (`plan_split`, `write_split`), on the host: a table
+/// of a 400-record pair (two 20-primitive s shells), a 9-record one and a
+/// 1-record one, one pair class on both sides, every task its ket at or
+/// before its bra. Each task's sub-tasks cover its bra records times its
+/// ket records exactly once, with its roles; the sub-tasks are at most the
+/// kernel's target more than the tasks, the sub-pairs at most that many
+/// more than the pairs, and the deep task's sub-tasks each do at most
+/// `⌈√W⌉²` record pairs, `W = ⌈Σ work / T⌉`.
+#[test]
+fn a_launchs_split_covers_each_task_once() {
+    use super::build::{SubPairs, plan_split, write_split};
+    use fb_integrals_sys::FB_CONVENTIONAL_SPLIT_TARGET;
+
+    const PAIR: usize = 4;
+    const ROLE: usize = 5;
+    let target = FB_CONVENTIONAL_SPLIT_TARGET as usize;
+    // rec0, rec1, off_a, off_b of each pair, field-major.
+    let table = [0, 400, 409, 400, 409, 410, 0, 1, 2, 0, 1, 2];
+    let n = table.len() / PAIR;
+    let whole: Vec<(usize, usize)> = (0..n).flat_map(|i| (0..=i).map(move |j| (i, j))).collect();
+    let n_raw = whole.len();
+    // The raw tasks as `pass_tasks` lays them out: the two index fields,
+    // then each task's roles, here its own index in each field.
+    let mut raw = vec![0i32; (2 + ROLE) * n_raw];
+    for (t, &(i, j)) in whole.iter().enumerate() {
+        raw[t] = i as i32;
+        raw[n_raw + t] = j as i32;
+        raw[2 * n_raw + ROLE * t..2 * n_raw + ROLE * (t + 1)].fill(t as i32);
+    }
+    let pair = |t: usize| (raw[t] as usize, raw[n_raw + t] as usize);
+    let mut sub = SubPairs::new();
+    plan_split((&table, &table), true, (0..n_raw).map(pair), &mut sub);
+    let (mx, my) = sub.rows();
+    let n_sub = sub.tasks((0..n_raw).map(pair));
+    assert!(n_sub > n_raw, "the 400-record pair is cut");
+    assert!(n_sub <= n_raw + target, "{n_sub} sub-tasks of {n_raw}");
+    assert!(
+        mx <= n + target && my <= n + target,
+        "{mx}, {my} sub-pairs of {n}"
+    );
+    let mut out = vec![0i32; PAIR * (mx + my) + (2 + ROLE) * n_sub];
+    write_split((&table, &table), &sub, (&raw, n_raw), 0..n_raw, &mut out);
+    let rec = |base: usize, m: usize, k: usize| (out[base + k], out[base + m + k]);
+    let work: usize = whole
+        .iter()
+        .map(|&(i, j)| ((table[n + i] - table[i]) * (table[n + j] - table[j])) as usize)
+        .sum();
+    let w = work.div_ceil(target).max(1);
+    let cap = (1..).find(|c| c * c >= w).expect("a root") as i32;
+    let tasks = PAIR * (mx + my);
+    let mut covered = vec![0u32; 410 * 410];
+    for u in 0..n_sub {
+        let (a, b) = (out[tasks + u] as usize, out[tasks + n_sub + u] as usize);
+        let roles = &out[tasks + 2 * n_sub + ROLE * u..tasks + 2 * n_sub + ROLE * (u + 1)];
+        let t = roles[0] as usize;
+        assert!(roles.iter().all(|&r| r == roles[0]), "the roles are copied");
+        let (i, j) = whole[t];
+        let ((b0, b1), (k0, k1)) = (rec(0, mx, a), rec(PAIR * mx, my, b));
+        assert!(
+            table[i] <= b0 && b1 <= table[n + i],
+            "sub-pair {a} inside pair {i}"
+        );
+        assert!(
+            table[j] <= k0 && k1 <= table[n + j],
+            "sub-pair {b} inside pair {j}"
+        );
+        assert_eq!(
+            (
+                out[2 * mx + a],
+                out[3 * mx + a],
+                out[PAIR * mx + 2 * my + b]
+            ),
+            (table[2 * n + i], table[3 * n + i], table[2 * n + j]),
+            "a sub-pair carries its pair's offsets"
+        );
+        if (i, j) == (0, 0) {
+            assert!(
+                (b1 - b0) * (k1 - k0) <= cap * cap,
+                "a deep sub-task does at most ⌈√W⌉²"
+            );
+        }
+        for r in b0..b1 {
+            for c in k0..k1 {
+                covered[r as usize * 410 + c as usize] += 1;
+            }
+        }
+    }
+    for &(i, j) in &whole {
+        for r in table[i]..table[n + i] {
+            for c in table[j]..table[n + j] {
+                assert_eq!(
+                    covered[r as usize * 410 + c as usize],
+                    1,
+                    "({r}, {c}) of task ({i}, {j})"
+                );
+            }
+        }
+    }
+}

@@ -180,8 +180,8 @@ extern "C" fb_launch_status fb_conventional_eri_pass(
     const fb_primitive_pair_class_view *ket, const int32_t n_bpair, const int32_t *bra_pairs,
     const int32_t n_kpair, const int32_t *ket_pairs, const int32_t n_task, const int32_t *tasks,
     const int32_t *roles, const int32_t n_ao, const int32_t *pidx, const int32_t row0,
-    const int32_t n_row, const int32_t n_col, const double scale, const int32_t add, double *eri) {
-  if (roles == nullptr || add < 0 || add > 1) {
+    const int32_t n_row, const int32_t n_col, const double scale, double *eri) {
+  if (roles == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   Checked c{};
@@ -199,9 +199,9 @@ extern "C" fb_launch_status fb_conventional_eri_pass(
   const auto kp = [&](const int32_t f) { return field_of(ket_pairs, n_kpair, f); };
   const auto t = [&](const int32_t f) { return field_of(tasks, n_task, f); };
   kernel<<<c.blocks, free_breakfast::kFourWarps, 0, static_cast<wwr::wwrStream_t>(stream)>>>(
-      n_task, bra->n_rec, ket->n_rec, n_bpair, n_kpair, n_ao, row0, n_row, n_col, add, scale,
-      c.b[0], c.b[1], c.b[2], c.b[3], c.b[4], c.b[5], c.b[6], c.b[7], c.b[8], c.b[9], c.b[10],
-      c.k[0], c.k[1], c.k[2], c.k[3], c.k[4], c.k[5], c.k[6], c.k[7], c.k[8], c.k[9], c.k[10],
-      bp(0), bp(1), bp(2), bp(3), kp(0), kp(1), kp(2), kp(3), t(0), t(1), roles, pidx, eri);
+      n_task, bra->n_rec, ket->n_rec, n_bpair, n_kpair, n_ao, row0, n_row, n_col, scale, c.b[0],
+      c.b[1], c.b[2], c.b[3], c.b[4], c.b[5], c.b[6], c.b[7], c.b[8], c.b[9], c.b[10], c.k[0],
+      c.k[1], c.k[2], c.k[3], c.k[4], c.k[5], c.k[6], c.k[7], c.k[8], c.k[9], c.k[10], bp(0), bp(1),
+      bp(2), bp(3), kp(0), kp(1), kp(2), kp(3), t(0), t(1), roles, pidx, eri);
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }

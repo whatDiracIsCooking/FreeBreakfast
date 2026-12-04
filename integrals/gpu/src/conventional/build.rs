@@ -21,9 +21,9 @@ use fb_core_gpu::budget::{DeviceBuf, DeviceTenant, Layout, Lease, PinnedTenant, 
 use fb_core_gpu::device::{GpuResources, Pending, part, part_mut};
 use fb_core_gpu::flow::GpuStreams;
 use fb_integrals_sys::{
-    FB_CONVENTIONAL_PAIR_FIELDS, FB_CONVENTIONAL_ROLE_FIELDS, FB_CONVENTIONAL_TASK_FIELDS,
-    G_PASSES, Pass, RECORD_F64_FIELDS, RECORD_I32_FIELDS, X_PASSES, conventional_eri_pass,
-    pair_index, pass_tasks, shells_len, tables_len,
+    FB_CONVENTIONAL_PAIR_FIELDS, FB_CONVENTIONAL_ROLE_FIELDS, FB_CONVENTIONAL_SPLIT_TARGET,
+    FB_CONVENTIONAL_TASK_FIELDS, G_PASSES, Pass, RECORD_F64_FIELDS, RECORD_I32_FIELDS, X_PASSES,
+    conventional_eri_pass, pair_index, pass_tasks, shells_len, tables_len,
 };
 
 use super::pidx;
@@ -49,14 +49,191 @@ pub(super) const PASSES: usize = if G_PASSES.len() > X_PASSES.len() {
 /// 64-byte boundary, as `i32`s.
 const PAD: usize = 64 / size_of::<i32>();
 
+/// The sub-tasks a launch's split adds at most, the kernel's target
+/// (`docs/gpu_layer.md`, "Deep contractions").
+const SPLIT: usize = FB_CONVENTIONAL_SPLIT_TARGET as usize;
+
+/// One launch's pairs cut into sub-pairs ([`plan_split`]): each table's
+/// first sub-pair of each pair, and one past the last pair's last.
+pub(super) struct SubPairs {
+    first: [Vec<usize>; 2],
+}
+
+impl SubPairs {
+    /// Empty tables, for a launch's [`plan_split`].
+    pub(super) fn new() -> Self {
+        Self {
+            first: [Vec::new(), Vec::new()],
+        }
+    }
+
+    /// The sub-pairs of the bra table and the ket table.
+    pub(super) fn rows(&self) -> (usize, usize) {
+        (
+            self.first[0][self.first[0].len() - 1],
+            self.first[1][self.first[1].len() - 1],
+        )
+    }
+
+    /// The sub-tasks of the tasks `(i, j)`.
+    pub(super) fn tasks(&self, tasks: impl Iterator<Item = (usize, usize)>) -> usize {
+        let n = |side: usize, k: usize| self.first[side][k + 1] - self.first[side][k];
+        tasks.map(|(i, j)| n(0, i) * n(1, j)).sum()
+    }
+}
+
+/// A pair table's `k`-th pair's record count, `n` pairs.
+fn records(table: &[i32], n: usize, k: usize) -> i64 {
+    i64::from(table[n + k] - table[k])
+}
+
+/// The pieces a pair of `n` records is cut into at `cap`.
+fn pieces(n: i64, cap: i64) -> i64 {
+    ((n + cap - 1) / cap).max(1)
+}
+
+/// The split of one launch whose bra and ket tables are `tables` (one
+/// table when `same`, the bra's pair class being the ket's) and whose
+/// tasks are `tasks`, into `split` (`docs/gpu_layer.md`, "Deep
+/// contractions"): over the tasks' work, bra records times ket records,
+/// `W = max(1, ⌈Σ work / T⌉)` at the kernel's target `T`, a pair any task
+/// names with more than `cap = ⌈√W⌉` records is cut into `⌈n / cap⌉`
+/// near-equal sub-pairs, `cap` doubled until the sub-tasks are at most
+/// `T` more than the tasks; every other pair is one row. So a task's
+/// sub-tasks each do at most `cap²` record pairs, `⌈√W⌉²` unless doubled,
+/// and a launch's sub-pairs are at most `T` more than its pairs on each
+/// table.
+pub(super) fn plan_split(
+    tables: (&[i32], &[i32]),
+    same: bool,
+    tasks: impl Iterator<Item = (usize, usize)> + Clone,
+    split: &mut SubPairs,
+) {
+    let (tx, ty) = tables;
+    let (nx, ny) = (tx.len() / PAIR, ty.len() / PAIR);
+    let target = SPLIT as i64;
+    let (n_task, work) = tasks.clone().fold((0i64, 0i64), |(n, w), (i, j)| {
+        (n + 1, w + records(tx, nx, i) * records(ty, ny, j))
+    });
+    let w = ((work + target - 1) / target).max(1);
+    let mut cap = (w as f64).sqrt().ceil() as i64;
+    while cap * cap < w {
+        cap += 1;
+    }
+    let count = |cap: i64| -> i64 {
+        tasks
+            .clone()
+            .map(|(i, j)| pieces(records(tx, nx, i), cap) * pieces(records(ty, ny, j), cap))
+            .sum()
+    };
+    while count(cap) > n_task + target {
+        cap *= 2;
+    }
+    // Each table's pairs a task names, then each pair's first row.
+    for (side, n) in [(0, nx), (1, ny)] {
+        split.first[side].clear();
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "small scratch: a pair class's pairs and one, reused by every launch"
+        )]
+        split.first[side].resize(n + 1, 0);
+    }
+    for (i, j) in tasks {
+        split.first[0][i] = 1;
+        split.first[1][j] = 1;
+    }
+    if same {
+        for k in 0..nx {
+            let named = split.first[0][k] | split.first[1][k];
+            split.first[0][k] = named;
+            split.first[1][k] = named;
+        }
+    }
+    for (side, (table, n)) in [(tx, nx), (ty, ny)].into_iter().enumerate() {
+        let mut at = 0;
+        for k in 0..n {
+            let rows = if split.first[side][k] == 1 {
+                pieces(records(table, n, k), cap) as usize
+            } else {
+                1
+            };
+            split.first[side][k] = at;
+            at += rows;
+        }
+        split.first[side][n] = at;
+    }
+}
+
+/// `table`'s pairs cut by `first` (one row a pair, or `first[k + 1] −
+/// first[k]` near-equal sub-ranges of its records, its offsets copied),
+/// field-major into the head of `out`.
+fn write_sub_pairs(table: &[i32], first: &[usize], out: &mut [i32]) {
+    let n = table.len() / PAIR;
+    let m = first[n];
+    for k in 0..n {
+        let (r0, r1) = (table[k], table[n + k]);
+        let parts = (first[k + 1] - first[k]) as i32;
+        let (q, r) = ((r1 - r0) / parts, (r1 - r0) % parts);
+        let mut a = r0;
+        for p in 0..parts {
+            let row = first[k] + p as usize;
+            let b = a + q + i32::from(p < r);
+            out[row] = a;
+            out[m + row] = b;
+            out[2 * m + row] = table[2 * n + k];
+            out[3 * m + row] = table[3 * n + k];
+            a = b;
+        }
+    }
+}
+
+/// The launch's tables as [`conventional_eri_pass`] takes them, written
+/// into `out` from `split`: the bra table's sub-pairs, the ket table's,
+/// then each of `tasks`, a task's index `t` into `raw` (pairs `raw[t]`,
+/// `raw[n_raw + t]`, roles at `INDEX n_raw + ROLE t`), named once per
+/// sub-pair of its bra and of its ket with its roles copied.
+pub(super) fn write_split(
+    (tx, ty): (&[i32], &[i32]),
+    split: &SubPairs,
+    (raw, n_raw): (&[i32], usize),
+    tasks: impl Iterator<Item = usize> + Clone,
+    out: &mut [i32],
+) {
+    let (mx, my) = split.rows();
+    write_sub_pairs(tx, &split.first[0], &mut out[..PAIR * mx]);
+    write_sub_pairs(ty, &split.first[1], &mut out[PAIR * mx..PAIR * (mx + my)]);
+    let pair = |t: usize| (raw[t] as usize, raw[n_raw + t] as usize);
+    let n_sub = split.tasks(tasks.clone().map(pair));
+    let base = PAIR * (mx + my);
+    let roles = base + INDEX * n_sub;
+    let mut u = 0;
+    for t in tasks {
+        let (i, j) = pair(t);
+        let from = INDEX * n_raw + ROLE * t;
+        for a in split.first[0][i]..split.first[0][i + 1] {
+            for b in split.first[1][j]..split.first[1][j + 1] {
+                // Sub-pair indices below a table's rows, i32 by the launch's
+                // contracts.
+                out[base + u] = a as i32;
+                out[base + n_sub + u] = b as i32;
+                out[roles + ROLE * u..roles + ROLE * (u + 1)]
+                    .copy_from_slice(&raw[from..from + ROLE]);
+                u += 1;
+            }
+        }
+    }
+}
+
 /// The ERI buffer's and its pinned staging's regions during the build, at
 /// rectangles of `most` elements and a ring of `depth`: per ring buffer,
 /// the batch's rectangle and one launch's tables on the device, and in
 /// pinned memory the rectangle's host end and every launch's tables of a
 /// batch, each of its slab's passes. A task of a pass owns at least one
 /// element of its batch, so a pass has at most `most` tasks in a batch,
-/// and its pair tables are at most every class pair's. Both slabs share
-/// it, a batch of one at a time on each ring buffer.
+/// and its pair tables are at most every class pair's; a launch's split
+/// ([`plan_split`]) adds at most the kernel's target of sub-tasks to it,
+/// and as many sub-pairs to each of its two tables. Both slabs share it,
+/// a batch of one at a time on each ring buffer.
 pub(super) struct BuildLayout {
     pub(super) r: Regions,
     pub(super) p: Regions,
@@ -75,9 +252,11 @@ fn class_pairs(d: &EriDims) -> impl Iterator<Item = (usize, usize)> + '_ {
 pub(super) fn build_layout(d: &EriDims, most: usize, depth: usize) -> BuildLayout {
     let (mut r, mut p) = (Regions::default(), Regions::default());
     let widest = d.classes.iter().map(|c| c.n_pair).max().unwrap_or(0);
-    let launch = PAIR * 2 * widest + TASK * most;
+    let launch = PAIR * 2 * (widest + SPLIT) + TASK * (most + SPLIT);
     let launches = class_pairs(d).count();
-    let pass = PAIR * (d.classes.len() + 1) * d.n_shell_pair + TASK * most + PAD * launches;
+    let pass = PAIR * (d.classes.len() + 1) * d.n_shell_pair
+        + TASK * most
+        + ((2 * PAIR + TASK) * SPLIT + PAD) * launches;
     let batch = PASSES * pass;
     let mut l = BuildLayout {
         r: Regions::default(),
@@ -200,7 +379,9 @@ type Flight<'s> = (
 /// each kept when its two pairs' bounds' product, carried to the
 /// spherical functions by `factors` ([`spherical_factors`](crate::records::spherical_factors)), is at least
 /// `threshold` (all at 0), written with the two pair tables into the
-/// buffer's pinned tables and launched ([`conventional_eri_pass`]); then,
+/// buffer's pinned tables, each deep pair cut into sub-pairs and each
+/// task named once per sub-pair of its two ([`plan_split`]), and launched
+/// ([`conventional_eri_pass`]), its adds onto the zeroed rectangle; then,
 /// when it streams, the rectangle's download, landed when the buffer comes
 /// round: row `r`'s `r + 1` elements copied to its packed place, and with
 /// the fp32 copy cast to `f32` into the copy's, as the GPU's cast rounds
@@ -305,6 +486,7 @@ pub(super) fn gpu_build(
         .map(|&at| Some(pinned.tenant(&bl.p.span::<f64>(at, most))))
         .collect();
     let mut raw = scratch.pinned(g, sl.h_raw);
+    let mut sub = SubPairs::new();
     let base = pidx(rows.run().start, 0);
     let mut dropped = [[(0usize, 0.0f64); PASSES]; 2];
     let resident_count = rows.resident;
@@ -364,26 +546,21 @@ pub(super) fn gpu_build(
                     if n_task == 0 {
                         continue;
                     }
-                    let (nx, ny) = (cx.n_pair, cy.n_pair);
-                    let pairs = PAIR * (nx + ny);
-                    let mut h = pinned.tenant(&layout.span::<i32>(pairs + TASK * n_task));
-                    h[..PAIR * nx].copy_from_slice(tx);
-                    h[PAIR * nx..pairs].copy_from_slice(ty);
-                    let roles = pairs + INDEX * n_task;
-                    for (u, t) in (0..n_raw).filter(|&t| kept(t)).enumerate() {
-                        h[pairs + u] = raw[t];
-                        h[pairs + n_task + u] = raw[n_raw + t];
-                        let from = INDEX * n_raw + ROLE * t;
-                        h[roles + ROLE * u..roles + ROLE * (u + 1)]
-                            .copy_from_slice(&raw[from..from + ROLE]);
-                    }
+                    // The kept tasks, their deep pairs cut into sub-pairs.
+                    let tasks = (0..n_raw).filter(|&t| kept(t));
+                    let pair = |t: usize| (raw[t] as usize, raw[n_raw + t] as usize);
+                    plan_split((tx, ty), x == y, tasks.clone().map(pair), &mut sub);
+                    let (mx, my) = sub.rows();
+                    let n_sub = sub.tasks(tasks.clone().map(pair));
+                    let mut h = pinned.tenant(&layout.span::<i32>(PAIR * (mx + my) + TASK * n_sub));
+                    write_split((tx, ty), &sub, (&raw, n_raw), tasks, &mut h);
                     ups.push(conventional_eri_pass(
                         &indices[s],
                         *pass,
                         classes,
                         (cx.n_rec, &records.rec_f[x]),
                         (cy.n_rec, &records.rec_f[y]),
-                        (nx, ny, n_task),
+                        (mx, my, n_sub),
                         h,
                         &mut tables_dev[s],
                         (start, end),

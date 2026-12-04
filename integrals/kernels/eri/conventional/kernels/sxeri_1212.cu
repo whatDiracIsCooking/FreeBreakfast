@@ -40,7 +40,6 @@ __global__ void sxeri<1, 2, 1, 2>(
     int32_t row0,
     int32_t n_row,
     int32_t n_col,
-    int32_t add,
     double scale,
     const double* zeta_ab,
     const double* p_x,
@@ -85,7 +84,7 @@ __global__ void sxeri<1, 2, 1, 2>(
     (void)n_kpair;
     // full ERI SCATTER PASS, class (1,2|1,2) at L = 6: the whole block of each
     // task, element (a, b, c, d) to the target ((m n), (l s)) its roles name,
-    // scale w, store or add, rows [row0, row0 + n_row) of the lower triangle
+    // scale w, AtomicAdd, rows [row0, row0 + n_row) of the lower triangle
     // (eri/full_eri/packed.py, THE SCATTER PASSES)
     // SPHERICAL (FreeBreakfast#2320): every index a real solid harmonic in
     // aux_harmonics' convention (s and p the identity); n_ao, pidx and the offsets
@@ -649,10 +648,6 @@ __global__ void sxeri<1, 2, 1, 2>(
                     Ez[23] = Ez_1_2_3;
                 }
                 double w = (scale * (sb * s_cd[ik]));
-                // a storing pass (add == 0): the first record pair stores (+-) w v and every
-                // later one adds it; an adding pass adds every one onto the slab's earlier
-                // passes
-                int32_t first = (((ib < (b0 + 1)) * (ik < (k0 + 1))) * (add < 1));
                 // the chunk's rows, serially
                 for (int32_t xr = r0; xr < (r0 + 1); xr += 1) {
                     int32_t ra = (xr / 5);
@@ -757,11 +752,7 @@ __global__ void sxeri<1, 2, 1, 2>(
                                 for (int32_t sv_k = sxeri_1212_hc2_off[sig]; sv_k < sxeri_1212_hc2_off[(sig + 1)]; sv_k += 1) {
                                     sv = (sv + (sxeri_1212_hc2_val[sv_k] * Tl[sxeri_1212_hc2_idx[sv_k]]));
                                 }
-                                if (first) {
-                                    eri[(((pidx[((hm + ((sm2 * (oc + lam)) + (sm3 * (od + sig)))) * n_ao + (hn + ((sn2 * (oc + lam)) + (sn3 * (od + sig)))))] + ((pidx[((hm + ((sm2 * (oc + lam)) + (sm3 * (od + sig)))) * n_ao + (hn + ((sn2 * (oc + lam)) + (sn3 * (od + sig)))))] < pidx[((hl + ((sl2 * (oc + lam)) + (sl3 * (od + sig)))) * n_ao + (hs + ((ss2 * (oc + lam)) + (ss3 * (od + sig)))))]) * (pidx[((hl + ((sl2 * (oc + lam)) + (sl3 * (od + sig)))) * n_ao + (hs + ((ss2 * (oc + lam)) + (ss3 * (od + sig)))))] - pidx[((hm + ((sm2 * (oc + lam)) + (sm3 * (od + sig)))) * n_ao + (hn + ((sn2 * (oc + lam)) + (sn3 * (od + sig)))))]))) - row0) * n_col + (pidx[((hl + ((sl2 * (oc + lam)) + (sl3 * (od + sig)))) * n_ao + (hs + ((ss2 * (oc + lam)) + (ss3 * (od + sig)))))] - ((pidx[((hm + ((sm2 * (oc + lam)) + (sm3 * (od + sig)))) * n_ao + (hn + ((sn2 * (oc + lam)) + (sn3 * (od + sig)))))] < pidx[((hl + ((sl2 * (oc + lam)) + (sl3 * (od + sig)))) * n_ao + (hs + ((ss2 * (oc + lam)) + (ss3 * (od + sig)))))]) * (pidx[((hl + ((sl2 * (oc + lam)) + (sl3 * (od + sig)))) * n_ao + (hs + ((ss2 * (oc + lam)) + (ss3 * (od + sig)))))] - pidx[((hm + ((sm2 * (oc + lam)) + (sm3 * (od + sig)))) * n_ao + (hn + ((sn2 * (oc + lam)) + (sn3 * (od + sig)))))]))))] = (0.0 - (w * sv));
-                                } else {
-                                    eri[(((pidx[((hm + ((sm2 * (oc + lam)) + (sm3 * (od + sig)))) * n_ao + (hn + ((sn2 * (oc + lam)) + (sn3 * (od + sig)))))] + ((pidx[((hm + ((sm2 * (oc + lam)) + (sm3 * (od + sig)))) * n_ao + (hn + ((sn2 * (oc + lam)) + (sn3 * (od + sig)))))] < pidx[((hl + ((sl2 * (oc + lam)) + (sl3 * (od + sig)))) * n_ao + (hs + ((ss2 * (oc + lam)) + (ss3 * (od + sig)))))]) * (pidx[((hl + ((sl2 * (oc + lam)) + (sl3 * (od + sig)))) * n_ao + (hs + ((ss2 * (oc + lam)) + (ss3 * (od + sig)))))] - pidx[((hm + ((sm2 * (oc + lam)) + (sm3 * (od + sig)))) * n_ao + (hn + ((sn2 * (oc + lam)) + (sn3 * (od + sig)))))]))) - row0) * n_col + (pidx[((hl + ((sl2 * (oc + lam)) + (sl3 * (od + sig)))) * n_ao + (hs + ((ss2 * (oc + lam)) + (ss3 * (od + sig)))))] - ((pidx[((hm + ((sm2 * (oc + lam)) + (sm3 * (od + sig)))) * n_ao + (hn + ((sn2 * (oc + lam)) + (sn3 * (od + sig)))))] < pidx[((hl + ((sl2 * (oc + lam)) + (sl3 * (od + sig)))) * n_ao + (hs + ((ss2 * (oc + lam)) + (ss3 * (od + sig)))))]) * (pidx[((hl + ((sl2 * (oc + lam)) + (sl3 * (od + sig)))) * n_ao + (hs + ((ss2 * (oc + lam)) + (ss3 * (od + sig)))))] - pidx[((hm + ((sm2 * (oc + lam)) + (sm3 * (od + sig)))) * n_ao + (hn + ((sn2 * (oc + lam)) + (sn3 * (od + sig)))))]))))] = (eri[(((pidx[((hm + ((sm2 * (oc + lam)) + (sm3 * (od + sig)))) * n_ao + (hn + ((sn2 * (oc + lam)) + (sn3 * (od + sig)))))] + ((pidx[((hm + ((sm2 * (oc + lam)) + (sm3 * (od + sig)))) * n_ao + (hn + ((sn2 * (oc + lam)) + (sn3 * (od + sig)))))] < pidx[((hl + ((sl2 * (oc + lam)) + (sl3 * (od + sig)))) * n_ao + (hs + ((ss2 * (oc + lam)) + (ss3 * (od + sig)))))]) * (pidx[((hl + ((sl2 * (oc + lam)) + (sl3 * (od + sig)))) * n_ao + (hs + ((ss2 * (oc + lam)) + (ss3 * (od + sig)))))] - pidx[((hm + ((sm2 * (oc + lam)) + (sm3 * (od + sig)))) * n_ao + (hn + ((sn2 * (oc + lam)) + (sn3 * (od + sig)))))]))) - row0) * n_col + (pidx[((hl + ((sl2 * (oc + lam)) + (sl3 * (od + sig)))) * n_ao + (hs + ((ss2 * (oc + lam)) + (ss3 * (od + sig)))))] - ((pidx[((hm + ((sm2 * (oc + lam)) + (sm3 * (od + sig)))) * n_ao + (hn + ((sn2 * (oc + lam)) + (sn3 * (od + sig)))))] < pidx[((hl + ((sl2 * (oc + lam)) + (sl3 * (od + sig)))) * n_ao + (hs + ((ss2 * (oc + lam)) + (ss3 * (od + sig)))))]) * (pidx[((hl + ((sl2 * (oc + lam)) + (sl3 * (od + sig)))) * n_ao + (hs + ((ss2 * (oc + lam)) + (ss3 * (od + sig)))))] - pidx[((hm + ((sm2 * (oc + lam)) + (sm3 * (od + sig)))) * n_ao + (hn + ((sn2 * (oc + lam)) + (sn3 * (od + sig)))))]))))] - (w * sv));
-                                }
+                                atomicAdd(&eri[(((pidx[((hm + ((sm2 * (oc + lam)) + (sm3 * (od + sig)))) * n_ao + (hn + ((sn2 * (oc + lam)) + (sn3 * (od + sig)))))] + ((pidx[((hm + ((sm2 * (oc + lam)) + (sm3 * (od + sig)))) * n_ao + (hn + ((sn2 * (oc + lam)) + (sn3 * (od + sig)))))] < pidx[((hl + ((sl2 * (oc + lam)) + (sl3 * (od + sig)))) * n_ao + (hs + ((ss2 * (oc + lam)) + (ss3 * (od + sig)))))]) * (pidx[((hl + ((sl2 * (oc + lam)) + (sl3 * (od + sig)))) * n_ao + (hs + ((ss2 * (oc + lam)) + (ss3 * (od + sig)))))] - pidx[((hm + ((sm2 * (oc + lam)) + (sm3 * (od + sig)))) * n_ao + (hn + ((sn2 * (oc + lam)) + (sn3 * (od + sig)))))]))) - row0) * n_col + (pidx[((hl + ((sl2 * (oc + lam)) + (sl3 * (od + sig)))) * n_ao + (hs + ((ss2 * (oc + lam)) + (ss3 * (od + sig)))))] - ((pidx[((hm + ((sm2 * (oc + lam)) + (sm3 * (od + sig)))) * n_ao + (hn + ((sn2 * (oc + lam)) + (sn3 * (od + sig)))))] < pidx[((hl + ((sl2 * (oc + lam)) + (sl3 * (od + sig)))) * n_ao + (hs + ((ss2 * (oc + lam)) + (ss3 * (od + sig)))))]) * (pidx[((hl + ((sl2 * (oc + lam)) + (sl3 * (od + sig)))) * n_ao + (hs + ((ss2 * (oc + lam)) + (ss3 * (od + sig)))))] - pidx[((hm + ((sm2 * (oc + lam)) + (sm3 * (od + sig)))) * n_ao + (hn + ((sn2 * (oc + lam)) + (sn3 * (od + sig)))))]))))], (0.0 - (w * sv)));
                             }
                         }
                     }
