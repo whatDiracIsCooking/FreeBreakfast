@@ -35,6 +35,10 @@ four-index ERI under `[eri] mode = "conventional"`, is a method's design
 written before its milestone: the packing, the slabs `G` and `X` and
 their build, the triangle pass, the split over GPUs, what it holds and
 what refuses it, with the issue that builds each piece.
+[`mp2.md`](mp2.md), the closed-shell DF-MP2 energy under
+`calculation = "mp2"`, is a method's page of the same kind: the
+transform and the pair phase, the two steps, the `[mp2]` table, what it
+holds in each regime, and the bars.
 
 Two more documents are reference, not design: [`crates.md`](crates.md),
 every crate and module with what it ports and what it exports, and

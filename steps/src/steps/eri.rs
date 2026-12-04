@@ -39,6 +39,7 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::hessian::cross_columns;
 use crate::steps::hessian_response::{atom_batch, batch_least};
 use crate::steps::metric::MetricStep;
+use crate::steps::mp2::orbitals;
 use crate::steps::{Files, Report, aux_basis, lock_eri_and_every_gpu, table};
 
 /// The `eri` step: all-GPU, reading the metric, with [`Eri`] as its
@@ -182,6 +183,15 @@ impl Step<MainBus> for EriStep {
                 (run.0.max(cross.0), run.1.max(cross.1))
             }
             _ => (0, 0),
+        };
+        // With [mp2], `mp2_pairs`' transform at aux batches of one row
+        // too (`EriManager::transform_least`), whichever is larger.
+        let least = match orbitals(&shared.config, d) {
+            Some((_, o, v)) if shared.aux.is_some() => {
+                let transform = EriManager::transform_least(&d.eri, (o, v));
+                (least.0.max(transform.0), least.1.max(transform.1))
+            }
+            _ => least,
         };
         // Unset: the buffer's batches within the default limit, and the
         // resident rows from what each GPU's cap leaves.

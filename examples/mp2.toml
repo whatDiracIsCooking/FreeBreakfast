@@ -1,0 +1,30 @@
+# The closed-shell DF-MP2 energy of water in cc-pVDZ, over the DF-RHF's own
+# fit in cc-pVDZ-JKFIT, the 1s core of oxygen frozen. Writes scf.json,
+# orbitals.npy and orbital_energies.npy, as rhf.toml does, then mp2.json
+# (E_os, E_ss, E_corr, the total and the SCS energies, the frozen orbitals)
+# and pair_energies.npy (n_occ x n_occ x 2 over the active occupied
+# orbitals), beside budget.txt and timing.json.
+calculation = "mp2"    # the chain to the SCF, then mp2_pairs and mp2; a closed shell only
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required by "mp2", which reads the SCF's fitted ERI: there is no [mp2] aux_basis
+aux_basis = "cc-pvdz-jkfit"
+
+[scf]                  # the MP2 energy is first order in the orbitals' error: tighten the SCF for a tight E_corr
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+
+[mp2_pairs]            # load: read B_ia from the input's files; write: them, off by default
+load = false
+write = false
+
+[mp2]                  # optional
+frozen_core = true     # default true: the chemical core by element; false: all electrons; N: the lowest N occupied
+mem_per_gpu = 2147483648   # bytes of gpu0 the pair phase is cut within; default the larger of 2 GiB and its least
+load = false           # load: read mp2.json and pair_energies.npy from the input; write: them, on by default
+write = true

@@ -419,6 +419,7 @@ dependencies = [
  "fb-integrals-sys",
  "fb-io",
  "fb-localization-sys",
+ "fb-mp2",
  "fb-recipes",
  "fb-scf",
  "fb-stamps",

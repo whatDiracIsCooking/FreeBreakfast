@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use fb_basis::molecule::atom::Element;
+use fb_basis::molecule::atom::{Element, core_orbital_count};
 use fb_basis::molecule::{Molecule, nuclear_charge};
 use fb_basis::{BasisSet, BasisStamp, ShellStamp};
 use fb_core::error_handling::{Error, Result};
@@ -35,6 +35,7 @@ use crate::steps::hessian::{DfHessianOutput, HessianOutput};
 use crate::steps::hessian_response::HessianResponseOutput;
 use crate::steps::localization::LocalizationOutput;
 use crate::steps::metric::MetricOutput;
+use crate::steps::mp2::{Mp2Output, Mp2PairsOutput};
 use crate::steps::one_electron_gradient::OneElectronGradientOutput;
 use crate::steps::one_electron_hessian::OneElectronHessianOutput;
 use crate::steps::orthogonalizer::OrthogonalizerOutput;
@@ -161,6 +162,8 @@ pub struct Config {
     /// The closed-shell DF-RHF Hessian; absent, no Hessian steps, which
     /// read the gradient's.
     pub hessian: Option<HessianTable>,
+    /// The closed-shell DF-MP2 energy; absent, no MP2 steps.
+    pub mp2: Option<Mp2Table>,
     /// The `overlap` step's files ([`StepTable`]).
     pub overlap: Option<StepTable>,
     /// The `core_hamiltonian` step's files ([`StepTable`]).
@@ -179,6 +182,8 @@ pub struct Config {
     pub df_hessian: Option<StepTable>,
     /// The `hessian_response` step's files ([`StepTable`]).
     pub hessian_response: Option<StepTable>,
+    /// The `mp2_pairs` step's files ([`StepTable`]).
+    pub mp2_pairs: Option<StepTable>,
     /// GPUs, threads and caps.
     #[serde(default)]
     pub resources: ResourcesTable,
@@ -301,14 +306,15 @@ impl MoleculeTable {
 /// | `"localization"` | the chain to the SCF, and the localization; with `[stability]` the SCF's stability check | `[guess]`, `[eri]` (required), `[scf]`, `[localization]`, `[stability]` | the SCF's, `localization.json`, `localized_orbitals.npy`; with `[stability]`, `stability.json` |
 /// | `"gradient"` | the chain to the SCF, and the gradient; with `[stability]` the SCF's stability check | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[stability]` | the SCF's, `gradient.npy`, `gradient.json`; with `[stability]`, `stability.json` |
 /// | `"hessian"` | the chain to the SCF, the gradient, and the Hessian; with `[stability]` the SCF's stability check | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[hessian]`, `[stability]` | the gradient's, `hessian.npy`, `hessian.json`; with `[stability]`, `stability.json` |
+/// | `"mp2"` | the chain to the SCF, then `mp2_pairs` and `mp2`; with `[stability]` the SCF's stability check | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[stability]` | the SCF's, `mp2.json`, `pair_energies.npy`; with `[stability]`, `stability.json` |
 ///
 /// Each also reads the table of every other step it plans, which holds
 /// only that step's `load` and `write` ([`StepTable`]): the chain to the
 /// SCF's `[overlap]`, `[core_hamiltonian]`, `[orthogonalizer]` and
 /// `[metric]`, the gradient's `[one_electron_gradient]` and
-/// `[df_gradient]`, and the Hessian's `[one_electron_hessian]`,
-/// `[df_hessian]` and `[hessian_response]`. None plans a step by being
-/// present.
+/// `[df_gradient]`, the Hessian's `[one_electron_hessian]`,
+/// `[df_hessian]` and `[hessian_response]`, and the MP2's `[mp2_pairs]`.
+/// None plans a step by being present.
 ///
 /// An optional table it reads is at its defaults when absent. Parsing
 /// refuses, `InvalidConfig`, naming the file and the line: a table it
@@ -348,6 +354,9 @@ pub enum Calculation {
     /// `"hessian"`: that gradient, then the analytic nuclear Hessian and
     /// its harmonic frequencies ([`HessianTable`]).
     Hessian,
+    /// `"mp2"`: that SCF, closed-shell, then its DF-MP2 correlation energy
+    /// over the SCF's own fitted ERI ([`Mp2Table`]).
+    Mp2,
 }
 
 impl Calculation {
@@ -420,6 +429,21 @@ impl Calculation {
                     "stability",
                 ],
             ),
+            Calculation::Mp2 => (
+                "mp2",
+                &[
+                    "overlap",
+                    "core_hamiltonian",
+                    "guess",
+                    "orthogonalizer",
+                    "metric",
+                    "eri",
+                    "scf",
+                    "mp2_pairs",
+                    "mp2",
+                    "stability",
+                ],
+            ),
         }
     }
 }
@@ -432,7 +456,7 @@ impl Calculation {
 /// values are refused, so a calculation's open shell is refused by its
 /// own table first: `[hessian]`'s before `[gradient]`'s. Every step has a
 /// row, named as the step is.
-const OPTIONAL_TABLES: [OptionalTable; 16] = [
+const OPTIONAL_TABLES: [OptionalTable; 18] = [
     OptionalTable {
         name: "guess",
         load: |c| c.guess.as_ref().is_some_and(|t| t.load),
@@ -525,6 +549,17 @@ const OPTIONAL_TABLES: [OptionalTable; 16] = [
                 .as_ref()
                 .map_or(Ok(()), |_| GradientTable::check(&c.molecule, d))
         },
+    },
+    OptionalTable {
+        name: "mp2",
+        load: |c| c.mp2.as_ref().is_some_and(|t| t.load),
+        write: |c| c.mp2.as_ref().and_then(|t| t.write),
+        writes: true,
+        planned_with: Some("mp2"),
+        span: |s| s.mp2.as_ref().map(toml::Spanned::span),
+        at: |c| c.mp2.as_mut().map(|t| &mut t.at),
+        absent: Absent::Default(|c| c.mp2 = Some(Mp2Table::default())),
+        check: |c, d| c.mp2.as_ref().map_or(Ok(()), |t| t.check(c, d)),
     },
     OptionalTable {
         name: "overlap",
@@ -639,6 +674,17 @@ const OPTIONAL_TABLES: [OptionalTable; 16] = [
         absent: Absent::Allowed,
         check: |_, _| Ok(()),
     },
+    OptionalTable {
+        name: "mp2_pairs",
+        load: |c| c.mp2_pairs.as_ref().is_some_and(|t| t.load),
+        write: |c| c.mp2_pairs.as_ref().and_then(|t| t.write),
+        writes: false,
+        planned_with: Some("mp2"),
+        span: |s| s.mp2_pairs.as_ref().map(toml::Spanned::span),
+        at: |_| None,
+        absent: Absent::Allowed,
+        check: |_, _| Ok(()),
+    },
 ];
 
 /// An optional table: its name in the config, the step's, its `load`
@@ -683,6 +729,7 @@ struct Spans {
     stability: Option<toml::Spanned<toml::Value>>,
     gradient: Option<toml::Spanned<toml::Value>>,
     hessian: Option<toml::Spanned<toml::Value>>,
+    mp2: Option<toml::Spanned<toml::Value>>,
     overlap: Option<toml::Spanned<toml::Value>>,
     core_hamiltonian: Option<toml::Spanned<toml::Value>>,
     orthogonalizer: Option<toml::Spanned<toml::Value>>,
@@ -692,6 +739,7 @@ struct Spans {
     one_electron_hessian: Option<toml::Spanned<toml::Value>>,
     df_hessian: Option<toml::Spanned<toml::Value>>,
     hessian_response: Option<toml::Spanned<toml::Value>>,
+    mp2_pairs: Option<toml::Spanned<toml::Value>>,
 }
 
 /// `[molecule]`'s spin keys, spanned; every other key ignored.
@@ -1616,10 +1664,194 @@ impl HessianTable {
     }
 }
 
+/// `[mp2]`: the closed-shell DF-MP2 correlation energy at the converged
+/// DF-RHF, over the SCF's own fitted ERI, every key at its default when
+/// absent (`docs/mp2.md`, "Config"). There is no aux basis of its own: the
+/// steps read the `eri` step's manager. Setup refuses, each at its line: an
+/// open shell, `Unsupported` at `[molecule]`'s spin; `[eri] mode =
+/// "conventional"`, `Unsupported` naming that key; a frozen count at or
+/// past the occupied orbitals, a basis with no virtual orbital and a
+/// `mem_per_gpu` under the pair phase's least, `InvalidConfig` naming the
+/// key. An unknown key is refused as parsing refuses one, naming it and
+/// its line. `[scf]` keeps its defaults: the MP2 energy is first order in
+/// the orbitals' error, so a run that wants it tight sets the SCF's
+/// tolerances.
+///
+/// ```
+/// use std::path::Path;
+/// use fb_steps::Config;
+///
+/// let base = "calculation = \"mp2\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+/// let config = Config::parse(base, Path::new(".")).unwrap();
+/// assert_eq!(config.mp2.unwrap().frozen_core, None);
+/// let frozen = |value: &str| {
+///     let text = format!("{base}[mp2]\nfrozen_core = {value}\n");
+///     Config::parse(&text, Path::new(".")).map(|c| c.mp2.unwrap().frozen_core)
+/// };
+/// assert_eq!(frozen("true").unwrap(), None);
+/// assert_eq!(frozen("false").unwrap(), Some(0));
+/// assert_eq!(frozen("2").unwrap(), Some(2));
+/// let error = frozen("-1").unwrap_err();
+/// assert!(error.message.starts_with("config:9: invalid value: integer `-1`"), "{}", error.message);
+/// let error = Config::parse(&format!("{base}[mp2]\naux_basis = \"x\"\n"), Path::new("."))
+///     .unwrap_err();
+/// assert!(error.message.starts_with("config:9: unknown field `aux_basis`"), "{}", error.message);
+/// ```
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Mp2Table {
+    /// The occupied orbitals left out of the correlation, the lowest in
+    /// energy: `true`, the default, the chemical core counted from the
+    /// elements ([`Dims::n_core`]), held as `None`; `false`, none, the
+    /// all-electron calculation, held as `Some(0)`; an integer N, the
+    /// lowest N, `Some(N)`. A count at or past the occupied orbitals is
+    /// refused.
+    #[serde(deserialize_with = "frozen_core")]
+    pub frozen_core: Option<usize>,
+    /// The pair phase's device scratch on a GPU, bytes: the step limit the
+    /// occupied block's width and the regime are chosen within
+    /// ([`fb_mp2::PairPhase::new`]): B_ia resident when it fits beside one
+    /// orbital's V, streamed two blocks at a time otherwise. The step
+    /// declares what the phase takes of it, and the `eri` step's resident
+    /// rows of B take what the device cap then leaves. Under the phase's
+    /// least ([`fb_mp2::PairPhase::least_bytes`]) the plan is refused.
+    /// Absent, the larger of [`DEFAULT_MEM_PER_GPU`] and that least, which
+    /// refuses no plan.
+    ///
+    /// [`DEFAULT_MEM_PER_GPU`]: crate::DEFAULT_MEM_PER_GPU
+    pub mem_per_gpu: Option<u64>,
+    /// Whether the `mp2` step reads its files from the run's input
+    /// instead of doing its work. Default false.
+    pub load: bool,
+    /// Whether the `mp2` step writes its files at its end, `mp2.json` and
+    /// `pair_energies.npy`; absent, the step's default, true
+    /// ([`Config::writes`]).
+    pub write: Option<bool>,
+    /// Where the table was set, `<file>:<line>`: its own line.
+    #[serde(skip)]
+    at: String,
+}
+
+/// `[mp2] frozen_core`'s value: `true` is `None`, the chemical core;
+/// `false` is `Some(0)`; a count N is `Some(N)`. Anything else is refused
+/// naming what the key takes.
+fn frozen_core<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<usize>, D::Error> {
+    struct Visitor;
+    impl serde::de::Visitor<'_> for Visitor {
+        type Value = Option<usize>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("true, false or a count of frozen orbitals")
+        }
+
+        fn visit_bool<E: serde::de::Error>(
+            self,
+            core: bool,
+        ) -> std::result::Result<Self::Value, E> {
+            Ok(if core { None } else { Some(0) })
+        }
+
+        fn visit_i64<E: serde::de::Error>(self, n: i64) -> std::result::Result<Self::Value, E> {
+            usize::try_from(n)
+                .map(Some)
+                .map_err(|_| E::invalid_value(serde::de::Unexpected::Signed(n), &self))
+        }
+
+        fn visit_u64<E: serde::de::Error>(self, n: u64) -> std::result::Result<Self::Value, E> {
+            usize::try_from(n)
+                .map(Some)
+                .map_err(|_| E::invalid_value(serde::de::Unexpected::Unsigned(n), &self))
+        }
+    }
+    d.deserialize_any(Visitor)
+}
+
+impl Mp2Table {
+    /// The occupied orbitals left out of the correlation at `dims`:
+    /// `frozen_core`'s count, the chemical core's for `true`.
+    #[must_use]
+    pub fn frozen(&self, dims: &Dims) -> usize {
+        self.frozen_core.unwrap_or(dims.n_core)
+    }
+
+    /// The pair phase's limit at `dims`, bytes: `mem_per_gpu`, or unset the
+    /// larger of the default and the phase's least.
+    pub(crate) fn limit(&self, dims: &Dims) -> u64 {
+        let (o, v) = (
+            dims.n_beta.saturating_sub(self.frozen(dims)),
+            dims.n_ao.saturating_sub(dims.n_beta),
+        );
+        let least = fb_mp2::PairPhase::least_bytes(dims.eri.n_aux, o, v) as u64;
+        self.mem_per_gpu
+            .unwrap_or(crate::DEFAULT_MEM_PER_GPU.max(least))
+    }
+
+    /// Refuse an open shell, `Unsupported` at `[molecule]`'s spin line;
+    /// the conventional ERI, `Unsupported` naming `[eri] mode`; a frozen
+    /// count at or past the occupied orbitals, a basis with no virtual
+    /// orbital and a `mem_per_gpu` under the pair phase's least,
+    /// `InvalidConfig` naming the key; dimensions past the 32-bit extents
+    /// the phase's products take, `Unsupported`.
+    fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
+        if dims.n_alpha != dims.n_beta {
+            return Err(Error::unsupported(format!(
+                "{}: [molecule] multiplicity = {}: [mp2] is the closed-shell DF-MP2",
+                config.molecule.at, config.molecule.multiplicity
+            )));
+        }
+        let at = &self.at;
+        if let Some(eri) = config.eri.as_ref().filter(|_| config.conventional()) {
+            return Err(Error::unsupported(format!(
+                "{}: [eri] mode = \"conventional\": [mp2] reads the fitted ERI of the \
+                 preceding SCF, which the mode has not",
+                eri.at
+            )));
+        }
+        let (frozen, n_occ) = (self.frozen(dims), dims.n_beta);
+        if frozen >= n_occ {
+            let spelled = match self.frozen_core {
+                None => "true".to_owned(),
+                Some(n) => n.to_string(),
+            };
+            return Err(Error::config(format!(
+                "{at}: [mp2] frozen_core = {spelled} freezes {frozen} of the {n_occ} occupied \
+                 orbitals, which leaves none to correlate"
+            )));
+        }
+        let (q, o, v) = (dims.eri.n_aux, n_occ - frozen, dims.n_ao - n_occ);
+        if v == 0 {
+            return Err(Error::config(format!(
+                "{at}: [mp2]: the basis has no virtual orbital to correlate into"
+            )));
+        }
+        if [q, o, v, dims.n_ao]
+            .iter()
+            .any(|&e| i32::try_from(e).is_err())
+        {
+            return Err(Error::unsupported(format!(
+                "{at}: [mp2]: {q} aux functions, {o} occupied and {v} virtual orbitals are past \
+                 the 32-bit extents the pair phase's products take"
+            )));
+        }
+        let least = fb_mp2::PairPhase::least_bytes(q, o, v) as u64;
+        if let Some(limit) = self.mem_per_gpu.filter(|&limit| limit < least) {
+            return Err(Error::config(format!(
+                "{at}: [mp2] mem_per_gpu = {limit} holds no pair block: two orbitals' blocks of \
+                 B_ia and one pair's integrals need {least} bytes"
+            )));
+        }
+        Ok(())
+    }
+}
+
 /// The table of a step that has no options of its own, named as the step
 /// is (`[overlap]`, `[core_hamiltonian]`, `[orthogonalizer]`, `[metric]`,
 /// `[one_electron_gradient]`, `[df_gradient]`, `[one_electron_hessian]`,
-/// `[df_hessian]`, `[hessian_response]`): its `load` and `write` alone
+/// `[df_hessian]`, `[hessian_response]`, `[mp2_pairs]`): its `load` and
+/// `write` alone
 /// (`docs/step_files.md`, "Config"). None is required, and none plans its
 /// step by being present: a table whose step the config does not plan is
 /// refused at its line, `InvalidConfig`.
@@ -1737,7 +1969,7 @@ impl Config {
 
     /// Whether the step named `step` (its `NAME`) writes its files: its
     /// table's `write` where spelled, else the step's default, true for
-    /// `scf`, `localization`, `gradient`, `hessian` and the step
+    /// `scf`, `localization`, `stability`, `gradient`, `hessian`, `mp2` and the step
     /// `calculation` names (`overlap`, `guess`), false for every other
     /// step and for a name with no table (`docs/step_files.md`, "What is
     /// written").
@@ -1903,6 +2135,9 @@ pub struct Dims {
     pub n_alpha: usize,
     /// Occupied beta orbitals, the doubly occupied ones.
     pub n_beta: usize,
+    /// The chemical core's orbitals, counted from the elements
+    /// ([`core_orbital_count`]): what `[mp2] frozen_core = true` freezes.
+    pub n_core: usize,
     /// Spherical AOs: `eri.n_ao`, read from the one count.
     pub n_ao: usize,
     /// The counts only the density-fitted ERI reads, the `EriManager`'s
@@ -1912,11 +2147,12 @@ pub struct Dims {
 }
 
 impl Dims {
-    /// Count the dimensions of `basis`, `aux` and the occupations
-    /// `(n_alpha, n_beta)` ([`MoleculeTable::occupations`]), building no
-    /// array ([`EriDims::count`]).
+    /// Count the dimensions of `molecule`, `basis`, `aux` and the
+    /// occupations `(n_alpha, n_beta)` ([`MoleculeTable::occupations`]),
+    /// building no array ([`EriDims::count`]).
     #[must_use]
     pub fn count(
+        molecule: &Molecule,
         basis: &BasisSet,
         aux: Option<&BasisSet>,
         (n_alpha, n_beta): (usize, usize),
@@ -1926,6 +2162,7 @@ impl Dims {
             n_atom: basis.natoms() as usize,
             n_alpha,
             n_beta,
+            n_core: core_orbital_count(molecule.atoms()) as usize,
             n_ao: eri.n_ao,
             eri,
         }
@@ -1947,6 +2184,10 @@ pub struct Shared {
     pub dims: Dims,
     /// The nuclear repulsion energy, hartree.
     pub e_nuc: f64,
+    /// The host cap the ledger holds its heap and pinned bytes to, bytes:
+    /// what a step that refuses a slab past it by name compares with
+    /// (`mp2_pairs`).
+    pub(crate) host_cap: u64,
     locks: Locks,
     host_pool: HostPool,
     /// Whether an execute mode has finished: a step loads on the first
@@ -2017,6 +2258,8 @@ pub struct MainBus {
     pub(crate) hessian_response: Slot<HessianResponseOutput>,
     pub(crate) stability: Slot<StabilityOutput>,
     pub(crate) hessian: Slot<HessianOutput>,
+    pub(crate) mp2_pairs: Slot<Mp2PairsOutput>,
+    pub(crate) mp2: Slot<Mp2Output>,
     /// The localization's tests' probe of its sweep body.
     #[cfg(test)]
     pub(crate) localization_probe: Slot<crate::steps::localization::tests::ProbeOutput>,
@@ -2043,7 +2286,8 @@ impl MainBus {
     /// an `output` that exists, an `input` that is not a directory
     /// ([`Config::output`]). Then the readers' refusals;
     /// [`MoleculeTable::occupations`]'s; an
-    /// optional table's, [`GuessTable`]'s and [`GradientTable`]'s, and a
+    /// optional table's, [`GuessTable`]'s, [`GradientTable`]'s and
+    /// [`Mp2Table`]'s, and a
     /// value of `[eri]`, `[scf]` or `[localization]` out of range, each at
     /// its table's line, before
     /// anything is allocated; a config
@@ -2051,8 +2295,8 @@ impl MainBus {
     /// host thread, or a device the runtime does not see
     /// (`InvalidConfig`); the host integrals' threads not starting (`Io`);
     /// the runtime's own kernel library's mismatch, the recipes library's,
-    /// and the integrals' and the
-    /// localization's with their tables; the BLAS library's refusal of
+    /// and the integrals', the
+    /// localization's and the MP2's with their tables; the BLAS library's refusal of
     /// `[resources] fp64_emulation_bits`; a cap's reading.
     pub fn setup(config: Config, backing: Backing) -> Result<Arc<MainBus>> {
         check_directories(&config)?;
@@ -2078,7 +2322,7 @@ impl MainBus {
             }
             _ => None,
         };
-        let dims = Dims::count(&basis, aux.as_ref(), occupations);
+        let dims = Dims::count(&molecule, &basis, aux.as_ref(), occupations);
         for table in &OPTIONAL_TABLES {
             (table.check)(&config, &dims)?;
         }
@@ -2114,6 +2358,9 @@ impl MainBus {
             if config.localization.is_some() {
                 fb_localization_sys::check_library().map_err(Error::gpu)?;
             }
+            if config.mp2.is_some() {
+                fb_mp2::check_library().map_err(Error::gpu)?;
+            }
             let seen = fb_core_gpu::device::device_count()?;
             if let Some(d) = res.devices.iter().find(|&&d| d < 0 || d >= seen) {
                 return Err(Error::config(format!(
@@ -2142,6 +2389,7 @@ impl MainBus {
             res.host_cap_mib.map(|mib| mib << 20),
             backing,
         )?;
+        let host_cap = caps.host.used;
         let ledger = Ledger::new(caps, backing, res.devices.clone(), res.nan_fill);
         Ok(Arc::new(MainBus {
             shared: Shared {
@@ -2151,6 +2399,7 @@ impl MainBus {
                 aux,
                 dims,
                 e_nuc,
+                host_cap,
                 locks,
                 host_pool,
                 executed: AtomicBool::new(false),
@@ -2174,6 +2423,8 @@ impl MainBus {
             hessian_response: Slot::new(),
             stability: Slot::new(),
             hessian: Slot::new(),
+            mp2_pairs: Slot::new(),
+            mp2: Slot::new(),
             #[cfg(test)]
             localization_probe: Slot::new(),
         }))
@@ -2240,8 +2491,8 @@ mod tests {
     /// checks it.
     #[test]
     fn every_table_a_calculation_reads_is_an_optional_table() {
-        use Calculation::{Gradient, Guess, Hessian, Localization, Overlap, Rhf};
-        for calculation in [Overlap, Guess, Rhf, Localization, Gradient, Hessian] {
+        use Calculation::{Gradient, Guess, Hessian, Localization, Mp2, Overlap, Rhf};
+        for calculation in [Overlap, Guess, Rhf, Localization, Gradient, Hessian, Mp2] {
             let (name, reads) = calculation.row();
             for read in reads {
                 assert!(

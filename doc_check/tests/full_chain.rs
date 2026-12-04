@@ -16,8 +16,8 @@
 //! calculations it takes, is the one body passed by name.
 //!
 //! A body plans a downstream step when it spells one of [`MARKERS`]:
-//! `Calculation::Localization`, `Gradient` or `Hessian`; a config's text
-//! with `calculation = "localization"`, `"gradient"` or `"hessian"`; one of
+//! `Calculation::Localization`, `Gradient`, `Hessian` or `Mp2`; a config's text
+//! with `calculation = "localization"`, `"gradient"`, `"hessian"` or `"mp2"`; one of
 //! those calculations' tables built (`GradientTable::default()`, `…Table {`);
 //! or a downstream step added to a `Dag` (`.add(GradientStep)`). It is a
 //! text scan, and sees only those spellings: a config built by a helper of
@@ -36,16 +36,19 @@ use fb_doc_check::{code_only, files_under, fn_items, line_of, without_comments, 
 const FULL_CHAIN: &str = "// FULL CHAIN:";
 
 /// What spells a step downstream of the SCF.
-const MARKERS: [&str; 17] = [
+const MARKERS: [&str; 22] = [
     "Calculation::Localization",
     "Calculation::Gradient",
     "Calculation::Hessian",
+    "Calculation::Mp2",
     "calculation = \\\"localization\\\"",
     "calculation = \\\"gradient\\\"",
     "calculation = \\\"hessian\\\"",
+    "calculation = \\\"mp2\\\"",
     "LocalizationTable::",
     "GradientTable::",
     "HessianTable::",
+    "Mp2Table::",
     ".add(LocalizationStep)",
     ".add(OneElectronGradientStep)",
     ".add(DfGradientStep)",
@@ -54,10 +57,12 @@ const MARKERS: [&str; 17] = [
     ".add(DfHessianStep)",
     ".add(HessianResponseStep)",
     ".add(HessianStep)",
+    ".add(Mp2PairsStep)",
+    ".add(Mp2Step)",
 ];
 
 /// The downstream steps [`MARKERS`] names, each a type `fb-steps` declares.
-const STEPS: [&str; 8] = [
+const STEPS: [&str; 10] = [
     "LocalizationStep",
     "OneElectronGradientStep",
     "DfGradientStep",
@@ -66,6 +71,8 @@ const STEPS: [&str; 8] = [
     "DfHessianStep",
     "HessianResponseStep",
     "HessianStep",
+    "Mp2PairsStep",
+    "Mp2Step",
 ];
 
 /// Whether `lines` (an item's, or a line's leading block) hold the marker

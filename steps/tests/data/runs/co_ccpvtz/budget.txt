@@ -1,0 +1,39 @@
+memory budget: accepted
+cards: read, each defaulted device cap and solver work buffer from its card
+step                       device 0     pinned 0         heap
+core_hamiltonian          28.12 KiB            -            -
+eri                       17.99 MiB     4.76 MiB          0 B
+guess                     28.12 KiB            -            -
+metric                   195.03 KiB            -            -
+orthogonalizer            28.12 KiB            -            -
+overlap                   28.12 KiB            -            -
+scf                       56.72 KiB            -    56.72 KiB
+outputs (sum)             18.35 MiB     4.76 MiB    56.72 KiB
+scratch (packed)           2.85 MiB   169.75 KiB            -
+  plain sum                4.56 MiB   314.25 KiB            -
+  lower bound              2.85 MiB   169.75 KiB            -
+blas workspace           128.00 MiB            -            -
+remainder                  2.33 MiB            -            -
+total                    151.52 MiB     4.93 MiB    56.72 KiB
+cap used                  35.05 GiB            -            -
+cap as written              default            -            -
+host: heap + pinned 4.99 MiB against 411.63 GiB used (default as written)
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 2.85 MiB, plain sum 4.56 MiB, lower bound 2.85 MiB (core_hamiltonian + eri + orthogonalizer)
+  core_hamiltonian        14.50 KiB at offset 2.84 MiB
+  eri                      1.85 MiB at offset 0 B
+  metric                  98.25 KiB at offset 0 B
+  orthogonalizer        1013.75 KiB at offset 1.85 MiB
+  overlap                 14.50 KiB at offset 1.85 MiB
+  scf                      1.59 MiB at offset 0 B
+scratch pinned 0: packed 169.75 KiB, plain sum 314.25 KiB, lower bound 169.75 KiB (core_hamiltonian + guess + metric + overlap)
+  core_hamiltonian        28.75 KiB at offset 98.25 KiB
+  eri                     86.75 KiB at offset 0 B
+  guess                   28.25 KiB at offset 127.00 KiB
+  metric                  98.25 KiB at offset 0 B
+  orthogonalizer              256 B at offset 155.25 KiB
+  overlap                 14.50 KiB at offset 155.25 KiB
+  scf                     57.50 KiB at offset 0 B
+remainder device 0: eri takes 158 of 158 units of 15440 bytes, 2.33 MiB
+heap of eri: 0 bytes, 0 B, held of a slab of 2439520, its first 158 rows on a device
+locks declared: eri: Gpu(0), eri: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)

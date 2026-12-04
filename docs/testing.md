@@ -331,8 +331,8 @@ real GPUs is named `tier5_*` ("Selecting GPU tiers in cargo").
 
 **A case that tests a step loads every step upstream of it that has
 files**, from its run directory, through `common::loaded`: today the SCF,
-for the gradient's, the Hessian's and the localization's cases; an MP2
-case would load the SCF, a CCSD case the SCF and the MP2. The ERI is never
+for the gradient's, the Hessian's, the localization's and the MP2's
+cases; a CCSD case would load the SCF and the MP2. The ERI is never
 loaded: `b.npy` is larger than the rest, and a load of it changes the host
 slab's budget ([`step_files.md`](step_files.md), "B's layout"), so the B
 build runs in every case. What runs the chain says why, with a

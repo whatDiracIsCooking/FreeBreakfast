@@ -35,10 +35,10 @@ results write, the rest do not.
 - **Every step may have a table, named as the step is**: the name stdout
   and `timing.json` print. None is required: a config that spells no step
   table runs with every step at its defaults. `[scf]`, `[eri]`, `[guess]`,
-  `[localization]`, `[stability]`, `[gradient]` and `[hessian]` hold the
+  `[localization]`, `[stability]`, `[gradient]`, `[hessian]` and `[mp2]` hold the
   step's options too; `[overlap]`, `[core_hamiltonian]`, `[orthogonalizer]`, `[metric]`,
   `[one_electron_gradient]`, `[df_gradient]`, `[one_electron_hessian]`,
-  `[df_hessian]` and `[hessian_response]` hold `load` and `write` alone.
+  `[df_hessian]`, `[hessian_response]` and `[mp2_pairs]` hold `load` and `write` alone.
 - **A table for a step the calculation does not plan is a config error**:
   `calculation = "overlap"` with an `[eri]` table is refused. A spelled
   table plans nothing by being present.
@@ -83,7 +83,7 @@ type = "orbitals"        # reads run1/orbitals.npy
 ## What is written
 
 - **`write` defaults to true for the steps with results**: `scf`,
-  `localization`, `stability`, `gradient` and `hessian`; and for the step `calculation`
+  `localization`, `stability`, `gradient`, `hessian` and `mp2`; and for the step `calculation`
   names, so `calculation = "overlap"` writes `overlap.npy`. It is
   what other programs keep (PySCF's chkfile, ORCA's `.gbw`).
 - **It defaults to false for every other step**, B's among them. Each is
@@ -127,6 +127,8 @@ Names are fixed by the step, which is why a load needs no path.
 | `df_hessian` | `three_center_hessian.npy`, `coulomb_cross_hessian.npy`, `exchange_cross_hessian.npy` | no | C | The explicit pass's three-center term and the two cross terms, each `3 n_atom × 3 n_atom` in C order. Under `[hessian] terms` the three-center term is Coulomb's alone, exchange's apart, so a write beside the key is refused at setup (a later load would read it as the fused one), and a load beside it too |
 | `hessian` | `hessian.json`, `hessian.npy` | yes | Fortran (symmetric, so its rows' order too) | `hessian.npy` is `3 n_atom × 3 n_atom`. A load reads `asymmetry`, `sum_rule` and `gradient_max_abs` from `hessian.json`; `cphf`, `frequencies`, `intensities`, `dipole_derivative` and `terms` are a report's: a loaded step takes the CPHF's record and U from `hessian_response`, which still runs, forms the dipole derivative and runs the harmonic analysis again on the total it read. A load beside `[hessian] terms` is refused |
 | `hessian_response` | `hessian_response.json`, `response_hessian.npy`, `orbital_response.npy`, `cphf_residuals.npy`, `cphf_right_hand_side.npy`, `overlap_derivative_mo.npy`, `fock_derivative_mo.npy`, `overlap_density_two_electron_mo.npy` | no | C | Each in C order with the coordinate `x = 3 A + k` slowest, as the `Output` holds it: the response part, `3 n_atom × 3 n_atom`; the CPHF's solutions U and its right-hand side B, each `3 n_atom × n_occ × n_vir`; each column's residual, `3 n_atom`; the MO stacks `C_pᵀ X C_o` of S^x, F^(x) and G(D_S^x), each `3 n_atom × n_occ × n_ao`. `hessian_response.json` holds `sweeps` and `passes`, which a load reads and the Hessian reports. The batch width and the J/K weights are rebuilt. No option changes what the files hold beyond a stale config's load, so nothing is refused beside one |
+| `mp2_pairs` | `mp2_pairs.json`, `b_occupied_virtual.npy` | no | Fortran | `B_ia`, B in the (active occupied, virtual) block, `n_aux × n_vir × n_occ` over the active occupied orbitals, the heap slab's bytes as they are: element `(Q, a, i)` at `Q + n_aux (a + n_vir i)` ([`mp2.md`](mp2.md), "The two phases"). `mp2_pairs.json` holds `aux_batch_width`, which a load reads. The shape is the frozen count's, so a load under another `[mp2] frozen_core` is refused at setup for the shape |
+| `mp2` | `mp2.json`, `pair_energies.npy` | yes | Fortran | The pair energies, `n_occ × n_occ × 2` over the active occupied orbitals: `e_os(i, j)` then `e_ss(i, j)`, each symmetric. A load reads `opposite_spin_energy`, `same_spin_energy` and `scf_energy` from `mp2.json`; `energy`, `correlation_energy`, `scs_correlation_energy`, `scs_energy`, `frozen_orbitals`, `active_occupied_orbitals`, `virtual_orbitals`, `block_width` and `resident` are a report's |
 
 - **Each `.npy` is in the order its `Output` holds it**, the table's
   column: Fortran order, written by `fb_io::npy::write_npy`, for the
@@ -389,8 +391,8 @@ What this design changed in the rules before it.
 - **Validation beyond size**: geometry, basis and convergence tokens.
 - **Dropping a loaded step's upstream from the plan**, and a budget that
   charges a loading step less.
-- **UHF and correlated methods**: the same mechanism is meant to extend to
-  them; none is designed here.
+- **UHF and correlated methods past MP2**: the same mechanism is meant to
+  extend to them; none is designed here.
 
 ## The C++ tree
 

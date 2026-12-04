@@ -77,6 +77,13 @@ fn water_in_cc_pvtz_holds() {
     holds("h2o_ccpvtz");
 }
 
+/// Carbon monoxide in cc-pVTZ / cc-pVTZ-JKFIT, `mp2.json`'s.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn carbon_monoxide_in_cc_pvtz_holds() {
+    holds("co_ccpvtz");
+}
+
 /// The skew water in cc-pVDZ, `hessian.json`'s `h2o`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

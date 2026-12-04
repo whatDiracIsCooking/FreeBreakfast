@@ -203,7 +203,10 @@ pub fn loaded(case: &str, calculation: Calculation) -> Config {
     assert!(
         matches!(
             calculation,
-            Calculation::Localization | Calculation::Gradient | Calculation::Hessian
+            Calculation::Localization
+                | Calculation::Gradient
+                | Calculation::Hessian
+                | Calculation::Mp2
         ),
         "{calculation:?} is downstream of no step a fixture holds"
     );
