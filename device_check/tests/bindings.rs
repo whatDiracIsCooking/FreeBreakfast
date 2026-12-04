@@ -28,7 +28,10 @@ fn committed_bindings_match_their_headers() {
     assert!(out.status.success(), "{stdout}{stderr}");
     // The shared header's home and at least the recipes library, so a glob
     // that found nothing, or a shared header dropped from the script, fails.
-    for file in ["kernel_abi/src/bindings.rs", "recipes/sys/src/bindings.rs"] {
+    for file in [
+        "core/kernel_abi/src/bindings.rs",
+        "recipes/sys/src/bindings.rs",
+    ] {
         assert!(stdout.contains(&format!("{file} is current")), "{stdout}");
     }
 }
@@ -54,7 +57,7 @@ fn defined(bindings: &str) -> Vec<&str> {
 #[test]
 fn the_shared_vocabulary_is_bound_once() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let shared = std::fs::read_to_string(repo.join("kernel_abi/src/bindings.rs")).unwrap();
+    let shared = std::fs::read_to_string(repo.join("core/kernel_abi/src/bindings.rs")).unwrap();
     let names = defined(&shared);
     assert!(names.contains(&"FB_LAUNCH_SUCCESS"), "{names:?}");
     let mut libraries = 0;
@@ -109,7 +112,10 @@ fn recipes_copy(case: &str) -> std::path::PathBuf {
             }
         }
     }
-    for file in ["recipes/sys/src/bindings.rs", "kernel_abi/src/bindings.rs"] {
+    for file in [
+        "recipes/sys/src/bindings.rs",
+        "core/kernel_abi/src/bindings.rs",
+    ] {
         let to = root.join(file);
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
         std::fs::copy(repo.join(file), to).unwrap();

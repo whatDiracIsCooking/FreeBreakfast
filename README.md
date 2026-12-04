@@ -140,7 +140,7 @@ CMakePresets.json       libraries the crates link, into build-cuda/ or build-hip
 core/ basis/ io/ stamps/ recipes/ integrals/ localization/ diis/ scf/ steps/
                       The crates, each module's forked kernels beside its -sys
                       crate (docs/crates.md)
-kernel_abi/ device_headers/  What the kernel libraries share
+core/kernel_abi/ device_headers/  What the kernel libraries share
 device_check/ doc_check/     The checks of the kernel sources and of the text
 tools/stamps/         The SAD stamps' and acCD sets' generators, a member
 examples/             One config per calculation, run by fb-steps' tests

@@ -15,7 +15,7 @@ this with --check, so a header changed without its bindings fails there.
 A header every library shares (SHARED below: device_headers/fb_launch.h)
 is not inlined into each module's bindings. It has one Rust home, a crate
 every -sys crate already depends on, and is generated as a bindings file of
-its own there (kernel_abi/src/bindings.rs), checked the same way; a
+its own there (core/kernel_abi/src/bindings.rs), checked the same way; a
 module header that includes it opens its bindings with a `pub use` of every
 name it defines, so the names stay in each -sys crate's API
 (docs/gpu_layer.md, "From bridge to C ABI"). In that home, a typedef in
@@ -99,7 +99,7 @@ EXTERNAL = {"wwr_stream": "wwr_sys::wwr_stream", "wwr_half": "wwr_sys::wwr_half"
 SHARED = {
     DEVICE_HEADERS / "fb_launch.h": (
         "fb_kernel_abi",
-        REPO / "kernel_abi" / "src" / "bindings.rs",
+        REPO / "core" / "kernel_abi" / "src" / "bindings.rs",
     ),
 }
 
@@ -140,7 +140,7 @@ def set_root(root: Path) -> None:
     SHARED = {
         DEVICE_HEADERS / "fb_launch.h": (
             "fb_kernel_abi",
-            REPO / "kernel_abi" / "src" / "bindings.rs",
+            REPO / "core" / "kernel_abi" / "src" / "bindings.rs",
         ),
     }
 

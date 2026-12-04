@@ -2,7 +2,7 @@
 cache (#2205).
 
 The launcher keys an object on its source and every local header the source
-names in a literal `#include`. `kernel_abi/abi.cu` names its header through a
+names in a literal `#include`. `core/kernel_abi/abi.cu` names its header through a
 macro, `#include FB_ABI_HEADER`, so that header never entered the key, and an
 ABI version bump hit the old object: the library reported the old version.
 

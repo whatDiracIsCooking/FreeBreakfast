@@ -6,7 +6,7 @@ resolver = "3"
 members = [
     "core/host",
     "basis",
-    "kernel_abi",
+    "core/kernel_abi",
     "recipes/sys",
     "integrals/sys",
     "device_check",
@@ -39,7 +39,7 @@ publish = false
 [workspace.dependencies]
 fb-core = { path = "core/host" }
 fb-basis = { path = "basis" }
-fb-kernel-abi = { path = "kernel_abi" }
+fb-kernel-abi = { path = "core/kernel_abi" }
 fb-recipes-sys = { path = "recipes/sys" }
 fb-io = { path = "io" }
 fb-integrals-sys = { path = "integrals/sys" }
