@@ -201,11 +201,11 @@ fn trah_is_refused_beside_the_conventional_eri() {
 /// `"diis+trah"` add TRAH's to GDM's (whose rotation TRAH takes): the
 /// Davidson's at one root over the `n_vir n_occ + 1` augmented vector in
 /// a subspace of 16 (V and AV, X's products, the residuals and the
-/// corrections, the projection's, the scalars, the Ritz pair, Z and a
-/// 1.0), the eigenvector, the gaps, the preconditioner, the product's
+/// corrections, the projection's, G with V's head row, G's eigenvectors,
+/// the scalars, Z and a 1.0), the eigenvector, the gaps, the preconditioner, the product's
 /// left factor and `G C_o` block, `n n_occ` each, and its `n²` sum; and
-/// pinned, the Davidson's scalars (G, V's head row, the norms and S),
-/// Ritz pair and 1.0, the eigenvalue, the pass's two weights and three
+/// pinned, the Davidson's scalars (G and V's head row, the larger of its
+/// two reads), Z and 1.0, the eigenvalue, the pass's two weights and three
 /// flags.
 #[test]
 fn the_gdm_state_is_budgeted_only_with_the_option() {
@@ -243,18 +243,19 @@ fn the_gdm_state_is_budgeted_only_with_the_option() {
         + 64;
     let pinned_state = 2 * at_64(18 * vo) + at_64(vo) + 3 * at_64(n) + at_64(constants) + 64;
     let (order, s) = (vo + 1, 16);
-    let scalars = s * s + s + 2 + 1;
+    let projected = s * s + s;
     let trah_device = 2 * at_64(order * s)
         + 3 * at_64(order)
         + at_64(s)
-        + at_64(scalars)
-        + at_64(1 + s)
+        + at_64(projected)
+        + at_64(s * s)
+        + at_64(2 + 1 + s)
         + 2 * at_64(1)
         + 2 * at_64(order)
         + at_64(vo)
         + 2 * at_64(n * o)
         + at_64(n2);
-    let trah_pinned = at_64(scalars) + at_64(1 + s) + 2 * at_64(1) + at_64(2) + 64;
+    let trah_pinned = at_64(projected) + 3 * at_64(1) + at_64(2) + 64;
     for algorithm in [
         Algorithm::Gdm,
         Algorithm::DiisGdm,
@@ -324,11 +325,12 @@ fn the_follow_is_refused_at_a_triplet_and_beside_the_conventional_eri() {
 /// follow's: the Davidson's at one root, a block of four (three unit
 /// vectors and the all-pairs one) and a subspace of 24 (V and AV,
 /// `n_vir n_occ × 24` each, X's products, the residuals and the
-/// corrections, `n_vir n_occ × 4` each, the projection's `24 × 4`, the
-/// scalars, the Ritz pairs, Z and a 1.0), the gaps and the preconditioner,
+/// corrections, `n_vir n_occ × 4` each, the projection's `24 × 4`, G
+/// with V's head row, G's eigenvectors, the scalars, Z and a 1.0; under
+/// the 64 where syevd's work buffer and flag join them), the gaps and the preconditioner,
 /// the product's left factor and `G C_o` block, `n n_occ` each, its one
 /// `n²` sum and the block's Ritz vectors; and the pinned scratch by GDM's host
-/// ends and the follow's (the Davidson's scalars, Ritz pair and 1.0, ε,
+/// ends and the follow's (the Davidson's scalars, Z and 1.0, ε,
 /// the gaps, the eigenvalue, the residual and the pass's `2 × 1²` weights),
 /// each at its layout's 64-byte boundary, within the region's 256-byte
 /// rounding.
@@ -368,15 +370,16 @@ fn the_follow_state_is_budgeted_only_with_the_option() {
         + 64;
     let gdm_pinned = 2 * at_64(18 * vo) + at_64(vo) + 3 * at_64(n) + at_64(constants) + 64;
     let (k, s, w) = (4, 24, 1);
-    let scalars = s * s + s + 2 * k + k * k;
+    let projected = s * s + s;
     let davidson_device = 2 * at_64(vo * s)
         + 3 * at_64(vo * k)
         + at_64(s * k)
-        + at_64(scalars)
-        + at_64(k + s * k)
+        + at_64(projected)
+        + at_64(s * s)
+        + at_64(2 * k + k * k + s)
         + at_64(k * k)
         + at_64(1);
-    let davidson_pinned = at_64(scalars) + at_64(k + s * k) + at_64(1);
+    let davidson_pinned = at_64(projected) + at_64(k * k) + at_64(1);
     let follow_device = davidson_device
         + at_64(2 * vo)
         + 2 * at_64(n * o * w)

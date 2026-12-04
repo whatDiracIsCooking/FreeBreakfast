@@ -82,7 +82,8 @@ impl FollowSpans {
     ///
     /// # Errors
     /// `Unsupported` for a subspace or a pass's left factors past the
-    /// BLAS's i32.
+    /// BLAS's i32; `lwork`'s failure, asked for the Davidson's syevd at a
+    /// subspace above 64.
     #[debug_requires(
         lt!(0, o) && lt!(o, n),
         "an occupied and a virtual orbital, as GDM's spans refused"
@@ -92,6 +93,7 @@ impl FollowSpans {
         pin: &mut Layout,
         (n, o): (usize, usize),
         follow: Follow,
+        lwork: impl FnOnce(usize) -> Result<usize>,
     ) -> Result<Self> {
         let v = n - o;
         let vo = v * o;
@@ -108,7 +110,7 @@ impl FollowSpans {
         Ok(FollowSpans {
             dims: (n, o),
             follow,
-            davidson: Davidson::new(dev, pin, vo, block, s),
+            davidson: Davidson::new(dev, pin, vo, block, s, lwork)?,
             constants: dev.span(2 * vo),
             left: dev.span(n * o * w),
             half: dev.span(n * o * w),

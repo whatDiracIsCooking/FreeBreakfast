@@ -919,9 +919,11 @@ GPUs onto one of them.
   the floor is the first J/K pass's width). An upload a turn's calls
   read is no wait of its own: it is enqueued on the GPU's stream ahead of
   them, which orders it, and its `Pending` is joined with the turn's
-  downloads, so the turn's one read hands back its host end too (`fb_scf`'s
-  Davidson: two turns an iteration, G with the new block's transform,
-  the norms and S with the Ritz pairs). It stays open across the BLAS
+  downloads, so the turn's one read hands back its host end too
+  (`fb_recipes::davidson`: one turn an iteration, the norms, S and the Ritz values with
+  the new block's transform, its projected problem diagonalized on gpu0;
+  above a subspace of 64, where that is syevd's, the flag's download is
+  joined too). It stays open across the BLAS
   calls because they take the guard's resources shared ("One handle set
   per GPU, under its lock"); a call that takes the guards mutably, such as
   a J/K pass, ends it, so a loop puts such a call between turns.

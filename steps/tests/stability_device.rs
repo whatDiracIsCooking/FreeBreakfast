@@ -1,8 +1,10 @@
 //! The `stability` step on the card (tier 4): water's lowest singlet and
 //! triplet orbital Hessian eigenvalues against PySCF's, stretched F2's two
 //! RHF solutions told apart and its lower one's triplet instability
-//! against PySCF's, and the step's file round trip; and its Davidson's
-//! host waits, two an iteration, counted on a probe of its own.
+//! against PySCF's, water again at nine roots, where the Davidson's
+//! projected problem goes to the vendor's syevd, and the step's file round
+//! trip; and its Davidson's host waits, one an iteration, counted on a
+//! probe of its own.
 //!
 //! **The bar, by analysis, one run.** An eigenvalue the Davidson returns
 //! with residual `‖r‖` is within `‖r‖² / gap` of the operator's, `gap` its
@@ -132,6 +134,69 @@ fn waters_lowest_eigenvalues_match_pyscf() {
         assert!(check.stable(), "{kind}");
     }
     assert!(out.stable());
+}
+
+/// Water's singlet check at `roots = 9`, the reference case of
+/// `waters_lowest_eigenvalues_match_pyscf`: a subspace of 72, above the
+/// Jacobi kernel's 64, so the Davidson diagonalizes its projected problem
+/// by the vendor's syevd, the flag in the iteration's read. Each of the
+/// nine residuals at or under the tolerance, the three lowest eigenvalues
+/// against PySCF's at the module's bar, the nine ascending, and the
+/// solution stable. Catches a syevd path whose pairs are not the lowest
+/// (a descending or unsorted spectrum, the columns of another order), a
+/// work buffer or a flag missing from the layout, and a flag never read.
+/// Needs a GPU.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_nine_roots_take_the_syevd_path() {
+    let _card = common::hold_the_card();
+    let case = reference("h2o_ccpvdz");
+    let config = with_stability(
+        case["xyz"].as_str().unwrap(),
+        "roots = 9\n",
+        "energy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
+    );
+    let tolerance = config.stability.as_ref().unwrap().tolerance;
+    let started = std::time::Instant::now();
+    let run = converged(config);
+    let dims = &run.plan.bus().shared().dims;
+    let vo = (dims.n_ao - dims.n_beta) * dims.n_beta;
+    assert!(vo >= 72, "{vo} rotations hold the subspace of 72");
+    let out = run.plan.output(StabilityStep);
+    let check = out.singlet().expect("the default kind");
+    let (want, gaps) = (
+        floats(&case, "singlet", "eigenvalues"),
+        floats(&case, "singlet", "gaps"),
+    );
+    let orbitals = orbitals(&case, "singlet");
+    println!(
+        "water at nine roots: {} Davidson iterations, {} J/K passes, {:.1} s with the SCF",
+        check.iterations(),
+        check.passes(),
+        started.elapsed().as_secs_f64()
+    );
+    let (values, residuals) = (check.eigenvalues(), check.residuals());
+    assert_eq!(values.len(), 9);
+    for (j, (&got, &r)) in values.iter().zip(residuals).enumerate() {
+        println!("root {j}: {got:.12}, |r| {r:.2e} against {tolerance:.1e}");
+        assert!(r <= tolerance, "root {j}: |r| {r:e}");
+    }
+    assert!(values.windows(2).all(|p| p[0] <= p[1]), "ascending");
+    for j in 0..3 {
+        let (got, r) = (values[j], residuals[j]);
+        let bar = r * r / gaps[j] + orbitals;
+        println!(
+            "root {j}: {got:.12} against PySCF {:.12}, |off| {:.2e} against {bar:.2e}",
+            want[j],
+            (got - want[j]).abs()
+        );
+        assert!(
+            (got - want[j]).abs() <= bar,
+            "root {j}: {got} against {} at {bar:e}",
+            want[j]
+        );
+    }
+    assert!(check.stable() && out.stable());
 }
 
 /// F2 at 3.0 Å's lower RHF solution, `"ediis+cdiis"`'s, at `kind =
@@ -301,13 +366,15 @@ fn the_stability_files_round_trip() {
     }
 }
 
-/// The probe's operator's order, pairs, subspace and tolerance.
-const N: usize = 64;
+/// The probe's operator's order, pairs, subspaces and tolerance: a
+/// subspace a side of the Jacobi kernel's 64, so a solve by each of the
+/// Davidson's two solvers of its projected problem.
+const N: usize = 96;
 const K: usize = 3;
-const SUBSPACE: usize = 24;
+const SUBSPACES: [usize; 2] = [24, 72];
 const TOLERANCE: f64 = 1e-8;
 
-/// The probe's bus: one GPU, nothing shared.
+/// The probe's bus: one GPU, its locks shared for the budget's size query.
 struct Waits {
     ledger: Ledger,
     locks: Locks,
@@ -315,9 +382,9 @@ struct Waits {
 }
 
 impl Bus for Waits {
-    type Shared = ();
-    fn shared(&self) -> &() {
-        &()
+    type Shared = Locks;
+    fn shared(&self) -> &Locks {
+        &self.locks
     }
     fn ledger(&self) -> &Ledger {
         &self.ledger
@@ -335,13 +402,14 @@ struct WaitsOutput {
     diagonal: DeviceBuf<f64>,
     vectors: DeviceBuf<f64>,
     staging: Option<PinnedBuf<f64>>,
-    davidson: Option<Davidson>,
+    davidson: Vec<Davidson>,
     solves: Vec<Solve>,
 }
 
-/// The probe: two solves of the lowest K pairs of a dense symmetric
-/// operator on gpu0, its product one GEMM, each solve's host waits
-/// counted by `sync_meter` from its call to its return.
+/// The probe: at each of [`SUBSPACES`], two solves of the lowest K pairs
+/// of a dense symmetric operator on gpu0, its product one GEMM, each
+/// solve's host waits counted by `sync_meter` from its call to its
+/// return.
 #[derive(Clone, Copy)]
 struct WaitsProbe;
 
@@ -372,13 +440,24 @@ impl Step<Waits> for WaitsProbe {
         &bus.probe
     }
 
-    fn placement(_: &()) -> Placement {
+    fn placement(_: &Locks) -> Placement {
         Placement::Gpu0
     }
 
-    fn mem_budget(_: &(), budget: &Budget<'_>) -> Result<WaitsOutput> {
+    fn mem_budget(locks: &Locks, budget: &Budget<'_>) -> Result<WaitsOutput> {
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let davidson = Davidson::new(&mut device, &mut pinned, N, K, SUBSPACE);
+        let mut davidson = Vec::new();
+        for subspace in SUBSPACES {
+            let lwork = |s| locks.query(budget, 0, |gpu0| gpu0.syevd_lwork(s));
+            davidson.push(Davidson::new(
+                &mut device,
+                &mut pinned,
+                N,
+                K,
+                subspace,
+                lwork,
+            )?);
+        }
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         budget.locks(std::iter::once(LockId::Gpu(0)));
@@ -387,7 +466,7 @@ impl Step<Waits> for WaitsProbe {
             diagonal: budget.device(0, N),
             vectors: budget.device(0, N * K),
             staging: Some(budget.pinned(0, N * N)),
-            davidson: Some(davidson),
+            davidson,
             solves: Vec::new(),
         })
     }
@@ -417,44 +496,48 @@ impl Step<Waits> for WaitsProbe {
             .upload(&mut out.diagonal, staging)?
             .sync()?;
         out.staging = Some(staging);
-        let mut solver = out.davidson.take().expect("one run").carve(scratch);
         let (a, n) = (&out.a, N as i32);
         let op_n = wwr_blas_operation::WWR_BLAS_OP_N;
-        for _ in 0..2 {
-            let (mut values, mut residuals) = (vec![0.0; K], vec![0.0; K]);
-            let (before, _) = sync_meter();
-            let iterations = solver.solve(
-                held,
-                Self::NAME,
-                &out.diagonal,
-                (&[0, 1, 2], None),
-                (TOLERANCE, 100, f64::NEG_INFINITY),
-                (&mut values, &mut residuals),
-                &mut out.vectors,
-                |held, input, output| {
-                    let m = (input.len() / N) as i32;
-                    held.gpu(0)
-                        .gemm(op_n, op_n, n, m, n, 1.0, a, n, input, n, 0.0, output, n)
-                },
-            )?;
-            let (after, _) = sync_meter();
-            out.solves.push((iterations, after - before, residuals));
+        let solvers = out.davidson.drain(..).map(|d| d.carve(scratch));
+        for mut solver in solvers.collect::<Vec<_>>() {
+            for _ in 0..2 {
+                let (mut values, mut residuals) = (vec![0.0; K], vec![0.0; K]);
+                let (before, _) = sync_meter();
+                let iterations = solver.solve(
+                    held,
+                    Self::NAME,
+                    &out.diagonal,
+                    (&[0, 1, 2], None),
+                    (TOLERANCE, 100, f64::NEG_INFINITY),
+                    (&mut values, &mut residuals),
+                    &mut out.vectors,
+                    |held, input, output| {
+                        let m = (input.len() / N) as i32;
+                        held.gpu(0)
+                            .gemm(op_n, op_n, n, m, n, 1.0, a, n, input, n, 0.0, output, n)
+                    },
+                )?;
+                let (after, _) = sync_meter();
+                out.solves.push((iterations, after - before, residuals));
+            }
         }
         Ok(())
     }
 }
 
-/// The Davidson's host waits are two an iteration, by construction: G's
-/// read joined with the new block's transform's upload, and the norms'
-/// and S's joined with the Ritz pairs' (`fb_recipes::davidson`'s module doc,
-/// `docs/gpu_layer.md`, "The runtime"); the 1.0 the start is cut from goes
-/// up once a run and is no wait. Two solves in one run, so the second
-/// has the 1.0 resident. Each takes several iterations, so the new
-/// block's path runs, and converges. One process holds the card, so
-/// nothing else waits while it counts. Needs a GPU.
+/// The Davidson's host waits are one an iteration, by construction: the
+/// norms', S's and the Ritz values' read joined with the new block's
+/// transform's upload, and above a subspace of 64 with the syevd flag's
+/// (`fb_recipes::davidson`'s module doc, `docs/gpu_layer.md`, "The
+/// runtime"); the projected problem is diagonalized on gpu0, and the 1.0
+/// the start is cut from goes up once a run and is no wait. Two solves a
+/// layout in one run, at a subspace of 24 (the Jacobi kernel's) and of 72
+/// (syevd's), so a second has the 1.0 resident. Each takes several
+/// iterations, so the new block's path runs, and converges. One process
+/// holds the card, so nothing else waits while it counts. Needs a GPU.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn a_davidson_iteration_makes_two_host_waits() {
+fn a_davidson_iteration_makes_one_host_wait() {
     let _card = common::hold_the_card();
     let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Waits {
@@ -469,7 +552,7 @@ fn a_davidson_iteration_makes_two_host_waits() {
     plan.budget(&executor).unwrap();
     plan.execute(&executor).unwrap();
     let solves = &plan.output(WaitsProbe).solves;
-    assert_eq!(solves.len(), 2);
+    assert_eq!(solves.len(), 2 * SUBSPACES.len());
     for (solve, (iterations, waits, residuals)) in solves.iter().enumerate() {
         println!(
             "solve {solve}: {iterations} iterations, {waits} host waits, residuals {residuals:?}"
@@ -477,9 +560,8 @@ fn a_davidson_iteration_makes_two_host_waits() {
         assert!(*iterations >= 2, "solve {solve}: the new block's path runs");
         assert!(residuals.iter().all(|&r| r <= TOLERANCE), "solve {solve}");
         assert_eq!(
-            *waits,
-            2 * *iterations as u64,
-            "solve {solve}: two host waits an iteration"
+            *waits, *iterations as u64,
+            "solve {solve}: one host wait an iteration"
         );
     }
 }

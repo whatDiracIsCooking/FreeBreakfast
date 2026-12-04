@@ -67,8 +67,9 @@ use crate::write::write_json;
 /// **What it holds.** On gpu0, its scratch: the gaps and the
 /// preconditioner, the product's left factors, `G C_o` blocks and sums at
 /// the pass's width, the Ritz vectors, and the Davidson's vectors at a
-/// subspace of `8 roots`, at least 24 (at most `n_vir n_occ`); and their
-/// pinned ends: the kinds' solves run one after the other in the same
+/// subspace of `8 roots`, at least 24 (at most `n_vir n_occ`), with its
+/// projected problem and that problem's eigenvectors, and above a subspace
+/// of 64 syevd's work buffer and flag; and their pinned ends: the kinds' solves run one after the other in the same
 /// scratch.
 /// On the heap, each kind's eigenvalues and residuals, and the pass's J/K
 /// weights.
@@ -202,8 +203,17 @@ struct Tenants {
 
 impl Tenants {
     /// The layout at `shared`'s dimensions, `roots` pairs and passes of `w`
-    /// densities.
-    fn new(shared: &Shared, roots: usize, w: usize) -> Tenants {
+    /// densities; `lwork` is syevd's work at an order on gpu0, asked for
+    /// the Davidson's at a subspace above 64.
+    ///
+    /// # Errors
+    /// `lwork`'s failure.
+    fn new(
+        shared: &Shared,
+        roots: usize,
+        w: usize,
+        lwork: impl FnOnce(usize) -> Result<usize>,
+    ) -> Result<Tenants> {
         let dims = &shared.dims;
         let (n, o) = (dims.n_ao, dims.n_beta);
         let vo = (n - o) * o;
@@ -213,8 +223,9 @@ impl Tenants {
         let sums = (0..w).map(|_| device.span(n * n)).collect();
         let block = davidson_block(vo, roots);
         let vectors = device.span(vo * block);
-        let davidson = Davidson::new(&mut device, &mut pinned, vo, block, subspace(vo, roots));
-        Tenants {
+        let s = subspace(vo, roots);
+        let davidson = Davidson::new(&mut device, &mut pinned, vo, block, s, lwork)?;
+        Ok(Tenants {
             device,
             pinned,
             constants,
@@ -224,7 +235,7 @@ impl Tenants {
             sums,
             vectors,
             davidson,
-        }
+        })
     }
 }
 
@@ -303,7 +314,7 @@ impl Step<MainBus> for StabilityStep {
                 Self::NAME
             )));
         }
-        let tenants = Tenants::new(shared, k, w);
+        let tenants = Tenants::new(shared, k, w, |s| shared.syevd_lwork(budget, s))?;
         budget.scratch(GPU0, Kind::Device, tenants.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, tenants.pinned.bytes());
         lock_eri_and_every_gpu(budget);
@@ -333,8 +344,8 @@ impl Step<MainBus> for StabilityStep {
     /// `InvalidConfig` with no `[stability]` or `[eri]`; the manager's
     /// calls' and the copies' failures; the Davidson's
     /// `MaxIterationsExceeded` after `[stability] max_iterations`
-    /// iterations and its `Numerical` when it stagnates, each naming the
-    /// step. A file's `Io`.
+    /// iterations and its `Numerical` when it stagnates or its syevd
+    /// reports a flag, each naming the step. A file's `Io`.
     fn run(
         out: &mut StabilityOutput,
         view: &View<'_, MainBus, Self>,
@@ -359,7 +370,7 @@ impl Step<MainBus> for StabilityStep {
         let c_o = part(scf.c_device(), 0, no);
         let c_v = part(scf.c_device(), no, n * v);
 
-        let t = Tenants::new(shared, k, w);
+        let t = Tenants::new(shared, k, w, |s| held.gpu(GPU0).syevd_lwork(s))?;
         let mut constants = scratch.device(GPU0, t.constants);
         let mut h_constants = scratch.pinned(GPU0, t.h_constants);
         let mut left = scratch.device(GPU0, t.left);
