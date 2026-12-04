@@ -352,22 +352,37 @@ impl Geometry {
     /// The cells of class `class` against the aux shells of momentum `lp`,
     /// field-major, and their count: none when there is no such aux shell.
     /// Each cell's ket atom is moved on by `step` and its aux atom by
-    /// `2 step`: with `step = n_atom`, each centre's terms land apart.
-    fn cells(&self, class: &Class, lp: i32, step: i32) -> (usize, Vec<i32>) {
-        let shells = self.of_l(lp);
-        let n_cell = class.pairs.len() * shells.len();
+    /// `2 step`: with `step = n_atom`, each centre's terms land apart. With
+    /// `fine`, each cell is split into one per aux primitive, the shell's
+    /// record range a record at a time: the same sum, since the kernels
+    /// only add, and on Zn's deep aux contractions about ten times faster
+    /// (module docs).
+    fn cells(&self, class: &Class, lp: i32, step: i32, fine: bool) -> (usize, Vec<i32>) {
+        let aux: Vec<(&AuxShell, (i32, i32))> = self
+            .of_l(lp)
+            .into_iter()
+            .flat_map(|s| {
+                let ranges: Vec<(i32, i32)> = if fine {
+                    (s.rec.0..s.rec.1).map(|r| (r, r + 1)).collect()
+                } else {
+                    vec![s.rec]
+                };
+                ranges.into_iter().map(move |r| (s, r))
+            })
+            .collect();
+        let n_cell = class.pairs.len() * aux.len();
         let mut cells = vec![0; CELL_FIELDS * n_cell];
-        for (k, (pair, shell)) in class
+        for (k, (pair, (shell, rec))) in class
             .pairs
             .iter()
-            .flat_map(|p| shells.iter().map(move |s| (p, s)))
+            .flat_map(|p| aux.iter().map(move |s| (p, s)))
             .enumerate()
         {
             let fields = [
                 pair.rec.0,
                 pair.rec.1,
-                shell.rec.0,
-                shell.rec.1,
+                rec.0,
+                rec.1,
                 pair.off.0,
                 pair.off.1,
                 shell.off,
@@ -384,13 +399,14 @@ impl Geometry {
 
     /// `Σ_mnP Γ_mnP d(mn|P)/dR`, `n_atom × 3`, through
     /// `three_center_gradient_class`, one launch per class; with `split`,
-    /// `3 n_atom × 3`, each centre's terms apart, as [`Self::hessian`]'s.
+    /// `3 n_atom × 3`, each centre's terms apart, as [`Self::hessian`]'s;
+    /// with `fine`, over [`Self::cells`]' cell per aux primitive.
     fn gradient(
         &self,
         budget: &Budget<'_>,
         stream: &Stream,
         d_gamma: &DeviceBuf<f64>,
-        split: bool,
+        (split, fine): (bool, bool),
     ) -> Vec<f64> {
         let (roles, step) = if split {
             (3, self.n_atom as i32)
@@ -401,7 +417,7 @@ impl Geometry {
         stream.zero(&mut g).unwrap();
         for class in &self.classes {
             for lp in 0..=FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM {
-                let (n_cell, cells) = self.cells(class, lp, step);
+                let (n_cell, cells) = self.cells(class, lp, step, fine);
                 if n_cell == 0 {
                     continue;
                 }
@@ -455,7 +471,7 @@ impl Geometry {
         stream.zero(&mut h).unwrap();
         for class in &self.classes {
             for lp in 0..=FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM {
-                let (n_cell, cells) = self.cells(class, lp, step);
+                let (n_cell, cells) = self.cells(class, lp, step, false);
                 if n_cell == 0 {
                     continue;
                 }
@@ -582,7 +598,7 @@ fn check(label: &str) {
 
     // One launch a class, each centre's terms apart; the gradient is their
     // sum per atom, and the Hessian below each pair of centres' blocks'.
-    let g_centres = here.gradient(&budget, &stream, &d_gamma, true);
+    let g_centres = here.gradient(&budget, &stream, &d_gamma, (true, false));
     let g: Vec<f64> = (0..n)
         .map(|x| (0..3).map(|r| g_centres[r * n + x]).sum())
         .collect();
@@ -672,7 +688,13 @@ fn matches_the_difference_of_the_gradient_and_sums_to_zero_at_g_and_l_8() {
 /// molecule's geometry, the guard's value, and its fourth-order central
 /// difference along each direction,
 /// `(8 (g(h v) - g(-h v)) - (g(2h v) - g(-2h v))) / 12h`, written to
-/// `tests/data/three_center_hessian_fd.json`. It runs only under
+/// `tests/data/three_center_hessian_fd.json`. The displaced gradients go
+/// over a cell per aux primitive ([`Geometry::cells`]' `fine`), the same
+/// sums: on ZnH2 one takes 34 s on the RTX 3080 against 340 s over whole
+/// cells, Zn's acCD shells' up to 33 primitives each serialized in one
+/// thread otherwise (#2527), so the generator takes about 10 minutes, not
+/// 51. The guard's value is taken over whole cells, as the check takes
+/// it. It runs only under
 /// `FB_WRITE_FD_REFERENCES=1` (`fd::command`); otherwise it returns at
 /// once, so no gate takes a difference.
 #[test]
@@ -694,8 +716,12 @@ fn writes_the_difference_references() {
         let gamma = gamma(here.n_ao * here.n_ao * here.n_aux);
         let d_gamma = device(&budget, &stream, &gamma);
         let value = |by: f64, v: &[f64]| {
-            Geometry::new(&budget, &stream, &displaced(&m, by, v), names)
-                .gradient(&budget, &stream, &d_gamma, false)
+            Geometry::new(&budget, &stream, &displaced(&m, by, v), names).gradient(
+                &budget,
+                &stream,
+                &d_gamma,
+                (false, true),
+            )
         };
         let n = 3 * here.n_atom;
         let difference = DIRECTIONS
@@ -714,7 +740,7 @@ fn writes_the_difference_references() {
         cases.insert(
             key(case),
             fd::Case {
-                value: here.gradient(&budget, &stream, &d_gamma, false),
+                value: here.gradient(&budget, &stream, &d_gamma, (false, false)),
                 difference,
             },
         );
@@ -735,7 +761,7 @@ fn a_stray_atom_is_refused_before_anything_is_enqueued() {
     let class = &here.classes[0];
     // The class's first cell alone, its last field, the aux shell's atom,
     // one past the molecule's.
-    let (n_cell, all) = here.cells(class, 0, 0);
+    let (n_cell, all) = here.cells(class, 0, 0, false);
     let mut one: Vec<i32> = (0..CELL_FIELDS).map(|f| all[f * n_cell]).collect();
     one[CELL_FIELDS - 1] = here.n_atom as i32;
     let mut h_cells = budget.pinned::<i32>(0, one.len());

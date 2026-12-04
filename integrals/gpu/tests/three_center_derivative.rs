@@ -58,6 +58,12 @@ const AUX_FIELDS: usize = FB_THREE_CENTER_AUX_FIELDS as usize;
 const DERIVATIVE_CELL_FIELDS: usize = FB_THREE_CENTER_DERIVATIVE_CELL_FIELDS as usize;
 const GRADIENT_CELL_FIELDS: usize = FB_THREE_CENTER_GRADIENT_CELL_FIELDS as usize;
 
+/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
+/// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
+fn fast_tests() -> bool {
+    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
+}
+
 /// A water with no symmetry, bohr: `fb-integrals-host`'s gradients' own.
 fn water() -> Molecule {
     let m = fb_io::xyz::parse_xyz("3\n\nO 0 0 0\nH 0 0 1\nH 0 1 0\n", 0, 1).expect("an XYZ");
@@ -572,6 +578,10 @@ fn assembled_blocks_match_the_contracted_gradient_in_cc_pvtz() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn assembled_blocks_match_the_contracted_gradient_at_g_and_l_8() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     check(&zinc_hydride(), ("cc-pvtz", "cc-pvtz-accd-6-6"));
 }
 
