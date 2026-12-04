@@ -30,10 +30,10 @@
 //!   the gradient's rules become"), so the sum is zero only to the kernel's
 //!   error in each integral and the rounding of its atomic adds: a few `ε`
 //!   of the largest term it cancels, with `√N` growth over the
-//!   `N = n_ao² n_aux` products of an element. That term `t` is read off a
-//!   second launch with each centre's terms sent to an atom of its own (the
+//!   `N = n_ao² n_aux` products of an element. That term `t` is read off the
+//!   one launch, which sends each centre's terms to an atom of its own (the
 //!   bra's at `A`, the ket's at `n_atom + A`, the aux shell's at
-//!   `2 n_atom + A`). The bar is `4 ε √N t`, the gradient's formula, one for
+//!   `2 n_atom + A`), H the sum of each pair of centres' blocks. The bar is `4 ε √N t`, the gradient's formula, one for
 //!   both cases, printed with the sum in units of `ε √N t`: water 0.03
 //!   (1.7e-11 against the 1e-11 it replaces), ZnH2 2.54, passing with a
 //!   factor of 1.6. It is the kernel's own check of its aux centre, which
@@ -580,9 +580,13 @@ fn check(label: &str) {
     let terms = (here.n_ao * here.n_ao * here.n_aux) as f64;
     let n = 3 * here.n_atom;
 
-    let g = here.gradient(&budget, &stream, &d_gamma, false);
-    let g_unit =
-        f64::EPSILON * terms.sqrt() * largest(&here.gradient(&budget, &stream, &d_gamma, true));
+    // One launch a class, each centre's terms apart; the gradient is their
+    // sum per atom, and the Hessian below each pair of centres' blocks'.
+    let g_centres = here.gradient(&budget, &stream, &d_gamma, true);
+    let g: Vec<f64> = (0..n)
+        .map(|x| (0..3).map(|r| g_centres[r * n + x]).sum())
+        .collect();
+    let g_unit = f64::EPSILON * terms.sqrt() * largest(&g_centres);
     let moved_by = g
         .iter()
         .zip(&reference.value)
@@ -595,8 +599,15 @@ fn check(label: &str) {
         fd::command(TEST)
     );
 
-    let got = here.hessian(&budget, &stream, &d_gamma, false);
     let centres = here.hessian(&budget, &stream, &d_gamma, true);
+    let got: Vec<f64> = (0..n * n)
+        .map(|i| {
+            let (x, y) = (i / n, i % n);
+            (0..9)
+                .map(|rs| centres[((rs / 3) * n + x) * 3 * n + (rs % 3) * n + y])
+                .sum()
+        })
+        .collect();
     // Along each direction v, H v (H symmetric) against the committed
     // difference of the gradient along v.
     let mut worst = 0.0_f64;
