@@ -49,9 +49,10 @@
 //! the next reference.
 //!
 //! **Host reads**: a trial's one, its energy, residual and GDM's flags;
-//! and a Davidson's two an iteration (its own), the last of which brings
-//! the projected problem the step is searched in. Every BLAS coefficient
-//! is a host scalar; nothing is uploaded.
+//! a Davidson's one an iteration (its own); and one after it, of the
+//! projected problem the step is searched in
+//! ([`Eigensolver::read_projected`]). Every BLAS coefficient is a host
+//! scalar; nothing is uploaded.
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
@@ -129,18 +130,28 @@ impl TrahSpans {
     /// in `dev` and `pin`. Its extents fit the BLAS's `i32` wherever GDM's
     /// do, which [`layout`](crate::layout) lays out first: the subspace's
     /// `16 (n_vir n_occ + 1)` is under GDM's history's `18 n_vir n_occ`
-    /// from 8 rotations on, and at most 64 below.
+    /// from 8 rotations on, and at most 64 below. The subspace, at most
+    /// [`MAX_MICRO`], is under the Davidson's syevd path, so `lwork` is
+    /// asked for nothing.
+    ///
+    /// # Errors
+    /// The Davidson's layout's: `lwork`'s failure.
     #[debug_requires(
         lt!(0, o) && lt!(o, n),
         "an occupied and a virtual orbital, as GDM's spans refused"
     )]
-    pub(crate) fn new(dev: &mut Layout, pin: &mut Layout, (n, o): (usize, usize)) -> Self {
+    pub(crate) fn new(
+        dev: &mut Layout,
+        pin: &mut Layout,
+        (n, o): (usize, usize),
+        lwork: impl FnOnce(usize) -> Result<usize>,
+    ) -> Result<Self> {
         let v = n - o;
         let order = v * o + 1;
         let subspace = MAX_MICRO.min(order);
-        TrahSpans {
+        Ok(TrahSpans {
             dims: (n, o),
-            davidson: Davidson::new(dev, pin, order, 1, subspace),
+            davidson: Davidson::new(dev, pin, order, 1, subspace, lwork)?,
             vectors: dev.span(order),
             gap: dev.span(v * o),
             prec: dev.span(order),
@@ -150,7 +161,7 @@ impl TrahSpans {
             h_values: pin.span(1),
             h_weights: pin.span(2),
             h_info: pin.span(3),
-        }
+        })
     }
 
     /// The tenants, carved from `scratch` once a run.
@@ -362,8 +373,8 @@ impl Trah<'_> {
     /// and the preconditioner formed on gpu0 from its orbital energies,
     /// the Davidson over the augmented Hessian, each product a J/K pass by
     /// `jk` (the module doc's "A macro-iteration"). The eigenpair's
-    /// scalars; its subspace, which [`Trah::within`] searches, in the
-    /// solver.
+    /// scalars; its subspace, which [`Trah::within`] searches, read into
+    /// the solver.
     ///
     /// # Errors
     /// An enqueue's, a read's or `jk`'s failure; and the Davidson's
@@ -524,6 +535,9 @@ impl Trah<'_> {
             }
             Err(e) => return Err(e),
         };
+        // The subspace the step is searched in, read once a
+        // macro-iteration.
+        self.solver.read_projected(held.gpu(GPU0))?;
         Ok(Newton {
             mu: self.h_values[0],
             micro,

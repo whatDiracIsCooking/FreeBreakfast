@@ -136,7 +136,8 @@ fn the_check_is_planned_after_the_scf_beside_the_later_calculations() {
 /// dry budget holds the step's scratch on gpu0 exactly: the gaps and the
 /// preconditioner, the product's left factors, `G C_o` blocks and sums at
 /// the pass's width, the Ritz vectors and the Davidson's tenants at a
-/// subspace of eight a root and at least 24; and their pinned ends.
+/// subspace of eight a root and at least 24, on either side of the
+/// Jacobi kernel's 64; and their pinned ends.
 #[test]
 fn the_steps_scratch_is_budgeted_exactly() {
     let dir = common::geometry("");
@@ -147,12 +148,17 @@ fn the_steps_scratch_is_budgeted_exactly() {
         "no [stability], no step"
     );
 
-    let roots = 4;
-    let config = Config::parse(
-        &format!("{}[stability]\nroots = {roots}\n", water("")),
-        &dir,
-    )
-    .unwrap();
+    for roots in [4, 9] {
+        the_scratch_is_exact_at(&dir, roots);
+    }
+}
+
+/// `the_steps_scratch_is_budgeted_exactly` at `roots`: 4, a subspace of 32,
+/// the Jacobi kernel's; 9, a subspace of 72, syevd's, whose work a dry
+/// budget's query sizes 0 and whose flag has a device and a pinned end.
+fn the_scratch_is_exact_at(dir: &std::path::Path, roots: usize) {
+    let config =
+        Config::parse(&format!("{}[stability]\nroots = {roots}\n", water("")), dir).unwrap();
     let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
     plan.budget(&Executor::new(2)).unwrap();
     let shared = plan.bus().shared();
@@ -177,13 +183,9 @@ fn the_steps_scratch_is_budgeted_exactly() {
     }
     let block = fb_scf::davidson_block(vo, roots);
     let _ = device.span::<f64>(vo * block);
-    let _ = Davidson::new(
-        &mut device,
-        &mut pinned,
-        vo,
-        block,
-        (8 * roots).max(24).min(vo),
-    );
+    let subspace = (8 * roots).max(24).min(vo);
+    assert_eq!(subspace > 64, roots == 9, "one case a side of 64");
+    let _ = Davidson::new(&mut device, &mut pinned, vo, block, subspace, |_| Ok(0)).unwrap();
     let aligned = |bytes: usize| (bytes as u64).div_ceil(ALIGN) * ALIGN;
     let ledger = plan.bus().ledger();
     let region = |kind: Kind| {

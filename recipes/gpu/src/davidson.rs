@@ -8,13 +8,14 @@
 //!
 //! 1. appends the new block, if the last iteration made one: uploads its
 //!    transform Z and appends `T Z` to V and `(A T) Z` to AV; then forms
-//!    `G = Vᵀ A V` (`m × m`) and reads it; the host diagonalizes it by
-//!    cyclic Jacobi, symmetrized, and keeps its lowest k pairs `(λ, y)`;
-//! 2. uploads them and forms the Ritz vectors `X = V Y`, their products
-//!    `AX = AV Y`, the residuals `r = AX − X diag(λ)` and their norms, the
-//!    corrections `t = P r` (`P` the preconditioner's diagonal),
-//!    projected off V twice, and their Gram matrix `S = Tᵀ T`; reads the
-//!    norms and S. A pair whose `‖r‖` is at or under the tolerance has
+//!    `G = Vᵀ A V` (`m × m`) and diagonalizes it there, on gpu0, the
+//!    eigenvalues ascending, and takes its lowest k pairs `(λ, y)`, the
+//!    leading k values and columns;
+//! 2. forms the Ritz vectors `X = V Y`, their products `AX = AV Y`, the
+//!    residuals `r = AX − X diag(λ)` and their norms, the corrections
+//!    `t = P r` (`P` the preconditioner's diagonal), projected off V
+//!    twice, and their Gram matrix `S = Tᵀ T`; reads the norms, S and the
+//!    k Ritz values. A pair whose `‖r‖` is at or under the tolerance has
 //!    converged; when all k have, or the lowest Ritz value is under the
 //!    caller's bar, X is the caller's;
 //! 3. orthonormalizes the unconverged corrections on the host from S
@@ -25,17 +26,34 @@
 //!    first when the subspace is full; and applies the operator to the
 //!    kept corrections T, which the next iteration's Z combines.
 //!
-//! **Two turns an iteration**, each ending in one host read after its
-//! last enqueue (`turn_read!`, `docs/gpu_layer.md`, "The runtime"): G,
-//! joined with Z's upload; and the norms and S, joined with the Ritz
-//! pairs'. An upload is ordered before the BLAS calls that read it by the
-//! stream, and its `Pending` stays open across them, since a BLAS call
-//! takes gpu0's resources shared; so no upload is a wait of its own. The
+//! **The projected problem is diagonalized on the device**, by one of two
+//! solvers the layout's subspace picks, never the iteration's `m`: at a
+//! subspace of at most [`JACOBI_MAX_ORDER`] the recipes' one-warp cyclic
+//! Jacobi (the crate's device [`jacobi`](crate::jacobi)), which reads G as
+//! `½ (G + Gᵀ)`, leaves it and reports nothing; above it the vendor's
+//! `syevd` ([`GpuResources::syevd`]) over a copy of G, its lower triangle,
+//! whose work buffer and flag are tenants of the layout only there. The
+//! flag comes down in the iteration's read, and a nonzero one ends the
+//! solve. The large path trusts the vendor solver at the operator's own
+//! scale: G is not rescaled (the retired C++ recipe scaled by a power of
+//! two for rocSOLVER on matrices of tiny absolute scale,
+//! `cpp-final:src/recipes/davidson/README.md`; the orbital Hessian is of
+//! order one).
+//!
+//! **One turn an iteration**, ending in one host read after its last
+//! enqueue (`turn_read!`, `docs/gpu_layer.md`, "The runtime"): the
+//! residuals' and the corrections' squared norms, S, the k Ritz values
+//! and, on the large path, the solver's flag, joined with Z's upload. An
+//! upload is ordered before the BLAS calls that read it by the stream,
+//! and its `Pending` stays open across them, since a BLAS call takes
+//! gpu0's resources shared; so no upload is a wait of its own. The
 //! operator, which takes the guards mutably, runs between the turns,
 //! never between an upload and its read: that is why it is applied to T,
 //! before Z goes up, and not to `T Z`. The device 1.0 the start is cut
 //! from goes up once a run. Every scalar a BLAS call takes is a host
-//! value; λ reaches the residual as a device diagonal.
+//! value; λ reaches the residual as a device diagonal. The host keeps
+//! what it decides by: convergence, the kept corrections and so the
+//! operator's column count.
 //!
 //! **Its vectors are the caller's step scratch**, laid out by
 //! [`Davidson::new`] in `mem_budget` and again in `run`, and carved once a
@@ -44,10 +62,11 @@
 //! The operator, a function, may be any symmetric one: the orbital
 //! Hessian's product, or an augmented Hessian over it.
 //!
-//! **The projected problem stays on the host** after a solve: G of its
-//! last iteration, symmetrized, and V's head row, its first entry of each
-//! vector, read in G's turn (the hook for a search of a level shift
-//! inside the subspace, `fb-scf`'s TRAH's, [`Eigensolver::projected`]); and
+//! **The projected problem stays on gpu0** after a solve: G of its last
+//! iteration. The hook for a search of a level shift inside the subspace,
+//! `fb-scf`'s TRAH's, reads it, symmetrized, with V's head row, its first
+//! entry of each vector, in a read of its own
+//! ([`Eigensolver::read_projected`], then [`Eigensolver::projected`]); and
 //! [`Eigensolver::combine`] forms `V y` for the caller's coefficients y,
 //! host scalars, while V is still the last solve's. The host's own
 //! pieces of the projected problem are public for such a caller too:
@@ -66,6 +85,8 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
+
+use crate::JACOBI_MAX_ORDER;
 
 /// The GPU the solver runs on: the privileged one.
 const GPU0: usize = 0;
@@ -99,12 +120,16 @@ pub struct Davidson {
     w: Span<f64>,
     t: Span<f64>,
     projection: Span<f64>,
+    g: Span<f64>,
+    y: Span<f64>,
     scalars: Span<f64>,
-    ritz: Span<f64>,
     z: Span<f64>,
     one: Span<f64>,
+    /// `syevd`'s work buffer, its flag and the flag's host end: above
+    /// [`JACOBI_MAX_ORDER`] only.
+    vendor: Option<(Span<f64>, Span<i32>, Span<i32>)>,
     h_scalars: Span<f64>,
-    h_ritz: Span<f64>,
+    h_z: Span<f64>,
     h_one: Span<f64>,
 }
 
@@ -120,19 +145,30 @@ pub struct Eigensolver<'a> {
     w: DeviceScratch<'a, f64>,
     t: DeviceScratch<'a, f64>,
     projection: DeviceScratch<'a, f64>,
+    /// G, `m × m` packed, and after it V's head row
+    /// ([`Eigensolver::read_projected`]).
+    g: DeviceScratch<'a, f64>,
+    /// G's eigenvectors, `m × m` packed, column j that of the j-th lowest.
+    y: DeviceScratch<'a, f64>,
     scalars: DeviceScratch<'a, f64>,
-    ritz: DeviceScratch<'a, f64>,
     z: DeviceScratch<'a, f64>,
     one: DeviceScratch<'a, f64>,
+    /// `syevd`'s work buffer and flag: the large path's, and what says a
+    /// solve takes it.
+    vendor: Option<(DeviceScratch<'a, f64>, DeviceScratch<'a, i32>)>,
     /// The host ends, home between turns; `None` once a read has failed,
     /// which ends the solver.
     h: Option<PinnedScratch<'a, f64>>,
-    h_ritz: Option<PinnedScratch<'a, f64>>,
+    h_z: Option<PinnedScratch<'a, f64>>,
+    /// The flag's host end, the large path's.
+    h_info: Option<PinnedScratch<'a, i32>>,
     /// The 1.0's host end, until the run's first solve uploads it.
     h_one: Option<PinnedScratch<'a, f64>>,
-    /// The last iteration's projected problem: G, `m × m` and symmetrized,
-    /// then V's head row, `m` long ([`Eigensolver::projected`]).
+    /// The last solve's projected problem as last read: G, `m × m` and
+    /// symmetrized, then V's head row, `m` long
+    /// ([`Eigensolver::projected`]).
     projected: Vec<f64>,
+    /// The subspace's vectors at the last solve's last iteration.
     m: usize,
 }
 
@@ -140,42 +176,64 @@ impl Davidson {
     /// The solve's tenants, after what `device` and `pinned` already hold:
     /// on gpu0 V and AV, `n × subspace` each, X's products, the residuals
     /// and the corrections, `n × k` each, the projection's coefficients,
-    /// `subspace × k`, the scalars (G, V's head row, the norms and S), the
-    /// Ritz pairs, Z and a device 1.0; pinned, the scalars', the Ritz
-    /// pairs' and the 1.0's host ends; on the host, the projected
-    /// problem's copy.
+    /// `subspace × k`, G with V's head row after it, G's eigenvectors,
+    /// `subspace²`, the scalars (the norms, S and G's eigenvalues), Z and
+    /// a device 1.0; pinned, the scalars' host end, which holds the
+    /// iteration's read or G and the head row, Z's and the 1.0's; on the
+    /// host, the projected problem's copy. A subspace above
+    /// [`JACOBI_MAX_ORDER`] adds `syevd`'s work buffer,
+    /// `lwork(subspace)` doubles (gpu0's size query, or a dry budget's),
+    /// its flag and the flag's pinned end; `lwork` is asked for nothing at
+    /// or under it.
+    ///
+    /// # Errors
+    /// `lwork`'s failure.
     #[requires(fits_i32!(n.checked_mul(subspace)), "the subspace's vectors fit a 32-bit index")]
     #[debug_requires(
         le!(1, k) && le!(k, subspace) && le!(subspace, n),
         "a pair, a subspace that holds k, an operator that holds the subspace"
     )]
-    #[must_use]
     pub fn new(
         device: &mut Layout,
         pinned: &mut Layout,
         n: usize,
         k: usize,
         subspace: usize,
-    ) -> Davidson {
-        let (s, scalars) = (subspace, subspace * subspace + subspace + 2 * k + k * k);
-        Davidson {
+        lwork: impl FnOnce(usize) -> Result<usize>,
+    ) -> Result<Davidson> {
+        let s = subspace;
+        // The read: the norms, S and the k Ritz values.
+        let read = 2 * k + k * k + k;
+        let (v, av) = (device.span(n * s), device.span(n * s));
+        let (ax, w, t) = (device.span(n * k), device.span(n * k), device.span(n * k));
+        let projection = device.span(s * k);
+        let (g, y) = (device.span(s * s + s), device.span(s * s));
+        let scalars = device.span(2 * k + k * k + s);
+        let (z, one) = (device.span(k * k), device.span(1));
+        let vendor = match s > JACOBI_MAX_ORDER {
+            true => Some((device.span(lwork(s)?), device.span(1), pinned.span(1))),
+            false => None,
+        };
+        Ok(Davidson {
             n,
             k,
             subspace,
-            v: device.span(n * s),
-            av: device.span(n * s),
-            ax: device.span(n * k),
-            w: device.span(n * k),
-            t: device.span(n * k),
-            projection: device.span(s * k),
-            scalars: device.span(scalars),
-            ritz: device.span(k + s * k),
-            z: device.span(k * k),
-            one: device.span(1),
-            h_scalars: pinned.span(scalars),
-            h_ritz: pinned.span(k + s * k),
+            v,
+            av,
+            ax,
+            w,
+            t,
+            projection,
+            g,
+            y,
+            scalars,
+            z,
+            one,
+            vendor,
+            h_scalars: pinned.span(read.max(s * s + s)),
+            h_z: pinned.span(k * k),
             h_one: pinned.span(1),
-        }
+        })
     }
 
     /// The tenants carved from `scratch` on gpu0, once for the `run`.
@@ -186,6 +244,13 @@ impl Davidson {
     #[must_use]
     pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> Eigensolver<'a> {
         let dev = |span| scratch.device(GPU0, span);
+        let (vendor, h_info) = match self.vendor {
+            Some((work, info, h_info)) => (
+                Some((dev(work), scratch.device(GPU0, info))),
+                Some(scratch.pinned(GPU0, h_info)),
+            ),
+            None => (None, None),
+        };
         Eigensolver {
             n: self.n,
             k: self.k,
@@ -196,12 +261,15 @@ impl Davidson {
             w: dev(self.w),
             t: dev(self.t),
             projection: dev(self.projection),
+            g: dev(self.g),
+            y: dev(self.y),
             scalars: dev(self.scalars),
-            ritz: dev(self.ritz),
             z: dev(self.z),
             one: dev(self.one),
+            vendor,
             h: Some(scratch.pinned(GPU0, self.h_scalars)),
-            h_ritz: Some(scratch.pinned(GPU0, self.h_ritz)),
+            h_z: Some(scratch.pinned(GPU0, self.h_z)),
+            h_info,
             h_one: Some(scratch.pinned(GPU0, self.h_one)),
             projected: {
                 #[allow(
@@ -246,8 +314,9 @@ impl Eigensolver<'_> {
     /// `MaxIterationsExceeded`, naming `step`, when a pair is still above
     /// the tolerance after `max_iterations` iterations; `Numerical`, naming
     /// `step`, when every correction of an unconverged pair lies in the
-    /// subspace already (it has stagnated); or the operator's, an
-    /// enqueue's or a read's failure.
+    /// subspace already (it has stagnated), or when the large path's
+    /// `syevd` of the projected problem reports a nonzero flag; or the
+    /// operator's, an enqueue's or a read's failure.
     ///
     /// # Panics
     /// If an earlier solve's read failed, which took a host end with it.
@@ -292,42 +361,44 @@ impl Eigensolver<'_> {
             w,
             t,
             projection,
+            g,
+            y,
             scalars,
-            ritz,
             z,
             one,
+            vendor,
             h: home,
-            h_ritz: home_ritz,
+            h_z: home_z,
+            h_info: home_info,
             h_one: home_one,
-            projected: kept,
+            projected: _,
             m: kept_m,
         } = self;
         let (n, s, want, lk) = (*n, *subspace, values.len(), *layout_k);
         let k = start.len() + usize::from(dense.is_some());
-        // The scalars' layout: G, `m × m` packed, and V's head row after
-        // it, `s × s + s` in all; the residuals' and corrections' squared
-        // norms, `lk` each, and S, `lk × lk`.
-        let at_r = s * s + s;
-        let (at_t, at_s) = (at_r + lk, at_r + 2 * lk);
+        // The scalars' layout: the residuals' and corrections' squared
+        // norms, `lk` each, S, `lk × lk`, and G's eigenvalues, ascending,
+        // whose first k the read takes with them.
+        let (at_t, at_s, at_l) = (lk, 2 * lk, 2 * lk + lk * lk);
         let mut h = home
             .take()
             .expect("the scalars' host end is home: no earlier read failed");
-        let mut h_ritz = home_ritz
+        let mut h_z = home_z
             .take()
-            .expect("the Ritz pairs' host end is home: no earlier read failed");
+            .expect("Z's host end is home: no earlier read failed");
+        let mut h_info = vendor.as_ref().map(|_| {
+            home_info
+                .take()
+                .expect("the flag's host end is home: no earlier read failed")
+        });
         // In range: `new` refused an n × subspace past i32, and k, m and the
         // new block are at most the subspace.
         let (ni, ki, nk) = (n as i32, k as i32, n * k);
         #[allow(
             clippy::disallowed_macros,
-            reason = "the projected problem and its transforms, subspace² doubles each"
+            reason = "the corrections' Gram matrix and its transform, k² doubles each"
         )]
-        let (mut g, mut y, mut gram, mut basis) = (
-            vec![0.0; s * s],
-            vec![0.0; s * s],
-            vec![0.0; k * k],
-            vec![0.0; k * k],
-        );
+        let (mut gram, mut basis) = (vec![0.0; k * k], vec![0.0; k * k]);
         #[allow(
             clippy::disallowed_macros,
             reason = "per pair, its λ, ‖r‖² and ‖t‖²: 3 k doubles"
@@ -362,17 +433,17 @@ impl Eigensolver<'_> {
         }
         op(held, &part(&*v, 0, nk), &mut part_mut(av, 0, nk))?;
         let mut m = k;
-        // The new block waiting in h_ritz: Z, `c × b`, over the first c
+        // The new block waiting in h_z: Z, `c × b`, over the first c
         // columns of T, whose products are AX's first c; none at first.
         let (mut c, mut b) = (0, 0);
 
         let mut iterations = 0;
         loop {
             // 1. Z up and the new block appended, V's next columns T Z and
-            // AV's (A T) Z; G = Vᵀ AV and V's head row, read with Z's
-            // upload, kept and G diagonalized on the host.
+            // AV's (A T) Z; G = Vᵀ AV, diagonalized on gpu0, its
+            // eigenvalues ascending.
             let gpu = &*held.gpu(GPU0);
-            let staged = gpu.stream().upload(&mut part_mut(z, 0, c * b), h_ritz)?;
+            let staged = gpu.stream().upload(&mut part_mut(z, 0, c * b), h_z)?;
             if b > 0 {
                 let (bi, ci, nb) = (b as i32, c as i32, n * b);
                 let z_dev = part(&*z, 0, c * b);
@@ -408,50 +479,27 @@ impl Eigensolver<'_> {
                 &part(&*av, 0, n * m),
                 ni,
                 0.0,
-                &mut part_mut(scalars, 0, mm),
+                &mut part_mut(g, 0, mm),
                 mi,
             )?;
-            let v_m = part(&*v, 0, n * m);
-            gpu.geam(
-                OP_N,
-                OP_N,
-                1,
-                mi,
-                1.0,
-                &v_m,
-                ni,
-                0.0,
-                &v_m,
-                ni,
-                &mut part_mut(scalars, mm, m),
-                1,
-            )?;
-            let read = gpu.stream().download(h, &part(&*scalars, 0, mm + m))?;
-            (h, h_ritz) = turn_read!(read.join(staged)?)?;
-            for c in 0..m {
-                for r in 0..m {
-                    g[r + m * c] = 0.5 * (h[r + m * c] + h[c + m * r]);
-                }
-            }
-            kept[..mm].copy_from_slice(&g[..mm]);
-            kept[mm..mm + m].copy_from_slice(&h[mm..mm + m]);
             *kept_m = m;
-            jacobi(&mut g[..mm], &mut y[..mm], m);
+            let all = &mut part_mut(scalars, at_l, m);
+            let eigenvectors = &mut part_mut(y, 0, mm);
+            match vendor.as_mut() {
+                Some((work, info)) => {
+                    // syevd works in place: over a copy, so G stays.
+                    gpu.stream().copy_device(eigenvectors, &part(&*g, 0, mm))?;
+                    gpu.syevd(m, eigenvectors, all, work, info)?;
+                }
+                None => crate::jacobi(gpu, mi, &part(&*g, 0, mm), mi, all, eigenvectors, mi)?,
+            }
             iterations += 1;
 
-            // 2. The Ritz pairs up, X, AX, the residuals, the corrections
-            // projected off V, and their norms and Gram matrix read with
-            // the pairs' upload.
-            let order = ascending(&g[..mm], m);
-            for (j, &e) in order.iter().take(k).enumerate() {
-                lambda[j] = g[e + m * e];
-                h_ritz[j] = lambda[j];
-                h_ritz[k + m * j..k + m * (j + 1)].copy_from_slice(&y[m * e..m * (e + 1)]);
-            }
-            let staged = gpu
-                .stream()
-                .upload(&mut part_mut(ritz, 0, k + m * k), h_ritz)?;
-            let (lambda_dev, y_dev) = (part(&*ritz, 0, k), part(&*ritz, k, m * k));
+            // 2. The lowest k pairs, the leading ones: X, AX, the
+            // residuals, the corrections projected off V, and their norms
+            // and Gram matrix, read with the Ritz values, the large path's
+            // flag and Z's upload.
+            let y_dev = part(&*y, 0, m * k);
             let (v_m, av_m) = (part(&*v, 0, n * m), part(&*av, 0, n * m));
             let x = &mut part_mut(vectors, 0, nk);
             gpu.gemm(
@@ -478,7 +526,7 @@ impl Eigensolver<'_> {
                 ki,
                 &*x,
                 ni,
-                &lambda_dev,
+                &part(&*scalars, at_l, k),
                 &mut part_mut(w, 0, nk),
                 ni,
             )?;
@@ -496,7 +544,7 @@ impl Eigensolver<'_> {
                 &mut part_mut(t, 0, nk),
                 ni,
             )?;
-            dots(gpu, n, k, &*t, &mut part_mut(scalars, at_r, k))?;
+            dots(gpu, n, k, &*t, &mut part_mut(scalars, 0, k))?;
             gpu.dgmm(
                 LEFT,
                 ni,
@@ -557,18 +605,40 @@ impl Eigensolver<'_> {
             )?;
             let read = gpu
                 .stream()
-                .download(h, &part(&*scalars, at_r, at_s + k * k - at_r))?;
-            (h, h_ritz) = turn_read!(read.join(staged)?)?;
+                .download(h, &part(&*scalars, 0, at_l + k))?
+                .join(staged)?;
+            let flag = match (vendor.as_ref(), h_info) {
+                (Some((_, info)), Some(host)) => {
+                    let flag = gpu.stream().download(host, &part(info, 0, 1))?;
+                    let host;
+                    ((h, h_z), host) = turn_read!(read.join(flag)?)?;
+                    let flag = host[0];
+                    h_info = Some(host);
+                    flag
+                }
+                _ => {
+                    (h, h_z) = turn_read!(read)?;
+                    h_info = None;
+                    0
+                }
+            };
+            if flag != 0 {
+                *home = Some(h);
+                *home_z = Some(h_z);
+                *home_info = h_info;
+                return Err(Error::numerical(format!(
+                    "{step}: the Davidson's syevd of its projected problem, of order {m}, at \
+                     iteration {iterations}: info = {flag}"
+                )));
+            }
             for j in 0..k {
-                (r2[j], t2[j]) = (h[j], h[lk + j]);
+                (r2[j], t2[j], lambda[j]) = (h[j], h[at_t + j], h[at_l + j]);
                 norms[j] = r2[j].max(0.0).sqrt();
             }
             residuals.copy_from_slice(&norms[..want]);
             values.copy_from_slice(&lambda[..want]);
-            let corrections = 2 * lk;
             for q in 0..k {
-                gram[k * q..k * (q + 1)]
-                    .copy_from_slice(&h[corrections + k * q..corrections + k * (q + 1)]);
+                gram[k * q..k * (q + 1)].copy_from_slice(&h[at_s + k * q..at_s + k * (q + 1)]);
             }
             // A NaN residual is not at or below the tolerance: its pair
             // stays unconverged, and stagnates.
@@ -578,13 +648,15 @@ impl Eigensolver<'_> {
                 .count();
             if open == 0 || lambda[0] < below {
                 *home = Some(h);
-                *home_ritz = Some(h_ritz);
+                *home_z = Some(h_z);
+                *home_info = h_info;
                 return Ok(iterations);
             }
             if iterations == max_iterations {
                 let largest = residuals.iter().fold(0.0_f64, |l, &r| l.max(r));
                 *home = Some(h);
-                *home_ritz = Some(h_ritz);
+                *home_z = Some(h_z);
+                *home_info = h_info;
                 return Err(Error::max_iterations_exceeded(format!(
                     "{step}: {open} of {want} eigenpairs above the tolerance {tolerance:.1e} after \
                      {max_iterations} iterations, the largest |r| {largest:.3e}"
@@ -592,7 +664,7 @@ impl Eigensolver<'_> {
             }
 
             // 3. The new block: the unconverged corrections orthonormalized
-            // on the host into Z, kept in h_ritz for the next iteration's
+            // on the host into Z, kept in h_z for the next iteration's
             // upload; the candidates' corrections gathered into T's first
             // c columns and the operator applied to them, so AX's first c
             // hold A T and V's next columns' products are (A T) Z, with no
@@ -601,7 +673,7 @@ impl Eigensolver<'_> {
                 (&gram, &t2, &norms),
                 (tolerance, k),
                 &mut basis,
-                &mut h_ritz[..k * k],
+                &mut h_z[..k * k],
             );
             let gpu = &*held.gpu(GPU0);
             if m + kept > s {
@@ -615,7 +687,8 @@ impl Eigensolver<'_> {
             (c, b) = (candidates.len(), kept.min(s - m));
             if b == 0 {
                 *home = Some(h);
-                *home_ritz = Some(h_ritz);
+                *home_z = Some(h_z);
+                *home_info = h_info;
                 return Err(Error::numerical(format!(
                     "{step}: the Davidson stagnated at iteration {iterations}: {open} of {k} \
                      eigenpairs above the tolerance {tolerance:.1e} and no correction outside \
@@ -630,12 +703,63 @@ impl Eigensolver<'_> {
         }
     }
 
-    /// The last solve's projected problem: its order m, G (`m × m`,
-    /// column-major, symmetrized) and V's head row, each vector's first
-    /// entry, at its last iteration, whose lowest pairs are the solve's
-    /// Ritz pairs. With V's first column the unit vector of index 0 and no
-    /// collapse, `Vᵀ A e₀ = G h`, h the head row: the operator's first
-    /// column, projected.
+    /// Read the last solve's projected problem for
+    /// [`Eigensolver::projected`]: V's head row formed after G on gpu0,
+    /// and both brought down in one host read of its own, G symmetrized.
+    /// On gpu0's stream, after the solve, while V and G are still its
+    /// last iteration's: before the next solve, and not after a solve
+    /// that stagnated, which may have collapsed V.
+    ///
+    /// # Errors
+    /// An enqueue's or the read's failure, which takes the scalars' host
+    /// end with it and so ends the solver.
+    ///
+    /// # Panics
+    /// If an earlier read failed, which took the host end with it.
+    #[debug_requires(le!(1, self.m), "a solve has run")]
+    pub fn read_projected(&mut self, gpu: &GpuResources) -> Status {
+        let (n, m) = (self.n, self.m);
+        let mm = m * m;
+        // In range: `new` refused an n × subspace past i32.
+        let (ni, mi) = (n as i32, m as i32);
+        let h = self
+            .h
+            .take()
+            .expect("the scalars' host end is home: no earlier read failed");
+        let v_m = part(&self.v, 0, n * m);
+        gpu.geam(
+            OP_N,
+            OP_N,
+            1,
+            mi,
+            1.0,
+            &v_m,
+            ni,
+            0.0,
+            &v_m,
+            ni,
+            &mut part_mut(&mut self.g, mm, m),
+            1,
+        )?;
+        let read = gpu.stream().download(h, &part(&self.g, 0, mm + m))?;
+        let h = turn_read!(read)?;
+        for c in 0..m {
+            for r in 0..m {
+                self.projected[r + m * c] = 0.5 * (h[r + m * c] + h[c + m * r]);
+            }
+        }
+        self.projected[mm..mm + m].copy_from_slice(&h[mm..mm + m]);
+        self.h = Some(h);
+        Ok(())
+    }
+
+    /// The last solve's projected problem, as
+    /// [`Eigensolver::read_projected`] last read it: its order m, G
+    /// (`m × m`, column-major, symmetrized) and V's head row, each
+    /// vector's first entry, at its last iteration, whose lowest pairs are
+    /// the solve's Ritz pairs. With V's first column the unit vector of
+    /// index 0 and no collapse, `Vᵀ A e₀ = G h`, h the head row: the
+    /// operator's first column, projected.
     #[must_use]
     pub fn projected(&self) -> (usize, &[f64], &[f64]) {
         let (m, mm) = (self.m, self.m * self.m);

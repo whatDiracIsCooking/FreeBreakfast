@@ -347,7 +347,7 @@ stays in its module's crate.
   subspace, as the paper does: the gradient scaled by α in the augmented
   Hessian, `[[0, α fᵀ], [α f, M]]`, projected onto the subspace from the
   Davidson's G and its vectors' head row (`fb_recipes::davidson`'s
-  `Eigensolver::projected`, read in G's turn), and α bisected on the host until
+  `Eigensolver::projected`, one read after it, `read_projected`), and α bisected on the host until
   `‖x‖ = h`; the step is the Ritz vector at that α, formed on gpu0 by
   host scalars, and the model's change is the subspace's, with no
   further product (on every hard case below, the same macro-iterations
@@ -358,8 +358,8 @@ stays in its module's crate.
   accepted one moves h by the ratio of the actual to the predicted change (0.7 of the step under 0.25, 1.2
   times above 0.75, at most 1 rad; 0.4 at first) and is the next
   reference. Its constants are constants, not keys. A trial keeps the
-  turn's one host read; a macro-iteration adds the Davidson's two an
-  iteration and nothing else. fp64: `"trah"`
+  turn's one host read; a macro-iteration adds the Davidson's one an
+  iteration, one more of its projected problem, and nothing else. fp64: `"trah"`
   is refused beside `[eri] fp32_copy`, `"diis+trah"`'s switch ends the
   fp32 passes, and both beside `[eri] mode = "conventional"`. Its state,
   GDM's and the Davidson's at one root over `n_vir n_occ + 1` with the
@@ -600,8 +600,13 @@ stays in its module's crate.
   over their left factors `2 C_v U` against C_o, at most the densities
   the ERI buffer holds a pass (the fitted manager's, every GPU over its
   rows of B); the preconditioner `(ε_a − ε_i)⁻¹` above the CPHF's pair
-  floor; the projected eigenproblem on the host by cyclic Jacobi, each
-  turn's scalars read once after its last enqueue. Its vectors are its
+  floor; the projected eigenproblem on gpu0, by the recipes' one-warp
+  Jacobi kernel at a subspace of at most 64 and by syevd above it (its
+  work buffer and flag in the scratch only there, a nonzero flag
+  `Numerical`; which is fixed by the subspace, not by the vectors it
+  holds), so an iteration is one turn, its scalars (the norms, the
+  corrections' Gram matrix, the Ritz values and that flag) read once
+  after its last enqueue. Its vectors are its
   step scratch, at a subspace of eight a root and at least 24. `roots`
   defaults to 1: the verdict rests on the lowest root, and gly10's next
   roots are a band within 0.9 mEh that the gaps' preconditioner does not

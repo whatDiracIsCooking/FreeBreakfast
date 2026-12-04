@@ -96,8 +96,9 @@ pub(crate) struct EnergySpans {
 /// with `[scf] algorithm` other than `"diis"`, GDM's tenants, its
 /// eigensolves' orders in the work buffer's; with `[scf]
 /// follow_instability`, GDM's tenants too and the follow's, the Davidson's
-/// vectors at `[stability] roots` and the Hessian product's at its pass
-/// width; with `"trah"` or `"diis+trah"`, GDM's (TRAH rotates by them)
+/// vectors at `[stability] roots` (above a subspace of 64 its own syevd
+/// work buffer, asked of `lwork` too) and the Hessian product's at its
+/// pass width; with `"trah"` or `"diis+trah"`, GDM's (TRAH rotates by them)
 /// and TRAH's, the augmented Hessian's Davidson at one root and the
 /// product's at a pass of one density.
 ///
@@ -138,7 +139,7 @@ pub fn layout(
     // With GDM, its eigensolves' too, of F's occupied and virtual blocks
     // and of the rotation's generator.
     let blocks = gdm.then_some([n_beta, n - n_beta]).into_iter().flatten();
-    let lwork = std::iter::once(n)
+    let work = std::iter::once(n)
         .chain(open)
         .chain(blocks)
         .try_fold(0, |w, order| Ok::<_, Error>(w.max(lwork(order)?)))?;
@@ -173,7 +174,7 @@ pub fn layout(
             coefficients: dev.span(cap),
             model: dev.span(1),
         }),
-        work: dev.span(lwork),
+        work: dev.span(work),
         host: HostEnds {
             h_scalars: pin.span(2),
             h_info: pin.span(1),
@@ -191,11 +192,17 @@ pub fn layout(
             false => None,
         },
         follow: match options.follow {
-            Some(f) => Some(FollowSpans::new(&mut dev, &mut pin, (n, n_beta), f)?),
+            Some(f) => Some(FollowSpans::new(
+                &mut dev,
+                &mut pin,
+                (n, n_beta),
+                f,
+                &mut lwork,
+            )?),
             None => None,
         },
         trah: match options.algorithm.trah() {
-            true => Some(TrahSpans::new(&mut dev, &mut pin, (n, n_beta))),
+            true => Some(TrahSpans::new(&mut dev, &mut pin, (n, n_beta), &mut lwork)?),
             false => None,
         },
         device_bytes: dev.bytes(),
