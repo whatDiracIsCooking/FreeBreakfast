@@ -26,11 +26,14 @@ fn committed_bindings_match_their_headers() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{stdout}{stderr}");
-    // The shared header's home and at least the recipes library, so a glob
-    // that found nothing, or a shared header dropped from the script, fails.
+    // The shared header's home, the recipes library and the runtime's own
+    // (`core/kernels/`, bound in `core/gpu/`, a crate with no `-sys`), so a
+    // glob that found nothing, a shared header dropped from the script, or
+    // a library the script no longer reaches, fails.
     for file in [
         "core/kernel_abi/src/bindings.rs",
         "recipes/sys/src/bindings.rs",
+        "core/gpu/src/bindings.rs",
     ] {
         assert!(stdout.contains(&format!("{file} is current")), "{stdout}");
     }
@@ -62,7 +65,7 @@ fn the_shared_vocabulary_is_bound_once() {
     assert!(names.contains(&"FB_LAUNCH_SUCCESS"), "{names:?}");
     let mut libraries = 0;
     // A module's bindings are in its `-sys` crate, or in its one crate
-    // `gpu/` where it has none (`fb-diis`).
+    // `gpu/` where it has none (`fb-diis`, `fb-core-gpu`).
     let dirs = std::fs::read_dir(&repo).unwrap().map(|e| e.unwrap().path());
     for file in dirs.flat_map(|d| ["sys", "gpu"].map(|c| d.join(c).join("src/bindings.rs"))) {
         let Ok(text) = std::fs::read_to_string(&file) else {

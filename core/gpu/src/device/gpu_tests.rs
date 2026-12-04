@@ -78,14 +78,16 @@ fn fast_tests() -> bool {
     std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
 }
 
-/// GPU 0's resources, its recipes library checked first.
+/// GPU 0's resources, the runtime's own library and the recipes' checked
+/// first.
 fn gpu0() -> std::sync::Mutex<GpuResources> {
+    crate::check_library().unwrap();
     fb_recipes_sys::check_library().unwrap();
     GpuResources::new(0, 0)
 }
 
 /// Once a GPU's handles exist on HIP, rocBLAS's hipBLASLt routing is off:
-/// `ROCBLAS_USE_HIPBLASLT` is `0` where the recipes library set it at load,
+/// `ROCBLAS_USE_HIPBLASLT` is `0` where the runtime's library set it at load,
 /// and a value the process named before that is left as it was. On CUDA the
 /// library sets nothing (#2231).
 #[test]
@@ -93,7 +95,7 @@ fn gpu0() -> std::sync::Mutex<GpuResources> {
 fn rocblas_hipblaslt_routing_is_off_on_hip() {
     let _gpu = gpu0();
     // SAFETY: a host function of no arguments that reads one static.
-    let set_at_load = unsafe { fb_recipes_sys::fb_recipes_hipblaslt_off() };
+    let set_at_load = unsafe { crate::fb_hipblaslt_off() };
     let value = std::env::var("ROCBLAS_USE_HIPBLASLT").ok();
     if env!("FB_KERNELS_BACKEND") == "HIP" {
         if set_at_load {

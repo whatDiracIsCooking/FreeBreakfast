@@ -25,7 +25,6 @@
 //! | `trsm_diagonal_block(stream, jb, ncols, s, a, lda, a_trans, upper, unit, b, ldb, b_trans)` (`cpp-final:src/recipes/trsm`), overloaded on `float` and `double`, `lda` and `ldb` `int64_t`s, `kTrsmBlock` | [`fb_trsm_diagonal_f64`], `double` alone, the one element type a caller solves in, `lda` and `ldb` the module's `int32_t`, a leading dimension under its column and null pointers refused too; [`FB_TRSM_TILE`] |
 //! | nothing: the C++ tree has no precision cast (its `complex_cast` splits and joins complex planes) | [`fb_cast_f64_f32`], [`fb_cast_f32_f64`], [`fb_cast_f64_f16`] and [`fb_cast_f16_f64`], one kernel template's four instantiations, a half `wwr-sys`'s [`wwr_half`] |
 //! | nothing: the C++ tree has no mixed-precision axpy | [`fb_axpy_f32_f64`], `y ← alpha x + y` with `x` a `float`, one fma an element, from `experimental/mixed_precision_axpy` |
-//! | nothing: the C++ tree never set rocBLAS's environment | [`fb_recipes_hipblaslt_off`]: a HIP build sets `ROCBLAS_USE_HIPBLASLT=0` at load unless the process names a value (`docs/gpu_layer.md`, "The runtime"); the query says whether it did |
 //! | `wwrError_t` | [`fb_launch_status`]: 0, a positive `wwr_status`, or a negative refusal ([`FB_LAUNCH_INVALID_ARGUMENT`]) |
 //! | nothing: the C++ tree compiles its kernels into the binary | [`check_library`], the library's [`fb_recipes_abi_version`] and [`fb_recipes_backend`] against the bindings' |
 //! | `gather_columns` and every other recipe | not forked yet |

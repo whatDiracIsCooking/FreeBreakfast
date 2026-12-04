@@ -13,10 +13,51 @@
 //!   DAG built twice on rustflow, budget mode and execute mode, inside the
 //!   step wrapper. This crate is the one member that names rustflow.
 //!
+//! The runtime has a kernel library of its own, `libfb_core_kernels.so`
+//! (`core/kernels/`), which holds no device code: on a HIP build its
+//! load-time constructor turns off rocBLAS's hipBLASLt routing
+//! (`docs/gpu_layer.md`, "The runtime"). This crate declares its `links`
+//! key; its bindings are generated from `core/kernels/fb_core.h` by
+//! `devtools/rust-bindings.py` and committed: [`fb_hipblaslt_off`], the
+//! constructor's query, which [`device::GpuResources::new`] calls, and the
+//! two ABI entries [`check_library`], its load check, reads.
+//!
 //! `device` and `budget` are the crate's modules allowed `unsafe`, the FFI
-//! and the raw allocations; `flow` forbids it (`docs/programming_model.md`,
+//! and the raw allocations, with `bindings`, the library's `extern "C"`
+//! declarations; `flow` forbids it (`docs/programming_model.md`,
 //! "Capabilities are enforced by lints").
 
+#[allow(non_camel_case_types, reason = "the C header's names, kept as written")]
+#[allow(
+    unused_imports,
+    reason = "the generated file re-exports the whole shared launch vocabulary, and this \
+              library launches nothing"
+)]
+#[rustfmt::skip]
+mod bindings;
 pub mod budget;
 pub mod device;
 pub mod flow;
+
+pub use bindings::{FB_CORE_ABI_VERSION, fb_core_abi_version, fb_core_backend, fb_hipblaslt_off};
+
+use fb_kernel_abi::Backend;
+
+/// Checks that the `libfb_core_kernels.so` this process loaded is the one
+/// this crate's bindings describe, [`fb_kernel_abi::check_library`] over
+/// its [`fb_core_abi_version`] and [`fb_core_backend`]: call it once,
+/// before the first [`device::GpuResources::new`]. Needs no device.
+///
+/// # Errors
+///
+/// A mismatch, with a message naming the found and the expected values.
+pub fn check_library() -> Result<(), String> {
+    fb_kernel_abi::check_library(
+        "core",
+        (fb_core_abi_version(), fb_core_backend()),
+        (
+            FB_CORE_ABI_VERSION,
+            const { Backend::named(env!("FB_KERNELS_BACKEND")) },
+        ),
+    )
+}

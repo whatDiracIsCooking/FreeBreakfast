@@ -4,6 +4,7 @@ description = "core/gpu: the core that links the wwr library: the step layer's r
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+links = "fb_core_kernels"
 
 [lints]
 workspace = true
@@ -30,7 +31,8 @@ fb-core.workspace = true
 # device: dlsym, to find a linked host OpenBLAS's thread controls
 # (single_thread_host_blas).
 libc.workspace = true
-# device: the recipes' launch status as a Status.
+# device: the recipes' launch status as a Status; the load check of the
+# runtime's own kernel library, libfb_core_kernels.so.
 fb-kernel-abi.workspace = true
 # device: the trsm and Cholesky recipes' diagonal kernels, through the
 # library's raw extern declarations alone, wrapped here (docs/gpu_layer.md,
