@@ -24,16 +24,23 @@ const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 /// two regimes it runs in.
 ///
 /// The phase walks the block pairs `I ≥ J` of the occupied orbitals,
-/// `width` of them a block and the last one ragged. One gemm a block
-/// pair, `V = B_Iᵀ B_J`, gives every `(ia|jb)` of it, `(n_I n_vir) ×
-/// (n_J n_vir)`; one kernel launch ([`pair_energies`](crate::pair_energies))
-/// then reduces V to the block pair's pair energies. A diagonal block
-/// computes every tile, both triangles, and [`sum`] reads half: no syrk.
+/// `width` of them a block and the last one ragged. An off-diagonal block
+/// pair is one gemm, `V = B_Iᵀ B_J`, every `(ia|jb)` of it, `(n_I n_vir) ×
+/// (n_J n_vir)`. A diagonal one is a gemm an orbital `j` of the block,
+/// `B_i` for the block's `i ≥ j` against `B_j`, into the tiles of V's
+/// column `j` from the diagonal down: no tile above the diagonal is
+/// computed, so a wide block costs no gemm work a narrow one saves, and
+/// there is no syrk. One kernel launch a block pair
+/// ([`pair_energies`](crate::pair_energies)) then reduces V to the block
+/// pair's pair energies; a diagonal block's reduces its whole square, the
+/// tiles above the diagonal from whatever V last held, into elements
+/// [`sum`] never reads.
 ///
 /// Its device scratch is `B_ia`'s share, then V, `(width n_vir)²`
 /// doubles. **Resident**, when `B_ia` fits whole beside one orbital's V:
-/// `B_ia` goes up once and each block is a slice of it, at the widest
-/// block the grant holds. **Streamed** otherwise: the scratch holds two
+/// `B_ia` goes up once, each block ahead of the first row of block pairs
+/// that reads it and beside the rows before, and each block is a slice of
+/// it, at the widest block the grant holds. **Streamed** otherwise: the scratch holds two
 /// blocks, I's uploaded once a row of block pairs and J's once a block
 /// pair, at the widest block the grant holds. Either way `B_ia` goes up
 /// through the one pinned staging buffer, a block at a time.
@@ -239,8 +246,8 @@ impl PairPhase {
     /// Every argument but `b_ia` is this GPU's own: its orbital energies,
     /// its scratch, its staging and its `pairs`. The shares are
     /// independent, so one may be enqueued beside another, each from its
-    /// GPU's thread. Resident, a share with a block pair takes `B_ia`
-    /// whole; streamed, it uploads block I once a row it has a block pair
+    /// GPU's thread. Resident, a share takes the blocks of `B_ia` up to
+    /// its last block pair's I, whole if that is the last row; streamed, it uploads block I once a row it has a block pair
     /// in, and block J once an off-diagonal block pair.
     ///
     /// `b_ia` is `n_aux × n_occ × n_vir`, each occupied orbital's
@@ -254,7 +261,11 @@ impl PairPhase {
     /// `staging` is a ring of one buffer on `ring`, a stream of its own:
     /// each block of `b_ia` is copied into it and uploaded on `ring`,
     /// forked from the GPU's stream behind the gemm that last read the
-    /// block's device end and joined back into it before the next. The
+    /// block's device end and joined back into it before the next. A
+    /// resident block's device end is written once and read only after,
+    /// so only the first is forked, behind what the caller enqueued on
+    /// the scratch, and the rest go up beside the block pairs before
+    /// them. The
     /// host waits on that one copy before it rewrites the buffer, and on
     /// the last before it returns the buffer, never on the GPU's stream
     /// (`docs/gpu_layer.md`, "The runtime"). With no block, `pairs` is
@@ -309,24 +320,33 @@ impl PairPhase {
         let b_len = self.device_len() - (w * v) * (w * v);
         let (mut b, mut v_buf) = split_at_mut(scratch, b_len);
         let mut staging = Staging::Home(staging);
-        if self.resident && self.block_pairs().any(|(p, ..)| mine(p)) {
-            for i0 in (0..o).step_by(w) {
-                let len = run * w.min(o - i0);
-                let dst = &mut part_mut(&mut b, run * i0, len);
-                staging = upload(gpu, ring, staging, &b_ia[run * i0..][..len], dst)?;
-            }
-        }
+        // Resident, the orbitals of B_ia already up: the blocks under it.
+        let mut up = 0;
         // Streamed, the block I the scratch's first slot holds.
         let mut held_i = None;
         for (_, (i0, ni), (j0, nj)) in self.block_pairs().filter(|&(p, ..)| mine(p)) {
+            // Resident, every block up to I that is not up yet: J is at
+            // most I. Only the first copy is forked from the GPU's stream,
+            // behind what the caller enqueued on the scratch; no later one
+            // writes what this run has read, so each runs beside the block
+            // pairs before it.
+            while self.resident && up < i0 + ni {
+                let len = run * w.min(o - up);
+                let dst = &mut part_mut(&mut b, run * up, len);
+                let src = &b_ia[run * up..][..len];
+                staging = upload(gpu, ring, staging, src, dst, up == 0)?;
+                up += w;
+            }
             if !self.resident && held_i != Some(i0) {
                 let dst = &mut part_mut(&mut b, 0, run * ni);
-                staging = upload(gpu, ring, staging, &b_ia[run * i0..][..run * ni], dst)?;
+                let src = &b_ia[run * i0..][..run * ni];
+                staging = upload(gpu, ring, staging, src, dst, true)?;
                 held_i = Some(i0);
             }
             if !self.resident && j0 != i0 {
                 let dst = &mut part_mut(&mut b, run * w, run * nj);
-                staging = upload(gpu, ring, staging, &b_ia[run * j0..][..run * nj], dst)?;
+                let src = &b_ia[run * j0..][..run * nj];
+                staging = upload(gpu, ring, staging, src, dst, true)?;
             }
             // Where blocks I and J lie in the scratch: slices of B_ia,
             // or the two streamed blocks, a diagonal pair's both I's.
@@ -335,23 +355,32 @@ impl PairPhase {
                 (false, true) => (0, 0),
                 (false, false) => (0, run * w),
             };
-            let (m, n) = ((ni * v) as i32, (nj * v) as i32);
-            let mut v_ij = part_mut(&mut v_buf, 0, ni * v * nj * v);
-            gpu.gemm(
-                OP_T,
-                OP_N,
-                m,
-                n,
-                qi,
-                1.0,
-                &part(&b, at_i, run * ni),
-                qi,
-                &part(&b, at_j, run * nj),
-                qi,
-                0.0,
-                &mut v_ij,
-                m,
-            )?;
+            // V's leading dimension: block I's rows.
+            let ld = ni * v;
+            let mut v_ij = part_mut(&mut v_buf, 0, ld * nj * v);
+            // An off-diagonal block pair is one gemm. A diagonal one is a
+            // gemm an orbital j, B_i for the block's i ≥ j against B_j,
+            // into the tiles of V's column j from the diagonal down.
+            let columns = if j0 == i0 { ni } else { 1 };
+            for jl in 0..columns {
+                let (rows, cols) = if j0 == i0 { (ni - jl, 1) } else { (ni, nj) };
+                let (m, n) = (rows * v, cols * v);
+                gpu.gemm(
+                    OP_T,
+                    OP_N,
+                    m as i32,
+                    n as i32,
+                    qi,
+                    1.0,
+                    &part(&b, at_i + run * jl, run * rows),
+                    qi,
+                    &part(&b, at_j + run * jl, run * cols),
+                    qi,
+                    0.0,
+                    &mut part_mut(&mut v_ij, jl * v * (ld + 1), ld * (n - 1) + m),
+                    ld as i32,
+                )?;
+            }
             let (block_i, block_j) = ((i0 as i32, ni as i32), (j0 as i32, nj as i32));
             pair_energies(
                 gpu, oi, vi, block_i, block_j, &v_ij, eps_occ, eps_vir, pairs,
@@ -420,21 +449,27 @@ impl PairPhase {
 
 /// `src`, a block of `B_ia`, into device `dst` through the staging: the
 /// staging's last copy waited for, `src` copied into its host end, and
-/// that uploaded on `ring`, forked from the GPU's stream behind whatever
-/// last read `dst` and joined back in, so the next gemm waits for it.
+/// that uploaded on `ring` and joined back into the GPU's stream, so the
+/// next gemm waits for it. With `fork` the ring is first forked from the
+/// GPU's stream, behind whatever last read or wrote `dst`; without, the
+/// copy runs beside what the GPU's stream holds, which must not touch
+/// `dst`.
 fn upload<'s, H: HostSlice<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     ring: &'s ForkStream,
     staging: Staging<'s, H>,
     src: &[f64],
     dst: &mut PartMut<'_, f64>,
+    fork: bool,
 ) -> Result<Staging<'s, H>> {
     let mut host = match staging {
         Staging::Home(host) => host,
         Staging::Copy(copy) => wait(copy)?,
     };
     host[..src.len()].copy_from_slice(src);
-    ring.fork_from(gpu.stream())?;
+    if fork {
+        ring.fork_from(gpu.stream())?;
+    }
     let copy = ring.stream().upload(dst, host)?;
     ring.record_join()?;
     ring.join_into(gpu.stream())?;

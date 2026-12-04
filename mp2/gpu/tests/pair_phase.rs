@@ -106,7 +106,11 @@ fn host_pairs(b_ia: &[f64], eps_occ: &[f64], eps_vir: &[f64]) -> Vec<f64> {
 ///
 /// The scratch and the pair energies start as NaN bytes, so a block pair
 /// that read what it did not write, or a sum that read above the diagonal,
-/// fails too.
+/// fails too. And a diagonal block computes no tile above the diagonal:
+/// the walk's first block pair is the first block's own, whose launch
+/// reduces those tiles from V's NaN bytes, so every pair `i < j` of the
+/// first block is NaN. (A later diagonal block's read what an earlier
+/// block pair left in V.)
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_pair_energies_match_the_hosts_resident_streamed_and_ragged() {
@@ -173,6 +177,12 @@ fn the_pair_energies_match_the_hosts_resident_streamed_and_ragged() {
                     );
                 }
             }
+        }
+        for (i, j) in (0..width).flat_map(|j| (0..j).map(move |i| (i, j))) {
+            assert!(
+                got[i + o * j].is_nan() && got[o * o + i + o * j].is_nan(),
+                "{what}: pair ({i}, {j}), above the first block's diagonal, was computed"
+            );
         }
         let [os, ss] = sum(&got, o);
         assert!((os - e_os).abs() <= bar, "{what}: E_os {os} against {e_os}");
