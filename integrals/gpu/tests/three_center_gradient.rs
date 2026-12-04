@@ -27,9 +27,10 @@
 //!   sum is zero only to the kernel's error in each integral and the
 //!   rounding of its atomic adds: a few `ε` of the largest term it cancels,
 //!   with `√N` growth over the `N = n_ao² n_aux` products of a component.
-//!   That term `t` is read off a second launch with each centre's terms
-//!   sent to an atom of its own (the bra's at `A`, the ket's at
-//!   `n_atom + A`, the aux shell's at `2 n_atom + A`). The bar is
+//!   That term `t` is read off the one launch, which sends each centre's
+//!   terms to an atom of its own (the bra's at `A`, the ket's at
+//!   `n_atom + A`, the aux shell's at `2 n_atom + A`), the gradient their
+//!   sum per atom. The bar is
 //!   `4 ε √N t`, one formula for both cases, printed with the sum in units
 //!   of `ε √N t`: water 0.02 (4.1e-12 against the 1e-11 it replaces), ZnH2
 //!   2.52, Zn's tight primitives cancelling inside each integral (the f
@@ -639,8 +640,13 @@ fn check(label: &str) {
         fd::command(TEST)
     );
 
-    let got = here.gradient(&budget, &stream, &gamma, false);
+    // One launch a class, each centre's terms apart; the gradient is their
+    // sum per atom.
     let centres = here.gradient(&budget, &stream, &gamma, true);
+    let n = 3 * here.n_atom;
+    let got: Vec<f64> = (0..n)
+        .map(|x| (0..3).map(|r| centres[r * n + x]).sum())
+        .collect();
     let mut worst = 0.0_f64;
     for (seed, want) in DIRECTIONS.iter().zip(&reference.difference) {
         let v = direction(*seed, got.len());
