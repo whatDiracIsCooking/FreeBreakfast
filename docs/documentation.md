@@ -31,7 +31,7 @@ section below says which it is; this is the list in one place.
 |---|---|
 | rustdoc of every member, `missing_docs` denied, warnings denied in the gates and in `docs.yml` | built |
 | Contracts rendered in the reference and never restated | built (`doc_check/tests/contracts.rs`) |
-| The C header's comments carried into the `-sys` rustdoc | built (`devtools/rust-bindings.py`) |
+| The C header's comments carried into the bindings' rustdoc | built (`devtools/rust-bindings.py`) |
 | Section citations checked | built (`doc_check/tests/section_citations.rs`) |
 | Figures on a rustdoc page | built (`doc_check/tests/figures.rs`) |
 | The Pages site: the API at `/api/`, two design pages at `/design/` | built (`.github/workflows/docs.yml`, `docs/md2html.py`) |
@@ -137,13 +137,13 @@ the single source for their documentation too.
   refusals it returns are written once, as a `///` comment in the header, the
   C++ style ([`docs/style.md`](style.md), "Comments").
 - **The bindings script carries it across.** `devtools/rust-bindings.py`,
-  which generates the `-sys` bindings with no bindgen, copies each `///`
-  comment onto the item it generates, so the header's text is the `-sys`
+  which generates the bindings with no bindgen, copies each `///`
+  comment onto the item it generates, so the header's text is the binding
   crate's rustdoc with nothing retyped ([`gpu_layer.md`](gpu_layer.md),
   "Build"). It reads `///` comments only, which the style already requires.
 - **The safe wrapper links down, and adds only what is new.** Its doc comment
   says what the Rust type guarantees over the C call (lifetimes, the checked
-  shapes) and links to the `-sys` item for the rest. The kernel's contract is
+  shapes) and links to the binding's item for the rest. The kernel's contract is
   therefore read in one place whichever side the reader starts from.
 - **Device code is documented on the C++ side only.** A `.cuh` that never
   crosses is never mirrored, so its comments stay in the C++ style with no Rust

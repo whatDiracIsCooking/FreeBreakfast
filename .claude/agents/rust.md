@@ -45,9 +45,10 @@ are relative to the repository root.
 | A step, its `Output`, `mem_budget` and `run`, the MainBus, the `EriManager` | `docs/design.md`, "A step's design"; `docs/programming_model.md`, "Steps on rustflow", "The MainBus and its steps", "The EriManager", "Vocabulary"; `docs/memory.md`, "The budget", "Step scratch", "Tenants of an Output's buffers", "Batched only"; `docs/gpu_layer.md`, "The runtime"; `docs/testing.md`, "The steps' tests"; `docs/diagnostics.md`, "What a step says" |
 | What a step writes and loads, the `input`, `output`, `load` and `write` keys | `docs/step_files.md` whole; `docs/design.md`, "What it writes" |
 | The DF-RHF gradient or Hessian, the conventional ERI | the method's page whole: `docs/gradient.md`, `docs/hessian.md`, `docs/conventional_eri.md`. Each keeps what spans its pieces, and its landing section says where each piece is built |
-| A kernel, a launch wrapper, a `-sys` crate, a forked or emitted `.cu`, a workspace query, the CMake build | `docs/gpu_layer.md`, "Layering", "From bridge to C ABI", "Launch shape and dispatch", "Scratch: the workspace query", "Statuses", "The safe wrapper", "Build"; `docs/style.md` whole, the kernel sources' style |
+| A kernel, a launch wrapper, a kernel library's binding crate, a forked or emitted `.cu`, a workspace query, the CMake build | `docs/gpu_layer.md`, "Layering", "From bridge to C ABI", "Launch shape and dispatch", "Scratch: the workspace query", "Statuses", "The safe wrapper", "Build"; `docs/style.md` whole, the kernel sources' style |
+| A recipe: a kernel or an algorithm on a GPU's guard that more than one method calls | `docs/gpu_layer.md`, "The runtime" (the recipes take the guard), "The safe wrapper"; `docs/crates.md`, "What is here", the `fb_recipes` row; `docs/programming_model.md`, "Capabilities are enforced by lints" |
 | `unsafe`, spawning, a capability a crate may hold | `docs/programming_model.md`, "Capabilities are enforced by lints", "CPU workers" |
-| A new crate, or moving code between crates | `docs/testing.md`, "Selection: the workspace graph is the selection graph"; `doc_check/tests/workspace_graph.rs`, which holds each member's reason |
+| A new crate, or moving code between crates | `docs/testing.md`, "Selection: the workspace graph is the selection graph"; `doc_check/tests/workspace_graph.rs`, which holds each member's reason; `docs/design.md`, "What it depends on, and what depends on it", and `doc_check/tests/core_self_contained.rs` for anything under `core/` |
 | A test, a golden, a reference, a tolerance, what a gate runs | `docs/testing.md`, "Contracts are part of the spec", "Tiers: where a check lives", "Levels: how much of the DAG a test covers", "Acceptance criteria: one run, a bar from analysis", "Running on a card: the process model", "Selecting GPU tiers in cargo", "Slow cases", "Regression" |
 | A log line, a timing scope, an error, a panic | `docs/diagnostics.md`, "Levels", "Values, never panics", "The one boundary", "Panics and profiles" |
 | A doc comment, an equation, a citation, a config key, a diagram | `docs/documentation.md`, "Code: rustdoc", "Equations", "References", "Configuration: the reference is emitted from the type" |
@@ -100,11 +101,20 @@ full, with its check, in the section cited.
   Each block holds one operation under a `// SAFETY:` comment.
 - **Use the safe wrappers, never the raw bindings** (`docs/gpu_layer.md`,
   "The safe wrapper"). Copies and zeros through `fb_core_gpu::device::Stream`,
-  BLAS, the dense solver and the recipes' kernels through
-  `fb_core_gpu::device::GpuResources`, a kernel launch through its binding
+  BLAS and the dense solver through `fb_core_gpu::device::GpuResources`,
+  the recipes through `fb-recipes`' functions, which take that guard
+  first (`fb_recipes::trsm(gpu, …)`), a kernel launch through its binding
   crate's safe API, device memory through `fb_core_gpu::budget`'s buffers.
   If the wrapper you need does not exist, add it in the crate that may
   hold `unsafe`, with the extents it trusts checked always.
+- **A recipe goes in `fb-recipes`** (`recipes/gpu`, over
+  `recipes/kernels/`; `docs/gpu_layer.md`, "The runtime"): a function
+  whose first argument is the guard, never a method of `GpuResources`,
+  since the runtime depends on no kernel library but its own. Its kernel's
+  launch lands in the crate's `launch` module beside the generated
+  `bindings`, the two modules that hold `unsafe`; an algorithm written
+  from the safe wrappers alone is a module of its own that forbids it, as
+  `davidson` and `diis` are.
 - **A step's `run` allocates nothing and spawns nothing.** What it owns
   its `mem_budget` allocated through a `Budget`, which `run` is not given;
   its scratch is its `Lease` (`docs/memory.md`, "The budget", "Step
@@ -117,7 +127,9 @@ full, with its check, in the section cited.
   workspace graph is the selection graph"): a different link footprint, a
   different `unsafe` status, or a clearly different set of dependents.
   Otherwise the code is a module of the crate beside it. Never merge a
-  link-free crate with one that links.
+  link-free crate with one that links. And `core/` is self-contained
+  (`docs/design.md`, "What it depends on, and what depends on it"): no
+  member under it depends, by any edge, on a member outside it.
 - **Errors are values** (`docs/diagnostics.md`, "Values, never panics",
   "The one boundary"). Nothing between the detection site and the binary's
   entry point logs an error.
@@ -189,7 +201,8 @@ uv run --frozen devtools/test.py pr --preset default
 run: clippy, tiers 1 to 3 (`fb-doc-check` among them). The last line is
 the push gate's tier 4 run by hand over your uncommitted tree: clippy,
 rustdoc and tests over the affected crates that link, on one card
-(`--preset hip` for the HIP card). `git push` runs the same tier 4 over the
+(`--preset hip` for the HIP card, `--all` for every crate that links,
+`-j` for the compile jobs; it has no other selector). `git push` runs the same tier 4 over the
 pushed range, and its log is what the PR quotes. Send its output to a file and run it in the background; wait
 for its exit notice, never poll for it with a process search. One card's
 pass is enough. When the change touches a `.cu`, also run

@@ -57,7 +57,7 @@ own, from `core/kernels/`, at `<build>/core/kernels`, with no device code,
 `recipes/kernels/` and the trimmed device headers in `device_headers/`, at
 `<build>/recipes/kernels`, with its own device link and the shared vendor
 runtime, `libfb_integrals_kernels.so`, from `integrals/kernels/`, at
-`<build>/integrals/kernels`, which links the recipes', and
+`<build>/integrals/kernels`, and
 `libfb_localization_kernels.so`, from `localization/kernels/`, at
 `<build>/localization/kernels`. The crate that declares its
 `links` key (its `-sys` crate, or `fb-core-gpu` or `fb-recipes`) has a `build.rs` that includes `kernel_lib.rs`, which links

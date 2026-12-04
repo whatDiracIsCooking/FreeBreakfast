@@ -284,7 +284,7 @@ runs too to save a CI round trip (ruff, the format checks, `cargo fmt
   `cargo fmt --check` and clippy `-D warnings` over the link-free crates),
   `link-free` (`devtools/test.py link-free`, tiers 1 to 3: `cargo test` in
   debug over the workspace members whose graph declares no `links` (no
-  `wwr-sys`, no kernel `-sys` crate; found by `cargo tree`, never listed),
+  `wwr-sys`, no kernel library's crate; found by `cargo tree`, never listed),
   then `cargo doc -D warnings` over the same members) and `test` (the fast
   pytest tier).
 - **The push gate**, `devtools/test.py push`, which `git push` runs by

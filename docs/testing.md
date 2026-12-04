@@ -473,7 +473,7 @@ Rust, a `.cu`, the CMake project, a doc, a `.py` among them (a by-hand doc
 tool, a reference generator). The workspace is the repository root, so its
 paths are a list, `WORKSPACE_PATHS` in `devtools/test.py`: each member's
 module directory (the first component of its path, which holds its kernels
-and its `-sys` crate too; a member under `tools/`, beside the Python tools,
+and the crate that binds them too; a member under `tools/`, beside the Python tools,
 its own directory alone), read from the workspace manifest so a new member
 is covered unnamed, and the files beside them: `Cargo.toml`, `Cargo.lock`,
 `.cargo/`, `clippy.toml`, `CMakeLists.txt`, `CMakePresets.json`,
@@ -498,7 +498,7 @@ workspace members that build without any native library, then `cargo doc`
 with warnings denied over the same members, with
 `FREE_BREAKFAST_FAST_TESTS` set. The list is not written down: a member
 qualifies when no package in its own `cargo tree` (normal, dev and build
-edges) declares `links`, which `wwr-sys` and every kernel library's `-sys`
+edges) declares `links`, which `wwr-sys` and every kernel library's binding
 crate do. No member links a library only through a default feature
 (`fb-doc-check` holds that), so one feature set serves. It builds in
 `target/link-free`, prints each test binary's counts, logs to
@@ -512,7 +512,7 @@ the CMake project for the backend of the gate's preset
 crates that link the library: each changed file's crate and its reverse
 dependents, read from `cargo metadata`, less those whose graph declares
 no `links` (their tests are tier 3's). A module's `kernels/`
-select its own `-sys` crate and that crate's dependents, `docs/` none, and any other
+select its own binding crate and that crate's dependents, `docs/` none, and any other
 workspace file outside every crate selects them all, `Cargo.lock` and `data/`, `clippy.toml` and the
 workspace `Cargo.toml` (its `[workspace.lints]`) among them; `pr --all`
 does too. First `cargo clippy --all-targets -- -D warnings` over those
@@ -1025,8 +1025,8 @@ tier 3): each changed file's crate and its reverse dependents through any
 edge, read from `cargo metadata`, in debug and on one test thread. The
 hand-written path rules of "Selection" below are in `devtools/test.py`:
 a module's `kernels/` affect the crate beside them that links them
-(`<module>/sys/`, or `<module>/gpu/` for `fb-recipes`, which has no `-sys`
-crate) and so that crate's reverse dependents, `docs/` and
+(`<module>/sys/`, or `<module>/gpu/` for `fb-recipes` and `fb-core-gpu`,
+which have no `-sys` crate) and so that crate's reverse dependents, `docs/` and
 `README.md` only `fb-doc-check`, `examples/` only `fb-steps`
 (whose tests run them through the binary), and any other file outside
 every crate the whole workspace (`clippy.toml` and `Cargo.toml` among
@@ -1224,7 +1224,7 @@ decision is written down here:
   `guppy`**, which marks the packages a git diff affects. Two of its rules
   matter here. A changed file that lies in no package marks everything
   changed unless a path rule covers it, and it does not read a build script's
-  `rerun-if-changed`, so the kernel library that a `-sys` crate's `build.rs`
+  `rerun-if-changed`, so the kernel library that a binding crate's `build.rs`
   links needs a path rule mapping its sources under `<module>/kernels/`
   to the crate that wraps them. Those rules are the one hand-written part of
   the graph, kept in `devtools/test.py` until determinator replaces it, and
@@ -2057,7 +2057,7 @@ binary are ignored under Miri. Of the tree's own `unsafe`, the leg reaches
   most of tier 5, with true multi-GPU tested only on a multi-GPU VM?
 - **Determinator's path rules.** The rules that map a kernel library's
   sources to the crate that wraps them are hand-written. The graph test
-  catches a stale one (a `kernels/` no rule covers or no `-sys` crate wraps,
+  catches a stale one (a `kernels/` no rule covers or no binding crate wraps,
   a rule naming a file or crate that is gone); who regenerates them when a
   module is added?
 - **The mutant bar.** What kill rate does a crate need, and is a surviving

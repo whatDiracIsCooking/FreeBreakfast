@@ -138,8 +138,8 @@ Cargo.toml Cargo.lock The workspace: its members, their pins and lints
 CMakeLists.txt        The CMake project that builds the C ABI and kernel
 CMakePresets.json       libraries the crates link, into build-cuda/ or build-hip/
 core/ basis/ io/ stamps/ recipes/ integrals/ localization/ scf/ steps/
-                      The crates, each module's forked kernels beside its -sys
-                      crate (docs/crates.md)
+                      The crates, each module's forked kernels beside the crate
+                      that binds them (docs/crates.md)
 core/kernel_abi/ device_headers/  What the kernel libraries share
 device_check/ doc_check/     The checks of the kernel sources and of the text
 tools/stamps/         The SAD stamps' and acCD sets' generators, a member
