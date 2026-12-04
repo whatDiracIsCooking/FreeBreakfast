@@ -1,7 +1,7 @@
 /* The mixed-precision axpy's launch wrapper: the workspace's own, with no
  * C++ ancestor, carried from experimental/mixed_precision_axpy. axpy.cu
  * defines it; fb_recipes.h includes this, and devtools/rust_bindings.py
- * reads it into fb-recipes-sys. Plain C: no templates, no vendor types. The
+ * reads it into fb-recipes. Plain C: no templates, no vendor types. The
  * element types are named by a suffix, x's first (docs/gpu_layer.md, "From
  * bridge to C ABI"). */
 #pragma once

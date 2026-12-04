@@ -1,6 +1,7 @@
 //! The recipes' safe calls, each on a GPU's guard and its one stream
 //! (`docs/gpu_layer.md`, "The runtime"): the recipes library's kernel
-//! launches ([`inverse_sqrt`], [`mirror_triangle`], [`cast`], [`axpy`]) and
+//! launches ([`inverse_sqrt`], [`mirror_triangle`], [`cast`], [`axpy`],
+//! [`jacobi`]) and
 //! the tree's blocked [`trsm`] and [`cholesky`] drivers over its diagonal
 //! kernels and the guard's BLAS. A new recipe lands here.
 
@@ -14,12 +15,16 @@ use fb_core_gpu::device::{
 };
 
 use crate::{
-    FB_CHOLESKY_TILE, FB_TRSM_TILE, fb_axpy_f32_f64, fb_cholesky_diagonal, fb_inverse_sqrt,
-    fb_mirror_triangle, fb_trsm_diagonal_f64,
+    FB_CHOLESKY_TILE, FB_JACOBI_MAX_ORDER, FB_TRSM_TILE, fb_axpy_f32_f64, fb_cholesky_diagonal,
+    fb_inverse_sqrt, fb_jacobi, fb_mirror_triangle, fb_trsm_diagonal_f64,
 };
 
 /// The order of [`cholesky`]'s tile, whose scratch is its square.
 pub const CHOLESKY_TILE: usize = FB_CHOLESKY_TILE as usize;
+
+/// The largest order [`jacobi`] diagonalizes: its kernel holds the matrix
+/// in one block's shared memory.
+pub const JACOBI_MAX_ORDER: usize = FB_JACOBI_MAX_ORDER as usize;
 
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
@@ -207,6 +212,68 @@ pub fn mirror_triangle(
     // finishes (DeviceSliceMut's promise).
     let launch = || unsafe { fb_mirror_triangle(gpu.stream().raw(), from_lower, n, a, lda) };
     launch_status("fb_mirror_triangle", launch)
+}
+
+/// The eigendecomposition of a small symmetric matrix on `gpu`'s stream,
+/// so a loop that needs a projected problem's eigenpairs need not read it
+/// to the host: the recipes' [`fb_jacobi`], cyclic Jacobi in one block of
+/// one warp. `a` is n × n at `lda`, read as `0.5 (a + aᵀ)` and not
+/// written; `values` takes the n eigenvalues, ascending, and column k of
+/// `vectors`, n × n at `ldv`, the eigenvector of the k-th of them, the
+/// columns orthonormal. The full spectrum: a caller wanting the lowest k
+/// takes the leading k columns.
+///
+/// Sweeps run to round-off, until the off-diagonal squared norm is at or
+/// under `1e-32` of the matrix's, or 100 of them have; each rotation is
+/// accurate to ε and a converged run applies O(n) of them to an element,
+/// so an eigenpair's residual and the vectors' departure from orthonormal
+/// are a small multiple of `n ε ‖a‖` and of `n ε`. Enqueue-only: nothing
+/// is read back, so nothing says whether the sweeps converged, and a NaN
+/// in `a` comes back as NaNs. An `n` of 0 enqueues nothing.
+///
+/// # Errors
+/// The launch's failure; a fault inside the kernel surfaces at the next
+/// sync.
+#[requires(
+    le!(0, n) && le!(n, FB_JACOBI_MAX_ORDER),
+    "n is 0 to JACOBI_MAX_ORDER"
+)]
+#[requires(
+    le!(n.max(1), lda) && le!(n.max(1), ldv),
+    "the leading dimensions are at least max(1, n)"
+)]
+#[requires(
+    le!(extent(n, n, lda), a.len() as u64),
+    "a holds the n × n matrix at lda"
+)]
+#[requires(le!(n as i64, values.len() as i64), "values holds n eigenvalues")]
+#[requires(
+    le!(extent(n, n, ldv), vectors.len() as u64),
+    "vectors holds the n × n matrix at ldv"
+)]
+#[track_caller]
+pub fn jacobi(
+    gpu: &GpuResources,
+    n: i32,
+    a: &impl DeviceSlice<f64>,
+    lda: i32,
+    values: &mut impl DeviceSliceMut<f64>,
+    vectors: &mut impl DeviceSliceMut<f64>,
+    ldv: i32,
+) -> Status {
+    if n == 0 {
+        return Ok(());
+    }
+    let _current = ScopedDevice::new(gpu.physical());
+    let (values, vectors) = (write_address(values), write_address(vectors));
+    // SAFETY: `a` holds the n × n matrix at lda, `values` n doubles and
+    // `vectors` the n × n matrix at ldv, n within the kernel's order (the
+    // contracts); `values` and `vectors` have no other user until the work
+    // enqueued here finishes (DeviceSliceMut's promise), so the three are
+    // apart, on the guard's live stream.
+    let launch =
+        || unsafe { fb_jacobi(gpu.stream().raw(), n, a.as_ptr(), lda, values, vectors, ldv) };
+    launch_status("fb_jacobi", launch)
 }
 
 /// BLAS's triangular solve on `gpu`'s stream, the tree's own and never

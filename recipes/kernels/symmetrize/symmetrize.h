@@ -2,7 +2,7 @@
  * cpp-final:src/recipes/symmetrize/symmetrize_bridge.h, its mirror alone (the
  * average, symmetrize, had no Rust caller). symmetrize.cu defines it;
  * fb_recipes.h includes this, and devtools/rust_bindings.py reads it into
- * fb-recipes-sys. Plain C: no templates, no vendor types. */
+ * fb-recipes. Plain C: no templates, no vendor types. */
 #pragma once
 
 #include <stdbool.h>
