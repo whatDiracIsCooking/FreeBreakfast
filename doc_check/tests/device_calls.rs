@@ -47,7 +47,6 @@ const GUARDED: [(&[&str], &[&str]); 2] = [
         &[
             "core/gpu/src/device/gpu.rs",
             "core/gpu/src/device/gpu/blas.rs",
-            "core/gpu/src/device/gpu/recipes.rs",
             "core/gpu/src/device/gpu/solver.rs",
         ],
     ),

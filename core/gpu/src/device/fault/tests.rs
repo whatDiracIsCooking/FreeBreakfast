@@ -5,16 +5,17 @@
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
 
+use std::cell::Cell;
 use std::os::unix::process::ExitStatusExt;
 
 use fb_core::error_handling::{Error, ErrorKind};
-use fb_kernel_abi::{FB_LAUNCH_INVALID_ARGUMENT, LaunchStatus};
+use fb_kernel_abi::{FB_LAUNCH_INVALID_ARGUMENT, FB_LAUNCH_SUCCESS, LaunchStatus};
 use wwr_sys::{wwr_blas_operation, wwr_blas_status, wwr_solver_status, wwr_status};
 
 use super::inject;
 use crate::budget::{Backing, Cap, Caps, Ledger};
 use crate::device::tests::{DeviceBuf, Pinned};
-use crate::device::{GpuResources, HANDLE_WORKSPACE_BYTES, Stream};
+use crate::device::{GpuResources, HANDLE_WORKSPACE_BYTES, Stream, launch_status};
 
 /// The child's switch: [`a_failed_allocation_aborts_naming_wwr_malloc`]
 /// runs [`allocation_child`] with it set.
@@ -118,55 +119,58 @@ fn allocation_child() {
 }
 
 /// A launch the seam refuses is the caller's `Err`, the launch
-/// wrapper's refusal naming the kernel, and the kernel is never
-/// launched: the buffer it would have rewritten comes back as it went.
-/// Catches a launch whose status the seam does not reach (the
+/// wrapper's refusal naming the kernel, and the launch is never made:
+/// the closure that would have enqueued it does not run. The launch is a
+/// stand-in, `launch_status` called as a binding crate's safe wrapper
+/// calls it, since this crate launches no kernel of its own; no device
+/// is touched. Catches a launch whose status the seam does not reach (the
 /// `launch_status` every kernel binding calls), or one made although
 /// its fault stood in for it.
 #[test]
-#[ignore = "tier 4: needs a GPU"]
 fn a_refused_launch_is_the_callers_result_and_launches_nothing() {
-    let gpu = GpuResources::new(0, 0);
-    let held = gpu.lock().unwrap();
-    let mut buf = DeviceBuf::<f64>::new(2);
-    let staged = held.stream().upload(&mut buf, Pinned::from(&[4.0; 2][..]));
-    drop(staged.unwrap().sync().unwrap());
-    inject("fb_inverse_sqrt", FB_LAUNCH_INVALID_ARGUMENT);
-    let Err(error) = held.inverse_sqrt(&mut buf, 0.0) else {
+    let launched = Cell::new(false);
+    let launch = || {
+        launched.set(true);
+        FB_LAUNCH_SUCCESS
+    };
+    inject("fb_refused_stand_in", FB_LAUNCH_INVALID_ARGUMENT);
+    let Err(error) = launch_status("fb_refused_stand_in", launch) else {
         panic!("the injected launch succeeded");
     };
     assert_eq!(error.kind, ErrorKind::InvalidConfig);
-    assert_eq!(error.message, "fb_inverse_sqrt: refused its arguments");
-    let back = held.stream().download(Pinned::from(&[0.0; 2][..]), &buf);
-    assert_eq!(back.unwrap().sync().unwrap().read(), [4.0; 2]);
+    assert_eq!(error.message, "fb_refused_stand_in: refused its arguments");
+    assert!(!launched.get(), "the refused launch was made");
+    // The fault was taken by that one call: the next is made.
+    launch_status("fb_refused_stand_in", launch).unwrap();
+    assert!(launched.get());
 }
 
 /// A launch that fails in the runtime is the caller's `Err`, a runtime
 /// error naming the runtime's status with the launch wrapper as its
 /// context, at the caller's line; a positive code the runtime does not
-/// know is one naming the code. Catches `launch_status`'s bridge from a
-/// launch's positive range to the runtime's statuses dropping the code,
-/// the wrapper or the caller's line, or taking an unknown code for a
-/// known one.
+/// know is one naming the code. The launch is a stand-in, as above.
+/// Catches `launch_status`'s bridge from a launch's positive range to
+/// the runtime's statuses dropping the code, the wrapper or the
+/// caller's line, or taking an unknown code for a known one.
 #[test]
-#[ignore = "tier 4: needs a GPU"]
 fn a_failed_launch_is_the_callers_result_naming_the_launch_and_the_code() {
-    let gpu = GpuResources::new(0, 0);
-    let held = gpu.lock().unwrap();
-    let mut buf = DeviceBuf::<f64>::new(2);
+    let launch = || FB_LAUNCH_SUCCESS;
     let code = LaunchStatus::from_code(wwr_status::WWR_STATUS_NOT_READY as i32);
-    inject("fb_inverse_sqrt", code);
-    let Err(error) = held.inverse_sqrt(&mut buf, 0.0) else {
+    inject("fb_failed_stand_in", code);
+    let Err(error) = launch_status("fb_failed_stand_in", launch) else {
         panic!("the injected launch succeeded");
     };
     names(&error, "WWR_STATUS_NOT_READY");
-    assert_eq!(error.context, ["fb_inverse_sqrt"]);
-    assert_eq!(error.to_string(), "WWR_STATUS_NOT_READY [fb_inverse_sqrt]");
-    inject("fb_inverse_sqrt", LaunchStatus::from_code(i32::MAX));
-    let Err(error) = held.inverse_sqrt(&mut buf, 0.0) else {
+    assert_eq!(error.context, ["fb_failed_stand_in"]);
+    assert_eq!(
+        error.to_string(),
+        "WWR_STATUS_NOT_READY [fb_failed_stand_in]"
+    );
+    inject("fb_failed_stand_in", LaunchStatus::from_code(i32::MAX));
+    let Err(error) = launch_status("fb_failed_stand_in", launch) else {
         panic!("the injected launch succeeded");
     };
-    let unknown = format!("fb_inverse_sqrt: unknown launch status {}", i32::MAX);
+    let unknown = format!("fb_failed_stand_in: unknown launch status {}", i32::MAX);
     assert_eq!(
         (error.kind, error.message),
         (ErrorKind::GpuRuntime, unknown)

@@ -2050,7 +2050,8 @@ impl MainBus {
     /// with no GPU, no thread or no
     /// host thread, or a device the runtime does not see
     /// (`InvalidConfig`); the host integrals' threads not starting (`Io`);
-    /// the recipes library's mismatch, and the integrals' and the
+    /// the runtime's own kernel library's mismatch, the recipes library's,
+    /// and the integrals' and the
     /// localization's with their tables; the BLAS library's refusal of
     /// `[resources] fp64_emulation_bits`; a cap's reading.
     pub fn setup(config: Config, backing: Backing) -> Result<Arc<MainBus>> {
@@ -2105,7 +2106,8 @@ impl MainBus {
         })?;
         let real = backing.reads_cards();
         if real {
-            fb_recipes_sys::check_library().map_err(Error::gpu)?;
+            fb_core_gpu::check_library().map_err(Error::gpu)?;
+            fb_recipes::check_library().map_err(Error::gpu)?;
             fb_diis::check_library().map_err(Error::gpu)?;
             if config.eri.is_some() {
                 fb_integrals_sys::check_library().map_err(Error::gpu)?;

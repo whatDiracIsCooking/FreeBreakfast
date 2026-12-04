@@ -896,7 +896,7 @@ def _package(name: str, path: str, links: str | None = None) -> dict:
 
 
 # A workspace shaped like the tree's: log below wwr; arena and thread_pool on
-# wwr; planner on both; pipeline-config on planner; recipes-sys and
+# wwr; planner on both; pipeline-config on planner; recipes and
 # integrals-sys on wwr-sys, with wwr a dev-dependency; molecule on log alone.
 _META = {
     "workspace_root": "/ws",
@@ -908,7 +908,7 @@ _META = {
         "fb-core-planner",
         "fb-pipeline-config",
         "fb-steps",
-        "fb-recipes-sys",
+        "fb-recipes",
         "fb-integrals-sys",
         "fb-molecule",
         "fb-doc-check",
@@ -922,7 +922,7 @@ _META = {
         _package("fb-core-planner", "core/planner"),
         _package("fb-pipeline-config", "pipeline/config"),
         _package("fb-steps", "steps"),
-        _package("fb-recipes-sys", "recipes/sys", "fb_recipes_kernels"),
+        _package("fb-recipes", "recipes/gpu", "fb_recipes_kernels"),
         _package("fb-integrals-sys", "integrals/sys", "fb_integrals_kernels"),
         _package("fb-molecule", "molecule"),
         _package("fb-doc-check", "doc_check"),
@@ -939,8 +939,8 @@ _META = {
                 "fb-core-thread-pool": ["fb-core-wwr", "fb-core"],
                 "fb-core-planner": ["fb-core-arena", "fb-core-thread-pool"],
                 "fb-pipeline-config": ["fb-core-planner"],
-                "fb-steps": ["fb-core", "fb-recipes-sys"],
-                "fb-recipes-sys": ["wwr-sys", "fb-core-wwr"],
+                "fb-steps": ["fb-core", "fb-recipes"],
+                "fb-recipes": ["wwr-sys", "fb-core-wwr"],
                 "fb-integrals-sys": ["wwr-sys", "fb-core-wwr"],
                 "fb-molecule": ["fb-core"],
                 "fb-doc-check": [],
@@ -957,7 +957,7 @@ _LINKING = {
     "fb-core-planner",
     "fb-pipeline-config",
     "fb-steps",
-    "fb-recipes-sys",
+    "fb-recipes",
     "fb-integrals-sys",
 }
 
@@ -988,7 +988,7 @@ _LINKING = {
         # its reverse dependents' (no library links another); docs and the
         # bindings generator are tier-3 crates'; the examples are the
         # crate's that runs them.
-        (["recipes/kernels/merge_sort.cu"], {"fb-recipes-sys", "fb-steps"}),
+        (["recipes/kernels/merge_sort.cu"], {"fb-recipes", "fb-steps"}),
         (["integrals/kernels/mmd/mmd.h"], {"fb-integrals-sys"}),
         (["docs/testing.md", "README.md"], set()),
         (["devtools/rust-bindings.py"], set()),

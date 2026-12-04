@@ -1,15 +1,13 @@
 //! One GPU's library resources, [`GpuResources`]: its stream, the BLAS and
 //! dense-solver handles made on it, and the handle workspace, with the
-//! checks its calls share. The checked BLAS calls are `blas`'s, the solver
-//! calls `solver`'s, and the recipes, the tree's `trsm` and Cholesky among
-//! them, `recipes`'s.
+//! checks its calls share. The checked BLAS calls are `blas`'s and the
+//! solver calls `solver`'s; the recipes, the tree's `trsm` and Cholesky
+//! among them, are `fb-recipes`' functions over the guard.
 
 mod blas;
-mod recipes;
 mod solver;
 
 pub use blas::Blas;
-pub use recipes::Cast;
 
 use std::ffi::c_void;
 use std::panic::Location;
@@ -18,7 +16,6 @@ use std::sync::Mutex;
 use contracts::requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status, check_or_abort};
-use fb_recipes_sys::FB_CHOLESKY_TILE;
 use wwr_sys::{
     wwr_blas_handle, wwr_blas_operation, wwr_blas_side_mode, wwr_blas_status, wwr_solver_handle,
     wwr_solver_status,
@@ -32,10 +29,6 @@ use crate::device::{ScopedDevice, fault, log_destroy};
 /// The handle workspace's size: the device memory every BLAS call on a GPU
 /// draws on, bound once (`GpuResources::bind_workspace`).
 pub const HANDLE_WORKSPACE_BYTES: usize = 128 << 20;
-
-/// The order of [`GpuResources::cholesky`]'s tile, whose scratch is its
-/// square.
-pub const CHOLESKY_TILE: usize = FB_CHOLESKY_TILE as usize;
 
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
@@ -62,8 +55,10 @@ fn solver_status(what: &str, make: impl FnOnce() -> wwr_solver_status) -> Status
 }
 
 /// The elements a column-major `rows × cols` matrix at leading dimension
-/// `ld` spans, 0 for an empty one, widened so two `i32`s cannot overflow.
-fn extent(rows: i32, cols: i32, ld: i32) -> u64 {
+/// `ld` spans, 0 for an empty one, widened so two `i32`s cannot overflow:
+/// what a checked call holds its operand's slice to.
+#[must_use]
+pub fn extent(rows: i32, cols: i32, ld: i32) -> u64 {
     if rows <= 0 || cols <= 0 {
         return 0;
     }
@@ -110,9 +105,9 @@ fn check_matrix(routine: &str, name: &str, len: usize, rows: i32, cols: i32, ld:
 ///   and a solver call its work slice against the size query repeated at
 ///   the same arguments, panicking at the caller's line with nothing
 ///   enqueued.
-/// - **The recipes take the guard.** [`GpuResources::trsm`] and
-///   [`GpuResources::cholesky`] put their diagonal kernels and their BLAS
-///   calls on the one stream the guard has. A vendor `trsm`, `potrs` or
+/// - **The recipes take the guard.** `fb-recipes`' functions, `trsm` and
+///   `cholesky` among them, take the guard first and put their kernels
+///   and their BLAS calls on the one stream it has. A vendor `trsm`, `potrs` or
 ///   `getrs` is not bound: each takes workspace growing with its
 ///   right-hand sides, past the fixed one (`docs/gpu_layer.md`,
 ///   "Layering").

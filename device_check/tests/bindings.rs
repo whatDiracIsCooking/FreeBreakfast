@@ -32,7 +32,7 @@ fn committed_bindings_match_their_headers() {
     // a library the script no longer reaches, fails.
     for file in [
         "core/kernel_abi/src/bindings.rs",
-        "recipes/sys/src/bindings.rs",
+        "recipes/gpu/src/bindings.rs",
         "core/gpu/src/bindings.rs",
     ] {
         assert!(stdout.contains(&format!("{file} is current")), "{stdout}");
@@ -116,7 +116,7 @@ fn recipes_copy(case: &str) -> std::path::PathBuf {
         }
     }
     for file in [
-        "recipes/sys/src/bindings.rs",
+        "recipes/gpu/src/bindings.rs",
         "core/kernel_abi/src/bindings.rs",
     ] {
         let to = root.join(file);
@@ -156,7 +156,7 @@ fn append(root: &Path, file: &str, line: &str) {
 }
 
 const RECIPES_H: &str = "recipes/kernels/fb_recipes.h";
-const RECIPES_BINDINGS: &str = "recipes/sys/src/bindings.rs";
+const RECIPES_BINDINGS: &str = "recipes/gpu/src/bindings.rs";
 const VERSION: &str = "#define FB_RECIPES_ABI_VERSION ((uint32_t)";
 
 /// The copy's `FB_RECIPES_ABI_VERSION`.
@@ -246,7 +246,7 @@ fn a_bump_or_a_comment_only_change_regenerates() {
     let (code, text) = bindings_script(&root, true);
     assert_eq!(code, 0, "{text}");
     assert!(
-        text.contains("recipes/sys/src/bindings.rs is current"),
+        text.contains("recipes/gpu/src/bindings.rs is current"),
         "{text}"
     );
     let _ = std::fs::remove_dir_all(root);

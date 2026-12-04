@@ -191,7 +191,7 @@ fn factor<'l>(
     let mut tile = scratch.device(g, tile);
     let mut flag = scratch.device(g, flag);
     gpu.stream().copy_device(l, metric)?;
-    gpu.cholesky(d.n_aux, l, &mut tile, &mut flag)?;
+    fb_recipes::cholesky(gpu, d.n_aux, l, &mut tile, &mut flag)?;
     Ok((tile, flag))
 }
 
@@ -522,7 +522,8 @@ fn ring<'l>(
         let step = u32::MAX as usize;
         for at in (0..len).step_by(step) {
             let n = step.min(len - at);
-            gpu.cast(
+            fb_recipes::cast(
+                gpu,
                 &part(&st.resident, at, n),
                 &mut part_mut(&mut st.resident32, at, n),
             )?;
@@ -671,7 +672,8 @@ fn fit(
         fork.join_into(gpu.stream())?;
     }
     let mut fitted = part_mut(tensor, 0, q * cols);
-    gpu.trsm(
+    fb_recipes::trsm(
+        gpu,
         wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT,
         wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER,
         wwr_blas_operation::WWR_BLAS_OP_N,
@@ -721,7 +723,8 @@ fn fit(
         // The fp32 copy's streamed rows: their cast, one correctly
         // rounded conversion an element.
         if let Some(narrow) = narrow {
-            gpu.cast(
+            fb_recipes::cast(
+                gpu,
                 &part(wide, 0, streamed * cols),
                 &mut part_mut(narrow, 0, streamed * cols),
             )?;

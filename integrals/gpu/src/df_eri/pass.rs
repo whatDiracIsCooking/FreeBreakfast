@@ -255,12 +255,12 @@ pub(crate) fn gpu_pass<T: Element>(
             for (m, &at) in dms.iter().zip(d32) {
                 let src = m.matrix();
                 let mut dst = st.buf.tenant(&l.r.span::<f32>(at, src.len()));
-                gpu.cast(&src, &mut dst)?;
+                fb_recipes::cast(gpu, &src, &mut dst)?;
                 c.d.push(dst);
             }
             if let Some(r) = dms.iter().find_map(|m| m.right()) {
                 let mut dst = st.buf.tenant(&l.r.span::<f32>(*right32, r.len()));
-                gpu.cast(&r, &mut dst)?;
+                fb_recipes::cast(gpu, &r, &mut dst)?;
                 c.right = Some(dst);
             }
             Some(c)
@@ -400,7 +400,13 @@ pub(crate) fn gpu_pass<T: Element>(
             // the GPU's stream after the last syrk, so the sum is read in
             // full.
             let ni = n as i32;
-            gpu.mirror_triangle(wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER, ni, s, ni)?;
+            fb_recipes::mirror_triangle(
+                gpu,
+                wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER,
+                ni,
+                s,
+                ni,
+            )?;
         }
     }
     // The fragments are read on the manager's first stream: it is forked
@@ -578,7 +584,7 @@ fn contract(
 /// cast to `f32` (`cast`), each density's J and K of the batch formed
 /// once at unit weight into `cast`'s J or K and folded from there into
 /// each sum that weighs it by the mixed-precision axpy
-/// ([`GpuResources::axpy`]), so a sum is fp64 and an fp32 sum spans one
+/// ([`fb_recipes::axpy`]), so a sum is fp64 and an fp32 sum spans one
 /// batch at most. `dms` gives each density's kind and columns.
 #[allow(clippy::too_many_arguments, reason = "a pass's inner task")]
 fn contract32(
@@ -663,7 +669,7 @@ fn contract32(
             gpu.gemv(op_n, n2i, r, 1.0, sq, n2i, gamma, 0.0, jk)?;
             for (s, wj) in sums.iter_mut().zip(on_j()) {
                 if wj != 0.0 {
-                    gpu.axpy(wj, jk, s)?;
+                    fb_recipes::axpy(gpu, wj, jk, s)?;
                 }
             }
         }
@@ -689,7 +695,7 @@ fn contract32(
         }
         for (s, wk) in sums.iter_mut().zip(on_k()) {
             if wk != 0.0 {
-                gpu.axpy(wk, jk, s)?;
+                fb_recipes::axpy(gpu, wk, jk, s)?;
             }
         }
     }

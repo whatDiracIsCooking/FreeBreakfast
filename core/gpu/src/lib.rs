@@ -6,7 +6,7 @@
 //!
 //! - [`device`]: the runtime over the C ABI: the current device, streams,
 //!   events, copies, device slices, and a GPU's guarded BLAS and solver
-//!   handles with the recipes over them.
+//!   handles, which the recipes (`fb-recipes`) are functions over.
 //! - [`budget`]: the memory budget: the ledger, the caps, the buffers, step
 //!   scratch and the final node.
 //! - [`flow`]: the steps, their slots and declared Views, and the one step

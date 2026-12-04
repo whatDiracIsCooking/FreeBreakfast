@@ -73,7 +73,7 @@ impl Tenants<'_> {
             OP_N, OP_N, ri, 1, 0.5, &tail, ri, 0.0, &tail, ri, &mut half, ri,
         )?;
         gpu.stream().copy_device(&mut root, &half)?;
-        gpu.inverse_sqrt(&mut root, 0.5 * floor)?;
+        fb_recipes::inverse_sqrt(gpu, &mut root, 0.5 * floor)?;
         let mut weights = part_mut(&mut *self.epsilon, 0, rank);
         gpu.dgmm(LEFT, ri, 1, &half, ri, &root, &mut weights, ri)?;
         gpu.dgmm(

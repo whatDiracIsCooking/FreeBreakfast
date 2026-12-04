@@ -249,7 +249,7 @@ when the order is not a multiple of 128, so no fixed handle workspace
 covers it and a call past it allocates outside the budget; the
 solvers' `potrs` and `getrs` are that trsm underneath. So
 `GpuResources` binds no library `trsm`, and a triangular solve is
-`fb_core_gpu::device::GpuResources::trsm`, the C++ `cpp-final:src/recipes/trsm`: blocked, each
+`fb_recipes::trsm`, the C++ `cpp-final:src/recipes/trsm`: blocked, each
 diagonal block by a shared-memory kernel of `libfb_recipes_kernels.so`
 and the update between blocks a gemm, with one right-hand side the
 library's `trsv`, which takes no workspace on either backend. It is a
@@ -620,8 +620,8 @@ pinned by its tier-3 test, and no other status carries it.
 
 **One bridge names the positive range.** `fb_core_gpu::device::launch_status`
 hands `fb_kernel_abi::launch_status` the runtime's statuses and its
-out-of-memory code, and every safe launch calls it: `GpuResources`'
-recipes and the `-sys` crates' safe calls.
+out-of-memory code, and every safe launch calls it: the recipes
+(`fb-recipes`) and the other binding crates' safe calls.
 
 **A kernel's own fault is not a launch status.** It surfaces at the next
 synchronization, which the step's wrapper owns, and it is sticky: the device
@@ -735,13 +735,11 @@ correctness rests on is a contract.
 Nothing the safe wrapper checks costs a device call, and every check it makes
 is one the C++ caller today makes by reading the header.
 
-The wrapper lives in the `-sys` crate itself, beside the generated
+The wrapper lives in the binding crate itself, beside the generated
 bindings: that crate is already allowed `unsafe`, and none is published, so
-the usual split of a `-sys` crate from its safe one buys nothing, with one
-exception. The recipes' safe calls are `fb_core_gpu::device::GpuResources`'
-methods, over `fb-recipes-sys`'s bindings, because they take the guard's
-stream and handles ("The runtime"); `fb-recipes-sys` keeps the
-`links` key, so a change to the kernels still selects both. A type that
+the usual split of a `-sys` crate from its safe one buys nothing. The
+recipes' are `fb-recipes`' functions, beside its bindings like any other,
+which take the guard for its stream and handles ("The runtime"). A type that
 carries what a kernel trusts lives in the crate whose call makes it,
 since a type is unforgeable only inside the crate that defines it.
 
@@ -749,9 +747,8 @@ since a type is unforgeable only inside the crate that defines it.
 
 The step layer ([`programming_model.md`](programming_model.md), "Steps
 on rustflow"; [`memory.md`](memory.md), "The budget") runs on the layer
-above. Its runtime is `fb_core_gpu::device`, written over `wwr-sys`, the
-recipes kernels' raw `extern` declarations (`fb-recipes-sys`'s generated
-bindings and its tile constants, whose safe calls are its own), `fb-kernel-abi`'s
+above. Its runtime is `fb_core_gpu::device`, written over `wwr-sys`,
+`fb-kernel-abi`'s
 launch status and the device-free core (`fb-core`), and nothing else of the workspace. It holds the current device (`ScopedDevice`),
 `device_count` and `memory` (a device's free and total bytes, read for the
 budget's default cap before anything runs), `Stream`, `ForkStream`,
@@ -799,7 +796,7 @@ GPUs onto one of them.
   directly, so they never take a fault meant for the code under test.
 - **The slices are the layer above's, again.** `DeviceSlice` and
   `DeviceSliceMut` carry the same promise; `part` and `part_mut` cut
-  runs (`Part`, `PartMut`) from them, and the crate's own recipes
+  runs (`Part`, `PartMut`) from them, and the recipes
   `split_at_mut`, each cut an always-on contract at the caller's line,
   as "The safe wrapper" has it.
   The copies' lengths are always-on contracts too: the device end sets a
@@ -939,8 +936,8 @@ GPUs onto one of them.
   stream, a BLAS and a dense-solver handle made on that stream, and the
   handle workspace; `GpuResources::new` returns it inside a `Mutex`, so
   every call is a method reached through the guard, held for the length
-  of the hold. A call that only enqueues, every BLAS, solver and recipes
-  call, takes `&self`: the type is not `Sync`, so a shared borrow keeps
+  of the hold. A call that only enqueues, every BLAS and solver call, takes
+  `&self`, and a recipe a shared borrow of the guard: the type is not `Sync`, so a shared borrow keeps
   the handles to one thread as a mutable one would, and a copy's
   `Pending`, which borrows the GPU's stream, stays open across the calls
   that read the copy (a `no_run` doctest on the type). A call that
@@ -965,16 +962,22 @@ GPUs onto one of them.
   not check `lwork` and writes past a short one. A work buffer is never
   null: a query of 0 is answered 1 (`syevd_lwork`), since on HIP a null
   `work` puts hipSOLVER's handle in library-managed mode.
-- **The recipes take the guard.** `GpuResources::inverse_sqrt` is the
+- **The recipes take the guard.** A recipe is a function of `fb-recipes`
+  whose first argument is the guard, `fb_recipes::trsm(gpu, …)`, not a
+  method of it: the runtime depends on no kernel library but its own, and
+  a recipe reaches the guard's stream through `GpuResources::stream` and
+  its handles through the guard's BLAS calls (`gemm_raw`, the gemm over
+  pointers for the blocks of one matrix, and `native_syrk`, the library's
+  syrk whatever the math mode, are public for them). `fb_recipes::inverse_sqrt` is the
   recipes' kernel (each element `1 / sqrt(x)`, 0 at or below a floor) on
-  the guard's stream, `GpuResources::mirror_triangle` the recipes' copy
+  the guard's stream, `fb_recipes::mirror_triangle` the recipes' copy
   of one strict triangle onto the other, a `syrk`'s `fill` passed
-  through, `GpuResources::cast` the recipes' precision casts, `f64`
+  through, `fb_recipes::cast` the recipes' precision casts, `f64`
   to and from `f32` and a half (`wwr_half`), the pair a sealed trait,
-  `Cast`, and `GpuResources::axpy` the recipes' `y ← alpha x + y` with
-  `x` an `f32` and `y` an `f64`, one fma an element. `GpuResources::trsm` is the tree's
+  `Cast`, and `fb_recipes::axpy` the recipes' `y ← alpha x + y` with
+  `x` an `f32` and `y` an `f64`, one fma an element. `fb_recipes::trsm` is the tree's
   blocked triangular solve ("Layering"), and
-  `GpuResources::cholesky` the blocked Cholesky in place of a vendor
+  `fb_recipes::cholesky` the blocked Cholesky in place of a vendor
   `potrf` (rocSOLVER's raced across processes, #410); their diagonal
   kernels and their gemms and syrks land on the one stream the guard has,
   and so do `fb_diis::diis_solve` and `fb_diis::ediis_solve`, the
@@ -1168,10 +1171,10 @@ The generated units find
 FelizJueves' runtime header with `FJ_WAVEFRONT` set to `WWR_WARP_SIZE`.
 
 One Rust crate per library declaring its `links` key: the `-sys` crates
-`fb-recipes-sys`, `fb-integrals-sys` and `fb-localization-sys`
-(`fb_core_gpu::device` linking the recipes' through `fb-recipes-sys`), and
-two crates with no `-sys` crate, each holding its bindings and its safe
-layer together: `fb-diis` at `diis/gpu`, with the DIIS cursor and ring,
+`fb-integrals-sys` and `fb-localization-sys`, and
+three crates with no `-sys` crate, each holding its bindings and its safe
+layer together: `fb-recipes` at `recipes/gpu`, with the recipes,
+`fb-diis` at `diis/gpu`, with the DIIS cursor and ring,
 and `fb-core-gpu` at `core/gpu`, over the runtime's own
 `libfb_core_kernels.so`,
 which is the workspace graph the test selection runs on. Their `build.rs`

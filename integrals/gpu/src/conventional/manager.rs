@@ -255,7 +255,7 @@ fn widest_rectangle(
 /// packed in fp64 as for the fp64 pass, cast to `f32` once on each GPU,
 /// and each batch of each slab is one `f32` product through the same
 /// gemv, symv, gemm and symm, at `beta = 0`, folded into the fp64
-/// fragment by the mixed-precision axpy ([`GpuResources::axpy`]). So an
+/// fragment by the mixed-precision axpy ([`fb_recipes::axpy`]). So an
 /// `f32` sum spans one batch of one slab, at most `n_pp` terms, and the
 /// rest of the pass is fp64: the fragments, their reduce and the
 /// unpacking are the fp64 pass's. Each element `r` of a product is then

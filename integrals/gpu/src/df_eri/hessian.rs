@@ -1046,7 +1046,8 @@ fn cross_columns(
                 )?;
             }
         }
-        gpu.trsm(
+        fb_recipes::trsm(
+            gpu,
             left,
             lower,
             OP_N,

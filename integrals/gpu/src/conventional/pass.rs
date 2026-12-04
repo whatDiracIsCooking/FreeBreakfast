@@ -232,7 +232,7 @@ impl Element for f32 {
         // (`ConventionalManager::build_jk`).
         let at = l.x32.expect("an fp32 pass's layout");
         let mut x32 = buf.tenant(&l.r.span::<f32>(at, l.x_len()));
-        gpu.cast(&x, &mut x32)?;
+        fb_recipes::cast(gpu, &x, &mut x32)?;
         Ok(VectorsIn::Cast(x32))
     }
 
@@ -250,7 +250,7 @@ impl Element for f32 {
         apply(gpu, t, b, l, x, &mut y32, f32::ZERO)?;
         for v in 0..l.k {
             let (at, n) = (v * l.n_pp, b.end);
-            gpu.axpy(1.0, &part(&y32, at, n), &mut part_mut(y, at, n))?;
+            fb_recipes::axpy(gpu, 1.0, &part(&y32, at, n), &mut part_mut(y, at, n))?;
         }
         Ok(())
     }

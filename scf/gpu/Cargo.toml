@@ -19,6 +19,8 @@ fb-core-gpu.workspace = true
 fb-core.workspace = true
 # The DIIS cursor, its ring and its solves' ceilings.
 fb-diis.workspace = true
+# The recipes' inverse square root, on a GPU's guard.
+fb-recipes.workspace = true
 # What a J/K pass is given and fills: the densities, the sums, the
 # pass's stage times.
 fb-integrals.workspace = true

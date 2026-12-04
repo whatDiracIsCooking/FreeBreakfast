@@ -892,11 +892,11 @@ impl EriManager {
             }
         }
         let l_fac = &self.l[GPU0];
-        gpus[GPU0].trsm(
-            left, lower, OP_T, non_unit, qi, 1, 1.0, l_fac, qi, &mut dv, qi,
+        fb_recipes::trsm(
+            gpus[GPU0], left, lower, OP_T, non_unit, qi, 1, 1.0, l_fac, qi, &mut dv, qi,
         )?;
-        gpus[GPU0].trsm(
-            left, lower, OP_T, non_unit, qi, noi, 1.0, l_fac, qi, &mut cf, qi,
+        fb_recipes::trsm(
+            gpus[GPU0], left, lower, OP_T, non_unit, qi, noi, 1.0, l_fac, qi, &mut cf, qi,
         )?;
 
         let blocks = atom_blocks(aux);
@@ -1280,7 +1280,8 @@ impl EriManager {
                     }
                 }
 
-                gpu.trsm(
+                fb_recipes::trsm(
+                    gpu,
                     left,
                     lower,
                     OP_N,

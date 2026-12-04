@@ -26,11 +26,9 @@
 //!   to it by value.
 //! - [`GpuResources`]: one GPU's stream with a BLAS and a dense-solver
 //!   handle made on it and the handle workspace, made inside a `Mutex` and
-//!   reached only through its guard; its checked BLAS and solver calls, and
-//!   the tree's [`GpuResources::trsm`] and [`GpuResources::cholesky`]
-//!   recipes and the recipes' [`GpuResources::inverse_sqrt`],
-//!   [`GpuResources::cast`] and [`GpuResources::axpy`] over them, on the
-//!   guard's one stream.
+//!   reached only through its guard; its checked BLAS and solver calls, on
+//!   the guard's one stream, which the recipes, `fb-recipes`' functions,
+//!   take the guard for.
 //! - [`reduce`]: the sum of every GPU's buffer onto one GPU, through the
 //!   collectives library, each rank's half on its GPU's stream, on a run
 //!   over several devices ([`GpuResources::in_clique`]).
@@ -79,17 +77,17 @@ use wwr_sys::wwr_status;
 pub(crate) use ccl::join_clique;
 pub use ccl::reduce;
 pub use fork::ForkStream;
-pub use gpu::{Blas, CHOLESKY_TILE, Cast, GpuResources, HANDLE_WORKSPACE_BYTES};
+pub use gpu::{Blas, GpuResources, HANDLE_WORKSPACE_BYTES, extent};
 pub use range::Range;
 pub use slice::{
     DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Part, PartMut, part, part_mut,
-    write_address,
+    split_at_mut, write_address,
 };
 pub use stream::{Event, Pending, Stream, sync_meter, upload_each};
-/// The BLAS mode enums [`GpuResources`]' calls take (`gemm`'s operations,
-/// `dgmm`'s and `trsm`'s side, `trsm`'s fill and diagonal), and the half
-/// [`GpuResources::cast`] converts to and from, re-exported so a caller
-/// names no `wwr-sys` of its own.
+/// The BLAS mode enums [`GpuResources`]' calls and the recipes take
+/// (`gemm`'s operations, `dgmm`'s and `trsm`'s side, `trsm`'s fill and
+/// diagonal), and the half the recipes' `cast` converts to and from,
+/// re-exported so a caller names no `wwr-sys` of its own.
 pub use wwr_sys::{
     wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode, wwr_half,
 };

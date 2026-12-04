@@ -1,6 +1,6 @@
 [package]
-name = "fb-recipes-sys"
-description = "recipes' launch wrappers: FFI bindings over libfb_recipes_kernels.so, its tile constants and its load check, linking no safe layer"
+name = "fb-recipes"
+description = "The recipes: FFI bindings over libfb_recipes_kernels.so, its tile constants and its load check, and the safe calls over them on a GPU's guard, the kernel launches and the blocked trsm and Cholesky"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -32,6 +32,12 @@ name = "planted_leak"
 required-features = ["planted-asan"]
 
 [dependencies]
+contracts.workspace = true
+# The guard, its stream, slices and BLAS, which the recipes take
+# (docs/gpu_layer.md, "The runtime").
+fb-core-gpu.workspace = true
+# The status, and the value checks of the always-on contracts.
+fb-core.workspace = true
 # The shared launch vocabulary the bindings re-export, and the load check.
 fb-kernel-abi.workspace = true
 # The stream type the bindings take.

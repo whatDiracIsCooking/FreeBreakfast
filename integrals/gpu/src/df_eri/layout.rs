@@ -6,8 +6,9 @@ use std::ops::Range;
 
 use contracts::debug_requires;
 use fb_core_gpu::budget::{Layout, Span};
-use fb_core_gpu::device::{CHOLESKY_TILE, DeviceSlice};
+use fb_core_gpu::device::DeviceSlice;
 use fb_integrals_sys::{RECORD_F64_FIELDS, RECORD_I32_FIELDS, shells_len, tables_len};
+use fb_recipes::CHOLESKY_TILE;
 
 use super::{AUX_FIELDS, CELL_FIELDS, ClassDim, Density, EriDims};
 use crate::records::{self, RecordsLayout};

@@ -141,5 +141,5 @@ pub(crate) fn unpack(
             .copy_device(&mut part_mut(f, m * n, m + 1), &row)?;
     }
     let ni = n as i32;
-    gpu.mirror_triangle(wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_UPPER, ni, f, ni)
+    fb_recipes::mirror_triangle(gpu, wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_UPPER, ni, f, ni)
 }

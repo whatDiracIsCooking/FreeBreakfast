@@ -88,8 +88,9 @@ code is a module of the crate beside it
 
 **Use the safe wrappers, not `wwr-sys`:** copies through
 `fb_core_gpu::device::Stream`'s `upload`, `download` and `copy_device`, a device
-zero through `Stream::zero`, BLAS, the dense solver and the recipes'
-kernels through `fb_core_gpu::device::GpuResources` (`gemm`, `syevd`,
+zero through `Stream::zero`, BLAS and the dense solver through
+`fb_core_gpu::device::GpuResources` (`gemm`, `syevd`, …), the recipes
+through `fb-recipes`' functions over that guard (`trsm`, `cholesky`,
 `inverse_sqrt`, …), a kernel launch through its binding crate's safe API,
 and device memory through `fb_core_gpu::budget`'s buffers.
 
