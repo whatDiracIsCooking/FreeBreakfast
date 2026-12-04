@@ -31,7 +31,7 @@ carries baked densities for (`data/sad/`), and a fitting set needs none.
 | `cc-pVDZ.json` | `cc-pVDZ` | Z 1–18, 20–36 | no K |
 | `cc-pVTZ.json` | `cc-pVTZ` | Z 1–18, 20–36 | no K |
 | `aug-cc-pVDZ.json` | `aug-cc-pVDZ` | Z 1–18, 21–36 | no K or Ca |
-| `aug-cc-pVTZ.json` | `aug-cc-pVTZ` | Z 1–18, 21–36 | no K or Ca; Sc–Zn too large for the SAD guess (`data/sad/README.md`) |
+| `aug-cc-pVTZ.json` | `aug-cc-pVTZ` | Z 1–18, 21–36 | no K or Ca |
 | `cc-pCVDZ.json` | `cc-pCVDZ` | Z 1–18, 20 | core-valence; no K, nothing past Ca; H and He are cc-pVDZ's; see below |
 | `cc-pCVTZ.json` | `cc-pCVTZ` | Z 1–18, 20 | core-valence; no K, nothing past Ca; H and He are cc-pVTZ's; see below |
 | `minao.json` | `MINAO` | Z 1–18, 20–36 | **not from BSE**: converted from PySCF; see below |
