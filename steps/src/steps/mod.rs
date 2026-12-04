@@ -18,6 +18,7 @@ macro_rules! solver_flag {
 }
 
 pub mod core_hamiltonian;
+mod cphf;
 pub mod eri;
 pub mod gradient;
 pub mod guess;

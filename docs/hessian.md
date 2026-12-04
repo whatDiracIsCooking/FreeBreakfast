@@ -246,6 +246,13 @@ fifth `n_vir n_occ × 3 s` vector for Mp beside "What it holds"' four,
 so it is not taken. The solver's vectors are carved from gpu0's step
 scratch once a run, and every batch is solved in them.
 
+The operator, its preconditioner and the solver are one type of
+`fb-steps`, `Cphf` in `steps/src/steps/cphf.rs`, which is no part of
+`hessian_response`: `Cphf::new` declares the product's scratch and the
+solver's for blocks of at most k columns, as `Pcg::new` declares the
+solver's, and the system it carves solves any step's right-hand sides,
+`hessian_response`'s batches and a Z-vector equation's one column alike.
+
 All `3 n_atom` coordinates are solved. Taking one atom's responses as
 minus the others' would save three columns and make the sum rule over the
 second index hold by construction, which gives up a check for little.
@@ -894,6 +901,7 @@ cc-pVDZ-JKFIT, and the water in cc-pVTZ / cc-pVTZ-JKFIT.
 | `one_electron_hessian` | `fb-steps`, `steps/src/steps/one_electron_hessian.rs` (#2153); its case `steps/tests/one_electron_hessian_device.rs` |
 | `EriManager::hessian`: the explicit pass, then the cross terms | `fb-integrals`, `df_eri/hessian.rs`, the launch in `df_eri/gradient.rs` (#2154, #2156); its cases `steps/tests/df_hessian_device.rs` |
 | `EriManager::jk_derivative` | `fb-integrals`, `df_eri/jk_derivative.rs` (#2155); its cases `steps/tests/jk_derivative_device.rs` |
+| The CPHF's system: M's product, its preconditioner and the PCG as one type, its scratch declared by `Cphf::new` | `fb-steps`, `steps/src/steps/cphf.rs`, private beside `pcg.rs` (#2592); its case in the module |
 | `hessian_response` | `fb-steps`, `steps/src/steps/hessian_response.rs` (#2157); its cases `steps/tests/hessian_response_device.rs` |
 | The manager's calls across every GPU | `fb-integrals`, `df_eri/` (#2159) |
 | `df_hessian` and `hessian`, the config, the products, the example; the masses and the harmonic analysis | `fb-steps`, `steps/src/steps/hessian.rs`, `harmonic.rs`, `bus.rs`, `examples/hessian.toml`; `fb-core`, `ISOTOPE_MASSES` (#2149, #2158); its cases `steps/tests/hessian_device.rs` and `steps/tests/examples.rs` |

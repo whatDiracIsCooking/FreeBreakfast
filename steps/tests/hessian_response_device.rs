@@ -34,6 +34,11 @@
 //!
 //! Not gated (implied by U and H_resp): each column's residual under the
 //! tolerance.
+//!
+//! The CPHF's system is `fb-steps`' private `Cphf`
+//! (`steps/src/steps/cphf.rs`), which these cases drive through
+//! `hessian_response`; its case with no `hessian_response` in the graph,
+//! one right-hand side on water, is that module's.
 
 #![allow(
     clippy::disallowed_macros,
