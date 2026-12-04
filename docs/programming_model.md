@@ -774,6 +774,26 @@ beside the code, on the items' rustdoc pages, each with its figures
   `n_atom × 3` result and the weights are arrays
   ([`gradient.md`](gradient.md), "Spherical throughout"). A Hessian is
   planned, not decided.
+- **B's rows in an orbital basis are the caller's, on the host.**
+  `EriManager::transform(dims, basis, held, left, right, slab)` carries
+  every aux row into a left and a right block of orbital columns,
+  `B_Q,pq = (C_leftᵀ B_Q C_right)_pq`, the blocks `n_ao × n_left` and
+  `n_ao × n_right` on gpu0, and leaves them in a host slab the caller
+  hands in. It is named by its blocks, not by what they are: a DF-MP2
+  passes its active occupied orbitals and its virtuals, and a later
+  method its own. It walks B as a J/K pass does, every GPU over its share
+  of the rows, the resident ones gathered where they lie and the rest
+  streamed from the host copy, an aux batch at a time: the gather into
+  squares, two strided-batched gemms, the batch down and into the slab.
+  The slab holds element `(Q, q, p)` at `Q + n_aux (q + n_right p)`, each
+  left orbital's `n_aux × n_right` matrix one contiguous run, so a block
+  of left orbitals is one slice; the GPUs' rows of it are disjoint, cut
+  by `split_at_mut` before the fan-out. The batch is the widest the ERI
+  buffer holds, and the call's least, `EriManager::transform_least`, is
+  what the plan hands the manager; `EriManager::transform_fits` refuses a
+  plan whose `[eri] mem_per_gpu` is under it, in `mem_budget`, before any
+  device work. It keeps nothing of the caller's and releases nothing of
+  the manager's: the resident rows stay held.
 
 ### What the model covers
 
