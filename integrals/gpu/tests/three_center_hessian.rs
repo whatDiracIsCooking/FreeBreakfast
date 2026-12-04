@@ -22,9 +22,10 @@
 //!   cc-pVTZ (the gradient's own test found the energy's third derivative
 //!   about 500 there), so the bar holds the fourth-order difference, whose
 //!   truncation `h⁴ g⁽⁵⁾ / 30` is far below it, as is its rounding, about
-//!   `ε |g| / h`, and the analytic side's. Taken at #2385: 4.1e-10
-//!   (water), 6.2e-8 (ZnH2, its derivatives larger by Zn's tight
-//!   primitives).
+//!   `ε |g| / h`, and the analytic side's. Taken at #2385: 3.4e-10
+//!   (water), 8.5e-8 (ZnH2, its derivatives larger by Zn's tight
+//!   primitives), the latter the analytic Hessian's and the difference's
+//!   own disagreement: it was the same over whole cells.
 //! - Each row's sum over the atoms, per axis: `Σ_A H[3 A + k][y]`. No
 //!   centre of (mn|P) is inferred from the others (`docs/hessian.md`, "What
 //!   the gradient's rules become"), so the sum is zero only to the kernel's
@@ -34,9 +35,8 @@
 //!   one launch, which sends each centre's terms to an atom of its own (the
 //!   bra's at `A`, the ket's at `n_atom + A`, the aux shell's at
 //!   `2 n_atom + A`), H the sum of each pair of centres' blocks. The bar is `4 ε √N t`, the gradient's formula, one for
-//!   both cases, printed with the sum in units of `ε √N t`: water 0.03
-//!   (1.7e-11 against the 1e-11 it replaces), ZnH2 2.54, passing with a
-//!   factor of 1.6. It is the kernel's own check of its aux centre, which
+//!   both cases, printed with the sum in units of `ε √N t`: water 0.05
+//!   (2.1e-13), ZnH2 1.38, passing with a factor of 2.9. It is the kernel's own check of its aux centre, which
 //!   the difference sees only through the gradient's.
 //! - The guard: the gradient at the undisplaced geometry against the
 //!   committed one, each element at the sum's bar, `4 ε √N t` with `t` the
@@ -45,9 +45,12 @@
 //!   its bar moves this by more, and fails naming the command that writes
 //!   the reference again.
 //!
-//! The ZnH2 case is a slow case (`docs/testing.md`, "Slow cases"); the
-//! water's is its family's representative. Taking the differences in the
-//! test, 36 gradients a case, it had run past 59 minutes on the RTX 3080.
+//! Each launch's cells are cut toward its kernel's target as the steps cut
+//! them (`common/cut.rs`). The ZnH2 case is a slow case (`docs/testing.md`,
+//! "Slow cases"), 109 s in release on the RTX 3080, most of it the
+//! Hessian's `ssd2eri3`, which a split speeds only about threefold
+//! (`docs/hessian.md`, "Deep contractions"); the water's, 0.6 s, is its
+//! family's representative.
 
 #![allow(
     clippy::disallowed_macros,

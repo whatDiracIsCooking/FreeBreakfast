@@ -22,11 +22,14 @@
 //! kernels' own error in each integral, which translational invariance
 //! exposes: a few `ε` of the largest product `p`, with `√N` growth. The
 //! bar is `16 ε √N p`, one formula for every case, printed with the
-//! difference in units of `ε √N p`: water 0.33 (cc-pVDZ) and 1.62
+//! difference in units of `ε √N p`: water 0.34 (cc-pVDZ) and 1.79
 //! (cc-pVTZ), where `16 ε √N p` is 2.1e-11, tighter than the 1e-11 of
-//! max |g| (6.6e-10) it replaces; ZnH2 9.72, Zn's tight primitives
+//! max |g| (6.6e-10) it replaces; ZnH2 11.39, Zn's tight primitives
 //! cancelling inside each `(gg|8)`-reach integral (and inside the f
-//! classes this PR leaves unchanged), passing with a factor of 1.6. Any
+//! classes as much), passing with a factor of 1.4. The ZnH2 case is a
+//! slow case (`docs/testing.md`, "Slow cases"), 23 s in release on the
+//! RTX 3080; the water's in cc-pVDZ, 0.7 s, is its family's
+//! representative. Any
 //! wrong slot, sign or centre moves a component by a product's own size,
 //! `10¹¹` units over.
 
