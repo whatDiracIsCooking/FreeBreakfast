@@ -1,0 +1,52 @@
+{
+ "description": "PySCF DF-RHF (spherical, conv_tol 1e-12, conv_tol_grad 1e-10, internally stable) of water in this tree's cc-pCVDZ over its cc-pCVDZ-acCD-6-6: total energy and nuclear repulsion (hartree); coordinates in bohr",
+ "provenance": {
+  "pyscf": "2.14.0",
+  "numpy": "2.5.4",
+  "threads": 12,
+  "command": "OMP_NUM_THREADS=12 UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --frozen --group tools python steps/tests/data/core_valence_reference.py"
+ },
+ "case": {
+  "name": "h2o_ccpcvdz",
+  "xyz": "h2o.xyz",
+  "basis": "cc-pCVDZ",
+  "aux_basis": "cc-pCVDZ-acCD-6-6",
+  "charge": 0,
+  "spin": 0,
+  "multiplicity": 1,
+  "atoms": [
+   {
+    "symbol": "O",
+    "z": 8,
+    "coord": [
+     0.0,
+     0.0,
+     0.22166487441860286
+    ]
+   },
+   {
+    "symbol": "H",
+    "z": 1,
+    "coord": [
+     0.0,
+     1.4309006215666331,
+     -0.8866594976744114
+    ]
+   },
+   {
+    "symbol": "H",
+    "z": 1,
+    "coord": [
+     0.0,
+     -1.4309006215666331,
+     -0.8866594976744114
+    ]
+   }
+  ],
+  "nao": 28,
+  "naux": 135,
+  "electrons": 10,
+  "energy": -76.02717173731398,
+  "nuclear_repulsion": 9.189533762639684
+ }
+}

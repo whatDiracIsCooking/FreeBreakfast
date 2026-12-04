@@ -37,6 +37,8 @@ _ORIGIN = (0.0, 0.0, 0.0)
 SETS = [
     ("cc-pVDZ-acCD-6-6", "cc-pVDZ", 79),
     ("cc-pVTZ-acCD-6-6", "cc-pVTZ", 199),
+    ("cc-pCVDZ-acCD-6-6", "cc-pCVDZ", 105),
+    ("cc-pCVTZ-acCD-6-6", "cc-pCVTZ", 309),
     ("aug-cc-pVDZ-acCD-6-6", "aug-cc-pVDZ", 145),
     ("aug-cc-pVTZ-acCD-6-6", "aug-cc-pVTZ", 324),
     ("def2-SVP-acCD-6-6", "def2-SVP", 78),
@@ -80,13 +82,16 @@ def test_each_set_covers_its_orbital_set_and_stops_at_l8(stem, orbital, on_carbo
 def test_each_l_is_coulomb_orthogonal(stem):
     """The functions of one l are Coulomb-orthogonal, as the SVD contraction
     makes them (columns X w with X^T V X = 1 and orthonormal w), on H, C, O
-    and Fe, each measured in PySCF's int2c2e after its normalization. Bar
+    and Fe (where the set has it: the core-valence sets stop at Ca), each
+    measured in PySCF's int2c2e after its normalization. Bar
     2e-8 on the unit-diagonal overlaps: each function lies within 1e-8 of the
     exact one in the Coulomb norm (`fb_stamps::accd`'s reference bar, from
     the contraction's conditioning), so a pair's overlap within twice that;
     measured at most 6e-10."""
     document = _document("aux_basis", stem)
-    for element in ("H", "C", "O", "Fe"):
+    for element, z in (("H", 1), ("C", 6), ("O", 8), ("Fe", 26)):
+        if str(z) not in document["elements"]:
+            continue
         auxmol = _auxmol(eri_quartet.basis_from_bse(document, element))
         metric = auxmol.intor("int2c2e")
         firsts: dict[int, list[int]] = {}

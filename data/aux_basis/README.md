@@ -168,7 +168,7 @@ iterations, drifting toward PySCF's -77.8731835362.
 
 ## The acCD-6-6 sets
 
-Seven sets generated here, not published, one per orbital set this tree
+Nine sets generated here, not published, one per orbital set this tree
 carries but the minimal two and the two smallest Pople ones: Lehtola's
 automatic acCD with SVD contraction (JCTC 17, 6886 (2021) and 19, 6242
 (2023)) over this tree's own `data/basis/` file, not PySCF's, by `tools/stamps`'
@@ -210,9 +210,19 @@ over the Python tool's coefficients.
 dE is E(DF-RHF) - E(RHF) in hartree on CO, over this tree's own orbital and
 fitting files, PySCF's RHF; the aug JKFIT columns were measured over
 PySCF's own tables, before this tree carried them. CH4 and H2O agree in order: every acCD-6-6
-set is within 2e-5 Eh on all three, the TZ ones within 5e-7. So against
+set of the table is within 2e-5 Eh on all three, the TZ ones within 5e-7. So against
 JKFIT on CO, about one order more accurate at double zeta at its size, and two to
 three orders at triple zeta for 2.5-3x the functions.
+
+**The core-valence sets' are not in that table**, generated later
+(#2566) by the Rust generator: `cc-pCVDZ-acCD-6-6` puts 105 functions on C
+(to g) and `cc-pCVTZ-acCD-6-6` 309 (to i), against 79 and 199 for the
+valence sets, since the tight core functions' products are candidates too.
+No JKFIT or RI set is carried beside them: a correlated method fits over
+the SCF's own set. On H2O (135 and 436 fitting functions) dE is +4.9e-6 and
+-4.4e-7 Eh, PySCF on both sides over this tree's files; `fb-steps`'
+`waters_core_valence_energy_matches_pyscf` holds the tree's DF-RHF in
+cc-pCVDZ over its set to PySCF's at 1e-9 Eh.
 
 **The cap binds on no carried set.** cc-pVTZ's and aug-cc-pVTZ's Sc–Zn,
 whose g shells reach l = 8, reach it exactly: their l = 7 and 8 shells add
@@ -246,7 +256,8 @@ Eh it prints (CUDA, 2026-10-27); no ctest case pins that yet.
 
 ```bash
 UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools tools/jkfit_from_pyscf.py
-for b in cc-pVDZ cc-pVTZ aug-cc-pVDZ aug-cc-pVTZ def2-SVP def2-TZVP; do
+for b in cc-pVDZ cc-pVTZ cc-pCVDZ cc-pCVTZ aug-cc-pVDZ aug-cc-pVTZ \
+         def2-SVP def2-TZVP; do
   cargo run --release -p fb-tools-stamps --bin free-breakfast-accd -- \
       $b $b-acCD-6-6 -o data/aux_basis/$b-acCD-6-6.json
 done
@@ -262,7 +273,8 @@ rebuilds after a change to `data/basis/`. Nothing in `data/` is derived from the
 files, so unlike `data/basis/` there is no `data/sad/` to regenerate; but
 `tools/emit/gradient_reference.py` fits over cc-pVDZ-acCD-6-6 (and
 `tools/emit/df_reference.py`'s `density_fitting/`, the C++ tree's
-fixture), so re-run it too.
+fixture), so re-run it too, and `steps/tests/data/core_valence_reference.py`
+after the cc-pCVDZ one.
 
 ## Adding a set
 

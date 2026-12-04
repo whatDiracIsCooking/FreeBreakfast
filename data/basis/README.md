@@ -32,6 +32,8 @@ carries baked densities for (`data/sad/`), and a fitting set needs none.
 | `cc-pVTZ.json` | `cc-pVTZ` | Z 1–18, 20–36 | no K |
 | `aug-cc-pVDZ.json` | `aug-cc-pVDZ` | Z 1–18, 21–36 | no K or Ca |
 | `aug-cc-pVTZ.json` | `aug-cc-pVTZ` | Z 1–18, 21–36 | no K or Ca; Sc–Zn too large for the SAD guess (`data/sad/README.md`) |
+| `cc-pCVDZ.json` | `cc-pCVDZ` | Z 1–18, 20 | core-valence; no K, nothing past Ca; H and He are cc-pVDZ's; see below |
+| `cc-pCVTZ.json` | `cc-pCVTZ` | Z 1–18, 20 | core-valence; no K, nothing past Ca; H and He are cc-pVTZ's; see below |
 | `minao.json` | `MINAO` | Z 1–18, 20–36 | **not from BSE**: converted from PySCF; see below |
 
 Filenames are whatever `tools/basis/bse_download.py` (or, for MINAO,
@@ -53,12 +55,18 @@ tools/basis/cartesian_to_spherical.py data/basis/6-31gstarstar.json
 tools/basis/bse_download.py def2-SVP def2-TZVP -o data/basis --elements 1-36 --force
 tools/basis/bse_download.py cc-pVDZ cc-pVTZ -o data/basis --elements 1-18,20-36 --force
 tools/basis/bse_download.py aug-cc-pVDZ aug-cc-pVTZ -o data/basis --elements 1-18,21-36 --force
+tools/basis/bse_download.py cc-pCVDZ cc-pCVTZ -o data/basis --elements 3-18,20 --force
+tools/basis/add_elements.py data/basis/cc-pCVDZ.json --from data/basis/cc-pVDZ.json --elements 1,2
+tools/basis/add_elements.py data/basis/cc-pCVTZ.json --from data/basis/cc-pVTZ.json --elements 1,2
 UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools tools/minao_from_pyscf.py
 ```
 
-The ten BSE sets are BSE version 1 (the three Pople sets and `sto-3g` revised
-2018-06-19, the two def2 sets 2018-09-07, the four correlation-consistent sets
-2018-10-03), and all but the three Pople files are written as BSE serves them. Each document keeps its BSE header —
+The twelve BSE sets are each BSE's latest version: version 1 for ten (the
+three Pople sets and `sto-3g` revised 2018-06-19, the two def2 sets
+2018-09-07, the four cc-pVXZ and aug-cc-pVXZ sets 2018-10-03) and version 0,
+revised 2007-01-15, for the two core-valence sets, of which BSE has no later
+one. All but the three Pople files and the two core-valence ones are written
+as BSE serves them. Each document keeps its BSE header —
 `description`, `references`, `revision_date` — so provenance travels with the
 data rather than living only here.
 
@@ -68,6 +76,31 @@ data rather than living only here.
 `aug-cc-pVTZ` define neither potassium nor calcium.** BSE simply has no such
 element for those sets, and asking for one 404s the whole request. Everything
 else through Kr is present.
+
+## The core-valence sets: Li–Ar and Ca from BSE, H and He from cc-pVXZ
+
+`cc-pCVDZ` and `cc-pCVTZ` are cc-pVDZ and cc-pVTZ with tight functions added
+to correlate the core (Woon and Dunning for B–Ne, Peterson and Dunning for
+Al–Ar; each element's `references` has the citation): on carbon 1s 1p more
+in DZ (18 functions against 14) and 2s 2p 1d more in TZ (43 against 30).
+They are what an all-electron correlated calculation, with no frozen core,
+should run in.
+
+**BSE defines them for Li–Ar and Ca only** (Z 3–18 and 20: 17 elements). No
+potassium, as in every cc set here, and nothing from Sc on: for the 3d
+elements and Ga–Kr the published core-valence sets are the weighted
+cc-pwCVXZ, which this tree does not carry.
+
+**H and He have no core, so BSE's documents leave them out**, and a molecule
+with a hydrogen in it would not resolve. Every program reads cc-pCVXZ on H
+and He as cc-pVXZ, and these files say so themselves:
+`tools/basis/add_elements.py` copies the two elements, shells and
+`references`, from `cc-pVDZ.json` and `cc-pVTZ.json` (BSE downloads too), and
+appends `Z = 1, 2 taken from cc-pVDZ by tools/basis/add_elements.py` to the
+`revision_description`. No exponent or coefficient is edited. It refuses an
+element the document already has, so it never overwrites and a second run
+fails instead of changing the file. A PySCF reference reads these two
+documents, as for every other set, never PySCF's own `cc-pcvdz` table.
 
 ## 6-31G from potassium on: Cartesian, carried spherical
 

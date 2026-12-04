@@ -61,7 +61,8 @@ fn main() {
     }
     let table = format!(
         "/// The stamps compiled into this crate, from `data/sad/`: `kBuiltinSad`.\n\
-         const BUILTIN: [(&str, i32, &[u8]); {count}] = [\n{entries}];\n"
+         /// A `static`, one copy of the table, not a `const` pasted at each use.\n\
+         static BUILTIN: [(&str, i32, &[u8]); {count}] = [\n{entries}];\n"
     );
     let out = Path::new(&std::env::var("OUT_DIR").unwrap()).join("builtin_sad.rs");
     fs::write(&out, table).unwrap_or_else(|e| panic!("{}: {e}", out.display()));

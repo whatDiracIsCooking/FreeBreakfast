@@ -1031,3 +1031,49 @@ fn znh2s_g_orbital_energy_matches_pyscf() {
         "{e} against PySCF's {pyscf}"
     );
 }
+
+/// Water's DF-RHF energy in the core-valence cc-pCVDZ over its own
+/// cc-pCVDZ-acCD-6-6, both resolved by name from the compiled-in tables
+/// (hydrogen's shells cc-pVDZ's, `data/basis/README.md`), the guess from
+/// the set's baked SAD stamps. Against PySCF's DF-RHF over the same two
+/// documents (`tests/data/core_valence_reference.py`, which writes
+/// `core_valence.json`) at [`common::ENERGY_BAR`], the loop's own
+/// convergence.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_core_valence_energy_matches_pyscf() {
+    let reference: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(common::data("core_valence.json")).unwrap())
+            .unwrap();
+    let case = &reference["case"];
+    let text = format!(
+        "[molecule]\nxyz = \"{}\"\n[basis]\nname = \"{}\"\n[eri]\naux_basis = \"{}\"\n",
+        case["xyz"].as_str().unwrap(),
+        case["basis"].as_str().unwrap(),
+        case["aux_basis"].as_str().unwrap()
+    );
+    let mut config = Config::parse(&text, &common::geometry("")).unwrap();
+    config.output = None;
+    config.scf.get_or_insert_with(Default::default);
+    let run = converged(config);
+    let dims = &run.plan.bus().shared().dims;
+    assert_eq!(
+        (dims.n_ao, dims.eri.n_aux),
+        (
+            case["nao"].as_u64().unwrap() as usize,
+            case["naux"].as_u64().unwrap() as usize
+        ),
+        "PySCF's functions"
+    );
+    let (e, iterations) = energy(&run);
+    let pyscf = case["energy"].as_f64().unwrap();
+    println!(
+        "h2o cc-pCVDZ: E = {e:.12} in {iterations} iterations, PySCF {pyscf:.12}, \
+         |E - PySCF| = {:.1e}",
+        (e - pyscf).abs()
+    );
+    assert!(
+        (e - pyscf).abs() < common::ENERGY_BAR,
+        "{e} against PySCF's {pyscf}"
+    );
+}

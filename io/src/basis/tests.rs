@@ -178,6 +178,8 @@ fn every_compiled_in_set_parses_and_covers_its_elements() {
         ("def2-TZVP", 36),
         ("cc-pVDZ", 35),
         ("cc-pVTZ", 35),
+        ("cc-pCVDZ", 19),
+        ("cc-pCVTZ", 19),
         ("aug-cc-pVDZ", 34),
         ("aug-cc-pVTZ", 34),
         ("minao", 35),
@@ -476,6 +478,8 @@ fn every_accd_six_six_set_covers_its_orbital_set_and_stops_at_l8() {
     for (aux_name, orbital) in [
         ("cc-pVDZ-acCD-6-6", "cc-pVDZ"),
         ("cc-pVTZ-acCD-6-6", "cc-pVTZ"),
+        ("cc-pCVDZ-acCD-6-6", "cc-pCVDZ"),
+        ("cc-pCVTZ-acCD-6-6", "cc-pCVTZ"),
         ("aug-cc-pVDZ-acCD-6-6", "aug-cc-pVDZ"),
         ("aug-cc-pVTZ-acCD-6-6", "aug-cc-pVTZ"),
         ("def2-SVP-acCD-6-6", "def2-SVP"),

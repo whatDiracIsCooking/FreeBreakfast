@@ -19,7 +19,7 @@ fn every_directory_names_a_compiled_in_basis() {
     // could never be found, so it is not baked in as dead weight.
     // Each directory's basis parsed once, not once per element.
     let mut seen = std::collections::BTreeSet::new();
-    for (basis, z, _) in BUILTIN {
+    for &(basis, z, _) in &BUILTIN {
         if !seen.insert(basis) {
             continue;
         }
