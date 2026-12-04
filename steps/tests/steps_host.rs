@@ -15,8 +15,8 @@
 //! alone, refusing an open shell, and the `one_electron_hessian` step the
 //! same, `calculation = "gradient"`'s plan, its
 //! scratch and its refusals (an open shell, an unknown `[gradient]` key,
-//! an ERI buffer that holds no gradient batch, when budgeted, a g orbital
-//! shell or an aux shell past i, for the gradient and the Hessian alike),
+//! an ERI buffer that holds no gradient batch, when budgeted, an aux shell
+//! past l = 8, for the gradient and the Hessian alike),
 //! `calculation = "hessian"`'s plan, its scratch, its heap and its
 //! refusals, `[hessian] terms` turning on the gradient's,
 //! and the four host steps passing it: each builds its triangle in

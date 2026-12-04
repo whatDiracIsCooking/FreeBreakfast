@@ -29,9 +29,9 @@ one the mode has, so tools/emit/lowstack.py's choices do not apply. The
 limits are this family's own (`FB_THREE_CENTER_MAX_MOMENTUM` and
 `FB_THREE_CENTER_AUX_MAX_MOMENTUM`, three_center/three_center.h, which
 three_center_launch.cu checks the table against), above the C++ tree's
-`eri3` ladder (tools/emit/df_kernels.py, f and i) and above the derivative
-families' (tools/emit/df_gradient_kernels.py), which stay at f and i: only
-the energy reaches g. The top classes' stack frames are large (about 19 KB
+`eri3` ladder (tools/emit/df_kernels.py, f and i), and equal to the
+derivative families' (tools/emit/df_gradient_kernels.py), which reach g and
+l = 8 too (#2385). The top classes' stack frames are large (about 19 KB
 at `<4,4,8>` under nvcc, docs/memory.md, "Caps and margins"). The bra-Cartesian family,
 `speri3`, is no longer carried: nothing called it (#2027).
 
