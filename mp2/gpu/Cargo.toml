@@ -1,0 +1,22 @@
+[package]
+name = "fb-mp2"
+description = "mp2/gpu: the closed-shell DF-MP2 energy's pair phase on one GPU, from B_ia and the orbital energies it is handed: FFI bindings over libfb_mp2_kernels.so with its load check, the safe launch of the pair energies' kernel, and the block walk over it; under a step, which it knows nothing of"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+links = "fb_mp2_kernels"
+
+[lints]
+workspace = true
+
+[dependencies]
+contracts.workspace = true
+# The guard, its stream, slices and gemm, the ring's fork stream and the
+# copies' `Pending` (device).
+fb-core-gpu.workspace = true
+# The error value, and the value checks of the contracts.
+fb-core.workspace = true
+# The shared launch vocabulary the bindings re-export, and the load check.
+fb-kernel-abi.workspace = true
+# The stream type the bindings take.
+wwr-sys.workspace = true

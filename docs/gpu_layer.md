@@ -123,6 +123,8 @@ for a library of its own, then as that query left for the runtime's own
 library, then as the Jacobi eigensolve joined, then as the DIIS solve came
 back with the EDIIS solve and blend, its library folded in;
 `FB_CORE_ABI_VERSION` is 1, that query, `fb_hipblaslt_off`;
+`FB_MP2_ABI_VERSION` is 1, the pair energies' launcher,
+`fb_mp2_pair_energies`;
 `FB_INTEGRALS_ABI_VERSION` is 29, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
@@ -894,7 +896,12 @@ GPUs onto one of them.
   own, so the wait covers that ring buffer's copies alone and never a GPU's stream or the device, and it
   joins its streams before `run` (or a method such as `build_jk`, called
   from a reader's `run`) returns (`fb_integrals::df_eri::EriManager`, its build's ring
-  and a J/K pass's). Between a ring buffer's stream and the GPU's the order
+  and a J/K pass's; `fb_mp2::PairPhase::run`, whose one pinned staging
+  buffer is a ring of one on the fork stream its caller hands it: each
+  block of the host's `B_ia` is copied into it and uploaded there, forked
+  from the GPU's stream behind the gemm that last read the block's device
+  end and joined back before the next, and the host waits on that copy
+  alone before it rewrites the buffer or returns it). Between a ring buffer's stream and the GPU's the order
   is the ring buffer's `ForkStream`, never a sync and never an event found
   by index: the build's fit runs after the ring buffer is joined into the
   GPU's stream behind the batch's kernels, and the ring buffer's download
@@ -1159,9 +1166,13 @@ kernels over a row batch: `fb_mmd_records`,
 `fb_packed_gather`, `fb_packed_gather_f32` (the same gather over
 floats, an fp32 J/K pass's),
 `fb_unpack_lower`, `fb_conventional_eri_class` and
-`fb_conventional_eri_pass`, the scatter passes of `G` and `X`) and
+`fb_conventional_eri_pass`, the scatter passes of `G` and `X`),
 `libfb_localization_kernels.so` (Pipek-Mezey's populations, pair angles,
-rotations, functional and identity: `fb_pm_*`)
+rotations, functional and identity: `fb_pm_*`) and
+`libfb_mp2_kernels.so` (the closed-shell DF-MP2 pair energies of a block
+pair of occupied orbitals, one block of threads reducing each pair's
+`n_vir × n_vir` tile of `(ia|jb)`, which holds its own exchange partner:
+`fb_mp2_pair_energies`)
 today, each beside
 its two ABI entries; `fb-doc-check`'s `doc_lists.rs` fails a function a
 library's bindings declare that this list does not name. Under CUDA each uses
@@ -1183,9 +1194,11 @@ FelizJueves' runtime header with `FJ_WAVEFRONT` set to `WWR_WARP_SIZE`.
 
 One Rust crate per library declaring its `links` key: the `-sys` crates
 `fb-integrals-sys` and `fb-localization-sys`, and
-two crates with no `-sys` crate, each holding its bindings and its safe
+three crates with no `-sys` crate, each holding its bindings and its safe
 layer together: `fb-recipes` at `recipes/gpu`, with the recipes and the
 DIIS cursor and ring over them (`fb_recipes::diis`),
+`fb-mp2` at `mp2/gpu`, with the DF-MP2 pair phase's block walk over its
+launch (`fb_mp2::PairPhase`),
 and `fb-core-gpu` at `core/gpu`, over the runtime's own
 `libfb_core_kernels.so`,
 which is the workspace graph the test selection runs on. Their `build.rs`

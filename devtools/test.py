@@ -771,7 +771,7 @@ CARGO_RECORD_FLAG = "--message-format=json-render-diagnostics"
 # Files that lie in no crate but belong to one, determinator's path rules
 # (docs/testing.md, "Selection"): a module's forked kernels belong to
 # the crate beside them that declares `links` (<module>/sys/, or
-# <module>/gpu/ for a module with no -sys crate, fb-recipes and
+# <module>/gpu/ for a module with no -sys crate, fb-recipes, fb-mp2 and
 # fb-core-gpu, whose core/kernels/ is the runtime's own library), and so to
 # every crate that depends on it; no kernel library links another, which
 # fb-doc-check's path_rules.rs holds; docs/ is read
@@ -797,8 +797,8 @@ DEVICE_PROBE = (
 def kernels_sys_dir(f: str) -> str:
     """The directory of the crate that links the module whose kernels/
     holds `f`: <module>/kernels/... gives <module>/sys/, or <module>/gpu/
-    where the module has no sys/ (fb-recipes and fb-core-gpu, each
-    one crate over its library)."""
+    where the module has no sys/ (fb-recipes, fb-mp2 and fb-core-gpu,
+    each one crate over its library)."""
     module = f.split("/")[0]
     if (REPO_ROOT / module / "sys").is_dir():
         return f"{module}/sys/"
