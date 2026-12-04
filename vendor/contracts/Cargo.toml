@@ -1,0 +1,29 @@
+# contracts 0.6.11 from crates.io (x52dev/contracts at c505a34), patched:
+# see README.md. Only the library: upstream's tests, examples and their
+# dev-dependencies are not carried.
+[package]
+edition = "2021"
+rust-version = "1.77"
+name = "contracts"
+version = "0.6.11"
+authors = ["karroffel <therzog@mail.de>"]
+description = "Design-by-contract attributes"
+license = "MPL-2.0"
+repository = "https://github.com/x52dev/contracts"
+publish = false
+
+[features]
+disable_contracts = []
+mirai_assertions = []
+override_debug = []
+override_log = []
+
+[lib]
+name = "contracts"
+path = "src/lib.rs"
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "3", features = ["extra-traits", "full", "visit", "visit-mut"] }

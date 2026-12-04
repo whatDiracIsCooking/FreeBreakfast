@@ -63,6 +63,7 @@ def test_every_exclusion_carries_its_reason(tmp_path: Path) -> None:
     [
         ("experimental/hip_comp/src/main.rs", True),
         ("deps/WarpWraps/src/capi/driver.rs", True),
+        ("vendor/contracts/src/implementation/codegen.rs", True),
         ("recipes/sys/src/bindings.rs", True),
         ("kernel_abi/src/bindings.rs", True),
         ("steps/tests/common/mod.rs", True),
@@ -75,7 +76,7 @@ def test_every_exclusion_carries_its_reason(tmp_path: Path) -> None:
     ],
 )
 def test_the_list_leaves_out_what_the_docs_name(path: str, left_out: bool) -> None:
-    """The issue's denominator: experimental/, deps/, the generated FFI
+    """The issue's denominator: experimental/, deps/, vendor/, the generated FFI
     declarations and test code out; the rest of a member's src/ in. The
     regex llvm-cov is given agrees with the table's own match."""
     pats = _patterns()
