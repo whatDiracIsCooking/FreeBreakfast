@@ -136,21 +136,10 @@ __global__ void ssxeri3<1, 3, 8>(
         int32_t ob = off_b[cell];
         // the aux shell's first column in the block: off_p - aux0
         int32_t pc = (off_p[cell] - aux0);
-        // a cell owns its (m, n) and (n, m) slots over its aux shell's columns and no
-        // other cell writes them: plain stores, no atomic; they accumulate over the
-        // records in X itself, zeroed here first
-        for (int32_t za = 0; za < 3; za += 1) {
-            for (int32_t zb = 0; zb < 7; zb += 1) {
-                for (int32_t zq = 0; zq < 17; zq += 1) {
-                    X[(((0 * n_ao + (oa + za)) * n_ao + (ob + zb)) * n_blk + (pc + zq))] = 0.0;
-                    X[(((0 * n_ao + (ob + zb)) * n_ao + (oa + za)) * n_blk + (pc + zq))] = 0.0;
-                    X[(((1 * n_ao + (oa + za)) * n_ao + (ob + zb)) * n_blk + (pc + zq))] = 0.0;
-                    X[(((1 * n_ao + (ob + zb)) * n_ao + (oa + za)) * n_blk + (pc + zq))] = 0.0;
-                    X[(((2 * n_ao + (oa + za)) * n_ao + (ob + zb)) * n_blk + (pc + zq))] = 0.0;
-                    X[(((2 * n_ao + (ob + zb)) * n_ao + (oa + za)) * n_blk + (pc + zq))] = 0.0;
-                }
-            }
-        }
+        // AtomicAdd: a cell's (m, n) and (n, m) slots over its aux shell's columns
+        // accumulate over its records in X itself, which the caller zeroes; a cell
+        // launched as sub-cells (sub-ranges of its bra and aux records) adds each sub-
+        // cell's share into the same slots
         double R[560];
         double U[56];
         // the bra records of the cell's shell pair, serially
@@ -2703,7 +2692,7 @@ __global__ void ssxeri3<1, 3, 8>(
                     Cz[78] = Cz_8_6;
                     Cz[80] = Cz_8_8;
                 }
-                double w = (sb * s_aux[ik]);
+                double w = (0.0 - (sb * s_aux[ik]));
                 for (int32_t q_u = 0; q_u < 9; q_u += 1) {
                     for (int32_t q_w = 0; q_w < (q_u + 1); q_w += 1) {
                         int32_t qx = (8 - q_u);
@@ -2731,9 +2720,10 @@ __global__ void ssxeri3<1, 3, 8>(
                                 }
                             }
                         }
-                        // per element (a, b, q): X[k, m, n] -= w SUM_t (dA_k E^{ab})_t U[t] (the
+                        // per element (a, b, q): X[k, m, n] += w SUM_t (dA_k E^{ab})_t U[t] (the
                         // Cartesian rule, 2 alpha E^{a+1_k,b} - a_k E^{a-1_k,b}), X[k, n, m] likewise
-                        // on b; X = -dA (nabla), (-1)^|tau| = (-1)^8 on every live tau
+                        // on b, by AtomicAdd; X = -dA (nabla), (-1)^|tau| = (-1)^8 on every live tau,
+                        // in w
                         for (int32_t a_u = 0; a_u < 2; a_u += 1) {
                             for (int32_t a_w = 0; a_w < (a_u + 1); a_w += 1) {
                                 int32_t ax = (1 - a_u);
@@ -2785,7 +2775,7 @@ __global__ void ssxeri3<1, 3, 8>(
                                         for (int32_t sbA0_k = ssxeri3_138_sc3_off[rb]; sbA0_k < ssxeri3_138_sc3_off[(rb + 1)]; sbA0_k += 1) {
                                             double xbA0 = (ssxeri3_138_sc3_val[sbA0_k] * xaA0);
                                             for (int32_t sqA0_k = ssxeri3_138_sc8_off[rq]; sqA0_k < ssxeri3_138_sc8_off[(rq + 1)]; sqA0_k += 1) {
-                                                X[(((0 * n_ao + (oa + ra)) * n_ao + (ob + ssxeri3_138_sc3_idx[sbA0_k])) * n_blk + (pc + ssxeri3_138_sc8_idx[sqA0_k]))] = (X[(((0 * n_ao + (oa + ra)) * n_ao + (ob + ssxeri3_138_sc3_idx[sbA0_k])) * n_blk + (pc + ssxeri3_138_sc8_idx[sqA0_k]))] - (ssxeri3_138_sc8_val[sqA0_k] * xbA0));
+                                                atomicAdd(&X[(((0 * n_ao + (oa + ra)) * n_ao + (ob + ssxeri3_138_sc3_idx[sbA0_k])) * n_blk + (pc + ssxeri3_138_sc8_idx[sqA0_k]))], (ssxeri3_138_sc8_val[sqA0_k] * xbA0));
                                             }
                                         }
                                         int32_t pA1_bx = (((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + (bx * (ax + 1))) + ((bx * (bx - 1)) / 2)) + 0);
@@ -2827,7 +2817,7 @@ __global__ void ssxeri3<1, 3, 8>(
                                         for (int32_t sbA1_k = ssxeri3_138_sc3_off[rb]; sbA1_k < ssxeri3_138_sc3_off[(rb + 1)]; sbA1_k += 1) {
                                             double xbA1 = (ssxeri3_138_sc3_val[sbA1_k] * xaA1);
                                             for (int32_t sqA1_k = ssxeri3_138_sc8_off[rq]; sqA1_k < ssxeri3_138_sc8_off[(rq + 1)]; sqA1_k += 1) {
-                                                X[(((1 * n_ao + (oa + ra)) * n_ao + (ob + ssxeri3_138_sc3_idx[sbA1_k])) * n_blk + (pc + ssxeri3_138_sc8_idx[sqA1_k]))] = (X[(((1 * n_ao + (oa + ra)) * n_ao + (ob + ssxeri3_138_sc3_idx[sbA1_k])) * n_blk + (pc + ssxeri3_138_sc8_idx[sqA1_k]))] - (ssxeri3_138_sc8_val[sqA1_k] * xbA1));
+                                                atomicAdd(&X[(((1 * n_ao + (oa + ra)) * n_ao + (ob + ssxeri3_138_sc3_idx[sbA1_k])) * n_blk + (pc + ssxeri3_138_sc8_idx[sqA1_k]))], (ssxeri3_138_sc8_val[sqA1_k] * xbA1));
                                             }
                                         }
                                         int32_t pA2_bx = (((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + (bx * (ax + 1))) + ((bx * (bx - 1)) / 2)) + 0);
@@ -2869,7 +2859,7 @@ __global__ void ssxeri3<1, 3, 8>(
                                         for (int32_t sbA2_k = ssxeri3_138_sc3_off[rb]; sbA2_k < ssxeri3_138_sc3_off[(rb + 1)]; sbA2_k += 1) {
                                             double xbA2 = (ssxeri3_138_sc3_val[sbA2_k] * xaA2);
                                             for (int32_t sqA2_k = ssxeri3_138_sc8_off[rq]; sqA2_k < ssxeri3_138_sc8_off[(rq + 1)]; sqA2_k += 1) {
-                                                X[(((2 * n_ao + (oa + ra)) * n_ao + (ob + ssxeri3_138_sc3_idx[sbA2_k])) * n_blk + (pc + ssxeri3_138_sc8_idx[sqA2_k]))] = (X[(((2 * n_ao + (oa + ra)) * n_ao + (ob + ssxeri3_138_sc3_idx[sbA2_k])) * n_blk + (pc + ssxeri3_138_sc8_idx[sqA2_k]))] - (ssxeri3_138_sc8_val[sqA2_k] * xbA2));
+                                                atomicAdd(&X[(((2 * n_ao + (oa + ra)) * n_ao + (ob + ssxeri3_138_sc3_idx[sbA2_k])) * n_blk + (pc + ssxeri3_138_sc8_idx[sqA2_k]))], (ssxeri3_138_sc8_val[sqA2_k] * xbA2));
                                             }
                                         }
                                         int32_t pB0_bx = (((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + ((bx + 1) * (ax + 1))) + (((bx + 1) * ((bx + 1) - 1)) / 2)) + 0);
@@ -2911,7 +2901,7 @@ __global__ void ssxeri3<1, 3, 8>(
                                         for (int32_t sbB0_k = ssxeri3_138_sc3_off[rb]; sbB0_k < ssxeri3_138_sc3_off[(rb + 1)]; sbB0_k += 1) {
                                             double xbB0 = (ssxeri3_138_sc3_val[sbB0_k] * xaB0);
                                             for (int32_t sqB0_k = ssxeri3_138_sc8_off[rq]; sqB0_k < ssxeri3_138_sc8_off[(rq + 1)]; sqB0_k += 1) {
-                                                X[(((0 * n_ao + (ob + ssxeri3_138_sc3_idx[sbB0_k])) * n_ao + (oa + ra)) * n_blk + (pc + ssxeri3_138_sc8_idx[sqB0_k]))] = (X[(((0 * n_ao + (ob + ssxeri3_138_sc3_idx[sbB0_k])) * n_ao + (oa + ra)) * n_blk + (pc + ssxeri3_138_sc8_idx[sqB0_k]))] - (ssxeri3_138_sc8_val[sqB0_k] * xbB0));
+                                                atomicAdd(&X[(((0 * n_ao + (ob + ssxeri3_138_sc3_idx[sbB0_k])) * n_ao + (oa + ra)) * n_blk + (pc + ssxeri3_138_sc8_idx[sqB0_k]))], (ssxeri3_138_sc8_val[sqB0_k] * xbB0));
                                             }
                                         }
                                         int32_t pB1_bx = (((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + (bx * (ax + 1))) + ((bx * (bx - 1)) / 2)) + 0);
@@ -2953,7 +2943,7 @@ __global__ void ssxeri3<1, 3, 8>(
                                         for (int32_t sbB1_k = ssxeri3_138_sc3_off[rb]; sbB1_k < ssxeri3_138_sc3_off[(rb + 1)]; sbB1_k += 1) {
                                             double xbB1 = (ssxeri3_138_sc3_val[sbB1_k] * xaB1);
                                             for (int32_t sqB1_k = ssxeri3_138_sc8_off[rq]; sqB1_k < ssxeri3_138_sc8_off[(rq + 1)]; sqB1_k += 1) {
-                                                X[(((1 * n_ao + (ob + ssxeri3_138_sc3_idx[sbB1_k])) * n_ao + (oa + ra)) * n_blk + (pc + ssxeri3_138_sc8_idx[sqB1_k]))] = (X[(((1 * n_ao + (ob + ssxeri3_138_sc3_idx[sbB1_k])) * n_ao + (oa + ra)) * n_blk + (pc + ssxeri3_138_sc8_idx[sqB1_k]))] - (ssxeri3_138_sc8_val[sqB1_k] * xbB1));
+                                                atomicAdd(&X[(((1 * n_ao + (ob + ssxeri3_138_sc3_idx[sbB1_k])) * n_ao + (oa + ra)) * n_blk + (pc + ssxeri3_138_sc8_idx[sqB1_k]))], (ssxeri3_138_sc8_val[sqB1_k] * xbB1));
                                             }
                                         }
                                         int32_t pB2_bx = (((((5 * ((ax * (ax + 1)) / 2)) + (ax * 10)) + (bx * (ax + 1))) + ((bx * (bx - 1)) / 2)) + 0);
@@ -2995,7 +2985,7 @@ __global__ void ssxeri3<1, 3, 8>(
                                         for (int32_t sbB2_k = ssxeri3_138_sc3_off[rb]; sbB2_k < ssxeri3_138_sc3_off[(rb + 1)]; sbB2_k += 1) {
                                             double xbB2 = (ssxeri3_138_sc3_val[sbB2_k] * xaB2);
                                             for (int32_t sqB2_k = ssxeri3_138_sc8_off[rq]; sqB2_k < ssxeri3_138_sc8_off[(rq + 1)]; sqB2_k += 1) {
-                                                X[(((2 * n_ao + (ob + ssxeri3_138_sc3_idx[sbB2_k])) * n_ao + (oa + ra)) * n_blk + (pc + ssxeri3_138_sc8_idx[sqB2_k]))] = (X[(((2 * n_ao + (ob + ssxeri3_138_sc3_idx[sbB2_k])) * n_ao + (oa + ra)) * n_blk + (pc + ssxeri3_138_sc8_idx[sqB2_k]))] - (ssxeri3_138_sc8_val[sqB2_k] * xbB2));
+                                                atomicAdd(&X[(((2 * n_ao + (ob + ssxeri3_138_sc3_idx[sbB2_k])) * n_ao + (oa + ra)) * n_blk + (pc + ssxeri3_138_sc8_idx[sqB2_k]))], (ssxeri3_138_sc8_val[sqB2_k] * xbB2));
                                             }
                                         }
                                     }
