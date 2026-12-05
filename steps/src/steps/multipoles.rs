@@ -1,6 +1,8 @@
-//! `multipoles`, the multipole moments of the SCF's density
+//! `multipoles`, the multipole moments of the SCF's density, and beside
+//! `calculation = "mp2_gradient"` of the MP2 relaxed density too
 //! (`[multipoles]`). This module is private, so rustdoc publishes no page
-//! for this header; the spec is on [`MultipolesStep`]'s page.
+//! for this header; the spec is on [`MultipolesStep`]'s page and
+//! [`Mp2MultipolesStep`]'s.
 //!
 //! **Its file** (`docs/step_files.md`, "Files"), written at the step's end
 //! by default, under a temporary name then renamed, and read in place of
@@ -10,7 +12,9 @@
 //! order through `max_order`, `dipole`, `quadrupole` and `octupole`, each
 //! with its `components` (`"x"`, `"xy"`, `"xyz"`, …) and its
 //! `electronic`, `nuclear` and `total` parts, one number a component,
-//! which a load reads; and `traceless_quadrupole`, a report's.
+//! which a load reads; and `traceless_quadrupole`, a report's. Planned as
+//! [`Mp2MultipolesStep`] the file holds `mp2` too, the MP2 relaxed
+//! density's record in the same form, which its load reads as well.
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
@@ -24,6 +28,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::bus::{Config, Dims, MainBus, MultipolesTable, Shared};
+use crate::steps::mp2_gradient::Mp2ResponseStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Files, GPU0, Report, staging, table};
 use crate::write::write_json;
@@ -55,12 +60,40 @@ use crate::write::write_json;
 /// `max_order`, 19 a part at the octupole. Its scratch: the largest order's
 /// moment matrices, `n_ao²` a component, pinned, the host's one scratch
 /// kind. No GPU, no lock.
+///
+/// The plan holds it beside every calculation that runs the SCF but
+/// `"mp2_gradient"`, which plans [`Mp2MultipolesStep`] in its place: the
+/// same step, table, file and slot, reading the MP2 response as well.
 #[derive(Clone, Copy)]
 pub struct MultipolesStep;
 
-/// The moments of the SCF's density ([`MultipolesOutput::scf`]).
+/// `multipoles` beside `calculation = "mp2_gradient"`: [`MultipolesStep`]'s
+/// moments of the SCF's density, and from the same moment matrices those
+/// of the MP2 relaxed density ([`MultipolesOutput::mp2`]),
+///
+/// ```text
+/// electronic_e = −Σ_μν (D + P_AO)_μν ⟨μ| (r − O)^e |ν⟩
+/// ```
+///
+/// D the SCF's and `P_AO` the relaxed correction
+/// ([`Mp2ResponseOutput::p_ao`](crate::Mp2ResponseOutput::p_ao),
+/// `docs/mp2_gradient.md`, "The Z-vector"), the nuclear part the SCF
+/// record's. It is `multipoles` by name, table, file and `Output`, and
+/// differs from [`MultipolesStep`] in its reads alone, `scf` and
+/// `mp2_response`: a step's reads are its type's
+/// (`docs/programming_model.md`, "Steps on rustflow"), and
+/// `calculation = "mp2"` plans no `mp2_response`, so the calculation picks
+/// the type. What it holds is [`MultipolesStep`]'s and a second record's
+/// three parts.
+#[derive(Clone, Copy)]
+pub struct Mp2MultipolesStep;
+
+/// The moments of the SCF's density ([`MultipolesOutput::scf`]), and under
+/// [`Mp2MultipolesStep`] of the MP2 relaxed density
+/// ([`MultipolesOutput::mp2`]).
 pub struct MultipolesOutput {
     scf: Moments,
+    mp2: Option<Moments>,
 }
 
 impl MultipolesOutput {
@@ -68,6 +101,13 @@ impl MultipolesOutput {
     #[must_use]
     pub fn scf(&self) -> &Moments {
         &self.scf
+    }
+
+    /// The moments of the MP2 relaxed density, `D + P_AO`; `None` unless
+    /// the plan holds [`Mp2MultipolesStep`].
+    #[must_use]
+    pub fn mp2(&self) -> Option<&Moments> {
+        self.mp2.as_ref()
     }
 }
 
@@ -165,15 +205,7 @@ impl Step<MainBus> for MultipolesStep {
     /// `multipoles.json` that is not the record at the config's `origin`
     /// and `max_order`.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<MultipolesOutput> {
-        let options = table::<Self, _>(shared.config.multipoles.as_ref())?;
-        if shared.config.loads(Self::NAME) {
-            read_record(shared, options)?;
-        }
-        let len = scratch_len(&shared.dims, options.max_order);
-        budget.scratch(GPU0, Kind::Pinned, staging(len).0.bytes());
-        Ok(MultipolesOutput {
-            scf: Moments::new(budget, options.max_order),
-        })
+        output(shared, budget, false)
     }
 
     /// The moments of the SCF's density, or, loading, the file in their
@@ -189,52 +221,149 @@ impl Step<MainBus> for MultipolesStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
-        let options = table::<Self, _>(shared.config.multipoles.as_ref())?;
         if shared.loads(Self::NAME) {
-            let record = read_record(shared, options)?;
-            let moments = &mut out.scf;
-            for (k, order) in record.scf.iter().enumerate() {
-                let range = at(k + 1);
-                moments.electronic[range.clone()].copy_from_slice(&order.electronic);
-                moments.nuclear[range.clone()].copy_from_slice(&order.nuclear);
-                moments.total[range].copy_from_slice(&order.total);
-            }
-            return write_file(out, shared);
+            return load(out, shared);
         }
-        let _moments = scope!(info, "moments");
-        let n2 = shared.dims.n_ao * shared.dims.n_ao;
-        let len = scratch_len(&shared.dims, options.max_order);
-        let mut matrices = scratch.pinned(GPU0, staging(len).1);
         let scf = view.read(ScfStep);
-        let d = scf.d();
-        let charges = point_charges(&shared.molecule);
-        let origin = options.origin;
-        let moments = &mut out.scf;
-        for order in 1..=options.max_order {
-            let powers = components(order);
-            let matrices = &mut matrices[..powers.len() * n2];
-            shared
-                .host_pool()
-                .install(|| moment_into(&shared.basis, origin, order, matrices));
-            let range = at(order);
-            for (c, power) in powers.iter().enumerate() {
-                let m = &matrices[c * n2..(c + 1) * n2];
-                let electronic = -d.iter().zip(m).map(|(d, m)| d * m).sum::<f64>();
-                let nuclear: f64 = charges
-                    .iter()
-                    .map(|q| {
-                        let r = [0, 1, 2].map(|k| q.position[k] - origin[k]);
-                        (0..3).fold(q.charge, |p, k| (0..power[k]).fold(p, |p, _| p * r[k]))
-                    })
-                    .sum();
-                let i = range.start + c;
-                moments.electronic[i] = electronic;
-                moments.nuclear[i] = nuclear;
-                moments.total[i] = electronic + nuclear;
+        compute(out, shared, scratch, scf.d(), None)
+    }
+}
+
+impl Step<MainBus> for Mp2MultipolesStep {
+    const NAME: &'static str = MultipolesStep::NAME;
+    type Output = MultipolesOutput;
+    type Reads = (ScfStep, Mp2ResponseStep);
+
+    fn slot(bus: &MainBus) -> &Slot<MultipolesOutput> {
+        &bus.multipoles
+    }
+
+    /// [`MultipolesStep`]'s, and the MP2 record's three parts on the heap.
+    ///
+    /// # Errors
+    /// [`MultipolesStep`]'s, and, loading, for a `multipoles.json` with no
+    /// `mp2` record of the same shape.
+    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<MultipolesOutput> {
+        output(shared, budget, true)
+    }
+
+    /// The moments of the SCF's density and of the MP2 relaxed density from
+    /// the same moment matrices, or, loading, the file in their place; then
+    /// the file when it writes.
+    ///
+    /// # Errors
+    /// `InvalidConfig` with no `[multipoles]`; a file's `Io`.
+    fn run(
+        out: &mut MultipolesOutput,
+        view: &View<'_, MainBus, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let shared = view.shared();
+        if shared.loads(Self::NAME) {
+            return load(out, shared);
+        }
+        let (scf, response) = (view.read(ScfStep), view.read(Mp2ResponseStep));
+        compute(out, shared, scratch, scf.d(), Some(response.p_ao()))
+    }
+}
+
+/// Either type's `Output`, the MP2 record's with `mp2`, and the largest
+/// order's moment matrices in the pinned scratch; a load's record read
+/// for its refusals.
+///
+/// # Errors
+/// [`MultipolesStep::mem_budget`]'s.
+fn output(shared: &Shared, budget: &Budget<'_>, mp2: bool) -> Result<MultipolesOutput> {
+    let options = table::<MultipolesStep, _>(shared.config.multipoles.as_ref())?;
+    if shared.config.loads(MultipolesStep::NAME) {
+        read_record(shared, options, mp2)?;
+    }
+    let len = scratch_len(&shared.dims, options.max_order);
+    budget.scratch(GPU0, Kind::Pinned, staging(len).0.bytes());
+    Ok(MultipolesOutput {
+        scf: Moments::new(budget, options.max_order),
+        mp2: mp2.then(|| Moments::new(budget, options.max_order)),
+    })
+}
+
+/// The file's records into `out`'s, then the file when the step writes.
+///
+/// # Errors
+/// [`read_record`]'s; [`write_file`]'s.
+fn load(out: &mut MultipolesOutput, shared: &Shared) -> Status {
+    let options = table::<MultipolesStep, _>(shared.config.multipoles.as_ref())?;
+    let record = read_record(shared, options, out.mp2.is_some())?;
+    let pairs = [
+        Some((&mut out.scf, record.scf)),
+        out.mp2.as_mut().zip(record.mp2),
+    ];
+    for (moments, orders) in pairs.into_iter().flatten() {
+        for (k, order) in orders.iter().enumerate() {
+            let range = at(k + 1);
+            moments.electronic[range.clone()].copy_from_slice(&order.electronic);
+            moments.nuclear[range.clone()].copy_from_slice(&order.nuclear);
+            moments.total[range].copy_from_slice(&order.total);
+        }
+    }
+    write_file(out, shared)
+}
+
+/// The moments of the SCF's density `d` into `out.scf`, and with `p`, the
+/// MP2 relaxed correction, those of `d + p` into `out.mp2` from the same
+/// moment matrices, built once an order; then the file when the step
+/// writes.
+///
+/// # Errors
+/// `InvalidConfig` with no `[multipoles]`; [`write_file`]'s.
+fn compute(
+    out: &mut MultipolesOutput,
+    shared: &Shared,
+    scratch: &Lease<'_>,
+    d: &[f64],
+    p: Option<&[f64]>,
+) -> Status {
+    let options = table::<MultipolesStep, _>(shared.config.multipoles.as_ref())?;
+    let _moments = scope!(info, "moments");
+    let n2 = shared.dims.n_ao * shared.dims.n_ao;
+    let len = scratch_len(&shared.dims, options.max_order);
+    let mut matrices = scratch.pinned(GPU0, staging(len).1);
+    let charges = point_charges(&shared.molecule);
+    let origin = options.origin;
+    for order in 1..=options.max_order {
+        let powers = components(order);
+        let matrices = &mut matrices[..powers.len() * n2];
+        shared
+            .host_pool()
+            .install(|| moment_into(&shared.basis, origin, order, matrices));
+        let range = at(order);
+        for (c, power) in powers.iter().enumerate() {
+            let m = &matrices[c * n2..(c + 1) * n2];
+            let nuclear: f64 = charges
+                .iter()
+                .map(|q| {
+                    let r = [0, 1, 2].map(|k| q.position[k] - origin[k]);
+                    (0..3).fold(q.charge, |p, k| (0..power[k]).fold(p, |p, _| p * r[k]))
+                })
+                .sum();
+            let i = range.start + c;
+            let electronic = -d.iter().zip(m).map(|(d, m)| d * m).sum::<f64>();
+            let scf = &mut out.scf;
+            scf.electronic[i] = electronic;
+            scf.nuclear[i] = nuclear;
+            scf.total[i] = electronic + nuclear;
+            if let Some((mp2, p)) = out.mp2.as_mut().zip(p) {
+                let electronic = -(d.iter().zip(p).zip(m))
+                    .map(|((d, p), m)| (d + p) * m)
+                    .sum::<f64>();
+                mp2.electronic[i] = electronic;
+                mp2.nuclear[i] = nuclear;
+                mp2.total[i] = electronic + nuclear;
             }
         }
-        write_file(out, shared)
     }
+    write_file(out, shared)
 }
 
 /// Buckingham's traceless form of the quadrupole `q`, six components in
@@ -257,21 +386,22 @@ struct OrderRecord {
 }
 
 /// The fields of `multipoles.json` a load reads beside the origin and
-/// `max_order` it holds to the config's: the SCF's record, an order each
-/// from the first.
+/// `max_order` it holds to the config's: the SCF's record and, read for
+/// [`Mp2MultipolesStep`], the MP2 one, an order each from the first.
 struct Record {
     scf: Vec<OrderRecord>,
+    mp2: Option<Vec<OrderRecord>>,
 }
 
 /// `multipoles.json` from `input`, read as [`Record`] at `options`'
-/// origin and `max_order`.
+/// origin and `max_order`, its `mp2` record with `mp2`.
 ///
 /// # Errors
 /// `Io` for a file that cannot be read; `InvalidConfig`, naming
 /// `[multipoles]` and the file, for one that does not parse as the record,
-/// is taken about another origin or to another order, or holds other than
-/// an order's components a part.
-fn read_record(shared: &Shared, options: &MultipolesTable) -> Result<Record> {
+/// is taken about another origin or to another order, holds other than an
+/// order's components a part, or, with `mp2`, has no `mp2` record.
+fn read_record(shared: &Shared, options: &MultipolesTable, mp2: bool) -> Result<Record> {
     let refused = |why: String| Error::config(format!("[multipoles] load = true: {why}"));
     let Some(input) = &shared.config.input else {
         return Err(refused("no input is set".to_owned()));
@@ -293,25 +423,30 @@ fn read_record(shared: &Shared, options: &MultipolesTable) -> Result<Record> {
             options.max_order
         )));
     }
-    let scf = ORDERS
-        .iter()
-        .enumerate()
-        .take(options.max_order)
-        .map(|(k, name)| {
-            let order: OrderRecord = serde_json::from_value(json["scf"][name].clone())
-                .map_err(|e| refused(format!("'{}': scf.{name}: {e}", path.display())))?;
-            let want = components(k + 1).len();
-            let lengths = [&order.electronic, &order.nuclear, &order.total].map(Vec::len);
-            if lengths != [want; 3] {
-                return Err(refused(format!(
-                    "'{}': scf.{name} holds {lengths:?} components a part, not {want}",
-                    path.display()
-                )));
-            }
-            Ok(order)
-        })
-        .collect::<Result<_>>()?;
-    Ok(Record { scf })
+    let orders = |part: &str| {
+        ORDERS
+            .iter()
+            .enumerate()
+            .take(options.max_order)
+            .map(|(k, name)| {
+                let order: OrderRecord = serde_json::from_value(json[part][name].clone())
+                    .map_err(|e| refused(format!("'{}': {part}.{name}: {e}", path.display())))?;
+                let want = components(k + 1).len();
+                let lengths = [&order.electronic, &order.nuclear, &order.total].map(Vec::len);
+                if lengths != [want; 3] {
+                    return Err(refused(format!(
+                        "'{}': {part}.{name} holds {lengths:?} components a part, not {want}",
+                        path.display()
+                    )));
+                }
+                Ok(order)
+            })
+            .collect::<Result<Vec<_>>>()
+    };
+    Ok(Record {
+        scf: orders("scf")?,
+        mp2: if mp2 { Some(orders("mp2")?) } else { None },
+    })
 }
 
 /// `moments`' record in `multipoles.json`: an object per order held, and
@@ -351,11 +486,14 @@ fn write_file(out: &MultipolesOutput, shared: &Shared) -> Status {
         return Ok(());
     };
     let options = table::<MultipolesStep, _>(config.multipoles.as_ref())?;
-    let record = json!({
+    let mut record = json!({
         "origin": options.origin,
         "max_order": options.max_order,
         "scf": record_of(&out.scf),
     });
+    if let Some(mp2) = &out.mp2 {
+        record["mp2"] = record_of(mp2);
+    }
     write_json(&dir.join(RECORD), &record)
 }
 
@@ -366,30 +504,43 @@ impl Files for MultipolesStep {
     }
 }
 
+/// [`MultipolesStep`]'s file, the `mp2` record in it.
+impl Files for Mp2MultipolesStep {
+    fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        MultipolesStep::files(config, dims)
+    }
+}
+
 impl Report for MultipolesStep {
     const STEP: Self = MultipolesStep;
 
-    /// A line an order: its components' totals, atomic units, about the
-    /// origin.
+    /// A line an order and record: its components' totals, atomic units,
+    /// about the origin, the MP2 record's after the SCF's. It reports for
+    /// [`Mp2MultipolesStep`] too, whose `Output` is this one's.
     fn lines(out: &MultipolesOutput, shared: &Shared) -> Vec<String> {
         let origin = shared
             .config
             .multipoles
             .as_ref()
             .map_or([0.0; 3], |t| t.origin);
-        let moments = &out.scf;
-        (1..=moments.max_order)
-            .map(|order| {
-                let values: Vec<String> = components(order)
-                    .into_iter()
-                    .zip(moments.total(order))
-                    .map(|(power, v)| format!("{} {v:.8}", label(power)))
-                    .collect();
-                format!(
-                    "multipoles: {} about {origin:?} bohr, a.u.: {}",
-                    ORDERS[order - 1],
-                    values.join(", ")
-                )
+        let records = [
+            Some(("scf", &out.scf)),
+            out.mp2.as_ref().map(|m| ("mp2", m)),
+        ];
+        (records.into_iter().flatten())
+            .flat_map(|(density, moments)| {
+                (1..=moments.max_order).map(move |order| {
+                    let values: Vec<String> = components(order)
+                        .into_iter()
+                        .zip(moments.total(order))
+                        .map(|(power, v)| format!("{} {v:.8}", label(power)))
+                        .collect();
+                    format!(
+                        "multipoles: {density} {} about {origin:?} bohr, a.u.: {}",
+                        ORDERS[order - 1],
+                        values.join(", ")
+                    )
+                })
             })
             .collect()
     }

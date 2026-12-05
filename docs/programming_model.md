@@ -128,7 +128,12 @@ stays in its module's crate.
   bring the overlap, the core Hamiltonian, the guess and the orthogonalizer;
   `[eri]` the metric and the ERI; `[scf]` the SCF; `[localization]` the
   localization of the SCF's occupied orbitals; `[stability]` the SCF's
-  stability check, beside any calculation that runs the SCF; `[resources]` the GPUs,
+  stability check, beside any calculation that runs the SCF; `[multipoles]`
+  the multipole moments of the SCF's density, beside any calculation that
+  runs the SCF, and beside `"mp2_gradient"` of the MP2 relaxed density too:
+  there the plan holds the same step, name, table, file and slot, as a
+  second type whose `Reads` adds `mp2_response`, since a step's reads are
+  its type's ("Steps on rustflow"); `[resources]` the GPUs,
   the executor's width and the caps. A step whose table is absent is not in
   the DAG, and a step that reads one the config leaves out is refused.
   A relative path a key names (`[molecule] xyz`, and a
