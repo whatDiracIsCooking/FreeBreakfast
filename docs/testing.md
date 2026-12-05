@@ -1218,6 +1218,39 @@ item's case its first name after the crate, which `fb-doc-check`'s
   against its gradient's committed difference;
   `the_potential_hessian_is_the_gradients_central_difference` is its
   family's representative.
+- `fb-mp2`' `gamma_and_the_densities_match_the_hosts_resident_streamed_and_ragged`
+  (`tests/density_phase.rs`), Γ, P_ij and P_ab of the density phase,
+  resident, streamed and ragged, against the host's, 2.0 s in the
+  nightly's debug build (#2670);
+  `two_gpus_shares_give_the_one_gpu_runs_gamma_and_densities` is its
+  family's representative.
+- `fb-steps`' `pass_two_over_a_store_of_every_orbital_is_the_sum_of_its_pieces`
+  (`tests/df_gradient_device.rs`), the store's gradient pass split every
+  way, at the narrowest batches and on two logical GPUs, against the
+  fused one; `the_pass_matches_the_energys_difference_on_a_skew_water` is
+  its family's representative.
+- `fb-steps`' `several_gpus_give_benzenes_energy_on_one`
+  (`tests/chain_device.rs`), benzene's loop on every list of GPUs the card
+  gives and at forced batches against one GPU's;
+  `rohf_device.rs`' `the_water_cation_on_two_gpus_and_replayed_holds_its_energy`
+  is its family's representative.
+- `fb-steps`' `a_bar_under_the_floor_switches_at_the_cap`
+  (`tests/chain_device.rs`), benzene's mixed loop switching at the cap,
+  against its fp64 loop; `the_mixed_loop_gives_the_fp64_loops_energy` is
+  its family's representative.
+- `fb-steps`' `ediis_converges_to_the_default_loops_energy`
+  (`tests/chain_device.rs`), water's and benzene's `"ediis+cdiis"` loops,
+  alone and with fp32 copies, against the default loop's;
+  `ediis_finds_stretched_f2s_lower_solution` is its family's
+  representative.
+- `fb-steps`' `gdm_converges_to_the_default_loops_energy`
+  (`tests/chain_device.rs`), water's and benzene's GDM loops against the
+  default loop's; `diis_then_gdm_converges_at_meci_ethylene_and_stretched_f2`
+  is its family's representative.
+- `fb-steps`' `trah_converges_to_the_default_loops_energy`
+  (`tests/chain_device.rs`), water's and benzene's TRAH loops against the
+  default loop's; `trah_reaches_a_minimum_at_meci_ethylene_and_stretched_f2`
+  is its family's representative.
 
 libtest has no skipped state, so a returned case counts as passed; the
 gate's line, not the count, is what says it did not run.

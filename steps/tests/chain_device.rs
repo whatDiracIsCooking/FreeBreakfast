@@ -250,9 +250,17 @@ fn forced_batches_and_rings_of_one_give_waters_energy() {
 /// real ones up to four), each share one aux batch and then forced
 /// batches, NaN-filled, on two workers and on eight: each the energy of
 /// one GPU.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): benzene's loop on every list of GPUs
+/// and forced batches;
+/// `the_water_cation_on_two_gpus_and_replayed_holds_its_energy` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn several_gpus_give_benzenes_energy_on_one() {
+    if common::fast_tests() {
+        return;
+    }
     let (one, _) = energy(&converged(common::chain(BENZENE.0)));
     assert!((one - BENZENE.1).abs() < ENERGY_BAR);
     let mut lists = vec![vec![0, 0]];
@@ -659,9 +667,15 @@ fn the_mixed_loop_gives_the_fp64_loops_energy() {
 /// bar of 1e-8 is never reached and the loop switches after its `[scf]
 /// max_fp32_iterations`-th fp32 turn, the default, then converges to the
 /// fp64 loop's energy: [`mixed_against_fp64`].
+///
+/// Slow (`docs/testing.md`, "Slow cases"): benzene's mixed and fp64 loops;
+/// `the_mixed_loop_gives_the_fp64_loops_energy` is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_bar_under_the_floor_switches_at_the_cap() {
+    if common::fast_tests() {
+        return;
+    }
     let (fp32, cap) = mixed_against_fp64(BENZENE.0, 1e-8);
     assert_eq!(fp32, cap, "the switch after the cap's fp32 turn");
 }
@@ -674,9 +688,16 @@ fn a_bar_under_the_floor_switches_at_the_cap() {
 /// default's. The option's EDIIS turns are the few above `ediis_above`;
 /// below `cdiis_below` the loop is CDIIS's, so a tie within a few turns
 /// is what is expected (`ScfStep`'s module doc).
+///
+/// Slow (`docs/testing.md`, "Slow cases"): water's and benzene's loops, each
+/// alone and with fp32 copies; `ediis_finds_stretched_f2s_lower_solution` is
+/// its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ediis_converges_to_the_default_loops_energy() {
+    if common::fast_tests() {
+        return;
+    }
     for xyz in [WATER.0, BENZENE.0] {
         let plain = converged(common::chain(xyz));
         let (e0, n0) = energy(&plain);
@@ -725,9 +746,17 @@ fn ediis_finds_stretched_f2s_lower_solution() {
 /// plus the J/K pass's rounding: `√N ε |E|` over the `N = n_ao²` terms of
 /// `tr D (H + F)`, `n_ao ε |E|`, 4e-13 Eh for water and 6e-12 Eh for
 /// benzene. A GDM turn is one J/K pass, so the passes are the iterations.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): water's and benzene's loops under
+/// two accelerators;
+/// `diis_then_gdm_converges_at_meci_ethylene_and_stretched_f2` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn gdm_converges_to_the_default_loops_energy() {
+    if common::fast_tests() {
+        return;
+    }
     for xyz in [WATER.0, BENZENE.0] {
         let plain = converged(common::chain(xyz));
         let (e0, n0) = energy(&plain);
@@ -793,9 +822,16 @@ fn diis_then_gdm_converges_at_meci_ethylene_and_stretched_f2() {
 /// rounding, `n_ao ε |E|` (GDM's bar, 4e-13 Eh for water and 6e-12 Eh for
 /// benzene), and the passes the step counts are the ERI step's (exact).
 /// The macro-iterations and J/K passes are printed beside the default's.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): water's and benzene's loops under
+/// two accelerators; `trah_reaches_a_minimum_at_meci_ethylene_and_stretched_f2`
+/// is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn trah_converges_to_the_default_loops_energy() {
+    if common::fast_tests() {
+        return;
+    }
     for xyz in [WATER.0, BENZENE.0] {
         let plain = converged(common::chain(xyz));
         let (e0, n0) = energy(&plain);
