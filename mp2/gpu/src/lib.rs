@@ -52,6 +52,18 @@
 //! the blocks' shares of the density in block order
 //! ([`DensityPhase::add`]).
 //!
+//! **The response phase** is the Hessian's first-order change of the
+//! density phase's three, for a batch of perturbations ([`ResponsePhase`];
+//! `docs/mp2_hessian.md`, "The first-order response"): from a first-order
+//! `B̃^x` and the first-order Fock matrix's active-occupied and virtual
+//! blocks, the non-canonical first-order amplitudes a row at a time, never
+//! stored, and from them Γ^x, P^x_ij and P^x_ab. It walks by occupied
+//! block as the density phase does, a pass of perturbations at a time,
+//! with the same kernel turning its rows ([`combine_tiles`],
+//! [`density_factors`]), and deals its tasks over a run's GPUs the same
+//! way ([`ResponsePhase::run_share`], [`ResponsePhase::deal`],
+//! [`ResponsePhase::add`]).
+//!
 //! One crate, not a `-sys` crate and a safe one, as `fb-recipes` is: it
 //! declares the library's `links` key, so a change under `mp2/kernels/`
 //! selects it and the crates above it and no other (`docs/testing.md`,
@@ -72,11 +84,13 @@ mod bindings;
 mod density_phase;
 mod launch;
 mod pair_phase;
+mod response_phase;
 
 pub use bindings::*;
 pub use density_phase::DensityPhase;
-pub use launch::{amplitudes, density_factors, pair_energies};
+pub use launch::{amplitudes, combine_tiles, density_factors, pair_energies};
 pub use pair_phase::{PairPhase, sum};
+pub use response_phase::ResponsePhase;
 
 use fb_kernel_abi::Backend;
 

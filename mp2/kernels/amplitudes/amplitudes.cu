@@ -1,9 +1,10 @@
 // The closed-shell DF-MP2 density phase's two in-place passes over a row of
-// tiles, and their launch wrappers (amplitudes.h). One source for both
-// backends -- nvcc under CUDA, clang -x hip under HIP.
+// tiles, the response phase's general one, and their launch wrappers
+// (amplitudes.h). One source for both backends -- nvcc under CUDA, clang
+// -x hip under HIP.
 //
 // A tile is one pair of occupied orbitals' n_vir x n_vir block, T_ab, and
-// both passes replace it by a combination of itself and its transpose,
+// each pass replaces it by a combination of itself and its transpose,
 //
 //     T_ab <- (direct T_ab + exchange T_ba) / D_ab,
 //
@@ -16,7 +17,9 @@
 //     symmetric and the antisymmetric part of t: direct 1/2 + sqrt(3)/6,
 //     exchange 1/2 - sqrt(3)/6, D_ab one. Then sum_ab X_ab X'_ab is
 //     sum_ab t_ab (2 t' - t'^T)_ab for two tiles, the cross terms of a
-//     symmetric against an antisymmetric tile being zero.
+//     symmetric against an antisymmetric tile being zero;
+//   - the response phase's (fb_mp2_combine_tiles): any direct and exchange,
+//     divided by D_ab or by one.
 //
 // The workspace's own, with no C++ ancestor, under amplitudes.h's
 // extern "C", enqueue-only launch wrappers (docs/gpu_layer.md, "From bridge
@@ -104,6 +107,32 @@ extern "C" fb_launch_status fb_mp2_amplitudes(const wwr_stream stream, const int
       n_vir, nj, n_occ, 2.0, -1.0, eps_occ + i0, eps_occ + j0, eps_vir, first);
   // The launch just enqueued, as a status: the C ABI's own wwr_get_last_error(),
   // whose wwr_status values are fb_launch_status's positive range.
+  return static_cast<fb_launch_status>(wwr_get_last_error());
+}
+
+extern "C" fb_launch_status fb_mp2_combine_tiles(const wwr_stream stream, const int32_t n_occ,
+                                                 const int32_t n_vir, const int32_t i0,
+                                                 const int32_t ni, const int32_t j0,
+                                                 const int32_t nj, const double direct,
+                                                 const double exchange, const double *const eps_occ,
+                                                 const double *const eps_vir, double *const row) {
+  using namespace free_breakfast;
+  if (n_occ < 1 || n_vir < 1 || ni < 1 || nj < 1 || i0 < 0 || j0 < 0 || ni > n_occ - i0 ||
+      nj > n_occ - j0 || (eps_occ == nullptr) != (eps_vir == nullptr) || row == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  const int64_t tiles = int64_t{ni} * int64_t{nj};
+  if (tiles > int64_t{0x7fffffff}) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  const size_t tile = static_cast<size_t>(n_vir) * static_cast<size_t>(n_vir);
+  double *const first = row + (tile * static_cast<size_t>(j0));
+  // With no energies the kernel reads neither eps_i nor eps_j.
+  const bool divide = eps_vir != nullptr;
+  device::tiles_kernel<<<static_cast<uint32_t>(tiles), kFourWarps, 0,
+                         static_cast<wwr::wwrStream_t>(stream)>>>(
+      n_vir, nj, n_occ, direct, exchange, divide ? eps_occ + i0 : nullptr,
+      divide ? eps_occ + j0 : nullptr, eps_vir, first);
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }
 

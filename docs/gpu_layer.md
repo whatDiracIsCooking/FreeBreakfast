@@ -123,9 +123,10 @@ for a library of its own, then as that query left for the runtime's own
 library, then as the Jacobi eigensolve joined, then as the DIIS solve came
 back with the EDIIS solve and blend, its library folded in;
 `FB_CORE_ABI_VERSION` is 1, that query, `fb_hipblaslt_off`;
-`FB_MP2_ABI_VERSION` is 2, the pair energies' launcher,
+`FB_MP2_ABI_VERSION` is 3, the pair energies' launcher,
 `fb_mp2_pair_energies`, then as the density phase's two in-place passes
-joined, `fb_mp2_amplitudes` and `fb_mp2_density_factors`;
+joined, `fb_mp2_amplitudes` and `fb_mp2_density_factors`, then as the
+response phase's general pass joined, `fb_mp2_combine_tiles`;
 `FB_INTEGRALS_ABI_VERSION` is 29, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
@@ -1205,7 +1206,9 @@ pair of occupied orbitals, one block of threads reducing each pair's
 `fb_mp2_pair_energies`; and the density phase's two passes over a row of
 such tiles, each turned in place by one block of threads with no shared
 memory, `(ia|jb)` into `2 t − tᵀ` and that into the unrelaxed density's
-factors: `fb_mp2_amplitudes`, `fb_mp2_density_factors`)
+factors: `fb_mp2_amplitudes`, `fb_mp2_density_factors`; and the response
+phase's general pass, any two weights, divided by Δ or by one:
+`fb_mp2_combine_tiles`)
 today, each beside
 its two ABI entries; `fb-doc-check`'s `doc_lists.rs` fails a function a
 library's bindings declare that this list does not name. Under CUDA each uses
