@@ -50,7 +50,9 @@
 //! dealt over a run's GPUs as the pair phase's block pairs are
 //! ([`DensityPhase::run_share`], [`DensityPhase::deal`]), the host adding
 //! the blocks' shares of the density in block order
-//! ([`DensityPhase::add`]).
+//! ([`DensityPhase::add`]). Its rows hold every `(ia|jb)`, so it gives the
+//! pair energies too, by the pair phase's kernel at a block of one
+//! orbital, gathered by pair ([`DensityPhase::gather`]) for [`sum`].
 //!
 //! **The response phase** is the Hessian's first-order change of the
 //! density phase's three, for a batch of perturbations ([`ResponsePhase`];

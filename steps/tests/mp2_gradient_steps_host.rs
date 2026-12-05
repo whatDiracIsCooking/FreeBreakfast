@@ -3,11 +3,13 @@
 //! planned and budgeted dry, and its refusals, each an `Error` value.
 //!
 //! - Water with its core frozen: the plan is the chain to the SCF,
-//!   `mp2_pairs`, `mp2` and the five gradient steps, and none of the DF-RHF
+//!   `mp2_pairs` and the five gradient steps, and none of the DF-RHF
 //!   gradient's; `mp2_gradient` writes by default and the other four do
 //!   not; the budget charges the store and its partner, `n_aux n_occ
-//!   n_mo` doubles each; `mp2_density` reads `mp2`, so no gpu's device
-//!   scratch has the two phases in its lower bound's set.
+//!   n_mo` doubles each; no `mp2` is planned, `mp2_density` giving the
+//!   energy, and it reads `scf` and `mp2_pairs` alone.
+//! - `[mp2] load = true` is refused at the budget, naming the key: the
+//!   energy is `mp2_density`'s, whose own load reads its files.
 //! - Setup refuses an open shell, `[eri] mode = "conventional"` and a
 //!   `[gradient] load` or `write`, whose files are `[mp2_gradient]`'s.
 //! - The budget refuses `[mp2_df_gradient] write` beside `[gradient]
@@ -72,7 +74,6 @@ fn waters_chain_is_planned_and_budgeted() {
     let steps: Vec<&str> = plan.edges().into_iter().map(|(name, _)| name).collect();
     let tail = [
         "mp2_pairs",
-        "mp2",
         "mp2_density",
         "mp2_lagrangian",
         "mp2_response",
@@ -92,37 +93,26 @@ fn waters_chain_is_planned_and_budgeted() {
     assert!(plan.output(Mp2DfGradientStep).store().is_empty());
     let slab = 8 * (q * o * n) as u64;
     assert!(plan.bus().ledger().heap_total() >= 2 * slab);
-    mp2_orders_the_density_phase(&plan);
+    the_density_phase_gives_the_energy(&plan);
 }
 
-/// `mp2_density` reads `mp2`, so the two phases' scratch shares
-/// (`docs/memory.md`, "Step scratch"): the edge is in `plan`, and no
-/// gpu's device scratch has both in its lower bound's set.
-fn mp2_orders_the_density_phase(plan: &Plan<MainBus>) {
+/// No `mp2` in `plan`: `mp2_density`'s walk gives the energy
+/// (`docs/mp2_gradient.md`, "Steps"), and it reads `scf` and `mp2_pairs`
+/// alone.
+fn the_density_phase_gives_the_energy(plan: &Plan<MainBus>) {
     let edges = plan.edges();
+    assert!(
+        edges.iter().all(|(name, _)| *name != "mp2"),
+        "mp2 is planned: {edges:?}"
+    );
     let reads = edges
         .iter()
         .find(|(name, _)| *name == "mp2_density")
         .map(|(_, reads)| reads)
         .expect("mp2_density is planned");
-    assert!(reads.contains(&"mp2"), "mp2_density reads {reads:?}");
-    let table = plan.bus().ledger().table();
-    let bounds: Vec<&str> = table
-        .lines()
-        .filter(|line| line.starts_with("scratch device "))
-        .collect();
-    assert!(!bounds.is_empty(), "{table}");
-    for line in bounds {
-        let set: Vec<&str> = line
-            .rsplit_once('(')
-            .and_then(|(_, set)| set.strip_suffix(')'))
-            .map(|set| set.split(" + ").collect())
-            .unwrap_or_default();
-        assert!(
-            !(set.contains(&"mp2") && set.contains(&"mp2_density")),
-            "{line}"
-        );
-    }
+    let mut reads = reads.clone();
+    reads.sort_unstable();
+    assert_eq!(reads, ["mp2_pairs", "scf"], "mp2_density's reads");
 }
 
 /// Setup refuses what `"mp2"` and `"gradient"` refuse, and a `[gradient]`
@@ -165,6 +155,19 @@ fn a_write_beside_the_terms_is_refused() {
     let error = refused("a write beside terms", config(&spelled).and_then(dry));
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
     assert!(error.message.starts_with("[mp2_df_gradient]"), "{error}");
+}
+
+/// `[mp2] load = true` is refused at the budget, naming the key: the
+/// chain plans no `mp2`, whose files `mp2_density` writes and its own load
+/// reads.
+#[test]
+fn an_mp2_load_is_refused() {
+    let spelled = text("h2o.xyz", "", "", "[mp2]\nload = true\n");
+    let mut config = config(&spelled).unwrap();
+    config.input = Some(std::env::temp_dir());
+    let error = refused("an [mp2] load", dry(config));
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+    assert!(error.message.starts_with("[mp2] load = true"), "{error}");
 }
 
 /// A set `[eri] mem_per_gpu` a byte under the largest least of the plan's

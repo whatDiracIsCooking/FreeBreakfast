@@ -1,7 +1,7 @@
 //! `fb_mp2::DensityPhase` on GPU 0 (tier 4): Γ and the unrelaxed density
 //! of a seeded `B_ia` against a host evaluation of the same sums, in both
-//! regimes and over a ragged last block; `Σ Γ B` against the pair phase's
-//! correlation energy; the phase dealt over two logical GPUs of one card
+//! regimes and over a ragged last block; `Σ Γ B` and the phase's own pair
+//! energies against the pair phase's; the phase dealt over two logical GPUs of one card
 //! against the one-GPU run; and, with no device, how the phase is cut from
 //! its grant and how a deal covers the blocks.
 
@@ -214,18 +214,19 @@ type Card<'a> = (
     DeviceBuf<f64>,
 );
 
-/// Γ, P_ij and P_ab of `phase` dealt over the first `n` of `cards`, each
-/// share on its own thread as a step's fan-out runs them: every device
-/// and pinned buffer NaN bytes on entry, and the host's Γ and shares NaN,
-/// so a result read before it was written, a block left out of the deal
-/// or taken from the wrong place fails.
+/// Γ, P_ij, P_ab and the pair energies of `phase` dealt over the first
+/// `n` of `cards`, each share on its own thread as a step's fan-out runs
+/// them: every device and pinned buffer NaN bytes on entry, and the
+/// host's Γ and shares NaN, so a result read before it was written, a
+/// block left out of the deal or taken from the wrong place fails. The
+/// pair energies are gathered, `i ≥ j` alone, the rest left NaN.
 fn dealt(
     phase: &DensityPhase,
     budget: &Budget<'_>,
     cards: &mut [Card<'_>],
     n: usize,
     b_ia: &[f64],
-) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+) -> (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) {
     let (q, o, v) = DIMS;
     let mut gamma = vec![f64::NAN; q * o * v];
     let mut shares = vec![f64::NAN; phase.blocks() * phase.shares_len()];
@@ -235,6 +236,8 @@ fn dealt(
             let held = &mut **held;
             let mut scratch = budget.device::<f64>(k, phase.device_len());
             held.stream().fill(&mut scratch, 0xFF).unwrap();
+            let mut pairs = budget.device::<f64>(k, 2 * o * o);
+            held.stream().fill(&mut pairs, 0xFF).unwrap();
             let mut staging = budget.pinned::<f64>(k, phase.staging_len());
             let mut landing = budget.pinned::<f64>(k, phase.landing_len());
             staging.fill(f64::NAN);
@@ -242,16 +245,23 @@ fn dealt(
             (
                 k,
                 (held, ring, d_occ, d_vir),
-                scratch,
+                (scratch, pairs),
                 staging,
                 landing,
                 blocks,
             )
         })
         .collect();
-    fan_out(
+    let read = fan_out(
         work,
-        |(k, (held, ring, d_occ, d_vir), mut scratch, staging, landing, mut blocks)| {
+        |(
+            k,
+            (held, ring, d_occ, d_vir),
+            (mut scratch, mut pairs),
+            staging,
+            landing,
+            mut blocks,
+        )| {
             let home = phase.run_share(
                 (k, n),
                 held,
@@ -262,17 +272,56 @@ fn dealt(
                 d_occ,
                 d_vir,
                 &mut scratch,
+                &mut pairs,
                 &mut blocks,
             )?;
             drop(home);
+            let out = budget.pinned::<f64>(k, 2 * o * o);
+            let read = held.stream().download(out, &pairs)?.sync()?;
             // The scratch is freed after the stream's last work on it.
-            held.stream().sync()
+            held.stream().sync()?;
+            Ok(read.to_vec())
         },
     )
     .unwrap();
     let (mut p_ij, mut p_ab) = (vec![f64::NAN; o * o], vec![f64::NAN; v * v]);
     phase.add(&shares, &mut p_ij, &mut p_ab);
-    (gamma, p_ij, p_ab)
+    let mut pairs = vec![f64::NAN; 2 * o * o];
+    phase.gather(&read, &mut pairs);
+    (gamma, p_ij, p_ab, pairs)
+}
+
+/// The largest magnitude of a pair-energy buffer's `i ≥ j` elements, the
+/// ones a phase writes.
+fn largest_pair(pairs: &[f64]) -> f64 {
+    let o = DIMS.1;
+    let mut m: f64 = 0.0;
+    for spin in [0, o * o] {
+        for j in 0..o {
+            for i in j..o {
+                m = m.max(pairs[spin + i + o * j].abs());
+            }
+        }
+    }
+    m
+}
+
+/// The `i ≥ j` elements of two pair-energy buffers within `bar`, naming
+/// the first that is not; a NaN fails.
+fn assert_pairs_close(what: &str, got: &[f64], expected: &[f64], bar: f64) {
+    let o = DIMS.1;
+    for spin in [0, o * o] {
+        for j in 0..o {
+            for i in j..o {
+                let (g, e) = (got[spin + i + o * j], expected[spin + i + o * j]);
+                assert!(
+                    (g - e).abs() <= bar,
+                    "{what}: pair ({i}, {j}) of spin part {} is {g} against {e}, bar {bar:e}",
+                    spin / (o * o)
+                );
+            }
+        }
+    }
 }
 
 /// The cards of `devices`, each locked, with its ring and the orbital
@@ -296,9 +345,10 @@ fn cards<'a>(
 /// Γ, P_ij and P_ab against the host's sums within `o² v² ε` times each
 /// array's largest element, at the three grants: resident in one block,
 /// resident in blocks of two and streamed in blocks of two, the last
-/// block ragged. And `Σ_Qia Γ_Q,ia B_Q,ia`, with the factor 1, against
-/// the pair phase's `E_os + E_ss` on the same slab, within the same
-/// factor times that energy.
+/// block ragged. And `Σ_Qia Γ_Q,ia B_Q,ia`, with the factor 1, and the
+/// phase's own `E_os + E_ss` against the pair phase's on the same slab,
+/// within the same factor times that energy, each of its pair energies
+/// within it times the largest.
 ///
 /// The bar is the pair sum's worst-case rounding (`bar_factor`). The
 /// device and the host add in different orders, and the device forms the
@@ -333,8 +383,9 @@ fn gamma_and_the_densities_match_the_hosts_resident_streamed_and_ragged() {
     let gpus = [GpuResources::new(0, 0)];
     let mut cards = cards(&budget, &gpus, &eps_occ, &eps_vir);
 
-    // The pair phase's correlation energy on the same slab.
-    let e_corr = {
+    // The pair phase's pair energies and correlation energy on the same
+    // slab.
+    let (pair_phase_pairs, e_corr) = {
         let (held, ring, d_occ, d_vir) = &mut cards[0];
         let pairs_phase = PairPhase::new(q, o, v, usize::MAX).unwrap();
         let mut scratch = budget.device::<f64>(0, pairs_phase.device_len());
@@ -356,7 +407,7 @@ fn gamma_and_the_densities_match_the_hosts_resident_streamed_and_ragged() {
         let out = budget.pinned::<f64>(0, 2 * o * o);
         let got = held.stream().download(out, &pairs).unwrap().sync().unwrap();
         let [e_os, e_ss] = sum(&got, o);
-        e_os + e_ss
+        (got.to_vec(), e_os + e_ss)
     };
     assert!(e_corr < -1.0, "E_corr = {e_corr}");
 
@@ -367,7 +418,7 @@ fn gamma_and_the_densities_match_the_hosts_resident_streamed_and_ragged() {
         assert_eq!((phase.width(), phase.resident()), (width, resident));
         assert!(phase.device_len() * words <= grant, "{what}");
 
-        let (got_gamma, got_ij, got_ab) = dealt(&phase, &budget, &mut cards, 1, &b_ia);
+        let (got_gamma, got_ij, got_ab, got_pairs) = dealt(&phase, &budget, &mut cards, 1, &b_ia);
         assert_close(&what, "Γ", &got_gamma, &gamma, bars[0]);
         assert_close(&what, "P_ij", &got_ij, &p_ij, bars[1]);
         assert_close(&what, "P_ab", &got_ab, &p_ab, bars[2]);
@@ -376,6 +427,16 @@ fn gamma_and_the_densities_match_the_hosts_resident_streamed_and_ragged() {
         assert!(
             (energy - e_corr).abs() <= bar_factor() * e_corr.abs(),
             "{what}: Σ Γ B is {energy} against the pair phase's E_corr {e_corr}"
+        );
+        // The same products in another order: each pair within the bar of
+        // the largest, the sums within it of E_corr.
+        let pair_bar = bar_factor() * largest_pair(&pair_phase_pairs);
+        assert_pairs_close(&what, &got_pairs, &pair_phase_pairs, pair_bar);
+        let [e_os, e_ss] = sum(&got_pairs, o);
+        assert!(
+            (e_os + e_ss - e_corr).abs() <= bar_factor() * e_corr.abs(),
+            "{what}: the density phase's E_corr is {} against the pair phase's {e_corr}",
+            e_os + e_ss
         );
 
         for (name, p, n, bar) in [("P_ij", &got_ij, o, bars[1]), ("P_ab", &got_ab, v, bars[2])] {
@@ -398,7 +459,8 @@ fn gamma_and_the_densities_match_the_hosts_resident_streamed_and_ragged() {
 }
 
 /// The phase dealt over two logical GPUs of one card (devices `[0, 0]`)
-/// against the one-GPU run of the same phase: Γ, P_ij and P_ab within
+/// against the one-GPU run of the same phase: Γ, P_ij, P_ab and the pair
+/// energies within
 /// `o² v² ε` times each array's largest element, at the three grants of
 /// the case above. At the first the walk is one block, so the second
 /// GPU's share is empty and nothing of it is read; at the others four
@@ -438,6 +500,9 @@ fn two_gpus_shares_give_the_one_gpu_runs_gamma_and_densities() {
             assert!(bar > 0.0, "{what}: {name}");
             assert_close(&what, name, got, expected, bar);
         }
+        let bar = bar_factor() * largest_pair(&one.3);
+        assert!(bar > 0.0, "{what}: the pair energies");
+        assert_pairs_close(&what, &two.3, &one.3, bar);
     }
 }
 

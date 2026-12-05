@@ -84,6 +84,12 @@ Two steps of `fb-steps` after the SCF, both `steps/src/steps/mp2.rs`:
   energies, E_os, E_ss, the SCF's energy and so E_corr and the total;
   its report prints them with the SCS energy and the frozen count.
 
+`calculation = "mp2_gradient"` and `"mp2_hessian"` plan `mp2_pairs` and
+no `mp2`: their `mp2_density` takes the same pair energies from its own
+rows of `(ia|jb)`, sums them in the same order, and reports and writes
+the energy in `mp2`'s place, held to `mp2`'s at the placements' bar
+below ([`mp2_gradient.md`](mp2_gradient.md), "Steps").
+
 The step makes one host wait of its own a GPU, on that GPU's thread:
 the read of its pair energies after its last enqueue, beside the pair
 phase's ring, which waits on its one staging buffer's copy before it
@@ -163,6 +169,8 @@ as `examples/mp2.toml` and the reference cases do.
 `active_occupied_orbitals`, `virtual_orbitals`, `block_width` and
 `resident`; and `pair_energies.npy`, `n_occ × n_occ × 2` over the active
 occupied orbitals, each spin part symmetric and summing to its energy.
+Under the gradient's and the Hessian's calculations `mp2_density` writes
+the two, as `mp2` would, under `[mp2] write`.
 `mp2_pairs`' files, `b_occupied_virtual.npy` and `mp2_pairs.json`, are
 off by default ([`step_files.md`](step_files.md), "Files").
 `steps/tests/examples.rs` runs `examples/mp2.toml` and finds E_os + E_ss

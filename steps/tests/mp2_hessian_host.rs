@@ -7,8 +7,8 @@
 //!   Hessian steps, and none of the DF-RHF gradient's or Hessian's other
 //!   steps; `mp2_gradient` and `mp2_hessian` write by default and the other
 //!   steps do not; `[hessian] tolerance` is 1e-10 unless the table sets it;
-//!   `mp2_density` reads `mp2`, so no gpu's device scratch has the two
-//!   phases in its lower bound's set.
+//!   no `mp2` is planned, `mp2_density` giving the energy, and it reads
+//!   `scf` and `mp2_pairs` alone.
 //! - Setup refuses an open shell, `[eri] mode = "conventional"`, a
 //!   `[hessian] load` or `write`, whose files are `[mp2_hessian]`'s, a
 //!   `[hessian] moment_derivatives` past the dipole, and a `[gradient]`,
@@ -26,7 +26,7 @@ mod common;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
-use fb_core_gpu::flow::{Bus, Executor, Plan};
+use fb_core_gpu::flow::{Executor, Plan};
 use fb_steps::{Config, MainBus, plan};
 
 /// `xyz`'s `calculation = "mp2_hessian"` in cc-pVDZ / cc-pVDZ-JKFIT,
@@ -86,7 +86,6 @@ fn waters_chain_is_planned_and_budgeted() {
     let steps: Vec<&str> = plan.edges().into_iter().map(|(name, _)| name).collect();
     for step in [
         "mp2_pairs",
-        "mp2",
         "mp2_density",
         "mp2_lagrangian",
         "mp2_response",
@@ -112,37 +111,26 @@ fn waters_chain_is_planned_and_budgeted() {
     ] {
         assert!(!steps.contains(&step), "{step} in {steps:?}");
     }
-    mp2_orders_the_density_phase(&plan);
+    the_density_phase_gives_the_energy(&plan);
 }
 
-/// `mp2_density` reads `mp2`, so the two phases' scratch shares
-/// (`docs/memory.md`, "Step scratch"): the edge is in `plan`, and no
-/// gpu's device scratch has both in its lower bound's set.
-fn mp2_orders_the_density_phase(plan: &Plan<MainBus>) {
+/// No `mp2` in `plan`: `mp2_density`'s walk gives the energy
+/// (`docs/mp2_gradient.md`, "Steps"), and it reads `scf` and `mp2_pairs`
+/// alone.
+fn the_density_phase_gives_the_energy(plan: &Plan<MainBus>) {
     let edges = plan.edges();
+    assert!(
+        edges.iter().all(|(name, _)| *name != "mp2"),
+        "mp2 is planned: {edges:?}"
+    );
     let reads = edges
         .iter()
         .find(|(name, _)| *name == "mp2_density")
         .map(|(_, reads)| reads)
         .expect("mp2_density is planned");
-    assert!(reads.contains(&"mp2"), "mp2_density reads {reads:?}");
-    let table = plan.bus().ledger().table();
-    let bounds: Vec<&str> = table
-        .lines()
-        .filter(|line| line.starts_with("scratch device "))
-        .collect();
-    assert!(!bounds.is_empty(), "{table}");
-    for line in bounds {
-        let set: Vec<&str> = line
-            .rsplit_once('(')
-            .and_then(|(_, set)| set.strip_suffix(')'))
-            .map(|set| set.split(" + ").collect())
-            .unwrap_or_default();
-        assert!(
-            !(set.contains(&"mp2") && set.contains(&"mp2_density")),
-            "{line}"
-        );
-    }
+    let mut reads = reads.clone();
+    reads.sort_unstable();
+    assert_eq!(reads, ["mp2_pairs", "scf"], "mp2_density's reads");
 }
 
 /// A `[hessian] tolerance` the table sets is kept, looser or tighter.
