@@ -329,8 +329,9 @@ pass's, is larger and refuses it first, as it does on water.
 
 ## What the HF gradient's issues leave open
 
-Three changes to the DF-RHF gradient are in flight beside this
-milestone. Each keeps the general store reachable:
+Three changes to the DF-RHF gradient were made beside this milestone,
+two built and one counted and not built. Each leaves the general store
+reachable:
 
 - **#2582, the fit over packed occupied pairs.** The packed fit is the
   HF block's alone: only at k = `n_occ` is the store symmetric in its
@@ -340,9 +341,10 @@ milestone. Each keeps the general store reachable:
   an occupied u: T comes from the transform and u is taken at D_rel,
   whose virtual-virtual block no occupied store holds. Pass one's gemv
   over AO B stays callable at a caller's density.
-- **#2584, pass two's cells screened by Γ.** A bound on Γ is written
-  over the store's columns, `Y_P,in = Σ_p S_P,ip R_np` against C_occ,
-  and over each Coulomb pair, not over `c`'s `n_occ²`.
+- **#2584, pass two's cells screened by Γ, not built.** The bounds a
+  screen could form drop under a tenth of `ssgeri3`'s time
+  ([`gradient.md`](gradient.md), "The screen"), so pass two screens no
+  cell beyond the build's, here as for the DF-RHF gradient.
 
 ## The bars
 
