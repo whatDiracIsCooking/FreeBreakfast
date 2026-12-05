@@ -1244,8 +1244,13 @@ impl EriManager {
     /// γ_Q = 2 X_Q · L          one gemv: γ_Q = B_Q · D, B_Q symmetric
     /// J  += Σ_Q γ_Q B_Q        one gemv
     /// Y_Q = B_Q L              one batched gemm
-    /// K  += Y Xᵀ + X Yᵀ        two gemms over the blocks side by side
+    /// K  += Y Xᵀ               one gemm over the blocks side by side
     /// ```
+    ///
+    /// and, in a pass with no [`Density::Occupied`], every symmetric term
+    /// (J, and K from D) at half its weight, so that once the batches are
+    /// done each sum plus its transpose is the sum asked for: `Y Xᵀ + X
+    /// Yᵀ` for one gemm, not two (#2665).
     ///
     /// From [`Density::Dense`]:
     ///
@@ -1257,7 +1262,7 @@ impl EriManager {
     ///
     /// From D, K costs two `n_aux × n_ao³` products; from C, two
     /// `n_aux × n_ao² × n_occ` ones, and from a left factor of k columns
-    /// three `n_aux × n_ao² × k` ones and its share of the fourth, `B_Q R`;
+    /// two `n_aux × n_ao² × k` ones and its share of the third, `B_Q R`;
     /// J comes from the same half-transformed B.
     ///
     /// # Errors
