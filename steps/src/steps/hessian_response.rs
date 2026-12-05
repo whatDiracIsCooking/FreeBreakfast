@@ -93,8 +93,9 @@ use crate::write::write_json;
 /// `df_rhf_response` over `cpp-final:src/response/cphf`, batched.
 ///
 /// **A batch of atoms at a time.** The batch axis is atoms, `s` of them,
-/// `3 s` coordinates: the widest whose derivative J/K run and whose pass of
-/// `3 s` response densities at one aux row the ERI buffer `[eri]
+/// `3 s` coordinates: the widest whose derivative J/K run, and with
+/// `[hessian] mo_store_product` off or the whole stacks kept its pass of
+/// `3 s` response densities at one aux row, the ERI buffer `[eri]
 /// mem_per_gpu` gives holds, which the `eri` step makes the manager for. The run is four phases, every one on gpu0's stream:
 ///
 /// 1. **The MO stacks S_po and F_po**, inside the one
@@ -364,10 +365,22 @@ fn frozen(shared: &Shared) -> usize {
 /// the last batch's CPHF.
 const DIPOLE: usize = 3;
 
+/// Whether a batch of the run makes fitted J/K passes over its response
+/// densities: `[hessian] mo_store_product` off, whose G(D_S^x) and CPHF
+/// products are such passes, or the whole stacks kept
+/// ([`keeps_stacks`]), whose G(D^x) is one. Otherwise both are the MO
+/// store's (`docs/hessian.md`, "The CPHF's product from the MO store"),
+/// the derivative J/K run is the batch's one call over the fitted tensor,
+/// and nothing of the batch is sized for a pass's `n_ao²` J and K.
+fn fitted_passes(config: &Config) -> bool {
+    !mo_store::product(config) || keeps_stacks(config)
+}
+
 /// The `(device, pinned)` bytes of a `hessian_response` batch of `s`
 /// atoms at aux batches of one row, what the `eri` step hands
-/// [`EriManager::new`] as its `least`: the larger, each, of the batch's
-/// derivative J/K run ([`EriManager::jk_derivative_least`]) and its pass
+/// [`EriManager::new`] as its `least`: the batch's derivative J/K run
+/// ([`EriManager::jk_derivative_least`]), and, where the batch makes
+/// fitted passes ([`fitted_passes`]), the larger, each, of it and its pass
 /// of `3 s` response densities and the dipole's three
 /// ([`EriManager::jk_least`], each a left factor of `n_occ` columns with
 /// its own sum). So the buffer's staging is
@@ -381,17 +394,21 @@ pub(crate) fn batch_least(shared: &Shared, aux: &fb_basis::BasisSet, s: usize) -
     let dims = &shared.dims;
     let ring = shared.config.eri.as_ref().map_or(2, |eri| eri.ring);
     let run = EriManager::jk_derivative_least(&dims.eri, aux, dims.n_beta, s);
+    if !fitted_passes(&shared.config) {
+        return run;
+    }
     let pass = EriManager::jk_least(&dims.eri, (Some(dims.n_beta), 1), (3 * s + DIPOLE, ring));
     (run.0.max(pass.0), run.1.max(pass.1))
 }
 
 /// The atoms a batch of `hessian_response` takes: the most, `s`, whose
-/// [`batch_least`], its derivative J/K run and its pass of `3 s + 3`
-/// response densities at one aux row, is within the Hessian's limit
-/// ([`eri_limit`]: the key, or unset at least a batch of one atom), device
-/// and pinned, and whose pass the ERI buffer holds when the manager is
-/// made with it as its `least` ([`EriManager::jk_densities`]), every
-/// extent of the batch a 32-bit index; 0 when no batch of one atom fits,
+/// [`batch_least`], its derivative J/K run and, making fitted passes
+/// ([`fitted_passes`]), its pass of `3 s + 3` response densities at one
+/// aux row, is within the Hessian's limit ([`eri_limit`]: the key, or
+/// unset at least a batch of one atom), device and pinned, and whose pass,
+/// if it makes one, the ERI buffer holds when the manager is made with it
+/// as its `least` ([`EriManager::jk_densities`]), every extent of the
+/// batch a 32-bit index; 0 when no batch of one atom fits,
 /// which the step refuses. The `eri` step makes the manager at this
 /// batch's least, so the two agree. The widest is the fastest: a response
 /// pass costs by its densities, not by itself, and the derivative J/K
@@ -407,6 +424,7 @@ pub(crate) fn atom_batch(shared: &Shared, n_gpus: usize) -> usize {
     let (n, o) = (dims.n_ao, dims.n_beta);
     let (v, coordinates) = (n.saturating_sub(o), 3 * dims.n_atom);
     let limit = eri_limit(shared);
+    let fitted = fitted_passes(&shared.config);
     let fits_i32 = |e: Option<usize>| e.is_some_and(|e| i32::try_from(e).is_ok());
     (1..=dims.n_atom)
         .filter(|&s| {
@@ -417,14 +435,15 @@ pub(crate) fn atom_batch(shared: &Shared, n_gpus: usize) -> usize {
                 && fits_i32((w + DIPOLE).checked_mul(n * o.max(v)))
                 && least.0 as u64 <= limit
                 && least.1 as u64 <= limit
-                && EriManager::jk_densities(
-                    &dims.eri,
-                    (Some(o), 1),
-                    (densities(dims), eri.ring),
-                    eri.mem_per_gpu,
-                    least,
-                    n_gpus,
-                ) >= w + DIPOLE
+                && (!fitted
+                    || EriManager::jk_densities(
+                        &dims.eri,
+                        (Some(o), 1),
+                        (densities(dims), eri.ring),
+                        eri.mem_per_gpu,
+                        least,
+                        n_gpus,
+                    ) >= w + DIPOLE)
         })
         .max()
         .unwrap_or(0)
@@ -471,8 +490,9 @@ struct Tenants {
     stage: [Span<f64>; 3],
     stage_mo: Span<f64>,
     /// The CPHF's system: its product's left factors, half-transformed
-    /// block and a pass's sums, `n_ao²` each, one per density, which the
-    /// other phases borrow; its diagonal; and the solver's vectors: for
+    /// block and a pass's sums, `n_ao²` each, one per density where the
+    /// batch makes fitted passes ([`fitted_passes`]) and else one, which
+    /// the other phases borrow; its diagonal; and the solver's vectors: for
     /// `w + 3` columns.
     cphf: Cphf,
 }
@@ -509,7 +529,11 @@ impl Tenants {
         let h_products = pinned.span(x * x);
         let stage = std::array::from_fn(|_| pinned.span(w * n2));
         let stage_mo = pinned.span((n * o * w).max(v * o * k));
-        let cphf = Cphf::new(&mut device, &mut pinned, (n, o), k);
+        let cphf = if fitted_passes(&shared.config) {
+            Cphf::new(&mut device, &mut pinned, (n, o), k)
+        } else {
+            Cphf::for_store(&mut device, &mut pinned, (n, o), k)
+        };
         Tenants {
             device,
             pinned,
@@ -796,8 +820,9 @@ impl Step<MainBus> for HessianResponseStep {
                 side.record_join()?;
                 side.join_into(gpu.stream())?;
                 // F^(x) = h^x + J^(x) − ½ K^(x), a coordinate at a time
-                // through a sum's space.
-                for (c, tmp) in cphf.sums.iter_mut().enumerate().take(len) {
+                // through the first sum's space.
+                let tmp = &mut cphf.sums[0];
+                for c in 0..len {
                     let at = c * n2;
                     gpu.geam(
                         OP_N,
@@ -810,7 +835,7 @@ impl Step<MainBus> for HessianResponseStep {
                         1.0,
                         &part(&j_x, at, n2),
                         ni,
-                        tmp,
+                        &mut *tmp,
                         ni,
                     )?;
                     gpu.geam(
@@ -978,8 +1003,7 @@ impl Step<MainBus> for HessianResponseStep {
         // The CPHF's products and G(D_S^x) from the MO store, with
         // `[hessian] mo_store_product`.
         let mo = view.read(MoStoreStep);
-        let mo_blocks = (mo_store::product(&shared.config) && !mo.vo().is_empty())
-            .then(|| (mo.oo(), mo.vo(), mo.vv()));
+        let mo_blocks = mo_store::product(&shared.config).then(|| (mo.oo(), mo.vo(), mo.vv()));
         let product = match (store, mo_blocks) {
             (Some(store), _) => Product::Triangle(store),
             (None, Some(blocks)) => Product::MoStore(blocks),
@@ -1830,6 +1854,52 @@ mod tests {
         );
         let other = unstable_reference(Error::max_iterations_exceeded("hessian_response: 3"));
         assert_eq!(other.message, "hessian_response: 3");
+    }
+
+    /// A batch's least in cc-pVDZ / cc-pVDZ-JKFIT, water at one atom and
+    /// at every atom: with the products from the MO store, the default,
+    /// its derivative J/K run alone; with `[hessian] mo_store_product =
+    /// false`, and with the whole stacks kept beside `[mp2]`, the larger,
+    /// device and pinned each, of the run and its pass of `3 s + 3`
+    /// response densities at one aux row (`docs/hessian.md`, "What it
+    /// holds"). Here the run is the larger of the two, so the three agree.
+    #[test]
+    fn a_batch_s_least_holds_a_pass_only_where_the_batch_makes_one() {
+        use crate::bus::Mp2Table;
+        use fb_core_gpu::budget::Backing;
+        use fb_core_gpu::flow::Bus;
+
+        let least = |hessian: &str, mp2: bool, s: usize| {
+            let text = format!(
+                "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
+                 name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n{hessian}"
+            );
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
+            let mut config = Config::parse(&text, &dir).unwrap();
+            config.output = None;
+            if mp2 {
+                config.mp2 = Some(Mp2Table::default());
+            }
+            let bus = MainBus::setup(config, Backing::Dry).unwrap();
+            let shared = bus.shared();
+            let (dims, aux) = (&shared.dims, shared.aux.as_ref().unwrap());
+            let run = EriManager::jk_derivative_least(&dims.eri, aux, dims.n_beta, s);
+            let pass = EriManager::jk_least(&dims.eri, (Some(dims.n_beta), 1), (3 * s + DIPOLE, 2));
+            (batch_least(shared, aux, s), run, pass)
+        };
+        for s in [1, 3] {
+            let (store, run, pass) = least("", false, s);
+            println!("water, {s} atom(s): the run {run:?}, the pass {pass:?}");
+            assert_eq!(store, run, "at {s} atoms");
+            let fitted = (run.0.max(pass.0), run.1.max(pass.1));
+            let off = "[hessian]\nmo_store_product = false\n";
+            assert_eq!(least(off, false, s).0, fitted, "the key off, at {s} atoms");
+            assert_eq!(
+                least("", true, s).0,
+                fitted,
+                "the stacks kept, at {s} atoms"
+            );
+        }
     }
 
     /// The batches cover every atom once, in order, the last shorter.

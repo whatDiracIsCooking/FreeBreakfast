@@ -297,7 +297,7 @@ The batch axis of everything new is **atoms**: a batch of s atoms is
 | With `[mp2]` beside `[hessian]`, the DF-MP2 Hessian's chain: S^x, F^(x) and G(D^x) whole, `Cᵀ X C`, and U's frozen-active block | `3 × n_mo² 3 n_atom`, `n_frozen n_act 3 n_atom` | Host heap, whole, `HessianResponseOutput::stacks` and `frozen_active`; a batch carried in the AO stacks' space, no device or pinned byte added; none charged without `[mp2]` |
 | B and U | `2 × n_vir n_occ 3 n_atom` | Host heap, whole; U an `Output` |
 | The solver's vectors for a batch | `4 × n_vir n_occ 3 s` | Device scratch on gpu0 |
-| A response pass's left factors and sums, `k = 3 s` | `k (n_ao n_occ + n_ao²)` | Device scratch on gpu0; the ERI buffer holds the pass's aux batch beside them |
+| A response pass's left factors and sums, `k = 3 s + 3` | `k (n_ao n_occ + n_ao²)`; one sum, not k, with the products from the MO store and no whole stacks | Device scratch on gpu0; the ERI buffer holds the pass's aux batch beside them |
 
 The stacks over every coordinate are O(N³) with a small constant: at 500
 AOs, 60 occupied orbitals and 30 atoms one MO stack is 22 MB, at gly20
@@ -318,7 +318,9 @@ such a plan's load of it is refused.
 
 The widths come from `[eri] mem_per_gpu`, as the gradient pass's do, and
 no new limit is added: the atom batch is the widest whose derivative J/K
-run and pass of its `3 s` response densities at one aux row fit the ERI
+run, and where the batch makes fitted passes (`[hessian]
+mo_store_product` off, or the whole stacks kept) its pass of `3 s`
+response densities at one aux row, fit the ERI
 buffer, which is the fastest ("The atom batch's width"), the cross terms' batch the widest run of occupied columns that
 fits, and a response pass's aux width is the widest beside its
 densities. The `eri` step makes the manager at the larger of that batch
@@ -501,7 +503,8 @@ G_pi = 2 Σ_Q (pi|Q) Σ_kl (kl|Q) T_kl − Σ_Q [(pk|Q) T (li|Q)]_pi
 - **What the plan charges.** The key plans the MO store's build in
   `mo_store`, one more packed B on the host heap, and no new device byte:
   the products' tenants are the ERI buffer's, and `hessian_response`'s
-  scratch is as it was.
+  scratch is one `n_ao²` sum where the fitted pass keeps one a density
+  ("The atom batch's width").
 - **A default never refuses: admission falls back once, for this key
   only.** Absent, where the store is wanted by the key's default alone
   and the budget refuses the plan over the host cap (`Allocation`, the
@@ -1579,6 +1582,23 @@ widest's one, so holding every batch's G to take the passes together
 would save under 1 s, and is not done. Fewer launches still would need
 a launch over more aux functions than the largest atom's block holds,
 or more than one thread a heavy cell (#2705).
+
+With the products from the MO store ("The CPHF's product from the MO
+store") a batch makes no fitted pass, so since #2718 its least is its
+derivative J/K run alone and the CPHF keeps one `n_ao²` sum, which phase
+1 borrows to form F^(x), in place of one a density. The batch did not
+widen: the run's `2 × 3 s n_ao²` J^(x) and K^(x) and one aux atom's X
+are the larger of the two at every width (water's run 2.88 MB of device
+bytes at one atom, its pass 0.06 MB), so gly10's batch is 37, 58 and 73
+atoms at 7, 8 and 12 GiB, and 1 with the key unset, as before. What it
+frees is the sums: gly5 in cc-pVDZ / cc-pVDZ-JKFIT at the defaults, one
+batch of all 38 atoms, `k = 117`, `hessian_response`'s device scratch
+is 703.84 MiB against 830.97 MiB at #2483, the 116 sums' 127.1 MiB.
+On the RTX 3080, the CUDA release binary, under the card lock, one run
+on 2026-12-05: the response phase 196.2 s in 16 sweeps against #2483's
+193.3 s in 16, the derivative J/K 13.8 s against 13.4 s, the Hessian
+within 2.5e-12 of max |H| of #2483's run. The time is the products', so
+it does not move.
 
 #### The constants phase
 
