@@ -160,8 +160,9 @@ J comes from γ_Q = 2 tr(Lᵀ X_Q) and K from Y_Q X_Qᵀ and its transpose, at t
 - **No centre is inferred from the others in the second derivative.**
   `ssd2eri3` computes all 45 second derivatives of a cell over its three
   centres, so its sum over atoms is a check; taking the 21 over two
-  centres and the third centre's blocks by sums is neither built nor
-  measured.
+  centres and the third centre's blocks by sums is not built: it would
+  save at most 1.4 % of `df_hessian` on gly5 on the RTX 3080, and about
+  nothing on gfx1200 (#2312, #2700; "What a run measured").
 - **The uncontracted first derivative infers the aux centre.**
   `ssxeri3` writes `X = (∇_k m n|P) = −d(mn|P)/dA_k`, A the centre of m,
   libcint's `int3c2e_ip1`: a cell writes its `(m, n)` slot by m's rule
@@ -1923,10 +1924,10 @@ in a second run of the same binary and config, whose `df_hessian` took
 cross terms' gemms are about 98,000 small strided-batched products
 (cutlass `d884gemm_64x32` 13.0 s, `_32x32` 2.9 s), the trsm's own gemms 6.15 s.
 
-- **`ssd2eri3` over two centres**: the kernel is 23.8 % of the step, at
-  most half of that saved. #2312 bounded the derived form at about zero
-  on gfx1200, where the kernel was within the step's noise; on the 3080
-  it is a quarter of the step, so #2312's method is owed there (#2700).
+- **`ssd2eri3` over two centres**: not built; the bound is below. The
+  kernel is a quarter of the step. #2312 bounded the derived form at
+  about zero on gfx1200, where the kernel's time was within the step's
+  noise, so its method was repeated on the 3080 (#2700).
 - **The cross terms' occupied pairs in localized orbitals**: the work by
   pair, `Y and Z`, `M^x`, `trsm` and `Gram`, is 22.74 s, 47.6 % of the
   step, and a dropped pair cuts each in proportion; gly5's heavy-atom
@@ -1939,6 +1940,34 @@ cross terms' gemms are about 98,000 small strided-batched products
   which reads every cell of X. Its cost is the walks themselves, X once a
   walk, 1.67 s a walk; fewer walks need a wider buffer, about 136 MB a
   column (#2187).
+
+**`ssd2eri3` over two centres, bounded** (#2700). This is #2312's
+method on the RTX 3080: gly5 as above, at 03ad896c, with the CUDA
+release binary under the card lock and `nsys -t cuda`. There is one run
+per row on 2026-12-05. Each variant changes the emitted `.cu` of the 24
+classes gly5 launches (`la ≤ lb ≤ 2`, `lP ≤ 3`), and none of these
+variants is committed. **B by sums** is the derived form as the
+compiler sees it: just before the stores, B's 24 distinct values are set from the
+A, AC and CC blocks by the translational rule
+(`H_AB = −H_AA − H_AC`, `H_BC = −H_AC − H_CC`, `H_BB = −H_ABᵀ − H_BC`).
+This leaves every B accumulation dead, and every store is kept. Its
+Hessian matches the shipped one to 1.9e-12. **B stores dropped**
+deletes the 45 B-block `atomicAdd`s. Its output is wrong, and it is the
+upper bound on any derived form.
+
+| Variant | `ssd2eri3` (nsys) | `explicit pass` | `df_hessian` |
+|---|---|---|---|
+| As emitted | 11.83 s | 12.05 s | 41.07 s |
+| B by sums | 11.41 s | 11.61 s | 39.87 s |
+| B stores dropped | 11.27 s | 11.47 s | 39.70 s |
+
+The bound is 0.56 s, 4.8 % of the kernel and 1.4 % of the step. The
+derived form gives 0.43 s, 1.0 % of the step, a nearly uniform 3 to 4 %
+in each class ((0,1,2) 1.24 to 1.19 s, (1,1,2) 1.23 to 1.18 s). The
+step's own difference, 1.2 s, is mostly noise in the cross terms. Most
+of a cell's FP64 work is shared by all six blocks: the Hermite tower, U
+and the Γ weights. The B tables and their contractions are a small part
+of it, so the derived form is not built.
 
 `Y and Z` was the largest row, and nearly all of it the swapped half,
 formed for every orbital atom (#2702). The same binary with the
