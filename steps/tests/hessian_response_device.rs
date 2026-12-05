@@ -31,6 +31,12 @@
 //!   the two products are the same M and G to the rounding, which moves
 //!   only the solver's path, and it stops within the tolerance, so the two
 //!   differ by the tolerance through B, as forced batches do.
+//! - **fp32 early sweeps**, `[eri] fp32_copy` on the fitted passes, on
+//!   the skew water: U and H_resp keep the PySCF bars above, and each true
+//!   residual is within ten times the tolerance, the Brillouin bar below.
+//!   The fp32 products' error enters only the recurrence's residual,
+//!   which the solve's restart from U discards, so the solve stops on an
+//!   fp64 recurrence and its true residuals are fp64 products'.
 //! - **One atom a batch, three densities a pass**, `[eri] mem_per_gpu` at
 //!   the least that holds a derivative J/K run of one atom, against the
 //!   plain run within 1e-10 of max |H|: the batches change only the
@@ -193,6 +199,19 @@ fn executed(run: &str, edit: impl FnOnce(&mut Config)) -> Plan<MainBus> {
 fn check(name: &str) -> Found {
     let case = case(name);
     let found = response(&case, None, true);
+    against_pyscf(name, &case, &found);
+    let n_atom = case["atoms"].as_array().unwrap().len();
+    assert_eq!(
+        found.atoms, n_atom,
+        "{name}: one batch at the default limit"
+    );
+    assert_eq!(found.passes, 0, "{name}: the products are the MO store's");
+    found
+}
+
+/// `found`'s U and H_resp against `case`'s, PySCF's, and H_resp's
+/// symmetry.
+fn against_pyscf(name: &str, case: &Value, found: &Found) {
     let (n, o) = (
         case["nao"].as_u64().unwrap() as usize,
         case["nocc"].as_u64().unwrap() as usize,
@@ -201,14 +220,14 @@ fn check(name: &str) -> Found {
     let n_atom = case["atoms"].as_array().unwrap().len();
     let x = 3 * n_atom;
     // Each orbital's sign, against the reference's.
-    let c_ref = array(&case, "c");
+    let c_ref = array(case, "c");
     let sign: Vec<f64> = (0..n)
         .map(|p| {
             let dot: f64 = (0..n).map(|m| found.c[m + n * p] * c_ref[m + n * p]).sum();
             dot.signum()
         })
         .collect();
-    let u_ref = array(&case, "u");
+    let u_ref = array(case, "u");
     let mut u_err = 0.0_f64;
     for col in 0..x {
         for i in 0..o {
@@ -219,7 +238,7 @@ fn check(name: &str) -> Found {
             }
         }
     }
-    let h_ref = array(&case, "response");
+    let h_ref = array(case, "response");
     let h_err = common::max_abs_difference(&found.h, &h_ref);
     let largest = found.h.iter().fold(0.0_f64, |m, h| m.max(h.abs()));
     let asymmetry = (0..x)
@@ -237,12 +256,6 @@ fn check(name: &str) -> Found {
         asymmetry <= SYMMETRY_BAR * largest,
         "{name}: asymmetry {asymmetry:e}"
     );
-    assert_eq!(
-        found.atoms, n_atom,
-        "{name}: one batch at the default limit"
-    );
-    assert_eq!(found.passes, 0, "{name}: the products are the MO store's");
-    found
 }
 
 /// The skew water: against PySCF, then one atom a batch, three densities a
@@ -444,4 +457,42 @@ fn waters_whole_stacks_keep_the_blocks_and_the_brillouin_condition() {
         "the frozen-active block off by {off:e}"
     );
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The skew water with `[eri] fp32_copy` on the fitted passes (`[hessian]
+/// mo_store_product = false`), at `common::TIGHT_CPHF`: the CPHF's early
+/// sweeps make fp32 J/K passes, then the solve restarts from U with one
+/// fp64 product and finishes in fp64 (`docs/hessian.md`, "The solver"),
+/// so U and H_resp keep PySCF's bars, [`U_BAR`] and [`H_BAR`], and each
+/// column's true residual, an fp64 product's, is within [`BRILLOUIN_BAR`],
+/// ten times the tolerance. The check of `docs/rules.md`'s row for the
+/// Hessian's fp32 sweeps.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_response_with_fp32_early_sweeps_matches_pyscf() {
+    let case = case("h2o");
+    let plan = executed("h2o_skew_ccpvdz", |config| {
+        config.eri.as_mut().unwrap().fp32_copy = true;
+        config.hessian.as_mut().unwrap().mo_store_product = Some(false);
+    });
+    let out = plan.output(HessianResponseStep);
+    let found = Found {
+        h: out.response().to_vec(),
+        u: out.u().to_vec(),
+        c: plan.output(ScfStep).c().to_vec(),
+        atoms: out.atoms(),
+        sweeps: out.sweeps(),
+        passes: out.passes(),
+    };
+    let largest = common::max_abs(out.residuals());
+    println!(
+        "h2o with fp32 early sweeps: {} sweeps, {} fp32, {} passes; largest true residual \
+         {largest:.1e}",
+        found.sweeps,
+        out.fp32_sweeps(),
+        found.passes
+    );
+    assert!(out.fp32_sweeps() >= 1, "the first sweeps are fp32");
+    assert!(largest <= BRILLOUIN_BAR, "a true residual of {largest:e}");
+    against_pyscf("h2o with fp32 early sweeps", &case, &found);
 }

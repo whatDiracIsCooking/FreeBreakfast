@@ -1241,7 +1241,9 @@ pub struct EriTable {
     /// and B's host copy is 1.5 times as large; `mem_per_gpu` and the
     /// device cap hold fewer rows. With it the SCF's first turns build J
     /// and K by the fp32 pass, until `[scf] fp32_until` or `[scf]
-    /// max_fp32_iterations`. In the conventional mode it is an fp32 copy
+    /// max_fp32_iterations`, and the early sweeps of the DF-MP2 Z-vector
+    /// and of the DF-RHF Hessian's CPHF on its fitted passes, which finish
+    /// in fp64 from a restart. In the conventional mode it is an fp32 copy
     /// of each slab, `G` and, with an open shell, `X`, kept the same way:
     /// each streamed row cast as it lands, each resident one on the GPU.
     /// Default false: no copy, the plan as without the key, and an fp64
