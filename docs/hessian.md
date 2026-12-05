@@ -1952,9 +1952,8 @@ does not run on the 3080 ("Open").
     "One response pass by stage" measured 24.6 times cheaper a fitted
     pass here.
   - **`df_hessian`**, 47 s at gly5, half the run with the explicit key,
-    and 866 s at gly10: `ssd2eri3` on the 3080 (#2700), the cross terms'
-    occupied pairs in localized orbitals (#2701) and the swapped half
-    formed once (#2702).
+    and 866 s at gly10: `ssd2eri3` on the 3080 (#2700) and the cross terms'
+    occupied pairs in localized orbitals (#2701).
   - **The derivative J/K's launches** at one atom a batch, 257 s at
     gly10 (#2705).
 - **The derivative J/K's walk on every GPU** (#2184). Its sums over B's
