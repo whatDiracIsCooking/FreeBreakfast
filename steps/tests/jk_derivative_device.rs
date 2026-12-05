@@ -38,8 +38,23 @@
 //!   the one GPU's sums cut in two and added on the host, `√N ε` of the
 //!   largest element apart; the rest of the call is gpu0's, the same.
 //!
-//! A lease's records are carved once a run, so each plan's probe makes one
-//! manager's call: the wide run, the narrow one, or the gradient pass.
+//! - **Two factors.** At the SCF's density given as two factors, `L = R =
+//!   C` (`D = 2 L Rᵀ`), against the one factor `(C, None)` within 1e-10 of
+//!   the largest element: the same sums but for R's pairs fitted beside
+//!   L's, the metric term's left side L's. At a seeded symmetric P over
+//!   every orbital on the skew water (`L = C`, `R = ½ C P`), J^(x) − ½
+//!   K^(x) against the dense fitted derivative over PySCF's integrals
+//!   (`data/jk_derivative_reference.py`, `factors`) within
+//!   `n_aux n_ao ε κ(L)` of its largest element, κ(L) the metric's
+//!   Cholesky factor's condition number: the fit's solves carry ε through
+//!   κ(L) along sums of `n_aux n_ao` terms. A call a batch of one atom,
+//!   each with the step's one `ResidentScratch`, against the call of every
+//!   atom within 1e-11 of the largest element, the run's bar; and two
+//!   logical GPUs against one within 1e-10, streamed and at the narrowest.
+//!
+//! The gradient pass's records are carved once a plan, so each plan's
+//! probe makes one kind of manager's call: the derivative J/K, a call or a
+//! call a batch of atoms, or the gradient pass.
 
 #![allow(
     clippy::disallowed_macros,
@@ -63,7 +78,7 @@ use fb_core_gpu::device::{part, part_mut, wwr_blas_operation};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{Density, EriDims, EriManager, GradientInto, JkSum};
+use fb_integrals::df_eri::{Density, EriDims, EriManager, GradientInto, JkSum, ResidentScratch};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 
@@ -86,6 +101,22 @@ struct Case {
     c: Vec<f64>,
     jx: Vec<f64>,
     kx: Vec<f64>,
+    /// The water's general density, as two factors.
+    factors: Option<Factors>,
+}
+
+/// A general symmetric density `D = 2 L Rᵀ` and its J^(x) and K^(x), in
+/// the tree's normalization.
+struct Factors {
+    k: usize,
+    l: Vec<f64>,
+    r: Vec<f64>,
+    jx: Vec<f64>,
+    kx: Vec<f64>,
+    /// The condition number of the metric's Cholesky factor, and the aux
+    /// functions.
+    kappa_l: f64,
+    n_aux: usize,
 }
 
 fn data() -> PathBuf {
@@ -125,17 +156,27 @@ fn case(name: &str) -> Case {
             }
         })
         .collect();
-    let read = |key: &str| {
+    let read = |c: &serde_json::Value, key: &str| {
         fb_io::npy::read_npy(&data().join(c[key].as_str().expect("a file")))
             .expect("the array")
             .data
     };
+    let factors = c.get("factors").map(|f| Factors {
+        k: f["k"].as_u64().expect("k") as usize,
+        l: read(f, "l"),
+        r: read(f, "r"),
+        jx: read(f, "jx"),
+        kx: read(f, "kx"),
+        kappa_l: f["kappa_l"].as_f64().expect("kappa_l"),
+        n_aux: c["naux"].as_u64().expect("naux") as usize,
+    });
     Case {
         molecule: Molecule::new(atoms, 0, 1),
         n_occ: c["nocc"].as_u64().expect("nocc") as usize,
-        c: read("c"),
-        jx: read("jx"),
-        kx: read("kx"),
+        c: read(c, "c"),
+        jx: read(c, "jx"),
+        kx: read(c, "kx"),
+        factors,
     }
 }
 
@@ -146,8 +187,11 @@ struct Shared {
     dims: EriDims,
     /// The metric (P|Q), square, column-major.
     metric: Vec<f64>,
+    /// The factors' columns k, L (C, the occupied orbitals, for the
+    /// gradient pass) and R, `None` for `R = L`.
     n_occ: usize,
     c: Vec<f64>,
+    r: Option<Vec<f64>>,
     job: Job,
     /// `[eri] mem_per_gpu`, unset the default, and the atoms of the run
     /// the manager is made with room for (`jk_derivative_least`).
@@ -161,6 +205,8 @@ struct Shared {
 enum Job {
     /// The derivative J/K, at most this many atoms a run.
     Derivative(usize),
+    /// The derivative J/K a call an atom, every call with one scratch.
+    Batches,
     /// A J/K pass, which fills the resident rows, then the derivative J/K
     /// over them, at most this many atoms a run.
     Resident(usize),
@@ -224,7 +270,7 @@ impl Step<Run> for EriS {
         let q = s.dims.n_aux;
         // Room for a run of every atom, so the wide plan is one run, or of
         // as many as the plan asks.
-        let least = EriManager::jk_derivative_least(&s.dims, &s.aux, s.n_occ, s.least_atoms);
+        let least = EriManager::jk_derivative_least(&s.dims, &s.aux, cols(s), s.least_atoms);
         let manager = EriManager::new(
             &s.dims,
             1,
@@ -269,9 +315,15 @@ impl Step<Run> for EriS {
     }
 }
 
+/// The factors' columns in all: k, or 2 k with R.
+fn cols(s: &Shared) -> usize {
+    s.n_occ * if s.r.is_some() { 2 } else { 1 }
+}
+
 /// The probe's buffers and what it leaves on the host.
 struct ProbeOutput {
     c: DeviceBuf<f64>,
+    r: DeviceBuf<f64>,
     d: DeviceBuf<f64>,
     m1: DeviceBuf<f64>,
     h_c: Option<PinnedBuf<f64>>,
@@ -316,12 +368,13 @@ impl Step<Run> for Probe {
         budget.scratch(0, Kind::Pinned, pinned);
         lock_eri_and_every_gpu(budget);
         assert!(
-            EriManager::jk_derivative_fits(&s.dims, &s.aux, None, o, budget.gpus()),
+            EriManager::jk_derivative_fits(&s.dims, &s.aux, None, cols(s), budget.gpus()),
             "the plan holds a run of one atom"
         );
         let stack = 3 * n_atom * n * n;
         Ok(ProbeOutput {
             c: budget.device(0, n * o),
+            r: budget.device(0, n * o),
             d: budget.device(0, n * n),
             m1: budget.device(0, 3 * q * q),
             h_c: Some(budget.pinned(0, n * o)),
@@ -353,7 +406,12 @@ impl Step<Run> for Probe {
         let mut h_m1 = out.h_m1.take().expect("M¹'s staging is home");
         metric_derivative_into(&s.aux, &mut h_m1);
         let gpu = held.gpu(0);
-        out.h_c = Some(gpu.stream().upload(&mut out.c, h_c)?.sync()?);
+        let mut h_c = gpu.stream().upload(&mut out.c, h_c)?.sync()?;
+        if let Some(r) = &s.r {
+            h_c.copy_from_slice(r);
+            h_c = gpu.stream().upload(&mut out.r, h_c)?.sync()?;
+        }
+        out.h_c = Some(h_c);
         out.h_m1 = Some(gpu.stream().upload(&mut out.m1, h_m1)?.sync()?);
         let (op_n, op_t) = (
             wwr_blas_operation::WWR_BLAS_OP_N,
@@ -364,8 +422,10 @@ impl Step<Run> for Probe {
             op_n, op_t, ni, ni, o as i32, 2.0, &out.c, ni, &out.c, ni, 0.0, &mut out.d, ni,
         )?;
         let eri = view.read(EriS);
-        let most = match s.job {
-            Job::Derivative(most) => most,
+        let n_atom = s.basis.natoms() as usize;
+        let (most, calls): (usize, Vec<Range<usize>>) = match s.job {
+            Job::Derivative(most) => (most, std::iter::once(0..n_atom).collect()),
+            Job::Batches => (1, (0..n_atom).map(|a| a..a + 1).collect()),
             Job::Resident(most) => {
                 eri.manager.build_jk(
                     &s.dims,
@@ -379,7 +439,7 @@ impl Step<Run> for Probe {
                     }],
                 )?;
                 out.given_back = eri.manager.b().is_none();
-                most
+                (most, std::iter::once(0..n_atom).collect())
             }
             Job::Gradient => {
                 return eri.manager.gradient(
@@ -399,27 +459,33 @@ impl Step<Run> for Probe {
             }
         };
         let (jx, kx, h_stack, runs) = (&mut out.jx, &mut out.kx, &mut out.h_stack, &mut out.runs);
-        eri.manager.jk_derivative(
-            &s.dims,
-            (&s.basis, &s.aux),
-            held,
-            scratch,
-            (part(&out.c, 0, n * o), o),
-            part(&out.m1, 0, 3 * s.dims.n_aux * s.dims.n_aux),
-            most,
-            |gpu, atoms, j, k| {
-                runs.push(atoms.clone());
-                let at = 3 * atoms.start * n2;
-                for (from, into) in [(j, &mut *jx), (k, &mut *kx)] {
-                    let h = h_stack.take().expect("the stacks' staging is home");
-                    let h = gpu.stream().download(h, &from)?.sync()?;
-                    let len = 3 * atoms.len() * n2;
-                    into[at..at + len].copy_from_slice(&h[..len]);
-                    *h_stack = Some(h);
-                }
-                Ok(())
-            },
-        )
+        let r = s.r.as_ref().map(|_| part(&out.r, 0, n * o));
+        let mut records = ResidentScratch::new(scratch, (0, 0));
+        for atoms in calls {
+            eri.manager.jk_derivative(
+                &s.dims,
+                (&s.basis, &s.aux),
+                held,
+                &mut records,
+                atoms,
+                (part(&out.c, 0, n * o), r, o),
+                part(&out.m1, 0, 3 * s.dims.n_aux * s.dims.n_aux),
+                most,
+                |gpu, atoms, j, k| {
+                    runs.push(atoms.clone());
+                    let at = 3 * atoms.start * n2;
+                    for (from, into) in [(j, &mut *jx), (k, &mut *kx)] {
+                        let h = h_stack.take().expect("the stacks' staging is home");
+                        let h = gpu.stream().download(h, &from)?.sync()?;
+                        let len = 3 * atoms.len() * n2;
+                        into[at..at + len].copy_from_slice(&h[..len]);
+                        *h_stack = Some(h);
+                    }
+                    Ok(())
+                },
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -433,18 +499,31 @@ struct Found {
     gradient: Vec<f64>,
 }
 
-/// The plan of `job` on GPU 0 at `case`, the manager with room for a run
-/// of every atom.
+/// The plan of `job` on GPU 0 at `case`'s occupied orbitals, the manager
+/// with room for a run of every atom.
 fn run(case: &Case, job: Job) -> Found {
     let n_atom = case.molecule.atoms().len();
-    run_on(&[0], case, job, (None, n_atom))
+    run_on(&[0], case, Given::Occupied, job, (None, n_atom))
 }
 
-/// The plan of `job` on a GPU on each device of `devices` at `case`, at
-/// `[eri] mem_per_gpu` with room for a run of `least_atoms` atoms.
+/// The density a plan's derivative J/K is given.
+#[derive(Clone, Copy)]
+enum Given {
+    /// The occupied orbitals C as one factor, `(C, None)`.
+    Occupied,
+    /// C as both factors, `(C, Some(C))`.
+    OccupiedTwice,
+    /// The case's general density's two factors.
+    Factors,
+}
+
+/// The plan of `job` on a GPU on each device of `devices` at `case`'s
+/// density `given`, at `[eri] mem_per_gpu` with room for a run of
+/// `least_atoms` atoms.
 fn run_on(
     devices: &[i32],
     case: &Case,
+    given: Given,
     job: Job,
     (mem_per_gpu, least_atoms): (Option<u64>, usize),
 ) -> Found {
@@ -469,6 +548,14 @@ fn run_on(
             metric[r + q * p] = v;
         }
     }
+    let (n_occ, c, r) = match given {
+        Given::Occupied => (case.n_occ, case.c.clone(), None),
+        Given::OccupiedTwice => (case.n_occ, case.c.clone(), Some(case.c.clone())),
+        Given::Factors => {
+            let f = case.factors.as_ref().expect("the case's factors");
+            (f.k, f.l.clone(), Some(f.r.clone()))
+        }
+    };
     let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
         ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
@@ -478,8 +565,9 @@ fn run_on(
             aux: aux.clone(),
             dims,
             metric,
-            n_occ: case.n_occ,
-            c: case.c.clone(),
+            n_occ,
+            c,
+            r,
             job,
             mem_per_gpu,
             least_atoms,
@@ -588,7 +676,8 @@ fn derivative_jk_matches_pyscf_the_gradient_and_itself_on_a_skew_formaldehyde() 
 
 /// The derivative J/K on a GPU on each of `devices` against the same plan
 /// on one GPU, on the skew water, within 1e-10 of each stack's largest
-/// element: streamed, every row resident, and at the narrowest.
+/// element: streamed, every row resident, and at the narrowest; and at the
+/// general density's two factors, streamed and at the narrowest.
 fn across_gpus_against_one(devices: &[i32]) {
     let case = case("h2o");
     let n_atom = case.molecule.atoms().len();
@@ -607,13 +696,45 @@ fn across_gpus_against_one(devices: &[i32]) {
     let dims = EriDims::count(&basis, Some(&aux));
     let one_atom = EriManager::jk_derivative_least(&dims, &aux, case.n_occ, 1).0 as u64;
     let least = EriManager::least_mem_per_gpu(&dims, 1, 2).max(one_atom);
-    for (what, job, plan) in [
-        ("streamed", Job::Derivative(n_atom), (None, n_atom)),
-        ("every row resident", Job::Resident(n_atom), (None, n_atom)),
-        ("narrowest", Job::Derivative(n_atom), (Some(least), 1)),
+    // At the general density's two factors, the narrowest's least is 2 k
+    // columns'.
+    let k = case.factors.as_ref().expect("the water's factors").k;
+    let two_atom = EriManager::jk_derivative_least(&dims, &aux, 2 * k, 1).0 as u64;
+    let least_two = EriManager::least_mem_per_gpu(&dims, 1, 2).max(two_atom);
+    for (what, given, job, plan) in [
+        (
+            "streamed",
+            Given::Occupied,
+            Job::Derivative(n_atom),
+            (None, n_atom),
+        ),
+        (
+            "every row resident",
+            Given::Occupied,
+            Job::Resident(n_atom),
+            (None, n_atom),
+        ),
+        (
+            "narrowest",
+            Given::Occupied,
+            Job::Derivative(n_atom),
+            (Some(least), 1),
+        ),
+        (
+            "two factors, streamed",
+            Given::Factors,
+            Job::Derivative(n_atom),
+            (None, n_atom),
+        ),
+        (
+            "two factors, narrowest",
+            Given::Factors,
+            Job::Derivative(n_atom),
+            (Some(least_two), 1),
+        ),
     ] {
-        let one = run_on(&[0], &case, job, plan);
-        let many = run_on(devices, &case, job, plan);
+        let one = run_on(&[0], &case, given, job, plan);
+        let many = run_on(devices, &case, given, job, plan);
         assert_eq!(many.runs, one.runs, "{what}: the runs cut alike");
         if matches!(job, Job::Resident(_)) {
             assert!(many.given_back, "{what}: B's host copy is given back");
@@ -647,4 +768,69 @@ fn two_gpus_of_one_card_give_one_gpus_derivative_jk() {
 #[ignore = "tier 5: needs two GPUs"]
 fn tier5_two_devices_give_one_gpus_derivative_jk() {
     across_gpus_against_one(&[0, 1]);
+}
+
+/// The two-factor case's bar: the fit's solves carry ε through κ(L) along
+/// sums of `n_aux n_ao` terms, of the largest element.
+fn factors_bar(f: &Factors) -> f64 {
+    let n = (f.l.len() / f.k) as f64;
+    f.n_aux as f64 * n * f64::EPSILON * f.kappa_l
+}
+
+/// The derivative J/K at the SCF's density as two factors against one, at
+/// a general symmetric density's two factors against the dense reference,
+/// and a call a batch of atoms with one scratch against one call: the
+/// module's "Two factors".
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn derivative_jk_at_two_factors_matches_one_factor_the_reference_and_itself() {
+    let case = case("h2o");
+    let n_atom = case.molecule.atoms().len();
+    let all = |given| run_on(&[0], &case, given, Job::Derivative(n_atom), (None, n_atom));
+    let one = all(Given::Occupied);
+    let twice = all(Given::OccupiedTwice);
+    for (got, want, what) in [(&twice.jx, &one.jx, "J"), (&twice.kx, &one.kx, "K")] {
+        let (off, largest) = worst(got, want);
+        println!(
+            "{what}^(x) at (C, C) against (C, None): {off:.2e} of {largest:.3e}, {:.2e}",
+            off / largest
+        );
+        assert!(largest > 1e-1, "{what}^(x) is not empty");
+        assert!(
+            off <= GPUS_BAR * largest,
+            "{what}^(x): {off:e} of {largest:e}"
+        );
+    }
+
+    let f = case.factors.as_ref().expect("the water's factors");
+    let general = all(Given::Factors);
+    let fock =
+        |j: &[f64], k: &[f64]| -> Vec<f64> { j.iter().zip(k).map(|(j, k)| j - 0.5 * k).collect() };
+    let bar = factors_bar(f);
+    let (off, largest) = worst(&fock(&general.jx, &general.kx), &fock(&f.jx, &f.kx));
+    println!(
+        "J^(x) − ½ K^(x) at the general density against the reference: {off:.2e} of \
+         {largest:.3e}, {:.2e} (bar {bar:.2e})",
+        off / largest
+    );
+    assert!(largest > 1e-1, "J^(x) − ½ K^(x) is not empty");
+    assert!(off <= bar * largest, "{off:e} of {largest:e}");
+
+    let batches = run_on(&[0], &case, Given::Factors, Job::Batches, (None, n_atom));
+    let singles: Vec<_> = (0..n_atom).map(|a| a..a + 1).collect();
+    assert_eq!(batches.runs, singles, "a call an atom");
+    for (got, want, what) in [
+        (&batches.jx, &general.jx, "J"),
+        (&batches.kx, &general.kx, "K"),
+    ] {
+        let (off, largest) = worst(got, want);
+        println!(
+            "{what}^(x) a call an atom against one call: {:.2e}",
+            off / largest
+        );
+        assert!(
+            off <= RUN_BAR * largest,
+            "{what}^(x): {off:e} of {largest:e}"
+        );
+    }
 }

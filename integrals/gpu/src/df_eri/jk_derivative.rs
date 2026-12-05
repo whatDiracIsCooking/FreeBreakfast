@@ -1,5 +1,5 @@
 //! The derivative J/K across a run of atoms: [`EriManager::jk_derivative`],
-//! J^(x) and K^(x) at a fixed closed-shell density over the fit, and its
+//! J^(x) and K^(x) at a fixed density given as factors over the fit, and its
 //! plan's question, [`EriManager::jk_derivative_fits`]
 //! (`docs/hessian.md`, "The passes", item 3).
 
@@ -9,10 +9,10 @@ use std::sync::PoisonError;
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Status};
-use fb_core::{eq, le};
+use fb_core::{eq, le, lt};
 use fb_core_gpu::budget::{
-    DeviceBuf, DeviceScratch, DeviceTenant, Layout, Lease, LockId, ManagerId, PinnedBuf,
-    PinnedTenant, Span,
+    DeviceBuf, DeviceScratch, DeviceTenant, Layout, LockId, ManagerId, PinnedBuf, PinnedTenant,
+    Span,
 };
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, Part, part, part_mut,
@@ -24,10 +24,9 @@ use fb_integrals_sys::{
     packed_gather, three_center_derivative_class,
 };
 
-use super::builder::upload_aux;
 use super::fragments::broadcast;
-use super::gradient::{aux_funcs, launches};
-use super::layout::{Regions, scratch_layout, widest};
+use super::gradient::{Carved, GpuRecords, ResidentScratch, aux_funcs, launches, records};
+use super::layout::{Regions, scratch_layout_past, widest};
 use super::manager::GpuState;
 use super::pass::pair_columns;
 use super::split::Split;
@@ -45,17 +44,20 @@ const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 /// The ERI buffer and its staging during a derivative J/K, at aux batches
 /// of `rows` rows of B and runs of `atoms` atoms: the gather weights (the
 /// J/K pass's first region, written by the build), the gather tables, a
-/// batch's packed rows and squares, its half-transformed rows `Cᵀ B_Q`;
-/// D, d, the fitted half-transformed pairs c (`n_aux × n_ao n_occ`), the
+/// batch's packed rows and squares, its half-transformed rows `Rᵀ B_Q`
+/// (then `Lᵀ B_Q`); D, d, the fitted half-transformed pairs, `c` over R
+/// then, with two factors, over L (`n_aux × n_ao cols` in all), the
 /// run's `u^x − M^x d` (`n_aux × 3 s`); the run's four AO stacks (J's and
 /// K's halves, K, and `Σ_Q B_Q (L⁻¹ g)_Q`); one aux atom's X and its
 /// per-function transpose (then a run atom's rows of it), its rows of Z in
-/// two orders and the one over a run atom's rows of C, its packed rows of c
-/// and of `M¹ c` (then of a run atom's rows of X times C); and
-/// the cells of the largest launch; and on a GPU past gpu0 its copy of C.
-/// Pinned: the tables, the packed rows, a block's cells, and the host end
-/// of what crosses between the GPUs (`max(n_ao², n_aux, 3 s n_aux)`: D, C,
-/// G, and a GPU's partial sums a piece at a time).
+/// two orders and the one over a run atom's rows of L, its packed rows of c
+/// and of `M¹ c` (then of a run atom's rows of X times L); and
+/// the cells of the largest launch; and on a GPU past gpu0 its copy of the
+/// factors. Pinned: the tables, the packed rows, a block's cells, and the
+/// host end of what crosses between the GPUs (`max(n_ao², n_ao cols,
+/// n_aux, 3 s n_aux)`: D, a factor, G, and a GPU's partial sums a piece at
+/// a time). `cols` is the factors' columns in all, `k` or `2 k`, which
+/// sizes every region a factor's columns do.
 struct DerivativeLayout {
     r: Regions,
     p: Regions,
@@ -88,15 +90,15 @@ struct DerivativeLayout {
 }
 
 /// The layout at `rows` rows of B a batch and `atoms` atoms a run, with
-/// `n_occ` occupied orbitals, the largest aux atom `nb` functions, the
+/// factors of `cols` columns in all, the largest aux atom `nb` functions, the
 /// largest launch `cells` cells and a block's cells `h_cells` bytes.
 fn derivative_layout(
     d: &EriDims,
-    (rows, atoms, n_occ, nb): (usize, usize, usize, usize),
+    (rows, atoms, cols, nb): (usize, usize, usize, usize),
     (cells, h_cells): (usize, usize),
 ) -> DerivativeLayout {
     let (n, n2, n_col, q) = (d.n_ao, d.n_ao * d.n_ao, d.n_col, d.n_aux);
-    let (no, stack) = (n * n_occ, 3 * atoms * n2);
+    let (no, stack) = (n * cols, 3 * atoms * n2);
     let (mut r, mut p) = (Regions::default(), Regions::default());
     DerivativeLayout {
         weights: r.add::<f64>(n_col),
@@ -124,19 +126,19 @@ fn derivative_layout(
         h_tables: p.add::<i32>(2 * n_col),
         h_packed: p.add::<f64>(rows * n_col),
         h_cells: p.add::<u8>(h_cells),
-        h_x: p.add::<f64>(crossing(d, (atoms, n_occ))),
+        h_x: p.add::<f64>(crossing(d, (atoms, cols))),
         r,
         p,
     }
 }
 
 /// The elements of the host end of what crosses between the GPUs at runs
-/// of `atoms` atoms and `n_occ` occupied orbitals: D, C or a run's G
-/// whole, and every partial sum a piece of it at a time, so at least
+/// of `atoms` atoms and factors of `cols` columns: D, a factor or a run's
+/// G whole, and every partial sum a piece of it at a time, so at least
 /// `n_aux` (one column of c).
-fn crossing(d: &EriDims, (atoms, n_occ): (usize, usize)) -> usize {
+fn crossing(d: &EriDims, (atoms, cols): (usize, usize)) -> usize {
     let (n, q) = (d.n_ao, d.n_aux);
-    (n * n).max(n * n_occ).max(q).max(3 * atoms * q)
+    (n * n).max(n * cols).max(q).max(3 * atoms * q)
 }
 
 /// The launches' cells of one block as pinned spans, one per launch, each
@@ -557,16 +559,16 @@ pub(super) fn block_sizes(aux: &BasisSet, sizing: &Sizing<'_>) -> (usize, usize,
 /// and every BLAS and kernel extent is an i32.
 fn run_fits(
     d: &EriDims,
-    (n_occ, sizes): (usize, (usize, usize, usize)),
+    (cols, sizes): (usize, (usize, usize, usize)),
     (buf, pinned): (usize, usize),
     (rows, atoms): (usize, usize),
 ) -> bool {
     let (nb, cells, h_cells) = sizes;
     let (n2, max) = (d.n_ao * d.n_ao, i32::MAX as usize);
-    let l = derivative_layout(d, (rows, atoms, n_occ, nb), (cells, h_cells));
+    let l = derivative_layout(d, (rows, atoms, cols, nb), (cells, h_cells));
     let extents = [
         3 * n2 * nb,
-        d.n_aux * d.n_ao * n_occ,
+        d.n_aux * d.n_ao * cols,
         3 * atoms * n2,
         rows * n2,
         rows * d.n_col,
@@ -576,27 +578,30 @@ fn run_fits(
 
 impl EriManager {
     /// The `(device, pinned)` bytes of a [`Self::jk_derivative`] run of
-    /// `atoms` atoms at aux batches of one row, at `n_occ` occupied
-    /// orbitals and every shell pair of `dims` kept: what a plan that calls
-    /// it hands [`Self::new`] as its `least`, so the ERI buffer and its
-    /// staging hold such a run; one atom is the least a call can run. It
-    /// holds the run on any number of GPUs: with room for a copy of C and
-    /// for the host end of what crosses between them.
+    /// `atoms` atoms at aux batches of one row, at factors of `cols`
+    /// columns in all (`k` for one factor of `k` columns, the SCF's
+    /// `n_occ`; `2 k` for two) and every shell pair of `dims` kept: what a
+    /// plan that calls it hands [`Self::new`] as its `least`, so the ERI
+    /// buffer and its staging hold such a run; one atom is the least a call
+    /// can run. It holds the run on any number of GPUs: with room for a
+    /// copy of the factors and for the host end of what crosses between
+    /// them.
     #[must_use]
     pub fn jk_derivative_least(
         dims: &EriDims,
         aux: &BasisSet,
-        n_occ: usize,
+        cols: usize,
         atoms: usize,
     ) -> (usize, usize) {
         let (nb, cells, h_cells) = block_sizes(aux, &Sizing::Plan(dims));
-        let l = derivative_layout(dims, (1, atoms, n_occ, nb), (cells, h_cells));
+        let l = derivative_layout(dims, (1, atoms, cols, nb), (cells, h_cells));
         (l.r.bytes(), l.p.bytes())
     }
 
     /// Whether [`Self::jk_derivative`] holds a run of one atom within
-    /// `mem_per_gpu` (unset, [`DEFAULT_MEM_PER_GPU`]) at `n_occ` occupied
-    /// orbitals, with [`Self::jk_derivative_least`] at one atom or more
+    /// `mem_per_gpu` (unset, [`DEFAULT_MEM_PER_GPU`]) at factors of `cols`
+    /// columns in all, as [`Self::jk_derivative_least`] counts them,
+    /// with [`Self::jk_derivative_least`] at one atom or more
     /// handed to [`Self::new`]: the plan's question, the same on any
     /// number of GPUs (`_n_gpus`). It is `false` where an extent of the
     /// run passes the kernels' or the BLAS calls' 32-bit indices. A caller's
@@ -607,83 +612,99 @@ impl EriManager {
         dims: &EriDims,
         aux: &BasisSet,
         mem_per_gpu: Option<u64>,
-        n_occ: usize,
+        cols: usize,
         _n_gpus: usize,
     ) -> bool {
-        let (device, pinned) = Self::jk_derivative_least(dims, aux, n_occ, 1);
+        let (device, pinned) = Self::jk_derivative_least(dims, aux, cols, 1);
         device as u64 <= mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU)
             && run_fits(
                 dims,
-                (n_occ, block_sizes(aux, &Sizing::Plan(dims))),
+                (cols, block_sizes(aux, &Sizing::Plan(dims))),
                 (device, pinned),
                 (1, 1),
             )
     }
 
     /// The two-electron half of the skeleton Fock derivative over the fit,
-    /// at the fixed closed-shell density `D = 2 C Cᵀ`, for every nuclear
-    /// coordinate `x = 3 A + k`, a run of atoms at a time: the derivatives
-    /// of `J_mn = Σ (mn|ls) D_ls` and `K_mn = Σ (ml|ns) D_ls` over the fit
+    /// at a fixed symmetric density given as two factors, `D = 2 L Rᵀ`,
+    /// for each nuclear coordinate `x = 3 A + k` of the atoms `atoms`, a
+    /// run of them at a time: the derivatives of `J_mn = Σ (mn|ls) D_ls`
+    /// and `K_mn = Σ (ml|ns) D_ls` over the fit
     /// `(mn|ls) = Σ (mn|P) M⁻¹_PQ (Q|ls)`, the integrals' and the metric's
     /// (the notes' section rhf-df, `docs/hessian.md`, "The passes"):
     ///
     /// ```text
     /// J^(x) = T^x d + T M⁻¹ (u^x − M^x d)
-    /// K^(x) = 2 Σ_i (T^x_i c_iᵀ + c_i T^x_iᵀ − c_i M^x c_iᵀ)
+    /// K^(x) = 2 Σ_j (T^x_Lj c_Rjᵀ + c_Lj T^x_Rjᵀ − c_Lj M^x c_Rjᵀ)
     /// ```
     ///
     /// with `T = (mn|P)`, `M = (P|Q) = L Lᵀ`, `u = Tᵀ vec D`, `d = M⁻¹ u`,
-    /// `(T_i)_mP = Σ_l (ml|P) C_li` and the fitted pairs `c_i = T_i M⁻¹`.
-    /// `c` is C, `n_ao × n_occ` column-major on gpu0, and `m1` is `M¹`
+    /// `(T_Lj)_mP = Σ_l (ml|P) L_lj` and the fitted pairs `c_Lj = T_Lj M⁻¹`,
+    /// R's alike. `factors` is `(L, R, k)`, each `n_ao × k` column-major on
+    /// gpu0, R `None` for `R = L`: the SCF's `D = 2 C Cᵀ` is `(C, None,
+    /// n_occ)`, and a symmetric P in the MO basis is `L = C`, `R = ½ C P`
+    /// over every orbital. `L Rᵀ` is symmetric, so the second and third
+    /// sums are the first's and the metric term's transposes, and only R's
+    /// pairs meet the walk's derivative integrals: L's fitted pairs are
+    /// formed for the metric term alone, so two factors hold twice the
+    /// pairs one does (`n_aux n_ao k` each). `m1` is `M¹`
     /// on gpu0, `3 n_aux²`, `∂(P|Q)/∂A_k` with A the centre of P at
     /// `k n_aux² + P + n_aux Q` (`fb_integrals_host`'s
-    /// `metric_derivative_into`). `scratch` is the caller's lease, whose
-    /// regions on gpu0 start with [`Self::gradient_scratch`]'s bytes: the
-    /// other GPUs read their ERI buffers alone. It
+    /// `metric_derivative_into`). `scratch` holds the call's records on
+    /// gpu0, the same as [`Self::transform_derivative`]'s
+    /// ([`Self::transform_derivative_scratch`] gives their bytes), formed
+    /// by the first call made with it and read by every later one, of
+    /// either kind: the other GPUs read their ERI buffers alone. It
     /// takes no lock: the GPU guards and the manager's come in `held`, as
     /// for [`Self::build_jk`]; `dims` and `bases` are the ones the manager
     /// was made and built for.
     ///
-    /// **A run at a time.** The atoms are taken in runs of at most `most`,
-    /// and of as many as the ERI buffer holds. Each run's two stacks,
+    /// **A run at a time.** The atoms of `atoms` are taken in runs of at
+    /// most `most` from its first, and of as many as the ERI buffer holds;
+    /// a step that walks the molecule a batch of atoms at a time calls it
+    /// once a batch, with the batch's atoms. Each run's two stacks,
     /// `3 s` spherical `n_ao²` matrices each of J^(x) and K^(x), coordinate
     /// `3 (A − first) + k` the `n_ao²` slab at that index, live in the ERI
     /// buffer, and `carry` is handed them on gpu0 with the run's atoms:
     /// whatever it keeps of them it carries out before it returns, for the
     /// next run writes them again. Nothing is held for every coordinate.
     /// The ERI buffer holds a run of `s` atoms when the manager was made
-    /// with [`Self::jk_derivative_least`] at `s` as its `least`; the run is
+    /// with [`Self::jk_derivative_least`] at `s` and the factors' columns
+    /// as its `least`; the run is
     /// the widest the buffer then holds, at most `most`, and its aux
     /// batches the widest beside it.
     ///
-    /// **Every GPU.** The fit's `γ` and `Cᵀ B_Q`, and `T M⁻¹ (u^x − M^x
-    /// d)`, are sums over B's rows, so every GPU contracts its share of
-    /// them, the J/K pass's, its resident rows where they lie (a GPU's are
-    /// its own once the host copy is given back) and the rest from the
-    /// host copy, and the partial sums are summed onto gpu0 on the host in
-    /// GPU order. D and C, and each run's G, cross from gpu0 through the
-    /// host. The walk over the aux atoms, the solves and `carry` run on
+    /// **Every GPU.** The fit's `γ` and `Rᵀ B_Q` (and `Lᵀ B_Q`), and
+    /// `T M⁻¹ (u^x − M^x d)`, are sums over B's rows, so every GPU
+    /// contracts its share of them, the J/K pass's, its resident rows where
+    /// they lie (a GPU's are its own once the host copy is given back) and
+    /// the rest from the host copy, and the partial sums are summed onto
+    /// gpu0 on the host in GPU order. D and the factors, and each run's G,
+    /// cross from gpu0 through the host. The walk over the aux atoms, the
+    /// solves and `carry` run on
     /// gpu0, whose scratch holds the records. A run on one GPU is the same
     /// arithmetic, but for the order of the sums over the GPUs.
     ///
     /// # The steps
     ///
-    /// 1. **The fit, once.** The records formed again on gpu0 (the
-    ///    gradient pass's), `D = 2 C Cᵀ`; then every GPU's pass over its
-    ///    share of B's rows, its resident rows where they lie (made whole
-    ///    there first on several GPUs if no J/K pass has: "The host copy", on [`EriManager`])
-    ///    and the rest from the host copy, through
-    ///    the J/K pass's gather: `γ_Q = B_Q · D` and `Cᵀ B_Q`, transposed
-    ///    into c's rows; summed onto gpu0, then `d = L⁻ᵀ γ` and
-    ///    `c = L⁻ᵀ c`.
+    /// 1. **The fit, once a call.** The records formed on gpu0 by the
+    ///    scratch's first call (the gradient pass's), `D = 2 L Rᵀ`; then
+    ///    every GPU's pass over its share of B's rows, its resident rows
+    ///    where they lie (made whole there first on several GPUs if no J/K
+    ///    pass has: "The host copy", on [`EriManager`]) and the rest from
+    ///    the host copy, through the J/K pass's gather: `γ_Q = B_Q · D`,
+    ///    and `Rᵀ B_Q` and with two factors `Lᵀ B_Q`, transposed into c's
+    ///    rows; summed onto gpu0, then `d = L⁻ᵀ γ` and `c = L⁻ᵀ c` (L
+    ///    here the metric's factor).
     /// 2. **Each run** walks every aux atom B: `ssxeri3`'s block
     ///    `X = (∇_k m n|P)` for B's functions, and from it, by
     ///    `∂(mn|P)/∂A_k = −[m on A] X_mn − [n on A] X_nm + [P on A] (X_mn +
     ///    X_nm)`, each run atom's terms of `T^x d`, `u^x` and K's
-    ///    `T^x_i c_iᵀ`: `[P on A]` by gemms against B's rows of
-    ///    `Z_P,ln = Σ_i C_li c_P,in`, `[m on A]` through A's rows of X times
-    ///    C, then against B's rows of c, and `[l on A]` against Z over A's
-    ///    rows of C. Then `−M^x d` and K's metric term from `M¹`,
+    ///    `T^x_Lj c_Rjᵀ`: `[P on A]` by gemms against B's rows of
+    ///    `Z_P,ln = Σ_j L_lj c_RP,jn`, `[m on A]` through A's rows of X times
+    ///    L, then against B's rows of R's c, and `[l on A]` against Z over
+    ///    A's rows of L. Then `−M^x d` and K's metric term from `M¹` and
+    ///    both factors' c,
     ///    `G = L⁻¹ (u^x − M^x d)` by one trsm, and
     ///    `T M⁻¹ (u^x − M^x d) = Σ_Q B_Q G_Q` by every GPU's second pass over
     ///    its rows, summed onto gpu0; each slab is symmetrized.
@@ -692,7 +713,7 @@ impl EriManager {
     /// walk's work summed over the runs is fixed however the atoms are
     /// split. B's whole block, Z in two orders and X transposed are formed
     /// once, in the run that holds B's atom (`[P on A]`, about
-    /// `12 n_ao³ n_aux + 4 n_ao² n_occ n_aux` flops in all). Each other run
+    /// `12 n_ao³ n_aux + 4 n_ao² k n_aux` flops in all). Each other run
     /// launches B's cells only over the shell pairs with a shell on one of
     /// its atoms, and zeroes only its atoms' rows of X: summed over the
     /// runs that is each pair's cells twice, once for each shell's atom,
@@ -705,7 +726,7 @@ impl EriManager {
     /// atom's functions, and its launches' cells), each joined block
     /// launched once a class and aux momentum. A run atom A's
     /// `[m on A]` and `[l on A]` K terms contract over A's own rows of X
-    /// (`12 n_ao² n_occ n_aux` and about `6 n_ao³ n_aux` flops over every
+    /// (`12 n_ao² k n_aux` and about `6 n_ao³ n_aux` flops over every
     /// coordinate). A run also repeats the pass over B's rows for
     /// `Σ_Q B_Q G_Q`, B's rows of c packed for each aux atom, and the
     /// trsm (`docs/hessian.md`, "The atom batch's width").
@@ -724,7 +745,7 @@ impl EriManager {
     ///
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
-    /// the manager's lock.
+    /// the manager's lock. If another kind of call carved `scratch`.
     #[allow(
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
@@ -735,8 +756,18 @@ impl EriManager {
         "the caller declared the manager's lock"
     )]
     #[debug_requires(
-        le!(1, n_occ) && le!(n_occ, dims.n_ao) && eq!(c.len(), dims.n_ao * n_occ),
-        "C is n_ao × n_occ, n_occ at least 1 and at most n_ao"
+        lt!(atoms.start, atoms.end) && le!(atoms.end, bases.0.natoms() as usize),
+        "the atoms are a run of at least one of the molecule's"
+    )]
+    #[debug_requires(
+        le!(1, factors.2)
+            && le!(factors.2, dims.n_ao)
+            && eq!(factors.0.len(), dims.n_ao * factors.2)
+            && eq!(
+                factors.1.map_or(factors.0.len(), |r| r.len()),
+                dims.n_ao * factors.2
+            ),
+        "L and R are n_ao × k, k at least 1 and at most n_ao"
     )]
     #[debug_requires(eq!(m1.len(), 3 * dims.n_aux * dims.n_aux), "M¹ is 3 n_aux²")]
     #[debug_requires(le!(1, most), "a run holds an atom at the least")]
@@ -746,8 +777,9 @@ impl EriManager {
         dims: &EriDims,
         bases: (&BasisSet, &BasisSet),
         held: &mut Held<'_>,
-        scratch: &Lease<'_>,
-        (c, n_occ): (Part<'_, f64>, usize),
+        scratch: &mut ResidentScratch<'_>,
+        atoms: Range<usize>,
+        factors: (Part<'_, f64>, Option<Part<'_, f64>>, usize),
         m1: Part<'_, f64>,
         most: usize,
         mut carry: impl FnMut(&mut GpuResources, Range<usize>, Part<'_, f64>, Part<'_, f64>) -> Status,
@@ -755,9 +787,12 @@ impl EriManager {
         let d = dims;
         Self::derivatives_reach(d)?;
         let (basis, aux) = bases;
-        let (n, q, o) = (d.n_ao, d.n_aux, n_occ);
-        let (n2, no) = (n * n, n * n_occ);
-        let n_atom = basis.natoms() as usize;
+        let (left, right, k) = factors;
+        // The factors' columns in all: R's pairs, then with two factors L's.
+        let two = right.is_some();
+        let cols = if two { 2 * k } else { k };
+        let (n, q, o) = (d.n_ao, d.n_aux, k);
+        let (n2, no, nc) = (n * n, n * k, n * cols);
         let mut state = self
             .state
             .try_lock()
@@ -781,43 +816,49 @@ impl EriManager {
             st.ring[0].fork_from(gpu.stream())?;
         }
 
-        // The records, formed again on gpu0's stream in the caller's
-        // scratch, the screen with them.
-        let sl = scratch_layout(d);
-        let (aux_dev, aux_rec, aux_sph, _) = upload_aux(
-            d,
-            aux,
-            gpus[GPU0].stream(),
-            (scratch.device(GPU0, sl.aux), scratch.pinned(GPU0, sl.h_aux)),
-        )?;
-        let bra = BraRecords::form(
-            basis,
-            (d.n_shell, d.n_prim),
-            &d.classes,
-            self.threshold,
-            gpus[GPU0].stream(),
-            scratch,
-            GPU0,
-            sl.records,
-        )?;
-        let kept = kept_pairs(d, basis, &bra);
+        // The records, formed on gpu0's stream in the caller's scratch by
+        // the first call, the screen with them: the transform's records,
+        // which either call's scratch holds.
+        let (lease, past, carved) =
+            scratch.parts("jk_derivative", |c| matches!(c, Carved::Transform(_)));
+        if matches!(carved, Carved::Nothing) {
+            let at = scratch_layout_past(d, past);
+            let (bra, (aux_dev, aux_rec, aux_sph)) =
+                records(d, bases, self.threshold, gpus[GPU0], lease, at)?;
+            *carved = Carved::Transform(Box::new(GpuRecords {
+                bra,
+                aux_dev,
+                aux_rec,
+                aux_sph,
+            }));
+        }
+        let Carved::Transform(recs) = carved else {
+            unreachable!("the scratch holds the records")
+        };
+        let GpuRecords {
+            bra,
+            aux_dev,
+            aux_rec,
+            aux_sph,
+        } = &**recs;
+        let kept = kept_pairs(d, basis, bra);
         let bra_recs = bra_work(&kept);
 
         // The widths: the widest run, then the widest batch beside it.
         let sizes = block_sizes(aux, &Sizing::Kept(&kept, &bra_recs));
         let room = (state[GPU0].buf.len(), state[GPU0].pinned.len());
-        let fits = |rows: usize, atoms: usize| run_fits(d, (o, sizes), room, (rows, atoms));
-        let atoms = widest(1, most.min(n_atom), &|s| fits(1, s));
-        if !fits(1, atoms) {
+        let fits = |rows: usize, s: usize| run_fits(d, (cols, sizes), room, (rows, s));
+        let per_run = widest(1, most.min(atoms.len()), &|s| fits(1, s));
+        if !fits(1, per_run) {
             return Err(Error::unsupported(
                 "[eri] mem_per_gpu: no derivative J/K run of one atom fits the ERI buffer; raise \
                  it, and make the manager with EriManager::jk_derivative_least \
                  (EriManager::jk_derivative_fits asks the same of a plan)",
             ));
         }
-        let rows = widest(1, self.jk_width.max(1), &|r| fits(r, atoms));
-        let l = derivative_layout(d, (rows, atoms, o, sizes.0), (sizes.1, sizes.2));
-        let stack = 3 * atoms * n2;
+        let rows = widest(1, self.jk_width.max(1), &|r| fits(r, per_run));
+        let l = derivative_layout(d, (rows, per_run, cols, sizes.0), (sizes.1, sizes.2));
+        let stack = 3 * per_run * n2;
 
         // gpu0's tenants; every other GPU carves its own of the passes over
         // B's rows, at the same spans, for the pass alone.
@@ -825,8 +866,8 @@ impl EriManager {
         let mut tenant = |at: usize, len: usize| buf0.tenant(&l.r.span::<f64>(at, len));
         let mut dm = tenant(l.dm, n2);
         let mut dv = tenant(l.dv, q);
-        let mut cf = tenant(l.cf, q * no);
-        let mut g = tenant(l.g, 3 * atoms * q);
+        let mut cf = tenant(l.cf, q * nc);
+        let mut g = tenant(l.g, 3 * per_run * q);
         let mut jh = tenant(l.jh, stack);
         let mut kh = tenant(l.kh, stack);
         let mut ko = tenant(l.ko, stack);
@@ -840,30 +881,46 @@ impl EriManager {
         let mut fm = tenant(l.fm, sizes.0 * no);
         let mut cells_dev = buf0.tenant(&l.r.span::<i32>(l.cells, CELL_FIELDS * sizes.1));
         let reads = (d, basis, b, rows);
-        let (left, lower, non_unit) = (
+        let (side, lower, non_unit) = (
             wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT,
             wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER,
             wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT,
         );
         let (ni, qi, oi, noi, n2i) = (n as i32, q as i32, o as i32, no as i32, n2 as i32);
+        let rf = right.unwrap_or(left);
+        // L, the AO-side factor of the walk's K terms.
+        let c = left;
 
-        // 1. D = 2 C Cᵀ on gpu0, and on several GPUs D and C to the others
-        //    through the host.
+        // 1. D = 2 L Rᵀ on gpu0, and on several GPUs D and the factors to
+        //    the others through the host: R alone, or R then L side by
+        //    side, gathered first into gpu0's own region of the copies.
         gpus[GPU0].gemm(
-            OP_N, OP_T, ni, ni, oi, 2.0, &c, ni, &c, ni, 0.0, &mut dm, ni,
+            OP_N, OP_T, ni, ni, oi, 2.0, &c, ni, &rf, ni, 0.0, &mut dm, ni,
         )?;
         if several {
-            state[GPU0].ring[0].fork_from(gpus[GPU0].stream())?;
-            let (to_dm, to_c) = (l.r.span(l.dm, n2), l.r.span(l.cc, no));
-            broadcast(&mut state, &part(&dm, 0, n2), &to_dm, &l.p.span(l.h_x, n2))?;
-            broadcast(&mut state, &c, &to_c, &l.p.span(l.h_x, no))?;
+            let to_dm = l.r.span(l.dm, n2);
+            if two {
+                let mut both = state[GPU0].buf.tenant(&l.r.span::<f64>(l.cc, nc));
+                let up = gpus[GPU0].stream();
+                up.copy_device(&mut part_mut(&mut both, 0, no), &rf)?;
+                up.copy_device(&mut part_mut(&mut both, no, no), &c)?;
+                state[GPU0].ring[0].fork_from(up)?;
+                broadcast(&mut state, &part(&dm, 0, n2), &to_dm, &l.p.span(l.h_x, n2))?;
+                let to_c = l.r.span(l.cc, nc);
+                broadcast(&mut state, &part(&both, 0, nc), &to_c, &l.p.span(l.h_x, nc))?;
+            } else {
+                state[GPU0].ring[0].fork_from(gpus[GPU0].stream())?;
+                broadcast(&mut state, &part(&dm, 0, n2), &to_dm, &l.p.span(l.h_x, n2))?;
+                let to_c = l.r.span(l.cc, no);
+                broadcast(&mut state, &c, &to_c, &l.p.span(l.h_x, no))?;
+            }
         }
-        // γ and Cᵀ B_Q, every GPU over its share of B's rows, into its rows
-        // of d and c, the rest zero.
+        // γ, Rᵀ B_Q and with two factors Lᵀ B_Q, every GPU over its share of
+        // B's rows, into its rows of d and c, the rest zero.
         let mut theirs: Vec<[DeviceTenant<f64>; 3]> = (state.iter_mut().skip(1))
             .map(|st| {
                 let mut tenant = |at: usize, len: usize| st.buf.tenant(&l.r.span::<f64>(at, len));
-                [tenant(l.dm, n2), tenant(l.dv, q), tenant(l.cf, q * no)]
+                [tenant(l.dm, n2), tenant(l.dv, q), tenant(l.cf, q * nc)]
             })
             .collect();
         let ins = std::iter::once([&mut dm, &mut dv, &mut cf])
@@ -876,13 +933,17 @@ impl EriManager {
             let ring = &st.ring[0];
             let buf = &mut st.buf;
             let mut tenant = |at: usize, len: usize| buf.tenant(&l.r.span::<f64>(at, len));
-            let (mut half, cc) = (tenant(l.half, rows * no), tenant(l.cc, no));
+            let (mut half, cc) = (tenant(l.half, rows * no), tenant(l.cc, nc));
             let dm: &DeviceTenant<f64> = dm;
-            let c = if gpu.gpu() == GPU0 {
-                c
+            // Each factor whose pairs are fitted, and where its pairs lie
+            // in c: R's at the head, L's past them.
+            let (r_f, l_f) = if gpu.gpu() == GPU0 {
+                (rf, c)
             } else {
-                part(&cc, 0, no)
+                (part(&cc, 0, no), part(&cc, if two { no } else { 0 }, no))
             };
+            let both = [(r_f, 0), (l_f, q * no)];
+            let fitted = &both[..if two { 2 } else { 1 }];
             gpu.stream().zero(dv)?;
             gpu.stream().zero(cf)?;
             walk_b(
@@ -906,42 +967,46 @@ impl EriManager {
                         0.0,
                         &mut part_mut(&mut *dv, p0, r),
                     )?;
-                    // Cᵀ B_Q, o × n at (i + o s) + n o Q, then into c's rows
-                    // at P + n_aux (i + o s).
-                    gpu.gemm_strided_batched(
-                        OP_T,
-                        OP_N,
-                        oi,
-                        ni,
-                        ni,
-                        1.0,
-                        &c,
-                        ni,
-                        0,
-                        &sq,
-                        ni,
-                        i64::from(n2i),
-                        0.0,
-                        &mut part_mut(&mut half, 0, r * no),
-                        oi,
-                        i64::from(noi),
-                        ri,
-                    )?;
-                    let hb = part(&half, 0, r * no);
-                    gpu.geam(
-                        OP_T,
-                        OP_T,
-                        ri,
-                        noi,
-                        1.0,
-                        &hb,
-                        noi,
-                        0.0,
-                        &hb,
-                        noi,
-                        &mut part_mut(&mut *cf, p0, q * no - p0),
-                        qi,
-                    )
+                    // Fᵀ B_Q for each fitted factor F, o × n at
+                    // (i + o s) + n o Q, then into its c's rows at
+                    // P + n_aux (i + o s).
+                    for &(f, at) in fitted {
+                        gpu.gemm_strided_batched(
+                            OP_T,
+                            OP_N,
+                            oi,
+                            ni,
+                            ni,
+                            1.0,
+                            &f,
+                            ni,
+                            0,
+                            &sq,
+                            ni,
+                            i64::from(n2i),
+                            0.0,
+                            &mut part_mut(&mut half, 0, r * no),
+                            oi,
+                            i64::from(noi),
+                            ri,
+                        )?;
+                        let hb = part(&half, 0, r * no);
+                        gpu.geam(
+                            OP_T,
+                            OP_T,
+                            ri,
+                            noi,
+                            1.0,
+                            &hb,
+                            noi,
+                            0.0,
+                            &hb,
+                            noi,
+                            &mut part_mut(&mut *cf, at + p0, q * no - p0),
+                            qi,
+                        )?;
+                    }
+                    Ok(())
                 },
             )
         })?;
@@ -957,9 +1022,9 @@ impl EriManager {
                 (l.dv, 0, q),
                 &mut dv,
             )?;
-            let cols = crossing(d, (atoms, o)) / q;
-            for c0 in (0..no).step_by(cols) {
-                let len = q * cols.min(no - c0);
+            let step = crossing(d, (per_run, cols)) / q;
+            for c0 in (0..nc).step_by(step) {
+                let len = q * step.min(nc - c0);
                 sum_onto_gpu0(
                     &gpus,
                     &mut state,
@@ -971,17 +1036,20 @@ impl EriManager {
         }
         let l_fac = &self.l[GPU0];
         fb_recipes::trsm(
-            gpus[GPU0], left, lower, OP_T, non_unit, qi, 1, 1.0, l_fac, qi, &mut dv, qi,
+            gpus[GPU0], side, lower, OP_T, non_unit, qi, 1, 1.0, l_fac, qi, &mut dv, qi,
         )?;
         fb_recipes::trsm(
-            gpus[GPU0], left, lower, OP_T, non_unit, qi, noi, 1.0, l_fac, qi, &mut cf, qi,
+            gpus[GPU0], side, lower, OP_T, non_unit, qi, nc as i32, 1.0, l_fac, qi, &mut cf, qi,
         )?;
+        // L's fitted pairs, which the metric term alone reads: R's with one
+        // factor.
+        let lc = if two { q * no } else { 0 };
 
         let blocks = atom_blocks(aux);
         let orbital: Vec<Range<usize>> = atom_blocks(basis).into_iter().map(|(_, f)| f).collect();
-        let mut first = 0;
-        while first < n_atom {
-            let run = first..(first + atoms).min(n_atom);
+        let mut first = atoms.start;
+        while first < atoms.end {
+            let run = first..(first + per_run).min(atoms.end);
             let s = run.len();
             let si3 = 3 * s as i32;
             let gs = 3 * s * q;
@@ -1007,8 +1075,8 @@ impl EriManager {
                         continue;
                     }
                     let qai = qa as i32;
-                    // c's rows on A, packed at p + qa (i + o s).
-                    let cs = part(&cf, pa.start, q * no - pa.start);
+                    // L's c's rows on A, packed at p + qa (i + o s).
+                    let cs = part(&cf, lc + pa.start, q * no - pa.start);
                     gpu.geam(
                         OP_N, OP_N, qai, noi, 1.0, &cs, qi, 0.0, &cs, qi, &mut cfb, qai,
                     )?;
@@ -1078,7 +1146,7 @@ impl EriManager {
                         gpu,
                         ring,
                         (d, aux, bk, &bra_recs),
-                        (&bra, &aux_dev, &aux_rec, &aux_sph),
+                        (bra, aux_dev, aux_rec, aux_sph),
                         (shells, funcs, br),
                         (pinned, &l.p, l.h_cells),
                         &mut cells_dev,
@@ -1352,7 +1420,7 @@ impl EriManager {
 
                 fb_recipes::trsm(
                     gpu,
-                    left,
+                    side,
                     lower,
                     OP_N,
                     non_unit,
@@ -1422,7 +1490,7 @@ impl EriManager {
             })?;
             drop(theirs);
             if several {
-                let slabs = crossing(d, (atoms, o)) / n2;
+                let slabs = crossing(d, (per_run, cols)) / n2;
                 for x0 in (0..3 * s).step_by(slabs) {
                     let len = n2 * slabs.min(3 * s - x0);
                     sum_onto_gpu0(

@@ -35,7 +35,16 @@
    "nocc": 5,
    "c": "jk_derivative_h2o_c.npy",
    "jx": "jk_derivative_h2o_jx.npy",
-   "kx": "jk_derivative_h2o_kx.npy"
+   "kx": "jk_derivative_h2o_kx.npy",
+   "factors": {
+    "k": 24,
+    "seed": 2711,
+    "kappa_l": 1560.0807746233334,
+    "l": "jk_derivative_h2o_factors_l.npy",
+    "r": "jk_derivative_h2o_factors_r.npy",
+    "jx": "jk_derivative_h2o_factors_jx.npy",
+    "kx": "jk_derivative_h2o_factors_kx.npy"
+   }
   },
   {
    "name": "h2co",

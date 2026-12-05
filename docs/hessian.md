@@ -659,7 +659,18 @@ In `fb-integrals`, `integrals/gpu/src/df_eri/`:
   store and pairs.
 - **`EriManager::jk_derivative`**, J^(x) and K^(x) for a run of atoms
   (`df_eri/jk_derivative.rs`), with its least buffer
-  `EriManager::jk_derivative_least` and `jk_derivative_fits`.
+  `EriManager::jk_derivative_least` and `jk_derivative_fits`. It takes
+  its density as two factors, `D = 2 L Rᵀ` symmetric, `n_ao × k` each,
+  R `None` for `R = L`: the SCF's is `(C_o, None, n_occ)`, and the MP2
+  relaxed density's `G^[x](P)` ([`mp2_hessian.md`](mp2_hessian.md)) is
+  `L = C`, `R = ½ C P` over every orbital. Since `L Rᵀ` is symmetric,
+  K's derivative is one sum, L's derivative integrals against R's fitted
+  pairs, and its transpose; L's fitted pairs are formed beside R's for the
+  metric term alone, so two factors hold `2 n_aux n_ao k` of pairs and the
+  least takes the factors' columns in all, `k` or `2 k`. It takes the
+  atoms of the call and a `ResidentScratch` of the records, the
+  transform's, formed by its first call, so a step calls it a batch of
+  atoms at a time as `transform_derivative` is called.
 
 ### The kernels
 
