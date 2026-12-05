@@ -16,7 +16,11 @@
 //! the slab is whole: `eri`'s heap is all of B on one GPU and two, every
 //! row and none resident, nothing given back; and a load's `b.npy` is
 //! checked at setup, `[n_aux, n_col]` at any `schwarz_threshold`, missing
-//! or of the wrong shape a config error.
+//! or of the wrong shape a config error. A set limit that holds a
+//! batch but is a byte under a planned call's least, the most the plan hands
+//! the manager, is refused by `eri`'s budget, `Unsupported` naming the key,
+//! its value and the bytes, and that least plans: the DF-MP2 gradient's
+//! three-center derivatives and the DF-MP2 Hessian's cross terms, on water.
 
 #![allow(
     clippy::disallowed_macros,
@@ -919,4 +923,85 @@ fn a_loads_b_npy_is_the_two_bases_shape_at_any_threshold() {
         load(threshold).unwrap_or_else(|e| panic!("{threshold:?}: {}", e.message));
     }
     std::fs::remove_dir_all(&input).unwrap();
+}
+
+/// `calculation` over `xyz` in cc-pVDZ / cc-pVDZ-JKFIT, `[eri]` at `ring`
+/// and `mem_per_gpu`, `tables` after it, run on a dry budget.
+fn dry_run(
+    (calculation, xyz): (&str, &str),
+    (ring, mem_per_gpu): (usize, u64),
+    tables: &str,
+) -> fb_core::error_handling::Result<fb_steps::Run> {
+    let text = format!(
+        "calculation = \"{calculation}\"\n[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \
+         \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\nring = {ring}\nmem_per_gpu = \
+         {mem_per_gpu}\n{tables}"
+    );
+    let mut config = fb_steps::Config::parse(&text, &common::geometry("")).unwrap();
+    config.output = None;
+    fb_steps::run(config, Backing::Dry)
+}
+
+/// A planned call's least device bytes `least`, the most of the plan's,
+/// over the least that holds one batch at `ring`: `[eri] mem_per_gpu` a
+/// byte under it is refused by `eri`'s budget, `Unsupported` naming the
+/// key, its value and the bytes, and the least itself plans.
+fn a_byte_under_is_refused(case: (&str, &str), ring: usize, tables: &str, least: usize) {
+    let (calculation, xyz) = case;
+    let dims = MainBus::setup(
+        common::config(xyz, "cc-pvdz", Some("cc-pvdz-jkfit")),
+        Backing::Dry,
+    )
+    .unwrap()
+    .shared()
+    .dims
+    .clone();
+    let least = least as u64;
+    assert!(
+        EriStep::least_mem_per_gpu(&dims, ring) < least,
+        "{case:?}: setup's refusal"
+    );
+    let error = dry_run(case, (ring, least - 1), tables)
+        .err()
+        .unwrap_or_else(|| panic!("{calculation} over {xyz} a byte under {least}"));
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
+    let named = format!("[eri] mem_per_gpu = {}: the plan's calls", least - 1);
+    assert!(error.message.contains(&named), "{}", error.message);
+    assert!(
+        error.message.contains(&format!("take {least} bytes")),
+        "{}",
+        error.message
+    );
+    dry_run(case, (ring, least), tables)
+        .unwrap_or_else(|e| panic!("{calculation} over {xyz} at {least}: {}", e.message));
+}
+
+// The plan's other calls of the manager (the orbital-block transform, the
+// Lagrangian's passes, the fitted Coulomb vector, the fit, the MO store and
+// the explicit orbital Hessian) take fewer device bytes at their least than
+// the J/K pass at one aux row, setup's least, on water and benzene in
+// cc-pVDZ and water in cc-pVTZ at either ring: no limit setup accepts is
+// under theirs, and a Hessian's own atom batch is sized within the limit.
+
+/// The DF-MP2 gradient's pass two of the three-center derivatives
+/// (`EriManager::three_center_least`, at k = `n_mo` and two Coulomb pairs
+/// on one GPU), water's largest call at a ring of one.
+#[test]
+fn a_limit_under_the_three_center_derivatives_least_is_refused_by_eri() {
+    let config = common::config("h2o.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
+    let bus = MainBus::setup(config, Backing::Dry).unwrap();
+    let (d, aux) = (&bus.shared().dims, bus.shared().aux.as_ref().unwrap());
+    let least = EriManager::three_center_least(&d.eri, aux, (d.n_beta, d.n_ao), 2, 1).0;
+    a_byte_under_is_refused(("mp2_gradient", "h2o.xyz"), 1, "", least);
+}
+
+/// The DF-MP2 Hessian's cross terms (`EriManager::hessian_least` at a
+/// column of the store and of its partner), water's largest call.
+#[test]
+fn a_limit_under_the_mp2_cross_terms_least_is_refused_by_eri() {
+    let config = common::config("h2o.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
+    let bus = MainBus::setup(config, Backing::Dry).unwrap();
+    let (d, aux) = (&bus.shared().dims, bus.shared().aux.as_ref().unwrap());
+    let least = EriManager::hessian_least(&d.eri, aux, d.n_beta, 2).0;
+    a_byte_under_is_refused(("mp2_gradient", "h2o.xyz"), 2, "[mp2_df_hessian]\n", least);
 }

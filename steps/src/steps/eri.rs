@@ -49,6 +49,10 @@ use crate::steps::{Files, Report, aux_basis, lock_eri_and_every_gpu, table};
 /// `[eri] mode` asks for ([`EriManager::new`], or
 /// [`ConventionalManager::new`] holding [`Slab::X`] exactly when the plan
 /// has an open shell) and declares the manager's lock and every GPU's.
+/// The density-fitted manager is made at the least batch of every call
+/// the plan makes of it, and a set `[eri] mem_per_gpu` under that least
+/// is refused there, `Unsupported` naming the key, its value and the
+/// bytes, before the manager is made.
 /// Its `run` builds it: the density-fitted manager from the metric and
 /// the aux basis, [`EriManager::build`] factoring the metric on every GPU
 /// and building the fitted tensor B, and that page is the build's spec;
@@ -203,6 +207,15 @@ impl Step<MainBus> for EriStep {
         // With the MO store wanted, its build's, and with [hessian]
         // explicit_orbital_hessian the explicit orbital Hessian's.
         let least = crate::steps::mo_store::least(shared, least);
+        // A set limit under the folded least holds no batch of some planned
+        // call: refused here, before the manager, whose limit must hold it.
+        if let Some(limit) = table.mem_per_gpu.filter(|&l| l < least.0 as u64) {
+            return Err(Error::unsupported(format!(
+                "[eri] mem_per_gpu = {limit}: the plan's calls of the ERI manager take {} bytes \
+                 of the ERI buffer at their least batch; raise it",
+                least.0
+            )));
+        }
         // Unset: the buffer's batches within the default limit, and the
         // resident rows from what each GPU's cap leaves.
         let manager = EriManager::new(
