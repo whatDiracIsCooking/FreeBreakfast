@@ -261,6 +261,28 @@ impl EriManager {
         (l.r.bytes(), l.p.bytes())
     }
 
+    /// [`Self::hessian_least`] with U, the swapped half's `X L`
+    /// (`docs/hessian.md`, "The passes", item 2), held over the walks: an
+    /// ERI buffer of these bytes at `columns = n_occ` takes one walk with
+    /// U held, where [`Self::hessian_least`]'s forms it every walk.
+    #[must_use]
+    pub fn hessian_held_least(
+        dims: &EriDims,
+        aux: &BasisSet,
+        n_occ: usize,
+        columns: usize,
+    ) -> (usize, usize) {
+        let (nb, cells, h_cells) = block_sizes(aux, &Sizing::Plan(dims));
+        let n_atom = aux.natoms() as usize;
+        let l = cross_layout(
+            dims,
+            (n_occ, n_atom, columns, nb),
+            (cells, h_cells),
+            (1, true),
+        );
+        (l.r.bytes(), l.p.bytes())
+    }
+
     /// The explicit pass: the three-center part of the Hessian's explicit
     /// term, the gradient's three-center weight at the second-derivative
     /// integrals (`docs/hessian.md`, "The equations"), over a caller's store
@@ -1494,8 +1516,7 @@ mod tests {
         let partnered = |room| cross_batches(d, (o, d.n_ao, n_atom, sizes), room, (2, 1));
         assert_eq!(partnered(least(2)), Some((1, false)));
         assert_eq!(partnered(one), None);
-        let held = cross_layout(d, (o, n_atom, o, sizes.0), (sizes.1, sizes.2), (1, true));
-        let held = (held.r.bytes(), held.p.bytes());
+        let held = EriManager::hessian_held_least(d, aux, o, o);
         let walks = |room| cross_batches(d, (o, o, n_atom, sizes), room, (1, 1));
         assert_eq!(walks(least(o)), Some((o, false)));
         assert_eq!(walks(held), Some((o, true)));

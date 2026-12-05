@@ -67,6 +67,10 @@
 //!   within 1e-10 of each term's largest element: the same arithmetic but
 //!   for the order of the sums (the trsm's and the Gram product's columns,
 //!   exchange's Gram matrix and t summed over the batches).
+//! - **U held against formed every walk.** The cross terms with the ERI
+//!   buffer at `EriManager::hessian_held_least` at every column, one walk
+//!   holding the swapped half's U, against one column a batch forming it
+//!   every walk, within 1e-10 of each term's largest element, as above.
 //! - **Every GPU against one.** The explicit pass and the cross terms at
 //!   PySCF's C on the water over two and three logical GPUs of one card
 //!   (tier 4) and two devices (tier 5), split at the widest batches (at
@@ -160,6 +164,10 @@ enum Job {
     /// partner of every orbital ([`partner_factors`]), the ERI buffer
     /// sized for that many columns a batch.
     Partner { columns: usize },
+    /// The cross terms as `Hessian { split: false, cross: Some(n_occ) }`,
+    /// the ERI buffer sized to hold U over the walks
+    /// (`EriManager::hessian_held_least`).
+    Held,
 }
 
 /// What every step of a plan reads.
@@ -244,6 +252,7 @@ impl Step<Run> for EriS {
             Job::Partner { columns } => {
                 EriManager::hessian_least(&s.dims, &s.aux, s.n_occ, 2 * columns)
             }
+            Job::Held => EriManager::hessian_held_least(&s.dims, &s.aux, s.n_occ, s.n_occ),
             _ => (0, 0),
         };
         let manager = EriManager::new(
@@ -343,7 +352,7 @@ impl Step<Run> for Probe {
         let (n, q, n_atom) = (s.dims.n_ao, s.dims.n_aux, s.basis.natoms() as usize);
         let (device, pinned) = match s.job {
             Job::Gradient => EriManager::gradient_scratch(&s.dims, n_atom),
-            Job::Hessian { .. } | Job::Partner { .. } => {
+            Job::Hessian { .. } | Job::Partner { .. } | Job::Held => {
                 EriManager::hessian_scratch(&s.dims, n_atom, 1, (0, 0))
             }
         };
@@ -469,7 +478,11 @@ impl Step<Run> for Probe {
                     },
                 )
             }
-            Job::Hessian { split, cross } => {
+            Job::Hessian { .. } | Job::Held => {
+                let (split, cross) = match s.job {
+                    Job::Hessian { split, cross } => (split, cross),
+                    _ => (false, Some(o)),
+                };
                 if cross.is_some() {
                     let mut h_m1 = out.h_m1.take().expect("M¹'s staging is home");
                     metric_derivative_into(&s.aux, &mut h_m1);
@@ -1103,6 +1116,68 @@ fn one_occupied_column_a_batch_matches_one_walk() {
                 walk.cross[k]
             );
         }
+    }
+}
+
+/// The cross terms with U held over the walks
+/// (`EriManager::hessian_held_least` at every column, one walk) against
+/// U formed every walk (the buffer at `EriManager::hessian_least`, which
+/// holds no U and one column a batch), on the water, within 1e-10 of each
+/// term's largest element: the same products, in another order.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_held_u_matches_it_formed_every_walk() {
+    let case = case("h2o");
+    let m = &case.molecule;
+    let basis = fb_io::basis::resolve_basis("cc-pvdz")
+        .unwrap()
+        .primitive_normalized()
+        .place(m)
+        .unwrap();
+    let aux = aux_of(m);
+    let dims = EriDims::count(&basis, Some(&aux));
+    let o = case.c.len() / dims.n_ao;
+    let one = EriManager::hessian_least(&dims, &aux, o, 1).0 as u64;
+    let held = EriManager::hessian_held_least(&dims, &aux, o, o).0 as u64;
+    let floor = EriManager::least_mem_per_gpu(&dims, 1, 2);
+    let mem = floor.max(one);
+    // The narrow buffer holds neither U nor a second column; the wide one
+    // holds U at every column, so its one walk takes it.
+    assert!(held > mem, "U held fits the narrow limit {mem} ({held})");
+    let pairs = run_on(&[0], m, Some(&case.c), None, Job::Gradient, &[]).pairs;
+    let kept = run_on(
+        &[0],
+        m,
+        Some(&case.c),
+        Some(floor.max(held)),
+        Job::Held,
+        &pairs,
+    );
+    let formed = run_on(
+        &[0],
+        m,
+        Some(&case.c),
+        Some(mem),
+        Job::Hessian {
+            split: false,
+            cross: Some(1),
+        },
+        &pairs,
+    );
+    for (k, what) in [(0, "coulomb"), (1, "exchange")] {
+        let (off, largest) = worst(&kept.cross[k], &formed.cross[k]);
+        println!(
+            "{what}'s cross term, U held against formed every walk: {off:.2e} of {largest:.3e}, \
+             {:.2e}",
+            off / largest
+        );
+        assert!(largest > 1e-2, "{what}: not empty");
+        assert!(
+            off <= BATCH_BAR * largest,
+            "{what}: {:?} against {:?}",
+            kept.cross[k],
+            formed.cross[k]
+        );
     }
 }
 
