@@ -1,7 +1,8 @@
 //! The closed-shell DF-RHF Hessian after the gradient (`docs/hessian.md`,
 //! "Steps"): `df_hessian`, the [`EriManager`]'s explicit pass and cross
 //! terms at the SCF's occupied C and the gradient pass's fitted pairs, and
-//! `hessian` on gpu0, the metric's `Σ W d²(P|Q)` at the pass's W, the sum
+//! `M¹`, the metric's first derivative, gathered from `hessian_shell`'s
+//! store; and `hessian` on gpu0, the metric's `Σ W d²(P|Q)` at the pass's W, the sum
 //! of the five terms, its symmetrized form, the dipole derivative and,
 //! under `[hessian] moment_derivatives`, the quadrupole's and the
 //! octupole's, the harmonic analysis with the IR intensities and the
@@ -37,7 +38,7 @@ use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager, HessianInto, ResidentScratch};
-use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
+use fb_integrals_host::df_metric_hessian::{metric_first_gather, metric_hessian};
 use fb_integrals_host::r_moment::{components, moment_into};
 use fb_integrals_host::r_moment_gradient::moment_gradient;
 use fb_integrals_host::s_overlap_gradient::overlap_gradient;
@@ -50,6 +51,7 @@ use crate::steps::eri::EriStep;
 use crate::steps::gradient::{DfGradientStep, GradientStep};
 use crate::steps::harmonic::Harmonic;
 use crate::steps::hessian_response::{HessianResponseStep, batch_least};
+use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::one_electron_hessian::OneElectronHessianStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
@@ -100,15 +102,22 @@ const CROSS: [&str; 2] = ["coulomb_cross_hessian.npy", "exchange_cross_hessian.n
 /// equations", "The passes", items 1 and 2), on every GPU under the
 /// [`EriManager`]'s lock: [`EriManager::hessian`] at the SCF's occupied C
 /// and the fitted occupied pairs `df_gradient` left, with M¹, the metric's
-/// first derivative, built on the host pool into pinned scratch and
-/// uploaded to gpu0 for the cross terms. Under `[hessian] terms` the pass
+/// first derivative, gathered on the host pool from `hessian_shell`'s
+/// store by aux shell pair into pinned scratch (bitwise the matrix
+/// [`metric_derivative_into`] builds) and uploaded to gpu0 for the cross
+/// terms. Under `[hessian] terms` the pass
 /// is split into its Coulomb and exchange parts. The ERI buffer holds the
 /// cross terms' batch of occupied columns: the `eri` step makes the
 /// manager at the most columns `[eri] mem_per_gpu` holds. The pass and the cross terms span
 /// every GPU of the run (`docs/hessian.md`, "Every GPU").
 ///
+/// The store always holds M¹ where this step runs: `hessian_shell` drops
+/// only its second derivatives past the host cap, and refuses the plan
+/// when its first derivatives and M¹ are past it.
+///
 /// [`EriManager`]: crate::EriManager
 /// [`EriManager::hessian`]: crate::EriManager::hessian
+/// [`metric_derivative_into`]: fb_integrals_host::df_metric_hessian::metric_derivative_into
 #[derive(Clone, Copy)]
 pub struct DfHessianStep;
 
@@ -214,7 +223,7 @@ fn df_hessian_layout(shared: &Shared, gpu: usize) -> (Layout, Layout, Option<[Sp
 impl Step<MainBus> for DfHessianStep {
     const NAME: &'static str = "df_hessian";
     type Output = DfHessianOutput;
-    type Reads = (EriStep, ScfStep, DfGradientStep);
+    type Reads = (EriStep, ScfStep, DfGradientStep, HessianShellStep);
 
     fn slot(bus: &MainBus) -> &Slot<DfHessianOutput> {
         &bus.df_hessian
@@ -280,7 +289,8 @@ impl Step<MainBus> for DfHessianStep {
         })
     }
 
-    /// M¹ on the host pool, uploaded to gpu0 (a tenant nothing rewrites, so
+    /// M¹ gathered from `hessian_shell`'s store on the host pool, uploaded
+    /// to gpu0 (a tenant nothing rewrites, so
     /// its `Pending` is dropped: the bytes stay carved to the step-end
     /// sync), the fitted Coulomb vector `d = 2 Σ_i c_ii` of the gradient
     /// pass's pairs, then the pass with the cross terms over the DF-RHF
@@ -321,10 +331,11 @@ impl Step<MainBus> for DfHessianStep {
         let mut m1 = scratch.device(GPU0, m1);
         let mut h_m1 = scratch.pinned(GPU0, h_m1);
         let mut h_d = scratch.pinned(GPU0, h_d);
+        let store = view.read(HessianShellStep);
         let metric = scope!("metric derivative");
         shared
             .host_pool()
-            .install(|| metric_derivative_into(aux, &mut h_m1));
+            .install(|| metric_first_gather(aux, store.metric_first(), &mut h_m1));
         drop(held.gpu(GPU0).stream().upload(&mut m1, h_m1)?);
         drop(metric);
         let pairs = pass.pairs();
