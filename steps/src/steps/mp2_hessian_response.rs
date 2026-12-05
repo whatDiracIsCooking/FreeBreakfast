@@ -173,10 +173,14 @@ const ROTATED_FILE: &str = "mp2_rotated_gamma.npy";
 ///    and one trsm against L, the metric factored once by
 ///    `fb_recipes::cholesky`, against `c_Γ = L⁻ᵀ Γ` formed once), Γ^(x),
 ///    its two back-transforms ([`EriManager::lambda`]), the fit on gpu0
-///    (`fit_coordinate`: `L⁻ᵀ Γ^(x)` and the weight Ω^(x)), pass two over
-///    `L⁻ᵀ Γ^(x)` ([`EriManager::three_center`], the scale 2, one Coulomb
-///    pair of zeros), and `Σ M^y Ω^(x)` on the host pool
-///    (`metric_gradient`).
+///    (`fit_coordinate`: `L⁻ᵀ Γ^(x)` and the weight Ω^(x)), `L⁻ᵀ Γ^(x)`
+///    kept in the coordinate's slab of R^x, and `Σ M^y Ω^(x)` on the host
+///    pool (`metric_gradient`);
+/// 5. pass two once over the batch's `L⁻ᵀ Γ^(x)`, a density each
+///    ([`EriManager::three_center`]'s several densities, the scale 2, one
+///    Coulomb pair of zeros), so the derivative integrals are formed once
+///    a launch for up to `FB_THREE_CENTER_GRADIENT_MAX_DENSITIES`
+///    coordinates (#2780).
 ///
 /// The batch's `B̃^x` and R^x are on the host heap and dropped with it;
 /// nothing of `3 n_atom × n_aux n_act n_vir` is held (`docs/mp2_hessian.md`,
@@ -214,7 +218,7 @@ pub struct Mp2HessianAmplitudesOutput {
     lambda: HeapSlab<f64>,
     /// Ω^(x), `n_aux²`.
     omega: HeapSlab<f64>,
-    /// The Coulomb pair's vector, zeros, and the pass's term.
+    /// The Coulomb pair's vector, zeros, and the pass's terms, a batch's.
     zeros: HeapSlab<f64>,
     term: HeapSlab<f64>,
     sizing: Sizing,
@@ -984,7 +988,7 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
             lambda: budget.heap(n * v.max(a)),
             omega: budget.heap(q * q),
             zeros: budget.heap(q),
-            term: budget.heap(x),
+            term: budget.heap(3 * s * x),
             sizing,
         })
     }
@@ -1388,29 +1392,33 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
                     )?;
                 }
                 drop(stage);
-                let pairs: [CoulombPair<'_>; 1] =
-                    [(&out.zeros[..], part(scf.d_device(), 0, n * n))];
-                manager.three_center(
-                    &dims.eri,
-                    (&shared.basis, aux),
-                    held,
-                    &mut pass_scratch,
-                    &pairs,
-                    (&out.store[..qav], c_vir, c_act, 2.0),
-                    &mut out.term[..],
-                    None,
-                )?;
+                // L⁻ᵀ Γ^(x) kept in the coordinate's slab of R^x, which
+                // the phase left and Γ^(x) has read, for the batch's pass
+                // two; the metric's term into the row meanwhile.
+                out.gamma_x[qav * c_at..][..qav].copy_from_slice(&out.store[..qav]);
                 let stage = scope!("metric");
                 let weight = shared
                     .host_pool()
                     .install(|| metric_gradient(aux, &out.omega));
-                for (y, (t, m)) in out.rows[x_all * x..][..x_all]
-                    .iter_mut()
-                    .zip(out.term.iter().zip(&weight))
-                {
-                    *y = t + m;
-                }
+                out.rows[x_all * x..][..x_all].copy_from_slice(&weight);
                 drop(stage);
+            }
+            // 5. Pass two once over the batch's k fitted Γ^(x), the
+            // derivative integrals shared by its densities.
+            let pairs: [CoulombPair<'_>; 1] = [(&out.zeros[..], part(scf.d_device(), 0, n * n))];
+            let terms = &mut out.term[..k * x_all];
+            manager.three_center(
+                &dims.eri,
+                (&shared.basis, aux),
+                held,
+                &mut pass_scratch,
+                &pairs,
+                (&out.gamma_x[..k * qav], c_vir, c_act, 2.0),
+                terms,
+                None,
+            )?;
+            for (row, t) in out.rows[x_all * x0..][..k * x_all].iter_mut().zip(&*terms) {
+                *row += t;
             }
         }
 

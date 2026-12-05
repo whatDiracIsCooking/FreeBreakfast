@@ -1,8 +1,9 @@
 //! The gradient of the fully spherical three-center integrals on the step
 //! layer: one class `(la, lb, lP)`'s share of `Σ Γ_mnP d(mn|P)/dR`, `Γ`
 //! spherical on all three indices, through the workspace's
-//! `ssgeri3<la, lb, lP>`, over `fb_core_gpu::device`'s stream and slices
-//! ([`three_center_gradient_class`]).
+//! `ssgeri3<la, lb, lP>`, or for several densities a launch its
+//! several-density form `ssgeri3_d6`, over `fb_core_gpu::device`'s stream
+//! and slices ([`three_center_gradient_class`]).
 //!
 //! The kernel follows indices it reads from device memory: each cell's
 //! record ranges, its three spherical offsets into `Γ` and its three atoms
@@ -23,7 +24,7 @@ use crate::mmd_records::{RECORD_F64_FIELDS, class_view};
 use crate::{
     FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM,
     FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM, FB_THREE_CENTER_GRADIENT_CELL_FIELDS,
-    fb_three_center_gradient_class,
+    FB_THREE_CENTER_GRADIENT_MAX_DENSITIES, fb_three_center_gradient_class,
 };
 
 /// The fields of one aux record.
@@ -34,9 +35,12 @@ const CELL_FIELDS: usize = FB_THREE_CENTER_GRADIENT_CELL_FIELDS as usize;
 const KERNEL: &str = "fb_three_center_gradient_class";
 
 /// Adds class `(la, lb, lp)`'s share of `Σ_mnP Γ_mnP d(mn|P)/dR` into `g`,
-/// `n_atom × 3` at `3 A + k`, on `stream`: `cells` uploaded into the head
-/// of `cells_dev`, then one [`fb_three_center_gradient_class`] launch. The
-/// upload's [`Pending`] comes back, holding `cells` until its wait.
+/// `n_atom × 3` at `3 A + k`, on `stream`, for each of `n_dens` densities,
+/// `Γ`'s `d`-th slab into `g`'s: `cells` uploaded into the head of
+/// `cells_dev`, then one [`fb_three_center_gradient_class`] launch, whose
+/// several-density kernel forms each element's derivative sums once for
+/// every density. The upload's [`Pending`] comes back, holding `cells`
+/// until its wait.
 ///
 /// - `records` is the class's records, field-major, field `k` of record
 ///   `r` at `k n_rec + r`, as [`mmd_records`](crate::mmd_records) writes
@@ -47,9 +51,11 @@ const KERNEL: &str = "fb_three_center_gradient_class";
 ///   `n_cell`, field-major: each cell's bra record range among `records`,
 ///   its aux record range among `aux`, the first spherical function of its
 ///   bra, ket and aux shells, and those shells' atoms.
-/// - `gamma` is `Γ`, `n_ao × n_ao × n_aux` in real solid harmonics,
-///   element `(m, n, P)` at `(m n_ao + n) n_aux + P`: the `n_aux` rows of
-///   an aux batch, each cell's aux offset relative to it.
+/// - `gamma` is `Γ`, `n_dens` slabs of `n_ao × n_ao × n_aux` in real solid
+///   harmonics, density `d`'s element `(m, n, P)` at `((d n_ao + m) n_ao +
+///   n) n_aux + P`: the `n_aux` rows of an aux batch, each cell's aux
+///   offset relative to it; `g` the densities' `n_atom × 3` one after the
+///   other.
 ///
 /// A cell of two distinct shells stands for both orders, reading
 /// `Γ_mnP + Γ_nmP`; a shell's pair with itself reads its square block once.
@@ -98,22 +104,30 @@ const KERNEL: &str = "fb_three_center_gradient_class";
     "fb_three_center_gradient_class: cells_dev holds cells"
 )]
 #[requires(
+    le!(1, n_dens) && le!(n_dens, FB_THREE_CENTER_GRADIENT_MAX_DENSITIES as usize),
+    "fb_three_center_gradient_class: n_dens is 1 to FB_THREE_CENTER_GRADIENT_MAX_DENSITIES"
+)]
+#[requires(
     le!(1, n_ao)
         && le!(1, n_aux)
-        && fits_i32!(n_ao.checked_mul(n_ao).and_then(|n| n.checked_mul(n_aux))),
-    "fb_three_center_gradient_class: n_ao × n_ao × n_aux is a positive i32"
+        && fits_i32!(
+            (n_ao.checked_mul(n_ao))
+                .and_then(|n| n.checked_mul(n_aux))
+                .and_then(|n| n.checked_mul(n_dens))
+        ),
+    "fb_three_center_gradient_class: n_dens × n_ao × n_ao × n_aux is a positive i32"
 )]
 #[requires(
-    le!(n_ao * n_ao * n_aux, gamma.len()),
-    "fb_three_center_gradient_class: gamma holds n_ao × n_ao × n_aux"
+    le!(n_dens * n_ao * n_ao * n_aux, gamma.len()),
+    "fb_three_center_gradient_class: gamma holds n_dens × n_ao × n_ao × n_aux"
 )]
 #[requires(
-    le!(1, n_atom) && fits_i32!(n_atom),
-    "fb_three_center_gradient_class: n_atom is a positive i32"
+    le!(1, n_atom) && fits_i32!(n_atom.checked_mul(3 * n_dens)),
+    "fb_three_center_gradient_class: n_dens × n_atom × 3 is a positive i32"
 )]
 #[requires(
-    le!(3 * n_atom, g.len()),
-    "fb_three_center_gradient_class: g holds n_atom × 3"
+    le!(3 * n_atom * n_dens, g.len()),
+    "fb_three_center_gradient_class: g holds n_dens × n_atom × 3"
 )]
 // RELEASE: the launcher refuses a class outside its table as
 // FB_LAUNCH_UNSUPPORTED, enqueueing nothing.
@@ -137,7 +151,7 @@ pub fn three_center_gradient_class<'s, H: HostSlice<i32>>(
     n_cell: usize,
     cells: H,
     cells_dev: &mut impl DeviceSliceMut<i32>,
-    (n_ao, n_aux, n_atom): (usize, usize, usize),
+    (n_ao, n_aux, n_atom, n_dens): (usize, usize, usize, usize),
     gamma: &impl DeviceSlice<f64>,
     g: &mut impl DeviceSliceMut<f64>,
 ) -> Result<Pending<'s, H>> {
@@ -159,15 +173,17 @@ pub fn three_center_gradient_class<'s, H: HostSlice<i32>>(
     let _current = ScopedDevice::new(stream.physical());
     // SAFETY: the view's thirteen fields are runs of n_rec doubles inside
     // records, the aux records' five of n_aux_rec inside aux, gamma holds
-    // n_ao² n_aux doubles and g n_atom × 3 (the contracts, each count a
-    // positive i32 and n_ao² n_aux one too, so the casts are exact); every
+    // n_dens n_ao² n_aux doubles and g n_dens n_atom × 3, n_dens at most the
+    // launcher's cap (the contracts, each count a positive i32 and both
+    // products too, so the casts are exact); every
     // cell, checked here and then uploaded just before on this stream from
     // host memory the upload's `Pending` holds unwritten until its wait, has
     // its record ranges inside those runs, its three spherical blocks inside
     // gamma and its three atoms inside g (check_cells), the only indices the
-    // kernel follows; g and cells_dev have no other user until the enqueued
-    // work finishes (DeviceSliceMut's promise); the view is a host value
-    // read before the call returns, which only enqueues.
+    // kernel follows, in every density's slab; g and cells_dev have no
+    // other user until the enqueued work finishes (DeviceSliceMut's
+    // promise); the view is a host value read before the call returns,
+    // which only enqueues.
     let launch = || unsafe {
         fb_three_center_gradient_class(
             stream.raw(),
@@ -180,6 +196,7 @@ pub fn three_center_gradient_class<'s, H: HostSlice<i32>>(
             n_ao as i32,
             n_aux as i32,
             n_atom as i32,
+            n_dens as i32,
             gamma.as_ptr(),
             write_address(g),
         )

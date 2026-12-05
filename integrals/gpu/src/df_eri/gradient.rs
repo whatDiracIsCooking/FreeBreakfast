@@ -32,8 +32,8 @@ use fb_core_gpu::scope;
 use fb_integrals_sys::{
     FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM, FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM,
     FB_THREE_CENTER_GRADIENT_CELL_FIELDS, FB_THREE_CENTER_GRADIENT_CELL_TARGET,
-    FB_THREE_CENTER_HESSIAN_CELL_TARGET, gather_tables, packed_gather, three_center_gradient_class,
-    three_center_hessian_class,
+    FB_THREE_CENTER_GRADIENT_MAX_DENSITIES, FB_THREE_CENTER_HESSIAN_CELL_TARGET, gather_tables,
+    packed_gather, three_center_gradient_class, three_center_hessian_class,
 };
 
 use super::builder::upload_aux;
@@ -50,6 +50,8 @@ use crate::records::{BraRecords, class_of};
 
 /// The fields of one cell of `ssgeri3`.
 const GRADIENT_CELL_FIELDS: usize = FB_THREE_CENTER_GRADIENT_CELL_FIELDS as usize;
+/// The densities one `ssgeri3` launch takes at most.
+const MAX_DENSITIES: usize = FB_THREE_CENTER_GRADIENT_MAX_DENSITIES as usize;
 
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
@@ -264,7 +266,7 @@ pub(super) struct GradientLayout {
 fn gradient_layout(
     d: &EriDims,
     (staged, rows): (usize, usize),
-    (pairs, k): (usize, usize),
+    (pairs, k, dens): (usize, usize, usize),
     cells: usize,
     copies: &[usize],
 ) -> GradientLayout {
@@ -274,7 +276,7 @@ fn gradient_layout(
         weights: r.add::<f64>(n_col),
         tables: r.add::<i32>(2 * n_col),
         staging: r.add::<f64>(staged * n_col),
-        squares: r.add::<f64>((rows * n2).max(q)),
+        squares: r.add::<f64>((rows * n2 * dens).max(q)),
         xy: r.add::<f64>(rows * d.n_ao * k),
         ab: r.add::<f64>(rows * pairs),
         cells: r.add::<i32>(GRADIENT_CELL_FIELDS * cells),
@@ -333,6 +335,10 @@ pub(super) struct Plan<'p> {
     /// Whether Coulomb's and exchange's terms go apart, into the two halves
     /// of the accumulator.
     pub(super) split: bool,
+    /// The densities a batch's Γ holds, each store its own with every
+    /// Coulomb pair added, and a launch takes (`ssgeri3`'s several-density
+    /// form): 1 is one Γ over every store and pair.
+    dens: usize,
 }
 
 /// One GPU's part of a gradient pass: its records, formed again on its
@@ -654,17 +660,18 @@ fn batch_rows(aux: &BasisSet, w: usize) -> usize {
 /// Whether a gradient pass's batches at a width of `w` rows, the staging
 /// for B's rows at a width of `staged`, fit an ERI buffer of `buf` bytes
 /// and a pinned staging of `pinned`, with `kept` the kept pairs of each
-/// class, stores of `shapes` left and right columns and `copies` the
-/// lengths a GPU past gpu0 holds copies of.
+/// class, stores of `shapes` left and right columns, `copies` the
+/// lengths a GPU past gpu0 holds copies of and `dens` the densities a
+/// launch takes, each its own Γ.
 fn batch_fits(
     d: &EriDims,
     aux: &BasisSet,
     kept: &[usize],
-    (shapes, copies): (&[(usize, usize)], &[usize]),
+    stores: (&[(usize, usize)], &[usize], usize),
     (buf, pinned): (usize, usize),
     (staged, w): (usize, usize),
 ) -> bool {
-    let l = batch_layout(d, aux, kept, (shapes, copies), (staged, w));
+    let l = batch_layout(d, aux, kept, stores, (staged, w));
     l.r.bytes() <= buf && l.p.bytes() <= pinned
 }
 
@@ -674,7 +681,7 @@ fn batch_layout(
     d: &EriDims,
     aux: &BasisSet,
     kept: &[usize],
-    (shapes, copies): (&[(usize, usize)], &[usize]),
+    (shapes, copies, dens): (&[(usize, usize)], &[usize], usize),
     (staged, w): (usize, usize),
 ) -> GradientLayout {
     let pairs: usize = shapes.iter().map(|(l, k)| l * k).sum();
@@ -685,7 +692,7 @@ fn batch_layout(
         .max()
         .unwrap_or(0);
     let rows = (batch_rows(aux, staged), batch_rows(aux, w));
-    gradient_layout(d, rows, (pairs, kmax), cells, copies)
+    gradient_layout(d, rows, (pairs, kmax, dens), cells, copies)
 }
 
 /// The lengths a GPU past gpu0 holds copies of on `n_gpus` GPUs, D's
@@ -738,7 +745,7 @@ struct StoreScratch {
 
 fn store_scratch(d: &EriDims, n_atom: usize, pairs: usize, past: (usize, usize)) -> StoreScratch {
     let mut base = scratch_layout_past(d, past);
-    let (len, acc) = (pairs * d.n_aux, 6 * n_atom);
+    let (len, acc) = (pairs * d.n_aux, 6 * n_atom * MAX_DENSITIES);
     let (d_, g) = (base.device.span(len), base.device.span(acc));
     let (h_d, h_g) = (base.pinned.span(len), base.pinned.span(acc));
     StoreScratch {
@@ -838,7 +845,7 @@ impl EriManager {
             d,
             aux,
             &kept,
-            (&square(ks), &copy_lens(d.n_ao, ks, n_gpus)),
+            (&square(ks), &copy_lens(d.n_ao, ks, n_gpus), 1),
             (
                 pair.r.bytes().max(jk.r.bytes()),
                 pair.p.bytes().max(jk.p.bytes()),
@@ -867,12 +874,12 @@ impl EriManager {
         d: &EriDims,
         aux: &BasisSet,
         kept: &[usize],
-        (shapes, copies, n_gpus): (&[(usize, usize)], &[usize], usize),
+        (shapes, copies, n_gpus, dens): (&[(usize, usize)], &[usize], usize, usize),
         (buf, pinned): (usize, usize),
         past_jk: bool,
     ) -> Option<(usize, usize)> {
-        let fits = |w| batch_fits(d, aux, kept, (shapes, copies), (buf, pinned), w);
-        let index = i32::MAX as usize / (d.n_ao * d.n_ao).max(1);
+        let fits = |w| batch_fits(d, aux, kept, (shapes, copies, dens), (buf, pinned), w);
+        let index = i32::MAX as usize / (d.n_ao * d.n_ao * dens).max(1);
         let staged = widest(1, self.jk_width.min(index).max(1), &|w| fits((w, w)));
         if !fits((staged, staged)) {
             return None;
@@ -907,7 +914,7 @@ impl EriManager {
             d,
             bases,
             bra,
-            (&[shape], copies, n_gpus),
+            (&[shape], copies, n_gpus, 1),
             room,
             (split, false),
         )
@@ -923,7 +930,7 @@ impl EriManager {
         d: &'p EriDims,
         bases: (&'p BasisSet, &'p BasisSet),
         bra: &BraRecords<'_>,
-        (shapes, copies, n_gpus): (&[(usize, usize)], Vec<usize>, usize),
+        (shapes, copies, n_gpus, dens): (&[(usize, usize)], Vec<usize>, usize, usize),
         room: (usize, usize),
         (split, past_jk): (bool, bool),
     ) -> Option<Plan<'p>> {
@@ -950,7 +957,7 @@ impl EriManager {
         });
 
         let n_kept: Vec<usize> = kept.iter().map(Vec::len).collect();
-        let stores = (shapes, &copies[..], n_gpus);
+        let stores = (shapes, &copies[..], n_gpus, dens);
         let (staged, width) = self.gradient_batch_width(d, aux, &n_kept, stores, room, past_jk)?;
         let batches = aux_batches(aux, width);
         let (rows_max, rows_wide) = (
@@ -975,8 +982,15 @@ impl EriManager {
             .map(|s| most_sub_cells(aux, &bra_recs, s))
             .max()
             .unwrap_or(0);
-        let layout =
-            |cells| gradient_layout(d, (rows_max, rows_wide), (all_pairs, kmax), cells, &copies);
+        let layout = |cells| {
+            gradient_layout(
+                d,
+                (rows_max, rows_wide),
+                (all_pairs, kmax, dens),
+                cells,
+                &copies,
+            )
+        };
         let slot = widest(cells_max, most, &|cells| {
             let l = layout(cells);
             l.r.bytes() <= room.0 && l.p.bytes() <= room.1
@@ -1005,6 +1019,7 @@ impl EriManager {
             rows_max,
             rows_wide,
             split,
+            dens,
             gl,
         })
     }
@@ -1217,7 +1232,7 @@ impl EriManager {
             d,
             bases,
             &ons[GPU0].bra,
-            (&square(&ks), copy_lens(d.n_ao, &ks, n_gpus), n_gpus),
+            (&square(&ks), copy_lens(d.n_ao, &ks, n_gpus), n_gpus, 1),
             (st0.buf.len(), st0.pinned.len()),
             (into.exchange.is_some(), true),
         ) else {
@@ -1462,7 +1477,7 @@ impl EriManager {
     ) -> (usize, usize) {
         let kept: Vec<usize> = dims.classes.iter().map(|c| c.n_pair).collect();
         let copies = store_copy_lens(dims.n_ao, (n_occ, k), pairs, n_gpus);
-        let l = batch_layout(dims, aux, &kept, (&[(n_occ, k)], &copies), (1, 1));
+        let l = batch_layout(dims, aux, &kept, (&[(n_occ, k)], &copies, 1), (1, 1));
         (l.r.bytes(), l.p.bytes())
     }
 
@@ -1517,6 +1532,20 @@ impl EriManager {
     /// `coulomb` is a fitted vector d, `n_aux` on the host, against a
     /// density D, `n_ao²` on gpu0 ([`CoulombPair`]). The metric's weight is
     /// the caller's: the pass leaves none.
+    ///
+    /// **Several densities.** `store`'s S may be several stores' one after
+    /// the other, each `n_aux × n_occ × k` against the same factors and
+    /// scale, and `three_center` then holds as many terms, `n_atom × 3`
+    /// each in their order, each over its own Γ: its store's Γᴷ and every
+    /// pair's Γᴶ. Up to `FB_THREE_CENTER_GRADIENT_MAX_DENSITIES` of them
+    /// share a batch's launches, `ssgeri3`'s several-density form forming
+    /// the derivative integrals once for all of them, each density's Γ a
+    /// slab of the ERI buffer's batch, so a batch is that many times
+    /// narrower; fewer share one where a batch of one aux shell of more
+    /// does not fit, one at the least, and more than the cap take a pass
+    /// each cap's worth. `exchange` takes one density alone. The MP2
+    /// Hessian's amplitudes contract each coordinate's fitted Γ^(x) so
+    /// (`docs/mp2_hessian.md`, "What a run measured").
     ///
     /// The DF-RHF gradient is the case `k = n_occ`, `R = L = C_occ`, the
     /// store the fitted occupied pairs and one pair `(d, D)`, which
@@ -1590,13 +1619,21 @@ impl EriManager {
         "each factor is whole columns of n_ao rows, one to n_ao of them"
     )]
     #[debug_requires(
-        eq!(store.0.len() * dims.n_ao * dims.n_ao, dims.n_aux * store.1.len() * store.2.len()),
-        "the store is n_aux × n_occ × k"
+        lt!(0, three_center.len()) && eq!(three_center.len() % (3 * bases.0.natoms() as usize), 0),
+        "the term is n_atom × 3 a density, of one or more densities"
     )]
     #[debug_requires(
-        eq!(three_center.len(), 3 * bases.0.natoms() as usize)
-            && exchange.as_ref().is_none_or(|g| g.len() == 3 * bases.0.natoms() as usize),
-        "each term is n_atom × 3"
+        eq!(
+            store.0.len() * dims.n_ao * dims.n_ao * 3 * bases.0.natoms() as usize,
+            dims.n_aux * store.1.len() * store.2.len() * three_center.len()
+        ),
+        "the store is n_aux × n_occ × k a density"
+    )]
+    #[debug_requires(
+        exchange.as_ref().is_none_or(|g| {
+            g.len() == 3 * bases.0.natoms() as usize && three_center.len() == g.len()
+        }),
+        "exchange's term apart is one density's n_atom × 3"
     )]
     #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
     #[track_caller]
@@ -1641,67 +1678,85 @@ impl EriManager {
         let Carved::Store(ons) = carved else {
             unreachable!("the scratch holds a pass's tenants")
         };
-        let work: Vec<_> = gpus.iter_mut().zip(ons.iter_mut()).collect();
-        fan_out(work, |(gpu, on)| on.prepare(gpu, coulomb, d.n_aux))?;
-        let st0 = &state[GPU0];
-        let copies = store_copy_lens(d.n_ao, shape, coulomb.len(), n_gpus);
-        let Some(p) = self.cut(
-            d,
-            bases,
-            &ons[GPU0].bra,
-            (&[shape], copies, n_gpus),
-            (st0.buf.len(), st0.pinned.len()),
-            (exchange.is_some(), true),
-        ) else {
-            return Err(Error::unsupported(
-                "[eri] mem_per_gpu: no gradient batch of one aux shell fits the ERI buffer; \
-                 raise it",
-            ));
-        };
-        self.gradient_width.store(p.width, Ordering::Relaxed);
-
-        // Each density and the two factors to the other GPUs through the
-        // host, behind the caller's work and the records.
-        let srcs: Vec<Part<'_, f64>> = (coulomb.iter().map(|pair| pair.1))
-            .chain([left, right])
-            .collect();
-        copy_parts(&mut state, gpus[GPU0], &p.gl, &srcs)?;
-
-        // The pass, every GPU over its run of the aux batches.
+        let len = 3 * n_atom;
+        let n_dens = three_center.len() / len;
+        let per = shape.0 * shape.1 * d.n_aux;
+        let mut exchange = exchange;
+        let mut done = 0;
         let stage = scope!("pass two");
-        let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
-            .zip(ons.iter_mut())
-            .collect();
-        fan_out(work, |((gpu, st), on)| {
-            let g = gpu.gpu();
-            let run = share(p.batches.len(), g, n_gpus);
-            let copies = copies_of(g, st, &p.gl);
-            let mine: Vec<Part<'_, f64>> = if copies.is_empty() {
-                srcs.clone()
-            } else {
-                (copies.iter().zip(&srcs))
-                    .map(|(copy, src)| part(copy, 0, src.len()))
-                    .collect()
+        while done < n_dens {
+            let work: Vec<_> = gpus.iter_mut().zip(ons.iter_mut()).collect();
+            fan_out(work, |(gpu, on)| on.prepare(gpu, coulomb, d.n_aux))?;
+            let st0 = &state[GPU0];
+            // The most of the densities left, up to a launch's, whose batch
+            // of one aux shell fits; one density when none past it does.
+            let room = (st0.buf.len(), st0.pinned.len());
+            let most = (n_dens - done).min(MAX_DENSITIES);
+            let Some(p) = (1..=most).rev().find_map(|dens| {
+                let shapes = [shape; MAX_DENSITIES];
+                let copies = store_copy_lens(d.n_ao, shape, coulomb.len(), n_gpus);
+                self.cut(
+                    d,
+                    bases,
+                    &ons[GPU0].bra,
+                    (&shapes[..dens], copies, n_gpus, dens),
+                    room,
+                    (exchange.is_some(), true),
+                )
+            }) else {
+                return Err(Error::unsupported(
+                    "[eri] mem_per_gpu: no gradient batch of one aux shell fits the ERI buffer; \
+                     raise it",
+                ));
             };
-            store_pass(&p, run, gpu, st, on, &mine, (shape, scale), slab)
-        })?;
-        stage.end(gpus.iter().map(|g| g.stream()))?;
+            let dens = p.dens;
+            self.gradient_width.store(p.width, Ordering::Relaxed);
 
-        // The sums over the GPUs in GPU order, on the host, onto gpu0's
-        // host end, which the next pass zeroes on the device first.
-        let (on0, ons) = ons.split_first_mut().expect("at least one GPU");
-        let h_g = on0
-            .h_g
-            .as_mut()
-            .expect("the accumulators' host end is home");
-        for on in ons {
-            let g = on.h_g.as_ref().expect("the accumulators' host end is home");
-            h_g.iter_mut().zip(g.iter()).for_each(|(s, x)| *s += x);
+            // Each density and the two factors to the other GPUs through
+            // the host, behind the caller's work and the records.
+            let srcs: Vec<Part<'_, f64>> = (coulomb.iter().map(|pair| pair.1))
+                .chain([left, right])
+                .collect();
+            copy_parts(&mut state, gpus[GPU0], &p.gl, &srcs)?;
+
+            // The pass, every GPU over its run of the aux batches, over
+            // this chunk's slabs of the store.
+            let slabs = &slab[per * done..][..per * dens];
+            let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
+                .zip(ons.iter_mut())
+                .collect();
+            fan_out(work, |((gpu, st), on)| {
+                let g = gpu.gpu();
+                let run = share(p.batches.len(), g, n_gpus);
+                let copies = copies_of(g, st, &p.gl);
+                let mine: Vec<Part<'_, f64>> = if copies.is_empty() {
+                    srcs.clone()
+                } else {
+                    (copies.iter().zip(&srcs))
+                        .map(|(copy, src)| part(copy, 0, src.len()))
+                        .collect()
+                };
+                store_pass(&p, run, gpu, st, on, &mine, (shape, scale), slabs)
+            })?;
+
+            // The sums over the GPUs in GPU order, on the host, onto gpu0's
+            // host end, which the next pass zeroes on the device first.
+            let (on0, rest) = ons.split_first_mut().expect("at least one GPU");
+            let h_g = on0
+                .h_g
+                .as_mut()
+                .expect("the accumulators' host end is home");
+            for on in rest {
+                let g = on.h_g.as_ref().expect("the accumulators' host end is home");
+                h_g.iter_mut().zip(g.iter()).for_each(|(s, x)| *s += x);
+            }
+            three_center[len * done..][..len * dens].copy_from_slice(&h_g[..len * dens]);
+            if let Some(g_k) = exchange.as_deref_mut() {
+                g_k.copy_from_slice(&h_g[len..2 * len]);
+            }
+            done += dens;
         }
-        three_center.copy_from_slice(&h_g[..3 * n_atom]);
-        if let Some(g_k) = exchange {
-            g_k.copy_from_slice(&h_g[3 * n_atom..]);
-        }
+        stage.end(gpus.iter().map(|g| g.stream()))?;
         Ok(())
     }
 
@@ -2481,12 +2536,15 @@ fn store_pass(
     let coulomb: Vec<_> = (densities.iter().enumerate())
         .map(|(i, &density)| (part(&*fitted, q * i, q), density))
         .collect();
-    let stores = [Store {
-        left: factors[0],
-        right: factors[1],
-        shape,
-        scale,
-    }];
+    // One store a density, each its own slab against the same factors.
+    let stores: Vec<Store<'_>> = (0..p.dens)
+        .map(|_| Store {
+            left: factors[0],
+            right: factors[1],
+            shape,
+            scale,
+        })
+        .collect();
     three_center(
         p,
         run,
@@ -2543,7 +2601,10 @@ impl Kernel {
 /// aux momentum on the ring stream, the batch's row count its `n_aux`,
 /// adding into `acc`: its first term over Γᴶ + Γᴷ, or with `p.split` Γᴶ's
 /// into its first term and Γᴷ's into its second, each
-/// [`Kernel::len`] long. The bra and aux records are `records`.
+/// [`Kernel::len`] long. With `p.dens > 1` each store is a density of its
+/// own, its Γᴷ plus every pair's Γᴶ in a slab of the squares, and one
+/// launch takes them all, each density's term at its own [`Kernel::len`]
+/// of `acc`. The bra and aux records are `records`.
 #[allow(clippy::too_many_lines, reason = "the pass, step for step")]
 #[allow(clippy::type_complexity, reason = "a private pass's inputs, grouped")]
 pub(super) fn three_center(
@@ -2562,10 +2623,15 @@ pub(super) fn three_center(
     let (n, q) = (d.n_ao, d.n_aux);
     let n2 = n * n;
     let len = kernel.len(p.bases.0.natoms() as usize);
+    // The densities a launch takes: each store's own Γ, or one over all.
+    let n_dens = if p.dens > 1 { stores.len() } else { 1 };
     let ring: &ForkStream = &st.ring[0];
     let up = ring.stream();
     let (buf, pinned) = (&mut st.buf, &mut st.pinned);
-    let mut squares = buf.tenant(&gl.r.span::<f64>(gl.squares, (rows_max * n2).max(q)));
+    let mut squares = buf.tenant(
+        &gl.r
+            .span::<f64>(gl.squares, (rows_max * n2 * p.dens).max(q)),
+    );
     let mut xy = buf.tenant(&gl.r.span::<f64>(gl.xy, rows_max * n * p.kmax));
     let mut ab = buf.tenant(&gl.r.span::<f64>(gl.ab, rows_max * all_pairs));
     let mut cells_dev = buf.tenant(&gl.r.span::<i32>(gl.cells, GRADIENT_CELL_FIELDS * p.slot));
@@ -2595,51 +2661,59 @@ pub(super) fn three_center(
         ring.join_into(gpu.stream())?;
         stage.end([gpu.stream(), up])?;
         let mut gamma = part_mut(&mut squares, 0, rows * n2);
-        // Γᴷ: per store Y_(Q i),n = Σ_p S_Q,ip R_np, then for each n the
-        // rows × n_ao block 2 s Σ_i Y_(Q i),n L_mi, at Q + rows (m + n_ao n).
-        let mut exchange_terms =
-            |gpu: &mut GpuResources, gamma: &mut PartMut<'_, f64>, beta: f64| -> Status {
-                for (i, (store, &at)) in stores.iter().zip(&p.at_pair).enumerate() {
-                    let (l, k) = store.shape;
-                    let (li, ki) = (l as i32, k as i32);
-                    let rl = r * li;
-                    gpu.gemm(
-                        OP_N,
-                        OP_T,
-                        rl,
-                        ni,
-                        ki,
-                        1.0,
-                        &part(&ab, rows * at, rows * l * k),
-                        rl,
-                        &store.right,
-                        ni,
-                        0.0,
-                        &mut part_mut(&mut xy, 0, rows * n * l),
-                        rl,
-                    )?;
-                    gpu.gemm_strided_batched(
-                        OP_N,
-                        OP_T,
-                        r,
-                        ni,
-                        li,
-                        2.0 * store.scale,
-                        &part(&xy, 0, rows * n * l),
-                        r,
-                        i64::from(rl),
-                        &store.left,
-                        ni,
-                        0,
-                        if i == 0 { beta } else { 1.0 },
-                        gamma,
-                        r,
-                        i64::from(r) * i64::from(ni),
-                        ni,
-                    )?;
-                }
-                Ok(())
-            };
+        // Γᴷ: per store of `which` Y_(Q i),n = Σ_p S_Q,ip R_np, then for
+        // each n the rows × n_ao block 2 s Σ_i Y_(Q i),n L_mi, at Q + rows
+        // (m + n_ao n).
+        let mut exchange_terms = |gpu: &mut GpuResources,
+                                  gamma: &mut PartMut<'_, f64>,
+                                  beta: f64,
+                                  which: Range<usize>|
+         -> Status {
+            let first = which.start;
+            for (i, (store, &at)) in (stores.iter().zip(&p.at_pair).enumerate())
+                .skip(first)
+                .take(which.len())
+            {
+                let (l, k) = store.shape;
+                let (li, ki) = (l as i32, k as i32);
+                let rl = r * li;
+                gpu.gemm(
+                    OP_N,
+                    OP_T,
+                    rl,
+                    ni,
+                    ki,
+                    1.0,
+                    &part(&ab, rows * at, rows * l * k),
+                    rl,
+                    &store.right,
+                    ni,
+                    0.0,
+                    &mut part_mut(&mut xy, 0, rows * n * l),
+                    rl,
+                )?;
+                gpu.gemm_strided_batched(
+                    OP_N,
+                    OP_T,
+                    r,
+                    ni,
+                    li,
+                    2.0 * store.scale,
+                    &part(&xy, 0, rows * n * l),
+                    r,
+                    i64::from(rl),
+                    &store.left,
+                    ni,
+                    0,
+                    if i == first { beta } else { 1.0 },
+                    gamma,
+                    r,
+                    i64::from(r) * i64::from(ni),
+                    ni,
+                )?;
+            }
+            Ok(())
+        };
         // Γᴶ = Σ d ⊗ vec D over the batch's rows, each pair's d and D,
         // added at `beta`.
         let coulomb_term =
@@ -2668,7 +2742,7 @@ pub(super) fn three_center(
                 (
                     &mut cells_dev,
                     &part(&squares, 0, rows * n2),
-                    rows,
+                    (rows, 1),
                     &mut part_mut(acc, 0, len),
                 ),
             )?);
@@ -2682,7 +2756,7 @@ pub(super) fn three_center(
             stage.end([gpu.stream(), up])?;
             let stage = scope!(trace, "gamma");
             let mut gamma = part_mut(&mut squares, 0, rows * n2);
-            exchange_terms(gpu, &mut gamma, 0.0)?;
+            exchange_terms(gpu, &mut gamma, 0.0, 0..stores.len())?;
             stage.end([gpu.stream()])?;
             // The launches read Γ: the ring stream forked behind it.
             let stage = scope!(trace, "launches");
@@ -2694,14 +2768,37 @@ pub(super) fn three_center(
                 (
                     &mut cells_dev,
                     &part(&squares, 0, rows * n2),
-                    rows,
+                    (rows, 1),
                     &mut part_mut(acc, len, len),
+                ),
+            )?);
+            stage
+        } else if n_dens > 1 {
+            // Each store its own density: its Γᴷ, then every pair's Γᴶ.
+            for i in 0..n_dens {
+                let mut gamma = part_mut(&mut squares, i * rows * n2, rows * n2);
+                exchange_terms(gpu, &mut gamma, 0.0, i..i + 1)?;
+                coulomb_term(gpu, &mut gamma, 1.0)?;
+            }
+            stage.end([gpu.stream()])?;
+            // The launches read Γ: the ring stream forked behind it.
+            let stage = scope!(trace, "launches");
+            ring.fork_from(gpu.stream())?;
+            uploads.extend(launch_batch(
+                kernel,
+                records,
+                (ring, pinned, (gl, p.slot), ls, s, &p.kept),
+                (
+                    &mut cells_dev,
+                    &part(&squares, 0, n_dens * rows * n2),
+                    (rows, n_dens),
+                    &mut part_mut(acc, 0, n_dens * len),
                 ),
             )?);
             stage
         } else {
             // Both kernels are linear in Γ: one pass over Γᴶ + Γᴷ.
-            exchange_terms(gpu, &mut gamma, 0.0)?;
+            exchange_terms(gpu, &mut gamma, 0.0, 0..stores.len())?;
             coulomb_term(gpu, &mut gamma, if stores.is_empty() { 0.0 } else { 1.0 })?;
             stage.end([gpu.stream()])?;
             // The launches read Γ: the ring stream forked behind it.
@@ -2714,7 +2811,7 @@ pub(super) fn three_center(
                 (
                     &mut cells_dev,
                     &part(&squares, 0, rows * n2),
-                    rows,
+                    (rows, 1),
                     &mut part_mut(acc, 0, len),
                 ),
             )?);
@@ -2747,7 +2844,8 @@ type Records<'r, 'a> = (
 /// One batch's launches of `kernel` on `ring`'s stream: each launch of
 /// `ls`, a class's kept pairs against the batch's aux shells `shells` of
 /// one momentum, adding its sum over the batch's `rows` of `gamma` into
-/// `acc`. Each launch's cells are cut into sub-cells at the kernel's
+/// `acc`, for each of `n_dens` densities (the gradient's alone past one):
+/// `gamma`'s slabs of `rows × n_ao²` into `acc`'s of [`Kernel::len`]. Each launch's cells are cut into sub-cells at the kernel's
 /// target ([`Split`], `docs/gpu_layer.md`, "Deep contractions"), and made
 /// as kernel launches of at most `slot` sub-cells each, one after the
 /// other on the stream: each written into the pinned staging (`gl`'s
@@ -2766,10 +2864,10 @@ fn launch_batch<'s>(
         &Range<usize>,
         &[Vec<[i32; 6]>],
     ),
-    (cells, gamma, rows, acc): (
+    (cells, gamma, (rows, n_dens), acc): (
         &mut DeviceTenant<i32>,
         &Part<'_, f64>,
-        usize,
+        (usize, usize),
         &mut PartMut<'_, f64>,
     ),
 ) -> Result<Option<Pending<'s, PinnedTenant<i32>>>> {
@@ -2812,7 +2910,17 @@ fn launch_batch<'s>(
             let stream = ring.stream();
             flight = Some(match kernel {
                 Kernel::Gradient => three_center_gradient_class(
-                    stream, class_l, n_rec, rec, n_aux_rec, aux_dev, n_cell, h, cells, dims, gamma,
+                    stream,
+                    class_l,
+                    n_rec,
+                    rec,
+                    n_aux_rec,
+                    aux_dev,
+                    n_cell,
+                    h,
+                    cells,
+                    (dims.0, dims.1, dims.2, n_dens),
+                    gamma,
                     acc,
                 )?,
                 Kernel::Hessian => three_center_hessian_class(
@@ -2999,7 +3107,7 @@ mod tests {
         let kept: Vec<usize> = d.classes.iter().map(|c| c.n_pair).collect();
         let rows = batch_rows(aux, 1);
         assert_eq!((n, rows), (24, 7), "water's orbitals and widest aux shell");
-        let hf = batch_layout(d, aux, &kept, (&square(&[o]), &[]), (1, 1));
+        let hf = batch_layout(d, aux, &kept, (&square(&[o]), &[], 1), (1, 1));
         let at = |k, pairs, gpus| EriManager::three_center_least(d, aux, (o, k), pairs, gpus);
         assert_eq!(at(o, 1, 1), (hf.r.bytes(), hf.p.bytes()));
         let more = 8 * rows * o * (n - o);

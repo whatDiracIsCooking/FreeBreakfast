@@ -1,5 +1,6 @@
 /* The DF three-center integrals' gradient: the launch wrappers over the fully
- * spherical ssgeri3<la, lb, lP> kernels, the workspace's own
+ * spherical ssgeri3<la, lb, lP> kernels and their several-density form
+ * ssgeri3_d6<la, lb, lP>, the workspace's own
  * (tools/emit/df_gradient_kernels.py), its shape that of
  * cpp-final:src/integrals/eri/density_fitting/gradient/gradient_launch.cu's
  * Cartesian three_center_gradient_class as three_center.h forks its energy
@@ -52,16 +53,26 @@ extern "C" {
 /// sub-cells sum to it. The launch shape stays here, with the kernel.
 #define FB_THREE_CENTER_GRADIENT_CELL_TARGET ((int32_t)100000)
 
+/// The densities one fb_three_center_gradient_class launch takes at most:
+/// the generated ssgeri3_d6<la, lb, lP>, whose table gradient_launch.cu
+/// reads by that name (tools/emit/df_gradient_kernels.py's MAX_DENS).
+#define FB_THREE_CENTER_GRADIENT_MAX_DENSITIES ((int32_t)6)
+
 /// Adds class (cls->la, cls->lb, lp)'s share of
-/// sum_mnP gamma_mnP d(mn|P)/dR into g, n_atom x 3 at 3 A + k, on stream:
-/// the generated ssgeri3<la, lb, lp>, one thread per cell, each adding its
-/// nine sums (the bra's, the ket's and the aux shell's atom, per axis)
-/// atomically. Each of the three centres is differentiated by its own rule
+/// sum_mnP gamma_mnP d(mn|P)/dR into g, n_atom x 3 at 3 A + k, on stream,
+/// for each of n_dens densities: gamma's d-th slab, n_ao * n_ao * n_aux
+/// long, into g's, n_atom * 3 long. One density is the generated
+/// ssgeri3<la, lb, lp>, and two to FB_THREE_CENTER_GRADIENT_MAX_DENSITIES
+/// the generated ssgeri3_d6<la, lb, lp>, which forms each element's
+/// derivative sums once for every density. One thread per cell, each
+/// adding its nine sums a density (the bra's, the ket's and the aux
+/// shell's atom, per axis) atomically. Each of the three centres is differentiated by its own rule
 /// and none is inferred from the others, so g summed over the atoms is zero
 /// only to the rounding of the adds.
 ///
-/// gamma is in real solid harmonics on all three indices, element (m, n, P)
-/// at (m n_ao + n) n_aux + P, n_ao the orbital basis's spherical functions
+/// gamma is in real solid harmonics on all three indices, density d's
+/// element (m, n, P) at ((d n_ao + m) n_ao + n) n_aux + P, and g's (A, k)
+/// at (d n_atom + A) 3 + k, n_ao the orbital basis's spherical functions
 /// and n_aux the rows of the aux batch gamma holds, each cell's off_p
 /// relative to that batch. A cell of two distinct shells reads both
 /// gamma_mnP and gamma_nmP, and stands for both orders; a shell's pair with
@@ -79,8 +90,10 @@ extern "C" {
 ///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT for a null cls, a null array (one of
 /// cls's thirteen it reads among them), a count not positive (cls->n_rec
-/// among them) or an n_ao and n_aux whose n_ao * n_ao * n_aux does not fit
-/// the kernels' 32-bit index, and FB_LAUNCH_UNSUPPORTED for a class with no
+/// among them), an n_dens past FB_THREE_CENTER_GRADIENT_MAX_DENSITIES or an
+/// n_dens, n_ao and n_aux whose n_dens * n_ao * n_ao * n_aux, or an n_dens
+/// and n_atom whose n_dens * n_atom * 3, does not fit the kernels' 32-bit
+/// index, and FB_LAUNCH_UNSUPPORTED for a class with no
 /// kernel (0 <= la <= lb <= FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM with
 /// 0 <= lp <= FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM has one), each enqueueing
 /// nothing; otherwise the launch status. Launch errors only: the kernel's
@@ -89,8 +102,8 @@ fb_launch_status fb_three_center_gradient_class(wwr_stream stream,
                                                 const fb_primitive_pair_class_view *cls, int32_t lp,
                                                 int32_t n_aux_rec, const double *aux,
                                                 int32_t n_cell, const int32_t *cells, int32_t n_ao,
-                                                int32_t n_aux, int32_t n_atom, const double *gamma,
-                                                double *g);
+                                                int32_t n_aux, int32_t n_atom, int32_t n_dens,
+                                                const double *gamma, double *g);
 
 /// The fields of one derivative cell (an AO shell pair crossed with an aux
 /// shell), each a segment of n_cell int32s: a gradient cell's first seven,
