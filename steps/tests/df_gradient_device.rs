@@ -438,6 +438,12 @@ fn fused_or_split(
     Ok(())
 }
 
+/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
+/// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
+fn fast_tests() -> bool {
+    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
+}
+
 /// A water with no symmetry, bohr: `fb-integrals-host`'s gradients' own.
 fn water() -> Molecule {
     let at = |element, [x, y, z]: [f64; 3]| Atom {
@@ -1491,9 +1497,17 @@ fn sum(a: &[f64], b: &[f64]) -> Vec<f64> {
 /// - the whole at the narrowest batches the least `[eri] mem_per_gpu`
 ///   gives, many of them, and on two logical GPUs of one card, against
 ///   the plain run.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the store's pass in every split, at
+/// the narrowest batches and on two logical GPUs;
+/// `the_pass_matches_the_energys_difference_on_a_skew_water` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn pass_two_over_a_store_of_every_orbital_is_the_sum_of_its_pieces() {
+    if fast_tests() {
+        return;
+    }
     let plain = store_on(&[0], None);
     let whole = &plain.terms[WHOLE][0];
     let size = largest(whole);

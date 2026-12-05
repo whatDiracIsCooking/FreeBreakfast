@@ -26,6 +26,12 @@ use fb_mp2::{DensityPhase, PairPhase, sum};
 /// whole beside one orbital's.
 const DIMS: (usize, usize, usize) = (480, 7, 130);
 
+/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
+/// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
+fn fast_tests() -> bool {
+    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
+}
+
 /// `o² v² ε`, the bar's factor (`docs/mp2_gradient.md`, "The bars"): the
 /// pair sum's worst-case rounding, every one of a sum's at most
 /// `n_occ² n_vir²` terms rounded the same way, relative to the array's
@@ -303,9 +309,16 @@ fn cards<'a>(
 ///
 /// P_ij and P_ab are also held to what the page says of them: symmetric,
 /// and their traces sum to zero, each at the bar.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the host's densities, its time in
+/// the debug build; `two_gpus_shares_give_the_one_gpu_runs_gamma_and_densities`
+/// is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn gamma_and_the_densities_match_the_hosts_resident_streamed_and_ragged() {
+    if fast_tests() {
+        return;
+    }
     let (q, o, v) = DIMS;
     let (b_ia, eps_occ, eps_vir) = inputs();
     let (gamma, p_ij, p_ab) = host_densities(&b_ia, &eps_occ, &eps_vir);
