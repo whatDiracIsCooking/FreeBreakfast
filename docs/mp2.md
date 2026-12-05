@@ -481,10 +481,33 @@ molecule.
   that set the A100's optimum hide behind it. Across the six rows a
   width moves the phase by at most 6%, and the
   best width differs by card and molecule (8, 16, 24 and 32 each win a
-  row). That gly5 in cc-pVTZ is 5.7% slower at 32 than at 8 on the
-  gfx1200 and flat on the 3080 is not explained: the diagonal blocks'
-  gemms, one an orbital with `n_vir` columns, hold about half its tiles
-  at 32 against a seventh at 8, but they were not timed apart.
+  row). That gly5 in cc-pVTZ is slower at 32 than at 8 on the gfx1200
+  is the pair energies' launches, not the diagonal blocks' gemms
+  (below).
+- **On the gfx1200, gly5 in cc-pVTZ loses at 32 in the energies'
+  launches** (#2651). The same harness, the walk whole and then its
+  gemms and launches re-issued as the walk issues them over `B_ia`
+  already up, each block pair's diagonal gemms, off-diagonal gemm and
+  launch waited for apart, one process, one run a width:
+
+  | Width | Walk | Diagonal gemms | Off-diagonal gemms | Launches, diagonal | Launches, off-diagonal |
+  |---|---|---|---|---|---|
+  | 8 | 11.79 s | 1.67 s, 0.417 TFLOP/s | 9.45 s, 0.431 TFLOP/s | 0.078 s, 457 tiles | 0.264 s, 1512 tiles |
+  | 32 | 12.28 s | 5.77 s, 0.423 TFLOP/s | 5.37 s, 0.433 TFLOP/s | 0.765 s, 1753 tiles | 0.350 s, 864 tiles |
+
+  The walk is 4.2% slower at 32 here (5.7% in the table above, another
+  process). The per-orbital gemms are not the cause: they run at the
+  off-diagonal gemm's rate at both widths, and the gemms together take
+  11.11 s at 8 and 11.14 s at 32. The launches take 0.34 s at 8 and
+  1.11 s at 32, for two reasons. The diagonal launch covers its whole
+  square, 847 of its 1753 tiles above the diagonal at 32 against 199 of
+  457 at 8. And every tile costs more at 32, diagonal or not: 405 to
+  436 µs against 170 to 175 µs, V's leading dimension being 32 × 788
+  against 8 × 788, the only thing a tile's work changes with. The
+  lower-tiles launch would save the 847 tiles, about 0.37 s, 3% of the
+  phase on this card at this width; the slower tile it would not. E_corr
+  of the seeded `B_ia` is the same to 12 digits in the walk and the
+  re-issued parts at both widths.
 - **The odd and even effect does not reproduce on either card.** gly10
   at every width from 16 to 22, one process a card, and its
   off-diagonal gemm alone at the same sides (the width times 579 square,

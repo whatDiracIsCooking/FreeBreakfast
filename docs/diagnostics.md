@@ -318,9 +318,13 @@ emptied below the accepted budget aborts there. An `Allocation` error is a
 value in one place only: the final node refusing a plan over a cap, before
 anything is launched. It keeps the kind, and exit code 2, because it is the
 same failure reported earlier. Admission reads it once: `fb_steps::run`,
-given that refusal of a plan whose MO store only `[hessian]
-mo_store_product`'s default wants, plans it once more without the store
-([`hessian.md`](hessian.md), "The CPHF's product from the MO store").
+given the host cap's refusal of a plan whose MO store only defaults want
+(`[hessian] mo_store_product` unset, `explicit_orbital_hessian` not set
+true, the store neither written nor loaded), plans it once more with both
+defaults off: without the store, and under `calculation = "mp2_hessian"`
+without the explicit orbital Hessian's triangle built from it
+([`hessian.md`](hessian.md), "The CPHF's product from the MO store";
+[`mp2_hessian.md`](mp2_hessian.md), "Config").
 
 ### Sticky faults
 
