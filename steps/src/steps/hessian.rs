@@ -185,17 +185,24 @@ pub(crate) fn cross_columns(shared: &Shared) -> usize {
 }
 
 /// `df_hessian`'s scratch on each GPU: [`EriManager::hessian_scratch`]'s
-/// bytes at the start of each kind, then on gpu0 M¹, `3 n_aux²`, and its
-/// pinned host end. One layout for `mem_budget`'s declaration and `run`'s
+/// bytes at its one Coulomb pair at the start of each kind, then on gpu0
+/// M¹, `3 n_aux²`, its pinned host end, and the pair's fitted vector d,
+/// `n_aux` pinned. One layout for `mem_budget`'s declaration and `run`'s
 /// carving.
-fn df_hessian_layout(shared: &Shared, gpu: usize) -> (Layout, Layout, Option<[Span<f64>; 2]>) {
+fn df_hessian_layout(shared: &Shared, gpu: usize) -> (Layout, Layout, Option<[Span<f64>; 3]>) {
     let dims = &shared.dims;
-    let (device_bytes, pinned_bytes) = EriManager::hessian_scratch(&dims.eri, dims.n_atom);
+    let (device_bytes, pinned_bytes) = EriManager::hessian_scratch(&dims.eri, dims.n_atom, 1);
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let _: Span<u8> = device.span(device_bytes);
     let _: Span<u8> = pinned.span(pinned_bytes);
     let q = dims.eri.n_aux;
-    let m1 = (gpu == GPU0).then(|| [device.span(3 * q * q), pinned.span(3 * q * q)]);
+    let m1 = (gpu == GPU0).then(|| {
+        [
+            device.span(3 * q * q),
+            pinned.span(3 * q * q),
+            pinned.span(q),
+        ]
+    });
     (device, pinned, m1)
 }
 
@@ -212,8 +219,9 @@ impl Step<MainBus> for DfHessianStep {
         Placement::AllGpus
     }
 
-    /// [`EriManager::hessian_scratch`]'s bytes on every GPU, at the start
-    /// of each kind's region, then M¹ and its host end on gpu0; the
+    /// [`EriManager::hessian_scratch`]'s bytes on every GPU at one Coulomb
+    /// pair, at the start of each kind's region, then M¹, its host end and
+    /// the pair's fitted vector on gpu0; the
     /// manager's lock and every GPU's; the terms on the heap.
     ///
     /// # Errors
@@ -269,7 +277,10 @@ impl Step<MainBus> for DfHessianStep {
 
     /// M¹ on the host pool, uploaded to gpu0 (a tenant nothing rewrites, so
     /// its `Pending` is dropped: the bytes stay carved to the step-end
-    /// sync), then the pass with the cross terms; or, loading, the step's
+    /// sync), the fitted Coulomb vector `d = 2 Σ_i c_ii` of the gradient
+    /// pass's pairs, then the pass with the cross terms over the DF-RHF
+    /// store: the pairs against C on both sides at s = −1, `k = n_occ`,
+    /// and the one pair `(d, D)`, D the SCF's; or, loading, the step's
     /// files in their place.
     ///
     /// # Errors
@@ -301,15 +312,21 @@ impl Step<MainBus> for DfHessianStep {
         let manager = view.read(EriStep);
         let manager = manager.fitted()?;
         let (_, _, m1) = df_hessian_layout(shared, GPU0);
-        let [m1, h_m1] = m1.ok_or_else(|| Error::config("df_hessian's M¹ is gpu0's"))?;
+        let [m1, h_m1, h_d] = m1.ok_or_else(|| Error::config("df_hessian's M¹ is gpu0's"))?;
         let mut m1 = scratch.device(GPU0, m1);
         let mut h_m1 = scratch.pinned(GPU0, h_m1);
+        let mut h_d = scratch.pinned(GPU0, h_d);
         let metric = scope!("metric derivative");
         shared
             .host_pool()
             .install(|| metric_derivative_into(aux, &mut h_m1));
         drop(held.gpu(GPU0).stream().upload(&mut m1, h_m1)?);
         drop(metric);
+        let pairs = pass.pairs();
+        for (row, v) in h_d.iter_mut().enumerate() {
+            *v = 2.0 * (0..o).map(|i| pairs[q * (i + o * i) + row]).sum::<f64>();
+        }
+        let c = part(scf.c_device(), 0, n * o);
         let _terms = scope!(info, "three-center and cross terms");
         let [cross_j, cross_k] = &mut out.cross;
         manager.hessian(
@@ -317,8 +334,8 @@ impl Step<MainBus> for DfHessianStep {
             (&shared.basis, aux),
             held,
             scratch,
-            (part(scf.c_device(), 0, n * o), o),
-            pass.pairs(),
+            &[(&h_d, part(scf.d_device(), 0, n * n))],
+            (pairs, c, c, -1.0),
             HessianInto {
                 three_center: &mut out.three_center[..],
                 exchange: out.exchange.as_mut().map(|h| &mut h[..]),
