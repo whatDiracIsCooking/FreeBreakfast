@@ -572,6 +572,66 @@ is the sum's price; the remedy is a narrower batch in the step concerned,
 and past that `Output`s packed by the closure, built when a chain is
 first refused.
 
+## The MO store
+
+The fitted tensor carried to the SCF's orbitals by blocks, the
+`mo_store` step's `Output` (#2490), for the readers that work in the
+orbital basis: the CPHF's product (#2483), the explicit orbital Hessian
+(#2491), the gradient's `A` (#2583).
+
+| Block | Row `Q` | Doubles |
+|---|---|---|
+| `(ij\|Q)` | the occupied triangle, `i ≥ j` | `n_aux n_occ (n_occ + 1) / 2` |
+| `(ai\|Q)` | every virtual against every occupied orbital, `n_vir × n_occ` column-major | `n_aux n_vir n_occ` |
+| `(ab\|Q)` | the virtual triangle, `a ≥ b` | `n_aux n_vir (n_vir + 1) / 2` |
+
+- **After the SCF, beside B.** The step reads `eri` and `scf` and runs
+  once the orbitals are converged. AO B stays `eri`'s `Output`, read by
+  every step that reads it today; the store overwrites nothing of it. The
+  price is host memory: the three blocks are about one more packed B
+  (0.96 of it at gly5), and the build's chunk an eighth of them more.
+- **On the host, in aux rows.** Each block is `n_aux` rows, row `Q` one
+  contiguous run, so a batch of aux rows is one slice, as it is of B's
+  host copy; the triangles are packed by rows of the lower triangle, as
+  PySCF packs a transformed `cderi`. Never required resident.
+- **Built by the manager, batched over B's rows on every GPU.**
+  `EriManager::mo_store` is a run of the manager's orbital-block
+  transforms (`EriManager::transform`), each over every GPU's share of
+  B's rows, its resident rows where they lie and the rest streamed, at
+  the transform's aux batch inside `[eri] mem_per_gpu`: per aux row
+  `B_Q C_left`, then `C_rightᵀ (B_Q C_left)`, about `2 n_ao³`
+  multiply-adds a row. A transform takes as many left orbitals as the
+  chunk holds against the right run their rows read (a triangle's left
+  `p0..p1` against `0..p1`), and the host copies its aux-fastest slab
+  into the blocks' rows.
+- **No resident MO row.** A GPU has one remainder claim and `eri` holds
+  it for B's rows. The store keeps nothing on a GPU: every reader streams
+  its rows. Whether a response's passes should have the remainder in
+  place of B's rows once the SCF is done is a reader's question, with a
+  number, settled when the first reader lands.
+- **Every block, where the step is planned.** No calculation plans
+  `mo_store` yet; its first reader does, and builds all three. The
+  vir-vir block is the large one and only the response reads it, so a
+  gradient alone does not plan the step. The occupied block is the
+  gradient's `A` before its fit, held once: where a run's graph has the
+  store, the gradient reads `(ij|Q)` from it and skips its first pass
+  (#2583), rather than forming a second copy.
+- **Its files come with its plan.** `plan` adds only a step with its
+  files ([`step_files.md`](step_files.md), "Files"), and no calculation
+  plans this one yet: the reader that first plans it gives it `[mo_store]
+  write` and `load`, the three blocks as `.npy` files in their rows, which
+  are also the direct check against PySCF's transformed `cderi`.
+- **What the plan refuses**: a set `[eri] mem_per_gpu` under the store's
+  least transform at one aux row (`EriManager::mo_store_fits`), and the
+  blocks with the chunk past the host cap, naming their bytes, both in
+  budget mode.
+
+The bar of the store's case is the two gemms' rounding against `C_pᵀ B_Q
+C_q` summed on the host from the same run's B and C: `(2 n_ao + n_ao²) ε`
+of the largest `Σ_mn |C_mp| |B_Q,mn| |C_nq|`, on water and carbon
+monoxide, at forced batches and over two logical GPUs of one card
+(`fb-steps`' `steps/src/steps/mo_store.rs`).
+
 ## What the budget measured
 
 The prototype's numbers, of the design `fb_core_gpu::budget` and `fb-steps`

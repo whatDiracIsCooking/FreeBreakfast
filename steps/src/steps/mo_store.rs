@@ -1,0 +1,422 @@
+//! `mo_store`, the fitted tensor in the SCF's orbitals after the SCF
+//! (`docs/memory.md`, "The MO store"): the [`EriManager`]'s
+//! [`mo_store`](EriManager::mo_store) at the converged C, on every GPU,
+//! its `Output` the blocks `(ij|Q)`, `(ai|Q)` and `(ab|Q)` on the host
+//! heap beside AO B, which stays `eri`'s `Output`. It reads `eri` and
+//! `scf`. No calculation plans it yet: its first reader does, and gives it
+//! its files, which [`plan`](crate::plan) asks of a step it adds.
+
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
+use fb_core_gpu::device::part;
+use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_integrals::df_eri::EriManager;
+
+use crate::bus::{MainBus, Shared};
+use crate::steps::eri::EriStep;
+use crate::steps::scf::ScfStep;
+use crate::steps::{aux_basis, lock_eri_and_every_gpu, table};
+
+/// The `mo_store` step: all-GPU, reading the manager and the SCF.
+#[derive(Clone, Copy)]
+pub struct MoStoreStep;
+
+/// The MO store on the host heap, every occupied and every virtual
+/// orbital of the closed shell, in the rows
+/// [`EriManager::mo_store`] lays out: row `Q` of each block one contiguous
+/// run, the triangles packed by rows of the lower triangle.
+pub struct MoStoreOutput {
+    oo: HeapSlab<f64>,
+    vo: HeapSlab<f64>,
+    vv: HeapSlab<f64>,
+    chunk: HeapSlab<f64>,
+    width: usize,
+}
+
+impl MoStoreOutput {
+    /// `(ij|Q)`, `n_aux × n_occ (n_occ + 1) / 2`.
+    #[must_use]
+    pub fn oo(&self) -> &[f64] {
+        &self.oo
+    }
+
+    /// `(ai|Q)`, `n_aux × n_vir n_occ`.
+    #[must_use]
+    pub fn vo(&self) -> &[f64] {
+        &self.vo
+    }
+
+    /// `(ab|Q)`, `n_aux × n_vir (n_vir + 1) / 2`.
+    #[must_use]
+    pub fn vv(&self) -> &[f64] {
+        &self.vv
+    }
+
+    /// The narrowest aux batch the build's transforms ran at, in rows of
+    /// B: a measurement.
+    #[must_use]
+    pub fn aux_batch_width(&self) -> usize {
+        self.width
+    }
+}
+
+/// The store's `(n_occ, n_vir)` at `shared`: every occupied and every
+/// virtual orbital of the closed shell.
+///
+/// # Errors
+/// `Unsupported` for an open shell; `InvalidConfig` for a basis with no
+/// virtual orbital.
+fn orbitals(shared: &Shared) -> Result<(usize, usize)> {
+    let d = &shared.dims;
+    if d.n_alpha != d.n_beta {
+        return Err(Error::unsupported(format!(
+            "the {} step is the closed shell's: {} alpha and {} beta electrons",
+            MoStoreStep::NAME,
+            d.n_alpha,
+            d.n_beta
+        )));
+    }
+    let n_vir = d.n_ao.saturating_sub(d.n_beta);
+    if d.n_beta == 0 || n_vir == 0 {
+        return Err(Error::config(format!(
+            "the {} step needs an occupied and a virtual orbital: {} of {} orbitals are occupied",
+            MoStoreStep::NAME,
+            d.n_beta,
+            d.n_ao
+        )));
+    }
+    Ok((d.n_beta, n_vir))
+}
+
+impl Step<MainBus> for MoStoreStep {
+    const NAME: &'static str = "mo_store";
+    type Output = MoStoreOutput;
+    type Reads = (EriStep, ScfStep);
+
+    fn slot(bus: &MainBus) -> &Slot<MoStoreOutput> {
+        &bus.mo_store
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    /// The three blocks and the build's chunk on the heap
+    /// ([`EriManager::mo_store_lens`]), charged whole; the manager's lock
+    /// and every GPU's, as any reader of the manager. No scratch of its
+    /// own: the transforms' batches are tenants of the ERI buffer.
+    ///
+    /// # Errors
+    /// [`orbitals`]'s; `InvalidConfig` with no `[eri]`. `Unsupported`:
+    /// [`EriManager::mo_store_fits`]'s, a set `[eri] mem_per_gpu` under
+    /// the store's least; and a store past the host cap, naming its bytes
+    /// and the cap's, so `--budget-only` says so before the SCF.
+    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<MoStoreOutput> {
+        let (o, v) = orbitals(shared)?;
+        aux_basis::<Self>(shared)?;
+        let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
+        let dims = &shared.dims;
+        EriManager::mo_store_fits(&dims.eri, (o, v), eri.mem_per_gpu)?;
+        let q = dims.eri.n_aux;
+        let lens = EriManager::mo_store_lens(q, (o, v));
+        let bytes = lens
+            .and_then(|l| l.iter().try_fold(0usize, |sum, len| sum.checked_add(*len)))
+            .and_then(|len| len.checked_mul(size_of::<f64>()));
+        let Some(([oo, vo, vv, chunk], _)) = lens
+            .zip(bytes)
+            .filter(|&(_, bytes)| bytes as u64 <= shared.host_cap)
+        else {
+            return Err(Error::unsupported(format!(
+                "the MO store of {o} occupied and {v} virtual orbitals over {q} aux functions \
+                 takes {} bytes of the host heap with its build's chunk, past the host cap's {}",
+                bytes.map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
+                shared.host_cap
+            )));
+        };
+        lock_eri_and_every_gpu(budget);
+        Ok(MoStoreOutput {
+            oo: budget.heap(oo),
+            vo: budget.heap(vo),
+            vv: budget.heap(vv),
+            chunk: budget.heap(chunk),
+            width: 0,
+        })
+    }
+
+    /// The store at the SCF's C.
+    ///
+    /// # Errors
+    /// [`EriManager::mo_store`]'s; the wrapper names the step.
+    fn run(
+        out: &mut MoStoreOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        let shared = view.shared();
+        let (o, v) = orbitals(shared)?;
+        let n = shared.dims.n_ao;
+        let scf = view.read(ScfStep);
+        let manager = view.read(EriStep);
+        out.width = manager.fitted()?.mo_store(
+            (&shared.dims.eri, &shared.basis),
+            held,
+            (part(scf.c_device(), 0, n * (o + v)), o, v),
+            &mut out.chunk,
+            (&mut out.oo, &mut out.vo, &mut out.vv),
+        )?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The store's bytes on a dry plan (tier 3), and the store on water and
+    //! carbon monoxide against `C_pᵀ B_Q C_q` summed on the host from the
+    //! same run's B and C (tier 4), at the plain plan, forced batches and
+    //! two logical GPUs of one card.
+    //!
+    //! **The bar, by analysis, one run.** An element is two dot products
+    //! of `n_ao` terms on the card, `X_Q = B_Q C_p` then `C_qᵀ X_Q`, whose
+    //! rounding is at most `2 n_ao ε S` with `S = Σ_mn |C_mp| |B_Q,mn|
+    //! |C_nq|`, and the host's sum over the same `n_ao²` terms another
+    //! `n_ao² ε S`: the bar is `(2 n_ao + n_ao²) ε` of the largest `S`, a
+    //! bound the run computes beside its reference.
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test's own plans: it reads its results back, the harness waits"
+    )]
+    #![allow(
+        clippy::disallowed_macros,
+        reason = "a test's host data, outside any step's run"
+    )]
+
+    use super::*;
+    use std::path::Path;
+
+    use fb_core_gpu::budget::Backing;
+    use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
+    use fb_integrals::df_eri::pair_columns;
+
+    use crate::bus::{Config, ScfTable};
+    use crate::steps::core_hamiltonian::CoreHamiltonianStep;
+    use crate::steps::guess::GuessStep;
+    use crate::steps::metric::MetricStep;
+    use crate::steps::orthogonalizer::OrthogonalizerStep;
+    use crate::steps::overlap::OverlapStep;
+
+    /// `xyz` in cc-pVDZ / cc-pVDZ-JKFIT with `eri` and `resources` appended
+    /// to their tables, writing nothing.
+    fn config(xyz: &str, eri: &str, resources: &str) -> Config {
+        let text = format!(
+            "[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \
+             \"cc-pvdz-jkfit\"\n{eri}[resources]\n{resources}"
+        );
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
+        let mut config = Config::parse(&text, &dir).unwrap();
+        config.output = None;
+        config.scf.get_or_insert_with(ScfTable::default);
+        config
+    }
+
+    /// The chain to the SCF, with the store after it when `store`.
+    fn plan(config: Config, backing: Backing, store: bool) -> (Plan<MainBus>, Executor) {
+        let mut dag = Dag::new();
+        dag.add(OverlapStep)
+            .add(CoreHamiltonianStep)
+            .add(GuessStep)
+            .add(OrthogonalizerStep)
+            .add(MetricStep)
+            .add(EriStep)
+            .add(ScfStep);
+        if store {
+            dag.add(MoStoreStep);
+        }
+        let plan = dag.build(MainBus::setup(config, backing).unwrap()).unwrap();
+        let executor = Executor::new(2);
+        plan.budget(&executor).unwrap();
+        (plan, executor)
+    }
+
+    /// Water's dry plan charges the heap the three blocks and the chunk,
+    /// 116 aux functions, five occupied and nineteen virtual orbitals,
+    /// and nothing else; a dry budget allocates nothing.
+    #[test]
+    fn waters_dry_plan_charges_the_three_blocks_and_the_chunk() {
+        let heap = |store| {
+            let (plan, _) = plan(config("h2o.xyz", "", ""), Backing::Dry, store);
+            let total = plan.bus().ledger().heap_total();
+            if store {
+                assert!(plan.output(MoStoreStep).vv().is_empty(), "nothing is made");
+            }
+            total
+        };
+        let [oo, vo, vv, chunk] = EriManager::mo_store_lens(116, (5, 19)).unwrap();
+        assert_eq!((oo, vo, vv), (116 * 15, 116 * 95, 116 * 190));
+        assert_eq!(chunk, 116 * 300 / 8);
+        let charged = heap(true) - heap(false);
+        assert_eq!(charged, 8 * (oo + vo + vv + chunk) as u64);
+    }
+
+    /// What a run left: the blocks, the host's reference and its bound
+    /// `S` (the module's bar), the width and n_ao.
+    struct Found {
+        store: [Vec<f64>; 3],
+        host: [Vec<f64>; 3],
+        largest_s: f64,
+        width: usize,
+        n_ao: usize,
+        resident: Vec<usize>,
+    }
+
+    /// The store of `config`'s run, and its reference from the run's own B
+    /// and C: each row of B spread into its square by the columns' AO
+    /// pairs, `B_Q C` and `|B_Q| |C|`, then each block's elements and
+    /// their bound.
+    fn run(config: Config) -> Found {
+        let (plan, executor) = plan(config, Backing::Real, true);
+        plan.execute(&executor).expect("the store's chain runs");
+        let shared = plan.bus().shared();
+        let (dims, (o, v)) = (&shared.dims, orbitals(shared).unwrap());
+        let (n, q, n_col) = (dims.n_ao, dims.eri.n_aux, dims.eri.n_col);
+        assert!(plan.output(ScfStep).converged(), "the SCF converged");
+        let c = plan.output(ScfStep).c().to_vec();
+        let eri = plan.output(EriStep);
+        let manager = eri.fitted().unwrap();
+        let (b, _) = manager.b_whole().expect("B is read back");
+        let mut pair = vec![(0, 0); n_col];
+        pair_columns(&dims.eri, &shared.basis, |col, m, nn, _| {
+            pair[col] = (m as usize, nn as usize);
+        });
+        let lens = EriManager::mo_store_lens(q, (o, v)).unwrap();
+        let mut host: [Vec<f64>; 3] = std::array::from_fn(|k| Vec::with_capacity(lens[k]));
+        let mut largest_s = 0.0_f64;
+        let mut square = vec![0.0; n * n];
+        let mut half = vec![0.0; n * n];
+        let mut half_abs = vec![0.0; n * n];
+        for row in 0..q {
+            square.fill(0.0);
+            for (&(m, nn), &x) in pair.iter().zip(&b[row * n_col..][..n_col]) {
+                square[m + n * nn] = x;
+                square[nn + n * m] = x;
+            }
+            for p in 0..n {
+                for m in 0..n {
+                    let (mut s, mut a) = (0.0, 0.0);
+                    for nn in 0..n {
+                        s += square[m + n * nn] * c[nn + n * p];
+                        a += (square[m + n * nn] * c[nn + n * p]).abs();
+                    }
+                    half[m + n * p] = s;
+                    half_abs[m + n * p] = a;
+                }
+            }
+            let mut element = |p: usize, r: usize| {
+                let (mut s, mut a) = (0.0, 0.0);
+                for m in 0..n {
+                    s += c[m + n * p] * half[m + n * r];
+                    a += c[m + n * p].abs() * half_abs[m + n * r];
+                }
+                largest_s = largest_s.max(a);
+                s
+            };
+            for i in 0..o {
+                for j in 0..=i {
+                    host[0].push(element(i, j));
+                }
+            }
+            for i in 0..o {
+                for a in 0..v {
+                    host[1].push(element(o + a, i));
+                }
+            }
+            for a in 0..v {
+                for b in 0..=a {
+                    host[2].push(element(o + a, o + b));
+                }
+            }
+        }
+        let out = plan.output(MoStoreStep);
+        Found {
+            store: [out.oo().to_vec(), out.vo().to_vec(), out.vv().to_vec()],
+            host,
+            largest_s,
+            width: out.aux_batch_width(),
+            n_ao: n,
+            resident: manager.resident_rows().to_vec(),
+        }
+    }
+
+    /// The largest difference of `a` and `b` over every block.
+    fn off(a: &[Vec<f64>; 3], b: &[Vec<f64>; 3]) -> f64 {
+        (a.iter().zip(b))
+            .flat_map(|(x, y)| x.iter().zip(y))
+            .fold(0.0_f64, |m, (x, y)| {
+                if (x - y).is_nan() {
+                    f64::INFINITY
+                } else {
+                    m.max((x - y).abs())
+                }
+            })
+    }
+
+    /// The module's bar for `found`, against the host.
+    fn bar(found: &Found) -> f64 {
+        let n = found.n_ao as f64;
+        (2.0 * n + n * n) * f64::EPSILON * found.largest_s
+    }
+
+    /// `found`'s store against its host reference at the bar.
+    fn check(what: &str, found: &Found) {
+        let largest = (found.host.iter().flatten()).fold(0.0_f64, |m, x| m.max(x.abs()));
+        let (off, bar) = (off(&found.store, &found.host), bar(found));
+        println!(
+            "{what}: max |(pq|Q)| = {largest:.3e}, max S = {:.3e}, max |store - host| = \
+             {off:.2e} against {bar:.2e}; aux batches of {} rows, resident {:?}",
+            found.largest_s, found.width, found.resident
+        );
+        assert!(largest > 1e-2, "{what}: the store is not empty");
+        assert!(off <= bar, "{what}: {off:e} past {bar:e}");
+    }
+
+    /// Water's and carbon monoxide's stores at the plain plan against the
+    /// host's `C_pᵀ B_Q C_q`, every element of the three blocks at the
+    /// bar. Needs a GPU.
+    #[test]
+    #[ignore = "tier 4: needs a GPU"]
+    fn the_blocks_are_the_host_transform_of_b_on_water_and_co() {
+        for xyz in ["h2o.xyz", "co.xyz"] {
+            check(xyz, &run(config(xyz, "", "")));
+        }
+    }
+
+    /// Water's store at forced batches (the least `[eri] mem_per_gpu` of
+    /// the SCF's ring and the store's: B streamed, a few rows a batch),
+    /// and over two logical GPUs of one card (each its share of B's rows,
+    /// the blocks crossing through the host), each against the host from
+    /// its own run's B and C at the bar, as the plain plan's is in
+    /// [`the_blocks_are_the_host_transform_of_b_on_water_and_co`]. Each run
+    /// has its own SCF, whose orbitals may differ in sign from another's,
+    /// so the stores are held to their own references, not to each other.
+    /// Needs a GPU.
+    #[test]
+    #[ignore = "tier 4: needs a GPU"]
+    fn forced_batches_and_two_gpus_give_the_host_transform() {
+        let (probe, _) = plan(config("h2o.xyz", "", ""), Backing::Dry, false);
+        let shared = probe.bus().shared();
+        let least = crate::steps::eri::EriStep::least_mem_per_gpu(&shared.dims, 2)
+            .max(EriManager::mo_store_least(&shared.dims.eri, (5, 19)).0 as u64);
+        let forced = run(config("h2o.xyz", &format!("mem_per_gpu = {least}\n"), ""));
+        let two = run(config("h2o.xyz", "", "devices = [0, 0]\n"));
+        for (what, found) in [("forced batches", &forced), ("two GPUs", &two)] {
+            check(what, found);
+        }
+        assert!(
+            4 * forced.width <= shared.dims.eri.n_aux,
+            "forced batches of a few rows: {}",
+            forced.width
+        );
+        assert_eq!(two.resident.len(), 2, "two GPUs");
+    }
+}

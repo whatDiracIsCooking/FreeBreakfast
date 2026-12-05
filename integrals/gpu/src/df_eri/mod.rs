@@ -63,6 +63,11 @@
 //!   Coulomb pair takes, with [`EriManager::coulomb_vector_least`] and
 //!   [`EriManager::coulomb_vector_fits`] the plan's questions
 //!   (`docs/mp2_gradient.md`, "The store").
+//! - [`EriManager::mo_store`]: the MO store, B carried to the SCF's
+//!   orbitals by blocks, `(ij|Q)`, `(ai|Q)` and `(ab|Q)`, left in a
+//!   caller's host slabs beside AO B, with [`EriManager::mo_store_lens`],
+//!   [`EriManager::mo_store_least`] and [`EriManager::mo_store_fits`] the
+//!   plan's questions (`docs/memory.md`, "The MO store").
 //!
 //! It runs inside a step's `run`, so the crate carries `fb-steps`' lint
 //! list (its `clippy.toml`): no host sync but a ring's and the screen's,
@@ -120,6 +125,7 @@ mod jk_derivative;
 mod lambda;
 mod layout;
 mod manager;
+mod mo_store;
 mod pass;
 mod rotation;
 mod slab;
