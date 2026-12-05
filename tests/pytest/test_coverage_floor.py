@@ -266,12 +266,16 @@ class _Metrics:
 
 
 def _night(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, crates: dict, floor_text: str
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    crates: dict,
+    floor_text: str,
+    slow: int = 0,
 ) -> tuple[int, dict]:
-    """nightly_run with the suites and the record stood in for and the
-    coverage run returning `crates`, held to `floor_text`. Its exit status
-    and the issue it filed: whether the night passed, and the failures its
-    body lists."""
+    """nightly_run with the suites and the record stood in for, the
+    coverage run returning `crates`, held to `floor_text`, and the
+    slow-case check naming `slow` cases. Its exit status and the issue it
+    filed: whether the night passed, and the failures its body lists."""
     floors = tmp_path / "coverage_floor.toml"
     floors.write_text(floor_text)
     run = gates.CoverageRun(0, ["fb-a"], crates, [], None)
@@ -304,7 +308,7 @@ def _night(
     )
     monkeypatch.setattr(gates, "run_cases", lambda *a: [])
     monkeypatch.setattr(gates, "report_peaks", lambda *a: None)
-    monkeypatch.setattr(gates, "slow_report", lambda *a: None)
+    monkeypatch.setattr(gates, "slow_report", lambda *a: slow)
     monkeypatch.setattr(gates, "file_issue", file_issue)
     monkeypatch.setattr(gates, "nightly_issue_body", issue_body)
     args = SimpleNamespace(
@@ -361,6 +365,24 @@ def test_a_record_at_its_floors_passes_the_night(
     assert "raise total 95.4% (954/1000): its floor 95.0% can rise to 95.4%" in (
         capsys.readouterr().out
     )
+
+
+def test_a_slow_case_fails_the_night_and_is_named(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A gate-set case over the bar fails the night (#2615), the record
+    written first."""
+    rc, filed = _night(
+        monkeypatch,
+        tmp_path,
+        {"fb-a": {"count": 1000, "covered": 954}},
+        _floors(95.0, fb_a=95.4),
+        slow=2,
+    )
+    assert rc == 1 and filed["passed"] is False
+    assert filed["failed"] == ["slow cases: 2 gate-set case(s) over the bar"]
+    assert "test.py nightly FAIL(rc=1)" in filed["summary"]
+    assert "metrics=aaaaaaaaaaaa" in filed["summary"]
 
 
 def test_an_unreadable_floor_file_fails_the_night(

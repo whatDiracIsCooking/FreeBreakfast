@@ -30,7 +30,9 @@ use fb_core_gpu::flow::Bus;
 use fb_scf::{Accelerator, Algorithm};
 use fb_steps::{Config, EriStep, MainBus, ScfStep, StabilityStep, for_each_pair, run};
 
-use common::{BENZENE_ENERGY, ENERGY_BAR, ETHYLENE_ENERGY, WATER_ENERGY, converged, energy};
+use common::{
+    BENZENE_ENERGY, ENERGY_BAR, ETHYLENE_ENERGY, WATER_ENERGY, converged, energy, fast_tests,
+};
 
 /// `(file, recorded, PySCF)`: v0.0.2's recorded energy and PySCF's DF-RHF.
 const WATER: (&str, f64, f64) = ("h2o.xyz", WATER_ENERGY, -76.026_751_140_542_9);
@@ -986,9 +988,16 @@ fn an_unconverged_follow_leaves_the_converged_scf() {
 /// PySCF's DF-RHF over the same documents
 /// (`tests/data/znh2_g_reference.py`, which writes the aux set and
 /// `znh2_g.json`) at [`common::ENERGY_BAR`], the loop's own convergence.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): an SCF over cc-pVTZ /
+/// cc-pVTZ-acCD-6-6; `the_water_dications_energy_matches_pyscfs` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn znh2s_g_orbital_energy_matches_pyscf() {
+    if fast_tests() {
+        return;
+    }
     let reference: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(common::data("znh2_g.json")).unwrap())
             .unwrap();

@@ -199,10 +199,14 @@ def _slow_cases(tmp_path: Path, record: dict, *argv: str) -> int:
 
 
 def test_slow_cases_names_a_gate_set_case_over_the_bar(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Against docs/testing.md's own list: trsm is nightly-only, cholesky
     its family's representative, and the third is neither."""
+    defined = gates.tree_functions() | {"a_new_slow_case"}
+    monkeypatch.setattr(gates, "tree_functions", lambda: defined)
     assert _slow_cases(tmp_path, _record()) == 1
     out = capsys.readouterr().out
     assert "1 gate-set case(s) over 1.5 s" in out
@@ -217,3 +221,27 @@ def test_slow_cases_without_a_timed_record_cannot_say(
     assert _slow_cases(tmp_path, _record(schema=1)) == 2
     assert _slow_cases(tmp_path, _record(host="vm")) == 2
     assert "carries case times" in capsys.readouterr().err
+
+
+def test_slow_cases_passes_over_a_case_the_tree_no_longer_defines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A case renamed or removed since the record is no case to move: the
+    check names only what this checkout defines (#2615)."""
+    assert "a_new_slow_case" not in gates.tree_functions()
+    assert "trsm_matches_a_host_solve" in gates.tree_functions()
+    assert _slow_cases(tmp_path, _record()) == 0
+    assert "0 gate-set case(s) over 1.5 s" in capsys.readouterr().out
+
+
+def test_slow_report_counts_the_cases_it_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The night's check says how many cases it named, which fails the night
+    (test_coverage_floor.py's test_a_slow_case_fails_the_night_and_is_named)."""
+    defined = gates.tree_functions() | {"a_new_slow_case"}
+    monkeypatch.setattr(gates, "tree_functions", lambda: defined)
+    log = tmp_path / "night.log"
+    assert gates.slow_report(_record(), "nightly", log) == 1
+    assert "2.50s  fb-steps tests/scf_device.rs::a_new_slow_case" in log.read_text()
+    assert gates.slow_report(_record(cases=[]), "nightly", log) == 0

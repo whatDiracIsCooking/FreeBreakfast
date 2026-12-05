@@ -64,6 +64,12 @@ const ROLE: usize = FB_CONVENTIONAL_ROLE_FIELDS as usize;
 /// The most target blocks a quartet holds for one term.
 const BLOCKS: usize = 4;
 
+/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
+/// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
+fn fast_tests() -> bool {
+    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
+}
+
 fn data(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/data")
@@ -738,9 +744,16 @@ fn the_passes_build_x_and_g_of_hydrogen_fluoride_in_one_batch_and_several() {
 /// (`integrals/sys/tests/data/README.md`, "The conventional ERI").
 const G_ROWS_STRIDE: usize = 5;
 
+/// Slow (`docs/testing.md`, "Slow cases"): water's g rows in cc-pVQZ against
+/// PySCF;
+/// `the_passes_build_x_and_g_of_hydrogen_fluoride_in_one_batch_and_several` is
+/// its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_passes_build_g_of_water_in_cc_pvqz_in_the_g_shells_rows() {
+    if fast_tests() {
+        return;
+    }
     check_library().expect("the library is the bindings'");
     let water = basis(&water_xyz(), data("cc-pvqz_h_o.json").to_str().unwrap());
     let g: Vec<u32> = (0..water.nshells())

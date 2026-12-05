@@ -49,6 +49,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 
+use super::build_tests::fast_tests;
 use super::{ConventionalManager, Slab, pidx};
 use crate::df_eri::{Density, EriDims, GPU0, JkSum};
 
@@ -389,9 +390,16 @@ fn limits(devices: &[i32], dims: &EriDims, basis: &BasisSet, fp32: bool) -> Vec<
 /// copy, its resident rows read back from the GPUs, the load's; and the
 /// fp32 pass's J and K after the load are the writer's as the fp64
 /// pass's are.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): a write and a load at each of four
+/// caps, on one GPU and two, with and without the fp32 copies; `fb-steps`'
+/// `the_conventional_slabs_round_trip` is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_loaded_manager_gives_the_writers_j_and_k() {
+    if fast_tests() {
+        return;
+    }
     let basis = water();
     let dims = EriDims::count(&basis, None);
     let len = pidx(pidx(dims.n_ao, 0), 0);

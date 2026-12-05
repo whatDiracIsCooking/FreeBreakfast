@@ -8,6 +8,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -496,6 +497,11 @@ if os.environ.get("FAKE_CARGO_STALE_LOCK") and "--locked" in args:
     print("help: to generate the lock file without accessing the network,"
           " remove the --locked flag and use --offline instead.", file=sys.stderr)
     sys.exit(101)
+if args[0] == "test" and "--no-run" in args:
+    rc = int(os.environ.get("FAKE_CARGO_BUILD_RC", "0"))
+    if rc:
+        print("error[E0425]: cannot find value `x` in this scope")
+    sys.exit(rc)
 if args[0] == "test":
     with open(os.environ["FAKE_CARGO_LOG"] + ".fast", "a") as f:
         f.write(os.environ.get("FREE_BREAKFAST_FAST_TESTS", "unset") + "\\n")
@@ -563,7 +569,8 @@ elif args[0] == "test" and "fb-core-wwr" in args:
     if "--include-ignored" in args and "--skip" not in args:
         print("test runtime::stream::tests::syncs ... ok")
         print("test runtime::tests::tier5_two ... ok")
-        print("test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured")
+        print("test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured;"
+              " 0 filtered out; finished in 3.25s")
     elif "--include-ignored" in args:
         print("test runtime::stream::tests::syncs ... ok")
         print("test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured")
@@ -727,7 +734,7 @@ def test_link_free_runs_tiers_1_to_3_and_prints_its_counts(
     assert "cargo test: 5 passed, 0 failed, 1 ignored" in out
     assert "test.py link-free PASS" in out
     calls = fake_cargo.read_text().splitlines()
-    test = next(c for c in calls if c.startswith("test"))
+    test = _run(calls)
     assert test == "test --locked -p fb-core"
     # The slow cases return at once, whatever the caller's shell exported.
     assert "slow cases skipped (FREE_BREAKFAST_FAST_TESTS=1)" in out
@@ -1031,6 +1038,11 @@ def test_cargo_skips_lists_each_ignored_case_with_its_reason() -> None:
     ]
 
 
+def _run(calls: list[str]) -> str:
+    """The test run's cargo call: the first `test` call that is no build."""
+    return next(c for c in calls if c.startswith("test") and "--no-run" not in c)
+
+
 class _HeldCard:
     def __init__(self, backend: str, cfg: dict[str, str]) -> None:
         _HeldCard.backend = backend
@@ -1072,7 +1084,7 @@ def test_tier4_without_a_device_lists_every_device_case_as_skipped(
     rc, calls = _tier4(monkeypatch, tmp_path, devices=0)
     assert rc == 0
     out = capsys.readouterr().out
-    test = next(c for c in calls if c.startswith("test"))
+    test = _run(calls)
     assert test == "test --locked -j 4 -p fb-core-wwr -- --test-threads=1"
     # Clippy over the same crates, before the tests.
     clippy = "clippy --locked -j 4 --all-targets -p fb-core-wwr -- -D warnings"
@@ -1082,6 +1094,12 @@ def test_tier4_without_a_device_lists_every_device_case_as_skipped(
     rustdoc = "doc --locked -j 4 --no-deps -p fb-core-wwr"
     assert calls.index(clippy) < calls.index(rustdoc) < calls.index(test)
     assert "tier 4 rustdoc: ok" in out
+    # Then the test binaries built, before the card, so the run's seconds
+    # are the run's (#2615).
+    build = "test --locked -j 4 --no-run -p fb-core-wwr"
+    assert calls.index(rustdoc) < calls.index(build) < calls.index(test)
+    assert "tier 4 build: ok" in out
+    assert re.search(r"tier 4: ok \(\d+s run, \d+s build\)", out)
     assert "tier 4: 1 passed, 0 failed, 2 ignored" in out
     assert "tier 4 skipped 2 case(s) (no device visible: why):" in out
     assert (
@@ -1103,9 +1121,9 @@ def test_tier4_with_one_device_skips_the_tier5_cases_and_names_them(
     rc, calls = _tier4(monkeypatch, tmp_path, devices=1)
     assert rc == 0
     out = capsys.readouterr().out
-    assert next(c for c in calls if c.startswith("test")).endswith(
-        "-- --test-threads=1 --include-ignored --skip tier5_"
-    )
+    assert next(
+        c for c in calls if c.startswith("test") and "--no-run" not in c
+    ).endswith("-- --test-threads=1 --include-ignored --skip tier5_")
     assert "test --locked -j 4 -p fb-core-wwr -- --list --ignored tier5_" in calls
     assert "tier 4: 2 passed, 0 failed, 0 ignored" in out
     assert "tier 4 skipped 1 case(s) (1 device(s) visible):" in out
@@ -1125,9 +1143,9 @@ def test_tier4_with_two_devices_runs_them_and_skips_none(
     rc, calls = _tier4(monkeypatch, tmp_path, devices=2)
     assert rc == 0
     out = capsys.readouterr().out
-    assert next(c for c in calls if c.startswith("test")).endswith(
-        "-- --test-threads=1 --include-ignored"
-    )
+    assert next(
+        c for c in calls if c.startswith("test") and "--no-run" not in c
+    ).endswith("-- --test-threads=1 --include-ignored")
     assert not any("--list" in c for c in calls)
     assert "tier 4: 3 passed, 0 failed, 0 ignored" in out
     assert "tier 4 skipped: none" in out
@@ -1146,6 +1164,95 @@ def test_a_failing_tier4_fails_and_is_named(
     rc, _ = _tier4(monkeypatch, tmp_path, devices=1)
     assert rc == 101
     assert "tier 4 FAILED: cargo test exited 101" in capsys.readouterr().err
+
+
+def test_a_run_past_the_budget_is_warned_of_naming_the_slowest_binaries(
+    fake_cargo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The push gate's budget (#2615): a run past it passes, with a warning
+    that names the budget and each binary's time from libtest."""
+    monkeypatch.setattr(gates, "TIER4_BUDGET", -1)
+    rc, _ = _tier4(monkeypatch, tmp_path, devices=2)
+    assert rc == 0
+    err = capsys.readouterr().err
+    assert re.search(
+        r"WARNING tier 4: the test run took \d+s, past the push gate's -1 s budget",
+        err,
+    )
+    assert "    3.2s  fb_core_wwr unittests src/lib.rs" in err
+    assert "WARNING tier 4" in (tmp_path / "t4.log").read_text()
+
+
+def test_a_run_within_the_budget_says_nothing_of_it(
+    fake_cargo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rc, _ = _tier4(monkeypatch, tmp_path, devices=2)
+    assert rc == 0
+    assert "WARNING" not in capsys.readouterr().err
+
+
+def test_cargo_binary_seconds_reads_libtests_finished_line() -> None:
+    lines = [
+        "     Running unittests src/lib.rs (/t/debug/deps/fb_scf-0123abcd)",
+        "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured;"
+        " 0 filtered out; finished in 0.50s",
+        "     Running tests/chain_device.rs (/t/debug/deps/chain_device-4567)",
+        "test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured;"
+        " 0 filtered out; finished in 41.07s",
+        "     Running tests/threads.rs (/t/debug/deps/threads-89ab)",
+        "threads: ok; finished in 9.00s",
+    ]
+    assert gates.cargo_binary_seconds(lines) == [
+        ("chain_device tests/chain_device.rs", 41.07),
+        ("fb_scf unittests src/lib.rs", 0.5),
+    ]
+
+
+def test_a_build_error_fails_tier4_before_the_card_and_the_tests(
+    fake_cargo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("FAKE_CARGO_BUILD_RC", "101")
+    _HeldCard.backend = None
+    rc, calls = _tier4_untaken(monkeypatch, tmp_path)
+    assert rc == 101
+    captured = capsys.readouterr()
+    assert "tier 4 build: FAILED, cargo test --no-run exited 101" in captured.out
+    assert "cannot find value `x`" in captured.err
+    assert [c for c in calls if c.startswith("test")] == [
+        "test --locked -j 4 --no-run -p fb-core-wwr"
+    ]
+    assert _HeldCard.backend is None
+
+
+def _tier4_untaken(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> tuple[int, list[str]]:
+    """cargo_tier4 over the fake workspace with stand-ins, for a failure
+    before the card: (status, the cargo calls)."""
+    bindir = Path(os.environ["PATH"].split(os.pathsep)[0])
+    cmake = bindir / "cmake"
+    cmake.write_text(f"#!{sys.executable}\nimport sys\nsys.exit(0)\n")
+    cmake.chmod(0o755)
+    monkeypatch.setattr(gates, "toolchain_unavailable", lambda: None)
+    monkeypatch.setattr(gates, "Card", _HeldCard)
+    rc = gates.cargo_tier4(
+        "push",
+        {"GPU_HIP_PRESETS": "hip"},
+        "hip",
+        ["core/wwr/src/lib.rs"],
+        "4",
+        tmp_path / "t4.log",
+    )
+    return rc, Path(os.environ["FAKE_CARGO_LOG"]).read_text().splitlines()
 
 
 def test_a_lint_error_fails_tier4_before_the_card_and_the_tests(
@@ -1325,7 +1432,9 @@ def test_nightly_cargo_runs_the_slow_cases_in_both_tiers(
     # Each recorded, so its cases reach the night's record.
     assert tests == [
         "test --locked -j 4 --message-format=json-render-diagnostics -p fb-core",
-        # Every crate's tier 4, as `pr --all`.
+        # Every crate's tier 4, as `pr --all`, built before the card.
+        "test --locked -j 4 --message-format=json-render-diagnostics --no-run"
+        " -p fb-core-wwr",
         "test --locked -j 4 --message-format=json-render-diagnostics"
         " -p fb-core-wwr -- --test-threads=1 --include-ignored",
     ]

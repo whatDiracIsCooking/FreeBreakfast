@@ -418,6 +418,12 @@ impl Step<Run> for Probe {
     }
 }
 
+/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
+/// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
+fn fast_tests() -> bool {
+    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
+}
+
 /// A water with no symmetry, bohr: `fb-integrals-host`'s gradients' own.
 fn water() -> Molecule {
     let at = |element, [x, y, z]: [f64; 3]| Atom {
@@ -642,9 +648,16 @@ fn writes_the_difference_references() {
 /// The pass at the narrowest batches the ERI buffer admits, and split into
 /// its two terms there and at the widest, against the widest fused pass,
 /// within 1e-11 of its largest element.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): three more passes at the narrowest
+/// batches; `the_pass_matches_the_gradients_difference_on_a_skew_water` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn narrowest_and_split_passes_agree_with_the_widest_fused_one() {
+    if fast_tests() {
+        return;
+    }
     let m = water();
     let pairs = pairs_of(&m);
     let fused = run(
@@ -686,9 +699,16 @@ fn narrowest_and_split_passes_agree_with_the_widest_fused_one() {
 
 /// Two logical GPUs of one card against one GPU: each GPU over its run of
 /// the batches, the terms summed on the host.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the pass on two GPUs and one, fused
+/// and split; `the_pass_matches_the_gradients_difference_on_a_skew_water` is
+/// its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn two_gpus_of_one_card_give_one_gpus_hessian() {
+    if fast_tests() {
+        return;
+    }
     let m = water();
     let pairs = pairs_of(&m);
     let least = least(&m);
@@ -855,9 +875,16 @@ fn explicit_terms_match_pyscf_on_a_skew_water_and_formaldehyde() {
 /// The cross terms with the ERI buffer sized for one occupied column, one
 /// column a batch, against every column in one walk, within 1e-10 of each
 /// term's largest element.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): a batch for each occupied column;
+/// `explicit_terms_match_pyscf_on_a_skew_water_and_formaldehyde` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn one_occupied_column_a_batch_matches_one_walk() {
+    if fast_tests() {
+        return;
+    }
     for name in ["h2o", "h2co"] {
         let case = case(name);
         let m = &case.molecule;
@@ -974,9 +1001,17 @@ fn across_gpus_against_one(devices: &[i32]) {
 /// pass's batches and the cross terms' batches of occupied columns dealt
 /// to the GPUs, the explicit terms summed on the host and the cross
 /// terms' Gram matrix and t onto gpu0.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the explicit pass and the cross
+/// terms on two and three GPUs and one;
+/// `explicit_terms_match_pyscf_on_a_skew_water_and_formaldehyde` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn gpus_of_one_card_give_one_gpus_explicit_and_cross_terms() {
+    if fast_tests() {
+        return;
+    }
     across_gpus_against_one(&[0, 0]);
     across_gpus_against_one(&[0, 0, 0]);
 }
