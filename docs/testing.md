@@ -1268,6 +1268,13 @@ item's case its first name after the crate, which `fb-doc-check`'s
   and on two logical GPUs of one card against the plain run;
   `waters_explicit_part_matches_the_dense_script` is its family's
   representative.
+- `fb-steps`' `one_atom_a_batch_and_two_gpus_give_the_plain_amplitudes_part`
+  (`tests/mp2_hessian_amplitudes_device.rs`), the chain to the DF-MP2
+  Hessian's amplitudes' part three times, at one atom a batch with the
+  least `[mp2]` and `[eri] mem_per_gpu` and on two logical GPUs of one
+  card against the plain run;
+  `waters_first_order_density_and_amplitudes_part_match_the_references` is
+  its family's representative.
 
 libtest has no skipped state, so a returned case counts as passed; the
 gate's line, not the count, is what says it did not run.

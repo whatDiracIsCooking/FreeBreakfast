@@ -37,7 +37,7 @@ use fb_doc_check::{code_only, files_under, fn_items, line_of, without_comments, 
 const FULL_CHAIN: &str = "// FULL CHAIN:";
 
 /// What spells a step downstream of the SCF.
-const MARKERS: [&str; 32] = [
+const MARKERS: [&str; 33] = [
     "Calculation::Localization",
     "Calculation::Gradient",
     "Calculation::Hessian",
@@ -70,10 +70,11 @@ const MARKERS: [&str; 32] = [
     ".add(MultipolesStep)",
     ".add(Mp2MultipolesStep)",
     ".add(Mp2DfHessianStep)",
+    ".add(Mp2HessianAmplitudesStep)",
 ];
 
 /// The downstream steps [`MARKERS`] names, each a type `fb-steps` declares.
-const STEPS: [&str; 19] = [
+const STEPS: [&str; 20] = [
     "LocalizationStep",
     "OneElectronGradientStep",
     "DfGradientStep",
@@ -93,6 +94,7 @@ const STEPS: [&str; 19] = [
     "MultipolesStep",
     "Mp2MultipolesStep",
     "Mp2DfHessianStep",
+    "Mp2HessianAmplitudesStep",
 ];
 
 /// Whether `lines` (an item's, or a line's leading block) hold the marker

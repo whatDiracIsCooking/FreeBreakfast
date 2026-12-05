@@ -1,0 +1,1190 @@
+//! The DF-MP2 Hessian's amplitudes' part (`docs/mp2_hessian.md`, "The
+//! Hessian"): `mp2_hessian_amplitudes`, the loop over batches of atoms from
+//! the first-order `B_ia` to the response phase's densities and the rows of
+//! the part. This module is private, so rustdoc publishes no page for this
+//! header; the spec is on [`Mp2HessianAmplitudesStep`]'s page.
+//!
+//! No `calculation` plans it yet: `[mp2_hessian_amplitudes]` beside
+//! `calculation = "mp2_gradient"`, with `[hessian]` beside `[mp2]` so that
+//! `hessian_response` keeps its whole stacks, stands in for `calculation =
+//! "mp2_hessian"` (#2634) ([`planned`]), for a caller that adds the step to
+//! its own `Dag`; with it the `eri` step makes the ERI buffer at the
+//! step's least ([`least`]).
+//!
+//! **Its files** (`docs/step_files.md`, "Files"), off by default, written
+//! at the step's end when it writes, under a temporary name then renamed,
+//! and read in place of the work by its load, which writes the bytes it
+//! read; `x = 3 A + k` the coordinate:
+//!
+//! - `mp2_amplitudes_hessian.npy`, the part, `3 n_atom × 3 n_atom` in C
+//!   order, row x the perturbation's;
+//! - `mp2_first_order_occupied.npy`, P^(x)_ij, `n_act × n_act × 3 n_atom`,
+//!   `mp2_first_order_virtual.npy`, P^(x)_ab, `n_vir × n_vir × 3 n_atom`,
+//!   `mp2_first_order_y.npy`, the first-order Y, `n_mo × (n_act + n_vir) ×
+//!   3 n_atom`, and `mp2_rotated_gamma.npy`, the rotated stack, `n_mo ×
+//!   n_vir × 3 n_atom`, each float64 in Fortran order, the stack's bytes as
+//!   they are held.
+
+use std::ops::Range;
+
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::budget::{
+    Budget, DeviceScratch, HeapSlab, Kind, Layout, Lease, PinnedScratch, Span,
+};
+use fb_core_gpu::device::{part, part_mut, wwr_blas_diag_type, wwr_blas_fill_mode};
+use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out};
+use fb_core_gpu::{scope, turn_read};
+use fb_integrals::df_eri::{CoulombPair, EriManager, ResidentScratch};
+use fb_integrals_host::df_metric_gradient::metric_gradient;
+use fb_integrals_host::df_metric_hessian::metric_first_gather;
+use fb_mp2::ResponsePhase;
+
+use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::steps::eri::EriStep;
+use crate::steps::hessian_response::{HessianResponseStep, keeps_stacks};
+use crate::steps::hessian_shell::HessianShellStep;
+use crate::steps::metric::MetricStep;
+use crate::steps::mp2::{Mp2PairsStep, Mp2Step, orbitals};
+use crate::steps::mp2_gradient::{self, Mp2DensityStep};
+use crate::steps::scf::ScfStep;
+use crate::steps::{
+    Files, GPU0, LEFT, OP_N, OP_T, Report, aux_basis, lock_eri_and_every_gpu, read_file, table,
+    write_file,
+};
+
+/// The metric factor's triangle.
+const LOWER: wwr_blas_fill_mode = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
+/// The metric factor's diagonal, read.
+const NON_UNIT: wwr_blas_diag_type = wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT;
+
+/// Whether `config` plans `mp2_hessian_amplitudes`:
+/// `[mp2_hessian_amplitudes]` beside `calculation = "mp2_gradient"`. A
+/// stand-in for `calculation = "mp2_hessian"`, which plans the chain once
+/// its last steps are built.
+pub(crate) fn planned(config: &Config) -> bool {
+    mp2_gradient::planned(config) && config.mp2_hessian_amplitudes.is_some()
+}
+
+/// The `(device, pinned)` bytes the ERI buffer and its staging hold at the
+/// least, `least` raised to the least batch of every call the step makes
+/// of the manager when the plan has it ([`planned`]) and the derivatives
+/// reach its basis, `least` as it is otherwise: the fitted derivative
+/// transform and the two rotations between the active occupied orbitals
+/// and the virtuals ([`EriManager::transform_derivative_least`],
+/// [`EriManager::transform_least`]), the three passes against B at either
+/// block on the right ([`EriManager::lambda_least`]), the fit, a column of
+/// the store and of its partner, and pass two over a store of `n_vir` by
+/// `n_act` with one Coulomb pair on `n_gpus` GPUs
+/// ([`EriManager::three_center_least`]).
+pub(crate) fn least(shared: &Shared, n_gpus: usize, least: (usize, usize)) -> (usize, usize) {
+    let d = &shared.dims;
+    let (Some((_, a, v)), Some(aux)) = (orbitals(&shared.config, d), shared.aux.as_ref()) else {
+        return least;
+    };
+    if !planned(&shared.config) || EriManager::derivatives_reach(&d.eri).is_err() {
+        return least;
+    }
+    let fit = 2 * d.eri.n_aux * size_of::<f64>();
+    [
+        EriManager::transform_derivative_least(&d.eri, aux, (a, v)),
+        EriManager::transform_least(&d.eri, (a, v)),
+        EriManager::lambda_least(&d.eri, (v, a)),
+        EriManager::lambda_least(&d.eri, (a, v)),
+        (fit, fit),
+        EriManager::three_center_least(&d.eri, aux, (v, a), 1, n_gpus),
+    ]
+    .into_iter()
+    .fold(least, |l, call| (l.0.max(call.0), l.1.max(call.1)))
+}
+
+/// The part's file, `3 n_atom × 3 n_atom` in C order.
+const ROWS_FILE: &str = "mp2_amplitudes_hessian.npy";
+/// P^(x)_ij's file.
+const P_IJ_FILE: &str = "mp2_first_order_occupied.npy";
+/// P^(x)_ab's file.
+const P_AB_FILE: &str = "mp2_first_order_virtual.npy";
+/// The first-order Y's file.
+const Y_FILE: &str = "mp2_first_order_y.npy";
+/// The rotated stack's file.
+const ROTATED_FILE: &str = "mp2_rotated_gamma.npy";
+
+/// The `mp2_hessian_amplitudes` step: all-GPU under the manager's lock,
+/// reading the manager, the metric, the SCF, `hessian_shell`'s M¹,
+/// `hessian_response`'s U and whole stacks, B_ia and Γ.
+///
+/// With x a nuclear coordinate `3 A + k`, U^x the orbitals' first-order
+/// response over every orbital pair (`docs/mp2_hessian.md`, "The
+/// first-order response": the CPHF's virtual-occupied block, `−U_voᵀ −
+/// S^x_ov`, `−½ S^x` within the frozen, active and virtual blocks, and
+/// `hessian_response`'s frozen-active block), `F̃^x = F^(x) + G(D^x) +
+/// U^xᵀ ε + ε U^x`, `m^x = L⁻¹ M^x L⁻ᵀ` and B, Γ the gradient's, the step
+/// forms for each coordinate
+///
+/// ```text
+/// B̃^x   = B^[x] + U^xᵀ B + B U^x                     the half gauge, the ia block
+/// R^x, P^(x)_ij, P^(x)_ab                            the response phase at B̃^x and F̃^x
+/// Γ^(x) = R^x − ½ m^x Γ                               the r gauge
+/// H_xy  = 4 Σ (L⁻ᵀ Γ^(x))·T^[y] + Σ_PQ M^y_PQ Ω^(x)_PQ
+/// Ω^(x) = W[Γ^(x), −4 B] + W[R^x, 2 B] + W[Γ, −2 B̃^x],    W[A, B] = ½ L⁻ᵀ (A Bᵀ + B Aᵀ) L⁻¹
+/// ```
+///
+/// Ω^(x) is the page's `L⁻ᵀ (−2 (Γ^(x) Bᵀ + B Γ^(x)ᵀ) + (B Γ_tᵀ + Γ_t Bᵀ))
+/// L⁻¹` with `Γ_t = Σ T̃^x B`, which the phase does not give alone: since
+/// `T̃_ij^ab = T̃_ji^ba`, `B (Σ T̃ B̃^x)ᵀ = Γ B̃^xᵀ`, so `B Γ_tᵀ = B R^xᵀ − Γ
+/// B̃^xᵀ`. The part is not symmetric alone; with the response part it is
+/// (`docs/mp2_hessian.md`, "The Hessian"). The step also keeps, for
+/// `mp2_hessian_response`, the first-order Y, `Y^(x) = Cᵀ [Λ°^(x) Λᵛ^(x)]`,
+/// the gradient's two back-transforms at Γ^(x), and the rotated stack
+/// `K^x_sa = Σ_Q,i Γ_Q,ia (U^xᵀ B)_Q,is`, which gives the U^x U^y term
+/// against the MP2 Γ as `K^x·U^y + K^y·U^x`.
+///
+/// **A batch of atoms at a time**, s of them, `3 s` coordinates, the
+/// widest whose first-order `B_ia` on gpu0, `3 s n_aux n_act n_vir`
+/// doubles, leaves the response phase its least within `[mp2]
+/// mem_per_gpu` ([`ResponsePhase::least_bytes`]), the phase cut from the
+/// rest; unset, the limit is the 2 GiB default raised to one atom's. For
+/// each batch:
+///
+/// 1. `B^[x]`, [`EriManager::transform_derivative`] over the batch's atoms
+///    between C_act and C_vir, carried to the host;
+/// 2. for each coordinate, `C U^x` on gpu0, then the two rotations, each an
+///    [`EriManager::transform`] at a rotated factor, added on the host, the
+///    rotated stack from [`EriManager::lambda`] over Γ with its indices
+///    exchanged against `C U^x_act`, and F̃^x's two blocks on the host,
+///    each symmetrised as the phase requires;
+/// 3. the response phase ([`ResponsePhase::run_share`]) on every GPU, its
+///    tasks dealt as `mp2_density`'s blocks are, P^(x) added in block
+///    order;
+/// 4. for each coordinate, `m^x Γ` on gpu0 (two gemms over M¹'s rows on A
+///    and one trsm against L, the metric factored once by
+///    `fb_recipes::cholesky`, against `c_Γ = L⁻ᵀ Γ` formed once), Γ^(x),
+///    its two back-transforms ([`EriManager::lambda`]), one
+///    [`EriManager::fit`] whose first block is `L⁻ᵀ Γ^(x)` and whose weight
+///    is Ω^(x), pass two over that block ([`EriManager::three_center`],
+///    the scale 2, one Coulomb pair of zeros), and `Σ M^y Ω^(x)` on the
+///    host pool (`metric_gradient`).
+///
+/// The batch's `B̃^x` and R^x are on the host heap and dropped with it;
+/// nothing of `3 n_atom × n_aux n_act n_vir` is held (`docs/mp2_hessian.md`,
+/// "What it holds").
+#[derive(Clone, Copy)]
+pub struct Mp2HessianAmplitudesStep;
+
+/// The amplitudes' part and the first-order stacks on the host, and the
+/// batch's working slabs.
+pub struct Mp2HessianAmplitudesOutput {
+    rows: HeapSlab<f64>,
+    p_ij: HeapSlab<f64>,
+    p_ab: HeapSlab<f64>,
+    y: HeapSlab<f64>,
+    rotated: HeapSlab<f64>,
+    /// A batch's `B̃^x`, then the R^x the phase leaves, `3 s n_aux n_act
+    /// n_vir` each.
+    b_tilde: HeapSlab<f64>,
+    gamma_x: HeapSlab<f64>,
+    /// The phase's blocks' shares of P^(x).
+    shares: HeapSlab<f64>,
+    /// F̃^x's active blocks then its virtual blocks, a batch's.
+    fock: HeapSlab<f64>,
+    /// The fit's store and partner, three slabs of `n_aux n_act n_vir`
+    /// each; the partner's first two hold the rotations first.
+    store: HeapSlab<f64>,
+    partner: HeapSlab<f64>,
+    /// Γ with its indices exchanged, and Γ^(x)'s.
+    gamma_t: HeapSlab<f64>,
+    gamma_x_t: HeapSlab<f64>,
+    /// A back-transform's Λ, `n_ao × n_vir` at most.
+    lambda: HeapSlab<f64>,
+    /// Ω^(x), `n_aux²`.
+    omega: HeapSlab<f64>,
+    /// The Coulomb pair's vector, zeros, and the pass's term.
+    zeros: HeapSlab<f64>,
+    term: HeapSlab<f64>,
+    sizing: Sizing,
+}
+
+impl Mp2HessianAmplitudesOutput {
+    /// The amplitudes' part, `3 n_atom × 3 n_atom` hartree/bohr², element
+    /// `(x, y)` at `x 3 n_atom + y`, row x the perturbation's: not
+    /// symmetric alone.
+    #[must_use]
+    pub fn rows(&self) -> &[f64] {
+        &self.rows
+    }
+
+    /// P^(x)_ij, `n_act n_act × 3 n_atom` column-major, `P^(x)_ij` at
+    /// `i + n_act j` of column x, over the active occupied orbitals.
+    #[must_use]
+    pub fn p_ij(&self) -> &[f64] {
+        &self.p_ij
+    }
+
+    /// P^(x)_ab, `n_vir n_vir × 3 n_atom` column-major.
+    #[must_use]
+    pub fn p_ab(&self) -> &[f64] {
+        &self.p_ab
+    }
+
+    /// The first-order Y, `Cᵀ [Λ°^(x) Λᵛ^(x)]`, `n_mo (n_act + n_vir) ×
+    /// 3 n_atom` column-major: `Y_pi = Σ_Q,a B_Q,pa Γ^(x)_Q,ia` at
+    /// `p + n_mo i` and `Y_pa = Σ_Q,i B_Q,ip Γ^(x)_Q,ia` at
+    /// `p + n_mo (n_act + a)` of column x, p over every orbital.
+    #[must_use]
+    pub fn y(&self) -> &[f64] {
+        &self.y
+    }
+
+    /// The rotated stack `K^x_sa = Σ_Q,i Γ_Q,ia (U^xᵀ B)_Q,is`, `n_mo n_vir
+    /// × 3 n_atom` column-major, `K^x_sa` at `s + n_mo a` of column x.
+    #[must_use]
+    pub fn rotated(&self) -> &[f64] {
+        &self.rotated
+    }
+
+    /// The atoms a batch.
+    #[must_use]
+    pub fn atoms(&self) -> usize {
+        self.sizing.atoms
+    }
+}
+
+/// The batch and the phase cut from `[mp2] mem_per_gpu`.
+#[derive(Clone, Copy)]
+struct Sizing {
+    atoms: usize,
+    /// The phase of a whole batch and of the last.
+    phases: [ResponsePhase; 2],
+    /// The atoms of the last batch.
+    last: usize,
+}
+
+impl Sizing {
+    /// The most device, staging and landing doubles either phase takes, and
+    /// the most host doubles of their shares.
+    fn most(&self) -> (usize, usize, usize, usize) {
+        let [a, b] = self.phases;
+        (
+            a.device_len().max(b.device_len()),
+            a.staging_len().max(b.staging_len()),
+            a.landing_len().max(b.landing_len()),
+            shares_len(&a, 3 * self.atoms).max(shares_len(&b, 3 * self.last)),
+        )
+    }
+}
+
+/// The doubles of `phase`'s blocks' shares of every perturbation's
+/// densities, what [`ResponsePhase::deal`] cuts.
+fn shares_len(phase: &ResponsePhase, n_pert: usize) -> usize {
+    n_pert * phase.blocks() * phase.shares_len()
+}
+
+/// The batch of the plan at `shared`.
+///
+/// # Errors
+/// `InvalidConfig` for a set `[mp2] mem_per_gpu` under one atom's
+/// first-order `B_ia` and the phase's least, naming the key and the bytes.
+/// `Unsupported` for a batch of one atom past the 32-bit extents.
+fn sizing(shared: &Shared, (a, v): (usize, usize)) -> Result<Sizing> {
+    let (q, n_atom) = (shared.dims.eri.n_aux, shared.dims.n_atom);
+    let options = table::<Mp2Step, _>(shared.config.mp2.as_ref())?;
+    let slab = |s: usize| 3 * s * q * a * v * size_of::<f64>();
+    let phase = ResponsePhase::least_bytes(q, a, v);
+    let least = slab(1).saturating_add(phase);
+    let limit = options
+        .mem_per_gpu
+        .unwrap_or(crate::DEFAULT_MEM_PER_GPU.max(least as u64));
+    let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+    if limit < least {
+        return Err(Error::config(format!(
+            "[mp2] mem_per_gpu = {limit} holds no batch of the mp2_hessian_amplitudes step: one \
+             atom's first-order B_ia, {q} aux functions × {a} occupied × {v} virtual orbitals \
+             three times, and the response phase's least need {least} bytes"
+        )));
+    }
+    let fits = |s: usize| i32::try_from(3 * s * a * v).is_ok() && slab(s) + phase <= limit;
+    let Some(atoms) = (1..=n_atom).rev().find(|&s| fits(s)) else {
+        return Err(Error::unsupported(format!(
+            "the mp2_hessian_amplitudes step: a batch of one atom's {} columns pass a 32-bit \
+             extent",
+            3 * a * v
+        )));
+    };
+    let grant = limit - slab(atoms);
+    let last = n_atom - atoms * (n_atom.div_ceil(atoms) - 1);
+    let cut = |k: usize| {
+        ResponsePhase::new(q, a, v, 3 * k, grant)
+            .ok_or_else(|| Error::unsupported("the mp2_hessian_amplitudes step: no phase fits"))
+    };
+    Ok(Sizing {
+        atoms,
+        phases: [cut(atoms)?, cut(last)?],
+        last,
+    })
+}
+
+/// The step's scratch on GPU `gpu`, one layout for `mem_budget`'s
+/// declaration and `run`'s carving: at the start of each kind the fit's,
+/// then pass two's, then on gpu0 the transform's records; then the phase's
+/// scratch and staging, the orbital energies and a batch's Fock blocks;
+/// and on gpu0 M¹, L, the tile and flag of its factorization, `c_Γ`, Z,
+/// U^x, `C U^x` and the first-order `B_ia` of a batch, with their host
+/// ends.
+struct Tenants {
+    device: Layout,
+    pinned: Layout,
+    /// The `past` of pass two and of the transform.
+    fit: (usize, usize),
+    pass: (usize, usize),
+    scratch: Span<f64>,
+    eps: Span<f64>,
+    fock: Span<f64>,
+    staging: Span<f64>,
+    landing: Span<f64>,
+    h_eps: Span<f64>,
+    h_fock: Span<f64>,
+    gpu0: Option<Gpu0>,
+}
+
+/// gpu0's tenants past the others'.
+struct Gpu0 {
+    m1: Span<f64>,
+    l: Span<f64>,
+    tile: Span<f64>,
+    flag: Span<i32>,
+    c_gamma: Span<f64>,
+    z: Span<f64>,
+    u: Span<f64>,
+    factors: Span<f64>,
+    slab: Span<f64>,
+    h_m1: Span<f64>,
+    h_z: Span<f64>,
+    h_u: Span<f64>,
+    h_slab: Span<f64>,
+}
+
+/// The layout at `dims`, `(a, v)` orbitals and `sizing` on GPU `gpu`.
+fn tenants(dims: &Dims, (a, v): (usize, usize), sizing: &Sizing, gpu: usize) -> Tenants {
+    let (n, q) = (dims.n_ao, dims.eri.n_aux);
+    let qav = q * a * v;
+    let fit = EriManager::fit_scratch(&dims.eri, (0, 0));
+    let pass = EriManager::three_center_scratch(&dims.eri, dims.n_atom, 1, fit);
+    let transform = EriManager::transform_derivative_scratch(&dims.eri, pass);
+    let ahead = if gpu == GPU0 { transform } else { pass };
+    let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    let _: Span<u8> = device.span(ahead.0);
+    let _: Span<u8> = pinned.span(ahead.1);
+    let (d_len, s_len, l_len, _) = sizing.most();
+    let fock = 3 * sizing.atoms * (a * a + v * v);
+    let mut t = Tenants {
+        fit,
+        pass,
+        scratch: device.span(d_len),
+        eps: device.span(a + v),
+        fock: device.span(fock),
+        staging: pinned.span(s_len),
+        landing: pinned.span(l_len),
+        h_eps: pinned.span(a + v),
+        h_fock: pinned.span(fock),
+        gpu0: None,
+        device: Layout::new(),
+        pinned: Layout::new(),
+    };
+    t.gpu0 = (gpu == GPU0).then(|| Gpu0 {
+        m1: device.span(3 * q * q),
+        l: device.span(q * q),
+        tile: device.span(fb_recipes::CHOLESKY_TILE * fb_recipes::CHOLESKY_TILE),
+        flag: device.span(1),
+        c_gamma: device.span(qav),
+        z: device.span(qav),
+        u: device.span(n * n),
+        factors: device.span(n * n),
+        slab: device.span(3 * sizing.atoms * qav),
+        h_m1: pinned.span(3 * q * q),
+        h_z: pinned.span(qav),
+        h_u: pinned.span(n * n),
+        h_slab: pinned.span(3 * sizing.atoms * qav),
+    });
+    t.device = device;
+    t.pinned = pinned;
+    t
+}
+
+/// The step's files at `config` and `dims`, each its name and its shape.
+fn files(config: &Config, dims: &Dims) -> [(&'static str, Vec<usize>); 5] {
+    let (_, a, v) = orbitals(config, dims).unwrap_or_default();
+    let (n, x) = (dims.n_ao, 3 * dims.n_atom);
+    [
+        (ROWS_FILE, Vec::from([x, x])),
+        (P_IJ_FILE, Vec::from([a, a, x])),
+        (P_AB_FILE, Vec::from([v, v, x])),
+        (Y_FILE, Vec::from([n, a + v, x])),
+        (ROTATED_FILE, Vec::from([n, v, x])),
+    ]
+}
+
+/// The step's files written at its end, when it writes.
+///
+/// # Errors
+/// `Io`, naming the file that cannot be written.
+fn write(out: &Mp2HessianAmplitudesOutput, shared: &Shared) -> Status {
+    let config = &shared.config;
+    let [rows, p_ij, p_ab, y, rotated] = files(config, &shared.dims);
+    if let Some(dir) = config
+        .output
+        .as_ref()
+        .filter(|_| config.writes(Mp2HessianAmplitudesStep::NAME))
+    {
+        fb_io::npy::write_npy_c(&dir.join(rows.0), &rows.1, &out.rows)?;
+    }
+    for ((file, shape), data) in [p_ij, p_ab, y, rotated].into_iter().zip([
+        &out.p_ij[..],
+        &out.p_ab[..],
+        &out.y[..],
+        &out.rotated[..],
+    ]) {
+        write_file::<Mp2HessianAmplitudesStep>(shared, file, &shape, data)?;
+    }
+    Ok(())
+}
+
+/// A gemm's dimension.
+///
+/// # Errors
+/// `Unsupported` past an `i32`.
+fn dim(n: usize) -> Result<i32> {
+    i32::try_from(n).map_err(|_| {
+        Error::unsupported(format!(
+            "mp2_hessian_amplitudes: {n} is past a gemm's dimension"
+        ))
+    })
+}
+
+/// `Cᵀ Λ` on the host: `out`, `n × l` column-major, from the `n` columns
+/// of `c` and the `l` of `lambda`, each `n` long.
+fn carry_back(n: usize, c: &[f64], lambda: &[f64], out: &mut [f64]) {
+    for (l, column) in lambda.chunks_exact(n).enumerate() {
+        for (orbital, y) in c.chunks_exact(n).zip(&mut out[n * l..n * (l + 1)]) {
+            *y = orbital.iter().zip(column).map(|(c, x)| c * x).sum();
+        }
+    }
+}
+
+/// U^x over every orbital pair into `u`, `n × n` column-major, from
+/// `hessian_response`'s stacks at coordinate `x` (the module's
+/// `docs/mp2_hessian.md`, "The first-order response"): `n_occ` occupied
+/// orbitals, `nf` of them frozen.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the response's arrays spelled out"
+)]
+fn orbital_response(
+    (n, o, nf): (usize, usize, usize),
+    x: usize,
+    cphf: &[f64],
+    s: &[f64],
+    frozen_active: &[f64],
+    u: &mut [f64],
+) {
+    let v = n - o;
+    let s = &s[n * n * x..][..n * n];
+    let at = |p: usize, q: usize| p + n * q;
+    for q in 0..n {
+        for p in 0..n {
+            let both_occupied = p < o && q < o;
+            u[at(p, q)] = if p >= o && q < o {
+                cphf[(p - o) + v * q + v * o * x]
+            } else if p < o && q >= o {
+                -cphf[(q - o) + v * p + v * o * x] - s[at(p, q)]
+            } else if both_occupied && p < nf && q >= nf {
+                frozen_active[p + nf * (q - nf) + nf * (o - nf) * x]
+            } else if both_occupied && q < nf && p >= nf {
+                -frozen_active[q + nf * (p - nf) + nf * (o - nf) * x] - s[at(q, p)]
+            } else {
+                -0.5 * s[at(p, q)]
+            };
+        }
+    }
+}
+
+/// F̃^x's block over the orbitals `range` into `out`, `m × m` with `m` the
+/// range's length, symmetrised: `F̃_pq = F^(x)_pq + G(D^x)_pq + U_qp ε_q +
+/// ε_p U_pq`, then `½ (F̃ + F̃ᵀ)`, which the response phase requires.
+fn fock_block(
+    n: usize,
+    (f, g, u): (&[f64], &[f64], &[f64]),
+    eps: &[f64],
+    range: Range<usize>,
+    out: &mut [f64],
+) {
+    let m = range.len();
+    let tilde = |p: usize, q: usize| {
+        let at = p + n * q;
+        f[at] + g[at] + u[q + n * p] * eps[q] + eps[p] * u[at]
+    };
+    for (j, q) in range.clone().enumerate() {
+        for (i, p) in range.clone().enumerate() {
+            out[i + m * j] = 0.5 * (tilde(p, q) + tilde(q, p));
+        }
+    }
+}
+
+/// One GPU's carved tenants of the phase.
+struct OnGpu<'a> {
+    scratch: DeviceScratch<'a, f64>,
+    eps: DeviceScratch<'a, f64>,
+    fock: DeviceScratch<'a, f64>,
+    staging: Option<PinnedScratch<'a, f64>>,
+    landing: Option<PinnedScratch<'a, f64>>,
+    h_fock: Option<PinnedScratch<'a, f64>>,
+}
+
+impl Step<MainBus> for Mp2HessianAmplitudesStep {
+    const NAME: &'static str = "mp2_hessian_amplitudes";
+    /// The ring stream a GPU's share of the response phase moves blocks up
+    /// and results down on.
+    const STREAMS: usize = 1;
+    type Output = Mp2HessianAmplitudesOutput;
+    type Reads = (
+        EriStep,
+        MetricStep,
+        ScfStep,
+        HessianShellStep,
+        HessianResponseStep,
+        Mp2PairsStep,
+        Mp2DensityStep,
+    );
+
+    fn slot(bus: &MainBus) -> &Slot<Mp2HessianAmplitudesOutput> {
+        &bus.mp2_hessian_amplitudes
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    /// The batch and the phase cut from `[mp2] mem_per_gpu`. On the heap
+    /// the part and the four stacks, `3 n_atom (3 n_atom + n_act² +
+    /// n_vir² + n_mo (n_act + 2 n_vir))` doubles, and a batch's slabs (`B̃^x` and
+    /// R^x, `3 s n_aux n_act n_vir` each, the fit's store and partner,
+    /// three of `n_aux n_act n_vir` each, and two exchanged copies). On
+    /// every GPU the fit's and pass two's scratch, the phase's and a
+    /// batch's Fock blocks; on gpu0 the transform's records, M¹, L, `c_Γ`,
+    /// Z, U^x, `C U^x` and a batch's first-order `B_ia`, `3 s n_aux n_act
+    /// n_vir`, with their host ends (`Tenants`). The manager's lock and
+    /// every GPU's; the manager's calls' batches are tenants of the ERI
+    /// buffer, which the `eri` step makes at their least (`least`).
+    ///
+    /// # Errors
+    /// `InvalidConfig` with no `[mp2]`, no `[eri]`, no `[hessian]` beside
+    /// `[mp2]` (`hessian_response` keeps no whole stacks) or no
+    /// `[mp2_hessian_amplitudes]` beside `calculation = "mp2_gradient"`;
+    /// for a set `[mp2] mem_per_gpu` under a batch of one atom. `Unsupported`:
+    /// a basis past the derivative kernels
+    /// ([`EriManager::derivatives_reach`]); a set `[eri] mem_per_gpu` under
+    /// the least batch of a call ([`EriManager::transform_derivative_fits`],
+    /// [`EriManager::transform_fits`], [`EriManager::lambda_fits`],
+    /// [`EriManager::three_center_fits`], the fit's `2 n_aux` doubles); the
+    /// step's slabs beside B_ia and Γ past the host cap, naming their bytes
+    /// and the cap's.
+    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2HessianAmplitudesOutput> {
+        let config = &shared.config;
+        let dims = &shared.dims;
+        let (_, a, v) = orbitals(config, dims)
+            .ok_or_else(|| Error::config(format!("the {} step runs with [mp2]", Self::NAME)))?;
+        if !planned(config) || !keeps_stacks(config) {
+            return Err(Error::config(format!(
+                "the {} step runs beside calculation = \"mp2_gradient\" with [{}] and \
+                 [hessian] set, so hessian_response keeps its whole stacks for it",
+                Self::NAME,
+                Self::NAME
+            )));
+        }
+        let aux = aux_basis::<Self>(shared)?;
+        let eri = table::<EriStep, _>(config.eri.as_ref())?;
+        let (n, q, x) = (dims.n_ao, dims.eri.n_aux, 3 * dims.n_atom);
+        EriManager::derivatives_reach(&dims.eri)?;
+        EriManager::transform_derivative_fits(&dims.eri, aux, (a, v), eri.mem_per_gpu)?;
+        EriManager::transform_fits(&dims.eri, (a, v), eri.mem_per_gpu)?;
+        for blocks in [(v, a), (a, v)] {
+            EriManager::lambda_fits(&dims.eri, blocks, eri.mem_per_gpu)?;
+        }
+        EriManager::three_center_fits(&dims.eri, aux, (v, a), 1, budget.gpus(), eri.mem_per_gpu)?;
+        let fit = 2 * q * size_of::<f64>();
+        if let Some(limit) = eri.mem_per_gpu.filter(|&limit| limit < fit as u64) {
+            return Err(Error::unsupported(format!(
+                "[eri] mem_per_gpu = {limit}: the {} step's fit takes {fit} bytes of the ERI \
+                 buffer, a column of the store and of its partner; raise it",
+                Self::NAME
+            )));
+        }
+        let sizing = sizing(shared, (a, v))?;
+        let s = sizing.atoms;
+        // B_ia and Γ, then the batch's two slabs, the store and partner's
+        // six and the two exchanged copies.
+        let qav = q * a * v;
+        let slabs = 2 + 6 * s + 8;
+        let bytes = qav
+            .checked_mul(slabs)
+            .and_then(|len| len.checked_mul(size_of::<f64>()));
+        if !bytes.is_some_and(|b| b as u64 <= shared.host_cap) {
+            return Err(Error::unsupported(format!(
+                "[mp2]: the {} step's slabs, {slabs} of {q} aux functions × {a} occupied × {v} \
+                 virtual orbitals with B_ia and Γ, take {} bytes of the host heap, past the host \
+                 cap's {}; there is no disk-backed slab",
+                Self::NAME,
+                bytes.map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
+                shared.host_cap
+            )));
+        }
+        for gpu in 0..budget.gpus() {
+            let t = tenants(dims, (a, v), &sizing, gpu);
+            budget.scratch(gpu, Kind::Device, t.device.bytes());
+            budget.scratch(gpu, Kind::Pinned, t.pinned.bytes());
+        }
+        lock_eri_and_every_gpu(budget);
+        let (_, _, _, shares) = sizing.most();
+        Ok(Mp2HessianAmplitudesOutput {
+            rows: budget.heap(x * x),
+            p_ij: budget.heap(a * a * x),
+            p_ab: budget.heap(v * v * x),
+            y: budget.heap(n * (a + v) * x),
+            rotated: budget.heap(n * v * x),
+            b_tilde: budget.heap(3 * s * qav),
+            gamma_x: budget.heap(3 * s * qav),
+            shares: budget.heap(shares),
+            fock: budget.heap(3 * s * (a * a + v * v)),
+            store: budget.heap(3 * qav),
+            partner: budget.heap(3 * qav),
+            gamma_t: budget.heap(qav),
+            gamma_x_t: budget.heap(qav),
+            lambda: budget.heap(n * v.max(a)),
+            omega: budget.heap(q * q),
+            zeros: budget.heap(q),
+            term: budget.heap(x),
+            sizing,
+        })
+    }
+
+    /// The loop of the struct's doc, a batch of atoms at a time, each
+    /// manager call's tenants carved by its first call and reused
+    /// ([`ResidentScratch`]); before it, M¹ gathered on the host pool and
+    /// uploaded, the metric factored on gpu0 and `c_Γ = L⁻ᵀ Γ`. Or,
+    /// loading, the step's files in its place.
+    ///
+    /// # Errors
+    /// The manager's, the phase's, a gemm's, a trsm's or a copy's failure;
+    /// the wrapper names the step. A file's `Io`.
+    #[allow(clippy::too_many_lines, reason = "the loop, in its order")]
+    fn run(
+        out: &mut Mp2HessianAmplitudesOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let shared = view.shared();
+        let dims = &shared.dims;
+        let Some((nf, a, v)) = orbitals(&shared.config, dims) else {
+            return Err(Error::config(format!(
+                "the {} step runs with [mp2]",
+                Self::NAME
+            )));
+        };
+        if shared.loads(Self::NAME) {
+            let read = files(&shared.config, dims);
+            let into = [
+                &mut out.rows[..],
+                &mut out.p_ij[..],
+                &mut out.p_ab[..],
+                &mut out.y[..],
+                &mut out.rotated[..],
+            ];
+            for ((file, shape), data) in read.iter().zip(into) {
+                if *file == ROWS_FILE {
+                    let path = shared.config.input.as_ref().map(|dir| dir.join(file));
+                    let path = path.ok_or_else(|| {
+                        Error::config(format!("[{}] load = true with no input", Self::NAME))
+                    })?;
+                    fb_io::npy::read_npy_c_into(&path, shape, data)?;
+                } else {
+                    read_file::<Self>(shared, file, shape, data)?;
+                }
+            }
+            return write(out, shared);
+        }
+        let aux = aux_basis::<Self>(shared)?;
+        let (n, o, q, n_atom) = (dims.n_ao, dims.n_beta, dims.eri.n_aux, dims.n_atom);
+        let (qav, x_all) = (q * a * v, 3 * n_atom);
+        let scf = view.read(ScfStep);
+        let response = view.read(HessianResponseStep);
+        let shell = view.read(HessianShellStep);
+        let metric = view.read(MetricStep);
+        let pairs = view.read(Mp2PairsStep);
+        let density = view.read(Mp2DensityStep);
+        let manager = view.read(EriStep);
+        let manager = manager.fitted()?;
+        let (c, eps) = (scf.c(), scf.epsilon());
+        let c_device = scf.c_device();
+        let c_act = part(c_device, n * nf, n * a);
+        let c_vir = part(c_device, n * o, n * v);
+        let (b_ia, gamma) = (pairs.b(), density.gamma());
+        let [s_stack, f_stack, g_stack] = response.stacks();
+        let sizing = out.sizing;
+        let s = sizing.atoms;
+        let (dn, dq, dav) = (dim(n)?, dim(q)?, dim(a * v)?);
+
+        // The tenants, carved once.
+        let gpus_n = held.all_gpus().len();
+        let mut layouts: Vec<Tenants> = (0..gpus_n)
+            .map(|g| tenants(dims, (a, v), &sizing, g))
+            .collect();
+        let (fit_past, pass_past) = (layouts[GPU0].fit, layouts[GPU0].pass);
+        let g0 = layouts[GPU0].gpu0.take().expect("gpu0's tenants");
+        let (h_eps, mut ons): (Vec<_>, Vec<OnGpu<'_>>) = layouts
+            .into_iter()
+            .enumerate()
+            .map(|(g, t)| {
+                let on = OnGpu {
+                    scratch: scratch.device(g, t.scratch),
+                    eps: scratch.device(g, t.eps),
+                    fock: scratch.device(g, t.fock),
+                    staging: Some(scratch.pinned(g, t.staging)),
+                    landing: Some(scratch.pinned(g, t.landing)),
+                    h_fock: Some(scratch.pinned(g, t.h_fock)),
+                };
+                (scratch.pinned(g, t.h_eps), on)
+            })
+            .unzip();
+        let mut m1 = scratch.device(GPU0, g0.m1);
+        let mut l = scratch.device(GPU0, g0.l);
+        let mut tile = scratch.device(GPU0, g0.tile);
+        let mut flag = scratch.device(GPU0, g0.flag);
+        let mut c_gamma = scratch.device(GPU0, g0.c_gamma);
+        let mut z = scratch.device(GPU0, g0.z);
+        let mut u = scratch.device(GPU0, g0.u);
+        let mut factors = scratch.device(GPU0, g0.factors);
+        let mut slab = scratch.device(GPU0, g0.slab);
+        let mut h_z = Some(scratch.pinned(GPU0, g0.h_z));
+        let mut h_u = Some(scratch.pinned(GPU0, g0.h_u));
+        let mut h_slab = Some(scratch.pinned(GPU0, g0.h_slab));
+        let mut h_m1 = scratch.pinned(GPU0, g0.h_m1);
+        let mut fit_scratch = ResidentScratch::new(scratch, (0, 0));
+        let mut pass_scratch = ResidentScratch::new(scratch, fit_past);
+        let mut transform_scratch = ResidentScratch::new(scratch, pass_past);
+
+        // The constants: the active energies on every GPU, M¹ on gpu0, L
+        // and c_Γ = L⁻ᵀ Γ; Γ with its indices exchanged on the host.
+        let stage = scope!("constants");
+        {
+            let mut gpus = held.all_gpus();
+            for ((gpu, on), mut h) in gpus.iter_mut().zip(ons.iter_mut()).zip(h_eps) {
+                h.copy_from_slice(&eps[nf..n]);
+                // Nothing rewrites the host end: the `Pending` is dropped,
+                // its bytes carved to the step's end.
+                drop(gpu.stream().upload(&mut on.eps, h)?);
+            }
+        }
+        shared
+            .host_pool()
+            .install(|| metric_first_gather(aux, shell.metric_first(), &mut h_m1));
+        let mut staged = h_z.take().expect("Z's host end is home");
+        staged.copy_from_slice(gamma);
+        {
+            let gpu = held.gpu(GPU0);
+            drop(gpu.stream().upload(&mut m1, h_m1)?);
+            let up = gpu.stream().upload(&mut c_gamma, staged)?;
+            gpu.stream().copy_device(&mut l, &metric.gpus()[GPU0])?;
+            // The manager factored this metric at its build and refused one
+            // not positive definite: the flag is not read again.
+            fb_recipes::cholesky(gpu, q, &mut l, &mut tile, &mut flag)?;
+            fb_recipes::trsm(
+                gpu,
+                LEFT,
+                LOWER,
+                OP_T,
+                NON_UNIT,
+                dq,
+                dav,
+                1.0,
+                &l,
+                dq,
+                &mut c_gamma,
+                dq,
+            )?;
+            h_z = Some(turn_read!(up)?);
+        }
+        for i in 0..a {
+            for b in 0..v {
+                out.gamma_t[q * (i + a * b)..][..q].copy_from_slice(&gamma[q * (b + v * i)..][..q]);
+            }
+        }
+        out.zeros.fill(0.0);
+        // Each aux atom's functions.
+        let aux_rows: Vec<Range<usize>> = (0..n_atom as u32)
+            .map(|atom| {
+                let first = aux.atom_shell_offset(atom);
+                let end = first + aux.atom_shell_count(atom);
+                let at = |shell: u32| {
+                    if shell < aux.nshells() {
+                        aux.ao_offset_sphe(shell) as usize
+                    } else {
+                        q
+                    }
+                };
+                at(first)..at(end)
+            })
+            .collect();
+        drop(stage);
+
+        let batches = n_atom.div_ceil(s);
+        for batch in 0..batches {
+            let atoms = batch * s..((batch + 1) * s).min(n_atom);
+            let (x0, k) = (3 * atoms.start, 3 * atoms.len());
+            let phase = sizing.phases[usize::from(atoms.len() < s)];
+
+            // 1. B^[x] of the batch's coordinates, carried to the host.
+            let stage = scope!("first-order B_ia");
+            let blocks = &mut out.b_tilde[..];
+            manager.transform_derivative(
+                &dims.eri,
+                (&shared.basis, aux),
+                held,
+                &mut transform_scratch,
+                atoms.clone(),
+                (c_act, a),
+                (c_vir, v),
+                part(&m1, 0, 3 * q * q),
+                (&mut slab, s),
+                |gpu, run, of| {
+                    let len = 3 * run.len() * qav;
+                    let at = 3 * (run.start - atoms.start) * qav;
+                    let h = h_slab.take().expect("the slab's host end is home");
+                    let h = turn_read!(gpu.stream().download(h, &of)?)?;
+                    blocks[at..at + len].copy_from_slice(&h[..len]);
+                    h_slab = Some(h);
+                    Ok(())
+                },
+            )?;
+            // 2. The rotations, the rotated stack and F̃^x's blocks.
+            for c_at in 0..k {
+                let x = x0 + c_at;
+                let mut staged = h_u.take().expect("U's host end is home");
+                orbital_response(
+                    (n, o, nf),
+                    x,
+                    response.u(),
+                    s_stack,
+                    response.frozen_active(),
+                    &mut staged,
+                );
+                let (f_x, g_x) = (
+                    &f_stack[n * n * x..][..n * n],
+                    &g_stack[n * n * x..][..n * n],
+                );
+                let (oo, vv) = out.fock.split_at_mut(k * a * a);
+                fock_block(
+                    n,
+                    (f_x, g_x, &staged),
+                    eps,
+                    nf..o,
+                    &mut oo[a * a * c_at..][..a * a],
+                );
+                fock_block(
+                    n,
+                    (f_x, g_x, &staged),
+                    eps,
+                    o..n,
+                    &mut vv[v * v * c_at..][..v * v],
+                );
+                {
+                    let gpu = held.gpu(GPU0);
+                    let up = gpu.stream().upload(&mut u, staged)?;
+                    // C U^x over the active and the virtual columns.
+                    gpu.gemm(
+                        OP_N,
+                        OP_N,
+                        dn,
+                        dim(a + v)?,
+                        dn,
+                        1.0,
+                        c_device,
+                        dn,
+                        &part(&u, n * nf, n * (a + v)),
+                        dn,
+                        0.0,
+                        &mut part_mut(&mut factors, 0, n * (a + v)),
+                        dn,
+                    )?;
+                    h_u = Some(turn_read!(up)?);
+                }
+                let factor_o = part(&factors, 0, n * a);
+                let factor_v = part(&factors, n * a, n * v);
+                let (one, rest) = out.partner.split_at_mut(qav);
+                manager.transform(
+                    &dims.eri,
+                    &shared.basis,
+                    held,
+                    (factor_o, a),
+                    (c_vir, v),
+                    one,
+                )?;
+                manager.transform(
+                    &dims.eri,
+                    &shared.basis,
+                    held,
+                    (c_act, a),
+                    (factor_v, v),
+                    &mut rest[..qav],
+                )?;
+                let bt = &mut out.b_tilde[qav * c_at..][..qav];
+                for ((b, r1), r2) in bt.iter_mut().zip(&*one).zip(&rest[..qav]) {
+                    *b += r1 + r2;
+                }
+                manager.lambda(
+                    &dims.eri,
+                    &shared.basis,
+                    held,
+                    (&out.gamma_t[..], v),
+                    (factor_o, a),
+                    &mut out.lambda[..n * v],
+                )?;
+                carry_back(
+                    n,
+                    &c[..n * n],
+                    &out.lambda[..n * v],
+                    &mut out.rotated[n * v * x..][..n * v],
+                );
+            }
+            drop(stage);
+
+            // 3. The response phase on every GPU.
+            let stage = scope!("response phase");
+            let (h_oo, h_vv) = out.fock[..k * (a * a + v * v)].split_at(k * a * a);
+            let shares_len = shares_len(&phase, k);
+            {
+                let gpus = held.all_gpus();
+                let n_gpus = gpus.len();
+                let dealt = phase.deal(
+                    n_gpus,
+                    &mut out.gamma_x[..k * qav],
+                    &mut out.shares[..shares_len],
+                );
+                let b_x = &out.b_tilde[..k * qav];
+                let work: Vec<_> = gpus
+                    .into_iter()
+                    .zip(streams.gpus())
+                    .zip(ons.iter_mut())
+                    .zip(dealt)
+                    .collect();
+                fan_out(work, |(((gpu, its), on), mut tasks)| {
+                    let g = gpu.gpu();
+                    let ring = (its.streams().first()).ok_or_else(|| {
+                        Error::config("the mp2_hessian_amplitudes step has a ring stream a GPU")
+                    })?;
+                    let mut h = on.h_fock.take().expect("the Fock blocks' host end is home");
+                    h[..h_oo.len()].copy_from_slice(h_oo);
+                    h[h_oo.len()..h_oo.len() + h_vv.len()].copy_from_slice(h_vv);
+                    let len = h_oo.len() + h_vv.len();
+                    let up = gpu
+                        .stream()
+                        .upload(&mut part_mut(&mut on.fock, 0, len), h)?;
+                    on.h_fock = Some(turn_read!(up)?);
+                    let (staging, landing) = phase.run_share(
+                        (g, n_gpus),
+                        gpu,
+                        ring,
+                        on.staging.take().expect("the staging is home"),
+                        on.landing.take().expect("the landing is home"),
+                        b_ia,
+                        b_x,
+                        &part(&on.eps, 0, a),
+                        &part(&on.eps, a, v),
+                        &part(&on.fock, 0, h_oo.len()),
+                        &part(&on.fock, h_oo.len(), h_vv.len()),
+                        &mut on.scratch,
+                        &mut tasks,
+                    )?;
+                    on.staging = Some(staging);
+                    on.landing = Some(landing);
+                    Ok(())
+                })?;
+            }
+            phase.add(
+                &out.shares[..shares_len],
+                &mut out.p_ij[a * a * x0..][..a * a * k],
+                &mut out.p_ab[v * v * x0..][..v * v * k],
+            );
+            drop(stage);
+
+            // 4. Each coordinate's Γ^(x), its Y, its fit and its row.
+            for c_at in 0..k {
+                let x = x0 + c_at;
+                let (atom, axis) = (x / 3, x % 3);
+                let rows = aux_rows[atom].clone();
+                let stage = scope!("metric response");
+                {
+                    let gpu = held.gpu(GPU0);
+                    gpu.stream().zero(&mut z)?;
+                    if !rows.is_empty() {
+                        let (p0, na) = (rows.start, dim(rows.len())?);
+                        let m1_rows = part(&m1, axis * q * q + p0, q * q - p0);
+                        // Z's rows on A += M¹_k[A, :] c_Γ, then Z += M¹_k[A, :]ᵀ c_Γ[A, :].
+                        gpu.gemm(
+                            OP_N,
+                            OP_N,
+                            na,
+                            dav,
+                            dq,
+                            1.0,
+                            &m1_rows,
+                            dq,
+                            &c_gamma,
+                            dq,
+                            1.0,
+                            &mut part_mut(&mut z, p0, qav - p0),
+                            dq,
+                        )?;
+                        gpu.gemm(
+                            OP_T,
+                            OP_N,
+                            dq,
+                            dav,
+                            na,
+                            1.0,
+                            &m1_rows,
+                            dq,
+                            &part(&c_gamma, p0, qav - p0),
+                            dq,
+                            1.0,
+                            &mut z,
+                            dq,
+                        )?;
+                    }
+                    fb_recipes::trsm(
+                        gpu, LEFT, LOWER, OP_N, NON_UNIT, dq, dav, 1.0, &l, dq, &mut z, dq,
+                    )?;
+                    let h = h_z.take().expect("Z's host end is home");
+                    let h = turn_read!(gpu.stream().download(h, &z)?)?;
+                    // The store: Γ^(x) = R − ½ m^x Γ, R, Γ; the partner:
+                    // −4 B, 2 B, −2 B̃^x.
+                    let r = &out.gamma_x[qav * c_at..][..qav];
+                    let (s0, rest) = out.store.split_at_mut(qav);
+                    let (s1, s2) = rest.split_at_mut(qav);
+                    for ((g, r), z) in s0.iter_mut().zip(r).zip(h.iter()) {
+                        *g = r - 0.5 * z;
+                    }
+                    s1.copy_from_slice(r);
+                    s2.copy_from_slice(gamma);
+                    h_z = Some(h);
+                }
+                let (p0, rest) = out.partner.split_at_mut(qav);
+                let (p1, p2) = rest.split_at_mut(qav);
+                let bt = &out.b_tilde[qav * c_at..][..qav];
+                for (((w0, w1), w2), (b, t)) in p0
+                    .iter_mut()
+                    .zip(p1.iter_mut())
+                    .zip(p2.iter_mut())
+                    .zip(b_ia.iter().zip(bt))
+                {
+                    *w0 = -4.0 * b;
+                    *w1 = 2.0 * b;
+                    *w2 = -2.0 * t;
+                }
+                drop(stage);
+                // The first-order Y: Γ^(x) as it lies and exchanged.
+                let stage = scope!("first-order Y");
+                let gx = &out.store[..qav];
+                for i in 0..a {
+                    for b in 0..v {
+                        out.gamma_x_t[q * (i + a * b)..][..q]
+                            .copy_from_slice(&gx[q * (b + v * i)..][..q]);
+                    }
+                }
+                let y = &mut out.y[n * (a + v) * x..][..n * (a + v)];
+                manager.lambda(
+                    &dims.eri,
+                    &shared.basis,
+                    held,
+                    (gx, a),
+                    (c_vir, v),
+                    &mut out.lambda[..n * a],
+                )?;
+                carry_back(n, &c[..n * n], &out.lambda[..n * a], &mut y[..n * a]);
+                manager.lambda(
+                    &dims.eri,
+                    &shared.basis,
+                    held,
+                    (&out.gamma_x_t[..], v),
+                    (c_act, a),
+                    &mut out.lambda[..n * v],
+                )?;
+                carry_back(n, &c[..n * n], &out.lambda[..n * v], &mut y[n * a..]);
+                drop(stage);
+                // The fit, L⁻ᵀ Γ^(x) and Ω^(x); pass two over L⁻ᵀ Γ^(x).
+                manager.fit(
+                    &dims.eri,
+                    held,
+                    &mut fit_scratch,
+                    usize::MAX,
+                    &mut out.store[..],
+                    &out.partner[..],
+                    &mut out.omega[..],
+                )?;
+                let pairs: [CoulombPair<'_>; 1] =
+                    [(&out.zeros[..], part(scf.d_device(), 0, n * n))];
+                manager.three_center(
+                    &dims.eri,
+                    (&shared.basis, aux),
+                    held,
+                    &mut pass_scratch,
+                    &pairs,
+                    (&out.store[..qav], c_vir, c_act, 2.0),
+                    &mut out.term[..],
+                    None,
+                )?;
+                let stage = scope!("metric");
+                let weight = shared
+                    .host_pool()
+                    .install(|| metric_gradient(aux, &out.omega));
+                for (y, (t, m)) in out.rows[x_all * x..][..x_all]
+                    .iter_mut()
+                    .zip(out.term.iter().zip(&weight))
+                {
+                    *y = t + m;
+                }
+                drop(stage);
+            }
+        }
+        write(out, shared)
+    }
+}
+
+/// The part's and the four stacks' files (the module doc's "Its files").
+impl Files for Mp2HessianAmplitudesStep {
+    fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        Vec::from(files(config, dims))
+    }
+}
+
+/// The batch, the phase's regime and the part's largest element.
+impl Report for Mp2HessianAmplitudesStep {
+    const STEP: Self = Mp2HessianAmplitudesStep;
+
+    fn lines(out: &Mp2HessianAmplitudesOutput, shared: &Shared) -> Vec<String> {
+        let largest = out.rows.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        let phase = out.sizing.phases[0];
+        Vec::from([format!(
+            "mp2_hessian_amplitudes: batches of {} of {} atoms, the phase {} in blocks of {}, \
+             {} perturbations a pass; max |amplitudes' part| = {largest:.6e} hartree/bohr²",
+            out.sizing.atoms,
+            shared.dims.n_atom,
+            if phase.resident() {
+                "resident"
+            } else {
+                "streamed"
+            },
+            phase.width(),
+            phase.pass()
+        )])
+    }
+}
