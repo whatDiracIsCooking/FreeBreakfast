@@ -1591,12 +1591,16 @@ hold it:
    changes what it computes, the guard fails, naming the command that
    writes the reference again.
 
-`fb-integrals`' kernel tests, `three_center_gradient.rs` and
-`three_center_hessian.rs`, are the first (#2385), through
-`integrals/gpu/tests/common/fd.rs`. `doc_check/tests/fd_references.rs`
+Each crate whose tests take differences keeps the helper in its own
+`tests/common/fd.rs`: `fb-integrals`' kernel tests
+(`three_center_gradient.rs`, `three_center_hessian.rs`, #2385),
+`fb-integrals-host`'s integral gradients and one-electron and metric
+Hessians, and `fb-steps`' DF gradient pass, explicit Hessian pass and
+whole Hessian (#2506). The one difference still taken each run, by
+decision, is V_nn's Hessian against its gradient in `fb-basis`, a closed
+form over three atoms in microseconds. `doc_check/tests/fd_references.rs`
 fails a committed reference without its command, provenance, generator
-case or guard. The tree's other finite-difference tests still take their
-differences each run until they move to it (#2506).
+case or guard, and a stencil outside a generator case.
 
 ### Determinism and placements
 

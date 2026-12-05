@@ -210,3 +210,27 @@ D=integrals/host/tests/data/mu_dipole
 uv run --group tools python $D/reference.py tests/data/h2o.xyz cc-pvdz h2o_cc-pvdz
 uv run --group tools python $D/reference.py tests/data/co.xyz cc-pvtz co_cc-pvtz
 ```
+
+## The finite-difference references (`*_fd.json`)
+
+Each test file that checks a derivative by finite differences reads its
+directional differences, and the differenced quantity at the undisplaced
+geometry its guard holds, from a file its own generator case wrote
+(`docs/testing.md`, "Finite-difference references are generated, not
+recomputed"). The file's `provenance` holds the command, the card (`host`)
+and the revision; never edit one by hand.
+
+| File | Read by |
+|---|---|
+| `gradients_fd.json` | `tests/gradients.rs`: S, T, V and the metric's gradients |
+| `one_electron_hessian_fd.json` | `tests/one_electron_hessian.rs`: S, T and V's Hessians |
+| `metric_hessian_fd.json` | `tests/metric_hessian.rs`: the metric's Hessian |
+
+### A new reference
+
+From the checkout root, `<test>` the file's test:
+
+```bash
+FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-integrals-host \
+  --test <test> -- --include-ignored --exact writes_the_difference_references --test-threads=1
+```
