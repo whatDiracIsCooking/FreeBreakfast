@@ -728,7 +728,8 @@ within the 8,192 B target in its default form keeps it; every other
 takes its lowest-stack form, which `lowstack.py` lists: compact for 40
 classes of `ssgeri3` and the same 40 of `ssxeri3`, the spanning windows
 for every class of `ssd2eri3` but ⟨0,0,7⟩, ⟨0,0,8⟩, ⟨0,1,7⟩ and
-⟨0,1,8⟩. The default, per-item `ssd2eri3⟨4,4,7⟩` and `⟨4,4,8⟩`, 41,392
+⟨0,1,8⟩ and, since the timing below (#2481), but ⟨2,4,4⟩ and ⟨4,4,4⟩,
+in the warp-shared tower. The default, per-item `ssd2eri3⟨4,4,7⟩` and `⟨4,4,8⟩`, 41,392
 and 45,408 B, would pass the 41,120 B bar; in the spanning windows they
 hold 13,008 and 16,208 B, with 8.7 to 37.7 KB of shared memory a warp
 over the family's new classes. The largest stack of the three families
@@ -736,8 +737,32 @@ is `ssgeri3⟨4,4,8⟩`'s, 24,496 B; the built library (`cuobjdump
 --dump-resource-usage`) gives the same numbers, and its largest stays
 the conventional ERI's `sxeri⟨4,4,4,4⟩`, 30,976 B, under the bar.
 
-Only stack picked the spanning windows over the warp-shared tower here;
-timing the two at g is #2481.
+Only stack picked the spanning windows over the warp-shared tower here.
+**The two timed at g** (#2481): four `ssd2eri3` classes, each in both
+forms, on the RTX 3080 (CUDA) and the gfx1200 (RX 9060 XT, HIP), in two
+systems in cc-pVTZ / cc-pVTZ-acCD-6-6: the skew ZnH₂ of the kernel's own
+test (`integrals/gpu/tests/three_center_hessian.rs`) and a Zn₄
+tetrahedron, Zn–Zn 2.66 Å. One launch a class over all its cells, cut as
+the steps cut them, at a random Γ; the median of 5 launches after one
+warm-up, wall time to the stream's sync, one run of each form, holding
+the card. The rule is `lowstack.py`'s SHARED one at f, over two cards:
+the tower is taken only where it was at most 1.01× the spanning windows'
+time on both cards in both systems.
+
+| Class | Cells, ZnH₂ / Zn₄ | 3080 ZnH₂, ms | 3080 Zn₄, ms | gfx1200 ZnH₂, ms | gfx1200 Zn₄, ms | Stack / shared a warp, sm_86, spanning → tower | Form |
+|---|---|---|---|---|---|---|---|
+| `⟨2,4,4⟩` | 2,924 / 5,632 | 1,033 → 897 (0.87×) | 58,375 → 52,532 (0.90×) | 1,673 → 1,232 (0.74×) | 93,476 → 73,046 (0.78×) | 3,800 / 17,360 → 7,848 / 8,680 B | tower |
+| `⟨3,4,6⟩` | 200 / 5,120 | 127 → 136 (1.08×) | 7,951 → 4,689 (0.59×) | 237 → 172 (0.73×) | 12,726 → 8,914 (0.70×) | 6,544 / 26,160 → 11,040 / 13,080 B | spanning |
+| `⟨4,4,4⟩` | 343 / 3,080 | 270 → 175 (0.65×) | 9,404 → 6,305 (0.67×) | 456 → 287 (0.63×) | 16,414 → 10,108 (0.62×) | 6,048 / 27,344 → 12,528 / 13,672 B | tower |
+| `⟨4,4,8⟩` | 1 / 40 | 237 → 258 (1.09×) | 256 → 278 (1.09×) | 200 → 194 (0.97×) | 234 → 225 (0.96×) | 16,208 / 37,744 → 16,272 / 18,872 B | spanning |
+
+⟨2,4,4⟩ and ⟨4,4,4⟩ take the tower (`lowstack.py`'s
+`_G_D2ERI3_SHARED`), at more stack by decision, for the speed, both under
+the family's largest, the per-item (df|d)'s 16,816 B. ⟨4,4,8⟩ is slower
+in it on the 3080 in both systems. ⟨3,4,6⟩ is too, by 8 %, in ZnH₂ alone,
+whose 200 cells are not one wave of the 3080, and 0.59–0.73× everywhere
+else; by the rule it stays in the spanning windows. Every untimed class
+keeps the form stack picked.
 
 | New classes | Form | sm_86 stack, B, by `lP` |
 |---|---|---|
@@ -786,10 +811,12 @@ timing the two at g is #2481.
 | `ssd2eri3⟨1,4,lP⟩`, lP = 0–8 | spanning | 2,400, 2,512, 2,624, 2,816, 3,072, 3,472, 4,128, 4,784, 5,984 |
 | `ssd2eri3⟨2,2,lP⟩`, lP = 7–8 | spanning | 4,064, 4,720 |
 | `ssd2eri3⟨2,3,lP⟩`, lP = 7–8 | spanning | 4,832, 5,984 |
-| `ssd2eri3⟨2,4,lP⟩`, lP = 0–8 | spanning | 3,032, 3,168, 3,192, 3,472, 3,800, 4,480, 5,016, 6,144, 8,920 |
+| `ssd2eri3⟨2,4,lP⟩`, lP = 0–3, 5–8 | spanning | 3,032, 3,168, 3,192, 3,472, 4,480, 5,016, 6,144, 8,920 |
+| `ssd2eri3⟨2,4,lP⟩`, lP = 4 | warp-shared | 7,848 |
 | `ssd2eri3⟨3,3,lP⟩`, lP = 7–8 | spanning | 6,160, 8,928 |
 | `ssd2eri3⟨3,4,lP⟩`, lP = 0–8 | spanning | 3,776, 3,904, 4,048, 4,352, 4,928, 5,456, 6,544, 9,008, 12,544 |
-| `ssd2eri3⟨4,4,lP⟩`, lP = 0–8 | spanning | 4,608, 4,816, 5,008, 5,568, 6,048, 7,104, 9,472, 13,008, 16,208 |
+| `ssd2eri3⟨4,4,lP⟩`, lP = 0–3, 5–8 | spanning | 4,608, 4,816, 5,008, 5,568, 7,104, 9,472, 13,008, 16,208 |
+| `ssd2eri3⟨4,4,lP⟩`, lP = 4 | warp-shared | 12,528 |
 
 ### Deep contractions
 
