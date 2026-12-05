@@ -1962,6 +1962,15 @@ pub struct HessianTable {
     /// λ_min(M)` at the CPHF's residual r, so a run that wants them tight
     /// sets `tolerance`. Default 1.
     pub moment_derivatives: usize,
+    /// The most bytes of the one-electron second derivatives held at once
+    /// (`docs/hessian.md`, "The one-electron store"). Past it,
+    /// `hessian_shell` holds their first derivatives alone and
+    /// `one_electron_hessian` builds and contracts the second a run of
+    /// atoms at a time, each run's S, T and V within it (an atom past it a
+    /// run alone), in its pinned scratch, to the same Hessian. Absent, the
+    /// whole store is held when it fits the host cap, and otherwise the
+    /// runs are of 256 MiB.
+    pub one_electron_bytes: Option<u64>,
     /// Whether the `hessian` step reads its files from the run's input
     /// instead of doing its work. Default false.
     pub load: bool,
@@ -1982,6 +1991,7 @@ impl Default for HessianTable {
             explicit_orbital_hessian: false,
             mo_store_product: None,
             moment_derivatives: 1,
+            one_electron_bytes: None,
             load: false,
             write: None,
             at: String::new(),

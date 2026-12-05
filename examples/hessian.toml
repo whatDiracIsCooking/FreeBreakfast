@@ -39,6 +39,7 @@ terms = true           # default false: hessian.json holds each of the five term
 tolerance = 1e-6       # the CPHF's tolerance on each column's residual norm, the default
 max_iterations = 100   # the most CPHF sweeps a batch takes, the default
 moment_derivatives = 1  # default 1: 2 or 3 also writes the quadrupole's and the octupole's nuclear derivatives to hessian.json
+one_electron_bytes = 268435456  # absent, the one-electron second derivatives are held whole when they fit the host cap, else built and contracted in runs of atoms of 256 MiB; set, held whole only within it
 explicit_orbital_hessian = false  # default false: true makes each CPHF product a pass over the explicit orbital Hessian, built once on the host heap from the MO store
 mo_store_product = true  # absent by default: on, and a plan the budget refuses with the MO store is planned once more without it, logged; true: the CPHF's products and G(D_S^x) from the store's blocks, refused past the cap; false: a J/K pass over the fitted tensor
 load = false           # load: read hessian.npy and hessian.json from the input; write: them, on by default

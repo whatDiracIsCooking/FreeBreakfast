@@ -16,6 +16,14 @@
 //! The store is bitwise the same on any thread count (the layout's
 //! "The threads").
 //!
+//! **Past the host cap** (`docs/hessian.md`, "The one-electron store"),
+//! or past `[hessian] one_electron_bytes` when it is set, the step holds
+//! the first derivatives and `M¹` alone, what `hessian_response` gathers,
+//! and builds no second derivative: `one_electron_hessian` builds and
+//! contracts them a run of atoms at a time ([`second_derivative_runs`]),
+//! to the same Hessian. Only the first derivatives past the cap refuse
+//! the plan.
+//!
 //! **Its files** (`docs/step_files.md`, "Files"), off by default:
 //! `hessian_shell_overlap.npy`, `hessian_shell_kinetic.npy` and
 //! `hessian_shell_potential.npy`, then `hessian_shell_overlap_first.npy`,
@@ -24,7 +32,10 @@
 //! out, one-dimensional, written at the step's end when it writes.
 //! The layout is not written: a load lays it out again from the basis and
 //! the geometry, at the same threshold, and reads the stores in place of
-//! the build.
+//! the build. A step that holds no second derivative has no files: its
+//! plan's `load` or `write` is refused.
+
+use std::ops::Range;
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
@@ -152,6 +163,44 @@ fn lengths(dims: &Dims) -> [usize; 7] {
     [st, st, v, st1, st1, v1, m1]
 }
 
+/// The bytes of the stores of `lengths`, `None` past `u64`.
+fn bytes(lengths: &[usize]) -> Option<u64> {
+    lengths
+        .iter()
+        .try_fold(0_u64, |sum, &len| sum.checked_add(len as u64))
+        .and_then(|len| len.checked_mul(size_of::<f64>() as u64))
+}
+
+/// The most a run of the second derivatives holds with `[hessian]
+/// one_electron_bytes` absent, bytes: 256 MiB, under gly5's whole store
+/// (335 MB) and about a tenth of gly10's.
+const RUN_BYTES: u64 = 256 << 20;
+
+/// The runs of atoms `one_electron_hessian` builds and contracts the
+/// second derivatives in, `layout`'s at the run's limit
+/// ([`HessianLayout::batches`]), or `None` when this step holds them
+/// whole: every store fits the host cap, and the second derivatives
+/// `[hessian] one_electron_bytes` when it is set (the module doc's "Past
+/// the host cap").
+pub(crate) fn second_derivative_runs(
+    shared: &Shared,
+    layout: &HessianLayout,
+) -> Option<Vec<Range<usize>>> {
+    let limit = shared
+        .config
+        .hessian
+        .as_ref()
+        .and_then(|h| h.one_electron_bytes);
+    let lengths = lengths(&shared.dims);
+    let whole = bytes(&lengths).is_some_and(|b| b <= shared.host_cap)
+        && limit.is_none_or(|l| bytes(&lengths[..3]).is_some_and(|b| b <= l));
+    if whole {
+        return None;
+    }
+    let values = limit.unwrap_or(RUN_BYTES) / size_of::<f64>() as u64;
+    Some(layout.batches(usize::try_from(values).unwrap_or(usize::MAX)))
+}
+
 impl Step<MainBus> for HessianShellStep {
     const NAME: &'static str = "hessian_shell";
     type Output = HessianShellOutput;
@@ -165,15 +214,19 @@ impl Step<MainBus> for HessianShellStep {
     /// doubles of the second derivatives, `2 first_len +
     /// potential_first_len + metric_first_len` of the first, and the
     /// layout, laid out here from the basis and the geometry. No scratch.
+    /// Past the host cap, or `[hessian] one_electron_bytes`, the second
+    /// derivatives' three are empty (the module doc's "Past the host
+    /// cap").
     ///
     /// With no `[eri]`, `M¹`'s store is empty: the Hessian's response,
     /// its one reader, takes `[eri]`.
     ///
     /// # Errors
-    /// `Unsupported` for a store past the host cap, naming its bytes and
-    /// the cap's, so `--budget-only` says so before the SCF. The store
-    /// holds no orbital, so an open shell is the one-electron Hessian's to
-    /// refuse.
+    /// `Unsupported` for first derivatives past the host cap, naming their
+    /// bytes and the cap's, so `--budget-only` says so before the SCF, and
+    /// for a `load` or `write` of a step that holds no second derivative.
+    /// The store holds no orbital, so an open shell is the one-electron
+    /// Hessian's to refuse.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<HessianShellOutput> {
         let layout = HessianLayout::new(
             &shared.basis,
@@ -181,27 +234,34 @@ impl Step<MainBus> for HessianShellStep {
             POTENTIAL_PAIR_BOUND,
         );
         let lengths = lengths(&shared.dims);
-        let bytes = lengths
-            .iter()
-            .try_fold(0_usize, |sum, &len| sum.checked_add(len))
-            .and_then(|len| len.checked_mul(size_of::<f64>()))
-            .filter(|&bytes| bytes as u64 <= shared.host_cap);
-        if bytes.is_none() {
-            let [st, _, v, st1, _, v1, m1] = lengths;
-            return Err(Error::unsupported(format!(
-                "the {} step's store of {st} values of S and of T and {v} of V, and of their \
-                 first derivatives {st1}, {st1} and {v1} and {m1} of the metric's, takes more \
-                 of the host heap than the host cap's {} bytes",
-                Self::NAME,
-                shared.host_cap
-            )));
-        }
         let [st, _, v, st1, _, v1, m1] = lengths;
+        let runs = second_derivative_runs(shared, &layout);
+        if runs.is_some() {
+            if !bytes(&lengths[3..]).is_some_and(|b| b <= shared.host_cap) {
+                return Err(Error::unsupported(format!(
+                    "the {} step's first derivatives, {st1} values of S and of T and {v1} of V \
+                     and {m1} of the metric's, take more of the host heap than the host cap's \
+                     {} bytes",
+                    Self::NAME,
+                    shared.host_cap
+                )));
+            }
+            if shared.config.loads(Self::NAME) || shared.config.writes(Self::NAME) {
+                return Err(Error::unsupported(format!(
+                    "[{}] load or write: its store of {st} values of S and of T and {v} of V is \
+                     past the host cap's {} bytes or [hessian] one_electron_bytes, so the step \
+                     holds no second derivative to read or write",
+                    Self::NAME,
+                    shared.host_cap
+                )));
+            }
+        }
+        let second = |len: usize| if runs.is_some() { 0 } else { len };
         Ok(HessianShellOutput {
             layout,
-            overlap: budget.heap(st),
-            kinetic: budget.heap(st),
-            potential: budget.heap(v),
+            overlap: budget.heap(second(st)),
+            kinetic: budget.heap(second(st)),
+            potential: budget.heap(second(v)),
             overlap_first: budget.heap(st1),
             kinetic_first: budget.heap(st1),
             potential_first: budget.heap(v1),
@@ -232,12 +292,24 @@ impl Step<MainBus> for HessianShellStep {
             let layout = &out.layout;
             let basis = &shared.basis;
             let charges = point_charges(&shared.molecule);
+            let whole = second_derivative_runs(shared, layout).is_none();
             for atom in 0..shared.dims.n_atom {
                 let atoms = atom..atom + 1;
                 shared.host_pool().install(|| {
-                    layout.overlap_into(basis, atoms.clone(), &mut out.overlap);
-                    layout.kinetic_into(basis, atoms.clone(), &mut out.kinetic);
-                    layout.potential_en_into(basis, &charges, atoms.clone(), &mut out.potential);
+                    if whole {
+                        let (st, v) = (
+                            layout.invariant_run(atoms.clone()),
+                            layout.potential_run(atoms.clone()),
+                        );
+                        layout.overlap_into(basis, atoms.clone(), &mut out.overlap[st.clone()]);
+                        layout.kinetic_into(basis, atoms.clone(), &mut out.kinetic[st]);
+                        layout.potential_en_into(
+                            basis,
+                            &charges,
+                            atoms.clone(),
+                            &mut out.potential[v],
+                        );
+                    }
                     layout.overlap_first_into(basis, atoms.clone(), &mut out.overlap_first);
                     layout.kinetic_first_into(basis, atoms.clone(), &mut out.kinetic_first);
                     layout.potential_en_first_into(
@@ -253,13 +325,19 @@ impl Step<MainBus> for HessianShellStep {
                     .host_pool()
                     .install(|| metric_first_into(aux, &mut out.metric_first));
             }
+            let held: usize = out.stores().iter().map(|s| s.len()).sum();
             log::info!(
-                "step '{}': V keeps {} of {} shell pairs, dropped bound {:.3e}; {} bytes",
+                "step '{}': V keeps {} of {} shell pairs, dropped bound {:.3e}; {} bytes{}",
                 Self::NAME,
                 layout.kept_pairs(),
                 layout.pairs(),
                 layout.dropped_bound(),
-                lengths.iter().sum::<usize>() * size_of::<f64>()
+                held * size_of::<f64>(),
+                if whole {
+                    ""
+                } else {
+                    ", the first derivatives alone: one_electron_hessian builds the second"
+                }
             );
         }
         for ((file, len), store) in FILES.iter().zip(lengths).zip(out.stores()) {
