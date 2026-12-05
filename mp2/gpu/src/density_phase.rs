@@ -63,7 +63,10 @@ const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 /// sign when i and j are exchanged, so it is zero over the whole walk:
 /// **a row's share of P_ab is not a quantity of its own**, only the sum
 /// over every block is, and each share is symmetric. No second copy of a
-/// tile is held.
+/// tile is held. P_ij's share is why the walk forms every ordered tile,
+/// not `I ≥ J`: it needs the row's tiles against every J at once, and a
+/// tile formed for one row is not held by the other
+/// (`docs/mp2_gradient.md`, "The decisions").
 ///
 /// Then the row's results come down once, Γ_I into the host's Γ and the
 /// two shares into the host's per-block buffer, through one pinned

@@ -15,7 +15,7 @@ has a row in [`rules.md`](rules.md), "The DF-MP2 gradient".
 |---|---|---|
 | The config | `calculation = "mp2_gradient"`, reading the `[mp2]` table (`frozen_core`, `mem_per_gpu`, and the Z-vector's `response_tolerance`) and `[gradient]`'s `terms`; the gradient's files are the `mp2_gradient` step's table's, `[mp2_gradient]` | No new options table and no new aux set: the steps read the SCF's `EriManager` ([`mp2.md`](mp2.md), "The energy"). A step's files are its own table's ([`step_files.md`](step_files.md), "Config"), so `[gradient]`'s `load` and `write`, the DF-RHF `gradient` step's, are refused beside the calculation rather than read for another step |
 | The three-center term | One pass two over the total Γ, no HF fast path beside a general one. Pass two's store is `n_aux × n_occ × k` against a right factor of k columns, with a list of Coulomb pairs. The DF-RHF gradient is k = `n_occ` with one pair; this chain is k = `n_mo` with two | The gradient is linear in Γ, so `ssgeri3` is swept once. `df_gradient` as a step does not run in this chain |
-| The density phase's walk | By occupied block I over every active orbital, not `I ≥ J` | Each Γ_I is one task's and written once, so the result does not depend on the GPU count by construction. The price is 4/3 of the symmetric walk's gemms: two a block pair (V and Γ_I) over `n²` ordered pairs against three (V, Γ_I, Γ_J) over `n²/2` |
+| The density phase's walk | By occupied block I over every active orbital, not `I ≥ J` (#2664) | P_ij's share of a row needs the row's tiles against every block J together ("The amplitudes and the densities"), and a tile formed once is held by the one task that formed it. The `I ≥ J` walk forms a tile for one of its two rows, so the other's P_ij share wants it formed again, every ordered tile as this walk forms them, or held across tasks, the whole t, `n_act² n_vir²` doubles, 32.5 GiB at gly10. Its Γ_J written by two tasks would reduce as the pair phase's energies do, a share a block pair added on the host in pair order, but no flop is saved for it to serve. The only tile a row holds twice is in its own diagonal block, `w / (2 n_act)` of V's gemms, under 1 % of the phase at gly10's widths of 4 to 6. Each Γ_I is one task's and written once, so the result does not depend on the GPU count by construction |
 | What the Lagrangian reads | AO B, in two passes of one call, with no `(ab\|Q)` store and not #2490's MO store | Reading the MO store where a run has built it is a later change |
 | The reference | A central difference of PySCF's DF-RHF + `DFMP2` energy over the same fit, generated and committed; PySCF's unrelaxed and relaxed densities are the intermediates' references | It computes the same approximation ([`testing.md`](testing.md), "Correctness") |
 
@@ -492,10 +492,11 @@ What the tables say:
 - **The density phase runs at the card's fp64 rate.** Its gemms at gly10
   are about 6.8e13 flops, two `o² v² n_aux` products (V and Γ) and the
   densities' `o² v³`, in 178.9 s: 0.38 TFLOP/s, the rate the prototype's
-  pair phase reached on this card ([`mp2.md`](mp2.md), "Measured"). Only fewer flops move it: the symmetric walk, about 3/4 of
-  its gemms, and the pair energies taken from its rows rather than from
-  a second pass over the same `(ia|jb)`, which would drop `mp2`'s 8.1 %
-  (#2664).
+  pair phase reached on this card ([`mp2.md`](mp2.md), "Measured"). Only fewer flops move it. The `I ≥ J` walk
+  does not: P_ij needs each row's tiles together, so it would form V's
+  tiles again ("The decisions", #2664). The pair energies taken from its
+  rows rather than from a second pass over the same `(ia|jb)` would drop
+  `mp2`'s 8.1 % and its scratch beside the phase's (#2666).
 - **The Z-vector's pass costs twice the SCF's.** 23 passes of 5.95 s at
   gly10 against the SCF turn's 2.94 s, 1.26× at gly5; the CPHF's density
   is a factor against C_occ, not one factor against itself. Its cost,
