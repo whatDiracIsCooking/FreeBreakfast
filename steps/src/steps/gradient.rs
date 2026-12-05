@@ -79,12 +79,16 @@ pub(crate) fn read_rows<S: Step<MainBus>>(shared: &Shared, file: &str, g: &mut [
 }
 
 /// Step `S`'s JSON `file` from `input`, read as the record `R`: the fields
-/// its `Output` holds.
+/// its `Output` holds. The reader of `gradient.json` for both gradient
+/// steps, and of the gradients' other records.
 ///
 /// # Errors
 /// `Io` for a file that cannot be read; `InvalidConfig`, naming the step's
 /// table and the file, for one that does not parse as the record.
-fn read_record<S: Step<MainBus>, R: DeserializeOwned>(shared: &Shared, file: &str) -> Result<R> {
+pub(crate) fn read_record<S: Step<MainBus>, R: DeserializeOwned>(
+    shared: &Shared,
+    file: &str,
+) -> Result<R> {
     let refused = |why: String| Error::config(format!("[{}] load = true: {why}", S::NAME));
     let Some(input) = &shared.config.input else {
         return Err(refused("no input is set".to_owned()));
@@ -364,7 +368,7 @@ pub struct GradientStep;
 
 /// The six terms by name, in the order [`GradientOutput::terms`] holds
 /// them: `gradient.json`'s keys, and PySCF's `df.grad.rhf`'s split.
-const TERMS: [&str; 6] = [
+pub(crate) const TERMS: [&str; 6] = [
     "kinetic",
     "potential",
     "overlap",
@@ -411,9 +415,9 @@ impl GradientOutput {
 }
 
 /// `gradient.json`'s name.
-const RECORD: &str = "gradient.json";
+pub(crate) const RECORD: &str = "gradient.json";
 /// The gradient's file, `n_atom × 3`.
-const FILE: &str = "gradient.npy";
+pub(crate) const FILE: &str = "gradient.npy";
 
 /// The field of `gradient.json` a load reads. Its `sum_over_atoms`,
 /// `max_abs`, `rms` and `terms` are a report's, never read back.
@@ -544,39 +548,59 @@ impl Report for GradientStep {
 }
 
 /// `gradient`'s files into `output` when it writes, at its end
-/// (`docs/step_files.md`, "Writing"): `gradient.npy`, `n_atom × 3`
-/// float64, and `gradient.json`: the per-axis sum over the atoms, the
-/// largest and RMS components, the SCF's final commutator, and each term
-/// under `[gradient] terms`. Nothing with `output` unset.
+/// (`docs/step_files.md`, "Writing"), through [`write_record`].
 ///
 /// # Errors
 /// `Io`, naming the file that cannot be written.
 fn write_gradient_files(out: &GradientOutput, shared: &Shared) -> Status {
+    write_record::<GradientStep>(
+        shared,
+        out.total(),
+        out.terms.as_deref(),
+        &[("residual", out.residual)],
+    )
+}
+
+/// A gradient step `S`'s files into `output` when it writes, at its end
+/// (`docs/step_files.md`, "Writing"): [`FILE`], `total`, `n_atom × 3`
+/// float64, and [`RECORD`], the per-axis sum over the atoms
+/// (`sum_over_atoms`), the largest and RMS components (`max_abs`, `rms`),
+/// each of `residuals` under its name, and with `terms`, the six terms
+/// stacked in [`TERMS`]' order, each as `n_atom` rows of three under its
+/// name. Nothing with `output` unset. The writer of both gradient steps,
+/// whose load reads the record back through [`read_record`].
+///
+/// # Errors
+/// `Io`, naming the file that cannot be written.
+pub(crate) fn write_record<S: Step<MainBus>>(
+    shared: &Shared,
+    total: &[f64],
+    terms: Option<&[f64]>,
+    residuals: &[(&str, f64)],
+) -> Status {
     let config = &shared.config;
-    let Some(dir) = config
-        .output
-        .as_ref()
-        .filter(|_| config.writes(GradientStep::NAME))
-    else {
+    let Some(dir) = config.output.as_ref().filter(|_| config.writes(S::NAME)) else {
         return Ok(());
     };
-    let g = out.total();
     let n_atom = shared.dims.n_atom;
-    write_rows::<GradientStep>(shared, FILE, g)?;
-    let (largest, rms) = largest_and_rms(g);
+    write_rows::<S>(shared, FILE, total)?;
+    let (largest, rms) = largest_and_rms(total);
     let sum: Vec<f64> = (0..3)
-        .map(|k| (0..n_atom).map(|a| g[3 * a + k]).sum())
+        .map(|k| (0..n_atom).map(|a| total[3 * a + k]).sum())
         .collect();
     let mut record = json!({
         "sum_over_atoms": sum,
         "max_abs": largest,
         "rms": rms,
-        "residual": out.residual,
     });
-    if out.terms.is_some() {
-        record["terms"] = out
-            .terms()
-            .map(|(name, t)| (name.to_owned(), rows(t)))
+    for (name, value) in residuals {
+        record[*name] = Value::from(*value);
+    }
+    if let Some(terms) = terms {
+        record["terms"] = TERMS
+            .iter()
+            .zip(terms.chunks_exact(total.len().max(1)))
+            .map(|(name, t)| ((*name).to_owned(), rows(t)))
             .collect::<serde_json::Map<_, _>>()
             .into();
     }

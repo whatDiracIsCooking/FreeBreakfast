@@ -23,21 +23,24 @@
 //! | `orthogonalizer.npy` | when the orthogonalizer writes (`[orthogonalizer] write = true`), at the step's end | X, `n_ao × n_ao` float64, downloaded from gpu0 when the step writes; a loaded step's the bytes it read |
 //! | `metric.npy` | when the metric writes (`[metric] write = true`), at the step's end | (P\|Q), `n_aux × n_aux` float64, one file for every GPU's copy; a loaded step's the bytes it read |
 //! | `b.npy` | when the ERI writes (`[eri] write = true`), at the step's end | B, `n_aux × n_col` float64 in C order ([`fb_io::npy::write_npy_c`]), the host slab's bytes as they are, a loaded step's the bytes it read |
+//! | `g.npy`, and for an open shell `x.npy` | when the conventional ERI writes (`[eri] mode = "conventional"`, `[eri] write = true`), at the step's end | the slabs G and X, each `n_pp (n_pp + 1) / 2` float64 packed rows, `n_pp = n_ao (n_ao + 1) / 2`, the host slab's bytes as they are; a loaded step's the bytes it read |
 //! | `scf.json` | when the SCF writes (by default), at the step's end | `energy`, `residual`, `iterations`, `converged`, `fp32_iterations`, `guess_rank`, `n_alpha` and `n_beta`, each double in its shortest round-trip form |
 //! | `orbitals.npy`, `orbital_energies.npy` | when the SCF writes (by default), at the step's end | C, `n_ao × n_ao` float64 in Fortran order ([`fb_io::npy::write_npy`]), and ε, `n_ao`, ascending, the host copies' bytes as they are; a loaded step's the bytes it read |
 //! | `fock.npy` | when an open-shell SCF writes (by default), at the step's end | its effective Fock matrix ([`ScfOutput::fock`]), `n_ao × n_ao` float64 |
 //! | `localization.json` | when the localization writes (by default), at the step's end | `mode`, `exponent`, `functional_before`, `functional_after` (`L` of the SCF's orbitals and of the localized ones) and `sweeps`, each summed over the blocks, each double in its shortest round-trip form; a load reads the last three |
 //! | `localized_orbitals.npy` | when the localization writes (by default), at the step's end | `C_local`, `n_ao × n_alpha` float64 in Fortran order, each block's columns ascending in `⟨i\|F\|i⟩`; a loaded step's the bytes it read |
+//! | `stability.json` | when the stability check writes (by default), at the step's end | `kind`, and per kind it checks (`singlet`, `triplet`) `eigenvalues`, `residuals`, `iterations`, `passes` and `stable`, which a load reads but `stable`; the top level's `stable` and `tolerance`, a report's |
 //! | `kinetic_gradient.npy`, `potential_gradient.npy`, `overlap_gradient.npy`, `nuclear_repulsion_gradient.npy` | when the one-electron gradient writes (`[one_electron_gradient] write = true`), at the step's end | `Σ D dT`, `Σ D dV`, `−Σ W dS` and `dV_nn/dR`, each `n_atom × 3` float64 in hartree/bohr in C order ([`fb_io::npy::write_npy_c`]), the xyz file's atom order; a loaded step's the bytes it read |
 //! | `three_center_gradient.npy`, `metric_weight.npy`, `fitted_pairs.npy` | when the gradient pass writes (`[df_gradient] write = true`), at the step's end | the three-center term, `n_atom × 3` in C order; W, `n_aux × n_aux`; the fitted occupied pairs, `n_aux × n_occ × n_occ` in Fortran order, the store's bytes, a write beside `[gradient] terms` refused at setup; a loaded step's the bytes it read |
 //! | `df_gradient.json` | when the gradient pass writes, at the step's end | `aux_batch_width`, the pass's widest aux batch in rows, which a load reads |
-//! | `gradient.npy` | with `[gradient]` (by default), at the step's end | `dE/dR`, `n_atom × 3` float64 in hartree/bohr, the xyz file's atom order, in C order; a loaded step's the bytes it read |
-//! | `gradient.json` | with `[gradient]` (by default), at the step's end | `sum_over_atoms` (per axis), `max_abs` and `rms` of the components, `residual` (the SCF's final commutator), and under `[gradient] terms` `terms`: `kinetic`, `potential`, `overlap`, `coulomb`, `exchange` and `nuclear_repulsion`, each `n_atom` rows of three; a load reads `residual` alone |
+//! | `gradient.npy` | with `[gradient]` (by default), or `[mp2_gradient]` under `calculation = "mp2_gradient"` (by default), at the step's end | `dE/dR`, `n_atom × 3` float64 in hartree/bohr, the xyz file's atom order, in C order; a loaded step's the bytes it read |
+//! | `gradient.json` | beside `gradient.npy`, at the step's end | `sum_over_atoms` (per axis), `max_abs` and `rms` of the components, `residual` (the SCF's final commutator), beside `"mp2_gradient"` `response_residual` (the Z-vector's true residual), and under `[gradient] terms` `terms`: `kinetic`, `potential`, `overlap`, `coulomb`, `exchange` and `nuclear_repulsion`, each `n_atom` rows of three; a load reads `residual` and, beside `"mp2_gradient"`, `response_residual` |
 //! | `kinetic_hessian.npy`, `potential_hessian.npy`, `overlap_hessian.npy`, `nuclear_repulsion_hessian.npy` | when the one-electron Hessian writes (`[one_electron_hessian] write = true`), at the step's end | `Σ D d²T`, `Σ D d²V`, `−Σ W d²S` and `d²V_nn`, each `3 n_atom × 3 n_atom` float64 in hartree/bohr² in C order, element `(x, y)` at `x 3 n_atom + y`; a loaded step's the bytes it read |
-//! | `hessian_shell_overlap.npy`, `hessian_shell_kinetic.npy`, `hessian_shell_potential.npy` | when the one-electron store writes (`[hessian_shell] write = true`), at the step's end | S's, T's and V's second derivatives by shell pair, each one-dimensional float64 in the layout's order ([`fb_integrals_host::hessian_store::HessianLayout`]); a loaded step's the bytes it read |
+//! | `hessian_shell_overlap.npy`, `hessian_shell_kinetic.npy`, `hessian_shell_potential.npy`, `hessian_shell_overlap_first.npy`, `hessian_shell_kinetic_first.npy`, `hessian_shell_potential_first.npy`, `hessian_shell_metric_first.npy` | when the one-electron store writes (`[hessian_shell] write = true`), at the step's end | S's, T's and V's second derivatives by shell pair, then their first derivatives' and M¹'s by aux shell pair, each one-dimensional float64 in the layout's order ([`fb_integrals_host::hessian_store::HessianLayout`]); a loaded step's the bytes it read |
 //! | `three_center_hessian.npy`, `coulomb_cross_hessian.npy`, `exchange_cross_hessian.npy` | when the explicit pass writes (`[df_hessian] write = true`, refused beside `[hessian] terms`), at the step's end | the three-center term over `Γᴶ + Γᴷ` and the two cross terms, each `3 n_atom × 3 n_atom` in C order; a loaded step's the bytes it read |
 //! | `response_hessian.npy`, `orbital_response.npy`, `cphf_residuals.npy`, `cphf_right_hand_side.npy`, `overlap_derivative_mo.npy`, `fock_derivative_mo.npy`, `overlap_density_two_electron_mo.npy` | when the response part writes (`[hessian_response] write = true`), at the step's end | H_resp, `3 n_atom × 3 n_atom`; U, at `[hessian] tolerance`, and B, each `3 n_atom × n_occ × n_vir`; each coordinate column's residual, `3 n_atom`; the MO stacks of S^x, F^(x) and G(D_S^x), each `3 n_atom × n_occ × n_ao`; each float64 in C order, the coordinate slowest; a loaded step's the bytes it read |
 //! | `hessian_response.json` | when the response part writes, at the step's end | `sweeps`, the most a batch's CPHF took, `passes`, its J/K passes, `dipole_response`, the dipole derivative's stationary response term, `3 n_atom` rows of three, and `dipole_residuals`, its three columns' residuals, all of which a load reads |
+//! | `mo_store_oo.npy`, `mo_store_vo.npy`, `mo_store_vv.npy` | when the MO store writes (`[mo_store] write = true`, where it is built), at the step's end | the blocks `(ij\|Q)`, `(ai\|Q)` and `(ab\|Q)`, each `n_pair × n_aux` float64 in Fortran order, the slab's bytes as they are; a loaded step's the bytes it read |
 //! | `hessian.npy` | with `[hessian]` (by default), at the step's end | `d²E/dx dy`, `3 n_atom × 3 n_atom` float64 in hartree/bohr², `x = 3 A + k` in the xyz file's atom order, exactly symmetric, so its Fortran order is its rows'; a loaded step's the bytes it read |
 //! | `hessian.json` | with `[hessian]` (by default), at the step's end | `asymmetry` (the largest `\|H − Hᵀ\|` symmetrizing discards), `sum_rule` (the largest `\|Σ_A H[3 A + k][y]\|`), `cphf` (`sweeps`, the most a batch took, `passes`, its J/K passes, `residual`, the largest column's), `frequencies` (cm⁻¹, ascending, an imaginary one negative), `gradient_max_abs`, and under `[hessian] terms` `terms`: `one_electron`, `nuclear_repulsion`, `coulomb`, `exchange` and `response`, each `3 n_atom` rows; a load reads `asymmetry`, `sum_rule` and `gradient_max_abs` |
 //! | `b_occupied_virtual.npy`, `mp2_pairs.json` | when the MP2's transform writes (`[mp2_pairs] write = true`), at the step's end | B_ia, `n_aux × n_vir × n_occ` float64 in Fortran order over the active occupied orbitals, the slab's bytes as they are, and `aux_batch_width`, the transform's aux batch in rows, which a load reads; a loaded step's the bytes it read |
@@ -46,6 +49,8 @@
 //! | `mp2_gamma.npy`, `mp2_density_occupied.npy`, `mp2_density_virtual.npy` | when the DF-MP2 gradient's density phase writes (`[mp2_density] write = true`), at the step's end | Γ_ia, `n_aux × n_vir × n_act` float64 in Fortran order over the active occupied orbitals, the slab's bytes as they are, and the unrelaxed density's P_ij, `n_act × n_act`, and P_ab, `n_vir × n_vir`; a loaded step's the bytes it read |
 //! | `mp2_lagrangian.npy`, `mp2_unrelaxed_occupied.npy`, `mp2_unrelaxed_density.npy`, `mp2_unrelaxed_response.npy`, `mp2_y_oo.npy`, `mp2_y_ov.npy`, `mp2_y_vv.npy` | when the DF-MP2 gradient's Lagrangian writes (`[mp2_lagrangian] write = true`), at the step's end | float64 in Fortran order: the Z-vector's right-hand side ℓ, `n_vir × n_occ`; P⁰'s occupied block, `n_occ × n_occ`; P⁰_AO and `G(P⁰_AO)`, `n_ao × n_ao` each; Y^oo, `n_occ × n_act`, Y^ov, `n_occ × n_vir`, and Y^vv, `n_vir × n_vir`; a loaded step's the bytes it read |
 //! | `mp2_response.json`, `mp2_z_vector.npy`, `mp2_relaxed_density.npy`, `mp2_energy_weighted_density.npy` | when the DF-MP2 gradient's response writes (`[mp2_response] write = true`), at the step's end | `residual` (the Z-vector's true residual) and `sweeps`, which a load reads; float64 in Fortran order: z, `n_vir × n_occ`; the relaxed density's correction P_AO and the energy-weighted density W, `n_ao × n_ao` each; a loaded step's the bytes it read |
+//! | `mp2_three_center_gradient.npy`, `mp2_metric_weight.npy`, `mp2_fitted_store.npy` | when the DF-MP2 gradient's pass writes (`[mp2_df_gradient] write = true`, refused beside `[gradient] terms`), at the step's end | the three-center term, `n_atom × 3` in C order; W_PQ, `n_aux × n_aux`, and the fitted store, `n_aux × n_occ × n_mo`, in Fortran order; a loaded step's the bytes it read |
+//! | `mp2_df_gradient.json` | when the DF-MP2 gradient's pass writes, at the step's end | `aux_batch_width`, pass two's widest aux batch in rows, which a load reads |
 //! | `mp2_explicit_hessian.npy` | when the DF-MP2 Hessian's explicit part writes (`[mp2_df_hessian] write = true`), at the step's end | its eight terms, `8 × 3 n_atom × 3 n_atom` float64 in C order, in `Mp2DfHessianOutput::terms`' order; a loaded step's the bytes it read |
 //! | `mp2_amplitudes_hessian.npy`, `mp2_first_order_occupied.npy`, `mp2_first_order_virtual.npy`, `mp2_first_order_y.npy`, `mp2_rotated_gamma.npy` | when the DF-MP2 Hessian's amplitudes' loop writes (`[mp2_hessian_amplitudes] write = true`), at the step's end | the amplitudes' part, `3 n_atom × 3 n_atom` float64 in C order; P^(x)_ij, P^(x)_ab, the first-order Y and the rotated stack, each `… × 3 n_atom` float64 in Fortran order as held; a loaded step's the bytes it read |
 //! | `multipoles.json` | with `[multipoles]` (by default), at the step's end | `origin` and `max_order`, and `scf`: per order through `max_order` (`dipole`, `quadrupole`, `octupole`) its `components` and their `electronic`, `nuclear` and `total` parts, atomic units, raw Cartesian, and `traceless_quadrupole`, a report's; beside `"mp2_gradient"` also `mp2`, the MP2 relaxed density's record in the same form; a load reads the parts, its origin and order the config's |
@@ -224,6 +229,36 @@ fn write_text(path: &Path, text: &str) -> Status {
 mod tests {
     use super::write_json;
     use serde_json::json;
+
+    /// Every `.npy` or `.json` file a step names in `src/steps/` is in
+    /// this module's table: each string literal `"<name>.npy"` or
+    /// `"<name>.json"` there appears in a row as `` `<name>` ``.
+    #[test]
+    fn the_table_lists_every_steps_files() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let table: String = std::fs::read_to_string(src.join("write.rs"))
+            .unwrap()
+            .lines()
+            .filter(|l| l.starts_with("//! | "))
+            .collect();
+        let mut missing = Vec::new();
+        for entry in std::fs::read_dir(src.join("steps")).unwrap() {
+            let path = entry.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            for name in text.split('"').skip(1).step_by(2) {
+                let file = name.strip_suffix(".npy").or(name.strip_suffix(".json"));
+                let named = file.is_some_and(|f| {
+                    !f.is_empty()
+                        && f.bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+                });
+                if named && !table.contains(&format!("`{name}`")) {
+                    missing.push(format!("{name} ({})", path.display()));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "write.rs's table lacks {missing:?}");
+    }
 
     /// `write_json` writes under `<name>.tmp`, then renames: with that
     /// name taken by a directory, the write fails and the file keeps its
