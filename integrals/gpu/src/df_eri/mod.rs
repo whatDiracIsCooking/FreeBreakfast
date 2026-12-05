@@ -39,6 +39,16 @@
 //!   block of orbital columns, `(C_leftᵀ B_Q C_right)_pq`, left in the
 //!   caller's host slab, with [`EriManager::transform_least`] and
 //!   [`EriManager::transform_fits`] the plan's questions.
+//! - [`EriManager::lambda`]: a three-index density against AO B, a
+//!   caller's host slab over two blocks of orbitals contracted with B's
+//!   rows through the factor of one block, `Λ_ml = Σ_Q Σ_n B_Q,mn
+//!   (Σ_r G_Q,rl F_nr)`, left on the host, with
+//!   [`EriManager::lambda_least`] and [`EriManager::lambda_fits`] the
+//!   plan's questions (`docs/mp2_gradient.md`, "The Lagrangian").
+//! - [`EriManager::fit`]: the fit over a caller's store with its metric
+//!   weight, `L⁻ᵀ A` left in the store and `W[A, B]` on the host, its
+//!   resident scratch [`EriManager::fit_scratch`]'s
+//!   (`docs/mp2_gradient.md`, "The store").
 //!
 //! It runs inside a step's `run`, so the crate carries `fb-steps`' lint
 //! list (its `clippy.toml`): no host sync but a ring's and the screen's,
