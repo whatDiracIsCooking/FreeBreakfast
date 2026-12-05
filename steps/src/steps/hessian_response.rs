@@ -147,6 +147,19 @@ use crate::write::write_json;
 /// the AO stacks' space and a pass's sums. Any other calculation charges
 /// and computes none of it.
 ///
+/// **The field's three columns, with the stacks** (`docs/mp2_hessian.md`,
+/// "The dipole derivative"): a field component F_c perturbs `h` by
+/// `h^[F] = μ_c`, with no overlap, three-center or metric derivative, so
+/// its right-hand side is `−μ_c,vo` and its solution `U^F_vo = −Z^c`, the
+/// dipole's own column. The step keeps, whole in the MO basis, U^F over
+/// every orbital pair (`U^F_ov = Z^cᵀ`, the frozen-active block
+/// `U^F_kj = (μ_c + G(D^F))_kj / (ε_j − ε_k)`, `U^F_jk = −U^F_kj`, zero
+/// within the frozen, active and virtual blocks), `Cᵀ μ_c C` and
+/// `G(D^F)` at `D^F = −2 (C_v Z C_oᵀ + C_o Zᵀ C_vᵀ)`: μ carried beside
+/// its vo blocks before the first batch, and the field's three densities
+/// joining the last batch's pass for G(D^x), its left factors `−2 C_v
+/// Z^c`.
+///
 /// Each batch's host round trip is a turn of a loop deciding on the host:
 /// its copies' `Pending` joined and read once, after the turn's last
 /// enqueue (`turn_read!`); its copies run on the step's own stream, forked
@@ -200,6 +213,9 @@ pub struct HessianResponseOutput {
     whole: [HeapSlab<f64>; 3],
     /// [`HessianResponseOutput::frozen_active`].
     frozen_active: HeapSlab<f64>,
+    /// [`HessianResponseOutput::field`]: U^F, `Cᵀ μ C` and G(D^F),
+    /// `n_ao² × 3` each, when the plan keeps the stacks; empty otherwise.
+    field: [HeapSlab<f64>; 3],
     sweeps: usize,
     passes: usize,
 }
@@ -266,6 +282,20 @@ impl HessianResponseOutput {
     #[must_use]
     pub fn frozen_active(&self) -> &[f64] {
         &self.frozen_active
+    }
+
+    /// A field component's first-order quantities whole in the MO basis,
+    /// `[U^F, μ, G(D^F)]` (`docs/mp2_hessian.md`, "The dipole
+    /// derivative"): U^F the orbitals' response to the field F_c over every
+    /// orbital pair, `U^F_vo = −Z^c`; `μ_c` the dipole integrals about the
+    /// xyz frame's origin, the field's `F^[F]`; and `G(D^F)` at its
+    /// first-order density. Each `n_mo n_mo × 3` column-major, element
+    /// `(p, q)` at `p + n_mo q` of column c: with `S^[F] = 0`, a nuclear
+    /// coordinate's U^x, F^(x) and G(D^x) of [`Self::stacks`]. Kept with
+    /// the stacks; empty otherwise.
+    #[must_use]
+    pub fn field(&self) -> [&[f64]; 3] {
+        self.field.each_ref().map(|s| &s[..])
     }
 
     /// The most sweeps a batch's CPHF took.
@@ -361,7 +391,7 @@ fn frozen(shared: &Shared) -> usize {
 
 /// The dipole's right-hand sides, one a Cartesian component, which join
 /// the last batch's CPHF.
-const DIPOLE: usize = 3;
+pub(crate) const DIPOLE: usize = 3;
 
 /// Whether a batch of the run makes fitted J/K passes over its response
 /// densities: `[hessian] mo_store_product` off, whose G(D_S^x) and CPHF
@@ -580,7 +610,8 @@ impl Step<MainBus> for HessianResponseStep {
     /// triangle, `n_vo (n_vo + 1) / 2` doubles at `n_vo = n_vir n_occ`;
     /// keeping the stacks ([`HessianResponseOutput::stacks`]), the three whole MO stacks,
     /// `n_ao² × 3 n_atom` each, and U's frozen-active block, `n_frozen
-    /// n_act × 3 n_atom`, on the heap alone.
+    /// n_act × 3 n_atom`, and the field's U^F, μ and G(D^F)
+    /// ([`HessianResponseOutput::field`]), `n_ao² × 3` each, on the heap alone.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[hessian]` or no `[eri]`, and, loading,
@@ -660,6 +691,7 @@ impl Step<MainBus> for HessianResponseStep {
             store: budget.heap(store),
             whole: std::array::from_fn(|_| budget.heap(whole)),
             frozen_active: budget.heap(nf * o.saturating_sub(nf) * x),
+            field: std::array::from_fn(|_| budget.heap(if keep { n * n * DIPOLE } else { 0 })),
             sweeps: 0,
             passes: 0,
         })
@@ -977,7 +1009,42 @@ impl Step<MainBus> for HessianResponseStep {
                 &mut mu_vo,
                 vi,
             )?;
-            stage[0] = Some(turn_read!(up_mu)?);
+            // Keeping the stacks: `Cᵀ μ_c C` whole, the field's F^[F],
+            // through the AO stacks' space, brought down after the upload's
+            // turn.
+            if keep {
+                let dipole = DIPOLE as i32;
+                gpu.gemm_strided_batched(
+                    OP_N, OP_N, ni, ni, ni, 1.0, &sx, ni, n2 as i64, &c_all, ni, 0, 0.0, &mut hx,
+                    ni, n2 as i64, dipole,
+                )?;
+                gpu.gemm(
+                    OP_T,
+                    OP_N,
+                    ni,
+                    ni * dipole,
+                    ni,
+                    1.0,
+                    &c_all,
+                    ni,
+                    &part(&hx, 0, DIPOLE * n2),
+                    ni,
+                    0.0,
+                    &mut part_mut(&mut sx, 0, DIPOLE * n2),
+                    ni,
+                )?;
+            }
+            let h_mu = turn_read!(up_mu)?;
+            let h_mu = if keep {
+                let gpu = held.gpu(GPU0);
+                let down = gpu.stream().download(h_mu, &part(&sx, 0, DIPOLE * n2))?;
+                let h_mu = turn_read!(down)?;
+                out.field[1].copy_from_slice(&h_mu[..DIPOLE * n2]);
+                h_mu
+            } else {
+                h_mu
+            };
+            stage[0] = Some(h_mu);
         }
         // The explicit orbital Hessian, once before the first batch, from
         // the MO store `mo_store` built.
@@ -1273,6 +1340,9 @@ impl Step<MainBus> for HessianResponseStep {
                     (&h_b[vob..k * vo], &h_c[..DIPOLE * vo]),
                     vo,
                 );
+                if keep {
+                    field_rotations(&mut out.field[0], &h_b[vob..k * vo], (n, o));
+                }
             }
             // Keeping the stacks: G(D^x) at the total first-order density,
             // one pass over the left factors 2 C_v U − C_o S^x_oo, carried
@@ -1318,7 +1388,30 @@ impl Step<MainBus> for HessianResponseStep {
                     no as i64,
                     li,
                 )?;
-                cphf.two_electron(held, (manager, shared), orbitals, len)?;
+                if k > len {
+                    // The field's three densities join the pass: their left
+                    // factors −2 C_v Z^c, U^F_vo being −Z^c.
+                    gpu.gemm_strided_batched(
+                        OP_N,
+                        OP_N,
+                        ni,
+                        oi,
+                        vi,
+                        -2.0,
+                        &c_v,
+                        ni,
+                        0,
+                        &part(&u_dev, vob, DIPOLE * vo),
+                        vi,
+                        vo as i64,
+                        0.0,
+                        &mut part_mut(&mut cphf.left, len * no, DIPOLE * no),
+                        ni,
+                        no as i64,
+                        DIPOLE as i32,
+                    )?;
+                }
+                cphf.two_electron(held, (manager, shared), orbitals, k)?;
                 let gpu = held.gpu(GPU0);
                 for (c, sum) in cphf.sums.iter().take(len).enumerate() {
                     gpu.gemm(
@@ -1357,7 +1450,47 @@ impl Step<MainBus> for HessianResponseStep {
                 let down = side.stream().download(h_a, &part(&sx, 0, stack))?;
                 let h_a = turn_read!(down)?;
                 g_whole[x0 * n2..x0 * n2 + stack].copy_from_slice(&h_a[..stack]);
-                h_a
+                if k > len {
+                    // The field's G(D^F), carried as the batch's were.
+                    for c in 0..DIPOLE {
+                        gpu.gemm(
+                            OP_N,
+                            OP_N,
+                            ni,
+                            ni,
+                            ni,
+                            1.0,
+                            &cphf.sums[len + c],
+                            ni,
+                            &c_all,
+                            ni,
+                            0.0,
+                            &mut part_mut(&mut hx, c * n2, n2),
+                            ni,
+                        )?;
+                    }
+                    gpu.gemm(
+                        OP_T,
+                        OP_N,
+                        ni,
+                        ni * DIPOLE as i32,
+                        ni,
+                        1.0,
+                        &c_all,
+                        ni,
+                        &part(&hx, 0, DIPOLE * n2),
+                        ni,
+                        0.0,
+                        &mut part_mut(&mut sx, 0, DIPOLE * n2),
+                        ni,
+                    )?;
+                    let down = gpu.stream().download(h_a, &part(&sx, 0, DIPOLE * n2))?;
+                    let h_a = turn_read!(down)?;
+                    out.field[2].copy_from_slice(&h_a[..DIPOLE * n2]);
+                    h_a
+                } else {
+                    h_a
+                }
             } else {
                 h_a
             };
@@ -1365,6 +1498,9 @@ impl Step<MainBus> for HessianResponseStep {
             stage_mo = Some(mo_b);
         }
         out.passes = manager.passes() - passes;
+        if keep {
+            field_frozen_active(&mut out.field, eps, (n, o, frozen(shared)));
+        }
         if !out.frozen_active.is_empty() {
             frozen_active(
                 &mut out.frozen_active,
@@ -1784,6 +1920,49 @@ fn frozen_active(
             for c in 0..nf {
                 let at = x * n2 + c + n * j;
                 block[c + nf * (j - nf)] = (f[at] + g[at] - eps[j] * s[at]) / (eps[j] - eps[c]);
+            }
+        }
+    }
+}
+
+/// U^F of the field's columns into `u`, `n_ao²` a component, from the
+/// dipole's solutions `z`, `n_vir n_occ` each, at `(n_ao, n_occ)`:
+/// `U^F_ai = −Z^c_ai`, `U^F_ia = Z^c_ai` (`−U^F_voᵀ − S^[F]`, `S^[F] = 0`),
+/// zero elsewhere, the frozen-active block left to
+/// [`field_frozen_active`].
+fn field_rotations(u: &mut [f64], z: &[f64], (n, o): (usize, usize)) {
+    let v = n - o;
+    u.fill(0.0);
+    for (u, z) in u.chunks_exact_mut(n * n).zip(z.chunks_exact(v * o)) {
+        for i in 0..o {
+            for a in 0..v {
+                let zai = z[a + v * i];
+                u[(o + a) + n * i] = -zai;
+                u[i + n * (o + a)] = zai;
+            }
+        }
+    }
+}
+
+/// The frozen-active block of the field's U^F into `field`'s first
+/// stack, from its second and third, `μ_c` and G(D^F), and the orbital
+/// energies, at `(n_ao, n_occ, n_frozen)`: `U^F_kj = (μ_kj + G_kj) / (ε_j
+/// − ε_k)` and `U^F_jk = −U^F_kj` for each frozen k and active occupied
+/// j, the stacks' formula at `S^[F] = 0`.
+fn field_frozen_active(
+    [u, mu, g]: &mut [HeapSlab<f64>; 3],
+    eps: &[f64],
+    (n, o, nf): (usize, usize, usize),
+) {
+    let n2 = n * n;
+    for (c, u) in u.chunks_exact_mut(n2).enumerate() {
+        let (mu, g) = (&mu[c * n2..][..n2], &g[c * n2..][..n2]);
+        for j in nf..o {
+            for k in 0..nf {
+                let at = k + n * j;
+                let ukj = (mu[at] + g[at]) / (eps[j] - eps[k]);
+                u[at] = ukj;
+                u[j + n * k] = -ukj;
             }
         }
     }

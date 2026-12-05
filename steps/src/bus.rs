@@ -979,7 +979,7 @@ const OPTIONAL_TABLES: [OptionalTable; 30] = [
                 if hessian.moment_derivatives != 1 {
                     return Err(Error::unsupported(format!(
                         "{}: [hessian] moment_derivatives = {} beside calculation = \
-                         \"mp2_hessian\", which forms no moment's derivative yet",
+                         \"mp2_hessian\", which forms no moment's derivative past the dipole's",
                         hessian.at, hessian.moment_derivatives
                     )));
                 }

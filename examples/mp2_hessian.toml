@@ -1,10 +1,10 @@
 # The analytic nuclear Hessian of water's closed-shell DF-MP2 energy in
 # cc-pVDZ, over the DF-RHF's own fit in cc-pVDZ-JKFIT, the 1s core of oxygen
-# frozen, and its harmonic frequencies. Writes the SCF's, mp2.toml's and
-# mp2_gradient.toml's products, then hessian.npy (3 n_atom x 3 n_atom,
-# hartree/bohr^2, symmetric, the xyz file's atom order) and hessian.json
-# (with the CPHF's and the Z-vector's residuals), beside budget.txt and
-# timing.json.
+# frozen, and its harmonic frequencies and IR intensities. Writes the SCF's,
+# mp2.toml's and mp2_gradient.toml's products, then hessian.npy (3 n_atom x
+# 3 n_atom, hartree/bohr^2, symmetric, the xyz file's atom order) and
+# hessian.json (with the CPHF's and the Z-vector's residuals, the dipole
+# derivative and the intensities), beside budget.txt and timing.json.
 calculation = "mp2_hessian"   # the chain to the SCF, the MP2 energy and gradient, then the Hessian; a closed shell only
 
 [molecule]
@@ -36,7 +36,7 @@ write = false
 load = false
 write = false
 
-[mp2_hessian_response] # load: read the response Hessian part's eight terms; write: them, off by default
+[mp2_hessian_response] # load: read the response Hessian part's eight terms and the field's; write: them, off by default
 load = false
 write = false
 
