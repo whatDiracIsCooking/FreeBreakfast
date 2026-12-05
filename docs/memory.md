@@ -589,7 +589,7 @@ orbital basis: the CPHF's product (#2483), the explicit orbital Hessian
   once the orbitals are converged. AO B stays `eri`'s `Output`, read by
   every step that reads it today; the store overwrites nothing of it. The
   price is host memory: the three blocks are about one more packed B
-  (0.96 of it at gly5), and the build's chunk an eighth of them more.
+  (0.995 of it at gly5), and the build's chunk an eighth of them more.
 - **On the host, in aux rows.** Each block is `n_aux` rows, row `Q` one
   contiguous run, so a batch of aux rows is one slice, as it is of B's
   host copy; the triangles are packed by rows of the lower triangle, as
@@ -627,6 +627,15 @@ orbital basis: the CPHF's product (#2483), the explicit orbital Hessian
   least transform at one aux row (`EriManager::mo_store_fits`), and the
   blocks with the chunk past the host cap, naming their bytes, both in
   budget mode.
+
+**What the build measured.** gly5 in cc-pVDZ over cc-pVDZ-JKFIT (379
+AOs, 1861 aux functions, 80 occupied and 299 virtual orbitals), on the
+RTX 3080 (CUDA), a release build, one run, `[eri]` at its defaults and
+`[scf]` loosened to stop after a few iterations: `mo_store` took 1.79 s,
+against `eri`'s 1.04 s and the SCF's 1.53 s, over eleven transforms (one
+occupied, three vir-occ, seven virtual) at aux batches of at least 231
+rows, every row of B resident. The store is 1.07 GB, 0.995 of packed B's
+1.08 GB, and its chunk 134 MB.
 
 The bar of the store's case is the two gemms' rounding against `C_pᵀ B_Q
 C_q` summed on the host from the same run's B and C: `(2 n_ao + n_ao²) ε`
