@@ -811,6 +811,19 @@ beside the code, on the items' rustdoc pages, each with its figures
   adds them in GPU order. `EriManager::lambda_least` is what the plan
   hands the manager and `EriManager::lambda_fits` its refusal, as the
   transform's are. It releases nothing of the manager's.
+- **A density's fitted Coulomb vector is the manager's.**
+  `EriManager::coulomb_vector(dims, basis, held, density, into)` leaves
+  `d = L⁻ᵀ B vec D` on the host, `n_aux`, for a density `n_ao × n_ao` on
+  gpu0: the gradient pass's own d at its Coulomb density, and at any
+  other the vector a Coulomb pair of `EriManager::three_center` takes
+  ([`mp2_gradient.md`](mp2_gradient.md), "The store"). It walks B as the
+  transform does, an aux batch at a time: the gather into squares and one
+  gemv against `vec D` into the batch's rows of u; each GPU's rows come
+  down once, the host adds them in GPU order, and gpu0 solves against its
+  L. Its tenants are the ERI buffer's alone, so it takes no scratch of
+  its caller's. `EriManager::coulomb_vector_least` is what the plan hands
+  the manager and `EriManager::coulomb_vector_fits` its refusal. It
+  releases nothing of the manager's.
 
 ### What the model covers
 

@@ -1249,7 +1249,7 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<StoreOutput> {
         let (n, n_atom) = (s.dims.n_ao, s.basis.natoms() as usize);
         let pairs = if matches!(WHICH, WHOLE | SPLIT) { 2 } else { 1 };
-        let (device, pinned) = EriManager::three_center_scratch(&s.dims, n_atom, pairs);
+        let (device, pinned) = EriManager::three_center_scratch(&s.dims, n_atom, pairs, (0, 0));
         for gpu in 0..budget.gpus() {
             budget.scratch(gpu, Kind::Device, device);
             budget.scratch(gpu, Kind::Pinned, pinned);
@@ -1309,7 +1309,7 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
             &s.dims,
             (&s.basis, &s.aux),
             held,
-            scratch,
+            (scratch, (0, 0)),
             pairs,
             (slab, left, right, -1.0),
             three_center,

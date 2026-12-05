@@ -55,6 +55,13 @@
 //!   the host, with [`EriManager::three_center_scratch`],
 //!   [`EriManager::three_center_least`] and
 //!   [`EriManager::three_center_fits`] the plan's questions
+//!   (`docs/mp2_gradient.md`, "The store"). Its scratch starts past the
+//!   bytes its caller names, so one step declares the fit's scratch and,
+//!   past it, the pass's, and calls both.
+//! - [`EriManager::coulomb_vector`]: the fitted Coulomb vector of a
+//!   caller's density, `d = L⁻ᵀ B vec D`, left on the host, the vector a
+//!   Coulomb pair takes, with [`EriManager::coulomb_vector_least`] and
+//!   [`EriManager::coulomb_vector_fits`] the plan's questions
 //!   (`docs/mp2_gradient.md`, "The store").
 //!
 //! It runs inside a step's `run`, so the crate carries `fb-steps`' lint
@@ -104,6 +111,7 @@ macro_rules! ring_wait {
 }
 
 mod builder;
+mod coulomb_vector;
 mod dims;
 mod fragments;
 mod gradient;
