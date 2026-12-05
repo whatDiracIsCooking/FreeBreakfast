@@ -2794,25 +2794,7 @@ fn launch_batch<'s>(
                     .sum::<usize>()
             })
             .sum();
-        // Every sub-cell's ten fields, pair by pair, shell by shell.
-        let mut sub = kept[c].iter().flat_map(|pair| {
-            of_l.iter().flat_map(move |&s| {
-                (split.cut(pair[0]..pair[1], aux_rec[s]..aux_rec[s + 1])).map(move |(b, a)| {
-                    [
-                        b.start,
-                        b.end,
-                        a.start,
-                        a.end,
-                        pair[2],
-                        pair[3],
-                        aux_sph[s] - p0,
-                        pair[4],
-                        pair[5],
-                        aux_atom[s],
-                    ]
-                })
-            })
-        });
+        let mut sub = CellRun::new(&kept[c], &of_l, (aux_rec, aux_sph, aux_atom, p0), split);
         while left > 0 {
             let n_cell = left.min(slot);
             left -= n_cell;
@@ -2822,11 +2804,7 @@ fn launch_batch<'s>(
             }
             let cells_scope = scope!(trace, "cells");
             let mut h = pinned.tenant(&gl.p.span::<i32>(gl.h_cells, GRADIENT_CELL_FIELDS * n_cell));
-            for (k, fields) in sub.by_ref().take(n_cell).enumerate() {
-                for (f, v) in fields.into_iter().enumerate() {
-                    h[f * n_cell + k] = v;
-                }
-            }
+            sub.write(&mut h, n_cell);
             drop(cells_scope);
             let class_l = (class.la, class.lb, lp);
             let dims = (d.n_ao, rows, n_atom);
@@ -2845,6 +2823,130 @@ fn launch_batch<'s>(
         }
     }
     Ok(flight)
+}
+
+/// One launch's sub-cells in order, pair by pair, shell by shell, each
+/// cell's sub-cells by [`Split::cut`], written a kernel launch's worth at
+/// a time into the staging's ten field columns. A pair none of whose
+/// cells is cut is one run over the launch's aux shells, written a field
+/// at a time as fills of the pair's fields and copies of the shells': the
+/// host's write was most of an A100's pass two (`docs/gradient.md`, "What
+/// the landed pass measures").
+struct CellRun<'a> {
+    /// The class's kept pairs: record range, spherical offsets, atoms.
+    pairs: &'a [[i32; 6]],
+    /// The launch's aux shells' fields, a column each: first and last
+    /// record, spherical offset in the batch, atom.
+    shells: [Vec<i32>; 4],
+    /// The most aux records of any of the launch's shells.
+    most_aux: usize,
+    split: Split,
+    /// The next sub-cell: its pair and its place in the pair's run.
+    pair: usize,
+    at: usize,
+    /// The current pair's sub-cells, when its cells are cut.
+    cut: Vec<[i32; GRADIENT_CELL_FIELDS]>,
+}
+
+impl<'a> CellRun<'a> {
+    /// The sub-cells of `pairs` against the aux shells `of_l`, each
+    /// shell's fields read from the aux records' prefix, spherical offset
+    /// (less the batch's first function `p0`) and atom.
+    fn new(
+        pairs: &'a [[i32; 6]],
+        of_l: &[usize],
+        (aux_rec, aux_sph, aux_atom, p0): (&[i32], &[i32], &[i32], i32),
+        split: Split,
+    ) -> Self {
+        let shells = [
+            of_l.iter().map(|&s| aux_rec[s]).collect(),
+            of_l.iter().map(|&s| aux_rec[s + 1]).collect(),
+            of_l.iter().map(|&s| aux_sph[s] - p0).collect(),
+            of_l.iter().map(|&s| aux_atom[s]).collect(),
+        ];
+        let most_aux = (of_l.iter())
+            .map(|&s| (aux_rec[s + 1] - aux_rec[s]) as usize)
+            .max()
+            .unwrap_or(0);
+        CellRun {
+            pairs,
+            shells,
+            most_aux,
+            split,
+            pair: 0,
+            at: 0,
+            cut: Vec::new(),
+        }
+    }
+
+    /// The next `n_cell` sub-cells into `h`, field `f` of the `k`-th at
+    /// `f n_cell + k`.
+    ///
+    /// # Panics
+    ///
+    /// If `h` is shorter than ten fields of `n_cell`, or fewer than
+    /// `n_cell` sub-cells are left.
+    fn write(&mut self, h: &mut [i32], n_cell: usize) {
+        let n_s = self.shells[0].len();
+        let mut k = 0;
+        while k < n_cell {
+            let pair = self.pairs[self.pair];
+            let n_bra = (pair[1] - pair[0]) as usize;
+            // A cell is whole when its record products are at most the
+            // split's, so a pair is when its widest aux shell's is.
+            let len = if self.split.count(n_bra, self.most_aux) == 1 {
+                let len = (n_s - self.at).min(n_cell - k);
+                let run = self.at..self.at + len;
+                let [first, last, sph, atom] = &self.shells;
+                for (f, fill) in [(0, pair[0]), (1, pair[1]), (4, pair[2]), (5, pair[3])]
+                    .into_iter()
+                    .chain([(7, pair[4]), (8, pair[5])])
+                {
+                    h[f * n_cell + k..][..len].fill(fill);
+                }
+                for (f, column) in [(2, first), (3, last), (6, sph), (9, atom)] {
+                    h[f * n_cell + k..][..len].copy_from_slice(&column[run.clone()]);
+                }
+                if self.at + len == n_s {
+                    (self.pair, self.at) = (self.pair + 1, 0);
+                } else {
+                    self.at += len;
+                }
+                len
+            } else {
+                if self.at == 0 {
+                    self.cut_pair(pair);
+                }
+                let len = (self.cut.len() - self.at).min(n_cell - k);
+                for (i, fields) in self.cut[self.at..][..len].iter().enumerate() {
+                    for (f, &v) in fields.iter().enumerate() {
+                        h[f * n_cell + k + i] = v;
+                    }
+                }
+                if self.at + len == self.cut.len() {
+                    (self.pair, self.at) = (self.pair + 1, 0);
+                } else {
+                    self.at += len;
+                }
+                len
+            };
+            k += len;
+        }
+    }
+
+    /// Every sub-cell of `pair`, shell by shell, into `self.cut`.
+    fn cut_pair(&mut self, pair: [i32; 6]) {
+        let [first, last, sph, atom] = &self.shells;
+        self.cut.clear();
+        for j in 0..first.len() {
+            for (b, a) in self.split.cut(pair[0]..pair[1], first[j]..last[j]) {
+                self.cut.push([
+                    b.start, b.end, a.start, a.end, pair[2], pair[3], sph[j], pair[4], pair[5],
+                    atom[j],
+                ]);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2949,6 +3051,69 @@ mod tests {
             least.to_string(),
         ] {
             assert!(said.contains(&part), "{said}: no {part}");
+        }
+    }
+
+    /// A launch's sub-cells as [`CellRun`] writes them, a kernel launch of
+    /// `slot` at a time, are the cells pair by pair and shell by shell,
+    /// each cut by [`Split::cut`]: the order, the ten fields and the
+    /// columns of the staging, with pairs whole and cut and runs ended
+    /// inside a pair.
+    #[test]
+    fn a_launchs_cells_are_written_in_order_a_slot_at_a_time() {
+        // Bra records [lo, hi), offsets, atoms; aux shells of 2 to 40 records.
+        let pairs: Vec<[i32; 6]> = (0..9)
+            .map(|i| [10 * i, 10 * i + 1 + 7 * (i % 4), 3 * i, 5 * i, i % 3, i % 2])
+            .collect();
+        let aux_rec = [0, 2, 5, 45, 49, 60, 61, 63];
+        let aux_sph = [7, 9, 12, 20, 29, 40, 41];
+        let aux_atom = [0, 0, 1, 1, 2, 2, 3];
+        let of_l = [1usize, 2, 4, 6];
+        let p0 = 7;
+        let work = pairs.iter().map(|p| (p[1] - p[0]) as usize).sum::<usize>()
+            * of_l
+                .iter()
+                .map(|&s| (aux_rec[s + 1] - aux_rec[s]) as usize)
+                .sum::<usize>();
+        for target in [1, 3, 40, 100_000] {
+            let split = Split::over(work, target);
+            let want: Vec<[i32; GRADIENT_CELL_FIELDS]> = (pairs.iter())
+                .flat_map(|pair| {
+                    of_l.iter().flat_map(move |&s| {
+                        (split.cut(pair[0]..pair[1], aux_rec[s]..aux_rec[s + 1])).map(
+                            move |(b, a)| {
+                                [
+                                    b.start,
+                                    b.end,
+                                    a.start,
+                                    a.end,
+                                    pair[2],
+                                    pair[3],
+                                    aux_sph[s] - p0,
+                                    pair[4],
+                                    pair[5],
+                                    aux_atom[s],
+                                ]
+                            },
+                        )
+                    })
+                })
+                .collect();
+            for slot in [1, 3, 4, 7, want.len()] {
+                let mut run =
+                    CellRun::new(&pairs, &of_l, (&aux_rec, &aux_sph, &aux_atom, p0), split);
+                let mut got = Vec::new();
+                let mut left = want.len();
+                while left > 0 {
+                    let n_cell = left.min(slot);
+                    left -= n_cell;
+                    let mut h: Vec<i32> =
+                        std::iter::repeat_n(-1, GRADIENT_CELL_FIELDS * n_cell).collect();
+                    run.write(&mut h, n_cell);
+                    got.extend((0..n_cell).map(|k| std::array::from_fn(|f| h[f * n_cell + k])));
+                }
+                assert_eq!(got, want, "target {target}, slot {slot}");
+            }
         }
     }
 }

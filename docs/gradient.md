@@ -361,7 +361,7 @@ What each follow-on can remove at most, read off the table as shares of
 | The fit over packed pairs (#2582) | 1.7 % | 3.0 % | 9.5 % | 10.6 % | half the `fit` but `d`; the product under emulation alone at most `product`, 0.5 % and 1.3 % on the A100, 11.2 % and 12.9 % on the 3080 |
 | Cells screened by Γ (#2584) | 86.4 % | 60.0 % | 42.5 % | 14.5 % | `launches`, where a screened cell is neither written nor launched; 28.6 % and 20.1 % if the host still writes it, 23.6 % and 8.5 % on the 3080 |
 | No pass one, from the MO store (#2583) | 5.6 % | 17.9 % | 21.5 % | 27.9 % | `pass one` |
-| The cells off the critical path (#2606) | 57.8 % | 39.9 % | 18.9 % | 6.0 % | `cells`, which a synced run serializes with the kernel. On the 3080 the unsynced trace has the GPU busy 94.5 % of pass two, so what a write off the critical path takes there is at most the GPU's idle in the pass, 0.33 s or 2.9 % of gly10's `df_gradient` at the landed width |
+| The cells off the critical path (#2606) | 57.8 % | 39.9 % | 18.9 % | 6.0 % | `cells`, which a synced run serializes with the kernel; what the cheaper write took is in "The cells' write". On the 3080 the unsynced trace has the GPU busy 94.5 % of pass two, so what a write off the critical path takes there is at most the GPU's idle in the pass, 0.33 s or 2.9 % of gly10's `df_gradient` at the landed width |
 
 At the landed width ("The batch's width", after) the same reading on
 the 3080 gives the fit over packed pairs 10.7 % and 12.6 %, cells
@@ -578,6 +578,68 @@ measures" on the same card, the same fit at the J/K width (2.543 s and
 - **The passes do not move**: pass one and pass two are the code they
   were, within a run's spread of the before columns (the 0.27 s of
   gly10's pass one is that, one run each).
+
+### The cells' write
+
+**A pair's cells are written a field at a time.** A launch's cells are
+every kept pair of its class against every aux shell of the batch of its
+momentum, so a pair whose cells the split leaves whole ([`gpu_layer.md`](gpu_layer.md),
+"Deep contractions") is one run over the launch's shells: its six fields
+the same along the run, the shells' four the same for every pair. The
+host writes such a run as ten contiguous stretches of the staging, six
+fills and four copies of the shells' columns, where it wrote each
+sub-cell's ten fields one at a time through nested iterators; a pair
+whose cells are cut is written as before. The cells, their order and
+their launches are the same, so the kernel's work does not move and the
+terms differ only by the order of its atomic adds. The write stays on
+the GPU's thread, one launch's cells at a time, and neither the device
+nor the plan holds more: the A100's pass two was the host's
+("What the landed pass measures"), and a write a few times cheaper is
+most of what taking it off the path would buy, with no kernel and no
+buffer of every launch's cells.
+
+**Measured.** gly10 and gly20 in cc-pVDZ / cc-pVDZ-JKFIT on the RTX
+3080 (sm_86, 10 GB), `calculation = "gradient"` with `sync_stages =
+true`, the release binary on `devices = [0]` and 4 host compute
+threads, `[eri]` at its defaults and `[scf]` loosened as in the
+across-cards table (gly10 stopped after 3 iterations, gly20 after 4),
+one run each, on 2026-12-05; not held to a bar. Before is main with
+"The fit over packed pairs" and #2583 in it, after the same with the
+write above, each its own binary, gly10 timed first. The two gradients
+agree within 1.5e-12 hartree/bohr at gly10 and 1.75e-12 at gly20.
+
+| | gly10, before | gly10, after | gly20, before | gly20, after |
+|---|---|---|---|---|
+| Card | RTX 3080 | RTX 3080 | RTX 3080 | RTX 3080 |
+| Rows of B resident | 1585 of 3606 | 1591 of 3606 | 227 of 7096 | 226 of 7096 |
+| Batches, pass two / `ssgeri3` launches | 22 / 510 | 22 / 510 | 153 / 3293 | 153 / 3293 |
+| **`df_gradient`** | 11.515 s | 10.389 s | 119.155 s | 114.379 s |
+| `pass one` | 3.182 s | 3.119 s | 46.959 s | 47.207 s |
+| `fit` | 1.097 s | 1.068 s | 13.230 s | 13.150 s |
+| **`pass two`** | 7.209 s | 6.175 s | 58.896 s | 53.946 s |
+| `rows` | 0.171 s | 0.169 s | 1.081 s | 1.141 s |
+| `gamma` | 2.225 s | 1.968 s | 37.444 s | 34.910 s |
+| `launches` | 4.805 s | 4.030 s | 20.339 s | 17.863 s |
+| of which `cells` | 1.840 s | 0.412 s | 7.872 s | 2.345 s |
+| of which the rest | 2.965 s | 3.618 s | 12.467 s | 15.518 s |
+
+- **The write is 4.5× and 3.4× cheaper**: `cells` 1.840 s to 0.412 s at
+  gly10 and 7.872 s to 2.345 s at gly20, over the same 510 and 3293
+  launches.
+- **Pass two is faster, and the write lands**: 14.3 % less at gly10 and
+  8.4 % at gly20, 9.0 % and 4.2 % of before's `df_gradient`. On this
+  card the kernels run behind the host's write, so `launches` falls by
+  about half of what `cells` does (0.78 s of 1.43 s, 2.48 s of 5.53 s):
+  the rest of the write was already hidden, and the GPU now waits
+  instead on the kernel. `gamma`'s drop is a run's spread, the same
+  gemms; `one_electron_gradient` shares the host beside the pass.
+- **On the A100 it is more, by analysis**: there `cells` was
+  2.302 s of gly10's 3.675 s pass two at its own width and 12.242 s of
+  gly20's 20.834 s ("The batch's width"), and at the J/K width the GPU
+  waited on the host for two thirds of the pass; at 3.4 to 4.5× cheaper,
+  with the write as much on the path as it was, pass two would fall by
+  about 1.8 s and 8.6 s, the write from over half of it to under a
+  third. Not measured on that card here.
 
 ## The screen
 
