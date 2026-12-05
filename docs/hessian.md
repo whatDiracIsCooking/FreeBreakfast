@@ -450,7 +450,8 @@ for it.
 
 ### The CPHF's product from the MO store
 
-`[hessian] mo_store_product`, on by default (#2483): the CPHF's product
+`[hessian] mo_store_product`, on by default where the store fits
+(#2483): the CPHF's product
 and G(D_S^x) contracted from the MO store's blocks
 ([`memory.md`](memory.md), "The MO store"), only the blocks the
 response reads, in place of a J/K pass over the fitted tensor that forms
@@ -498,9 +499,19 @@ G_pi = 2 Σ_Q (pi|Q) Σ_kl (kl|Q) T_kl − Σ_Q [(pk|Q) T (li|Q)]_pi
   `Density::Shared` form stays. With `explicit_orbital_hessian` the
   sweeps' products are the triangle's, and G(D_S^x) is the store's.
 - **What the plan charges.** The key plans the MO store's build in
-  `mo_store` (one more packed B on the host heap, refused past the host
-  cap there) and no new device byte: the products' tenants are the ERI
-  buffer's, and `hessian_response`'s scratch is as it was.
+  `mo_store`, one more packed B on the host heap, and no new device byte:
+  the products' tenants are the ERI buffer's, and `hessian_response`'s
+  scratch is as it was.
+- **A default never refuses.** Absent, the key takes the store only where
+  it fits the host cap beside everything else the plan holds: `mo_store`
+  budgets the calculation's plan without it, dry, at the cap less the
+  store's bytes (rounded down to the cap's MiB), and where that is
+  refused it builds nothing and the CPHF takes the fitted passes, which
+  `mo_store`'s report line and `hessian_response`'s log say, naming the
+  store's bytes, the cap and the key. Set `true`, a store that does not
+  fit is refused, `Unsupported` naming the key; `false` is the fitted
+  passes. So a run the fitted passes hold is never refused for the
+  store.
 
 ## The Hessian's landing
 
@@ -520,7 +531,7 @@ refuses it. An optional `[hessian]` table:
 | `max_iterations` | `100` | The most sweeps a batch takes; a column still above the tolerance fails the run, naming the step |
 | `moment_derivatives` | `1` | The highest order of the moments whose nuclear derivatives `hessian` forms, 1 to 3: the dipole's alone, then the quadrupole's and the octupole's too, written to `hessian.json` ("Intensities") |
 | `explicit_orbital_hessian` | `false` | The CPHF's product a pass over the explicit orbital Hessian's triangle, built once from the MO store, in place of a pass over the fitted tensor ("The explicit orbital Hessian"); the plan refuses the store past the host cap |
-| `mo_store_product` | `true` | The CPHF's products and G(D_S^x) from the MO store's blocks, only the vir-occ and occ-occ blocks the response reads ("The CPHF's product from the MO store"); false, a J/K pass over the fitted tensor. The plan refuses the store past the host cap |
+| `mo_store_product` | absent | The CPHF's products and G(D_S^x) from the MO store's blocks, only the vir-occ and occ-occ blocks the response reads ("The CPHF's product from the MO store"). Absent, on where the store fits the host cap beside the rest of the plan, else the fitted passes, said in the report; `true` refuses a store that does not fit, naming the key; `false` a J/K pass over the fitted tensor |
 
 `[scf]`, `[eri]` and `[gradient]` keep their defaults.
 `examples/hessian.toml` runs it on water.

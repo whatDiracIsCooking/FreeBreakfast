@@ -40,6 +40,6 @@ tolerance = 1e-6       # the CPHF's tolerance on each column's residual norm, th
 max_iterations = 100   # the most CPHF sweeps a batch takes, the default
 moment_derivatives = 1  # default 1: 2 or 3 also writes the quadrupole's and the octupole's nuclear derivatives to hessian.json
 explicit_orbital_hessian = false  # default false: true makes each CPHF product a pass over the explicit orbital Hessian, built once on the host heap from the MO store
-mo_store_product = true  # default true: the CPHF's products and G(D_S^x) from the MO store's blocks, the vir-occ and occ-occ blocks alone; false: a J/K pass over the fitted tensor
+mo_store_product = true  # absent by default: on where the MO store fits the host cap, else the fitted passes, said in the report; true: the CPHF's products and G(D_S^x) from the store's blocks, refused past the cap; false: a J/K pass over the fitted tensor
 load = false           # load: read hessian.npy and hessian.json from the input; write: them, on by default
 write = true
