@@ -14,5 +14,10 @@ aux_basis = "cc-pvtz-accd-6-6"
 schwarz_threshold = 0.0
 [scf]
 max_iterations = 200
-energy_tolerance = 1e-12
+# Not 1e-12, the other fixtures': at |E| = 1779 Eh two builds' energies
+# differ by rounding of about 1e-12 (the guard's seeded runs found 1.4e-12
+# and 2.3e-13), so a 1e-12 test cannot stop a seeded run at two builds.
+# The commutator, 1e-10 as every fixture's, holds the orbitals; the energy
+# is converged far past 1e-10 when it is met.
+energy_tolerance = 1e-10
 commutator_tolerance = 1e-10
