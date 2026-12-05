@@ -140,7 +140,9 @@ as `examples/mp2.toml` and the reference cases do.
   - **resident**, when `B_ia` fits whole beside one orbital's V: `B_ia`
     goes up once, a block ahead of the first row of block pairs that
     reads it, each block is a slice of it, and the block is the
-    widest whose V, `(width n_vir)²` doubles, fits beside it;
+    widest whose V, `(width n_vir)²` doubles, fits beside it, up to 32
+    orbitals (`PairPhase::RESIDENT_WIDTH`; "The block's width"), so a
+    grant past `B_ia` and that V is left unused;
   - **streamed** otherwise: two blocks of `B_ia` and their V, block I
     uploaded once a row of block pairs and block J once a block pair, at
     the widest block that fits.
@@ -350,18 +352,93 @@ each on one A100, takes:
 E_corr is -6.272225924357 Eh at the three, the value before within
 1e-12 Eh.
 
-**The width that is left.** Blocks of 19 are the fastest timed, 1.18 s,
-0.17 s under the default's 9: at 9 the launches are still latency
-bound. Past 19 a wider block loses again, more slowly than before,
-1.42 s at 49 and 1.66 s at 106: its first block is most of `B_ia`, so
-the uploads overlap little, the launch of a diagonal block reduces the
-tiles above the diagonal, and a gemm an orbital of a tall block runs a
-little under the rate. So a large `[mp2] mem_per_gpu` still buys
-nothing, and on one card it still takes B's resident rows from the SCF.
-The default is unchanged, and no width is capped: 19 is one molecule's
-optimum on one card, between two widths not timed (9 and 49), and what
-sets it, the tiles a launch must hold to fill the card, is the card's
-and not the molecule's.
+**The width between 9 and 49** (#2607). The same harness and card, the
+walk as #2575 left it, one run each: `PairPhase::run` to the read-back
+of its pair energies over a seeded resident `B_ia`, at gly10's
+dimensions and at gly5's (1861 aux functions, 59 occupied, 299
+virtual). gly5's default grant cut blocks of 51, gly10's of 9.
+
+| Width | 9 | 15 | 20 | 30 | 40 | 51 | 59 |
+|---|---|---|---|---|---|---|---|
+| gly5 | 0.071 s | 0.058 s | 0.056 s | 0.062 s | 0.065 s | 0.075 s | 0.081 s |
+
+| Width | 9 | 14 | 19 | 24 | 29 | 38 | 49 |
+|---|---|---|---|---|---|---|---|
+| gly10 | 1.37 s | 1.37 s | 1.17 s | 1.39 s | 1.31 s | 1.47 s | 1.41 s |
+
+And gly10 a width at a time around the fastest, in one further process:
+
+| Width | 12 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 |
+|---|---|---|---|---|---|---|---|---|---|
+| gly10 | 1.51 s | 1.35 s | 1.20 s | 1.33 s | 1.17 s | 1.36 s | 1.23 s | 1.39 s | 1.33 s |
+
+A run of gly10's first row beside a compile, discarded, agreed with it
+within 0.03 s at every width.
+
+- **gly5 has a flat minimum at 15 to 20**, 0.056 to 0.058 s, and loses
+  on either side: 0.071 s at 9, 0.075 s at the 51 its default grant cut,
+  0.081 s as one block.
+- **gly10 has no smooth optimum.** 19 is the fastest again, but its
+  neighbours are not near it: 17, 19 and 21 took 1.17 to 1.23 s and 16,
+  18, 20 and 22 took 1.33 to 1.39 s, the default 9's time. The
+  diagonal launches and the first upload move by under 0.01 s between
+  those neighbours, so the difference is not theirs; the gemms, whose
+  sides are the width times 579, were not timed apart. From 24 up
+  nothing timed beats 1.31 s.
+- **The diagonal launch and the first upload are what a wide block pays
+  for.** The diagonal blocks' launches alone take 0.028 s at 19 on
+  gly10, 0.057 s at 24, 0.107 s at 38 and 0.126 s at 49; the first
+  block's upload, which no gemm overlaps, 0.034 s at 19 and 0.082 s at
+  49.
+
+What follows from it:
+
+- **A resident block is at most 32 orbitals**
+  (`PairPhase::RESIDENT_WIDTH`), a bound and not an optimum. What the
+  tables support at both sizes is that very wide resident blocks lose:
+  gly5 at 51 and 59, gly10 at 49 and past it, 1.65 s at the blocks of
+  106 a 30 GiB grant cut, where the grant also took 1692 of B's
+  resident rows from the SCF. A grant past `B_ia` and the bound's V is
+  no longer taken. No width under the bound is preferred: 19 is gly10's
+  fastest, but it rides the odd and even effect above, which is
+  unexplained, and it divides gly10's 114 orbitals exactly. The value
+  is one card's over two molecules, to be revisited across cards and
+  molecules (a follow-up issue). A streamed block is not capped: a
+  narrower one uploads more of `B_ia`, and none was timed.
+- **The bound is not faster at every grant.** Neither molecule was
+  timed at 32 in the harness. Through the binary, below, gly10 at 8 GiB
+  now cuts 32 where it cut 49, and takes 1.48 s against 1.44 s, just
+  past what two runs differ by: 32 is an even width, on the slow side
+  of gly10's effect.
+- **The default grant is unchanged**, the larger of 2 GiB and the
+  least. On gly10 it still cuts blocks of 9; what a wider default would
+  buy there is not the width's, 16, 18 and 20 being no faster than 9.
+- **The lower-tiles launch and sub-block uploads are not built.** At
+  the default grants they are under the 0.03 s two runs differed by:
+  gly10's diagonal launches at 9 are 0.041 s for 1008 tiles, 447 of
+  them above the diagonal, so the lower tiles alone save at most
+  0.018 s, and its first upload is 0.017 s; gly5's, between 30 and 40,
+  are 0.007 s and under 0.02 s. At the bound on gly10, which only a
+  larger grant reaches, the timings at 29 and 38 put the launch's
+  saving near 0.04 s and the first upload near 0.055 s, of which
+  sub-blocks recover less, a diagonal block's first gemm reading the
+  whole block: 3 to 4% of the phase each, left for the follow-up.
+
+Through the binary, `mp2` in `timing.json`, one run each on one A100,
+before the bound and with it:
+
+| Molecule | `[mp2] mem_per_gpu` | Blocks before | Before | Blocks now | Now |
+|---|---|---|---|---|---|
+| gly5 | default, 2 GiB | 51 | 0.074 s | 32 | 0.070 s |
+| gly10 | default, 2 GiB | 9 | 1.34 s | 9 | 1.34 s |
+| gly10 | 8 GiB | 49 | 1.44 s | 32 | 1.48 s |
+| gly10 | 30 GiB | 106 and 8 | 1.65 s | 32 | 1.50 s |
+
+gly10's "before" at 30 GiB is the table above's. At 8 GiB and at
+30 GiB the run's device scratch, every step's packed, is now 4.33 GiB,
+and at 30 GiB all 3606 rows of B stay resident, where 1692 left the
+card. E_corr is unchanged to 3e-12 Eh at every row (gly5
+-3.238269484278 Eh, gly10 -6.272225924354 to -6.272225924356 Eh).
 
 What the prototype left undone, and this page's steps with it: open
 shells (UMP2, RMP2), and an MP2 fitting set other than the SCF's, not

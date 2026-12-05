@@ -340,8 +340,10 @@ fn a_deal_covers_every_block_pair_once() {
 /// How a grant cuts the phase, with no device: the least bytes run at a
 /// width of one, streamed, and a byte under them is refused; `B_ia`
 /// beside one orbital's V is resident, and a byte under that streamed at
-/// the widest block it holds; a lone orbital's least is resident; no
-/// orbital, virtual or auxiliary function takes nothing.
+/// the widest block it holds; a lone orbital's least is resident; a
+/// resident block is at most `RESIDENT_WIDTH` orbitals whatever the grant,
+/// its scratch what that width takes, and a streamed one is not held to
+/// it; no orbital, virtual or auxiliary function takes nothing.
 #[test]
 fn a_grant_cuts_the_width_and_the_regime() {
     let (q, o, v) = DIMS;
@@ -366,6 +368,27 @@ fn a_grant_cuts_the_width_and_the_regime() {
     assert_eq!(PairPhase::least_bytes(q, 1, v), words * (q * v + v * v));
     let lone = PairPhase::new(q, 1, v, PairPhase::least_bytes(q, 1, v)).unwrap();
     assert_eq!((lone.width(), lone.resident()), (1, true));
+
+    // gly10 and gly5 (`docs/mp2.md`, "Measured"): a grant that holds a
+    // wider resident block is cut at the cap and the rest left unused.
+    let cap = PairPhase::RESIDENT_WIDTH;
+    assert_eq!(cap, 32);
+    for (q, o, v) in [(3606, 114, 579), (1861, 59, 299)] {
+        let at = |w: usize| words * (q * o * v + (w * v) * (w * v));
+        for grant in [at(cap), at(cap + 1), at(o), usize::MAX] {
+            let phase = PairPhase::new(q, o, v, grant).unwrap();
+            assert_eq!((phase.width(), phase.resident()), (cap, true));
+            assert_eq!(phase.device_len() * words, at(cap));
+        }
+        // Under the cap the grant still cuts the width.
+        let phase = PairPhase::new(q, o, v, at(cap) - 1).unwrap();
+        assert_eq!((phase.width(), phase.resident()), (cap - 1, true));
+    }
+    // Many orbitals of few virtuals, a byte under B_ia beside one
+    // orbital's V: streamed, past the cap.
+    let (q, o, v) = (100, 200, 2);
+    let phase = PairPhase::new(q, o, v, words * (q * o * v + v * v) - 1).unwrap();
+    assert_eq!((phase.width(), phase.resident()), (61, false));
 
     for (q, o, v) in [(0, o, v), (q, 0, v), (q, o, 0)] {
         assert_eq!(PairPhase::least_bytes(q, o, v), 0);

@@ -40,7 +40,10 @@ const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 /// doubles. **Resident**, when `B_ia` fits whole beside one orbital's V:
 /// `B_ia` goes up once, each block ahead of the first row of block pairs
 /// that reads it and beside the rows before, and each block is a slice of
-/// it, at the widest block the grant holds. **Streamed** otherwise: the scratch holds two
+/// it, at the widest block the grant holds up to
+/// [`RESIDENT_WIDTH`](PairPhase::RESIDENT_WIDTH), a bound past which
+/// very wide blocks lose and a larger grant is left unused. **Streamed**
+/// otherwise: the scratch holds two
 /// blocks, I's uploaded once a row of block pairs and J's once a block
 /// pair, at the widest block the grant holds. Either way `B_ia` goes up
 /// through the one pinned staging buffer, a block at a time.
@@ -68,6 +71,9 @@ const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 /// let phase = PairPhase::new(q, o, v, usize::MAX).unwrap();
 /// assert!(phase.resident() && phase.width() == 7);
 /// assert_eq!(phase.device_len(), q * o * v + (7 * v) * (7 * v));
+/// // Of 40 orbitals a resident block holds 32, whatever the grant.
+/// let phase = PairPhase::new(q, 40, v, usize::MAX).unwrap();
+/// assert!(phase.resident() && phase.width() == PairPhase::RESIDENT_WIDTH);
 /// // The least it runs at: two orbitals' B_i and one pair's V, streamed.
 /// let least = PairPhase::least_bytes(q, o, v);
 /// assert_eq!(least, 8 * (2 * q * v + v * v));
@@ -93,6 +99,15 @@ pub(crate) enum Staging<'s, H, const UPLOAD: bool = true> {
 }
 
 impl PairPhase {
+    /// The widest block of a resident phase, in occupied orbitals: a
+    /// bound, not an optimum. Very wide resident blocks were slower on
+    /// both molecules timed, and the grant they take is the SCF's
+    /// resident rows of B (`docs/mp2.md`, "The block's width"); no width
+    /// under the bound is preferred, and the value is to be revisited
+    /// across cards and molecules. A streamed phase is not held to it: a
+    /// narrower streamed block uploads more of `B_ia`, and none was timed.
+    pub const RESIDENT_WIDTH: usize = 32;
+
     /// The fewest device bytes the phase runs at, [`PairPhase::new`]'s
     /// floor: a width of one, so two orbitals' `n_aux × n_vir` blocks of
     /// `B_ia` (one, of a lone orbital) and one pair's V, `n_vir²` doubles;
@@ -107,7 +122,8 @@ impl PairPhase {
 
     /// The phase over `n_occ` active occupied orbitals, `n_vir` virtuals
     /// and `n_aux` auxiliary functions, within `device_bytes` of device
-    /// scratch: resident at the widest block that fits when `B_ia` fits
+    /// scratch: resident at the widest block that fits, up to
+    /// [`RESIDENT_WIDTH`](PairPhase::RESIDENT_WIDTH), when `B_ia` fits
     /// beside one orbital's V, streamed at the widest block that fits
     /// otherwise. A block is at most `i32::MAX / n_vir` orbitals wide, the
     /// gemm's 32-bit dimensions. With no auxiliary function, occupied
@@ -136,13 +152,14 @@ impl PairPhase {
         // under 2^31.
         let (q, o, v) = (n_aux as u128, n_occ as u128, n_vir as u128);
         let words = (device_bytes / size_of::<f64>()) as u128;
-        let widest = |b_ia: &dyn Fn(u128) -> u128| {
-            (1..=o.min(i32::MAX as u128 / v))
+        let top = o.min(i32::MAX as u128 / v);
+        let widest = |top: u128, b_ia: &dyn Fn(u128) -> u128| {
+            (1..=top)
                 .rev()
                 .find(|&w| b_ia(w) + (w * v) * (w * v) <= words)
         };
-        (widest(&|_| q * o * v).map(|w| phase(w, true)))
-            .or_else(|| widest(&|w| 2 * q * w * v).map(|w| phase(w, false)))
+        (widest(top.min(Self::RESIDENT_WIDTH as u128), &|_| q * o * v).map(|w| phase(w, true)))
+            .or_else(|| widest(top, &|w| 2 * q * w * v).map(|w| phase(w, false)))
     }
 
     /// The occupied orbitals a block holds; 0 for a phase with no block.
