@@ -23,6 +23,7 @@ use fb_core::log::LogLevel;
 use fb_core_gpu::budget::{Backing, Budget, Caps, Ledger};
 use fb_core_gpu::flow::{Bus, Locks, Slot};
 use fb_integrals::df_eri::EriDims;
+use fb_integrals_host::df_metric_hessian::metric_first_len;
 use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
 use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::v_potential_en::point_charges;
@@ -2358,6 +2359,10 @@ pub struct Dims {
     /// The one-electron Hessian store's lengths, S's (and T's) and V's
     /// at its kept pairs ([`HessianLayout`]).
     pub hessian_shell: [usize; 2],
+    /// The same store's first derivatives' lengths, S's (and T's), V's at
+    /// its kept pairs, and `M¹`'s by aux shell pair, zero with no aux
+    /// basis ([`metric_first_len`]).
+    pub hessian_shell_first: [usize; 3],
 }
 
 impl Dims {
@@ -2383,6 +2388,11 @@ impl Dims {
             n_ao: eri.n_ao,
             eri,
             hessian_shell: [layout.invariant_len(), layout.potential_len()],
+            hessian_shell_first: [
+                layout.first_len(),
+                layout.potential_first_len(),
+                aux.map_or(0, metric_first_len),
+            ],
         }
     }
 }

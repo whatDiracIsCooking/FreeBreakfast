@@ -574,7 +574,10 @@ uncontracted S^x, T^x, V^x or (P|Q)^x is built beside the SCF. For one
 gradient a stored skeleton saves no wall time, since the host half
 already finishes beside the device half (31 s against 224 s at gly20 in
 the prototype), and V's stored operator part would cost more than
-contracting it.
+contracting it. A Hessian's run stores them, in `hessian_shell` beside
+the SCF, for its response ([`hessian.md`](hessian.md), "The one-electron
+store"); its gradient's steps still contract their own, as they name no
+`hessian_shell` to read (#2678).
 
 ### The manager's call
 

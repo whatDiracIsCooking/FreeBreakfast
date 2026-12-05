@@ -34,11 +34,15 @@ const WATER: &str = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
                      [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
                      [resources]\nnan_fill = true\n";
 
-/// The step's three files.
-const FILES: [&str; 3] = [
+/// The step's seven files.
+const FILES: [&str; 7] = [
     "hessian_shell_overlap.npy",
     "hessian_shell_kinetic.npy",
     "hessian_shell_potential.npy",
+    "hessian_shell_overlap_first.npy",
+    "hessian_shell_kinetic_first.npy",
+    "hessian_shell_potential_first.npy",
+    "hessian_shell_metric_first.npy",
 ];
 
 /// Whether `a` and `b` hold the same bits.
@@ -46,13 +50,17 @@ fn bitwise(a: &[f64], b: &[f64]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
 }
 
-/// The three stores of `run`.
-fn stores(run: &Run) -> [Vec<f64>; 3] {
+/// The seven stores of `run`.
+fn stores(run: &Run) -> [Vec<f64>; 7] {
     let o: &HessianShellOutput = &run.plan.output(HessianShellStep);
     [
         o.overlap().to_vec(),
         o.kinetic().to_vec(),
         o.potential().to_vec(),
+        o.overlap_first().to_vec(),
+        o.kinetic_first().to_vec(),
+        o.potential_first().to_vec(),
+        o.metric_first().to_vec(),
     ]
 }
 

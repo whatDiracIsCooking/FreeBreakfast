@@ -463,12 +463,13 @@ scf ─┬─ one_electron_gradient ─┐
      ├─ one_electron_hessian ────────────────┼─ hessian
      └─ mo_store ── hessian_response ────────┘
 
-hessian_shell ─── one_electron_hessian      (beside the SCF, reading nothing)
+hessian_shell ─┬─ one_electron_hessian    (beside the SCF, reading nothing)
+               └─ hessian_response
 ```
 
 - **`hessian_shell`**, a host step with no lock that reads nothing, so
-  it runs beside the SCF: the one-electron second derivatives
-  uncontracted, by shell pair ("The one-electron store").
+  it runs beside the SCF: the one-electron second and first derivatives
+  and M¹ uncontracted, by shell pair ("The one-electron store").
 - **`mo_store`**, on every GPU under the manager's lock where the store
   is wanted: the MO store ([`memory.md`](memory.md), "The MO store"),
   built only with `[hessian] explicit_orbital_hessian` or `[mo_store]`
@@ -486,7 +487,8 @@ hessian_shell ─── one_electron_hessian      (beside the SCF, reading nothi
   leaves the three-center and cross-term parts of E_J^xy and E_x^xy on
   the host.
 - **`hessian_response`**, on every GPU under the manager's lock: the
-  MO stacks inside the run's one derivative J/K call, then the
+  MO stacks inside the run's one derivative J/K call, S^x, h^x and M¹
+  gathered from `hessian_shell`'s store, then the
   right-hand sides a batch of atoms at a time, the CPHF, and the closing
   products. Its `Output` is `H_resp`, U on the host heap, each column's
   true residual, the most sweeps a batch took, the J/K passes and the
@@ -535,13 +537,40 @@ over the at most 10⁶ pairs dropped at the molecules a host holds, a
 tenth of it. No config key sets it. `HessianLayout::dropped_bound` sums
 the dropped pairs' bounds, and the step logs it at `info` with the kept
 and total pairs and the store's bytes, as `EriManager::dropped_bound` is
-for B. The map is built from the basis and the geometry alone, so V's
-first-derivative blocks can share it (#2586).
+for B.
+
+**The first derivatives** are the same store's, built beside the second
+by the same step on the same walk, and read by `hessian_response`, which
+gathers a run of atoms' S^x, T^x and V^x matrices and M¹ from them and
+computes no first-derivative integral (#2586). Each block is spherical,
+`nsph_a × nsph_b`:
+
+| Operator | A shell pair holds |
+|---|---|
+| S, T | A ≠ B: the 3 bra derivatives; the ket's are their negatives. A = B: nothing. At half the second derivatives' offset |
+| V | at V's kept pairs, `6 + 3 n_atom` blocks: the bra's 3 and the ket's 3 summed over the nuclei (the functions' part), then for every nucleus C its own 3, minus the bra's and the ket's by C alone (the operator's part) |
+| (P\|Q) | every aux shell pair `a ≥ b`, one atom or two: M¹'s 3 blocks, the derivative by P's center; the rest is the negated mirror (`df_metric_hessian::metric_first_into`) |
+
+V's first derivatives keep **V's map**: a first derivative takes one
+exponent factor where the second takes two, so its bound is the
+smaller, and an element a dropped pair leaves out of a gathered matrix
+is at most that pair's bound, so at most `dropped_bound`. S's, T's and
+M¹'s gathered matrices are bitwise the ones `one_electron_derivative`
+and `metric_derivative_into` build, each block the same arithmetic; V's
+are to the rounding of its three parts' sum, taken in the solid
+harmonics here and in the Cartesian blocks there. Those direct builds
+stay, what the gathers are held to (`integrals/host/tests/hessian_store.rs`).
+The gradient's steps do not read the store: a step reads only what its
+`Reads` names, and the executor has no read of a step a run may not
+plan, so `one_electron_gradient` and `gradient` contract their own
+integrals in every run (#2678).
 
 **Where it lives.** On the host heap, the step's `Output` with its
-layout, `2 invariant_len + potential_len` doubles; setup counts the two
-lengths into `Dims::hessian_shell`, so the dry plan carries the store's
-bytes and the files' shapes. A store past the host cap is refused when
+layout, `2 invariant_len + potential_len` doubles of the second
+derivatives and `2 first_len + potential_first_len + metric_first_len`
+of the first; setup counts the lengths into `Dims::hessian_shell` and
+`Dims::hessian_shell_first`, so the dry plan carries the store's bytes
+and the files' shapes. A store past the host cap is refused when
 the step is budgeted, `Unsupported` naming its lengths and the cap, so
 `--budget-only` says so before the SCF. There is no fallback to the
 contracted forms or to a build a batch of nuclei at a time: by the
@@ -562,7 +591,7 @@ what the store's contractions are held to
 (`integrals/host/tests/hessian_store.rs`).
 
 **Loads.** A run that loads the SCF still builds the store, which
-reads none of it; `[hessian_shell] load` reads the three stores instead
+reads none of it; `[hessian_shell] load` reads the seven stores instead
 (`docs/step_files.md`, "Files"), the layout laid out again.
 
 ### The manager's calls
@@ -1112,7 +1141,7 @@ fit but exchange, whose term is thirty times smaller.
 |---|---|
 | d²S, d²T, d²V and d²(P\|Q) contracted, each from a spherical M, on the crate's pool, by translational invariance over the bra-bra block (each task writes its own atom's rows, so `per_atom` is not generalised) | `fb-integrals-host`, `s_overlap_hessian.rs`, `t_kinetic_hessian.rs`, `v_potential_en_hessian.rs`, `df_metric_hessian.rs` (#2144, #2145); its cases `integrals/host/tests/one_electron_hessian.rs` and `metric_hessian.rs` |
 | V_nn's second derivative, beside its gradient, which moved there from `one_electron_gradient` | `fb-basis`, `basis/src/molecule.rs` (#2144) |
-| S^x, T^x, V^x as matrices for a run of atoms; M¹ | `fb-integrals-host`, `one_electron_derivative.rs` and `df_metric_hessian.rs` (#2146, #2145) |
+| S^x, T^x, V^x as matrices for a run of atoms; M¹ | `fb-integrals-host`, `one_electron_derivative.rs` and `df_metric_hessian.rs` (#2146, #2145); by shell pair beside the SCF and gathered, `hessian_store.rs` and `df_metric_hessian.rs`'s `metric_first_*` (#2586) |
 | `build_jk` over many densities, and `Density::Shared` | `fb-integrals`, `df_eri/manager.rs`, `pass.rs` and `layout.rs` (#2147, #2150); its cases `steps/tests/jk_many_device.rs` |
 | `ssd2eri3` and `ssxeri3`, emitted, committed, each with its C entry point and safe binding | FelizJueves; `tools/emit/df_hessian_kernels.py` and `df_gradient_kernels.py`; `integrals/kernels/`; `fb-integrals-sys` (#2151, #2152); its cases `integrals/gpu/tests/three_center_hessian.rs` and `three_center_derivative.rs` |
 | The lockstep PCG, carved once a run and solving batch after batch | `fb-steps`, `steps/src/steps/pcg.rs`, private beside `diis.rs` (#2148) |
@@ -1353,6 +1382,23 @@ The phase is still past M¹'s 0.025 s: `one_electron_gradient`, whose
 contracted first derivatives also start as the SCF ends, took 0.66 s on
 the same pool. What is left on the response's path is that step's
 (#2648).
+
+Since #2586 the first derivatives and M¹ are the same store's too, and
+`hessian_response` gathers them ("The one-electron store"). gly5 as
+above, one run at the change (on 490ed0ce), against #2500's run; the
+"before" of the derivative J/K's S^x, T^x and V^x builds was not timed
+apart, so it is read off the phase, whose J/K is the same:
+
+| | before (#2500) | after |
+|---|---|---|
+| The store's bytes (second derivatives; first and M¹) | 335 MB | 335 MB; 94 MB |
+| `hessian_shell`'s build, beside the SCF (6.5 s, ending at 7.96 s) | 1.38 s | 3.24 s, ending at 3.24 s |
+| The constants phase (M¹; its gather) | 0.66 s | 0.072 s (0.072 s) |
+| The derivative J/K phase (its first-derivative builds; their gathers) | 15.05 s (about 1.6 s) | 13.42 s (0.028 s) |
+| The run's `execute` | 609.1 s | 596.4 s |
+
+The store's build grew by the first derivatives' 1.9 s and still ends
+before the SCF; about 2.2 s left the response's path.
 
 ## Open
 

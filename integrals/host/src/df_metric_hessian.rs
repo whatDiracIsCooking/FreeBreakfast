@@ -45,7 +45,7 @@ use rayon::prelude::*;
 
 use crate::boys::MAX_ORDER;
 use crate::df_metric_gradient::primitive_sum;
-use crate::gradients::{cartesian_block, gradient_shells};
+use crate::gradients::{GradientShell, cartesian_block, gradient_shells};
 use crate::hermite::HermiteCoulomb;
 use crate::shells::{harmonic_sum, l_max};
 
@@ -221,8 +221,6 @@ pub fn metric_derivative_into(aux: &BasisSet, out: &mut [f64]) {
     let n = aux.nao_sphe() as usize;
     let views = SolidHarmonics::through(aux);
     let (shells, _) = gradient_shells(aux);
-    let l = views.len() - 1;
-    let side = 2 * l + 2;
     // Each shell's columns of the three matrices.
     let mut rest: Vec<&mut [f64]> = out.chunks_exact_mut(n * n).collect();
     let mut columns: Vec<Vec<&mut [f64]>> = Vec::with_capacity(shells.len());
@@ -239,41 +237,193 @@ pub fn metric_derivative_into(aux: &BasisSet, out: &mut [f64]) {
         );
     }
     columns.into_par_iter().enumerate().for_each_init(
-        || {
-            let nsph = views[l].nsph();
-            let block = vec![0.0; nsph * nsph];
-            let sum = vec![0.0; side * side * side];
-            (block, sum, HermiteCoulomb::new(2 * l + 1))
-        },
-        |(block, sum, table), (sb, mut columns)| {
+        || PairScratch::new(&views),
+        |scratch, (sb, mut columns)| {
             let b = &shells[sb];
-            let vb = &views[b.l];
-            let nsb = vb.nsph();
-            // The ket's Hermite sign.
-            let sign = if b.l.is_multiple_of(2) { 1.0 } else { -1.0 };
+            let nsb = views[b.l].nsph();
             for a in &shells[sb..] {
                 let va = &views[a.l];
-                let order = a.l + b.l;
-                let d = order + 2;
-                primitive_sum(a, b, 1, table, sum);
-                for (k, column) in columns.iter_mut().enumerate() {
-                    let up = [d * d, d, 1][k];
-                    harmonic_sum(
-                        va,
-                        vb,
-                        sign,
-                        |t, u| sum[(t * d + u) * d + order - t - u + up],
-                        block,
-                    );
+                metric_pair(a, b, &views, scratch, |k, block| {
                     for (ia, row) in block[..va.nsph() * nsb].chunks_exact(nsb).enumerate() {
                         for (ib, &v) in row.iter().enumerate() {
-                            column[a.row0 + ia + n * ib] = v;
+                            columns[k][a.row0 + ia + n * ib] = v;
                         }
                     }
-                }
+                });
             }
         },
     );
+    // The shell pairs a < b, the negated mirror of b > a.
+    out.par_chunks_exact_mut(n * n).for_each(|m| {
+        for shell in &shells {
+            for q in shell.row0..shell.row0 + views[shell.l].nsph() {
+                for p in 0..shell.row0 {
+                    m[p + n * q] = -m[q + n * p];
+                }
+            }
+        }
+    });
+}
+
+/// What one shell pair of `M¹` is summed in, one per rayon job.
+struct PairScratch {
+    block: Vec<f64>,
+    sum: Vec<f64>,
+    table: HermiteCoulomb,
+}
+
+impl PairScratch {
+    /// The scratch of the shells `views` reach.
+    fn new(views: &[SolidHarmonics]) -> PairScratch {
+        let l = views.len() - 1;
+        let (nsph, side) = (views[l].nsph(), 2 * l + 2);
+        PairScratch {
+            block: vec![0.0; nsph * nsph],
+            sum: vec![0.0; side * side * side],
+            table: HermiteCoulomb::new(2 * l + 1),
+        }
+    }
+}
+
+/// The shell pair `a`, `b`'s `M¹[k]` block for each `k` in turn, handed
+/// to `emit(k, block)` as `nsph_a × nsph_b` at `ia nsph_b + ib`.
+fn metric_pair(
+    a: &GradientShell,
+    b: &GradientShell,
+    views: &[SolidHarmonics],
+    scratch: &mut PairScratch,
+    mut emit: impl FnMut(usize, &[f64]),
+) {
+    let (va, vb) = (&views[a.l], &views[b.l]);
+    // The ket's Hermite sign.
+    let sign = if b.l.is_multiple_of(2) { 1.0 } else { -1.0 };
+    let order = a.l + b.l;
+    let d = order + 2;
+    let PairScratch { block, sum, table } = scratch;
+    primitive_sum(a, b, 1, table, sum);
+    for k in 0..3 {
+        let up = [d * d, d, 1][k];
+        harmonic_sum(
+            va,
+            vb,
+            sign,
+            |t, u| sum[(t * d + u) * d + order - t - u + up],
+            block,
+        );
+        emit(k, &block[..va.nsph() * vb.nsph()]);
+    }
+}
+
+/// `M¹` by shell pair, the length of [`metric_first_into`]'s store:
+/// three `nsph_a × nsph_b` blocks for each shell pair `a >= b` of `aux`,
+/// `Σ_b 3 nsph_b (naux_sphe − row0_b)`.
+#[must_use]
+pub fn metric_first_len(aux: &BasisSet) -> usize {
+    let n = aux.nao_sphe() as usize;
+    let (shells, _) = gradient_shells(aux);
+    shells
+        .iter()
+        .map(|b| 3 * (2 * b.l + 1) * (n - b.row0))
+        .sum()
+}
+
+/// [`metric_derivative_into`]'s `M¹` **by shell pair**, the store
+/// `hessian_shell` builds beside the SCF (`docs/hessian.md`, "The
+/// one-electron store"), written into `out`, every value of it,
+/// [`metric_first_len`] long: for each shell `b` in order, each shell
+/// `a >= b`, `M¹[k]`'s `(a, b)` block for x, y, z, `nsph_a × nsph_b` at
+/// `ia nsph_b + ib`. The rest of `M¹` is the negated mirror, so the store
+/// is about half the matrices; [`metric_first_gather`] lays it out as
+/// them, bitwise [`metric_derivative_into`]'s, each block being the same
+/// arithmetic. One rayon task per shell `b`.
+///
+/// ```
+/// use fb_integrals_host::df_metric_hessian::{
+///     metric_derivative_into, metric_first_gather, metric_first_into, metric_first_len,
+/// };
+///
+/// let h2 = fb_io::xyz::parse_xyz("2\n\nH 0 0 0\nH 0 0 0.74\n", 0, 1).unwrap();
+/// let aux = fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
+///     .unwrap()
+///     .primitive_normalized()
+///     .place(&h2)
+///     .unwrap();
+/// let n = aux.nao_sphe() as usize;
+/// let mut store = vec![0.0; metric_first_len(&aux)];
+/// metric_first_into(&aux, &mut store);
+/// let (mut gathered, mut direct) = (vec![0.0; 3 * n * n], vec![0.0; 3 * n * n]);
+/// metric_first_gather(&aux, &store, &mut gathered);
+/// metric_derivative_into(&aux, &mut direct);
+/// assert!(gathered.iter().zip(&direct).all(|(a, b)| a.to_bits() == b.to_bits()));
+/// ```
+#[debug_requires(lt!(0, aux.natoms()), "the aux basis is placed on a molecule")]
+#[debug_requires(
+    le!(2 * l_max(aux) + 1, MAX_ORDER),
+    "no shell is past the Boys tables' l, one order up"
+)]
+#[debug_requires(eq!(out.len(), metric_first_len(aux)), "out is metric_first_len long")]
+pub fn metric_first_into(aux: &BasisSet, out: &mut [f64]) {
+    let n = aux.nao_sphe() as usize;
+    let views = SolidHarmonics::through(aux);
+    let (shells, _) = gradient_shells(aux);
+    let mut rest = out;
+    let mut chunks = Vec::with_capacity(shells.len());
+    for b in &shells {
+        let (chunk, tail) =
+            std::mem::take(&mut rest).split_at_mut(3 * views[b.l].nsph() * (n - b.row0));
+        rest = tail;
+        chunks.push(chunk);
+    }
+    chunks.into_par_iter().enumerate().for_each_init(
+        || PairScratch::new(&views),
+        |scratch, (sb, chunk)| {
+            let b = &shells[sb];
+            let mut at = 0;
+            for a in &shells[sb..] {
+                metric_pair(a, b, &views, scratch, |_, block| {
+                    chunk[at..at + block.len()].copy_from_slice(block);
+                    at += block.len();
+                });
+            }
+        },
+    );
+}
+
+/// The store [`metric_first_into`] wrote, `store`, laid out as
+/// [`metric_derivative_into`]'s `M¹` into `out`, every value of it,
+/// `3 naux_sphe²`: each block where that function writes it, the rows
+/// above each shell's the negated mirror. Bitwise that function's result.
+#[debug_requires(eq!(store.len(), metric_first_len(aux)), "store is metric_first_into's")]
+#[debug_requires(
+    eq!(
+        Some(out.len()),
+        (aux.nao_sphe() as usize)
+            .checked_mul(aux.nao_sphe() as usize)
+            .and_then(|nn| nn.checked_mul(3))
+    ),
+    "out is 3 naux_sphe²"
+)]
+pub fn metric_first_gather(aux: &BasisSet, store: &[f64], out: &mut [f64]) {
+    let n = aux.nao_sphe() as usize;
+    let views = SolidHarmonics::through(aux);
+    let (shells, _) = gradient_shells(aux);
+    let mut at = 0;
+    for b in &shells {
+        let nsb = views[b.l].nsph();
+        for a in &shells[b.index..] {
+            let nsa = views[a.l].nsph();
+            for k in 0..3 {
+                let m = &mut out[k * n * n..(k + 1) * n * n];
+                let block = &store[at..at + nsa * nsb];
+                at += nsa * nsb;
+                for (ia, row) in block.chunks_exact(nsb).enumerate() {
+                    for (ib, &v) in row.iter().enumerate() {
+                        m[a.row0 + ia + n * (b.row0 + ib)] = v;
+                    }
+                }
+            }
+        }
+    }
     // The shell pairs a < b, the negated mirror of b > a.
     out.par_chunks_exact_mut(n * n).for_each(|m| {
         for shell in &shells {

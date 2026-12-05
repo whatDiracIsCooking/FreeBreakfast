@@ -1302,9 +1302,11 @@ fn hessian_shell_plan(xyz: &str, extra: &str) -> fb_core_gpu::flow::Plan<MainBus
 
 /// The `hessian_shell` step, dry: a host step with no scratch, its store
 /// on the heap, S's and T's `invariant_len` doubles each and V's
-/// `potential_len`, the lengths setup counted ([`fb_steps::Dims`]) those of
-/// the layout at the run's threshold; benzene's under a 1 MiB cap refused
-/// `Unsupported` in its `mem_budget`, naming the step.
+/// `potential_len`, then their first derivatives' `first_len` each and
+/// `potential_first_len`, the lengths setup counted ([`fb_steps::Dims`])
+/// those of the layout at the run's threshold, and with `[eri]` `M¹`'s
+/// `metric_first_len` over its aux basis, none without; benzene's under a
+/// 1 MiB cap refused `Unsupported` in its `mem_budget`, naming the step.
 #[test]
 fn the_hessian_shell_store_is_its_layouts_bytes_on_the_heap() {
     use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
@@ -1322,13 +1324,33 @@ fn the_hessian_shell_store_is_its_layouts_bytes_on_the_heap() {
     let [st, v] = shared.dims.hessian_shell;
     assert_eq!([st, v], [layout.invariant_len(), layout.potential_len()]);
     assert!(st > 0 && v > 0);
+    let [st1, v1, m1] = shared.dims.hessian_shell_first;
+    assert_eq!(
+        [st1, v1, m1],
+        [layout.first_len(), layout.potential_first_len(), 0]
+    );
+    assert!(st1 > 0 && v1 > 0);
     plan.budget(&Executor::new(2)).unwrap();
     let ledger = plan.bus().ledger();
     assert_eq!(
         ledger.heap_total(),
-        ((2 * st + v) * size_of::<f64>()) as u64
+        ((2 * st + v + 2 * st1 + v1) * size_of::<f64>()) as u64
     );
     assert!(ledger.regions().iter().all(|r| r.step != "hessian_shell"));
+
+    // With [eri], M¹ by aux shell pair joins it.
+    let plan = hessian_shell_plan("h2o.xyz", "[eri]\naux_basis = \"cc-pvdz-jkfit\"\n");
+    let shared = plan.bus().shared();
+    let m1 = fb_integrals_host::df_metric_hessian::metric_first_len(
+        shared.aux.as_ref().expect("[eri]'s aux basis"),
+    );
+    assert_eq!(shared.dims.hessian_shell_first[2], m1);
+    assert!(m1 > 0);
+    plan.budget(&Executor::new(2)).unwrap();
+    assert_eq!(
+        plan.bus().ledger().heap_total(),
+        ((2 * st + v + 2 * st1 + v1 + m1) * size_of::<f64>()) as u64
+    );
 
     // Benzene's store, about 13 MB, past a 1 MiB cap.
     let error = hessian_shell_plan("benzene.xyz", "[resources]\nhost_cap_mib = 1\n")
@@ -1479,7 +1501,8 @@ fn the_hessian_calculation_is_the_gradient_then_four_steps() {
     // `3 s` coordinates and the dipole's three columns.
     let response = x * x + 3 * vo * x + x + 3 + 3 * n * o * x + 3 * x + 2 * (w + 3) * (w + 3);
     let [st, v] = dims.hessian_shell;
-    let store = 2 * st + v;
+    let [st1, v1, m1] = dims.hessian_shell_first;
+    let store = 2 * st + v + 2 * st1 + v1 + m1;
     let heap = 4 * x * x + 3 * x * x + response + x * x + x + x + 3 * x + store;
     assert_eq!(with - without, 8 * heap as u64);
 }

@@ -39,12 +39,8 @@ use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Part, part, par
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
-use fb_integrals_host::df_metric_hessian::metric_derivative_into;
-use fb_integrals_host::one_electron_derivative::{
-    kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
-};
+use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::r_moment::moment_into;
-use fb_integrals_host::v_potential_en::point_charges;
 
 use fb_scf::OrbitalHessian;
 use serde::Deserialize;
@@ -54,6 +50,7 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::cphf::Cphf;
 use crate::steps::eri::{EriStep, densities};
 use crate::steps::hessian::{ORIGIN, eri_limit};
+use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::mo_store::MoStoreStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
@@ -98,9 +95,10 @@ use crate::write::write_json;
 ///
 /// 1. **The MO stacks S_po and F_po**, inside the one
 ///    [`EriManager::jk_derivative`] of the run, a lease's records being
-///    carved once a run: each run of atoms' S^x, T^x and V^x are built on
-///    the host pool into pinned scratch and uploaded, `T^x + V^x + J^(x) −
-///    ½ K^(x)` formed, and both carried to `Cᵀ X C_o`, which come down to
+///    carved once a run: each run of atoms' S^x, T^x and V^x are gathered
+///    from `hessian_shell`'s store, built beside the SCF, on the host pool
+///    into pinned scratch and uploaded, as M¹ is once a run,
+///    `T^x + V^x + J^(x) − ½ K^(x)` formed, and both carried to `Cᵀ X C_o`, which come down to
 ///    the host heap.
 /// 2. **G and B, a batch at a time**: the batch's `C_o S^x_oo` against C_o
 ///    through one [`EriManager::build_jk`], `G_po = Cᵀ G C_o` to the heap,
@@ -460,7 +458,7 @@ impl Tenants {
 impl Step<MainBus> for HessianResponseStep {
     const NAME: &'static str = "hessian_response";
     type Output = HessianResponseOutput;
-    type Reads = (EriStep, ScfStep, MoStoreStep);
+    type Reads = (EriStep, ScfStep, MoStoreStep, HessianShellStep);
 
     fn slot(bus: &MainBus) -> &Slot<HessianResponseOutput> {
         &bus.hessian_response
@@ -619,9 +617,15 @@ impl Step<MainBus> for HessianResponseStep {
         // diagonal (`Cphf::carve`); uploaded once from tenants nothing
         // rewrites, so their `Pending`s are dropped (the bytes stay carved
         // to the step-end sync).
+        // M¹ and the derivative matrices are hessian_shell's store's,
+        // gathered: no first-derivative integral is computed here.
+        let store = view.read(HessianShellStep);
+        let layout = store.layout();
+        let gather = scope!("first-derivative gathers");
         shared
             .host_pool()
-            .install(|| metric_derivative_into(aux, &mut h_m1));
+            .install(|| metric_first_gather(aux, store.metric_first(), &mut h_m1));
+        drop(gather);
         {
             let (tiled, weights) = h_small.split_at_mut(o * w);
             for (j, value) in tiled.iter_mut().enumerate() {
@@ -647,7 +651,6 @@ impl Step<MainBus> for HessianResponseStep {
         // 1. S_po and F_po, a run of atoms at a time, inside the one
         // derivative J/K.
         let phase = scope!(info, "derivative J/K");
-        let charges = point_charges(&shared.molecule);
         let (s_po, f_po) = (&mut out.s_po, &mut out.f_po);
         let pool = shared.host_pool();
         manager.jk_derivative(
@@ -663,11 +666,25 @@ impl Step<MainBus> for HessianResponseStep {
                 let (stack, nob) = (len * n2, len * no);
                 let [h_s, h_t, h_v] = stage.each_mut().map(|s| s.take().expect("staged"));
                 let (mut h_s, mut h_t, mut h_v) = (h_s, h_t, h_v);
+                let gather = scope!("first-derivative gathers");
                 pool.install(|| {
-                    overlap_derivative_into(basis, atoms.clone(), &mut h_s[..stack]);
-                    kinetic_derivative_into(basis, atoms.clone(), &mut h_t[..stack]);
-                    potential_en_derivative_into(basis, &charges, atoms.clone(), &mut h_v[..stack]);
+                    layout.gather_invariant(
+                        store.overlap_first(),
+                        atoms.clone(),
+                        &mut h_s[..stack],
+                    );
+                    layout.gather_invariant(
+                        store.kinetic_first(),
+                        atoms.clone(),
+                        &mut h_t[..stack],
+                    );
+                    layout.gather_potential_en(
+                        store.potential_first(),
+                        atoms.clone(),
+                        &mut h_v[..stack],
+                    );
                 });
+                drop(gather);
                 for (t, v) in h_t[..stack].iter_mut().zip(&h_v[..stack]) {
                     *t += *v;
                 }

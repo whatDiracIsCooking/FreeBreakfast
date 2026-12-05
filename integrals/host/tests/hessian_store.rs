@@ -39,6 +39,12 @@
 //! contracted with M at the undisplaced geometry, within its rounding
 //! `n u G`, `G` its largest entry.
 //!
+//! **The first derivatives** gathered against the matrices built
+//! directly (`one_electron_derivative`, `df_metric_hessian`'s `M¹`), each
+//! element: S's, T's and `M¹`'s bitwise, V's at the rounding of its three
+//! parts' sum; and V's on the stretched dimer below, from the screened
+//! store against every pair's, within the dropped pairs' summed bound.
+//!
 //! **V's kept pairs**, on a skew water dimer stretched to 30 bohr, whose
 //! map drops pairs: the Hessian from the screened store against the one
 //! from every pair, within `4 max |M|` times the dropped pairs' summed
@@ -47,12 +53,16 @@
 mod common;
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use common::{
     displaced, fd, moved, random_symmetric, same_bits_on_one_and_eight_threads, skew_water,
 };
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
+use fb_integrals_host::df_metric_hessian::{
+    metric_derivative_into, metric_first_gather, metric_first_into, metric_first_len,
+};
 use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
 use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
@@ -109,6 +119,28 @@ fn skew_ammonia() -> Molecule {
             [-0.77, -1.49, -0.71],
         ],
     )
+}
+
+/// The skew water and its copy 30 bohr off, whose V map drops pairs.
+fn stretched_dimer() -> Molecule {
+    let water = skew_water();
+    let mut at: Vec<[f64; 3]> = water
+        .atoms()
+        .iter()
+        .map(|a| [a.position.x, a.position.y, a.position.z])
+        .collect();
+    at.extend(
+        at.clone()
+            .iter()
+            .map(|p| [p[0] + 1.3, p[1] - 0.7, p[2] + 30.0]),
+    );
+    let dimer = fb_io::xyz::parse_xyz(
+        "6\n\nO 0 0 0\nH 0 0 1\nH 0 1 0\nO 0 0 9\nH 0 0 10\nH 0 1 9\n",
+        0,
+        1,
+    )
+    .expect("an XYZ");
+    moved(&dimer, &at)
 }
 
 /// The cases of the difference: the molecule's key, it, and its set.
@@ -381,24 +413,7 @@ fn writes_the_difference_references() {
     ignore = "miri: over 60 s interpreted (2026-12-05): V's map on a stretched water dimer"
 )]
 fn the_map_moves_the_hessian_by_at_most_its_dropped_bound() {
-    let water = skew_water();
-    let mut at: Vec<[f64; 3]> = water
-        .atoms()
-        .iter()
-        .map(|a| [a.position.x, a.position.y, a.position.z])
-        .collect();
-    at.extend(
-        at.clone()
-            .iter()
-            .map(|p| [p[0] + 1.3, p[1] - 0.7, p[2] + 30.0]),
-    );
-    let dimer = fb_io::xyz::parse_xyz(
-        "6\n\nO 0 0 0\nH 0 0 1\nH 0 1 0\nO 0 0 9\nH 0 0 10\nH 0 1 9\n",
-        0,
-        1,
-    )
-    .expect("an XYZ");
-    let dimer = moved(&dimer, &at);
+    let dimer = stretched_dimer();
     let basis = orbital("cc-pvdz", &dimer);
     let charges = point_charges(&dimer);
     let w = random_symmetric(SEED, basis.nao_sphe() as usize);
@@ -450,4 +465,154 @@ fn the_thread_count_does_not_change_a_bit() {
         }
         all
     }));
+}
+
+/// The first derivatives' store on `basis` against `charges` at
+/// `threshold`, S's, T's and V's, with its layout.
+fn first_stores(
+    basis: &BasisSet,
+    charges: &[PointCharge],
+    threshold: f64,
+) -> (HessianLayout, [Vec<f64>; 3]) {
+    let layout = HessianLayout::new(basis, charges, threshold);
+    let natom = charges.len();
+    let (mut s, mut t) = (vec![0.0; layout.first_len()], vec![0.0; layout.first_len()]);
+    let mut v = vec![0.0; layout.potential_first_len()];
+    layout.overlap_first_into(basis, 0..natom, &mut s);
+    layout.kinetic_first_into(basis, 0..natom, &mut t);
+    layout.potential_en_first_into(basis, charges, 0..natom, &mut v);
+    (layout, [s, t, v])
+}
+
+/// `op`'s first-derivative store gathered for the atoms `atoms`.
+fn gather(op: Op, layout: &HessianLayout, x: &[f64], n: usize, atoms: Range<usize>) -> Vec<f64> {
+    let mut out = vec![0.0; 3 * atoms.len() * n * n];
+    match op {
+        Op::S | Op::T => layout.gather_invariant(x, atoms, &mut out),
+        Op::V => layout.gather_potential_en(x, atoms, &mut out),
+    }
+    out
+}
+
+/// The gathered first derivatives against the matrices built directly,
+/// for the last atom alone and for every atom, each printed. S's and T's
+/// are bitwise the same, each block the same arithmetic. V's sums its
+/// three parts, the functions' and the nucleus's own, in the solid
+/// harmonics where the direct build sums them in the Cartesian blocks:
+/// each element is at most `3 ncart²` products of a Cartesian value and a
+/// coefficient of the solid harmonics' (at most 2 in magnitude through
+/// d) taken in another order on each side, so the bar is `2 · 3 ncart² ·
+/// 2 u G`, `G` the largest store value, with `ncart` the basis's largest.
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-05): the gathered first derivatives"
+)]
+fn the_gathered_first_derivatives_are_the_matrices_built_directly() {
+    for (key, m, set) in cases() {
+        let basis = orbital(set, &m);
+        let charges = point_charges(&m);
+        let (n, natom) = (basis.nao_sphe() as usize, charges.len());
+        let (layout, stores) = first_stores(&basis, &charges, 0.0);
+        let lmax = basis
+            .shells()
+            .iter()
+            .map(|s| s.angular_momentum())
+            .max()
+            .unwrap_or(0) as usize;
+        let ncart = ((lmax + 1) * (lmax + 2) / 2) as f64;
+        for atoms in [natom - 1..natom, 0..natom] {
+            for (op, x) in OPS.into_iter().zip(&stores) {
+                let got = gather(op, &layout, x, n, atoms.clone());
+                let mut want = vec![0.0; got.len()];
+                match op {
+                    Op::S => overlap_derivative_into(&basis, atoms.clone(), &mut want),
+                    Op::T => kinetic_derivative_into(&basis, atoms.clone(), &mut want),
+                    Op::V => {
+                        potential_en_derivative_into(&basis, &charges, atoms.clone(), &mut want);
+                    }
+                }
+                let worst = got
+                    .iter()
+                    .zip(&want)
+                    .fold(0.0_f64, |a, (g, w)| a.max((g - w).abs()));
+                let bar = match op {
+                    Op::S | Op::T => 0.0,
+                    Op::V => 12.0 * ncart * ncart * f64::EPSILON * max_abs(x),
+                };
+                println!(
+                    "{key} {op:?} atoms {atoms:?}: max |gathered - direct| = {worst:.2e}, bar {bar:.2e}"
+                );
+                assert!(worst <= bar, "{key} {op:?}: {worst:e} > {bar:e}");
+            }
+        }
+    }
+}
+
+/// `M¹` by shell pair, gathered, against the matrices built directly:
+/// bitwise the same, each block the same arithmetic.
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-05): M¹ by shell pair"
+)]
+fn the_gathered_metric_derivative_is_the_one_built_directly() {
+    let m = skew_water();
+    let aux = fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
+        .expect("a carried set")
+        .primitive_normalized()
+        .place(&m)
+        .expect("the set covers water");
+    let n = aux.nao_sphe() as usize;
+    let mut store = vec![0.0; metric_first_len(&aux)];
+    metric_first_into(&aux, &mut store);
+    let (mut got, mut want) = (vec![0.0; 3 * n * n], vec![0.0; 3 * n * n]);
+    metric_first_gather(&aux, &store, &mut got);
+    metric_derivative_into(&aux, &mut want);
+    println!(
+        "water cc-pvdz-jkfit: M¹ store {} values of {}",
+        store.len(),
+        3 * n * n
+    );
+    assert!(
+        got.iter()
+            .zip(&want)
+            .all(|(a, b)| a.to_bits() == b.to_bits())
+    );
+}
+
+/// V's first derivatives on the stretched dimer, gathered from the
+/// screened store against every pair's: each element a dropped pair
+/// leaves out is at most its bound (the module's "The first
+/// derivatives"), so the bar is the dropped bound summed, an estimate.
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-05): V's first derivatives' map"
+)]
+fn the_map_moves_a_gathered_first_derivative_by_at_most_its_dropped_bound() {
+    let dimer = stretched_dimer();
+    let basis = orbital("cc-pvdz", &dimer);
+    let charges = point_charges(&dimer);
+    let n = basis.nao_sphe() as usize;
+    let (screened, [_, _, xs]) = first_stores(&basis, &charges, POTENTIAL_PAIR_BOUND);
+    let (every, [_, _, xe]) = first_stores(&basis, &charges, 0.0);
+    assert!(
+        screened.kept_pairs() < screened.pairs(),
+        "the map drops pairs"
+    );
+    let got = gather(Op::V, &screened, &xs, n, 0..charges.len());
+    let want = gather(Op::V, &every, &xe, n, 0..charges.len());
+    let bar = screened.dropped_bound();
+    let worst = got
+        .iter()
+        .zip(&want)
+        .fold(0.0_f64, |a, (g, w)| a.max((g - w).abs()));
+    println!(
+        "stretched water dimer: V's first derivatives {} of {} values, max |screened - every| = \
+         {worst:.2e}, bar {bar:.2e}",
+        screened.potential_first_len(),
+        every.potential_first_len()
+    );
+    assert!(worst <= bar, "{worst:e} > {bar:e}");
 }
