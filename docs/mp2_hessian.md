@@ -590,6 +590,15 @@ GiB` against `cap used 4.86 GiB`, the rest the scratch packed at 2.93 GiB
 `[mp2] mem_per_gpu = 1700000000` alone, no ERI or cap key: `memory
 budget: accepted`, `total 4.87 GiB`, `cap used 4.87 GiB`.
 
+After #2741 and #2745 the same run, at bbeacd90 on 2026-12-05, is still
+refused: `total 5.11 GiB` against `cap used 4.93 GiB`, `mp2_density`
+1.98 GiB and `mp2_hessian_amplitudes` 2.68 GiB of the scratch's 2.93
+GiB. Since #2757 an unset `[mp2] mem_per_gpu` is lowered to fit
+("Config"): the plan is made once more at a grant of 1,930,702,600
+bytes, 1.80 GiB, and accepted, `total 4.91 GiB` of `cap used 4.91 GiB`,
+the scratch packed at 2.71 GiB (`mp2_density` 1.77 GiB,
+`mp2_hessian_amplitudes` 2.49 GiB), the ERI buffer unmoved at 2.02 GiB.
+
 **gly3's CPHF over the explicit orbital Hessian** (#2744): the same
 config, card and `[resources]`, the CUDA release binary at 587e310b
 (after #2743 and #2665), one run a column on 2026-12-05; before at the
