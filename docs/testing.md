@@ -376,9 +376,18 @@ legs today ("Sanitizers", below) and the mutant round over tier 3 (#2298; "The m
 below); the rest of the row is the finished shape. Rules that go with the
 table:
 
-- **The push gate keeps the C++ rule: under five minutes on a busy card.**
-  It runs tier 4 alone, and selection decides how much of it a push
-  spends; tiers 1 to 3 are CI's, off the card.
+- **The push gate keeps the C++ rule: five minutes, 300 s, of tier 4's
+  test run on an idle card.** The budget is the run's alone: the test
+  binaries are built before the card is taken, and the build's seconds
+  are printed beside the run's, `tier 4: ok (Ns run, Ms build)`, since a
+  push that touches `core/` relinks every binary and a box shared with
+  another agent's compile slows it, neither of which is the tests'. A run
+  past 300 s is a warning that names the budget and the slowest test
+  binaries, never a failure: a wall-clock bar flakes on a shared box, and
+  a flaky local gate is passed with `--no-verify`. The hard check is the
+  per-case bar's, on the nightly's recorded times (below). It runs tier 4
+  alone, and selection decides how much of it a push spends; tiers 1 to 3
+  are CI's, off the card.
 - **Debug and release are two runs, not one redundant one.** The PR gate
   wants every contract on, so it builds debug. The timing records want the
   code that ships, so the nightly builds release. The same case in both
@@ -389,9 +398,9 @@ table:
 - **One case gets a bounded share of the gate.** The C++ rule is a case past
   about 1.5 s on an idle RTX 3080 runs in the nightly only, unless it is its
   family's representative (`cpp-final:test/support/slow_test.h`). The same bar holds
-  here, read from the recorded times, and the nightly flags every case that
-  breaks it. A five-minute budget with no per-case bar is spent by the first
-  case that grows.
+  here, read from the recorded times, and the nightly fails on every case
+  that breaks it. A five-minute budget with no per-case bar is spent by the
+  first case that grows.
 - **A run is one backend.** A build is CUDA or HIP, as today, and a gate runs
   on one card. The HIP cover is the cross-backend compile check on every PR,
   and a HIP nightly when that card is up. Production numbers come from the
@@ -450,7 +459,7 @@ nothing; CI does.
 
 | Gate | When | Runs | Budget |
 | --- | --- | --- | --- |
-| `push` | `git push`, by pre-commit's pre-push stage | tier 4 of the affected crates (clippy and rustdoc, then their tests on the card) when the push touches a workspace path; nothing otherwise | under 5 min on a busy card |
+| `push` | `git push`, by pre-commit's pre-push stage | tier 4 of the affected crates (clippy and rustdoc, then their tests on the card) when the push touches a workspace path; nothing otherwise | 300 s of test run on an idle card, the build timed apart; past it, a warning |
 | CI | every PR and every push to main (`ci.yml`) | `lint` (with `cargo-lint`), `link-free` (tiers 1 to 3) and `test` (the fast pytest set), each a required check | a hosted runner's minutes |
 | `nightly` | a timer on this box | everything, unskipped: the whole pytest suite, and the cargo half, tiers 1 to 3 and every crate's tier 4, with its slow cases (#1459) | none; it has the night |
 
@@ -526,7 +535,10 @@ runs no test. Next `cargo doc --no-deps` over the same crates with
 `cargo doc` documents only the link-free members, so this is the one gate of
 rustdoc's lints (a broken or redundant intra-doc link, #1593) on the crates
 that link. It prints `tier 4 rustdoc: ok (Ns)`, or `tier 4 rustdoc: FAILED`
-with rustdoc's tail, and a failure runs no test either. Then, holding that
+with rustdoc's tail, and a failure runs no test either. Next the test
+binaries, `cargo test --no-run` with the run's own flags, still before the
+card: it prints `tier 4 build: ok (Ns)`, or `tier 4 build: FAILED` with
+the compiler's tail, and a failure runs no test. Then, holding that
 card, `cargo test` over the same crates, one test thread. A device case is
 declared on the case, `#[ignore = "tier 4: needs a GPU"]`, so a plain
 `cargo test` lists it as ignored with that reason. The gate asks wwr
@@ -537,7 +549,12 @@ runs only if it sees two, and with one is skipped by that name
 (`--skip tier5_`) and listed by a second, build-free `--list` call. After the
 counts it prints one list, `tier 4 skipped N case(s) (<why>)`, every case
 that did not run with its binary and reason, or `tier 4 skipped: none`. No
-device visible is a skip, exit 0; a failing case fails the gate. Where cargo
+device visible is a skip, exit 0; a failing case fails the gate. A pass
+ends `tier 4: ok (Ns run, Ms build)`, the run's seconds the budget's
+("What runs when"); with the slow cases skipped (every gate and `pr`, not
+the nightly), a run past `TIER4_BUDGET`, 300 s, adds `WARNING tier 4: the
+test run took Ns, past the push gate's 300 s budget` and the five slowest
+test binaries by libtest's `finished in`, and still passes. Where cargo
 or cmake is absent, tier 4 is skipped whole with a line saying so.
 "Selecting GPU tiers in cargo", below, has the rule.
 
@@ -740,7 +757,7 @@ issue and timer the nightly's pattern ("Sanitizers", below).
    line of the night's issue.
 6. **Record the run** (see "Metrics"), pass or fail, and print the
    record's peaks and the slow-case check's list ("Slow cases") to the
-   log. The list flags; it fails nothing.
+   log. A case on the list fails the night, the record written first.
 7. **File the night's issue** ("Failures open an issue" below): a failure
    opens or comments on it, a pass closes it.
 
@@ -1140,6 +1157,67 @@ item's case its first name after the crate, which `fb-doc-check`'s
   against PySCF's `df.hessian.rhf`, the whole chain over its sets;
   `the_skew_water_in_cc_pvdz_matches_pyscf` is its family's
   representative.
+- `fb-integrals`' `the_fp32_copies_are_the_casts_and_their_products_are_within_the_bound`
+  (`src/conventional/build_tests.rs`), every product of water's fp32
+  slabs on one GPU and two against its rounding bound (#2615);
+  `fb-steps`' `the_fp32_early_iterations_give_the_fp64_energies` is its
+  family's representative.
+- `fb-integrals`' `with_no_key_the_resident_rows_are_every_row_the_remainder_holds`
+  (`src/conventional/build_tests.rs`), the resident rows of each plan at
+  three caps against PySCF;
+  `water_g_and_x_are_pyscfs_on_one_gpu_and_two_streamed_and_resident` is
+  its family's representative.
+- `fb-integrals`' `the_screened_slabs_are_within_the_reported_bound_of_the_unscreened`
+  (`src/conventional/build_tests.rs`), water's screened slabs against the
+  unscreened on one GPU and two; `screen_tests.rs`'
+  `the_default_threshold_drops_tasks_within_the_reported_bound` is its
+  family's representative.
+- `fb-integrals`' `a_loaded_manager_gives_the_writers_j_and_k`
+  (`src/conventional/files_tests.rs`), water's slabs written and loaded
+  at four caps, on one GPU and two, with and without the fp32 copies;
+  `fb-steps`' `the_conventional_slabs_round_trip` is its family's
+  representative.
+- `fb-integrals-sys`' `the_passes_build_g_of_water_in_cc_pvqz_in_the_g_shells_rows`
+  (`tests/conventional.rs`), water's g rows in cc-pVQZ against PySCF;
+  `the_passes_build_x_and_g_of_hydrogen_fluoride_in_one_batch_and_several`
+  is its family's representative.
+- `fb-steps`' `narrowest_and_split_passes_agree_with_the_widest_fused_one`
+  (`tests/df_hessian_device.rs`), the Hessian's three-center pass at the
+  narrowest batches and split, against the widest fused one;
+  `the_pass_matches_the_gradients_difference_on_a_skew_water` is its
+  family's representative. The check matches a case by its function
+  name, so `tests/df_gradient_device.rs`' case of the same name, under
+  the bar, is passed over with it.
+- `fb-steps`' `two_gpus_of_one_card_give_one_gpus_hessian`
+  (`tests/df_hessian_device.rs`), the same pass on two logical GPUs of
+  one card against one;
+  `the_pass_matches_the_gradients_difference_on_a_skew_water` is its
+  family's representative.
+- `fb-steps`' `one_occupied_column_a_batch_matches_one_walk`
+  (`tests/df_hessian_device.rs`), the cross terms a batch for each
+  occupied column against one walk;
+  `explicit_terms_match_pyscf_on_a_skew_water_and_formaldehyde` is its
+  family's representative.
+- `fb-steps`' `gpus_of_one_card_give_one_gpus_explicit_and_cross_terms`
+  (`tests/df_hessian_device.rs`), the explicit pass and the cross terms
+  on two and three logical GPUs of one card against one;
+  `explicit_terms_match_pyscf_on_a_skew_water_and_formaldehyde` is its
+  family's representative.
+- `fb-steps`' `znh2s_g_orbital_energy_matches_pyscf`
+  (`tests/chain_device.rs`), the skew ZnH2's DF-RHF energy in cc-pVTZ /
+  cc-pVTZ-acCD-6-6 against PySCF's;
+  `the_water_dications_energy_matches_pyscfs` is its family's
+  representative.
+- `fb-steps`' `the_skew_zinc_hydride_in_cc_pvtz_holds`
+  (`tests/runs_device.rs`), the same ZnH2's committed run directory
+  against its fixtures, about 19 s of gradient and Hessian in the gate's
+  debug build; `the_skew_water_in_cc_pvdz_holds` is its family's
+  representative.
+- `fb-integrals-host`' `the_potential_hessian_is_the_gradients_central_difference_in_cc_pvtz`
+  (`tests/one_electron_hessian.rs`), V's second derivative in cc-pVTZ
+  against its gradient's committed difference;
+  `the_potential_hessian_is_the_gradients_central_difference` is its
+  family's representative.
 
 libtest has no skipped state, so a returned case counts as passed; the
 gate's line, not the count, is what says it did not run.
@@ -1152,8 +1230,11 @@ names each one this host's latest nightly record times over 1.5 s
 (`SLOW_BAR` in `devtools/metrics.py`; `--bar` moves it), slowest first,
 and exits 1 when there is one (2 when no record carries case times). A
 case is matched by its function name, the last part of its libtest
-path. The night prints the same list to its log after the record, and
-fails nothing on it. The times are the nightly's: debug, the slow cases
+path, and a case whose function this checkout no longer defines is
+passed over: renamed or removed since the record, it is no case to
+move, and the next night times its successor. The night prints the
+same list to its log after the record, and **a case on it fails the
+night** (#2615). The times are the nightly's: debug, the slow cases
 run, on the nightly's card, beside nothing else on it. A case it names
 moves behind `fast_tests` and joins this list, becomes its family's
 representative here, or gets faster. `#[ignore]` is

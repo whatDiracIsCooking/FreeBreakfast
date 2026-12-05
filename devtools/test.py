@@ -638,6 +638,25 @@ def cargo_counts(lines: list[str]) -> tuple[list[str], list[int]]:
     return rows, totals
 
 
+# libtest's `finished in` on a binary's result line, its wall time.
+CARGO_FINISHED = re.compile(r"; finished in ([0-9.]+)s\s*$")
+
+
+def cargo_binary_seconds(lines: list[str]) -> list[tuple[str, float]]:
+    """Each test binary's wall time from libtest's result line (`finished
+    in`), as cargo_counts names the binary, slowest first."""
+    times: list[tuple[str, float]] = []
+    name = None
+    for line in lines:
+        if m := CARGO_RUNNING.match(line):
+            name = cargo_binary(m)
+        elif name is not None and (m := CARGO_FINISHED.search(line)):
+            if CARGO_RESULT.match(line):
+                times.append((name, float(m.group(1))))
+            name = None
+    return sorted(times, key=lambda t: -t[1])
+
+
 def slow_line(fast: bool) -> str:
     """The line beside each cargo test run's counts that says whether its
     slow cases ran (libtest counts a returned one as passed)."""
@@ -751,6 +770,11 @@ def cargo_half(
 # function named `tier5_...` (fb-doc-check holds the pair): with one device
 # tier 4 skips it by that name, and lists it as skipped.
 TIER5_PREFIX = "tier5_"
+# The push gate's budget, seconds of tier 4's test run on an idle card, its
+# build apart (docs/testing.md, "Gates"); a run past it is warned of, naming
+# the BUDGET_NAMES slowest test binaries.
+TIER4_BUDGET = 300
+BUDGET_NAMES = 5
 TIER5_REASON = "tier 5: needs two GPUs"
 # One case of libtest's --list output.
 TEST_LISTED = re.compile(r"^(.+): test$")
@@ -1054,12 +1078,19 @@ def cargo_tier4(
     # first, so a lint error fails in a check build, and outside the card
     # lock, since neither needs a device. The same env as the tests, so a
     # build script's environment does not differ between them.
+    # Then the test binaries, built (`--no-run`, the run's own flags) before
+    # the card is taken too, so the run's seconds are the run's: the budget
+    # is the run's, and the build's time is printed beside it.
     clippy = cargo_cmd("clippy", *jflag, "--all-targets", *selected)
     clippy += ["--", "-D", "warnings"]
     rustdoc = cargo_cmd("doc", *jflag, "--no-deps", *selected)
+    record = [CARGO_RECORD_FLAG] if cases is not None else []
+    build = cargo_cmd("test", *jflag, *record, "--no-run", *selected)
+    seconds: dict[str, float] = {}
     for name, tool, lint, extra in (
         ("clippy", "cargo clippy", clippy, {}),
         ("rustdoc", "cargo doc", rustdoc, {"RUSTDOCFLAGS": "-D warnings"}),
+        ("build", "cargo test --no-run", build, {}),
     ):
         start = time.monotonic()
         with log.open("a") as f:
@@ -1083,8 +1114,8 @@ def cargo_tier4(
             for line in proc.stdout.splitlines()[-25:]:
                 say(f"{tag}:   {line}", err=True)
             return proc.returncode
-        say(f"{tag}:   tier 4 {name}: ok ({time.monotonic() - start:.0f}s)", log=log)
-    record = [CARGO_RECORD_FLAG] if cases is not None else []
+        seconds[name] = time.monotonic() - start
+        say(f"{tag}:   tier 4 {name}: ok ({seconds[name]:.0f}s)", log=log)
     run = tier4_tests(
         tag,
         cfg,
@@ -1125,8 +1156,27 @@ def cargo_tier4(
         for line in lines[-25:]:
             say(f"{tag}:   {line}", err=True)
         return run.rc
-    say(f"{tag}:   tier 4: ok ({run.seconds:.0f}s)")
+    say(
+        f"{tag}:   tier 4: ok ({run.seconds:.0f}s run, {seconds['build']:.0f}s build)",
+        log=log,
+    )
+    if fast and run.seconds > TIER4_BUDGET:
+        budget_warning(tag, run.seconds, lines, log)
     return 0
+
+
+def budget_warning(tag: str, seconds: float, lines: list[str], log: Path) -> None:
+    """The push gate's budget passed (docs/testing.md, "Gates"): a warning,
+    never a failure, naming the budget and the slowest test binaries."""
+    say(
+        f"{tag}: WARNING tier 4: the test run took {seconds:.0f}s, past the push"
+        f' gate\'s {TIER4_BUDGET} s budget (docs/testing.md, "Gates");'
+        " the slowest test binaries:",
+        err=True,
+        log=log,
+    )
+    for name, s in cargo_binary_seconds(lines)[:BUDGET_NAMES]:
+        say(f"{tag}:   {s:7.1f}s  {name}", err=True, log=log)
 
 
 class Tier4Run(NamedTuple):
@@ -2022,7 +2072,9 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         summary += f"  metrics={sha[:12]}"
         recorded = True
         report_peaks(record, tag, log)
-        slow_report(record, tag, log)
+        if slow := slow_report(record, tag, log):
+            failed.append(f"slow cases: {slow} gate-set case(s) over the bar")
+            rc = rc or 1
     except (metrics.MetricsError, NightlyError, OSError, ValueError, SyntaxError) as e:
         say(f"{tag}: metrics: FAILED to record the run: {e}", err=True, log=log)
         summary += "  metrics=FAILED"
@@ -2082,20 +2134,40 @@ def report_peaks(record: dict, tag: str, log: Path) -> None:
     )
 
 
+# A Rust function's name, as a case's libtest path ends with it.
+RUST_FN = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def tree_functions() -> set[str]:
+    """Every function name the tracked Rust sources of this checkout define."""
+    names: set[str] = set()
+    for rel in _git(REPO_ROOT, "ls-files", "--", "*.rs").splitlines():
+        try:
+            names.update(RUST_FN.findall((REPO_ROOT / rel).read_text(errors="replace")))
+        except OSError:
+            continue
+    return names
+
+
 def slow_lines(record: dict, bar: float) -> list[str]:
     """The slow-case check over `record` (metrics.over_bar, against this
     checkout's docs/testing.md): one line per gate-set cargo case over
-    `bar` seconds that is not its family's representative."""
+    `bar` seconds that is not its family's representative, and that this
+    checkout still defines: a case renamed or removed since the record is
+    no case to move, and its successor is timed by the next night."""
     metrics = load_metrics()
     text = (REPO_ROOT / "docs" / "testing.md").read_text()
+    defined = tree_functions()
     return [
         f"{c['seconds']:8.2f}s  {c['name']}"
         for c in metrics.over_bar(record, text, bar)
+        if c["name"].rsplit("::", 1)[-1] in defined
     ]
 
 
-def slow_report(record: dict, tag: str, log: Path) -> None:
-    """The night's slow-case check, printed: it flags, and fails nothing."""
+def slow_report(record: dict, tag: str, log: Path) -> int:
+    """The night's slow-case check, printed; how many cases it names, each
+    of which fails the night (docs/testing.md, "Slow cases")."""
     lines = slow_lines(record, load_metrics().SLOW_BAR)
     say(
         f"{tag}: slow cases: {len(lines)} gate-set case(s) over"
@@ -2104,6 +2176,7 @@ def slow_report(record: dict, tag: str, log: Path) -> None:
     )
     for line in lines:
         say(f"{tag}:   {line}", log=log)
+    return len(lines)
 
 
 def cmd_slow_cases(args: argparse.Namespace, cfg: dict[str, str]) -> int:

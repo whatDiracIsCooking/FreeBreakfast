@@ -114,9 +114,16 @@ fn the_skew_water_in_cc_pvtz_holds() {
 
 /// The skew ZnH₂ in cc-pVTZ / cc-pVTZ-acCD-6-6, `gradient.json`'s
 /// `znh2_ccpvtz_accd` and `hessian.json`'s `znh2_tz`.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the run directory's gradient and
+/// Hessian over the larger sets; `the_skew_water_in_cc_pvdz_holds` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_skew_zinc_hydride_in_cc_pvtz_holds() {
+    if common::fast_tests() {
+        return;
+    }
     holds("znh2_ccpvtz_accd");
 }
 

@@ -227,13 +227,26 @@ fn the_potential_hessian_is_the_gradients_central_difference() {
 }
 
 /// V's in cc-pVTZ, f on O.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): every coordinate over the larger
+/// set; `the_potential_hessian_is_the_gradients_central_difference` is its
+/// family's representative.
 #[test]
 #[cfg_attr(
     miri,
     ignore = "miri: over 60 s interpreted (2026-12-03): V's cc-pVTZ Hessian against its gradient's central difference"
 )]
 fn the_potential_hessian_is_the_gradients_central_difference_in_cc_pvtz() {
+    if fast_tests() {
+        return;
+    }
     check(Integral::V, SETS[1]);
+}
+
+/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
+/// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
+fn fast_tests() -> bool {
+    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
 }
 
 /// The generator (`docs/testing.md`, "Finite-difference references are

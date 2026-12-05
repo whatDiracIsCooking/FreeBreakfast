@@ -56,6 +56,12 @@ use crate::df_eri::{Density, EriDims, GPU0, JkSum};
 /// The bar, relative to the slab's largest element.
 const BAR: f64 = 1e-10;
 
+/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
+/// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
+pub(super) fn fast_tests() -> bool {
+    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
+}
+
 /// Water in cc-pVDZ, spherical, as the pipeline places it.
 fn water() -> BasisSet {
     let xyz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/h2o.xyz");
@@ -789,9 +795,16 @@ fn gamma(m: usize, u: f64) -> f64 {
 /// is `1.8e-5` and the `f64` one `7e-14`. The unpacking copies `y[r]`
 /// into both of its matrix elements. Every product must also differ from
 /// the fp64 one somewhere, or the pass did not run in fp32.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): every product of both slabs on one
+/// GPU and two; `fb-steps`' `the_fp32_early_iterations_give_the_fp64_energies`
+/// is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_fp32_copies_are_the_casts_and_their_products_are_within_the_bound() {
+    if fast_tests() {
+        return;
+    }
     let basis = water();
     let dims = EriDims::count(&basis, None);
     let n = dims.n_ao;
@@ -962,9 +975,16 @@ fn the_fp32_copies_are_the_casts_and_their_products_are_within_the_bound() {
 /// PySCF's within the path bar, its dry table is the run's, text for
 /// text, and its heap and the bytes given back are the packed rows the
 /// grant left on the host or took off it.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): three caps of each plan;
+/// `water_g_and_x_are_pyscfs_on_one_gpu_and_two_streamed_and_resident` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn with_no_key_the_resident_rows_are_every_row_the_remainder_holds() {
+    if fast_tests() {
+        return;
+    }
     let basis = water();
     let dims = EriDims::count(&basis, None);
     let n_pp = pidx(dims.n_ao, 0);
@@ -1092,9 +1112,17 @@ fn with_no_key_the_resident_rows_are_every_row_the_remainder_holds() {
 /// on each element the screen changed: the screened and unscreened sums
 /// of at most three terms each round twice, at most `2ε` of the slab's
 /// largest element a rounding, four in all.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): a screened and an unscreened build
+/// on one GPU and two; `screen_tests.rs`'
+/// `the_default_threshold_drops_tasks_within_the_reported_bound` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_screened_slabs_are_within_the_reported_bound_of_the_unscreened() {
+    if fast_tests() {
+        return;
+    }
     let basis = water();
     let dims = EriDims::count(&basis, None);
     let least = ConventionalManager::least_mem_per_gpu(&dims, &basis, 2, products(true), false);
