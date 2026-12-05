@@ -2215,8 +2215,30 @@ with the key absent, the same binary and config otherwise, the next
 run: 128.5 s, 14.9 % of the step, more than the about 76 s the window's
 31 % of #2701's 245 s scaled terms gives, its batch's walks over fewer
 rows cheaper than their scaling. The exchange cross terms differ by
-3.0e-9 of 0.71, Coulomb's by 9.4e-11, against the bar's 1e-6. Gathered
-rows in place of the window would keep the pairs' 52.7 % (#2774).
+3.0e-9 of 0.71, Coulomb's by 9.4e-11, against the bar's 1e-6.
+
+**Gathered rows in place of the window** (#2774). A batch now keeps the
+rows with a pair at or past τ for one of its columns, wherever they lie,
+gathered. That still keeps a row for every column of the batch, so it
+does not reach the pairs' 52.7 %: gly10 at τ = 3.2e-6, the same config,
+card and lock, the release binary at this change, one run on
+2026-12-05, keeps 16011 of 24025 pairs, 66.6 %, against the window's
+16524, and `df_hessian`'s pass takes 725.5 s against the window's
+734.9 s, 9.4 s, 1.3 %. Its exchange cross term is within 4.7e-9 of the
+key absent's, Coulomb's within 1.3e-10, against the bar's 1e-6. What is
+left between the rows and the pairs is the batch's twelve columns: a row
+is built for all of them when one needs it.
+
+**No default τ.** A default would need a bound, per molecule, on the
+dropped pairs' `Σ 2 ‖r^x_ij‖ ‖r^y_ij‖` from what the pass forms, the
+pair norms `‖L⁻¹ (ij|P)‖`, and they do not give one. With `r^x_ij =
+L⁻¹ (T^x_ij − M^x c_ij)` and `Lᵀ c_ij = L⁻¹ (ij|P)`, the metric's part is
+bounded by `‖L⁻¹ M^x L⁻ᵀ‖` times the pair norm, but the three-center
+derivative's is not: `(∇i j|P)` is not bounded by `(ij|P)`, which a far
+pair's tails can make small by cancellation where the derivative is
+not, and a factor from the basis's steepest exponent would bound it only
+so loosely that the bound keeps nearly every pair. So the key stays
+absent by default, its measured point 3.2e-6.
 
 ## Open
 
@@ -2238,8 +2260,9 @@ rows in place of the window would keep the pairs' 52.7 % (#2774).
   - **`df_hessian`**, 47 s at gly5, half the run with the explicit key,
     and 866 s at gly10: `ssd2eri3` on the 3080 (#2700) and the cross terms'
     occupied pairs in localized orbitals (counted by #2701, built behind
-    `[hessian] cross_pair_threshold` by #2767, its window keeping more
-    rows than the pairs).
+    `[hessian] cross_pair_threshold` by #2767, its rows gathered by
+    #2774, still a row for every column of a batch: 66.6 % of gly10's
+    pairs against 52.7 %).
   - **The derivative J/K's launches** at one atom a batch, 257 s at
     gly10 before #2705, whose row window brought gly5's one-atom walk
     from 2.1 to 1.2 times the widest's ("The atom batch's width").
