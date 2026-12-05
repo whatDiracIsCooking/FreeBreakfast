@@ -151,6 +151,9 @@ Names are fixed by the step, which is why a load needs no path.
   doubles are written in shortest round-trip form, so they come back
   exact. Report-only fields (`terms`, `cphf`, `frequencies`, `intensities`, `dipole_derivative`) stay in the
   JSON and are never read back.
+- **One listing in the code beside this table**: `fb_steps`' `write`
+  module doc lists every file a step names, beside the run's record, with
+  when it is written and what it holds.
 - **Open shells keep the closed shell's shapes.** The open shell is ROHF:
   one C, one ε. `n_alpha` and `n_beta` in `scf.json` give the column
   classes: doubly occupied, singly occupied, virtual. A UHF, if it comes,

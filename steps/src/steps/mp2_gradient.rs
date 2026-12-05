@@ -60,13 +60,14 @@ use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_mp2::DensityPhase;
 use fb_scf::OrbitalHessian;
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use serde_json::json;
 
 use crate::bus::{Calculation, Config, Dims, MainBus, Shared};
 use crate::steps::cphf::Cphf;
 use crate::steps::eri::EriStep;
-use crate::steps::gradient::{read_rows, write_rows};
+use crate::steps::gradient::{
+    FILE, RECORD, TERMS, read_record, read_rows, write_record, write_rows,
+};
 use crate::steps::mp2::{Mp2PairsStep, Mp2Step, orbitals};
 use crate::steps::mp2_df_hessian;
 use crate::steps::scf::ScfStep;
@@ -1055,23 +1056,6 @@ const W_FILE: &str = "mp2_energy_weighted_density.npy";
 struct ResponseRecord {
     residual: f64,
     sweeps: usize,
-}
-
-/// Step `S`'s JSON `file` from `input`, read as the record `R`: the fields
-/// its `Output` holds.
-///
-/// # Errors
-/// `Io` for a file that cannot be read; `InvalidConfig`, naming the step's
-/// table and the file, for one that does not parse as the record.
-fn read_record<S: Step<MainBus>, R: DeserializeOwned>(shared: &Shared, file: &str) -> Result<R> {
-    let refused = |why: String| Error::config(format!("[{}] load = true: {why}", S::NAME));
-    let Some(input) = &shared.config.input else {
-        return Err(refused("no input is set".to_owned()));
-    };
-    let path = input.join(file);
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| Error::io(format!("cannot read '{}': {e}", path.display())))?;
-    serde_json::from_str(&text).map_err(|e| refused(format!("'{}': {e}", path.display())))
 }
 
 /// `mp2_response`'s array files at `dims`, each its name and its shape:
@@ -2067,17 +2051,6 @@ impl Report for Mp2DfGradientStep {
 #[derive(Clone, Copy)]
 pub struct Mp2GradientStep;
 
-/// The six terms by name, in the order [`Mp2GradientOutput::terms`] holds
-/// them: `gradient.json`'s keys, the DF-RHF gradient's.
-const TERMS: [&str; 6] = [
-    "kinetic",
-    "potential",
-    "overlap",
-    "coulomb",
-    "exchange",
-    "nuclear_repulsion",
-];
-
 /// The DF-MP2 gradient on the host (`docs/mp2_gradient.md`, "The
 /// gradient"), `n_atom × 3` at `3 A + k`, hartree/bohr,
 ///
@@ -2128,11 +2101,6 @@ impl Mp2GradientOutput {
     }
 }
 
-/// `gradient.json`'s name.
-const GRADIENT_RECORD: &str = "gradient.json";
-/// The gradient's file, `n_atom × 3`.
-const GRADIENT_FILE: &str = "gradient.npy";
-
 /// The fields of `gradient.json` a load reads.
 #[derive(Deserialize)]
 struct GradientRecord {
@@ -2140,48 +2108,21 @@ struct GradientRecord {
     response_residual: f64,
 }
 
-/// `mp2_gradient`'s files into `output` when it writes, at its end:
-/// `gradient.npy` and `gradient.json`, the per-axis sum over the atoms, the
-/// largest and RMS components, the two residuals and each term under
-/// `[gradient] terms`.
+/// `mp2_gradient`'s files into `output` when it writes, at its end,
+/// through [`write_record`]: `gradient.json` holds the two residuals.
 ///
 /// # Errors
 /// `Io`, naming the file that cannot be written.
 fn write_gradient(out: &Mp2GradientOutput, shared: &Shared) -> Status {
-    let config = &shared.config;
-    let Some(dir) = config
-        .output
-        .as_ref()
-        .filter(|_| config.writes(Mp2GradientStep::NAME))
-    else {
-        return Ok(());
-    };
-    let g = out.total();
-    write_rows::<Mp2GradientStep>(shared, GRADIENT_FILE, g)?;
-    let n_atom = shared.dims.n_atom;
-    let largest = g.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-    let rms = (g.iter().map(|x| x * x).sum::<f64>() / g.len().max(1) as f64).sqrt();
-    let sum: Vec<f64> = (0..3)
-        .map(|k| (0..n_atom).map(|a| g[3 * a + k]).sum())
-        .collect();
-    let mut record = json!({
-        "sum_over_atoms": sum,
-        "max_abs": largest,
-        "rms": rms,
-        "residual": out.residual,
-        "response_residual": out.response_residual,
-    });
-    if out.terms.is_some() {
-        record["terms"] = out
-            .terms()
-            .map(|(name, t)| {
-                let rows: Vec<Vec<f64>> = t.as_chunks::<3>().0.iter().map(|r| r.to_vec()).collect();
-                (name.to_owned(), json!(rows))
-            })
-            .collect::<serde_json::Map<_, _>>()
-            .into();
-    }
-    write_json(&dir.join(GRADIENT_RECORD), &record)
+    write_record::<Mp2GradientStep>(
+        shared,
+        out.total(),
+        out.terms.as_deref(),
+        &[
+            ("residual", out.residual),
+            ("response_residual", out.response_residual),
+        ],
+    )
 }
 
 impl Step<MainBus> for Mp2GradientStep {
@@ -2203,7 +2144,7 @@ impl Step<MainBus> for Mp2GradientStep {
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2GradientOutput> {
         refuse_beside_terms::<Self>(&shared.config, false)?;
         if shared.config.loads(Self::NAME) {
-            read_record::<Self, GradientRecord>(shared, GRADIENT_RECORD)?;
+            read_record::<Self, GradientRecord>(shared, RECORD)?;
         }
         let n = shared.dims.n_ao;
         budget.scratch(GPU0, Kind::Pinned, staging(n * n).0.bytes());
@@ -2234,8 +2175,8 @@ impl Step<MainBus> for Mp2GradientStep {
         let shared = view.shared();
         let aux = aux_basis::<Self>(shared)?;
         if shared.loads(Self::NAME) {
-            read_rows::<Self>(shared, GRADIENT_FILE, &mut out.total)?;
-            let record = read_record::<Self, GradientRecord>(shared, GRADIENT_RECORD)?;
+            read_rows::<Self>(shared, FILE, &mut out.total)?;
+            let record = read_record::<Self, GradientRecord>(shared, RECORD)?;
             (out.residual, out.response_residual) = (record.residual, record.response_residual);
             return write_gradient(out, shared);
         }
@@ -2302,10 +2243,7 @@ impl Step<MainBus> for Mp2GradientStep {
 /// `gradient.json` and `gradient.npy` (the module doc's "Their files").
 impl Files for Mp2GradientStep {
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        Vec::from([
-            (GRADIENT_RECORD, Vec::new()),
-            (GRADIENT_FILE, Vec::from([dims.n_atom, 3])),
-        ])
+        Vec::from([(RECORD, Vec::new()), (FILE, Vec::from([dims.n_atom, 3]))])
     }
 }
 
