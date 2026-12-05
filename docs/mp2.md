@@ -544,6 +544,35 @@ molecule.
   digits before and now on both cards. The lower-tiles launch is not
   built: the 847 tiles above the diagonal at 32 now cost about 0.03 s,
   0.3% of the phase.
+- **The in-place passes are staged the same way** (#2770).
+  `fb_mp2_amplitudes`, `fb_mp2_density_factors` and
+  `fb_mp2_combine_tiles` share one kernel, which turned a tile in place
+  with a thread a row a, for each b ≥ a reading and writing T_ba a
+  column apart a lane. It now walks the tile as `pair_energies` does, a
+  32 × 32 piece and its mirror staged by coalesced reads, both turned in
+  shared memory and written back coalesced; a diagonal piece is its own
+  mirror, and is written once. One untimed launch and one timed of
+  each, over contiguous n_vir = 788 tiles, one run each, a tile:
+
+  | Card, tiles a launch | Before: amplitudes, density factors, combine | Now |
+  |---|---|---|
+  | gfx1200, 64 | 262, 260, 260 µs | 114, 103, 109 µs |
+  | gfx1200, 256 | 331, 329, 329 µs | 83, 74, 75 µs |
+  | RTX 3080, 64 | 60, 52, 60 µs | 59, 26, 59 µs |
+  | RTX 3080, 256 | 120, 124, 121 µs | 38, 19, 38 µs |
+
+  The 3080's two dividing passes do not move at 64 tiles and its
+  divide-free pass halves, so at that many tiles the card's fp64
+  divides, not the reads, likely bound both kernels; not profiled. On
+  gly5 cc-pVDZ (299 virtuals), the gradient's chain on the RTX 3080, `sync_stages` on, the SCF stopped
+  after 4 turns, one run each: `mp2_density`'s `amplitudes` stage took
+  0.066 s before and 0.018 s now, its `densities` stage (the factors and
+  the two Gram products) 0.652 s and 0.574 s, and the step 6.92 s and
+  6.65 s, the rest of the difference in its gemm stages, which this
+  does not touch. E_corr is the same within 1e-15 Eh and the
+  gradient within 6.2e-13 hartree/bohr. The Hessian's response phase,
+  at gly5 an estimated 8,600 s, was not timed; it calls the same three
+  passes, at the rates above.
 - **The odd and even effect does not reproduce on either card.** gly10
   at every width from 16 to 22, one process a card, and its
   off-diagonal gemm alone at the same sides (the width times 579 square,
