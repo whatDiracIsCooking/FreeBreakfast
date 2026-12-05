@@ -2179,6 +2179,39 @@ last took. Fewer rows a column also widen the batch the ERI buffer
 holds, so `X L` and the walks, and with them X, shrink too. That
 clears the issue's 10 %, and the build is #2767.
 
+**The cross terms over localized pairs, built** (#2767), behind
+`[hessian] cross_pair_threshold`, absent by default ("The passes", item
+2). A batch keeps one window of rows, and a window is set by its
+outermost pair at or past τ, so it keeps more than the pairs: on the
+count's own gly5 data at twelve columns a batch, τ = 3.2e-6 keeps
+83.6 % of the pairs but 97.9 % of the window's rows; on gly10's, 52.7 %
+and 70 %. The pair norm is not monotone in the distance, and one far
+pair past τ widens a batch's window to it. gly5 as above, the CUDA
+release binary at this change on the RTX 3080 under the card lock, one
+run each on 2026-12-05, `[hessian] tolerance = 1e-2`, the key absent
+against τ = 3.2e-6:
+
+| Scope (count) | Key absent | τ = 3.2e-6 |
+|---|---|---|
+| `df_hessian`'s pass (`three-center and cross terms`) | 39.76 s | 39.54 s |
+| `cross terms` | 28.17 s | 28.02 s |
+| — pairs kept | 6400 | 6336, 99.0 % |
+| — `columns up` (7), with the rotation and the window | 0.027 s | 0.245 s |
+| — `X L`, `Y and Z`, `M^x`, `trsm`, `Gram` | 4.34, 1.56, 1.01, 6.64, 1.23 s | 4.32, 1.48, 0.95, 6.54, 1.21 s |
+| `localization` (Pipek-Mezey, 6 sweeps) | | 0.016 s |
+
+The Hessians differ by 1.9e-10 hartree/bohr², the cross terms by
+1.9e-10 of 0.71: at gly5 the window drops almost nothing, as the count
+said. gly10 at τ = 3.2e-6, the same binary
+and card, one run, at `[resources] device_cap_mib = 7168` and `[hessian]
+max_iterations = 1` (the CPHF then fails after one sweep, after
+`df_hessian`): Pipek-Mezey in 6 sweeps, 0.085 s, and the window keeps
+16524 of 24025 pairs, 68.8 %, against the count's 70 %. `df_hessian`'s
+pass took 734.9 s. The four terms
+that scale with the rows were about 245 s by #2701's scaling, so the
+window's 31 % is about 76 s; gathered rows in place of the window would
+keep the pairs' 52.7 % (#2774).
+
 ## Open
 
 - **The wall time at molecule scale.** gly5 takes 267 s on the RTX
@@ -2198,8 +2231,9 @@ clears the issue's 10 %, and the build is #2767.
     sweeps") take only the fitted pass, which no default product is.
   - **`df_hessian`**, 47 s at gly5, half the run with the explicit key,
     and 866 s at gly10: `ssd2eri3` on the 3080 (#2700) and the cross terms'
-    occupied pairs in localized orbitals (counted by #2701, about 13 % of
-    gly10's `df_hessian` at the bar; built by #2767).
+    occupied pairs in localized orbitals (counted by #2701, built behind
+    `[hessian] cross_pair_threshold` by #2767, its window keeping more
+    rows than the pairs).
   - **The derivative J/K's launches** at one atom a batch, 257 s at
     gly10 before #2705, whose row window brought gly5's one-atom walk
     from 2.1 to 1.2 times the widest's ("The atom batch's width").
