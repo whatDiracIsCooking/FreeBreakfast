@@ -458,6 +458,7 @@ refuses it. An optional `[hessian]` table:
 | `terms` | `false` | Write the five terms beside their sum, with Coulomb and exchange apart. It turns on `[gradient] terms`, whose split W the explicit part then reads |
 | `tolerance` | `1e-6` | The CPHF's absolute tolerance on each column's residual norm, the coordinates' and the dipole's; above 0. The response term and the dipole derivative read U in forms stationary in the solves, so the default is set from their second-order bound ("The bars") |
 | `max_iterations` | `100` | The most sweeps a batch takes; a column still above the tolerance fails the run, naming the step |
+| `moment_derivatives` | `1` | The highest order of the moments whose nuclear derivatives `hessian` forms, 1 to 3: the dipole's alone, then the quadrupole's and the octupole's too, written to `hessian.json` ("Intensities") |
 | `explicit_orbital_hessian` | `false` | The CPHF's product a pass over the explicit orbital Hessian's triangle, built once from the MO store, in place of a pass over the fitted tensor ("The explicit orbital Hessian"); the plan refuses the store past the host cap |
 
 `[scf]`, `[eri]` and `[gradient]` keep their defaults.
@@ -1114,12 +1115,37 @@ on the host after its last batch, from U, `B̃ − B` and Z
 polarizability, which a run does not write yet. The explicit part and
 the S term are
 `fb-integrals-host`'s, the dipole integrals' derivative at D
-(`mu_dipole_gradient`) and the overlap's gradient at `W_c = 2 C_o
+(`r_moment_gradient`) and the overlap's gradient at `W_c = 2 C_o
 μ_c,oo C_oᵀ`; the products `C_pᵀ μ_c C_o` and W_c are `n_ao² n_occ`
 loops on the host, beside the response's `n_aux` times more. A neutral
 molecule's derivative does not depend on the origin; a charged one's
 does, as PySCF's. `∂μ/∂Q` is one gemm on gpu0 against the eigenvectors
 of the harmonic analysis, read with its eigenvalues.
+
+**The quadrupole's and the octupole's derivatives** (#2641), under
+`[hessian] moment_derivatives` 2 and 3, are the same four terms at orders
+2 and 3, raw Cartesian moments about the same origin, each Cartesian
+power e of the order in `r_moment::components`' order, at `x = 3 A + k`,
+
+```text
+∂M_e/∂x = Z_A e_k (R_A − O)^(e − 1_k) − Σ D ∂M_e/∂x − 4 Σ_ai U^x_ai M_e,ai + 2 Σ_ij S^x_ij M_e,ij
+```
+
+in one routine with the dipole's, which is its order 1, one order's
+integrals in gpu0's pinned scratch at a time (`n_c n_ao²`, 10 at the
+octupole). **Past the dipole, U is read at first order**, by decision:
+off by `4 ‖M_e,vo‖ ‖r^x‖ / λ_min(M)`, which is not the stationary form's
+second order. Their own response columns, `M Z^e = M_e,vo`, would make
+it stationary at the cost of 6 more columns in the last batch's CPHF at
+the quadrupole and 16 at the octupole: for water 12 columns become 28,
+every sweep's J/K pass of that batch over them, and each column's B, U
+and solver vectors on gpu0 narrowing the atom batch. They have no
+consumer in the run, unlike the dipole's intensities; so they take U as
+it is, for no pass and the host's `n_ao² n_occ` products, and a run that
+wants them tight sets `[hessian] tolerance` (at 1e-10 the bound is 7e-9 e
+bohr² for the skew water's octupole, at the 1e-6 default 7e-5). Their
+check is the translation sum `Σ_A ∂M_e/∂R_Ak = e_k M_(e − 1_k)`, the
+order below's moment, the total charge at the dipole.
 
 **The moments' second derivative has no consumer, by decision.**
 `fb-integrals-host`'s `r_moment_hessian::moment_hessian` is the moment
@@ -1191,6 +1217,7 @@ thin for a near-degenerate reference. U itself is off by `M⁻¹ r`, about
 | Water's frequencies at its DF-RHF minimum against PySCF's | 1e-3 cm⁻¹ | the Hessian's 1e-7 through the mass-weighting | 4.3e-6 |
 | The dipole derivative against PySCF's (`steps/tests/data/dipole_derivative_reference.py`), the skew water and formaldehyde and water at its minimum | 1e-8 e | U's and Z's errors at second order (the stationary form), `4 ‖r_Z‖ ‖r‖ / λ_min`, under 1e-18 at 1e-10; the orbitals' at the SCF's commutator, 1e-10, through `4 ‖μ_c,vo‖`, a few bohr | |
 | The response part H_resp and the dipole derivative, what reads the tolerance, at the default `[hessian] tolerance` against the same at 1e-10, the skew water (`hessian_device.rs`) | `4 (‖r‖² + ‖r‖²_tight) / λ_min` hartree/bohr² and `4 (‖r_Z‖ ‖r‖ + the tight run's) / λ_min` e, the runs' largest residuals, λ_min floored by the `stability` step's lowest eigenvalue less its residual; plus each of the two runs' rounding (#2662): the computed residual `B − M U`, read at first order by `B̃`, off by `2 √(n_aux n_ao²) ε λ_max ‖U‖` (the J/K pass's sums behind each element of `M U`), through `4 ‖U‖` in H and `4 ‖Z‖ ≤ 4 ‖μ_vo‖ / λ_min` in `∂μ/∂x`; the closing products' `4 √(n_vir n_occ) ε` of `λ_max ‖U‖²` and `‖μ_vo‖ ‖U‖`. λ_max is M's largest diagonal element, the largest `ε_a − ε_i`, an estimate of ‖M‖. The total is not compared: its other terms take no U, and the explicit pass's atomic sums move them from run to run by 2 to 8e-12 on the gfx1200, more than this bar, which the forced-batches row holds | the stationary forms' second-order bound (above) and the rounding of two whole response calculations, not of one product, one run each; the residual is each column's absolute Euclidean norm, the stop's and the bound's; on the gfx1200, 2.1e-13 against 3.8e-12 hartree/bohr², 5.5e-14 against 2.4e-11 e | |
+| The skew water's quadrupole and octupole derivatives against PySCF's (`dipole_derivative_reference.py`), at `TIGHT_CPHF`, and their translation sum | the dipole's 1e-8 e scaled by the order's largest `‖M_e,vo‖` over the dipole's, plus U's first-order `4 ‖M_e,vo‖ τ / λ_min` at the reference's M: 2.0e-8 e bohr and 5.4e-8 e bohr²; the sum within 1e-8 plus that error over √n_atom | the dipole's terms through the moment integrals, and U read at first order ("Intensities"); 7.5e-11 and 2.7e-10 measured on the RTX 3080 | |
 | Water's IR intensities at its minimum against PySCF's `harmonic_analysis` modes and the same K | 1e-2 km/mol | `2 K ‖∂μ/∂Q‖ δ(∂μ/∂Q)`: the modes turn by the Hessian's 1e-7 over the stretches' gap, 0.031 hartree/(bohr² Da), 3e-6, through `‖∂μ/∂x‖ / √m_H`, about 1.5 e/√Da, at `‖∂μ/∂Q‖` ≈ 0.3; 3e-3 | |
 
 The skew ZnH2 in cc-pVTZ / cc-pVTZ-acCD-6-6, g shells on the zinc and
@@ -1227,7 +1254,8 @@ fit but exchange, whose term is thirty times smaller.
 | The manager's calls across every GPU | `fb-integrals`, `df_eri/` (#2159) |
 | `df_hessian` and `hessian`, the config, the products, the example; the masses and the harmonic analysis | `fb-steps`, `steps/src/steps/hessian.rs`, `harmonic.rs`, `bus.rs`, `examples/hessian.toml`; `fb-core`, `ISOTOPE_MASSES` (#2149, #2158); its cases `steps/tests/hessian_device.rs` and `steps/tests/examples.rs` |
 | The Hessian against a difference of the gradient, and water's frequencies | `steps/tests/hessian_device.rs` (#2160) |
-| The dipole integrals and their derivative contracted; the dipole derivative from U, the IR intensities | `fb-integrals-host`, `r_moment.rs`, `mu_dipole_gradient.rs`, its case `integrals/host/tests/r_moment.rs`; `fb-steps`, `hessian.rs` and `harmonic.rs`, its cases in `steps/tests/hessian_device.rs`; `fb-core`, `KM_PER_MOL_PER_E2_DALTON` (#2183) |
+| The dipole integrals and their derivative contracted; the dipole derivative from U, the IR intensities | `fb-integrals-host`, `r_moment.rs`, `r_moment_gradient.rs`, their cases `integrals/host/tests/r_moment.rs` and `r_moment_gradient.rs`; `fb-steps`, `hessian.rs` and `harmonic.rs`, its cases in `steps/tests/hessian_device.rs`; `fb-core`, `KM_PER_MOL_PER_E2_DALTON` (#2183) |
+| The quadrupole's and the octupole's derivatives, `[hessian] moment_derivatives` | `fb-steps`, `hessian.rs` and `bus.rs`, its case in `steps/tests/hessian_device.rs` against `steps/tests/data/dipole_derivative_reference.py`'s orders 2 and 3 (#2641) |
 
 `experimental/one_electron_hessians` keeps its dipole and quadrupole
 Hessians and stays, as `one_electron_gradients` did.
