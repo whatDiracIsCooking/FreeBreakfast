@@ -895,19 +895,27 @@ fn the_default_screen_keeps_the_hessian_and_u_sums_to_zero_over_the_atoms() {
 }
 
 /// What a Hessian run left for the CPHF's default against a tight solve:
-/// the total and the dipole derivative, the largest coordinate and dipole
-/// residuals, the most sweeps a batch took, the singlet orbital Hessian's
-/// lowest eigenvalue less its Davidson residual, when the run checked its
-/// stability, and `√(n_aux n_ao²) ε`; at `[hessian] tolerance`.
+/// the response part H_resp and the dipole derivative, the largest coordinate and dipole
+/// residuals, the most sweeps a batch took, and the singlet orbital
+/// Hessian's lowest eigenvalue less its Davidson residual, when the run
+/// checked its stability; at `[hessian] tolerance`. And what the bar's
+/// rounding reads: `√(n_aux n_ao²)`, the length of the J/K pass's sums
+/// behind each element of `M U`; `n_vir n_occ`, a column's; the largest
+/// `‖U^x‖`; the largest `ε_a − ε_i`, M's diagonal, which estimates `‖M‖`;
+/// and the largest `‖μ_c,vo‖`.
 struct Solved {
     tolerance: f64,
-    total: Vec<f64>,
+    response: Vec<f64>,
     dipole_derivative: Vec<f64>,
     residual: f64,
     dipole_residual: f64,
     sweeps: usize,
     floor: Option<f64>,
-    rounding: f64,
+    sums: f64,
+    vo: f64,
+    u: f64,
+    lambda_max: f64,
+    mu: f64,
 }
 
 /// The skew water's Hessian at `[hessian] tolerance` `tolerance`, or at
@@ -924,8 +932,37 @@ fn solved_at(tolerance: Option<f64>, stability: bool) -> Solved {
     let run = run(config, Backing::Real).expect("the Hessian calculation runs");
     let response = run.plan.output(HessianResponseStep);
     let out = run.plan.output(HessianStep);
-    let dims = &run.plan.bus().shared().dims;
-    let rounding = ((dims.eri.n_aux * dims.n_ao * dims.n_ao) as f64).sqrt() * f64::EPSILON;
+    let shared = run.plan.bus().shared();
+    let dims = &shared.dims;
+    let (n, o) = (dims.n_ao, dims.n_beta);
+    let vo = (n - o) * o;
+    let scf = run.plan.output(ScfStep);
+    let (eps, c) = (scf.epsilon(), scf.c());
+    let u = response
+        .u()
+        .chunks(vo)
+        .map(|x| x.iter().map(|v| v * v).sum::<f64>().sqrt())
+        .fold(0.0, f64::max);
+    // ‖μ_c,vo‖ = ‖C_vᵀ μ_c C_o‖_F, μ about the xyz frame's origin as the
+    // step takes it.
+    let mut mu = vec![0.0; 3 * n * n];
+    fb_integrals_host::r_moment::moment_into(&shared.basis, [0.0; 3], 1, &mut mu);
+    let mu = (0..3)
+        .map(|k| {
+            let m = &mu[k * n * n..(k + 1) * n * n];
+            let mut sum = 0.0;
+            for i in 0..o {
+                let t: Vec<f64> = (0..n)
+                    .map(|p| (0..n).map(|q| m[p + n * q] * c[q + n * i]).sum())
+                    .collect();
+                for a in o..n {
+                    let v: f64 = (0..n).map(|p| c[p + n * a] * t[p]).sum();
+                    sum += v * v;
+                }
+            }
+            sum.sqrt()
+        })
+        .fold(0.0, f64::max);
     let floor = stability.then(|| {
         let check = run.plan.output(fb_steps::StabilityStep);
         let singlet = check.singlet().expect("the singlet check ran");
@@ -933,29 +970,51 @@ fn solved_at(tolerance: Option<f64>, stability: bool) -> Solved {
     });
     Solved {
         tolerance,
-        total: out.total().to_vec(),
+        response: response.response().to_vec(),
         dipole_derivative: out.dipole_derivative().to_vec(),
         residual: max_abs(response.residuals()),
         dipole_residual: max_abs(response.dipole_residuals()),
         sweeps: response.sweeps(),
         floor,
-        rounding,
+        sums: ((dims.eri.n_aux * n * n) as f64).sqrt(),
+        vo: vo as f64,
+        u,
+        lambda_max: eps[n - 1] - eps[0],
+        mu,
     }
 }
 
 /// **The CPHF at its default tolerance against a tight solve** (#2484,
-/// `docs/hessian.md`, "The bars"): the skew water's Hessian and dipole
-/// derivative with `[hessian] tolerance` at its default against the same
-/// at [`common::TIGHT_CPHF`], each at the bound of the forms stationary in
-/// the solves, one run each. A solution off by `e = −M⁻¹ r` moves the
-/// response term `−2 (B̃^x·U^y + B̃^y·U^x)` by `2 (e^x·M e^y + e^y·M e^x)`,
-/// at most `4 ‖r^x‖ ‖r^y‖ / λ_min(M)`, and the dipole derivative's
-/// `−4 d^x_c` by `4 ‖r_Z^c‖ ‖r^x‖ / λ_min`; both runs' errors add. λ_min is
-/// floored by the stability check's lowest singlet eigenvalue of the same
-/// M less its residual. Beside it the rounding the two runs' different
-/// paths leave, `√(n_aux n_ao²) ε` of the largest element, as the screen's
-/// case takes it. A first-order form would miss by `‖B‖ ‖r‖ / λ_min`, a few
-/// 1e-6 here, which the bar is far under.
+/// #2662, `docs/hessian.md`, "The bars"): the skew water's response part
+/// H_resp and dipole derivative with `[hessian] tolerance` at its default
+/// against the same at [`common::TIGHT_CPHF`], one run each. They are what
+/// reads the tolerance: the other four terms and the dipole derivative's
+/// host terms take no U, and the explicit pass's atomic sums move them
+/// from run to run by more than this bar (2 to 8e-12 hartree/bohr² of the
+/// total on the gfx1200, #2662), which `SAME_BAR` holds elsewhere. The bar
+/// is two parts.
+///
+/// - **The solves' error.** A solution off by `e = −M⁻¹ r`, r its true
+///   residual (each column's absolute Euclidean norm, which the stop and
+///   the bound both take), moves the response term
+///   `−2 (B̃^x·U^y + B̃^y·U^x)` by `4 r^x·M⁻¹ r^y`, at most
+///   `4 ‖r^x‖ ‖r^y‖ / λ_min(M)`, and the dipole derivative's `−4 d^x_c` by
+///   `4 r_Z^c·M⁻¹ r^x`; both runs' errors add. λ_min is floored by the
+///   stability check's lowest singlet eigenvalue of the same M less its
+///   residual.
+/// - **Each run's rounding**, which the difference of two whole response
+///   calculations carries twice. The stationary form reads the computed
+///   `r = B − M U` at first order (`B̃ = B + r`), so the rounding of `M U`
+///   and of B enters unreduced: each element sums `√(n_aux n_ao²)` terms'
+///   worth through the J/K passes, each about `‖M‖ ‖U‖`, so
+///   `‖δr‖ ≈ 2 √(n_aux n_ao²) ε λ_max ‖U‖`, through `4 ‖U‖` into H_resp;
+///   the closing product `B̃ᵀ U` adds `4 √(n_vir n_occ) ε λ_max ‖U‖²`. The
+///   dipole's `Z·r` takes the same δr through `4 ‖Z‖ ≤ 4 ‖μ_vo‖ / λ_min`,
+///   and `μ·U` adds `4 √(n_vir n_occ) ε ‖μ_vo‖ ‖U‖`. `‖M‖` is estimated by
+///   M's largest diagonal element, the largest `ε_a − ε_i`.
+///
+/// A first-order form would miss by `‖B‖ ‖r‖ / λ_min`, a few 1e-6 here,
+/// orders over the bar.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_cphf_tolerance_keeps_a_tight_solves_hessian_and_dipole_derivative() {
@@ -963,20 +1022,25 @@ fn the_default_cphf_tolerance_keeps_a_tight_solves_hessian_and_dipole_derivative
     let tight = solved_at(Some(common::TIGHT_CPHF), false);
     let lambda = loose.floor.unwrap();
     assert!(lambda > 0.0, "M is positive definite: floor {lambda:e}");
-    let rounding = tight.rounding;
-    let h_bar = 4.0 * (loose.residual.powi(2) + tight.residual.powi(2)) / lambda
-        + rounding * max_abs(&tight.total);
-    let d_bar = 4.0
+    let eps = f64::EPSILON;
+    let (sums, vo, u, lambda_max, mu) = (tight.sums, tight.vo, tight.u, tight.lambda_max, tight.mu);
+    let solves_h = 4.0 * (loose.residual.powi(2) + tight.residual.powi(2)) / lambda;
+    let rounding_h = 2.0 * 4.0 * eps * lambda_max * u * u * (2.0 * sums + vo.sqrt());
+    let h_bar = solves_h + rounding_h;
+    let solves_d = 4.0
         * (loose.dipole_residual * loose.residual + tight.dipole_residual * tight.residual)
-        / lambda
-        + rounding * max_abs(&tight.dipole_derivative);
-    let h_off = max_abs_difference(&loose.total, &tight.total);
+        / lambda;
+    let rounding_d = 2.0 * 4.0 * eps * mu * u * (2.0 * sums * lambda_max / lambda + vo.sqrt());
+    let d_bar = solves_d + rounding_d;
+    let h_off = max_abs_difference(&loose.response, &tight.response);
     let d_off = max_abs_difference(&loose.dipole_derivative, &tight.dipole_derivative);
     let report = format!(
         "skew water: CPHF at {:e}, {} sweeps, residuals {:.1e} (dipole {:.1e}); at \
-         {:e}, {} sweeps, residuals {:.1e} (dipole {:.1e}); λ_min(M) ≥ {lambda:.3}; \
-         max |ΔH| {h_off:.1e} against {h_bar:.1e} hartree/bohr²; max |Δ∂μ/∂x| {d_off:.1e} \
-         against {d_bar:.1e} e",
+         {:e}, {} sweeps, residuals {:.1e} (dipole {:.1e}); λ_min(M) ≥ {lambda:.3}, \
+         λ_max ≈ {lambda_max:.1}, max ‖U‖ {u:.2}, max ‖μ_vo‖ {mu:.2}; max |ΔH_resp| {h_off:.1e} \
+         against {h_bar:.1e} ({solves_h:.1e} solves + {rounding_h:.1e} rounding) \
+         hartree/bohr²; max |Δ∂μ/∂x| {d_off:.1e} against {d_bar:.1e} ({solves_d:.1e} + \
+         {rounding_d:.1e}) e",
         loose.tolerance,
         loose.sweeps,
         loose.residual,
