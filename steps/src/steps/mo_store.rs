@@ -3,11 +3,13 @@
 //! [`mo_store`](EriManager::mo_store) at the converged C, on every GPU,
 //! its `Output` the blocks `(ij|Q)`, `(ai|Q)` and `(ab|Q)` on the host
 //! heap beside AO B, which stays `eri`'s `Output`. It reads `eri` and
-//! `scf`. Every `calculation = "hessian"` plans it, since
-//! `hessian_response` reads it, and it builds the store only where it is
-//! wanted: `[hessian] explicit_orbital_hessian`, or its
-//! `[mo_store]` table writing or loading it. Elsewhere its `Output` is
-//! empty, it charges nothing, takes no lock and does nothing.
+//! `scf`. Every plan with `df_gradient` or the Hessian plans it, since
+//! `df_gradient` and `hessian_response` read it, and it builds the store
+//! only where it is wanted ([`wanted`]): `[hessian] mo_store_product`,
+//! `[hessian] explicit_orbital_hessian`, or its `[mo_store]` table
+//! writing or loading it, the last two alone in a gradient. Elsewhere its
+//! `Output` is empty, it charges nothing, takes no lock and does nothing,
+//! and `df_gradient` runs its pass one.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), written at the step's
 //! end when it writes and read in place of the work by its load:

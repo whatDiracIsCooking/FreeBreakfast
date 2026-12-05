@@ -714,7 +714,8 @@ fn gradient_config(
 /// gradient steps after it, `[scf]` and `[eri]` at the defaults `"rhf"`
 /// gives them, `[gradient]` filled at its own; `df_gradient`'s scratch
 /// the manager's `gradient_scratch` on every GPU (here one), and `gradient` a host step
-/// with none.
+/// with none; `mo_store`, which `df_gradient` reads, planned with no region
+/// (`docs/gradient.md`, "Steps").
 #[test]
 fn the_gradient_calculation_is_the_chain_then_three_steps() {
     let (_, config) = gradient_config("h2o_gradient.toml", 1, "");
@@ -727,10 +728,23 @@ fn the_gradient_calculation_is_the_chain_then_three_steps() {
     let scf = config.scf.as_ref().expect("filled at its defaults");
     assert_eq!((scf.max_iterations, scf.commutator_tolerance), (100, 1e-7));
     let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
-    let steps: Vec<_> = plan.edges().into_iter().map(|(name, _)| name).collect();
+    let edges = plan.edges();
+    let steps: Vec<_> = edges.iter().map(|(name, _)| *name).collect();
     for step in ["scf", "one_electron_gradient", "df_gradient", "gradient"] {
         assert!(steps.contains(&step), "{step} in {steps:?}");
     }
+    // `df_gradient` reads `mo_store`, planned here and never built: a
+    // gradient alone wants no store, so it charges and locks nothing below
+    // and pass one runs.
+    let reads = |step: &str| {
+        edges
+            .iter()
+            .find(|(name, _)| *name == step)
+            .unwrap()
+            .1
+            .clone()
+    };
+    assert_eq!(reads("df_gradient"), ["eri", "scf", "mo_store"]);
     assert!(!steps.contains(&"localization"), "{steps:?}");
     let shared = plan.bus().shared();
     assert_eq!(
@@ -757,6 +771,7 @@ fn the_gradient_calculation_is_the_chain_then_three_steps() {
         ]
     );
     assert_eq!(regions("gradient"), []);
+    assert_eq!(regions("mo_store"), []);
 }
 
 /// The gradient's refusals, each naming the file and the line: an open

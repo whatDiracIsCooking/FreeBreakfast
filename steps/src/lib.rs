@@ -34,10 +34,11 @@
 //! `scf` reads `overlap` too, `localization` (with `[localization]`)
 //! reads `overlap` and `scf`, and `stability` (with `[stability]`) reads
 //! `eri` and `scf`. With `[gradient]`, `one_electron_gradient`
-//! reads `scf`, `df_gradient` reads `eri` and `scf`, and `gradient` reads
-//! the two and `scf`. With `[hessian]`, `hessian_shell` reads nothing,
+//! reads `scf`, `mo_store` reads `eri` and `scf`, `df_gradient` reads
+//! `eri`, `scf` and `mo_store`, and `gradient` reads `scf`,
+//! `one_electron_gradient` and `df_gradient`. With `[hessian]`, `hessian_shell` reads nothing,
 //! `one_electron_hessian` reads `scf` and `hessian_shell`, `df_hessian` reads `eri`, `scf` and `df_gradient`,
-//! `mo_store` reads `eri` and `scf`, `hessian_response` reads `eri`,
+//! `hessian_response` reads `eri`,
 //! `scf`, `mo_store` and `hessian_shell`, and `hessian` reads the
 //! three, `gradient` and `df_gradient`. With `[mp2]`, `mp2_pairs` reads
 //! `eri` and `scf`, and `mp2` reads `scf` and `mp2_pairs`.
@@ -286,7 +287,14 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
                      \"conventional\" has none of"
                 )));
             }
-            if config.gradient.is_some() && !mp2_gradient {
+            // `mo_store` wherever `df_gradient` or the Hessian is, which
+            // read it: empty, unlocked and idle where the store is not
+            // wanted, so `df_gradient` runs pass one (#2583).
+            let gradient = config.gradient.is_some() && !mp2_gradient;
+            if gradient || config.hessian.is_some() {
+                add(d, shared, MoStoreStep)?;
+            }
+            if gradient {
                 add(d, shared, OneElectronGradientStep)?;
                 add(d, shared, DfGradientStep)?;
                 add(d, shared, GradientStep)?;
@@ -295,7 +303,6 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
                 add(d, shared, HessianShellStep)?;
                 add(d, shared, OneElectronHessianStep)?;
                 add(d, shared, DfHessianStep)?;
-                add(d, shared, MoStoreStep)?;
                 add(d, shared, HessianResponseStep)?;
                 add(d, shared, HessianStep)?;
             }

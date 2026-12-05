@@ -1025,9 +1025,14 @@ impl EriManager {
     /// and W in `into` (`docs/gradient.md`, "The equations"); the second
     /// sum is the host's (`fb_integrals_host`'s `metric_gradient`).
     /// `coulomb` is D, `n_ao²` on gpu0, and each of `exchange` a factor
-    /// ([`ExchangeFactor`]). `pairs` is the host's store of the fitted
-    /// occupied pairs, `n_aux × Σ_f k_f²`, the caller's, written and read
-    /// back by the pass. `scratch` is the caller's lease, whose regions on
+    /// ([`ExchangeFactor`]). `occupied` is, where the caller has it, the
+    /// MO store's occupied block `(ij|Q)` at the one factor's C
+    /// ([`Self::mo_store`]'s first block, `n_aux × k (k + 1) / 2`): the
+    /// pass then takes A from it and u from its trace and runs no pass one
+    /// ("From the MO store" below), which holds only for a closed shell's
+    /// one factor whose D is `2 C Cᵀ`. `pairs` is the host's store of the
+    /// fitted occupied pairs, `n_aux × Σ_f k_f²`, the caller's, written and
+    /// read back by the pass. `scratch` is the caller's lease, whose regions on
     /// every GPU start with [`Self::gradient_scratch`]'s bytes. It takes no
     /// lock: the GPU guards and the manager's come in `held`, as for
     /// [`Self::build_jk`]; `dims` and `bases` are the ones the manager was
@@ -1105,6 +1110,17 @@ impl EriManager {
     /// ([`Self::hessian`]) runs the same second pass, so pass two's three
     /// rows are in its step's times too.
     ///
+    /// **From the MO store** (`docs/gradient.md`, "The passes"). Pass one's
+    /// `A_Q = Cᵀ B_Q C` is the MO store's `(ij|Q)` before the fit, and at
+    /// `D = 2 C Cᵀ` its `u_Q = B_Q · D` is `2 Σ_i A_Q,ii`, the block's
+    /// trace. With `occupied` the pass reads B not at all: u is that trace,
+    /// summed on the host, and the fit reads each packed pair's column of
+    /// A from the block's rows where pass one's would be in `pairs`, so the
+    /// occupied block is held once, the store's. The fit and pass two are
+    /// as above, and `pass one` is not among the stages. The terms are pass
+    /// one's but for the order of A's and u's sums, the store's gemms
+    /// against pass one's.
+    ///
     /// **Resident rows.** A batch's rows are the same doubles on its GPU
     /// whether they lay there or went up, and pass one's work on a row is
     /// that row's alone, so the pass's terms do not depend on which rows
@@ -1147,6 +1163,12 @@ impl EriManager {
         "pairs holds n_aux rows of every factor's k² pairs"
     )]
     #[debug_requires(
+        occupied.is_none_or(|oo| {
+            exchange.len() == 1 && oo.len() == dims.n_aux * exchange[0].1 * (exchange[0].1 + 1) / 2
+        }),
+        "the MO store's occupied block is one factor's, n_aux × k (k + 1) / 2"
+    )]
+    #[debug_requires(
         eq!(into.three_center.len(), 3 * bases.0.natoms() as usize)
             && eq!(into.w.len(), dims.n_aux * dims.n_aux)
             && into.exchange.as_ref().is_none_or(|(g, w)| {
@@ -1164,6 +1186,7 @@ impl EriManager {
         scratch: &Lease<'_>,
         coulomb: Part<'_, f64>,
         exchange: &[ExchangeFactor<'_>],
+        occupied: Option<&[f64]>,
         pairs: &mut [f64],
         into: GradientInto<'_>,
     ) -> Status {
@@ -1177,14 +1200,11 @@ impl EriManager {
             .expect("the manager's state is reached under the manager's lock alone");
         let mut gpus = held.all_gpus();
         let n_gpus = gpus.len();
-        // Every GPU's share of B's rows, the J/K pass's, whose first rows
-        // are its resident ones, whole on it once filled; the rest are in
-        // the host copy.
-        let shares: Vec<Range<usize>> = (0..n_gpus).map(|g| self.b.share(g, n_gpus)).collect();
-        self.b.fill(&mut state)?;
-        let host = self.b.host.read().unwrap_or_else(PoisonError::into_inner);
-        let b: &[f64] = &host;
-        let on_card = |g: usize| self.b.resident[g];
+        // Pass one's resident rows, whole on each GPU once filled; from the
+        // MO store the pass reads no row of B.
+        if occupied.is_none() {
+            self.b.fill(&mut state)?;
+        }
 
         // The records on every GPU, and the accumulators zeroed.
         let threshold = self.threshold;
@@ -1212,38 +1232,64 @@ impl EriManager {
         // caller's work and the records.
         copy_out(&mut state, gpus[GPU0], &p.gl, coulomb, exchange)?;
 
-        // Pass one, every GPU over its share of B's rows; A into `pairs`.
-        let stage = scope!("pass one");
         let store = Mutex::new(&mut *pairs);
-        let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
-            .zip(ons.iter_mut())
-            .zip(&shares)
-            .collect();
-        fan_out(work, |(((gpu, st), on), share)| {
-            let g = gpu.gpu();
-            let copies = copies_of(g, st, &p.gl);
-            let mine = inputs(&copies, coulomb, exchange);
-            pass_one(
-                &p,
-                (b, share.clone(), on_card(g)),
-                gpu,
-                st,
-                on,
-                mine,
-                &store,
-            )
-        })?;
-        stage.end(gpus.iter().map(|g| g.stream()))?;
-        drop(host);
-        // u summed over the GPUs on the host, each GPU's rows its own and
-        // the rest zero, and handed back to every GPU.
-        let mut u: Vec<PinnedScratch<'_, f64>> = (ons.iter_mut())
-            .map(|on| on.h_d.take().expect("u's host end is home"))
-            .collect();
-        if let Some((sum, rest)) = u.split_first_mut() {
-            for other in rest.iter() {
-                sum.iter_mut().zip(other.iter()).for_each(|(s, x)| *s += x);
+        let mut u: Vec<PinnedScratch<'_, f64>> = match occupied {
+            // From the MO store: u the occupied block's trace, twice, on
+            // the host, and A read by the fit from the block.
+            Some(oo) => {
+                let mut u: Vec<PinnedScratch<'_, f64>> = (ons.iter_mut())
+                    .map(|on| on.h_d.take().expect("u's host end is home"))
+                    .collect();
+                if let Some(first) = u.first_mut() {
+                    trace_of(oo, exchange[0].1, first);
+                }
+                u
             }
+            None => {
+                // Pass one, every GPU over its share of B's rows, the J/K
+                // pass's, whose first rows are its resident ones; the rest
+                // are in the host copy. A into `pairs`.
+                let shares: Vec<Range<usize>> =
+                    (0..n_gpus).map(|g| self.b.share(g, n_gpus)).collect();
+                let host = self.b.host.read().unwrap_or_else(PoisonError::into_inner);
+                let b: &[f64] = &host;
+                let on_card = |g: usize| self.b.resident[g];
+                let stage = scope!("pass one");
+                let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
+                    .zip(ons.iter_mut())
+                    .zip(&shares)
+                    .collect();
+                fan_out(work, |(((gpu, st), on), share)| {
+                    let g = gpu.gpu();
+                    let copies = copies_of(g, st, &p.gl);
+                    let mine = inputs(&copies, coulomb, exchange);
+                    pass_one(
+                        &p,
+                        (b, share.clone(), on_card(g)),
+                        gpu,
+                        st,
+                        on,
+                        mine,
+                        &store,
+                    )
+                })?;
+                stage.end(gpus.iter().map(|g| g.stream()))?;
+                drop(host);
+                // u summed over the GPUs on the host, each GPU's rows its
+                // own and the rest zero.
+                let mut u: Vec<PinnedScratch<'_, f64>> = (ons.iter_mut())
+                    .map(|on| on.h_d.take().expect("u's host end is home"))
+                    .collect();
+                if let Some((sum, rest)) = u.split_first_mut() {
+                    for other in rest.iter() {
+                        sum.iter_mut().zip(other.iter()).for_each(|(s, x)| *s += x);
+                    }
+                }
+                u
+            }
+        };
+        // u handed to every GPU.
+        if let Some((sum, rest)) = u.split_first_mut() {
             for other in rest.iter_mut() {
                 other.copy_from_slice(sum);
             }
@@ -1262,7 +1308,7 @@ impl EriManager {
             .collect();
         fan_out(work, |(((gpu, st), on), l)| {
             let mine = share(packed, gpu.gpu(), n_gpus);
-            fit(&p, exchange, gpu, st, l, on, (mine, &store))
+            fit(&p, exchange, gpu, st, l, on, (mine, occupied, &store))
         })?;
         stage.end(gpus.iter().map(|g| g.stream()))?;
 
@@ -1990,6 +2036,9 @@ fn pass_one(
 /// column, and the same sum. A chunk comes down packed and is written to
 /// its pair's column and its mirror's, so `pairs` is whole once every GPU
 /// has fitted. `Wᴷ`'s lower triangle is the syrks' and mirrored at the end.
+/// With `occupied`, the MO store's occupied block of the one factor, a
+/// chunk's columns of A go up from the block's rows ([`occupied_column`])
+/// rather than from `pairs`, which pass one did not fill.
 fn fit(
     p: &Plan<'_>,
     exchange: &[ExchangeFactor<'_>],
@@ -1997,7 +2046,7 @@ fn fit(
     st: &mut GpuState,
     l: &DeviceBuf<f64>,
     on: &mut OnGpu<'_>,
-    (mine, pairs): (Range<usize>, &Mutex<&mut [f64]>),
+    (mine, occupied, pairs): (Range<usize>, Option<&[f64]>, &Mutex<&mut [f64]>),
 ) -> Status {
     let (d, gl) = (p.d, &p.gl);
     let (n2, q, n_col) = (d.n_ao * d.n_ao, d.n_aux, d.n_col);
@@ -2049,6 +2098,13 @@ fn fit(
             if lo < hi {
                 let from = lo - base;
                 let copy = |cols: Range<usize>, staged: &mut [f64], down: bool| {
+                    if !down && let Some(oo) = occupied {
+                        for (t, col) in cols.zip(staged.chunks_mut(q)) {
+                            let (c, _) = packed_column(diagonal, k, from + t);
+                            occupied_column(oo, k, c, col);
+                        }
+                        return;
+                    }
                     let mut pairs = pairs.lock().unwrap_or_else(PoisonError::into_inner);
                     for (t, col) in cols.zip(staged.chunks_mut(q)) {
                         let (c, mirror) = packed_column(diagonal, k, from + t);
@@ -2099,6 +2155,28 @@ fn packed_column(diagonal: bool, k: usize, t: usize) -> (usize, usize) {
     }
     let i = t - j * (j - 1) / 2;
     (i + k * j, j + k * i)
+}
+
+/// Column `c = i + k j` of a factor's A, `n_aux` rows into `col`, from the
+/// MO store's occupied block `oo`: row `Q` is a run of the lower triangle
+/// `i ≥ j` packed by rows, `(i, j)` at `i (i + 1) / 2 + j`, and A is
+/// symmetric, so `(i, j)` and `(j, i)` are one element.
+fn occupied_column(oo: &[f64], k: usize, c: usize, col: &mut [f64]) {
+    let (i, j) = (c % k, c / k);
+    let (hi, lo) = (i.max(j), i.min(j));
+    let (at, run) = (hi * (hi + 1) / 2 + lo, k * (k + 1) / 2);
+    for (row, x) in col.iter_mut().enumerate() {
+        *x = oo[run * row + at];
+    }
+}
+
+/// `u_Q = 2 Σ_i A_Q,ii` into `u`, a row of the MO store's occupied block
+/// `oo` of k orbitals each: pass one's `B_Q · D` at `D = 2 C Cᵀ`.
+fn trace_of(oo: &[f64], k: usize, u: &mut [f64]) {
+    let run = k * (k + 1) / 2;
+    for (v, row) in u.iter_mut().zip(oo.chunks_exact(run)) {
+        *v = 2.0 * (0..k).map(|i| row[i * (i + 1) / 2 + i]).sum::<f64>();
+    }
 }
 
 /// A column chunk's room in the ERI buffer and its staging on the host.

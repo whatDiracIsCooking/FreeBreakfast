@@ -453,6 +453,7 @@ impl Step<Run> for HfProbe {
             scratch,
             part(&out.on.matrices[0], 0, n * n),
             &[(part(&out.c, 0, n * N_OCC), N_OCC, -1.0)],
+            None,
             &mut out.pairs,
             GradientInto {
                 three_center,

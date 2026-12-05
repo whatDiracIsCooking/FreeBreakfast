@@ -635,16 +635,20 @@ orbital basis: the CPHF's product (#2483), the explicit orbital Hessian
   loading them; elsewhere its `Output`
   is empty and it charges and locks nothing. The vir-vir block is the
   large one and only the response reads it, so a gradient alone does not
-  plan the step. The occupied block is the
-  gradient's `A` before its fit, held once: where a run's graph has the
+  build the store unless its `[mo_store]` table writes or loads it: it
+  plans the step, since `df_gradient` reads it, and the step builds
+  nothing. The occupied block is the
+  gradient's `A` before its fit, held once: where a run built the
   store, the gradient reads `(ij|Q)` from it and skips its first pass
-  (#2583), rather than forming a second copy.
+  (#2583, [`gradient.md`](gradient.md), "The passes"), rather than
+  forming a second copy.
 - **Its files are the blocks.** `mo_store_oo.npy`, `mo_store_vo.npy`
   and `mo_store_vv.npy`, each `n_pair × n_aux` in Fortran order, the
   rows' bytes as they are, so numpy's transpose is PySCF's transformed
   `cderi` and a written store is a direct check against it
   ([`step_files.md`](step_files.md), "Files"). Its `[mo_store]` table
-  holds `write` and `load`, under `calculation = "hessian"`; it writes
+  holds `write` and `load`, under `calculation = "gradient"` or
+  `"hessian"`; it writes
   nothing by default, and a load needs the SCF loaded from the same run,
   since the blocks are in its orbitals.
 - **What the plan refuses**: a set `[eri] mem_per_gpu` under the store's
