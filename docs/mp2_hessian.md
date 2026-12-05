@@ -580,6 +580,37 @@ and pass two's launches are `ssgeri3`'s evaluation of the derivative
 integrals against each coordinate's own Γ, one accumulated term a
 launch: a batch of densities a launch is a kernel's change, left.
 
+**An `ssgeri3` over several densities, its bound** (#2773): a prototype
+of FelizJueves' per-thread low-stack spherical form taking `n_dens`
+densities, each element's nine derivative sums formed once and added
+into `9 n_dens` accumulators, each weighted from its own `M[d]` block
+(the unrolled classes taken low-stack). Standalone nvcc 13.0 `sm_86`
+and hipcc 7.2.4 `gfx1200`, at 1 and 6 densities: every kernel today
+already holds 255 registers on `sm_86` (254 at (pd|f)) and 8 waves a
+SIMD on `gfx1200`, so a density's accumulators move no occupancy, only
+stack. The six-density kernel's stack against today's, `sm_86` /
+`gfx1200`: (ss|f) 712 → 672 B / 952 → 784 B, (sd|d) 6,000 → 2,112 B /
+5,464 → 2,592 B, (pp|d) 7,208 → 2,688 B / 5,700 → 3,888 B, (pd|f)
+3,472 → 4,928 B / 3,376 → 5,072 B, (dd|f) 5,152 → 6,560 B / 5,168 →
+7,808 B. On the RTX 3080, holding the card, one run: 60,000 cells of
+synthetic records (one to four bra records and one aux record a cell),
+six densities by six launches of today's kernel against one launch of
+the six-density one, the terms agreeing to 1.5e-14 of the largest:
+
+| Class | 6 launches | 1 launch, 6 densities | Ratio |
+|---|---|---|---|
+| (ss\|f) | 6.45 ms | 2.78 ms | 0.43 |
+| (sd\|d) | 40.35 ms | 13.58 ms | 0.34 |
+| (pp\|d) | 64.61 ms | 22.32 ms | 0.35 |
+| (pd\|f) | 287.52 ms | 131.90 ms | 0.46 |
+| (dd\|f) | 831.41 ms | 215.01 ms | 0.26 |
+
+So the lever pays: gly3's `launches`, 22.74 s, would fall to about 6
+to 10 s at a batch of six coordinates, 13 to 17 s of execute mode's
+291.64 s, the `gamma` gemms unmoved. Its build, the kernels through
+the derivatives' ladder, a `three_center` form over a batch's stores
+and the amplitudes' batch holding them, is #2780.
+
 Since #2746 the derivative J/K at P takes P's factors' columns in blocks,
 its least one column of each, so gly5's ERI buffer is the 2 GiB default
 (2.02 GiB planned, against 4.84 GiB before). `--budget-only` on the RTX
