@@ -54,6 +54,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out};
+use fb_core_gpu::scope;
 use fb_integrals::df_eri::{CoulombPair, Density, EriManager, JkSum};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_mp2::DensityPhase;
@@ -776,12 +777,16 @@ impl Step<MainBus> for Mp2LagrangianStep {
 
         // Γ with its indices exchanged, each (j, a) column where Λᵛ's pass
         // reads it.
+        let stage = scope!("transpose");
         for i in 0..a {
             for b in 0..v {
                 out.gamma_t[q * (i + a * b)..][..q].copy_from_slice(&gamma[q * (b + v * i)..][..q]);
             }
         }
+        drop(stage);
         let [lambda_o, lambda_v] = passes(a, v);
+        // Each call's Λ is on the host when it returns.
+        let stage = scope!("lambda occupied");
         out.widths[0] = manager.lambda(
             &dims.eri,
             &shared.basis,
@@ -790,6 +795,8 @@ impl Step<MainBus> for Mp2LagrangianStep {
             (part(c_device, n * o, n * v), lambda_o.0),
             &mut out.lambda_o[..],
         )?;
+        drop(stage);
+        let stage = scope!("lambda virtual");
         out.widths[1] = manager.lambda(
             &dims.eri,
             &shared.basis,
@@ -798,8 +805,10 @@ impl Step<MainBus> for Mp2LagrangianStep {
             (part(c_device, n * frozen, n * a), lambda_v.0),
             &mut out.lambda_v[..],
         )?;
+        drop(stage);
 
         // The four projections, from the SCF's host copy of C.
+        let stage = scope!("projections");
         let (c_occ, c_vir) = c[..n * n].split_at(n * o);
         project(n, c_occ, &out.lambda_o, &mut out.y_oo);
         project(n, c_vir, &out.lambda_o, &mut out.y_vo);
@@ -820,7 +829,10 @@ impl Step<MainBus> for Mp2LagrangianStep {
             }
         }
 
+        drop(stage);
+
         // P⁰ in the MO basis, its two diagonal blocks, on its way up.
+        let stage = scope!("separable");
         let t = lagrangian_tenants(n, o);
         let mut staged = scratch.pinned(GPU0, t.h_p_mo);
         staged.fill(0.0);
@@ -902,6 +914,7 @@ impl Step<MainBus> for Mp2LagrangianStep {
             reason = "the mp2_lagrangian step reads P⁰_AO, G and its virtual-occupied block on the host, to form ℓ and hold them for the response, after its last enqueue (docs/gpu_layer.md, \"The runtime\")"
         )]
         let ((h_p_ao, h_g_ao), h_g_vo) = read.sync()?;
+        drop(stage);
         out.p_ao.copy_from_slice(&h_p_ao);
         out.g_ao.copy_from_slice(&h_g_ao);
 
@@ -1350,6 +1363,8 @@ impl Step<MainBus> for Mp2ResponseStep {
         let mut weights = [0.0; 2];
         OrbitalHessian::weights(&mut weights, 1);
         let orbitals = (c_o, c_v, &weights[..]);
+        // The Z-vector's sweeps, each a J/K pass of the manager's.
+        let stage = scope!("solve");
         out.sweeps = system.solve(
             held,
             Self::NAME,
@@ -1359,6 +1374,9 @@ impl Step<MainBus> for Mp2ResponseStep {
             (options.response_tolerance, MAX_SWEEPS),
             std::slice::from_mut(&mut out.residual),
         )?;
+        stage.end([held.gpu(GPU0).stream()])?;
+        // z's block's J/K pass, P_AO and W, read once at the end.
+        let stage = scope!("assembly");
         // G of z's block, `(C_vir z) C_occᵀ + C_occ (C_vir z)ᵀ`: the
         // system's left factor and its first sum.
         held.gpu(GPU0).gemm(
@@ -1462,6 +1480,7 @@ impl Step<MainBus> for Mp2ResponseStep {
             reason = "the mp2_response step reads z, the relaxed density and W on the host, its Output, after its last enqueue (docs/gpu_layer.md, \"The runtime\")"
         )]
         let ((h_z, h_p_ao), h_w_ao) = read.sync()?;
+        drop(stage);
         out.z.copy_from_slice(&h_z);
         out.p_ao.copy_from_slice(&h_p_ao);
         out.w_ao.copy_from_slice(&h_w_ao);
@@ -1818,6 +1837,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
 
         let t = df_gradient_tenants(dims);
         // D̄, the unit matrix on the occupied block plus P, and D_rel.
+        let stage = scope!("densities");
         let mut h_d_bar = scratch.pinned(GPU0, t.h_d_bar);
         h_d_bar.copy_from_slice(response.p_mo());
         for i in 0..o {
@@ -1841,7 +1861,10 @@ impl Step<MainBus> for Mp2DfGradientStep {
                 OP_N, OP_N, dn, dn, dn, 1.0, c_device, dn, &d_bar, dn, 0.0, &mut left, dn,
             )?;
         }
+        stage.end([held.gpu(GPU0).stream()])?;
         // S⁰'s first term, Σ_q T_iq D̄_qp, and T: the k columns on the left.
+        // Each call's slab is on the host when it returns.
+        let stage = scope!("transforms");
         manager.transform(
             &dims.eri,
             &shared.basis,
@@ -1858,7 +1881,9 @@ impl Step<MainBus> for Mp2DfGradientStep {
             (c_occ, o),
             &mut out.partner[..],
         )?;
+        drop(stage);
         // −2 Γ_Q,ia into the active-virtual block, Γ laid out as B_ia.
+        let stage = scope!("gamma");
         let gamma = density.gamma();
         for i in 0..a {
             for b in 0..v {
@@ -1867,7 +1892,8 @@ impl Step<MainBus> for Mp2DfGradientStep {
                 column.iter_mut().zip(of).for_each(|(s, g)| *s -= 2.0 * g);
             }
         }
-        // The fit: S = L⁻ᵀ S⁰ in place, Wᴷ = W[S⁰, T].
+        drop(stage);
+        // The fit: S = L⁻ᵀ S⁰ in place, Wᴷ = W[S⁰, T], the manager's `fit`.
         let w_k = match out.exchange.as_mut() {
             Some((_, w_k)) => &mut w_k[..],
             None => &mut out.w[..],
@@ -1882,6 +1908,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
             w_k,
         )?;
         // d and d_rel, then Wᴶ, then d_rel − d.
+        let stage = scope!("coulomb");
         manager.coulomb_vector(&dims.eri, &shared.basis, held, d_device, &mut out.d[..])?;
         manager.coulomb_vector(
             &dims.eri,
@@ -1901,6 +1928,8 @@ impl Step<MainBus> for Mp2DfGradientStep {
         for (x, d) in out.d_rel.iter_mut().zip(out.d.iter()) {
             *x -= d;
         }
+        drop(stage);
+        // Pass two, the manager's `pass two`.
         let pairs: [CoulombPair<'_>; 2] = [
             (&out.d[..], part(&d_rel, 0, n2)),
             (&out.d_rel[..], d_device),
@@ -2137,17 +2166,25 @@ impl Step<MainBus> for Mp2GradientStep {
         }
         let charges = fb_integrals_host::v_potential_en::point_charges(&shared.molecule);
         let basis = &shared.basis;
-        let (kinetic, potential, overlap, metric, metric_k) = shared.host_pool().install(|| {
+        let stage = scope!("one-electron terms");
+        let (kinetic, potential, overlap) = shared.host_pool().install(|| {
             (
                 fb_integrals_host::t_kinetic_gradient::kinetic_gradient(basis, &d_rel),
                 fb_integrals_host::v_potential_en_gradient::potential_en_gradient(
                     basis, &charges, &d_rel,
                 ),
                 fb_integrals_host::s_overlap_gradient::overlap_gradient(basis, response.w_ao()),
+            )
+        });
+        drop(stage);
+        let stage = scope!("metric terms");
+        let (metric, metric_k) = shared.host_pool().install(|| {
+            (
                 metric_gradient(aux, pass.w()),
                 pass.exchange().map(|(_, w)| metric_gradient(aux, w)),
             )
         });
+        drop(stage);
         let nuclear = fb_basis::molecule::nuclear_repulsion_gradient(&shared.molecule);
         let exchange = |i: usize| {
             pass.exchange()

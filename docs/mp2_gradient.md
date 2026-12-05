@@ -406,7 +406,103 @@ GPUs, and the `terms` split, which are the pieces' own cases.
 
 ## What a run measured
 
-Nothing yet: gly5 and gly10 by step and by scope are #2600's.
+gly5 and gly10 in cc-pVDZ / cc-pVDZ-JKFIT, `calculation = "mp2_gradient"`
+with `sync_stages = true` and the core frozen, the release binary on the
+RTX 3080 (sm_86, 10 GB, `devices = [0]`) and 4 host threads, one run
+each, on 2026-12-05; not held to a bar. `[eri]` at its defaults; `[scf]`
+loosened to stop after 4 iterations (`energy_tolerance` 0.3 and 0.6,
+`commutator_tolerance` 10), since the steps' cost depends on the sizes
+and on B, not on how far the SCF converged. Times are each step's `run`
+from `timing.json` and its share of execute mode's 28.09 s and
+461.12 s; the steps run one at a time on the one card. Bytes are the
+plan's, from `budget.txt`: a step's `Output` on the host and its scratch
+on the device. The lambda passes, the transforms and pass two are tenants
+of the ERI buffer, `eri`'s, which also holds the resident rows of B.
+`steps/tests/mp2_gradient_scopes_device.rs` holds the scopes' rows.
+
+**gly10 at the defaults does not fit the 3080.** Its plan is refused:
+5.32 GiB on the device against the card's default cap of 4.91 GiB, the
+peak `mp2`'s and `mp2_density`'s scratch side by side, 1.98 GiB and
+1.99 GiB, each cut from `[mp2] mem_per_gpu`'s 2 GiB. Nothing orders the
+two steps, so their scratch never shares ([`memory.md`](memory.md),
+"Step scratch"), though both hold gpu0's lock (#2666). gly10's row is
+therefore at `[mp2] mem_per_gpu = 1.5 GiB`, with 367 of B's 3606 rows
+resident; the host held 18.86 GiB, far under its cap. gly5 is at the
+defaults, 1511 of its 1861 rows resident.
+
+| | gly5 | gly10 |
+|---|---|---|
+| Atoms; nao / naux | 38; 379 / 1861 | 73; 734 / 3606 |
+| Frozen / active occupied / virtual | 21 / 59 / 299 | 41 / 114 / 579 |
+| Pair and density blocks; B_ia | 32 and 40; resident | 19 and 4; streamed |
+| Z-vector sweeps | 21 | 22 |
+| Execute mode | 28.09 s | 461.12 s |
+
+| Step | gly5 | | | gly10 | | | gly10's plan: host; device |
+|---|---|---|---|---|---|---|---|
+| `eri` | 1.02 s | 3.6 % | | 10.23 s | 2.2 % | | 6.53 GiB, B's rows off the card; 1.11 GiB of `Output`, the ERI buffer, 319 MiB of scratch and the 757 MiB remainder of resident rows |
+| `scf`, 4 turns; a turn's `contract` | 1.52 s; 0.36 s | 5.4 % | | 11.97 s; 2.94 s | 2.6 % | | 8.23 MiB; 8.23 MiB of `Output` and 116 MiB of scratch |
+| `mp2_pairs` | 0.24 s | 0.9 % | | 3.75 s | 0.8 % | | 1.77 GiB; none of its own |
+| `mp2` | 1.51 s | 5.4 % | | 37.17 s | 8.1 % | | 203 KiB; 1.49 GiB of scratch |
+| `mp2_density` | 6.73 s | 24.0 % | | 178.89 s | **38.8 %** | | 1.85 GiB; 1.33 GiB of scratch |
+| `mp2_lagrangian` | 1.87 s | 6.6 % | | 26.85 s | 5.8 % | | 1.79 GiB; 17 MiB of scratch |
+| `mp2_response` | 10.46 s | **37.2 %** | | 142.95 s | **31.0 %** | | 13 MiB; 34 MiB of scratch |
+| `mp2_df_gradient` | 4.43 s | 15.8 % | | 48.93 s | 10.6 % | | 6.21 GiB; 303 MiB of scratch |
+| `mp2_gradient` | 0.72 s | 2.6 % | | 4.10 s | 0.9 % | | 1.71 KiB and 4.11 MiB pinned; none |
+| The RHF gradient's `df_gradient`, beside it | 1.49 s | | | 11.86 s | | | |
+
+The RHF row is `calculation = "gradient"` on the same card: gly5's a run
+of this binary under the same config, gly10's
+[`gradient.md`](gradient.md), "The batch's width" (after, 1600 rows
+resident). gly5's host bytes are about an eighth of gly10's (2.52 GiB in
+all) and its device scratch is the two MP2 phases' 2 GiB grants, 2.91 GiB
+packed.
+
+Each step's scopes, gly5 then gly10:
+
+| Step, scope | gly5 | gly10 |
+|---|---|---|
+| `mp2_lagrangian`: `transpose`, Γ on the host | 0.02 s | 0.15 s |
+| `lambda occupied`, Λ° | 0.21 s | 3.71 s |
+| `lambda virtual`, Λᵛ | 0.60 s | 8.96 s |
+| `projections`, the four Y on the host | 0.03 s | 0.24 s |
+| `separable`, P⁰_AO up, its `build_jk` (`contract` 1.00 s, 13.80 s) and ℓ's part down | 1.00 s | 13.80 s |
+| `mp2_response`: `solve`, its J/K passes (`contract` ×22, ×23) | 10.01 s | 136.98 s |
+| `assembly`, z's block's pass, P_AO and W | 0.45 s | 5.97 s |
+| `mp2_df_gradient`: `densities`, D̄ and D_rel up, `C D̄` | 0.00 s | 0.00 s |
+| `transforms`, S⁰'s first term and T | 1.56 s | 21.75 s |
+| `gamma`, −2 Γ into S⁰ on the host | 0.02 s | 0.14 s |
+| `fit` (`trsm` 0.60 s, 7.78 s; `product` 0.55 s, 6.85 s) | 1.32 s | 15.87 s |
+| `coulomb`, d, d_rel and Wᴶ | 0.10 s | 2.04 s |
+| `pass two` (`gamma` 0.25 s, 3.83 s; `launches` 1.07 s, 4.68 s) | 1.41 s | 9.09 s |
+| `mp2_gradient`: `one-electron terms` | 0.70 s | 4.05 s |
+| `metric terms` | 0.02 s | 0.05 s |
+
+What the tables say:
+
+- **The two largest shares are the density phase and the Z-vector**,
+  together 61 % of gly5 and 70 % of gly10. The density phase grows the
+  faster, as `o² v² n_aux`: from 24.0 % to 38.8 %.
+- **The density phase runs at the card's fp64 rate.** Its gemms at gly10
+  are about 6.8e13 flops, two `o² v² n_aux` products (V and Γ) and the
+  densities' `o² v³`, in 178.9 s: 0.38 TFLOP/s, the rate the prototype's
+  pair phase reached on this card ([`mp2.md`](mp2.md), "Measured"). Only fewer flops move it: the symmetric walk, about 3/4 of
+  its gemms, and the pair energies taken from its rows rather than from
+  a second pass over the same `(ia|jb)`, which would drop `mp2`'s 8.1 %
+  (#2664).
+- **The Z-vector's pass costs twice the SCF's.** 23 passes of 5.95 s at
+  gly10 against the SCF turn's 2.94 s, 1.26× at gly5; the CPHF's density
+  is a factor against C_occ, not one factor against itself. Its cost,
+  and fp32 passes for the sweeps far above the tolerance, are #2665.
+- **`mp2_df_gradient` is 4.1× the RHF gradient's `df_gradient` at
+  gly10**, 3.0× at gly5, and the extra is the store's width: the two
+  transforms (44.5 % of the step at gly10) and the fit, over
+  `n_occ n_mo` columns against `n_occ²`.
+- **The separable part's one dense `build_jk`** is 13.80 s at gly10,
+  4.7× the SCF's pass, K over a dense density.
+
+The density phase's stages inside `fb-mp2` are not in these rows: its
+two phases open no scopes yet (#2667).
 
 ## Where the code goes
 
