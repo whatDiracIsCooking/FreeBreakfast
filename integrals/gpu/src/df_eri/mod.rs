@@ -46,6 +46,13 @@
 //!   (Σ_r G_Q,rl F_nr)`, left on the host, with
 //!   [`EriManager::lambda_least`] and [`EriManager::lambda_fits`] the
 //!   plan's questions (`docs/mp2_gradient.md`, "The Lagrangian").
+//! - [`EriManager::lambda_derivative`]: a store of `n_occ` by k orbitals,
+//!   its two factors and its Coulomb pairs against the derivative
+//!   three-index integrals with one orbital index open, `Z^x_mm' =
+//!   Σ_P,n ∂(mn|P)/∂x Γ_P,m'n`, a run of atoms at a time into the caller's
+//!   slab and carried out, with [`EriManager::lambda_derivative_least`] and
+//!   [`EriManager::lambda_derivative_fits`] the plan's questions
+//!   (`docs/mp2_hessian.md`, "The Hessian").
 //! - [`EriManager::fit`]: the fit over a caller's store with its metric
 //!   weight, `L⁻ᵀ A` left in the store and `W[A, B]` on the host, its
 //!   resident scratch [`EriManager::fit_scratch`]'s
@@ -124,6 +131,7 @@ mod gradient;
 mod hessian;
 mod jk_derivative;
 mod lambda;
+mod lambda_derivative;
 mod layout;
 mod manager;
 mod mo_store;
