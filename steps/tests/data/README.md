@@ -10,6 +10,7 @@ checkout root.
 |---|---|---|
 | `mp2_gradient.json`, `mp2_gradient_<case>_{c,unrelaxed,relaxed}.npy` | `tests/mp2_gradient_host.rs`, and the DF-MP2 gradient's device cases | `mp2_gradient_reference.py`: `OMP_NUM_THREADS=12 uv run --frozen --group tools python steps/tests/data/mp2_gradient_reference.py` |
 | `mp2_hessian_terms.json` | Nothing yet: `docs/mp2_hessian.md`, "What the equations were checked against", and #2624's generator, which imports the script's `gradient` and `relaxed_dipole` | `mp2_hessian_dense.py`: `OMP_NUM_THREADS=4 uv run --frozen --group tools python steps/tests/data/mp2_hessian_dense.py` |
+| `mp2_hessian.json`, `mp2_hessian_<case>_unrelaxed_derivative.npy` | Nothing yet: the DF-MP2 Hessian's device cases (#2634, #2636), and its first-order unrelaxed density's | `mp2_hessian_reference.py`: `OMP_NUM_THREADS=4 uv run --frozen --group tools python steps/tests/data/mp2_hessian_reference.py`; `tests/pytest/test_mp2_hessian_reference.py` guards its shape, keys and recorded bars |
 | `df_gradient_device_fd.json` | `tests/df_gradient_device.rs`: the DF gradient pass against the directional differences, after the guard on the differenced quantity | Its generator case, on the RTX 3080 (`docs/testing.md`, "Finite-difference references are generated, not recomputed"): `FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-steps --test df_gradient_device -- --include-ignored --exact writes_the_difference_references --test-threads=1`; the file's `provenance` names the card and revision |
 | `df_hessian_device_fd.json` | `tests/df_hessian_device.rs`: the explicit Hessian pass against the directional differences, after the guard on the differenced quantity | Its generator case, on the RTX 3080 (`docs/testing.md`, "Finite-difference references are generated, not recomputed"): `FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-steps --test df_hessian_device -- --include-ignored --exact writes_the_difference_references --test-threads=1`; the file's `provenance` names the card and revision |
 | `hessian_device_fd.json` | `tests/hessian_device.rs`: the whole Hessian against the directional differences, after the guard on the differenced quantity | Its generator case, on the RTX 3080 (`docs/testing.md`, "Finite-difference references are generated, not recomputed"): `FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-steps --test hessian_device -- --include-ignored --exact writes_the_difference_references --test-threads=1`; the file's `provenance` names the card and revision |
@@ -41,3 +42,20 @@ by `d_μ d_ν`, `d` a function's contraction norm; `molecule.py`). The total
 density is `2 C_o C_o^T` over `c`'s first `nocc` columns plus a
 correction. The relaxed one carries the z-vector, and with a frozen core
 the frozen-active block, half in each triangle.
+
+## `mp2_hessian.json`
+
+Richardson central differences (h = 1e-3, 2e-3 bohr) of
+`mp2_hessian_dense.py`'s analytic DF-MP2 gradient and relaxed dipole, on
+`mp2_gradient.json`'s four cases at the same geometries, bases, charges
+and frozen counts. Hartree, bohr and e; x = 3 A + k.
+
+| Key | Meaning |
+|---|---|
+| `gradient`, `dipole`, `scf_energy`, `e_corr` | The dense script's at the central geometry |
+| `hessian_h1`, `hessian_h2` | Central differences of the gradient, `3 n_atom × 3 n_atom`, rows x the displaced coordinate, unsymmetrized, hartree/bohr² |
+| `hessian` | Their Richardson combination, (4 H(h) − H(2h)) / 3: the reference |
+| `dipole_derivative`, `_h1`, `_h2` | The same of the relaxed dipole about the origin, `3 n_atom × 3`, e |
+| `frequencies`, `intensities` | `pyscf.hessian.thermo.harmonic_analysis` of the symmetrized `hessian` at `COMMON_ISOTOPE_MASSES` (cm⁻¹, an imaginary mode negative) and the IR intensities in km/mol by `docs/hessian.md`, "Intensities" |
+| `unrelaxed_derivative` | The waters only: the file of the Richardson difference of the unrelaxed MP2 density correction in the AO basis, `nao × nao × 3 n_atom`, in `mp2_gradient.json`'s convention |
+| `found` | The generator's measured values against the top-level `bars`, each asserted before the file is written |
