@@ -115,10 +115,11 @@ The work splits by where each piece is cheap.
   Wᴶ and Wᴷ come back to the host, whose (P|Q) derivative contracts them.
 
 The device holds L and Wᴷ (naux² each), d, D and C whole; a batch of r
-rows takes r (n_col + nao² + nao nocc + nocc²) doubles of the ERI buffer,
-n_col B's kept packed columns, and r (n_col + nocc²) of its pinned
-staging, plus its cells: the squares are reused for Γ and for a column
-chunk of the fit, X for Y, and A's rows for their fitted ones. The
+rows takes r (nao² + nao nocc + nocc²) doubles of the ERI buffer and
+r nocc² of its pinned staging, plus its cells, and each row of it that
+streams from B's host copy n_col more of each, n_col B's kept packed
+columns ("The batch's width"): the squares are reused for Γ and for a
+column chunk of the fit, X for Y, and A's rows for their fitted ones. The
 host holds, besides the SCF's B, the fitted occupied pairs,
 `naux × nocc²`. The `ssgeri3` ladder is orbital shells through g and aux
 shells through l = 8, the energy's, so a basis past it is
@@ -258,7 +259,8 @@ each, on 2026-12-04; not held to a bar. `[eri]` at its defaults and
 `[scf]` loosened as in the across-cards table above (gly10 stopped after
 3 iterations, gly20 after 4). All of gly10's 3606 rows of B were
 resident and 4100 of gly20's 7096. The pass's width is the J/K pass's in
-both.
+both: the table is the pass before its second pass took a width of its
+own ("The batch's width", which has both).
 
 | | gly10 | gly20 |
 |---|---|---|
@@ -300,7 +302,8 @@ of it and `cells` 4.03 s again.
 **The host bounds the pass on this card.** `cells` is the host writing
 ten fields a sub-cell, every kept shell pair against every aux shell of
 the batch, on the GPU's one thread: the same cells whatever the width,
-and written again by every pass. With it, the host's copies between its
+cut into more sub-cells the more launches they are spread over ("The
+batch's width"), and written again by every pass. With it, the host's copies between its
 `n_aux × n_occ²` store and a batch's staging are most of pass one's
 `download` and pass two's `rows` (2.3 s and 2.5 s at gly20, their time
 less their waits). At gly20 that is about 21 s of the 40.3 s.
@@ -324,6 +327,84 @@ What each follow-on can remove at most, read off the table as shares of
 | The fit over packed pairs (#2582) | 1.7 % | 3.0 % | half the `fit` but `d`; the product under emulation alone at most `product`, 0.5 % and 1.3 % |
 | Cells screened by Γ (#2584) | 86.4 % | 60.0 % | `launches`, where a screened cell is neither written nor launched; 28.6 % and 20.1 % if the host still writes it |
 | No pass one, from the MO store (#2583) | 5.6 % | 17.9 % | `pass one` |
+
+### The batch's width
+
+**Why the pass's batches stopped at the J/K pass's width.** The J/K
+width is the widest whose packed rows of B one pinned buffer of the
+pass's ring holds, 128 MiB ([`memory.md`](memory.md), "The budget"): 62
+rows at gly10 and 16 at gly20, far under what the ERI buffer holds. A
+gradient batch that streams rows of B stages them through as many
+bytes, so the cap is the staging's, and it was applied to every batch of
+the pass. The strided-batched gemms take any batch count; the kernels'
+32-bit index bounds a batch's r nao², 3986 rows at gly10 and 1029 at
+gly20, and binds neither.
+
+**Each batch is as wide as what it stages allows.**
+
+- **A batch that streams rows of B**, pass one's on a GPU that does not
+  hold its whole share: the widest whose batch, every row staged, fits
+  the ERI buffer and its pinned staging, never past the J/K width. As
+  before.
+- **A batch that streams none**, pass two's, which reads c, d and the
+  factors alone, and pass one's on a GPU whose whole share is resident:
+  the widest that fits the buffer beside the staging above, past the J/K
+  width and never past a GPU's share of the rows, so every GPU has
+  batches. Its row is nao² + nao k + Σ k² doubles of the buffer and Σ k²
+  of the staging, k a factor's columns (nocc, a closed shell's one
+  factor).
+
+The buffer is `eri`'s, sized as it was, so no plan's bytes move and the
+least `[eri] mem_per_gpu` that holds a batch of one aux shell is the same
+(`EriManager::gradient_fits`). The fit's column chunks are cut by the
+staging's rows, as they were. The Hessian's explicit pass runs the same
+second pass and keeps the J/K width: it is not measured at a wider one.
+
+**Measured.** gly10 and gly20 as in "What the landed pass measures"
+(`sync_stages = true`, the release binary, `devices = [0]`, 12 host
+compute threads, `[eri]` at its defaults and `[scf]` loosened), on one
+A100-PCIE-40GB, one run each, on 2026-12-05: one binary, its batches
+held to the J/K width (before) and at their own (after). Not held to a
+bar. The two gradients agree within 3.2e-12 hartree/bohr at gly10 and
+4.6e-12 at gly20.
+
+| | gly10, before | gly10, after | gly20, before | gly20, after |
+|---|---|---|---|---|
+| Card | A100-PCIE-40GB | A100-PCIE-40GB | A100-PCIE-40GB | A100-PCIE-40GB |
+| Rows of B resident | 3606 of 3606 | 3606 of 3606 | 4100 of 7096 | 4100 of 7096 |
+| Width, pass one / pass two | 62 / 62 | 173 / 173 | 16 / 16 | 16 / 47 |
+| Batches, pass one / pass two | 59 / 60 | 21 / 22 | 444 / 489 | 444 / 153 |
+| `ssgeri3` launches | 1356 | 510 | 5016 | 3293 |
+| **`df_gradient`** | 6.877 s | 4.211 s | 38.001 s | 29.506 s |
+| **`pass one`** | 0.313 s | 0.279 s | 5.991 s | 6.097 s |
+| `rows` | 0.064 s | 0.073 s | 2.922 s | 2.973 s |
+| `gemv` | 0.016 s | 0.013 s | 0.122 s | 0.124 s |
+| `gemms` | 0.062 s | 0.054 s | 1.190 s | 1.190 s |
+| `download` | 0.170 s | 0.136 s | 1.748 s | 1.802 s |
+| **`fit`** | 0.235 s | 0.234 s | 2.395 s | 2.493 s |
+| **`pass two`** | 6.306 s | 3.675 s | 29.530 s | 20.834 s |
+| `rows` | 0.157 s | 0.134 s | 2.052 s | 1.194 s |
+| `gamma` | 0.116 s | 0.101 s | 3.532 s | 1.466 s |
+| `launches` | 6.029 s | 3.436 s | 23.926 s | 18.157 s |
+| of which `cells` | 4.054 s | 2.302 s | 15.857 s | 12.242 s |
+| of which the rest | 1.975 s | 1.134 s | 8.069 s | 5.915 s |
+
+- **Pass two is faster at its own width, and the width lands**: 41.7 %
+  less at gly10 and 29.4 % at gly20, which is 38.8 % and 22.4 % of
+  `df_gradient`.
+- **Pass one over a resident share is faster at it too**, 0.313 s to
+  0.279 s at gly10, and the width lands there; at gly20 pass one streams
+  2996 rows, keeps the J/K width and is unchanged, as the fit is.
+- **`cells` goes with the launches, not with the cells alone.** A
+  launch's cells are cut toward the kernel's cell target whatever its
+  work ([`gpu_layer.md`](gpu_layer.md), "Deep contractions"), so the
+  same cells over fewer launches are fewer sub-cells for the host to
+  write and for the kernel to run: both parts of `launches` fell, read
+  from the split's rule and the two rows, not counted. That is why
+  gly10 lost a little more than "What the landed pass measures" bounded
+  a wider batch at, 38.4 %, which left `cells` out.
+- **What is left is still the host's**: `cells` is 54.7 % of
+  `df_gradient` at gly10 and 41.5 % at gly20 after it.
 
 ## The screen
 
@@ -433,8 +514,9 @@ three-center term `Σ Γ d(mn|P)/dR`, fused or Coulomb and exchange apart,
 and W_PQ: pass one, the fit and pass two as above, the port of the
 prototype's device half with one room. Its aux batches are carved from
 the ERI buffer and its pinned staging, as a J/K pass's are, so their width
-comes from `eri`'s budget: the widest batch the buffer holds, never past
-the J/K pass's width. What is whole on a GPU beside L (the records formed
+comes from `eri`'s budget: the widest batch the buffer holds, a batch
+that streams rows of B never past the J/K pass's width and one that
+streams none past it ("The batch's width"). What is whole on a GPU beside L (the records formed
 again, Wᴷ, d, the accumulators) is the caller's step scratch on every GPU,
 whose bytes `EriManager::gradient_scratch` gives its `mem_budget`, and the host's
 `naux × nocc²` store of the fitted pairs is a slice the caller hands in.
@@ -477,10 +559,10 @@ difference; `steps/tests/df_gradient_device.rs`); narrowest batches,
 split terms, resident rows and two GPUs (logical, and two devices at tier
 5) each against the plain run within 1e-11, √N ε of the atomic adds and
 the sum over the GPUs. The narrowest batches a
-limit gives are the least `[eri] mem_per_gpu`'s, whose J/K width caps the
-pass's: on water three rows, one aux shell a batch but for runs of s
-shells; a J/K width of one row leaves a buffer that holds no batch of the
-widest aux shell. The whole gradient is held to the prototype's PySCF references
+limit gives are the least `[eri] mem_per_gpu`'s, whose J/K width caps
+pass one's, which stream: on water three rows there and ten in pass
+two, many batches of its 116 rows in both; a J/K width of one row leaves
+a buffer that holds no batch of the widest aux shell. The whole gradient is held to the prototype's PySCF references
 at its bars, 1e-8 a term and 1e-9 the sum over atoms
 (`steps/tests/gradient_device.rs`).
 

@@ -19,12 +19,12 @@
 //!   second-order one with room: no truncation to remove.
 //! - **Narrowest and split against widest and fused.** The same pass at
 //!   the narrowest aux batches a limit gives, the least `[eri]
-//!   mem_per_gpu`, whose J/K width of three rows caps the pass's
-//!   ([`EriManager::gradient_width`]): every batch is one aux shell but
-//!   for runs of up to three s shells, many batches of water's 116 rows.
-//!   No limit gives one aux shell a batch: a J/K width of one row leaves
-//!   a buffer that holds no gradient batch of water's widest aux shell. It
-//!   is also split into its Coulomb and exchange terms
+//!   mem_per_gpu`, whose J/K width of three rows caps the batches of pass
+//!   one, which stream B, while pass two's, which read none, take a width
+//!   of their own past it ([`EriManager::gradient_width`], ten rows, #2581):
+//!   many batches of water's 116 rows in both passes. No limit gives one
+//!   aux shell a batch: a J/K width of one row leaves a buffer that holds
+//!   no gradient batch of water's widest aux shell. It is also split into its Coulomb and exchange terms
 //!   (each three-center term and W apart, summed on the host), against
 //!   the fused pass at the default limit, one batch: within 1e-11, about
 //!   `√N ε` of the kernels' atomic adds into the accumulator over N of
@@ -583,7 +583,8 @@ fn narrowest_and_split_passes_agree_with_the_widest_fused_one() {
         .primitive_normalized()
         .place(&m)
         .unwrap();
-    // The least limit: a J/K width of a few rows, which caps the pass's.
+    // The least limit: a J/K width of a few rows, which caps pass one's
+    // batches and not pass two's.
     let least = EriManager::least_mem_per_gpu(&EriDims::count(&basis, Some(&aux)), 1, 2);
     let widest_shell = aux
         .shells()
@@ -598,14 +599,18 @@ fn narrowest_and_split_passes_agree_with_the_widest_fused_one() {
     ] {
         let (out, _) = run(&m, mem, Job::Gradient { split }).unwrap();
         println!(
-            "{what}: mem_per_gpu {mem:?}, aux batches of at most {} rows of {n_aux} (J/K {}, \
-             widest aux shell {widest_shell})",
+            "{what}: mem_per_gpu {mem:?}, pass two's aux batches of at most {} rows of {n_aux} \
+             (J/K {}, widest aux shell {widest_shell})",
             out.gradient_width, out.jk_width
         );
         if mem.is_some() {
             assert!(
-                out.gradient_width <= 3 && out.gradient_width < widest_shell,
-                "{what}: batches of one aux shell, or a run of s shells"
+                out.jk_width <= 3 && out.jk_width < widest_shell,
+                "{what}: pass one's batches are a few rows, under the widest aux shell"
+            );
+            assert!(
+                out.jk_width < out.gradient_width && 8 * out.gradient_width < n_aux,
+                "{what}: pass two's batches are past the J/K width, and many"
             );
         }
         let got = gradient(&out, &aux, split);
@@ -753,6 +758,10 @@ fn across_gpus_against_one(devices: &[i32]) {
             "{what} on {devices:?}: mem_per_gpu {mem:?}, {} of {q} rows resident, aux batches \
              of at most {} rows (one GPU {})",
             many.resident, many.gradient_width, one.gradient_width
+        );
+        assert!(
+            many.gradient_width <= q.div_ceil(devices.len()),
+            "{what}: a batch is never past a GPU's share of the rows"
         );
         if job == Job::Resident {
             assert_eq!(many.resident, q, "{what}: every GPU's share is resident");
