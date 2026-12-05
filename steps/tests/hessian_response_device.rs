@@ -50,8 +50,8 @@ mod common;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor};
 use fb_steps::{
-    Calculation, CoreHamiltonianStep, EriManager, EriStep, GuessStep, HessianResponseStep, MainBus,
-    MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, ScfStep,
+    Calculation, CoreHamiltonianStep, EriManager, EriStep, GuessStep, HessianResponseStep,
+    HessianShellStep, MainBus, MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, ScfStep,
 };
 use serde_json::Value;
 
@@ -98,9 +98,9 @@ struct Found {
 }
 
 /// The chain and `hessian_response` on `case`, at `[eri] mem_per_gpu`
-/// `mem` (unset for `None`): a plan of its own, the chain to the SCF and the
-/// step, since `calculation = "hessian"` runs the gradient and the rest of
-/// the Hessian beside it.
+/// `mem` (unset for `None`): a plan of its own, the chain to the SCF,
+/// `hessian_shell` and the step, since `calculation = "hessian"` runs the
+/// gradient and the rest of the Hessian beside it.
 fn response(case: &Value, mem: Option<u64>) -> Found {
     let name = case["name"].as_str().unwrap();
     let mut config = common::loaded(&format!("{name}_skew_ccpvdz"), Calculation::Hessian);
@@ -114,6 +114,7 @@ fn response(case: &Value, mem: Option<u64>) -> Found {
         .add(EriStep)
         .add(ScfStep)
         .add(MoStoreStep)
+        .add(HessianShellStep)
         .add(HessianResponseStep);
     let executor = Executor::new(config.resources.host_task_threads);
     let plan = dag

@@ -97,34 +97,47 @@ pub fn overlap_derivative_into(basis: &BasisSet, atoms: Range<usize>, out: &mut 
                 return;
             }
             let (va, vb) = (&views[a.l], &views[b.l]);
-            let (nca, ncb) = (va.ncart(), vb.ncart());
-            let size = nca * ncb;
+            let size = va.ncart() * vb.ncart();
             let block = &mut block[..3 * size];
-            block.fill(0.0);
-            let d = b.l + 1;
-            for &(ea, ca) in &a.primitives {
-                for &(eb, cb) in &b.primitives {
-                    // The bra one power up, for its derivative.
-                    let s: [Vec<f64>; 3] = std::array::from_fn(|k| {
-                        obara_saika(a.l + 1, b.l, ea, eb, a.center[k], b.center[k])
-                    });
-                    let at = |k: usize, i: usize, j: usize| s[k][i * d + j];
-                    let c = ca * cb;
-                    for (ia, pa) in va.powers().iter().enumerate() {
-                        for (ib, pb) in vb.powers().iter().enumerate() {
-                            let sv = [0, 1, 2].map(|k| at(k, pa[k], pb[k]));
-                            for k in 0..3 {
-                                let dk = by_center(ea, pa[k], |i| at(k, i, pb[k]));
-                                block[k * size + ia * ncb + ib] +=
-                                    c * dk * sv[(k + 1) % 3] * sv[(k + 2) % 3];
-                            }
-                        }
-                    }
-                }
-            }
+            overlap_pair(a, b, (va, vb), block);
             emit_bra_and_ket(&atoms, a, b, block, size, emit);
         },
     );
+}
+
+/// The shell pair `a`, `b`'s overlap derivatives by the bra's center along
+/// `x`, `y`, `z`, three Cartesian `ncart_a × ncart_b` blocks into `block`,
+/// every value of it; the ket's are their negatives.
+pub(crate) fn overlap_pair(
+    a: &GradientShell,
+    b: &GradientShell,
+    (va, vb): (&SolidHarmonics, &SolidHarmonics),
+    block: &mut [f64],
+) {
+    let ncb = vb.ncart();
+    let size = va.ncart() * ncb;
+    block.fill(0.0);
+    let d = b.l + 1;
+    for &(ea, ca) in &a.primitives {
+        for &(eb, cb) in &b.primitives {
+            // The bra one power up, for its derivative.
+            let s: [Vec<f64>; 3] = std::array::from_fn(|k| {
+                obara_saika(a.l + 1, b.l, ea, eb, a.center[k], b.center[k])
+            });
+            let at = |k: usize, i: usize, j: usize| s[k][i * d + j];
+            let c = ca * cb;
+            for (ia, pa) in va.powers().iter().enumerate() {
+                for (ib, pb) in vb.powers().iter().enumerate() {
+                    let sv = [0, 1, 2].map(|k| at(k, pa[k], pb[k]));
+                    for k in 0..3 {
+                        let dk = by_center(ea, pa[k], |i| at(k, i, pb[k]));
+                        block[k * size + ia * ncb + ib] +=
+                            c * dk * sv[(k + 1) % 3] * sv[(k + 2) % 3];
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// The derivatives of the kinetic energy by the coordinates of the atoms
@@ -170,55 +183,82 @@ pub fn kinetic_derivative_into(basis: &BasisSet, atoms: Range<usize>, out: &mut 
                 return;
             }
             let (va, vb) = (&views[a.l], &views[b.l]);
-            let (nca, ncb) = (va.ncart(), vb.ncart());
-            let size = nca * ncb;
+            let size = va.ncart() * vb.ncart();
             let block = &mut block[..3 * size];
-            block.fill(0.0);
-            // The overlaps reach the ket two powers up, T's own.
-            let (ds, d) = (b.l + 3, b.l + 1);
-            for &(ea, ca) in &a.primitives {
-                for &(eb, cb) in &b.primitives {
-                    // The bra one power up, for its derivative.
-                    let s: [Vec<f64>; 3] = std::array::from_fn(|k| {
-                        obara_saika(a.l + 1, b.l + 2, ea, eb, a.center[k], b.center[k])
-                    });
-                    let t: [Vec<f64>; 3] =
-                        std::array::from_fn(|k| kinetic_axis(a.l + 1, b.l, eb, &s[k]));
-                    let s_at = |k: usize, i: usize, j: usize| s[k][i * ds + j];
-                    let t_at = |k: usize, i: usize, j: usize| t[k][i * d + j];
-                    let c = ca * cb;
-                    for (ia, pa) in va.powers().iter().enumerate() {
-                        for (ib, pb) in vb.powers().iter().enumerate() {
-                            let sv = [0, 1, 2].map(|k| s_at(k, pa[k], pb[k]));
-                            let tv = [0, 1, 2].map(|k| t_at(k, pa[k], pb[k]));
-                            for k in 0..3 {
-                                let (k1, k2) = ((k + 1) % 3, (k + 2) % 3);
-                                let d_s = by_center(ea, pa[k], |i| s_at(k, i, pb[k]));
-                                let d_t = by_center(ea, pa[k], |i| t_at(k, i, pb[k]));
-                                block[k * size + ia * ncb + ib] += c
-                                    * (d_t * sv[k1] * sv[k2]
-                                        + d_s * (tv[k1] * sv[k2] + sv[k1] * tv[k2]));
-                            }
-                        }
-                    }
-                }
-            }
+            kinetic_pair(a, b, (va, vb), block);
             emit_bra_and_ket(&atoms, a, b, block, size, emit);
         },
     );
 }
 
+/// The shell pair `a`, `b`'s kinetic-energy derivatives by the bra's
+/// center, as [`overlap_pair`]'s.
+pub(crate) fn kinetic_pair(
+    a: &GradientShell,
+    b: &GradientShell,
+    (va, vb): (&SolidHarmonics, &SolidHarmonics),
+    block: &mut [f64],
+) {
+    let ncb = vb.ncart();
+    let size = va.ncart() * ncb;
+    block.fill(0.0);
+    // The overlaps reach the ket two powers up, T's own.
+    let (ds, d) = (b.l + 3, b.l + 1);
+    for &(ea, ca) in &a.primitives {
+        for &(eb, cb) in &b.primitives {
+            // The bra one power up, for its derivative.
+            let s: [Vec<f64>; 3] = std::array::from_fn(|k| {
+                obara_saika(a.l + 1, b.l + 2, ea, eb, a.center[k], b.center[k])
+            });
+            let t: [Vec<f64>; 3] = std::array::from_fn(|k| kinetic_axis(a.l + 1, b.l, eb, &s[k]));
+            let s_at = |k: usize, i: usize, j: usize| s[k][i * ds + j];
+            let t_at = |k: usize, i: usize, j: usize| t[k][i * d + j];
+            let c = ca * cb;
+            for (ia, pa) in va.powers().iter().enumerate() {
+                for (ib, pb) in vb.powers().iter().enumerate() {
+                    let sv = [0, 1, 2].map(|k| s_at(k, pa[k], pb[k]));
+                    let tv = [0, 1, 2].map(|k| t_at(k, pa[k], pb[k]));
+                    for k in 0..3 {
+                        let (k1, k2) = ((k + 1) % 3, (k + 2) % 3);
+                        let d_s = by_center(ea, pa[k], |i| s_at(k, i, pb[k]));
+                        let d_t = by_center(ea, pa[k], |i| t_at(k, i, pb[k]));
+                        block[k * size + ia * ncb + ib] +=
+                            c * (d_t * sv[k1] * sv[k2] + d_s * (tv[k1] * sv[k2] + sv[k1] * tv[k2]));
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// What one V pair is built in, one per rayon job, sized for the basis's
 /// highest momentum `l` and the run's `s` atoms.
-struct Scratch {
+pub(crate) struct Scratch {
     /// The three axes' Hermite expansions, one power up on each side.
     e: Vec<f64>,
     /// `R_tuv` of one nucleus.
     table: HermiteCoulomb,
     /// The pair's Cartesian blocks: the bra's derivative along `x`, `y`,
-    /// `z` over every nucleus, then the ket's, then each coordinate of the
-    /// run's.
+    /// `z` over every nucleus, then the ket's, then each nucleus's own
+    /// motion of the run's.
     blocks: Vec<f64>,
+}
+
+impl Scratch {
+    /// The Cartesian blocks [`potential_pair`] wrote.
+    pub(crate) fn blocks(&self) -> &[f64] {
+        &self.blocks
+    }
+
+    /// The scratch of shells through `l` and a run of `atoms` atoms.
+    pub(crate) fn new(l: usize, atoms: usize) -> Scratch {
+        let ncart = (l + 1) * (l + 2) / 2;
+        Scratch {
+            e: vec![0.0; 3 * (l + 2) * (l + 2) * (2 * l + 3)],
+            table: HermiteCoulomb::new(2 * l + 1),
+            blocks: vec![0.0; (6 + 3 * atoms) * ncart * ncart],
+        }
+    }
 }
 
 /// The derivatives of the nuclear attraction by the coordinates of the
@@ -277,115 +317,13 @@ pub fn potential_en_derivative_into(
         &views,
         &shells,
         out,
-        || {
-            let ncart = views[l].ncart();
-            Scratch {
-                e: vec![0.0; 3 * (l + 2) * (l + 2) * (2 * l + 3)],
-                table: HermiteCoulomb::new(2 * l + 1),
-                blocks: vec![0.0; (6 + coordinates) * ncart * ncart],
-            }
-        },
+        || Scratch::new(l, atoms.len()),
         |scratch, a, b, emit| {
             let (va, vb) = (&views[a.l], &views[b.l]);
-            let ncb = vb.ncart();
-            let size = va.ncart() * ncb;
-            let blocks = &mut scratch.blocks[..(6 + coordinates) * size];
-            blocks.fill(0.0);
+            let size = va.ncart() * vb.ncart();
             let (a_in, b_in) = (atoms.contains(&a.atom), atoms.contains(&b.atom));
-            // E one power up on each side; R to la + lb + 1.
-            let (la, lb) = (a.l + 1, b.l + 1);
-            let (d, db) = (la + lb + 1, lb + 1);
-            let stride = (la + 1) * db * d;
-            let lr = a.l + b.l + 1;
-            let dr = lr + 1;
-            let ab2 = norm2(sub(a.center, b.center));
-            for &(ea, ca) in &a.primitives {
-                for &(eb, cb) in &b.primitives {
-                    let p = ea + eb;
-                    let pc = [0, 1, 2].map(|k| (ea * a.center[k] + eb * b.center[k]) / p);
-                    let kab = (-ea * eb / p * ab2).exp();
-                    for (k, &pk) in pc.iter().enumerate() {
-                        hermite_expansion(
-                            la,
-                            lb,
-                            p,
-                            pk - a.center[k],
-                            pk - b.center[k],
-                            &mut scratch.e[k * stride..(k + 1) * stride],
-                        );
-                    }
-                    let e = &scratch.e;
-                    let ex = |k: usize, i: usize, j: usize, t: usize| {
-                        e[k * stride + (i * db + j) * d + t]
-                    };
-                    for (c, charge) in charges.iter().enumerate() {
-                        let c_in = atoms.contains(&c);
-                        // Neither center in the run: the nucleus's own
-                        // motion alone reaches it.
-                        if !(a_in || b_in || c_in) {
-                            continue;
-                        }
-                        scratch.table.fill(lr, p, sub(pc, charge.position));
-                        let r = scratch.table.cube();
-                        let pref = -charge.charge * 2.0 * PI / p * kab * ca * cb;
-                        for (ma, pa) in va.powers().iter().enumerate() {
-                            for (mb, pb) in vb.powers().iter().enumerate() {
-                                let top = [0, 1, 2].map(|q| pa[q] + pb[q]);
-                                // f[kind][q][t]: E plain, by the bra's
-                                // center, by the ket's, `t` to one past
-                                // the plain top.
-                                let mut f = [[[0.0; MAX_ORDER + 1]; 3]; 3];
-                                let [plain, bra, ket] = &mut f;
-                                for q in 0..3 {
-                                    let runs =
-                                        plain[q].iter_mut().zip(&mut bra[q]).zip(&mut ket[q]);
-                                    for (t, ((plain, bra), ket)) in
-                                        runs.enumerate().take(top[q] + 2)
-                                    {
-                                        *plain = ex(q, pa[q], pb[q], t);
-                                        *bra = by_center(ea, pa[q], |i| ex(q, i, pb[q], t));
-                                        *ket = by_center(eb, pb[q], |j| ex(q, pa[q], j, t));
-                                    }
-                                }
-                                let at = ma * ncb + mb;
-                                for side in 0..2 {
-                                    for k in 0..3 {
-                                        let pick = |q: usize| {
-                                            if q == k { &f[side + 1][q] } else { &f[0][q] }
-                                        };
-                                        let reach = |q: usize| top[q] + usize::from(q == k);
-                                        let mut sum = 0.0;
-                                        for (t, &ft) in
-                                            pick(0).iter().enumerate().take(reach(0) + 1)
-                                        {
-                                            for (u, &fu) in
-                                                pick(1).iter().enumerate().take(reach(1) + 1)
-                                            {
-                                                let w = ft * fu;
-                                                if w == 0.0 {
-                                                    continue;
-                                                }
-                                                let row = &r[(t * dr + u) * dr..][..=reach(2)];
-                                                let mut inner = 0.0;
-                                                for (fv, rv) in pick(2).iter().zip(row) {
-                                                    inner = fv.mul_add(*rv, inner);
-                                                }
-                                                sum = w.mul_add(inner, sum);
-                                            }
-                                        }
-                                        let value = pref * sum;
-                                        blocks[(3 * side + k) * size + at] += value;
-                                        if c_in {
-                                            let to = 6 + 3 * (c - atoms.start) + k;
-                                            blocks[to * size + at] -= value;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            potential_pair(a, b, (va, vb), charges, (&atoms, a_in || b_in), scratch);
+            let blocks = &mut scratch.blocks[..(6 + coordinates) * size];
             // The bra's motion on A's coordinates and the ket's on B's.
             for (side, (inside, atom)) in [(a_in, a.atom), (b_in, b.atom)].into_iter().enumerate() {
                 if !inside {
@@ -405,6 +343,113 @@ pub fn potential_en_derivative_into(
             }
         },
     );
+}
+
+/// The shell pair `a`, `b`'s nuclear-attraction derivatives into
+/// `scratch.blocks`, Cartesian `ncart_a × ncart_b` blocks, the first
+/// `6 + 3 atoms.len()` of them, every value of those: the bra's derivative
+/// along `x`, `y`, `z` summed over the nuclei, the ket's, then each
+/// nucleus `C` of `atoms`'s own motion, `−` the bra's and the ket's by it
+/// alone, at block `6 + 3 (C − atoms.start) + k`. With `functions` false
+/// a nucleus outside `atoms` is skipped, the bra's and ket's blocks then
+/// left partial: the caller reads them for neither center.
+pub(crate) fn potential_pair(
+    a: &GradientShell,
+    b: &GradientShell,
+    (va, vb): (&SolidHarmonics, &SolidHarmonics),
+    charges: &[PointCharge],
+    (atoms, functions): (&Range<usize>, bool),
+    scratch: &mut Scratch,
+) {
+    let ncb = vb.ncart();
+    let size = va.ncart() * ncb;
+    let blocks = &mut scratch.blocks[..(6 + 3 * atoms.len()) * size];
+    blocks.fill(0.0);
+    // E one power up on each side; R to la + lb + 1.
+    let (la, lb) = (a.l + 1, b.l + 1);
+    let (d, db) = (la + lb + 1, lb + 1);
+    let stride = (la + 1) * db * d;
+    let lr = a.l + b.l + 1;
+    let dr = lr + 1;
+    let ab2 = norm2(sub(a.center, b.center));
+    for &(ea, ca) in &a.primitives {
+        for &(eb, cb) in &b.primitives {
+            let p = ea + eb;
+            let pc = [0, 1, 2].map(|k| (ea * a.center[k] + eb * b.center[k]) / p);
+            let kab = (-ea * eb / p * ab2).exp();
+            for (k, &pk) in pc.iter().enumerate() {
+                hermite_expansion(
+                    la,
+                    lb,
+                    p,
+                    pk - a.center[k],
+                    pk - b.center[k],
+                    &mut scratch.e[k * stride..(k + 1) * stride],
+                );
+            }
+            let e = &scratch.e;
+            let ex = |k: usize, i: usize, j: usize, t: usize| e[k * stride + (i * db + j) * d + t];
+            for (c, charge) in charges.iter().enumerate() {
+                let c_in = atoms.contains(&c);
+                // Neither center read: the nucleus's own motion
+                // alone reaches it.
+                if !(functions || c_in) {
+                    continue;
+                }
+                scratch.table.fill(lr, p, sub(pc, charge.position));
+                let r = scratch.table.cube();
+                let pref = -charge.charge * 2.0 * PI / p * kab * ca * cb;
+                for (ma, pa) in va.powers().iter().enumerate() {
+                    for (mb, pb) in vb.powers().iter().enumerate() {
+                        let top = [0, 1, 2].map(|q| pa[q] + pb[q]);
+                        // f[kind][q][t]: E plain, by the bra's
+                        // center, by the ket's, `t` to one past
+                        // the plain top.
+                        let mut f = [[[0.0; MAX_ORDER + 1]; 3]; 3];
+                        let [plain, bra, ket] = &mut f;
+                        for q in 0..3 {
+                            let runs = plain[q].iter_mut().zip(&mut bra[q]).zip(&mut ket[q]);
+                            for (t, ((plain, bra), ket)) in runs.enumerate().take(top[q] + 2) {
+                                *plain = ex(q, pa[q], pb[q], t);
+                                *bra = by_center(ea, pa[q], |i| ex(q, i, pb[q], t));
+                                *ket = by_center(eb, pb[q], |j| ex(q, pa[q], j, t));
+                            }
+                        }
+                        let at = ma * ncb + mb;
+                        for side in 0..2 {
+                            for k in 0..3 {
+                                let pick = |q: usize| {
+                                    if q == k { &f[side + 1][q] } else { &f[0][q] }
+                                };
+                                let reach = |q: usize| top[q] + usize::from(q == k);
+                                let mut sum = 0.0;
+                                for (t, &ft) in pick(0).iter().enumerate().take(reach(0) + 1) {
+                                    for (u, &fu) in pick(1).iter().enumerate().take(reach(1) + 1) {
+                                        let w = ft * fu;
+                                        if w == 0.0 {
+                                            continue;
+                                        }
+                                        let row = &r[(t * dr + u) * dr..][..=reach(2)];
+                                        let mut inner = 0.0;
+                                        for (fv, rv) in pick(2).iter().zip(row) {
+                                            inner = fv.mul_add(*rv, inner);
+                                        }
+                                        sum = w.mul_add(inner, sum);
+                                    }
+                                }
+                                let value = pref * sum;
+                                blocks[(3 * side + k) * size + at] += value;
+                                if c_in {
+                                    let to = 6 + 3 * (c - atoms.start) + k;
+                                    blocks[to * size + at] -= value;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// `3 atoms.len() nao_sphe²`, `None` past `usize`: the length of every
