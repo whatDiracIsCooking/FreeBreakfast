@@ -22,13 +22,13 @@ use fb_steps::{
     Config, CoreHamiltonianStep, DfGradientStep, DfHessianStep, EriStep, GradientStep, GuessStep,
     HessianResponseStep, HessianShellStep, HessianStep, LocalizationStep, MainBus, MetricStep,
     MoStoreStep, Mp2DensityStep, Mp2DfGradientStep, Mp2DfHessianStep, Mp2GradientStep,
-    Mp2HessianAmplitudesStep, Mp2HessianResponseStep, Mp2LagrangianStep, Mp2PairsStep,
-    Mp2ResponseStep, Mp2Step, MultipolesStep, OneElectronGradientStep, OneElectronHessianStep,
-    OrthogonalizerStep, OverlapStep, ScfStep, plan,
+    Mp2HessianAmplitudesStep, Mp2HessianResponseStep, Mp2HessianStep, Mp2LagrangianStep,
+    Mp2PairsStep, Mp2ResponseStep, Mp2Step, MultipolesStep, OneElectronGradientStep,
+    OneElectronHessianStep, OrthogonalizerStep, OverlapStep, ScfStep, plan,
 };
 
 /// Every step's name, the name of its table.
-const STEPS: [&str; 28] = [
+const STEPS: [&str; 29] = [
     <OverlapStep as Step<MainBus>>::NAME,
     <CoreHamiltonianStep as Step<MainBus>>::NAME,
     <GuessStep as Step<MainBus>>::NAME,
@@ -57,10 +57,11 @@ const STEPS: [&str; 28] = [
     <Mp2DfHessianStep as Step<MainBus>>::NAME,
     <Mp2HessianAmplitudesStep as Step<MainBus>>::NAME,
     <Mp2HessianResponseStep as Step<MainBus>>::NAME,
+    <Mp2HessianStep as Step<MainBus>>::NAME,
 ];
 
 /// The steps whose table holds `load` and `write` alone, new with them.
-const STEP_TABLES: [&str; 17] = [
+const STEP_TABLES: [&str; 21] = [
     "overlap",
     "core_hamiltonian",
     "orthogonalizer",
@@ -78,6 +79,10 @@ const STEP_TABLES: [&str; 17] = [
     "mp2_gradient",
     "hessian_shell",
     "mo_store",
+    "mp2_df_hessian",
+    "mp2_hessian_amplitudes",
+    "mp2_hessian_response",
+    "mp2_hessian",
 ];
 
 /// The steps with results, which write by default under any calculation.
@@ -114,6 +119,7 @@ fn bases() -> Vec<(Option<&'static str>, String)> {
         "hessian",
         "mp2",
         "mp2_gradient",
+        "mp2_hessian",
     ] {
         bases.push((
             Some(name),
@@ -196,7 +202,11 @@ fn every_step_writes_by_its_default() {
         let config = parse(&base);
         for step in STEPS {
             assert!(!config.loads(step), "{calculation:?}: {step} loads");
-            let expected = RESULTS.contains(&step) || calculation == Some(step);
+            // `"mp2_hessian"` writes its chain's gradient, as `"hessian"`
+            // does.
+            let expected = RESULTS.contains(&step)
+                || calculation == Some(step)
+                || (calculation == Some("mp2_hessian") && step == "mp2_gradient");
             assert_eq!(
                 config.writes(step),
                 expected,

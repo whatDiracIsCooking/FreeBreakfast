@@ -183,8 +183,9 @@ impl EriManager {
     /// and the scale s, −1 for the closed-shell exchange. Each of `coulomb`
     /// is a fitted vector d, `n_aux` on the host, against a density D,
     /// `n_ao²` on gpu0 ([`CoulombPair`]). So `tr Z^x` is the gradient's
-    /// three-center term at x, and `Cᵀ Z^x C` is the page's
-    /// `Σ_Q,q (L⁻¹ T^[x])_Q,rq Λ_Q,pq` in the MO basis, the U^x T^[x] term
+    /// three-center term at x, and `Cᵀ Z^x (S_AO C)`, S_AO the overlap, is the
+    /// page's `Σ_Q,q (L⁻¹ T^[x])_Q,rq Λ_Q,pq` in the MO basis, the store's
+    /// index a density's (`docs/mp2_hessian.md`), the U^x T^[x] term
     /// of `2 Σ Λ · rot^xy(L⁻¹ T)`. It is the derivative integrals alone:
     /// the fit's response is not in it (the page's split has it in the
     /// separable part's `β^x β^y − r^x r^y` and in Γ^(x)). At the DF-RHF

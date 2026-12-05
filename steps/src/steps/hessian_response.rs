@@ -30,8 +30,8 @@
 //! No option changes what the files hold beyond what a stale config
 //! loads: `[hessian] terms` leaves the response part whole, and
 //! `tolerance` and `max_iterations` only bound the solve. The whole MO
-//! stacks and U's frozen-active block a plan with `[mp2]` keeps
-//! ([`keeps_stacks`]) are no file, so such a plan's load is refused.
+//! stacks and U's frozen-active block `calculation = "mp2_hessian"` keeps
+//! ([`keeps_stacks`]) are no file, so that calculation's load is refused.
 
 use std::ops::Range;
 
@@ -127,8 +127,8 @@ use crate::write::write_json;
 ///    E)`, `E_ij = ε_i + ε_j`, then `H_resp = R + Rᵀ` with `R = −2 P + Q`,
 ///    symmetric by construction.
 ///
-/// **The whole stacks, when the plan asks** (`[mp2]`
-/// beside `[hessian]`, the DF-MP2 Hessian's chain, `docs/mp2_hessian.md`,
+/// **The whole stacks, when the plan asks** (`calculation =
+/// "mp2_hessian"`, the DF-MP2 Hessian's chain, `docs/mp2_hessian.md`,
 /// "The first-order response"): S^x, F^(x) and G(D^x) carried to
 /// `Cᵀ X C`, `n_mo × n_mo` a coordinate, `D^x = D_U^x − D_S^x` the total
 /// first-order density, and U's frozen-active block
@@ -144,7 +144,7 @@ use crate::write::write_json;
 /// gives G(D^x), carried likewise; and the frozen-active block is formed
 /// on the host from the stacks after the last batch. Each is its own
 /// turn, and no device or pinned byte is added: the carries go through
-/// the AO stacks' space and a pass's sums. A plan without `[mp2]` charges
+/// the AO stacks' space and a pass's sums. Any other calculation charges
 /// and computes none of it.
 ///
 /// Each batch's host round trip is a turn of a loop deciding on the host:
@@ -249,9 +249,8 @@ impl HessianResponseOutput {
     /// S^x, the skeleton F^(x) and G(D^x) at the total first-order density
     /// `D^x = D_U^x − D_S^x`, whole in the MO basis: each `n_mo n_mo × 3
     /// n_atom` column-major, `X^x_pq = C_pᵀ X C_q` at `p + n_mo q` of column
-    /// x. Kept when the plan reads `[mp2]` beside `[hessian]`, the DF-MP2
-    /// Hessian's chain (`docs/mp2_hessian.md`, "What it holds"); empty
-    /// otherwise.
+    /// x. Kept under `calculation = "mp2_hessian"`, the DF-MP2 Hessian's
+    /// chain (`docs/mp2_hessian.md`, "What it holds"); empty otherwise.
     #[must_use]
     pub fn stacks(&self) -> [&[f64]; 3] {
         self.whole.each_ref().map(|s| &s[..])
@@ -344,12 +343,11 @@ fn store_len(shared: &Shared, (o, v): (usize, usize)) -> Result<usize> {
 }
 
 /// Whether the plan keeps the whole MO stacks and U's frozen-active block
-/// ([`HessianResponseOutput::stacks`]): `config` reads `[mp2]` beside
-/// `[hessian]`, the DF-MP2 Hessian's chain, whose steps read them
-/// (`docs/mp2_hessian.md`, "Steps"). `calculation = "hessian"` reads no
-/// `[mp2]`, so it keeps none.
+/// ([`HessianResponseOutput::stacks`]): `calculation = "mp2_hessian"`, the
+/// DF-MP2 Hessian's chain, whose steps read them (`docs/mp2_hessian.md`,
+/// "Steps"). Any other plan keeps none.
 pub(crate) fn keeps_stacks(config: &Config) -> bool {
-    config.mp2.is_some() && config.hessian.is_some()
+    crate::steps::mp2_hessian::planned(config)
 }
 
 /// The frozen orbitals of U's frozen-active block at `shared`: `[mp2]
@@ -601,8 +599,9 @@ impl Step<MainBus> for HessianResponseStep {
         let keep = keeps_stacks(&shared.config);
         if keep && shared.config.loads(Self::NAME) {
             return Err(Error::unsupported(
-                "[hessian_response] load = true beside [mp2]: the whole MO stacks and U's \
-                 frozen-active block the DF-MP2 Hessian reads are no file of the step",
+                "[hessian_response] load = true beside calculation = \"mp2_hessian\": the \
+                 whole MO stacks and U's frozen-active block the DF-MP2 Hessian reads are no \
+                 file of the step",
             ));
         }
         if shared.config.loads(Self::NAME) {

@@ -303,24 +303,35 @@ scf ─ hessian_response ──────────────────�
 
 ## Config
 
-`calculation = "mp2_hessian"` is the chain above; with `[stability]`,
-the SCF's stability check too. It reads `[mp2]`
+`calculation = "mp2_hessian"` is the chain above, with `hessian_shell`
+and `mo_store` before `hessian_response`; with `[stability]`, the SCF's
+stability check too. It reads `[mp2]`
 ([`mp2_gradient.md`](mp2_gradient.md), "Config") and `[hessian]`'s
-`terms`, `tolerance` and `max_iterations`
-([`hessian.md`](hessian.md), "Config"); no new table.
+`terms`, `tolerance` and `max_iterations`, and the keys of the steps it
+shares with the DF-RHF Hessian, `mo_store_product`,
+`explicit_orbital_hessian` and `one_electron_bytes`
+([`hessian.md`](hessian.md), "Config"); no new table, and no
+`[gradient]`, whose `terms` the gradient's chain does not split here.
 
 | Key | Default in this chain | Meaning |
 |---|---|---|
-| `[hessian] tolerance` | 1e-10 | The CPHF's stopping rule, as in the DF-RHF Hessian; tighter by default here because the form is first order in its residual ("The bars") |
+| `[hessian] tolerance` | 1e-10 | The CPHF's stopping rule, as in the DF-RHF Hessian; tighter by default here because the form is first order in its residual ("The bars"). One the table sets is kept: at τ the Hessian moves by up to 2.9e-2 τ an element, under the 1e-7 bar for τ up to about 3e-6 |
 
 Setup refuses what `"mp2_gradient"` and `"hessian"` refuse, and a `load`
 or `write` in `[hessian]` or `[gradient]`, `InvalidConfig` at that
 table's line: the Hessian's files are the `mp2_hessian` step's table's,
-`[mp2_hessian]`. Each new step has its `[<step>]` table of `load` and
-`write`; `mp2_hessian` writes `hessian.npy` and `hessian.json` as the
-DF-RHF Hessian does ([`hessian.md`](hessian.md), "What a run writes"),
-with `terms` the three parts here, and the other steps' files are off by
-default.
+`[mp2_hessian]`. A `[hessian] moment_derivatives` other than 1 is refused
+`Unsupported`: no moment's derivative is formed until #2636. Each new
+step has its `[<step>]` table of `load` and `write`; `mp2_hessian`
+writes `hessian.npy` and `hessian.json` as the DF-RHF Hessian does
+([`hessian.md`](hessian.md), "What a run writes"), with the Z-vector's
+record `z_vector` beside the CPHF's, `terms` the three parts here
+(`explicit`, `amplitudes`, `response`) and no `intensities` or
+`dipole_derivative` yet; `mp2_gradient` writes the gradient's two files
+as under `"mp2_gradient"`, and the other steps' files are off by
+default. A load of `hessian_response` is refused `Unsupported`: the whole
+stacks and the frozen-active block it keeps for this chain are no file
+of the step.
 
 ## What it holds
 
@@ -408,6 +419,6 @@ Nothing yet: the wall time by step on the RTX 3080 is #2635's.
 | `mp2_hessian_amplitudes` | `fb-steps`, `steps/src/steps/mp2_hessian_response.rs` | #2631 |
 | `mp2_df_hessian` | `fb-steps`, `steps/src/steps/mp2_df_hessian.rs` | #2632 |
 | `mp2_hessian_response` | `fb-steps`, `steps/src/steps/mp2_hessian_response.rs` | #2633 |
-| `mp2_hessian`, the config, the example | `fb-steps`, `bus.rs`, `lib.rs`; `examples/mp2_hessian.toml` | #2634 |
+| `mp2_hessian`, the config, the example | `fb-steps`, `steps/src/steps/mp2_hessian.rs`, `bus.rs`, `lib.rs`; `examples/mp2_hessian.toml` | #2634 |
 | The timings | this page, "What a run measured" | #2635 |
 | The dipole derivative and the intensities | `fb-steps`, `mp2_hessian_response.rs`, `harmonic.rs` | #2636 |

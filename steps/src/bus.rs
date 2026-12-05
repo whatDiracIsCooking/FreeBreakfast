@@ -206,22 +206,19 @@ pub struct Config {
     /// `gradient.json`, written by default under `calculation =
     /// "mp2_gradient"`.
     pub mp2_gradient: Option<StepTable>,
-    /// The `mp2_df_hessian` step's files ([`StepTable`]). Beside
-    /// `calculation = "mp2_gradient"` it stands in for `"mp2_hessian"`,
-    /// not built yet: `mp2_df_gradient` keeps what the step reads, for a
-    /// caller that adds it to its own `Dag` (`docs/mp2_hessian.md`, "Steps").
+    /// The `mp2_df_hessian` step's files ([`StepTable`]), under
+    /// `calculation = "mp2_hessian"` (`docs/mp2_hessian.md`, "Steps").
     pub mp2_df_hessian: Option<StepTable>,
-    /// The `mp2_hessian_amplitudes` step's files ([`StepTable`]). Beside
-    /// `calculation = "mp2_gradient"`, with `[hessian]` beside `[mp2]`, it
-    /// stands in for `"mp2_hessian"`, not built yet: the `eri` step sizes
-    /// its buffer for the step, for a caller that adds it to its own `Dag`
-    /// (`docs/mp2_hessian.md`, "Steps").
+    /// The `mp2_hessian_amplitudes` step's files ([`StepTable`]), under
+    /// `calculation = "mp2_hessian"`.
     pub mp2_hessian_amplitudes: Option<StepTable>,
-    /// The `mp2_hessian_response` step's files ([`StepTable`]). Beside
-    /// `calculation = "mp2_gradient"` and `[mp2_hessian_amplitudes]`, it
-    /// stands in for `"mp2_hessian"`, not built yet, for a caller that adds
-    /// the step to its own `Dag` (`docs/mp2_hessian.md`, "Steps").
+    /// The `mp2_hessian_response` step's files ([`StepTable`]), under
+    /// `calculation = "mp2_hessian"`.
     pub mp2_hessian_response: Option<StepTable>,
+    /// The `mp2_hessian` step's files ([`StepTable`]): `hessian.npy` and
+    /// `hessian.json`, written by default under `calculation =
+    /// "mp2_hessian"`.
+    pub mp2_hessian: Option<StepTable>,
     /// The `mo_store` step's files ([`StepTable`]): its three blocks,
     /// under `calculation = "gradient"` or `"hessian"`, where the store is
     /// built when `[hessian] mo_store_product` or `explicit_orbital_hessian`
@@ -354,6 +351,7 @@ impl MoleculeTable {
 /// | `"hessian"` | the chain to the SCF, the gradient, and the Hessian; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[hessian]`, `[stability]`, `[multipoles]` | the gradient's, `hessian.npy`, `hessian.json` (with `[hessian] moment_derivatives` of 2 or 3 its `quadrupole_derivative` and `octupole_derivative` too); with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
 /// | `"mp2"` | the chain to the SCF, then `mp2_pairs` and `mp2`; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[stability]`, `[multipoles]` | the SCF's, `mp2.json`, `pair_energies.npy`; with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json`, its `scf` record alone (no relaxed density) |
 /// | `"mp2_gradient"` | the chain to the SCF, `mp2_pairs`, `mp2`, `mp2_density`, `mp2_lagrangian`, `mp2_response`, `mp2_df_gradient` and `mp2_gradient`; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments and the MP2 relaxed density's | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[gradient]` (its `terms`), `[stability]`, `[multipoles]` | the SCF's, `mp2.json`, `pair_energies.npy`, `gradient.npy`, `gradient.json`; with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json`, its `scf` and `mp2` records |
+/// | `"mp2_hessian"` | `"mp2_gradient"`'s chain, `hessian_shell`, `mo_store`, `hessian_response` with its whole stacks, `mp2_df_hessian`, `mp2_hessian_amplitudes`, `mp2_hessian_response` and `mp2_hessian`; with `[stability]` the SCF's stability check | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[hessian]` (its `terms`, `tolerance`, `max_iterations`, `mo_store_product`, `explicit_orbital_hessian` and `one_electron_bytes`), `[stability]` | the gradient's, `hessian.npy`, `hessian.json`; with `[stability]`, `stability.json` |
 ///
 /// Each also reads the table of every other step it plans, which holds
 /// only that step's `load` and `write` ([`StepTable`]): the chain to the
@@ -369,6 +367,14 @@ impl MoleculeTable {
 /// Under `"mp2_gradient"` the `mp2_gradient` step's files are
 /// `[mp2_gradient]`'s, and a `load` or `write` in `[gradient]`, whose
 /// `terms` alone the calculation reads, is refused at that table's line.
+/// `[mp2_df_hessian]`, `[mp2_hessian_amplitudes]`, `[mp2_hessian_response]`
+/// and `[mp2_hessian]` are the DF-MP2 Hessian's (`docs/mp2_hessian.md`,
+/// "Steps"), which `"mp2_hessian"` plans after the gradient's, whose
+/// `mp2_gradient` step writes by default there too. Under it the Hessian's
+/// files are `[mp2_hessian]`'s, and a `load` or `write` in `[hessian]` is
+/// refused at that table's line; `[hessian] tolerance` defaults to 1e-10
+/// there, and a `moment_derivatives` other than 1 is refused, `Unsupported`
+/// (`docs/mp2_hessian.md`, "Config").
 ///
 /// An optional table it reads is at its defaults when absent. Parsing
 /// refuses, `InvalidConfig`, naming the file and the line: a table it
@@ -414,6 +420,9 @@ pub enum Calculation {
     /// `"mp2_gradient"`: that DF-MP2 energy, then its analytic nuclear
     /// gradient, frozen core included (`docs/mp2_gradient.md`).
     Mp2Gradient,
+    /// `"mp2_hessian"`: that DF-MP2 gradient, then its analytic nuclear
+    /// Hessian and harmonic frequencies (`docs/mp2_hessian.md`).
+    Mp2Hessian,
 }
 
 impl Calculation {
@@ -527,11 +536,36 @@ impl Calculation {
                     "mp2_df_gradient",
                     "mp2_gradient",
                     "gradient",
+                    "stability",
+                    "multipoles",
+                ],
+            ),
+            Calculation::Mp2Hessian => (
+                "mp2_hessian",
+                &[
+                    "overlap",
+                    "core_hamiltonian",
+                    "guess",
+                    "orthogonalizer",
+                    "metric",
+                    "eri",
+                    "scf",
+                    "mp2_pairs",
+                    "mp2",
+                    "mp2_density",
+                    "mp2_lagrangian",
+                    "mp2_response",
+                    "mp2_df_gradient",
+                    "mp2_gradient",
+                    "hessian",
+                    "hessian_shell",
+                    "mo_store",
+                    "hessian_response",
                     "mp2_df_hessian",
                     "mp2_hessian_amplitudes",
                     "mp2_hessian_response",
+                    "mp2_hessian",
                     "stability",
-                    "multipoles",
                 ],
             ),
         }
@@ -546,7 +580,7 @@ impl Calculation {
 /// values are refused, so a calculation's open shell is refused by its
 /// own table first: `[hessian]`'s before `[gradient]`'s. Every step has a
 /// row, named as the step is.
-const OPTIONAL_TABLES: [OptionalTable; 29] = [
+const OPTIONAL_TABLES: [OptionalTable; 30] = [
     OptionalTable {
         name: "guess",
         load: |c| c.guess.as_ref().is_some_and(|t| t.load),
@@ -922,6 +956,38 @@ const OPTIONAL_TABLES: [OptionalTable; 29] = [
         absent: Absent::Allowed,
         check: |_, _| Ok(()),
     },
+    OptionalTable {
+        name: "mp2_hessian",
+        load: |c| c.mp2_hessian.as_ref().is_some_and(|t| t.load),
+        write: |c| c.mp2_hessian.as_ref().and_then(|t| t.write),
+        writes: false,
+        planned_with: Some("mp2"),
+        span: |s| s.mp2_hessian.as_ref().map(toml::Spanned::span),
+        at: |_| None,
+        absent: Absent::Allowed,
+        // The step's files are `[mp2_hessian]`'s; `[hessian]` gives the
+        // calculation the CPHF's keys and `terms`.
+        check: |c, _| match &c.hessian {
+            Some(hessian) if c.calculation == Some(Calculation::Mp2Hessian) => {
+                if hessian.load || hessian.write.is_some() {
+                    return Err(Error::config(format!(
+                        "{}: [hessian] load or write beside calculation = \"mp2_hessian\", \
+                         whose Hessian's files are [mp2_hessian]'s",
+                        hessian.at
+                    )));
+                }
+                if hessian.moment_derivatives != 1 {
+                    return Err(Error::unsupported(format!(
+                        "{}: [hessian] moment_derivatives = {} beside calculation = \
+                         \"mp2_hessian\", which forms no moment's derivative yet",
+                        hessian.at, hessian.moment_derivatives
+                    )));
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        },
+    },
 ];
 
 /// An optional table: its name in the config, the step's, its `load`
@@ -988,6 +1054,7 @@ struct Spans {
     mp2_df_hessian: Option<toml::Spanned<toml::Value>>,
     mp2_hessian_amplitudes: Option<toml::Spanned<toml::Value>>,
     mp2_hessian_response: Option<toml::Spanned<toml::Value>>,
+    mp2_hessian: Option<toml::Spanned<toml::Value>>,
 }
 
 /// `[molecule]`'s spin keys, spanned; every other key ignored.
@@ -2272,7 +2339,7 @@ impl Mp2Table {
 /// `[df_hessian]`, `[hessian_response]`, `[hessian_shell]`, `[mp2_pairs]`, `[mp2_density]`,
 /// `[mp2_lagrangian]`, `[mp2_response]`, `[mp2_df_gradient]`,
 /// `[mp2_gradient]`, `[mo_store]`, `[mp2_df_hessian]`,
-/// `[mp2_hessian_amplitudes]`, `[mp2_hessian_response]`): its `load` and `write` alone
+/// `[mp2_hessian_amplitudes]`, `[mp2_hessian_response]`, `[mp2_hessian]`): its `load` and `write` alone
 /// (`docs/step_files.md`, "Config"). None is required, and none plans its
 /// step by being present: a table whose step the config does not plan is
 /// refused at its line, `InvalidConfig`.
@@ -2391,7 +2458,8 @@ impl Config {
     /// Whether the step named `step` (its `NAME`) writes its files: its
     /// table's `write` where spelled, else the step's default, true for
     /// `scf`, `localization`, `stability`, `gradient`, `hessian`, `mp2` and the step
-    /// `calculation` names (`overlap`, `guess`), false for every other
+    /// `calculation` names (`overlap`, `guess`), and `mp2_gradient` under
+    /// `"mp2_hessian"`, false for every other
     /// step and for a name with no table (`docs/step_files.md`, "What is
     /// written").
     ///
@@ -2412,7 +2480,12 @@ impl Config {
         let Some(table) = OPTIONAL_TABLES.iter().find(|t| t.name == step) else {
             return false;
         };
-        let default = table.writes || self.calculation.is_some_and(|c| c.row().0 == step);
+        // `"mp2_hessian"` writes the gradient of its chain too, as
+        // `"hessian"` does.
+        let default = table.writes
+            || self.calculation.is_some_and(|c| {
+                c.row().0 == step || (c == Calculation::Mp2Hessian && step == "mp2_gradient")
+            });
         (table.write)(self).unwrap_or(default)
     }
 
@@ -2535,6 +2608,15 @@ impl Config {
                     }
                 }
             }
+        }
+        // `"mp2_hessian"` is first order in the CPHF's residual: its
+        // tolerance's default is tighter (`docs/mp2_hessian.md`, "The
+        // bars").
+        if config.calculation == Some(Calculation::Mp2Hessian)
+            && let Some(hessian) = config.hessian.as_mut()
+            && !(spans.hessian.as_ref()).is_some_and(|t| t.get_ref().get("tolerance").is_some())
+        {
+            hessian.tolerance = crate::steps::mp2_hessian::CPHF_TOLERANCE;
         }
         // `[hessian] terms` reads the gradient pass's split W.
         if config.hessian.as_ref().is_some_and(|h| h.terms)
@@ -2710,6 +2792,7 @@ pub struct MainBus {
         Slot<crate::steps::mp2_hessian_response::Mp2HessianAmplitudesOutput>,
     pub(crate) mp2_hessian_response:
         Slot<crate::steps::mp2_hessian_response::Mp2HessianResponseOutput>,
+    pub(crate) mp2_hessian: Slot<crate::steps::mp2_hessian::Mp2HessianOutput>,
     /// The CPHF's tests' probe of the system with no `hessian_response`.
     #[cfg(test)]
     pub(crate) cphf_probe: Slot<crate::steps::cphf::tests::Solved>,
@@ -2889,6 +2972,7 @@ impl MainBus {
             mp2_df_hessian: Slot::new(),
             mp2_hessian_amplitudes: Slot::new(),
             mp2_hessian_response: Slot::new(),
+            mp2_hessian: Slot::new(),
             #[cfg(test)]
             cphf_probe: Slot::new(),
             #[cfg(test)]
@@ -2957,7 +3041,9 @@ mod tests {
     /// checks it.
     #[test]
     fn every_table_a_calculation_reads_is_an_optional_table() {
-        use Calculation::{Gradient, Guess, Hessian, Localization, Mp2, Mp2Gradient, Overlap, Rhf};
+        use Calculation::{
+            Gradient, Guess, Hessian, Localization, Mp2, Mp2Gradient, Mp2Hessian, Overlap, Rhf,
+        };
         for calculation in [
             Overlap,
             Guess,
@@ -2967,6 +3053,7 @@ mod tests {
             Hessian,
             Mp2,
             Mp2Gradient,
+            Mp2Hessian,
         ] {
             let (name, reads) = calculation.row();
             for read in reads {

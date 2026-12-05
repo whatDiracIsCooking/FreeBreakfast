@@ -37,7 +37,7 @@
 //!   solver's path, which stops within the tolerance, so the two differ by
 //!   the tolerance through B.
 //!
-//! - **The whole stacks a plan with `[mp2]` keeps**, on the skew water
+//! - **The whole stacks `calculation = "mp2_hessian"` keeps**, on the skew water
 //!   with its oxygen's 1s frozen, `[hessian_response] write` on: S^x's and
 //!   F^(x)'s `(p, o)` blocks against the `C_o` stacks the step writes
 //!   (`overlap_derivative_mo.npy`, `fock_derivative_mo.npy`) within
@@ -294,10 +294,11 @@ fn formaldehydes_response_matches_pyscf() {
     check("h2co");
 }
 
-/// The skew water with `[mp2]` beside `[hessian]`, its oxygen's 1s frozen:
+/// The skew water under `calculation = "mp2_hessian"`, its oxygen's 1s frozen:
 /// the whole stacks' `(p, o)` blocks against the step's written `C_o`
 /// stacks and G(D^x)'s symmetry, the first-order Brillouin condition on
 /// every coordinate, and U's frozen-active block against its formula.
+// FULL CHAIN: `executed` builds the config with common::loaded from h2o_skew_ccpvdz; the calculation is set only so that hessian_response keeps its whole stacks.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_whole_stacks_keep_the_blocks_and_the_brillouin_condition() {
@@ -307,7 +308,10 @@ fn waters_whole_stacks_keep_the_blocks_and_the_brillouin_condition() {
             config.hessian.as_ref().unwrap().tolerance,
             common::TIGHT_CPHF
         );
-        // `[mp2]` at its defaults: the chemical core frozen.
+        // `calculation = "mp2_hessian"`, `[mp2]` at its defaults: the
+        // chemical core frozen.
+        config.calculation = Some(fb_steps::Calculation::Mp2Hessian);
+        config.gradient = None;
         config.mp2 = Some(Default::default());
         config.output = Some(dir.clone());
         config.hessian_response = Some(StepTable {

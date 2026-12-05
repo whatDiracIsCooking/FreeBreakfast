@@ -17,8 +17,9 @@
 //!
 //! A body plans a downstream step when it spells one of [`MARKERS`]:
 //! `Calculation::Localization`, `Gradient`, `Hessian` or `Mp2` (and so
-//! `Mp2Gradient`); a config's text with `calculation = "localization"`,
-//! `"gradient"`, `"hessian"`, `"mp2"` or `"mp2_gradient"`; one of
+//! `Mp2Gradient`), and `Calculation::Mp2Hessian`; a config's text with
+//! `calculation = "localization"`, `"gradient"`, `"hessian"`, `"mp2"`,
+//! `"mp2_gradient"` or `"mp2_hessian"`; one of
 //! those calculations' tables built (`GradientTable::default()`, `…Table {`);
 //! or a downstream step added to a `Dag` (`.add(GradientStep)`). It is a
 //! text scan, and sees only those spellings: a config built by a helper of
@@ -37,7 +38,7 @@ use fb_doc_check::{code_only, files_under, fn_items, line_of, without_comments, 
 const FULL_CHAIN: &str = "// FULL CHAIN:";
 
 /// What spells a step downstream of the SCF.
-const MARKERS: [&str; 34] = [
+const MARKERS: [&str; 37] = [
     "Calculation::Localization",
     "Calculation::Gradient",
     "Calculation::Hessian",
@@ -72,10 +73,13 @@ const MARKERS: [&str; 34] = [
     ".add(Mp2DfHessianStep)",
     ".add(Mp2HessianAmplitudesStep)",
     ".add(Mp2HessianResponseStep)",
+    "Calculation::Mp2Hessian",
+    "calculation = \\\"mp2_hessian\\\"",
+    ".add(Mp2HessianStep)",
 ];
 
 /// The downstream steps [`MARKERS`] names, each a type `fb-steps` declares.
-const STEPS: [&str; 21] = [
+const STEPS: [&str; 22] = [
     "LocalizationStep",
     "OneElectronGradientStep",
     "DfGradientStep",
@@ -97,6 +101,7 @@ const STEPS: [&str; 21] = [
     "Mp2DfHessianStep",
     "Mp2HessianAmplitudesStep",
     "Mp2HessianResponseStep",
+    "Mp2HessianStep",
 ];
 
 /// Whether `lines` (an item's, or a line's leading block) hold the marker

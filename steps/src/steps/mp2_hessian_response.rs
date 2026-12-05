@@ -4,12 +4,9 @@
 //! the part. This module is private, so rustdoc publishes no page for this
 //! header; the spec is on [`Mp2HessianAmplitudesStep`]'s page.
 //!
-//! No `calculation` plans it yet: `[mp2_hessian_amplitudes]` beside
-//! `calculation = "mp2_gradient"`, with `[hessian]` beside `[mp2]` so that
-//! `hessian_response` keeps its whole stacks, stands in for `calculation =
-//! "mp2_hessian"` (#2634) ([`planned`]), for a caller that adds the step to
-//! its own `Dag`; with it the `eri` step makes the ERI buffer at the
-//! step's least ([`least`]).
+//! `calculation = "mp2_hessian"` plans it ([`mp2_hessian::planned`]), and
+//! `hessian_response` keeps its whole stacks for it; the `eri` step makes
+//! the ERI buffer at the step's least ([`least`]).
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), off by default, written
 //! at the step's end when it writes, under a temporary name then renamed,
@@ -43,11 +40,12 @@ use fb_mp2::ResponsePhase;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
-use crate::steps::hessian_response::{HessianResponseStep, keeps_stacks};
+use crate::steps::hessian_response::HessianResponseStep;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::metric::MetricStep;
 use crate::steps::mp2::{Mp2PairsStep, Mp2Step, orbitals};
-use crate::steps::mp2_gradient::{self, Mp2DensityStep, Mp2ResponseStep};
+use crate::steps::mp2_gradient::{Mp2DensityStep, Mp2ResponseStep};
+use crate::steps::mp2_hessian;
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
@@ -60,17 +58,9 @@ const LOWER: wwr_blas_fill_mode = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
 /// The metric factor's diagonal, read.
 const NON_UNIT: wwr_blas_diag_type = wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT;
 
-/// Whether `config` plans `mp2_hessian_amplitudes`:
-/// `[mp2_hessian_amplitudes]` beside `calculation = "mp2_gradient"`. A
-/// stand-in for `calculation = "mp2_hessian"`, which plans the chain once
-/// its last steps are built.
-pub(crate) fn planned(config: &Config) -> bool {
-    mp2_gradient::planned(config) && config.mp2_hessian_amplitudes.is_some()
-}
-
 /// The `(device, pinned)` bytes the ERI buffer and its staging hold at the
 /// least, `least` raised to the least batch of every call the step makes
-/// of the manager when the plan has it ([`planned`]) and the derivatives
+/// of the manager when the plan has it ([`mp2_hessian::planned`]) and the derivatives
 /// reach its basis, `least` as it is otherwise: the fitted derivative
 /// transform and the two rotations between the active occupied orbitals
 /// and the virtuals ([`EriManager::transform_derivative_least`],
@@ -85,7 +75,7 @@ pub(crate) fn least(shared: &Shared, n_gpus: usize, least: (usize, usize)) -> (u
     let (Some((_, a, v)), Some(aux)) = (orbitals(&shared.config, d), shared.aux.as_ref()) else {
         return least;
     };
-    if !planned(&shared.config) || EriManager::derivatives_reach(&d.eri).is_err() {
+    if !mp2_hessian::planned(&shared.config) || EriManager::derivatives_reach(&d.eri).is_err() {
         return least;
     }
     let fit = 2 * d.eri.n_aux * size_of::<f64>();
@@ -581,10 +571,9 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
     /// buffer, which the `eri` step makes at their least (`least`).
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[mp2]`, no `[eri]`, no `[hessian]` beside
-    /// `[mp2]` (`hessian_response` keeps no whole stacks) or no
-    /// `[mp2_hessian_amplitudes]` beside `calculation = "mp2_gradient"`;
-    /// for a set `[mp2] mem_per_gpu` under a batch of one atom. `Unsupported`:
+    /// `InvalidConfig` with no `[mp2]` or no `[eri]`, under a calculation
+    /// other than `"mp2_hessian"` (`hessian_response` keeps no whole
+    /// stacks); for a set `[mp2] mem_per_gpu` under a batch of one atom. `Unsupported`:
     /// a basis past the derivative kernels
     /// ([`EriManager::derivatives_reach`]); a set `[eri] mem_per_gpu` under
     /// the least batch of a call ([`EriManager::transform_derivative_fits`],
@@ -597,11 +586,10 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
         let dims = &shared.dims;
         let (_, a, v) = orbitals(config, dims)
             .ok_or_else(|| Error::config(format!("the {} step runs with [mp2]", Self::NAME)))?;
-        if !planned(config) || !keeps_stacks(config) {
+        if !mp2_hessian::planned(config) {
             return Err(Error::config(format!(
-                "the {} step runs beside calculation = \"mp2_gradient\" with [{}] and \
-                 [hessian] set, so hessian_response keeps its whole stacks for it",
-                Self::NAME,
+                "the {} step runs under calculation = \"mp2_hessian\", whose hessian_response \
+                 keeps its whole stacks for it",
                 Self::NAME
             )));
         }
@@ -1195,17 +1183,9 @@ impl Report for Mp2HessianAmplitudesStep {
     }
 }
 
-/// Whether `config` plans `mp2_hessian_response`: `[mp2_hessian_response]`
-/// beside `[mp2_hessian_amplitudes]` and `calculation = "mp2_gradient"`. A
-/// stand-in for `calculation = "mp2_hessian"`, which plans the chain once
-/// its last steps are built.
-pub(crate) fn response_planned(config: &Config) -> bool {
-    planned(config) && config.mp2_hessian_response.is_some()
-}
-
 /// The `(device, pinned)` bytes the ERI buffer and its staging hold for
 /// `mp2_hessian_response`'s two calls when the plan has it
-/// ([`response_planned`]): the store of Γ alone against the derivative
+/// ([`mp2_hessian::planned`]): the store of Γ alone against the derivative
 /// integrals ([`EriManager::lambda_derivative_least`], `n_vir × n_act`, one
 /// pair of zeros) and the derivative J/K at P's two factors of `n_mo` columns each,
 /// a run of one atom ([`EriManager::jk_derivative_least`]).
@@ -1214,7 +1194,7 @@ fn response_least(shared: &Shared, least: (usize, usize)) -> (usize, usize) {
     let (Some((_, a, v)), Some(aux)) = (orbitals(&shared.config, d), shared.aux.as_ref()) else {
         return least;
     };
-    if !response_planned(&shared.config) || EriManager::derivatives_reach(&d.eri).is_err() {
+    if !mp2_hessian::planned(&shared.config) || EriManager::derivatives_reach(&d.eri).is_err() {
         return least;
     }
     [
@@ -1495,10 +1475,9 @@ impl Step<MainBus> for Mp2HessianResponseStep {
     /// their least (`response_least`).
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[mp2]` or `[eri]`, with no
-    /// `[mp2_hessian_response]` beside `[mp2_hessian_amplitudes]` and
-    /// `calculation = "mp2_gradient"`, with no `[hessian]` beside `[mp2]`,
-    /// or with `mp2_response` loaded, which keeps no `G(P_AO)`.
+    /// `InvalidConfig` with no `[mp2]` or `[eri]`, under a calculation
+    /// other than `"mp2_hessian"`, or with `mp2_response` loaded, which
+    /// keeps no `G(P_AO)`.
     /// `Unsupported`: a basis past the derivative kernels
     /// ([`EriManager::derivatives_reach`]); a set `[eri] mem_per_gpu` under
     /// a call's least ([`EriManager::lambda_derivative_fits`],
@@ -1508,11 +1487,9 @@ impl Step<MainBus> for Mp2HessianResponseStep {
         let dims = &shared.dims;
         let (_, a, v) = orbitals(config, dims)
             .ok_or_else(|| Error::config(format!("the {} step runs with [mp2]", Self::NAME)))?;
-        if !response_planned(config) || !keeps_stacks(config) {
+        if !mp2_hessian::planned(config) {
             return Err(Error::config(format!(
-                "the {} step runs beside calculation = \"mp2_gradient\" with [{}], \
-                 [mp2_hessian_amplitudes] and [hessian] set",
-                Self::NAME,
+                "the {} step runs under calculation = \"mp2_hessian\"",
                 Self::NAME
             )));
         }

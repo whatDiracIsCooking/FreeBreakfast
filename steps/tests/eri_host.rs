@@ -995,13 +995,27 @@ fn a_limit_under_the_three_center_derivatives_least_is_refused_by_eri() {
     a_byte_under_is_refused(("mp2_gradient", "h2o.xyz"), 1, "", least);
 }
 
-/// The DF-MP2 Hessian's cross terms (`EriManager::hessian_least` at a
-/// column of the store and of its partner), water's largest call.
+/// `calculation = "mp2_hessian"` on water: `[eri] mem_per_gpu` a byte
+/// under the least of every call of its plan (the gradient's chain's,
+/// `hessian_response`'s and the three parts', the DF-MP2 Hessian's cross
+/// terms' `EriManager::hessian_least` at a column a side among them) is
+/// refused by `eri`'s budget, `Unsupported` naming the key and the bytes:
+/// the fold holds every call the calculation makes.
 #[test]
-fn a_limit_under_the_mp2_cross_terms_least_is_refused_by_eri() {
-    let config = common::config("h2o.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
-    let bus = MainBus::setup(config, Backing::Dry).unwrap();
-    let (d, aux) = (&bus.shared().dims, bus.shared().aux.as_ref().unwrap());
-    let least = EriManager::hessian_least(&d.eri, aux, d.n_beta, 2).0;
-    a_byte_under_is_refused(("mp2_gradient", "h2o.xyz"), 2, "[mp2_df_hessian]\n", least);
+fn a_limit_under_the_mp2_hessians_least_is_refused_by_eri() {
+    let text = "calculation = \"mp2_hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \
+                \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+    let config = fb_steps::Config::parse(text, &common::geometry("")).unwrap();
+    let least = common::mp2_hessian_least_eri(&config, 1);
+    let error = dry_run(("mp2_hessian", "h2o.xyz"), (2, least - 1), "")
+        .err()
+        .expect("a byte under is refused");
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
+    let named = format!("[eri] mem_per_gpu = {}: the plan's calls", least - 1);
+    assert!(error.message.contains(&named), "{}", error.message);
+    assert!(
+        error.message.contains(&format!("take {least} bytes")),
+        "{}",
+        error.message
+    );
 }

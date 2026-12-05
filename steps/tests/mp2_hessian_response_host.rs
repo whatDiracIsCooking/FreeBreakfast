@@ -1,17 +1,15 @@
 //! `mp2_hessian_response` with no device (tier 3, `docs/mp2_hessian.md`,
 //! "What it holds"): the step planned and budgeted dry on water, and its
-//! plan's refusals by name, an `Error` value from a dry budget. Each case
-//! builds the graph itself, `[mp2_hessian_amplitudes]` and
-//! `[mp2_hessian_response]` beside `calculation = "mp2_gradient"` and
-//! `[hessian]` beside `[mp2]` standing in for `"mp2_hessian"`.
+//! plan's refusal by name, an `Error` value from a dry budget. Each case
+//! builds the graph itself under `calculation = "mp2_hessian"`, the step's
+//! own chain without the `mp2_hessian` step after it.
 //!
 //! - Water with its core frozen: the step in the budget's table, and its
 //!   seven stacks, `7 n_mo² 3 n_atom` doubles, and `mp2_response`'s
 //!   `G(P_AO)` charged to the heap beyond the plan without it.
-//! - The step in a graph whose config lacks `[mp2_hessian_response]`:
-//!   `InvalidConfig` naming the table.
-//! - The step with no `[hessian]`, so `hessian_response` keeps no whole
-//!   stacks: the step's refusal naming `[hessian]`.
+//! - The step in a graph under `calculation = "mp2_gradient"`, whose
+//!   `hessian_response` keeps no whole stacks: `InvalidConfig` naming
+//!   `"mp2_hessian"`.
 
 #![allow(
     clippy::disallowed_macros,
@@ -20,28 +18,25 @@
 
 mod common;
 
-use fb_core::error_handling::{Error, ErrorKind, Result};
+use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
-    Config, CoreHamiltonianStep, EriStep, GuessStep, HessianResponseStep, HessianShellStep,
-    HessianTable, MainBus, MetricStep, MoStoreStep, Mp2DensityStep, Mp2HessianAmplitudesStep,
+    Calculation, Config, CoreHamiltonianStep, EriStep, GuessStep, HessianResponseStep,
+    HessianShellStep, MainBus, MetricStep, MoStoreStep, Mp2DensityStep, Mp2HessianAmplitudesStep,
     Mp2HessianResponseStep, Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep, OrthogonalizerStep,
     OverlapStep, ScfStep,
 };
 
 /// Water's config in cc-pVDZ / cc-pVDZ-JKFIT under `calculation =
-/// "mp2_gradient"`, `tables` after `[scf]`; then `[hessian]` at its
-/// defaults when `hessian`, which parsing that calculation reads no line
-/// of.
-fn config(tables: &str, hessian: bool) -> Config {
+/// "mp2_hessian"`, `tables` after `[scf]`.
+fn config(tables: &str) -> Config {
     let text = format!(
-        "calculation = \"mp2_gradient\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \
+        "calculation = \"mp2_hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \
          \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n{tables}"
     );
     let mut config = Config::parse(&text, &common::geometry("")).unwrap();
     config.output = None;
-    config.hessian = hessian.then(HessianTable::default);
     config
 }
 
@@ -91,7 +86,7 @@ fn refused(what: &str, result: Result<Plan<MainBus>>) -> Error {
 /// without it.
 #[test]
 fn waters_step_plans_and_budgets_its_stacks() {
-    let plan = dry(config(TABLES, true), true).expect("water's plan budgets");
+    let plan = dry(config(TABLES), true).expect("water's plan budgets");
     let table = plan.bus().ledger().table();
     assert!(table.contains("mp2_hessian_response"), "{table}");
     let dims = &plan.bus().shared().dims;
@@ -99,7 +94,7 @@ fn waters_step_plans_and_budgets_its_stacks() {
     assert_eq!((n, x), (24, 9));
     // A dry budget allocates nothing: the part is charged, not made.
     assert!(plan.output(Mp2HessianResponseStep).total().is_empty());
-    let without = dry(config(TABLES, true), false).unwrap();
+    let without = dry(config(TABLES), false).unwrap();
     let (with, without) = (
         plan.bus().ledger().heap_total(),
         without.bus().ledger().heap_total(),
@@ -110,33 +105,18 @@ fn waters_step_plans_and_budgets_its_stacks() {
     );
 }
 
-/// The step in a graph whose config lacks `[mp2_hessian_response]`:
-/// `InvalidConfig` naming the table.
+/// The step in a graph whose config does not plan it, `calculation =
+/// "mp2_gradient"` with `[hessian]` filled in: `InvalidConfig` naming
+/// `"mp2_hessian"`.
 #[test]
 fn the_step_unplanned_is_refused_by_name() {
-    let tables = "[mp2]\n[mp2_hessian_amplitudes]\n";
-    let error = refused("unplanned", dry(config(tables, true), true));
-    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+    let mut unplanned = config(TABLES);
+    unplanned.calculation = Some(Calculation::Mp2Gradient);
+    let error = refused("unplanned", dry(unplanned, true));
     assert!(
         error
-            .message
-            .contains("the mp2_hessian_response step runs beside calculation = \"mp2_gradient\"")
-            && error.message.contains("[mp2_hessian_response]"),
-        "{error}"
-    );
-}
-
-/// The step with no `[hessian]`, whose `hessian_response` keeps no whole
-/// stacks: refused, the step's own refusal among the budget's naming
-/// `[hessian]`.
-#[test]
-fn the_step_with_no_hessian_table_is_refused_by_name() {
-    let error = refused("no [hessian]", dry(config(TABLES, false), true));
-    assert!(
-        error.to_string().contains(
-            "the mp2_hessian_response step runs beside calculation = \"mp2_gradient\" with \
-             [mp2_hessian_response], [mp2_hessian_amplitudes] and [hessian] set"
-        ),
+            .to_string()
+            .contains("the mp2_hessian_response step runs under calculation = \"mp2_hessian\""),
         "{error}"
     );
 }

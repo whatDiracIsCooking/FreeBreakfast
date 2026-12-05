@@ -1,0 +1,286 @@
+//! `calculation = "mp2_hessian"` on a card (tier 4, `docs/mp2_hessian.md`,
+//! "The bars"): the closed-shell DF-MP2 Hessian through the calculation's
+//! own plan, `mp2_hessian` after the three parts, against the generated
+//! Richardson references of `data/mp2_hessian.json`
+//! (`data/mp2_hessian_reference.py`, central differences of the dense
+//! script's analytic gradient over PySCF's integrals, the same fit and the
+//! tree's own basis documents).
+//!
+//! The SCF is loaded from the case's committed run directory
+//! (`common::loaded`), converged to 1e-12 Eh and a commutator of 1e-10:
+//! water's from `h2o_skew_ccpvdz`, the references' skew geometry, and
+//! carbon monoxide's from `co_ccpvtz`. The skew ammonium has no run
+//! directory, so its case runs the chain at those tolerances. The CPHF
+//! runs at the calculation's default, 1e-10.
+//!
+//! **The bars, by analysis, one run.**
+//!
+//! - **The Hessian against the Richardson reference, 1e-7 hartree/bohr² an
+//!   element**: the reference's own error, the dense gradient's 1e-10 over
+//!   h = 1e-3 bohr and the residual fourth-order truncation, the page's
+//!   bar; the CPHF's first-order error at 1e-10, 3e-12, under it by four
+//!   orders.
+//! - **The sum's asymmetry, 1e-10 of max |H|**: the explicit part is
+//!   symmetric term by term and the amplitudes' and response parts'
+//!   asymmetries cancel at exact amplitudes and U, so what is left is the
+//!   rounding and the solves' residuals through first-order forms.
+//! - **The sum over the atoms per axis, 1e-8**, the solves' tolerances
+//!   over the second index.
+//! - **The frequencies within 1e-2 cm⁻¹ of the reference's**, the
+//!   Hessian's 1e-7 through the mass-weighting (`docs/hessian.md`, "The
+//!   bars").
+//! - **`[hessian] terms` on water: the three parts sum to the
+//!   unsymmetrized total within 1e-12**, the adds' rounding.
+//! - **The narrowest batches and two logical GPUs against the plain run,
+//!   1e-10 of the largest element**: the same arithmetic but for the order
+//!   of the sums. No bitwise check.
+//!
+//! NaN-filled, under the allocation record every test binary of the steps
+//! installs (`tests/common`).
+
+#![allow(
+    clippy::disallowed_macros,
+    reason = "a test's own configs, outside any step's run"
+)]
+
+mod common;
+
+use fb_core_gpu::flow::{Bus, Plan};
+use fb_steps::{
+    Calculation, Config, HessianResponseStep, MainBus, Mp2DfHessianStep, Mp2HessianAmplitudesStep,
+    Mp2HessianResponseStep, Mp2HessianStep, ScfStep,
+};
+use serde_json::Value;
+
+/// The bar on an element against the Richardson reference,
+/// hartree/bohr².
+const REFERENCE_BAR: f64 = 1e-7;
+/// The bar on the sum's asymmetry, of max |H|.
+const ASYMMETRY_BAR: f64 = 1e-10;
+/// The bar on the sum over the atoms, an axis.
+const SUM_BAR: f64 = 1e-8;
+/// The bar on a frequency, cm⁻¹.
+const FREQUENCY_BAR: f64 = 1e-2;
+/// The bar on the parts' sum against the total.
+const TERMS_BAR: f64 = 1e-12;
+/// The bar on a placement against the plain run, of the largest element.
+const PLACEMENT_BAR: f64 = 1e-10;
+
+/// The reference case `name` of `mp2_hessian.json`.
+fn case(name: &str) -> Value {
+    let text = std::fs::read_to_string(common::data("mp2_hessian.json")).unwrap();
+    let all: Value = serde_json::from_str(&text).unwrap();
+    all["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == name)
+        .unwrap_or_else(|| panic!("no case {name}"))
+        .clone()
+}
+
+/// `value`'s numbers, rows flattened.
+fn floats(value: &Value) -> Vec<f64> {
+    value
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|v| match v.as_array() {
+            Some(row) => row.iter().map(|x| x.as_f64().unwrap()).collect(),
+            None => Vec::from([v.as_f64().unwrap()]),
+        })
+        .collect()
+}
+
+/// The config over the run directory `fixture`, its SCF loaded.
+fn loaded(fixture: &str, frozen: usize) -> Config {
+    common::mp2_hessian(common::loaded(fixture, Calculation::Hessian), frozen)
+}
+
+/// The skew ammonium's config, its SCF run at the fixtures' tolerances,
+/// unscreened, every electron correlated.
+// FULL CHAIN: the references' skew ammonium has no run directory; its SCF runs at the fixtures' tolerances, 1e-12 Eh and a commutator of 1e-10, unscreened.
+fn ammonium() -> Config {
+    let mut reference = case("nh4_ccpvdz");
+    reference["multiplicity"] = 1.into();
+    let mut config = common::reference_config(&reference, "mp2_hessian_");
+    let scf = config.scf.as_mut().unwrap();
+    (
+        scf.max_iterations,
+        scf.energy_tolerance,
+        scf.commutator_tolerance,
+    ) = (200, 1e-12, 1e-10);
+    config.eri.as_mut().unwrap().schwarz_threshold = 0.0;
+    common::mp2_hessian(config, 0)
+}
+
+/// The plan's Hessian against the reference case `name`: every element
+/// within [`REFERENCE_BAR`], the asymmetry within [`ASYMMETRY_BAR`] of
+/// max |H|, the sum rule within [`SUM_BAR`] and the frequencies within
+/// [`FREQUENCY_BAR`].
+fn check(name: &str, plan: &Plan<MainBus>) {
+    let case = case(name);
+    let h = plan.output(Mp2HessianStep);
+    let reference = floats(&case["hessian"]);
+    assert_eq!(h.total().len(), reference.len(), "{name}: 3 n_atom square");
+    assert!(h.total().iter().all(|x| x.is_finite()), "{name}: finite");
+    let off = common::max_abs_difference(h.total(), &reference);
+    let largest = common::max_abs(&reference);
+    let want = floats(&case["frequencies"]);
+    let frequencies = h.frequencies();
+    println!(
+        "{name}: max |H| {largest:.3e}, {off:.2e} off the Richardson reference; asymmetry \
+         {:.2e} ({:.2e} of max |H|), sum rule {:.2e}; CPHF {} sweeps, residual {:.1e}; \
+         frequencies {frequencies:?}, the reference's {want:?}",
+        h.asymmetry(),
+        h.asymmetry() / largest,
+        h.sum_rule(),
+        plan.output(HessianResponseStep).sweeps(),
+        common::max_abs(plan.output(HessianResponseStep).residuals()),
+    );
+    assert!(off <= REFERENCE_BAR, "{name}: {off:e} off the reference");
+    assert!(
+        h.asymmetry() <= ASYMMETRY_BAR * largest,
+        "{name}: asymmetry {:e}",
+        h.asymmetry()
+    );
+    assert!(
+        h.sum_rule() <= SUM_BAR,
+        "{name}: sum rule {:e}",
+        h.sum_rule()
+    );
+    assert_eq!(frequencies.len(), want.len(), "{name}: the internal modes");
+    let worst = common::max_abs_difference(frequencies, &want);
+    println!("{name}: frequencies {worst:.2e} cm⁻¹ off the reference's");
+    assert!(worst <= FREQUENCY_BAR, "{name}: frequencies {worst:e} off");
+}
+
+/// Water in cc-pVDZ at the skew geometry, every electron correlated.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_hessian_matches_the_reference() {
+    let _card = common::hold_the_card();
+    check(
+        "h2o_ccpvdz",
+        &common::planned_and_run(loaded("h2o_skew_ccpvdz", 0)),
+    );
+}
+
+/// Water in cc-pVDZ at the skew geometry, oxygen's 1s frozen.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_hessian_with_its_core_frozen_matches_the_reference() {
+    let _card = common::hold_the_card();
+    check(
+        "h2o_ccpvdz_fc",
+        &common::planned_and_run(loaded("h2o_skew_ccpvdz", 1)),
+    );
+}
+
+/// The skew ammonium cation in cc-pVDZ, every electron correlated.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the chain over five atoms from
+/// the SCF; `waters_hessian_matches_the_reference` is its family's
+/// representative.
+// FULL CHAIN: the references' skew ammonium has no run directory; its SCF runs here at the fixtures' tolerances.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn ammoniums_hessian_matches_the_reference() {
+    if common::fast_tests() {
+        return;
+    }
+    let _card = common::hold_the_card();
+    let plan = common::planned_and_run(ammonium());
+    assert!(plan.output(ScfStep).converged(), "ammonium's SCF converges");
+    check("nh4_ccpvdz", &plan);
+}
+
+/// Carbon monoxide in cc-pVTZ, f shells reached, both 1s cores frozen.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): cc-pVTZ's f shells through
+/// every derivative call; `waters_hessian_matches_the_reference` is its
+/// family's representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn carbon_monoxides_hessian_matches_the_reference() {
+    if common::fast_tests() {
+        return;
+    }
+    let _card = common::hold_the_card();
+    check(
+        "co_ccpvtz",
+        &common::planned_and_run(loaded("co_ccpvtz", 2)),
+    );
+}
+
+/// `[hessian] terms` on water with its core frozen: the three parts by
+/// name, each its step's, sum to the unsymmetrized total within
+/// [`TERMS_BAR`], and the total is the reference's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_three_parts_sum_to_the_total() {
+    let _card = common::hold_the_card();
+    let mut config = loaded("h2o_skew_ccpvdz", 1);
+    config.hessian.as_mut().unwrap().terms = true;
+    let plan = common::planned_and_run(config);
+    let h = plan.output(Mp2HessianStep);
+    let names: Vec<&str> = h.terms().map(|(name, _)| name).collect();
+    assert_eq!(names, ["explicit", "amplitudes", "response"]);
+    let steps = [
+        plan.output(Mp2DfHessianStep).total().to_vec(),
+        plan.output(Mp2HessianAmplitudesStep).rows().to_vec(),
+        plan.output(Mp2HessianResponseStep).total().to_vec(),
+    ];
+    let x = (h.total().len() as f64).sqrt() as usize;
+    let mut sum = vec![0.0; h.total().len()];
+    for ((name, term), step) in h.terms().zip(&steps) {
+        assert_eq!(term, &step[..], "{name}: the step's part");
+        sum.iter_mut().zip(term).for_each(|(s, t)| *s += t);
+    }
+    // The total is the sum symmetrized: each pair's mean.
+    let symmetrized: Vec<f64> = (0..x * x)
+        .map(|i| 0.5 * (sum[i] + sum[(i % x) * x + i / x]))
+        .collect();
+    let off = common::max_abs_difference(&symmetrized, h.total());
+    println!("terms: their sum, symmetrized, {off:.1e} off the total");
+    assert!(off <= TERMS_BAR, "the parts' sum, {off:e}");
+    check("h2o_ccpvdz_fc", &plan);
+}
+
+/// Water with its core frozen at the narrowest batches, the least `[eri]
+/// mem_per_gpu` and the least `[mp2] mem_per_gpu` (the density phase's or
+/// one atom a batch of the amplitudes' loop), and at the plain limits on two logical GPUs of one card, each
+/// against the plain run within [`PLACEMENT_BAR`] of the largest element.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the chain three times;
+/// `waters_hessian_matches_the_reference` is its family's representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_narrowest_batches_and_two_gpus_give_the_plain_hessian() {
+    if common::fast_tests() {
+        return;
+    }
+    let _card = common::hold_the_card();
+    let plain = common::planned_and_run(loaded("h2o_skew_ccpvdz", 1));
+    let want = plain.output(Mp2HessianStep).total().to_vec();
+    let mut narrow = loaded("h2o_skew_ccpvdz", 1);
+    narrow.eri.as_mut().unwrap().mem_per_gpu = Some(common::mp2_hessian_least_eri(&narrow, 1));
+    let (q, a, v) = {
+        let d = &plain.bus().shared().dims;
+        (d.eri.n_aux, d.n_beta - 1, d.n_ao - d.n_beta)
+    };
+    narrow.mp2.as_mut().unwrap().mem_per_gpu = Some(common::mp2_hessian_least_mp2(q, a, v));
+    let mut two = loaded("h2o_skew_ccpvdz", 1);
+    two.resources.devices = vec![0, 0];
+    for (what, config) in [("the narrowest batches", narrow), ("two GPUs", two)] {
+        let plan = common::planned_and_run(config);
+        let got = plan.output(Mp2HessianStep).total().to_vec();
+        let (off, largest) = (
+            common::max_abs_difference(&got, &want),
+            common::max_abs(&want),
+        );
+        println!("{what}: {off:.2e} off the plain run, of {largest:.3e}");
+        assert!(got.iter().all(|x| x.is_finite()), "{what}: finite");
+        assert!(off <= PLACEMENT_BAR * largest, "{what}: {off:e}");
+    }
+}
