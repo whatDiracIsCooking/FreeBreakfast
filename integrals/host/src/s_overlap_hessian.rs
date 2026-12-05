@@ -29,8 +29,11 @@ use contracts::debug_requires;
 use fb_basis::{BasisSet, SolidHarmonics};
 use fb_core::{eq, lt};
 
-use crate::gradients::{bra_bra, by_center, cartesian_block, gradient_shells, invariant_hessian};
+use crate::gradients::{
+    GradientShell, bra_bra, by_center, cartesian_block, gradient_shells, invariant_hessian,
+};
 use crate::shells::obara_saika;
+use crate::v_potential_en_hessian::to_spherical_blocks;
 
 /// `Σ_μν M_μν ∂²S_μν/∂R_Ak ∂R_Bl` over `basis`, `3 n_atom × 3 n_atom` at
 /// `(3 A + k) 3 n_atom + 3 B + l`, for the spherical `m`,
@@ -113,4 +116,44 @@ pub fn overlap_hessian(basis: &BasisSet, m: &[f64]) -> Vec<f64> {
             }
         },
     )
+}
+
+/// The shell pair `a`, `b`'s six second derivatives of the overlap by the
+/// bra's center, xx, xy, xz, yy, yz, zz, uncontracted, into `out`, each a
+/// spherical `nsph_a × nsph_b` block at `(term nsph_a + μ) nsph_b + ν`;
+/// the ket-ket block is the same and both mixed ones its negative. `cart`
+/// holds `6 ncart_a ncart_b`.
+pub(crate) fn overlap_pair(
+    (a, va): (&GradientShell, &SolidHarmonics),
+    (b, vb): (&GradientShell, &SolidHarmonics),
+    cart: &mut [f64],
+    out: &mut [f64],
+) {
+    let ncb = vb.ncart();
+    let size = va.ncart() * ncb;
+    let cart = &mut cart[..6 * size];
+    cart.fill(0.0);
+    let d = b.l + 1;
+    for &(ea, ca) in &a.primitives {
+        for &(eb, cb) in &b.primitives {
+            let s: [Vec<f64>; 3] = std::array::from_fn(|k| {
+                obara_saika(a.l + 2, b.l, ea, eb, a.center[k], b.center[k])
+            });
+            let at = |k: usize, i: usize, j: usize| s[k][i * d + j];
+            let d1 = |k: usize, i: usize, j: usize| by_center(ea, i, |i| at(k, i, j));
+            let c = ca * cb;
+            for (ia, pa) in va.powers().iter().enumerate() {
+                for (ib, pb) in vb.powers().iter().enumerate() {
+                    let v = [0, 1, 2].map(|k| at(k, pa[k], pb[k]));
+                    let dv = [0, 1, 2].map(|k| d1(k, pa[k], pb[k]));
+                    let dd = [0, 1, 2].map(|k| by_center(ea, pa[k], |i| d1(k, i, pb[k])));
+                    for (term, t) in bra_bra(v, dv, dd).into_iter().enumerate() {
+                        let o = &mut cart[term * size + ia * ncb + ib];
+                        *o = c.mul_add(t, *o);
+                    }
+                }
+            }
+        }
+    }
+    to_spherical_blocks(cart, (va, vb), out);
 }

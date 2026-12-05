@@ -42,8 +42,9 @@ use common::fast_tests;
 use fb_stamps::accd::coulomb_distance;
 use fb_steps::{
     CoreHamiltonianStep, DEFAULT_MEM_PER_GPU, DfHessianStep, EriManager, EriStep, GradientStep,
-    GuessStep, HessianResponseStep, HessianStep, MainBus, MetricStep, OneElectronGradientStep,
-    OneElectronHessianStep, OrthogonalizerStep, OverlapStep, ScfStep, plan,
+    GuessStep, HessianResponseStep, HessianShellStep, HessianStep, MainBus, MetricStep,
+    OneElectronGradientStep, OneElectronHessianStep, OrthogonalizerStep, OverlapStep, ScfStep,
+    plan,
 };
 
 const ALIGN: u64 = 256;
@@ -1244,6 +1245,7 @@ fn one_electron_hessian_plan(charge: i32, multiplicity: i32) -> fb_core_gpu::flo
         .add(MetricStep)
         .add(EriStep)
         .add(ScfStep)
+        .add(HessianShellStep)
         .add(OneElectronHessianStep);
     dag.build(MainBus::setup(config, Backing::Dry).unwrap())
         .unwrap()
@@ -1284,6 +1286,56 @@ fn the_one_electron_hessian_is_a_host_step_with_ws_scratch() {
         "{}",
         error.message
     );
+}
+
+/// The `hessian_shell` step alone over `xyz` in cc-pVDZ at `extra`'s
+/// resources, set up dry: it reads nothing.
+fn hessian_shell_plan(xyz: &str, extra: &str) -> fb_core_gpu::flow::Plan<MainBus> {
+    let text = format!("[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \"cc-pvdz\"\n{extra}");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
+    let config = fb_steps::Config::parse(&text, &dir).unwrap();
+    let mut dag = Dag::new();
+    dag.add(HessianShellStep);
+    dag.build(MainBus::setup(config, Backing::Dry).unwrap())
+        .unwrap()
+}
+
+/// The `hessian_shell` step, dry: a host step with no scratch, its store
+/// on the heap, S's and T's `invariant_len` doubles each and V's
+/// `potential_len`, the lengths setup counted ([`fb_steps::Dims`]) those of
+/// the layout at the run's threshold; benzene's under a 1 MiB cap refused
+/// `Unsupported` in its `mem_budget`, naming the step.
+#[test]
+fn the_hessian_shell_store_is_its_layouts_bytes_on_the_heap() {
+    use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
+    let plan = hessian_shell_plan("h2o.xyz", "");
+    let shared = plan.bus().shared();
+    assert_eq!(
+        <HessianShellStep as Step<MainBus>>::placement(shared),
+        Placement::Host
+    );
+    let layout = HessianLayout::new(
+        &shared.basis,
+        &fb_integrals_host::v_potential_en::point_charges(&shared.molecule),
+        POTENTIAL_PAIR_BOUND,
+    );
+    let [st, v] = shared.dims.hessian_shell;
+    assert_eq!([st, v], [layout.invariant_len(), layout.potential_len()]);
+    assert!(st > 0 && v > 0);
+    plan.budget(&Executor::new(2)).unwrap();
+    let ledger = plan.bus().ledger();
+    assert_eq!(
+        ledger.heap_total(),
+        ((2 * st + v) * size_of::<f64>()) as u64
+    );
+    assert!(ledger.regions().iter().all(|r| r.step != "hessian_shell"));
+
+    // Benzene's store, about 13 MB, past a 1 MiB cap.
+    let error = hessian_shell_plan("benzene.xyz", "[resources]\nhost_cap_mib = 1\n")
+        .budget(&Executor::new(2))
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
+    assert!(error.message.contains("hessian_shell"), "{}", error.message);
 }
 
 /// `calculation = "hessian"` over the water in cc-pVDZ / cc-pVDZ-JKFIT at
@@ -1329,7 +1381,7 @@ fn regions_of(plan: &fb_core_gpu::flow::Plan<MainBus>, step: &str) -> Vec<(usize
 /// stacks on the device and three pinned beside M¹; `hessian`'s the
 /// harmonic analysis's on gpu0, at least the mass-weighted Hessian and its
 /// host end. Their heap, over `calculation = "gradient"`'s, exactly the
-/// four steps' `Output`s: the one-electron terms, the explicit pass's term
+/// steps' `Output`s: the one-electron store and terms, the explicit pass's term
 /// and two cross terms, the response part, U, B and `B + r`, the residuals
 /// with the dipole's three, the three MO stacks over every coordinate, the
 /// dipole's response term and the pass's weights, and the Hessian,
@@ -1351,6 +1403,7 @@ fn the_hessian_calculation_is_the_gradient_then_four_steps() {
         "one_electron_gradient",
         "df_gradient",
         "gradient",
+        "hessian_shell",
         "one_electron_hessian",
         "df_hessian",
         "hessian_response",
@@ -1425,7 +1478,9 @@ fn the_hessian_calculation_is_the_gradient_then_four_steps() {
     // stacks, the dipole's response term, and a pass's weights at its
     // `3 s` coordinates and the dipole's three columns.
     let response = x * x + 3 * vo * x + x + 3 + 3 * n * o * x + 3 * x + 2 * (w + 3) * (w + 3);
-    let heap = 4 * x * x + 3 * x * x + response + x * x + x + x + 3 * x;
+    let [st, v] = dims.hessian_shell;
+    let store = 2 * st + v;
+    let heap = 4 * x * x + 3 * x * x + response + x * x + x + x + 3 * x + store;
     assert_eq!(with - without, 8 * heap as u64);
 }
 

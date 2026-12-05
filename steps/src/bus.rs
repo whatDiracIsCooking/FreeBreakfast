@@ -23,7 +23,9 @@ use fb_core::log::LogLevel;
 use fb_core_gpu::budget::{Backing, Budget, Caps, Ledger};
 use fb_core_gpu::flow::{Bus, Locks, Slot};
 use fb_integrals::df_eri::EriDims;
+use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
 use fb_integrals_host::pool::HostPool;
+use fb_integrals_host::v_potential_en::point_charges;
 use fb_scf::{Accelerator, Algorithm, DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
 use fb_stamps::accd::{CONTRACTION_THRESHOLD, PRIMITIVE_CANDIDATE_THRESHOLD, contracted_shells};
 use serde::Deserialize;
@@ -182,6 +184,8 @@ pub struct Config {
     pub df_gradient: Option<StepTable>,
     /// The `one_electron_hessian` step's files ([`StepTable`]).
     pub one_electron_hessian: Option<StepTable>,
+    /// The `hessian_shell` step's files ([`StepTable`]).
+    pub hessian_shell: Option<StepTable>,
     /// The `df_hessian` step's files ([`StepTable`]).
     pub df_hessian: Option<StepTable>,
     /// The `hessian_response` step's files ([`StepTable`]).
@@ -330,7 +334,7 @@ impl MoleculeTable {
 /// SCF's `[overlap]`, `[core_hamiltonian]`, `[orthogonalizer]` and
 /// `[metric]`, the gradient's `[one_electron_gradient]` and
 /// `[df_gradient]`, the Hessian's `[one_electron_hessian]`,
-/// `[df_hessian]` and `[hessian_response]`, and the MP2's `[mp2_pairs]`.
+/// `[df_hessian]`, `[hessian_response]` and `[hessian_shell]`, and the MP2's `[mp2_pairs]`.
 /// None plans a step by being present.
 /// `[mp2_density]`, `[mp2_lagrangian]`, `[mp2_response]`, `[mp2_df_gradient]`
 /// and `[mp2_gradient]` are the DF-MP2 gradient's (`docs/mp2_gradient.md`,
@@ -450,6 +454,7 @@ impl Calculation {
                     "df_gradient",
                     "gradient",
                     "one_electron_hessian",
+                    "hessian_shell",
                     "df_hessian",
                     "hessian_response",
                     "hessian",
@@ -504,7 +509,7 @@ impl Calculation {
 /// values are refused, so a calculation's open shell is refused by its
 /// own table first: `[hessian]`'s before `[gradient]`'s. Every step has a
 /// row, named as the step is.
-const OPTIONAL_TABLES: [OptionalTable; 23] = [
+const OPTIONAL_TABLES: [OptionalTable; 24] = [
     OptionalTable {
         name: "guess",
         load: |c| c.guess.as_ref().is_some_and(|t| t.load),
@@ -701,6 +706,17 @@ const OPTIONAL_TABLES: [OptionalTable; 23] = [
         check: |_, _| Ok(()),
     },
     OptionalTable {
+        name: "hessian_shell",
+        load: |c| c.hessian_shell.as_ref().is_some_and(|t| t.load),
+        write: |c| c.hessian_shell.as_ref().and_then(|t| t.write),
+        writes: false,
+        planned_with: Some("hessian"),
+        span: |s| s.hessian_shell.as_ref().map(toml::Spanned::span),
+        at: |_| None,
+        absent: Absent::Allowed,
+        check: |_, _| Ok(()),
+    },
+    OptionalTable {
         name: "df_hessian",
         load: |c| c.df_hessian.as_ref().is_some_and(|t| t.load),
         write: |c| c.df_hessian.as_ref().and_then(|t| t.write),
@@ -854,6 +870,7 @@ struct Spans {
     one_electron_gradient: Option<toml::Spanned<toml::Value>>,
     df_gradient: Option<toml::Spanned<toml::Value>>,
     one_electron_hessian: Option<toml::Spanned<toml::Value>>,
+    hessian_shell: Option<toml::Spanned<toml::Value>>,
     df_hessian: Option<toml::Spanned<toml::Value>>,
     hessian_response: Option<toml::Spanned<toml::Value>>,
     mp2_pairs: Option<toml::Spanned<toml::Value>>,
@@ -2003,7 +2020,7 @@ impl Mp2Table {
 /// The table of a step that has no options of its own, named as the step
 /// is (`[overlap]`, `[core_hamiltonian]`, `[orthogonalizer]`, `[metric]`,
 /// `[one_electron_gradient]`, `[df_gradient]`, `[one_electron_hessian]`,
-/// `[df_hessian]`, `[hessian_response]`, `[mp2_pairs]`, `[mp2_density]`,
+/// `[df_hessian]`, `[hessian_response]`, `[hessian_shell]`, `[mp2_pairs]`, `[mp2_density]`,
 /// `[mp2_lagrangian]`, `[mp2_response]`, `[mp2_df_gradient]`,
 /// `[mp2_gradient]`): its `load` and `write` alone
 /// (`docs/step_files.md`, "Config"). None is required, and none plans its
@@ -2298,12 +2315,17 @@ pub struct Dims {
     /// sizing input: the orbital shells and primitives, the shell pairs,
     /// their classes and columns, and the aux basis's counts.
     pub eri: EriDims,
+    /// The one-electron Hessian store's lengths, S's (and T's) and V's
+    /// at its kept pairs ([`HessianLayout`]).
+    pub hessian_shell: [usize; 2],
 }
 
 impl Dims {
     /// Count the dimensions of `molecule`, `basis`, `aux` and the
     /// occupations `(n_alpha, n_beta)` ([`MoleculeTable::occupations`]),
-    /// building no array ([`EriDims::count`]).
+    /// building no array ([`EriDims::count`]) but the one-electron Hessian
+    /// store's offset tables, `n_shell²` each, which its lengths are read
+    /// from and which are dropped here.
     #[must_use]
     pub fn count(
         molecule: &Molecule,
@@ -2312,6 +2334,7 @@ impl Dims {
         (n_alpha, n_beta): (usize, usize),
     ) -> Dims {
         let eri = EriDims::count(basis, aux);
+        let layout = HessianLayout::new(basis, &point_charges(molecule), POTENTIAL_PAIR_BOUND);
         Dims {
             n_atom: basis.natoms() as usize,
             n_alpha,
@@ -2319,6 +2342,7 @@ impl Dims {
             n_core: core_orbital_count(molecule.atoms()) as usize,
             n_ao: eri.n_ao,
             eri,
+            hessian_shell: [layout.invariant_len(), layout.potential_len()],
         }
     }
 }
@@ -2420,6 +2444,7 @@ pub struct MainBus {
     pub(crate) mp2_df_gradient: Slot<Mp2DfGradientOutput>,
     pub(crate) mp2_gradient: Slot<Mp2GradientOutput>,
     pub(crate) mo_store: Slot<crate::steps::mo_store::MoStoreOutput>,
+    pub(crate) hessian_shell: Slot<crate::steps::hessian_shell::HessianShellOutput>,
     /// The CPHF's tests' probe of the system with no `hessian_response`.
     #[cfg(test)]
     pub(crate) cphf_probe: Slot<crate::steps::cphf::tests::Solved>,
@@ -2594,6 +2619,7 @@ impl MainBus {
             mp2_df_gradient: Slot::new(),
             mp2_gradient: Slot::new(),
             mo_store: Slot::new(),
+            hessian_shell: Slot::new(),
             #[cfg(test)]
             cphf_probe: Slot::new(),
             #[cfg(test)]

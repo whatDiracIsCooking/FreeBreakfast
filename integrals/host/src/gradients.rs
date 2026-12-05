@@ -39,6 +39,8 @@ pub(crate) struct GradientShell {
     pub(crate) center: [f64; 3],
     /// The atom the shell sits on, the row of the gradient it moves.
     pub(crate) atom: usize,
+    /// The shell's place in the basis, and in [`gradient_shells`]' list.
+    pub(crate) index: usize,
     /// The shell's first spherical function.
     pub(crate) row0: usize,
     /// Each primitive's exponent and coefficient, as the basis holds them.
@@ -62,6 +64,7 @@ pub(crate) fn gradient_shells(basis: &BasisSet) -> (Vec<GradientShell>, Vec<Rang
                 l: shell.angular_momentum() as usize,
                 center: [c.x, c.y, c.z],
                 atom,
+                index,
                 row0: basis.ao_offset_sphe(index as u32) as usize,
                 primitives: shell
                     .primitives()
