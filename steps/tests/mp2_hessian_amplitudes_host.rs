@@ -207,10 +207,12 @@ fn the_step_unplanned_is_refused_by_name() {
 /// calculation's plan makes, the fitted derivative transform's
 /// (`EriManager::transform_derivative_least` between the active occupied
 /// orbitals and the virtuals) among them, and over setup's: `Unsupported`
-/// from `eri`'s budget naming the key, its value and the bytes, before the
-/// manager is made.
+/// naming the key and its value, before the manager is made. The largest
+/// call is `hessian_response`'s batch of one atom since the derivative J/K
+/// at P's least is a block of one column a factor (#2746), so that step's
+/// own budget refuses it before `eri`'s fold does.
 #[test]
-fn an_eri_limit_under_the_plans_least_is_refused_by_eri() {
+fn an_eri_limit_under_the_plans_least_is_refused() {
     let bus = MainBus::setup(config("", &tables("")), Backing::Dry).unwrap();
     let (d, aux) = (&bus.shared().dims, bus.shared().aux.as_ref().unwrap());
     let (a, v) = (d.n_beta - 1, d.n_ao - d.n_beta);
@@ -220,10 +222,6 @@ fn an_eri_limit_under_the_plans_least_is_refused_by_eri() {
     let eri = |limit: u64| config(&format!("mem_per_gpu = {limit}\n"), &tables(""));
     let error = refused("a byte under", dry(eri(least - 1), true));
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
-    let named = format!("[eri] mem_per_gpu = {}: the plan's calls", least - 1);
+    let named = format!("[eri] mem_per_gpu = {}:", least - 1);
     assert!(error.message.contains(&named), "{error}");
-    assert!(
-        error.message.contains(&format!("take {least} bytes")),
-        "{error}"
-    );
 }
