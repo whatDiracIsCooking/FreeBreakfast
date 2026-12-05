@@ -64,6 +64,17 @@
 //! one task per atom, folded in the atoms' order: bitwise the same on any
 //! thread count too.
 //!
+//! **A run at a time.** The second derivatives are built into, and
+//! contracted from, a run of atoms' part of the store alone
+//! ([`invariant_run`](HessianLayout::invariant_run),
+//! [`potential_run`](HessianLayout::potential_run)), each contraction
+//! adding the run's atoms into the caller's Hessian, so a caller that
+//! cannot hold the whole store builds and contracts it a run at a time
+//! ([`batches`](HessianLayout::batches)) in one run's space. The fold
+//! adds each atom in the atoms' order whichever run holds it, so the
+//! Hessian is bitwise the whole store's. The first derivatives are
+//! gathered from the whole store.
+//!
 //! [`overlap_hessian`]: crate::s_overlap_hessian::overlap_hessian
 //! [`overlap_derivative_into`]: crate::one_electron_derivative::overlap_derivative_into
 //! [`kinetic_hessian`]: crate::t_kinetic_hessian::kinetic_hessian
@@ -78,7 +89,7 @@ use fb_core::{eq, le, lt};
 use rayon::prelude::*;
 
 use crate::boys::MAX_ORDER;
-use crate::gradients::{GradientShell, gradient_shells, invariant_hessian, per_atom};
+use crate::gradients::{GradientShell, gradient_shells, per_atom};
 use crate::one_electron_derivative::{
     Scratch, kinetic_pair as kinetic_first_pair, overlap_pair as overlap_first_pair,
     potential_pair as potential_first_pair,
@@ -255,6 +266,61 @@ impl HessianLayout {
         self.dropped_bound
     }
 
+    /// Where the atoms `atoms`' second derivatives sit in S's or T's
+    /// store: their run, one after another in the atoms' order.
+    #[debug_requires(le!(atoms.end, self.natom()), "the atoms are the layout's")]
+    #[debug_requires(le!(atoms.start, atoms.end), "the run is ordered")]
+    #[must_use]
+    pub fn invariant_run(&self, atoms: Range<usize>) -> Range<usize> {
+        self.invariant_runs[atoms.start]..self.invariant_runs[atoms.end]
+    }
+
+    /// Where the atoms `atoms`' second derivatives sit in V's store.
+    #[debug_requires(le!(atoms.end, self.natom()), "the atoms are the layout's")]
+    #[debug_requires(le!(atoms.start, atoms.end), "the run is ordered")]
+    #[must_use]
+    pub fn potential_run(&self, atoms: Range<usize>) -> Range<usize> {
+        self.potential_runs[atoms.start]..self.potential_runs[atoms.end]
+    }
+
+    /// The atoms cut into runs, in order, each the longest whose S, T and
+    /// V runs each hold at most `limit` values, an atom whose own run is
+    /// past it a run alone: what a caller that cannot hold the whole store
+    /// builds and contracts at a time (the module's "A run at a time").
+    ///
+    /// ```
+    /// use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
+    /// use fb_integrals_host::v_potential_en::point_charges;
+    ///
+    /// let water = fb_io::xyz::parse_xyz("3\n\nO 0 0 0\nH 0 0.76 0.59\nH 0 -0.76 0.59\n", 0, 1)
+    ///     .unwrap();
+    /// let basis = fb_io::basis::resolve_basis("sto-3g")
+    ///     .unwrap()
+    ///     .primitive_normalized()
+    ///     .place(&water)
+    ///     .unwrap();
+    /// let layout = HessianLayout::new(&basis, &point_charges(&water), POTENTIAL_PAIR_BOUND);
+    /// assert_eq!(layout.batches(layout.potential_len()), [0..3]);
+    /// assert_eq!(layout.batches(0), [0..1, 1..2, 2..3]);
+    /// ```
+    #[must_use]
+    pub fn batches(&self, limit: usize) -> Vec<Range<usize>> {
+        let fits = |atoms: Range<usize>| {
+            self.invariant_run(atoms.clone()).len() <= limit
+                && self.potential_run(atoms).len() <= limit
+        };
+        let mut out = Vec::new();
+        let mut start = 0;
+        for end in 2..=self.natom() {
+            if !fits(start..end) {
+                out.push(start..end - 1);
+                start = end - 1;
+            }
+        }
+        out.push(start..self.natom());
+        out
+    }
+
     /// The atoms.
     fn natom(&self) -> usize {
         self.atoms.len()
@@ -288,7 +354,8 @@ impl HessianLayout {
         out
     }
 
-    /// S's or T's run of the atoms `atoms`, built by `pair` into `out`.
+    /// S's or T's run of the atoms `atoms`, built by `pair` into `out`,
+    /// that run.
     fn build_invariant(
         &self,
         basis: &BasisSet,
@@ -304,12 +371,11 @@ impl HessianLayout {
     ) {
         let views = SolidHarmonics::through(basis);
         let ncart = views[self.l].ncart();
-        let run = &mut out[self.invariant_runs[atoms.start]..self.invariant_runs[atoms.end]];
         let blocks = self.blocks(
             atoms,
             &self.invariant,
             |a, b| 6 * nsph(a.l) * nsph(b.l),
-            run,
+            out,
         );
         blocks.into_par_iter().for_each_init(
             || vec![0.0; 6 * ncart * ncart],
@@ -320,28 +386,35 @@ impl HessianLayout {
         );
     }
 
-    /// S's blocks of the atoms `atoms` into their run of `out`, the whole
-    /// store, [`invariant_len`](Self::invariant_len) long; every other
-    /// value is left as it is.
-    #[debug_requires(eq!(out.len(), self.invariant_len()), "out is the whole store")]
+    /// S's blocks of the atoms `atoms` into `out`, their run of the store
+    /// ([`invariant_run`](Self::invariant_run)), the whole store for every
+    /// atom.
     #[debug_requires(le!(atoms.end, self.natom()), "the atoms are the layout's")]
     #[debug_requires(le!(atoms.start, atoms.end), "the run is ordered")]
+    #[debug_requires(
+        eq!(out.len(), self.invariant_run(atoms.clone()).len()),
+        "out is the atoms' run"
+    )]
     pub fn overlap_into(&self, basis: &BasisSet, atoms: Range<usize>, out: &mut [f64]) {
         self.build_invariant(basis, atoms, out, overlap_pair);
     }
 
     /// T's blocks of the atoms `atoms`, as
     /// [`overlap_into`](Self::overlap_into)'s.
-    #[debug_requires(eq!(out.len(), self.invariant_len()), "out is the whole store")]
     #[debug_requires(le!(atoms.end, self.natom()), "the atoms are the layout's")]
     #[debug_requires(le!(atoms.start, atoms.end), "the run is ordered")]
+    #[debug_requires(
+        eq!(out.len(), self.invariant_run(atoms.clone()).len()),
+        "out is the atoms' run"
+    )]
     pub fn kinetic_into(&self, basis: &BasisSet, atoms: Range<usize>, out: &mut [f64]) {
         self.build_invariant(basis, atoms, out, kinetic_pair);
     }
 
     /// V's kept blocks of the atoms `atoms` against the nuclei `charges`,
-    /// the layout's, into their run of `out`, the whole store,
-    /// [`potential_len`](Self::potential_len) long.
+    /// the layout's, into `out`, their run of V's store
+    /// ([`potential_run`](Self::potential_run)), the whole store for every
+    /// atom.
     #[debug_requires(
         eq!(charges.len(), self.natom()),
         "one charge per atom of the layout"
@@ -350,9 +423,12 @@ impl HessianLayout {
         le!(2 * self.l + 2, MAX_ORDER),
         "no shell is past the Boys tables' l, two orders up"
     )]
-    #[debug_requires(eq!(out.len(), self.potential_len()), "out is the whole store")]
     #[debug_requires(le!(atoms.end, self.natom()), "the atoms are the layout's")]
     #[debug_requires(le!(atoms.start, atoms.end), "the run is ordered")]
+    #[debug_requires(
+        eq!(out.len(), self.potential_run(atoms.clone()).len()),
+        "out is the atoms' run"
+    )]
     pub fn potential_en_into(
         &self,
         basis: &BasisSet,
@@ -362,12 +438,11 @@ impl HessianLayout {
     ) {
         let views = SolidHarmonics::through(basis);
         let natom = self.natom();
-        let run = &mut out[self.potential_runs[atoms.start]..self.potential_runs[atoms.end]];
         let blocks = self.blocks(
             atoms,
             &self.potential,
             |a, b| pair_len(natom, nsph(a.l), nsph(b.l)),
-            run,
+            out,
         );
         blocks.into_par_iter().for_each_init(
             || PairScratch::new(self.l, natom),
@@ -634,10 +709,14 @@ impl HessianLayout {
             .and_then(|nn| nn.checked_mul(3 * atoms.len()))
     }
 
-    /// `Σ_μν M_μν ∂²X_μν/∂R_Ak ∂R_Bl` of S's or T's store `store`, for the
-    /// spherical `m`, `nao_sphe × nao_sphe` column-major, laid out as
-    /// [`overlap_hessian`](crate::s_overlap_hessian::overlap_hessian)'s
-    /// result, `(M + Mᵀ) / 2` alone reaching it.
+    /// `Σ_μν M_μν ∂²X_μν/∂R_Ak ∂R_Bl` of the atoms `atoms`' pairs, from
+    /// `store`, their run of S's or T's store
+    /// ([`invariant_run`](Self::invariant_run)), added into `h`, laid out
+    /// as [`overlap_hessian`](crate::s_overlap_hessian::overlap_hessian)'s
+    /// result, for the spherical `m`, `nao_sphe × nao_sphe` column-major,
+    /// `(M + Mᵀ) / 2` alone reaching it. Every atom's runs in turn, into a
+    /// zeroed `h`, give the whole store's contraction bitwise (the
+    /// module's "A run at a time").
     ///
     /// ```
     /// use fb_integrals_host::hessian_store::HessianLayout;
@@ -656,47 +735,92 @@ impl HessianLayout {
     /// layout.overlap_into(&basis, 0..3, &mut s);
     /// let n = basis.nao_sphe() as usize;
     /// let m = vec![1.0; n * n];
-    /// let (stored, direct) = (layout.contract_invariant(&s, &m), overlap_hessian(&basis, &m));
-    /// for (a, b) in stored.iter().zip(&direct) {
+    /// let mut stored = vec![0.0; 81];
+    /// layout.contract_invariant(&s, 0..3, &m, &mut stored);
+    /// for (a, b) in stored.iter().zip(&overlap_hessian(&basis, &m)) {
     ///     assert!((a - b).abs() <= 1e-13);
     /// }
     /// ```
-    #[debug_requires(eq!(store.len(), self.invariant_len()), "store is S's or T's")]
+    #[debug_requires(le!(atoms.end, self.natom()), "the atoms are the layout's")]
+    #[debug_requires(le!(atoms.start, atoms.end), "the run is ordered")]
+    #[debug_requires(
+        eq!(store.len(), self.invariant_run(atoms.clone()).len()),
+        "store is the atoms' run of S's or T's"
+    )]
     #[debug_requires(eq!(Some(m.len()), self.n.checked_mul(self.n)), "m is nao_sphe × nao_sphe")]
-    #[must_use]
-    pub fn contract_invariant(&self, store: &[f64], m: &[f64]) -> Vec<f64> {
-        let (n, ns) = (self.n, self.shells.len());
-        invariant_hessian(
+    #[debug_requires(eq!(h.len(), 9 * self.natom() * self.natom()), "h is 3 n_atom × 3 n_atom")]
+    pub fn contract_invariant(&self, store: &[f64], atoms: Range<usize>, m: &[f64], h: &mut [f64]) {
+        let (n, ns, natom) = (self.n, self.shells.len(), self.natom());
+        let n3 = 3 * natom;
+        let first = self.invariant_runs[atoms.start];
+        // The fold of the contracted forms' `invariant_hessian`, into `h`,
+        // over the run's atoms alone.
+        per_atom(
             &self.shells,
             &self.atoms,
+            false,
+            6 * natom,
             || (),
             |(), x, a, b| {
-                let block = &store[self.invariant[a.index * ns + b.index]..];
+                if !atoms.contains(&a.atom) {
+                    return;
+                }
+                let block = &store[self.invariant[a.index * ns + b.index] - first..];
                 let (nsa, nsb) = (nsph(a.l), nsph(b.l));
                 let mut sum = [0.0; 6];
                 for (term, s) in sum.iter_mut().enumerate() {
                     let block = &block[term * nsa * nsb..][..nsa * nsb];
                     *s = 2.0 * dot_block(block, m, n, (a.row0, nsa), (b.row0, nsb));
                 }
-                for (o, v) in x.iter_mut().zip(sum) {
+                for (o, v) in x[6 * b.atom..6 * b.atom + 6].iter_mut().zip(sum) {
                     *o += v;
                 }
             },
-        )
+            |a, x| {
+                if !atoms.contains(&a) {
+                    return;
+                }
+                for (b, x) in x.as_chunks::<6>().0.iter().enumerate().take(a) {
+                    let full = [[x[0], x[1], x[2]], [x[1], x[3], x[4]], [x[2], x[4], x[5]]];
+                    for (k, row) in full.iter().enumerate() {
+                        for (l, &v) in row.iter().enumerate() {
+                            h[(3 * a + k) * n3 + 3 * a + l] += v;
+                            h[(3 * b + k) * n3 + 3 * b + l] += v;
+                            h[(3 * a + k) * n3 + 3 * b + l] -= v;
+                            h[(3 * b + k) * n3 + 3 * a + l] -= v;
+                        }
+                    }
+                }
+            },
+        );
     }
 
-    /// `Σ_μν M_μν ∂²V_μν/∂R_Ak ∂R_Bl` of V's store `store`, the nuclei's
-    /// own motion included, as
+    /// `Σ_μν M_μν ∂²V_μν/∂R_Ak ∂R_Bl` of the atoms `atoms`' pairs, from
+    /// `store`, their run of V's store
+    /// ([`potential_run`](Self::potential_run)), the nuclei's own motion
+    /// included, added into `h` as
+    /// [`contract_invariant`](Self::contract_invariant)'s, laid out as
     /// [`potential_en_hessian`](crate::v_potential_en_hessian::potential_en_hessian)'s
     /// result.
-    #[debug_requires(eq!(store.len(), self.potential_len()), "store is V's")]
+    #[debug_requires(le!(atoms.end, self.natom()), "the atoms are the layout's")]
+    #[debug_requires(le!(atoms.start, atoms.end), "the run is ordered")]
+    #[debug_requires(
+        eq!(store.len(), self.potential_run(atoms.clone()).len()),
+        "store is the atoms' run of V's"
+    )]
     #[debug_requires(eq!(Some(m.len()), self.n.checked_mul(self.n)), "m is nao_sphe × nao_sphe")]
-    #[must_use]
-    pub fn contract_potential_en(&self, store: &[f64], m: &[f64]) -> Vec<f64> {
+    #[debug_requires(eq!(h.len(), 9 * self.natom() * self.natom()), "h is 3 n_atom × 3 n_atom")]
+    pub fn contract_potential_en(
+        &self,
+        store: &[f64],
+        atoms: Range<usize>,
+        m: &[f64],
+        h: &mut [f64],
+    ) {
         let (n, ns, natom) = (self.n, self.shells.len(), self.natom());
         let n3 = 3 * natom;
+        let first = self.potential_runs[atoms.start];
         let all = terms();
-        let mut h = vec![0.0; n3 * n3];
         per_atom(
             &self.shells,
             &self.atoms,
@@ -705,11 +829,12 @@ impl HessianLayout {
             || (),
             |(), g, a, b| {
                 let at = self.potential[a.index * ns + b.index];
-                if at == NONE {
+                if at == NONE || !atoms.contains(&a.atom) {
                     return;
                 }
                 let (nsa, nsb) = (nsph(a.l), nsph(b.l));
                 let weight = if a.index == b.index { 1.0 } else { 2.0 };
+                let at = at - first;
                 let block = &store[at..at + pair_len(natom, nsa, nsb)];
                 for (c, nucleus) in block.chunks_exact(TERMS * nsa * nsb).enumerate() {
                     let mut f = [0.0; TERMS];
@@ -719,13 +844,15 @@ impl HessianLayout {
                     add_nucleus(&all, &f, [a.atom, b.atom], c, n3, g);
                 }
             },
-            |_, g| {
+            |a, g| {
+                if !atoms.contains(&a) {
+                    return;
+                }
                 for (to, from) in h.iter_mut().zip(g) {
                     *to += from;
                 }
             },
         );
-        h
     }
 }
 

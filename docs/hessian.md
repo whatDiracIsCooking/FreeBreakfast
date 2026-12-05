@@ -528,6 +528,7 @@ refuses it. An optional `[hessian]` table:
 | `tolerance` | `1e-6` | The CPHF's absolute tolerance on each column's residual norm, the coordinates' and the dipole's; above 0. The response term and the dipole derivative read U in forms stationary in the solves, so the default is set from their second-order bound ("The bars") |
 | `max_iterations` | `100` | The most sweeps a batch takes; a column still above the tolerance fails the run, naming the step |
 | `moment_derivatives` | `1` | The highest order of the moments whose nuclear derivatives `hessian` forms, 1 to 3: the dipole's alone, then the quadrupole's and the octupole's too, written to `hessian.json` ("Intensities") |
+| `one_electron_bytes` | unset | The most bytes of the one-electron second derivatives held at once: past it they are built and contracted a run of atoms at a time, each run within it ("The one-electron store"). Unset, the whole store is held when it fits the host cap, and otherwise the runs are of 256 MiB |
 | `explicit_orbital_hessian` | `false` | The CPHF's product a pass over the explicit orbital Hessian's triangle, built once from the MO store, in place of a pass over the fitted tensor ("The explicit orbital Hessian"); the plan refuses the store past the host cap |
 | `mo_store_product` | absent | The CPHF's products and G(D_S^x) from the MO store's blocks, only the vir-occ and occ-occ blocks the response reads ("The CPHF's product from the MO store"). Absent, on, but a plan the budget refuses with the store is planned once more without it, the fitted passes, logged; `true` keeps the refusal, naming the key; `false` a J/K pass over the fitted tensor |
 
@@ -653,13 +654,31 @@ layout, `2 invariant_len + potential_len` doubles of the second
 derivatives and `2 first_len + potential_first_len + metric_first_len`
 of the first; setup counts the lengths into `Dims::hessian_shell` and
 `Dims::hessian_shell_first`, so the dry plan carries the store's bytes
-and the files' shapes. A store past the host cap is refused when
-the step is budgeted, `Unsupported` naming its lengths and the cap, so
-`--budget-only` says so before the SCF. There is no fallback to the
-contracted forms or to a build a batch of nuclei at a time: by the
-counts, V's store grows as `n_atom ×` kept pairs: 319 MB at gly5
-("The constants phase"), an estimated 2 to 3 GB at gly10, which a host
-holds.
+and the files' shapes.
+
+**Past the host cap** the second derivatives are built and contracted a
+run of atoms at a time (#2658), the batched path an O(N³) tensor has
+([`memory.md`](memory.md), "Batched only"): V's store grows as `n_atom ×`
+kept pairs, 319 MB at gly5 ("The constants phase") and an estimated 2 to
+3 GB at gly10. When the seven stores together pass the host cap, or the
+second derivatives pass `[hessian] one_electron_bytes` when it is set,
+`hessian_shell` holds the first derivatives and M¹ alone, what
+`hessian_response` gathers whole, and `one_electron_hessian` builds S's,
+T's and V's second derivatives itself after the SCF, one run of atoms
+(`HessianLayout::batches`) and one operator at a time into one run's
+space of its pinned scratch beside W, each contracted before the next.
+A run is the longest run of atoms whose S, T and V runs each hold at
+most the key's bytes, 256 MiB with it unset, an atom past it a run
+alone; the layout's contraction adds each atom into the Hessian in the
+atoms' order whichever run holds it, so the terms are bitwise the whole
+store's. The path costs the build's overlap with the SCF, not its
+result, and the step logs at `info` the runs and their space. The first
+derivatives stay whole: the response gathers them a run of atoms of its
+own batch at a time, so only first derivatives past the host cap refuse
+the plan, `Unsupported` naming their lengths and the cap, when the step
+is budgeted, so `--budget-only` says so before the SCF; at gly5 they are
+94 MB of the 429. A step that holds no second derivative has no files,
+so its plan's `[hessian_shell] load` or `write` is refused.
 
 **The build.** One rayon task per shell pair, each block written once
 from the pair's own primitives: bitwise the same on any thread count, as

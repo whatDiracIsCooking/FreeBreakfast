@@ -12,6 +12,15 @@
 //! computes no integral. A host step: no GPU, no library, no lock, so the
 //! executor runs it beside the device work.
 //!
+//! **Past the host cap** (`hessian_shell`'s "Past the host cap"), where
+//! `hessian_shell` holds no second derivative, the step builds them
+//! itself, a run of atoms at a time
+//! ([`second_derivative_runs`]), each of S, T and V in turn into one
+//! run's space of its pinned scratch beside W, contracting each before
+//! the next: the same Hessian, bitwise (the layout's "A run at a time"),
+//! each run's integrals on its own `install`. It logs at `info` the runs
+//! it took and their space.
+//!
 //! **Its files** (`docs/step_files.md`, "Files"), off by default:
 //! `kinetic_hessian.npy`, `potential_hessian.npy`, `overlap_hessian.npy`
 //! and `nuclear_repulsion_hessian.npy`, each term `3 n_atom × 3 n_atom` in
@@ -19,17 +28,21 @@
 //! under a temporary name then renamed. A load reads them in place of the
 //! integrals and writes the bytes it read.
 
+use std::ops::Range;
+
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
+use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, Span};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
+use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
+use fb_integrals_host::v_potential_en::point_charges;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::hessian::{read_square, write_square};
-use crate::steps::hessian_shell::HessianShellStep;
+use crate::steps::hessian_shell::{HessianShellStep, second_derivative_runs};
 use crate::steps::one_electron_gradient::energy_weighted_density;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, GPU0, staging};
+use crate::steps::{Files, GPU0};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -70,6 +83,24 @@ impl OneElectronHessianOutput {
     }
 }
 
+/// The step's pinned scratch: W, `n_ao²`, then, with `runs`, the largest
+/// of their S and V runs ([`HessianLayout::invariant_run`],
+/// [`HessianLayout::potential_run`]).
+fn tenants(n: usize, layout: &HessianLayout, runs: &[Range<usize>]) -> (Layout, [Span<f64>; 2]) {
+    let space = runs
+        .iter()
+        .map(|atoms| {
+            let st = layout.invariant_run(atoms.clone()).len();
+            st.max(layout.potential_run(atoms.clone()).len())
+        })
+        .max()
+        .unwrap_or(0);
+    let mut l = Layout::new();
+    let w = l.span(n * n);
+    let run = l.span(space);
+    (l, [w, run])
+}
+
 /// The four terms' files, in the `Output`'s order, each
 /// `3 n_atom × 3 n_atom`.
 const FILES: [&str; 4] = [
@@ -89,7 +120,9 @@ impl Step<MainBus> for OneElectronHessianStep {
     }
 
     /// The four terms on the heap, `(3 n_atom)²` doubles each, and W's
-    /// `n_ao²` in the pinned scratch, the host's one scratch kind.
+    /// `n_ao²` in the pinned scratch, the host's one scratch kind; where
+    /// `hessian_shell` holds no second derivative, a run's space beside
+    /// it (the module doc's "Past the host cap").
     ///
     /// # Errors
     /// `Unsupported` for an open shell: W is the closed shell's.
@@ -103,8 +136,14 @@ impl Step<MainBus> for OneElectronHessianStep {
                 dims.n_beta
             )));
         }
-        let n = dims.n_ao;
-        budget.scratch(GPU0, Kind::Pinned, staging(n * n).0.bytes());
+        let layout = HessianLayout::new(
+            &shared.basis,
+            &point_charges(&shared.molecule),
+            POTENTIAL_PAIR_BOUND,
+        );
+        let runs = second_derivative_runs(shared, &layout).unwrap_or_default();
+        let (pinned, _) = tenants(dims.n_ao, &layout, &runs);
+        budget.scratch(GPU0, Kind::Pinned, pinned.bytes());
         let coordinates = 3 * dims.n_atom;
         let terms = coordinates * coordinates;
         Ok(OneElectronHessianOutput {
@@ -137,24 +176,60 @@ impl Step<MainBus> for OneElectronHessianStep {
         }
         let scf = view.read(ScfStep);
         let n = shared.dims.n_ao;
-        let mut w = scratch.pinned(GPU0, staging(n * n).1);
-        let _terms = scope!(info, "one-electron terms");
-        energy_weighted_density(n, shared.dims.n_beta, scf.c(), scf.epsilon(), &mut w);
         let store = view.read(HessianShellStep);
         let layout = store.layout();
-        let integrals = scope!("second-derivative contractions");
-        let (kinetic, potential, overlap) = shared.host_pool().install(|| {
-            (
-                layout.contract_invariant(store.kinetic(), scf.d()),
-                layout.contract_potential_en(store.potential(), scf.d()),
-                layout.contract_invariant(store.overlap(), &w),
-            )
-        });
-        drop(integrals);
-        out.kinetic.copy_from_slice(&kinetic);
-        out.potential.copy_from_slice(&potential);
-        for (o, s) in out.overlap.iter_mut().zip(&overlap) {
-            *o = -s;
+        let runs = second_derivative_runs(shared, layout);
+        let (_, [w, space]) = tenants(n, layout, runs.as_deref().unwrap_or_default());
+        let mut w = scratch.pinned(GPU0, w);
+        let mut space = scratch.pinned(GPU0, space);
+        let _terms = scope!(info, "one-electron terms");
+        energy_weighted_density(n, shared.dims.n_beta, scf.c(), scf.epsilon(), &mut w);
+        for term in [&mut out.kinetic, &mut out.potential, &mut out.overlap] {
+            term.fill(0.0);
+        }
+        let every = 0..shared.dims.n_atom;
+        let pool = shared.host_pool();
+        if let Some(runs) = &runs {
+            log::info!(
+                "step '{}': the second derivatives {} runs of atoms at a time, each in {} bytes",
+                Self::NAME,
+                runs.len(),
+                space.len() * size_of::<f64>()
+            );
+            let (basis, charges) = (&shared.basis, point_charges(&shared.molecule));
+            let _built = scope!("second-derivative builds and contractions");
+            for atoms in runs {
+                let (st, v) = (
+                    layout.invariant_run(atoms.clone()).len(),
+                    layout.potential_run(atoms.clone()).len(),
+                );
+                pool.install(|| {
+                    let x = &mut space[..st];
+                    layout.kinetic_into(basis, atoms.clone(), x);
+                    layout.contract_invariant(x, atoms.clone(), scf.d(), &mut out.kinetic);
+                    layout.overlap_into(basis, atoms.clone(), x);
+                    layout.contract_invariant(x, atoms.clone(), &w, &mut out.overlap);
+                    let x = &mut space[..v];
+                    layout.potential_en_into(basis, &charges, atoms.clone(), x);
+                    layout.contract_potential_en(x, atoms.clone(), scf.d(), &mut out.potential);
+                });
+            }
+        } else {
+            let _contractions = scope!("second-derivative contractions");
+            pool.install(|| {
+                let d = scf.d();
+                layout.contract_invariant(store.kinetic(), every.clone(), d, &mut out.kinetic);
+                layout.contract_potential_en(
+                    store.potential(),
+                    every.clone(),
+                    d,
+                    &mut out.potential,
+                );
+                layout.contract_invariant(store.overlap(), every, &w, &mut out.overlap);
+            });
+        }
+        for o in out.overlap.iter_mut() {
+            *o = -*o;
         }
         out.nuclear_repulsion
             .copy_from_slice(&fb_basis::molecule::nuclear_repulsion_hessian(

@@ -1307,7 +1307,10 @@ fn hessian_shell_plan(xyz: &str, extra: &str) -> fb_core_gpu::flow::Plan<MainBus
 /// `potential_first_len`, the lengths setup counted ([`fb_steps::Dims`])
 /// those of the layout at the run's threshold, and with `[eri]` `M¹`'s
 /// `metric_first_len` over its aux basis, none without; benzene's under a
-/// 1 MiB cap refused `Unsupported` in its `mem_budget`, naming the step.
+/// cap its first derivatives fit, they alone on the heap (the path past
+/// the host cap), under a 1 MiB cap refused `Unsupported` in its
+/// `mem_budget`, naming the step and its first derivatives, and a step
+/// holding no second derivative refused a `write`.
 #[test]
 fn the_hessian_shell_store_is_its_layouts_bytes_on_the_heap() {
     use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
@@ -1353,12 +1356,99 @@ fn the_hessian_shell_store_is_its_layouts_bytes_on_the_heap() {
         ((2 * st + v + 2 * st1 + v1 + m1) * size_of::<f64>()) as u64
     );
 
-    // Benzene's store, about 13 MB, past a 1 MiB cap.
+    // Benzene's store, about 13 MB, past a cap its first derivatives fit:
+    // they alone on the heap, the second built by one_electron_hessian.
+    let plan = hessian_shell_plan("benzene.xyz", "");
+    let [st, v] = plan.bus().shared().dims.hessian_shell;
+    let [st1, v1, m1] = plan.bus().shared().dims.hessian_shell_first;
+    let (second, first) = ((2 * st + v) * 8, (2 * st1 + v1 + m1) * 8);
+    let mib = first.div_ceil(1 << 20);
+    assert!(mib << 20 < first + second, "{first} and {second} bytes");
+    let plan = hessian_shell_plan(
+        "benzene.xyz",
+        &format!("[resources]\nhost_cap_mib = {mib}\n"),
+    );
+    plan.budget(&Executor::new(2)).unwrap();
+    assert_eq!(plan.bus().ledger().heap_total(), first as u64);
+    let shell = plan.output(HessianShellStep);
+    assert!(shell.overlap().is_empty() && shell.potential().is_empty());
+
+    // Its first derivatives past a 1 MiB cap.
     let error = hessian_shell_plan("benzene.xyz", "[resources]\nhost_cap_mib = 1\n")
         .budget(&Executor::new(2))
         .unwrap_err();
     assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
-    assert!(error.message.contains("hessian_shell"), "{}", error.message);
+    assert!(
+        error.message.contains("hessian_shell") && error.message.contains("first derivatives"),
+        "{}",
+        error.message
+    );
+
+    // A store not held whole has no files to write.
+    let error = hessian_shell_plan(
+        "benzene.xyz",
+        "[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[hessian]\none_electron_bytes = 0\n\
+         [hessian_shell]\nwrite = true\n",
+    )
+    .budget(&Executor::new(2))
+    .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
+    assert!(error.message.contains("load or write"), "{}", error.message);
+}
+
+/// `calculation = "hessian"` with `[hessian] one_electron_bytes = 0`,
+/// dry, the path past the host cap the key forces on the water: an atom
+/// a run (`HessianLayout::batches`), `hessian_shell`'s heap short of the
+/// second derivatives' `2 invariant_len + potential_len` doubles, and
+/// `one_electron_hessian`'s pinned scratch W's `n_ao²` and the largest
+/// atom's S or V run beside it, where the whole store's plan has W's
+/// alone.
+#[test]
+fn past_the_cap_one_electron_hessian_builds_the_second_derivatives_a_run_at_a_time() {
+    use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
+    let budgeted = |extra: &str| {
+        let (_, config) = hessian_config("h2o_hessian_runs.toml", 1, extra);
+        let plan = plan(MainBus::setup(config.unwrap(), Backing::Dry).unwrap()).unwrap();
+        plan.budget(&Executor::new(2)).unwrap();
+        plan
+    };
+    let whole = budgeted("");
+    let runs = budgeted("[hessian]\none_electron_bytes = 0\n");
+    let shared = runs.bus().shared();
+    let layout = HessianLayout::new(
+        &shared.basis,
+        &fb_integrals_host::v_potential_en::point_charges(&shared.molecule),
+        POTENTIAL_PAIR_BOUND,
+    );
+    let natom = shared.dims.n_atom;
+    assert_eq!(
+        layout.batches(0),
+        (0..natom).map(|a| a..a + 1).collect::<Vec<_>>()
+    );
+    let space = (0..natom)
+        .map(|a| {
+            layout
+                .invariant_run(a..a + 1)
+                .len()
+                .max(layout.potential_run(a..a + 1).len())
+        })
+        .max()
+        .unwrap();
+    let [st, v] = shared.dims.hessian_shell;
+    assert_eq!(
+        whole.bus().ledger().heap_total() - runs.bus().ledger().heap_total(),
+        ((2 * st + v) * 8) as u64
+    );
+    let n = shared.dims.n_ao;
+    for (plan, space) in [(&whole, 0), (&runs, space)] {
+        let mut pinned = Layout::new();
+        pinned.span::<f64>(n * n);
+        pinned.span::<f64>(space);
+        assert_eq!(
+            regions_of(plan, "one_electron_hessian"),
+            [(0, Kind::Pinned, aligned(pinned.bytes()))]
+        );
+    }
 }
 
 /// `calculation = "hessian"` over the water in cc-pVDZ / cc-pVDZ-JKFIT at

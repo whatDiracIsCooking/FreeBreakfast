@@ -36,7 +36,7 @@
 mod common;
 
 use fb_core_gpu::budget::Backing;
-use fb_core_gpu::flow::{Dag, Executor};
+use fb_core_gpu::flow::{Dag, Executor, Plan, StepTime};
 use fb_steps::{
     Calculation, CoreHamiltonianStep, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep,
     OneElectronHessianStep, OrthogonalizerStep, OverlapStep, ScfStep,
@@ -47,6 +47,34 @@ use common::max_abs_difference;
 
 /// The bar on each element of a term, hartree/bohr².
 const TERM_BAR: f64 = 1e-8;
+
+/// The chain to the SCF, loaded from the case's run directory, and the
+/// step, at `[hessian] one_electron_bytes`, executed, with its times.
+fn executed(one_electron_bytes: Option<u64>) -> (Plan<MainBus>, Vec<StepTime>) {
+    let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
+    config
+        .hessian
+        .as_mut()
+        .expect("[hessian]")
+        .one_electron_bytes = one_electron_bytes;
+    let mut dag = Dag::new();
+    dag.add(OverlapStep)
+        .add(CoreHamiltonianStep)
+        .add(GuessStep)
+        .add(OrthogonalizerStep)
+        .add(MetricStep)
+        .add(EriStep)
+        .add(ScfStep)
+        .add(HessianShellStep)
+        .add(OneElectronHessianStep);
+    let executor = Executor::new(config.resources.host_task_threads);
+    let plan = dag
+        .build(MainBus::setup(config, Backing::Real).unwrap())
+        .unwrap();
+    plan.budget(&executor).unwrap();
+    let times = plan.execute(&executor).expect("the chain and the step run");
+    (plan, times)
+}
 
 /// A `3 n_atom × 3 n_atom` reference, its rows in turn.
 fn rows(v: &Value) -> Vec<f64> {
@@ -66,24 +94,7 @@ fn the_skew_waters_one_electron_hessian_matches_pyscfs() {
         &std::fs::read_to_string(common::data("one_electron_hessian.json")).unwrap(),
     )
     .unwrap();
-    let config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
-
-    let mut dag = Dag::new();
-    dag.add(OverlapStep)
-        .add(CoreHamiltonianStep)
-        .add(GuessStep)
-        .add(OrthogonalizerStep)
-        .add(MetricStep)
-        .add(EriStep)
-        .add(ScfStep)
-        .add(HessianShellStep)
-        .add(OneElectronHessianStep);
-    let executor = Executor::new(config.resources.host_task_threads);
-    let plan = dag
-        .build(MainBus::setup(config, Backing::Real).unwrap())
-        .unwrap();
-    plan.budget(&executor).unwrap();
-    let times = plan.execute(&executor).expect("the chain and the step run");
+    let (plan, times) = executed(None);
 
     let scf = plan.output(ScfStep);
     assert!(scf.converged());
@@ -118,4 +129,38 @@ fn the_skew_waters_one_electron_hessian_matches_pyscfs() {
     report += &format!("; the step {:.3} ms", step.run.as_secs_f64() * 1e3);
     println!("{report}");
     assert!(worst_all <= TERM_BAR, "{report}");
+}
+
+/// The path past the host cap (`docs/hessian.md`, "The one-electron
+/// store"), forced on the skew water by `[hessian] one_electron_bytes =
+/// 0`: `hessian_shell` holds no second derivative and the step builds and
+/// contracts them an atom at a time, against the whole store's plan, each
+/// term within 1e-10 of its largest element, the forced-batches bar; the
+/// layout's fold makes them the same bits (`hessian_store`'s "A run at a
+/// time"), which the bar does not ask.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_run_at_a_time_past_the_cap_gives_the_whole_stores_terms() {
+    let (whole, _) = executed(None);
+    let (runs, _) = executed(Some(0));
+    assert!(runs.output(HessianShellStep).potential().is_empty());
+    assert!(!whole.output(HessianShellStep).potential().is_empty());
+    let (want, got) = (
+        whole.output(OneElectronHessianStep),
+        runs.output(OneElectronHessianStep),
+    );
+    let mut report = String::from("h2o, an atom a run against the whole store:");
+    let mut fails = false;
+    for (key, got, want) in [
+        ("kinetic", got.kinetic(), want.kinetic()),
+        ("potential", got.potential(), want.potential()),
+        ("overlap", got.overlap(), want.overlap()),
+    ] {
+        let worst = max_abs_difference(got, want);
+        let bar = 1e-10 * common::max_abs(want);
+        report += &format!(" {key} {worst:.1e} (bar {bar:.1e})");
+        fails |= worst.is_nan() || worst > bar;
+    }
+    println!("{report}");
+    assert!(!fails, "{report}");
 }

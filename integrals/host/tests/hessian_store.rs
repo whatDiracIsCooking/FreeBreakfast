@@ -185,12 +185,28 @@ fn store(
     (layout, x)
 }
 
-/// `op`'s store contracted with `m`.
-fn contract(op: Op, layout: &HessianLayout, x: &[f64], m: &[f64]) -> Vec<f64> {
+/// `op`'s store, or the atoms `atoms`' run of it, contracted with `m`
+/// into `h`.
+fn contract_into(
+    op: Op,
+    layout: &HessianLayout,
+    (x, atoms): (&[f64], Range<usize>),
+    m: &[f64],
+    h: &mut [f64],
+) {
     match op {
-        Op::S | Op::T => layout.contract_invariant(x, m),
-        Op::V => layout.contract_potential_en(x, m),
+        Op::S | Op::T => layout.contract_invariant(x, atoms, m, h),
+        Op::V => layout.contract_potential_en(x, atoms, m, h),
     }
+}
+
+/// `op`'s whole store contracted with `m`.
+fn contract(op: Op, layout: &HessianLayout, x: &[f64], m: &[f64]) -> Vec<f64> {
+    // One run of every atom.
+    let n3 = 3 * layout.batches(usize::MAX)[0].end;
+    let mut h = vec![0.0; n3 * n3];
+    contract_into(op, layout, (x, 0..n3 / 3), m, &mut h);
+    h
 }
 
 /// `charges` with every nucleus's charge but `c`'s zero.
@@ -424,8 +440,8 @@ fn the_map_moves_the_hessian_by_at_most_its_dropped_bound() {
         screened.kept_pairs() < screened.pairs(),
         "the map drops pairs"
     );
-    let got = screened.contract_potential_en(&xs, &w);
-    let want = every.contract_potential_en(&xe, &w);
+    let got = contract(Op::V, &screened, &xs, &w);
+    let want = contract(Op::V, &every, &xe, &w);
     let bar = 4.0 * max_abs(&w) * screened.dropped_bound();
     let worst = got
         .iter()
@@ -465,6 +481,57 @@ fn the_thread_count_does_not_change_a_bit() {
         }
         all
     }));
+}
+
+/// The store built and contracted a run of atoms at a time, each run
+/// into one run's space, against the whole store's contraction (the
+/// module's "A run at a time"): the same bits, each atom folded in the
+/// atoms' order whichever run holds it; on the skew water in cc-pVDZ, an
+/// atom a run, and on the ammonia in STO-3G, runs no longer than its
+/// first two atoms' run.
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-05): the store a run at a time"
+)]
+fn a_run_at_a_time_is_the_whole_stores_contraction() {
+    for (label, m, set) in cases() {
+        let basis = orbital(set, &m);
+        let charges = point_charges(&m);
+        let w = random_symmetric(SEED, basis.nao_sphe() as usize);
+        let natom = charges.len();
+        for op in OPS {
+            let (layout, x) = store(op, &basis, &charges, POTENTIAL_PAIR_BOUND);
+            let whole = contract(op, &layout, &x, &w);
+            let run = |atoms: Range<usize>| match op {
+                Op::S | Op::T => layout.invariant_run(atoms),
+                Op::V => layout.potential_run(atoms),
+            };
+            // The limit two atoms' runs reach, or one's past it.
+            let limit = if natom > 3 { run(0..2).len() } else { 0 };
+            let batches = layout.batches(limit);
+            assert!(batches.len() > 1, "{label}: {batches:?}");
+            let space = batches.iter().map(|b| run(b.clone()).len()).max().unwrap();
+            let mut buffer = vec![f64::NAN; space];
+            let mut h = vec![0.0; whole.len()];
+            for atoms in &batches {
+                let part = &mut buffer[..run(atoms.clone()).len()];
+                match op {
+                    Op::S => layout.overlap_into(&basis, atoms.clone(), part),
+                    Op::T => layout.kinetic_into(&basis, atoms.clone(), part),
+                    Op::V => layout.potential_en_into(&basis, &charges, atoms.clone(), part),
+                }
+                assert_eq!(part, &x[run(atoms.clone())], "{label} {op:?} {atoms:?}");
+                contract_into(op, &layout, (part, atoms.clone()), &w, &mut h);
+            }
+            assert!(
+                h.iter()
+                    .zip(&whole)
+                    .all(|(a, b)| a.to_bits() == b.to_bits()),
+                "{label} {op:?}: {batches:?}"
+            );
+        }
+    }
 }
 
 /// The first derivatives' store on `basis` against `charges` at
