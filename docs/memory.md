@@ -626,7 +626,9 @@ orbital basis: the CPHF's product (#2483), the explicit orbital Hessian
   beside the fitted pass it replaces, so the remainder stays B's.
 - **Every block, where it is wanted.** `calculation = "hessian"` plans
   `mo_store`, since `hessian_response` reads it, and the step builds all
-  three blocks only with `[hessian] mo_store_product` (on by default:
+  three blocks only with `[hessian] mo_store_product` (on by default where
+  the store fits the host cap beside the rest of the plan, else the
+  fitted passes:
   the CPHF's products and G(D_S^x) read them, [`hessian.md`](hessian.md),
   "The CPHF's product from the MO store"), with `[hessian]
   explicit_orbital_hessian` or with its `[mo_store]` table writing or

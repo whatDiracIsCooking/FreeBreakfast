@@ -132,7 +132,7 @@ fn response(case: &Value, mem: Option<u64>, mo_store_product: bool) -> Found {
     let name = case["name"].as_str().unwrap();
     let plan = executed(&format!("{name}_skew_ccpvdz"), |config| {
         config.eri.as_mut().unwrap().mem_per_gpu = mem;
-        config.hessian.as_mut().unwrap().mo_store_product = mo_store_product;
+        config.hessian.as_mut().unwrap().mo_store_product = Some(mo_store_product);
     });
     let scf = plan.output(ScfStep);
     let out = plan.output(HessianResponseStep);
