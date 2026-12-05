@@ -20,7 +20,7 @@ use fb_core_gpu::flow::{Held, fan_out};
 
 use super::fragments::{Fragment, broadcast, reduce};
 use super::gradient::{
-    ExchangeFactor, Kernel, Plan, copies_of, copy_out, inputs, records, three_center,
+    ExchangeFactor, Kernel, Plan, copies_of, copy_out, inputs, records, stores_of, three_center,
 };
 use super::jk_derivative::{
     CELL_FIELDS, Sizing, atom_blocks, block_sizes, bra_work, derivative_block, kept_pairs,
@@ -488,13 +488,16 @@ fn explicit(
         *h_dv = Some(ring_wait!(d_up)?);
     }
     let records = (&*bra, (&*aux_dev, &aux_rec[..], &aux_sph[..]));
+    // The gradient's Γ: one Coulomb pair, d against D, and C's store.
+    let coulomb = [(part(&*dv, 0, p.d.n_aux), mine.0)];
+    let stores = stores_of(&mine.1);
     three_center(
         p,
         run.clone(),
         gpu,
         st,
         records,
-        (&*dv, mine.clone(), pairs),
+        (&coulomb, &stores, pairs),
         (Kernel::Hessian, h),
     )?;
     if gradient_too {
@@ -504,7 +507,7 @@ fn explicit(
             gpu,
             st,
             records,
-            (&*dv, mine, pairs),
+            (&coulomb, &stores, pairs),
             (Kernel::Gradient, g),
         )?;
     }

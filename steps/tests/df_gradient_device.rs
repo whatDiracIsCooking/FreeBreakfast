@@ -60,6 +60,20 @@
 //!   product at that bar times the columns; a chunk of one column, and two
 //!   logical GPUs, against the plain run within `m ε` times the weight's
 //!   largest element (`docs/mp2_gradient.md`, "The store", "The bars").
+//! - **Pass two over a caller's store** (#2595). `EriManager::three_center`
+//!   on water at a seeded store of `5 × n_mo` columns, the right factor a
+//!   seeded `n_ao × n_mo` whose first five columns are C, and two Coulomb
+//!   pairs: against the sum of its two pieces, the store's occupied block
+//!   at `k = n_occ` with the first pair and its other columns with the
+//!   second, a call each; its split terms against the fused pass; and, at
+//!   the fitted pairs the DF-RHF pass left in the occupied block, zeros
+//!   past it, and the one pair `(d, D)`, `d = 2 Σ_i c_ii`, against that
+//!   pass's own three-center term. Then the whole at the narrowest
+//!   batches and on two logical GPUs against the plain run. Each within
+//!   1e-11: Γ is linear in the store and the pairs, so the pieces are the
+//!   same arithmetic but for the order of the sums and of the kernels'
+//!   atomic adds, `√N ε` (`docs/mp2_gradient.md`, "The store", "The
+//!   bars").
 
 #![allow(
     clippy::disallowed_macros,
@@ -125,6 +139,7 @@ struct Run {
     eri: Slot<Eri>,
     probe: Slot<ProbeOutput>,
     fit: [Slot<FitOutput>; 2],
+    store: [Slot<StoreOutput>; 5],
 }
 
 impl Bus for Run {
@@ -483,6 +498,7 @@ fn run_on(
         eri: Slot::new(),
         probe: Slot::new(),
         fit: [Slot::new(), Slot::new()],
+        store: std::array::from_fn(|_| Slot::new()),
     });
     let mut dag = Dag::new();
     dag.add(EriS).add(Probe);
@@ -1043,6 +1059,7 @@ fn fit_on(devices: &[i32]) -> ([Vec<f64>; 2], [Vec<f64>; 2], Vec<f64>) {
         eri: Slot::new(),
         probe: Slot::new(),
         fit: [Slot::new(), Slot::new()],
+        store: std::array::from_fn(|_| Slot::new()),
     });
     let mut dag = Dag::new();
     dag.add(EriS).add(FitProbe::<false>).add(FitProbe::<true>);
@@ -1170,5 +1187,283 @@ fn the_fit_over_a_callers_store_leaves_the_solve_and_its_metric_weight() {
             (0..q * q).all(|i| found[i] == found[i / q + q * (i % q)]),
             "{what}: the weight is symmetric"
         );
+    }
+}
+
+/// What a store probe computes ([`StoreProbe`]'s `WHICH`).
+const WHOLE: usize = 0;
+/// The store's occupied block, `k = n_occ`, with the first Coulomb pair.
+const OCCUPIED: usize = 1;
+/// The store's other columns with the second pair.
+const REST: usize = 2;
+/// The whole, its pairs' term and its store's apart.
+const SPLIT: usize = 3;
+/// The DF-RHF pass's fitted pairs in the occupied block, zeros past it,
+/// and its one pair `(d, D)`.
+const EMBEDDED: usize = 4;
+
+/// What a store probe leaves: its right factor and second density on
+/// gpu0, their staging, and on the host the three-center term (and, split,
+/// the store's) with the pass's batch width.
+struct StoreOutput {
+    r: DeviceBuf<f64>,
+    d2: DeviceBuf<f64>,
+    h_n2: Option<PinnedBuf<f64>>,
+    three_center: [Vec<f64>; 2],
+    width: usize,
+}
+
+/// The right factor, `n × n` of mixed sign: its first `N_OCC` columns are
+/// the probe's C ([`c_of`]).
+fn factor_of(n: usize) -> Vec<f64> {
+    c_of(n, n)
+}
+
+/// The second Coulomb pair's density, `n × n` of mixed sign, not
+/// symmetric: Γ need not be.
+fn density_of(n: usize) -> Vec<f64> {
+    (0..n * n)
+        .map(|i| ((i * 4999 % 997) as f64 / 997.0 - 0.5) * 0.3)
+        .collect()
+}
+
+/// A reader of the manager and of the DF-RHF probe that calls
+/// `EriManager::three_center` at the piece `WHICH` names. A step each,
+/// since a call carves its scratch once a step.
+#[derive(Clone, Copy)]
+struct StoreProbe<const WHICH: usize>;
+
+impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
+    const NAME: &'static str = ["whole", "occupied", "rest", "split", "embedded"][WHICH];
+    type Output = StoreOutput;
+    type Reads = (EriS, Probe);
+
+    fn slot(bus: &Run) -> &Slot<StoreOutput> {
+        &bus.store[WHICH]
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<StoreOutput> {
+        let (n, n_atom) = (s.dims.n_ao, s.basis.natoms() as usize);
+        let pairs = if matches!(WHICH, WHOLE | SPLIT) { 2 } else { 1 };
+        let (device, pinned) = EriManager::three_center_scratch(&s.dims, n_atom, pairs);
+        for gpu in 0..budget.gpus() {
+            budget.scratch(gpu, Kind::Device, device);
+            budget.scratch(gpu, Kind::Pinned, pinned);
+        }
+        lock_eri_and_every_gpu(budget);
+        Ok(StoreOutput {
+            r: budget.device(0, n * n),
+            d2: budget.device(0, n * n),
+            h_n2: Some(budget.pinned(0, n * n)),
+            three_center: [vec![0.0; 3 * n_atom], vec![0.0; 3 * n_atom]],
+            width: 0,
+        })
+    }
+
+    fn run(
+        out: &mut StoreOutput,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let (n, q, o) = (s.dims.n_ao, s.dims.n_aux, N_OCC);
+        let mut h = out.h_n2.take().expect("the staging is home");
+        h.copy_from_slice(&factor_of(n));
+        let mut h = held.gpu(0).stream().upload(&mut out.r, h)?.sync()?;
+        h.copy_from_slice(&density_of(n));
+        out.h_n2 = Some(held.gpu(0).stream().upload(&mut out.d2, h)?.sync()?);
+        let hf = view.read(Probe);
+        // d = 2 Σ_i c_ii of the DF-RHF pass's fitted pairs, and a seeded
+        // second vector.
+        let d1: Vec<f64> = (0..q)
+            .map(|row| 2.0 * (0..o).map(|i| hf.pairs[q * (i + o * i) + row]).sum::<f64>())
+            .collect();
+        let d2 = seeded(q, 1, 3);
+        let first = (&d1[..], part(&hf.d, 0, n * n));
+        let second = (&d2[..], part(&out.d2, 0, n * n));
+        // The seeded store, `(Q, i, p)` at `Q + q (i + o p)`: its occupied
+        // block is its first `o` columns p.
+        let mut store = seeded(q, o * n, 5);
+        if WHICH == EMBEDDED {
+            store.fill(0.0);
+            store[..q * o * o].copy_from_slice(&hf.pairs);
+        }
+        let left = part(&out.r, 0, n * o);
+        let (columns, pairs): (std::ops::Range<usize>, &[_]) = match WHICH {
+            OCCUPIED => (0..o, &[first]),
+            REST => (o..n, &[second]),
+            EMBEDDED => (0..n, &[first]),
+            _ => (0..n, &[first, second]),
+        };
+        let right = part(&out.r, n * columns.start, n * columns.len());
+        let slab = &store[q * o * columns.start..q * o * columns.end];
+        let [three_center, apart] = &mut out.three_center;
+        let manager = &view.read(EriS).manager;
+        manager.three_center(
+            &s.dims,
+            (&s.basis, &s.aux),
+            held,
+            scratch,
+            pairs,
+            (slab, left, right, -1.0),
+            three_center,
+            (WHICH == SPLIT).then_some(apart.as_mut_slice()),
+        )?;
+        out.width = manager.gradient_width();
+        Ok(())
+    }
+}
+
+/// What a plan of the store probes left.
+struct StoreFound {
+    /// Each probe's three-center term, by `WHICH`; the split one's two.
+    terms: [[Vec<f64>; 2]; 5],
+    /// The DF-RHF pass's three-center term, fused.
+    hf: Vec<f64>,
+    /// The whole's batch width, and the aux functions.
+    width: usize,
+    n_aux: usize,
+}
+
+/// The DF-RHF probe and the five store probes on water, on a GPU on each
+/// device of `devices`, at `mem_per_gpu`.
+fn store_on(devices: &[i32], mem_per_gpu: Option<u64>) -> StoreFound {
+    let m = water();
+    let place = |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&m).unwrap();
+    let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    let dims = EriDims::count(&basis, Some(&aux));
+    let q = dims.n_aux;
+    let packed = fb_integrals_host::df_metric::metric(&aux);
+    let mut metric = vec![0.0; q * q];
+    for p in 0..q {
+        for r in 0..=p {
+            let v = packed[p * (p + 1) / 2 + r];
+            metric[p + q * r] = v;
+            metric[r + q * p] = v;
+        }
+    }
+    let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
+    let bus = Arc::new(Run {
+        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        locks: Locks::new(devices),
+        shared: Shared {
+            basis,
+            aux,
+            dims,
+            metric,
+            mem_per_gpu,
+            job: Job::Gradient { split: false },
+        },
+        eri: Slot::new(),
+        probe: Slot::new(),
+        fit: [Slot::new(), Slot::new()],
+        store: std::array::from_fn(|_| Slot::new()),
+    });
+    let mut dag = Dag::new();
+    dag.add(EriS)
+        .add(Probe)
+        .add(StoreProbe::<WHOLE>)
+        .add(StoreProbe::<OCCUPIED>)
+        .add(StoreProbe::<REST>)
+        .add(StoreProbe::<SPLIT>)
+        .add(StoreProbe::<EMBEDDED>);
+    let plan = dag.build(bus).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).unwrap();
+    StoreFound {
+        terms: [
+            plan.output(StoreProbe::<WHOLE>).three_center.clone(),
+            plan.output(StoreProbe::<OCCUPIED>).three_center.clone(),
+            plan.output(StoreProbe::<REST>).three_center.clone(),
+            plan.output(StoreProbe::<SPLIT>).three_center.clone(),
+            plan.output(StoreProbe::<EMBEDDED>).three_center.clone(),
+        ],
+        hf: plan.output(Probe).three_center[0].clone(),
+        width: plan.output(StoreProbe::<WHOLE>).width,
+        n_aux: q,
+    }
+}
+
+/// `a + b`, element by element.
+fn sum(a: &[f64], b: &[f64]) -> Vec<f64> {
+    a.iter().zip(b).map(|(x, y)| x + y).collect()
+}
+
+/// `EriManager::three_center` on water at a seeded store of `k = n_mo`
+/// columns and two Coulomb pairs (`docs/mp2_gradient.md`, "The store",
+/// "The bars"), each within 1e-11 hartree/bohr, `√N ε` of the atomic adds:
+///
+/// - against the sum of its pieces, the store's occupied block at
+///   `k = n_occ` with the first pair and its other columns with the second,
+///   a call each: Γ is linear, so the split is exact but for the order of
+///   the sums;
+/// - its pairs' term and its store's apart, summed, against the fused
+///   pass;
+/// - at the DF-RHF pass's fitted pairs in the occupied block, zeros past
+///   it, and that pass's one pair, against that pass's own term: the
+///   DF-RHF gradient is the case `k = n_occ`;
+/// - the whole at the narrowest batches the least `[eri] mem_per_gpu`
+///   gives, many of them, and on two logical GPUs of one card, against
+///   the plain run.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn pass_two_over_a_store_of_every_orbital_is_the_sum_of_its_pieces() {
+    let plain = store_on(&[0], None);
+    let whole = &plain.terms[WHOLE][0];
+    let size = largest(whole);
+    println!(
+        "max |term| = {size:.3e}, the DF-RHF pass's {:.3e}; one batch of {} rows",
+        largest(&plain.hf),
+        plain.width
+    );
+    assert!(size > 1e-2, "the term is not empty: {whole:?}");
+    assert_eq!(plain.width, plain.n_aux, "the widest pass is one batch");
+    let pieces = sum(&plain.terms[OCCUPIED][0], &plain.terms[REST][0]);
+    assert!(
+        largest(&plain.terms[OCCUPIED][0]) > 1e-3 && largest(&plain.terms[REST][0]) > 1e-3,
+        "neither piece is empty"
+    );
+    let apart = sum(&plain.terms[SPLIT][0], &plain.terms[SPLIT][1]);
+    for (what, got, want) in [
+        ("the sum of the pieces", &pieces, whole),
+        ("the split terms' sum", &apart, whole),
+        (
+            "the DF-RHF pass's pairs embedded",
+            &plain.terms[EMBEDDED][0],
+            &plain.hf,
+        ),
+    ] {
+        let off = worst(got, want);
+        println!("{what}: max |difference| = {off:.2e}");
+        assert!(off <= SAME_BAR, "{what}: {got:?} against {want:?}");
+    }
+    let m = water();
+    let place = |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&m).unwrap();
+    let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    let least = EriManager::least_mem_per_gpu(&EriDims::count(&basis, Some(&aux)), 1, 2);
+    let narrow = store_on(&[0], Some(least));
+    let two = store_on(&[0, 0], None);
+    assert!(
+        8 * narrow.width < narrow.n_aux,
+        "the narrowest batches are many: {} rows of {}",
+        narrow.width,
+        narrow.n_aux
+    );
+    for (what, found) in [("narrowest", &narrow), ("two logical GPUs", &two)] {
+        let off = worst(&found.terms[WHOLE][0], whole);
+        println!(
+            "{what}: aux batches of at most {} rows of {}, max |against the plain run| = {off:.2e}",
+            found.width, found.n_aux
+        );
+        assert!(off <= SAME_BAR, "{what}: off the plain run by {off:e}");
     }
 }
