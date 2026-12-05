@@ -502,12 +502,48 @@ molecule.
   1.11 s at 32, for two reasons. The diagonal launch covers its whole
   square, 847 of its 1753 tiles above the diagonal at 32 against 199 of
   457 at 8. And every tile costs more at 32, diagonal or not: 405 to
-  436 µs against 170 to 175 µs, V's leading dimension being 32 × 788
-  against 8 × 788, the only thing a tile's work changes with. The
-  lower-tiles launch would save the 847 tiles, about 0.37 s, 3% of the
-  phase on this card at this width; the slower tile it would not. E_corr
-  of the seeded `B_ia` is the same to 12 digits in the walk and the
-  re-issued parts at both widths.
+  436 µs against 170 to 175 µs. E_corr of the seeded `B_ia` is the same
+  to 12 digits in the walk and the re-issued parts at both widths.
+- **The tile's cost was its transposed read, and the kernel now stages
+  it** (#2763). Not V's leading dimension: the launch alone over one V
+  of n_vir = 788 tiles, read as a block pair of `ni` orbitals by
+  `tiles / ni`, so the leading dimension is `ni` × 788 at the same tiles
+  and bytes (`ni` 1 the compact layout, the density phase's), one
+  untimed launch and one timed, one run each, on the gfx1200:
+
+  | Tiles a launch | 64 | 64 | 256 | 256 | 1024 | 1024 |
+  |---|---|---|---|---|---|---|
+  | Leading dimension | 788 | 8 × 788 | 788 | 16 × 788 | 788 | 32 × 788 |
+  | Before, a tile | 150 µs | 151 µs | 462 µs | 466 µs | 419 µs | 438 µs |
+  | Now, a tile | 85 µs | 85 µs | 49 µs | 43 µs | 40 µs | 40 µs |
+
+  The cost moved with the tiles in flight. A thread took a row a of the
+  tile and read T_ba = (ib|ja) from column a, so a warp's reads were 32
+  columns apart, a cache line for each double, and a block revisited
+  those lines across b, 788 of them, about 100 KB. Width 8's 64 tiles a
+  launch kept that in the card's cache; 32's 1024 did not, and every
+  revisit went to memory. The kernel now walks the tile a pair of
+  32 × 32 pieces at a time, `T[A, B]` and its mirror `T[B, A]` staged
+  in shared memory by coalesced reads, an element and its mirror giving
+  both their terms from one denominator, so each tile is read once. The
+  walk at gly5 cc-pVTZ's dimensions, the harness and card of the bullet
+  above, one process, one run a width:
+
+  | Width | Walk before | Walk now | Launches before | Launches now |
+  |---|---|---|---|---|
+  | 8 | 11.79 s | 11.51 s | 0.342 s | 0.112 s |
+  | 32 | 12.28 s | 11.26 s | 1.115 s | 0.096 s |
+
+  32 is now the faster width on this row, by 2.2%. On the RTX 3080,
+  the kernel before and now, one process each, one run a width, the
+  launch alone 92.7 and 105.8 µs a tile before at 64 and 512 tiles,
+  36.3 and 27.8 µs now; gly5 cc-pVDZ's walk 1.479 s and 1.491 s at 8
+  and 32 before, 1.453 s and 1.457 s now; and gly5 cc-pVTZ's at 8,
+  10.86 s before and 10.71 s now (32 does not fit that card, and the
+  harness faults at 24). E_corr of the seeded `B_ia` is the same to 12
+  digits before and now on both cards. The lower-tiles launch is not
+  built: the 847 tiles above the diagonal at 32 now cost about 0.03 s,
+  0.3% of the phase.
 - **The odd and even effect does not reproduce on either card.** gly10
   at every width from 16 to 22, one process a card, and its
   off-diagonal gemm alone at the same sides (the width times 579 square,
