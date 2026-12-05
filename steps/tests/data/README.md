@@ -9,6 +9,9 @@ checkout root.
 | Data | Read by | Written by |
 |---|---|---|
 | `mp2_gradient.json`, `mp2_gradient_<case>_{c,unrelaxed,relaxed}.npy` | `tests/mp2_gradient_host.rs`, and the DF-MP2 gradient's device cases | `mp2_gradient_reference.py`: `OMP_NUM_THREADS=12 uv run --frozen --group tools python steps/tests/data/mp2_gradient_reference.py` |
+| `df_gradient_device_fd.json` | `tests/df_gradient_device.rs`: the DF gradient pass against the directional differences, after the guard on the differenced quantity | Its generator case, on the RTX 3080 (`docs/testing.md`, "Finite-difference references are generated, not recomputed"): `FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-steps --test df_gradient_device -- --include-ignored --exact writes_the_difference_references --test-threads=1`; the file's `provenance` names the card and revision |
+| `df_hessian_device_fd.json` | `tests/df_hessian_device.rs`: the explicit Hessian pass against the directional differences, after the guard on the differenced quantity | Its generator case, on the RTX 3080 (`docs/testing.md`, "Finite-difference references are generated, not recomputed"): `FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-steps --test df_hessian_device -- --include-ignored --exact writes_the_difference_references --test-threads=1`; the file's `provenance` names the card and revision |
+| `hessian_device_fd.json` | `tests/hessian_device.rs`: the whole Hessian against the directional differences, after the guard on the differenced quantity | Its generator case, on the RTX 3080 (`docs/testing.md`, "Finite-difference references are generated, not recomputed"): `FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-steps --test hessian_device -- --include-ignored --exact writes_the_difference_references --test-threads=1`; the file's `provenance` names the card and revision |
 
 ## `mp2_gradient.json`
 

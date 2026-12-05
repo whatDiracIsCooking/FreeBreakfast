@@ -7,15 +7,20 @@
 //! command runs `--test <test>` and `--exact <case>`, and the crate's
 //! `tests/<test>.rs` defines that case, which writes only under
 //! `FB_WRITE_FD_REFERENCES` (it calls `fd::writing()`), and reads the
-//! reference elsewhere (`fd::read(`), where the guard is. It is a text scan:
-//! that no test takes a difference outside its generator is not seen.
+//! reference elsewhere (`fd::read(`), where the guard is.
+//!
+//! And no source takes a difference outside a generator case: the tree's
+//! stencils, the central one over `2h` and the fourth-order one over `12h`
+//! at its steps' names `H` and `STEP`, appear only in a generator case's
+//! body or a function exempt by decision. It is a text scan of those
+//! shapes, so a difference spelled another way is not seen.
 
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use fb_doc_check::{code_only, fn_items, workspace_root};
+use fb_doc_check::{code_only, fn_items, line_of, workspace_root};
 
 /// The string value of `key` in `json`'s text, the first one.
 fn string_value<'a>(json: &'a str, key: &str) -> Option<&'a str> {
@@ -140,4 +145,81 @@ fn a_reference_without_its_generator_or_guard_fails() {
     assert!(problems("r", json, Some(always))[0].contains("fd::writing()"));
     let unguarded = "fn gen() { if !fd::writing() { return; } fd::write(); }\n";
     assert!(problems("r", json, Some(unguarded))[0].contains("reads the reference nowhere"));
+}
+
+/// The shapes of a finite difference as the tree writes them, rustfmt's
+/// spacing: the central one over twice the step and the fourth-order one
+/// over twelve times it, at the steps' names, `H` and `STEP`.
+const SHAPES: [&str; 4] = [
+    "/ (2.0 * H)",
+    "/ (12.0 * H)",
+    "/ (2.0 * STEP)",
+    "/ (12.0 * STEP)",
+];
+
+/// The differences taken each run by decision, by file and function: V_nn's
+/// Hessian, a closed form over three atoms in microseconds (#2506).
+const EXEMPT: [(&str, &str); 1] = [(
+    "basis/src/molecule.rs",
+    "the_repulsion_hessian_is_its_gradients_central_difference",
+)];
+
+/// Each difference shape in `code` ([`code_only`] of the file `name`)
+/// outside a generator case's body and an exempt function, by line.
+fn differences_outside(name: &str, code: &str) -> Vec<String> {
+    let fns = fn_items(code);
+    let mut out = Vec::new();
+    for shape in SHAPES {
+        for (at, _) in code.match_indices(shape) {
+            let within: Vec<&str> = fns
+                .iter()
+                .filter(|f| f.body.is_some_and(|(open, close)| open < at && at < close))
+                .map(|f| f.name)
+                .collect();
+            let allowed = within
+                .iter()
+                .any(|f| *f == "writes_the_difference_references" || EXEMPT.contains(&(name, *f)));
+            if !allowed {
+                out.push(format!(
+                    "{name}:{}: `{shape}` takes a difference outside a generator case",
+                    line_of(code, at)
+                ));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
+fn no_test_takes_a_difference_outside_its_generator() {
+    let mut failures = Vec::new();
+    let mut seen = 0;
+    for (name, text) in fb_doc_check::workspace_sources() {
+        let code = code_only(&text);
+        seen += SHAPES
+            .iter()
+            .map(|s| code.matches(s).count())
+            .sum::<usize>();
+        failures.extend(differences_outside(&name, &code));
+    }
+    assert!(seen > 0, "the scan finds the generators' differences");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The fixture: a difference in a generator or an exempt function passes,
+/// and one in a check fails, named.
+#[test]
+fn a_difference_outside_its_generator_fails() {
+    let generator = "fn writes_the_difference_references() { let d = (a - b) / (2.0 * H); }\n";
+    assert!(differences_outside("t.rs", generator).is_empty());
+    let exempt = "fn the_repulsion_hessian_is_its_gradients_central_difference() \
+                  { let d = (8.0 * a - b) / (12.0 * H); }\n";
+    assert!(differences_outside("basis/src/molecule.rs", exempt).is_empty());
+    assert_eq!(differences_outside("t.rs", exempt).len(), 1);
+    let check = "fn check() { let d = (a - b) / (2.0 * STEP); }\n";
+    assert!(differences_outside("t.rs", check)[0].contains("t.rs:1: `/ (2.0 * STEP)`"));
 }
